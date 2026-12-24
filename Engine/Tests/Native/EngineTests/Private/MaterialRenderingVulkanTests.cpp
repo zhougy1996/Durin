@@ -1052,8 +1052,10 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				ASSERT_FALSE(Direct.GBuffer[0].empty());
 				EXPECT_EQ(Direct.Shadow, Grouped.Shadow); EXPECT_EQ(Direct.Shadow, Baseline.Shadow);
 				ASSERT_GT(CountShadowPixels(Direct.Shadow), 0u);
-				// Masked WPO keeps individual sources even when draw setup can combine them.
-				EXPECT_EQ(Grouped.Telemetry.DirectionalShadow.ShadowDynamicBuilds, Instances.size());
+				// Both collectors publish one source before pass-local draw setup.
+				EXPECT_EQ(Grouped.Telemetry.StaticMesh.PreparedStaticMeshSections, 1u);
+				EXPECT_EQ(Grouped.Telemetry.DirectionalShadow.ShadowDynamicBuilds, 1u);
+				EXPECT_EQ(Grouped.Telemetry.ShadowDepth.GPUCullingCommands, 1u);
 				EXPECT_EQ(Grouped.Telemetry.DirectionalShadow.ShadowPreparedTriangles, Direct.Telemetry.DirectionalShadow.ShadowPreparedTriangles);
 				EXPECT_EQ(Grouped.Telemetry.GBuffer.GPUCullingGroups, 1u);
 				EXPECT_EQ(Grouped.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
@@ -1161,8 +1163,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				}
 			}
 		}
-		// Expanded ISM draws still use per-instance visibility for small groups.
-		for (const uint32 Count : {3u, 65u})
+		// Scene counts include singleton ISMs and cross a culling workgroup boundary.
+		for (const uint32 Count : {1u, 3u, 65u})
 		{
 			auto Layout = Instances;
 			if (Count < Layout.size()) Layout.resize(Count);
@@ -1174,15 +1176,13 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			EXPECT_EQ(D.Pixels, CPU.Pixels); EXPECT_EQ(D.GBuffer, CPU.GBuffer); EXPECT_EQ(D.Shadow, CPU.Shadow);
 			EXPECT_EQ(D.Telemetry.StaticMesh.NativeDrawSubmissions, Count);
 			EXPECT_EQ(CPU.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
-			if (Count == 3)
-			{
-				Render(Instanced.Get(), true, ERenderMode::Lit, Policy, EReadback::ColorOnly);
-				EXPECT_EQ(Policy.Pixels, D.Pixels); EXPECT_EQ(Policy.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
-				EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
-				EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingCandidates, Count);
-				EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingDispatchFailureViews, 0u);
-				EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingResourcesUnavailableViews, 0u);
-			}
+			Render(Instanced.Get(), true, ERenderMode::Lit, Policy, EReadback::ColorOnly);
+			EXPECT_EQ(Policy.Pixels, D.Pixels);
+			EXPECT_EQ(Policy.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
+			EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
+			EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingCandidates, Count);
+			EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingDispatchFailureViews, 0u);
+			EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingResourcesUnavailableViews, 0u);
 		}
 		Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Instances).value());
 		// Independently created source descriptions with equal effective state
@@ -1197,7 +1197,10 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				auto CollectMeshBatches(const FMeshCollectionContext& Context, FMeshBatchCollector& Collector) const -> void override
 				{
 					FMeshBatchCollector Collected(Context.Purpose);
-					FInstancedStaticMeshSceneProxy::CollectMeshBatches(Context, Collected);
+					// Dynamic shader data allocates one fresh row per batch.
+					auto Input = Context;
+					if (bDynamicSceneData) Input.bAllowInstanceRanges = false;
+					FInstancedStaticMeshSceneProxy::CollectMeshBatches(Input, Collected);
 					for (auto Batch : Collected.GetBatches())
 					{
 						if (!Geometry)
@@ -1331,7 +1334,11 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 					FObservation D, G;
 					FInstanceCullingCapture Culling;
 					for (bool Indirect : {Pair % 2 == 0, Pair % 2 != 0})
+					{
+						bDynamicInstancing = Indirect;
 						Render(Instanced.Get(), Indirect, ERenderMode::Lit, Indirect ? G : D, EReadback::NoShadow, Indirect ? &Culling : nullptr);
+					}
+					bDynamicInstancing = true;
 					EXPECT_EQ(D.Pixels, G.Pixels);
 					EXPECT_EQ(D.GBuffer, G.GBuffer);
 					EXPECT_EQ(D.Telemetry.GBuffer.GBufferSuccessfulDraws, 64u);
@@ -1600,7 +1607,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                 auto Tint = Instances.front().CustomData;
                 ASSERT_TRUE(Tint.Set(3, std::array{0.f, 0.f, 1.f}));
                 OpaqueISM->UpdatePrimitiveInstances(FPrimitiveComponentId(1100),
-                    std::vector{FInstanceCustomDataUpdate{{Instances.front().Id}, Tint}});
+                    FInstanceDataDelta{.CustomData = {{{Instances.front().Id}, Tint}}});
                 Render(OpaqueISM.Get(), true, ERenderMode::Lit, GroupedPatch, EReadback::ColorOnly);
                 EXPECT_NE(BeforePatch.Pixels, GroupedPatch.Pixels);
                 bDynamicInstancing = false;
@@ -1863,7 +1870,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		FObservation LocalOnly; Render(Instanced.Get(), true, ERenderMode::Lit, LocalOnly, EReadback::ColorOnly);
 		EXPECT_EQ(LocalOnly.Pixels, Grouped.Pixels);
 		EXPECT_EQ(LocalOnly.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
-		EXPECT_EQ(LocalOnly.Telemetry.GBuffer.GBufferSuccessfulDraws, 64u);
+		EXPECT_EQ(LocalOnly.Telemetry.GBuffer.GBufferSuccessfulDraws, 1u);
+		EXPECT_EQ(LocalOnly.Telemetry.GBuffer.GPUCullingCandidates, 64u);
 		ExpectMissingStage("SplineVertexFactory", RendererPrivate::EMeshPipelinePass::Forward);
 		Properties.PassUsage = 1;
 		ASSERT_TRUE(Custom->SetStaticProperties(Properties));
@@ -1886,18 +1894,42 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		EXPECT_EQ(Moved.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
 		ASSERT_TRUE(Instances.front().CustomData.Set(31, std::array{0.f}));
 		Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000),
-			std::vector{FInstanceCustomDataUpdate{{Instances.front().Id}, Instances.front().CustomData}});
+			FInstanceDataDelta{.CustomData = {{{Instances.front().Id}, Instances.front().CustomData}}});
 		FObservation Masked; Render(Instanced.Get(), true, ERenderMode::Lit, Masked);
 		EXPECT_EQ(Masked.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
 		EXPECT_NE(Masked.GBuffer[4], Moved.GBuffer[4]);
 		EXPECT_NE(Masked.Shadow, Moved.Shadow);
+		// Stable IDs are reversed in the proxy. Leave holes at the beginning
+		// and inside both windings, including a masked-out active instance.
+		auto Sparse = Instances;
+		for (auto& Row : Sparse)
+		{
+			if (Row.Id % 4 == 1) Row.LocalToPrimitive = Math::ScaleMatrix(FVector3(1e-40, 1e20, 1e20));
+			else if (Row.Id % 2 == 0) Row.LocalToPrimitive[0][0] *= -1;
+		}
+		Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Sparse).value());
+		FObservation ExpandedSparse, GroupedSparse;
+		bDynamicInstancing = false;
+		Render(Instanced.Get(), false, ERenderMode::Lit, ExpandedSparse);
+		bDynamicInstancing = true;
+		Render(Instanced.Get(), true, ERenderMode::Lit, GroupedSparse);
+		EXPECT_EQ(GroupedSparse.Pixels, ExpandedSparse.Pixels);
+		EXPECT_EQ(GroupedSparse.GBuffer, ExpandedSparse.GBuffer);
+		EXPECT_EQ(GroupedSparse.Shadow, ExpandedSparse.Shadow);
+		EXPECT_EQ(ExpandedSparse.Telemetry.StaticMesh.PreparedStaticMeshSections, 48u);
+		EXPECT_EQ(GroupedSparse.Telemetry.StaticMesh.PreparedStaticMeshSections, 2u);
+		EXPECT_EQ(GroupedSparse.Telemetry.GBuffer.GPUCullingCandidates, 48u);
+		EXPECT_EQ(GroupedSparse.Telemetry.DirectionalShadow.ShadowDynamicBuilds, 2u);
+		EXPECT_EQ(GroupedSparse.Telemetry.ShadowDepth.GPUCullingCommands, 2u);
+		EXPECT_EQ(GroupedSparse.Telemetry.DirectionalShadow.ShadowPreparedTriangles, 48u);
 		Instances.pop_back();
 		Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Instances).value());
 		FObservation Changed, Repeated;
 		Render(Instanced.Get(), false, ERenderMode::Lit, Changed, EReadback::ColorOnly);
 		Render(Instanced.Get(), false, ERenderMode::Lit, Repeated, EReadback::ColorOnly);
 		EXPECT_NE(Changed.Pixels, Grouped.Pixels); EXPECT_EQ(Changed.Pixels, Repeated.Pixels);
-		EXPECT_EQ(Changed.Telemetry.GBuffer.GBufferSuccessfulDraws, 63u);
+		EXPECT_EQ(Changed.Telemetry.GBuffer.GBufferSuccessfulDraws, 1u);
+		EXPECT_EQ(Changed.Telemetry.StaticMesh.PreparedStaticMeshTriangles, 63u);
 		EXPECT_EQ(Custom->GetGameThreadShaderMap(), RestoredProgram);
 		Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances{});
 		FObservation Empty; Render(Instanced.Get(), false, ERenderMode::Unlit, Empty);

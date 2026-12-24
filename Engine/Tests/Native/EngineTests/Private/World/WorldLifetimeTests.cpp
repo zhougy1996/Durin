@@ -629,7 +629,6 @@ TEST(FWorldTests, InstanceChangesPublishOncePerComponentAndCancelOnWorldCleanup)
 	ASSERT_EQ(Scene.InstanceUpdates.size(), 1u);
 	Scene.InstanceUpdates.clear();
 
-	using FUpdates = std::vector<FInstanceCustomDataUpdate>;
 	for (uint32 i = 1; i <= 100; ++i)
 		ASSERT_TRUE(ISM->SetInstanceCustomData(100, 0, std::array{float(i)}));
 	EXPECT_EQ(ISM->ExportRenderInstances().back().CustomData.Values[0], 100.f);
@@ -637,7 +636,7 @@ TEST(FWorldTests, InstanceChangesPublishOncePerComponentAndCancelOnWorldCleanup)
 	World->SendAllEndOfFrameUpdates();
 	World->SendAllEndOfFrameUpdates();
 	ASSERT_EQ(Scene.InstanceUpdates.size(), 1u);
-	const auto& Single = std::get<FUpdates>(Scene.InstanceUpdates.front());
+	const auto& Single = std::get<FInstanceDataDelta>(Scene.InstanceUpdates.front()).CustomData;
 	ASSERT_EQ(Single.size(), 1u);
 	EXPECT_EQ(Single.front().Id.Id, 100u);
 	EXPECT_EQ(Single.front().Data.Values[0], 100.f);
@@ -647,11 +646,43 @@ TEST(FWorldTests, InstanceChangesPublishOncePerComponentAndCancelOnWorldCleanup)
 		ASSERT_TRUE(ISM->SetInstanceCustomData(Row.Id, 1, std::array{float(Row.Id)}));
 	World->SendAllEndOfFrameUpdates();
 	ASSERT_EQ(Scene.InstanceUpdates.size(), 1u);
-	const auto& Batch = std::get<FUpdates>(Scene.InstanceUpdates.front());
+	const auto& Batch = std::get<FInstanceDataDelta>(Scene.InstanceUpdates.front()).CustomData;
 	ASSERT_EQ(Batch.size(), Rows.size());
 	for (const auto& Update : Batch) EXPECT_EQ(Update.Data.Values[1], float(Update.Id.Id));
 	Scene.InstanceUpdates.clear();
 
+	const auto Move = Math::TranslationMatrix(FVector3(3.0, 0.0, 0.0));
+	EXPECT_FALSE(ISM->SetInstanceTransform(101, Move));
+	EXPECT_FALSE(ISM->SetInstanceTransform(1, FMatrix(0.0)));
+	ASSERT_TRUE(ISM->SetInstanceTransform(100, Move));
+	ASSERT_TRUE(ISM->SetInstanceTransform(100, Move * Move));
+	ASSERT_TRUE(ISM->SetInstanceCustomData(100, 2, std::array{4.f}));
+	World->SendAllEndOfFrameUpdates();
+	ASSERT_EQ(Scene.InstanceUpdates.size(), 1u);
+	const auto& Delta = std::get<FInstanceDataDelta>(Scene.InstanceUpdates.front());
+	ASSERT_EQ(Delta.Transforms.size(), 1u);
+	EXPECT_EQ(Delta.Transforms.front().Id.Id, 100u);
+	EXPECT_EQ(Delta.Transforms.front().LocalToPrimitive, Move * Move);
+	ASSERT_EQ(Delta.CustomData.size(), 1u);
+	EXPECT_EQ(Delta.CustomData.front().Data.Values[2], 4.f);
+	Scene.InstanceUpdates.clear();
+
+	auto Edited = ISM->ExportRenderInstances();
+	Edited.front().LocalToPrimitive = Move;
+	Edited.back().LocalToPrimitive = FMatrix(0.0);
+	EXPECT_FALSE(ISM->SetRenderInstances(Edited));
+	EXPECT_EQ(ISM->ExportRenderInstances().front().LocalToPrimitive, FMatrix(1.0));
+	Edited.back().LocalToPrimitive = Move * Move;
+	ASSERT_TRUE(ISM->SetRenderInstances(Edited));
+	World->SendAllEndOfFrameUpdates();
+	ASSERT_EQ(Scene.InstanceUpdates.size(), 1u);
+	const auto& Bulk = std::get<FInstanceDataDelta>(Scene.InstanceUpdates.front());
+	ASSERT_EQ(Bulk.Transforms.size(), 1u);
+	EXPECT_EQ(Bulk.Transforms.front().Id.Id, 1u);
+	EXPECT_TRUE(Bulk.CustomData.empty());
+	Scene.InstanceUpdates.clear();
+
+	ASSERT_TRUE(ISM->SetInstanceTransform(99, Move));
 	ASSERT_TRUE(ISM->SetInstanceCustomData(100, 0, std::array{2.f}));
 	ASSERT_TRUE(ISM->RemoveRenderInstance(100));
 	ASSERT_TRUE(ISM->SetInstanceCustomData(99, 0, std::array{3.f}));

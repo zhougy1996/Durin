@@ -19,6 +19,8 @@ namespace Durin
 		static constexpr uint32 PayloadOffset = 17;
 		std::array<FVector4f, DataStrideInFloat4s> Data{};
 		auto IsActive() const -> bool { return std::bit_cast<uint32>(Data[HeaderOffset].z) != 0; }
+		// PackTransform stores the determinant sign alongside the upper bounds.
+		auto GetActiveDeterminantSign() const -> int8 { return IsActive() ? (Data[15].w < 0.f ? -1 : 1) : 0; }
 		// The default instance shares the validated primitive's transform and bounds.
 		RENDERCORE_API static auto FromPrimitive(const FPrimitiveSceneShaderData& Primitive,
 			uint32 PrimitiveId, uint32 InstancePayloadDataOffset) -> FInstanceSceneShaderData;

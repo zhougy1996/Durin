@@ -25,9 +25,22 @@ namespace Durin
 			Row.CustomData.assign(Values.begin(), End);
 		}
 
+		auto ReadTransform(const FInstancedStaticMeshInstance& Row) -> FMatrix
+		{
+			return FMatrix(Row.BasisX, Row.BasisY, Row.BasisZ, Row.Origin);
+		}
+
+		auto WriteTransform(FInstancedStaticMeshInstance& Row, const FMatrix& Matrix) -> void
+		{
+			Row.BasisX = Matrix[0];
+			Row.BasisY = Matrix[1];
+			Row.BasisZ = Matrix[2];
+			Row.Origin = Matrix[3];
+		}
+
 		auto ToRenderInstance(const FInstancedStaticMeshInstance& Row) -> FStaticMeshRenderInstance
 		{
-			return {Row.Id, FMatrix(Row.BasisX, Row.BasisY, Row.BasisZ, Row.Origin), ReadChannels(Row)};
+			return {Row.Id, ReadTransform(Row), ReadChannels(Row)};
 		}
 	}
 
@@ -38,7 +51,7 @@ namespace Durin
 		if (!Index) return false;
 		IdToIndex = std::move(*Index);
 		ResetChanges();
-		RowDirty.assign(Instances.size(), false);
+		RowDirty.assign(Instances.size(), 0);
 		return true;
 	}
 
@@ -69,7 +82,7 @@ namespace Durin
 		const auto World = GetWorldTransform().ToMatrix();
 		FBox Bounds;
 		for (const auto& Row : PerInstanceData)
-			Bounds.AddBox(Local.TransformBy(World * FMatrix(Row.BasisX, Row.BasisY, Row.BasisZ, Row.Origin)));
+			Bounds.AddBox(Local.TransformBy(World * ReadTransform(Row)));
 		return Bounds;
 	}
 
@@ -86,7 +99,7 @@ namespace Durin
 		FStaticMeshRenderInstances Result;
 		Result.Rows.reserve(PerInstanceData.size());
 		for (const auto& Row : PerInstanceData)
-			Result.Rows.push_back({{Row.Id}, FMatrix(Row.BasisX, Row.BasisY, Row.BasisZ, Row.Origin), {}, ReadChannels(Row)});
+			Result.Rows.push_back({{Row.Id}, ReadTransform(Row), {}, ReadChannels(Row)});
 		return Result;
 	}
 
@@ -99,23 +112,23 @@ namespace Durin
 
 	auto DInstancedStaticMeshComponent::FPrimitiveInstanceDataManager::ResetChanges() -> void
 	{
-		for (size_t Index : DirtyRows) RowDirty[Index] = false;
+		for (size_t Index : DirtyRows) RowDirty[Index] = 0;
 		DirtyRows.clear();
 		bFullUpdate = false;
 	}
 
-	auto DInstancedStaticMeshComponent::MarkRenderInstancesDirty(std::optional<size_t> Row) -> void
+	auto DInstancedStaticMeshComponent::MarkRenderInstancesDirty(EInstanceChange Change, size_t Row) -> void
 	{
 		auto* Scene = GetRenderScene();
 		auto& Manager = InstanceDataManager;
 		if (!Scene || !IsRegistered() || Manager.bFullUpdate) return;
 		if (Manager.DirtyRows.empty()) Scene->GetWorld()->PendingInstanceUpdates.insert(this);
 		// A removal may shift indices. Pending indices then only clear bits in the original bitmap.
-		if (!Row) Manager.bFullUpdate = true;
-		else if (!Manager.RowDirty[*Row])
+		if (Change == Structure) Manager.bFullUpdate = true;
+		else
 		{
-			Manager.RowDirty[*Row] = true;
-			Manager.DirtyRows.push_back(*Row);
+			if (!Manager.RowDirty[Row]) Manager.DirtyRows.push_back(Row);
+			Manager.RowDirty[Row] |= Change;
 		}
 	}
 
@@ -142,15 +155,36 @@ namespace Durin
 			return;
 		}
 
-		std::vector<FInstanceCustomDataUpdate> Updates;
-		Updates.reserve(Manager.DirtyRows.size());
+		FInstanceDataDelta Updates;
+		size_t TransformCount = 0, ChannelCount = 0;
+		for (size_t Index : Manager.DirtyRows)
+		{
+			TransformCount += (Manager.RowDirty[Index] & TransformChanged) != 0;
+			ChannelCount += (Manager.RowDirty[Index] & ChannelsChanged) != 0;
+		}
+		Updates.Transforms.reserve(TransformCount);
+		Updates.CustomData.reserve(ChannelCount);
 		for (size_t Index : Manager.DirtyRows)
 		{
 			const auto& Row = PerInstanceData[Index];
-			Updates.push_back({{Row.Id}, ReadChannels(Row)});
+			if (Manager.RowDirty[Index] & TransformChanged) Updates.Transforms.push_back({{Row.Id}, ReadTransform(Row)});
+			if (Manager.RowDirty[Index] & ChannelsChanged) Updates.CustomData.push_back({{Row.Id}, ReadChannels(Row)});
 		}
 		Manager.ResetChanges();
 		GetRenderScene()->UpdatePrimitiveInstances(GetPrimitiveComponentId(), std::move(Updates));
+	}
+
+	auto DInstancedStaticMeshComponent::SetInstanceTransform(uint32 Id, const FMatrix& LocalToPrimitive) -> bool
+	{
+		const auto Index = InstanceDataManager.FindIndex({Id});
+		if (!Index) return false;
+		auto& Row = PerInstanceData[*Index];
+		if (ReadTransform(Row) == LocalToPrimitive) return true;
+		if (!IsValidInstanceTransform(LocalToPrimitive)) return false;
+		WriteTransform(Row, LocalToPrimitive);
+		MarkRenderInstancesDirty(TransformChanged, *Index);
+		MarkPackageDirty();
+		return true;
 	}
 
 	auto DInstancedStaticMeshComponent::SetInstanceCustomData(uint32 Id, uint32 First, std::span<const float> Values) -> bool
@@ -163,7 +197,7 @@ namespace Durin
 		if (!Updated.Set(First, Values)) return false;
 		if (Updated == Previous) return true;
 		WriteChannels(Row, Updated);
-		MarkRenderInstancesDirty(Index);
+		MarkRenderInstancesDirty(ChannelsChanged, *Index);
 		MarkPackageDirty();
 		return true;
 	}
@@ -180,7 +214,36 @@ namespace Durin
 
 	auto DInstancedStaticMeshComponent::SetRenderInstances(std::span<const FStaticMeshRenderInstance> Instances) -> bool
 	{
-		if (std::ranges::equal(PerInstanceData, Instances, {}, ToRenderInstance)) return true;
+		if (std::ranges::equal(PerInstanceData, Instances, {}, &FInstancedStaticMeshInstance::Id, &FStaticMeshRenderInstance::Id))
+		{
+			// Validate the complete edit before mutating any row. Stable order keeps the existing index valid.
+			for (size_t Index = 0; Index < Instances.size(); ++Index)
+			{
+				const auto& Value = Instances[Index];
+				if (!Value.CustomData.IsValid() || (ReadTransform(PerInstanceData[Index]) != Value.LocalToPrimitive
+					&& !IsValidInstanceTransform(Value.LocalToPrimitive))) return false;
+			}
+			bool bChanged = false;
+			for (size_t Index = 0; Index < Instances.size(); ++Index)
+			{
+				auto& Row = PerInstanceData[Index];
+				const auto& Value = Instances[Index];
+				if (ReadTransform(Row) != Value.LocalToPrimitive)
+				{
+					WriteTransform(Row, Value.LocalToPrimitive);
+					MarkRenderInstancesDirty(TransformChanged, Index);
+					bChanged = true;
+				}
+				if (ReadChannels(Row) != Value.CustomData)
+				{
+					WriteChannels(Row, Value.CustomData);
+					MarkRenderInstancesDirty(ChannelsChanged, Index);
+					bChanged = true;
+				}
+			}
+			if (bChanged) MarkPackageDirty();
+			return true;
+		}
 		FPrimitiveInstanceDataManager Manager;
 		if (!Manager.Rebuild(Instances)) return false;
 
@@ -190,11 +253,7 @@ namespace Durin
 		{
 			auto& Row = Rows.emplace_back();
 			Row.Id = Instance.Id;
-			const auto& Matrix = Instance.LocalToPrimitive;
-			Row.BasisX = Matrix[0];
-			Row.BasisY = Matrix[1];
-			Row.BasisZ = Matrix[2];
-			Row.Origin = Matrix[3];
+			WriteTransform(Row, Instance.LocalToPrimitive);
 			WriteChannels(Row, Instance.CustomData);
 		}
 		PerInstanceData = std::move(Rows);

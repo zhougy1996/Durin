@@ -36,8 +36,19 @@ namespace Durin
 		FPrimitiveCustomData Data;
 	};
 
-	// One publication owns either a replacement or the final banks of changed instances.
-	using FInstanceUpdateChangeSet = std::variant<FStaticMeshRenderInstances, std::vector<FInstanceCustomDataUpdate>>;
+	struct FInstanceTransformUpdate
+	{
+		FPrimitiveInstanceId Id;
+		FMatrix LocalToPrimitive{1.0};
+	};
+
+	struct FInstanceDataDelta
+	{
+		std::vector<FInstanceTransformUpdate> Transforms;
+		std::vector<FInstanceCustomDataUpdate> CustomData;
+	};
+
+	using FInstanceUpdateChangeSet = std::variant<FStaticMeshRenderInstances, FInstanceDataDelta>;
 
 	// Authored order for individual draws, stable-ID order for runs and GPUScene.
 	class FInstanceSceneDataBuffers
@@ -59,6 +70,8 @@ namespace Durin
 	private:
 		friend class FInstancedStaticMeshSceneProxy;
 		auto BuildOrder() -> void;
+		auto FindRelativeId(FPrimitiveInstanceId Id) const -> std::optional<uint32>;
+		auto UpdateTransform(size_t Index, const FMatrix& LocalToWorld) -> void;
 		std::vector<FWorldInstance> World;
 		std::vector<FInstanceSceneData> Rows;
 		std::vector<uint32> Order;

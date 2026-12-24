@@ -90,6 +90,9 @@ namespace Durin
 		uint32 InstanceSceneDataOffset = INDEX_NONE_U32;
 		uint32 NumInstanceSceneDataEntries = 0;
 		bool bHasInactiveInstances = false;
+		// Nonzero only for a complete, drawable range with one winding.
+		int8 DenseInstanceWinding = 0;
+		std::shared_ptr<const FMeshInstanceGroups> InstanceGroups;
 		auto GetStaticMeshRelevance(uint32 Index) const -> const FStaticMeshBatchRelevance& { return StaticMeshRelevances.at(Index); }
 		auto GetPublishedDrawLists() const -> const RendererPrivate::FCachedMeshDrawCommandStorage* { return DrawLists; }
 		auto GetStaticMeshCommandRevision() const -> uint64 { return StaticMeshCommandRevision; }

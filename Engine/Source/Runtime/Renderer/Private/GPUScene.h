@@ -63,6 +63,7 @@ namespace Durin
         uint64 InstanceIdBufferCreates = 0;
         uint64 InstanceIdUploadBytes = 0;
         uint64 CPUPrimitiveUpdateVisits = 0;
+        uint64 CPUInstanceTransformPacks = 0;
         uint64 UpdateQueueCapacityBytes = 0;
     };
 
@@ -103,6 +104,7 @@ namespace Durin
 		RENDERER_API auto RemovePrimitive(FPrimitiveSceneInfo& Info) -> void;
 		RENDERER_API auto AddPrimitiveToUpdate(FPersistentPrimitiveIndex PrimitiveIndex, EGPUSceneDirtyState Dirty = EGPUSceneDirtyState::All) -> bool;
 		auto QueueInstancePayload(const FPrimitiveSceneInfo& Info, FPrimitiveInstanceId Id) -> void;
+		auto QueueInstanceTransforms(const FPrimitiveSceneInfo& Info, std::vector<uint32> RelativeIds) -> void;
 		auto UpdateCPUData() -> void;
 		// Allocation failure returns an empty result without scheduling any writes.
 		RENDERER_API auto Update(FRDGBuilder& GraphBuilder) -> FGPUSceneUpdateResult;

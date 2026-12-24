@@ -16,6 +16,13 @@ namespace Durin
 		auto operator==(const FStaticMeshRenderInstance&) const -> bool = default;
 	};
 
+	inline auto IsValidInstanceTransform(const FMatrix& Transform) -> bool
+	{
+		FMatrix Inverse;
+		return Transform[0][3] == 0.0 && Transform[1][3] == 0.0 && Transform[2][3] == 0.0
+			&& Transform[3][3] == 1.0 && Math::TryInverse(Transform, Inverse);
+	}
+
 	inline auto BuildStaticMeshInstanceIndex(std::span<const FStaticMeshRenderInstance> Instances)
 		-> std::optional<std::unordered_map<uint32, size_t>>
 	{
@@ -24,12 +31,8 @@ namespace Durin
 		Index.reserve(Instances.size());
 		for (const auto& Instance : Instances)
 		{
-			FMatrix Inverse;
-			const auto& Transform = Instance.LocalToPrimitive;
 			if (Instance.Id == 0 || !Index.emplace(Instance.Id, Index.size()).second || !Instance.CustomData.IsValid()
-				|| !Math::TryInverse(Transform, Inverse)
-				|| Transform[0][3] != 0.0 || Transform[1][3] != 0.0 || Transform[2][3] != 0.0
-				|| Transform[3][3] != 1.0) return {};
+				|| !IsValidInstanceTransform(Instance.LocalToPrimitive)) return {};
 		}
 		return Index;
 	}

@@ -33,14 +33,28 @@ namespace Durin
 	struct FGPUScenePrimitiveData
 	{
 		uint32 InstanceId = INDEX_NONE_U32;
+		// Snapshot the allocation extent with its base. For validated subsets
+		// this bounds the runs, while only dense draws use it as a draw count.
+		uint32 SceneInstanceCount = 0;
 		std::shared_ptr<const FMeshInstanceRuns> Runs;
 		auto HasInstanceId() const -> bool { return InstanceId != INDEX_NONE_U32; }
-		auto GetRunInstanceCount() const -> uint32 { return Runs ? Runs->NumInstances : 0; }
+		auto GetInstanceCountOverride() const -> uint32 { return Runs ? Runs->NumInstances : SceneInstanceCount; }
+		auto ForEachInstanceRange(auto&& Visit) const -> void
+		{
+			if (!Runs) Visit(InstanceId, std::max(1u, SceneInstanceCount));
+			else Runs->ForEachRun([&](const FMeshInstanceRun& Run) {
+				Visit(InstanceId + Run.FirstRelativeInstance, Run.GetNumInstances());
+			});
+		}
 		auto FitsInstanceCount(uint32 Count) const -> bool
 		{
-			return InstanceId < Count && (!Runs || std::ranges::all_of(Runs->Runs, [this, Count](const auto& Run) {
-				return uint64(InstanceId) + Run.FirstRelativeInstance + Run.NumInstances <= Count;
-			}));
+			if (InstanceId >= Count) return false;
+			if (!Runs) return SceneInstanceCount <= Count - InstanceId;
+			if (SceneInstanceCount && SceneInstanceCount <= Count - InstanceId) return true;
+			for (const auto& Page : Runs->Pages)
+				for (const auto& Run : Page.GetRuns(Runs->Sign))
+					if (Run.LastRelativeInstance < Run.FirstRelativeInstance || Run.LastRelativeInstance >= Count - InstanceId) return false;
+			return true;
 		}
 	};
 

@@ -29,8 +29,25 @@ lists. [P1-3c](#stage-7-borrowed-pipeline-id-results) completed the
 ownership migration. [P2](#stage-7-recording-width-and-consumer-results)
 qualified recording width after compaction and measured the remaining waits.
 The [Release frame traces](#stage-7-release-recording-and-uniform-admission)
-isolated contention in Vulkan uniform admission. The platform and matched
-workload gates below remain open.
+isolated contention in Vulkan uniform admission. The [matched instance
+matrix](#stage-7-matched-instance-matrix) isolates preparation costs for
+Masked and inactive rows and records a coplanar color discrepancy.
+The [run collection follow-up](#stage-7-masked-and-sparse-instance-runs)
+removes repeated per-row builds for both workloads. [Dense ISM
+draws](#stage-7-dense-scene-instance-counts) fetch counts from the scene
+and allocate explicit runs only for subsets. [Sparse winding storage](#stage-7-sparse-winding-storage)
+now uses one exact-size run array per nonempty subset publication.
+[Instance updates](#stage-7-sparse-layout-reuse) retain it when active
+rows and winding signs stay in the same relative positions.
+[Transform deltas](#stage-7-instance-transform-deltas) now skip sorting
+and packing unchanged instances during sparse edits.
+[Block classification](#stage-7-instance-run-blocks) rebuilds changed
+selections without rereading the full instance range.
+[Immutable run pages](#stage-7-immutable-instance-run-pages) share
+unchanged regions across fragmented snapshots.
+[Culling input preparation](#stage-7-instance-culling-inputs) now uses
+inclusive endpoints and published counts across views and cascades.
+Metal and exclusive-host performance acceptance remain open.
 
 ## Goal
 
@@ -576,8 +593,25 @@ After Stage 6, apply the [build](../Agents/BuildAndRun.md) and
 - [x] Measure Release list width, overlap, publication and draw-count reads,
   uniform allocation frequency and executor backlog on the static and ISM
   replays. Repeat the deletion check after the final implementation changes.
-- [ ] Complete the remaining matched workload matrix and obtain quiet-lane
-  timing with scheduler states and bounded application frames.
+- [x] Complete the [matched instance matrix](#stage-7-matched-instance-matrix)
+  and record allocation, recording and output differences.
+- [x] Publish [masked and sparse instance runs](#stage-7-masked-and-sparse-instance-runs)
+  before mesh collection. Verify grouped and expanded output and shadow ID writes.
+- [x] Fetch [dense scene counts](#stage-7-dense-scene-instance-counts)
+  at submission binding. Verify count changes, direct IDs and sparse promotion.
+- [x] Pack [sparse winding storage](#stage-7-sparse-winding-storage)
+  into one array. Compare capacity, refresh cost and output on replacement.
+- [x] Verify [sparse layout reuse](#stage-7-sparse-layout-reuse) during
+  motion and invalidate it when holes or winding signs move.
+- [x] Publish [instance transform deltas](#stage-7-instance-transform-deltas)
+  by stable ID. Compare work and output against full replacements.
+- [x] Evaluate [instance run blocks](#stage-7-instance-run-blocks) on
+  winding flips and holes. Verify cross-block joins and old snapshots.
+- [x] Publish [immutable run pages](#stage-7-immutable-instance-run-pages)
+  and compare localized edits, scattered flips and direct submission.
+- [x] Compare [per-context encoding and shared inputs](#stage-7-instance-culling-inputs)
+  across two receivers and six directional cascades.
+- [ ] Obtain quiet-lane timing with scheduler states and bounded application frames.
 - [x] Validate Win64 Engine and Sandbox consumers with the Editor all build
   and ordinary native suite. Verify cooked Game water and activation
   separately, threaded and inline Vulkan output, translucent continuation,
@@ -1838,10 +1872,9 @@ scripts and a README mapping each run to the inputs.
 - [x] Repeat the holds, natural timings and atlas comparison for the
   [two-view opaque WPO workload](#stage-7-production-shadow-range-replay).
   Check recording policies, native draws, spill, allocation and total cost.
-- [ ] Extend the matched performance runs to mixed winding, masked
+- [x] Extend the [matched performance runs](#stage-7-matched-instance-matrix) to mixed winding, masked
   materials, inactive and updated instances, different LODs, empty
-  cascades and direct fallback. Correctness tests cover only part of
-  this matrix. Reopen logical declaration only if residual waits
+  cascades and direct fallback. Reopen logical declaration only if residual waits
   still block measured independent work after this change. A proposal must
   show which stream identities can remain stable, which producers really
   vary and how a single lowering preserves forward edges and cancellation.
@@ -1860,13 +1893,14 @@ own eligibility. No RDG, RHI, shader or proxy changes were needed.
 - Selection still uses caster projection, LOD fallback and per-cascade
   bias. Parallel-provider coverage checks the range flag and selected
   LOD. The inactive-row test now gathers a shadow packet with a selected
-  LOD and verifies that only the active individual ID resolves.
+  LOD. The [follow-up](#stage-7-masked-and-sparse-instance-runs) verifies
+  the active run and rejects an inactive ID and a foreign run.
 - The Vulkan custom-data test compares ten reverse-ordered opaque WPO
   instances with alternating winding against expanded submission. Two
   sources replace ten per selected cascade. Final atlas and color bytes
   match with GPU visibility disabled. Prepared triangles count represented
-  instances while dynamic builds count generated commands. Masked WPO
-  retains all 64 sources and matches the reference shadow.
+  instances while dynamic builds count generated commands. Before the
+  follow-up, masked WPO retained all 64 sources and matched the reference shadow.
 - Unsupported indirect drawing and unavailable preparation both leave
   the setup context null in `SceneRenderPipeline.cpp`. The contract test
   exercises that shared outcome and a storage-limit rejection with a
@@ -3014,6 +3048,646 @@ without the GameThread frame fence. Peak sampled pending batches reached
 zero. Pending batches include queued and in-progress work and cannot
 measure frames ahead. Use the separate frame-sync tests for that bound.
 
+#### Stage 7 matched instance matrix
+
+2026-12-25, `f26f55ca7`. Reused the [Release fixture](#stage-7-release-recording-and-uniform-admission)
+with threaded Vulkan, eight workers and statistics for both views. One
+process per cell, 30 warmups, 120 measured submissions and a separate
+readback frame. All times are median / nearest-rank p95 in µs. These
+are shared-host diagnostics. No presentation or frame pacing.
+
+**Inputs.** Repeat the fixture's 8 × 8 grid to 1,024 stable IDs. For
+zero-based instance index i set Z to 0.2 + 3.5 × (floor(i / 8) mod 3).
+Use two 192 × 192 views and three cascades each. Change only the named
+inputs from the opaque WPO baseline.
+
+- Mixed mirrors X at odd indices. Move the triangle
+  tip to X = −0.6 so a reversed transform changes coverage. The no-visibility
+  control disables GPU culling. It still produces two indirect draws per eye
+  because explicit runs force instance processing. Expanded also disables
+  dynamic instancing and produces 1,024 direct GBuffer draws per eye.
+- Masked clears custom slot 31 every fourth ID starting at ID 1.
+  Inactive uses the same subset with scale (1e−40, 1e20, 1e20), invertible
+  on CPU with an inverse outside float range. This exercises GPUScene
+  rejection without removing IDs.
+- LOD scales XY translations by 0.6, sets thresholds to 1 and 0 and
+  narrows the second triangle. Force LOD0 on the first view and use
+  automatic selection on the second. Seven accepted sources used LOD0
+  and one used LOD1 per frame. Flat sets all Z to 0.2, leaving two of
+  six cascade draw loops empty.
+- Patch sends 16 contiguous custom-data updates before every frame.
+  Change WPO and alternate blue intensity between 1 and 0.3. Replace
+  republishes all 1,024 transforms with X offsets alternating between
+  +0.08 and +0.04 on the first 16. Both use the scene update API from
+  the game thread. Submission excludes constructing and applying the
+  update command before the family call.
+
+**Production runtime.** Removed runtime probes. Auto uses width 8 and
+grain 64. Serial disables parallel GBuffer and shadow recording.
+Immediate changes only shadows. Each submission column measures the
+render-thread family call. InitViews is nested in auto submission.
+
+| Workload | Auto InitViews | Auto submit | Serial submit | Immediate submit |
+| --- | ---: | ---: | ---: | ---: |
+| Opaque | 72 / 127 | 366 / 541 | 390 / 606 | 335 / 402 |
+| Mixed | 94 / 148 | 453 / 643 | 490 / 817 | 436 / 644 |
+| Masked | 8,189 / 10,585 | 10,935 / 13,877 | 10,031 / 12,972 | 9,270 / 12,205 |
+| Inactive | 6,410 / 8,092 | 8,157 / 10,151 | 8,094 / 10,652 | 8,910 / 10,956 |
+| LOD | 72 / 120 | 374 / 543 | 342 / 426 | 338 / 415 |
+| Patch | 79 / 118 | 407 / 560 | 393 / 552 | 359 / 578 |
+| Replace | 386 / 582 | 762 / 1,112 | 682 / 885 | 651 / 785 |
+| Flat | 67 / 133 | 363 / 658 | 346 / 616 | 311 / 372 |
+| Mixed, no visibility | 85 / 125 | 421 / 618 | 396 / 478 | 381 / 520 |
+| Mixed, expanded | 8,096 / 10,012 | 22,541 / 26,111 | 20,186 / 22,307 | 18,594 / 23,842 |
+
+A second expanded auto run took 24,352 / 28,481 µs. Serial shadows with
+auto GBuffer took 18,890 / 22,728 µs. Median pending batches were 54
+in both auto runs, 27 with serial shadows and 702 with immediate
+shadows. Submission excludes executor drain. Do not rank throughput
+from these samples.
+
+**Recording probes.** Counts cover the family. Capacity sums the visible
+command and instance input vectors at setup entry. Ranges count calls to
+`CreateUniformBufferRange` in `ApplyGraphicsStaticSlots` for 16-byte
+draw offsets. The interval sums those calls across threads, including
+stalls. Neither metric counts native allocations. Peak is the frame's
+maximum simultaneous shadow draw loops. Shadow wait sums the six
+`WaitForPassRecording` calls before telemetry publication.
+
+| Auto | Inputs → final commands | Capacity B | Ranges | Range µs | Shadow peak | Shadow wait µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Opaque | 8 → 8 | 960 | 8 | 5.7 / 8.9 | 2 / 3 | 0.8 / 1.1 |
+| Mixed | 16 → 16 | 1,920 | 16 | 10.7 / 19.2 | 2 / 3 | 0.9 / 2.6 |
+| Masked | 8,192 → 8 | 983,040 | 8 | 10.4 / 14.2 | 3 / 3 | 0.9 / 1.9 |
+| Inactive | 6,144 → 8 | 737,280 | 8 | 9.1 / 11.9 | 3 / 3 | 1.0 / 1.4 |
+| LOD | 8 → 8 | 960 | 8 | 5.3 / 8.9 | 2 / 3 | 0.8 / 1.7 |
+| Patch | 8 → 8 | 960 | 8 | 6.9 / 12.1 | 2 / 3 | 0.9 / 3.0 |
+| Replace | 8 → 8 | 960 | 8 | 6.3 / 8.7 | 3 / 3 | 0.8 / 1.4 |
+| Flat | 6 → 6 | 720 | 6 | 4.2 / 6.5 | 2 / 3 | 0.8 / 2.2 |
+| Mixed, no visibility | 16 → 16 | 1,920 | 16 | 19.2 / 35.8 | 2 / 3 | 1.1 / 2.1 |
+| Mixed, expanded | 8,192 → 8,192 | 983,040 | 8,192 | 15,936 / 30,117 | 6 / 6 | 5,400 / 9,385 |
+
+Only expanded created GBuffer children. Its 16 lists each recorded 128
+draws. Setup was ready each time. Median / p95 peak concurrency was
+6 / 8. Summed loop duration divided by first-start to last-end time
+was 3.00 / 6.78 for GBuffer and 5.36 / 5.67 for shadows. No sampled
+GBuffer loop overlapped a shadow loop. These are elapsed spans including
+preemption. GBuffer publication took 32.9 / 62.9 µs, versus at most
+0.2 µs p95 in the grouped runs. Reading the scoped draw counters took
+at most 0.2 µs p95 across auto cells.
+
+Keeping GBuffer auto and recording shadows immediately brought expanded
+shadow wait to 0.2 / 0.8 µs and summed range time to 4,903 / 7,837 µs.
+Median pending executor payload at return rose from 3.34 to 84.03 MB.
+Serializing both paths gave 0.2 / 0.7 µs and 3,797 / 5,648 µs respectively.
+Moving work before the publication point changes the backlog. A shorter
+wait alone cannot justify changing the default.
+
+**Resource checks.** GPUScene and its CPU mirror each held 426,384
+bytes with zero warm rebuilds. Patch uploaded 2,048 bytes in one range
+with 16 CPU update visits. Replace uploaded 5,008 bytes in two ranges
+with one visit. Other rows had zero scene uploads. Only Masked recorded
+separate direct ID uploads, six writes totaling 24,576 bytes per frame.
+These are graph writes, independent of backing reuse.
+
+A separate auto graph capture recorded 3,000 whole-pool reuse hits in
+Masked and 2,880 per other cell over 120 frames. Every cell had zero
+additional misses and evictions. Peak active bytes ranged from 2,187,264
+to 2,199,792 and retained bytes from 3,541,336 to 3,616,032. RDG created
+17 uniform buffers per frame, 15 for Flat. These are allocator counters,
+independent of driver residency and the per-draw ranges above.
+
+**Output and limits.** Compare SHA-256 of family RGBA and both complete
+depth atlases after the last cascade of each view. In 54 primary runs
+and 13 follow-ups, both atlases matched within every input layout.
+All mixed variants matched each other. Masked and Inactive removed
+the same visible subset and also matched each other.
+
+Replace had two color results. Of nine visibility-enabled coplanar
+runs, two immediate and one serial differed from the other six in
+207 of 73,728 pixels, maximum channel delta 45. Keep this discrepancy
+in the record. With visibility disabled all three policies matched the
+majority output. Moving only the first 16 rows 0.05 closer in Z while
+keeping visibility enabled gave identical output across two runs per
+policy. The first separated auto, serial and immediate submissions
+took 681 / 799, 689 / 866 and 640 / 778 µs. Upload counts stayed fixed.
+
+This is consistent with equal-depth competition among shifted and
+unshifted copies. `InstanceCulling.slang:64–68` assigns visible slots
+by atomic arrival. With visibility disabled it writes by candidate
+index. Stable source IDs alone cannot guarantee equal-depth ordering.
+UE 5.8.2 `InstanceCullingContext.cpp:1530–1533,1627–1629` explicitly
+handles order preservation. Use separated layers as the parity control.
+Do not infer a shadow recording defect or enable global sorting from
+the coplanar sample.
+
+**Decision.** Keep scheduling from published work when ready and the
+pending-setup bound otherwise. Compare UE 5.8.2 `MeshDrawCommands.cpp:1704–1719`
+and `InstanceCullingContext.cpp:393,1638` for dispatch and run expansion.
+Masked and Inactive spend most of submission in InitViews even though
+their published work fits one command per pass. Investigate generating
+eligible runs before per-instance mesh collection. Keep ownership in
+the proxy and scene, with one eligibility test shared by both passes.
+Require stable ID holes, winding, LOD, material fallback, WPO, mask
+coverage and direct expansion to survive the change. UE
+`ShadowDepthRendering.cpp:475` retains material shaders for masking
+and WPO. Do not substitute opaque depth. The trace does not establish that
+changing logical graph declaration would expose independent work.
+
+Local evidence in `Build/Stage7Matrix/Stage7Matrix.zip` includes the
+temporary harness and probe patches, policy runner, CSV records and
+output hashes. Restored all sources and reran the original Release
+Vulkan case with Tracy off (`20261225-003651-296432-24524-ctest.log`).
+Restored the Tracy configuration to AUTO.
+
+#### Stage 7 masked and sparse instance runs
+
+2026-12-25. Follow-up to the [matched instance matrix](#stage-7-matched-instance-matrix)
+at `3c0ca6c8a` (runtime `f26f55ca7`). The earlier individual-source
+observations describe the pre-change implementation.
+
+**UE comparison.** UE 5.8.2 `InstancedStaticMesh.cpp:1564,1631–1662,1705–1721`
+uses common setup for the material and shadow mesh elements. Regular
+ISM can provide a count or fetch it from the scene. Masked materials
+do not require per-instance elements. `GPUScene.cpp:1323` uploads instance
+visibility. `InstanceCullingContext.cpp:393,1636–1644` handles explicit
+runs separately from fetching a count. Durin needs the exact valid
+subset even on CPU fallback because a failed transform pack leaves a
+zero record. This revision represented a dense winding with one contiguous
+run. The [scene-count follow-up](#stage-7-dense-scene-instance-counts)
+removes that allocation. Runs store first and count,
+where UE's explicit pairs use inclusive endpoints.
+
+**Ownership.** The packing pass constructs both winding groups in
+stable-ID order. The scene info publishes one immutable owner. Each
+batch aliases its group's storage. Each projection applies the same
+[ISM eligibility rules](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts)
+to the selected LOD and current material before constructing batches.
+No per-view activity scan or cross-frame material cache is needed.
+The pipeline still compiles masked depth. Empty fragment parameter
+tables are valid when the shader reads the mask from instance data.
+The first replay still recorded six direct ID uploads for this case.
+Accepting that layout in shadow setup removed them.
+
+**Release replay.** Same Win64 Vulkan fixture, eight workers, Tracy off,
+30 warmups and 120 measured families per cell, separate final readback.
+The table gives median / p95 µs for the production runtime with only
+the test harness changed. The host was shared. Compare work and output
+across revisions. These intervals omit presentation, frame pacing and
+executor drain.
+
+| Workload | InitViews | Family submission | Receiver + shadow builds | Shadow triangles |
+| --- | ---: | ---: | ---: | ---: |
+| Opaque | 68.8 / 92.8 | 349 / 511 | 2 + 6 | 6,144 |
+| Masked | 67.6 / 96.7 | 351 / 502 | 2 + 6 | 6,144 |
+| Masked repeat | 142 / 255 | 717 / 1,682 | 2 + 6 | 6,144 |
+| Masked serial | 70.2 / 88.7 | 368 / 511 | 2 + 6 | 6,144 |
+| Masked expanded direct | 8,416 / 13,368 | 19,526 / 26,644 | 2,048 + 6,144 | 6,144 |
+| Inactive | 67.8 / 82.6 | 343 / 444 | 2 + 6 | 4,608 |
+| Inactive repeat | 150 / 183 | 791 / 1,032 | 2 + 6 | 4,608 |
+| Inactive serial | 72.7 / 102.9 | 377 / 477 | 2 + 6 | 4,608 |
+| Inactive expanded direct | 6,961 / 9,968 | 11,409 / 14,735 | 1,536 + 4,608 | 4,608 |
+
+The original auto InitViews medians were 8,189 and 6,410 µs for Masked
+and Inactive. Setup now receives one command per receiver and populated
+cascade. Each grouped GBuffer fits the existing single-list threshold.
+Keep the independent cascade tasks. No recorder width change is needed.
+Both repeats slowed down while counts and output stayed fixed.
+
+**Allocation and correctness.** Six unculled shadow commands per grouped
+family, zero separate ID uploads and zero warm scene buffer rebuilds.
+Separate pool captures reported 2,880 hits per case with no new misses
+or evictions. Masked peak active bytes increased from 2,187,264 to
+2,199,672 while its direct ID writes fell from 24,576 bytes to zero.
+Inactive peak active bytes increased from 2,193,408 to 2,193,528.
+The pool measures graph backing, not CPU mesh storage.
+
+All 16 final runs matched the corresponding prior RGBA and both atlas
+hashes. Include mixed winding, two LODs, payload patches, separated
+replacement, empty cascades and the two pool captures in that count.
+The [coplanar limitation](#stage-7-matched-instance-matrix) still applies.
+Local `Build/Stage7Runs/Stage7Runs.zip` contains the temporary harness
+patch, runner, per-frame CSVs and SHA-256 values. No runtime probes
+or new recording policies were added.
+
+**Validation.** After restoring the fixture, Win64 Release Editor
+passed RendererSceneContractTests, RendererSceneVulkanTests,
+MaterialRenderingVulkanTests, StaticMeshRenderPreparationVulkanTests,
+ShadowGatherTests and SkyBoxVulkanIntegrationTests
+(`20261225-005400-638324-55952-ctest.log`). The combined sparse masked
+test checks 48 active rows across both windings against expanded color,
+GBuffer and depth. Contract coverage checks stable offsets, replacement
+and the lifetime of the previous publication. The Editor all build
+covered Engine and Sandbox (`20261225-005411-638207-52784-cmake.log`).
+
+#### Stage 7 dense scene instance counts
+
+2026-12-25. Follow-up to [masked and sparse runs](#stage-7-masked-and-sparse-instance-runs)
+at `db758f130`. UE 5.8.2 `InstancedStaticMesh.cpp:210–214,1631–1662`
+defaults to fetching the scene count. In `InstanceCullingContext.cpp:1636–1647`
+explicit runs describe a subset. The ordinary ISM path reads the count
+from primitive scene info. Durin now marks the batch and resolves the
+count with the base offset in `FGPUSceneView::GetPersistentInstance`.
+This is the submission revision check before asynchronous setup. The
+worker gets a value snapshot, with no scene-info pointer or cached
+command count to invalidate. See [GPUScene](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts).
+
+**Storage.** The packing loop tracks one winding until a hole or
+winding change requires an explicit subset. It then emits the prefix
+once and continues without a second traversal. An ordinary dense refresh
+no longer creates a shared group owner and a one-element vector. This
+saves allocations on creation and transform replacement. Unchanged frames
+and payload-only patches already reused the old publication. Sparse
+batches keep shared ownership. The direct ID path expands successive IDs
+for a dense selection and repeats a single ID for an authored repeated
+draw. The GPU dispatch still encodes a contiguous range in its input.
+
+**Release replay.** Same [matrix](#stage-7-matched-instance-matrix)
+on Win64 Vulkan with Tracy off. One ISM, 1,024 stable IDs, two views,
+three cascades, eight workers. Each run omits 30 warmups and a final
+readback. Times in µs are median / nearest-rank p95 of 120 samples.
+Run storage sums CPU vector capacity in bytes. The owner count excludes
+the inline shared pointer. The test harness observed each publication
+outside the timed submission interval.
+
+| Auto | Owners | Runs | Run storage | InitViews | Family submission |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Opaque | 0 | 0 | 0 | 67.1 / 89.4 | 345 / 427 |
+| Masked | 0 | 0 | 0 | 70.7 / 105 | 371 / 594 |
+| Payload patch | 0 | 0 | 0 | 73.8 / 123 | 378 / 531 |
+| Separated replacement | 0 | 0 | 0 | 372 / 452 | 683 / 835 |
+| Every fourth row inactive | 1 | 256 | 2,528 | 69.7 / 111 | 359 / 549 |
+| Alternating winding | 1 | 1,024 | 11,376 | 86.5 / 108 | 420 / 534 |
+
+A group object measured 64 bytes before vector storage and allocator
+overhead. The resolved instance data occupied 24 bytes including the
+new count. Every dense frame, including both replacement runs, had zero
+group owners. Grouped opaque and masked families retained two receiver
+and six shadow builds with no direct ID uploads. Separate pool captures
+each recorded 2,880 reuse hits, zero new misses or evictions and
+2,199,672 peak active bytes. These shared-host samples establish storage
+and output behavior. They do not establish a frame-time improvement.
+
+All 16 RGBA and paired atlas comparisons matched the previous matrix,
+including serial, expanded direct, LOD and empty-cascade controls.
+Local `Build/Stage7Dense/Stage7Dense.zip` contains the temporary test patch,
+runner, analysis, CSVs and hashes. The separated depth control avoids
+the previously documented coplanar ambiguity.
+
+**Validation.** The six Release Editor targets from the previous step
+passed after restoring the fixture (`20261225-010722-905456-46692-ctest.log`).
+Coverage includes nonzero offsets, a reused batch across count changes,
+both winding signs, late sparse promotion, dynamic allocation rollback,
+direct ID order and Vulkan output at 1, 3 and 65 instances. The Win64
+Release Editor all build passed for Engine and Sandbox
+(`20261225-010759-737485-53820-cmake.log`). Restored Tracy to AUTO.
+
+#### Stage 7 sparse winding storage
+
+2026-12-25. Compared with `c63a545a6`. UE 5.8.2
+`LumenSceneCardCapture.cpp:785,904–931` reserves an array and binds
+subranges to commands. `InstanceCullingContext.cpp:393–405` consumes a
+pointer and run count. Durin uses the same stable slice model with
+its existing eight-byte first/count records. The two winding groups
+are a Durin choice. See [GPUScene](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts).
+
+Counting run starts during packing trades a second sparse scan for
+exact allocation. This avoids a staging buffer and leaves dense meshes
+on the scene-count path. Reserving half the rows per winding would
+still allocate 8,192 bytes in the inactive case. The group object
+shrinks from 64 to 56 bytes. Its shared ownership allocation remains
+separate from the array. Batch and resolved draw data stay at 512 and
+24 bytes. Unchanged frames and payload patches already reuse the owner.
+
+| 1,024 rows | Runs | Array bytes before → after | Array allocations per replacement |
+| --- | ---: | ---: | ---: |
+| Alternating winding | 1,024 | 11,376 → 8,192 | 34 → 1 |
+| Every fourth row inactive | 256 | 2,528 → 2,048 | 15 → 1 |
+| Dense opaque | 0 | 0 → 0 | 0 → 0 |
+
+Bytes use measured vector capacities or array lengths, excluding
+allocator overhead. Allocation counts are derived from MSVC growth
+on append, checked against final capacities of 711 per sign and 316
+for the single active sign. Exact reservation of two separate vectors
+would save the same payload bytes but require two allocations for
+mixed winding. A single short run has no capacity saving.
+
+**Refresh CPU.** Win64 Release Editor Vulkan, Tracy off, threaded RHI,
+auto recording. Each frame replaces the entire ISM with identical
+rows in the [two-view matrix](#stage-7-matched-instance-matrix).
+Each cell gives median / p95 µs for 120 frames after 30 warmups.
+The timer covers GPUScene refresh from source lookup through publication,
+excluding file output. The final readback frame is omitted.
+
+| Case | Before 1 | Before 2 | Packed 1 | Packed 2 |
+| --- | ---: | ---: | ---: | ---: |
+| Alternating | 317.2 / 481.3 | 311.0 / 399.9 | 309.4 / 393.7 | 310.0 / 460.7 |
+| Inactive | 284.9 / 428.4 | 276.4 / 306.5 | 275.4 / 297.2 | 271.1 / 294.4 |
+| Dense | 301.4 / 376.1 | 295.9 / 368.4 | 293.9 / 311.7 | 290.4 / 331.1 |
+
+The dense control also shifted and the alternating tail varied.
+These shared-host samples support the storage decision only. All 12
+color and paired atlas hashes matched the CPU references. Receiver
+and shadow builds stayed at 4 and 12 for alternating winding and
+2 and 6 otherwise. Local `Build/Stage7Sparse/Stage7Sparse.zip` holds
+the temporary patches, runner, CSVs, timings, hashes and analysis.
+
+**Validation.** Restored both instrumented files and widened the array
+size calculation before final validation. All six Release Editor targets
+from the previous step passed (`20261225-012702-963593-46440-ctest.log`).
+Tests cover adjacent slices, all rows inactive, replacement lifetime,
+foreign runs and 4,096 alternating rows in reverse authored order.
+The Win64 Release Editor all build passed for Engine and Sandbox
+(`20261225-012713-383787-58276-cmake.log`). Restored Tracy to AUTO.
+
+#### Stage 7 sparse layout reuse
+
+2026-12-25. Baseline `db9679d8d`. UE 5.8.2
+`InstancedStaticMesh/ISMInstanceDataSceneProxy.cpp:96–109,149–171`
+applies separate attribute and transform deltas. Durin already
+patches custom data independently. For full replacements and transform
+refreshes, Durin now compares relative rows during packing and keeps
+the old winding groups when every row matches. This is a Durin
+optimization for the [GPUScene](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts)
+publication. It adds no persistent keys or scratch arrays.
+
+**Moving instances.** Same Win64 Release Vulkan settings as the
+[storage comparison](#stage-7-sparse-winding-storage). Replace 1,024
+rows each frame and translate by 0.04 on odd frames. The flip control
+also reverses every winding on odd frames. Count group constructions
+inside GPUScene refresh. Each timing is median / p95 µs over 120 frames
+after 30 warmups. Each repeat is a separate process.
+
+| Layout | Builds per 120 frames before → after | Before 1 | After 1 | Before 2 | After 2 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Alternating | 120 → 0 | 310.8 / 378.4 | 316.1 / 478.6 | 313.2 / 453.6 | 313.9 / 409.3 |
+| Every fourth inactive | 120 → 0 | 279.2 / 314.3 | 277.3 / 305.7 | 276.4 / 304.7 | 273.1 / 320.1 |
+| Dense | 0 → 0 | 293.9 / 334.8 | 299.8 / 347.3 | 304.2 / 439.3 | 297.4 / 347.3 |
+| Alternating with flips | 120 → 120 | 300.7 / 347.7 | 304.7 / 341.5 | — | — |
+
+Each stable sparse run avoids 120 owner and 120 array allocations,
+plus 122,880 visits in the fill pass. That saves 960 KiB of cumulative
+array requests for alternating signs and 240 KiB for inactive rows.
+Retained capacity is unchanged. Checking the prior row still costs
+work during packing. Alternating medians rose slightly and inactive
+medians fell slightly. The shared host shows no consistent CPU gain.
+All 14 final color and paired depth readbacks matched the CPU matrix.
+The readback frame has the original transforms. Unit tests separately
+check changed layouts and snapshots. Local `Build/Stage7Reuse/Stage7Reuse.zip`
+contains both temporary patches, runner, CSVs, timings, hashes and analysis.
+
+**Validation.** After removing instrumentation all six Release Editor
+targets passed (`20261225-013528-397837-1112-ctest.log`). Coverage includes
+stable ID replacement, nonzero offsets, empty group reuse and moving
+holes and mirrors with unchanged totals. The Win64 Release Editor all
+build passed for Engine and Sandbox (`20261225-013539-411887-52348-cmake.log`).
+Restored Tracy to AUTO.
+
+#### Stage 7 instance transform deltas
+
+2026-12-25. UE 5.8.2 `ISMInstanceDataSceneProxy.cpp:149–171,206–212`
+applies transform deltas through an index remap. Durin uses a
+[component change set](../Runtime/Rendering/Materials/MaterialCustomData.md#stable-staticmesh-instances)
+with separate transform and custom-data lists. The proxy maps stable
+IDs to relative rows. [GPUScene](../Runtime/Rendering/Scene/GPUScene.md#instance-transform-deltas)
+keeps its sorted index and packs only the affected instances. A parent
+transform change or structural replacement still refreshes all rows.
+
+**Release comparison.** Same Win64 Vulkan conditions as the
+[layout replay](#stage-7-sparse-layout-reuse). In the same binary,
+compare full scene packets and deltas for 1,024 instances. Move authored
+rows starting at index 1 by 0.04 on odd frames. The flip case also
+reverses those windings. Report median / p95 µs over 120 frames after
+30 warmups. Refresh covers GPUScene CPU packing and selection. It
+excludes packet construction, proxy updates and file writes. The
+outer InitViews timing includes the temporary timing log write.
+
+| Scene | Packs per frame | Full refresh | Delta refresh | Full InitViews | Delta InitViews |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mixed, one edit | 1,024 → 1 | 312.6 / 459.6 | 2.2 / 3.0 | 573.1 / 1044.1 | 243.9 / 387.3 |
+| Mixed, 16 edits | 1,024 → 16 | 307.6 / 327.9 | 6.6 / 8.1 | 545.3 / 684.6 | 221.9 / 378.1 |
+| Mixed, repeat | 1,024 → 16 | 319.0 / 465.5 | 6.9 / 9.9 | 678.0 / 1177.3 | 250.6 / 411.3 |
+| Inactive, 16 edits | 1,024 → 16 | 279.6 / 347.6 | 6.3 / 6.9 | 523.2 / 797.7 | 218.3 / 307.6 |
+| Opaque, 16 edits | 1,024 → 16 | 313.5 / 463.0 | 6.3 / 6.7 | 588.1 / 1008.4 | 209.4 / 267.9 |
+| Mixed, 16 flips | 1,024 → 16 | 316.5 / 452.7 | 17.6 / 32.1 | 561.1 / 833.9 | 249.2 / 482.4 |
+
+The extra flip work includes reclassifying the layout and filling runs.
+Every paired frame matched upload bytes, run counts, receiver and shadow
+builds, draw counts and shadow triangles. Full refresh already deduplicated
+unchanged writes. The one-row pair uploaded 288 bytes each. All 12 final
+color and paired atlas hashes matched the original CPU matrix at the
+restored pose. These are shared-host diagnostics. Local
+`Build/Stage7Transform/Stage7Transform.zip` contains the temporary patch,
+runner, timings, CSVs, hashes and analysis.
+
+**Validation.** Twelve of thirteen Release Editor targets passed on
+the first run (`20261225-014638-655451-40612-ctest.log`). The new
+contract test left its mesh proxy attached past the lifetime of local
+render data. Removing it with a pending transform also tests stale
+queue handling. RendererSceneContractTests passed on rerun
+(`20261225-014739-292244-28692-ctest.log`). Coverage includes component
+coalescing, atomic snapshot validation, block shrinkage, invalid IDs,
+inactive rows, replacement precedence and Vulkan readback after retry.
+The Win64 Release Editor all build passed for Engine and Sandbox
+(`20261225-014740-939259-47712-cmake.log`). Restored Tracy to AUTO.
+
+#### Stage 7 instance run blocks
+
+2026-12-25. Baseline `a5c28df54`. UE 5.8.2
+`InstanceAttributeTracker.h:89–91,198–205` packs change flags into
+words and `ISMInstanceDataSceneProxy.cpp:671–672` iterates transform
+deltas. Durin uses its own two-mask encoding for persistent winding
+and activity. [GPUScene](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts)
+owns the mutable blocks. The immutable contiguous run format, batch
+aliases and shader ABI are unchanged.
+
+**Cost.** Each entry gains one owning pointer. Sparse classification
+adds 16 bytes per 64 relative IDs, or 256 bytes at 1,024 rows and
+1 KiB at the 4,096 limit, excluding allocator overhead. Dense meshes
+need no mask allocation. Alternating between dense and sparse pays
+for allocating and releasing the blocks. A stable delta updates only
+the edited rows. A changed layout counts starts across all mask words
+and emits a fresh array in O(blocks + runs). Alternating signs can
+still require one output record per instance.
+
+**Win64 Release Vulkan.** Same [delta replay](#stage-7-instance-transform-deltas)
+with Tracy off. Each process uses 1,024 rows, 30 warmups and 120 timed
+frames. Edits start at authored index 1. Odd frames flip winding or
+make transforms fail float packing. Even frames restore them. Values
+are median / p95 GPUScene CPU refresh µs, excluding logging.
+
+| Case | Before | Blocks |
+| --- | ---: | ---: |
+| Alternating, one flip | 16.9 / 34.9 | 6.8 / 7.4 |
+| Alternating, 16 flips | 19.5 / 35.6 | 11.6 / 14.2 |
+| Alternating, 16 flips repeat | 19.6 / 37.2 | 20.9 / 28.4 |
+| Every fourth inactive, 16 flips | 22.1 / 45.7 | 7.9 / 8.5 |
+| Dense, 16 flips | 14.9 / 22.9 | 7.0 / 7.6 |
+| Dense, one hole | 12.1 / 22.3 | 2.5 / 3.7 |
+| Alternating, 16 holes | 19.2 / 41.6 | 14.0 / 18.9 |
+| Alternating, 16 translations | 6.9 / 10.4 | 13.4 / 17.3 |
+| Alternating, full replacement | 315.2 / 455.8 | 325.6 / 472.3 |
+
+The repeat of 16 flips and the translation control slowed together.
+An additional pass measured 7.0 / 8.6 for translations, 13.4 / 21.3
+for flips and 11.3 / 15.0 for holes on alternating rows. Full refresh
+still processes every row. The timings do not show a reliable gain for
+full replacement or unchanged layouts.
+
+All 21 final color and paired atlas readbacks matched the CPU references
+at the restored pose. Each frame matched the baseline for run counts,
+upload bytes, build counts, draws and shadow triangles. The flip and
+hole cases packed only the edited rows in both versions. These timings
+come from a shared host and cover CPU refresh only. The local
+`Build/Stage7Blocks/Stage7Blocks.zip` includes the old and final temporary
+patches, runner, frame samples, timings, analysis and hashes.
+
+**Validation.** Eight Win64 Release Editor targets passed after removing
+the probes (`20261225-020140-149438-55052-ctest.log`). The new test uses
+193 rows in reverse authored order at a nonzero base. It checks full
+words, a one-row tail, cross-word splits and joins, dense recovery and
+retained snapshots. A separate arithmetic check reconstructed 5,000
+generated masks up to 4,096 bits. Restored Tracy to AUTO.
+
+#### Stage 7 immutable instance run pages
+
+2026-12-25. Baseline `7910b43e9`. UE 5.8.2
+`InstanceCullingContext.cpp:393–405,1638` consumes contiguous run pairs
+by pointer and count. Durin keeps contiguous slices and uses a private
+[page directory](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts)
+to share them. This is a Durin storage choice. A page owns each run
+starting in its range, including its full length across later pages.
+Readers see the same ordered runs without constructing a temporary array.
+
+**Tradeoff.** Up to 256 runs stay flat. Above this threshold, two mask
+words per winding cover 128 relative rows per page. This bounds a local
+rewrite to 1 KiB of run data per rebuilt page. The 1,024-row alternating
+case uses eight pages. Its initial publication allocates eight payloads
+and one snapshot. On Win64 the two winding views take 48 bytes and
+the eight page entries take 192 bytes, compared with the old 56-byte
+owner. These sizes exclude shared pointer control blocks and allocator
+overhead. Steady-state run payload stays at eight bytes per record.
+
+An initial prototype allocated a separate directory and rebuilt eight
+pages when all were touched. The final version coallocates the directory
+and views with room for 1, 8, 16 or 32 entries. A localized flip now
+builds one payload and one snapshot. Edits touching every page return
+to a single payload. A later localized edit must then establish the
+directory again. A layout change still counts starts over all mask words.
+
+**Win64 Release Vulkan.** Same [block replay](#stage-7-instance-run-blocks)
+with Tracy off. Each process replaces or updates 1,024 rows for 30
+warmups, 120 measured frames and a verification frame. Timings are
+median / p95 µs in GPUScene CPU refresh, excluding the log write.
+Written counts are records generated per measured frame. Spread flips
+are 64 authored rows apart.
+
+| 1,024 rows | Records before → after | Baseline µs | Paged policy µs |
+| --- | ---: | ---: | ---: |
+| Alternating, one flip | 1,022–1,024 → 126–128 | 6.9 / 7.7 | 7.9 / 11.7 |
+| Alternating, 16 flips | 1,022–1,024 → 126–128 | 11.5 / 15.9 | 15.4 / 20.1 |
+| Same, second process | 1,022–1,024 → 126–128 | 19.9 / 31.2 | 8.5 / 9.5 |
+| Same, third process | 1,022–1,024 → 126–128 | 13.7 / 20.8 | 8.6 / 12.7 |
+| Alternating, 16 holes | 1,008–1,024 → 112–128 | 19.4 / 25.9 | 8.0 / 13.0 |
+| Alternating, 16 spread flips | 992–1,024 → 992–1,024 | 22.9 / 32.0 | 12.1 / 16.8 |
+| Alternating, one flip, direct | 1,022–1,024 → 126–128 | 7.2 / 9.5 | 3.5 / 4.4 |
+| Alternating, 16 translations | 0 → 0 | 13.8 / 16.7 | 7.0 / 8.6 |
+
+All 24 final color and paired atlas readbacks matched the CPU matrix
+at the restored pose. Every paired frame agreed on run counts, upload
+bytes, builds, shadow triangles and draw counts. The translation
+control and repeated flip timings varied substantially. These shared
+host runs establish the reduction in output work. They do not isolate
+the timing effect of page reuse.
+
+**Paired publication.** In a separate process per scene, alternate
+flat and paged construction 16 times each per frame on the same masks.
+Compare exact ordered runs for each sign once per frame. Time construction
+after counting starts, excluding destruction, then time an arithmetic
+traversal of both winding views. These hot-cache tests measure the
+representation in isolation. Times are medians in µs over 120 frames.
+
+| Alternating layout | Flat build | Paged build | Flat read | Paged read |
+| --- | ---: | ---: | ---: | ---: |
+| One flip | 4.197 | 0.650 | 0.344 | 0.475 |
+| 16 local flips | 4.331 | 0.669 | 0.350 | 0.481 |
+| 16 holes | 4.228 | 0.625 | 0.344 | 0.481 |
+| 16 spread flips, forced paging | 4.119 | 4.322 | 0.338 | 0.487 |
+
+The paged representation saves 896 record writes or 7 KiB of requested
+run payload per localized edit in this matrix. Its extra traversal cost
+can accumulate across views and passes. The spread control supports
+the flat fallback. The timing comparison uses the new code in both
+modes and does not measure whole-frame throughput. The two local
+archives `Build/Stage7Pages/Stage7Pages.zip` and
+`Build/Stage7Pages/Paired.zip` contain the temporary patches, runner,
+samples and analysis.
+
+**Validation.** Eight Win64 Release Editor targets passed after
+removing instrumentation (`20261225-021919-820322-4656-ctest.log`).
+Tests verify page identity, snapshot retirement, extended runs across
+multiple pages, holes, return to a single array and maximum fragmentation.
+An independent randomized check compared 13,992 reuse decisions against
+scalar reconstruction. Engine and Sandbox passed the Release Editor
+all build (`20261225-021933-580622-44160-cmake.log`). Restored Tracy to AUTO.
+
+#### Stage 7 instance culling inputs
+
+2026-12-25. Baseline `d589a9dfa`. In UE 5.8.2 ordinary ISM requests
+the scene count (`InstancedStaticMesh.cpp:1659,1691`). Explicit subsets
+supply a pointer to consecutive inclusive pairs and a count
+(`HierarchicalInstancedStaticMesh.cpp:1344–1345,1437–1441`).
+`InstanceCullingContext.cpp:393–405,1638` accumulates offsets within
+the draw. `InstanceCullingMergedContext.cpp:30–58` waits for setup and
+sizes the merged arrays. Durin follows this division of work. Each
+[immutable page](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts)
+supplies a contiguous slice to the same per-draw encoder. Page boundaries
+do not reset the candidate offset or split a contiguous physical range.
+
+**Decision.** A discarded family-level cache keyed on ordered selections,
+scene bases and argument boundaries reduced the alternating case from
+8,192 to 1,024 CPU records and from 64 to 16 KiB of merged run uploads.
+It introduced lookup synchronization, a wait for first encoding and
+special handling for budget rejection, direct tails and batch splits.
+Median/p95 family submission went from 399.1/508.8 to 498.2/787.9 µs
+on a shared host. These samples do not isolate synchronization costs.
+Keep independent per-context encoding and reuse only published facts.
+The two winding views now occupy 64 bytes together on Win64, up from
+48. No extra allocation is needed for their first rows and run counts.
+
+**Replay.** Win64 Release Editor Vulkan, Tracy off, threaded RHI,
+1,024 rows, two views with three cascades each. Ignore 30 warmup frames,
+measure 120 and compare final color plus both views' shadow readbacks.
+Temporary counters report the sum of context run vector capacities
+in records and actual merged run upload bytes. The page counter covers
+encoding only. It excludes the grouping and admission checks, which
+now compare the resolved allocation extent against the available range
+before considering a page walk.
+
+| Scene | Encoding page visits | Capacity before → after | Run upload bytes | Submit median/p95 µs before → after |
+|---|---:|---:|---:|---:|
+| Alternating | 128 | 8,528 → 8,192 | 65,536 | 399.1/508.8 → 424.1/647.1 |
+| 16 winding flips | 128 | 8,528 → 8,176 or 8,192 | 65,408 or 65,536 | 433.9/548.3 → 448.1/566.8 |
+| Every fourth row inactive | 8 | 2,528 → 2,048 | 16,384 | 363.7/467.7 → 371.6/462.4 |
+| Dense opaque | 0 | 8 → 8 | 64 | 357.9/478.9 → 367.6/455.4 |
+
+The page visits during encoding and uploaded bytes match the baseline
+in each case. All twelve final readbacks match by SHA-256. Sparse
+contexts in these cases reserve their full input once. The capacity
+figures exclude allocator bookkeeping. Every submission median increased,
+including the dense control. No frame-time win is established. Repeat
+with scheduler traces on the exclusive lane before claiming one.
+Local evidence under `Build/Stage7Encoding/` includes `Run.ps1`,
+`old.patch`, `final.patch` (discarded cache), `ue.patch` (retained path),
+CSV samples, readbacks, `stats.py` and `compare.py`.
+
+**Validation.** After removing probes, eight Win64 Release Editor
+targets passed (`20261225-024625-188393-52404-ctest.log`), including
+inclusive endpoint validation, page-spanning runs, argument boundaries,
+independent receiver and shadow outputs and partial budget fallback.
+The Engine and Sandbox all build passed
+(`20261225-024638-913190-48544-cmake.log`). Restored Tracy to AUTO.
+
 #### Stage 7 workspace acceptance
 
 2026-12-25, Win64. Repeated the Stage 0 deletion ledger across Engine
@@ -3060,9 +3734,8 @@ describes its recorded revision.
   `20261225-001558-224002-54568-DurinGame.log`. These logs establish
   activation without a separate timestamp for first presentation.
 - **Open.** Windows cannot run native Metal MRT creation, encoding and
-  fifth-target readback in both modes. The matched shadow matrix still
-  needs mixed winding, masked materials, updated and inactive instances,
-  LOD variation and empty cascades. The direct ISM replay above measures
-  CPU fallback. Rerun representative workloads with scheduler tracing
+  fifth-target readback in both modes. Repeat the [matched instance
+  matrix](#stage-7-matched-instance-matrix) with separated depth layers
+  for byte comparisons. Rerun representative workloads with scheduler tracing
   and application frame pacing on an exclusive host before performance
   acceptance. Keep P7 and P8 open.

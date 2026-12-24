@@ -437,7 +437,7 @@ namespace Durin
 		const auto Count = Instance.InstanceCount;
 		if (Picking)
 		{
-			if (Mesh.InstanceRuns || uint64(Picking->DirectIds.size()) + Count > UINT32_MAX / sizeof(uint32)) return false;
+			if (Instance.SceneData.GetInstanceCountOverride() || uint64(Picking->DirectIds.size()) + Count > UINT32_MAX / sizeof(uint32)) return false;
 			for (const auto& Texture : Request.Proxy->GetUniformExpressionCache().Representation.GetResources())
 				if (Texture.Reference)
 					Picking->bFrameDependent |= EnumHasAnyFlags(Texture.Reference->GetReferencedTexture_RenderThread()->GetFlags(),
@@ -554,11 +554,12 @@ namespace Durin
 						&& std::ranges::none_of(Binding->DeclarationElements, [](const auto& E) {
 							return E.InputRate == FRHIVertexElementIdentity::EInputRate::Instance;
 						});
+					const bool bSceneInstances = Data.GetInstanceCountOverride() != 0;
 					const FMeshDrawInstance Instance{.SceneData = Data, .InstanceCount = Element.Draw.InstanceCount,
 						.BasePass = Bucket, .bSpline = Spline, .bSupportsGBuffer = GBuffer,
-						.bSupportsDynamicInstancing = CanInstance && !Mesh.InstanceRuns,
-						.bSupportsInstanceCulling = Element.Draw.bIndexed && (Mesh.InstanceRuns || (CanInstance && Mesh.InstanceSceneDataId.IsValid())),
-						.bForceCulling = bool(Mesh.InstanceRuns), .SortDepth = Depth,
+						.bSupportsDynamicInstancing = CanInstance && !bSceneInstances,
+						.bSupportsInstanceCulling = Element.Draw.bIndexed && (bSceneInstances || (CanInstance && Mesh.InstanceSceneDataId.IsValid())),
+						.bForceCulling = bSceneInstances, .SortDepth = Depth,
 						.PrimitiveId = Info->GetId().Value, .SectionId = Element.ElementId};
 					// Translucent elements need individual sort centers and picking needs individual ID ranges.
 					uint64 Mask = 1;
@@ -608,7 +609,7 @@ namespace Durin
 						// Lighting needs pass relevance before asynchronous generation reports success.
 						if (Receiver && !Props.bIsSky && Props.ShadingModel != EMaterialShadingModel::Unlit)
 							Output.LitMeshPassMask |= MeshPassMask(Type);
-						Work.Sources.push_back({Mesh, Triangles * std::max(1u, Data.GetRunInstanceCount()), Count, Bucket, Type});
+						Work.Sources.push_back({Mesh, Triangles * std::max(1u, Data.GetInstanceCountOverride()), Count, Bucket, Type});
 					}
 					else { Missing = true; Stats.ResourcePreparationRejectedDraws += Count; }
 					Index += Count - 1;

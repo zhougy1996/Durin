@@ -2,7 +2,7 @@
 
 Summary: Define scene-owned Primitive and Instance records, incremental uploads, selected-instance shader access and allocation retirement.
 Modules: RenderCore, Engine, Renderer
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-25
 
 ## Scope and Ownership
 
@@ -42,7 +42,7 @@ copy channel values and retain their own shared immutable runs.
 
 The [ISM component](../Materials/MaterialCustomData.md#stable-staticmesh-instances)
 submits either a move-only `FStaticMeshRenderInstances` replacement or a
-batch of `FInstanceCustomDataUpdate` rows at
+single `FInstanceDataDelta` with transform and channel edits at
 [publication](SceneRepresentation.md#deferred-instance-publication). External ISM callers use `TryCreate` to
 validate and copy replacement rows before submission. Scene resolves the
 live proxy on execution. A missing or wrong-type
@@ -90,6 +90,23 @@ changes patch the custom words in the CPU record without rebuilding the
 transform. Component transforms can dirty all composed instances. Split origins,
 normal/inverse semantics, aggregate
 component LOD and conservative authored WPO bounds remain unchanged.
+
+### Instance transform deltas
+
+The ISM proxy resolves stable IDs through its existing sorted order and
+updates only changed authored rows and their world transforms. It caches
+one local box per 64 authored rows. Recomputing touched blocks and merging
+their boxes handles both growth and shrinkage. Scene refreshes aggregate
+bounds and invalidates occlusion once per changed publication.
+
+GPUScene queues relative indices under the generation-checked primitive.
+The pending batch belongs to the update queue. Removal drops the binding
+and a full refresh supersedes it before any index is consumed. The CPU
+refresh repacks the primitive and changed instances. It preserves the ID
+index and handles payload patches independently. An active sign change
+or a transition into or out of a hole updates the affected bits in
+the [instance selection](#instance-culling-contexts). These blocks
+follow stable ID order independently of the proxy's authored bounds blocks.
 
 ## Update Transactions
 
@@ -590,29 +607,93 @@ the completed decision without retrying resource creation.
 The ISM component creates an `FInstancedStaticMeshSceneProxy` that inherits
 mesh resources, materials and LOD selection from `FStaticMeshSceneProxy`.
 Creation and replacement move the same row allocation into the ISM proxy.
-It computes aggregate bounds during rebuild, traverses rows in authored order
-for individual draws and derives winding runs from the stable-ID index.
-If a transform cannot supply a finite shader normal matrix, grouping falls
-back to individual draws while retaining all bounds.
+The proxy computes aggregate bounds and world transforms during rebuild.
+Individual draws traverse authored order. During GPUScene refresh the
+packing loop visits stable IDs in order. A fully active ISM with one
+winding, including a singleton, publishes `DenseInstanceWinding` on
+`FPrimitiveSceneInfo`. This path allocates no groups or runs.
+A failed pack breaks a run without renumbering later rows. A packed
+row with zero winding forces individual validation.
+
+GPUScene keeps mutable classification data private to each persistent
+entry. A nonuniform multi-row allocation uses two 64-bit masks per
+64 relative IDs. One bit selects forward or reversed winding. Both
+clear means inactive. Both set marks an active zero winding. Padding
+bits remain clear. A dense primitive stores only the sign until a delta
+requires a subset. Returning to dense, resizing or removing the primitive
+releases the masks.
+
+Packing updates only the bits for rows it visits. If no bit changes,
+the scene retains the immutable owner. Otherwise the builder counts
+active rows and run starts using whole words. It carries the previous
+word's high bit across boundaries and joins contiguous fragments when
+writing the runs. It never rescans instance records for classification.
+
+`FMeshInstanceGroups` owns a fixed directory of immutable pages. Up
+to 256 runs use a single page. Larger selections partition the stable
+ID order into pages of 128 relative rows. If an edit touches every
+page, the builder publishes one contiguous array instead. Each nonempty
+page stores its forward and reversed runs together in one exact-size
+allocation. The directory and both winding views share one allocation.
+
+Each run is a pair of inclusive relative indices in GPUScene order.
+Publication records the first selected row and the run count for each
+winding while building the directory. Empty slices contribute nothing.
+A run belongs to the page containing its first row. Its length can
+extend across any number of later pages. When page boundaries match,
+the builder reuses pages whose input masks stayed valid. It checks
+the preceding word because its last bit determines the first start.
+It also checks whether a run ends at or beyond the first later changed
+word. That word can shorten the run or let it extend. A reused page
+shares only its payload. It cannot keep an older directory alive.
+
+Old batches keep their own snapshots and never borrow mutable masks.
+Stable IDs, payload and submission revisions follow the normal update
+paths even when the selection is unchanged.
+An entirely inactive multi-row publication retains two empty views
+and allocates no run array. This lets collection skip both windings.
+
+An eligible dense batch sets `bFetchInstanceCountFromScene`. After
+checking the submission revision, `FGPUSceneView::GetPersistentInstance`
+verifies the winding and snapshots `InstanceSceneDataOffset` and
+`NumInstanceSceneDataEntries` together. Workers consume that value
+without borrowing the scene info. The count overrides the authored draw
+count. An ordinary repeated draw still repeats one ID. A dense draw
+consumes consecutive IDs beginning at the scene offset.
+
+For a subset the batch aliases the noncopyable `FMeshInstanceRuns`
+view inside the shared owner. Its page span stays valid through
+asynchronous setup. Resolution records the validated primitive extent.
+When that extent fits, grouping and admission skip the page walk.
+A narrower buffer requires exact checks of the selected endpoints.
+Culling and direct ID expansion read contiguous page slices in order.
+Neither path needs a temporary flat array. A batch cannot request
+both a scene count and explicit
+runs. Replacement leaves earlier snapshots intact. Payload patches
+preserve the selection. Offsets are relative to the current primitive
+allocation. With inactive rows, persistent range resolution accepts only
+a nonempty group from the current publication. An individual ID must
+still resolve to an active GPUScene row.
 
 `BeginInitViews` enables instance ranges for deferred scene color with
 dynamic instancing. Receiver collection and both parallel and render-thread
 directional shadow collection read that decision from the owning view.
-Each projection selects its own LOD. Inactive rows disable ranges for the
-primitive. Individual draws still have to resolve to an active GPUScene row.
-
-The ISM proxy derives runs from stable IDs when the instance snapshot
-changes. A valid selected LOD with at least one multi-instance winding
-group can emit one batch per winding. All sections must be opaque,
-indexed, non-water and single-instance with no independent instance
-streams. Masked sections keep the entire LOD on individual draws.
-Opaque WPO still reads each row's transform and custom data. GPUScene
-resolves run offsets against the current allocation.
+Each projection selects its own LOD. Before building batches the ISM proxy
+checks that every selected section is opaque or masked, indexed, non-water
+and single-instance with no independent instance streams. Both passes use
+this predicate with the current material fallback. A qualifying LOD with
+valid aggregate bounds emits one batch per nonempty winding. The first
+active row represents the group. WPO and masking still use each row's
+transform and payload. A provider that converts batches to submission-owned
+dynamic rows must disable ranges before it delegates to ISM collection.
 
 GBuffer can test per-instance visibility. Ordinary shadow depth keeps
-CPU caster selection and uses unculled instance setup. Without an
-indirect context or when admission exceeds capacity, direct submission
-expands the same runs in final command order. Prepared triangle totals
+CPU caster selection and uses unculled instance setup. Shadow shaders
+that read the mask from scene data can have an empty fragment parameter
+layout and still use this path. Indirect setup encodes a dense draw as
+one contiguous input range. Without an indirect context or when admission
+exceeds capacity, direct submission expands the same dense or sparse
+selection in final command order. Prepared triangle totals
 include each represented instance.
 
 The render graph allocates one `FInstanceCullingManager` before `BeginInitViews`.
@@ -651,7 +732,14 @@ Draw offsets are relative to the receiver or cascade slice. With visibility test
 fills indirect instance counts from the admitted ranges and sets the visibility
 candidate count to zero. The shader writes both intervals in order.
 
-Each eight-byte run records a first GPUScene instance, a view-local candidate
+Each context uses the published sparse run counts to reserve input
+space once, bounded by candidate, byte and storage limits. Adjacent
+sources may coalesce, so the reservation can exceed final usage. Dense
+draws and direct tails can grow the array separately. Each receiver
+and cascade encodes its own argument boundaries and candidate offsets.
+There is no shared mutable registry or cross-view wait for encoding.
+
+Each eight-byte encoded run records a first GPUScene instance, a view-local candidate
 offset and an argument index. The CPU coalesces adjacent ranges for the same
 argument and records the runs intersecting each 64-lane workgroup. The shader
 finds the run for its lane and derives the instance ID by adding the lane's
@@ -693,9 +781,11 @@ camera-only/additional-view zero-upload checks independently of uniform counters
 buffers and their bytes when RDG records the corresponding upload passes.
 Abandoned graphs and culled uploads contribute zero. Physical allocations
 and reuse belong to RDG allocator statistics.
+`CPUInstanceTransformPacks` counts explicit persistent instance packing attempts,
+including rows that become inactive. It excludes implicit and dynamic rows.
 `CPUPrimitiveUpdateVisits` counts queue entries visited, including stale entries
 discarded after removal. `UpdateQueueCapacityBytes` reports retained membership
-bits, dirty index vectors, and primitive update/scratch queue capacity. This is
+bits, dirty index vectors, pending transform batches and primitive queue capacity. This is
 additional CPU storage, excluded from MirrorCapacityBytes; allocator/node overhead
 and per-primitive source membership arrays remain excluded.
 

@@ -6,14 +6,13 @@
 
 namespace Durin
 {
-	struct FMeshInstanceRuns;
-
 	class FInstancedStaticMeshSceneProxy : public FStaticMeshSceneProxy
 	{
 	public:
 		ENGINE_API FInstancedStaticMeshSceneProxy(const FStaticMeshRenderData* InRenderData,
 			std::vector<FMaterialRenderProxy*> InMaterialProxies, FStaticMeshRenderInstances InInstances);
 		ENGINE_API auto UpdateInstances_RenderThread(FStaticMeshRenderInstances InInstances) -> void;
+		ENGINE_API auto UpdateTransforms_RenderThread(std::span<const FInstanceTransformUpdate> Updates) -> std::vector<uint32>;
 		ENGINE_API auto UpdateCustomData_RenderThread(const FInstanceCustomDataUpdate& Update) -> bool;
 		auto GetInstanceSceneDataBuffers() const -> const FInstanceSceneDataBuffers* override { return &InstanceSceneData; }
 
@@ -25,14 +24,10 @@ namespace Durin
 	private:
 		ENGINE_API auto OnTransformChanged() -> void override;
 		auto SetRenderInstances(FStaticMeshRenderInstances InInstances) -> void;
+		auto RefreshLocalBounds(uint64 DirtyBlocks) -> void;
 
-		struct FInstanceGroup
-		{
-			std::shared_ptr<const FMeshInstanceRuns> Runs;
-			size_t Representative = 0;
-		};
-		std::array<FInstanceGroup, 2> InstanceGroups;
 		FInstanceSceneDataBuffers InstanceSceneData;
+		std::vector<FBox> LocalBoundsBlocks;
 		FBox LocalBounds;
 	};
 }

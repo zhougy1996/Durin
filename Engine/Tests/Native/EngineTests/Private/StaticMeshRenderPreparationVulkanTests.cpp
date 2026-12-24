@@ -1517,15 +1517,22 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 		ASSERT_TRUE(Item.ViewFact.LOD);
 		ASSERT_TRUE(Item.Dynamic);
 		ASSERT_TRUE((*Found)->bHasInactiveInstances);
-		ASSERT_EQ(Item.Dynamic->Batches.size(), 2u);
+		ASSERT_EQ(Item.Dynamic->Batches.size(), 1u);
 		FGPUSceneDynamicContext Submission(Scene.GPUScene);
 		FGPUSceneView Bound;
 		ASSERT_TRUE(Bound.Bind(Submission, Scene.GPUScene->GetPersistentRevision()));
-		for (const auto& Batch : Item.Dynamic->Batches)
-		{
-			EXPECT_FALSE(Batch.InstanceRuns);
-			EXPECT_EQ(Bound.GetPersistentInstance(**Found, Batch).HasInstanceId(), Batch.InstanceSceneDataId.Id == 3u);
-		}
+		const auto& Batch = Item.Dynamic->Batches.front();
+		ASSERT_TRUE(Batch.InstanceRuns);
+		EXPECT_EQ(Batch.InstanceSceneDataId.Id, 3u);
+		EXPECT_FALSE(Batch.bFetchInstanceCountFromScene);
+		EXPECT_EQ(Bound.GetPersistentInstance(**Found, Batch).GetInstanceCountOverride(), 1u);
+		EXPECT_FALSE(Bound.GetPersistentInstance(**Found, {.bFetchInstanceCountFromScene = true}).HasInstanceId());
+		EXPECT_FALSE(Bound.GetPersistentInstance(**Found, {.InstanceSceneDataId = {9}}).HasInstanceId());
+		auto Owner = FMeshInstanceGroups::Create<1>(1u, std::array{1u, 0u}, [](uint32) {
+			return FMeshInstanceRunPage(std::array{1u, 0u}, [](uint32, auto Slice) { Slice.front() = {1, 1}; });
+		});
+		const std::shared_ptr<const FMeshInstanceRuns> Invalid(Owner, &(*Owner)[0]);
+		EXPECT_FALSE(Bound.GetPersistentInstance(**Found, {.InstanceRuns = Invalid}).HasInstanceId());
 	});
 	FlushRenderingCommands();
 	const FVector3 LargeOrigin{1099511627776.0, -1099511627776.0, 1099511627776.0};

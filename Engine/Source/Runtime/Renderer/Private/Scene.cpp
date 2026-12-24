@@ -900,21 +900,27 @@ namespace Durin
 			auto& Primitive = *Found->second;
 			auto* Proxy = dynamic_cast<FInstancedStaticMeshSceneProxy*>(&Primitive.GetProxy());
 			if (!Proxy) return;
-			if (const auto* Updates = std::get_if<std::vector<FInstanceCustomDataUpdate>>(&Changes))
+			if (const auto* Delta = std::get_if<FInstanceDataDelta>(&Changes))
 			{
-				for (const auto& Update : *Updates)
+				for (const auto& Update : Delta->CustomData)
 				{
 					if (!Proxy->UpdateCustomData_RenderThread(Update)) continue;
 					GPUScene->QueueInstancePayload(Primitive, Update.Id);
 				}
-				return;
+				if (Delta->Transforms.empty()) return;
+				auto Rows = Proxy->UpdateTransforms_RenderThread(Delta->Transforms);
+				if (Rows.empty()) return;
+				GPUScene->QueueInstanceTransforms(Primitive, std::move(Rows));
 			}
-			Proxy->UpdateInstances_RenderThread(std::get<FStaticMeshRenderInstances>(std::move(Changes)));
+			else
+			{
+				Proxy->UpdateInstances_RenderThread(std::get<FStaticMeshRenderInstances>(std::move(Changes)));
+				Primitive.RequestGPUSceneUpdate(EGPUSceneDirtyState::InstanceData);
+			}
 
 			++OcclusionRevision;
 			// ISM collects dynamic batches. Instance changes leave published static commands intact.
 			Primitive.RefreshBounds();
-			Primitive.RequestGPUSceneUpdate(EGPUSceneDirtyState::InstanceData);
 		});
 	}
 

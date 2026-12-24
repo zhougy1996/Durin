@@ -3,7 +3,7 @@
 Summary: Runtime numeric channels vary shared materials per primitive and stable StaticMesh instance without publishing new material owners.
 Modules: Engine, RenderCore, Renderer, MaterialEditor
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-25
 
 ## Numeric contract
 
@@ -46,8 +46,9 @@ zeros. Load and transaction restore validate rows and rebuild the ID lookup.
 Failed validation preserves the previous rows and lookup. `ExportRenderInstances()`
 returns an independent vector in authored order with zero-filled channels.
 
+`SetInstanceTransform(Id, LocalToPrimitive)`,
 `SetInstanceCustomData(Id, First, Values)` and `RemoveRenderInstance(Id)` use
-stable IDs. A channel edit validates and updates one row. Identical values
+stable IDs. Transform and channel edits validate and update one row. Identical values
 succeed without dirtying the package or publishing. Removal preserves order
 and repairs shifted indices. Proxy creation and structural edits use full
 replacements. `ClearRenderInstances()` schedules an empty replacement. An ordinary
@@ -55,11 +56,14 @@ static mesh has one implicit instance with zeroed instance channels.
 
 Component reads and saves see edits immediately. Until the next
 [publication](../Scene/SceneRepresentation.md#deferred-instance-publication),
-the manager tracks touched authored indices once with a bit per row and a
-sparse list. A structural edit supersedes the list and includes subsequent
+the manager records transform and channel flags per row and lists each touched
+index once. A same-order `SetRenderInstances` validates the snapshot before
+applying differences and only checks inverses for changed matrices.
+A structural edit supersedes the list and includes subsequent
 writes in the replacement. Each dirty component sends one owning
-`FInstanceUpdateChangeSet` through `UpdatePrimitiveInstances`. A patch carries
-the stable ID and final bank of 32 floats for each touched row. The proxy
+`FInstanceUpdateChangeSet` through `UpdatePrimitiveInstances`. A patch uses
+`FInstanceDataDelta` with separate stable-ID lists for final transforms
+and final banks of 32 floats. A row may appear in both lists. The proxy
 finds each row using its stable-ID order.
 Unknown IDs, invalid values and unchanged banks leave scene state untouched.
 Individual draws copy the latest bank at collection. Grouped draws read the

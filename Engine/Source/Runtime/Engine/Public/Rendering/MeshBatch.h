@@ -40,14 +40,108 @@ namespace Durin
 	};
 	struct FMeshInstanceRun
 	{
-		uint32 FirstRelativeInstance; // Offset in the published primitive range, in GPUScene order.
-		uint32 NumInstances = 0;
+		// Inclusive endpoints in the published primitive's GPUScene order.
+		uint32 FirstRelativeInstance;
+		uint32 LastRelativeInstance;
+
+		auto GetNumInstances() const -> uint32 { return LastRelativeInstance - FirstRelativeInstance + 1; }
+	};
+
+	// One allocation per page, forward runs followed by reversed runs.
+	// Sharing the payload never retains a previous snapshot or its other pages.
+	class FMeshInstanceRunPage
+	{
+	public:
+		FMeshInstanceRunPage() = default;
+		FMeshInstanceRunPage(std::array<uint32, 2> Counts, auto&& Fill) : RunCounts(Counts)
+		{
+			const size_t Total = size_t(Counts[0]) + Counts[1];
+			if (!Total) return;
+			auto Data = std::make_shared_for_overwrite<FMeshInstanceRun[]>(Total);
+			for (uint32 Sign = 0; Sign < 2; ++Sign)
+				if (Counts[Sign]) Fill(Sign, std::span(Data.get() + (Sign ? Counts[0] : 0), Counts[Sign]));
+			Storage = std::move(Data);
+		}
+
+		auto GetRuns(uint32 Sign) const -> std::span<const FMeshInstanceRun>
+		{
+			if (!RunCounts[Sign]) return {};
+			return {Storage.get() + (Sign ? RunCounts[0] : 0), RunCounts[Sign]};
+		}
+
+	private:
+		std::shared_ptr<const FMeshInstanceRun[]> Storage;
+		std::array<uint32, 2> RunCounts{};
 	};
 
 	struct FMeshInstanceRuns
 	{
-		std::vector<FMeshInstanceRun> Runs;
-		uint32 NumInstances = 0;
+		std::span<const FMeshInstanceRunPage> Pages;
+		uint32 Sign;
+		uint32 NumInstances;
+		uint32 NumRuns = 0;
+		uint32 FirstRelativeInstance = INDEX_NONE_U32;
+
+		auto GetPageRuns(size_t Index) const -> std::span<const FMeshInstanceRun> { return Pages[Index].GetRuns(Sign); }
+
+		auto ForEachRun(auto&& Visit) const -> void
+		{
+			for (const auto& Page : Pages)
+				for (const auto& Run : Page.GetRuns(Sign)) Visit(Run);
+		}
+
+		FMeshInstanceRuns(const FMeshInstanceRuns&) = delete;
+		auto operator=(const FMeshInstanceRuns&) -> FMeshInstanceRuns& = delete;
+
+	private:
+		friend class FMeshInstanceGroups;
+		FMeshInstanceRuns(std::span<const FMeshInstanceRunPage> InPages, uint32 InSign, uint32 Count)
+			: Pages(InPages), Sign(InSign), NumInstances(Count) {}
+	};
+
+	// Batches alias a winding view. The page table is fixed before publication.
+	class FMeshInstanceGroups
+	{
+	public:
+		// Coallocate the directory and both views. Each payload has its own lifetime.
+		template<size_t Capacity>
+		static auto Create(uint32 NumPages, std::array<uint32, 2> InstanceCounts, auto&& BuildPage)
+			-> std::shared_ptr<const FMeshInstanceGroups>
+		{
+			require(NumPages && NumPages <= Capacity);
+			struct FSnapshot
+			{
+				std::array<FMeshInstanceRunPage, Capacity> Pages;
+				FMeshInstanceGroups Views;
+
+				FSnapshot(uint32 Count, std::array<uint32, 2> Instances)
+					: Views(std::span(Pages).first(Count), Instances) {}
+			};
+			auto Owner = std::make_shared<FSnapshot>(NumPages, InstanceCounts);
+			for (uint32 Index = 0; Index < NumPages; ++Index)
+			{
+				Owner->Pages[Index] = BuildPage(Index);
+				for (auto& Group : Owner->Views.Groups)
+				{
+					const auto Runs = Group.GetPageRuns(Index);
+					if (Runs.empty()) continue;
+					if (!Group.NumRuns) Group.FirstRelativeInstance = Runs.front().FirstRelativeInstance;
+					Group.NumRuns += static_cast<uint32>(Runs.size());
+				}
+			}
+			return {Owner, &Owner->Views};
+		}
+
+		auto begin() const { return Groups.begin(); }
+		auto end() const { return Groups.end(); }
+		auto operator[](size_t Index) const -> const FMeshInstanceRuns& { return Groups[Index]; }
+		auto GetPages() const -> std::span<const FMeshInstanceRunPage> { return Groups[0].Pages; }
+
+	private:
+		FMeshInstanceGroups(std::span<const FMeshInstanceRunPage> Pages, std::array<uint32, 2> Counts)
+			: Groups{FMeshInstanceRuns(Pages, 0, Counts[0]), FMeshInstanceRuns(Pages, 1, Counts[1])} {}
+
+		std::array<FMeshInstanceRuns, 2> Groups;
 	};
 
 	struct FMeshCollectionContext
@@ -65,8 +159,9 @@ namespace Durin
 		bool bForceLOD0 = false;
 		EMeshCollectionPurpose Purpose = EMeshCollectionPurpose::Receiver;
 		std::optional<FPreparedMeshLODSelection> PreparedLOD;
-		std::shared_ptr<const FMeshInstanceRuns> InstanceRuns;
+		std::shared_ptr<const FMeshInstanceGroups> InstanceGroups;
 		bool bAllowInstanceRanges = false;
+		bool bFetchInstanceCountFromScene = false;
 	};
 
 	// One materialized element with explicit direct draw and stream ranges.
@@ -113,6 +208,7 @@ namespace Durin
 		FMeshGeometryRecord::FRef GeometryRecord;
 		bool bUseForMaterial = true;
 		bool CastShadow = true;
+		bool bFetchInstanceCountFromScene = false;
 		std::vector<FMeshBatchElement> Elements;
 		// Proxy borrows expire after collection and recording. Replay retains resolved resources.
 		// Exactly one material per published element. Dynamic batches use Elements.

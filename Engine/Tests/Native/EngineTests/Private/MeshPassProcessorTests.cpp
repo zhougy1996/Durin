@@ -388,6 +388,56 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
         ASSERT_NE(Commands[0].CachedPipelineId, Commands[1].CachedPipelineId);
         auto Context = Manager.CreateContext(Manager.RegisterView(View), PassType);
         const auto OriginalVisible = Visible;
+        {
+            // Two pages share a physical boundary. Coalesce it only inside an argument.
+            const auto MakeSelection = [] {
+                auto Owner = FMeshInstanceGroups::Create<2>(2, {4u, 0u}, [](uint32 Page) {
+                    return FMeshInstanceRunPage({2u, 0u}, [Page](uint32, auto Slice) {
+                        const uint32 First = Page ? 3u : 0u;
+                        Slice[0] = {First, First};
+                        Slice[1] = {First + 2, First + 2};
+                    });
+                });
+                return std::shared_ptr<const FMeshInstanceRuns>(Owner, &(*Owner)[0]);
+            };
+            auto Sparse = Sources;
+            Sparse.resize(2);
+            Sparse[0].SceneData = {1, 6, MakeSelection()};
+            Sparse[1].SceneData = {7, 6, Sparse[0].SceneData.Runs};
+            EXPECT_EQ(Sparse[0].SceneData.Runs->NumRuns, 4u);
+            auto Pair = OriginalVisible;
+            Pair.resize(2);
+            Pair[1].DepthBias[0] = 1.f;
+            auto Shadow = Manager.CreateContext(Manager.RegisterView(View), RendererPrivate::EMeshPipelinePass::ShadowDepth, false);
+            auto Draws = Pair;
+            ASSERT_TRUE(Context->SetupDrawCommands(Draws, Sparse, &SceneData));
+            ASSERT_EQ(Context->GetRuns().size(), 6u);
+            EXPECT_EQ(Context->GetRuns()[2].FirstInstance, 6u);
+            EXPECT_EQ(Context->GetRuns()[3].GetArgumentIndex(), 1u);
+            EXPECT_EQ(Context->GetRuns()[3].GetFirstCandidate(), 4u);
+            Draws = Pair;
+            ASSERT_TRUE(Shadow->SetupDrawCommands(Draws, Sparse, &SceneData));
+            ASSERT_EQ(Shadow->GetRuns().size(), 6u);
+            EXPECT_NE(Shadow->GetRuns().data(), Context->GetRuns().data());
+            EXPECT_NE(Shadow->GetArguments().data(), Context->GetArguments().data());
+            EXPECT_EQ(Shadow->GetArguments().front().InstanceCount, 4u);
+            EXPECT_EQ(Context->GetArguments().front().InstanceCount, 0u);
+            Draws = Pair;
+            Draws[1].DepthBias = Draws[0].DepthBias;
+            ASSERT_TRUE(Context->SetupDrawCommands(Draws, Sparse, &SceneData));
+            EXPECT_EQ(Context->GetRuns().size(), 5u);
+            EXPECT_EQ(Context->GetArguments().size(), 1u);
+            Draws = Pair;
+            FInstanceCullingAdmissionDiagnostics Diagnostics;
+            ASSERT_TRUE(Context->SetupDrawCommands(Draws, Sparse, &SceneData, &Diagnostics, true, 80));
+            EXPECT_EQ(Diagnostics.OverflowCandidates, 4u);
+            EXPECT_EQ(Context->GetRuns().size(), 3u);
+            Draws = Pair;
+            Sparse[0].SceneData.InstanceId = 2;
+            ASSERT_TRUE(Context->SetupDrawCommands(Draws, Sparse, &SceneData));
+            EXPECT_EQ(Context->GetRuns().front().FirstInstance, 2u);
+            EXPECT_EQ(Shadow->GetRuns().front().FirstInstance, 1u);
+        }
         EXPECT_TRUE(Context->SetupDrawCommands(Visible, Sources, &SceneData));
         ASSERT_EQ(Visible.size(), 1u); EXPECT_EQ(Visible[0].NumSourceDraws, 64u);
         Visible = OriginalVisible;

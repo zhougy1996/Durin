@@ -17,7 +17,8 @@ namespace Durin
 	template <typename TProxy>
 	auto CollectStaticMeshAssetBatches(const TProxy& Proxy,
 		const FStaticMeshRenderData* RenderData,
-		const FMeshCollectionContext& Context, FMeshBatchCollector& Collector) -> void
+		const FMeshCollectionContext& Context, FMeshBatchCollector& Collector,
+		std::shared_ptr<const FMeshInstanceRuns> InstanceRuns = {}) -> void
 	{
 		CheckRenderingThread();
 		if (!RenderData || !RenderData->HasValidLODLayout())
@@ -57,7 +58,8 @@ namespace Durin
 		Batch.BatchId = Context.BatchId;
 		Batch.PrimitiveIdMode = EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo;
 		Batch.InstanceSceneDataId = Context.InstanceSceneDataId;
-		Batch.InstanceRuns = Context.InstanceRuns;
+		Batch.InstanceRuns = std::move(InstanceRuns);
+		Batch.bFetchInstanceCountFromScene = Context.bFetchInstanceCountFromScene;
 		Batch.CustomPrimitiveData = Context.CustomPrimitiveData;
 		Batch.CustomInstanceData = Context.CustomInstanceData;
 		Batch.LocalToWorld = Context.LocalToWorld;

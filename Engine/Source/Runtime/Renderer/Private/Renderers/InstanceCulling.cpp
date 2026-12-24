@@ -183,10 +183,11 @@ namespace Durin
 		FInstanceCullingAdmissionDiagnostics Diagnostics;
 		const bool bMatchesScene = Submission && Manager.SceneUniforms.IsFor(Submission->GetGPUScene());
 		bool bHasAdmittedDraws = false;
+		size_t SparseRuns = 0;
 
 		const auto GetInstanceCount = [](std::span<const RendererPrivate::FMeshDrawInstance> DrawSources) {
 			size_t Count = 0;
-			for (const auto& Source : DrawSources) Count += std::max(1u, Source.SceneData.GetRunInstanceCount());
+			for (const auto& Source : DrawSources) Count += std::max(1u, Source.SceneData.GetInstanceCountOverride());
 			return Count;
 		};
 		std::vector<bool> Admitted(VisibleMeshDrawCommands.size());
@@ -205,9 +206,10 @@ namespace Durin
 						|| (Pass == RendererPrivate::EMeshPipelinePass::GBuffer && !Source.bSupportsGBuffer);
 				}))
 			{ Diagnostics.IncompatibleCandidates += GetInstanceCount(DrawSources); continue; }
-			// Opaque shadow depth has no fragment material layout.
-			const bool bOpaqueShadow = Pass == RendererPrivate::EMeshPipelinePass::ShadowDepth && Visible.BasePass == EMeshBasePass::Opaque;
-			if (!Submission || !Instances || !View || !Command->CachedPipelineId || (!bOpaqueShadow && !Command->FragmentBindings)
+			// A masked depth shader can read its mask entirely from scene data.
+			// Its compiled material layout may be empty just like opaque depth.
+			if (!Submission || !Instances || !View || !Command->CachedPipelineId
+				|| (Pass != RendererPrivate::EMeshPipelinePass::ShadowDepth && !Command->FragmentBindings)
 				|| std::ranges::any_of(DrawSources, [InstanceCount](const auto& Payload) {
 					return !Payload.SceneData.FitsInstanceCount(InstanceCount);
 				}))
@@ -215,6 +217,9 @@ namespace Durin
 			if (!bMatchesScene)
 			{ Diagnostics.IncompatibleCandidates += GetInstanceCount(DrawSources); continue; }
 			bHasAdmittedDraws = true;
+			if (bCull)
+				for (const auto& Source : DrawSources)
+					if (Source.SceneData.Runs) SparseRuns += Source.SceneData.Runs->NumRuns;
 			Admitted[Index] = true;
 		}
 		if (bHasAdmittedDraws)
@@ -224,6 +229,11 @@ namespace Durin
 				if (SRV) Bytes += SRV->GetRange().Size;
 		}
 		const auto Budget = std::min(MaximumGeneratedBytes, FInstanceCullingContext::MaximumGeneratedBytes);
+		// Explicit runs already carry their count. Reserve once per context,
+		// without expanding dense draws or exceeding the local input budget.
+		if (SparseRuns)
+			Runs.reserve(std::min({SparseRuns, MaximumCandidates, Budget / sizeof(FInstanceCullingRun),
+				Manager.MaxStorageBytes / sizeof(FInstanceCullingRun)}));
 		const auto FitsBudget = [&](size_t NumRuns, size_t NumInstances, size_t NumArguments) {
 			const auto Size = FCullingBatchSize{}.With(NumInstances, NumRuns, NumArguments);
 			return Size.GetGeneratedBytes() <= Budget && Size.Fits(Manager.MaxStorageBytes, Manager.MaxGroups);
@@ -255,11 +265,9 @@ namespace Durin
 				const auto& Visible = VisibleMeshDrawCommands[Item];
 				for (const auto& Source : Sources.subspan(Visible.FirstInstanceInput, Visible.NumSourceDraws))
 				{
-					const auto& Data = Source.SceneData;
-					if (!Data.Runs) AppendRange(Data.InstanceId, 1, ArgumentIndex);
-					else
-						for (const auto& Range : Data.Runs->Runs)
-							AppendRange(Data.InstanceId + Range.FirstRelativeInstance, Range.NumInstances, ArgumentIndex);
+					Source.SceneData.ForEachInstanceRange([&](uint32 First, uint32 Count) {
+						AppendRange(First, Count, ArgumentIndex);
+					});
 				}
 			}
 			if (!FitsBudget(Runs.size(), NumOutputInstances, Arguments.size() + 1))

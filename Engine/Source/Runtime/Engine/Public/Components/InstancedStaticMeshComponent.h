@@ -38,6 +38,7 @@ namespace Durin
 		ENGINE_API auto GetStreamingBounds() const -> FBox override;
 		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
 		ENGINE_API auto SetRenderInstances(std::span<const FStaticMeshRenderInstance> Instances) -> bool;
+		ENGINE_API auto SetInstanceTransform(uint32 InstanceId, const FMatrix& LocalToPrimitive) -> bool;
 		ENGINE_API auto SetInstanceCustomData(uint32 InstanceId, uint32 First, std::span<const float> Values) -> bool;
 		ENGINE_API auto RemoveRenderInstance(uint32 InstanceId) -> bool;
 		ENGINE_API auto ClearRenderInstances() -> void;
@@ -59,7 +60,7 @@ namespace Durin
 			// Structural edits supersede patches, so indices stay valid until publication.
 			auto ResetChanges() -> void;
 			std::vector<size_t> DirtyRows;
-			std::vector<bool> RowDirty;
+			std::vector<uint8> RowDirty;
 			bool bFullUpdate = false;
 
 		private:
@@ -68,7 +69,8 @@ namespace Durin
 
 		auto BuildRenderInstances() const -> FStaticMeshRenderInstances;
 		friend class DWorld;
-		auto MarkRenderInstancesDirty(std::optional<size_t> Row = {}) -> void;
+		enum EInstanceChange : uint8 { Structure = 0, TransformChanged = 1, ChannelsChanged = 2 };
+		auto MarkRenderInstancesDirty(EInstanceChange Change = Structure, size_t Row = 0) -> void;
 		auto CancelInstanceUpdates() -> void;
 		auto SendRenderInstanceData() -> void;
 

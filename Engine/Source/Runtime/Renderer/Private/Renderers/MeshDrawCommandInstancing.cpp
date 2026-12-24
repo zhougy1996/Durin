@@ -356,7 +356,7 @@ namespace Durin::RendererPrivate
 				const auto& Source = Instances[Index];
 				Item.BasePass = Source.BasePass;
 				Item.bSpline = Source.bSpline;
-				Item.NumInstances = Source.SceneData.GetRunInstanceCount();
+				Item.NumInstances = Source.SceneData.GetInstanceCountOverride();
 			}
 			if (Pass != EMeshPipelinePass::ShadowDepth)
 			{
@@ -399,16 +399,23 @@ namespace Durin::RendererPrivate
 		const auto& Source = Group.front();
 		const auto& Data = Source.SceneData;
 		if (!Data.HasInstanceId()) return false;
+		const uint32 Override = Data.GetInstanceCountOverride();
 		const auto Count = Item.NumSourceDraws > 1 ? Item.NumSourceDraws
-			: std::max({1u, Data.GetRunInstanceCount(), Source.InstanceCount});
+			: Override ? Override : std::max(1u, Source.InstanceCount);
 		if (Ids.size() + uint64(Count) > UINT32_MAX / sizeof(uint32)) return false;
 		Item.PrimitiveIdBufferOffset = static_cast<uint32>(Ids.size());
 		if (Item.NumSourceDraws > 1)
 			for (const auto& Member : Group) Ids.push_back(Member.SceneData.InstanceId);
-		else if (!Data.Runs) Ids.insert(Ids.end(), Count, Data.InstanceId);
-		else for (const auto& Range : Data.Runs->Runs)
-			for (uint32 Offset = 0; Offset < Range.NumInstances; ++Offset)
-				Ids.push_back(Data.InstanceId + Range.FirstRelativeInstance + Offset);
+		else if (!Override) Ids.insert(Ids.end(), Count, Data.InstanceId);
+		else
+		{
+			Ids.resize(Ids.size() + Count);
+			auto Out = Ids.end() - Count;
+			Data.ForEachInstanceRange([&](uint32 First, uint32 Length) {
+				std::iota(Out, Out + Length, First);
+				Out += Length;
+			});
+		}
 		return true;
 	}
 

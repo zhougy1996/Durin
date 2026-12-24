@@ -27,6 +27,7 @@
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "Rendering/InstancedStaticMeshSceneProxy.h"
+#include "Rendering/InstancedStaticMeshRenderData.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "Backend/RHICompletionBackend.h"
 #include "DynamicRHI.h"
@@ -370,9 +371,9 @@ namespace
 			return Result;
 		}
 		auto Info(uint32 Index = 0) -> FPrimitiveSceneInfo& { return *(*Scene)->GetPrimitiveSceneInfos()[Index]; }
-		auto Dirty(EGPUSceneDirtyState Value) -> void
+		auto Dirty(EGPUSceneDirtyState Value, uint32 Index = 0) -> void
 		{
-			EnqueueRenderCommand("GPUSceneTest", [&, Value](FRHICommandListImmediate&) { Info().RequestGPUSceneUpdate(Value); });
+			EnqueueRenderCommand("GPUSceneTest", [&, Value, Index](FRHICommandListImmediate&) { Info(Index).RequestGPUSceneUpdate(Value); });
 			FlushRenderingCommands();
 		}
 		auto Request(FGPUScenePrimitiveHandle Handle, EGPUSceneDirtyState Value) -> bool
@@ -588,7 +589,9 @@ namespace
 			EXPECT_FLOAT_EQ(Primitive.Data[15][Axis], 2.f);
 		}
 		FInstanceSceneShaderData Instance;
+		EXPECT_EQ(Instance.GetActiveDeterminantSign(), 0);
 		ASSERT_TRUE(Instance.Build(17, 2, 24, {88}, Transform, Bounds));
+		EXPECT_EQ(Instance.GetActiveDeterminantSign(), -1);
 		EXPECT_EQ(std::bit_cast<uint32>(Instance.Data[16].x), 17u);
 		EXPECT_EQ(std::bit_cast<uint32>(Instance.Data[16].w), 24u);
 		EXPECT_EQ(std::bit_cast<uint32>(Instance.Data[17].y), 88u);
@@ -1083,6 +1086,12 @@ namespace
 			EXPECT_FALSE(Failed.WriteDynamicPrimitive(Rows[1]).HasInstanceId());
 			EXPECT_FALSE(Failed.Context);
 			Rows[1].CustomInstanceData = {};
+			// A dynamic row cannot stand for an entire persistent primitive.
+			ASSERT_TRUE(Failed.Bind(Context, 0, Rows.size()));
+			Rows[0].bFetchInstanceCountFromScene = true;
+			EXPECT_FALSE(Failed.WriteDynamicPrimitive(Rows[0]).HasInstanceId());
+			EXPECT_FALSE(Failed.Context);
+			Rows[0].bFetchInstanceCountFromScene = false;
 			FGPUSceneView Retry;
 			ASSERT_TRUE(BindBatches(Retry, Context, 0, Rows));
 			EXPECT_EQ(Retry.NumDynamicInstances, 2u);
@@ -1115,37 +1124,219 @@ namespace
         FlushRenderingCommands();
     }
 
+	TEST_F(FGPUSceneTests, PublishedRunsKeepStableOffsetsAcrossInactiveRowsAndReplacements)
+	{
+		const auto Inactive = Math::ScaleMatrix(FVector3(1e-40, 1e20, 1e20));
+		const auto Reversed = Math::ScaleMatrix(FVector3(-1.0, 1.0, 1.0));
+		const std::array Rows{
+			FInstanceSceneData{{60}, Reversed}, FInstanceSceneData{{30}}, FInstanceSceneData{{20}},
+			FInstanceSceneData{{40}, Inactive}, FInstanceSceneData{{10}, Inactive}, FInstanceSceneData{{50}}};
+		auto* Proxy = Add(1, FInstanceSceneDataBuffers::TryCreate(Rows));
+		Run();
+		const auto Published = Info().InstanceGroups;
+		ASSERT_TRUE(Published);
+		const auto& Forward = (*Published)[0];
+		ASSERT_EQ(Forward.GetPageRuns(0).size(), 2u);
+		EXPECT_EQ(Forward.NumRuns, 2u);
+		EXPECT_EQ(Forward.FirstRelativeInstance, 1u);
+		EXPECT_EQ(Forward.GetPageRuns(0)[0].LastRelativeInstance, 2u);
+		EXPECT_EQ(Forward.NumInstances, 3u);
+		EXPECT_EQ(Forward.GetPageRuns(0)[0].FirstRelativeInstance, 1u);
+		EXPECT_EQ(Forward.GetPageRuns(0)[0].GetNumInstances(), 2u);
+		EXPECT_EQ(Forward.GetPageRuns(0)[1].FirstRelativeInstance, 4u);
+		EXPECT_EQ(Forward.GetPageRuns(0)[1].GetNumInstances(), 1u);
+		ASSERT_EQ((*Published)[1].GetPageRuns(0).size(), 1u);
+		EXPECT_EQ(Forward.GetPageRuns(0).data() + Forward.GetPageRuns(0).size(), (*Published)[1].GetPageRuns(0).data());
+		EXPECT_EQ((*Published)[1].GetPageRuns(0).front().FirstRelativeInstance, 5u);
+
+		Proxy->Source = Sources({60, 30, 20, 40, 10, 50});
+		Dirty(EGPUSceneDirtyState::InstanceData);
+		Run();
+		EXPECT_FALSE(Info().InstanceGroups);
+		EXPECT_EQ(Info().DenseInstanceWinding, 1);
+		EXPECT_EQ(Forward.NumInstances, 3u);
+		EXPECT_EQ(Forward.GetPageRuns(0)[1].FirstRelativeInstance, 4u);
+
+		const std::array Empty{FInstanceSceneData{{10}, Inactive}, FInstanceSceneData{{20}, Inactive}};
+		Proxy->Source = FInstanceSceneDataBuffers::TryCreate(Empty);
+		Dirty(EGPUSceneDirtyState::InstanceData);
+		Run();
+		ASSERT_TRUE(Info().InstanceGroups);
+		for (const auto& Group : *Info().InstanceGroups)
+		{
+			EXPECT_TRUE(Group.GetPageRuns(0).empty());
+			EXPECT_EQ(Group.NumInstances, 0u);
+		}
+		const auto EmptyGroups = Info().InstanceGroups;
+		Dirty(EGPUSceneDirtyState::Transform);
+		Run();
+		EXPECT_EQ(Info().InstanceGroups, EmptyGroups);
+	}
+
+	TEST_F(FGPUSceneTests, SparseLayoutReuseDependsOnEachRelativeRow)
+	{
+		Add(1); // Nonzero base.
+		const auto Inactive = Math::ScaleMatrix(FVector3(1e-40, 1e20, 1e20));
+		const auto Mirror = Math::ScaleMatrix(FVector3(-1.0, 1.0, 1.0));
+		std::array Rows{FInstanceSceneData{{10}}, FInstanceSceneData{{20}, Inactive},
+			FInstanceSceneData{{30}, Mirror}, FInstanceSceneData{{40}}, FInstanceSceneData{{60}, Inactive}};
+		auto* Proxy = Add(2, FInstanceSceneDataBuffers::TryCreate(Rows));
+		Run();
+		const auto Original = Info(1).InstanceGroups;
+		ASSERT_TRUE(Original);
+		const auto Replace = [&] {
+			Proxy->Source = FInstanceSceneDataBuffers::TryCreate(Rows);
+			Dirty(EGPUSceneDirtyState::InstanceData, 1);
+			EXPECT_GT(Run().UploadBytes, 0u);
+			return Info(1).InstanceGroups;
+		};
+
+		// Stable IDs and transforms must still update while the run offsets stay valid.
+		Rows[3].Id = {50};
+		Rows[3].LocalToPrimitive = Math::TranslationMatrix(FVector3(1.0, 0.0, 0.0));
+		EXPECT_EQ(Replace(), Original);
+		const auto Index = Info(1).GetPersistentIndex();
+		EXPECT_FALSE((*Scene)->GPUScene->FindInstanceId(Index, {40}));
+		EXPECT_EQ((*Scene)->GPUScene->FindInstanceId(Index, {50}), Info(1).InstanceSceneDataOffset + 3);
+
+		// Preserve both run and instance counts while moving the hole, then the mirror.
+		std::swap(Rows[3].LocalToPrimitive, Rows[4].LocalToPrimitive);
+		const auto MovedHole = Replace();
+		ASSERT_TRUE(MovedHole);
+		EXPECT_NE(MovedHole, Original);
+		EXPECT_EQ((*MovedHole)[0].GetPageRuns(0).back().FirstRelativeInstance, 4u);
+		std::swap(Rows[4].LocalToPrimitive, Rows[2].LocalToPrimitive);
+		const auto MovedMirror = Replace();
+		ASSERT_TRUE(MovedMirror);
+		EXPECT_NE(MovedMirror, MovedHole);
+		EXPECT_EQ((*MovedMirror)[1].GetPageRuns(0).front().FirstRelativeInstance, 4u);
+		EXPECT_EQ((*Original)[0].GetPageRuns(0).front().FirstRelativeInstance, 0u);
+		EXPECT_EQ((*Original)[1].GetPageRuns(0).front().FirstRelativeInstance, 2u);
+	}
+
+	TEST_F(FGPUSceneTests, AlternatingWindingsFillBothSlicesAtTheInstanceLimit)
+	{
+		const auto Mirror = Math::ScaleMatrix(FVector3(-1.0, 1.0, 1.0));
+		std::vector<FInstanceSceneData> Rows;
+		for (uint32 Id = MaximumStaticMeshRenderInstances; Id > 0; --Id)
+			Rows.push_back({{Id}, Id % 2 ? FMatrix(1.0) : Mirror});
+		Add(1, FInstanceSceneDataBuffers::TryCreate(Rows));
+		Run();
+		ASSERT_TRUE(Info().InstanceGroups);
+		const auto& Groups = *Info().InstanceGroups;
+		for (uint32 Sign = 0; Sign < 2; ++Sign)
+		{
+			const auto& Group = Groups[Sign];
+			uint32 Index = 0;
+			Group.ForEachRun([&](const FMeshInstanceRun& Run) {
+				EXPECT_EQ(Run.FirstRelativeInstance, Index * 2 + Sign);
+				EXPECT_EQ(Run.GetNumInstances(), 1u);
+				++Index;
+			});
+			EXPECT_EQ(Index, MaximumStaticMeshRenderInstances / 2);
+			EXPECT_EQ(Group.NumInstances, Index);
+		}
+	}
+
+	TEST_F(FGPUSceneTests, SceneCountFollowsTheBoundPublicationWithoutOwningRuns)
+	{
+		Add(1); // Exercise a nonzero primitive base.
+		auto* Proxy = Add(2, Sources({30, 10, 20}));
+		FMeshBatch Mesh{.bFetchInstanceCountFromScene = true};
+		auto Resolve = [&] {
+			Run();
+			FGPUScenePrimitiveData Data;
+			EnqueueRenderCommand("ResolveSceneInstanceCount", [&](FRHICommandListImmediate&) {
+				FGPUSceneDynamicContext Context{(*Scene)->GPUScene};
+				FGPUSceneView View;
+				ASSERT_TRUE(View.Bind(Context, (*Scene)->GPUScene->GetPersistentRevision()));
+				Data = View.GetPersistentInstance(Info(1), Mesh);
+			});
+			FlushRenderingCommands();
+			return Data;
+		};
+		const auto Initial = Resolve();
+		ASSERT_FALSE(Info(1).InstanceGroups);
+		EXPECT_GT(Initial.InstanceId, 0u);
+		EXPECT_EQ(Initial.GetInstanceCountOverride(), 3u);
+		EXPECT_FALSE(Initial.Runs);
+		EXPECT_FALSE(Initial.FitsInstanceCount(Initial.InstanceId + 2));
+		Proxy->Source = Sources({10});
+		Dirty(EGPUSceneDirtyState::InstanceData, 1);
+		const auto Smaller = Resolve();
+		EXPECT_EQ(Smaller.GetInstanceCountOverride(), 1u);
+		EXPECT_EQ(Initial.GetInstanceCountOverride(), 3u);
+		EXPECT_FALSE(Info(1).InstanceGroups);
+
+		const auto Mirror = Math::ScaleMatrix(FVector3(-1.0, 1.0, 1.0));
+		const std::array Mixed{FInstanceSceneData{{10}}, FInstanceSceneData{{20}}, FInstanceSceneData{{30}, Mirror}};
+		Proxy->Source = FInstanceSceneDataBuffers::TryCreate(Mixed);
+		Dirty(EGPUSceneDirtyState::InstanceData, 1);
+		EXPECT_FALSE(Resolve().HasInstanceId());
+		ASSERT_TRUE(Info(1).InstanceGroups);
+		const auto& Groups = *Info(1).InstanceGroups;
+		ASSERT_EQ(Groups[0].GetPageRuns(0).size(), 1u);
+		EXPECT_EQ(Groups[0].GetPageRuns(0).front().GetNumInstances(), 2u);
+		ASSERT_EQ(Groups[1].GetPageRuns(0).size(), 1u);
+		EXPECT_EQ(Groups[1].GetPageRuns(0).front().FirstRelativeInstance, 2u);
+
+		const std::array Reversed{FInstanceSceneData{{20}, Mirror}, FInstanceSceneData{{10}, Mirror}};
+		Proxy->Source = FInstanceSceneDataBuffers::TryCreate(Reversed);
+		Dirty(EGPUSceneDirtyState::InstanceData, 1);
+		EXPECT_FALSE(Resolve().HasInstanceId());
+		EXPECT_FALSE(Info(1).InstanceGroups);
+		Mesh.Winding = -1;
+		EXPECT_EQ(Resolve().GetInstanceCountOverride(), 2u);
+	}
+
 	TEST_F(FGPUSceneTests, PersistentRunsPreserveDrawOrderWithoutDynamicAllocation)
 	{
 		Add(1, Sources({10, 20, 30, 40}));
 		EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
 			FGPUSceneDynamicContext Context{(*Scene)->GPUScene};
-			auto Runs = std::make_shared<FMeshInstanceRuns>();
-			Runs->Runs = {{2, 3}, {0, 1}};
-			Runs->NumInstances = 4;
-			const FMeshBatch Mesh{.InstanceRuns = Runs};
+			const auto MakeRuns = [](uint32 FirstCount) {
+				auto Owner = FMeshInstanceGroups::Create<1>(1u, std::array{FirstCount + 1, 0u}, [&](uint32) {
+					return FMeshInstanceRunPage(std::array{2u, 0u}, [&](uint32, auto Slice) {
+						Slice[0] = {2, FirstCount + 1};
+						Slice[1] = {0, 0};
+					});
+				});
+				return std::shared_ptr<const FMeshInstanceRuns>(Owner, &(*Owner)[0]);
+			};
 			FMeshDrawCommandPassSet Resolved;
 			ASSERT_TRUE(Resolved.GPUSceneView.Bind(Context, (*Scene)->GPUScene->GetPersistentRevision()));
-			EXPECT_FALSE(Resolved.GPUSceneView.GetPersistentInstance(Info(), Mesh).HasInstanceId());
-			Runs->Runs[0].NumInstances = 2;
-			Runs->NumInstances = 3;
+			EXPECT_FALSE(Resolved.GPUSceneView.GetPersistentInstance(Info(), {.InstanceRuns = MakeRuns(3)}).HasInstanceId());
+			EXPECT_FALSE(Resolved.GPUSceneView.GetPersistentInstance(Info(), {.InstanceRuns = MakeRuns(0)}).HasInstanceId());
+			const auto Runs = MakeRuns(2);
+			const FMeshBatch Mesh{.InstanceRuns = Runs};
 			using namespace RendererPrivate;
 			// A direct pass consumes both ranges and individual ISM draws in source order.
 			auto& Commands = Executor.GetImmediateCommandList();
 			FRDGBuilder SetupGraph;
 			ASSERT_TRUE(Context.Upload(SetupGraph));
 			const auto Data = Resolved.GPUSceneView.GetPersistentInstance(Info(), Mesh);
-			EXPECT_EQ(Data.GetRunInstanceCount(), 3u);
+			EXPECT_EQ(Data.GetInstanceCountOverride(), 3u);
 			EXPECT_EQ(Data.Runs, Runs);
+			EXPECT_EQ(Data.SceneInstanceCount, 4u);
+			EXPECT_TRUE(Data.FitsInstanceCount(4));
+			EXPECT_FALSE(Data.FitsInstanceCount(3));
 			EXPECT_EQ(Resolved.GPUSceneView.NumDynamicInstances, 0u);
 			EXPECT_EQ(Context.GetGPUScene().GetInstanceSceneData().size(), 4u);
 			FMeshDrawCommand Command;
 			Command.bCached = Command.bFinalized = true;
 			auto& Pass = Resolved.Get(EMeshPipelinePass::GBuffer);
 			Pass.AddCachedMeshDrawCommand(Command, {}, Pass.AddInstance({.SceneData = Data}));
+			const auto Dense = Resolved.GPUSceneView.GetPersistentInstance(Info(), {.bFetchInstanceCountFromScene = true});
+			ASSERT_EQ(Dense.GetInstanceCountOverride(), 4u);
+			EXPECT_FALSE(Dense.Runs);
+			EXPECT_TRUE(Dense.FitsInstanceCount(4));
+			EXPECT_FALSE(Dense.FitsInstanceCount(3));
+			EXPECT_FALSE(Resolved.GPUSceneView.GetPersistentInstance(Info(),
+				{.bFetchInstanceCountFromScene = true, .InstanceRuns = Runs}).HasInstanceId());
 			for (uint32 Id : {40u, 20u})
 				Pass.AddCachedMeshDrawCommand(Command, {}, Pass.AddInstance({.SceneData =
 					Resolved.GPUSceneView.GetPersistentInstance(Info(), {.InstanceSceneDataId = {Id}})}));
+			Pass.AddCachedMeshDrawCommand(Command, {}, Pass.AddInstance({.SceneData = Dense}));
 			ASSERT_TRUE(SetupMeshDrawCommands(SetupGraph, Resolved, Context, false, 4));
 
 			// Both unavailable preparation and rejected admission must preserve the sparse shadow IDs.
@@ -1189,9 +1380,11 @@ namespace
 			ASSERT_TRUE(Params.InstanceIds[Params.Direct].operator->());
 			EXPECT_TRUE(Pass.GetSetupTask().IsValid());
 			EXPECT_TRUE(Pass.GetSetupTask().IsCompleted());
-			ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 3u);
+			ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 4u);
 			EXPECT_EQ(Pass.GetMeshDrawCommands()[1].PrimitiveIdBufferOffset, 3u);
 			EXPECT_EQ(Pass.GetMeshDrawCommands()[2].PrimitiveIdBufferOffset, 4u);
+			EXPECT_EQ(Pass.GetMeshDrawCommands()[3].PrimitiveIdBufferOffset, 5u);
+			EXPECT_EQ(Pass.GetMeshDrawCommands()[3].NumInstances, 4u);
 			EXPECT_EQ(Pass.GetMeshDrawCommands()[0].InstanceIdStream, FInstanceCullingDrawParams::Direct);
 			EXPECT_EQ(Pass.GetMeshDrawCommands()[0].PrimitiveIdBufferOffset, 0u);
 			FBufferRHIRef Extracted;
@@ -1201,7 +1394,7 @@ namespace
 			ASSERT_TRUE(Extracted);
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			const auto Base = Info().InstanceSceneDataOffset;
-			const std::array Expected{Base + 2, Base + 3, Base, Base + 3, Base + 1};
+			const std::array Expected{Base + 2, Base + 3, Base, Base + 3, Base + 1, Base, Base + 1, Base + 2, Base + 3};
 			const auto ExpectedShadow = std::as_bytes(std::span(Expected).first(3));
 			for (const auto& Buffer : ShadowExtracted)
 			{
@@ -3086,6 +3279,208 @@ namespace
 		EXPECT_TRUE((*Scene)->GetPrimitiveSceneInfos().empty());
 	}
 
+	TEST_F(FGPUSceneTests, FragmentedUpdatesShareUnchangedPagesWithoutRetainingOldSnapshots)
+	{
+		const FPrimitiveComponentId Id{1};
+		const FMatrix Identity(1.0);
+		const auto Mirror = Math::ScaleMatrix(FVector3(-1.0, 1.0, 1.0));
+		const auto Hole = Math::ScaleMatrix(FVector3(1e-40, 1e20, 1e20));
+		std::vector<FStaticMeshRenderInstance> Rows(1024);
+		for (uint32 I = 0; I < Rows.size(); ++I)
+			Rows[I] = {I + 1, I % 2 ? Mirror : Identity};
+		FSceneInterfaceTestAccess::AddPrimitiveProxy(**Scene, Id,
+			std::make_unique<FInstancedStaticMeshSceneProxy>(nullptr, std::vector<FMaterialRenderProxy*>{},
+				FStaticMeshRenderInstances::TryCreate(Rows).value()), Identity);
+		Run();
+		auto Patch = [&](uint32 First, uint32 End, const FMatrix& Matrix) {
+			FInstanceDataDelta Changes;
+			for (uint32 I = First; I < End; ++I)
+			{
+				Rows[I].LocalToPrimitive = Matrix;
+				Changes.Transforms.push_back({{I + 1}, Matrix});
+			}
+			(*Scene)->UpdatePrimitiveInstances(Id, std::move(Changes));
+			Run();
+		};
+		// Compare the paged output with a scalar traversal, including exact run boundaries.
+		auto Verify = [&] {
+			ASSERT_TRUE(Info().InstanceGroups);
+			for (uint32 Sign = 0; Sign < 2; ++Sign)
+			{
+				const auto& Group = (*Info().InstanceGroups)[Sign];
+				const auto& Matrix = Sign ? Mirror : Identity;
+				uint32 Cursor = 0, Count = 0;
+				Group.ForEachRun([&](const FMeshInstanceRun& Run) {
+					while (Cursor < Rows.size() && Rows[Cursor].LocalToPrimitive != Matrix) ++Cursor;
+					const uint32 Start = Cursor;
+					while (Cursor < Rows.size() && Rows[Cursor].LocalToPrimitive == Matrix) ++Cursor;
+					EXPECT_EQ(Run.FirstRelativeInstance, Start);
+					EXPECT_EQ(Run.GetNumInstances(), Cursor - Start);
+					Count += Cursor - Start;
+				});
+				for (; Cursor < Rows.size(); ++Cursor) EXPECT_NE(Rows[Cursor].LocalToPrimitive, Matrix);
+				EXPECT_EQ(Count, Group.NumInstances);
+			}
+		};
+		std::weak_ptr<const FMeshInstanceGroups> Previous = Info().InstanceGroups;
+		{
+			const auto Snapshot = Info().InstanceGroups;
+			ASSERT_TRUE(Snapshot);
+			ASSERT_GT(Snapshot->GetPages().size(), 2u);
+			Patch(1, 2, Identity);
+			Verify();
+			const auto& Current = (*Info().InstanceGroups)[0];
+			EXPECT_NE(Current.GetPageRuns(0).data(), (*Snapshot)[0].GetPageRuns(0).data());
+			EXPECT_EQ(Current.GetPageRuns(1).data(), (*Snapshot)[0].GetPageRuns(1).data());
+			EXPECT_EQ((*Snapshot)[0].GetPageRuns(0).front().GetNumInstances(), 1u);
+			EXPECT_EQ(Current.GetPageRuns(0).front().GetNumInstances(), 3u);
+		}
+		EXPECT_TRUE(Previous.expired());
+		Patch(127, 513, Mirror);
+		Verify();
+		Patch(384, 385, Hole);
+		Verify();
+		Patch(384, 385, Mirror);
+		Verify();
+		Patch(127, 128, Identity);
+		Verify();
+		Patch(0, 900, Identity);
+		Verify();
+		EXPECT_EQ(Info().InstanceGroups->GetPages().size(), 1u);
+		FSceneInterfaceTestAccess::RemovePrimitiveProxy(**Scene, Id);
+		Run();
+	}
+
+	TEST_F(FGPUSceneTests, TransformDeltasJoinRunsAcrossBlocksAndKeepOldSlicesAlive)
+	{
+		const FPrimitiveComponentId Id{2};
+		const FMatrix Identity(1.0);
+		const auto Mirror = Math::ScaleMatrix(FVector3(-1.0, 1.0, 1.0));
+		const auto Inactive = Math::ScaleMatrix(FVector3(1e-40, 1e20, 1e20));
+		std::vector<FStaticMeshRenderInstance> Rows(193);
+		for (uint32 I = 0; I < Rows.size(); ++I) Rows[I].Id = 193 - I;
+		Add(1); // Relative blocks start at a nonzero physical offset.
+		FSceneInterfaceTestAccess::AddPrimitiveProxy(**Scene, Id,
+			std::make_unique<FInstancedStaticMeshSceneProxy>(nullptr, std::vector<FMaterialRenderProxy*>{},
+				FStaticMeshRenderInstances::TryCreate(Rows).value()), Identity);
+		Run();
+		auto& Primitive = Info(1);
+		EXPECT_EQ(Primitive.DenseInstanceWinding, 1);
+		auto Patch = [&](std::initializer_list<FInstanceTransformUpdate> Changes) {
+			(*Scene)->UpdatePrimitiveInstances(Id, FInstanceDataDelta{.Transforms = Changes});
+			Run();
+			return Primitive.InstanceGroups;
+		};
+		// The first run spans three complete blocks, including bit 63 of each.
+		const auto Tail = Patch({{{193}, Mirror}});
+		ASSERT_TRUE(Tail);
+		ASSERT_EQ((*Tail)[0].GetPageRuns(0).size(), 1u);
+		EXPECT_EQ((*Tail)[0].GetPageRuns(0).front().GetNumInstances(), 192u);
+		EXPECT_EQ((*Tail)[1].NumInstances, 1u);
+		const auto Split = Patch({{{64}, Mirror}, {{65}, Mirror}, {{128}, Inactive}});
+		ASSERT_TRUE(Split);
+		ASSERT_EQ((*Split)[0].GetPageRuns(0).size(), 3u);
+		ASSERT_EQ((*Split)[1].GetPageRuns(0).size(), 2u);
+		EXPECT_EQ((*Split)[1].GetPageRuns(0)[0].FirstRelativeInstance, 63u);
+		EXPECT_EQ((*Split)[1].GetPageRuns(0)[0].GetNumInstances(), 2u);
+		EXPECT_EQ((*Split)[0].GetPageRuns(0)[1].GetNumInstances(), 62u);
+		EXPECT_EQ((*Split)[0].GetPageRuns(0)[2].FirstRelativeInstance, 128u);
+		EXPECT_EQ((*Split)[0].GetPageRuns(0)[2].GetNumInstances(), 64u);
+		EXPECT_TRUE(Primitive.bHasInactiveInstances);
+		const auto Joined = Patch({{{64}, Identity}, {{65}, Identity}, {{128}, Identity}});
+		ASSERT_TRUE(Joined);
+		EXPECT_EQ((*Joined)[0].GetPageRuns(0).front().GetNumInstances(), 192u);
+		EXPECT_FALSE(Primitive.bHasInactiveInstances);
+		EXPECT_FALSE(Patch({{{193}, Identity}}));
+		EXPECT_EQ(Primitive.DenseInstanceWinding, 1);
+		EXPECT_EQ((*Split)[1].GetPageRuns(0)[0].GetNumInstances(), 2u);
+		EXPECT_EQ((*Tail)[0].GetPageRuns(0).front().GetNumInstances(), 192u);
+		FSceneInterfaceTestAccess::RemovePrimitiveProxy(**Scene, Id);
+		Run();
+	}
+
+	TEST_F(FGPUSceneTests, TransformDeltasPreserveOrderBoundsAndSparseSelection)
+	{
+		FStaticMeshRenderData Mesh;
+		Mesh.LocalBounds = FBox(FVector3(-1.0), FVector3(1.0));
+		const FPrimitiveComponentId Id{1};
+		const auto Translation = [](double X) { return Math::TranslationMatrix(FVector3(X, 0.0, 0.0)); };
+		const auto Mirror = Math::ScaleMatrix(FVector3(-1.0, 1.0, 1.0));
+		std::vector<FStaticMeshRenderInstance> Rows(130);
+		for (uint32 I = 0; I < Rows.size(); ++I) Rows[I].Id = 130 - I;
+		Rows.front().LocalToPrimitive = Translation(20.0) * Mirror;
+		Rows.back().LocalToPrimitive = Translation(10.0);
+		FSceneInterfaceTestAccess::AddPrimitiveProxy(**Scene, Id,
+			std::make_unique<FInstancedStaticMeshSceneProxy>(&Mesh, std::vector<FMaterialRenderProxy*>{},
+				FStaticMeshRenderInstances::TryCreate(Rows).value()), FMatrix(1.0));
+		auto Packs = [&] {
+			uint64 Count = 0;
+			EnqueueRenderCommand("ReadInstancePacks", [&](FRHICommandListImmediate&) {
+				Count = (*Scene)->GPUScene->GetStatistics().CPUInstanceTransformPacks;
+			});
+			FlushRenderingCommands();
+			return Count;
+		};
+		auto Move = [&](uint32 Key, const FMatrix& Matrix) {
+			(*Scene)->UpdatePrimitiveInstances(Id, FInstanceDataDelta{.Transforms = {{{Key}, Matrix}}});
+		};
+		Run();
+		const auto Before = Packs();
+		const auto Offset = Info().InstanceSceneDataOffset;
+		const auto Groups = Info().InstanceGroups;
+		ASSERT_TRUE(Groups);
+		EXPECT_EQ(Info().GetLocalBounds().Max.x, 21.0);
+		Move(999, Translation(5.0));
+		Move(1, FMatrix(0.0));
+		Move(130, Rows.front().LocalToPrimitive);
+		EXPECT_EQ(Run().UploadBytes, 0u);
+		EXPECT_EQ(Packs(), Before);
+
+		FPrimitiveCustomData Tint;
+		Tint.Values[5] = 2.f;
+		(*Scene)->UpdatePrimitiveInstances(Id, FInstanceDataDelta{
+			.Transforms = {{{130}, Translation(4.0) * Mirror}}, .CustomData = {{{1}, Tint}}});
+		EXPECT_EQ(Run().UploadBytes, sizeof(FPrimitiveSceneShaderData) + sizeof(FInstanceSceneShaderData) + sizeof(Tint));
+		EXPECT_EQ(Packs(), Before + 1);
+		EXPECT_EQ(Info().GetLocalBounds().Max.x, 11.0);
+		EXPECT_EQ(Info().InstanceGroups, Groups);
+		EXPECT_EQ((*Scene)->GPUScene->GetInstancePayloadData()[Offset], Tint);
+		EXPECT_FLOAT_EQ((*Scene)->GPUScene->GetInstanceSceneData()[Offset + 129].Data[12].x, 4.f);
+
+		Move(1, Translation(-8.0));
+		Move(130, Translation(5.0));
+		Run();
+		EXPECT_EQ(Packs(), Before + 3);
+		EXPECT_EQ(Info().DenseInstanceWinding, 1);
+		EXPECT_FALSE(Info().InstanceGroups);
+		EXPECT_EQ(Info().GetLocalBounds().Min.x, -9.0);
+		EXPECT_EQ(Info().GetLocalBounds().Max.x, 6.0);
+		EXPECT_EQ((*Groups)[1].GetPageRuns(0).front().FirstRelativeInstance, 129u);
+		Move(1, Math::ScaleMatrix(FVector3(1e-40, 1e20, 1e20)));
+		Run();
+		EXPECT_TRUE(Info().bHasInactiveInstances);
+		ASSERT_TRUE(Info().InstanceGroups);
+		EXPECT_EQ((*Info().InstanceGroups)[0].GetPageRuns(0).front().FirstRelativeInstance, 1u);
+		Move(1, Mirror);
+		Run();
+		EXPECT_FALSE(Info().bHasInactiveInstances);
+		EXPECT_EQ(Packs(), Before + 5);
+
+		Move(130, Translation(99.0));
+		Rows.resize(1);
+		Rows.front().Id = 10;
+		(*Scene)->UpdatePrimitiveInstances(Id, FStaticMeshRenderInstances::TryCreate(Rows).value());
+		Move(10, Translation(7.0));
+		Run();
+		EXPECT_EQ(Packs(), Before + 6);
+		EXPECT_EQ(Info().NumInstanceSceneDataEntries, 1u);
+		EXPECT_EQ(Info().GetLocalBounds().Max.x, 8.0);
+		Move(10, Translation(20.0));
+		FSceneInterfaceTestAccess::RemovePrimitiveProxy(**Scene, Id);
+		Run();
+		EXPECT_EQ(Packs(), Before + 6);
+	}
+
 	TEST_F(FGPUSceneTests, CustomRowsFollowStableIdsAcrossReplacementAndSceneReuse)
 	{
 		FStaticMeshRenderData Mesh;
@@ -3100,7 +3495,7 @@ namespace
 		auto Edit = [&](uint32 Key, float Value) {
 			FInstanceCustomDataUpdate Update{{Key}};
 			Update.Data.Values[5] = Value;
-			(*Scene)->UpdatePrimitiveInstances(Id, std::vector{Update});
+			(*Scene)->UpdatePrimitiveInstances(Id, FInstanceDataDelta{.CustomData = {Update}});
 		};
 		auto Read = [&](uint32 Relative) {
 			return (*Scene)->GPUScene->GetInstancePayloadData()[Info().InstanceSceneDataOffset + Relative].Values[5];

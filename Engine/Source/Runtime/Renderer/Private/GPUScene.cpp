@@ -56,12 +56,30 @@ namespace Durin
 			}
 			auto IsDirty() const -> bool { return !Indices.empty(); }
 		};
+		struct FInstanceBlock
+		{
+			static constexpr uint32 Width = 64;
+			std::array<uint64, 2> Masks{};
+
+			auto Set(uint32 Offset, int8 Winding, bool bActive) -> bool
+			{
+				const uint64 Bit = uint64(1) << Offset;
+				const auto Old = Masks;
+				// Neither bit means inactive. Both bits keep a packed zero winding
+				// distinguishable from a hole until it becomes drawable again.
+				Masks[0] = (Masks[0] & ~Bit) | (bActive && Winding >= 0 ? Bit : 0);
+				Masks[1] = (Masks[1] & ~Bit) | (bActive && Winding <= 0 ? Bit : 0);
+				return Masks != Old;
+			}
+		};
 		struct FEntry
 		{
 			FPrimitiveSceneInfo* Info = nullptr;
 			uint64 Generation = 0;
 			uint8 DirtyState = 0;
+			uint32 TransformBatch = INDEX_NONE_U32;
 			std::vector<uint32> InstanceIds;
+			std::unique_ptr<FInstanceBlock[]> InstanceBlocks;
 			auto WillRefreshInstances() const -> bool
 			{
 				return DirtyState && DirtyState != static_cast<uint8>(EGPUSceneDirtyState::PrimitiveCustomData);
@@ -82,6 +100,7 @@ namespace Durin
 		std::vector<FPrimitiveCustomData> Payload;
 		FDirtyRecords PrimitiveDirty, InstanceDirty, PayloadDirty;
 		std::vector<FQueuedUpdate> PrimitivesToUpdate;
+		std::vector<std::vector<uint32>> TransformBatches;
 		std::vector<FFreeRange> FreePrimitives, FreeInstances;
 		FBufferRHIRef PrimitiveBuffer, InstanceBuffer, PayloadBuffer;
 		uint32 CommittedNumPrimitives = 0, CommittedNumInstances = 0;
@@ -140,12 +159,200 @@ namespace Durin
 			}
 			Info.InstanceSceneDataOffset = INDEX_NONE_U32;
 			Info.NumInstanceSceneDataEntries = 0;
+			Entries[Info.GetPersistentIndex().Index].InstanceBlocks.reset();
+			Info.bHasInactiveInstances = false;
+			Info.DenseInstanceWinding = 0;
+			Info.InstanceGroups.reset();
 		}
-		auto Refresh(FPrimitiveSceneInfo& Info, uint8 Dirty) -> void
+		// Full refresh and transform deltas update the same relative-row masks.
+		// Only the render thread sees them. A published run array is never edited.
+		struct FInstanceGroupBuilder
+		{
+			FPrimitiveSceneInfo& Info;
+			std::unique_ptr<FInstanceBlock[]>& Blocks;
+			int8 Dense;
+			uint64 ChangedBlocks = 0;
+
+			static constexpr uint32 Width = FInstanceBlock::Width;
+			static_assert(MaximumStaticMeshRenderInstances <= 64 * Width);
+			static constexpr uint32 BlocksPerPage = 2;
+			static constexpr uint32 MaxPages = (MaximumStaticMeshRenderInstances + Width * BlocksPerPage - 1) / (Width * BlocksPerPage);
+			auto NumBlocks() const -> uint32 { return (Info.NumInstanceSceneDataEntries + Width - 1) / Width; }
+
+			auto Set(uint32 Id, int8 Winding, bool bActive) -> void
+			{
+				const uint32 Count = Info.NumInstanceSceneDataEntries;
+				if (Count == 1)
+				{
+					Info.DenseInstanceWinding = bActive ? Winding : 0;
+					Info.bHasInactiveInstances = !bActive;
+					return;
+				}
+				if (!Blocks)
+				{
+					// The first row seeds a full refresh. Deltas start with the published sign.
+					if (!Dense && bActive) Dense = Winding;
+					if (Dense && bActive && Dense == Winding) return;
+					Blocks = std::make_unique<FInstanceBlock[]>(NumBlocks());
+					if (Dense)
+					{
+						for (uint32 I = 0; I < NumBlocks(); ++I)
+						{
+							const uint32 Valid = std::min(Width, Count - I * Width);
+							Blocks[I].Masks[Dense < 0] = UINT64_MAX >> (Width - Valid);
+						}
+					}
+					ChangedBlocks = UINT64_MAX;
+				}
+				if (Blocks[Id / Width].Set(Id % Width, Winding, bActive))
+					ChangedBlocks |= uint64(1) << (Id / Width);
+			}
+
+			auto Publish() const -> void
+			{
+				if (Info.NumInstanceSceneDataEntries <= 1) return;
+				if (!Blocks)
+				{
+					Info.DenseInstanceWinding = Dense;
+					Info.bHasInactiveInstances = false;
+					return;
+				}
+				if (!ChangedBlocks) return;
+
+				std::array<uint32, 2> RunCounts{}, InstanceCounts{};
+				std::array<std::array<uint32, 2>, MaxPages> PageCounts{};
+				std::array<uint64, 2> Carry{};
+				uint32 Active = 0;
+				bool bDisabled = false;
+				for (uint32 I = 0; I < NumBlocks(); ++I)
+				{
+					const auto& Masks = Blocks[I].Masks;
+					Active += std::popcount(Masks[0] | Masks[1]);
+					bDisabled |= (Masks[0] & Masks[1]) != 0;
+					for (uint32 Sign = 0; Sign < 2; ++Sign)
+					{
+						const uint64 Bits = Masks[Sign];
+						InstanceCounts[Sign] += std::popcount(Bits);
+						// A run starts at a set bit whose predecessor was clear.
+						const uint32 Starts = std::popcount(Bits & ~((Bits << 1) | Carry[Sign]));
+						RunCounts[Sign] += Starts;
+						PageCounts[I / BlocksPerPage][Sign] += Starts;
+						Carry[Sign] = Bits >> (Width - 1);
+					}
+				}
+				Info.bHasInactiveInstances = Active != Info.NumInstanceSceneDataEntries;
+				Info.DenseInstanceWinding = 0;
+				const auto Previous = std::move(Info.InstanceGroups);
+				if (bDisabled) return;
+				if (!Info.bHasInactiveInstances && (!InstanceCounts[0] || !InstanceCounts[1]))
+				{
+					Info.DenseInstanceWinding = InstanceCounts[0] ? 1 : -1;
+					Blocks.reset();
+					return;
+				}
+
+				// Short selections stay contiguous. Large fragmented selections can
+				// replace a page without copying the remainder of the snapshot.
+				const uint32 PageCount = (NumBlocks() + BlocksPerPage - 1) / BlocksPerPage;
+				bool bPaged = RunCounts[0] + RunCounts[1] > 256;
+				if (bPaged && Previous)
+				{
+					// Scattered changes touching every page cannot share any payload.
+					bPaged = false;
+					for (uint32 Index = 0; Index < PageCount; ++Index)
+					{
+						constexpr uint64 PageMask = (uint64(1) << BlocksPerPage) - 1;
+						if (!(ChangedBlocks & (PageMask << (Index * BlocksPerPage))))
+						{
+							bPaged = true;
+							break;
+						}
+					}
+				}
+				const auto BuildPage = [&](uint32 Index) {
+					const uint32 Begin = Index * BlocksPerPage;
+					const uint32 End = bPaged ? std::min(Begin + BlocksPerPage, NumBlocks()) : NumBlocks();
+					if (bPaged && Previous && Previous->GetPages().size() == PageCount)
+					{
+						const auto& Page = Previous->GetPages()[Index];
+						if (CanReuse(Page, Begin, End)) return Page;
+					}
+					return FMeshInstanceRunPage(bPaged ? PageCounts[Index] : RunCounts,
+						[&](uint32 Sign, std::span<FMeshInstanceRun> Runs) { WriteRuns(Sign, Begin, End, Runs); });
+				};
+				if (!bPaged) Info.InstanceGroups = FMeshInstanceGroups::Create<1>(1, InstanceCounts, BuildPage);
+				else if (PageCount <= 8) Info.InstanceGroups = FMeshInstanceGroups::Create<8>(PageCount, InstanceCounts, BuildPage);
+				else if (PageCount <= 16) Info.InstanceGroups = FMeshInstanceGroups::Create<16>(PageCount, InstanceCounts, BuildPage);
+				else Info.InstanceGroups = FMeshInstanceGroups::Create<MaxPages>(PageCount, InstanceCounts, BuildPage);
+			}
+
+			auto CanReuse(const FMeshInstanceRunPage& Page, uint32 Begin, uint32 End) const -> bool
+			{
+				// The predecessor controls whether the first bit starts a run.
+				const uint32 First = Begin ? Begin - 1 : 0;
+				const uint64 Pending = ChangedBlocks >> First;
+				if (!Pending) return true;
+				const uint32 Changed = First + std::countr_zero(Pending);
+				if (Changed < End) return false;
+				// A run belongs to the page containing its start. A later edit
+				// can shorten it or extend it at the first previously clear bit.
+				for (uint32 Sign = 0; Sign < 2; ++Sign)
+				{
+					const auto Runs = Page.GetRuns(Sign);
+					if (!Runs.empty() && Runs.back().LastRelativeInstance + 1 >= Changed * Width)
+						return false;
+				}
+				return true;
+			}
+
+			auto WriteRuns(uint32 Sign, uint32 Begin, uint32 End, std::span<FMeshInstanceRun> Runs) const -> void
+			{
+				uint32 Written = 0;
+				for (uint32 I = Begin; I < End; ++I)
+				{
+					uint64 Bits = Blocks[I].Masks[Sign];
+					// Skip a leading fragment owned by an earlier page, even
+					// when it spans multiple complete words.
+					if (!Written && I && (Blocks[I - 1].Masks[Sign] >> (Width - 1))) Bits &= Bits + 1;
+					while (Bits)
+					{
+						const uint32 First = std::countr_zero(Bits);
+						const uint32 Length = std::countr_one(Bits >> First);
+						const uint32 Id = I * Width + First;
+						if (!First && Written && Runs[Written - 1].LastRelativeInstance + 1 == Id)
+							Runs[Written - 1].LastRelativeInstance += Length;
+						else
+							Runs[Written++] = {Id, Id + Length - 1};
+						// Carry through and clear the lowest consecutive set bits.
+						Bits &= Bits + (uint64(1) << First);
+					}
+				}
+				check(Written == Runs.size());
+				auto& Last = Runs.back();
+				for (uint32 I = End; I < NumBlocks() && Last.LastRelativeInstance + 1 == I * Width; ++I)
+					Last.LastRelativeInstance += std::countr_one(Blocks[I].Masks[Sign]);
+			}
+		};
+
+		auto PackInstance(FInstanceGroupBuilder& Builder, const FInstanceSceneDataBuffers& Source, uint32 RelativeId)
+			-> FInstanceSceneShaderData
+		{
+			const auto& Info = Builder.Info;
+			const auto& World = Source.GetWorldByRelativeId(RelativeId);
+			const uint32 Index = Info.InstanceSceneDataOffset + RelativeId;
+			FInstanceSceneShaderData Packed;
+			Packed.Build(Info.GetPersistentIndex().Index, RelativeId, Index * (PrimitiveCustomDataFloatCount / 4),
+				Source.GetByRelativeId(RelativeId).Id, World.LocalToWorld, World.Bounds);
+			Builder.Set(RelativeId, World.Winding, Packed.IsActive());
+			++Statistics.CPUInstanceTransformPacks;
+			return Packed;
+		}
+
+		auto Refresh(FPrimitiveSceneInfo& Info, uint8 Dirty, std::span<const uint32> TransformRows) -> void
 		{
 			const uint32 PrimitiveIndex = Info.GetPersistentIndex().Index;
 			const auto& Proxy = Info.GetProxy();
-			if (Dirty == static_cast<uint8>(EGPUSceneDirtyState::PrimitiveCustomData))
+			if (TransformRows.empty() && Dirty == static_cast<uint8>(EGPUSceneDirtyState::PrimitiveCustomData))
 			{
 				auto Updated = Primitives[PrimitiveIndex];
 				if (Updated.IsActive()) Updated.SetCustomData(Proxy.GetCustomPrimitiveData());
@@ -176,7 +383,15 @@ namespace Durin
 				.WorldBounds(Info.GetWorldBounds()).CustomPrimitiveData(Proxy.GetCustomPrimitiveData())
 				.InstanceSceneData(Info.InstanceSceneDataOffset, Count).Build(Proxy.GetLocalToWorld());
 			Store(Primitives, PrimitiveDirty, PrimitiveIndex, Primitive.value_or(FPrimitiveSceneShaderData{}));
-			Info.bHasInactiveInstances = false;
+			FInstanceGroupBuilder Builder{Info, Entries[PrimitiveIndex].InstanceBlocks,
+				TransformRows.empty() ? int8(0) : Info.DenseInstanceWinding};
+			if (!TransformRows.empty())
+			{
+				for (uint32 Id : TransformRows)
+					Store(Instances, InstanceDirty, Info.InstanceSceneDataOffset + Id, PackInstance(Builder, *Source, Id));
+				Builder.Publish();
+				return;
+			}
 			for (uint32 RelativeId = 0; RelativeId < Count; ++RelativeId)
 			{
 				const uint32 Index = Info.InstanceSceneDataOffset + RelativeId;
@@ -187,18 +402,19 @@ namespace Durin
 					const auto& Item = Source->GetByRelativeId(RelativeId);
 					SourceIds[RelativeId] = Item.Id.Id;
 					Store(Payload, PayloadDirty, Index, Item.CustomData);
-					const auto& World = Source->GetWorldByRelativeId(RelativeId);
-					Packed.Build(PrimitiveIndex, RelativeId, PayloadOffset, Item.Id, World.LocalToWorld, World.Bounds);
+					Packed = PackInstance(Builder, *Source, RelativeId);
 				}
 				else
 				{
 					SourceIds[RelativeId] = 0;
 					Store(Payload, PayloadDirty, Index, Proxy.GetDefaultInstanceCustomData());
 					Packed = FInstanceSceneShaderData::FromPrimitive(Primitives[PrimitiveIndex], PrimitiveIndex, PayloadOffset);
+					Info.bHasInactiveInstances = !Packed.IsActive();
+					Info.DenseInstanceWinding = 0;
 				}
-				Info.bHasInactiveInstances |= !Packed.IsActive();
 				Store(Instances, InstanceDirty, Index, Packed);
 			}
+			Builder.Publish();
 		}
 	};
 
@@ -307,7 +523,8 @@ namespace Durin
 		if (!Entry.Info || (static_cast<uint8>(Dirty) & static_cast<uint8>(EGPUSceneDirtyState::Removed))) return false;
 		if (Dirty != EGPUSceneDirtyState::None)
 		{
-			if (!Entry.DirtyState) State->PrimitivesToUpdate.push_back({{PrimitiveIndex, Entry.Generation}});
+			if (!Entry.DirtyState && Entry.TransformBatch == INDEX_NONE_U32)
+				State->PrimitivesToUpdate.push_back({{PrimitiveIndex, Entry.Generation}});
 			Entry.DirtyState |= static_cast<uint8>(Dirty);
 			++State->PersistentRevision;
 			++State->Revision;
@@ -326,6 +543,27 @@ namespace Durin
 		++State->Revision;
 	}
 
+	auto FGPUScene::QueueInstanceTransforms(const FPrimitiveSceneInfo& Info, std::vector<uint32> RelativeIds) -> void
+	{
+		CheckRenderingThread();
+		if (FindPrimitiveByHandle(Info.GPUSceneHandle) != &Info) return;
+		auto& Entry = State->Entries[Info.GetPersistentIndex().Index];
+		if (Entry.WillRefreshInstances()) return;
+		if (Entry.TransformBatch == INDEX_NONE_U32)
+		{
+			if (!Entry.DirtyState) State->PrimitivesToUpdate.push_back({Info.GPUSceneHandle});
+			Entry.TransformBatch = static_cast<uint32>(State->TransformBatches.size());
+			State->TransformBatches.push_back(std::move(RelativeIds));
+		}
+		else
+		{
+			auto& Batch = State->TransformBatches[Entry.TransformBatch];
+			Batch.insert(Batch.end(), RelativeIds.begin(), RelativeIds.end());
+		}
+		++State->PersistentRevision;
+		++State->Revision;
+	}
+
 	auto FGPUScene::RemovePrimitive(FPrimitiveSceneInfo& Info) -> void
 	{
 		CheckRenderingThread(); State->RequireNoPendingUpdate();
@@ -337,6 +575,7 @@ namespace Durin
 		FState::Store(State->Primitives, State->PrimitiveDirty, Handle.PersistentPrimitiveIndex.Index, FPrimitiveSceneShaderData{});
 		State->FreePrimitives.push_back({Handle.PersistentPrimitiveIndex.Index, 1});
 		Entry.Info = nullptr; Entry.DirtyState = 0;
+		Entry.TransformBatch = INDEX_NONE_U32;
 		Entry.InstanceIds.clear();
 		Info.GPUSceneHandle = {};
 		++State->PersistentRevision;
@@ -356,18 +595,24 @@ namespace Durin
 			auto& Entry = State->Entries[Handle.PersistentPrimitiveIndex.Index];
 			if (!PayloadId.IsValid())
 			{
-				State->Refresh(*Info, std::exchange(Entry.DirtyState, uint8(0)));
+				const auto Batch = std::exchange(Entry.TransformBatch, INDEX_NONE_U32);
+				std::span<const uint32> TransformRows;
+				if (Batch != INDEX_NONE_U32 && !Entry.WillRefreshInstances())
+					TransformRows = State->TransformBatches[Batch];
+				State->Refresh(*Info, std::exchange(Entry.DirtyState, uint8(0)), TransformRows);
 				continue;
 			}
 			// A later replacement supersedes earlier patches. Resolve offsets only after admission.
 			if (Entry.WillRefreshInstances()) continue;
 			const auto Offset = FindInstanceId(Handle.PersistentPrimitiveIndex, PayloadId);
+			if (!Offset) continue; // A coalesced replacement may already have retired this ID.
 			const auto* Source = Info->GetProxy().GetInstanceSceneDataBuffers();
-			require(Offset && Source);
+			require(Source);
 			const auto& Row = Source->GetByRelativeId(*Offset - Info->InstanceSceneDataOffset);
 			FState::Store(State->Payload, State->PayloadDirty, *Offset, Row.CustomData);
 		}
 		State->PrimitivesToUpdate.clear();
+		State->TransformBatches.clear();
 	}
 	auto FGPUScene::Update(FRDGBuilder& Graph) -> FGPUSceneUpdateResult
 	{
@@ -495,6 +740,8 @@ namespace Durin
             + State->Instances.capacity() * sizeof(FInstanceSceneShaderData) + State->Payload.capacity() * sizeof(FPrimitiveCustomData);
         for (const auto& Buffer : GetResourceBuffers()) if (Buffer) Result.CapacityBytes += Buffer->GetSize();
 		Result.UpdateQueueCapacityBytes = State->PrimitivesToUpdate.capacity() * sizeof(FState::FQueuedUpdate);
+		Result.UpdateQueueCapacityBytes += State->TransformBatches.capacity() * sizeof(std::vector<uint32>);
+		for (const auto& Batch : State->TransformBatches) Result.UpdateQueueCapacityBytes += Batch.capacity() * sizeof(uint32);
 		for (const auto* Dirty : {&State->PrimitiveDirty, &State->InstanceDirty, &State->PayloadDirty})
 			Result.UpdateQueueCapacityBytes += Dirty->Indices.capacity() * sizeof(uint32) + (Dirty->Membership.capacity() + 7) / 8;
         return Result;

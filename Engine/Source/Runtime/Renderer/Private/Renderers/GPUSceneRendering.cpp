@@ -45,7 +45,8 @@ namespace Durin
 		const auto& Range = Context->Allocations.back();
 		if (FirstDynamicInstance != Range.InstanceOffset || NumDynamicInstances != Range.Count - Context->PendingInstances) return {};
 		auto& Scene = Context->GetGPUScene();
-		if (!Scene.WriteDynamicPrimitive(Range, NumDynamicInstances, Batch.LocalToWorld, Batch.WorldBounds,
+		if (Batch.bFetchInstanceCountFromScene || Batch.InstanceRuns
+			|| !Scene.WriteDynamicPrimitive(Range, NumDynamicInstances, Batch.LocalToWorld, Batch.WorldBounds,
 			Batch.CustomPrimitiveData, Batch.CustomInstanceData))
 		{
 			Scene.ReleaseDynamicPrimitiveRange(Range);
@@ -157,18 +158,30 @@ namespace Durin
 	{
 		if (!Context || !MatchesSubmission(*Context) || !Info.GetScene() || Info.GetScene()->GPUScene.get() != &Context->GetGPUScene()) return {};
 		if (!Info.NumInstanceSceneDataEntries) return {};
+		if (Mesh.bFetchInstanceCountFromScene)
+		{
+			if (Mesh.InstanceRuns || !Info.DenseInstanceWinding || Mesh.Winding != Info.DenseInstanceWinding) return {};
+			return {Info.InstanceSceneDataOffset, Info.NumInstanceSceneDataEntries};
+		}
 		if (Mesh.InstanceRuns)
 		{
+			// Published runs already exclude inactive rows and fit this primitive.
+			if (Info.InstanceGroups && std::ranges::any_of(*Info.InstanceGroups, [&](const auto& Group) {
+				return &Group == Mesh.InstanceRuns.get() && Group.NumInstances;
+			})) return {Info.InstanceSceneDataOffset, Info.NumInstanceSceneDataEntries, Mesh.InstanceRuns};
 			if (Info.bHasInactiveInstances) return {};
 			uint64 Count = 0;
-			for (const auto& Run : Mesh.InstanceRuns->Runs)
+			for (const auto& Page : Mesh.InstanceRuns->Pages)
 			{
-				if (!Run.NumInstances || uint64(Run.FirstRelativeInstance) + Run.NumInstances > Info.NumInstanceSceneDataEntries)
-					return {};
-				Count += Run.NumInstances;
+				for (const auto& Run : Page.GetRuns(Mesh.InstanceRuns->Sign))
+				{
+					if (Run.LastRelativeInstance < Run.FirstRelativeInstance || Run.LastRelativeInstance >= Info.NumInstanceSceneDataEntries)
+						return {};
+					Count += Run.GetNumInstances();
+				}
 			}
 			if (!Count || Count != Mesh.InstanceRuns->NumInstances) return {};
-			return {Info.InstanceSceneDataOffset, Mesh.InstanceRuns};
+			return {Info.InstanceSceneDataOffset, Info.NumInstanceSceneDataEntries, Mesh.InstanceRuns};
 		}
 		// Dynamic allocation can relocate the instance array while gather workers
 		// run. Resolve and test the persistent row together on the render thread.

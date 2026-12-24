@@ -251,7 +251,10 @@ namespace Durin
 			Instances.push_back({20, FMatrix(1.0), {}});
 			Scene->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FStaticMeshRenderInstances::TryCreate(Instances).value());
 			Run(true); Run(false);
-			Scene->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, std::vector{FInstanceCustomDataUpdate{{20}, Custom}});
+			Scene->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FInstanceDataDelta{.CustomData = {{{20}, Custom}}});
+			Run(true, true); Run(true); Run(false);
+			Scene->UpdatePrimitiveInstances(FPrimitiveComponentId{1}, FInstanceDataDelta{
+				.Transforms = {{{20}, Math::ScaleMatrix(FVector3(-1.0, 1.0, 1.0))}}});
 			Run(true, true); Run(true); Run(false);
             FGPUSceneDynamicAllocation Dynamic;
             EnqueueRenderCommand("GPUSceneNativeUpload", [&](FRHICommandListImmediate&) {

@@ -901,7 +901,9 @@ namespace Durin
 		}
 		Context.bForceLOD0 = View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0;
 		Context.Purpose = Purpose;
-		Context.bAllowInstanceRanges = bAllowInstanceRanges && !Info.bHasInactiveInstances;
+		Context.bAllowInstanceRanges = bAllowInstanceRanges;
+		Context.InstanceGroups = Info.InstanceGroups;
+		Context.bFetchInstanceCountFromScene = Info.DenseInstanceWinding != 0;
 		Info.GetProxy().CollectMeshBatches(Context, Collector);
 		Relevance.Dynamic = std::make_shared<FDynamicMeshElements>();
 		Relevance.Dynamic->bResourceFailure = Collector.GetOutcomeCount(EGeometrySubmissionOutcome::ResourceFailure) != 0;
