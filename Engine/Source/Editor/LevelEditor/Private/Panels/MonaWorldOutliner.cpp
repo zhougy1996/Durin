@@ -37,9 +37,9 @@ namespace Durin::LevelEditor
 			{
 				auto Content = std::make_shared<MHorizontalBox>();
 				Content->AddChild(std::make_shared<MTreeExpander>());
-				Content->AddChild(Mark, {.Limits = {24, 24}});
+				Content->AddChild(Mark, {.Limits = {24.f, 24.f}});
 				Content->AddChild(Name, FMonaBoxSize::Fill());
-				Content->AddChild(Type, {.Limits = {116, 116}});
+				Content->AddChild(Type, {.Limits = {116.f, 116.f}});
 				SetContent(Content, {.Padding = {6, 0, 8, 0}});
 			}
 

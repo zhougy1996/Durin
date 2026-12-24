@@ -614,7 +614,7 @@ namespace Durin
 			for (const auto& Record : Records)
 				Updates.push_back(FMaterialDynamicParameterUpdate::ClearByInfo(Record.ParameterInfo));
 		});
-		ApplyDynamicParameterUpdates(Updates);
+		(void)ApplyDynamicParameterUpdates(Updates);
 	}
 
 	auto DMaterialInstanceDynamic::CopyScalarAndVectorParameters(const DMaterialInterface& Source) -> bool
