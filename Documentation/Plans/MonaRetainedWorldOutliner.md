@@ -9,13 +9,13 @@ Completed: 2026-12-25
 
 ## Current Status
 
-P0 closed on 2026-12-25 as an opt-in Windows pilot. The owner completed the functional review and the [virtualized widget lifecycle handoff](MonaVirtualizedWidgetLifecycle.md#stage-4-evidence) is complete. [P1 editing](MonaOutlinerEditing.md) is active. ImGui remains the default and fallback.
+P0 closed on 2026-12-25 as an opt-in Windows pilot. The owner completed the functional review and the [virtualized widget lifecycle handoff](MonaVirtualizedWidgetLifecycle.md#stage-4-evidence) is complete. [P1 editing](MonaOutlinerEditing.md) closed on 2026-12-25. [P2 window acceptance](MonaEditorPanelAcceptance.md) is active. ImGui remains the default and fallback.
 
 The owner moved both the immediate window baseline and the matched Mona performance run to [P2](../Roadmaps/MonaRetainedEditorUI.md#p2-window-acceptance) so they can compare equivalent editing workflows. No native performance pass is claimed. The [comparison protocol](#comparison-protocol), budgets and unresolved CPU observations carry forward.
 
 ### P0 acceptance record
 
-The revised exit covers the [behavior matrix](#behavior-matrix), [window and teardown checks](#stage-2-window-evidence), automated coverage, functional review and panel CPU replay. The tested code at ac9b389dc is unchanged by this documentation handoff. The [editor contract](../Editor/Architecture/LevelEditing/ViewportEditing.md#retained-world-outliner-window) and [Mona row contract](../Runtime/Application/MonaWidgets.md#virtual-list-identity-and-data-sources) remain authoritative. Use the existing immediate Outliner for edits until P1 enables each operation.
+The revised exit covers the [behavior matrix](#behavior-matrix), [window and teardown checks](#stage-2-window-evidence), automated coverage, functional review and panel CPU replay. The tested code at ac9b389dc is unchanged by this documentation handoff. The [editor contract](../Editor/Architecture/LevelEditing/ViewportEditing.md#retained-world-outliner-window) and [Mona row contract](../Runtime/Application/MonaWidgets.md#virtual-list-identity-and-data-sources) remain authoritative. See the [P1 handoff](MonaOutlinerEditing.md#integrated-review-and-handoff) for the subsequent editing scope.
 
 On 2026-12-25 the owner confirmed completion of the [manual window review](#manual-window-review). No specific failures or per-case device details were supplied. P0 covers browsing, search, shared selection, framing and read-only inspection. Hierarchy edits and visibility commands belong to P1. The [Release handoff](MonaVirtualizedWidgetLifecycle.md#stage-4-evidence) records outstanding first-use, steady scroll and range-selection p95 outliers separately from native measurements.
 

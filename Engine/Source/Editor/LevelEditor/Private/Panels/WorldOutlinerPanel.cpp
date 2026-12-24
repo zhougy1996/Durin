@@ -1,7 +1,5 @@
 #include "Panels/WorldOutlinerPanel.h"
-#include "Actors/ActorHierarchyQuery.h"
 #include "Workspace/ActorHierarchyDropTarget.h"
-#include "Workspace/LevelEditorCommands.h"
 
 #include "Profiling/Profiling.h"
 
@@ -9,31 +7,22 @@
 #include "Panels/WorldOutlinerDragSnapshot.h"
 
 #include "DObject/Package.h"
-#include "DObject/Class.h"
-#include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "Framework/TabLayout.h"
 #include "Editor/EditorEngine.h"
-#include "Transactions/Transactor.h"
 #include "Icons/FontAwesomeIcons.h"
 #include "Workspace/LevelEditorContext.h"
-#include "Workspace/LevelEditorHelpers.h"
 #include "Workspace/LevelEditorWorkspace.h"
-#include "Misc/StringHelper.h"
 #include "MonaImGui.h"
 #include "MonaImGuiCommands.h"
-#include "Actors/EditorActorSubsystem.h"
 
 namespace Durin::LevelEditor
 {
 	namespace
 	{
-		using Helpers::ClassDisplayName;
-		using StringUtils::ContainsInsensitive;
-
 		constexpr auto OutlinerPayloadType = "DURIN_OUTLINER_ITEMS";
 
 		auto ReadOutlinerOperation() -> std::shared_ptr<FSceneOutlinerDragDropOp>
@@ -96,10 +85,10 @@ namespace Durin::LevelEditor
 
 	} // namespace
 
-	FWorldOutlinerPanel::FWorldOutlinerPanel(FLevelEditorContext& Context, std::function<std::string(std::string_view)> InRenameLevel,
+	FWorldOutlinerPanel::FWorldOutlinerPanel(FLevelEditorContext& Context,
 		std::shared_ptr<const FLevelEditorCommands> InCommands, std::function<void(const AActor*)> InFocusActor)
 		: RangeSelection(Context.GetMutableSelectionSet()), RowSelection(Context.GetMutableSelectionSet()),
-		  RenameLevel(std::move(InRenameLevel)), Commands(std::move(InCommands)), FocusActor(std::move(InFocusActor))
+		  Commands(std::move(InCommands)), FocusActor(std::move(InFocusActor))
 	{
 	}
 
@@ -108,80 +97,20 @@ namespace Durin::LevelEditor
 		return Hierarchy.GetModel().IsNodeVisible(NodeIndex);
 	}
 
-	static auto EditSelection(FLevelEditorContext& Context, EActorSelectionEdit Edit) -> void
+	auto FWorldOutlinerPanel::BeginRename(FLevelEditorContext& Context, FOutlinerRowKey Item) -> void
 	{
-		if (!EditActorSelection(Edit, Context.GetActorEditor(), *Context.GetLevel(), Context.GetMutableSelectionSet()))
-			Context.SetError("Actor edit failed.");
-	}
-
-	auto FWorldOutlinerPanel::SetActorVisibility(FLevelEditorContext& Context, const std::vector<TObjectPtr<AActor>>& TargetActors, bool bHidden) -> void
-	{
-		FScopedTransaction Transaction(bHidden ? "Hide actors" : "Show actors");
-		for (const TObjectPtr<AActor>& Actor : TargetActors)
+		FOutlinerRenameTarget Target{Hierarchy.GetLevelKey(), Item};
+		if (auto Name = Target.CurrentName(Context))
 		{
-			if (!Actor || Actor->IsHidden() == bHidden) continue;
-			(void)Actor->Modify(false);
-			Actor->SetActorHiddenInGame(bHidden);
+			Renaming = Target;
+			RenameDialog.Open(*Name);
 		}
 	}
 
-	auto FWorldOutlinerPanel::ShowAllActors(FLevelEditorContext& Context) -> void
+	auto FWorldOutlinerPanel::CreateFolder(FLevelEditorContext& Context, FOutlinerRowKey Source) -> void
 	{
-		SetActorVisibility(Context, Context.GetLevel()->GetActors(), false);
-	}
-
-	auto FWorldOutlinerPanel::AreAllActorsHidden(const std::vector<TObjectPtr<AActor>>& Actors) const -> bool
-	{
-		return std::ranges::all_of(Actors, [](const TObjectPtr<AActor>& Actor) { return Actor && Actor->IsHidden(); });
-	}
-
-	auto FWorldOutlinerPanel::BeginActorRename(AActor* Actor) -> void
-	{
-		if (!Actor) return;
-		RenamingActor = Actor;
-		RenamingFolder = {};
-		RenameDialog.Open(Actor->GetActorLabel());
-	}
-
-	auto FWorldOutlinerPanel::BeginLevelRename(std::string_view LevelName) -> void
-	{
-		RenamingActor = nullptr;
-		RenamingFolder = {};
-		RenameDialog.Open(LevelName);
-	}
-
-	auto FWorldOutlinerPanel::BeginFolderRename(FGuid FolderId, std::string_view Name) -> void
-	{
-		RenamingActor = nullptr;
-		RenamingFolder = FolderId;
-		RenameDialog.Open(Name);
-	}
-
-	auto FWorldOutlinerPanel::CreateFolder(FLevelEditorContext& Context, FGuid ParentId, bool bMoveSelection) -> void
-	{
-		std::vector<AActor*> Actors;
-		if (bMoveSelection)
-			for (const auto& Selected : Context.GetSelectedActors()) Actors.push_back(Selected.Get());
-		auto* Editor = Context.GetActorEditor();
-		auto* Level = Context.GetLevel();
-		const FGuid Created = Editor ? Editor->CreateActorFolder(*Level, ParentId, Actors, {Context.IsReadOnly()}) : FGuid{};
-		if (!Created.IsValid())
-		{
-			Context.SetError("Could not create the folder.");
-			return;
-		}
-		RowSelection.Select(Created);
-		if (ParentId.IsValid()) Hierarchy.SetExpanded(ParentId, true);
-		const auto Folders = Level->GetActorFolders();
-		if (const auto Folder = std::ranges::find(Folders, Created, &FActorFolder::Id); Folder != Folders.end())
-			BeginFolderRename(Created, Folder->Name);
-	}
-
-	auto FWorldOutlinerPanel::DeleteFolder(FLevelEditorContext& Context, FGuid FolderId) -> void
-	{
-		auto* Editor = Context.GetActorEditor();
-		if (!Editor || !Editor->DeleteActorFolder(*Context.GetLevel(), FolderId, {Context.IsReadOnly()}))
-			Context.SetError("Could not delete the folder.");
+		const auto Created = Commands->CreateFolder(Context, Hierarchy, RowSelection, Source);
+		if (Created.IsValid()) BeginRename(Context, Created);
 	}
 
 	auto FWorldOutlinerPanel::DrawActorContextMenu(FLevelEditorContext& Context, AActor* Actor, bool& bRequestDelete) -> void
@@ -197,18 +126,16 @@ namespace Durin::LevelEditor
 		else
 		{
 			ImGui::Separator();
-			const bool bAllSelectedHidden = AreAllActorsHidden(Context.GetSelectedActors());
-			if (ImGui::MenuItem(bAllSelectedHidden ? "Show Selected" : "Hide Selected", MonaImGui::GetCommandShortcut(Commands->ToggleVisibility))) SetActorVisibility(Context, Context.GetSelectedActors(), !bAllSelectedHidden);
-			if (ImGui::MenuItem("Show All Actors", MonaImGui::GetCommandShortcut(Commands->ShowAll))) ShowAllActors(Context);
+			const bool bAllSelectedHidden = Commands->IsSelectionHidden(Context);
+			if (ImGui::MenuItem(bAllSelectedHidden ? "Show Selected" : "Hide Selected", MonaImGui::GetCommandShortcut(Commands->ToggleVisibility)))
+				Commands->Outliner.TryExecuteAction(Commands->ToggleVisibility);
+			if (ImGui::MenuItem("Show All Actors", MonaImGui::GetCommandShortcut(Commands->ShowAll))) Commands->Outliner.TryExecuteAction(Commands->ShowAll);
 			ImGui::Separator();
-			if (ImGui::MenuItem("Rename", MonaImGui::GetCommandShortcut(Commands->Rename))) BeginActorRename(Actor);
-			if (ImGui::MenuItem("Copy", MonaImGui::GetCommandShortcut(Commands->Copy))) EditSelection(Context, EActorSelectionEdit::Copy);
-			if (ImGui::MenuItem("Paste", MonaImGui::GetCommandShortcut(Commands->Paste))) EditSelection(Context, EActorSelectionEdit::Paste);
-			if (ImGui::MenuItem("Duplicate", MonaImGui::GetCommandShortcut(Commands->Duplicate))) EditSelection(Context, EActorSelectionEdit::Duplicate);
-			if (ImGui::MenuItem("Create Folder from Selection"))
-			{
-				CreateFolder(Context, ActorHierarchy::GetEffectiveFolder(*Context.GetLevel(), *Actor), true);
-			}
+			if (ImGui::MenuItem("Rename", MonaImGui::GetCommandShortcut(Commands->Rename))) BeginRename(Context, TObjectKey<AActor>(Actor));
+			if (ImGui::MenuItem("Copy", MonaImGui::GetCommandShortcut(Commands->Copy))) Commands->Outliner.TryExecuteAction(Commands->Copy);
+			if (ImGui::MenuItem("Paste", MonaImGui::GetCommandShortcut(Commands->Paste))) Commands->Outliner.TryExecuteAction(Commands->Paste);
+			if (ImGui::MenuItem("Duplicate", MonaImGui::GetCommandShortcut(Commands->Duplicate))) Commands->Outliner.TryExecuteAction(Commands->Duplicate);
+			if (ImGui::MenuItem("Create Folder from Selection")) CreateFolder(Context, TObjectKey<AActor>(Actor));
 			if (ImGui::MenuItem("Delete", MonaImGui::GetCommandShortcut(Commands->DeleteSelection))) bRequestDelete = true;
 		}
 		ImGui::EndPopup();
@@ -235,8 +162,7 @@ namespace Durin::LevelEditor
 			{
 				FActorHierarchyDropTarget Target(Context, TObjectKey<AActor>(Actor));
 				Target.AttachmentRule = AttachmentRule;
-				const auto Result = Target.Drop(*Operation);
-				if (!Result.IsValid()) Context.SetError(Result.GetText());
+				Target.Deliver(*Operation, Hierarchy, Commands->BeforeEdit);
 			}
 			ImGui::EndDragDropTarget();
 		}
@@ -326,9 +252,10 @@ namespace Durin::LevelEditor
 		{
 			if (ImGui::IsWindowAppearing()) RowSelection.Select(FolderId);
 			ImGui::BeginDisabled(Context.IsReadOnly());
-			if (ImGui::MenuItem("New Folder")) CreateFolder(Context, FolderId, false);
-			if (ImGui::MenuItem("Rename", MonaImGui::GetCommandShortcut(Commands->Rename))) BeginFolderRename(FolderId, Node.Name);
-			if (ImGui::MenuItem("Delete Folder", MonaImGui::GetCommandShortcut(Commands->DeleteSelection))) DeleteFolder(Context, FolderId);
+			if (ImGui::MenuItem("New Folder")) CreateFolder(Context, FolderId);
+			if (ImGui::MenuItem("Rename", MonaImGui::GetCommandShortcut(Commands->Rename))) BeginRename(Context, FolderId);
+			if (ImGui::MenuItem("Delete Folder", MonaImGui::GetCommandShortcut(Commands->DeleteSelection)))
+				Commands->DeleteFolder(Context, Hierarchy.GetLevelKey(), RowSelection, FolderId);
 			ImGui::EndDisabled();
 			ImGui::EndPopup();
 		}
@@ -347,9 +274,7 @@ namespace Durin::LevelEditor
 		{
 			FActorHierarchyDropTarget Target(Context, FolderId);
 			Target.DetachmentRule = DetachmentRule;
-			const auto Result = Target.Drop(*Operation);
-			if (!Result.IsValid()) Context.SetError(Result.GetText());
-			else if (FolderId.IsValid()) Hierarchy.SetExpanded(FolderId, true);
+			Target.Deliver(*Operation, Hierarchy, Commands->BeforeEdit);
 		}
 		ImGui::EndDragDropTarget();
 	}
@@ -379,27 +304,15 @@ namespace Durin::LevelEditor
 			{
 				ImGui::SetNextItemWidth(std::min(MonaImGui::ScaleUI(240.0f), ImGui::GetContentRegionAvail().x));
 				ImGui::InputTextWithHint("###ActorTypeSearch", "Search actor types...", ActorTypeSearchText.data(), ActorTypeSearchText.size());
-				for (DClass* Class : GetDerivedClasses(AActor::StaticClass(), true))
-				{
-					if (!CanConstructObjectOfClass(Class, AActor::StaticClass())) continue;
-					const std::string DisplayName = ClassDisplayName(Class);
-					if (!ContainsInsensitive(DisplayName, ActorTypeSearchText.data())) continue;
-					if (ImGui::MenuItem(DisplayName.c_str()))
-					{
-						const auto Result = (Context.GetActorEditor() ? Context.GetActorEditor()->SpawnActor(*Context.GetLevel(), Class, FName(), FTransform{}, {Context.IsReadOnly()}) : nullptr);
-						if (Result)
-							Context.GetMutableSelectionSet().SelectActor(Result);
-						else
-							Context.SetError("Actor or component edit failed.");
-					}
-				}
+				for (const auto& Type : Commands->ActorTypes(ActorTypeSearchText.data()))
+					if (ImGui::MenuItem(Type.Label.c_str())) Commands->CreateActor(Context, Hierarchy.GetLevelKey(), Type.Class);
 				ImGui::EndMenu();
 			}
-			if (ImGui::MenuItem("Show All Actors", MonaImGui::GetCommandShortcut(Commands->ShowAll))) ShowAllActors(Context);
-			if (ImGui::MenuItem("Paste", MonaImGui::GetCommandShortcut(Commands->Paste))) EditSelection(Context, EActorSelectionEdit::Paste);
-			if (ImGui::MenuItem("New Folder")) CreateFolder(Context, {}, false);
+			if (ImGui::MenuItem("Show All Actors", MonaImGui::GetCommandShortcut(Commands->ShowAll))) Commands->Outliner.TryExecuteAction(Commands->ShowAll);
+			if (ImGui::MenuItem("Paste", MonaImGui::GetCommandShortcut(Commands->Paste))) Commands->Outliner.TryExecuteAction(Commands->Paste);
+			if (ImGui::MenuItem("New Folder")) CreateFolder(Context, FGuid{});
 			ImGui::Separator();
-			if (ImGui::MenuItem("Rename", MonaImGui::GetCommandShortcut(Commands->Rename))) BeginLevelRename(LevelName);
+			if (ImGui::MenuItem("Rename", MonaImGui::GetCommandShortcut(Commands->Rename))) BeginRename(Context, FGuid{});
 			if (Context.IsReadOnly()) ImGui::EndDisabled();
 			ImGui::EndPopup();
 		}
@@ -415,7 +328,7 @@ namespace Durin::LevelEditor
 		ImGui::PopID();
 	}
 
-	auto FWorldOutlinerPanel::DrawShortcuts(FLevelEditorContext& Context, std::string_view LevelName, bool& bRequestDelete) -> void
+	auto FWorldOutlinerPanel::DrawShortcuts(FLevelEditorContext& Context, bool& bRequestDelete) -> void
 	{
 		if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || ImGui::GetIO().WantTextInput) return;
 		using MonaImGui::IsCommandPressed;
@@ -423,94 +336,60 @@ namespace Durin::LevelEditor
 		if (IsCommandPressed(Commands->FocusSelection)) Commands->Viewport.TryExecuteAction(Commands->FocusSelection);
 		if (Context.IsReadOnly()) return;
 		if (IsCommandPressed(Commands->Rename))
-		{
-			if (AActor* Actor = Context.GetPrimarySelectedActor())
-				BeginActorRename(Actor);
-			else if (const FGuid FolderId = RowSelection.GetSelectedFolder(); FolderId.IsValid())
-			{
-				const auto Folders = Context.GetLevel()->GetActorFolders();
-				if (const auto Folder = std::ranges::find(Folders, FolderId, &FActorFolder::Id); Folder != Folders.end())
-					BeginFolderRename(FolderId, Folder->Name);
-			}
-			else if (RowSelection.IsLevelSelected())
-				BeginLevelRename(LevelName);
-		}
-		if (IsCommandPressed(Commands->ShowAll)) ShowAllActors(Context);
-		if (IsCommandPressed(Commands->ToggleVisibility) && !Context.GetSelectedActors().empty())
-			SetActorVisibility(Context, Context.GetSelectedActors(), !AreAllActorsHidden(Context.GetSelectedActors()));
+			BeginRename(Context, FOutlinerRenameTarget::Selected(Context, RowSelection));
+		if (IsCommandPressed(Commands->ShowAll)) Commands->Outliner.TryExecuteAction(Commands->ShowAll);
+		if (IsCommandPressed(Commands->ToggleVisibility)) Commands->Outliner.TryExecuteAction(Commands->ToggleVisibility);
 		if (IsCommandPressed(Commands->DeleteSelection))
 		{
 			if (!Context.GetSelectedActors().empty())
 				bRequestDelete = true;
 			else if (const FGuid FolderId = RowSelection.GetSelectedFolder(); FolderId.IsValid())
-				DeleteFolder(Context, FolderId);
+				Commands->DeleteFolder(Context, Hierarchy.GetLevelKey(), RowSelection, FolderId);
 		}
-		if (IsCommandPressed(Commands->Paste)) EditSelection(Context, EActorSelectionEdit::Paste);
+		if (IsCommandPressed(Commands->Paste)) Commands->Outliner.TryExecuteAction(Commands->Paste);
 		else if (!Context.GetSelectedActors().empty())
 		{
-			if (IsCommandPressed(Commands->Copy)) EditSelection(Context, EActorSelectionEdit::Copy);
-			if (IsCommandPressed(Commands->Duplicate)) EditSelection(Context, EActorSelectionEdit::Duplicate);
+			if (IsCommandPressed(Commands->Copy)) Commands->Outliner.TryExecuteAction(Commands->Copy);
+			if (IsCommandPressed(Commands->Duplicate)) Commands->Outliner.TryExecuteAction(Commands->Duplicate);
 		}
 	}
 
-	auto FWorldOutlinerPanel::DrawRenameDialog(FLevelEditorContext& Context, std::string_view LevelName) -> void
+	auto FWorldOutlinerPanel::DrawRenameDialog(FLevelEditorContext& Context) -> void
 	{
-		const bool bRenameActor = RenamingActor.IsValid();
-		const auto Folders = Context.GetLevel()->GetActorFolders();
-		const auto Folder = std::ranges::find(Folders, RenamingFolder, &FActorFolder::Id);
-		const bool bRenameFolder = RenamingFolder.IsValid() && Folder != Folders.end();
-		if (RenamingFolder.IsValid() && !bRenameFolder)
-		{
-			RenamingFolder = {};
-			RenameDialog.Cancel();
-		}
-		const char* RenamePopupTitle = bRenameActor ? "Rename Actor###OutlinerRename"
-			: bRenameFolder ? "Rename Folder###OutlinerRename" : "Rename Level###OutlinerRename";
-		const std::string CurrentRenameName = bRenameActor ? RenamingActor->GetActorLabel()
-			: bRenameFolder ? Folder->Name : std::string(LevelName);
-		const EEditorRenameDialogResult RenameResult = RenameDialog.Draw(RenamePopupTitle, CurrentRenameName, [&](std::string_view NewName) -> std::string {
-			if (bRenameFolder)
-			{
-				auto* Editor = Context.GetActorEditor();
-				return Editor && Editor->RenameActorFolder(*Context.GetLevel(), RenamingFolder, NewName, {Context.IsReadOnly()})
-					? std::string{} : "Use a unique folder name without slashes.";
-			}
-			if (bRenameActor)
-			{
-				return (Context.GetActorEditor() ? Context.GetActorEditor()->SetActorLabel(*Context.GetLevel(), RenamingActor.Get(), std::string(NewName), {Context.IsReadOnly()}) : false) ? std::string{} : "Rename failed.";
-			}
-			return RenameLevel(NewName);
+		if (!Renaming) return;
+		const auto Name = Renaming->CurrentName(Context);
+		if (!Name) RenameDialog.Cancel();
+		const auto Title = std::format("{}###OutlinerRename", Renaming->Title());
+		const auto Result = RenameDialog.Draw(Title.c_str(), Name.value_or(""), [&](std::string_view NewName) {
+			return Commands->CommitRename(Context, *Renaming, NewName);
 		});
-		if (RenameResult != EEditorRenameDialogResult::None)
-		{
-			RenamingActor = nullptr;
-			RenamingFolder = {};
-		}
+		if (!Name || Result != EEditorRenameDialogResult::None) Renaming.reset();
 	}
 
 	auto FWorldOutlinerPanel::DrawDeletePopup(FLevelEditorContext& Context) -> void
 	{
 		if (ImGui::BeginPopupModal("Delete Actors?", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings))
 		{
-			ImGui::Text("Delete %zu actor(s)?", PendingDeleteActors.size());
-			for (size_t Index = 0; Index < std::min<size_t>(PendingDeleteActors.size(), 5); ++Index)
-				if (PendingDeleteActors[Index]) ImGui::BulletText("%s", PendingDeleteActors[Index]->GetActorLabel().c_str());
-			if (PendingDeleteActors.size() > 5) ImGui::TextDisabled("... and %zu more", PendingDeleteActors.size() - 5);
-			ImGui::TextDisabled("This action can be undone.");
-			if (ImGui::Button("Delete"))
+			const auto& Actors = PendingDelete.Actors;
+			bool Close = !PendingDelete.Matches(Context);
+			if (!Close)
 			{
-				std::vector<AActor*> Actors;
-				for (const auto& Actor : PendingDeleteActors) Actors.push_back(Actor.Get());
-				const auto Result = (Context.GetActorEditor() ? Context.GetActorEditor()->DestroyActors(*Context.GetLevel(), Actors, {Context.IsReadOnly()}) : false);
-				if (!Result) Context.SetError("Actor or component edit failed.");
-				else Context.GetMutableSelectionSet().ClearSelection();
-				PendingDeleteActors.clear();
-				ImGui::CloseCurrentPopup();
+				ImGui::Text("Delete %zu actor(s)?", Actors.size());
+				for (size_t Index = 0; Index < std::min<size_t>(Actors.size(), 5); ++Index)
+					ImGui::BulletText("%s", Actors[Index].ResolveObjectPtr()->GetActorLabel().c_str());
+				if (Actors.size() > 5) ImGui::TextDisabled("... and %zu more", Actors.size() - 5);
+				ImGui::TextDisabled("This action can be undone.");
+				if (ImGui::Button("Delete"))
+				{
+					Commands->ConfirmDelete(Context, PendingDelete);
+					Close = true;
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) Close = true;
 			}
-			ImGui::SameLine();
-			if (ImGui::Button("Cancel"))
+			if (Close)
 			{
-				PendingDeleteActors.clear();
+				PendingDelete = {};
 				ImGui::CloseCurrentPopup();
 			}
 			ImGui::EndPopup();
@@ -562,10 +441,9 @@ namespace Durin::LevelEditor
 		if (PreviousLevel != Hierarchy.GetLevelKey())
 		{
 			VisibleActors.clear();
+			PendingDelete = {};
 			RowSelection.Reset();
-			RenamingFolder = {};
-			RenamingActor = nullptr;
-			RenameDialog.Cancel();
+			if (Renaming) DrawRenameDialog(Context);
 		}
 		if (const FGuid FolderId = RowSelection.GetSelectedFolder(); FolderId.IsValid() && !Hierarchy.GetModel().Contains(FolderId))
 			RowSelection.Reset();
@@ -610,11 +488,11 @@ namespace Durin::LevelEditor
 		ImGui::EndChild();
 
 		RangeSelection.ApplyPendingRange(VisibleActors);
-		DrawShortcuts(Context, LevelName, bRequestDelete);
-		DrawRenameDialog(Context, LevelName);
+		DrawShortcuts(Context, bRequestDelete);
+		DrawRenameDialog(Context);
 		if (bRequestDelete)
 		{
-			PendingDeleteActors = Context.GetSelectedActors();
+			PendingDelete = FOutlinerActorTargets::Capture(Context);
 			ImGui::OpenPopup("Delete Actors?");
 		}
 		DrawDeletePopup(Context);

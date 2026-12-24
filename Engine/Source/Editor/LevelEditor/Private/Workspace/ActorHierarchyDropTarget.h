@@ -2,6 +2,7 @@
 
 #include "Actors/EditorActorSubsystem.h"
 #include "Actors/SceneOutlinerDropTarget.h"
+#include "Panels/WorldOutlinerHierarchy.h"
 #include "Workspace/LevelEditorContext.h"
 
 namespace Durin::LevelEditor
@@ -16,6 +17,28 @@ namespace Durin::LevelEditor
 
 		EAttachmentTransformRule AttachmentRule = EAttachmentTransformRule::KeepWorld;
 		EDetachmentTransformRule DetachmentRule = EDetachmentTransformRule::KeepWorld;
+
+		// Settle Details only on delivery. Drop resolves the snapshot again after that callback.
+		auto Deliver(const FMonaDragDropOperation& Operation, FWorldOutlinerHierarchy& Hierarchy,
+			const std::function<bool()>& BeforeEdit) const -> bool
+		{
+			if (BeforeEdit && !BeforeEdit()) return false;
+			if (Hierarchy.GetLevelKey() != Level) return false;
+			const auto Result = Drop(Operation);
+			if (!Result.IsValid())
+			{
+				Context.SetError(Result.GetText());
+				return false;
+			}
+			if (const auto* Folder = std::get_if<FGuid>(&Destination))
+			{
+				if (Folder->IsValid()) Hierarchy.SetExpanded(*Folder, true);
+				else Hierarchy.SetExpanded(FWorldOutlinerHierarchyModel::LevelRootKey, true);
+			}
+			else if (auto Id = Hierarchy.FindId(std::get<TObjectKey<AActor>>(Destination).ResolveObjectPtr()))
+				Hierarchy.SetExpanded(Id, true);
+			return true;
+		}
 
 	private:
 		using EResult = ESceneOutlinerDropCompatibility;

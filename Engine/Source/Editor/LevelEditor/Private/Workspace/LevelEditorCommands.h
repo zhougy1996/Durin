@@ -1,18 +1,46 @@
 #pragma once
 
 #include "Application/MonaUICommandList.h"
+#include "DObject/ObjectKey.h"
 #include "Engine/Actor.h"
 #include "Editor/PlayWorldCommands.h"
+#include "Misc/Guid.h"
 #include "Workspace/LevelEditorContext.h"
 
 namespace Durin::LevelEditor
 {
+	class FWorldOutlinerHierarchy;
+	class FWorldOutlinerRowSelection;
+
+	// An empty folder GUID denotes the level root. A retired Actor key stays an Actor.
+	using FOutlinerRowKey = std::variant<TObjectKey<AActor>, FGuid>;
+
+	struct FOutlinerRenameTarget
+	{
+		TObjectKey<DLevel> Level;
+		FOutlinerRowKey Item;
+
+		static auto Selected(const FLevelEditorContext& Context, const FWorldOutlinerRowSelection& Rows) -> FOutlinerRowKey;
+		auto CurrentName(const FLevelEditorContext& Context) const -> std::optional<std::string>;
+		auto Title() const -> const char*;
+	};
+
+	struct FOutlinerActorTargets
+	{
+		TObjectKey<DLevel> Level;
+		std::vector<TObjectKey<AActor>> Actors;
+
+		static auto Capture(const FLevelEditorContext& Context) -> FOutlinerActorTargets;
+		auto Matches(const FLevelEditorContext& Context) const -> bool;
+	};
+
 	// One typed command set per workspace. Both window backends read the same live handles.
 	struct FLevelEditorCommands
 	{
 		FMonaInputBindingManager Bindings;
 		FPlayWorldBindings Play{Bindings};
 		FMonaUICommandList Viewport;
+		FMonaUICommandList Outliner;
 		FMonaUICommand Translate, Rotate, Scale, Cancel, InsertElement;
 		FMonaUICommand FocusSelection, Search, ExpandAll, CollapseAll, ClearFilter, SelectAll;
 		FMonaUICommand Rename, ToggleVisibility, ShowAll, Copy, Paste, Duplicate, DeleteSelection;
@@ -27,7 +55,24 @@ namespace Durin::LevelEditor
 			return {};
 		}
 
-		FLevelEditorCommands(FLevelEditorContext& Context, std::function<void(const AActor*)> Focus)
+		struct FActorType
+		{
+			TObjectKey<DClass> Class;
+			std::string Label;
+		};
+		static auto CanEditLevel(const FLevelEditorContext& Context, const DLevel* Level) -> bool;
+		static auto ActorTypes(std::string_view Filter) -> std::vector<FActorType>;
+		auto CreateActor(FLevelEditorContext& Context, TObjectKey<DLevel> Level, TObjectKey<DClass> Class) const -> void;
+		auto ConfirmDelete(FLevelEditorContext& Context, const FOutlinerActorTargets& Targets) const -> void;
+		static auto IsSelectionHidden(const FLevelEditorContext& Context) -> bool;
+		auto CreateFolder(FLevelEditorContext& Context, FWorldOutlinerHierarchy& Hierarchy, FWorldOutlinerRowSelection& Rows,
+			FOutlinerRowKey Source) const -> FGuid;
+		auto DeleteFolder(FLevelEditorContext& Context, TObjectKey<DLevel> Level, FWorldOutlinerRowSelection& Rows, FGuid Folder) const -> void;
+		auto CommitRename(FLevelEditorContext& Context, FOutlinerRenameTarget Target, std::string_view Name) const -> std::string;
+
+		FLevelEditorCommands(FLevelEditorContext& Context, std::function<void(const AActor*)> Focus,
+			std::function<bool()> InBeforeEdit = {}, std::function<std::string(std::string_view)> InRenameLevel = {})
+			: BeforeEdit(std::move(InBeforeEdit)), RenameLevel(std::move(InRenameLevel))
 		{
 			Bindings.RegisterContext({"LevelEditor", "PlayWorld"});
 			Bindings.RegisterContext({"Viewport", "LevelEditor"});
@@ -55,6 +100,8 @@ namespace Durin::LevelEditor
 			Rename = Register("Rename", {EKey::F2});
 			ToggleVisibility = Register("ToggleVisibility", {EKey::H});
 			ShowAll = Register("ShowAll", {EKey::H, Ctrl});
+			BindVisibility(Context);
+			BindActorEdits(Context);
 			if (Focus)
 				Viewport.MapAction(FocusSelection, {
 					[&Context, Focus = std::move(Focus)] { Focus(Context.GetPrimarySelectedActor()); },
@@ -63,5 +110,12 @@ namespace Durin::LevelEditor
 						return Actor && Context.IsCurrentLevel(Context.GetLevel()) && Actor->GetLevel() == Context.GetLevel();
 					}});
 		}
+
+		const std::function<bool()> BeforeEdit;
+
+	private:
+		std::function<std::string(std::string_view)> RenameLevel;
+		auto BindActorEdits(FLevelEditorContext& Context) -> void;
+		auto BindVisibility(FLevelEditorContext& Context) -> void;
 	};
 }

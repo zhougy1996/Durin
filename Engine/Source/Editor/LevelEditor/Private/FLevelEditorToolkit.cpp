@@ -179,7 +179,8 @@ namespace Durin::LevelEditor
 	auto FLevelEditorToolkit::CreatePanels() -> void
 	{
 		auto FocusActor = [this](const AActor* Actor) { SceneViewportPanel->FocusActor(Actor); };
-		Commands = std::make_shared<FLevelEditorCommands>(*Context, FocusActor);
+		Commands = std::make_shared<FLevelEditorCommands>(*Context, FocusActor, [this] { return RequestDeactivate(); },
+			[this](std::string_view NewName) { return RenameCurrentLevel(NewName); });
 		auto SceneViewport = std::make_unique<FSceneViewportPanel>(*this, *Context, Commands, [this] { return RequestDeactivate(); });
 		SceneViewportPanel = SceneViewport.get();
 		WorkspaceSettings.ApplyTo(*SceneViewportPanel);
@@ -192,9 +193,7 @@ namespace Durin::LevelEditor
 				RenderingDiagnosticsPanel->SetOpen(true);
 		});
 		Panels.emplace_back(std::move(RenderingDiagnostics));
-		Panels.emplace_back(std::make_unique<FWorldOutlinerPanel>(*Context,
-			[this](std::string_view NewName) { return RenameCurrentLevel(NewName); },
-			Commands, std::move(FocusActor)));
+		Panels.emplace_back(std::make_unique<FWorldOutlinerPanel>(*Context, Commands, std::move(FocusActor)));
 		FDetailsAssetActions AssetActions;
 		AssetActions.RevealAsset = [this](const FPackagePath& Path, std::string& Error) {
 			if (ContentBrowserCallbacks.RevealAsset

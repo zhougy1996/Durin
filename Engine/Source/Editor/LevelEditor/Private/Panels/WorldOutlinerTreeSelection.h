@@ -44,6 +44,15 @@ namespace Durin::LevelEditor
 			return Bridge;
 		}
 
+		auto SelectContext(MTreeView& Tree, FMonaListItemId Item) -> bool
+		{
+			if (!Current(Tree) || !Tree.GetItemsSource()->FindIndex(Item)) return false;
+			if (auto* Actor = Hierarchy.Resolve(Item.Value); Actor && Selection.IsActorSelected(Actor)) return true;
+			return Input(Tree, MListView::ESelectionIntent::Press, Item, {}) == MListView::EPressResult::Handle;
+		}
+
+		auto GetRowSelection() -> FWorldOutlinerRowSelection& { return Rows; }
+
 		auto Current(const MTreeView& Tree, const FLevelEditorContext& Context) const -> bool
 		{
 			return Current(Tree) && Context.IsCurrentLevel(Hierarchy.GetLevelKey().ResolveObjectPtr());

@@ -12,6 +12,69 @@ namespace Durin
 		}
 	}
 
+	auto MModalLayer::Open(const std::shared_ptr<MWidget>& Content, const std::shared_ptr<MWidget>& InitialFocus,
+		const std::shared_ptr<MWidget>& Background, const std::shared_ptr<MWidget>& ReturnFocus,
+		std::optional<FVector2f> Anchor) -> void
+	{
+		if (!Content || !Background || !InitialFocus || !ReturnFocus) return;
+		auto Card = std::make_shared<MBorder>();
+		if (!Card->SetContent(Content, {.Padding = {8, 8, 8, 8}}) || !ReplaceContent(Card)) return;
+		Position = Anchor;
+		PendingFocus = InitialFocus;
+		Restore = ReturnFocus;
+		if (Background->IsEnabled())
+		{
+			Panel = Background;
+			Background->SetEnabled(false);
+		}
+		SetCollapsed(false);
+	}
+
+	auto MModalLayer::Close() -> void
+	{
+		PendingFocus.reset();
+		SetCollapsed(true);
+		ReplaceContent(nullptr);
+		if (auto Background = Panel.lock()) Background->SetEnabled(true);
+		Panel.reset();
+		if (auto Target = Restore.lock()) Target->RequestFocus();
+		Restore.reset();
+	}
+
+	auto MModalLayer::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
+	{
+		if (GetChildren().empty()) return;
+		auto& Card = *GetChildren().front();
+		auto Size = Card.GetCachedDesiredSize();
+		Size.x = std::min(Size.x, Bounds.Max.x - Bounds.Min.x);
+		Size.y = std::min(Size.y, Bounds.Max.y - Bounds.Min.y);
+		auto Min = Position.value_or((Bounds.Min + Bounds.Max - Size) * 0.5f);
+		Min.x = std::clamp(Min.x, Bounds.Min.x, Bounds.Max.x - Size.x);
+		Min.y = std::clamp(Min.y, Bounds.Min.y, Bounds.Max.y - Size.y);
+		Arrange(Card, {Min, Min + Size});
+	}
+
+	auto MModalLayer::UpdateChildrenAfterLayout() -> void
+	{
+		// Input handlers can queue a replacement. Wait for the new subtree to mount.
+		if (auto Target = PendingFocus.lock(); Target && Target->GetArrangedGeometry().IsArranged())
+		{
+			PendingFocus.reset();
+			Target->RequestFocus();
+		}
+	}
+
+	auto MModalLayer::OnInput(const FMonaInput& Event) -> FMonaReply
+	{
+		const bool Press = Event.Type == EMonaInput::Down || Event.Type == EMonaInput::ContextMenu;
+		if (Event.IsCancel() || (Press && !GetChildren().front()->GetArrangedGeometry().Clip.Contains(Event.Position)))
+		{
+			Close();
+			return {true};
+		}
+		return {Press};
+	}
+
 	auto MTableRow::ApplyStyle(const FMonaTableRowStyle& Value) -> void
 	{
 		if (Style == Value) return;

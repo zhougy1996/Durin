@@ -204,7 +204,7 @@ namespace Durin
 
 	using FMonaPaintList = std::vector<FMonaBox>;
 
-	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, PointerLeave, CaptureLost, FocusLost, FocusReceived, Action, DragDetected };
+	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, PointerLeave, CaptureLost, FocusLost, FocusReceived, Action, DragDetected, ContextMenu };
 	enum class EMonaInputSource { Direct, Keyboard, Pointer, Gamepad };
 	enum class EMonaFocusCause { Direct, Pointer, Navigation, Cancel };
 	enum class EMonaNavigation { None, Next, Previous, Left, Right, Up, Down };
@@ -253,6 +253,7 @@ namespace Durin
 			case EMonaInput::KeyDown:
 			case EMonaInput::KeyUp:
 			case EMonaInput::Character: return EMonaInputSource::Keyboard;
+			case EMonaInput::ContextMenu:
 			case EMonaInput::DragDetected:
 			case EMonaInput::Down:
 			case EMonaInput::Move:

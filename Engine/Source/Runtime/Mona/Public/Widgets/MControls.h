@@ -80,6 +80,31 @@ namespace Durin
 		FMonaFrameStyle Frame;
 	};
 
+	// Mount above the panel in an MOverlay. The anchor is in logical surface units.
+	class MModalLayer final : public MCompoundWidget
+	{
+	public:
+		MModalLayer() { SetCollapsed(true); }
+		MONA_API auto Open(const std::shared_ptr<MWidget>& Content, const std::shared_ptr<MWidget>& InitialFocus,
+			const std::shared_ptr<MWidget>& Background, const std::shared_ptr<MWidget>& ReturnFocus,
+			std::optional<FVector2f> Anchor = {}) -> void;
+		MONA_API auto Close() -> void;
+
+	private:
+		auto ComputeDesiredSize() const -> FVector2f override { return {}; }
+		MONA_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
+		auto HasDynamicChildren() const -> bool override { return true; }
+		MONA_API auto UpdateChildrenAfterLayout() -> void override;
+		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		auto OnNavigation(EMonaNavigation, EMonaInputSource) const -> FMonaNavigationReply override
+		{
+			return {EMonaNavigationRule::WrapSequential};
+		}
+
+		std::optional<FVector2f> Position;
+		std::weak_ptr<MWidget> Panel, Restore, PendingFocus;
+	};
+
 	class MPressable : public MBorder
 	{
 	protected:

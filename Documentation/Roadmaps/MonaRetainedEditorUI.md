@@ -11,7 +11,7 @@ Completed:
 
 The [virtualized widget lifecycle handoff](../Plans/MonaVirtualizedWidgetLifecycle.md#stage-4-evidence) is complete. Keep bounded row reuse. Defer binding and layout changes. The split Release replay flags small-scene first-use scroll and range-selection p95, plus one steady scroll p95 miss.
 
-M0 is active at [P1 Stage 0](../Plans/MonaOutlinerEditing.md#implementation-stages). The [P0 read-only pilot](../Plans/MonaRetainedWorldOutliner.md#p0-acceptance-record) passed its revised scope on 2026-12-25. The owner completed the functional review and moved the full native performance comparison to [P2](#p2-window-acceptance). Keep the companion opt-in and ImGui as the default and fallback.
+M0 is active at [P2 Stage 0](../Plans/MonaEditorPanelAcceptance.md#stage-0-verify-the-integrated-workflow-and-fallback). [P1 editing](../Plans/MonaOutlinerEditing.md#integrated-review-and-handoff) closed on 2026-12-25 after the owner accepted the five functional stages. The full-editor walkthrough, live fallback and matched native measurements are pending. Keep Mona opt-in and ImGui as default. M1 awaits the P2 decision.
 
 The [first roadmap](MonaRetainedUI.md) closed with adoption on hold. The [deferred acceptance checks](../Plans/Archive/2026-12/MonaPilotAcceptance.md#deferred-acceptance) still govern Details and the game HUD. Migration is the long-term editor goal. A hold keeps the affected surface opt-in and blocks dependent rollout until the owning plan records the fix and passing evidence.
 
@@ -36,16 +36,12 @@ Migrate one existing edit at a time. Require parity before matched window accept
 
 - [x] P0: [Retained World Outliner](../Plans/MonaRetainedWorldOutliner.md). Completed 2026-12-25 with browsing, search, shared selection, focus, read-only PIE inspection, bounded rows, teardown, manual review and panel CPU evidence. Both native timing runs belong to P2.
 - [x] Between P0 and P1: [Mona Virtualized Widget Lifecycle](../Plans/MonaVirtualizedWidgetLifecycle.md). Completed 2026-12-25 with bounded row reuse, deferred Stages 2 and 3 and the Release regression handoff.
-- [ ] P1: [Mona Outliner Editing](../Plans/MonaOutlinerEditing.md). Active. Establish command ownership, then migrate visibility, rename, Actor operations, folder operations and validated drops. Exit with equivalent world, selection and history outcomes across both views, including failures, cancellation, undo, redo and read-only transitions.
-- [ ] P2: Mona Editor Panel Acceptance. Start after the P1 handoff. Complete [window acceptance](#p2-window-acceptance) and publish the decision, known regressions, fallback procedure and retrievable measurements. Approval permits M1 and workspace integration. A separate window cannot replace a docked default.
+- [x] P1: [Mona Outliner Editing](../Plans/MonaOutlinerEditing.md). Completed 2026-12-25 with shared edit commands, transactions, validated hierarchy drops, owner review and [Release replay](../Plans/MonaOutlinerEditing.md#release-browsing-replay). The combined window repeat is the first P2 gate.
+- [ ] P2: [Mona Editor Panel Acceptance](../Plans/MonaEditorPanelAcceptance.md). Verify the complete workflow and fallback, capture comparable ImGui and Mona windows and record an explicit decision. Approval permits M1 and later workspace integration. Keep the docked default unchanged.
 
 ### P2 window acceptance
 
-P2 owns the outstanding ImGui baseline and Mona comparison. Follow the [preserved protocol and budgets](../Plans/MonaRetainedWorldOutliner.md#comparison-protocol). Capture both panels at the same post-P1 revision with matched build, hardware, DPI, viewport, Details and pacing. Record the reference configuration and any agreed changes before capture. Retain raw traces, workload definitions, revision, host order and reproduction steps.
-
-- Replay GrayboxStage15 and 1k/10k wide and nested levels. Cover idle, scrolling, typing and clearing, expand all, range selection and hierarchy moves. Separate first-use and steady scrolling. Investigate the [1k first-use, range and steady p95 misses](../Plans/MonaVirtualizedWidgetLifecycle.md#stage-4-evidence).
-- Include P1 live edits, undo and redo, viewport picking, Details refresh, native focus and capture, IME, mixed DPI, level changes, PIE and fallback. Check for lost input, stale presentation and leaked resources.
-- Report per-run median and p95 for panel CPU, frame time, native event to first present and incremental private bytes against the closed-panel baseline. Compare each with its matching ImGui allowance. Keep missing correlations and unexplained budget failures open. Require verified fallback and explicit acceptance before advancing.
+The [P2 plan](../Plans/MonaEditorPanelAcceptance.md) owns the [original budgets](../Plans/MonaRetainedWorldOutliner.md#comparison-protocol), capture configuration and raw evidence. Compare panel CPU, editor frame time, native input to first correct present and incremental private bytes. Keep first content exposure separate from repeated use. Follow up [range selection and scrolling tails](../Plans/MonaOutlinerEditing.md#interpretation-and-handoff-risks) under real interaction. Hold advancement for missing correlations, unexplained misses, functional failures or unverified fallback. Approval requires explicit owner review. Adoption and retirement follow the [panel lifecycle](#panel-adoption-and-retirement).
 
 ### M1–M6 — Editor migration order
 

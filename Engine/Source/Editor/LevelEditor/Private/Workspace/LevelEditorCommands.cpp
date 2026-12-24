@@ -1,0 +1,227 @@
+#include "Workspace/LevelEditorCommands.h"
+
+#include "Actors/ActorHierarchyQuery.h"
+#include "Actors/EditorActorSubsystem.h"
+#include "DObject/Class.h"
+#include "DObject/DObjectGlobals.h"
+#include "DObject/ObjectLifecycle.h"
+#include "Misc/StringHelper.h"
+#include "Editor/EditorEngine.h"
+#include "Engine/Level.h"
+#include "Panels/WorldOutlinerHierarchy.h"
+#include "Panels/WorldOutlinerPresentation.h"
+#include "Panels/WorldOutlinerRowSelection.h"
+#include "Transactions/Transactor.h"
+
+namespace Durin::LevelEditor
+{
+	auto FLevelEditorCommands::CanEditLevel(const FLevelEditorContext& Context, const DLevel* Level) -> bool
+	{
+		return Context.IsCurrentLevel(Level) && !Context.IsReadOnly()
+			&& Context.EditorHost && Context.EditorHost->GetCapabilities().bEditWorld;
+	}
+
+	auto FOutlinerActorTargets::Capture(const FLevelEditorContext& Context) -> FOutlinerActorTargets
+	{
+		FOutlinerActorTargets Result{TObjectKey<DLevel>(Context.GetLevel())};
+		Result.Actors.reserve(Context.GetSelectedActors().size());
+		for (const auto& Actor : Context.GetSelectedActors()) Result.Actors.emplace_back(Actor.Get());
+		return Result;
+	}
+
+	auto FOutlinerActorTargets::Matches(const FLevelEditorContext& Context) const -> bool
+	{
+		auto* Current = Level.ResolveObjectPtr();
+		return FLevelEditorCommands::CanEditLevel(Context, Current) && std::ranges::equal(Actors, Context.GetSelectedActors(),
+			[Current](const auto& Key, const auto& Selected) {
+				auto* Actor = Key.ResolveObjectPtr();
+				return Actor && Actor == Selected.Get() && Current->ContainsActor(Actor);
+			});
+	}
+
+	auto FLevelEditorCommands::ActorTypes(std::string_view Filter) -> std::vector<FActorType>
+	{
+		std::vector<FActorType> Types;
+		for (auto* Class : GetDerivedClasses(AActor::StaticClass(), true))
+		{
+			if (!CanConstructObjectOfClass(Class, AActor::StaticClass())) continue;
+			auto Name = Class->GetDisplayName();
+			if (StringUtils::ContainsInsensitive(Name, Filter)) Types.push_back({TObjectKey<DClass>(Class), std::move(Name)});
+		}
+		return Types;
+	}
+
+	auto FLevelEditorCommands::CreateActor(FLevelEditorContext& Context, TObjectKey<DLevel> Level, TObjectKey<DClass> Class) const -> void
+	{
+		if (!CanEditLevel(Context, Level.ResolveObjectPtr()) || (BeforeEdit && !BeforeEdit())) return;
+		if (!CanEditLevel(Context, Level.ResolveObjectPtr())) return;
+		auto* Editor = Context.GetActorEditor();
+		auto* Type = Class.ResolveObjectPtr();
+		auto* Actor = Editor && Type && CanConstructObjectOfClass(Type, AActor::StaticClass())
+			? Editor->SpawnActor(*Context.GetLevel(), Type, FName(), FTransform{}, {false}) : nullptr;
+		if (Actor) Context.GetMutableSelectionSet().SelectActor(Actor);
+		else Context.SetError("Could not create the Actor.");
+	}
+
+	static auto ApplyActorEdit(FLevelEditorContext& Context, EActorSelectionEdit Edit, const FOutlinerActorTargets& Targets,
+		const std::function<bool()>& Before) -> void
+	{
+		if (!Targets.Matches(Context) || (Edit != EActorSelectionEdit::Paste && Targets.Actors.empty())) return;
+		if (Before && (!Before() || !Targets.Matches(Context))) return;
+		if (!EditActorSelection(Edit, Context.GetActorEditor(), *Context.GetLevel(), Context.GetMutableSelectionSet()))
+			Context.SetError(Edit == EActorSelectionEdit::Paste ? "Could not paste Actors." : "Actor edit failed.");
+	}
+
+	auto FLevelEditorCommands::ConfirmDelete(FLevelEditorContext& Context, const FOutlinerActorTargets& Targets) const -> void
+	{
+		ApplyActorEdit(Context, EActorSelectionEdit::Delete, Targets, BeforeEdit);
+	}
+
+	auto FLevelEditorCommands::BindActorEdits(FLevelEditorContext& Context) -> void
+	{
+		for (const auto& Command : {Copy, Paste, Duplicate})
+		{
+			const auto Edit = *ResolveActorEdit(Command);
+			Outliner.MapAction(Command, {
+				[&Context, Edit, Before = BeforeEdit] { ApplyActorEdit(Context, Edit, FOutlinerActorTargets::Capture(Context), Before); },
+				[&Context, Edit] {
+					return CanEditLevel(Context, Context.GetLevel())
+						&& (Edit == EActorSelectionEdit::Paste || !Context.GetSelectedActors().empty());
+				}});
+		}
+	}
+
+	auto FLevelEditorCommands::CreateFolder(FLevelEditorContext& Context, FWorldOutlinerHierarchy& Hierarchy,
+		FWorldOutlinerRowSelection& Rows, FOutlinerRowKey Source) const -> FGuid
+	{
+		const auto Targets = FOutlinerActorTargets::Capture(Context);
+		auto Current = [&] {
+			if (Hierarchy.GetLevelKey() != Targets.Level || !Targets.Matches(Context)) return false;
+			if (const auto* Key = std::get_if<TObjectKey<AActor>>(&Source))
+				return std::ranges::contains(Targets.Actors, *Key);
+			const auto Folder = std::get<FGuid>(Source);
+			return Folder.IsValid() ? Rows.GetSelectedFolder() == Folder && ActorHierarchy::HasFolder(*Context.GetLevel(), Folder)
+				: Rows.IsLevelSelected();
+		};
+		if (!Current() || (BeforeEdit && (!BeforeEdit() || !Current()))) return {};
+
+		auto& Level = *Context.GetLevel();
+		FGuid Parent;
+		std::vector<AActor*> Actors;
+		if (const auto* Key = std::get_if<TObjectKey<AActor>>(&Source))
+		{
+			// The clicked Actor determines the parent even if another selection member is primary.
+			Parent = ActorHierarchy::GetEffectiveFolder(Level, *Key->ResolveObjectPtr());
+			for (const auto& Actor : Targets.Actors) Actors.push_back(Actor.ResolveObjectPtr());
+		}
+		else Parent = std::get<FGuid>(Source);
+
+		auto* Editor = Context.GetActorEditor();
+		const auto Created = Editor ? Editor->CreateActorFolder(Level, Parent, Actors, {false}) : FGuid{};
+		if (!Created.IsValid())
+		{
+			Context.SetError("Could not create the folder.");
+			return {};
+		}
+		Rows.Select(Created);
+		Hierarchy.SetExpanded(Parent.IsValid() ? FWorldOutlinerHierarchyModel::FKey{Parent}
+			: FWorldOutlinerHierarchyModel::LevelRootKey, true);
+		return Created;
+	}
+
+	auto FLevelEditorCommands::DeleteFolder(FLevelEditorContext& Context, TObjectKey<DLevel> Level,
+		FWorldOutlinerRowSelection& Rows, FGuid Folder) const -> void
+	{
+		auto Current = [&] {
+			return Folder.IsValid() && Rows.GetSelectedFolder() == Folder && Context.GetSelectedActors().empty()
+				&& CanEditLevel(Context, Level.ResolveObjectPtr()) && ActorHierarchy::HasFolder(*Context.GetLevel(), Folder);
+		};
+		if (!Current() || (BeforeEdit && (!BeforeEdit() || !Current()))) return;
+		auto* Editor = Context.GetActorEditor();
+		if (Editor && Editor->DeleteActorFolder(*Context.GetLevel(), Folder, {false})) Rows.Reset();
+		else Context.SetError("Could not delete the folder.");
+	}
+
+	auto FOutlinerRenameTarget::Selected(const FLevelEditorContext& Context, const FWorldOutlinerRowSelection& Rows) -> FOutlinerRowKey
+	{
+		if (auto* Actor = Context.GetPrimarySelectedActor()) return TObjectKey<AActor>(Actor);
+		if (Rows.IsLevelSelected() || Rows.GetSelectedFolder().IsValid()) return Rows.GetSelectedFolder();
+		return TObjectKey<AActor>{};
+	}
+
+	auto FOutlinerRenameTarget::Title() const -> const char*
+	{
+		if (const auto* Folder = std::get_if<FGuid>(&Item)) return Folder->IsValid() ? "Rename Folder" : "Rename Level";
+		return "Rename Actor";
+	}
+
+	auto FOutlinerRenameTarget::CurrentName(const FLevelEditorContext& Context) const -> std::optional<std::string>
+	{
+		auto* Current = Level.ResolveObjectPtr();
+		if (!FLevelEditorCommands::CanEditLevel(Context, Current)) return {};
+		if (const auto* Key = std::get_if<TObjectKey<AActor>>(&Item))
+		{
+			auto* Actor = Key->ResolveObjectPtr();
+			if (!Actor || !Current->ContainsActor(Actor)) return {};
+			return Actor->GetActorLabel();
+		}
+		const auto Id = std::get<FGuid>(Item);
+		if (!Id.IsValid()) return LevelDisplayName(Current);
+		const auto Folders = Current->GetActorFolders();
+		if (const auto It = std::ranges::find(Folders, Id, &FActorFolder::Id); It != Folders.end()) return It->Name;
+		return {};
+	}
+
+	auto FLevelEditorCommands::CommitRename(FLevelEditorContext& Context, FOutlinerRenameTarget Target, std::string_view Name) const -> std::string
+	{
+		if (Name.empty()) return "Name cannot be empty.";
+		const auto Current = Target.CurrentName(Context);
+		if (!Current) return "The rename target is no longer available.";
+		if (*Current == Name) return {};
+		if (BeforeEdit && !BeforeEdit()) return "Finish the pending edit before renaming.";
+		if (Target.CurrentName(Context) != Current) return "The target changed. Retry the rename.";
+
+		auto* Editor = Context.GetActorEditor();
+		if (const auto* Key = std::get_if<TObjectKey<AActor>>(&Target.Item))
+			return Editor && Editor->SetActorLabel(*Context.GetLevel(), Key->ResolveObjectPtr(), std::string(Name), {false})
+				? std::string{} : "Could not rename the Actor.";
+		const auto Folder = std::get<FGuid>(Target.Item);
+		if (Folder.IsValid())
+			return Editor && Editor->RenameActorFolder(*Context.GetLevel(), Folder, Name, {false})
+				? std::string{} : "Use a unique folder name without slashes.";
+		return RenameLevel ? RenameLevel(Name) : "Level rename is unavailable.";
+	}
+
+	auto FLevelEditorCommands::IsSelectionHidden(const FLevelEditorContext& Context) -> bool
+	{
+		const auto& Selected = Context.GetSelectedActors();
+		return !Selected.empty() && std::ranges::all_of(Selected, [](const auto& Actor) {
+			return IsValid(Actor.Get()) && Actor->IsHidden();
+		});
+	}
+
+	auto FLevelEditorCommands::BindVisibility(FLevelEditorContext& Context) -> void
+	{
+		auto CanEdit = [&Context] { return CanEditLevel(Context, Context.GetLevel()); };
+		auto Apply = [&Context, BeforeEdit = BeforeEdit, CanEdit](bool All) {
+			auto* Level = Context.GetLevel();
+			auto Targets = All ? Level->GetActors() : Context.GetSelectedActors();
+			if (BeforeEdit && !BeforeEdit()) return;
+			// Settling a Details edit can change the active world or the selected objects.
+			if (Level != Context.GetLevel() || !CanEdit() || !Context.EditorHost->CanTransact()) return;
+			if (!All && Targets != Context.GetSelectedActors()) return;
+			const bool Hide = !All && !IsSelectionHidden(Context);
+			std::erase_if(Targets, [Level, Hide](const auto& Actor) {
+				return !IsValid(Actor.Get()) || Actor->GetLevel() != Level || Actor->IsHidden() == Hide;
+			});
+			if (Targets.empty()) return;
+			FScopedTransaction Transaction(Hide ? "Hide actors" : "Show actors");
+			if (!Transaction.IsRecording()) return;
+			for (const auto& Actor : Targets)
+				if (Actor->Modify(false)) Actor->SetActorHiddenInGame(Hide);
+		};
+		Outliner.MapAction(ToggleVisibility, {[Apply] { Apply(false); },
+			[&Context, CanEdit] { return CanEdit() && !Context.GetSelectedActors().empty(); }});
+		Outliner.MapAction(ShowAll, {[Apply] { Apply(true); }, CanEdit});
+	}
+}

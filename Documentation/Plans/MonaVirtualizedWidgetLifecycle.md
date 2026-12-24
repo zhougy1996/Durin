@@ -9,7 +9,7 @@ Completed: 2026-12-25
 
 ## Current Status
 
-Completed the [editor roadmap](../Roadmaps/MonaRetainedEditorUI.md#milestones) lifecycle handoff on 2026-12-25. Keep bounded row reuse. Stages 2 and 3 are explicitly deferred by user decision. [Stage 4](#stage-4-evidence) rechecked the Release workloads. [P0](MonaRetainedWorldOutliner.md#p0-acceptance-record) closed after the owner assigned matched native performance measurements to [P2](../Roadmaps/MonaRetainedEditorUI.md#p2-window-acceptance). [P1 editing](MonaOutlinerEditing.md) is active.
+Completed the [editor roadmap](../Roadmaps/MonaRetainedEditorUI.md#milestones) lifecycle handoff on 2026-12-25. Keep bounded row reuse. Stages 2 and 3 are explicitly deferred by user decision. [Stage 4](#stage-4-evidence) rechecked the Release workloads. [P0](MonaRetainedWorldOutliner.md#p0-acceptance-record) closed after the owner assigned matched native performance measurements to [P2](../Roadmaps/MonaRetainedEditorUI.md#p2-window-acceptance). [P1 editing](MonaOutlinerEditing.md) closed on 2026-12-25. [P2 window acceptance](MonaEditorPanelAcceptance.md) is active.
 
 ## Goal
 

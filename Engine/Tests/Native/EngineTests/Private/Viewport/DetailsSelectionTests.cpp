@@ -1626,6 +1626,49 @@ TEST(FSceneOutlinerDropTargetTests, ImmediateSnapshotPreservesOriginalMembersAnd
 	EXPECT_EQ(Root.Drop(*Move).GetText(), Denied.GetText());
 }
 
+TEST(FSceneOutlinerDropTargetTests, ImmediateDeliveryRechecksAfterDetailsAndRejectsAnotherWorld)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	Tests::FActorEditorFixture Editor;
+	FLevelEditorContext Context;
+	Context.EditorHost = Editor.GetEditor();
+	Context.SynchronizeActiveWorld();
+	auto* Level = Context.GetLevel();
+	auto* A = Level->SpawnActor<AActor>("Child");
+	auto* B = Level->SpawnActor<AActor>("Parent");
+	ASSERT_TRUE(A && B);
+	for (auto* Actor : {A, B}) ASSERT_TRUE(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Root"));
+	FWorldOutlinerHierarchy Hierarchy;
+	Hierarchy.Refresh(Level);
+	FActorHierarchyDropTarget Target(Context, TObjectKey<AActor>(B));
+	auto& Selection = Context.GetMutableSelectionSet();
+	Selection.SelectActor(A);
+	auto Bytes = FWorldOutlinerDragSnapshot::CaptureActors(Context);
+	auto Drag = FWorldOutlinerDragSnapshot::Decode(Bytes.data(), Bytes.size());
+	ASSERT_TRUE(Drag);
+	ASSERT_TRUE(Target.Preview(*Drag).IsValid());
+	EXPECT_FALSE(Target.Deliver(*Drag, Hierarchy, [&] {
+		Selection.SelectActor(B);
+		return true;
+	}));
+	EXPECT_FALSE(A->GetAttachParentActor());
+	auto* Other = NewObject<DWorld>(GetTransientPackage(), "ForeignDragWorld");
+	Other->InitWorld();
+	auto* Foreign = Other->GetPersistentLevel()->SpawnActor<AActor>("Child");
+	ASSERT_TRUE(Foreign);
+	FActorDragDropOp WrongWorld(TObjectKey<DLevel>(Other->GetPersistentLevel()), {TObjectKey<AActor>(Foreign)}, "Child");
+	EXPECT_EQ(Target.Preview(WrongWorld).Result, ESceneOutlinerDropCompatibility::WrongLevel);
+	EXPECT_FALSE(Target.Deliver(WrongWorld, Hierarchy, {}));
+	EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+	Selection.SelectActor(A);
+	ASSERT_TRUE(Target.Deliver(*Drag, Hierarchy, {}));
+	EXPECT_EQ(A->GetAttachParentActor(), B);
+	EXPECT_TRUE(Hierarchy.GetModel().IsExpanded(Hierarchy.FindId(B)));
+	ASSERT_TRUE(Editor.GetTransactions()->Undo());
+	EXPECT_FALSE(A->GetAttachParentActor());
+}
+
 TEST(FSceneOutlinerDropTargetTests, HierarchyRejectsChangedSelectionAndRetiredLevel)
 {
 	using namespace Durin;

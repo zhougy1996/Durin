@@ -149,6 +149,7 @@ set(_durin_viewport_private_sources
 	${_durin_level_editor_private}/Customizations/VolumetricCloudDetails.cpp
 	${_durin_level_editor_private}/Settings/LevelViewportState.cpp
 	${_durin_level_editor_private}/Customizations/ComponentElementSelection.cpp
+	${_durin_level_editor_private}/Workspace/LevelEditorCommands.cpp
 	${_durin_level_editor_private}/Workspace/LevelEditorContext.cpp
 	${_durin_level_editor_private}/Workspace/LevelEditorSelectionSet.cpp
 )

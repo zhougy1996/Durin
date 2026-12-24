@@ -67,6 +67,7 @@ namespace Durin::LevelEditor
 			return Binding;
 		}
 
+		std::function<bool()> BeforeDrop;
 		EAttachmentTransformRule AttachmentRule = EAttachmentTransformRule::KeepWorld;
 		EDetachmentTransformRule DetachmentRule = EDetachmentTransformRule::KeepWorld;
 
@@ -85,7 +86,7 @@ namespace Durin::LevelEditor
 				: FDestination(TObjectKey<AActor>(Hierarchy.Resolve(Target.Value))));
 			Receiver.AttachmentRule = AttachmentRule;
 			Receiver.DetachmentRule = DetachmentRule;
-			if (Phase == EPhase::Drop) return Receiver.Drop(Operation).IsValid();
+			if (Phase == EPhase::Drop) return Receiver.Deliver(Operation, Hierarchy, BeforeDrop);
 			const auto Validation = Receiver.Preview(Operation);
 			Validation.UpdateDecorator(Operation);
 			return Validation.IsValid();

@@ -11,6 +11,8 @@ namespace Durin
 	auto FMonaWidgetRoot::UpdateDrag(float DeltaSeconds) -> void
 	{
 		LastDragUpdate = std::chrono::steady_clock::now();
+		// A stationary drag may outlive the source tree or its published snapshot.
+		if (!Session.Event.Operation->IsSourceCurrent()) return CancelDragDrop();
 		if (!PointerPixels) return;
 		auto RefreshFeedback = [this] {
 			if (!IsDragDropping() || !bDragOverDirty || !PointerPixels) return;

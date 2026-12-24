@@ -1,5 +1,6 @@
 #include "Panels/MonaWorldOutliner.h"
 #include "Panels/WorldOutlinerPanel.h"
+#include "Panels/WorldOutlinerPresentation.h"
 #include "Actors/CameraActor.h"
 #include "Components/SceneComponent.h"
 #include "ThirdParty/ImGui/imgui_internal.h"
@@ -10,6 +11,11 @@
 #include "MonaImGuiCommands.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
+#include "DObject/Package.h"
+#include "DObject/DObjectGlobals.h"
+#include "DObject/StrongObjectPtr.h"
+#include "Misc/MountPathTestSupport.h"
+#include "NativeTestSupport.h"
 #include "Actors/EditorActorSubsystem.h"
 #include "Editor/EditorEngine.h"
 #include "Rendering/MonaSurface.h"
@@ -37,6 +43,12 @@ namespace Durin::LevelEditor
 			Panel.SearchText[Text.size()] = 0;
 		}
 		static auto SelectRange(FWorldOutlinerPanel& Panel) -> void { Panel.RangeSelection.RequestRange(Panel.VisibleActors.back()); }
+		static auto NewRootFolder(FWorldOutlinerPanel& Panel, FLevelEditorContext& Context) -> void
+		{
+			Panel.Hierarchy.Refresh(Context.GetLevel());
+			Panel.RowSelection.Select(FWorldOutlinerRowSelection::FLevelRoot{});
+			Panel.CreateFolder(Context, FGuid{});
+		}
 		static auto Count(const FWorldOutlinerPanel& Panel) -> size_t { return Panel.VisibleActors.size(); }
 	};
 
@@ -55,8 +67,13 @@ namespace Durin::LevelEditor
 			std::shared_ptr<MWindow> Window = std::make_shared<MWindow>();
 			const AActor* Focused = nullptr;
 			bool Allow = true;
+			std::string LevelRename;
 			std::shared_ptr<FLevelEditorCommands> Commands = std::make_shared<FLevelEditorCommands>(Context,
-				[this](const AActor* Actor) { Focused = Actor; });
+				[this](const AActor* Actor) { Focused = Actor; }, [this] { return Allow; },
+				[this](std::string_view Name) {
+					LevelRename = Name;
+					return Name == "Blocked" ? std::string("Level is busy.") : std::string{};
+				});
 			std::shared_ptr<FMonaWorldOutliner> Panel = std::make_shared<FMonaWorldOutliner>(Context,
 				[this] { return Allow; }, Commands);
 
@@ -102,6 +119,57 @@ namespace Durin::LevelEditor
 			{
 				ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
 				Root.Dispatch({EMonaInput::Up, Point});
+			}
+
+			auto StartDrag(std::string_view From, std::string_view To, FVector2f& End, bool Accepted = true) -> void
+			{
+				auto Start = FindLabel(From);
+				auto Target = FindLabel(To);
+				ASSERT_TRUE(Start) << From;
+				ASSERT_TRUE(Target) << To;
+				auto Widget = Root.Pick(*Target);
+				while (Widget && !std::dynamic_pointer_cast<MTableRowBase>(Widget)) Widget = Widget->GetParent();
+				auto Row = std::dynamic_pointer_cast<MTableRowBase>(Widget);
+				ASSERT_TRUE(Row);
+				End = *Target;
+				End.y = Row->GetArrangedGeometry().Clip.Min.y + 2.f; // Sorted rows accept the top edge too.
+				ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, *Start}));
+				ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, End}));
+				ASSERT_TRUE(Root.IsDragDropping());
+				EXPECT_EQ(Row->GetItemDropZone().has_value(), Accepted);
+			}
+
+			auto Drop(std::string_view From, std::string_view To, bool Accepted = true) -> void
+			{
+				FVector2f End;
+				ASSERT_NO_FATAL_FAILURE(StartDrag(From, To, End, Accepted));
+				Root.Dispatch({EMonaInput::Up, End});
+				EXPECT_FALSE(Root.IsDragDropping());
+				Tick();
+			}
+
+			auto ChooseMenu(std::string_view Row, std::string_view Action) -> void
+			{
+				auto Point = FindLabel(Row);
+				ASSERT_TRUE(Point) << Row;
+				ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *Point}));
+				Tick();
+				auto Button = FindLabel(Action);
+				ASSERT_TRUE(Button) << Action;
+				Click(*Button);
+				Tick();
+			}
+
+			auto PressKey(EKey Key, EKeyModFlags Mods = {}) -> void
+			{
+				Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = Key, .Mods = Mods});
+				Tick();
+			}
+
+			auto TypeName(std::u32string_view Name) -> void
+			{
+				for (auto C : Name)
+					Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = static_cast<uint32>(C)});
 			}
 		};
 
@@ -155,7 +223,7 @@ namespace Durin::LevelEditor
 					IO.DisplaySize = {480, 720};
 					IO.IniFilename = nullptr;
 					IO.Fonts->Build();
-					Immediate = std::make_unique<FWorldOutlinerPanel>(Context, nullptr, Commands, nullptr);
+					Immediate = std::make_unique<FWorldOutlinerPanel>(Context, Commands, nullptr);
 				}
 				auto Tree = Panel->GetTree();
 				const auto Frame = [&] {
@@ -305,6 +373,674 @@ namespace Durin::LevelEditor
 			ImGui::EndFrame();
 		}
 
+		TEST_F(FMonaWorldOutlinerTests, BothOutlinersShareVisibilityAndUndoAcrossFilteredRows)
+		{
+			Testing::FScopedMountRegistryFixture Mounts;
+			Testing::RegisterMountPointForTests("/OutlinerVisibility/", Testing::GetTestWorkDirectory().generic_string() + "/");
+			FPackagePath Path;
+			ASSERT_TRUE(FPackagePath::TryCreate("/OutlinerVisibility/Level", Path));
+			TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
+			ASSERT_TRUE(Package);
+			ASSERT_TRUE(Editor.OpenMap(NewObject<DWorld>(Package.Get(), "Level")));
+			Context.SynchronizeActiveWorld();
+			auto* Level = Context.GetLevel();
+			auto* A = Level->SpawnActor<AActor>("Alpha");
+			auto* B = Level->SpawnActor<AActor>("Bravo");
+			auto* C = Level->SpawnActor<AActor>("Charlie");
+			ASSERT_TRUE(A && B && C);
+			B->SetActorHiddenInGame(true);
+			C->SetActorHiddenInGame(true);
+			Context.GetMutableSelectionSet().SetSelectedActors({A, B}, A);
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			Panel->GetSearch()->SetText("Alpha");
+			Tick();
+			Package->ClearDirty();
+			ASSERT_TRUE(FindLabel("Hide selected"));
+			Click(*FindLabel("Hide selected"));
+			Tick();
+			EXPECT_TRUE(Panel->GetTree()->HasFocus());
+			EXPECT_TRUE(A->IsHidden() && B->IsHidden() && C->IsHidden());
+			EXPECT_TRUE(Package->IsDirty());
+			EXPECT_TRUE(FindLabel("Show selected"));
+			auto* History = Editor.GetTransactions();
+			ASSERT_TRUE(History->Undo());
+			EXPECT_FALSE(A->IsHidden());
+			EXPECT_FALSE(Package->IsDirty());
+			EXPECT_TRUE(B->IsHidden() && C->IsHidden());
+			EXPECT_FALSE(History->CanUndo());
+			ASSERT_TRUE(History->Redo());
+
+			const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Gui(ImGui::CreateContext(), ImGui::DestroyContext);
+			auto& IO = ImGui::GetIO();
+			IO.DisplaySize = {480, 720};
+			IO.IniFilename = nullptr;
+			IO.Fonts->Build();
+			FWorldOutlinerPanel Immediate(Context, Commands, nullptr);
+			IO.AddKeyEvent(ImGuiKey_H, true);
+			ImGui::NewFrame();
+			ImGui::SetNextWindowFocus();
+			ImGui::SetNextWindowSize(IO.DisplaySize);
+			Immediate.Draw(Context);
+			ImGui::Render();
+			EXPECT_FALSE(A->IsHidden() || B->IsHidden());
+			EXPECT_TRUE(C->IsHidden());
+			Tick();
+			ASSERT_TRUE(FindLabel("Alpha"));
+			EXPECT_TRUE(Root.Pick(*FindLabel("Alpha"))->IsEnabled());
+			ASSERT_TRUE(History->Undo());
+			Tick();
+			EXPECT_TRUE(A->IsHidden() && B->IsHidden());
+			ASSERT_TRUE(FindLabel("Show all"));
+			Click(*FindLabel("Show all"));
+			Tick();
+			EXPECT_FALSE(A->IsHidden() || B->IsHidden() || C->IsHidden());
+			EXPECT_EQ(Context.GetSelectedActors().size(), 2u);
+			EXPECT_EQ(Context.GetPrimarySelectedActor(), A);
+			EXPECT_EQ(Panel->GetSearch()->GetText(), "Alpha");
+			ASSERT_TRUE(History->Undo());
+			EXPECT_TRUE(A->IsHidden() && B->IsHidden() && C->IsHidden());
+			ASSERT_TRUE(History->Redo());
+			Panel->GetSearch()->SetText("");
+			Tick();
+			ASSERT_TRUE(FindLabel("Charlie"));
+			EXPECT_TRUE(Root.Pick(*FindLabel("Charlie"))->IsEnabled());
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, SettlingDetailsCannotRetargetVisibility)
+		{
+			auto* A = Context.GetLevel()->SpawnActor<AActor>("First");
+			auto* B = Context.GetLevel()->SpawnActor<AActor>("Second");
+			ASSERT_TRUE(A && B);
+			Context.GetMutableSelectionSet().SelectActor(A);
+			FLevelEditorCommands SwitchSelection(Context, nullptr, [&] {
+				Context.GetMutableSelectionSet().SelectActor(B);
+				return true;
+			});
+			SwitchSelection.Outliner.TryExecuteAction(SwitchSelection.ToggleVisibility);
+			EXPECT_EQ(Context.GetPrimarySelectedActor(), B);
+			EXPECT_FALSE(A->IsHidden() || B->IsHidden());
+			B->SetActorHiddenInGame(true);
+			FLevelEditorCommands CloseLevel(Context, nullptr, [&] {
+				Context.SynchronizeWorld(nullptr);
+				return true;
+			});
+			CloseLevel.Outliner.TryExecuteAction(CloseLevel.ShowAll);
+			EXPECT_FALSE(Context.GetLevel());
+			EXPECT_TRUE(B->IsHidden());
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, VisibilityRespectsFocusBindingsAndPendingEdits)
+		{
+			auto* Actor = Context.GetLevel()->SpawnActor<AActor>("Target");
+			ASSERT_TRUE(Actor);
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			auto Press = [&](EKey Key, EKeyModFlags Mods = {}) {
+				Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = Key, .Mods = Mods});
+			};
+			Press(EKey::H);
+			Press(EKey::H, EKeyModFlags::Control);
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+			Context.GetMutableSelectionSet().SelectActor(Actor);
+			Tick();
+			Allow = false;
+			Press(EKey::H);
+			EXPECT_FALSE(Actor->IsHidden());
+			Allow = true;
+			Press(EKey::F, EKeyModFlags::Control);
+			Tick();
+			ASSERT_TRUE(Panel->GetSearch()->HasFocus());
+			Press(EKey::H);
+			EXPECT_FALSE(Actor->IsHidden());
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+			Press(EKey::Escape);
+			Tick();
+			ASSERT_TRUE(Commands->Bindings.SetActiveChord(Commands->ToggleVisibility, {EKey::J}));
+			Press(EKey::H);
+			EXPECT_FALSE(Actor->IsHidden());
+			Press(EKey::J);
+			EXPECT_TRUE(Actor->IsHidden());
+			Press(EKey::H, EKeyModFlags::Control);
+			EXPECT_FALSE(Actor->IsHidden());
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, ImmediateRenameUpdatesMonaAndSharesActorHistory)
+		{
+			auto* Actor = Context.GetLevel()->SpawnActor<AActor>("Original");
+			ASSERT_TRUE(Actor);
+			Context.GetMutableSelectionSet().SelectActor(Actor);
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Gui(ImGui::CreateContext(), ImGui::DestroyContext);
+			auto& IO = ImGui::GetIO();
+			IO.DisplaySize = {640, 480};
+			IO.IniFilename = nullptr;
+			IO.Fonts->Build();
+			FWorldOutlinerPanel Immediate(Context, Commands, nullptr);
+			auto Frame = [&] {
+				ImGui::NewFrame();
+				ImGui::SetNextWindowSize(IO.DisplaySize);
+				Immediate.Draw(Context);
+				ImGui::Render();
+			};
+			Frame();
+			IO.AddKeyEvent(ImGuiKey_F2, true);
+			Frame();
+			IO.AddKeyEvent(ImGuiKey_F2, false);
+			Frame();
+			Frame();
+			ASSERT_TRUE(IO.WantTextInput);
+			IO.AddInputCharactersUTF8("Updated");
+			Frame();
+			IO.AddKeyEvent(ImGuiKey_Enter, true);
+			Frame();
+			Tick();
+			EXPECT_EQ(Actor->GetActorLabel(), "Updated");
+			EXPECT_TRUE(FindLabel("Updated"));
+			PressKey(EKey::F2);
+			TypeName(U"Final");
+			PressKey(EKey::Enter);
+			EXPECT_EQ(Actor->GetActorLabel(), "Final");
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			EXPECT_EQ(Actor->GetActorLabel(), "Updated");
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			EXPECT_EQ(Actor->GetActorLabel(), "Original");
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, RenameTargetsPrimaryActorAndReprojectsFilterAndHistory)
+		{
+			auto* Level = Context.GetLevel();
+			auto* A = Level->SpawnActor<AActor>("Alpha");
+			auto* B = Level->SpawnActor<AActor>("Bravo");
+			ASSERT_TRUE(A && B);
+			Context.GetMutableSelectionSet().SetSelectedActors({A, B}, B);
+			ASSERT_TRUE(Panel->Attach(Window));
+			Panel->GetSearch()->SetText("Bravo");
+			Tick();
+			PressKey(EKey::F2);
+			ASSERT_TRUE(FindLabel("Rename Actor"));
+			auto Field = std::dynamic_pointer_cast<MTextEntry>(Root.GetFocus());
+			ASSERT_TRUE(Field);
+			EXPECT_EQ(Field->GetDraft(), "Bravo");
+			PressKey(EKey::Enter);
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+			ASSERT_TRUE(Panel->GetTree()->HasFocus());
+			PressKey(EKey::F2);
+			PressKey(EKey::Backspace);
+			PressKey(EKey::Enter);
+			ASSERT_TRUE(FindLabel("Name cannot be empty."));
+			TypeName(U"灯光 Light");
+			Allow = false;
+			PressKey(EKey::Enter);
+			EXPECT_EQ(B->GetActorLabel(), "Bravo");
+			EXPECT_EQ(Field->GetDraft(), "灯光 Light");
+			Allow = true;
+			PressKey(EKey::Enter);
+			EXPECT_EQ(B->GetActorLabel(), "灯光 Light");
+			EXPECT_EQ(A->GetActorLabel(), "Alpha");
+			EXPECT_EQ(Context.GetPrimarySelectedActor(), B);
+			EXPECT_EQ(Context.GetSelectedActors().size(), 2u);
+			EXPECT_TRUE(FindLabel("No matching actors or folders."));
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			Tick();
+			EXPECT_TRUE(FindLabel("Bravo"));
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+			ASSERT_TRUE(Editor.GetTransactions()->Redo());
+			Tick();
+			EXPECT_EQ(B->GetActorLabel(), "灯光 Light");
+			EXPECT_TRUE(FindLabel("No matching actors or folders."));
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, FolderRenameKeepsRejectedDraftAndUsesFolderHistory)
+		{
+			auto* Level = Context.GetLevel();
+			auto* Actors = Context.GetActorEditor();
+			const auto First = Actors->CreateActorFolder(*Level, {}, {}, {false});
+			const auto Second = Actors->CreateActorFolder(*Level, {}, {}, {false});
+			ASSERT_TRUE(Actors->RenameActorFolder(*Level, First, "Props", {false}));
+			ASSERT_TRUE(Actors->RenameActorFolder(*Level, Second, "Lights", {false}));
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			ASSERT_TRUE(FindLabel("Lights"));
+			Click(*FindLabel("Lights"));
+			Tick();
+			ASSERT_TRUE(FindLabel("Rename"));
+			Click(*FindLabel("Rename"));
+			Tick();
+			ASSERT_TRUE(FindLabel("Rename Folder"));
+			auto Field = std::dynamic_pointer_cast<MTextEntry>(Root.GetFocus());
+			ASSERT_TRUE(Field);
+			for (auto Bad : {U"Props", U"Bad/Name"})
+			{
+				PressKey(EKey::A, EKeyModFlags::Control);
+				TypeName(Bad);
+				PressKey(EKey::Enter);
+				EXPECT_TRUE(Field->HasValidationError());
+				EXPECT_TRUE(Field->HasFocus());
+				EXPECT_TRUE(FindLabel("Lights"));
+			}
+			PressKey(EKey::A, EKeyModFlags::Control);
+			TypeName(U"Spotlights");
+			PressKey(EKey::Enter);
+			EXPECT_TRUE(FindLabel("Spotlights"));
+			EXPECT_TRUE(LevelRename.empty());
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			Tick();
+			EXPECT_TRUE(FindLabel("Lights"));
+			ASSERT_TRUE(Editor.GetTransactions()->Redo());
+			Tick();
+			EXPECT_TRUE(FindLabel("Spotlights"));
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, ImmediateFolderCreationAndMonaDeletionShareHistory)
+		{
+			auto* Level = Context.GetLevel();
+			FWorldOutlinerPanel Immediate(Context, Commands, nullptr);
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			Allow = false;
+			FOutlinerComparison::NewRootFolder(Immediate, Context);
+			EXPECT_TRUE(Level->GetActorFolders().empty());
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+			Allow = true;
+			FOutlinerComparison::NewRootFolder(Immediate, Context);
+			Tick();
+			ASSERT_EQ(Level->GetActorFolders().size(), 1u);
+			const auto Id = Level->GetActorFolders().front().Id;
+			ASSERT_TRUE(FindLabel("New Folder"));
+			Click(*FindLabel("New Folder"));
+			Tick();
+			Allow = false;
+			PressKey(EKey::Delete);
+			EXPECT_EQ(Level->GetActorFolders().size(), 1u);
+			Allow = true;
+			PressKey(EKey::Delete);
+			ASSERT_TRUE(Level->GetActorFolders().empty());
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			Tick();
+			ASSERT_EQ(Level->GetActorFolders().size(), 1u);
+			EXPECT_EQ(Level->GetActorFolders().front().Id, Id);
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			Tick();
+			EXPECT_FALSE(FindLabel("New Folder"));
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, NewFolderSelectsAndStartsRenameForRootAndNestedRows)
+		{
+			auto* Level = Context.GetLevel();
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			ASSERT_NO_FATAL_FAILURE(ChooseMenu(LevelDisplayName(Level), "New Folder"));
+			ASSERT_TRUE(FindLabel("Rename Folder"));
+			ASSERT_EQ(Level->GetActorFolders().size(), 1u);
+			const auto Parent = Level->GetActorFolders().front().Id;
+			EXPECT_FALSE(Level->GetActorFolders().front().ParentId.IsValid());
+			TypeName(U"Props");
+			PressKey(EKey::Enter);
+			ASSERT_TRUE(FindLabel("Props"));
+			ASSERT_NO_FATAL_FAILURE(ChooseMenu("Props", "New Folder"));
+			ASSERT_EQ(Level->GetActorFolders().size(), 2u);
+			EXPECT_EQ(Level->GetActorFolders().back().ParentId, Parent);
+			PressKey(EKey::Escape);
+			ASSERT_TRUE(FindLabel("New Folder"));
+			ASSERT_NO_FATAL_FAILURE(ChooseMenu("Props", "New Folder"));
+			PressKey(EKey::Escape);
+			ASSERT_TRUE(FindLabel("New Folder 1"));
+			PressKey(EKey::Delete);
+			ASSERT_EQ(Level->GetActorFolders().size(), 2u);
+			EXPECT_FALSE(FindLabel("New Folder 1"));
+			EXPECT_TRUE(FindLabel("New Folder"));
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			Tick();
+			EXPECT_TRUE(FindLabel("New Folder 1"));
+			ASSERT_NO_FATAL_FAILURE(ChooseMenu("New Folder 1", "Rename"));
+			TypeName(U"Lights");
+			PressKey(EKey::Enter);
+			EXPECT_TRUE(FindLabel("Lights"));
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, FolderFromSelectionUsesClickedParentAndMovesSubtreesInOneStep)
+		{
+			auto* Level = Context.GetLevel();
+			auto* A = Level->SpawnActor<AActor>("Alpha");
+			auto* Child = Level->SpawnActor<AActor>("Child");
+			auto* B = Level->SpawnActor<AActor>("Bravo");
+			ASSERT_TRUE(A && B && Child);
+			for (auto* Actor : {A, Child})
+				ASSERT_TRUE(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Root"));
+			ASSERT_TRUE(Child->AttachToActor(A));
+			auto* Actors = Context.GetActorEditor();
+			const auto Parent = Actors->CreateActorFolder(*Level, {}, {&A, 1}, {false});
+			ASSERT_TRUE(Actors->RenameActorFolder(*Level, Parent, "Source", {false}));
+			Context.GetMutableSelectionSet().SetSelectedActors({A, Child, B}, B);
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			Panel->GetSearch()->SetText("Alpha");
+			Tick();
+			ASSERT_NO_FATAL_FAILURE(ChooseMenu("Alpha", "Create Folder from Selection"));
+			ASSERT_TRUE(FindLabel("Rename Folder"));
+			PressKey(EKey::Escape);
+			ASSERT_EQ(Level->GetActorFolders().size(), 2u);
+			const auto Created = Level->GetActorFolders().back();
+			EXPECT_EQ(Created.ParentId, Parent);
+			EXPECT_TRUE(Context.GetSelectedActors().empty());
+			EXPECT_EQ(A->GetFolderId(), Created.Id);
+			EXPECT_EQ(B->GetFolderId(), Created.Id);
+			EXPECT_EQ(Child->GetFolderId(), Created.Id);
+			EXPECT_EQ(Child->GetAttachParentActor(), A);
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			Tick();
+			EXPECT_EQ(A->GetFolderId(), Parent);
+			EXPECT_EQ(Child->GetFolderId(), Parent);
+			EXPECT_FALSE(B->GetFolderId().IsValid());
+			EXPECT_TRUE(FindLabel("Alpha"));
+			ASSERT_TRUE(Editor.GetTransactions()->Redo());
+			Tick();
+			EXPECT_EQ(B->GetFolderId(), Created.Id);
+			EXPECT_EQ(Child->GetAttachParentActor(), A);
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, DeleteFolderPromotesContentsAndResolvesSiblingConflict)
+		{
+			auto* Level = Context.GetLevel();
+			auto* Actors = Context.GetActorEditor();
+			auto* A = Level->SpawnActor<AActor>("Alpha");
+			ASSERT_TRUE(A);
+			const auto Parent = Actors->CreateActorFolder(*Level, {}, {&A, 1}, {false});
+			ASSERT_TRUE(Actors->RenameActorFolder(*Level, Parent, "Source", {false}));
+			ASSERT_TRUE(Actors->CreateActorFolder(*Level, {}, {}, {false}).IsValid());
+			const auto Child = Actors->CreateActorFolder(*Level, Parent, {}, {false});
+			ASSERT_TRUE(Child.IsValid());
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			ASSERT_NO_FATAL_FAILURE(ChooseMenu("Source", "Delete Folder"));
+			ASSERT_EQ(Level->GetActorFolders().size(), 2u);
+			EXPECT_TRUE(FindLabel("New Folder 1"));
+			EXPECT_TRUE(Level->ContainsActor(A));
+			EXPECT_FALSE(A->GetFolderId().IsValid());
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			Tick();
+			EXPECT_EQ(A->GetFolderId(), Parent);
+			ASSERT_EQ(Level->GetActorFolders().size(), 3u);
+			EXPECT_EQ(Level->GetActorFolders().back().ParentId, Parent);
+			ASSERT_TRUE(Editor.GetTransactions()->Redo());
+			Tick();
+			EXPECT_TRUE(FindLabel("New Folder 1"));
+			EXPECT_FALSE(A->GetFolderId().IsValid());
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, StaleFolderMenuCannotDeleteActorsOrCreateAtRoot)
+		{
+			auto* Level = Context.GetLevel();
+			auto* Actor = Level->SpawnActor<AActor>("Alpha");
+			ASSERT_TRUE(Actor);
+			auto* Actors = Context.GetActorEditor();
+			const auto Folder = Actors->CreateActorFolder(*Level, {}, {}, {false});
+			ASSERT_TRUE(Actors->RenameActorFolder(*Level, Folder, "Props", {false}));
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			ASSERT_TRUE(FindLabel("Props"));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *FindLabel("Props")}));
+			Tick();
+			ASSERT_TRUE(FindLabel("Delete Folder"));
+			Context.GetMutableSelectionSet().SelectActor(Actor);
+			Click(*FindLabel("Delete Folder"));
+			Tick();
+			EXPECT_EQ(Context.GetPrimarySelectedActor(), Actor);
+			EXPECT_EQ(Level->GetActors().size(), 1u);
+			EXPECT_EQ(Level->GetActorFolders().size(), 1u);
+			ASSERT_TRUE(FindLabel("Props"));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *FindLabel("Props")}));
+			Tick();
+			ASSERT_TRUE(FindLabel("New Folder"));
+			ASSERT_TRUE(Actors->DeleteActorFolder(*Level, Folder, {false}));
+			Click(*FindLabel("New Folder"));
+			Tick();
+			EXPECT_TRUE(Level->GetActorFolders().empty());
+			EXPECT_FALSE(FindLabel("Rename Folder"));
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, LevelRenameUsesToolkitAndCancellationNeverCommits)
+		{
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			const auto Name = LevelDisplayName(Context.GetLevel());
+			ASSERT_TRUE(FindLabel(Name));
+			Click(*FindLabel(Name));
+			Tick();
+			PressKey(EKey::F2);
+			ASSERT_TRUE(FindLabel("Rename Level"));
+			TypeName(U"Cancelled");
+			PressKey(EKey::Escape);
+			EXPECT_TRUE(LevelRename.empty());
+			PressKey(EKey::F2);
+			TypeName(U"FocusLost");
+			Panel->GetSearch()->RequestFocus();
+			Tick();
+			EXPECT_TRUE(LevelRename.empty());
+			EXPECT_TRUE(Panel->GetSearch()->HasFocus());
+			PressKey(EKey::F2);
+			EXPECT_FALSE(FindLabel("Rename Level"));
+			PressKey(EKey::Escape);
+			PressKey(EKey::F2);
+			TypeName(U"Blocked");
+			PressKey(EKey::Enter);
+			ASSERT_TRUE(FindLabel("Level is busy."));
+			PressKey(EKey::A, EKeyModFlags::Control);
+			TypeName(U"SavedLevel");
+			PressKey(EKey::Enter);
+			EXPECT_EQ(LevelRename, "SavedLevel");
+			EXPECT_TRUE(Panel->GetTree()->HasFocus());
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, DeletedRenameTargetCannotFallBackToLevelOrReplacement)
+		{
+			auto* Level = Context.GetLevel();
+			auto* Actor = Level->SpawnActor<AActor>("First");
+			ASSERT_TRUE(Actor);
+			Context.GetMutableSelectionSet().SelectActor(Actor);
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			PressKey(EKey::F2);
+			ASSERT_TRUE(FindLabel("Rename Actor"));
+			TypeName(U"Stale");
+			ASSERT_TRUE(Editor.GetActorEditor()->DestroyActors(*Level, {&Actor, 1}, {false}));
+			auto* Next = Level->SpawnActor<AActor>("Next");
+			ASSERT_TRUE(Next);
+			Context.GetMutableSelectionSet().SelectActor(Next);
+			PressKey(EKey::Enter);
+			EXPECT_TRUE(LevelRename.empty());
+			EXPECT_EQ(Next->GetActorLabel(), "Next");
+			EXPECT_FALSE(FindLabel("Rename Actor"));
+			PressKey(EKey::F2);
+			TypeName(U"Uncommitted");
+			Panel->Close();
+			EXPECT_EQ(Next->GetActorLabel(), "Next");
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, LevelMenuFiltersAndCreatesOneUndoableActor)
+		{
+			auto* Level = Context.GetLevel();
+			std::string Error;
+			Context.ReportError = [&](std::string Message) { Error = std::move(Message); };
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			PressKey(EKey::V, EKeyModFlags::Control);
+			EXPECT_FALSE(Error.empty());
+			Error.clear();
+			Commands->CreateActor(Context, TObjectKey<DLevel>(Level), {});
+			EXPECT_FALSE(Error.empty());
+			EXPECT_TRUE(Level->GetActors().empty());
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+
+			auto Point = FindLabel(LevelDisplayName(Level));
+			ASSERT_TRUE(Point);
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *Point}));
+			Tick();
+			ASSERT_TRUE(FindLabel("Add Actor"));
+			TypeName(U"cAmErA");
+			Tick();
+			const auto Types = Commands->ActorTypes("camera");
+			ASSERT_FALSE(Types.empty());
+			ASSERT_TRUE(FindLabel(Types.front().Label));
+			EXPECT_FALSE(FindLabel("Actor"));
+			Click(*FindLabel(Types.front().Label));
+			Tick();
+			ASSERT_EQ(Level->GetActors().size(), 1u);
+			ASSERT_EQ(Context.GetPrimarySelectedActor(), Level->GetActors().front().Get());
+			EXPECT_TRUE(Panel->GetTree()->HasFocus());
+			EXPECT_EQ(Panel->GetTree()->GetSelectedItems().size(), 1u);
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			Context.SynchronizeActiveWorld();
+			Tick();
+			EXPECT_TRUE(Level->GetActors().empty());
+			ASSERT_TRUE(Editor.GetTransactions()->Redo());
+			Tick();
+			EXPECT_EQ(Panel->GetTree()->GetItemsSource()->GetItems().size(), 2u);
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, ActorMenuPreservesGroupAndSharesClipboardAndHistory)
+		{
+			auto* Level = Context.GetLevel();
+			auto* A = Level->SpawnActor<AActor>("Alpha");
+			auto* B = Level->SpawnActor<AActor>("Bravo");
+			ASSERT_TRUE(A && B);
+			Context.GetMutableSelectionSet().SetSelectedActors({A, B}, B);
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			ASSERT_TRUE(FindLabel("Alpha"));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *FindLabel("Alpha")}));
+			Tick();
+			EXPECT_EQ(Context.GetPrimarySelectedActor(), B);
+			ASSERT_TRUE(FindLabel("Copy"));
+			Click(*FindLabel("Copy"));
+			Tick();
+			auto* History = Editor.GetTransactions();
+			EXPECT_FALSE(History->CanUndo());
+			const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Gui(ImGui::CreateContext(), ImGui::DestroyContext);
+			auto& IO = ImGui::GetIO();
+			IO.DisplaySize = {640, 480};
+			IO.IniFilename = nullptr;
+			IO.Fonts->Build();
+			FWorldOutlinerPanel Immediate(Context, Commands, nullptr);
+			auto Frame = [&] {
+				ImGui::NewFrame();
+				ImGui::SetNextWindowSize(IO.DisplaySize);
+				Immediate.Draw(Context);
+				ImGui::Render();
+			};
+			Frame();
+			IO.AddKeyEvent(ImGuiMod_Ctrl, true);
+			IO.AddKeyEvent(ImGuiKey_V, true);
+			Frame();
+			Tick();
+			ASSERT_EQ(Level->GetActors().size(), 4u);
+			EXPECT_EQ(Context.GetSelectedActors().size(), 2u);
+			EXPECT_FALSE(Context.IsActorSelected(A) || Context.IsActorSelected(B));
+			PressKey(EKey::D, EKeyModFlags::Control);
+			EXPECT_EQ(Level->GetActors().size(), 6u);
+			ASSERT_TRUE(History->Undo());
+			Context.SynchronizeActiveWorld();
+			Tick();
+			EXPECT_EQ(Level->GetActors().size(), 4u);
+			ASSERT_TRUE(History->Undo());
+			Context.SynchronizeActiveWorld();
+			Tick();
+			EXPECT_EQ(Level->GetActors().size(), 2u);
+			ASSERT_TRUE(History->Redo());
+			Tick();
+			EXPECT_EQ(Level->GetActors().size(), 4u);
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, DeleteRequiresLiveConfirmedSelection)
+		{
+			auto* Level = Context.GetLevel();
+			auto* A = Level->SpawnActor<AActor>("Alpha");
+			auto* B = Level->SpawnActor<AActor>("Bravo");
+			ASSERT_TRUE(A && B);
+			auto& Selection = Context.GetMutableSelectionSet();
+			Selection.SelectActor(A);
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			ASSERT_TRUE(FindLabel("Bravo"));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *FindLabel("Bravo")}));
+			Tick();
+			EXPECT_EQ(Context.GetPrimarySelectedActor(), B);
+			ASSERT_TRUE(FindLabel("Delete..."));
+			Click(*FindLabel("Delete..."));
+			Tick();
+			ASSERT_TRUE(FindLabel("Delete 1 actor(s)?"));
+			PressKey(EKey::D, EKeyModFlags::Control);
+			EXPECT_EQ(Level->GetActors().size(), 2u);
+			PressKey(EKey::Escape);
+			EXPECT_TRUE(Panel->GetTree()->HasFocus());
+			PressKey(EKey::Delete);
+			ASSERT_TRUE(FindLabel("Delete"));
+			Selection.SelectActor(A);
+			Click(*FindLabel("Delete"));
+			Tick();
+			EXPECT_EQ(Level->GetActors().size(), 2u);
+			EXPECT_EQ(Context.GetPrimarySelectedActor(), A);
+			auto Pending = FOutlinerActorTargets::Capture(Context);
+			FLevelEditorCommands Switching(Context, {}, [&] {
+				Selection.SelectActor(B);
+				return true;
+			});
+			Switching.ConfirmDelete(Context, Pending);
+			EXPECT_EQ(Context.GetPrimarySelectedActor(), B);
+			EXPECT_EQ(Level->GetActors().size(), 2u);
+			Selection.SetSelectedActors({A, B}, B);
+			Tick();
+			PressKey(EKey::Delete);
+			ASSERT_TRUE(FindLabel("Cancel"));
+			PressKey(EKey::Enter);
+			EXPECT_FALSE(FindLabel("Delete"));
+			PressKey(EKey::Delete);
+			ASSERT_TRUE(FindLabel("Cancel"));
+			Click(*FindLabel("Cancel"));
+			Tick();
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+			PressKey(EKey::Delete);
+			ASSERT_TRUE(FindLabel("Delete"));
+			Click(*FindLabel("Delete"));
+			Tick();
+			EXPECT_TRUE(Level->GetActors().empty());
+			EXPECT_TRUE(Context.GetSelectedActors().empty());
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			Tick();
+			EXPECT_EQ(Level->GetActors().size(), 2u);
+			ASSERT_TRUE(Editor.GetTransactions()->Redo());
+			Tick();
+			EXPECT_TRUE(Level->GetActors().empty());
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, RetiredDeleteTargetCancelsTheWholeBatch)
+		{
+			auto* Level = Context.GetLevel();
+			auto* A = Level->SpawnActor<AActor>("First");
+			auto* B = Level->SpawnActor<AActor>("Second");
+			ASSERT_TRUE(A && B);
+			Context.GetMutableSelectionSet().SetSelectedActors({A, B}, B);
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			PressKey(EKey::Delete);
+			ASSERT_TRUE(FindLabel("Delete 2 actor(s)?"));
+			ASSERT_TRUE(Editor.GetActorEditor()->DestroyActors(*Level, {&B, 1}, {false}));
+			Context.SynchronizeActiveWorld();
+			Tick();
+			EXPECT_FALSE(FindLabel("Delete"));
+			EXPECT_TRUE(Panel->GetTree()->HasFocus());
+			EXPECT_EQ(Context.GetPrimarySelectedActor(), A);
+			EXPECT_EQ(Level->GetActors().size(), 1u);
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			EXPECT_EQ(Level->GetActors().size(), 2u);
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+		}
+
 		TEST_F(FMonaWorldOutlinerTests, SearchFocusSelectionAndReopen)
 		{
 			auto* Level = Context.GetLevel();
@@ -404,6 +1140,7 @@ namespace Durin::LevelEditor
 		{
 			struct FPlatformWindow final : FGenericWindow
 			{
+				auto IsVisible() const -> bool override { return true; }
 				auto GetWindowSize() const -> FIntPoint override { return {480, 360}; }
 				auto GetViewportSize() const -> FIntPoint override { return GetWindowSize(); }
 			};
@@ -438,6 +1175,16 @@ namespace Durin::LevelEditor
 				EXPECT_TRUE(Input->OnKeyDown(Native, Code, Mods, Repeat));
 				EXPECT_TRUE(Input->OnKeyUp(Native, Code, Mods));
 			};
+			ASSERT_TRUE(Tree->GetVisibleRow(1));
+			const auto Bounds = Tree->GetVisibleRow(1)->GetArrangedGeometry().Clip;
+			const FVector2d Point((Bounds.Min + Bounds.Max) * 0.5f);
+			ASSERT_TRUE(Input->OnMouseDown(Native, EMouseButton::Right, Point, {}));
+			ASSERT_TRUE(Input->OnMouseUp(Native, EMouseButton::Right, Point));
+			App.PrepareSurfaces();
+			EXPECT_FALSE(Tree->IsEffectivelyEnabled());
+			Key(EKey::Escape);
+			App.PrepareSurfaces();
+			ASSERT_TRUE(Tree->HasFocus());
 			Key(EKey::F, EKeyModFlags::Control);
 			ASSERT_TRUE(Search->HasFocus());
 			Key(EKey::F);
@@ -553,6 +1300,175 @@ namespace Durin::LevelEditor
 			Selection.OnActorSelectionApplied.Remove(Handle);
 		}
 
+		TEST_F(FMonaWorldOutlinerTests, DropRulesControlAttachmentAndLevelDetachment)
+		{
+			auto* Level = Context.GetLevel();
+			auto* Parent = Level->SpawnActor<AActor>("Parent");
+			auto* Child = Level->SpawnActor<AActor>("Child");
+			ASSERT_TRUE(Parent && Child);
+			for (auto* Actor : {Parent, Child})
+			{
+				ASSERT_TRUE(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Root"));
+				FTransform Transform;
+				Transform.Translation.x = Actor == Parent ? 10.0 : 3.0;
+				ASSERT_TRUE(Actor->SetActorTransform(Transform));
+			}
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			const auto Name = LevelDisplayName(Level);
+			auto* History = Editor.GetTransactions();
+			auto NextRule = [&](const char* Label) {
+				auto Point = FindLabel(Label);
+				ASSERT_TRUE(Point);
+				Click(*Point);
+				PressKey(EKey::Down);
+				PressKey(EKey::Enter);
+			};
+			ASSERT_NO_FATAL_FAILURE(Drop("Child", "Parent"));
+			EXPECT_EQ(Child->GetAttachParentActor(), Parent);
+			EXPECT_DOUBLE_EQ(Child->GetActorTransform().Translation.x, 3.0);
+			EXPECT_DOUBLE_EQ(Child->GetRootComponent()->GetRelativeTransform().Translation.x, -7.0);
+			ASSERT_NO_FATAL_FAILURE(Drop("Child", Name));
+			EXPECT_FALSE(Child->GetAttachParentActor());
+			EXPECT_DOUBLE_EQ(Child->GetActorTransform().Translation.x, 3.0);
+			ASSERT_NO_FATAL_FAILURE(NextRule("Attach"));
+			ASSERT_NO_FATAL_FAILURE(Drop("Child", "Parent"));
+			EXPECT_DOUBLE_EQ(Child->GetActorTransform().Translation.x, 13.0);
+			EXPECT_DOUBLE_EQ(Child->GetRootComponent()->GetRelativeTransform().Translation.x, 3.0);
+			ASSERT_NO_FATAL_FAILURE(NextRule("Detach"));
+			ASSERT_NO_FATAL_FAILURE(Drop("Child", Name));
+			EXPECT_FALSE(Child->GetAttachParentActor());
+			EXPECT_DOUBLE_EQ(Child->GetActorTransform().Translation.x, 3.0);
+			ASSERT_NO_FATAL_FAILURE(NextRule("Attach"));
+			ASSERT_NO_FATAL_FAILURE(Drop("Child", "Parent"));
+			EXPECT_DOUBLE_EQ(Child->GetActorTransform().Translation.x, 10.0);
+			EXPECT_DOUBLE_EQ(Child->GetRootComponent()->GetRelativeTransform().Translation.x, 0.0);
+			ASSERT_TRUE(History->Undo());
+			Tick();
+			EXPECT_FALSE(Child->GetAttachParentActor());
+			EXPECT_DOUBLE_EQ(Child->GetActorTransform().Translation.x, 3.0);
+			ASSERT_TRUE(History->Redo());
+			Tick();
+			EXPECT_EQ(Child->GetAttachParentActor(), Parent);
+			EXPECT_DOUBLE_EQ(Child->GetActorTransform().Translation.x, 10.0);
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, FolderDropsPreserveSelectedBranchesAndRejectCycles)
+		{
+			auto* Level = Context.GetLevel();
+			auto* Parent = Level->SpawnActor<AActor>("Parent");
+			auto* Child = Level->SpawnActor<AActor>("Child");
+			auto* Destination = Level->SpawnActor<AActor>("Destination");
+			ASSERT_TRUE(Parent && Child && Destination);
+			for (auto* Actor : {Parent, Child, Destination})
+				ASSERT_TRUE(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Root"));
+			ASSERT_TRUE(Child->AttachToActor(Parent));
+			auto* Actors = Context.GetActorEditor();
+			const auto Outer = Actors->CreateActorFolder(*Level, {}, {}, {false});
+			const auto Inner = Actors->CreateActorFolder(*Level, {}, {}, {false});
+			ASSERT_TRUE(Actors->RenameActorFolder(*Level, Outer, "Outer", {false}));
+			ASSERT_TRUE(Actors->RenameActorFolder(*Level, Inner, "Inner", {false}));
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			ASSERT_NO_FATAL_FAILURE(Drop("Inner", "Outer"));
+			EXPECT_EQ(Level->GetActorFolders().back().ParentId, Outer);
+			ASSERT_NO_FATAL_FAILURE(Drop("Outer", "Inner", false));
+			ASSERT_NO_FATAL_FAILURE(Drop("Inner", LevelDisplayName(Level)));
+			EXPECT_FALSE(Level->GetActorFolders().back().ParentId.IsValid());
+			Context.GetMutableSelectionSet().SetSelectedActors({Parent, Child}, Parent);
+			Tick();
+			ASSERT_NO_FATAL_FAILURE(Drop("Parent", "Destination"));
+			EXPECT_EQ(Parent->GetAttachParentActor(), Destination);
+			EXPECT_EQ(Child->GetAttachParentActor(), Parent);
+			ASSERT_NO_FATAL_FAILURE(Drop("Parent", "Outer"));
+			EXPECT_FALSE(Parent->GetAttachParentActor());
+			EXPECT_EQ(Child->GetAttachParentActor(), Parent);
+			EXPECT_EQ(Parent->GetFolderId(), Outer);
+			EXPECT_EQ(Child->GetFolderId(), Outer);
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			Tick();
+			EXPECT_EQ(Parent->GetAttachParentActor(), Destination);
+			EXPECT_EQ(Child->GetAttachParentActor(), Parent);
+			EXPECT_FALSE(Child->GetFolderId().IsValid());
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, HoverExpandsAndEdgeScrollRecyclesSourceBeforeDelivery)
+		{
+			auto* Level = Context.GetLevel();
+			std::vector<AActor*> Actors;
+			for (int I = 0; I < 24; ++I)
+			{
+				auto* Actor = Level->SpawnActor<AActor>(std::format("Item{:02}", I));
+				ASSERT_TRUE(Actor);
+				ASSERT_TRUE(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Root"));
+				Actors.push_back(Actor);
+			}
+			ASSERT_TRUE(Actors[2]->AttachToActor(Actors[1]));
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			auto Tree = Panel->GetTree();
+			ASSERT_FALSE(FindLabel("Item02"));
+			FVector2f End;
+			ASSERT_NO_FATAL_FAILURE(StartDrag("Item00", "Item01", End));
+			for (int I = 0; I < 6; ++I) Root.Update(0.1f);
+			EXPECT_TRUE(FindLabel("Item02"));
+			EXPECT_FALSE(Actors.front()->GetAttachParentActor());
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+			End.y = Tree->GetArrangedGeometry().Clip.Max.y - 1.f;
+			Root.Dispatch({EMonaInput::Move, End});
+			for (int I = 0; I < 30; ++I) Root.Update(0.1f);
+			ASSERT_TRUE(Root.IsDragDropping());
+			EXPECT_FALSE(Tree->GetVisibleRow(1));
+			ASSERT_TRUE(FindLabel("Item23"));
+			Root.Dispatch({EMonaInput::Up, End});
+			Tick();
+			EXPECT_EQ(Actors.front()->GetAttachParentActor(), Actors.back());
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			EXPECT_FALSE(Actors.front()->GetAttachParentActor());
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, DragCancellationAndStaleSourcesLeaveNoHistory)
+		{
+			auto* Level = Context.GetLevel();
+			auto* A = Level->SpawnActor<AActor>("Alpha");
+			auto* B = Level->SpawnActor<AActor>("Bravo");
+			ASSERT_TRUE(A && B);
+			for (auto* Actor : {A, B}) ASSERT_TRUE(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Root"));
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			FVector2f End;
+			ASSERT_NO_FATAL_FAILURE(StartDrag("Alpha", "Bravo", End));
+			PressKey(EKey::Escape);
+			EXPECT_FALSE(Root.IsDragDropping());
+			ASSERT_NO_FATAL_FAILURE(StartDrag("Alpha", "Bravo", End));
+			Root.CancelInteraction();
+			EXPECT_FALSE(Root.IsDragDropping());
+			ASSERT_NO_FATAL_FAILURE(StartDrag("Alpha", "Bravo", End));
+			Allow = false;
+			Root.Dispatch({EMonaInput::Up, End});
+			Allow = true;
+			EXPECT_FALSE(A->GetAttachParentActor());
+			ASSERT_NO_FATAL_FAILURE(StartDrag("Alpha", "Bravo", End));
+			Panel->Close();
+			Tick();
+			EXPECT_FALSE(Root.IsDragDropping());
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			ASSERT_NO_FATAL_FAILURE(StartDrag("Alpha", "Bravo", End));
+			std::string Error;
+			ASSERT_TRUE(Context.EditorHost->StartPlaySession(Level, &Error)) << Error;
+			Context.SynchronizeActiveWorld();
+			Tick();
+			EXPECT_FALSE(Root.IsDragDropping());
+			Root.Dispatch({EMonaInput::Up, End});
+			EXPECT_FALSE(A->GetAttachParentActor());
+			Context.EditorHost->RequestStopPlaySession();
+			Context.EditorHost->Tick(0.0f, false);
+			Context.SynchronizeActiveWorld();
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+		}
+
 		TEST_F(FMonaWorldOutlinerTests, RejectsStaleKeysDuringPlayTransitions)
 		{
 			auto* Level = Context.GetLevel();
@@ -563,9 +1479,17 @@ namespace Durin::LevelEditor
 			Tick();
 			auto Tree = Panel->GetTree();
 			auto Before = Tree->GetTreeItemsSource();
+			PressKey(EKey::F2);
+			ASSERT_TRUE(FindLabel("Rename Actor"));
+			TypeName(U"MustNotCommit");
 			std::string Error;
 			ASSERT_TRUE(Context.EditorHost->StartPlaySession(Level, &Error)) << Error;
+			PressKey(EKey::Enter);
+			EXPECT_EQ(Actor->GetActorLabel(), "PlayTarget");
+			EXPECT_FALSE(FindLabel("Rename Actor"));
 			auto Press = [&](EKey Key) { Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = Key}); };
+			Press(EKey::H);
+			EXPECT_FALSE(Actor->IsHidden());
 			Press(EKey::F);
 			EXPECT_FALSE(Focused);
 			Context.SynchronizeActiveWorld();
@@ -577,6 +1501,11 @@ namespace Durin::LevelEditor
 			ASSERT_TRUE(Copy);
 			Context.GetMutableSelectionSet().SelectActor(Copy);
 			Tick();
+			PressKey(EKey::F2);
+			EXPECT_FALSE(FindLabel("Rename Actor"));
+			Press(EKey::H);
+			EXPECT_FALSE(Copy->IsHidden());
+			EXPECT_FALSE(Commands->Outliner.CanExecuteAction(Commands->ShowAll));
 			Press(EKey::F);
 			EXPECT_EQ(Focused, Copy);
 			Focused = nullptr;
