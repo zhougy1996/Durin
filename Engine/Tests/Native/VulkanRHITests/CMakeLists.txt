@@ -23,6 +23,19 @@ durin_add_native_test(VulkanQueueQualificationTests
     TIMEOUT 600
 )
 
+durin_add_native_test(VulkanAsyncComputeQualificationTests
+    KIND qualification
+    DOMAINS render-performance renderer
+    MODULES engine rhi rendercore shaderbuild vulkan-rhi
+    BACKENDS vulkan
+    SOURCES Private/VulkanAsyncComputeQualificationTests.cpp
+    LIBRARIES VulkanRHITestSupport NativeShaderTestDependencies Core RHI RenderCore Engine VulkanRHI Vulkan::Vulkan
+    EDITOR_ONLY
+    INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private" "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/VulkanRHI/Private"
+    RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+    TIMEOUT 600
+)
+
 set(_vulkan_integration_sources
 	Private/VulkanRHIIntegrationTests/TestEnvironment.cpp
 	Private/VulkanRHITestEnvironment.cpp

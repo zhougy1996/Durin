@@ -274,10 +274,19 @@ namespace Durin::VulkanRHI
 			Graph.MarkPassRoot(Consumer, "native readback");
 			Graph.Execute(Commands);
 
-			size_t TransitionCount = 0;
-			for (const auto& Batch : Graph.GetExecutionPlan().Batches) TransitionCount += Batch.Transitions.size();
-			ASSERT_EQ(TransitionCount, 2u);
-			EXPECT_GE(Graph.GetExecutionPlan().Batches.size(), 2u);
+			const auto& Plan = Graph.GetExecutionPlan();
+			ASSERT_GE(Plan.Batches.size(), 2u);
+			const auto& Begins = Plan.Batches.front().Schedule.EpilogueBegins;
+			ASSERT_EQ(Begins.size(), 1u);
+			EXPECT_EQ(Begins, Plan.Batches[1].Schedule.PrologueEnds);
+			const auto& Split = Plan.ResourceTransitions.at(Begins.front());
+			EXPECT_TRUE(Split.bAllowLocalSplit);
+			ASSERT_EQ(Split.HandoffIndices.size(), 1u);
+			const auto& Handoff = Plan.Handoffs.at(Split.HandoffIndices.front());
+			EXPECT_FALSE(Handoff.bTexture);
+			EXPECT_EQ(Handoff.Consumer, Plan.Batches[1].Id);
+			ASSERT_EQ(Handoff.GetProducers().size(), 1u);
+			EXPECT_EQ(Handoff.GetProducers().front(), Plan.Batches.front().Id);
 			FByteBuffer Actual;
 			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Actual));
 			EXPECT_EQ(Actual, Expected);

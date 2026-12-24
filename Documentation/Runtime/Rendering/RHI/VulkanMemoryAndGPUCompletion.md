@@ -77,6 +77,22 @@ timeline lowering. Same-queue scopes retain the coalescing path on single-queue
 devices. Diagnostic and timing intervals must close before changing physical
 queues, including the return from a compute scope to the default graphics context.
 
+The optional device submission observer runs synchronously on the RHI
+execution thread. Attach and detach there and drain before reading its data.
+A successful native submit reports the physical queue, first assigned value,
+borrowed submit infos and host call interval. Values advance once per submit
+info. The observer must never retain these views, allocate, throw or reenter
+the submission path. It also receives device idle, native queue wait and
+interrupt publication wait intervals. Interrupt-thread work itself is outside
+this trace. With no observer, submission and device idle take no extra clock
+samples.
+
+A resolved Vulkan timestamp interval carries the submission value of its end
+query. A release can precede the logical batch signal when recording moves
+from signal back to execution or from execution back to wait. Correlate wait
+coverage with the actual producer payload. Keep the logical signal for the
+full batch completion test. See the [submission measurement protocol](../../../Development/Build/RenderingPerformanceBaseline.md#vulkan-submission-measurements).
+
 The executor completion event signals after CPU replay and release of executor
 storage ownership. Native resources remain in use until their Vulkan queue
 completion requirements are satisfied.

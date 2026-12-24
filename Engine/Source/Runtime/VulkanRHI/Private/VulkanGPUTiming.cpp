@@ -34,6 +34,15 @@ namespace Durin::VulkanRHI
 		return static_cast<uint64>(std::llround(Nanoseconds));
 	}
 
+	auto FVulkanGPUTimingQuery::GetDeviceInterval() const -> std::optional<FVulkanDeviceInterval>
+	{
+		std::lock_guard Lock(Manager.Mutex);
+		if (!Manager.Device.SupportsCalibratedTimestamps()
+			|| GetResult().State != ERHIGPUTimingResultState::Ready)
+			return std::nullopt;
+		return FVulkanDeviceInterval{RecordingQueue, Ticks[0], Ticks[1], TimestampValidBits, Manager.NanosecondsPerTick, EndSubmissionValue};
+	}
+
 	FVulkanGPUTimingQuery::FVulkanGPUTimingQuery(
 		FVulkanGPUTimingManager& InManager, uint32 InPageIndex,
 		uint32 InIntervalIndex, uint32 InGeneration)
@@ -168,12 +177,13 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanGPUTimingManager::MarkSubmitted(
-		std::span<const TRefCountPtr<FVulkanGPUTimingQuery>> Queries) -> void
+		std::span<const TRefCountPtr<FVulkanGPUTimingQuery>> Queries, uint64 Value) -> void
 	{
 		std::lock_guard Lock(Mutex);
 		for (const auto& Query : Queries)
 		{
 			require(Query->bNeedsResult && !Query->bSubmitted);
+			Query->EndSubmissionValue = Value;
 			Query->bSubmitted = true;
 			++Statistics.PendingIntervals;
 		}
@@ -205,6 +215,7 @@ namespace Durin::VulkanRHI
 				continue;
 			}
 			bool bOverflow = false;
+			Query->Ticks = Values;
 			Query->SetReady(ConvertVulkanTimestampDuration(
 				Values[0], Values[1], Query->TimestampValidBits,
 				NanosecondsPerTick, bOverflow));

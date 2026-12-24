@@ -212,6 +212,21 @@ namespace Durin::VulkanRHI
 		}
 	}
 
+	TEST(FVulkanDeviceCandidateTests, DeviceTimelineIsOptionalAndPrefersKHR)
+	{
+		auto Input = MakePhysicalDeviceCandidateInput();
+		EXPECT_FALSE(EvaluateVulkanPhysicalDeviceCandidate(Input).bEnableCalibratedTimestamps);
+		Input.AvailableExtensions.emplace_back(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+		auto Result = EvaluateVulkanPhysicalDeviceCandidate(Input);
+		EXPECT_TRUE(Result.bEnableCalibratedTimestamps);
+		EXPECT_TRUE(std::ranges::contains(Result.EnabledExtensions, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME));
+		Input.AvailableExtensions.emplace_back(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+		Result = EvaluateVulkanPhysicalDeviceCandidate(Input);
+		EXPECT_TRUE(Result.bEnableCalibratedTimestamps);
+		EXPECT_TRUE(std::ranges::contains(Result.EnabledExtensions, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME));
+		EXPECT_FALSE(std::ranges::contains(Result.EnabledExtensions, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME));
+	}
+
 	TEST(FVulkanDeviceCandidateTests, ComputeTopologyPreferenceAndForcedFallbackAreDeterministic)
 	{
 		auto Input = MakePhysicalDeviceCandidateInput();

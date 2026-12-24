@@ -17,6 +17,7 @@
 
 namespace Durin::VulkanRHI
 {
+	class IVulkanSubmissionObserver;
 	class FVulkanSubmissionCoordinator;
 	class FVulkanInterruptThread;
 	struct FVulkanQueueFamilyCandidate
@@ -63,6 +64,7 @@ namespace Durin::VulkanRHI
 		int32 ComputeQueueFamilyIndex = -1;
 		uint32 ComputeQueueIndex = 0;
 		bool bEnableShaderDrawParameters = false;
+		bool bEnableCalibratedTimestamps = false;
 		bool bEnableTimelineSemaphores = false;
 		bool bEnableSynchronization2 = false;
 		bool bEnableEvents = true;
@@ -215,6 +217,7 @@ namespace Durin::VulkanRHI
 		auto SupportsSwapchainMaintenance1() const -> bool { return bSupportsSwapchainMaintenance1; }
 		auto SupportsShaderDrawParameters() const -> bool { return bSupportsShaderDrawParameters; }
 		auto SupportsSynchronization2() const -> bool { return bSupportsSynchronization2; }
+		auto SupportsCalibratedTimestamps() const -> bool { return bSupportsCalibratedTimestamps; }
 		auto SupportsTimelineSemaphores() const -> bool { return bSupportsTimelineSemaphores; }
 		auto GetComputeQueue() const -> FVulkanQueue* { return ComputeQueue; }
 
@@ -226,6 +229,8 @@ namespace Durin::VulkanRHI
 		void KickInterruptThread();
 		VULKANRHI_API auto PollQueues() const -> void;
 		auto WaitForUses(const FRHIRetirementPrerequisites& Uses) const -> void;
+		VULKANRHI_API void SetSubmissionObserver(IVulkanSubmissionObserver* InObserver);
+		auto GetSubmissionObserver() const -> IVulkanSubmissionObserver* { return SubmissionObserver; }
 		auto GetSubmissionCoordinator() const -> FVulkanSubmissionCoordinator& { return *SubmissionCoordinator; }
 		// Conservative native-deletion floor; payload ownership retains exact users.
 		VULKANRHI_API auto GetOutstandingUses() const -> FRHIRetirementPrerequisites;
@@ -309,6 +314,7 @@ namespace Durin::VulkanRHI
 		FVulkanMemoryManager MemoryManager;
 
 		FVulkanFenceManager FenceManager;
+		bool bSupportsCalibratedTimestamps = false;
 		bool bSupportsTimelineSemaphores = false;
 		uint32 ComputeQueueIndex = 0;
 		// Owns each physical queue once; role pointers may alias these entries.
@@ -362,6 +368,7 @@ namespace Durin::VulkanRHI
 
 		FVulkanCommandListContext* ImmediateContext = nullptr;
 		FVulkanCommandListContext* ComputeContext = nullptr;
+		IVulkanSubmissionObserver* SubmissionObserver = nullptr;
 		std::unique_ptr<FVulkanSubmissionCoordinator> SubmissionCoordinator;
 
 		EGpuVendorId VendorId = EGpuVendorId::Unknown;

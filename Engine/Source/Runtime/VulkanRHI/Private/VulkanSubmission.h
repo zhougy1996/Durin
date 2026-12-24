@@ -22,6 +22,20 @@ namespace Durin::VulkanRHI
 	class FVulkanCommandListContext;
 	class FVulkanGPUTimingQuery;
 
+	// Device-local, RHI execution thread only. The observer may copy data into
+	// preallocated storage. It must not retain native views, allocate or reenter.
+	class IVulkanSubmissionObserver
+	{
+	public:
+		using FClock = std::chrono::steady_clock;
+		enum class EWait { Native, Publication, DeviceIdle };
+		virtual void OnSubmit(FRHIQueueId Queue, uint64 FirstValue, std::span<const vk::SubmitInfo> Infos,
+			FClock::time_point Begin, FClock::time_point End) noexcept = 0;
+		virtual void OnWait(EWait Kind, FClock::time_point Begin, FClock::time_point End) noexcept = 0;
+	protected:
+		~IVulkanSubmissionObserver() = default;
+	};
+
 	// Owns one queue submission's command buffers, waits, signals, and completion fence.
 	class FVulkanPayload
 	{

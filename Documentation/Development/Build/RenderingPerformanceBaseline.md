@@ -34,6 +34,7 @@ Run the following measurement targets separately from those checks.
 | Target | Workload and authority | Primary observations |
 | --- | --- | --- |
 | `RDGQualificationTests` | Backend-free synthetic and production-shaped graph compilation; diagnostic on every host | declaration/compile median and p95, dependency and transition counts, per-name culling decisions |
+| `VulkanAsyncComputeQualificationTests` | Headless Vulkan RDG fork and join with identical raster and compute readers | Device frame span, reader windows, intersection and uncovered time, graph transitions and batches |
 | `VulkanCreationQualificationTests` | Real Vulkan cold/hot/concurrent creation and checked binding submission | shader/PSO/resource creation time, instrumentation overhead, allocation and request pressure; binding producer and queue/replay CPU samples |
 | `MaterialCreationQualificationTests` | Fixed production material frames | producer/render/GPU completion spans, synchronous operations, queue and native creation counts |
 | `MaterialQualificationTests` | Backend-free material publication/resolve and compiler/editor workloads | parameter-scale proxy publication/resolve median/p95, cached resolve cost, compiler/layout costs |
@@ -47,6 +48,80 @@ Run the following measurement targets separately from those checks.
 Do not add a target to this domain merely because it initializes Vulkan. It must
 own a stable performance, scale, or memory workload and publish reproducible
 observations. Correctness-only Vulkan integration remains outside this catalog.
+
+### RDG async compute
+
+Run `./DevTool test VulkanAsyncComputeQualificationTests --preset Win64-Release-DurinEditor --test-jobs 1 --report`
+on Windows using the host launcher. Use a quiet GPU and disable Tracy. The
+fixture selects threaded replay, disables portable and Vulkan validation and
+prints the synchronization and queue configuration. Check the log for skips.
+A missing queue topology or device timeline leaves that comparison open.
+
+A graphics clear produces one RGBA8 texture. Compute then raster read it into
+separate outputs. Each pixel runs the same 1024 dependent integer steps. Check
+both outputs byte for byte and against CPU probes outside timing. Capture one
+plan before sampling. The four variants use the same declarations except for
+async policy and the explicit edge in Ordered.
+
+| Variant | Placement | Question |
+| --- | --- | --- |
+| Serial | Async disabled, one physical queue | What does the default policy cost? |
+| Ordered | Same family, separate queues, compute precedes raster by dependency | What does the fork and join cost with overlap suppressed? |
+| Shared | Same family, separate queues, independent readers | Does removing the dependency shorten the frame? |
+| Dedicated | Separate families, exclusive resource ownership | What does the ownership transfer path cost? |
+
+Measure an 8×8 control and 1024×1024 and 2048×2048 workloads. Each variant and size runs
+three times with 30 warm-up and 120 measured frames per run. Reuse pipelines,
+textures and timestamp slots. Drain once per frame after submission. Preserve
+the full CTest log before the next invocation. Each `[AsyncRDG.Raw]` tuple
+contains frame end, raster begin/end and compute begin/end in nanoseconds
+relative to the frame start. `[AsyncRDG]` reports nearest-rank median and p95, the gap between disjoint windows and the number of frames with positive intersection.
+
+Following UE 5.8 RHI GPUProfiler's timestamp stream union, intersect the two
+top-of-pipe to bottom-of-pipe windows on one calibrated device clock. Subtract
+their union from the GPU span between markers around graph execution. This
+remainder includes producer, transitions, submission gaps and the epilogue.
+The small control measures aggregate scheduling and synchronization cost.
+Neither metric isolates a barrier instruction. Compare intersection with both
+serial controls because pipeline stages and waits can overlap even when shader
+work is ordered. A positive intersection alone cannot establish concurrent
+shader execution. Evaluate frame time separately. These frames exclude swapchain
+presentation and scene rendering. Keep production policy decisions open until
+a representative renderer workload also passes the quiet-lane protocol.
+
+### Vulkan submission measurements
+
+The same async compute qualification attaches a device-local observer for
+the headless graphics and compute queues. In the inspection frame,
+`[AsyncRDG.Submit]` lists each accepted submit info with its native call
+number, queue, timeline value, command buffer count, opposite queue wait
+value and hexadecimal destination stage mask. `[AsyncRDG.Signal]` maps
+RDG batch IDs to queue values. `[AsyncRDG.Readers]` locates each reader's
+end timestamp in a payload. The fixture checks actual wait placement
+against the dependency plan and the final graphics join.
+
+Each `[AsyncRDG.Host]` tuple matches one `[AsyncRDG.Raw]` tuple by policy,
+size, round and frame index. The first four fields count calls, submit infos,
+timeline waits and waits numerically covered by a prior wait on the same
+queue with the same stage mask. This last count assumes exactly one possible
+opposite queue in the fixture. The remaining eight fields are nanoseconds.
+
+| Field | Host measurement |
+| --- | --- |
+| submit | Sum of successful queue submit calls |
+| first | First graphics submit |
+| compute_submit | Subsequent compute submits |
+| return | Subsequent graphics submits |
+| between | Sum of gaps from call return to next call entry, including observer overhead |
+| idle | Explicit device idle at frame drain |
+| publication | RHI thread blocking for completion publication |
+| native_wait | Direct fence or timeline wait on the RHI thread |
+
+Read `[AsyncRDG.Counts]` for the per-frame counts, checked for consistency
+within a round. The probe rejects overflow and host waits before a later
+submit in this drained fixture. Counts carry no performance thresholds.
+The host steady clock and GPU timestamps have independent origins. Do not
+subtract one from the other or add the drain to the GPU frame duration.
 
 ### Binding Update and Submission Workload
 
@@ -188,3 +263,5 @@ target inventory or quietly redefine authority.
 - [2026-12-15 ordinary translation follow-up](RenderingPerformanceBaselineReceipt20261215P7.md)
 - [2026-12-15 independent raster replay](RenderingPerformanceBaselineReceipt20261215P8.md)
 - [2026-12-24 RHI validation costs on Vulkan](RenderingPerformanceBaselineReceipt20261224.md)
+- [2026-12-24 RDG async compute on Vulkan](RenderingPerformanceBaselineReceipt20261224Async.md)
+- [2026-12-24 Vulkan cross-queue submits and waits](RenderingPerformanceBaselineReceipt20261224Submit.md)

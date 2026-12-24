@@ -161,7 +161,12 @@ namespace Durin::VulkanRHI
 		try
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.QueueSubmit");
+			auto* Observer = Device->GetSubmissionObserver();
+			using FClock = IVulkanSubmissionObserver::FClock;
+			const auto Begin = Observer ? FClock::now() : FClock::time_point{};
 			Queue.submit(SubmitInfos, Fence ? Fence->GetHandle() : vk::Fence{});
+			if (Observer)
+				Observer->OnSubmit(Id, Payloads.front()->TimelineSemaphoreValue, SubmitInfos, Begin, FClock::now());
 			DURIN_RENDER_TRACE(RHISubmission, RenderTracing::NativeSubmit(static_cast<uint32>(Payloads.size())));
 		}
 		catch (const vk::SystemError& Error)
@@ -179,7 +184,8 @@ namespace Durin::VulkanRHI
 		for (const auto& Payload : Payloads)
 		{
 			std::ranges::for_each(Payload->CommandBuffers, &FVulkanCommandBuffer::SetSubmitted);
-			if (!Payload->TimingQueries.empty()) Device->GetGPUTimingManager().MarkSubmitted(Payload->TimingQueries);
+			if (!Payload->TimingQueries.empty())
+				Device->GetGPUTimingManager().MarkSubmitted(Payload->TimingQueries, Payload->TimelineSemaphoreValue);
 		}
 		return EnqueueInterrupt(Payloads);
 	}
@@ -357,8 +363,10 @@ namespace Durin::VulkanRHI
 		else Published.wait_for(Lock, std::chrono::nanoseconds(std::min<uint64>(Timeout, INT64_MAX / 2)), Done);
 		const bool Ready = Done();
 		Lock.unlock();
-		GVulkanMemoryBaselineTracker.RecordFrameFenceWait(std::chrono::duration_cast<std::chrono::nanoseconds>(
-			std::chrono::steady_clock::now() - Start).count());
+		const auto End = std::chrono::steady_clock::now();
+		GVulkanMemoryBaselineTracker.RecordFrameFenceWait(std::chrono::duration_cast<std::chrono::nanoseconds>(End - Start).count());
+		if (auto* Observer = Device->GetSubmissionObserver())
+			Observer->OnWait(IVulkanSubmissionObserver::EWait::Publication, Start, End);
 		return Ready;
 	}
 
@@ -382,8 +390,10 @@ namespace Durin::VulkanRHI
 				: Device->GetHandle().waitSemaphoresKHR(Info, Timeout);
 			return Result == vk::Result::eSuccess;
 		}();
-		GVulkanMemoryBaselineTracker.RecordFrameFenceWait(std::chrono::duration_cast<std::chrono::nanoseconds>(
-			std::chrono::steady_clock::now() - Start).count());
+		const auto End = std::chrono::steady_clock::now();
+		GVulkanMemoryBaselineTracker.RecordFrameFenceWait(std::chrono::duration_cast<std::chrono::nanoseconds>(End - Start).count());
+		if (auto* Observer = Device->GetSubmissionObserver())
+			Observer->OnWait(IVulkanSubmissionObserver::EWait::Native, Start, End);
 		return Complete;
 	}
 

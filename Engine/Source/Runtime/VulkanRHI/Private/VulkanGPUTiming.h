@@ -40,10 +40,22 @@ namespace Durin::VulkanRHI
 		uint64 ConversionOverflowCount = 0;
 	};
 
+	// Comparable only on the same logical device, within one common counter period.
+	struct FVulkanDeviceInterval
+	{
+		FRHIQueueId Queue;
+		uint64 Begin;
+		uint64 End;
+		uint32 ValidBits;
+		double NanosecondsPerTick;
+		uint64 EndSubmissionValue = 0;
+	};
+
 	class FVulkanGPUTimingQuery final : public FRHIGPUTimingQuery
 	{
 	public:
 		~FVulkanGPUTimingQuery() override;
+		VULKANRHI_API auto GetDeviceInterval() const -> std::optional<FVulkanDeviceInterval>;
 
 	private:
 		FVulkanGPUTimingQuery(FVulkanGPUTimingManager& InManager,
@@ -55,6 +67,8 @@ namespace Durin::VulkanRHI
 		uint32 Generation = 0;
 		FRHIQueueId RecordingQueue;
 		uint32 TimestampValidBits = 0;
+		uint64 EndSubmissionValue = 0;
+		std::array<uint64, 2> Ticks{};
 		bool bNeedsResult = false;
 		bool bSubmitted = false;
 		bool bCountedReady = false;
@@ -78,7 +92,7 @@ namespace Durin::VulkanRHI
 			FVulkanGPUTimingQuery& Query) -> void;
 		auto End(FVulkanQueue& Queue, FVulkanCommandBuffer& CommandBuffer,
 			FVulkanGPUTimingQuery& Query) -> void;
-		auto MarkSubmitted(std::span<const TRefCountPtr<FVulkanGPUTimingQuery>> Queries) -> void;
+		auto MarkSubmitted(std::span<const TRefCountPtr<FVulkanGPUTimingQuery>> Queries, uint64 Value) -> void;
 		auto ResolveCompleted(std::vector<TRefCountPtr<FVulkanGPUTimingQuery>>& Queries) -> bool;
 		auto Discard(std::span<const TRefCountPtr<FVulkanGPUTimingQuery>> Queries) -> void;
 		VULKANRHI_API auto Snapshot() const -> FVulkanGPUTimingStatistics;

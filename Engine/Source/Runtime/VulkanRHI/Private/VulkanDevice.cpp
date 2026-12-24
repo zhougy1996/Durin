@@ -122,6 +122,14 @@ namespace Durin::VulkanRHI
 		}
 
 		Result.EnabledExtensions.emplace_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+		// Timestamp writes share a device clock across submissions only with this extension.
+		for (const auto* Extension : {VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME})
+		{
+			if (!HasExtension(Input.AvailableExtensions, Extension)) continue;
+			Result.EnabledExtensions.emplace_back(Extension);
+			Result.bEnableCalibratedTimestamps = true;
+			break;
+		}
 		if (Input.bRequirePortabilitySubset)
 			Result.EnabledExtensions.emplace_back(PortabilitySubsetExtension);
 		const bool bSynchronization2Extension = HasExtension(
@@ -301,6 +309,7 @@ namespace Durin::VulkanRHI
 		GraphicsQueueFamilyIndex = InEvaluation.GraphicsPresentQueueFamilyIndex;
 		ComputeQueueFamilyIndex = InEvaluation.ComputeQueueFamilyIndex;
 		ComputeQueueIndex = InEvaluation.ComputeQueueIndex;
+		bSupportsCalibratedTimestamps = InEvaluation.bEnableCalibratedTimestamps;
 		bSupportsTimelineSemaphores = InEvaluation.bEnableTimelineSemaphores;
 		TransferQueueFamilyIndex = GraphicsQueueFamilyIndex;
 		DeviceExtensions = std::move(InEvaluation.EnabledExtensions);
@@ -511,10 +520,21 @@ namespace Durin::VulkanRHI
 		return true;
 	}
 
+	void FVulkanDevice::SetSubmissionObserver(IVulkanSubmissionObserver* InObserver)
+	{
+		CheckRHIExecutionThread();
+		require(!SubmissionObserver || !InObserver);
+		SubmissionObserver = InObserver;
+	}
+
 	auto FVulkanDevice::WaitUtilIdle() const -> void
 	{
 		CheckRHIExecutionThread();
+		auto* Observer = GetSubmissionObserver();
+		using FClock = IVulkanSubmissionObserver::FClock;
+		const auto Begin = Observer ? FClock::now() : FClock::time_point{};
 		Device.waitIdle();
+		if (Observer) Observer->OnWait(IVulkanSubmissionObserver::EWait::DeviceIdle, Begin, FClock::now());
 		for (auto* Queue : PhysicalQueues) Queue->WaitForAll();
 	}
 

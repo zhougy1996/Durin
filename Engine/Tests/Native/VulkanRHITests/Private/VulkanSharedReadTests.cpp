@@ -8,7 +8,7 @@
 #include "RHIContext.h"
 #include "../../RDGTestAccess.h"
 #include "RDG/RDG.h"
-#include "RDG/RDGParameterStruct.h"
+#include "VulkanSharedReadParameters.h"
 #include "DynamicRHI.h"
 #include "RHICommandList.h"
 #include "RHIGlobals.h"
@@ -24,23 +24,8 @@ namespace Durin
 {
 	namespace
 	{
-		template<typename S, typename M>
-		constexpr auto GraphicsInput(const char* Name, uint32 Offset)
-		{
-			return MakeRDGTextureSRVMetadata<S, M, ERDGPassType::Graphics>(Name, Offset);
-		}
-
-		BEGIN_RDG_PARAMETERS(FSharedRasterParameters)
-			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
-			RDG_PARAMETER_FIELD(Input, (FRDGTextureSRVRef), GraphicsInput)
-		END_RDG_PARAMETERS();
-		DEFINE_RDG_PARAMETERS(FSharedRasterParameters)
-
-		BEGIN_RDG_PARAMETERS(FSharedComputeParameters)
-			RDG_PARAMETER_FIELD(Input, (FRDGTextureSRVRef), MakeRDGComputeTextureSRVMetadata)
-			RDG_PARAMETER_FIELD(Output, (FRDGTextureUAVRef), MakeRDGComputeTextureUAVMetadata, ERDGUse::Write, true)
-		END_RDG_PARAMETERS();
-		DEFINE_RDG_PARAMETERS(FSharedComputeParameters)
+		using VulkanRHI::FSharedRasterParameters;
+		using VulkanRHI::FSharedComputeParameters;
 
 		constexpr FRHITextureSubresourceRange Whole{ERHITextureAspect::Color, 0, 1, 0, 1};
 		constexpr auto Format = EPixelFormat::RGBA8_UNORM;

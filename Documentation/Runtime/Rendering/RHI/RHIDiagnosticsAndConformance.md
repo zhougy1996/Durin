@@ -164,6 +164,16 @@ modular unsigned subtraction. Conversion multiplies once in extended precision,
 rounds to the nearest nanosecond, and saturates on overflow. Native ticks,
 query-pool handles, and queue properties remain backend-private.
 
+For comparisons across submissions Vulkan enables `VK_KHR_calibrated_timestamps`
+when available, with `VK_EXT_calibrated_timestamps` as fallback. Only a ready
+query on such a device exposes a backend-private device interval. The timing
+manager snapshots the raw endpoints, queue identity, valid width and period
+under its resolution lock. Consumers compare intervals from one logical device
+using the narrowest participating width and a bounded capture window. Without
+either extension, ordinary duration queries remain available. See the
+[Vulkan timestamp query rules](https://docs.vulkan.org/spec/latest/chapters/queries.html#queries-timestamps)
+and the [RDG measurement protocol](../../../Development/Build/RenderingPerformanceBaseline.md#rdg-async-compute).
+
 Metal grows shared buffers of 256 interval pairs when existing slots are live. Queries retain their pool
 and slots, including across backend shutdown. Begin/end use timestamp attachments
 at the start of short nonempty blit encoders outside render passes, allowing intervals to span logical submissions on the

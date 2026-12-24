@@ -325,6 +325,8 @@ namespace Durin::VulkanRHI
 				ASSERT_TRUE(Source && Destination);
 				Immediate.BeginGPUTimingQuery(Query);
 				EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Pending);
+				const auto* Native = static_cast<const FVulkanGPUTimingQuery*>(Query.GetReference());
+				EXPECT_FALSE(Native->GetDeviceInterval());
 				Immediate.Transition(std::array{
 					FRHITransitionInfo{Source, ERHIAccess::Discard, ERHIAccess::TransferRead},
 					FRHITransitionInfo{Destination, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
@@ -351,6 +353,14 @@ namespace Durin::VulkanRHI
 				}
 				EXPECT_EQ(Result.State, ERHIGPUTimingResultState::Ready);
 				EXPECT_GT(Result.DurationNanoseconds, 0u);
+				if (const auto Interval = Native->GetDeviceInterval())
+				{
+					bool Overflow = false;
+					EXPECT_EQ(Interval->Queue, GDynamicRHI->RHIGetQueueCapabilities().Graphics);
+					EXPECT_EQ(ConvertVulkanTimestampDuration(Interval->Begin, Interval->End,
+						Interval->ValidBits, Interval->NanosecondsPerTick, Overflow), Result.DurationNanoseconds);
+					EXPECT_FALSE(Overflow);
+				}
 				FRHITextureCreateDesc RenderTargetDesc =
 					FRHITextureCreateDesc::Create2D(
 						"Stage3TimingRenderTarget", 16, 16, EPixelFormat::RGBA8_UNORM);
@@ -368,6 +378,7 @@ namespace Durin::VulkanRHI
 				PassInfo.ColorRenderTargets[0] = RenderTarget;
 				Immediate.SwitchPipeline(ERHIPipeline::Graphics);
 				Immediate.BeginGPUTimingQuery(Query);
+				EXPECT_FALSE(Native->GetDeviceInterval());
 				Immediate.Transition({PassInfo.ColorRenderTargets[0],
 					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 				Immediate.BeginRenderPass(PassInfo, "Stage3TimedGraphicsPass");
