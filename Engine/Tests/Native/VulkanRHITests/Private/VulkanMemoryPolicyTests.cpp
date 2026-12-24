@@ -1,7 +1,9 @@
 #include "NativeRHIExecutionTestSupport.h"
 #include "RHITransition.h"
+#include "RenderTracing.h"
 #include "Tasks/Task.h"
 #include <gtest/gtest.h>
+#include <semaphore>
 #include "VulkanTestSupport.h"
 
 #include "Backend/RHICompletionBackend.h"
@@ -333,6 +335,354 @@ namespace Durin::VulkanRHI
 			ASSERT_EQ(Reference.PendingWaits().size(), 1u);
 			EXPECT_EQ(Reference.PendingWaits().front().Value, Value);
 		}
+	}
+
+	TEST(FVulkanCompletionIntegrationTests, SubmissionThreadOverlapsReplayAndJoinsBeforeExecutorFence)
+	{
+		Testing::FScopedEnvironmentVariable Queues("DURIN_VULKAN_COMPUTE_QUEUE", "auto");
+		for (const char* Policy : {"on", "off"})
+		{
+			Testing::FScopedEnvironmentVariable Override("DURIN_VULKAN_SUBMISSION_THREAD", Policy);
+			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+			Testing::RunOnRHIRenderingThreadForTests([&] {
+				auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
+				const bool Enabled = Device.SupportsTimelineSemaphores() && std::string_view(Policy) == "on";
+				ASSERT_EQ(Device.GetSubmissionCoordinator().UsesSubmissionThread(), Enabled);
+				struct FGate final : IVulkanSubmissionObserver
+				{
+					explicit FGate(FVulkanDevice& InDevice) : Device(InDevice) {}
+					FVulkanDevice& Device;
+					std::binary_semaphore ProducerEntered{0}, ReplayContinued{0};
+					bool Worker = false, Overlapped = false;
+					uint32 Plans = 0, Calls = 0, WorkerPlans = 0;
+					size_t Peak = 0, Takes = 0;
+					uint64 ProducerValue = 0, MatchingWaits = 0;
+					void OnInboxTake(size_t Depth, FClock::time_point) noexcept override
+					{
+						++Takes;
+						Peak = std::max(Peak, Depth);
+					}
+					void OnSchedule(size_t, FClock::time_point, FClock::time_point) noexcept override
+					{
+						++Plans;
+						if (FVulkanSubmissionCoordinator::IsSubmissionThread(Device)) ++WorkerPlans;
+					}
+					void OnWait(EWait, FClock::time_point, FClock::time_point) noexcept override {}
+					void OnSubmit(FRHIQueueId Queue, uint64 Value, std::span<const vk::SubmitInfo> Infos,
+						FClock::time_point, FClock::time_point) noexcept override
+					{
+						Worker = FVulkanSubmissionCoordinator::IsSubmissionThread(Device);
+						if (++Calls == 1)
+						{
+							ProducerValue = Value;
+							if (Worker)
+							{
+								ProducerEntered.release();
+								Overlapped = ReplayContinued.try_acquire_for(std::chrono::seconds(3));
+							}
+							return;
+						}
+						if (Queue == Device.GetGraphicsQueue()->GetId() || Infos.size() != 1) return;
+						const auto& Info = Infos.front();
+						const auto* Timeline = static_cast<const vk::TimelineSemaphoreSubmitInfo*>(Info.pNext);
+						if (Info.waitSemaphoreCount == 1 && Timeline && Timeline->waitSemaphoreValueCount == 1
+							&& Info.pWaitSemaphores[0] == Device.GetGraphicsQueue()->GetTimelineSemaphore()
+							&& Timeline->pWaitSemaphoreValues[0] == ProducerValue)
+							++MatchingWaits;
+					}
+				} Gate(Device);
+				auto& Commands = FRHICommandListImmediate::Get();
+				FRHIGPUSyncPointRef Point;
+				std::array<FRHIGPUSyncPointRef, 8> Consumers;
+				bool PendingDuringReplay = false;
+				Commands.EnqueueLambda([&] {
+					Device.SetSubmissionObserver(&Gate);
+					auto& Context = *Device.GetImmediateContext();
+					Context.GetCommandBuffer();
+					Point = Context.GetRecordingSyncPoint();
+					static_cast<IRHICommandContext&>(Context).RHISubmitCommands();
+					if (Enabled) EXPECT_TRUE(Gate.ProducerEntered.try_acquire_for(std::chrono::seconds(3)));
+					// Queue dependent batches while the producer cannot yet
+					// publish its value. No RHI-side preflight may join it.
+					auto& Queue = Device.GetComputeQueue() ? *Device.GetComputeQueue() : *Device.GetGraphicsQueue();
+					for (auto& Consumer : Consumers)
+					{
+						Consumer = Queue.CreateSyncPoint();
+						std::vector<std::unique_ptr<FVulkanPayload>> Next;
+						Next.push_back(std::make_unique<FVulkanPayload>(Queue, Consumer));
+						Next.back()->AddCompletionWait(Point);
+						static_cast<IRHICommandContext&>(Context).RHISubmitCommands(
+							std::make_unique<FVulkanPlatformCommandBatch>(std::move(Next)));
+					}
+					PendingDuringReplay = Point.GetState() == ERHIGPUSubmissionState::Pending
+						&& std::ranges::all_of(Consumers, [](const auto& P) {
+							return P.GetState() == ERHIGPUSubmissionState::Pending;
+						});
+					Gate.ReplayContinued.release();
+				});
+				Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+				EXPECT_GT(FRHIGPUSyncPointBackend::GetPoint(Point).Value, 0u);
+				GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
+					Device.SetSubmissionObserver(nullptr);
+					Device.GetGraphicsQueue()->WaitForAll();
+					if (Device.GetComputeQueue()) Device.GetComputeQueue()->WaitForAll();
+				});
+				EXPECT_EQ(Gate.Plans, Consumers.size() + 1);
+				EXPECT_EQ(Gate.Calls, Gate.Plans);
+				EXPECT_EQ(Gate.WorkerPlans, Enabled ? Gate.Plans : 0u);
+				EXPECT_EQ(Gate.Takes, Enabled ? 2u : 0u);
+				EXPECT_EQ(Gate.Peak, Enabled ? Consumers.size() : 0u);
+				for (const auto& Consumer : Consumers) EXPECT_TRUE(Consumer.IsComplete());
+				EXPECT_EQ(Gate.ProducerValue, FRHIGPUSyncPointBackend::GetPoint(Point).Value);
+				EXPECT_EQ(Gate.MatchingWaits, Device.GetComputeQueue() ? Consumers.size() : 0u);
+				EXPECT_EQ(Gate.Worker, Enabled);
+				EXPECT_EQ(Gate.Overlapped, Enabled);
+				EXPECT_EQ(PendingDuringReplay, Enabled);
+				EXPECT_TRUE(Point.IsComplete());
+			});
+		}
+	}
+
+	TEST(FVulkanCompletionIntegrationTests, InboxFailureReturnsDetachedAndRefilledRequests)
+	{
+		Testing::FScopedEnvironmentVariable Worker("DURIN_VULKAN_SUBMISSION_THREAD", "on");
+		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::RunOnRHIRenderingThreadForTests([&] {
+			auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
+			if (!Device.GetSubmissionCoordinator().UsesSubmissionThread()) GTEST_SKIP() << "No submission thread";
+			struct FGate final : IVulkanSubmissionObserver
+			{
+				std::binary_semaphore Taken{0}, Refilled{0};
+				size_t Takes = 0, SecondDepth = 0;
+				bool TimedOut = false;
+				void OnInboxTake(size_t Depth, FClock::time_point) noexcept override
+				{
+					if (++Takes > 2) return;
+					if (Takes == 2) SecondDepth = Depth;
+					Taken.release();
+					TimedOut |= !Refilled.try_acquire_for(std::chrono::seconds(3));
+				}
+				void OnWait(EWait, FClock::time_point, FClock::time_point) noexcept override {}
+				void OnSchedule(size_t, FClock::time_point, FClock::time_point) noexcept override {}
+				void OnSubmit(FRHIQueueId, uint64, std::span<const vk::SubmitInfo>,
+					FClock::time_point, FClock::time_point) noexcept override {}
+			} Gate;
+			auto& Commands = FRHICommandListImmediate::Get();
+			Commands.EnqueueLambda([&] {
+				Device.SetSubmissionObserver(&Gate);
+				auto& Queue = *Device.GetGraphicsQueue();
+				std::array<FRHIGPUSyncPointRef, 18> Points;
+				auto Submit = [&](size_t I) {
+					Points[I] = Queue.CreateSyncPoint();
+					std::vector<std::unique_ptr<FVulkanPayload>> Batch;
+					Batch.push_back(std::make_unique<FVulkanPayload>(Queue, Points[I]));
+					// A self-cycle in the middle of the second take fails preflight.
+					if (I == 4) Batch.back()->AddCompletionWait(Points[I]);
+					static_cast<IRHICommandContext&>(*Device.GetImmediateContext()).RHISubmitCommands(
+						std::make_unique<FVulkanPlatformCommandBatch>(std::move(Batch)));
+				};
+				Submit(0);
+				for (size_t Begin : {1u, 9u})
+				{
+					EXPECT_TRUE(Gate.Taken.try_acquire_for(std::chrono::seconds(3)));
+					for (size_t I = Begin; I < Begin + 8; ++I) Submit(I);
+					Gate.Refilled.release();
+				}
+				// With both blocks occupied, admission must see the failure.
+				EXPECT_THROW(Submit(17), std::runtime_error);
+				Device.SetSubmissionObserver(nullptr);
+				EXPECT_FALSE(Gate.TimedOut);
+				EXPECT_EQ(Gate.Takes, 2u);
+				EXPECT_EQ(Gate.SecondDepth, 8u);
+				Queue.WaitForAll();
+				for (size_t I = 0; I < Points.size(); ++I)
+					EXPECT_EQ(Points[I].GetState(), I < 4 ? ERHIGPUSubmissionState::Complete : ERHIGPUSubmissionState::Canceled);
+				Submit(0);
+				Device.GetSubmissionCoordinator().DrainSubmissions();
+				Queue.WaitForAll();
+				EXPECT_TRUE(Points[0].IsComplete());
+			});
+			Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+		});
+	}
+
+	TEST(FVulkanCompletionIntegrationTests, BlockedHeadOnlyParksItsPhysicalQueue)
+	{
+		Testing::FScopedEnvironmentVariable Worker("DURIN_VULKAN_SUBMISSION_THREAD", "on");
+		Testing::FScopedEnvironmentVariable Queues("DURIN_VULKAN_COMPUTE_QUEUE", "auto");
+		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		if (!GDynamicRHI->RHIGetQueueCapabilities().HasIndependentComputeQueue())
+			GTEST_SKIP() << "Independent compute queue unavailable";
+		Testing::RunOnRHIRenderingThreadForTests([&] {
+			auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
+			ASSERT_TRUE(Device.GetSubmissionCoordinator().UsesSubmissionThread());
+			auto& Commands = FRHICommandListImmediate::Get();
+			Commands.EnqueueLambda([&] {
+				auto& Graphics = *Device.GetGraphicsQueue();
+				auto& Compute = *Device.GetComputeQueue();
+				auto& Coordinator = Device.GetSubmissionCoordinator();
+				std::vector<std::unique_ptr<FVulkanPayload>> Batch;
+				auto Append = [&](FVulkanQueue& Queue) -> FVulkanPayload& {
+					return *Batch.emplace_back(std::make_unique<FVulkanPayload>(Queue, Queue.CreateSyncPoint()));
+				};
+				auto Flush = [&] {
+					static_cast<IRHICommandContext&>(*Device.GetImmediateContext()).RHISubmitCommands(
+						std::make_unique<FVulkanPlatformCommandBatch>(std::move(Batch)));
+					Batch.clear();
+				};
+				auto ExpectAccepted = [](const FRHIGPUSyncPointRef& Point) {
+					const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+					while (Point.GetState() == ERHIGPUSubmissionState::Pending && std::chrono::steady_clock::now() < Deadline)
+						std::this_thread::yield();
+					const auto State = Point.GetState();
+					EXPECT_TRUE(State == ERHIGPUSubmissionState::Submitted || State == ERHIGPUSubmissionState::Complete);
+				};
+
+				for (bool Resolve : {false, true})
+				{
+					auto Producer = std::make_unique<FVulkanPayload>(Compute, Compute.CreateSyncPoint());
+					const auto Alias = FRHIGPUSyncPoint::Create();
+					ASSERT_TRUE(Producer->AddSyncPoint(Alias));
+					const auto Prefix = Append(Graphics).GetSyncPoint();
+					auto& Head = Append(Graphics);
+					const auto Blocked = Head.GetSyncPoint();
+					auto FirstProducer = std::make_unique<FVulkanPayload>(Compute, Compute.CreateSyncPoint());
+					const auto Later = FirstProducer->GetSyncPoint();
+					Head.AddCompletionWait(Later);
+					Head.AddCompletionWait(Alias);
+					const auto Independent = Append(Compute).GetSyncPoint();
+					Flush();
+					// No later request or host drain may be needed to issue either prefix.
+					ExpectAccepted(Prefix);
+					ExpectAccepted(Independent);
+					const auto Tail = Append(Graphics).GetSyncPoint();
+					// The first wake must resume at the next wait and park again.
+					Batch.push_back(std::move(FirstProducer));
+					Flush();
+					ExpectAccepted(Later);
+					EXPECT_EQ(Blocked.GetState(), ERHIGPUSubmissionState::Pending);
+					EXPECT_EQ(Tail.GetState(), ERHIGPUSubmissionState::Pending);
+
+					if (Resolve)
+					{
+						Batch.push_back(std::move(Producer));
+						Flush();
+						Coordinator.DrainSubmissions();
+						EXPECT_LT(FRHIGPUSyncPointBackend::GetPoint(Blocked).Value, FRHIGPUSyncPointBackend::GetPoint(Tail).Value);
+					}
+					else
+					{
+						EXPECT_THROW(Coordinator.DrainSubmissions(), std::runtime_error);
+						EXPECT_EQ(Blocked.GetState(), ERHIGPUSubmissionState::Canceled);
+						EXPECT_EQ(Tail.GetState(), ERHIGPUSubmissionState::Canceled);
+					}
+					Graphics.WaitForAll();
+					Compute.WaitForAll();
+					EXPECT_TRUE(Prefix.IsComplete());
+					EXPECT_TRUE(Independent.IsComplete());
+					EXPECT_TRUE(Later.IsComplete());
+					EXPECT_EQ(Tail.IsComplete(), Resolve);
+				}
+			});
+			Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+		});
+	}
+
+	TEST(FVulkanCompletionIntegrationTests, CrossBatchProducerResolutionAndRecovery)
+	{
+		Testing::FScopedEnvironmentVariable Worker("DURIN_VULKAN_SUBMISSION_THREAD", "on");
+		Testing::FScopedEnvironmentVariable Queues("DURIN_VULKAN_COMPUTE_QUEUE", "auto");
+		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		if (!GDynamicRHI->RHIGetQueueCapabilities().HasIndependentComputeQueue())
+			GTEST_SKIP() << "Independent compute queue unavailable";
+		Testing::RunOnRHIRenderingThreadForTests([&] {
+			auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
+			ASSERT_TRUE(Device.GetSubmissionCoordinator().UsesSubmissionThread());
+			FVulkanSubmissionProbe Probe(Device);
+#if !DURIN_BUILD_SHIPPING
+			const auto* TraceDir = std::getenv("DURIN_RENDER_TRACE_DIR");
+			RenderTracing::FCapture Capture;
+			if (TraceDir) ASSERT_TRUE(Capture.Start(1));
+#endif
+			auto& Commands = FRHICommandListImmediate::Get();
+			Commands.EnqueueLambda([&] {
+				auto& Coordinator = Device.GetSubmissionCoordinator();
+				auto& Graphics = *Device.GetGraphicsQueue();
+				auto& Compute = *Device.GetComputeQueue();
+				auto Submit = [&](std::unique_ptr<FVulkanPayload> Payload) {
+					std::vector<std::unique_ptr<FVulkanPayload>> Batch;
+					Batch.push_back(std::move(Payload));
+					static_cast<IRHICommandContext&>(*Device.GetImmediateContext()).RHISubmitCommands(
+						std::make_unique<FVulkanPlatformCommandBatch>(std::move(Batch)));
+				};
+				auto Make = [](FVulkanQueue& Queue) {
+					return std::make_unique<FVulkanPayload>(Queue, Queue.CreateSyncPoint());
+				};
+
+				for (bool Cycle : {false, true})
+				{
+					auto Producer = Make(Compute);
+					auto Consumer = Make(Graphics);
+					const auto First = Consumer->GetSyncPoint();
+					const auto Second = Producer->GetSyncPoint();
+					Consumer->AddCompletionWait(Second);
+					if (Cycle) Producer->AddCompletionWait(First);
+					Submit(std::move(Consumer));
+					if (Cycle) Submit(std::move(Producer));
+					EXPECT_THROW(Coordinator.DrainSubmissions(), std::runtime_error);
+					EXPECT_EQ(First.GetState(), ERHIGPUSubmissionState::Canceled);
+					EXPECT_EQ(Second.GetState(), Cycle ? ERHIGPUSubmissionState::Canceled : ERHIGPUSubmissionState::Pending);
+					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(First).Value, 0u);
+				}
+
+				// The missing producer follows more requests than fit in the
+				// inbox. Its logical alias must resolve before any consumer.
+				auto Producer = Make(Compute);
+				const auto Alias = FRHIGPUSyncPoint::Create();
+				ASSERT_TRUE(Producer->AddSyncPoint(Alias));
+				std::array<FRHIGPUSyncPointRef, 24> Consumers;
+				for (auto& Point : Consumers)
+				{
+					auto Consumer = Make(Graphics);
+					Point = Consumer->GetSyncPoint();
+					Consumer->AddCompletionWait(Alias);
+					Submit(std::move(Consumer));
+				}
+				EXPECT_EQ(Consumers.front().GetState(), ERHIGPUSubmissionState::Pending);
+				Submit(std::move(Producer));
+				Coordinator.DrainSubmissions();
+				Graphics.WaitForAll();
+				Compute.WaitForAll();
+				EXPECT_TRUE(Alias.IsComplete());
+				uint64 Last = 0;
+				for (const auto& Point : Consumers)
+				{
+					EXPECT_TRUE(Point.IsComplete());
+					const auto Value = FRHIGPUSyncPointBackend::GetPoint(Point).Value;
+					EXPECT_GT(Value, Last);
+					Last = Value;
+				}
+			});
+			Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+#if !DURIN_BUILD_SHIPPING
+			if (TraceDir)
+			{
+				Capture.Stop();
+				std::ofstream Output(std::filesystem::path(TraceDir) / "submission.drt", std::ios::binary);
+				ASSERT_EQ(Capture.Dropped(), 0u);
+				ASSERT_TRUE(Capture.Write(Output));
+			}
+#endif
+			const auto Sample = Probe.Snapshot();
+			EXPECT_EQ(Sample.Requests, 28u);
+			EXPECT_EQ(Sample.Graphics.Parks, 3u);
+			EXPECT_EQ(Sample.Graphics.Abandoned, 2u);
+			EXPECT_EQ(Sample.Graphics.Wakes, 1u);
+			EXPECT_EQ(Sample.Graphics.PeakDepth, 24u);
+			EXPECT_EQ(Sample.WorkerPlans, 1u);
+			EXPECT_EQ(Sample.ScheduledPayloads, 25u);
+			EXPECT_EQ(Sample.Calls, 2u);
+		});
 	}
 
 	TEST(FVulkanCompletionIntegrationTests, CoordinatorDrainsReadyQueuePrefixesBeforeSwitching)

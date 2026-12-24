@@ -56,5 +56,7 @@ namespace Durin::RenderTracing
 	RHI_API void TextureBatch(uint64 Graph, uint32 Index, const FRHICommandListBase& List, uint64 Count);
 	RHI_API void LinkChild(const FRHICommandListBase& Parent, const FRHICommandListBase& Child);
 	RHI_API void NativeSubmit(uint32 Payloads);
+	// A nonzero depth opens or extends a parked FIFO. Zero ends the wait.
+	RHI_API void NativeQueueDepth(uint32 Queue, uint64 Depth, bool Abandoned);
 }
 #endif

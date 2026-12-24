@@ -229,6 +229,7 @@ namespace Durin::VulkanRHI
 		auto GetPhysicalQueues() const -> std::span<FVulkanQueue* const> { return PhysicalQueues; }
 		bool UsesInterruptThread() const { return InterruptThread != nullptr; }
 		void KickInterruptThread();
+		void DrainSubmissions() const;
 		VULKANRHI_API auto PollQueues() const -> void;
 		auto WaitForUses(const FRHIRetirementPrerequisites& Uses) const -> void;
 		VULKANRHI_API void SetSubmissionObserver(IVulkanSubmissionObserver* InObserver);

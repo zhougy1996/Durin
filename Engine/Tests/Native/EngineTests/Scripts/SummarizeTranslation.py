@@ -21,7 +21,7 @@ EVENTS = {
     27: ("Finalize", 1), 28: ("Bind", 4), 29: ("Signal", 2), 30: ("Parent", 2),
     31: ("SerialSlice", 5),
     40: ("Submission", 3), 41: ("Owner", 5), 42: ("Handoff", 4),
-    43: ("SubmitEnd", 2), 44: ("NativeSubmit", 1),
+    43: ("SubmitEnd", 2), 44: ("NativeSubmit", 1), 45: ("NativeQueueDepth", 3),
 }
 EFFECTS = ("Explicit", "Buffer", "Texture", "Write", "Readback", "Ownership", "Present", "Split", "Init", "Upload")
 RESTRICTIONS = ("None", "Immediate", "Binding", "Mixed", "SerialCommand", "PassBoundary",
@@ -111,6 +111,7 @@ def analyze(events):
     published, dispatched, restrictions = {}, {}, {}
     submissions, completed, finalized = set(), set(), set()
     slices = defaultdict(list)
+    parked = {}
     starts, spans = {}, defaultdict(list)
     replay = defaultdict(list)
     for t, slot, name, fields, label in events:
@@ -185,9 +186,24 @@ def analyze(events):
             start, worker = starts.pop((kind, key))
             require(worker == slot, "scope crossed threads")
             spans[kind, key].append((start, t, slot))
+        elif name == "NativeQueueDepth":
+            depth, abandoned = args
+            queue = slot, key
+            require(abandoned in (0, 1) and not (depth and abandoned), "bad queue depth")
+            if depth:
+                start, prior = parked.get(queue, (t, 0))
+                require(depth > prior, "queue shrank before wake")
+                parked[queue] = start, depth
+                counts["PeakParked"] = max(counts["PeakParked"], depth)
+            else:
+                require(queue in parked, "queue closed without parking")
+                start, _ = parked.pop(queue)
+                counts["QueueAbandons" if abandoned else "QueueWakes"] += 1
+                counts["QueueParkedNs"] += t - start
         elif name == "NativeSubmit":
             counts["Payloads"] += key
 
+    require(not parked, "unclosed queue wait")
     require(not starts, "unclosed span")
     require(submissions == completed, "unclosed submission")
     for run, length in serial_lengths.items():
@@ -258,6 +274,11 @@ def check_decoder():
     item = RECORD.pack(1, 1, 1, 0) + struct.pack("<Q", 23)
     good = header + struct.pack("<I", len(item) * 2) + item * 2
     assert len(next(captures(io.BytesIO(good)))[3]) == 2
+    waits = [(t, 0, "NativeQueueDepth", fields, "") for t, fields in enumerate(
+        [(1, 1, 0), (2, 1, 0), (1, 4, 0), (1, 0, 0), (2, 0, 1)])]
+    counts, _ = analyze(waits)
+    assert counts["QueueParkedNs"] == 6 and counts["PeakParked"] == 4
+    assert counts["QueueWakes"] == counts["QueueAbandons"] == 1
     for bad in (b"DRT2", good[:-1], header + b"\xff" * 4, HEADER.pack(b"DRT1", 15, 1, 1, 0)):
         try:
             list(captures(io.BytesIO(bad)))

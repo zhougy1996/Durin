@@ -29,6 +29,7 @@ durin_add_native_test(VulkanAsyncComputeQualificationTests
     MODULES engine rhi rendercore shaderbuild vulkan-rhi
     BACKENDS vulkan
     SOURCES Private/VulkanAsyncComputeQualificationTests.cpp
+            Private/VulkanSubmissionQualificationTests.cpp
     LIBRARIES VulkanRHITestSupport NativeShaderTestDependencies Core RHI RenderCore Engine VulkanRHI Vulkan::Vulkan
     EDITOR_ONLY
     INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private" "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/VulkanRHI/Private"

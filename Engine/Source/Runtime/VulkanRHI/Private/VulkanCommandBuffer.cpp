@@ -3,6 +3,7 @@
 
 #include "VulkanDevice.h"
 #include "VulkanCompletion.h"
+#include "VulkanSubmission.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanDiagnostics.h"
 #include "VulkanMemory.h"
@@ -207,7 +208,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandBuffer::SetSubmitted() -> void
 	{
-		CheckRHIExecutionThread();
+		check(IsInRHIExecutionThread() || FVulkanSubmissionCoordinator::IsSubmissionThread(Device));
 		check(State == EState::HasEnded);
 		State = EState::Submitted;
 	}

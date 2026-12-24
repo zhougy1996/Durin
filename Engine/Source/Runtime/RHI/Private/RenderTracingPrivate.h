@@ -13,7 +13,7 @@ namespace Durin::RenderTracing
 		Graph = 1, Pass, PassEnd, Child, TextureBatch,
 		Finish = 10, Cancel, Dispatch, Retire, Detach,
 		Run = 20, Chain, Slice, Job, JobEnd, Replay, ReplayEnd, Finalize, Bind, Signal, Parent, SerialSlice,
-		Submission = 40, Owner, Handoff, SubmitEnd, NativeSubmit
+		Submission = 40, Owner, Handoff, SubmitEnd, NativeSubmit, NativeQueueDepth
 	};
 	enum class EMode : uint8 { Serial, Primary, Child };
 	enum class ESplit : uint8 { First, Forced, Budget };

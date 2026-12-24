@@ -159,6 +159,11 @@ namespace Durin::RenderTracing
 
 	void BeginGraph(uint64 Graph) { Emit(EEvent::Graph, {Graph}); }
 	void EndPass(uint64 Graph, uint32 Index) { Emit(EEvent::PassEnd, {Graph, Index}); }
+	void NativeQueueDepth(uint32 Queue, uint64 Depth, bool Abandoned)
+	{
+		Emit(EEvent::NativeQueueDepth, {Queue, Depth, static_cast<uint64>(Abandoned)});
+	}
+
 	void NativeSubmit(uint32 Payloads) { Emit(EEvent::NativeSubmit, {Payloads}); }
 }
 #endif

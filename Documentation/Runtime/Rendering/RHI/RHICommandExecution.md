@@ -20,7 +20,9 @@ thread. The registered game thread is accepted only when no rendering thread
 exists, so initialization, shutdown, and synchronous single-threaded operation
 use the same fallback. A live rendering thread never grants game-thread backend
 execution permission. Unknown, worker, and IO threads remain rejected.
-Vulkan's device interrupt thread has no RHI execution privileges. It may
+Vulkan's [submission thread](VulkanMemoryAndGPUCompletion.md#submission-thread)
+plans and submits detached batches for its own device. It cannot replay RHI
+commands. The device interrupt thread also has no RHI execution privileges. It may
 resolve submitted timestamps and return completed command buffers and
 descriptor pools. Native command buffer reset stays with the pool borrower.
 
@@ -300,6 +302,15 @@ and interrupted replay still destroy unplayed commands and release their GPU
 reservations without executing them.
 
 ## Submission And Completion
+
+During threaded owner replay, a backend can use
+`RHIRegisterSubmissionDrain` to defer driver acceptance until the end
+of this executor submission. The backend owner must outlive the boundary.
+Owner tasks and closing work share one registration. Replacing the owner
+drains the previous one. Closure joins even when no final GPU submit was
+requested, before releasing replay storage and publishing CPU completion.
+Outside this scope the backend must confirm acceptance synchronously.
+GPU retirement remains a separate completion domain.
 
 `Submit(None)` seals the immediate segment and publishes ready work immediately.
 The executor keeps one `FSubmitState` across dispatches. It owns the dispatch
@@ -650,8 +661,8 @@ recordings untouched. Context overrides provide their own backend owner.
 The immediate stream retains its pipeline selection. The executor schedules
 ordinary lists and handles explicit submits. During replay Vulkan may also
 submit pending native work to make a readback available or reclaim upload
-space. These backend submissions run on the replay owner within the current
-open submission. Both paths finalize pending contexts and submit the ordered
+space. The replay owner requests these submissions within the current
+open submission and joins driver acceptance before returning. Both paths finalize pending contexts and submit the ordered
 batch through the Vulkan submission coordinator.
 
 Ready normal-priority RHI tasks and native queue commands share the main

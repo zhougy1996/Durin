@@ -12,7 +12,7 @@ namespace Durin::VulkanRHI
 {
 	class FVulkanDevice;
 
-	// The RHI thread signals Wake when the set of queue heads changes.
+	// The native submission owner signals Wake when the set of queue heads changes.
 	class FVulkanInterruptThread final : public FRunnable
 	{
 	public:

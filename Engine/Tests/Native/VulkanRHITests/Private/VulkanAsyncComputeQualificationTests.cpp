@@ -260,6 +260,14 @@ namespace Durin::VulkanRHI
 			for (const auto& T : Frames)
 				Raw += std::format(" {},{},{}", T.CPU.Schedules, T.CPU.ScheduledPayloads, T.CPU.ScheduleNs);
 			std::printf("[AsyncRDG.Schedule] policy=%s %s%s\n", Policy, Key.c_str(), Raw.c_str());
+			Raw.clear();
+			for (const auto& T : Frames)
+				Raw += std::format(" {},{},{}", T.CPU.WorkerCalls, T.CPU.LaunchNs, T.CPU.AcceptanceNs);
+			std::printf("[AsyncRDG.Dispatch] policy=%s %s%s\n", Policy, Key.c_str(), Raw.c_str());
+			Raw.clear();
+			for (const auto& T : Frames)
+				Raw += std::format(" {},{},{},{}", T.CPU.Requests, T.CPU.PeakDepth, T.CPU.WorkerPlans, T.CPU.InboxNs);
+			std::printf("[AsyncRDG.Inbox] policy=%s %s%s\n", Policy, Key.c_str(), Raw.c_str());
 			const auto Metric = [&](const char* Name, auto Read) {
 				std::vector<uint64> Values;
 				for (const auto& T : Frames) Values.push_back(Read(T));
@@ -281,6 +289,14 @@ namespace Durin::VulkanRHI
 			};
 			EXPECT_GT(First.Schedules, 0u);
 			EXPECT_GE(First.ScheduledPayloads, First.Payloads);
+			EXPECT_EQ(First.WorkerPlans, First.WorkerCalls ? First.Schedules : 0u);
+			EXPECT_EQ(First.Requests, First.WorkerPlans);
+			CountMetric("worker_plans", &FSubmissionSample::WorkerPlans);
+			CountMetric("requests", &FSubmissionSample::Requests);
+			Metric("inbox", [](const auto& T) { return T.CPU.InboxNs; });
+			CountMetric("worker_calls", &FSubmissionSample::WorkerCalls);
+			Metric("launch", [](const auto& T) { return T.CPU.LaunchNs; });
+			Metric("acceptance", [](const auto& T) { return T.CPU.AcceptanceNs; });
 			CountMetric("schedule", &FSubmissionSample::Schedules);
 			CountMetric("scheduled_payload", &FSubmissionSample::ScheduledPayloads);
 			Metric("schedule", [](const auto& T) { return T.CPU.ScheduleNs; });
@@ -403,9 +419,10 @@ namespace Durin::VulkanRHI
 			auto* Native = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
 			ASSERT_TRUE(Native);
 			RecordProperty("minimal_submits", Native->UseMinimalSubmits() ? "on" : "off");
+			RecordProperty("submission_thread", Native->GetSubmissionCoordinator().UsesSubmissionThread() ? "on" : "off");
 			RecordProperty("batch_transitions", Native->BatchTransitions() ? "on" : "off");
-			std::printf("[AsyncRDG.Policy] policy=%s minimal=%d batch_transitions=%d\n", Variant.Name,
-				Native->UseMinimalSubmits(), Native->BatchTransitions());
+			std::printf("[AsyncRDG.Policy] policy=%s minimal=%d batch_transitions=%d worker=%d\n", Variant.Name,
+				Native->UseMinimalSubmits(), Native->BatchTransitions(), Native->GetSubmissionCoordinator().UsesSubmissionThread());
 			FVulkanSubmissionProbe Probe(*Native);
 			for (uint32 Size : {8u, 1024u, 2048u})
 			{

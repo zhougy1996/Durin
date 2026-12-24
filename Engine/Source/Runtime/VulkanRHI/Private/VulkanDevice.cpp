@@ -398,6 +398,9 @@ namespace Durin::VulkanRHI
 		{
 			Frame = new FVulkanFrame(*this);
 		}
+		const char* SubmitMode = std::getenv("DURIN_VULKAN_SUBMISSION_THREAD");
+		if (IsInRHIThread() && SupportsTimelineSemaphores() && (!SubmitMode || std::string_view(SubmitMode) != "off"))
+			SubmissionCoordinator->StartThread();
 		const char* Mode = std::getenv("DURIN_VULKAN_INTERRUPT_THREAD");
 		if (IsInRHIThread() && SupportsTimelineSemaphores() && (!Mode || std::string_view(Mode) != "off"))
 		{
@@ -529,6 +532,7 @@ namespace Durin::VulkanRHI
 	void FVulkanDevice::SetSubmissionObserver(IVulkanSubmissionObserver* InObserver)
 	{
 		CheckRHIExecutionThread();
+		SubmissionCoordinator->DrainSubmissions();
 		require(!SubmissionObserver || !InObserver);
 		SubmissionObserver = InObserver;
 	}
@@ -536,6 +540,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanDevice::WaitUtilIdle() const -> void
 	{
 		CheckRHIExecutionThread();
+		DrainSubmissions();
 		auto* Observer = GetSubmissionObserver();
 		using FClock = IVulkanSubmissionObserver::FClock;
 		const auto Begin = Observer ? FClock::now() : FClock::time_point{};
@@ -626,6 +631,12 @@ namespace Durin::VulkanRHI
 		return nullptr;
 	}
 
+	void FVulkanDevice::DrainSubmissions() const
+	{
+		CheckRHIExecutionThread();
+		if (SubmissionCoordinator) SubmissionCoordinator->DrainSubmissions();
+	}
+
 	void FVulkanDevice::KickInterruptThread()
 	{
 		if (InterruptThread) InterruptThread->Kick();
@@ -675,6 +686,7 @@ namespace Durin::VulkanRHI
 			if (Error.code().value() != static_cast<int>(vk::Result::eErrorDeviceLost)) throw;
 			for (auto* Queue : PhysicalQueues) Queue->FailSubmission(true);
 		}
+		if (SubmissionCoordinator) SubmissionCoordinator->StopThread();
 		InterruptThread.reset();
 		// Sealed recordings still refer to context command pools. Detach them before
 		// terminal timeline teardown and before destroying those pools.

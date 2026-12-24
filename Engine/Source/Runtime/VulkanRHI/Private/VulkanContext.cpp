@@ -720,6 +720,7 @@ namespace Durin::VulkanRHI
 		auto* VulkanViewport = static_cast<FVulkanViewport*>(Viewport);
 
 		FVulkanQueue* PresentQueue = Device.GetPresentQueue();
+		Device.DrainSubmissions();
 		VulkanViewport->Present(*PresentQueue);
 	}
 

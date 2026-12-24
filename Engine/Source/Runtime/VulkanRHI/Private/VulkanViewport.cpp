@@ -741,6 +741,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanViewport::WaitForSwapchainIdle() -> void
 	{
 		CheckRHIExecutionThread();
+		Device.DrainSubmissions();
 		if (!Device.SupportsSwapchainMaintenance1())
 		{
 			Device.GetGraphicsQueue()->GetHandle().waitIdle();

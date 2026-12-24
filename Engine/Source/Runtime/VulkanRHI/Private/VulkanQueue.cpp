@@ -104,9 +104,10 @@ namespace Durin::VulkanRHI
 	auto FVulkanQueue::SubmitPayloads(std::span<std::unique_ptr<FVulkanPayload>> Payloads) -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.SubmitPayloads");
-		CheckRHIExecutionThread();
+		check(IsInRHIExecutionThread() || FVulkanSubmissionCoordinator::IsSubmissionThread(*Device));
 		check(!Payloads.empty());
-		require(!bFailed);
+		// The interrupt thread can close admission after preflight.
+		if (bFailed) throw std::runtime_error("Vulkan queue failed before native submission.");
 		std::vector<FVulkanSubmitInfoStorage> SubmitInfoStorages;
 		SubmitInfoStorages.reserve(Payloads.size());
 
@@ -424,6 +425,9 @@ namespace Durin::VulkanRHI
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Completion.WaitForSyncPoint");
 		CheckRHIExecutionThread();
 		if (!Timeline.Owns(SyncPoint)) return ERHIGPUWaitResult::Invalid;
+		// A finite wait cannot spend an unbounded interval joining the driver.
+		if (TimeoutNanoseconds == UINT64_MAX && SyncPoint.GetState() == ERHIGPUSubmissionState::Pending)
+			Device->DrainSubmissions();
 		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("queue={} token={}",
 			FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue.Index,
 			FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value));
@@ -462,7 +466,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanQueue::WaitForAll() -> void
 	{
-		CheckRHIExecutionThread();
+		Device->DrainSubmissions();
 		if (Device->UsesInterruptThread()) WaitForPublication(LastSubmittedValue.load(), UINT64_MAX);
 		else if (!bFailed && PendingInterrupt.Peek())
 		{

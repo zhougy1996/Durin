@@ -228,6 +228,18 @@ after drain. Keep both inputs together. The reader writes `summary.csv`
 and `chains.csv`. Times in these files use nanoseconds. The console reports
 trial, variant, samples, median and p95 in milliseconds.
 
+With `DURIN_RENDER_TRACE_DIR` set to an existing directory, the Vulkan
+integration case `FVulkanCompletionIntegrationTests.CrossBatchProducerResolutionAndRecovery`
+writes `submission.drt` there. Pass that file directly to
+`Engine/Tests/Native/EngineTests/Scripts/SummarizeTranslation.py`. The
+RHISubmission channel emits `NativeQueueDepth` (DRT1 tag 45) with physical
+queue index, parked depth and abandonment flag. Within one writer stream,
+positive depth opens or extends a stall. Zero closes it on wake or abandonment.
+The decoder reports `PeakParked` for the deepest individual FIFO and
+`QueueParkedNs` summed across stalls, plus `QueueWakes` and `QueueAbandons`.
+Overlapping stalls count separately. Captures with this tag require the
+updated decoder. Existing traces remain readable.
+
 Select one call, then join graph ordinal and pass to list, run, chain and
 submission. A shared recorder can serve multiple passes. Child links use
 the enclosing pass on that producer. Split codes 0, 1 and 2 mean first,

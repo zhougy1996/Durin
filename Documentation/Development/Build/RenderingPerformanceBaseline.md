@@ -128,6 +128,26 @@ excludes recording, native submit-info preparation, driver calls and GPU
 execution. This work precedes the first submit of each plan. The host
 `between` metric cannot measure the initial plan.
 
+For submission-thread measurements run the threaded timeline fixture
+with `DURIN_VULKAN_SUBMISSION_THREAD=on` and `off`. Keep both batching
+switches fixed. Check `worker` in the policy log and `submission_thread`
+in JUnit. Each `[AsyncRDG.Dispatch]` tuple gives native calls executed
+on the device worker, nanoseconds from plan completion to first native
+entry (launch), and RHI nanoseconds joining the worker (acceptance).
+Launch includes submit-info preparation. With worker-side planning it
+excludes inbox residence and scheduling. Older launch measurements
+included the thread handoff. Acceptance includes scheduling and driver
+work that overlaps the join. Do not add it to submit time.
+
+Each `[AsyncRDG.Inbox]` tuple records started requests, peak waiting
+request count at block handoff, plans built by the worker and total
+nanoseconds from admission to request start. This includes waiting behind
+other detached requests and excludes waiting for free space.
+Use `inbox`, `schedule` and `launch` to distinguish these host intervals.
+The worker counts are zero in direct mode. The schedule metric only
+records successful plans, excluding incomplete preflight attempts.
+The one-frame drained fixture exposes little replay to overlap.
+
 Each `[AsyncRDG.Host]` tuple matches one `[AsyncRDG.Raw]` tuple by policy,
 size, round and frame index. The first four fields count calls, submit infos,
 timeline waits and waits numerically covered by a prior wait on the same
@@ -150,6 +170,61 @@ within a round. The probe rejects overflow and host waits before a later
 submit in this drained fixture. Counts carry no performance thresholds.
 The host steady clock and GPU timestamps have independent origins. Do not
 subtract one from the other or add the drain to the GPU frame duration.
+
+### Cross-batch submission
+
+The [RDG async qualification target](#rdg-async-compute) also runs
+`FVulkanSubmissionQualification.CrossBatchProgress`. This native fixture
+forces threaded submission on two same-family queues and disables both
+validation layers. Keep tracing off for timing. It uses timeline signals
+without command buffers to isolate host scheduling. Each burst has N
+independent compute calls, a compute producer and one graphics call with N
+submit infos. Only the graphics head waits on the producer. The same N + 1
+requests carry the same 2N + 1 payloads in two arrival patterns.
+
+- Ready places all graphics payloads after the producer in the final request.
+- Forward adds one graphics payload to each independent compute request.
+  The blocked graphics FIFO grows to N entries and wakes once. All N
+  independent calls must return during that stall.
+
+Use N of 1, 4 and 15 to cross the eight-request inbox capacity. Each of
+three rounds alternates which pattern runs first in each pair. Each pattern
+gets 30 warm-ups and 120 measured bursts. The RHI thread constructs the
+batches before the clock starts. It waits for device idle after timing each
+burst. No sleeps or artificial producer gates participate.
+
+Each `[Submission.Raw]` tuple contains these fields in order. Times use
+steady-clock nanoseconds. `[Submission]` reports nearest-rank median and
+p95 per round. Several intervals overlap across threads.
+
+| Field | Meaning |
+| --- | --- |
+| drain | First request handoff through return from the acceptance drain |
+| parked | First unresolved preflight through simulated producer issue |
+| schedule | Sum of productive plans, including observer work inside planning |
+| submit | Sum of successful driver calls |
+| acceptance | Time spent joining the worker at drain |
+| backpressure | Time waiting for free inbox slots through admission |
+| full | Number of admissions that encountered a full inbox |
+| inbox peak | Maximum waiting requests at admission |
+| parked peak | Maximum graphics suffix depth, including its head |
+| other calls | Compute driver returns while graphics was parked |
+| early calls | Driver returns strictly before final request admission |
+| inbox | Sum of admission-to-request-start intervals across requests |
+| takes | Number of nonempty blocks detached by the worker |
+| local | Sum of intervals from block handoff to individual request start |
+
+The last two fields were added with block handoff. Subtract local from
+inbox per burst for time accumulated in shared storage. These are sums
+over simultaneous waits. Neither sum measures wall-clock latency. A
+full inbox can release eight slots at once. Earlier producer admission
+can lower the early-call count even when the worker issues the same
+independent prefix before resolving the dependency.
+
+Early calls establish progress before producer admission. Other calls can
+include work performed while the producer waits in the inbox. Neither
+metric measures GPU completion. See [queue tracing](Profiling.md#rendertracing)
+to investigate a stalled FIFO separately.
 
 ### Binding Update and Submission Workload
 
@@ -296,3 +371,7 @@ target inventory or quietly redefine authority.
 - [2026-12-24 Vulkan payload grouping](RenderingPerformanceBaselineReceipt20261224Payload.md)
 - [2026-12-24 Vulkan transition batching](RenderingPerformanceBaselineReceipt20261224Transitions.md)
 - [2026-12-25 Vulkan queue scheduling](RenderingPerformanceBaselineReceipt20261225Coordinator.md)
+- [2026-12-25 Vulkan submission thread](RenderingPerformanceBaselineReceipt20261225SubmissionThread.md)
+- [2026-12-25 Vulkan multi-batch submission](RenderingPerformanceBaselineReceipt20261225MultiBatch.md)
+- [2026-12-25 Vulkan cross-batch queue progress](RenderingPerformanceBaselineReceipt20261225QueueProgress.md)
+- [2026-12-25 Vulkan submission inbox handoff](RenderingPerformanceBaselineReceipt20261225Inbox.md)

@@ -11,10 +11,21 @@
 
 namespace Durin::VulkanRHI
 {
+	struct FQueueStallSample
+	{
+		uint64 Parks = 0, Wakes = 0, Abandoned = 0, PeakDepth = 0;
+		uint64 ParkedNs = 0, OtherQueueCalls = 0;
+	};
+
 	struct FSubmissionSample
 	{
 		uint64 Calls = 0, Payloads = 0, Waits = 0, Covered = 0;
 		uint64 Schedules = 0, ScheduledPayloads = 0, ScheduleNs = 0;
+		uint64 Requests = 0, PeakDepth = 0, InboxNs = 0, WorkerPlans = 0;
+		uint64 Takes = 0, Detached = 0, LocalNs = 0;
+		FQueueStallSample Graphics, Compute;
+		uint64 BackpressureNs = 0, FullInbox = 0, CallsBeforeLastAdmission = 0;
+		uint64 WorkerCalls = 0, LaunchNs = 0, AcceptanceNs = 0;
 		uint64 FirstNs = 0, ComputeNs = 0, ReturnNs = 0;
 		uint64 SubmitNs = 0, BetweenNs = 0, IdleNs = 0, PublicationNs = 0, NativeWaitNs = 0;
 	};
@@ -38,6 +49,9 @@ namespace Durin::VulkanRHI
 		void Reset()
 		{
 			Sample = {};
+			ParkedAt = {};
+			LastAdmission = {};
+			PlanEnd = {};
 			Invalid = false;
 			WaitBeforeLastSubmit = false;
 			SawHostWait = false;
@@ -48,8 +62,14 @@ namespace Durin::VulkanRHI
 			EXPECT_FALSE(Invalid) << "Unexpected submit layout or probe capacity exceeded";
 			EXPECT_FALSE(WaitBeforeLastSubmit) << "Host wait before submission completed";
 			EXPECT_GT(Sample.Calls, 0u);
+			EXPECT_EQ(Sample.WorkerCalls, Device.GetSubmissionCoordinator().UsesSubmissionThread() ? Sample.Calls : 0u);
 			if (Device.UseMinimalSubmits()) EXPECT_EQ(Sample.Covered, 0u);
-			return Sample;
+			EXPECT_EQ(Sample.Graphics.Parks, Sample.Graphics.Wakes + Sample.Graphics.Abandoned);
+			EXPECT_EQ(Sample.Compute.Parks, Sample.Compute.Wakes + Sample.Compute.Abandoned);
+			auto Result = Sample;
+			for (size_t I = 0; I < std::min<size_t>(Sample.Calls, Returns.size()); ++I)
+				Result.CallsBeforeLastAdmission += Returns[I] < LastAdmission;
+			return Result;
 		}
 
 		void Inspect(const char* Policy, std::span<const FRHIGPUSyncPointRef> Signals,
@@ -121,16 +141,69 @@ namespace Durin::VulkanRHI
 			return std::chrono::duration_cast<std::chrono::nanoseconds>(Delta).count();
 		}
 
+		void OnQueueStall(FRHIQueueId Queue, EStall Event, size_t Depth, FClock::time_point At) noexcept override
+		{
+			const bool Graphics = Queue == Device.GetGraphicsQueue()->GetId();
+			auto& Stats = Graphics ? Sample.Graphics : Sample.Compute;
+			auto& Start = ParkedAt[Graphics ? 0 : 1];
+			Invalid |= (Event == EStall::Park) != (Start == FClock::time_point{});
+			Stats.PeakDepth = std::max<uint64>(Stats.PeakDepth, Depth);
+			switch (Event)
+			{
+			case EStall::Park:
+				++Stats.Parks;
+				Start = At;
+				break;
+			case EStall::Grow: break;
+			case EStall::Wake:
+			case EStall::Abandon:
+				if (Event == EStall::Wake) ++Stats.Wakes;
+				else ++Stats.Abandoned;
+				Stats.ParkedNs += Ns(At - Start);
+				Start = {};
+				break;
+			}
+		}
+
+		void OnInboxTake(size_t Count, FClock::time_point Taken) noexcept override
+		{
+			++Sample.Takes;
+			Sample.Detached += Count;
+			Sample.PeakDepth = std::max<uint64>(Sample.PeakDepth, Count);
+			LastTake = Taken;
+		}
+
+		void OnRequestStart(FClock::time_point Enqueued, FClock::time_point Started) noexcept override
+		{
+			++Sample.Requests;
+			LastAdmission = Enqueued;
+			Invalid |= Enqueued > LastTake || LastTake > Started;
+			Sample.InboxNs += Ns(Started - Enqueued);
+			Sample.LocalNs += Ns(Started - LastTake);
+		}
+
 		void OnSchedule(size_t PayloadCount, FClock::time_point Begin, FClock::time_point End) noexcept override
 		{
 			++Sample.Schedules;
+			if (FVulkanSubmissionCoordinator::IsSubmissionThread(Device)) ++Sample.WorkerPlans;
 			Sample.ScheduledPayloads += PayloadCount;
 			Sample.ScheduleNs += Ns(End - Begin);
+			PlanEnd = End;
 		}
 
 		void OnSubmit(FRHIQueueId Queue, uint64 FirstValue, std::span<const vk::SubmitInfo> Infos,
 			FClock::time_point Begin, FClock::time_point End) noexcept override
 		{
+			if (FVulkanSubmissionCoordinator::IsSubmissionThread(Device)) ++Sample.WorkerCalls;
+			if (PlanEnd != FClock::time_point{})
+			{
+				Sample.LaunchNs += Ns(Begin - PlanEnd);
+				PlanEnd = {};
+			}
+			if (Sample.Calls < Returns.size()) Returns[Sample.Calls] = End;
+			if (Queue == Device.GetGraphicsQueue()->GetId())
+				Sample.Compute.OtherQueueCalls += ParkedAt[1] != FClock::time_point{};
+			else Sample.Graphics.OtherQueueCalls += ParkedAt[0] != FClock::time_point{};
 			if (Sample.Calls++) Sample.BetweenNs += Ns(Begin - LastEnd);
 			LastEnd = End;
 			const auto Elapsed = Ns(End - Begin);
@@ -138,7 +211,7 @@ namespace Durin::VulkanRHI
 			if (Sample.Calls == 1) Sample.FirstNs = Elapsed;
 			else if (Queue == Device.GetGraphicsQueue()->GetId()) Sample.ReturnNs += Elapsed;
 			else Sample.ComputeNs += Elapsed;
-			WaitBeforeLastSubmit |= SawHostWait;
+			WaitBeforeLastSubmit |= SawHostWait.load();
 			for (const auto& Info : Infos)
 			{
 				if (Sample.Payloads == Payloads.size())
@@ -172,9 +245,14 @@ namespace Durin::VulkanRHI
 
 		void OnWait(EWait Kind, FClock::time_point Begin, FClock::time_point End) noexcept override
 		{
-			SawHostWait = true;
+			if (Kind != EWait::Acceptance && Kind != EWait::Backpressure) SawHostWait = true;
 			switch (Kind)
 			{
+			case EWait::Backpressure:
+				++Sample.FullInbox;
+				Sample.BackpressureNs += Ns(End - Begin);
+				break;
+			case EWait::Acceptance: Sample.AcceptanceNs += Ns(End - Begin); break;
 			case EWait::DeviceIdle: Sample.IdleNs += Ns(End - Begin); break;
 			case EWait::Publication: Sample.PublicationNs += Ns(End - Begin); break;
 			case EWait::Native: Sample.NativeWaitNs += Ns(End - Begin); break;
@@ -184,7 +262,10 @@ namespace Durin::VulkanRHI
 		FVulkanDevice& Device;
 		FSubmissionSample Sample;
 		std::array<FPayload, 32> Payloads{};
-		FClock::time_point LastEnd;
-		bool Invalid = false, WaitBeforeLastSubmit = false, SawHostWait = false;
+		std::array<FClock::time_point, 32> Returns{};
+		std::array<FClock::time_point, 2> ParkedAt{};
+		FClock::time_point PlanEnd{}, LastEnd{}, LastAdmission{}, LastTake{};
+		bool Invalid = false, WaitBeforeLastSubmit = false;
+		std::atomic<bool> SawHostWait{false};
 	};
 }

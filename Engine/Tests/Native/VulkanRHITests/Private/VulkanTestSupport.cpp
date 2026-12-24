@@ -658,6 +658,12 @@ namespace Durin::VulkanRHI
 			FVulkanQueue Queue(&Graphics.GetDevice(), Graphics.GetFamilyIndex(), Graphics.GetIndex(), Graphics.GetId());
 			const auto Signal = Queue.CreateSyncPoint();
 			const auto Alias = Queue.CreateSyncPoint();
+			// Simulate an interrupt failure between preflight and dispatch.
+			// Neither the failed queue nor the untouched tail may reach the driver.
+			std::vector<std::unique_ptr<FVulkanPayload>> Batch;
+			Batch.push_back(std::make_unique<FVulkanPayload>(Queue, Queue.CreateSyncPoint()));
+			const auto Tail = Graphics.CreateSyncPoint();
+			Batch.push_back(std::make_unique<FVulkanPayload>(Graphics, Tail));
 			if (!Queue.Timeline.MarkSubmittedInOrder(Signal, 1, std::array{Alias})) return false;
 			// Matching physical coordinates must not confer ownership of a foreign reservation.
 			if (Graphics.WaitForSyncPoint(Signal, 0) != ERHIGPUWaitResult::Invalid) return false;
@@ -671,6 +677,14 @@ namespace Durin::VulkanRHI
 				|| Queue.WaitForSyncPoint(Alias, 0) != Expected
 				|| Signal.IsRetirementEligible() || Alias.IsRetirementEligible()
 				|| Queue.GetCompletedTimelineSemaphoreValue()) return false;
+			auto& Coordinator = Graphics.GetDevice().GetSubmissionCoordinator();
+			Coordinator.DrainSubmissions();
+			bool Rejected = false;
+			try { Coordinator.Dispatch(std::move(Batch), FVulkanSubmissionCoordinator::EDispatch::Preordered); }
+			catch (const std::runtime_error&) { Rejected = true; }
+			Batch.clear();
+			if (!Rejected || Tail.GetState() != ERHIGPUSubmissionState::Canceled
+				|| FRHIGPUSyncPointBackend::GetPoint(Tail).Value) return false;
 		}
 		return true;
 	}

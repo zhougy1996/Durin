@@ -15,7 +15,7 @@ See [GPUScene retirement](../Scene/GPUScene.md#retirement-and-recovery).
 
 Context `Finalize()` seals recording and returns a uniquely owned payload; it
 does not submit native work. `FVulkanSubmissionCoordinator` is the single
-native submission entry on the existing RHI thread. Explicit flush, frame end,
+submission entry for the RHI owner. Explicit flush, frame end,
 presentation, readback and bounded allocator pressure use that entry. Contexts
 never submit one another directly. Each payload holds a recording sync point,
 the additional sync points supplied at replay, recorded storage and timing
@@ -62,7 +62,7 @@ only its contents. Dropping it cancels its unsubmitted reservations. Cancellatio
 discard queued recordings while their context command pools still exist.
 These submission paths seal all participating contexts before submitting a batch.
 
-The coordinator plans a detached batch on the RHI thread. Each physical
+The native submission owner plans detached batches. Each physical
 queue gets a FIFO in first appearance order. Every producer and logical
 alias maps to a queue and a prefix length. This coordinate is local to
 the plan. Only the owning queue can assign a native timeline value.
@@ -74,7 +74,7 @@ Independent commands on a queue can therefore share one native call
 even if another queue's commands separated them during replay. Their
 waits still apply at individual submit infos.
 
-For a full batch the planner tracks whether all pending dependencies
+For a fresh full batch the planner tracks whether all pending dependencies
 point backward in replay order. If so, it keeps replay order unless
 draining queues saves native calls. This tie break preserves compute
 launch before independent raster work at a fork. If a producer follows
@@ -82,11 +82,85 @@ its consumer in replay order, only the validated queue plan is eligible.
 
 A full submission requests all FIFO entries. Allocation pressure requests
 only the target prefix and grows other prefixes on demand when a head
-blocks. Waits in unrelated suffixes remain unexamined. A missing producer
-or a sweep with outstanding work and no scheduling or prefix growth
-rejects the plan before any payload moves. Pressure leaves pending work
-intact on rejection. Normal submission discards the rejected batch.
-The plan holds no persistent queue state across batches.
+blocks. Waits in unrelated suffixes remain unexamined. When a sweep
+cannot schedule work or grow a prefix, the planner follows the first
+unresolved wait of each blocked head to its producer queue. Revisiting
+a queue detects a cycle before the current plan reaches the driver.
+A chain ending at an unknown producer can wait for a later request
+during deferred replay.
+Pressure planning remains on the RHI owner after joining admitted work.
+Missing or invalid pressure dependencies leave the pending list intact.
+Only a successfully extracted prefix reaches the native producer.
+
+### Submission thread
+
+On a dedicated RHI thread with timeline semaphores, the coordinator
+starts one device-local `RHISubmissionThread`. Set
+`DURIN_VULKAN_SUBMISSION_THREAD=off` before device creation to execute
+the same native plan on the RHI owner. Inline replay, fence fallback
+and worker creation failure also use that path. Interrupt processing
+has a separate switch. Neither device thread gains RHI replay privileges.
+
+The RHI owner validates recorded access and fills one eight-request
+inbox. The worker takes every available request by swapping the inbox
+with an empty block under the mutex. It never waits for a full block.
+The first admission into an empty inbox signals the worker. Taking a
+full inbox releases all eight slots and wakes a waiting producer before
+planning or entering the driver.
+
+The worker consumes the detached block in FIFO order outside the lock
+while the RHI owner refills the inbox. The take batches only the handoff.
+Each request still gets its own preflight and native failure boundary.
+A drain joins both blocks and any retained work. A missing producer is
+diagnosed only when the worker finishes the last detached block and the
+closed inbox is empty.
+
+The worker admits requests in order and retains a FIFO per physical
+queue across requests. Logical roles sharing a queue share its head.
+An unresolved wait parks that head and its suffix. The planner can
+issue the ready prefix before the gap and work from other queues in
+the same request or later requests. Ordinary ready requests keep
+separate acceptance and failure boundaries.
+
+The worker indexes only new producers and aliases. Each blocked head
+retains its wait cursor and the exact point it needs. Scheduling a
+producer in the simulated order wakes matching heads, which resume
+at that wait. A producer blocked on another dependency cannot wake
+its consumers yet. Native submission still checks driver acceptance
+before lowering a wait. After a partial plan the worker removes issued
+producers from the index and reuses their storage slots. FIFO positions
+include the consumed prefix so slot reuse cannot reorder the queue.
+At most eight requests are waiting in the inbox and eight more can be
+detached. This bounds request slots only. A request can carry many
+payloads. Parked suffixes must allow a later producer to enter, so they
+can grow until the producer arrives or the executor closes admission.
+
+[Submission telemetry](../../../Development/Build/RenderingPerformanceBaseline.md#cross-batch-submission)
+counts a stall only when a blocked head survives preflight. Additional
+payloads increase the reported depth without restarting the timer. A
+simulated signal ends the interval before native acceptance. The next
+wait on the same head can open another interval. Failure closes remaining
+stalls as abandoned. The RHI owner reports inbox backpressure separately
+from the acceptance join. Observer callbacks run outside the inbox lock.
+
+The worker builds native submit infos, calls the driver, marks command
+buffers and timing queries submitted, publishes accepted points, hands
+off payloads to the interrupt FIFO and wakes its consumer. The
+[executor boundary](RHICommandExecution.md#submission-and-completion)
+closes admission for this drain. No later executor submission can fill
+a gap.
+Inline and direct synchronous callers must supply all pending producers
+by their own submission boundary. Portable validation still checks
+logical dependencies before native handoff.
+
+Presentation, swapchain idle, device idle, queue drains, synchronous
+readbacks and observer replacement also join admitted work. Finite exact
+waits can report Pending before acceptance. Joining does not wait for
+GPU retirement. A worker exception stops consumption, wakes a blocked
+producer or drain and returns the active plan, parked suffixes, unprocessed
+detached requests and refilled inbox to the RHI owner for cancellation
+outside the lock. Already accepted
+payloads remain with the physical queues.
 
 Native submission still requires accepted producers. If a native call fails after
 earlier payloads were accepted, earlier submissions on other queues retain their normal completion ownership.
@@ -103,8 +177,11 @@ timeline lowering. Same-queue scopes retain the coalescing path on single-queue
 devices. Diagnostic and timing intervals must close before changing physical
 queues, including the return from a compute scope to the default graphics context.
 
-The optional device submission observer runs synchronously on the RHI
-execution thread. Attach and detach there and drain before reading its data.
+Attach and detach the optional device submission observer on the RHI
+owner. Dequeue, ordinary scheduling and native submit callbacks run on
+the queue producer. Pressure planning and wait callbacks run on the RHI
+owner. A finite wait can overlap a native callback.
+Drain before reading the recorded data.
 A successful plan reports the payload count and CPU planning interval
 before the first native call. A successful native submit reports the physical queue, first assigned value,
 borrowed submit infos and host call interval. Values advance once per submit
@@ -195,7 +272,7 @@ With no work the thread sleeps on the host wake counter. The snapshot precedes t
 cannot be missed. The 10 ms native wait bound permits shutdown even when
 device loss prevents signaling.
 
-The RHI executor is the sole FIFO producer. It reserves a reusable node
+The native submission owner is the sole FIFO producer. It reserves a reusable node
 before each native submit, links that group's payloads, then publishes
 the group with a release increment of the pending count. The consumer
 acquires the count before following links and decrements it on pop.
@@ -534,7 +611,8 @@ Failure wakes publication waiters. Outstanding sync points report failure or dev
 and cannot authorize reuse.
 
 Shutdown stops new work through the existing executor contract, drains CPU
-replay, waits for committed payloads and joins the interrupt thread before
+replay, joins outstanding submission work, waits for committed payloads
+and stops the submission thread before joining the interrupt thread and
 destroying command contexts and completion-aware arenas/pools. It clears deferred native resources, then destroys
 VMA, queues, fences, and the device in dependency order. No completion callback
 or reusable page outlives its device.

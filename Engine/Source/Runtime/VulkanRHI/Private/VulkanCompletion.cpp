@@ -1,4 +1,5 @@
 #include "VulkanCompletion.h"
+#include "VulkanSubmission.h"
 #include "RHICommandList.h"
 #include "VulkanDevice.h"
 #include "VulkanQueue.h"
@@ -43,7 +44,7 @@ namespace Durin::VulkanRHI
 
 	void FVulkanInterruptThread::Kick()
 	{
-		CheckRHIExecutionThread();
+		check(IsInRHIExecutionThread() || FVulkanSubmissionCoordinator::IsSubmissionThread(Device));
 		const auto Value = ++WakeValue;
 		WakeValue.notify_one();
 		if (!Wake) return;

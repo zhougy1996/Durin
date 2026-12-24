@@ -7,6 +7,7 @@
 #include "Backend/RHIDynamicBufferWrite.h"
 #include "RHICommandList.h"
 #include "Backend/RHICreation.h"
+#include "Backend/RHISubmission.h"
 #include "Backend/RHIValidation.h"
 #include "Backend/RHITransitionResolution.h"
 #include "Backend/RHICompletionBackend.h"
@@ -25,6 +26,28 @@
 
 namespace Durin
 {
+	// Valid only while replaying an executor-owned task. Raw synchronous
+	// operations and inline replay keep their immediate acceptance contract.
+	struct FSubmissionBoundary
+	{
+		IRHISubmissionDrain* Owner = nullptr;
+
+		void Drain()
+		{
+			if (auto* Pending = std::exchange(Owner, nullptr)) Pending->DrainSubmissions();
+		}
+	};
+
+	static thread_local FSubmissionBoundary* GSubmissionBoundary = nullptr;
+
+	auto RHIRegisterSubmissionDrain(IRHISubmissionDrain& Owner) -> bool
+	{
+		if (!GSubmissionBoundary) return false;
+		if (GSubmissionBoundary->Owner != &Owner) GSubmissionBoundary->Drain();
+		GSubmissionBoundary->Owner = &Owner;
+		return true;
+	}
+
 	static thread_local bool GExecutingRHICommands = false;
 	auto IsExecutingRHICommands() -> bool { return GExecutingRHICommands; }
 	namespace
@@ -1804,6 +1827,7 @@ namespace Durin
 #endif
 			FRun* OpenPrimary = nullptr;
 			Tasks::FTask LastMutation;
+			FSubmissionBoundary SubmissionBoundary;
 			FTaskPipe SubmitPipe;
 			FTaskPipe SingleTranslatePipe{FTaskPipe::ETarget::RHIThread};
 
@@ -1812,6 +1836,7 @@ namespace Durin
 			{
 				Pipe.Enqueue(Name, Gate, [this, Body = std::move(Body)](FTaskPipe::FTask& Task) mutable {
 					if (bThreaded) CheckRHIThread();
+					TGuardValue Scope(GSubmissionBoundary, bThreaded ? &SubmissionBoundary : nullptr);
 					TGuardValue Executing(GExecutingRHICommands, true);
 					const auto Start = std::chrono::steady_clock::now();
 					Body(Task);
@@ -2259,6 +2284,7 @@ namespace Durin
 			{
 				TGuardValue Executing(GExecutingRHICommands, true);
 				Retire();
+				TGuardValue Scope(GSubmissionBoundary, Owner.RHIThread ? &Executor.SubmissionBoundary : nullptr);
 				FReplayStorageScope StorageOwnerScope{Resources};
 
 				// Render-thread startup and teardown can flush CPU work without a backend.
@@ -2287,6 +2313,8 @@ namespace Durin
 					Owner.FrameNumber.store(
 						FrameNumber + 1, std::memory_order_release);
 				}
+				GSubmissionBoundary = nullptr;
+				Executor.SubmissionBoundary.Drain();
 				if (StorageOwnerScope.Resources)
 				{
 					StorageOwnerScope.Resources->Detach();

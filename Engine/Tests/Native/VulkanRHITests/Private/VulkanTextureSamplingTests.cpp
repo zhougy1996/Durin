@@ -31,6 +31,7 @@
 #include "VulkanTexture.h"
 #include "VulkanView.h"
 #include "VulkanDevice.h"
+#include "VulkanSubmissionProbe.h"
 #include "VulkanContext.h"
 #include "VulkanBuffer.h"
 #include "NativeTestEnvironmentVariable.h"
@@ -1504,24 +1505,35 @@ namespace Durin
 			};
 			RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 			const auto Before = Snapshot();
-			SetRenderPassTranslationProbe(&Probe);
-			for (uint64 Offset : {32u, 48u})
+			auto* Device = VulkanRHI::GetVulkanDeviceForTest(VulkanRHI::FVulkanDynamicRHI::Get());
+			VulkanRHI::FSubmissionSample Collected;
 			{
-				FRHICommandList Copy;
-				Copy.SwitchPipeline(ERHIPipeline::Graphics);
-				Copy.CopyBuffer(FirstBuffer, SecondBuffer, std::array{FRHIBufferCopyRegion{Offset, Offset, 16}});
-				Copy.FinishRecording();
-				RHICmdList.QueueCommandList(std::move(Copy));
+				VulkanRHI::FVulkanSubmissionProbe Submits(*Device);
+				SetRenderPassTranslationProbe(&Probe);
+				for (uint64 Offset : {32u, 48u})
+				{
+					FRHICommandList Copy;
+					Copy.SwitchPipeline(ERHIPipeline::Graphics);
+					Copy.CopyBuffer(FirstBuffer, SecondBuffer, std::array{FRHIBufferCopyRegion{Offset, Offset, 16}});
+					Copy.FinishRecording();
+					RHICmdList.QueueCommandList(std::move(Copy));
+				}
+				RHICmdList.Transition({SecondBuffer, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
+				RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+				SetRenderPassTranslationProbe(nullptr);
+				Collected = Submits.Snapshot();
 			}
-			RHICmdList.Transition({SecondBuffer, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
-			RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
-			SetRenderPassTranslationProbe(nullptr);
-			// The serial prefix and both translated primaries are ready together.
-			// Translation stays independent even when they share one native signal.
+			// Collection may encounter a gap after the first primary. The
+			// serial prefix travels with it. Each ready prefix groups separately.
+			EXPECT_EQ(Collected.ScheduledPayloads, 3u);
+			EXPECT_GE(Collected.Schedules, 1u);
+			EXPECT_LE(Collected.Schedules, 2u);
+			const bool Timeline = Device->SupportsTimelineSemaphores();
+			EXPECT_EQ(Collected.Calls, Timeline ? Collected.Schedules : 3u);
+			const auto Signals = Timeline && Device->UseMinimalSubmits() ? Collected.Schedules : 3u;
+			EXPECT_EQ(Collected.Payloads, Signals);
 			const auto Ready = Snapshot();
-			const auto* Device = VulkanRHI::GetVulkanDeviceForTest(VulkanRHI::FVulkanDynamicRHI::Get());
-			const bool Grouped = Device->SupportsTimelineSemaphores() && Device->UseMinimalSubmits();
-			EXPECT_EQ(Ready.LastSubmittedToken, Before.LastSubmittedToken + (Grouped ? 1 : 3));
+			EXPECT_EQ(Ready.LastSubmittedToken, Before.LastSubmittedToken + Signals);
 			RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
 			const auto Submitted = Snapshot();
 			// The explicit submit owns only the tail.
