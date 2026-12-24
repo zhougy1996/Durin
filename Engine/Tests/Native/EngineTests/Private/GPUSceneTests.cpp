@@ -3061,12 +3061,12 @@ namespace
                 EXPECT_EQ(InstanceBuffer->GetRefCount(), References);
                 EXPECT_EQ(Persistent.use_count(), SubmissionReferences);
                 EXPECT_EQ(Context->GetCandidateCount(), 128u);
-                EXPECT_EQ(Context->GetRuns().size(), 2u);
-                if (Context->GetRuns().size() == 2)
+                EXPECT_EQ(Context->GetLoadBalancer().GetItems().size(), 2u);
+                if (Context->GetLoadBalancer().GetItems().size() == 2)
                 {
-                    EXPECT_EQ(Context->GetRuns()[0].FirstInstance, 0u);
-                    EXPECT_EQ(Context->GetRuns()[1].FirstInstance, 64u);
-                    EXPECT_EQ(Context->GetRuns()[1].GetFirstCandidate(), 64u);
+                    EXPECT_EQ(Context->GetLoadBalancer().GetItems()[0].GetInstanceDataOffset(), 0u);
+                    EXPECT_EQ(Context->GetLoadBalancer().GetItems()[1].GetInstanceDataOffset(), 64u);
+                    EXPECT_EQ(Context->GetLoadBalancer().GetItems()[1].GetBatchPrefix(), 0u);
                 }
                 return Context;
             };
@@ -3128,7 +3128,7 @@ namespace
                 EXPECT_FALSE(First->IsCullingDispatched());
             }
             EXPECT_FALSE(Second->IsCullingDispatched());
-            EXPECT_EQ(FirstTelemetry.GPUCullingBufferBytes, 128u * sizeof(uint32) + 2u * (sizeof(FInstanceCullingRun) + 16u + sizeof(FRHIDrawIndexedIndirectArguments)));
+            EXPECT_EQ(FirstTelemetry.GPUCullingBufferBytes, 128u * sizeof(uint32) + 2u * (sizeof(FInstanceCullingLoadBalancer::FPackedItem) + 8u + sizeof(FRHIDrawIndexedIndirectArguments)));
             EXPECT_GT(FirstTelemetry.GPUCullingSceneCapacityBytes, 0u);
             EXPECT_EQ(FirstTelemetry.GPUCullingStandaloneSceneCapacityBytes, 0u);
             RHI.EnableIndependentComputeForCompilation();

@@ -722,7 +722,7 @@ and split before exceeding any storage range or the X dispatch limit.
 Each view contributes its own rounded-up count of 64-lane groups.
 An individually oversized group follows normal direct admission fallback.
 
-A graph-owned merged context packs runs, workgroups, views and initial
+A graph-owned merged context packs items, batches, views and initial
 arguments once. Its view table supplies the exact visible-ID SRV and
 indirect range for each consumer. Readback uses that same indirect range.
 Within each view, `Generic` uses the prefix for indirect draws and
@@ -732,20 +732,29 @@ Draw offsets are relative to the receiver or cascade slice. With visibility test
 fills indirect instance counts from the admitted ranges and sets the visibility
 candidate count to zero. The shader writes both intervals in order.
 
-Each context uses the published sparse run counts to reserve input
-space once, bounded by candidate, byte and storage limits. Adjacent
-sources may coalesce, so the reservation can exceed final usage. Dense
-draws and direct tails can grow the array separately. Each receiver
-and cascade encodes its own argument boundaries and candidate offsets.
-There is no shared mutable registry or cross-view wait for encoding.
+Each setup task owns its `FInstanceCullingLoadBalancer`. It reserves
+storage using admitted instance and sparse run counts, bounded by
+candidate, byte and storage limits. The builder fills 64-lane batches
+in draw order. It splits long ranges at batch boundaries and coalesces
+adjacent rows with the same payload inside a batch. Rejecting an argument
+restores the preceding item and the open batch. Additional argument
+boundaries and discontinuous IDs can grow the item array.
 
-Each eight-byte encoded run records a first GPUScene instance, a view-local candidate
-offset and an argument index. The CPU coalesces adjacent ranges for the same
-argument and records the runs intersecting each 64-lane workgroup. The shader
-finds the run for its lane and derives the instance ID by adding the lane's
-offset within the run. Only visibility-tested lanes decode the 18-float4 instance
-ABI and high/low origins for culling. Per-view telemetry counts visibility
-candidates separately from the run, workgroup and output buffer bytes.
+An item stores a 25-bit GPUScene offset, a seven-bit length, a 26-bit
+argument index and a six-bit lane prefix. A local batch packs the first
+item and item count into 25 and seven bits. Merge rebases the first item,
+adds the view index and copies the items unchanged. Each view stores its
+first batch so the shader can reconstruct its local output slot.
+No encoding task depends on another view. Offsets outside the packed
+range take the direct path. A merged item table splits before overflow.
+
+The shader reads one item directly for a uniform batch or one per lane
+for 64 singletons. Two or three items use a short search. Larger mixed
+batches distribute item indices by a group-shared prefix maximum. Padding
+lanes participate in barriers before checking the item length. Only
+visibility-tested lanes decode the 18-float4 instance ABI and high/low
+origins. Telemetry counts visibility candidates separately from item,
+batch and output buffer bytes.
 
 Statistics distinguish policy-disabled, unsupported, resources-unavailable,
 no-eligible-group and dispatch-failure views. GPUCullingDirectDraws counts actual
@@ -758,8 +767,8 @@ dispatch before drawing. Abandoned, rejected or allocation-
 failed graphs publish no GPU completion. Retry uses a fresh context/builder;
 post-recording submission failure is terminal and never redraws late.
 
-Each compressed run costs eight bytes, each visible ID slot four bytes, each
-workgroup 16 bytes and each indexed argument 20 bytes. A batch with only
+Each packed item costs eight bytes, each visible ID slot four bytes, each
+merged batch header eight bytes and each indexed argument 20 bytes. A batch with only
 unculled draws binds one unused argument record for the shared shader UAV. These transient charges exclude scene attribute capacity,
 which is observed once per referenced scene/view. Additional views do not upload
 unchanged attributes. Instance visibility tests remain disabled by default. See the

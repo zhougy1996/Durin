@@ -1292,7 +1292,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             EXPECT_EQ(DualGPU.Pixels, DualDirect.Pixels); EXPECT_EQ(DualGPU.GBuffer, DualDirect.GBuffer); EXPECT_EQ(DualGPU.Shadow, DualDirect.Shadow);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingDispatchedViews, 1u);
-            EXPECT_LE(DualGPU.Telemetry.GBuffer.GPUCullingBufferBytes, 2u * (sizeof(FInstanceCullingRun) + 16u) + 128u * sizeof(uint32) + sizeof(FRHIDrawIndexedIndirectArguments));
+            EXPECT_LE(DualGPU.Telemetry.GBuffer.GPUCullingBufferBytes, 2u * (sizeof(FInstanceCullingLoadBalancer::FPackedItem) + 8u) + 128u * sizeof(uint32) + sizeof(FRHIDrawIndexedIndirectArguments));
             EXPECT_GT(DualGPU.Telemetry.GBuffer.GPUCullingSceneCapacityBytes, 0u);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingStandaloneSceneCapacityBytes, 0u);
             const auto DualCounts = ReadVisibilityCounts(Capture); ASSERT_TRUE(DualCounts); EXPECT_EQ(DualCounts->Visible, 128u);
@@ -1558,12 +1558,12 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                         // Compatible views share one dispatch regardless of setup completion order.
                         size_t ArgumentBuffers = 0;
                         std::vector<uint64> VisibleOffsets;
-                        uint64 RunBytes = 0, GroupBytes = 0, ArgumentBytes = 0;
+                        uint64 ItemBytes = 0, BatchBytes = 0, ArgumentBytes = 0;
                         size_t Consumers = 0;
                         for (const auto& Resource : Capture.Resources)
                         {
-                            if (Resource.Name.ends_with("Scene.InstanceCulling.Runs")) RunBytes += Resource.BufferSize;
-                            if (Resource.Name.ends_with("Scene.InstanceCulling.Groups")) GroupBytes += Resource.BufferSize;
+                            if (Resource.Name.ends_with("Scene.InstanceCulling.Items")) ItemBytes += Resource.BufferSize;
+                            if (Resource.Name.ends_with("Scene.InstanceCulling.Batches")) BatchBytes += Resource.BufferSize;
                             if (Resource.Name.ends_with("Scene.InstanceCulling.VisibleInstances"))
                                 for (const auto& Use : Capture.Parameters)
                                     if (Use.ResourceId == Resource.ResourceId && Use.Access == ERHIAccess::GraphicsShaderRead)
@@ -1590,8 +1590,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                         EXPECT_EQ(VisibleOffsets, (std::vector<uint64>{0, ExpectedSources * sizeof(uint32)}));
                         EXPECT_EQ(ArgumentBuffers, 1u);
                         EXPECT_EQ(Consumers, 2u);
-                        EXPECT_EQ(RunBytes, 2u * sizeof(FInstanceCullingRun));
-                        EXPECT_EQ(GroupBytes, 2u * ((ExpectedSources + 63) / 64) * 16u);
+                        EXPECT_EQ(ItemBytes, 2u * ((ExpectedSources + 63) / 64) * sizeof(FInstanceCullingLoadBalancer::FPackedItem));
+                        EXPECT_EQ(BatchBytes, 2u * ((ExpectedSources + 63) / 64) * 8u);
                         EXPECT_EQ(ArgumentBytes, 2u * sizeof(FRHIDrawIndexedIndirectArguments));
                     }
                     else if (Iteration >= Warmups)

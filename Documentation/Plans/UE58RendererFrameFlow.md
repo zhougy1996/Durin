@@ -47,6 +47,8 @@ selections without rereading the full instance range.
 unchanged regions across fragmented snapshots.
 [Culling input preparation](#stage-7-instance-culling-inputs) now uses
 inclusive endpoints and published counts across views and cascades.
+The [instance culling load balancer](#stage-7-instance-culling-load-balancer)
+now assigns workgroups independently during each view's setup.
 Metal and exclusive-host performance acceptance remain open.
 
 ## Goal
@@ -611,6 +613,8 @@ After Stage 6, apply the [build](../Agents/BuildAndRun.md) and
   and compare localized edits, scattered flips and direct submission.
 - [x] Compare [per-context encoding and shared inputs](#stage-7-instance-culling-inputs)
   across two receivers and six directional cascades.
+- [x] Build [64-lane batches](#stage-7-instance-culling-load-balancer)
+  during setup and verify mixed items, partial batches and merged views.
 - [ ] Obtain quiet-lane timing with scheduler states and bounded application frames.
 - [x] Validate Win64 Engine and Sandbox consumers with the Editor all build
   and ordinary native suite. Verify cooked Game water and activation
@@ -3687,6 +3691,63 @@ inclusive endpoint validation, page-spanning runs, argument boundaries,
 independent receiver and shadow outputs and partial budget fallback.
 The Engine and Sandbox all build passed
 (`20261225-024638-913190-48544-cmake.log`). Restored Tracy to AUTO.
+
+#### Stage 7 instance culling load balancer
+
+2026-12-25. Base `5636fb416`. UE 5.8.2
+`InstanceCullingLoadBalancer.h` packs a batch in one word and an item in
+two, splitting ranges at 64 instances. `InstanceCullingLoadBalancer.ush`
+uses direct indexing for 64 singletons, a short search for fewer than
+four items and a group-shared prefix maximum otherwise. Durin follows
+these paths and adds a uniform one-item shortcut. A shared include
+defines the CPU and Slang bit widths.
+
+Each [context](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts)
+builds its own packed items and local batch headers during parallel setup.
+Adjacent physical rows with equal arguments can coalesce within a batch.
+The last header is always current, including after budget rollback.
+Merge adds a view index to each header and rebases its item offset.
+This replaces a second scan of the item stream. The two modes continue
+to share a dispatch layout. Durin retains the existing one-dimensional
+dispatch limit and splits submissions before overflow. There is no
+cross-view cache, lock or new dependency.
+
+**Release replay.** Win64 Editor Vulkan, Tracy off, threaded RHI,
+two receivers and six cascades. Each case uses 1,024 source rows,
+30 warmup frames and 120 measured frames. Input counts include items
+and merged batch headers only. The previous format uses the recorded
+run counts and 16 bytes per group. Setup and merge figures sum elapsed
+time inside each function per frame, in µs, median/p95. Setup tasks
+can overlap. These observations come from a shared host. They cannot establish
+frame latency or a timing improvement over the earlier RHI revision.
+
+| Scene | Items / batches | Previous → current input bytes | Setup µs | Merge µs |
+|---|---:|---:|---:|---:|
+| Alternating | 8,192 / 128 | 67,584 → 66,560 | 63.05/83.7 | 6.9/20.8 |
+| 16 flips | 8,176 or 8,192 / 128 | 67,456–67,584 → 66,432–66,560 | 70.05/91.6 | 9.0/21.7 |
+| Every fourth inactive | 2,112 / 96 | 17,920 → 17,664 | 18.85/30.2 | 3.7/9.4 |
+| Dense opaque | 128 / 128 | 2,112 → 2,048 | 5.2/9.4 | 2.4/3.9 |
+
+All four cases fill every scheduled lane, as the previous grouping did.
+This ratio describes input packing only. It does not measure hardware
+occupancy. Splitting the dense range into 16 items per context consumes
+most of the header savings. Fragmented input construction remains the
+largest measured setup cost. The twelve final color and shadow readbacks
+match the preceding matrix by SHA-256.
+
+With 1,021 source rows, inline RHI used 8,168/8,192 lanes for alternating
+and dense draws and 6,120/6,144 for inactive rows. All nine final
+readbacks match threaded direct submission. A separate scalar comparison
+checked 1,048,576 lanes in 16,384 layouts with one to 64 items. Local
+evidence under `Build/Stage7Balancer/` includes `Run.ps1`, `timed.patch`,
+CSV samples, readbacks and `timed.py`. The comparison reads the
+previous matrix from `Build/Stage7Encoding/`.
+
+**Validation.** Eight Win64 Release Editor targets passed after
+removing instrumentation (`20261225-042524-649188-4528-ctest.log`).
+Coverage includes checkpoint recovery, packed offsets, dense and mixed
+ranges, argument budgets, graph capture and Vulkan readbacks. Tracy
+was restored to AUTO. Metal and exclusive-host qualification remain open.
 
 #### Stage 7 workspace acceptance
 

@@ -24,7 +24,7 @@ namespace Durin
 		std::array<FVector4f, 6> Planes{};
 		FVector4f WorldOriginAndRelativeTolerance{};
 		FVector4f ViewOriginLow{}; // w stores the first unculled output slot.
-		uint32 NumOutputInstances = 0;
+		uint32 FirstBatch = 0;
 		uint32 PlaneCount = 0;
 		uint32 FirstArgument = 0;
 		uint32 FirstVisibleInstance = 0;
@@ -38,12 +38,12 @@ namespace Durin
 		public:
 			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FInstanceCullingComputeShader,
 				"FInstanceCullingPassParameters", ERDGPassType::Compute)
-				RDG_SHADER_STORAGE_BUFFER(InstanceRuns, ERDGUse::Read)
+				RDG_SHADER_STORAGE_BUFFER(ItemBuffer, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(VisibleInstances, ERDGUse::Write)
 				RDG_SHADER_STORAGE_BUFFER(IndirectArguments, ERDGUse::ReadWrite)
 				RDG_SHADER_STORAGE_BUFFER(InstanceSceneData, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(CullingViews, ERDGUse::Read)
-				RDG_SHADER_STORAGE_BUFFER(CullingGroups, ERDGUse::Read)
+				RDG_SHADER_STORAGE_BUFFER(BatchBuffer, ERDGUse::Read)
 			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FInstanceCullingComputeShader, FGlobalShader, "/Engine/InstanceCulling",
 				EShaderFrequency::Compute, "CullMain");
@@ -53,39 +53,39 @@ namespace Durin
 			"Renderer", "InstanceCulling", EShaderRequestEligibility::GameAndEditor, {&FInstanceCullingComputeShader::StaticType()}
 		);
 
-		constexpr uint32 InstancesPerCullingGroup = 64;
-		static_assert(FInstanceCullingContext::MaximumCandidates <= 1u << 16);
+		using FBalancer = FInstanceCullingLoadBalancer;
+		constexpr uint32 InstancesPerCullingGroup = FBalancer::ThreadGroupSize;
+		static_assert(FInstanceCullingContext::MaximumCandidates < (1u << (32 - FBalancer::PrefixBits)));
 
-		struct FInstanceCullingGroup
+		struct FMergedBatch
 		{
-			uint32 FirstCandidate;
-			uint32 FirstRun;
-			uint32 EndRun;
+			FBalancer::FPackedBatch Batch;
 			uint32 ViewIndex;
 		};
-		static_assert(sizeof(FInstanceCullingGroup) == 16);
+		static_assert(sizeof(FMergedBatch) == 8);
 
 		struct FCullingBatchSize
 		{
-			uint64 Instances = 0, Runs = 0, Arguments = 0, Groups = 0, Views = 0;
+			uint64 Instances = 0, Items = 0, Arguments = 0, Groups = 0, Views = 0;
 
-			auto With(uint64 NumInstances, uint64 NumRuns, uint64 NumArguments) const -> FCullingBatchSize
+			auto With(uint64 NumInstances, uint64 NumItems, uint64 NumArguments) const -> FCullingBatchSize
 			{
-				return {Instances + NumInstances, Runs + NumRuns, Arguments + NumArguments,
+				return {Instances + NumInstances, Items + NumItems, Arguments + NumArguments,
 					Groups + (NumInstances + InstancesPerCullingGroup - 1) / InstancesPerCullingGroup, Views + 1};
 			}
 
 			auto Fits(uint32 MaxBytes, uint32 MaxGroups) const -> bool
 			{
-				return Instances <= MaxBytes / sizeof(uint32) && Runs <= MaxBytes / sizeof(FInstanceCullingRun)
+				return Instances <= MaxBytes / sizeof(uint32) && Items <= FBalancer::OffsetLimit
+					&& Items <= MaxBytes / sizeof(FBalancer::FPackedItem)
 					&& Arguments <= MaxBytes / sizeof(FRHIDrawIndexedIndirectArguments)
-					&& Groups <= MaxBytes / sizeof(FInstanceCullingGroup) && Groups <= MaxGroups
+					&& Groups <= MaxBytes / sizeof(FMergedBatch) && Groups <= MaxGroups
 					&& Views <= MaxBytes / sizeof(FInstanceCullingView);
 			}
 
 			auto GetGeneratedBytes() const -> size_t
 			{
-				return Runs * sizeof(FInstanceCullingRun) + Groups * sizeof(FInstanceCullingGroup)
+				return Items * sizeof(FBalancer::FPackedItem) + Groups * sizeof(FMergedBatch)
 					+ Instances * sizeof(uint32) + Arguments * sizeof(FRHIDrawIndexedIndirectArguments);
 			}
 		};
@@ -171,7 +171,7 @@ namespace Durin
 		const FGPUSceneDynamicContext* Submission, FInstanceCullingAdmissionDiagnostics* OutDiagnostics, bool bMerge, size_t MaximumGeneratedBytes) -> bool
 	{
 		require(!bBuilt);
-		Runs.clear(); NumOutputInstances = 0; Arguments.clear();
+		LoadBalancer.Reset(); Arguments.clear();
 		const auto* Instances = Scene ? Scene->GPUSceneInstanceSceneData : nullptr;
 		const uint32 InstanceCount = Instances ? std::min<uint32>(Scene->GPUSceneNumAllocatedInstances,
 			static_cast<uint32>(Instances->GetRange().Size / sizeof(FInstanceSceneShaderData))) : 0;
@@ -183,7 +183,7 @@ namespace Durin
 		FInstanceCullingAdmissionDiagnostics Diagnostics;
 		const bool bMatchesScene = Submission && Manager.SceneUniforms.IsFor(Submission->GetGPUScene());
 		bool bHasAdmittedDraws = false;
-		size_t SparseRuns = 0;
+		size_t SparseRuns = 0, AdmittedInstances = 0;
 
 		const auto GetInstanceCount = [](std::span<const RendererPrivate::FMeshDrawInstance> DrawSources) {
 			size_t Count = 0;
@@ -211,15 +211,21 @@ namespace Durin
 			if (!Submission || !Instances || !View || !Command->CachedPipelineId
 				|| (Pass != RendererPrivate::EMeshPipelinePass::ShadowDepth && !Command->FragmentBindings)
 				|| std::ranges::any_of(DrawSources, [InstanceCount](const auto& Payload) {
-					return !Payload.SceneData.FitsInstanceCount(InstanceCount);
+					return !Payload.SceneData.FitsInstanceCount(std::min(InstanceCount, FBalancer::OffsetLimit));
 				}))
 			{ Diagnostics.PreparationUnavailableCandidates += GetInstanceCount(DrawSources); continue; }
 			if (!bMatchesScene)
 			{ Diagnostics.IncompatibleCandidates += GetInstanceCount(DrawSources); continue; }
 			bHasAdmittedDraws = true;
 			if (bCull)
+			{
 				for (const auto& Source : DrawSources)
+				{
+					AdmittedInstances += std::max(1u, Source.SceneData.GetInstanceCountOverride());
 					if (Source.SceneData.Runs) SparseRuns += Source.SceneData.Runs->NumRuns;
+				}
+			}
+			else AdmittedInstances += NumSourceDraws;
 			Admitted[Index] = true;
 		}
 		if (bHasAdmittedDraws)
@@ -229,20 +235,16 @@ namespace Durin
 				if (SRV) Bytes += SRV->GetRange().Size;
 		}
 		const auto Budget = std::min(MaximumGeneratedBytes, FInstanceCullingContext::MaximumGeneratedBytes);
-		// Explicit runs already carry their count. Reserve once per context,
-		// without expanding dense draws or exceeding the local input budget.
-		if (SparseRuns)
-			Runs.reserve(std::min({SparseRuns, MaximumCandidates, Budget / sizeof(FInstanceCullingRun),
-				Manager.MaxStorageBytes / sizeof(FInstanceCullingRun)}));
-		const auto FitsBudget = [&](size_t NumRuns, size_t NumInstances, size_t NumArguments) {
-			const auto Size = FCullingBatchSize{}.With(NumInstances, NumRuns, NumArguments);
+		// A dense range contributes one item per batch. Sparse ranges can
+		// cross boundaries, but there is at most one item per instance.
+		const size_t Slots = std::min(AdmittedInstances, MaximumCandidates);
+		const size_t Groups = (Slots + InstancesPerCullingGroup - 1) / InstancesPerCullingGroup;
+		const size_t InputBudget = std::min<size_t>(Budget, Manager.MaxStorageBytes);
+		LoadBalancer.ReserveStorage(std::min({Groups, size_t(Manager.MaxGroups), InputBudget / sizeof(FMergedBatch)}),
+			std::min({Slots, SparseRuns + Groups, InputBudget / sizeof(FBalancer::FPackedItem)}));
+		const auto FitsBudget = [&](size_t NumItems, size_t NumInstances, size_t NumArguments) {
+			const auto Size = FCullingBatchSize{}.With(NumInstances, NumItems, NumArguments);
 			return Size.GetGeneratedBytes() <= Budget && Size.Fits(Manager.MaxStorageBytes, Manager.MaxGroups);
-		};
-		const auto AppendRange = [&](uint32 FirstInstance, uint32 NumInstances, uint32 ArgumentIndex) {
-			if (Runs.empty() || Runs.back().GetArgumentIndex() != ArgumentIndex
-				|| uint64(Runs.back().FirstInstance) + NumOutputInstances - Runs.back().GetFirstCandidate() != FirstInstance)
-				Runs.push_back({FirstInstance, (ArgumentIndex << 16) | NumOutputInstances});
-			NumOutputInstances += NumInstances;
 		};
 		for (const auto& Run : DrawRuns)
 		{
@@ -254,26 +256,25 @@ namespace Durin
 				const auto& Item = VisibleMeshDrawCommands[Index];
 				NumInstances += GetInstanceCount(Sources.subspan(Item.FirstInstanceInput, Item.NumSourceDraws));
 			}
-			if (NumInstances > MaximumCandidates - NumOutputInstances)
+			if (NumInstances > MaximumCandidates - LoadBalancer.GetTotalNumInstances())
 			{ Diagnostics.OverflowCandidates += NumInstances; continue; }
 
 			const uint32 ArgumentIndex = static_cast<uint32>(Arguments.size());
-			const uint32 FirstCandidate = NumOutputInstances;
-			const size_t FirstRun = Runs.size();
+			const uint32 FirstCandidate = LoadBalancer.GetTotalNumInstances();
+			const auto Checkpoint = LoadBalancer.Checkpoint();
 			for (const auto Item : Group)
 			{
 				const auto& Visible = VisibleMeshDrawCommands[Item];
 				for (const auto& Source : Sources.subspan(Visible.FirstInstanceInput, Visible.NumSourceDraws))
 				{
 					Source.SceneData.ForEachInstanceRange([&](uint32 First, uint32 Count) {
-						AppendRange(First, Count, ArgumentIndex);
+						LoadBalancer.Add(First, Count, ArgumentIndex);
 					});
 				}
 			}
-			if (!FitsBudget(Runs.size(), NumOutputInstances, Arguments.size() + 1))
+			if (!FitsBudget(LoadBalancer.GetItems().size(), LoadBalancer.GetTotalNumInstances(), Arguments.size() + 1))
 			{
-				Runs.resize(FirstRun);
-				NumOutputInstances = FirstCandidate;
+				LoadBalancer.Restore(Checkpoint);
 				Diagnostics.OverflowCandidates += NumInstances;
 				continue;
 			}
@@ -288,7 +289,7 @@ namespace Durin
 		// Keep indirect argument ranges contiguous for visibility readback. Direct
 		// commands write ordered IDs into the tail of the same per-view output.
 		// Without visibility tests, every lane writes in order and indirect counts are already final.
-		CandidateCount = bCullInstances ? NumOutputInstances : 0;
+		CandidateCount = bCullInstances ? LoadBalancer.GetTotalNumInstances() : 0;
 		size_t Output = 0, RunIndex = 0;
 		for (uint32 First = 0; First < VisibleMeshDrawCommands.size();)
 		{
@@ -308,15 +309,15 @@ namespace Durin
 			else if (bAdmitted && !Sources[Leader.FirstInstanceInput].bSupportsInstanceCulling)
 			{
 				const auto Count = Leader.NumSourceDraws;
-				if (Count > MaximumCandidates - NumOutputInstances
-					|| !FitsBudget(Runs.size() + Count, NumOutputInstances + Count, Arguments.size()))
+				if (Count > MaximumCandidates - LoadBalancer.GetTotalNumInstances()
+					|| !FitsBudget(LoadBalancer.GetItems().size() + Count, LoadBalancer.GetTotalNumInstances() + Count, Arguments.size()))
 					Diagnostics.OverflowCandidates += Count;
 				else
 				{
-					Leader.PrimitiveIdBufferOffset = NumOutputInstances;
+					Leader.PrimitiveIdBufferOffset = LoadBalancer.GetTotalNumInstances();
 					Leader.InstanceIdStream = FInstanceCullingDrawParams::Visible;
 					for (const auto& Source : Sources.subspan(Leader.FirstInstanceInput, Count))
-						AppendRange(Source.SceneData.InstanceId, 1, static_cast<uint32>(Arguments.size()));
+						LoadBalancer.Add(Source.SceneData.InstanceId, 1, static_cast<uint32>(Arguments.size()));
 				}
 			}
 			VisibleMeshDrawCommands[Output] = Leader;
@@ -326,7 +327,7 @@ namespace Durin
 		ArgumentIndices.resize(Output);
 		Admission = Diagnostics;
 		if (OutDiagnostics) *OutDiagnostics = Diagnostics;
-		return NumOutputInstances != 0;
+		return LoadBalancer.GetTotalNumInstances() != 0;
 	}
 
 	auto FInstanceIdShaderParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
@@ -368,7 +369,7 @@ namespace Durin
 
 	auto FInstanceCullingContext::GetCullingBufferBytes() const -> size_t
 	{
-		return FCullingBatchSize{}.With(NumOutputInstances, Runs.size(), Arguments.size()).GetGeneratedBytes();
+		return FCullingBatchSize{}.With(LoadBalancer.GetTotalNumInstances(), LoadBalancer.GetItems().size(), Arguments.size()).GetGeneratedBytes();
 	}
 
 	auto FInstanceCullingContext::RecordBuild(FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute) -> void
@@ -380,7 +381,7 @@ namespace Durin
 		Telemetry.GPUCullingIncompatibleCandidates += Admission.IncompatibleCandidates;
 		Telemetry.GPUCullingPreparationUnavailableCandidates += Admission.PreparationUnavailableCandidates;
 		Telemetry.GPUCullingOverflowCandidates += Admission.OverflowCandidates;
-		if (!NumOutputInstances)
+		if (!LoadBalancer.GetTotalNumInstances())
 		{
 			++Telemetry.GPUCullingNoEligibleGroupViews;
 			return;
@@ -392,7 +393,7 @@ namespace Durin
 		Telemetry.GPUCullingAsyncComputeEligibleViews += bAsyncCompute ? 1u : 0u;
 	}
 
-	// Each context keeps its 16-bit indices. Only the table bases and dispatch
+	// Each context keeps its local payloads. Only the table bases and dispatch
 	// dimensions are global to a merged submission.
 	struct FInstanceCullingMergedContext
 	{
@@ -408,7 +409,7 @@ namespace Durin
 		FCullingBatchSize Size;
 		bool bAsyncCompute = false;
 		bool bObserveVisibility = false;
-		FByteBuffer Runs, Groups, Views, Arguments;
+		FByteBuffer Items, Groups, Views, Arguments;
 
 		auto MergeBatches() -> void
 		{
@@ -417,8 +418,8 @@ namespace Durin
 				const auto Bytes = std::as_bytes(Values);
 				Out.insert(Out.end(), Bytes.begin(), Bytes.end());
 			};
-			Runs.reserve(Size.Runs * sizeof(FInstanceCullingRun));
-			Groups.reserve(Size.Groups * sizeof(FInstanceCullingGroup));
+			Items.reserve(Size.Items * sizeof(FBalancer::FPackedItem));
+			Groups.reserve(Size.Groups * sizeof(FMergedBatch));
 			Views.reserve(Size.Views * sizeof(FInstanceCullingView));
 			Arguments.reserve(Size.Arguments * sizeof(FRHIDrawIndexedIndirectArguments));
 			uint32 NextInstance = 0;
@@ -428,28 +429,24 @@ namespace Durin
 				const auto& Context = *Batch.Context;
 				auto& View = Batch.View;
 				View = *Context.View;
-				View.NumOutputInstances = Context.NumOutputInstances;
+				View.FirstBatch = static_cast<uint32>(Groups.size() / sizeof(FMergedBatch));
 				View.ViewOriginLow.w = static_cast<float>(Context.CandidateCount);
 				View.FirstArgument = static_cast<uint32>(Arguments.size() / sizeof(FRHIDrawIndexedIndirectArguments));
 				View.FirstVisibleInstance = NextInstance;
-				NextInstance += View.NumOutputInstances;
-				const uint32 RunBase = static_cast<uint32>(Runs.size() / sizeof(FInstanceCullingRun));
-				uint32 FirstRun = 0;
-				for (uint32 First = 0; First < View.NumOutputInstances; First += InstancesPerCullingGroup)
+				NextInstance += Context.LoadBalancer.GetTotalNumInstances();
+				// Setup has already assigned every lane. Rebase batch headers
+				// only, then append the packed item stream unchanged.
+				const uint32 ItemBase = static_cast<uint32>(Items.size() / sizeof(FBalancer::FPackedItem));
+				for (const auto LocalBatch : Context.LoadBalancer.GetBatches())
 				{
-					while (FirstRun + 1 < Context.Runs.size() && Context.Runs[FirstRun + 1].GetFirstCandidate() <= First)
-						++FirstRun;
-					uint32 EndRun = FirstRun + 1;
-					while (EndRun < Context.Runs.size() && Context.Runs[EndRun].GetFirstCandidate() < First + InstancesPerCullingGroup)
-						++EndRun;
-					const FInstanceCullingGroup Group{First, RunBase + FirstRun, RunBase + EndRun, Index};
+					const FMergedBatch Group{{LocalBatch.FirstAndCount + (ItemBase << FBalancer::CountBits)}, Index};
 					Append(Groups, std::span(&Group, 1));
 				}
 				Append(Views, std::span(&std::as_const(View), 1));
-				Append(Runs, Context.GetRuns());
+				Append(Items, Context.LoadBalancer.GetItems());
 				Append(Arguments, Context.GetArguments());
 			}
-			check(NextInstance == Size.Instances && Groups.size() == Size.Groups * sizeof(FInstanceCullingGroup));
+			check(NextInstance == Size.Instances && Groups.size() == Size.Groups * sizeof(FMergedBatch));
 			// A nonempty unculled dispatch still binds the shader's RWByteAddressBuffer.
 			if (Arguments.empty()) Arguments.resize(sizeof(FRHIDrawIndexedIndirectArguments));
 		}
@@ -477,10 +474,10 @@ namespace Durin
 			require(&Context.Manager == this);
 			auto& Stats = *Batch.Telemetry;
 			Context.RecordBuild(Stats, Batch.bAsyncCompute);
-			if (!Context.NumOutputInstances) continue;
+			if (!Context.LoadBalancer.GetTotalNumInstances()) continue;
 
 			const auto Combined = [&](const FCullingBatchSize& Size) {
-				return Size.With(Context.NumOutputInstances, Context.Runs.size(), Context.Arguments.size());
+				return Size.With(Context.LoadBalancer.GetTotalNumInstances(), Context.LoadBalancer.GetItems().size(), Context.Arguments.size());
 			};
 			const auto Compatible = [&] {
 				const auto& First = *Merged->Batches.front().Context;
@@ -527,14 +524,14 @@ namespace Durin
 
 		using FParameters = FInstanceCullingComputeShader::FParameters;
 		auto Parameters = Graph.AllocParameters<FParameters>();
-		Parameters->InstanceRuns = Upload(Merged.Runs, sizeof(FInstanceCullingRun), "Scene.InstanceCulling.Runs",
+		Parameters->ItemBuffer = Upload(Merged.Items, sizeof(FBalancer::FPackedItem), "Scene.InstanceCulling.Items",
 			static_cast<uint32>(ERDGAllocationObservation::GPUCullingCandidates));
 		Parameters->VisibleInstances = Graph.CreateUAV(Visible);
 		Parameters->IndirectArguments = Graph.CreateUAV(Indirect);
 		const auto& First = *Merged.Batches.front().Context;
 		Parameters->InstanceSceneData = First.Scene->GPUSceneInstanceSceneData;
 		Parameters->CullingViews = Upload(Merged.Views, sizeof(FInstanceCullingView), "Scene.InstanceCulling.Views");
-		Parameters->CullingGroups = Upload(Merged.Groups, sizeof(FInstanceCullingGroup), "Scene.InstanceCulling.Groups");
+		Parameters->BatchBuffer = Upload(Merged.Groups, sizeof(FMergedBatch), "Scene.InstanceCulling.Batches");
 
 		static constexpr std::array PassNames{"Forward", "SortedTranslucency", "ShadowDepth", "GBuffer", "HitProxy",
 			"SingleLayerWater", "SingleLayerWaterDepth", "Sky", "HybridSky"};
@@ -561,7 +558,7 @@ namespace Durin
 		for (const auto& Entry : Merged.Batches)
 		{
 			const auto Ids = Graph.CreateBufferRange(Visible, [&Entry] {
-				return FRDGBufferInterval{Entry.View.FirstVisibleInstance * sizeof(uint32), Entry.View.NumOutputInstances * sizeof(uint32)};
+				return FRDGBufferInterval{Entry.View.FirstVisibleInstance * sizeof(uint32), Entry.Context->GetLoadBalancer().GetTotalNumInstances() * sizeof(uint32)};
 			});
 			Entry.Output->InstanceIds[FInstanceCullingDrawParams::Visible] =
 				Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Ids)});

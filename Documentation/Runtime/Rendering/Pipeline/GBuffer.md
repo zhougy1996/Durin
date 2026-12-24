@@ -4,7 +4,7 @@ Summary: Define the qualified opaque/masked geometry transport consumed by defer
 
 Modules: RenderCore, Renderer, RHI
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-25
 
 ## Scope and Ownership
 
@@ -67,7 +67,7 @@ setup supplies the final indirect counts and all lanes write ordered IDs
 without reading bounds, incrementing counters or requesting visibility readback. Both modes use the same graphics shaders and material bindings.
 
 Admission accepts whole groups within 65,536 candidates and 4 MiB of transient
-storage. The budget counts compressed runs, workgroups, visible IDs and indexed
+storage. The budget counts packed items, batch headers, visible IDs and indexed
 arguments separately from scene capacity. Unsupported or over-budget groups
 use the CPU stream. Setup builds that stream after grouping, only for the
 remaining draws. Both GPU modes require a successful dispatch. Transitions

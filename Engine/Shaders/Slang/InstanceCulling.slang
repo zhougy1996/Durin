@@ -1,29 +1,23 @@
 module InstanceCulling;
 
+#define INSTANCE_CULLING_CONSTANT(Name, Value) static const uint Name = Value;
+#include "InstanceCullingLoadBalancer.inl"
+#undef INSTANCE_CULLING_CONSTANT
+
 struct CullingUniform
 {
     float4 planes[6];
     float4 worldOriginAndRelativeTolerance;
     float4 viewOriginLow; // xyz origin, w first unculled output slot
-    uint4 counts; // candidate count, planes, first argument, first visible instance
+    uint4 counts; // first batch, planes, first argument, first visible instance
 };
 
-struct InstanceRun
-{
-    uint firstInstance;
-    uint packedOffsets;
-};
+// Matches FInstanceCullingLoadBalancer and the merged batch view index.
+StructuredBuffer<uint2> ItemBuffer;
+StructuredBuffer<uint2> BatchBuffer;
+groupshared uint2 BatchItems[ThreadGroupSize];
+groupshared uint ItemIndex[ThreadGroupSize];
 
-struct CullingGroup
-{
-    uint firstCandidate;
-    uint firstRun;
-    uint endRun;
-    uint viewIndex;
-};
-
-StructuredBuffer<InstanceRun> InstanceRuns;
-StructuredBuffer<CullingGroup> CullingGroups;
 StructuredBuffer<CullingUniform> CullingViews;
 RWStructuredBuffer<uint> VisibleInstances;
 RWByteAddressBuffer IndirectArguments;
@@ -68,33 +62,66 @@ void CullInstance(uint instanceId, uint drawArgumentIndex, CullingUniform view)
     VisibleInstances[view.counts.w + firstInstance + visibleSlot] = instanceId;
 }
 
+uint2 LoadWorkItem(uint packedBatch, uint lane)
+{
+    const uint first = packedBatch >> CountBits;
+    const uint count = packedBatch & CountMask;
+    // Both paths are uniform across the group, including a short final item.
+    if (count == ThreadGroupSize)
+        return ItemBuffer[first + lane];
+    if (count == 1u)
+        return ItemBuffer[first];
+
+    ItemIndex[lane] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (lane < count)
+    {
+        const uint2 item = ItemBuffer[first + lane];
+        BatchItems[lane] = item;
+        ItemIndex[item.y & PrefixMask] = lane;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (count < 4u)
+    {
+        uint index = count - 1u;
+        while (index > 0u && (BatchItems[index].y & PrefixMask) > lane)
+            --index;
+        return BatchItems[index];
+    }
+
+    // Propagate the most recent item start to all lanes. Padding lanes
+    // must participate until the last group barrier.
+    uint index = ItemIndex[lane];
+    [unroll]
+    for (uint step = 1u; step < (ThreadGroupSize / 2u); step *= 2u)
+    {
+        if (lane >= step)
+            index = max(index, ItemIndex[lane - step]);
+        GroupMemoryBarrierWithGroupSync();
+        ItemIndex[lane] = index;
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (lane >= (ThreadGroupSize / 2u))
+        index = max(index, ItemIndex[lane - (ThreadGroupSize / 2u)]);
+    return BatchItems[index];
+}
+
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(ThreadGroupSize, 1, 1)]
 void CullMain(uint3 groupId : SV_GroupID, uint lane : SV_GroupIndex)
 {
-    const CullingGroup group = CullingGroups[groupId.x];
-    const CullingUniform view = CullingViews[group.viewIndex];
-    const uint candidate = group.firstCandidate + lane;
-    if (candidate >= view.counts.x)
+    const uint2 batch = BatchBuffer[groupId.x];
+    const uint2 item = LoadWorkItem(batch.x, lane);
+    const uint local = lane - (item.y & PrefixMask);
+    if (local >= (item.x & CountMask))
         return;
 
-    // The CPU supplies the runs intersecting this workgroup. Most workgroups
-    // belong to one run, including interior groups of long ISM ranges.
-    uint first = group.firstRun;
-    uint end = group.endRun;
-    while (first + 1u < end)
-    {
-        const uint middle = first + (end - first) / 2u;
-        if ((InstanceRuns[middle].packedOffsets & 0xffffu) <= candidate)
-            first = middle;
-        else
-            end = middle;
-    }
-    const InstanceRun run = InstanceRuns[first];
-    const uint firstCandidate = run.packedOffsets & 0xffffu;
-    const uint instanceId = run.firstInstance + candidate - firstCandidate;
+    const CullingUniform view = CullingViews[batch.y];
+    const uint candidate = (groupId.x - view.counts.x) * ThreadGroupSize + lane;
+    const uint instanceId = (item.x >> CountBits) + local;
     if (candidate < uint(view.viewOriginLow.w))
-        CullInstance(instanceId, run.packedOffsets >> 16u, view);
+        CullInstance(instanceId, item.y >> PrefixBits, view);
     else
         VisibleInstances[view.counts.w + candidate] = instanceId;
 }

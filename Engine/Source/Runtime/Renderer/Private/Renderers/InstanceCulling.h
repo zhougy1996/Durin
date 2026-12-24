@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/InstanceCullingLoadBalancer.h"
 #include "Renderers/MeshDrawCommandSubmission.h"
 #include "RendererAPI.h"
 #include "Renderers/InstanceCullingDrawParams.h"
@@ -17,17 +18,6 @@ namespace Durin
 	struct FInstanceCullingTelemetry;
 	struct FMeshDrawCommandStateCache;
 	struct FSceneView;
-
-	// A contiguous span in instance scene data. Candidate offsets are local to
-	// the view and draw argument indices are local to the context.
-	struct FInstanceCullingRun
-	{
-		uint32 FirstInstance;
-		uint32 PackedOffsets; // high 16: argument index, low 16: first candidate
-		auto GetFirstCandidate() const -> uint32 { return PackedOffsets & 0xffffu; }
-		auto GetArgumentIndex() const -> uint32 { return PackedOffsets >> 16; }
-	};
-	static_assert(sizeof(FInstanceCullingRun) == 8);
 
 	struct FInstanceCullingAdmissionDiagnostics
 	{
@@ -63,7 +53,7 @@ namespace Durin
 			return bDispatched && HasIndirectArgs(Draw) ? ArgumentIndices[Draw] : InvalidArgument;
 		}
 
-		auto GetRuns() const -> std::span<const FInstanceCullingRun> { return Runs; }
+		auto GetLoadBalancer() const -> const FInstanceCullingLoadBalancer& { return LoadBalancer; }
 		auto GetCandidateCount() const -> uint32 { return CandidateCount; }
 		RENDERER_API auto GetCullingBufferBytes() const -> size_t;
 		auto GetArguments() const -> std::span<const FRHIDrawIndexedIndirectArguments> { return Arguments; }
@@ -76,8 +66,7 @@ namespace Durin
 		friend struct FInstanceCullingContextTestAccess;
 		friend struct FInstanceCullingMergedContext;
 		auto RecordBuild(FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute) -> void;
-		std::vector<FInstanceCullingRun> Runs;
-		uint32 NumOutputInstances = 0;
+		FInstanceCullingLoadBalancer LoadBalancer;
 		uint32 CandidateCount = 0;
 		std::vector<FRHIDrawIndexedIndirectArguments> Arguments;
 		// One entry per final command. InvalidArgument selects direct submission.
