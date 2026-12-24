@@ -5,6 +5,7 @@ namespace Durin
 {
 	TMulticastDelegate<void()> FEditorSupportDelegates::RedrawAllViewports;
 	TMulticastDelegate<void(DLevel&)> FEditorSupportDelegates::InvalidateHitProxies;
-	TMulticastDelegate<void(DLevel&)> FEditorSupportDelegates::ActorHierarchyChanged;
+	TMulticastDelegate<void(DLevel&, FActorHierarchyChange)> FEditorSupportDelegates::ActorHierarchyChanged;
+	TMulticastDelegate<void(DLevel&, EActorFolderChange, FGuid)> FEditorSupportDelegates::ActorFolderChanged;
 }
 #endif

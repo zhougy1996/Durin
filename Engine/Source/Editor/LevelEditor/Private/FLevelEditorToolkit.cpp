@@ -3,6 +3,7 @@
 #include "Asset/LoadErrors.h"
 #include "ThirdParty/ImGui/imgui_internal.h"
 #include "FLevelEditorToolkit.h"
+#include "Workspace/LevelEditorCommands.h"
 
 #include "DObject/Package.h"
 #include "Editor/EditorEngine.h"
@@ -30,6 +31,7 @@
 #include "Icons/FontAwesomeIcons.h"
 #include "Panels/DetailsPanel.h"
 #include "Panels/MonaDetails.h"
+#include "Panels/MonaWorldOutliner.h"
 #include "PropertyEditor/ComponentNumberEdit.h"
 #include "Panels/LevelEditorPanel.h"
 #include "Panels/SceneViewportPanel.h"
@@ -67,6 +69,8 @@ namespace Durin::LevelEditor
 	{
 		if (bReleased) return;
 		bReleased = true;
+		if (MonaOutliner) MonaOutliner->Close();
+		MonaOutliner.reset();
 		if (MonaDetails) MonaDetails->Close();
 		MonaDetails.reset();
 		FBaseAssetToolkit::OnClose();
@@ -89,6 +93,7 @@ namespace Durin::LevelEditor
 		AssetMoveCoordinator.reset();
 		SceneImportDialog.reset();
 		Panels.clear();
+		Commands.reset();
 		SceneViewportPanel = nullptr; RenderingDiagnosticsPanel = nullptr; DetailsPanel = nullptr;
 		ActiveLevelPackage.Reset();
 		Context.reset();
@@ -139,6 +144,9 @@ namespace Durin::LevelEditor
 	auto FLevelEditorToolkit::Construct() -> void
 	{
 		InitializeContext();
+#if defined(_WIN32)
+		if (const auto* Value = std::getenv("DURIN_MONA_OUTLINER")) bOpenMonaOutliner = std::string_view(Value) == "1";
+#endif
 		PruneAndSaveWorkspaceSettings();
 		CreatePanels();
 		AssetMoveCoordinator = std::make_unique<FEditorAssetMoveCoordinator>(*Context, WorkspaceSettings, *SceneViewportPanel);
@@ -170,7 +178,9 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::CreatePanels() -> void
 	{
-		auto SceneViewport = std::make_unique<FSceneViewportPanel>(*this, *Context, [this] { return RequestDeactivate(); });
+		auto FocusActor = [this](const AActor* Actor) { SceneViewportPanel->FocusActor(Actor); };
+		Commands = std::make_shared<FLevelEditorCommands>(*Context, FocusActor);
+		auto SceneViewport = std::make_unique<FSceneViewportPanel>(*this, *Context, Commands, [this] { return RequestDeactivate(); });
 		SceneViewportPanel = SceneViewport.get();
 		WorkspaceSettings.ApplyTo(*SceneViewportPanel);
 		Panels.emplace_back(std::move(SceneViewport));
@@ -184,7 +194,7 @@ namespace Durin::LevelEditor
 		Panels.emplace_back(std::move(RenderingDiagnostics));
 		Panels.emplace_back(std::make_unique<FWorldOutlinerPanel>(*Context,
 			[this](std::string_view NewName) { return RenameCurrentLevel(NewName); },
-			[this](const AActor* Actor) { SceneViewportPanel->FocusActor(Actor); }));
+			Commands, std::move(FocusActor)));
 		FDetailsAssetActions AssetActions;
 		AssetActions.RevealAsset = [this](const FPackagePath& Path, std::string& Error) {
 			if (ContentBrowserCallbacks.RevealAsset
@@ -421,6 +431,11 @@ namespace Durin::LevelEditor
 		});
 		if (!RootWindowState.bVisible)
 		{
+			if (MonaOutliner && MonaOutliner->IsOpen())
+			{
+				Context->SynchronizeActiveWorld();
+				MonaOutliner->Refresh();
+			}
 			RootWindow.End();
 			DrawSaveDialogs();
 			if (!IsEditorOpen() || !Context) return false;
@@ -431,12 +446,15 @@ namespace Durin::LevelEditor
 
 		const bool bPlaying = Context->EditorHost && Context->EditorHost->IsPlaying();
 		Context->SynchronizeActiveWorld();
-		if (bActive || RootWindowState.bFocused)
+		const auto* Gizmo = SceneViewportPanel->GetTransformGizmo();
+		if ((bActive || RootWindowState.bFocused) && !(Gizmo && Gizmo->IsDragging()))
 			SceneViewportPanel->GetPlayCommands().ProcessShortcuts();
 		if (Context->EditorHost && bPlaying != Context->EditorHost->IsPlaying())
 		{
 			Context->SynchronizeActiveWorld();
 		}
+		if (std::exchange(bOpenMonaOutliner, false)) OpenMonaOutliner();
+		if (MonaOutliner) MonaOutliner->Refresh();
 		ImVec2 DockSpaceSize = ImGui::GetContentRegionAvail();
 		const bool bNeedsDefaultLayout = ImGui::DockBuilderGetNode(DockSpaceId) == nullptr;
 		const bool bCanBuildDefaultLayout = DockSpaceSize.x >= MonaImGui::ScaleUI(900.0f)
@@ -607,6 +625,14 @@ namespace Durin::LevelEditor
 		if (bPlaying) ImGui::EndDisabled();
 	}
 
+	auto FLevelEditorToolkit::OpenMonaOutliner() -> void
+	{
+		if (!Context || !RequestDeactivate()) return;
+		if (!MonaOutliner)
+			MonaOutliner = std::make_shared<FMonaWorldOutliner>(*Context, [this] { return RequestDeactivate(); }, Commands);
+		MonaOutliner->Open();
+	}
+
 	auto FLevelEditorToolkit::DrawWindowMenu() -> void
 	{
 		if (ImGui::BeginMenu("Panels###Durin.LevelEditor.Windows"))
@@ -622,6 +648,7 @@ namespace Durin::LevelEditor
 				}
 			}
 #if defined(_WIN32)
+			if (ImGui::MenuItem("Mona World Outliner")) OpenMonaOutliner();
 			if (ImGui::MenuItem("Mona Details") && Context && Context->EditorHost && RequestDeactivate())
 			{
 				if (!MonaDetails)

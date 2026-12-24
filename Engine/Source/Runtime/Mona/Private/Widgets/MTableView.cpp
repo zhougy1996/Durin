@@ -64,7 +64,7 @@ namespace Durin
 				if (Metrics.MaxOffset() <= 0) return {};
 				if (Event.Type == EMonaInput::Down)
 				{
-					const auto Track = GetArrangedBounds();
+					const auto Track = Event.Geometry.Bounds;
 					const auto Handle = Thumb(Track, Metrics);
 					if (!Handle.Bounds.Contains(Event.Position))
 					{
@@ -79,7 +79,7 @@ namespace Durin
 					return {.bHandled = true, .bCapture = true};
 				}
 				if (!HasCapture() || (Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up)) return {};
-				const float Position = (Event.Position.y - Grab - PressTrack.Min.y) / PressTravel;
+				const float Position = (Event.Geometry.SurfaceToLocal(Event.Position).y - Grab) / PressTravel;
 				View->SetScrollOffset(std::clamp(Position, 0.f, 1.f) * Metrics.MaxOffset());
 				return {.bHandled = true, .bRelease = Event.Type == EMonaInput::Up};
 			}

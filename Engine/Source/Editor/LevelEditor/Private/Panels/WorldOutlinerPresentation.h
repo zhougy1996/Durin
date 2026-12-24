@@ -7,6 +7,7 @@
 namespace Durin
 {
 	class AActor;
+	class DLevel;
 }
 
 namespace Durin::LevelEditor
@@ -22,5 +23,6 @@ namespace Durin::LevelEditor
 		StaticMesh,
 	};
 
+	auto LevelDisplayName(const DLevel* Level) -> std::string;
 	auto ClassifyWorldOutlinerActorIcon(AActor* Actor) -> EWorldOutlinerIcon;
 } // namespace Durin::LevelEditor

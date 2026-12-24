@@ -187,7 +187,7 @@ namespace Durin
 		}
 		EraseActor(Actor);
 #if DURIN_WITH_EDITOR
-		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this);
+		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this, FActorHierarchyChange{EActorHierarchyChange::Removed, Actor});
 #endif
 		MarkObjectHierarchyAsGarbage(Actor);
 		MarkPackageDirty();
@@ -217,9 +217,16 @@ namespace Durin
 				if (Actor && Actor->GetOuter() == this && !ContainsActor(Actor) && !Actor->EditConstructionSuspension)
 					Actors.emplace_back(Actor);
 			}
+#if DURIN_WITH_EDITOR
+			const bool SameMembership = std::ranges::equal(*PreUndoActors, Actors, {}, std::identity{},
+				[](const auto& Actor) { return FObjectKey(Actor.Get()); });
+#endif
 			PreUndoActors.reset();
 #if DURIN_WITH_EDITOR
-			FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this);
+			if (SameMembership)
+				FEditorSupportDelegates::ActorFolderChanged.Broadcast(*this, EActorFolderChange::Restored, FGuid{});
+			else
+				FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this, FActorHierarchyChange{});
 #endif
 		}
 		Super::PostEditUndo();
@@ -255,7 +262,7 @@ namespace Durin
 		Actor->UnregisterAllComponents();
 		EraseActor(Actor);
 #if DURIN_WITH_EDITOR
-		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this);
+		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this, FActorHierarchyChange{EActorHierarchyChange::Removed, Actor});
 #endif
 		MarkPackageDirty();
 		return true;
@@ -317,7 +324,7 @@ namespace Durin
 			return false;
 		}
 #if DURIN_WITH_EDITOR
-		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this);
+		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this, FActorHierarchyChange{EActorHierarchyChange::Updated, Actor});
 #endif
 		return true;
 	}
@@ -377,7 +384,7 @@ namespace Durin
 	{
 		if (!IsValid(Actor) || !ContainsActor(Actor)) return;
 #if DURIN_WITH_EDITOR
-		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this);
+		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this, FActorHierarchyChange{EActorHierarchyChange::Added, Actor});
 #endif
 		Actor->IncrementalRegisterComponents(0);
 		MarkPackageDirty();
@@ -582,7 +589,7 @@ namespace Durin
 		}
 
 #if DURIN_WITH_EDITOR
-		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this);
+		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this, FActorHierarchyChange{});
 #endif
 	}
 

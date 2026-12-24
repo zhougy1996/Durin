@@ -6,13 +6,13 @@
         "Core",
         "RHI",
         "ApplicationCore",
-        "MonaCore",
-        "Mona"
+        "MonaCore"
     ],
     "PublicDependencies": [
         "AssetRegistry",
         "Engine",
         "RenderCore",
+        "Mona",
         "MonaImGui",
         "Projects"
     ]

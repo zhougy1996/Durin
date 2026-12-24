@@ -2,29 +2,45 @@
 
 namespace Durin
 {
+	auto FMonaListItemsSource::FIndex::Build(std::span<const FMonaListItemId> Items) -> bool
+	{
+		if (Items.empty()) return true;
+		if (Items.size() > std::numeric_limits<int32>::max()) return false;
+		const auto [Min, Max] = std::ranges::minmax_element(Items, {}, &FMonaListItemId::Value);
+		First = Min->Value;
+		if (!First) return false;
+		const uint64 Range = Max->Value - First;
+		if (Range < 2 * Items.size())
+		{
+			Dense.assign(Range + 1, -1);
+			for (int32 I = 0; I < static_cast<int32>(Items.size()); ++I)
+				if (std::exchange(Dense[Items[I].Value - First], I) != -1) return false;
+		}
+		else
+		{
+			Sparse.reserve(Items.size());
+			for (int32 I = 0; I < static_cast<int32>(Items.size()); ++I)
+				if (!Sparse.emplace(Items[I].Value, I).second) return false;
+		}
+		return true;
+	}
+
 	auto FMonaListItemsSource::Create(std::span<const FMonaListItemId> Items,
 		std::span<const FMonaListItemId> NonSelectable) -> std::shared_ptr<const FMonaListItemsSource>
 	{
-		if (Items.size() > std::numeric_limits<int32>::max()) return {};
 		auto Result = std::shared_ptr<FMonaListItemsSource>(new FMonaListItemsSource);
-		Result->Order.reserve(Items.size());
-		Result->Indices.reserve(Items.size());
-		for (auto Item : Items)
-		{
-			if (!Item.Value || !Result->Indices.emplace(Item.Value, static_cast<int32>(Result->Order.size())).second)
-				return {};
-			Result->Order.push_back(Item);
-		}
+		if (!Result->Indices.Build(Items)) return {};
+		Result->Order.assign(Items.begin(), Items.end());
 		for (auto Item : NonSelectable)
-			if (!Result->Indices.contains(Item.Value) || !Result->Excluded.insert(Item.Value).second) return {};
+			if (Result->Indices.Find(Item) < 0 || !Result->Excluded.insert(Item.Value).second) return {};
 		return Result;
 	}
 
 	auto FMonaListItemsSource::FindIndex(FMonaListItemId Item) const -> std::optional<int32>
 	{
-		const auto It = Indices.find(Item.Value);
-		if (It == Indices.end()) return {};
-		return It->second;
+		const int32 Index = Indices.Find(Item);
+		if (Index < 0) return {};
+		return Index;
 	}
 
 	auto FMonaListSelectionModel::SetMode(EMonaSelectionMode NewMode) -> bool

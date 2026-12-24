@@ -1,3 +1,4 @@
+#include "Workspace/LevelEditorCommands.h"
 #include "NativeDObjectTestSupport.h"
 #include "Customizations/SplineEditorOperations.h"
 #include "LevelEditorModeTestHost.h"
@@ -376,6 +377,8 @@ TEST(FSplineViewportAuthoringTests, SelectModeRoutesPointClicksDragsAndDeleteToV
 	auto* Select = Cast<DSelectEdMode>(Modes.GetActiveMode());
 	ASSERT_NE(Select, nullptr);
 	FLevelEditorViewportClient Client;
+	auto Commands = std::make_shared<Durin::LevelEditor::FLevelEditorCommands>(Context, nullptr);
+	Client.BindCommands(Commands);
 	Client.InitializeForLevel(Level);
 	FSceneView View;
 	ASSERT_TRUE(Client.BuildViewMatrices(800, 600, View));
@@ -430,7 +433,8 @@ TEST(FSplineViewportAuthoringTests, SelectModeRoutesPointClicksDragsAndDeleteToV
 	ASSERT_TRUE(History->Undo());
 	FLevelEditorViewportInput Duplicate;
 	Duplicate.bCtrl = true;
-	Duplicate.PressedKeys = {Durin::EKey::D};
+	ASSERT_TRUE(Commands->Bindings.SetActiveChord(Commands->Duplicate, {EKey::J, EKeyModFlags::Control}));
+	Duplicate.PressedKeys = {EKey::J};
 	ASSERT_TRUE(Tick(Duplicate));
 	EXPECT_TRUE(Duplicate.PressedKeys.empty());
 	EXPECT_EQ(History->GetQueueLength(), 1u);
@@ -438,7 +442,8 @@ TEST(FSplineViewportAuthoringTests, SelectModeRoutesPointClicksDragsAndDeleteToV
 
 	Context.ElementSelection.Clear();
 	FLevelEditorViewportInput Append;
-	Append.PressedKeys = {Durin::EKey::Insert};
+	ASSERT_TRUE(Commands->Bindings.SetActiveChord(Commands->InsertElement, {EKey::I}));
+	Append.PressedKeys = {EKey::I};
 	ASSERT_TRUE(Tick(Append));
 	EXPECT_EQ(Spline->GetNumSplinePoints(), 3u);
 	EXPECT_EQ(Context.ElementSelection.GetPrimary(), (FEditorSubElementSelection{EEditorSubElementKind::Point, 2}));
@@ -478,9 +483,13 @@ TEST(FSplineViewportAuthoringTests, SelectModeRoutesPointClicksDragsAndDeleteToV
 	Input.bRequestSelection = Input.bLeftMouseDown = Input.bLeftMousePressed = Input.bHovered = true;
 	Tick(Input);
 	ASSERT_TRUE(Client.GetTransformGizmo().IsDragging());
+	EXPECT_FALSE(Client.TryGizmoCommand(Commands->Rotate));
+	Input.PressedKeys = {EKey::Delete};
 	Input.bRequestSelection = Input.bLeftMousePressed = false;
 	Input.MousePosition += Math::Normalize(Handle - Center) * 30.0f;
 	Tick(Input);
+	EXPECT_FALSE(Input.PressedKeys.empty());
+	Input.PressedKeys.clear();
 	Input.bLeftMouseDown = false;
 	Tick(Input);
 	const auto Moved = Spline->GetSplinePoints();
@@ -669,6 +678,8 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 	EXPECT_EQ(Targets.Targets[0]->GetCapabilities(), Durin::LevelEditor::ETransformGizmoCapability::All);
 
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
+	auto Commands = std::make_shared<Durin::LevelEditor::FLevelEditorCommands>(Context, nullptr);
+	Client.BindCommands(Commands);
 	Durin::FSceneView View;
 	ASSERT_TRUE(Client.CalcSceneView(800, 600, View));
 	Durin::LevelEditor::FLevelEditorViewportInput Input;

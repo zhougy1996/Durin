@@ -10,7 +10,7 @@ namespace Durin::Tests
 	{
 	public:
 		explicit FActorHierarchyChangeObserver(DLevel& Level)
-			: Handle(FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([this, &Level](DLevel& Changed) {
+			: Handle(FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([this, &Level](DLevel& Changed, Durin::FActorHierarchyChange) {
 				if (&Changed == &Level) bChanged = true;
 			})) {}
 		~FActorHierarchyChangeObserver() { FEditorSupportDelegates::ActorHierarchyChanged.Remove(Handle); }

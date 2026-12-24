@@ -122,7 +122,7 @@ namespace Durin
 
 	auto MPressable::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
-		auto Reply = HandlePress(Event, bPressed, GetArrangedClip().Contains(Event.Position), [&] {
+		auto Reply = HandlePress(Event, bPressed, Event.Geometry.Clip.Contains(Event.Position), [&] {
 			Activate(Event.Source);
 		});
 		if (Reply.bHandled) Invalidate(EMonaDirty::Paint);
@@ -267,7 +267,7 @@ namespace Durin
 		{
 			auto Combo = Owner.lock();
 			if (!Combo || !Combo->IsOpen()) return {};
-			const bool Inside = GetArrangedClip().Contains(Event.Position);
+			const bool Inside = Event.Geometry.Clip.Contains(Event.Position);
 			if (Inside && Event.Type == EMonaInput::Move && Combo->Highlight != Index)
 			{
 				Combo->Highlight = Index;
@@ -596,7 +596,7 @@ namespace Durin
 				Preview(Original + Delta * Format.Step);
 				if (bEditing && Event.Type == EMonaInput::Up)
 				{
-					const bool Click = !bChanged && Delta == 0 && GetArrangedClip().Contains(Event.Position);
+					const bool Click = !bChanged && Delta == 0 && Event.Geometry.Clip.Contains(Event.Position);
 					Finish(true);
 					if (Click) ShowEditor();
 				}

@@ -24,7 +24,7 @@ namespace Durin
 	auto MTableRowBase::IsItemSelected() const -> bool
 	{
 		auto List = GetOwnerList();
-		return List && List->GetSelection().IsSelected(Item);
+		return List && (List->GetSelection().IsSelected(Item) || List->LocalHighlight == Item);
 	}
 
 	auto MTableRowBase::IsItemSelectable() const -> bool
@@ -67,10 +67,10 @@ namespace Durin
 	auto MTableRowBase::ResolveDropZone(const FMonaDragDropEvent& Event) const -> std::optional<EMonaItemDropZone>
 	{
 		const auto Id = GetItemId();
-		if (!Id || !GetArrangedClip().Contains(Event.Pointer.Position)) return {};
-		const auto Bounds = GetArrangedBounds();
-		const float Height = Bounds.Max.y - Bounds.Min.y;
-		const float Y = Event.Pointer.Position.y - Bounds.Min.y;
+		const auto& Geometry = Event.Pointer.Geometry;
+		if (!Id || !Geometry.Clip.Contains(Event.Pointer.Position)) return {};
+		const float Height = Geometry.GetLocalSize().y;
+		const float Y = Geometry.SurfaceToLocal(Event.Pointer.Position).y;
 		const float Boundary = std::clamp(Height * 0.25f, 3.f, 10.f);
 		auto Proposed = EMonaItemDropZone::OntoItem;
 		if (Y < Boundary) Proposed = EMonaItemDropZone::AboveItem;
@@ -82,7 +82,9 @@ namespace Durin
 
 	auto MTableRowBase::OnDragOver(const FMonaDragDropEvent& Event) -> bool
 	{
-		DropZone = ResolveDropZone(Event);
+		const auto Zone = ResolveDropZone(Event);
+		if (DropZone != Zone) HoverSeconds = 0;
+		DropZone = Zone;
 		return DropZone.has_value();
 	}
 
@@ -97,7 +99,10 @@ namespace Durin
 		auto List = GetOwnerList();
 		if (!List || !DropZone) return;
 		if (!List->ScrollAtEdge(Event.Pointer.Position, DeltaSeconds))
-			List->UpdateRowHover(Event, *DropZone, Item, DeltaSeconds);
+		{
+			HoverSeconds += DeltaSeconds;
+			List->UpdateRowHover(Event, *DropZone, Item, HoverSeconds);
+		}
 	}
 
 	auto MTableRowBase::IsCaptureGeometryValid() const -> bool
@@ -111,15 +116,26 @@ namespace Durin
 		auto List = GetOwnerList();
 		if (!List) return {};
 		const auto& Selection = List->GetSelection();
-		if (Event.Type == EMonaInput::Down && IsItemSelectable())
+		if (Event.Type == EMonaInput::Down)
 		{
+			if (auto Intent = List->OnSelectionIntent)
+			{
+				List->RequestFocus();
+				const auto Result = Intent(MListView::ESelectionIntent::Press, Item, Event.Mods);
+				if (Result == MListView::EPressResult::Reject || !GetOwnerList()) return {true};
+				bDeferred = Result == MListView::EPressResult::Defer;
+			}
+			else if (IsItemSelectable())
+			{
+				// Preserve a selected group until release so it can be dragged together.
+				bDeferred = Selection.IsSelected(Item) && (Selection.GetMode() == EMonaSelectionMode::SingleToggle
+					|| (Selection.GetMode() == EMonaSelectionMode::Multi && Selection.GetSelectedCount() > 1
+						&& !Event.Has(EKeyModFlags::Control | EKeyModFlags::Shift)));
+				List->RequestFocus();
+				if (!bDeferred) List->SelectOnClick(Item, Event.Mods);
+			}
+			else return {};
 			PressPosition = Event.Position;
-			// Preserve a selected group until release so it can be dragged together.
-			bDeferred = Selection.IsSelected(Item) && (Selection.GetMode() == EMonaSelectionMode::SingleToggle
-				|| (Selection.GetMode() == EMonaSelectionMode::Multi && Selection.GetSelectedCount() > 1
-					&& !Event.Has(EKeyModFlags::Control | EKeyModFlags::Shift)));
-			List->RequestFocus();
-			if (!bDeferred) List->SelectOnClick(Item, Event.Mods);
 			PressRevision = List->RowInteractionRevision;
 			return {.bHandled = true, .bDetectDrag = true};
 		}
@@ -135,8 +151,11 @@ namespace Durin
 		if (Event.Type == EMonaInput::Move) return {true};
 		if (Event.Type == EMonaInput::Up)
 		{
-			if (bDeferred && IsHovered() && Selection.IsSelected(Item))
-				List->SelectOnClick(Item, EKeyModFlags::None);
+			if (bDeferred && IsHovered())
+			{
+				if (auto Intent = List->OnSelectionIntent) Intent(MListView::ESelectionIntent::Release, Item, Event.Mods);
+				else if (Selection.IsSelected(Item)) List->SelectOnClick(Item, EKeyModFlags::None);
+			}
 			return {.bHandled = true, .bRelease = true};
 		}
 		return {};

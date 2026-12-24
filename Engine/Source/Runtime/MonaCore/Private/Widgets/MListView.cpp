@@ -1,4 +1,5 @@
 #include "Widgets/MWidget.h"
+#include "Application/MonaInputBindingManager.h"
 
 namespace Durin
 {
@@ -33,6 +34,7 @@ namespace Durin
 		if (!CanChange() || !Items || !std::holds_alternative<FGenerateItem>(Generate)) return false;
 		if (Source == Items) return true;
 		Source = std::move(Items);
+		if (!Source->FindIndex(LocalHighlight) || Source->IsSelectable(LocalHighlight)) LocalHighlight = {};
 		if (ScrollTarget && !Source->FindIndex(*ScrollTarget)) ScrollTarget.reset();
 		RequestRefresh();
 		NotifySelection(Selection.Reconcile(*Source), EMonaSelectInfo::Refresh);
@@ -81,6 +83,7 @@ namespace Durin
 	{
 		if (!CanChange() || !Source) return false;
 		if (Selection.GetMode() == Mode) return true;
+		LocalHighlight = {};
 		const bool Changed = Selection.SetMode(Mode);
 		if (Mode == EMonaSelectionMode::None) ReleaseFocus();
 		NotifySelection(Changed, EMonaSelectInfo::Direct, true);
@@ -90,6 +93,37 @@ namespace Durin
 	auto MListView::SetOnSelectionChanged(FSelectionChanged Callback) -> void
 	{
 		if (CanChange()) OnSelectionChanged = std::move(Callback);
+	}
+
+	auto MListView::SetOnSelectionIntent(FSelectionIntent Callback) -> void
+	{
+		if (!CanChange()) return;
+		OnSelectionIntent = std::move(Callback);
+		++RowInteractionRevision;
+	}
+
+	auto MListView::SetSelectionProjection(std::span<const FMonaListItemId> Items, FMonaListItemId Cursor,
+		FMonaListItemId Local) -> void
+	{
+		if (!CanChange() || !Source || Selection.GetMode() != EMonaSelectionMode::Multi) return;
+		if (Local.Value && (!Source->FindIndex(Local) || Source->IsSelectable(Local) || !Items.empty())) return;
+		const auto Next = Source->IsSelectable(Cursor) ? std::optional(Cursor) : std::nullopt;
+		const bool Presentation = Selection.Selector != Next || LocalHighlight != Local;
+		// The owner supplies unique IDs. Avoid allocating on unchanged frames.
+		bool Changed = Items.size() != Selection.Selected.size();
+		for (auto Id : Items)
+		{
+			if (!Source->IsSelectable(Id)) return;
+			Changed |= !Selection.IsSelected(Id);
+		}
+		if (Changed)
+		{
+			Selection.Selected.clear();
+			for (auto Id : Items) Selection.Selected.insert(Id.Value);
+		}
+		Selection.Selector = Selection.Anchor = Next;
+		LocalHighlight = Local;
+		NotifySelection(Changed, EMonaSelectInfo::Direct, Presentation);
 	}
 
 	auto MListView::NotifySelection(bool Changed, EMonaSelectInfo Info, bool PresentationChanged) -> void
@@ -169,20 +203,41 @@ namespace Durin
 		{
 			// Only an unhandled hit on a published row reaches the list.
 			const auto Row = std::ranges::find_if(GetChildren(), [](const auto& Child) { return Child->IsHovered(); });
-			if (Row == GetChildren().end()) return {};
+			if (Row == GetChildren().end())
+			{
+				if (auto Intent = OnSelectionIntent)
+				{
+					Intent(ESelectionIntent::Clear, {}, Event.Mods);
+					return {true, true};
+				}
+				return {};
+			}
 			const auto Item = GetItemId(**Row);
-			if (!Item || !Source->IsSelectable(*Item)) return {};
+			if (!Item) return {};
+			if (auto Intent = OnSelectionIntent)
+			{
+				Intent(ESelectionIntent::Press, *Item, Event.Mods);
+				return {true, true};
+			}
+			if (!Source->IsSelectable(*Item)) return {};
 			SelectOnClick(*Item, Event.Mods);
 			return {true, true};
 		}
 
-		if (!HasFocus() || Event.Has(EKeyModFlags::Alt | EKeyModFlags::Super)) return {};
+		if (!HasFocus()) return {};
 		const bool KeyDown = Event.Type == EMonaInput::KeyDown;
-		if (KeyDown && Multi && Control && !Shift && Event.Key == EKey::A)
+		const auto SelectAllChord = SelectAllCommand ? SelectAllCommand->ActiveChord : MonaSelectAllChord;
+		if (KeyDown && Multi && (!SelectAllCommand || SelectAllCommand->bRegistered)
+			&& Event.Key != EKey::None && SelectAllChord == FMonaInputChord{Event.Key, Event.Mods})
 		{
-			if (!Event.bRepeat) ApplySelection(EOperation::All, {}, EMonaSelectInfo::KeyPress);
+			if (!Event.bRepeat)
+			{
+				if (auto Intent = OnSelectionIntent) Intent(ESelectionIntent::SelectAll, {}, Event.Mods);
+				else ApplySelection(EOperation::All, {}, EMonaSelectInfo::KeyPress);
+			}
 			return {true};
 		}
+		if (Event.Has(EKeyModFlags::Alt | EKeyModFlags::Super)) return {};
 		const auto Selector = Selection.GetSelectorItem();
 		if (Event.GetAction() == EMonaAction::Accept || (KeyDown && Event.Key == EKey::Space && Control))
 		{
@@ -190,7 +245,8 @@ namespace Durin
 			if (!Event.bRepeat)
 			{
 				RequestScrollIntoView(*Selector);
-				ApplySelection(Toggle ? EOperation::Toggle : EOperation::Add, *Selector, EMonaSelectInfo::KeyPress);
+				if (auto Intent = OnSelectionIntent) Intent(ESelectionIntent::Activate, *Selector, Event.Mods);
+				else ApplySelection(Toggle ? EOperation::Toggle : EOperation::Add, *Selector, EMonaSelectInfo::KeyPress);
 			}
 			return {true};
 		}
@@ -218,6 +274,11 @@ namespace Durin
 	auto MListView::NavigationSelect(FMonaListItemId Item, const FMonaInput& Event) -> void
 	{
 		if (!Source || !Source->IsSelectable(Item) || !RequestScrollIntoView(Item)) return;
+		if (auto Intent = OnSelectionIntent)
+		{
+			Intent(ESelectionIntent::Navigate, Item, Event.Mods);
+			return;
+		}
 		const bool Multi = Selection.GetMode() == EMonaSelectionMode::Multi;
 		const bool Control = Event.Has(EKeyModFlags::Control);
 		auto Operation = Multi && Control ? EOperation::Add : EOperation::Replace;

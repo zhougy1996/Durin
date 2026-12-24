@@ -76,6 +76,64 @@ Details reports the generated-segment count and construction diagnostic and its
 Spline mode. Viewport curve edits therefore mutate persistent spline points;
 the generated segment set is reconciled synchronously by segment index.
 
+### World Outliner hierarchy and selection
+
+The immediate panel and Mona tree adapter use the same [hierarchy source](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/WorldOutlinerHierarchy.cpp) with independent state per view. A game-thread `ActorHierarchyChanged` event names the affected level and carries an added, removed, moved, updated or full-refresh change. The actor pointer is borrowed for the callback. Queue object keys and resolve final membership at refresh. No callback mutates the tree being traversed.
+
+Refresh after synchronizing the editor world. Changing the level retires its rows and pending changes. IDs are local to the source, nonzero and never recycled. Dense indices last only until the next publication. Same-level attachments take priority over folders. The model sorts folders first and breaks equal actor labels by ID. Search preserves ancestors and overrides expansion temporarily.
+
+The editor publishes `ActorFolderChanged` for creation, rename, reparenting and deletion by stable folder GUID. Promoted folders report moves. For actor folder assignments only unattached roots need a projected move. Detachment already publishes its own move. The view coalesces actor keys and folder GUIDs separately and resolves final state at drain time. It cuts all affected edges before compacting removed rows, registers additions and inserts changed siblings in sort order. A folder created and deleted before publication leaves no row.
+
+When level history restores the same actor membership in the same order, a `Restored` event asks views to compare folder records against their existing nodes. Individual actor restore notifications still apply. An actor removed by its own snapshot leaves a vacant slot in the pre-undo list so the level detects the membership change. Changed membership during level replay, more than 256 pending items, missing dependencies and unsafe incremental edits can require a full collection before another reader observes the model.
+
+The immediate panel reads the model directly. Mona binds the level root to the same per-view model. The hierarchy owns the provider and supplies ordered direct children from the existing sibling lists. The tree keeps visible row metadata and an index without copying the complete hierarchy. Level and folder entries are excluded from actor ranges.
+
+After draining changes and setting the filter, call the hierarchy's `RequestTreeRefresh` once for the view. With an unfiltered binding, a batch without removals that keeps every changed actor or folder in the same parent and sibling slot returns `Presentation`. Refresh the affected labels and styles directly. The binding and list index remain valid. Structural changes, search and level replacement revoke the previous binding. Destruction also revokes access. Unfiltered restoration reads the root, folder defaults and actor expansion overrides. Search records matching ancestor branches during filtering and restores only those paths. Forward the view's expansion callback to `RecordExpansion`. Only changes from the current unfiltered tree update durable expansion. Search opens matching paths temporarily. Reconcile selection after the [queued tree refresh](../../../Runtime/Application/MonaWidgets.md#tree-views) finishes.
+
+The [tree selection adapter](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/WorldOutlinerTreeSelection.h) accepts explicit gestures against the current binding. Never turn tree membership notifications into actor commands. The last acted-on actor anchors Shift even after a Ctrl deselection. The editor selection set owns membership and primary actor. Reconcile from that set after context pruning, which can occur without a gesture. An external pick may reveal its path once. Filtering and collapsing can hide highlights without clearing editor selection or issuing another reveal.
+
+Use `FWorldOutlinerTreeSelection::Bind` for [owner-controlled selection](../../../Runtime/Application/MonaWidgets.md#owner-controlled-selection). Keep the bridge alive for the view and release it before the workspace context or hierarchy. It owns selection intent, projection and expansion callbacks. Call `Synchronize` on external selection changes and after silent pruning. Programmatic projection updates cursor, visible Actor membership and the local level or folder highlight together.
+
+- Press an actor to replace selection. Ctrl toggles and Shift takes precedence for a visible range. An unmodified press on one member of a group defers replacement until release, even when the remaining actors are hidden. Drag detection cancels that replacement.
+- Press a folder or level to clear shared selection and highlight the local row. Blank space clears both. Local highlights remain outside actor navigation and ranges. An external actor selection clears the local highlight.
+- Expanders consume their own press. Search keeps its paths open and rejects individual expansion input. Re-expansion restores visible highlights from shared selection without reissuing commands.
+
+### Retained World Outliner window
+
+On Windows, **Window → Panels → Mona World Outliner** opens or focuses a [native companion](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaWorldOutliner.cpp). For automated startup set `DURIN_MONA_OUTLINER=1` before launching the editor. The existing Outliner stays available and default. The companion displays a read-only status, actor and selection totals, and an empty message for a missing level, empty hierarchy or unsuccessful search. It shares editor selection and provides no editing or drop commands.
+
+Type in Search to preview the current draft. Clear removes the filter. Expand all and Collapse all change the durable state restored after search. The search box keeps text input priority. The toolkit checks whether pending Details edits can settle before changing selection.
+
+The [Level Editor toolkit](../../../../Engine/Source/Editor/LevelEditor/Private/FLevelEditorToolkit.cpp) owns the window controller. It refreshes after world and play synchronization, including when its own tab is hidden. Each opening has one retained root with its own hierarchy, selection bridge and search field. The tree sits inside `MTableView` for scrolling. Layout consumes queued projections. The projection callback reconciles selection before row realization, including when the visible order stays unchanged. A recycled row resolves its current ID, name, type, icon and visibility. Displayed rows check live visibility even without a hierarchy event. Closing drops the view bindings before the widget tree and native window, so reopening starts with a fresh model.
+
+Activation focuses the tree by default. With default bindings Ctrl+F focuses search. Enter commits the filter and Escape cancels the draft. The next refresh returns focus to the tree if the field still has focus. Losing native focus cancels an uncommitted draft. With tree focus, a non-repeating plain F requests reveal of the primary Actor and invokes the viewport focus command without moving keyboard focus or clearing a filter.
+
+Each toolkit owns one [FLevelEditorCommands](../../../../Engine/Source/Editor/LevelEditor/Private/Workspace/LevelEditorCommands.h) set. The LevelEditor context registers framing and Actor clipboard, duplicate and delete operations. Its Outliner child registers search, selection, toolbar, visibility and rename commands. Both Outliners and the scene viewport read the same active framing chord. Immediate menu hints come from these handles. The immediate context menu still frames the clicked row, which can differ from the primary selection. The viewport retains its own input sequence for component visualizers.
+
+The retained tree has a [command list](../../../Runtime/Application/MonaWidgets.md#command-lists) with the panel as its enclosing scope. Search and toolbar commands belong to the panel. Only the focused tree imports the workspace framing command, checks the current projection and requests reveal. Keep unrelated editor shortcuts out of this read-only window.
+
+Check `IsCurrentLevel` at input time, including after Details settles an edit. A PIE transition or level switch can invalidate the displayed world before the toolkit refreshes. External picks update highlights without writing selection back or clearing the selected component. If removal silently retires the cursor, use the surviving primary Actor.
+
+### World Outliner drag commands
+
+The opt-in [drag adapter](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/WorldOutlinerTreeDragDrop.h) maps [tree gestures](../../../Runtime/Application/MonaWidgets.md#tree-drag-and-reparenting) to [actor structure commands](#actor-structure-commands). Keep the binding alive for the editing view and release it before the hierarchy or workspace context. Both the tree registration and active gestures hold weak references to the adapter. The read-only pilot registers as `SourceOnly`. It can initiate a gesture in an editable workspace and has no receiver.
+
+[Editor operations](../../../../Engine/Source/Editor/DurinEd/Public/Actors/SceneOutlinerDragDrop.h) carry the level key and immutable business identities. `FActorDragDropOp` captures the ordered object keys of all selected actors, including hidden actors. The pressed actor must belong to that selection. `FActorFolderDragDropOp` carries a folder GUID without changing actor selection. Neither uses tree row IDs as portable identity.
+
+Both the immediate and retained adapters use [the hierarchy target](../../../../Engine/Source/Editor/LevelEditor/Private/Workspace/ActorHierarchyDropTarget.h). The retained adapter checks its projection and resolves center-zone row IDs to actor keys or folder GUIDs. The immediate adapter captures an [in-process snapshot](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/WorldOutlinerDragSnapshot.h) once per gesture, including the level, member count and original ordered selection or folder. It decodes the snapshot on delivery. The two hosts keep separate input transports.
+
+Implement [ISceneOutlinerDropTarget](../../../../Engine/Source/Editor/DurinEd/Public/Actors/SceneOutlinerDropTarget.h) for a destination that consumes scene items. Bind the destination independently of the source. Both `Preview` and `Drop` resolve live objects and folder membership into a synchronous `FSceneOutlinerDragDropPayload`. Keep its references inside the callback. `ValidateDrop` returns a compatibility result without editing the model. `Drop` calls `OnDrop` only after a fresh successful check. No caller can submit a cached approval. A failed command reports `CommandFailed` and retains the command's diagnostic.
+
+The hierarchy policy checks current level, edit access, selection order and subsystem eligibility. The receiver supplies transform rules. `FSceneOutlinerDragValidationInfo` maps outcomes to messages independently of command execution. A rejected retained row may show a reason while the event continues bubbling. An accepting ancestor takes precedence. The immediate adapter reports failures through the workspace error callback.
+
+| Payload | Destination | Editor command |
+| --- | --- | --- |
+| Actors | Actor | `FAttachActors` with selection roots and the receiver's attachment rule |
+| Actors | Folder or level | `FMoveActorsToFolder` with Keep World for folders or the detachment rule for the level |
+| Folder | Folder or level | `FMoveActorFolder` with the destination GUID or an invalid root GUID |
+
+The actor subsystem checks edit access and structural eligibility during preview and validates commands inside the edit scope. An empty set of eligible attachment roots rejects preview even though the direct command permits an empty operation. A successful drop leaves the old projection in place until the hierarchy drains notifications and requests a refresh. Undo and redo follow the same route.
+
 ## Semantic Picking Contract
 
 Each `FLevelEditorViewportClient` owns one `FViewportPickingService`. A mode
@@ -214,13 +272,28 @@ The Scene Viewport resolves input in this order:
 3. Select-mode Actor/component picking when Select is active.
 
 Toolbar and popup interaction does not become scene selection. A hovered or
-dragged gizmo consumes the relevant pointer input. Text entry suppresses
-viewport shortcuts. `W`, `E`, and `R` choose transform operations inside the
-current edit mode; they do not select edit modes.
+dragged gizmo consumes the relevant pointer input. Text entry and open popups
+suppress workspace and viewport shortcuts.
 
-Escape is progressive for contextual editing: it cancels an active drag first,
-then clears spline sub-element selection, then exits Spline mode on a later
-press. Camera navigation remains outside mode ownership so switching tools does
+The [workspace command set](../../../../Engine/Source/Editor/LevelEditor/Private/Workspace/LevelEditorCommands.h)
+registers PlayWorld, LevelEditor, Viewport and ComponentVisualizer in parent-to-child
+order. Outliner is a sibling of Viewport. Register shared commands such as
+Duplicate and Delete once in LevelEditor. The workspace handles
+[play controls](PlayInEditorArchitecture.md#editor-integration) before world
+synchronization completes. During a gizmo drag the toolkit suppresses play
+shortcuts and the viewport keeps cancellation available.
+
+The scene panel binds the workspace to the viewport client. In Select mode
+the active component gets the first opportunity to handle Insert, Duplicate
+and Delete. Return true from `HandleCommand` when the component owns a command,
+including a rejected edit. Returning false allows the shared Actor action
+when one exists. Selection framing targets component elements or their Actor
+once. Gizmo buttons and shortcuts use the same client actions. The default
+W, E and R chords switch tools only with exact modifiers. Held camera motion
+keys remain separate. Alt navigation and mouse navigation suppress tool keys.
+
+The default Escape command cancels a drag first, then a pending buffer capture
+or the active element selection on subsequent presses. Camera navigation remains outside mode ownership so switching tools does
 not replace the established fly, orbit, pan, dolly, or focus path.
 
 ## Transform Gizmo Targets
@@ -351,6 +424,16 @@ shortcuts resolve this boundary through their document's editor host;
 StaticMesh asset placement prepares its mesh and final transform before first
 registration. Actor structural edits use one application history entry per
 command. The transactor records package dirty state.
+
+Pass a borrowed [hierarchy command](../../../../Engine/Source/Editor/DurinEd/Public/Actors/ActorHierarchyCommand.h) to `ValidateHierarchyCommand` for preview and `ExecuteHierarchyCommand` for delivery. Both call the [same structural checks](../../../../Engine/Source/Editor/DurinEd/Private/Actors/EditorActorSubsystem.cpp) after edit admission. Delivery repeats the checks inside the edit guard before opening a transaction. Use `FActorHierarchyResult::Issue` for branching and `GetText()` for user feedback. Actor spans and resolved destinations are valid only for the synchronous call.
+
+Explicit attachment batches validate every child. Selection drops keep independent roots, preserving nested relationships and skipping the target branch. A same-parent snap can still change a relative transform. Folder moves check ancestry, parent identity and case-insensitive sibling name conflicts. Moving actors can still detach a selected root or repair descendant folders when the selected actors already have the requested folder. The editor checks selected roots for detachment and walks only their subtrees to detect descendant differences.
+
+[ActorHierarchy](../../../../Engine/Source/Editor/DurinEd/Public/Actors/ActorHierarchyQuery.h) resolves same-level attachment parents for both commands and the Outliner. The projection preserves an unresolved parent link for later reconciliation. Folder inheritance and folder creation use the top attachment ancestor's valid folder. Selection drops and gizmos share input-ordered root extraction, memoizing common unselected ancestors per query.
+
+Subtree traversal follows reverse links on owned scene components and admits only the child owner's root in the active level. Visitors may stop early and must keep topology stable. Preview stops at the first difference. Execution collects changed folder IDs and weak detachment targets before mutation, writes folders first and detaches independent roots in selection order. Attachment execution rechecks cycles per mutation because callbacks can change the next target. Script snapshots retain level order.
+
+The legacy boolean commands preserve successful no-ops for a blocked selection, an unchanged folder parent or an unchanged actor folder move. A structured preview rejects each with a distinct reason. Live callbacks can retire a later actor or introduce a cycle after approval. Delivery rechecks each attachment and retains earlier successful changes in the same transaction.
 
 Level and Actor snapshots retain exact Actor identities and referenced participants across
 absence. Removal unregisters components and Tick functions, detaches boundary

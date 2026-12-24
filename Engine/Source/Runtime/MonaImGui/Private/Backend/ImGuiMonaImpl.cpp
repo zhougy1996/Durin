@@ -4,6 +4,7 @@
 #include "Profiling/Profiling.h"
 #include "ThirdParty/ImGui/imgui_internal.h"
 #include "MonaImGui.h"
+#include "MonaImGuiCommands.h"
 #include "Viewport/ViewportClosePolicy.h"
 
 #include "Application/MonaApplication.h"
@@ -884,6 +885,31 @@ namespace Durin::MonaImGui
 		}
 	}
 	// clang-format on
+
+	static auto GetCommandChord(const FMonaUICommand& Command) -> ImGuiKeyChord
+	{
+		if (!Command || !Command->bRegistered) return ImGuiKey_None;
+		const auto [Key, Mods] = Command->ActiveChord;
+		ImGuiKeyChord Chord = ConvertKeyToImGuiType(Key);
+		if (Chord == ImGuiKey_None) return Chord;
+		if ((Mods & EKeyModFlags::Control) != EKeyModFlags::None) Chord |= ImGuiMod_Ctrl;
+		if ((Mods & EKeyModFlags::Shift) != EKeyModFlags::None) Chord |= ImGuiMod_Shift;
+		if ((Mods & EKeyModFlags::Alt) != EKeyModFlags::None) Chord |= ImGuiMod_Alt;
+		if ((Mods & EKeyModFlags::Super) != EKeyModFlags::None) Chord |= ImGuiMod_Super;
+		return Chord;
+	}
+
+	auto IsCommandPressed(const FMonaUICommand& Command) -> bool
+	{
+		const auto Chord = GetCommandChord(Command);
+		return Chord != ImGuiKey_None && ImGui::IsKeyChordPressed(Chord);
+	}
+
+	auto GetCommandShortcut(const FMonaUICommand& Command) -> const char*
+	{
+		const auto Chord = GetCommandChord(Command);
+		return Chord != ImGuiKey_None ? ImGui::GetKeyChordName(Chord) : nullptr;
+	}
 
 	auto GetPressedKeys() -> std::vector<EKey>
 	{

@@ -130,8 +130,9 @@ contexts; a derived controller translates the logical action snapshot into
 UI capture blocks action eligibility without dropping physical release events.
 The [input action contract](../../../Runtime/Gameplay/InputActions.md) defines
 priority, consumption, cancellation, and held-source suppression.
-Standalone games receive the native window input stream. PIE enables that
-stream only while its embedded scene viewport is focused. Focus loss, input
+Standalone games receive the native window input stream. PIE targets either
+the embedded scene viewport or its dedicated play window. Gameplay capture
+and editor play commands have independent lifetimes. Focus loss, input
 disable, pause, stop, and session replacement clear raw or pending semantic
 state at their ownership boundaries. A paused frame produces no intent;
 single-step admits one current input snapshot and consumes its transitions
@@ -150,6 +151,53 @@ actions. The scene viewport owns its command instance and start preferences,
 and prepares the Play request with the current level and optional editor camera.
 The Level Editor toolkit routes shortcuts when the workspace has focus and
 supplies the Details editing check that runs before starting Play.
+
+The workspace registers `FPlayWorldBindings` in the PlayWorld parent context.
+F5 toggles play using the configured options. Ctrl+F5 requests a new window
+from the level start, or stops an active session. F6 toggles pause and F7
+steps a paused world. The workspace checks active chords and handles at most one transition per
+frame in that order. Editor text input, popups and active transform drags
+suppress workspace shortcuts. Toolbar hints follow rebinding.
+[Viewport routing](ViewportEditing.md) keeps editing commands out of PIE.
+
+### Dedicated play window
+
+The editor owns one [session command list](../../../../Engine/Source/Editor/DurinEd/Private/Editor/PlayWorldCommands.cpp).
+A workspace launch supplies its live play bindings. A direct engine launch uses
+session defaults. The toolbar, workspace shortcuts and dedicated window share
+Stop, Pause or Resume, and Step actions. Start and request preparation remain
+with the workspace. Stop still requests teardown at the safe editor tick.
+
+Bind the native window before showing it with
+[`BindGameWindowInput`](../../../Runtime/Application/MonaWidgets.md#native-surfaces).
+The focused window offers a fresh press to session commands before gameplay,
+even with the mouse released or the world paused. A disabled command falls
+through, including Step while running. The host consumes the repeats and
+release of a claimed key. Escape normally reaches the existing mouse release
+policy. Characters are independent game input. Neither ordinary game keys nor
+play shortcuts enter the editor ImGui queue from this window.
+
+Teardown drops the list before retiring the viewport. The window retains
+only a weak reference. A queued close revokes command dispatch immediately.
+
+### Embedded play viewport
+
+The scene panel resolves the native host, viewport focus and a left click
+outside toolbars and popups. During capture Mona offers fresh key presses to
+the same session actions as the dedicated window. The game receives other
+presses, characters, motion, buttons and wheel events exclusively. Editor
+capture flags cannot block gameplay during this interval. The opening click
+and modifiers held before capture still release to the editor.
+
+Escape, pause, focus loss and host replacement release gameplay capture.
+The engine disables raw input and cancels player actions. Mona suppresses
+the remaining repeats and releases of cancelled presses, including the key
+that triggered pause. Fresh input returns to workspace routing on a shared
+host. A dedicated window keeps its session actions. Neither window resumes
+mouse capture on activation alone. GLFW can report Win32 capture loss on
+ordinary button up, so this signal alone does not end relative cursor mode.
+
+### History and restoration
 
 Starting Play pushes an undo barrier at the committed cursor. The host disables
 history replay while the Play world is active. Stopping Play removes the session

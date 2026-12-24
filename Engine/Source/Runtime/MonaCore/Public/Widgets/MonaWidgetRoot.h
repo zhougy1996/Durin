@@ -6,11 +6,33 @@
 
 namespace Durin
 {
+	// Pinned for one route. Weak paths store only widget identity.
+	struct FMonaArrangedWidget
+	{
+		std::shared_ptr<MWidget> Widget;
+		FMonaGeometry Geometry;
+	};
+
+	// One gesture per primary pointer. The host outlives its participating roots.
+	class FMonaDragDropSession
+	{
+	public:
+		FMonaDragDropSession() = default;
+		DURIN_NONCOPYABLE(FMonaDragDropSession)
+		auto IsActive() const -> bool { return Event.Operation != nullptr; }
+
+	private:
+		friend class FMonaWidgetRoot;
+		FMonaDragDropEvent Event;
+		const FMonaWidgetRoot* Target = nullptr; // Identity only. Never dereferenced.
+	};
+
 	// One application-thread surface. Paint snapshots contain no widget references.
 	class FMonaWidgetRoot
 	{
 	public:
 		FMonaWidgetRoot() = default;
+		explicit FMonaWidgetRoot(FMonaDragDropSession& InSession) : Session(InSession) {}
 		DURIN_NONCOPYABLE(FMonaWidgetRoot)
 		MONACORE_API ~FMonaWidgetRoot();
 		MONACORE_API auto SetContent(std::shared_ptr<MWidget> Widget) -> bool;
@@ -24,33 +46,49 @@ namespace Durin
 		// Visible entries from the last arrangement, including the root and popup.
 		auto GetArrangedWidgetCount() const -> size_t { return Entries.size(); }
 		MONACORE_API auto Pick(FVector2f Pixels) -> std::shared_ptr<MWidget>;
+		// Eligible leaf first. The returned snapshot is independent of pointer capture.
+		MONACORE_API auto GetBubblePath(FVector2f Pixels) -> std::vector<FMonaArrangedWidget>;
 		// Pointer positions enter in physical pixels and reach widgets in logical units.
 		MONACORE_API auto Dispatch(FMonaInput Event) -> bool;
 		MONACORE_API auto Navigate(EMonaNavigation Direction, EMonaInputSource Source = EMonaInputSource::Direct) -> bool;
 		MONACORE_API auto PointerLeave() -> void;
 		MONACORE_API auto LoseCapture() -> void;
-		auto IsDragDropping() const -> bool { return Drag.Operation != nullptr; }
+		auto IsDragDropping() const -> bool { return Session.Target == this; }
+		// Withdraw the old path before the destination processes its first pointer sample.
+		MONACORE_API auto TransferDragTo(FMonaWidgetRoot& Destination, FMonaInput Leaving) -> bool;
 		MONACORE_API auto CancelDragDrop() -> void;
 		MONACORE_API auto CancelInteraction() -> void;
 		MONACORE_API auto SetFocus(const std::shared_ptr<MWidget>& Target) -> bool;
 		auto GetFocusCause() const -> EMonaFocusCause { return FocusCause; }
-		auto GetFocus() const -> std::shared_ptr<MWidget> { return Focus.lock(); }
-		auto GetCapture() const -> std::shared_ptr<MWidget> { return Capture.lock(); }
+		auto GetFocus() const -> std::shared_ptr<MWidget> { return Focus.Leaf(); }
+		auto GetCapture() const -> std::shared_ptr<MWidget> { return Capture.Leaf(); }
 
 	private:
 		friend class MWidget;
 		struct FEntry
 		{
-			MWidget* Widget;
-			FMonaRect Bounds;
-			FMonaRect Clip;
+			std::weak_ptr<MWidget> Widget;
+			FMonaGeometry Geometry;
 		};
 
 		auto FlushEdits() -> void;
 		// Leaf first, valid only while the current tree is stable.
-		using FFocusPath = std::vector<std::shared_ptr<MWidget>>;
-		auto ResolveFocusPath(const std::shared_ptr<MWidget>& Target) const -> FFocusPath;
-		auto FindSequential(const FFocusPath& Path, MWidget& Scope, bool Reverse, bool Wrap) const -> MWidget*;
+		using FWidgetPath = std::vector<FMonaArrangedWidget>;
+		// Subtree edits revoke these paths before reparenting, even on immediate row reuse.
+		struct FWeakWidgetPath
+		{
+			std::vector<std::weak_ptr<MWidget>> Nodes;
+			auto Leaf() const -> std::shared_ptr<MWidget> { return Nodes.empty() ? nullptr : Nodes.front().lock(); }
+			auto Contains(const MWidget* Widget) const -> bool;
+			auto Assign(const FWidgetPath& Path) -> void;
+			auto Pin() const -> FWidgetPath;
+			auto Take(const MWidget* Subtree) -> std::shared_ptr<MWidget>;
+		};
+		enum class EPathPurpose : uint8 { Hit, Focus, Capture };
+		auto BuildPath(const std::shared_ptr<MWidget>& Target, EPathPurpose Purpose) const -> FWidgetPath;
+		auto FocusPath() const -> FWidgetPath;
+		auto ChangePath(FWeakWidgetPath& Current, const FWidgetPath& Next, auto&& Notify) -> void;
+		auto FindSequential(const FWidgetPath& Path, MWidget& Scope, bool Reverse, bool Wrap) const -> MWidget*;
 		auto FindDirectional(MWidget& Source, MWidget& Scope, EMonaNavigation Direction, bool Wrap) const -> MWidget*;
 		auto ChangeFocus(const std::shared_ptr<MWidget>& Next, EMonaFocusCause Cause,
 			EMonaInputSource Source = EMonaInputSource::Direct) -> bool;
@@ -58,25 +96,26 @@ namespace Durin
 		auto LoseOwnership(const MWidget* Subtree) -> void;
 		auto RefreshLayout() -> void;
 		auto ArrangeTree() -> void;
-		auto RevealFocus(const FFocusPath& Path) -> void;
-		auto RevealPath(const FFocusPath& Path, size_t First, FMonaRect Target) -> bool;
-		auto FindVertical(const FFocusPath& Path, MWidget& Scope, EMonaNavigation Direction, MWidget*& Found) -> bool;
+		auto RevealFocus(const FWidgetPath& Path) -> void;
+		auto RevealPath(const FWidgetPath& Path, size_t First, FMonaRect Target) -> bool;
+		auto FindVertical(const FWidgetPath& Path, MWidget& Scope, EMonaNavigation Direction, MWidget*& Found) -> bool;
 		uint64 RevealVersion = 0;
 		size_t RevealBudget = 0;
 		auto DetectDrag(const FMonaInput& Event) -> bool;
 		auto RouteDrag(const FMonaInput& Event) -> void;
-		auto ChangeDragTarget(std::shared_ptr<MWidget> Next) -> void;
+		auto ChangeDragTarget(const FWidgetPath& Next) -> void;
 		auto FinishDrag(bool Cancelled) -> void;
 		std::optional<FVector2f> DragOrigin;
-		FMonaDragDropEvent Drag;
-		std::weak_ptr<MWidget> DragTarget, DragHandler;
+		FMonaDragDropSession LocalSession;
+		FMonaDragDropSession& Session = LocalSession;
+		FWeakWidgetPath DragTarget;
+		std::weak_ptr<MWidget> DragHandler;
 		std::chrono::steady_clock::time_point LastDragUpdate{};
 		bool bDragOverDirty = false;
 		auto UpdateDrag(float DeltaSeconds) -> void;
-		auto ChangeHover(std::shared_ptr<MWidget> Next) -> void;
-		auto EligibleHit(FVector2f Position) const -> std::shared_ptr<MWidget>;
+		auto ChangeHover(const FWidgetPath& Next) -> void;
 		auto Measure() -> void;
-		auto Arrange(MWidget& Widget, FMonaRect Bounds, FMonaRect ParentClip) -> void;
+		auto Arrange(MWidget& Widget, FMonaGeometry Geometry) -> void;
 		auto Hit(FVector2f Position) const -> std::shared_ptr<MWidget>;
 
 		std::shared_ptr<MWidget> Content;
@@ -84,23 +123,30 @@ namespace Durin
 		std::shared_ptr<MWidget> Popup;
 		std::weak_ptr<MWidget> Anchor;
 		MWidget::FPlacement PlacePopup = nullptr;
-		std::weak_ptr<MWidget> Hover;
+		FWeakWidgetPath Hover;
 		std::optional<FVector2f> PointerPixels;
 		bool bRefreshHover = false;
 		uint64 FocusVersion = 0;
 		EMonaFocusCause FocusCause = EMonaFocusCause::Direct;
-		std::weak_ptr<MWidget> Focus;
-		std::weak_ptr<MWidget> Capture;
+		FWeakWidgetPath Focus;
+		FWeakWidgetPath Capture;
 		// Track invalidation across deferred detach, reattach and host cancellation.
 		std::weak_ptr<MWidget> Requester;
 		std::vector<FEntry> Entries;
+		// Cells contain indices in paint order, never widget owners.
+		struct FHitTestGrid
+		{
+			std::vector<std::vector<size_t>> Cells;
+			size_t Columns = 0;
+			auto Rebuild(FVector2f Extent, std::span<const FEntry> Layout) -> void;
+			auto Cell(FVector2f Position) const -> size_t;
+		} HitGrid;
 		std::vector<std::shared_ptr<MWidget>> DynamicParents;
 		std::vector<MWidget*> DirtyLeaves;
 		std::shared_ptr<const FMonaPaintList> Snapshot;
 		// Focus requests must be revocable even if the same row is immediately recycled.
 		std::deque<std::variant<std::function<void()>, std::weak_ptr<MWidget>>> Pending;
-		FVector2f Extent{};
-		float Scale = 1;
+		FMonaGeometry Surface;
 		bool bLayout = true;
 		bool bMeasure = true;
 		bool bPaint = true;

@@ -13,6 +13,8 @@
 #include "KeepSimulationChanges.h"
 #include "Math/Vector.h"
 #include "MonaImGui.h"
+#include "MonaImGuiCommands.h"
+#include "Workspace/LevelEditorCommands.h"
 #include "Widgets/MonaImGuiPropertyTable.h"
 #include "SceneViewProjection.h"
 #include "Viewport/LevelEditorViewportClient.h"
@@ -824,7 +826,14 @@ namespace Durin::LevelEditor
 			return {bPrimaryPressed, bSecondaryPressed};
 		}
 
-		auto DrawRuntimeControlGroup(const ImVec2& Position, float ControlWidth, float OptionsWidth, float Height, bool bPaused) -> FRuntimeControlResult
+		auto WithShortcut(std::string Label, const FMonaUICommand& Command) -> std::string
+		{
+			if (const auto* Shortcut = MonaImGui::GetCommandShortcut(Command)) Label += std::format(" ({})", Shortcut);
+			return Label;
+		}
+
+		auto DrawRuntimeControlGroup(const ImVec2& Position, float ControlWidth, float OptionsWidth, float Height,
+			bool bPaused, const FPlayWorldBindings& Play) -> FRuntimeControlResult
 		{
 			const ImGuiStyle& Style = ImGui::GetStyle();
 			ImDrawList* DrawList = ImGui::GetWindowDrawList();
@@ -857,12 +866,12 @@ namespace Durin::LevelEditor
 
 			FRuntimeControlResult Result;
 			Result.bStopPressed = DrawSegment("##ViewportStop", 0.0f, ControlWidth, EViewportToolbarIcon::Stop,
-				MonaImGui::GetThemeColorU32(MonaImGui::EUIThemeColor::Error), "Stop play (F5)", true, ImDrawFlags_RoundCornersLeft);
+				MonaImGui::GetThemeColorU32(MonaImGui::EUIThemeColor::Error), WithShortcut("Stop play", Play.Toggle).c_str(), true, ImDrawFlags_RoundCornersLeft);
 			Result.bPausePressed = DrawSegment("##ViewportPause", ControlWidth, ControlWidth, bPaused ? EViewportToolbarIcon::Play : EViewportToolbarIcon::Pause,
 				MonaImGui::GetThemeColorU32(bPaused ? MonaImGui::EUIThemeColor::Success : MonaImGui::EUIThemeColor::Warning),
-				bPaused ? "Resume play (F6)" : "Pause play (F6)", true, ImDrawFlags_RoundCornersNone);
+				WithShortcut(bPaused ? "Resume play" : "Pause play", Play.Pause).c_str(), true, ImDrawFlags_RoundCornersNone);
 			Result.bStepPressed = DrawSegment("##ViewportStep", ControlWidth * 2.0f, ControlWidth, EViewportToolbarIcon::Step,
-				MonaImGui::GetThemeColorU32(MonaImGui::EUIThemeColor::Info), "Advance one frame while paused (F7)", bPaused, ImDrawFlags_RoundCornersNone);
+				MonaImGui::GetThemeColorU32(MonaImGui::EUIThemeColor::Info), WithShortcut("Advance one frame while paused", Play.Step).c_str(), bPaused, ImDrawFlags_RoundCornersNone);
 			Result.bOptionsPressed = DrawSegment("##ViewportRuntimeOptions", ControlWidth * 3.0f, OptionsWidth, EViewportToolbarIcon::ChevronDown,
 				ImGui::GetColorU32(ImGuiCol_Text), "Runtime options", true, ImDrawFlags_RoundCornersRight);
 
@@ -1290,11 +1299,20 @@ namespace Durin::LevelEditor
 			ImGui::Separator();
 			ImGui::TextDisabled("Scale always uses Local space");
 		};
-		ToolbarButton("##MoveMode", nullptr, EViewportToolbarIcon::Translate, Layout.ModeButtonWidth, Gizmo.GetMode() == ETransformGizmoMode::Translate, "Move tool (W)", [&] { Gizmo.SetMode(ETransformGizmoMode::Translate); });
+		const auto Commands = ViewportClient->GetCommands();
+		auto ModeButton = [&](const char* Id, EViewportToolbarIcon Icon, ETransformGizmoMode Mode,
+			const char* Label, const FMonaUICommand& Command) {
+			ToolbarButton(Id, nullptr, Icon, Layout.ModeButtonWidth, Gizmo.GetMode() == Mode,
+				WithShortcut(Label, Command).c_str(), [&] { ViewportClient->TryGizmoCommand(Command); });
+		};
+		ModeButton("##MoveMode", EViewportToolbarIcon::Translate, ETransformGizmoMode::Translate,
+			"Move tool", Commands ? Commands->Translate : nullptr);
 		X += Layout.ToolButtonGap;
-		ToolbarButton("##RotateMode", nullptr, EViewportToolbarIcon::Rotate, Layout.ModeButtonWidth, Gizmo.GetMode() == ETransformGizmoMode::Rotate, "Rotate tool (E)", [&] { Gizmo.SetMode(ETransformGizmoMode::Rotate); });
+		ModeButton("##RotateMode", EViewportToolbarIcon::Rotate, ETransformGizmoMode::Rotate,
+			"Rotate tool", Commands ? Commands->Rotate : nullptr);
 		X += Layout.ToolButtonGap;
-		ToolbarButton("##ScaleMode", nullptr, EViewportToolbarIcon::Scale, Layout.ModeButtonWidth, Gizmo.GetMode() == ETransformGizmoMode::Scale, "Scale tool (R)", [&] { Gizmo.SetMode(ETransformGizmoMode::Scale); });
+		ModeButton("##ScaleMode", EViewportToolbarIcon::Scale, ETransformGizmoMode::Scale,
+			"Scale tool", Commands ? Commands->Scale : nullptr);
 		X += Layout.ToolButtonGap;
 		if (Layout.bOverflow)
 		{
@@ -1338,7 +1356,7 @@ namespace Durin::LevelEditor
 			auto& Options = PlayCommands.GetOptions();
 			const char* StartLabel = Options.StartLocation == EPlayStartLocation::EditorCamera ? "Editor Camera" : "Level Start";
 			const char* DestinationLabel = Options.Destination == EPlayDestination::NewWindow ? "New Window" : "Viewport";
-			const std::string PlayTooltip = std::format("Play from {} in {} (F5)", StartLabel, DestinationLabel);
+			const auto PlayTooltip = WithShortcut(std::format("Play from {} in {}", StartLabel, DestinationLabel), PlayCommands.GetBindings().Toggle);
 			const FSplitButtonResult PlayResult = DrawPlaySplitButton(ImVec2(PlayX, PlayY), Layout.PlayButtonWidth, Layout.DropDownWidth, Layout.Height, "Play", PlayTooltip.c_str());
 			if (PlayResult.bPrimaryPressed) PlayCommands.Start();
 			if (PlayResult.bSecondaryPressed)
@@ -1367,7 +1385,7 @@ namespace Durin::LevelEditor
 		else
 		{
 			const FRuntimeControlResult RuntimeResult = DrawRuntimeControlGroup(
-				ImVec2(PlayX, PlayY), Layout.RuntimeButtonWidth, Layout.DropDownWidth, Layout.Height, bPaused);
+				ImVec2(PlayX, PlayY), Layout.RuntimeButtonWidth, Layout.DropDownWidth, Layout.Height, bPaused, PlayCommands.GetBindings());
 			if (RuntimeResult.bStopPressed) PlayCommands.Stop();
 			else
 			{

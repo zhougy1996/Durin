@@ -24,6 +24,7 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
+	struct FLevelEditorCommands;
 	class FCameraPreviewViewportClient;
 	class FLevelEditorViewportClient;
 	struct FLevelViewportCameraState;
@@ -34,7 +35,8 @@ namespace Durin::LevelEditor
 	class FSceneViewportPanel final : public ILevelEditorPanel
 	{
 	public:
-		FSceneViewportPanel(ILevelEditor& InLevelEditor, FLevelEditorContext& Context, std::function<bool()> FinishEdits);
+		FSceneViewportPanel(ILevelEditor& InLevelEditor, FLevelEditorContext& Context,
+			const std::shared_ptr<const FLevelEditorCommands>& InCommands, std::function<bool()> FinishEdits);
 		auto ActivateEditMode(std::string_view Id) -> bool;
 		void EndModeTransform(const DEdMode& Mode, bool bDeactivating);
 		auto CancelTransform() -> bool;

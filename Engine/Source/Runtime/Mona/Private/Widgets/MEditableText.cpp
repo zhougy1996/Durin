@@ -194,7 +194,13 @@ namespace Durin
 		if (Draft->Stops.empty()) Draft->Measure(EditStyle, GetSurfaceScale());
 		if (Event.Type == EMonaInput::Down || (Draft->Selecting && (Event.Type == EMonaInput::Move || Event.Type == EMonaInput::Up)))
 		{
-			const auto X = Event.Position.x - GetArrangedBounds().Min.x - GetStyle().Padding + Draft->Scroll;
+			const auto Local = Event.GetLocalPosition();
+			if (!Local)
+			{
+				Draft->Selecting = false;
+				return {.bHandled = true, .bRelease = true};
+			}
+			const auto X = Local->x - GetStyle().Padding + Draft->Scroll;
 			State.Caret = std::ranges::min_element(Draft->Stops, {}, [X](auto Stop) { return std::abs(Stop.X - X); })->Byte;
 			const bool Down = Event.Type == EMonaInput::Down;
 			if (Down) State.Anchor = State.Caret;

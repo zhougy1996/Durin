@@ -13,6 +13,7 @@
 #include "Toolkits/AssetEditorSession.h"
 #include "Tickable.h"
 #include "Editor/EditorEngine.h"
+#include "Editor/GlobalPlayWorldActions.h"
 #include "WorldPartition/WorldPartitionCook.h"
 #include "Engine/GameMapsSettings.h"
 #include "Tools/EditorToolSubsystem.h"
@@ -783,6 +784,11 @@ namespace Durin
 
 	auto DEditorEngine::StartPlaySession(const FPlayRequest& Request, std::string* OutError) -> bool
 	{
+		return StartPlaySession(Request, OutError, nullptr);
+	}
+
+	auto DEditorEngine::StartPlaySession(const FPlayRequest& Request, std::string* OutError, const FPlayWorldBindings* Bindings) -> bool
+	{
 		if (!GetCapabilities().bRunTools) return false;
 
 		DLevel* SourceLevel = Request.SourceLevel;
@@ -892,6 +898,7 @@ namespace Durin
 			ViewTargetOverride = Camera;
 		}
 
+		GlobalPlayWorldActions = std::make_shared<FGlobalPlayWorldActions>(*this, Bindings);
 		if (Request.Destination == EPlayDestination::NewWindow)
 		{
 			PreviousSceneViewport = GetMainSceneViewport();
@@ -910,6 +917,12 @@ namespace Durin
 			if (!Application.GetRenderer()->CreateViewport(PlayWindow))
 			{
 				if (OutError) *OutError = "Play viewport creation failed.";
+				return false;
+			}
+			if (!Application.BindGameWindowInput(PlayWindow, std::shared_ptr<const FMonaUICommandList>(
+				GlobalPlayWorldActions, &GlobalPlayWorldActions->Actions)))
+			{
+				if (OutError) *OutError = "Play window input registration failed.";
 				return false;
 			}
 			Application.AddWindow(PlayWindow, true);
@@ -954,6 +967,7 @@ namespace Durin
 		if (PlayState == EPlayState::Stopped) return;
 		bPlayStopRequested = false;
 		PlayState = EPlayState::Stopping;
+		GlobalPlayWorldActions.reset();
 		ReleasePlayMouseCapture();
 		ClearGameInputWindow();
 		DWorld* WorldToDestroy = PlayWorld.Get();
@@ -1032,20 +1046,28 @@ namespace Durin
 		PlayWorld->RequestSingleStep();
 	}
 
+	auto DEditorEngine::SetEmbeddedInputTarget(const std::shared_ptr<FGenericWindow>& Window) -> bool
+	{
+		if (GameInputWindow.lock() == Window && Window) return true;
+		ReleasePlayMouseCapture();
+		ClearGameInputWindow();
+		if (!Window) return false;
+		if (Mona::FMonaApplication::IsInitialized() && (!GlobalPlayWorldActions ||
+			!Mona::FMonaApplication::Get().BindEmbeddedInput(Window,
+				std::shared_ptr<const FMonaUICommandList>(GlobalPlayWorldActions, &GlobalPlayWorldActions->Actions))))
+			return false;
+		SetGameInputWindow(Window);
+		return true;
+	}
+
 	auto DEditorEngine::UpdateEmbeddedPlayMouseTarget(
 		const std::shared_ptr<FGenericWindow>& Window,
 		bool bFocused,
 		bool bCaptureClicked) -> void
 	{
 		if (!IsPlaying() || IsPlayingInNewWindow()) return;
-		if (!Window)
-		{
-			ReleasePlayMouseCapture();
-			ClearGameInputWindow();
-			return;
-		}
-		SetGameInputWindow(Window);
-		if (!bFocused)
+		if (!SetEmbeddedInputTarget(Window)) return;
+		if (!bFocused || !Window->IsFocused())
 		{
 			SuspendPlayMouseCapture();
 			return;
@@ -1058,10 +1080,10 @@ namespace Durin
 	auto DEditorEngine::RequestPlayMouseCapture(const std::shared_ptr<FGenericWindow>& Window) -> bool
 	{
 		if (!Window || PlayState != EPlayState::Playing || !Window->IsFocused()) return false;
-		if (GameInputWindow.lock() != Window) SetGameInputWindow(Window);
-		if (MouseCaptureState == EMouseCaptureState::Captured
-			&& CapturedMouseWindow.lock() == Window) return true;
-		ReleasePlayMouseCapture();
+		if (bPlayStopRequested) return false;
+		if (IsPlayingInNewWindow() ? GameInputWindow.lock() != Window : !SetEmbeddedInputTarget(Window)) return false;
+		if (IsPlayMouseCaptured()) return CapturedMouseWindow.lock() == Window;
+		if (Mona::FMonaApplication::IsInitialized() && !Mona::FMonaApplication::Get().CaptureGameInput(Window)) return false;
 		CapturedMouseWindow = Window;
 		Window->SetCursorMode(ECursorMode::Captured);
 		ResetGameInputMouse();
@@ -1072,28 +1094,29 @@ namespace Durin
 
 	auto DEditorEngine::ReleasePlayMouseCapture() -> void
 	{
-		if (const std::shared_ptr<FGenericWindow> Window = CapturedMouseWindow.lock())
-		{
-			Window->SetCursorMode(ECursorMode::Free);
-		}
+		const auto Window = CapturedMouseWindow.lock();
 		CapturedMouseWindow.reset();
-		SetGameInputEnabled(false);
 		MouseCaptureState = EMouseCaptureState::Released;
+		if (Window && Mona::FMonaApplication::IsInitialized())
+			Mona::FMonaApplication::Get().ReleaseGameInputCapture(Window);
+		SetGameInputEnabled(false);
+		if (Window) Window->SetCursorMode(ECursorMode::Free);
 	}
 
 	auto DEditorEngine::SuspendPlayMouseCapture() -> void
 	{
-		const bool bWasCaptured = MouseCaptureState == EMouseCaptureState::Captured;
+		if (!IsPlayMouseCaptured()) return;
 		ReleasePlayMouseCapture();
-		if (bWasCaptured) MouseCaptureState = EMouseCaptureState::Suspended;
+		MouseCaptureState = EMouseCaptureState::Suspended;
 	}
 
 	auto DEditorEngine::HandleGameInputWindowFocus(
 		const std::shared_ptr<FGenericWindow>& Window,
 		bool bFocused) -> void
 	{
-		if (!bFocused && GameInputWindow.lock() == Window) SuspendPlayMouseCapture();
-		else if (bFocused && MouseCaptureState == EMouseCaptureState::Suspended)
+		if (GameInputWindow.lock() != Window) return;
+		if (!bFocused) SuspendPlayMouseCapture();
+		else if (MouseCaptureState == EMouseCaptureState::Suspended)
 			MouseCaptureState = EMouseCaptureState::Released;
 	}
 

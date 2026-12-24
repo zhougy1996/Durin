@@ -28,6 +28,7 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
+	struct FLevelEditorCommands;
 	class ILevelEditorPanel;
 	class FLevelEditorWorkspaceSettings;
 	class FEditorAssetMoveCoordinator;
@@ -36,6 +37,7 @@ namespace Durin::LevelEditor
 	class FSceneImportDialog;
 	class FDetailsPanel;
 	class FMonaDetails;
+	class FMonaWorldOutliner;
 	struct FLevelEditorContext;
 
 	// Hosts the active level, panels, play controls, and project settings.
@@ -141,6 +143,7 @@ namespace Durin::LevelEditor
 		auto RefreshMapConfirmation() -> bool;
 		auto CancelStaleRequest() -> void;
 		auto CompletePendingTransition() -> bool;
+		auto OpenMonaOutliner() -> void;
 		auto SetError(std::string Message) -> void;
 		auto BuildDefaultLayout(uint32 DockSpaceId, float DockSpaceWidth, float DockSpaceHeight) -> void;
 
@@ -157,12 +160,15 @@ namespace Durin::LevelEditor
 		FLevelSaveDialogs SaveDialogs;
 		std::unique_ptr<FEditorAssetMoveCoordinator> AssetMoveCoordinator;
 		std::unique_ptr<FSceneImportDialog> SceneImportDialog;
+		std::shared_ptr<FLevelEditorCommands> Commands;
 		std::vector<std::unique_ptr<ILevelEditorPanel>> Panels;
 		// Panel pointers are non-owning aliases into the Panels collection.
 		FSceneViewportPanel* SceneViewportPanel = nullptr;
 		FRenderingDiagnosticsPanel* RenderingDiagnosticsPanel = nullptr;
 		FDetailsPanel* DetailsPanel = nullptr;
 		std::shared_ptr<FMonaDetails> MonaDetails;
+		std::shared_ptr<FMonaWorldOutliner> MonaOutliner;
+		bool bOpenMonaOutliner = false;
 		FEditorTabWindow RootWindow;
 		bool bResetLayoutRequested = false;
 		FEditorSettingsPageRegistration ViewportSettingsPage;

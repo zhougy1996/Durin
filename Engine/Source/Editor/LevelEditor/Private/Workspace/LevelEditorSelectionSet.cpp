@@ -65,11 +65,13 @@ namespace Durin::LevelEditor
 		if (GetSelectedComponent()) ClearElements();
 		auto* World = ResolveWorld();
 		SelectedActors.clear();
+		std::unordered_set<AActor*> Seen;
+		Seen.reserve(Actors.size());
 		for (AActor* Actor : Actors)
 		{
-			if (World && World->ContainsActor(Actor) && !IsActorSelected(Actor)) SelectedActors.emplace_back(Actor);
+			if (World && World->ContainsActor(Actor) && Seen.insert(Actor).second) SelectedActors.emplace_back(Actor);
 		}
-		PrimarySelectedActor = IsActorSelected(PrimaryActor) ? PrimaryActor : (SelectedActors.empty() ? nullptr : SelectedActors.back().Get());
+		PrimarySelectedActor = Seen.contains(PrimaryActor) ? PrimaryActor : (SelectedActors.empty() ? nullptr : SelectedActors.back().Get());
 		SelectedComponent = nullptr;
 		OnActorSelectionApplied.Broadcast(GetPrimarySelectedActor());
 	}

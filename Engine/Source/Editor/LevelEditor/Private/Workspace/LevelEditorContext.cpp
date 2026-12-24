@@ -11,21 +11,21 @@
 
 namespace Durin::LevelEditor
 {
-	auto EditActorSelection(EKey Key, DEditorActorSubsystem* Editor, DLevel& Level, FLevelEditorSelectionSet& Selection) -> bool
+	auto EditActorSelection(EActorSelectionEdit Edit, DEditorActorSubsystem* Editor, DLevel& Level, FLevelEditorSelectionSet& Selection) -> bool
 	{
 		if (!Editor) return false;
 		std::vector<AActor*> Actors;
-		if (Key != EKey::V)
+		if (Edit != EActorSelectionEdit::Paste)
 			for (const auto& Actor : Selection.GetSelectedActors()) Actors.push_back(Actor.Get());
-		if (Key == EKey::C) return Editor->CopyActors(Level, Actors, {false});
-		if (Key == EKey::Delete)
+		if (Edit == EActorSelectionEdit::Copy) return Editor->CopyActors(Level, Actors, {false});
+		if (Edit == EActorSelectionEdit::Delete)
 		{
 			if (!Editor->DestroyActors(Level, Actors, {false})) return false;
 			Selection.ClearSelection();
 			return true;
 		}
-		if (Key != EKey::V && Key != EKey::D) return false;
-		const auto Copies = Key == EKey::V ? Editor->PasteActors(Level, {false}) : Editor->DuplicateActors(Level, Actors, {false});
+		if (Edit != EActorSelectionEdit::Paste && Edit != EActorSelectionEdit::Duplicate) return false;
+		const auto Copies = Edit == EActorSelectionEdit::Paste ? Editor->PasteActors(Level, {false}) : Editor->DuplicateActors(Level, Actors, {false});
 		if (Copies.empty()) return false;
 		Actors.clear();
 		for (const auto& Actor : Copies) Actors.push_back(Actor.Get());
@@ -36,6 +36,14 @@ namespace Durin::LevelEditor
 	auto FLevelEditorContext::GetActorEditor() const -> DEditorActorSubsystem*
 	{
 		return EditorHost ? EditorHost->GetEditorSubsystem<DEditorActorSubsystem>() : nullptr;
+	}
+
+	auto FLevelEditorContext::IsCurrentLevel(const DLevel* Expected) const -> bool
+	{
+		if (!Expected || Expected != Level || !IsValid(World) || World->GetCurrentLevel() != Expected) return false;
+		if (!EditorHost) return true;
+		return IsValid(EditorHost) && !EditorHost->IsShutdownRequested()
+			&& (EditorHost->IsPlaying() ? EditorHost->GetPlayWorld() : EditorHost->GetEditorWorld()) == World;
 	}
 
 	auto FLevelEditorContext::SynchronizeActiveWorld() -> void

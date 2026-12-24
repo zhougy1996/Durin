@@ -24,6 +24,8 @@ namespace Durin
 namespace Durin
 {
 	class FNotificationManager;
+	struct FGlobalPlayWorldActions;
+	struct FPlayWorldBindings;
 
 	// Derived host admission; individual tools, documents and transactions retain their own vetoes.
 	struct FEditorCapabilities
@@ -201,10 +203,15 @@ namespace Durin
 		using DEngine::GetMapChangeProgress;
 		using DEngine::IsPreparingMapChange;
 		bool bLoadingEditorMap = false;
+		friend class FPlayWorldCommands;
+		friend struct FGlobalPlayWorldActions;
+		auto StartPlaySession(const FPlayRequest& Request, std::string* OutError, const FPlayWorldBindings* Bindings) -> bool;
 		auto TeardownPlaySession() -> void;
+		std::shared_ptr<FGlobalPlayWorldActions> GlobalPlayWorldActions;
 
 		auto RetirePlayWorld(DWorld* World) -> void;
 		auto ReleaseRetiredPlaySessions(bool bReleaseAll = false) -> void;
+		auto SetEmbeddedInputTarget(const std::shared_ptr<FGenericWindow>& Window) -> bool;
 		auto SuspendPlayMouseCapture() -> void;
 		DURINED_API auto InitializePlayWindowViewportClient(
 			const FViewportClient* SourceClient) -> void;

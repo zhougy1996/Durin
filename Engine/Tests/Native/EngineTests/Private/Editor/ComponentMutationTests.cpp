@@ -584,7 +584,7 @@ TEST(FActorMutationTests, CancellationDuringFirstCopyPublicationStillPublishesAn
 	ASSERT_FALSE(Package->IsDirty());
 
 	AActor* FirstCopy = nullptr;
-	const auto Handle = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([&](DLevel& Changed) {
+	const auto Handle = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([&](DLevel& Changed, Durin::FActorHierarchyChange) {
 		if (&Changed == Level && !FirstCopy && Level->GetActors().size() == OriginalCount + 1)
 		{
 			FirstCopy = Level->GetActors().back().Get();
@@ -672,7 +672,7 @@ TEST(FActorMutationTests, CancellationDuringFirstDetachStillDetachesBothChildren
 	FScopedTransaction Outer("Cancel during removal");
 	ASSERT_TRUE(Outer.IsOutstanding());
 	bool bCanceled = false;
-	auto Handle = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([&](DLevel& Changed) {
+	auto Handle = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([&](DLevel& Changed, Durin::FActorHierarchyChange) {
 		if (&Changed == Level && !bCanceled)
 		{
 			EXPECT_EQ(First->GetAttachParentActor(), nullptr);

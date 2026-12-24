@@ -122,7 +122,9 @@ namespace Durin
 		ResetOwnedComponents();
 		if (Level && (Level->GetWorld() || Level->PreUndoActors) && !Level->ContainsActor(this))
 		{
-			if (Level->PreUndoActors) std::erase(*Level->PreUndoActors, FObjectKey(this));
+			// Do not resurrect this actor. Keep the vacant slot so the level
+			// can distinguish a membership removal from a folder-only restore.
+			if (Level->PreUndoActors) std::ranges::replace(*Level->PreUndoActors, FObjectKey(this), FObjectKey{});
 			UnregisterAllComponents();
 			// Structural absence owns activation. Retain identity and authored data
 			// without reconstructing or registering an Actor outside the Level.
@@ -233,7 +235,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		if (PreviousParentActor != GetAttachParentActor())
 		{
-			if (auto* Level = Cast<DLevel>(GetOuter())) FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*Level);
+			if (auto* Level = Cast<DLevel>(GetOuter())) FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*Level, FActorHierarchyChange{EActorHierarchyChange::Moved, this});
 		}
 #endif
 		return true;
@@ -676,7 +678,7 @@ namespace Durin
 		if (IsTemplateObject()) return;
 #if DURIN_WITH_EDITOR
 		if (!Event.MemberProperty || bLabel)
-			if (auto* Level = Cast<DLevel>(GetOuter()); Level && Level->ContainsActor(this)) FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*Level);
+			if (auto* Level = Cast<DLevel>(GetOuter()); Level && Level->ContainsActor(this)) FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*Level, FActorHierarchyChange{EActorHierarchyChange::Updated, this});
 #endif
 		if (bLabel) return;
 		RerunConstructionScripts();

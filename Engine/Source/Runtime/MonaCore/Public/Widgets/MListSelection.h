@@ -22,15 +22,40 @@ namespace Durin
 		auto GetItems() const -> std::span<const FMonaListItemId> { return Order; }
 		auto IsSelectable(FMonaListItemId Item) const -> bool
 		{
-			return Indices.contains(Item.Value) && !Excluded.contains(Item.Value);
+			return Indices.Find(Item) >= 0 && !Excluded.contains(Item.Value);
 		}
 		MONACORE_API auto FindIndex(FMonaListItemId Item) const -> std::optional<int32>;
 
 	private:
+		friend class MTreeView;
+		friend class FMonaTreeItemsSource;
+
+		// Shared by the forest and visible order. Bound dense storage by row count, never by the largest ID.
+		class FIndex
+		{
+		public:
+			auto Build(std::span<const FMonaListItemId> Items) -> bool;
+			auto Find(FMonaListItemId Item) const -> int32
+			{
+				if (!Dense.empty())
+				{
+					const uint64 Offset = Item.Value - First;
+					return Offset < Dense.size() ? Dense[Offset] : -1;
+				}
+				const auto It = Sparse.find(Item.Value);
+				return It == Sparse.end() ? -1 : It->second;
+			}
+
+		private:
+			uint64 First = 0;
+			std::vector<int32> Dense;
+			std::unordered_map<uint64, int32> Sparse;
+		};
+
 		FMonaListItemsSource() = default;
 		DURIN_NONCOPYABLE(FMonaListItemsSource)
 		std::vector<FMonaListItemId> Order;
-		std::unordered_map<uint64, int32> Indices;
+		FIndex Indices;
 		std::unordered_set<uint64> Excluded;
 	};
 

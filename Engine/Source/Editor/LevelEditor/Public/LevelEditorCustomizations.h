@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 
 #include "LevelEditorAPI.h"
-#include "Input/InputCoreTypes.h"
 #include "Math/MathFwd.h"
 #include "Viewport/EditorVisualization.h"
 #include "PropertyEditor/PropertyView.h"
@@ -25,6 +24,7 @@ namespace Durin::LevelEditor
 	struct FTransformGizmoTargetSet;
 	struct FLevelEditorViewportInput;
 
+	enum class EVisualizerCommand : uint8 { Insert, Duplicate, Delete };
 	enum class EVisualizerTrackingEnd : uint8 { Committed, CanceledWithReplay, CanceledWithoutReplay };
 
 	// Optional editing behavior for picked component elements. Selection belongs to the editor.
@@ -35,8 +35,8 @@ namespace Durin::LevelEditor
 		virtual auto HandleElementClick(ILevelEditor& Editor, DActorComponent& Component,
 			const FEditorSubElementSelection& Element, const FSceneView& View, const FLevelEditorViewportInput& Input) const -> void = 0;
 		virtual auto GetGizmoTargets(const ILevelEditor& Editor) const -> FTransformGizmoTargetSet = 0;
-		// Return true when the component owns the key, including edits disallowed by its selection rules.
-		virtual auto HandleInputKey(ILevelEditor&, EKey, EKeyModFlags) const -> bool { return false; }
+		// Return true when the component owns the command, including edits disallowed by its selection rules.
+		virtual auto HandleCommand(ILevelEditor&, EVisualizerCommand) const -> bool { return false; }
 		// Called once inside the gesture transaction, before the first delta.
 		virtual void TrackingStarted(ILevelEditor&, const FViewportClient&, const FTransformGizmoTargetSet&,
 			const FTransform& Initial, bool bAlt) const {}

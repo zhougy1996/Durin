@@ -2,6 +2,12 @@
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Workspace/LevelEditorContext.h"
 #include "Panels/WorldOutlinerRangeSelection.h"
+#include "Panels/MonaWorldOutliner.h"
+#include "Panels/DetailsPanelTargeting.h"
+#include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MTreeView.h"
+#include "Widgets/MWindow.h"
+#include "Workspace/LevelEditorCommands.h"
 
 #include "ViewportTestSupport.h"
 #include "EditorSupportDelegates.h"
@@ -234,6 +240,52 @@ TEST(FViewportPickingContractTests, SwitchingLevelsStopsInvalidationsFromTheOldL
 	EXPECT_EQ(State->Requests.size(), 1u);
 }
 
+TEST(FViewportPickingContractTests, ViewportCommandScopesRespectGizmoAndPlayOwnership)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	FPickingFixture Fixture;
+	FLevelEditorContext Context;
+	Context.EditorHost = Fixture.Editor.GetEditor();
+	Context.SynchronizeWorld(Fixture.World);
+	auto Commands = std::make_shared<FLevelEditorCommands>(Context, nullptr);
+	Fixture.Client.BindCommands(Commands);
+	auto& Registry = Commands->Bindings;
+	EXPECT_FALSE(Registry.SetActiveChord(Commands->Rotate, Commands->Play.Toggle->ActiveChord));
+	EXPECT_FALSE(Registry.SetActiveChord(Commands->Play.Step, Commands->InsertElement->ActiveChord));
+	EXPECT_FALSE(Registry.SetActiveChord(Commands->InsertElement, Commands->DeleteSelection->ActiveChord));
+	EXPECT_EQ(Registry.ResolveChord("ComponentVisualizer", {EKey::Delete}), Commands->DeleteSelection);
+	EXPECT_EQ(Registry.ResolveChord("Viewport", {EKey::F5}), Commands->Play.Toggle);
+	EXPECT_FALSE(Registry.ResolveChord("Outliner", {EKey::W}));
+	ASSERT_TRUE(Registry.SetActiveChord(Commands->Rotate, {EKey::J}));
+	Tests::FLevelEditorModeTestHost Host(Context, NewObject<DAssetEditorSubsystem>());
+	Host.GetAssetEditorSubsystem()->RegisterEditorModes();
+	FEditorModeTools Manager;
+	auto& Gizmo = Fixture.Client.GetTransformGizmo();
+	Gizmo.SetMode(ETransformGizmoMode::Translate);
+	auto Press = [&](EKey Key, bool Ctrl = false, bool Text = false) {
+		FLevelEditorViewportInput Input;
+		Input.PressedKeys = {Key};
+		Input.bCtrl = Ctrl;
+		Input.bWantTextInput = Text;
+		Manager.Tick(Host, Fixture.Client, Fixture.View, Input, Fixture.Editor.GetTransactions());
+		return Input.PressedKeys.empty();
+	};
+	EXPECT_FALSE(Press(EKey::E));
+	EXPECT_FALSE(Press(EKey::J, true));
+	EXPECT_FALSE(Press(EKey::J, false, true));
+	EXPECT_FALSE(Press(EKey::F5));
+	EXPECT_EQ(Gizmo.GetMode(), ETransformGizmoMode::Translate);
+	EXPECT_TRUE(Press(EKey::J));
+	EXPECT_EQ(Gizmo.GetMode(), ETransformGizmoMode::Rotate);
+	EXPECT_TRUE(Press(EKey::R));
+	EXPECT_EQ(Gizmo.GetMode(), ETransformGizmoMode::Scale);
+	EXPECT_TRUE(Press(EKey::W));
+	EXPECT_EQ(Gizmo.GetMode(), ETransformGizmoMode::Translate);
+	EXPECT_FALSE(Fixture.Editor.GetTransactions()->CanUndo());
+	Manager.DeactivateAllModes(&Host);
+}
+
 TEST(FViewportPickingContractTests, SelectModeSharesClipboardAndKeepsDuplicateLocal)
 {
 	FPickingFixture Fixture;
@@ -247,6 +299,8 @@ TEST(FViewportPickingContractTests, SelectModeSharesClipboardAndKeepsDuplicateLo
 	Durin::LevelEditor::FEditorModeTools Manager;
 	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	Durin::LevelEditor::FLevelEditorViewportInput Input;
+	auto Commands = std::make_shared<Durin::LevelEditor::FLevelEditorCommands>(Context, nullptr);
+	Fixture.Client.BindCommands(Commands);
 	Input.bCtrl = true;
 	Input.PressedKeys = {Durin::EKey::C};
 	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions));
@@ -255,7 +309,12 @@ TEST(FViewportPickingContractTests, SelectModeSharesClipboardAndKeepsDuplicateLo
 	Source->SetActorHiddenInGame(true);
 	auto* Other = Fixture.Level->SpawnActor<Durin::AActor>("Other");
 	Context.GetMutableSelectionSet().SelectActor(Other);
+	ASSERT_TRUE(Commands->Bindings.SetActiveChord(Commands->Duplicate, {Durin::EKey::J, Durin::EKeyModFlags::Control}));
 	Input.PressedKeys = {Durin::EKey::D};
+	Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions);
+	EXPECT_EQ(Context.GetPrimarySelectedActor(), Other);
+	EXPECT_FALSE(Transactions->CanUndo());
+	Input.PressedKeys = {Durin::EKey::J};
 	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions));
 	auto* Copy = Context.GetPrimarySelectedActor();
 	ASSERT_NE(Copy, nullptr);
@@ -275,12 +334,17 @@ TEST(FViewportPickingContractTests, SelectModeSharesClipboardAndKeepsDuplicateLo
 	EXPECT_TRUE(Fixture.Level->ContainsActor(Copy));
 	Context.GetMutableSelectionSet().SelectActor(Copy);
 	Input.PressedKeys = {Durin::EKey::Delete};
+	Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions);
+	EXPECT_TRUE(Fixture.Level->ContainsActor(Copy));
+	Input.bCtrl = false;
+	Input.PressedKeys = {Durin::EKey::Delete};
 	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions));
 	EXPECT_FALSE(Fixture.Level->ContainsActor(Copy));
 	EXPECT_TRUE(Context.GetSelectedActors().empty());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_TRUE(Fixture.Level->ContainsActor(Copy));
 	Context.GetMutableSelectionSet().ClearSelection();
+	Input.bCtrl = true;
 	Input.PressedKeys = {Durin::EKey::V};
 	Input.bWantTextInput = true;
 	Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions);
@@ -364,6 +428,54 @@ TEST(FViewportPickingContractTests, ViewportClickSeedsReverseOutlinerRange)
 	EXPECT_EQ(Context.GetSelectedActors()[2].Get(), Fixture.Actor);
 	EXPECT_EQ(Context.GetPrimarySelectedActor(), First);
 	Manager.DeactivateAllModes(&ModeHost);
+}
+
+TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsSelectionWithoutReplay)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	FPickingFixture Fixture;
+	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(std::make_shared<FFakePickingState>()));
+	auto* First = Fixture.Level->SpawnActor<AActor>("Alpha");
+	ASSERT_TRUE(First);
+	FLevelEditorContext Context;
+	Context.SynchronizeWorld(Fixture.World);
+	auto& Selection = Context.GetMutableSelectionSet();
+	Tests::FLevelEditorModeTestHost Host(Context, NewObject<DAssetEditorSubsystem>());
+	Host.GetAssetEditorSubsystem()->RegisterEditorModes();
+	FEditorModeTools Manager;
+	FMonaWidgetRoot Root;
+	auto Window = std::make_shared<MWindow>();
+	ASSERT_TRUE(Root.SetSurface({480, 360}, 1));
+	ASSERT_TRUE(Root.SetContent(Window));
+	auto Commands = std::make_shared<FLevelEditorCommands>(Context, [&](const AActor* Actor) { Fixture.Client.FocusActor(Actor); });
+	auto Panel = std::make_shared<FMonaWorldOutliner>(Context, [] { return true; }, Commands);
+	ASSERT_TRUE(Panel->Attach(Window));
+	Root.Update();
+	auto Tree = Panel->GetTree();
+	int Events = 0;
+	auto Handle = Selection.OnActorSelectionApplied.AddLambda([&](AActor*) { ++Events; });
+	FLevelEditorViewportInput Input;
+	Input.bRequestSelection = true;
+	Input.MousePosition = {400.0f, 300.0f};
+	ASSERT_TRUE(Manager.Tick(Host, Fixture.Client, Fixture.View, Input, nullptr));
+	ASSERT_EQ(Context.GetPrimarySelectedActor(), Fixture.Actor);
+	Selection.SelectComponent(Fixture.Actor->GetStaticMeshComponent());
+	Panel->Refresh();
+	Root.Update();
+	EXPECT_EQ(DetailsPanelTargeting::ResolveSelectedSceneComponent(&Selection), Fixture.Actor->GetStaticMeshComponent());
+	EXPECT_EQ(Tree->GetSelectedItems().size(), 1u);
+	EXPECT_EQ(Events, 1);
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::F}));
+	EXPECT_EQ(Events, 1);
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Home}));
+	EXPECT_EQ(Context.GetPrimarySelectedActor(), First);
+	EXPECT_FALSE(DetailsPanelTargeting::ResolveSelectedSceneComponent(&Selection));
+	Panel->Refresh();
+	EXPECT_EQ(Events, 2);
+	EXPECT_FALSE(Fixture.Editor.GetTransactions()->CanUndo());
+	Selection.OnActorSelectionApplied.Remove(Handle);
+	Manager.DeactivateAllModes(&Host);
 }
 
 TEST(FViewportPickingContractTests, KeepsViewportQueriesAndCacheInvalidationIndependent)

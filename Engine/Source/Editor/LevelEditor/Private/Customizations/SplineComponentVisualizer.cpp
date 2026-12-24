@@ -514,16 +514,17 @@ namespace Durin::LevelEditor
 				Drags.erase(&Viewport);
 			}
 
-			auto HandleInputKey(ILevelEditor& Editor, EKey Key, EKeyModFlags Mods) const -> bool override
+			auto HandleCommand(ILevelEditor& Editor, EVisualizerCommand Command) const -> bool override
 			{
-				const bool bDuplicate = Key == EKey::D && EnumHasAnyFlags(Mods, EKeyModFlags::Control);
-				if (Key != EKey::Insert && Key != EKey::Delete && !bDuplicate) return false;
 				auto* Selection = Editor.GetMutableElementSelection();
 				auto* Spline = Cast<DSplineComponent>(Selection ? Selection->GetSelectedComponent() : nullptr);
-				if (!Spline || (Key != EKey::Insert && Selection->GetElements().empty())) return false;
-				if (Key == EKey::Insert) AppendPoint(*Selection, *Spline, true);
-				else if (bDuplicate) DuplicateSelected(*Selection, *Spline, true);
-				else DeleteSelectedSplinePoints(*Selection, *Spline, true);
+				if (!Spline || (Command != EVisualizerCommand::Insert && Selection->GetElements().empty())) return false;
+				switch (Command)
+				{
+				case EVisualizerCommand::Insert: AppendPoint(*Selection, *Spline, true); break;
+				case EVisualizerCommand::Duplicate: DuplicateSelected(*Selection, *Spline, true); break;
+				case EVisualizerCommand::Delete: DeleteSelectedSplinePoints(*Selection, *Spline, true); break;
+				}
 				return true;
 			}
 

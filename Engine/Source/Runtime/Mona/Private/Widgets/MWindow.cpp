@@ -242,6 +242,15 @@ namespace Durin
 		}
 	}
 
+	auto MWindow::GetWindowGeometryInScreen() const -> FMonaWindowGeometry
+	{
+		float Scale = 1;
+#if defined(_WIN32)
+		if (NativeWindow) Scale = NativeWindow->GetDpiScale();
+#endif
+		return {FVector2d(ScreenPosition), Size, Scale};
+	}
+
 	auto MWindow::GetScreenPosition() const -> FVector2f
 	{
 		return ScreenPosition;

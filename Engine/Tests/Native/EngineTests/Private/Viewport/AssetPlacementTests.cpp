@@ -175,7 +175,7 @@ TEST(FAssetPlacementTests, BatchRequiresInitialRecordingAndFinishesAfterFirstPla
 	EXPECT_FALSE(Package->IsDirty());
 
 	bool bCanceled = false;
-	const auto OnPublished = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([&](DLevel& Changed) {
+	const auto OnPublished = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([&](DLevel& Changed, Durin::FActorHierarchyChange) {
 		if (&Changed == Level && !bCanceled && Level->GetActors().size() == 1)
 		{
 			EXPECT_TRUE(History->IsActive());

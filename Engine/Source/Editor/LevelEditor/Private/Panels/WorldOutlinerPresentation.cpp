@@ -4,6 +4,8 @@
 #include "Actors/DirectionalLightActor.h"
 #include "Actors/PlayerStart.h"
 #include "Components/StaticMeshComponent.h"
+#include "DObject/Package.h"
+#include "Engine/Level.h"
 #include "Engine/Actor.h"
 
 namespace Durin::LevelEditor
@@ -16,6 +18,17 @@ namespace Durin::LevelEditor
 			EWorldOutlinerIcon Icon = EWorldOutlinerIcon::Actor;
 		};
 	} // namespace
+
+	auto LevelDisplayName(const DLevel* Level) -> std::string
+	{
+		if (!Level) return "No Level";
+		if (const DPackage* Package = Level->GetPackage())
+		{
+			FPackagePath Path;
+			if (FPackagePath::TryCreate(Package->GetPackagePath(), Path)) return std::string(Path.GetPackageName());
+		}
+		return Level->GetName().empty() ? "Transient Level" : Level->GetName();
+	}
 
 	auto ClassifyWorldOutlinerActorIcon(AActor* Actor) -> EWorldOutlinerIcon
 	{

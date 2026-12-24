@@ -6,12 +6,14 @@
 #include "Application/GenericApplication.h"
 #include "Application/GenericApplicationMessageHandler.h"
 #include "Application/MonaEventHandler.h"
+#include "Widgets/MonaWidgetRoot.h"
 
 namespace Durin
 {
 	class FShaderMapBase;
 	class FMonaStyleSet;
 	class FShaderType;
+	class FMonaUICommandList;
 	class MWidget;
 	class MWindow;
 }
@@ -24,6 +26,14 @@ namespace Durin::Mona
 	using FPrepareSurfaceShaders = bool (*)(FShaderMapBase&, std::span<const FShaderType* const>);
 	class FMonaRenderer;
 	class FMonaEventHandler;
+
+	// An immediate or game window can occlude a retained surface without providing a widget path.
+	struct FMonaPointerHit
+	{
+		std::shared_ptr<MWindow> Window;
+		FVector2d ClientPosition{};
+		std::vector<FMonaArrangedWidget> Path;
+	};
 
 	// Owns the Mona window set and coordinates platform events, UI, and rendering.
 	class FMonaApplication : public FGenericApplication, public FGenericApplicationMessageHandler
@@ -54,6 +64,16 @@ namespace Durin::Mona
 		// A host can consume surface packets directly without a Mona-managed swapchain.
 		MONA_API auto AddSurfaceWindow(const std::shared_ptr<MWindow>& Window,
 			std::function<void(FSurfacePacket)> Submit) -> bool;
+		// Restore this widget on activation when no control owns keyboard focus.
+		MONA_API auto SetSurfaceDefaultFocus(const std::shared_ptr<MWindow>& Window, const std::shared_ptr<MWidget>& Target) -> bool;
+		// Isolate a native game viewport from the immediate UI. Only the supplied host actions precede gameplay.
+		MONA_API auto BindGameWindowInput(const std::shared_ptr<MWindow>& Window,
+			const std::shared_ptr<const FMonaUICommandList>& Commands) -> bool;
+		// A shared host loans both devices to its viewport only during capture.
+		MONA_API auto BindEmbeddedInput(const std::shared_ptr<FGenericWindow>& Window,
+			const std::shared_ptr<const FMonaUICommandList>& Commands) -> bool;
+		MONA_API auto CaptureGameInput(const std::shared_ptr<FGenericWindow>& Window) -> bool;
+		MONA_API auto ReleaseGameInputCapture(const std::shared_ptr<FGenericWindow>& Window) -> void;
 		MONA_API auto PrepareSurfaces() -> void;
 		MONA_API auto SetSurfaceStyleSet(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSet> Style) -> bool;
 		MONA_API auto SubmitSurfaces() -> void;
@@ -97,6 +117,12 @@ namespace Durin::Mona
 		// Query before gameplay evaluation; never use capture to drop physical releases.
 		MONA_API auto GetInputCapture(const std::shared_ptr<FGenericWindow>& Window) const -> FMonaInputCapture;
 
+		// Native leaf for the desktop keyboard user. The active top-level may be its ancestor.
+		MONA_API auto GetFocusedWindow() const -> std::shared_ptr<FGenericWindow>;
+		MONA_API auto LocateWindowUnderMouse(FVector2d DesktopPosition) -> FMonaPointerHit;
+		auto IsDragDropping() const -> bool { return User.Drag.IsActive(); }
+		MONA_API auto CancelDragDrop() -> void;
+		MONA_API auto GetPointerCaptureWindow() const -> std::shared_ptr<FGenericWindow>;
 		MONA_API auto GetActiveTopLevelWindow() const -> std::shared_ptr<MWindow>;
 
 		// Message handler functions
@@ -137,7 +163,25 @@ namespace Durin::Mona
 		// Strong ownership keeps all registered top-level and child windows alive.
 		std::vector<std::shared_ptr<MWindow>> Windows;
 
-		std::weak_ptr<MWindow> ActiveTopLevelWindow;
+		// One desktop user, one primary pointer. Focus and drag paths can belong to different roots.
+		struct FMonaUser
+		{
+			std::weak_ptr<FGenericWindow> Focus;
+			std::weak_ptr<FNativeSurface> PointerSurface;
+			FMonaDragDropSession Drag;
+			uint64 FocusVersion = 0;
+			bool bGameCapture = false;
+
+			auto HasFocus(const std::shared_ptr<FGenericWindow>& Window) const -> bool
+			{
+				return Window && Focus.lock() == Window;
+			}
+		} User;
+		std::set<std::weak_ptr<FGenericWindow>, std::owner_less<>> RetiredWindows;
+		auto FindPointerWindow(FVector2d Desktop) const -> std::shared_ptr<MWindow>;
+		auto RouteDesktopDrag(FVector2d Desktop, FMonaInput Event) -> void;
+		auto RouteSurfacePointer(const std::shared_ptr<FGenericWindow>& Source, FVector2d Client, FMonaInput Event) -> bool;
+		auto NotifyFocus(const std::shared_ptr<FGenericWindow>& Window, bool bFocused, uint64 Version) -> void;
 
 		// Destruction is deferred until event dispatch and drawing are complete.
 		std::vector<std::shared_ptr<MWindow>> WindowDestroyQueue;
@@ -146,6 +190,34 @@ namespace Durin::Mona
 		std::unordered_map<MWindow*, std::shared_ptr<FNativeSurface>> Surfaces;
 		std::shared_ptr<FSurfaceResources> SurfaceResources;
 		auto FindSurface(const std::shared_ptr<FGenericWindow>& Platform) const -> std::shared_ptr<FNativeSurface>;
+
+		struct FGameWindowInput
+		{
+			std::weak_ptr<const FMonaUICommandList> Commands;
+			bool bEmbedded = false;
+			// A press stays with its original recipient through release, even across a pause.
+			enum class EOwner : uint8 { Game, Consumed };
+			std::unordered_map<EKey, EOwner> Keys;
+			std::unordered_map<EMouseButton, EOwner> Buttons;
+
+			auto CancelPresses() -> void
+			{
+				for (auto& Pair : Keys) Pair.second = EOwner::Consumed;
+				for (auto& Pair : Buttons) Pair.second = EOwner::Consumed;
+			}
+		};
+		std::map<std::weak_ptr<FGenericWindow>, FGameWindowInput, std::owner_less<>> GameWindows;
+
+		auto FindGameInput(const std::shared_ptr<FGenericWindow>& Window) -> FGameWindowInput*;
+		enum class EInputOwner : uint8 { Shared, Editor, Game, Blocked };
+		auto InputOwner(const std::shared_ptr<FGenericWindow>& Window) const -> EInputOwner;
+		auto DispatchInput(EInputOwner Owner, auto&& Deliver) -> bool;
+
+		auto ImmediateInput(const std::shared_ptr<FGenericWindow>& Window) const -> FMonaEventHandler*
+		{
+			const auto Owner = InputOwner(Window);
+			return Owner == EInputOwner::Editor || Owner == EInputOwner::Shared ? MonaEventHandler.get() : nullptr;
+		}
 
 		// UI event handler
 		std::unique_ptr<FMonaEventHandler> MonaEventHandler{};

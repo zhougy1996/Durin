@@ -13,11 +13,17 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MTreeExpander.h"
 #include "Widgets/MWindow.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Editor/PlayWorldCommands.h"
 #include "Panels/WorldOutlinerRangeSelection.h"
 #include "Panels/WorldOutlinerRowSelection.h"
+#include "Panels/WorldOutlinerTreeSelection.h"
+#include "Panels/WorldOutlinerTreeDragDrop.h"
+#include "Actors/SceneOutlinerDropTarget.h"
+#include "Workspace/ActorHierarchyDropTarget.h"
+#include "Panels/WorldOutlinerDragSnapshot.h"
 #include "DObject/Package.h"
 #include "DObject/PropertyChange.h"
 
@@ -1144,6 +1150,865 @@ TEST(FLevelEditorContextSelectionTests, SharesComponentAndRepairsTypedSubElement
 	EXPECT_FALSE(Context.ElementSelection.GetPrimary().IsValid());
 }
 
+TEST(FWorldOutlinerHierarchyTests, CoalescesMembershipAndRejectsRetiredIds)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	using ERefresh = FWorldOutlinerHierarchy::ERefresh;
+	auto* World = NewObject<DWorld>(GetTransientPackage(), "OutlinerChangeWorld");
+	World->InitWorld();
+	auto* Level = World->GetPersistentLevel();
+	FWorldOutlinerHierarchy Source;
+	ASSERT_EQ(Source.Refresh(Level), ERefresh::Full);
+	EXPECT_EQ(Source.Refresh(Level), ERefresh::None);
+	auto* A = Level->SpawnActor<AActor>("First");
+	auto* B = Level->SpawnActor<AActor>("Second");
+	ASSERT_TRUE(A && B);
+	ASSERT_EQ(Source.Refresh(Level), ERefresh::Incremental);
+	const auto Id = Source.FindId(A);
+	ASSERT_NE(Id, 0u);
+	Source.SetExpanded(Id, true);
+	Source.SetFilter("final");
+	ASSERT_TRUE(A->SetActorLabel("Temporary"));
+	ASSERT_TRUE(A->SetActorLabel("Final"));
+	ASSERT_TRUE(Level->RemoveActor(B));
+	EXPECT_EQ(Source.Refresh(Level), ERefresh::Incremental);
+	EXPECT_EQ(Source.Refresh(Level), ERefresh::None);
+	EXPECT_EQ(Source.Resolve(Id), A);
+	EXPECT_EQ(Source.FindId(B), 0u);
+	EXPECT_TRUE(Source.GetModel().IsExpanded(Id));
+	EXPECT_EQ(Source.GetModel().GetFilter(), "final");
+	ASSERT_EQ(Source.GetModel().GetNodes().size(), 1u);
+	EXPECT_EQ(Source.GetModel().GetNodes().front().Name, "Final");
+	EXPECT_TRUE(Source.GetModel().IsNodeVisible(0));
+	FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*Level, FActorHierarchyChange{});
+	ASSERT_EQ(Source.Refresh(Level), ERefresh::Full);
+	EXPECT_EQ(Source.FindId(A), Id);
+	Source.SetFilter({});
+	EXPECT_TRUE(Source.GetModel().IsExpanded(Id));
+	ASSERT_TRUE(Level->RemoveActor(A));
+	ASSERT_EQ(Source.Refresh(Level), ERefresh::Incremental);
+	EXPECT_EQ(Source.Resolve(Id), nullptr);
+	ASSERT_TRUE(Level->AddActor(A));
+	ASSERT_EQ(Source.Refresh(Level), ERefresh::Incremental);
+	EXPECT_NE(Source.FindId(A), Id);
+	ASSERT_TRUE(A->SetActorLabel("Pending"));
+	EXPECT_EQ(Source.Refresh(nullptr), ERefresh::Full);
+	EXPECT_TRUE(Source.GetModel().GetNodes().empty());
+	EXPECT_EQ(Source.Refresh(nullptr), ERefresh::None);
+}
+
+TEST(FWorldOutlinerHierarchyTests, FolderHistoryReplacesOnlyRetiredRowIdentities)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	Tests::FActorEditorFixture Editor;
+	auto* Level = Editor.GetWorld()->GetPersistentLevel();
+	auto* Actor = Level->SpawnActor<AActor>("FolderMember");
+	ASSERT_NE(Actor, nullptr);
+	FWorldOutlinerHierarchy Source;
+	Source.Refresh(Level);
+	const FMonaListItemId ActorId{Source.FindId(Actor)};
+	const auto LevelId = Source.GetTreeSource()->GetRoots().front();
+	const std::array Members{Actor};
+	const auto Folder = Editor.GetActorEditor()->CreateActorFolder(*Level, {}, Members, {false});
+	ASSERT_TRUE(Folder.IsValid());
+	EXPECT_EQ(Source.Refresh(Level), FWorldOutlinerHierarchy::ERefresh::Incremental);
+	auto Tree = Source.GetTreeSource();
+	ASSERT_TRUE(Tree->GetInfo(ActorId));
+	const auto FolderId = Tree->GetInfo(ActorId)->Parent;
+	ASSERT_NE(FolderId, LevelId);
+	ASSERT_TRUE(Tree->GetInfo(FolderId));
+	EXPECT_EQ(Tree->GetInfo(FolderId)->Parent, LevelId);
+	ASSERT_TRUE(Editor.GetTransactions()->Undo());
+	EXPECT_EQ(Source.Refresh(Level), FWorldOutlinerHierarchy::ERefresh::Incremental);
+	Tree = Source.GetTreeSource();
+	ASSERT_TRUE(Tree->GetInfo(ActorId));
+	EXPECT_EQ(Tree->GetInfo(ActorId)->Parent, LevelId);
+	EXPECT_FALSE(Tree->GetInfo(FolderId));
+	ASSERT_TRUE(Editor.GetTransactions()->Redo());
+	EXPECT_EQ(Source.Refresh(Level), FWorldOutlinerHierarchy::ERefresh::Incremental);
+	Tree = Source.GetTreeSource();
+	ASSERT_TRUE(Tree->GetInfo(ActorId));
+	EXPECT_NE(Tree->GetInfo(ActorId)->Parent, FolderId);
+	EXPECT_NE(Tree->GetInfo(ActorId)->Parent, LevelId);
+}
+
+TEST(FWorldOutlinerHierarchyTests, FolderBatchPromotesChildrenAndKeepsSurvivingRows)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	using ERefresh = FWorldOutlinerHierarchy::ERefresh;
+	Tests::FActorEditorFixture Editor;
+	auto* Level = Editor.GetWorld()->GetPersistentLevel();
+	auto* Commands = Editor.GetActorEditor();
+	auto* Actor = Level->SpawnActor<AActor>("Member");
+	ASSERT_NE(Actor, nullptr);
+	FWorldOutlinerHierarchy Source;
+	Source.Refresh(Level);
+	const FMonaListItemId ActorId{Source.FindId(Actor)};
+	const auto LevelId = Source.GetTreeSource()->GetRoots().front();
+	const auto Outer = Commands->CreateActorFolder(*Level, {}, {}, {false});
+	const std::array Members{Actor};
+	const auto Inner = Commands->CreateActorFolder(*Level, Outer, Members, {false});
+	const auto Child = Commands->CreateActorFolder(*Level, Inner, {}, {false});
+	ASSERT_TRUE(Outer.IsValid() && Inner.IsValid() && Child.IsValid());
+	ASSERT_EQ(Source.Refresh(Level), ERefresh::Incremental);
+	const FMonaListItemId OuterId{Source.FindFolderId(Outer)}, InnerId{Source.FindFolderId(Inner)}, ChildId{Source.FindFolderId(Child)};
+	Source.SetExpanded(Child, false);
+	auto Tree = Source.GetTreeSource();
+	ASSERT_TRUE(Commands->RenameActorFolder(*Level, Child, "First", {false}));
+	ASSERT_TRUE(Commands->RenameActorFolder(*Level, Child, "Match", {false}));
+	EXPECT_FALSE(Source.IsCurrent(Tree));
+	EXPECT_EQ(Source.Refresh(Level), ERefresh::Presentation);
+	EXPECT_TRUE(Source.IsCurrent(Tree));
+	EXPECT_EQ(Source.GetModel().GetNodes()[Source.GetModel().FindIndex(Child)].Name, "Match");
+	ASSERT_TRUE(Commands->DeleteActorFolder(*Level, Inner, {false}));
+	ASSERT_EQ(Source.Refresh(Level), ERefresh::Incremental);
+	Tree = Source.GetTreeSource();
+	EXPECT_FALSE(Tree->GetInfo(InnerId));
+	ASSERT_TRUE(Tree->GetInfo(ChildId) && Tree->GetInfo(ActorId));
+	EXPECT_EQ(Tree->GetInfo(ChildId)->Parent, OuterId);
+	EXPECT_EQ(Tree->GetInfo(ActorId)->Parent, OuterId);
+	EXPECT_FALSE(Source.GetModel().IsExpanded(Child));
+	ASSERT_TRUE(Editor.GetTransactions()->Undo());
+	ASSERT_EQ(Source.Refresh(Level), ERefresh::Incremental);
+	Tree = Source.GetTreeSource();
+	const FMonaListItemId Restored{Source.FindFolderId(Inner)};
+	EXPECT_NE(Restored, InnerId);
+	ASSERT_TRUE(Tree->GetInfo(ChildId) && Tree->GetInfo(ActorId));
+	EXPECT_EQ(Tree->GetInfo(ChildId)->Parent, Restored);
+	EXPECT_EQ(Tree->GetInfo(ActorId)->Parent, Restored);
+	Source.SetFilter("Match");
+	ASSERT_TRUE(Commands->MoveActorFolder(*Level, Child, {}, {false}));
+	ASSERT_EQ(Source.Refresh(Level), ERefresh::Incremental);
+	Tree = Source.GetTreeSource();
+	ASSERT_TRUE(Tree->GetInfo(ChildId));
+	EXPECT_EQ(Tree->GetInfo(ChildId)->Parent, LevelId);
+	EXPECT_FALSE(Tree->GetInfo(OuterId));
+	Source.SetFilter({});
+	ASSERT_TRUE(Commands->DeleteActorFolder(*Level, Outer, {false}));
+	ASSERT_TRUE(Commands->DeleteActorFolder(*Level, Inner, {false}));
+	ASSERT_EQ(Source.Refresh(Level), ERefresh::Incremental);
+	Tree = Source.GetTreeSource();
+	ASSERT_TRUE(Tree->GetInfo(ActorId));
+	EXPECT_EQ(Tree->GetInfo(ActorId)->Parent, LevelId);
+	EXPECT_FALSE(Tree->GetInfo(OuterId));
+	EXPECT_FALSE(Tree->GetInfo(Restored));
+	const auto Temporary = Commands->CreateActorFolder(*Level, {}, {}, {false});
+	ASSERT_TRUE(Commands->DeleteActorFolder(*Level, Temporary, {false}));
+	EXPECT_EQ(Source.Refresh(Level), ERefresh::None);
+	EXPECT_TRUE(Source.IsCurrent(Tree));
+	EXPECT_EQ(Source.FindFolderId(Temporary), 0u);
+}
+
+TEST(FWorldOutlinerHierarchyTests, BoundSourceExpiresOnLevelReplacementAndViewDestruction)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	Tests::FActorEditorFixture Editor;
+	auto* Level = Editor.GetWorld()->GetPersistentLevel();
+	auto* Actor = Level->SpawnActor<AActor>("Lifetime");
+	ASSERT_TRUE(Actor);
+	MTreeView::FTreeSource Retained;
+	{
+		FWorldOutlinerHierarchy Source;
+		Source.Refresh(Level);
+		auto Before = Source.GetTreeSource();
+		const FMonaListItemId Id{Source.FindId(Actor)};
+		ASSERT_TRUE(Before->GetInfo(Id));
+		Source.Refresh(nullptr);
+		EXPECT_FALSE(Before->IsCurrent());
+		EXPECT_FALSE(Before->GetInfo(Id));
+		Source.Refresh(Level);
+		Retained = Source.GetTreeSource();
+		EXPECT_TRUE(Retained->IsCurrent());
+		EXPECT_FALSE(Retained->GetInfo(Id));
+	}
+	EXPECT_FALSE(Retained->IsCurrent());
+	EXPECT_TRUE(Retained->GetRoots().empty());
+}
+
+TEST(FWorldOutlinerHierarchyTests, PublishesSearchExpansionAndReusesUnchangedSiblingOrder)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	using ERefresh = FWorldOutlinerHierarchy::ERefresh;
+	Tests::FActorEditorFixture Editor;
+	auto* Level = Editor.GetWorld()->GetPersistentLevel();
+	auto* A = Level->SpawnActor<AActor>("Parent");
+	auto* B = Level->SpawnActor<AActor>("Child");
+	auto* C = Level->SpawnActor<AActor>("Other");
+	ASSERT_TRUE(A && B && C);
+	ASSERT_TRUE(A->AddInstanceComponent(DSceneComponent::StaticClass(), "RootA"));
+	ASSERT_TRUE(B->AddInstanceComponent(DSceneComponent::StaticClass(), "RootB"));
+	ASSERT_TRUE(B->AttachToActor(A));
+	ASSERT_TRUE(A->SetActorLabel("Alpha"));
+	ASSERT_TRUE(B->SetActorLabel("Target"));
+	ASSERT_TRUE(C->SetActorLabel("Bravo"));
+	FWorldOutlinerHierarchy Source;
+	Source.Refresh(Level);
+	const FMonaListItemId Parent{Source.FindId(A)}, Child{Source.FindId(B)};
+	auto Tree = std::make_shared<MTreeView>(20.f, nullptr, [](FMonaListItemId, std::shared_ptr<MWidget>) {
+		return std::make_shared<MTableRowBase>();
+	});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({120, 100}, 1);
+	Root.SetContent(Tree);
+	Tree->SetOnExpansionChanged([&Source, View = Tree.get()](FMonaListItemId Id, bool Expanded) {
+		Source.RecordExpansion(*View, Id.Value, Expanded);
+	});
+	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+	Root.Update();
+	auto First = Tree->GetTreeItemsSource();
+	EXPECT_FALSE(Tree->IsItemExpanded(Parent));
+	EXPECT_FALSE(Tree->GetItemsSource()->FindIndex(Child));
+	ASSERT_TRUE(A->SetActorLabel("Alpha 2"));
+	EXPECT_FALSE(Source.RequestTreeRefresh(*Tree));
+	EXPECT_EQ(Source.Refresh(Level), ERefresh::Presentation);
+	EXPECT_EQ(Source.GetTreeSource(), First);
+	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+	EXPECT_FALSE(Tree->IsTreeRefreshPending());
+	ASSERT_TRUE(A->SetActorLabel("Zulu"));
+	EXPECT_EQ(Source.Refresh(Level), ERefresh::Incremental);
+	EXPECT_NE(Source.GetTreeSource(), First);
+	EXPECT_FALSE(First->IsCurrent());
+	EXPECT_FALSE(First->GetInfo(Parent));
+	EXPECT_FALSE(Tree->RequestRevealItem(Child));
+	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+	Root.Update();
+	EXPECT_EQ(Tree->GetItemsSource()->FindIndex(Parent), 2);
+	Source.SetFilter("target");
+	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+	Root.Update();
+	EXPECT_TRUE(Tree->IsItemExpanded(Parent));
+	EXPECT_TRUE(Tree->GetItemsSource()->FindIndex(Child));
+	Source.SetFilter({});
+	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+	Root.Update();
+	EXPECT_FALSE(Tree->IsItemExpanded(Parent));
+	EXPECT_FALSE(Tree->GetItemsSource()->FindIndex(Child));
+	ASSERT_TRUE(Tree->SetItemExpansion(Parent, true));
+	Source.SetFilter("target");
+	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+	Root.Update();
+	ASSERT_TRUE(Tree->SetItemExpansion(Parent, false));
+	Source.SetFilter({});
+	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+	Root.Update();
+	EXPECT_TRUE(Tree->IsItemExpanded(Parent));
+	EXPECT_TRUE(Tree->GetItemsSource()->FindIndex(Child));
+}
+
+TEST(FSceneOutlinerDropTargetTests, ParseAndRevalidateWithoutATreeOrCachedApproval)
+{
+	using namespace Durin;
+	using EResult = ESceneOutlinerDropCompatibility;
+	struct FTarget final : ISceneOutlinerDropTarget
+	{
+		bool Allowed = true;
+		mutable int Checks = 0, Commands = 0;
+		auto ValidateDrop(const FPayload& Payload) const -> FValidation override
+		{
+			++Checks;
+			EXPECT_TRUE(std::holds_alternative<std::vector<AActor*>>(Payload.Items));
+			return {Allowed ? EResult::Compatible : EResult::ReadOnly};
+		}
+		auto OnDrop(const FPayload&, const FValidation&) const -> std::expected<void, std::string> override
+		{
+			++Commands;
+			return std::unexpected("Edit interrupted");
+		}
+	} Target;
+	Tests::FActorEditorFixture Editor;
+	auto* Level = Editor.GetWorld()->GetCurrentLevel();
+	ASSERT_TRUE(Level);
+	auto* Actor = Level->SpawnActor<AActor>("Dragged");
+	ASSERT_TRUE(Actor);
+	const TObjectKey<DLevel> Key(Level);
+	bool Current = true;
+	FActorDragDropOp Operation(Key, {TObjectKey<AActor>(Actor)}, "Dragged", [&] { return Current; });
+	EXPECT_EQ(Target.Drop(FMonaDragDropOperation{}).Result, EResult::Unsupported);
+	EXPECT_EQ(Target.Drop(FActorDragDropOp(Key, {}, "")).Result, EResult::StaleSource);
+	EXPECT_EQ(Target.Drop(FActorFolderDragDropOp(Key, {}, "")).Result, EResult::StaleSource);
+	EXPECT_EQ(Target.Checks, 0);
+	EXPECT_TRUE(Target.Preview(Operation).IsValid());
+	EXPECT_EQ(Target.Commands, 0);
+	Target.Allowed = false;
+	const auto Denied = Target.Drop(Operation);
+	EXPECT_EQ(Denied.Result, EResult::ReadOnly);
+	EXPECT_EQ(Target.Checks, 2);
+	EXPECT_EQ(Target.Commands, 0);
+	Denied.UpdateDecorator(Operation);
+	Operation.OnDragged({}, false);
+	EXPECT_EQ(Operation.GetToolTip(), "The level is read-only");
+	Denied.UpdateDecorator(Operation);
+	Operation.SetToolTip("Accepted by parent");
+	Operation.OnDragged({}, true);
+	EXPECT_EQ(Operation.GetToolTip(), "Accepted by parent");
+	Operation.OnDragged({}, false);
+	EXPECT_EQ(Operation.GetToolTip(), "Dragged");
+	Target.Allowed = true;
+	const auto Failed = Target.Drop(Operation);
+	EXPECT_EQ(Failed.Result, EResult::CommandFailed);
+	EXPECT_EQ(Failed.GetText(), "Edit interrupted");
+	Current = false;
+	EXPECT_EQ(Target.Drop(Operation).Result, EResult::StaleSource);
+	EXPECT_EQ(Target.Checks, 3);
+	EXPECT_EQ(Target.Commands, 1);
+}
+
+TEST(FSceneOutlinerDropTargetTests, ImmediateSnapshotPreservesOriginalMembersAndRejectsTruncation)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	using FSnapshot = FWorldOutlinerDragSnapshot;
+	Tests::FActorEditorFixture Editor;
+	FLevelEditorContext Context;
+	Context.EditorHost = Editor.GetEditor();
+	Context.SynchronizeActiveWorld();
+	auto* Level = Context.GetLevel();
+	ASSERT_TRUE(Level);
+	auto* First = Level->SpawnActor<AActor>("First");
+	auto* Second = Level->SpawnActor<AActor>("Second");
+	ASSERT_TRUE(First && Second);
+	auto& Selection = Context.GetMutableSelectionSet();
+	const std::vector Actors{First, Second};
+	Selection.SetSelectedActors(Actors, First);
+	const auto Bytes = FSnapshot::CaptureActors(Context);
+	Selection.SelectActor(Second);
+	EXPECT_FALSE(FSnapshot::Decode(Bytes.data(), Bytes.size() - 1));
+	EXPECT_FALSE(FSnapshot::Decode(Bytes.data(), Bytes.size() - sizeof(TObjectKey<AActor>)));
+	EXPECT_FALSE(FSnapshot::Decode(Bytes.data(), sizeof(FSnapshot)));
+	auto Operation = std::dynamic_pointer_cast<FActorDragDropOp>(FSnapshot::Decode(Bytes.data(), Bytes.size()));
+	ASSERT_TRUE(Operation);
+	EXPECT_EQ(Operation->Level, TObjectKey<DLevel>(Level));
+	ASSERT_EQ(Operation->Actors.size(), 2u);
+	EXPECT_EQ(Operation->Actors[0].ResolveObjectPtr(), First);
+	EXPECT_EQ(Operation->Actors[1].ResolveObjectPtr(), Second);
+	FActorHierarchyDropTarget Root(Context, FGuid{});
+	EXPECT_EQ(Root.Drop(*Operation).Result, ESceneOutlinerDropCompatibility::SelectionChanged);
+
+	const auto Folder = Context.GetActorEditor()->CreateActorFolder(*Level, {}, {}, {false});
+	ASSERT_TRUE(Folder.IsValid());
+	const FSnapshot Header{TObjectKey<DLevel>(Level), Folder};
+	auto Move = std::dynamic_pointer_cast<FActorFolderDragDropOp>(FSnapshot::Decode(&Header, sizeof(Header)));
+	ASSERT_TRUE(Move);
+	EXPECT_EQ(Move->Folder, Folder);
+	const auto Denied = Root.Preview(*Move);
+	EXPECT_EQ(Denied.Result, ESceneOutlinerDropCompatibility::Incompatible);
+	const auto Check = Context.GetActorEditor()->ValidateHierarchyCommand(*Level, FMoveActorFolder{Folder, {}}, {false});
+	EXPECT_EQ(Check.Issue, EActorHierarchyIssue::SameParent);
+	EXPECT_EQ(Denied.GetText(), Check.GetText());
+	EXPECT_EQ(Root.Drop(*Move).GetText(), Denied.GetText());
+}
+
+TEST(FSceneOutlinerDropTargetTests, HierarchyRejectsChangedSelectionAndRetiredLevel)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	using EResult = ESceneOutlinerDropCompatibility;
+	Tests::FActorEditorFixture Editor;
+	FLevelEditorContext Context;
+	Context.EditorHost = Editor.GetEditor();
+	Context.SynchronizeActiveWorld();
+	auto* Level = Context.GetLevel();
+	ASSERT_TRUE(Level);
+	auto* Child = Level->SpawnActor<AActor>("Child");
+	auto* Parent = Level->SpawnActor<AActor>("Parent");
+	ASSERT_TRUE(Child && Parent);
+	ASSERT_TRUE(Child->AddInstanceComponent(DSceneComponent::StaticClass(), "ChildRoot"));
+	ASSERT_TRUE(Parent->AddInstanceComponent(DSceneComponent::StaticClass(), "ParentRoot"));
+	FActorDragDropOp Drag(TObjectKey<DLevel>(Level), {TObjectKey<AActor>(Child)}, "Child");
+	FActorHierarchyDropTarget Target(Context, TObjectKey<AActor>(Parent));
+	Context.GetMutableSelectionSet().SelectActor(Child);
+	EXPECT_EQ(Target.Preview(Drag).Result, EResult::Attach);
+	EXPECT_FALSE(Child->GetAttachParentActor());
+	Context.GetMutableSelectionSet().SelectActor(Parent);
+	EXPECT_EQ(Target.Drop(Drag).Result, EResult::SelectionChanged);
+	Context.SynchronizeWorld(nullptr);
+	EXPECT_EQ(Target.Drop(Drag).Result, EResult::WrongLevel);
+	EXPECT_FALSE(Child->GetAttachParentActor());
+}
+
+TEST(FWorldOutlinerTreeDragDropTests, IndependentViewsResolveTypedPayloadsAndOwnTheirDropPolicy)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	using FBinding = FWorldOutlinerTreeDragDrop;
+	struct FInspectRow final : MTableRowBase
+	{
+		std::shared_ptr<FMonaDragDropOperation> Received;
+		auto OnDragEnter(const FMonaDragDropEvent& Event) -> void override { Received = Event.Operation; }
+	};
+	Tests::FActorEditorFixture Editor;
+	FLevelEditorContext Context;
+	Context.EditorHost = Editor.GetEditor();
+	Context.SynchronizeActiveWorld();
+	auto* Level = Context.GetLevel();
+	ASSERT_TRUE(Level);
+	auto* Child = Level->SpawnActor<AActor>("Child");
+	auto* Parent = Level->SpawnActor<AActor>("Parent");
+	ASSERT_TRUE(Child && Parent);
+	ASSERT_TRUE(Child->AddInstanceComponent(DSceneComponent::StaticClass(), "ChildRoot"));
+	ASSERT_TRUE(Parent->AddInstanceComponent(DSceneComponent::StaticClass(), "ParentRoot"));
+	const auto Folder = Context.GetActorEditor()->CreateActorFolder(*Level, {}, {}, {false});
+	ASSERT_TRUE(Folder.IsValid());
+
+	FWorldOutlinerHierarchy From, To;
+	From.Refresh(Level);
+	To.Refresh(Level);
+	auto MakeTree = [] {
+		return std::make_shared<MTreeView>(20.f, nullptr, [](FMonaListItemId, std::shared_ptr<MWidget>) {
+			return std::make_shared<FInspectRow>();
+		});
+	};
+	auto Source = MakeTree(), Target = MakeTree();
+	auto Input = FWorldOutlinerTreeSelection::Bind(*Source, Context, From);
+	auto Origin = FBinding::Bind(*Source, Context, From, FBinding::EAccess::SourceOnly);
+	auto Receiver = FBinding::Bind(*Target, Context, To, FBinding::EAccess::SourceOnly);
+	FMonaDragDropSession Session;
+	FMonaWidgetRoot Left(Session), Right(Session);
+	Left.SetSurface({180, 160}, 1);
+	Right.SetSurface({180, 160}, 1);
+	Left.SetContent(Source);
+	Right.SetContent(Target);
+	ASSERT_TRUE(From.RequestTreeRefresh(*Source));
+	ASSERT_TRUE(To.RequestTreeRefresh(*Target));
+	Left.Update();
+	Right.Update();
+	ASSERT_NE(Source->GetTreeItemsSource(), Target->GetTreeItemsSource());
+	auto Position = [](const MTreeView& Tree, uint64 Item) {
+		return FVector2f{10.f, 10.f + 20.f * Tree.GetItemsSource()->FindIndex({Item}).value()};
+	};
+	const auto Destination = Position(*Target, To.FindId(Parent));
+	auto Row = std::dynamic_pointer_cast<FInspectRow>(Target->GetVisibleRow(FMonaListItemId{To.FindId(Parent)}));
+	ASSERT_TRUE(Row);
+	auto Send = [&](uint64 Id) {
+		Row->Received.reset();
+		ASSERT_TRUE(Left.Dispatch({EMonaInput::Down, Position(*Source, Id)}));
+		ASSERT_TRUE(Left.Dispatch({EMonaInput::Move, {190, 10}}));
+		ASSERT_TRUE(Left.TransferDragTo(Right, {EMonaInput::Move, {190, 10}}));
+		ASSERT_TRUE(Right.Dispatch({EMonaInput::Move, Destination}));
+		ASSERT_TRUE(Row->Received);
+	};
+	Send(From.FindFolderId(Folder));
+	auto FolderOp = std::dynamic_pointer_cast<FActorFolderDragDropOp>(Row->Received);
+	ASSERT_TRUE(FolderOp);
+	EXPECT_EQ(FolderOp->Folder, Folder);
+	EXPECT_EQ(FolderOp->Level, From.GetLevelKey());
+	EXPECT_FALSE(Row->GetItemDropZone());
+	Right.CancelDragDrop();
+
+	Send(From.FindId(Child));
+	auto ActorOp = std::dynamic_pointer_cast<FActorDragDropOp>(Row->Received);
+	ASSERT_TRUE(ActorOp);
+	ASSERT_EQ(ActorOp->Actors.size(), 1u);
+	EXPECT_EQ(ActorOp->Actors.front().ResolveObjectPtr(), Child);
+	EXPECT_EQ(ActorOp->GetToolTip(), Child->GetActorLabel());
+	EXPECT_FALSE(Row->GetItemDropZone());
+	Right.Dispatch({EMonaInput::Up, Destination});
+	EXPECT_FALSE(Child->GetAttachParentActor());
+
+	Receiver = FBinding::Bind(*Target, Context, To);
+	Send(From.FindId(Child));
+	EXPECT_EQ(Row->GetItemDropZone(), EMonaItemDropZone::OntoItem);
+	auto Preview = std::dynamic_pointer_cast<FActorDragDropOp>(Row->Received);
+	ASSERT_TRUE(Preview);
+	EXPECT_EQ(Preview->GetToolTip(), "Attach to Parent");
+	Right.Dispatch({EMonaInput::Move, {190, 10}});
+	EXPECT_EQ(Preview->GetToolTip(), Child->GetActorLabel());
+	Right.Dispatch({EMonaInput::Move, Destination});
+	Origin.reset();
+	Right.Dispatch({EMonaInput::Up, Destination});
+	EXPECT_FALSE(Child->GetAttachParentActor());
+	Origin = FBinding::Bind(*Source, Context, From, FBinding::EAccess::SourceOnly);
+	Send(From.FindId(Child));
+	Right.Dispatch({EMonaInput::Up, Destination});
+	EXPECT_EQ(Child->GetAttachParentActor(), Parent);
+	ASSERT_TRUE(Editor.GetTransactions()->Undo());
+	EXPECT_FALSE(Child->GetAttachParentActor());
+}
+
+TEST(FWorldOutlinerTreeDragDropTests, CommitsCapturedActorsThroughEditorAndWaitsForPublication)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	Tests::FActorEditorFixture Editor;
+	FLevelEditorContext Context;
+	Context.EditorHost = Editor.GetEditor();
+	Context.SynchronizeActiveWorld();
+	auto* Level = Context.GetLevel();
+	ASSERT_TRUE(Level);
+	auto* A = Level->SpawnActor<AActor>("Alpha");
+	auto* B = Level->SpawnActor<AActor>("Bravo");
+	auto* C = Level->SpawnActor<AActor>("Charlie");
+	ASSERT_TRUE(A && B && C);
+	ASSERT_TRUE(A->AddInstanceComponent(DSceneComponent::StaticClass(), "RootA"));
+	ASSERT_TRUE(B->AddInstanceComponent(DSceneComponent::StaticClass(), "RootB"));
+	ASSERT_TRUE(C->AddInstanceComponent(DSceneComponent::StaticClass(), "RootC"));
+	const std::array Hidden{B};
+	const auto Folder = Context.GetActorEditor()->CreateActorFolder(*Level, {}, Hidden, {false});
+	ASSERT_TRUE(Folder.IsValid());
+	FWorldOutlinerHierarchy Source;
+	Source.Refresh(Level);
+	Source.SetExpanded(Folder, false);
+	auto Tree = std::make_shared<MTreeView>(20.f, nullptr, [](FMonaListItemId, std::shared_ptr<MWidget>) {
+		return std::make_shared<MTableRowBase>();
+	});
+	auto Input = FWorldOutlinerTreeSelection::Bind(*Tree, Context, Source);
+	ASSERT_TRUE(Input);
+	auto Binding = FWorldOutlinerTreeDragDrop::Bind(*Tree, Context, Source);
+	FMonaWidgetRoot Root;
+	Root.SetSurface({120, 200}, 1);
+	Root.SetContent(Tree);
+	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+	Root.Update();
+	auto Before = Tree->GetTreeItemsSource();
+	const FMonaListItemId First{Source.FindId(A)}, Target{Source.FindId(C)};
+	const auto LevelId = Before->GetRoots().front();
+	auto Position = [&](FMonaListItemId Id) {
+		return FVector2f{10.f, 10.f + 20.f * Tree->GetItemsSource()->FindIndex(Id).value()};
+	};
+	auto Start = [&](FMonaListItemId From, FMonaListItemId To) {
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::Down, Position(From)}));
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::Move, Position(To)}));
+		EXPECT_TRUE(Root.IsDragDropping());
+	};
+	auto& Selection = Context.GetMutableSelectionSet();
+	const std::vector Actors{A, B};
+	Selection.SetSelectedActors(Actors, A);
+	Input->Synchronize(*Tree);
+	ASSERT_EQ(Tree->GetSelectedItems().size(), 1u);
+	Start(First, Target);
+	EXPECT_EQ(Selection.GetSelectedActors().size(), 2u);
+	EXPECT_FALSE(A->GetAttachParentActor());
+	Selection.SelectActor(C);
+	Root.Dispatch({EMonaInput::Up, Position(Target)});
+	EXPECT_FALSE(A->GetAttachParentActor());
+	Selection.SetSelectedActors(Actors, A);
+	Input->Synchronize(*Tree);
+	ASSERT_EQ(Tree->GetSelectedItems().size(), 1u);
+	Start(First, Target);
+	EXPECT_EQ(Selection.GetSelectedActors().size(), 2u);
+	ASSERT_TRUE(A->SetActorLabel("Alpha changed"));
+	Root.Dispatch({EMonaInput::Up, Position(Target)});
+	EXPECT_FALSE(A->GetAttachParentActor());
+	Source.Refresh(Level);
+	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+	Root.Update();
+	Before = Tree->GetTreeItemsSource();
+	Start(First, Target);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Position(Target)}));
+	EXPECT_EQ(A->GetAttachParentActor(), C);
+	EXPECT_EQ(B->GetAttachParentActor(), C);
+	EXPECT_EQ(Tree->GetTreeItemsSource(), Before);
+	EXPECT_EQ(Before->GetInfo(First)->Parent, LevelId);
+	EXPECT_FALSE(Source.IsCurrent(Before));
+	Source.Refresh(Level);
+	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+	Root.Update();
+	EXPECT_EQ(Tree->GetTreeItemsSource()->GetInfo(First)->Parent, Target);
+	ASSERT_TRUE(Editor.GetTransactions()->Undo());
+	EXPECT_FALSE(A->GetAttachParentActor());
+	EXPECT_FALSE(B->GetAttachParentActor());
+	ASSERT_TRUE(Editor.GetTransactions()->Redo());
+	EXPECT_EQ(A->GetAttachParentActor(), C);
+	EXPECT_EQ(B->GetAttachParentActor(), C);
+}
+
+TEST(FWorldOutlinerTreeDragDropTests, FolderRowsDragWithoutActorSelectionAndRejectCycles)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	Tests::FActorEditorFixture Editor;
+	FLevelEditorContext Context;
+	Context.EditorHost = Editor.GetEditor();
+	Context.SynchronizeActiveWorld();
+	auto* Level = Context.GetLevel();
+	ASSERT_TRUE(Level);
+	auto* Actor = Level->SpawnActor<AActor>("Member");
+	ASSERT_TRUE(Actor);
+	const std::array Members{Actor};
+	auto* Commands = Context.GetActorEditor();
+	const auto Outer = Commands->CreateActorFolder(*Level, {}, {}, {false});
+	const auto Inner = Commands->CreateActorFolder(*Level, Outer, Members, {false});
+	ASSERT_TRUE(Outer.IsValid() && Inner.IsValid());
+	FWorldOutlinerHierarchy Source;
+	Source.Refresh(Level);
+	auto Tree = std::make_shared<MTreeView>(20.f, nullptr, [](FMonaListItemId, std::shared_ptr<MWidget>) {
+		return std::make_shared<MTableRowBase>();
+	});
+	auto Input = FWorldOutlinerTreeSelection::Bind(*Tree, Context, Source);
+	ASSERT_TRUE(Input);
+	auto Binding = FWorldOutlinerTreeDragDrop::Bind(*Tree, Context, Source);
+	FMonaWidgetRoot Root;
+	Root.SetSurface({120, 200}, 1);
+	Root.SetContent(Tree);
+	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+	Root.Update();
+	auto Items = Tree->GetTreeItemsSource();
+	const auto InnerId = Items->GetInfo({Source.FindId(Actor)})->Parent;
+	const auto OuterId = Items->GetInfo(InnerId)->Parent;
+	const auto LevelId = Items->GetRoots().front();
+	auto Position = [&](FMonaListItemId Id) {
+		return FVector2f{10.f, 10.f + 20.f * Tree->GetItemsSource()->FindIndex(Id).value()};
+	};
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Position(OuterId)}));
+	Root.Dispatch({EMonaInput::Move, Position(InnerId)});
+	ASSERT_TRUE(Root.IsDragDropping());
+	Root.Dispatch({EMonaInput::Up, Position(InnerId)});
+	EXPECT_TRUE(Source.IsCurrent(Items));
+	auto Drop = [&](FMonaListItemId From, FMonaListItemId To, bool Allowed) {
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Position(From)}));
+		Root.Dispatch({EMonaInput::Move, Position(To)});
+		ASSERT_TRUE(Root.IsDragDropping());
+		auto Row = std::dynamic_pointer_cast<MTableRowBase>(Tree->GetVisibleRow(To));
+		ASSERT_TRUE(Row);
+		EXPECT_EQ(Row->GetItemDropZone().has_value(), Allowed);
+		Root.Dispatch({EMonaInput::Up, Position(To)});
+	};
+	// Both default names are unique in their own parent, but would collide at the root.
+	Drop(InnerId, LevelId, false);
+	ASSERT_TRUE(Source.IsCurrent(Items));
+	ASSERT_TRUE(Commands->RenameActorFolder(*Level, Inner, "Nested", {false}));
+	auto Publish = [&] {
+		Source.Refresh(Level);
+		ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+		Root.Update();
+		Items = Tree->GetTreeItemsSource();
+		Input->Synchronize(*Tree);
+	};
+	Publish();
+	Drop(InnerId, LevelId, true);
+	EXPECT_TRUE(Context.GetSelectedActors().empty());
+	ASSERT_FALSE(Source.IsCurrent(Items));
+	Publish();
+	ASSERT_TRUE(Items->GetInfo(InnerId));
+	EXPECT_EQ(Items->GetInfo(InnerId)->Parent, LevelId);
+	ASSERT_TRUE(Editor.GetTransactions()->Undo());
+	Publish();
+	ASSERT_TRUE(Items->GetInfo(InnerId));
+	EXPECT_EQ(Items->GetInfo(InnerId)->Parent, OuterId);
+
+	Context.GetMutableSelectionSet().SelectActor(Actor);
+	const FMonaListItemId MemberId{Source.FindId(Actor)};
+	Drop(MemberId, OuterId, true);
+	ASSERT_EQ(Actor->GetFolderId(), Outer);
+	Publish();
+	Drop(MemberId, LevelId, true);
+	EXPECT_FALSE(Actor->GetFolderId().IsValid());
+}
+
+TEST(FWorldOutlinerTreeSelectionTests, RoutesPointerKeyboardAndExpansionWithoutSelectionFeedback)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	using FId = FMonaListItemId;
+	using EMod = EKeyModFlags;
+	Tests::FActorEditorFixture Editor;
+	FLevelEditorContext Context;
+	Context.EditorHost = Editor.GetEditor();
+	Context.SynchronizeActiveWorld();
+	auto* Level = Context.GetLevel();
+	ASSERT_TRUE(Level);
+	auto* A = Level->SpawnActor<AActor>("Alpha");
+	auto* B = Level->SpawnActor<AActor>("Bravo");
+	auto* C = Level->SpawnActor<AActor>("Charlie");
+	ASSERT_TRUE(A && B && C);
+	const std::array Members{A};
+	const auto Folder = Context.GetActorEditor()->CreateActorFolder(*Level, {}, Members, {false});
+	ASSERT_TRUE(Folder.IsValid());
+	FWorldOutlinerHierarchy Source;
+	Source.Refresh(Level);
+	auto Tree = std::make_shared<MTreeView>(20.f, nullptr, [](FId, std::shared_ptr<MWidget>) {
+		auto Row = std::make_shared<MTableRowBase>();
+		Row->SetContent(std::make_shared<MTreeExpander>());
+		return Row;
+	});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({180, 200}, 1);
+	Root.SetContent(Tree);
+	auto Bridge = FWorldOutlinerTreeSelection::Bind(*Tree, Context, Source);
+	ASSERT_TRUE(Bridge);
+	auto Publish = [&] {
+		ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+		Root.Update();
+		Bridge->Synchronize(*Tree);
+	};
+	Publish();
+	const FId LevelId = Source.GetTreeSource()->GetRoots().front();
+	const FId FolderId{Source.FindFolderId(Folder)}, First{Source.FindId(A)}, Second{Source.FindId(B)}, Third{Source.FindId(C)};
+	auto& Selection = Context.GetMutableSelectionSet();
+	int Events = 0;
+	auto Handle = Selection.OnActorSelectionApplied.AddLambda([&](AActor*) { ++Events; });
+	auto Position = [&](FId Id, float X = 100.f) {
+		return FVector2f{X, 10.f + 20.f * Tree->GetItemsSource()->FindIndex(Id).value()};
+	};
+	auto Click = [&](FVector2f At, EMod Mods = EMod::None) {
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = At, .Mods = Mods}));
+		Root.Dispatch({.Type = EMonaInput::Up, .Position = At, .Mods = Mods});
+		Root.Update();
+	};
+	auto Highlighted = [&](FId Id) {
+		auto Row = std::dynamic_pointer_cast<MTableRowBase>(Tree->GetVisibleRow(Id));
+		return Row && Row->IsItemSelected();
+	};
+	Click(Position(First));
+	EXPECT_EQ(Selection.GetPrimarySelectedActor(), A);
+	EXPECT_EQ(Events, 1);
+	Click(Position(FolderId, 24.f));
+	EXPECT_FALSE(Tree->IsItemExpanded(FolderId));
+	EXPECT_TRUE(Selection.IsActorSelected(A));
+	EXPECT_TRUE(Tree->GetSelectedItems().empty());
+	Click(Position(FolderId, 24.f));
+	EXPECT_TRUE(Highlighted(First));
+	EXPECT_EQ(Events, 1);
+	Click(Position(Third), EMod::Control);
+	Click(Position(Third), EMod::Control);
+	EXPECT_FALSE(Selection.IsActorSelected(C));
+	Click(Position(Second), EMod::Control | EMod::Shift);
+	EXPECT_EQ(Events, 4);
+	EXPECT_FALSE(Selection.IsActorSelected(A));
+	EXPECT_TRUE(Selection.IsActorSelected(B));
+	EXPECT_TRUE(Selection.IsActorSelected(C));
+	EXPECT_EQ(Selection.GetPrimarySelectedActor(), B);
+
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Position(Second)}));
+	EXPECT_EQ(Events, 4);
+	Root.Dispatch({EMonaInput::Up, Position(Second)});
+	EXPECT_EQ(Events, 5);
+	EXPECT_EQ(Selection.GetSelectedActors().size(), 1u);
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Down}));
+	EXPECT_EQ(Selection.GetPrimarySelectedActor(), C);
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::A, .Mods = EMod::Control}));
+	EXPECT_EQ(Selection.GetSelectedActors().size(), 3u);
+	EXPECT_EQ(Events, 7);
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Up, .Mods = EMod::Control}));
+	EXPECT_EQ(Tree->GetSelection().GetSelectorItem(), Second);
+	EXPECT_EQ(Selection.GetSelectedActors().size(), 3u);
+	EXPECT_EQ(Events, 7);
+
+	Click(Position(FolderId));
+	EXPECT_TRUE(Highlighted(FolderId));
+	EXPECT_TRUE(Tree->GetSelectedItems().empty());
+	EXPECT_TRUE(Selection.GetSelectedActors().empty());
+	Click(Position(LevelId));
+	EXPECT_FALSE(Highlighted(FolderId));
+	EXPECT_TRUE(Highlighted(LevelId));
+	Click({100, 160});
+	EXPECT_FALSE(Highlighted(LevelId));
+	EXPECT_EQ(Events, 10);
+	Click(Position(FolderId));
+	Selection.SelectActor(C);
+	Bridge->Synchronize(*Tree);
+	EXPECT_FALSE(Highlighted(FolderId));
+	EXPECT_TRUE(Highlighted(Third));
+	EXPECT_EQ(Events, 12);
+
+	Source.SetFilter("Alpha");
+	Publish();
+	Click(Position(FolderId, 24.f));
+	EXPECT_TRUE(Tree->IsItemExpanded(FolderId));
+	EXPECT_EQ(Events, 12);
+	EXPECT_TRUE(Selection.IsActorSelected(C));
+	Bridge.reset();
+	Click(Position(First));
+	EXPECT_EQ(Events, 12);
+	Selection.OnActorSelectionApplied.Remove(Handle);
+}
+
+TEST(FWorldOutlinerTreeSelectionTests, ProjectsEditorSelectionWithoutFeedingRefreshBack)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	using EGesture = FWorldOutlinerTreeSelection::EGesture;
+	auto* World = NewObject<DWorld>(GetTransientPackage(), "OutlinerSelectionWorld");
+	World->InitWorld();
+	auto* Level = World->GetPersistentLevel();
+	auto* A = Level->SpawnActor<AActor>("First");
+	auto* B = Level->SpawnActor<AActor>("Second");
+	auto* C = Level->SpawnActor<AActor>("Third");
+	ASSERT_TRUE(A && B && C);
+	FLevelEditorContext Context;
+	Context.SynchronizeWorld(World);
+	auto& Selection = Context.GetMutableSelectionSet();
+	FWorldOutlinerHierarchy Source;
+	Source.Refresh(Level);
+	FWorldOutlinerTreeSelection Bridge(Selection, Source);
+	const FMonaListItemId First{Source.FindId(A)}, Second{Source.FindId(B)}, Third{Source.FindId(C)};
+	ASSERT_TRUE(A->AddInstanceComponent(DSceneComponent::StaticClass(), "RootA"));
+	ASSERT_TRUE(B->AddInstanceComponent(DSceneComponent::StaticClass(), "RootB"));
+	ASSERT_TRUE(B->AttachToActor(A));
+	ASSERT_EQ(Source.Refresh(Level), FWorldOutlinerHierarchy::ERefresh::Incremental);
+	const auto Snapshot = Source.GetTreeSource();
+	ASSERT_TRUE(Snapshot);
+	ASSERT_EQ(Snapshot->GetRoots().size(), 1u);
+	ASSERT_TRUE(Snapshot->IsBound());
+	ASSERT_TRUE(Snapshot->GetInfo(Second));
+	EXPECT_EQ(Snapshot->GetInfo(Second)->Parent, First);
+	auto Tree = std::make_shared<MTreeView>(20.f, Snapshot,
+		[](FMonaListItemId, std::shared_ptr<MWidget> Row) { return Row; });
+	Tree->SetSelectionMode(EMonaSelectionMode::Multi);
+	int Events = 0;
+	auto Handle = Selection.OnActorSelectionApplied.AddLambda([&](AActor*) { ++Events; });
+	Tree->SetOnSelectionChanged([&](const auto&, EMonaSelectInfo Info) {
+		if (Info == EMonaSelectInfo::Direct) EXPECT_FALSE(Bridge.Apply(*Tree, EGesture::Clear));
+	});
+	Selection.SelectActor(B);
+	Bridge.Synchronize(*Tree);
+	EXPECT_TRUE(Tree->IsItemExpanded(First));
+	EXPECT_TRUE(Tree->GetSelection().IsSelected(Second));
+	Tree->SetItemExpansion(First, false);
+	Bridge.Synchronize(*Tree);
+	EXPECT_FALSE(Tree->IsItemExpanded(First));
+	EXPECT_EQ(Selection.GetPrimarySelectedActor(), B);
+	EXPECT_EQ(Tree->GetSelection().GetSelectedCount(), 0);
+	EXPECT_FALSE(Bridge.Apply(*Tree, EGesture::Replace, Second));
+	Tree->SetItemExpansion(First, true);
+	Bridge.Synchronize(*Tree);
+	EXPECT_TRUE(Tree->GetSelection().IsSelected(Second));
+	EXPECT_EQ(Events, 1);
+	EXPECT_EQ(Source.Refresh(Level), FWorldOutlinerHierarchy::ERefresh::None);
+	EXPECT_EQ(Source.GetTreeSource(), Snapshot);
+	Source.SetFilter("Third");
+	EXPECT_FALSE(Bridge.Apply(*Tree, EGesture::Clear));
+	ASSERT_TRUE(Tree->RefreshTree(Source.GetTreeSource()));
+	Bridge.Synchronize(*Tree);
+	EXPECT_EQ(Selection.GetPrimarySelectedActor(), B);
+	EXPECT_EQ(Tree->GetSelection().GetSelectedCount(), 0);
+	Source.SetFilter({});
+	ASSERT_TRUE(Tree->RefreshTree(Source.GetTreeSource()));
+	Tree->SetItemExpansion(First, true);
+	Bridge.Synchronize(*Tree);
+	EXPECT_TRUE(Tree->GetSelection().IsSelected(Second));
+	Bridge.Apply(*Tree, EGesture::Toggle, Second);
+	Bridge.Apply(*Tree, EGesture::Range, Third);
+	Bridge.Synchronize(*Tree);
+	EXPECT_EQ(Events, 3);
+	EXPECT_EQ(Selection.GetPrimarySelectedActor(), C);
+	EXPECT_TRUE(Selection.IsActorSelected(B));
+	EXPECT_FALSE(Selection.IsActorSelected(A));
+	Tree->SetItemExpansion(First, false);
+	Bridge.Apply(*Tree, EGesture::SelectAll);
+	EXPECT_EQ(Selection.GetSelectedActors().size(), 2u);
+	EXPECT_FALSE(Selection.IsActorSelected(B));
+	Selection.SetSelectedActors({C, A, C, nullptr}, A);
+	EXPECT_EQ(Selection.GetSelectedActors().size(), 2u);
+	EXPECT_EQ(Selection.GetSelectedActors().front().Get(), C);
+	ASSERT_TRUE(Level->RemoveActor(A));
+	EXPECT_FALSE(Bridge.Apply(*Tree, EGesture::SelectAll));
+	Context.SynchronizeWorld(World);
+	Source.Refresh(Level);
+	ASSERT_TRUE(Tree->RefreshTree(Source.GetTreeSource()));
+	Bridge.Synchronize(*Tree);
+	EXPECT_EQ(Tree->GetSelection().GetSelectedCount(), 1);
+	EXPECT_TRUE(Tree->GetSelection().IsSelected(Third));
+	EXPECT_FALSE(Bridge.Apply(*Tree, EGesture::Replace, First));
+	EXPECT_EQ(Events, 5);
+	Selection.OnActorSelectionApplied.Remove(Handle);
+}
+
 TEST(FWorldOutlinerRangeSelectionTests, RangeUsesLastToggledActorEvenAfterDeselection)
 {
 	auto* World = Durin::NewObject<Durin::DWorld>(Durin::GetTransientPackage(), "RangeSelectionWorld");
@@ -1270,7 +2135,9 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 	bool bAllowStart = false;
 	int PrepareCalls = 0;
 	FPlayRequest LastRequest;
-	FPlayWorldCommands Commands(EditorHost, [&](FPlayRequest& Request)
+	FMonaInputBindingManager Registry;
+	FPlayWorldBindings Play(Registry);
+	FPlayWorldCommands Commands(EditorHost, Play, [&](FPlayRequest& Request)
 	{
 		++PrepareCalls;
 		LastRequest = Request;
@@ -1288,11 +2155,12 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 	IO.DeltaTime = 1.f / 60;
 	IO.IniFilename = nullptr;
 	IO.Fonts->Build();
-	auto Press = [&](ImGuiKey Key, bool bCtrl = false)
+	auto Press = [&](ImGuiKey Key, bool bCtrl = false, bool bEditing = false)
 	{
 		IO.AddKeyEvent(ImGuiMod_Ctrl, bCtrl);
 		IO.AddKeyEvent(Key, true);
 		ImGui::NewFrame();
+		IO.WantTextInput = bEditing;
 		Commands.ProcessShortcuts();
 		ImGui::EndFrame();
 		IO.AddKeyEvent(Key, false);
@@ -1302,7 +2170,13 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 	};
 
 	EXPECT_FALSE(Commands.Start());
+	ASSERT_TRUE(Registry.SetActiveChord(Play.Toggle, {EKey::F8}));
 	Press(ImGuiKey_F5);
+	EXPECT_EQ(PrepareCalls, 1);
+	Press(ImGuiKey_F8, false, true);
+	EXPECT_EQ(PrepareCalls, 1);
+	Press(ImGuiKey_F8);
+	ASSERT_TRUE(Registry.SetActiveChord(Play.Toggle, Play.Toggle->DefaultChord));
 	EXPECT_EQ(PrepareCalls, 2);
 	EXPECT_FALSE(EditorHost.IsPlaying());
 	Press(ImGuiKey_F5, true);

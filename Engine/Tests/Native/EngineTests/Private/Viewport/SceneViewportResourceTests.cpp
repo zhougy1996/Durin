@@ -8,6 +8,7 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
+#include "Editor/PlayWorldCommands.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/WeakObjectPtr.h"
 #include "MonaTestFixtures.h"
@@ -211,6 +212,148 @@ namespace Durin
 		EXPECT_EQ(Play.Get(), nullptr);
 	}
 
+	namespace
+	{
+		class FInputRecorder final : public Mona::FMonaEventHandler
+		{
+		public:
+			std::vector<EKey> Down, Up;
+			std::vector<uint32> Text;
+			std::vector<EMouseButton> Released;
+			int Wheels = 0;
+			int Losses = 0;
+
+			auto OnWindowFocused(const std::shared_ptr<FGenericWindow>&, bool bFocused) -> void override
+			{
+				if (!bFocused) ++Losses;
+			}
+			auto OnMouseUp(const std::shared_ptr<FGenericWindow>&, EMouseButton Button, FVector2d) -> bool override
+			{
+				Released.push_back(Button);
+				return true;
+			}
+			auto OnMouseWheel(const std::shared_ptr<FGenericWindow>&, double, double) -> bool override
+			{
+				++Wheels;
+				return true;
+			}
+
+			auto GetInputCapture(const std::shared_ptr<FGenericWindow>&) const -> Mona::FMonaInputCapture override { return {true, true}; }
+			auto OnKeyDown(const std::shared_ptr<FGenericWindow>&, EKey Key, EKeyModFlags, bool) -> bool override
+			{
+				Down.push_back(Key);
+				return true;
+			}
+			auto OnKeyUp(const std::shared_ptr<FGenericWindow>&, EKey Key, EKeyModFlags) -> bool override
+			{
+				Up.push_back(Key);
+				return true;
+			}
+			auto OnKeyChar(const std::shared_ptr<FGenericWindow>&, uint32 Codepoint) -> bool override
+			{
+				Text.push_back(Codepoint);
+				return true;
+			}
+		};
+	}
+
+	TEST_F(FSceneViewportResourceTests, EmbeddedCaptureHandsBackOnlyFreshPressesToEditor)
+	{
+		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		struct FRestoreApplication
+		{
+			std::shared_ptr<FGenericApplication> Previous = GApp;
+			~FRestoreApplication() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); }
+		} Restore;
+		class FHost final : public FGenericWindow
+		{
+		public:
+			auto IsFocused() const -> bool override { return true; }
+		};
+		Mona::FMonaApplication::Create();
+		auto& Application = Mona::FMonaApplication::Get();
+		Tests::FActorEditorFixture Fixture;
+		auto* Editor = Fixture.GetEditor();
+		ASSERT_TRUE(Editor->StartPlaySession({.SourceLevel = Fixture.GetWorld()->GetPersistentLevel(), .GameMode = nullptr}));
+		auto Game = std::make_unique<FInputRecorder>();
+		auto UI = std::make_unique<FInputRecorder>();
+		auto* Gameplay = Game.get();
+		auto* Immediate = UI.get();
+		Application.SetGameEventHandler(std::move(Game));
+		Application.SetMonaEventHandler(std::move(UI));
+		auto* Input = Application.GetMessageHandler();
+		const auto Host = std::make_shared<FHost>();
+		const auto Other = std::make_shared<FHost>();
+		const auto None = EKeyModFlags::None;
+		Input->OnWindowFocus(Host, true);
+		Editor->UpdateEmbeddedPlayMouseTarget(Host, true, false);
+		EXPECT_TRUE(Application.GetInputCapture(Host).bKeyboard);
+		Input->OnMouseWheel(Host, 0, 1);
+		EXPECT_EQ(Gameplay->Wheels, 0);
+		EXPECT_EQ(Immediate->Wheels, 1);
+		Input->OnMouseDown(Host, EMouseButton::Left, {}, None);
+		Editor->UpdateEmbeddedPlayMouseTarget(Host, true, true);
+		ASSERT_TRUE(Editor->IsPlayMouseCaptured());
+		EXPECT_EQ(Application.GetPointerCaptureWindow(), Host);
+		EXPECT_FALSE(Application.GetInputCapture(Host).bKeyboard);
+		EXPECT_FALSE(Application.GetInputCapture(Host).bMouse);
+		Input->OnMouseUp(Host, EMouseButton::Left, {});
+		EXPECT_EQ(Immediate->Released, (std::vector{EMouseButton::Left}));
+		Input->OnMouseWheel(Host, 0, 1);
+		EXPECT_EQ(Gameplay->Wheels, 1);
+		EXPECT_EQ(Immediate->Wheels, 1);
+		Input->OnKeyDown(Host, EKey::W, None, false);
+		Input->OnKeyChar(Host, 'w');
+		Input->OnMouseDown(Host, EMouseButton::Right, {}, None);
+		Input->OnKeyDown(Host, EKey::F6, None, false);
+		ASSERT_TRUE(Editor->IsPlaySessionPaused());
+		EXPECT_EQ(Host->GetCursorMode(), ECursorMode::Free);
+		EXPECT_FALSE(Editor->GetGameInputState().IsEnabled());
+		EXPECT_TRUE(Application.GetInputCapture(Host).bMouse);
+		for (auto Key : {EKey::W, EKey::F6})
+		{
+			Input->OnKeyDown(Host, Key, None, true);
+			Input->OnKeyUp(Host, Key, None);
+		}
+		Input->OnMouseUp(Host, EMouseButton::Right, {});
+		EXPECT_TRUE(Gameplay->Released.empty());
+		EXPECT_EQ(Immediate->Released.size(), 1u);
+		EXPECT_EQ(Gameplay->Down, (std::vector{EKey::W}));
+		EXPECT_EQ(Gameplay->Text, (std::vector<uint32>{'w'}));
+		EXPECT_TRUE(Immediate->Down.empty() && Immediate->Up.empty() && Immediate->Text.empty());
+		Input->OnKeyDown(Host, EKey::W, None, false);
+		Input->OnKeyUp(Host, EKey::W, None);
+		EXPECT_EQ(Immediate->Down, (std::vector{EKey::W}));
+		Editor->SetPlaySessionPaused(false);
+		Editor->UpdateEmbeddedPlayMouseTarget(Host, true, false);
+		EXPECT_FALSE(Editor->IsPlayMouseCaptured());
+		Editor->UpdateEmbeddedPlayMouseTarget(Host, true, true);
+		Input->OnWindowFocus(Other, true);
+		EXPECT_EQ(Application.GetFocusedWindow(), Other);
+		EXPECT_FALSE(Application.GetPointerCaptureWindow());
+		EXPECT_FALSE(Application.CaptureGameInput(Host));
+		Input->OnWindowFocus(Host, false);
+		EXPECT_EQ(Gameplay->Losses, 1);
+		Input->OnKeyDown(Host, EKey::F6, None, false);
+		EXPECT_FALSE(Editor->IsPlaySessionPaused());
+		Editor->UpdateEmbeddedPlayMouseTarget(Other, true, false);
+		EXPECT_EQ(Host->GetCursorMode(), ECursorMode::Free);
+		EXPECT_FALSE(Editor->IsPlayMouseCaptured());
+		Editor->UpdateEmbeddedPlayMouseTarget(Other, true, true);
+		Application.ReleaseGameInputCapture(Host);
+		EXPECT_EQ(Application.GetPointerCaptureWindow(), Other);
+		Editor->UpdateEmbeddedPlayMouseTarget(Other, false, false);
+		EXPECT_EQ(Editor->GetMouseCaptureState(), EMouseCaptureState::Suspended);
+		Editor->UpdateEmbeddedPlayMouseTarget(Other, true, false);
+		EXPECT_EQ(Editor->GetMouseCaptureState(), EMouseCaptureState::Released);
+		Editor->RequestStopPlaySession();
+		Editor->Tick(0.01f, false);
+		EXPECT_FALSE(Editor->IsPlaying());
+		Input->OnMouseWheel(Other, 0, 1);
+		EXPECT_EQ(Immediate->Wheels, 2);
+		EXPECT_EQ(Gameplay->Wheels, 2);
+	}
+
 	TEST_F(FSceneViewportResourceTests, PlayWindowFailureAndCloseLeaveEditorRegistered)
 	{
 		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
@@ -244,12 +387,26 @@ namespace Durin
 		EXPECT_EQ(Editor->GetMainSceneViewport(), Previous);
 		EXPECT_TRUE(World->GetCurrentLevel());
 		Application.DestroyWindowsImmediately();
+		FMonaInputBindingManager Registry;
+		FPlayWorldBindings Play(Registry);
+		FPlayWorldCommands Commands(*Editor, Play, [&](FPlayRequest& Out) {
+			Out = Request;
+			return true;
+		}, [](std::string Message) { ADD_FAILURE() << Message; });
+		ASSERT_TRUE(Registry.SetActiveChord(Play.Pause, {EKey::F9}));
 		RHI.bAllowWindow = true;
 		ASSERT_TRUE(Editor->StartPlaySession(Request, &Error)) << Error;
 		ASSERT_TRUE(Editor->IsPlayingInNewWindow());
 		ASSERT_TRUE(Editor->GetMainSceneViewport()->IsWindowBacked());
 		EXPECT_TRUE(World->GetCurrentLevel());
 		ASSERT_EQ(Application.GetWindows().size(), 1u);
+		auto* Input = Application.GetMessageHandler();
+		EXPECT_EQ(Commands.GetBindings().Pause->ActiveChord.Key, EKey::F6);
+		const auto First = Application.GetWindows().front()->GetNativeWindow();
+		Input->OnWindowFocus(First, true);
+		EXPECT_TRUE(Input->OnKeyDown(First, EKey::F6, EKeyModFlags::None, false));
+		EXPECT_TRUE(Editor->IsPlaySessionPaused());
+		Input->OnKeyUp(First, EKey::F6, EKeyModFlags::None);
 		Application.RequestDestroyWindow(Application.GetWindows().front());
 		Application.DestroyWindowsImmediately();
 		Editor->Tick(0.01f, false);
@@ -257,6 +414,58 @@ namespace Durin
 		EXPECT_EQ(Editor->GetWorld(), World);
 		EXPECT_EQ(Editor->GetMainSceneViewport(), Previous);
 		EXPECT_TRUE(World->GetCurrentLevel());
+
+		// Start through the workspace and rebind after the second native window exists.
+		EXPECT_EQ(Commands.GetBindings().Pause->ActiveChord.Key, EKey::F9);
+		ASSERT_TRUE(Commands.Start());
+		ASSERT_EQ(Application.GetWindows().size(), 1u);
+		const auto Native = Application.GetWindows().front()->GetNativeWindow();
+		auto Game = std::make_unique<FInputRecorder>();
+		auto UI = std::make_unique<FInputRecorder>();
+		auto* Gameplay = Game.get();
+		auto* Immediate = UI.get();
+		Application.SetGameEventHandler(std::move(Game));
+		Application.SetMonaEventHandler(std::move(UI));
+		Input->OnWindowFocus(Native, true);
+		ASSERT_TRUE(Registry.SetActiveChord(Play.Pause, {EKey::F8, EKeyModFlags::Control}));
+		auto Press = [&](EKey Key, EKeyModFlags Mods = EKeyModFlags::None) {
+			Input->OnKeyDown(Native, Key, Mods, false);
+			Input->OnKeyUp(Native, Key, Mods);
+		};
+		EXPECT_FALSE(Application.GetInputCapture(Native).bKeyboard);
+		Press(EKey::F6);
+		Press(EKey::F8);
+		Press(EKey::F7); // Disabled while running.
+		Press(EKey::Escape);
+		Press(EKey::W);
+		Input->OnKeyChar(Native, 'w');
+		EXPECT_EQ(Gameplay->Down, (std::vector{EKey::F6, EKey::F8, EKey::F7, EKey::Escape, EKey::W}));
+		EXPECT_EQ(Gameplay->Text, (std::vector<uint32>{'w'}));
+		EXPECT_FALSE(Editor->IsPlaySessionPaused());
+		Input->OnWindowFocus(Native, false);
+		Press(EKey::F8, EKeyModFlags::Control);
+		EXPECT_FALSE(Editor->IsPlaySessionPaused());
+		Input->OnWindowFocus(Native, true);
+		Input->OnWindowFocus(First, true); // A late gain must not steal the new route.
+		Input->OnKeyDown(First, EKey::F6, EKeyModFlags::None, false);
+		EXPECT_FALSE(Editor->IsPlaySessionPaused());
+		Input->OnKeyDown(Native, EKey::F8, EKeyModFlags::Control, false);
+		ASSERT_TRUE(Editor->IsPlaySessionPaused());
+		Input->OnKeyDown(Native, EKey::F8, EKeyModFlags::None, true);
+		Input->OnKeyUp(Native, EKey::F8, EKeyModFlags::None);
+		Press(EKey::F7);
+		EXPECT_TRUE(Editor->IsPlaySessionPaused());
+		Commands.TogglePause();
+		EXPECT_FALSE(Editor->IsPlaySessionPaused());
+		Press(EKey::F5, EKeyModFlags::Control);
+		EXPECT_TRUE(Editor->IsPlaying());
+		EXPECT_EQ(Gameplay->Down.size(), 5u);
+		EXPECT_EQ(Gameplay->Up.size(), 6u); // Physical release after focus loss.
+		EXPECT_TRUE(Immediate->Down.empty() && Immediate->Up.empty() && Immediate->Text.empty());
+		Editor->Tick(0.01f, false);
+		EXPECT_FALSE(Editor->IsPlaying());
+		Application.DestroyWindowsImmediately();
+		EXPECT_EQ(Editor->GetMainSceneViewport(), Previous);
 	}
 
 	TEST_F(FSceneViewportResourceTests, PresentationQuerySharesCurrentWindowReceiptsWithoutPreparingOrResizing)

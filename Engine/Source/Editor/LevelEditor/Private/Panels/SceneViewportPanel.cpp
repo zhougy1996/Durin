@@ -15,6 +15,8 @@
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "Workspace/LevelEditorContext.h"
+#include "Workspace/LevelEditorCommands.h"
+#include "MonaImGuiCommands.h"
 #include "Workspace/LevelEditorWorkspace.h"
 #include "Math/Operations.h"
 #include "Math/Vector.h"
@@ -45,17 +47,19 @@ namespace Durin::LevelEditor
 
 	} // namespace
 
-	FSceneViewportPanel::FSceneViewportPanel(ILevelEditor& InLevelEditor, FLevelEditorContext& Context, std::function<bool()> FinishEdits)
+	FSceneViewportPanel::FSceneViewportPanel(ILevelEditor& InLevelEditor, FLevelEditorContext& Context,
+		const std::shared_ptr<const FLevelEditorCommands>& InCommands, std::function<bool()> FinishEdits)
 		: LevelEditor(InLevelEditor)
 		, EditorOwner(Context.EditorHost)
 		, EditModeManager(GLevelEditorModeTools(*Context.EditorHost))
-		, PlayCommands(*Context.EditorHost,
+		, PlayCommands(*Context.EditorHost, InCommands->Play,
 			[this, &Context, FinishEdits = std::move(FinishEdits)](FPlayRequest& Request) {
 				return PreparePlayRequest(Context, FinishEdits, Request);
 			},
 			[&Context](std::string Error) { Context.SetError(std::move(Error)); })
 	{
 		ViewportClient = std::make_unique<FLevelEditorViewportClient>();
+		ViewportClient->BindCommands(InCommands);
 		ViewportClient->SetEditorOwner(Context.EditorHost);
 		ViewportToolbar = std::make_unique<FViewportToolbar>();
 		ViewportWidget = std::make_shared<MViewport>();
@@ -656,17 +660,22 @@ namespace Durin::LevelEditor
 		Input.bMoveRight = ImGui::IsKeyDown(ImGuiKey_D);
 		Input.bMoveDown = ImGui::IsKeyDown(ImGuiKey_Q);
 		Input.bMoveUp = ImGui::IsKeyDown(ImGuiKey_E);
-		Input.bFocusSelection = ImGui::IsKeyPressed(ImGuiKey_F, false);
-		Input.bCancel = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-		const bool bGizmoShortcutAllowed = Input.bHovered && Input.bFocused && !Input.bWantTextInput && !Input.bRightMouseDown && !Input.bMiddleMouseDown && !Input.bAlt;
-		if (bGizmoShortcutAllowed && !GUndo)
+		const bool bPopupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+		const bool bDragging = ViewportClient->GetTransformGizmo().IsDragging();
+		if (auto Commands = ViewportClient->GetCommands(); Commands && !Input.bWantTextInput && !bPopupOpen)
 		{
-			auto& Gizmo = ViewportClient->GetTransformGizmo();
-			if (ImGui::IsKeyPressed(ImGuiKey_W, false)) Gizmo.SetMode(ETransformGizmoMode::Translate);
-			if (ImGui::IsKeyPressed(ImGuiKey_E, false)) Gizmo.SetMode(ETransformGizmoMode::Rotate);
-			if (ImGui::IsKeyPressed(ImGuiKey_R, false)) Gizmo.SetMode(ETransformGizmoMode::Scale);
+			Input.bCancel = (Input.bFocused || bDragging) && MonaImGui::IsCommandPressed(Commands->Cancel);
+			if (Input.bCancel && !bDragging && ViewportClient->IsCapturingBuffers())
+			{
+				ViewportClient->CancelBufferCapture();
+				Input.bCancel = false;
+			}
+			if (Input.bFocused && !bDragging && !GUndo && !Input.bRightMouseDown && !Input.bMiddleMouseDown && !Input.bAlt)
+			{
+				Input.bFocusSelection = MonaImGui::IsCommandPressed(Commands->FocusSelection);
+				if (Input.bHovered) Input.PressedKeys = MonaImGui::GetPressedKeys();
+			}
 		}
-		if (bGizmoShortcutAllowed) Input.PressedKeys = MonaImGui::GetPressedKeys();
 		const ImVec2 ViewportMin = ImGui::GetItemRectMin();
 		const ImVec2 ViewportMax = ImGui::GetItemRectMax();
 		const ImVec2 MousePosition = ImGui::GetMousePos();
@@ -674,7 +683,6 @@ namespace Durin::LevelEditor
 		Input.ViewportSize = {ViewportMax.x - ViewportMin.x, ViewportMax.y - ViewportMin.y};
 		const bool bToolbarHovered = ImGui::IsMouseHoveringRect(ToolbarLayout.BackgroundMin, ToolbarLayout.BackgroundMax)
 			|| ImGui::IsMouseHoveringRect(ToolbarLayout.PlayBackgroundMin, ToolbarLayout.PlayBackgroundMax);
-		const bool bPopupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
 		if (bToolbarHovered || bPopupOpen) Input.bLeftMousePressed = false;
 		DTransactor* Transactions = Context.EditorHost != nullptr ? Context.EditorHost->GetTransactor() : nullptr;
 		// Let the handle claim an Alt press before camera navigation starts orbiting.
@@ -683,7 +691,9 @@ namespace Durin::LevelEditor
 			&& Input.bHovered && !Input.bAlt && !Input.bWantTextInput;
 		if (bInspect) Input.bLeftMousePressed = false;
 		const bool bRouteAltPress = !bOverview && Input.bAlt && Input.bLeftMousePressed;
-		if (!bRouteAltPress) ViewportClient->Update(Context.GetLevel(), Context.GetPrimarySelectedActor(), Input);
+		// Select mode frames component targets. Do not frame their owning Actor first.
+		auto* ActorToFrame = Context.ElementSelection.GetElements().empty() ? Context.GetPrimarySelectedActor() : nullptr;
+		if (!bRouteAltPress) ViewportClient->Update(Context.GetLevel(), ActorToFrame, Input);
 		if (Input.bFocusSelection && !Input.bWantTextInput
 			&& Context.GetPrimarySelectedActor() != nullptr && SceneViewport)
 			SceneViewport->RequestHistoryReset();
@@ -693,7 +703,6 @@ namespace Durin::LevelEditor
 		if (!FLevelEditorViewportClient::ResolveViewportExtent(Input.ViewportSize, ViewWidth, ViewHeight)
 			|| !ViewportClient->BuildViewMatrices(ViewWidth, ViewHeight, SceneView)) return;
 		ViewportClient->UpdateBufferCapture(ViewWidth, ViewHeight);
-		if (Input.bCancel) ViewportClient->CancelBufferCapture();
 		if (bInspect)
 		{
 			const auto& Settings = ViewportClient->GetViewSettings();
@@ -729,7 +738,7 @@ namespace Durin::LevelEditor
 		Input.bRequestSelection = Input.bHovered && Input.bLeftMousePressed && !Input.bAlt && !Input.bWantTextInput && !bToolbarHovered && !bPopupOpen;
 		if (Input.bRequestSelection) ImGui::SetWindowFocus();
 		EditModeManager.Tick(LevelEditor, *ViewportClient, SceneView, Input, Transactions);
-		if (bRouteAltPress) ViewportClient->Update(Context.GetLevel(), Context.GetPrimarySelectedActor(), Input);
+		if (bRouteAltPress) ViewportClient->Update(Context.GetLevel(), nullptr, Input);
 		if (ViewportClient->GetTransformGizmo().IsDragging())
 		{
 			Input.bLeftMousePressed = false;

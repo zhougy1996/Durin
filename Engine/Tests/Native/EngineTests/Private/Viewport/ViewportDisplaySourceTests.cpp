@@ -3671,6 +3671,7 @@ TEST(FMonaSurfaceTests, NativeDpiUnifiesLayoutTextClippingAndInput)
 	struct FWindow final : FTestClientAreaWindow
 	{
 		float Dpi = 1.25f;
+		auto IsVisible() const -> bool override { return true; }
 		auto GetDpiScale() const -> float override { return Dpi; }
 		auto GetWindowSize() const -> FIntPoint override { return {400, 100}; }
 		auto GetViewportSize() const -> FIntPoint override { return GetWindowSize(); }
@@ -3748,6 +3749,271 @@ TEST(FMonaSurfaceTests, NativeDpiUnifiesLayoutTextClippingAndInput)
 }
 #endif
 
+TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeometry)
+{
+	using namespace Durin;
+	struct FWindow final : FTestClientAreaWindow
+	{
+		bool Visible = true, Hovered = false;
+		FIntPoint Origin{-160, 40};
+		FVector2d Cursor{};
+		float Scale = 1;
+		auto GetWindowPosition() const -> FIntPoint override { return Origin; }
+		auto GetWindowSize() const -> FIntPoint override { return {200, 120}; }
+		auto GetDpiScale() const -> float override { return Scale; }
+		auto GetCursorPosition() const -> FVector2d override { return Cursor; }
+		auto IsVisible() const -> bool override { return Visible; }
+		auto IsHovered() const -> bool override { return Hovered; }
+	};
+	struct FProbe final : MBox
+	{
+		FProbe() : MBox({200, 120}, 1) {}
+		FMonaInput Last;
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			Last = Event;
+			return {.bHandled = true, .bCapture = Event.Type == EMonaInput::Down};
+		}
+	};
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	struct FRestore
+	{
+		bool PreviousExit = GIsRequestingExit;
+		~FRestore() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+	} Restore;
+	if (!GIsGameThreadIdInitialized)
+	{
+		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+		GIsGameThreadIdInitialized = true;
+	}
+	Mona::FMonaApplication::Create();
+	auto& App = Mona::FMonaApplication::Get();
+	auto* Input = App.GetMessageHandler();
+	auto A = std::make_shared<FWindow>();
+	auto B = std::make_shared<FWindow>();
+	B->Origin = {-60, 40};
+	B->Scale = 2;
+	auto Parent = std::make_shared<MWindow>();
+	auto Child = std::make_shared<MWindow>();
+	auto Left = std::make_shared<FProbe>();
+	auto Right = std::make_shared<FProbe>();
+	Parent->SetNativeWindow(A);
+	Child->SetNativeWindow(B);
+	ASSERT_TRUE(Parent->SetContent(Left));
+	ASSERT_TRUE(Child->SetContent(Right));
+	ASSERT_TRUE(App.AddSurfaceWindow(Parent, [](Mona::FSurfacePacket) {}));
+	ASSERT_TRUE(App.AddSurfaceWindow(Child, [](Mona::FSurfacePacket) {}));
+	Parent->AddChildWindow(Child);
+	const FVector2d Overlap{-40, 60};
+	auto Hit = App.LocateWindowUnderMouse(Overlap);
+	ASSERT_EQ(Hit.Window, Child);
+	ASSERT_FALSE(Hit.Path.empty());
+	EXPECT_EQ(Hit.Path.front().Widget, Right);
+	EXPECT_EQ(Hit.ClientPosition, FVector2d(20, 20));
+	EXPECT_FALSE(App.LocateWindowUnderMouse({140, 60}).Window);
+	A->Hovered = true;
+	A->Cursor = {120, 20};
+	EXPECT_EQ(App.LocateWindowUnderMouse(Overlap).Window, Parent);
+	A->Hovered = false;
+	B->bMinimized = true;
+	EXPECT_EQ(App.LocateWindowUnderMouse(Overlap).Window, Parent);
+	B->bMinimized = false;
+	B->Visible = false;
+	EXPECT_EQ(App.LocateWindowUnderMouse(Overlap).Window, Parent);
+	Input->OnMouseMove(B, {20, 20});
+	EXPECT_FALSE(Left->IsHovered());
+	B->Visible = true;
+
+	Input->OnWindowFocus(A, true);
+	Input->OnMouseMove(A, {10, 10});
+	EXPECT_TRUE(Left->IsHovered());
+	Input->OnMouseMove(A, {120, 20});
+	EXPECT_FALSE(Left->IsHovered());
+	EXPECT_TRUE(Right->IsHovered());
+	EXPECT_EQ(Right->Last.DesktopPosition, Overlap);
+#if defined(_WIN32)
+	EXPECT_EQ(Right->Last.GetLocalPosition(), FVector2f(10, 10));
+#else
+	EXPECT_EQ(Right->Last.GetLocalPosition(), FVector2f(20, 20));
+#endif
+	EXPECT_EQ(App.GetFocusedWindow(), A);
+	Input->OnMouseDown(A, EMouseButton::Left, {10, 10});
+	ASSERT_EQ(App.GetPointerCaptureWindow(), A);
+	Input->OnMouseMove(B, {20, 20});
+	EXPECT_TRUE(Left->Last.bPointerOccluded);
+	EXPECT_EQ(Left->Last.Position, FVector2f(120, 20));
+	Input->OnMouseMove(B, {120, 20});
+	EXPECT_EQ(Left->Last.Position, FVector2f(220, 20));
+	EXPECT_EQ(Left->Last.DesktopPosition, FVector2d(60, 60));
+	EXPECT_EQ(App.LocateWindowUnderMouse({60, 60}).Window, Child);
+	Input->OnMouseUp(B, EMouseButton::Left, {120, 20});
+	EXPECT_EQ(Left->Last.Type, EMonaInput::Up);
+	EXPECT_FALSE(App.GetPointerCaptureWindow());
+
+	auto Blocker = std::make_shared<MWindow>();
+	Blocker->SetNativeWindow(std::make_shared<FWindow>());
+	App.AddWindow(Blocker, false);
+	auto Blocked = App.LocateWindowUnderMouse(Overlap);
+	EXPECT_EQ(Blocked.Window, Blocker);
+	EXPECT_TRUE(Blocked.Path.empty());
+	App.RequestDestroyWindow(Blocker);
+	EXPECT_EQ(App.LocateWindowUnderMouse(Overlap).Window, Child);
+	Input->OnWindowMoved(B, 300, 200);
+	EXPECT_EQ(App.LocateWindowUnderMouse(Overlap).Window, Parent);
+	EXPECT_EQ(App.LocateWindowUnderMouse({320, 220}).Window, Child);
+	App.RequestDestroyWindow(Child);
+	EXPECT_FALSE(App.LocateWindowUnderMouse({320, 220}).Window);
+}
+
+TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)
+{
+	using namespace Durin;
+	struct FWindow final : FTestClientAreaWindow
+	{
+		int32 X = -200;
+		auto GetWindowPosition() const -> FIntPoint override { return {X, 10}; }
+		auto GetWindowSize() const -> FIntPoint override { return {160, 100}; }
+		auto GetDpiScale() const -> float override { return X < 0 ? 1.f : 2.f; }
+		auto IsVisible() const -> bool override { return true; }
+	};
+	struct FOperation final : FMonaDragDropOperation
+	{
+		std::vector<EMonaDropResult> Results;
+		int Moves = 0;
+		auto OnDragged(const FMonaInput&, bool) -> void override { ++Moves; }
+		auto OnDrop(EMonaDropResult Result, const FMonaInput&) -> void override { Results.push_back(Result); }
+	};
+	struct FProbe final : MBox
+	{
+		FProbe() : MBox({160, 100}, 1) {}
+		std::shared_ptr<FOperation> Operation;
+		int Enters = 0, Leaves = 0, Overs = 0, Drops = 0;
+		FMonaInput Last;
+		std::function<void()> OnCommit, OnLeave;
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bDetectDrag = true};
+			if (Event.Type != EMonaInput::DragDetected) return {};
+			Operation = std::make_shared<FOperation>();
+			return {.bHandled = true, .DragDrop = Operation};
+		}
+		auto OnDragEnter(const FMonaDragDropEvent&) -> void override { ++Enters; }
+		auto OnDragLeave(const FMonaDragDropEvent& Event) -> void override
+		{
+			++Leaves;
+			Last = Event.Pointer;
+			if (OnLeave) OnLeave();
+		}
+		auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override
+		{
+			++Overs;
+			Last = Event.Pointer;
+			return Event.GetOperationAs<FOperation>() != nullptr;
+		}
+		auto OnDrop(const FMonaDragDropEvent& Event) -> bool override
+		{
+			++Drops;
+			Last = Event.Pointer;
+			if (OnCommit) OnCommit();
+			return true;
+		}
+		using MWidget::IsDragOverHandler;
+	};
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	struct FRestore
+	{
+		bool PreviousExit = GIsRequestingExit;
+		~FRestore() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+	} Restore;
+	if (!GIsGameThreadIdInitialized)
+	{
+		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+		GIsGameThreadIdInitialized = true;
+	}
+	Mona::FMonaApplication::Create();
+	auto& App = Mona::FMonaApplication::Get();
+	auto* Input = App.GetMessageHandler();
+	auto A = std::make_shared<FWindow>();
+	auto B = std::make_shared<FWindow>();
+	B->X = 0;
+	auto Source = std::make_shared<MWindow>();
+	auto Destination = std::make_shared<MWindow>();
+	auto Left = std::make_shared<FProbe>();
+	auto Right = std::make_shared<FProbe>();
+	Source->SetNativeWindow(A);
+	Destination->SetNativeWindow(B);
+	ASSERT_TRUE(Source->SetContent(Left));
+	ASSERT_TRUE(Destination->SetContent(Right));
+	ASSERT_TRUE(App.AddSurfaceWindow(Source, [](Mona::FSurfacePacket) {}));
+	ASSERT_TRUE(App.AddSurfaceWindow(Destination, [](Mona::FSurfacePacket) {}));
+	Input->OnWindowFocus(A, true);
+	auto Begin = [&] {
+		Input->OnMouseDown(A, EMouseButton::Left, {10, 10});
+		Input->OnMouseMove(A, {220, 20});
+		EXPECT_TRUE(App.IsDragDropping());
+		EXPECT_EQ(App.GetPointerCaptureWindow(), A);
+		EXPECT_EQ(App.GetFocusedWindow(), A);
+		return Left->Operation;
+	};
+	auto First = Begin();
+	ASSERT_TRUE(First);
+	EXPECT_EQ(First->Moves, 1);
+	Input->OnMouseCaptureLost(B);
+	EXPECT_TRUE(App.IsDragDropping());
+	EXPECT_EQ(Left->Enters, 0);
+	EXPECT_EQ(Right->Overs, 1);
+	EXPECT_TRUE(Right->IsDragOverHandler());
+	EXPECT_EQ(Right->Last.DesktopPosition, FVector2d(20, 30));
+#if defined(_WIN32)
+	EXPECT_EQ(Right->Last.GetLocalPosition(), FVector2f(10, 10));
+#endif
+	Input->OnMouseMove(B, {-180, 20});
+	EXPECT_EQ(Right->Leaves, 1);
+	EXPECT_EQ(Right->Last.DesktopPosition, FVector2d(-180, 30));
+	EXPECT_EQ(Left->Enters, 1);
+	EXPECT_FALSE(Right->IsDragOverHandler());
+	Right->OnCommit = [&] {
+		EXPECT_FALSE(App.IsDragDropping());
+		App.CancelDragDrop();
+		Input->OnMouseCaptureLost(A);
+	};
+	Input->OnMouseUp(A, EMouseButton::Left, {240, 20});
+	EXPECT_EQ(Right->Last.DesktopPosition, FVector2d(40, 30));
+	EXPECT_EQ(First->Results, (std::vector{EMonaDropResult::Accepted}));
+	EXPECT_FALSE(App.GetPointerCaptureWindow());
+
+	auto Miss = Begin();
+	ASSERT_TRUE(Miss);
+	Input->OnMouseUp(A, EMouseButton::Left, {180, 20});
+	EXPECT_EQ(Miss->Results, (std::vector{EMonaDropResult::Rejected}));
+
+	auto Interrupted = Begin();
+	ASSERT_TRUE(Interrupted);
+	Right->OnLeave = [&] { App.CancelDragDrop(); };
+	Input->OnMouseUp(B, EMouseButton::Left, {-180, 20});
+	Right->OnLeave = {};
+	EXPECT_EQ(Interrupted->Results, (std::vector{EMonaDropResult::Cancelled}));
+	EXPECT_FALSE(App.IsDragDropping());
+	for (int Cause = 0; Cause < 4; ++Cause)
+	{
+		auto Cancelled = Begin();
+		ASSERT_TRUE(Cancelled);
+		switch (Cause)
+		{
+		case 0: Input->OnKeyDown(A, EKey::Escape, EKeyModFlags::None, false); break;
+		case 1: Input->OnMouseCaptureLost(A); break;
+		case 2: Input->OnWindowFocus(A, false); Input->OnWindowFocus(A, true); break;
+		case 3: App.RequestDestroyWindow(Destination); break;
+		}
+		EXPECT_FALSE(App.IsDragDropping());
+		EXPECT_EQ(Cancelled->Results, (std::vector{EMonaDropResult::Cancelled}));
+	}
+	EXPECT_EQ(Left->Enters, Left->Leaves);
+	EXPECT_EQ(Right->Enters, Right->Leaves);
+	EXPECT_EQ(Right->Drops, 1);
+	EXPECT_EQ(Left->Drops, 0);
+}
+
 TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 {
 	using namespace Durin;
@@ -3757,6 +4023,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto OnStyleChanged() -> void override { SetColor(FMonaStyleSet::Resolve(GetStyleSet()).Label.Text.Foreground); }
 		int Begins = 0, Ends = 0, Losses = 0, Escapes = 0;
+		std::function<void()> OnLoss;
 		EKeyModFlags DownMods = EKeyModFlags::None;
 		std::vector<uint32> Characters;
 		auto OnInput(const FMonaInput& Event) -> FMonaReply override
@@ -3776,7 +4043,11 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 				return {.bHandled = true, .bRelease = true};
 			}
 			if (Event.Type == EMonaInput::Up) ++Ends;
-			if (Event.Type == EMonaInput::CaptureLost) ++Losses;
+			if (Event.Type == EMonaInput::CaptureLost)
+			{
+				++Losses;
+				if (OnLoss) OnLoss();
+			}
 			return {.bHandled = true};
 		}
 	};
@@ -3826,7 +4097,11 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	auto* Immediate = UI.get();
 	App.SetMonaEventHandler(std::move(UI));
 
-	auto Native = std::make_shared<FTestClientAreaWindow>();
+	struct FVisibleWindow final : FTestClientAreaWindow
+	{
+		auto IsVisible() const -> bool override { return true; }
+	};
+	auto Native = std::make_shared<FVisibleWindow>();
 	auto Window = std::make_shared<MWindow>();
 	Window->SetNativeWindow(Native);
 	auto Probe = std::make_shared<FProbe>();
@@ -3881,10 +4156,12 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	EXPECT_TRUE(App.GetInputCapture(Native).bMouse);
 	EXPECT_TRUE(Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10}, EKeyModFlags::Shift));
 	EXPECT_EQ(Probe->DownMods, EKeyModFlags::Shift);
+	EXPECT_EQ(App.GetPointerCaptureWindow(), Native);
 	EXPECT_TRUE(Handler->OnMouseUp(Native, EMouseButton::Left, {-10, -10}));
 	Handler->OnMouseCaptureLost(Native);
 	EXPECT_EQ(Probe->Begins, 1);
 	EXPECT_EQ(Probe->Ends, 1);
+	EXPECT_FALSE(App.GetPointerCaptureWindow());
 	Handler->OnMouseMove(Native, {10, 10});
 	EXPECT_TRUE(Probe->IsHovered());
 	Handler->OnMouseLeave(Native);
@@ -3903,7 +4180,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	EXPECT_EQ(Probe->Characters, (std::vector<uint32>{0x1f680}));
 	EXPECT_EQ(Immediate->Characters + Gameplay->Characters, 0);
 	EXPECT_TRUE(Handler->OnKeyChar(Legacy->GetNativeWindow(), 'a'));
-	EXPECT_EQ(Gameplay->Characters, 1);
+	EXPECT_EQ(Gameplay->Characters, 0);
 	EXPECT_EQ(Immediate->Characters, 0);
 	Handler->OnKeyDown(Native, EKey::Escape, EKeyModFlags::Control, true);
 	Handler->OnKeyUp(Native, EKey::Escape, EKeyModFlags::None);
@@ -3917,11 +4194,34 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	Handler->OnWindowFocus(Native, false);
 	EXPECT_EQ(Probe->Losses, 1);
 	Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10});
+	Probe->OnLoss = [&] { Handler->OnWindowFocus(Direct->GetNativeWindow(), true); };
+	Handler->OnWindowFocus(Legacy->GetNativeWindow(), true);
+	EXPECT_EQ(App.GetFocusedWindow(), Direct->GetNativeWindow());
+	EXPECT_EQ(App.GetActiveTopLevelWindow(), Direct);
+	EXPECT_FALSE(App.GetPointerCaptureWindow());
+	EXPECT_TRUE(Handler->OnKeyChar(Direct->GetNativeWindow(), 'a'));
+	EXPECT_EQ(Gameplay->Characters, 1);
+	EXPECT_EQ(Immediate->Characters, 0);
+	Direct->GetNativeWindow()->SetCursorMode(ECursorMode::Captured);
+	EXPECT_EQ(App.GetPointerCaptureWindow(), Direct->GetNativeWindow());
+	Direct->GetNativeWindow()->SetCursorMode(ECursorMode::Free);
+	Probe->OnLoss = {};
+	Handler->OnWindowFocus(Native, true);
+	Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10});
+	Handler->OnWindowResize(Native, 0, 0, true);
+	EXPECT_FALSE(App.GetFocusedWindow());
+	EXPECT_FALSE(App.GetPointerCaptureWindow());
+	Handler->OnWindowResize(Native, 960, 720, false);
+	Handler->OnWindowFocus(Native, true);
+	Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10});
 	App.PrepareSurfaces();
 	App.RequestDestroyWindow(Window);
 	App.SubmitSurfaces();
 	EXPECT_EQ(Submits, 2);
-	EXPECT_EQ(Probe->Losses, 2);
+	EXPECT_EQ(Probe->Losses, 4);
+	EXPECT_FALSE(App.GetPointerCaptureWindow());
+	Handler->OnWindowFocus(Native, true);
+	EXPECT_FALSE(App.GetFocusedWindow());
 	EXPECT_FALSE(Window->IsRetainedSurface());
 	EXPECT_FALSE(App.SetSurfaceStyleSet(Window, {}));
 }

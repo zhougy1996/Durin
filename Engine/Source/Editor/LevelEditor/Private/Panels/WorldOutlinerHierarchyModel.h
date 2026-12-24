@@ -10,8 +10,8 @@ namespace Durin::LevelEditor
 	{
 	public:
 		static constexpr uint32 InvalidNodeIndex = ~uint32{0};
-		using FKey = std::variant<const void*, FGuid>;
-		static constexpr FKey LevelRootKey{};
+		using FKey = std::variant<uint64, FGuid>;
+		static constexpr FKey LevelRootKey{uint64{0}};
 
 		// Carries the stable identity and display metadata needed to build one hierarchy node.
 		struct FInput
@@ -34,6 +34,8 @@ namespace Durin::LevelEditor
 
 		auto Reset() -> void;
 		auto Rebuild(std::span<const FInput> Inputs) -> void;
+		// Supply one operation per actor or folder key. False requires a full rebuild before the next read.
+		auto ApplyChanges(std::span<const FKey> Removed, std::span<const FInput> Changed) -> bool;
 		auto SetFilter(std::string_view Filter) -> void;
 		auto IsExpanded(const FKey& Key) const -> bool;
 		auto SetExpanded(const FKey& Key, bool bExpanded) -> void;
@@ -43,14 +45,29 @@ namespace Durin::LevelEditor
 		auto GetRootNodeIndices() const -> std::span<const uint32> { return RootNodeIndices; }
 		auto GetFilter() const -> const std::string& { return CachedFilter; }
 		auto Contains(const FKey& Key) const -> bool;
+		auto FindIndex(const FKey& Key) const -> uint32
+		{
+			const auto It = KeyToNode.find(Key);
+			return It == KeyToNode.end() ? InvalidNodeIndex : It->second;
+		}
+		auto Position(const FKey& Key) const -> std::pair<uint32, uint32>;
+		const auto& GetExpansionOverrides() const { return RowExpansion; }
 		auto IsNodeVisible(uint32 NodeIndex) const -> bool;
+		auto GetFilterBranches() const -> std::span<const uint32> { return FilterBranches; }
+		auto HasVisibleChildren(uint32 Index) const -> bool
+		{
+			return CachedFilter.empty() ? !Nodes[Index].Children.empty() : FilterVisibility[Index] == Ancestor;
+		}
 
 	private:
+		auto RefreshVisibility() -> void;
 		std::vector<FNode> Nodes;
 		std::vector<uint32> RootNodeIndices;
 		std::unordered_map<FKey, uint32> KeyToNode;
 		std::unordered_map<FKey, bool> RowExpansion;
+		enum : uint8 { Visible = 1, Ancestor = 2 };
 		std::vector<uint8> FilterVisibility;
+		std::vector<uint32> FilterBranches;
 		std::string CachedFilter;
 	};
 } // namespace Durin::LevelEditor

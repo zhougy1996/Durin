@@ -8,6 +8,8 @@
 
 #include "Editor/EditorEngine.h"
 #include "Transactions/Transactor.h"
+#include "Transactions/Transaction.h"
+#include "Workspace/LevelEditorCommands.h"
 #include "EditorModeManager.h"
 #include "Collision/CollisionTypes.h"
 #include "Components/ActorComponent.h"
@@ -189,6 +191,26 @@ namespace Durin::LevelEditor
 		FSceneViewExtensions::UnregisterExtension(OverlayExtension);
 		TransformGizmo->Shutdown();
 	}
+	auto FLevelEditorViewportClient::BindCommands(const std::shared_ptr<const FLevelEditorCommands>& InCommands) -> void
+	{
+		Commands = InCommands;
+		auto& Actions = GizmoActions.emplace();
+		if (!InCommands) return;
+		auto Bind = [&](const FMonaUICommand& Command, ETransformGizmoMode Mode) {
+			Actions.MapAction(Command, {
+				[this, Mode] { GetTransformGizmo().SetMode(Mode); },
+				[this] { return !GUndo && !GetTransformGizmo().IsDragging(); }});
+		};
+		Bind(InCommands->Translate, ETransformGizmoMode::Translate);
+		Bind(InCommands->Rotate, ETransformGizmoMode::Rotate);
+		Bind(InCommands->Scale, ETransformGizmoMode::Scale);
+	}
+
+	auto FLevelEditorViewportClient::TryGizmoCommand(const FMonaUICommand& Command) -> bool
+	{
+		return GizmoActions && GizmoActions->TryExecuteAction(Command);
+	}
+
 	auto FLevelEditorViewportClient::SetEditorOwner(DEditorEngine* Editor) -> void { EditorOwner = Editor; }
 
 	auto FLevelEditorViewportClient::CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool

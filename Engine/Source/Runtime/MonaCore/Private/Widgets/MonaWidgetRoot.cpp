@@ -1,4 +1,5 @@
 #include "Widgets/MonaWidgetRoot.h"
+#include "MonaEventRouter.h"
 
 namespace Durin
 {
@@ -75,86 +76,114 @@ namespace Durin
 		if (bTraversing || PixelScale <= 0 || !std::isfinite(PixelScale)
 			|| LogicalExtent.x < 0 || LogicalExtent.y < 0
 			|| !std::isfinite(LogicalExtent.x) || !std::isfinite(LogicalExtent.y)) return false;
-		if (Extent != LogicalExtent || Scale != PixelScale)
+		if (Surface.GetLocalSize() != LogicalExtent || Surface.PixelScale != PixelScale)
 		{
-			if (Scale != PixelScale) bMeasure = true;
-			Extent = LogicalExtent;
-			Scale = PixelScale;
+			if (Surface.PixelScale != PixelScale) bMeasure = true;
+			const FMonaRect Bounds{{}, LogicalExtent};
+			Surface = {Bounds, Bounds, PixelScale};
 			bPaint = bLayout = true;
 		}
 		return true;
 	}
 
-	auto FMonaWidgetRoot::Arrange(MWidget& Widget, FMonaRect Bounds, FMonaRect ParentClip) -> void
+	auto FMonaWidgetRoot::Arrange(MWidget& Widget, FMonaGeometry Geometry) -> void
 	{
-		if (Widget.bCollapsed) return;
-		FMonaRect Clip{
-			{std::max(Bounds.Min.x, ParentClip.Min.x), std::max(Bounds.Min.y, ParentClip.Min.y)},
-			{std::min(Bounds.Max.x, ParentClip.Max.x), std::min(Bounds.Max.y, ParentClip.Max.y)}
-		};
-		if (Clip.Min.x >= Clip.Max.x || Clip.Min.y >= Clip.Max.y) return;
-		Widget.ArrangedBounds = Bounds;
-		Widget.ArrangedClip = Clip;
-		Entries.push_back({&Widget, Bounds, Clip});
-		Widget.OnArrangeChildren(Bounds, {[&](MWidget& Child, FMonaRect ChildBounds) {
-			if (Child.GetParent().get() == &Widget) Arrange(Child, ChildBounds, Clip);
+		if (Widget.bCollapsed || !Geometry.IsArranged()) return;
+		Widget.ArrangementIndex = Entries.size();
+		Entries.push_back({Widget.weak_from_this(), Geometry});
+		Widget.OnArrangeChildren(Geometry.Bounds, {[&](MWidget& Child, FMonaRect ChildBounds) {
+			if (Child.GetParent().get() == &Widget) Arrange(Child, Geometry.MakeChild(ChildBounds));
 		}});
 	}
 
-	auto FMonaWidgetRoot::EligibleHit(FVector2f Position) const -> std::shared_ptr<MWidget>
+	auto FMonaWidgetRoot::FWeakWidgetPath::Contains(const MWidget* Widget) const -> bool
 	{
-		auto Target = Hit(Position);
-		// Trim the disabled branch of the top hit. Never look through it to a sibling.
+		return std::ranges::any_of(Nodes, [Widget](const auto& Node) { return Node.lock().get() == Widget; });
+	}
+
+	auto FMonaWidgetRoot::FWeakWidgetPath::Assign(const FWidgetPath& Path) -> void
+	{
+		Nodes.clear();
+		Nodes.reserve(Path.size());
+		for (const auto& Node : Path) Nodes.emplace_back(Node.Widget);
+	}
+
+	auto FMonaWidgetRoot::FWeakWidgetPath::Pin() const -> FWidgetPath
+	{
+		// Parent links cannot change without LoseOwnership. Never skip a missing node.
+		FWidgetPath Path;
+		Path.reserve(Nodes.size());
+		for (const auto& Node : Nodes)
+		{
+			auto Widget = Node.lock();
+			if (!Widget) return {};
+			Path.push_back({Widget, Widget->GetArrangedGeometry()});
+		}
+		return Path;
+	}
+
+	auto FMonaWidgetRoot::FWeakWidgetPath::Take(const MWidget* Subtree) -> std::shared_ptr<MWidget>
+	{
+		if (Subtree && !Contains(Subtree)) return {};
+		auto Previous = Leaf();
+		Nodes.clear();
+		return Previous;
+	}
+
+	auto FMonaWidgetRoot::BuildPath(const std::shared_ptr<MWidget>& Target, EPathPurpose Purpose) const -> FWidgetPath
+	{
+		if (!Target || (Purpose == EPathPurpose::Focus && !Target->SupportsKeyboardFocus())) return {};
+		FWidgetPath Path;
 		for (auto Node = Target; Node; Node = Node->GetParent())
-			if (!Node->IsEnabled()) Target = Node->GetParent();
-		return Target;
+		{
+			if (Node->Root != this || Node->IsCollapsed()) return {};
+			if (!Node->IsEnabled())
+			{
+				// Disabled hits occlude siblings. Only their enabled ancestors can handle input.
+				if (Purpose != EPathPurpose::Hit) return {};
+				Path.clear();
+			}
+			else Path.push_back({Node, Node->GetArrangedGeometry()});
+		}
+		// Popups form a separate pointer tree. The keyboard stays on the anchor.
+		if (!Path.empty() && Path.back().Widget != Content && (Purpose == EPathPurpose::Focus || Path.back().Widget != Popup))
+			return {};
+		return Path;
 	}
 
-	auto FMonaWidgetRoot::ChangeHover(std::shared_ptr<MWidget> Next) -> void
+	auto FMonaWidgetRoot::FocusPath() const -> FWidgetPath
 	{
-		auto Previous = Hover.lock();
-		if (Previous == Next) return;
-		auto Common = Next;
-		while (Common && !Common->IsHovered()) Common = Common->GetParent();
-		Hover = Next;
+		auto Target = GetFocus();
+		return Target && Target->SupportsKeyboardFocus() ? Focus.Pin() : FWidgetPath{};
+	}
+
+	auto FMonaWidgetRoot::ChangePath(FWeakWidgetPath& Current, const FWidgetPath& Next, auto&& Notify) -> void
+	{
+		if (Current.Leaf() == (Next.empty() ? nullptr : Next.front().Widget)) return;
+		auto Previous = Current.Pin();
+		Current.Assign(Next);
 		bPaint = true;
-		for (auto Node = Previous; Node && Node != Common; Node = Node->GetParent())
-		{
-			Node->bHovered = false;
-			Node->OnHoverChanged(false);
-		}
-		for (auto Node = Next; Node && Node != Common; Node = Node->GetParent())
-		{
-			Node->bHovered = true;
-			Node->OnHoverChanged(true);
-		}
+		FMonaEventRouter::Transition(Previous, Next, Notify);
 	}
 
-	static auto CommonAncestor(std::shared_ptr<MWidget> Hit, std::shared_ptr<MWidget> Captor) -> std::shared_ptr<MWidget>
+	auto FMonaWidgetRoot::ChangeHover(const FWidgetPath& Next) -> void
 	{
-		// Traverse both parent chains in opposite order to offset their depth difference.
-		auto A = Hit;
-		auto B = Captor;
-		while (A != B)
-		{
-			A = A ? A->GetParent() : Captor;
-			B = B ? B->GetParent() : Hit;
-		}
-		return A;
+		ChangePath(Hover, Next, [](const FMonaArrangedWidget& Node, bool Inside) {
+			Node.Widget->bHovered = Inside;
+			Node.Widget->OnHoverChanged(Inside);
+		});
 	}
 
-	auto FMonaWidgetRoot::ChangeDragTarget(std::shared_ptr<MWidget> Next) -> void
+	auto FMonaWidgetRoot::ChangeDragTarget(const FWidgetPath& Next) -> void
 	{
 		// Layout can change the zone even if the leaf remains the same.
 		DragHandler.reset();
 		bDragOverDirty = true;
-		auto Previous = DragTarget.lock();
-		if (Previous == Next) return;
-		const auto Common = Previous && Next ? CommonAncestor(Previous, Next) : nullptr;
-		DragTarget = Next;
-		bPaint = true;
-		for (auto Node = Previous; Node != Common; Node = Node->GetParent()) Node->OnDragLeave(Drag);
-		for (auto Node = Next; Node != Common; Node = Node->GetParent()) Node->OnDragEnter(Drag);
+		ChangePath(DragTarget, Next, [this](const FMonaArrangedWidget& Node, bool Inside) {
+			const auto Routed = Session.Event.ForWidget(Node.Geometry);
+			if (Inside) Node.Widget->OnDragEnter(Routed);
+			else Node.Widget->OnDragLeave(Routed);
+		});
 	}
 
 	auto FMonaWidgetRoot::RefreshLayout() -> void
@@ -168,9 +197,29 @@ namespace Durin
 				if (Popup) Popup->RefreshStyle();
 			}
 			ArrangeTree();
-			if (!std::exchange(bRefreshHover, false) || !PointerPixels) return;
-			auto Target = EligibleHit(*PointerPixels / Scale);
-			if (auto Captor = GetCapture(); Captor && Target) Target = CommonAncestor(Target, Captor);
+			if (!std::exchange(bRefreshHover, false)) return;
+			// A covered captor still receives motion, but must withdraw the previous drop path.
+			std::shared_ptr<MWidget> Leaf;
+			if (PointerPixels)
+			{
+				const auto Position = Surface.PixelsToSurface(*PointerPixels);
+				if (IsDragDropping())
+				{
+					Session.Event.Pointer.Position = Position;
+					Session.Event.Pointer.Geometry = Surface;
+				}
+				Leaf = Hit(Position);
+			}
+			// A stable hover path survives motion within the same leaf. Drag feedback
+			// still depends on the pointer's zone, even when the path is unchanged.
+			const auto Captor = GetCapture();
+			if (!IsDragDropping() && !Captor && Leaf == Hover.Leaf()) continue;
+			auto Target = BuildPath(Leaf, EPathPurpose::Hit);
+			if (Captor && Captor != Leaf && !Target.empty())
+			{
+				const auto Shared = FMonaEventRouter::CommonLength(Target, Capture.Pin());
+				Target.erase(Target.begin(), Target.end() - Shared);
+			}
 			bDispatch = true;
 			if (IsDragDropping()) ChangeDragTarget(Target);
 			else ChangeHover(Target);
@@ -179,13 +228,13 @@ namespace Durin
 		} while (bLayout || !DirtyLeaves.empty() || bRefreshHover || Style != RequestedStyle);
 	}
 
-	auto FMonaWidgetRoot::RevealPath(const FFocusPath& Path, size_t First, FMonaRect Target) -> bool
+	auto FMonaWidgetRoot::RevealPath(const FWidgetPath& Path, size_t First, FMonaRect Target) -> bool
 	{
 		bool Moved = false;
 		for (size_t I = First; I < Path.size(); ++I)
 		{
-			if (!Path[I]->IsVerticalScrollOwner()) continue;
-			const float Delta = Path[I]->RevealRect(Target);
+			if (!Path[I].Widget->IsVerticalScrollOwner()) continue;
+			const float Delta = Path[I].Widget->RevealRect(Target);
 			Target.Min.y -= Delta;
 			Target.Max.y -= Delta;
 			Moved |= Delta != 0;
@@ -193,7 +242,7 @@ namespace Durin
 		return Moved;
 	}
 
-	auto FMonaWidgetRoot::RevealFocus(const FFocusPath& Path) -> void
+	auto FMonaWidgetRoot::RevealFocus(const FWidgetPath& Path) -> void
 	{
 		if (Path.empty() || RevealVersion != FocusVersion || !RevealBudget)
 		{
@@ -203,23 +252,22 @@ namespace Durin
 		if (bLayout) return;
 		--RevealBudget;
 
-		// Project from the nearest arranged ancestor. Clipped widgets can
-		// still hold bounds from an earlier layout.
+		// Project from the nearest arranged ancestor when the leaf is clipped.
 		size_t First = 0;
-		while (First < Path.size() && std::ranges::find(Entries, Path[First].get(), &FEntry::Widget) == Entries.end())
+		while (First < Path.size() && !Path[First].Geometry.IsArranged())
 			++First;
 		if (First < Path.size())
 		{
-			auto Bounds = Path[First]->ArrangedBounds;
+			auto Bounds = Path[First].Geometry.Bounds;
 			bTraversing = true;
 			for (size_t I = First; I; --I)
 			{
 				// An unarranged inner viewport needs a real layout before it can scroll.
-				if (I != First && Path[I]->IsVerticalScrollOwner()) break;
+				if (I != First && Path[I].Widget->IsVerticalScrollOwner()) break;
 				std::optional<FMonaRect> ChildBounds;
-				Path[I]->OnArrangeChildren(Bounds, {[&](MWidget&, FMonaRect Rect) {
+				Path[I].Widget->OnArrangeChildren(Bounds, {[&](MWidget&, FMonaRect Rect) {
 					ChildBounds = Rect;
-				}, Path[I - 1].get()});
+				}, Path[I - 1].Widget.get()});
 				if (!ChildBounds) break;
 				Bounds = *ChildBounds;
 			}
@@ -241,24 +289,20 @@ namespace Durin
 				return;
 			}
 
-			// A clipped ancestor may skip an entire subtree during arrangement.
-			if (auto Captor = GetCapture()) Captor->ArrangedClip = {};
-			for (const auto& Parent : DynamicParents) Parent->ArrangedClip = {};
 			Entries.clear();
-			const FMonaRect Bounds{{}, Extent};
-			auto Owner = Anchor.lock();
-			if (Owner) Owner->ArrangedClip = {};
-			if (Content) Arrange(*Content, Bounds, Bounds);
-			const bool Visible = Owner && Owner->ArrangedClip.Min.x < Owner->ArrangedClip.Max.x
-				&& Owner->ArrangedClip.Min.y < Owner->ArrangedClip.Max.y;
-			if (Popup) Popup->ArrangedClip = {};
-			if (Popup && Visible)
-				Arrange(*Popup, PlacePopup(Owner->ArrangedClip, Popup->Desired, Extent), Bounds);
+			if (Content) Arrange(*Content, Surface);
+			if (auto Owner = Anchor.lock(); Owner && Popup)
+			{
+				const auto AnchorGeometry = Owner->GetArrangedGeometry();
+				if (AnchorGeometry.IsArranged())
+					Arrange(*Popup, Surface.MakeChild(PlacePopup(AnchorGeometry.Clip, Popup->Desired, Surface.GetLocalSize())));
+			}
+			HitGrid.Rebuild(Surface.GetLocalSize(), Entries);
 			bRefreshHover = true;
 			bLayout = false;
 			bTraversing = false;
 			if (auto Captor = GetCapture(); Captor && !Captor->IsCaptureGeometryValid()) LoseCapture();
-			if (Popup && Popup->ArrangedClip.Min.y >= Popup->ArrangedClip.Max.y) ClosePopup();
+			if (Popup && !Popup->GetArrangedGeometry().IsArranged()) ClosePopup();
 
 			bFlushing = true;
 			// Updating one parent can detach other dynamic parents.
@@ -267,7 +311,7 @@ namespace Durin
 				if (Parent->Root == this) Parent->UpdateChildrenAfterLayout();
 			bFlushing = false;
 			FlushEdits();
-			if (RevealBudget) RevealFocus(ResolveFocusPath(GetFocus()));
+			if (RevealBudget) RevealFocus(FocusPath());
 		}
 	}
 
@@ -310,29 +354,90 @@ namespace Durin
 		auto Output = std::make_shared<FMonaPaintList>();
 		if (Snapshot) Output->reserve(Snapshot->size());
 		for (const auto& Entry : Entries)
-			Entry.Widget->Paint(*Output, Entry.Bounds, Entry.Clip);
+			if (auto Widget = Entry.Widget.lock()) Widget->Paint(*Output, Entry.Geometry.Bounds, Entry.Geometry.Clip);
 		if (auto Handler = DragHandler.lock())
-			Handler->OnPaintDragOver(*Output, Handler->ArrangedBounds, Handler->ArrangedClip);
+		{
+			const auto Geometry = Handler->GetArrangedGeometry();
+			Handler->OnPaintDragOver(*Output, Geometry.Bounds, Geometry.Clip);
+		}
 		if (IsDragDropping() && PointerPixels)
-			Drag.Operation->OnPaint(*Output, Drag.Pointer.Position, {{}, Extent});
+			Session.Event.Operation->OnPaint(*Output, Session.Event.Pointer.Position, Surface.Clip);
 		Snapshot = std::move(Output);
 		bPaint = false;
 		bTraversing = false;
 		return Snapshot;
 	}
 
+	namespace
+	{
+		// Keep very large surfaces and deeply overlapping layouts bounded.
+		auto GridCoordinate(float Position) -> size_t
+		{
+			return static_cast<size_t>(std::clamp(Position / 128.f, 0.f, 31.f));
+		}
+	}
+
+	auto FMonaWidgetRoot::FHitTestGrid::Cell(FVector2f Position) const -> size_t
+	{
+		return GridCoordinate(Position.y) * Columns + GridCoordinate(Position.x);
+	}
+
+	auto FMonaWidgetRoot::FHitTestGrid::Rebuild(FVector2f Extent, std::span<const FEntry> Layout) -> void
+	{
+		if (Layout.size() < 32)
+		{
+			Cells.clear();
+			return;
+		}
+		Columns = GridCoordinate(Extent.x) + 1;
+		Cells.resize(Columns * (GridCoordinate(Extent.y) + 1));
+		for (auto& Bucket : Cells) Bucket.clear();
+		size_t Budget = Cells.size() * 4 + Layout.size() * 8;
+		for (size_t I = 0; I < Layout.size(); ++I)
+		{
+			const auto& Clip = Layout[I].Geometry.Clip;
+			const auto MinX = GridCoordinate(Clip.Min.x), MaxX = GridCoordinate(Clip.Max.x);
+			const auto MinY = GridCoordinate(Clip.Min.y), MaxY = GridCoordinate(Clip.Max.y);
+			const auto Cost = (MaxX - MinX + 1) * (MaxY - MinY + 1);
+			if (Cost > Budget)
+			{
+				Cells.clear();
+				return;
+			}
+			Budget -= Cost;
+			for (size_t Y = MinY; Y <= MaxY; ++Y)
+				for (size_t X = MinX; X <= MaxX; ++X)
+					Cells[Y * Columns + X].push_back(I);
+		}
+	}
+
 	auto FMonaWidgetRoot::Hit(FVector2f Position) const -> std::shared_ptr<MWidget>
 	{
-		for (auto It = Entries.rbegin(); It != Entries.rend(); ++It)
-			if (It->Clip.Contains(Position)) return It->Widget->shared_from_this();
+		if (!Surface.Clip.Contains(Position)) return {};
+		if (!HitGrid.Cells.empty())
+		{
+			const auto& Bucket = HitGrid.Cells[HitGrid.Cell(Position)];
+			for (auto It = Bucket.rbegin(); It != Bucket.rend(); ++It)
+				if (Entries[*It].Geometry.Clip.Contains(Position)) return Entries[*It].Widget.lock();
+		}
+		else
+		{
+			for (auto It = Entries.rbegin(); It != Entries.rend(); ++It)
+				if (It->Geometry.Clip.Contains(Position)) return It->Widget.lock();
+		}
 		return {};
+	}
+
+	auto FMonaWidgetRoot::GetBubblePath(FVector2f Pixels) -> std::vector<FMonaArrangedWidget>
+	{
+		return BuildPath(Pick(Pixels), EPathPurpose::Hit);
 	}
 
 	auto FMonaWidgetRoot::Pick(FVector2f Pixels) -> std::shared_ptr<MWidget>
 	{
 		if (bTraversing || bDispatch) return {};
 		RefreshLayout();
-		return Hit(Pixels / Scale);
+		return Hit(Surface.PixelsToSurface(Pixels));
 	}
 
 	auto FMonaWidgetRoot::FlushEdits() -> void
@@ -358,8 +463,8 @@ namespace Durin
 			return Target;
 		};
 		Take(Requester);
-		auto Captor = Take(Capture);
-		auto Focused = Take(Focus);
+		auto Captor = Capture.Take(Subtree);
+		auto Focused = Focus.Take(Subtree);
 		if (Popup && (!Subtree || (Focused && Focused == Anchor.lock()))) ClosePopup();
 		if (Focused)
 		{
@@ -372,13 +477,14 @@ namespace Durin
 		if (IsDragDropping())
 		{
 			if (!Subtree) FinishDrag(true);
-			else if (Subtree->ContainsWidget(DragTarget.lock())) ChangeDragTarget(Subtree->GetParent());
+			else if (DragTarget.Contains(Subtree)) ChangeDragTarget(BuildPath(Subtree->GetParent(), EPathPurpose::Hit));
 		}
-		if (!Subtree || Subtree->ContainsWidget(Hover.lock()))
-			ChangeHover(Subtree ? Subtree->GetParent() : nullptr);
+		if (!Subtree) ChangeHover({});
+		else if (Hover.Contains(Subtree)) ChangeHover(BuildPath(Subtree->GetParent(), EPathPurpose::Hit));
 		if (Captor) bRefreshHover = bPaint = true;
-		if (Captor) Captor->OnInput({EMonaInput::CaptureLost});
-		if (Focused) Focused->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = EMonaFocusCause::Cancel});
+		if (Captor) Captor->OnInput({.Type = EMonaInput::CaptureLost, .Geometry = Captor->GetArrangedGeometry()});
+		if (Focused) Focused->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = EMonaFocusCause::Cancel,
+			.Geometry = Focused->GetArrangedGeometry()});
 		for (auto& Edit : Pending)
 			if (auto* Request = std::get_if<std::weak_ptr<MWidget>>(&Edit)) Take(*Request);
 		bDispatch = false;
@@ -413,10 +519,10 @@ namespace Durin
 		DragOrigin.reset();
 		auto Captor = GetCapture();
 		if (!Captor) return;
-		Capture.reset();
+		Capture.Assign({});
 		bRefreshHover = bPaint = true;
 		bDispatch = true;
-		Captor->OnInput({EMonaInput::CaptureLost});
+		Captor->OnInput({.Type = EMonaInput::CaptureLost, .Geometry = Captor->GetArrangedGeometry()});
 		bDispatch = false;
 		FlushEdits();
 	}
@@ -449,20 +555,6 @@ namespace Durin
 		else Root->SetFocus({});
 	}
 
-	auto FMonaWidgetRoot::ResolveFocusPath(const std::shared_ptr<MWidget>& Target) const -> FFocusPath
-	{
-		FFocusPath Path;
-		if (!Target || !Target->SupportsKeyboardFocus()) return {};
-		for (auto Node = Target; Node; Node = Node->GetParent())
-		{
-			if (Node->Root != this || Node->IsCollapsed() || !Node->IsEnabled()) return {};
-			Path.push_back(Node);
-		}
-		// Popups keep keyboard focus on the anchor, outside their pointer tree.
-		if (Path.back() != Content) return {};
-		return Path;
-	}
-
 	auto FMonaWidgetRoot::SetFocus(const std::shared_ptr<MWidget>& Target) -> bool
 	{
 		if (bTraversing || bDispatch) return false;
@@ -476,20 +568,22 @@ namespace Durin
 	auto FMonaWidgetRoot::ChangeFocus(const std::shared_ptr<MWidget>& Next, EMonaFocusCause Cause,
 		EMonaInputSource Source) -> bool
 	{
-		if (Next && ResolveFocusPath(Next).empty()) return false;
+		const auto NextPath = BuildPath(Next, EPathPurpose::Focus);
+		if (Next && NextPath.empty()) return false;
 		auto Previous = GetFocus();
 		if (Previous == Next) return true;
 		const auto Version = ++FocusVersion;
 		FocusCause = Cause;
-		Focus = Next;
+		Focus.Assign(NextPath);
 		bPaint = true;
 		if (Previous && Previous == Anchor.lock()) Previous->DismissPopup();
-		if (Previous) Previous->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = Cause, .Source = Source});
+		if (Previous) Previous->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = Cause, .Source = Source,
+			.Geometry = Previous->GetArrangedGeometry()});
 		if (!Next) return true;
 		// Loss handlers may remove the new target before it receives focus.
 		Pending.emplace_back([this, Cause, Version, Source] {
 			if (FocusVersion != Version) return;
-			const auto Path = ResolveFocusPath(GetFocus());
+			const auto Path = FocusPath();
 			bDispatch = true;
 			if (Path.empty()) ChangeFocus({}, EMonaFocusCause::Cancel);
 			else
@@ -498,11 +592,11 @@ namespace Durin
 				{
 					RevealVersion = Version;
 					RevealBudget = 2 * std::ranges::count_if(Path, [](const auto& Node) {
-						return Node->IsVerticalScrollOwner();
+						return Node.Widget->IsVerticalScrollOwner();
 					});
 					if (RevealBudget) RevealFocus(Path);
 				}
-				Path.front()->OnInput({.Type = EMonaInput::FocusReceived, .FocusCause = Cause, .Source = Source});
+				Path.front().Widget->OnInput({.Type = EMonaInput::FocusReceived, .FocusCause = Cause, .Source = Source, .Geometry = Path.front().Geometry});
 			}
 			bDispatch = false;
 		});
@@ -519,14 +613,16 @@ namespace Durin
 		if (Event.Type == EMonaInput::Action && Event.Action == EMonaAction::None) return false;
 		const bool bFocusRoute = Event.Type == EMonaInput::KeyDown || Event.Type == EMonaInput::KeyUp
 			|| Event.Type == EMonaInput::Character || Event.Type == EMonaInput::Action;
-		if (!bFocusRoute && PointerPixels != Event.Position)
+		if (!bFocusRoute && (Event.bPointerOccluded || PointerPixels != Event.Position))
 		{
-			PointerPixels = Event.Position;
+			if (Event.bPointerOccluded) PointerPixels.reset();
+			else PointerPixels = Event.Position;
 			bRefreshHover = true;
 		}
 		const bool WasDragging = IsDragDropping();
-		Event.Position /= Scale;
-		if (WasDragging && !bFocusRoute) Drag.Pointer = Event;
+		Event.Position = Surface.PixelsToSurface(Event.Position);
+		Event.Geometry = Surface;
+		if (WasDragging && !bFocusRoute) Session.Event.Pointer = Event;
 		const auto BeforeLayout = FocusVersion;
 		RefreshLayout();
 		if (WasDragging)
@@ -540,7 +636,7 @@ namespace Durin
 		if (bFocusRoute && BeforeLayout != FocusVersion && GetFocus()) return false;
 		const auto SourceVersion = FocusVersion;
 		const auto OldCapture = GetCapture();
-		auto Path = bFocusRoute ? ResolveFocusPath(GetFocus()) : FFocusPath{};
+		auto Path = bFocusRoute ? FocusPath() : (OldCapture ? Capture : Hover).Pin();
 		if (bFocusRoute && Path.empty() && GetFocus())
 		{
 			bDispatch = true;
@@ -549,11 +645,8 @@ namespace Durin
 			FlushEdits();
 			return false;
 		}
-		auto Target = bFocusRoute ? (Path.empty() ? nullptr : Path.front()) : OldCapture;
-		// Without capture the reconciled hover leaf is the eligible hit.
-		if (!Target && !bFocusRoute) Target = Hover.lock();
-		if (auto Owner = Anchor.lock(); Owner && Event.Type == EMonaInput::Down && !Owner->ContainsWidget(Target)
-			&& !Popup->ArrangedClip.Contains(Event.Position))
+		if (auto Owner = Anchor.lock(); Owner && Event.Type == EMonaInput::Down && !std::ranges::contains(Path, Owner, &FMonaArrangedWidget::Widget)
+			&& !Popup->GetArrangedClip().Contains(Event.Position))
 		{
 			ClosePopup();
 			FlushEdits();
@@ -562,21 +655,17 @@ namespace Durin
 
 		bDispatch = true;
 		FMonaReply Reply;
-		size_t Index = 0;
-		while (Target)
-		{
-			Reply = Target->OnInput(Event);
-			if (Reply.bHandled) break;
-			if (bFocusRoute) Target = ++Index < Path.size() ? Path[Index] : nullptr;
-			else Target = Target->GetParent();
-		}
+		auto Target = FMonaEventRouter::Bubble(Path, Event, [&](MWidget& Node, const FMonaInput& Routed) {
+			Reply = Node.OnInput(Routed);
+			return Reply.bHandled;
+		});
 		Path.clear();
 
 		const bool Detect = Reply.bHandled && Reply.bDetectDrag && Event.Type == EMonaInput::Down;
 		if (Detect) Reply.bCapture = true;
 		if (Event.Type == EMonaInput::Up || (Reply.bHandled && Reply.bRelease))
 		{
-			Capture.reset();
+			Capture.Assign({});
 			DragOrigin.reset();
 		}
 		// Commit queued tree edits first. A removed requester must not displace live focus.
@@ -589,7 +678,7 @@ namespace Durin
 			bDispatch = true;
 			if (Target && Requester.expired())
 			{
-				if (bNewCapture) Target->OnInput({EMonaInput::CaptureLost});
+				if (bNewCapture) Target->OnInput({.Type = EMonaInput::CaptureLost, .Geometry = Target->GetArrangedGeometry()});
 				Target.reset();
 			}
 			Requester.reset();
@@ -602,8 +691,8 @@ namespace Durin
 		{
 			auto Previous = GetCapture();
 			DragOrigin.reset();
-			Capture = Target;
-			if (Previous) Previous->OnInput({EMonaInput::CaptureLost});
+			Capture.Assign(BuildPath(Target, EPathPurpose::Capture));
+			if (Previous) Previous->OnInput({.Type = EMonaInput::CaptureLost, .Geometry = Previous->GetArrangedGeometry()});
 		}
 		if (Detect && Target && Target == GetCapture()) DragOrigin = Event.Position;
 		bDispatch = false;

@@ -1,12 +1,15 @@
 #include "Viewport/SelectEdMode.h"
+#include "Actors/ActorHierarchyQuery.h"
 
 #include "Transactions/Transactor.h"
+#include "Transactions/Transaction.h"
 #include "Viewport/LevelEditorViewportClient.h"
 #include "Viewport/CombinedTransformGizmo.h"
 #include "LevelEditorTransformTargets.h"
 #include "ILevelEditor.h"
 #include "ComponentElementSelection.h"
 #include "Workspace/LevelEditorContext.h"
+#include "Workspace/LevelEditorCommands.h"
 #include "Engine/Actor.h"
 #include "LevelEditorSelectionSet.h"
 #include "LevelEditorCustomizations.h"
@@ -29,6 +32,27 @@ namespace Durin::LevelEditor
 			return FindElementVisualizer(Elements->GetSelectedComponent());
 		}
 
+		auto RouteViewportCommand(ILevelEditor& Host, FLevelEditorViewportClient& Client, FLevelEditorSelectionSet& Selection,
+			const FLevelEditorCommands& Commands, FMonaInputChord Chord) -> bool
+		{
+			const auto Selected = FindElementVisualizer(Selection.GetSelectedComponent());
+			const auto Command = Commands.Bindings.ResolveChord(Selected ? "ComponentVisualizer" : "Viewport", Chord);
+			if (!Command) return false;
+			if (Selected)
+			{
+				const auto* Interaction = Selected->GetInteraction();
+				if (Command == Commands.InsertElement) return Interaction->HandleCommand(Host, EVisualizerCommand::Insert);
+				if (Command == Commands.Duplicate && Interaction->HandleCommand(Host, EVisualizerCommand::Duplicate)) return true;
+				if (Command == Commands.DeleteSelection && Interaction->HandleCommand(Host, EVisualizerCommand::Delete)) return true;
+			}
+			if (Client.TryGizmoCommand(Command)) return true;
+			const auto Edit = Commands.ResolveActorEdit(Command);
+			if (!Edit || (*Edit != EActorSelectionEdit::Paste && Selection.GetSelectedActors().empty()) || !Host.GetLevel()) return false;
+			if (!EditActorSelection(*Edit, Host.GetActorEditor(), *Host.GetLevel(), Selection))
+				Host.ReportEditError("Actor edit failed.");
+			return true;
+		}
+
 		auto SelectVisualizerElement(ILevelEditor& Host, const FViewportPickResult& Pick, const FSceneView& View, const FLevelEditorViewportInput& Input) -> bool
 		{
 			if (Host.IsReadOnly() || Pick.Status != EViewportPickStatus::Completed || !Pick.Hit || !Pick.Hit->Element.IsValid()) return false;
@@ -46,15 +70,12 @@ namespace Durin::LevelEditor
 	{
 		FTransformGizmoTargetSet Result;
 		Result.CollectionLabel = "Actors";
-		for (const TObjectPtr<AActor>& ActorPtr : Selection.GetSelectedActors())
-		{
-			AActor* Actor = ActorPtr.Get();
-			if (!Actor || Actor->IsHidden() || !Actor->GetRootComponent()) continue;
-			bool bSelectedAncestor = false;
-			for (AActor* Parent = Actor->GetAttachParentActor(); Parent; Parent = Parent->GetAttachParentActor())
-				if (Selection.IsActorSelected(Parent)) { bSelectedAncestor = true; break; }
-			if (!bSelectedAncestor) Result.AddComponent(Actor->GetRootComponent(), {.bRecordComponentState = true});
-		}
+		std::vector<AActor*> Selected;
+		for (const auto& Actor : Selection.GetSelectedActors())
+			if (Actor) Selected.push_back(Actor.Get());
+		for (auto* Actor : ActorHierarchy::SelectionRoots(Selected))
+			if (!Actor->IsHidden() && Actor->GetRootComponent())
+				Result.AddComponent(Actor->GetRootComponent(), {.bRecordComponentState = true});
 		return Result;
 	}
 
@@ -65,39 +86,24 @@ namespace Durin::LevelEditor
 		if (!Selection) return false;
 		const auto Visualizer = SelectedElementVisualizer(Host);
 		auto& Gizmo = Client.GetTransformGizmo();
-		if (!Input.PressedKeys.empty() && !Host.IsReadOnly() && !Gizmo.IsDragging())
+		if (!Input.bWantTextInput && !Host.IsReadOnly() && !Gizmo.IsDragging() && !GUndo)
 		{
-			if (const auto Selected = FindElementVisualizer(Selection->GetSelectedComponent()))
+			if (Visualizer && Input.bCancel)
+			{
+				FScopedTransaction Transaction("Clear Element Selection");
+				Host.GetMutableElementSelection()->Clear();
+				return true;
+			}
+			if (auto Commands = Client.GetCommands(); Commands && !Input.PressedKeys.empty())
 			{
 				const auto Handled = std::ranges::find_if(Input.PressedKeys, [&](EKey Key) {
-					return Selected->GetInteraction()->HandleInputKey(Host, Key, Input.GetKeyModifiers());
+					return RouteViewportCommand(Host, Client, *Selection, *Commands, {Key, Input.GetKeyModifiers()});
 				});
 				if (Handled != Input.PressedKeys.end())
 				{
 					Input.PressedKeys.erase(Handled);
 					return true;
 				}
-			}
-		}
-		if (Visualizer && Input.bCancel && !Gizmo.IsDragging() && !Host.IsReadOnly())
-		{
-			FScopedTransaction Transaction("Clear Element Selection");
-			Host.GetMutableElementSelection()->Clear();
-			return true;
-		}
-		if (!Input.bWantTextInput && !Host.IsReadOnly() && !Gizmo.IsDragging() && Host.GetLevel())
-		{
-			const auto Shortcut = std::ranges::find_if(Input.PressedKeys, [&](EKey Key) {
-				if (Input.bCtrl && Key == EKey::V) return true;
-				return !Selection->GetSelectedActors().empty()
-					&& (Key == EKey::Delete || (Input.bCtrl && (Key == EKey::C || Key == EKey::D)));
-			});
-			if (Shortcut != Input.PressedKeys.end())
-			{
-				if (!EditActorSelection(*Shortcut, Host.GetActorEditor(), *Host.GetLevel(), *Selection))
-					Host.ReportEditError("Actor edit failed.");
-				Input.PressedKeys.erase(Shortcut);
-				return true;
 			}
 		}
 		// An actor pivot can overlap its first control point. Give that initial pick
@@ -116,17 +122,17 @@ namespace Durin::LevelEditor
 			Interaction = {Visualizer, Visualizer->GetInteraction()};
 		if (!Gizmo.Update(Targets, View, Input, Transactions, std::move(Interaction), &Host, &Client))
 			Host.ReportEditError("Unable to apply or restore the transform gesture.");
-		if (Gizmo.IsHovered() || Gizmo.IsDragging() || (bWasDragging && Input.bCancel))
-		{
-			return true;
-		}
-		if (Visualizer && Input.bFocusSelection && !Input.bWantTextInput && !Host.IsReadOnly())
+		if (Visualizer && !Gizmo.IsDragging() && Input.bFocusSelection && !Input.bWantTextInput && !Host.IsReadOnly())
 		{
 			FVector3 Center(0.0);
 			uint32 Count = 0;
 			for (const auto& Target : Targets.Targets)
 				if (Target && Target->IsValid()) { Center += Target->GetTransform().Translation; ++Count; }
 			if (Count) Client.FocusLocation(Center / static_cast<double>(Count));
+			return true;
+		}
+		if (Gizmo.IsHovered() || Gizmo.IsDragging() || (bWasDragging && Input.bCancel))
+		{
 			return true;
 		}
 		if (!Input.bRequestSelection) return false;

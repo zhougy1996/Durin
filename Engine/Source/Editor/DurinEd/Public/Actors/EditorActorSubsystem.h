@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Actors/ActorChange.h"
 #include "Actors/ActorEditContext.h"
+#include "Actors/ActorHierarchyCommand.h"
 #include "Editor/EditorSubsystem.h"
 #include "DObject/Class.h"
 #include "DObject/ObjectPtr.h"
@@ -13,7 +14,7 @@
 #include "Engine/Level.h"
 #include "EditorActorSubsystem.gen.h"
 
-namespace Durin { class DClass; }
+namespace Durin { class DClass; struct FActorFolderDelta; }
 
 namespace Durin
 {
@@ -91,6 +92,16 @@ namespace Durin
 			const FActorEditContext& Context, bool bMakeUnique = true) -> bool;
 		DURINED_API auto AttachActors(DLevel& Level, std::span<AActor* const> Actors, AActor* Parent,
 			EAttachmentTransformRule Rule, const FActorEditContext& Context) -> bool;
+		DURINED_API auto ValidateHierarchyCommand(DLevel& Level, const FActorHierarchyCommand& Command,
+			const FActorEditContext& Context) const -> FActorHierarchyResult;
+		DURINED_API auto ExecuteHierarchyCommand(DLevel& Level, const FActorHierarchyCommand& Command,
+			const FActorEditContext& Context) -> FActorHierarchyResult;
+		// Compatibility queries use KeepWorld. Rule-aware callers supply the actual command.
+		DURINED_API auto CanAttachActorSelection(DLevel& Level, std::span<AActor* const> Actors, AActor* Parent,
+			const FActorEditContext& Context) const -> bool;
+		DURINED_API auto CanMoveActorFolder(DLevel& Level, FGuid FolderId, FGuid ParentId, const FActorEditContext& Context) const -> bool;
+		DURINED_API auto CanMoveActorsToFolder(DLevel& Level, std::span<AActor* const> Actors, FGuid FolderId,
+			const FActorEditContext& Context) const -> bool;
 		// Drag an actor selection as intact attachment subtrees. An empty set of eligible roots is a successful no-op.
 		DURINED_API auto AttachActorSelection(DLevel& Level, std::span<AActor* const> Actors, AActor* Parent,
 			EAttachmentTransformRule Rule, const FActorEditContext& Context) -> bool;
@@ -116,7 +127,7 @@ namespace Durin
 		auto ScriptEditContext(DLevel* Level) const -> std::optional<FActorEditContext>;
 		auto ValidateEditTarget(const FActorEditContext& Context, DLevel* Level, AActor* Owner, std::string* OutError = nullptr) const -> bool;
 		auto AttachActorsInternal(DLevel& Level, std::span<AActor* const> Actors, AActor* Parent, EAttachmentTransformRule Rule) -> bool;
-		auto ApplyActorFolderMove(DLevel& Level, std::span<AActor* const> Actors, FGuid FolderId,
+		auto ApplyActorFolderMove(DLevel& Level, const FActorFolderDelta& Delta, FGuid FolderId,
 			std::optional<EDetachmentTransformRule> DetachmentRule) -> bool;
 		static auto SetActorFolderId(AActor& Actor, FGuid FolderId) -> bool;
 		template<typename F>

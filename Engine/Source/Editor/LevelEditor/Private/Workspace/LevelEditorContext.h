@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 
-#include "Input/InputCoreTypes.h"
 #include "LevelEditorSelectionSet.h"
 #include "ComponentElementSelection.h"
 #include "Tools/EditorScriptCall.h"
@@ -21,13 +20,17 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
-	auto EditActorSelection(EKey Key, DEditorActorSubsystem* Editor, DLevel& Level, FLevelEditorSelectionSet& Selection) -> bool;
+	enum class EActorSelectionEdit { Copy, Paste, Duplicate, Delete };
+
+	auto EditActorSelection(EActorSelectionEdit Edit, DEditorActorSubsystem* Editor, DLevel& Level, FLevelEditorSelectionSet& Selection) -> bool;
 
 	// Tracks the displayed world, level, and shared selection for the workspace.
 	struct FLevelEditorContext
 	{
 		DEditorEngine* EditorHost = nullptr;
 		auto GetActorEditor() const -> DEditorActorSubsystem*;
+		// Native input can precede this frame's workspace synchronization.
+		auto IsCurrentLevel(const DLevel* Expected) const -> bool;
 		auto SynchronizeActiveWorld() -> void;
 		auto SynchronizeWorld(DWorld* CurrentWorld) -> void;
 		auto GetWorld() const -> DWorld* { return World; }

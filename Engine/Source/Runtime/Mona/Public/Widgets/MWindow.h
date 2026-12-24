@@ -9,6 +9,24 @@
 
 namespace Durin
 {
+	// GLFW client units are pixels on Windows and points on Cocoa. The framebuffer
+	// size is independent and must not enter desktop pointer conversion.
+	struct FMonaWindowGeometry
+	{
+		FVector2d Origin{};
+		FVector2f ClientSize{};
+		float Scale = 1;
+
+		auto ClientToDesktop(FVector2d Client) const -> FVector2d { return Origin + Client; }
+		auto DesktopToClient(FVector2d Desktop) const -> FVector2d { return Desktop - Origin; }
+		auto GetLogicalSize() const -> FVector2f { return ClientSize / Scale; }
+		auto Contains(FVector2d Desktop) const -> bool
+		{
+			const auto Point = DesktopToClient(Desktop);
+			return Point.x >= 0 && Point.y >= 0 && Point.x < ClientSize.x && Point.y < ClientSize.y;
+		}
+	};
+
 	// Coordinates a Mona widget tree with its native platform window.
 	class MWindow : public MCompoundWidget
 	{
@@ -73,6 +91,7 @@ namespace Durin
 
 		MONA_API auto ResizeWindow(const FVector2f& NewSize) -> void;
 
+		MONA_API auto GetWindowGeometryInScreen() const -> FMonaWindowGeometry;
 		MONA_API auto GetScreenPosition() const -> FVector2f;
 
 		MONA_API auto GetWindowSize() const -> FVector2f;

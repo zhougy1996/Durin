@@ -15,8 +15,77 @@ namespace Durin
 				const auto Id = Pending.back();
 				Pending.pop_back();
 				const auto& Node = *Tree.Find(Id);
-				if (Visit(Id, Node))
+				if (Visit(Id, Node) && !Node.Children.empty())
 					Pending.insert(Pending.end(), Node.Children.rbegin(), Node.Children.rend());
+			}
+		}
+
+		// The model supplies row metadata with each child, avoiding a second lookup per visible row.
+		auto WalkModel(const FMonaTreeItemsSource& Tree, std::span<const FId> Roots, auto Visit) -> bool
+		{
+			using FChild = FMonaTreeItemsSource::FChild;
+			struct FEntry { FChild Item; int32 Depth; };
+			std::vector<FEntry> Pending;
+			for (auto Id : Roots | std::views::reverse)
+			{
+				const auto Info = Tree.GetInfo(Id);
+				if (!Info) return false;
+				Pending.push_back({{Id, Info->bSelectable, Info->bHasChildren}, 0});
+			}
+			std::vector<FChild> Children;
+			size_t Remaining = Tree.GetItemLimit();
+			while (!Pending.empty())
+			{
+				const auto [Item, Depth] = Pending.back();
+				Pending.pop_back();
+				if (!Remaining || !Item.Id.Value) return false;
+				--Remaining;
+				if (!Visit(Item, Depth) || !Item.bHasChildren) continue;
+				Tree.GetChildren(Item.Id, Children);
+				if (Pending.size() + Children.size() > Remaining) return false;
+				for (auto Child : Children | std::views::reverse) Pending.push_back({Child, Depth + 1});
+			}
+			return Tree.IsCurrent();
+		}
+	}
+
+	auto FMonaTreeItemsSource::Bind(std::span<const FId> Roots, const std::shared_ptr<const FProvider>& Provider,
+		size_t ItemLimit) -> std::shared_ptr<const FMonaTreeItemsSource>
+	{
+		if (!Provider || !Provider->OnGetItem || !Provider->OnGetChildren
+			|| ItemLimit > std::numeric_limits<int32>::max() || Roots.size() > ItemLimit) return {};
+		auto Result = std::shared_ptr<FMonaTreeItemsSource>(new FMonaTreeItemsSource);
+		Result->Provider = Provider;
+		Result->ItemLimit = ItemLimit;
+		Result->Roots.assign(Roots.begin(), Roots.end());
+		return Result;
+	}
+
+	auto FMonaTreeItemsSource::GetInfo(FId Id) const -> std::optional<FInfo>
+	{
+		if (!Id.Value) return {};
+		if (Provider)
+		{
+			if (auto Model = Provider->lock()) return Model->OnGetItem(Id);
+			return {};
+		}
+		if (const auto* Node = Find(Id)) return FInfo{Node->Parent, Node->bSelectable, !Node->Children.empty()};
+		return {};
+	}
+
+	auto FMonaTreeItemsSource::GetChildren(FId Id, std::vector<FChild>& Out) const -> void
+	{
+		Out.clear();
+		if (Provider)
+		{
+			if (auto Model = Provider->lock()) Model->OnGetChildren(Id, Out);
+		}
+		else if (const auto* Node = Find(Id))
+		{
+			for (auto Child : Node->Children)
+			{
+				const auto* Entry = Find(Child);
+				Out.push_back({Child, Entry->bSelectable, !Entry->Children.empty()});
 			}
 		}
 	}
@@ -25,27 +94,33 @@ namespace Durin
 	{
 		if (Items.size() > std::numeric_limits<int32>::max()) return {};
 		auto Result = std::shared_ptr<FMonaTreeItemsSource>(new FMonaTreeItemsSource);
+		std::vector<FId> Ids;
+		Ids.reserve(Items.size());
+		for (const auto& Item : Items) Ids.push_back(Item.Id);
+		if (!Result->Indices.Build(Ids)) return {};
 		auto& Nodes = Result->Nodes;
-		Nodes.reserve(Items.size());
-		for (const auto& Item : Items)
-			if (!Item.Id.Value || !Nodes.emplace(Item.Id.Value, FNode{Item.Parent, Item.bSelectable}).second) return {};
-		for (const auto& Item : Items)
+		Nodes.resize(Items.size());
+		for (size_t I = 0; I < Items.size(); ++I)
 		{
+			const auto& Item = Items[I];
 			auto* Siblings = &Result->Roots;
 			if (Item.Parent.Value)
 			{
-				auto Parent = Nodes.find(Item.Parent.Value);
-				if (Parent == Nodes.end()) return {};
-				Siblings = &Parent->second.Children;
+				const auto Parent = Result->Indices.Find(Item.Parent);
+				if (Parent < 0) return {};
+				Siblings = &Nodes[Parent].Children;
 			}
-			Nodes.at(Item.Id.Value).SiblingIndex = static_cast<int32>(Siblings->size());
+			auto& Node = Nodes[I];
+			Node.Parent = Item.Parent;
+			Node.bSelectable = Item.bSelectable;
+			Node.SiblingIndex = static_cast<int32>(Siblings->size());
 			Siblings->push_back(Item.Id);
 		}
 		// With a unique parent per node, any component unreachable from roots contains a cycle.
 		size_t Visited = 0;
-		WalkTree(*Result, Result->Roots, [&](FId Id, const FNode& Node) {
+		WalkTree(*Result, Result->Roots, [&](FId, const FNode& Node) {
 			++Visited;
-			if (Node.Parent.Value) Nodes.at(Id.Value).Depth = Nodes.at(Node.Parent.Value).Depth + 1;
+			for (auto Child : Node.Children) Nodes[Result->Indices.Find(Child)].Depth = Node.Depth + 1;
 			return true;
 		});
 		if (Visited != Items.size()) return {};
@@ -54,8 +129,8 @@ namespace Durin
 
 	auto FMonaTreeItemsSource::Find(FId Id) const -> const FNode*
 	{
-		const auto It = Nodes.find(Id.Value);
-		return It == Nodes.end() ? nullptr : &It->second;
+		const auto Index = Indices.Find(Id);
+		return Index < 0 ? nullptr : &Nodes[Index];
 	}
 
 	auto FMonaTreeItemsSource::ResolveMove(FId Item, FId Target, EMonaItemDropZone Zone) const -> std::optional<FMove>
@@ -106,37 +181,137 @@ namespace Durin
 
 	auto MTreeView::RefreshTree(FTreeSource Items) -> bool
 	{
+		if (!CanChange() || !Items || !Items->IsCurrent()) return false;
+		PendingTree.reset();
+		PendingExpansion.reset();
 		return ReplaceTree(std::move(Items), {});
+	}
+
+	auto MTreeView::RequestTreeRefresh(FTreeSource Items, FExpansion Restore) -> bool
+	{
+		if (!CanChange() || !Items || !Items->IsCurrent()) return false;
+		if (!Restore && !PendingTree && Tree == Items) return true;
+		CancelRowPress();
+		PendingTree = std::move(Items);
+		PendingExpansion = std::move(Restore);
+		Invalidate(EMonaDirty::Arrange);
+		return true;
+	}
+
+	auto MTreeView::UpdateChildrenAfterLayout() -> void
+	{
+		// Consume first. A selection callback can schedule another refresh during publication.
+		auto Restore = std::exchange(PendingExpansion, {});
+		if (auto Next = std::exchange(PendingTree, {}); Next && Next->IsCurrent())
+		{
+			if (Restore)
+			{
+				Tree = std::move(Next);
+				Expanded.clear();
+				for (auto Id : *Restore)
+					if (const auto Info = Tree->GetInfo(Id); Info && Info->bHasChildren) Expanded.insert(Id.Value);
+				PublishVisibleItems();
+			}
+			else ReplaceTree(std::move(Next), {});
+		}
+		if (!Tree->IsCurrent()) ReplaceTree(FMonaTreeItemsSource::Create({}), {});
+		MTableViewBase::UpdateChildrenAfterLayout();
 	}
 
 	auto MTreeView::ReplaceTree(FTreeSource Items, FId Expand) -> bool
 	{
-		if (!CanChange() || !Items) return false;
+		if (!CanChange() || !Items || !Items->IsCurrent()) return false;
 		if (Tree == Items) return true;
+		CancelRowPress();
 		Tree = std::move(Items);
 		std::erase_if(Expanded, [this](uint64 Value) {
-			const auto* Node = Tree->Find({Value});
-			return !Node || Node->Children.empty();
+			const auto Info = Tree->GetInfo({Value});
+			return !Info || !Info->bHasChildren;
 		});
 		// Expand before projection so the moved subtree never transiently loses selection.
 		if (!Expand.Value || !SetItemExpansion(Expand, true)) PublishVisibleItems();
 		return true;
 	}
 
-	auto MTreeView::PublishVisibleItems() -> void
+	auto MTreeView::GetRowInfo(FId Id) const -> std::optional<FRowInfo>
 	{
-		std::vector<FId> Visible, Excluded;
-		WalkTree(*Tree, Tree->GetRoots(), [&](FId Id, const auto& Node) {
-			Visible.push_back(Id);
-			if (!Node.bSelectable) Excluded.push_back(Id);
-			return IsItemExpanded(Id);
-		});
-		MListView::RefreshItems(FMonaListItemsSource::Create(Visible, Excluded));
+		if (!Tree->IsCurrent()) return {};
+		if (const auto* Node = Tree->Find(Id)) return FRowInfo{Node->Depth, !Node->Children.empty()};
+		const auto Index = GetItemsSource()->FindIndex(Id);
+		if (!Index || static_cast<size_t>(*Index) >= VisibleRows.size()) return {};
+		return VisibleRows[*Index];
 	}
 
-	auto MTreeView::SetOnExpansionChanged(FOnExpansionChanged Callback) -> void
+	auto MTreeView::PublishVisibleItems(FId OpenSubtree) -> bool
 	{
-		if (CanChange()) OnExpansionChanged = std::move(Callback);
+		std::vector<FId> Visible, Excluded, Opened;
+		VisibleRows.clear();
+		if (Tree->IsBound())
+		{
+			// A recursive expand of a visible branch can discover and project its descendants in one walk.
+			int32 OpenDepth = -1;
+			const bool Complete = WalkModel(*Tree, Tree->GetRoots(), [&](const auto& Info, int32 Depth) {
+				const auto Id = Info.Id;
+				Visible.push_back(Id);
+				VisibleRows.push_back({Depth, Info.bHasChildren});
+				if (!Info.bSelectable) Excluded.push_back(Id);
+				if (OpenDepth >= Depth) OpenDepth = -1;
+				if (Id == OpenSubtree) OpenDepth = Depth;
+				if (!Info.bHasChildren) return false;
+				if (IsItemExpanded(Id)) return true;
+				if (OpenDepth < 0) return false;
+				Opened.push_back(Id);
+				return true;
+			});
+			if (!Complete)
+			{
+				Opened.clear();
+				Visible.clear();
+				Excluded.clear();
+				VisibleRows.clear();
+			}
+		}
+		else WalkTree(*Tree, Tree->GetRoots(), [&](FId Id, const auto& Node) {
+			Visible.push_back(Id);
+			if (!Node.bSelectable) Excluded.push_back(Id);
+			return !Node.Children.empty() && IsItemExpanded(Id);
+		});
+		// Hidden edits and depth-only moves need fresh expander geometry, but no new list index.
+		if (const auto Current = GetItemsSource(); Current && std::ranges::equal(Current->GetItems(), Visible)
+			&& Current->Excluded.size() == Excluded.size()
+			&& std::ranges::all_of(Excluded, [&](FId Id) { return Current->Excluded.contains(Id.Value); }))
+		{
+			Invalidate(EMonaDirty::Arrange);
+			if (auto Callback = OnItemsProjected) Callback();
+			return false;
+		}
+		auto Order = FMonaListItemsSource::Create(Visible, Excluded);
+		if (!Order)
+		{
+			Opened.clear();
+			VisibleRows.clear();
+			Order = FMonaListItemsSource::Create({});
+		}
+		const auto Before = Tree;
+		for (auto Id : Opened) Expanded.insert(Id.Value);
+		MListView::RefreshItems(std::move(Order));
+		if (Tree == Before)
+			if (auto Callback = OnItemsProjected) Callback();
+		if (Tree == Before) NotifyExpansion(Opened, true);
+		return !Opened.empty();
+	}
+
+	auto MTreeView::SetOnExpansionChanged(FOnExpansionChanged Callback, FCanExpand AllowInput) -> void
+	{
+		if (!CanChange()) return;
+		OnExpansionChanged = std::move(Callback);
+		AllowExpansionInput = std::move(AllowInput);
+	}
+
+	auto MTreeView::ExpandFromInput(FId Item, bool Expand, bool Recursive) -> bool
+	{
+		if (PendingTree || !Tree->IsCurrent() || (AllowExpansionInput && !AllowExpansionInput())) return false;
+		return SetItemExpansion(Item, Expand, Recursive);
 	}
 
 	auto MTreeView::ChangeExpansion(std::span<const FId> Items, bool Expand) -> bool
@@ -150,23 +325,37 @@ namespace Durin
 		if (Changed.empty()) return false;
 		const auto Before = Tree;
 		PublishVisibleItems();
+		if (Tree == Before) NotifyExpansion(Changed, Expand);
+		return true;
+	}
+
+	auto MTreeView::NotifyExpansion(std::span<const FId> Changed, bool Expand) -> void
+	{
+		const auto Before = Tree;
 		for (auto Id : Changed)
 		{
-			if (Before != Tree || !OnExpansionChanged) break;
+			if (Before != Tree || !Before->IsCurrent() || !OnExpansionChanged) break;
 			if (IsItemExpanded(Id) != Expand) continue;
 			auto Callback = OnExpansionChanged;
 			Callback(Id, Expand);
 		}
-		return true;
 	}
 
 	auto MTreeView::SetItemExpansion(FId Item, bool Expand, bool Recursive) -> bool
 	{
-		const auto* Branch = Tree->Find(Item);
-		if (!CanChange() || !Branch || Branch->Children.empty()) return false;
+		const auto Branch = Tree->GetInfo(Item);
+		if (!CanChange() || !Branch || !Branch->bHasChildren) return false;
 		if (!Recursive) return ChangeExpansion(std::span(&Item, 1), Expand);
 		std::vector<FId> Branches;
-		WalkTree(*Tree, std::span(&Item, 1), [&](FId Id, const auto& Node) {
+		if (Tree->IsBound())
+		{
+			if (Expand && GetItemsSource()->FindIndex(Item)) return PublishVisibleItems(Item);
+			if (!WalkModel(*Tree, std::span(&Item, 1), [&](const auto& Info, int32) {
+				if (Info.bHasChildren) Branches.push_back(Info.Id);
+				return true;
+			})) return false;
+		}
+		else WalkTree(*Tree, std::span(&Item, 1), [&](FId Id, const auto& Node) {
 			if (!Node.Children.empty()) Branches.push_back(Id);
 			return true;
 		});
@@ -175,7 +364,7 @@ namespace Durin
 
 	auto MTreeView::ClearExpandedItems() -> bool
 	{
-		if (!CanChange() || Expanded.empty()) return false;
+		if (!CanChange() || !Tree->IsCurrent() || Expanded.empty()) return false;
 		std::vector<FId> Items;
 		for (auto Value : Expanded) Items.push_back({Value});
 		return ChangeExpansion(Items, false);
@@ -183,130 +372,141 @@ namespace Durin
 
 	auto MTreeView::RequestRevealItem(FId Item) -> bool
 	{
-		const auto* Node = Tree->Find(Item);
+		auto Node = Tree->GetInfo(Item);
 		if (!Node || !CanChange()) return false;
 		std::vector<FId> Path;
 		while (Node->Parent.Value)
 		{
 			Path.push_back(Node->Parent);
-			Node = Tree->Find(Node->Parent);
+			if (Path.size() >= Tree->GetItemLimit()) return false;
+			Node = Tree->GetInfo(Node->Parent);
+			if (!Node) return false;
 		}
 		std::ranges::reverse(Path);
 		ChangeExpansion(Path, true);
 		return RequestScrollIntoView(Item);
 	}
 
-	// The operation outlives recycled rows. A new model snapshot invalidates the gesture.
-	struct MTreeView::FTreeDrag final : FMonaDragDropOperation
+	auto MTreeView::SetDragDrop(FOnBeginDrag Begin, FDropHandler Receive, float HoverSeconds) -> void
 	{
-		std::weak_ptr<MWidget> Owner;
-		FTreeSource Source;
-		FId Item, Hover;
-		std::optional<FMove> Proposal;
-		float Elapsed = 0;
-
-		auto OnDragged(const FMonaInput&, bool Handled) -> void override
-		{
-			// Each route must nominate the same accepted OntoItem, even across layout changes.
-			const auto Next = Handled && Proposal && Proposal->Zone == EMonaItemDropZone::OntoItem
-				? Proposal->Target : FId{};
-			if (Next != Hover) Elapsed = 0;
-			Hover = Next;
-			Proposal.reset();
-		}
-	};
+		if (!CanChange()) return;
+		++DragPolicyRevision;
+		OnBeginDrag = std::move(Begin);
+		ReceiveDrop = std::move(Receive);
+		HoverDelay = std::isfinite(HoverSeconds) ? std::max(0.f, HoverSeconds) : 0.5f;
+	}
 
 	auto MTreeView::SetOnReparent(FOnReparent Accept, FCanReparent CanDrop, float HoverSeconds) -> void
 	{
-		if (!CanChange()) return;
-		OnReparent = std::move(Accept);
-		CanReparent = std::move(CanDrop);
-		HoverDelay = std::isfinite(HoverSeconds) ? std::max(0.f, HoverSeconds) : 0.5f;
+		if (!Accept) return SetDragDrop({});
+		struct FReparent final : FMonaDragDropOperation
+		{
+			std::weak_ptr<MWidget> Owner;
+			FId Item;
+			std::optional<FMove> Approved;
+		};
+		SetDragDrop([this](FTreeSource Source, FId Item) -> std::shared_ptr<FMonaDragDropOperation> {
+			if (Source->IsBound()) return {};
+			auto Drag = std::make_shared<FReparent>();
+			Drag->Owner = weak_from_this();
+			Drag->Item = Item;
+			return Drag;
+		}, [this, Accept = std::move(Accept), CanDrop = std::move(CanDrop)]
+			(const FMonaDragDropEvent& Event, FTreeSource Source, FId Target, EMonaItemDropZone Zone, EDropPhase Phase) {
+			auto Drag = Event.GetOperationAs<FReparent>();
+			if (!Drag || Drag->Owner.lock().get() != this) return false;
+			if (Phase == EDropPhase::Validate)
+			{
+				auto Move = Source->ResolveMove(Drag->Item, Target, Zone);
+				if (!Move || (CanDrop && !CanDrop(*Move))) return false;
+				if (Event.Pointer.Type == EMonaInput::Up) Drag->Approved = Move;
+				return true;
+			}
+			// A custom row may override zone resolution. Only use the move validated on release.
+			auto Move = std::exchange(Drag->Approved, std::nullopt);
+			if (!Move || Move->Target != Target || Move->Zone != Zone) return false;
+			auto Next = Source->WithMove(*Move);
+			if (!Next || !Accept(*Move, Next)) return false;
+			if (PendingTree) return PendingTree == Next;
+			if (Tree != Source) return Tree == Next;
+			return ReplaceTree(std::move(Next), Zone == EMonaItemDropZone::OntoItem ? Target : FId{});
+		}, HoverSeconds);
 	}
 
 	auto MTreeView::BeginRowDrag(FId Item) -> std::shared_ptr<FMonaDragDropOperation>
 	{
-		if (!OnReparent) return {};
-		auto Drag = std::make_shared<FTreeDrag>();
-		Drag->Owner = weak_from_this();
-		Drag->Source = Tree;
-		Drag->Item = Item;
-		return Drag;
-	}
-
-	auto MTreeView::ResolveDrop(const FTreeDrag& Drag, EMonaItemDropZone Zone, FId Target) const -> std::optional<FMove>
-	{
-		if (!OnReparent || Drag.Owner.lock().get() != this || Drag.Source != Tree) return {};
-		const auto Move = Tree->ResolveMove(Drag.Item, Target, Zone);
-		if (!Move) return {};
-		const auto Visible = GetItemsSource();
-		auto Check = CanReparent;
-		if (Check && !Check(*Move)) return {};
-		if (!OnReparent || Visible != GetItemsSource()) return {};
-		return Move;
+		if (!OnBeginDrag || PendingTree || !Tree->IsCurrent()) return {};
+		auto Current = [Weak = weak_from_this(), Source = Tree, Revision = DragPolicyRevision] {
+			auto View = std::static_pointer_cast<MTreeView>(Weak.lock());
+			return View && !View->PendingTree && View->Tree == Source && Source->IsCurrent()
+				&& View->DragPolicyRevision == Revision;
+		};
+		auto Begin = OnBeginDrag;
+		auto Operation = Begin(Tree, Item);
+		if (!Operation || !Current()) return {};
+		Operation->SourceGuard = std::move(Current);
+		return Operation;
 	}
 
 	auto MTreeView::CanDropOnRow(const FMonaDragDropEvent& Event, EMonaItemDropZone Zone, FId Target) const -> bool
 	{
-		auto Drag = Event.GetOperationAs<FTreeDrag>();
-		if (!Drag) return false;
-		Drag->Proposal = ResolveDrop(*Drag, Zone, Target);
-		return Drag->Proposal.has_value();
+		if (!ReceiveDrop || PendingTree || !Tree->IsCurrent() || !Event.Operation || !Event.Operation->IsSourceCurrent()) return false;
+		const auto Snapshot = Tree;
+		const auto Visible = GetItemsSource();
+		const auto Revision = DragPolicyRevision;
+		auto Validate = ReceiveDrop;
+		return Validate(Event, Tree, Target, Zone, EDropPhase::Validate) && Revision == DragPolicyRevision
+			&& !PendingTree && Tree == Snapshot && Tree->IsCurrent() && Visible == GetItemsSource() && Event.Operation->IsSourceCurrent();
 	}
 
-	auto MTreeView::UpdateRowHover(const FMonaDragDropEvent& Event, EMonaItemDropZone Zone, FId Target, float DeltaSeconds) -> void
+	auto MTreeView::UpdateRowHover(const FMonaDragDropEvent& Event, EMonaItemDropZone Zone, FId Target, float Seconds) -> void
 	{
-		auto Drag = Event.GetOperationAs<FTreeDrag>();
-		if (!Drag || Zone != EMonaItemDropZone::OntoItem || Drag->Hover != Target || Drag->Source != Tree
-			|| IsItemExpanded(Target) || Tree->Find(Target)->Children.empty()) return;
-		Drag->Elapsed += DeltaSeconds;
-		if (Drag->Elapsed < HoverDelay) return;
-		Drag->Elapsed = 0;
-		if (ResolveDrop(*Drag, Zone, Target)) SetItemExpansion(Target, true);
+		if (Zone != EMonaItemDropZone::OntoItem || Seconds < HoverDelay || IsItemExpanded(Target)) return;
+		const auto Row = GetRowInfo(Target);
+		if (Row && Row->bHasChildren && CanDropOnRow(Event, Zone, Target)) ExpandFromInput(Target, true);
 	}
 
 	auto MTreeView::DropOnRow(const FMonaDragDropEvent& Event, EMonaItemDropZone Zone, FId Target) -> bool
 	{
-		// OnDragged consumes every preview. Only the release-time row query can leave a proposal here.
-		auto Drag = Event.GetOperationAs<FTreeDrag>();
-		if (!Drag || !OnReparent || Drag->Owner.lock().get() != this || Drag->Source != Tree) return false;
-		const auto Move = std::exchange(Drag->Proposal, std::nullopt);
-		if (!Move || Move->Target != Target || Move->Zone != Zone) return false;
-		auto Next = Tree->WithMove(*Move);
-		auto Accept = OnReparent;
-		if (!Next || !Accept(*Move, Next)) return false;
-		if (Tree != Drag->Source) return Tree == Next;
-		return ReplaceTree(std::move(Next), Zone == EMonaItemDropZone::OntoItem ? Target : FId{});
+		// MTableRowBase revalidates the live zone immediately before this callback.
+		auto Commit = ReceiveDrop;
+		return Commit && !PendingTree && Tree->IsCurrent() && Event.Operation->IsSourceCurrent()
+			&& Commit(Event, Tree, Target, Zone, EDropPhase::Drop);
 	}
 
 	auto MTreeView::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
+		if (!Tree->IsCurrent()) return {};
 		const auto Selector = GetSelection().GetSelectorItem();
 		if (!HasFocus() || !Selector || Event.Type != EMonaInput::KeyDown
 			|| Event.Has(EKeyModFlags::Alt | EKeyModFlags::Super) || (Event.Key != EKey::Left && Event.Key != EKey::Right))
 			return MListView::OnInput(Event);
 
-		const auto* Node = Tree->Find(*Selector);
+		auto Node = Tree->GetInfo(*Selector);
 		if (!Node) return {};
 		const bool Right = Event.Key == EKey::Right;
 		const bool Recursive = Event.Has(EKeyModFlags::Shift);
-		if (!Node->Children.empty() && (Recursive || Right != IsItemExpanded(*Selector)))
-			SetItemExpansion(*Selector, Right, Recursive);
+		if (Node->bHasChildren && (Recursive || Right != IsItemExpanded(*Selector)))
+			ExpandFromInput(*Selector, Right, Recursive);
 		else if (Right)
 		{
-			for (auto Child : Node->Children)
+			std::vector<FMonaTreeItemsSource::FChild> Children;
+			Tree->GetChildren(*Selector, Children);
+			for (auto Child : Children)
 			{
-				if (!Tree->Find(Child)->bSelectable) continue;
-				NavigationSelect(Child, Event);
+				if (!Child.bSelectable) continue;
+				NavigationSelect(Child.Id, Event);
 				break;
 			}
 		}
 		else
 		{
-			while (Node->Parent.Value)
+			size_t Remaining = Tree->GetItemLimit();
+			while (Node->Parent.Value && Remaining--)
 			{
 				const auto Parent = Node->Parent;
-				Node = Tree->Find(Parent);
+				Node = Tree->GetInfo(Parent);
+				if (!Node) break;
 				if (!Node->bSelectable) continue;
 				NavigationSelect(Parent, Event);
 				break;

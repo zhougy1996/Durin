@@ -9,6 +9,7 @@
 
 namespace Durin
 {
+	struct FMonaUICommandInfo;
 	class FMonaWidgetRoot;
 	class MWidget;
 	class FMonaStyleSet;
@@ -22,6 +23,29 @@ namespace Durin
 		auto Contains(FVector2f Point) const -> bool
 		{
 			return Point.x >= Min.x && Point.y >= Min.y && Point.x < Max.x && Point.y < Max.y;
+		}
+	};
+
+	// Bounds and effective clip are in logical surface units. Local origin is
+	// the uncut top-left, even for a scrolled child with a negative offset.
+	struct FMonaGeometry
+	{
+		FMonaRect Bounds{};
+		FMonaRect Clip{};
+		float PixelScale = 1;
+
+		auto IsArranged() const -> bool { return Clip.Min.x < Clip.Max.x && Clip.Min.y < Clip.Max.y; }
+		auto GetLocalSize() const -> FVector2f { return Bounds.Max - Bounds.Min; }
+		auto SurfaceToLocal(FVector2f Point) const -> FVector2f { return Point - Bounds.Min; }
+		auto LocalToSurface(FVector2f Point) const -> FVector2f { return Point + Bounds.Min; }
+		auto PixelsToSurface(FVector2f Pixels) const -> FVector2f { return Pixels / PixelScale; }
+		auto SurfaceToPixels(FVector2f Point) const -> FVector2f { return Point * PixelScale; }
+		auto MakeChild(FMonaRect ChildBounds) const -> FMonaGeometry
+		{
+			return {ChildBounds, {
+				{std::max(ChildBounds.Min.x, Clip.Min.x), std::max(ChildBounds.Min.y, Clip.Min.y)},
+				{std::min(ChildBounds.Max.x, Clip.Max.x), std::min(ChildBounds.Max.y, Clip.Max.y)}
+			}, PixelScale};
 		}
 	};
 
@@ -205,6 +229,22 @@ namespace Durin
 		EMonaFocusCause FocusCause = EMonaFocusCause::Direct;
 		EMonaInputSource Source = DefaultSource(Type);
 		EMonaAction Action = EMonaAction::None;
+		FMonaGeometry Geometry{}; // Snapshot of the current routing recipient.
+		std::optional<FVector2d> DesktopPosition; // Native pointer samples only, in platform screen units.
+		bool bPointerOccluded = false; // Capture still receives coordinates, but this root cannot be hit.
+
+		auto GetLocalPosition() const -> std::optional<FVector2f>
+		{
+			if (!Geometry.IsArranged() || DefaultSource(Type) != EMonaInputSource::Pointer) return {};
+			return Geometry.SurfaceToLocal(Position);
+		}
+
+		auto ForWidget(const FMonaGeometry& Recipient) const -> FMonaInput
+		{
+			auto Routed = *this;
+			Routed.Geometry = Recipient;
+			return Routed;
+		}
 
 		static constexpr auto DefaultSource(EMonaInput Kind) -> EMonaInputSource
 		{
@@ -244,15 +284,25 @@ namespace Durin
 	{
 	public:
 		virtual ~FMonaDragDropOperation() = default;
+		auto IsSourceCurrent() const -> bool { return !SourceGuard || SourceGuard(); }
 		virtual auto OnDragged(const FMonaInput& Pointer, bool Handled) -> void {}
 		virtual auto OnDrop(EMonaDropResult Result, const FMonaInput& Pointer) -> void {}
 		virtual auto OnPaint(FMonaPaintList& Out, FVector2f Position, FMonaRect Clip) const -> void {}
+
+	private:
+		friend class MTreeView;
+		std::function<bool()> SourceGuard;
 	};
 
 	struct FMonaDragDropEvent
 	{
 		FMonaInput Pointer;
 		std::shared_ptr<FMonaDragDropOperation> Operation;
+
+		auto ForWidget(const FMonaGeometry& Recipient) const -> FMonaDragDropEvent
+		{
+			return {Pointer.ForWidget(Recipient), Operation};
+		}
 
 		template<typename T>
 		auto GetOperationAs() const -> std::shared_ptr<T> { return std::dynamic_pointer_cast<T>(Operation); }
@@ -290,10 +340,14 @@ namespace Durin
 		auto IsEnabled() const -> bool { return bEnabled; }
 		MONACORE_API auto IsEffectivelyEnabled() const -> bool;
 		auto IsHovered() const -> bool { return bHovered; }
+		// Requests widget focus within this root, without activating a native window.
+		MONACORE_API auto RequestFocus() -> void;
 		MONACORE_API auto HasFocus() const -> bool;
 		MONACORE_API auto HasFocusWithin() const -> bool;
 		MONACORE_API auto HasCapture() const -> bool;
 		MONACORE_API auto ContainsWidget(std::shared_ptr<MWidget> Target) const -> bool;
+		// Empty when detached or absent from the current arrangement.
+		MONACORE_API auto GetArrangedGeometry() const -> FMonaGeometry;
 		auto IsCollapsed() const -> bool { return bCollapsed; }
 		MONACORE_API auto SetCollapsed(bool Value) -> bool;
 
@@ -334,10 +388,9 @@ namespace Durin
 		MONACORE_API auto DismissPopup() -> void;
 		virtual auto OnPopupDismissed() -> void {}
 		MONACORE_API auto GetSurfaceScale() const -> float;
-		MONACORE_API auto RequestFocus() -> void;
 		MONACORE_API auto ReleaseFocus() -> void;
-		auto GetArrangedClip() const -> FMonaRect { return ArrangedClip; }
-		auto GetArrangedBounds() const -> FMonaRect { return ArrangedBounds; }
+		auto GetArrangedClip() const -> FMonaRect { return GetArrangedGeometry().Clip; }
+		auto GetArrangedBounds() const -> FMonaRect { return GetArrangedGeometry().Bounds; }
 		virtual auto CanMount() const -> bool { return true; }
 		auto IsMounted() const -> bool { return Root != nullptr; }
 		MONACORE_API auto CanChange() const -> bool;
@@ -385,8 +438,7 @@ namespace Durin
 		FPlacementData PlacementData;
 		std::vector<std::shared_ptr<MWidget>> Children;
 		FMonaWidgetRoot* Root = nullptr;
-		FMonaRect ArrangedClip{};
-		FMonaRect ArrangedBounds{};
+		size_t ArrangementIndex = SIZE_MAX;
 		FVector2f Desired{};
 		bool bCollapsed = false;
 		bool bEnabled = true;
@@ -525,6 +577,7 @@ namespace Durin
 		MONACORE_API virtual auto OnCanAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) const
 			-> std::optional<EMonaItemDropZone>;
 		MONACORE_API virtual auto OnAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) -> bool;
+		auto OnDragLeave(const FMonaDragDropEvent&) -> void override { DropZone.reset(); }
 		MONACORE_API auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override;
 		MONACORE_API auto OnDrop(const FMonaDragDropEvent& Event) -> bool override;
 		MONACORE_API auto OnDragAutoScroll(const FMonaDragDropEvent& Event, float DeltaSeconds) -> void override;
@@ -538,6 +591,7 @@ namespace Durin
 		MONACORE_API auto IsCaptureGeometryValid() const -> bool override;
 		auto ResolveDropZone(const FMonaDragDropEvent& Event) const -> std::optional<EMonaItemDropZone>;
 		std::optional<EMonaItemDropZone> DropZone;
+		float HoverSeconds = 0;
 		std::weak_ptr<MListView> Owner;
 		int32 Index = -1;
 		FMonaListItemId Item;
@@ -582,6 +636,7 @@ namespace Durin
 		virtual auto ResolveOffset(bool Reset) -> float { return Offset; }
 		virtual auto OnManualScroll() -> void {}
 		virtual auto RegenerateItems(int32 Begin, int32 End, bool Reset) -> void = 0;
+		MONACORE_API auto UpdateChildrenAfterLayout() -> void override;
 		auto ComputeDesiredSize() const -> FVector2f override { return {}; }
 		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 
@@ -589,7 +644,6 @@ namespace Durin
 		auto IsVerticalScrollOwner() const -> bool final { return true; }
 		MONACORE_API auto RevealRect(FMonaRect Target) -> float final;
 		auto HasDynamicChildren() const -> bool final { return true; }
-		MONACORE_API auto UpdateChildrenAfterLayout() -> void final;
 		auto ApplyOffset(float Value) -> bool;
 		const float LineHeight;
 		float Offset = 0, PublishedOffset = 0;
@@ -618,6 +672,18 @@ namespace Durin
 		MONACORE_API auto GetSelectedItems() const -> std::vector<FMonaListItemId>;
 		MONACORE_API auto SetSelectionMode(EMonaSelectionMode Mode) -> bool;
 		MONACORE_API auto SetOnSelectionChanged(FSelectionChanged Callback) -> void;
+		// An owner may consume user gestures before the list changes membership.
+		enum class ESelectionIntent { Press, Release, Clear, SelectAll, Navigate, Activate };
+		enum class EPressResult { Reject, Handle, Defer };
+		using FSelectionIntent = std::function<EPressResult(ESelectionIntent, FMonaListItemId, EKeyModFlags)>;
+		MONACORE_API auto SetOnSelectionIntent(FSelectionIntent Callback) -> void;
+		auto SetSelectAllCommand(std::shared_ptr<const FMonaUICommandInfo> Command) -> void
+		{
+			if (CanChange()) SelectAllCommand = std::move(Command);
+		}
+		// Project unique IDs and cursor together. A local highlight is outside selectable ranges.
+		MONACORE_API auto SetSelectionProjection(std::span<const FMonaListItemId> Items, FMonaListItemId Cursor,
+			FMonaListItemId Local = {}) -> void;
 		// Selection commands return whether membership changed.
 		MONACORE_API auto SetSelection(FMonaListItemId Item) -> bool;
 		MONACORE_API auto SetItemSelection(FMonaListItemId Item, bool Selected) -> bool;
@@ -628,11 +694,18 @@ namespace Durin
 
 		MONACORE_API auto RequestScrollIntoView(FMonaListItemId Item) -> bool;
 		// Lookups describe mounted rows only. A pending refresh revokes the old mapping.
+		// Borrow the mounted rows only until the next layout or source change.
+		auto GetRealizedRows() const -> std::span<const std::shared_ptr<MWidget>>
+		{
+			if (IsPendingRefresh() || Source != BoundSource) return {};
+			return GetChildren();
+		}
 		MONACORE_API auto GetVisibleRow(int32 Index) const -> std::shared_ptr<MWidget>;
 		MONACORE_API auto GetVisibleRow(FMonaListItemId Item) const -> std::shared_ptr<MWidget>;
 		MONACORE_API auto GetItemId(const MWidget& Row) const -> std::optional<FMonaListItemId>;
 
 	protected:
+		auto CancelRowPress() -> void { ++RowInteractionRevision; }
 		// Default table rows defer drag policy to the view. Custom row overrides take priority.
 		virtual auto BeginRowDrag(FMonaListItemId) -> std::shared_ptr<FMonaDragDropOperation> { return {}; }
 		virtual auto CanDropOnRow(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) const -> bool { return false; }
@@ -660,6 +733,9 @@ namespace Durin
 		auto NotifySelection(bool Changed, EMonaSelectInfo Info, bool PresentationChanged = false) -> void;
 		FMonaListSelectionModel Selection;
 		FSelectionChanged OnSelectionChanged;
+		FSelectionIntent OnSelectionIntent;
+		std::shared_ptr<const FMonaUICommandInfo> SelectAllCommand;
+		FMonaListItemId LocalHighlight;
 		auto ItemCount() const -> int32 { return Source ? static_cast<int32>(Source->GetItems().size()) : Count; }
 		std::variant<FGenerate, FGenerateItem> Generate;
 		FSource Source, BoundSource;

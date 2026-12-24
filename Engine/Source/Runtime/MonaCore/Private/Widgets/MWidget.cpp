@@ -27,6 +27,7 @@ namespace Durin
 			if (Owner) Owner->DynamicParents.push_back(shared_from_this());
 		}
 		const auto* Previous = GetStyleSet();
+		ArrangementIndex = SIZE_MAX;
 		Root = Owner;
 		for (const auto& Child : Children) Child->SetRoot(Owner);
 		if (Previous != GetStyleSet()) OnStyleChanged();
@@ -168,7 +169,7 @@ namespace Durin
 		return false;
 	}
 
-	auto MWidget::HasFocusWithin() const -> bool { return Root && ContainsWidget(Root->GetFocus()); }
+	auto MWidget::HasFocusWithin() const -> bool { return Root && Root->Focus.Contains(this); }
 	auto MWidget::HasCapture() const -> bool { return Root && Root->GetCapture().get() == this; }
 
 	auto MWidget::SetCollapsed(bool Value) -> bool
@@ -199,18 +200,26 @@ namespace Durin
 		}
 		if (Reason == EMonaDirty::Layout)
 		{
-			// Tree edits invalidate all borrowed pointers before the next traversal.
+			// Virtual rows can change while sibling lists still need this arrangement.
+			// Only the dirty queue borrows raw widget pointers.
 			Root->DirtyLeaves.clear();
-			Root->Entries.clear();
 			Root->bMeasure = true;
 		}
 		if (Reason == EMonaDirty::Layout || Reason == EMonaDirty::Arrange) Root->bLayout = true;
 		Root->bPaint = true;
 	}
 
+	auto MWidget::GetArrangedGeometry() const -> FMonaGeometry
+	{
+		if (!Root || ArrangementIndex >= Root->Entries.size()) return {};
+		const auto& Entry = Root->Entries[ArrangementIndex];
+		// A clipped branch can be skipped and its former slot reused by a sibling.
+		return Entry.Widget.lock().get() == this ? Entry.Geometry : FMonaGeometry{};
+	}
+
 	auto MWidget::GetSurfaceScale() const -> float
 	{
-		return Root ? Root->Scale : 1.f;
+		return Root ? Root->Surface.PixelScale : 1.f;
 	}
 
 	auto MWidget::HasFocus() const -> bool

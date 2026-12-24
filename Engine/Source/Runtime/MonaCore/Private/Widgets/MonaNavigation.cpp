@@ -1,4 +1,5 @@
 #include "Widgets/MonaWidgetRoot.h"
+#include "MonaEventRouter.h"
 
 namespace Durin
 {
@@ -27,7 +28,7 @@ namespace Durin
 		return EMonaAction::None;
 	}
 
-	auto FMonaWidgetRoot::FindSequential(const FFocusPath& Path, MWidget& Scope, bool Reverse, bool Wrap) const -> MWidget*
+	auto FMonaWidgetRoot::FindSequential(const FWidgetPath& Path, MWidget& Scope, bool Reverse, bool Wrap) const -> MWidget*
 	{
 		// Forward is preorder. Backward visits a subtree's last descendant first.
 		auto Find = [Reverse](auto& Self, MWidget& Node) -> MWidget* {
@@ -41,14 +42,14 @@ namespace Durin
 		if (Path.empty()) return Find(Find, Scope);
 
 		if (!Reverse)
-			for (const auto& Child : Path.front()->Children)
+			for (const auto& Child : Path.front().Widget->Children)
 				if (auto* Hit = Find(Find, *Child)) return Hit;
 
-		for (size_t I = 0; Path[I].get() != &Scope; ++I)
+		for (size_t I = 0; Path[I].Widget.get() != &Scope; ++I)
 		{
-			auto& Parent = *Path[I + 1];
+			auto& Parent = *Path[I + 1].Widget;
 			const auto& Siblings = Parent.Children;
-			auto It = std::ranges::find(Siblings, Path[I]);
+			auto It = std::ranges::find(Siblings, Path[I].Widget);
 			if (It == Siblings.end()) return nullptr;
 			if (Reverse)
 			{
@@ -68,13 +69,13 @@ namespace Durin
 	auto FMonaWidgetRoot::FindDirectional(MWidget& Source, MWidget& Scope, EMonaNavigation Direction, bool Wrap) const
 		-> MWidget*
 	{
-		const auto From = std::ranges::find(Entries, &Source, &FEntry::Widget);
-		if (From == Entries.end()) return nullptr;
+		const auto From = Source.GetArrangedGeometry();
+		if (!From.IsArranged()) return nullptr;
 		const bool Horizontal = Direction == EMonaNavigation::Left || Direction == EMonaNavigation::Right;
 		const bool Reverse = Direction == EMonaNavigation::Left || Direction == EMonaNavigation::Up;
 		auto Along = [Horizontal](FVector2f P) { return Horizontal ? P.x : P.y; };
 		auto Across = [Horizontal](FVector2f P) { return Horizontal ? P.y : P.x; };
-		const auto Rect = From->Clip;
+		const auto Rect = From.Clip;
 		const float Edge = Reverse ? -Along(Rect.Min) : Along(Rect.Max);
 
 		// Sweep the effective clip. Equal facing edges prefer greater overlap,
@@ -83,15 +84,15 @@ namespace Durin
 		float BestEdge = 0, BestOverlap = 0;
 		for (auto It = Entries.rbegin(); It != Entries.rend(); ++It)
 		{
-			auto* Candidate = It->Widget;
-			if (Candidate == &Source || !Candidate->SupportsKeyboardFocus()) continue;
-			const auto Clip = It->Clip;
+			auto Candidate = It->Widget.lock();
+			if (!Candidate || Candidate.get() == &Source || !Candidate->SupportsKeyboardFocus()) continue;
+			const auto Clip = It->Geometry.Clip;
 			const float Facing = Reverse ? -Along(Clip.Max) : Along(Clip.Min);
 			if (!Wrap && Facing < Edge) continue;
 			const float Overlap = std::min(Across(Rect.Max), Across(Clip.Max)) - std::max(Across(Rect.Min), Across(Clip.Min));
 			if (Overlap <= 0 || (Best && (Facing > BestEdge || (Facing == BestEdge && Overlap <= BestOverlap)))) continue;
-			if (!Candidate->IsEffectivelyEnabled() || !Scope.ContainsWidget(Candidate->shared_from_this())) continue;
-			Best = Candidate;
+			if (!Candidate->IsEffectivelyEnabled() || !Scope.ContainsWidget(Candidate)) continue;
+			Best = Candidate.get();
 			BestEdge = Facing;
 			BestOverlap = Overlap;
 		}
@@ -99,30 +100,30 @@ namespace Durin
 	}
 
 	// A realized destination or a consumed virtual request ends the search.
-	auto FMonaWidgetRoot::FindVertical(const FFocusPath& Path, MWidget& Scope, EMonaNavigation Direction,
+	auto FMonaWidgetRoot::FindVertical(const FWidgetPath& Path, MWidget& Scope, EMonaNavigation Direction,
 		MWidget*& Found) -> bool
 	{
 		const bool Reverse = Direction == EMonaNavigation::Up;
-		for (size_t I = 1; I < Path.size() && Path[I - 1].get() != &Scope; ++I)
+		for (size_t I = 1; I < Path.size() && Path[I - 1].Widget.get() != &Scope; ++I)
 		{
-			auto& Owner = *Path[I];
+			auto& Owner = *Path[I].Widget;
 			if (!Owner.IsVerticalScrollOwner()) continue;
-			Found = FindDirectional(*Path.front(), Owner, Direction, false);
+			Found = FindDirectional(*Path.front().Widget, Owner, Direction, false);
 			if (Found) return true;
 			// Retained rows can be focused before layout. Do not substitute
 			// a visible sideways candidate for a vertical miss.
 			auto* Next = FindSequential(Path, Owner, Reverse, false);
-			if (Next && std::ranges::find(Entries, Next, &FEntry::Widget) == Entries.end())
+			if (Next && !Next->GetArrangedGeometry().IsArranged())
 			{
 				Found = Next;
 				return true;
 			}
-			auto Request = Owner.RequestAdjacentRow(*Path[I - 1], Reverse);
+			auto Request = Owner.RequestAdjacentRow(*Path[I - 1].Widget, Reverse);
 			if (!Request.Resolve || !RevealPath(Path, I, Request.Bounds)) continue;
 
 			// A one-row viewport can recycle the source itself. The owner must
 			// survive layout, and no other transfer may intervene.
-			Requester = Path[I];
+			Requester = Path[I].Widget;
 			const auto Before = FocusVersion;
 			RefreshLayout();
 			const bool Live = !Requester.expired();
@@ -142,20 +143,18 @@ namespace Durin
 		const auto Version = FocusVersion;
 		RefreshLayout();
 		if (!Content || GetCapture() || (Version != FocusVersion && GetFocus())) return false;
-		auto Path = ResolveFocusPath(GetFocus());
+		auto Path = FocusPath();
 		const bool Sequential = Direction == EMonaNavigation::Next || Direction == EMonaNavigation::Previous;
 		if (Path.empty() && (!Sequential || GetFocus())) return false;
 
 		auto* Scope = Content.get();
 		FMonaNavigationReply Reply;
 		bTraversing = true;
-		for (const auto& Node : Path)
-		{
-			Reply = Node->OnNavigation(Direction, Source);
-			if (Reply.Rule == EMonaNavigationRule::Escape) continue;
-			Scope = Node.get();
-			break;
-		}
+		auto Boundary = FMonaEventRouter::Bubble(Path, [&](const FMonaArrangedWidget& Node) {
+			Reply = Node.Widget->OnNavigation(Direction, Source);
+			return Reply.Rule != EMonaNavigationRule::Escape;
+		});
+		if (Boundary) Scope = Boundary.get();
 		bTraversing = false;
 		const bool Linear = Reply.Rule == EMonaNavigationRule::WrapSequential;
 		const bool Wrap = Linear || Reply.Rule == EMonaNavigationRule::Wrap;
@@ -176,8 +175,8 @@ namespace Durin
 			{
 				if ((Direction == EMonaNavigation::Up || Direction == EMonaNavigation::Down)
 					&& FindVertical(Path, *Scope, Direction, Found) && !Found) return true;
-				if (!Found) Found = FindDirectional(*Path.front(), *Scope, Direction, false);
-				if (!Found && Wrap) Found = FindDirectional(*Path.front(), *Scope, Direction, true);
+				if (!Found) Found = FindDirectional(*Path.front().Widget, *Scope, Direction, false);
+				if (!Found && Wrap) Found = FindDirectional(*Path.front().Widget, *Scope, Direction, true);
 			}
 			if (!Found) return Reply.Rule != EMonaNavigationRule::Escape;
 			Destination = Found->shared_from_this();

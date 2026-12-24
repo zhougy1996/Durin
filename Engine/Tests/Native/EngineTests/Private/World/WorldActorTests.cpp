@@ -842,7 +842,7 @@ TEST(FWorldTests, DestroyAllActorsKeepsActorsSpawnedByRemovalCallbacks)
 	ASSERT_TRUE(First.ResolveObjectPtr());
 	ASSERT_TRUE(Last.ResolveObjectPtr());
 	bool bHandled = false;
-	const auto Handle = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([&](DLevel& Changed) {
+	const auto Handle = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([&](DLevel& Changed, Durin::FActorHierarchyChange) {
 		if (&Changed != Level || bHandled) return;
 		bHandled = true;
 		EXPECT_TRUE(World->DestroyActor(First.ResolveObjectPtr()));

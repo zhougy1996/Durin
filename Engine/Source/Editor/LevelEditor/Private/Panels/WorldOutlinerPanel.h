@@ -6,7 +6,7 @@
 #include "Delegates/Delegate.h"
 #include "DObject/ObjectPtr.h"
 #include "Panels/LevelEditorPanel.h"
-#include "Panels/WorldOutlinerHierarchyModel.h"
+#include "Panels/WorldOutlinerHierarchy.h"
 #include "Panels/WorldOutlinerRangeSelection.h"
 #include "Panels/WorldOutlinerRowSelection.h"
 #include "Widgets/EditorRenameDialog.h"
@@ -19,22 +19,19 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
+	struct FLevelEditorCommands;
 
 	// Builds and draws the searchable actor hierarchy for the active level.
 	class FWorldOutlinerPanel final : public ILevelEditorPanel
 	{
 	public:
 		FWorldOutlinerPanel(FLevelEditorContext& Context, std::function<std::string(std::string_view)> InRenameLevel,
-			std::function<void(const AActor*)> InFocusActor);
-		~FWorldOutlinerPanel() override;
+			std::shared_ptr<const FLevelEditorCommands> InCommands, std::function<void(const AActor*)> InFocusActor);
 		auto GetWindowName() const -> const char* override { return "World Outliner"; }
 		auto TickWhenHidden() -> void override { RangeSelection.PruneAnchor(); }
 		auto Draw(FLevelEditorContext& Context) -> void override;
 
 	private:
-		auto ResetHierarchyCache() -> void;
-		auto RebuildHierarchyCache(DLevel* Level) -> void;
-		auto RebuildFilterCache(std::string_view Filter) -> void;
 		auto IsNodeVisible(uint32 NodeIndex) const -> bool;
 		auto SetActorVisibility(FLevelEditorContext& Context, const std::vector<TObjectPtr<AActor>>& TargetActors, bool bHidden) -> void;
 		auto ShowAllActors(FLevelEditorContext& Context) -> void;
@@ -61,17 +58,16 @@ namespace Durin::LevelEditor
 		std::array<char, 128> ActorTypeSearchText{};
 		FEditorRenameDialog RenameDialog;
 		TObjectPtr<AActor> RenamingActor;
-		TObjectPtr<DLevel> DisplayedLevel;
 		std::vector<TObjectPtr<AActor>> PendingDeleteActors;
 		std::vector<AActor*> VisibleActors;
 		FGuid RenamingFolder;
-		FWorldOutlinerHierarchyModel HierarchyModel;
+		FWorldOutlinerHierarchy Hierarchy;
 		FWorldOutlinerRangeSelection RangeSelection;
 		FWorldOutlinerRowSelection RowSelection;
 		std::function<std::string(std::string_view)> RenameLevel;
+		std::shared_ptr<const FLevelEditorCommands> Commands;
+		// The context menu targets the clicked row even when another actor is primary.
 		std::function<void(const AActor*)> FocusActor;
-		FDelegateHandle HierarchyChangedHandle;
-		bool bHierarchyDirty = true;
 		EAttachmentTransformRule AttachmentRule = EAttachmentTransformRule::KeepWorld;
 		EDetachmentTransformRule DetachmentRule = EDetachmentTransformRule::KeepWorld;
 	};

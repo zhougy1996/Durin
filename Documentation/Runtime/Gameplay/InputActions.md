@@ -49,7 +49,7 @@ lower gameplay `Move`, and a UI modal context can reserve both domains. Context
 activation and removal are explicit owner operations. The existing editor
 shortcut collection is not automatically migrated or registered as contexts.
 
-Mona continues delivering normalized physical events to both UI and gameplay,
+Outside exclusive viewport capture Mona delivers normalized physical events to both UI and gameplay,
 including releases. `FMonaEventHandler::GetInputCapture` exposes UI domain
 ownership separately. Engine samples that ownership before World evaluation;
 it does not interpret an event handler's return value as permission to drop a
@@ -57,6 +57,13 @@ release. ImGui text editing and popups block gameplay; an uncaptured ImGui windo
 also uses `WantCaptureKeyboard` and `WantCaptureMouse`. A captured game viewport
 does not count as ImGui keyboard navigation or ordinary mouse capture. Escape
 and click-to-capture remain host policy.
+
+A [dedicated PIE window](../../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md#dedicated-play-window)
+reserves enabled session commands before the gameplay input snapshot.
+A [captured embedded viewport](../../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md#embedded-play-viewport)
+uses the same route. Unclaimed input stays with the game. Editor ImGui
+capture does not block this stream. On handoff, cancelled game presses
+cannot turn into editor shortcuts through repeat or release.
 
 ## Cancellation and Resumption
 

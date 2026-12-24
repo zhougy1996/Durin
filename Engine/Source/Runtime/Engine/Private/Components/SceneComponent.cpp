@@ -111,7 +111,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		if (auto* Owner = GetOwner(); Owner && Owner->GetRootComponent() == this)
 			if (auto* Level = Cast<DLevel>(Owner->GetOuter()))
-				FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*Level);
+				FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*Level, FActorHierarchyChange{EActorHierarchyChange::Moved, Owner});
 #endif
 		Super::PostEditUndo();
 	}
@@ -336,7 +336,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		if (bActorRoot && PreviousParentActor != Owner->GetAttachParentActor())
 		{
-			if (auto* Level = Cast<DLevel>(Owner->GetOuter())) FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*Level);
+			if (auto* Level = Cast<DLevel>(Owner->GetOuter())) FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*Level, FActorHierarchyChange{EActorHierarchyChange::Moved, Owner});
 		}
 #endif
 		return true;
@@ -367,7 +367,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		if (bActorRoot && PreviousParentActor != Owner->GetAttachParentActor())
 		{
-			if (auto* Level = Cast<DLevel>(Owner->GetOuter())) FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*Level);
+			if (auto* Level = Cast<DLevel>(Owner->GetOuter())) FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*Level, FActorHierarchyChange{EActorHierarchyChange::Moved, Owner});
 		}
 #endif
 		return true;
