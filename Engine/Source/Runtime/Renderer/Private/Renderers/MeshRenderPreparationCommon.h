@@ -34,7 +34,8 @@ namespace Durin
 		struct FMeshDrawShaderBindings;
 		struct FMeshDrawCommand;
 
-		// Scene-local indices are valid only within the current static mesh update/read phase.
+		// Draw location inside one scene and pass. Indices may recur after mutation.
+		// Never use a location to establish that a primitive still owns the draw.
 		struct FCachedMeshDrawCommandInfo
 		{
 			int32 CommandIndex = INDEX_NONE;

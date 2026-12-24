@@ -7,21 +7,13 @@
 
 namespace Durin::RendererPrivate
 {
-	using FGraphicsMinimalPipelineStateId = std::shared_ptr<const FGraphicsMinimalPipelineStateInitializer>;
+	using FGraphicsMinimalPipelineStateId = std::shared_ptr<const FGraphicsMinimalPipelineState>;
 
 	// A single setup writer interns immutable state for its own pass.
 	using FGraphicsMinimalPipelineStateSet = std::unordered_multimap<size_t, FGraphicsMinimalPipelineStateId>;
-	auto GetMinimalPipelineStateHash(const FGraphicsMinimalPipelineStateInitializer& State) -> size_t;
+	auto GetMinimalPipelineStateHash(const FMinimalPipelineResources& State) -> size_t;
 	auto MatchesPipelineState(const FGraphicsMinimalPipelineStateId& A, const FGraphicsMinimalPipelineStateId& B) -> bool;
 
-	// Binding data belongs to the selected material, even when the PSO is shared.
-	struct FMeshPassShaders
-	{
-		FMaterialShaders MaterialShaders;
-		uint32 VertexFactoryPass = 0;
-		FXxHash64 FactoryKey;
-		FXxHash64 LayoutKey;
-	};
 	// Retained material selection is independent of the native draw state.
 	struct FMeshDrawSelection
 	{
@@ -36,24 +28,38 @@ namespace Durin::RendererPrivate
 		FMeshDrawSelection Selection;
 		auto operator==(const FMeshDrawPipelineKey&) const -> bool = default;
 	};
-	auto GetPersistentPipelineStateId(FGraphicsMinimalPipelineStateInitializer State) -> FGraphicsMinimalPipelineStateId;
+	RENDERER_API auto GetPersistentPipelineStateId(const FGraphicsMinimalPipelineStateInitializer& State) -> FGraphicsMinimalPipelineStateId;
 
-	// Preparation data for material binding and retained static mesh selection.
+	// Only the processor can pair a shader map's selected stages with a pass.
+	// Raster state and attachments are resolved separately for each variant.
+	class FMeshPassShaders
+	{
+	public:
+		auto GetMaterialShaders() const -> const FMaterialShaders& { return MaterialShaders; }
+		auto GetSelection() const -> const FMeshDrawSelection& { return Selection; }
+	private:
+		friend class FMeshPassProcessor;
+		FMaterialShaders MaterialShaders;
+		FMeshDrawSelection Selection;
+		EMaterialBlendMode BlendMode{};
+		EMaterialShadingModel ShadingModel{};
+	};
+
+	// Reusable across compatible destinations. Only the destination assigns an ID.
 	struct FMeshPassShaderBindings final
 	{
-		FMaterialShaders MaterialShaders;
 		FMeshPassShaderBindings() = default;
-		FMeshPassShaderBindings(const FMeshPassShaders& Shaders, FMeshDrawPipelineKey InKey)
-			: MaterialShaders(Shaders.MaterialShaders), Key(std::move(InKey)) {}
-		RENDERER_API explicit FMeshPassShaderBindings(EMeshPipelinePass Pass,
-			FGraphicsMinimalPipelineStateInitializer State = {}, const FMeshPassShaders& InShaders = {});
-		auto GetState() const -> const FGraphicsMinimalPipelineStateInitializer& { return *Key.PipelineId; }
-		explicit operator bool() const { return bool(Key.PipelineId); }
-		auto GetPass() const -> EMeshPipelinePass { return Key.Selection.Pass; }
-
-		auto GetPipelineId() const -> const FGraphicsMinimalPipelineStateId& { return Key.PipelineId; }
-		auto GetDrawKey() const -> const FMeshDrawPipelineKey& { return Key; }
+		auto GetMaterialShaders() const -> const FMaterialShaders& { return MaterialShaders; }
+		auto GetSelection() const -> const FMeshDrawSelection& { return Selection; }
+		auto GetInitializer() const -> const FGraphicsMinimalPipelineStateInitializer& { return Initializer; }
+		explicit operator bool() const { return Initializer.IsBound(); }
 	private:
-		FMeshDrawPipelineKey Key;
+		friend class FMeshPassProcessor;
+		FMeshPassShaderBindings(const FMeshPassShaders& Shaders, FGraphicsMinimalPipelineStateInitializer&& Value)
+			: MaterialShaders(Shaders.GetMaterialShaders()), Selection(Shaders.GetSelection()), Initializer(std::move(Value)) {}
+
+		FMaterialShaders MaterialShaders;
+		FMeshDrawSelection Selection;
+		FGraphicsMinimalPipelineStateInitializer Initializer;
 	};
 }

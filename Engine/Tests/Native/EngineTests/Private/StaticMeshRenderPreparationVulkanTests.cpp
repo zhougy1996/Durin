@@ -692,8 +692,13 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 				const FQualificationFactory Factory(false, static_cast<uint32>(Index));
 				const FMeshPassProcessorBatch Batch{Surface->GetRenderingThreadProperties(), Factory, {}, EGeometryTopology::TriangleList, {}, true};
 				FMeshPassShaders Shaders;
-				const auto Result = Processor.PrepareShaders(Batch, Authored, Shaders);
+				const auto Result = Processor.PrepareShaders(Batch.Material, Batch.Factory, Authored, Shaders);
 				ASSERT_TRUE(Result) << Result.error();
+				const FQualificationFactory Other(false, static_cast<uint32>(1 - Index));
+				const FMeshPassProcessorBatch OtherBatch{Batch.Material, Other, {}, Batch.Topology, {}};
+				FMeshPassShaderBindings Rejected;
+				EXPECT_FALSE(Processor.PreparePipeline(OtherBatch, Shaders, Binding.Declaration, Rejected));
+				EXPECT_FALSE(Rejected);
 				auto& Pipeline = PreparedPipelines[Index];
 				ASSERT_TRUE(Processor.PreparePipeline(Batch, Shaders, Binding.Declaration, Pipeline));
 				ASSERT_TRUE(Processor.BuildPSOInitializer(Batch, Shaders, Binding.Declaration, Initializers[Index]));
@@ -2107,15 +2112,12 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 			ASSERT_EQ(List.Meshes.size(), 3u);
 			for (uint32 Mesh = 0; Mesh < 3; ++Mesh)
 			{
-				std::vector<int32> Slots;
 				const auto Check = [&](EMeshPipelinePass Pass, ERHIDepthCompareOp Depth) {
 					const auto Selected = Storage.SelectStaticCommand(*Owner, List, Mesh, Pass);
 					ASSERT_TRUE(Selected.Command);
 					EXPECT_EQ(Selected.Source.MeshPass, Pass);
-					EXPECT_EQ(std::ranges::find(Slots, Selected.Source.CommandIndex), Slots.end());
-					Slots.push_back(Selected.Source.CommandIndex);
-					const auto Info = Selected.Source;
-					const auto* Command = Storage.GetCommand(Info);
+					EXPECT_TRUE(Selected.Source);
+					const auto* Command = Selected.Command;
 					ASSERT_TRUE(Command && Command->bFinalized && Command->bCached);
 					EXPECT_EQ(Command->CachedPipelineId->DepthStencilState->GetInitializer().CompareOp, Depth);
 				};
@@ -2145,6 +2147,16 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 		FDeferred::DeferredFinalizeMeshDrawCommands(One, Stale);
 		EXPECT_EQ(Stale.Num(), 0u);
 
+		// Capture a real packet, then replace the owners without changing the GPUScene revision.
+		const auto View = MakeOrthographicView(2.0);
+		FShadowCasterPacket Packet;
+		Packet.AddPrimitive(*Owners.front(), View, ComputeProjectedScreenSize(View, Owners.front()->GetWorldBounds()),
+			MeshPassMask(EMeshPipelinePass::ShadowDepth), true);
+		ASSERT_TRUE(Packet.Commands);
+		ASSERT_TRUE(Packet.Builds.empty());
+		FSceneVisibilityResult Selection;
+		Packet.AppendToSelection(View, Selection, true);
+		Selection.PersistentRevision = Scene->GPUScene->GetPersistentRevision();
 		auto Ranges = FDeferred::Capture(*Scene, Owners, Config, Generation);
 		ASSERT_EQ(Ranges.size(), Owners.size());
 		FCachedMeshDrawCommandStorage Published;
@@ -2158,15 +2170,25 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 		EXPECT_EQ(Published.Num(), 0u);
 		FDeferred::DeferredFinalizeMeshDrawCommands(Ranges, Published);
 		ASSERT_EQ(Published.Num(), Bulk);
-		int32 First = 0;
+		EXPECT_EQ(Selection.PersistentRevision, Scene->GPUScene->GetPersistentRevision());
+		FMeshDrawCommandPassSet Rejected;
+		EXPECT_FALSE(Selection.AppendStaticCommands(*Scene, Rejected));
+		EXPECT_TRUE(Rejected.Get(EMeshPipelinePass::ShadowDepth).GetMeshDrawCommands().empty());
 		for (auto* Owner : Owners)
 		{
 			const bool ShadowOnly = Owner->GetId().Value == 831;
-			const auto Pass = ShadowOnly ? EMeshPipelinePass::ShadowDepth : EMeshPipelinePass::Forward;
-			const auto Slot = Published.SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0,
-				Pass).Source;
-			EXPECT_EQ(Slot.CommandIndex, First);
-			First += ShadowOnly ? 3 : 3 * static_cast<int32>(PerLOD);
+			const auto& List = *Owner->GetStaticMeshes();
+			for (uint32 Mesh = 0; Mesh < List.Meshes.size(); ++Mesh)
+			{
+				for (const auto Pass : {EMeshPipelinePass::ShadowDepth, EMeshPipelinePass::Forward, EMeshPipelinePass::GBuffer})
+				{
+					const bool Expected = !ShadowOnly || Pass == EMeshPipelinePass::ShadowDepth;
+					const auto Selected = Published.SelectStaticCommand(*Owner, List, Mesh, Pass);
+					EXPECT_EQ(bool(Selected.Source), Expected);
+					EXPECT_EQ(bool(Selected.Command), Expected);
+					if (Expected) EXPECT_EQ(Selected.Source.MeshPass, Pass);
+				}
+			}
 		}
 		auto Replaced = FDeferred::Capture(*Scene, Single, Config, Generation);
 		Owners.front()->AddStaticMeshes();
@@ -2426,9 +2448,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					EGeometryTopology::TriangleList, {}, true};
 				FMeshPassShaders Shaders;
 				const auto Generation = Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation;
-				const auto ShaderContext = DirectCollector->PrepareShaders(Batch, LowProgram, Shaders);
+				const auto ShaderContext = DirectCollector->PrepareShaders(Batch.Material, Batch.Factory, LowProgram, Shaders);
 				ASSERT_TRUE(ShaderContext) << ShaderContext.error();
-				auto* Pixel = Shaders.MaterialShaders.GetShader(EShaderFrequency::Fragment);
+				auto* Pixel = Shaders.GetMaterialShaders().GetShader(EShaderFrequency::Fragment);
 				ASSERT_NE(Pixel, nullptr);
 				EXPECT_EQ(Pixel->GetType()->GetCategory(), EShaderTypeCategory::MeshMaterial);
 				EXPECT_TRUE(Pixel->GetMaterialBindingLayout().IsValid());
@@ -2455,31 +2477,36 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 				const auto DrawContext = DirectCollector->PreparePipeline(Batch, Shaders, Initializer.VertexDeclaration, Command);
 				CommandReady = static_cast<bool>(DrawContext);
 				if (CommandReady) {
-					ASSERT_TRUE(Command.GetState().IsBound());
-					auto DrawInitializer = Command.GetState().AsGraphicsPipelineStateInitializer();
+					ASSERT_TRUE(Command.GetInitializer().IsBound());
+					FParallelMeshDrawCommandPass Destination(DirectCollector->GetPass());
+					auto DrawInitializer = Destination.GetPipelineStateId(Command.GetInitializer())->AsGraphicsPipelineStateInitializer();
 					EXPECT_EQ(DrawInitializer.RenderTargetLayout.NumColorRenderTargets, 0u);
 					DrawInitializer.SetRenderTargets(Initializer.RenderTargetLayout);
 					EXPECT_EQ(PipelineStateCache::GetAndOrCreateGraphicsPipelineState(
 						Commands, DrawInitializer), ExpectedCommandPipeline);
-					EXPECT_EQ(Command.GetState().VertexShader, Initializer.BoundShaders.VertexShader);
-					EXPECT_EQ(Command.GetState().FragmentShader, Initializer.BoundShaders.FragmentShader);
-					EXPECT_EQ(Command.GetState().VertexDeclaration, Initializer.VertexDeclaration);
+					EXPECT_EQ(Command.GetInitializer().VertexShader, Initializer.BoundShaders.VertexShader);
+					EXPECT_EQ(Command.GetInitializer().FragmentShader, Initializer.BoundShaders.FragmentShader);
+					EXPECT_EQ(Command.GetInitializer().VertexDeclaration, Initializer.VertexDeclaration);
 				}
 				else EXPECT_TRUE(Requests.HasPending()) << DrawContext.Error;
 				FGraphicsPipelineStateInitializer Rejected;
 				Identity.BlendMode = EMaterialBlendMode::Translucent;
 				FMeshPassShaders WrongMaterial;
-				EXPECT_FALSE(DirectCollector->PrepareShaders(Batch, LowProgram, WrongMaterial));
-				EXPECT_FALSE(WrongMaterial.MaterialShaders);
+				EXPECT_FALSE(DirectCollector->PrepareShaders(Batch.Material, Batch.Factory, LowProgram, WrongMaterial));
+				EXPECT_FALSE(WrongMaterial.GetMaterialShaders());
 				Identity.BlendMode = Properties.BlendMode;
-				auto WrongStages = Shaders;
-				WrongStages.MaterialShaders = SplineStages;
+				FMeshPassShaders WrongStages;
+				const auto& Sky = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Sky);
+				ASSERT_TRUE(Sky.PrepareShaders(Identity, *Factory, LowProgram, WrongStages));
 				EXPECT_EQ(DirectCollector->BuildPSOInitializer(Batch, WrongStages, Initializer.VertexDeclaration, Rejected).Status,
 					EShaderBuildStatus::Error);
                 const auto PublishedPipeline = Command;
                 const auto RejectedPipeline = DirectCollector->PreparePipeline(Batch, WrongStages, Initializer.VertexDeclaration, Command);
                 EXPECT_EQ(RejectedPipeline.Status, EShaderBuildStatus::Error);
-                EXPECT_EQ(Command.GetDrawKey(), PublishedPipeline.GetDrawKey()); // Failed preparation never replaces an immutable publication.
+                EXPECT_EQ(Command.GetSelection(), PublishedPipeline.GetSelection());
+                EXPECT_EQ(Command.GetInitializer().VertexShader, PublishedPipeline.GetInitializer().VertexShader);
+                EXPECT_EQ(Command.GetInitializer().FragmentShader, PublishedPipeline.GetInitializer().FragmentShader);
+                EXPECT_EQ(Command.GetInitializer().FixedState(), PublishedPipeline.GetInitializer().FixedState());
 				EXPECT_EQ(Rejected.BoundShaders.VertexShader, nullptr);
 				EXPECT_EQ(Commands.WaitAndGetNumRecordedDrawCommands(), Draws);
 				if (CommandReady && !BindingContextsValidated) {
@@ -2500,15 +2527,15 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					const FMeshPassProcessorBatch ShadowBatch{LowProperties, *Factory, MakeMeshPipelineState(LowProperties, {}),
 						Element.Draw.Topology, {}, false};
 					FMeshPassShaders ShadowShaders;
-					const auto ShaderContext = PassProcessor.PrepareShaders(ShadowBatch, LowProgram, ShadowShaders);
+					const auto ShaderContext = PassProcessor.PrepareShaders(ShadowBatch.Material, ShadowBatch.Factory, LowProgram, ShadowShaders);
 					ASSERT_TRUE(ShaderContext) << ShaderContext.error();
-					const auto& ShadowStages = ShadowShaders.MaterialShaders;
+					const auto& ShadowStages = ShadowShaders.GetMaterialShaders();
 					ASSERT_NE(ShadowStages.GetShader(EShaderFrequency::Vertex), nullptr);
 					ASSERT_NE(ShadowStages.GetShader(EShaderFrequency::Fragment), nullptr);
 					EXPECT_EQ(ShadowStages.GetShader(EShaderFrequency::Compute), nullptr);
 					FMaterialShaderTypes WrongPermutation;
 					WrongPermutation.AddShaderType(ShadowStages.GetShader(EShaderFrequency::Vertex)->GetType(),
-						Factory->GetShaderPermutationId(ShadowShaders.VertexFactoryPass));
+						Factory->GetShaderPermutationId(ShadowShaders.GetSelection().VertexFactoryPass));
 					WrongPermutation.AddShaderType(ShadowStages.GetShader(EShaderFrequency::Fragment)->GetType(),
 						PassProcessor.GetFragmentShader(ShadowBatch.Material.BlendMode).PermutationId ^ 1u);
 					EXPECT_FALSE(ShadowStages.MatchesShaderTypes(WrongPermutation));
@@ -2516,14 +2543,14 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					const auto PipelineContext = PassProcessor.PreparePipeline(ShadowBatch, ShadowShaders, Binding->Declaration, Pipeline);
 					if (!PipelineContext && Requests.HasPending()) { CommandReady = false; return; }
 					ASSERT_TRUE(PipelineContext) << PipelineContext.Error;
-					EXPECT_EQ(ShadowStages.GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader(), Pipeline.GetState().VertexShader.GetReference());
-					EXPECT_EQ(ShadowStages.GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader(), Pipeline.GetState().FragmentShader.GetReference());
+					EXPECT_EQ(ShadowStages.GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader(), Pipeline.GetInitializer().VertexShader.GetReference());
+					EXPECT_EQ(ShadowStages.GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader(), Pipeline.GetInitializer().FragmentShader.GetReference());
 #if PSO_PRECACHING_VALIDATE
 					EXPECT_EQ(PSOPrecacheValidation::GetStatistics().Missed, 0u);
 					EXPECT_EQ(PSOPrecacheValidation::GetStatistics().TooLate, 0u);
 #endif
 					FGraphicsPipelineStateInitializer ValidationInitializer;
-					ASSERT_TRUE(PassProcessor.BuildPSOInitializer(ShadowBatch, ShadowShaders, Pipeline.GetState().VertexDeclaration, ValidationInitializer));
+					ASSERT_TRUE(PassProcessor.BuildPSOInitializer(ShadowBatch, ShadowShaders, Pipeline.GetInitializer().VertexDeclaration, ValidationInitializer));
 #if PSO_PRECACHING_VALIDATE
 					FPSOPrecacheData ValidationData(ValidationInitializer);
 					ValidationData.PSOCollectorIndex = FPSOCollectorCreateManager::GetIndex(EShadingPath::Deferred, "ShadowDepth");
@@ -2571,14 +2598,13 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					if (!Persistent.Num()) { CommandReady = false; return; }
 					ASSERT_EQ(Persistent.Num(), 1u);
 					const auto Selection = Persistent.SelectStaticCommand(*Source, *Source->GetStaticMeshes(), 0,
-						Pipeline.GetDrawKey().Selection.Pass, Binding.get());
+						Pipeline.GetSelection().Pass, Binding.get());
 					const auto Info = Selection.Source;
 					ASSERT_TRUE(Info);
 					Cached = Selection.Command;
-					ASSERT_EQ(Cached, Persistent.GetCommand(Info));
 					ASSERT_TRUE(Cached);
-					EXPECT_EQ(Cached->CachedPipelineId->DepthStencilState, Pipeline.GetState().DepthStencilState);
-					EXPECT_EQ(Cached->CachedPipelineId->RasterizerState, Pipeline.GetState().RasterizerState);
+					EXPECT_EQ(Cached->CachedPipelineId->DepthStencilState->GetInitializer(), Pipeline.GetInitializer().Depth);
+					EXPECT_EQ(Cached->CachedPipelineId->RasterizerState->GetInitializer(), Pipeline.GetInitializer().Rasterizer);
 					ASSERT_TRUE(Cached && Cached->bCached); EXPECT_EQ(Info.MeshPass, EMeshPipelinePass::ShadowDepth);
 #if MESH_DRAW_COMMAND_DEBUG_DATA
 					EXPECT_EQ(Cached->DebugData.VertexFactoryType, &Factory->GetType());
@@ -2589,6 +2615,11 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					EXPECT_EQ(Cached->IndexBuffer, Element.Indices.Buffer);
 					EXPECT_EQ(std::get<FRHIDrawIndexedArguments>(Cached->DrawParameters), Element.Draw.GetIndexedDrawArguments());
 					Input.RasterBias = {1.0f, 2.0f, 0.0f};
+					FParallelMeshDrawCommandPass WrongPass(EMeshPipelinePass::Forward);
+					FDynamicPassMeshDrawListContext WrongContext(WrongPass);
+					PassProcessor.SetDrawListContext(&WrongContext);
+					EXPECT_FALSE(PassProcessor.BuildMeshDrawCommands(ShadowBatch, Input));
+					EXPECT_TRUE(WrongPass.GetMeshDrawCommands().empty());
 					FDynamicPassMeshDrawListContext DynamicContextA(PassA); PassProcessor.SetDrawListContext(&DynamicContextA); const auto DynamicContextAResult = PassProcessor.BuildMeshDrawCommands(ShadowBatch, Input);
 					ASSERT_TRUE(DynamicContextAResult) << DynamicContextAResult.Error; DynamicA = PassA.GetMeshDrawCommands().back().Command;
 					EXPECT_EQ(Persistent.Num(), 1u);
@@ -2607,6 +2638,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					PassProcessor.SetDrawListContext(&DynamicContextB); const auto DynamicContextBResult = PassProcessor.BuildMeshDrawCommands(ShadowBatch, Input);
 					ASSERT_TRUE(DynamicContextBResult) << DynamicContextBResult.Error; DynamicB = PassB.GetMeshDrawCommands().back().Command;
 					EXPECT_EQ(DynamicContextB.Added, 1u); EXPECT_EQ(DynamicContextB.Finalized, 1u);
+					EXPECT_NE(DynamicB->CachedPipelineId, DynamicA->CachedPipelineId);
+					EXPECT_NE(DynamicB->CachedPipelineId, Cached->CachedPipelineId);
 					EXPECT_EQ(DynamicB->VertexBindings, Cached->VertexBindings);
 					auto VisibleB = PassB.GetMeshDrawCommands().front();
 					EXPECT_EQ(DynamicB->VertexBindings, DynamicA->VertexBindings);
@@ -2626,9 +2659,13 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 						FObservedCommandList Context(Masked);
 						PassProcessor.SetDrawListContext(&Context);
 						FMeshDrawCommandBuildInput Sparse{Binding.get(), Multi, LowProgram.get(), Proxy, Pipeline, PassMaterial};
+						EXPECT_FALSE(PassProcessor.BuildMeshDrawCommands(ShadowBatch, Sparse, 0b111));
+						EXPECT_EQ(Context.Added, 0u);
 						ASSERT_TRUE(PassProcessor.BuildMeshDrawCommands(ShadowBatch, Sparse, 0b101));
 						ASSERT_EQ(Masked.GetMeshDrawCommands().size(), 2u);
 						EXPECT_EQ(Masked.GetMeshDrawCommands()[1].FirstInstanceInput, 1u);
+						EXPECT_EQ(Masked.GetMeshDrawCommands()[0].Command->CachedPipelineId,
+							Masked.GetMeshDrawCommands()[1].Command->CachedPipelineId);
 						Multi.Elements[1] = Multi.Elements[0];
 						Multi.Elements[1].InstanceStreams.push_back(Element.Vertices);
 						EXPECT_FALSE(PassProcessor.BuildMeshDrawCommands(ShadowBatch, Sparse, 0b011));
@@ -2648,11 +2685,12 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
                         EXPECT_EQ(PassB.GetMeshDrawCommands().back().Command, Original);
 					};
 					// A matching shader/factory/pass is insufficient if the native PSO was built for another state.
-					auto WrongInitializer = Pipeline.GetState();
-					WrongInitializer.PrimitiveTopology = FGraphicsPipelineStateInitializer::EPrimitiveTopology::LineList;
+					auto WrongBatch = ShadowBatch;
+					WrongBatch.Topology = EGeometryTopology::LineList;
 					const auto ValidBindings = Pipeline;
-					Pipeline = FMeshPassShaderBindings(Pipeline.GetPass(), std::move(WrongInitializer), ShadowShaders);
-					ExpectRejected(); Pipeline = ValidBindings;
+					ASSERT_TRUE(PassProcessor.PreparePipeline(WrongBatch, ShadowShaders, Binding->Declaration, Pipeline));
+					ExpectRejected();
+					Pipeline = ValidBindings;
                     // Geometry failure occurs after command construction starts; it must not publish
                     // or affect the next successful batch in this same build scope.
 					Input.ElementIndex = 1;
@@ -2660,7 +2698,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					Input.ElementIndex = 0;
                     const auto OriginalInput = Input.FirstInstanceInput;
                     Input.FirstInstanceInput = 123;
-                    EXPECT_EQ(Pipeline.MaterialShaders.GetShader(EShaderFrequency::Vertex),
+                    EXPECT_EQ(Pipeline.GetMaterialShaders().GetShader(EShaderFrequency::Vertex),
                         ShadowStages.GetShader(EShaderFrequency::Vertex));
                     ASSERT_TRUE(PassProcessor.BuildMeshDrawCommands(ShadowBatch, Input));
                     ASSERT_EQ(PassB.GetMeshDrawCommands().size(), 2u);
@@ -2668,6 +2706,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
                     EXPECT_EQ(PassB.GetMeshDrawCommands().back().FirstInstanceInput, 123u);
                     EXPECT_EQ(PassB.GetMeshDrawCommands().back().Command->VertexBindings, Original->VertexBindings);
                     EXPECT_NE(PassB.GetMeshDrawCommands().back().Command, Original);
+                    EXPECT_EQ(PassB.GetMeshDrawCommands().back().Command->CachedPipelineId, Original->CachedPipelineId);
                     EXPECT_EQ(PassB.GetMeshDrawCommands().back().PrimitiveIdBufferOffset, VisibleB.PrimitiveIdBufferOffset);
                     EXPECT_EQ(Original->DepthBias, *Input.RasterBias);
                     Input.FirstInstanceInput = OriginalInput;
@@ -2680,13 +2719,22 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					Range.VertexOffset = 0;
 					Range.ElementCount = 3;
 
-                    FParallelMeshDrawCommandPass NonIndexedPass(EMeshPipelinePass::ShadowDepth);
-                    FDynamicPassMeshDrawListContext NonIndexedContext(NonIndexedPass);
-                    auto& NonIndexed = NonIndexedContext.AddCommand(Detached);
-					NonIndexed.SetDrawParameters(*Binding, {Element.ElementId, Range, Element.Vertices, Element.Indices,
-						Element.InstanceStreams, Proxy, Element.LocalBounds, Element.MaterialSlotIndex});
-                    EXPECT_FALSE(NonIndexed.bFinalized);
-                    NonIndexedContext.FinalizeCommand(Input, NonIndexed);
+					FParallelMeshDrawCommandPass NonIndexedPass(EMeshPipelinePass::ShadowDepth);
+					FDynamicPassMeshDrawListContext NonIndexedContext(NonIndexedPass);
+					PassProcessor.SetDrawListContext(&NonIndexedContext);
+					{
+						FMeshBatch Plain;
+						Plain.FactoryKey = Mesh.FactoryKey;
+						Plain.LayoutKey = Mesh.LayoutKey;
+						Plain.Binding = Mesh.Binding;
+						Plain.Elements.push_back({.ElementId = Element.ElementId, .Draw = Range, .Vertices = Element.Vertices,
+							.MaterialRenderProxy = const_cast<FMaterialRenderProxy*>(Proxy)});
+						FMeshDrawCommandBuildInput PlainInput{Binding.get(), Plain, LowProgram.get(), Proxy, Pipeline, PassMaterial};
+						PlainInput.InstanceIdOffset = Input.InstanceIdOffset;
+						ASSERT_TRUE(PassProcessor.BuildMeshDrawCommands(ShadowBatch, PlainInput));
+					}
+					const auto& NonIndexed = *NonIndexedPass.GetMeshDrawCommands().front().Command;
+					EXPECT_NE(NonIndexed.CachedPipelineId, DynamicB->CachedPipelineId);
                     EXPECT_TRUE(NonIndexed.bFinalized);
 					EXPECT_FALSE(NonIndexed.IndexBuffer);
 					EXPECT_EQ(std::get<FRHIDrawArguments>(NonIndexed.DrawParameters).VertexCount, 3u);
@@ -2719,7 +2767,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 						const auto BeforeRepeat = Cmd.WaitAndGetNumRecordedCommands();
 						// A pass-local identity for the same effective state must not force another PSO bind.
 						auto EquivalentDraw = *DynamicA;
-						EquivalentDraw.CachedPipelineId = std::make_shared<const FGraphicsMinimalPipelineStateInitializer>(*DynamicA->CachedPipelineId);
+						EquivalentDraw.CachedPipelineId = DynamicB->CachedPipelineId;
 						ASSERT_NE(EquivalentDraw.CachedPipelineId, DynamicA->CachedPipelineId);
 						auto EquivalentVisible = VisibleA[0];
 						EquivalentVisible.Command = &EquivalentDraw;
@@ -2731,7 +2779,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 								return Shader && Shader->GetStaticSlotLayout().Slot != ERHIUniformBufferStaticSlot::Count;
 							});
 						EXPECT_EQ(Cmd.WaitAndGetNumRecordedCommands(), BeforeRepeat + StaticSlotBatches + 1);
-						EXPECT_EQ(SubmitCache.PipelineId, DynamicA->CachedPipelineId);
+						EXPECT_EQ(SubmitCache.PipelineId, DynamicB->CachedPipelineId);
 						EXPECT_EQ(Cmd.GetStaticUniformBuffer(ERHIUniformBufferStaticSlot::View).Uniform.GetReference(), ViewBuffer);
 					});
 					Graph.Execute(Commands, &UploadAllocator);

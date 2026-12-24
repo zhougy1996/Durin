@@ -430,6 +430,27 @@ namespace Durin
 		return {};
 	}
 
+	static auto ValidatedShaderIndex(const FMaterialShaderMap& Map, const FShaderType& Type, const FShader* Shader)
+		-> std::optional<size_t>
+	{
+		if (!Shader) return {};
+		const size_t Index = Shader->GetResourceIndex();
+		if (Index >= Map.CompilationOutput.Entries.size() || Index >= Map.CompiledShaders.size()) return {};
+		const auto& Entry = Map.CompilationOutput.Entries[Index];
+		if (!Entry.MatchesVariant(Map.CompiledShaders[Index].Variant) || Map.CompiledShaders[Index].Frequency != Type.GetFrequency()
+			|| Map.CompiledShaders[Index].SourceEntryPoint != Type.GetEntryPoint()) return {};
+		return Index;
+	}
+
+	auto FMaterialShaderMap::FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
+		uint32 PermutationId) const -> std::optional<size_t>
+	{
+		if (!ShaderContent) return {};
+		const auto* Domain = ShaderContent->GetContent(Factory);
+		const auto* Shader = Domain ? Domain->GetShader(&Type, PermutationId) : nullptr;
+		return ValidatedShaderIndex(*this, Type, Shader);
+	}
+
 	auto FMaterialShaderMap::TryGetShaders(const FMaterialShaderTypes& Types, const FVertexFactoryType* Factory,
 		FMaterialShaders& Out) const -> FShaderOperationResult
 	{
@@ -447,9 +468,10 @@ namespace Durin
 			const auto Permutation = Types.GetPermutationId(Frequency);
 			const auto Index = static_cast<size_t>(Frequency);
 			auto* Shader = Domain->GetShader(Type, Permutation);
-			if (!Shader) return std::unexpected(std::format("Accepted material program has no compatible stage for type '{}' permutation {}.",
+			const auto Slot = ValidatedShaderIndex(*this, *Type, Shader);
+			if (!Slot) return std::unexpected(std::format("Accepted material program has no compatible stage for type '{}' permutation {}.",
 				Type->GetName(), Permutation));
-			const auto& Entry = CompilationOutput.Entries[Shader->GetResourceIndex()];
+			const auto& Entry = CompilationOutput.Entries[*Slot];
 			Selection.bUsesMaterialView |= Entry.Requirements.Context.bMaterialView;
 			Selection.Shaders[Index] = static_cast<FMaterialShader*>(Shader);
 			Selected = true;

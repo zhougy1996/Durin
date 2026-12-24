@@ -191,6 +191,8 @@ namespace Durin::RendererPrivate
 		FParallelMeshDrawCommandPass(const FParallelMeshDrawCommandPass&) = delete;
 		auto operator=(const FParallelMeshDrawCommandPass&) -> FParallelMeshDrawCommandPass& = delete;
 		auto GetPass() const -> EMeshPipelinePass { return Pass; }
+		// Setup writer only. Local commands and their copies are valid through this pass's recording.
+		RENDERER_API auto GetPipelineStateId(const FGraphicsMinimalPipelineStateInitializer& Value) -> FGraphicsMinimalPipelineStateId;
 		~FParallelMeshDrawCommandPass() { WaitForSetupTask(); }
 		auto GetSetupTask() const -> const Tasks::FTask& { return SetupTask; }
 		void WaitForSetupTask() const { if (SetupTask.IsValid() && !SetupTask.IsCompleted()) require(SetupTask.Wait()); }
@@ -288,7 +290,7 @@ namespace Durin::RendererPrivate
 			std::array<uint64, 2> Bindings;
 			FMeshDrawPipelineKey Pipeline;
 		};
-		RENDERER_API static auto MakeKey(FStaticMeshLocation Mesh, const FMaterialRenderProxy* Proxy, const FMeshPassShaderBindings& Pipeline, const FRHIResource* MaterialUniform = nullptr) -> FKey;
+		RENDERER_API static auto MakeKey(FStaticMeshLocation Mesh, const FMaterialRenderProxy* Proxy, FMeshDrawPipelineKey Pipeline, const FRHIResource* MaterialUniform = nullptr) -> FKey;
 		FCachedMeshDrawCommandStorage() = default;
 		RENDERER_API auto CacheMeshDrawCommands(FRDGBuilder& Graph, FScene& Scene,
 			std::span<FPrimitiveSceneInfo* const> Dirty, const FSceneRenderPreparationConfig& Config,
@@ -309,7 +311,9 @@ namespace Durin::RendererPrivate
 		auto operator=(const FCachedMeshDrawCommandStorage&) -> FCachedMeshDrawCommandStorage& = delete;
 		RENDERER_API auto Attach(FPrimitiveSceneInfo& Owner) -> void;
 		auto BeginPublication(FPrimitiveSceneInfo& Owner, std::vector<FStaticMeshBatchRelevance>&& Relevances) -> void;
-		// Borrowed only during the scene read phase, through completion of parallel recording.
+		// Resolve membership by owner, current mesh list, mesh index and pass.
+		// The returned command address is stable through recording in this read phase.
+		// Reacquire after scene mutation, even when the indices compare equal.
 		struct FSelectedCommand
 		{
 			FCachedMeshDrawCommandInfo Source;
@@ -318,11 +322,10 @@ namespace Durin::RendererPrivate
 		RENDERER_API auto SelectStaticCommand(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
 			uint32 MeshIndex, EMeshPipelinePass Pass, const FVertexFactoryInputBinding* Input = nullptr) const
 			-> FSelectedCommand;
-		RENDERER_API auto GetCommand(const FCachedMeshDrawCommandInfo& Source) const -> const FMeshDrawCommand*;
 		RENDERER_API auto FindCachedCommand(const FKey& Key, const FPrimitiveSceneInfo& Owner,
 			const FVertexFactoryInputBinding* Input = nullptr) const
 			-> FCachedMeshDrawCommandInfo;
-		RENDERER_API auto Publish(const FKey& Key, FMeshDrawCommand Command, FPrimitiveSceneInfo& Owner,
+		RENDERER_API auto Publish(FKey Key, FMeshDrawCommand Command, FPrimitiveSceneInfo& Owner,
 			const FVertexFactoryInputBinding* Input = nullptr, FMeshMaterialUniforms Material = {}) -> FCachedMeshDrawCommandInfo;
 		RENDERER_API auto RemovePrimitive(FPrimitiveSceneInfo& Owner) -> void;
 		RENDERER_API auto Detach(FPrimitiveSceneInfo& Owner) -> void;
@@ -335,8 +338,9 @@ namespace Durin::RendererPrivate
 		uint64 RemovalSerial = 0;
 		struct FStoredDraw
 		{
+			// A direct entry or shared bucket owns the pipeline until after command destruction.
+			FMeshDrawPipelineKey Pipeline;
 			FMeshDrawCommand Command;
-			FMeshDrawSelection Selection;
 		};
 		struct FStateBucket
 		{
@@ -355,9 +359,8 @@ namespace Durin::RendererPrivate
 		auto GetDraw(const FEntry& Entry) const -> const FStoredDraw&;
 		auto Validate(const FEntry& Entry, const FVertexFactoryInputBinding* Binding,
 			const std::array<uint64, 2>& ExpectedBindings, const FMeshDrawPipelineKey& ExpectedPipeline) const -> FCachedMeshDrawCommandInfo;
-		auto FindOrAddStateBucket(FMeshDrawCommand&& Command, const FMeshDrawSelection& Selection) -> int32;
+		auto FindOrAddStateBucket(FStoredDraw&& Draw) -> int32;
 		auto ReleaseStateBucket(int32 Id) -> void;
-		auto GetRetainedEntry(const FCachedMeshDrawCommandInfo& Source) const -> const FEntry*;
 		auto FindStaticEntry(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList* List,
 			uint32 MeshIndex, EMeshPipelinePass Pass) const -> const FEntry*;
 		auto RemoveEntry(size_t Index) -> void;
@@ -430,7 +433,7 @@ namespace Durin::RendererPrivate
 		auto SelectMaterial(const FMaterial& Requested, const FMaterialRenderProxy*& InOutProxy,
 			const FMaterial* Fallback, const FMaterialRenderProxy* FallbackProxy,
 			const FMeshVertexFactoryImplementation& Factory, ERHIFeatureLevel FeatureLevel,
-			bool bSupportsGBuffer) const -> const FMaterial*;
+			bool bSupportsGBuffer, FMeshPassShaders& Shaders) const -> const FMaterial*;
 		// Filter prospective batches before requesting shader or pipeline resources.
 		RENDERER_API auto ShouldDrawBatch(const FMaterialStaticProperties& Material, const FMeshVertexFactoryImplementation& Factory,
 			const FPrimitiveRenderParticipation& Participation, bool bSupportsGBuffer) const -> bool;
@@ -438,7 +441,8 @@ namespace Durin::RendererPrivate
 		{
 			return ShouldDrawBatch(Batch.Material, Batch.Factory, Batch.Participation, Batch.bSupportsGBuffer);
 		}
-		RENDERER_API auto PrepareShaders(const FMeshPassProcessorBatch& Batch,
+		RENDERER_API auto PrepareShaders(const FMaterialStaticProperties& Material,
+			const FMeshVertexFactoryImplementation& Factory,
 			const std::shared_ptr<const FMaterialShaderMap>& Program, FMeshPassShaders& Out) const -> FShaderOperationResult;
 		RENDERER_API auto PreparePipeline(const FMeshPassProcessorBatch& Batch,
 			const FMeshPassShaders& Shaders, FRHIVertexDeclaration* Declaration, FMeshPassShaderBindings& Out) const -> FShaderCompletion;
@@ -477,16 +481,11 @@ namespace Durin::RendererPrivate
 		};
 		auto SelectPassMaterial(const FPassMaterial& Requested, const FPassMaterial* Fallback,
 			const FMeshVertexFactoryImplementation& Factory, ERHIFeatureLevel FeatureLevel,
-			bool bSupportsGBuffer) const -> const FPassMaterial*;
-		struct FSelection
-		{
-			uint32 MeshPass = 0;
-			FMaterialShaderTypes Types;
-			FMeshPipelineDescription Description;
-		};
-		auto SelectMeshPass(const FMeshPassProcessorBatch& Batch, FSelection& Out, std::string& Error) const -> bool;
+			bool bSupportsGBuffer, FMeshPassShaders& Shaders) const -> const FPassMaterial*;
+		auto MatchesSelection(const FMeshPassProcessorBatch& Batch, const FMeshDrawSelection& Selection,
+			const FMaterialShaders& Shaders) const -> bool;
 		auto ResolvePipelineShaders(const FMeshPassProcessorBatch& Batch, const FMeshPassShaders& Shaders,
-			FRHIVertexDeclaration* Declaration, FSelection& Selection, FBoundShaders& Bound) const
+			FRHIVertexDeclaration* Declaration, FBoundShaders& Bound) const
 			-> std::expected<std::shared_ptr<const FPipelineLayoutDesc>, std::string>;
 
 

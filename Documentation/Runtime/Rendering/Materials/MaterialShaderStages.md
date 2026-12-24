@@ -3,7 +3,7 @@
 Summary: Material geometry and Pass usages select an atomic required stage set whose compatible binaries share independently through ShaderBuild.
 Modules: Engine, RenderCore, Renderer, RHI, ShaderBuild
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-24
 
 ## Declared usages
 
@@ -275,13 +275,27 @@ its typed stage references. A mesh query requires a factory even when
 selecting only a fragment. A non-mesh query uses the root content. A mesh
 query selects one factory partition before looking up any stage.
 Every lookup in that partition uses the registered type and permutation.
-An absent partition or stage fails the query. A shared fragment has a separate
-instance in each eligible partition. These instances use the same resource
+Both index lookup and stage selection check the resident shader's resource
+slot against the entry and compiled code, including bounds, variant, frequency
+and entry point. Any mismatch fails the whole selection and clears its output.
+A shared fragment has a separate instance in each eligible partition.
+These instances use the same resource
 index for their bytecode and lazy RHI shader. Cook and compilation operate on
 code variants, so adding a reference to existing code adds no compile job.
 Selection neither merges reflection nor creates device shaders. A successful
 query establishes stage availability. Cross-stage incompatibility can still
 reject pipeline preparation.
+
+For mesh draws and PSO collection, `FMeshPassProcessor` selects stages
+once per candidate during material admission. The selected `FMeshPassShaders`
+retains the map content and associates its stages with the pass, factory,
+layout, blend mode and shading model. Only the processor can set this
+association. Independent factories with equal stable keys can request
+different vertex types or permutations. Pipeline preparation and command
+emission verify those inputs. The command also requires the selected map
+owner and matching final draw state. Precache can reuse the same selection
+for multiple raster variants. Shadow fallback retains the requested
+material's raster settings.
 
 Count logical instances across the root and all eligible factory partitions.
 Count compiled variants by resource slot and distinct binaries by code hash.

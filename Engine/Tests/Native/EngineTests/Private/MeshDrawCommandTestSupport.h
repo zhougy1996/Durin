@@ -39,10 +39,11 @@ namespace Durin::RendererPrivate
     };
 
     inline auto AddTestMeshDrawCommand(FParallelMeshDrawCommandPass& Pass,
-        FMeshDrawCommand Initializer, uint32 FirstInstanceInput) -> void
+        FMeshDrawCommand Initializer, const FGraphicsMinimalPipelineStateInitializer& State, uint32 FirstInstanceInput) -> void
     {
         FMeshMaterialUniforms Material;
-        const FMeshPassShaderBindings Bindings({}, {Initializer.CachedPipelineId, {.Pass = Pass.GetPass()}});
+        Initializer.CachedPipelineId = Pass.GetPipelineStateId(State);
+        const FMeshPassShaderBindings Bindings;
         FMeshDrawCommandBuildInput Input{nullptr, {}, nullptr, nullptr, Bindings, Material, {}, INDEX_NONE_U32, FirstInstanceInput};
         FDynamicPassMeshDrawListContext Context(Pass);
         auto& Command = Context.AddCommand(Initializer);
@@ -52,7 +53,7 @@ namespace Durin::RendererPrivate
 
 namespace
 {
-    class FTestMeshDeclaration final : public Durin::FRHIVertexDeclaration
+    struct FTestMeshDeclaration final : public Durin::FRHIVertexDeclaration
     {
         Durin::FVertexDeclarationElementList Elements;
         auto GetElements() const -> const Durin::FVertexDeclarationElementList& override { return Elements; }

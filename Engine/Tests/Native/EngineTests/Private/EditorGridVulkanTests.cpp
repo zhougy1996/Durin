@@ -992,7 +992,7 @@ namespace Durin
 				State, EGeometryTopology::TriangleList, {}, true};
 			FMeshPassShaders Shaders;
 			FMeshPassShaderBindings Pipeline;
-			if (Processor.PrepareShaders(Batch, Draw.Material->GetRenderingThreadShaderMap(), Shaders))
+			if (Processor.PrepareShaders(Batch.Material, Batch.Factory, Draw.Material->GetRenderingThreadShaderMap(), Shaders))
 				Processor.PreparePipeline(Batch, Shaders, Draw.VertexDeclaration, Pipeline);
 			return Pipeline;
 		};
@@ -1011,7 +1011,8 @@ namespace Durin
 			EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
 				const auto Prepared = Resolve(Draws[0]);
 				if (!Prepared) return false;
-				auto Initializer = Prepared.GetState().AsGraphicsPipelineStateInitializer();
+				RendererPrivate::FParallelMeshDrawCommandPass Pass(RendererPrivate::EMeshPipelinePass::GBuffer);
+				auto Initializer = Pass.GetPipelineStateId(Prepared.GetInitializer())->AsGraphicsPipelineStateInitializer();
 				Initializer.SetRenderTargets(RenderTargetLayouts::MakeGBufferTargets());
 				auto PSO = PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, Initializer);
 				if (!PSO || PSO->Wait() != ERHIPipelineState::Ready) return false;
@@ -1031,10 +1032,11 @@ namespace Durin
 			auto Equivalent = Draws[0];
 			Equivalent.VertexDeclaration = MakeGBufferVertexDeclaration(Equivalent.FactoryKey);
 			const auto SameLayout = Resolve(Equivalent);
-			EXPECT_TRUE(SameLayout && SameLayout.GetPipelineId() == Retained.GetPipelineId());
+			RendererPrivate::FParallelMeshDrawCommandPass Pass(RendererPrivate::EMeshPipelinePass::GBuffer);
+			EXPECT_TRUE(SameLayout && Pass.GetPipelineStateId(SameLayout.GetInitializer()) == Pass.GetPipelineStateId(Retained.GetInitializer()));
 			if (SameLayout)
-				EXPECT_EQ(SameLayout.MaterialShaders.GetShader(EShaderFrequency::Fragment),
-					Retained.MaterialShaders.GetShader(EShaderFrequency::Fragment));
+				EXPECT_EQ(SameLayout.GetMaterialShaders().GetShader(EShaderFrequency::Fragment),
+					Retained.GetMaterialShaders().GetShader(EShaderFrequency::Fragment));
 			auto ClearCoat = Equivalent;
 			auto Properties = Equivalent.Material->GetRenderingThreadProperties();
 			Properties.ShadingModel = EMaterialShadingModel::ClearCoat;

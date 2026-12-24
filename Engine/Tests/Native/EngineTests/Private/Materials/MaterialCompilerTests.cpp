@@ -212,6 +212,12 @@ TEST(FMaterialShaderStageTests, SameTypePermutationsCompileReuseAndResolveIndepe
 	std::swap(Swapped.CompiledShaders[*First], Swapped.CompiledShaders[*Second]);
 	EXPECT_FALSE(Swapped.IsComplete(Map.RequiredEntries));
 	EXPECT_FALSE(Swapped.FindShaderIndex(Type, Factory, 37));
+	FMaterialShaderTypes Request;
+	Request.AddShaderType(&Type, 37);
+	FMaterialShaders Runtime;
+	ASSERT_TRUE(Map.TryGetShaders(Request, Factory, Runtime));
+	EXPECT_FALSE(Swapped.TryGetShaders(Request, Factory, Runtime));
+	EXPECT_FALSE(Runtime);
 }
 
 TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOnlySubstitution)

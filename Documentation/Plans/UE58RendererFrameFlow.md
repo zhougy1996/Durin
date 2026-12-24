@@ -9,46 +9,23 @@ Completed:
 
 ## Current Status
 
-Stages 0–6 complete on 2026-12-23. Stage 7 is in progress. The
-[source audit](#stage-7-source-audit) led to a
-[first cleanup](#stage-7-visibility-ordering-and-geometry-cleanup),
-[pass-local ID uploads](#stage-7-direct-instance-ids),
-[dynamic command generation in pass setup](#stage-7-dynamic-command-generation)
-and [parallel shadow discovery](#stage-7-parallel-shadow-discovery).
-The [closing audit](#stage-7-closing-audit-and-diagnostic-comparison)
-identified two shadow joins and redundant caster storage. The
-[unified shadow gather](#stage-7-unified-shadow-gather) addresses both.
-[Receiver and shadow overlap](#stage-7-receiver-and-shadow-overlap)
-moves the remaining join to cascade consumption.
-[Receiver relevance packets](#stage-7-receiver-relevance-packets) now
-produce the ordered build list. [Dynamic pass handoff](#stage-7-dynamic-pass-handoff)
-consumes it once and writes reserved GPUScene rows directly.
-[Local-light relevance](#stage-7-local-light-relevance) allows lighting
-setup to proceed before receiver command generation finishes.
-Scene publication
-owns static commands and persistent instance ranges. Receivers, cascades
-and auxiliary views select from that publication. Pass processors consume
-dynamic and uncached batches directly. Pass setup, culling and recording
-follow producer dependencies. Parallel RDG storage now survives builder
-destruction until the ordered delete task runs. The
-[final source review](#stage-7-final-source-review) led to
-[one shadow packet walk and lazy diagnostic counts](#stage-7-shadow-and-instance-simplifications).
-The [deferred culling audit](#stage-7-deferred-culling-audit) supersedes
-the proposed direct-ID flag and single-batch shortcut. The
-[RDG buffer design](#stage-7-rdg-buffer-design) separates logical
-dependencies from physical range resolution so setup can overlap compilation.
-RenderCore now [resolves physical discard at barrier emission](#stage-7-logical-buffer-dependencies).
-[Deferred buffer resolution](#stage-7-deferred-buffer-resolution) now
-covers views, owned uploads and exact slices.
-[Merged instance culling](#stage-7-merged-instance-culling) uses that path for
-GBuffer and shadow depth. [Cross-view isolation](#stage-7-cross-view-isolation-results)
-locates the long shadow wait upstream of RDG. Keep logical resource
-declaration unchanged. [Shadow instance ranges](#stage-7-shadow-instance-ranges)
-now share receiver eligibility and direct fallback. The
-[production replay](#stage-7-production-shadow-range-replay) confirms
-that the remaining joins do not warrant a declaration change on this
-workload. Next reconcile the Stage 0 traversal and wait inventory.
-Final timing and platform gates remain open.
+Stages 0–6 completed on 2026-12-23. Stage 7 remains open.
+The [production replay](#stage-7-production-shadow-range-replay) supports
+keeping the current RDG declaration and instance admission boundary.
+The [Stage 0 reconciliation](#stage-7-reconciliation-against-stage-0)
+tracks remaining traversals, allocations and waits. Follow the
+[mesh pipeline state audit](#stage-7-mesh-pipeline-state-audit) for
+implementation order. [P0-1 and P0-2](#stage-7-pipeline-selection-results)
+establish state identity and ownership and select stages once per candidate.
+[P0-3](#stage-7-minimal-pipeline-lookup-results) acquires fixed references
+only on insertion. The [P1 audit](#stage-7-pipeline-id-ownership-and-migration)
+and [P1-1](#stage-7-pipeline-construction-results) are complete. Dynamic
+passes assign local IDs. [P1-2](#stage-7-static-pipeline-ownership-results)
+establishes static owners and verifies recording retirement. [P1-3a](#stage-7-static-source-contracts-and-allocation-baseline)
+pins source identity, live indices and addresses. Next provide stable
+sparse storage in Core and migrate both destinations by pass in P1-3b.
+P1-3c switches command and recording readers to borrowed IDs.
+Final traces, consumer validation and platform gates remain open.
 
 ## Goal
 
@@ -586,9 +563,14 @@ and DefaultMaterial produced 16 packages under `Build/Stage6Detached/GameCook`.
 After Stage 6, apply the [build](../Agents/BuildAndRun.md) and
 [test](../Agents/Testing.md) workflows with [result reuse](../Agents/Testing.md#choose-execution).
 
-- [ ] Compare final producer, task and consumer traces against Stage 0. Account
-  for every surviving full-scene traversal, per-draw allocation and blocking
-  wait by owner and reason. Confirm the old pipeline is unreachable and absent.
+- [x] Reconcile producer, task and consumer source paths against Stage 0.
+  [Inventory traversals, draw storage and waits](#stage-7-reconciliation-against-stage-0)
+  by owner and reason. Check the deletion ledger and auxiliary callers.
+- [x] Audit fixed state, minimal pipeline IDs and recording against UE 5.8.0.
+  Track implementation separately in the [ordered checklist](#stage-7-mesh-pipeline-state-audit).
+- [ ] Confirm the remaining costs in final runtime traces. Verify allocation
+  frequency, blocked time and recording width in the workloads below.
+  Repeat the deletion check after the final implementation changes.
 - [ ] Validate changed consumers across all workspace projects. Require a final
   Win64 Editor all build and native test suite because shared scene lifetimes,
   recording and deleted interfaces affect independently built clients. Verify
@@ -1262,93 +1244,13 @@ Admitted translucency produced one 64-byte record. See
 
 #### Stage 7 final source review
 
-2026-12-24, Durin `fefdbecac` against installed UE **5.8.0 CL 53629095**
-(Stage 0 version). Earlier 5.8.2 comparisons retain their original scope.
-References use the Stage 0 module roots. This review establishes control
-flow only. It adds no timings, allocation measurements or platform results.
-
-**Repeated work, in suggested implementation order**
-
-1. **Combine shadow packet consumption.** `SceneVisibility.cpp:912–945`
-   retains uncached static requests and worker-collected dynamic batches
-   alongside render-thread providers. `SceneRenderPipeline.cpp:294–305`
-   calls `GatherThreadBound` over every build and immediately walks them
-   again for pointers. Complete only missing provider work while appending
-   those pointers in packet order. Keep the packets alive through
-   `BuildMeshPasses` and preserve the dynamic row count. The receiver
-   already skips owner collection for worker-only ranges (visibility
-   lines 694–713). UE separates owner work at `SceneVisibility.cpp:4707–4715`
-   and presizes shadow output at `ShadowSetup.cpp:5587–5596`.
-2. **Remove redundant instance work.** In `InstanceCulling.cpp:162–247`
-   admission counts every source for diagnostics, then admitted runs count
-   the same sources again before emitting ranges. Evaluate diagnostic
-   counts only on rejection. Retain the run budget check and rollback.
-   A direct draw can still use GPU-generated IDs. Review the separate
-   scan in `MeshDrawCommandInstancing.cpp:431–456` with the merge contract.
-3. **Keep one batch path.** `InstanceCulling.cpp:425–503`
-   copies runs and arguments into merged vectors even for one context.
-   `RenderCore/Private/RDG/RDG.cpp:562–577` copies the bytes again.
-   The deferred culling audit below explains why a separate single-batch
-   upload path is out of scope.
-4. **Measure mixed passes and sparse views.** Cached inputs reserve and
-   fill both arrays before dynamic counts are available. A second reserve
-   can relocate both arrays (`SceneVisibility.cpp:248–294`,
-   `StaticMeshRenderer.cpp:494–501,659–667`, `MeshPassProcessor.h:215–220`).
-   UE also reserves cached and combined counts at separate stages
-   (`SceneVisibility.cpp:2363–2365`, `MeshDrawCommands.cpp:1395,1459–1460`).
-   Durin initializes a full relevance map per view and resets visible
-   entries again (visibility lines 432–433,565). Preserve retry cleanup
-   and stable request addresses. Compare dense static plus one dynamic
-   draw with mostly culled split views before changing storage.
-
-**Synchronization and ownership**
-
-- Publication normally consumes dirty entries. Material edits can wait
-  for previous graph readers and scan users. Global invalidation can
-  revisit all primitives (`../Scene.cpp:533–548,610–638,750–796`).
-  Retain mutation guards. Each view classifies packed bounds once and
-  each shadowed view scans casters once across projections
-  (`DirectionalShadowView.cpp:620–755`). Off-camera casters prevent
-  substitution of the receiver list.
-- `SceneRenderPipeline.cpp:174–183,240–251,270–321` joins all light
-  tasks before family sorting. The sort reads all views. Inline receiver
-  classification also starts after light selection. Profile a single
-  view below 1,024 primitives with at least 256 lights, where lights can
-  run asynchronously but classification runs inline. Test overlap against
-  delayed shadow launch. UE waits after processing local tasks
-  (`SceneVisibility.cpp:4648–4652,5024–5028`). Retain the per-view caster
-  join before reading packets and the shared upload after all row writes.
-- **Earliest pass wait worth measuring.** During graph construction
-  `SceneRenderer.cpp:149,166` reaches `InstanceCulling.cpp:365–396`,
-  `MeshPassProcessor.cpp:1009–1023` and `AppendInstanceIds`. Only the
-  requested batch may block. Other batches must already be ready.
-  Skipping an ID scan does **not** release this dependency. Admission,
-  run lengths and upload sizes still require setup. UE defers eligible
-  batches through RDG callbacks and otherwise waits
-  (`InstanceCulling/InstanceCullingContext.cpp:717–734,989–996,1133–1148`).
-  Measure unfinished tasks and elapsed waits before extending RDG.
-- Water can allocate snapshot resources while both pass bounds are
-  speculative (`MeshPassProcessor.h:198–201`,
-  `SingleLayerWaterRendering.cpp:177–238`). UE also uses a draw bound
-  (`SingleLayerWaterRendering.cpp:252–258`, `MeshDrawCommands.h:174`).
-  Test both builds rejecting after admission. Recheck actual emptiness
-  at the existing ID consumption point before creating snapshot passes.
-  Avoid an earlier wait and preserve depth-only or shading-only work.
-- **Statistics only.** Single-view draw totals bracket the family with
-  two command-list reads (`SceneRenderPipeline.cpp:349,405`). Pending
-  child counts can block the first read on earlier work
-  (`RHI/Private/RHICommandList.cpp:381–384,2562–2568,2838`). Compare
-  statistics off and on with a delayed preceding child. A view counter
-  alone excludes family extensions (`SceneRenderer.cpp:115–116,133–135,
-  178–180`). Preserve the invocation scope.
-- Keep execute and abandonment drains and recording publication while
-  callbacks borrow view state (`RDGExecution.cpp:171–204`,
-  `RDGParameters.cpp:736–781,831–850`). Feedback and `FinishViews` can
-  look up the same recording again. Publication clears readers and
-  callbacks, so a second lookup alone proves no second stall. UE also
-  drains execute setup in `RenderGraphBuilder.cpp:2037`. RHI translation
-  cancellation and Vulkan completion waits remain separate from normal
-  draw setup. Queue pressure and frame depth require runtime traces.
+2026-12-24, Durin `fefdbecac` against UE **5.8.0 CL 53629095**.
+Earlier 5.8.2 comparisons retain their original scope. This source review
+led to [one shadow packet walk and lazy diagnostic counts](#stage-7-shadow-and-instance-simplifications).
+The [deferred culling audit](#stage-7-deferred-culling-audit) supersedes
+the direct-ID flag and single-batch shortcut. The
+[Stage 0 reconciliation](#stage-7-reconciliation-against-stage-0)
+tracks the remaining work and synchronization decisions.
 
 #### Stage 7 shadow and instance simplifications
 
@@ -2079,4 +1981,679 @@ After restoring every temporary edit, the original focused Release
 case passed (`Build/.agent-state/logs/20261224-174906-625035-34512-ctest.log`).
 These samples qualify this workload only. Keep the broader Stage 7
 acceptance matrix open.
-  Retain the phase join until that proof exists.
+
+#### Stage 7 reconciliation against Stage 0
+
+2026-12-24. Durin `6c7c43648` after the branch merge, installed UE
+5.8.0 CL 53629095. Paths use the [Stage 0 roots](#reference-and-three-production-traces).
+Scope covers scene publication through mesh recording, including auxiliary
+views. This is a source audit. The [measured replay](#stage-7-production-shadow-range-replay)
+belongs to `c6c63f43e`. Do not infer heap counts, contention or time saved
+from a call site.
+
+**Deletion check.** Searched Engine and Sandbox source and tests from
+`Durin.dworkspace` for the [retired symbols](#deletion-and-consumer-ledger).
+The old preparation files, source-index joins, persistent instance resolve,
+static reference lists, prepared geometry and dedicated parallel raster entry
+are absent. The only `StaticReferences` matches belong to CoreDObject
+reflection tests. Followed all three production routes and auxiliary
+callers below. `PrepareSceneVisibility` still materializes pointers for
+explicit callers (`SceneVisibility.cpp:852–875`). No production caller
+uses that convenience function. The name of a native test target alone
+does not indicate a surviving pipeline.
+
+**Traversal ledger**
+
+| Owner and frequency | Work and disposition |
+| --- | --- |
+| Scene updates, once per publication | `../Scene.cpp:577–640` consumes removals, transforms, additions and dirty static meshes. `StaticMeshRenderer.cpp:136–231,251–308` captures the dirty span, builds variants and publishes in order. A clean frame skips the build. UE `RendererScene.cpp:5297,6547` also separates scene changes and caching. Keep writer-side validation. |
+| Conditional scene-wide work | `../Scene.cpp:533–550,625–631,750–774` scans material users, marks all for invalidation or generation changes, or finds users of changed geometry. Default material changes can affect every primitive. Destruction and clear walk ownership at 278–280 and 942–955. Keep these separate from warm visibility. Count edit bursts before adding any user index. |
+| GPUScene rows | `../GPUScene.cpp:351–366,411–442,515–517` refreshes queued changes, sorts and coalesces dirty indices, copies full storage on rebuild and marks all on resource loss. `GPUSceneRendering.cpp:80–100,160–181` tracks upload retirement and checks selected runs. Persistent rows no longer require a view-wide collection. UE `GPUScene.cpp:769,902,1587–1650` also separates scene and dynamic inputs. |
+| Receiver, per view | `SceneVisibility.cpp:429–528,552–565` initializes packed maps and dense relevance, classifies each packed primitive once and selects the projected LOD. Visible entries are reset again. Preserve clearing for a partially classified range retried at 643–657. UE `SceneVisibility.cpp:3938–3939` also zeroes dense relevance. Measure sparse views before changing layout. |
+| Occlusion, when enabled | `SceneRenderPipeline.cpp:158–174` calls the flag updater per eligible view. `../Scene.cpp:722–723,777–796` resumes at the first unprepared entry. Only invalidation resets the entire prefix. `SceneOcclusion.cpp:225–248` validates ranges, totals hits and packs bounded tests. `SceneVisibility.cpp:659–705` restores only provisionally hidden bits if feedback cannot be built. Keep recovery and ordering. |
+| Static and dynamic relevance | `SceneVisibility.cpp:240–385,459–477,677–722` visits selected meshes, counts packet slots for reservation, then transfers commands. Pending publication replays only the queued suffix. Owner callbacks scan requests only in ranges containing thread-bound providers. `StaticMeshRenderer.cpp:494–521,630–684` builds only requested inputs. Preserve slot absence, revision checks and the lifetime of borrowed batches. UE `SceneVisibility.cpp:1269–1326,4699–4717` separates cached selection and owner work. |
+| Casters, per shadowed view | `SceneRenderPreparation.cpp:126–143` and `DirectionalShadowView.cpp:620–756` share one packed scan across lights and projections, reuse projection bases and retain off-camera casters. Membership still requires projection-specific selection, bias and LOD. `SceneVisibility.cpp:913–949` consumes each packet once. Keep independent of receiver visibility. UE `ShadowSetup.cpp:5490–5599` also processes caster packets. |
+| Light lists | `SceneVisibility.cpp:83–185` tests lights per view, gathers the family union, sorts, counts locals and ranks directional lights. `ForwardLighting.cpp:203–276` filters visible locals once for projected bounds and again for packing after grid sizing. Statistics can enumerate them again. Profile many lights before fusing work that would require retaining extra records. |
+| Capture and picking | `../Resources/EnvironmentLightingResources.cpp:107–163` publishes once for capture and gathers each face. `HitProxyRenderer.cpp:96–117,192–193` gathers requested scene geometry with picking IDs. Both use `GatherAuxiliaryView` and the common builder. Distinct projections, material rules and output identities justify independent classification. |
+
+**Draw storage and repeated work**
+
+| Lifetime | Finding and boundary |
+| --- | --- |
+| Dirty static commands | `MeshPassProcessor.cpp:153–180,216–234,321–331` owns cache entries, state buckets and direct records. Workers now [retain private values](#stage-7-minimal-pipeline-lookup-results). `StaticMeshRenderer.cpp:255–284` canonicalizes on ordered publication with a neighboring-state shortcut. Warm hits append references and instance facts. Keep generation and live-owner checks. |
+| Range, primitive and pass | `SceneVisibility.cpp:329,360,465,906,923` grows packet and uncached lists and allocates dynamic results per gathered primitive. `StaticMeshRenderer.cpp:392–415,510–521,597–626,644–679` retains batches, uniforms and per-mask results through setup. Cached then dynamic reservation can relocate both pass arrays. Measure dense cached plus one dynamic element before changing address stability. |
+| Generated batch | The [pipeline audit](#stage-7-mesh-pipeline-state-audit) covers repeated shader selection, temporary fixed states and identity lifetime. |
+| Generated element | `MeshPassProcessor.cpp:362–385,598–647` validates the whole mask, then copies the shared command into stable dynamic storage per emitted element and grows vertex streams. Nonempty parameter and static binding vectors can allocate on copy (`SurfaceMaterial.h:132–146`). UE also copies dynamic initializers but provides inline shader and stream storage (`Renderer/Public/MeshPassProcessor.h:1102–1159,1863–1868`, `RenderCore/Public/VertexFactory.h:123`). Measure distributions before increasing every command's footprint. |
+| Ordering, admission and IDs | `MeshDrawCommandInstancing.cpp:341–455` reorders instances only when sorting changes order. `InstanceCulling.cpp:178–318` allocates run, admission and argument tables per context. It tests a run, counts instances, emits ranges and compacts leaders. Keep whole-run rollback, direct tails and fallback order. `MeshPassProcessor.cpp:1011–1032` moves the first direct list and concatenates others. `GPUSceneRendering.cpp:61–68` then snapshots bytes through `RDG.cpp:635–646`. Owned uploads take byte storage. A borrowed span into the temporary ID vector would dangle. |
+| Recording | `MeshPassProcessor.cpp:28–59,404–455` reuses state per uninterrupted span. Static slots are read twice, first to reject missing bindings before changing the cache. Preserve the precheck before mutating binding state. Changed parameters are copied into RHI command storage and retained for replay (`RHI/Private/RHICommandList.cpp:1494–1526,3502–3514`). This does not establish a heap allocation per draw. |
+
+**Blocking points against the Stage 0 synchronization ledger**
+
+| Boundary | First consumer and decision |
+| --- | --- |
+| Publication and mutation | `../Scene.cpp:537,581,613,625,735–755` protects prior readers and slot mutation. `MeshPassProcessor.h:296–301` clears the cache task after waiting. Repeated guards on the same publication are cheap checks. Keep independently callable mutation paths. Sky capture waits at `../Resources/EnvironmentLightingResources.cpp:108` before synchronous face setup. Device release drains execute and delete at `../Resources/RendererResources.cpp:79–80`. |
+| Light and receiver visibility | `SceneVisibility.cpp:552–610,626–657,739–817` schedules ranges, reduction and publication prerequisites. `SceneRenderPipeline.cpp:174–182,240–251` joins lights for the family sort and consumes receivers in view order. `Drain` is idempotent and partial launches need uncovered tails. UE `SceneVisibility.cpp:4971–5028` also synchronizes publication and lights. Test overlap for one view below 1,024 primitives with at least 256 lights. Advancing inline classification could delay shadow launch. |
+| Caster collection and upload | `SceneRenderPipeline.cpp:258–325,352–354,369–374` dispatches receiver builds before reading each view's shadow result. Ordered material updates include newly discovered providers. Freeze the shared upload after all dynamic rows exist. Pass setup can still run. The two old family geometry joins are gone. Keep abort drains for borrowed scene data. |
+| Command and instance setup | `SceneRenderer.cpp:138–165`, `InstanceCulling.cpp:450–469` and `MeshPassProcessor.cpp:1011–1032` join registered passes at GBuffer and shadow authoring. Direct IDs and producer existence require final admission. UE also waits within merged contexts. Keep the [measured boundary](#stage-7-production-shadow-range-replay). Forward and sky, hybrid sky, water and translucency join at their own ID consumers (`BaseSceneRendering.cpp:124,139`, `SingleLayerWaterRendering.cpp:224,238`, `SceneColorRendering.cpp:34`). |
+| RDG and recording | `RDGCompile.cpp:1253,1367` gates compile and physical resolution. `RDGExecution.cpp:173–204,653–672,750–757` drains execute prerequisites and publishes synchronous results. `RDGParameters.cpp:738–781,820–863` retains readers, async publication, abandonment and ordered deletion. UE `RenderGraphBuilder.cpp:1811,1983,2037` also has distinct joins. No old fixed-set reuse fence remains. |
+| Recording results and feedback | `MeshDrawCommandInstancing.cpp:72–97,142–188` still joins child results for synchronous bucket recording. Manual GBuffer recording can defer reduction. `SceneOcclusion.cpp:329–333` and `MeshPassProcessor.cpp:966–970` require successful complete GBuffer results. `SceneRenderPipeline.cpp:389–421` retires graph use then waits for base and cascade readers even without statistics. Views are borrowed through callbacks. Repeated publication checks see drained readers. |
+| Statistics and RHI | `StaticMeshRenderer.cpp:690–697` joins generation before optional reduction. Single-view statistics bracket the invocation at `SceneRenderPipeline.cpp:343–344,399–400`. Pending child counts can block the first read (`RHICommandList.cpp:383,2590–2596`). Multi-view counters exclude work outside the view scope. Measure a delayed preceding child before changing accounting. Translation cancellation at 1936–1946 is failure-only. Retain ordered replay and PSO readiness. Queue pressure and frame-depth waits still need runtime traces. |
+
+#### Stage 7 mesh pipeline state audit
+
+2026-12-24, Durin `5c0123208` against UE **5.8.0 CL 53629095**.
+The audit locates allocations and synchronization. The [selection replay](#stage-7-pipeline-selection-results)
+counts operations. Wall time and recording width still need traces.
+
+**UE ownership from state creation to submission**
+
+1. `RenderCore/Public/RHIStaticStates.h:18–49,84–129` gives each static
+   specialization a global render resource with RHI initialization and
+   release. Passes select existing rasterizer, depth and blend references.
+   `Renderer/Public/MeshPassProcessor.inl:50–106,138–163,204` builds the
+   shared initializer and shader bindings before emitting elements.
+   Base and shadow processors own shader choice (`BasePassRendering.cpp:1950–2066`,
+   `ShadowDepthRendering.cpp:2228–2262`).
+2. `Renderer/Public/MeshPassProcessor.h:477–521,614–654,713–715,1325,1368`
+   compares vertex declaration, shader resources and indices, fixed-state
+   pointers, topology and flags. A local set interns dynamic states.
+   `FGraphicsMinimalPipelineStateId` packs index, scope and validity.
+   A local index needs its pass set. Instancing hashes and compares the ID.
+3. `MeshPassProcessor.cpp:433–480,504–582,1975` rechecks persistent misses
+   under the write lock and counts cached references. Freezing can defer
+   removal. `PrimitiveSceneInfo.cpp:787,800–825` releases each cached
+   reference even when other entries still use the same command bucket.
+4. `MeshPassProcessor.cpp:1230–1266` checks the command-list state cache,
+   resolves the ID on change, expands the initializer and applies cached
+   render targets. Minimal identity alone cannot select a native PSO.
+
+**Durin boundaries at the audited revision**
+
+- **Fixed state and lookup.** `RHI/Public/RHIResources.h:1279–1313` already
+  supplies immutable shared states. `RHI/Private/DynamicRHI.cpp:16–77`
+  shares defaults and searches a locked weak list for other values.
+  `MeshPipelineDescription.cpp:61–83` allocates three temporary shared
+  objects per successful pipeline preparation, including pass-set hits.
+  Warm cached draws skip preparation. `MeshPassProcessor.cpp:69–125`
+  hashes shaders and topology, then compares full values. Insertion
+  reacquires canonical states, under the persistent mutex for global
+  misses. Eager factory calls would put non-default locks on hits.
+  Layout lookup has its own lock (`RHI/Private/RHIPipelineLayout.cpp:123–136`).
+- **Selection and publication.** `MeshPassProcessor.cpp:542–591,651–725,921–949`
+  repeats selection in shader preparation, pipeline resolution and command
+  building. Dynamic raster inputs are final. Static preparation chooses
+  shaders before filling raster state (`StaticMeshRenderer.cpp:345–368,431–451`).
+  Shadow fallback can change shader material while retaining requested
+  raster state. Precache enumerates variants with explicit attachments.
+  Cache workers create provisional owning IDs. Ordered publication checks
+  generation, live owner, revision and bindings before persistent reuse
+  (`StaticMeshRenderer.cpp:239–285`). Preserve the adjacent-state shortcut.
+- **Identity and lifetime.** `MeshPassShaderBindings.h:10–56` holds an
+  owning shared ID and a separate pass and factory selection. The pass
+  set owns local states. The persistent weak index cannot keep states
+  alive. Direct commands and shared buckets have different removal paths
+  (`MeshPassProcessor.cpp:165–204,278–336`). Instancing accepts equal
+  effective states across cached and dynamic commands, including distinct
+  but equivalent declarations (`MeshDrawCommandInstancing.cpp:217–259`).
+  Two table indices alone can falsely merge unrelated passes or split
+  equivalent draws. Keep selection, geometry, bindings, offsets and
+  dynamic bias checks at their respective consumers.
+- **Recording and PSO readiness.** `MeshPassProcessor.cpp:395–455` reuses
+  effective state within a recording span. Expansion copies layout vectors
+  on changes or validation (`MeshPipelineDescription.cpp:47–54`).
+  `RHI/Private/PipelineStateCache.cpp:26–63,92–116,248–268` keys front
+  lookup by object identities, layout value, samples and attachments.
+  Backend validation uses structural values and excludes dynamic bias
+  amounts (`RHIResources.cpp:792–816`). Keep dispatch prerequisites and
+  retained PSO requests (`RHICommandList.cpp:3093–3123`). A minimal-state
+  hit guarantees neither compatible attachments nor completed compilation.
+  See [draw ownership](../Runtime/Rendering/Scene/GPUScene.md) and the
+  [graphics PSO contract](../Runtime/Rendering/RHI/GraphicsStateAndBindings.md#graphics-pipeline-contract).
+
+**Implementation order**
+
+1. [x] **P0-1. Define equivalence and owners.** Pin instancing, immutable
+   publication and lifetime in contract tests. Record work counts in the
+   [selection replay](#stage-7-pipeline-selection-results).
+2. [x] **P0-2. Select stages once per candidate.** Share admission across
+   draw generation and precache. Keep raster variants, shader-map ownership,
+   factory permutations, rejection and lazy device creation.
+3. [x] **P0-3. Probe by value before acquiring fixed states.** Use the
+   same comparison for local lookup, persistent publication and instancing.
+   [Verify hit, collision and concurrent miss behavior](#stage-7-minimal-pipeline-lookup-results).
+4. [ ] **P1. Move ownership before shrinking the ID.** Follow the
+   [ownership and migration gates](#stage-7-pipeline-id-ownership-and-migration).
+   Measure element payloads and command size before adopting inline storage.
+5. [ ] **P2. Qualify recording width.** UE schedules from a bound while
+   setup can run and computes actual worker slices (`MeshDrawCommands.cpp:1395,1619–1630,1704,1806`).
+   Keep pending bounds. Use final counts where already available without
+   adding a wait or depending on today's ID upload join. Check both
+   `GBufferRendering.cpp:148` and `MeshDrawCommandInstancing.cpp:101–127,148`.
+   At 64 draws per task, 1,024 sources compacted to one could schedule
+   eight lists. The replay used one source per receiver. Test rejection,
+   0/1/64/65 draws, compaction, budgets, forced policies, clears, ordered
+   publication and logical feedback counts.
+6. [ ] **P2. Finish independent cleanup and measurements.** Remove the
+   attempted-count self-comparison (`StaticMeshRenderer.cpp:41–52,763–768`).
+   Preserve successful plus rejected counts and independent GBuffer checks.
+   Fold HZB hits into the capped range loop (`SceneOcclusion.cpp:225–240`).
+   Test both water builds rejecting, depth-only and shading-only work and
+   empty sorted translucency at existing consumers (`SceneRenderer.cpp:310–315`,
+   `SceneColorRendering.cpp:25–79`). Preserve loads, clears, timing roots,
+   hybrid statistics and captures. Measure sparse relevance, light overlap
+   and statistics waits before changing joins.
+
+#### Stage 7 pipeline selection results
+
+2026-12-24, `866dd8596` plus this change, Win64 Debug. UE 5.8.0
+`BasePassRendering.cpp:1950–2066` and `MeshPassProcessor.inl:50–106`
+pass selected shaders to command construction. Durin now shares
+[stage admission](../Runtime/Rendering/Materials/MaterialShaderStages.md#atomic-admission)
+between static publication, dynamic requests, picking and precache.
+[Command ownership](../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)
+and minimal ID representation stay unchanged.
+
+**Work counts.** Temporary event probes in `RendererSceneContractTests`
+and `StaticMeshRenderPreparationVulkanTests` captured the same windows
+before and after selection changes. Raw local logs are `Build/P0-before.log`
+and `Build/P0-after.log`. The table counts a fixed-state triplet as three
+temporary shared objects. Locks count acquisitions, including unrelated
+family work in the cold window. These counts do not measure contention,
+heap bytes or frame time.
+
+| Window | Candidate probes plus stage selections, before → after | Temporary fixed objects | Layout / non-default fixed locks | Table hits / lookups | Emitted elements |
+| --- | --- | --- | --- | --- | --- |
+| Cold hidden two-LOD publication through hidden redraw | 6 + 18 → 0 + 6 | 18 | 6 / 7 | 0 / 3 persistent | 6 |
+| Dirty rebuild through first reader | 6 + 18 → 0 + 6 | 18 | 6 / 4 | 0 / 3 persistent | 6 |
+| Warm visible selection | 0 → 0 | 0 | 0 / 0 | 0 / 0 | 0 |
+| Eight equivalent local preparations | 8 → 0 | 24 | 8 / 0 | 7 / 8 local | 0 |
+| Eight distinct line widths | 8 → 0 | 24 | 8 / 8 | 0 / 8 local | 0 |
+
+`HiddenStaticMeshPublishesReadyLODsBeforeVisibility` borrows cached
+commands in the warm window. `MeshPassDefersDeviceShadersUntilPipelineConstruction`
+starts the local windows with stages already selected and stops before
+emission. No native graphics creation requests occurred in these windows.
+Across the entire 13-case static mesh Vulkan target both runs emitted
+598 elements and issued 76 native graphics creation requests. That target
+includes extra rejection checks in the second run. Compare selection
+counts only in the matched windows above.
+
+The temporary probes were removed. The Win64 Debug dynamic request
+measured 272 bytes, including 104 bytes for the retained selection per
+mask. A proxy alone cannot identify its pass and factory. Measure dynamic
+queue memory and setup time before considering a different representation.
+
+**Regression checks.** A resident stage with a mismatched compiled entry
+initially admitted an invalid translucent draw. Both map queries now use
+the same slot validation. The failing multi-batch Vulkan case passed on
+rerun. Additional tests cover swapped slots, equal factory keys with
+different permutations, wrong-pass reuse, hash collisions, equivalent
+declarations, fixed state differences, cross-table instancing, pass teardown
+and weak persistent entries. Existing checks cover layout, alpha, bias,
+attachments, static invalidation, shader replacement and aborted publication.
+
+**Validation without probes.** Win64-Debug-DurinEditor passed 711 cases
+in `RendererSceneContractTests`, `StaticMeshRenderPreparationVulkanTests`,
+`RendererSceneVulkanTests`, `EditorGridVulkanTests`, `MeshPSOPrecacheVulkanTests`,
+`MaterialRenderingVulkanTests`, `MaterialCompilerTests`, `RenderShaderContractTests`,
+`RHICommandListTests` and `MaterialCookTests`
+(`20261224-193102-361019-30100-ctest.log`). Win64-Debug-DurinGame
+passed all nine `MaterialCookGameDrawTests` cases using the same run's
+`DURIN_MATERIAL_GAME_CORPUS_DIR` at `Build/Stage7P0CookReplay`
+(`20261224-193422-001393-40096-ctest.log`). Final Release timing and
+platform gates remain open.
+
+#### Stage 7 minimal pipeline lookup results
+
+2026-12-24, `1105276f7` plus this change. UE 5.8.0 retrieves existing
+static RHI references in `MeshPassProcessor.inl:100–106` and interns
+states in the pass set or persistent table. Durin keeps its existing
+[effective equality and ownership](../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)
+across both scopes. A miss constructs one immutable state. The persistent
+mutex still covers insertion and acquisition of non-default fixed states.
+The RHI factories only inspect their own lists and do not call the Renderer.
+No lock or wait was added. Precache still builds full PSOs for declared targets.
+
+**Matched Win64 Debug counts.** Compare `Build/P0-after.log` from the
+[selection replay](#stage-7-pipeline-selection-results) with `Build/P0-fixed.log`
+using the same temporary event probes and window boundaries. Each old
+preparation allocated three shared objects. The new initializer stores
+plain fixed values. The last three columns were unchanged across runs.
+
+| Window | Temporary fixed objects | Table insertions | Layout locks | Non-default factory locks |
+| --- | --- | --- | --- | --- |
+| Cold publication | 18 → 0 | 3 | 6 | 7 |
+| Dirty rebuild | 18 → 0 | 3 | 6 | 4 |
+| Warm visible reuse | 0 → 0 | 0 | 0 | 0 |
+| Eight equivalent local requests | 24 → 0 | 1 | 8 | 0 |
+| Eight distinct line widths | 24 → 0 | 8 | 8 | 8 |
+
+Across all 13 `StaticMeshRenderPreparationVulkanTests` cases, 598
+preparations eliminated 1,794 temporary fixed objects and 373 private
+pipeline ID allocations. The replay recorded 184 local and 107 persistent
+misses with exactly 291 resolved states. Both runs emitted 598 elements,
+issued 76 native graphics creation requests and recorded 799 non-default
+factory locks and 623 layout locks. The private initializer occupies 160
+bytes inline per staged entry. The construction binding occupies 280 bytes
+and the immutable state 96 bytes. These counts establish neither peak
+memory savings nor a frame time improvement.
+
+**Contract tests.** The test RHI counts factory entries including defaults.
+A local miss requests three states. Repeated hits, a non-default hit after
+collisions, a detached persistent hit and private static preparation request
+none. Sixteen tasks released together for two colliding values share two
+persistent IDs and issue six factory requests. The temporary probes were
+removed before final validation.
+
+**Validation.** Win64-Debug-DurinEditor passed 483 cases in
+`RendererSceneContractTests`, `StaticMeshRenderPreparationVulkanTests`,
+`RendererSceneVulkanTests`, `EditorGridVulkanTests`, `MeshPSOPrecacheVulkanTests`,
+`MaterialRenderingVulkanTests` and `RHICommandListTests`
+(`20261224-195853-594473-32756-ctest.log`). Win64-Debug-DurinGame passed
+nine `MaterialCookGameDrawTests` cases (`20261224-200049-424726-7740-ctest.log`).
+The runtime-only change leaves the previous `Build/Stage7P0CookReplay`
+material corpus applicable. Release timing and platform gates remain open.
+
+#### Stage 7 pipeline ID ownership and migration
+
+2026-12-24, Durin `227b09fee` against UE **5.8.0 CL 53629095**.
+P1-1 makes the initializer reusable across destinations. Commands still
+hold strong references. P1-2 establishes the owners for P1-3 to replace
+those references with borrows scoped to recording.
+Several draws can use one live set. Separate sets need separate lookups.
+
+**What UE keeps together**
+
+- `Renderer/Public/MeshPassProcessor.h:1847-1882` accepts a shared
+  initializer and interns it in the destination draw-list context at
+  finalization. `MeshPassProcessor.inl:339-351,382-413` keeps storage,
+  visible commands and the local set together on the stack or in one
+  graph allocation. View overrides copy commands, resolve the source
+  with the supplied set and finalize the changed state in that set
+  (`MeshPassProcessor.cpp:1647-1674`). A copy alone cannot extend a set's life.
+- `MeshPassProcessor.h:633-659,707-724,1325` packs a 30-bit index,
+  scope and validity, compares packed IDs for instancing and checks a
+  debug salt for persistent access. Local lookup requires the matching
+  set. The persistent table rechecks insertion under the write lock and
+  counts references. Freeze can defer removal. Each cached source releases
+  a reference, including shared bucket users (`MeshPassProcessor.cpp:433-480,504-581`,
+  `PrimitiveSceneInfo.cpp:799-825`).
+- `MeshDrawCommands.cpp:1572,1715-1721,1756-1767,1819` passes the set
+  to child and serial recording. `MeshPassProcessor.cpp:1230-1236`
+  resolves before expanding on a bind change. View and shadow cleanup
+  depends on outstanding work in async mode or waits in immediate mode
+  (`SceneRenderBuilder.cpp:703-752`). `MeshDrawCommands.cpp:1532-1557`
+  clears the command storage and set together.
+
+**First correct the scope**
+
+At the audited revision, preparation chose local, pending or persistent
+state before the destination was known (`MeshPassProcessor.cpp:692-707`,
+`MeshPassShaderBindings.h:49-72`). A pass enum cannot identify a pass
+instance. The two cases below motivated P1-1.
+
+| Evidence | Required contract |
+| --- | --- |
+| `StaticMeshRenderPreparationVulkanTests.cpp:2506-2523,2598-2615,2683-2699,2722-2746` prepares without a context, then uses the binding for two shadow lists and a non-indexed draw. The source lists survive graph execution. | Reuse selected stages and the initializer. Resolve once in each destination. Preserve independent geometry, bias and effective PSO reuse. |
+| `GPUSceneTests.cpp:474-518` copies a local owning ID, destroys the pass, compares the detached command and expects expiry on reset. `MeshPassProcessorTests.cpp:386,772` takes IDs from temporaries. | Test cross-scope matching while both owners live. Test teardown by observing owner release. Rebuild a later draw from retained inputs in a new pass. Never read a destroyed local state. |
+
+**Final representation**
+
+Use a non-owning `const FGraphicsMinimalPipelineState*` for
+`FGraphicsMinimalPipelineStateId` in the command and recording cache.
+Null means unassigned. Require one pointer and trivial copying. Keep
+ownership explicit in the existing pass set and static storage. No
+address serialization, ordering by address or lookup after release.
+This follows UE's scoped lifetime. Its packed number would require
+indexable storage, persistent slot retirement and set propagation through
+every independent submission path here. Durin already has stable state
+objects and requires effective equality across tables. A new resolver,
+global registry, per-draw reference increment or generation table would
+duplicate existing storage responsibilities.
+
+| Owner | Transfer and last reader |
+| --- | --- |
+| Preparation | `FMeshPassShaderBindings` carries selected material stages, selection metadata and one owned value initializer. Remove the optional pending state and implicit context-free persistent lookup. Preserve failed-output atomicity, declared attachments for precache and lazy device shader creation. Independent callers retain values or the actual published owner. |
+| Dynamic and picking | The destination pass owns immutable states by value in its existing node-based set. Construct in place on miss. Rehash preserves element addresses. Forbid erasure while readers exist. Intern once per validated homogeneous mask before the element loop. Finalize every element with that local ID. No second lookup on submission. |
+| Static and detached | Keep the persistent index weak. Keep a strong reference in the publication key through replacement and in each surviving `FStoredDraw` for direct storage or a shared bucket. Reuse its selection field as part of the owning key. Assign the borrow from the actual stored owner. Release on direct removal or last bucket release. Dropped generations and duplicates retain no extra owner. A detached consumer retains the owned inputs or key, never a local ID alone. |
+| Visibility and recording | Visibility packets and visible lists already borrow the stored command. Preserve scene, revision and removal-serial checks and the read phase. State caches borrow for one uninterrupted span inside those owners. Reset on list, pass, owner lifetime or foreign-state boundaries. No CPU minimal ID reaches RHI replay. |
+
+Static publication still validates generation, live primitive, list,
+revision and binding before using the neighboring state or weak index
+(`StaticMeshRenderer.cpp:240-286`). Keep exact persistent identity and
+selection in cache validation. A bucket hit keeps its original owner
+(`MeshPassProcessor.cpp:163-235,278-333`). `FCachedMeshDrawCommandInfo`
+contains phase-local indices. Equal indices can recur after replacement
+or across scenes (`MeshRenderPreparationCommon.h:37-45`,
+`GPUSceneTests.cpp:2222-2264`). Reject stale packets before dereference
+using the existing storage and serial checks (`SceneVisibility.cpp:245-250,355-360`).
+Reacquire from the live owner after mutation. No pointer comparison can
+detect reuse of a freed address.
+
+**Equality and last use**
+
+- Keep the pointer fast path followed by P0-3 full value matching.
+  Hash shaders and topology consistently for equivalent values. Preserve
+  declaration elements, layout, fixed state and alpha checks plus geometry,
+  offsets, bindings and bias (`MeshDrawCommandInstancing.cpp:217-259`).
+  Distinct equal states can merge and skip a repeated bind. Static bucket
+  selection remains stricter. Preserve direct and indirect culling, water
+  and picking (`InstanceCulling.cpp:210,568-604`,
+  `SingleLayerWaterRendering.cpp:230-257`, `HitProxyRenderer.cpp:207-233`).
+- Pass destruction joins setup only (`MeshPassProcessor.h:194-196,243-254`,
+  `MeshDrawCommandPassSet.h:139-141`). Child ranges capture the pass by
+  address. Synchronous dispatch and unsubmitted groups drain locally.
+  Manual GBuffer insertion transfers completion tracking to RDG
+  (`MeshDrawCommandInstancing.cpp:34-97,101-188`, `GBufferRendering.cpp:79-85,149`).
+  Cascades borrow their own pass sets (`DirectionalShadowRendering.cpp:60-69`).
+  Keep `FinishViews` joins for base and cascade handles even without stats
+  (`SceneRenderPipeline.cpp:389-417`). GPUScene retirement alone cannot
+  release these CPU owners.
+- RDG publishes after readers, drains abandoned recordings and orders
+  graph deletion (`RDGExecution.cpp:195-211`, `RDGBuilderInternal.h:21-29`,
+  `RDGParameters.cpp:733-781,828-846`). Graph storage cannot extend an
+  externally borrowed view. RHI owns the compiled request and pipeline
+  after recording (`RHICommandList.cpp:955-976,3094-3123`). Keep readiness
+  prerequisites without extending the mesh lifetime to GPU completion.
+
+**Implementation gates**
+
+1. [x] **P1-1. Bind identity to the destination.** Preparation now owns
+   one initializer and selection. Removed synthetic binding constructors,
+   pending state and implicit persistent lookup. Dynamic setup validates
+   the destination pass and complete mask before one local lookup. Static
+   publication still resolves after source validation. Commands retain
+   owning IDs for now. See [P1-1 results](#stage-7-pipeline-construction-results).
+2. [x] **P1-2. Prove retirement before borrowing.** Move the publication
+   key to each direct draw or shared bucket. [Verify last release, stale
+   packets and delayed recording](#stage-7-static-pipeline-ownership-results).
+3. [x] **P1-3a. Pin the source and draw contracts.** Recorded the
+   [allocation baseline and reader boundaries](#stage-7-static-source-contracts-and-allocation-baseline).
+   Removed bare-index reads and tested growth, reuse and mixed eligibility.
+4. [ ] **P1-3b. Provide stable storage and migrate by pass.** First test
+   the Core paged sparse array. Then move source data in one cutover
+   into primitive records. Partition direct draws and shared buckets by
+   pass. Migrate publication, selection, removal and consumers together.
+   Retain owning command IDs and rerun P1-2 lifetime and rendering checks.
+5. [ ] **P1-3c. Switch all command and recording readers together.**
+   Separate the strong publication key from the ID alias. Remove command
+   ownership and redundant temporary owners. Check rehash stability,
+   cross-scope collisions, bind counts, compaction, fallback and pixels.
+   Measure command, stored draw, pass-node and peak allocation sizes.
+   Recheck P0-3 counts and Release setup and recording time. Keep owning
+   IDs until every reader has a proven owner. No dual representation,
+   additional wait or compatibility lookup.
+
+#### Stage 7 pipeline construction results
+
+UE assigns local IDs in `FDynamicPassMeshDrawListContext::FinalizeCommand`.
+Durin resolves the destination once per validated homogeneous mask in
+`FMeshPassProcessor::BuildMeshDrawCommands`. The destination pass owns
+the set and rejects lookup after setup closes. This keeps one lookup for
+several elements. Preparation can outlive a destination and feed another.
+Local command copies stay within their owner's recording phase.
+
+The contract tests cover preparation without fixed-state requests, equal
+declarations, collisions, pass teardown with a second live destination,
+and rebuilding from retained inputs. Vulkan coverage uses real shadow
+destinations for indexed and non-indexed draws, a rejected mask, wrong
+pass, static publication and equivalent-state bind reuse. Editor grid
+validation resolves its retained values in a local set. No new wait,
+persistent fallback or ID representation was introduced.
+
+**Validation.** Win64-Debug-DurinEditor passed 238 cases in
+`RendererSceneContractTests`, `StaticMeshRenderPreparationVulkanTests`,
+`RendererSceneVulkanTests`, `EditorGridVulkanTests`, `MeshPSOPrecacheVulkanTests`
+and `MaterialRenderingVulkanTests` (`20261224-202009-334041-49160-ctest.log`).
+Win64-Debug-DurinGame passed nine `MaterialCookGameDrawTests` cases using
+`Build/Stage7P0CookReplay` (`20261224-202216-272804-49916-ctest.log`).
+
+#### Stage 7 static pipeline ownership results
+
+**Storage boundary.** UE 5.8.0 stores direct commands in a sparse array
+per pass (`MeshPassProcessor.h:1963-1974`). Each scene has separate
+`CachedDrawLists` and `CachedMeshDrawCommandStateBuckets` arrays
+(`ScenePrivate.h:1580-1581`). A source uses a direct index or a bucket ID.
+Finalization acquires a persistent reference per source. Removing that
+source releases it even when the bucket survives
+(`MeshPassProcessor.cpp:1975,2131-2158`, `PrimitiveSceneInfo.cpp:799-825`).
+
+Durin's `FScene::CachedDrawLists` points to one scene storage. Its
+`CommandIndex` identifies the source entry even for bucket users. That
+entry retains material resources and validates the input binding. The
+existing `FStoredDraw` pairs a command with its key in either destination.
+`Publish` moves the key into the draw and sets the ID from that key.
+The command dies before the key. A bucket hit keeps the original draw
+and increments only the source count. Static matching requires identical
+keys. Cross-table instancing still accepts equal effective states.
+
+Adding a per-pass list alongside this storage would duplicate indexing.
+The [planned replacement](#stage-7-per-pass-static-storage-audit) must preserve source material lifetime, pass lookup,
+address stability and stale-packet rejection. Measure the allocations for
+direct draws, entries and buckets separately before changing that layout.
+The deferred context builds and publishes commands. It owns no live list.
+
+**Retirement checks.** With transient keys gone, subtracting the one
+remaining command reference leaves one owner per stored draw. Tests
+cover duplicate sources, replacement in the same slot, bucket-to-direct
+and direct-to-bucket changes, detach, reset, RHI release and shader map
+replacement. The Vulkan visibility test rejects a packet captured before
+removal with the same GPUScene revision. The removal serial protects the
+borrow even when indices recur.
+
+With statistics disabled, a mixed static and dynamic pass gates child
+recording and publication separately. The existing pass join covers both.
+Both minimal states expire before delayed RHI replay draws the two commands.
+A failed group discards successful siblings. An exception unwinding an
+unsubmitted group drains its reader before pass destruction. This tests
+the recording group's cleanup. The public RDG execute boundary is
+`noexcept` and treats callback exceptions as fatal. No recovery path or
+production wait was added. P1-3c still needs to remove the command's strong
+reference and rerun these checks with the stored key as sole owner.
+
+**Validation.** Win64-Debug-DurinEditor passed 762 cases in
+`RendererSceneContractTests`, `StaticMeshRenderPreparationVulkanTests`,
+`RendererSceneVulkanTests`, `RenderContractTests` and `RHICommandListTests`
+(`20261224-202912-714470-8580-ctest.log`). Win64-Debug-DurinGame passed
+nine `MaterialCookGameDrawTests` cases using `Build/Stage7P0CookReplay`
+(`20261224-203126-479788-43660-ctest.log`). Release measurements remain open.
+
+#### Stage 7 per-pass static storage audit
+
+Durin `f4b305681` against UE **5.8.0 CL 53629095**. Design only.
+**Replace the global source slots before borrowing pipeline IDs.** Keep
+`FCachedMeshDrawCommandStorage` as the single scene owner and ordered writer.
+Keep `FStoredDraw` as an inline pair of owning key and command. Remove its
+separate allocation and the extra scene lookup.
+
+**What UE actually guarantees**
+
+| Path | UE 5.8.0 | Consequence for Durin |
+| --- | --- | --- |
+| Source | `PrimitiveSceneInfo.cpp:612-727` compacts per-mesh pass masks and prefix offsets into primitive-owned command infos. `MeshPassProcessor.h:1939-1956` names the pass and either a direct index or a bucket ID. | Keep the existing mask and popcount calculation. Store the source record at that offset instead of an integer pointing into a second source table. |
+| Direct | `ScenePrivate.h:1580-1581` partitions both destinations by pass. `FCachedPassMeshDrawList` contains a sparse command array and a lowest-free search hint (`MeshPassProcessor.h:1963-1974`). Removal lowers that hint (`PrimitiveSceneInfo.cpp:819-828`). | Live indices must survive unrelated erase and growth. Lowest-index allocation order has no draw semantics here. Reuse holes without shifting live slots. |
+| Shared | `MeshPassProcessor.h:1323-1353,1976-2011` keys `FStateBucketMap` by command hash and full instancing equality, including pipeline identity. Its value counts sources. `RobinHoodHashTable.h:345-377,485-487,857-865` separates element indices and reusable key/value slots from the lookup table. | A bucket ID addresses the canonical draw, never a hash position. Rehash must preserve IDs. UE's growable arrays do not promise permanent addresses. |
+| Build | `MeshPassProcessor.cpp:1921-1925,1975,2094-2162` chooses bucketing with GPUScene, acquires the persistent ID before deferred hashing and replaces temporary indices at merge. `PrimitiveSceneInfo.cpp:735-764` joins parallel builders before ordered publication. | Preserve Durin's single writer, plain source count and deferred ID lookup. No immediate writer, atomic bucket counts or additional waits. |
+| Read and retire | `SceneVisibility.cpp:1293-1315` resolves pass and destination once. `PrimitiveSceneInfo.cpp:795-840` removes the direct draw or decrements the bucket and releases a persistent reference per source. | Reuse the P1-2 ownership rule. The last source destroys the canonical draw and its key. Each source releases its own material resources independently. |
+
+**Target layout and ownership**
+
+Today the path is primitive offset, global source slot, heap entry, then
+heap draw or bucket (`SceneInfo.h:37-54,118`, `MeshPassProcessor.h:338-372`).
+The target is primitive offset, inline source record, then one pass-local
+destination. Visibility borrows that command directly through recording.
+
+- Replace the integers in `FPrimitiveSceneInfo::StaticMeshCommandInfos`
+  with source records containing `FCachedMeshDrawCommandInfo`, binding
+  identities, validated input and retained `FMeshMaterialUniforms`.
+  Move the current source fields from `FEntry` there. Use a lightweight
+  shared header for the info and uniform value types now in `MeshRenderPreparationCommon.h:38-45` and
+  `MeshDrawCommandPassSet.h:113-117`. Avoid a dependency from `SceneInfo.h`
+  on the pass implementation. Preserve the existing mesh-list, owner and revision checks.
+  The source is located by primitive, current list, mesh and pass.
+  Two sources sharing a bucket can have identical draw infos.
+- Use one fixed array indexed by `EMeshPipelinePass` under the scene owner.
+  Each partition contains a direct list of `FStoredDraw` and a bucket table
+  of `{Draw, Hash, Num}`. Only bucket lookup needs the hash index. Keep one
+  scene-wide publication task, source registry for detach/reset, serial and
+  live source count. `Num()` still counts published sources, excluding holes.
+  Delete global `Entries`, `FreeIndices`, and global bucket storage in the same cutover. No translation or mirror table.
+- A valid info has a valid pass and exactly one nonnegative destination
+  index. An unpublished or rejected slot has neither index.
+  Reject inconsistent or out-of-range handles before indexing. Keep
+  `CommandIndex` for direct draws and `StateBucketId` for shared draws.
+  Validate membership through the live primitive. Selecting a
+  source already returns the command. A surviving bucket cannot answer
+  whether another primitive still references it.
+- Retain `FStoredDraw` because both destinations need the same canonical
+  key and destruction order. Keep the key first so it outlives the command.
+  Before changing the ID alias, give the key an explicit owning state
+  reference (`MeshPassShaderBindings.h:10-31`). Otherwise changing the
+  alias also silently removes the static owner's reference.
+  Moving it into every source repeats selection and strong references on
+  bucket hits. Moving it into every command penalizes dynamic draws. Keep
+  source uniforms outside the shared draw. `FRHIUniformBufferRange` can
+  retain a resource owner while the draw's shader parameters borrow raw
+  resources (`RHIResources.h:947-953`, `SurfaceMaterial.h:131-148`,
+  `MeshDrawCommandPassSet.h:113-117`). Two equivalent bindings need not
+  have interchangeable owners. On removal release the destination before
+  clearing that source's retained inputs.
+
+**P1-3b.1. Stable storage in Core**
+
+Provide one paged sparse array for direct draws and bucket values.
+Allocate pages on demand, grow only the page directory geometrically
+and recycle holes in constant time without separate nodes. Support
+in-place construction of immovable values, checked index limits, invalid
+slot rejection, immediate destruction on erase and full release on reset.
+Test page boundaries, failed construction, reuse, alignment and allocation
+counts against page count. Measure unused capacity for small passes.
+`IndirectArray.h:12,53-55` allocates per element. A vector of inline
+values would relocate live commands during growth.
+
+Keep the bucket hash index separate from payload addresses. Rehash only
+the lookup metadata. Measure hash node costs independently and use one
+hash-to-slot index with full collision checks. No mirror or second cache.
+
+**P1-3b.2. Renderer cutover**
+
+Move sources and both destinations together using the Core storage above.
+Preserve live indices and addresses on unrelated insertion, growth, rehash
+and erasure. This address guarantee is a Durin storage choice. Readers
+still reacquire after mutation. Removal invalidates pending packets before
+dereference. Already appended visible lists require an immutable read phase
+through recording. Keep the existing publication and retirement boundaries.
+
+**Publication and sharing constraints**
+
+1. Keep generation, live handle, list, revision and binding checks ahead
+   of persistent lookup (`StaticMeshRenderer.cpp:94-111,251-285`). Size
+   source storage once from relevance masks. Leave rejected offsets empty.
+   Use the same install operation for a single-source change. Replace a
+   live destination exactly once, including direct/bucket transitions.
+   Preserve adjacent pipeline reuse. Resolve the source offset once for
+   duplicate validation and insertion. The current `FindCachedCommand`
+   followed by `Publish` repeats that lookup after `BeginPublication`
+   has normally cleared the primitive (`MeshPassProcessor.cpp:202-215,254-321`).
+   Keep the numeric-edit reuse checks and explicit replacement semantics.
+   Never skip a changed draw based only on equal pipeline and binding keys.
+2. Keep storage sharing separate from view instancing. Durin can mix
+   direct and shared draws within a pass. Multi-instance draws and
+   instance-rate streams stay direct. Translucent ordering restricts
+   run merging even when static storage can be shared. Preserve depth
+   bias, binding, geometry, declaration and layout checks. Test nonzero
+   `FirstInstance` on direct and indirect paths before changing eligibility.
+   `GeometryWithoutInstanceOffset` masks it for grouping while static-slot
+   submission can preserve it (`MeshDrawCommandInstancing.cpp:209-225,362-375`, `MeshPassProcessor.cpp:455-460`). Never merge distinct
+   geometry stream offsets merely because bucket numbers match.
+   Bucket IDs only sort opaque candidates within a pass. Changing reuse
+   order can change run adjacency. Check draw counts and pixel results
+   without imposing a global index order.
+3. Keep hashing in ordered publication for the first cutover. Workers
+   have no ID and today's command hash skips the pipeline component
+   when it is null (`MeshDrawCommandInstancing.cpp:226-249`). If profiling
+   warrants UE-style prehashing, use the same hash function with the
+   initializer's shader/topology inputs and prove parity with published
+   commands. Never acquire persistent IDs early or hash the command twice.
+   Always resolve collisions by exact key and full draw comparison.
+
+**Acceptance before P1-3c**
+
+- Exercise identical integers across passes and scenes, collisions,
+  rehash and growth, holes, same-slot reuse, repeated replacement,
+  invalid indices, partial publication and last release. Reject stale
+  packets after removal and preserve live addresses on growth. Reacquire by source
+  after mutation. Verify water's two passes, shadow bias, translucency,
+  picking exclusion, instance streams, fallback and material reload.
+- Preserve mask ordering, owner revision and destination on numeric edits.
+  Do not require global numbering, distinct infos for shared sources or
+  one specific free slot.
+- Compare the P1-2 baseline and both cutovers on cold publication,
+  unchanged frames and repeated dirty updates. Count live sources, direct
+  draws, unique buckets, hash nodes, capacity, holes, allocation calls,
+  retained and peak bytes per pass. Include source vectors, material
+  collections and command payloads. Measure Release publication, selection
+  and recording on the two-view 1024-instance three-cascade replay plus
+  direct-heavy and heavily shared scenes. Verify identical draw results,
+  P0-3 factory counts and the P1-2 retirement tests. No savings claimed
+  from layout alone.
+
+#### Stage 7 static source contracts and allocation baseline
+
+P1-3a checked Durin `062a56bc6` against UE 5.8.0 CL 53629095.
+UE resolves primitive membership by relevance offset before choosing a
+pass-local direct index or bucket (`SceneVisibility.cpp:1293-1315`,
+`MeshPassProcessor.h:1939-1956`). Durin now has one read path,
+`SelectStaticCommand`. Removed the bare-info lookup and its helper.
+Reject invalid passes before mask arithmetic. Global storage and owning
+IDs remain until their respective cutovers.
+
+Tests now resolve the current owner, list, mesh and pass, check optional
+input identity and preserve direct instance-stream offsets 17 and 23.
+Numeric edits preserve owner revision and destination. Tests compare
+reacquired live addresses across growth and hole reuse without reading
+an expired pointer. They allow identical destinations for shared sources.
+Sky capture precedes publication. Receiver and cascade tasks depend on
+publication. Abort cleanup and `FinishViews` retire recording readers even
+with statistics disabled (`SceneRenderPipeline.cpp:218-241,348-371,404-417`,
+`SceneVisibility.cpp:453-466,573-594`). No new wait is needed.
+
+**Win64 MSVC Debug CPU allocation baseline**
+
+`FGPUSceneTests.StaticSourcesSurviveGrowthHolesAndRepeatedPublication`
+publishes 256 Forward sources, one mesh per primitive, one pre-interned
+pipeline, one vertex stream (24 B), one fragment parameter (40 B) and one
+collection range (24 B) per input. Direct draws use two instances.
+Single-instance draws group by first vertex, either eight keys or 256.
+Mixed uses odd direct sources and four even keys. Each cell below gives
+allocation calls, requested bytes, retained bytes and peak live bytes,
+in that order. Retained and peak include surviving earlier requests.
+
+| Layout | Direct / buckets | Cold publish | Each refill of 86 sources |
+| --- | ---: | ---: | ---: |
+| Direct | 256 / 0 | 7697 / 249327 / 173583 / 173855 | 2408 / 75680 / 173959 / 174231 |
+| Shared | 0 / 8 | 6223 / 150583 / 58839 / 59175 | 1892 / 41280 / 59215 / 59551 |
+| Unique | 0 / 256 | 7970 / 274398 / 192542 / 192814 | 2494 / 78432 / 193294 / 193566 |
+| Mixed | 128 / 4 | 6961 / 199935 / 116207 / 116479 | 2150 / 58480 / 116583 / 116855 |
+
+Source capacity was 316 throughout. Bucket capacities in table order were
+0, 9, 316 and 4, with one hash node per bucket and 8, 8, 512 and 8 bins.
+Entry, stored draw, bucket and command sizes were 104, 320, 328 and 280 B.
+Both dirty rounds removed every third source starting at zero, leaving
+170 sources. Only Unique lost buckets (86). Free lists took 12 calls and
+1136 B on first removal (24 and 2272 B for Unique), zero on second removal.
+Each refill closed all holes. All twelve 256-source read scans allocated
+nothing. Focus on publication and storage before adding any lookup work.
+
+Two independent runs matched all 32 phase records. Temporary render-thread
+`_CrtSetAllocHook` instrumentation tracked request IDs and frees, including
+draw construction and publication, excluding fixture setup, resource
+initialization, assertions, CRT internals and allocator headers. No reallocs
+occurred and all tracked allocations drained at teardown. Probes were
+removed. Debug iterator overhead is included. This isolated workload
+does not measure whole-frame allocations, GPU memory or Release timings.
+
+After probe removal the six Win64 Debug Editor targets passed 242 tests
+(scene contracts, static preparation, scene rendering, editor grid, mesh
+PSO precache and material rendering). Game passed all nine
+`MaterialCookGameDrawTests` using the P0 cooked corpus.

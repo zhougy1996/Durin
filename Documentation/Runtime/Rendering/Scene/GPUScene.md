@@ -332,12 +332,23 @@ The skydome submits a self-contained command with projection push constants.
 Pass processors finalize commands through a draw-list context. Scene or
 pass ownership keeps borrowed resources alive through recording.
 
-`FMeshPassShaderBindings` belongs to command construction. The scene keeps
-the finalized command, its non-owning selection key and the source resource
-owners. The pipeline ID owns native shaders, vertex declaration, pipeline
-layout and fixed graphics state. Static buckets distinguish the pass variant,
-factory, layout and vertex factory pass. A cache hit borrows the canonical
-command directly without taking another pipeline or shader reference.
+`FMeshPassShaderBindings` retains selected stages, selection metadata and
+one minimal pipeline initializer. Preparation assigns no ID. Reuse these
+inputs across compatible destinations. After validating the entire element
+mask, dynamic command construction queries the destination pass once.
+Local commands and copies stay within that pass's recording lifetime.
+A later pass builds its own commands from the retained inputs.
+
+Each direct entry or shared state bucket owns one stored draw. Its
+`FMeshDrawPipelineKey` retains native shaders, declaration, layout and
+fixed graphics state through command destruction. Static lookup and bucket
+sharing require the same persistent identity and selection (pass, factory,
+layout and vertex factory pass). Bucket sharing also compares the draw
+bindings and geometry. Additional sources increment the bucket count.
+Removing the last source releases the stored draw. A visibility packet
+borrows the canonical command and must validate the storage and removal
+serial before consuming it. Slot indices can be reused.
+
 Each `FParallelMeshDrawCommandPass` owns a `MinimalPipelineStatePassSet`.
 Only the pass's dynamic build writer inserts into it. The table holds one
 immutable minimal state per distinct value through recording. Commands
@@ -345,17 +356,31 @@ retain their state directly, so readers never look up a mutable table.
 Dynamic hits and misses bypass the persistent ID mutex. Hit proxies use
 the same ownership through their local draw-list context.
 
-Cache workers keep private state until ordered publication acquires a
-persistent ID. Detached pipeline preparation also uses the persistent
-table. Its weak entries do not prolong resource lifetime. Both tables use
-the RHI's canonical fixed states. The RHI graphics PSO cache and attachment
-selection remain independent of the minimal state tables.
+`FGraphicsMinimalPipelineStateInitializer` retains shader, declaration
+and layout resources with fixed state descriptions by value. Both tables
+compare those values against stored states before acquiring RHI references.
+Only insertion constructs an immutable `FGraphicsMinimalPipelineState`
+and obtains canonical rasterizer, depth and blend references. The RHI
+graphics PSO cache and attachment selection remain independent.
+
+Static workers seal private commands with the initializer and no pipeline
+ID. Ordered publication validates the source and binding before reusing a
+neighboring state or querying the persistent table. `Publish` takes the key
+by value, moves it into the stored draw and assigns the command ID from
+that owner. A bucket hit keeps its original draw. Independent preparation
+follows the same value contract.
+The persistent mutex serializes lookup through insertion. Weak entries
+do not prolong state lifetime.
 
 A pointer match proves identity. Different pointers can still denote
 equivalent cached and dynamic states. Instancing and the submission state
 cache compare effective values in that case. The instancing hash uses
 shader identities and topology for its pipeline component and resolves
-collisions by full comparison. Commands carry no material selection key.
+collisions by full comparison. Minimal equality covers native shader identity,
+vertex declaration elements, pipeline layout, fixed state values, topology
+and alpha-to-coverage. The consuming pass supplies attachments and sample
+count. Shadow bias enablement belongs to pipeline state and its magnitudes
+to draw matching. Commands carry no material selection key.
 
 Serial submission and parallel pipeline requests use `ApplyCachedRenderTargets`
 to complete the graphics initializer from the active render pass. Precache uses
@@ -377,10 +402,17 @@ Only batches published through `DrawStaticElements` can own scene command slots.
 Batches from `CollectMeshBatches` use frame-local commands even when they reference
 persistent GPUScene instance data. They remain eligible for instancing and culling.
 
-Each cache entry stores `FCachedMeshDrawCommandInfo` by value. Its command index,
-state bucket ID and mesh pass are local to one scene and one read phase.
-A later update can reuse all three values. New views look up the current
-primitive, static batch list and pass variant before using any index.
+`Num()` counts live sources, including each member of a shared bucket.
+`FCachedMeshDrawCommandInfo` describes a location. Its indices alone
+cannot prove membership. Use `SelectStaticCommand` with the current
+primitive, static batch list, mesh index, pass and optional input binding.
+Invalid passes are rejected before indexing the relevance mask.
+
+Live draws retain their indices and addresses across unrelated growth,
+rehash and erasure. Borrow the selected command only during the published
+read phase through completion of parallel recording. Reacquire by source
+after mutation. Removal can leave a shared draw alive, and replacement
+can reuse every index or even the same address.
 
 Scene update dispatches dirty static commands before view-family collection.
 Cache publication precedes `ComputeRelevance` for static receivers. Each range
@@ -442,13 +474,14 @@ retained mesh list, revision and factory binding before updating command
 slots and state buckets. The finalizer is the sole off-thread membership
 reader in this implementation. Scene updates join before modifying the slot table.
 
-The render thread creates a processor on the first request for each pass,
-selects materials and retains uniform ranges and collection bindings once
-per selected proxy in the pass set. Each pass takes its own command inputs
-and creates a dynamic draw-list context during generation. The processor
-reads the original mesh batch and uses the installed shader
-map to prepare shaders and intern the minimal pipeline state. Recording applies
-the active render targets before binding the full pipeline.
+The render thread creates a processor on the first request for each pass.
+[Material admission](../Materials/MaterialShaderStages.md#atomic-admission)
+returns the selected stages with the material. The pass set retains uniform
+ranges and collection bindings once per selected proxy. Each dynamic request
+owns its selection until generation finishes. The pass writer verifies the
+installed map still owns the stages before resolving device shaders and
+interning minimal state. Recording applies the active render targets before
+binding the full pipeline.
 
 A mask selects original elements in a window of up to 64 entries. Compatible
 published elements can share a shader binding initializer. Picking uses one

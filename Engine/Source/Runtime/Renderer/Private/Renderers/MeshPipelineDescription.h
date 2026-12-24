@@ -8,23 +8,44 @@
 
 namespace Durin::RendererPrivate
 {
-	struct FMeshPipelineDescription;
-	// Shared draw state. Attachments and sample count come from the consuming pass.
-	struct FGraphicsMinimalPipelineStateInitializer
+	// Shared draw inputs. Attachments and sample count come from the consuming pass.
+	struct FMinimalPipelineResources
 	{
 		FShaderRHIRef VertexShader, FragmentShader;
 		FVertexDeclarationRHIRef VertexDeclaration;
-		FRasterizerStateRHIRef RasterizerState = RHICreateRasterizerState();
-		FDepthStencilStateRHIRef DepthStencilState = RHICreateDepthStencilState();
-		FBlendStateRHIRef BlendState = RHICreateBlendState();
 		std::shared_ptr<const FPipelineLayoutDesc> PipelineLayout;
 		FGraphicsPipelineStateInitializer::EPrimitiveTopology PrimitiveTopology{};
 		bool bEnableAlphaToCoverage = false;
 
-		auto IsBound() const -> bool { return VertexShader && FragmentShader && VertexDeclaration && RasterizerState && DepthStencilState && BlendState && PipelineLayout; }
+		auto IsBound() const -> bool { return VertexShader && FragmentShader && VertexDeclaration && PipelineLayout; }
+		auto MatchesResources(const FMinimalPipelineResources& Other) const -> bool;
+	};
+
+	// A lookup or deferred publication owns its inputs without acquiring RHI fixed states.
+	struct FGraphicsMinimalPipelineStateInitializer : FMinimalPipelineResources
+	{
+		FRasterizerStateInitializerRHI Rasterizer;
+		FDepthStencilStateInitializerRHI Depth;
+		FBlendStateInitializerRHI ColorBlends{};
+		auto FixedState() const { return std::tie(Rasterizer, Depth, ColorBlends); }
+	};
+
+	struct FGraphicsMinimalPipelineState : FMinimalPipelineResources
+	{
+		FRasterizerStateRHIRef RasterizerState;
+		FDepthStencilStateRHIRef DepthStencilState;
+		FBlendStateRHIRef BlendState;
+
+		explicit FGraphicsMinimalPipelineState(const FGraphicsMinimalPipelineStateInitializer& Value);
+		auto FixedState() const
+		{
+			return std::tie(RasterizerState->GetInitializer(), DepthStencilState->GetInitializer(), BlendState->GetInitializer());
+		}
+		auto Matches(const auto& Other) const -> bool
+		{
+			return MatchesResources(Other) && FixedState() == Other.FixedState();
+		}
 		RENDERER_API auto AsGraphicsPipelineStateInitializer() const -> FGraphicsPipelineStateInitializer;
-		auto Matches(const FMeshPipelineDescription& Description) const -> bool;
-		auto operator==(const FGraphicsMinimalPipelineStateInitializer& Other) const -> bool;
 	};
 
 	struct FMeshPipelineState
@@ -79,6 +100,7 @@ namespace Durin::RendererPrivate
 		FRasterizerStateInitializerRHI Rasterizer;
 		FDepthStencilStateInitializerRHI Depth;
 		std::array<FRHIColorBlendState, MaxSimultaneousRenderTargets> ColorBlends{};
+		auto FixedState() const { return std::tie(Rasterizer, Depth, ColorBlends); }
 		auto operator==(const FMeshPipelineDescription&) const -> bool = default;
 
 		RENDERER_API auto MakeMinimalInitializer(FRHIShader* Vertex, FRHIShader* Fragment,

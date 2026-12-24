@@ -69,20 +69,6 @@ namespace Durin
 			if (const auto* Name = CompilationOutput.UniformExpressionSet.ActiveParameters[Index].Id.GetName(); Name && *Name == Info.Name) return Index;
 		return {};
 	}
-	auto FMaterialShaderMap::FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
-		uint32 PermutationId) const -> std::optional<size_t>
-	{
-		if (!ShaderContent) return {};
-		const auto* Domain = ShaderContent->GetContent(Factory);
-		const auto* Shader = Domain ? Domain->GetShader(&Type, PermutationId) : nullptr;
-		if (!Shader) return {};
-		const size_t Index = Shader->GetResourceIndex();
-		if (Index >= CompilationOutput.Entries.size() || Index >= CompiledShaders.size()) return {};
-		const auto& Entry = CompilationOutput.Entries[Index];
-		if (!Entry.MatchesVariant(CompiledShaders[Index].Variant) || CompiledShaders[Index].Frequency != Type.GetFrequency()
-			|| CompiledShaders[Index].SourceEntryPoint != Type.GetEntryPoint()) return {};
-		return Index;
-	}
 	auto FMaterialShaderMap::GetShaderMapId() const -> FMaterialShaderMapId
 	{
 		return ShaderMapId;

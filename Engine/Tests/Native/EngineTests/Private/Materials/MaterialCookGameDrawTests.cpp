@@ -347,15 +347,13 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 			{
 				const auto* Material = Proxies[Slot]->GetMaterialNoFallback(Level);
 				const auto& Identity = Material->GetRenderingThreadProperties();
-				FMeshPassProcessorBatch Batch{Identity, *Factory, MakeMeshPipelineState(Identity, {}),
-					EGeometryTopology::TriangleList, {}};
-				const auto Prepared = Processor->PrepareShaders(Batch, Maps[Slot], Shaders[Slot]);
+				const auto Prepared = Processor->PrepareShaders(Identity, *Factory, Maps[Slot], Shaders[Slot]);
 				ASSERT_TRUE(Prepared) << Prepared.error();
 			}
-			auto* ParentVS = Shaders[Parent].MaterialShaders.GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();
-			auto* MiddleVS = Shaders[Middle].MaterialShaders.GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();
-			auto* ParentPS = Shaders[Parent].MaterialShaders.GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader();
-			auto* MiddlePS = Shaders[Middle].MaterialShaders.GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader();
+			auto* ParentVS = Shaders[Parent].GetMaterialShaders().GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();
+			auto* MiddleVS = Shaders[Middle].GetMaterialShaders().GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();
+			auto* ParentPS = Shaders[Parent].GetMaterialShaders().GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader();
+			auto* MiddlePS = Shaders[Middle].GetMaterialShaders().GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader();
 			ASSERT_TRUE(ParentVS && MiddleVS && ParentPS && MiddlePS);
 			EXPECT_EQ(ParentVS->GetHash(), MiddleVS->GetHash());
 			EXPECT_EQ(ParentVS, MiddleVS);

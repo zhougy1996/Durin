@@ -113,6 +113,7 @@ namespace Durin
 				const FPrimitive* Primitive;
 				FCachedMeshDrawCommandStorage::FKey Key;
 				const FUniforms* Uniforms;
+				FGraphicsMinimalPipelineStateInitializer Pipeline;
 				FMeshDrawCommand Command;
 			};
 
@@ -238,13 +239,13 @@ namespace Durin
 
 		void FCachedPassMeshDrawListContextDeferred::FinalizeCommand(const FMeshDrawCommandBuildInput& Input, FMeshDrawCommand& Command)
 		{
-			require(Context->Current && !Command.bFinalized && Command.bCached && Command.CachedPipelineId);
+			require(Context->Current && !Command.bFinalized && Command.bCached && !Command.CachedPipelineId);
 			Command.bFinalized = true;
-			Context->Current->Relevances[Input.StaticMeshIndex].CommandInfosMask |= MeshPassMask(Input.ShaderBindings.GetDrawKey().Selection.Pass);
+			Context->Current->Relevances[Input.StaticMeshIndex].CommandInfosMask |= MeshPassMask(Input.ShaderBindings.GetSelection().Pass);
 			Context->Entries.emplace_back(Context->Current, FCachedMeshDrawCommandStorage::MakeKey(
 				{Context->Current->List, Input.StaticMeshIndex}, Input.Proxy,
-				Input.ShaderBindings, Input.Material.Uniform.Buffer),
-				&Input.Material, std::move(Command));
+				{.Selection = Input.ShaderBindings.GetSelection()}, Input.Material.Uniform.Buffer),
+				&Input.Material, Input.ShaderBindings.GetInitializer(), std::move(Command));
 		}
 
 		void FCachedPassMeshDrawListContextDeferred::DeferredFinalizeMeshDrawCommands(FContexts& Contexts,
@@ -276,12 +277,10 @@ namespace Durin
 					if (Source.List->Meshes[Index].Binding != Mesh.Binding || Key.Pipeline.Selection.LayoutKey != Binding->GetLayoutKey()
 						|| Key.Pipeline.Selection.FactoryKey != Binding->GetFactoryKey()) continue;
 					auto& Last = LastPipelines[static_cast<size_t>(Key.Pipeline.Selection.Pass)];
-					const auto& State = *Entry.Command.CachedPipelineId;
-					if (!Last || *Last != State) Last = GetPersistentPipelineStateId(State);
+					if (!Last || !Last->Matches(Entry.Pipeline)) Last = GetPersistentPipelineStateId(Entry.Pipeline);
 					Key.Pipeline.PipelineId = Last;
 					if (Storage.FindCachedCommand(Key, *Owner, Binding)) continue;
-					Entry.Command.CachedPipelineId = Key.Pipeline.PipelineId;
-					Storage.Publish(Key, std::move(Entry.Command), *Owner, Binding, *Entry.Uniforms);
+					Storage.Publish(std::move(Key), std::move(Entry.Command), *Owner, Binding, *Entry.Uniforms);
 				}
 			}
 			Contexts.clear();
@@ -345,22 +344,19 @@ namespace Durin
 		if (!Requested) return;
 		if (!IsMeshRelevant(Requested->GetRenderingThreadProperties(), Source.Participation, bSupportsGBuffer)) return;
 		const auto* Proxy = Element.MaterialRenderProxy;
+		FMeshPassShaders Shaders;
 		const auto* Selected = SelectMaterial(*Requested, Proxy, Inputs.Default.get(), Inputs.DefaultProxy,
-			*Factory, Inputs.Config.FeatureLevel, bSupportsGBuffer);
+			*Factory, Inputs.Config.FeatureLevel, bSupportsGBuffer, Shaders);
 		if (!Selected) return;
 		const auto& Material = *Selected;
 		const auto Found = Inputs.Uniforms.find(&Proxy->GetUniformExpressionCache());
 		if (Found == Inputs.Uniforms.end()) return;
 		const auto& Uniforms = Found->second;
 
-		// Shader types depend on the material, factory and pass, not depth or MRT count.
-		FMeshPassProcessorBatch PassBatch{Material.GetRenderingThreadProperties(), *Factory, {},
-			Element.Draw.Topology, Source.Participation, bSupportsGBuffer};
-		FMeshPassShaders Shaders;
-		if (!PrepareShaders(PassBatch, Material.GetRenderingThreadShaderMap(), Shaders)) return;
-		auto& State = PassBatch.PipelineState;
 		const auto& RasterMaterial = GetPass() == EMeshPipelinePass::ShadowDepth ? *Requested : Material;
-		State = MakeMeshPipelineState(RasterMaterial.GetRenderingThreadProperties(), {.bReverseCulling = Batch.Winding < 0});
+		const auto State = MakeMeshPipelineState(RasterMaterial.GetRenderingThreadProperties(), {.bReverseCulling = Batch.Winding < 0});
+		const FMeshPassProcessorBatch PassBatch{Material.GetRenderingThreadProperties(), *Factory, State,
+			Element.Draw.Topology, Source.Participation, bSupportsGBuffer};
 		FMeshPassShaderBindings Pipeline;
 		if (!PreparePipeline(PassBatch, Shaders, Binding->Declaration, Pipeline)) return;
 		const FMeshDrawCommandBuildInput Input{.Binding = Binding.get(), .Mesh = Batch, .ShaderMap = Material.GetRenderingThreadShaderMap().get(), .Proxy = Proxy,
@@ -380,6 +376,7 @@ namespace Durin
 			std::shared_ptr<const FMeshVertexFactoryImplementation> Factory;
 			const FMaterial& Requested;
 			const FMaterial& Material;
+			FMeshPassShaders Shaders;
 			const FMaterialRenderProxy* Proxy;
 			const FMeshMaterialUniforms& Uniforms;
 			FMeshDrawInstance Instance;
@@ -445,9 +442,9 @@ namespace Durin
 			.bWireframe = Request.bWireframe, .bReverseCulling = Reverse, .bOrientationChanging = ChangesOrientation});
 		const FMeshPassProcessorBatch Batch{Request.Material.GetRenderingThreadProperties(), *Request.Factory, State,
 			Element.Draw.Topology, {}, Instance.bSupportsGBuffer};
-		FMeshPassShaders Shaders;
 		FMeshPassShaderBindings Pipeline;
-		if (!PrepareShaders(Batch, Program, Shaders) || !PreparePipeline(Batch, Shaders, Binding.Declaration, Pipeline)) return false;
+		if (!Program || !Program->OwnsShaders(Request.Shaders.GetMaterialShaders())
+			|| !PreparePipeline(Batch, Request.Shaders, Binding.Declaration, Pipeline)) return false;
 		FMeshDrawCommandBuildInput Input{.Binding = &Binding, .Mesh = Mesh, .ShaderMap = Program.get(),
 			.Proxy = Request.Proxy, .ShaderBindings = Pipeline, .Material = Request.Uniforms, .ElementIndex = Index, .RasterBias = Bias};
 		const auto Count = Instance.InstanceCount;
@@ -458,7 +455,7 @@ namespace Durin
 				if (Texture.Reference)
 					Picking->bFrameDependent |= EnumHasAnyFlags(Texture.Reference->GetReferencedTexture_RenderThread()->GetFlags(),
 						ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::Storage);
-			Picking->bFrameDependent |= MaterialTimeSeconds < 0 && Shaders.MaterialShaders.UsesMaterialView();
+			Picking->bFrameDependent |= MaterialTimeSeconds < 0 && Pipeline.GetMaterialShaders().UsesMaterialView();
 			const auto It = Picking->Ids.find(Instance.PrimitiveId);
 			struct FIdUniform { std::array<uint32, 4> Id; FVector4f ViewOrigin; };
 			const FIdUniform Id{{It == Picking->Ids.end() ? 0u : It->second, 0, 0, 0}, FVector4f(0.f)};
@@ -594,8 +591,9 @@ namespace Durin
 					Stats.PersistentCommandMisses += Count;
 					const auto Queue = [&](FMeshPassProcessor& Target) {
 						auto* SelectedProxy = Proxy;
+						FMeshPassShaders Shaders;
 						const auto* Material = Target.SelectMaterial(*Requested, SelectedProxy, DefaultMaterial, Default,
-							*Factory, Level, GBuffer);
+							*Factory, Level, GBuffer, Shaders);
 						if (!Material) return false;
 						auto& Ranges = Uniforms[SelectedProxy];
 						if (!Ranges)
@@ -612,7 +610,7 @@ namespace Durin
 						}
 						const auto Slot = static_cast<size_t>(Target.GetPass());
 						NumElements[Slot] += Count;
-						PassRequests[Slot].emplace_back(Mesh, *Binding, Factory, *Requested, *Material, SelectedProxy,
+						PassRequests[Slot].emplace_back(Mesh, *Binding, Factory, *Requested, *Material, std::move(Shaders), SelectedProxy,
 							*Ranges, Instance, Index, Mask, Work.Sources.size(), Wireframe);
 						return true;
 					};
