@@ -25,14 +25,21 @@ namespace Durin::Testing
 	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment> Environments;
 }
 
+namespace
+{
+	constexpr std::array TextureControls{"Filter", "AddressX", "AddressY", "Usage", "bSRGB",
+		"MaxResolution", "CompressionQuality", "AlphaMipMode", "AlphaCoverageThreshold"};
+	constexpr size_t TextureRowCount = TextureControls.size() + 1; // Resource status
+}
+
 TEST(FAssetDetailCustomizationTests, PreservesTextureControlsAndCollectionDeclarations)
 {
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	auto* Collection = Durin::NewObject<Durin::DMaterialParameterCollection>();
 	Durin::FDetailLayoutBuilder TextureLayout;
 	TextureLayout.ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails());
-	EXPECT_EQ(TextureLayout.GetVisibleRowCount(), 7u);
-	for (const char* Name : {"Usage", "bSRGB", "MaxResolution", "CompressionQuality", "AlphaMipMode", "AlphaCoverageThreshold"})
+	EXPECT_EQ(TextureLayout.GetVisibleRowCount(), TextureRowCount);
+	for (const char* Name : TextureControls)
 	{
 		auto* Property = Texture->GetClass()->FindPropertyByName(Name);
 		ASSERT_NE(Property, nullptr);
@@ -145,7 +152,7 @@ TEST(FAssetDetailCustomizationTests, DrawsBothLayoutsThroughTheSharedPropertyTab
 		.PropertyTableId = "TextureAssetDetailsRows"});
 	EXPECT_TRUE(TextureResult.bOwnerReady);
 	EXPECT_TRUE(TextureResult.bTableDrawn);
-	EXPECT_EQ(TextureResult.VisibleRowCount, 7u);
+	EXPECT_EQ(TextureResult.VisibleRowCount, TextureRowCount);
 	ImGui::End();
 	ImGui::Render();
 
