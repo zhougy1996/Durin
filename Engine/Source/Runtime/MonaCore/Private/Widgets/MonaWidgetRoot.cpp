@@ -403,6 +403,14 @@ namespace Durin
 		else Root->SetFocus(shared_from_this());
 	}
 
+	auto MWidget::ReleaseFocus() -> void
+	{
+		if (!HasFocus() || !CanChange()) return;
+		if (Root->bDispatch)
+			Root->Pending.emplace_back([Self = shared_from_this()] { Self->ReleaseFocus(); });
+		else Root->SetFocus({});
+	}
+
 	auto FMonaWidgetRoot::ResolveFocusPath(const std::shared_ptr<MWidget>& Target) const -> FFocusPath
 	{
 		FFocusPath Path;

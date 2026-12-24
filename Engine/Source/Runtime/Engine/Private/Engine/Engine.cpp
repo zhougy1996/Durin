@@ -98,12 +98,12 @@ namespace Durin
 			GEngine->GameInputState.SetMousePosition(Position);
 			return GEngine->GameInputState.IsEnabled();
 		}
-		auto OnMouseDown(const std::shared_ptr<FGenericWindow>& Window, EMouseButton Button, FVector2d Position) -> bool override
+		auto OnMouseDown(const std::shared_ptr<FGenericWindow>& Window, EMouseButton Button, FVector2d Position, EKeyModFlags Mods) -> bool override
 		{
 			if (!IsTarget(Window)) return false;
 			if (auto& Surface = GEngine->GameSurface; Surface && Surface->IsModal())
 			{
-				if (Button == EMouseButton::Left) Surface->Pointer(EMonaInput::Down, Position);
+				if (Button == EMouseButton::Left) Surface->Pointer(EMonaInput::Down, Position, 0, Mods);
 				return true;
 			}
 			if (GEngine->HandleGameInputMouseDown(Window, Button)) return true;

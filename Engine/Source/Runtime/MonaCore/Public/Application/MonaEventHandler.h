@@ -47,7 +47,7 @@ namespace Durin::Mona
 		virtual auto OnMouseCaptureLost(const std::shared_ptr<FGenericWindow>& Window) -> void {}
 		virtual auto OnMouseLeave(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void {}
 
-		virtual auto OnMouseDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos) -> bool { return false; }
+		virtual auto OnMouseDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos, EKeyModFlags Mods = EKeyModFlags::None) -> bool { return false; }
 
 		virtual auto OnMouseUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos) -> bool { return false; }
 

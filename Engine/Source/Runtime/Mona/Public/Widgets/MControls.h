@@ -38,6 +38,19 @@ namespace Durin
 		auto ApplyStyle(const FMonaLabelStyle& Value) -> void override { ApplyLabel(Value); }
 	};
 
+	class MTableRow : public TMonaStyled<MTableRowBase, &FMonaStyles::TableRow>
+	{
+	public:
+		explicit MTableRow(std::optional<FMonaTableRowStyle> Style = {}) { InitializeStyle(std::move(Style)); }
+
+	protected:
+		MONA_API auto ApplyStyle(const FMonaTableRowStyle& Value) -> void override;
+		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+
+	private:
+		FMonaTableRowStyle Style;
+	};
+
 	class MBorder : public MCompoundWidget
 	{
 	public:

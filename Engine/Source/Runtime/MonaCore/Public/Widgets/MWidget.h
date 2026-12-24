@@ -5,6 +5,7 @@
 #include "Input/InputCoreTypes.h"
 #include "Math/Vector.h"
 #include "MonaCoreAPI.h"
+#include "Widgets/MListSelection.h"
 
 namespace Durin
 {
@@ -305,6 +306,7 @@ namespace Durin
 		virtual auto OnPopupDismissed() -> void {}
 		MONACORE_API auto GetSurfaceScale() const -> float;
 		MONACORE_API auto RequestFocus() -> void;
+		MONACORE_API auto ReleaseFocus() -> void;
 		auto GetArrangedClip() const -> FMonaRect { return ArrangedClip; }
 		auto GetArrangedBounds() const -> FMonaRect { return ArrangedBounds; }
 		virtual auto CanMount() const -> bool { return true; }
@@ -463,18 +465,72 @@ namespace Durin
 		MHorizontalBox() : MBoxPanel(true) {}
 	};
 
-	// Fixed-height rows. Generate receives a detached row to rebind when available.
-	// Indices must stay stable until RefreshItems. Only realized rows participate in Tab order.
+	class MListView;
+
+	// Optional direct child of a keyed list. Selection and keyboard focus belong to the list.
+	class MTableRowBase : public MCompoundWidget
+	{
+	public:
+		auto SetContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool { return ReplaceContent(Child, Slot); }
+		MONACORE_API auto GetOwnerList() const -> std::shared_ptr<MListView>;
+		MONACORE_API auto GetIndexInList() const -> std::optional<int32>;
+		MONACORE_API auto GetItemId() const -> std::optional<FMonaListItemId>;
+		MONACORE_API auto IsItemSelected() const -> bool;
+		MONACORE_API auto IsItemSelectable() const -> bool;
+		MONACORE_API auto HasSelectorFocus() const -> bool;
+
+	protected:
+		virtual auto InitializeRow() -> void {}
+		virtual auto ResetRow() -> void {}
+		virtual auto OnDragDetected(const FMonaInput&) -> void {}
+		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+
+	private:
+		friend class MListView;
+		MONACORE_API auto IsCaptureGeometryValid() const -> bool override;
+		std::weak_ptr<MListView> Owner;
+		int32 Index = -1;
+		FMonaListItemId Item;
+		FVector2f PressPosition{};
+		uint64 PressRevision = 0;
+		bool bDeferred = false;
+		bool bDragged = false;
+	};
+
+	// Fixed-height rows. A generator receives only detached widgets for recycling.
 	class MListView final : public MWidget
 	{
 	public:
 		using FGenerate = std::function<std::shared_ptr<MWidget>(int32, std::shared_ptr<MWidget>)>;
+		using FGenerateItem = std::function<std::shared_ptr<MWidget>(FMonaListItemId, std::shared_ptr<MWidget>)>;
+		using FSource = std::shared_ptr<const FMonaListItemsSource>;
 		MONACORE_API MListView(float InRowHeight, FGenerate InGenerate);
-		MONACORE_API auto RefreshItems(int32 Count) -> void;
+		MONACORE_API MListView(float InRowHeight, FSource Items, FGenerateItem InGenerate);
+		// Count refresh resets index bindings. Snapshot refresh retains rows by identity.
+		MONACORE_API auto RefreshItems(int32 Count) -> bool;
+		MONACORE_API auto RefreshItems(FSource Items) -> bool;
+		MONACORE_API auto RebuildList() -> void;
+
+		using FSelectionChanged = std::function<void(const FMonaListSelectionModel&, EMonaSelectInfo)>;
+		auto GetSelection() const -> const FMonaListSelectionModel& { return Selection; }
+		MONACORE_API auto GetSelectedItems() const -> std::vector<FMonaListItemId>;
+		MONACORE_API auto SetSelectionMode(EMonaSelectionMode Mode) -> bool;
+		MONACORE_API auto SetOnSelectionChanged(FSelectionChanged Callback) -> void;
+		// Selection commands return whether membership changed.
+		MONACORE_API auto SetSelection(FMonaListItemId Item) -> bool;
+		MONACORE_API auto SetItemSelection(FMonaListItemId Item, bool Selected) -> bool;
+		MONACORE_API auto SetItemsSelection(std::span<const FMonaListItemId> Items, bool Selected) -> bool;
+		MONACORE_API auto SelectRange(FMonaListItemId To, bool Additive = false) -> bool;
+		MONACORE_API auto SelectAll() -> bool;
+		MONACORE_API auto ClearSelection() -> bool;
+
+		MONACORE_API auto RequestScrollIntoView(FMonaListItemId Item) -> bool;
 		MONACORE_API auto ScrollBy(float Delta) -> bool;
 		auto GetOffset() const -> float { return Offset; }
-		// Reflects the last layout. A recycled widget may represent another item after Update.
+		// Lookups describe mounted rows only. A pending refresh revokes the old mapping.
 		MONACORE_API auto GetVisibleRow(int32 Index) const -> std::shared_ptr<MWidget>;
+		MONACORE_API auto GetVisibleRow(FMonaListItemId Item) const -> std::shared_ptr<MWidget>;
+		MONACORE_API auto GetItemId(const MWidget& Row) const -> std::optional<FMonaListItemId>;
 
 	protected:
 		auto ComputeDesiredSize() const -> FVector2f override { return {}; }
@@ -488,10 +544,27 @@ namespace Durin
 		uint64 Generation = 0;
 		auto HasDynamicChildren() const -> bool override { return true; }
 		MONACORE_API auto UpdateChildrenAfterLayout() -> void override;
-		FGenerate Generate;
+		friend class MTableRowBase;
+		uint64 RowInteractionRevision = 0;
+		auto UpdateRows() -> void;
+		auto SelectOnClick(FMonaListItemId Item, EKeyModFlags Mods) -> void;
+		auto RequestRefresh() -> void;
+		auto AdjustOffset(const FSource& Old) -> void;
+		auto GenerateRow(int32 Index, std::shared_ptr<MWidget> Row) const -> std::shared_ptr<MWidget>;
+		auto RowBounds(int32 Index) const -> FMonaRect;
+		using EOperation = FMonaListSelectionModel::EOperation;
+		auto SupportsKeyboardFocus() const -> bool override { return Selection.GetMode() != EMonaSelectionMode::None; }
+		auto ApplySelection(EOperation Operation, FMonaListItemId Item, EMonaSelectInfo Info) -> bool;
+		auto NotifySelection(bool Changed, EMonaSelectInfo Info, bool PresentationChanged = false) -> void;
+		FMonaListSelectionModel Selection;
+		FSelectionChanged OnSelectionChanged;
+		auto ItemCount() const -> int32 { return Source ? static_cast<int32>(Source->GetItems().size()) : Count; }
+		std::variant<FGenerate, FGenerateItem> Generate;
+		FSource Source, BoundSource;
+		std::optional<FMonaListItemId> ScrollTarget;
 		float RowHeight;
 		float Offset = 0;
-		int32 ItemCount = 0;
+		int32 Count = 0;
 		int32 First = 0;
 		bool bRefresh = false;
 	};

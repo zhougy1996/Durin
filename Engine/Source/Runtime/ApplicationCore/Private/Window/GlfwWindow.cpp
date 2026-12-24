@@ -388,7 +388,7 @@ namespace Durin
 				glfwGetCursorPos(InGlfwWindow, &CursorPos.x, &CursorPos.y);
 				if (Action == GLFW_PRESS)
 				{
-					Handler->OnMouseDown(PlatformWindow, MouseButton, CursorPos);
+					Handler->OnMouseDown(PlatformWindow, MouseButton, CursorPos, FromGlfw_KeyModFlags(Mods));
 				}
 				else if (Action == GLFW_RELEASE)
 				{

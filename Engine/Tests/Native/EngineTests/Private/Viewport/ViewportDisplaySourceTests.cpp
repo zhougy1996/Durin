@@ -126,7 +126,7 @@ TEST(FMonaControls, RecycledRowsRefreshGlyphsAndValues)
 	double Value = 0;
 	FMonaWidgetRoot Root;
 	Root.SetSurface({380, 38}, 1);
-	auto List = std::make_shared<MListView>(38, [&](int32 Index, std::shared_ptr<MWidget> Widget) {
+	auto List = std::make_shared<MListView>(38.f, [&](int32 Index, std::shared_ptr<MWidget> Widget) {
 		auto Row = std::static_pointer_cast<MNumericDrag>(Widget);
 		if (!Row) return MNumericDrag::Create(Value, MakeFormat(Index), MNumericDrag::FNumericEdit{});
 		EXPECT_TRUE(Row->RebindNumber(Value, MakeFormat(Index), {}));
@@ -701,6 +701,635 @@ TEST(FMonaControls, MixedScriptLayoutDrivesPaintAndInvalidation)
 }
 #endif
 
+TEST(FMonaControls, TableRowsPublishAfterBindingAndResetBeforeReuse)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	struct FRow final : MTableRow
+	{
+		int Begins = 0, Ends = 0;
+		auto InitializeRow() -> void override
+		{
+			++Begins;
+			ASSERT_TRUE(GetOwnerList());
+			ASSERT_TRUE(GetItemId());
+			EXPECT_EQ(GetOwnerList()->GetVisibleRow(*GetItemId()).get(), this);
+		}
+		auto ResetRow() -> void override
+		{
+			++Ends;
+			EXPECT_FALSE(GetParent());
+			EXPECT_FALSE(GetItemId());
+			EXPECT_FALSE(GetIndexInList());
+			EXPECT_FALSE(IsItemSelected());
+		}
+	};
+	const FId Order[] = {{1}, {2}, {3}};
+	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Order),
+		[](FId, std::shared_ptr<MWidget> Recycled) {
+			auto Row = std::static_pointer_cast<FRow>(Recycled);
+			if (!Row) Row = std::make_shared<FRow>();
+			EXPECT_EQ(Row->Begins, Row->Ends);
+			EXPECT_FALSE(Row->GetOwnerList());
+			return Row;
+		});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 40}, 1);
+	Root.SetContent(List);
+	ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Single));
+	ASSERT_TRUE(List->SetSelection({1}));
+	Root.Update();
+	auto Row = std::dynamic_pointer_cast<FRow>(List->GetVisibleRow(0));
+	ASSERT_TRUE(Row);
+	EXPECT_EQ(Row->Begins, 1);
+	EXPECT_TRUE(Row->IsItemSelected());
+	const FId Sorted[] = {{2}, {1}, {3}};
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Sorted)));
+	EXPECT_FALSE(Row->GetItemId());
+	Root.Update();
+	EXPECT_EQ(Row->GetIndexInList(), 1);
+	EXPECT_EQ(Row->GetItemId(), FId{1});
+	EXPECT_EQ(Row->Begins, 1);
+	ASSERT_TRUE(List->ScrollBy(20));
+	Root.Update();
+	ASSERT_TRUE(List->ScrollBy(-20));
+	Root.Update();
+	EXPECT_EQ(Row->Begins, 1);
+	const FId Filtered[] = {{2}, {3}};
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Filtered)));
+	Root.Update();
+	EXPECT_EQ(Row->Ends, 1);
+	EXPECT_EQ(Row->Begins, 2);
+	EXPECT_EQ(Row->GetItemId(), FId{3});
+	EXPECT_FALSE(Row->IsItemSelected());
+}
+
+TEST(FMonaControls, TableRowDefersCollapseUntilReleaseAndCancelsOnDragOrRefresh)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	struct FRow final : MTableRow
+	{
+		int Drags = 0;
+		auto OnDragDetected(const FMonaInput&) -> void override { ++Drags; }
+	};
+	const FId Order[] = {{1}, {2}};
+	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Order),
+		[](FId, std::shared_ptr<MWidget>) { return std::make_shared<FRow>(); });
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 40}, 1);
+	Root.SetContent(List);
+	ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Multi));
+	ASSERT_TRUE(List->SelectAll());
+	const FMonaInput Down{EMonaInput::Down, {5, 5}}, Up{EMonaInput::Up, {5, 5}};
+	ASSERT_TRUE(Root.Dispatch(Down));
+	auto Row = std::dynamic_pointer_cast<FRow>(Root.GetCapture());
+	ASSERT_TRUE(Row);
+	EXPECT_EQ(Root.GetFocus(), List);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {20, 5}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {30, 5}}));
+	EXPECT_EQ(Row->Drags, 1);
+	ASSERT_TRUE(Root.Dispatch(Up));
+	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 2);
+	ASSERT_TRUE(Root.Dispatch(Down));
+	Root.LoseCapture();
+	Root.Dispatch(Up);
+	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 2);
+	ASSERT_TRUE(Root.Dispatch(Down));
+	ASSERT_TRUE(List->SetItemSelection({2}, false));
+	ASSERT_TRUE(List->SetItemSelection({2}, true));
+	Root.Dispatch(Up);
+	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 2);
+	ASSERT_TRUE(Root.Dispatch(Down));
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Order)));
+	Root.Dispatch(Up);
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 2);
+	ASSERT_TRUE(Root.Dispatch(Down));
+	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 2);
+	ASSERT_TRUE(Root.Dispatch(Up));
+	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 1);
+	EXPECT_TRUE(Row->HasSelectorFocus());
+	ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::SingleToggle));
+	ASSERT_TRUE(Root.Dispatch(Down));
+	EXPECT_TRUE(Row->IsItemSelected());
+	ASSERT_TRUE(Root.Dispatch(Up));
+	EXPECT_FALSE(Row->IsItemSelected());
+	EXPECT_TRUE(Row->HasSelectorFocus());
+}
+
+TEST(FMonaControls, TableRowLeavesChildActivationAndCaptureToTheChild)
+{
+	using namespace Durin;
+	int Clicks = 0;
+	auto Button = MButton::Create("Child", [&] { ++Clicks; });
+	auto Row = std::make_shared<MTableRow>();
+	ASSERT_TRUE(Row->SetContent(Button));
+	const FMonaListItemId Order[] = {{1}};
+	auto List = std::make_shared<MListView>(40.f, FMonaListItemsSource::Create(Order),
+		[Row](FMonaListItemId, std::shared_ptr<MWidget>) { return Row; });
+	ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Single));
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 40}, 1);
+	Root.SetContent(List);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {10, 10}}));
+	EXPECT_EQ(Root.GetCapture(), Button);
+	EXPECT_EQ(Root.GetFocus(), Button);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {10, 10}}));
+	EXPECT_EQ(Clicks, 1);
+	EXPECT_FALSE(Row->IsItemSelected());
+}
+
+TEST(FMonaControls, TableRowStyleAndNavigationUseSnapshotEligibility)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	const FId Order[] = {{1}, {2}, {3}, {4}, {5}};
+	const FId Excluded[] = {{1}, {3}, {5}};
+	const FId Unknown[] = {{6}};
+	EXPECT_FALSE(FMonaListItemsSource::Create(Order, Unknown));
+	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Order, Excluded),
+		[](FId, std::shared_ptr<MWidget>) { return std::make_shared<MTableRow>(); });
+	FMonaWidgetRoot Root;
+	FMonaStyles Styles;
+	Styles.TableRow.Even = FMonaBrush::Solid(0xff123456);
+	Styles.TableRow.Odd = FMonaBrush::Solid(0xff654321);
+	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	Root.SetSurface({100, 40}, 1);
+	Root.SetContent(List);
+	ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Multi));
+	EXPECT_FALSE(List->SetItemsSelection(Order, true));
+	EXPECT_FALSE(List->SetSelection({3}));
+	auto Paint = Root.Update();
+	ASSERT_EQ(Paint->size(), 2u);
+	EXPECT_EQ(Paint->front().Color, Styles.TableRow.Even.Tint);
+	EXPECT_EQ(Paint->back().Color, Styles.TableRow.Odd.Tint);
+	EXPECT_FALSE(Root.Dispatch({EMonaInput::Down, {4, 4}}));
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 24}}));
+	EXPECT_TRUE(Root.Dispatch({EMonaInput::Up, {4, 24}}));
+	Paint = Root.Update();
+	ASSERT_EQ(Paint->size(), 3u);
+	EXPECT_EQ((*Paint)[1].Color, Styles.TableRow.Active.Tint);
+	EXPECT_EQ(Paint->back().Color, Styles.TableRow.Selector.Tint);
+	ASSERT_TRUE(Root.SetFocus({}));
+	EXPECT_EQ(Root.Update()->back().Color, Styles.TableRow.Inactive.Tint);
+	ASSERT_TRUE(Root.SetFocus(List));
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Down, .Mods = EKeyModFlags::Shift}));
+	EXPECT_EQ(List->GetSelectedItems(), (std::vector<FId>{{2}, {4}}));
+	EXPECT_EQ(List->GetSelection().GetSelectorItem(), FId{4});
+	EXPECT_FALSE(List->SelectAll());
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Up}));
+	EXPECT_EQ(List->GetSelection().GetSelectorItem(), FId{2});
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Order, Order)));
+	EXPECT_FALSE(List->GetSelection().GetSelectorItem());
+	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 0);
+	EXPECT_FALSE(List->SelectAll());
+}
+
+TEST(FMonaControls, ListSelectionFollowsItemIdentityAndCurrentDisplayOrder)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	using FItems = std::vector<FId>;
+	const FId Order[] = {{1}, {2}, {3}, {4}, {5}};
+	auto Source = FMonaListItemsSource::Create(Order);
+	MListView Anonymous(20, MListView::FGenerate{});
+	EXPECT_FALSE(Anonymous.SetSelectionMode(EMonaSelectionMode::Multi));
+	MListView List(20, Source, {});
+	MListView Other(20, Source, {});
+	const auto& State = List.GetSelection();
+	EXPECT_FALSE(List.SetSelection({2}));
+	ASSERT_TRUE(List.SetSelectionMode(EMonaSelectionMode::Single));
+	std::vector<EMonaSelectInfo> Events;
+	List.SetOnSelectionChanged([&](const auto& Model, EMonaSelectInfo Info) {
+		EXPECT_EQ(&Model, &State);
+		Events.push_back(Info);
+	});
+	EXPECT_TRUE(List.SetSelection({4}));
+	ASSERT_TRUE(List.SetSelectionMode(EMonaSelectionMode::Multi));
+	EXPECT_FALSE(List.SetSelection({4}));
+	EXPECT_FALSE(List.SetSelection({6}));
+	EXPECT_TRUE(List.SelectRange({2}));
+	EXPECT_EQ(List.GetSelectedItems(), (FItems{{2}, {3}, {4}}));
+	EXPECT_EQ(State.GetRangeAnchor(), FId{4});
+	EXPECT_EQ(State.GetSelectorItem(), FId{2});
+	EXPECT_EQ(Events.size(), 2u);
+	EXPECT_EQ(Other.GetSelection().GetSelectedCount(), 0);
+
+	const FId Sorted[] = {{3}, {2}, {5}, {4}, {1}};
+	ASSERT_TRUE(List.RefreshItems(FMonaListItemsSource::Create(Sorted)));
+	EXPECT_EQ(Events.size(), 2u);
+	EXPECT_TRUE(List.SelectRange({2}));
+	EXPECT_EQ(List.GetSelectedItems(), (FItems{{2}, {5}, {4}}));
+	EXPECT_TRUE(List.SelectRange({1}, true));
+	EXPECT_EQ(List.GetSelectedItems(), (FItems{{2}, {5}, {4}, {1}}));
+	const FId Filtered[] = {{5}, {2}};
+	ASSERT_TRUE(List.RefreshItems(FMonaListItemsSource::Create(Filtered)));
+	EXPECT_EQ(Events.size(), 5u);
+	EXPECT_EQ(Events.back(), EMonaSelectInfo::Refresh);
+	EXPECT_FALSE(State.GetRangeAnchor());
+	EXPECT_FALSE(State.GetSelectorItem());
+	ASSERT_TRUE(List.RefreshItems(Source));
+	EXPECT_EQ(List.GetSelectedItems(), (FItems{{2}, {5}}));
+	EXPECT_TRUE(List.SetSelectionMode(EMonaSelectionMode::Single));
+	EXPECT_EQ(State.GetSelectedCount(), 0);
+	EXPECT_TRUE(List.SetItemSelection({2}, true));
+	EXPECT_TRUE(List.SetItemSelection({5}, true));
+	EXPECT_FALSE(List.SelectAll());
+	EXPECT_FALSE(List.SelectRange({3}));
+	EXPECT_EQ(List.GetSelectedItems(), (FItems{{5}}));
+	EXPECT_TRUE(List.SetSelectionMode(EMonaSelectionMode::Multi));
+	EXPECT_TRUE(List.SetItemSelection({5}, false));
+	EXPECT_TRUE(List.SelectAll());
+	EXPECT_FALSE(List.SelectAll());
+	EXPECT_TRUE(List.ClearSelection());
+	EXPECT_FALSE(List.ClearSelection());
+	const FId BadBatch[] = {{1}, {9}};
+	EXPECT_FALSE(List.SetItemsSelection(BadBatch, true));
+	EXPECT_EQ(State.GetSelectedCount(), 0);
+	const auto Before = Events.size();
+	EXPECT_TRUE(List.SetItemsSelection(Filtered, true));
+	EXPECT_EQ(Events.size(), Before + 1);
+	EXPECT_EQ(State.GetRangeAnchor(), FId{5});
+	EXPECT_EQ(State.GetSelectorItem(), FId{5});
+	EXPECT_TRUE(List.SetItemsSelection(Filtered, false));
+	EXPECT_EQ(State.GetSelectedCount(), 0);
+}
+
+TEST(FMonaControls, ListSelectionSeparatesPointerRangesNavigationAndRecycledRows)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	using FItems = std::vector<FId>;
+	using EMod = EKeyModFlags;
+	FItems Order;
+	for (uint64 I = 1; I <= 10000; ++I) Order.push_back({I});
+	int Generated = 0;
+	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Order),
+		[&](FId, std::shared_ptr<MWidget> Row) {
+			++Generated;
+			return Row ? Row : std::make_shared<MBox>(FVector2f{100, 20}, 1);
+		});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 60}, 1);
+	Root.SetContent(List);
+	ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Multi));
+	std::vector<EMonaSelectInfo> Events;
+	List->SetOnSelectionChanged([&](const auto&, EMonaSelectInfo Info) { Events.push_back(Info); });
+	auto Click = [&](float Y, EMod Mods = EMod::None) {
+		EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = {5, Y}, .Mods = Mods}));
+		Root.Dispatch({EMonaInput::Up, {5, Y}});
+	};
+	auto Key = [&](EKey Code, EMod Mods = EMod::None) {
+		EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = Code, .Mods = Mods}));
+	};
+	Click(5);
+	ASSERT_EQ(Root.GetFocus(), List);
+	Click(45, EMod::Control);
+	Click(25, EMod::Shift);
+	EXPECT_EQ(List->GetSelectedItems(), (FItems{{1}, {2}, {3}}));
+	ASSERT_EQ(Events.size(), 3u);
+	EXPECT_EQ(Events.back(), EMonaSelectInfo::MouseClick);
+	Key(EKey::Down, EMod::Shift);
+	EXPECT_EQ(List->GetSelectedItems(), (FItems{{3}}));
+	Key(EKey::Up, EMod::Control);
+	EXPECT_EQ(List->GetSelectedItems(), (FItems{{2}, {3}}));
+	Key(EKey::Home, EMod::Shift | EMod::Control);
+	EXPECT_EQ(List->GetSelectedItems(), (FItems{{1}, {2}, {3}}));
+	EXPECT_EQ(Events.back(), EMonaSelectInfo::Navigation);
+	Key(EKey::Space, EMod::Control);
+	EXPECT_EQ(List->GetSelectedItems(), (FItems{{2}, {3}}));
+	Key(EKey::A, EMod::Control);
+	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 10000);
+	EXPECT_EQ(Events.back(), EMonaSelectInfo::KeyPress);
+	EXPECT_EQ(Generated, 3);
+	auto OldRow = List->GetVisibleRow(FId{1});
+	Key(EKey::End);
+	Root.Pick({5, 45});
+	EXPECT_EQ(List->GetSelectedItems(), (FItems{{10000}}));
+	EXPECT_TRUE(List->GetVisibleRow(FId{10000}));
+	EXPECT_FALSE(List->GetVisibleRow(FId{1}));
+	EXPECT_TRUE(List->GetItemId(*OldRow));
+	EXPECT_EQ(Root.GetFocus(), List);
+	List->RebuildList();
+	Root.Pick({5, 45});
+	EXPECT_TRUE(List->GetSelection().IsSelected({10000}));
+	ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::SingleToggle));
+	Click(45);
+	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 0);
+	Key(EKey::Space);
+	EXPECT_TRUE(List->GetSelection().IsSelected({10000}));
+	ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::None));
+	EXPECT_FALSE(Root.GetFocus());
+	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 0);
+}
+
+TEST(FMonaControls, SelectionCallbackCanReplaceSourceBeforeScroll)
+{
+	using namespace Durin;
+	const FMonaListItemId Order[] = {{1}, {2}, {3}};
+	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Order),
+		[](FMonaListItemId, std::shared_ptr<MWidget>) { return std::make_shared<MBox>(FVector2f{100, 20}, 1); });
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 20}, 1);
+	Root.SetContent(List);
+	ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Single));
+	ASSERT_TRUE(Root.SetFocus(List));
+	int Calls = 0;
+	List->SetOnSelectionChanged([&](const auto& State, EMonaSelectInfo Info) {
+		++Calls;
+		if (Info == EMonaSelectInfo::Navigation)
+		{
+			EXPECT_TRUE(State.IsSelected({3}));
+			const FMonaListItemId Remaining[] = {{1}, {2}};
+			EXPECT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Remaining)));
+		}
+		else
+		{
+			EXPECT_EQ(Info, EMonaSelectInfo::Refresh);
+			EXPECT_EQ(State.GetSelectedCount(), 0);
+			List->SetOnSelectionChanged({});
+			EXPECT_TRUE(List->RequestScrollIntoView({2}));
+		}
+	});
+	EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::End}));
+	Root.Pick({5, 5});
+	EXPECT_EQ(Calls, 2);
+	EXPECT_TRUE(List->GetVisibleRow(FMonaListItemId{2}));
+}
+
+TEST(FMonaControls, KeyedListKeepsTheFocusedEditorAcrossSortAndFilter)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	std::vector<FId> Order;
+	for (uint64 I = 1; I <= 10000; ++I) Order.push_back({I});
+	auto Initial = FMonaListItemsSource::Create(Order);
+	ASSERT_TRUE(Initial);
+	std::ranges::reverse(Order);
+	auto Sorted = FMonaListItemsSource::Create(Order);
+	ASSERT_TRUE(Sorted);
+	EXPECT_EQ(Initial->FindIndex({2}), 1);
+	EXPECT_EQ(Sorted->FindIndex({2}), 9998);
+	EXPECT_FALSE(Initial->FindIndex({10001}));
+	int Created = 0, Bound = 0, Commits = 0;
+	auto List = std::make_shared<MListView>(40.f, Initial, [&](FId Item, std::shared_ptr<MWidget> Recycled) {
+		++Bound;
+		auto Row = std::static_pointer_cast<MSizeBox>(Recycled);
+		if (!Row)
+		{
+			Row = std::make_shared<MSizeBox>();
+			++Created;
+		}
+		else EXPECT_FALSE(Row->GetParent());
+		Row->SetContent(std::make_shared<MEditableText>(std::to_string(Item.Value),
+			[&](const std::string&, EMonaTextCommit) { ++Commits; return true; }));
+		return Row;
+	});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 120}, 1);
+	Root.SetContent(List);
+	ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Multi));
+	auto Editor = std::dynamic_pointer_cast<MEditableText>(Root.Pick({4, 44}));
+	ASSERT_TRUE(Editor);
+	auto Row = Editor->GetParent();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {90, 44}}));
+	Root.Dispatch({EMonaInput::Up, {90, 44}});
+	ASSERT_EQ(Root.GetFocus(), Editor);
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'x'}));
+	ASSERT_EQ(Editor->GetDraft(), "2x");
+	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 0);
+	auto First = List->GetVisibleRow(0);
+	EXPECT_EQ(List->GetItemId(*Row), FId{2});
+	EXPECT_FALSE(List->GetItemId(*Editor));
+	EXPECT_FALSE(List->GetVisibleRow(FId{10000}));
+	ASSERT_TRUE(List->RefreshItems(Sorted));
+	EXPECT_FALSE(List->GetVisibleRow(FId{2}));
+	EXPECT_FALSE(List->GetItemId(*Row));
+	Root.Update();
+	EXPECT_EQ(List->GetOffset(), 9997 * 40);
+	EXPECT_EQ(List->GetVisibleRow(9999), First);
+	EXPECT_EQ(List->GetVisibleRow(FId{2}), Row);
+	EXPECT_EQ(Root.Pick({4, 44}), Editor);
+	EXPECT_EQ(Root.GetFocus(), Editor);
+	EXPECT_EQ(Editor->GetDraft(), "2x");
+	EXPECT_EQ(Bound, 3);
+
+	const FId Filtered[] = {{5}, {2}, {1}};
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Filtered)));
+	Root.Update();
+	EXPECT_EQ(List->GetOffset(), 0);
+	EXPECT_EQ(List->GetVisibleRow(1), Row);
+	EXPECT_EQ(Root.GetFocus(), Editor);
+	EXPECT_EQ(Editor->GetDraft(), "2x");
+	EXPECT_EQ(Created, 3);
+	EXPECT_EQ(Bound, 4);
+	const FId Removed[] = {{5}, {9}, {1}};
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Removed)));
+	Root.Update();
+	EXPECT_FALSE(Root.GetFocus());
+	EXPECT_FALSE(Editor->IsEditingText());
+	EXPECT_FALSE(List->GetVisibleRow(FId{2}));
+	EXPECT_EQ(List->GetItemId(*Row), FId{9});
+	EXPECT_EQ(Commits, 0);
+	EXPECT_EQ(Bound, 5);
+	EXPECT_EQ(Created, 3);
+}
+
+TEST(FMonaControls, KeyedListRejectsInvalidSourcesAndSeparatesRefreshFromRebuild)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	const FId EmptyId[] = {{0}};
+	const FId Duplicate[] = {{7}, {4}, {7}};
+	const FId Valid[] = {{7}, {4}, {3}};
+	EXPECT_FALSE(FMonaListItemsSource::Create(EmptyId));
+	auto Source = FMonaListItemsSource::Create(Valid);
+	ASSERT_TRUE(Source);
+	int Binds = 0;
+	auto List = std::make_shared<MListView>(20.f, Source, [&](FId Item, std::shared_ptr<MWidget> Row) {
+		++Binds;
+		auto Button = std::static_pointer_cast<MButton>(Row);
+		if (!Button) Button = MButton::Create("", {});
+		Button->SetText(std::to_string(Item.Value));
+		return Button;
+	});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({120, 40}, 1);
+	Root.SetContent(List);
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
+	auto A = Root.GetFocus();
+	ASSERT_TRUE(A);
+	auto Clean = Root.Update();
+	EXPECT_FALSE(List->RefreshItems(3));
+	EXPECT_FALSE(List->RefreshItems(FMonaListItemsSource::Create(Duplicate)));
+	EXPECT_TRUE(List->RefreshItems(Source));
+	EXPECT_EQ(Root.Update(), Clean);
+	EXPECT_EQ(List->GetVisibleRow(FId{7}), A);
+	EXPECT_EQ(Binds, 2);
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Down));
+	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Down));
+	EXPECT_EQ(List->GetVisibleRow(FId{3}), Root.GetFocus());
+	EXPECT_EQ(List->GetItemId(*A), FId{3});
+	EXPECT_EQ(Binds, 3);
+	List->RebuildList();
+	EXPECT_FALSE(List->GetVisibleRow(1));
+	Root.Update();
+	EXPECT_FALSE(Root.GetFocus());
+	EXPECT_EQ(Binds, 5);
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create({})));
+	EXPECT_TRUE(Root.Update()->empty());
+	EXPECT_EQ(List->GetOffset(), 0);
+	EXPECT_FALSE(List->GetItemId(*A));
+}
+
+TEST(FMonaControls, KeyedScrollResolvesLatestOrderAndDropsRemovedTargets)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	const FId Initial[] = {{1}, {2}, {3}, {4}, {5}};
+	const FId Sorted[] = {{1}, {2}, {5}, {4}, {3}};
+	const FId Filtered[] = {{1}, {2}, {5}, {4}};
+	auto Source = FMonaListItemsSource::Create(Initial);
+	auto Bind = [](FId Item, std::shared_ptr<MWidget> Row) {
+		auto Box = std::static_pointer_cast<MBox>(Row);
+		if (!Box) Box = std::make_shared<MBox>(FVector2f{80, 20}, 0);
+		Box->SetColor(static_cast<uint32>(Item.Value));
+		return Box;
+	};
+	auto List = std::make_shared<MListView>(20.f, Source, Bind);
+	auto Other = std::make_shared<MListView>(20.f, Source, Bind);
+	FMonaWidgetRoot Root, Second;
+	Root.SetSurface({80, 40}, 1);
+	Root.SetContent(List);
+	Second.SetSurface({80, 40}, 1);
+	Second.SetContent(Other);
+	ASSERT_TRUE(List->RequestScrollIntoView({5}));
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Sorted)));
+	Root.Update();
+	ASSERT_TRUE(List->GetVisibleRow(FId{5}));
+	EXPECT_EQ(Root.Pick({5, 39}), List->GetVisibleRow(FId{5}));
+	EXPECT_EQ(List->GetOffset(), 20);
+	EXPECT_FALSE(Root.GetFocus());
+	EXPECT_EQ(Second.Update()->front().Color, 1u);
+	EXPECT_EQ(Other->GetOffset(), 0);
+	EXPECT_FALSE(Other->GetItemId(*List->GetVisibleRow(FId{5})));
+	EXPECT_FALSE(List->RequestScrollIntoView({42}));
+	ASSERT_TRUE(List->RequestScrollIntoView({3}));
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Filtered)));
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Sorted)));
+	Root.Update();
+	EXPECT_EQ(List->GetOffset(), 20);
+	ASSERT_TRUE(List->RequestScrollIntoView({5}));
+	ASSERT_TRUE(List->ScrollBy(-20));
+	Root.Update();
+	EXPECT_EQ(List->GetOffset(), 0);
+}
+
+TEST(FMonaControls, KeyedRemovalCancelsCaptureBeforeBindingAReplacement)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	struct FRow final : MBox
+	{
+		FRow() : MBox({80, 20}, 1) {}
+		FId Item;
+		std::function<void(FId)> Cancel;
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bFocus = true, .bCapture = true};
+			if (Event.Type == EMonaInput::CaptureLost) Cancel(Item);
+			return {};
+		}
+	};
+	const FId Initial[] = {{1}, {2}, {3}};
+	const FId Sorted[] = {{2}, {1}, {3}};
+	const FId Removed[] = {{2}, {4}, {3}};
+	const FId Final[] = {{6}, {7}};
+	std::shared_ptr<MListView> List;
+	std::vector<uint64> Bound, Cancelled;
+	List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Initial),
+		[&](FId Item, std::shared_ptr<MWidget> Old) {
+			auto Row = Old ? std::static_pointer_cast<FRow>(Old) : std::make_shared<FRow>();
+			EXPECT_FALSE(Row->GetParent());
+			Bound.push_back(Item.Value);
+			Row->Item = Item;
+			Row->Cancel = [&](FId Previous) {
+				Cancelled.push_back(Previous.Value);
+				EXPECT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Final)));
+			};
+			return Row;
+		});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({80, 40}, 1);
+	Root.SetContent(List);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {5, 5}}));
+	auto Captured = Root.GetCapture();
+	ASSERT_TRUE(Captured);
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Sorted)));
+	Root.Update();
+	EXPECT_EQ(Root.GetCapture(), Captured);
+	EXPECT_EQ(List->GetVisibleRow(FId{1}), Captured);
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Removed)));
+	Root.Update();
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_FALSE(Root.GetFocus());
+	EXPECT_EQ(Cancelled, (std::vector<uint64>{1}));
+	EXPECT_EQ(Bound, (std::vector<uint64>{1, 2, 3, 6, 7}));
+	EXPECT_EQ(List->GetVisibleRow(FId{6}), Root.Pick({5, 5}));
+}
+
+TEST(FMonaControls, KeyedRefreshStopsOnHolesAndHonorsReentrantReplacement)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	const FId Original[] = {{1}, {2}, {3}};
+	const FId WithHole[] = {{3}, {4}, {1}};
+	const FId Replacement[] = {{9}, {8}};
+	bool Fail = true;
+	int Binds = 0;
+	std::shared_ptr<MListView> List;
+	List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Original),
+		[&](FId Item, std::shared_ptr<MWidget> Row) -> std::shared_ptr<MWidget> {
+			++Binds;
+			if (Item.Value == 4)
+			{
+				if (Fail) return {};
+				EXPECT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Replacement)));
+			}
+			auto Box = std::static_pointer_cast<MBox>(Row);
+			if (!Box) Box = std::make_shared<MBox>(FVector2f{80, 20}, 0);
+			Box->SetColor(static_cast<uint32>(Item.Value));
+			return Box;
+		});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({80, 60}, 1);
+	Root.SetContent(List);
+	ASSERT_EQ(Root.Update()->size(), 3u);
+	auto Kept = List->GetVisibleRow(FId{3});
+	auto Removed = List->GetVisibleRow(FId{1});
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(WithHole)));
+	ASSERT_EQ(Root.Update()->size(), 1u);
+	EXPECT_EQ(List->GetVisibleRow(0), Kept);
+	EXPECT_FALSE(Removed->GetParent());
+	EXPECT_FALSE(List->GetVisibleRow(FId{1}));
+	EXPECT_FALSE(List->GetVisibleRow(1));
+	const int AfterFailure = Binds;
+	Root.Update();
+	EXPECT_EQ(Binds, AfterFailure);
+	Fail = false;
+	Root.SetSurface({81, 60}, 1);
+	const auto Paint = Root.Update();
+	ASSERT_EQ(Paint->size(), 2u);
+	EXPECT_EQ(Paint->front().Color, 9u);
+	EXPECT_EQ(Paint->back().Color, 8u);
+	EXPECT_FALSE(List->GetVisibleRow(FId{4}));
+	ASSERT_TRUE(List->GetVisibleRow(1));
+	EXPECT_EQ(List->GetItemId(*List->GetVisibleRow(1)), FId{8});
+}
+
 TEST(FMonaControls, ListKeepsActualRowsWhenGenerationFails)
 {
 	using namespace Durin;
@@ -710,7 +1339,7 @@ TEST(FMonaControls, ListKeepsActualRowsWhenGenerationFails)
 	auto Taken = std::make_shared<MBox>(FVector2f{80, 20}, 99);
 	ASSERT_TRUE(Owner->AddChild(Taken));
 	int32 Reject = 1;
-	auto List = std::make_shared<MListView>(20, [&](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+	auto List = std::make_shared<MListView>(20.f, [&](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
 		if (Index == Reject) return Index == 0 ? Taken : nullptr;
 		return std::make_shared<MBox>(FVector2f{80, 20}, Index);
 	});
@@ -746,11 +1375,11 @@ TEST(FMonaControls, ListKeepsActualRowsWhenGenerationFails)
 TEST(FMonaControls, NestedListTracksClippingAndReattachment)
 {
 	using namespace Durin;
-	auto Inner = std::make_shared<MListView>(20, [](int32 Index, std::shared_ptr<MWidget>) {
+	auto Inner = std::make_shared<MListView>(20.f, [](int32 Index, std::shared_ptr<MWidget>) {
 		return std::make_shared<MBox>(FVector2f{80, 20}, Index);
 	});
 	Inner->RefreshItems(4);
-	auto Outer = std::make_shared<MListView>(40, [&](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+	auto Outer = std::make_shared<MListView>(40.f, [&](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
 		if (Index == 0) return Inner;
 		return std::make_shared<MBox>(FVector2f{80, 40}, 42);
 	});
@@ -777,7 +1406,7 @@ TEST(FMonaControls, ListReleasesHiddenRowsAndCancelsCaptureOnce)
 {
 	using namespace Durin;
 	int Cancels = 0;
-	auto List = std::make_shared<MListView>(38, [&](int32 Index, std::shared_ptr<MWidget>) {
+	auto List = std::make_shared<MListView>(38.f, [&](int32 Index, std::shared_ptr<MWidget>) {
 		return MNumericDrag::Create(Index, 0, 100, [&](EMonaEdit Phase, int32) {
 			if (Phase == EMonaEdit::Cancel) ++Cancels;
 		});
@@ -818,7 +1447,7 @@ TEST(FMonaControls, ListRealizesOnlyVisibleRowsAndPreservesOverlap)
 {
 	using namespace Durin;
 	int Created = 0, Bound = 0;
-	auto List = std::make_shared<MListView>(20, [&](int32 Index, std::shared_ptr<MWidget> Row) {
+	auto List = std::make_shared<MListView>(20.f, [&](int32 Index, std::shared_ptr<MWidget> Row) {
 		if (!Row)
 		{
 			Row = std::make_shared<MBox>(FVector2f{80, 20}, 0);
@@ -873,7 +1502,7 @@ TEST(FMonaControls, ListCancelsOldEditBeforeRebindingAndKeepsVisibleCapture)
 	int Cancelled = -1, Committed = -1;
 	bool ClearOnCancel = false;
 	std::shared_ptr<MListView> List;
-	List = std::make_shared<MListView>(38, [&](int32 Index, std::shared_ptr<MWidget> Row) {
+	List = std::make_shared<MListView>(38.f, [&](int32 Index, std::shared_ptr<MWidget> Row) {
 		EXPECT_FALSE(ClearOnCancel);
 		auto Edit = [&, Index](EMonaEdit Phase, double Value) -> std::optional<double> {
 			if (Phase == EMonaEdit::Cancel)
@@ -1851,7 +2480,7 @@ TEST(FMonaControls, VirtualNavigationCanMoveAnAncestorAndRevokesStaleRequests)
 	auto View = std::make_shared<FViewport>();
 	auto Redirect = MButton::Create("Other", {});
 	std::function<void()> DuringBind;
-	auto List = std::make_shared<MListView>(20, [&](int32, std::shared_ptr<MWidget> Row) {
+	auto List = std::make_shared<MListView>(20.f, [&](int32, std::shared_ptr<MWidget> Row) {
 		if (auto Callback = std::exchange(DuringBind, {})) Callback();
 		if (Row) Row->SetEnabled(true);
 		return Row ? Row : MButton::Create("Row", {});
@@ -1909,7 +2538,7 @@ TEST(FMonaControls, VirtualNavigationResolvesAnIndexOnlyAfterRecycling)
 	auto Surface = std::make_shared<FSurface>();
 	std::function<void()> DuringBind;
 	bool Fail = false;
-	auto List = std::make_shared<MListView>(20, [&](int32, std::shared_ptr<MWidget> Row) -> std::shared_ptr<MWidget> {
+	auto List = std::make_shared<MListView>(20.f, [&](int32, std::shared_ptr<MWidget> Row) -> std::shared_ptr<MWidget> {
 		++Bound;
 		if (auto Callback = std::exchange(DuringBind, {})) Callback();
 		if (Fail) return {};
@@ -2788,6 +3417,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto OnStyleChanged() -> void override { SetColor(FMonaStyleSet::Resolve(GetStyleSet()).Label.Text.Foreground); }
 		int Begins = 0, Ends = 0, Losses = 0, Escapes = 0;
+		EKeyModFlags DownMods = EKeyModFlags::None;
 		std::vector<uint32> Characters;
 		auto OnInput(const FMonaInput& Event) -> FMonaReply override
 		{
@@ -2795,6 +3425,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 			if (Event.Type == EMonaInput::Down)
 			{
 				++Begins;
+				DownMods = Event.Mods;
 				return {.bHandled = true, .bFocus = true, .bCapture = true};
 			}
 			if (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Escape)
@@ -2823,7 +3454,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 			++Releases;
 			return true;
 		}
-		auto OnMouseDown(const std::shared_ptr<FGenericWindow>&, EMouseButton, FVector2d) -> bool override
+		auto OnMouseDown(const std::shared_ptr<FGenericWindow>&, EMouseButton, FVector2d, EKeyModFlags) -> bool override
 		{
 			++Down;
 			return false;
@@ -2908,7 +3539,8 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	EXPECT_EQ(Submits, 2);
 	EXPECT_EQ(LastExtent, FVector2f(960, 720));
 	EXPECT_TRUE(App.GetInputCapture(Native).bMouse);
-	EXPECT_TRUE(Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10}));
+	EXPECT_TRUE(Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10}, EKeyModFlags::Shift));
+	EXPECT_EQ(Probe->DownMods, EKeyModFlags::Shift);
 	EXPECT_TRUE(Handler->OnMouseUp(Native, EMouseButton::Left, {-10, -10}));
 	Handler->OnMouseCaptureLost(Native);
 	EXPECT_EQ(Probe->Begins, 1);
@@ -3399,7 +4031,7 @@ TEST(FMonaControls, NavigationBoundsSearchAndReusesVisibleText)
 		Root.SetContent(Form);
 		if (Recycle)
 		{
-			auto List = std::make_shared<MListView>(40, Generate);
+			auto List = std::make_shared<MListView>(40.f, Generate);
 			List->RefreshItems(10000);
 			Form->AddChild(List, FMonaBoxSize::Fill());
 		}

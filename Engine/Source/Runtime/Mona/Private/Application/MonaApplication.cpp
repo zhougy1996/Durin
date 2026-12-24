@@ -712,15 +712,15 @@ namespace Durin::Mona
 		if (GameEventHandler) GameEventHandler->OnMouseLeave(InPlatformWindow);
 	}
 
-	auto FMonaApplication::OnMouseDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos) -> bool
+	auto FMonaApplication::OnMouseDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos, EKeyModFlags Mods) -> bool
 	{
 		if (auto Surface = FindSurface(InPlatformWindow))
 		{
-			if (Button == EMouseButton::Left) Surface->Dispatch({EMonaInput::Down, FVector2f(CursorPos)});
+			if (Button == EMouseButton::Left) Surface->Dispatch({EMonaInput::Down, FVector2f(CursorPos), EKey::None, 0, Mods});
 			return true;
 		}
-		const bool bUIHandled = MonaEventHandler && MonaEventHandler->OnMouseDown(InPlatformWindow, Button, CursorPos);
-		const bool bGameHandled = GameEventHandler && GameEventHandler->OnMouseDown(InPlatformWindow, Button, CursorPos);
+		const bool bUIHandled = MonaEventHandler && MonaEventHandler->OnMouseDown(InPlatformWindow, Button, CursorPos, Mods);
+		const bool bGameHandled = GameEventHandler && GameEventHandler->OnMouseDown(InPlatformWindow, Button, CursorPos, Mods);
 		return bUIHandled || bGameHandled;
 	}
 

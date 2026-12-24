@@ -167,7 +167,7 @@ namespace Durin
 		return true;
 	}
 
-	auto FGameLayerHost::Pointer(EMonaInput Type, FVector2d Position, float WheelDelta) -> void
+	auto FGameLayerHost::Pointer(EMonaInput Type, FVector2d Position, float WheelDelta, EKeyModFlags Mods) -> void
 	{
 		if (Type == EMonaInput::PointerLeave) return Root.PointerLeave();
 		if (Type == EMonaInput::CaptureLost)
@@ -176,7 +176,7 @@ namespace Durin
 			return;
 		}
 		auto Native = Window.lock();
-		if (bMenu && Native && Native->IsFocused() && IsCurrent()) Dispatch({Type, FVector2f(Position), EKey::None, WheelDelta});
+		if (bMenu && Native && Native->IsFocused() && IsCurrent()) Dispatch({Type, FVector2f(Position), EKey::None, WheelDelta, Mods});
 	}
 
 	auto FGameLayerHost::Paint(FVector2f Logical) -> std::shared_ptr<const FMonaPaintList>

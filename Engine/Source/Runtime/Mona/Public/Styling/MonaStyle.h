@@ -138,6 +138,21 @@ namespace Durin
 		auto operator==(const FMonaSplitterStyle&) const -> bool = default;
 	};
 
+	struct FMonaTableRowStyle
+	{
+		FMonaBrush Even, Odd;
+		FMonaBrush Hovered = FMonaBrush::Solid(0xff544330);
+		FMonaBrush Active = FMonaBrush::Solid(0xff786138);
+		FMonaBrush Inactive = FMonaBrush::Solid(0xff504537);
+		FMonaBrush Selector = FMonaBrush::Solid(0xffedc36a, {3, 2});
+		auto Brushes() const -> std::array<const FMonaBrush*, 6>
+		{
+			return {&Even, &Odd, &Hovered, &Active, &Inactive, &Selector};
+		}
+		MONA_API auto IsValid() const -> bool;
+		auto operator==(const FMonaTableRowStyle&) const -> bool = default;
+	};
+
 	struct FMonaStyles
 	{
 		FMonaLabelStyle Label;
@@ -150,6 +165,7 @@ namespace Durin
 		FMonaEditableStyle Editable;
 		FMonaNumericStyle Numeric;
 		FMonaSplitterStyle Splitter;
+		FMonaTableRowStyle TableRow;
 	};
 
 	// Copy a parent's Values, edit typed roles, then publish a validated immutable set.

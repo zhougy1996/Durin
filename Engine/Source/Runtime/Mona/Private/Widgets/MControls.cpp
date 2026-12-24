@@ -12,6 +12,24 @@ namespace Durin
 		}
 	}
 
+	auto MTableRow::ApplyStyle(const FMonaTableRowStyle& Value) -> void
+	{
+		if (Style == Value) return;
+		Style = Value;
+		Invalidate(EMonaDirty::Paint);
+	}
+
+	auto MTableRow::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	{
+		auto List = GetOwnerList();
+		if (!List) return;
+		const auto* Background = *GetIndexInList() % 2 ? &Style.Odd : &Style.Even;
+		if (IsItemSelected()) Background = List->HasFocusWithin() ? &Style.Active : &Style.Inactive;
+		else if (IsHovered() && IsEffectivelyEnabled() && IsItemSelectable()) Background = &Style.Hovered;
+		Background->Paint(Out, Bounds, Clip);
+		if (HasSelectorFocus()) Style.Selector.PaintLeft(Out, Bounds, Clip);
+	}
+
 	auto MBorder::SetFrameStyle(FMonaFrameStyle Style) -> void
 	{
 		if (!CanChange() || !Style.IsValid()) return;

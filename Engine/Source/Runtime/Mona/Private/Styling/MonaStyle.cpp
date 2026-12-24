@@ -57,6 +57,11 @@ namespace Durin
 		return std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
 	}
 
+	auto FMonaTableRowStyle::IsValid() const -> bool
+	{
+		return std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
+	}
+
 	auto FMonaSplitterStyle::IsValid() const -> bool
 	{
 		return std::isfinite(Thickness) && Thickness >= 0 && std::isfinite(HitWidth) && HitWidth > 0 && HitWidth >= Thickness
@@ -93,6 +98,7 @@ namespace Durin
 		Validate(&FMonaStyles::Editable, "Editable");
 		Validate(&FMonaStyles::Numeric, "Numeric");
 		Validate(&FMonaStyles::Splitter, "Splitter");
+		Validate(&FMonaStyles::TableRow, "TableRow");
 		return std::shared_ptr<const FMonaStyleSet>(new FMonaStyleSet(std::move(Values), std::move(Errors)));
 	}
 
@@ -116,6 +122,7 @@ namespace Durin
 		Add(Values.Combo.Option.Selected);
 		Add(Values.Numeric.Range);
 		for (const auto* Brush : Values.Splitter.Brushes()) Add(*Brush);
+		for (const auto* Brush : Values.TableRow.Brushes()) Add(*Brush);
 		return Images;
 	}
 }

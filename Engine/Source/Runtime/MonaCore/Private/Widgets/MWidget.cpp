@@ -4,32 +4,6 @@
 
 namespace Durin
 {
-	MListView::MListView(float InRowHeight, FGenerate InGenerate)
-		: Generate(std::move(InGenerate)), RowHeight(std::isfinite(InRowHeight) ? std::max(1.f, InRowHeight) : 1.f)
-	{
-	}
-
-	auto MListView::RefreshItems(int32 Count) -> void
-	{
-		if (!CanChange()) return;
-		++Generation;
-		ItemCount = std::max(0, Count);
-		bRefresh = true;
-		Invalidate(EMonaDirty::Arrange);
-	}
-
-	auto MListView::ScrollBy(float Delta) -> bool
-	{
-		if (!CanChange() || !std::isfinite(Delta)) return false;
-		const auto Bounds = GetArrangedBounds();
-		const float Height = Bounds.Max.y - Bounds.Min.y;
-		const float Next = std::clamp(Offset + Delta, 0.f, std::max(0.f, ItemCount * RowHeight - Height));
-		if (Next == Offset) return false;
-		Offset = Next;
-		Invalidate(EMonaDirty::Arrange);
-		return true;
-	}
-
 	auto MWidget::RevealDelta(FMonaRect Target, float Padding) const -> float
 	{
 		const auto View = GetArrangedBounds();
@@ -39,100 +13,6 @@ namespace Durin
 		if (End >= Start) return Start;
 		Padding = std::min(Padding, (Start - End) * 0.5f);
 		return Start < 0 ? Start - Padding : End + Padding;
-	}
-
-	auto MListView::RevealRect(FMonaRect Target) -> float
-	{
-		const auto Before = Offset;
-		ScrollBy(RevealDelta(Target));
-		return Offset - Before;
-	}
-
-	auto MListView::RequestAdjacentRow(const MWidget& Child, bool Reverse) const -> FRowRequest
-	{
-		if (bRefresh || Children.empty() || (Reverse ? Children.front() : Children.back()).get() != &Child) return {};
-		const int32 Index = Reverse ? First - 1 : First + static_cast<int32>(Children.size());
-		if (Index < 0 || Index >= ItemCount) return {};
-		auto Row = GetArrangedBounds();
-		Row.Min.y += Index * RowHeight - Offset;
-		Row.Max.y = Row.Min.y + RowHeight;
-		const int32 Source = Reverse ? Index + 1 : Index - 1;
-		return {Row, [this, Index, Source, Version = Generation](bool LostSource) -> std::shared_ptr<MWidget> {
-			if (Version != Generation || (LostSource && GetVisibleRow(Source))) return {};
-			return GetVisibleRow(Index);
-		}};
-	}
-
-	auto MListView::OnInput(const FMonaInput& Event) -> FMonaReply
-	{
-		return {Event.Type == EMonaInput::Wheel && ScrollBy(-Event.WheelDelta * RowHeight)};
-	}
-
-	auto MListView::GetVisibleRow(int32 Index) const -> std::shared_ptr<MWidget>
-	{
-		if (bRefresh || Index < First) return {};
-		const auto Slot = static_cast<size_t>(Index - First);
-		return Slot < GetChildren().size() ? GetChildren()[Slot] : nullptr;
-	}
-
-	auto MListView::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
-	{
-		float Y = Bounds.Min.y + First * RowHeight - Offset;
-		for (const auto& Child : GetChildren())
-		{
-			Arrange(*Child, {{Bounds.Min.x, Y}, {Bounds.Max.x, Y + RowHeight}});
-			Y += RowHeight;
-		}
-	}
-
-	auto MListView::UpdateChildrenAfterLayout() -> void
-	{
-		const auto Bounds = GetArrangedBounds();
-		const auto Clip = GetArrangedClip();
-		const float Height = Bounds.Max.y - Bounds.Min.y;
-		const auto Previous = Offset;
-		Offset = std::min(Offset, std::max(0.f, ItemCount * RowHeight - Height));
-		if (Offset != Previous) Invalidate(EMonaDirty::Arrange);
-
-		const double Top = static_cast<double>(Offset) - Bounds.Min.y;
-		auto ClampIndex = [this](double Index) {
-			return static_cast<int32>(std::clamp(Index, 0., static_cast<double>(ItemCount)));
-		};
-		const auto Begin = ClampIndex(std::floor((Top + Clip.Min.y) / RowHeight));
-		const auto End = Clip.Max.y > Clip.Min.y ? ClampIndex(std::ceil((Top + Clip.Max.y) / RowHeight)) : Begin;
-		// Detach before rebinding so capture/focus loss reaches the previous item.
-		std::vector<std::shared_ptr<MWidget>> Pool;
-		const bool Reset = std::exchange(bRefresh, false);
-		auto Release = [&](std::shared_ptr<MWidget> Row) {
-			EditChild(EEdit::Remove, Row);
-			Pool.push_back(std::move(Row));
-		};
-		while (!Children.empty() && (Reset || First + static_cast<int32>(Children.size()) > End))
-			Release(Children.back());
-		while (!Children.empty() && First < Begin)
-		{
-			Release(Children.front());
-			++First;
-		}
-		if (Children.empty()) First = Begin;
-		auto Insert = [&](EEdit Edit, int32 Index) {
-			// A cancellation callback may have replaced the data source.
-			if (bRefresh) return false;
-			std::shared_ptr<MWidget> Row;
-			if (!Pool.empty())
-			{
-				Row = std::move(Pool.back());
-				Pool.pop_back();
-			}
-			return Generate && EditChild(Edit, Generate(Index, std::move(Row)));
-		};
-		while (First > Begin)
-		{
-			if (!Insert(EEdit::Prepend, First - 1)) return;
-			--First;
-		}
-		while (First + static_cast<int32>(Children.size()) < End)
-			if (!Insert(EEdit::Append, First + static_cast<int32>(Children.size()))) return;
 	}
 
 	auto MWidget::Construct() -> void {}
