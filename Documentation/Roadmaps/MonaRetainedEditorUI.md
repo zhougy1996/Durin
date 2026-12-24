@@ -2,14 +2,16 @@
 
 Summary: Migrate existing editor workflows to Mona one panel at a time, make the retained workspace the default and retire each superseded ImGui implementation.
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-25
 
 Status: Active
 Completed:
 
 ## Current Status
 
-M0 is active. Its first child, [Retained World Outliner](../Plans/MonaRetainedWorldOutliner.md), still owns P0. The opt-in Windows window can start drags but cannot edit the hierarchy. The immediate Outliner remains the default. Stages 1–3 and the Stage 4 automated checks passed. The [Release CPU comparison](../Plans/MonaRetainedWorldOutliner.md#release-panel-comparison-and-bottlenecks) flagged 1k expansion, selection, filter and scroll costs and occasional 10k filter medians. The [optimized replay](../Plans/MonaRetainedWorldOutliner.md#selection-and-expansion-optimization) confirmed lower selection and expansion medians in alternating trials. Small-scene expansion p95 still exceeds the ImGui allowance. Matched native window measurements and manual review remain open. Keep P0 open until the [Stage 0 and Stage 4 gates](../Plans/MonaRetainedWorldOutliner.md#implementation-stages) pass.
+The [virtualized widget lifecycle handoff](../Plans/MonaVirtualizedWidgetLifecycle.md#stage-4-evidence) is complete. Keep bounded row reuse. Defer binding and layout changes. The split Release replay flags small-scene first-use scroll and range-selection p95, plus one steady scroll p95 miss.
+
+M0 is active at [P1 Stage 0](../Plans/MonaOutlinerEditing.md#implementation-stages). The [P0 read-only pilot](../Plans/MonaRetainedWorldOutliner.md#p0-acceptance-record) passed its revised scope on 2026-12-25. The owner completed the functional review and moved the full native performance comparison to [P2](#p2-window-acceptance). Keep the companion opt-in and ImGui as the default and fallback.
 
 The [first roadmap](MonaRetainedUI.md) closed with adoption on hold. The [deferred acceptance checks](../Plans/Archive/2026-12/MonaPilotAcceptance.md#deferred-acceptance) still govern Details and the game HUD. Migration is the long-term editor goal. A hold keeps the affected surface opt-in and blocks dependent rollout until the owning plan records the fix and passing evidence.
 
@@ -30,11 +32,20 @@ The freeze applies throughout this program. Lift it for a workflow once its imme
 
 ### M0 — World Outliner
 
-Keep the original P0–P2 identifiers and order. The current plan covers P0 only. Open each subsequent plan after its predecessor passes.
+Migrate one existing edit at a time. Require parity before matched window acceptance.
 
-- [ ] P0: [Retained World Outliner](../Plans/MonaRetainedWorldOutliner.md). Start from the existing hierarchy model and [Mona tree](../Runtime/Application/MonaWidgets.md#tree-views). Exit with verified search, navigation, shared selection and focus on real levels, read-only PIE inspection, bounded rows, safe teardown and the required window comparison. Publish the handoff with defaults unchanged.
-- [ ] P1: Mona Outliner Editing. Reuse editor commands for visibility, actor creation, clipboard operations, folder management, rename, delete confirmation, attachment and detachment with transform rules. Start with the visibility transaction currently owned by the immediate panel. Exit when both views produce equivalent world, selection and history outcomes, including rejected drops, cancellation, undo, redo and read-only transitions.
-- [ ] P2: Mona Editor Panel Acceptance. Replay matched immediate and retained workloads against the P0 baseline. Include viewport picking, Details refresh, live edits, large hierarchies, native focus, IME composition, mixed DPI and world changes. Publish the decision, known regressions, fallback procedure and retrievable measurements. Approval permits M1 and workspace integration. A separate window cannot replace a docked default.
+- [x] P0: [Retained World Outliner](../Plans/MonaRetainedWorldOutliner.md). Completed 2026-12-25 with browsing, search, shared selection, focus, read-only PIE inspection, bounded rows, teardown, manual review and panel CPU evidence. Both native timing runs belong to P2.
+- [x] Between P0 and P1: [Mona Virtualized Widget Lifecycle](../Plans/MonaVirtualizedWidgetLifecycle.md). Completed 2026-12-25 with bounded row reuse, deferred Stages 2 and 3 and the Release regression handoff.
+- [ ] P1: [Mona Outliner Editing](../Plans/MonaOutlinerEditing.md). Active. Establish command ownership, then migrate visibility, rename, Actor operations, folder operations and validated drops. Exit with equivalent world, selection and history outcomes across both views, including failures, cancellation, undo, redo and read-only transitions.
+- [ ] P2: Mona Editor Panel Acceptance. Start after the P1 handoff. Complete [window acceptance](#p2-window-acceptance) and publish the decision, known regressions, fallback procedure and retrievable measurements. Approval permits M1 and workspace integration. A separate window cannot replace a docked default.
+
+### P2 window acceptance
+
+P2 owns the outstanding ImGui baseline and Mona comparison. Follow the [preserved protocol and budgets](../Plans/MonaRetainedWorldOutliner.md#comparison-protocol). Capture both panels at the same post-P1 revision with matched build, hardware, DPI, viewport, Details and pacing. Record the reference configuration and any agreed changes before capture. Retain raw traces, workload definitions, revision, host order and reproduction steps.
+
+- Replay GrayboxStage15 and 1k/10k wide and nested levels. Cover idle, scrolling, typing and clearing, expand all, range selection and hierarchy moves. Separate first-use and steady scrolling. Investigate the [1k first-use, range and steady p95 misses](../Plans/MonaVirtualizedWidgetLifecycle.md#stage-4-evidence).
+- Include P1 live edits, undo and redo, viewport picking, Details refresh, native focus and capture, IME, mixed DPI, level changes, PIE and fallback. Check for lost input, stale presentation and leaked resources.
+- Report per-run median and p95 for panel CPU, frame time, native event to first present and incremental private bytes against the closed-panel baseline. Compare each with its matching ImGui allowance. Keep missing correlations and unexplained budget failures open. Require verified fallback and explicit acceptance before advancing.
 
 ### M1–M6 — Editor migration order
 

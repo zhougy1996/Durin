@@ -739,6 +739,7 @@ namespace Durin
 		auto ItemCount() const -> int32 { return Source ? static_cast<int32>(Source->GetItems().size()) : Count; }
 		std::variant<FGenerate, FGenerateItem> Generate;
 		FSource Source, BoundSource;
+		std::vector<std::shared_ptr<MWidget>> SpareRows;
 		std::optional<FMonaListItemId> ScrollTarget;
 		int32 Count = 0;
 		int32 First = 0;

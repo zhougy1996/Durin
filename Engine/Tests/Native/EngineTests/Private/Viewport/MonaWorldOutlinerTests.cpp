@@ -202,14 +202,20 @@ namespace Durin::LevelEditor
 				for (int I = 0; I < (Capture ? 120 : 3); ++I) Frame();
 				ASSERT_EQ(Rows(), Count);
 				for (int I = 0; I < (Capture ? 600 : 1); ++I) Measure("idle", I, [] {});
-				for (int I = 0; I < Samples; ++I)
+				// Idle frames warm only the top rows. Repeat exactly the same route
+				// so the steady pass has already visited every sampled viewport.
+				for (const char* Action : {"scroll_first", "scroll_steady"})
 				{
-					const float Position = 1.f - std::abs(2.f * I / (Samples - 1) - 1.f);
-					Measure("scroll", I, [&] {
-						if (Retained) Tree->SetScrollOffset(Position * Tree->GetScrollMetrics().MaxOffset());
-						else ImGui::SetScrollY(Body, Position * Body->ScrollMax.y);
-					});
-					if (I == Samples / 2) EXPECT_GT(Retained ? Tree->GetScrollMetrics().Offset : Body->Scroll.y, 0.f);
+					for (int I = 0; I < Samples; ++I)
+					{
+						const float Position = 1.f - std::abs(2.f * I / (Samples - 1) - 1.f);
+						Measure(Action, I, [&] {
+							if (Retained) Tree->SetScrollOffset(Position * Tree->GetScrollMetrics().MaxOffset());
+							else ImGui::SetScrollY(Body, Position * Body->ScrollMax.y);
+						});
+						if (I == Samples / 2) EXPECT_GT(Retained ? Tree->GetScrollMetrics().Offset : Body->Scroll.y, 0.f);
+					}
+					EXPECT_FLOAT_EQ(Retained ? Tree->GetScrollMetrics().Offset : Body->Scroll.y, 0.f);
 				}
 				for (int I = 0; I < Samples; ++I)
 				{

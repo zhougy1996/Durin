@@ -1020,6 +1020,49 @@ TEST(FMonaControls, TableRowsPublishAfterBindingAndResetBeforeReuse)
 	EXPECT_FALSE(Row->IsItemSelected());
 }
 
+TEST(FMonaControls, StableListBoundsDetachedRowsAcrossRefreshes)
+{
+	using namespace Durin;
+	std::vector<FMonaListItemId> Items;
+	for (uint64 Id = 1; Id <= 40; ++Id) Items.push_back({Id});
+	const auto Full = FMonaListItemsSource::Create(Items);
+	const auto One = FMonaListItemsSource::Create(std::span(Items).first(1));
+	int Reused = 0;
+	auto List = std::make_shared<MListView>(20.f, Full,
+		[&](FMonaListItemId, std::shared_ptr<MWidget> Row) {
+			if (!Row) return std::make_shared<MTableRow>();
+			++Reused;
+			auto TableRow = std::static_pointer_cast<MTableRow>(Row);
+			EXPECT_FALSE(TableRow->GetOwnerList());
+			EXPECT_FALSE(TableRow->GetParent());
+			return TableRow;
+		});
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({100, 800}, 1));
+	ASSERT_TRUE(Root.SetContent(List));
+	Root.Update();
+	ASSERT_EQ(List->GetRealizedRows().size(), 40u);
+	std::vector<std::weak_ptr<MWidget>> Detached;
+	for (int I = 1; I < 40; ++I) Detached.push_back(List->GetVisibleRow(I));
+	ASSERT_TRUE(List->RefreshItems(One));
+	Root.Update();
+	EXPECT_EQ(List->GetRealizedRows().size(), 1u);
+	EXPECT_EQ(std::ranges::count_if(Detached, [](const auto& Row) { return !Row.expired(); }), 32);
+
+	auto Held = Detached.front().lock();
+	ASSERT_TRUE(Held);
+	ASSERT_TRUE(List->RefreshItems(Full));
+	Root.Update();
+	EXPECT_EQ(Reused, 31);
+	EXPECT_FALSE(Held->GetParent());
+	EXPECT_EQ(List->GetRealizedRows().size(), 40u);
+	ASSERT_TRUE(List->RefreshItems(One));
+	Root.Update();
+	ASSERT_FALSE(Detached[1].expired());
+	List->RebuildList();
+	EXPECT_TRUE(Detached[1].expired());
+}
+
 TEST(FMonaControls, TableRowDefersCollapseUntilReleaseAndCancelsOnDragOrRefresh)
 {
 	using namespace Durin;

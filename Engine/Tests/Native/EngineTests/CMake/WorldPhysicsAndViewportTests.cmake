@@ -119,6 +119,7 @@ set(_durin_viewport_test_sources
 	Private/Viewport/AssetPlacementTests.cpp
 	Private/Viewport/DetailsSelectionTests.cpp
 	Private/Viewport/MonaWorldOutlinerTests.cpp
+	Private/Viewport/MonaVirtualizedWidgetTests.cpp
 )
 set(_durin_viewport_private_sources
 	${_durin_level_editor_private}/Lifecycle/LevelSaveDialogs.cpp

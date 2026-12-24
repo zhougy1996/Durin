@@ -19,18 +19,25 @@ class ReviewTests(unittest.TestCase):
         rows = []
         for pair in ("1", "2", "3"):
             for host in (("mona", "imgui") if pair == "2" else ("imgui", "mona")):
-                for action in ("idle", "scroll", "filter", "expand", "range", "move"):
+                for action in ("idle", "scroll_first", "scroll_steady", "filter", "expand", "range", "move"):
                     for index in range(600 if action == "idle" else 35):
-                        value = 2000 if action == "scroll" else 50
+                        value = 2000 if action == "scroll_first" else 50
                         if host == "mona":
-                            value += 200 if action == "scroll" else 100
+                            value += 200 if action == "scroll_first" else 100
+                            if action == "scroll_first" and index == 15:
+                                value += 1000
                             if pair == "2" and action == "move" and index < 2:
                                 value += 1
                         rows.append(dict(pair=pair, host=host, action=action, sample=str(index), cpu_us=str(value)))
         report = compare_outliner(rows)
-        self.assertEqual(len(report), 36)
+        self.assertEqual(len(report), 48)
+        self.assertIn((1, "scroll_first", "max", 2000, 3200, None, None), report)
+        self.assertIn((1, "scroll_steady", "max", 50, 150, None, None), report)
         self.assertEqual([row[:3] for row in report if row[-1]], [(2, "move", "p95")])
-        for broken in (rows[:-1], rows + rows[:1], rows[1:] + rows[:1], [dict(rows[0], cpu_us="nan"), *rows[1:]]):
+        single = [row for row in rows if row["action"] != "scroll_steady"]
+        legacy = [dict(row, action="scroll") if row["action"] == "scroll_first" else row for row in single]
+        self.assertEqual(len(compare_outliner(legacy, legacy=True)), 39)
+        for broken in (single, legacy, rows[:-1], rows + rows[:1], rows[1:] + rows[:1], [dict(rows[0], cpu_us="nan"), *rows[1:]]):
             with self.assertRaises(ValueError):
                 compare_outliner(broken)
 
