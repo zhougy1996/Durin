@@ -3487,7 +3487,10 @@ TEST(FMonaApplicationLifetimeTests, OwnedSurfaceFollowsApprovedHostDestruction)
 	auto& App = Mona::FMonaApplication::Get();
 	struct FNativeWindow final : FTestClientAreaWindow
 	{
+		int FocusRequests = 0;
+		auto IsFocused() const -> bool override { return true; }
 		auto IsVisible() const -> bool override { return !bMinimized; }
+		auto Focus() -> void override { ++FocusRequests; }
 	};
 	auto Host = std::make_shared<MWindow>();
 	auto NativeHost = std::make_shared<FNativeWindow>();
@@ -3501,6 +3504,8 @@ TEST(FMonaApplicationLifetimeTests, OwnedSurfaceFollowsApprovedHostDestruction)
 		return Window;
 	};
 	auto Companion = OpenCompanion();
+	auto* Input = App.GetMessageHandler();
+	Input->OnWindowFocus(Companion->GetNativeWindow(), true);
 	NativeHost->bMinimized = true;
 	EXPECT_FALSE(App.AreAllWindowsMinimized());
 	Companion->RequestCloseWindow();
@@ -3509,8 +3514,21 @@ TEST(FMonaApplicationLifetimeTests, OwnedSurfaceFollowsApprovedHostDestruction)
 	EXPECT_TRUE(Host->GetChildWindows().empty());
 	EXPECT_FALSE(GIsRequestingExit);
 
+	EXPECT_EQ(NativeHost->FocusRequests, 0);
 	NativeHost->bMinimized = false;
 	Companion = OpenCompanion();
+	Input->OnWindowFocus(Companion->GetNativeWindow(), true);
+	auto Background = OpenCompanion();
+	Background->RequestCloseWindow();
+	App.FlushPendingWindowDestroys();
+	EXPECT_EQ(NativeHost->FocusRequests, 0);
+	EXPECT_EQ(App.GetFocusedWindow(), Companion->GetNativeWindow());
+	Companion->RequestCloseWindow();
+	App.FlushPendingWindowDestroys();
+	EXPECT_EQ(NativeHost->FocusRequests, 1);
+
+	Companion = OpenCompanion();
+	Input->OnWindowFocus(Companion->GetNativeWindow(), true);
 	bool bRequested = false;
 	Host->SetCloseRequestHandler([&] { bRequested = true; });
 	Host->RequestCloseWindow();
@@ -3522,6 +3540,7 @@ TEST(FMonaApplicationLifetimeTests, OwnedSurfaceFollowsApprovedHostDestruction)
 	App.FlushPendingWindowDestroys();
 	EXPECT_TRUE(App.GetWindows().empty());
 	EXPECT_FALSE(Companion->IsRetainedSurface());
+	EXPECT_EQ(NativeHost->FocusRequests, 1);
 	EXPECT_TRUE(GIsRequestingExit);
 }
 

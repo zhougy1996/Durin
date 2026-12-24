@@ -9,7 +9,7 @@ Completed: 2026-12-25
 
 ## Current Status
 
-P0 closed on 2026-12-25 as an opt-in Windows pilot. The owner completed the functional review and the [virtualized widget lifecycle handoff](MonaVirtualizedWidgetLifecycle.md#stage-4-evidence) is complete. [P1 editing](MonaOutlinerEditing.md) closed on 2026-12-25. [P2 window acceptance](MonaEditorPanelAcceptance.md) is active. ImGui remains the default and fallback.
+P0 closed on 2026-12-25 as an opt-in Windows pilot. The owner completed the functional review and the [virtualized widget lifecycle handoff](MonaVirtualizedWidgetLifecycle.md#stage-4-evidence) is complete. [P1 editing](MonaOutlinerEditing.md) closed on 2026-12-25. [P2 window acceptance](MonaEditorPanelAcceptance.md) closed on 2026-12-25 for the opt-in pilot. ImGui remains the default and fallback.
 
 The owner moved both the immediate window baseline and the matched Mona performance run to [P2](../Roadmaps/MonaRetainedEditorUI.md#p2-window-acceptance) so they can compare equivalent editing workflows. No native performance pass is claimed. The [comparison protocol](#comparison-protocol), budgets and unresolved CPU observations carry forward.
 

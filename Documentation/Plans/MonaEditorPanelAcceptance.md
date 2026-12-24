@@ -1,15 +1,15 @@
 # Mona Editor Panel Acceptance Plan
 
-Summary: Decide whether the World Outliner pilot can advance to M1 using a real editor walkthrough, verified fallback and matched ImGui and Mona window measurements.
+Summary: Record the accepted World Outliner pilot, full-editor measurements and the checks required before workspace adoption.
 
 Last reviewed: 2026-12-25
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-25
 
 ## Current Status
 
-[M0 P2](../Roadmaps/MonaRetainedEditorUI.md#p2-window-acceptance) starts at Stage 0. The owner accepted P1 Stages 1–5. The [P1 handoff](MonaOutlinerEditing.md#integrated-review-and-handoff) leaves one continuous editor walkthrough, fallback and the native comparison open. No measured window result or approval exists yet. ImGui remains the default and Mona stays opt-in.
+[M0 P2](../Roadmaps/MonaRetainedEditorUI.md#p2-window-acceptance) closed on 2026-12-25 with owner approval. The owner accepted the existing performance evidence for the opt-in pilot after the successful physical retest at dc79da3fb. This supersedes the interim hold. M1 Details may begin. ImGui remains the docked default and fallback until M2 verifies the integrated workspace.
 
 ## Goal
 
@@ -18,29 +18,21 @@ Verify an editing session can move between the two Outliners without losing inpu
 ## Evidence boundaries
 
 - Reuse the [P0 behavior matrix](MonaRetainedWorldOutliner.md#behavior-matrix), [P1 checks](MonaOutlinerEditing.md#stage-1-window-check) and [Release replay](MonaOutlinerEditing.md#release-browsing-replay). The latter timed panel CPU at c99262e4f. It omitted native delivery, presentation, full-frame work, memory and continuous drag. Its move timer started after mutation.
-- Compare the current ImGui and Mona implementations on one revision. Both use the same editor model, commands and transaction owner. Test both together for interoperability and separately for timing. Leave [Lifecycle Stages 2 and 3](MonaVirtualizedWidgetLifecycle.md#implementation-stages) deferred.
-- The owner checks the physical interaction and approves the decision. Engineering prepares disposable scenes, validates timing and event correlation, runs the paired captures and reports exceptions. Record the build and actual environment for every result. Follow [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) guidance. A defect fix requires rerunning affected cases and their paired controls.
+- Both views use the same editor model, commands and transaction owner. The temporary probes measured different host geometries. The results support the pilot decision only. Keep [Lifecycle Stages 2 and 3](MonaVirtualizedWidgetLifecycle.md#implementation-stages) deferred.
 
 ## Implementation Stages
 
 ### Stage 0: Verify the integrated workflow and fallback
 
-Use a disposable saved level with distinguishable transforms, a nested branch and two sibling folders. Keep the main viewport and ordinary Details visible. Open **Window → Panels → World Outliner** and **Mona World Outliner** on Windows. Use one session for the sequence. Record revision, display setup, outcome and any failed step. Reuse individual command coverage unless the combined run exposes a discrepancy.
+- [x] Run the focused Release regression and a scripted full-editor interaction check. On 2026-12-25 at 0b92b7eda all 28 `FMonaWorldOutlinerTests.*` cases in ViewportTests passed. See Stage 3 for the separate window runs.
+- [x] Restore native parent focus on approved foreground close and share toolkit history commands between the menu, ImGui and the retained Outliner. Keep text undo local. At b9e26cbbd plus this fix, full Debug and Release builds passed. Release runs of ViewportTests, MonaViewportTests, EditorShellTests, EditorHostToolTests, EditorOperationTests, AssetEditorFamilyTests and MaterialEditingPersistenceTests passed 816 cases with seven skips.
+- [x] Owner reported a clean physical Windows retest after dc79da3fb. This covers tree undo and redo, local text history, title-bar close, immediate main-window undo and the return to Mona. The original focus and shortcut defects are closed.
 
-- [ ] Pick in the viewport, filter in Mona and change a multi-selection in ImGui. Check highlights, primary Actor and Details. Frame the primary Actor. Verify filtering preserves hidden selections and browsing adds no undo record.
-- [ ] With a pending Details change, toggle visibility, rename using Chinese and Latin IME input and switch focus during a second draft. Check commit, Escape, text shortcut ownership and no double dispatch. Copy across panels, paste and undo in the other host.
-- [ ] Create a folder from selected parent and child Actors. Drag through a collapsed branch and both scroll edges. Verify a valid drop, a rejected cycle and one undo for the accepted move. Try Escape and actual focus or capture loss. Change the selection during delete confirmation and verify that no replacement is deleted.
-- [ ] Switch levels with an open draft. Enter PIE during a gesture, inspect the runtime world and return. Check that stale operations disappear, play remains read-only and editor actions work again.
-- [ ] Make a reversible edit in Mona. Follow the [fallback procedure](../Editor/Architecture/LevelEditing/ViewportEditing.md#retained-world-outliner-window). Check the same selection and Details, undo and redo in ImGui, reopen Mona and check the result. Restart with automatic opening disabled and verify access to ImGui. History is checked before restart.
-
-Exit after the owner records a clean sequence or a successful retest. Stop timed acceptance on a failure. If a scenario is unavailable, record the gap. Keep the opt-in fallback available throughout.
+The owner accepted the P1 functional checks, full-editor probes and targeted retest together. The longer uninterrupted scenario matrix was not repeated. Keep the [fallback procedure](../Editor/Architecture/LevelEditing/ViewportEditing.md#retained-world-outliner-window) available.
 
 ### Stage 1: Freeze a comparable setup and prove the measurements
 
-- [ ] Record one Windows revision, binary identity, CPU, GPU, driver, OS, renderer, fonts, display refresh, VSync, DPI, client rectangles and pacing. Use Win64-Release-DurinEditor as the proposed primary build following the owner's Release preference. The [original reference](MonaRetainedWorldOutliner.md#comparison-protocol) used Debug on i5-13400F and GTX 1060 6 GB. Record agreement on hardware and build changes before scoring. Never mix presets or machines within a pair.
-- [ ] Target 480 × 720 usable panel pixels at 100% DPI and 60 Hz. Fix scene camera, rendering options, viewport pixels, Details state, selection and visible background panels. Match usable client area after chrome. Record tree body height and visible row count. Closing a docked panel can resize the viewport. Reserve the same space or restore dimensions before sampling. Keep the main editor visible and rendering with the tested panel focused. Record native window and surface count, focus, occlusion and throttling.
-- [ ] Prepare a both-closed control, ImGui only and Mona only. Disable automatic companion opening for closed and ImGui runs. Explicitly hide ImGui for Mona runs. Verify only the intended Outliner draws and receives input. Include unavoidable host and swapchain costs in end-to-end results. Report any unmatched geometry or background work before treating a pair as comparable.
-- [ ] Dry-run a native selection, scroll and drop per host. Trace the input sequence to a verified state change and the first successful present containing that change. Demonstrate detection of a missing event and a stale frame. Verify the closed control, clock alignment, sample counts and capture overhead. Block scoring for any metric without comparable evidence.
+- [x] Record the actual setups and limits in Stage 2. Strict comparison moves to M2, where docking will change host geometry. The following budgets remain the reference for that comparison.
 
 #### Measurement contract
 
@@ -59,33 +51,71 @@ Use [MonaReview](../../Engine/Source/Runtime/Mona/Private/Rendering/MonaReview.c
 
 ### Stage 2: Capture paired browse workloads
 
-- [ ] Use [GrayboxStage15](../../Sandbox/Content/Levels/GrayboxStage15.dmap) and four synthetic saved fixtures. Use 1,000 and 10,000 Actors named from `Actor 00000`, either independent roots or parent index `(i - 1) / 4` with integer division for each non-root. Use a camera last. Verify counts, labels, attachments and camera before starting. Exclude fixture construction. Save a matching initial snapshot for each workload.
-- [ ] Run three independent pairs per scene and workload with host order ImGui first, Mona first, ImGui first. Start a fresh process per host and pair. Measure a matching closed control before opening. Keep loading and shader preparation outside browse timing. Record application launch and first panel open separately from content exposure.
-- [ ] Warm the top view for 120 frames. Capture 600 frames per run with at least 30 tagged actions per active workload. Use the same event schedule and stable target identities. Reset outside the measured interval. Keep raw input paths and achieved outcomes. If a panel needs extra actions to reach the same state, report them.
+- [x] Review full-editor Release captures with default pacing and uncapped presentation. Keep first exposure, steady use and the repeated-scroll exception separate.
 
-| Workload | Replay and checks |
-| --- | --- |
-| Idle | No input. Inspect refresh, snapshot reuse, viewport pacing and background work. |
-| Scroll | Traverse 35 top-to-bottom-and-back positions matching P1, then immediately repeat the route in a separate 600-frame block. Report first exposure and steady separately. Track first camera visibility and new text. |
-| Search | Type each prefix of `camera` and clear five times. Separate narrowing, empty results if applicable and restoration. Preserve IME checks in Stage 0. |
-| Expand | Reset to collapsed outside timing. Measure Expand all through correct visible branches. Record mounted rows and body height. |
-| Range | Shift-select first to last from a reset anchor. Verify membership, primary, Details and visible highlight. Repeat 1k wide with all Actors hidden as a separate diagnostic. |
-| Hierarchy move | Alternate a designated leaf between the level and first Actor. Restore the initial parent between hosts. Separate command, publication and first correct display. |
+#### Release window diagnostic, 2026-12-25
 
-Use scene-specific equivalents in GrayboxStage15 and record the selected objects. If a fixture cannot exercise a case, use a disposable copy with the change documented. Retain noisy runs and the reason for any paired repeat. Report sensitivity separately. Never remove an outlier to pass. Exit with complete matched samples and a list of misses.
+Ran ahead of the walkthrough at the owner's request. Base 3f33c02a1, Win64-Release-DurinEditor, temporary LevelEditor probe (SHA256 prefix 9E6748A73EF4), Windows 10.0.26300, i7-14700KF, RTX 3090 driver 616.64, Vulkan default pacing. Three fresh process pairs per scene in AB/BA/AB order, normal caches. Main surface 3840 × 2064, focused 2916 × 1866 viewport with Details. A drew docked ImGui (tree height 482 px). B left that dock empty and opened the native 960 × 1440 Mona surface. This measures the shipped host shapes including the second window. Geometry is unequal.
+
+Local raw captures are `Build/win[01][sn][1234].csv` (0 ImGui, 1 Mona, s Sandbox startup with 10 Actors, n same plus 990 in-memory four-way nested Actors). Logs, probe copies, `report.py` and `results.csv` are under `Build/windowprobe/`. Used 940 ticks, startup diagnostics and full MonaReview. Expand at 90, idle 121–420, then 15 filter/clear cycles (camera or Actor 000) and 15 collapse/expand cycles five frames per state. Nested scroll made three 60-frame round trips. State changes were scripted inside the running editor. No input-to-present, private memory, selection or edit scores.
+
+The third small pair lost focus for 362 of 800 Mona frames. Kept both captures and repeated the pair as s4. Retained focused pacing outliers. In n2 Mona and n3 ImGui, 400 of 800 intervals exceeded 25 ms with over 20 ms in render sync each. RHI fence waits alternated with short frames. Average throughput obscures this and the evidence does not isolate the second swapchain. Check frame pacing with an empty native window before changing widgets.
+
+Times in ms are medians of three run statistics. First project frame varied from 840 to 1372 across runs. Mona Open took 40–104 and the first native prepare took 21–54. These scopes overlap startup. The small scene's first empty-result filter took 5.14 across two UI builds on Mona versus 0.82 on ImGui. Exclude first actions from repeat columns. Sum action and next UI build for both hosts because Mona prepares before panel refresh. UI build covers the whole editor.
+
+| Scene / host | Frame median / p95 (121–920) | Idle UI | Repeat scroll UI | Filter / clear / expand (two builds) |
+| --- | ---: | ---: | ---: | ---: |
+| 10 ImGui | 16.66 / 17.68 | 0.57 | — | 0.77 / 0.79 / 0.70 |
+| 10 Mona | 16.66 / 18.44 | 0.72 | — | 1.09 / 1.07 / 0.91 |
+| 1000 ImGui | 16.64 / 17.78 | 1.44 | 1.35 | 0.98 / 2.92 / 2.46 |
+| 1000 Mona | 16.64 / 18.02 | 0.37 | 1.21 | 1.26 / 1.37 / 0.91 |
+
+Mona reused all idle snapshots but prepared surface packets each frame. Nested repeated scroll spent 0.89 ms in native preparation. Relative scroll cost changed sign between runs. No optimization or migration decision follows from this pass.
+
+#### Uncapped Release repeat, 2026-12-25
+
+Base ba5208b69, LevelEditor probe SHA256 prefix 71342F54D413. Repeated the same fixtures, host order, geometry and frame ranges above with Release host settings `VSyncEnabled=0` and `FrameRateLimit=0`. Temporarily logged Vulkan swapchain selection at info level. All main and secondary windows used Immediate. All 12 runs stayed focused during sampling. Local CSVs, logs, `report.py`, `results.csv` and `pairs.py` are in `Build/unpaced/`. The cold column measures project first frame in a fresh process with normal caches. Other columns use the same steady UI and frame definitions as above, in ms.
+
+| Scene / host | Cold | Frame mean / p95 | Idle UI | Repeat scroll UI | Filter / clear / expand (two builds) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10 ImGui | 653.2 | 2.596 / 3.404 | 0.159 | — | 0.330 / 0.339 / 0.337 |
+| 10 Mona | 669.5 | 2.648 / 3.576 | 0.170 | — | 0.471 / 0.424 / 0.462 |
+| 1000 ImGui | 681.5 | 2.595 / 3.373 | 0.535 | 0.491 | 0.503 / 1.202 / 1.151 |
+| 1000 Mona | 715.3 | 2.643 / 3.661 | 0.194 | 0.866 | 0.751 / 0.784 / 0.541 |
+
+Mona Open took 17.7–21.8 ms and first surface preparation 19.7–21.6 ms. Small first filter took 2.67 ms versus 0.45 for ImGui. In the 9,600 steady intervals only one exceeded 16.67 ms (17.51 ms, including 17.29 ms sync). The prior two affected runs alternated above 25 and below 5 ms for all 800 frames each. With Immediate even thresholds scaled to 1.5× and 0.5× each run's mean yielded at most four consecutive alternating frames. This implicates presentation pacing without isolating the precise wait or measuring display cadence.
+
+Nested repeated scroll UI cost more on Mona in all pairs. Its median surface preparation rose from about 0.40 to 0.79–0.81 ms by the third traversal in two runs, staying near 0.41 in the other. Median draws and uploaded bytes stayed at 90 and 65,808. Scene submission time also rose in those two runs. The evidence does not isolate widget reuse. Keep the optimization hold.
+
+#### Pair review before rescoring
+
+On 2026-12-25 the raw-data audit at dc79da3fb checked 14 default-paced and 12 uncapped captures from the earlier revisions above. Local audit files are `Build/MonaP2/dc79da3fb/audit/{audit.py,runs.csv,pairs.csv}`. The run index retains input hashes and the excluded s3 pair. All six uncapped pairs stayed within the frame allowance at both ranks over frames 121–920. Grouping all actions hid the following observation.
+
+| 1k nested repeat scroll, frames 801–920 | ImGui p95 ms | Mona p95 ms | Frame limit ms |
+| --- | ---: | ---: | ---: |
+| Pair 1 | 3.956 | 4.178 | 4.456 |
+| Pair 2 | 3.432 | 4.260 | 3.932 |
+| Pair 3 | 3.400 | 3.390 | 3.900 |
+
+Treat pair 2 as unresolved. Recheck with equal geometry and the planned sample count before diagnosing it. Earlier hosts differed in size, the workload used internal state changes and the files lack event-to-present correlation and matched memory controls. These are diagnostics only. Keep first-exposure and repeat samples separate. Preserve paced runs as evidence of sensitivity to synchronization.
+
+The extended 1k and 10k wide and nested comparison was not run in these native windows. Carry the representative workloads and the unresolved tail into the integrated workspace review.
 
 ### Stage 3: Exercise live edits and window lifetime
 
-- [ ] Repeat timed representative edits in disposable GrayboxStage15 and 10k nested copies using the Stage 2 pairing and action counts. Cover filtered visibility, rename, duplicate, paste, confirmed delete, folder creation and promotion, grouped undo and redo. Check selection, dirty state and transaction boundaries. Keep rejected actions and deliberate cancellations separate from successful timings.
-- [ ] Replay continuous drag, hover expansion, edge scrolling, release and cancellation. Include a hidden selected member, overlapping subtrees and recycled source rows. Report pointer feedback and final commit separately. Compare world and relative transforms under all supported rules against the [drop contract](../Editor/Architecture/LevelEditing/ViewportEditing.md#world-outliner-drag-commands).
-- [ ] With the owner, check both hosts near window edges, after resize, minimize and restore, and across displays with different DPI. Verify IME candidate placement, hit targets, pointer capture, readable menus, focus restoration and no stale preview. Record unavailable display combinations as open evidence.
-- [ ] Repeat at least ten open, interact, close and settle cycles per host on an unchanged scene. Compare private bytes after equal settling intervals, live windows, surfaces, input bindings and retained resources. Investigate sustained growth separately from one-time cache warmup. Verify hidden panels stop receiving input.
+- [x] Exercise companion lifecycle and shared history with a temporary toolkit probe in the full Windows Release editor at 0b92b7eda. Local logs and frame captures are in `Build/P2walk/`. The first two drag attempts used logical coordinates where native input expects pixels. Corrected for 200% DPI in walk3 and walk4. No production change.
 
-Exit with no unexplained state divergence, lost input, stale presentation or leaked resources. Reuse the recorded Stage 0 walkthrough where configuration and behavior remain unchanged.
+On Sandbox startup, walk3 and walk4 ran 30 and 10 unchanged-scene cycles respectively. Each reopened Mona, routed Ctrl+F, text and Escape through the application handler, switched focus both ways, requested a duplicate open, closed the companion and toggled the ImGui panel. Each close returned to one window, released the weak window and tree references and ended native surface submissions with no drag or pointer capture. Private memory fluctuated around 1124–1149 MiB in walk3. This does not establish leak freedom or isolate per-host memory.
+
+Both runs then used two transient Actors, committed a filter, cancelled one drag with Escape without history and attached B to A on the next drag. After close, toolkit undo, redo and undo restored the expected parent each time. The restored build restarted with only the immediate surface. These runs did not exercise physical keyboard delivery.
+
+Automatic focus return varied. Earlier runs regained main focus. In walk4 all 11 close checks found the main native window unfocused and no routed focus 25 ticks after close. Explicit main activation restored both every time. The owner reproduced this with the title-bar X.
+
+After the fix, two Release runs with a temporary event probe in the full editor restored both native and routed main focus on all 22 close requests without explicit test reactivation. Both drove Ctrl+Z and Ctrl+Y after a drag in Mona. The second also dispatched undo, redo and undo to the main window immediately after close. The expected parent changed at each step. See local logs in `Build/P2history/`. The owner subsequently passed the physical retest in Stage 0.
+
+The separate timed edit matrix, isolated per-host lifetime measurements and mixed-DPI coverage remain outside this pilot result.
 
 ### Stage 4: Decide and publish
 
-- [ ] Retain traces under `Build/MonaP2/<revision>/<scene>/<workload>/<pair>/<host>/` or a retrievable artifact store. Include the manifest, baseline, fixture identity, native event and present records, frame and memory series, failures and rerun reasons. Publish a concise result table here with revision, host order, counts, both ranks, allowances and trace locations.
-- [ ] Classify each gap as invalid capture, repeatable regression, environment sensitivity or unresolved. Recheck paired runs after fixing invalid captures. Keep unexplained misses visible even if pooled results pass. Report first-use spikes, 1k range tails and 10k run variability against the P1 observations.
-- [ ] Record the owner's explicit pass or hold. Pass requires the walkthrough, verified fallback, complete comparable metrics within the agreed limits and clean interaction and lifetime checks. Missing evidence, persistent misses or an unapproved result keep M0 on hold. Record the affected case, next investigation and retest owner.
-- [ ] Update the [roadmap](../Roadmaps/MonaRetainedEditorUI.md#milestones). A pass permits starting M1 Details. Keep ImGui as the docked default until [adoption and retirement](../Roadmaps/MonaRetainedEditorUI.md#panel-adoption-and-retirement) are independently justified in the intended workspace.
+- [x] Record the owner's final pass for the pilot. The uncapped mean frame difference was about 0.05 ms in both measured scenes. The focus and history fixes passed physical retest. No further Outliner tuning or standalone benchmark work is required for M1.
+- [x] Transfer adoption checks to [M2 Editor Workspace](../Roadmaps/MonaRetainedEditorUI.md#p2-window-acceptance). Before switching defaults, compare equal usable panel sizes with the same viewport and a both-closed memory control. Measure the four metrics above, separate cold and steady use, and revisit repeated scroll, range selection, edits and drag under load. Verify focus, mixed DPI, PIE transitions, lifetime and rollback in the docked workspace. Preserve ImGui until the [retirement criteria](../Roadmaps/MonaRetainedEditorUI.md#panel-adoption-and-retirement) are met.

@@ -39,6 +39,7 @@
 #include "Thumbnail/AssetThumbnailPool.h"
 #include "Icons/FontAwesomeIcons.h"
 #include "MonaImGui.h"
+#include "MonaImGuiCommands.h"
 #include "Misc/Paths.h"
 #include "Project/Project.h"
 #include "Misc/Version.h"
@@ -683,8 +684,11 @@ namespace Durin::MainFrame
 				const auto RedoDescription = bCanRedo ? ActiveWorkspace->GetRedoDescription() : std::string{};
 				const std::string UndoLabel = UndoDescription.empty() ? "Undo" : std::format("Undo {}", UndoDescription);
 				const std::string RedoLabel = RedoDescription.empty() ? "Redo" : std::format("Redo {}", RedoDescription);
-				if (ImGui::MenuItem(UndoLabel.c_str(), "Ctrl+Z", false, bCanUndo)) ActiveWorkspace->Undo();
-				if (ImGui::MenuItem(RedoLabel.c_str(), "Ctrl+Y", false, bCanRedo)) ActiveWorkspace->Redo();
+				const auto* History = ActiveWorkspace ? &ActiveWorkspace->GetHistoryCommands() : nullptr;
+				if (ImGui::MenuItem(UndoLabel.c_str(), History ? MonaImGui::GetCommandShortcut(History->Undo) : nullptr, false, bCanUndo))
+					History->Actions->TryExecuteAction(History->Undo);
+				if (ImGui::MenuItem(RedoLabel.c_str(), History ? MonaImGui::GetCommandShortcut(History->Redo) : nullptr, false, bCanRedo))
+					History->Actions->TryExecuteAction(History->Redo);
 				ImGui::Separator();
 				ImGui::MenuItem("Plugins...", nullptr, &ViewState.bPluginsOpen);
                 if (ImGui::MenuItem("Editor Preferences...")) FEditorSettingsRegistry::Get().RequestOpen("editor.appearance");
@@ -968,10 +972,11 @@ namespace Durin::MainFrame
 					ContentBrowserTool.RequestFocus();
 				}
 			}
-			if (ActiveWorkspace && IO.KeyCtrl && !IO.WantTextInput)
+			if (ActiveWorkspace && !IO.WantTextInput && !ImGui::GetDragDropPayload())
 			{
-				if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) ActiveWorkspace->Undo();
-				if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) ActiveWorkspace->Redo();
+				const auto& History = ActiveWorkspace->GetHistoryCommands();
+				if (MonaImGui::IsCommandPressed(History.Undo)) History.Actions->TryExecuteAction(History.Undo);
+				else if (MonaImGui::IsCommandPressed(History.Redo)) History.Actions->TryExecuteAction(History.Redo);
 			}
 			if (!bCustomTitleBar && ImGui::BeginMenuBar())
 			{

@@ -18,6 +18,7 @@
 #include "NativeTestSupport.h"
 #include "Actors/EditorActorSubsystem.h"
 #include "Editor/EditorEngine.h"
+#include "Editor/EditorHistoryCommands.h"
 #include "Rendering/MonaSurface.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Engine/Actor.h"
@@ -504,6 +505,42 @@ namespace Durin::LevelEditor
 			EXPECT_TRUE(Actor->IsHidden());
 			Press(EKey::H, EKeyModFlags::Control);
 			EXPECT_FALSE(Actor->IsHidden());
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, WorkspaceHistoryYieldsToTextAndIgnoresRepeat)
+		{
+			auto* Actor = Context.GetLevel()->SpawnActor<AActor>("Target");
+			ASSERT_TRUE(Actor);
+			Context.GetMutableSelectionSet().SelectActor(Actor);
+			auto* History = Editor.GetTransactions();
+			FEditorHistoryCommands Workspace({[&] { EXPECT_TRUE(History->Undo()); }, [&] { return History->CanUndo(); }},
+				{[&] { EXPECT_TRUE(History->Redo()); }, [&] { return History->CanRedo(); }});
+			Commands->WorkspaceCommands = Workspace.Actions;
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			constexpr auto Ctrl = EKeyModFlags::Control;
+			PressKey(EKey::H);
+			ASSERT_TRUE(Actor->IsHidden());
+			PressKey(EKey::F, Ctrl);
+			auto Search = Panel->GetSearch();
+			ASSERT_TRUE(Search->HasFocus());
+			Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'x'});
+			PressKey(EKey::Z, Ctrl);
+			EXPECT_TRUE(Search->GetDraft().empty());
+			PressKey(EKey::Z, Ctrl);
+			EXPECT_TRUE(Actor->IsHidden());
+			PressKey(EKey::Y, Ctrl);
+			EXPECT_EQ(Search->GetDraft(), "x");
+			PressKey(EKey::Escape);
+			ASSERT_TRUE(Panel->GetTree()->HasFocus());
+			Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Z, .Mods = Ctrl, .bRepeat = true});
+			EXPECT_TRUE(Actor->IsHidden());
+			PressKey(EKey::Z, Ctrl);
+			EXPECT_FALSE(Actor->IsHidden());
+			EXPECT_TRUE(History->CanRedo());
+			PressKey(EKey::Y, Ctrl);
+			EXPECT_TRUE(Actor->IsHidden());
+			EXPECT_FALSE(History->CanRedo());
 		}
 
 		TEST_F(FMonaWorldOutlinerTests, ImmediateRenameUpdatesMonaAndSharesActorHistory)

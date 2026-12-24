@@ -357,9 +357,14 @@ namespace Durin::Mona
 			return;
 		}
 
+		// Restore the surviving owner only when the closing hierarchy owns native focus.
+		const auto Focused = GetFocusedWindow();
+		const auto Parent = InWindow->GetParentWindow();
 		std::vector<std::shared_ptr<MWindow>> NewlyQueuedWindows;
 		QueueWindowHierarchyForDestroy(InWindow, WindowDestroyQueue, NewlyQueuedWindows);
 
+		const bool bRestoreFocus = Parent && Focused && Focused->IsFocused()
+			&& std::ranges::any_of(NewlyQueuedWindows, [&](const auto& Window) { return Window->GetNativeWindow() == Focused; });
 		for (const std::shared_ptr<MWindow>& WindowToDestroy : NewlyQueuedWindows)
 		{
 			if (auto Native = WindowToDestroy->GetNativeWindow())
@@ -373,11 +378,17 @@ namespace Durin::Mona
 				Node.mapped()->Root.CancelInteraction();
 			if (Renderer) Renderer->OnWindowDestroyed(WindowToDestroy);
 		}
+		if (bRestoreFocus && !GetFocusedWindow() && !std::ranges::contains(WindowDestroyQueue, Parent))
+		{
+			if (auto Native = Parent->GetNativeWindow(); Native && Native->IsVisible() && !Native->IsMinimized())
+				Native->Focus();
+		}
 	}
 
 	auto FMonaApplication::CloseAllWindowsImmediately() -> void
 	{
-		const std::vector<std::shared_ptr<MWindow>> WindowsToDestroy(Windows.rbegin(), Windows.rend());
+		// Queue owners with their children so shutdown never reactivates a closing parent.
+		const auto WindowsToDestroy = Windows;
 		for (const std::shared_ptr<MWindow>& Window : WindowsToDestroy)
 		{
 			RequestDestroyWindow(Window);

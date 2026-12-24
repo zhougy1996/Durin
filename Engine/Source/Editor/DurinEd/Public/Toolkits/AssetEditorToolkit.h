@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "DurinEdAPI.h"
+#include "Editor/EditorHistoryCommands.h"
 #include "Toolkits/AssetEditorTypes.h"
 #include "AssetDefinition/AssetOpenTypes.h"
 #include "DObject/WeakObjectPtr.h"
@@ -93,6 +94,7 @@ namespace Durin
 		auto GetOwningAssetEditor() const -> DAssetEditor* { return OwningAssetEditor.Get(); }
 		DURINED_API auto CanSaveCurrent() const -> bool;
 		DURINED_API auto SaveCurrent() -> bool;
+		auto GetHistoryCommands() const -> const FEditorHistoryCommands& { return HistoryCommands; }
 		auto CanUndo() const -> bool { return IsEditorOpen() && !IsReadOnly() && OnCanUndo(); }
 		auto CanRedo() const -> bool { return IsEditorOpen() && !IsReadOnly() && OnCanRedo(); }
 		auto Undo() -> bool { return ExecuteEditorCommand([&] { return OnUndo(); }); }
@@ -151,6 +153,7 @@ namespace Durin
 		auto NotifyHostCloseAborted() -> void;
 		auto ClearPendingClose() -> void;
 		DURINED_API auto ExecuteEditorCommand(const std::function<bool()>& Command) -> bool;
+		FEditorHistoryCommands HistoryCommands;
 		TStrongObjectPtr<DAssetEditor> OwningAssetEditor;
 		std::vector<TStrongObjectPtr<DObject>> EditingAssets;
 		FObjectKey ActiveAsset;

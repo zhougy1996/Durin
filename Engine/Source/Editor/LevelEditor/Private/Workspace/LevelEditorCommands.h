@@ -39,6 +39,7 @@ namespace Durin::LevelEditor
 	{
 		FMonaInputBindingManager Bindings;
 		FPlayWorldBindings Play{Bindings};
+		std::weak_ptr<const FMonaUICommandList> WorkspaceCommands;
 		FMonaUICommandList Viewport;
 		FMonaUICommandList Outliner;
 		FMonaUICommand Translate, Rotate, Scale, Cancel, InsertElement;

@@ -114,6 +114,8 @@ Each toolkit owns one [FLevelEditorCommands](../../../../Engine/Source/Editor/Le
 
 The retained tree has a [command list](../../../Runtime/Application/MonaWidgets.md#command-lists) with the panel as its enclosing scope. Search and toolbar commands belong to the panel. Only the focused tree imports framing, rename, visibility and Actor edit shortcuts. Framing checks the projection and requests reveal. Text entry keeps priority.
 
+The panel inherits the owning toolkit's [history commands](../../../../Engine/Source/Editor/DurinEd/Public/Editor/EditorHistoryCommands.h). Ctrl+Z and Ctrl+Y invoke the same workspace undo and redo actions as the main menu and ImGui shortcuts. A focused text editor consumes its own history keys even with an empty text history. Active drag operations suppress workspace shortcuts.
+
 Check `IsCurrentLevel` at input time, including after Details settles an edit. A PIE transition or level switch can invalidate the displayed world before the toolkit refreshes. External picks update highlights without writing selection back or clearing the selected component. If removal silently retires the cursor, use the surviving primary Actor.
 
 ### Outliner visibility

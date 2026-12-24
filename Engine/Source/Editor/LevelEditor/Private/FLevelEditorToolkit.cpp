@@ -181,6 +181,7 @@ namespace Durin::LevelEditor
 		auto FocusActor = [this](const AActor* Actor) { SceneViewportPanel->FocusActor(Actor); };
 		Commands = std::make_shared<FLevelEditorCommands>(*Context, FocusActor, [this] { return RequestDeactivate(); },
 			[this](std::string_view NewName) { return RenameCurrentLevel(NewName); });
+		Commands->WorkspaceCommands = GetHistoryCommands().Actions;
 		auto SceneViewport = std::make_unique<FSceneViewportPanel>(*this, *Context, Commands, [this] { return RequestDeactivate(); });
 		SceneViewportPanel = SceneViewport.get();
 		WorkspaceSettings.ApplyTo(*SceneViewportPanel);

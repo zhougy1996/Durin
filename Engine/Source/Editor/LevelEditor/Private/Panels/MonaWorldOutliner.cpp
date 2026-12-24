@@ -113,8 +113,11 @@ namespace Durin::LevelEditor
 		class MOutlinerRoot final : public MVerticalBox
 		{
 		public:
+			explicit MOutlinerRoot(std::weak_ptr<const FMonaUICommandList> Workspace)
+				: PanelCommands(std::make_shared<FMonaUICommandList>(std::move(Workspace))) {}
+
 			std::weak_ptr<MTreeView> Tree;
-			std::shared_ptr<FMonaUICommandList> PanelCommands = std::make_shared<FMonaUICommandList>();
+			std::shared_ptr<FMonaUICommandList> PanelCommands;
 			FMonaUICommandList TreeCommands{PanelCommands};
 
 			auto Button(const char* Label, const FMonaUICommand& Command) -> std::shared_ptr<MButton>
@@ -152,7 +155,7 @@ namespace Durin::LevelEditor
 		std::string LevelName;
 		std::weak_ptr<const FMonaTreeItemsSource> Previous;
 
-		std::shared_ptr<MOutlinerRoot> Root = std::make_shared<MOutlinerRoot>();
+		std::shared_ptr<MOutlinerRoot> Root;
 		std::shared_ptr<MModalLayer> Menu = std::make_shared<MModalLayer>();
 		FOutlinerActorTargets Targets;
 		std::weak_ptr<MEditableText> TypeSearch;
@@ -306,6 +309,7 @@ namespace Durin::LevelEditor
 		auto Build(FMonaWorldOutliner& Owner, const FLevelEditorCommands& Commands) -> std::shared_ptr<MWidget>
 		{
 			const auto Weak = weak_from_this();
+			Root = std::make_shared<MOutlinerRoot>(Commands.WorkspaceCommands);
 			Tree = std::make_shared<MTreeView>(28.f, nullptr, [Weak, &Owner](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled)
 				-> std::shared_ptr<MWidget> {
 				auto Self = Weak.lock();

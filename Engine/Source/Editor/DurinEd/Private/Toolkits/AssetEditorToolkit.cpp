@@ -15,7 +15,12 @@
 
 namespace Durin
 {
-	FAssetEditorToolkit::FAssetEditorToolkit() = default;
+	FAssetEditorToolkit::FAssetEditorToolkit()
+		: HistoryCommands({[this] { Undo(); }, [this] { return CanUndo(); }},
+			{[this] { Redo(); }, [this] { return CanRedo(); }})
+	{
+	}
+
 	FAssetEditorToolkit::~FAssetEditorToolkit() = default;
 
 	auto FAssetEditorToolkit::GetEditorInstance() const -> IAssetEditorInstance*
