@@ -4779,6 +4779,49 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Done.GetState(), ERHIGPUSubmissionState::Pending);
 	}
 
+	TEST(FRHICommandListTests, SharedReadEligibilityMatchesForkAndJoinCreation)
+	{
+		constexpr auto G = ERHIPipeline::Graphics;
+		constexpr auto All = ERHIPipeline::All;
+		auto Queues = CommandListQueues(true);
+		Queues.Graphics = {7};
+		Queues.Compute = {13};
+		Queues.bResourceHandoffs = true;
+		EXPECT_FALSE(Queues.SupportsSharedResourceReads());
+		Queues.Queues.push_back({.Id = Queues.Compute, .OwnershipDomain = 3});
+		EXPECT_FALSE(Queues.SupportsSharedResourceReads());
+		Queues.Queues.push_back({.Id = Queues.Graphics, .OwnershipDomain = 3});
+		ASSERT_TRUE(Queues.SupportsSharedResourceReads());
+
+		constexpr auto Shader = ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead;
+		constexpr auto Uniform = ERHIAccess::GraphicsUniformRead | ERHIAccess::ComputeUniformRead;
+		constexpr auto Write = ERHIAccess::TransferWrite;
+		auto Buffer = MakeRefCount<FTestBuffer>(64, EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy
+			| EBufferUsageFlags::ShaderResource | EBufferUsageFlags::UniformBuffer | EBufferUsageFlags::VertexBuffer);
+		const auto Check = [&](ERHIAccess Access, bool bExpected) {
+			SCOPED_TRACE(uint32(Access));
+			EXPECT_EQ(IsRHISharedReadAccess(Access), bExpected);
+			FRHITransitionDesc Fork{G, All, {FRHITransitionInfo::Whole(Buffer.GetReference(), Write, Access)}};
+			FRHITransitionDesc Join{All, G, {FRHITransitionInfo::Whole(Buffer.GetReference(), Access, Write)}};
+			EXPECT_EQ(Fork.IsSupported(Queues), bExpected);
+			EXPECT_EQ(Join.IsSupported(Queues), bExpected);
+			Fork.bAllowAsyncCompute = false;
+			EXPECT_FALSE(Fork.IsSupported(Queues));
+		};
+		for (auto Access : {Shader, Uniform, ERHIAccess::TransferRead}) Check(Access, true);
+		for (auto Access : {ERHIAccess::ComputeShaderRead, Shader | Uniform, Shader | ERHIAccess::VertexBufferRead, Write})
+			Check(Access, false);
+
+		Queues.bResourceHandoffs = false;
+		EXPECT_FALSE(Queues.SupportsSharedResourceReads());
+		Queues.bResourceHandoffs = true;
+		Queues.bIndependentCompute = false;
+		EXPECT_FALSE(Queues.SupportsSharedResourceReads());
+		Queues.bIndependentCompute = true;
+		Queues.Compute = Queues.Graphics;
+		EXPECT_FALSE(Queues.SupportsSharedResourceReads());
+	}
+
 	TEST(FRHICommandListTests, ResourceHandoffMasksRequireSharedReadOwnership)
 	{
 		constexpr auto G = ERHIPipeline::Graphics;
@@ -4793,6 +4836,7 @@ namespace Durin::RHICommandListTest
 		for (uint32 Family : {0u, 1u})
 		{
 			Queues.Queues.back().OwnershipDomain = Family;
+			EXPECT_EQ(Queues.SupportsSharedResourceReads(), Family == 0);
 			FIndirectTestRHI Device(Queues);
 			for (auto Source : {G, C})
 			{

@@ -94,6 +94,11 @@ Extraction slots and GPU completion do not update access.
   graphics and compute shader read, or combined graphics and compute
   uniform read. The join must preserve contents. Exclusive cross-family
   storage cannot have two simultaneous owners. Reject `All` to `All`.
+  Before a backing exists, `FRHIQueueCapabilities::SupportsSharedResourceReads`
+  checks the queue topology and resource handoff capability.
+  `IsRHISharedReadAccess` checks the complete proposed access union.
+  Creation still validates the descriptor, resource usage and backend
+  restrictions. Execution-only edges have their own capability check.
 - With empty `Infos`, a device advertising `bExecutionTransitions` accepts
   unequal logical masks drawn from `Graphics`, `AsyncCompute` and `All`.
   The factory resolves both masks to graphics on a shared queue or when

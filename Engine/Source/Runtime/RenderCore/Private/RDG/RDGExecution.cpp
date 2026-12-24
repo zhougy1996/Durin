@@ -130,38 +130,27 @@ namespace Durin
 		// Exception cleanup must not return a pool slot twice, even if Release threw.
 		std::vector<bool> Returned;
 		std::shared_ptr<FRDGAllocationRetirement> Retirement;
-		const FRHIQueueCapabilities* Queues = nullptr;
-		bool bExplicitSubmissions = false;
-		bool bAsync = false;
 		using FTransitions = std::vector<std::shared_ptr<FRHITransition>>;
 		FTransitions Begins;
 		std::vector<FTransitions> Ends;
-
-		// Compilation may select async work that this execution runs on graphics.
-		static auto ResolvePipeline(std::optional<ERDGQueueAssignment> Queue, bool bAllowAsync) -> ERHIPipeline
-		{
-			const auto Requested = Queue == ERDGQueueAssignment::AsyncCompute
-				? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
-			return ResolveRHIPipelines(Requested, bAllowAsync);
-		}
-
-		auto Pipeline(std::optional<ERDGQueueAssignment> Queue) const -> ERHIPipeline
-		{
-			return ResolvePipeline(Queue, bAsync);
-		}
-
-		auto PhysicalQueue(ERDGQueueAssignment Queue) const -> FRHIQueueId
-		{
-			return Pipeline(Queue) == ERHIPipeline::AsyncCompute ? Queues->Compute : Queues->Graphics;
-		}
-
-		bool UsesResourceEdge(const FRDGExecutionPlan& Plan, const FRDGResourceHandoff& Handoff) const
-		{
-			if (Pipeline(Handoff.SourceQueue) != Pipeline(Plan.Batches[Handoff.Consumer.Index].Queue)) return true;
-			return Queues && Queues->bSplitBarriers && Handoff.ProducerCount == 1
-				&& Plan.Batches[Handoff.ProducerStorage.front().Index].Queue == Handoff.SourceQueue;
-		}
 	};
+
+	auto FQueuePolicy::LogicalPipeline(ERDGQueueAssignment Queue) -> ERHIPipeline
+	{
+		return Queue == ERDGQueueAssignment::AsyncCompute ? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
+	}
+
+	auto FQueuePolicy::Pipeline(ERDGQueueAssignment Queue) const -> ERHIPipeline
+	{
+		return ResolveRHIPipelines(LogicalPipeline(Queue), IsAsync());
+	}
+
+	bool FQueuePolicy::UsesResourceEdge(const FRDGExecutionPlan& Plan, const FRDGResourceHandoff& Handoff) const
+	{
+		if (Pipeline(Handoff.SourceQueue) != Pipeline(Plan.Batches[Handoff.Consumer.Index].Queue)) return true;
+		return bSplitBarriers && Handoff.ProducerCount == 1
+			&& Plan.Batches[Handoff.ProducerStorage.front().Index].Queue == Handoff.SourceQueue;
+	}
 
 	auto FRDGBuilder::Execute(FRHICommandListImmediate& CommandList,
 		Durin::FRDGResourceAllocator* Allocator) noexcept -> void try
@@ -169,7 +158,7 @@ namespace Durin
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Execute");
 		RequireBuilding();
 		State->Lifecycle = ERDGBuilderState::Compiling;
-		const auto CompiledGraph = Compile();
+		const auto CompiledGraph = Compile(GDynamicRHI ? &GDynamicRHI->RHIGetQueueCapabilities() : nullptr, Allocator);
 		WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Execute);
 		requiref(CompiledGraph, "RDG compilation failed: {}", CompiledGraph.error());
 		State->Lifecycle = ERDGBuilderState::Preparing;
@@ -293,15 +282,8 @@ namespace Durin
 		auto& Backings = State->Execution.Backings;
 		Backings.resize(State->Compiled->Resources.size());
 		Context.Returned.resize(Backings.size());
-		Context.Queues = GDynamicRHI ? &GDynamicRHI->RHIGetQueueCapabilities() : nullptr;
-		Context.bExplicitSubmissions = Context.Queues && !Context.Queues->Queues.empty();
-		Context.bAsync = State->Options.bEnableAsyncCompute && Context.bExplicitSubmissions
-			&& Context.Queues->HasIndependentComputeQueue()
-			&& Context.Queues->bExecutionTransitions && Context.Queues->bResourceHandoffs
-			&& (State->Compiled->AllocationRequests.empty() || (Allocator && Allocator->SupportsAsyncCompute()));
-		if (Context.bExplicitSubmissions) State->Execution.GraphicsQueue = Context.PhysicalQueue(ERDGQueueAssignment::Graphics);
-		if (Context.bAsync) State->Execution.IndependentComputeQueue = Context.PhysicalQueue(ERDGQueueAssignment::AsyncCompute);
-		if (Context.bAsync && !State->Compiled->AllocationRequests.empty())
+		const auto& Queues = State->Compiled->Queues;
+		if (Queues.IsAsync() && !State->Compiled->AllocationRequests.empty())
 			Context.Retirement = std::make_shared<FRDGAllocationRetirement>();
 		for (const auto& [Physical, Index] : State->ExternalResources)
 		{
@@ -328,26 +310,27 @@ namespace Durin
 			Bits[Handoff.TransitionIndex] = true;
 		};
 		for (const auto& Handoff : Plan.Handoffs)
-			if (Context.UsesResourceEdge(Plan, Handoff)) Lower(Handoff);
+			if (Queues.UsesResourceEdge(Plan, Handoff)) Lower(Handoff);
 		Context.Ends.resize(Plan.Batches.size());
-		if (Context.bExplicitSubmissions) State->Execution.SubmissionSyncPoints.resize(Plan.Batches.size());
+		if (Queues.Graphics.has_value()) State->Execution.SubmissionSyncPoints.resize(Plan.Batches.size());
 	}
 
 	auto FRDGBuilder::PrepareHandoffs(FExecutionContext& Context, const FRDGSubmissionBatch* Producer) -> void
 	{
 		const auto& Plan = State->Compiled->ExecutionPlan;
+		const auto& Queues = State->Compiled->Queues;
 		Context.Begins.clear();
-		if (!Producer && !Context.bAsync) return;
+		if (!Producer && !Queues.IsAsync()) return;
 		const auto Source = Producer ? Producer->Queue : ERDGQueueAssignment::Graphics;
 		for (const auto& Edge : Producer ? Producer->Transitions : Plan.InitialTransitions)
 		{
 			const auto& Consumer = Plan.Batches[Edge.Consumer.Index];
-			FRHITransitionDesc Desc{Context.Pipeline(Source), Context.Pipeline(Consumer.Queue)};
+			FRHITransitionDesc Desc{Queues.Pipeline(Source), Queues.Pipeline(Consumer.Queue)};
 			Desc.Infos.reserve(Edge.HandoffIndices.size());
 			for (uint32 Index : Edge.HandoffIndices)
 			{
 				const auto& Handoff = Plan.Handoffs[Index];
-				if (!Context.UsesResourceEdge(Plan, Handoff)) continue;
+				if (!Queues.UsesResourceEdge(Plan, Handoff)) continue;
 				AcquireResource(Context, Handoff.ResourceId);
 				const auto& Backing = State->Execution.Backings[Handoff.ResourceId];
 				const auto& Barriers = Consumer.Type == ERDGSubmissionBatchType::Epilogue
@@ -361,13 +344,13 @@ namespace Durin
 				// A local resource fallback stays in its original prologue. A
 				// pure logical dependency still needs execution ordering on graphics.
 				if (Source == Consumer.Queue || !Edge.HandoffIndices.empty()
-					|| !Context.Queues || !Context.Queues->bExecutionTransitions) continue;
+					|| !Queues.bExecutionTransitions) continue;
 				// Only a pure execution edge can use the compiler's coverage proof.
 				// Collapsed queues still need the local execution barrier.
-				if (Context.bAsync && Edge.CoveredBy) continue;
-				Desc.SrcPipelines = FExecutionContext::ResolvePipeline(Source, true);
-				Desc.DstPipelines = FExecutionContext::ResolvePipeline(Consumer.Queue, true);
-				Desc.bAllowAsyncCompute = Context.bAsync;
+				if (Queues.IsAsync() && Edge.CoveredBy) continue;
+				Desc.SrcPipelines = FQueuePolicy::LogicalPipeline(Source);
+				Desc.DstPipelines = FQueuePolicy::LogicalPipeline(Consumer.Queue);
+				Desc.bAllowAsyncCompute = Queues.IsAsync();
 			}
 			auto Transition = GDynamicRHI->RHICreateTransition(std::move(Desc));
 			requiref(Transition, "RDG transition creation failed for consumer batch {}.", Edge.Consumer.Index);
@@ -546,7 +529,7 @@ namespace Durin
 			for (uint32 Id : State->Compiled->ExecutionPlan.PassResourceEvents[Index].Acquire)
 				if (!PreambleAcquires.contains(Id)) RecordAcquire(Commands, Id);
 		};
-		auto RecordOwnedPassCommands = [Storage = State.get(), bAsync = Context.bAsync, RecordBarriers
+		auto RecordOwnedPassCommands = [Storage = State.get(), RecordBarriers
 #if !DURIN_BUILD_SHIPPING
 			, Graph
 #endif
@@ -557,8 +540,7 @@ namespace Durin
 			const FRDGPassResources Resources(*Storage, PassIndex);
 			const FRDGRecordingScope Scope(PassCommands, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
 			if (Pass.Type == ERDGPassType::Compute)
-				PassCommands.SwitchPipeline(FExecutionContext::ResolvePipeline(
-					Storage->Compiled->ScheduledQueues[Pass.DeclarationIndex], bAsync));
+				PassCommands.SwitchPipeline(Storage->Compiled->Queues.Pipeline(*Storage->Compiled->ScheduledQueues[Pass.DeclarationIndex]));
 			else if (Pass.Type == ERDGPassType::Copy) PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
 			if (Pass.bRaster)
 			{
@@ -629,11 +611,12 @@ namespace Durin
 				ScheduledEnd = End;
 			}
 		};
+		const auto& Queues = State->Compiled->Queues;
 		PrepareHandoffs(Context, nullptr);
 		if (!Context.Begins.empty())
 		{
 			CommandList.SwitchPipeline(ERHIPipeline::Graphics);
-			CommandList.BeginGPUSubmission({.Queue = Context.Queues->Graphics});
+			CommandList.BeginGPUSubmission({.Queue = *Queues.Graphics});
 			const auto& Plan = State->Compiled->ExecutionPlan;
 			for (const auto& Edge : Plan.InitialTransitions)
 				for (uint32 Index : Edge.HandoffIndices)
@@ -644,7 +627,7 @@ namespace Durin
 			for (const auto& Transition : Context.Begins) CommandList.BeginTransition(Transition);
 			CommandList.EndGPUSubmission();
 		}
-		const bool bDispatchWhileRecording = Context.bExplicitSubmissions && CommandList.IsRHIThreadEnabled();
+		const bool bDispatchWhileRecording = Queues.Graphics.has_value() && CommandList.IsRHIThreadEnabled();
 		constexpr uint32 MaxBatchesPerDispatch = 8;
 		uint32 BatchesSinceDispatch = 0;
 		bool bDispatchedFirstBatch = false;
@@ -678,10 +661,10 @@ namespace Durin
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.RecordBatch");
 			if (Batch.Type == ERDGSubmissionBatchType::Ordinary) LaunchReady(Batch.FirstPass);
 			PrepareHandoffs(Context, &Batch);
-			if (Context.bExplicitSubmissions)
+			if (Queues.Graphics.has_value())
 			{
 				State->Execution.SubmissionSyncPoints[Batch.Id.Index] =
-					CommandList.BeginGPUSubmission({.Queue = Context.PhysicalQueue(Batch.Queue)});
+					CommandList.BeginGPUSubmission({.Queue = *Queues.QueueInfo(Batch.Queue).PhysicalQueue});
 			}
 			struct FCloseSubmission
 			{
@@ -694,9 +677,9 @@ namespace Durin
 					bEnabled = false;
 				}
 				~FCloseSubmission() { Close(); }
-			} CloseSubmission{CommandList, Context.bExplicitSubmissions};
+			} CloseSubmission{CommandList, Queues.Graphics.has_value()};
 			// Ownership and split ends stay ahead of ordinary pass prologues.
-			CommandList.SwitchPipeline(Context.Pipeline(Batch.Queue));
+			CommandList.SwitchPipeline(Queues.Pipeline(Batch.Queue));
 			FCloseRaster Raster{CommandList};
 			for (auto& Transition : Context.Ends[Batch.Id.Index]) CommandList.EndTransition(std::move(Transition));
 			switch (Batch.Type)

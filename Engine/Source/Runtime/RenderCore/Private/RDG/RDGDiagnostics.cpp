@@ -83,9 +83,7 @@ namespace Durin
 			|| Pass.Index >= State->Passes.size()) return std::nullopt;
 		const auto Scheduled = State->Compiled->ScheduledQueues[Pass.Index];
 		if (!Scheduled) return std::nullopt;
-		const auto& Execution = State->Execution;
-		const bool bIndependent = *Scheduled == ERDGQueueAssignment::AsyncCompute && Execution.IndependentComputeQueue.has_value();
-		return FRDGPassQueueInfo{*Scheduled, bIndependent, bIndependent ? Execution.IndependentComputeQueue : Execution.GraphicsQueue};
+		return State->Compiled->Queues.QueueInfo(*Scheduled);
 	}
 
 	auto FRDGBuilder::GetFinalBarriers() const -> const FRDGBarrierBatch&

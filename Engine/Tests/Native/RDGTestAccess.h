@@ -18,7 +18,8 @@ namespace Durin
 			FRDGAllocationRetirement& Retirement,
 			FRHIGPUSyncPointRef Completion) -> void
 		{ Retirement.Completion = std::move(Completion); }
-		static auto Compile(FRDGBuilder& Builder) -> std::expected<void, std::string>
-		{ return Builder.CompileForTesting(); }
+		static auto Compile(FRDGBuilder& Builder, const FRHIQueueCapabilities* Queues = nullptr,
+			const FRDGResourceAllocator* Allocator = nullptr)
+		{ return Builder.CompileForTesting(Queues, Allocator); }
 	};
 }

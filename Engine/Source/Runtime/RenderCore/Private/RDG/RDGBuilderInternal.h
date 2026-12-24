@@ -45,8 +45,6 @@ namespace Durin
 			std::vector<FRDGResourceBacking> Backings;
 			std::vector<FRDGPassRecording> Recordings;
 			FRDGAllocationStatistics AllocationStatistics;
-			std::optional<FRHIQueueId> GraphicsQueue;
-			std::optional<FRHIQueueId> IndependentComputeQueue;
 			std::vector<FRHIGPUSyncPointRef> SubmissionSyncPoints;
 			uint64 Microseconds = 0;
 		};
@@ -129,6 +127,29 @@ namespace Durin
 		std::unordered_map<uint32, std::string> RootReasons;
 	};
 
+	namespace RDGPrivate
+	{
+		// Freeze only the values used by compilation and recording. No device or allocator borrow.
+		struct FQueuePolicy
+		{
+			EQueueMode Mode = EQueueMode::GraphicsOnly;
+			std::optional<FRHIQueueId> Graphics;
+			FRHIQueueId Compute;
+			bool bSplitBarriers = false;
+			bool bExecutionTransitions = false;
+
+			bool IsAsync() const { return Mode != EQueueMode::GraphicsOnly; }
+			auto QueueInfo(ERDGQueueAssignment Queue) const -> FRDGPassQueueInfo
+			{
+				const bool Independent = IsAsync() && Queue == ERDGQueueAssignment::AsyncCompute;
+				return {Queue, Independent, Independent ? std::optional{Compute} : Graphics};
+			}
+			static auto LogicalPipeline(ERDGQueueAssignment Queue) -> ERHIPipeline;
+			auto Pipeline(ERDGQueueAssignment Queue) const -> ERHIPipeline;
+			bool UsesResourceEdge(const FRDGExecutionPlan& Plan, const FRDGResourceHandoff& Handoff) const;
+		};
+	}
+
 	struct FRDGBuilder::FCompiledState
 	{
 		// Frozen callback and resource access information for one scheduled pass.
@@ -153,6 +174,7 @@ namespace Durin
 		std::vector<std::optional<ERDGQueueAssignment>> ScheduledQueues;
 		RDGPrivate::FRDGSentinelPass ExportPass;
 		FRDGBarrierBatch FinalBarriers;
+		RDGPrivate::FQueuePolicy Queues;
 		FRDGExecutionPlan ExecutionPlan;
 		std::vector<FRDGAllocationRequest> AllocationRequests;
 		std::vector<uint32> AllocationRequestIndices;

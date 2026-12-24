@@ -38,6 +38,9 @@ namespace Durin
 		{
 			return bIndependentCompute && Compute != Graphics;
 		}
+
+		// Topology and handoff support only. Individual backings can have stricter requirements.
+		RHI_API bool SupportsSharedResourceReads() const;
 	};
 
 	// Pending work is never implicitly submitted by an exact completion wait.

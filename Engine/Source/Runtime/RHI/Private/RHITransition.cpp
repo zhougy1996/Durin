@@ -24,6 +24,14 @@ namespace Durin
 	}
 #endif
 
+	bool FRHIQueueCapabilities::SupportsSharedResourceReads() const
+	{
+		if (!bResourceHandoffs || !HasIndependentComputeQueue()) return false;
+		const auto Gfx = std::ranges::find(Queues, Graphics, &FRHIQueueInfo::Id);
+		const auto Async = std::ranges::find(Queues, Compute, &FRHIQueueInfo::Id);
+		return Gfx != Queues.end() && Async != Queues.end() && Gfx->OwnershipDomain == Async->OwnershipDomain;
+	}
+
 	bool FRHITransitionDesc::IsSupported(const FRHIQueueCapabilities& Queues) const
 	{
 		if (Infos.empty())
@@ -35,24 +43,17 @@ namespace Durin
 		const bool Async = bAllowAsyncCompute && Queues.HasIndependentComputeQueue();
 		if (SrcPipelines == DstPipelines)
 			return IsSingleRHIPipeline(SrcPipelines) && ResolveRHIPipelines(SrcPipelines, Async) == SrcPipelines;
-		if (!Queues.bResourceHandoffs || !Async) return false;
-		if (IsSingleRHIPipeline(SrcPipelines) && IsSingleRHIPipeline(DstPipelines)) return true;
+		if (IsSingleRHIPipeline(SrcPipelines) && IsSingleRHIPipeline(DstPipelines))
+			return Queues.bResourceHandoffs && Async;
 
 		// Both roles can share reads only inside one ownership domain.
 		const bool Fork = DstPipelines == ERHIPipeline::All && IsSingleRHIPipeline(SrcPipelines);
 		const bool Join = SrcPipelines == ERHIPipeline::All && IsSingleRHIPipeline(DstPipelines);
-		if (!Fork && !Join) return false;
-		const auto Graphics = std::ranges::find(Queues.Queues, Queues.Graphics, &FRHIQueueInfo::Id);
-		const auto Compute = std::ranges::find(Queues.Queues, Queues.Compute, &FRHIQueueInfo::Id);
-		return Graphics != Queues.Queues.end() && Compute != Queues.Queues.end()
-			&& Graphics->OwnershipDomain == Compute->OwnershipDomain
-			&& std::ranges::all_of(Infos, [Fork](const auto& Info) {
-				if (!Fork && Info.bDiscardTextureContents) return false;
-				const auto Access = Fork ? Info.RequiredAfter : Info.ExpectedBefore;
-				return Access == ERHIAccess::TransferRead
-					|| Access == (ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead)
-					|| Access == (ERHIAccess::GraphicsUniformRead | ERHIAccess::ComputeUniformRead);
-			});
+		if ((!Fork && !Join) || !bAllowAsyncCompute || !Queues.SupportsSharedResourceReads()) return false;
+		return std::ranges::all_of(Infos, [Fork](const auto& Info) {
+			if (!Fork && Info.bDiscardTextureContents) return false;
+			return IsRHISharedReadAccess(Fork ? Info.RequiredAfter : Info.ExpectedBefore);
+		});
 	}
 
 	FRHITransition::FRHITransition(FRHITransitionDesc InDesc, const FRHIQueueCapabilities& Queues)

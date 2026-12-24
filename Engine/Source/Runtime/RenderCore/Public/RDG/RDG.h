@@ -12,6 +12,11 @@
 
 namespace Durin
 {
+	namespace RDGPrivate
+	{
+		enum class EQueueMode : uint8 { GraphicsOnly, Independent, IndependentSharedReads };
+	}
+
 	class FRHICommandList;
 	class FRHIParallelRenderPassInfo;
 	class FRHIBufferUploadData;
@@ -290,9 +295,10 @@ namespace Durin
 		auto WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint WaitPoint) -> void;
 		// Test-only runtime evidence in logical batch order, never a graph-success proof.
 		RENDERCORE_API auto GetSubmissionSyncPoints() const -> std::span<const FRHIGPUSyncPointRef>;
-		auto Compile() -> std::expected<void, std::string>;
+		auto Compile(const FRHIQueueCapabilities* Queues, const FRDGResourceAllocator* Allocator) -> std::expected<void, std::string>;
 		void CollectDiagnostics();
-		RENDERCORE_API auto CompileForTesting() -> std::expected<void, std::string>;
+		RENDERCORE_API auto CompileForTesting(const FRHIQueueCapabilities* Queues,
+			const FRDGResourceAllocator* Allocator) -> std::expected<RDGPrivate::EQueueMode, std::string>;
 		auto Record(FRHICommandListImmediate& CommandList,
 			FRDGResourceAllocator* Allocator) -> void;
 		struct FExecutionContext;

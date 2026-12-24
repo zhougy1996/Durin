@@ -1,4 +1,5 @@
 #include "RDGBuilderInternal.h"
+#include "RHICompletion.h"
 #include "Containers/InlineAllocator.h"
 #include "Misc/Time.h"
 #include "Profiling/Profiling.h"
@@ -1183,8 +1184,6 @@ namespace Durin
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PrepareResourceSchedule");
 		auto& Plan = ExecutionPlan;
-		AllocationRequests = BuildAllocationRequests(
-			Resources, ResourceLifetimes);
 		if (bEnableTransientAliasing)
 			Plan.AliasingHandoffs = PlanTransientAliasing(Resources, Passes,
 				PassToSubmission, FinalBarriers, Plan, AllocationRequests,
@@ -1235,7 +1234,24 @@ namespace Durin
 		}
 	}
 
-	auto FRDGBuilder::Compile() -> FRDGCompileResult
+	static auto ResolveQueuePolicy(const FRHIQueueCapabilities* Queues, bool bEnableAsync,
+		bool bNeedsAllocator, const FRDGResourceAllocator* Allocator) -> FQueuePolicy
+	{
+		FQueuePolicy Policy;
+		if (!Queues) return Policy;
+		Policy.bSplitBarriers = Queues->bSplitBarriers;
+		Policy.bExecutionTransitions = Queues->bExecutionTransitions;
+		if (Queues->Queues.empty()) return Policy;
+		Policy.Graphics = Queues->Graphics;
+		if (!bEnableAsync || !Queues->HasIndependentComputeQueue() || !Queues->bExecutionTransitions
+			|| !Queues->bResourceHandoffs || (bNeedsAllocator && (!Allocator || !Allocator->SupportsAsyncCompute())))
+			return Policy;
+		Policy.Compute = Queues->Compute;
+		Policy.Mode = Queues->SupportsSharedResourceReads() ? EQueueMode::IndependentSharedReads : EQueueMode::Independent;
+		return Policy;
+	}
+
+	auto FRDGBuilder::Compile(const FRHIQueueCapabilities* Queues, const FRDGResourceAllocator* Allocator) -> FRDGCompileResult
 	{
 		WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Compile);
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Compile");
@@ -1329,21 +1345,12 @@ namespace Durin
 					.DeclarationIndex = ScheduledIndex};
 				CompiledPass.bRaster = Pass.Raster.has_value();
 				uint32 BufferUses = 0, TextureUses = 0;
-				const bool bAsync = State->Options.bEnableAsyncCompute && Pass.bAsyncComputeEligible;
-				VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex, bool,
-					FMergeState* MergeState) {
-					auto& Resource = State->Resources[Use.ResourceIndex];
-					check(MergeState);
-					auto& Active = Resource.GetTrackingState(SubresourceIndex).ActiveMerge;
-					MergeAccess(Active, *MergeState, Use, bAsync, Pass.IsSentinel());
-					return true;
-				}, [&](const FSubresourceState& Use, uint32 ReferenceCount, size_t SelectionCount) -> FMergeState* {
-					if (Use.Kind == ERDGResourceKind::Buffer) BufferUses += ReferenceCount;
+				Pass.EnumerateResources([&](uint32 ResourceIndex, ERDGResourceKind Kind, uint32 ReferenceCount) {
+					if (Kind == ERDGResourceKind::Buffer) BufferUses += ReferenceCount;
 					else TextureUses += ReferenceCount;
-					auto& Lifetime = CompiledState->ResourceLifetimes[Use.ResourceIndex];
+					auto& Lifetime = CompiledState->ResourceLifetimes[ResourceIndex];
 					if (Lifetime.IsCulled()) Lifetime.FirstPass = CompiledPassIndex;
 					Lifetime.LastPass = CompiledPassIndex;
-					return SelectionCount > 1 ? State->Root.AllocArray<FMergeState>(SelectionCount) : nullptr;
 				});
 				CompiledPass.Barriers.Reserve(BufferUses, TextureUses);
 				CompiledState->Passes.push_back(std::move(CompiledPass));
@@ -1355,10 +1362,28 @@ namespace Durin
 			for (auto& Finalize : State->BufferFinalizers) Finalize();
 			State->BufferFinalizers.clear();
 
+			CompiledState->AllocationRequests = BuildAllocationRequests(CompiledState->Resources, CompiledState->ResourceLifetimes);
+			CompiledState->Queues = ResolveQueuePolicy(Queues, State->Options.bEnableAsyncCompute,
+				!CompiledState->AllocationRequests.empty(), Allocator);
+
 			const uint32 ScheduledCount = static_cast<uint32>(CompiledState->Passes.size());
 			std::vector<uint32> DeclarationToPass(PassCount, UINT32_MAX);
 			for (uint32 Index = 0; Index < ScheduledCount; ++Index)
-				DeclarationToPass[CompiledState->Passes[Index].DeclarationIndex] = Index;
+			{
+				const auto Declaration = CompiledState->Passes[Index].DeclarationIndex;
+				DeclarationToPass[Declaration] = Index;
+				const auto& Pass = Passes[Declaration];
+				const bool bAsync = State->Options.bEnableAsyncCompute && Pass.bAsyncComputeEligible;
+				VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex, bool, FMergeState* MergeState) {
+					auto& Resource = State->Resources[Use.ResourceIndex];
+					check(MergeState);
+					auto& Active = Resource.GetTrackingState(SubresourceIndex).ActiveMerge;
+					MergeAccess(Active, *MergeState, Use, bAsync, Pass.IsSentinel());
+					return true;
+				}, [&](const FSubresourceState&, uint32, size_t SelectionCount) -> FMergeState* {
+					return SelectionCount > 1 ? State->Root.AllocArray<FMergeState>(SelectionCount) : nullptr;
+				});
+			}
 			auto PassToSubmission = CompiledState->PrepareBarriers(Passes, DeclarationToPass, State->Options);
 			if (!PassToSubmission) return std::unexpected(PassToSubmission.error());
 			CompiledState->PrepareResourceSchedule(*PassToSubmission, State->Options.bEnableTransientAliasing);

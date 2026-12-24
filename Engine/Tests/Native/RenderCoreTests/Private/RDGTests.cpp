@@ -561,6 +561,13 @@ namespace Durin
 		class FTestRDGAllocator final : public FRDGResourceAllocator
 		{
 		public:
+			bool bSupportsAsync = false;
+			mutable uint32 AsyncQueries = 0;
+			bool SupportsAsyncCompute() const override
+			{
+				++AsyncQueries;
+				return bSupportsAsync;
+			}
 			bool bAliasResources = false;
 			uint32 AllocationCount = 0;
 			std::function<void()> OnAllocate;
@@ -6204,6 +6211,49 @@ namespace Durin
 		}
 	}
 
+	TEST_F(FRDGTests, CompileResolvesQueueModeFromRetainedRequestsAndExplicitCapabilities)
+	{
+		using RDGPrivate::EQueueMode;
+		auto Queues = SubmissionQueues(true);
+		Testing::FStubDynamicRHI Device(Queues);
+		TGuardValue<FDynamicRHI*> Override(GDynamicRHI, &Device);
+		FTestRDGAllocator Allocator;
+		const auto Check = [&](const FRHIQueueCapabilities* Caps, bool bRetainTransient, EQueueMode Expected) {
+			FRDGBuilder Graph;
+			Graph.Configure({.bEnablePassCulling = true, .bEnableAsyncCompute = true});
+			const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)}, "Transient");
+			const auto Writer = RDGTest::AddPass(Graph, "Write", ERDGPassType::Compute,
+				RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
+			if (bRetainTransient) Graph.MarkPassRoot(Writer);
+			const auto Compute = RDGTest::AddPass(Graph, "Compute", ERDGPassType::Compute, RDGTest::FEmpty{});
+			Graph.MarkPassRoot(Compute);
+			Graph.SetPassAsyncComputeEligible(Compute);
+			const auto Result = FRDGBuilderTestAccessor::Compile(Graph, Caps, &Allocator);
+			ASSERT_TRUE(Result) << Result.error();
+			EXPECT_EQ(*Result, Expected);
+			EXPECT_EQ(Graph.GetPasses().size(), bRetainTransient ? 2u : 1u);
+			const auto& Plan = Graph.GetExecutionPlan();
+			ASSERT_FALSE(Plan.Batches.empty());
+			EXPECT_EQ(Plan.Batches[bRetainTransient ? 1 : 0].Queue, ERDGQueueAssignment::AsyncCompute);
+			EXPECT_FALSE(Graph.GetPassQueueInfo(Compute));
+			EXPECT_EQ(Allocator.AllocationCount, 0u);
+		};
+		Check(nullptr, false, EQueueMode::GraphicsOnly);
+		Check(&Queues, false, EQueueMode::IndependentSharedReads);
+		EXPECT_EQ(Allocator.AsyncQueries, 0u);
+		Check(&Queues, true, EQueueMode::GraphicsOnly);
+		Allocator.bSupportsAsync = true;
+		Check(&Queues, true, EQueueMode::IndependentSharedReads);
+		EXPECT_EQ(Allocator.AsyncQueries, 2u);
+		Queues.Queues.back().OwnershipDomain = 1;
+		Check(&Queues, false, EQueueMode::Independent);
+		Queues.bExecutionTransitions = false;
+		Check(&Queues, false, EQueueMode::GraphicsOnly);
+		Queues.bExecutionTransitions = true;
+		Queues.bResourceHandoffs = false;
+		Check(&Queues, false, EQueueMode::GraphicsOnly);
+	}
+
 	TEST_F(FRDGTests, PassQueueInfoMatchesRecordedSubmissionsByHandle)
 	{
 		Testing::FStubDynamicRHI RHI(SubmissionQueues(true));
@@ -6227,7 +6277,9 @@ namespace Durin
 			FRDGBuilder Graph, Other;
 			Graph.Configure({.bEnablePassCulling = true, .bEnableAsyncCompute = true});
 			const auto Foreign = RDGTest::AddPass(Other, "Same", ERDGPassType::Compute, RDGTest::FEmpty{});
-			const auto Culled = RDGTest::AddPass(Graph, "Same", ERDGPassType::Compute, RDGTest::FEmpty{});
+			const auto Unused = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)}, "Unused");
+			const auto Culled = RDGTest::AddPass(Graph, "Same", ERDGPassType::Compute,
+				RDGTest::FBuffer{{Unused, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
 			RDGTest::FBuffer GraphicsInputs{};
 			if (bNeedsSerialAllocator)
 			{
@@ -6245,6 +6297,7 @@ namespace Durin
 			Graph.SetPassAsyncComputeEligible(Compute);
 			EXPECT_FALSE(Graph.GetPassQueueInfo(Compute));
 			Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+			EXPECT_EQ(Allocator.AsyncQueries, bNeedsSerialAllocator ? 1u : 0u);
 			EXPECT_FALSE(Graph.GetPassQueueInfo({}));
 			EXPECT_FALSE(Graph.GetPassQueueInfo(Foreign));
 			EXPECT_FALSE(Graph.GetPassQueueInfo(Culled));
@@ -6427,10 +6480,13 @@ namespace Durin
 				BarrierOperations.emplace_back("Acquire");
 			}
 		};
-		for (bool Independent : {false, true})
+		using RDGPrivate::EQueueMode;
+		for (auto Mode : {EQueueMode::GraphicsOnly, EQueueMode::Independent, EQueueMode::IndependentSharedReads})
 		for (bool Events : {false, true})
 		{
+			const bool Independent = Mode != EQueueMode::GraphicsOnly;
 			auto Queues = SubmissionQueues(Independent);
+			if (Mode == EQueueMode::Independent) Queues.Queues.back().OwnershipDomain = 1;
 			Queues.bSplitBarriers = Events;
 			Testing::FStubDynamicRHI RHI(Queues);
 			TGuardValue Override(GDynamicRHI, static_cast<FDynamicRHI*>(&RHI));
@@ -6451,7 +6507,9 @@ namespace Durin
 			const auto Pass = RDGTest::AddPass(Graph, "Read", ERDGPassType::Compute, RDGTest::FBufferPair{
 				{Buffer, 16, 16, ERDGUse::Read, Read}, {Second, 0, 32, ERDGUse::Read, Read}});
 			Graph.SetPassAsyncComputeEligible(Pass);
-			Graph.Execute(Executor.GetImmediateCommandList());
+			FTestRDGAllocator SerialAllocator;
+			Graph.Execute(Executor.GetImmediateCommandList(), &SerialAllocator);
+			EXPECT_EQ(SerialAllocator.AsyncQueries, 0u);
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			ASSERT_TRUE(Graph.GetPassQueueInfo(Pass));
 			EXPECT_EQ(Graph.GetPassQueueInfo(Pass)->bUsesIndependentCompute, Independent);
@@ -7853,7 +7911,7 @@ namespace Durin
 
 	namespace
 	{
-		auto ExpectLimit(const std::expected<void, std::string>& Result, std::string_view Dimension,
+		auto ExpectLimit(const auto& Result, std::string_view Dimension,
 			uint64 Actual, uint64 Limit) -> void
 		{
 			ASSERT_FALSE(Result.has_value());

@@ -79,6 +79,14 @@ namespace Durin
 		return IsSingleRHIPipeline(Pipeline) && (uint8(Mask) & uint8(Pipeline)) != 0;
 	}
 
+	// The shared side of a resource fork or join must match one complete access class.
+	constexpr bool IsRHISharedReadAccess(ERHIAccess Access)
+	{
+		return Access == ERHIAccess::TransferRead
+			|| Access == (ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead)
+			|| Access == (ERHIAccess::GraphicsUniformRead | ERHIAccess::ComputeUniformRead);
+	}
+
 	struct FRHITransitionDesc final
 	{
 		ERHIPipeline SrcPipelines = ERHIPipeline::None;

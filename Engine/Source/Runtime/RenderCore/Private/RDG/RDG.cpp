@@ -281,15 +281,19 @@ namespace Durin
 	auto FRDGBuilder::HasCompiledPlan() const -> bool
 	{ return State->bCompiled; }
 
-	auto FRDGBuilder::CompileForTesting() -> FRDGCompileResult
+	auto FRDGBuilder::CompileForTesting(const FRHIQueueCapabilities* Queues, const FRDGResourceAllocator* Allocator)
+		-> std::expected<RDGPrivate::EQueueMode, std::string>
 	{
 		if (State->Lifecycle != ERDGBuilderState::Building)
 			return std::unexpected("builder consumed");
 		State->Lifecycle = ERDGBuilderState::Compiling;
-		auto Error = Compile();
-		if (Error) State->Lifecycle = ERDGBuilderState::Preparing;
-		else WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Execute);
-		return Error;
+		if (auto Result = Compile(Queues, Allocator); !Result)
+		{
+			WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Execute);
+			return std::unexpected(Result.error());
+		}
+		State->Lifecycle = ERDGBuilderState::Preparing;
+		return State->Compiled->Queues.Mode;
 	}
 
 	auto FRDGBuilder::AllocateParameterStorage(size_t Size,

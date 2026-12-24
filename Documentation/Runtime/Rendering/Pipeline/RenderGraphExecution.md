@@ -43,11 +43,13 @@ Compatible unmanaged reads can share access without pairwise overlap checks. Deb
 Release check overlaps for writes, managed transitions and incompatible texture
 layouts.
 
-After retention and lifetime collection, `RDG.BuildExecutionPlan` runs three
-synchronous stages in order. `RDG.PrepareBarriers` collects transitions, assigns
+After retention and lifetime collection, `RDG.BuildExecutionPlan` finalizes
+deferred buffers, builds allocation requests, resolves the physical queue
+policy and merges compatible reads. Three synchronous stages follow.
+`RDG.PrepareBarriers` collects transitions, assigns
 submission batches, and builds raster intervals, barriers, and queue handoffs.
 `RDG.PrepareResourceSchedule` uses those batch boundaries and final barriers to
-plan allocations, aliasing, and resource acquisition and release.
+plan aliasing, acquisition and release for the same allocation requests.
 `RDG.PrepareRecording` groups eligible passes into parallel pass sets.
 During execution, `RDG.PreparePassResources` measures acquisition of pass backings
 and preparation of declared views and uniform buffers on the render thread.
@@ -140,8 +142,9 @@ histories. Each local state holds per-pipeline access histories during
 dependency analysis. Barrier traversal then reuses that storage for access,
 queue ownership and the most recent user on each queue.
 
-After culling, the forward scheduling loop merges accesses while collecting
-resource lifetimes. Neither operation needs a buffer's byte size. The
+After culling, the forward scheduling loop collects resource lifetimes
+by identity. The merge traversal visits retained passes in compiled order
+once the physical queue policy is known. The
 terminal export reads the parent buffer by identity. Each subresource can share a read mask across passes
 on the same queue, including passes separated by unrelated work. Texture
 shader reads share one layout.
@@ -149,7 +152,7 @@ Buffers can combine shader, uniform, vertex, index and indirect reads. Writes,
 discards, managed transitions, export requests, queue changes and unsupported
 access combinations end the chain for that subresource.
 
-Each local state carries the active merge pointer used during scheduling.
+Each local state carries the active merge pointer used during this traversal.
 
 Each pass resource stores one inline `FMergeState` or a compact array in
 selection order. Mixed ranges visit each resolved subresource once, even when
@@ -446,11 +449,23 @@ requested for a transient resource. Disabling async policy removes these
 queue-only transitions. Logical ownership changes are conservatively ordered;
 they do not claim concurrent cross-queue sharing of one range.
 
+Compilation resolves physical execution once before barrier planning.
+Physical async execution requires graph opt-in, explicit submissions,
+distinct independent queues, execution and resource transition support,
+and either no allocation requests or an allocator that explicitly supports
+async compute. If any requirement fails, both logical roles use graphics.
+External resources and culled transients do not require allocator support.
+A missing device selects implicit graphics without a physical queue ID.
+
+Independent queues can still require exclusive ownership transfers.
+Only queues satisfying the [RHI shared-read requirements](../RHI/RHIResourceTransitions.md#split-transition-contract)
+qualify for shared reads. The policy records eligibility. A queue change
+still ends the current read chain. Recording and pass diagnostics use the
+same compiled queue mapping. Compile-only tests supply capabilities and
+allocator support explicitly and default to implicit graphics.
+
 Before recording workers start, RDG decides which ranges to omit from
-ordinary barriers. Physical async execution requires graph opt-in, distinct
-queues, execution and resource transition support, and either no allocation
-requests or an allocator that explicitly supports async compute. Otherwise
-both roles use graphics. Local splits require event support and a single
+ordinary barriers. Local splits require event support and a single
 producer. Other local ranges stay in the original consumer barrier. Pure
 execution edges can resolve to local execution barriers even when allocator
 policy disables an available compute queue.
