@@ -13,10 +13,46 @@ namespace Durin::VulkanRHI
 		if (Owner && Slot.Size) Owner->Release(Slot);
 	}
 
+	auto FVulkanUniformBufferAdmission::FPage::TryReserve(uint64 Bytes) -> std::optional<uint64>
+	{
+		for (auto It = Free.begin(); It != Free.end(); ++It)
+		{
+			if (It->End - It->Begin < Bytes) continue;
+			const auto Offset = It->Begin;
+			It->Begin += Bytes;
+			if (It->Begin == It->End) Free.erase(It);
+			return Offset;
+		}
+		return {};
+	}
+
+	auto FVulkanUniformBufferAdmission::FPage::Release(FRange Range) -> void
+	{
+		auto Next = std::ranges::lower_bound(Free, Range.Begin, {}, &FRange::Begin);
+		check(Next == Free.end() || Range.End <= Next->Begin);
+		if (Next != Free.begin())
+		{
+			auto& Previous = *std::prev(Next);
+			check(Previous.End <= Range.Begin);
+			if (Previous.End == Range.Begin)
+			{
+				Previous.End = Range.End;
+				if (Next != Free.end() && Previous.End == Next->Begin)
+				{
+					Previous.End = Next->End;
+					Free.erase(Next);
+				}
+				return;
+			}
+		}
+		if (Next != Free.end() && Range.End == Next->Begin) Next->Begin = Range.Begin;
+		else Free.insert(Next, Range);
+	}
+
 	auto FVulkanUniformBufferAdmission::Release(const FSlot& Slot) -> void
 	{
 		std::lock_guard Lock(Mutex);
-		Pages[Slot.Page].Used.erase(Slot.Offset);
+		Pages[Slot.Page].Release({Slot.Offset, Slot.Offset + Slot.Size});
 		FRHIBufferUploadAccounting::RecordBackingAdmission(Slot.Size, 0, false);
 	}
 
@@ -35,21 +71,16 @@ namespace Durin::VulkanRHI
 		for (uint32 Index = 0; Index < Pages.size(); ++Index)
 		{
 			auto& Page = Pages[Index];
-			if (Page.Size < Size) continue;
-			uint64 Offset = 0;
-			for (const auto& [Start, Length] : Page.Used)
-			{
-				if (Size <= Start - Offset) break;
-				Offset = Start + Length;
-			}
-			if (Size > Page.Size - Offset) continue;
-			Page.Used.emplace(Offset, Size);
-			Result->Slot = {Index, Page.Size, Offset, Size};
+			const auto Offset = Page.TryReserve(Size);
+			if (!Offset) continue;
+			Result->Slot = {Index, Page.Size, *Offset, Size};
 			FRHIBufferUploadAccounting::RecordBackingAdmission(Size, 0, true);
 			return Result;
 		}
 		const uint64 PageSize = std::max<uint64>(4ull * 1024 * 1024, Size);
-		Pages.push_back({PageSize, {{0, Size}}});
+		FPage Page{PageSize};
+		if (Size < PageSize) Page.Free.push_back({Size, PageSize});
+		Pages.push_back(std::move(Page));
 		Capacity += PageSize;
 		Result->Slot = {static_cast<uint32>(Pages.size() - 1), PageSize, 0, Size};
 		FRHIBufferUploadAccounting::RecordBackingAdmission(Size, PageSize, true);

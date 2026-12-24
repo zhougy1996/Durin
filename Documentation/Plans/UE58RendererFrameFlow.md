@@ -2,7 +2,7 @@
 
 Summary: Replace per-view mesh preparation with scene-owned static commands, pass-local dynamic builds and dependency-driven frame execution across all Renderer consumers.
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-25
 
 Status: Active
 Completed:
@@ -28,7 +28,9 @@ moved source records to primitives and both destinations into pass-local
 lists. [P1-3c](#stage-7-borrowed-pipeline-id-results) completed the
 ownership migration. [P2](#stage-7-recording-width-and-consumer-results)
 qualified recording width after compaction and measured the remaining waits.
-Final traces, consumer validation and platform gates remain open.
+The [Release frame traces](#stage-7-release-recording-and-uniform-admission)
+isolated contention in Vulkan uniform admission. The platform and matched
+workload gates below remain open.
 
 ## Goal
 
@@ -571,22 +573,22 @@ After Stage 6, apply the [build](../Agents/BuildAndRun.md) and
   by owner and reason. Check the deletion ledger and auxiliary callers.
 - [x] Audit fixed state, minimal pipeline IDs and recording against UE 5.8.0.
   Track implementation separately in the [ordered checklist](#stage-7-mesh-pipeline-state-audit).
-- [ ] Confirm the remaining costs in final runtime traces. Verify allocation
-  frequency, blocked time and recording width in the workloads below.
-  Repeat the deletion check after the final implementation changes.
-- [ ] Validate changed consumers across all workspace projects. Require a final
-  Win64 Editor all build and native test suite because shared scene lifetimes,
-  recording and deleted interfaces affect independently built clients. Verify
-  cooked Game water and activation separately for cooked shader availability.
-  Cover threaded and inline execution, Vulkan output, Metal MRT creation,
-  encoding and fifth-target readback in both modes, plus affected native
-  recording paths. Leave unavailable gates open. Verify translucent continuation,
-  capture scopes, indirect fallback, queue pressure and bounded frame depth.
-- [ ] Record tested revisions, selections, evidence locations and gaps here.
+- [x] Measure Release list width, overlap, publication and draw-count reads,
+  uniform allocation frequency and executor backlog on the static and ISM
+  replays. Repeat the deletion check after the final implementation changes.
+- [ ] Complete the remaining matched workload matrix and obtain quiet-lane
+  timing with scheduler states and bounded application frames.
+- [x] Validate Win64 Engine and Sandbox consumers with the Editor all build
+  and ordinary native suite. Verify cooked Game water and activation
+  separately, threaded and inline Vulkan output, translucent continuation,
+  capture scopes, indirect fallback, queue pressure and frame-depth fences.
+- [ ] Verify Metal MRT creation, encoding, fifth-target readback in both
+  modes and affected native recording paths on macOS.
+- [x] Record tested revisions, selections, evidence locations and gaps here.
   Update [static rendering](../Runtime/Rendering/Scene/StaticMeshRendering.md),
   [resource lifecycle](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md)
   and other affected runtime owners. Reconcile roadmap and outstanding
-  qualifications. Close only after behavior and deletion evidence agree.
+  qualifications. Keep closure conditional on the remaining gates.
 
 #### Stage 7 source audit
 
@@ -2926,3 +2928,141 @@ passed 29 again (`20261224-233850-498471-57296-ctest.log` and
 `20261224-233942-116673-35720-ctest.log`).
 Win64 Debug Game passed all nine MaterialCookGameDrawTests against the
 unchanged P1-3b.2 cooked corpus (`20261224-234031-881044-19304-ctest.log`).
+
+#### Stage 7 Release recording and uniform admission
+
+2026-12-25. Compared `6e471e3cb` (renderer at `cb410fa8e`) with the
+Vulkan admission change in this commit. Win64 Release Editor, Tracy
+off, RTX 3090, eight scheduler workers. Temporary probes adapted
+`FMaterialCustomDataVulkanTests.StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping`.
+One 384 × 192 view or two 192 × 192 views, three populated cascades per
+view, the [same layout](#stage-7-per-pass-static-storage-results) with
+256 static proxies or 1,024 instances. The static replay invalidated
+every third proxy on alternate frames. Expanded runs disabled dynamic
+instancing. The expanded ISM also disabled GPU culling. Omit 30 warmups
+and the final readback from 151 frames per run. Times below are median
+and p95 in µs. No exclusive GPU lane was established. Treat these as
+diagnostics only.
+
+**Scheduling.** UE 5.8.2 `MeshDrawCommands.cpp:1395,1621–1623,1704–1719`
+uses the setup bound then slices the published work. Durin's sampled
+dispatches all saw completed setup. No result here removes the need for
+the gated pending-setup test. Overlap is the sum of child recording spans
+divided by the interval from first start to last end, per family. It
+includes preemption and lock waits. A span covers the child draw loop
+before `FinishRecording`. Delay measures queueing to that loop.
+
+| Final workload | GBuffer commands / children | Median overlap | GBuffer publication | Family submission |
+| --- | ---: | ---: | ---: | ---: |
+| Static merged | 1 / 0 | — | 0 / 0.1 | 732 / 1,161 |
+| Static expanded | 256 / 4 | 3.21 | 121 / 222 | 1,021 / 1,432 |
+| Static expanded repeat | 256 / 4 | 3.24 | 110 / 225 | 1,027 / 1,476 |
+| Static expanded serial | 256 / 0 | — | 0.1 / 0.1 | 1,052 / 1,643 |
+| Static expanded inline RHI | 256 / 4 | 3.00 | 78 / 167 | 1,044 / 1,569 |
+| Static expanded without per-view statistics | 256 / 4 | 3.29 | 106 / 207 | 1,012 / 1,505 |
+| Two static views expanded | 512 / 8 | 2.89 | 5 / 21 | 1,729 / 2,310 |
+| ISM merged indirect | 1 / 0 | — | 0 / 0.1 | 306 / 580 |
+| ISM expanded direct | 1,024 / 8 | 5.56 | 597 / 1,502 | 9,830 / 12,525 |
+| ISM expanded direct repeat | 1,024 / 8 | 6.23 | 992 / 2,543 | 9,768 / 13,965 |
+| ISM expanded direct serial | 1,024 / 0 | — | 0.1 / 0.3 | 9,640 / 11,609 |
+
+All 480 static and 960 direct ISM child lists in the first single-view
+runs were nonempty with 64 and 128 commands respectively. Median launch
+delay was 11.4 and 15.9 µs. Serial work happens before publication.
+The table measures the RenderThread call, including waits, without
+presentation or GPU completion. Keep the worker cap and grain unchanged.
+
+**Attribution.** `ExecuteFamily` read single-view invocation counts before
+and after submission. A temporary try-read fell through to the blocking
+read only on a pending group. No sampled natural read saw one. Static
+expanded p95 was 0.1 / 0.4 µs for entry / exit, direct ISM 0.3 / 1.2 µs.
+Two expanded views used scoped counters (0.2 µs p95 summed per family).
+Telemetry remained enabled even in the statistics-off control.
+In a separate Release RHI test, both delayed-child try-reads saw pending
+work. A requested 5 ms sleep produced first reads of 14,459.7 and
+14,963.3 µs and repeats of 0.5 and 0.7 µs, always two draws. These include
+OS scheduling. Preserve the invocation boundary and the independent
+recording lifetime join in `FinishViews`.
+
+**Vulkan.** UE sets the dynamic offset in `MeshPassProcessor.cpp:1338`
+and allocates short-lived uniform data from aligned temporary blocks
+in `VulkanUniformBuffer.cpp:39–46`. Durin's static-slot path creates
+a 16-byte uniform range per offset. A separate pass timed view setup,
+uniform creation and shader parameter binding. Static merged, expanded
+and direct ISM issued 4, 649 and 4,096 uniform requests per family across
+GBuffer and shadows. For 649 requests the original median sums across
+workers were 248, 19,988 and 167 µs. The reservation lock protected a
+walk of every preceding live slot for every packed append.
+
+The pool now consumes ordered free ranges, including the free tail,
+and coalesces on the last reservation release. Keep original alignment,
+first fit, growth, mapped flush serialization and exact retirement. A
+frame reset would reuse slots while payloads can still reference them.
+With the same probes, summed uniform creation fell to 948 µs for 649
+requests and from 562,344 to 7,057 µs for 4,096. Without per-draw timers,
+static expanded GBuffer publication changed from 3,149 / 5,567 to
+121 / 222 µs and direct ISM from 23,693 / 75,470 to 597 / 1,502 µs.
+The measurements do not separate mutex sleep from useful work.
+
+**Evidence.** Local `Build/Stage7Final/` contains CSVs, RGBA readbacks,
+`summary.csv`, probe sources, `measure.py`, `verify.py` and `delayed.log`.
+`new-` identifies the free-range runs and `-slots` the per-draw probes.
+All 15 paired runs matched per-frame counts, capacities, slice widths
+and final pixels. The harness submits begin/end frames on RenderThread
+without the GameThread frame fence. Peak sampled pending batches reached
+2,793 for two expanded views. Executor wait-duration counters stayed
+zero. Pending batches include queued and in-progress work and cannot
+measure frames ahead. Use the separate frame-sync tests for that bound.
+
+#### Stage 7 workspace acceptance
+
+2026-12-25, Win64. Repeated the Stage 0 deletion ledger across Engine
+source and tests and Sandbox after removing the probes. No renderer
+references remain to the retired source-index joins, prepared geometry
+tables, static preparation header, family collection wrappers or
+`AddParallelRasterPass`. The only `StaticReferences` matches belong to
+CoreDObject reflection fixtures. The original Stage 7 source inventory
+describes its recorded revision.
+
+- The first Debug Editor suite passed 138 of 139 targets. Two assertions
+  in AssetDetailCustomizationTests omitted the three sampler properties
+  added by `21c55034a`. Commit `6e471e3cb` checks suppression of all nine
+  controls and the resource status row. Targeted rerun passed.
+- With probes removed, Release Editor Vulkan passed RHICommandListTests
+  (247), MaterialRenderingVulkanTests (16) and VulkanRHIIntegrationTests
+  (137). Inline RHI also passed all 16 material cases. Logs under
+  `Build/.agent-state/logs/` are `20261225-000811-663958-56916-ctest.log`
+  and `20261225-000859-210339-22200-ctest.log`. Restored the Release
+  preset's Tracy setting to AUTO. Allocation tests cover exact fits,
+  bridge coalescing, retained readers and 16 concurrent nonoverlapping
+  reservations across two pages.
+- Final Debug Editor `build all` and `test all` passed all 139 ordinary
+  targets including SandboxGameplayTests, RenderContractTests,
+  RHIThreadTests, Vulkan integration, scene and material consumers.
+  GoogleTest summaries reported 6,303 passes and nine skips in editor
+  operations, DDC, deployment bootstrap, filesystem and viewport tests.
+  See `20261225-000921-268407-19916-cmake.log` and
+  `20261225-001143-737400-37152-ctest.log`. The RHI queue test counts
+  running and queued work. The EndFrame hold verifies frame N waits for
+  RHI submission N−2 while RenderThread keeps submitting.
+- Debug Game built SandboxGameReceipt. A fresh Sandbox Cook under
+  `Build/Stage7Final/GameCook` included GrayboxStage15, WaterBodiesDemo
+  and DefaultMaterial (16 packages). CookedWaterBodiesDemoVulkanTests
+  passed threaded and inline (`20261225-001452-541102-53632-ctest.log`,
+  `20261225-001629-368845-18952-ctest.log`). MaterialCookGameDrawTests
+  passed nine cases with the separate P1-3b.2 material corpus
+  (`20261225-001505-251226-45240-ctest.log`).
+- The first source Game launch rejected a stale Water plugin inventory.
+  Rebuilt DurinLauncher and SandboxPluginBuild. Both threaded and inline
+  Game then loaded GrayboxStage15 from that Cook, committed BeginPlay and
+  exited successfully after 120 ticks. See
+  `20261225-001547-843865-9540-DurinGame.log` and
+  `20261225-001558-224002-54568-DurinGame.log`. These logs establish
+  activation without a separate timestamp for first presentation.
+- **Open.** Windows cannot run native Metal MRT creation, encoding and
+  fifth-target readback in both modes. The matched shadow matrix still
+  needs mixed winding, masked materials, updated and inactive instances,
+  LOD variation and empty cascades. The direct ISM replay above measures
+  CPU fallback. Rerun representative workloads with scheduler tracing
+  and application frame pacing on an exclusive host before performance
+  acceptance. Keep P7 and P8 open.

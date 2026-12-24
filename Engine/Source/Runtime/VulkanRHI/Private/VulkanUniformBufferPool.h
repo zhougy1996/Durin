@@ -15,6 +15,9 @@ namespace Durin::VulkanRHI
 		struct FSlot { uint32 Page; uint64 PageSize; uint64 Offset; uint64 Size; };
 		struct FReservation
 		{
+			FReservation() = default;
+			FReservation(const FReservation&) = delete;
+			auto operator=(const FReservation&) -> FReservation& = delete;
 			std::shared_ptr<FVulkanUniformBufferAdmission> Owner;
 			FSlot Slot{};
 			VULKANRHI_API ~FReservation();
@@ -23,7 +26,15 @@ namespace Durin::VulkanRHI
 		VULKANRHI_API ~FVulkanUniformBufferAdmission();
 		VULKANRHI_API auto Reserve(uint64 Size) -> std::shared_ptr<FReservation>;
 	private:
-		struct FPage { uint64 Size; std::map<uint64, uint64> Used; };
+		// Sorted, disjoint half-open intervals. A packed page has only its free tail.
+		struct FRange { uint64 Begin, End; };
+		struct FPage
+		{
+			uint64 Size;
+			std::vector<FRange> Free;
+			auto TryReserve(uint64 Bytes) -> std::optional<uint64>;
+			auto Release(FRange Range) -> void;
+		};
 		auto Release(const FSlot& Slot) -> void;
 		std::mutex Mutex;
 		uint64 Alignment;

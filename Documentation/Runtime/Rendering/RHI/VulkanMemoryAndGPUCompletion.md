@@ -187,8 +187,14 @@ allocation failure is terminal. Native page capacity stays charged through
 teardown. Ordinary structured and byte-address buffers use native allocations
 and ordered uploads; there is no separate Storage binding pool or CPU shadow.
 
-`FVulkanUniformBufferAdmission` owns thread-safe interval reservations; each
-reservation contains one slot. `FVulkanUniformBufferPool` synchronizes page
+`FVulkanUniformBufferAdmission` owns thread-safe interval reservations.
+Each page stores ordered, disjoint free ranges. First fit advances the
+start of a range or consumes it exactly. Consecutive allocations from a
+packed page only visit its free tail. Fragmentation can still require a
+scan of the holes. The last shared owner releases one aligned slot and
+merges it with either or both adjacent holes under the admission lock.
+Frame boundaries and command-list completion alone cannot free a slot
+retained by an older submission. `FVulkanUniformBufferPool` synchronizes page
 creation, mapped writes and flushes for concurrent creators and ordered updates.
 `FVulkanUniformBufferBindings` resolves each binding to a page and absolute
 offset while retaining its allocation. Reservation probes are private Vulkan test helpers and are

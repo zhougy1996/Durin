@@ -45,14 +45,37 @@ namespace Durin::VulkanRHI
 		if (!Grown || Grown->Slot.Page == A->Slot.Page) return false;
 		A.reset();
 		auto Reused = Admission->Reserve(512);
-		if (!Reused || Reused->Slot.Offset != 0) return false;
-		Reused.reset(); Tail.reset();
+		if (!Reused || Reused->Slot.Page != 0 || Reused->Slot.Offset != 0) return false;
+		Reused.reset(); Tail.reset(); Grown.reset();
+
+		// Release the middle last to bridge two holes. A retained reference pins the right edge.
+		auto Left = Admission->Reserve(256), Middle = Admission->Reserve(257);
+		auto Right = Admission->Reserve(256), Pin = Admission->Reserve(1);
+		if (Middle->Slot.Size != 512 || Pin->Slot.Offset != 1024) return false;
+		auto Reader = Pin;
+		Left.reset(); Right.reset(); Middle.reset(); Pin.reset();
+		auto Prefix = Admission->Reserve(768), Rest = Admission->Reserve(256);
+		if (Prefix->Slot.Page != 0 || Prefix->Slot.Offset != 0 || Rest->Slot.Offset != 768) return false;
+		auto After = Admission->Reserve(256);
+		if (After->Slot.Offset != 1280) return false;
+		Reader.reset(); After.reset(); Rest.reset(); Prefix.reset();
+		auto Whole = Admission->Reserve(PageSize);
+		if (Whole->Slot.Page != 0 || Whole->Slot.Offset != 0) return false;
+		Whole.reset();
 		std::vector<std::shared_ptr<FVulkanUniformBufferAdmission::FReservation>> Concurrent(16);
 		std::vector<std::thread> Threads;
 		for (size_t Index = 0; Index < Concurrent.size(); ++Index)
 			Threads.emplace_back([&, Index] { Concurrent[Index] = Admission->Reserve(PageSize / 8); });
 		for (auto& Thread : Threads) Thread.join();
-		return std::ranges::count_if(Concurrent, [](const auto& Item) { return bool(Item); }) == 16;
+		std::array<bool, 16> Occupied{};
+		for (const auto& Item : Concurrent)
+		{
+			const auto& Slot = Item->Slot;
+			constexpr auto Chunk = PageSize / 8;
+			if (Slot.Page >= 2 || Slot.Offset >= PageSize || Slot.Offset % Chunk || Slot.Size != Chunk) return false;
+			if (std::exchange(Occupied[Slot.Page * 8 + Slot.Offset / Chunk], true)) return false;
+		}
+		return true;
 	}
 
 	auto PollVulkanGPUTimingForTest(FVulkanDynamicRHI& RHI) -> void

@@ -2,7 +2,7 @@
 
 Summary: Align scene publication, visibility, mesh pass setup and RDG recording with UE 5.8 through one production rendering path.
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-25
 
 Status: Active
 Completed:
@@ -36,8 +36,10 @@ verified overlap and closed P4. Warm static preparation improved on the
 qualification host. First publication and ordered multi-view collection
 remain costly. [P6 acceptance](../Plans/Archive/2026-12/ShadowPreparationOptimization.md#stage-4-final-acceptance-and-handoff)
 covered the earlier cascade and auxiliary paths. Recheck changed consumers.
-[Frame flow replacement](../Plans/UE58RendererFrameFlow.md) now owns P5,
-P7 and structural P8. The two original plans retain separate qualification.
+[Frame flow replacement](../Plans/UE58RendererFrameFlow.md) completed
+receiver consumption and moved recording publication to its consumers.
+P7 and P8 remain open for the outstanding platform and workload checks.
+The two original plans retain separate qualification.
 Stage 0 used UE 5.8.0 CL 53629095. Earlier 5.8.2 CL 56702186 evidence
 remains scoped to its recorded inputs.
 
@@ -113,7 +115,7 @@ and migrate callers together when existing APIs force earlier waits.
   Bounds classification can overlap command caching. Exit when
   relevance selects published commands by index, dynamic gathering feeds pass setup,
   and multi-view visibility has no mandatory per-range joins on RenderThread.
-- [ ] P5: [Receiver command consumption](../Plans/UE58RendererFrameFlow.md).
+- [x] P5: [Receiver command consumption](../Plans/UE58RendererFrameFlow.md).
   After P4, select commands during relevance and consume scene instance ranges
   directly. Exit when no warm receiver enters generic geometry preparation.
 - [x] P6: [Shadow and Remaining Mesh Passes](../Plans/Archive/2026-12/ShadowPreparationOptimization.md).

@@ -4,7 +4,7 @@ Summary: Define RenderCore resource state, deferred C++ cleanup, producer teardo
 
 Modules: RenderCore, Engine, Renderer, MonaImGui
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-25
 
 Scene-owned Primitive/Instance buffer mirrors, upload transactions and native
 recovery follow [Persistent GPU scene storage](../Scene/GPUScene.md).
@@ -157,13 +157,14 @@ next use, preserving the shutdown requirement of an empty registry.
 
 ### Required lifetime boundaries
 
-- Collection, preparation and resolved draw handles belong to one render frame.
-  Source removal invalidates preparation. CPU fact retention does not authorize
-  rendering against removed sources or replaying earlier Uniform contents.
-- CPU preparation and parallel recording tasks must complete before source
-  mutation/replacement/release. View preparation joins its task work; RDG recording
-  waits for outstanding recording tasks on success and failure before returning.
-  These operations remain inside the ordered render-command scope.
+- Pass-local visible commands and dynamic draw storage belong to one render
+  frame. Scene-owned cached commands survive frames until invalidation.
+- CPU preparation and parallel recording must finish before a borrowed
+  source changes or retires. RDG execution can return with recording in
+  flight. The renderer publishes GBuffer and shadow results at their view
+  consumer even with statistics disabled. Abandonment and failure must
+  drain readers before releasing their owners. A statistics read cannot
+  serve as the lifetime fence.
 - Uniform updates and draws preserve command order. Persistent buffers retain
   current contents only; view/pass data uses separate frame buffers. RHI commands
   own copied update bytes and binding payloads until replay, and native allocation

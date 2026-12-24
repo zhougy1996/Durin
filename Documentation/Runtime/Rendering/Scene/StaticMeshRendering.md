@@ -4,7 +4,7 @@ Summary: Define static-mesh render data, scene proxies, materials, draw preparat
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-25
 
 SplineMesh is a distinct primitive/deformation domain that borrows these
 StaticMesh LOD resources and uses the same material/pass/LOD/lighting policy.
@@ -323,6 +323,12 @@ bindings in its setup task before sorting. HitProxy and sky capture generate
 commands inline. Recording uses those arguments directly.
 The pass set retains dynamic streams and material ranges through recording.
 Scene publication owns retained static streams.
+
+Recording width follows the visible command count once setup has published
+it. A pending pass exposes an upper bound, so every scheduled worker must
+partition the final range after setup and finish even an empty sublist.
+Logical draw feedback counts the original admitted sources. See
+[command recording](../RHI/RHICommandExecution.md) for RDG pass ownership.
 
 Mesh vertex factories read [GPUScene](GPUScene.md) records for view-independent
 transforms, bounds, determinant parity and split high/low origins.
