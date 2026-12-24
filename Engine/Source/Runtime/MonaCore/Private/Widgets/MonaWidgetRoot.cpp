@@ -143,6 +143,20 @@ namespace Durin
 		return A;
 	}
 
+	auto FMonaWidgetRoot::ChangeDragTarget(std::shared_ptr<MWidget> Next) -> void
+	{
+		// Layout can change the zone even if the leaf remains the same.
+		DragHandler.reset();
+		bDragOverDirty = true;
+		auto Previous = DragTarget.lock();
+		if (Previous == Next) return;
+		const auto Common = Previous && Next ? CommonAncestor(Previous, Next) : nullptr;
+		DragTarget = Next;
+		bPaint = true;
+		for (auto Node = Previous; Node != Common; Node = Node->GetParent()) Node->OnDragLeave(Drag);
+		for (auto Node = Next; Node != Common; Node = Node->GetParent()) Node->OnDragEnter(Drag);
+	}
+
 	auto FMonaWidgetRoot::RefreshLayout() -> void
 	{
 		do
@@ -158,7 +172,8 @@ namespace Durin
 			auto Target = EligibleHit(*PointerPixels / Scale);
 			if (auto Captor = GetCapture(); Captor && Target) Target = CommonAncestor(Target, Captor);
 			bDispatch = true;
-			ChangeHover(Target);
+			if (IsDragDropping()) ChangeDragTarget(Target);
+			else ChangeHover(Target);
 			bDispatch = false;
 			FlushEdits();
 		} while (bLayout || !DirtyLeaves.empty() || bRefreshHover || Style != RequestedStyle);
@@ -279,14 +294,27 @@ namespace Durin
 
 	auto FMonaWidgetRoot::Update() -> std::shared_ptr<const FMonaPaintList>
 	{
-		if (bTraversing || bDispatch || (!bPaint && Style == RequestedStyle)) return Snapshot;
+		float DeltaSeconds = 0;
+		if (IsDragDropping())
+			DeltaSeconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - LastDragUpdate).count();
+		return Update(DeltaSeconds);
+	}
+
+	auto FMonaWidgetRoot::Update(float DeltaSeconds) -> std::shared_ptr<const FMonaPaintList>
+	{
+		if (bTraversing || bDispatch || (!bPaint && Style == RequestedStyle && !IsDragDropping())) return Snapshot;
 		RefreshLayout();
+		if (IsDragDropping()) UpdateDrag(DeltaSeconds);
 		if (!bPaint) return Snapshot;
 		bTraversing = true;
 		auto Output = std::make_shared<FMonaPaintList>();
 		if (Snapshot) Output->reserve(Snapshot->size());
 		for (const auto& Entry : Entries)
 			Entry.Widget->Paint(*Output, Entry.Bounds, Entry.Clip);
+		if (auto Handler = DragHandler.lock())
+			Handler->OnPaintDragOver(*Output, Handler->ArrangedBounds, Handler->ArrangedClip);
+		if (IsDragDropping() && PointerPixels)
+			Drag.Operation->OnPaint(*Output, Drag.Pointer.Position, {{}, Extent});
 		Snapshot = std::move(Output);
 		bPaint = false;
 		bTraversing = false;
@@ -340,6 +368,12 @@ namespace Durin
 			bPaint = true;
 		}
 		bDispatch = true;
+		if (Captor) DragOrigin.reset();
+		if (IsDragDropping())
+		{
+			if (!Subtree) FinishDrag(true);
+			else if (Subtree->ContainsWidget(DragTarget.lock())) ChangeDragTarget(Subtree->GetParent());
+		}
 		if (!Subtree || Subtree->ContainsWidget(Hover.lock()))
 			ChangeHover(Subtree ? Subtree->GetParent() : nullptr);
 		if (Captor) bRefreshHover = bPaint = true;
@@ -361,6 +395,8 @@ namespace Durin
 		PointerPixels.reset();
 		bDispatch = true;
 		ChangeHover({});
+		if (IsDragDropping()) ChangeDragTarget({});
+		bPaint = true;
 		bDispatch = false;
 		FlushEdits();
 	}
@@ -373,6 +409,8 @@ namespace Durin
 			Pending.emplace_back([this] { LoseCapture(); });
 			return;
 		}
+		if (IsDragDropping()) return CancelDragDrop();
+		DragOrigin.reset();
 		auto Captor = GetCapture();
 		if (!Captor) return;
 		Capture.reset();
@@ -473,7 +511,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::Dispatch(FMonaInput Event) -> bool
 	{
-		if (bTraversing || bDispatch || Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost
+		if (bTraversing || bDispatch || Event.Type == EMonaInput::DragDetected || Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost
 			|| Event.Type == EMonaInput::FocusReceived || Event.Type == EMonaInput::PointerLeave)
 			return false;
 		if (Event.Type == EMonaInput::Character && (Event.Codepoint > 0x10ffff
@@ -486,13 +524,21 @@ namespace Durin
 			PointerPixels = Event.Position;
 			bRefreshHover = true;
 		}
+		const bool WasDragging = IsDragDropping();
+		Event.Position /= Scale;
+		if (WasDragging && !bFocusRoute) Drag.Pointer = Event;
 		const auto BeforeLayout = FocusVersion;
 		RefreshLayout();
+		if (WasDragging)
+		{
+			if (IsDragDropping()) RouteDrag(Event);
+			return true;
+		}
+		if (Event.Type == EMonaInput::Move && DragOrigin && DetectDrag(Event)) return true;
 		// Recycling may leave no focus. Tab can enter the new visible rows,
 		// but a redirect during layout already chose a destination.
 		if (bFocusRoute && BeforeLayout != FocusVersion && GetFocus()) return false;
 		const auto SourceVersion = FocusVersion;
-		Event.Position /= Scale;
 		const auto OldCapture = GetCapture();
 		auto Path = bFocusRoute ? ResolveFocusPath(GetFocus()) : FFocusPath{};
 		if (bFocusRoute && Path.empty() && GetFocus())
@@ -526,7 +572,13 @@ namespace Durin
 		}
 		Path.clear();
 
-		if (Event.Type == EMonaInput::Up || (Reply.bHandled && Reply.bRelease)) Capture.reset();
+		const bool Detect = Reply.bHandled && Reply.bDetectDrag && Event.Type == EMonaInput::Down;
+		if (Detect) Reply.bCapture = true;
+		if (Event.Type == EMonaInput::Up || (Reply.bHandled && Reply.bRelease))
+		{
+			Capture.reset();
+			DragOrigin.reset();
+		}
 		// Commit queued tree edits first. A removed requester must not displace live focus.
 		if (!Pending.empty())
 		{
@@ -549,9 +601,11 @@ namespace Durin
 		if (Target && Reply.bCapture && Event.Type != EMonaInput::Up && Target != GetCapture())
 		{
 			auto Previous = GetCapture();
+			DragOrigin.reset();
 			Capture = Target;
 			if (Previous) Previous->OnInput({EMonaInput::CaptureLost});
 		}
+		if (Detect && Target && Target == GetCapture()) DragOrigin = Event.Position;
 		bDispatch = false;
 		FlushEdits();
 		if (OldCapture != GetCapture()) bRefreshHover = bPaint = true;

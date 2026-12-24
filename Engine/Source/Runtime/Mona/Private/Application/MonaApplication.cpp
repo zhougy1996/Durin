@@ -134,7 +134,7 @@ namespace Durin::Mona
 			const auto Size = Window.GetWindowSize() / NewScale;
 			if (Scale == NewScale && Logical == Size) return;
 			Packet.reset();
-			if (Scale != NewScale && Root.GetCapture()) Root.CancelInteraction();
+			if (Scale != NewScale && (Root.GetCapture() || Root.IsDragDropping())) Root.CancelInteraction();
 			Scale = NewScale;
 			Logical = Size;
 			Root.SetSurface(Logical, Scale);

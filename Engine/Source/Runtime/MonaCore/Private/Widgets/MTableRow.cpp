@@ -39,6 +39,52 @@ namespace Durin
 		return List && List->HasFocus() && List->GetSelection().GetSelectorItem() == Item;
 	}
 
+	auto MTableRowBase::GetItemDropZone() const -> std::optional<EMonaItemDropZone>
+	{
+		return IsDragOverHandler() && GetOwnerList() ? DropZone : std::nullopt;
+	}
+
+	auto MTableRowBase::ResolveDropZone(const FMonaDragDropEvent& Event) const -> std::optional<EMonaItemDropZone>
+	{
+		const auto Id = GetItemId();
+		if (!Id || !GetArrangedClip().Contains(Event.Pointer.Position)) return {};
+		const auto Bounds = GetArrangedBounds();
+		const float Height = Bounds.Max.y - Bounds.Min.y;
+		const float Y = Event.Pointer.Position.y - Bounds.Min.y;
+		const float Boundary = std::clamp(Height * 0.25f, 3.f, 10.f);
+		auto Proposed = EMonaItemDropZone::OntoItem;
+		if (Y < Boundary) Proposed = EMonaItemDropZone::AboveItem;
+		else if (Y > Height - Boundary) Proposed = EMonaItemDropZone::BelowItem;
+		auto Zone = OnCanAcceptDrop(Event, Proposed, *Id);
+		// A callback can publish a replacement snapshot before the next layout.
+		return GetItemId() == Id ? Zone : std::nullopt;
+	}
+
+	auto MTableRowBase::OnDragOver(const FMonaDragDropEvent& Event) -> bool
+	{
+		DropZone = ResolveDropZone(Event);
+		return DropZone.has_value();
+	}
+
+	auto MTableRowBase::OnDrop(const FMonaDragDropEvent& Event) -> bool
+	{
+		const auto Zone = ResolveDropZone(Event);
+		return Zone && OnAcceptDrop(Event, *Zone, Item);
+	}
+
+	auto MTableRowBase::OnDragAutoScroll(const FMonaDragDropEvent& Event, float DeltaSeconds) -> void
+	{
+		auto List = GetOwnerList();
+		if (!List || !DropZone) return;
+		const auto Clip = List->GetArrangedClip();
+		const float Band = std::min(24.f, (Clip.Max.y - Clip.Min.y) * 0.25f);
+		if (Band <= 0 || !Clip.Contains(Event.Pointer.Position)) return;
+		const float Y = Event.Pointer.Position.y;
+		const float Speed = std::max(0.f, 1.f - (Clip.Max.y - Y) / Band)
+			- std::max(0.f, 1.f - (Y - Clip.Min.y) / Band);
+		if (Speed != 0) List->ScrollBy(Speed * List->RowHeight * 10.f * DeltaSeconds);
+	}
+
 	auto MTableRowBase::IsCaptureGeometryValid() const -> bool
 	{
 		auto List = GetOwnerList();
@@ -53,7 +99,6 @@ namespace Durin
 		if (Event.Type == EMonaInput::Down && IsItemSelectable())
 		{
 			PressPosition = Event.Position;
-			bDragged = false;
 			// Preserve a selected group until release so it can be dragged together.
 			bDeferred = Selection.IsSelected(Item) && (Selection.GetMode() == EMonaSelectionMode::SingleToggle
 				|| (Selection.GetMode() == EMonaSelectionMode::Multi && Selection.GetSelectedCount() > 1
@@ -61,26 +106,21 @@ namespace Durin
 			List->RequestFocus();
 			if (!bDeferred) List->SelectOnClick(Item, Event.Mods);
 			PressRevision = List->RowInteractionRevision;
-			return {.bHandled = true, .bCapture = true};
+			return {.bHandled = true, .bDetectDrag = true};
 		}
 		if (!HasCapture()) return {};
 		// Programmatic changes can invalidate a deferred click without a layout pass.
 		if (PressRevision != List->RowInteractionRevision)
 			return {.bHandled = true, .bRelease = true};
-		if (Event.Type == EMonaInput::Move)
+		if (Event.Type == EMonaInput::DragDetected)
 		{
-			const auto Delta = Event.Position - PressPosition;
-			constexpr float DragThreshold = 5.f;
-			if (!bDragged && Delta.x * Delta.x + Delta.y * Delta.y >= DragThreshold * DragThreshold)
-			{
-				bDragged = true;
-				OnDragDetected(Event);
-			}
-			return {true};
+			bDeferred = false;
+			return {.bHandled = true, .DragDrop = OnDragDetected(Event)};
 		}
+		if (Event.Type == EMonaInput::Move) return {true};
 		if (Event.Type == EMonaInput::Up)
 		{
-			if (bDeferred && !bDragged && IsHovered() && Selection.IsSelected(Item))
+			if (bDeferred && IsHovered() && Selection.IsSelected(Item))
 				List->SelectOnClick(Item, EKeyModFlags::None);
 			return {.bHandled = true, .bRelease = true};
 		}

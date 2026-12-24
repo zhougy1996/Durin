@@ -70,6 +70,269 @@ namespace
 	};
 }
 
+namespace
+{
+	struct FTestDrag final : FMonaDragDropOperation
+	{
+		std::vector<EMonaDropResult> Results;
+		bool bHandled = false;
+		FMonaListItemId Item;
+		auto OnDragged(const FMonaInput&, bool Handled) -> void override { bHandled = Handled; }
+		auto OnDrop(EMonaDropResult Result, const FMonaInput&) -> void override { Results.push_back(Result); }
+		auto OnPaint(FMonaPaintList& Out, FVector2f Position, FMonaRect Clip) const -> void override
+		{
+			Out.push_back({{Position, Position + FVector2f{2, 2}}, Clip, 0xff123456});
+		}
+	};
+
+	struct FDragSource final : MBox
+	{
+		FDragSource() : MBox({40, 20}, 1) {}
+		std::shared_ptr<FTestDrag> Operation;
+		int Lost = 0, Releases = 0;
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bDetectDrag = true};
+			if (Event.Type == EMonaInput::DragDetected)
+			{
+				Operation = std::make_shared<FTestDrag>();
+				return {.bHandled = true, .DragDrop = Operation};
+			}
+			if (Event.Type == EMonaInput::CaptureLost) ++Lost;
+			if (Event.Type == EMonaInput::Up) ++Releases;
+			return {true};
+		}
+	};
+
+	struct FDropTarget final : MCompoundWidget
+	{
+		using MCompoundWidget::ReplaceContent;
+		int Enters = 0, Leaves = 0, Overs = 0, Drops = 0;
+		bool bAccept = true;
+		std::function<void()> DropAction;
+		auto OnDragEnter(const FMonaDragDropEvent& Event) -> void override
+		{
+			EXPECT_TRUE(Event.GetOperationAs<FTestDrag>());
+			++Enters;
+		}
+		auto OnDragLeave(const FMonaDragDropEvent&) -> void override { ++Leaves; }
+		auto OnDragOver(const FMonaDragDropEvent&) -> bool override { ++Overs; return bAccept; }
+		auto OnDrop(const FMonaDragDropEvent&) -> bool override
+		{
+			++Drops;
+			if (DropAction) DropAction();
+			return bAccept;
+		}
+	};
+}
+
+TEST_F(FMonaRetainedTests, DragTransfersCaptureAndBubblesAcrossTheLiveHitPath)
+{
+	FMonaWidgetRoot Root;
+	auto Row = std::make_shared<MHorizontalBox>();
+	auto Source = std::make_shared<FDragSource>();
+	auto Outer = std::make_shared<FDropTarget>();
+	auto Child = std::make_shared<FDropTarget>();
+	Child->bAccept = false;
+	ASSERT_TRUE(Outer->ReplaceContent(Child));
+	ASSERT_TRUE(Row->AddChild(Source));
+	ASSERT_TRUE(Row->AddChild(Outer, FMonaBoxSize::Fill()));
+	Root.SetSurface({100, 20}, 2);
+	Root.SetContent(Row);
+	EXPECT_FALSE(Root.Dispatch({EMonaInput::DragDetected, {8, 8}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {8, 8}}));
+	ASSERT_EQ(Root.GetCapture(), Source);
+	Root.Dispatch({EMonaInput::Move, {16, 8}});
+	EXPECT_FALSE(Source->Operation);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {120, 8}}));
+	ASSERT_TRUE(Root.IsDragDropping());
+	ASSERT_TRUE(Source->Operation);
+	EXPECT_EQ(Source->Lost, 1);
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_FALSE(Child->IsHovered());
+	EXPECT_EQ(Child->Enters, 1);
+	EXPECT_EQ(Outer->Enters, 1);
+	EXPECT_EQ(Child->Overs, 1);
+	EXPECT_EQ(Outer->Overs, 1);
+	EXPECT_TRUE(Source->Operation->bHandled);
+	auto Paint = Root.Update();
+	ASSERT_FALSE(Paint->empty());
+	EXPECT_EQ(Paint->back().Color, 0xff123456u);
+	EXPECT_EQ(Paint->back().Bounds.Min, FVector2f(60, 4));
+	EXPECT_EQ(Root.Pick({120, 8}), Child);
+	ASSERT_TRUE(Child->SetEnabled(false));
+	Root.Update();
+	EXPECT_EQ(Child->Leaves, 1);
+	EXPECT_EQ(Outer->Leaves, 0);
+	ASSERT_TRUE(Child->SetEnabled(true));
+	Root.Update();
+	EXPECT_EQ(Child->Enters, 2);
+	Outer->DropAction = [&] {
+		EXPECT_FALSE(Root.IsDragDropping());
+		Root.CancelDragDrop();
+		Root.SetContent({});
+	};
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {120, 8}}));
+	EXPECT_EQ(Child->Drops, 1);
+	EXPECT_EQ(Outer->Drops, 1);
+	EXPECT_EQ(Child->Leaves, 2);
+	EXPECT_EQ(Outer->Leaves, 1);
+	EXPECT_EQ(Source->Releases, 0);
+	EXPECT_EQ(Source->Operation->Results, (std::vector{EMonaDropResult::Accepted}));
+	EXPECT_TRUE(Root.Update()->empty());
+}
+
+TEST_F(FMonaRetainedTests, DragRehitsAtReleaseAndBalancesCancellation)
+{
+	FMonaWidgetRoot Root;
+	auto Row = std::make_shared<MHorizontalBox>();
+	auto Source = std::make_shared<FDragSource>();
+	auto Target = std::make_shared<FDropTarget>();
+	Row->AddChild(Source);
+	Row->AddChild(Target, FMonaBoxSize::Fill());
+	Root.SetSurface({100, 20}, 1);
+	Root.SetContent(Row);
+	auto Begin = [&] {
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::Down, {2, 2}}));
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::Move, {60, 2}}));
+		EXPECT_TRUE(Root.IsDragDropping());
+		return Source->Operation;
+	};
+	auto First = Begin();
+	Root.PointerLeave();
+	EXPECT_EQ(Target->Leaves, 1);
+	EXPECT_TRUE(Root.IsDragDropping());
+	EXPECT_TRUE(Root.Dispatch({EMonaInput::Up, {60, 2}}));
+	EXPECT_EQ(First->Results, (std::vector{EMonaDropResult::Accepted}));
+	auto Second = Begin();
+	EXPECT_TRUE(Root.Dispatch({EMonaInput::Up, {150, 2}}));
+	EXPECT_EQ(Second->Results, (std::vector{EMonaDropResult::Rejected}));
+	EXPECT_EQ(Target->Drops, 1);
+	for (int Cause = 0; Cause != 5; ++Cause)
+	{
+		auto Operation = Begin();
+		switch (Cause)
+		{
+		case 0: EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape})); break;
+		case 1: Root.LoseCapture(); break;
+		case 2: Root.CancelInteraction(); break;
+		case 3: Root.CancelDragDrop(); break;
+		case 4: Root.SetContent({}); break;
+		}
+		Root.CancelDragDrop();
+		EXPECT_FALSE(Root.IsDragDropping());
+		EXPECT_EQ(Operation->Results, (std::vector{EMonaDropResult::Cancelled}));
+		EXPECT_EQ(Target->Enters, Target->Leaves);
+		EXPECT_EQ(Target->Drops, 1);
+	}
+}
+
+TEST_F(FMonaRetainedTests, DragAtListEdgesRehitsRecycledRowsWithoutPointerMotion)
+{
+	using FZone = EMonaItemDropZone;
+	struct FRow final : MTableRowBase
+	{
+		auto OnCanAcceptDrop(const FMonaDragDropEvent& Event, FZone Proposed, FMonaListItemId) const
+			-> std::optional<FZone> override
+		{
+			if (!Event.GetOperationAs<FTestDrag>()) return {};
+			return Proposed;
+		}
+		auto OnAcceptDrop(const FMonaDragDropEvent& Event, FZone Zone, FMonaListItemId Item) -> bool override
+		{
+			Event.GetOperationAs<FTestDrag>()->Item = Item;
+			return Zone == FZone::BelowItem;
+		}
+	};
+	const FMonaListItemId Items[] = {{1}, {2}, {3}, {4}, {5}, {6}};
+	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Items),
+		[](FMonaListItemId, std::shared_ptr<MWidget> Row) { return Row ? Row : std::make_shared<FRow>(); });
+	auto Source = std::make_shared<FDragSource>();
+	auto Panel = std::make_shared<MHorizontalBox>();
+	Panel->AddChild(Source);
+	Panel->AddChild(List, FMonaBoxSize::Fill());
+	FMonaWidgetRoot Root;
+	Root.SetSurface({140, 60}, 1);
+	Root.SetContent(Panel);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {5, 5}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {70, 59}}));
+	ASSERT_TRUE(Root.IsDragDropping());
+	auto FirstTarget = std::dynamic_pointer_cast<FRow>(List->GetVisibleRow(2));
+	ASSERT_TRUE(FirstTarget);
+	EXPECT_EQ(FirstTarget->GetItemDropZone(), FZone::BelowItem);
+	Root.Update(0.f);
+	EXPECT_EQ(List->GetOffset(), 0.f);
+	Root.Update(0.05f);
+	EXPECT_NEAR(List->GetOffset(), 9.33333f, 0.001f);
+	EXPECT_FALSE(FirstTarget->GetItemDropZone());
+	auto NextTarget = std::dynamic_pointer_cast<FRow>(List->GetVisibleRow(3));
+	ASSERT_TRUE(NextTarget);
+	EXPECT_EQ(NextTarget->GetItemDropZone(), FZone::OntoItem);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {70, 30}}));
+	const float Offset = List->GetOffset();
+	Root.Update(0.1f);
+	EXPECT_EQ(List->GetOffset(), Offset);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {70, 1}}));
+	Root.Update(0.1f);
+	EXPECT_EQ(List->GetOffset(), 0.f);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {70, 59}}));
+	for (int I = 0; I < 5; ++I)
+	{
+		ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Items)));
+		Root.Update(0.1f);
+	}
+	EXPECT_EQ(List->GetOffset(), 60.f);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {70, 59}}));
+	EXPECT_EQ(Source->Operation->Item, FMonaListItemId{6});
+	EXPECT_EQ(Source->Operation->Results, (std::vector{EMonaDropResult::Accepted}));
+	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 0);
+}
+
+TEST_F(FMonaRetainedTests, DragPayloadSurvivesRebindingTheSourceRow)
+{
+	struct FRow final : MTableRowBase
+	{
+		std::shared_ptr<FTestDrag> Operation;
+		auto OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation> override
+		{
+			Operation = std::make_shared<FTestDrag>();
+			Operation->Item = *GetItemId();
+			return Operation;
+		}
+		auto OnCanAcceptDrop(const FMonaDragDropEvent& Event, EMonaItemDropZone Zone, FMonaListItemId Id) const
+			-> std::optional<EMonaItemDropZone> override
+		{
+			auto Payload = Event.GetOperationAs<FTestDrag>();
+			if (!Payload || Payload->Item == Id) return {};
+			return Zone;
+		}
+		auto OnAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone Zone, FMonaListItemId Id) -> bool override
+		{
+			return Zone == EMonaItemDropZone::AboveItem && Id == FMonaListItemId{2};
+		}
+	};
+	const FMonaListItemId Items[] = {{1}, {2}};
+	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Items),
+		[](FMonaListItemId, std::shared_ptr<MWidget> Row) { return Row ? Row : std::make_shared<FRow>(); });
+	List->SetSelectionMode(EMonaSelectionMode::Multi);
+	List->SelectAll();
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 20}, 1);
+	Root.SetContent(List);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {2, 2}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {7, 2}}));
+	ASSERT_TRUE(Root.IsDragDropping());
+	auto Source = std::dynamic_pointer_cast<FRow>(List->GetVisibleRow(0));
+	ASSERT_TRUE(Source);
+	auto Payload = std::move(Source->Operation);
+	ASSERT_TRUE(Payload);
+	ASSERT_TRUE(List->ScrollBy(20));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {7, 2}}));
+	EXPECT_EQ(Source, List->GetVisibleRow(1));
+	EXPECT_EQ(Payload->Results, (std::vector{EMonaDropResult::Accepted}));
+	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 2);
+}
+
 TEST_F(FMonaRetainedTests, BoxSlotsShareMeasurementAlignmentAndClipping)
 {
 	FMonaWidgetRoot Root;

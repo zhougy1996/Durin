@@ -175,7 +175,7 @@ namespace Durin
 
 	using FMonaPaintList = std::vector<FMonaBox>;
 
-	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, PointerLeave, CaptureLost, FocusLost, FocusReceived, Action };
+	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, PointerLeave, CaptureLost, FocusLost, FocusReceived, Action, DragDetected };
 	enum class EMonaInputSource { Direct, Keyboard, Pointer, Gamepad };
 	enum class EMonaFocusCause { Direct, Pointer, Navigation, Cancel };
 	enum class EMonaNavigation { None, Next, Previous, Left, Right, Up, Down };
@@ -208,6 +208,7 @@ namespace Durin
 			case EMonaInput::KeyDown:
 			case EMonaInput::KeyUp:
 			case EMonaInput::Character: return EMonaInputSource::Keyboard;
+			case EMonaInput::DragDetected:
 			case EMonaInput::Down:
 			case EMonaInput::Move:
 			case EMonaInput::Up:
@@ -231,6 +232,27 @@ namespace Durin
 		MONACORE_API auto GetAction() const -> EMonaAction;
 	};
 
+	enum class EMonaDropResult { Accepted, Rejected, Cancelled };
+
+	// One operation per gesture. Keep model identifiers here, independent of recycled source widgets.
+	class FMonaDragDropOperation
+	{
+	public:
+		virtual ~FMonaDragDropOperation() = default;
+		virtual auto OnDragged(const FMonaInput& Pointer, bool Handled) -> void {}
+		virtual auto OnDrop(EMonaDropResult Result, const FMonaInput& Pointer) -> void {}
+		virtual auto OnPaint(FMonaPaintList& Out, FVector2f Position, FMonaRect Clip) const -> void {}
+	};
+
+	struct FMonaDragDropEvent
+	{
+		FMonaInput Pointer;
+		std::shared_ptr<FMonaDragDropOperation> Operation;
+
+		template<typename T>
+		auto GetOperationAs() const -> std::shared_ptr<T> { return std::dynamic_pointer_cast<T>(Operation); }
+	};
+
 	struct FMonaReply
 	{
 		bool bHandled = false;
@@ -238,6 +260,8 @@ namespace Durin
 		bool bCapture = false;
 		bool bRelease = false;
 		EMonaNavigation Navigation = EMonaNavigation::None;
+		bool bDetectDrag = false; // Handled Down. Requests capture and one DragDetected event.
+		std::shared_ptr<FMonaDragDropOperation> DragDrop; // Handled DragDetected only.
 	};
 
 	// MeasureLeaf is for content changes that affect layout only through the leaf's desired size.
@@ -321,6 +345,14 @@ namespace Durin
 		virtual auto UpdateChildrenAfterLayout() -> void {}
 		virtual auto OnPaint(FMonaPaintList&, FMonaRect, FMonaRect) const -> void {}
 		virtual auto OnInput(const FMonaInput&) -> FMonaReply { return {}; }
+		virtual auto OnDragEnter(const FMonaDragDropEvent&) -> void {}
+		virtual auto OnDragLeave(const FMonaDragDropEvent&) -> void {}
+		virtual auto OnDragOver(const FMonaDragDropEvent&) -> bool { return false; }
+		virtual auto OnDrop(const FMonaDragDropEvent&) -> bool { return false; }
+		// Only the current drag-over handler receives frame updates and foreground paint.
+		virtual auto OnDragAutoScroll(const FMonaDragDropEvent&, float DeltaSeconds) -> void {}
+		virtual auto OnPaintDragOver(FMonaPaintList&, FMonaRect, FMonaRect) const -> void {}
+		MONACORE_API auto IsDragOverHandler() const -> bool;
 
 	private:
 		friend class FMonaWidgetRoot;
@@ -466,6 +498,7 @@ namespace Durin
 	};
 
 	class MListView;
+	enum class EMonaItemDropZone { AboveItem, OntoItem, BelowItem };
 
 	// Optional direct child of a keyed list. Selection and keyboard focus belong to the list.
 	class MTableRowBase : public MCompoundWidget
@@ -478,23 +511,32 @@ namespace Durin
 		MONACORE_API auto IsItemSelected() const -> bool;
 		MONACORE_API auto IsItemSelectable() const -> bool;
 		MONACORE_API auto HasSelectorFocus() const -> bool;
+		MONACORE_API auto GetItemDropZone() const -> std::optional<EMonaItemDropZone>;
 
 	protected:
+		// Return the proposed zone, redirect it, or reject with nullopt. Commit only in OnAcceptDrop.
+		virtual auto OnCanAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) const
+			-> std::optional<EMonaItemDropZone> { return {}; }
+		virtual auto OnAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) -> bool { return false; }
+		MONACORE_API auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override;
+		MONACORE_API auto OnDrop(const FMonaDragDropEvent& Event) -> bool override;
+		MONACORE_API auto OnDragAutoScroll(const FMonaDragDropEvent& Event, float DeltaSeconds) -> void override;
 		virtual auto InitializeRow() -> void {}
 		virtual auto ResetRow() -> void {}
-		virtual auto OnDragDetected(const FMonaInput&) -> void {}
+		virtual auto OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation> { return {}; }
 		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 
 	private:
 		friend class MListView;
 		MONACORE_API auto IsCaptureGeometryValid() const -> bool override;
+		auto ResolveDropZone(const FMonaDragDropEvent& Event) const -> std::optional<EMonaItemDropZone>;
+		std::optional<EMonaItemDropZone> DropZone;
 		std::weak_ptr<MListView> Owner;
 		int32 Index = -1;
 		FMonaListItemId Item;
 		FVector2f PressPosition{};
 		uint64 PressRevision = 0;
 		bool bDeferred = false;
-		bool bDragged = false;
 	};
 
 	// Fixed-height rows. A generator receives only detached widgets for recycling.

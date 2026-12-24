@@ -145,9 +145,12 @@ namespace Durin
 		FMonaBrush Active = FMonaBrush::Solid(0xff786138);
 		FMonaBrush Inactive = FMonaBrush::Solid(0xff504537);
 		FMonaBrush Selector = FMonaBrush::Solid(0xffedc36a, {3, 2});
-		auto Brushes() const -> std::array<const FMonaBrush*, 6>
+		FMonaBrush DropAbove = FMonaBrush::Solid(0xffedc36a, {0, 2});
+		FMonaBrush DropOnto = FMonaBrush::Solid(0x55edc36a);
+		FMonaBrush DropBelow = FMonaBrush::Solid(0xffedc36a, {0, 2});
+		auto Brushes() const -> std::array<const FMonaBrush*, 9>
 		{
-			return {&Even, &Odd, &Hovered, &Active, &Inactive, &Selector};
+			return {&Even, &Odd, &Hovered, &Active, &Inactive, &Selector, &DropAbove, &DropOnto, &DropBelow};
 		}
 		MONA_API auto IsValid() const -> bool;
 		auto operator==(const FMonaTableRowStyle&) const -> bool = default;

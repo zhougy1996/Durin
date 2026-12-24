@@ -138,7 +138,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::Navigate(EMonaNavigation Direction, EMonaInputSource Source) -> bool
 	{
-		if (Direction == EMonaNavigation::None || bDispatch || bTraversing || bFlushing || GetCapture()) return false;
+		if (Direction == EMonaNavigation::None || bDispatch || bTraversing || bFlushing || IsDragDropping() || GetCapture()) return false;
 		const auto Version = FocusVersion;
 		RefreshLayout();
 		if (!Content || GetCapture() || (Version != FocusVersion && GetFocus())) return false;

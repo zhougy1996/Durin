@@ -771,7 +771,11 @@ TEST(FMonaControls, TableRowDefersCollapseUntilReleaseAndCancelsOnDragOrRefresh)
 	struct FRow final : MTableRow
 	{
 		int Drags = 0;
-		auto OnDragDetected(const FMonaInput&) -> void override { ++Drags; }
+		auto OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation> override
+		{
+			++Drags;
+			return {};
+		}
 	};
 	const FId Order[] = {{1}, {2}};
 	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Order),
@@ -816,6 +820,86 @@ TEST(FMonaControls, TableRowDefersCollapseUntilReleaseAndCancelsOnDragOrRefresh)
 	ASSERT_TRUE(Root.Dispatch(Up));
 	EXPECT_FALSE(Row->IsItemSelected());
 	EXPECT_TRUE(Row->HasSelectorFocus());
+}
+
+TEST(FMonaControls, TableRowDropZonesPaintOverContentAndRevalidateAtRelease)
+{
+	using namespace Durin;
+	using FZone = EMonaItemDropZone;
+	struct FRow final : MTableRow
+	{
+		bool bAllowed = true;
+		std::optional<FZone> Redirect, Committed;
+		auto OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation> override
+		{
+			return std::make_shared<FMonaDragDropOperation>();
+		}
+		auto OnCanAcceptDrop(const FMonaDragDropEvent&, FZone Proposed, FMonaListItemId Id) const
+			-> std::optional<FZone> override
+		{
+			if (!bAllowed || Id.Value == 1) return {};
+			return Redirect.value_or(Proposed);
+		}
+		auto OnAcceptDrop(const FMonaDragDropEvent&, FZone Zone, FMonaListItemId Id) -> bool override
+		{
+			EXPECT_EQ(Id.Value, 2u);
+			Committed = Zone;
+			return true;
+		}
+	};
+	const FMonaListItemId Items[] = {{1}, {2}, {3}};
+	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Items),
+		[](FMonaListItemId, std::shared_ptr<MWidget>) {
+			auto Row = std::make_shared<FRow>();
+			Row->SetContent(std::make_shared<MBox>(FVector2f{100, 20}, 0xff112233));
+			return Row;
+		});
+	List->SetSelectionMode(EMonaSelectionMode::Single);
+	FMonaWidgetRoot Root;
+	FMonaStyles Styles;
+	Styles.TableRow.DropAbove = FMonaBrush::Solid(0xff123456, {0, 3});
+	Styles.TableRow.DropBelow = FMonaBrush::Solid(0xff654321, {0, 4});
+	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	Root.SetSurface({100, 60}, 2);
+	Root.SetContent(List);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {8, 8}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {8, 48}}));
+	auto Row = std::dynamic_pointer_cast<FRow>(List->GetVisibleRow(1));
+	ASSERT_TRUE(Row);
+	EXPECT_EQ(Row->GetItemDropZone(), FZone::AboveItem);
+	auto Paint = Root.Update(0.f);
+	ASSERT_FALSE(Paint->empty());
+	EXPECT_EQ(Paint->back().Color, Styles.TableRow.DropAbove.Tint);
+	EXPECT_EQ(Paint->back().Bounds.Min.y, 20.f);
+	EXPECT_EQ(Paint->back().Bounds.Max.y, 23.f);
+	for (float Y : {50.f, 70.f})
+	{
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {8, Y}}));
+		EXPECT_EQ(Row->GetItemDropZone(), FZone::OntoItem);
+		EXPECT_EQ(Root.Update(0.f)->back().Color, Styles.TableRow.DropOnto.Tint);
+	}
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {8, 72}}));
+	EXPECT_EQ(Row->GetItemDropZone(), FZone::BelowItem);
+	Paint = Root.Update(0.f);
+	EXPECT_EQ(Paint->back().Color, Styles.TableRow.DropBelow.Tint);
+	EXPECT_EQ(Paint->back().Bounds.Min.y, 36.f);
+	EXPECT_EQ(Paint->back().Bounds.Max.y, 40.f);
+	Row->bAllowed = false;
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {8, 72}}));
+	EXPECT_FALSE(Row->Committed);
+	EXPECT_FALSE(Row->GetItemDropZone());
+	EXPECT_EQ(Root.Update()->back().Color, 0xff112233u);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {8, 8}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {8, 48}}));
+	EXPECT_FALSE(Row->GetItemDropZone());
+	Row->bAllowed = true;
+	Row->Redirect = FZone::BelowItem;
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {8, 48}}));
+	EXPECT_EQ(Row->GetItemDropZone(), FZone::BelowItem);
+	Row->Redirect.reset();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {8, 60}}));
+	EXPECT_EQ(Row->Committed, FZone::OntoItem);
+	EXPECT_FALSE(Row->GetItemDropZone());
 }
 
 TEST(FMonaControls, TableRowLeavesChildActivationAndCaptureToTheChild)

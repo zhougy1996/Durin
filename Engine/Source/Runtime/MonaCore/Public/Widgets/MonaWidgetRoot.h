@@ -18,6 +18,8 @@ namespace Durin
 		// Coalesce requests until the next layout or publication boundary.
 		auto SetStyleSet(std::shared_ptr<const FMonaStyleSet> Value) -> void { RequestedStyle = std::move(Value); }
 		MONACORE_API auto Update() -> std::shared_ptr<const FMonaPaintList>;
+		// Hosts with a frame clock can supply elapsed seconds explicitly.
+		MONACORE_API auto Update(float DeltaSeconds) -> std::shared_ptr<const FMonaPaintList>;
 		auto GetSnapshot() const -> std::shared_ptr<const FMonaPaintList> { return Snapshot; }
 		// Visible entries from the last arrangement, including the root and popup.
 		auto GetArrangedWidgetCount() const -> size_t { return Entries.size(); }
@@ -27,6 +29,8 @@ namespace Durin
 		MONACORE_API auto Navigate(EMonaNavigation Direction, EMonaInputSource Source = EMonaInputSource::Direct) -> bool;
 		MONACORE_API auto PointerLeave() -> void;
 		MONACORE_API auto LoseCapture() -> void;
+		auto IsDragDropping() const -> bool { return Drag.Operation != nullptr; }
+		MONACORE_API auto CancelDragDrop() -> void;
 		MONACORE_API auto CancelInteraction() -> void;
 		MONACORE_API auto SetFocus(const std::shared_ptr<MWidget>& Target) -> bool;
 		auto GetFocusCause() const -> EMonaFocusCause { return FocusCause; }
@@ -59,6 +63,16 @@ namespace Durin
 		auto FindVertical(const FFocusPath& Path, MWidget& Scope, EMonaNavigation Direction, MWidget*& Found) -> bool;
 		uint64 RevealVersion = 0;
 		size_t RevealBudget = 0;
+		auto DetectDrag(const FMonaInput& Event) -> bool;
+		auto RouteDrag(const FMonaInput& Event) -> void;
+		auto ChangeDragTarget(std::shared_ptr<MWidget> Next) -> void;
+		auto FinishDrag(bool Cancelled) -> void;
+		std::optional<FVector2f> DragOrigin;
+		FMonaDragDropEvent Drag;
+		std::weak_ptr<MWidget> DragTarget, DragHandler;
+		std::chrono::steady_clock::time_point LastDragUpdate{};
+		bool bDragOverDirty = false;
+		auto UpdateDrag(float DeltaSeconds) -> void;
 		auto ChangeHover(std::shared_ptr<MWidget> Next) -> void;
 		auto EligibleHit(FVector2f Position) const -> std::shared_ptr<MWidget>;
 		auto Measure() -> void;

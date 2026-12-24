@@ -30,6 +30,25 @@ namespace Durin
 		if (HasSelectorFocus()) Style.Selector.PaintLeft(Out, Bounds, Clip);
 	}
 
+	auto MTableRow::OnPaintDragOver(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	{
+		const auto Zone = GetItemDropZone();
+		if (!Zone) return;
+		switch (*Zone)
+		{
+		case EMonaItemDropZone::AboveItem:
+			Bounds.Max.y = std::min(Bounds.Max.y, Bounds.Min.y + Style.DropAbove.Size.y);
+			Style.DropAbove.Paint(Out, Bounds, Clip);
+			break;
+		case EMonaItemDropZone::OntoItem:
+			Style.DropOnto.Paint(Out, Bounds, Clip);
+			break;
+		case EMonaItemDropZone::BelowItem:
+			Style.DropBelow.PaintBottom(Out, Bounds, Clip);
+			break;
+		}
+	}
+
 	auto MBorder::SetFrameStyle(FMonaFrameStyle Style) -> void
 	{
 		if (!CanChange() || !Style.IsValid()) return;

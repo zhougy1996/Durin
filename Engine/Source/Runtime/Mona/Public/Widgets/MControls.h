@@ -45,6 +45,7 @@ namespace Durin
 
 	protected:
 		MONA_API auto ApplyStyle(const FMonaTableRowStyle& Value) -> void override;
+		MONA_API auto OnPaintDragOver(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 
 	private:
