@@ -1530,14 +1530,24 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                         }
                         ASSERT_TRUE(Result.GraphCapture);
                         const auto& Capture = *Result.GraphCapture;
-                        // Ready views may share buffers. Each view consumes a disjoint argument.
+                        // Compatible views share one dispatch regardless of setup completion order.
+                        size_t ArgumentBuffers = 0;
+                        std::vector<uint64> VisibleOffsets;
                         uint64 RunBytes = 0, GroupBytes = 0, ArgumentBytes = 0;
                         size_t Consumers = 0;
                         for (const auto& Resource : Capture.Resources)
                         {
                             if (Resource.Name.ends_with("Scene.InstanceCulling.Runs")) RunBytes += Resource.BufferSize;
                             if (Resource.Name.ends_with("Scene.InstanceCulling.Groups")) GroupBytes += Resource.BufferSize;
+                            if (Resource.Name.ends_with("Scene.InstanceCulling.VisibleInstances"))
+                                for (const auto& Use : Capture.Parameters)
+                                    if (Use.ResourceId == Resource.ResourceId && Use.Access == ERHIAccess::GraphicsShaderRead)
+                                    {
+                                        EXPECT_EQ(Use.BufferSize, ExpectedSources * sizeof(uint32));
+                                        VisibleOffsets.push_back(Use.BufferOffset);
+                                    }
                             if (!Resource.Name.ends_with("Scene.InstanceCulling.IndirectArguments")) continue;
+                            ++ArgumentBuffers;
                             ArgumentBytes += Resource.BufferSize;
                             std::vector<uint64> Offsets;
                             for (const auto& Use : Capture.Parameters)
@@ -1551,6 +1561,9 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                                 EXPECT_EQ(Offsets[I], I * sizeof(FRHIDrawIndexedIndirectArguments));
                             Consumers += Offsets.size();
                         }
+                        std::ranges::sort(VisibleOffsets);
+                        EXPECT_EQ(VisibleOffsets, (std::vector<uint64>{0, ExpectedSources * sizeof(uint32)}));
+                        EXPECT_EQ(ArgumentBuffers, 1u);
                         EXPECT_EQ(Consumers, 2u);
                         EXPECT_EQ(RunBytes, 2u * sizeof(FInstanceCullingRun));
                         EXPECT_EQ(GroupBytes, 2u * ((ExpectedSources + 63) / 64) * 16u);

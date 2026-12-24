@@ -330,7 +330,8 @@ namespace Durin::RendererPrivate
 		{
 			const uint32 Before = Cache->DrawCalls;
 			const auto& Visible = VisibleMeshDrawCommands[Index];
-			const bool Submitted = Visible.SubmitDraw(Commands, Cache, {.PassParameters = OverrideArgs.PassParameters});
+			const bool Submitted = Visible.SubmitDraw(Commands, Cache,
+				{.InstanceIdByteOffset = DirectIdByteOffset, .PassParameters = OverrideArgs.PassParameters});
 			Result.Record(Visible.NumSourceDraws, Submitted, Cache->DrawCalls - Before, false);
 			if (Statistics) Statistics->Record(Visible.bSpline, Visible.NumSourceDraws, Submitted, Cache->DrawCalls - Before, false);
 		}
@@ -390,6 +391,26 @@ namespace Durin::RendererPrivate
 		else SetupTask = Tasks::Launch("Renderer.MeshPassSetup", std::move(Setup));
 	}
 
+	static auto AppendDirectIds(FVisibleMeshDrawCommand& Item, std::span<const FMeshDrawInstance> Sources,
+		std::vector<uint32>& Ids) -> bool
+	{
+		const auto Group = Sources.subspan(Item.FirstInstanceInput, Item.NumSourceDraws);
+		const auto& Source = Group.front();
+		const auto& Data = Source.SceneData;
+		if (!Data.HasInstanceId()) return false;
+		const auto Count = Item.NumSourceDraws > 1 ? Item.NumSourceDraws
+			: std::max({1u, Data.GetRunInstanceCount(), Source.InstanceCount});
+		if (Ids.size() + uint64(Count) > UINT32_MAX / sizeof(uint32)) return false;
+		Item.PrimitiveIdBufferOffset = static_cast<uint32>(Ids.size());
+		if (Item.NumSourceDraws > 1)
+			for (const auto& Member : Group) Ids.push_back(Member.SceneData.InstanceId);
+		else if (!Data.Runs) Ids.insert(Ids.end(), Count, Data.InstanceId);
+		else for (const auto& Range : Data.Runs->Runs)
+			for (uint32 Offset = 0; Offset < Range.NumInstances; ++Offset)
+				Ids.push_back(Data.InstanceId + Range.FirstRelativeInstance + Offset);
+		return true;
+	}
+
 	void FParallelMeshDrawCommandPass::DispatchInstanceSetup(FRDGBuilder& Graph, const FGPUSceneDynamicContext* Context,
 		bool bMerge, uint32 InstanceCount, std::shared_ptr<FInstanceCullingContext> Culling)
 	{
@@ -405,12 +426,19 @@ namespace Durin::RendererPrivate
 				InstanceCullingContext->SetupDrawCommands(Visible, Sources, Context, nullptr, bMerge);
 			else if (bMerge && Context)
 				GroupMeshDrawCommands(Visible, Sources, true, nullptr, InstanceCount);
-			uint32 Cursor = 0;
-			for (uint32 Bucket = 0; Bucket < BasePassRanges.size(); ++Bucket)
+			// Shadow draws retain source order. ID generation must visit every command.
+			for (auto& Item : Visible)
 			{
-				const uint32 First = Cursor;
-				while (Cursor < Visible.size() && static_cast<uint32>(Visible[Cursor].BasePass) == Bucket) ++Cursor;
-				BasePassRanges[Bucket] = {First, Cursor - First};
+				++BasePassRanges[static_cast<uint32>(Item.BasePass)].NumCommands;
+				if (Item.InstanceIdStream == FInstanceCullingDrawParams::Direct && Context
+					&& !AppendDirectIds(Item, Sources, DirectIds))
+					bValidIds = false;
+			}
+			uint32 Cursor = 0;
+			for (auto& Range : BasePassRanges)
+			{
+				Range.FirstCommand = Cursor;
+				Cursor += Range.NumCommands;
 			}
 			bFinalized = true;
 		};
@@ -426,33 +454,6 @@ namespace Durin::RendererPrivate
 			SetupTask = Graph.AddSetupTask(std::move(Setup), Order.IsValid() ? std::span(&Order, 1) : std::span<const Tasks::FTask>{},
 				Tasks::ETaskPriority::Normal, true, ERDGSetupTaskWaitPoint::Execute);
 		}
-	}
-
-	auto FParallelMeshDrawCommandPass::AppendInstanceIds(std::vector<uint32>& DirectIds) -> bool
-	{
-		WaitForSetupTask();
-		for (auto& Item : VisibleMeshDrawCommands)
-		{
-			if (Item.InstanceIdStream == FInstanceCullingDrawParams::Visible) continue;
-			const auto Group = std::span(Instances).subspan(Item.FirstInstanceInput, Item.NumSourceDraws);
-			const auto& Source = Group.front();
-			const auto& Data = Source.SceneData;
-			if (!Data.HasInstanceId()) return false;
-			const auto Count = Item.NumSourceDraws > 1 ? Item.NumSourceDraws
-				: std::max({1u, Data.GetRunInstanceCount(), Source.InstanceCount});
-			if (DirectIds.size() + uint64(Count) > UINT32_MAX / sizeof(uint32)) return false;
-			Item.PrimitiveIdBufferOffset = static_cast<uint32>(DirectIds.size());
-			if (Item.NumSourceDraws > 1)
-				for (const auto& Member : Group) DirectIds.push_back(Member.SceneData.InstanceId);
-			else
-			{
-				if (!Data.Runs) DirectIds.insert(DirectIds.end(), Count, Data.InstanceId);
-				else for (const auto& Range : Data.Runs->Runs)
-					for (uint32 Offset = 0; Offset < Range.NumInstances; ++Offset)
-						DirectIds.push_back(Data.InstanceId + Range.FirstRelativeInstance + Offset);
-			}
-		}
-		return true;
 	}
 
 	void DispatchPassSetup(FMeshDrawCommandPassSet& Passes)

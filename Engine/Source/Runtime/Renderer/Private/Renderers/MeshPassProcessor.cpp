@@ -1016,7 +1016,13 @@ namespace Durin
 		{
 			const auto& Entry = Entries[static_cast<size_t>(Type)];
 			if (!Entry) continue;
-			if (!GPUSceneView.Context || !Entry->AppendInstanceIds(Ids)) return false;
+			Entry->WaitForSetupTask();
+			if (!GPUSceneView.Context || !Entry->bValidIds
+				|| Ids.size() + Entry->DirectIds.size() > UINT32_MAX / sizeof(uint32)) return false;
+			// Sky and forward share a raster binding. Commands retain pass-local offsets.
+			Entry->DirectIdByteOffset = static_cast<uint32>(Ids.size() * sizeof(uint32));
+			if (Ids.empty()) Ids = std::move(Entry->DirectIds);
+			else Ids.insert(Ids.end(), Entry->DirectIds.begin(), Entry->DirectIds.end());
 		}
 		if (Ids.empty()) return true;
 		const auto Buffer = GPUSceneView.Context->UploadInstanceIds(Graph, Ids);

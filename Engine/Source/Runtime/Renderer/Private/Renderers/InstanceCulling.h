@@ -12,6 +12,7 @@
 namespace Durin
 {
 	class FInstanceCullingManager;
+	struct FInstanceCullingMergedContext;
 	class FRHICommandListImmediate;
 	struct FInstanceCullingTelemetry;
 	struct FMeshDrawCommandStateCache;
@@ -52,7 +53,6 @@ namespace Durin
 		// Setup borrows the sources. The submission keeps their GPUScene ranges alive through graph registration.
 		RENDERER_API auto SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& VisibleMeshDrawCommands, std::span<const RendererPrivate::FMeshDrawInstance> Sources,
 			const FGPUSceneDynamicContext* Submission, FInstanceCullingAdmissionDiagnostics* Diagnostics = nullptr, bool bMerge = false, size_t Budget = MaximumGeneratedBytes) -> bool;
-		RENDERER_API auto BuildRenderingCommands(FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute, bool bObserveVisibility) -> FInstanceCullingDrawParams;
 		RENDERER_API auto SubmitDrawCommands(std::span<const RendererPrivate::FVisibleMeshDrawCommand> VisibleMeshDrawCommands, const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs, uint32 StartIndex, uint32 NumMeshDrawCommands, FRHICommandList& Commands, FMeshDrawCommandStateCache* Cache = nullptr, RendererPrivate::FMeshDrawCommandPassStats* Statistics = nullptr) const -> RendererPrivate::FMeshDrawCommandPassResult;
 		auto HasIndirectArgs(uint32 Draw) const -> bool
 		{
@@ -63,7 +63,6 @@ namespace Durin
 			return bDispatched && HasIndirectArgs(Draw) ? ArgumentIndices[Draw] : InvalidArgument;
 		}
 
-		auto GetAdmission() const -> const FInstanceCullingAdmissionDiagnostics& { return Admission; }
 		auto GetRuns() const -> std::span<const FInstanceCullingRun> { return Runs; }
 		auto GetCandidateCount() const -> uint32 { return CandidateCount; }
 		RENDERER_API auto GetCullingBufferBytes() const -> size_t;
@@ -75,6 +74,7 @@ namespace Durin
 	private:
 		friend class FInstanceCullingManager;
 		friend struct FInstanceCullingContextTestAccess;
+		friend struct FInstanceCullingMergedContext;
 		auto RecordBuild(FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute) -> void;
 		std::vector<FInstanceCullingRun> Runs;
 		uint32 NumOutputInstances = 0;
@@ -118,25 +118,25 @@ namespace Durin
 		RENDERER_API auto CreateContext(uint32 ViewId, RendererPrivate::EMeshPipelinePass Pass, bool bCullInstances = true) -> std::shared_ptr<FInstanceCullingContext>;
 		RENDERER_API auto AddBatch(FMeshDrawCommandPassSet& Passes, RendererPrivate::EMeshPipelinePass Pass, FInstanceCullingTelemetry& Telemetry, FInstanceCullingDrawParams& Output,
 			bool bAsyncCompute, bool bObserveVisibility) -> void;
-		RENDERER_API auto BuildRenderingCommands(FMeshDrawCommandPassSet& Passes) -> bool;
+		RENDERER_API auto BuildRenderingCommands(RendererPrivate::EMeshPipelinePass Pass) -> bool;
 		FSceneUniformBuffer& SceneUniforms;
 
 	private:
 		friend class FInstanceCullingContext;
 		struct FDeferredBatch
 		{
-			FInstanceCullingContext* Context;
 			FInstanceCullingTelemetry* Telemetry;
 			FInstanceCullingDrawParams* Output;
 			bool bAsyncCompute;
 			bool bObserveVisibility;
 			FMeshDrawCommandPassSet* Passes;
-			RendererPrivate::EMeshPipelinePass Pass;
 		};
 
-		auto BuildDeferredBatch(std::span<const FDeferredBatch> Batches) -> void;
+		auto DeclareBatch(FInstanceCullingMergedContext& Merged) -> void;
 		FRDGBuilder& Graph;
-		std::vector<FDeferredBatch> DeferredBatches;
+		std::array<std::vector<FDeferredBatch>, RendererPrivate::MeshPassSlotCount> DeferredBatches;
+		uint32 MaxStorageBytes = UINT32_MAX;
+		uint32 MaxGroups = UINT32_MAX;
 		const FInstanceCullingResources& Resources;
 		std::vector<std::shared_ptr<const FInstanceCullingView>> Views;
 	};

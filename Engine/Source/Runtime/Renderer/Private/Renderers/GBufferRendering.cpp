@@ -160,12 +160,13 @@ namespace Durin
 					Width, Height, Commands.IsInsideRenderPass() ? nullptr : FRDGBuilder::GetRenderPassInfo(Commands), OverrideArgs);
 			}, Raster);
 		ResolvedMeshes.Observations.GBufferPass = GBufferPass;
-		if (GPUCullingPlan && GPUCullingPlan->GetCandidateCount() != 0 && Inputs.MeshDrawCommandStats.CollectGPUVisibilityStats())
+		if (GPUCullingPlan && GPUCullingPlan->IsCullingEnabled() && DrawParams.DrawIndirectArgsBuffer.GetBuffer()
+			&& Inputs.MeshDrawCommandStats.CollectGPUVisibilityStats())
 			Inputs.Telemetry.View.GBuffer.GPUCullingVisibility = Inputs.MeshDrawCommandStats.QueueDrawRDGIndirectArgsReadback(
-				Graph, RendererPrivate::EMeshPipelinePass::GBuffer, DrawParams.DrawIndirectArgsBuffer,
-				GPUCullingPlan->GetCandidateCount(), GPUCullingPlan->GetArguments(), GBufferPass,
-				[Plan = MeshPass.GetInstanceCullingContext()->shared_from_this(), &ResolvedMeshes, &Graph]() {
-					return Plan->IsCullingDispatched() && ResolvedMeshes.Observations.CanPublishGBufferFeedback(Graph);
+				Graph, RendererPrivate::EMeshPipelinePass::GBuffer, DrawParams.DrawIndirectArgsBuffer, GBufferPass,
+				[Plan = GPUCullingPlan->shared_from_this(), &ResolvedMeshes, &Graph]() -> FGPUCullingVisibilityQuery::FInput {
+					if (!Plan->IsCullingDispatched() || !ResolvedMeshes.Observations.CanPublishGBufferFeedback(Graph)) return {};
+					return {Plan->GetCandidateCount(), Plan->GetArguments()};
 				});
 		return {.bHasDrawCommands = MeshPass.GetMaxNumDraws() != 0, .Textures = GBuffer, .Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
 	}

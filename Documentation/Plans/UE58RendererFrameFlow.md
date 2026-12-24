@@ -39,9 +39,10 @@ the proposed direct-ID flag and single-batch shortcut. The
 dependencies from physical range resolution so setup can overlap compilation.
 RenderCore now [resolves physical discard at barrier emission](#stage-7-logical-buffer-dependencies).
 [Deferred buffer resolution](#stage-7-deferred-buffer-resolution) now
-covers views, owned uploads and exact slices. Next migrate instance setup,
-merging and observations together. Empty work, aggregate dispatch limits,
-timing and final platform gates remain open.
+covers views, owned uploads and exact slices.
+[Merged instance culling](#stage-7-merged-instance-culling) uses that path for
+GBuffer and shadow depth. Measure phase waits, allocation and end-to-end
+frame time before closing the remaining Stage 7 gates.
 
 ## Goal
 
@@ -1545,13 +1546,11 @@ Do not require a fixed-range refactor or a global size wait as a first step.
    code. Compare fixed and delayed captures, aliasing, exact end, overflow,
    alignment, culled invalid uses, readback bounds, failure and teardown.
    Verify one producer execution and no new waits on fixed graphs.
-3. [ ] Switch instance setup, merging, graphics and observations together.
-   Compare mixed direct and indirect draws, empty and over-budget work,
-   multiple views and cascades, dispatch limits and optional readback.
-   Measure dependency overlap, residual waits, allocation and total
-   frame time. Update runtime owners as code lands. Keep one implementation
-   across batch sizes. No legacy switch, duplicate state, renderer upload
-   queue, placeholder allocation or RHI bypass. Final Stage 7 gates remain open.
+3. [x] Switch instance setup, merging, graphics and observations together.
+   See [merged instance culling](#stage-7-merged-instance-culling) for empty
+   work, device limits, mixed draws, multiple views, cascades and readback.
+   - [ ] Measure dependency overlap, residual waits, allocation and total
+     frame time in matched runs. Final Stage 7 gates remain open.
 
 #### Stage 7 logical buffer dependencies
 
@@ -1618,3 +1617,56 @@ RDGQualificationTests (2) and GPUSceneVulkanTests (1). See
 `Build/Win64-Debug-DurinEditor/Testing/Temporary/LastTest.log`.
 The compile baseline is diagnostic. Final frame timing, the full native
 suite, cooked Game and Metal gates remain open.
+
+#### Stage 7 merged instance culling
+
+UE 5.8.0 CL 53629095 uses ordered registration, setup completion, empty
+context rejection and per-context bases in
+`Renderer/Private/InstanceCulling/InstanceCullingMergedContext.cpp:30–38,126–214`.
+`InstanceCullingContext.cpp:989–1019,1133,1255` supplies deferred buffer
+inputs and wrapped dispatch. Durin keeps its X-only shader and partitions
+before declaring resources. It keeps the 65,536-slot and 4 MiB limits local.
+64-bit totals check all storage ranges and the sum of per-view workgroups.
+A rejected group stays direct. Empty work declares no GPU producer.
+Nonempty unculled-only work retains the shader's required argument UAV
+without exposing an indirect draw or observation.
+
+Pass setup builds direct IDs while counting the final commands, including
+unsorted shadow inputs. Sky and forward share a stream with pass-local
+offsets. The manager consumes GBuffer and ShadowDepth registrations once
+per phase. It no longer polls peers or rebuilds a single context separately.
+A graph-owned merge task packs compatible inputs in registration order.
+RDG resolves owned uploads, visible-ID SRVs and indirect slices after the
+Resources join. Graphics and optional readback use the same argument range.
+Expected arguments are captured when the completed draw can be observed.
+See [GPUScene](../Runtime/Rendering/Scene/GPUScene.md).
+
+**Remaining synchronization.** Admission determines whether a stream or
+producer exists and whether a new batch is required. Logical dependencies
+need those answers at declaration. A late view can therefore hold up earlier
+views in its phase. Shadow setup does not gate GBuffer. Packing can overlap
+logical compilation, but moving admission past declaration would require a
+contract for conditional dependencies. No placeholder upload or alternate
+renderer scheduling path was added.
+
+**Vulkan evidence, 2026-12-24.** The Debug and Release
+`MaterialRenderingVulkanTests` case
+`FMaterialCustomDataVulkanTests.StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping`
+checks pixel parity against expanded draws and visibility-disabled rendering,
+one shared argument buffer and two disjoint graphics ID and argument ranges.
+With 1,024 instances per view, Release without Tracy recorded one indirect
+draw per view throughout 120 samples after 30 warmups. CPU view-family
+submission median/P95 was 0.620/0.804 ms and InitViews was 0.065/0.100 ms.
+The capture check runs outside those samples. This is a diagnostic without
+a matched before run or GPU frame timing. Local evidence is in
+`Build/.agent-state/stage7-family-merge.csv` and
+`Build/.agent-state/logs/20261224-130733-308309-46288-ctest.log`.
+
+All 212 Debug cases passed across RendererSceneContractTests,
+RendererSceneVulkanTests, ShadowGatherTests, StaticMeshRenderPreparationVulkanTests,
+GPUSceneVulkanTests and DirectionalShadowBaselineVulkanTests. Contract tests
+merge two 32,769-slot contexts across an empty registration and split the
+next context at independently forced storage and dispatch limits. They also
+cover empty graphs, cancellation, allocation failure, unsorted shadow IDs
+and the shared sky/forward base. See
+`Build/.agent-state/logs/20261224-130832-041506-29116-ctest.log`.

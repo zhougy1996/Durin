@@ -263,8 +263,8 @@ the whole interval before publication. Views and cascades receive disjoint
 dynamic slots. Persistent-only views reserve nothing. The submission owns
 all allocations through graph use and releases them at scope exit.
 
-Graph authoring emits direct IDs in final command order for commands outside the GPU
-batch. It repeats IDs for hardware instances and expands runs in source
+Instance setup emits direct IDs in final command order while counting base pass
+ranges. It repeats IDs for hardware instances and expands runs in source
 order. Picking emits IDs with its own accepted draws and uses individual
 instance selection.
 
@@ -415,10 +415,13 @@ before destruction.
 
 `FInstanceCullingManager::BuildRenderingCommands` consumes GBuffer setup
 before base pass authoring and shadow depth setup during lighting.
-Compatible contexts can share a dispatch when their own mesh pass is ready.
-An unfinished view or cascade remains queued until its own consumer.
+Each phase consumes registrations in family order. Resource presence and
+capacity depend on the final stream selection, so declaration waits for that
+phase's setup, including later views in the phase. It never polls peers.
+The graph joins packing tasks at resource resolution before uploads and
+exact ranges resolve.
 Forward and sky share one ID stream because the same raster pass draws
-both. Hybrid sky, water depth, water shading and sorted translucency
+both. The pass base is added once to the command-local offset. Hybrid sky, water depth, water shading and sorted translucency
 each start offsets at zero in a separate stream. A delayed later pass
 cannot block GBuffer ID upload. Standalone sky capture prepares all six
 face streams before opening the shared GPU timing query. This keeps
@@ -526,7 +529,8 @@ source/count/outcome facts for feature-owned classification and reduction.
 Rendering decisions never depend on these observations.
 
 `QueueDrawRDGIndirectArgsReadback` owns the typed rooted copy pass and query.
-Features provide the indirect range and completion predicate; telemetry retains a
+Features supply the exact draw range and return the expected arguments only
+when recording a completed draw. Telemetry retains a
 const result handle that may outlive the manager. Each statistics query represents
 one observation and owns its readback directly. Observers receive only GetState
 and GetCounts; transport mutation belongs to the statistics manager. RHI-object
@@ -578,13 +582,20 @@ including the current graph's pending update during buffer growth.
 
 GBuffer and ShadowDepth queue their admitted contexts during family graph setup.
 ShadowDepth records dispatch statistics separately from GBuffer.
-The manager merges ready work before the raster passes declare
-their input ranges. A batch uses one instance-data buffer and one queue policy
-and shares its run, workgroup, visible-ID and indirect-argument buffers.
+The manager groups consecutive nonempty contexts with the same scene snapshot,
+queue policy and visibility mode. Empty contexts declare no compute resources.
+Each context retains its 65,536-slot limit. Batch totals use 64-bit arithmetic
+and split before exceeding any storage range or the X dispatch limit.
+Each view contributes its own rounded-up count of 64-lane groups.
+An individually oversized group follows normal direct admission fallback.
+
+A graph-owned merged context packs runs, workgroups, views and initial
+arguments once. Its view table supplies the exact visible-ID SRV and
+indirect range for each consumer. Readback uses that same indirect range.
 Within each view, `Generic` uses the prefix for indirect draws and
 `UnCulled` writes directly into the remaining slots in draw order. Only
 `Generic` consumes indirect arguments or contributes to visibility counts.
-Each receiver and cascade uses its own output offset in both modes. With visibility tests disabled, setup
+Draw offsets are relative to the receiver or cascade slice. With visibility tests disabled, setup
 fills indirect instance counts from the admitted ranges and sets the visibility
 candidate count to zero. The shader writes both intervals in order.
 
