@@ -165,9 +165,14 @@ namespace Durin
 						}
 						else
 						{
-							auto* Buffer = GraphBuffer.Buffer->GetRHI();
-							require(Buffer && GraphBuffer.Offset <= UINT32_MAX && GraphBuffer.Size <= UINT32_MAX);
-							auto View = CreateShaderBufferView(Commands, Buffer, Binding.Type, GraphBuffer.Offset, GraphBuffer.Size);
+							const auto& Bytes = [&]() -> const FRDGBufferParameter& {
+								if constexpr (std::same_as<Wrapper, FRDGBufferAccess>) return GraphBuffer.Binding;
+								else return GraphBuffer;
+							}();
+							auto* Buffer = Bytes.GetBuffer()->GetRHI();
+							const auto Range = Bytes.GetRange();
+							require(Buffer && Range.Offset <= UINT32_MAX && Range.Size <= UINT32_MAX);
+							auto View = CreateShaderBufferView(Commands, Buffer, Binding.Type, Range.Offset, Range.Size);
 							require(View);
 							Parameter.Resource = View.GetReference();
 							RetainedTextureViews.emplace_back(Parameter.Resource);

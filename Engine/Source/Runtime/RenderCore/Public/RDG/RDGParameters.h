@@ -17,14 +17,6 @@ namespace Durin
 		FRHITextureSubresourceRange Range{};
 	};
 
-	// Carries a graph-local buffer handle and its exact runtime byte range.
-	struct FRDGBufferParameter final
-	{
-		FRDGBufferRef Buffer = nullptr;
-		uint64 Offset = 0;
-		uint64 Size = 0;
-	};
-
 	// Instance access is normalized when the pass is submitted, never cached in
 	// the shared parameter layout. Ranges are exact and discard is independent.
 	struct FRDGTextureAccess
@@ -61,9 +53,14 @@ namespace Durin
 
 	struct FRDGBufferAccess final
 	{
-		FRDGBufferRef Buffer = nullptr;
-		uint64 Offset = 0;
-		uint64 Size = 0;
+		constexpr FRDGBufferAccess() = default;
+		constexpr FRDGBufferAccess(FRDGBufferParameter InBinding, ERDGUse InUse, ERHIAccess InAccess, bool Discard = false)
+			: Binding(InBinding), Use(InUse), Access(InAccess), bDiscard(Discard) {}
+		constexpr FRDGBufferAccess(FRDGBufferRef Buffer, uint64 Offset, uint64 Size,
+			ERDGUse InUse, ERHIAccess InAccess, bool Discard = false)
+			: FRDGBufferAccess({Buffer, Offset, Size}, InUse, InAccess, Discard) {}
+
+		FRDGBufferParameter Binding;
 		ERDGUse Use = ERDGUse::Read;
 		ERHIAccess Access = ERHIAccess::None;
 		bool bDiscard = false;
@@ -457,7 +454,8 @@ namespace Durin
 		auto HasResource(const Resource& Parameter) -> bool
 		{
 			if constexpr (requires { Parameter.Texture; }) return bool(Parameter.Texture);
-			else if constexpr (requires { Parameter.Buffer; }) return bool(Parameter.Buffer);
+			else if constexpr (std::same_as<Resource, FRDGBufferParameter>) return Parameter.GetBuffer() != nullptr;
+			else if constexpr (std::same_as<Resource, FRDGBufferAccess>) return Parameter.Binding.GetBuffer() != nullptr;
 			else return bool(Parameter);
 		}
 	}

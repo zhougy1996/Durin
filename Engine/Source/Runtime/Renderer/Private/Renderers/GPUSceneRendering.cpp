@@ -130,7 +130,7 @@ namespace Durin
 		FGPUSceneResourceParameters Result;
 		const auto RegisterSRV = [&](const FBufferRHIRef& Buffer) -> FRDGBufferSRVRef {
 			const auto Range = RegisterGPUSceneBuffer(Graph, Buffer);
-			return Range.Buffer ? Graph.CreateSRV(Range.Buffer, Range.Offset, Range.Size) : nullptr;
+			return Range.GetBuffer() ? Graph.CreateSRV(Range) : nullptr;
 		};
 		Result.GPUScenePrimitiveSceneData = RegisterSRV(Buffers[0]);
 		Result.GPUSceneInstanceSceneData = RegisterSRV(Buffers[1]);

@@ -1827,7 +1827,9 @@ namespace Durin
 								List.SetComputePipelineState(Index == 0 ? *Pipeline : *SecondPipeline);
 								const uint32 Increment = Index == 0 ? 0 : 1;
 								List.PushConstants(EShaderStageFlags::Compute, 0, sizeof(Increment), &Increment);
-								const auto BufferUAV = CreateShaderBufferView(List, P.Buffer.Buffer->GetRHI(), ERHIBindingType::BufferUAV, P.Buffer.Offset, P.Buffer.Size);
+								const auto Range = P.Buffer.Binding.GetRange();
+								const auto BufferUAV = CreateShaderBufferView(List, P.Buffer.Binding.GetBuffer()->GetRHI(),
+									ERHIBindingType::BufferUAV, Range.Offset, Range.Size);
 								std::array Parameters{
 									FRHIShaderParameterResource{.Resource = BufferUAV,
 										.SetIndex = 0, .BindingIndex = 0, .Type = ERHIBindingType::BufferUAV},
@@ -2496,7 +2498,8 @@ namespace Durin
 						List.SetViewport(Left, 0, 0, 4, 4, 1);
 						List.SetScissor(Left, 0, 4 - Left, 4);
 						const auto Type = bStore ? ERHIBindingType::BufferUAV : ERHIBindingType::BufferSRV;
-						const auto View = CreateShaderBufferView(List, Params.Words.Buffer->GetRHI(), Type, Params.Words.Offset, Params.Words.Size);
+						const auto Range = Params.Words.Binding.GetRange();
+						const auto View = CreateShaderBufferView(List, Params.Words.Binding.GetBuffer()->GetRHI(), Type, Range.Offset, Range.Size);
 						List.SetShaderParameters(bStore ? StoreWord : ReadWord, std::array{FRHIShaderParameterResource{
 							.Resource = View, .SetIndex = 0, .BindingIndex = 0, .Type = Type}});
 						List.Draw({.VertexCount = 3});

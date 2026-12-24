@@ -34,9 +34,14 @@ destruction until the ordered delete task runs. The
 [final source review](#stage-7-final-source-review) led to
 [one shadow packet walk and lazy diagnostic counts](#stage-7-shadow-and-instance-simplifications).
 The [deferred culling audit](#stage-7-deferred-culling-audit) supersedes
-the proposed direct-ID flag and single-batch shortcut. Renderer and RDG
-still use the existing upload contract. Timing and final platform gates
-remain open.
+the proposed direct-ID flag and single-batch shortcut. The
+[RDG buffer design](#stage-7-rdg-buffer-design) separates logical
+dependencies from physical range resolution so setup can overlap compilation.
+RenderCore now [resolves physical discard at barrier emission](#stage-7-logical-buffer-dependencies).
+[Deferred buffer resolution](#stage-7-deferred-buffer-resolution) now
+covers views, owned uploads and exact slices. Next migrate instance setup,
+merging and observations together. Empty work, aggregate dispatch limits,
+timing and final platform gates remain open.
 
 ## Goal
 
@@ -1392,53 +1397,224 @@ prerequisites for moving the wait. No deferred resource API was added.
    clamps physical element count to at least one and clears the callback.
    Logical work can still be empty.
 
-**Durin gaps and dependency order**
+**Durin today.** `InstanceCulling.cpp:354–420` coalesces ready peers.
+The required pass enters `AppendInstanceIds` before the manager reads
+admission and runs (`MeshDrawCommandInstancing.cpp:431–456`). Even a
+visible-only stream can join setup here. The merge captures group count
+by value and fills slices (425–552). GBuffer and shadow passes copy those
+results (`GBufferRendering.cpp:141,163–169`, `DirectionalShadowRendering.cpp:56`).
+`MeshDrawCommandStats.h:65–86` snapshots expected arguments and registers
+a readback root. Delaying only the manager's writes leaves stale consumers.
+The next section owns the replacement design.
 
-1. **Resolve resource ranges once in RenderCore.** Today
-   `RDG.cpp:439–456,498–511,562–601,737–746` validates views, snapshots
-   or takes upload bytes and registers pass accesses during authoring.
-   `RDGCompile.cpp:402–408,432–444,503–504` already needs exact sizes to
-   distinguish partial writes from discard. An execute-only callback
-   would arrive too late. Keep resource identity, usage and producer order
-   known at declaration. Resolve sizes, views, uniform references, copy
-   and indirect ranges before dependent access validation, discard analysis,
-   upload scheduling (732–742) and allocation (965–1015). Reuse the same
-   validation and owned upload machinery for fixed and deferred inputs.
-   Preserve the earlier producer on partial writes.
-2. **Use one graph-owned result for setup and consumption.** Durin already
-   has compile and execute prerequisites (`RDG.cpp:190–225`). Setup workers
-   cannot mutate declarations (17–21). Publish immutable results from
-   prerequisites, then resolve dependent declarations in graph order.
-   Preserve compile retry, inline execution, failure and abandonment
-   drains (`RDGCompile.cpp:1201–1220`, `RDGParameters.cpp:736–756`).
-   Keep upload bytes alive through recording. Do not retain spans into
-   temporary merge arrays or wait for unrelated views.
-3. **Move the existing merge boundary.** `InstanceCulling.cpp:354–420`
-   coalesces ready peers but calls `UploadInstanceIds` for the required
-   pass before reading admission and runs. `MeshDrawCommandInstancing.cpp:431–456`
-   joins setup even for a visible-only stream. Derive direct IDs from
-   final stream selection, including overflow and missing-context cases.
-   Keep one merge for all batch counts. Preserve compatible pass and queue
-   grouping, 16-bit local offsets, the 65,536 candidate limit and per-context
-   byte budget. Batch splitting currently depends on final counts. Resolve
-   the number of dispatches and their resource bindings together before
-   freezing dependencies. Late sizing alone cannot change graph topology.
-4. **Publish to actual consumers.** `InstanceCulling.cpp:425–552` captures
-   group count by value and assigns output slices after merging.
-   `GBufferRendering.cpp:141,163–169` and `DirectionalShadowRendering.cpp:55–56`
-   copy draw parameters. Updating only the manager's original output would
-   leave stale copies. Bind final graph-owned offsets and ranges to each
-   consumer. Resolve candidate counts and expected arguments before
-   `MeshDrawCommandStats.h:65–86` snapshots them, maintaining the draw
-   dependency, success check and cancellation. Keep direct and indirect
-   submission on the same validated result.
+#### Stage 7 RDG buffer design
 
-**Decision and verification.** Keep current synchronization until the
-above contracts are covered. No direct-ID presence flag, single-batch
-shortcut, oversized placeholder, renderer upload queue or RHI bypass.
-Measure unfinished setup and wait duration separately from merge CPU time.
-Before migration, test delayed and empty producers, partial writes, bounds
-and overflow, compile retry and abandoned graphs. Then compare mixed direct
-and indirect output, split batches, multi-view cascades and optional readback
-in threaded and inline execution. Verify independent graph authoring proceeds
-while a producer is delayed and unrelated consumers remain independent.
+Architecture review, 2026-12-24, Durin `5d34518c6` and UE 5.8.0
+CL 53629095. Source paths in this section use each engine's
+`Runtime/RenderCore` unless qualified. This revises the previous design
+before implementation. The [runtime contract](../Runtime/Rendering/Pipeline/RenderGraph.md#resource-contract)
+describes the shipping behavior.
+
+**Decision.** Separate logical graph dependencies from physical buffer
+extent and binding ranges. Compile the dependency graph while independent
+setup produces dimensions and data. Replace APIs and migrate their callers
+where they conflate these responsibilities. Keep one logical resource,
+one pass access state per buffer and one source for each final binding.
+Do not require a fixed-range refactor or a global size wait as a first step.
+
+**Evidence for the boundary**
+
+- UE `Private/RenderGraphBuilder.cpp:2358–2373,2462–2512` collects buffer
+  access and producer edges by identity and pipeline. `FinalizeDescs`
+  (1852–1856) can overlap `Compile` (1902). Upload submission depends on
+  descriptor completion (1896–1900), pooled buffer allocation waits at
+  1983 and native views use the backing (4830–4875). The parallel path
+  permits overlap even though inline execution can finish sizes first.
+- Durin already combines access per buffer. `Private/RDG/RDGCompile.cpp:97–131`
+  retains the prior producer on full and partial writes. A discard UAV
+  normalizes to a logical write (309–330). The extent comparison at
+  402–408 limits **physical discard**. It need not gate producer edges.
+  Keep the input requirement for reads and combined read/write uses,
+  including disjoint siblings. A sibling write cannot supply a read.
+  Keep texture subresource and attachment rules intact.
+
+**Target ownership and execution order**
+
+| Owner | Inputs and output | First consumer that needs completion |
+|---|---|---|
+| Pass declaration | Fixed resource identities, access, read/write intent, view references, pipeline, roots and explicit order | Dependency analysis |
+| Dependency compiler | Producer edges, retention and logical lifetimes from declared uses, including whole-parent exports | Physical scheduling |
+| Setup producer | Final counts, upload storage, batch offsets and dispatch dimensions, published once for its consumers | The dependent allocation, upload, binding or dispatch |
+| Resource finalization | Checked buffer descriptions and exact binding intervals from completed results | Physical discard, barriers, upload grouping, aliasing and allocation |
+| Recording | Resolved views, uniforms, indirect slices, readback and dispatch arguments | Existing RHI submission and completion |
+
+1. **Declare once.** Keep `SetupPassResources` responsible for ownership,
+   usage, access compatibility, direct permissions and reference counts.
+   Lower each binding to its parent and declared intent without reading
+   size. Keep export as a logical terminal read. Derive producer
+   requirements from access intent. Export construction and hazard
+   analysis use buffer identity. Fixed-size declarations still validate
+   ranges during authoring. No second lowering into a shadow graph,
+   replay of `AddAccess` or list of per-field patches.
+2. **Schedule independent work.** Start descriptor producers as soon as
+   their inputs are sealed. Share one completion and immutable result
+   among all outputs of a merge. Use existing setup prerequisites and
+   graph ownership. Only work that determines logical declarations may
+   block dependency compilation. Keep size producers out of the unconditional
+   compile drain (`RDG.cpp:190–225`). Workers never add passes or mutate
+   compiler state. Inline execution uses the same producer. A test that
+   holds a size producer must observe dependency work progressing.
+3. **Join at the physical boundary.** Keep lifetime collection and
+   compatible read merging together. Both are size-independent.
+   Finish range-dependent work before
+   `PrepareBarriers` materializes extents and upload batch bytes, or
+   allocation chooses compatible backing. Schedule independent resolution
+   from actual prerequisites. Reuse completed results and never wait
+   inside field enumeration. All declarations, including culled ones,
+   must validate before publishing a compiled plan. Only retained uses
+   acquire backing. No unresolved fields reach capture or recording.
+4. **Use one binding contract.** Keep invariant descriptor properties
+   available during authoring. The graph owns final byte capacity. Fixed
+   and imported buffers already have it. A deferred element count uses
+   checked multiplication by element width before narrowing to 32 bits.
+   Raw or indirect element width can differ from stride. Replace public
+   reads of provisional sizes and copied unresolved offsets with one
+   checked range abstraction for views, uniforms, copy, indirect and
+   readback. Represent whole-parent intent, literal intervals and slices
+   of producer results. Resolve exact nonempty intervals once. Preserve
+   early errors for known invalid inputs, all-build bounds checks, RHI
+   alignment and format rules, and debug overlap checks between fixed
+   and deferred siblings in either order. Capture and command authorization
+   consume these same intervals (`RDGDiagnostics.cpp:14–64`,
+   `RDGExecution.cpp:468–481,874–885`).
+5. **Keep one upload path.** UE accepts separate count, data and size
+   callbacks (`Public/RenderGraphBuilder.inl:84–98,411–427`). Durin can
+   derive a complete upload's extent from the owned payload after an
+   element divisibility check. Partial uploads retain independent parent
+   capacity. Preserve the ordinary transfer declaration, exact destination,
+   immutable `FRHIBufferUploadData` ownership through RHI use, batching
+   limits and copy overlap checks. Only a sole discard write covering
+   the final parent can discard its prior contents. Never infer full
+   overwrite from several partial fields.
+
+**Renderer migration and remaining blockers**
+
+- Replace readiness-based peer scans with registration by compatible
+  pass, queue, scene revision and culling inputs. Seal before the first
+  dependent resource resolution. Register actual consumer outputs, as
+  UE does in `InstanceCullingMergedContext.cpp:133–137`. Generate CPU IDs
+  from final stream selection in pass setup. Keep overflow and unsupported
+  draws in that same selection. Remove the separate render-thread ID walk,
+  early count snapshots and manager-only offset copies when their users
+  switch. Visibility statistics consume the final slice and expected
+  arguments while retaining draw completion and cancellation.
+- **Batch capacity.** Durin `Renderer/Private/Renderers/InstanceCulling.h:19–28`
+  packs 16-bit indices local to a context. `InstanceCulling.cpp:439–463`
+  and `Engine/Shaders/Slang/InstanceCulling.slang:62–99` add separate
+  argument and output bases. Preserve the 65,536-candidate and 4 MiB
+  admission limits per context. The same candidate ceiling on the sum
+  at line 409 is a separate policy. Verify aggregate byte offsets,
+  storage limits and `MaxComputeWorkGroupCount` before relaxing it.
+  Prefer stable logical batches with dispatch dimensions derived from
+  final group counts. The current shader indexes only `groupId.x`.
+  Splitting a dispatch needs a proven group base or wrapped indexing.
+  If resource identity must change, partition before declaration using
+  supported limits. Never add graph nodes from a size callback.
+- **Empty work.** UE clamps physical capacity to one element and can skip
+  a zero-byte upload (`Private/RenderGraphResources.cpp:215–223`,
+  `Private/RenderGraphBuilder.cpp:2756–2766`). Durin models uploads as
+  producer passes. A skipped copy cannot establish initialized contents.
+  Distinguish zero logical work from a valid nonempty binding. Prove
+  that empty contexts contribute no draw, dispatch, readback or false
+  producer. Any choice changing resource presence belongs before logical
+  dependency construction. Resolve this before moving the last setup wait.
+- **Failure and lifetime.** On compile failure, abandonment or shutdown,
+  drain launched readers before releasing graph-owned results. Publish
+  no partial extraction. `CompileForTesting` consumes the builder even on
+  failure. Retry with a new graph. Preserve the same semantics in inline
+  and threaded execution.
+
+**Implementation and deletion gates**
+
+1. [x] Separate logical dependencies and physical discard in RenderCore.
+   See [fixed-input coverage](#stage-7-logical-buffer-dependencies).
+2. [x] Migrate descriptor, range and upload consumers across Engine and
+   Sandbox. See [deferred buffer resolution](#stage-7-deferred-buffer-resolution).
+   Remove superseded fields and APIs in the same change.
+   Combine steps if an intermediate state would require compatibility
+   code. Compare fixed and delayed captures, aliasing, exact end, overflow,
+   alignment, culled invalid uses, readback bounds, failure and teardown.
+   Verify one producer execution and no new waits on fixed graphs.
+3. [ ] Switch instance setup, merging, graphics and observations together.
+   Compare mixed direct and indirect draws, empty and over-budget work,
+   multiple views and cascades, dispatch limits and optional readback.
+   Measure dependency overlap, residual waits, allocation and total
+   frame time. Update runtime owners as code lands. Keep one implementation
+   across batch sizes. No legacy switch, duplicate state, renderer upload
+   queue, placeholder allocation or RHI bypass. Final Stage 7 gates remain open.
+
+#### Stage 7 logical buffer dependencies
+
+2026-12-24, Durin `1c123a5d5` plus this change. Following the UE 5.8.0
+comparison above, buffer access merging retains declared write intent.
+Dependency analysis and export construction need no buffer extent.
+Writes already end compatible read chains, so the existing lifetime
+walk can merge reads without a separate discard boundary or another
+traversal. `CanDiscardContents` consults the original parameter only
+when a single buffer discard field survives merging and the transition
+can discard. See [graph execution](../Runtime/Rendering/Pipeline/RenderGraphExecution.md#transition-and-execution-contract).
+
+Win64-Debug-DurinEditor passed RenderContractTests (303),
+RendererRDGAllocatorTests (8) and GPUSceneVulkanTests (1). The overwrite
+tests now check identical producer retention and whole-buffer barriers
+with different physical discard decisions, exact capture fields and
+disjoint sibling writes. See
+`Build/.agent-state/logs/20261224-114000-694082-48676-ctest.log` and
+`Build/Win64-Debug-DurinEditor/Testing/Temporary/LastTest.log`.
+No deferred producer or performance measurement was added.
+
+#### Stage 7 deferred buffer resolution
+
+2026-12-24, Durin `f0855e6c1` plus this change, compared with UE 5.8.0
+CL 53629095. See the [declaration contract](../Runtime/Rendering/Pipeline/RenderGraph.md#resource-contract)
+and [physical boundary](../Runtime/Rendering/Pipeline/RenderGraphExecution.md#compilation-and-ordering).
+
+- UE `RenderGraphBuilder.h:119–143` takes typed view descriptions. Its
+  instance culling code passes whole parents directly. Durin now accepts
+  `CreateSRV(Buffer)` and `CreateUAV(Buffer)`. The shared binding for
+  slices carries byte offset and byte count. UE's SRV slice constructor
+  takes byte offset and element count (`RenderGraphResources.h:1133`).
+  Keeping bytes here preserves the same interval for copy, uniform and
+  shader binding, indirect commands, readback and capture. The old
+  positional offset and size overloads and public provisional fields are gone.
+- Use one `Resources` setup task per independent producer with its real
+  prerequisites. Workers produce graph-owned inputs. After retention,
+  compatible read merging and lifetime collection, the compiler joins those
+  tasks and evaluates short projections in declaration order. The projections
+  themselves run on the compiler thread. Keep merge work in setup. No
+  worker changes graph declarations. Fixed graphs launch no resource task.
+  Pending passes validate original buffer fields, including culled uses,
+  without adding accesses again. A complete structured upload derives
+  capacity from owned bytes. Partial uploads preserve the parent capacity.
+- A temporary two-second producer hold in
+  `FScheduledRDGBufferTests.SharedSetupFeedsCountSliceViewsAndCopyOnce`
+  observed two retained passes and one inferred dependency while the
+  resource task was incomplete immediately before its join. The focused run
+  passed (`Build/.agent-state/logs/20261224-120400-413570-29676-ctest.log`).
+  The probe and timed hold were removed. The permanent test checks shared
+  production, element width distinct from stride, exact-end views and copy.
+- The renderer still declares fixed culling outputs. Step 3 must settle
+  resource presence for empty work before hazard construction and prove
+  aggregate limits before removing setup waits. A deferred count or upload
+  of zero remains invalid. No renderer-specific allocation path was added.
+
+Win64-Debug-DurinEditor built `all` including Sandbox
+(`Build/.agent-state/logs/20261224-120909-117533-45400-cmake.log`).
+The same preset passed 620 cases across RenderContractTests (308),
+RendererSceneContractTests (162), VulkanRHIIntegrationTests (137),
+RendererRDGAllocatorTests (8), RendererResourceReloadVulkanTests (2),
+RDGQualificationTests (2) and GPUSceneVulkanTests (1). See
+`Build/.agent-state/logs/20261224-120754-749087-38796-ctest.log` and
+`Build/Win64-Debug-DurinEditor/Testing/Temporary/LastTest.log`.
+The compile baseline is diagnostic. Final frame timing, the full native
+suite, cooked Game and Metal gates remain open.

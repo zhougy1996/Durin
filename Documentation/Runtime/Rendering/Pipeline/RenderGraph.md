@@ -4,7 +4,7 @@ Summary: Define how callers declare, parameterize and submit one frame-local ren
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-24
 
 ## Reading and Calling the Graph
 
@@ -133,7 +133,10 @@ task handles and events. Setup dependencies order CPU work only. Pass resource
 declarations still determine GPU hazards and execution order.
 
 The default `ERDGSetupTaskWaitPoint::Compile` joins before compilation reads
-inputs. Choose `Execute` only for outputs independent of compilation. Those
+inputs. Use `Resources` for work that determines only buffer capacities, slices
+or upload bytes. Launch it with its actual prerequisites once inputs are
+sealed. Several declarations can read one graph-owned result after that join.
+Choose `Execute` only for outputs independent of compilation. Those
 tasks can overlap compilation and finish before execution preparation.
 Earlier CPU consumers must depend on or wait for the returned task themselves.
 For example, [frame preparation](RendererFramePreparation.md#ownership-boundary)
@@ -189,7 +192,22 @@ without publishing stale state. Compilation never mutates a command list.
 
 ## Resource Contract
 
-The builder returns `FRDGTextureRef` and `FRDGBufferRef` with immutable descriptions. `CreateSRV` and `CreateUAV` return graph-owned, typed view pointers. Texture views select a subresource range. Before recording the first retained pass that declares a logical texture SRV or UAV, RDG prepares its native view from the physical texture's view cache. Later passes reuse it. A view used only by culled passes is never prepared. During recording, `GetRHI()` returns the prepared view only if the current pass declared that logical reference. This check also applies to parallel command lists. Storage-buffer views select a byte offset and nonempty byte count. Creation validates the RHI view interpretation and alignment (structured stride or four bytes for byte-address storage). RDG prepares a native buffer view once for the first retained use. Shader bindings and uniform buffers consume the same view and range. The RHI binding retains the typed view. Read declarations select SRVs. Write and read/write declarations select UAVs and keep distinct dependency semantics. Extraction publishes the parent and final access. For fixed-function commands, declare the resource and its exact range directly.
+Graph handles have stable identity. Textures, imports and fixed buffers have
+complete descriptions at declaration. For deferred buffers supply a zero
+initial size, an explicit element width and a count callback to `CreateBuffer`.
+The width can differ from stride. During authoring use `GetUsage()` and
+`GetStride()`. `GetDesc()` requires a resolved nonzero capacity.
+
+Use `CreateSRV(Buffer)` or `CreateUAV(Buffer)` for the whole parent.
+`FRDGBufferParameter` represents that intent, a literal
+`{Buffer, ByteOffset, ByteCount}` or the result of `CreateBufferRange`.
+Copies share the graph-owned result. `GetBuffer()` supplies identity.
+`GetRange()` requires resolution. Pass the same binding to views, direct
+access, indirect arguments, copy or readback. Callback captures must
+survive compilation. Keep callbacks to projections of completed data.
+Use setup tasks for expensive production.
+
+`CreateSRV` and `CreateUAV` return graph-owned, typed view pointers. Texture views select a subresource range. Before recording the first retained pass that declares a logical texture SRV or UAV, RDG prepares its native view from the physical texture's view cache. Later passes reuse it. A view used only by culled passes is never prepared. During recording, `GetRHI()` returns the prepared view only if the current pass declared that logical reference. This check also applies to parallel command lists. Storage-buffer views select a byte offset and nonempty byte count. Resolution validates the RHI view interpretation and alignment (structured stride or four bytes for byte-address storage). RDG prepares a native buffer view once for the first retained use. Shader bindings and uniform buffers consume the same view and range. The RHI binding retains the typed view. Read declarations select SRVs. Write and read/write declarations select UAVs and keep distinct dependency semantics. Extraction publishes the parent and final access. For fixed-function commands, declare the resource and its exact range directly.
 
 `AddCopyBufferPass` accepts a source and destination byte range of equal length.
 RDG synchronizes the entire source and destination buffers. The native copy uses
@@ -307,7 +325,7 @@ graph state. Submission validates both forms and registers distinct resources.
 Compilation resolves exact accesses from the immutable parameter object.
 A dynamic read cannot write or discard, and write/read-write requires write
 access. All builds validate resource category, handle ownership and exact range
-before culling. Debug and Release also validate pass domain and shader decoration. Dynamic access has no managed exit
+even for culled passes. Debug and Release also validate pass domain and shader decoration. Dynamic access has no managed exit
 state. Fixed arrays follow the same traversal as static wrappers.
 
 `MakeRDGIndirectArgumentMetadata` fixes one buffer member to read-only
@@ -362,7 +380,8 @@ declaration. Lifetime and alias analysis visit each distinct resource once.
 A pass stores a uniform texture range inline and expands distinct ranges
 into pass-local subresource entries. Each buffer stores one combined access mask.
 Explicit capture reads the immutable parameter block for field paths and ranges.
-Submission validates handles and ranges before publishing the pass.
+Submission validates handles and known ranges immediately. Pending ranges
+are checked before barrier planning, including declarations removed by culling.
 Debug and Release additionally diagnose incompatible access and overlapping fields. Production and test passes submit
 a complete parameter object and a typed callback through `AddPass`. Passes with
 no resource dependencies use an empty parameter structure.
@@ -465,7 +484,7 @@ shader binding role with
 the binding and its texture, storage image, storage buffer or texel
 buffer role on the same member that owns graph use, access, range and
 array extent. For Vulkan typed buffers, declare `RDG_SHADER_TEXEL_BUFFER`
-and use `CreateSRV(Buffer, Offset, Size, Format)` or the matching `CreateUAV`.
+and use `CreateSRV({Buffer, Offset, Size}, Format)` or the matching `CreateUAV`.
 Offset and size are bytes. Omitting the format selects the structured or
 raw path, which cannot satisfy a texel declaration.
 It never appends a hidden graph use: graph lowering remains authoritative for

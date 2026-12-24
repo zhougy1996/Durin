@@ -435,7 +435,7 @@ namespace Durin
 					Result.UploadBytes += Data.size(); ++Result.UploadRanges;
 				}
 			}
-			return Graph.CreateSRV(Buffer, 0, Bytes);
+			return Graph.CreateSRV(Buffer);
 		};
 		Result.Parameters.GPUScenePrimitiveSceneData = Upload(State->Primitives, State->PrimitiveDirty, State->PrimitiveBuffer, Transaction->Primitive, PrimitiveName);
 		Result.Parameters.GPUSceneInstanceSceneData = Upload(State->Instances, State->InstanceDirty, State->InstanceBuffer, Transaction->Instance, InstanceName);

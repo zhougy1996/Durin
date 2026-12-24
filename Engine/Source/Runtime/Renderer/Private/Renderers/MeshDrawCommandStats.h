@@ -68,7 +68,6 @@ namespace Durin::RendererPrivate
 			FRDGPassHandle DrawPass, TReady Ready) -> std::shared_ptr<const FGPUCullingVisibilityQuery>
 		{
 			if (!CollectGPUVisibilityStats()) return {};
-			require(Arguments.Size && Arguments.Size <= UINT32_MAX && Arguments.Offset <= UINT32_MAX);
 			auto& Statistics = GetPassStats(Pass);
 			require(!Statistics.GPUVisibility);
 			auto Query = std::make_shared<FGPUCullingVisibilityQuery>(Candidates, Expected);

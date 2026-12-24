@@ -211,9 +211,9 @@ namespace Durin
 				{
 					if (!Visible.SubmitDraw(Cmd, nullptr, {.PassParameters = &Params->InstanceCulling})) { bReady = false; return; }
 				}
-				if (Params->OverlayVertices.Buffer)
+				if (Params->OverlayVertices.Binding.GetBuffer())
 				{
-					Cmd.BindVertexBuffer(0, Params->OverlayVertices.Buffer->GetRHI(), 0);
+					Cmd.BindVertexBuffer(0, Params->OverlayVertices.Binding.GetBuffer()->GetRHI(), 0);
 					for (uint32 Foreground = 0; Foreground < 2; ++Foreground)
 					{
 						SetGraphicsPipelineState(Cmd, *OverlayPipelines[Foreground]);

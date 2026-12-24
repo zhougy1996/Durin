@@ -10,8 +10,13 @@ Last reviewed: 2026-12-24
 
 Pass setup collects distinct resource indices, direct-access permissions, texture
 and buffer views, and graph uniform buffers with their static-slot defaults.
-Compile uses the resource indices of retained passes to compute lifetimes and
-plan aliasing. Recorders borrow the same declaration lists for view preparation
+Dependency analysis, retention, compatible read merging and lifetime collection
+use logical resource identities. Before barrier emission, compilation joins
+`Resources` setup tasks and runs buffer finalizers once in declaration order.
+Count multiplication, interval bounds, view interpretation and copy constraints
+are checked before allocation or publication. Passes with pending ranges
+validate buffer declarations even when culled. Only retained uses participate
+in allocation and alias planning. Recorders borrow the same declaration lists for view preparation
 and access checks. A view grants access to its declared range and leaves direct
 parent access subject to a separate declaration.
 
@@ -136,7 +141,8 @@ dependency analysis. Barrier traversal then reuses that storage for access,
 queue ownership and the most recent user on each queue.
 
 After culling, the forward scheduling loop merges accesses while collecting
-resource lifetimes. Each subresource can share a read mask across passes
+resource lifetimes. Neither operation needs a buffer's byte size. The
+terminal export reads the parent buffer by identity. Each subresource can share a read mask across passes
 on the same queue, including passes separated by unrelated work. Texture
 shader reads share one layout.
 Buffers can combine shader, uniform, vertex, index and indirect reads. Writes,
@@ -155,8 +161,13 @@ captured field accesses retain the original declarations. Capture reads the fina
 
 Each compiled pass owns the buffer and texture transition batches that precede
 its callback. Textures track each aspect, mip and array layer. Every buffer
-uses one inline tracking state. A full discard producer
-sets `bDiscardContents` and preserves the prior compiled access, including
+uses one inline tracking state. A buffer discard declares a write to its
+binding. When emitting a transition, RDG looks up the sole discard field
+in the pass parameters and compares its interval with the whole buffer.
+Only a full overwrite can set `bDiscardContents`. Multiple fields clear
+discard eligibility even if their union covers the buffer. A tracked
+import preserves contents on its first transition. Discard preserves the
+prior compiled access, including
 after a `DontCare` store. Content validity and value reachability are separate
 from execution dependencies and access state. Only a logical resource's first
 use carries the compatibility `Discard` wildcard so the backend can recover
@@ -184,7 +195,11 @@ use and an RHI `WriteBuffer` command. The destination must declare
 `DestinationCopy`. Upload sources allocate on demand and share observational
 CPU byte accounting with pending uniform data and native upload commands.
 There is no per-upload, per-builder, or global fixed CPU payload quota.
-The upload call checks ranges and copy usage.
+Copy usage is checked at declaration. A deferred owned upload takes its bytes
+once after setup. A partial upload resolves its destination interval against
+the independent parent capacity. A complete structured upload derives the
+capacity from the divisible payload. Both use the same transfer pass and
+resolved byte count for submission batching. Empty payloads are invalid.
 `CreateStructuredBuffer` and `CreateStructuredBufferOwned` create a buffer
 with structured, shader-resource, and copy-destination usage, then queue its
 complete initial contents through the same path. Their byte size must be a

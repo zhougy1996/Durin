@@ -62,7 +62,7 @@ namespace Durin
 		if (!Buffer) return nullptr;
 		const auto External = Graph.RegisterExternalBuffer(Buffer, bHasWater ? "Scene.WaterData" : "Scene.EmptyWaterData",
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-		return Graph.CreateSRV(External, 0, Buffer->GetSize());
+		return Graph.CreateSRV(External);
 	}
 
 	auto FRendererResources::UpdateSkyLighting_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void

@@ -31,7 +31,7 @@ namespace Durin::RDGPrivate
 				return false;
 			if (Left.Kind == ERDGResourceKind::Texture)
 				return TextureDescriptionsEqual(Left.GraphTexture->Desc, Right.GraphTexture->Desc);
-			return BufferDescriptionsEqual(Left.GraphBuffer->Desc, Right.GraphBuffer->Desc);
+			return BufferDescriptionsEqual(Left.GraphBuffer->GetDesc(), Right.GraphBuffer->GetDesc());
 		}
 
 	}
@@ -105,7 +105,7 @@ namespace Durin
 
 		constexpr auto RDGCopyDestination(FRDGBufferParameter Range) -> FRDGBufferAccess
 		{
-			return {Range.Buffer, Range.Offset, Range.Size, ERDGUse::Write, ERHIAccess::TransferWrite, true};
+			return {Range, ERDGUse::Write, ERHIAccess::TransferWrite, true};
 		}
 
 		BEGIN_RDG_PARAMETERS(FBufferUploadParameters)
@@ -153,28 +153,40 @@ namespace Durin
 	auto AddCopyBufferPass(FRDGBuilder& Graph, std::string_view Name, FRDGBufferParameter Source,
 		FRDGBufferParameter Destination) -> FRDGPassHandle
 	{
-		require(Source.Buffer && Destination.Buffer && Source.Size && Source.Size == Destination.Size);
-		require(EnumHasAllFlags(Source.Buffer->Desc.Usage, EBufferUsageFlags::SourceCopy));
-		require(EnumHasAllFlags(Destination.Buffer->Desc.Usage, EBufferUsageFlags::DestinationCopy));
-		if (Source.Buffer == Destination.Buffer)
-			require(std::max(Source.Offset, Destination.Offset) - std::min(Source.Offset, Destination.Offset) >= Source.Size);
+		require(Source.GetBuffer() && Destination.GetBuffer());
+		require(EnumHasAllFlags(Source.GetBuffer()->GetUsage(), EBufferUsageFlags::SourceCopy));
+		require(EnumHasAllFlags(Destination.GetBuffer()->GetUsage(), EBufferUsageFlags::DestinationCopy));
+		auto Validate = [Source, Destination] {
+			const auto Src = Source.GetRange();
+			const auto Dst = Destination.GetRange();
+			requiref(Src.Size && Src.Size == Dst.Size, "buffer copy size mismatch");
+			if (Source.GetBuffer() == Destination.GetBuffer())
+				requiref(std::max(Src.Offset, Dst.Offset) - std::min(Src.Offset, Dst.Offset) >= Src.Size,
+					"buffer copy ranges overlap");
+		};
+		if (Source.IsResolved() && Destination.IsResolved()) Validate();
+		else Graph.State->BufferFinalizers.emplace_back(Validate);
 		auto Parameters = Graph.AllocParameters<FBufferCopyParameters>();
 		Parameters->Source = RDGCopySource(Source);
 		Parameters->Destination = RDGCopyDestination(Destination);
 		return Graph.AddPass(Name, ERDGPassType::Copy, Parameters,
 			[](FRHICommandList& Commands, const FBufferCopyParameters& P) {
-				const std::array Regions{FRHIBufferCopyRegion{P.Source.Offset, P.Destination.Offset, P.Source.Size}};
-				Commands.CopyBuffer(P.Source.Buffer->GetRHI(), P.Destination.Buffer->GetRHI(), Regions);
+				const auto Src = P.Source.Binding.GetRange();
+				const auto Dst = P.Destination.Binding.GetRange();
+				const std::array Regions{FRHIBufferCopyRegion{Src.Offset, Dst.Offset, Src.Size}};
+				Commands.CopyBuffer(P.Source.Binding.GetBuffer()->GetRHI(), P.Destination.Binding.GetBuffer()->GetRHI(), Regions);
 			});
 	}
 
 	auto EnqueueRDGBufferReadback(FRHICommandListImmediate& Commands,
 		const FRDGBufferAccess& Source, FRHIGPUBufferReadback& Request) -> void
 	{
-		require(Source.Buffer && Source.Use == ERDGUse::Read && Source.Access == ERHIAccess::TransferRead);
-		require(Source.Size && Source.Size <= UINT32_MAX && Source.Offset <= UINT32_MAX);
+		require(Source.Use == ERDGUse::Read && Source.Access == ERHIAccess::TransferRead);
+		const auto Range = Source.Binding.GetRange();
+		require(Range.Size && Range.Size <= UINT32_MAX && Range.Offset <= UINT32_MAX);
 		FRDGRecordingScope::ForCommandList(Commands).ValidateReadback(Source);
-		Request.EnqueueCopy(Commands, Source.Buffer->GetRHI(), static_cast<uint32>(Source.Size), static_cast<uint32>(Source.Offset));
+		Request.EnqueueCopy(Commands, Source.Binding.GetBuffer()->GetRHI(),
+			static_cast<uint32>(Range.Size), static_cast<uint32>(Range.Offset));
 	}
 
 	FRDGBuilder::FRDGBuilder()
@@ -193,7 +205,8 @@ namespace Durin
 	{
 		RequireBuilding();
 		require(Task);
-		require(WaitPoint == ERDGSetupTaskWaitPoint::Compile || WaitPoint == ERDGSetupTaskWaitPoint::Execute);
+		require(WaitPoint == ERDGSetupTaskWaitPoint::Compile || WaitPoint == ERDGSetupTaskWaitPoint::Resources
+			|| WaitPoint == ERDGSetupTaskWaitPoint::Execute);
 		auto Run = [Body = std::move(Task)]() mutable {
 			TGuardValue<bool> Guard(RDGPrivate::GInSetupTask, true);
 			Body();
@@ -206,7 +219,8 @@ namespace Durin
 		}
 
 		// Allocate the graph's reference before launch. The task can finish before Launch returns.
-		auto& Pending = WaitPoint == ERDGSetupTaskWaitPoint::Compile ? State->CompileSetupTasks : State->ExecuteSetupTasks;
+		auto& Pending = WaitPoint == ERDGSetupTaskWaitPoint::Compile ? State->CompileSetupTasks
+			: WaitPoint == ERDGSetupTaskWaitPoint::Resources ? State->ResourceSetupTasks : State->ExecuteSetupTasks;
 		auto& Handle = Pending.emplace_back();
 		Handle = Pipe ? Pipe->Launch("RDG.SetupTask", std::move(Run), Prerequisites, Priority)
 			: Tasks::Launch("RDG.SetupTask", std::move(Run), Prerequisites, Priority);
@@ -222,6 +236,7 @@ namespace Durin
 			Pending.clear();
 		};
 		Drain(State->CompileSetupTasks);
+		if (WaitPoint != ERDGSetupTaskWaitPoint::Compile) Drain(State->ResourceSetupTasks);
 		if (WaitPoint == ERDGSetupTaskWaitPoint::Execute) Drain(State->ExecuteSetupTasks);
 	}
 
@@ -435,38 +450,65 @@ namespace Durin
 
 	auto FRDGBufferView::GetNativeDesc() const -> FRHIBufferViewDesc
 	{
+		const auto Range = GetRange();
+		const auto Offset = static_cast<uint32>(Range.Offset);
+		const auto Size = static_cast<uint32>(Range.Size);
 		if (Format != EPixelFormat::Unknown) return {Offset, Size, ERHIBufferViewType::Formatted, Format};
-		const auto Type = EnumHasAnyFlags(Buffer->Desc.Usage, EBufferUsageFlags::ByteAddressBuffer)
+		const auto Type = EnumHasAnyFlags(GetBuffer()->GetUsage(), EBufferUsageFlags::ByteAddressBuffer)
 			? ERHIBufferViewType::ByteAddressStorage : ERHIBufferViewType::StructuredStorage;
 		return {Offset, Size, Type};
 	}
 
-	FRDGBufferView::FRDGBufferView(FRDGBufferRef InBuffer, uint32 InOffset, uint32 InSize, ERDGParameterMemberKind InKind, EPixelFormat InFormat)
-		: Buffer(InBuffer), Offset(InOffset), Size(InSize), Format(InFormat), ViewKind(InKind)
+	FRDGBufferView::FRDGBufferView(FRDGBufferParameter Binding, ERDGParameterMemberKind InKind, EPixelFormat InFormat)
+		: FRDGBufferParameter(Binding), Format(InFormat), ViewKind(InKind) {}
+
+	auto FRDGBuilder::ValidateBufferView(const FRDGBufferView* View, EBufferUsageFlags AllowedUsage) -> void
 	{
-		requiref(ValidateBufferViewDesc(Buffer->Desc, GetNativeDesc()).has_value(),
-			"Invalid RDG storage buffer view at byte offset {} with size {} and buffer stride {}.", Offset, Size, Buffer->Desc.Stride);
+		auto* Buffer = View->GetBuffer();
+		requiref(Buffer && Buffer->Owner == State->Owner, "buffer view requires a resource from this graph");
+		requiref(EnumHasAnyFlags(Buffer->GetUsage(), AllowedUsage), "buffer view usage invalid");
+		auto Validate = [View, Buffer] {
+			const auto Range = View->GetRange();
+			requiref(Range.Fits(Buffer->GetDesc().Size), "buffer view range invalid");
+			requiref(ValidateBufferViewDesc(Buffer->GetDesc(), View->GetNativeDesc()).has_value(),
+				"Invalid RDG storage buffer view at byte offset {} with size {} and buffer stride {}.",
+				Range.Offset, Range.Size, Buffer->GetStride());
+		};
+		if (View->IsResolved()) Validate();
+		else State->BufferFinalizers.emplace_back(Validate);
 	}
 
-	auto FRDGBuilder::ValidateBufferView(FRDGBufferRef Buffer, uint32 Offset, uint32 Size, EBufferUsageFlags AllowedUsage) const -> void
+	auto FRDGBuilder::CreateSRV(FRDGBufferParameter Binding, EPixelFormat Format) -> FRDGBufferSRVRef
 	{
 		RequireBuilding();
-		requiref(Buffer && Buffer->Owner == State->Owner, "buffer view requires a resource from this graph");
-		requiref(Size && Offset <= Buffer->Desc.Size && Size <= Buffer->Desc.Size - Offset, "buffer view range invalid");
-		requiref(EnumHasAnyFlags(Buffer->Desc.Usage, AllowedUsage), "buffer view usage invalid");
-	}
-
-	auto FRDGBuilder::CreateSRV(FRDGBufferRef Buffer, uint32 Offset, uint32 Size, EPixelFormat Format) -> FRDGBufferSRVRef
-	{
-		ValidateBufferView(Buffer, Offset, Size, EBufferUsageFlags::ShaderResource | EBufferUsageFlags::StructuredBuffer
+		auto* View = State->AllocView<FRDGBufferSRV>(Binding, Format);
+		ValidateBufferView(View, EBufferUsageFlags::ShaderResource | EBufferUsageFlags::StructuredBuffer
 			| EBufferUsageFlags::ByteAddressBuffer | EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::UnorderedAccess);
-		return State->AllocView<FRDGBufferSRV>(Buffer, Offset, Size, Format);
+		return View;
 	}
 
-	auto FRDGBuilder::CreateUAV(FRDGBufferRef Buffer, uint32 Offset, uint32 Size, EPixelFormat Format) -> FRDGBufferUAVRef
+	auto FRDGBuilder::CreateUAV(FRDGBufferParameter Binding, EPixelFormat Format) -> FRDGBufferUAVRef
 	{
-		ValidateBufferView(Buffer, Offset, Size, EBufferUsageFlags::UnorderedAccess);
-		return State->AllocView<FRDGBufferUAV>(Buffer, Offset, Size, Format);
+		RequireBuilding();
+		auto* View = State->AllocView<FRDGBufferUAV>(Binding, Format);
+		ValidateBufferView(View, EBufferUsageFlags::UnorderedAccess);
+		return View;
+	}
+
+	auto FRDGBuilder::CreateBufferRange(FRDGBufferRef Buffer,
+		TMoveOnlyFunction<FRDGBufferInterval()> Resolve) -> FRDGBufferParameter
+	{
+		RequireBuilding();
+		require(Buffer && Buffer->Owner == State->Owner && Resolve);
+		auto* Interval = AllocObject<FRDGBufferInterval>();
+		State->BufferFinalizers.emplace_back([Buffer, Interval, Resolve = std::move(Resolve)]() mutable {
+			*Interval = Resolve();
+			requiref(Interval->Fits(Buffer->GetDesc().Size), "buffer range invalid");
+		});
+		FRDGBufferParameter Binding;
+		Binding.Buffer = Buffer;
+		Binding.Deferred = Interval;
+		return Binding;
 	}
 
 	auto FRDGBuilder::FindExternalBuffer(FRHIBuffer* Buffer) const -> FRDGBufferRef
@@ -496,8 +538,27 @@ namespace Durin
 	}
 
 	auto FRDGBuilder::CreateBuffer(const FRDGBufferDesc& Desc,
-		std::string_view Name, ERHIAccess FinalAccess)
-		-> FRDGBufferRef
+		std::string_view Name, ERHIAccess FinalAccess) -> FRDGBufferRef
+	{
+		requiref(Desc.Buffer.Size, "buffer range invalid");
+		return DeclareBuffer(Desc, Name, FinalAccess);
+	}
+
+	auto FRDGBuilder::CreateBuffer(const FRDGBufferDesc& Desc, std::string_view Name,
+		uint32 BytesPerElement, TMoveOnlyFunction<uint64()> NumElements, ERHIAccess FinalAccess) -> FRDGBufferRef
+	{
+		require(!Desc.Buffer.Size && BytesPerElement && NumElements);
+		auto* Buffer = DeclareBuffer(Desc, Name, FinalAccess);
+		State->BufferFinalizers.emplace_back([Buffer, BytesPerElement, Count = std::move(NumElements)]() mutable {
+			const uint64 N = Count();
+			requiref(N && N <= UINT32_MAX / BytesPerElement, "buffer element count invalid");
+			Buffer->Description.Size = static_cast<uint32>(N * BytesPerElement);
+		});
+		return Buffer;
+	}
+
+	auto FRDGBuilder::DeclareBuffer(const FRDGBufferDesc& Desc,
+		std::string_view Name, ERHIAccess FinalAccess) -> FRDGBuffer*
 	{
 		RequireBuilding();
 		const uint32 Index = static_cast<uint32>(State->Resources.size());
@@ -559,77 +620,90 @@ namespace Durin
 			});
 	}
 
+	namespace
+	{
+		using FUploadOwner = std::shared_ptr<const FRHIBufferUploadData>;
+
+		auto StructuredDesc(uint32 Stride, EBufferUsageFlags Usage, uint64 Bytes = 0) -> FRDGBufferDesc
+		{
+			requiref(Stride && Bytes <= UINT32_MAX && Bytes % Stride == 0, "buffer range invalid");
+			return {.Buffer = FRHIBufferDesc(static_cast<uint32>(Bytes), Stride, EBufferUsageFlags::StructuredBuffer
+				| EBufferUsageFlags::ShaderResource | EBufferUsageFlags::DestinationCopy | Usage)};
+		}
+	}
+
 	auto FRDGBuilder::QueueBufferUpload(FRDGBufferRef Buffer,
 		uint32 Offset, FByteView Data) -> FRDGPassHandle
 	{
-		RequireBuilding();
-		return QueueBufferUploadData(Buffer, Offset, FRHIBufferUploadData::Copy(Data));
+		return QueueBufferUploadData({Buffer, Offset, Data.size()}, AllocObject<FUploadOwner>(FRHIBufferUploadData::Copy(Data)));
 	}
 
 	auto FRDGBuilder::QueueBufferUploadOwned(FRDGBufferRef Buffer,
 		uint32 Offset, FByteBuffer Data) -> FRDGPassHandle
 	{
-		RequireBuilding();
-		return QueueBufferUploadData(Buffer, Offset, FRHIBufferUploadData::Take(std::move(Data)));
+		const auto Size = Data.size();
+		return QueueBufferUploadData({Buffer, Offset, Size}, AllocObject<FUploadOwner>(FRHIBufferUploadData::Take(std::move(Data))));
 	}
 
-	auto FRDGBuilder::QueueBufferUploadData(FRDGBufferRef Buffer, uint32 Offset,
-		std::shared_ptr<const FRHIBufferUploadData> Owned) -> FRDGPassHandle
+	auto FRDGBuilder::QueueBufferUploadOwned(FRDGBufferRef Buffer,
+		uint32 Offset, TMoveOnlyFunction<FByteBuffer()> Data) -> FRDGPassHandle
 	{
-		const auto Data = Owned->GetData();
-		requiref(Buffer && Buffer->Owner == State->Owner && Buffer->Index < State->Resources.size()
-			&& State->Resources[Buffer->Index].Kind == ERDGResourceKind::Buffer,
-			"resource handle invalid");
-		const auto& Desc = Buffer->Desc;
-		requiref(Offset <= Desc.Size && Data.size() <= Desc.Size - Offset,
-			"buffer range invalid: resource-index={} buffer-offset={} buffer-size={} buffer-capacity={}",
-			Buffer->Index, Offset, Data.size(), Desc.Size);
-		requiref(EnumHasAllFlags(Desc.Usage, EBufferUsageFlags::DestinationCopy),
-			"required access invalid");
+		require(Data);
+		auto* Owner = AllocObject<FUploadOwner>();
+		const auto Binding = CreateBufferRange(Buffer, [Owner, Offset, Resolve = std::move(Data)]() mutable {
+			*Owner = FRHIBufferUploadData::Take(Resolve());
+			return FRDGBufferInterval{Offset, (*Owner)->GetData().size()};
+		});
+		return QueueBufferUploadData(Binding, Owner);
+	}
+
+	auto FRDGBuilder::QueueBufferUploadData(FRDGBufferParameter Binding, const FUploadOwner* Data) -> FRDGPassHandle
+	{
+		const auto* Buffer = Binding.GetBuffer();
+		requiref(Buffer && Buffer->Owner == State->Owner, "resource handle invalid");
+		requiref(EnumHasAllFlags(Buffer->GetUsage(), EBufferUsageFlags::DestinationCopy), "required access invalid");
 		auto Parameters = AllocParameters<FBufferUploadParameters>();
-		Parameters->Buffer = RDGCopyDestination({Buffer, Offset, Data.size()});
+		Parameters->Buffer = RDGCopyDestination(Binding);
+		const auto* Upload = &Parameters->Buffer.Binding;
 		const std::string Name = "BufferUpload_" + std::to_string(State->Passes.size());
-		const uint64 UploadBytes = Owned->GetData().size();
-		const auto Pass = AddPass(Name, ERDGPassType::Copy,
-			Parameters,
-			[Data = std::move(Owned)](FRHICommandList& Commands,
-				const FBufferUploadParameters& Params) {
-				Commands.WriteBuffer(Params.Buffer.Buffer->GetRHI(),
-					static_cast<uint32>(Params.Buffer.Offset), Data);
+		const auto Pass = AddPass(Name, ERDGPassType::Copy, Parameters,
+			[Data](FRHICommandList& Commands, const FBufferUploadParameters& Params) {
+				const auto& Target = Params.Buffer.Binding;
+				Commands.WriteBuffer(Target.GetBuffer()->GetRHI(), static_cast<uint32>(Target.GetRange().Offset), *Data);
 			});
-		if (Pass.Owner == State->Owner && Pass.Index < State->Passes.size())
-			State->Passes[Pass.Index]->BufferUploadBytes = UploadBytes;
+		State->Passes[Pass.Index]->BufferUpload = Upload;
 		return Pass;
 	}
 
-	auto FRDGBuilder::CreateStructuredBuffer(std::string_view Name,
-		uint32 Stride, FByteView Data,
-		EBufferUsageFlags AdditionalUsage) -> FRDGBufferRef
+	auto FRDGBuilder::CreateStructuredBuffer(std::string_view Name, uint32 Stride,
+		FByteView Data, EBufferUsageFlags AdditionalUsage) -> FRDGBufferRef
 	{
-		RequireBuilding();
-		requiref(Stride != 0 && !Data.empty() && Data.size() <= UINT32_MAX && Data.size() % Stride == 0,
-			"buffer range invalid");
-		const auto Buffer = CreateBuffer({.Buffer = FRHIBufferDesc(
-			static_cast<uint32>(Data.size()), Stride, EBufferUsageFlags::StructuredBuffer
-				| EBufferUsageFlags::ShaderResource | EBufferUsageFlags::DestinationCopy | AdditionalUsage)}, Name);
+		const auto Buffer = CreateBuffer(StructuredDesc(Stride, AdditionalUsage, Data.size()), Name);
 		QueueBufferUpload(Buffer, 0, Data);
 		return Buffer;
 	}
 
-	auto FRDGBuilder::CreateStructuredBufferOwned(std::string_view Name,
-		uint32 Stride, FByteBuffer Data,
-		EBufferUsageFlags AdditionalUsage) -> FRDGBufferRef
+	auto FRDGBuilder::CreateStructuredBufferOwned(std::string_view Name, uint32 Stride,
+		FByteBuffer Data, EBufferUsageFlags AdditionalUsage) -> FRDGBufferRef
 	{
-		RequireBuilding();
-		requiref(Stride != 0 && !Data.empty() && Data.size() <= UINT32_MAX
-			&& Data.size() % Stride == 0,
-			"buffer range invalid");
-		const FRDGBufferRef Buffer = CreateBuffer({.Buffer = FRHIBufferDesc(
-			static_cast<uint32>(Data.size()), Stride,
-			EBufferUsageFlags::StructuredBuffer
-				| EBufferUsageFlags::ShaderResource
-				| EBufferUsageFlags::DestinationCopy | AdditionalUsage)}, Name);
+		const auto Buffer = CreateBuffer(StructuredDesc(Stride, AdditionalUsage, Data.size()), Name);
 		QueueBufferUploadOwned(Buffer, 0, std::move(Data));
+		return Buffer;
+	}
+
+	auto FRDGBuilder::CreateStructuredBufferOwned(std::string_view Name, uint32 Stride,
+		TMoveOnlyFunction<FByteBuffer()> Data, EBufferUsageFlags AdditionalUsage) -> FRDGBufferRef
+	{
+		require(Data);
+		auto* Owner = AllocObject<FUploadOwner>();
+		const auto Buffer = CreateBuffer(StructuredDesc(Stride, AdditionalUsage), Name, Stride,
+			[Owner, Stride, Resolve = std::move(Data)]() mutable {
+				auto Bytes = Resolve();
+				requiref(!Bytes.empty() && Bytes.size() % Stride == 0, "buffer range invalid");
+				*Owner = FRHIBufferUploadData::Take(std::move(Bytes));
+				return (*Owner)->GetData().size() / Stride;
+			});
+		QueueBufferUploadData(Buffer, Owner);
 		return Buffer;
 	}
 
@@ -646,7 +720,6 @@ namespace Durin
 			const auto& Desc = GraphTexture->Desc;
 			Use.TextureRange = {GetTextureAspects(Desc.Format), 0, Desc.NumMips, 0, Desc.ArraySize};
 		}
-		else Use.BufferSize = GraphBuffer->Desc.Size;
 		return Use;
 	}
 
@@ -689,7 +762,6 @@ namespace Durin
 		requiref(std::ranges::none_of(State->Resources, [&](const FGraphResource& Existing) {
 			return Existing.Extraction && Existing.Extraction->BufferDestination == Destination;
 		}), "buffer extraction destination reused: index={}", Buffer->Index);
-		requiref(Buffer->Desc.Size > 0, "buffer range invalid for extraction");
 		State->Resources[Buffer->Index].Extraction = std::make_unique<FGraphExtraction>(
 			FGraphExtraction{.FinalAccess = FinalAccess, .BufferDestination = Destination});
 	}

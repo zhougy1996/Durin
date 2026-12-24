@@ -61,8 +61,9 @@ namespace Durin::RDGPrivate
 		{
 			if (A.Kind == ERDGResourceKind::Buffer)
 			{
-				return A.BufferOffset < B.BufferOffset + B.BufferSize
-					&& B.BufferOffset < A.BufferOffset + A.BufferSize;
+				const auto X = A.BufferBinding.GetRange();
+				const auto Y = B.BufferBinding.GetRange();
+				return X.Offset < Y.Offset + Y.Size && Y.Offset < X.Offset + X.Size;
 			}
 			const auto& X = A.TextureRange;
 			const auto& Y = B.TextureRange;
@@ -77,9 +78,10 @@ namespace Durin::RDGPrivate
 			const FGraphResource* Resource, uint32 UseIndex,
 			uint32 OtherUseIndex, std::string_view OtherPath) -> std::string
 		{
+			const auto Range = Use.BufferBinding.IsResolved() ? Use.BufferBinding.GetRange() : FRDGBufferInterval{};
 			return std::format("{}: pass={} resource={} field={} use={} other-field={} other-use={} offset={} size={}",
 				Reason, Pass.Name, Resource ? Resource->Name : "", Use.Element->FieldPath, UseIndex, OtherPath,
-				OtherUseIndex, Use.BufferOffset, Use.BufferSize);
+				OtherUseIndex, Range.Offset, Range.Size);
 		}
 
 		auto AddProducer(FRDGPass& Consumer, uint32 Before, uint32 ResourceIndex,
@@ -95,11 +97,11 @@ namespace Durin::RDGPrivate
 		}
 
 		auto AddAccessDependencies(FDependencyBudget& Budget, FGraphResource& Resource,
-			size_t SubresourceIndex, const FSubresourceState& Use, bool bDiscard,
+			size_t SubresourceIndex, const FSubresourceState& Use,
 			FRDGPass& Pass, uint32 PassIndex, ERDGQueueAssignment Pipeline) -> FRDGCompileResult
 		{
 			auto& History = Resource.GetTrackingState(SubresourceIndex).Dependency;
-			if (Use.Use != ERDGUse::Write && !bDiscard && !History.bProduced)
+			if (Use.Use != ERDGUse::Write && !Use.bDiscard && !History.bProduced)
 				return std::unexpected(DescribeUseError("resource producer missing", Pass,
 					FLoweredParameter{.Element = Use.Element}, &Resource));
 
@@ -144,9 +146,9 @@ namespace Durin::RDGPrivate
 					? ERDGQueueAssignment::AsyncCompute : ERDGQueueAssignment::Graphics;
 				FRDGCompileResult Result;
 				VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex,
-					bool bDiscard, bool, const auto&) {
+					bool, const auto&) {
 					Result = AddAccessDependencies(Budget, Resources[Use.ResourceIndex], SubresourceIndex,
-						Use, bDiscard, Pass, PassIndex, Pipeline);
+						Use, Pass, PassIndex, Pipeline);
 					return Result.has_value();
 				});
 				if (!Result) return Result;
@@ -188,6 +190,19 @@ namespace Durin::RDGPrivate
 	auto IsWriteUse(ERDGUse Use) -> bool
 	{
 		return Use != ERDGUse::Read;
+	}
+
+	auto CanDiscardContents(const FRDGPass& Pass, const FSubresourceState& Use, const FResourceRange& Range) -> bool
+	{
+		if (!Use.bDiscard) return false;
+		if (Use.Kind == ERDGResourceKind::Texture) return true;
+
+		// Only a single discard binding survives access merging. Its write intent
+		// does not authorize discarding untouched bytes of the physical buffer.
+		FLoweredParameter Binding;
+		require(Pass.GetParameters().GetAccess(*Use.Element, Binding));
+		const auto Bytes = Binding.BufferBinding.GetRange();
+		return Bytes.Offset == 0 && Bytes.Size == Range.BufferSize;
 	}
 
 	auto NeedsRangeBarrier(const FBarrierState& History, ERHIAccess Access, bool bDiscard) -> bool
@@ -402,16 +417,30 @@ namespace Durin
 		}
 		check(Use.Kind == ERDGResourceKind::Buffer);
 		const uint32 Index = AddState(BufferStates, Resource.GraphBuffer.get(), BufferViews, Use.BufferView);
-		auto& State = BufferStates[Index].State;
-		State.Merge(Use);
-		// A partial overwrite preserves the previous producer for untouched bytes.
-		State.bDiscard &= Use.BufferOffset == 0 && Use.BufferSize == Resource.GraphBuffer->Desc.Size;
+		BufferStates[Index].State.Merge(Use);
 		return Index;
 	}
 
 	auto FRDGBuilder::FState::SetupPassResources(uint32 PassIndex, FRDGPass& Pass) -> void
 	{
 #if DO_CHECK
+		const auto CheckPair = [&Pass](const FLoweredParameter& Use, const FLoweredParameter& Earlier,
+			const FGraphResource& Resource, uint32 UseIndex, uint32 Order) {
+			if (RangesOverlap(Use, Earlier))
+			{
+				// Parameter fields retain their exact capabilities. Tracking combines
+				// compatible reads by resource, as UE does when collecting pass access.
+				if (Use.Use == ERDGUse::Read && Earlier.Use == ERDGUse::Read
+					&& !Use.bPassManagedTransition && !Earlier.bPassManagedTransition)
+				{
+					ERHITextureLayout Layout;
+					if (Use.Kind == ERDGResourceKind::Buffer
+						|| (Use.Kind == ERDGResourceKind::Texture
+							&& GetTextureLayoutForAccess(Use.Access | Earlier.Access, Layout))) return;
+				}
+				checkf(false, "{}", DescribeUseError("uses overlap", Pass, Use, &Resource, UseIndex, Order, Earlier.Element->FieldPath));
+			}
+		};
 		struct FValidationState
 		{
 			struct FDeclaration { const FRDGParameterLayoutElement* Element; uint32 Order; };
@@ -430,6 +459,12 @@ namespace Durin
 		Pass.TextureViews.reserve(ParameterLayout.TextureViewCount);
 		Pass.BufferViews.reserve(ParameterLayout.BufferViewCount);
 		Pass.UniformBuffers.reserve(Parameters.GetUniformBufferParameterCount());
+
+		bool bPendingRanges = false;
+		const auto ValidateRange = [&Pass](const FLoweredParameter& Use, const FGraphResource& Resource, uint32 Index) {
+			requiref(Use.BufferBinding.GetRange().Fits(Resource.GraphBuffer->GetDesc().Size),
+				"{}", DescribeUseError("buffer range invalid", Pass, Use, &Resource, Index));
+		};
 
 		// Register unique resources in declaration order. Exact ranges stay in the parameters.
 		Parameters.Enumerate([&](const FRDGParameter& Parameter) {
@@ -500,8 +535,8 @@ namespace Durin
 			{
 				if (Use.BufferView) Require(IsTexelBufferBinding(Parameter.Member.ShaderBindingType)
 					== (Use.BufferView->Format != EPixelFormat::Unknown), "buffer view format does not match shader binding");
-				Require(Use.BufferSize > 0 && Use.BufferOffset <= Resource.GraphBuffer->Desc.Size
-					&& Use.BufferSize <= Resource.GraphBuffer->Desc.Size - Use.BufferOffset, "buffer range invalid");
+				if (Use.BufferBinding.IsResolved()) ValidateRange(Use, Resource, UseIndex);
+				else bPendingRanges = true;
 			}
 			if (Use.Kind == ERDGResourceKind::Texture)
 			{
@@ -532,20 +567,9 @@ namespace Durin
 					FLoweredParameter Earlier;
 					const bool bPresent = Parameters.GetAccess(*Other.Element, Earlier);
 					check(bPresent);
-					if (RangesOverlap(Use, Earlier))
-					{
-						// Parameter fields retain their exact capabilities. Tracking combines
-						// compatible reads by resource, as UE does when collecting pass access.
-						if (Use.Use == ERDGUse::Read && Earlier.Use == ERDGUse::Read
-							&& !Use.bPassManagedTransition && !Earlier.bPassManagedTransition)
-						{
-							ERHITextureLayout Layout;
-							if (Use.Kind == ERDGResourceKind::Buffer
-								|| (Use.Kind == ERDGResourceKind::Texture
-									&& GetTextureLayoutForAccess(Use.Access | Earlier.Access, Layout))) continue;
-						}
-						checkf(false, "{}", DescribeUseError("uses overlap", Pass, Use, &Resource, UseIndex, Other.Order, Earlier.Element->FieldPath));
-					}
+					if (Use.Kind == ERDGResourceKind::Buffer
+						&& (!Use.BufferBinding.IsResolved() || !Earlier.BufferBinding.IsResolved())) continue;
+					CheckPair(Use, Earlier, Resource, UseIndex, Other.Order);
 				}
 			}
 			State.Declarations.Push({Use.Element, UseIndex});
@@ -553,6 +577,32 @@ namespace Durin
 			State.ReadAccess |= Use.Access;
 #endif
 		});
+
+		// Revisit only affected declarations. No access state is rebuilt, including for culled passes.
+		if (bPendingRanges)
+			BufferFinalizers.emplace_back([=, this, &Parameters] {
+#if DO_CHECK
+				TInlineArray<FLoweredParameter, 8> Earlier;
+#endif
+				uint32 Index = 0;
+				Parameters.EnumerateBuffers([&](const FRDGParameter& Parameter) {
+					FLoweredParameter Use;
+					if (!Parameters.LowerParameter(Parameter, Use)) return;
+					const auto& Resource = Resources[Use.ResourceIndex];
+					ValidateRange(Use, Resource, Index);
+#if DO_CHECK
+					uint32 Order = 0;
+					for (const auto& Other : Earlier.View())
+					{
+						if (Other.ResourceIndex == Use.ResourceIndex)
+							CheckPair(Use, Other, Resource, Index, Order);
+						++Order;
+					}
+					Earlier.Push(Use);
+#endif
+					++Index;
+				});
+			});
 
 		std::array<uint32, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> CandidateCounts{};
 		Parameters.EnumerateUniformBuffers([&](const void* Data) {
@@ -729,7 +779,7 @@ namespace Durin
 					Boundaries[Index].bRelease = true;
 				const auto Queue = QueueForPass(Index);
 				ScheduledQueues[Declaration] = Queue;
-				const uint64 UploadBytes = Pass.BufferUploadBytes;
+				const uint64 UploadBytes = Pass.BufferUpload ? Pass.BufferUpload->GetRange().Size : 0;
 				const bool bCanJoin = Index != 0 && !Batches.back().bDispatchAfter && !Boundaries[Index - 1].bRelease && !bWait;
 				// Consecutive uploads can share an acquire already required at the
 				// first upload. Never pull a later wait in front of unrelated copies.
@@ -977,7 +1027,7 @@ namespace Durin
 					.ResourceId = Index,
 					.Kind = Resource.Kind,
 					.TextureDesc = Resource.GraphTexture ? Resource.GraphTexture->Desc : FRHITextureDesc{},
-					.BufferDesc = Resource.GraphBuffer ? Resource.GraphBuffer->Desc : FRHIBufferDesc{},
+					.BufferDesc = Resource.GraphBuffer ? Resource.GraphBuffer->GetDesc() : FRHIBufferDesc{},
 					.FirstPass = Lifetime.FirstPass,
 					.LastPass = Lifetime.LastPass,
 					.ObservationTag = Resource.ObservationTag,
@@ -1053,7 +1103,7 @@ namespace Durin
 				auto& Request = Requests[Index];
 				const auto& Resource = Resources[Request.ResourceId];
 				if (Request.bExtracted || Resource.DeclaredFinalAccess != ERHIAccess::None
-					|| (Resource.Kind == ERDGResourceKind::Buffer && EnumHasAnyFlags(Resource.GraphBuffer->Desc.Usage,
+					|| (Resource.Kind == ERDGResourceKind::Buffer && EnumHasAnyFlags(Resource.GraphBuffer->GetDesc().Usage,
 						EBufferUsageFlags::Dynamic | EBufferUsageFlags::KeepCPUAccessible))) continue;
 				const auto& FirstPass = ScheduledPasses[Request.FirstPass];
 				if (FirstPass.bRaster && !FirstPass.bRasterBegin) continue;
@@ -1097,7 +1147,7 @@ namespace Durin
 		{
 			auto& Runtime = RuntimePasses[Index];
 			const auto& Pass = Runtime.Declaration;
-			if (!Pass.RecordsOwnedList() || Pass.BufferUploadBytes || (Pass.Raster && !Pass.Raster->bAllowParallelRecording))
+			if (!Pass.RecordsOwnedList() || Pass.BufferUpload || (Pass.Raster && !Pass.Raster->bAllowParallelRecording))
 			{
 				Workload = 0;
 				continue;
@@ -1214,10 +1264,6 @@ namespace Durin
 		for (const auto& Pass : State->Passes)
 		{
 			TotalUses += Pass->AccessCount;
-			// Rebuild inferred producers if compilation is retried.
-			std::erase_if(Pass->Producers, [](const auto& Producer) { return !Producer.IsExplicit(); });
-			Pass->CrossPipelineProducer = UINT32_MAX;
-			Pass->CrossPipelineConsumers.clear();
 			ExplicitDependencyCount += Pass->Producers.size();
 			if (TotalUses > State->Options.Budget.MaxUses)
 				return std::unexpected(SafetyLimit("uses", TotalUses, State->Options.Budget.MaxUses));
@@ -1297,12 +1343,12 @@ namespace Durin
 				CompiledPass.bRaster = Pass.Raster.has_value();
 				uint32 BufferUses = 0, TextureUses = 0;
 				const bool bAsync = State->Options.bEnableAsyncCompute && Pass.bAsyncComputeEligible;
-				VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex, bool bDiscard, bool,
+				VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex, bool,
 					FMergeState* MergeState) {
 					auto& Resource = State->Resources[Use.ResourceIndex];
 					check(MergeState);
 					auto& Active = Resource.GetTrackingState(SubresourceIndex).ActiveMerge;
-					MergeAccess(Active, *MergeState, Use, bAsync, Pass.IsSentinel() || bDiscard);
+					MergeAccess(Active, *MergeState, Use, bAsync, Pass.IsSentinel());
 					return true;
 				}, [&](const FSubresourceState& Use, uint32 ReferenceCount, size_t SelectionCount) -> FMergeState* {
 					if (Use.Kind == ERDGResourceKind::Buffer) BufferUses += ReferenceCount;
@@ -1316,6 +1362,11 @@ namespace Durin
 				CompiledState->Passes.push_back(std::move(CompiledPass));
 				CompiledState->RuntimePasses.emplace_back(Pass);
 			}
+
+			// Identity, retention and lifetimes are complete. Only physical planning needs byte ranges.
+			if (!State->ResourceSetupTasks.empty()) WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Resources);
+			for (auto& Finalize : State->BufferFinalizers) Finalize();
+			State->BufferFinalizers.clear();
 
 			const uint32 ScheduledCount = static_cast<uint32>(CompiledState->Passes.size());
 			std::vector<uint32> DeclarationToPass(PassCount, UINT32_MAX);

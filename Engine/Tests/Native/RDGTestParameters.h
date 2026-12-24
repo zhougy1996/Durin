@@ -22,6 +22,12 @@ namespace Durin::RDGTest
 	END_RDG_PARAMETERS();
 	inline DEFINE_RDG_PARAMETERS(FBuffer)
 
+	BEGIN_RDG_PARAMETERS(FBufferPair, inline)
+		RDG_PARAMETER_FIELD(Buffer1, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+		RDG_PARAMETER_FIELD(Buffer2, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+	END_RDG_PARAMETERS();
+	inline DEFINE_RDG_PARAMETERS(FBufferPair)
+
 	BEGIN_RDG_PARAMETERS(FEmpty, inline)
 	END_RDG_PARAMETERS();
 	inline DEFINE_RDG_PARAMETERS(FEmpty)

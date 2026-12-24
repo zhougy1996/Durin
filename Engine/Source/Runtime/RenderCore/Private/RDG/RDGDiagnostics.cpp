@@ -22,6 +22,8 @@ namespace Durin
 				FLoweredParameter Use;
 				const bool bPresent = Parameters.GetAccess(Element, Use);
 				if (!bPresent) Use = MakeParameterUse(Member, Element);
+				const auto Range = bPresent && Use.Kind == ERDGResourceKind::Buffer
+					? Use.BufferBinding.GetRange() : FRDGBufferInterval{};
 				Result->Parameters.push_back({
 					.PassDeclarationIndex = Index,
 					.FieldPath = Element.FieldPath,
@@ -32,8 +34,8 @@ namespace Durin
 					.Use = Use.Use,
 					.Access = Use.Access,
 					.TextureRange = Use.TextureRange,
-					.BufferOffset = Use.BufferOffset,
-					.BufferSize = Use.BufferSize,
+					.BufferOffset = Range.Offset,
+					.BufferSize = Range.Size,
 					.bDiscard = Use.bDiscard,
 					.bStore = Use.bStore,
 					.bPassManagedTransition = Use.bPassManagedTransition,
@@ -59,8 +61,8 @@ namespace Durin
 			}
 			if (Resource.GraphBuffer)
 			{
-				Capture.BufferSize = Resource.GraphBuffer->Desc.Size;
-				Capture.BufferStride = Resource.GraphBuffer->Desc.Stride;
+				Capture.BufferSize = Resource.GraphBuffer->GetDesc().Size;
+				Capture.BufferStride = Resource.GraphBuffer->GetDesc().Stride;
 			}
 			Capture.Preparation = Lifetime.IsCulled() ? "culled"
 				: Resource.bExternal ? "external"

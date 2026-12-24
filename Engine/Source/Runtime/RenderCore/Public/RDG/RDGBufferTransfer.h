@@ -9,7 +9,7 @@ namespace Durin
 
 	constexpr auto RDGCopySource(FRDGBufferParameter Range) -> FRDGBufferAccess
 	{
-		return {Range.Buffer, Range.Offset, Range.Size, ERDGUse::Read, ERHIAccess::TransferRead};
+		return {Range, ERDGUse::Read, ERHIAccess::TransferRead};
 	}
 
 	// Both ranges cover the same number of bytes. Only the destination interval is overwritten.

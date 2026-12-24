@@ -395,7 +395,7 @@ TEST_F(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecord
 		Buffer.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead)});
 	const auto Imported = Graph.RegisterExternalBuffer(Buffer, "Lights", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 	auto Pass = Graph.AllocParameters<FDeferredLocalLightParameters::FParameters>();
-	Pass->LocalLights = Graph.CreateSRV(Imported, Offset, Size);
+	Pass->LocalLights = Graph.CreateSRV({Imported, Offset, Size});
 	const auto Consumer = Graph.AddPass("DeferredLights", ERDGPassType::Graphics, Pass,
 		[&](FRHICommandListImmediate& Commands, const FDeferredLocalLightParameters::FParameters& P) {
 			FShaderParameterMap Map;
@@ -457,7 +457,7 @@ TEST_F(FRendererSceneContractTests, OrdinaryDrawResourceWinsOverSameNamedPassSRV
 		GraphBuffer.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead)});
 	const auto Imported = Graph.RegisterExternalBuffer(GraphBuffer, "GraphLights", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 	auto Pass = Graph.AllocParameters<FDeferredLocalLightParameters::FParameters>();
-	Pass->LocalLights = Graph.CreateSRV(Imported, 256, 128);
+	Pass->LocalLights = Graph.CreateSRV({Imported, 256, 128});
 	const auto Consumer = Graph.AddPass("DrawLights", ERDGPassType::Graphics, Pass,
 		[&](FRHICommandListImmediate& Commands, const FDeferredLocalLightParameters::FParameters& P) {
 			const auto* Metadata = GetShaderParametersMetadataOrNull<FDrawLocalLightsFixture>();
@@ -608,12 +608,12 @@ TEST_F(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRe
 	{
 		auto& Cascade = Resources[Index].InstanceCulling;
 		FGPUSceneResourceParameters Scene;
-		Scene.GPUScenePrimitiveSceneData = Graph.CreateSRV(Buffers[0], 0, 64);
-		Scene.GPUSceneInstanceSceneData = Graph.CreateSRV(Buffers[1], 0, 64);
-		Scene.GPUSceneInstancePayloadData = Graph.CreateSRV(Buffers[2], 0, 64);
+		Scene.GPUScenePrimitiveSceneData = Graph.CreateSRV({Buffers[0], 0, 64});
+		Scene.GPUSceneInstanceSceneData = Graph.CreateSRV({Buffers[1], 0, 64});
+		Scene.GPUSceneInstancePayloadData = Graph.CreateSRV({Buffers[2], 0, 64});
 		Scene.GPUSceneNumAllocatedPrimitives = 10 + uint32(Index);
 		Cascade.Scene = Graph.CreateUniformBuffer(Scene);
-		Cascade.InstanceIds[Cascade.Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Buffers[3 + Index], 0, 64)});
+		Cascade.InstanceIds[Cascade.Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV({Buffers[3 + Index], 0, 64})});
 	}
 	EXPECT_TRUE(Resources[1].InstanceCulling.Scene->GPUScenePrimitiveSceneData);
 	EXPECT_TRUE(Resources[2].InstanceCulling.InstanceIds[FInstanceCullingDrawParams::Direct]->GPUSceneInstanceIds);

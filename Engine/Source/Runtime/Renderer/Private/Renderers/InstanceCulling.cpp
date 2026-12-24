@@ -149,7 +149,7 @@ namespace Durin
 		Runs.clear(); NumOutputInstances = 0; Arguments.clear();
 		const auto* Instances = Scene ? Scene->GPUSceneInstanceSceneData : nullptr;
 		const uint32 InstanceCount = Instances ? std::min<uint32>(Scene->GPUSceneNumAllocatedInstances,
-			static_cast<uint32>(Instances->Size / sizeof(FInstanceSceneShaderData))) : 0;
+			static_cast<uint32>(Instances->GetRange().Size / sizeof(FInstanceSceneShaderData))) : 0;
 		std::vector<RendererPrivate::FMeshDrawCommandRun> DrawRuns;
 		RendererPrivate::GroupMeshDrawCommands(VisibleMeshDrawCommands, Sources, bMerge, &DrawRuns, InstanceCount);
 		ArgumentIndices.assign(VisibleMeshDrawCommands.size(), InvalidArgument);
@@ -196,7 +196,7 @@ namespace Durin
 		{
 			auto& Bytes = Submission->IsUsingPersistentGPUScene() ? SceneCapacityBytes : StandaloneSceneCapacityBytes;
 			for (const auto* SRV : {Scene->GPUScenePrimitiveSceneData, Instances, Scene->GPUSceneInstancePayloadData})
-				if (SRV) Bytes += SRV->Size;
+				if (SRV) Bytes += SRV->GetRange().Size;
 		}
 		const auto Budget = std::min(MaximumGeneratedBytes, FInstanceCullingContext::MaximumGeneratedBytes);
 		const auto AppendRange = [&](uint32 FirstInstance, uint32 NumInstances, uint32 ArgumentIndex) {
@@ -322,12 +322,13 @@ namespace Durin
 	{
 		RendererPrivate::FMeshDrawCommandOverrideArgs Args{.PassParameters = &P};
 		Args.InstanceIdByteOffset = P.InstanceDataByteOffset;
-		if (const auto& Arguments = P.DrawIndirectArgsBuffer; Arguments.Buffer)
+		if (const auto& Arguments = P.DrawIndirectArgsBuffer; Arguments.GetBuffer())
 		{
-			require(P.IndirectArgsByteOffset <= Arguments.Size);
-			Args.IndirectArgsBuffer = Arguments.Buffer->GetRHI();
-			Args.IndirectArgsByteOffset = Arguments.Offset + P.IndirectArgsByteOffset;
-			Args.IndirectArgsByteSize = Arguments.Size - P.IndirectArgsByteOffset;
+			const auto Range = Arguments.GetRange();
+			require(P.IndirectArgsByteOffset <= Range.Size);
+			Args.IndirectArgsBuffer = Arguments.GetBuffer()->GetRHI();
+			Args.IndirectArgsByteOffset = Range.Offset + P.IndirectArgsByteOffset;
+			Args.IndirectArgsByteSize = Range.Size - P.IndirectArgsByteOffset;
 		}
 		return Args;
 	}
@@ -473,7 +474,7 @@ namespace Durin
 					EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy),
 				.ObservationTag = ObservationTag}, Name);
 			Graph.QueueBufferUpload(Buffer, 0, Bytes);
-			return Graph.CreateSRV(Buffer, 0, static_cast<uint32>(Bytes.size()));
+			return Graph.CreateSRV(Buffer);
 		};
 
 		const uint32 VisibleBytes = NumOutputInstances * sizeof(uint32);
@@ -496,8 +497,8 @@ namespace Durin
 		auto Parameters = Graph.AllocParameters<FParameters>();
 		Parameters->InstanceRuns = Upload(Runs, "Scene.InstanceCulling.Runs",
 			static_cast<uint32>(ERDGAllocationObservation::GPUCullingCandidates));
-		Parameters->VisibleInstances = Graph.CreateUAV(Visible, 0, VisibleBytes);
-		Parameters->IndirectArguments = Graph.CreateUAV(Indirect, 0, ArgumentBytes);
+		Parameters->VisibleInstances = Graph.CreateUAV(Visible);
+		Parameters->IndirectArguments = Graph.CreateUAV(Indirect);
 		Parameters->InstanceSceneData = SceneUniforms.GetBuffer(Graph)->GPUSceneInstanceSceneData;
 		Parameters->CullingViews = Upload(ViewParameters, "Scene.InstanceCulling.Views");
 		Parameters->CullingGroups = Upload(Groups, "Scene.InstanceCulling.Groups");
@@ -538,7 +539,7 @@ namespace Durin
 
 		const bool bAsyncCompute = Batches.front().bAsyncCompute;
 		if (bAsyncCompute) Graph.SetPassAsyncComputeEligible(Pass);
-		const auto VisibleIds = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Visible, 0, VisibleBytes)});
+		const auto VisibleIds = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Visible)});
 		for (size_t Index = 0; Index < Batches.size(); ++Index)
 		{
 			const auto& Entry = Batches[Index];
