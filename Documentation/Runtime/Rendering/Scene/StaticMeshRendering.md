@@ -316,9 +316,11 @@ forced-LOD-0 comparison path without process-global state.
 The view records requested and selected LOD in primitive relevance. A cached
 mesh contributes a command reference and an instance input to each eligible
 pass. Dynamic and uncached elements enter `FMeshPassProcessor::AddMeshBatch`
-with their original batch and element index. The processor reads the factory
-binding, selects the material and pipeline, and writes the draw arguments and
-stream bindings into the pass command. Recording uses those arguments directly.
+with their original batch, first element and mask. The render thread resolves
+material proxies and retains uniform ranges. Each receiver or shadow pass
+selects shaders and pipeline state and writes the draw arguments and stream
+bindings in its setup task before sorting. HitProxy and sky capture generate
+commands inline. Recording uses those arguments directly.
 The pass set retains dynamic streams and material ranges through recording.
 Scene publication owns retained static streams.
 

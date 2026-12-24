@@ -352,17 +352,20 @@ namespace Durin
 		Telemetry.GPUCullingAsyncComputeEligibleViews += bAsyncCompute ? 1u : 0u;
 	}
 
-	auto FInstanceCullingManager::AddBatch(FMeshDrawCommandPassSet& Passes, FGPUSceneDynamicContext* Submission, FInstanceCullingContext* Context, FInstanceCullingTelemetry& Telemetry,
+	auto FInstanceCullingManager::AddBatch(FMeshDrawCommandPassSet& Passes, RendererPrivate::EMeshPipelinePass Pass, FInstanceCullingTelemetry& Telemetry,
 		FInstanceCullingDrawParams& Output, bool bAsyncCompute, bool bObserveVisibility) -> void
 	{
+		const auto& Entry = Passes.Entries[static_cast<size_t>(Pass)];
+		if (!Entry) return;
+		auto* Context = Entry->GetInstanceCullingContext();
 		require(!Context || &Context->Manager == this);
-		DeferredBatches.push_back({Context, &Telemetry, &Output, bAsyncCompute, bObserveVisibility, &Passes, Submission});
+		DeferredBatches.push_back({Context, &Telemetry, &Output, bAsyncCompute, bObserveVisibility, &Passes, Pass});
 	}
 
 	auto FInstanceCullingManager::BuildRenderingCommands(FMeshDrawCommandPassSet& Passes) -> bool
 	{
 		auto Required = std::ranges::find(DeferredBatches, &Passes, &FDeferredBatch::Passes);
-		if (Required == DeferredBatches.end()) return true; // Already emitted in a shared dispatch.
+		if (Required == DeferredBatches.end()) return true; // Empty or already emitted in a shared dispatch.
 		// Only the consumer's own ID stream is a prerequisite. Coalesce compatible
 		// culling work that is already complete without blocking on another view.
 		std::vector<FDeferredBatch> Ready{*Required};
@@ -373,15 +376,14 @@ namespace Durin
 			std::erase_if(DeferredBatches, [&](const FDeferredBatch& Other) {
 				if (!Other.Context || Other.Context->GetPass() != Context->GetPass()
 					|| Other.bAsyncCompute != Ready.front().bAsyncCompute) return false;
-				for (const auto& Entry : Other.Passes->Entries)
-					if (Entry && !Entry->GetSetupTask().IsCompleted()) return false;
+				if (!Other.Passes->Get(Other.Pass).GetSetupTask().IsCompleted()) return false;
 				Ready.push_back(Other);
 				return true;
 			});
 		}
 		for (auto& Batch : Ready)
 		{
-			if (!RendererPrivate::UploadMeshDrawInstanceIds(Graph, *Batch.Passes, Batch.Submission)) return false;
+			if (!Batch.Passes->UploadInstanceIds(Graph, {Batch.Pass}, *Batch.Output)) return false;
 			if (!Batch.Context) continue;
 			const auto& Admission = Batch.Context->GetAdmission();
 			auto& Stats = *Batch.Telemetry;
@@ -414,8 +416,7 @@ namespace Durin
 			if (NumOutputInstances)
 				BuildDeferredBatch(Batches.first(Count));
 			else
-				*First.Output = First.Context->BuildRenderingCommands(
-					*First.Telemetry, First.bAsyncCompute, First.bObserveVisibility);
+				First.Context->RecordBuild(*First.Telemetry, First.bAsyncCompute);
 			Batches = Batches.subspan(Count);
 		}
 		return true;

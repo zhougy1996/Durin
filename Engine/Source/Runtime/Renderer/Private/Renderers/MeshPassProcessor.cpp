@@ -3,6 +3,7 @@
 #include "Tasks/TaskScheduler.h"
 #include "PSOPrecache.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
+#include "Rendering/MeshGeometryRecord.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "SceneInfo.h"
 #include "Renderers/InstanceCullingDrawParams.h"
@@ -375,17 +376,6 @@ namespace Durin::RendererPrivate
 			.PrimitiveIdBufferOffset = Input.InstanceIdOffset, .FirstInstanceInput = Input.FirstInstanceInput});
 	}
 
-	static auto HasValidGeometry(const FVertexFactoryInputBinding& Binding,
-		const FMeshBatchElementView& Description) -> bool
-	{
-		if (!Binding.Declaration
-			|| !Description.Vertices.IsValid()
-			|| (Description.Draw.bIndexed && (!Description.Indices.IsValid()
-				|| Description.Indices.Range.ByteOffset > std::numeric_limits<uint32>::max()))
-			|| Description.Draw.Validate(Description.Vertices.Range, Description.Indices.Range) != EGeometrySubmissionOutcome::Submitted
-			|| Binding.ValidateInputs(Description.Draw) != EGeometrySubmissionOutcome::Submitted) return false;
-		return true;
-	}
 
 	auto FMeshDrawCommand::SetDrawParameters(const FVertexFactoryInputBinding& Binding,
 		const FMeshBatchElementView& Description) -> void
@@ -586,6 +576,8 @@ namespace Durin::RendererPrivate
 		{ return FShaderCompletion::Failure("Mesh bindings require a valid element mask, factory binding and pipeline."); }
 		if ((bCached || Input.HitProxy.Buffer) && BatchElementMask != 1)
 			return FShaderCompletion::Failure("Static slots and picking IDs require one element.");
+		if (!Input.Binding->Declaration || (Mesh.GeometryRecord && Mesh.GeometryRecord->GetBinding().get() != Input.Binding))
+			return FShaderCompletion::Failure("Mesh command requires the vertex binding validated with its geometry.");
 		const auto Element = Mesh.GetElement(Input.ElementIndex + std::countr_zero(BatchElementMask));
 		if (Mesh.FactoryKey != Batch.Factory.GetType().GetStableKey() || Mesh.LayoutKey != Batch.Factory.GetLayoutKey()
 			|| Input.Binding->GetFactoryKey() != Mesh.FactoryKey || Input.Binding->GetLayoutKey() != Mesh.LayoutKey
@@ -629,7 +621,11 @@ namespace Durin::RendererPrivate
 			const auto Item = Mesh.GetElement(Input.ElementIndex + std::countr_zero(Mask));
 			if (Item.Draw.Topology != Batch.Topology || Item.MaterialRenderProxy != Element.MaterialRenderProxy)
 				return FShaderCompletion::Failure("Mesh elements require distinct pass bindings.");
-			if (!HasValidGeometry(*Input.Binding, Item))
+			// Published records own immutable, validated elements and their binding.
+			if (Mesh.GeometryRecord) continue;
+			if (auto* Counts = GetMeshWorkCounts()) ++Counts->InputChecks;
+			if (ValidateMeshGeometryElement(Item.Draw, Item.Vertices, Item.Indices, Item.InstanceStreams) != EGeometrySubmissionOutcome::Submitted
+				|| ValidateMeshGeometryInputs(*Input.Binding, Item.Draw, Item.Vertices, Item.InstanceStreams) != EGeometrySubmissionOutcome::Submitted)
 				return FShaderCompletion::Failure("Mesh command geometry validation failed.");
 		}
 		if (!Vertex->GetElementShaderBindings(*Input.Binding, Shared.VertexBindings.Parameters))
@@ -1005,15 +1001,25 @@ namespace Durin
 
 namespace Durin
 {
-	auto FMeshDrawCommandPassSet::GetInstanceCullingDrawParams(FRDGBuilder& Graph,
-		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer,
-		FInstanceCullingDrawParams Parameters) const -> FInstanceCullingDrawParams
+	void FInstanceCullingDrawParams::SetDirectInstanceIds(FRDGBuilder& Graph, FRDGBufferRef Buffer)
 	{
-		if (!GPUSceneView.Context) return Parameters;
-		require(SceneUniformBuffer.operator->());
-		Parameters.Scene = SceneUniformBuffer;
-		if (const auto Buffer = DirectInstanceIds)
-			Parameters.InstanceIds[Parameters.Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Buffer, 0, Buffer->Desc.Size)});
-		return Parameters;
+		InstanceIds[Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Buffer, 0, Buffer->Desc.Size)});
+	}
+
+	auto FMeshDrawCommandPassSet::UploadInstanceIds(FRDGBuilder& Graph, std::initializer_list<RendererPrivate::EMeshPipelinePass> Passes,
+		FInstanceCullingDrawParams& Output) const -> bool
+	{
+		std::vector<uint32> Ids;
+		for (const auto Type : Passes)
+		{
+			const auto& Entry = Entries[static_cast<size_t>(Type)];
+			if (!Entry) continue;
+			if (!GPUSceneView.Context || !Entry->AppendInstanceIds(Ids)) return false;
+		}
+		if (Ids.empty()) return true;
+		const auto Buffer = GPUSceneView.Context->UploadInstanceIds(Graph, Ids);
+		if (!Buffer) return false;
+		Output.SetDirectInstanceIds(Graph, Buffer);
+		return true;
 	}
 }

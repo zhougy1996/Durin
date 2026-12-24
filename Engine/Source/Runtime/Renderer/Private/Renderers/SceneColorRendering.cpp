@@ -24,14 +24,15 @@ namespace Durin
 
 	auto AddSceneColorPasses(
 		FRDGBuilder& Graph, const FSceneColorFeatureInputs& Inputs
-	) -> void
+	) -> bool
 	{
-		if (!Inputs.bDeferredSceneColor) return;
+		if (!Inputs.bDeferredSceneColor) return true;
 		auto Parameters = Graph.AllocParameters<FSceneColorPassResources>();
 		Parameters->View = Inputs.Record.View.GetShaderParameters();
 		Parameters->BasePass = Inputs.Record.View.GraphResources.BasePassUniformBuffer;
-		Parameters->InstanceCulling = Inputs.Resolved.Receiver.GetInstanceCullingDrawParams(
-			Graph, Inputs.Resolved.SceneUniformBuffer);
+		Parameters->InstanceCulling.Scene = Inputs.Resolved.SceneUniformBuffer;
+		if (!Inputs.Resolved.Receiver.UploadInstanceIds(Graph, {RendererPrivate::EMeshPipelinePass::SortedTranslucency},
+			Parameters->InstanceCulling)) return false;
 		Parameters->RenderTargets[0] = {
 			.Texture = Inputs.BaseScene.Color.Texture,
 			.Range = {ERHITextureAspect::Color, 0, 1, 0, 1}
@@ -75,5 +76,6 @@ namespace Durin
 			Graph.AddPassDependency(Translucency, EndTiming);
 			Graph.MarkPassRoot(EndTiming, "Sorted translucency timing");
 		}
+		return true;
 	}
 } // namespace Durin

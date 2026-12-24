@@ -4,7 +4,7 @@ Summary: Describes per-light depth atlases, cascade fitting, receiver filtering 
 
 Modules: RenderCore, Renderer, Engine, VulkanRHI
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-24
 
 ## Ownership and selection
 
@@ -63,11 +63,17 @@ camera far plane and `DirectionalShadow.MaxDistance`. Positive values clamp to
 - Invalid inversion, basis, extents, matrices or split intervals disable
   that light's shadow. `SingleMap` uses one fit without cascade blending.
 
-Caster collection traverses the authoritative scene once per light, including
-off-camera primitives. Exclude primitives without cast intent before counting
-submissions or projecting bounds. Evaluate visibility and primitive kind once, then store
-per-cascade membership and invalid-bounds masks. Project world AABB centers
-and half-extents once per distinct light basis. Near a rounding-sensitive
+All fitted directional lights in a view share one packed scene traversal,
+including off-camera primitives. Gathering depends on command publication
+and can overlap receiver visibility. Above 256 primitives, workers process
+contiguous ranges of up to 256 when the scheduler is running. Small scenes
+with completed publication use the same range body inline. Each enabled
+cascade owns one output packet per range, consumed in packed scene order.
+
+Exclude primitives without cast intent before counting submissions or
+projecting bounds. Evaluate visibility and primitive kind once, then count
+membership and invalid bounds per cascade. Consecutive projections sharing
+a light basis reuse projected world AABB centers and half-extents. Near a rounding-sensitive
 boundary, classify all eight corners with a scale-relative contact tolerance.
 Keep touching boxes and invalid bounds conservatively. Disabling culling
 skips projection.
@@ -75,9 +81,14 @@ skips projection.
 Static and spline meshes select LOD using the fitted projection resolution.
 The camera's visibility and LOD remain independent. Static meshes share
 [retained batch inputs](../Scene/StaticMeshBatchPublication.md) while each
-cascade owns its instance overlay and LOD selection. Each cascade gathers
-immutable providers independently of siblings and camera collection.
-Spline and explicit instance callbacks remain on the render thread.
+cascade owns its instance overlay and LOD selection. Range workers gather immutable
+providers and select cached commands as they classify casters. Only dynamic
+and uncached work retains per-primitive relevance. All receiver passes start
+setup before the render thread joins each view's gather. It finishes spline
+and explicit instance callbacks as it consumes each range, then resolves
+late material requests and GPUScene IDs during pass capture. Pass setup
+consumes the packets with
+the fitted projection's raster bias. Recording and statistics need no gather packet.
 
 Each cascade selects ShadowDepth directly by published mesh index and pass.
 Overlapping cascades can borrow the same command with different depth biases.

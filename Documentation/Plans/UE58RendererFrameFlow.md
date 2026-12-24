@@ -2,14 +2,30 @@
 
 Summary: Replace per-view mesh preparation with scene-owned static commands, pass-local dynamic builds and dependency-driven frame execution across all Renderer consumers.
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-24
 
 Status: Active
 Completed:
 
 ## Current Status
 
-Stages 0–6 complete on 2026-12-23. Stage 7 is next. Scene publication
+Stages 0–6 complete on 2026-12-23. Stage 7 is in progress. The
+[source audit](#stage-7-source-audit) led to a
+[first cleanup](#stage-7-visibility-ordering-and-geometry-cleanup),
+[pass-local ID uploads](#stage-7-direct-instance-ids),
+[dynamic command generation in pass setup](#stage-7-dynamic-command-generation)
+and [parallel shadow discovery](#stage-7-parallel-shadow-discovery).
+The [closing audit](#stage-7-closing-audit-and-diagnostic-comparison)
+identified two shadow joins and redundant caster storage. The
+[unified shadow gather](#stage-7-unified-shadow-gather) addresses both.
+[Receiver and shadow overlap](#stage-7-receiver-and-shadow-overlap)
+moves the remaining join to cascade consumption.
+[Receiver relevance packets](#stage-7-receiver-relevance-packets) now
+produce the ordered build list. [Dynamic pass handoff](#stage-7-dynamic-pass-handoff)
+consumes it once and writes reserved GPUScene rows directly.
+[Local-light relevance](#stage-7-local-light-relevance) allows lighting
+setup to proceed before receiver command generation finishes.
+Scene publication
 owns static commands and persistent instance ranges. Receivers, cascades
 and auxiliary views select from that publication. Pass processors consume
 dynamic and uncached batches directly. Pass setup, culling and recording
@@ -569,3 +585,660 @@ After Stage 6, apply the [build](../Agents/BuildAndRun.md) and
   [resource lifecycle](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md)
   and other affected runtime owners. Reconcile roadmap and outstanding
   qualifications. Close only after behavior and deletion evidence agree.
+
+#### Stage 7 source audit
+
+Reviewed Durin `40b58e2a0` on 2026-12-23 against installed UE 5.8.2
+CL 56702186 under `D:/Programs/UE_5.8`. Stage 0 used 5.8.0. Line numbers
+below refer to the reviewed revisions and use the Stage 0 module roots.
+This is a source trace. It establishes dependencies but does not measure
+stalls, allocation counts or frame time. No build or test result was added.
+
+**Warm receiver.** `../Scene.cpp:577–638` consumes scene changes and publishes
+dirty commands. Material changes scan primitive material users after prior
+graph readers finish (533–548). Generation changes, global invalidation and
+geometry changes can also visit every primitive (625–631,750–777). The
+occlusion flag update resumes at the first unprepared entry (787).
+`SceneVisibility.cpp:443–532,563–596` initializes per-view maps and tests
+packed bounds. Publication gates static selection. The selected LOD emits
+command references and instance data into range packets (318–375).
+The merge checks storage and revision, reserves pass arrays and appends
+the references (244–301). UE `SceneVisibility.cpp:1269–1326,1450` also
+selects and merges packet commands. Keep the publication and borrow checks.
+
+1. **Remove the second static visibility product first.** After relevance,
+   `SceneVisibility.cpp:717–731,843–889` walks visible bits to populate
+   `SceneInfos` and build requests, then walks the pointers and LOD sections
+   again to set `StaticMeshVisibilityMap`. The main view clears the pointer
+   list at `SceneRenderPreparation.cpp:210`. Across Engine and Sandbox only
+   tests read the mesh map. UE marks it during relevance
+   (`SceneVisibility.cpp:1817–1831`) and reads it in `ShadowSetup.cpp:2794`.
+   Durin discovers casters independently. Fold counts and requests into
+   the visible-bit walk, retire `FirstStaticMesh` and the unused mesh map,
+   and restrict pointer materialization to callers that consume it.
+   Replace map assertions with selected LOD and command checks. Preserve
+   the conditional recovery of provisionally culled primitives (695–708)
+   and the visibility-only path without receiver packets.
+2. **Check the pass ordering invariant.** Cached draws append their instance
+   immediately. Dynamic builds use the current array size, emit consecutive
+   indices and append instances after success (`StaticMeshRenderer.cpp:453–461`,
+   `MeshPassProcessor.cpp:639–650`). Yet `MeshDrawCommandInstancing.cpp:347–389`
+   checks input ordering, conditionally sorts, copies every source even
+   for identity mappings, then can sort again and allocate an ordered array.
+   UE sorts before culling in `MeshDrawCommands.cpp:1163–1168`. Prove dense
+   input across all producers and failure paths before removing the repair
+   step. Keep contiguous grouped sources, translucent tie breaks and cascade
+   order. Move sort policy out of `ReservePassInputs` (`MeshPassProcessor.h:212`).
+
+**Dynamic and uncached draws.** UE can gather by primitive view mask
+(`SceneVisibility.cpp:4661–4717`) and generate commands inside pass setup
+(`MeshDrawCommands.cpp:1087,1470`). Durin gathers per view or projection,
+allocating shared batch storage per gathered primitive
+(`SceneVisibility.cpp:460–468,678–689,972–978`). Each relevance entry also
+owns an uncached-index vector even when empty. Sky faces and picking use
+the same visibility path (894–906). Picking owns separate ID uniforms and
+ranges, while sky capture uses immediate setup.
+
+3. **Separate resource access from command construction.**
+   `StaticMeshRenderer.cpp:478–630` first stages dynamic rows for range
+   allocation and then revisits requests for material, element, mask and
+   pass selection. The render thread builds commands before dispatching
+   ordering work (`SceneRenderPipeline.cpp:271–309`). Dynamic passes own
+   command deque entries, per-command streams and pass-local pipeline IDs
+   (`MeshPassProcessor.cpp:364–395,718–726`). Keep owner-only proxy callbacks,
+   material updates, RHI resource creation and whole-mask validation there
+   until worker-safe inputs are proven. Measure repeated provider calls in
+   split views before sharing any view-dependent LOD or instance runs.
+
+   One concrete duplication occurs before emission. For a valid element
+   without a geometry record, `StaticMeshRenderer.cpp:535–540` calls
+   `ValidateMeshGeometryInputs` in the Engine module
+   (`Private/Rendering/MeshGeometryRecord.cpp:42–59`). This checks resource
+   views and calls `Binding.ValidateInputs`. The command builder repeats
+   that last call in `HasValidGeometry` (`MeshPassProcessor.cpp:378–386,627–634`).
+   The outer input counter misses the inner call. Consolidate the shared
+   check while preserving view matching, index bounds, alternate callers
+   and rejection of the entire invalid mask before emitting any command.
+
+**Directional casters.** `SceneRenderPreparation.cpp:32–92` calls
+`DirectionalShadowView.cpp:630–699` synchronously for each valid light
+and view. The scan shares projection work across cascades and retains
+off-camera casters. Each cascade owns a pointer list, a relevance array
+and its own selection (`SceneVisibility.cpp:981–1041`).
+
+4. **Distinguish discovery from packet work.** UE can partition discovery
+   by primitive range or node (`ShadowSetup.cpp:4950–5028,5398–5402`).
+   Durin parallelizes selection after discovery. A slow first packet can
+   hold later ready command builds behind the ordered wait at
+   `SceneRenderPipeline.cpp:298`. Receiver ordering can already run.
+   All dynamic rows must exist before the shared upload at 317. Test a
+   delayed first cascade with a ready sibling and distinguish gather
+   completion from command construction before changing submission order.
+
+**Setup, recording and retirement.** Light visibility joins for family
+sorting and directional selection, then each view drains its own relevance
+before owner callbacks (`SceneRenderPipeline.cpp:172–185,235–248`,
+`SceneVisibility.cpp:642–658,783–818`). Instance setup follows pass ordering
+and scene upload. RDG joins setup at execution and limits outstanding
+writers (`RenderCore/Private/RDG/RDGExecution.cpp:172,598–650`). Recording
+children inherit setup prerequisites. Keep inline and unwind drains
+(`MeshDrawCommandInstancing.cpp:37–38,80–105,167,319`), graph-use retirement
+on failure, and base and shadow recording completion before output and
+feedback publication (`SceneRenderPipeline.cpp:390–424`).
+
+5. **Narrow the direct-ID dependency.** UE can register a deferred batch
+   and return before waiting (`InstanceCulling/InstanceCullingContext.cpp:718–732`).
+   Durin only coalesces ready peers (`InstanceCulling.cpp:362–385`), but
+   the required receiver shares one direct-ID buffer across its passes.
+   With a submission context, `MeshDrawCommandInstancing.cpp:434–457,480–495`
+   waits on each populated pass before skipping indirect draws. This can
+   gate base-pass authoring on later water or translucency work
+   (`SceneRenderer.cpp:149–150`). Line 488 covers the no-context branch.
+   Hold a later pass in the same view and observe base-pass progress.
+   Compare deferred ID production with separate uploads, including extra
+   buffers, offset stability, forced runs and direct fallback.
+
+Workspace search of Engine and Sandbox outside third-party code found no
+Stage 5 retired types, `PrepareFamilyMeshes`, `FinishViewCollection` or
+`StaticMeshRenderPreparation.{h,cpp}`. The remaining visibility product
+does not feed command selection. Keep the first gate open for the producer
+invariant checks, remaining allocation and wait audit through native RHI
+replay, and a final trace after any simplifications. Platform, behavior
+and independent timing gates remain open.
+
+#### Stage 7 visibility, ordering and geometry cleanup
+
+Changes on `67183e609`, 2026-12-23. This addresses audit findings 1 and 2
+and the duplicate binding check in finding 3. Moving dynamic command
+construction onto workers remains separate.
+
+- [x] Remove the second LOD section walk, `FirstStaticMesh` and
+  `StaticMeshVisibilityMap`. Finalization counts surviving primitives and
+  collects build requests in one packed walk. Only standalone visibility
+  queries collect ordered scene pointers. See
+  [frame preparation](../Runtime/Rendering/Pipeline/RendererFramePreparation.md).
+- [x] Remove the input-order repair sort and source compaction. Cached
+  commands append with their input. Successful dynamic masks append one
+  input per emitted element in mask order. Setup checks that correspondence
+  and applies the receiver permutation only when needed. Shadow depth keeps
+  its original order. Reserving capacity no longer controls sorting. See
+  [GPUScene](../Runtime/Rendering/Scene/GPUScene.md).
+- [x] Remove the outer dynamic stream check and the private geometry
+  validator. Unpublished masks use the Engine element and binding checks
+  before command emission, including direct processor callers. Published
+  elements use the binding checked by `Publish` or `WithBinding`. The
+  input counter now observes the processor check.
+
+Interface follow-up. `FMeshDrawCommandBuildInput` carries a typed binding
+alongside a batch that already owns its binding. Consider deriving the
+typed input once from the batch when revisiting worker-safe construction.
+Keep picking offsets independent of instance inputs. The shared direct-ID
+buffer and the waits in finding 5 were addressed in the next change.
+
+Win64-Debug-DurinEditor verification on 2026-12-23. All 207 cases passed in
+`RendererSceneContractTests`, `RendererSceneVulkanTests`,
+`StaticMeshRenderPreparationVulkanTests`, `GPUSceneVulkanTests`,
+`DirectionalShadowBaselineVulkanTests` and `ShadowGatherTests`.
+Coverage includes packed visibility and HZB recovery, LOD and command reuse,
+translucent ordering without reservation and whole-mask rejection of a bad
+instance stream. See `Build/.agent-state/logs/20261223-221430-577124-30616-ctest.log`.
+This selection leaves the final full-suite, cooked Game and platform gates open.
+
+#### Stage 7 direct instance IDs
+
+Changes on `91954f9d6`, 2026-12-23. Audit finding 5 concerned a wait on
+unrelated passes within one view. UE 5.8.2 CL 56702186
+`MeshDrawCommands.cpp:1643–1659` and
+`InstanceCulling/InstanceCullingContext.cpp:718–732` let a mesh pass
+register deferred culling or consume its own setup synchronously.
+Durin's RDG upload requires an exact byte range during graph authoring.
+Keep the existing deferred manager for compatible GPU work. Assemble
+CPU IDs when the raster consumer needs them. This leaves a wait for that
+consumer's own setup and can increase the number of small uploads in a
+mixed view. No new scheduler, placeholder buffers or frame cache are needed.
+
+- [x] Remove the receiver-wide direct buffer. Declare the stream in the
+  consuming draw parameters. Preserve the shared forward and sky stream,
+  separate water depth and shading, and retain picking's own ID selection.
+- [x] Test only the registered mesh pass when coalescing ready views.
+  Resource presence checks read admitted draw bounds without joining
+  setup. Preserve direct IDs when a culling batch has no GPU output.
+- [x] Keep capture uploads before the six-face timing query. Interleaving
+  transfer lists with an active query failed the Vulkan sky capture case.
+  Its focused rerun passed after moving uploads ahead of the query.
+  See the [GPUScene contract](../Runtime/Rendering/Scene/GPUScene.md).
+
+Win64-Debug-DurinEditor verification on 2026-12-23. All 306 cases passed
+in `RendererSceneContractTests`, `RendererSceneVulkanTests`,
+`StaticMeshRenderPreparationVulkanTests`, `GPUSceneVulkanTests`,
+`DirectionalShadowBaselineVulkanTests`, `ShadowGatherTests`,
+`MaterialRenderingVulkanTests`, `WaterSurfaceRenderingVulkanTests`,
+`SkyBoxVulkanIntegrationTests` and `EditorRenderingTests`.
+See `Build/.agent-state/logs/20261223-222952-049681-44112-ctest.log`.
+A gate holds translucency setup while the same receiver's GBuffer batch
+publishes direct IDs. Both streams start at zero. A second test checks
+contiguous offsets for sky and forward in one raster pass. These checks
+cover graph authoring. GPU overlap, upload cost, full-suite and remaining
+platform gates are still open.
+
+#### Stage 7 dynamic command generation
+
+Changes on `4b7cfeaa1`, 2026-12-23. Finding 3 continued. In UE 5.8.2
+CL 56702186, `MeshDrawCommands.cpp:1087–1168,1470` runs dynamic command
+generation inside `FMeshDrawCommandPassSetupTask` before sorting and
+instance setup. Durin still needs the uploaded scene for instance setup.
+
+- [x] Capture material selection, collection ranges, geometry and element masks
+  on the render thread. Generate dynamic and uncached commands in the same
+  receiver or cascade task that orders cached commands. Keep picking and
+  six-face capture generation synchronous. An empty build list skips capture.
+- [x] Schedule instance setup with the existing task prerequisite, including
+  single-element dynamic work. Keep pending draw bounds separate from final
+  source counts. Read the exact GBuffer count for feedback during recording.
+- [x] Reduce successful masks in source order after graph authoring, counting
+  water depth and shading once for section totals. Views with local lights
+  need receiver results earlier for lighting selection.
+
+The existing task launch and RDG prerequisite APIs cover this dependency.
+Measure the remaining local-light wait, serial capture and per-mask storage
+against Stage 0. One large pass still has one command writer. No speedup
+claim or platform closure follows from the scheduling change.
+
+Win64-Debug-DurinEditor verification on 2026-12-23 passed all 307 cases in the ten targets
+listed under [direct instance IDs](#stage-7-direct-instance-ids).
+`FGPUSceneTests.DynamicGenerationPrecedesPassSortAndDoesNotBlockAnotherPass`
+holds generation in one pass while a second pass finishes without admitting
+any commands. It checks the pending bound, final count, sorted source IDs
+and mixed cached and dynamic order. See
+`Build/.agent-state/logs/20261223-225830-291348-31904-ctest.log`.
+
+#### Stage 7 parallel shadow discovery
+
+Changes on `e545af925`, 2026-12-23. Finding 4 compared with UE 5.8.2
+CL 56702186, `ShadowSetup.cpp:5328–5378,5457–5474,5476–5580`.
+Use the packed primitive path of `GatherShadowPrimitives`. The renderer has
+contiguous scene arrays and needs no spatial index for this path.
+
+- [x] Overlap discovery with receiver visibility. Classify ranges of 256
+  primitives across the enabled cascades of a light, projecting each box
+  once per distinct basis. Merge lists and callback offsets in range order.
+  Keep one scene traversal per light and view, including off-camera casters.
+- [x] Let each resolved cascade own its gather packet. Release it after
+  pass input capture. Drain outstanding discovery and selection on abort.
+  Read bias from the fitted projection and reduce build results from the
+  pass set. See the [shadow contract](../Runtime/Rendering/Features/DirectionalShadows.md).
+
+Discovery joins before thread-bound callbacks. Command construction still
+consumes cascades in projection order for deterministic GPUScene allocation.
+Measure that wait, range storage and the ordered merge against Stage 0 before
+changing the submission order. Full-suite and platform gates remain open.
+
+Win64-Debug-DurinEditor verification on 2026-12-23 passed all 308 cases
+in the ten targets listed under [direct instance IDs](#stage-7-direct-instance-ids).
+See `Build/.agent-state/logs/20261223-231037-534686-43704-ctest.log`.
+The 513-primitive test checks ordered membership, thread-bound indices,
+disabled cascades and totals across two full packets and a tail. The Vulkan
+baseline adds 256 hidden casters between visible meshes. Color and atlas
+depth match the small scene byte for byte, with equal draw counts in all
+three cascades.
+
+#### Stage 7 closing audit and diagnostic comparison
+
+Reviewed `68c826c8b` on 2026-12-23 against installed UE 5.8.2 CL 56702186.
+Stage 0 traced source paths. It did not time this revision pair. The Stage 4
+and 5 comparison available here is command work. Every run below reproduced
+151 reports of 2,048 static hits on the 512-primitive three-cascade workload,
+including 1,536 shadow hits, zero misses and no warm material, pipeline,
+binding or dynamic build work. This rules out repeated command construction
+as the explanation for this fixture's preparation cost.
+
+**Controlled comparison.** Win64-Debug-DurinEditor, RTX 3090 driver 616.64,
+`DirectionalShadowPerformanceVulkanTests --report` with
+`DURIN_MESH_WORK_COUNTS=1`. Each run used 30 warm-up and 120 measured frames
+per configuration at 1920×1080. A used the checked-in implementation. B
+forced the inline branch in `LaunchShadowGather` and the single range in
+`PrepareDirectionalShadowCasterTable`. Both retained cascade selection
+tasks, cache publication and recording. Five boxes already run inline.
+The separate opt-in occlusion case was skipped. Local logs are under
+`Build/Stage7Audit/<run>/LastTest.log`. Times are µs, median / p95, per
+run for three cascades. The submission and GPU columns are medians in ms.
+
+| Run | 512 discovery | 512 logical preparation | 5 discovery | 512 submission | 512 shadow GPU |
+|---|---:|---:|---:|---:|---:|
+| A1 | 830 / 1,225 | 2,255 / 2,959 | 37 / 51 | 46.73 | 45.54 |
+| B1 | 1,002 / 1,575 | 1,891 / 2,857 | 27 / 58 | 51.50 | 50.60 |
+| B2 | 946 / 1,328 | 1,725 / 2,449 | 29 / 51 | 40.54 | 40.34 |
+| A2 | 630 / 825 | 1,469 / 1,952 | 32 / 62 | 210.51 | 202.34 |
+
+Discovery medians favored A in both comparisons. Logical preparation
+changed direction. Its accumulated timers include setup and pass input
+capture but exclude the waits before those inputs are consumed. GPU usage
+was 45% before the first run and 73% after A2. These are diagnostic results.
+Do not infer frame speedup, regressions or a new scheduling threshold from
+them. Rerun in a quiet optimized lane with identical instrumentation.
+
+**Where the render thread spent time.** A separate paired run used temporary
+thread-local nanosecond counters, removed after measurement. Time from entry
+to `BeginInitViews` through return from `EndInitViews` includes the owner
+work. Time an incomplete task from the readiness check through return from
+`Wait`. The caller can execute prerequisites during that interval
+(`Core/Private/Tasks/TaskPrivate.cpp:104–126,452–475`). Treat these as
+elapsed dependency costs. They do not establish CPU idle time.
+
+| Scope in µs, median / p95 | SerialProbe | ParallelProbe |
+|---|---:|---:|
+| InitViews, 5 boxes × 3 cascades | 813 / 1,080 | 711 / 924 |
+| InitViews, 512 × 1 | 2,671 / 4,046 | 2,830 / 4,090 |
+| InitViews, 512 × 3 | 6,214 / 7,639 | 5,303 / 6,413 |
+| Discovery join, 512 × 3 | 0 / 0 (inline) | 916 / 1,166 |
+| Sum of cascade readiness waits, 512 × 3 | 1,328 / 1,986 | 1,254 / 1,740 |
+| Recording publication calls in FinishViews, 512 × 3 | 39 / 73 | 29 / 62 |
+
+In ParallelProbe the discovery join and at least one cascade wait occurred
+in all 120 measured 512 × 3 frames. Their per-frame sum was 2,156 / 2,722 µs,
+with median share 40.3% of InitViews. The median number of incomplete
+cascades encountered was two. The corresponding five-box joins cost zero
+because that work ran inline. Direct-ID assembly encountered pending setup
+in 4/120 frames (maximum 82 µs) and appended zero CPU IDs on 512 × 3.
+An earlier instrumented run (`Probe`) encountered 12/120. This workload
+exercises the GPU path. CPU fallback and mixed dynamic scenes need separate
+measurements. The variation in the unchanged five-box control also limits
+interpretation of the single paired run.
+
+Local evidence uses the last 120 of 151 reports per block in
+`Build/Stage7Audit/{SerialProbe,ParallelProbe}/LastTest.log`. Pair
+`AuditInit` and `Stage7Audit` by ordinal. The latter records cascade count,
+relevance, discovery, cascade, ID and publication times in ns, cascade and
+ID wait counts, cascade relevance bytes, candidate pointer capacity in
+bytes, direct ID count and the sizes of relevance, instance and visible
+command records. Percentiles use nearest rank. Logging followed the timed
+regions. The probe and serial control left no production switches.
+
+**Priorities for the next changes.** Durin paths below use the Stage 0
+renderer root. These items are open follow-ups, ordered by measured impact
+or the strength of the source evidence.
+
+1. **Remove the early shadow join where callbacks permit.**
+   `SceneVisibility.cpp:761–789` classifies a single view below 1,024
+   primitives inline. At 512, classification has already run when
+   `SceneRenderPipeline.cpp:234–244` launches discovery. The latter starts
+   a per-view task, runs a blocking range loop per light, merges the lists
+   and starts selection per cascade. `SceneRenderPreparation.cpp:143–213`
+   waits for the entire view even when there are no thread-bound callbacks.
+   `SceneRenderPipeline.cpp:281–301` then waits in projection order.
+   First try consuming discovery just before the material drain in
+   `EndInitViews`. For scenes already known to need no owner callbacks,
+   test deferral until after receiver setup dispatch. Do not add another
+   scan to detect that case. Verify material publication order,
+   callbacks on abort and stable GPUScene offsets. Preserve projection
+   order until a delayed-first-cascade test proves a benefit to reordering.
+
+2. **Reduce shadow list copies and repeated projection scans.**
+   UE `ShadowSetup.cpp:4981,5137–5139,5246–5264,5368–5370,5460–5471`
+   tests the relevant whole-scene shadows inside a primitive packet and
+   finalizes packet outputs. Durin scans once per selected light per view.
+   `DirectionalShadowView.cpp:645–742` allocates a full caster table per
+   range, counts, reserves and copies candidate pointers into a second
+   set of lists, then `SceneVisibility.cpp:941–978` revisits members.
+   Preserve the shared basis calculation. For the measured 512 × 3 case,
+   the merged lists alone reserved 12 KiB of pointers. The three relevance
+   vectors held 120 KiB (1,536 × 80 B), even for fully cached subjects.
+   The receiver adds 40 KiB. These are payload sizes, excluding allocator
+   overhead and spare capacity. First use local relevance for cached-only
+   subjects and retain stable entries only for uncached and dynamic work.
+   Test collecting across lights in the existing range loop before adding
+   any spatial structure. Keep the cascade's single packet owner and early
+   release at pass capture.
+
+3. **Stop reconstructing the build list from every visible primitive.**
+   `SceneVisibility.cpp:437–493,565–572,685–741` initializes relevance
+   for the full packed scene, gathers facts by range and walks the visible
+   bits again for counts and requests. HZB invalidation can add a repair
+   walk. The old parallel scene-pointer list is absent on production views.
+   UE `SceneVisibility.cpp:1450–1477,2257–2274` reserves and merges pass
+   lists including build requests. Collect requests and counts in existing
+   range outputs, preserving HZB repair and the standalone query. Keep
+   `AppendStaticCommands`' count pass over lists to reserve once.
+
+4. **Simplify the dynamic handoff.** UE `MeshDrawCommands.cpp:606–698`
+   and `1087–1168` consume batches and build requests before sorting and
+   instance setup. Durin correctly shares generation and sorting, but
+   `StaticMeshRenderer.cpp:376–401,479–511,599–681` stages GPU rows,
+   revisits requests, keeps a deque per pass set plus per-pass pointer
+   vectors and moves the original requests with nulled relevance into
+   statistics. Water success relies on adjacent mesh/index pairs.
+   `DynamicCommands` has one observed owner despite shared ownership.
+   Keep pass-owned inputs and retained uniforms. Try a single owned
+   context with explicit source ranges for reduction. Avoid retaining
+   consumed relevance pointers. A visible local light currently joins
+   every dynamic receiver setup for two lighting flags
+   (`SceneRenderPipeline.cpp:310–312`). Test a delayed unrelated pass
+   and failed lit shaders before narrowing that dependency. The warm
+   static results give no estimate of dynamic savings.
+
+5. **Keep the deferred culling boundary explicit.** UE
+   `InstanceCulling/InstanceCullingContext.cpp:718–732,989–1057`
+   can bind deferred output before processing batches. Durin's
+   `InstanceCulling.cpp:365–414` searches and erases pending batches per
+   consumer and copies ready entries. `MeshPassProcessor.cpp:1009–1023`
+   builds a temporary ID vector. `MeshDrawCommandInstancing.cpp:431–457`
+   joins setup even to discover a GPU-only stream. Exact byte sizing
+   currently precedes RDG upload. Avoid another receiver-wide wait or
+   placeholder buffer. Measure direct fallback before changing RDG.
+   The pending draw bound in `MeshPassProcessor.h:196–203` can also cause
+   speculative water resource preparation when all dynamic builds fail
+   (`SingleLayerWaterRendering.cpp:182–201`). Test that case separately.
+
+**Remaining boundaries.** Scene publication is dirty-list based
+(`../Scene.cpp:577–636,745–793`, `../GPUScene.cpp:346–351`). Generation
+changes, geometry edits and occlusion invalidation can revisit the scene.
+Repeated cache waits usually check an empty handle after the first drain
+(`MeshPassProcessor.h:293–298`). Retain mutation and standalone-reader
+guards. A completed prerequisite check is not evidence of a stall.
+Sorting can allocate another ordered source vector. The measured source
+and visible records are 72 and 48 B respectively, or 240 KiB for 2,048
+uncompacted entries before extra sort storage. Instance setup still needs
+the uploaded scene. Recording uses per-range lists and shared result storage
+(`MeshDrawCommandInstancing.cpp:51–111,340–428`).
+
+RDG drains execute prerequisites and publishes per-pass recording results
+(`RenderCore/Private/RDG/RDGExecution.cpp:172`, `RDGParameters.cpp:823–849`).
+The RHI translates list slices with dependencies. The wait at
+`RHI/Private/RHICommandList.cpp:1936` belongs to cancellation. Serial and
+parallel replay at 2024–2070 retain replay storage. Vulkan creates a
+secondary context and pending graphics/compute state per parallel context
+(`VulkanRHI/Private/VulkanContext.cpp:183–208`). Native completion uses
+timeline or fence waits (`VulkanQueue.cpp:364–384`). No per-draw GPU
+stall follows from these sites. Allocation event counts, task execution
+versus sleep, queue pressure, mixed-view timing, optimized acceptance and
+Metal replay remain unmeasured. Keep the Stage 7 gates open.
+
+After removing all temporary edits, a rebuild and rerun with work counts
+unset passed the 128-primitive and five-box cases (384 and 10 shadow hits,
+zero misses). See `Build/Stage7Audit/Restored/LastTest.log` and
+`Build/.agent-state/logs/20261223-232558-624249-51856-ctest.log`.
+Engine and Sandbox source and test searches found no remaining
+`PrepareFamilyMeshes`, `FinishViewCollection`, `FFrameMeshCommandBuildContext`,
+`Logical.Casters` or includes of `StaticMeshRenderPreparation.h`.
+
+#### Stage 7 unified shadow gather
+
+2026-12-23, `d11d28f44` plus this change. Followed UE 5.8.2
+`ShadowSetup.cpp:5137–5139,5246–5264,5368–5370,5460–5471` for packed
+primitive ranges, testing projections inside the primitive loop and
+finalizing range outputs. Durin's scope is one view and its selected
+directional lights. The receiver still has its own visibility pass.
+
+- [x] Replace discovery and per-cascade readiness waits with one gather
+  result per participating view. Publication precedes selection. The
+  render thread consumes the result before deferred material updates
+  and dynamic GPUScene writes because callbacks can introduce materials
+  and workers can read existing instance rows. The range loop still
+  joins inside the gather. Aborted submissions drain outstanding work.
+- [x] Select commands in the same traversal across lights and cascades.
+  Each cascade owns packed range outputs until pass capture. Removed
+  candidate merging, callback index remapping, cascade tasks and full
+  membership relevance arrays. On the cached 512 × 3 fixture this removes
+  the old 12 KiB merged pointer payload and 120 KiB relevance payload.
+  These are structural sizes. Range outputs, command storage and sparse
+  dynamic or uncached build requests still allocate.
+
+Win64-Debug-DurinEditor passed 308 cases across RendererSceneContractTests,
+RendererSceneVulkanTests, StaticMeshRenderPreparationVulkanTests,
+GPUSceneVulkanTests, DirectionalShadowBaselineVulkanTests, ShadowGatherTests,
+MaterialRenderingVulkanTests, WaterSurfaceRenderingVulkanTests,
+SkyBoxVulkanIntegrationTests and EditorRenderingTests. Coverage includes
+publication ordering, inline and shutdown paths, multiple lights, disabled
+cascades, packed order, callback affinity and cached command reuse.
+See `Build/.agent-state/logs/20261223-234216-701728-49580-ctest.log`.
+
+**Timing check.** Repeated the closing audit's Debug Vulkan report with
+two scheduler workers, work counts enabled and the same last 120 frames
+per block. Temporary `Stage7Unified` rows record InitViews and time inside
+the gather result call in ns. The earlier ParallelProbe measured the sum
+of both wait sites. These durations include any task execution during
+the wait. All times below are median / p95 in µs (nearest rank).
+
+| Local run under `Build/Stage7Audit` | InitViews 512 × 1 | InitViews 512 × 3 | Shadow joins 512 × 3 | InitViews 5 × 3 |
+|---|---:|---:|---:|---:|
+| ParallelProbe, before | 2,830 / 4,090 | 5,303 / 6,413 | 2,156 / 2,722 | 711 / 924 |
+| UnifiedProbe, 256 per range | 3,282 / 5,136 | 6,261 / 7,797 | 3,206 / 3,870 | 694 / 986 |
+| Unified128, 128 per range | 2,901 / 5,178 | 6,053 / 7,550 | 3,074 / 3,719 | 775 / 1,061 |
+| UnifiedOverlap, receiver tasks at 512 | 2,246 / 3,439 | 5,475 / 6,909 | 2,387 / 3,244 | 875 / 1,089 |
+| UnifiedOverlap2, repeat | 4,063 / 5,044 | 8,734 / 10,451 | 3,402 / 4,316 | 1,116 / 1,447 |
+
+The retained configuration measured a longer critical path than the
+earlier baseline. The single join includes command selection and leaves
+less overlap with receiver pass setup. Smaller packets gave limited
+relief. Changing receiver scheduling affected unrelated views and did
+not reproduce a consistent gain. Kept UE's default packed size of 256
+and Durin's existing single-view receiver threshold of 1,024. The control
+also varied and shadow GPU medians ranged from 32 to 163 ms. Treat this
+as a regression signal pending paired optimized runs on an idle host.
+
+Each new `LastTest.log` contains 151 reports with 2,048 hits and no warm
+builds on 512 × 3, including 1,536 shadow hits. The five-box case had
+10 shadow hits. Both had zero misses. Removed all temporary probes.
+The performance CSV now uses `gather_ns` because the measured interval
+includes command selection and immutable providers. Older discovery-only
+figures cannot be compared directly.
+
+Final rebuild and rerun of the ten targets above plus
+`DirectionalShadowPerformanceVulkanTests` passed 310 cases. The opt-in
+occlusion timing case was skipped. With work counts unset the 128-primitive
+and five-box runs reported 384 and 10 shadow hits with zero misses.
+See `Build/.agent-state/logs/20261223-235004-562356-35436-ctest.log`.
+The full Stage 7 acceptance matrix remains open.
+
+#### Stage 7 receiver and shadow overlap
+
+2026-12-24, `3d59e2aef` plus this change. UE 5.8.2 CL 56702186
+`SceneVisibility.cpp:4932–4944` sets up mesh passes at receiver collection
+completion. `DeferredShadingRenderer.cpp:2218,2760–2764` defers shadow
+completion in deferred shading. Durin still needs cascade inputs before
+freezing the family's shared GPUScene upload.
+
+- [x] Launch parallel visibility immediately. Defer inline receiver work
+  to `ProcessRenderThreadTasks` after shadow launch. Dispatch all receiver
+  pass setups before joining each view's gather. Finish owner callbacks
+  during range handoff. Preserve abort draining and the existing 256 and
+  1,024 primitive thresholds for shadow packets and receiver scheduling.
+- [x] Finish direct sky updates before borrowing packed scene arrays.
+  Sky capture can publish scene changes. Scene publication supplies static
+  commands. Receiver and post-process requests drain before receiver setup.
+  Late shadow materials use the existing shader-map check and deferred
+  uniform publication in `BuildMeshPasses` before pass inputs are retained.
+- [x] Keep GPUScene row reads out of gathering. At pass capture the render
+  thread checks activity with the same persistent ID lookup used for
+  binding. Dynamic appends can relocate rows during gathering. The family
+  still uploads once after the final cascade. No row snapshot is needed.
+
+**Diagnostic comparison.** Win64-Debug-DurinEditor, Vulkan, two workers,
+`DirectionalShadowPerformanceVulkanTests --report` with
+`DURIN_MESH_WORK_COUNTS=1`. Timed the same InitViews and gather result
+scopes as the preceding check. Each row is a separate run in execution
+order. Local evidence is in `Build/Stage7Audit/<run>/LastTest.log`.
+Use the last 120 of 151 `OverlapTiming` pairs per block, in ns, nearest
+rank. The table shows median / p95 in µs.
+
+| Run | InitViews 512 × 1 | InitViews 512 × 3 | Join 512 × 3 | InitViews 5 × 3 |
+|---|---:|---:|---:|---:|
+| BeforeOverlap | 2,366 / 3,658 | 4,100 / 6,681 | 1,947 / 3,597 | 848 / 1,530 |
+| AfterOverlap | 1,696 / 2,963 | 2,874 / 4,030 | 611 / 1,233 | 557 / 804 |
+| AfterOverlap2 | 1,897 / 2,812 | 3,162 / 4,632 | 700 / 2,097 | 536 / 836 |
+| BeforeOverlap2 | 2,523 / 4,149 | 3,653 / 4,494 | 1,778 / 2,289 | 510 / 782 |
+
+Both new runs reduced the median critical path and join time. The second
+new run moved the inactive-row check from pass submission into persistent
+ID resolution. The cached workload does not exercise that branch. Every
+run retained 151 reports of 2,048 hits including 1,536 shadow hits with
+zero misses or warm builds. GPU shadow medians were 22–24 ms. The control
+and p95 varied. Optimized mixed-scene timing remains open.
+
+Removed the probes and rebuilt the preceding eleven targets. All passed
+(310 cases, one opt-in occlusion timing skip). Coverage includes inline
+receiver collection with pending shadow publication, per-instance rejection
+with a drawable sibling, picking, material and sky rendering. See
+`Build/.agent-state/logs/20261224-032333-848477-54744-ctest.log`.
+
+#### Stage 7 receiver relevance packets
+
+2026-12-24, `542bd5b1c` plus this change. UE 5.8.2 CL 56702186
+`SceneVisibility.cpp:1450–1477,2254–2284` gathers build requests in
+packets and reserves the combined lists before finalization. Durin
+keeps one request per primitive until pass selection expands its batches.
+
+- [x] Count visible and draw-relevant primitives during classification.
+  Emit dynamic and uncached requests in each existing range. Allocate
+  static command storage on first use. If publication is pending, retain
+  packed indices starting at the first unresolved static primitive so the
+  continuation preserves order. The view still owns the relevance map.
+- [x] Remove the visible-bit walk from `FinalizeRelevance`. Finish owner
+  callbacks only in ranges that need them. Transfer the sole contributing
+  vector or reserve once and append in range order. Only the standalone
+  visibility query reconstructs the ordered scene pointer list.
+- [x] On HZB batch rejection, recover only missing bits in affected ranges
+  after relevance completion. Sort a range's requests only when recovery
+  mixes new and existing requests. A two-view test checks provisional and
+  restored masks, pending publication, uncached and dynamic request order,
+  counts and definite visibility. The 1,025-primitive test checks sparse
+  request ownership across three ranges with a delayed provider.
+
+**Diagnostic comparison.** Win64-Debug-DurinEditor, Vulkan,
+`DirectionalShadowPerformanceVulkanTests --report` with
+`DURIN_MESH_WORK_COUNTS=1`. Temporary `FinalizeTiming` rows measured ns
+after `Complete()` through the final count check and reported request count.
+The table uses the last 120 of 151 rows per block in
+`Build/Stage7Audit/<run>/LastTest.log`, nearest rank, median / p95 in µs.
+
+| Run | 512 × 1 | 512 × 3 | Five boxes × 3 |
+|---|---:|---:|---:|
+| FinalizeBefore | 8.5 / 10.3 | 10.4 / 16.1 | 2.0 / 2.9 |
+| FinalizeAfter | 1.7 / 2.4 | 2.7 / 4.5 | 1.4 / 2.2 |
+| FinalizeAfter2 | 1.7 / 2.8 | 2.6 / 4.1 | 1.8 / 3.1 |
+
+The repeat included lazy command storage and skipped owner scans for
+worker-only ranges. All runs retained 151 reports of 2,048 cache hits on
+512 × 3, including 1,536 shadow hits and zero warm builds. These timings
+isolate the serial tail with empty request lists. They exclude classification,
+waiting and the cost of merging nonempty ranges. Mixed-scene allocation
+counts and optimized end-to-end timing remain open.
+
+Removed the probe and finalized request storage transfer. The preceding
+eleven targets plus WaterZoneVulkanTests passed 311 cases with one opt-in
+occlusion timing skip. Rebuilt and reran DirectionalShadowBaselineVulkanTests
+after adding the provisional mask assertion. See
+`Build/.agent-state/logs/20261224-034355-196264-25124-ctest.log` and
+`Build/.agent-state/logs/20261224-034509-259744-51768-ctest.log`.
+
+#### Stage 7 dynamic pass handoff
+
+2026-12-24, based on `f9907b7e0` plus this change. Compared UE 5.8.2
+`MeshDrawCommands.cpp` lines 606–698 and 1087–1168 and `GPUScene.cpp`
+lines 225–258. Durin keeps one contiguous allocation per view or cascade
+within the family submission and passes original mesh batches to setup.
+
+- [x] Count admitted dynamic batches during collection. Reserve by count
+  and write batch payloads while consuming build requests. Remove the row
+  copy and the preliminary walk over primitives and batches.
+- [x] Move command inputs into each pass task. Release the ordered request
+  array before dispatch. Reduce results by primitive range, counting a
+  water mask once across independent depth and shading builds.
+- [x] Verify partial write rollback, incomplete upload rejection and
+  disjoint receiver and cascade intervals in a mixed instance scene.
+
+The same twelve targets as the receiver packet change passed 311 cases
+with one opt-in timing skip. See
+`Build/.agent-state/logs/20261224-044952-685860-42480-ctest.log`.
+The local-light receiver wait remains open. This run did not measure
+optimized mixed-scene latency or allocation counts.
+
+#### Stage 7 local-light relevance
+
+2026-12-24, based on `787fc77bb` plus this change. UE 5.8.2 collects
+shading model relevance in `SceneVisibility.cpp` lines 1408 and 2086.
+Durin uses its existing pass mask because grid and volume consumers
+depend on the selected mesh pass.
+
+- [x] Merge lit cached selections and queued dynamic requests into
+  `LitMeshPassMask`. Forward and sorted translucency require a grid.
+  GBuffer follows the deferred split. Remove the receiver join from
+  `EndInitViews` and drop the local receiver wrapper.
+- [x] Reduce receiver and cascade results at telemetry publication after
+  recording, only for statistics or an active sink. Move skipped GBuffer
+  counts out of recording and reuse each pass's setup handle. Picking and
+  capture retain synchronous failure reporting.
+- [x] Check that a visible point light sees GBuffer relevance while
+  dynamic results still await reduction. Check final build counts and
+  direct versus GPU-culled output.
+
+Requests rejected during material selection do not mark the pass.
+A later generation failure can leave lighting resources unused.
+No artificial task delay or optimized timing comparison was run.
+The preceding twelve targets plus GBufferQualificationTests and
+VolumetricCloudSceneVulkanTests passed 315 cases with one opt-in timing
+skip. See `Build/.agent-state/logs/20261224-050651-822900-9480-ctest.log`.
+Reran StaticMeshRenderPreparationVulkanTests with one point light and
+opaque volumes. Missing translucent shaders produced zero grid bytes.
+Admitted translucency produced one 64-byte record. See
+`Build/.agent-state/logs/20261224-050924-268303-6708-ctest.log`.

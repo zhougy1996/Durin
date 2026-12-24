@@ -15,38 +15,47 @@ namespace Durin
 		return Context == &Expected && PersistentRevision == Expected.GetGPUScene().GetPersistentRevision();
 	}
 
-	auto FGPUSceneView::Bind(FGPUSceneDynamicContext& Submission, uint64 Revision,
-		std::span<const FDynamicPrimitiveShaderData> Dynamic) -> bool
+	auto FGPUSceneView::Bind(FGPUSceneDynamicContext& Submission, uint64 Revision, size_t NumDynamic) -> bool
 	{
 		CheckRenderingThread();
 		using EState = FGPUSceneDynamicContext::ECollectionState;
 		auto& Scene = Submission.GetGPUScene();
 		const auto Current = Scene.GetPersistentRevision();
-		if (Context || Submission.CollectionState == EState::Frozen || Dynamic.size() > UINT32_MAX
+		if (Context || Submission.CollectionState == EState::Frozen || Submission.PendingInstances || NumDynamic > UINT32_MAX
 			|| (Revision && Revision != Current) || (Submission.BoundRevision && Submission.BoundRevision != Current))
 			return false;
 
-		if (!Dynamic.empty())
+		if (NumDynamic)
 		{
-			const auto Range = Scene.AllocateDynamicPrimitiveRange(static_cast<uint32>(Dynamic.size()));
-			for (uint32 Index = 0; Index < Range.Count; ++Index)
-			{
-				const auto& Data = Dynamic[Index];
-				if (!Scene.WriteDynamicPrimitive(Range, Index, Data.LocalToWorld, Data.WorldBounds,
-					Data.CustomPrimitiveData, Data.CustomInstanceData))
-				{
-					Scene.ReleaseDynamicPrimitiveRange(Range);
-					return false;
-				}
-			}
-			Submission.Allocations.push_back(Range);
+			auto& Range = Submission.Allocations.emplace_back();
+			Range = Scene.AllocateDynamicPrimitiveRange(static_cast<uint32>(NumDynamic));
 			FirstDynamicInstance = Range.InstanceOffset;
-			NumDynamicInstances = Range.Count;
+			Submission.PendingInstances = Range.Count;
 		}
 		Submission.CollectionState = EState::Collecting;
 		Submission.BoundRevision = PersistentRevision = Current;
 		Context = &Submission;
 		return true;
+	}
+
+	auto FGPUSceneView::WriteDynamicPrimitive(const FDynamicMeshBatch& Batch) -> FGPUScenePrimitiveData
+	{
+		CheckRenderingThread();
+		if (!Context || !Context->PendingInstances) return {};
+		const auto& Range = Context->Allocations.back();
+		if (FirstDynamicInstance != Range.InstanceOffset || NumDynamicInstances != Range.Count - Context->PendingInstances) return {};
+		auto& Scene = Context->GetGPUScene();
+		if (!Scene.WriteDynamicPrimitive(Range, NumDynamicInstances, Batch.LocalToWorld, Batch.WorldBounds,
+			Batch.CustomPrimitiveData, Batch.CustomInstanceData))
+		{
+			Scene.ReleaseDynamicPrimitiveRange(Range);
+			Context->Allocations.pop_back();
+			Context->PendingInstances = 0;
+			*this = {};
+			return {};
+		}
+		--Context->PendingInstances;
+		return {FirstDynamicInstance + NumDynamicInstances++};
 	}
 
 	auto FGPUSceneDynamicContext::UploadInstanceIds(FRDGBuilder& Graph, std::span<const uint32> Ids) -> FRDGBufferRef
@@ -85,7 +94,7 @@ namespace Durin
 	auto FGPUSceneDynamicContext::Upload(FRDGBuilder& Graph) -> bool
 	{
 		CheckRenderingThread();
-		if (CollectionState == ECollectionState::Frozen || (BoundRevision && BoundRevision != GPUScene->GetPersistentRevision())) return false;
+		if (PendingInstances || CollectionState == ECollectionState::Frozen || (BoundRevision && BoundRevision != GPUScene->GetPersistentRevision())) return false;
 		const bool bHasPrimitives = CollectionState == ECollectionState::Collecting;
 		CollectionState = ECollectionState::Frozen;
 		if (!bHasPrimitives || !GPUScene->IsDirty()) return true;
@@ -150,6 +159,7 @@ namespace Durin
 		if (!Info.NumInstanceSceneDataEntries) return {};
 		if (Mesh.InstanceRuns)
 		{
+			if (Info.bHasInactiveInstances) return {};
 			uint64 Count = 0;
 			for (const auto& Run : Mesh.InstanceRuns->Runs)
 			{
@@ -160,8 +170,15 @@ namespace Durin
 			if (!Count || Count != Mesh.InstanceRuns->NumInstances) return {};
 			return {Info.InstanceSceneDataOffset, Mesh.InstanceRuns};
 		}
-		if (!Mesh.InstanceSceneDataId.IsValid()) return {Info.InstanceSceneDataOffset};
-		return {Info.GetScene()->GPUScene->FindInstanceId(Info.GetPersistentIndex(), Mesh.InstanceSceneDataId).value_or(INDEX_NONE_U32)};
+		// Dynamic allocation can relocate the instance array while gather workers
+		// run. Resolve and test the persistent row together on the render thread.
+		const auto& GPUScene = Context->GetGPUScene();
+		const auto Id = Mesh.InstanceSceneDataId.IsValid()
+			? GPUScene.FindInstanceId(Info.GetPersistentIndex(), Mesh.InstanceSceneDataId).value_or(INDEX_NONE_U32)
+			: Info.InstanceSceneDataOffset;
+		if (Id == INDEX_NONE_U32 || (Info.bHasInactiveInstances && !GPUScene.GetInstanceSceneData()[Id].IsActive()))
+			return {};
+		return {Id};
 	}
 
 }

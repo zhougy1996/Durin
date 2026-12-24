@@ -17,6 +17,7 @@ namespace Durin
 	namespace RendererPrivate
 	{
 		struct FParallelMeshDrawCommandPass;
+		struct FDynamicMeshCommandBuildContext;
 
 		inline auto SelectMeshPassForView(ERenderPreparationMode Mode, bool Deferred, bool Sky,
 			EMeshBasePass Bucket, bool Water) -> EMeshPipelinePass
@@ -87,7 +88,6 @@ namespace Durin
 		size_t GBufferAttemptedDraws = 0;
 		size_t GBufferSuccessfulDraws = 0;
 		size_t GBufferRejectedDraws = 0;
-		size_t GBufferSkippedDraws = 0;
 		size_t GBufferLocalAttemptedDraws = 0;
 		size_t GBufferLocalSuccessfulDraws = 0;
 		size_t GBufferLocalDirectSubmissions = 0;
@@ -118,25 +118,27 @@ namespace Durin
 
 	struct FMeshDrawCommandPassSet
 	{
-		FRDGBufferRef DirectInstanceIds = nullptr;
 		struct FMeshPassDeleter
 		{
 			RENDERER_API auto operator()(RendererPrivate::FParallelMeshDrawCommandPass* Pass) const -> void;
+			RENDERER_API auto operator()(RendererPrivate::FDynamicMeshCommandBuildContext* Work) const -> void;
 		};
 		using FMeshPassPtr = std::unique_ptr<RendererPrivate::FParallelMeshDrawCommandPass, FMeshPassDeleter>;
-		std::array<FMeshPassPtr, RendererPrivate::MeshPassSlotCount> Entries;
 		RENDERER_API auto Get(RendererPrivate::EMeshPipelinePass Pass) -> RendererPrivate::FParallelMeshDrawCommandPass&;
 		RENDERER_API auto Get(RendererPrivate::EMeshPipelinePass Pass) const -> const RendererPrivate::FParallelMeshDrawCommandPass&;
-		std::array<size_t, 2> GBufferSkippedSources{};
+		void ReduceDynamicMeshStats();
+		uint64 LitMeshPassMask = 0;
 		RendererPrivate::FMeshDrawCommandPassStats* GBufferPassStats = nullptr;
-		RENDERER_API auto GetInstanceCullingDrawParams(FRDGBuilder& Graph,
-			TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer,
-			FInstanceCullingDrawParams Parameters = {}) const -> FInstanceCullingDrawParams;
+		RENDERER_API auto UploadInstanceIds(FRDGBuilder& Graph, std::initializer_list<RendererPrivate::EMeshPipelinePass> Passes,
+			FInstanceCullingDrawParams& Output) const -> bool;
 		FGPUSceneView GPUSceneView;
 		std::shared_ptr<const FSkyLightingGeneration> Environment;
 		std::vector<std::shared_ptr<const struct FDynamicMeshElements>> DynamicMeshes;
 		std::deque<FMeshMaterialUniforms> MaterialUniforms;
 		FStaticMeshRenderObservations Observations;
+		std::unique_ptr<RendererPrivate::FDynamicMeshCommandBuildContext, FMeshPassDeleter> DynamicCommands;
+		// Drain pass tasks before releasing their batch and uniform inputs on early exits.
+		std::array<FMeshPassPtr, RendererPrivate::MeshPassSlotCount> Entries;
 	};
 
 } // namespace Durin

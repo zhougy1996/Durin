@@ -164,7 +164,7 @@ namespace Durin
 				if (Shadow.IsEnabled())
 					for (auto& Cascade : Shadow.Cascades)
 						if (!InstanceCullingManager.BuildRenderingCommands(Cascade.Passes)) return false;
-			AddLightingPasses(Graph, Commands, View, SortedLights);
+			if (!AddLightingPasses(Graph, Commands, View, SortedLights)) return false;
 		}
 
 		for (size_t Index = 0; Index < Views.size(); ++Index)
@@ -201,7 +201,7 @@ namespace Durin
 	}
 
 	auto FSceneRenderer::AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
-		const FSortedLightSetSceneInfo& SortedLightSet) -> void
+		const FSortedLightSetSceneInfo& SortedLightSet) -> bool
 	{
 		auto& GraphResources = View.GraphResources;
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComposeLighting");
@@ -279,7 +279,7 @@ namespace Durin
 			if (!DeferredLighting::HasValidLightingInputs(View, SceneTextures))
 			{
 				View.SceneResult = ERenderViewResult::RendererResourcesUnavailable;
-				return;
+				return true;
 			}
 			View.Observation.SceneColorTiming.SetupDeferred();
 		}
@@ -292,7 +292,7 @@ namespace Durin
 		if (!BaseSceneOutput)
 		{
 			View.SceneResult = BaseSceneOutput.error();
-			return;
+			return true;
 		}
 		if (bDeferredSceneColor)
 		{
@@ -309,8 +309,8 @@ namespace Durin
 			.Density = GraphResources.CloudDensity, .Prepared = Resolved.Scene.VolumetricCloudPasses.Spatial,
 			.BaseScene = *BaseSceneOutput, .DebugShadowMap = DebugShadowMap,
 			.Extent = SceneTextures.Extent});
-		AddSingleLayerWaterPasses(Graph, Commands, View, SharedResources.FullscreenGeometry, SceneTextures.Extent);
-		AddSceneColorPasses(Graph, { .Record = GeometryInputs,
+		if (!AddSingleLayerWaterPasses(Graph, Commands, View, SharedResources.FullscreenGeometry, SceneTextures.Extent)) return false;
+		return AddSceneColorPasses(Graph, { .Record = GeometryInputs,
 			.BaseScene = View.SceneColorOutput,
 			.StaticMeshes = SharedResources.StaticMeshRenderer,
 			.Resolved = Resolved.Scene, .Telemetry = Telemetry,

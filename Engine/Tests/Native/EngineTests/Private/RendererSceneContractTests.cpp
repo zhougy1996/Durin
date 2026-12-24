@@ -1887,6 +1887,7 @@ TEST_F(FRendererSceneContractTests, CollectsIndependentGeometrySnapshotsTransact
 		Batch.Elements.back().Draw.ElementCount = 6;
 		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
 		EXPECT_EQ(Collector.GetBatches().size(), 1u);
+		EXPECT_EQ(Collector.GetNumDynamicPrimitives(), 1u);
 		Batch.Elements.back().Draw.ElementCount = 3;
 		Batch.Elements.back().Vertices.Buffer = nullptr;
 		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::ResourceFailure);

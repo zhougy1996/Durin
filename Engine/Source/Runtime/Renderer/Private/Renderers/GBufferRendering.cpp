@@ -55,15 +55,10 @@ namespace Durin
 			auto Publish = [&ResolvedView, &Telemetry, Statistics, Width, Height](
 				RendererPrivate::FMeshDrawCommandPassResult Result) {
 				auto& O = ResolvedView.Observations;
+				O.GBufferExpectedDraws = std::as_const(ResolvedView).Get(RendererPrivate::EMeshPipelinePass::GBuffer).GetInstances().size();
 				if (Statistics) ReduceGBufferMeshDrawCommandStats(*Statistics, O);
 				O.GBufferAttemptedDraws += Result.Attempted; O.GBufferSuccessfulDraws += Result.Successful; O.GBufferRejectedDraws += Result.Rejected;
 				O.NativeDrawSubmissions += Result.NativeSubmissions; O.GBufferIndirectSubmissions += Result.IndirectSubmissions;
-				if (Statistics)
-				{
-					O.GBufferLocalSkippedDraws += ResolvedView.GBufferSkippedSources[0];
-					O.GBufferSplineSkippedDraws += ResolvedView.GBufferSkippedSources[1];
-					O.GBufferSkippedDraws += ResolvedView.GBufferSkippedSources[0] + ResolvedView.GBufferSkippedSources[1];
-				}
 				check(O.GBufferAttemptedDraws == O.GBufferSuccessfulDraws + O.GBufferRejectedDraws);
 				Telemetry.View.GBuffer.GPUCullingIndirectDraws += O.GBufferIndirectSubmissions;
 				Telemetry.View.GBuffer.GPUCullingDirectDraws += O.GBufferLocalDirectSubmissions;
@@ -73,15 +68,12 @@ namespace Durin
 				Telemetry.View.GBuffer.GBufferAttemptedDraws = O.GBufferAttemptedDraws;
 				Telemetry.View.GBuffer.GBufferSuccessfulDraws = O.GBufferSuccessfulDraws;
 				Telemetry.View.GBuffer.GBufferRejectedDraws = O.GBufferRejectedDraws;
-				Telemetry.View.GBuffer.GBufferSkippedDraws = O.GBufferSkippedDraws;
 				Telemetry.View.GBuffer.GBufferStaticMeshAttemptedDraws = O.GBufferLocalAttemptedDraws;
 				Telemetry.View.GBuffer.GBufferStaticMeshSuccessfulDraws = O.GBufferLocalSuccessfulDraws;
 				Telemetry.View.GBuffer.GBufferStaticMeshRejectedDraws = O.GBufferLocalRejectedDraws;
-				Telemetry.View.GBuffer.GBufferStaticMeshSkippedDraws = O.GBufferLocalSkippedDraws;
 				Telemetry.View.GBuffer.GBufferSplineMeshAttemptedDraws = O.GBufferSplineAttemptedDraws;
 				Telemetry.View.GBuffer.GBufferSplineMeshSuccessfulDraws = O.GBufferSplineSuccessfulDraws;
 				Telemetry.View.GBuffer.GBufferSplineMeshRejectedDraws = O.GBufferSplineRejectedDraws;
-				Telemetry.View.GBuffer.GBufferSplineMeshSkippedDraws = O.GBufferSplineSkippedDraws;
 			};
 			if (CompletePass)
 			{
@@ -131,7 +123,6 @@ namespace Durin
 		ResolvedMeshes.GBufferPassStats = Inputs.MeshDrawCommandStats.CreatePassStats(RendererPrivate::EMeshPipelinePass::GBuffer);
 		Inputs.Telemetry.View.GBuffer.bDetailedDrawStats = ResolvedMeshes.GBufferPassStats != nullptr;
 		auto& MeshPass = ResolvedMeshes.Get(RendererPrivate::EMeshPipelinePass::GBuffer);
-		ResolvedMeshes.Observations.GBufferExpectedDraws = MeshPass.GetAdmittedDrawCount();
 		auto* GPUCullingPlan = MeshPass.GetInstanceCullingContext();
 		const auto& DrawParams = Inputs.Resolved.GBufferInstanceCulling;
 
@@ -147,8 +138,8 @@ namespace Durin
 		Parameters->RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			Inputs.bLoadSceneTextures ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
 		Parameters->View = Inputs.View.GetShaderParameters();
-		Parameters->InstanceCulling = Inputs.Resolved.Receiver.GetInstanceCullingDrawParams(
-			Graph, Inputs.Resolved.SceneUniformBuffer, DrawParams);
+		Parameters->InstanceCulling = DrawParams;
+		Parameters->InstanceCulling.Scene = Inputs.Resolved.SceneUniformBuffer;
 		FRDGRasterPassOptions Raster;
 		Raster.ColorClearValues.fill(FClearValueBinding(0.0f, 0.0f, 0.0f, 0.0f));
 		const auto& Clear = Inputs.View.ClearColor;

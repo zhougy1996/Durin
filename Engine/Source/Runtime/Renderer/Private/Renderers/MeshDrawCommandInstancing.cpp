@@ -337,29 +337,26 @@ namespace Durin::RendererPrivate
 		return Result;
 	}
 
-	void FParallelMeshDrawCommandPass::DispatchPassSetup()
+	void FParallelMeshDrawCommandPass::DispatchPassSetup(uint32 NumDynamicElements, TMoveOnlyFunction<void()> Generate)
 	{
 		require(!SetupTask.IsValid() && !bFinalized);
-		MaxNumDraws = static_cast<uint32>(VisibleMeshDrawCommands.size());
-		auto Setup = [this] {
+		MaxNumDraws = static_cast<uint32>(VisibleMeshDrawCommands.size()) + NumDynamicElements;
+		auto Setup = [this, Generate = std::move(Generate)]() mutable {
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.MeshPassSetup");
+			if (Generate) Generate();
 			auto& Visible = VisibleMeshDrawCommands;
-			// Cached commands arrive first. Restore pass selection order after dynamic builds.
-			if (!std::ranges::is_sorted(Visible, {}, &FVisibleMeshDrawCommand::FirstInstanceInput))
-				std::ranges::sort(Visible, {}, &FVisibleMeshDrawCommand::FirstInstanceInput);
-			uint32 Next = 0;
-			for (auto& Item : Visible)
+			// Cached and successful dynamic elements append one source per visible command.
+			require(Visible.size() == Instances.size());
+			for (size_t Index = 0; Index < Visible.size(); ++Index)
 			{
-				require(Next <= Item.FirstInstanceInput && Item.FirstInstanceInput < Instances.size());
-				auto& Source = Instances[Next];
-				Source = Instances[Item.FirstInstanceInput];
-				Item.FirstInstanceInput = Next++;
+				auto& Item = Visible[Index];
+				check(Item.FirstInstanceInput == Index);
+				const auto& Source = Instances[Index];
 				Item.BasePass = Source.BasePass;
 				Item.bSpline = Source.bSpline;
 				Item.NumInstances = Source.SceneData.GetRunInstanceCount();
 			}
-			Instances.resize(Next);
-			if (bSortReceiver)
+			if (Pass != EMeshPipelinePass::ShadowDepth)
 			{
 				// Dynamic builds and cached commands share a single pass order.
 				const auto Less = [&](const FVisibleMeshDrawCommand& A, const FVisibleMeshDrawCommand& B) {
@@ -389,7 +386,7 @@ namespace Durin::RendererPrivate
 				}
 			}
 		};
-		if (MaxNumDraws < 2 || !IsTaskSchedulerRunning()) Setup();
+		if ((!NumDynamicElements && MaxNumDraws < 2) || !IsTaskSchedulerRunning()) Setup();
 		else SetupTask = Tasks::Launch("Renderer.MeshPassSetup", std::move(Setup));
 	}
 
@@ -418,7 +415,7 @@ namespace Durin::RendererPrivate
 			bFinalized = true;
 		};
 		// Only this continuation borrows the uploaded scene. RDG drains it on abandonment.
-		if (MaxNumDraws < 2 || !IsTaskSchedulerRunning())
+		if ((!SetupTask.IsValid() && MaxNumDraws < 2) || !IsTaskSchedulerRunning())
 		{
 			WaitForSetupTask();
 			Setup();
@@ -477,34 +474,12 @@ namespace Durin::RendererPrivate
 		return true;
 	}
 
-	auto UploadMeshDrawInstanceIds(FRDGBuilder& Graph, FMeshDrawCommandPassSet& Passes, FGPUSceneDynamicContext* Context) -> bool
-	{
-		std::vector<uint32> DirectIds;
-		for (const auto& Entry : Passes.Entries)
-		{
-			if (!Entry) continue;
-			if (!Context)
-			{
-				if (Entry->GetInstanceCullingContext()) Entry->WaitForSetupTask();
-				continue;
-			}
-			if (!Entry->AppendInstanceIds(DirectIds)) return false;
-		}
-		if (DirectIds.empty()) return true;
-		Passes.DirectInstanceIds = Context->UploadInstanceIds(Graph, DirectIds);
-		return Passes.DirectInstanceIds != nullptr;
-	}
-
 	auto SetupMeshDrawCommands(FRDGBuilder& Graph,
 		FMeshDrawCommandPassSet& Resolved, const FGPUSceneDynamicContext& ExpectedContext,
-		bool bAllowDynamicInstancing, uint32 InstanceCount, std::shared_ptr<FInstanceCullingContext> Culling,
-		FInstanceCullingAdmissionDiagnostics* Admission) -> bool
+		bool bAllowDynamicInstancing, uint32 InstanceCount, std::shared_ptr<FInstanceCullingContext> Culling) -> bool
 	{
 		if (!Resolved.GPUSceneView.MatchesSubmission(ExpectedContext)) return false;
 		DispatchPassSetup(Resolved);
-		if (!DispatchInstanceSetup(Graph, Resolved, ExpectedContext, bAllowDynamicInstancing, InstanceCount, Culling)
-			|| !UploadMeshDrawInstanceIds(Graph, Resolved, Resolved.GPUSceneView.Context)) return false;
-		if (Culling && Admission) *Admission = Culling->GetAdmission();
-		return true;
+		return DispatchInstanceSetup(Graph, Resolved, ExpectedContext, bAllowDynamicInstancing, InstanceCount, std::move(Culling));
 	}
 }

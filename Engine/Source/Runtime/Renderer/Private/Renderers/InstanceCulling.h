@@ -116,9 +116,9 @@ namespace Durin
 		RENDERER_API FInstanceCullingManager(FRDGBuilder& InGraph, FSceneUniformBuffer& InSceneUniforms, const FInstanceCullingResources& InResources);
 		RENDERER_API auto RegisterView(const FSceneView& View, std::optional<FViewFrustum> Frustum = {}) -> uint32;
 		RENDERER_API auto CreateContext(uint32 ViewId, RendererPrivate::EMeshPipelinePass Pass, bool bCullInstances = true) -> std::shared_ptr<FInstanceCullingContext>;
-		auto AddBatch(FMeshDrawCommandPassSet& Passes, FGPUSceneDynamicContext* Submission, FInstanceCullingContext* Context, FInstanceCullingTelemetry& Telemetry, FInstanceCullingDrawParams& Output,
+		RENDERER_API auto AddBatch(FMeshDrawCommandPassSet& Passes, RendererPrivate::EMeshPipelinePass Pass, FInstanceCullingTelemetry& Telemetry, FInstanceCullingDrawParams& Output,
 			bool bAsyncCompute, bool bObserveVisibility) -> void;
-		auto BuildRenderingCommands(FMeshDrawCommandPassSet& Passes) -> bool;
+		RENDERER_API auto BuildRenderingCommands(FMeshDrawCommandPassSet& Passes) -> bool;
 		FSceneUniformBuffer& SceneUniforms;
 
 	private:
@@ -131,7 +131,7 @@ namespace Durin
 			bool bAsyncCompute;
 			bool bObserveVisibility;
 			FMeshDrawCommandPassSet* Passes;
-			FGPUSceneDynamicContext* Submission;
+			RendererPrivate::EMeshPipelinePass Pass;
 		};
 
 		auto BuildDeferredBatch(std::span<const FDeferredBatch> Batches) -> void;

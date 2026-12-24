@@ -1,6 +1,7 @@
 #include "CoreMinimal.h"
 #include "NativeTaskEnvironment.h"
-#include "Renderers/SceneVisibility.h"
+#include "Renderers/DirectionalShadowView.h"
+#include "Renderers/ViewInfo.h"
 #include "Rendering/ParallelMeshBatchProvider.h"
 #include "SceneInfo.h"
 #include "Tasks/TaskScheduler.h"
@@ -19,25 +20,37 @@ namespace Durin
 		};
 	}
 
-	TEST(FShadowGatherTests, FallsBackInlineWithoutScheduler)
+	class FShadowGatherTests : public testing::Test
+	{
+	protected:
+		std::shared_ptr<FShadowProvider> Proxy = std::make_shared<FShadowProvider>();
+		FPrimitiveSceneInfo Info{FPrimitiveComponentId(1), Proxy, FMatrix(1.0)};
+		std::array<const FPrimitiveSceneInfo*, 1> Primitives{&Info};
+		std::array<FPrimitiveBounds, 1> Bounds{FPrimitiveBounds{FBoxSphereBounds(Info.GetWorldBounds())}};
+		std::array<FPrimitiveFlagsCompact, 1> Flags{FPrimitiveFlagsCompact{.bVisible = true, .bCastShadow = true}};
+		FViewInfo View;
+
+		void SetUp() override
+		{
+			auto& Fit = View.Logical.PreparedView.emplace().DirectionalShadows.emplace_back().View;
+			Fit.CascadeCount = 1;
+			Fit.Cascades[0].bEnabled = true;
+		}
+	};
+
+	TEST_F(FShadowGatherTests, FallsBackInlineWithoutScheduler)
 	{
 		ASSERT_FALSE(IsTaskSchedulerRunning());
-		auto Proxy = std::make_shared<FShadowProvider>();
-		FPrimitiveSceneInfo Info(FPrimitiveComponentId(1), Proxy, FMatrix(1.0));
-		FSceneView View;
-		FShadowCasterPacket Packet(View, {&Info}, EShadowGatherPolicy::Tasks);
-		EXPECT_FALSE(Packet.Ready.IsValid());
-		EXPECT_TRUE(Packet.bSucceeded);
-		EXPECT_EQ(Packet.Selection.BuildRequests.size(), 1u);
+		auto Gather = GatherShadowPrimitives(Primitives, Bounds, Flags, View, {}, true);
+		EXPECT_TRUE(Gather.IsCompleted());
+		ASSERT_TRUE(Gather.GetResult());
+		EXPECT_EQ(View.Resolved.Scene.DirectionalShadows.at(0).Cascades.at(0).Casters.at(0).Builds.size(), 1u);
 		EXPECT_EQ(Proxy->Visits.load(), 1u);
 	}
 
-	TEST(FShadowGatherTests, ShutdownDrainsPendingCascade)
+	TEST_F(FShadowGatherTests, ShutdownDrainsPendingGather)
 	{
 		ASSERT_FALSE(IsTaskSchedulerRunning());
-		auto Proxy = std::make_shared<FShadowProvider>();
-		FPrimitiveSceneInfo Info(FPrimitiveComponentId(1), Proxy, FMatrix(1.0));
-		FSceneView View;
 		FThreadEvent Started;
 		std::optional<Testing::FScopedTaskEnvironment> Scheduler(
 			std::in_place, Testing::FTaskEnvironmentOptions{.Workers = 1});
@@ -46,13 +59,13 @@ namespace Durin
 			while (IsTaskSchedulerRunning()) std::this_thread::yield();
 		});
 		Started.Wait();
-		FShadowCasterPacket Packet(View, {&Info}, EShadowGatherPolicy::Tasks);
-		EXPECT_TRUE(Packet.Ready.IsValid());
-		EXPECT_FALSE(Packet.Ready.IsCompleted());
+		auto Gather = GatherShadowPrimitives(Primitives, Bounds, Flags, View, Blocker, true);
+		EXPECT_TRUE(Gather.IsValid());
+		EXPECT_FALSE(Gather.IsCompleted());
 		Scheduler.reset();
 		EXPECT_TRUE(Blocker.IsCompleted());
-		EXPECT_TRUE(Packet.Ready.IsCompleted());
-		EXPECT_TRUE(Packet.bSucceeded);
+		EXPECT_TRUE(Gather.IsCompleted());
+		EXPECT_TRUE(Gather.GetResult());
 		EXPECT_EQ(Proxy->Visits.load(), 1u);
 	}
 }

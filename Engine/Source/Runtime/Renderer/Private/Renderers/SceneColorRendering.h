@@ -33,5 +33,5 @@ namespace Durin
 
 	inline constexpr std::string_view SceneColorPassName = "Scene.Color";
 	auto AddSceneColorPasses(FRDGBuilder& Graph, const FSceneColorFeatureInputs& Inputs)
-		-> void;
+		-> bool;
 } // namespace Durin

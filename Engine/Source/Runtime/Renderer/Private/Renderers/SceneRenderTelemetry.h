@@ -17,7 +17,7 @@ namespace Durin
 	{
 		FViewRenderTelemetry View;
 
-		RENDERER_API auto Publish(const FSceneRenderPlan& Prepared, const FViewInfo& RenderView,
+		RENDERER_API auto Publish(const FSceneRenderPlan& Prepared, FViewInfo& RenderView,
 			const FSortedLightSetSceneInfo& SortedLightSet, FSceneViewStatistics* OutStatistics) -> void;
 	};
 

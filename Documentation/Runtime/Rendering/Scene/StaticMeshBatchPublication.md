@@ -3,7 +3,7 @@
 Summary: StaticMesh publishes geometry, material inputs and cached commands for independent selection by each view.
 Modules: Engine, Renderer
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-24
 
 ## Publication boundary
 
@@ -178,8 +178,11 @@ inverting matrices. Persistent data is validated during scene publication.
 
 [GPUScene packing](GPUScene.md#values-and-packing) computes the origin-relative
 inverse, preserving shear. Inactive rows
-disable grouped draws for that primitive. Collection skips those rows while
-keeping valid siblings.
+disable grouped draws for that primitive. Gather workers collect separate batches
+without reading GPUScene rows. Dynamic allocations on the render thread
+can move the instance array during collection. At pass capture,
+`FGPUSceneView::GetPersistentInstance` resolves the stable ID and checks
+the current row together. Inactive instances are skipped individually.
 
 Purpose masks, publication/geometry/binding coherence, nonempty elements, IDs,
 LOD ranges, current factory/layout keys, duplicate batches and dynamic element

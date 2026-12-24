@@ -2,7 +2,7 @@
 
 Summary: Define scene-owned Primitive and Instance records, incremental uploads, selected-instance shader access and allocation retirement.
 Modules: RenderCore, Engine, Renderer
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-24
 
 ## Scope and Ownership
 
@@ -172,8 +172,8 @@ pending handles or uncommitted CPU counts. The graph retains the attribute
 update. A weak builder lifetime token expires on builder destruction, even if
 the async delete task still holds the graph storage. A builder at a reused
 address cannot adopt an earlier transaction. Worker cleanup never mutates
-the transaction's completion flag. Mesh pass setup
-stores the direct ID handle on the resolved view for the current graph.
+the transaction's completion flag. Each raster consumer declares its own
+direct ID stream in its graph parameters.
 `FGPUScene` owns the committed attribute buffers. Each graph obtains its three
 SRVs from `FGPUScene::GetShaderParameters`. The updating graph sees its pending
 buffers and counts. Other graphs see the committed generation. The dynamic
@@ -193,8 +193,7 @@ changes and removals invalidate prior views. Dynamic allocations and releases
 do not invalidate sibling views. Binding, upload and command selection check
 the revision. Pass setup checks the submission before dispatch.
 
-Pass inputs own instance IDs and retain immutable relative runs. Each view
-owns one graph-local direct ID stream. The renderer or standalone caller keeps
+Pass inputs own instance IDs and retain immutable relative runs. The renderer or standalone caller keeps
 the dynamic context alive through recording of all mesh passes, including
 parallel work, and calls `RegisterGraphUse` before releasing it, including
 when the graph is abandoned. RDG retains the registered instance buffer
@@ -202,12 +201,13 @@ through recording. GPU synchronization orders later writes to reused slots.
 `FInstanceCullingContext` borrows one submission during setup. It checks the
 GPUScene identity against the scene uniform source and retains no submission
 or borrowed payload pointers. All sources must come from the same submission.
-`GetInstanceCullingDrawParams(Graph, SceneUniformBuffer, DrawParams)` supplies the common `Scene`
-parameters and one CPU ID stream, preserving any GPU ID and indirect
-argument buffers supplied by the culling pass. Each command selects either
+Each raster pass binds the common `Scene` uniform.
+`FMeshDrawCommandPassSet::UploadInstanceIds` waits for just the mesh passes
+that raster pass records and fills its direct stream. The same parameters
+retain any GPU ID and indirect argument buffers. Each command selects either
 `Direct` (CPU) or `Visible` (GPU). Both streams use the same shader slot.
 A direct draw can use either stream. An indirect draw always uses the GPU
-stream. Views whose draws all use GPU output need no CPU ID buffer.
+stream. Passes whose draws all use GPU output need no CPU ID buffer.
 
 Imports validate external entrance/final access contracts on every call. Empty
 optional resources declare no use; aliased fields remain truthful declarations,
@@ -254,13 +254,16 @@ admission. No view constructs a persistent instance table.
 
 Gathered batches requesting dynamic shader data emit one row per batch
 in source order. All elements of that batch share its ID, even when a pass
-filters out an element. `FGPUSceneView::Bind` reserves one contiguous interval for a
-nonempty payload span and writes only those rows. A failed write returns
+filters out an element. Collection counts admitted dynamic batches.
+`FGPUSceneView::Bind` reserves one contiguous interval by count.
+`BuildMeshPasses` calls `WriteDynamicPrimitive` directly on each such batch
+before element filtering. The submission blocks the next bind and upload
+until the interval is complete. A failed payload write returns
 the whole interval before publication. Views and cascades receive disjoint
 dynamic slots. Persistent-only views reserve nothing. The submission owns
 all allocations through graph use and releases them at scope exit.
 
-Setup emits direct IDs in final command order for commands outside the GPU
+Graph authoring emits direct IDs in final command order for commands outside the GPU
 batch. It repeats IDs for hardware instances and expands runs in source
 order. Picking emits IDs with its own accepted draws and uses individual
 instance selection.
@@ -391,13 +394,11 @@ Resource preparation and nested sky capture also borrow published commands. The 
 thread joins parallel recording before processing the next scene update or
 releasing the cache.
 
-Each selected element appends instance data to its mesh pass. The pass-local
-offset identifies selection order while cached and dynamic commands arrive
-separately. A successful dynamic build appends its instance to the same pass
-as its command. Receiver setup orders opaque inputs
-by pass category and state bucket and translucent inputs by view depth. Other
-passes preserve selection order. Compaction moves instance inputs in lockstep.
-Gaps from rejected batches and other passes do not split compatible commands.
+Before instance setup, each cached or successfully built command has one
+instance input at the same pass-local index. Rejected elements leave no gaps.
+Receiver setup orders opaque inputs by pass category and state bucket and
+translucent inputs by view depth. It reorders the instance array only when
+the command order changes. Shadow depth preserves selection order.
 Each retained command identifies an interval of pass inputs. Direct ID
 assembly and culling read these ranges without traversing geometry again.
 
@@ -405,17 +406,23 @@ A change between direct and per-instance visibility splits a group.
 Original multi-instance, spline, translucent and instance-frequency inputs
 remain separate. `bEnableDynamicInstancing` independently controls CPU
 compaction. Statistics carry the deformation family and logical count.
-Pass setup orders commands without touching GPUScene. The render thread
+Pass setup generates dynamic commands and orders them with cached commands
+without reading uploaded GPUScene buffers. The render thread
 resolves scene uniforms after upload. Instance setup uses the ordering task
 as a prerequisite and validates the uploaded instance capacity. RDG drains
 these scene readers on abandonment. Each pass drains its own ordering work
 before destruction.
 
-`FInstanceCullingManager::BuildRenderingCommands` consumes a receiver's
-direct IDs and culling result before base pass authoring. Shadow passes
-consume theirs during lighting. Compatible, already completed contexts
-can share a dispatch. An unfinished view or cascade remains queued until
-its own consumer. Standalone sky capture consumes its face immediately.
+`FInstanceCullingManager::BuildRenderingCommands` consumes GBuffer setup
+before base pass authoring and shadow depth setup during lighting.
+Compatible contexts can share a dispatch when their own mesh pass is ready.
+An unfinished view or cascade remains queued until its own consumer.
+Forward and sky share one ID stream because the same raster pass draws
+both. Hybrid sky, water depth, water shading and sorted translucency
+each start offsets at zero in a separate stream. A delayed later pass
+cannot block GBuffer ID upload. Standalone sky capture prepares all six
+face streams before opening the shared GPU timing query. This keeps
+transfer lists outside the measured raster work.
 
 `FMeshPassProcessor` binds a draw-list context through CreateMeshPassProcessor
 or SetDrawListContext. The caller keeps that context alive during processor use.
@@ -432,10 +439,11 @@ retained mesh list, revision and factory binding before updating command
 slots and state buckets. The finalizer is the sole off-thread membership
 reader in this implementation. Scene updates join before modifying the slot table.
 
-The render thread creates a pass processor and dynamic draw-list context
-on the first request for that pass. The processor reads the original mesh
-batch, selects a material and retains its uniform range and collection
-bindings once per selected proxy in the pass set. It uses the installed shader
+The render thread creates a processor on the first request for each pass,
+selects materials and retains uniform ranges and collection bindings once
+per selected proxy in the pass set. Each pass takes its own command inputs
+and creates a dynamic draw-list context during generation. The processor
+reads the original mesh batch and uses the installed shader
 map to prepare shaders and intern the minimal pipeline state. Recording applies
 the active render targets before binding the full pipeline.
 
@@ -459,8 +467,9 @@ publication and drawing. Direct, fallback and indirect draws must be recorded
 within the owning submission. Keeping a mesh pass alive does not extend the
 GPUScene allocation lifetime. Draws select their ID stream from the pass
 parameters. Dynamic visible entries borrow the command's binding value.
-Each pass dispatches its setup task for ordering and culling after its inputs
-are complete. Destruction drains the task before releasing its inputs.
+Each receiver and shadow pass dispatches generation and ordering when its
+inputs are complete. The culling continuation depends on this task even
+for a single dynamic element. Destruction drains tasks before releasing inputs.
 
 `FInstanceCullingContext::SetupDrawCommands` compacts admitted GPU groups in the
 visible array. Exactly one submission-info entry corresponds to each final command;

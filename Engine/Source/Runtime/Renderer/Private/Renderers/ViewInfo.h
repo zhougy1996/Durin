@@ -5,6 +5,7 @@
 #include "SceneInfo.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/SceneVisibility.h"
+#include "Tasks/Task.h"
 #include "Renderers/ViewUniformBuffer.h"
 #include "Renderers/BasePassRendering.h"
 #include "Renderers/DeferredDirectionalLightingRendering.h"
@@ -33,7 +34,7 @@ namespace Durin
 			FMainViewCullingPolicy MainViewCulling;
 			FSceneVisibilityResult Visibility;
 			std::optional<FSceneRenderPlan> PreparedView;
-			std::deque<FShadowCasterPacket> Casters;
+			Tasks::TTask<bool> ShadowGather;
 			RendererEditorAssistance::FPrepared EditorAssistance;
 		};
 

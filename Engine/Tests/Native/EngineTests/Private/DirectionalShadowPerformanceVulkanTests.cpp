@@ -92,7 +92,7 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 		std::vector<uint64> Submission;
 		std::vector<uint64> GPU;
 		std::vector<Durin::FGPUTimingQueryRHIRef> Queries;
-		std::vector<uint64> Discovery;
+		std::vector<uint64> Gather;
 		std::vector<uint64> StaticSpline;
 		Durin::FViewRenderTelemetry LastTelemetry;
 	};
@@ -160,8 +160,8 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 						Profile->Resources.push_back(GLastTelemetry.DirectionalShadow.ShadowResourcePreparationNanoseconds);
 						Profile->Logical.push_back(
 							GLastTelemetry.DirectionalShadow.ShadowLogicalPreparationNanoseconds);
-						Profile->Discovery.push_back(
-							GLastTelemetry.DirectionalShadow.ShadowDiscoveryMembershipNanoseconds);
+						Profile->Gather.push_back(
+							GLastTelemetry.DirectionalShadow.ShadowGatherNanoseconds);
 						Profile->StaticSpline.push_back(
 							GLastTelemetry.DirectionalShadow.ShadowStaticSplinePreparationNanoseconds);
 					}
@@ -201,8 +201,8 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 		Durin::EDirectionalShadowCandidate::ThreeCascades);
 	const FTimingSummary SingleLogical = SummarizeTimings(SingleMap.Logical);
 	const FTimingSummary CascadeLogical = SummarizeTimings(ThreeCascades.Logical);
-	const FTimingSummary CascadeDiscovery =
-		SummarizeTimings(ThreeCascades.Discovery);
+	const FTimingSummary CascadeGather =
+		SummarizeTimings(ThreeCascades.Gather);
 	const FTimingSummary CascadeStatic =
 		SummarizeTimings(ThreeCascades.StaticSpline);
 
@@ -215,7 +215,7 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 	if (!bBoxes) EXPECT_GE(ThreeCascades.LastTelemetry.DirectionalShadow.ShadowMembershipPopcount * 2u, UniqueEligible * 3u);
 	EXPECT_GT(SingleLogical.MedianNanoseconds, 0u);
 	EXPECT_GT(CascadeLogical.MedianNanoseconds, 0u);
-	EXPECT_GT(CascadeDiscovery.MedianNanoseconds, 0u);
+	EXPECT_GT(CascadeGather.MedianNanoseconds, 0u);
 	EXPECT_GT(CascadeStatic.MedianNanoseconds, 0u);
 	for (const auto* Profile : {&SingleMap, &ThreeCascades})
 	{
@@ -236,8 +236,8 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 		<< ",single_p95_ns=" << SingleLogical.P95Nanoseconds
 		<< ",cascade_median_ns=" << CascadeLogical.MedianNanoseconds
 		<< ",cascade_p95_ns=" << CascadeLogical.P95Nanoseconds
-		<< ",discovery_median_ns=" << CascadeDiscovery.MedianNanoseconds
-		<< ",discovery_p95_ns=" << CascadeDiscovery.P95Nanoseconds
+		<< ",gather_median_ns=" << CascadeGather.MedianNanoseconds
+		<< ",gather_p95_ns=" << CascadeGather.P95Nanoseconds
 		<< ",static_median_ns=" << CascadeStatic.MedianNanoseconds
 		<< ",static_p95_ns=" << CascadeStatic.P95Nanoseconds
 		<< ",resource_median_ns=" << SummarizeTimings(ThreeCascades.Resources).MedianNanoseconds
@@ -259,13 +259,13 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 
 	// Export after both runs so file I/O cannot affect the measured frames.
 	if (testing::Test::HasFailure()) return;
-	std::string Csv = "cascades,sample,logical_ns,discovery_ns,static_ns,resource_ns,submission_ns,shadow_gpu_ns\n";
+	std::string Csv = "cascades,sample,logical_ns,gather_ns,static_ns,resource_ns,submission_ns,shadow_gpu_ns\n";
 	for (const auto* Profile : {&SingleMap, &ThreeCascades})
 	{
 		const int Cascades = Profile == &SingleMap ? 1 : 3;
 		for (size_t Index = 0; Index < MeasuredFrames; ++Index)
 			Csv += std::format("{},{},{},{},{},{},{},{}\n", Cascades, Index,
-				Profile->Logical[Index], Profile->Discovery[Index], Profile->StaticSpline[Index],
+				Profile->Logical[Index], Profile->Gather[Index], Profile->StaticSpline[Index],
 				Profile->Resources[Index], Profile->Submission[Index], Profile->GPU[Index]);
 	}
 	const auto Path = Durin::Testing::CreateTestFixtureDirectory(bBoxes ? "ShadowBoxes" : "ShadowOverlap")

@@ -5,9 +5,13 @@
 #include "Math/Box.h"
 #include "Math/Operations.h"
 #include "RHIResources.h"
-#include "Scene.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include "SceneInfo.h"
-#include "Rendering/ParallelMeshBatchProvider.h"
+#include "Renderers/ViewInfo.h"
+#include "Renderers/MeshPassProcessor.h"
+#include "Misc/Time.h"
+#include "Profiling/Profiling.h"
 
 namespace Durin
 {
@@ -613,94 +617,142 @@ namespace Durin
 		return Result;
 	}
 
-	auto PrepareDirectionalShadowCasterTable(
-		const FScene& Scene,
-		std::span<const FProjectedShadowInfo> Projections,
-		bool bDisableCulling) -> FDirectionalShadowCasterTable
+	auto GatherShadowPrimitives(std::span<const FPrimitiveSceneInfo* const> Primitives,
+		std::span<const FPrimitiveBounds> Bounds, std::span<const FPrimitiveFlagsCompact> Flags, FViewInfo& View,
+		const Tasks::FTask& Publication, bool bDisableCulling) -> Tasks::TTask<bool>
 	{
-		FDirectionalShadowCasterTable Result;
-		check(Projections.size() <= DirectionalShadowCascadeCount);
-		if (Projections.size() > DirectionalShadowCascadeCount) return Result;
-		Result.SceneTraversals = 1;
-		std::array<FCasterProjectionBasis, DirectionalShadowCascadeCount> ProjectionBases;
-		std::array<uint32, DirectionalShadowCascadeCount> ProjectionOwners{};
-		uint32 ProjectionCount = 0;
-		if (!bDisableCulling)
-		{
-			for (uint32 Index = 0; Index < Projections.size(); ++Index)
+		const auto& Lights = View.Logical.PreparedView->DirectionalShadows;
+		if (Lights.empty()) return {};
+		auto Gather = [Primitives, Bounds, Flags, &View, &Lights, bDisableCulling] {
+			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.GatherShadowPrimitives");
+			const auto Start = FTime::Nanoseconds();
+			check(Primitives.size() == Bounds.size() && Bounds.size() == Flags.size());
+			const size_t Count = (Primitives.size() + ShadowPrimitivesPerPacket - 1) / ShadowPrimitivesPerPacket;
+			struct FProjection
 			{
-				if (!Projections[Index].bEnabled) continue;
-				const auto& Volume = Projections[Index].CasterVolume;
-				uint32 Owner = 0;
-				for (; Owner < ProjectionCount; ++Owner)
-					if (ProjectionBases[Owner].Right == Volume.Right
-						&& ProjectionBases[Owner].Up == Volume.Up
-						&& ProjectionBases[Owner].Forward == Volume.Forward) break;
-				if (Owner == ProjectionCount)
-					ProjectionBases[ProjectionCount++] = MakeCasterProjectionBasis(Volume);
-				ProjectionOwners[Index] = Owner;
-			}
-		}
-		const auto& Primitives = Scene.GetPrimitiveSceneInfos();
-		const auto Bounds = Scene.GetPrimitiveBounds();
-		const auto Flags = Scene.GetPrimitiveFlagsCompact();
-		for (size_t Index = 0; Index < Primitives.size(); ++Index)
-		{
-			const auto* Info = Primitives[Index];
-			check(Info != nullptr);
-			if (Info == nullptr) continue;
-			if (!Flags[Index].bCastShadow) continue;
-			++Result.UniqueSubmitted;
-			if (!Flags[Index].bVisible)
+				const FProjectedShadowInfo& Shadow;
+				FBoxScreenSizeProjection ScreenSize;
+				std::vector<FShadowCasterPacket>& Packets;
+				uint32 Cascade;
+				size_t Basis;
+			};
+			std::vector<FProjection> Projections;
+			std::vector<FCasterProjectionBasis> Bases;
+			auto& Resolved = View.Resolved.Scene.DirectionalShadows;
+			Resolved.resize(Lights.size());
+			Projections.reserve(Lights.size() * DirectionalShadowCascadeCount);
+			for (size_t I = 0; I < Lights.size(); ++I)
 			{
-				++Result.UniqueHidden;
-				continue;
+				const auto Fit = Lights[I].View.GetProjections();
+				auto& Cascades = Resolved[I].Cascades;
+				Cascades.resize(Fit.size());
+				for (uint32 C = 0; C < Fit.size(); ++C)
+				{
+					const auto& Shadow = Fit[C];
+					if (!Shadow.bEnabled) continue;
+					const auto& Volume = Shadow.CasterVolume;
+					size_t Basis = 0;
+					for (; Basis < Bases.size(); ++Basis)
+						if (Bases[Basis].Right == Volume.Right && Bases[Basis].Up == Volume.Up
+							&& Bases[Basis].Forward == Volume.Forward) break;
+					if (Basis == Bases.size()) Bases.push_back(MakeCasterProjectionBasis(Volume));
+					auto& Packets = Cascades[C].Casters;
+					Packets.resize(Count);
+					Projections.push_back({Shadow, FBoxScreenSizeProjection(Shadow.CasterView), Packets, C, Basis});
+				}
 			}
-			if (Info->GetKind() == EPrimitiveSceneProxyKind::SplineMesh)
-				++Result.UniqueEligibleSplineMeshes;
-			else if (Info->GetKind() == EPrimitiveSceneProxyKind::StaticMesh)
-				++Result.UniqueEligibleStaticMeshes;
-			const bool bThreadBound = !Flags[Index].bHasStaticMeshes
-				&& !dynamic_cast<const FParallelMeshBatchProvider*>(&Info->GetProxy());
-			std::array<std::optional<FProjectedCasterBox>, DirectionalShadowCascadeCount> ProjectedBoxes;
-			if (!bDisableCulling && ProjectionCount > 0)
+
+			struct FRangeCounts
 			{
-				if (const auto& Box = Bounds[Index].BoxSphereBounds; Box.IsValid())
-					for (uint32 Owner = 0; Owner < ProjectionCount; ++Owner)
-						ProjectedBoxes[Owner] = ProjectCasterBox(ProjectionBases[Owner], Box);
-			}
-			for (uint32 CascadeIndex = 0;
-				 CascadeIndex < Projections.size(); ++CascadeIndex)
+				size_t Submitted = 0, Hidden = 0, Static = 0, Spline = 0;
+				bool bSucceeded = false;
+			};
+			std::vector<FRangeCounts> Ranges(Count);
+			const auto CachedPasses = RendererPrivate::FPassProcessorManager::GetCachedPassMask(EShadingPath::Deferred);
+			auto GatherRange = [&](uint64 Range) {
+				auto& Counts = Ranges[Range];
+				const size_t Begin = Range * ShadowPrimitivesPerPacket;
+				const size_t End = std::min(Begin + ShadowPrimitivesPerPacket, Primitives.size());
+				try
+				{
+					for (size_t Index = Begin; Index < End; ++Index)
+					{
+						if (!Flags[Index].bCastShadow) continue;
+						++Counts.Submitted;
+						if (!Flags[Index].bVisible) { ++Counts.Hidden; continue; }
+						const auto& Info = *Primitives[Index];
+						Counts.Static += Info.GetKind() == EPrimitiveSceneProxyKind::StaticMesh;
+						Counts.Spline += Info.GetKind() == EPrimitiveSceneProxyKind::SplineMesh;
+						const auto& Box = Bounds[Index].BoxSphereBounds;
+						std::optional<FProjectedCasterBox> Projected;
+						size_t LastBasis = Bases.size();
+						for (const auto& P : Projections)
+						{
+							auto& Packet = P.Packets[Range];
+							if (!bDisableCulling)
+							{
+								if (LastBasis != P.Basis)
+								{
+									LastBasis = P.Basis;
+									if (Box.IsValid()) Projected = ProjectCasterBox(Bases[P.Basis], Box);
+								}
+								const auto Classification = ClassifyProjectedCasterBox(P.Shadow.CasterVolume, Projected, Info.GetWorldBounds());
+								if (Classification == EDirectionalShadowBoundsClassification::Outside) continue;
+								Packet.InvalidBoundsFallbacks += Classification == EDirectionalShadowBoundsClassification::InvalidBoundsFallback;
+							}
+							Packet.AddPrimitive(Info, P.Shadow.CasterView, P.ScreenSize.Project(Info.GetWorldBounds()), CachedPasses);
+						}
+					}
+					Counts.bSucceeded = true;
+				}
+				catch (...) { /* Reject the entire view before consuming partial command lists. */ }
+			};
+			if (Count > 1 && IsTaskSchedulerRunning())
+				Tasks::ParallelFor("Renderer.GatherShadowPrimitives", Count, GatherRange);
+			else for (size_t Range = 0; Range < Count; ++Range) GatherRange(Range);
+
+			auto& Stats = View.Observation.Telemetry.View.DirectionalShadow;
+			++Stats.ShadowSceneTraversals;
+			for (const auto& Range : Ranges)
 			{
-				const auto& Cascade = Projections[CascadeIndex];
-				if (!Cascade.bEnabled) continue;
-				++Result.CascadeClassificationTests;
-				const EDirectionalShadowBoundsClassification Classification =
-					bDisableCulling
-						? EDirectionalShadowBoundsClassification::InsideOrIntersecting
-						: ClassifyProjectedCasterBox(Cascade.CasterVolume,
-							ProjectedBoxes[ProjectionOwners[CascadeIndex]], Info->GetWorldBounds());
-				if (Classification == EDirectionalShadowBoundsClassification::Outside)
-					continue;
-				auto& Candidates = Result.Cascades[CascadeIndex];
-				if (bThreadBound) Candidates.ThreadBoundIndices.push_back(static_cast<uint32>(Candidates.SceneInfos.size()));
-				Candidates.SceneInfos.push_back(Info);
-				if (Classification == EDirectionalShadowBoundsClassification::InvalidBoundsFallback)
-					++Candidates.InvalidBoundsFallbacks;
+				if (!Range.bSucceeded) return false;
+				Stats.ShadowUniqueSubmittedCasters += Range.Submitted;
+				Stats.ShadowUniqueHiddenCasters += Range.Hidden;
+				Stats.ShadowUniqueEligibleStaticMeshCasters += Range.Static;
+				Stats.ShadowUniqueEligibleSplineMeshCasters += Range.Spline;
 			}
-		}
-		const size_t Visible = Result.UniqueSubmitted - Result.UniqueHidden;
-		for (size_t Index = 0; Index < Projections.size(); ++Index)
-		{
-			auto& Candidates = Result.Cascades[Index];
-			Candidates.Submitted = Result.UniqueSubmitted;
-			Candidates.Hidden = Result.UniqueHidden;
-			check(Candidates.SceneInfos.size() <= Visible);
-			Candidates.Culled = Visible - Candidates.SceneInfos.size();
-			Result.MembershipPopcount += Candidates.SceneInfos.size();
-		}
-		check(Result.CascadeClassificationTests == Visible * std::ranges::count_if(Projections,
-			[](const auto& Projection) { return Projection.bEnabled; }));
-		return Result;
+			const auto Submitted = Stats.ShadowUniqueSubmittedCasters;
+			const auto Hidden = Stats.ShadowUniqueHiddenCasters;
+			Stats.ShadowCascadeClassificationTests += (Submitted - Hidden) * Projections.size();
+			for (const auto& P : Projections)
+			{
+				size_t Members = 0, Invalid = 0;
+				for (const auto& Packet : P.Packets)
+				{
+					Members += Packet.Members;
+					Invalid += Packet.InvalidBoundsFallbacks;
+				}
+				const size_t Culled = Submitted - Hidden - Members;
+				auto& Cascade = Stats.ShadowCascades[P.Cascade];
+				Cascade.SubmittedCasters += Submitted;
+				Cascade.HiddenCasters += Hidden;
+				Cascade.CulledCasters += Culled;
+				Cascade.InvalidBoundsFallbacks += Invalid;
+				Stats.ShadowSubmittedCasters += Submitted;
+				Stats.ShadowHiddenCasters += Hidden;
+				Stats.ShadowCulledCasters += Culled;
+				Stats.ShadowInvalidBoundsFallbacks += Invalid;
+				Stats.ShadowMembershipPopcount += Members;
+			}
+			const auto Duration = FTime::Nanoseconds() - Start;
+			Stats.ShadowGatherNanoseconds += Duration;
+			Stats.ShadowLogicalPreparationNanoseconds += Duration;
+			return true;
+		};
+		if (!Publication.IsCompleted())
+			return Tasks::Launch("Renderer.GatherShadowPrimitives", std::move(Gather), Tasks::Prerequisites(Publication));
+		if (Primitives.size() > ShadowPrimitivesPerPacket && IsTaskSchedulerRunning())
+			return Tasks::Launch("Renderer.GatherShadowPrimitives", std::move(Gather));
+		return Tasks::MakeCompletedTask(Gather());
 	}
 }

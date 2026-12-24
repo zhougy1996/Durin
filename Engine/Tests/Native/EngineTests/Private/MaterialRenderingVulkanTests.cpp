@@ -120,7 +120,7 @@
 #include "RenderingThread.h"
 #include "RendererModule.h"
 #include "../../SceneViewWarmup.h"
-#include "Renderers/SceneVisibility.h"
+#include "Renderers/ViewInfo.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RDG/RDG.h"
 #include "Renderers/DirectionalShadowRendering.h"
@@ -644,6 +644,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		{
 			FByteBuffer Pixels, Shadow;
 			std::array<FByteBuffer, 5> GBuffer;
+			size_t ExpectedDynamicRows = 0;
 			FViewRenderTelemetry Telemetry;
 			FGPUTimingQueryRHIRef RasterTime, CullTime, ShadowTime;
             uint64 WarmupNanoseconds = 0;
@@ -693,6 +694,25 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			if (!bSampling) View.Settings.DirectionalShadow.Resolution = FSceneViewDirectionalShadowSettings::MinimumResolution;
 			FSceneViewRenderOptions Options; Options.bEnableGPUCulling = GPU; Options.bEnableDynamicInstancing = bDynamicInstancing; Options.bEnableAsyncCompute = bAsyncCompute;
 			Durin::Tests::FPassCapture Reads;
+			if (Result.ExpectedDynamicRows)
+			{
+				Reads.InspectView = [&](const FViewInfo& Snapshot) {
+					EXPECT_TRUE(Snapshot.Logical.Visibility.BuildRequests.empty());
+					const auto& Resolved = Snapshot.Resolved.Scene;
+					ASSERT_EQ(Snapshot.NumVisibleLocalLights, 1u);
+					EXPECT_TRUE(Resolved.Receiver.LitMeshPassMask & MeshPassMask(RendererPrivate::EMeshPipelinePass::GBuffer));
+					EXPECT_NE(Resolved.Receiver.DynamicCommands.get(), nullptr);
+					EXPECT_EQ(Resolved.Receiver.Observations.DynamicBuilds, 0u);
+					const auto& Receiver = Resolved.Receiver.GPUSceneView;
+					EXPECT_EQ(Receiver.NumDynamicInstances, Result.ExpectedDynamicRows);
+					ASSERT_FALSE(Resolved.DirectionalShadows.empty());
+					ASSERT_FALSE(Resolved.DirectionalShadows.front().Cascades.empty());
+					const auto& Shadow = Resolved.DirectionalShadows.front().Cascades.front().Passes.GPUSceneView;
+					EXPECT_EQ(Shadow.NumDynamicInstances, Result.ExpectedDynamicRows);
+					EXPECT_TRUE(Receiver.FirstDynamicInstance + Receiver.NumDynamicInstances <= Shadow.FirstDynamicInstance
+						|| Shadow.FirstDynamicInstance + Shadow.NumDynamicInstances <= Receiver.FirstDynamicInstance);
+				};
+			}
 			if (bCaptureOutputs && Readback == EReadback::All)
 			{
 				CaptureFirstShadowCascade(Reads, Result.Shadow);
@@ -1187,7 +1207,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 					const auto* Info = CustomScene->GetPrimitiveSceneInfos().front();
 					EXPECT_FALSE(Info->GetStaticMeshes());
 					FPrimitiveViewRelevance Item;
-					GatherDynamicMeshElements(*Info, FSceneView{}, Item, false);
+					EXPECT_EQ(GatherDynamicMeshElements(*Info, FSceneView{}, Item, false), 1u);
 					ASSERT_TRUE(Item.Dynamic);
 					ASSERT_EQ(Item.Dynamic->Batches.size(), 1u);
 					EXPECT_EQ(Item.Dynamic->Batches.front().PrimitiveIdMode, EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData);
@@ -1235,10 +1255,19 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             DynamicProxy->bDynamicSceneData = true;
             FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1002), std::move(DynamicProxy), FMatrix(1.0));
             Instanced->UpdatePrimitiveCustomData(FPrimitiveComponentId(1002), PrimitiveData);
+            FPointLightSceneData Local;
+            Local.Position = {0, 0, 2};
+            Local.Range = 8;
+            Local.Intensity = 5;
+            auto* Point = PublishLightForTest<FPointLightSceneProxy>(*Instanced, FLightComponentId(1001), Local);
+            ASSERT_NE(Point, nullptr);
             FObservation DualDirect, DualGPU;
+            DualDirect.ExpectedDynamicRows = DynamicInstances.size();
             bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, DualDirect);
             FInstanceCullingCapture Capture;
             bDynamicInstancing = true; bAsyncCompute = true; Render(Instanced.Get(), true, ERenderMode::Lit, DualGPU, EReadback::All, &Capture);
+            ASSERT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(*Instanced, Point));
+            EXPECT_GT(DualDirect.Telemetry.StaticMesh.ReceiverDynamicBuilds, 0u);
             EXPECT_EQ(DualGPU.Pixels, DualDirect.Pixels); EXPECT_EQ(DualGPU.GBuffer, DualDirect.GBuffer); EXPECT_EQ(DualGPU.Shadow, DualDirect.Shadow);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingDispatchedViews, 1u);

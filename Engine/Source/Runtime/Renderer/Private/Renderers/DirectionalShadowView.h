@@ -3,16 +3,18 @@
 #include "CoreMinimal.h"
 
 #include "RendererAPI.h"
+#include "PrimitiveBounds.h"
 
 #include "Rendering/LightSceneProxy.h"
 #include "Rendering/LightComponentId.h"
 #include "SceneView.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {
-	class FPrimitiveSceneInfo;
+	struct FViewInfo;
 	struct FRHISamplerDesc;
-	class FScene;
+	class FPrimitiveSceneInfo;
 	inline constexpr uint32 DirectionalShadowCascadeCount = 3;
 	inline constexpr double DirectionalShadowCasterExtrusion = 256.0;
 	inline constexpr double DirectionalShadowSplitLambda = 0.65;
@@ -97,29 +99,7 @@ namespace Durin
 		}
 	};
 
-	struct FDirectionalShadowCasterCandidates
-	{
-		std::vector<const FPrimitiveSceneInfo*> SceneInfos;
-		std::vector<uint32> ThreadBoundIndices;
-		size_t Submitted = 0;
-		size_t Hidden = 0;
-		size_t Culled = 0;
-		size_t InvalidBoundsFallbacks = 0;
-	};
-
-	// Owns one authoritative scene traversal and cascade-local reference lists.
-	struct FDirectionalShadowCasterTable
-	{
-		std::array<FDirectionalShadowCasterCandidates,
-			DirectionalShadowCascadeCount> Cascades;
-		size_t SceneTraversals = 0;
-		size_t UniqueSubmitted = 0;
-		size_t UniqueHidden = 0;
-		size_t UniqueEligibleStaticMeshes = 0;
-		size_t UniqueEligibleSplineMeshes = 0;
-		size_t CascadeClassificationTests = 0;
-		size_t MembershipPopcount = 0;
-	};
+	inline constexpr size_t ShadowPrimitivesPerPacket = 256;
 
 	RENDERER_API auto TryPrepareDirectionalShadowView(
 		const FSceneView& View,
@@ -128,12 +108,10 @@ namespace Durin
 		FPreparedDirectionalShadowView& OutShadow,
 		uint32 MaxResolution = FSceneViewDirectionalShadowSettings::MaximumResolution) -> bool;
 
-	// Classifies authoritative scene primitives against every enabled cascade in
-	// one traversal. Returned references remain valid only for the scene snapshot.
-	RENDERER_API auto PrepareDirectionalShadowCasterTable(
-		const FScene& Scene,
-		std::span<const FProjectedShadowInfo> Projections,
-		bool bDisableCulling = false) -> FDirectionalShadowCasterTable;
+	// All fitted directional lights in this view share a single traversal.
+	RENDERER_API auto GatherShadowPrimitives(std::span<const FPrimitiveSceneInfo* const> Primitives,
+		std::span<const FPrimitiveBounds> Bounds, std::span<const FPrimitiveFlagsCompact> Flags, FViewInfo& View,
+		const Tasks::FTask& Publication = {}, bool bDisableCulling = false) -> Tasks::TTask<bool>;
 
 	RENDERER_API auto MakeDirectionalShadowSamplerDesc() -> FRHISamplerDesc;
 	RENDERER_API auto PrepareDirectionalShadowFilter(

@@ -44,26 +44,18 @@ namespace Durin
 		}
 	};
 
-	struct FDynamicPrimitiveShaderData
-	{
-		FMatrix LocalToWorld{1.0};
-		FBox WorldBounds;
-		FPrimitiveCustomData CustomPrimitiveData;
-		FPrimitiveCustomData CustomInstanceData;
-	};
-
 	// Only the submission owns allocations. Passes copy IDs and retain immutable relative runs.
 	struct FGPUSceneView
 	{
 		FGPUSceneDynamicContext* Context = nullptr;
 		uint64 PersistentRevision = 0;
-		uint32 FirstDynamicInstance = 0;
+		uint32 FirstDynamicInstance = INDEX_NONE_U32;
 		uint32 NumDynamicInstances = 0;
 
 		RENDERER_API auto GetPersistentInstance(const FPrimitiveSceneInfo& Info, const FMeshBatch& Mesh) const -> FGPUScenePrimitiveData;
 		RENDERER_API auto MatchesSubmission(const FGPUSceneDynamicContext& Expected) const -> bool;
-		RENDERER_API auto Bind(FGPUSceneDynamicContext& Submission, uint64 Revision,
-			std::span<const FDynamicPrimitiveShaderData> Dynamic) -> bool;
+		RENDERER_API auto Bind(FGPUSceneDynamicContext& Submission, uint64 Revision, size_t NumDynamic = 0) -> bool;
+		RENDERER_API auto WriteDynamicPrimitive(const FDynamicMeshBatch& Batch) -> FGPUScenePrimitiveData;
 	};
 	// A submission-scoped upload owner for dynamic/unpublished mesh facts. Scene
 	// members reuse persistent attributes; ID lists belong to this submission.
@@ -84,6 +76,7 @@ namespace Durin
 	private:
 		friend struct FGPUSceneView;
 		uint64 BoundRevision = 0;
+		uint32 PendingInstances = 0;
 		std::shared_ptr<FGPUScene> GPUScene;
 		std::vector<FGPUSceneDynamicAllocation> Allocations;
 		bool bStandaloneScene = false;

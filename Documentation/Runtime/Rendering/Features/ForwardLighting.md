@@ -4,7 +4,7 @@ Summary: Define scene-light ownership, deterministic view selection, and the sha
 
 Modules: Engine, Renderer
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-24
 
 Directional direct lighting may be attenuated by the selected view-local
 shadow described in [Directional Shadows](DirectionalShadows.md). The shadow
@@ -106,8 +106,12 @@ iterate this shared range in order, skipping hidden entries. Each view counts vi
 to determine the split in its compact grid. Grid indices address uploaded
 records and are independent of scene indices. Each view compares matching directionals
 when choosing its main light. Selection also supplies per-view statistics for views
-with no lit receivers. Grid preparation checks for a lit forward or translucent draw,
-or a lit GBuffer receiver for a clustered deferred output. Opaque point and spot
+with no lit receivers. Cached command selection and admitted dynamic requests
+mark lit passes on the receiver. Forward and sorted translucency need the grid.
+GBuffer needs it for clustered deferred lighting. This decision can precede
+command generation. If the last lit request fails during generation, the view
+can prepare unused lighting resources. Draw statistics still count only
+successful builds as prepared. Opaque point and spot
 light volumes can run without a grid. Forward consumers in the same view
 still get the complete list.
 With selected local lights and a grid consumer, the view uploads all selected

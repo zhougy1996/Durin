@@ -101,7 +101,6 @@ namespace Durin
 		uint8 bRenderInMainPass : 1 = false;
 		uint8 bShadowRelevance : 1 = false;
 		// Mesh indices are local to the primitive's published batch list.
-		uint32 FirstStaticMesh = INDEX_NONE_U32;
 		std::vector<uint32> UncachedMeshes;
 		FMeshViewPreparationFact ViewFact;
 		std::shared_ptr<FDynamicMeshElements> Dynamic;
@@ -114,7 +113,7 @@ namespace Durin
 		FPrimitiveViewRelevance* Relevance;
 	};
 
-	// All primitive maps use the packed scene index. SceneInfos preserves that order.
+	// All primitive maps use the packed scene index. Only PrepareSceneVisibility returns ordered SceneInfos.
 	struct FSceneVisibilityResult
 	{
 		FSceneViewVisibilityStatistics Counts;
@@ -124,16 +123,12 @@ namespace Durin
 		std::vector<uint64> PrimitiveVisibilityMap;
 		std::vector<uint64> PrimitiveDefinitelyUnoccludedMap;
 		std::vector<FPrimitiveViewRelevance> PrimitiveViewRelevanceMap;
-		std::vector<uint64> StaticMeshVisibilityMap;
 		std::vector<FMeshBuildRequest> BuildRequests;
+		size_t NumDynamicPrimitives = 0;
 		std::vector<std::shared_ptr<FDrawCommandRelevancePacket>> CommandPackets;
 		uint64 PersistentRevision = 0;
-		bool bForwardLit = false, bDeferredLit = false;
 		RENDERER_API auto AppendStaticCommands(FScene& Scene, FMeshDrawCommandPassSet& View,
 			std::optional<std::array<float, 3>> Bias = {}) -> bool;
-		void SelectShadowCommands(const FPrimitiveSceneInfo& Info, const FSceneView& View,
-			FPrimitiveViewRelevance& Relevance);
-		bool bHasReceiverPackets = false;
 		std::vector<FPrimitiveVisibilityRecord> PrimitiveRecords;
 		std::vector<const FPrimitiveSceneInfo*> SceneInfos;
 	};
@@ -167,30 +162,23 @@ namespace Durin
 		bool bAllowInstanceRanges;
 	};
 
-	enum class EShadowGatherPolicy : uint8 { Auto, Inline, Tasks };
-	// One stable address per cascade until collection has drained. Only the
-	// owner touches mutable providers, scene caches and material state.
+	// One packed primitive range for one projection. Only frame builds retain relevance.
 	struct FShadowCasterPacket
 	{
-		const FSceneView& View;
-		std::vector<const FPrimitiveSceneInfo*> Infos;
-		std::vector<uint32> ThreadBoundIndices;
-		std::vector<FPrimitiveViewRelevance> Relevance;
-		FSceneVisibilityResult Selection;
-		Tasks::FTask Ready;
-		std::optional<std::array<float, 3>> RasterBias;
-		bool bSucceeded = false;
+		std::shared_ptr<FDrawCommandRelevancePacket> Commands;
+		std::vector<std::pair<const FPrimitiveSceneInfo*, FPrimitiveViewRelevance>> Builds;
+		size_t NumDynamicPrimitives = 0;
+		size_t Members = 0;
+		size_t InvalidBoundsFallbacks = 0;
 
-		RENDERER_API FShadowCasterPacket(const FSceneView& InView, std::vector<const FPrimitiveSceneInfo*>&& InInfos,
-			EShadowGatherPolicy Policy = EShadowGatherPolicy::Auto, const Tasks::FTask& Publication = {});
-		FShadowCasterPacket(const FShadowCasterPacket&) = delete;
-		RENDERER_API ~FShadowCasterPacket();
-		RENDERER_API void GatherThreadBound();
+		RENDERER_API void AddPrimitive(const FPrimitiveSceneInfo& Info, const FSceneView& View,
+			FProjectedScreenSizeResult Projected, uint16 CachedPasses);
+		RENDERER_API void GatherThreadBound(const FSceneView& View);
 	};
 
 	RENDERER_API auto GatherDynamicMeshElements(const FPrimitiveSceneInfo& Info, const FSceneView& View,
 		FPrimitiveViewRelevance& Relevance, bool bAllowInstanceRanges,
-		EMeshCollectionPurpose Purpose = EMeshCollectionPurpose::Receiver) -> void;
+		EMeshCollectionPurpose Purpose = EMeshCollectionPurpose::Receiver) -> size_t;
 
 	// Replaces the result while retaining capacity. Records are opt-in; pointers
 	// borrow scene storage and must be consumed before the scene is mutated.

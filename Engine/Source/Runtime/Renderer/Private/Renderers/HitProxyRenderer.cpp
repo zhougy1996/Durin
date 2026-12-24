@@ -189,15 +189,16 @@ namespace Durin
 		}
 		if (!DirectIds.empty())
 		{
-			SceneData.DirectInstanceIds = DynamicContext.UploadInstanceIds(Graph, DirectIds);
-			if (!SceneData.DirectInstanceIds || !DynamicContext.Upload(Graph))
+			const auto IdBuffer = DynamicContext.UploadInstanceIds(Graph, DirectIds);
+			if (!IdBuffer || !DynamicContext.Upload(Graph))
 			{
 				DynamicContext.RegisterGraphUse(Graph);
 				return {};
 			}
 			FSceneUniformBuffer SceneUniforms;
 			SceneUniforms.Set(DynamicContext.GetGPUScene());
-			Pass->InstanceCulling = SceneData.GetInstanceCullingDrawParams(Graph, SceneUniforms.GetBuffer(Graph));
+			Pass->InstanceCulling.Scene = SceneUniforms.GetBuffer(Graph);
+			Pass->InstanceCulling.SetDirectInstanceIds(Graph, IdBuffer);
 		}
 		FRDGRasterPassOptions Raster;
 		Raster.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 0.f);

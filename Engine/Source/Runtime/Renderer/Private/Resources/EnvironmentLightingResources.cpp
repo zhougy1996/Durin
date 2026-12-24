@@ -115,6 +115,7 @@ namespace Durin
             {
                 FSceneView View;
                 FMeshDrawCommandPassSet Resolved;
+                TRDGParametersRef<FSkyMeshCaptureParameters> Parameters;
             };
             std::array<FCaptureFace, 6> Faces;
             const auto WaterData = Resources.GetWaterData(Graph, &Scene);
@@ -136,7 +137,8 @@ namespace Durin
                     Options.FarClipDistance, Options.ProjectionMatrix)) return {};
                 Options.FeatureLevel = Scene.GetFeatureLevel();
                 Options.MaterialTimeSeconds = MaterialTime;
-                auto& [View, Resolved] = Faces[Face];
+                auto& View = Faces[Face].View;
+                auto& Resolved = Faces[Face].Resolved;
                 View = FSceneView(Options);
                 View.SetViewRectangle({0, 0, Size, Size});
                 auto Visible = GatherAuxiliaryView(Scene, View, ERenderPreparationMode::SkyCapture);
@@ -153,6 +155,13 @@ namespace Durin
                 auto& Resolved = Face.Resolved;
                 if (!RendererPrivate::SetupMeshDrawCommands(Graph, Resolved, Dynamic, false, SceneUniformBuffer->GPUSceneNumAllocatedInstances)) return {};
             }
+            // Transfer lists must be queued before the timing scope spanning all six faces.
+            for (auto& Face : Faces)
+            {
+                Face.Parameters = Graph.AllocParameters<FSkyMeshCaptureParameters>();
+                Face.Parameters->InstanceCulling.Scene = SceneUniformBuffer;
+                if (!Face.Resolved.UploadInstanceIds(Graph, {RendererPrivate::EMeshPipelinePass::Sky}, Face.Parameters->InstanceCulling)) return {};
+            }
             if (Query)
                 Graph.AddPass(RDG_EVENT_NAME("Sky.MeshCapture.BeginTiming"), ERDGPassType::Graphics,
                     Graph.AllocParameters<FSkyCaptureTimingParameters>(),
@@ -164,10 +173,9 @@ namespace Durin
             {
                 auto& View = Faces[Face].View;
                 auto& Resolved = Faces[Face].Resolved;
-                auto Parameters = Graph.AllocParameters<FSkyMeshCaptureParameters>();
+                auto& Parameters = Faces[Face].Parameters;
                 Parameters->View = CreateViewUniformBuffer(Graph, View, View.Settings.Mode.RenderMode == ERenderMode::Lit, WaterData);
                 if (!Parameters->View.operator->()) return {};
-                Parameters->InstanceCulling = Resolved.GetInstanceCullingDrawParams(Graph, SceneUniformBuffer);
                 Parameters->RenderTargets[0] = {ColorTarget, {ERHITextureAspect::Color, 0, 1, Face, 1}, ERHIRenderTargetLoadAction::Clear};
                 Parameters->RenderTargets.DepthStencil = {DepthTarget, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
                 // Keep an unavailable face view recoverable before the capture is recorded.

@@ -181,7 +181,10 @@ namespace Durin
 				Batch.Winding = GetMeshWinding(Batch.LocalToWorld);
 			const auto Outcome = Validate(Batch);
 			if (Outcome == EGeometrySubmissionOutcome::Submitted)
+			{
+				NumDynamicPrimitives += Batch.PrimitiveIdMode == EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData;
 				Batches.push_back(std::move(Batch));
+			}
 			RecordOutcome(Outcome);
 			return Outcome;
 		}
@@ -194,6 +197,7 @@ namespace Durin
 		{
 			return OutcomeCounts[static_cast<size_t>(Outcome)];
 		}
+		auto GetNumDynamicPrimitives() const -> size_t { return NumDynamicPrimitives; }
 		auto GetBatches() const -> std::span<const FDynamicMeshBatch> { return Batches; }
 		// Transfers checked snapshots to the frame builder without copying materials.
 		auto TakeBatches() && -> std::vector<FDynamicMeshBatch> { return std::move(Batches); }
@@ -246,6 +250,7 @@ namespace Durin
 		}
 
 	private:
+		size_t NumDynamicPrimitives = 0;
 		std::array<size_t, 6> OutcomeCounts{};
 		EMeshCollectionPurpose Purpose;
 		std::vector<FDynamicMeshBatch> Batches;

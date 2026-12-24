@@ -43,6 +43,7 @@ namespace Durin
 		FDirectionalShadowTarget Target;
 		struct FCascade
 		{
+			std::vector<FShadowCasterPacket> Casters;
 			FRDGPassHandle DepthPass;
 			FMeshDrawCommandPassSet Passes;
 			FInstanceCullingDrawParams InstanceCulling;

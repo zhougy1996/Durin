@@ -110,6 +110,14 @@ namespace Durin
 		FViewRenderTelemetry& Telemetry
 	) -> void
 	{
+		Telemetry.CombinedTranslucentGeometryDraws = StaticMeshes.TranslucentSections;
+		Telemetry.StaticMesh.WithheldPrimitives = StaticMeshes.Withheld;
+		if (Telemetry.GBuffer.bDetailedDrawStats)
+		{
+			Telemetry.GBuffer.GBufferStaticMeshSkippedDraws = StaticMeshes.GBufferLocalSkippedDraws;
+			Telemetry.GBuffer.GBufferSplineMeshSkippedDraws = StaticMeshes.GBufferSplineSkippedDraws;
+			Telemetry.GBuffer.GBufferSkippedDraws = StaticMeshes.GBufferLocalSkippedDraws + StaticMeshes.GBufferSplineSkippedDraws;
+		}
 		Telemetry.StaticMesh.PreparedStaticMeshPrimitives = StaticMeshes.PreparedLocalPrimitives;
 		Telemetry.SplineMesh.PreparedSplineMeshPrimitives = StaticMeshes.PreparedSplinePrimitives;
 		Telemetry.StaticMesh.PreparedStaticMeshTriangles = StaticMeshes.SelectedTriangles;
@@ -171,23 +179,27 @@ namespace Durin
 				- Telemetry.DirectionalShadow.ShadowSuccessfulDraws;
 	}
 
-	auto FSceneRenderTelemetry::Publish(const FSceneRenderPlan& Prepared, const FViewInfo& RenderView,
+	auto FSceneRenderTelemetry::Publish(const FSceneRenderPlan& Prepared, FViewInfo& RenderView,
 		const FSortedLightSetSceneInfo& SortedLightSet, FSceneViewStatistics* OutStatistics) -> void
 	{
 		const auto Sink = GViewRenderTelemetrySink.load(std::memory_order_acquire);
 
 		if (!Sink && !OutStatistics) return;
-		const auto& Resolved = RenderView.Resolved.Scene;
+		auto& Resolved = RenderView.Resolved.Scene;
+		Resolved.Receiver.ReduceDynamicMeshStats();
 		for (size_t I = 0; I < Resolved.DirectionalShadows.size(); ++I)
 		{
-			const auto& Shadow = Resolved.DirectionalShadows[I];
+			auto& Shadow = Resolved.DirectionalShadows[I];
 			const auto& Plan = Prepared.DirectionalShadows[I];
 			auto& Stats = View.DirectionalShadow;
 			for (uint32 Index = 0; Index < Plan.View.CascadeCount; ++Index)
 			{
-				const auto& Meshes = Shadow.Cascades[Index].Passes.Observations;
+				auto& Passes = Shadow.Cascades[Index].Passes;
+				Passes.ReduceDynamicMeshStats();
+				const auto& Meshes = Passes.Observations;
 				Stats.ShadowDynamicBuilds += Meshes.DynamicBuilds;
 				auto& Cascade = Stats.ShadowCascades[Index];
+				if (Shadow.IsEnabled()) Cascade.WithheldPrimitives += Meshes.Withheld;
 				Cascade.PreparedStaticMeshCasters += Meshes.PreparedLocalPrimitives;
 				Cascade.PreparedSplineMeshCasters += Meshes.PreparedSplinePrimitives;
 				Cascade.PreparedTriangles += Meshes.SelectedTriangles;

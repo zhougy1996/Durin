@@ -14,17 +14,16 @@
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/ForwardLighting.h"
+#include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/VolumetricCloudScenePreparation.h"
 #include "Asset/Asset.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "Profiling/Profiling.h"
 #include "Scene.h"
-#include "Renderers/MeshPassProcessor.h"
 #include "SceneInfo.h"
 #include "SceneView.h"
 #include "Math/Operations.h"
-#include "Misc/Time.h"
 #include "CoreGlobals.h"
 
 namespace Durin
@@ -33,7 +32,6 @@ namespace Durin
 	{
 		auto& Telemetry = ViewInfo.Observation.Telemetry;
 		auto& PreparedView = *ViewInfo.Logical.PreparedView;
-		const auto& Visibility = ViewInfo.Logical.Visibility;
 		auto PrepareShadow = [&](const FDirectionalLightSceneProxy& Selected, bool bMainLight)
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareDirectionalShadows");
@@ -73,40 +71,6 @@ namespace Durin
 					Filter.GuardTexels;
 				Telemetry.View.DirectionalShadow.ShadowInvalidQualityFallbacks +=
 					Filter.bUsedInvalidQualityFallback ? 1u : 0u;
-				const auto DiscoveryStart = std::chrono::steady_clock::now();
-				auto CasterTable =
-					PrepareDirectionalShadowCasterTable(
-						*Scene, Shadow.View.GetProjections()
-					);
-				Telemetry.View.DirectionalShadow.ShadowDiscoveryMembershipNanoseconds +=
-					static_cast<uint64>(std::chrono::duration_cast<
-											std::chrono::nanoseconds>(
-											std::chrono::steady_clock::now() - DiscoveryStart
-					)
-											.count());
-				for (uint32 Index = 0; Index < Shadow.View.CascadeCount; ++Index)
-				{
-					const auto& Cascade = Shadow.View.Cascades[Index];
-					auto& Packet = ViewInfo.Logical.Casters.emplace_back(Cascade.CasterView,
-						std::move(CasterTable.Cascades[Index].SceneInfos), EShadowGatherPolicy::Auto, Publication);
-					Packet.Selection.PersistentRevision = Visibility.PersistentRevision;
-					Packet.ThreadBoundIndices = std::move(CasterTable.Cascades[Index].ThreadBoundIndices);
-					Packet.RasterBias = {Cascade.Bias.RasterConstant, Cascade.Bias.RasterSlope, Cascade.Bias.RasterClamp};
-				}
-				Telemetry.View.DirectionalShadow.ShadowSceneTraversals +=
-					CasterTable.SceneTraversals;
-				Telemetry.View.DirectionalShadow.ShadowUniqueSubmittedCasters +=
-					CasterTable.UniqueSubmitted;
-				Telemetry.View.DirectionalShadow.ShadowUniqueHiddenCasters +=
-					CasterTable.UniqueHidden;
-				Telemetry.View.DirectionalShadow.ShadowUniqueEligibleStaticMeshCasters +=
-					CasterTable.UniqueEligibleStaticMeshes;
-				Telemetry.View.DirectionalShadow.ShadowUniqueEligibleSplineMeshCasters +=
-					CasterTable.UniqueEligibleSplineMeshes;
-				Telemetry.View.DirectionalShadow.ShadowCascadeClassificationTests +=
-					CasterTable.CascadeClassificationTests;
-				Telemetry.View.DirectionalShadow.ShadowMembershipPopcount +=
-					CasterTable.MembershipPopcount;
 				for (uint32 CascadeIndex = 0;
 					 CascadeIndex < Shadow.View.CascadeCount;
 					 ++CascadeIndex)
@@ -133,18 +97,6 @@ namespace Durin
 						Cascade.Bias.bUsedFallback ? 1u : 0u;
 					Telemetry.View.DirectionalShadow.ShadowBiasClamps +=
 						Cascade.Bias.bTotalClamped ? 1u : 0u;
-					const FDirectionalShadowCasterCandidates& Casters =
-						CasterTable.Cascades[CascadeIndex];
-					CascadeTelemetry.SubmittedCasters += Casters.Submitted;
-					CascadeTelemetry.HiddenCasters += Casters.Hidden;
-					CascadeTelemetry.CulledCasters += Casters.Culled;
-					CascadeTelemetry.InvalidBoundsFallbacks +=
-						Casters.InvalidBoundsFallbacks;
-					Telemetry.View.DirectionalShadow.ShadowSubmittedCasters += Casters.Submitted;
-					Telemetry.View.DirectionalShadow.ShadowHiddenCasters += Casters.Hidden;
-					Telemetry.View.DirectionalShadow.ShadowCulledCasters += Casters.Culled;
-					Telemetry.View.DirectionalShadow.ShadowInvalidBoundsFallbacks +=
-						Casters.InvalidBoundsFallbacks;
 				}
 				Telemetry.View.DirectionalShadow.ShadowLogicalPreparationNanoseconds +=
 					static_cast<uint64>(std::chrono::duration_cast<
@@ -186,6 +138,9 @@ namespace Durin
 						PrepareShadow(*Light, false);
 			}
 		}
+
+		ViewInfo.Logical.ShadowGather = GatherShadowPrimitives(Scene->GetPrimitiveSceneInfos(),
+			Scene->GetPrimitiveBounds(), Scene->GetPrimitiveFlagsCompact(), ViewInfo, Publication);
 	}
 
 	auto FSceneRenderer::PrepareView_RenderThread(
@@ -207,8 +162,6 @@ namespace Durin
 			}
 			Visibility.Occlusion.reset();
 			Telemetry.View.Visibility = Visibility.Counts;
-			Visibility.SceneInfos.clear();
-			for (auto& Packet : ViewInfo.Logical.Casters) Packet.GatherThreadBound();
 
 			FVolumetricCloudSceneSnapshot Cloud;
 			if (Scene->GetActiveVolumetricCloud_RenderThread(Cloud))
@@ -240,12 +193,6 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
-	struct FLocalLightReceivers
-	{
-		bool bForward = false;
-		bool bDeferred = false;
-	};
-
 	auto FSceneRenderer::ResolveSceneRenderResources_RenderThread(
 		FRHICommandListImmediate& CommandList,
 		FViewInfo& ViewInfo
@@ -271,16 +218,17 @@ namespace Durin
 		const auto* MainShadow = PreparedView.GetMainShadow();
 		const bool bShadowEnabled = MainShadow && ResolvedSceneResources.DirectionalShadows.front().IsEnabled();
 
-		const auto Receivers = !ViewInfo.NumVisibleLocalLights ? FLocalLightReceivers{} : FLocalLightReceivers{
-			View.Settings.Mode.RenderMode == ERenderMode::Lit && ViewInfo.Logical.Visibility.bForwardLit,
-			View.Settings.Mode.UsesDeferredSceneColor() && ViewInfo.Logical.Visibility.bDeferredLit};
-		if (!Receivers.bDeferred || !FamilyPipelineState.UsesDeferredSceneColor()
+		using P = RendererPrivate::EMeshPipelinePass;
+		const auto LitPasses = ViewInfo.NumVisibleLocalLights ? ResolvedSceneResources.Receiver.LitMeshPassMask : 0;
+		const bool Forward = LitPasses & (MeshPassMask(P::Forward) | MeshPassMask(P::SortedTranslucency));
+		const bool Deferred = LitPasses & MeshPassMask(P::GBuffer);
+		if (!Deferred || !FamilyPipelineState.UsesDeferredSceneColor()
 			|| View.Settings.DirectionalShadow.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit || View.Settings.DirectionalShadow.bShowContactDebug)
 			ViewInfo.StandardDeferredStart = ViewInfo.NumVisibleLocalLights;
 		else if (Family.Options.bEnableLocalLightVolumes)
 			ViewInfo.StandardDeferredStart = 0;
 
-		const bool bBuildGrid = Receivers.bForward || (Receivers.bDeferred && ViewInfo.StandardDeferredStart != 0);
+		const bool bBuildGrid = Forward || (Deferred && ViewInfo.StandardDeferredStart != 0);
 		auto& Lighting = ResolvedSceneResources.Lighting;
 		Lighting = bShadowEnabled
 			? BuildViewLightingUniform(ViewInfo.GetMainDirectionalLight(), View, MainShadow->View,

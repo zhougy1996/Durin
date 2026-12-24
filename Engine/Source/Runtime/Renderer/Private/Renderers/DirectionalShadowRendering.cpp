@@ -53,8 +53,8 @@ namespace Durin
 			auto P = Graph.AllocParameters<FDirectionalShadowPassResources>();
 			P->View = CreateViewUniformBuffer(Graph, Shadow.Cascades[Cascade].CasterView, false, Inputs.View->WaterData);
 			if (!P->View.operator->()) return nullptr;
-			P->InstanceCulling = Resolved.Cascades[Cascade].Passes.GetInstanceCullingDrawParams(
-				Graph, Inputs.SceneUniformBuffer, Resolved.Cascades[Cascade].InstanceCulling);
+			P->InstanceCulling = Resolved.Cascades[Cascade].InstanceCulling;
+			P->InstanceCulling.Scene = Inputs.SceneUniformBuffer;
 			P->RenderTargets.DepthStencil = {Atlas, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 				Cascade == 0 ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 			const auto Name = std::format("Scene.DirectionalShadow.Cascade{}", Cascade);

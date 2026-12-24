@@ -96,7 +96,7 @@ namespace Durin
 		size_t ShadowCascadeClassificationTests = 0;
 		size_t ShadowMembershipPopcount = 0;
 		size_t ShadowDynamicBuilds = 0;
-		uint64 ShadowDiscoveryMembershipNanoseconds = 0;
+		uint64 ShadowGatherNanoseconds = 0;
 		uint64 ShadowStaticSplinePreparationNanoseconds = 0;
 		uint64 ShadowLogicalPreparationNanoseconds = 0;
 		uint64 ShadowResourcePreparationNanoseconds = 0;

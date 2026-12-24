@@ -81,7 +81,7 @@ namespace Durin
 		const auto& Scene = View.Resolved.Scene;
 		const auto& Meshes = Scene.Receiver;
 		const auto HasDraws = [&](EMeshPipelinePass Pass) {
-			return !Meshes.Get(Pass).GetMeshDrawCommands().empty();
+			return Meshes.Get(Pass).GetMaxNumDraws() != 0;
 		};
 		const bool bMeshLighting = HasDraws(EMeshPipelinePass::Forward) || HasDraws(EMeshPipelinePass::SortedTranslucency)
 			|| HasDraws(EMeshPipelinePass::SingleLayerWater) || HasDraws(EMeshPipelinePass::Sky) || HasDraws(EMeshPipelinePass::HybridSky);
@@ -103,11 +103,11 @@ namespace Durin
 	{
 		FBaseSceneRecorder Recorder{Inputs.StaticMeshes, Inputs.Resolved};
 		auto RecordInputs = Inputs.Record;
+		using P = RendererPrivate::EMeshPipelinePass;
 		const auto SetGeometryParameters = [&](FBaseScenePassResources& Resources, bool bClear) {
 			Resources.View = RecordInputs.View.GetShaderParameters();
 			Resources.BasePass = RecordInputs.View.GraphResources.BasePassUniformBuffer;
-			Resources.InstanceCulling = Inputs.Resolved.Receiver.GetInstanceCullingDrawParams(
-				Graph, Inputs.Resolved.SceneUniformBuffer);
+			Resources.InstanceCulling.Scene = Inputs.Resolved.SceneUniformBuffer;
 			Resources.RenderTargets[0] = {Inputs.SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, bClear ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 			Resources.RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, bClear ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 		};
@@ -121,6 +121,8 @@ namespace Durin
 				return std::unexpected(ERenderViewResult::InvalidOutput);
 			auto Parameters = Graph.AllocParameters<FBaseScenePassResources>();
 			SetGeometryParameters(Parameters.Get(), !Inputs.bLoadSceneTextures);
+			if (!Inputs.Resolved.Receiver.UploadInstanceIds(Graph, {P::Sky, P::Forward}, Parameters->InstanceCulling))
+				return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
 			(void)Graph.AddRasterPass(RDG_EVENT_NAME(BaseScenePassName), Parameters, [Recorder, RecordInputs](FRHICommandListImmediate& Commands,
 				const FBaseScenePassResources& Pass) mutable {
 				TScopedRendererGPUTimingQuery Timing(Commands, RendererSamples::SceneColor.Get());
@@ -134,6 +136,8 @@ namespace Durin
 		{
 			auto Bootstrap = Graph.AllocParameters<FBaseScenePassResources>();
 			SetGeometryParameters(Bootstrap.Get(), false);
+			if (!Inputs.Resolved.Receiver.UploadInstanceIds(Graph, {P::HybridSky}, Bootstrap->InstanceCulling))
+				return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
 			(void)Graph.AddRasterPass(RDG_EVENT_NAME(HybridBootstrapPassName), Bootstrap, [Recorder, RecordInputs](
 				FRHICommandListImmediate& Cmd, const FBaseScenePassResources& P) mutable {
 				RecordInputs.View.Observation.SceneColorTiming.BeginSceneColor(Cmd);

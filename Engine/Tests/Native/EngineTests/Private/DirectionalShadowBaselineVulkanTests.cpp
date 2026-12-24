@@ -2,6 +2,9 @@
 #include <iomanip>
 
 #include "DirectionalShadowTestSupport.h"
+#include "Renderers/DirectionalShadowView.h"
+#include "Renderers/SceneVisibility.h"
+#include "Tasks/Task.h"
 
 namespace Durin::Testing
 {
@@ -94,6 +97,7 @@ namespace
 			Durin::EDirectionalShadowCandidate::SingleMap;
 		bool bPerspective = false;
 		const char* RecordingPolicy = "auto";
+		size_t HiddenCasters = 0;
 		uint32 ShadowResolution = Durin::FSceneViewDirectionalShadowSettings::DefaultResolution;
 		double ShadowDistance = Durin::FSceneViewDirectionalShadowSettings::DefaultMaxDistance;
 		bool bCullCamera = false;
@@ -592,6 +596,12 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			.Scale = {5.0, 5.0, 1.0}, .RotationYDegrees = 90.0, .bMasked = true});
 		Fixtures.push_back(std::move(Fixture));
 	}
+	// Split the same visible casters across two gather ranges without changing the image.
+	const size_t GatherParity = Fixtures.size();
+	auto Split = Fixtures.back();
+	Split.Name = "cascades_parallel_gather";
+	Split.HiddenCasters = Durin::ShadowPrimitivesPerPacket;
+	Fixtures.push_back(std::move(Split));
 	std::vector<Durin::FByteBuffer> Captures;
 	// Reuse the same renderer while shrinking, changing only distance, and
 	// restoring the target size to exercise runtime resource replacement.
@@ -665,6 +675,12 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		Durin::FScene& Scene = *SceneOwner;
 		for (size_t Index = 0; Index < Fixture.Primitives.size(); ++Index)
 		{
+			if (Index == 2)
+				for (size_t Extra = 0; Extra < Fixture.HiddenCasters; ++Extra)
+					Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene,
+						Durin::FPrimitiveComponentId(Fixture.Primitives.size() + Extra + 1),
+						std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Opaque}),
+						Durin::FMatrix(1.0), false);
 			const FPrimitivePlacement& Placement = Fixture.Primitives[Index];
 			auto Material = Placement.bMasked ? Masked : Opaque;
 			if (Placement.bSingleSidedBox) Material = SingleSided;
@@ -955,18 +971,21 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		EXPECT_GT(CountChangedPixels(Captures[Index], Captures[Index + 1], 2), 0u) << Fixtures[Index].Name;
 	EXPECT_EQ(Captures[RecordingParityStart], Captures[RecordingParityStart + 1]);
 	EXPECT_EQ(Captures[RecordingParityStart], Captures[RecordingParityStart + 2]);
-	ASSERT_EQ(DepthCaptures.size(), 3u);
+	EXPECT_EQ(Captures[RecordingParityStart], Captures[GatherParity]);
+	EXPECT_EQ(Statistics[GatherParity].Telemetry.DirectionalShadow.ShadowUniqueHiddenCasters, Durin::ShadowPrimitivesPerPacket);
+	ASSERT_EQ(DepthCaptures.size(), 4u);
 	const auto RecordingAtlas = Durin::FDirectionalShadowMapLayout::MakeAtlas(
 		Durin::FSceneViewDirectionalShadowSettings::DefaultResolution, Durin::DirectionalShadowCascadeCount, MaxDimension);
 	const auto& ReferenceDepth = DepthCaptures[0];
 	ASSERT_EQ(ReferenceDepth.size(), static_cast<size_t>(RecordingAtlas.Width) * RecordingAtlas.Height * sizeof(float));
 	EXPECT_EQ(ReferenceDepth, DepthCaptures[1]) << "serial atlas";
 	EXPECT_EQ(ReferenceDepth, DepthCaptures[2]) << "parallel atlas";
+	EXPECT_EQ(ReferenceDepth, DepthCaptures[3]) << "parallel gather atlas";
 	for (uint32 Cascade = 0; Cascade < Durin::DirectionalShadowCascadeCount; ++Cascade)
 	{
 		const auto& Immediate = Statistics[RecordingParityStart].Telemetry.DirectionalShadow.ShadowCascades[Cascade];
 		ASSERT_GT(Immediate.SuccessfulDraws, 0u) << Cascade;
-		for (const size_t Index : {RecordingParityStart + 1, RecordingParityStart + 2})
+		for (const size_t Index : {RecordingParityStart + 1, RecordingParityStart + 2, GatherParity})
 		{
 			SCOPED_TRACE(Fixtures[Index].Name);
 			const auto& Recorded = Statistics[Index].Telemetry.DirectionalShadow.ShadowCascades[Cascade];
@@ -1204,8 +1223,8 @@ static void CheckDelayedOcclusionFeedback(Durin::FRHICommandListImmediate& Comma
 			Work.LaunchVisibilityTasks(Scene, Views);
 			ASSERT_TRUE(Work.ProcessRenderThreadTasks(1));
 			ASSERT_TRUE(Work.ProcessRenderThreadTasks(0));
-			EXPECT_EQ(Views.back().Logical.Visibility.SceneInfos.size(), 2u);
-			EXPECT_EQ(Views.front().Logical.Visibility.SceneInfos, Both);
+			EXPECT_EQ(Views.back().Logical.Visibility.Counts.VisiblePrimitives, 2u);
+			EXPECT_EQ(Views.front().Logical.Visibility.PrimitiveVisibilityMap, std::vector<uint64>{1});
 			auto Fourth = Churn.Prepare(Commands, std::move(Views.front().Logical.Visibility.PendingTests));
 			ASSERT_TRUE(Fourth);
 			Hold(Fourth)->Complete(Payload());
@@ -1805,6 +1824,56 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			Place(2, {0, 0.45, 0.35}, {0.15, 0.07, 1});
 			FlushRenderingCommands();
 		});
+
+		// An untrusted writer invalidates a provisional rejection ahead of a dynamic request.
+		PlaceInstances(3, 2, {0, 0.45, 0.35}, 0.04);
+		FSceneInterfaceTestAccess::FlushPrimitiveUpdates(*Scene);
+		EnqueueRenderCommand("RestoreOccludedBuildRequests", [&](FRHICommandListImmediate&) {
+			const auto& Infos = Scene->GetPrimitiveSceneInfos();
+			ASSERT_EQ(Infos.size(), 2u);
+			ASSERT_TRUE(Scene->GetPrimitiveFlagsCompact()[0].bHasStableDepth);
+			ASSERT_FALSE(Scene->GetPrimitiveFlagsCompact()[1].bHasStableDepth);
+			auto Previous = std::make_shared<FHZBBoundsBatch>();
+			Previous->TestIndices.emplace(Infos[0]->GetId(), 0);
+			Previous->Bounds.push_back({.Stride = 1});
+			auto History = std::make_shared<FHZBOcclusionFrame>();
+			History->Key = Previous->Key;
+			History->Previous = Previous;
+			History->Values = {1};
+			std::array<FViewInfo, 2> Eyes;
+			for (auto& Eye : Eyes)
+			{
+				static_cast<FSceneView&>(Eye) = FSceneView(View);
+				Eye.SetViewRectangle(View.UnconstrainedViewRect);
+				Eye.Settings.Mode.RasterMode = ERasterMode::Wireframe;
+			}
+			Eyes[0].Logical.Visibility.Occlusion = History;
+			Tasks::FTaskEvent Gate("Visibility.PendingStaticCommands");
+			FVisibilityTaskData Work(Gate);
+			Work.LaunchVisibilityTasks(*Scene, Eyes);
+			const bool Classified = Work.GetFrustumTask(0).Wait(5.0);
+			EXPECT_TRUE(Classified);
+			if (Classified) EXPECT_EQ(Eyes[0].Logical.Visibility.PrimitiveVisibilityMap, std::vector<uint64>{2});
+			EXPECT_FALSE(Work.GetRelevanceTask(1, 0).IsCompleted());
+			Gate.Trigger();
+			for (size_t Index : {0u, 1u})
+			{
+				ASSERT_TRUE(Work.ProcessRenderThreadTasks(Index));
+				const auto& Result = Eyes[Index].Logical.Visibility;
+				EXPECT_FALSE(Result.PendingTests);
+				EXPECT_EQ(Result.PrimitiveVisibilityMap, std::vector<uint64>{3});
+				EXPECT_EQ(Result.PrimitiveDefinitelyUnoccludedMap.front(), Index ? 3u : 0u);
+				EXPECT_EQ(Result.Counts.VisiblePrimitives, 2u);
+				EXPECT_EQ(Result.Counts.DrawRelevantPrimitives, 2u);
+				EXPECT_EQ(Result.Counts.OcclusionCulledPrimitives, 0u);
+				ASSERT_EQ(Result.BuildRequests.size(), 2u);
+				EXPECT_EQ(Result.BuildRequests[0].Info, Infos[0]);
+				EXPECT_FALSE(Result.BuildRequests[0].Relevance->UncachedMeshes.empty());
+				EXPECT_EQ(Result.BuildRequests[1].Info, Infos[1]);
+				EXPECT_TRUE(Result.BuildRequests[1].Relevance->Dynamic);
+			}
+		});
+		FlushRenderingCommands();
 	}
 	SetViewRenderTelemetrySink(nullptr);
 	Rendering.ReleaseRenderer();

@@ -335,13 +335,15 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
         FRDGBuilder SetupGraph;
         ASSERT_TRUE(RendererPrivate::SetupMeshDrawCommands(SetupGraph, Ready, SceneData, bMerge, 64,
             Manager.CreateContext(Manager.RegisterView(View), Pipeline.GetPass())));
+        FInstanceCullingDrawParams DrawParams;
+        ASSERT_TRUE(Ready.UploadInstanceIds(SetupGraph, {Pass.GetPass()}, DrawParams));
+        EXPECT_FALSE(DrawParams.InstanceIds[DrawParams.Direct].operator->());
         const auto* Context = Pass.GetInstanceCullingContext();
         ASSERT_TRUE(Context); EXPECT_EQ(Context->GetCandidateCount(), 0u);
         ASSERT_EQ(Pass.GetMeshDrawCommands().size(), bMerge ? 1u : 64u);
         EXPECT_EQ(Pass.GetInstances().size(), 64u);
         EXPECT_EQ(Pass.GetMeshDrawCommands().front().NumSourceDraws, bMerge ? 64u : 1u);
         EXPECT_EQ(Pass.GetBasePassRange(EMeshBasePass::Opaque).NumCommands, bMerge ? 1u : 64u);
-        EXPECT_FALSE(Ready.DirectInstanceIds);
         ASSERT_EQ(Context->GetRuns().size(), 1u);
         EXPECT_TRUE(Context->GetArguments().empty());
         if (bMerge)
@@ -762,9 +764,8 @@ TEST_F(FRendererSceneContractTests, TranslucentPassSortsBackToFrontAndBreaksDept
 	EnqueueRenderCommand("TranslucentCommandOrder", [](FRHICommandListImmediate&) {
 		FGPUSceneDynamicContext Submission;
 		FMeshDrawCommandPassSet Passes;
-		ASSERT_TRUE(Passes.GPUSceneView.Bind(Submission, 0, {}));
+		ASSERT_TRUE(Passes.GPUSceneView.Bind(Submission, 0));
 		auto& Pass = Passes.Get(EMeshPipelinePass::SortedTranslucency);
-		Pass.ReservePassInputs(3);
 		for (uint32 Id : {3u, 2u, 1u})
 		{
 			FMeshDrawCommand Command;
