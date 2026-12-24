@@ -307,10 +307,56 @@ During threaded owner replay, a backend can use
 `RHIRegisterSubmissionDrain` to defer driver acceptance until the end
 of this executor submission. The backend owner must outlive the boundary.
 Owner tasks and closing work share one registration. Replacing the owner
-drains the previous one. Closure joins even when no final GPU submit was
-requested, before releasing replay storage and publishing CPU completion.
+drains the previous one. A nonempty threaded submission closing with
+`None` or `SubmitToGPU` joins nested replay work, performs any requested
+backend submit and calls `SealSubmissions` on the RHI thread. This also
+covers a readback followed by a CPU fence without a final GPU submit.
+
+A backend can return an `FRHISubmissionAcceptance` ticket for the sealed
+prefix. Once the encoder bindings detach, `RHI.ReplayReleased` allows the
+next submission to translate and replay. The ticket's `Ready` event gates
+ordered retirement. The backend reports success or failure once and the
+RHI owner consumes the result. A null ticket keeps the next replay behind
+CPU closure.
+The default implementation drains synchronously. Frame, deletion, flush,
+empty and raw native entries publish their close as the next replay gate.
+BeginFrame also waits for prior closure.
 Outside this scope the backend must confirm acceptance synchronously.
 GPU retirement remains a separate completion domain.
+
+The executor follows the lifetime split in UE 5.8. In
+`RHI/Private/RHICommandList.cpp`, translation deletes the recorded list,
+`Submit_SubmitToGPU` transfers platform lists and `Submit_Close` destroys
+the submit state. In `VulkanRHI/Private/VulkanSubmission.cpp`,
+`RHISubmitCommandLists` hands off to the submission queue. An explicit
+submission event can provide a stronger wait. Durin requires this stronger
+guarantee for every executor CPU fence.
+
+Durin's `TranslateSlice` already destroys lists during replay. Previously
+the final FIFO callback captured the entire `FSubmitState` until driver
+acceptance. That kept translation runs, publication buffers and executor
+references to resource leases alive. For ordinary threaded submissions,
+`SealReplay` now releases these after native handoff. The callback captures
+a small `FRetirement` with the result, failure owner, timestamp and late
+queue charge. It does not capture the dispatch graph. Each pending or
+in-flight payload must independently retain all native dependencies.
+
+`RHIGetRetirementStats` samples the active RHI thread during a stable
+lifecycle. `Pending` and `PeakPending` count ticketed submissions from
+replay release through entry into ordered retirement, including ready
+tickets waiting behind earlier entries. `Retired`, `TotalLatencyNs` and
+`MaxLatencyNs` cover that same interval. Synchronous closures and work
+still waiting to replay are excluded.
+
+UE 5.8 limits frame lead at `FFrameEndSync::Sync` in
+`RenderCore/Private/RenderingThread.cpp`. Durin's `FFrameSync::Sync`
+already keeps one Render fence and two RHI fences at normal frame end.
+A full thread sync drains both. Within a frame the Vulkan inbox limits
+queued requests, upload and readback budgets limit their allocations and
+GPU pacing limits device lead. Recorded bytes include commands already
+destroyed during replay. They cannot measure resident memory or justify
+a second replay throttle. Producers outside the frame loop and individual
+frames with many submissions still have no hard CPU queue bound.
 
 `Submit(None)` seals the immediate segment and publishes ready work immediately.
 The executor keeps one `FSubmitState` across dispatches. It owns the dispatch
@@ -327,7 +373,7 @@ closes it. `CreateFence` only closes work already dispatched. An empty dispatch
 opens or reuses the event without creating a queue entry.
 
 `FSubmitState::CloseDispatch` finishes the open primary and joins the submit
-pipe. The threaded executor queues the final command with that prerequisite.
+pipe. The threaded executor queues retirement with that prerequisite.
 Only closed submissions receive queue serials. Queue statistics and direct
 native work use these serials. Executor fences hold the completion event and
 can outlive the executor. Close dispatched work through the executor before
@@ -533,7 +579,7 @@ belongs to the shared encoder. Each list must establish the bindings it needs.
 after a common prologue. Barrier placement remains an RDG decision.
 Translation joins before the next serial segment. In the
 [RenderTracing fixture](../../../Development/Build/Profiling.md#rendertracing),
-distinguish the previous submission close from a mutation fence. The
+distinguish the previous replay dependency from a mutation fence. The
 barrier list can differ from the prerequisite owner. Compare overlapping
 replay intervals and whole-call time separately.
 
@@ -661,18 +707,20 @@ recordings untouched. Context overrides provide their own backend owner.
 The immediate stream retains its pipeline selection. The executor schedules
 ordinary lists and handles explicit submits. During replay Vulkan may also
 submit pending native work to make a readback available or reclaim upload
-space. The replay owner requests these submissions within the current
-open submission and joins driver acceptance before returning. Both paths finalize pending contexts and submit the ordered
-batch through the Vulkan submission coordinator.
+space. Asynchronous readback copies seal their commands at the copy site.
+Threaded executor retirement waits for driver acceptance, allowing [later replay to overlap submission](../../../Development/Build/RenderingPerformanceBaseline.md#readback-acceptance-and-replay).
+Synchronous reads and upload pressure still join before returning.
+All paths use the Vulkan submission coordinator.
 
 Ready normal-priority RHI tasks and native queue commands share the main
 FIFO. Native work follows prior queue publication. It can take its FIFO
-position while the preceding native command executes. Translation depends
-on the preceding submission's close so that resource access follows the
-earlier submission. High-priority tasks may run ahead of queued submissions.
+position while the preceding native command executes. Translation follows
+the preceding replay dependency. An outstanding acceptance can delay
+publication of retirement and subsequent native commands while later
+replay proceeds. High-priority tasks may run ahead of queued submissions.
 Independent named tasks waiting on external prerequisites can become ready
 after a later submission completes. Only the outer consumer loop executes
-the final submit command. A serial covers accepted submissions through that
+the final retirement command. A serial covers accepted submissions through that
 serial, including nested dependencies of their translation tasks.
 
 RHI queue admission is independent of frame pacing. Entry count, batch count
@@ -709,17 +757,19 @@ independent children retain their individual early translation path.
 Threaded dispatch defers FIFO insertion of the dependent suffix, leaving the
 RHI thread available for independent named tasks. Inline dispatch resolves
 each dependency before entering replay. A Core worker cannot synchronously
-wait for pending dispatch work. All segments share one submission completion event. Later submissions, trailing events and fence completion remain ordered.
+wait for pending dispatch work. All segments share one submission completion event. Replay order and retirement order are each FIFO.
 
-Ordered events execute in this sequence:
+Each submission follows this order.
 
-1. replay each batch, destroying each CPU command as it completes;
-2. optionally submit backend commands;
-3. optionally end the frame and, only after successful backend `RHIEndFrame`,
-   advance the executor-owned `FrameNumber` once;
-4. release the executor's GPU resource lease, preserving backend leases;
-5. optionally drain deferred RHI deletion;
-6. update queue statistics and signal the CPU completion event.
+1. Replay each batch, destroying each CPU command as it completes.
+2. Optionally submit backend commands.
+3. Optionally end the frame and advance the executor-owned `FrameNumber`
+   once after successful backend `RHIEndFrame`.
+4. On the split path, release executor leases after backend handoff.
+5. Confirm driver acceptance before retiring the prefix. Synchronous paths
+   release their executor leases here. Backend leases survive both paths.
+6. Optionally drain deferred RHI deletion.
+7. Update queue statistics and signal the CPU completion event.
 
 At the render-thread fence command, the immediate list’s owning executor seals the current prefix with `SubmitFence`. The returned CPU fence covers that submission and its ordered trailing actions.
 A fence created with no open work captures the last submission event. GPU work may still be in flight.

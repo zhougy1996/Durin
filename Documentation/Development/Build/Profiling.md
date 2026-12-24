@@ -269,7 +269,7 @@ use, they are the declared access and pass-managed result, if present.
 The reader joins this pair into `conflicts.csv`. For each primary consumer,
 `effect` identifies the chain prerequisite. For a `Texture` gate,
 `source_list` owns the mutation fence. For a `Boundary` the reader verifies
-the previous submission close and finds the barrier list by graph and
+the previous replay dependency and finds the barrier list by graph and
 scheduled pass. When the pass records its own barrier, `source_list` equals
 `consumer_list` and the chain prerequisite may belong to earlier work.
 For shared primaries, the reader compares each pass with its own prologue.

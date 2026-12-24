@@ -687,12 +687,12 @@ namespace Durin::VulkanRHI
 			ReadbackBuffer, ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
 		Context.GetHighestLevelContext().RHITransition(HostTransition);
 
-		Device->GetSubmissionCoordinator().SubmitPendingContexts(&Context);
 		if (AsyncRequest)
 		{
-			Context.RetainReadback(std::move(Readback), std::move(AsyncRequest));
+			Context.SubmitReadback(std::move(Readback), std::move(AsyncRequest));
 			return true;
 		}
+		Device->GetSubmissionCoordinator().SubmitPendingContexts(&Context);
 		FRHIRetirementPrerequisites ReadbackUses;
 		require(ReadbackUses.Add(Readback.GetSyncPoint()));
 		Device->WaitForUses(ReadbackUses);

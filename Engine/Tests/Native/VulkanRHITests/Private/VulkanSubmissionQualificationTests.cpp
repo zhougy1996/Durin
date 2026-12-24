@@ -75,6 +75,19 @@ namespace Durin::VulkanRHI
 			return {S, static_cast<uint64>(Ns)};
 		}
 
+		void ReportMetric(const std::string& Key, const auto& Samples, const char* Name, auto Read)
+		{
+			std::vector<uint64> Values;
+			for (const auto& Sample : Samples) Values.push_back(Read(Sample));
+			std::ranges::sort(Values);
+			const auto Median = Values[(Values.size() - 1) / 2];
+			const auto P95 = Values[(Values.size() * 95 - 1) / 100];
+			std::printf("[Submission] %s %s median=%llu p95=%llu\n", Key.c_str(), Name,
+				static_cast<unsigned long long>(Median), static_cast<unsigned long long>(P95));
+			testing::Test::RecordProperty(Key + "_" + Name + "_median", std::to_string(Median));
+			testing::Test::RecordProperty(Key + "_" + Name + "_p95", std::to_string(P95));
+		}
+
 		void ReportBursts(std::span<const FBurst> Bursts, uint32 Count, uint32 Round, bool Forward)
 		{
 			const auto Key = std::format("{}_n{}_r{}", Forward ? "forward" : "ready", Count, Round);
@@ -85,17 +98,7 @@ namespace Durin::VulkanRHI
 					S.Graphics.PeakDepth, S.Graphics.OtherQueueCalls, S.CallsBeforeLastAdmission, S.InboxNs,
 					S.Takes, S.LocalNs);
 			std::printf("[Submission.Raw] %s%s\n", Key.c_str(), Raw.c_str());
-			auto Metric = [&](const char* Name, auto Read) {
-				std::vector<uint64> Values;
-				for (const auto& Burst : Bursts) Values.push_back(Read(Burst));
-				std::ranges::sort(Values);
-				const auto Median = Values[(Values.size() - 1) / 2];
-				const auto P95 = Values[(Values.size() * 95 - 1) / 100];
-				std::printf("[Submission] %s %s median=%llu p95=%llu\n", Key.c_str(), Name,
-					static_cast<unsigned long long>(Median), static_cast<unsigned long long>(P95));
-				testing::Test::RecordProperty(Key + "_" + Name + "_median", std::to_string(Median));
-				testing::Test::RecordProperty(Key + "_" + Name + "_p95", std::to_string(P95));
-			};
+			auto Metric = [&](const char* Name, auto Read) { ReportMetric(Key, Bursts, Name, Read); };
 			Metric("drain_ns", [](const auto& B) { return B.DrainNs; });
 			Metric("parked_ns", [](const auto& B) { return B.Sample.Graphics.ParkedNs; });
 			Metric("schedule_ns", [](const auto& B) { return B.Sample.ScheduleNs; });
@@ -147,6 +150,115 @@ namespace Durin::VulkanRHI
 					ASSERT_EQ(Results[Variant].size(), 120u);
 					ReportBursts(Results[Variant], Count, Round, Variant != 0);
 				}
+			}
+		});
+	}
+
+	namespace
+	{
+		struct FReplaySample
+		{
+			uint64 Fence, Replay, DriverOverlap, Acceptance, Driver;
+		};
+
+		void ReportReplay(const std::vector<FReplaySample>& Samples, uint32 Uploads, uint32 Round, bool Join, bool Split)
+		{
+			const auto Key = std::format("{}{}_u{}_r{}", Split ? "cross_" : "", Join ? "join" : "defer", Uploads, Round);
+			std::string Raw;
+			for (const auto& S : Samples)
+				Raw += std::format(" {},{},{},{},{}", S.Fence, S.Replay, S.DriverOverlap, S.Acceptance, S.Driver);
+			std::printf("[Replay.Raw] %s%s\n", Key.c_str(), Raw.c_str());
+			ReportMetric(Key, Samples, "fence_ns", [](auto S) { return S.Fence; });
+			ReportMetric(Key, Samples, "replay_ns", [](auto S) { return S.Replay; });
+			ReportMetric(Key, Samples, "overlap_ns", [](auto S) { return S.DriverOverlap; });
+			ReportMetric(Key, Samples, "acceptance_ns", [](auto S) { return S.Acceptance; });
+			ReportMetric(Key, Samples, "driver_ns", [](auto S) { return S.Driver; });
+			std::fflush(stdout);
+		}
+	}
+
+	TEST(FVulkanSubmissionQualification, ReadbackReplayOverlap)
+	{
+		Testing::FScopedEnvironmentVariable Worker("DURIN_VULKAN_SUBMISSION_THREAD", "on");
+		Testing::FScopedEnvironmentVariable Validation("DURIN_RHI_VALIDATION", "off");
+		FScopedVulkanValidationTestConfig Config;
+		ASSERT_TRUE(Config.Set("off"));
+		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::RunOnRHIRenderingThreadForTests([&] {
+			auto* Device = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
+			ASSERT_TRUE(Device && Device->GetSubmissionCoordinator().UsesSubmissionThread());
+			auto& Commands = FRHICommandListImmediate::Get();
+			const FByteBuffer Bytes(256, std::byte{0x63});
+			auto Texture = GDynamicRHI->RHICreateTexture(Commands,
+				FRHITextureCreateDesc::Create2D("ReadbackReplay", 8, 8, EPixelFormat::RGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+			ASSERT_TRUE(Texture);
+			auto Upload = [&](FRHICommandList& List) {
+				List.UpdateTexture2D(Texture, 0, 0, {0, 0, 0, 0, 8, 8}, 32, Bytes);
+				List.Transition({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1},
+					ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
+			};
+			Upload(Commands);
+			Commands.BlockUntilGPUIdle();
+			FVulkanSubmissionProbe Probe(*Device);
+			using FClock = IVulkanSubmissionObserver::FClock;
+			auto Ns = [](auto Delta) -> uint64 {
+				return std::chrono::duration_cast<std::chrono::nanoseconds>(Delta).count();
+			};
+			for (bool Split : {false, true})
+			for (uint32 Uploads : {1u, 8u, 32u})
+			for (uint32 Round = 0; Round < 3; ++Round)
+			{
+				std::array<std::vector<FReplaySample>, 2> Results;
+				for (uint32 I = 0; I < 150; ++I)
+				for (uint32 J = 0; J < 2; ++J)
+				{
+					const bool Join = (I + J + Round) % 2 != 0;
+					Probe.Reset();
+					FClock::time_point Start, End;
+					const auto Readback = Commands.EnqueueTextureReadback(Texture);
+					auto RecordSuffix = [&](FRHICommandList& List) {
+						List.EnqueueLambda([&] { Start = FClock::now(); });
+						for (uint32 U = 0; U < Uploads; ++U) Upload(List);
+						List.EnqueueLambda([&] { End = FClock::now(); });
+					};
+					Commands.EnqueueLambda([&, Join] {
+						if (Join) Device->GetSubmissionCoordinator().DrainSubmissions();
+					});
+					std::optional<FRHICommandList> Suffix;
+					if (Split)
+					{
+						auto& List = Suffix.emplace();
+						List.SwitchPipeline(ERHIPipeline::Graphics);
+						RecordSuffix(List);
+						List.SwitchPipeline(ERHIPipeline::None);
+						List.FinishRecording();
+					}
+					else RecordSuffix(Commands);
+					std::optional<FRHICommandListFence> First;
+					const auto Begin = FClock::now();
+					if (Split)
+					{
+						First.emplace(Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None));
+						Commands.QueueCommandList(std::move(*Suffix));
+					}
+					Commands.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
+					const auto Fence = Ns(FClock::now() - Begin);
+					if (First) EXPECT_TRUE(First->IsComplete());
+					const auto S = Probe.Snapshot();
+					ASSERT_EQ(S.Requests, 2u);
+					ASSERT_EQ(S.WorkerCalls, 2u);
+					const auto Overlap = Probe.FirstDriverOverlap(Start, End);
+					if (Join) EXPECT_EQ(Overlap, 0u);
+					if (I >= 30) Results[Join].push_back({Fence, Ns(End - Start), Overlap, S.AcceptanceNs, S.SubmitNs});
+					Commands.BlockUntilGPUIdle();
+					Commands.PollReadbacks();
+					Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+					FByteBuffer Result;
+					ASSERT_TRUE(Readback->TakePixels(Result));
+					ASSERT_EQ(Result, Bytes);
+				}
+				for (bool Join : {false, true}) ReportReplay(Results[Join], Uploads, Round, Join, Split);
 			}
 		});
 	}

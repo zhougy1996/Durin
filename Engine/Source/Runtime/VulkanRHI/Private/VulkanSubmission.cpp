@@ -337,11 +337,13 @@ namespace Durin::VulkanRHI
 	class FVulkanSubmissionCoordinator::FSubmissionThread final : public FRunnable
 	{
 		using FClock = IVulkanSubmissionObserver::FClock;
+		using FTicket = std::shared_ptr<FRHISubmissionAcceptance>;
 		struct FRequest
 		{
 			FBatch Payloads;
 			EDispatch Mode;
 			FClock::time_point Enqueued;
+			FTicket After;
 		};
 		// The producer fills one block while the worker consumes the other.
 		// Detaching a prefix of the stream only swaps two pointers.
@@ -349,7 +351,9 @@ namespace Durin::VulkanRHI
 		{
 			static constexpr size_t Capacity = 8;
 			std::array<FRequest, Capacity> Requests{};
+			FTicket Before;
 			size_t Count = 0;
+			bool Empty() const { return !Count && !Before; }
 			bool Full() const { return Count == Capacity; }
 		};
 
@@ -367,7 +371,7 @@ namespace Durin::VulkanRHI
 			if (!Worker) return;
 			{
 				std::lock_guard Lock(Mutex);
-				require(!Busy && !Inbox->Count && !Failure);
+				require(!Busy && Inbox->Empty() && !Failure);
 				Stopping = true;
 			}
 			Work.notify_one();
@@ -387,25 +391,41 @@ namespace Durin::VulkanRHI
 			}
 			if (Failure) Rethrow(Lock);
 			const auto Enqueued = Observer ? FClock::now() : FClock::time_point{};
-			const bool Wake = Inbox->Count == 0;
-			Inbox->Requests[Inbox->Count++] = {std::move(Batch), Mode, Enqueued};
+			const bool Wake = Inbox->Empty();
+			Inbox->Requests[Inbox->Count++] = {std::move(Batch), Mode, Enqueued, {}};
 			Lock.unlock();
 			if (Wake) Work.notify_one();
 			if (Full && Observer) Observer->OnWait(IVulkanSubmissionObserver::EWait::Backpressure, Begin, Enqueued);
+		}
+
+		auto Seal() -> FTicket
+		{
+			std::unique_lock Lock(Mutex);
+			if (Failure) Rethrow(Lock);
+			if (!Busy && Inbox->Empty()) return {};
+			// If the worker already owns the tail, put the boundary before
+			// the next take. Never mutate a detached request or use a slot.
+			auto& Slot = Inbox->Count ? Inbox->Requests[Inbox->Count - 1].After : Inbox->Before;
+			require(!Slot);
+			auto Ticket = std::make_shared<FRHISubmissionAcceptance>();
+			Slot = Ticket;
+			Lock.unlock();
+			Work.notify_one();
+			return Ticket;
 		}
 
 		void Drain()
 		{
 			std::unique_lock Lock(Mutex);
 			if (Failure) Rethrow(Lock);
-			if (!Busy && !Inbox->Count) return;
+			if (!Busy && Inbox->Empty()) return;
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.WaitForAcceptance");
 			auto* Observer = Owner.Device.GetSubmissionObserver();
 			const auto Begin = Observer ? FClock::now() : FClock::time_point{};
 			// No future producer may be required to complete this boundary.
 			Closing = true;
 			Work.notify_one();
-			Progress.wait(Lock, [&] { return Failure || (!Busy && !Inbox->Count); });
+			Progress.wait(Lock, [&] { return Failure || (!Busy && Inbox->Empty()); });
 			Closing = false;
 			if (Failure) Rethrow(Lock);
 			Lock.unlock();
@@ -426,14 +446,42 @@ namespace Durin::VulkanRHI
 			std::rethrow_exception(Error);
 		}
 
+		void Accept(FTicket& Ticket)
+		{
+			if (!Ticket) return;
+			if (!Retained.empty())
+				throw std::runtime_error("Vulkan submission closed with a missing producer.");
+			std::exchange(Ticket, {})->Resolve();
+		}
+
+		// Failure stops admission. Remove every pending marker before the
+		// RHI owner can reclaim either block. Trigger outside the inbox lock.
+		void RejectTickets(std::unique_lock<std::mutex>& Lock)
+		{
+			std::array<FTicket, 2 * (FRequestBlock::Capacity + 1)> Pending;
+			size_t Count = 0;
+			for (auto* Block : {Local, Inbox})
+			{
+				if (Block->Before) Pending[Count++] = std::move(Block->Before);
+				for (auto& Request : std::span(Block->Requests).first(Block->Count))
+					if (Request.After) Pending[Count++] = std::move(Request.After);
+			}
+			const auto Error = Failure;
+			Lock.unlock();
+			for (size_t I = 0; I < Count; ++I) Pending[I]->Resolve(Error);
+			Lock.lock();
+		}
+
 		void Consume(IVulkanSubmissionObserver* Observer, FClock::time_point Taken)
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.ConsumeInbox");
-			if (Observer) Observer->OnInboxTake(Local->Count, Taken);
+			Accept(Local->Before);
+			if (Observer && Local->Count) Observer->OnInboxTake(Local->Count, Taken);
 			for (auto& Request : std::span(Local->Requests).first(Local->Count))
 			{
 				if (Observer) Observer->OnRequestStart(Request.Enqueued, FClock::now());
 				Process(Request);
+				Accept(Request.After);
 				// Appending to a parked FIFO can leave a vector of empty slots.
 				Request.Payloads = FBatch{};
 			}
@@ -469,15 +517,15 @@ namespace Durin::VulkanRHI
 			{
 				// A parked dependency still counts as busy. Keep taking requests
 				// so the inbox limit cannot prevent its producer from arriving.
-				Work.wait(Lock, [&] { return Stopping || (!Failure && (Inbox->Count || (Closing && Busy))); });
+				Work.wait(Lock, [&] { return Stopping || (!Failure && (!Inbox->Empty() || (Closing && Busy))); });
 				if (Stopping) break;
 				Busy = true;
-				const bool ClosedWithGap = Inbox->Count == 0;
+				const bool ClosedWithGap = Inbox->Empty();
 				auto* Observer = Owner.Device.GetSubmissionObserver();
 				const auto Taken = Observer ? FClock::now() : FClock::time_point{};
 				if (!ClosedWithGap)
 				{
-					require(!Local->Count);
+					require(Local->Empty());
 					std::swap(Inbox, Local);
 					// Only a full inbox could have a producer waiting for space.
 					if (Local->Full()) Progress.notify_one();
@@ -498,7 +546,8 @@ namespace Durin::VulkanRHI
 				Lock.lock();
 				Failure = std::move(Error);
 				Busy = !Failure && !Retained.empty();
-				if (Failure || (!Busy && !Inbox->Count && Closing)) Progress.notify_one();
+				if (Failure || (!Busy && Inbox->Empty() && Closing)) Progress.notify_one();
+				if (Failure) RejectTickets(Lock);
 			}
 			SubmissionDevice = nullptr;
 			return 0;
@@ -540,6 +589,12 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		DrainSubmissions();
 		Thread.reset();
+	}
+
+	auto FVulkanSubmissionCoordinator::SealSubmissions() -> std::shared_ptr<FRHISubmissionAcceptance>
+	{
+		CheckRHIExecutionThread();
+		return Thread ? Thread->Seal() : nullptr;
 	}
 
 	void FVulkanSubmissionCoordinator::DrainSubmissions()
@@ -636,9 +691,12 @@ namespace Durin::VulkanRHI
 		if (Batch.empty()) return;
 		if (Thread)
 		{
-			const bool Deferred = Mode == EDispatch::Deferred && RHIRegisterSubmissionDrain(*this);
+			// A direct caller cannot supply a later producer. Give the worker
+			// the effective boundary so it also preflights this as a closed batch.
+			if (Mode == EDispatch::Deferred && !RHIRegisterSubmissionDrain(*this))
+				Mode = EDispatch::Immediate;
 			Thread->Dispatch(std::move(Batch), Mode);
-			if (!Deferred) DrainSubmissions();
+			if (Mode != EDispatch::Deferred) DrainSubmissions();
 			return;
 		}
 		if (Mode != EDispatch::Preordered)
@@ -709,11 +767,15 @@ namespace Durin::VulkanRHI
 		PendingPayloads.clear();
 	}
 
-	auto FVulkanSubmissionCoordinator::SubmitPendingContexts(FVulkanCommandListContext* CallingContext) -> void
+	auto FVulkanSubmissionCoordinator::SubmitPendingContexts(FVulkanCommandListContext* CallingContext,
+		EAcceptance Acceptance) -> void
 	{
-		DrainSubmissions();
+		CheckRHIExecutionThread();
+		if (Acceptance == EAcceptance::BeforeReturn) DrainSubmissions();
 		if (auto* Immediate = Device.GetImmediateContext()) Immediate->FlushValidationForSubmit();
-		if (auto Batch = FinalizePendingContexts(CallingContext)) Dispatch(std::move(Batch->Payloads), EDispatch::Immediate);
+		if (auto Batch = FinalizePendingContexts(CallingContext))
+			Dispatch(std::move(Batch->Payloads),
+				Acceptance == EAcceptance::ReplayBoundary ? EDispatch::Deferred : EDispatch::Immediate);
 	}
 
 	auto FVulkanSubmissionCoordinator::FinalizePendingContexts(FVulkanCommandListContext* CallingContext)

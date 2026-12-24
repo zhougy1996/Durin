@@ -125,7 +125,7 @@ namespace Durin::VulkanRHI
 		auto RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override;
 		// Refuses arena pressure instead of waiting for an older GPU submission.
 		auto TryAcquireReadbackRange(uint64 Size, uint64 Alignment, bool bSnapshot = false) -> FVulkanTransferRange;
-		auto RetainReadback(FVulkanTransferRange Range,
+		auto SubmitReadback(FVulkanTransferRange Range,
 			std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void;
 
 

@@ -147,11 +147,34 @@ The worker builds native submit infos, calls the driver, marks command
 buffers and timing queries submitted, publishes accepted points, hands
 off payloads to the interrupt FIFO and wakes its consumer. The
 [executor boundary](RHICommandExecution.md#submission-and-completion)
-closes admission for this drain. No later executor submission can fill
-a gap.
+seals a prefix. Under the inbox mutex the RHI owner places its ticket
+after the last pending request or before the next block if the worker
+already took that request. An idle worker with no queued work needs no
+ticket. Markers consume no request slots and generate no native calls.
+The worker checks for parked dependencies at each marker before processing
+any later request. A later executor submission cannot fill a gap.
+On failure the worker removes outstanding markers from both blocks
+under the mutex and resolves them with the exception outside it.
 Inline and direct synchronous callers must supply all pending producers
 by their own submission boundary. Portable validation still checks
 logical dependencies before native handoff.
+
+Pending contexts use `BeforeReturn` by default. Asynchronous buffer,
+texture and snapshot copies use `ReplayBoundary`. They validate and
+seal the copy immediately, then retain the exact pending point and
+range. Neither the previous inbox nor this request needs a join at
+the copy site. An unregistered handoff uses closed-batch preflight
+and waits for acceptance before returning. A failed preflight in
+that mode cannot issue an independent prefix ahead of a missing producer.
+
+Polling keeps pending and submitted ranges charged to the readback
+budget. Completion permits publication. Canceling the result does
+not release an in-flight allocation. An explicit infinite wait for a
+pending point first joins acceptance. After native handoff the executor
+can detach encoder bindings, release its translation state and start
+another replay. Each payload retains the leases attached by
+`FVulkanCommandListContext::CurrentPayload`. Ordered retirement still
+requires acceptance before deferred deletion or CPU completion.
 
 Presentation, swapchain idle, device idle, queue drains, synchronous
 readbacks and observer replacement also join admitted work. Finite exact

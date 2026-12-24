@@ -1090,11 +1090,7 @@ namespace Durin::VulkanRHI
 		GetHighestLevelContext().RHICopyBuffer(Source, Range.GetBuffer(), Regions);
 		const std::array After{FRHITransitionInfo{Range.GetBuffer(), ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
 		GetHighestLevelContext().RHITransition(After);
-		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Readback.SubmitBufferCopy");
-			Device.GetSubmissionCoordinator().SubmitPendingContexts(this);
-		}
-		RetainReadback(std::move(Range), std::move(Request));
+		SubmitReadback(std::move(Range), std::move(Request));
 	}
 
 	void FVulkanCommandListContext::SubmitSnapshots()
@@ -1134,9 +1130,14 @@ namespace Durin::VulkanRHI
 		return std::move(Result.Range);
 	}
 
-	auto FVulkanCommandListContext::RetainReadback(FVulkanTransferRange Range,
+	auto FVulkanCommandListContext::SubmitReadback(FVulkanTransferRange Range,
 		std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Readback.SubmitCopy");
+		// Seal at the copy so later updates cannot change the result. The range
+		// pins the exact pending point until polling observes GPU retirement.
+		Device.GetSubmissionCoordinator().SubmitPendingContexts(this,
+			FVulkanSubmissionCoordinator::EAcceptance::ReplayBoundary);
 		PendingReadbacks.push_back({std::move(Range), std::move(Request)});
 	}
 

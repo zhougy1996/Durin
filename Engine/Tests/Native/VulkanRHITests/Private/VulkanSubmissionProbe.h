@@ -57,6 +57,15 @@ namespace Durin::VulkanRHI
 			SawHostWait = false;
 		}
 
+		// Read only after the executor fence. Keep the two host clocks aligned.
+		auto FirstDriverOverlap(FClock::time_point Begin, FClock::time_point End) const -> uint64
+		{
+			if (!Sample.Calls) return 0;
+			const auto Start = std::max(Begin, FirstDriverEntry);
+			const auto Finish = std::min(End, Returns[0]);
+			return Finish > Start ? Ns(Finish - Start) : 0;
+		}
+
 		auto Snapshot() const -> FSubmissionSample
 		{
 			EXPECT_FALSE(Invalid) << "Unexpected submit layout or probe capacity exceeded";
@@ -200,6 +209,7 @@ namespace Durin::VulkanRHI
 				Sample.LaunchNs += Ns(Begin - PlanEnd);
 				PlanEnd = {};
 			}
+			if (!Sample.Calls) FirstDriverEntry = Begin;
 			if (Sample.Calls < Returns.size()) Returns[Sample.Calls] = End;
 			if (Queue == Device.GetGraphicsQueue()->GetId())
 				Sample.Compute.OtherQueueCalls += ParkedAt[1] != FClock::time_point{};
@@ -264,7 +274,7 @@ namespace Durin::VulkanRHI
 		std::array<FPayload, 32> Payloads{};
 		std::array<FClock::time_point, 32> Returns{};
 		std::array<FClock::time_point, 2> ParkedAt{};
-		FClock::time_point PlanEnd{}, LastEnd{}, LastAdmission{}, LastTake{};
+		FClock::time_point FirstDriverEntry{}, PlanEnd{}, LastEnd{}, LastAdmission{}, LastTake{};
 		bool Invalid = false, WaitBeforeLastSubmit = false;
 		std::atomic<bool> SawHostWait{false};
 	};

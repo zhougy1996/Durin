@@ -226,6 +226,45 @@ include work performed while the producer waits in the inbox. Neither
 metric measures GPU completion. See [queue tracing](Profiling.md#rendertracing)
 to investigate a stalled FIFO separately.
 
+### Readback acceptance and replay
+
+`FVulkanSubmissionQualification.ReadbackReplayOverlap` runs in the
+[async qualification target](#rdg-async-compute) with threaded RHI and
+Vulkan submission enabled and both validation modes disabled. Each
+sample queues one asynchronous 8×8 RGBA8 texture readback followed by
+1, 8 or 32 updates of that texture and corresponding transitions. Both
+arms require two worker requests and two native calls. The join control
+explicitly drains after the readback. The deferred arm allows replay
+to continue. The `join` and `defer` cases use a single executor submission.
+The `cross_join` and `cross_defer` cases close the readback with
+`SubmitFence(None)`, queue a prerecorded graphics list and wait for
+`SubmitFence(SubmitToGPU)`. The timed interval includes both submissions
+and the wait for ordered CPU retirement. The fixture alternates arm
+order, warms up 30 pairs and measures 120 pairs in each of three rounds
+per size. GPU idle, polling and byte verification follow the timed fence.
+
+Each `[Replay.Raw]` tuple contains five steady-clock intervals in
+nanoseconds. `[Submission]` reports nearest-rank median and p95 by
+arm, upload count and round.
+
+| Field | Interval |
+| --- | --- |
+| fence | Calling SubmitFence through return from its CPU wait |
+| replay | RHI markers around the updates and transitions |
+| overlap | Intersection of replay with the first native driver call |
+| acceptance | RHI time spent in blocking acceptance joins |
+| driver | Sum of both native calls |
+
+The acceptance counter here and in `[AsyncRDG.Dispatch]` measures only
+blocking joins on the RHI thread. A pending asynchronous ticket can
+still delay the CPU fence when the counter is zero.
+
+Overlap excludes inbox residence, native preparation and GPU execution.
+The control requires zero intersection. Scheduling can also produce zero
+in an individual deferred sample. These measurements include host thread
+scheduling variability. Do not add overlapping intervals or extrapolate
+CPU fence savings to GPU frame time.
+
 ### Binding Update and Submission Workload
 
 `FMaterialQualificationTests.ProxyPublicationAndResolveBaseline` measures 32
@@ -375,3 +414,5 @@ target inventory or quietly redefine authority.
 - [2026-12-25 Vulkan multi-batch submission](RenderingPerformanceBaselineReceipt20261225MultiBatch.md)
 - [2026-12-25 Vulkan cross-batch queue progress](RenderingPerformanceBaselineReceipt20261225QueueProgress.md)
 - [2026-12-25 Vulkan submission inbox handoff](RenderingPerformanceBaselineReceipt20261225Inbox.md)
+- [2026-12-25 Vulkan readback acceptance and replay](RenderingPerformanceBaselineReceipt20261225Acceptance.md)
+- [2026-12-25 RHI cross-submission acceptance](RenderingPerformanceBaselineReceipt20261225CrossSubmission.md)

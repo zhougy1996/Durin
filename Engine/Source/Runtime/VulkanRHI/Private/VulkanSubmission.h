@@ -119,6 +119,7 @@ namespace Durin::VulkanRHI
 		void StartThread();
 		void StopThread();
 		VULKANRHI_API void DrainSubmissions() override;
+		auto SealSubmissions() -> std::shared_ptr<FRHISubmissionAcceptance> override;
 		bool UsesSubmissionThread() const { return Thread != nullptr; }
 		VULKANRHI_API static bool IsSubmissionThread(const FVulkanDevice& Device);
 		VULKANRHI_API auto EnqueueContext(FVulkanCommandListContext& Context) -> FRHIGPUSyncPointRef;
@@ -127,7 +128,11 @@ namespace Durin::VulkanRHI
 		VULKANRHI_API auto SubmitBatch(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> void;
 		auto FinalizePendingContexts(FVulkanCommandListContext* CallingContext) -> std::unique_ptr<FVulkanPlatformCommandBatch>;
 		void Submit(FBatches Batches) override;
-		VULKANRHI_API auto SubmitPendingContexts(FVulkanCommandListContext* CallingContext = nullptr) -> void;
+		// Sealing a recording and waiting for driver acceptance are separate
+		// decisions. Only replay with a registered CPU fence can defer the join.
+		enum class EAcceptance { BeforeReturn, ReplayBoundary };
+		VULKANRHI_API auto SubmitPendingContexts(FVulkanCommandListContext* CallingContext = nullptr,
+			EAcceptance Acceptance = EAcceptance::BeforeReturn) -> void;
 		// Submit only the sealed producer and its required queue prefixes.
 		VULKANRHI_API auto TrySubmitPending(const FRHIGPUSyncPointRef& Target) -> bool;
 		VULKANRHI_API void WaitForUpload(const FRHIGPUSyncPointRef& Target);
