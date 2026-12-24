@@ -22,8 +22,9 @@ only on insertion. The [P1 audit](#stage-7-pipeline-id-ownership-and-migration)
 and [P1-1](#stage-7-pipeline-construction-results) are complete. Dynamic
 passes assign local IDs. [P1-2](#stage-7-static-pipeline-ownership-results)
 establishes static owners and verifies recording retirement. [P1-3a](#stage-7-static-source-contracts-and-allocation-baseline)
-pins source identity, live indices and addresses. Next provide stable
-sparse storage in Core and migrate both destinations by pass in P1-3b.
+pins source identity, live indices and addresses. [P1-3b.1](#stage-7-paged-sparse-storage-results)
+provides tested Core storage. Next migrate primitive sources and both
+destinations together by pass in P1-3b.2.
 P1-3c switches command and recording readers to borrowed IDs.
 Final traces, consumer validation and platform gates remain open.
 
@@ -2370,8 +2371,8 @@ detect reuse of a freed address.
 3. [x] **P1-3a. Pin the source and draw contracts.** Recorded the
    [allocation baseline and reader boundaries](#stage-7-static-source-contracts-and-allocation-baseline).
    Removed bare-index reads and tested growth, reuse and mixed eligibility.
-4. [ ] **P1-3b. Provide stable storage and migrate by pass.** First test
-   the Core paged sparse array. Then move source data in one cutover
+4. [ ] **P1-3b. Provide stable storage and migrate by pass.** Core storage
+   passed P1-3b.1. Move source data in one cutover
    into primitive records. Partition direct draws and shared buckets by
    pass. Migrate publication, selection, removal and consumers together.
    Retain owning command IDs and rerun P1-2 lifetime and rendering checks.
@@ -2519,7 +2520,7 @@ destination. Visibility borrows that command directly through recording.
   have interchangeable owners. On removal release the destination before
   clearing that source's retained inputs.
 
-**P1-3b.1. Stable storage in Core**
+- [x] **P1-3b.1. Stable storage in Core**
 
 Provide one paged sparse array for direct draws and bucket values.
 Allocate pages on demand, grow only the page directory geometrically
@@ -2531,11 +2532,11 @@ counts against page count. Measure unused capacity for small passes.
 `IndirectArray.h:12,53-55` allocates per element. A vector of inline
 values would relocate live commands during growth.
 
+- [ ] **P1-3b.2. Renderer cutover**
+
 Keep the bucket hash index separate from payload addresses. Rehash only
 the lookup metadata. Measure hash node costs independently and use one
 hash-to-slot index with full collision checks. No mirror or second cache.
-
-**P1-3b.2. Renderer cutover**
 
 Move sources and both destinations together using the Core storage above.
 Preserve live indices and addresses on unrelated insertion, growth, rehash
@@ -2657,3 +2658,30 @@ After probe removal the six Win64 Debug Editor targets passed 242 tests
 (scene contracts, static preparation, scene rendering, editor grid, mesh
 PSO precache and material rendering). Game passed all nine
 `MaterialCookGameDrawTests` using the P0 cooked corpus.
+
+#### Stage 7 paged sparse storage results
+
+P1-3b.1 on Durin `c749ba24c` plus this change. Win64 MSVC Debug Editor
+`CoreUtilityTests` passed all 125 tests. The three new cases cover stable
+addresses across 32 pages, over-aligned immovable values, allocation and
+construction failures, immediate destruction, reset, invalid indices and
+reuse after signed index exhaustion. Erasing and refilling 128 of 256 slots
+made no additional allocation requests.
+
+A temporary counting resource measured the default eight-slot pages with
+8-byte-aligned stand-ins sized from the P1-3a baseline. Bytes include live
+pages and directory storage above the empty container. Calls are cumulative.
+
+| Live values | Unused slots | Calls | 320 B draw | 328 B bucket |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 7 | 2 | 2632 B | 2696 B |
+| 4 | 4 | 2 | 2632 B | 2696 B |
+| 8 | 0 | 2 | 2632 B | 2696 B |
+| 9 | 7 | 4 | 5264 B | 5392 B |
+| 256 | 0 | 42 | 84304 B | 86352 B |
+
+Eight slots limit first-page slack to seven values while keeping 256
+values in 32 pages with ten directory allocations on this toolchain.
+The probe was removed. P1-3b.2 still needs actual per-pass occupancy,
+hash node and nested allocation measurements before choosing a final
+page size or claiming renderer savings.
