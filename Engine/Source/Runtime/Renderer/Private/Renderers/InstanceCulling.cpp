@@ -173,23 +173,22 @@ namespace Durin
 			if (!NumSourceDraws || Visible.FirstInstanceInput > Sources.size() || NumSourceDraws > Sources.size() - Visible.FirstInstanceInput)
 			{ Diagnostics.PreparationUnavailableCandidates += NumSourceDraws; continue; }
 			const auto DrawSources = Sources.subspan(Visible.FirstInstanceInput, NumSourceDraws);
-			const size_t NumSourceInstances = GetInstanceCount(DrawSources);
 			const bool bCull = DrawSources.front().bSupportsInstanceCulling;
 			if (!Command || (bCull && (!Command->IndexBuffer || !std::holds_alternative<FRHIDrawIndexedArguments>(Command->DrawParameters)))
 				|| std::ranges::any_of(DrawSources, [this, bCull](const auto& Source) {
 					return !(bCull ? Source.bSupportsInstanceCulling : Source.bSupportsDynamicInstancing)
 						|| (Pass == RendererPrivate::EMeshPipelinePass::GBuffer && !Source.bSupportsGBuffer);
 				}))
-			{ Diagnostics.IncompatibleCandidates += NumSourceInstances; continue; }
+			{ Diagnostics.IncompatibleCandidates += GetInstanceCount(DrawSources); continue; }
 			// Opaque shadow depth has no fragment material layout.
 			const bool bOpaqueShadow = Pass == RendererPrivate::EMeshPipelinePass::ShadowDepth && Visible.BasePass == EMeshBasePass::Opaque;
 			if (!Submission || !Instances || !View || !Command->CachedPipelineId || (!bOpaqueShadow && !Command->FragmentBindings)
 				|| std::ranges::any_of(DrawSources, [InstanceCount](const auto& Payload) {
 					return !Payload.SceneData.FitsInstanceCount(InstanceCount);
 				}))
-			{ Diagnostics.PreparationUnavailableCandidates += NumSourceInstances; continue; }
+			{ Diagnostics.PreparationUnavailableCandidates += GetInstanceCount(DrawSources); continue; }
 			if (!bMatchesScene)
-			{ Diagnostics.IncompatibleCandidates += NumSourceInstances; continue; }
+			{ Diagnostics.IncompatibleCandidates += GetInstanceCount(DrawSources); continue; }
 			bHasAdmittedDraws = true;
 			Admitted[Index] = true;
 		}

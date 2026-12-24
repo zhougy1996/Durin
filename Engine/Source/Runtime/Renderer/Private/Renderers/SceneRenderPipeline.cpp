@@ -295,12 +295,7 @@ namespace Durin
 					Selection.PersistentRevision = View.Logical.Visibility.PersistentRevision;
 					Selection.CommandPackets.reserve(Packets.size());
 					for (auto& Packet : Packets)
-					{
-						Packet.GatherThreadBound(Projection.CasterView);
-						Selection.NumDynamicPrimitives += Packet.NumDynamicPrimitives;
-						if (Packet.Commands) Selection.CommandPackets.push_back(std::move(Packet.Commands));
-						for (auto& [Info, Item] : Packet.Builds) Selection.BuildRequests.push_back({Info, &Item});
-					}
+						Packet.AppendToSelection(Projection.CasterView, Selection);
 					const auto& Bias = Projection.Bias;
 					const bool Built = SharedResources.StaticMeshRenderer.BuildMeshPasses(Commands, *Scene, Projection.CasterView,
 						Selection, GPUSceneDynamicContext, Resolved.Passes, ERenderPreparationMode::ShadowDepth,

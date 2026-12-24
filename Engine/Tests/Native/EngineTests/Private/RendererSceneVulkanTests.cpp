@@ -400,11 +400,20 @@ TEST_F(FRendererSceneVulkanTests, ShadowRangesKeepSceneOrderAndDeferOnlyThreadBo
 	EXPECT_EQ(Stats.ShadowMembershipPopcount, Membership);
 	EnqueueRenderCommand("FinishShadowRanges", [&](FRHICommandListImmediate&) {
 		for (uint32 C = 0; C < Shadow.CascadeCount; ++C)
+		{
+			const auto Expected = ShadowBuilds(View, C);
+			FSceneVisibilityResult Selection;
 			for (auto& Packet : View.Resolved.Scene.DirectionalShadows[0].Cascades[C].Casters)
+				Packet.AppendToSelection(Shadow.Cascades[C].CasterView, Selection);
+			ASSERT_EQ(Selection.BuildRequests.size(), Expected.size());
+			for (size_t Index = 0; Index < Expected.size(); ++Index)
 			{
-				Packet.GatherThreadBound(Shadow.Cascades[C].CasterView);
-				for (const auto& [Info, Item] : Packet.Builds) EXPECT_TRUE(Item.Dynamic);
+				const auto& Request = Selection.BuildRequests[Index];
+				EXPECT_EQ(Request.Info, Expected[Index]);
+				ASSERT_TRUE(Request.Relevance);
+				EXPECT_TRUE(Request.Relevance->Dynamic);
 			}
+		}
 	});
 	FlushRenderingCommands();
 }

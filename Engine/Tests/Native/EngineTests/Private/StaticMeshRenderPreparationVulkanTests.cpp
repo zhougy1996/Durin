@@ -1697,9 +1697,13 @@ static void VerifyCasterUpdates(Durin::FStaticMeshRenderData& Data, Durin::FMate
 			if (bDynamic)
 			{
 				ASSERT_EQ(Packet.Builds.size(), 1u);
-				Packet.GatherThreadBound(View);
-				ASSERT_TRUE(Packet.Builds.front().second.Dynamic);
-				const auto& Batches = Packet.Builds.front().second.Dynamic->Batches;
+				FSceneVisibilityResult Selection;
+				Packet.AppendToSelection(View, Selection);
+				ASSERT_EQ(Selection.BuildRequests.size(), 1u);
+				const auto& Request = Selection.BuildRequests.front();
+				ASSERT_EQ(Request.Relevance, &Packet.Builds.front().second);
+				ASSERT_TRUE(Request.Relevance->Dynamic);
+				const auto& Batches = Request.Relevance->Dynamic->Batches;
 				ASSERT_FALSE(Batches.empty());
 				EXPECT_EQ(Batches.front().GetElement(0).Indices.Buffer, Data.LODResources[0].IndexBuffer.GetRHI());
 			}
@@ -2036,7 +2040,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 			ASSERT_TRUE(Packet.Builds.empty());
 			ASSERT_TRUE(Packet.Commands);
 			FSceneVisibilityResult Selection;
-			Selection.CommandPackets.push_back(std::move(Packet.Commands));
+			Packet.AppendToSelection(View, Selection);
 			Selection.PersistentRevision = Scene->GPUScene->GetPersistentRevision();
 			const uint32 LOD = Extent == 2.0 ? 0u : 2u;
 			FMeshDrawCommandPassSet Output;

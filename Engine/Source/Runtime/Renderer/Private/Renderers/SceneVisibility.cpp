@@ -932,15 +932,20 @@ namespace Durin
 		Builds.emplace_back(&Info, std::move(Item));
 	}
 
-	void FShadowCasterPacket::GatherThreadBound(const FSceneView& View)
+	void FShadowCasterPacket::AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection)
 	{
 		check(IsInRenderingThread());
+		Selection.NumDynamicPrimitives += NumDynamicPrimitives;
+		if (Commands) Selection.CommandPackets.push_back(std::move(Commands));
 		for (auto& [Info, Item] : Builds)
 		{
-			if (Item.Dynamic || !Item.UncachedMeshes.empty()) continue;
-			if (const auto LODs = Info->GetProxy().CaptureLODSelection_RenderThread())
-				Item.ViewFact.SelectLOD(*LODs, View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0);
-			NumDynamicPrimitives += GatherDynamicMeshElements(*Info, View, Item, false, EMeshCollectionPurpose::Shadow);
+			if (!Item.Dynamic && Item.UncachedMeshes.empty())
+			{
+				if (const auto LODs = Info->GetProxy().CaptureLODSelection_RenderThread())
+					Item.ViewFact.SelectLOD(*LODs, View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0);
+				Selection.NumDynamicPrimitives += GatherDynamicMeshElements(*Info, View, Item, false, EMeshCollectionPurpose::Shadow);
+			}
+			Selection.BuildRequests.push_back({Info, &Item});
 		}
 	}
 

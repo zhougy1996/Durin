@@ -173,7 +173,8 @@ namespace Durin
 
 		RENDERER_API void AddPrimitive(const FPrimitiveSceneInfo& Info, const FSceneView& View,
 			FProjectedScreenSizeResult Projected, uint16 CachedPasses);
-		RENDERER_API void GatherThreadBound(const FSceneView& View);
+		// Selection borrows Builds until the cascade has consumed its requests.
+		RENDERER_API void AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection);
 	};
 
 	RENDERER_API auto GatherDynamicMeshElements(const FPrimitiveSceneInfo& Info, const FSceneView& View,
