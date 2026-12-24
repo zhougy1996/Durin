@@ -51,6 +51,35 @@ TEST(WorldOutlinerHierarchyModelTests, BuildsSortedRootsAndNestedRows)
 	EXPECT_EQ(Model.GetRootNodeIndices()[1], static_cast<uint32>(RootNode - Model.GetNodes().data()));
 }
 
+TEST(WorldOutlinerHierarchyModelTests, DuplicateLabelsKeepIdentityOrderAcrossMovesAndDeletion)
+{
+	FWorldOutlinerHierarchyModel Model;
+	const FNodeKey First = 1, Second = 2, Child = 3;
+	Model.Rebuild(std::array{MakeInput(Second, 0, "Twin"), MakeInput(Child, First, "Needle"), MakeInput(First, 0, "Twin")});
+	Model.SetExpanded(First, true);
+	const auto CheckOrder = [&] {
+		const auto Roots = Model.GetRootNodeIndices();
+		ASSERT_EQ(Roots.size(), 2u);
+		EXPECT_EQ(Roots[0], Model.FindIndex(First));
+		EXPECT_EQ(Roots[1], Model.FindIndex(Second));
+	};
+	CheckOrder();
+	Model.SetFilter("needle");
+	EXPECT_TRUE(Model.IsNodeVisible(Model.FindIndex(First)));
+	EXPECT_FALSE(Model.IsNodeVisible(Model.FindIndex(Second)));
+	ASSERT_TRUE(Model.ApplyChanges({}, std::array{MakeInput(Child, Second, "Needle")}));
+	CheckOrder();
+	EXPECT_FALSE(Model.IsNodeVisible(Model.FindIndex(First)));
+	EXPECT_TRUE(Model.IsNodeVisible(Model.FindIndex(Second)));
+	ASSERT_TRUE(Model.ApplyChanges(std::array{FWorldOutlinerHierarchyModel::FKey{Child}}, {}));
+	EXPECT_FALSE(Model.IsNodeVisible(Model.FindIndex(Second)));
+	EXPECT_TRUE(Model.GetFilterBranches().empty());
+	Model.SetFilter({});
+	CheckOrder();
+	EXPECT_TRUE(Model.IsExpanded(First));
+	EXPECT_FALSE(Model.IsExpanded(Second));
+}
+
 TEST(WorldOutlinerHierarchyModelTests, BreaksCyclesAndKeepsEveryNodeReachable)
 {
 	FNodeKey A{1};

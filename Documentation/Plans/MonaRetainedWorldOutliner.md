@@ -9,11 +9,104 @@ Completed:
 
 ## Current Status
 
-P0 of the [Mona Retained Editor UI roadmap](../Roadmaps/MonaRetainedEditorUI.md) has an opt-in Windows Outliner with Stage 3 automated coverage, shared keyboard bindings and scoped command routing for both PIE destinations, viewport tools and component visualizers. The source review at `92da75457` fixes the interaction contract and refresh owners below. The immediate window baseline remains open. At the user’s request, Stages 2 and 3 advanced before the window comparison. Stage 0 and the remaining Stage 1 cases stay open. The immediate Outliner remains the default.
+P0 of the [Mona Retained Editor UI roadmap](../Roadmaps/MonaRetainedEditorUI.md) has an opt-in Windows Outliner with Stage 3 automated coverage, shared keyboard bindings and scoped command routing for both PIE destinations, viewport tools and component visualizers. The behavior matrix and refresh owners below still apply. The immediate window baseline remains open. At the user’s request, Stages 2 and 3 advanced before the window comparison. Stage 1 is complete. Stage 0 and Stage 4 still require window evidence. See the [P0 acceptance record](#p0-acceptance-record). The immediate Outliner remains the default.
+
+### P0 acceptance record
+
+On 2026-12-24, Win64-Debug-DurinEditor at `a6135fa34` plus the Stage 1 test changes passed the incremental `all` build and 450 cases across EditorHierarchyTests, ViewportTests, EditorShellTests, MonaCoreBoundaryTests and MonaViewportTests. One optional Details CSV capture skipped without `DURIN_MONA_ROWS`. No editor behavior or defaults changed.
+
+The model tests move a matching child between identically named parents and remove the last match. The live tests verify empty results, direct level replacement, no level and idle refresh suppression. Two checks cover address reuse independently of allocator behavior. Removing and re-adding the same Actor at the same address must retire its row and expansion. Collecting an Actor and spawning a same-label replacement before draining events must invalidate the old key and snapshot. The latter does not require the allocator to return the same bytes.
+
+With `DURIN_OUTLINER_TIMINGS=1`, EditorHierarchyTests ran alongside MonaViewportTests, then MonaCoreBoundaryTests ran separately. Local raw files under `Build/` are `Outliner-P0-a6135fa34-model.txt` (128 samples) and `Outliner-P0-a6135fa34-tree.txt` (64 pull and 128 publication samples). At 10k rows the single rename median / nearest-rank p95 was 27.7 / 52.3 µs wide and 16.9 / 31.7 µs nested. The ordinary mounted test recorded eight rows at both sizes in `Outliner-P0-a6135fa34-window.txt`. Projection / root update took 0.482 / 1.571 ms at 1k and 5.203 / 1.921 ms at 10k in single headless observations. These measurements exclude native input and first present.
+
+**Baseline decision.** By user request, compare the current ImGui Outliner with Mona at the same revision, using the same hierarchy implementation, level and build settings. This isolates the view paths while including their actual refresh and selection costs. The historical pre-migration model timings below are background only. No historical checkout is required. Keep real-window interaction and first-present evidence separate from panel CPU measurements.
+
+### Paired panel CPU replay
+
+Use the [real panel fixture](../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaWorldOutlinerTests.cpp) on Win64-Debug-DurinEditor. The short 64-Actor case checks both paths in ordinary runs. To capture, set `DURIN_OUTLINER_COMPARE` to a fresh absolute filename prefix under `Build/` for the test process only. Run `DevTool.bat test ViewportTests "Outliner/FOutlinerPanelComparison.Replay/*" --isolate --test-jobs 1`. Pass the four resulting CSV paths to [compare_outliner.py](../../Tools/MonaReview/compare_outliner.py). It checks completeness, host order and sample indices before reporting each pair's median, p95 and CPU limit in microseconds.
+
+Each shape uses one real level and one editor selection set. Mount one panel at a time at 480 × 720, scale 1. Alternate ImGui first, Mona first, ImGui first. Each host starts fresh with 120 warmup frames and 600 idle samples. Then replay 35 samples per action in order. Scroll from top to bottom and back. Enter each prefix of `camera` and clear five times. Expand from collapsed. Select the full visible Actor range from the first row. Move the last Actor between the root and the first Actor, then restore its original parent before switching hosts. Exclude collapse, range anchor reset, level mutation and fixture setup from the measured update. Include the cost of processing the resulting hierarchy change.
+
+The CPU timer covers the scripted action and one headless panel frame through ImGui Render or Mona Refresh and widget root Update. ImGui receives control state directly and applies pending ranges after drawing. Mona uses its search field, tree scroll offset, toolbar buttons and Shift+End. This measures action processing without waiting for a subsequent highlight repaint. The ImGui context uses its default font. The retained root uses the Mona application font backend. No native event queue, 60 Hz pacing, presentation, viewport, Details or private-byte sampling is included. Apply the CPU allowance as a diagnostic only. Keep the [window comparison](#comparison-protocol) open.
+
+### Paired CPU results
+
+On 2026-12-24 at `c892b2923` plus this fixture, all five isolated cases passed. The four local `Build/OutlinerCompare01-<count>-<shape>.csv` traces contain 18,600 samples. `Build/OutlinerPairedResults.csv` contains all 144 per-pair comparisons. LevelEditor built, ViewportTests passed 221 ordinary cases (four optional captures run separately and one Details capture skipped) and all ten MonaReview tests passed.
+
+Each cell shows ImGui / Mona milliseconds, taking the middle of three run medians. Evaluate the limits on individual pairs, never on these summaries.
+
+| Shape | Idle | Scroll | Filter | Expand | Range | Move |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1k wide | 13.888 / 0.024 | 12.847 / 2.237 | 1.052 / 1.498 | 12.383 / 7.405 | 13.569 / 9.397 | 12.528 / 4.985 |
+| 1k nested | 5.463 / 0.013 | 5.692 / 1.106 | 0.708 / 0.920 | 5.349 / 3.520 | 6.063 / 3.321 | 5.506 / 1.649 |
+| 10k wide | 63.061 / 0.013 | 89.742 / 1.634 | 6.760 / 6.732 | 88.621 / 16.557 | 105.034 / 26.202 | 86.421 / 16.355 |
+| 10k nested | 145.762 / 0.025 | 100.390 / 3.608 | 6.470 / 13.683 | 92.772 / 76.989 | 119.494 / 116.854 | 109.192 / 59.688 |
+
+Twelve comparisons exceeded the diagnostic allowance. Filter medians missed in all six 1k pairs and in 10k nested pairs 1 and 2. All filter p95 values stayed within budget. The first letter of `camera` matches every Actor label. The second narrows the results to the camera path. On 1k wide, pooling the 15 samples per prefix for diagnosis, the median at `ca` was 1.310 / 2.370 ms while clearing took 11.929 / 5.119 ms. Profile the transition to a small result set separately from restoring the full tree.
+
+The other four misses were expand and range median and p95 in 10k nested pair 2. Mona range medians were 116.854, 141.975 and 41.272 ms across the three pairs. ImGui idle medians also varied from 92.859 to 171.115 ms. Repeat on a quiet host and split selection processing from projection and row refresh before attributing the variation to a specific implementation. Idle, scroll and move stayed within the CPU allowance across all pairs.
+
+### Release panel comparison and bottlenecks
+
+On 2026-12-24, two uninstrumented [paired replays](#paired-panel-cpu-replay) at `8effc6eee` passed all five cases each with `--preset Win64-Release-DurinEditor`. Each invocation used a fresh prefix, `Build/OutlinerRelease01` or `Build/OutlinerRelease02`. The eight CSV files contain 37,200 samples. `Build/OutlinerReleaseResults.csv` retains the 288 individual comparisons. Use Release for optimization priorities. The original native window gates remain open.
+
+Each cell shows milliseconds as median / p95, taking the median across six run statistics for each host. Miss counts apply the CPU allowance to each original pair separately. Scheduling varied substantially between captures. For example, 10k nested Mona range medians spanned 3.10–9.58 ms.
+
+| Shape | Action | ImGui | Mona | Median / p95 misses out of six |
+| --- | --- | ---: | ---: | ---: |
+| 1k wide | Filter | 0.032 / 0.438 | 0.065 / 0.563 | 0 / 5 |
+| 1k wide | Range | 0.444 / 0.899 | 0.489 / 1.486 | 3 / 6 |
+| 1k wide | Expand | 0.303 / 0.755 | 0.508 / 1.208 | 5 / 6 |
+| 1k nested | Filter | 0.045 / 0.729 | 0.102 / 1.053 | 1 / 4 |
+| 1k nested | Range | 0.612 / 1.158 | 0.785 / 1.658 | 3 / 4 |
+| 1k nested | Expand | 0.515 / 1.407 | 0.734 / 1.362 | 6 / 4 |
+| 10k wide | Filter | 0.313 / 10.046 | 0.352 / 3.742 | 2 / 0 |
+| 10k wide | Range | 7.706 / 15.471 | 3.273 / 8.645 | 0 / 0 |
+| 10k wide | Expand | 6.219 / 12.042 | 1.189 / 3.587 | 0 / 0 |
+| 10k nested | Filter | 0.312 / 12.922 | 0.332 / 4.110 | 1 / 0 |
+| 10k nested | Range | 13.725 / 18.216 | 7.175 / 12.005 | 0 / 0 |
+| 10k nested | Expand | 12.775 / 17.349 | 2.013 / 5.167 | 0 / 0 |
+
+Of 54 misses, 51 came from 1k scenes, including four scroll p95 misses. The other three were 10k filter medians. No idle or move comparison missed.
+
+Between clean captures, all five cases passed with temporary scoped timers and an alternating expansion experiment. The probes were removed before the second clean build. Local `Build/OutlinerPhases01-*.csv` and `Build/OutlinerReleasePhases.csv` hold raw samples and per-pair medians in microseconds. Timers overlap, particularly input with selection synchronization and synchronization with projection. The following diagnostic medians pool relevant action samples and do not enter the budget checks.
+
+- **Range selection.** [Tree selection](../../Engine/Source/Editor/LevelEditor/Private/Panels/WorldOutlinerTreeSelection.h) synchronizes after input and again during [panel refresh](../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaWorldOutliner.cpp). On 10k nested rows, gathering visible Actors took 2.01 ms, applying the range 2.10 ms and the two synchronizations together 4.27 ms. The next unchanged selected frame spent 1.33 of 1.34 ms synchronizing. Prioritize skipping unchanged projections while preserving silent pruning, external selection, hidden rows, cursor changes and source replacement. ImGui applied the range after drawing and took 36.91 ms on that next frame. Its per-row linear membership lookup deserves attention only if the legacy path remains a practical blocker.
+- **Expansion.** The [hierarchy](../../Engine/Source/Editor/LevelEditor/Private/Panels/WorldOutlinerHierarchy.cpp) submits open leaf IDs that [MTreeView](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MTreeView.cpp) resolves and discards. On alternating expand actions, scan current nodes for open Actor branches while preserving root and folder handling and the model's durable overrides. This reduced submitted IDs from 10,001 to 2,501 nested or one wide. Median 10k nested expansion fell from 2.736 to 1.690 ms. Each of twelve shape/pair comparisons improved, but 1k nested only fell from 0.430 to 0.420 ms. Consider this for dense expansion only. Avoid a full scan on sparse updates and verify formerly childless Actors still restore expansion after attachment.
+- **Search.** In the clean 10k nested runs, Mona's pooled medians were 0.906 ms for `c`, 0.553 ms for `ca`, 0.212 ms for `camera` and 3.033 ms for clearing. Clearing restores the entire visible order. In the probe run, clearing spent under 0.001 ms setting the model filter, 0.354 ms preparing tree refresh and 1.974 ms updating the widget root. Reuse expansion work here before considering a new search index. Profile row construction separately on small scenes where branch pruning barely helped.
+
+### Selection and expansion optimization
+
+On 2026-12-24 at `7d7b7c0f1` plus this change, Win64-Release-DurinEditor built LevelEditor and passed 223 ViewportTests and 11 EditorHierarchyTests. Four optional captures ran separately and the unrelated Details CSV case skipped. New cases cover same-size replacement, primary changes, filtering and a former leaf gaining a child after expand-all. The [selection and expansion contract](../Editor/Architecture/LevelEditing/ViewportEditing.md#world-outliner-hierarchy-and-selection) keeps invalidation local to the retained view.
+
+Two clean [paired replays](#paired-panel-cpu-replay) passed all five cases each. The eight `Build/OutlinerOptimized0{1,2}-*.csv` files contain 37,200 samples. `Build/OutlinerOptimizedResults.csv` has 48 of 288 comparisons over the ImGui allowance, down from 54. Of these, 45 were at 1k and three were 10k nested filter medians. Neither 10k expansion nor range missed. Absolute timings varied sharply. The 10k nested range median across six runs rose from 7.175 to 16.480 ms for Mona and from 13.725 to 30.134 ms for unchanged ImGui. The second capture took 196 seconds against 66 seconds for the first. Use a quiet repeat for absolute costs.
+
+Between those captures, an isolated Release experiment alternated the original and optimized paths on consecutive actions, reversing parity in the second pair. It also measured one frame holding the full selection before resetting the anchor. All five cases passed. The temporary switches were removed before the second clean replay. Local `Build/OutlinerAB01-*.csv` and `Build/OutlinerAlternating.csv` preserve raw and per-pair results. Each cell below shows original / optimized Mona milliseconds, the median of three pair medians with 17 or 18 samples per variant per pair.
+
+| Shape | Range | Hold selection | Expand |
+| --- | ---: | ---: | ---: |
+| 1k wide | 0.447 / 0.407 | 0.041 / 0.002 | 0.458 / 0.439 |
+| 1k nested | 0.420 / 0.375 | 0.047 / 0.002 | 0.474 / 0.450 |
+| 10k wide | 6.586 / 5.189 | 1.180 / 0.007 | 2.914 / 1.310 |
+| 10k nested | 9.777 / 7.486 | 1.447 / 0.006 | 3.622 / 2.205 |
+
+All twelve pairs improved the median of each targeted action. The largest repeatable saving was avoiding selection work on unchanged frames. Small-scene expansion improvements were modest and its p95 still exceeded the ImGui allowance in all twelve 1k runs. Profile row realization and layout before adding more state. These results leave the native window gates open.
+
+### Manual window review
+
+Run `DevTool.bat run --project Sandbox\Sandbox.dproject` on Windows, open GrayboxStage15 and choose **Window → Panels → Mona World Outliner**. Keep the viewport and immediate Details visible. Record revision, display scales, pass/fail and reproduction steps for each row. Use a disposable level for any edits. This functional pass can proceed independently of the timed comparison.
+
+| Exercise | Expected result |
+| --- | --- |
+| Ctrl+F, compose Chinese with an IME, mix Latin text, commit, then search for `camera`. Cancel a new draft with Escape and clear the filter. | No dropped or repeated text. Text shortcuts stay in Search. Cancellation restores the committed filter. Clearing restores expansion. |
+| Ctrl/Shift select across scrolled rows, press F with tree focus, then pick another Actor in the viewport. Hide it by filtering or collapsing. | Framing works. Viewport, tree and Details agree. Hiding a row preserves selection. Selection and framing leave undo history unchanged. |
+| Move between different DPI displays, resize, switch focus during a draft and close/reopen during interaction. | Hit targets follow rendered rows. No stuck focus, capture or stale callbacks. An uncommitted draft cancels on focus loss. |
+| Switch levels, then enter and leave PIE with F5. Inspect runtime Actors and attempt a hierarchy drop. | Only the current world responds. Inspection works, edits are unavailable and stopping restores the editor view. |
+| Close Mona, use the immediate Outliner and reopen Mona. | The default panel remains usable. World, shared selection and undo history survive the switch. |
 
 ### Data and selection progress
 
-The [Outliner contract](../Editor/Architecture/LevelEditing/ViewportEditing.md#world-outliner-hierarchy-and-selection) now covers the shared hierarchy source and native Mona projection. The concrete source fills the actor browsing role of UE 5.8 `ISceneOutlinerHierarchy`. Durin coalesces `PendingOperations` by object lifetime and resolves final state at drain time. It does not expose partially processed trees. The conservative full-refresh threshold is 256 distinct pending actors and folders combined. Level history with changed actor membership and unsafe branch removals can also rebuild. The immediate baseline for the original implementation must still use `92da75457`.
+The [Outliner contract](../Editor/Architecture/LevelEditing/ViewportEditing.md#world-outliner-hierarchy-and-selection) now covers the shared hierarchy source and native Mona projection. The concrete source fills the actor browsing role of UE 5.8 `ISceneOutlinerHierarchy`. Durin coalesces `PendingOperations` by object lifetime and resolves final state at drain time. It does not expose partially processed trees. The conservative full-refresh threshold is 256 distinct pending actors and folders combined. Level history with changed actor membership and unsafe branch removals can also rebuild. Both hosts use this model with independent view state.
 
 On 2026-12-24 the Win64-Debug-DurinEditor run on `aec8dfce0` plus this change passed EditorHierarchyTests, ViewportTests, WorldTests, LevelMutationTests, SplineTests and EditorShellTests. The editor tests exercise a real level and Mona tree without a window, attachment, label coalescing, deletion, folder undo/redo, stale snapshots, external selection, hidden rows, range anchors and silent pruning. Bulk selection now deduplicates in input order with a temporary set.
 
@@ -212,13 +305,13 @@ UE 5.8.0 CL 53629095 uses `SSceneOutliner::OnHierarchyChangedEvent`, guarded sel
 
 ### Comparison protocol
 
-Use [GrayboxStage15](../../Sandbox/Content/Levels/GrayboxStage15.dmap) at `92da75457` for the real workflow. For synthetic levels mirror the [model fixture](../../Engine/Tests/Native/EngineTests/Private/Editor/WorldOutlinerHierarchyModelTests.cpp) with 1,000 and 10,000 zero-based actors named `Actor 00000` onward. Use independent roots or parent index `(i - 1) / 4` for every non-root, with a camera last. Exclude fixture construction. Start each workload fresh with all branches open except for expand-all.
+Use [GrayboxStage15](../../Sandbox/Content/Levels/GrayboxStage15.dmap) from the same checkout for both hosts for the real workflow. For synthetic levels mirror the [model fixture](../../Engine/Tests/Native/EngineTests/Private/Editor/WorldOutlinerHierarchyModelTests.cpp) with 1,000 and 10,000 zero-based actors named `Actor 00000` onward. Use independent roots or parent index `(i - 1) / 4` for every non-root, with a camera last. Exclude fixture construction. Start each workload fresh with all branches open except for expand-all.
 
 Use the same i5-13400F, GTX 1060 6 GB, Win64-Debug-DurinEditor, 480 × 720 client content pixels, 100% DPI, fixed camera, 60 Hz pacing and unchanged viewport and Details. Record driver and actual dimensions. Run one Outliner at a time in a quiet lane. Warm up 120 frames, then capture three runs of 600 frames per case. Replay idle, scroll down and back, type and clear `camera`, expand from collapsed, Shift-select first through last and move the last actor between root and first actor. Alternate direction or reset outside timed actions. Tag at least 30 actions per active run and report per-run median and nearest-rank p95 separately for action frames.
 
 Proposed acceptance limits relative to the matching immediate run, fixed before retained measurements. Apply each limit to both median and p95. Allow panel CPU +10% or 0.10 ms, frame time +5% or 0.5 ms, event-to-first-present latency +10% or 1 ms and incremental private bytes above the panel-closed baseline +15% or 4 MiB. Use the larger allowance in each pair. Require no lost input or stale presentation. Retain raw traces under `Build/`. Missing event or present correlation leaves latency open.
 
-**Open evidence.** Use the existing `LevelEditor.WorldOutliner` CPU zone for the immediate panel. A matched window capture still needs live actor fixtures, deterministic input replay and correlation to the first present. Model samples exclude actor collection, selection, ImGui, rendering and presentation. They cannot qualify the window or establish UI latency.
+**Open evidence.** Use the existing `LevelEditor.WorldOutliner` CPU zone for the immediate panel. The [panel replay](#paired-panel-cpu-replay) exercises live levels in a test host. A matched window capture still needs equivalent fixtures in the editor, native input replay, frame and memory measurements and correlation to first present.
 
 ### Stage 0 model evidence
 
@@ -243,11 +336,14 @@ Open the retained window from LevelEditor, find an actor by label or type, selec
 
 - [x] Trace the immediate panel, its row and range helpers and [shared selection](../Editor/Architecture/LevelEditing/ViewportEditing.md#shared-selection). Record the [behavior matrix](#behavior-matrix) and intentional changes before coding.
 - [x] Pin a real level, exercise wide and nested model fixtures at 1k and 10k rows, and set the [comparison protocol](#comparison-protocol) and budgets.
+- [x] Establish the same-revision ImGui panel CPU reference for the six workloads with live synthetic levels.
 - [ ] Record the immediate window baseline for idle, scrolling, typing, expand all, range selection and hierarchy changes. Preserve raw runs under ignored `Build/` or a retrievable artifact store.
 - [x] Identify the existing refresh signals and host window lifetime hooks. Record [owners](#refresh-and-lifetime-decisions) and unavailable window evidence.
 - [ ] Close Stage 0 with the behavior matrix, immediate baseline, budgets and refresh ownership.
 
 ### Stage 1: Project the existing hierarchy into Mona
+
+- [x] Restore dense expansion from current branches while preserving leaf intent and the sparse path.
 
 - [x] Independently of window capture, reuse [FWorldOutlinerHierarchyModel](../../Engine/Source/Editor/LevelEditor/Private/Panels/WorldOutlinerHierarchyModel.h) for order, matching, ancestors and durable expansion. Share input collection with the immediate panel. Publish a level root, folders and actors through [MTreeView](../../Engine/Source/Runtime/MonaCore/Public/Widgets/MTreeView.h).
 - [x] Coalesce typed actor changes, patch sibling lists and retain stable IDs across moves and full refreshes. Reject commands against superseded snapshots.
@@ -255,7 +351,7 @@ Open the retained window from LevelEditor, find an actor by label or type, selec
 - [x] Coalesce tree requests, preserve the visible index when order and selectability match, and measure forest, projection and row costs independently.
 - [x] Bind the existing hierarchy and query ordered children on demand. Verify branch query counts and revocation without a second forest.
 - [x] Route owner-controlled drops through a headless editor adapter and await authoritative hierarchy changes. Keep editing disabled on the P0 surface.
-- [ ] Extend [hierarchy tests](../../Engine/Tests/Native/EngineTests/Private/Editor/WorldOutlinerHierarchyModelTests.cpp) with duplicate labels, moves, deletion, address reuse, no level, empty results and level replacement. Exit when visible order and expansion match the matrix and unchanged frames queue no tree refresh.
+- [x] Extend [hierarchy tests](../../Engine/Tests/Native/EngineTests/Private/Editor/WorldOutlinerHierarchyModelTests.cpp) and [live projection tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/DetailsSelectionTests.cpp) with duplicate labels, moves, deletion, address reuse, no level, empty results and level replacement. Exit when visible order and expansion match the matrix and unchanged frames queue no tree refresh.
 
 ### Stage 2: Mount a searchable virtual tree
 
@@ -264,6 +360,8 @@ Open the retained window from LevelEditor, find an actor by label or type, selec
 - [x] Exit when headless tests show live rows bounded by viewport capacity plus documented overscan at both fixture sizes. Check scroll to end and back, filter clearing, resize and close during input. Record projection cost independently of row creation.
 
 ### Stage 3: Synchronize editor selection and focus
+
+- [x] Reconcile input and tree publication directly, skip unchanged frame projections and detect silent pruning.
 
 - [x] Verify explicit actor gestures and guarded selection projection against a headless Mona tree. Preserve hidden editor selection, keep the last toggled range anchor and restore highlights after re-expansion.
 - [x] Route table press, release and keyboard intents through the editor. Keep level and folder highlights local, protect hidden multi-selection and separate expander input from drag detection.
@@ -288,6 +386,10 @@ Open the retained window from LevelEditor, find an actor by label or type, selec
 
 ### Stage 4: Verify the pilot and publish the handoff
 
-- [ ] After Stage 3, follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows for affected editor hosts, hierarchy, selection and Mona consumers. Record revision, coverage and reproduction settings. Repeat the Stage 0 workloads and explain regressions against the agreed budgets.
+- [x] Compare [optimized Release paths](#selection-and-expansion-optimization) with the same-revision ImGui panel and the previous Mona behavior.
+
+- [x] After Stage 3, follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows for affected editor hosts, hierarchy, selection and Mona consumers. Record revision, coverage and reproduction settings.
+- [x] Replay both panels in the test host and record [CPU outliers](#paired-cpu-results) separately from native window evidence.
+- [ ] Repeat the Stage 0 window workloads and explain regressions against the agreed budgets.
 - [ ] Verify a real window alongside immediate tools. Exercise mixed Chinese and Latin search, keyboard focus transfer, DPI changes, viewport picking, Details synchronization, level replacement, PIE inspection and fallback. Record manual evidence separately from headless coverage.
 - [ ] Exit after parity for the scoped matrix, bounded rows, safe teardown and documented cost results. Publish lasting contracts in Editor Architecture and any changed generic behavior in Mona Widgets. Carry budget misses and missing evidence explicitly into the roadmap. Keep P0 open for failed required checks and keep defaults unchanged.

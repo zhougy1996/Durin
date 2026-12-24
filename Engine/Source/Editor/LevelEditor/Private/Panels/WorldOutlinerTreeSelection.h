@@ -55,6 +55,7 @@ namespace Durin::LevelEditor
 			: Selection(InSelection), Hierarchy(InHierarchy), Range(Selection), Rows(Selection), Cursor(Selection.GetPrimarySelectedActor()), Reveal(Cursor)
 		{
 			Handle = Selection.OnActorSelectionApplied.AddLambda([this](AActor* Actor) {
+				ProjectedActorCount.reset();
 				Deferred = {};
 				Cursor = Actor ? TObjectKey<AActor>(Actor) : TObjectKey<AActor>{};
 				Reveal = !bApplying && Actor && Selection.IsActorSelected(Actor) ? TObjectKey<AActor>(Actor) : TObjectKey<AActor>{};
@@ -83,6 +84,7 @@ namespace Durin::LevelEditor
 			case EGesture::Range:
 			{
 				std::vector<AActor*> Visible;
+				Visible.reserve(Source->GetItems().size());
 				for (auto Id : Source->GetItems())
 					if (Source->IsSelectable(Id))
 						if (auto* Entry = Hierarchy.Resolve(Id.Value)) Visible.push_back(Entry);
@@ -96,6 +98,12 @@ namespace Durin::LevelEditor
 			}
 			}
 			return true;
+		}
+
+		// Input and tree publication synchronize directly. Only pruning can change membership silently.
+		auto SynchronizeIfNeeded(MTreeView& Tree) -> void
+		{
+			if (ProjectedActorCount != Selection.GetSelectedActors().size()) Synchronize(Tree);
 		}
 
 		auto Synchronize(MTreeView& Tree) -> void
@@ -134,6 +142,8 @@ namespace Durin::LevelEditor
 				Cursor = TObjectKey<AActor>(Selection.GetPrimarySelectedActor());
 				Id = Hierarchy.FindId(Selection.GetPrimarySelectedActor());
 			}
+			// A selection callback during publication can invalidate this projection again.
+			ProjectedActorCount = Selection.GetSelectedActors().size();
 			Tree.SetSelectionProjection(Visible, {Id}, Local);
 		}
 
@@ -205,6 +215,7 @@ namespace Durin::LevelEditor
 		const FWorldOutlinerHierarchy& Hierarchy;
 		FWorldOutlinerRangeSelection Range;
 		FWorldOutlinerRowSelection Rows;
+		std::optional<size_t> ProjectedActorCount;
 		TObjectKey<DLevel> LocalLevel;
 		TObjectKey<AActor> Cursor;
 		FMonaListItemId Deferred;

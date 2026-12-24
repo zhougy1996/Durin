@@ -32,6 +32,7 @@ namespace Durin::LevelEditor
 		auto Draw(FLevelEditorContext& Context) -> void override;
 
 	private:
+		friend struct FOutlinerComparison;
 		auto IsNodeVisible(uint32 NodeIndex) const -> bool;
 		auto SetActorVisibility(FLevelEditorContext& Context, const std::vector<TObjectPtr<AActor>>& TargetActors, bool bHidden) -> void;
 		auto ShowAllActors(FLevelEditorContext& Context) -> void;

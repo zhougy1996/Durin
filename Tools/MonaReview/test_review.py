@@ -1,6 +1,7 @@
 import unittest
 
 from compare_game import compare
+from compare_outliner import compare_outliner
 from review import summarize
 
 
@@ -14,6 +15,25 @@ def capture():
 
 
 class ReviewTests(unittest.TestCase):
+    def test_outliner_preserves_pairs_and_checks_both_cpu_allowances(self):
+        rows = []
+        for pair in ("1", "2", "3"):
+            for host in (("mona", "imgui") if pair == "2" else ("imgui", "mona")):
+                for action in ("idle", "scroll", "filter", "expand", "range", "move"):
+                    for index in range(600 if action == "idle" else 35):
+                        value = 2000 if action == "scroll" else 50
+                        if host == "mona":
+                            value += 200 if action == "scroll" else 100
+                            if pair == "2" and action == "move" and index < 2:
+                                value += 1
+                        rows.append(dict(pair=pair, host=host, action=action, sample=str(index), cpu_us=str(value)))
+        report = compare_outliner(rows)
+        self.assertEqual(len(report), 36)
+        self.assertEqual([row[:3] for row in report if row[-1]], [(2, "move", "p95")])
+        for broken in (rows[:-1], rows + rows[:1], rows[1:] + rows[:1], [dict(rows[0], cpu_us="nan"), *rows[1:]]):
+            with self.assertRaises(ValueError):
+                compare_outliner(broken)
+
     def test_game_pairs_apply_limits_and_preserve_unstable_references(self):
         hud = list(capture())
         for frame in hud[::2]:

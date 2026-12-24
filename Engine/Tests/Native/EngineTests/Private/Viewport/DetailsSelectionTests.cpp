@@ -1191,11 +1191,98 @@ TEST(FWorldOutlinerHierarchyTests, CoalescesMembershipAndRejectsRetiredIds)
 	EXPECT_EQ(Source.Resolve(Id), nullptr);
 	ASSERT_TRUE(Level->AddActor(A));
 	ASSERT_EQ(Source.Refresh(Level), ERefresh::Incremental);
-	EXPECT_NE(Source.FindId(A), Id);
+	const auto Readded = Source.FindId(A);
+	ASSERT_NE(Readded, 0u);
+	EXPECT_NE(Readded, Id);
+	EXPECT_EQ(Source.Resolve(Id), nullptr);
+	EXPECT_FALSE(Source.GetModel().IsExpanded(Readded));
 	ASSERT_TRUE(A->SetActorLabel("Pending"));
 	EXPECT_EQ(Source.Refresh(nullptr), ERefresh::Full);
 	EXPECT_TRUE(Source.GetModel().GetNodes().empty());
 	EXPECT_EQ(Source.Refresh(nullptr), ERefresh::None);
+}
+
+TEST(FWorldOutlinerHierarchyTests, ReplacementBeforeDrainCannotInheritRetiredRow)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	TStrongObjectPtr<DWorld> World(NewObject<DWorld>(GetTransientPackage(), "OutlinerReplacementWorld"));
+	World->InitWorld();
+	auto* Level = World->GetPersistentLevel();
+	auto* Actor = Level->SpawnActor<AActor>("Original");
+	ASSERT_TRUE(Actor);
+	ASSERT_TRUE(Actor->SetActorLabel("Twin"));
+	const TObjectKey<AActor> Original(Actor);
+	FWorldOutlinerHierarchy Source;
+	Source.Refresh(Level);
+	const auto OldId = Source.FindId(Actor);
+	ASSERT_NE(OldId, 0u);
+	Source.SetExpanded(OldId, true);
+	auto Snapshot = Source.GetTreeSource();
+	ASSERT_TRUE(Level->RemoveActor(Actor));
+	MarkObjectHierarchyAsGarbage(Actor);
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_EQ(Original.ResolveObjectPtr(), nullptr);
+	auto* Replacement = Level->SpawnActor<AActor>("Replacement");
+	ASSERT_TRUE(Replacement);
+	ASSERT_TRUE(Replacement->SetActorLabel("Twin"));
+	EXPECT_EQ(Source.Resolve(OldId), nullptr);
+	Source.Refresh(Level);
+	const auto NewId = Source.FindId(Replacement);
+	ASSERT_NE(NewId, 0u);
+	EXPECT_NE(NewId, OldId);
+	EXPECT_FALSE(Snapshot->IsCurrent());
+	EXPECT_EQ(Source.Resolve(OldId), nullptr);
+	EXPECT_EQ(Source.Resolve(NewId), Replacement);
+	EXPECT_FALSE(Source.GetModel().IsExpanded(NewId));
+	EXPECT_EQ(Source.GetModel().GetNodes().size(), 1u);
+}
+
+TEST(FWorldOutlinerHierarchyTests, EmptySearchAndLevelReplacementPublishOnce)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	Tests::FActorEditorFixture Editor;
+	auto* Level = Editor.GetWorld()->GetPersistentLevel();
+	auto* Other = NewObject<DWorld>(GetTransientPackage(), "OtherOutlinerWorld");
+	Other->InitWorld();
+	auto* Next = Other->GetPersistentLevel();
+	auto* A = Level->SpawnActor<AActor>("Twin");
+	auto* B = Next->SpawnActor<AActor>("Twin");
+	ASSERT_TRUE(A && B);
+	FWorldOutlinerHierarchy Source;
+	auto Tree = std::make_shared<MTreeView>(20.f, nullptr, [](FMonaListItemId, std::shared_ptr<MWidget>) {
+		return std::make_shared<MTableRowBase>();
+	});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({120, 100}, 1);
+	Root.SetContent(Tree);
+	const auto Publish = [&](DLevel* Current, std::string_view Filter, size_t ExpectedRows) {
+		Source.Refresh(Current);
+		Source.SetFilter(Filter);
+		ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+		Root.Update();
+		ASSERT_EQ(Tree->GetItemsSource()->GetItems().size(), ExpectedRows);
+		EXPECT_EQ(Source.Refresh(Current), FWorldOutlinerHierarchy::ERefresh::None);
+		Source.SetFilter(Filter);
+		EXPECT_TRUE(Source.RequestTreeRefresh(*Tree));
+		EXPECT_FALSE(Tree->IsTreeRefreshPending());
+	};
+	Publish(Level, {}, 2);
+	const FMonaListItemId Old{Source.FindId(A)};
+	EXPECT_EQ(Tree->GetItemsSource()->FindIndex(Old), 1);
+	Publish(Level, "no matching actor", 1);
+	EXPECT_FALSE(Tree->GetItemsSource()->FindIndex(Old));
+	Publish(Level, {}, 2);
+	EXPECT_EQ(Tree->GetItemsSource()->FindIndex(Old), 1);
+	auto Snapshot = Source.GetTreeSource();
+	Publish(Next, {}, 2);
+	EXPECT_FALSE(Snapshot->IsCurrent());
+	EXPECT_EQ(Source.Resolve(Old.Value), nullptr);
+	EXPECT_FALSE(Tree->GetItemsSource()->FindIndex(Old));
+	EXPECT_EQ(Tree->GetItemsSource()->FindIndex({Source.FindId(B)}), 1);
+	Publish(nullptr, {}, 0);
+	EXPECT_TRUE(Tree->GetTreeItemsSource()->GetRoots().empty());
 }
 
 TEST(FWorldOutlinerHierarchyTests, FolderHistoryReplacesOnlyRetiredRowIdentities)
@@ -1398,6 +1485,42 @@ TEST(FWorldOutlinerHierarchyTests, PublishesSearchExpansionAndReusesUnchangedSib
 	Root.Update();
 	EXPECT_TRUE(Tree->IsItemExpanded(Parent));
 	EXPECT_TRUE(Tree->GetItemsSource()->FindIndex(Child));
+}
+
+TEST(FWorldOutlinerHierarchyTests, ExpandAllPreservesIntentWhenALeafGainsChildren)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	Tests::FActorEditorFixture Editor;
+	auto* Level = Editor.GetWorld()->GetPersistentLevel();
+	auto* A = Level->SpawnActor<AActor>("Parent");
+	auto* B = Level->SpawnActor<AActor>("Child");
+	ASSERT_TRUE(A && B);
+	ASSERT_TRUE(A->AddInstanceComponent(DSceneComponent::StaticClass(), "RootA"));
+	ASSERT_TRUE(B->AddInstanceComponent(DSceneComponent::StaticClass(), "RootB"));
+	FWorldOutlinerHierarchy Source;
+	Source.Refresh(Level);
+	const FMonaListItemId Parent{Source.FindId(A)}, Child{Source.FindId(B)};
+	auto Tree = std::make_shared<MTreeView>(20.f, nullptr, [](FMonaListItemId, std::shared_ptr<MWidget>) {
+		return std::make_shared<MTableRowBase>();
+	});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({120, 100}, 1);
+	Root.SetContent(Tree);
+	Source.SetAllExpanded(true);
+	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+	Root.Update();
+	EXPECT_FALSE(Tree->IsItemExpanded(Parent));
+	ASSERT_TRUE(B->AttachToActor(A));
+	Source.Refresh(Level);
+	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+	Root.Update();
+	EXPECT_TRUE(Tree->IsItemExpanded(Parent));
+	EXPECT_TRUE(Tree->GetItemsSource()->FindIndex(Child));
+	Source.SetExpanded(Parent.Value, false);
+	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
+	Root.Update();
+	EXPECT_FALSE(Tree->GetItemsSource()->FindIndex(Child));
 }
 
 TEST(FSceneOutlinerDropTargetTests, ParseAndRevalidateWithoutATreeOrCachedApproval)

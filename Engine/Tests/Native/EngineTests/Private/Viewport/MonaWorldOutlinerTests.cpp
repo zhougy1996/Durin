@@ -1,4 +1,8 @@
 #include "Panels/MonaWorldOutliner.h"
+#include "Panels/WorldOutlinerPanel.h"
+#include "Actors/CameraActor.h"
+#include "Components/SceneComponent.h"
+#include "ThirdParty/ImGui/imgui_internal.h"
 #include "Workspace/LevelEditorCommands.h"
 
 #include "Application/MonaApplication.h"
@@ -23,6 +27,19 @@
 
 namespace Durin::LevelEditor
 {
+	// Drive the same state changes as the immediate controls without depending on theme-specific pixel positions.
+	struct FOutlinerComparison
+	{
+		static auto Expand(FWorldOutlinerPanel& Panel, bool Open) -> void { Panel.Hierarchy.SetAllExpanded(Open); }
+		static auto Filter(FWorldOutlinerPanel& Panel, std::string_view Text) -> void
+		{
+			std::ranges::copy(Text, Panel.SearchText.begin());
+			Panel.SearchText[Text.size()] = 0;
+		}
+		static auto SelectRange(FWorldOutlinerPanel& Panel) -> void { Panel.RangeSelection.RequestRange(Panel.VisibleActors.back()); }
+		static auto Count(const FWorldOutlinerPanel& Panel) -> size_t { return Panel.VisibleActors.size(); }
+	};
+
 	namespace
 	{
 		class FMonaWorldOutlinerTests : public testing::Test
@@ -87,6 +104,163 @@ namespace Durin::LevelEditor
 				Root.Dispatch({EMonaInput::Up, Point});
 			}
 		};
+
+		class FOutlinerPanelComparison : public FMonaWorldOutlinerTests, public testing::WithParamInterface<std::pair<int, bool>> {};
+
+		TEST_P(FOutlinerPanelComparison, Replay)
+		{
+			const auto [Count, Nested] = GetParam();
+			const char* Prefix = std::getenv("DURIN_OUTLINER_COMPARE");
+			if (!Prefix && Count > 64) GTEST_SKIP() << "Set DURIN_OUTLINER_COMPARE to a fresh absolute output prefix.";
+			const bool Capture = Prefix && Count > 64;
+			std::ofstream Out;
+			if (Capture)
+			{
+				Out.open(std::format("{}-{}-{}.csv", Prefix, Count, Nested ? "nested" : "wide"), std::ios::out | std::ios::noreplace);
+				ASSERT_TRUE(Out);
+				Out << "pair,host,action,sample,cpu_us\n";
+			}
+			ASSERT_TRUE(Root.SetSurface({480, 720}, 1));
+			auto* Level = Context.GetLevel();
+			std::vector<AActor*> Actors;
+			for (int I = 0; I < Count; ++I)
+			{
+				const auto Name = std::format("Actor {:05}", I);
+				auto* Actor = I == Count - 1 ? Level->SpawnActor<ACameraActor>(Name) : Level->SpawnActor<AActor>(Name);
+				ASSERT_TRUE(Actor);
+				ASSERT_TRUE(Actor->SetActorLabel(Name));
+				if (!Actor->GetRootComponent()) ASSERT_TRUE(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Root"));
+				if (Nested && I) ASSERT_TRUE(Actor->AttachToActor(Actors[(I - 1) / 4]));
+				Actors.push_back(Actor);
+			}
+
+			const int Samples = Capture ? 35 : 7;
+			for (int Pair = 1; Pair <= (Capture ? 3 : 1); ++Pair)
+			for (bool Retained : {Pair == 2, Pair != 2})
+			{
+				SCOPED_TRACE(std::format("pair={} retained={}", Pair, Retained));
+				Context.GetMutableSelectionSet().ClearSelection();
+				std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Gui(nullptr, ImGui::DestroyContext);
+				std::unique_ptr<FWorldOutlinerPanel> Immediate;
+				ImGuiWindow* Body = nullptr;
+				if (Retained)
+				{
+					ASSERT_TRUE(Panel->Attach(Window));
+					Tick();
+				}
+				else
+				{
+					Gui.reset(ImGui::CreateContext());
+					auto& IO = ImGui::GetIO();
+					IO.DisplaySize = {480, 720};
+					IO.IniFilename = nullptr;
+					IO.Fonts->Build();
+					Immediate = std::make_unique<FWorldOutlinerPanel>(Context, nullptr, Commands, nullptr);
+				}
+				auto Tree = Panel->GetTree();
+				const auto Frame = [&] {
+					if (Retained)
+					{
+						Panel->Refresh();
+						Root.Update();
+					}
+					else
+					{
+						ImGui::NewFrame();
+						ImGui::SetNextWindowPos({0, 0});
+						ImGui::SetNextWindowSize({480, 720});
+						Immediate->Draw(Context);
+						ImGui::Render();
+					}
+				};
+				Frame();
+				if (!Retained)
+				{
+					for (auto* Child : Gui->Windows)
+						if (std::string_view(Child->Name).contains("OutlinerHierarchy")) Body = Child;
+					ASSERT_TRUE(Body);
+				}
+				const auto Expand = Retained ? FindLabel("Expand all") : std::optional<FVector2f>{};
+				const auto Collapse = Retained ? FindLabel("Collapse all") : std::optional<FVector2f>{};
+				if (Retained) ASSERT_TRUE(Expand && Collapse);
+				const auto SetOpen = [&](bool Open) {
+					if (Retained) Click(Open ? *Expand : *Collapse);
+					else FOutlinerComparison::Expand(*Immediate, Open);
+				};
+				const auto Rows = [&] {
+					return Retained ? Tree->GetItemsSource()->GetItems().size() - 1 : FOutlinerComparison::Count(*Immediate);
+				};
+				const auto Measure = [&](const char* Action, int Sample, auto Apply) {
+					const auto Start = std::chrono::steady_clock::now();
+					Apply();
+					Frame();
+					const auto Elapsed = std::chrono::steady_clock::now() - Start;
+					if (Capture) Out << Pair << ',' << (Retained ? "mona" : "imgui") << ',' << Action << ',' << Sample
+						<< ',' << std::chrono::duration<double, std::micro>(Elapsed).count() << '\n';
+				};
+				SetOpen(true);
+				for (int I = 0; I < (Capture ? 120 : 3); ++I) Frame();
+				ASSERT_EQ(Rows(), Count);
+				for (int I = 0; I < (Capture ? 600 : 1); ++I) Measure("idle", I, [] {});
+				for (int I = 0; I < Samples; ++I)
+				{
+					const float Position = 1.f - std::abs(2.f * I / (Samples - 1) - 1.f);
+					Measure("scroll", I, [&] {
+						if (Retained) Tree->SetScrollOffset(Position * Tree->GetScrollMetrics().MaxOffset());
+						else ImGui::SetScrollY(Body, Position * Body->ScrollMax.y);
+					});
+					if (I == Samples / 2) EXPECT_GT(Retained ? Tree->GetScrollMetrics().Offset : Body->Scroll.y, 0.f);
+				}
+				for (int I = 0; I < Samples; ++I)
+				{
+					const auto Text = std::string_view("camera").substr(0, (I + 1) % 7);
+					Measure("filter", I, [&] {
+						if (Retained) Panel->GetSearch()->SetText(std::string(Text));
+						else FOutlinerComparison::Filter(*Immediate, Text);
+					});
+					if (Text == "camera") ASSERT_TRUE(Rows() > 0 && Rows() < Count);
+					if (Text.empty()) ASSERT_EQ(Rows(), Count);
+				}
+				for (int I = 0; I < Samples; ++I)
+				{
+					SetOpen(false);
+					Frame();
+					ASSERT_EQ(Rows(), 0u);
+					Measure("expand", I, [&] { SetOpen(true); });
+					ASSERT_EQ(Rows(), Count);
+				}
+				if (Tree) Tree->RequestFocus();
+				for (int I = 0; I < Samples; ++I)
+				{
+					Context.GetMutableSelectionSet().SelectActor(Actors.front());
+					Frame();
+					Measure("range", I, [&] {
+						if (Retained) Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::End, .Mods = EKeyModFlags::Shift});
+						else FOutlinerComparison::SelectRange(*Immediate);
+					});
+					ASSERT_EQ(Context.GetSelectedActors().size(), Count);
+				}
+				Context.GetMutableSelectionSet().ClearSelection();
+				auto* Last = Actors.back();
+				if (Nested) ASSERT_TRUE(Last->DetachFromActor());
+				Frame();
+				for (int I = 0; I < Samples; ++I)
+				{
+					ASSERT_TRUE(I % 2 ? Last->DetachFromActor() : Last->AttachToActor(Actors.front()));
+					Measure("move", I, [] {});
+					ASSERT_EQ(Rows(), Count);
+				}
+				ASSERT_TRUE(Last->DetachFromActor());
+				if (Nested) ASSERT_TRUE(Last->AttachToActor(Actors[(Count - 2) / 4]));
+				Panel->Close();
+				Root.Update();
+				if (Capture) ASSERT_TRUE(Out.flush());
+			}
+		}
+
+		INSTANTIATE_TEST_SUITE_P(Outliner, FOutlinerPanelComparison,
+			testing::Values(std::pair{64, true}, std::pair{1000, false}, std::pair{1000, true},
+				std::pair{10000, false}, std::pair{10000, true}));
 
 		TEST_F(FMonaWorldOutlinerTests, LiveBindingsDriveMountedTreeAndImmediateBackend)
 		{
@@ -303,6 +477,42 @@ namespace Durin::LevelEditor
 			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
 			Panel->Close();
 			App.FlushPendingWindowDestroys();
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, ReconcilesSameSizeSelectionsAndHiddenRows)
+		{
+			auto* Level = Context.GetLevel();
+			auto* A = Level->SpawnActor<AActor>("Alpha");
+			auto* B = Level->SpawnActor<AActor>("Bravo");
+			auto* C = Level->SpawnActor<AActor>("Charlie");
+			ASSERT_TRUE(A && B && C);
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			auto Tree = Panel->GetTree();
+			auto& Selection = Context.GetMutableSelectionSet();
+			Selection.SetSelectedActors({A, B}, A);
+			Tick();
+			const auto Items = Tree->GetItemsSource()->GetItems();
+			ASSERT_EQ(Items.size(), 4u);
+			const auto First = Items[1], Second = Items[2], Third = Items[3];
+			EXPECT_EQ(Tree->GetSelection().GetSelectorItem(), First);
+			Selection.SetSelectedActors({B, C}, C);
+			Tick();
+			EXPECT_FALSE(Tree->GetSelection().IsSelected(First));
+			EXPECT_TRUE(Tree->GetSelection().IsSelected(Second));
+			EXPECT_TRUE(Tree->GetSelection().IsSelected(Third));
+			EXPECT_EQ(Tree->GetSelection().GetSelectorItem(), Third);
+			Selection.SetSelectedActors({B, C}, B);
+			Tick();
+			EXPECT_EQ(Tree->GetSelection().GetSelectorItem(), Second);
+			Panel->GetSearch()->SetText("Bravo");
+			Tick();
+			EXPECT_EQ(Tree->GetSelectedItems(), std::vector{Second});
+			EXPECT_EQ(Selection.GetSelectedActors().size(), 2u);
+			Panel->GetSearch()->SetText("");
+			Tick();
+			EXPECT_EQ(Tree->GetSelection().GetSelectedCount(), 2);
+			EXPECT_TRUE(Tree->GetSelection().IsSelected(Third));
 		}
 
 		TEST_F(FMonaWorldOutlinerTests, PrunesExternalDeletionAndReprojectsUndoWithoutSelectingRestoredActors)

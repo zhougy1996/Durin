@@ -230,18 +230,24 @@ namespace Durin::LevelEditor
 		if (!bRestoreExpansion && !Tree.IsTreeRefreshPending() && Tree.GetTreeItemsSource() == Source) return true;
 		std::vector<FMonaListItemId> Expanded;
 		if (LevelId && Model.IsExpanded(FWorldOutlinerHierarchyModel::LevelRootKey)) Expanded.push_back({LevelId});
-		if (Model.GetFilter().empty())
+		if (!Model.GetFilter().empty())
+		{
+			for (auto Index : Model.GetFilterBranches())
+				Expanded.push_back({RowId(Model.GetNodes()[Index].Key)});
+		}
+		else if (Model.GetExpansionOverrides().size() >= Model.GetNodes().size())
+		{
+			// Expand-all records leaf intent for future attachments. Only current branches need restoration.
+			for (const auto& Node : Model.GetNodes())
+				if (!Node.Children.empty() && Model.IsExpanded(Node.Key)) Expanded.push_back({RowId(Node.Key)});
+		}
+		else
 		{
 			for (const auto& [Key, Open] : Model.GetExpansionOverrides())
 				if (Open && Key != FWorldOutlinerHierarchyModel::LevelRootKey && std::holds_alternative<uint64>(Key))
 					Expanded.push_back({RowId(Key)});
 			for (const auto& [Folder, Id] : FolderIds)
 				if (Model.IsExpanded(Folder)) Expanded.push_back({Id});
-		}
-		else
-		{
-			for (auto Index : Model.GetFilterBranches())
-				Expanded.push_back({RowId(Model.GetNodes()[Index].Key)});
 		}
 		if (!Tree.RequestTreeRefresh(std::move(Source), std::move(Expanded))) return false;
 		bRestoreExpansion = false;
