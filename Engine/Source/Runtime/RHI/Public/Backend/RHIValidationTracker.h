@@ -39,10 +39,10 @@ namespace Durin::RHIValidation
 		RHI_API auto Validate(ERHIAccess Access, ERHIPipeline Pipeline, EAccessCheck Mode = EAccessCheck::Exact) const
 			-> std::expected<void, std::string>;
 		auto GetState() const -> FResourceState&;
-		void Apply(ERHIAccess Access, ERHIPipeline Pipeline, ERHIPipeline Participant = ERHIPipeline::None) const;
+		template<class F> void UpdateStates(bool bReplaceWhole, F&& Function) const;
 		template<class F> void VisitStates(F&& Function) const;
 		void RecordTransition(ERHIPipeline Pipeline, uint64 FenceValue) const;
-		void MarkUAVWrite() const;
+		void MarkUAVWrite(ERHIPipeline Pipeline) const;
 	};
 
 	// All writable slots of one draw or dispatch consume permission together.

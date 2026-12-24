@@ -60,35 +60,42 @@ namespace Durin::RHIValidation
 	inline void SetAccess(const FRHIResourceRange&, ERHIAccess, ERHIPipeline = ERHIPipeline::Graphics) {}
 #endif
 
-	// The containing state identifies the generation. Never keep a borrowed
-	// resource pointer between the begin and end of a split.
-	struct FPendingSplit
+	bool TextureRangesOverlap(const FRHITextureSubresourceRange& A, const FRHITextureSubresourceRange& B);
+
+	struct FState
 	{
-		FRHITextureSubresourceRange Range;
-		ERHIAccess Before, After;
-		bool bDiscardTextureContents;
-		ERHIPipeline Blocked = ERHIPipeline::All;
-		ERHIPipeline Sources = ERHIPipeline::None;
-		ERHIPipeline Destinations = ERHIPipeline::None;
-		bool Overlaps(const FRHITextureSubresourceRange& Other) const;
-		auto operator==(const FPendingSplit&) const -> bool = default;
+		ERHIAccess Access = ERHIAccess::None;
+		ERHIPipeline Pipelines = ERHIPipeline::None;
+		bool operator==(const FState&) const = default;
 	};
 
-	// Exclusive destinations replicate the access to both roles. A fork
-	// installs each reader independently as its exact split token closes.
+	struct FPipelineState
+	{
+		// Previous retains the barrier source through UAV decay. During a
+		// split it holds the declared source while Current holds the target.
+		FState Previous, Current;
+#if ENABLE_RHI_VALIDATION
+		FRHITextureSubresourceRange Range;
+		bool bTransitioning = false;
+		bool bDiscardTextureContents = false;
+#endif
+		bool operator==(const FPipelineState&) const = default;
+	};
+
 	struct FSubresourceState
 	{
-		std::array<ERHIAccess, size_t(ERHIPipeline::Num)> Access{};
-		ERHIPipeline Pipelines = ERHIPipeline::None;
-#if ENABLE_RHI_VALIDATION
-		// Keep the last access for barrier sources and publication after a UAV write.
-		bool bUAVWritten = false;
-#endif
+		std::array<FPipelineState, size_t(ERHIPipeline::Num)> States{};
 		std::array<uint64, size_t(ERHIPipeline::Num)> LastTransitionFences{};
 		bool operator==(const FSubresourceState&) const = default;
+#if ENABLE_RHI_VALIDATION
+		bool IsTransitioning(ERHIPipeline Pipelines = ERHIPipeline::All) const;
+		bool MatchesEnd(ERHIPipeline Pipeline, const FPipelineState& Transition) const;
+		void BeginTransition(ERHIPipeline Pipeline, const FPipelineState& Transition);
+		void EndTransition(ERHIPipeline Pipeline);
+#endif
 		bool Validate(ERHIAccess Expected, ERHIAccess& Tracked, EAccessCheck Mode,
 			ERHIPipeline RequiredPipelines, ERHIAccess AllowedReads) const;
-		void Apply(ERHIAccess After, ERHIPipeline Target, ERHIPipeline Participant);
+		void Apply(ERHIAccess After, ERHIPipeline Target);
 	};
 
 	// One object per backing generation. Pending ranges must still match
@@ -104,18 +111,16 @@ namespace Durin::RHIValidation
 		bool bAliasRoot = false;
 		RHI_API void InitTransient(const FResourceState* Source = nullptr);
 #endif
-		std::vector<FPendingSplit> PendingSplits;
 		FSubresourceState Whole;
 	};
 
 	class RHI_API FBufferState : public FResourceState
 	{
 	public:
-		FBufferState() { Whole.Pipelines = ERHIPipeline::Graphics; }
+		FBufferState() { Apply(ERHIAccess::None); }
 		bool Validate(ERHIAccess Expected, ERHIAccess& OutTracked,
 			EAccessCheck Mode = EAccessCheck::Exact, ERHIPipeline Pipelines = ERHIPipeline::None) const;
-		void Apply(ERHIAccess Access, ERHIPipeline Pipelines = ERHIPipeline::Graphics,
-			ERHIPipeline Participant = ERHIPipeline::None);
+		void Apply(ERHIAccess Access, ERHIPipeline Pipelines = ERHIPipeline::Graphics);
 	};
 
 	class RHI_API FTextureState : public FResourceState
@@ -125,8 +130,7 @@ namespace Durin::RHIValidation
 		bool Contains(const FRHITextureSubresourceRange& Range) const;
 		bool Validate(const FRHITextureSubresourceRange& Range, ERHIAccess Expected, ERHIAccess& OutTracked,
 			EAccessCheck Mode = EAccessCheck::Exact, ERHIPipeline Pipelines = ERHIPipeline::None) const;
-		void Apply(const FRHITextureSubresourceRange& Range, ERHIAccess Access, ERHIPipeline Pipelines = ERHIPipeline::Graphics,
-			ERHIPipeline Participant = ERHIPipeline::None);
+		void Apply(const FRHITextureSubresourceRange& Range, ERHIAccess Access, ERHIPipeline Pipelines = ERHIPipeline::Graphics);
 		auto Get(ERHITextureAspect Aspect, uint32 Mip, uint32 Layer) const -> ERHIAccess;
 		auto GetExpandedStateCount() const -> size_t { return States.size(); }
 
@@ -136,6 +140,7 @@ namespace Durin::RHIValidation
 		const FRHITextureSubresourceRange FullRange;
 		std::vector<FSubresourceState> States;
 		auto GetIndex(ERHITextureAspect Aspect, uint32 Mip, uint32 Layer) const -> size_t;
+		void Collapse();
 		void ExpandForWrite(const FRHITextureSubresourceRange& Range);
 		template<class T> static void Visit(T& Self, const FRHITextureSubresourceRange& Range, const auto& Function);
 	};

@@ -4840,7 +4840,7 @@ namespace Durin::RHICommandListTest
 			ERHIAccess Tracked{};
 			const auto& State = Buffer->GetValidationState();
 			EXPECT_TRUE(State.Validate(Read, Tracked, EAccessCheck::Exact, First));
-			EXPECT_TRUE(State.Validate(Write, Tracked, EAccessCheck::Exact, Second));
+			EXPECT_FALSE(State.Validate(Write, Tracked, EAccessCheck::Exact, Second));
 			EXPECT_FALSE(State.Validate(Read, Tracked, EAccessCheck::Publication, All));
 			Tracker.SelectQueue({First == G ? 0u : 1u});
 			Tracker.SplitTransition(Join, First, ETransitionPhase::Begin);
@@ -4858,7 +4858,7 @@ namespace Durin::RHICommandListTest
 		}
 	}
 
-	TEST(FRHICommandListTests, ForkAcquireRejectsAChangedReaderWithoutConsumingTheBatch)
+	TEST(FRHICommandListTests, WholeForkAndPartialJoinKeepIndependentPipelineRanges)
 	{
 		using namespace RHIValidation;
 		if (!IsEnabled()) return;
@@ -4868,14 +4868,60 @@ namespace Durin::RHICommandListTest
 		constexpr auto Read = ERHIAccess::TransferRead;
 		constexpr auto Write = ERHIAccess::TransferWrite;
 		auto Image = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
-			"Fork", 8, 8, EPixelFormat::RGBA8_UNORM).SetNumMips(2));
-		auto& State = Image->GetValidationState();
+			"SplitRanges", 8, 8, EPixelFormat::RGBA8_UNORM).SetNumMips(2));
 		const FRHITextureSubresourceRange Whole{ERHITextureAspect::Color, 0, 2, 0, 1};
+		const FRHITextureSubresourceRange Head{ERHITextureAspect::Color, 0, 1, 0, 1};
 		const FRHITextureSubresourceRange Tail{ERHITextureAspect::Color, 1, 1, 0, 1};
-		State.Apply(Whole, Write);
-		const std::array Infos{
-			FRHITransitionInfo{Image, {ERHITextureAspect::Color, 0, 1, 0, 1}, Write, Read},
-			FRHITransitionInfo{Image, Tail, Write, Read}};
+		const FResourceIdentity First(Image, Head), Second(Image, Tail);
+		Image->GetValidationState().Apply(Whole, Write, C);
+		auto Fork = FTransition::Capture(std::array{FRHITransitionInfo{Image, Whole, Write, Read}}, C, ETransitionPhase::Begin);
+		Fork.Destinations = All;
+		ASSERT_TRUE(Fork.TryReplay());
+		auto PartialEnd = FTransition::Capture(std::array{FRHITransitionInfo{Image, Head, Write, Read}}, G, ETransitionPhase::End);
+		PartialEnd.Sources = C;
+		PartialEnd.Destinations = All;
+		EXPECT_FALSE(PartialEnd.TryReplay());
+
+		Fork.Phase = ETransitionPhase::End;
+		Fork.Pipeline = G;
+		ASSERT_TRUE(Fork.TryReplay());
+		auto Join = FTransition::Capture(std::array{FRHITransitionInfo{Image, Head, Read, Write}}, G, ETransitionPhase::Begin);
+		Join.Sources = All;
+		Join.Destinations = C;
+		ASSERT_TRUE(Join.TryReplay());
+		Join.Pipeline = C;
+		Join.Phase = ETransitionPhase::End;
+		EXPECT_FALSE(Join.TryReplay());
+		EXPECT_FALSE(First.Validate(Read, G));
+		EXPECT_TRUE(Second.Validate(Read, G));
+		Fork.Pipeline = C;
+		ASSERT_TRUE(Fork.TryReplay());
+		EXPECT_TRUE(First.Validate(Read, C));
+		EXPECT_FALSE(First.Validate(Read, All, EAccessCheck::Publication));
+		Join.Phase = ETransitionPhase::Begin;
+		ASSERT_TRUE(Join.TryReplay());
+		Join.Phase = ETransitionPhase::End;
+		ASSERT_TRUE(Join.TryReplay());
+		EXPECT_TRUE(First.Validate(Write, C));
+		EXPECT_FALSE(First.Validate(Write, G));
+		EXPECT_TRUE(Second.Validate(Read, All, EAccessCheck::Publication));
+	}
+
+	TEST(FRHICommandListTests, ForkAcquireRejectsAChangedReaderWithoutConsumingTheBatch)
+	{
+		using namespace RHIValidation;
+		if (!IsEnabled()) return;
+		constexpr auto G = ERHIPipeline::Graphics;
+		constexpr auto C = ERHIPipeline::AsyncCompute;
+		constexpr auto All = ERHIPipeline::All;
+		constexpr auto Read = ERHIAccess::TransferRead;
+		constexpr auto Write = ERHIAccess::TransferWrite;
+		auto A = MakeRefCount<FTestBuffer>(64, EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy);
+		auto B = MakeRefCount<FTestBuffer>(64, EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy);
+		A->GetValidationState().Apply(Write);
+		B->GetValidationState().Apply(Write);
+		const std::array Infos{FRHITransitionInfo::Whole(A.GetReference(), Write, Read),
+			FRHITransitionInfo::Whole(B.GetReference(), Write, Read)};
 		auto Split = FTransition::Capture(Infos, G, ETransitionPhase::Begin);
 		Split.Sources = G;
 		Split.Destinations = All;
@@ -4884,13 +4930,14 @@ namespace Durin::RHICommandListTest
 		Split.Pipeline = C;
 		ASSERT_TRUE(Split.TryReplay());
 		Split.Pipeline = G;
-		State.Apply(Tail, ERHIAccess::None, All, G);
+		auto& Source = B->GetValidationState().Whole.States[0].Previous.Access;
+		Source = ERHIAccess::None;
 		EXPECT_FALSE(Split.TryReplay());
-		EXPECT_FALSE(FResourceIdentity(Image, Infos.front().Range).Validate(Read, G));
-		EXPECT_TRUE(FResourceIdentity(Image, Whole).Validate(Read, C));
-		State.Apply(Tail, Write, All, G);
+		EXPECT_FALSE(FResourceIdentity(Infos.front()).Validate(Read, G));
+		EXPECT_TRUE(FResourceIdentity(Infos.back()).Validate(Read, C));
+		Source = Write;
 		ASSERT_TRUE(Split.TryReplay());
-		EXPECT_TRUE(FResourceIdentity(Image, Whole).Validate(Read, All, EAccessCheck::Publication));
+		EXPECT_TRUE(FResourceIdentity(Infos.back()).Validate(Read, All, EAccessCheck::Publication));
 	}
 
 	TEST(FRHICommandListTests, SharedReaderAfterWaitStillRequiresAJoin)

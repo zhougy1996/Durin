@@ -219,7 +219,7 @@ An operation captures the buffer backing or image generation during
 translation. The retained buffer supplies its own validation state even
 when a later discard redirects the logical buffer. An image operation
 retains the texture and the state object selected before a swap. Recorded
-ranges, split markers, pipeline access and [queue history](RHICommandExecution.md#queue-dependency-validation)
+ranges, pipeline states and [queue history](RHICommandExecution.md#queue-dependency-validation)
 therefore refer to the same storage throughout replay.
 
 A buffer has one access state. A texture starts with one state for all
@@ -231,14 +231,21 @@ require expansion solely because its fence value changed. A whole
 assignment restores one active state and preserves the maximum last
 transition value per pipeline. Storage capacity can be reused.
 
-Each state records current access per logical pipeline. Exclusive
-destinations replicate the access and restrict use to the destination
-mask. An open split token retains the exact prior and target access.
-During a fork each End updates only its own role. The other reader keeps
-its original access and stays blocked until its End. One reader may
-begin a join while the other still awaits the fork. A join checks both
-readers before committing a single destination. A partial fork completion
-cannot replace the other reader's state or publish the shared result.
+Each subresource has independent graphics and async compute states.
+Outside a split, `Previous` records the declared access and pipelines for
+barriers and publication. `Current` governs bindings after UAV decay.
+Begin stores the declared source in `Previous`, the target in `Current`
+and the original range and discard intent alongside them. A transitioning
+pipeline cannot use the range. End must match the entire descriptor, even
+when a smaller range would select only transitioning subresources.
+
+A single source replicates Begin to both slots. A fork End releases just
+its executing reader. That reader may begin a join while the peer still
+awaits the fork. A join Begin updates only its own slot. Exclusive End
+checks both slots before installing the destination in both. Each batch
+checks every range before changing any state. Only operations replacing
+both slots may collapse an expanded texture. Fence history stays separate
+from replicated access state.
 
 ### UAV write decay
 
@@ -386,7 +393,7 @@ range, access and executing pipeline.
 Every selected range must include the executing pipeline.
 A shared pipeline mask permits either consumer, but publication still
 requires exact equality. Serial and independent contexts record assertions,
-transitions, split markers and publication checks in execution order.
+transitions, per-pipeline progress and publication checks in execution order.
 Each transition batch checks every source before applying its destinations.
 Split Begin installs markers only after all entries pass. End requires matching
 markers and source states for the entire batch before removing any marker or

@@ -1094,7 +1094,7 @@ namespace Durin
 			&& !Range.FirstArrayLayer && Range.NumArrayLayers == Texture->GetArraySize();
 	}
 
-	static bool TextureRangesOverlap(const FRHITextureSubresourceRange& A, const FRHITextureSubresourceRange& B)
+	bool RHIValidation::TextureRangesOverlap(const FRHITextureSubresourceRange& A, const FRHITextureSubresourceRange& B)
 	{
 		return EnumHasAnyFlags(A.Aspects, B.Aspects)
 			&& RangesOverlap(A.FirstMip, A.NumMips, B.FirstMip, B.NumMips)
@@ -1104,12 +1104,7 @@ namespace Durin
 	bool FRHIResourceRange::Overlaps(const FRHIResourceRange& Other) const
 	{
 		if (Buffer) return Buffer == Other.Buffer;
-		return Texture == Other.Texture && TextureRangesOverlap(Range, Other.Range);
-	}
-
-	bool RHIValidation::FPendingSplit::Overlaps(const FRHITextureSubresourceRange& Other) const
-	{
-		return TextureRangesOverlap(Range, Other);
+		return Texture == Other.Texture && RHIValidation::TextureRangesOverlap(Range, Other.Range);
 	}
 
 	static auto ValidateBufferAccess(const FRHIResourceRange& Transition, ERHIAccess Before, ERHIAccess After) -> std::expected<void, ERHIBufferTransitionError>

@@ -1054,7 +1054,7 @@ its queue at the first unconsumed operation while other queues advance.
 A transition signal resumes the matching consumer. Resource edges use
 the same logical fence as pure execution edges. Its first Begin captures
 the backing and exact ranges for every participant. Each acquire checks
-the captured split markers after the wait. A native completion observation
+the corresponding pipeline states after the wait. A native completion observation
 cannot satisfy that wait. See [Vulkan handoffs](RHIResourceTransitions.md#boundary-and-follow-ups).
 
 A sealed native submission checks for missing producers and cycles.
