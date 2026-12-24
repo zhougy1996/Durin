@@ -7,12 +7,15 @@
 
 namespace Durin::RendererPrivate
 {
-	using FGraphicsMinimalPipelineStateId = std::shared_ptr<const FGraphicsMinimalPipelineState>;
+	// A command or recording cache borrows from its pass or a scene-owned draw.
+	// Never retain this ID past recording or use the address as a persistent key.
+	using FGraphicsMinimalPipelineStateId = const FGraphicsMinimalPipelineState*;
+	static_assert(sizeof(FGraphicsMinimalPipelineStateId) == sizeof(void*) && std::is_trivially_copyable_v<FGraphicsMinimalPipelineStateId>);
 
-	// A single setup writer interns immutable state for its own pass.
-	using FGraphicsMinimalPipelineStateSet = std::unordered_multimap<size_t, FGraphicsMinimalPipelineStateId>;
+	// One setup writer. Node addresses survive rehash. No erasure before pass destruction.
+	using FGraphicsMinimalPipelineStateSet = std::unordered_multimap<size_t, const FGraphicsMinimalPipelineState>;
 	auto GetMinimalPipelineStateHash(const FMinimalPipelineResources& State) -> size_t;
-	auto MatchesPipelineState(const FGraphicsMinimalPipelineStateId& A, const FGraphicsMinimalPipelineStateId& B) -> bool;
+	auto MatchesPipelineState(FGraphicsMinimalPipelineStateId A, FGraphicsMinimalPipelineStateId B) -> bool;
 
 	// Retained material selection is independent of the native draw state.
 	struct FMeshDrawSelection
@@ -22,13 +25,16 @@ namespace Durin::RendererPrivate
 		EMeshPipelinePass Pass = EMeshPipelinePass::Forward;
 		auto operator==(const FMeshDrawSelection&) const -> bool = default;
 	};
+	// Persistent publication and detached owners keep a strong reference. The index is weak.
+	using FGraphicsMinimalPipelineStateRef = std::shared_ptr<const FGraphicsMinimalPipelineState>;
 	struct FMeshDrawPipelineKey
 	{
-		FGraphicsMinimalPipelineStateId PipelineId;
+		FGraphicsMinimalPipelineStateRef State;
 		FMeshDrawSelection Selection;
 		auto operator==(const FMeshDrawPipelineKey&) const -> bool = default;
 	};
-	RENDERER_API auto GetPersistentPipelineStateId(const FGraphicsMinimalPipelineStateInitializer& State) -> FGraphicsMinimalPipelineStateId;
+	[[nodiscard]] RENDERER_API auto AcquirePersistentPipelineState(const FGraphicsMinimalPipelineStateInitializer& State)
+		-> FGraphicsMinimalPipelineStateRef;
 
 	// Only the processor can pair a shader map's selected stages with a pass.
 	// Raster state and attachments are resolved separately for each variant.

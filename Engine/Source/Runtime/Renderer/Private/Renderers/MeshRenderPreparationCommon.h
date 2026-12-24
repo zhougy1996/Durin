@@ -33,19 +33,7 @@ namespace Durin
 		struct FMeshDrawCommandPassStats;
 		struct FMeshDrawShaderBindings;
 		struct FMeshDrawCommand;
-
-		// Draw location inside one scene and pass. Indices may recur after mutation.
-		// Never use a location to establish that a primitive still owns the draw.
-		struct FCachedMeshDrawCommandInfo
-		{
-			int32 CommandIndex = INDEX_NONE;
-			int32 StateBucketId = INDEX_NONE;
-			EMeshPipelinePass MeshPass = EMeshPipelinePass::Forward;
-			explicit operator bool() const { return CommandIndex != INDEX_NONE; }
-			auto operator==(const FCachedMeshDrawCommandInfo&) const -> bool = default;
-		};
 	}
-
 
 	class FRHICommandList;
 	class FRHIParallelRenderPassInfo;
@@ -65,14 +53,15 @@ namespace Durin
 		uint16 Stride = 0;
 		auto operator==(const FMeshDrawVertexStream&) const -> bool = default;
 	};
-	// One uninterrupted recording span; reset after foreign RHI state changes.
+	// Borrow only for an uninterrupted recording span. Reset before releasing
+	// any contributing pass or scene draw, or after foreign RHI state changes.
 	struct FMeshDrawCommandStateCache
 	{
 		RENDERER_API auto SelectInstanceIdUniform(FRHICommandList& Commands, TRDGUniformBufferRef<FInstanceIdShaderParameters> Ids) -> bool;
 		uint32 DrawCalls = 0;
 		const FRHICommandList* CommandList = nullptr;
 		std::shared_ptr<const FRHIParallelRenderPassInfo> RenderPass;
-		RendererPrivate::FGraphicsMinimalPipelineStateId PipelineId;
+		RendererPrivate::FGraphicsMinimalPipelineStateId PipelineId = nullptr;
 		FShaderBindingState Vertex, Fragment;
 		std::vector<FMeshDrawVertexStream> VertexStreams;
 		FRHIBuffer* IndexBuffer = nullptr;

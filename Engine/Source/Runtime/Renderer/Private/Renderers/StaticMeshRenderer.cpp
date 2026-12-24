@@ -36,22 +36,6 @@
 namespace Durin
 {
 	using namespace RendererPrivate;
-	namespace
-	{
-		auto FinalizeExecution(
-			FMeshDrawCommandPassSet& ResolvedView,
-			size_t ExpectedDraws,
-			bool bExpectAllDraws = true
-		) -> void
-		{
-			const auto& Observations = ResolvedView.Observations;
-			check(
-				Observations.AttemptedDraws
-				== Observations.SuccessfulDraws + Observations.RejectedDraws
-			);
-			check(!bExpectAllDraws || Observations.AttemptedDraws == ExpectedDraws);
-		}
-	}
 
 	auto FStaticMeshRenderer::RecordShadow(FRHICommandList& CommandList,
 		FMeshDrawCommandPassSet& ResolvedView, const FInstanceCullingDrawParams& PassParameters) -> void
@@ -241,7 +225,10 @@ namespace Durin
 		{
 			require(Context->Current && !Command.bFinalized && Command.bCached && !Command.CachedPipelineId);
 			Command.bFinalized = true;
-			Context->Current->Relevances[Input.StaticMeshIndex].CommandInfosMask |= MeshPassMask(Input.ShaderBindings.GetSelection().Pass);
+			auto& Mask = Context->Current->Relevances[Input.StaticMeshIndex].CommandInfosMask;
+			const auto Bit = MeshPassMask(Input.ShaderBindings.GetSelection().Pass);
+			require(!(Mask & Bit));
+			Mask |= Bit;
 			Context->Entries.emplace_back(Context->Current, FCachedMeshDrawCommandStorage::MakeKey(
 				{Context->Current->List, Input.StaticMeshIndex}, Input.Proxy,
 				{.Selection = Input.ShaderBindings.GetSelection()}, Input.Material.Uniform.Buffer),
@@ -254,7 +241,8 @@ namespace Durin
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PublishStaticMeshCommands");
 			// Neighboring primitives often share a pipeline. A variant is only a
 			// lookup hint. Reuse still requires the complete initializer to match.
-			std::array<FGraphicsMinimalPipelineStateId, MeshPassSlotCount> LastPipelines{};
+			// A later range can retire a previous source before the next lookup.
+			std::array<FGraphicsMinimalPipelineStateRef, MeshPassSlotCount> LastPipelines{};
 			for (auto& Range : Contexts)
 			{
 				auto& Work = *Range.Context;
@@ -277,9 +265,8 @@ namespace Durin
 					if (Source.List->Meshes[Index].Binding != Mesh.Binding || Key.Pipeline.Selection.LayoutKey != Binding->GetLayoutKey()
 						|| Key.Pipeline.Selection.FactoryKey != Binding->GetFactoryKey()) continue;
 					auto& Last = LastPipelines[static_cast<size_t>(Key.Pipeline.Selection.Pass)];
-					if (!Last || !Last->Matches(Entry.Pipeline)) Last = GetPersistentPipelineStateId(Entry.Pipeline);
-					Key.Pipeline.PipelineId = Last;
-					if (Storage.FindCachedCommand(Key, *Owner, Binding)) continue;
+					if (!Last || !Last->Matches(Entry.Pipeline)) Last = AcquirePersistentPipelineState(Entry.Pipeline);
+					Key.Pipeline.State = Last;
 					Storage.Publish(std::move(Key), std::move(Entry.Command), *Owner, Binding, *Entry.Uniforms);
 				}
 			}
@@ -763,6 +750,7 @@ namespace Durin
 	) -> void
 	{
 		check(IsInRenderingThread());
-		FinalizeExecution(ResolvedView, ResolvedView.Observations.AttemptedDraws);
+		const auto& Observations = ResolvedView.Observations;
+		check(Observations.AttemptedDraws == Observations.SuccessfulDraws + Observations.RejectedDraws);
 	}
 } // namespace Durin

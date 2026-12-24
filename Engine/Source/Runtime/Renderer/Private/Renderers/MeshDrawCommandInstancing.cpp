@@ -102,7 +102,7 @@ namespace Durin::RendererPrivate
 		uint32 NumMeshDrawCommands, uint32 NumTasks, const FMeshDrawCommandOverrideArgs& OverrideArgs,
 		FMeshDrawCommandPassStats* Statistics) const
 	{
-		if (SetupTask.IsValid()) Set.Prerequisites.push_back(SetupTask);
+		if (SetupTask.IsValid() && !SetupTask.IsCompleted()) Set.Prerequisites.push_back(SetupTask);
 		struct FTaskOutput
 		{
 			FMeshDrawCommandPassResult Result;
@@ -145,6 +145,7 @@ namespace Durin::RendererPrivate
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Dispatch");
 		require(Set.GetCompletePass() && &Set.GetParentCommandList() == &Commands && Publish);
+		// Setup may have finished since RDG chose manual recording. Re-evaluate before allocating children.
 		const auto Count = GetMaxNumDraws();
 		const auto NumTasks = Set.GetTaskCount(Count);
 		if (NumTasks < 2)

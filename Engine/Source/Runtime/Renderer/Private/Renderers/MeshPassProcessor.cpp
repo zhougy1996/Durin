@@ -5,10 +5,8 @@
 #include "Renderers/MeshSelectionDiagnostics.h"
 #include "Rendering/MeshGeometryRecord.h"
 #include "Renderers/MeshVertexFactory.h"
-#include "SceneInfo.h"
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "RDG/RDGParameters.h"
-#include "Scene.h"
 
 #include "DynamicRHI.h"
 #include "CoreGlobals.h"
@@ -73,24 +71,24 @@ namespace Durin::RendererPrivate
 			^ static_cast<size_t>(State.PrimitiveTopology);
 	}
 
-	auto MatchesPipelineState(const FGraphicsMinimalPipelineStateId& A, const FGraphicsMinimalPipelineStateId& B) -> bool
+	auto MatchesPipelineState(FGraphicsMinimalPipelineStateId A, FGraphicsMinimalPipelineStateId B) -> bool
 	{
 		// Cached and dynamic commands in the same draw range can come from different tables.
 		return A == B || (A && B && A->Matches(*B));
 	}
 
-	auto FParallelMeshDrawCommandPass::GetPipelineStateId(const FGraphicsMinimalPipelineStateInitializer& Value) -> FGraphicsMinimalPipelineStateId
+	auto FParallelMeshDrawCommandPass::GetPipelineStateId(const FGraphicsMinimalPipelineStateInitializer& Value) & -> FGraphicsMinimalPipelineStateId
 	{
 		require(!bFinalized && RenderFrame == GRenderFrameCounterRenderThread);
 		auto& PassSet = MinimalPipelineStatePassSet;
 		const auto Hash = GetMinimalPipelineStateHash(Value);
 		const auto [First, End] = PassSet.equal_range(Hash);
 		for (auto It = First; It != End; ++It)
-			if (It->second->Matches(Value)) return It->second;
-		return PassSet.emplace(Hash, std::make_shared<const FGraphicsMinimalPipelineState>(Value))->second;
+			if (It->second.Matches(Value)) return &It->second;
+		return &PassSet.emplace(Hash, Value)->second;
 	}
 
-	auto GetPersistentPipelineStateId(const FGraphicsMinimalPipelineStateInitializer& Value) -> FGraphicsMinimalPipelineStateId
+	auto AcquirePersistentPipelineState(const FGraphicsMinimalPipelineStateInitializer& Value) -> FGraphicsMinimalPipelineStateRef
 	{
 		static std::mutex Mutex;
 		static std::unordered_multimap<size_t, std::weak_ptr<const FGraphicsMinimalPipelineState>> Entries;
@@ -114,219 +112,6 @@ namespace Durin::RendererPrivate
 		auto Identity = std::make_shared<const FGraphicsMinimalPipelineState>(Value);
 		Entries.emplace(Hash, Identity);
 		return Identity;
-	}
-	auto FCachedMeshDrawCommandStorage::MakeKey(FStaticMeshLocation Mesh, const FMaterialRenderProxy* Proxy,
-		FMeshDrawPipelineKey Pipeline, const FRHIResource* MaterialUniform) -> FKey
-	{
-		FKey Key;
-		Key.Mesh = std::move(Mesh);
-		Key.Bindings = {reinterpret_cast<uint64>(Proxy), reinterpret_cast<uint64>(MaterialUniform)};
-		Key.Pipeline = std::move(Pipeline);
-		return Key;
-	}
-	FCachedMeshDrawCommandStorage::~FCachedMeshDrawCommandStorage()
-	{
-		WaitForCacheMeshDrawCommandsTask();
-		if (IsInitialized()) ReleaseResource();
-		Reset();
-		for (auto* Source : Sources) Source->DrawLists = nullptr;
-	}
-	auto FCachedMeshDrawCommandStorage::Attach(FPrimitiveSceneInfo& Owner) -> void
-	{
-		if (Owner.DrawLists == this) return;
-		if (Owner.DrawLists) Owner.DrawLists->Detach(Owner);
-		Owner.DrawLists = this; Sources.insert(&Owner);
-	}
-	static auto AllocateCacheSlot(auto& Slots, std::vector<int32>& FreeSlots) -> int32
-	{
-		if (!FreeSlots.empty())
-		{
-			const int32 Index = FreeSlots.back();
-			FreeSlots.pop_back();
-			return Index;
-		}
-		require(Slots.size() < INT32_MAX);
-		Slots.emplace_back();
-		return static_cast<int32>(Slots.size() - 1);
-	}
-	auto FCachedMeshDrawCommandStorage::FindOrAddStateBucket(FStoredDraw&& Draw) -> int32
-	{
-		const auto Hash = Draw.Command.GetDynamicInstancingHash();
-		const auto [First, Last] = StateBucketLookup.equal_range(Hash);
-		for (auto It = First; It != Last; ++It)
-		{
-			auto& Bucket = *StateBuckets[It->second];
-			if (Bucket.Draw.Pipeline == Draw.Pipeline && Draw.Command.MatchesForDynamicInstancing(Bucket.Draw.Command))
-			{
-				++Bucket.Num;
-				return It->second;
-			}
-		}
-
-		const int32 Id = AllocateCacheSlot(StateBuckets, FreeStateBucketIds);
-		StateBuckets[Id] = std::make_unique<FStateBucket>(std::move(Draw), Hash, 1u);
-		StateBucketLookup.emplace(Hash, Id);
-		return Id;
-	}
-	auto FCachedMeshDrawCommandStorage::ReleaseStateBucket(int32 Id) -> void
-	{
-		auto& Bucket = StateBuckets[Id];
-		require(Bucket && Bucket->Num > 0);
-		if (--Bucket->Num != 0) return;
-
-		const auto [First, Last] = StateBucketLookup.equal_range(Bucket->Hash);
-		const auto Found = std::find_if(First, Last, [Id](const auto& Pair) { return Pair.second == Id; });
-		require(Found != Last);
-		StateBucketLookup.erase(Found);
-		Bucket.reset();
-		FreeStateBucketIds.push_back(Id);
-	}
-	auto FCachedMeshDrawCommandStorage::RemoveEntry(size_t Index) -> void
-	{
-		++RemovalSerial;
-		const int32 Id = Entries[Index]->Info.StateBucketId;
-		if (Id != INDEX_NONE) ReleaseStateBucket(Id);
-		Entries[Index].reset();
-	}
-	auto FCachedMeshDrawCommandStorage::RemovePrimitive(FPrimitiveSceneInfo& Owner) -> void
-	{
-		for (const int32 Index : Owner.StaticMeshCommandInfos)
-		{
-			if (Index == INDEX_NONE) continue;
-			RemoveEntry(Index);
-			FreeIndices.push_back(Index);
-		}
-		Owner.StaticMeshCommandInfos.clear();
-		std::ranges::fill(Owner.StaticMeshRelevances, FStaticMeshBatchRelevance{});
-	}
-	auto FCachedMeshDrawCommandStorage::BeginPublication(FPrimitiveSceneInfo& Owner,
-		std::vector<FStaticMeshBatchRelevance>&& Relevances) -> void
-	{
-		Attach(Owner);
-		if (!Owner.StaticMeshCommandInfos.empty()) RemovePrimitive(Owner);
-		size_t Count = 0;
-		for (auto& Mesh : Relevances)
-		{
-			Mesh.CommandInfosBase = static_cast<uint32>(Count);
-			Count += std::popcount(Mesh.CommandInfosMask);
-			require(Count <= INT32_MAX);
-		}
-		Owner.StaticMeshRelevances = std::move(Relevances);
-		Owner.StaticMeshCommandInfos.assign(Count, INDEX_NONE);
-	}
-	auto FCachedMeshDrawCommandStorage::Detach(FPrimitiveSceneInfo& Owner) -> void
-	{ RemovePrimitive(Owner); Sources.erase(&Owner); Owner.DrawLists = nullptr; }
-	auto FCachedMeshDrawCommandStorage::Reset() -> void
-	{
-		WaitForCacheMeshDrawCommandsTask();
-		for (auto* Source : Sources) RemovePrimitive(*Source);
-		require(StateBucketLookup.empty() && FreeStateBucketIds.size() == StateBuckets.size());
-		Entries.clear(); FreeIndices.clear();
-		StateBuckets.clear(); FreeStateBucketIds.clear();
-	}
-	auto FCachedMeshDrawCommandStorage::SelectStaticCommand(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
-		uint32 MeshIndex, EMeshPipelinePass Pass, const FVertexFactoryInputBinding* Input) const
-		-> FSelectedCommand
-	{
-		const auto* Entry = FindStaticEntry(Owner, &List, MeshIndex, Pass);
-		if (!Entry) return {};
-		if (Input && Entry->Input != Input) return {};
-		return {Entry->Info, &GetDraw(*Entry).Command};
-	}
-	auto FCachedMeshDrawCommandStorage::GetDraw(const FEntry& Entry) const -> const FStoredDraw&
-	{
-		return Entry.DirectDraw ? *Entry.DirectDraw : StateBuckets[Entry.Info.StateBucketId]->Draw;
-	}
-	auto FCachedMeshDrawCommandStorage::FindStaticEntry(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList* List,
-		uint32 MeshIndex, EMeshPipelinePass Pass) const -> const FEntry*
-	{
-		if (Pass >= EMeshPipelinePass::Num || !List || Owner.DrawLists != this || Owner.StaticMeshes.get() != List || MeshIndex >= Owner.StaticMeshRelevances.size())
-			return nullptr;
-		const auto& Relevance = Owner.StaticMeshRelevances[MeshIndex];
-		const int32 Offset = Relevance.GetStaticMeshCommandInfoIndex(Pass);
-		if (Offset == INDEX_NONE) return nullptr;
-		const int32 Index = Owner.StaticMeshCommandInfos[Offset];
-		if (Index < 0 || static_cast<size_t>(Index) >= Entries.size()) return nullptr;
-		const auto& Entry = Entries[Index];
-		if (!Entry || Entry->Info.CommandIndex != Index || Entry->Info.MeshPass != Pass)
-			return nullptr;
-		return Entry.get();
-	}
-	auto FCachedMeshDrawCommandStorage::Validate(const FEntry& Entry, const FVertexFactoryInputBinding* Binding,
-		const std::array<uint64, 2>& ExpectedBindings, const FMeshDrawPipelineKey& ExpectedPipeline) const -> FCachedMeshDrawCommandInfo
-	{
-		const auto& Draw = GetDraw(Entry);
-		if ((Binding && Entry.Input != Binding) || Entry.Bindings != ExpectedBindings
-			|| Draw.Pipeline != ExpectedPipeline) return {};
-		return Entry.Info;
-	}
-	auto FCachedMeshDrawCommandStorage::FindCachedCommand(const FKey& Key, const FPrimitiveSceneInfo& Owner,
-		const FVertexFactoryInputBinding* Input) const -> FCachedMeshDrawCommandInfo
-	{
-		const auto* Entry = FindStaticEntry(Owner, Key.Mesh.List.get(), Key.Mesh.MeshIndex, Key.Pipeline.Selection.Pass);
-		if (!Entry || !Key.Pipeline.PipelineId) return {};
-		return Validate(*Entry, Input, Key.Bindings, Key.Pipeline);
-	}
-	auto FCachedMeshDrawCommandStorage::Publish(FKey Key, FMeshDrawCommand Command, FPrimitiveSceneInfo& Owner,
-		const FVertexFactoryInputBinding* Input, FMeshMaterialUniforms Material) -> FCachedMeshDrawCommandInfo
-	{
-		require(Command.bFinalized && Command.bCached && !Command.CachedPipelineId && Key.Pipeline.PipelineId);
-		const auto& Mesh = Key.Mesh;
-		const auto Pass = Key.Pipeline.Selection.Pass;
-		if (Pass >= EMeshPipelinePass::Num || !Mesh.List || Mesh.List != Owner.StaticMeshes || Mesh.MeshIndex >= Owner.StaticMeshRelevances.size()) return {};
-		Attach(Owner);
-		if (IsInRenderingThread() && !IsInitialized()) InitResource(FRHICommandListImmediate::Get());
-		auto& Relevance = Owner.StaticMeshRelevances[Mesh.MeshIndex];
-		auto Offset = Relevance.GetStaticMeshCommandInfoIndex(Pass);
-		if (Offset == INDEX_NONE)
-		{
-			// Single-command insertions outside a full range publication.
-			Relevance.CommandInfosMask |= MeshPassMask(Pass);
-			Offset = Relevance.GetStaticMeshCommandInfoIndex(Pass);
-			Owner.StaticMeshCommandInfos.insert(Owner.StaticMeshCommandInfos.begin() + Offset, INDEX_NONE);
-			for (size_t Next = Mesh.MeshIndex + 1; Next < Owner.StaticMeshRelevances.size(); ++Next)
-				++Owner.StaticMeshRelevances[Next].CommandInfosBase;
-		}
-		auto& Index = Owner.StaticMeshCommandInfos[Offset];
-		if (Index == INDEX_NONE)
-			Index = AllocateCacheSlot(Entries, FreeIndices);
-		else
-			RemoveEntry(Index);
-		auto Entry = std::make_unique<FEntry>();
-		Entry->Info.CommandIndex = Index;
-		Entry->Info.MeshPass = Pass;
-		TraceMeshSelection(nullptr, Entry->Info.MeshPass, "static_publish");
-		FStoredDraw Draw{std::move(Key.Pipeline), std::move(Command)};
-		Draw.Command.CachedPipelineId = Draw.Pipeline.PipelineId;
-		const bool bShare = std::visit([](const auto& Args) { return Args.InstanceCount == 1; }, Draw.Command.DrawParameters)
-			&& std::ranges::none_of(Draw.Pipeline.PipelineId->VertexDeclaration->GetElements(),
-				[](const auto& Element) { return Element.InputRate == FRHIVertexElementIdentity::EInputRate::Instance; });
-		if (bShare)
-			Entry->Info.StateBucketId = FindOrAddStateBucket(std::move(Draw));
-		else
-			Entry->DirectDraw = std::make_unique<FStoredDraw>(std::move(Draw));
-		Entry->Bindings = Key.Bindings; Entry->Input = Input; Entry->Material = std::move(Material);
-		Entries[Index] = std::move(Entry);
-		return Entries[Index]->Info;
-	}
-	auto FCachedMeshDrawCommandStorage::ReleaseRHI() -> void { Reset(); }
-	auto FCachedMeshDrawCommandStorage::ReleaseRHIForAllResources() -> void
-	{
-		std::vector<FCachedMeshDrawCommandStorage*> Storages;
-		VisitInitializedRenderResources([&](FRenderResource& Resource) {
-			if (auto* Storage = dynamic_cast<FCachedMeshDrawCommandStorage*>(&Resource)) Storages.push_back(Storage);
-		});
-		for (auto* Storage : Storages) Storage->ReleaseResource();
-	}
-	auto FCachedMeshDrawCommandStorage::SynchronizeCachedMeshDrawCommands(bool bUpdateStaticMeshElements) -> void
-	{
-		VisitInitializedRenderResources([bUpdateStaticMeshElements](FRenderResource& Resource) {
-			if (auto* Storage = dynamic_cast<FCachedMeshDrawCommandStorage*>(&Resource))
-			{
-				Storage->WaitForCacheMeshDrawCommandsTask();
-				Storage->bNeedsStaticMeshElementUpdate |= bUpdateStaticMeshElements;
-			}
-		});
 	}
 	auto FParallelMeshDrawCommandPass::AddCachedMeshDrawCommand(const FMeshDrawCommand& Command,
 		std::optional<std::array<float, 3>> Bias, uint32 FirstInstanceInput) -> void
@@ -942,21 +727,6 @@ namespace Durin
 		return Entry ? *Entry : Empty;
 	}
 
-}
-
-namespace Durin
-{
-	auto FPrimitiveSceneInfo::RemoveCachedMeshDrawCommands() -> void
-	{
-		if (Scene) Scene->WaitForCacheMeshDrawCommandsTask();
-		++StaticMeshCommandRevision;
-		if (DrawLists) DrawLists->RemovePrimitive(*this);
-	}
-
-}
-
-namespace Durin
-{
 	void FInstanceCullingDrawParams::SetDirectInstanceIds(FRDGBuilder& Graph, FRDGBufferRef Buffer)
 	{
 		InstanceIds[Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Buffer)});

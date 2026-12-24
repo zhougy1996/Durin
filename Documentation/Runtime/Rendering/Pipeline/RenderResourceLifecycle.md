@@ -4,7 +4,7 @@ Summary: Define RenderCore resource state, deferred C++ cleanup, producer teardo
 
 Modules: RenderCore, Engine, Renderer, MonaImGui
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-24
 
 Scene-owned Primitive/Instance buffer mirrors, upload transactions and native
 recovery follow [Persistent GPU scene storage](../Scene/GPUScene.md).
@@ -119,15 +119,27 @@ buffers. HitProxy request storage owns temporary pipelines. Scene cache entries
 and hit-proxy requests retain their direct collection ranges. Cached
 `FMeshDrawCommand` values borrow these resources directly and
 store non-owning `FMeshDrawShaderBindings`. Each pass owns its dynamic commands by value.
-Scene cache state buckets own shared draws until their last source is removed.
-Each source entry owns its unshared draw directly.
-The scene cache handles cache-wide RHI invalidation. `FPrimitiveSceneInfo`
-keeps command slot locations. Primitive updates retire their
-entries before replacing sources. After static command updates, the view family
+The [scene cache](../Scene/GPUScene.md#cpu-dynamic-instancing) owns direct
+draws and shared buckets by pass. `FPrimitiveSceneInfo` owns each source's
+retained inputs. Removing a source releases its direct draw or drops its
+bucket reference before releasing those inputs. The last bucket reference
+retires the shared draw. Cache-wide RHI invalidation drains publication
+and removes all sources before releasing pages. After static command updates, the view family
 borrows scene commands through graph execution, including joined parallel tasks.
 Resource preparation and sky capture use the same published commands.
 The render thread completes these reads before another update can publish,
 retire or reset commands. Passes hold only borrowed pointers to cached commands.
+
+The minimal pipeline ID is a borrowed pointer. The destination pass owns
+dynamic and picking states. Each stored static draw retains its persistent
+state in the key. Command copies and recording caches cannot extend either
+lifetime. Scope a cache to one uninterrupted recording span inside all
+contributing owners. Reset it when switching command lists or render passes,
+after foreign state changes and before any owner retires. Address reuse
+cannot detect stale IDs. Base and shadow recording must finish even when
+statistics are disabled. Recorded RHI work retains the graphics request
+and resources needed for replay independently of these CPU states.
+
 Scene membership exclusively owns SceneInfo. Frame references resolve its persistent
 index/generation on the render thread and cannot extend its lifetime. Dynamic
 collectors retain immutable upload records and GPUScene leases independently;

@@ -29,7 +29,7 @@ namespace
     {
         Durin::RendererPrivate::FMeshDrawPipelineKey Pipeline;
         explicit FStoredCommandSource(Durin::RendererPrivate::EMeshPipelinePass Pass)
-            : Pipeline{Durin::RendererPrivate::GetPersistentPipelineStateId({{.VertexDeclaration = new FTestMeshDeclaration}}), {.Pass = Pass}} {}
+            : Pipeline{Durin::RendererPrivate::AcquirePersistentPipelineState({{.VertexDeclaration = new FTestMeshDeclaration}}), {.Pass = Pass}} {}
         auto Key(const Durin::FPrimitiveSceneInfo& Owner) const -> Durin::RendererPrivate::FCachedMeshDrawCommandStorage::FKey
         { return Durin::RendererPrivate::FCachedMeshDrawCommandStorage::MakeKey({Owner.GetStaticMeshes(), 0}, nullptr, Pipeline); }
         auto MakeCommand() const -> Durin::RendererPrivate::FMeshDrawCommand
@@ -201,7 +201,7 @@ TEST_F(FRendererSceneVulkanTests, StructuralMaterialPublicationInvalidatesOnlyPr
         ASSERT_TRUE(AfterRecreation);
         A->ReleaseRHI();
         EXPECT_FALSE(Select(0).Command); EXPECT_TRUE(Select(1).Command);
-        std::weak_ptr<const FGraphicsMinimalPipelineState> State = OtherKey.Pipeline.PipelineId;
+        std::weak_ptr<const FGraphicsMinimalPipelineState> State = OtherKey.Pipeline.State;
         OtherKey = {};
         Key = {};
         DrawSource.Pipeline = {};

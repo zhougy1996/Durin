@@ -11,6 +11,8 @@
 #include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "WaterRenderingTestSupport.h"
+#include "Renderers/ViewRenderTelemetry.h"
+#include "Renderers/RendererProfilingSamples.h"
 #include "CoreMinimal.h"
 #include "Materials/MaterialExpression.h"
 #include "CoreGlobals.h"
@@ -451,7 +453,68 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 		ASSERT_FALSE(HasFailure());
 		EXPECT_NE(SkyOnly.Pixels, SkyWithOverlay.Pixels);
 		EXPECT_EQ(SkyThroughWater.Pixels, SkyOnly.Pixels);
-		Render({}, BedOnly);
+		const bool PreviousSampling = IsRHIGPUTimingSamplingEnabled();
+		SetRHIGPUTimingSamplingEnabled(true);
+		auto Timing = RendererSamples::SortedTranslucency.Observe(+[](const FGPUTimingQueryRHIRef& Query) { EXPECT_TRUE(Query); });
+		Render({}, BedOnly, true);
+		Timing.Stop();
+		const bool Sampled = ShouldSampleRHIGPUTiming();
+		SetRHIGPUTimingSamplingEnabled(PreviousSampling);
+		const auto EmptyTranslucency = std::ranges::find(BedOnly.Graph.Passes, "Scene.Color", &FRDGPassCapture::Name);
+		ASSERT_NE(EmptyTranslucency, BedOnly.Graph.Passes.end());
+		if (Sampled)
+		{
+			EXPECT_LT(std::ranges::find(BedOnly.Graph.Passes, "Scene.Color.BeginTiming", &FRDGPassCapture::Name), EmptyTranslucency);
+			const auto End = std::ranges::find(BedOnly.Graph.Passes, "Scene.Color.EndTiming", &FRDGPassCapture::Name);
+			EXPECT_NE(End, BedOnly.Graph.Passes.end());
+			EXPECT_LT(EmptyTranslucency, End);
+		}
+		for (const auto Access : {ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::DepthStencilReadWrite})
+			EXPECT_TRUE(std::ranges::any_of(BedOnly.Graph.Parameters, [&](const auto& Parameter) {
+				return Parameter.PassDeclarationIndex == EmptyTranslucency->DeclarationIndex
+					&& Parameter.Access == Access && !Parameter.bDiscard && Parameter.bStore;
+			}));
+		// Withhold fragment variants independently to exercise rejection in the two dynamic processors.
+		for (const auto [Depth, Shading] : {std::pair{false, false}, {true, false}, {false, true}})
+		{
+			SCOPED_TRACE(std::format("depth={} shading={}", Depth, Shading));
+			auto Partial = std::make_shared<FMaterialShaderMap>(*AnimatedProgram);
+			auto& Entries = Partial->CompilationOutput.Entries;
+			for (size_t Index = Entries.size(); Index-- > 0;)
+			{
+				const auto& Name = Entries[Index].Shader.EntryPoint;
+				if ((!Depth && Name == "SingleLayerWaterDepthFragmentMain") || (!Shading && Name == "SingleLayerWaterFragmentMain"))
+				{
+					std::erase(Partial->RequiredEntries, Entries[Index].GetVariant());
+					Entries.erase(Entries.begin() + Index);
+					Partial->CompiledShaders.erase(Partial->CompiledShaders.begin() + Index);
+				}
+			}
+			ASSERT_TRUE(Partial->FinalizeContent());
+			ASSERT_TRUE(Partial->IsComplete(Partial->RequiredEntries));
+			auto Proxy = FMaterialRenderProxy::Create();
+			Testing::QueueTestShaderMap(*Proxy, Partial, AnimatedInput.StaticProperties);
+			FCapture Capture;
+			static FViewRenderTelemetry Observed;
+			Observed = {};
+			EnqueueRenderCommand("ObserveWater", [](FRHICommandListImmediate&) {
+				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Observed = Value; });
+			});
+			Render({.bFront = true, .bDynamicWater = true}, Capture, true, Proxy.get());
+			EnqueueRenderCommand("StopObservingWater", [](FRHICommandListImmediate&) { SetViewRenderTelemetrySink(nullptr); });
+			FlushRenderingCommands();
+			EXPECT_EQ(Observed.Deferred.HybridDeferredEnabledViews, 1u);
+			EXPECT_EQ(Observed.StaticMesh.ReceiverDynamicBuilds, Depth + Shading);
+			EXPECT_EQ(Observed.StaticMesh.StaticMeshResourceRejectedDraws, !Depth && !Shading ? 1u : 0u);
+			for (const auto* Name : {"Water.Snapshot", "Water.NearestDepth", "Water.Shading"})
+				EXPECT_EQ(std::ranges::find(Capture.Graph.Passes, Name, &FRDGPassCapture::Name) != Capture.Graph.Passes.end(),
+					Depth || Shading) << Name;
+			if (!Depth && !Shading)
+			{
+				EXPECT_EQ(Capture.Pixels, BedOnly.Pixels);
+				EXPECT_FALSE(std::ranges::any_of(Capture.Graph.Resources, [](const auto& R) { return R.Name.starts_with("Water."); }));
+			}
+		}
 		Render({.bOverlay = true}, NoWater, true);
 		Render({.bOverlay = true, .bFront = true, .bBack = true}, Front, true);
 		Render({.bOverlay = true, .bBack = true}, Back);

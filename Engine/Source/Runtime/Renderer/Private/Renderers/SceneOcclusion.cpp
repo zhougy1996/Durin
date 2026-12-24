@@ -225,15 +225,17 @@ namespace Durin
 	auto FHZBOcclusionFrame::BuildBatch(std::span<const FHZBRange> Ranges) const -> std::shared_ptr<FHZBBoundsBatch>
 	{
 		size_t Count = 0;
+		uint32 HistoryHits = 0;
 		for (const auto& Range : Ranges)
 		{
 			if (Range.bUntrustedDepth) return {};
 			Count = std::min<size_t>(MaxCandidates, Count + Range.Tests.size());
+			HistoryHits += Range.HistoryHits;
 		}
 		if (!Count) return {};
 		auto Batch = std::make_shared<FHZBBoundsBatch>();
 		Batch->Key = Key;
-		for (const auto& Range : Ranges) Batch->HistoryHits += Range.HistoryHits;
+		Batch->HistoryHits = HistoryHits;
 		Batch->Bounds.reserve(Count);
 		Batch->TestIndices.reserve(Count);
 		for (const auto& Range : Ranges)

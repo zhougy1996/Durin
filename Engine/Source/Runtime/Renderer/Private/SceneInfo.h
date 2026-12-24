@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RendererAPI.h"
+#include "Renderers/CachedMeshDrawCommandInfo.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "GPUScene.h"
 
@@ -47,11 +48,15 @@ namespace Durin
 		bool bLit = false;
 		bool bCanInstance = false;
 
+		auto GetCommandInfoOffset(uint64 PassBit) const -> int32
+		{
+			return static_cast<int32>(CommandInfosBase + std::popcount(CommandInfosMask & (PassBit - 1)));
+		}
+
 		auto GetStaticMeshCommandInfoIndex(RendererPrivate::EMeshPipelinePass Pass) const -> int32
 		{
 			const auto Bit = RendererPrivate::MeshPassMask(Pass);
-			if (!(CommandInfosMask & Bit)) return INDEX_NONE;
-			return static_cast<int32>(CommandInfosBase + std::popcount(CommandInfosMask & (Bit - 1)));
+			return (CommandInfosMask & Bit) ? GetCommandInfoOffset(Bit) : INDEX_NONE;
 		}
 	};
 
@@ -115,7 +120,7 @@ namespace Durin
 		RENDERER_API auto DetachFromScene() -> void;
 		RendererPrivate::FCachedMeshDrawCommandStorage* DrawLists = nullptr;
 		std::vector<FStaticMeshBatchRelevance> StaticMeshRelevances;
-		std::vector<int32> StaticMeshCommandInfos;
+		std::vector<RendererPrivate::FCachedMeshDrawCommandSource> StaticMeshCommandInfos;
 		FScene* Scene = nullptr;
 		auto UpdateWorldBounds() -> void;
 		// Dense scene order is independent of persistent GPUScene identity.

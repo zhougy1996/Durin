@@ -4,6 +4,7 @@
 #include "RDG/RDGParameters.h"
 
 #include "RendererAPI.h"
+#include "Renderers/CachedMeshDrawCommandInfo.h"
 
 #include "Renderers/MeshRenderPreparationCommon.h"
 #include "Renderers/MeshPipelineDescription.h"
@@ -110,11 +111,6 @@ namespace Durin
 	};
 
 	struct FSkyLightingGeneration;
-	struct FMeshMaterialUniforms
-	{
-		FRHIUniformBufferRange Uniform;
-		std::vector<FRHIUniformBufferRange> CollectionUniforms;
-	};
 
 	struct FMeshDrawCommandPassSet
 	{

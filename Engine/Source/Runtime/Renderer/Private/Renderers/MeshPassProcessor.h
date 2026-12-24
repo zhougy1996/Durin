@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "Containers/InlineAllocator.h"
+#include "Containers/PagedSparseArray.h"
+#include "Renderers/CachedMeshDrawCommandInfo.h"
 #include "Tasks/Task.h"
 #include "Renderers/MeshPassShaderBindings.h"
 #include "CoreGlobals.h"
@@ -102,7 +104,7 @@ namespace Durin::RendererPrivate
 		std::array<float, 3> DepthBias{};
 		bool bFinalized = false;
 		bool bCached = false;
-		FGraphicsMinimalPipelineStateId CachedPipelineId;
+		FGraphicsMinimalPipelineStateId CachedPipelineId = nullptr;
 		FMeshDrawShaderBindings VertexBindings, FragmentBindings;
 #if MESH_DRAW_COMMAND_DEBUG_DATA
 		FMeshDrawCommandDebugData DebugData;
@@ -192,15 +194,16 @@ namespace Durin::RendererPrivate
 		auto operator=(const FParallelMeshDrawCommandPass&) -> FParallelMeshDrawCommandPass& = delete;
 		auto GetPass() const -> EMeshPipelinePass { return Pass; }
 		// Setup writer only. Local commands and their copies are valid through this pass's recording.
-		RENDERER_API auto GetPipelineStateId(const FGraphicsMinimalPipelineStateInitializer& Value) -> FGraphicsMinimalPipelineStateId;
+		RENDERER_API auto GetPipelineStateId(const FGraphicsMinimalPipelineStateInitializer& Value) & -> FGraphicsMinimalPipelineStateId;
 		~FParallelMeshDrawCommandPass() { WaitForSetupTask(); }
 		auto GetSetupTask() const -> const Tasks::FTask& { return SetupTask; }
 		void WaitForSetupTask() const { if (SetupTask.IsValid() && !SetupTask.IsCompleted()) require(SetupTask.Wait()); }
-		// Instance compaction preserves the source array. While setup runs, only the upper bound is known.
+		// Scheduling must never join setup. Completion publishes the compacted command list,
+		// while Instances retains every admitted source for logical draw feedback.
 		auto GetMaxNumDraws() const -> uint32
 		{
-			if (!SetupTask.IsValid()) return static_cast<uint32>(VisibleMeshDrawCommands.size());
-			return SetupTask.IsCompleted() ? static_cast<uint32>(Instances.size()) : MaxNumDraws;
+			if (SetupTask.IsValid() && !SetupTask.IsCompleted()) return MaxNumDraws;
+			return static_cast<uint32>(VisibleMeshDrawCommands.size());
 		}
 		auto GetMeshDrawCommands() const -> std::span<const FVisibleMeshDrawCommand> { WaitForSetupTask(); return VisibleMeshDrawCommands; }
 		auto AddInstance(FMeshDrawInstance Instance) -> uint32
@@ -310,7 +313,7 @@ namespace Durin::RendererPrivate
 		FCachedMeshDrawCommandStorage(const FCachedMeshDrawCommandStorage&) = delete;
 		auto operator=(const FCachedMeshDrawCommandStorage&) -> FCachedMeshDrawCommandStorage& = delete;
 		RENDERER_API auto Attach(FPrimitiveSceneInfo& Owner) -> void;
-		auto BeginPublication(FPrimitiveSceneInfo& Owner, std::vector<FStaticMeshBatchRelevance>&& Relevances) -> void;
+		RENDERER_API auto BeginPublication(FPrimitiveSceneInfo& Owner, std::vector<FStaticMeshBatchRelevance>&& Relevances) -> void;
 		// Resolve membership by owner, current mesh list, mesh index and pass.
 		// The returned command address is stable through recording in this read phase.
 		// Reacquire after scene mutation, even when the indices compare equal.
@@ -330,7 +333,7 @@ namespace Durin::RendererPrivate
 		RENDERER_API auto RemovePrimitive(FPrimitiveSceneInfo& Owner) -> void;
 		RENDERER_API auto Detach(FPrimitiveSceneInfo& Owner) -> void;
 		RENDERER_API auto Reset() -> void;
-		auto Num() const -> size_t { return Entries.size() - FreeIndices.size(); }
+		auto Num() const -> size_t { return NumSources; }
 		auto GetRemovalSerial() const -> uint64 { return RemovalSerial; }
 		FRenderResourceGeneration Generation;
 	private:
@@ -348,27 +351,22 @@ namespace Durin::RendererPrivate
 			uint32 Hash;
 			uint32 Num;
 		};
-		struct FEntry
+		struct FCachedPassMeshDrawList
 		{
-			std::unique_ptr<FStoredDraw> DirectDraw;
-			FCachedMeshDrawCommandInfo Info;
-			std::array<uint64, 2> Bindings;
-			const FVertexFactoryInputBinding* Input = nullptr;
-			FMeshMaterialUniforms Material;
+			TPagedSparseArray<FStoredDraw> Commands;
+			TPagedSparseArray<FStateBucket> StateBuckets;
+			std::unordered_multimap<uint32, int32> StateBucketLookup;
+
+			auto FindOrAddStateBucket(FStoredDraw&& Draw) -> int32;
+			auto ReleaseStateBucket(int32 Id) -> void;
+			auto GetDraw(const FCachedMeshDrawCommandInfo& Info) const -> const FStoredDraw*;
 		};
-		auto GetDraw(const FEntry& Entry) const -> const FStoredDraw&;
-		auto Validate(const FEntry& Entry, const FVertexFactoryInputBinding* Binding,
-			const std::array<uint64, 2>& ExpectedBindings, const FMeshDrawPipelineKey& ExpectedPipeline) const -> FCachedMeshDrawCommandInfo;
-		auto FindOrAddStateBucket(FStoredDraw&& Draw) -> int32;
-		auto ReleaseStateBucket(int32 Id) -> void;
-		auto FindStaticEntry(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList* List,
-			uint32 MeshIndex, EMeshPipelinePass Pass) const -> const FEntry*;
-		auto RemoveEntry(size_t Index) -> void;
-		std::vector<std::unique_ptr<FStateBucket>> StateBuckets;
-		std::vector<int32> FreeStateBucketIds;
-		std::unordered_multimap<uint32, int32> StateBucketLookup;
-		std::vector<std::unique_ptr<FEntry>> Entries;
-		std::vector<int32> FreeIndices;
+		auto FindSource(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList* List,
+			uint32 MeshIndex, EMeshPipelinePass Pass, const FVertexFactoryInputBinding* Input) const
+			-> const FCachedMeshDrawCommandSource*;
+		auto RemoveCommand(const FCachedMeshDrawCommandInfo& Info) -> void;
+		std::array<std::optional<FCachedPassMeshDrawList>, MeshPassSlotCount> Passes;
+		size_t NumSources = 0;
 		std::unordered_set<FPrimitiveSceneInfo*> Sources;
 	};
 	// Contexts own build-scope destinations and remain alive across processor use.

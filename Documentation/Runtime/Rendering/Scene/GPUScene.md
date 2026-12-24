@@ -280,13 +280,13 @@ flat slot varyings. HitProxy retains its per-draw picking uniform.
 shader/layout/declaration, geometry, streams and bindings. The uint32
 `GetDynamicInstancingHash` only narrows candidates; full equality remains required.
 Wrapper addresses do not establish compatibility. Cached commands may share a
-storage-scoped state bucket and canonical command/pipeline, while every primitive
-retains independent `FCachedMeshDrawCommandInfo` invalidation metadata. Dynamic
+pass-local state bucket and canonical command/pipeline, while every primitive
+retains independent source records. Dynamic
 commands use effective-state comparison. Frame bindings, scene buffers and bias
 must also match. The view family keeps the scene cache read-only from the end of
 static command updates through culling and parallel recording.
 
-Each mesh draw command owns its `CachedPipelineId` and stable shader bindings.
+Each mesh draw command borrows its `CachedPipelineId` and carries stable shader bindings.
 The processor reads each selected element directly from `FMeshBatch` and
 applies its geometry, shadow bias and both shader stages' factory bindings.
 Each element can name a different material. A failed build never finalizes
@@ -350,9 +350,10 @@ borrows the canonical command and must validate the storage and removal
 serial before consuming it. Slot indices can be reused.
 
 Each `FParallelMeshDrawCommandPass` owns a `MinimalPipelineStatePassSet`.
-Only the pass's dynamic build writer inserts into it. The table holds one
-immutable minimal state per distinct value through recording. Commands
-retain their state directly, so readers never look up a mutable table.
+Only the pass's dynamic build writer inserts into it. Each node owns an
+immutable minimal state by value. Rehash preserves its address. No node
+is erased before pass destruction. Commands borrow a pointer to the
+state, so recording never looks up a mutable table.
 Dynamic hits and misses bypass the persistent ID mutex. Hit proxies use
 the same ownership through their local draw-list context.
 
@@ -365,14 +366,16 @@ graphics PSO cache and attachment selection remain independent.
 
 Static workers seal private commands with the initializer and no pipeline
 ID. Ordered publication validates the source and binding before reusing a
-neighboring state or querying the persistent table. `Publish` takes the key
+neighboring state or querying the persistent table. The merge retains the
+last state per pass across ranges that may replace earlier sources.
+`AcquirePersistentPipelineState` returns an owning reference. `Publish` takes the key
 by value, moves it into the stored draw and assigns the command ID from
 that owner. A bucket hit keeps its original draw. Independent preparation
 follows the same value contract.
 The persistent mutex serializes lookup through insertion. Weak entries
 do not prolong state lifetime.
 
-A pointer match proves identity. Different pointers can still denote
+A live pointer match proves identity. Different pointers can still denote
 equivalent cached and dynamic states. Instancing and the submission state
 cache compare effective values in that case. The instancing hash uses
 shader identities and topology for its pipeline component and resolves
@@ -388,16 +391,21 @@ the pass's declared targets. The graphics PSO key includes attachment formats,
 sample count, resolve presence and depth read-only state. Load and store actions
 and resource transitions belong to the render pass.
 
-The scene cache owns a table of state buckets. Each bucket stores one draw
-and counts the source entries that use it. Hash lookup narrows the candidates
-to compare for matching selection and draw state. Removing the last source
-erases the hash entry, destroys the bucket and makes its ID reusable.
-Commands ineligible for sharing live directly under their source entry
-with `StateBucketId == INDEX_NONE`. Both paths keep `CommandIndex` as the
-source slot for validation and invalidation.
+Each primitive owns a compact source array. The mesh relevance prefix
+and pass mask locate one record per candidate. Rejected candidates leave
+empty records. Each live source retains its own binding identity, input and
+material uniform ranges. `FindCachedCommand` also checks the binding keys
+and pipeline when validating a source.
 
-`FindCachedCommand` validates the owner, keys and optional input before returning
-the source metadata during publication.
+Each scene partitions both destinations by mesh pass. A live
+`FCachedMeshDrawCommandInfo` contains exactly one nonnegative index.
+Multi-instance draws and instance-rate streams use `CommandIndex` in
+the direct list. Other draws use `StateBucketId` in the bucket list.
+Hash lookup narrows the candidates. Sharing requires matching selection
+and full draw state, including `FirstInstance`. Each bucket counts its
+sources. Removing the last source erases the hash entry and destroys the
+bucket. Both lists reuse holes without moving other draws.
+
 Only batches published through `DrawStaticElements` can own scene command slots.
 Batches from `CollectMeshBatches` use frame-local commands even when they reference
 persistent GPUScene instance data. They remain eligible for instancing and culling.

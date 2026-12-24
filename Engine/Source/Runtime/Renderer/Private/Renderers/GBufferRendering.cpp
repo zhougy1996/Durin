@@ -145,6 +145,7 @@ namespace Durin
 		const auto& Clear = Inputs.View.ClearColor;
 		Raster.ColorClearValues[3] = FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
 		Raster.DepthStencilClearValue = FClearValueBinding(SceneDepthFar, 0u);
+		// Decide pass ownership now. Dispatch sizes the child lists at execution time.
 		Raster.bManualRenderPass = RendererPrivate::FMeshDrawRecordingPolicy{}.GetTaskCount(MeshPass.GetMaxNumDraws()) >= 2;
 		Raster.bAsyncRecording = Raster.bManualRenderPass;
 		const auto GBufferPass = Graph.AddRasterPass(RDG_EVENT_NAME(GBufferPassName), Parameters,

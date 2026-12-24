@@ -248,7 +248,10 @@ publication and checks successful draws on all six faces.
   The same [pass processor](../Scene/GPUScene.md) builds receiver, shadow,
   capture and picking commands from dynamic batches and uncached static
   elements. Resource resolution runs on the render thread before pass setup.
-  Water snapshot preparation requires final water pass eligibility. Sky capture
+  Water snapshot preparation can use the pending draw bound. Water graph
+  construction resolves depth and shading instance IDs before creating
+  textures. Either nonempty list keeps the full snapshot, coverage clear
+  and shading chain. Two empty lists skip the chain. Sky capture
   publishes pending scene commands even when it precedes the main view.
   Scene publication dependencies and graph recording protect borrowed inputs.
   Selection never queues a static update. Registration, changes to batches

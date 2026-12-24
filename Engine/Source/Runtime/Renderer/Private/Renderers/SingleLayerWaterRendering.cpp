@@ -198,7 +198,15 @@ namespace Durin
 		const auto& Meshes = Resolved.Receiver;
 		const auto& Draws = Meshes.Get(EMeshPipelinePass::SingleLayerWater);
 		const auto& DepthDraws = Meshes.Get(EMeshPipelinePass::SingleLayerWaterDepth);
-		if (!Resolved.WaterSnapshot || (!Draws.GetMaxNumDraws() && !DepthDraws.GetMaxNumDraws())) return true;
+		if (!Resolved.WaterSnapshot) return true;
+
+		// Preparation can see pending candidates. Resolve both ID streams at the water
+		// consumer before declaring snapshot textures. Either pass needs the full attachment chain.
+		auto Depth = Graph.AllocParameters<FWaterDepthParameters>();
+		auto Shading = Graph.AllocParameters<FWaterShadingParameters>();
+		if (!Meshes.UploadInstanceIds(Graph, {EMeshPipelinePass::SingleLayerWaterDepth}, Depth->InstanceCulling)
+			|| !Meshes.UploadInstanceIds(Graph, {EMeshPipelinePass::SingleLayerWater}, Shading->InstanceCulling)) return false;
+		if (Draws.GetMeshDrawCommands().empty() && DepthDraws.GetMeshDrawCommands().empty()) return true;
 
 		auto Texture = [&](const char* Name, EPixelFormat Format) {
 			return Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(Name, Extent.Width, Extent.Height, Format)
@@ -218,10 +226,8 @@ namespace Durin
 		(void)AddFullscreenPass(Graph, "Water.Snapshot", Snapshot,
 			Geometry, *Resolved.WaterSnapshot, View.ViewRect);
 
-		auto Depth = Graph.AllocParameters<FWaterDepthParameters>();
 		Depth->View = View.GetShaderParameters();
 		Depth->InstanceCulling.Scene = Resolved.SceneUniformBuffer;
-		if (!Meshes.UploadInstanceIds(Graph, {EMeshPipelinePass::SingleLayerWaterDepth}, Depth->InstanceCulling)) return false;
 		Depth->RenderTargets.DepthStencil = {Base.Depth, DepthRange};
 		Depth->RenderTargets[0] = {Coverage, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		(void)Graph.AddRasterPass(RDG_EVENT_NAME("Water.NearestDepth"), Depth,
@@ -232,10 +238,8 @@ namespace Durin
 					(void)Draw.SubmitDraw(Commands, &Cache, {.PassParameters = &P.InstanceCulling});
 			});
 
-		auto Shading = Graph.AllocParameters<FWaterShadingParameters>();
 		Shading->View = View.GetShaderParameters();
 		Shading->InstanceCulling.Scene = Resolved.SceneUniformBuffer;
-		if (!Meshes.UploadInstanceIds(Graph, {EMeshPipelinePass::SingleLayerWater}, Shading->InstanceCulling)) return false;
 		const auto Projection = Math::TransposeToFloat(View.ProjectionMatrix);
 		Shading->SingleLayerWater = Graph.CreateUniformBuffer(FSingleLayerWaterPassUniformParameters{
 			Graph.CreateSRV(BackgroundColor, ColorRange),

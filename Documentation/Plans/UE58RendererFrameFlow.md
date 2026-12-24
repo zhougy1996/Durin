@@ -23,9 +23,11 @@ and [P1-1](#stage-7-pipeline-construction-results) are complete. Dynamic
 passes assign local IDs. [P1-2](#stage-7-static-pipeline-ownership-results)
 establishes static owners and verifies recording retirement. [P1-3a](#stage-7-static-source-contracts-and-allocation-baseline)
 pins source identity, live indices and addresses. [P1-3b.1](#stage-7-paged-sparse-storage-results)
-provides tested Core storage. Next migrate primitive sources and both
-destinations together by pass in P1-3b.2.
-P1-3c switches command and recording readers to borrowed IDs.
+provides tested Core storage. [P1-3b.2](#stage-7-per-pass-static-storage-results)
+moved source records to primitives and both destinations into pass-local
+lists. [P1-3c](#stage-7-borrowed-pipeline-id-results) completed the
+ownership migration. [P2](#stage-7-recording-width-and-consumer-results)
+qualified recording width after compaction and measured the remaining waits.
 Final traces, consumer validation and platform gates remain open.
 
 ## Goal
@@ -2122,10 +2124,10 @@ counts operations. Wall time and recording width still need traces.
 3. [x] **P0-3. Probe by value before acquiring fixed states.** Use the
    same comparison for local lookup, persistent publication and instancing.
    [Verify hit, collision and concurrent miss behavior](#stage-7-minimal-pipeline-lookup-results).
-4. [ ] **P1. Move ownership before shrinking the ID.** Follow the
-   [ownership and migration gates](#stage-7-pipeline-id-ownership-and-migration).
-   Measure element payloads and command size before adopting inline storage.
-5. [ ] **P2. Qualify recording width.** UE schedules from a bound while
+4. [x] **P1. Move ownership before shrinking the ID.** Completed the
+   [ownership and migration gates](#stage-7-pipeline-id-ownership-and-migration)
+   and measured the pass nodes, stored draws and commands.
+5. [x] **P2. Qualify recording width.** UE schedules from a bound while
    setup can run and computes actual worker slices (`MeshDrawCommands.cpp:1395,1619–1630,1704,1806`).
    Keep pending bounds. Use final counts where already available without
    adding a wait or depending on today's ID upload join. Check both
@@ -2134,7 +2136,7 @@ counts operations. Wall time and recording width still need traces.
    eight lists. The replay used one source per receiver. Test rejection,
    0/1/64/65 draws, compaction, budgets, forced policies, clears, ordered
    publication and logical feedback counts.
-6. [ ] **P2. Finish independent cleanup and measurements.** Remove the
+6. [x] **P2. Finish independent cleanup and measurements.** Remove the
    attempted-count self-comparison (`StaticMeshRenderer.cpp:41–52,763–768`).
    Preserve successful plus rejected counts and independent GBuffer checks.
    Fold HZB hits into the capped range loop (`SceneOcclusion.cpp:225–240`).
@@ -2363,27 +2365,22 @@ detect reuse of a freed address.
    one initializer and selection. Removed synthetic binding constructors,
    pending state and implicit persistent lookup. Dynamic setup validates
    the destination pass and complete mask before one local lookup. Static
-   publication still resolves after source validation. Commands retain
-   owning IDs for now. See [P1-1 results](#stage-7-pipeline-construction-results).
+   publication still resolves after source validation. Commands retained
+   owning IDs in [P1-1](#stage-7-pipeline-construction-results).
 2. [x] **P1-2. Prove retirement before borrowing.** Move the publication
    key to each direct draw or shared bucket. [Verify last release, stale
    packets and delayed recording](#stage-7-static-pipeline-ownership-results).
 3. [x] **P1-3a. Pin the source and draw contracts.** Recorded the
    [allocation baseline and reader boundaries](#stage-7-static-source-contracts-and-allocation-baseline).
    Removed bare-index reads and tested growth, reuse and mixed eligibility.
-4. [ ] **P1-3b. Provide stable storage and migrate by pass.** Core storage
-   passed P1-3b.1. Move source data in one cutover
-   into primitive records. Partition direct draws and shared buckets by
-   pass. Migrate publication, selection, removal and consumers together.
-   Retain owning command IDs and rerun P1-2 lifetime and rendering checks.
-5. [ ] **P1-3c. Switch all command and recording readers together.**
-   Separate the strong publication key from the ID alias. Remove command
-   ownership and redundant temporary owners. Check rehash stability,
-   cross-scope collisions, bind counts, compaction, fallback and pixels.
-   Measure command, stored draw, pass-node and peak allocation sizes.
-   Recheck P0-3 counts and Release setup and recording time. Keep owning
-   IDs until every reader has a proven owner. No dual representation,
-   additional wait or compatibility lookup.
+4. [x] **P1-3b. Provide stable storage and migrate by pass.** Migrated
+   publication, selection and removal together. Retained owning command
+   IDs and reran the P1-2 lifetime and rendering checks.
+5. [x] **P1-3c. Switch all command and recording readers together.**
+   Separated the strong publication key from borrowed IDs. Verified
+   rehash stability, cross-scope collisions, bind counts, retirement,
+   compaction, fallback and pixels. Recorded allocation and Release
+   diagnostics without adding a wait or compatibility lookup.
 
 #### Stage 7 pipeline construction results
 
@@ -2449,8 +2446,8 @@ A failed group discards successful siblings. An exception unwinding an
 unsubmitted group drains its reader before pass destruction. This tests
 the recording group's cleanup. The public RDG execute boundary is
 `noexcept` and treats callback exceptions as fatal. No recovery path or
-production wait was added. P1-3c still needs to remove the command's strong
-reference and rerun these checks with the stored key as sole owner.
+production wait was added. [P1-3c](#stage-7-borrowed-pipeline-id-results)
+repeated these checks with the stored key as sole owner.
 
 **Validation.** Win64-Debug-DurinEditor passed 762 cases in
 `RendererSceneContractTests`, `StaticMeshRenderPreparationVulkanTests`,
@@ -2532,7 +2529,7 @@ counts against page count. Measure unused capacity for small passes.
 `IndirectArray.h:12,53-55` allocates per element. A vector of inline
 values would relocate live commands during growth.
 
-- [ ] **P1-3b.2. Renderer cutover**
+- [x] **P1-3b.2. Renderer cutover**
 
 Keep the bucket hash index separate from payload addresses. Rehash only
 the lookup metadata. Measure hash node costs independently and use one
@@ -2682,6 +2679,250 @@ pages and directory storage above the empty container. Calls are cumulative.
 
 Eight slots limit first-page slack to seven values while keeping 256
 values in 32 pages with ten directory allocations on this toolchain.
-The probe was removed. P1-3b.2 still needs actual per-pass occupancy,
-hash node and nested allocation measurements before choosing a final
-page size or claiming renderer savings.
+The probe was removed. See the renderer measurements below.
+
+#### Stage 7 per-pass static storage results
+
+P1-3b.2 on `6b64f0be5` plus this change. Checked the installed UE 5.8.2
+implementation in `D:/Programs/UE_5.8` at `PrimitiveSceneInfo.cpp:671-716,797-821`,
+`ScenePrivate.h:1651-1652` and `SceneVisibility.cpp:1296-1304`. Primitive
+membership now selects one pass-local destination. The scene owns both
+paged lists per pass and one hash index over bucket IDs. Empty passes
+construct no containers. Removed the global source and destination tables,
+free lists, per-entry heap objects and duplicate lookup at ordered merge.
+Workers reject a second candidate for the same mask bit. A single update
+acquires its destination before releasing the previous one. The stored key
+and command both retained pipeline references at this stage.
+
+The instancing hash masks `FirstInstance`. Stored draws now compare the
+complete arguments as well as the pipeline and instancing state. Two
+otherwise identical indexed draws starting at 17 and 23 exercise the
+collision in one pass. This keeps the canonical draw exact without changing
+view instancing eligibility. Tests also cover equal indices in different
+passes, a rejected middle offset, direct and bucket transitions, shared
+draws with independent uniform owners, invalid destinations and last release.
+
+**Win64 Debug allocation comparison**
+
+Repeated the [P1-3a workload](#stage-7-static-source-contracts-and-allocation-baseline)
+twice with the same counting boundaries. Each cell lists calls, requested
+bytes, retained bytes and peak live bytes. Both runs matched throughout.
+
+| Layout | Direct / buckets | Cold publish | Each refill of 86 sources |
+| --- | ---: | ---: | ---: |
+| Direct | 256 / 0 | 7474 / 246015 / 170583 / 170871 | 2322 / 40592 / 170583 / 170871 |
+| Shared | 0 / 8 | 6202 / 144079 / 53455 / 53807 | 1892 / 33712 / 53455 / 53807 |
+| Unique | 0 / 256 | 7732 / 263470 / 186886 / 187174 | 2408 / 42656 / 186886 / 187174 |
+| Mixed | 128 / 4 | 6842 / 196343 / 113351 / 113639 | 2107 / 37152 / 113351 / 113639 |
+
+Each Forward source vector has one slot. Removing every third primitive
+leaves 170 live sources. Direct retains 256 slots with 86 holes. Unique
+retains 256 bucket slots with 86 holes. Shared retains all eight buckets.
+Mixed retains 128 direct slots with 43 holes and four live buckets in eight
+slots. Each live bucket has one hash node. Unique refill requests 86 more
+allocations and 2064 more bytes than Direct, consistent with one 24 B
+node per new bucket. Removals and all twelve selection scans allocated
+nothing. Each refill returned to cold retained bytes. All tracked requests
+drained at teardown. No reallocation or tracking collisions occurred.
+Raw records are in `Build/Stage7P13b-alloc{1,2}.txt`. Keep eight slots
+per page for now. The mixed case leaves four unused bucket slots.
+This fixture excludes empty scene construction and GPU memory.
+
+**Win64 Release Vulkan diagnostic**
+
+Compared the pre-cutover renderer in `6b64f0be5` with this change on
+RTX 3090, Tracy disabled. Adapted
+`FMaterialCustomDataVulkanTests.StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping`
+temporarily. Two 192 × 192 views offset by 0.02, three depths (0.2, 3.7,
+7.2), six populated shadow cascades. The 1024-instance ISM uses dynamic
+collection, so it exercises recording but no static selection. Added a
+separate scene of 256 ordinary proxies using one tinted parameter material.
+Forced direct storage in one control by disabling sharing at publication.
+The other kept normal sharing. Each static run alternates unchanged frames
+and invalidating 86 primitives before submission. Omit 30 warmups and
+the final readback. Sum CPU scope durations across workers for ordered
+merge, static relevance selection and draw recording. These can overlap.
+
+| Layout and version | Dirty publish | Unchanged select | Dirty select | Unchanged record | Dirty record |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct before | 242.05 | 473.15 | 512.50 | 170.15 | 208.90 |
+| Direct after | 57.00 | 102.25 | 114.85 | 72.70 | 70.15 |
+| Shared before | 271.75 | 404.15 | 485.50 | 159.75 | 194.90 |
+| Shared after | 100.55 | 96.60 | 103.85 | 67.60 | 68.85 |
+
+Medians in µs over 60 frames per column. Unchanged frames did no
+publication. ISM recording medians over 120 frames were 123.6 and 112.7 µs
+before and after. The machine was not isolated and even unchanged work
+varied substantially between runs. **Do not infer a speedup.** Repeat
+under matched quiet conditions for performance acceptance.
+
+All 151 frame counter records matched per workload, including six nonempty
+shadow recordings and eight draw recordings per family. Final readbacks
+matched byte for byte. The direct and shared images also matched each
+other (63 colors). ISM produced 204 colors. Raw CSV and RGBA files in
+`Build/Stage7P13b/` use `prior-` and `color-` for the static comparison,
+`base-ism` and `new-ism` for the dynamic control. Discard the other static
+pilots because instance custom color was absent on ordinary proxies.
+Temporary probes and the forced storage override were removed.
+
+**Validation.** After probe removal, Win64 Release Editor passed the
+original unmodified Vulkan case (`20261224-224954-759654-11408-ctest.log`).
+Win64 Debug Editor passed 799 cases in `RendererSceneContractTests`,
+`StaticMeshRenderPreparationVulkanTests`, `RendererSceneVulkanTests`,
+`EditorGridVulkanTests`, `MeshPSOPrecacheVulkanTests`,
+`MaterialRenderingVulkanTests`, `RenderContractTests` and
+`RHICommandListTests` (`20261224-225134-548801-56272-ctest.log`), including
+the fixed-state factory and recording retirement contracts. Seven
+`MaterialCookTests` cases regenerated `Build/Stage7P13bCook`. Win64 Debug
+Game passed all nine `MaterialCookGameDrawTests` with this corpus
+(`20261224-222523-518066-36960-ctest.log`). The final Stage 7 cross-platform
+and whole-workspace gates remain open.
+
+#### Stage 7 borrowed pipeline ID results
+
+P1-3c on `9a6fcf2c4` plus this change. Rechecked UE 5.8.2
+`MeshPassProcessor.h:619-670` and `MeshPassProcessor.cpp:433-504,2007`.
+UE resolves packed IDs in local or persistent storage. Durin uses the
+[planned pointer representation](#stage-7-pipeline-id-ownership-and-migration)
+with the same owner boundaries. A local miss constructs the immutable
+state in the destination pass node. The persistent index remains weak.
+A stored key owns one reference per canonical draw. Ordered merge retains
+one neighboring reference per active pass because processing a later range
+can first retire an earlier source. Commands and recording caches own none.
+
+Forced a pass-set rehash after capturing a command. The original ID still
+matched, including after collisions. A distinct layout wrapper isolated the
+local lifetime in delayed and abandoned recordings. The static key and
+local node each retained their resource until recording publication,
+then released it before native replay. The existing joins cover this
+boundary with statistics disabled. Independently retained draws use
+explicit owners. Reusing an initializer in another pass creates a local
+identity there. Equivalent states still share runs and avoid redundant
+pipeline binds.
+
+**Win64 MSVC Debug allocation comparison**
+
+Temporary render-thread CRT instrumentation on
+`FGPUSceneTests.StaticSourcesSurviveGrowthHolesAndRepeatedPublication`.
+The command shrank from 280 to 272 B and the recording cache from 256
+to 248 B. The 40 B key plus command occupies 312 B per stored draw
+(previously 320 B). A bucket occupies 320 B (previously 328 B).
+The 96 B state now lives inside a 120 B node. Previously each 40 B
+node also required a 112 B shared allocation.
+
+| Workload | Calls before / after | Peak requested live bytes before / after |
+| --- | ---: | ---: |
+| 256 local states | 785 / 529 | 62470 / 54278 |
+| Direct | 7474 / 7474 | 170871 / 168823 |
+| Shared | 6202 / 6202 | 53807 / 53743 |
+| Unique | 7732 / 7732 | 187174 / 185126 |
+| Mixed | 6842 / 6842 | 113639 / 112551 |
+
+Local insertion used 256 colliding line widths. The second lookup sweep
+allocated nothing. Both runs retained 15319 B of tracked requests after
+pass teardown, including allocations outside the pass in the test RHI.
+Static workloads follow the [P1-3b.2 boundaries](#stage-7-per-pass-static-storage-results).
+Peak reduction tracks allocated slots including page slack. No static
+requests survived teardown. Raw records are in `Build/Stage7P13c-before.txt`
+and `Build/Stage7P13c-after.txt`.
+
+**Release replay and validation**
+
+Win64 Release Editor, Tracy off, RTX 3090. Reused the
+[P1-3b.2 workload](#stage-7-per-pass-static-storage-results) with identical
+timing probes and controls. Each block ran three processes per scene,
+30 warmups and 120 samples per process. Within each block the second
+round reversed scene order. The table gives ranges of run medians in
+µs for InitViews and summed draw recording scopes. Static samples mix
+unchanged frames and updates to every third primitive.
+
+| Scene | Borrowed first | Owning control | Borrowed repeat |
+| --- | ---: | ---: | ---: |
+| ISM InitViews | 67.2–71.0 | 67.5–73.0 | 66.2–69.35 |
+| ISM recording | 109.35–120.0 | 104.4–115.55 | 106.5–116.7 |
+| Direct InitViews | 582.1–1683.25 | 555.65–569.55 | 515.15–588.9 |
+| Direct recording | 83.5–158.5 | 74.35–77.1 | 61.7–77.9 |
+| Shared InitViews | 618.1–726.35 | 612.0–649.15 | 556.65–648.15 |
+| Shared recording | 70.75–101.65 | 69.1–79.65 | 73.85–78.6 |
+
+The initial direct recording increase did not persist on repeat. Keep
+the slow run in the comparison. The machine was not isolated, so these
+samples cannot establish a speedup or bound a regression. All 27 runs
+matched their scene's counter sequence over 151 frames and final RGBA
+readback. Raw files in `Build/Stage7P13c/` use `borrowed`, `repeat1`,
+`repeat2`, then `owning`, `owning1`, `owning2`, then `return`, `return1`,
+`return2`. The temporary probes and direct override were removed.
+
+Win64 Debug Editor passed all 799 cases in the same eight targets as
+P1-3b.2 (`20261224-225937-005003-46576-ctest.log`), including P0-3
+fixed-state requests, cross-table grouping and bind counts, compaction,
+fallback, material reload and owner retirement. Win64 Debug Game passed
+nine `MaterialCookGameDrawTests` (`20261224-230113-114275-46488-ctest.log`).
+The change affects CPU state ownership only, so the P1-3b.2 cooked corpus
+still applies. The original Release Vulkan case passed after probe removal
+(`20261224-231308-353001-51664-ctest.log`).
+
+#### Stage 7 recording width and consumer results
+
+2026-12-24, `8ab531d28` plus this change. Rechecked UE 5.8.2
+`MeshDrawCommands.cpp:1395,1619–1630,1704,1806`. GBuffer decides RDG
+pass ownership at declaration. Full-pass dispatch samples the command
+count again immediately before allocating children. Pending setup exposes
+the cached plus dynamic upper bound and gates the workers. Each worker
+slices the actual list after setup and finishes even an empty slice.
+Completed setup publishes the visible command count through the task's
+acquire read. Inline setup uses the same list. Neither scheduling read
+waits or requires ID upload. Already scheduled children are never resized.
+
+`CompletePassSizesRecordingAtDispatchAfterRejectionAndCompaction` replayed
+a manual raster pass after setup. At 64 commands per list, all rejected,
+one group and 64 groups recorded inline with one clear. 65 groups recorded
+two lists. Each nonempty case consumed 1,024 sources, reported 1,024
+successes and replayed one native draw per group in order. The test also
+caps width at one and at three with a one-command grain. The gated setup
+case covers early dispatch, empty child retirement and deferred publication.
+Material Vulkan tests compare forced serial and parallel output.
+
+Removed the tautological attempted-count check and kept the successful
+plus rejected invariant and independent GBuffer accounting. HZB reduction
+counts hits across all ranges even after the candidate cap. Water resource
+preparation can still speculate. Both existing water ID uploads now precede
+texture creation within the water consumer, bringing the shading join
+forward across snapshot and depth graph declaration. Vulkan tests with
+independently withheld fragment variants verified double rejection skips
+water textures and passes, while depth alone or shading alone retains the
+chain. Empty sorted translucency preserves color and depth loads, stores,
+hybrid statistics and the optional timing root.
+
+**Scheduling measurements.** Win64 Debug Editor, temporary probes removed.
+One view, 4,096 proxies, 512 point lights, five warmups and 51 samples per
+case in `RendererSceneVulkanTests`. Times in microseconds from launch
+through `ProcessRenderThreadTasks` include light completion. Each column
+reports its own distribution. Sparse used perspective culling and dense
+disabled frustum culling.
+
+| Visible | Launch median | FinishLightVisibility median / p95 | Total median / p95 |
+| ---: | ---: | ---: | ---: |
+| 32 | 853.1 | 0.4 / 0.9 | 1,921.3 / 2,570.6 |
+| 4,096 | 685.9 | 0.5 / 1.4 | 11,640.1 / 20,443.1 |
+
+Frustum reduction was still pending after light completion in all 102
+samples. The first probe incorrectly checked the auxiliary `SceneInfos`
+array. The reported run verified `Counts.VisiblePrimitives` instead.
+In `PendingChildPublishesAfterSubmitAndParentSuffixWaits`, delaying the
+second child with a requested 5 ms sleep produced first count reads of
+15,996 and 14,663 µs and repeat reads of 1.0 and 1.2 µs, all returning two.
+These two injected waits include OS scheduling. The probes establish
+where blocking occurs. They cannot estimate production speedup. Keep
+the dense relevance layout, light join and statistics scope pending
+representative Release traces.
+
+Win64 Debug Editor passed 233 cases across RendererSceneContractTests,
+StaticMeshRenderPreparationVulkanTests, RendererSceneVulkanTests,
+MaterialRenderingVulkanTests and WaterSurfaceRenderingVulkanTests
+(`20261224-233637-090002-43468-ctest.log`). After probe removal,
+RHICommandListTests passed 247 cases and RendererSceneVulkanTests
+passed 29 again (`20261224-233850-498471-57296-ctest.log` and
+`20261224-233942-116673-35720-ctest.log`).
+Win64 Debug Game passed all nine MaterialCookGameDrawTests against the
+unchanged P1-3b.2 cooked corpus (`20261224-234031-881044-19304-ctest.log`).

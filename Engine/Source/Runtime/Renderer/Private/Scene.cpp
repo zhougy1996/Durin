@@ -433,6 +433,13 @@ namespace Durin
 			.bHasStaticMeshes = bool(Info.GetStaticMeshes())};
 	}
 
+	auto FPrimitiveSceneInfo::RemoveCachedMeshDrawCommands() -> void
+	{
+		if (Scene) Scene->WaitForCacheMeshDrawCommandsTask();
+		++StaticMeshCommandRevision;
+		if (DrawLists) DrawLists->RemovePrimitive(*this);
+	}
+
 	auto FPrimitiveSceneInfo::AddStaticMeshes() -> void
 	{
 		struct FBatchingSPDI final : FStaticPrimitiveDrawInterface

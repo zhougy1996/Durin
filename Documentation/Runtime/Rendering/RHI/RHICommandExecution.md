@@ -115,8 +115,13 @@ types always use the same typed command representation:
   in insertion order even when later children publish first.
 
 Renderer mesh passes partition work through `FParallelCommandListSet` when eligible. A null set, unavailable scheduler or small
-draw range uses `Draw`. Full-pass dispatch estimates the child count from
-`GetMaxNumDraws` and adds the pass setup task to the recording prerequisites.
+draw range uses `Draw`. GBuffer chooses RDG pass ownership at declaration.
+Full-pass dispatch samples `GetMaxNumDraws` again before allocating children.
+Both reads use the candidate bound while setup runs and the visible command
+count after completion, without waiting. Logical feedback still counts every
+admitted source. A manual pass that drops below two tasks records inline,
+including attachment loads and clears for zero commands. Pending setup is
+a prerequisite of parallel recording.
 Workers partition the actual compacted list in visible-command order after
 setup. An empty range still finishes its child. Synchronous readers wait
 before accessing final ranges. Each recorder

@@ -4,7 +4,7 @@ Summary: Define static-mesh render data, scene proxies, materials, draw preparat
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-24
 
 SplineMesh is a distinct primitive/deformation domain that borrows these
 StaticMesh LOD resources and uses the same material/pass/LOD/lighting policy.
@@ -336,9 +336,12 @@ selection therefore do not invalidate primitive uploads.
 The render-thread `FMeshDrawCommand` cache retains command memory and borrowed
 RHI binding values and persistent minimal pipeline states. Dynamic passes
 intern their own states. Equivalent state from different tables can share
-an instanced run and reuse a pipeline binding. Source wrappers can expire. Scene-owned slots and command
-locations on `FPrimitiveSceneInfo`
-retire affected entries before replacing binding layouts. Same-layout material
+an instanced run and reuse a pipeline binding. Source wrappers can expire.
+
+The [scene cache](GPUScene.md#cpu-dynamic-instancing) resolves each
+primitive's source record to a pass-local direct draw or shared bucket.
+Binding layout changes retire affected commands before replacing the
+layout. Same-layout material
 resource changes update the stable Uniform table. Numeric material updates reuse logical Uniform buffers; scene transforms patch
 persistent scene records. Pass resources remain frame-local. The implementation and
 required lifetime/recording boundaries are specified in
@@ -346,7 +349,7 @@ required lifetime/recording boundaries are specified in
 Spline deformation uses dynamic commands. Parameter collections can use cached
 commands while their source buffers remain stable. Compatible Local opaque/masked commands can share cached state buckets and
 consecutive CPU-instanced submissions; see [GPUScene dynamic instancing](GPUScene.md#cpu-dynamic-instancing).
-Spline and sorted translucency retain individual commands. Staggered cascade
+Storage sharing leaves sorted translucent submissions separate. Staggered cascade
 updates remain outside this contract.
 
 View-local telemetry conserves visible candidates against prepared plus rejected
