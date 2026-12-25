@@ -3,6 +3,19 @@
 Repository entrypoint for agents. Read task-relevant guidance once; reread only
 when it changes or needed context is unavailable.
 
+## Engineering Priorities
+
+- Durin is in active development. Prioritize a coherent architecture over a
+  small diff. Before choosing an approach, identify which module should own
+  the behavior and which way dependencies should flow.
+- If a local fix would duplicate a rule or cross a module boundary in the
+  wrong direction, fix the underlying design and migrate affected callers.
+  Honor required compatibility and keep unrelated refactors separate.
+- As soon as an obstacle threatens the design, scope, or validation, list it
+  in a progress update with the evidence, impact, and recommended next step.
+  Flag any decision needed before adopting a workaround. Continue work that
+  does not depend on that decision.
+
 ## Task Routing
 
 - Start from the task and affected code. If guidance is unknown, search matching
