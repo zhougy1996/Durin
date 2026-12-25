@@ -198,7 +198,6 @@ namespace Durin::VulkanRHI
 
 		VULKANRHI_API auto GetHandle() const -> vk::Device;
 		auto GetRHI() const -> FVulkanDynamicRHI& { return *RHI; }
-		auto CreatePipelineCompileBackend() -> FRHIPipelineCompileBackend;
 
 		VULKANRHI_API auto GetGpu() const -> vk::PhysicalDevice;
 

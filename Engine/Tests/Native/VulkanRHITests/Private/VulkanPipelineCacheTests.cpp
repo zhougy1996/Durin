@@ -266,7 +266,7 @@ namespace Durin::VulkanRHI
 		}
 
 		static auto RejectGraphics(FVulkanPipelineManager& Manager, const FGraphicsPipelineStateInitializer& Input,
-			FGraphicsPipelineStateKey Key) -> TRefCountPtr<FVulkanGraphicsPipelineState>
+			const FGraphicsPipelineStateKey& Key) -> TRefCountPtr<FVulkanGraphicsPipelineState>
 		{
 			auto Dispatch = *Manager.PipelineDispatch;
 			Dispatch.vkCreateGraphicsPipelines = [](VkDevice, VkPipelineCache, uint32_t,
@@ -274,7 +274,7 @@ namespace Durin::VulkanRHI
 				return VK_ERROR_INVALID_SHADER_NV;
 			};
 			const TGuardValue<const VULKAN_HPP_DEFAULT_DISPATCHER_TYPE*> Override(Manager.PipelineDispatch, &Dispatch);
-			return Manager.GetOrCreateGraphicsPipelineState(Input, std::move(Key), "Reject");
+			return Manager.GetOrCreateGraphicsPipelineState(Input, Key, "Reject");
 		}
 
 		static auto ObserveLayout(FVulkanPipelineManager& Manager, const FVulkanGraphicsPipelineState& Pipeline)
@@ -286,7 +286,7 @@ namespace Durin::VulkanRHI
 
 		// Substitute only this fresh manager's compiler. Leave device-wide Vulkan dispatch intact.
 		static auto RejectCompute(FVulkanPipelineManager& Manager, const FComputePipelineStateInitializer& Input,
-			FComputePipelineStateKey Key) -> TRefCountPtr<FVulkanComputePipelineState>
+			const FComputePipelineStateKey& Key) -> TRefCountPtr<FVulkanComputePipelineState>
 		{
 			auto Dispatch = *Manager.PipelineDispatch;
 			Dispatch.vkCreateComputePipelines = [](VkDevice, VkPipelineCache, uint32_t,
@@ -294,7 +294,7 @@ namespace Durin::VulkanRHI
 				return VK_ERROR_INVALID_SHADER_NV;
 			};
 			const TGuardValue<const VULKAN_HPP_DEFAULT_DISPATCHER_TYPE*> Override(Manager.PipelineDispatch, &Dispatch);
-			return Manager.GetOrCreateComputePipelineState(Input, std::move(Key), "Reject");
+			return Manager.GetOrCreateComputePipelineState(Input, Key, "Reject");
 		}
 	};
 
@@ -989,14 +989,14 @@ namespace Durin::VulkanRHI
 						auto Key = BuildComputePipelineStateKey(C, GDynamicRHI->RHIGetCapabilities());
 						if (!Key)
 							throw std::runtime_error(std::string(ToString(Key.error())));
-						Result = Device->GetPipelineManager().GetOrCreateComputePipelineState(C, std::move(*Key), "BackgroundCompute");
+						Result = Device->GetPipelineManager().GetOrCreateComputePipelineState(C, *Key, "BackgroundCompute");
 					}
 					else
 					{
 						auto Key = BuildGraphicsPipelineStateKey(G, GDynamicRHI->RHIGetCapabilities());
 						if (!Key)
 							throw std::runtime_error(std::string(ToString(Key.error())));
-						Result = Device->GetPipelineManager().GetOrCreateGraphicsPipelineState(G, std::move(*Key), "BackgroundGraphics");
+						Result = Device->GetPipelineManager().GetOrCreateGraphicsPipelineState(G, *Key, "BackgroundGraphics");
 					}
 					return Result;
 				};

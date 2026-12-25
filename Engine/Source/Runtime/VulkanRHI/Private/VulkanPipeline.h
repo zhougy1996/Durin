@@ -134,13 +134,13 @@ namespace Durin::VulkanRHI
 		FVulkanPipelineManager(FVulkanDevice& InDevice);
 		~FVulkanPipelineManager();
 
-		auto FindGraphicsPipelineState(const FGraphicsPipelineStateKey& Key) -> FGraphicsPipelineStateRHIRef;
-		auto FindComputePipelineState(const FComputePipelineStateKey& Key) -> FComputePipelineStateRHIRef;
+		auto CreatePipelineCompileBackend() -> FRHIPipelineCompileBackend;
 		VULKANRHI_API auto GetOrCreateGraphicsPipelineState(const FGraphicsPipelineStateInitializer& Initializer,
-			FGraphicsPipelineStateKey Key, std::string_view DebugName)
+			const FGraphicsPipelineStateKey& Key, std::string_view DebugName,
+			EGraphicsPipelinePurpose Purpose = EGraphicsPipelinePurpose::Runtime)
 			-> TRefCountPtr<FVulkanGraphicsPipelineState>;
 		VULKANRHI_API auto GetOrCreateComputePipelineState(const FComputePipelineStateInitializer& Initializer,
-			FComputePipelineStateKey Key, std::string_view DebugName)
+			const FComputePipelineStateKey& Key, std::string_view DebugName)
 			-> TRefCountPtr<FVulkanComputePipelineState>;
 
 		// Frame maintenance never waits for an active native creator.
@@ -161,7 +161,6 @@ namespace Durin::VulkanRHI
 			const TInitializer& Initializer, EGraphicsPipelinePurpose Purpose = EGraphicsPipelinePurpose::Runtime);
 		auto LRUTouch(FVulkanGraphicsPipelineState& State) -> std::shared_ptr<FVulkanGraphicsGeneration>;
 		friend class FVulkanGraphicsPipelineState;
-		friend class FVulkanDevice;
 
 		auto InitializeDriverPipelineCache() -> void;
 		auto SaveDriverPipelineCache() -> void;

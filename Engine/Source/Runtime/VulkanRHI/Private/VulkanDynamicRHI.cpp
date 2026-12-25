@@ -9,6 +9,7 @@
 #include "VulkanQueue.h"
 #include "VulkanExtensions.h"
 #include "VulkanDevice.h"
+#include "VulkanPipeline.h"
 #include "VulkanTransferArena.h"
 #include "VulkanGPUTiming.h"
 #include "VulkanDiagnostics.h"
@@ -136,7 +137,7 @@ namespace Durin::VulkanRHI
 		CapabilityCandidate.GPUTimestampNanosecondsPerTick =
 			CapabilityCandidate.bSupportsGPUTimestamps ? TimestampPeriod : 0.0;
 		PublishCapabilities(std::move(CapabilityCandidate));
-		InitializePipelineStateCache(*RHIGetCapabilities(), Device->CreatePipelineCompileBackend());
+		InitializePipelineStateCache(*RHIGetCapabilities(), Device->GetPipelineManager().CreatePipelineCompileBackend());
 	}
 
 	auto FVulkanDynamicRHI::IsInstanceExtensionEnabled(const char* ExtensionName) const -> bool
