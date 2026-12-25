@@ -25,8 +25,10 @@ establishes static owners and verifies recording retirement. [P1-3a](#stage-7-st
 pins source identity, live indices and addresses. [P1-3b.1](#stage-7-paged-sparse-storage-results)
 provides tested Core storage. [P1-3b.2](#stage-7-per-pass-static-storage-results)
 moved source records to primitives and both destinations into pass-local
-lists. [P1-3c](#stage-7-borrowed-pipeline-id-results) completed the
-ownership migration. [P2](#stage-7-recording-width-and-consumer-results)
+lists. [P1-3c](#stage-7-borrowed-pipeline-id-results) established the
+recording lifetime. The [pipeline state audit](UE58MeshDrawPipelineState.md#stage-4-architecture-audit)
+replaced borrowed pointers with pass-relative local IDs and per-source
+persistent references. [P2](#stage-7-recording-width-and-consumer-results)
 qualified recording width after compaction and measured the remaining waits.
 The [Release frame traces](#stage-7-release-recording-and-uniform-admission)
 isolated contention in Vulkan uniform admission. The [matched instance
@@ -2299,6 +2301,12 @@ material corpus applicable. Release timing and platform gates remain open.
 
 #### Stage 7 pipeline ID ownership and migration
 
+The [mesh draw pipeline migration](UE58MeshDrawPipelineState.md#stage-4-store-commands-directly-and-qualify-the-migration-9d)
+supersedes the pointer decision below. Current draws carry packed IDs.
+Each destination pass supplies its own local set. Each published source
+holds one persistent table reference, including sources sharing a bucket.
+The recording join and resource lifetime boundaries still apply.
+
 2026-12-24, Durin `227b09fee` against UE **5.8.0 CL 53629095**.
 P1-1 makes the initializer reusable across destinations. Commands still
 hold strong references. P1-2 establishes the owners for P1-3 to replace
@@ -2819,6 +2827,9 @@ Game passed all nine `MaterialCookGameDrawTests` with this corpus
 and whole-workspace gates remain open.
 
 #### Stage 7 borrowed pipeline ID results
+
+Historical measurements for the pointer implementation. For current
+ownership see [CPU dynamic instancing](../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing).
 
 P1-3c on `9a6fcf2c4` plus this change. Rechecked UE 5.8.2
 `MeshPassProcessor.h:619-670` and `MeshPassProcessor.cpp:433-504,2007`.

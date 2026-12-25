@@ -2,7 +2,7 @@
 
 Summary: Define submission ownership, CPU preparation, resource resolution, graph execution and transactional output.
 Modules: Engine, Renderer, RenderCore, RHI
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-25
 
 ## Ownership Boundary
 
@@ -214,8 +214,11 @@ publication and checks successful draws on all six faces.
   and source release after the last conflicting reader, including abort.
   Holding a snapshot does not authorize stale submissions.
 - Keep material, geometry, pipeline resources and borrowed commands alive
-  through recording. Recording performs no shader/reflection work,
-  pipeline-cache lookup, material traversal or deformation allocation inside a pass.
+  through recording. Each destination pass owns one local mesh pipeline set.
+  Resolve local slots against that set and persistent slots against the
+  shared table. A recording cache crossing passes must include the local
+  set in its bind decision. Recording performs no pipeline-cache search, minimal-state interning,
+  shader/reflection work, material traversal or deformation allocation inside a pass.
 - Once per view family, before collecting any receiver or shadow view, the
   scene drains newly registered and dirty ordinary static meshes. It traverses each primitive's submitted
   static batches, including those of hidden primitives, and caches solid

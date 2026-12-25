@@ -6,6 +6,7 @@
 #include "Console/ConsoleCommand.h"
 #include "CoreGlobals.h"
 #include "Resources/RendererResources.h"
+#include "Renderers/GraphicsMinimalPipelineState.h"
 #include "Renderers/MaterialPSOPrecacheCollector.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RHICapabilities.h"
@@ -154,6 +155,7 @@ namespace Durin
 		if (!State)
 		{
 			requiref(FScene::GetAllocatedSceneCount() == 0, "Renderer shutdown found scenes that were not deleted after Release.");
+			RendererPrivate::ShutdownPersistentPipelineTable();
 			return;
 		}
 		State->Resources.Coordinator.Stop();
@@ -174,6 +176,7 @@ namespace Durin
 		);
 		FlushRenderingCommands();
 		requiref(FScene::GetAllocatedSceneCount() == 0, "Renderer shutdown found scenes that were not deleted after Release.");
+		RendererPrivate::ShutdownPersistentPipelineTable();
 		if (Outstanding != 0)
 			DURIN_WARN(
 				"Renderer shutdown released {} leaked persistent view state(s).",

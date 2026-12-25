@@ -209,7 +209,7 @@ namespace Durin
 				Cmd.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), 0.f, float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), 1.f);
 				for (const auto& Visible : CommandPass.GetMeshDrawCommands())
 				{
-					if (!Visible.SubmitDraw(Cmd, nullptr, {.PassParameters = &Params->InstanceCulling})) { bReady = false; return; }
+					if (!Visible.SubmitDraw(Cmd, CommandPass.GetPipelineStateSet(), nullptr, {.PassParameters = &Params->InstanceCulling})) { bReady = false; return; }
 				}
 				if (Params->OverlayVertices.Binding.GetBuffer())
 				{

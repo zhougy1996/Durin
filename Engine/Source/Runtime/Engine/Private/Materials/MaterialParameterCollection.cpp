@@ -23,6 +23,12 @@ namespace Durin
 		std::unordered_map<FGuid, FCollectionDefault> CollectionDefaults;
 	}
 
+	auto OnDefaultCollectionBindingChanged() -> TMulticastDelegate<void(FGuid)>&
+	{
+		static TMulticastDelegate<void(FGuid)> Changed;
+		return Changed;
+	}
+
 	void DMaterialParameterCollection::UpdateDefaultResource()
 	{
 		auto Layout = BuildLayout();
@@ -37,6 +43,10 @@ namespace Durin
 		EnqueueRenderCommand("UpdateCollectionDefault", [Entry = std::move(Entry)](FRHICommandListImmediate& Commands) mutable {
 			FRDGBuilder::WaitForAsyncExecuteTask();
 			const auto Id = Entry.Layout.CollectionId;
+			const auto Previous = CollectionDefaults.find(Id);
+			if (Previous == CollectionDefaults.end() || Previous->second.Uniform != Entry.Uniform
+				|| !Previous->second.Layout.HasCompatibleSchema(Entry.Layout))
+				OnDefaultCollectionBindingChanged().Broadcast(Id);
 			const auto& Payload = Entry.Layout.DefaultPayload;
 			if (!Payload.empty()) Entry.Uniform->Update(Commands, Payload);
 			CollectionDefaults[Id] = std::move(Entry);
@@ -68,7 +78,9 @@ namespace Durin
 		{
 			auto Remove = [Id = CollectionId, Uniform = std::move(DefaultResource)] {
 				const auto It = CollectionDefaults.find(Id);
-				if (It != CollectionDefaults.end() && It->second.Uniform == Uniform) CollectionDefaults.erase(It);
+				if (It == CollectionDefaults.end() || It->second.Uniform != Uniform) return;
+				if (IsRenderingThreadRunning()) OnDefaultCollectionBindingChanged().Broadcast(Id);
+				CollectionDefaults.erase(It);
 			};
 			if (!IsRenderingThreadRunning()) Remove();
 			else EnqueueRenderCommand("RemoveCollectionDefault", [Remove = std::move(Remove)](FRHICommandListImmediate&) {

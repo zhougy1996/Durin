@@ -66,6 +66,10 @@ visibility tests are enabled and `UnCulled` otherwise. With tests disabled,
 setup supplies the final indirect counts and all lanes write ordered IDs
 without reading bounds, incrementing counters or requesting visibility readback. Both modes use the same graphics shaders and material bindings.
 
+Only adjacent commands sharing a valid state bucket can share an indirect
+argument across draws. A dynamically built draw keeps its own argument
+even when the next draw has identical geometry and shader bindings.
+
 Admission accepts whole groups within 65,536 candidates and 4 MiB of transient
 storage. The budget counts packed items, batch headers, visible IDs and indexed
 arguments separately from scene capacity. Unsupported or over-budget groups

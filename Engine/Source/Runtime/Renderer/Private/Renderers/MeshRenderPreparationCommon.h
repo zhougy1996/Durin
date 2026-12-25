@@ -1,8 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/GraphicsMinimalPipelineState.h"
 #include "Renderers/MeshDrawCommandMetadata.h"
-#include "Renderers/MeshPassShaderBindings.h"
 #include "RDG/RDGParameters.h"
 
 #include "Materials/MaterialRenderProxy.h"
@@ -13,6 +13,13 @@
 
 namespace Durin
 {
+	// Retained during parallel build or frame recording. Persistent commands borrow the bindings.
+	struct FMeshMaterialUniforms
+	{
+		FRHIUniformBufferRange Uniform;
+		std::vector<FRHIUniformBufferRange> CollectionUniforms;
+	};
+
 	enum class ERenderPreparationMode : uint8
 	{
 		Full,
@@ -53,14 +60,16 @@ namespace Durin
 	{
 		RENDERER_API auto SelectInstanceIdUniform(FRHICommandList& Commands, TRDGUniformBufferRef<FInstanceIdShaderParameters> Ids) -> bool;
 		uint32 DrawCalls = 0;
+		RendererPrivate::FGraphicsMinimalPipelineStateId PipelineId;
 		const FRHICommandList* CommandList = nullptr;
 		std::shared_ptr<const FRHIParallelRenderPassInfo> RenderPass;
-		RendererPrivate::FGraphicsMinimalPipelineStateId PipelineId = nullptr;
+		const RendererPrivate::FGraphicsMinimalPipelineStateSet* LocalPipelineSet = nullptr;
 		FShaderBindingState Vertex, Fragment;
 		std::vector<FMeshDrawVertexStream> VertexStreams;
 		FRHIBuffer* IndexBuffer = nullptr;
 		uint32 IndexBufferOffset = 0;
 		std::optional<std::array<float, 3>> DepthBias;
+		bool bDepthBiasEnabled = false;
 	};
 
 } // namespace Durin

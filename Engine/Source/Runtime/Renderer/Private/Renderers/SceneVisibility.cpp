@@ -226,6 +226,7 @@ namespace Durin
 		{
 			const RendererPrivate::FMeshDrawCommand* Command;
 			RendererPrivate::FMeshDrawInstance Instance;
+			int32 StateBucketId;
 		};
 		std::array<std::vector<FDraw>, RendererPrivate::MeshPassSlotCount> Commands;
 		std::weak_ptr<FGPUScene> GPUScene;
@@ -291,7 +292,7 @@ namespace Durin
 				const auto Type = static_cast<EMeshPipelinePass>(Slot);
 				auto& Pass = View.Get(Type);
 				for (auto& Draw : Selected)
-					Pass.AddCachedMeshDrawCommand(*Draw.Command, Bias, Pass.AddInstance(std::move(Draw.Instance)));
+					Pass.AddCachedMeshDrawCommand(*Draw.Command, Bias, Pass.AddInstance(std::move(Draw.Instance)), Draw.StateBucketId);
 			}
 		}
 		CommandPackets.clear();
@@ -351,8 +352,7 @@ namespace Durin
 						Packet.GPUScene = Scene.GPUScene;
 						Packet.Serial = Scene.GetCachedMeshDrawCommandRemovalSerial();
 					}
-					Instance.StateBucket = Selected.Source.StateBucketId;
-					Packet.Commands[static_cast<size_t>(Type)].push_back({Selected.Command, Instance});
+					Packet.Commands[static_cast<size_t>(Type)].push_back({Selected.Command, Instance, Selected.Source.StateBucketId});
 					return true;
 				};
 				bool Selected = AddCommandsForMesh(Pass);

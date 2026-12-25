@@ -104,61 +104,19 @@ namespace Durin::RendererPrivate
 				&& A.ArrayElement == B.ArrayElement && A.Type == B.Type && A.Offset == B.Offset && A.Size == B.Size && A.ResourceIndex == B.ResourceIndex;
 		});
 	}
-	auto GetMinimalPipelineStateHash(const FMinimalPipelineResources& State) -> size_t
-	{
-		return std::hash<FRHIShader*>{}(State.VertexShader)
-			^ (std::hash<FRHIShader*>{}(State.FragmentShader) << 1)
-			^ static_cast<size_t>(State.PrimitiveTopology);
-	}
-
-	auto MatchesPipelineState(FGraphicsMinimalPipelineStateId A, FGraphicsMinimalPipelineStateId B) -> bool
-	{
-		// Cached and dynamic commands in the same draw range can come from different tables.
-		return A == B || (A && B && A->Matches(*B));
-	}
 
 	auto FParallelMeshDrawCommandPass::GetPipelineStateId(const FGraphicsMinimalPipelineStateInitializer& Value) & -> FGraphicsMinimalPipelineStateId
 	{
 		require(!bFinalized && RenderFrame == GRenderFrameCounterRenderThread);
-		auto& PassSet = MinimalPipelineStatePassSet;
-		const auto Hash = GetMinimalPipelineStateHash(Value);
-		const auto [First, End] = PassSet.equal_range(Hash);
-		for (auto It = First; It != End; ++It)
-			if (It->second.Matches(Value)) return &It->second;
-		return &PassSet.emplace(Hash, Value)->second;
+		return MinimalPipelineStatePassSet.FindOrAdd(Value);
 	}
 
-	auto AcquirePersistentPipelineState(const FGraphicsMinimalPipelineStateInitializer& Value) -> FGraphicsMinimalPipelineStateRef
-	{
-		static std::mutex Mutex;
-		static std::unordered_multimap<size_t, std::weak_ptr<const FGraphicsMinimalPipelineState>> Entries;
-		static size_t NextCleanup = 128;
-		// Serialize the miss through insertion. Racing publishers must not acquire fixed states twice.
-		const auto Hash = GetMinimalPipelineStateHash(Value);
-		std::lock_guard Lock(Mutex);
-		const auto [First, End] = Entries.equal_range(Hash);
-		for (auto It = First; It != End;)
-		{
-			auto Existing = It->second.lock();
-			if (!Existing) It = Entries.erase(It);
-			else if (Existing->Matches(Value)) return Existing;
-			else ++It;
-		}
-		if (Entries.size() >= NextCleanup)
-		{
-			std::erase_if(Entries, [](const auto& Entry) { return Entry.second.expired(); });
-			NextCleanup = Entries.size() * 2 + 128;
-		}
-		auto Identity = std::make_shared<const FGraphicsMinimalPipelineState>(Value);
-		Entries.emplace(Hash, Identity);
-		return Identity;
-	}
 	auto FParallelMeshDrawCommandPass::AddCachedMeshDrawCommand(const FMeshDrawCommand& Command,
-		std::optional<std::array<float, 3>> Bias, uint32 FirstInstanceInput) -> void
+		std::optional<std::array<float, 3>> Bias, uint32 FirstInstanceInput, int32 StateBucketId) -> void
 	{
-		require(Command.bCached && Command.bFinalized && !SetupTask.IsValid() && !bFinalized);
+		require(Command.bCached && Command.bFinalized && !Command.CachedPipelineId.IsLocal() && !SetupTask.IsValid() && !bFinalized);
 		VisibleMeshDrawCommands.push_back({.Command = &Command, .DepthBias = Bias.value_or(Command.DepthBias),
-			.FirstInstanceInput = FirstInstanceInput});
+			.StateBucketId = StateBucketId, .FirstInstanceInput = FirstInstanceInput});
 	}
 	auto FDynamicPassMeshDrawListContext::AddCommand(FMeshDrawCommand& Initializer) -> FMeshDrawCommand&
 	{
@@ -170,7 +128,8 @@ namespace Durin::RendererPrivate
 	auto FDynamicPassMeshDrawListContext::FinalizeCommand(const FMeshDrawCommandBuildInput& Input, FMeshDrawCommand& Command) -> void
 	{
 		require(Pass.RenderFrame == GRenderFrameCounterRenderThread);
-		require(!Command.bFinalized && !Command.bCached && Command.CachedPipelineId);
+		require(!Command.bFinalized && !Command.bCached && Command.CachedPipelineId.IsLocal());
+		check(Command.CachedPipelineId.Resolve(&Pass.GetPipelineStateSet()));
 		Command.bFinalized = true;
 		require(!Pass.bFinalized);
 		Pass.VisibleMeshDrawCommands.push_back({.Command = &Command, .DepthBias = Command.DepthBias,
@@ -191,36 +150,46 @@ namespace Durin::RendererPrivate
 		IndirectArgs = {}; IndirectArgsOffset = 0;
 	}
 
-	auto FMeshDrawCommand::SubmitVisible(FRHICommandList& Commands,
+	auto FMeshDrawCommand::SubmitVisible(FRHICommandList& Commands, const FGraphicsMinimalPipelineStateSet& Pipelines,
 		const std::array<float, 3>& Bias,
 		FMeshDrawCommandStateCache* StateCache, const FMeshDrawCommandSceneArgs& SceneArgs) const -> bool
 	{
-		if (!bFinalized || !Commands.IsInsideRenderPass() || !CachedPipelineId
+		if (!bFinalized || !Commands.IsInsideRenderPass() || !CachedPipelineId || !VertexBindings
 			|| !std::ranges::all_of(Bias, [](float Value) { return std::isfinite(Value); })) return false;
 		FMeshDrawCommandStateCache Local;
 		auto& Cache = StateCache ? *StateCache : Local;
-		const auto& State = *CachedPipelineId;
-		if (!State.IsBound() || !VertexBindings) return false;
 		if (Cache.CommandList != &Commands || !Cache.RenderPass || &Cache.RenderPass->Info.RenderTargetLayout != Commands.GetActiveRenderTargetLayout())
 		{
 			Cache = {.DrawCalls = Cache.DrawCalls, .CommandList = &Commands, .RenderPass = Commands.GetActiveRenderPass()};
 		}
-		const bool bBind = !MatchesPipelineState(Cache.PipelineId, CachedPipelineId);
+		// A recording span can visit independent passes with identical local indices.
+		const auto* LocalSet = CachedPipelineId.IsLocal() ? &Pipelines : nullptr;
+		const bool bBind = Cache.PipelineId != CachedPipelineId || Cache.LocalPipelineSet != LocalSet;
 #if PSO_PRECACHING_VALIDATE
 		const bool bValidate = PSOPrecacheValidation::IsEnabled();
 #else
 		constexpr bool bValidate = false;
 #endif
 		std::optional<FGraphicsPipelineStateInitializer> Initializer;
-		if (bBind || bValidate)
+		const bool bNeedInitializer = bBind || bValidate;
+		// A live source pins the persistent slot throughout the recording span.
+		// A local draw must still prove it belongs to the supplied set on cache hits.
+		if (bNeedInitializer || CachedPipelineId.IsLocal())
 		{
-			Initializer.emplace(State.AsGraphicsPipelineStateInitializer());
-			Commands.ApplyCachedRenderTargets(*Initializer);
+			const auto* State = CachedPipelineId.Resolve(&Pipelines);
+			if (!State || !State->IsBound()) return false;
+			if (bNeedInitializer)
+			{
+				Initializer.emplace(State->AsGraphicsPipelineStateInitializer());
+				Commands.ApplyCachedRenderTargets(*Initializer);
+			}
 		}
 		if (bBind)
 		{
 			SetGraphicsPipelineState(Commands, *Initializer);
 			Cache.PipelineId = CachedPipelineId;
+			Cache.LocalPipelineSet = LocalSet;
+			Cache.bDepthBiasEnabled = Initializer->RasterizerState->GetInitializer().bEnableDepthBias;
 			Cache.Vertex.Shader = Cache.Fragment.Shader = nullptr;
 			Cache.Vertex.Parameters.clear(); Cache.Fragment.Parameters.clear();
 			Cache.DepthBias.reset();
@@ -255,7 +224,7 @@ namespace Durin::RendererPrivate
 			Commands.BindIndexBuffer(IndexBuffer, IndexBufferOffset);
 			Cache.IndexBuffer = IndexBuffer; Cache.IndexBufferOffset = IndexBufferOffset;
 		}
-		if (State.RasterizerState->GetInitializer().bEnableDepthBias && Cache.DepthBias != Bias)
+		if (Cache.bDepthBiasEnabled && Cache.DepthBias != Bias)
 		{ Commands.SetDepthBias(Bias[0], Bias[2], Bias[1]); Cache.DepthBias = Bias; }
 		const auto& Geometry = *this;
 		const auto ArgsBuffer = SceneArgs.IndirectArgsBuffer ? SceneArgs.IndirectArgsBuffer : IndirectArgs;

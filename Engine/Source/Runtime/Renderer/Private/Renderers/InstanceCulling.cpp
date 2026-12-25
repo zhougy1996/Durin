@@ -569,7 +569,7 @@ namespace Durin
 	}
 
 	auto FInstanceCullingContext::SubmitDrawCommands(std::span<const RendererPrivate::FVisibleMeshDrawCommand> VisibleMeshDrawCommands,
-		const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs, uint32 StartIndex, uint32 NumMeshDrawCommands,
+		const RendererPrivate::FGraphicsMinimalPipelineStateSet& Pipelines, const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs, uint32 StartIndex, uint32 NumMeshDrawCommands,
 		FRHICommandList& Commands, FMeshDrawCommandStateCache* StateCache, RendererPrivate::FMeshDrawCommandPassStats* Statistics) const -> RendererPrivate::FMeshDrawCommandPassResult
 	{
 		RendererPrivate::FMeshDrawCommandPassResult Result;
@@ -586,7 +586,7 @@ namespace Durin
 			const uint32 Before = Cache.DrawCalls;
 			auto Submit = [&]() -> bool {
 				if (Visible.InstanceIdStream == FInstanceCullingDrawParams::Visible && (!bDispatched || !OverrideArgs.PassParameters)) return false;
-				if (Index == InvalidArgument) return Visible.SubmitDraw(Commands, &Cache, {.PassParameters = OverrideArgs.PassParameters});
+				if (Index == InvalidArgument) return Visible.SubmitDraw(Commands, Pipelines, &Cache, {.PassParameters = OverrideArgs.PassParameters});
 				if (!bDispatched || !OverrideArgs.IndirectArgsBuffer || !OverrideArgs.PassParameters
 					|| !EnumHasAnyFlags(OverrideArgs.IndirectArgsBuffer->GetUsage(), EBufferUsageFlags::DrawIndirect)) return false;
 				const uint64 RelativeOffset = uint64(Index) * sizeof(FRHIDrawIndexedIndirectArguments);
@@ -598,7 +598,7 @@ namespace Durin
 				DrawArgs.InstanceIdByteOffset += GroupOffset;
 				DrawArgs.IndirectArgsByteOffset += RelativeOffset;
 				DrawArgs.IndirectArgsByteSize = sizeof(FRHIDrawIndexedIndirectArguments);
-				return Visible.SubmitDraw(Commands, &Cache, DrawArgs);
+				return Visible.SubmitDraw(Commands, Pipelines, &Cache, DrawArgs);
 			};
 			const bool Submitted = Submit();
 			Result.Record(Visible.NumSourceDraws, Submitted, Cache.DrawCalls - Before, Index != InvalidArgument);

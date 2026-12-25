@@ -4,7 +4,6 @@
 #include "RDG/RDGParameters.h"
 
 #include "RendererAPI.h"
-#include "Renderers/CachedMeshDrawCommandInfo.h"
 
 #include "Renderers/MeshRenderPreparationCommon.h"
 #include "Renderers/MeshPipelineDescription.h"

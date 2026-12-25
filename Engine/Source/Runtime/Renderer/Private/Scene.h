@@ -68,7 +68,7 @@ namespace Durin
 		// Visibility readers depend on the cache task and must never join it here.
 		// Borrowed until the next scene mutation. Reacquire even if the command index is reused.
 		RENDERER_API auto SelectStaticCommand(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
-			uint32 MeshIndex, RendererPrivate::EMeshPipelinePass Pass, const FVertexFactoryInputBinding* Input = nullptr) const
+			uint32 MeshIndex, RendererPrivate::EMeshPipelinePass Pass) const
 			-> RendererPrivate::FSelectedStaticCommand;
 		auto GetCachedMeshDrawCommandRemovalSerial() const -> uint64 { return CachedCommandRemovalSerial; }
 		std::shared_ptr<FGPUScene> GPUScene;
@@ -146,6 +146,7 @@ namespace Durin
 		auto Clear_RenderThread() -> void;
 		auto AttachPrimitive(FPrimitiveSceneInfo& Info) -> void;
 		auto CheckPrimitiveArrays() const -> void;
+		auto UnregisterPrimitiveScene() -> void;
 		auto DetachPrimitive(FPrimitiveSceneInfo& Info) -> void;
 		static auto InvalidateAllCachedMeshDrawCommands() -> void;
 		friend class RendererPrivate::FCachedPassMeshDrawListContextDeferred;
@@ -170,6 +171,7 @@ namespace Durin
 			std::shared_ptr<FUniformBuffer> Uniform;
 			bool bDirty = true;
 		};
+		auto InvalidateDefaultCollectionBindings(FGuid CollectionId) -> void;
 		auto InvalidateCollectionBindings(FGuid CollectionId) -> void;
 		void UpdateSceneUniformBuffers(FRHICommandListBase& Commands);
 		bool bCollectionsDirty = false;

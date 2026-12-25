@@ -17,7 +17,6 @@
 namespace Durin
 {
 	namespace RendererPrivate { class FCachedPassMeshDrawListContextDeferred; struct FCachedCommandTestAccess; }
-	class FVertexFactoryInputBinding;
 	class FScene;
 	struct FViewInfo;
 	class FSplineMeshSceneProxy;
@@ -123,7 +122,7 @@ namespace Durin
 		auto RequestStaticMeshUpdate() -> void;
 		RENDERER_API auto DetachFromScene() -> void;
 		std::vector<FStaticMeshBatchRelevance> StaticMeshRelevances;
-		std::vector<RendererPrivate::FCachedMeshDrawCommandSource> StaticMeshCommandInfos;
+		std::vector<RendererPrivate::FCachedMeshDrawCommandInfo> StaticMeshCommandInfos;
 		FScene* Scene = nullptr;
 		auto UpdateWorldBounds() -> void;
 		// Dense scene order is independent of persistent GPUScene identity.

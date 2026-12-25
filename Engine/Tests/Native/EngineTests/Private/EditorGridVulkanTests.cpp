@@ -1010,7 +1010,7 @@ namespace Durin
 				const auto Prepared = Resolve(Draws[0]);
 				if (!Prepared) return false;
 				RendererPrivate::FParallelMeshDrawCommandPass Pass(RendererPrivate::EMeshPipelinePass::GBuffer);
-				auto Initializer = Pass.GetPipelineStateId(Prepared.GetInitializer())->AsGraphicsPipelineStateInitializer();
+				auto Initializer = Pass.GetPipelineStateId(Prepared.GetInitializer()).Resolve(&Pass.GetPipelineStateSet())->AsGraphicsPipelineStateInitializer();
 				Initializer.SetRenderTargets(RenderTargetLayouts::MakeGBufferTargets());
 				auto PSO = PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, Initializer);
 				if (!PSO || PSO->Wait() != ERHIPipelineState::Ready) return false;

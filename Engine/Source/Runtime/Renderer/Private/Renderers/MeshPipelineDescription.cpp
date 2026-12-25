@@ -43,34 +43,6 @@ namespace Durin::RendererPrivate
 		return FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass).DescribeMeshDraw(State, Topology, BlendMode);
 	}
 
-	FGraphicsMinimalPipelineState::FGraphicsMinimalPipelineState(const FGraphicsMinimalPipelineStateInitializer& Value)
-		: FMinimalPipelineResources(Value)
-		, RasterizerState(RHICreateRasterizerState(Value.Rasterizer))
-		, DepthStencilState(RHICreateDepthStencilState(Value.Depth))
-		, BlendState(RHICreateBlendState(Value.ColorBlends))
-	{
-		require(RasterizerState && DepthStencilState && BlendState);
-	}
-
-	auto FGraphicsMinimalPipelineState::AsGraphicsPipelineStateInitializer() const -> FGraphicsPipelineStateInitializer
-	{
-		check(PipelineLayout);
-		return {.BoundShaders = {VertexShader, FragmentShader}, .VertexDeclaration = VertexDeclaration,
-			.PipelineLayout = *PipelineLayout, .RasterizerState = RasterizerState,
-			.MultisampleState = {.bEnableAlphaToCoverage = bEnableAlphaToCoverage},
-			.DepthStencilState = DepthStencilState, .BlendState = BlendState, .PrimitiveTopology = PrimitiveTopology};
-	}
-
-	auto FMinimalPipelineResources::MatchesResources(const FMinimalPipelineResources& Other) const -> bool
-	{
-		return VertexShader == Other.VertexShader && FragmentShader == Other.FragmentShader
-			&& PrimitiveTopology == Other.PrimitiveTopology && bEnableAlphaToCoverage == Other.bEnableAlphaToCoverage
-			&& (PipelineLayout == Other.PipelineLayout
-				|| (PipelineLayout && Other.PipelineLayout && *PipelineLayout == *Other.PipelineLayout))
-			&& (VertexDeclaration == Other.VertexDeclaration || (VertexDeclaration && Other.VertexDeclaration
-				&& VertexDeclaration->GetElements() == Other.VertexDeclaration->GetElements()));
-	}
-
 	auto FMeshPipelineDescription::MakeMinimalInitializer(FRHIShader* Vertex, FRHIShader* Fragment,
 		FRHIVertexDeclaration* Declaration, std::shared_ptr<const FPipelineLayoutDesc> Layout) const -> FGraphicsMinimalPipelineStateInitializer
 	{

@@ -2,6 +2,7 @@
 #include "DynamicRHI.h"
 #include "Engine/World.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialRenderTypes.h"
@@ -275,20 +276,29 @@ namespace Durin
 		return Range;
 	}
 
+	auto FScene::InvalidateDefaultCollectionBindings(FGuid CollectionId) -> void
+	{
+		if (!MaterialParameterCollections.contains(CollectionId)) InvalidateCollectionBindings(CollectionId);
+	}
+
 	auto FScene::InvalidateCollectionBindings(FGuid CollectionId) -> void
 	{
 		FRDGBuilder::WaitForAsyncExecuteTask();
-		// Advance the primitive revision even if the first build is still pending.
+		const auto UsesCollection = [CollectionId](const FMaterial* Material) {
+			if (!Material) return false;
+			const auto& Map = Material->GetRenderingThreadShaderMap();
+			if (!Map) return false;
+			const auto& Required = Map->GetUniformExpressionSet().CollectionLayouts;
+			return std::ranges::find(Required, CollectionId, &FMaterialParameterCollectionLayout::CollectionId) != Required.end();
+		};
+		// Pass selection can fall back after the batch captured its requested material.
+		const bool DefaultAffected = DefaultMaterial && UsesCollection(DefaultMaterial->GetMaterialNoFallback(GetFeatureLevel()));
 		for (auto* Primitive : Primitives)
 		{
 			const auto& List = Primitive->GetStaticMeshes();
 			if (!Primitive->GetScene() || !List) continue;
-			if (std::ranges::any_of(List->Meshes, [CollectionId](const FStaticMeshBatch& Mesh) {
-				if (!Mesh.MaterialInputs || !Mesh.MaterialInputs->Material) return false;
-				const auto& Map = Mesh.MaterialInputs->Material->GetRenderingThreadShaderMap();
-				if (!Map) return false;
-				const auto& Required = Map->GetUniformExpressionSet().CollectionLayouts;
-				return std::ranges::find(Required, CollectionId, &FMaterialParameterCollectionLayout::CollectionId) != Required.end();
+			if (DefaultAffected || std::ranges::any_of(List->Meshes, [&](const FStaticMeshBatch& Mesh) {
+				return Mesh.MaterialInputs && UsesCollection(Mesh.MaterialInputs->Material.get());
 			}))
 				Primitive->BeginDeferredUpdateStaticMeshes();
 		}
@@ -705,11 +715,21 @@ namespace Durin
 			DefaultMaterial = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(GetFeatureLevel());
 			if (DefaultMaterial) DefaultMaterial->AddSceneReference(*this);
 		}
-		if (Primitives.empty()) GScenesWithPrimitives.insert(this);
+		if (Primitives.empty())
+		{
+			GScenesWithPrimitives.insert(this);
+			OnDefaultCollectionBindingChanged().AddRaw(this, &FScene::InvalidateDefaultCollectionBindings);
+		}
 		Primitives.push_back(&Info);
 		PrimitiveBounds.push_back({FBoxSphereBounds(Info.GetWorldBounds())});
 		PrimitiveFlagsCompact.push_back(MakePrimitiveFlags(Info));
 		CheckPrimitiveArrays();
+	}
+
+	auto FScene::UnregisterPrimitiveScene() -> void
+	{
+		OnDefaultCollectionBindingChanged().RemoveAll(this);
+		GScenesWithPrimitives.erase(this);
 	}
 
 	auto FScene::DetachPrimitive(FPrimitiveSceneInfo& Info) -> void
@@ -729,7 +749,7 @@ namespace Durin
 		if (NumOcclusionFlagsReady == Primitives.size()) --NumOcclusionFlagsReady;
 		else NumOcclusionFlagsReady = std::min(NumOcclusionFlagsReady, static_cast<size_t>(Index));
 		Primitives.pop_back();
-		if (Primitives.empty()) GScenesWithPrimitives.erase(this);
+		if (Primitives.empty()) UnregisterPrimitiveScene();
 		if (Primitives.empty() && DefaultMaterial)
 		{
 			DefaultMaterial->RemoveSceneReference(*this);
@@ -969,6 +989,7 @@ namespace Durin
 		}
 		if (DefaultMaterial) DefaultMaterial->RemoveSceneReference(*this);
 		DefaultMaterial = {};
+		if (!Primitives.empty()) UnregisterPrimitiveScene();
 		Primitives.clear();
 		PrimitiveBounds.clear();
 		PrimitiveFlagsCompact.clear();
@@ -976,7 +997,6 @@ namespace Durin
 		RemovedPrimitives.clear();
 		PrimitiveInfosById.clear();
 		check(PrimitivesNeedingStaticMeshUpdate.empty());
-		GScenesWithPrimitives.erase(this);
 		GPUScene.reset();
 		Lights->Clear();
 		VolumetricClouds->Clear();

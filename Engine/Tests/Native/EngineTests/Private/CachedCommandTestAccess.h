@@ -13,11 +13,11 @@ namespace Durin::RendererPrivate
 			Owner.PrepareStaticMeshCommandInfos({{.CommandInfosMask = Mask}});
 		}
 
-		static auto Store(FPrimitiveSceneInfo& Owner, FMeshDrawPipelineKey Pipeline, FMeshDrawCommand Command,
-			const FVertexFactoryInputBinding* Input = nullptr, FMeshMaterialUniforms Material = {})
+		static auto Store(FPrimitiveSceneInfo& Owner, FGraphicsMinimalPipelineStateRef Pipeline,
+			FMeshDrawCommand Command, const FMeshDrawSelection& Selection = {})
 		{
 			return FCachedPassMeshDrawListContextDeferred::StoreCommand(Owner, 0,
-				std::move(Pipeline), std::move(Command), Input, std::move(Material));
+				std::move(Pipeline), Selection, std::move(Command));
 		}
 	};
 }

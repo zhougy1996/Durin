@@ -293,17 +293,22 @@ flat slot varyings. HitProxy retains its per-draw picking uniform.
 
 ## CPU Dynamic Instancing
 
-`FMeshDrawCommand::MatchesForDynamicInstancing` compares effective pipeline,
-shader/layout/declaration, geometry, streams and bindings. The uint32
-`GetDynamicInstancingHash` only narrows candidates; full equality remains required.
-Wrapper addresses do not establish compatibility. Cached commands may share a
-pass-local state bucket and canonical command/pipeline, while every primitive
-retains independent source records. Dynamic
-commands use effective-state comparison. Frame bindings, scene buffers and bias
-must also match. The view family keeps the scene cache read-only from the end of
-static command updates through culling and parallel recording.
+During static publication, `GetDynamicInstancingHash` narrows bucket
+candidates. `FMeshDrawCommand::MatchesForDynamicInstancing` checks the
+pipeline ID, full draw arguments, streams, bindings and bias. The bucket
+map also checks factory and layout. Visibility copies the selected
+`StateBucketId` to `FVisibleMeshDrawCommand`. The ID belongs to one scene
+and mesh pass. No command hashing or full comparison occurs during grouping.
 
-Each mesh draw command borrows its `CachedPipelineId` and carries stable shader bindings.
+Only adjacent eligible commands with the same valid bucket ID can merge.
+Per-view depth bias, base-pass category and culling eligibility must agree.
+A direct cached slot and every dynamically built command carry `INDEX_NONE`.
+Each remains a separate draw even when its pipeline and geometry match a
+neighbor. One draw can still represent many native instances.
+The view family keeps the scene cache read-only from the end of static
+command updates through culling and parallel recording.
+
+Each command carries a non-owning `CachedPipelineId` and stable shader bindings.
 The processor reads each selected element directly from `FMeshBatch` and
 applies its geometry, shadow bias and both shader stages' factory bindings.
 Each element can name a different material. A failed build never finalizes
@@ -356,24 +361,40 @@ mask, dynamic command construction queries the destination pass once.
 Local commands and copies stay within that pass's recording lifetime.
 A later pass builds its own commands from the retained inputs.
 
-Each direct entry or shared state bucket owns one stored draw. Its
-`FMeshDrawPipelineKey` retains native shaders, declaration, layout and
-fixed graphics state through command destruction. Static lookup and bucket
-sharing require the same persistent identity and selection (pass, factory,
-layout and vertex factory pass). Bucket sharing also compares the draw
-bindings and geometry. Additional sources increment the bucket count.
-Removing the last source releases the stored draw. A visibility packet
-borrows the canonical command. Before consuming it, the receiver verifies
+Each direct entry or shared state bucket stores an `FMeshDrawCommand`.
+Direct entries retain no selection. A bucket stores only the factory and
+layout keys because the destination determines the mesh pass and its vertex
+factory pass. Sharing requires matching keys, original `FirstInstance` and
+full command compatibility. The bucket count determines when the command
+is erased. Each published source separately retains its persistent ID.
+A visibility packet borrows the canonical command. The receiver verifies
 GPUScene identity, persistent revision and the scene's command removal serial.
 Slot indices can be reused.
 
-Each `FParallelMeshDrawCommandPass` owns a `MinimalPipelineStatePassSet`.
-Only the pass's dynamic build writer inserts into it. Each node owns an
-immutable minimal state by value. Rehash preserves its address. No node
-is erased before pass destruction. Commands borrow a pointer to the
-state, so recording never looks up a mutable table.
-Dynamic hits and misses bypass the persistent ID mutex. Hit proxies use
-the same ownership through their local draw-list context.
+Renderer's private `GraphicsMinimalPipelineState` code owns persistent
+acquisition, local interning and the shared value comparison and hash.
+Each `FParallelMeshDrawCommandPass` checks the frame and setup phase before
+calling `FindOrAdd` on its own `FGraphicsMinimalPipelineStateSet`.
+The pass's sole writer interns states in stable paged slots. No local
+slot is erased before pass destruction. Pass the owning set to serial,
+parallel, culled and picking submissions. Local lookup never locks the
+persistent table.
+
+`FGraphicsMinimalPipelineStateId` packs a 30-bit index, a local flag and
+a valid flag into 32 bits. Equality and hashing use these bits alone.
+Local indices are relative to the destination pass. Reuse an initializer
+across destinations and intern it in each pass. Never transplant a local
+ID or group commands from independent local sets. A persistent index can
+be reused after the last source or pin releases it. Debug builds carry a
+separate salt to diagnose foreign sets and recycled slots at lookup.
+
+A recording cache may span live passes. Its local key includes the address
+of the owning set. Switching sets forces a bind even for identical packed
+IDs. Persistent IDs share a single table. A persistent cache hit reuses
+the depth-bias flag and skips lookup unless PSO validation needs the
+initializer. Reset the cache before releasing any contributing owner.
+Resolved states are borrowed only while a source, explicit reference or
+pass remains live. Recorded RHI payloads retain resources independently.
 
 `FGraphicsMinimalPipelineStateInitializer` retains shader, declaration
 and layout resources with fixed state descriptions by value. Both tables
@@ -386,18 +407,23 @@ Static workers seal private commands with the initializer and no pipeline
 ID. Ordered publication validates the source and binding before reusing a
 neighboring state or querying the persistent table. The merge retains the
 last state per pass across ranges that may replace earlier sources.
-`AcquirePersistentPipelineState` returns an owning reference. `Publish` takes the key
-by value, moves it into the stored draw and assigns the command ID from
-that owner. A bucket hit keeps its original draw. Independent preparation
-follows the same value contract.
-The persistent mutex serializes lookup through insertion. Weak entries
-do not prolong state lifetime.
+Reuse requires a full initializer match. Each reference expires on the
+next miss for that pass or when the merge returns.
 
-A live pointer match proves identity. Different pointers can still denote
-equivalent cached and dynamic states. Instancing and the submission state
-cache compare effective values in that case. The instancing hash uses
-shader identities and topology for its pipeline component and resolves
-collisions by full comparison. Minimal equality covers native shader identity,
+`AcquirePersistentPipelineState` returns a counted reference. `StoreCommand`
+takes a separate reference even on hint or bucket hits and transfers it
+only after committing the source destination. Failed insertions unwind
+the pending reference. Removal reads the ID before erasing the direct
+entry or decrementing the bucket and releases once per source. The last
+release removes the index and destroys the state. Renderer shutdown checks
+that all references have retired before freeing retained pages.
+
+The persistent table shares its lock for slot resolution and takes exclusive
+access for lookup with acquisition, retention and removal. Stable pages
+allow unrelated growth and retirement after resolution. Source or pass
+teardown must still join the final recording reader.
+
+Minimal equality covers native shader identity,
 vertex declaration elements, pipeline layout, fixed state values, topology
 and alpha-to-coverage. The consuming pass supplies attachments and sample
 count. Shadow bias enablement belongs to pipeline state and its magnitudes
@@ -409,15 +435,18 @@ the pass's declared targets. The graphics PSO key includes attachment formats,
 sample count, resolve presence and depth read-only state. Load and store actions
 and resource transitions belong to the render pass.
 
-Each primitive owns a compact source array. The mesh relevance prefix
-and pass mask locate one record per candidate. Rejected candidates leave
-empty records. Each live source retains its own binding identity, input and
-material uniform ranges. During ordered finalization, `FPrimitiveSceneInfo`
+Each primitive stores a compact array of `FCachedMeshDrawCommandInfo`.
+The mesh relevance prefix and pass mask locate one destination per candidate.
+Rejected candidates leave empty records. During ordered finalization, `FPrimitiveSceneInfo`
 releases previous destinations, computes mesh offsets from the pass masks
-and sizes its source array. The deferred draw list context installs each
+and sizes its array. The deferred draw list context installs each
 accepted draw in the scene and records its destination in the primitive.
 Replacement runs inside the cache task. External invalidation joins that
 task before releasing destinations and advancing the primitive revision.
+Build inputs retain uniform ranges through finalization. The published draws
+borrow their bindings from the material proxy and collection owners, which
+retire dependent commands before replacing a buffer. Each direct draw or
+shared bucket retains its pipeline state.
 
 Each `FScene` owns two arrays indexed by mesh pass. `CachedDrawLists`
 holds a direct `FCachedPassMeshDrawList` for each pass and
@@ -433,11 +462,13 @@ bucket. Both lists reuse holes without moving other draws.
 
 Only batches published through `DrawStaticElements` can own scene command slots.
 Batches from `CollectMeshBatches` use frame-local commands even when they reference
-persistent GPUScene instance data. They remain eligible for instancing and culling.
+persistent GPUScene instance data. They retain their own instance counts
+and culling eligibility without participating in automatic draw merging.
 
 `FCachedMeshDrawCommandInfo` describes a location. Its indices alone
 cannot prove membership. Use `SelectStaticCommand` with the current
-primitive, static batch list, mesh index, pass and optional input binding.
+primitive, static batch list, mesh index and pass. The publisher validates
+the captured vertex factory binding before installing each draw.
 Invalid passes are rejected before indexing the relevance mask.
 
 Live draws retain their indices and addresses across unrelated growth,
@@ -712,8 +743,10 @@ and registers supported GBuffer views and directional shadow caster views.
 Each cascade uses its own context with visibility tests disabled. The existing
 CPU caster selection, winding, LOD and depth bias determine the shadow draws.
 Graph passes retain their culling contexts through recording.
-Setup validates scene IDs and admits complete consecutive runs by effective
-command, bindings and bias. Intervening incompatible commands split runs.
+Setup validates scene IDs and uses the same bucket boundaries as CPU
+instancing. An eligible unbucketed draw receives its own indirect argument.
+Dense or sparse ISM ranges within that draw share the argument. Intervening
+draws with a different or missing bucket split runs.
 Direct grouping uses the graph's allocated instance count. Culling also
 bounds indices and ranges by the instance SRV size. Submissions from a
 different GPUScene are ineligible. Capacity statistics use the three scene

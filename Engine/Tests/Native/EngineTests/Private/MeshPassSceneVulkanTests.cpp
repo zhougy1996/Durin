@@ -1,4 +1,8 @@
 #include "CachedCommandTestAccess.h"
+#include "DObject/DObjectGlobals.h"
+#include "DObject/ObjectLifecycle.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Rendering/StaticMeshBatchPublication.h"
 #include "VulkanRenderingTest.h"
 #include "MeshDrawCommandTestSupport.h"
 #include "Materials/MaterialInterface.h"
@@ -31,7 +35,7 @@ namespace
         using namespace Durin::RendererPrivate;
         Command.bFinalized = Command.bCached = true;
         FCachedCommandTestAccess::Prepare(Owner, MeshPassMask(EMeshPipelinePass::Forward));
-        return FCachedCommandTestAccess::Store(Owner, {Pipeline}, std::move(Command));
+        return FCachedCommandTestAccess::Store(Owner, Pipeline, std::move(Command));
     }
 }
 
@@ -41,12 +45,12 @@ TEST_F(FRendererSceneVulkanTests, SceneResetSkipsRetiredPrimitivesBeforePackedRe
     FSceneTestOwner Scene;
     AddStaticCommandTestPrimitives(*Scene, 2);
     constexpr auto Pass = EMeshPipelinePass::Forward;
-    std::weak_ptr<const FGraphicsMinimalPipelineState> State;
+    FGraphicsMinimalPipelineStateId State;
     EnqueueRenderCommand("ShareSceneCommand", [&](FRHICommandListImmediate&) {
         const auto Owners = Scene->UpdateStaticMeshes();
         ASSERT_EQ(Owners.size(), 2u);
         const auto Pipeline = AcquirePersistentPipelineState({{.VertexDeclaration = new FTestMeshDeclaration}});
-        State = Pipeline;
+        State = Pipeline.GetId();
         const auto A = PublishForward(*Owners[0], Pipeline);
         const auto B = PublishForward(*Owners[1], Pipeline);
         ASSERT_NE(A.StateBucketId, INDEX_NONE);
@@ -58,10 +62,10 @@ TEST_F(FRendererSceneVulkanTests, SceneResetSkipsRetiredPrimitivesBeforePackedRe
         ASSERT_EQ(Packed.size(), 2u);
         EXPECT_FALSE(Packed[0]->GetScene());
         auto* Live = Packed[1];
-        EXPECT_FALSE(State.expired());
+        EXPECT_TRUE(State.Resolve());
         EXPECT_TRUE(Scene->SelectStaticCommand(*Live, *Live->GetStaticMeshes(), 0, Pass).Command);
         Scene->ResetCachedMeshDrawCommands();
-        EXPECT_TRUE(State.expired());
+        EXPECT_FALSE(State.Resolve());
         Scene->UpdateAllPrimitiveSceneInfos();
         ASSERT_EQ(Packed.size(), 1u);
         EXPECT_EQ(Packed.front(), Live);
@@ -188,16 +192,80 @@ TEST_F(FRendererSceneVulkanTests, StructuralMaterialPublicationInvalidatesOnlyPr
         ASSERT_TRUE(AfterRecreation);
         A->ReleaseRHI();
         EXPECT_FALSE(Select(0).Command); EXPECT_TRUE(Select(1).Command);
-        std::weak_ptr<const FGraphicsMinimalPipelineState> State = Pipeline;
-        Pipeline.reset();
-        EXPECT_FALSE(State.expired());
+        FGraphicsMinimalPipelineStateId State = Pipeline.GetId();
+        Pipeline = {};
+        EXPECT_TRUE(State.Resolve());
         Durin::Testing::InstallTestShaderMap_RenderThread(*B, Replacement);
         EXPECT_FALSE(Select(1).Command);
-        EXPECT_TRUE(State.expired());
+        EXPECT_FALSE(State.Resolve());
     });
     FlushRenderingCommands();
     Scene.Reset();
     FlushRenderingCommands();
     A = nullptr; B = nullptr;
+    FlushRenderingCommands();
+}
+
+TEST_F(FRendererSceneVulkanTests, DefaultCollectionRetiresBorrowedCommandsOnlyWhenBindingChanges)
+{
+    using namespace Durin; using namespace RendererPrivate;
+    TStrongObjectPtr<DMaterialParameterCollection> Collection(NewObject<DMaterialParameterCollection>());
+    const auto Id = FGuid::NewGuid();
+    std::vector<FMaterialParameterCollectionDeclaration> Fields{
+        {.Id = Id, .Name = FName("Amount"), .Type = EMaterialParameterType::Scalar}};
+    ASSERT_TRUE(Collection->SetDeclarations(Fields));
+    FSceneTestOwner Scene;
+    AddStaticCommandTestPrimitives(*Scene, 1);
+    const auto Select = [&] {
+        auto& Owner = *Scene->GetPrimitiveSceneInfos().front();
+        return Scene->SelectStaticCommand(Owner, *Owner.GetStaticMeshes(), 0, EMeshPipelinePass::Forward);
+    };
+    const auto BindDefault = [&] {
+        const auto Layout = Collection->BuildLayout();
+        ASSERT_TRUE(Layout);
+        EnqueueRenderCommand("BindDefaultCollection", [&](FRHICommandListImmediate&) {
+            auto& Owner = *Scene->GetPrimitiveSceneInfos().front();
+            auto Map = std::make_shared<FMaterialShaderMap>();
+            Map->CompilationOutput.UniformExpressionSet.CollectionLayouts.push_back(*Layout);
+            auto Material = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
+            Material->SetRenderingThreadShaderMap(Map, {}, false);
+            Owner.GetStaticMeshes()->Meshes.front().MaterialInputs =
+                std::make_shared<FStaticMeshBatchInputs>(FStaticMeshBatchInputs{.Material = Material});
+            const auto Range = DMaterialParameterCollection::FindDefaultResource(*Layout);
+            ASSERT_TRUE(Range.Buffer);
+            FMeshDrawCommand Draw;
+            Draw.FragmentBindings.Parameters.push_back({Range.Buffer});
+            ASSERT_TRUE(PublishForward(Owner, AcquirePersistentPipelineState({{.VertexDeclaration = new FTestMeshDeclaration}}),
+                std::move(Draw)));
+            ASSERT_TRUE(Select().Command);
+        });
+        FlushRenderingCommands();
+    };
+    BindDefault();
+    ASSERT_TRUE(Collection->SetDefaultValue(Id, FVector4(1, 0, 0, 0)));
+    const auto Layout = Collection->BuildLayout();
+    ASSERT_TRUE(Layout);
+    EnqueueRenderCommand("InspectDefaultValueUpdate", [&](FRHICommandListImmediate&) {
+        const auto* Draw = Select().Command;
+        ASSERT_TRUE(Draw);
+        EXPECT_EQ(Draw->FragmentBindings.Parameters.front().Resource,
+            DMaterialParameterCollection::FindDefaultResource(*Layout).Buffer);
+    });
+    FlushRenderingCommands();
+
+    Fields.push_back({.Id = FGuid::NewGuid(), .Name = FName("Tint"), .Type = EMaterialParameterType::Vector});
+    ASSERT_TRUE(Collection->SetDeclarations(Fields));
+    EnqueueRenderCommand("InspectDefaultReplacement", [&](FRHICommandListImmediate&) {
+        EXPECT_FALSE(Select().Command);
+    });
+    FlushRenderingCommands();
+    BindDefault();
+    auto* Retired = Collection.Get();
+    Collection.Reset();
+    MarkAsGarbage(Retired);
+    CollectGarbage(EObjectFlags::Standalone);
+    EnqueueRenderCommand("InspectDefaultRemoval", [&](FRHICommandListImmediate&) {
+        EXPECT_FALSE(Select().Command);
+    });
     FlushRenderingCommands();
 }

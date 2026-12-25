@@ -6,21 +6,80 @@
 
 namespace Durin::RendererPrivate
 {
-	auto FStateBucketMap::Acquire(FCachedMeshDrawCommand&& Draw) -> int32
+	namespace
 	{
-		const auto Hash = Draw.Command.GetDynamicInstancingHash();
+		auto Combine(size_t& Hash, uint64 Value) -> void
+		{ Hash ^= std::hash<uint64>{}(Value) + 0x9e3779b97f4a7c15ull + (Hash << 6) + (Hash >> 2); }
+		auto BindingHash(const FMeshDrawShaderBindings& Bindings) -> size_t
+		{
+			size_t Hash = reinterpret_cast<uintptr_t>(Bindings.Shader);
+			for (const auto& Binding : Bindings.Parameters)
+			{
+				Combine(Hash, reinterpret_cast<uintptr_t>(Binding.Resource));
+				for (uint64 Value : {uint64(Binding.SetIndex), uint64(Binding.BindingIndex), uint64(Binding.ArrayElement),
+					uint64(Binding.Type), uint64(Binding.Offset), uint64(Binding.Size), uint64(Binding.ResourceIndex)}) Combine(Hash, Value);
+			}
+			return Hash;
+		}
+
+		auto CanMatch(const FMeshDrawCommand& Draw) -> bool
+		{
+			return Draw.bFinalized && !Draw.IndirectArgs && Draw.CachedPipelineId;
+		}
+
+		auto MatchesStreamsAndBindings(const FMeshDrawCommand& A, const FMeshDrawCommand& B) -> bool
+		{
+			return A.IndexBuffer == B.IndexBuffer && A.IndexBufferOffset == B.IndexBufferOffset
+				&& A.DepthBias == B.DepthBias && A.VertexStreams == B.VertexStreams
+				&& A.VertexBindings == B.VertexBindings && A.FragmentBindings == B.FragmentBindings;
+		}
+	}
+
+	auto FMeshDrawCommand::MatchesForDynamicInstancing(const FMeshDrawCommand& Other) const -> bool
+	{
+		if (!CanMatch(*this) || !CanMatch(Other) || CachedPipelineId != Other.CachedPipelineId)
+			return false;
+		return DrawParameters == Other.DrawParameters && MatchesStreamsAndBindings(*this, Other);
+	}
+
+	auto FMeshDrawCommand::GetDynamicInstancingHash() const -> uint32
+	{
+		size_t Hash = CachedPipelineId.GetHash();
+		Combine(Hash, BindingHash(VertexBindings)); Combine(Hash, BindingHash(FragmentBindings));
+		Combine(Hash, reinterpret_cast<uintptr_t>(IndexBuffer)); Combine(Hash, IndexBufferOffset);
+		for (const auto& Stream : VertexStreams)
+		{
+			Combine(Hash, Stream.StreamIndex); Combine(Hash, reinterpret_cast<uintptr_t>(Stream.VertexBuffer));
+			Combine(Hash, Stream.Offset); Combine(Hash, Stream.Stride);
+		}
+		Combine(Hash, DrawParameters.index());
+		std::visit([&](const auto& Draw) {
+			Combine(Hash, Draw.InstanceCount); Combine(Hash, Draw.FirstInstance);
+			if constexpr (std::same_as<std::decay_t<decltype(Draw)>, FRHIDrawArguments>)
+			{ Combine(Hash, Draw.VertexCount); Combine(Hash, Draw.FirstVertex); }
+			else { Combine(Hash, Draw.IndexCount); Combine(Hash, Draw.FirstIndex); Combine(Hash, uint32(Draw.VertexOffset)); }
+		}, DrawParameters);
+		for (float Bias : DepthBias) Combine(Hash, std::hash<float>{}(Bias));
+		return uint32(Hash) ^ uint32(Hash >> 32);
+	}
+
+	auto FStateBucketMap::Acquire(FMeshDrawCommand&& Draw, FXxHash64 FactoryKey, FXxHash64 LayoutKey) -> int32
+	{
+		const auto Hash = Draw.GetDynamicInstancingHash();
 		const auto [First, Last] = Lookup.equal_range(Hash);
 		for (auto It = First; It != Last; ++It)
 		{
 			auto& Bucket = *Buckets.Find(It->second);
-			if (Bucket.Draw.MatchesForCachedStorage(Draw))
+			const auto& Stored = Bucket.Draw;
+			if (Bucket.FactoryKey == FactoryKey && Bucket.LayoutKey == LayoutKey
+				&& Stored.MatchesForDynamicInstancing(Draw))
 			{
 				++Bucket.Num;
 				return It->second;
 			}
 		}
 
-		const int32 Id = Buckets.Emplace(std::move(Draw), Hash, 1u);
+		const int32 Id = Buckets.Emplace(std::move(Draw), FactoryKey, LayoutKey, Hash, 1u);
 		try
 		{
 			Lookup.emplace(Hash, Id);
@@ -33,20 +92,22 @@ namespace Durin::RendererPrivate
 		return Id;
 	}
 
-	auto FStateBucketMap::Release(int32 Id) -> void
+	auto FStateBucketMap::Release(int32 Id) -> FGraphicsMinimalPipelineStateId
 	{
 		auto* Bucket = Buckets.Find(Id);
 		require(Bucket && Bucket->Num > 0);
-		if (--Bucket->Num != 0) return;
+		const auto PipelineId = Bucket->Draw.CachedPipelineId;
+		if (--Bucket->Num != 0) return PipelineId;
 
 		const auto [First, Last] = Lookup.equal_range(Bucket->Hash);
 		const auto Found = std::find_if(First, Last, [Id](const auto& Pair) { return Pair.second == Id; });
 		require(Found != Last);
 		Lookup.erase(Found);
 		Buckets.Erase(Id);
+		return PipelineId;
 	}
 
-	auto FStateBucketMap::Find(int32 Id) const -> const FCachedMeshDrawCommand*
+	auto FStateBucketMap::Find(int32 Id) const -> const FMeshDrawCommand*
 	{
 		const auto* Bucket = Buckets.Find(Id);
 		return Bucket ? &Bucket->Draw : nullptr;
@@ -67,15 +128,22 @@ namespace Durin
 	// Called either by the sole publisher or after the render thread has joined it.
 	auto FPrimitiveSceneInfo::ReleaseCachedMeshDrawCommands() -> void
 	{
-		for (const auto& Source : StaticMeshCommandInfos)
+		for (const auto& Info : StaticMeshCommandInfos)
 		{
-			const auto& Info = Source.Info;
 			if (!Info) continue;
 			const auto Slot = static_cast<size_t>(Info.MeshPass);
+			FGraphicsMinimalPipelineStateId PipelineId;
 			if (Info.StateBucketId != INDEX_NONE)
-				Scene->CachedMeshDrawCommandStateBuckets[Slot].Release(Info.StateBucketId);
+				PipelineId = Scene->CachedMeshDrawCommandStateBuckets[Slot].Release(Info.StateBucketId);
 			else
-				require(Scene->CachedDrawLists[Slot].Commands.Erase(Info.CommandIndex));
+			{
+				auto& Commands = Scene->CachedDrawLists[Slot].Commands;
+				const auto* Command = Commands.Find(Info.CommandIndex);
+				require(Command);
+				PipelineId = Command->CachedPipelineId;
+				require(Commands.Erase(Info.CommandIndex));
+			}
+			ReleasePersistentPipelineState(PipelineId);
 			++Scene->CachedCommandRemovalSerial;
 		}
 		StaticMeshCommandInfos.clear();
@@ -97,48 +165,50 @@ namespace Durin
 	}
 
 	auto FScene::SelectStaticCommand(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
-		uint32 MeshIndex, EMeshPipelinePass Pass, const FVertexFactoryInputBinding* Input) const -> FSelectedStaticCommand
+		uint32 MeshIndex, EMeshPipelinePass Pass) const -> FSelectedStaticCommand
 	{
 		if (Owner.GetScene() != this || Owner.StaticMeshes.get() != &List || Pass >= EMeshPipelinePass::Num
 			|| MeshIndex >= Owner.StaticMeshRelevances.size()) return {};
 		const auto Index = Owner.StaticMeshRelevances[MeshIndex].GetStaticMeshCommandInfoIndex(Pass);
 		if (Index == INDEX_NONE) return {};
-		const auto& Source = Owner.StaticMeshCommandInfos[Index];
-		if (!Source.Info || (Input && Source.Input != Input)) return {};
+		const auto& Info = Owner.StaticMeshCommandInfos[Index];
+		if (!Info) return {};
 		const auto Slot = static_cast<size_t>(Pass);
-		const auto* Draw = Source.Info.StateBucketId != INDEX_NONE
-			? CachedMeshDrawCommandStateBuckets[Slot].Find(Source.Info.StateBucketId)
-			: CachedDrawLists[Slot].Commands.Find(Source.Info.CommandIndex);
+		const auto* Draw = Info.StateBucketId != INDEX_NONE
+			? CachedMeshDrawCommandStateBuckets[Slot].Find(Info.StateBucketId)
+			: CachedDrawLists[Slot].Commands.Find(Info.CommandIndex);
 		if (!Draw) return {};
-		return {Source.Info, &Draw->Command};
+		return {Info, Draw};
 	}
 
 	auto FCachedPassMeshDrawListContextDeferred::StoreCommand(FPrimitiveSceneInfo& Owner, uint32 MeshIndex,
-		FMeshDrawPipelineKey Pipeline, FMeshDrawCommand Command, const FVertexFactoryInputBinding* Input,
-		FMeshMaterialUniforms Material) -> FCachedMeshDrawCommandInfo
+		FGraphicsMinimalPipelineStateRef Pipeline, const FMeshDrawSelection& Selection,
+		FMeshDrawCommand Command) -> FCachedMeshDrawCommandInfo
 	{
-		require(Command.bFinalized && Command.bCached && !Command.CachedPipelineId && Pipeline.State);
-		const auto Pass = Pipeline.Selection.Pass;
+		require(Command.bFinalized && Command.bCached && !Command.CachedPipelineId && Pipeline);
+		const auto Pass = Selection.Pass;
 		auto& Scene = *Owner.GetScene();
 		const auto Index = Owner.GetStaticMeshRelevance(MeshIndex).GetStaticMeshCommandInfoIndex(Pass);
 		require(Index != INDEX_NONE);
-		auto& Source = Owner.StaticMeshCommandInfos[Index];
-		require(!Source.Info);
+		auto& Destination = Owner.StaticMeshCommandInfos[Index];
+		require(!Destination);
 
 		TraceMeshSelection(nullptr, Pass, "static_publish");
 		const auto Slot = static_cast<size_t>(Pass);
-		FCachedMeshDrawCommand Draw{std::move(Pipeline), std::move(Command)};
-		Draw.Command.CachedPipelineId = Draw.Pipeline.State.get();
-		const auto Count = std::visit([](const auto& Args) { return Args.InstanceCount; }, Draw.Command.DrawParameters);
-		const bool bShare = HasSingleInstanceGeometry(Count, Draw.Pipeline.State->VertexDeclaration->GetElements());
+		Command.CachedPipelineId = Pipeline.GetId();
+		const auto Count = std::visit([](const auto& Args) { return Args.InstanceCount; }, Command.DrawParameters);
+		const bool bShare = HasSingleInstanceGeometry(Count, Pipeline->VertexDeclaration->GetElements());
 
 		FCachedMeshDrawCommandInfo Info{.MeshPass = Pass};
 		if (bShare)
-			Info.StateBucketId = Scene.CachedMeshDrawCommandStateBuckets[Slot].Acquire(std::move(Draw));
+			Info.StateBucketId = Scene.CachedMeshDrawCommandStateBuckets[Slot].Acquire(
+				std::move(Command), Selection.FactoryKey, Selection.LayoutKey);
 		else
-			Info.CommandIndex = Scene.CachedDrawLists[Slot].Commands.Emplace(std::move(Draw));
+			Info.CommandIndex = Scene.CachedDrawLists[Slot].Commands.Emplace(std::move(Command));
 
-		Source = {Info, Input, std::move(Material)};
+		Destination = Info;
+		// Commit one reference per source, including hits on an existing bucket.
+		(void)Pipeline.Detach();
 		return Info;
 	}
 }

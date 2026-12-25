@@ -235,7 +235,7 @@ namespace Durin
 				SetWaterViewRect(Commands, View);
 				FMeshDrawCommandStateCache Cache;
 				for (const auto& Draw : DepthDraws.GetMeshDrawCommands())
-					(void)Draw.SubmitDraw(Commands, &Cache, {.PassParameters = &P.InstanceCulling});
+					(void)Draw.SubmitDraw(Commands, DepthDraws.GetPipelineStateSet(), &Cache, {.PassParameters = &P.InstanceCulling});
 			});
 
 		Shading->View = View.GetShaderParameters();
@@ -258,7 +258,7 @@ namespace Durin
 				SetWaterViewRect(Commands, View);
 				FMeshDrawCommandStateCache Cache;
 				for (const auto& Draw : Draws.GetMeshDrawCommands())
-					(void)Draw.SubmitDraw(Commands, &Cache, {.PassParameters = &P.InstanceCulling});
+					(void)Draw.SubmitDraw(Commands, Draws.GetPipelineStateSet(), &Cache, {.PassParameters = &P.InstanceCulling});
 			});
 		const auto& Environment = Shared.Environment;
 		if (!Resolved.WaterReflection || !Environment.EnvironmentSampler || !Environment.EnvironmentPrefiltered

@@ -13,6 +13,7 @@
 #include "RDG/RDG.h"
 #include "Tasks/Task.h"
 #include "Renderers/RendererRDGAllocator.h"
+#include "Renderers/GraphicsMinimalPipelineState.h"
 #include "Renderers/MeshPassProcessor.h"
 
 #include "RenderingThread.h"
@@ -54,13 +55,12 @@ namespace Durin
 	{
 		struct FStaticMeshCommandBuildContext
 		{
-			using FUniforms = FMeshMaterialUniforms;
 			struct FInputs
 			{
 				FSceneRenderPreparationConfig Config;
 				const FMaterialRenderProxy* DefaultProxy = nullptr;
 				std::shared_ptr<const FMaterial> Default;
-				std::unordered_map<const FUniformExpressionCache*, FUniforms> Uniforms;
+				std::unordered_map<const FUniformExpressionCache*, FMeshMaterialUniforms> Uniforms;
 			};
 			struct FPrimitive
 			{
@@ -96,7 +96,6 @@ namespace Durin
 				const FPrimitive* Primitive;
 				uint32 MeshIndex;
 				FMeshDrawSelection Selection;
-				const FUniforms* Uniforms;
 				FGraphicsMinimalPipelineStateInitializer Pipeline;
 				FMeshDrawCommand Command;
 			};
@@ -229,15 +228,14 @@ namespace Durin
 			require(!(Mask & Bit));
 			Mask |= Bit;
 			Context->Entries.emplace_back(Context->Current, Input.StaticMeshIndex, Input.ShaderBindings.GetSelection(),
-				&Input.Material, Input.ShaderBindings.GetInitializer(), std::move(Command));
+				Input.ShaderBindings.GetInitializer(), std::move(Command));
 		}
 
 		void FCachedPassMeshDrawListContextDeferred::DeferredFinalizeMeshDrawCommands(FContexts& Contexts, FScene& Scene)
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PublishStaticMeshCommands");
-			// Neighboring primitives often share a pipeline. A variant is only a
-			// lookup hint. Reuse still requires the complete initializer to match.
-			// A later range can retire a previous source before the next lookup.
+			// Preparing a later range can retire the last source of a previous draw.
+			// Pin each pass's last match until it is replaced or this merge finishes.
 			std::array<FGraphicsMinimalPipelineStateRef, MeshPassSlotCount> LastPipelines{};
 			for (auto& Range : Contexts)
 			{
@@ -260,7 +258,7 @@ namespace Durin
 						|| Entry.Selection.FactoryKey != Binding->GetFactoryKey()) continue;
 					auto& Last = LastPipelines[static_cast<size_t>(Entry.Selection.Pass)];
 					if (!Last || !Last->Matches(Entry.Pipeline)) Last = AcquirePersistentPipelineState(Entry.Pipeline);
-					StoreCommand(*Owner, Index, {Last, Entry.Selection}, std::move(Entry.Command), Binding, *Entry.Uniforms);
+					StoreCommand(*Owner, Index, Last, Entry.Selection, std::move(Entry.Command));
 				}
 			}
 			Contexts.clear();

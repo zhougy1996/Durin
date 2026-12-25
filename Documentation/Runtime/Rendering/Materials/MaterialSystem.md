@@ -136,7 +136,11 @@ their owner revision before the old buffer is released. Missing overrides
 select the default. Incompatible or unpublished overrides reject the draw.
 The collection publishes its own default resource on load or edit. A render
 thread lookup by collection ID validates the schema and returns a retained
-range. Removing an older definition cannot unregister a newer owner.
+range. Before replacing or removing a default binding, the render thread
+notifies populated scenes. Scenes with an override for that collection
+ignore the change. Other scenes check captured material layouts and the
+default material because pass selection may fall back during command build.
+Removing an older definition cannot unregister a newer owner.
 Device initialization restores the live defaults. Shader maps provide the
 ordered collection IDs and schemas. Cook requests retain their captured
 payload for serialization. Cooked materials retain the loaded collections
@@ -147,7 +151,8 @@ without requesting a new shader map.
 Vertex and pixel shaders bind collection ranges directly. Material uniform
 resource tables contain one texture and one sampler per texture field. Mesh,
 hit-proxy and post-process preparation share the same collection lookup.
-Readers retain the resolved resources without borrowing the scene map.
+Build and frame readers retain the resolved resources without borrowing
+the scene map. Persistent mesh commands borrow the buffers from their owners.
 
 ### Configuration and invalidation
 

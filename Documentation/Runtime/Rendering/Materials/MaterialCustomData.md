@@ -113,12 +113,13 @@ composition. This permits parameter-driven WPO and pixel parameters to share the
 same buffer without conflicting pipeline descriptor types.
 
 Frame commands reuse uniform ranges by effective material proxy. Cached
-commands keep their published bindings. Instancing compares the actual
-command bindings and geometry before merging compatible draws.
+commands keep their published bindings. Static publication compares bindings
+and geometry when assigning state buckets. Automatic merging requires a
+shared bucket in the current pass.
 
-[GBuffer GPU grouping](../Pipeline/GBuffer.md#pass-and-resource-lifecycle)
-requires compatible Local indexed draws. Explicit runs and individually emitted
-ISM instances can share an indirect draw despite different numeric values.
+[GBuffer GPU grouping](../Pipeline/GBuffer.md#compatible-instance-culling)
+keeps each unbucketed ISM draw independent. A single range draw can still
+cover multiple rows with different numeric values using one indirect argument.
 Eligible standalone GBuffer and ShadowDepth meshes use ordered GPU IDs.
 Forward draws and unsupported inputs use CPU IDs.
 Different material bindings or geometry still prevent merging. The 4 MiB transient limit

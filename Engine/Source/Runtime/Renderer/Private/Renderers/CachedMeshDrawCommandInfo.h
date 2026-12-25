@@ -2,42 +2,22 @@
 
 #include "CoreMinimal.h"
 #include "Renderers/MeshPipelineDescription.h"
-#include "RHIResources.h"
 
-namespace Durin
+namespace Durin::RendererPrivate
 {
-	class FVertexFactoryInputBinding;
-
-	struct FMeshMaterialUniforms
+	// A destination is local to a scene and pass. It cannot establish source membership.
+	struct FCachedMeshDrawCommandInfo
 	{
-		FRHIUniformBufferRange Uniform;
-		std::vector<FRHIUniformBufferRange> CollectionUniforms;
+		int32 CommandIndex = INDEX_NONE;
+		int32 StateBucketId = INDEX_NONE;
+		EMeshPipelinePass MeshPass = EMeshPipelinePass::Num;
+
+		explicit operator bool() const
+		{
+			return MeshPass < EMeshPipelinePass::Num
+				&& ((CommandIndex >= 0 && StateBucketId == INDEX_NONE)
+					|| (StateBucketId >= 0 && CommandIndex == INDEX_NONE));
+		}
+		auto operator==(const FCachedMeshDrawCommandInfo&) const -> bool = default;
 	};
-
-	namespace RendererPrivate
-	{
-		// A destination is local to a scene and pass. It cannot establish source membership.
-		struct FCachedMeshDrawCommandInfo
-		{
-			int32 CommandIndex = INDEX_NONE;
-			int32 StateBucketId = INDEX_NONE;
-			EMeshPipelinePass MeshPass = EMeshPipelinePass::Num;
-
-			explicit operator bool() const
-			{
-				return MeshPass < EMeshPipelinePass::Num
-					&& ((CommandIndex >= 0 && StateBucketId == INDEX_NONE)
-						|| (StateBucketId >= 0 && CommandIndex == INDEX_NONE));
-			}
-			auto operator==(const FCachedMeshDrawCommandInfo&) const -> bool = default;
-		};
-
-		// Each primitive retains its own material owners even when the draw is shared.
-		struct FCachedMeshDrawCommandSource
-		{
-			FCachedMeshDrawCommandInfo Info;
-			const FVertexFactoryInputBinding* Input = nullptr;
-			FMeshMaterialUniforms Material;
-		};
-	}
 }

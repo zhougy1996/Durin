@@ -1009,20 +1009,21 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			FSceneViewStatistics Exported;
 			RequestedStatistics = &Exported;
 			bObserveDrawStats = false;
-			FObservation CPUMerged; Render(Instanced.Get(), false, Mode, CPUMerged);
-			EXPECT_EQ(CPUMerged.Pixels, Direct.Pixels); EXPECT_EQ(CPUMerged.GBuffer, Direct.GBuffer); EXPECT_EQ(CPUMerged.Shadow, Direct.Shadow);
+			FObservation WithInstancing; Render(Instanced.Get(), false, Mode, WithInstancing);
+			EXPECT_EQ(WithInstancing.Pixels, Direct.Pixels); EXPECT_EQ(WithInstancing.GBuffer, Direct.GBuffer); EXPECT_EQ(WithInstancing.Shadow, Direct.Shadow);
 			EXPECT_EQ(DirectStats.StaticMesh.DrawCalls, 64u);
-			EXPECT_EQ(Exported.StaticMesh.DrawCalls, 1u);
+			// Deferred collection emits one ISM range. Forward emits unbucketed rows.
+			EXPECT_EQ(Exported.StaticMesh.DrawCalls, Mode == ERenderMode::Lit ? 1u : Instances.size());
 			// All 64 instances belong to one visible scene primitive.
 			EXPECT_EQ(Exported.Visibility.SubmittedPrimitives, 1u);
 			EXPECT_EQ(Exported.Visibility.VisiblePrimitives, 1u);
 			RequestedStatistics = nullptr;
             FObservation Unobserved; Render(Instanced.Get(), false, Mode, Unobserved);
-            EXPECT_EQ(Unobserved.Pixels, CPUMerged.Pixels); EXPECT_EQ(Unobserved.GBuffer, CPUMerged.GBuffer);
-            EXPECT_EQ(Unobserved.Shadow, CPUMerged.Shadow);
+            EXPECT_EQ(Unobserved.Pixels, WithInstancing.Pixels); EXPECT_EQ(Unobserved.GBuffer, WithInstancing.GBuffer);
+            EXPECT_EQ(Unobserved.Shadow, WithInstancing.Shadow);
             FObservation UnobservedGPU; Render(Instanced.Get(), true, Mode, UnobservedGPU);
-            EXPECT_EQ(UnobservedGPU.Pixels, CPUMerged.Pixels); EXPECT_EQ(UnobservedGPU.GBuffer, CPUMerged.GBuffer);
-            EXPECT_EQ(UnobservedGPU.Shadow, CPUMerged.Shadow);
+            EXPECT_EQ(UnobservedGPU.Pixels, WithInstancing.Pixels); EXPECT_EQ(UnobservedGPU.GBuffer, WithInstancing.GBuffer);
+            EXPECT_EQ(UnobservedGPU.Shadow, WithInstancing.Shadow);
 			bObserveDrawStats = true;
 
 			if (Mode == ERenderMode::Lit)
@@ -1252,17 +1253,19 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			EXPECT_EQ(CPU.Pixels, D.Pixels); EXPECT_EQ(CPU.GBuffer, D.GBuffer); EXPECT_EQ(CPU.Shadow, D.Shadow);
 			EXPECT_EQ(Mixed.Pixels, D.Pixels); EXPECT_EQ(Mixed.GBuffer, D.GBuffer); EXPECT_EQ(Mixed.Shadow, D.Shadow);
 			EXPECT_EQ(D.Telemetry.StaticMesh.NativeDrawSubmissions, 67u);
-			EXPECT_EQ(CPU.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
-			EXPECT_EQ(Mixed.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
+			// One range per proxy, even when both use the same material and geometry.
+			EXPECT_EQ(CPU.Telemetry.StaticMesh.NativeDrawSubmissions, 2u);
+			EXPECT_EQ(Mixed.Telemetry.GBuffer.GPUCullingIndirectDraws, 2u);
 			EXPECT_EQ(Mixed.Telemetry.GBuffer.GPUCullingCandidates, 67u);
 			EXPECT_EQ(Mixed.Telemetry.GBuffer.GPUCullingDirectDraws, 0u);
-			EXPECT_EQ(Mixed.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
+			EXPECT_EQ(Mixed.Telemetry.StaticMesh.NativeDrawSubmissions, 2u);
 
-			// GPU compaction is independent of CPU instancing.
+			// Expanding both proxies produces one unbucketed draw per row.
 			bDynamicInstancing = false;
-			FObservation CompactGPU; Render(Instanced.Get(), true, ERenderMode::Lit, CompactGPU);
-			EXPECT_EQ(CompactGPU.Pixels, D.Pixels); EXPECT_EQ(CompactGPU.GBuffer, D.GBuffer); EXPECT_EQ(CompactGPU.Shadow, D.Shadow);
-			EXPECT_EQ(CompactGPU.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
+			FObservation ExpandedGPU; Render(Instanced.Get(), true, ERenderMode::Lit, ExpandedGPU);
+			EXPECT_EQ(ExpandedGPU.Pixels, D.Pixels); EXPECT_EQ(ExpandedGPU.GBuffer, D.GBuffer); EXPECT_EQ(ExpandedGPU.Shadow, D.Shadow);
+			EXPECT_EQ(ExpandedGPU.Telemetry.StaticMesh.NativeDrawSubmissions, Instances.size() + Small.size());
+			EXPECT_EQ(ExpandedGPU.Telemetry.GBuffer.GPUCullingIndirectDraws, Instances.size() + Small.size());
 			bDynamicInstancing = true;
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Instanced, FPrimitiveComponentId(1001));
 			FObservation Removed; Render(Instanced.Get(), true, ERenderMode::Lit, Removed, EReadback::NoShadow);
@@ -1289,9 +1292,14 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             ASSERT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(*Instanced, Point));
             EXPECT_GT(DualDirect.Telemetry.StaticMesh.ReceiverDynamicBuilds, 0u);
             EXPECT_EQ(DualGPU.Pixels, DualDirect.Pixels); EXPECT_EQ(DualGPU.GBuffer, DualDirect.GBuffer); EXPECT_EQ(DualGPU.Shadow, DualDirect.Shadow);
-            EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
+            // One range plus independent dynamic rows. Each argument needs its own packed item.
+            const size_t Arguments = 1 + DynamicInstances.size();
+            EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingIndirectDraws, Arguments);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingDispatchedViews, 1u);
-            EXPECT_LE(DualGPU.Telemetry.GBuffer.GPUCullingBufferBytes, 2u * (sizeof(FInstanceCullingLoadBalancer::FPackedItem) + 8u) + 128u * sizeof(uint32) + sizeof(FRHIDrawIndexedIndirectArguments));
+            const size_t IdCount = Instances.size() + DynamicInstances.size();
+            EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingBufferBytes,
+                Arguments * (sizeof(FInstanceCullingLoadBalancer::FPackedItem) + sizeof(FRHIDrawIndexedIndirectArguments))
+                + IdCount * sizeof(uint32) + 2u * 8u);
             EXPECT_GT(DualGPU.Telemetry.GBuffer.GPUCullingSceneCapacityBytes, 0u);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingStandaloneSceneCapacityBytes, 0u);
             const auto DualCounts = ReadVisibilityCounts(Capture); ASSERT_TRUE(DualCounts); EXPECT_EQ(DualCounts->Visible, 128u);
@@ -1529,7 +1537,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                             ASSERT_EQ(Expanded.Result, ERenderViewResult::Success);
                             ASSERT_EQ(SeenViews, 2u);
                             EXPECT_EQ(SourceBatches, (std::array<size_t, 2>{ExpectedSources, ExpectedSources}));
-                            EXPECT_EQ(IndirectDraws, (std::array<uint64, 2>{1, 1}));
+                            EXPECT_EQ(IndirectDraws, (std::array<uint64, 2>{ExpectedSources, ExpectedSources}));
                             EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdBufferCreates, 0u);
                             EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdUploadBytes, 0u);
                             FByteBuffer ExpandedPixels;
@@ -2177,7 +2185,23 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			EXPECT_EQ(Edited.Revision, InitialB.Revision);
 			Observe(A.Get(), Current);
 			EXPECT_EQ(Current, First);
+			// A detached build retains the override while its primitive moves back to the default.
+			using FDeferred = FCachedPassMeshDrawListContextDeferred;
+			FDeferred::FContexts Pending;
+			const auto Config = Renderer.GetSceneRenderPreparationConfig(B->GetFeatureLevel());
+			EnqueueRenderCommand("CaptureCollectionOverride", [&](FRHICommandListImmediate&) {
+				Pending = FDeferred::Capture(*B, B->GetPrimitiveSceneInfos(), Config);
+				ASSERT_EQ(Pending.size(), 1u);
+				ASSERT_GT(Pending.front().Build(), 0u);
+			});
 			B->RemoveMaterialParameterCollection(Inputs.Layout.CollectionId);
+			EnqueueRenderCommand("RejectRetiredCollectionOverride", [&](FRHICommandListImmediate&) {
+				const auto& Owner = *B->GetPrimitiveSceneInfos().front();
+				ASSERT_GT(Owner.GetStaticMeshCommandRevision(), Edited.Revision);
+				FDeferred::DeferredFinalizeMeshDrawCommands(Pending, *B);
+				EXPECT_FALSE(B->SelectStaticCommand(Owner, *Owner.GetStaticMeshes(), 0, EMeshPipelinePass::Forward).Command);
+			});
+			FlushRenderingCommands();
 			const auto Fallback = Observe(B.Get(), Current);
 			EXPECT_FALSE(Fallback.Collection.Buffer);
 			EXPECT_GT(Fallback.Revision, Edited.Revision);

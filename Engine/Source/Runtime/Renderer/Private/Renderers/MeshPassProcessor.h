@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Containers/InlineAllocator.h"
+#include "Renderers/GraphicsMinimalPipelineState.h"
 #include "Renderers/MeshDrawCommand.h"
 #include "Renderers/CachedMeshDrawCommandInfo.h"
 #include "Renderers/MeshDrawCommandMetadata.h"
@@ -80,7 +81,6 @@ namespace Durin::RendererPrivate
 		double SortDepth = 0;
 		uint64 PrimitiveId = 0;
 		uint64 SectionId = 0;
-		int32 StateBucket = INDEX_NONE;
 
 		RENDERER_API auto SetTranslucentSortDepth(const FSceneView& View, FVector3 WorldCenter,
 			const FMatrix& LocalToWorld, const std::optional<FVector3>& LocalCenter) -> bool;
@@ -90,6 +90,7 @@ namespace Durin::RendererPrivate
 	{
 		const FMeshDrawCommand* Command = nullptr;
 		std::array<float, 3> DepthBias{};
+		int32 StateBucketId = INDEX_NONE; // Only the scene's per-pass bucket map assigns an ID.
 		uint32 PrimitiveIdBufferOffset = INDEX_NONE_U32;
 		uint32 NumInstances = 0; // Zero preserves the source count.
 		uint32 FirstInstanceInput = INDEX_NONE_U32;
@@ -97,8 +98,8 @@ namespace Durin::RendererPrivate
 		uint32 NumSourceDraws = 1;
 		EMeshBasePass BasePass = EMeshBasePass::Opaque;
 		bool bSpline = false;
-		RENDERER_API auto MatchesForDynamicInstancing(const FVisibleMeshDrawCommand& Other) const -> bool;
-		auto SubmitDraw(FRHICommandList& Commands, FMeshDrawCommandStateCache* Cache = nullptr,
+		auto SubmitDraw(FRHICommandList& Commands, const FGraphicsMinimalPipelineStateSet& Pipelines,
+			FMeshDrawCommandStateCache* Cache = nullptr,
 			const FMeshDrawCommandOverrideArgs& Override = {}) const -> bool
 		{
 			if (!Command) return false;
@@ -108,10 +109,9 @@ namespace Durin::RendererPrivate
 				|| Override.IndirectArgsByteSize < sizeof(FRHIDrawIndexedIndirectArguments)
 				|| Override.IndirectArgsByteOffset > Override.IndirectArgsBuffer->GetSize()
 				|| Override.IndirectArgsByteSize > Override.IndirectArgsBuffer->GetSize() - Override.IndirectArgsByteOffset)) return false;
-			const uint32 FirstInstance = PrimitiveIdBufferOffset != INDEX_NONE_U32 ? PrimitiveIdBufferOffset
-				: std::visit([](const auto& Draw) { return Draw.FirstInstance; }, Command->DrawParameters);
+			const uint32 FirstInstance = PrimitiveIdBufferOffset != INDEX_NONE_U32 ? PrimitiveIdBufferOffset : Command->GetFirstInstance();
 			const uint64 ByteOffset = Override.InstanceIdByteOffset + (bIndirect ? 0 : uint64(FirstInstance) * sizeof(uint32));
-			return Command->SubmitVisible(Commands, DepthBias, Cache,
+			return Command->SubmitVisible(Commands, Pipelines, DepthBias, Cache,
 				{.IndirectArgsBuffer = Override.IndirectArgsBuffer,
 					.PrimitiveIdOffset = bIndirect || PrimitiveIdBufferOffset == INDEX_NONE_U32
 						? INDEX_NONE_U32 : static_cast<uint32>(ByteOffset / sizeof(uint32)),
@@ -154,6 +154,7 @@ namespace Durin::RendererPrivate
 		auto GetPass() const -> EMeshPipelinePass { return Pass; }
 		// Setup writer only. Local commands and their copies are valid through this pass's recording.
 		RENDERER_API auto GetPipelineStateId(const FGraphicsMinimalPipelineStateInitializer& Value) & -> FGraphicsMinimalPipelineStateId;
+		auto GetPipelineStateSet() const & -> const FGraphicsMinimalPipelineStateSet& { return MinimalPipelineStatePassSet; }
 		~FParallelMeshDrawCommandPass() { WaitForSetupTask(); }
 		auto GetSetupTask() const -> const Tasks::FTask& { return SetupTask; }
 		void WaitForSetupTask() const { if (SetupTask.IsValid() && !SetupTask.IsCompleted()) require(SetupTask.Wait()); }
@@ -184,7 +185,7 @@ namespace Durin::RendererPrivate
 		}
 		auto GetBasePassRange(EMeshBasePass Bucket) const -> FMeshDrawCommandRun { WaitForSetupTask(); return BasePassRanges[static_cast<uint32>(Bucket)]; }
 		RENDERER_API auto AddCachedMeshDrawCommand(const FMeshDrawCommand& Command,
-			std::optional<std::array<float, 3>> Bias, uint32 FirstInstanceInput = 0) -> void;
+			std::optional<std::array<float, 3>> Bias, uint32 FirstInstanceInput = 0, int32 StateBucketId = INDEX_NONE) -> void;
 		auto GetInstanceCullingContext() -> FInstanceCullingContext* { return InstanceCullingContext.get(); }
 		auto GetInstanceCullingContext() const -> const FInstanceCullingContext* { return InstanceCullingContext.get(); }
 		RENDERER_API auto Draw(FRHICommandList& Commands, const FMeshDrawCommandOverrideArgs& OverrideArgs = {},
@@ -267,8 +268,8 @@ namespace Durin::RendererPrivate
 	private:
 		friend struct FCachedCommandTestAccess;
 		RENDERER_API static auto StoreCommand(FPrimitiveSceneInfo& Owner, uint32 MeshIndex,
-			FMeshDrawPipelineKey Pipeline, FMeshDrawCommand Command, const FVertexFactoryInputBinding* Input,
-			FMeshMaterialUniforms Material) -> FCachedMeshDrawCommandInfo;
+			FGraphicsMinimalPipelineStateRef Pipeline, const FMeshDrawSelection& Selection,
+			FMeshDrawCommand Command) -> FCachedMeshDrawCommandInfo;
 		std::unique_ptr<FStaticMeshCommandBuildContext> Context;
 	};
 	class FDynamicPassMeshDrawListContext : public FMeshPassDrawListContext

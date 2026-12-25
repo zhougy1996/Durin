@@ -1999,7 +1999,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 				ASSERT_TRUE(Draws[0].Command);
 				if (Previous) EXPECT_EQ(Draws[0].Command, Previous);
 				Previous = Draws[0].Command;
-				EXPECT_EQ(Previous->CachedPipelineId->DepthStencilState->GetInitializer().CompareOp,
+				EXPECT_EQ(Previous->CachedPipelineId.Resolve()->DepthStencilState->GetInitializer().CompareOp,
 					ERHIDepthCompareOp::GreaterOrEqual);
 			}
 		}
@@ -2131,7 +2131,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 					EXPECT_TRUE(Selected.Source);
 					const auto* Command = Selected.Command;
 					ASSERT_TRUE(Command && Command->bFinalized && Command->bCached);
-					EXPECT_EQ(Command->CachedPipelineId->DepthStencilState->GetInitializer().CompareOp, Depth);
+					EXPECT_EQ(Command->CachedPipelineId.Resolve()->DepthStencilState->GetInitializer().CompareOp, Depth);
 				};
 				Check(EMeshPipelinePass::ShadowDepth, ERHIDepthCompareOp::Less);
 				Check(EMeshPipelinePass::Forward, ERHIDepthCompareOp::GreaterOrEqual);
@@ -2497,7 +2497,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 				if (CommandReady) {
 					ASSERT_TRUE(Command.GetInitializer().IsBound());
 					FParallelMeshDrawCommandPass Destination(DirectCollector->GetPass());
-					auto DrawInitializer = Destination.GetPipelineStateId(Command.GetInitializer())->AsGraphicsPipelineStateInitializer();
+					auto DrawInitializer = Destination.GetPipelineStateId(Command.GetInitializer()).Resolve(&Destination.GetPipelineStateSet())->AsGraphicsPipelineStateInitializer();
 					EXPECT_EQ(DrawInitializer.RenderTargetLayout.NumColorRenderTargets, 0u);
 					DrawInitializer.SetRenderTargets(Initializer.RenderTargetLayout);
 					EXPECT_EQ(PipelineStateCache::GetAndOrCreateGraphicsPipelineState(
@@ -2611,14 +2611,14 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					for (auto& Range : Deferred) Range.Build();
 					FDeferred::DeferredFinalizeMeshDrawCommands(Deferred, Low);
 					const auto Selection = Low.SelectStaticCommand(*Source, *Source->GetStaticMeshes(), 0,
-						Pipeline.GetSelection().Pass, Binding.get());
+						Pipeline.GetSelection().Pass);
 					if (!Selection.Command) { CommandReady = false; return; }
 					const auto Info = Selection.Source;
 					ASSERT_TRUE(Info);
 					Cached = Selection.Command;
 					ASSERT_TRUE(Cached);
-					EXPECT_EQ(Cached->CachedPipelineId->DepthStencilState->GetInitializer(), Pipeline.GetInitializer().Depth);
-					EXPECT_EQ(Cached->CachedPipelineId->RasterizerState->GetInitializer(), Pipeline.GetInitializer().Rasterizer);
+					EXPECT_EQ(Cached->CachedPipelineId.Resolve()->DepthStencilState->GetInitializer(), Pipeline.GetInitializer().Depth);
+					EXPECT_EQ(Cached->CachedPipelineId.Resolve()->RasterizerState->GetInitializer(), Pipeline.GetInitializer().Rasterizer);
 					ASSERT_TRUE(Cached && Cached->bCached); EXPECT_EQ(Info.MeshPass, EMeshPipelinePass::ShadowDepth);
 #if MESH_DRAW_COMMAND_DEBUG_DATA
 					EXPECT_EQ(Cached->DebugData.VertexFactoryType, &Factory->GetType());
@@ -2651,7 +2651,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					PassProcessor.SetDrawListContext(&DynamicContextB); const auto DynamicContextBResult = PassProcessor.BuildMeshDrawCommands(ShadowBatch, Input);
 					ASSERT_TRUE(DynamicContextBResult) << DynamicContextBResult.Error; DynamicB = PassB.GetMeshDrawCommands().back().Command;
 					EXPECT_EQ(DynamicContextB.Added, 1u); EXPECT_EQ(DynamicContextB.Finalized, 1u);
-					EXPECT_NE(DynamicB->CachedPipelineId, DynamicA->CachedPipelineId);
+					EXPECT_EQ(DynamicB->CachedPipelineId, DynamicA->CachedPipelineId);
 					EXPECT_NE(DynamicB->CachedPipelineId, Cached->CachedPipelineId);
 					EXPECT_EQ(DynamicB->VertexBindings, Cached->VertexBindings);
 					auto VisibleB = PassB.GetMeshDrawCommands().front();
@@ -2747,7 +2747,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 						ASSERT_TRUE(PassProcessor.BuildMeshDrawCommands(ShadowBatch, PlainInput));
 					}
 					const auto& NonIndexed = *NonIndexedPass.GetMeshDrawCommands().front().Command;
-					EXPECT_NE(NonIndexed.CachedPipelineId, DynamicB->CachedPipelineId);
+					EXPECT_EQ(NonIndexed.CachedPipelineId, DynamicB->CachedPipelineId);
                     EXPECT_TRUE(NonIndexed.bFinalized);
 					EXPECT_FALSE(NonIndexed.IndexBuffer);
 					EXPECT_EQ(std::get<FRHIDrawArguments>(NonIndexed.DrawParameters).VertexCount, 3u);
@@ -2774,32 +2774,36 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 						Cmd.SetViewport(0, 0, 0, 8, 8, 1);
 						FMeshDrawCommandStateCache SubmitCache;
 						VisibleB.Command = &Detached;
-						EXPECT_TRUE(VisibleB.SubmitDraw(Cmd, &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
-						EXPECT_TRUE(NonIndexedPass.GetMeshDrawCommands().front().SubmitDraw(Cmd, &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
-						EXPECT_TRUE(VisibleA[0].SubmitDraw(Cmd, &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
-						const auto BeforeRepeat = Cmd.WaitAndGetNumRecordedCommands();
-						// A pass-local identity for the same effective state must not force another PSO bind.
+						EXPECT_TRUE(VisibleB.SubmitDraw(Cmd, PassB.GetPipelineStateSet(), &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
+						EXPECT_TRUE(NonIndexedPass.GetMeshDrawCommands().front().SubmitDraw(Cmd, NonIndexedPass.GetPipelineStateSet(), &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
+						EXPECT_TRUE(VisibleA[0].SubmitDraw(Cmd, PassA.GetPipelineStateSet(), &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
+						const auto BeforeSwitch = Cmd.WaitAndGetNumRecordedCommands();
+						// Equal slot numbers from different passes must rebind even for equivalent states.
 						auto EquivalentDraw = *DynamicA;
 						EquivalentDraw.CachedPipelineId = DynamicB->CachedPipelineId;
-						ASSERT_NE(EquivalentDraw.CachedPipelineId, DynamicA->CachedPipelineId);
+						ASSERT_EQ(EquivalentDraw.CachedPipelineId, DynamicA->CachedPipelineId);
 						auto EquivalentVisible = VisibleA[0];
 						EquivalentVisible.Command = &EquivalentDraw;
-						EXPECT_TRUE(EquivalentVisible.SubmitDraw(Cmd, &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
+						EXPECT_TRUE(EquivalentVisible.SubmitDraw(Cmd, PassB.GetPipelineStateSet(), &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
 						// Reusing the PSO still records a static-slot parameter batch for each consuming shader.
-						const auto& Identity = *EquivalentDraw.CachedPipelineId;
+						const auto& Identity = *EquivalentDraw.CachedPipelineId.Resolve(&PassB.GetPipelineStateSet());
 						const auto StaticSlotBatches = std::ranges::count_if(
 							std::array{Identity.VertexShader.GetReference(), Identity.FragmentShader.GetReference()}, [](const FRHIShader* Shader) {
 								return Shader && Shader->GetStaticSlotLayout().Slot != ERHIUniformBufferStaticSlot::Count;
 							});
+						const auto BeforeRepeat = Cmd.WaitAndGetNumRecordedCommands();
+						EXPECT_GT(BeforeRepeat, BeforeSwitch + StaticSlotBatches + 1);
+						EXPECT_TRUE(EquivalentVisible.SubmitDraw(Cmd, PassB.GetPipelineStateSet(), &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
 						EXPECT_EQ(Cmd.WaitAndGetNumRecordedCommands(), BeforeRepeat + StaticSlotBatches + 1);
 						EXPECT_EQ(SubmitCache.PipelineId, DynamicB->CachedPipelineId);
+						EXPECT_EQ(SubmitCache.LocalPipelineSet, &PassB.GetPipelineStateSet());
 						EXPECT_EQ(Cmd.GetStaticUniformBuffer(ERHIUniformBufferStaticSlot::View).Uniform.GetReference(), ViewBuffer);
 					});
 					Graph.Execute(Commands, &UploadAllocator);
 					ASSERT_TRUE(SceneContext.RegisterGraphUse(Graph));
-					EXPECT_EQ(Commands.WaitAndGetNumRecordedDrawCommands(), Draws + 4);
+					EXPECT_EQ(Commands.WaitAndGetNumRecordedDrawCommands(), Draws + 5);
 #if PSO_PRECACHING_VALIDATE
-					EXPECT_EQ(PSOPrecacheValidation::GetStatistics().Hit, 1u); // Four draws, one full PSO identity.
+					EXPECT_EQ(PSOPrecacheValidation::GetStatistics().Hit, 1u); // Five draws, one full PSO identity.
 					EXPECT_EQ(PSOPrecacheValidation::GetStatistics().Missed, 0u);
 #endif
 

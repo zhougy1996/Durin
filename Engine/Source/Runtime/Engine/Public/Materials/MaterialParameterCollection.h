@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Delegates/Delegate.h"
 #include "DObject/Object.h"
 #include "Engine/WorldSubsystem.h"
 #include "Materials/MaterialCompiledLayout.h"
@@ -15,6 +16,9 @@ namespace Durin
 	struct FRHIUniformBufferRange;
 
 	class FUniformBuffer;
+
+	// Render thread only. Sent before a default binding changes identity or disappears.
+	ENGINE_API auto OnDefaultCollectionBindingChanged() -> TMulticastDelegate<void(FGuid)>&;
 
 	inline constexpr uint32 MaterialParameterCollectionMaxDeclarationCount = 128;
 

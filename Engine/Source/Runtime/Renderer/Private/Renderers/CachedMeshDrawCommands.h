@@ -2,36 +2,29 @@
 
 #include "Containers/PagedSparseArray.h"
 #include "Renderers/CachedMeshDrawCommandInfo.h"
+#include "Renderers/GraphicsMinimalPipelineState.h"
 #include "Renderers/MeshDrawCommand.h"
 
 namespace Durin::RendererPrivate
 {
-	struct FCachedMeshDrawCommand
-	{
-		auto MatchesForCachedStorage(const FCachedMeshDrawCommand& Other) const -> bool;
-
-		// A direct entry or shared bucket owns the pipeline until after command destruction.
-		FMeshDrawPipelineKey Pipeline;
-		FMeshDrawCommand Command;
-	};
-
 	struct FCachedPassMeshDrawList
 	{
-		TPagedSparseArray<FCachedMeshDrawCommand> Commands;
+		TPagedSparseArray<FMeshDrawCommand> Commands;
 	};
 
 	class FStateBucketMap
 	{
 	public:
-		auto Acquire(FCachedMeshDrawCommand&& Draw) -> int32;
-		auto Release(int32 Id) -> void;
-		auto Find(int32 Id) const -> const FCachedMeshDrawCommand*;
+		auto Acquire(FMeshDrawCommand&& Draw, FXxHash64 FactoryKey, FXxHash64 LayoutKey) -> int32;
+		auto Release(int32 Id) -> FGraphicsMinimalPipelineStateId;
+		auto Find(int32 Id) const -> const FMeshDrawCommand*;
 		auto Reset() -> void;
 
 	private:
 		struct FStateBucket
 		{
-			FCachedMeshDrawCommand Draw;
+			FMeshDrawCommand Draw;
+			FXxHash64 FactoryKey, LayoutKey;
 			uint32 Hash;
 			uint32 Num;
 		};

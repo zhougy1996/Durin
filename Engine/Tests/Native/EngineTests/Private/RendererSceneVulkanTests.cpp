@@ -871,11 +871,11 @@ TEST_F(FRendererSceneVulkanTests, ShadowGatherDependsOnPublicationAndSkipsNonCas
 	auto& Base = Receiver.Get(RendererPrivate::EMeshPipelinePass::GBuffer);
 	Base.ReservePassInputs(2);
 	for (int32 Bucket : {3, 1})
-		Base.AddCachedMeshDrawCommand(Cached, {}, Base.AddInstance({.StateBucket = Bucket}));
+		Base.AddCachedMeshDrawCommand(Cached, {}, Base.AddInstance({}), Bucket);
 	RendererPrivate::DispatchPassSetup(Receiver);
 	EXPECT_TRUE(Base.GetSetupTask().IsValid());
 	EXPECT_TRUE(Base.GetSetupTask().Wait());
-	EXPECT_EQ(Base.GetInstances().front().StateBucket, 1);
+	EXPECT_EQ(Base.GetMeshDrawCommands().front().StateBucketId, 1);
 	EXPECT_FALSE(Gather.IsCompleted());
 	Gate.Trigger();
 	ASSERT_TRUE(Gather.GetResult());
