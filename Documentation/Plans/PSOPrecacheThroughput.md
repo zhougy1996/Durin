@@ -1,17 +1,29 @@
 # PSO Precache Throughput Plan
 
-Summary: Align graphics and compute PSO ownership, caches and lifetimes with UE 5.8 before qualifying throughput.
+Summary: Align graphics and compute PSO ownership, caches and lifetimes with UE 5.8 and investigate precache throughput.
 
 Last reviewed: 2026-12-26
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-26
 
 ## Current Status
 
-**Next: Stage 10, rebaseline, optimize measured costs and close.**
-[Stage 9](#stage-9-architecture-acceptance) passed the architecture gate.
-No performance experiments have started.
+**Completed Stage 10 on 2026-12-26.** The project owner accepted the
+Stage 9 architecture and existing behavioral coverage as the basis for
+closure. The owner waived the exclusive four-revision comparison and
+the Stage 0 performance threshold. Neither was verified. No claim of
+improved throughput or absence of performance regressions follows.
+
+At `e9075e3cd`, 200 Release tests passed across Vulkan integration, mesh
+precache and static mesh preparation. The uninstrumented 4096 workload
+recorded 12,288 creations and zero LRU evictions in all six batches.
+This closeout changes documentation only, so the tested inputs still apply.
+
+See [object creation counts](#graphics-object-creation-counts),
+[driver persistence](#driver-cache-persistence-and-creation-feedback),
+the [scheduling experiment](#stage-10-local-diagnosis) and the
+[Stage 9 architecture gate](#stage-9-architecture-acceptance).
 [Stage 8](#stage-8-vulkan-graphics-residency) separated live graphics
 objects from native residency and pinned each recorded generation.
 [Stage 7](#stage-7-engine-submission-and-ownership) centralized batch
@@ -22,14 +34,8 @@ pending work. The [Stage 4 audit](#stage-4-baseline-audit) describes the
 pre-migration tree.
 The original Stage 4 (4C) is superseded.
 
-Keep the completed work as [historical evidence](#historical-evidence).
-The old Stage 1 exclusive-lane check and the old 4C integration, attribution
-and timing gates continue in Stages 9–10. Do not start hash reuse, queue
-selection, parallel creation or other throughput experiments before Stage 9
-passes. Earlier changes may collect deterministic counts for correctness.
-Before each stage read the [source comparison](#ue-58-source-comparison)
-and [lifetime model](#lifetime-and-acceptance-model). Record any change to
-the selected ownership or release rules here before implementing it.
+The [historical evidence](#historical-evidence) and original timing
+protocol remain available for future comparisons.
 
 ## Goal
 
@@ -112,7 +118,7 @@ UE references here are in `RHI/Private/PipelineStateCache.cpp`.
 | Engine material manager, resolved material plus configuration, vertex factory, participation and shader generation | Shared collection, independent observers, unique required completions and any retained request IDs | Cancel one observer independently. Invalidate on replacement, reload or shutdown. Release owned references exactly once, including stale and partially admitted batches. |
 | RHI precache, device generation plus kind and validated precache key | Request ID, outcome, use and retention metadata, completion while active | Reuse active work. Keep terminal history through the device generation without pinning resources. Invalidate obsolete generations, reject stale IDs and account for history growth. |
 | RHI runtime, device plus kind and complete runtime initializer | Strong typed state, layout, pending dependency or usable backend object | Acquire on runtime demand only. Generation rotation drops cache ownership. Recorded commands keep their state through replay. |
-| RHI pending work, exact executable key | Owned inputs, priority, sequence, completion and subscribers | Publish each outcome once before removing the pending entry. Last observer loss cannot abandon queued work. No terminal lookup table in the scheduler. |
+| RHI pending work, exact executable key | Owned inputs, priority, completion and subscribers | Publish each outcome once before removing the pending entry. Last observer loss cannot abandon queued work. No terminal lookup table in the scheduler. |
 | VulkanRHI, device plus backend descriptor | Live object index, reconstruction inputs, shared layouts and separately accounted native handles | Eviction drops residency. Last object release removes its lookup entry. Retire handles and dependencies only after all recorded and submitted uses are safe. |
 
 Use the following cases as a shared test oracle for both kinds. Distinguish
@@ -263,33 +269,330 @@ only during collection and while required submissions are pending.
 
 ### Stage 10: Rebaseline, optimize measured costs and close
 
-- [ ] Follow the [reproduction protocol](#reproduction-protocol) and
-  [timing isolation](../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents).
-  Reconfirm the original Release ranking on an exclusive quiet lane.
-  Compare original Stage 0, pre-alignment `31a609c6c`, accepted Stage 9 and
-  final revisions under matched conditions. Report architecture cost and
-  subsequent optimization gains separately. Keep driver policy, capacities
-  and worker count fixed for each comparison.
-- [ ] Reprofile producer identity, registration, queue waits, dispatch and
+- **Waived at closure.** The original [reproduction protocol](#reproduction-protocol)
+  and [timing isolation](../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents)
+  called for an exclusive comparison of Stage 0, pre-alignment
+  `31a609c6c`, Stage 9 and the final revision under matched conditions.
+- [x] Reprofile producer identity, registration, queue waits, dispatch and
   residence. If worker residual remains material, split dependency and layout
   acquisition, object setup, creator lock, insertion and resource release.
   Distinguish preparation savings from work shifted to first draw or rebind.
   Measure those separately with the Stage 9 workload.
-- [ ] Select only costs exceeding observed spread. Reconsider hash reuse,
+- [x] Select only costs exceeding observed spread. Reconsider hash reuse,
   scheduling or driver parallelism only with new evidence and a recorded
   decision. Change one variable per comparison. Recheck affected lifecycle
   tests and investigate regressions in memory, first use and recreation.
-- [ ] Apply the original large-batch improvement gate against Stage 0 and
-  report all sizes against the other controls. Explain changes in admission,
-  repeat hits, native counts and small batches. Record revisions, distributions,
-  raw artifact locations and unresolved risks. Remove probes, restore default
-  settings, rebuild affected tests and verify final coverage before closure.
+- **Waived at closure.** The original timing gate required both required-ready
+  and total time at 1024 and 4096 to improve beyond observed spread against
+  Stage 0. Probe removal, final coverage and local results are recorded below.
+
+## Stage 10 local diagnosis
+
+Decision before the scheduling experiment on `792777b77`. At 4096,
+`quietProfile.raw` shows 67,408,045 median queue inspections and 425.95 ms
+of selection, above the 289.83 ms total range. Test one variable, ready
+queue ordering. Preserve one worker, the owner lock, pending table and
+shutdown join. Use FIFO by entry into a priority bucket as in UE 5.8.2
+`Core/Private/HAL/ThreadingBase.cpp:984–1030`. Promotion retracts and
+appends, following `Core/Public/Async/AsyncWork.h:465–475` and
+`RHI/Private/PipelineStateCache.cpp:2537–2556,2720–2729`. Only two
+tests relied on the stronger registration order across delayed lookups
+and promotions. No producer waits for an unrelated earlier request.
+
+### Measurement scope
+
+Local diagnostics only. The Stage 9 source is `792777b77`. The scheduling
+candidate is `e339c03e0`. Windows MSVC x64, Win64 Release DurinEditor,
+i7-14700KF, RTX 3090, driver 616.64. Validation and Tracy off, wireframe
+on, one RHI creator, 2048 graphics residency slots, 256 structural layout
+slots, one loaded driver cache (16,772,210 bytes) and zero load rejects.
+Both scheduling controls used the old 16 MiB file limit and warned on
+save. The subsequent driver experiment isolated the cause.
+
+The GPU was shared. Each run used for comparison passed five ten-sample
+CPU windows. The descending warm-up and five alternating rounds used the
+same device per run. Local raw logs, XML, per-batch CSV, summaries and
+scripts are in `Build/PSOStage10/`. Summary columns after size and metric
+are median, minimum, maximum and range. The maximum is also the five-round
+nearest-rank P95. See `gpu.csv` for external samples and each raw log for
+CPU. Use `stage9.raw` for the uninstrumented baseline and
+`quietProfile.raw` and `afterProfile.raw` for attribution. Patches and
+probe headers are in that directory and its `after/` subdirectory.
+Exclude `profile.raw` because all five CPU windows failed.
+
+The uninstrumented Stage 9 baseline, in ms except throughput, was
+
+| Requests | Admission | Required | Total [min, max] | Repeat | Requests/s |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 4.85 | 28.70 | 28.80 [25.47, 31.30] | 0.046 | 2222 |
+| 256 | 11.33 | 99.86 | 105.70 [103.05, 114.18] | 0.162 | 2422 |
+| 1024 | 47.32 | 427.21 | 455.12 [418.60, 516.45] | 0.647 | 2250 |
+| 4096 | 230.45 | 2124.68 | 2246.13 [2057.90, 2278.45] | 3.144 | 1824 |
+
+With probes removed, the candidate timed out at the CPU gate after
+four, zero and one measured rounds in `final.raw`, `finalRetry.raw` and
+`cleanFinal.raw`. The diagnostic fallback `finalDiagnostic.raw` completed
+all checks but failed two CPU windows. Exclude all four from comparison.
+Do not combine partial runs or compare the instrumented candidate with
+the uninstrumented baseline.
+
+### ChainScale results
+
+The same probes on both sides isolate scheduling from the architecture
+migration. Values are medians in ms, with five-round ranges on total.
+Throughput uses material requests per second from admission through all
+work. Each cell gives control then candidate.
+
+| Requests | Admission | Required | Total [min, max] | Repeat | Requests/s |
+| ---: | ---: | ---: | --- | ---: | ---: |
+| 64 | 4.43 / 4.56 | 26.05 / 26.14 | 27.97 [26.30, 30.58] / 28.14 [26.83, 32.91] | 0.04 / 0.04 | 2288 / 2274 |
+| 256 | 12.44 / 11.70 | 99.70 / 95.35 | 106.15 [104.19, 111.36] / 101.27 [100.76, 104.27] | 0.17 / 0.17 | 2412 / 2528 |
+| 1024 | 49.34 / 47.42 | 405.33 / 372.55 | 431.17 [423.22, 517.20] / 399.85 [396.19, 404.19] | 0.66 / 0.65 | 2375 / 2561 |
+| 4096 | 252.00 / 206.34 | 2001.29 / 1517.65 | 2111.65 [2087.96, 2377.79] / 1619.05 [1601.36, 1628.69] | 2.73 / 2.78 | 1940 / 2530 |
+
+Only 4096 clears the local spread check on both required and total.
+Required fell 483.64 ms against a 272.34 ms range, total fell 492.61 ms
+against 289.83 ms. All admission and repeat differences and both smaller
+batches remain inside spread. Counts stayed at 192, 768, 3072 and 12288
+creations, with no rendered LRU evictions. The smaller backlog cost
+comes from dispatch, not a reduction in work submitted.
+
+### Layer attribution
+
+All times are ms per batch. The producer and worker overlap. Hash timers
+cross multiple operations and threads. Lock waits, layout calls and
+destruction below are nested. No row adds those times to wall time.
+
+| 4096 requests, medians | Stage 9 | Candidate |
+| --- | ---: | ---: |
+| Material manager residual / collection | 8.43 / 33.07 | 7.55 / 29.30 |
+| Engine submission including RHI | 208.83 | 168.36 |
+| Key construction / shared layout within it | 77.38 / 11.13 | 65.81 / 11.09 |
+| History lookup and insertion | 46.32 | 37.84 |
+| Pending registration / lock wait within it | 36.69 / 21.49 | 14.08 / 0.35 |
+| Start / front-end Vulkan lookup / enqueue wait | 21.46 / 10.57 / 5.87 | 15.27 / 9.87 / 0.29 |
+| Full graphics key hashing across layers | 109.08 | 91.23 |
+| Drain lock wait / completion lock wait | 0.43 / 0.97 | 0.31 / 0.96 |
+| Selection and dequeue | 425.95 | 0.82 |
+| Queue residence P50 / P95 | 1149.12 / 1954.94 | 789.77 / 1474.90 |
+| Peak queue / admission backlog (jobs) | 11043 / 11043 | 10989 / 10989 |
+| Vulkan worker lookup / creator lock wait | 31.16 / 0.30 | 28.48 / 0.25 |
+| Layout acquisition / Vulkan layout creation | 1.39 / 0 | 0.66 / 0 |
+| Render pass / owned worker inputs | 1.88 / 6.14 | 1.35 / 3.97 |
+| Vulkan graphics creation call | 1568.14 | 1529.12 |
+| Object setup including transient destruction / destruction alone | 15.01 / 8.85 | 12.30 / 7.55 |
+| Publication / remaining worker time | 15.44 / 28.94 | 13.47 / 21.59 |
+
+UE computes the precache hash before its read and write lookups
+(`PipelineStateCache.cpp:2569–2584,3362–3364`). Durin still compares
+full keys independently in history, pending work and the backend.
+The hash timer includes work off the producer path. Reuse cannot remove
+the dominant driver cost. No change to hashing or driver concurrency.
+The candidate's measured graphics calls account for about 94% of total
+batch time at 4096. The small creator wait is expected with one worker.
+Changing parallelism requires separate evidence and driver-cache
+synchronization review.
+
+The earlier queue inspected every waiting job per dispatch. The new
+scheduler checks at most four bucket heads, with about 38,916 bucket
+checks for 12,288 dispatches. A real promotion still searches the old
+bucket. Repeated equal or lower priorities do not move a job. At 1024,
+selection fell from 19.40 to 0.20 ms, below the 93.98 ms control total
+range. At 4096 the selection saving exceeded the observed range.
+The four distinct layouts were warm. Each request produced eleven
+descriptions and three native graphics creations on average. Transient
+precache bypasses rendered residency, so ChainScale never fills the LRU
+or times a victim removal. It cannot establish draw latency.
+
+### Draw and lifetime checks
+
+The Stage 9 one-entry LRU test separately exercised cold and warm driver
+files. `drawBefore.raw` and `drawAfter.raw` record CPU microseconds.
+Each cell is one observation per device. No latency conclusion follows
+from these samples. The first interval includes runtime acquisition and
+wait. Touch and bind include native command recording, excluding GPU time.
+
+| Device | Acquire before / after | First bind before / after | Rebind after eviction before / after |
+| --- | ---: | ---: | ---: |
+| Cold | 90.7 / 94.2 | 7.1 / 7.8 | 6.4 / 6.7 |
+| Warm | 35.4 / 38.5 | 4.1 / 4.7 | 6.9 / 6.9 |
+
+Both runs checked disjoint pixel coverage, four graphics creations,
+two evictions, one resident pipeline, expiration of the replaced
+generations and zero logical bytes at teardown. MSVC Debug type records
+show the pending job decreased from 72 to 64 inline bytes after removing
+its sequence. The shared compilation state grew from 472 to 488 bytes
+for a weak scheduling reference. A queued job and its state therefore
+cost eight additional inline bytes together. The ready queue is 240
+inline bytes per device including the existing lock, excluding deque
+storage. The weak reference cannot retain backend callbacks. No new
+material or runtime cache key fields were added.
+
+### Coverage and original timing gate
+
+After restoring uninstrumented sources, Win64 Debug DurinEditor passed
+728 cases across the same 13 Stage 9 targets (31 RHIPipelineCreationTests,
+all remaining counts unchanged). See `behavior.raw` and
+`Build/.agent-state/logs/20261226-050942-767166-55456-ctest.log`.
+The Release eviction and redraw case also passed without probes in
+`drawFinal.raw`. The new RHI test rejects invalid priorities before
+creating history or a runtime entry. The order tests cover reverse
+lookup completion, promotions in reverse registration order, repeated
+attachment and non-preemption. The failure test waits for both inline
+callbacks before closing admission because outcome publication can wake
+a waiter before callbacks finish. The shutdown test cancels all four
+buckets while joining the only active job.
+
+The waived comparison would have used the same target on a dedicated
+lane with all five rounds for `acd2e2699`, `31a609c6c`, `792777b77`
+and the Stage 10 candidate. The ChainScale source is identical across
+these controls. Prior Stage 0 Release medians from
+`Build/PSOProfile/initial.raw` were 217.80 / 249.67 ms at 1024 and
+1526.95 / 1676.66 ms at 4096 (required / total). The historical
+pre-alignment `final3d.raw` failed every quiet CPU window. The old and
+current driver-call costs differ substantially even at equal creation
+counts. Do not infer architecture cost from unmatched runs. The original Stage 0
+improvement requirement was waived at closure.
+
+### Driver cache persistence and creation feedback
+
+Source references below use UE 5.8.2 CL 56702186 under `VulkanRHI/Private`.
+
+- `VulkanGenericPlatform.cpp:49–88` checks exact v1 header size, version,
+  vendor, device and UUID. `VulkanPipeline.cpp:394–449,724–758` loads and
+  merges compatible data and snapshots under exclusive access with a size
+  query and complete read. This path imposes no 16 MiB ceiling.
+- `VulkanChunkedPipelineCache.cpp:85–114,337–354` uses a separate optional
+  policy with a 40 MiB residency target and 300 MiB file threshold.
+  Durin borrows only the latter as a defensive single-file allocation
+  budget including the wrapper. There is no evidence for an optimal
+  budget here. If exceeded again, Durin preserves the old file and warns.
+- UE's optional compile-required check in `VulkanPipeline.cpp:2138–2155`
+  tests availability. To measure reuse on actual successful calls without
+  adding requests, temporary Vulkan 1.3 probes chained
+  `VkPipelineCreationFeedbackCreateInfo` to graphics creation. Count only
+  valid whole-pipeline application cache hits. Time the API separately
+  with a steady clock. No compute hit rate was measured.
+
+Same Release hardware, capacities and single creator as the scheduling
+experiment. Run ChainScale in five fresh processes using isolated files.
+Cold starts with an empty application cache. OS and vendor caches remain
+intact. Each process recorded 97,920 valid calls including descending
+warm-up and five alternating rounds. Shared GPU and variable CPU load
+limit these observations to diagnosis. Local logs, CSV, hashes and
+analysis scripts are in `Build/PSOStage10/Driver/` and its `fixed/` folder.
+
+| Process | Loaded payload bytes | Application hits | Snapshot bytes before wrapper | Shutdown |
+| --- | ---: | ---: | ---: | --- |
+| legacy at `e339c03e0` | 16,772,210 | 97,916 | 16,921,328 | rejected by old limit |
+| cold | 0 | 97,916 | 184,178 | saved |
+| warm | 184,178 | 97,920 | 184,178 | rewrote identical bytes |
+| fixed/expand from legacy copy | 16,772,210 | 97,916 | 16,921,328 | saved |
+| fixed/restart | 16,921,328 | 97,920 | 16,921,328 | skipped unchanged file |
+
+The old file had 4,970 bytes left after its 36-byte wrapper. The driver
+added 149,118 bytes. The old policy trapped the cache at the same seed.
+The new path bounds both allocations, fills a single output buffer and
+compares its payload with a 128-bit digest retained from load. Identical
+data with matching file size skips the atomic replace. The two fixed
+files had identical SHA-256 after shutdown. Size query, allocation and snapshot read
+took 6.24 and 6.21 ms. Digest comparison and publication took 14.96 ms
+on growth. Checking and skipping publication took 2.56 ms on restart.
+These are single samples.
+
+Cold misses occurred at zero-based positions 0, 2, 8 and 10240 during
+the first 4096 warm-up. Those positions totaled 23.857 ms cold and
+1.111 ms warm, or 10.128 and 1.091 ms for expansion and restart.
+Sequence positions alone cannot prove PSO identity.
+Every timed call hit in both cold and warm processes.
+
+| Requests | Native calls per batch | Cold process median API sum (ms) | Warm process median API sum (ms) |
+| ---: | ---: | ---: | ---: |
+| 64 | 192 | 25.925 | 24.481 |
+| 256 | 768 | 95.138 | 97.649 |
+| 1024 | 3072 | 388.332 | 390.360 |
+| 4096 | 12288 | 1556.793 | 1573.300 |
+
+At 4096 the five-round ranges were 1533.43–1875.12 and 1538.83–1603.20
+ms, with median per-call times of 71.0 and 71.2 microseconds. The fixed
+pair measured 1521.398 and 1523.122 ms. Persistence removes observed
+startup misses. No steady-state gain is established. Leave residency,
+request ownership and serialized creation unchanged. The following experiment separates
+initial creation from rebuilding an evicted object.
+
+Removed probes and rebuilt the Release qualification target. Debug passed
+177 Vulkan integration, 9 mesh precache and 13 static mesh preparation
+tests. Release passed all three `FVulkanPipelineExecutionModeTests`.
+Coverage includes invalid native header repair, deleted-file recovery,
+unchanged snapshot timestamps and live generation pins across eviction.
+
+### Graphics object creation counts
+
+UE 5.8.2 `VulkanRHI/Private/VulkanPipeline.cpp:859–870,1228–1239,2479,2551–2562`
+serializes shader-filtered vertex bindings and attributes into the object
+description. At 2784–2805 a hit in `GraphicsPSOLockedMap` returns the live
+object. Only runtime access touches the LRU. Precache misses immediately
+leave the LRU at 2896–2905. A later touch can recreate the native pipeline
+at 3364–3406. This comparison concerns object reuse, independent of
+application driver cache feedback. UE's optional library path
+(`VulkanDevice.h:579–593`, `VulkanPipeline.cpp:1719–1779`) shares vertex
+input state through dynamic vertex input, extended dynamic state 1–3,
+dynamic rendering and bindless support. Durin supplies static binding
+strides and uses render passes. Dropping stride from its key alone would
+let a draw fetch from incorrect addresses.
+
+On `b499a72bd` a temporary probe recorded each graphics creation after the
+creator's second lookup. It assigned IDs by full key equality, repeated
+the comparison with shader-consumed attributes only and grouped by
+all fields except vertex elements. It also recorded purpose, live candidate
+and cumulative graphics LRU evictions. The probe held keys for comparison,
+never objects or generations. Match sequential rows to each batch's native
+count in `Build/PSOStage10/Objects/base.raw` and `events.csv`. The local
+probe source is `probe.cpp`. Use these runs for counts only.
+
+| ChainScale at 4096, each of six batches | Count |
+| --- | ---: |
+| Collected descriptions | 45,056 |
+| Unique full Vulkan object keys | 12,288 |
+| Unique keys after shader input filtering | 12,288 |
+| First native creations for these keys | 12,288 |
+| Previously seen keys / live rebuilds / LRU evictions | 0 / 0 / 0 |
+
+All 97,920 creations across 24 batches had distinct full keys, transient
+purpose, eight declared and eight consumed attributes. The LRU eviction
+counter stayed at zero throughout. The fixture advances its stride counter
+once per four requests and across batches. Each 4096 batch has 1,024
+declarations in each of 12 groups. Omitting vertex elements would collapse
+the batch to 12 keys but lose static Vulkan binding strides. The repeated
+material submissions reuse their IDs. A larger LRU or stronger object
+ownership cannot reduce these first creations. Keep the benchmark inputs,
+full keys, capacity of 2048 and one creator.
+
+A separate one-slot test kept A alive while B evicted it. A transient
+precache for A used to recreate and immediately discard its handle.
+The subsequent retained request created it again. The original Release
+test recorded cumulative counts 2, 3, 4, 4 after eviction, transient lookup,
+retention and runtime promotion. Reuse the live object for transient
+requests only. Retention must still restore a generation and runtime
+promotion must reuse it. `TransientPrecacheReusesEvictedObjectWithoutRestoringResidency`
+checks counts 2, 2, 3, 3 and evictions 1, 1, 1, 2 with occupancy one.
+This improvement applies to the eviction sequence only.
+
+Release passed 178 Vulkan integration, 9 mesh precache and 13 static mesh
+preparation tests. After probe removal, `Build/PSOStage10/Objects/final.raw`
+confirmed 12,288 creations and zero evictions for each 4096 batch.
+The five total times were 1611.062, 1628.972, 3219.191, 2656.320 and
+1622.910 ms. Rounds 3 and 4 recorded 96.57% and 87.82% CPU. The probe
+and final runs loaded different driver payloads (16,772,210 and
+21,091,484 bytes). No timing comparison or exclusive qualification.
+A future dynamic vertex input investigation could start by measuring
+stride diversity in the first-draw workload.
 
 ## Stage 9 architecture acceptance
 
-Compared the Stage 9 tree based on `7b8bbafc5` with UE 5.8.2 CL 56702186.
-The commit carrying this section and the Stage 9 trailer identifies the
-tested source. Paths below are relative to each module's Private directory.
+Compared Durin with UE 5.8.2 CL 56702186. The initial acceptance and
+the consolidated revision `1d2bf5ee2` have the same Git tree `950443f98`.
+The follow-up Stage 9 commit adds release and readback checks only. Paths below are relative to each module's Private directory.
 The [Stage 4 inventory](#stage-4-baseline-audit) describes the old tree.
 The following checks supersede its conclusions about live wrappers.
 
@@ -316,7 +619,7 @@ first device's saved payload. It restores the previous file afterward.
 | Checkpoint per device | Observed invariant |
 | --- | --- |
 | Required completion and final release | One graphics and one compute history record, two native jobs, no runtime entries. A second graphics release fails. Frame cleanup precedes acquisition. |
-| Dispatch, draw, eviction and redraw | Two runtime entries, three total native jobs, zero pending descriptions. Compute reuses one native pipeline. Four graphics creations comprise warm-up, runtime acquisition, displacement and one reconstruction. Two evictions leave one resident entry. Readback checks the second scissor and old generation expiration. |
+| Dispatch, draw, eviction and redraw | Two runtime entries, three total native jobs, zero pending descriptions. Compute reuses one native pipeline. Four graphics creations comprise warm-up, runtime acquisition, displacement and one reconstruction. Two evictions leave one resident entry. Disjoint left and right scissors prove both draws contributed pixels. The original and replacement generations expire after readback. The rebuilt generation survives runtime retirement and expires on device exit. |
 | 32 repeated pairs | Stable request IDs, wrappers and both metadata totals. |
 | Two frame rotations | Both maps empty. Each wrapper still has one immediate recording owner. Clearing the active bindings expires both wrappers and lowers the RHI byte count. Both history records survive. |
 | Eight additional compute layouts | Nine compute records and resident objects, nine compute creations, eleven total jobs, zero unfinished description bytes. Both metadata totals grow. |
@@ -345,10 +648,36 @@ below already include their own allowances. Do not add the two columns.
 | Runtime graphics / compute wrapper | 48 / 32 | For the empty-layout fixture the two wrappers with map entries and allowances reserve 600 + 464 bytes. Their compilation states reserve 608 + 416. Combined with history this explains 2,824 bytes still observed after map retirement until both bindings are cleared. |
 | Vulkan graphics object / generation / compute object | 784 / 48 / 224 | Native accounting reserves key bytes plus object and input allowances, separate graphics generations and dependency leases. Eviction detaches one generation. The last recording or GPU owner releases the old handle. Driver payload size is a separate persistence metric. |
 
+### Stage 9 release checks
+
+UE `PipelineStateCache.cpp:2796–2828,2997–3016,4088–4089` separates
+reference release from frame cleanup. `VulkanPipeline.cpp:3482–3505`
+decrements residency before deferred native destruction can complete.
+Durin's `HistoryAndRuntimeReleaseExactlyTheirOwnMetadata` counts expired
+leases from the existing metadata callback. It uses synchronous backend
+hits to exclude worker notifications and checks each new key against
+the measured charge for the first key, independent of platform sizes.
+
+| Checkpoint | Total leases issued | Total expired | Remaining owners |
+| --- | ---: | ---: | --- |
+| Transient compute hit | 2 | 1 | One history record |
+| Retained reacquisition, runtime lookup, release and one frame | 4 | 1 | History, compilation and previous-frame wrapper |
+| Second frame | 4 | 3 | History only |
+| Eight more distinct keys, each repeated | 20 | 11 | Nine records, exactly nine times the first record's bytes |
+| Shutdown with CPU observations still alive | 20 | 20 | Zero bytes |
+
+The Vulkan test observes generation lifetime through weak references.
+Generation destruction enqueues a pipeline for deferred deletion.
+Expiration measures the end of ownership, not the instant the driver
+returns memory.
+
 ### Stage 9 validation
 
-Win64 Debug DurinEditor, MSVC x64. The combined run passed 726 cases
-across 13 targets. Local log
+Win64 Debug DurinEditor, MSVC x64. Final coverage is 727 passing cases
+across 13 targets. The follow-up reran both changed targets, 30 RHI
+creation cases and 176 Vulkan integration cases, in
+`Build/.agent-state/logs/20261226-044451-188536-7936-ctest.log`.
+The other 521 cases reuse the unchanged inputs and environment from
 `Build/.agent-state/logs/20261226-043418-119057-3096-ctest.log`.
 The `all` build and separate builds of VulkanCreationQualificationTests
 and MeshPSOPrecacheVulkanQualificationTests passed. The redundant
@@ -356,7 +685,7 @@ Vulkan test submission adapter and unused includes were removed.
 
 | Target | Passed |
 | --- | ---: |
-| RHIPipelineCreationTests | 29 |
+| RHIPipelineCreationTests | 30 |
 | RHICommandListTests | 254 |
 | VulkanRHIIntegrationTests | 176 |
 | RendererSceneContractTests | 188 |
@@ -588,7 +917,7 @@ New regression coverage:
 - `EquivalentDrawSubscribesDuringLookupAndRechecksBackendAfterPublication`
   joins a pending graphics lookup through another declaration, promotes the
   draw and verifies a new backend probe after immediate resident publication.
-- `OutOfOrderMissesPreserveAdmissionOrderAndPublishFailureOncePerSubscriber`
+- `OutOfOrderMissesUseReadyQueueOrderAndPublishFailureOncePerSubscriber`
   reverses lookup completion, promotes the earlier job, observes two inline
   subscribers reentering after failure and counts one attempt per miss.
 - `CloseJoinsLookupAndDiscardsLateHitOrMissWithoutRetainingDevice` blocks
@@ -728,8 +1057,8 @@ build tree before the next run because CTest can truncate passing XML output.
 Keep its ChainScale workload and timing boundaries on both
 revisions. Compare like instrumentation and retain the probe patch with raw data.
 Use optimized runs for prioritization. For each size and metric compare the
-median shift with the larger within-run range. Require improvements beyond
-that spread in required-ready and total time at 1024 and 4096 for final acceptance.
+median shift with the larger within-run range. The original gate required improvements beyond
+that spread in required-ready and total time at 1024 and 4096.
 Repeat inconclusive comparisons in a quiet lane. Investigate regressions beyond
 spread in admission, repeat hits or smaller batches and explain any change in
 native counts. Treat five-sample P95 as a maximum, not a tail estimate.

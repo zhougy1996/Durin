@@ -46,8 +46,10 @@ under the index lock so an older object cannot unlink a replacement.
 The index survives the manager while deferred RHI destructors drain.
 
 The graphics LRU holds rendered pipeline residency. A transient precache
-miss compiles against the driver cache and immediately releases its unused
-handle. Explicitly retained warm-ups can carry a handle outside the LRU.
+can reuse a live graphics object even after eviction detached its handle.
+An object miss compiles against the driver cache and immediately releases
+the unused transient handle. Explicit retention requires a native generation
+and can restore it outside the LRU.
 Precache lookups do not change render recency. Runtime acquisition or bind
 promotes a retained handle, touches a resident entry or rebuilds from owned
 inputs after eviction. Every bind checks residency, including RHI runtime
@@ -162,10 +164,16 @@ enqueue. The backend rechecks native residency under creator serialization.
 
 The pending table keeps jobs alive independently of caller handles.
 `FPipelineCompileQueue` borrows entries and runs one Core drain at a time.
-It selects the highest observed priority, breaking ties by registration
-sequence even when lookups returned out of order. A boost never preempts
-active work. There is no per-caller cancellation or artificial admission
-limit on requests, observations, description size or metadata.
+The worker takes the oldest ready job in the highest nonempty priority
+bucket. A backend miss joins the tail when lookup finishes. A successful
+boost moves waiting work to the destination tail. An earlier registration
+cannot jump ahead of jobs that were already ready at that priority.
+Equal or lower requests keep the position. Boosts during lookup set the
+initial bucket, and active work is never preempted. Handles reach the
+buckets through a weak reference. The pending table and buckets share
+one lock. Shutdown detaches all buckets before notifying subscribers.
+There is no per-caller cancellation or artificial admission limit on
+requests, observations, description size or metadata.
 
 The lock order is wrapper cache, pending table (also protects scheduling),
 then individual compilation state. The worker and publication paths never

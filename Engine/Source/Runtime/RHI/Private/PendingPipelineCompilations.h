@@ -18,6 +18,8 @@ namespace Durin
 		auto IsClosed() const -> bool;
 		auto GetStatistics() const -> FRHIPipelineCreationStatistics;
 	private:
+		friend class FPipelineCompilation;
+		struct FReadyQueue;
 		struct FJob;
 		struct FAdmission
 		{

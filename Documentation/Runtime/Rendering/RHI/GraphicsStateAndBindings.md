@@ -237,18 +237,22 @@ capacities and live occupancy.
 
 ## Vulkan Driver Pipeline Cache
 
-One device-owned `vk::PipelineCache` is supplied to every graphics-pipeline
-creation. At startup VulkanRHI optionally reads
-`Saved/Vulkan/PipelineCache-v1.bin`. The wrapper schema, payload size, vendor,
-device, pipeline-cache UUID, and Vulkan cache header must all match, and the
-complete file must remain within 16 MiB. Missing, corrupt, stale, oversized,
-or driver-rejected data is non-fatal and falls back to an empty cache.
+The device shares one `vk::PipelineCache` across graphics and compute
+creation. VulkanRHI reads `Saved/Vulkan/PipelineCache-v1.bin` at startup.
+It checks the wrapper schema and payload length, the exact Vulkan v1 header
+size and version, and both sets of vendor, device and pipeline-cache UUID
+fields. Missing, incompatible or driver-rejected data falls back to an
+empty cache. A persistent load counts accepted data. Only driver feedback
+can establish per-creation application cache hits.
 
-Orderly device shutdown queries the cache only after successful device use and
-publishes it with Core's atomic byte-file contract. Query or publication
-failure emits one owned warning and never makes shutdown fail. Cache access
-stays on the RHI thread and introduces no device-idle wait beyond established
-shutdown ordering.
+The 300 MiB file budget includes the 36-byte wrapper and bounds allocation
+on read and snapshot. It does not limit live pipelines or driver memory.
+After creators drain, shutdown queries the size and requests one complete
+snapshot directly into the output buffer. If the payload matches the loaded
+XXH128 digest and the file still has the expected size, shutdown skips
+publication. Otherwise it publishes atomically. Only actual publications
+count as saves. Oversized or incomplete snapshots and write failures leave
+the previous file in place. Persistence adds no device-idle wait.
 
 ## Ownership and Deferred Work
 

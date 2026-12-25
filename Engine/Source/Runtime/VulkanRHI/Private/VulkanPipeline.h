@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Hash/XxHash.h"
 
 #include "RHI.h"
 
@@ -174,6 +175,7 @@ namespace Durin::VulkanRHI
 		TVulkanPipelineCache<FGraphicsPipelineStateKey, FVulkanGraphicsPipelineState, FGraphicsPipelineStateKeyHasher> GraphicsPipelines;
 		TVulkanPipelineCache<FComputePipelineStateKey, FVulkanComputePipelineState, FComputePipelineStateKeyHasher> ComputePipelines;
 		vk::PipelineCache DriverPipelineCache{};
+		std::optional<FXxHash128> LoadedPipelineCacheHash;
 		std::mutex CreationMutex;
 		const VULKAN_HPP_DEFAULT_DISPATCHER_TYPE* PipelineDispatch;
 		friend struct FVulkanPipelineCacheTestAccess;

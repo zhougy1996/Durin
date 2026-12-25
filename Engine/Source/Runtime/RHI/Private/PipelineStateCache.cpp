@@ -159,6 +159,7 @@ namespace Durin
 			EPSOPrecacheRetention Retention) -> FPSOPrecacheRequestResult
 		try
 		{
+			if (Priority >= EPSOPrecachePriority::Num) return {};
 			auto Key = BuildKey(Initializer);
 			if (!Key) return {};
 			std::unique_lock Lock(Mutex);
@@ -221,6 +222,7 @@ namespace Durin
 			constexpr bool Graphics = std::same_as<T, FGraphicsPipelineStateInitializer>;
 			using TPipeline = std::conditional_t<Graphics, FGraphicsPipelineState, FComputePipelineState>;
 			using TResult = std::shared_ptr<TPipeline>;
+			if (Priority >= EPSOPrecachePriority::Num) return TResult{};
 			std::unique_lock Lock(Mutex);
 			if (Compilations.IsClosed()) return TResult{};
 			if constexpr (Graphics)

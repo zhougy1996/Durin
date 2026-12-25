@@ -55,6 +55,7 @@ namespace Durin
 		const FKey Identity;
 		std::shared_ptr<std::atomic<ERHIPipelineState>> Outcome = std::make_shared<std::atomic<ERHIPipelineState>>(ERHIPipelineState::Pending);
 		std::atomic<EPSOPrecachePriority> Priority = EPSOPrecachePriority::Medium;
+		std::weak_ptr<FPendingPipelineCompilations::FReadyQueue> Ready;
 		mutable std::mutex Mutex;
 		std::variant<FGraphicsPipelineStateRHIRef, FComputePipelineStateRHIRef> Pipeline;
 	};
@@ -94,12 +95,6 @@ namespace Durin
 		if (!State) return {};
 		return std::visit([](const auto& Key) { return Key.PipelineLayout; }, State->Identity);
 	}
-	auto FPipelineCompilation::BoostPriority(EPSOPrecachePriority Priority) const -> void
-	{
-		if (!State || Priority >= EPSOPrecachePriority::Num) return;
-		auto Current = State->Priority.load();
-		while (Current < Priority && !State->Priority.compare_exchange_weak(Current, Priority)) {}
-	}
 	auto FPipelineCompilation::GetPriority() const -> EPSOPrecachePriority
 	{ return State ? State->Priority.load() : EPSOPrecachePriority::NotSet; }
 	auto FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(const FPipelineState& Pipeline) -> Tasks::FTask
@@ -128,13 +123,56 @@ namespace Durin
 	struct FPendingPipelineCompilations::FJob
 	{
 		size_t Hash;
-		uint64 Sequence;
 		std::shared_ptr<FPipelineCompilation::FState> Compilation;
 		std::variant<std::unique_ptr<const FRHIGraphicsPipelineCreationInputs>,
 			std::unique_ptr<const FRHIComputePipelineCreationInputs>> Inputs;
 		uint64 Bytes = 0;
 		std::shared_ptr<void> Metadata;
 	};
+
+	// Compilation handles can outlive the device. A boost can temporarily pin
+	// the scheduling lock and buckets, never the backend or pending jobs.
+	struct FPendingPipelineCompilations::FReadyQueue
+	{
+		std::mutex Mutex;
+		std::array<std::deque<FJob*>, size_t(EPSOPrecachePriority::Num)> Buckets;
+
+		void BoostLocked(const std::shared_ptr<FPipelineCompilation::FState>& Work, EPSOPrecachePriority Priority)
+		{
+			const auto Previous = Work->Priority.load();
+			if (Previous >= Priority) return;
+			Work->Priority = Priority;
+			// A lookup in progress will enqueue at the new priority. Running
+			// jobs have already left the queue and cannot be preempted.
+			auto& From = Buckets[size_t(Previous)];
+			const auto It = std::ranges::find(From, Work, &FJob::Compilation);
+			if (It == From.end()) return;
+			Buckets[size_t(Priority)].push_back(*It);
+			From.erase(It);
+		}
+
+		auto PopLocked() -> FJob*
+		{
+			for (auto It = Buckets.rbegin(); It != Buckets.rend(); ++It)
+			{
+				if (It->empty()) continue;
+				auto* Job = It->front();
+				It->pop_front();
+				return Job;
+			}
+			return nullptr;
+		}
+	};
+
+	auto FPipelineCompilation::BoostPriority(EPSOPrecachePriority Priority) const -> void
+	{
+		if (!State || Priority >= EPSOPrecachePriority::Num || State->Priority >= Priority) return;
+		if (auto Ready = State->Ready.lock())
+		{
+			std::lock_guard Lock(Ready->Mutex);
+			Ready->BoostLocked(State, Priority);
+		}
+	}
 
 	struct FPendingPipelineCompilations::FState
 	{
@@ -151,7 +189,7 @@ namespace Durin
 
 			auto Enqueue(FState& Owner, FJob& Job) -> void
 			{
-				Waiting.push_back(&Job);
+				Owner.Ready->Buckets[size_t(Job.Compilation->Priority.load())].push_back(&Job);
 				if (Active) return;
 				Active = true;
 				auto Ticket = std::make_shared<FDrainLifetime>(Owner);
@@ -172,29 +210,14 @@ namespace Durin
 					FJob* Job;
 					{
 						std::lock_guard Lock(Owner.Mutex);
-						if (Owner.Closed || Waiting.empty()) { Active = false; return; }
-						// Backend lookups can finish out of admission order. Sample each
-						// priority once so concurrent boosts cannot invalidate a comparator.
-						auto Next = Waiting.begin();
-						auto Best = (*Next)->Compilation->Priority.load();
-						for (auto It = std::next(Next); It != Waiting.end(); ++It)
-						{
-							const auto Priority = (*It)->Compilation->Priority.load();
-							if (Priority > Best || (Priority == Best && (*It)->Sequence < (*Next)->Sequence))
-							{
-								Next = It;
-								Best = Priority;
-							}
-						}
-						Job = *Next;
-						Waiting.erase(Next);
+						Job = Owner.Closed ? nullptr : Owner.Ready->PopLocked();
+						if (!Job) { Active = false; return; }
 						++Owner.Statistics.NativeRequests;
 					}
 					Owner.Execute(*Job);
 				}
 			}
 
-			std::deque<FJob*> Waiting;
 			Tasks::TTask<void> LastDrain;
 			bool Active = false;
 		};
@@ -221,15 +244,16 @@ namespace Durin
 				if (!Key || *Key != ValidatedKey) continue;
 				++Statistics.SharedPendingHits;
 				Result.Compilation.State = Existing;
-				Result.Compilation.BoostPriority(Priority);
+				Ready->BoostLocked(Existing, Priority);
 				return Result;
 			}
 
 			auto Shared = std::make_shared<FPipelineCompilation::FState>(
 				ValidatedKey, Reserve(GetPipelineKeyOwnedBytes(ValidatedKey) + 256));
 			Shared->Priority = Priority;
+			Shared->Ready = Ready;
 			Result.Compilation.State = Shared;
-			auto It = Pending.emplace(Hash, FJob{Hash, NextSequence++, std::move(Shared), {}, 0, {}});
+			auto It = Pending.emplace(Hash, FJob{Hash, std::move(Shared), {}, 0, {}});
 			Result.NewJob = &It->second;
 			++Lookups;
 			++Statistics.UnfinishedRequests;
@@ -244,11 +268,11 @@ namespace Durin
 			// if the backend completes inline or a lookup stalls during shutdown.
 			constexpr bool Graphics = std::same_as<T, FGraphicsPipelineStateInitializer>;
 			const auto& Key = Job.Compilation->Identity;
-			auto Ready = [&] {
+			auto Resident = [&] {
 				if constexpr (Graphics) return Backend.FindGraphics(std::get<FGraphicsPipelineStateKey>(Key));
 				else return Backend.FindCompute(std::get<FComputePipelineStateKey>(Key));
 			}();
-			if (!Ready && !Closed)
+			if (!Resident && !Closed)
 			{
 				const auto Bytes = DescriptionBytes(Initializer, Name);
 				Job.Metadata = Reserve(Bytes);
@@ -264,7 +288,7 @@ namespace Durin
 					return;
 				}
 			}
-			Complete(Job, std::move(Ready));
+			Complete(Job, std::move(Resident));
 			std::lock_guard Lock(Mutex);
 			EndLookup();
 		}
@@ -312,21 +336,22 @@ namespace Durin
 
 		auto CancelQueued() -> void
 		{
-			std::deque<FJob*> Abandoned;
+			decltype(Ready->Buckets) Abandoned;
 			{
 				std::lock_guard Lock(Mutex);
 				Closed = true;
-				Abandoned.swap(Queue.Waiting);
+				Abandoned.swap(Ready->Buckets);
 			}
-			for (auto* Job : Abandoned) Complete(*Job, nullptr);
+			for (auto& Bucket : Abandoned)
+				for (auto* Job : Bucket) Complete(*Job, nullptr);
 		}
 
 		FRHIPipelineCompileBackend Backend;
 		FRHIPipelineMetadataTracker Metadata;
 		std::atomic<bool> Closed = false;
-		std::mutex Mutex;
+		const std::shared_ptr<FReadyQueue> Ready = std::make_shared<FReadyQueue>();
+		std::mutex& Mutex = Ready->Mutex;
 		std::unordered_multimap<size_t, FJob> Pending;
-		uint64 NextSequence = 0;
 		size_t Lookups = 0;
 		std::condition_variable Retired;
 		FPipelineCompileQueue Queue;

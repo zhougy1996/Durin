@@ -120,6 +120,20 @@ namespace Durin
 		EXPECT_TRUE(Retired.load());
 	}
 
+	TEST_F(FRHIPipelineCreationTests, InvalidPriorityCannotEnterAQueueOrSeedHistory)
+	{
+		FTestComputePipeline Compute;
+		FRHIPipelineStateCache Owner(Capabilities(), Backend([](const auto&, const auto&) {
+			return MakeRefCount<FRHIComputePipelineState>();
+		}));
+		EXPECT_FALSE(Owner.PrecacheCompute(Compute.Initializer, "invalid", EPSOPrecachePriority::NotSet));
+		EXPECT_FALSE(Owner.GetCompute(Compute.Initializer, "invalid", static_cast<EPSOPrecachePriority>(255)));
+		const auto Stats = Owner.GetStatistics();
+		EXPECT_EQ(Stats.ComputePrecacheRecords, 0u);
+		EXPECT_EQ(Stats.ComputeRuntimeEntries, 0u);
+		EXPECT_EQ(Stats.NativeRequests, 0u);
+	}
+
 	TEST_F(FRHIPipelineCreationTests, PriorityBoostReordersQueuedSharedWorkWithoutPreemptingActiveCompile)
 	{
 		std::promise<void> Release, Started;
@@ -165,7 +179,7 @@ namespace Durin
 		EXPECT_EQ(Active->Wait(), ERHIPipelineState::Ready); EXPECT_EQ(First->Wait(), ERHIPipelineState::Ready); EXPECT_EQ(Second->Wait(), ERHIPipelineState::Ready); EXPECT_EQ(Medium->Wait(), ERHIPipelineState::Ready);
 		EXPECT_EQ(Last->Wait(), ERHIPipelineState::Ready);
 		Queue.Shutdown();
-		EXPECT_EQ(Order, (std::vector<std::string>{"active", "first urgent", "second urgent", "later urgent", "medium"}));
+		EXPECT_EQ(Order, (std::vector<std::string>{"active", "second urgent", "first urgent", "later urgent", "medium"}));
 		EXPECT_EQ(Queue.GetStatistics().NativeRequests, 5u);
 	}
 
@@ -704,6 +718,77 @@ namespace Durin
 		EXPECT_EQ(Second->GetState(), ERHIPipelineState::Ready);
 	}
 
+	TEST_F(FRHIPipelineCreationTests, HistoryAndRuntimeReleaseExactlyTheirOwnMetadata)
+	{
+		// Synchronous backend hits isolate cache ownership from worker notification and job teardown.
+		FRHIPipelineMetadataTracker Budget;
+		std::vector<std::weak_ptr<void>> Leases;
+		auto Callbacks = Backend([](const auto&, const auto&) -> FComputePipelineStateRHIRef {
+			ADD_FAILURE() << "Resident pipelines should bypass creation";
+			return {};
+		});
+		Callbacks.FindCompute = [](const auto&) { return MakeRefCount<FRHIComputePipelineState>(); };
+		Callbacks.ReserveMetadata = [&](uint64 Bytes) {
+			auto Lease = Budget.Reserve(Bytes);
+			Leases.emplace_back(Lease);
+			return Lease;
+		};
+		auto Released = [&] {
+			return std::ranges::count_if(Leases, [](const auto& Lease) { return Lease.expired(); });
+		};
+		FRHIPipelineStateCache Cache(Capabilities(), std::move(Callbacks));
+		FTestComputePipeline Compute;
+		const auto First = Cache.PrecacheCompute(Compute.Initializer, "history");
+		ASSERT_EQ(First.GetState(), ERHIPipelineState::Ready);
+		const auto PerRecord = Budget.GetUsedBytes();
+		ASSERT_GT(PerRecord, 0u);
+		EXPECT_EQ(Leases.size(), 2u);
+		EXPECT_EQ(Released(), 1); // Transient compilation, leaving just the record.
+
+		const auto Retained = Cache.PrecacheCompute(Compute.Initializer, "held",
+			EPSOPrecachePriority::High, EPSOPrecacheRetention::Retained);
+		ASSERT_EQ(Retained.RequestID, First.RequestID);
+		ASSERT_TRUE(Retained.RequiresRelease());
+		const auto HeldBytes = Budget.GetUsedBytes();
+		EXPECT_GT(HeldBytes, PerRecord);
+		auto Runtime = Cache.GetCompute(Compute.Initializer, "dispatch");
+		ASSERT_TRUE(Runtime);
+		const auto LiveBytes = Budget.GetUsedBytes();
+		EXPECT_GT(LiveBytes, HeldBytes);
+		EXPECT_EQ(Leases.size(), 4u); // Reacquired compilation and one runtime wrapper.
+		ASSERT_TRUE(Cache.ReleasePrecachedPSO(First.RequestID));
+		Cache.BeginFrame();
+		Runtime.reset();
+		EXPECT_EQ(Cache.GetStatistics().ComputeRuntimeEntries, 1u);
+		EXPECT_EQ(Budget.GetUsedBytes(), LiveBytes);
+		EXPECT_EQ(Released(), 1);
+		Cache.BeginFrame();
+		EXPECT_EQ(Cache.GetStatistics().ComputeRuntimeEntries, 0u);
+		EXPECT_EQ(Budget.GetUsedBytes(), PerRecord);
+		EXPECT_EQ(Released(), 3);
+
+		for (uint32 Index = 1; Index <= 8; ++Index)
+		{
+			FXxHash128 Hash{};
+			Hash.HashLow = Index;
+			auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, Hash));
+			FComputePipelineStateInitializer Input{.ComputeShader = Shader};
+			const auto Unique = Cache.PrecacheCompute(Input, "unique");
+			ASSERT_EQ(Unique.GetState(), ERHIPipelineState::Ready);
+			EXPECT_EQ(Cache.PrecacheCompute(Input, "repeat").RequestID, Unique.RequestID);
+			EXPECT_EQ(Cache.GetStatistics().ComputePrecacheRecords, Index + 1);
+			EXPECT_EQ(Budget.GetUsedBytes(), PerRecord * (Index + 1));
+			EXPECT_EQ(Leases.size(), 4u + 2 * Index);
+			EXPECT_EQ(Released(), 3 + Index);
+		}
+		EXPECT_EQ(Cache.GetStatistics().NativeRequests, 0u);
+		Cache.Shutdown();
+		EXPECT_EQ(Cache.GetStatistics().ComputePrecacheRecords, 0u);
+		EXPECT_EQ(Released(), 20);
+		EXPECT_EQ(Budget.GetUsedBytes(), 0u);
+		EXPECT_EQ(First.GetState(), ERHIPipelineState::Ready);
+	}
+
 	TEST_F(FRHIPipelineCreationTests, CompiledInputsReleaseAccountingWhileSharedHandlesRetainLayout)
 	{
 		FTestComputePipeline Compute;
@@ -778,7 +863,7 @@ namespace Durin
 		EXPECT_EQ(Budget.GetUsedBytes(), 0u);
 	}
 
-	TEST_F(FRHIPipelineCreationTests, OutOfOrderMissesPreserveAdmissionOrderAndPublishFailureOncePerSubscriber)
+	TEST_F(FRHIPipelineCreationTests, OutOfOrderMissesUseReadyQueueOrderAndPublishFailureOncePerSubscriber)
 	{
 		FTestComputePipeline Compute;
 		std::promise<void> Active, ReleaseActive, LookingUp, ReleaseLookup;
@@ -827,20 +912,22 @@ namespace Durin
 		for (size_t Index = 0; Index < Subscribers.size(); ++Index)
 			Subscribers[Index] = Tasks::Launch("Observe failed PSO", [&, Index] {
 				EXPECT_EQ(First->GetState(), ERHIPipelineState::Failed);
-				EXPECT_EQ(Owner.GetStatistics().UnfinishedRequests, 1u);
+				EXPECT_EQ(Owner.GetStatistics().UnfinishedRequests, 0u);
+				EXPECT_EQ(Second->GetState(), ERHIPipelineState::Ready);
 				EXPECT_EQ(Owner.GetCompute(Earlier, "inline hit"), First);
 				++Notifications[Index];
 			}, Gate, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
 		ReleaseActive.set_value();
 		EXPECT_EQ(First->Wait(), ERHIPipelineState::Failed);
 		EXPECT_EQ(Second->Wait(), ERHIPipelineState::Ready);
-		Owner.Shutdown();
+		// Outcome publication can wake Wait before inline subscribers finish their cache lookups.
 		for (size_t Index = 0; Index < Subscribers.size(); ++Index)
 		{
 			EXPECT_TRUE(Subscribers[Index].Wait(5.0));
 			EXPECT_EQ(Notifications[Index], 1u);
 		}
-		EXPECT_EQ(Order, (std::vector<std::string>{"active", "earlier", "later"}));
+		Owner.Shutdown();
+		EXPECT_EQ(Order, (std::vector<std::string>{"active", "later", "earlier"}));
 		EXPECT_EQ(Owner.GetStatistics().NativeRequests, 3u);
 	}
 
@@ -912,6 +999,14 @@ namespace Durin
 			EXPECT_EQ(EnteredFuture.wait_for(std::chrono::seconds(5)), std::future_status::ready);
 			Compute.Initializer.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, 4});
 			auto Queued = Owner.GetCompute(Compute.Initializer, "never started");
+			std::array<FComputePipelineStateRef, 3> Others;
+			constexpr std::array Priorities{EPSOPrecachePriority::Low, EPSOPrecachePriority::High,
+				EPSOPrecachePriority::Highest};
+			for (uint32 Index = 0; Index < Others.size(); ++Index)
+			{
+				Compute.Initializer.PipelineLayout.PushConstantRanges.front().Size = 8 + Index * 4;
+				Others[Index] = Owner.GetCompute(Compute.Initializer, "also queued", Priorities[Index]);
+			}
 			const auto QueuedGate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(*Queued);
 			const auto ActiveGate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(*Request);
 			auto QueuedWait = std::async(std::launch::async, [&] {
@@ -933,6 +1028,9 @@ namespace Durin
 			Owner.Shutdown();
 			EXPECT_TRUE(ActiveGate.IsCompleted());
 			ConcurrentStop.get();
+			for (const auto& Other : Others) EXPECT_EQ(Other->GetState(), ERHIPipelineState::Canceled);
+			EXPECT_EQ(Owner.GetStatistics().NativeRequests, 1u);
+			EXPECT_EQ(Owner.GetStatistics().UnfinishedRequests, 0u);
 			EXPECT_EQ(QueuedWait.get(), ERHIPipelineState::Canceled);
 			EXPECT_TRUE(Exited.load());
 			EXPECT_FALSE(Owner.GetCompute(Compute.Initializer, "closed"));

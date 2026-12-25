@@ -218,7 +218,8 @@ notifications, including paused/editor worlds. Stale owners request current work
 
 `CheckPSOPrecachingAndBoostPriority` promotes shared work monotonically. Visible
 components use Highest, hidden components High; optional warming uses Low priority. The native queue selects the most urgent queued task with
-FIFO ties and never preempts an executing driver call.
+FIFO order within each ready priority queue. Promoted work joins the
+destination tail. An executing driver call is never preempted.
 
 ## Related contracts
 
