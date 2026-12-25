@@ -9,11 +9,11 @@ Completed:
 
 ## Current Status
 
-The [virtualized widget lifecycle handoff](../Plans/MonaVirtualizedWidgetLifecycle.md#stage-4-evidence) is complete. Keep bounded row reuse. Defer binding and layout changes. The split Release replay flags small-scene first-use scroll and range-selection p95, plus one steady scroll p95 miss.
+The [virtualized widget lifecycle handoff](../Plans/Archive/2026-12/MonaVirtualizedWidgetLifecycle.md#stage-4-evidence) is complete. Keep bounded row reuse. Defer binding and layout changes. The split Release replay flags small-scene first-use scroll and range-selection p95, plus one steady scroll p95 miss.
 
-M0 World Outliner closed as an opt-in pilot on 2026-12-25. The owner accepted the physical retest and the available [Release window evidence](../Plans/MonaEditorPanelAcceptance.md#stage-2-capture-paired-browse-workloads). M1 Details is active at [Stage 0](../Plans/MonaDetailsMigration.md#stage-0-verify-camera-bindings-and-workspace-history). Keep ImGui as the docked default and fallback. M2 owns the final comparison in the integrated workspace before any default switch.
+M0 World Outliner closed as an opt-in pilot on 2026-12-25. The owner accepted the physical retest and the available [Release window evidence](../Plans/Archive/2026-12/MonaEditorPanelAcceptance.md#stage-2-capture-paired-browse-workloads). M1 Details is active at [Stage 0](../Plans/MonaDetailsMigration.md#stage-0-verify-camera-bindings-and-workspace-history). Keep ImGui as the docked default and fallback. M2 owns the final comparison in the integrated workspace before any default switch.
 
-The [first roadmap](MonaRetainedUI.md) closed with adoption on hold. The [deferred acceptance checks](../Plans/Archive/2026-12/MonaPilotAcceptance.md#deferred-acceptance) still govern Details and the game HUD. Migration is the long-term editor goal. A hold keeps the affected surface opt-in and blocks dependent rollout until the owning plan records the fix and passing evidence.
+The [first roadmap](Archive/2026-12/MonaRetainedUI.md) closed with adoption on hold. The [deferred acceptance checks](../Plans/Archive/2026-12/MonaPilotAcceptance.md#deferred-acceptance) still govern Details and the game HUD. Migration is the long-term editor goal. A hold keeps the affected surface opt-in and blocks dependent rollout until the owning plan records the fix and passing evidence.
 
 ## Outcome
 
@@ -34,16 +34,16 @@ The freeze applies throughout this program. Lift it for a workflow once its imme
 
 Pilot complete. The retained companion shares selection, commands and transactions with the docked Outliner.
 
-- [x] P0: [Retained World Outliner](../Plans/MonaRetainedWorldOutliner.md). Completed 2026-12-25 with browsing, search, shared selection, focus, read-only PIE inspection, bounded rows, teardown, manual review and panel CPU evidence. Both native timing runs belong to P2.
-- [x] Between P0 and P1: [Mona Virtualized Widget Lifecycle](../Plans/MonaVirtualizedWidgetLifecycle.md). Completed 2026-12-25 with bounded row reuse, deferred Stages 2 and 3 and the Release regression handoff.
-- [x] P1: [Mona Outliner Editing](../Plans/MonaOutlinerEditing.md). Completed 2026-12-25 with shared edit commands, transactions, validated hierarchy drops, owner review and [Release replay](../Plans/MonaOutlinerEditing.md#release-browsing-replay). The combined window repeat is the first P2 gate.
-- [x] P2: [Mona Editor Panel Acceptance](../Plans/MonaEditorPanelAcceptance.md). Completed 2026-12-25 after the owner confirmed the fixes for parent activation and shared history shortcuts. M1 may start.
+- [x] P0: [Retained World Outliner](../Plans/Archive/2026-12/MonaRetainedWorldOutliner.md). Completed 2026-12-25 with browsing, search, shared selection, focus, read-only PIE inspection, bounded rows, teardown, manual review and panel CPU evidence. Both native timing runs belong to P2.
+- [x] Between P0 and P1: [Mona Virtualized Widget Lifecycle](../Plans/Archive/2026-12/MonaVirtualizedWidgetLifecycle.md). Completed 2026-12-25 with bounded row reuse, deferred Stages 2 and 3 and the Release regression handoff.
+- [x] P1: [Mona Outliner Editing](../Plans/Archive/2026-12/MonaOutlinerEditing.md). Completed 2026-12-25 with shared edit commands, transactions, validated hierarchy drops, owner review and [Release replay](../Plans/Archive/2026-12/MonaOutlinerEditing.md#release-browsing-replay). The combined window repeat is the first P2 gate.
+- [x] P2: [Mona Editor Panel Acceptance](../Plans/Archive/2026-12/MonaEditorPanelAcceptance.md). Completed 2026-12-25 after the owner confirmed the fixes for parent activation and shared history shortcuts. M1 may start.
 
 ### P2 window acceptance
 
-The owner accepted pilot performance on the current hosts. The uncapped mean frame gap was about 2% in both measured scenes. One [repeated-scroll p95 observation](../Plans/MonaEditorPanelAcceptance.md#pair-review-before-rescoring) remains unresolved. No further tuning is scheduled.
+The owner accepted pilot performance on the current hosts. The uncapped mean frame gap was about 2% in both measured scenes. One [repeated-scroll p95 observation](../Plans/Archive/2026-12/MonaEditorPanelAcceptance.md#pair-review-before-rescoring) remains unresolved. No further tuning is scheduled.
 
-Before switching defaults, M2 must validate the [comparison budgets](../Plans/MonaEditorPanelAcceptance.md#measurement-contract) with matched geometry in the intended workspace. Check panel CPU, frame pacing, input to first correct present and incremental private bytes against a closed control. Separate first exposure from steady use, revisit scroll and range selection under load and verify lifetime and fallback. Follow the [panel lifecycle](#panel-adoption-and-retirement) for adoption and retirement.
+Before switching defaults, M2 must validate the [comparison budgets](../Plans/Archive/2026-12/MonaEditorPanelAcceptance.md#measurement-contract) with matched geometry in the intended workspace. Check panel CPU, frame pacing, input to first correct present and incremental private bytes against a closed control. Separate first exposure from steady use, revisit scroll and range selection under load and verify lifetime and fallback. Follow the [panel lifecycle](#panel-adoption-and-retirement) for adoption and retirement.
 
 ### M1–M6 — Editor migration order
 

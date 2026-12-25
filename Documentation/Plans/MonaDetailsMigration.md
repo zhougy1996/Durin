@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-[M1](../Roadmaps/MonaRetainedEditorUI.md#milestones) is active after the [Outliner pilot](MonaEditorPanelAcceptance.md#stage-4-decide-and-publish). Stage 0 passed automated checks. Live acceptance remains open for the [deferred camera check](Archive/2026-12/MonaPilotAcceptance.md#stage-1-verify-live-camera-editing). Keep both ImGui defaults, the feature freeze and the existing Windows opt-in companion. Hold expansion until live camera editing and timing are reviewed.
+[M1](../Roadmaps/MonaRetainedEditorUI.md#milestones) is active after the [Outliner pilot](Archive/2026-12/MonaEditorPanelAcceptance.md#stage-4-decide-and-publish). Stage 0 passed automated checks. Live acceptance remains open for the [deferred camera check](Archive/2026-12/MonaPilotAcceptance.md#stage-1-verify-live-camera-editing). Keep both ImGui defaults, the feature freeze and the existing Windows opt-in companion. Hold expansion until live camera editing and timing are reviewed.
 
 ## Goal
 

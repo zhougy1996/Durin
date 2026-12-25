@@ -4,7 +4,7 @@ Summary: Compile compatible graphics and async compute readers into one shared r
 
 Last reviewed: 2026-12-24
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-24
 
 ## Current Status
@@ -108,8 +108,8 @@ same backing concurrently where the RHI permits it. Preserve all declared
 dependencies, the first writer, the last reader on each queue and the
 original access on every captured field. Keep the existing single-queue
 and exclusive ownership paths available. Follow the
-[graph execution contract](../Runtime/Rendering/Pipeline/RenderGraphExecution.md)
-and [RHI transition contract](../Runtime/Rendering/RHI/RHIResourceTransitions.md).
+[graph execution contract](../../../Runtime/Rendering/Pipeline/RenderGraphExecution.md)
+and [RHI transition contract](../../../Runtime/Rendering/RHI/RHIResourceTransitions.md).
 
 ### Acceptance example
 
@@ -313,6 +313,6 @@ additional graphics pass.
 - [x] Update the owning graph and RHI contracts, review the final diff and
   validate documentation. Keep unsupported hardware gates explicit.
 
-Use the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Use the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows. Reuse unchanged coverage. Keep the last working exclusive
 compiler path until shared placement and lifetime checks pass together.

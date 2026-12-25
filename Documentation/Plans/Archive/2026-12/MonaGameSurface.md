@@ -9,7 +9,7 @@ Completed: 2026-12-22
 
 ## Current Status
 
-The user confirmed successful manual acceptance of the Windows Debug cooked Sandbox pilot on 2026-12-22 and requested closure. Implementation and automated checks correspond to `2db3ce2ed`. The [roadmap](../../../Roadmaps/MonaRetainedUI.md) continues with [P4](MonaAdoptionReview.md).
+The user confirmed successful manual acceptance of the Windows Debug cooked Sandbox pilot on 2026-12-22 and requested closure. Implementation and automated checks correspond to `2db3ce2ed`. The [roadmap](../../../Roadmaps/Archive/2026-12/MonaRetainedUI.md) continues with [P4](MonaAdoptionReview.md).
 
 ### Evidence
 

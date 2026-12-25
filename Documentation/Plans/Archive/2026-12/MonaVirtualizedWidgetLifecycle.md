@@ -4,16 +4,16 @@ Summary: Measure virtual row turnover, text layout, invalidation and painting be
 
 Last reviewed: 2026-12-25
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-25
 
 ## Current Status
 
-Completed the [editor roadmap](../Roadmaps/MonaRetainedEditorUI.md#milestones) lifecycle handoff on 2026-12-25. Keep bounded row reuse. Stages 2 and 3 are explicitly deferred by user decision. [Stage 4](#stage-4-evidence) rechecked the Release workloads. [P0](MonaRetainedWorldOutliner.md#p0-acceptance-record) closed after the owner assigned matched native performance measurements to [P2](../Roadmaps/MonaRetainedEditorUI.md#p2-window-acceptance). [P1 editing](MonaOutlinerEditing.md) closed on 2026-12-25. [P2 window acceptance](MonaEditorPanelAcceptance.md) closed on 2026-12-25 for the opt-in pilot.
+Completed the [editor roadmap](../../../Roadmaps/MonaRetainedEditorUI.md#milestones) lifecycle handoff on 2026-12-25. Keep bounded row reuse. Stages 2 and 3 are explicitly deferred by user decision. [Stage 4](#stage-4-evidence) rechecked the Release workloads. [P0](MonaRetainedWorldOutliner.md#p0-acceptance-record) closed after the owner assigned matched native performance measurements to [P2](../../../Roadmaps/MonaRetainedEditorUI.md#p2-window-acceptance). [P1 editing](MonaOutlinerEditing.md) closed on 2026-12-25. [P2 window acceptance](MonaEditorPanelAcceptance.md) closed on 2026-12-25 for the opt-in pilot.
 
 ## Goal
 
-Use a standalone list and tree plus the [1k Outliner replay](MonaRetainedWorldOutliner.md#paired-panel-cpu-replay) to identify the cost of restoring a viewport after a collapse or a narrow filter. Preserve [virtual list identity](../Runtime/Application/MonaWidgets.md#virtual-list-identity-and-data-sources), input cancellation, selection and resource lifetime. Keep actor data and transactions outside Mona. Compare with UE 5.8 SListView item retention and row prepass. A cross-refresh pool is a separate decision.
+Use a standalone list and tree plus the [1k Outliner replay](MonaRetainedWorldOutliner.md#paired-panel-cpu-replay) to identify the cost of restoring a viewport after a collapse or a narrow filter. Preserve [virtual list identity](../../../Runtime/Application/MonaWidgets.md#virtual-list-identity-and-data-sources), input cancellation, selection and resource lifetime. Keep actor data and transactions outside Mona. Compare with UE 5.8 SListView item retention and row prepass. A cross-refresh pool is a separate decision.
 
 ## Stage 0 evidence
 
@@ -62,7 +62,7 @@ Narrowing releases 19 fixture rows. Restoring creates 19 and shapes 57 labels. S
 
 ## Stage 1 evidence
 
-The [list](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MListView.cpp) keeps up to 32 detached table rows per stable-ID view after same-pass recycling. This covers the 20–21 rows in the replay. Reuse follows reverse release order without an ID map. The generator still binds every item. Unchanged text and expander depths can survive a round trip. See the [row lifecycle](../Runtime/Application/MonaWidgets.md#virtual-list-identity-and-data-sources).
+The [list](../../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MListView.cpp) keeps up to 32 detached table rows per stable-ID view after same-pass recycling. This covers the 20–21 rows in the replay. Reuse follows reverse release order without an ID map. The generator still binds every item. Unchanged text and expander depths can survive a round trip. See the [row lifecycle](../../../Runtime/Application/MonaWidgets.md#virtual-list-identity-and-data-sources).
 
 Same Release workload and sample counts as Stage 0. Pair 1 ran afc00c1d8 then Stage 1. Pair 2 reversed the order, using a temporary zero capacity as the control. Repeat ran the final code again. Local raw captures use `Build/LifecycleClean` and `Build/LifecycleHost` with suffixes `Before1`, `After1`, `After2`, `Before2` and `After3`. Compare within each pair because host timings varied substantially. Values are CPU median / p95 in µs.
 
@@ -97,7 +97,7 @@ Keep per-pair checks separate from pooled descriptions. Of 36 pairs, all steady 
 
 The preceding eight captures per version at afc00c1d8 and e313f3894 showed no consistent scroll regression. Across 840 samples per version and shape, nested p95 went from 651.0 to 604.6 µs and wide from 665.1 to 676.8 µs under the original single-pass protocol. First encounters with the camera row coincided with text shaping spikes in both versions. The split replay supports a first-use cost but does not isolate a particular font cache. Revisit it if native interaction shows visible stalls.
 
-Local files under `Build/` include `ScrollComparison.csv`, `LifecycleCleanStage4R{1,2,3}.csv`, `LifecycleHostStage4R{1,2,3}-<count>-<shape>.csv`, `LifecycleStage4Pairs.csv` and `LifecycleStage4Summary.csv`. Release ViewportTests, MonaCoreBoundaryTests and MonaViewportTests passed 389 cases with five opt-in skips. All ten MonaReview tests passed. The [row contract](../Runtime/Application/MonaWidgets.md#virtual-list-identity-and-data-sources) remains in force. No new runtime mechanism or editor default changed in Stage 4.
+Local files under `Build/` include `ScrollComparison.csv`, `LifecycleCleanStage4R{1,2,3}.csv`, `LifecycleHostStage4R{1,2,3}-<count>-<shape>.csv`, `LifecycleStage4Pairs.csv` and `LifecycleStage4Summary.csv`. Release ViewportTests, MonaCoreBoundaryTests and MonaViewportTests passed 389 cases with five opt-in skips. All ten MonaReview tests passed. The [row contract](../../../Runtime/Application/MonaWidgets.md#virtual-list-identity-and-data-sources) remains in force. No new runtime mechanism or editor default changed in Stage 4.
 
 ## Implementation Stages
 
@@ -105,7 +105,7 @@ Local files under `Build/` include `ScrollComparison.csv`, `LifecycleCleanStage4
 
 - [x] Exercise fixed-height lists and trees without editor data. Record row creation, reuse, release, mounted count and elapsed time for idle, paint, scroll, narrow and restore, collapse and expand where applicable.
 - [x] Separate tree projection, row work, measure, text shaping, arrangement, hit testing, expander changes and paint in a diagnostic run. Repeat on the real retained Outliner. Keep uninstrumented timings separate.
-- [x] Record revision, host, raw samples, median and p95. Decide which experiments justify their complexity. Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows.
+- [x] Record revision, host, raw samples, median and p95. Decide which experiments justify their complexity. Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md) workflows.
 
 ### Stage 1: Evaluate row reuse across refreshes
 

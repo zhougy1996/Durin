@@ -9,7 +9,7 @@ Completed: 2026-12-22
 
 ## Current Status
 
-[P2](MonaCommonControls.md) passed user acceptance on Windows. P3E of the [roadmap](../../../Roadmaps/MonaRetainedUI.md) is implemented on Windows. The user confirmed successful manual editor acceptance on 2026-12-22 after the visibility fix in `18ceda7b7`.
+[P2](MonaCommonControls.md) passed user acceptance on Windows. P3E of the [roadmap](../../../Roadmaps/Archive/2026-12/MonaRetainedUI.md) is implemented on Windows. The user confirmed successful manual editor acceptance on 2026-12-22 after the visibility fix in `18ceda7b7`.
 
 ### Evidence
 

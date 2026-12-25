@@ -4,7 +4,7 @@ Summary: Move split progress, access and UAV decay into independent pipeline sta
 
 Last reviewed: 2026-12-24
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-24
 
 ## Current Status
@@ -32,8 +32,8 @@ are unchanged.
 
 Follow UE 5.8 `RHIValidationCommon.h` and `RHIValidation.cpp` for independent
 pipeline state, replication on Begin and End and delayed texture expansion.
-Preserve the [resource contract](../Runtime/Rendering/RHI/RHIResourceTransitions.md)
-and [queue history](../Runtime/Rendering/RHI/RHICommandExecution.md).
+Preserve the [resource contract](../../../Runtime/Rendering/RHI/RHIResourceTransitions.md)
+and [queue history](../../../Runtime/Rendering/RHI/RHICommandExecution.md).
 Keep Durin's exact split matching, generation capture and atomic batch failure.
 
 ### Representation and tradeoffs
@@ -84,6 +84,6 @@ the remote wait proof and reject an implicit loss of a reader.
 - [x] Update the runtime contract, check for residual list references in
   source and tests, review the diff and validate documentation.
 
-Use the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Use the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows. Reuse unchanged passing inputs. This work adds no backend
 capability, UAV overlap mode or new pipeline mask.

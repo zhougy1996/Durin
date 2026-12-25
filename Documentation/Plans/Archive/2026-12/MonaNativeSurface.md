@@ -9,7 +9,7 @@ Completed: 2026-12-22
 
 ## Current Status
 
-P1 of the [Mona Retained UI Roadmap](../../../Roadmaps/MonaRetainedUI.md) is implemented. Automated CPU and Vulkan checks passed. The user confirmed manual editor acceptance after the ownership fix in `1bc6200b7` on 2026-12-22. [P0](MonaRetainedCore.md) supplies the [retained core](../../../Runtime/Application/MonaWidgets.md).
+P1 of the [Mona Retained UI Roadmap](../../../Roadmaps/Archive/2026-12/MonaRetainedUI.md) is implemented. Automated CPU and Vulkan checks passed. The user confirmed manual editor acceptance after the ownership fix in `1bc6200b7` on 2026-12-22. [P0](MonaRetainedCore.md) supplies the [retained core](../../../Runtime/Application/MonaWidgets.md).
 
 ### Stage 0 evidence
 
@@ -75,7 +75,7 @@ Run the same opt-in sample in two configurations. First, present a retained wind
 
 ### Stage 0: Pin the baseline and integration fixtures
 
-- [x] Before frame changes, record the exact revision, preset, GPU and driver, backend, DPI, size, content, pacing, warmup and sample count. Capture idle and live scene workloads. Interactive drag timing is deferred to a user-controlled session. Compare workloads using the [roadmap metrics](../../../Roadmaps/MonaRetainedUI.md#evidence-and-completion). Identify unavailable counters and unmatched workloads. Store retrievable samples under ignored `Build/` or CI and record their location here.
+- [x] Before frame changes, record the exact revision, preset, GPU and driver, backend, DPI, size, content, pacing, warmup and sample count. Capture idle and live scene workloads. Interactive drag timing is deferred to a user-controlled session. Compare workloads using the [roadmap metrics](../../../Roadmaps/Archive/2026-12/MonaRetainedUI.md#evidence-and-completion). Identify unavailable counters and unmatched workloads. Store retrievable samples under ignored `Build/` or CI and record their location here.
 - [x] Trace the launch host, immediate main and secondary viewports, and direct game presentation. Identify how to run an opt-in native-only host and an editor companion window through existing development or test entry points. Record reproduction steps and select the supported GPU preset.
 - [x] Inventory shared API consumers in Engine and Sandbox. Choose the shader registration and packaging path supported by the host. Exit with repeatable baseline inputs, initial regression budgets and a diagram or table of who prepares, submits and presents each target.
 

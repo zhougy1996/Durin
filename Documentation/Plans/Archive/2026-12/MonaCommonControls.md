@@ -9,7 +9,7 @@ Completed: 2026-12-22
 
 ## Current Status
 
-[P1](MonaNativeSurface.md) passed manual acceptance. P2 of the [roadmap](../../../Roadmaps/MonaRetainedUI.md) is implemented on Windows. The user confirmed normal behavior in the manual editor checks on 2026-12-22 after implementation commit `6f6375e95`.
+[P1](MonaNativeSurface.md) passed manual acceptance. P2 of the [roadmap](../../../Roadmaps/Archive/2026-12/MonaRetainedUI.md) is implemented on Windows. The user confirmed normal behavior in the manual editor checks on 2026-12-22 after implementation commit `6f6375e95`.
 
 ### Evidence
 

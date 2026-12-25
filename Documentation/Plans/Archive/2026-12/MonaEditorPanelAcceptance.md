@@ -4,16 +4,16 @@ Summary: Record the accepted World Outliner pilot, full-editor measurements and 
 
 Last reviewed: 2026-12-25
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-25
 
 ## Current Status
 
-[M0 P2](../Roadmaps/MonaRetainedEditorUI.md#p2-window-acceptance) closed on 2026-12-25 with owner approval. The owner accepted the existing performance evidence for the opt-in pilot after the successful physical retest at dc79da3fb. This supersedes the interim hold. M1 Details may begin. ImGui remains the docked default and fallback until M2 verifies the integrated workspace.
+[M0 P2](../../../Roadmaps/MonaRetainedEditorUI.md#p2-window-acceptance) closed on 2026-12-25 with owner approval. The owner accepted the existing performance evidence for the opt-in pilot after the successful physical retest at dc79da3fb. This supersedes the interim hold. M1 Details may begin. ImGui remains the docked default and fallback until M2 verifies the integrated workspace.
 
 ## Goal
 
-Verify an editing session can move between the two Outliners without losing input, world state, selection or history. Measure the cost visible to the user with the viewport and Details active. Publish a reviewable pass or hold for starting M1. Keep the [feature freeze](../Roadmaps/MonaRetainedEditorUI.md#feature-freeze). Docking, changing defaults, retiring ImGui and speculative optimization are out of scope.
+Verify an editing session can move between the two Outliners without losing input, world state, selection or history. Measure the cost visible to the user with the viewport and Details active. Publish a reviewable pass or hold for starting M1. Keep the [feature freeze](../../../Roadmaps/MonaRetainedEditorUI.md#feature-freeze). Docking, changing defaults, retiring ImGui and speculative optimization are out of scope.
 
 ## Evidence boundaries
 
@@ -28,7 +28,7 @@ Verify an editing session can move between the two Outliners without losing inpu
 - [x] Restore native parent focus on approved foreground close and share toolkit history commands between the menu, ImGui and the retained Outliner. Keep text undo local. At b9e26cbbd plus this fix, full Debug and Release builds passed. Release runs of ViewportTests, MonaViewportTests, EditorShellTests, EditorHostToolTests, EditorOperationTests, AssetEditorFamilyTests and MaterialEditingPersistenceTests passed 816 cases with seven skips.
 - [x] Owner reported a clean physical Windows retest after dc79da3fb. This covers tree undo and redo, local text history, title-bar close, immediate main-window undo and the return to Mona. The original focus and shortcut defects are closed.
 
-The owner accepted the P1 functional checks, full-editor probes and targeted retest together. The longer uninterrupted scenario matrix was not repeated. Keep the [fallback procedure](../Editor/Architecture/LevelEditing/ViewportEditing.md#retained-world-outliner-window) available.
+The owner accepted the P1 functional checks, full-editor probes and targeted retest together. The longer uninterrupted scenario matrix was not repeated. Keep the [fallback procedure](../../../Editor/Architecture/LevelEditing/ViewportEditing.md#retained-world-outliner-window) available.
 
 ### Stage 1: Freeze a comparable setup and prove the measurements
 
@@ -45,9 +45,9 @@ The owner accepted the P1 functional checks, full-editor probes and targeted ret
 
 For each run, workload, phase and metric, compute nearest-rank median and p95 separately. Pass when Mona is at most ImGui plus the larger allowance at **both** ranks. Keep maxima as diagnostics. Report baseline drift and repeat negative or unstable memory deltas before drawing conclusions. Idle has no input latency. Never substitute zero for a missing sample.
 
-The [ImGui Draw zone](../../Engine/Source/Editor/LevelEditor/Private/Panels/WorldOutlinerPanel.cpp) and [Mona refresh](../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaWorldOutliner.cpp) have different boundaries. Account for input outside Draw and [surface preparation](../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) including root update and packet creation. Do not charge all windows to one panel or sum overlapping scopes.
+The [ImGui Draw zone](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/WorldOutlinerPanel.cpp) and [Mona refresh](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaWorldOutliner.cpp) have different boundaries. Account for input outside Draw and [surface preparation](../../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) including root update and packet creation. Do not charge all windows to one panel or sum overlapping scopes.
 
-Use [MonaReview](../../Engine/Source/Runtime/Mona/Private/Rendering/MonaReview.cpp) with a fresh absolute `DURIN_MONA_REVIEW` path per process and `DURIN_MONA_FRAMES_ONLY` unset for surface data. Check shutdown flush and reject capped or incomplete captures. The [frame counters](../../Engine/Source/Runtime/Launch/Private/EngineLoop.cpp) and surface CSV alone cannot prove event latency. Link monotonic timestamps, event ID, target window, expected state, frame or packet and present outcome. A reused stale snapshot, submission or unrelated main-window present cannot end the timer. Account for coalesced motion explicitly. Lost discrete inputs fail. Missing attribution stays open.
+Use [MonaReview](../../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaReview.cpp) with a fresh absolute `DURIN_MONA_REVIEW` path per process and `DURIN_MONA_FRAMES_ONLY` unset for surface data. Check shutdown flush and reject capped or incomplete captures. The [frame counters](../../../../Engine/Source/Runtime/Launch/Private/EngineLoop.cpp) and surface CSV alone cannot prove event latency. Link monotonic timestamps, event ID, target window, expected state, frame or packet and present outcome. A reused stale snapshot, submission or unrelated main-window present cannot end the timer. Account for coalesced motion explicitly. Lost discrete inputs fail. Missing attribution stays open.
 
 ### Stage 2: Capture paired browse workloads
 
@@ -118,4 +118,4 @@ The separate timed edit matrix, isolated per-host lifetime measurements and mixe
 ### Stage 4: Decide and publish
 
 - [x] Record the owner's final pass for the pilot. The uncapped mean frame difference was about 0.05 ms in both measured scenes. The focus and history fixes passed physical retest. No further Outliner tuning or standalone benchmark work is required for M1.
-- [x] Transfer adoption checks to [M2 Editor Workspace](../Roadmaps/MonaRetainedEditorUI.md#p2-window-acceptance). Before switching defaults, compare equal usable panel sizes with the same viewport and a both-closed memory control. Measure the four metrics above, separate cold and steady use, and revisit repeated scroll, range selection, edits and drag under load. Verify focus, mixed DPI, PIE transitions, lifetime and rollback in the docked workspace. Preserve ImGui until the [retirement criteria](../Roadmaps/MonaRetainedEditorUI.md#panel-adoption-and-retirement) are met.
+- [x] Transfer adoption checks to [M2 Editor Workspace](../../../Roadmaps/MonaRetainedEditorUI.md#p2-window-acceptance). Before switching defaults, compare equal usable panel sizes with the same viewport and a both-closed memory control. Measure the four metrics above, separate cold and steady use, and revisit repeated scroll, range selection, edits and drag under load. Verify focus, mixed DPI, PIE transitions, lifetime and rollback in the docked workspace. Preserve ImGui until the [retirement criteria](../../../Roadmaps/MonaRetainedEditorUI.md#panel-adoption-and-retirement) are met.
