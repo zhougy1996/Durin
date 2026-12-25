@@ -7,6 +7,7 @@
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
 #include "RHI.h"
+#include "PipelineStateCache.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
 #include "Threading/ThreadEvent.h"
@@ -26,6 +27,7 @@ namespace Durin::RHICommandListTest
 			FPipelineCacheTestRHI() { InitializePipelineStateCache(*RHIGetCapabilities(), CreatePipelineCompileBackend()); }
 			std::atomic<uint32> GraphicsCreations = 0, ComputeCreations = 0;
 			std::function<void()> BeforeCreate;
+			std::function<FGraphicsPipelineStateRHIRef()> FindGraphics;
 			auto RHICreateGraphicsPipelineState(FName, const FGraphicsPipelineStateInitializer&) noexcept -> FGraphicsPipelineStateRHIRef override
 			{ ++GraphicsCreations; return MakeRefCount<FRHIGraphicsPipelineState>(); }
 			auto RHICreateComputePipelineState(FName, const FComputePipelineStateInitializer&) noexcept -> FComputePipelineStateRHIRef override
@@ -34,7 +36,9 @@ namespace Durin::RHICommandListTest
 			auto CreatePipelineCompileBackend() -> FRHIPipelineCompileBackend
 			{
 				return {
-					.FindGraphics = [](const auto&) -> FGraphicsPipelineStateRHIRef { return {}; },
+					.FindGraphics = [this](const auto&) -> FGraphicsPipelineStateRHIRef {
+						return FindGraphics ? FindGraphics() : FGraphicsPipelineStateRHIRef{};
+					},
 					.FindCompute = [](const auto&) -> FComputePipelineStateRHIRef { return {}; },
 					.CreateGraphics = [this](const auto&, const auto&) {
 						if (BeforeCreate) BeforeCreate();
@@ -120,7 +124,89 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(GDynamicRHI->RHIGetPipelineStateCache()->GetStatistics().NativeRequests, 0u);
 	}
 
-	TEST_F(FRHIPipelineCacheTests, RecordedPipelineRequestsRetainPrecacheIdentityAndResolveBeforeReplay)
+	TEST_F(FRHIPipelineCacheTests, GraphicsBucketCollisionSeparatesLayoutsWhileEquivalentDeclarationsShareCompilation)
+	{
+		FThreadEvent Entered, Release;
+		FScopedPipelineCacheRHI RHI;
+		RHI.BeforeCreate = [&] {
+			if (RHI.GraphicsCreations == 0) { Entered.Trigger(); Release.Wait(); }
+		};
+		FTestGraphicsPipeline Draw;
+		auto First = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Draw.Initializer, "original");
+		EXPECT_TRUE(Entered.WaitFor(5.0));
+		// FGraphicsHash omits the layout. Force the same bucket with different executable inputs.
+		auto Variant = Draw.Initializer;
+		Variant.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 4});
+		auto Other = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Variant, "push range");
+		auto Declaration = MakeRefCount<FTestVertexDeclaration>();
+		Variant.VertexDeclaration = Declaration;
+		auto Equivalent = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Variant, "equal elements");
+		auto Hit = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Draw.Initializer, "renamed");
+		Release.Trigger();
+		ASSERT_TRUE(First);
+		ASSERT_TRUE(Other);
+		ASSERT_TRUE(Equivalent);
+		EXPECT_EQ(First, Hit);
+		EXPECT_NE(Other, Equivalent);
+		EXPECT_NE(First->GetStateObservation(), Other->GetStateObservation());
+		EXPECT_EQ(Other->GetStateObservation(), Equivalent->GetStateObservation());
+		ASSERT_EQ(First->Wait(), ERHIPipelineState::Ready);
+		ASSERT_EQ(Other->Wait(), ERHIPipelineState::Ready);
+		EXPECT_NE(First->GetRHIPipeline(), Other->GetRHIPipeline());
+		EXPECT_EQ(Other->GetRHIPipeline(), Equivalent->GetRHIPipeline());
+		EXPECT_EQ(RHI.GraphicsCreations, 2u);
+	}
+
+	TEST_F(FRHIPipelineCacheTests, EquivalentDrawSubscribesDuringLookupAndRechecksBackendAfterPublication)
+	{
+		FThreadEvent Entered, Release;
+		FScopedPipelineCacheRHI RHI;
+		FTestGraphicsPipeline Draw;
+		const FGraphicsPipelineStateRHIRef Resident = MakeRefCount<FRHIGraphicsPipelineState>();
+		std::atomic<uint32> Lookups = 0;
+		RHI.FindGraphics = [&] {
+			if (++Lookups == 1)
+			{
+				Entered.Trigger();
+				EXPECT_TRUE(Release.WaitFor(5.0));
+			}
+			return Resident;
+		};
+		auto Producer = std::async(std::launch::async, [&] {
+			return PipelineStateCache::PrecacheGraphicsPipelineState(Draw.Initializer, "precache", EPSOPrecachePriority::Low);
+		});
+		EXPECT_TRUE(Entered.WaitFor(5.0));
+		FRecordingCommandContext Context;
+		FRHICommandListExecutor Executor(Context);
+		auto& Commands = Executor.GetImmediateCommandList();
+		Commands.SwitchPipeline(ERHIPipeline::Graphics);
+		auto Variant = Draw.Initializer;
+		auto Declaration = MakeRefCount<FTestVertexDeclaration>();
+		Variant.VertexDeclaration = Declaration;
+		auto Peer = PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, Variant, "draw");
+		EXPECT_EQ(Peer->GetState(), ERHIPipelineState::Pending);
+		EXPECT_EQ(Peer->GetPriority(), EPSOPrecachePriority::Highest);
+		EXPECT_EQ(Lookups, 1u);
+		Release.Trigger();
+		auto First = Producer.get();
+		ASSERT_TRUE(First);
+		EXPECT_EQ(PipelineStateCache::GetPrecacheStatus(First.RequestID)->FirstUse, EPSOPrecacheFirstUse::TooLate);
+		EXPECT_EQ(Peer->GetStateObservation(), First.Observation);
+		EXPECT_EQ(Peer->GetRHIPipeline(), Resident);
+		Executor.Submit(ERHISubmitFlags::None);
+
+		// A distinct runtime wrapper probes the backend again after publication.
+		auto ThirdDeclaration = MakeRefCount<FTestVertexDeclaration>();
+		Variant.VertexDeclaration = ThirdDeclaration;
+		auto Third = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Variant, "after publication");
+		ASSERT_TRUE(Third);
+		EXPECT_NE(Third->GetStateObservation(), First.Observation);
+		EXPECT_EQ(Third->GetRHIPipeline(), Resident);
+		EXPECT_EQ(Lookups, 2u);
+		EXPECT_EQ(RHI.GraphicsCreations, 0u);
+	}
+
+	TEST_F(FRHIPipelineCacheTests, RecordedDrawJoinsPrecacheWorkAndResolvesBeforeReplay)
 	{
 		FScopedPipelineCacheRHI RHI;
 		FThreadEvent Entered, Release;
@@ -135,7 +221,7 @@ namespace Durin::RHICommandListTest
 		Variant.VertexDeclaration = EquivalentDeclaration;
 		auto Equivalent = PipelineStateCache::PrecacheGraphicsPipelineState(Variant, "same native declaration");
 		EXPECT_TRUE(Equivalent);
-		EXPECT_NE(Equivalent, Precached);
+		EXPECT_EQ(Equivalent.RequestID, Precached.RequestID);
 		Variant = DrawPipeline.Initializer;
 		{
 			auto StateDesc = Variant.RasterizerState->GetInitializer();
@@ -157,13 +243,12 @@ namespace Durin::RHICommandListTest
 			Child.FinishRecording();
 			Commands.InsertParallelRenderPass(ParallelPass, std::move(Children));
 		}
-		std::weak_ptr<FGraphicsPipelineState> Identity;
-		if (Precached) Identity = Precached;
-		Precached = {};
-		EXPECT_FALSE(Identity.expired());
 		auto Hit = PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, DrawPipeline.Initializer, "different name");
 		EXPECT_TRUE(Hit);
-		if (Hit) EXPECT_EQ(Hit, Identity.lock());
+		if (Hit) EXPECT_EQ(Hit->GetStateObservation(), Precached.Observation);
+		EXPECT_EQ(PipelineStateCache::GetPrecacheStatus(Precached.RequestID)->FirstUse, EPSOPrecacheFirstUse::TooLate);
+		Precached = {};
+		Equivalent = {};
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		SetComputePipelineState(Commands, Compute.Initializer, "cold dispatch");
 		Commands.Dispatch(1, 1, 1);
@@ -242,7 +327,7 @@ namespace Durin::RHICommandListTest
 						for (uint32 Index = 0; Index < 320 / ListCount; ++Index)
 						{
 							FTestComputePipeline Compute{MakeRefCount<FTestShader>(EShaderFrequency::Compute, 1 + ListIndex * 320 + Index)};
-							auto Pipeline = PipelineStateCache::PrecacheComputePipelineState(Compute.Initializer);
+							auto Pipeline = PipelineStateCache::TryGetOrCreateComputePipelineState(Compute.Initializer);
 							if (!Pending) EXPECT_EQ(Pipeline->Wait(), ERHIPipelineState::Ready);
 							List.SetComputePipelineState(PipelineStateCache::GetAndOrCreateComputePipelineState(List, Compute.Initializer));
 						}
@@ -337,7 +422,7 @@ namespace Durin::RHICommandListTest
 			FScopedPipelineCacheRHI RHI;
 			RHI.BeforeCreate = [&] { Entered.Trigger(); Release.Wait(); };
 			FTestGraphicsPipeline DrawPipeline;
-			auto Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(DrawPipeline.Initializer);
+			auto Pipeline = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(DrawPipeline.Initializer);
 			ASSERT_TRUE(Pipeline);
 			EXPECT_TRUE(Entered.WaitFor(5));
 			FRecordingCommandContext Context;
@@ -435,7 +520,7 @@ namespace Durin::RHICommandListTest
 		auto& Owner = *CastDynamicRHI<FOwner>(Device.get());
 		TGuardValue<FDynamicRHI*> Active(GDynamicRHI, Device.get());
 		FTestGraphicsPipeline DrawPipeline;
-		auto Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(DrawPipeline.Initializer);
+		auto Pipeline = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(DrawPipeline.Initializer);
 		ASSERT_TRUE(Pipeline);
 		ASSERT_EQ(Pipeline->Wait(), ERHIPipelineState::Ready);
 		FRHIThread Thread;
@@ -472,7 +557,7 @@ namespace Durin::RHICommandListTest
 		FThreadEvent Compiling, FinishCompile, FirstReplayed, Progress;
 		Owner.BeforeCreate = [&] { Compiling.Trigger(); EXPECT_TRUE(FinishCompile.WaitFor(10)); };
 		FTestGraphicsPipeline Cold(3, 4);
-		auto Pending = PipelineStateCache::PrecacheGraphicsPipelineState(Cold.Initializer);
+		auto Pending = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Cold.Initializer);
 		EXPECT_TRUE(Compiling.WaitFor(5));
 		Owner.Operations.clear();
 		std::atomic<int> Started = 0;
@@ -512,7 +597,7 @@ namespace Durin::RHICommandListTest
 	{
 		FScopedPipelineCacheRHI RHI;
 		FTestComputePipeline Compute{MakeRefCount<FTestShader>(EShaderFrequency::Compute, 1)};
-		auto Ready = PipelineStateCache::PrecacheComputePipelineState(Compute.Initializer);
+		auto Ready = PipelineStateCache::TryGetOrCreateComputePipelineState(Compute.Initializer);
 		ASSERT_TRUE(Ready);
 		ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
 		const auto Outcome = Ready->GetStateObservation();
@@ -522,8 +607,13 @@ namespace Durin::RHICommandListTest
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		SetComputePipelineState(Commands, Compute.Initializer);
 		Commands.Dispatch(1, 1, 1);
+		std::weak_ptr<FComputePipelineState> Recorded = Ready;
 		Ready.reset();
-		RHI.RHIGetPipelineStateCache()->Shutdown();
+		auto* Cache = RHI.RHIGetPipelineStateCache();
+		Cache->BeginFrame();
+		Cache->BeginFrame();
+		EXPECT_FALSE(Recorded.expired());
+		Cache->Shutdown();
 		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"ComputePipelineState", "Dispatch"}));
 		EXPECT_EQ(Outcome.GetState(), ERHIPipelineState::Ready);

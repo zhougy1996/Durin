@@ -1,6 +1,6 @@
 #include "NativeRHIEnvironment.h"
 #include "NativeTaskEnvironment.h"
-#include "VulkanPipelinePrecacheTestSupport.h"
+#include "PipelineStateCache.h"
 #include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
 #include "VulkanDeviceTestSupport.h"
@@ -551,7 +551,7 @@ namespace Durin::VulkanRHI
 		RunPipelineRounds(Output, Hardware, [&](const FScenario& Scenario, uint32 Round, auto Make) {
 			constexpr bool IsCompute = std::same_as<decltype(Make(0)), FComputePipelineStateInitializer>;
 			const auto Count = Scenario.Count;
-			struct FObservation { FPipelinePrecacheTestObservation Request; uint64 Key = 0, Entry = 0, Returned = 0, Ready = 0, Wait = 0; };
+			struct FObservation { FPSOPrecacheRequestResult Request; uint64 Key = 0, Entry = 0, Returned = 0, Ready = 0, Wait = 0; };
 			std::vector<FObservation> Records(Count);
 			auto Request = [&](uint32 Index) {
 				const auto Init = Make(Index);
@@ -569,17 +569,18 @@ namespace Durin::VulkanRHI
 					Record.Key = FGraphicsPipelineStateKeyHasher{}(*Key);
 				}
 				Record.Entry = VulkanCreationTimestamp();
-				Record.Request = PrecachePipelineForTest(Init, "AsyncMeasured");
+				if constexpr (IsCompute) Record.Request = PipelineStateCache::PrecacheComputePipelineState(Init, "AsyncMeasured");
+				else Record.Request = PipelineStateCache::PrecacheGraphicsPipelineState(Init, "AsyncMeasured");
 				Record.Returned = VulkanCreationTimestamp();
-				EXPECT_TRUE(Record.Request.IsAccepted());
+				EXPECT_TRUE(Record.Request);
 			};
 			if (Scenario.Warm)
 			{
 				Request(0);
-				ASSERT_TRUE(Records[0].Request.IsAccepted());
+				ASSERT_TRUE(Records[0].Request);
 				ASSERT_EQ(Records[0].Request.Wait(), ERHIPipelineState::Ready);
 			}
-			const auto Warm = Records[0].Request.Pipeline;
+			const auto Warm = Records[0].Request.RequestID;
 			FCreationMemorySampler Memory;
 			const auto Before = GCommandListExecutor.GetStats();
 			const auto BeforeCache = GDynamicRHI->RHIGetPipelineCacheStatistics();
@@ -595,7 +596,7 @@ namespace Durin::VulkanRHI
 			const auto WaitBegin = VulkanCreationTimestamp();
 			for (auto& Record : Records)
 			{
-				ASSERT_TRUE(Record.Request.IsAccepted());
+				ASSERT_TRUE(Record.Request);
 				const auto Start = VulkanCreationTimestamp();
 				EXPECT_EQ(Record.Request.Wait(), ERHIPipelineState::Ready);
 				Record.Ready = VulkanCreationTimestamp();
@@ -612,7 +613,7 @@ namespace Durin::VulkanRHI
 			EXPECT_EQ(NativeCount, Scenario.Warm ? 0u : Scenario.Keys);
 			if (Scenario.Keys == 1)
 				for (const auto& Record : Records)
-					EXPECT_EQ(Record.Request.Pipeline, Scenario.Warm ? Warm : Records.front().Request.Pipeline);
+					EXPECT_EQ(Record.Request.RequestID, Scenario.Warm ? Warm : Records.front().Request.RequestID);
 			const auto After = GCommandListExecutor.GetStats();
 			EXPECT_EQ(After.SynchronousOperationCount, Before.SynchronousOperationCount);
 			// Submit(None) dispatches the marker without closing the open submission.

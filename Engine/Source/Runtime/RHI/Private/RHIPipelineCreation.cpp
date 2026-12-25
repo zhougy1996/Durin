@@ -2,7 +2,7 @@
 #include "Profiling/Profiling.h"
 #include "Tasks/Task.h"
 #include "Backend/RHICreation.h"
-#include "PipelineCompileQueue.h"
+#include "PendingPipelineCompilations.h"
 #include "Backend/RHIPipelineStateCacheBackend.h"
 
 #include "DynamicRHI.h"
@@ -27,17 +27,6 @@ namespace Durin
 		thread_local bool GInPipelineCreator = false;
 
 		using FKey = std::variant<FGraphicsPipelineStateKey, FComputePipelineStateKey>;
-		struct FKeyHash
-		{
-			auto operator()(const std::shared_ptr<const FKey>& Key) const -> size_t
-			{
-				return std::visit([](const auto& Value) -> size_t {
-					if constexpr (std::same_as<std::decay_t<decltype(Value)>, FGraphicsPipelineStateKey>)
-						return FGraphicsPipelineStateKeyHasher{}(Value);
-					else return FComputePipelineStateKeyHasher{}(Value);
-				}, *Key) ^ Key->index();
-			}
-		};
 
 		template<typename T>
 		auto DescriptionBytes(const T& Initializer, std::string_view Name) -> uint64
@@ -57,38 +46,13 @@ namespace Durin
 		}
 	}
 
-	// One shared compilation per key. The queue retains pending work even when
-	// every caller drops its handle; completion events never retain native PSOs.
 	struct FPipelineCompilation::FState
 	{
-		explicit FState(std::shared_ptr<const FKey> InIdentity)
-			: Identity(std::move(InIdentity)) {}
-		template<typename T> auto Publish(T Native, const std::atomic<bool>& QueueClosed) -> void
-		{
-			std::unique_lock Lock(Mutex);
-			if (Outcome->load() != ERHIPipelineState::Pending) return;
-			const auto Next = QueueClosed.load() ? ERHIPipelineState::Canceled
-				: Native ? ERHIPipelineState::Ready : ERHIPipelineState::Failed;
-			if (Next == ERHIPipelineState::Ready) Pipeline = std::move(Native);
-			Complete(Next, Lock);
-		}
-		auto Cancel() -> void
-		{
-			std::unique_lock Lock(Mutex);
-			if (Outcome->load() != ERHIPipelineState::Pending) return;
-			Complete(ERHIPipelineState::Canceled, Lock);
-		}
-		auto Complete(ERHIPipelineState Result, std::unique_lock<std::mutex>& Lock) -> void
-		{
-			Outcome->store(Result, std::memory_order_release);
-			auto Event = std::move(Publication);
-			Lock.unlock();
-			Outcome->notify_all();
-			// Inline dispatch continuations can access the published native pipeline.
-			if (Event.IsValid()) Private::FTaskRuntimeAccess::TriggerTaskEvent(Event);
-		}
+		explicit FState(FKey InIdentity, std::shared_ptr<void> InMetadata)
+			: Metadata(std::move(InMetadata)), Identity(std::move(InIdentity)) {}
+		std::shared_ptr<void> Metadata;
 		Tasks::FTask Publication;
-		const std::shared_ptr<const FKey> Identity;
+		const FKey Identity;
 		std::shared_ptr<std::atomic<ERHIPipelineState>> Outcome = std::make_shared<std::atomic<ERHIPipelineState>>(ERHIPipelineState::Pending);
 		std::atomic<EPSOPrecachePriority> Priority = EPSOPrecachePriority::Medium;
 		mutable std::mutex Mutex;
@@ -123,12 +87,12 @@ namespace Durin
 	}
 	auto FPipelineCompilation::IsCompute() const -> bool
 	{
-		return State && State->Identity && State->Identity->index() == 1;
+		return State && std::holds_alternative<FComputePipelineStateKey>(State->Identity);
 	}
 	auto FPipelineCompilation::GetPipelineLayout() const -> std::shared_ptr<const FPipelineLayoutDesc>
 	{
-		if (!State || !State->Identity) return {};
-		return std::visit([](const auto& Key) { return Key.PipelineLayout; }, *State->Identity);
+		if (!State) return {};
+		return std::visit([](const auto& Key) { return Key.PipelineLayout; }, State->Identity);
 	}
 	auto FPipelineCompilation::BoostPriority(EPSOPrecachePriority Priority) const -> void
 	{
@@ -149,247 +113,264 @@ namespace Durin
 		return State.Publication;
 	}
 
-	auto FPipelineCompilation::CanWait() const -> bool
-	{
-		return GetState() != ERHIPipelineState::Pending
-			|| !(GInPipelineCreator || IsExecutingRHICommands() || (GRHIThread && IsInRHIThread()) || IsInWorkerThread());
-	}
 	auto FPipelineCompilation::Wait() const -> ERHIPipelineState
+	{ return GetStateObservation().Wait(); }
+	auto FRHIPipelineStateObservation::Wait() const -> ERHIPipelineState
 	{
-		require(State);
-		if (!CanWait()) return ERHIPipelineState::Pending;
-		return WaitForPublication();
-	}
-	auto FPipelineCompilation::WaitForPublication() const -> ERHIPipelineState
-	{
-		State->Outcome->wait(ERHIPipelineState::Pending, std::memory_order_acquire);
+		if (GetState() == ERHIPipelineState::Pending && !GInPipelineCreator && !IsExecutingRHICommands()
+			&& !(GRHIThread && IsInRHIThread()) && !IsInWorkerThread())
+			Outcome->wait(ERHIPipelineState::Pending, std::memory_order_acquire);
 		return GetState();
 	}
 
-	struct FPipelineCompileQueue::FState
+	// Pending owns stable nodes from registration through terminal publication.
+	// The scheduler borrows nodes only while queued or executing.
+	struct FPendingPipelineCompilations::FJob
 	{
-		using FCompilation = FPipelineCompilation::FState;
-		struct FEntry
-		{
-			std::shared_ptr<FCompilation> Compilation;
-			std::variant<std::shared_ptr<const FRHIGraphicsPipelineCreationInputs>,
-				std::shared_ptr<const FRHIComputePipelineCreationInputs>> Inputs;
-			uint64 Bytes = 0;
-			std::shared_ptr<void> Metadata;
-		};
-		struct FDrainLifetime
-		{
-			explicit FDrainLifetime(FState& InOwner) : Owner(InOwner) {}
-			~FDrainLifetime() { if (!Finished) Owner.AbandonDrain(); }
-			FState& Owner;
-			bool Finished = true;
-		};
-		explicit FState(FBackend InBackend)
-			: Backend(std::move(InBackend)) {}
-
-		auto ReserveInputMetadata(uint64 Bytes) -> std::shared_ptr<void>
-		{ return Backend.ReserveMetadata ? Backend.ReserveMetadata(Bytes) : Metadata.Reserve(Bytes); }
-		auto RetainIdentity(std::shared_ptr<const FKey> Key, uint64 Bytes) -> std::shared_ptr<const FKey>
-		{
-			std::shared_ptr<void> Lease;
-			if (Backend.ReserveMetadata) Lease = Backend.ReserveMetadata(Bytes);
-			else Lease = Metadata.Reserve(Bytes);
-			struct FIdentityOwner { std::shared_ptr<const FKey> Key; std::shared_ptr<void> Lease; };
-			auto Owner = std::make_shared<FIdentityOwner>(Key, std::move(Lease));
-			return {std::move(Owner), Key.get()};
-		}
-		template<typename T, typename TKey>
-		auto Request(const T& Initializer, std::string_view Name, const TKey& ValidatedKey, EPSOPrecachePriority Priority) -> FPipelineCompilation
-		{
-			std::lock_guard Lock(Mutex);
-			if (Closed.load()) return {};
-			const uint64 Bytes = DescriptionBytes(Initializer, Name);
-			const uint64 RetainedBytes = Bytes + sizeof(FEntry) + sizeof(FKey);
-			constexpr bool Graphics = std::same_as<T, FGraphicsPipelineStateInitializer>;
-			try
-			{
-				auto Key = std::make_shared<const FKey>(ValidatedKey);
-				const auto KeyHash = FKeyHash{}(Key);
-				const auto [Begin, End] = Compilations.equal_range(KeyHash);
-				for (auto It = Begin; It != End;)
-				{
-					auto Shared = It->second.lock();
-					if (!Shared)
-					{
-						It = Compilations.erase(It);
-						continue;
-					}
-					if (*Shared->Identity == *Key)
-					{
-						if (Shared->Outcome->load() == ERHIPipelineState::Pending) ++Statistics.SharedPendingHits;
-						FPipelineCompilation Result;
-						Result.State = std::move(Shared);
-						Result.BoostPriority(Priority);
-						return Result;
-					}
-					++It;
-				}
-				using TNative = std::conditional_t<Graphics, FGraphicsPipelineStateRHIRef, FComputePipelineStateRHIRef>;
-				TNative Ready;
-				if constexpr (Graphics) Ready = Backend.FindGraphics(std::get<FGraphicsPipelineStateKey>(*Key));
-				else Ready = Backend.FindCompute(std::get<FComputePipelineStateKey>(*Key));
-				const bool bReady = Ready != nullptr;
-				const auto IdentityBytes = std::visit([](const auto& Value) { return GetPipelineKeyOwnedBytes(Value); }, *Key);
-				Key = RetainIdentity(std::move(Key), IdentityBytes + 256);
-				FPipelineCompilation Result;
-				Result.State = std::make_shared<FCompilation>(Key);
-				Result.State->Priority = Priority;
-				if (bReady)
-				{
-					Result.State->Publish(std::move(Ready), Closed);
-					Compilations.emplace(KeyHash, Result.State);
-					return Result;
-				}
-				auto Ticket = DrainActive ? std::shared_ptr<FDrainLifetime>{} : std::make_shared<FDrainLifetime>(*this);
-				auto Entry = std::make_shared<FEntry>();
-				Entry->Metadata = ReserveInputMetadata(Bytes);
-				Entry->Compilation = Result.State;
-				Entry->Bytes = RetainedBytes;
-				if constexpr (Graphics) Entry->Inputs = std::make_shared<const FRHIGraphicsPipelineCreationInputs>(Initializer, Name);
-				else Entry->Inputs = std::make_shared<const FRHIComputePipelineCreationInputs>(Initializer, Name);
-				const auto Cached = Compilations.emplace(KeyHash, Result.State);
-				try { Queue.push_back(Entry); }
-				catch (...) { Compilations.erase(Cached); throw; }
-				Statistics.UnfinishedDescriptionBytes += RetainedBytes;
-				++Statistics.UnfinishedRequests;
-				if (!DrainActive)
-				{
-					DrainActive = true;
-					Ticket->Finished = false;
-					// Serialize retirement as well as execution. Waiting the last drain
-					// then covers every earlier callable that captured this device owner.
-					const std::span Dependencies(&LastDrain, LastDrain.IsValid() ? 1 : 0);
-					LastDrain = Tasks::Launch("RHI.PipelineCreation", [this, Ticket] {
-							Drain();
-							Ticket->Finished = true; }, Dependencies);
-				}
-				return Result;
-			}
-			catch (const std::bad_alloc&)
-			{
-				RHITerminateOnOutOfMemory("RHI pipeline metadata");
-			}
-		}
-		template<typename T> auto CompleteEntry(const std::shared_ptr<FEntry>& Entry, T Native) -> void
-		{
-			{
-				std::lock_guard Lock(Mutex);
-				Statistics.UnfinishedDescriptionBytes -= Entry->Bytes;
-				--Statistics.UnfinishedRequests;
-			}
-			Entry->Compilation->Publish(std::move(Native), Closed);
-		}
-		auto AbandonDrain() -> void
-		{
-			std::deque<std::shared_ptr<FEntry>> Abandoned;
-			{
-				std::lock_guard Lock(Mutex);
-				Closed.store(true);
-				Abandoned.swap(Queue);
-				Statistics.UnfinishedRequests = 0;
-				Statistics.UnfinishedDescriptionBytes = 0;
-				DrainActive = false;
-			}
-			for (const auto& Entry : Abandoned) Entry->Compilation->Cancel();
-		}
-		auto Drain() noexcept -> void
-		{
-			GInPipelineCreator = true;
-			struct FCreatorScope { ~FCreatorScope() { GInPipelineCreator = false; } } Scope;
-			while (true)
-			{
-				std::shared_ptr<FEntry> Entry;
-				{
-					std::lock_guard Lock(Mutex);
-					if (Queue.empty()) { DrainActive = false; return; }
-					// max_element preserves FIFO order among equally urgent requests.
-					const auto Next = std::max_element(Queue.begin(), Queue.end(), [](const auto& A, const auto& B) {
-						return A->Compilation->Priority.load() < B->Compilation->Priority.load();
-					});
-					Entry = std::move(*Next);
-					Queue.erase(Next);
-					++Statistics.NativeRequests;
-				}
-				if (Entry->Compilation->Identity->index() == 0)
-					CompleteEntry(Entry, Backend.CreateGraphics(*std::get<0>(Entry->Inputs), std::get<0>(*Entry->Compilation->Identity)));
-				else CompleteEntry(Entry, Backend.CreateCompute(*std::get<1>(Entry->Inputs), std::get<1>(*Entry->Compilation->Identity)));
-			}
-		}
-
-		FBackend Backend;
-		std::atomic<bool> Closed = false;
-		FRHIPipelineMetadataTracker Metadata;
-		Tasks::TTask<void> LastDrain;
-		mutable std::mutex Mutex;
-		// Shared compilation cache, not a per-caller registry. Weak entries retain
-		// no descriptors or native results; hash matches also compare the full key.
-		std::unordered_multimap<size_t, std::weak_ptr<FCompilation>> Compilations;
-		std::deque<std::shared_ptr<FEntry>> Queue;
-		FRHIPipelineCreationStatistics Statistics;
-		bool DrainActive = false;
-		bool WorkJoined = false;
-		std::mutex CloseMutex;
+		size_t Hash;
+		uint64 Sequence;
+		std::shared_ptr<FPipelineCompilation::FState> Compilation;
+		std::variant<std::unique_ptr<const FRHIGraphicsPipelineCreationInputs>,
+			std::unique_ptr<const FRHIComputePipelineCreationInputs>> Inputs;
+		uint64 Bytes = 0;
+		std::shared_ptr<void> Metadata;
 	};
 
-	FPipelineCompileQueue::FPipelineCompileQueue(FBackend Backend)
-		: State(std::make_unique<FState>(std::move(Backend)))
-	{}
-	auto FPipelineCompileQueue::ReserveCacheMetadata(uint64 Bytes) -> std::shared_ptr<void>
-	{ return State->Backend.ReserveMetadata ? State->Backend.ReserveMetadata(Bytes) : State->Metadata.Reserve(Bytes); }
-	FPipelineCompileQueue::~FPipelineCompileQueue() { Shutdown(); }
-	auto FPipelineCompileQueue::IsClosed() const -> bool
+	struct FPendingPipelineCompilations::FState
 	{
-		return State->Closed.load();
-	}
-	auto FPipelineCompileQueue::PruneExpired() -> size_t
+		// Protected by the owner's mutex. No key lookup or completion storage here.
+		struct FPipelineCompileQueue
+		{
+			struct FDrainLifetime
+			{
+				explicit FDrainLifetime(FState& InOwner) : Owner(InOwner) {}
+				~FDrainLifetime() { if (!Finished) Owner.CancelQueued(); }
+				FState& Owner;
+				bool Finished = false;
+			};
+
+			auto Enqueue(FState& Owner, FJob& Job) -> void
+			{
+				Waiting.push_back(&Job);
+				if (Active) return;
+				Active = true;
+				auto Ticket = std::make_shared<FDrainLifetime>(Owner);
+				// Chain callable retirement as well as execution for device shutdown.
+				const std::span Dependencies(&LastDrain, LastDrain.IsValid() ? 1 : 0);
+				LastDrain = Tasks::Launch("RHI.PipelineCreation", [this, Ticket] {
+					Drain(Ticket->Owner);
+					Ticket->Finished = true;
+				}, Dependencies);
+			}
+
+			auto Drain(FState& Owner) noexcept -> void
+			{
+				GInPipelineCreator = true;
+				struct FCreatorScope { ~FCreatorScope() { GInPipelineCreator = false; } } Scope;
+				while (true)
+				{
+					FJob* Job;
+					{
+						std::lock_guard Lock(Owner.Mutex);
+						if (Owner.Closed || Waiting.empty()) { Active = false; return; }
+						// Backend lookups can finish out of admission order. Sample each
+						// priority once so concurrent boosts cannot invalidate a comparator.
+						auto Next = Waiting.begin();
+						auto Best = (*Next)->Compilation->Priority.load();
+						for (auto It = std::next(Next); It != Waiting.end(); ++It)
+						{
+							const auto Priority = (*It)->Compilation->Priority.load();
+							if (Priority > Best || (Priority == Best && (*It)->Sequence < (*Next)->Sequence))
+							{
+								Next = It;
+								Best = Priority;
+							}
+						}
+						Job = *Next;
+						Waiting.erase(Next);
+						++Owner.Statistics.NativeRequests;
+					}
+					Owner.Execute(*Job);
+				}
+			}
+
+			std::deque<FJob*> Waiting;
+			Tasks::TTask<void> LastDrain;
+			bool Active = false;
+		};
+
+		explicit FState(FRHIPipelineCompileBackend InBackend) : Backend(std::move(InBackend)) {}
+
+		auto Reserve(uint64 Bytes) -> std::shared_ptr<void>
+		{ return Backend.ReserveMetadata ? Backend.ReserveMetadata(Bytes) : Metadata.Reserve(Bytes); }
+
+		template<typename TKey>
+		auto Admit(const TKey& ValidatedKey, EPSOPrecachePriority Priority) -> FAdmission
+		{
+			using THasher = std::conditional_t<std::same_as<TKey, FGraphicsPipelineStateKey>,
+				FGraphicsPipelineStateKeyHasher, FComputePipelineStateKeyHasher>;
+			const auto Hash = THasher{}(ValidatedKey);
+			std::lock_guard Lock(Mutex);
+			if (Closed) return {};
+			FAdmission Result;
+			const auto [Begin, End] = Pending.equal_range(Hash);
+			for (auto It = Begin; It != End; ++It)
+			{
+				const auto& Existing = It->second.Compilation;
+				const auto* Key = std::get_if<TKey>(&Existing->Identity);
+				if (!Key || *Key != ValidatedKey) continue;
+				++Statistics.SharedPendingHits;
+				Result.Compilation.State = Existing;
+				Result.Compilation.BoostPriority(Priority);
+				return Result;
+			}
+
+			auto Shared = std::make_shared<FPipelineCompilation::FState>(
+				ValidatedKey, Reserve(GetPipelineKeyOwnedBytes(ValidatedKey) + 256));
+			Shared->Priority = Priority;
+			Result.Compilation.State = Shared;
+			auto It = Pending.emplace(Hash, FJob{Hash, NextSequence++, std::move(Shared), {}, 0, {}});
+			Result.NewJob = &It->second;
+			++Lookups;
+			++Statistics.UnfinishedRequests;
+			return Result;
+		}
+
+		template<typename T>
+		auto Start(FJob& Job, const T& Initializer, std::string_view Name,
+			EGraphicsPipelinePurpose Purpose = EGraphicsPipelinePurpose::Runtime) -> void
+		{
+			// Admission already installed the unique job. Peers can subscribe even
+			// if the backend completes inline or a lookup stalls during shutdown.
+			constexpr bool Graphics = std::same_as<T, FGraphicsPipelineStateInitializer>;
+			const auto& Key = Job.Compilation->Identity;
+			auto Ready = [&] {
+				if constexpr (Graphics) return Backend.FindGraphics(std::get<FGraphicsPipelineStateKey>(Key));
+				else return Backend.FindCompute(std::get<FComputePipelineStateKey>(Key));
+			}();
+			if (!Ready && !Closed)
+			{
+				const auto Bytes = DescriptionBytes(Initializer, Name);
+				Job.Metadata = Reserve(Bytes);
+				if constexpr (Graphics) Job.Inputs = std::make_unique<const FRHIGraphicsPipelineCreationInputs>(Initializer, Name, Purpose);
+				else Job.Inputs = std::make_unique<const FRHIComputePipelineCreationInputs>(Initializer, Name);
+				std::lock_guard Lock(Mutex);
+				if (!Closed)
+				{
+					Job.Bytes = Bytes + sizeof(FJob) + sizeof(FKey);
+					Statistics.UnfinishedDescriptionBytes += Job.Bytes;
+					Queue.Enqueue(*this, Job);
+					EndLookup();
+					return;
+				}
+			}
+			Complete(Job, std::move(Ready));
+			std::lock_guard Lock(Mutex);
+			EndLookup();
+		}
+
+		auto EndLookup() -> void
+		{
+			if (--Lookups == 0 && Closed) Retired.notify_all();
+		}
+
+		auto Execute(FJob& Job) -> void
+		{
+			const auto& Key = Job.Compilation->Identity;
+			if (const auto* Graphics = std::get_if<FGraphicsPipelineStateKey>(&Key))
+				Complete(Job, Backend.CreateGraphics(*std::get<0>(Job.Inputs), *Graphics));
+			else Complete(Job, Backend.CreateCompute(*std::get<1>(Job.Inputs), std::get<FComputePipelineStateKey>(Key)));
+		}
+
+		template<typename T>
+		auto Complete(FJob& Job, T Native) -> void
+		{
+			Tasks::FTask Event;
+			decltype(Pending)::node_type Retiring;
+			{
+				std::lock_guard Lock(Mutex);
+				auto& Shared = *Job.Compilation;
+				std::lock_guard StateLock(Shared.Mutex);
+				const auto Outcome = Closed ? ERHIPipelineState::Canceled
+					: Native ? ERHIPipelineState::Ready : ERHIPipelineState::Failed;
+				if constexpr (!std::same_as<T, std::nullptr_t>)
+					if (Outcome == ERHIPipelineState::Ready) Shared.Pipeline = std::move(Native);
+				Shared.Outcome->store(Outcome, std::memory_order_release);
+				Event = std::move(Shared.Publication);
+				--Statistics.UnfinishedRequests;
+				Statistics.UnfinishedDescriptionBytes -= Job.Bytes;
+				const auto [Begin, End] = Pending.equal_range(Job.Hash);
+				auto It = std::find_if(Begin, End, [&](const auto& Pair) { return &Pair.second == &Job; });
+				check(It != End);
+				Retiring = Pending.extract(It);
+			}
+			// A continuation may immediately acquire another pipeline. Keep the
+			// extracted node alive until notifications finish, outside both locks.
+			Retiring.mapped().Compilation->Outcome->notify_all();
+			if (Event.IsValid()) Private::FTaskRuntimeAccess::TriggerTaskEvent(Event);
+		}
+
+		auto CancelQueued() -> void
+		{
+			std::deque<FJob*> Abandoned;
+			{
+				std::lock_guard Lock(Mutex);
+				Closed = true;
+				Abandoned.swap(Queue.Waiting);
+			}
+			for (auto* Job : Abandoned) Complete(*Job, nullptr);
+		}
+
+		FRHIPipelineCompileBackend Backend;
+		FRHIPipelineMetadataTracker Metadata;
+		std::atomic<bool> Closed = false;
+		std::mutex Mutex;
+		std::unordered_multimap<size_t, FJob> Pending;
+		uint64 NextSequence = 0;
+		size_t Lookups = 0;
+		std::condition_variable Retired;
+		FPipelineCompileQueue Queue;
+		FRHIPipelineCreationStatistics Statistics;
+		std::once_flag Join;
+	};
+
+	FPendingPipelineCompilations::FPendingPipelineCompilations(FRHIPipelineCompileBackend Backend)
+		: State(std::make_unique<FState>(std::move(Backend))) {}
+	FPendingPipelineCompilations::~FPendingPipelineCompilations() { Shutdown(); }
+	auto FPendingPipelineCompilations::ReserveCacheMetadata(uint64 Bytes) -> std::shared_ptr<void>
+	{ return State->Reserve(Bytes); }
+	auto FPendingPipelineCompilations::IsClosed() const -> bool { return State->Closed.load(); }
+	auto FPendingPipelineCompilations::CloseAdmission() -> void
 	{
 		std::lock_guard Lock(State->Mutex);
-		std::erase_if(State->Compilations, [](const auto& Entry) { return Entry.second.expired(); });
-		return State->Compilations.size();
+		State->Closed = true;
 	}
-	auto FPipelineCompileQueue::Request(const FGraphicsPipelineStateInitializer& Initializer,
-		std::string_view Name, const FGraphicsPipelineStateKey& Key, EPSOPrecachePriority Priority) -> FPipelineCompilation
-	{
-		return State->Request(Initializer, Name, Key, Priority);
-	}
-	auto FPipelineCompileQueue::Request(const FComputePipelineStateInitializer& Initializer,
-		std::string_view Name, const FComputePipelineStateKey& Key, EPSOPrecachePriority Priority) -> FPipelineCompilation
-	{
-		return State->Request(Initializer, Name, Key, Priority);
-	}
-	auto FPipelineCompileQueue::GetStatistics() const -> FRHIPipelineCreationStatistics
+	auto FPendingPipelineCompilations::Admit(const FGraphicsPipelineStateKey& Key, EPSOPrecachePriority Priority) -> FAdmission
+	{ return State->Admit(Key, Priority); }
+	auto FPendingPipelineCompilations::Admit(const FComputePipelineStateKey& Key, EPSOPrecachePriority Priority) -> FAdmission
+	{ return State->Admit(Key, Priority); }
+	auto FPendingPipelineCompilations::Start(FJob& Job, const FGraphicsPipelineStateInitializer& Initializer,
+		std::string_view Name, EGraphicsPipelinePurpose Purpose) -> void
+	{ State->Start(Job, Initializer, Name, Purpose); }
+	auto FPendingPipelineCompilations::Start(FJob& Job, const FComputePipelineStateInitializer& Initializer, std::string_view Name) -> void
+	{ State->Start(Job, Initializer, Name); }
+	auto FPendingPipelineCompilations::GetStatistics() const -> FRHIPipelineCreationStatistics
 	{
 		std::lock_guard Lock(State->Mutex);
 		return State->Statistics;
 	}
-	auto FPipelineCompileQueue::Shutdown() -> void
+	auto FPendingPipelineCompilations::Shutdown() -> void
 	{
-		std::lock_guard CloseLock(State->CloseMutex);
-		if (State->WorkJoined) return;
-		std::deque<std::shared_ptr<FState::FEntry>> Abandoned;
-		{
-			std::lock_guard Lock(State->Mutex);
-			State->Closed.store(true);
-			Abandoned.swap(State->Queue);
-			for (const auto& Entry : Abandoned)
+		std::call_once(State->Join, [this] {
+			State->CancelQueued();
+			if (State->Queue.LastDrain.IsValid())
 			{
-				--State->Statistics.UnfinishedRequests;
-				State->Statistics.UnfinishedDescriptionBytes -= Entry->Bytes;
+				const bool Joined = State->Queue.LastDrain.Wait(std::numeric_limits<double>::infinity());
+				requiref(Joined, "Pipeline creation work could not join.");
 			}
-		}
-		for (const auto& Entry : Abandoned) Entry->Compilation->Cancel();
-		Abandoned.clear();
-		if (State->LastDrain.IsValid())
-		{
-			// CloseMutex is held until retirement. Helping unrelated named tasks could reenter Shutdown.
-			const bool bJoined = State->LastDrain.Wait(std::numeric_limits<double>::infinity());
-			requiref(bJoined, "Pipeline creation work could not join.");
-		}
-		State->WorkJoined = true;
+			std::unique_lock Lock(State->Mutex);
+			State->Retired.wait(Lock, [&] { return State->Lookups == 0; });
+			check(State->Pending.empty());
+		});
 	}
 }

@@ -735,10 +735,13 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::RHISetGraphicsPipelineState(FRHIGraphicsPipelineState& GraphicsPipelineState) -> void
 	{
 		CheckRecordingThread();
+		auto& Pipeline = static_cast<FVulkanGraphicsPipelineState&>(GraphicsPipelineState);
 		const auto* Previous = PendingGfxState->GetPipelineState();
-		if (!Previous || Previous->GetKey().PipelineLayout != static_cast<FVulkanGraphicsPipelineState&>(GraphicsPipelineState).GetKey().PipelineLayout)
+		if (!Previous || Previous->GetKey().PipelineLayout != Pipeline.GetKey().PipelineLayout)
 			GraphicsPushConstants.clear();
-		PendingGfxState->SetGraphicsPipelineState(static_cast<FVulkanGraphicsPipelineState&>(GraphicsPipelineState), *GetCommandBuffer());
+		auto& Commands = *GetCommandBuffer();
+		PendingGfxState->SetGraphicsPipelineState(Pipeline);
+		RetainAllocation(Pipeline.Bind(Commands));
 	}
 
 	auto FVulkanCommandListContext::RHISetComputePipelineState(
@@ -1599,7 +1602,9 @@ namespace Durin::VulkanRHI
 		const auto Commands = CommandBuffer.GetHandle();
 		auto RestorePipeline = [&](auto* Pipeline, const auto& Words) {
 			if (!Pipeline) return;
-			Pipeline->Bind(CommandBuffer);
+			if constexpr (std::same_as<decltype(Pipeline), FVulkanGraphicsPipelineState*>)
+				InPayload.RetainAllocation(Pipeline->Bind(CommandBuffer));
+			else Pipeline->Bind(CommandBuffer);
 			for (const auto& Word : Words)
 				Commands.pushConstants(Pipeline->GetPipelineLayout(),
 					ToVulkan_ShaderStageFlags(Word.Stages), Word.Offset, 4, Word.Data.data());

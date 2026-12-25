@@ -11,6 +11,7 @@
 #include "Backend/RHITransitionResolution.h"
 #include "Backend/RHICompletionBackend.h"
 #include "Backend/RHIPipelineStateCacheBackend.h"
+#include "PipelineStateCache.h"
 
 #include "DynamicRHI.h"
 #include "RHIContext.h"
@@ -2184,6 +2185,7 @@ namespace Durin
 						else
 						{
 							check(GDynamicRHI);
+							if (auto* Cache = GDynamicRHI->RHIGetPipelineStateCache()) Cache->BeginFrame();
 							GDynamicRHI->RHIBeginFrame(Args);
 						}
 						SignalFrameStart();

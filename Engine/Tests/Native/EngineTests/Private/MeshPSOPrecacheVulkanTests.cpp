@@ -337,6 +337,61 @@ TEST_F(FMeshPSOPrecacheVulkanTests, EmptyAndOptionalOnlyBatchesAreCollectedOnceB
     FlushRenderingCommands();
 }
 
+TEST_F(FMeshPSOPrecacheVulkanTests, MaterialReplacementReleasesRetainedPassBeforeNotification)
+{
+    auto& Renderer = Rendering->GetRenderer();
+    using namespace Durin; using namespace RendererPrivate;
+    const auto Config = Renderer.GetSceneRenderPreparationConfig(FSceneInterface::GetDefaultFeatureLevel());
+    TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+    Material->CacheResourceShadersForRendering(Config.FeatureLevel);
+    FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+    auto Params = FMaterialPSOPrecacheParams::FromMaterial(*Material, Config.FeatureLevel);
+    ASSERT_TRUE(Params);
+    const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
+    ASSERT_TRUE(Factory);
+    Params->VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory->GetType());
+    Params->PreparationConfig = Config;
+    FPSOPrecacheDataArray Passes;
+    ASSERT_TRUE(CollectPSOPrecacheData(*Params, Passes));
+    ASSERT_FALSE(Passes.empty());
+    auto& Pass = Passes.front();
+    Pass.bRequired = true;
+    const auto Probe = RequestPrecachePSOs(std::span(&Pass, 1));
+    ASSERT_EQ(Probe.Required.size(), 1u);
+    const auto ID = Probe.Required.front().RequestID;
+    FMaterialPSORequestManager Retaining;
+    Pass.Retention = EPSOPrecacheRetention::Retained;
+    uint32 Collections = 0;
+    auto Collect = [&](const auto&, auto& Items) -> FPSOCollectorResult {
+        ++Collections;
+        Items = {Pass, Pass};
+        return {};
+    };
+    const auto Owned = Retaining.PrecachePSOs(*Params, Collect);
+    ASSERT_TRUE(Owned.IsValid());
+    ASSERT_EQ(Probe.Required.front().Wait(), ERHIPipelineState::Ready);
+    for (int Repeat = 0; Repeat < 32; ++Repeat)
+    {
+        const auto Observer = Retaining.PrecachePSOs(*Params, Collect);
+        EXPECT_EQ(Observer.GetValue(), Owned.GetValue());
+        Observer.Cancel();
+    }
+    EXPECT_EQ(Collections, 1u);
+    EXPECT_TRUE(Owned.IsCurrent());
+    ASSERT_EQ(PipelineStateCache::GetPrecacheStatus(ID)->RetainCount, 1u);
+    bool Notified = false;
+    auto Subscription = Owned.Subscribe([&] {
+        if (Owned.IsCurrent()) return;
+        EXPECT_EQ(PipelineStateCache::GetPrecacheStatus(ID)->RetainCount, 0u);
+        Notified = true;
+    });
+    auto Properties = Material->GetStaticProperties();
+    Properties.bTwoSided = !Properties.bTwoSided;
+    ASSERT_TRUE(Material->SetStaticProperties(Properties));
+    EXPECT_TRUE(Notified);
+    Retaining.Close();
+}
+
 TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticipationAndRequiredRoutes)
 {
     auto& Renderer = Rendering->GetRenderer();
@@ -530,13 +585,13 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
             ASSERT_TRUE(Key); EXPECT_EQ(Data.Priority, EPSOPrecachePriority::Medium);
 #if PSO_PRECACHING_VALIDATE
             PSOPrecacheValidation::SetEnabled(true);
-            auto Validation = PSOPrecacheValidation::Track(Data);
-            ASSERT_TRUE(Validation);
 #endif
-            const auto Native = PipelineStateCache::PrecacheGraphicsPipelineState(Data.GetGraphicsInitializer(), "ValidationContract");
-            ASSERT_TRUE(Native); ASSERT_EQ(Native->Wait(), ERHIPipelineState::Ready);
+            auto Description = Data;
+            Description.bRequired = true;
+            const auto Requests = RequestPrecachePSOs(std::span(&Description, 1));
+            ASSERT_EQ(Requests.Required.size(), 1u);
+            ASSERT_EQ(Requests.Required.front().Wait(), ERHIPipelineState::Ready);
 #if PSO_PRECACHING_VALIDATE
-            PSOPrecacheValidation::Observe(Validation, Native->GetStateObservation());
             EXPECT_EQ(PSOPrecacheValidation::Check(Data.GetGraphicsInitializer(), Data.PSOCollectorIndex, Data.VertexFactoryType).Result,
                 PSOPrecacheValidation::EResult::Hit);
             auto DifferentState = Data.GetGraphicsInitializer();

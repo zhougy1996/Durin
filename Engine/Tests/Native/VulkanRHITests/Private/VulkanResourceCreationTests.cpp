@@ -3,7 +3,6 @@
 #include "RHITransition.h"
 #include "ShaderCore.h"
 #include "VulkanIntegrationTestFixture.h"
-#include "VulkanPipelinePrecacheTestSupport.h"
 #include "VulkanTestSupport.h"
 #include "VulkanRHITestEnvironment.h"
 #include "Backend/RHIValidation.h"

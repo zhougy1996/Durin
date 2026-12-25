@@ -920,12 +920,12 @@ without requiring a catch at each factory. Neither terminal path permits device
 recovery or upper-layer retry.
 
 Synchronous native PSO creation uses the backend native manager directly, without
-optional precache admission or worker waits. Equal native keys still share ready
-pipelines. Optional async requests retain their count/payload/64 MiB metadata
-budgets; actual allocator exhaustion remains terminal. Native cache accounting is
-separate from admission budgets. PSO/layout retention caps bound cache entries,
-not live resources: eviction drops a cache reference even if external owners
-remain. Prefer unused PSOs when selecting a victim. Interned descriptor-set-layout
+optional precache admission or worker waits. Vulkan graphics objects remain
+discoverable across native eviction. A bind acquires the exact native
+generation and retains it through discard or GPU completion. The graphics
+residency LRU and compute object LRU evict their respective tails, including
+externally held entries. See [Vulkan pipeline ownership](../Pipeline/RendererResourceRecovery.md)
+for admission, accounting and reconstruction. Interned descriptor-set-layout
 and render-pass handles remain device-owned and grow with unique descriptions.
 
 This nullable PSO compilation contract follows

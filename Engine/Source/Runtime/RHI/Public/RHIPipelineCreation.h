@@ -41,10 +41,14 @@ namespace Durin
 		FShaderRHIRef Shader;
 	};
 
+	enum class EGraphicsPipelinePurpose : uint8 { Runtime, Precache, RetainedPrecache };
+
 	struct FRHIGraphicsPipelineCreationInputs : FRHIOwnedGraphicsPipelineInitializer
 	{
-		FRHIGraphicsPipelineCreationInputs(const FGraphicsPipelineStateInitializer& Value, std::string_view Name)
-			: FRHIOwnedGraphicsPipelineInitializer(Value), DebugName(Name) {}
+		FRHIGraphicsPipelineCreationInputs(const FGraphicsPipelineStateInitializer& Value, std::string_view Name,
+			EGraphicsPipelinePurpose InPurpose = EGraphicsPipelinePurpose::Runtime)
+			: FRHIOwnedGraphicsPipelineInitializer(Value), Purpose(InPurpose), DebugName(Name) {}
+		const EGraphicsPipelinePurpose Purpose;
 		const std::string DebugName;
 	};
 
@@ -66,6 +70,7 @@ namespace Durin
 		explicit operator bool() const { return Outcome != nullptr; }
 		auto operator==(const FRHIPipelineStateObservation&) const -> bool = default;
 		auto GetState() const -> ERHIPipelineState;
+		auto Wait() const -> ERHIPipelineState;
 	private:
 		explicit FRHIPipelineStateObservation(std::shared_ptr<const std::atomic<ERHIPipelineState>> InOutcome)
 			: Outcome(std::move(InOutcome)) {}
@@ -80,6 +85,11 @@ namespace Durin
 		uint64 UnfinishedDescriptionBytes = 0;
 		uint64 SharedPendingHits = 0;
 		uint64 NativeRequests = 0;
+		// Device history and both runtime generations, excluding external owners.
+		size_t GraphicsPrecacheRecords = 0;
+		size_t ComputePrecacheRecords = 0;
+		size_t GraphicsRuntimeEntries = 0;
+		size_t ComputeRuntimeEntries = 0;
 	};
 
 	struct FRHIPipelineCompileBackend

@@ -66,9 +66,40 @@ namespace Durin
 	using FGraphicsPipelineStateRef = std::shared_ptr<FGraphicsPipelineState>;
 	using FComputePipelineStateRef = std::shared_ptr<FComputePipelineState>;
 
-	// One device-owned weak cache. The backend owns ready native reuse.
-	// Ordinary tasks admit cold requests directly; native creation runs on the
-	// device-owned Worker drain.
+	enum class EPSOPrecacheRetention : uint8 { Transient, UntilFirstUse, Retained };
+	enum class EPSOPrecacheFirstUse : uint8 { Unused, Ready, TooLate, Failed };
+	struct FPSOPrecacheRequestID
+	{
+		uint64 Device = 0;
+		size_t Index = 0;
+		enum class EType : uint8 { Graphics, Compute } Type = EType::Graphics;
+		auto operator==(const FPSOPrecacheRequestID&) const -> bool = default;
+	};
+	struct FPSOPrecacheStatus
+	{
+		ERHIPipelineState State;
+		EPSOPrecacheFirstUse FirstUse;
+		size_t RetainCount;
+		bool bUntilFirstUse;
+		EPSOPrecachePriority ActivePriority;
+	};
+	// Copies observe one submission. Release by ID once per retained admission.
+	// Copying an observation does not increment the reference count.
+	struct FPSOPrecacheRequestResult
+	{
+		FPSOPrecacheRequestID RequestID;
+		FRHIPipelineStateObservation Observation;
+		explicit operator bool() const { return bool(Observation); }
+		auto RequiresRelease() const -> bool { return bRetained; }
+		auto GetState() const -> ERHIPipelineState { return Observation.GetState(); }
+		auto Wait() const -> ERHIPipelineState { return Observation.Wait(); }
+		auto operator==(const FPSOPrecacheRequestResult&) const -> bool = default;
+	private:
+		bool bRetained = false;
+		friend class FRHIPipelineStateCache;
+	};
+
+	// Runtime states and precache records share only the device's pending work.
 	class RHI_API FRHIPipelineStateCache
 	{
 	public:
@@ -78,6 +109,14 @@ namespace Durin
 			-> FGraphicsPipelineStateRef;
 		auto GetCompute(const FComputePipelineStateInitializer& Initializer, std::string_view Name, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium)
 			-> FComputePipelineStateRef;
+		auto PrecacheGraphics(const FGraphicsPipelineStateInitializer& Initializer, std::string_view Name,
+			EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium, EPSOPrecacheRetention Retention = EPSOPrecacheRetention::Transient) -> FPSOPrecacheRequestResult;
+		auto PrecacheCompute(const FComputePipelineStateInitializer& Initializer, std::string_view Name,
+			EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium, EPSOPrecacheRetention Retention = EPSOPrecacheRetention::Transient) -> FPSOPrecacheRequestResult;
+		auto GetPrecacheStatus(FPSOPrecacheRequestID ID) const -> std::optional<FPSOPrecacheStatus>;
+		auto BoostPrecachePriority(FPSOPrecacheRequestID ID, EPSOPrecachePriority Priority) -> bool;
+		auto ReleasePrecachedPSO(FPSOPrecacheRequestID ID) -> bool;
+		auto BeginFrame() -> void;
 		// Close admission and join compilation. Owners release native PSO references before device teardown.
 		auto Shutdown() -> void;
 		auto GetStatistics() const -> FRHIPipelineCreationStatistics;
@@ -96,14 +135,18 @@ namespace Durin
 			FName Name = {}) -> FGraphicsPipelineStateRef;
 		RHI_API auto GetAndOrCreateComputePipelineState(FRHIComputeCommandList& CommandList, const FComputePipelineStateInitializer& Initializer,
 			FName Name = {}) -> FComputePipelineStateRef;
-		// Draw acquisition must succeed; replay joins pending compilation at the acquisition command.
-		// Precache may return empty and its shared compilation may fail.
-		// Precache and draw use the same identity. Dropping a precache reference
-		// does not cancel creation retained by another owner or recorded command.
+		// Optional rendering paths may poll runtime state before recording a bind.
+		RHI_API auto TryGetOrCreateGraphicsPipelineState(const FGraphicsPipelineStateInitializer& Initializer, FName Name = {}) -> FGraphicsPipelineStateRef;
+		RHI_API auto TryGetOrCreateComputePipelineState(const FComputePipelineStateInitializer& Initializer, FName Name = {}) -> FComputePipelineStateRef;
 		RHI_API auto PrecacheGraphicsPipelineState(const FGraphicsPipelineStateInitializer& Initializer,
-			FName Name = {}, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium) -> FGraphicsPipelineStateRef;
+			FName Name = {}, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium,
+			EPSOPrecacheRetention Retention = EPSOPrecacheRetention::Transient) -> FPSOPrecacheRequestResult;
 		RHI_API auto PrecacheComputePipelineState(const FComputePipelineStateInitializer& Initializer,
-			FName Name = {}, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium) -> FComputePipelineStateRef;
+			FName Name = {}, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium,
+			EPSOPrecacheRetention Retention = EPSOPrecacheRetention::Transient) -> FPSOPrecacheRequestResult;
+		RHI_API auto GetPrecacheStatus(FPSOPrecacheRequestID ID) -> std::optional<FPSOPrecacheStatus>;
+		RHI_API auto BoostPrecachePriority(FPSOPrecacheRequestID ID, EPSOPrecachePriority Priority) -> bool;
+		RHI_API auto ReleasePrecachedPSO(FPSOPrecacheRequestID ID) -> bool;
 	}
 
 }

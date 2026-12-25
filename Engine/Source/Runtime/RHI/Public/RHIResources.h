@@ -54,6 +54,9 @@ namespace Durin
 		// The destructor is protected to prevent deletion directly.
 		RHI_API virtual ~FRHIResource();
 
+		// A non-owning backend index must exclude removal while trying to pin.
+		auto TryAddRef() const -> bool { return AtomicFlags.TryAddRef(); }
+
 	private:
 		RHI_API auto EnqueueForDelete() const -> void;
 
@@ -99,6 +102,15 @@ namespace Durin
 			std::atomic_uint Packed = {0};
 
 		public:
+			auto TryAddRef() -> bool
+			{
+				auto Value = Packed.load(std::memory_order_relaxed);
+				while (Value && Value < NumRefsMask)
+					if (Packed.compare_exchange_weak(Value, Value + 1, std::memory_order_acquire, std::memory_order_relaxed))
+						return true;
+				return false;
+			}
+
 			auto AddRef() -> uint32
 			{
 				uint32 OldPacked = Packed.load(std::memory_order_relaxed);

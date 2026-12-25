@@ -4,7 +4,6 @@
 #include "Tasks/TaskScheduler.h"
 #include "Threading/ThreadEvent.h"
 #include "VulkanIntegrationTestFixture.h"
-#include "VulkanPipelinePrecacheTestSupport.h"
 #include "VulkanTestSupport.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "VulkanRHITestEnvironment.h"

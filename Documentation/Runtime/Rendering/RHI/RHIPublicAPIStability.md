@@ -4,7 +4,7 @@ Summary: Define the source and semantic stability boundary of public RHI headers
 
 Modules: RHI, RenderCore, ShaderFormat, VulkanRHI, MetalRHI
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-26
 
 ## Directory Contract
 
@@ -128,21 +128,25 @@ blend descriptions; consumers retain the shared references instead of copying
 or mutating description arrays. Content equality and hashing remain the owning
 [graphics contract](GraphicsStateAndBindings.md#graphics-pipeline-contract).
 
-Public pipeline acquisition exposes typed state objects, not per-caller creation
-requests. `GetAndOrCreate*PipelineState` must acquire a valid identity;
-a pending compilation adds a dispatch prerequisite at acquisition.
-`Precache*PipelineState` allows an empty result and compilation failure. Required
-compilation failure is fatal before draw/dispatch replay. Public identities expose
-state, immutable layout metadata, and typed native access. Their internal
-compile state, typed native storage, and publication events belong to
-the Backend seam. Equal live keys share one compilation. Replay checks the
-published PSO outcome in stream order. Read-only state observations retain no native resources.
+Runtime acquisition exposes typed pipeline states.
+`GetAndOrCreate*PipelineState` requires a valid identity and attaches a
+pending dispatch prerequisite. Optional rendering paths can poll
+`TryGetOrCreate*PipelineState` and skip unavailable work. Required runtime
+failure is fatal before dependent commands execute.
+
+`Precache*PipelineState` returns a generation-scoped request ID and
+read-only outcome observation. Invalid admission returns an empty result.
+A request cannot be bound. Retained acquisitions require balanced release
+by typed request ID. Copying a result does not acquire another reference.
+See [pipeline cache and binding](../Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding)
+for status, first use, ownership and frame cleanup. The Backend seam owns
+compilation storage and publication events.
 
 Dropping a reference never cancels compilation. Cache shutdown closes acquisition,
-settles queued work, and joins active compilation and drain capture retirement.
+settles queued work, and joins backend lookups, active compilation and drain capture retirement.
 PSO owners release their references before backend teardown. Only CPU metadata
-may outlive the device. Active compilation publishes its native result and terminal outcome
-after the native call returns. [Command dispatch](RHICommandExecution.md#submission-and-completion)
+may outlive the device. Work that finishes after closure publishes cancellation
+and discards late native results. [Command dispatch](RHICommandExecution.md#submission-and-completion)
 orders dependent work behind publication.
 
 An enum value, resource flag, shader frequency, or feature level is vocabulary,

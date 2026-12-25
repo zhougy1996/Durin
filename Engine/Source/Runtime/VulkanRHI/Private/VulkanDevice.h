@@ -337,6 +337,7 @@ namespace Durin::VulkanRHI
 		std::array<FVulkanFrame*, FrameInFlight> Frames = {};
 		uint32 CurrentFrameIndex = 0;
 
+		friend struct FVulkanPipelineCacheTestAccess;
 		FRHIPipelineMetadataTracker CacheMetadata;
 		FRHIPipelineMetadataTracker NativeMetadata;
 		FRHIPipelineCacheStatistics PipelineCacheStatistics;

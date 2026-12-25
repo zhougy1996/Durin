@@ -292,7 +292,7 @@ namespace Durin
 		FComputePipelineStateInitializer Init;
 		Init.ComputeShader = RHIShader; Init.PipelineLayout = Shader.GetPipelineLayout();
 		auto& Pipeline = Feedback->ReducePipeline;
-		Pipeline = PipelineStateCache::PrecacheComputePipelineState(Init, "SceneOcclusion");
+		Pipeline = PipelineStateCache::TryGetOrCreateComputePipelineState(Init, "SceneOcclusion");
 		if (!Pipeline || Pipeline->GetState() != ERHIPipelineState::Ready) return;
 		const auto TestShader = GetGlobalShaderMap().GetShader<FHZBTestBoundsCS>();
 		FComputePipelineStateInitializer TestInit;
@@ -300,7 +300,7 @@ namespace Durin
 		if (!TestInit.ComputeShader) return;
 		TestInit.PipelineLayout = TestShader.GetPipelineLayout();
 		auto& TestPipeline = Feedback->TestPipeline;
-		TestPipeline = PipelineStateCache::PrecacheComputePipelineState(TestInit, "SceneOcclusion.TestBounds");
+		TestPipeline = PipelineStateCache::TryGetOrCreateComputePipelineState(TestInit, "SceneOcclusion.TestBounds");
 		if (!TestPipeline || TestPipeline->GetState() != ERHIPipelineState::Ready) return;
 		static_assert(sizeof(FHZBProjectedBounds) == 6 * sizeof(uint32));
 		const uint32 Count = uint32(Feedback->Batch->Bounds.size());

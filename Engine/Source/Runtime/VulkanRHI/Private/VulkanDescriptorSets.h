@@ -134,39 +134,11 @@ namespace Durin::VulkanRHI
 
 		auto GetUsage() const -> const FVulkanDescriptorPoolUsage& { return Usage; }
 
-		auto GetHash() const -> uint64 { return Hash.HashValue; }
-
-		auto operator==( const FVulkanDescriptorSetsLayoutInfo& Other) const -> bool
-		{
-			if (Hash != Other.Hash || SetLayouts.size() != Other.SetLayouts.size())
-			{
-				return false;
-			}
-
-			for (size_t i = 0; i < SetLayouts.size(); ++i)
-			{
-				if (SetLayouts[i] != Other.SetLayouts[i])
-				{
-					return false;
-				}
-			}
-
-			return true;
-		}
-
-		FVulkanDescriptorSetsLayoutInfo(const FVulkanDescriptorSetsLayoutInfo& Other) = default;
-
 	private:
-		void GenerateHash();
-
 		// The number of descriptors of each type in the layout, used for descriptor pool creation
 		FVulkanDescriptorPoolUsage Usage;
 
 		std::vector<FSetLayout> SetLayouts;
-
-		FXxHash64 Hash;
-
-		friend std::hash<FVulkanDescriptorSetsLayoutInfo>;
 	};
 
 	// Owns one cached Vulkan descriptor-set layout and its allocation requirements.
@@ -202,55 +174,35 @@ namespace Durin::VulkanRHI
 	class FVulkanDescriptorSetsLayout
 	{
 	public:
-		FVulkanDescriptorSetsLayout(FVulkanDevice& InDevice)
-			: Device(InDevice)
-		{
-		}
 		explicit FVulkanDescriptorSetsLayout(FVulkanDevice& InDevice, FVulkanDescriptorSetsLayoutInfo InInfo);
-
-		~FVulkanDescriptorSetsLayout() = default;
 
 		auto GetInfo() const -> const FVulkanDescriptorSetsLayoutInfo& { return Info; }
 
 		auto GetLayoutHandles() const -> const std::vector<vk::DescriptorSetLayout>& { return LayoutHandles; }
 
-		auto GetHash() const -> uint64 { return Info.GetHash(); }
-
-		FVulkanDescriptorSetsLayout(const FVulkanDescriptorSetsLayout& Other) = default;
-		auto operator=(const FVulkanDescriptorSetsLayout& Other) -> FVulkanDescriptorSetsLayout&
-		{
-			if (this != &Other)
-			{
-				Info = Other.Info;
-				LayoutHandles = Other.LayoutHandles;
-			}
-			return *this;
-		}
-
 	private:
-		FVulkanDevice& Device;
-
 		FVulkanDescriptorSetsLayoutInfo Info;
 
 		std::vector<vk::DescriptorSetLayout> LayoutHandles;
 	};
 
-	// Owns shared descriptor-set layouts and their cache metadata reservation.
+	// Immutable after construction. Both the cache and live PSOs retain this owner.
 	class FVulkanLayout
 	{
 	public:
-		FVulkanLayout(FVulkanDevice& InDevice)
-			: DSetsLayout(InDevice)
-		{
-		}
+		FVulkanLayout(FVulkanDevice& InDevice, const FPipelineLayoutDesc& Desc);
+		~FVulkanLayout();
+		FVulkanLayout(const FVulkanLayout&) = delete;
+		auto operator=(const FVulkanLayout&) -> FVulkanLayout& = delete;
 
 		auto GetDescriptorSetsLayout() const -> const FVulkanDescriptorSetsLayout& { return DSetsLayout; }
+		auto GetPipelineLayout() const -> vk::PipelineLayout { return PipelineLayout; }
 
 	private:
+		FVulkanDevice& Device;
 		FVulkanDescriptorSetsLayout DSetsLayout;
 		std::shared_ptr<void> MetadataReservation;
-
-		friend class FVulkanPipelineManager;
+		vk::PipelineLayout PipelineLayout{};
 	};
 
 	// Allocates descriptor sets from one Vulkan pool with bounded capacity.
@@ -322,12 +274,3 @@ namespace Durin::VulkanRHI
 		Tasks::TTask<void> AsyncDeletionTask;
 	};
 } // namespace Durin::VulkanRHI
-
-template<>
-struct std::hash<Durin::VulkanRHI::FVulkanDescriptorSetsLayoutInfo>
-{
-	size_t operator()(const Durin::VulkanRHI::FVulkanDescriptorSetsLayoutInfo& Info) const noexcept
-	{
-		return Info.Hash.HashValue;
-	}
-};

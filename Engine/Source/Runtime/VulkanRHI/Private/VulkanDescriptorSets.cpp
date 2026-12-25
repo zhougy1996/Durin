@@ -46,7 +46,6 @@ namespace Durin::VulkanRHI
 			SetLayouts.push_back(std::move(SetLayout));
 		}
 		if (Total.MaxSets) Usage = SetLayouts.size() == 1 ? SetLayouts.front().Usage : FVulkanDescriptorPoolUsage(Total);
-		GenerateHash();
 	}
 
 	FVulkanDescriptorSetLayoutCache::~FVulkanDescriptorSetLayoutCache()
@@ -83,24 +82,44 @@ namespace Durin::VulkanRHI
 		return NewEntry.Handle;
 	}
 
-	void FVulkanDescriptorSetsLayoutInfo::GenerateHash()
-	{
-		FXxHash64Builder HashBuilder;
-		for (const auto& SetLayout : SetLayouts)
-		{
-			HashBuilder.UpdateValue(SetLayout.Hash);
-		}
-		Hash = HashBuilder.Finalize();
-	}
-
 	FVulkanDescriptorSetsLayout::FVulkanDescriptorSetsLayout(FVulkanDevice& InDevice, FVulkanDescriptorSetsLayoutInfo InInfo)
-		: Device(InDevice)
-		, Info(std::move(InInfo))
+		: Info(std::move(InInfo))
 	{
 		for (const auto& SetLayout : Info.GetLayouts())
 		{
-			LayoutHandles.push_back(Device.GetDescriptorSetLayoutCache().GetOrCreateDescriptorSetLayout(SetLayout));
+			LayoutHandles.push_back(InDevice.GetDescriptorSetLayoutCache().GetOrCreateDescriptorSetLayout(SetLayout));
 		}
+	}
+
+	FVulkanLayout::FVulkanLayout(FVulkanDevice& InDevice, const FPipelineLayoutDesc& Desc)
+		: Device(InDevice), DSetsLayout(InDevice, Desc.BindingLayouts)
+	{
+		const auto& Sets = DSetsLayout.GetInfo().GetLayouts();
+		uint64 Bytes = 2048 + Sets.capacity() * sizeof(FVulkanDescriptorSetsLayoutInfo::FSetLayout)
+			+ DSetsLayout.GetLayoutHandles().capacity() * sizeof(vk::DescriptorSetLayout);
+		for (const auto& Set : Sets) Bytes += Set.LayoutBindings.capacity() * sizeof(vk::DescriptorSetLayoutBinding);
+		MetadataReservation = Device.ReserveNativeMetadata(Bytes);
+
+		std::vector<vk::PushConstantRange> Ranges;
+		Ranges.reserve(Desc.PushConstantRanges.size());
+		for (const auto& Range : Desc.PushConstantRanges)
+		{
+			checkf(uint64(Range.Offset) + Range.Size <= Device.GetGpuProperties().limits.maxPushConstantsSize,
+				"Push-constant range exceeds the device limit.");
+			Ranges.emplace_back(ToVulkan_ShaderStageFlags(Range.StageFlags), Range.Offset, Range.Size);
+		}
+		vk::PipelineLayoutCreateInfo Info;
+		Info.setSetLayouts(DSetsLayout.GetLayoutHandles()).setPushConstantRanges(Ranges);
+		const auto Result = Device.GetHandle().createPipelineLayout(&Info, nullptr, &PipelineLayout);
+		if (Result != vk::Result::eSuccess)
+			TerminateVulkanFailure(Result, "Vulkan pipeline layout creation");
+		Device.GetRHI().GetDebugUtils().NameObjectLazy(PipelineLayout,
+			[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("PipelineLayout"); });
+	}
+
+	FVulkanLayout::~FVulkanLayout()
+	{
+		Device.GetDeferredDeletionQueue().EnqueueResource(FDeferredDeletionQueue::EType::PipelineLayout, PipelineLayout);
 	}
 
 	FVulkanDescriptorPool::FVulkanDescriptorPool(FVulkanDevice* InDevice, const FVulkanDescriptorRequirements& InRequirements)

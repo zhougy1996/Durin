@@ -11,6 +11,7 @@
 #include "VulkanCommon.h"
 #include "VulkanDescriptorSets.h"
 #include "VulkanShader.h"
+#include "VulkanPipelineCache.h"
 #include "RHIPipelineCreation.h"
 #include "Backend/RHIValidation.h"
 
@@ -28,19 +29,11 @@ namespace Durin::VulkanRHI
 	using FVulkanGraphicsPipelineInputs = FRHIGraphicsPipelineCreationInputs;
 	using FVulkanComputePipelineInputs = FRHIComputePipelineCreationInputs;
 
-	struct FVulkanPipelineDependencies
-	{
-		// Render-pass handles remain owned by the device's resident cache.
-		const FVulkanRenderPass* RenderPass = nullptr;
-		std::shared_ptr<FVulkanLayout> Layout;
-	};
-
-	// Owns one complete Vulkan compute pipeline and the layout used to bind it.
 	class FVulkanComputePipelineState : public FRHIComputePipelineState
 	{
 		FVulkanComputePipelineState(FVulkanDevice& InDevice,
-			const FVulkanComputePipelineInputs& Inputs, FComputePipelineStateKey InKey,
-			FVulkanPipelineDependencies Dependencies, vk::Result& OutResult);
+			FComputePipelineStateKey InKey,
+			std::shared_ptr<const FVulkanLayout> InLayout, vk::Pipeline InPipeline);
 	public:
 #if ENABLE_RHI_VALIDATION
 		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Key.PipelineLayout; }
@@ -49,7 +42,7 @@ namespace Durin::VulkanRHI
 		~FVulkanComputePipelineState() override;
 
 		auto Bind(FVulkanCommandBuffer& InCmdBuffer) -> void;
-		auto GetPipelineLayout() const -> vk::PipelineLayout { return PipelineLayout; }
+		auto GetPipelineLayout() const -> vk::PipelineLayout { return Layout->GetPipelineLayout(); }
 		auto GetDescriptorSetsLayout() const -> const FVulkanDescriptorSetsLayout&;
 		auto GetKey() const -> const FComputePipelineStateKey& { return Key; }
 		auto PushConstants(FVulkanCommandListContext& InContext,
@@ -58,27 +51,38 @@ namespace Durin::VulkanRHI
 
 	private:
 		FVulkanDevice& Device;
-		std::shared_ptr<FVulkanLayout> Layout;
-		vk::PipelineLayout PipelineLayout{};
+		std::shared_ptr<const FVulkanLayout> Layout;
 		vk::Pipeline Pipeline{};
 		std::shared_ptr<void> MetadataReservation;
 		FComputePipelineStateKey Key;
 		friend class FVulkanPipelineManager;
 	};
 
-	// Owns one complete Vulkan graphics pipeline and the layout used to bind it.
+	struct FVulkanGraphicsIndex;
+	struct FVulkanGraphicsGeneration
+	{
+		FVulkanGraphicsGeneration(FVulkanDevice& InDevice, std::shared_ptr<const FVulkanLayout> InLayout)
+			: Device(InDevice), Layout(std::move(InLayout)) {}
+		~FVulkanGraphicsGeneration();
+		FVulkanDevice& Device;
+		std::shared_ptr<const FVulkanLayout> Layout;
+		std::shared_ptr<void> Metadata;
+		vk::Pipeline Handle{};
+	};
+
 	class FVulkanGraphicsPipelineState : public FRHIGraphicsPipelineState
 	{
 		FVulkanGraphicsPipelineState(FVulkanDevice& InDevice,
 			const FVulkanGraphicsPipelineInputs& Inputs, FGraphicsPipelineStateKey InKey,
-			FVulkanPipelineDependencies Dependencies, vk::Result& OutResult);
+			std::shared_ptr<const FVulkanLayout> InLayout, std::shared_ptr<FVulkanGraphicsIndex> InIndex);
 
 	public:
 		~FVulkanGraphicsPipelineState() override;
 
-		auto Bind(FVulkanCommandBuffer& InCmdBuffer) -> void;
+		// The recording owner must pin this exact handle through GPU completion.
+		[[nodiscard]] auto Bind(FVulkanCommandBuffer& CmdBuffer) -> std::shared_ptr<FVulkanGraphicsGeneration>;
 
-		auto GetPipelineLayout() const -> vk::PipelineLayout { return PipelineLayout; }
+		auto GetPipelineLayout() const -> vk::PipelineLayout { return Layout->GetPipelineLayout(); }
 
 		auto GetDescriptorSetsLayout() const -> const FVulkanDescriptorSetsLayout&;
 		auto GetKey() const -> const FGraphicsPipelineStateKey& { return Key; }
@@ -106,19 +110,18 @@ namespace Durin::VulkanRHI
 #endif
 		auto PushConstants(FVulkanCommandListContext& InContext, EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* pValues) const -> void;
 
-	protected:
-		const FVulkanRenderPass* RenderPass = nullptr;
-
+	private:
 		FVulkanDevice& Device;
-
-		std::shared_ptr<FVulkanLayout> Layout;
-
-		vk::PipelineLayout PipelineLayout{};
-
-		vk::Pipeline Pipeline{};
+		std::shared_ptr<const FVulkanLayout> Layout;
+		const FVulkanGraphicsPipelineInputs Inputs;
+		std::shared_ptr<FVulkanGraphicsIndex> Index;
+		std::shared_ptr<FVulkanGraphicsGeneration> Generation;
 		std::shared_ptr<void> MetadataReservation;
-
 		FGraphicsPipelineStateKey Key;
+		auto EvictNative() -> void { Generation.reset(); }
+		template<typename, typename, typename> friend class TVulkanPipelineCache;
+		friend struct FVulkanGraphicsIndex;
+		friend struct FVulkanPipelineCacheTestAccess;
 
 		friend class FVulkanPipelineManager;
 	};
@@ -139,52 +142,42 @@ namespace Durin::VulkanRHI
 			FComputePipelineStateKey Key, std::string_view DebugName)
 			-> TRefCountPtr<FVulkanComputePipelineState>;
 
-		auto FindOrAddLayout(const FVulkanDescriptorSetsLayoutInfo& LayoutInfo) -> std::shared_ptr<FVulkanLayout>;
 		// Frame maintenance never waits for an active native creator.
 		auto TrimUnusedPipelineStates() -> void;
 	private:
-		// Candidate constructors are called only by this manager under CreationMutex.
-		// Initialization precedes creation; saving/destruction follow creator shutdown.
-		// The cache-table lock is released before compiling.
-		// Native failures return their result and output handle without exception translation.
-		auto CompileGraphicsPipeline(const vk::GraphicsPipelineCreateInfo& Info)
+		// The creator lock serializes misses for both the PSO and its layout.
+		auto CompileGraphicsPipeline(const FVulkanGraphicsPipelineInputs& Inputs, vk::PipelineLayout Layout)
 			-> vk::ResultValue<vk::Pipeline>;
-		auto CompileComputePipeline(const vk::ComputePipelineCreateInfo& Info)
+		auto CompileComputePipeline(const FVulkanComputePipelineInputs& Inputs, vk::PipelineLayout Layout)
 			-> vk::ResultValue<vk::Pipeline>;
-		friend class FVulkanGraphicsPipelineState;
-		friend class FVulkanComputePipelineState;
-		auto AcquireGraphicsDependencies(const FVulkanGraphicsPipelineInputs& Inputs)
-			-> FVulkanPipelineDependencies;
-		auto AcquireComputeDependencies(const FVulkanComputePipelineInputs& Inputs)
-			-> FVulkanPipelineDependencies;
 		struct FLayoutCacheEntry
 		{
-			std::shared_ptr<FVulkanLayout> Layout;
+			std::shared_ptr<const FVulkanLayout> Layout;
 			uint64 LastUsed = 0;
 		};
-		template<typename TPipeline>
-		struct TPipelineCacheEntry
-		{
-			TRefCountPtr<TPipeline> Pipeline;
-			uint64 LastUsed = 0;
-		};
-		template<typename TMap, typename TCreate>
-		auto GetOrCreatePipeline(TMap& Map, typename TMap::key_type Key, std::string_view DebugName, TCreate&& Create);
+		template<typename TCache, typename TInitializer>
+		auto GetOrCreatePipeline(TCache& Cache, const typename TCache::FKey& Key, std::string_view DebugName,
+			const TInitializer& Initializer, EGraphicsPipelinePurpose Purpose = EGraphicsPipelinePurpose::Runtime);
+		auto LRUTouch(FVulkanGraphicsPipelineState& State) -> std::shared_ptr<FVulkanGraphicsGeneration>;
+		friend class FVulkanGraphicsPipelineState;
+		friend class FVulkanDevice;
 
 		auto InitializeDriverPipelineCache() -> void;
 		auto SaveDriverPipelineCache() -> void;
-		auto EvictLayoutIfNeeded() -> bool;
 
 		FVulkanDevice& Device;
 
-		std::unordered_map<FVulkanDescriptorSetsLayoutInfo, FLayoutCacheEntry> LayoutMap;
-		std::unordered_map<FGraphicsPipelineStateKey, TPipelineCacheEntry<FVulkanGraphicsPipelineState>, FGraphicsPipelineStateKeyHasher> GraphicsPipelineMap;
-		std::unordered_map<FComputePipelineStateKey, TPipelineCacheEntry<FVulkanComputePipelineState>,
-			FComputePipelineStateKeyHasher> ComputePipelineMap;
+		// Both RHI key builders intern the full canonical description. Retain the
+		// shared key so its identity stays valid even after the last PSO is evicted.
+		std::unordered_map<std::shared_ptr<const FPipelineLayoutDesc>, FLayoutCacheEntry> LayoutMap;
+		std::shared_ptr<FVulkanGraphicsIndex> GraphicsIndex;
+		TVulkanPipelineCache<FGraphicsPipelineStateKey, FVulkanGraphicsPipelineState, FGraphicsPipelineStateKeyHasher> GraphicsPipelines;
+		TVulkanPipelineCache<FComputePipelineStateKey, FVulkanComputePipelineState, FComputePipelineStateKeyHasher> ComputePipelines;
 		vk::PipelineCache DriverPipelineCache{};
 		std::mutex CreationMutex;
-		std::mutex LayoutMutex;
-		uint64 AccessSerial = 0;
+		const VULKAN_HPP_DEFAULT_DISPATCHER_TYPE* PipelineDispatch;
+		friend struct FVulkanPipelineCacheTestAccess;
+		uint64 LayoutAccessSerial = 0;
 	};
 
 }

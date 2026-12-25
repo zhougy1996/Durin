@@ -469,7 +469,7 @@ namespace Durin
 		// Retain live PSO handles so both routes can be compared across publications.
 		auto CheckReload = [&] {
 			auto PreparePipelines = [&] {
-				std::vector<std::shared_ptr<FPipelineState>> Pipelines;
+				std::vector<FPSOPrecacheRequestResult> Pipelines;
 				EnqueueRenderCommand("PrepareCloudPSOs", [&](FRHICommandListImmediate& Commands) {
 					++GRenderFrameCounterRenderThread;
 					Commands.GetExecutor().SubmitBeginFrame();
@@ -492,20 +492,15 @@ namespace Durin
 					CloudShadows.PrepareRoute_RenderThread(Commands, Shadow, false, true, &Initializers);
 					if (Clouds.EnsureCompositeResources_RenderThread(Commands))
 						Clouds.CollectCompositePSOInitializers(Initializers);
-					for (const auto& Initializer : Initializers)
-					{
-						std::shared_ptr<FPipelineState> Pipeline;
-						if (Initializer.GetType() == FPSOPrecacheData::EType::Graphics)
-							Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(Initializer.GetGraphicsInitializer());
-						else
-							Pipeline = PipelineStateCache::PrecacheComputePipelineState(Initializer.GetComputeInitializer());
-						EXPECT_TRUE(Pipeline);
-						if (Pipeline) Pipelines.push_back(std::move(Pipeline));
-					}
+					if (!Initializers.empty()) Initializers.push_back(Initializers.front());
+					auto Batch = RequestPrecachePSOs(Initializers);
+					EXPECT_TRUE(Batch.RequiredError.empty());
+					EXPECT_EQ(Batch.Required.size() + 1, Initializers.size());
+					Pipelines = std::move(Batch.Required);
 					Commands.GetExecutor().SubmitEndFrame();
 				});
 				FlushRenderingCommands();
-				for (const auto& Pipeline : Pipelines) EXPECT_EQ(Pipeline->Wait(), ERHIPipelineState::Ready);
+				for (const auto& Pipeline : Pipelines) EXPECT_EQ(Pipeline.Wait(), ERHIPipelineState::Ready);
 				return Pipelines;
 			};
 			const auto Original = PreparePipelines();

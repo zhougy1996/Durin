@@ -323,7 +323,7 @@ namespace Durin::VulkanRHI
 	{
 	}
 
-	auto FVulkanPendingGraphicsState::SetGraphicsPipelineState(FVulkanGraphicsPipelineState& InPipelineState, FVulkanCommandBuffer& InCmdBuffer) -> void
+	auto FVulkanPendingGraphicsState::SetGraphicsPipelineState(FVulkanGraphicsPipelineState& InPipelineState) -> void
 	{
 		if (CurrentPipelineState != &InPipelineState)
 		{
@@ -333,7 +333,6 @@ namespace Durin::VulkanRHI
 			CurrentWriter = &It->second;
 			CurrentPipelineState = &InPipelineState;
 		}
-		CurrentPipelineState->Bind(InCmdBuffer);
 	}
 
 	auto FVulkanPendingGraphicsState::SetViewport(float MinX, float MinY, float MinZ, float MaxX, float MaxY, float MaxZ) -> void

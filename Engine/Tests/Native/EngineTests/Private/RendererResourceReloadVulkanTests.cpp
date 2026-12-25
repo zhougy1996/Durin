@@ -21,6 +21,9 @@
 #include "Console/ConsoleCommand.h"
 #include "CoreGlobals.h"
 #include "DynamicRHI.h"
+#include "PipelineStateCache.h"
+#include "PSOPrecache.h"
+#include "RHICompletion.h"
 #include "HAL/PlatformLTS.h"
 #include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
@@ -168,12 +171,20 @@ float4 FragmentMain() : SV_Target
 					Graph.Execute(Commands, &Allocator);
 					return std::pair{Graph.Capture().Resources[0].PhysicalAllocationId, FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph).back()};
 				};
+				// FlushRHIThread finishes CPU replay. The Vulkan submission thread
+				// can still be publishing the exact point, even for a zero GPU timeout.
+				auto SubmitAndWait = [&](const FRHIGPUSyncPointRef& Point, uint64 Timeout) {
+					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+					const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+					while (Point.GetState() == ERHIGPUSubmissionState::Pending && std::chrono::steady_clock::now() < Deadline)
+						std::this_thread::yield();
+					return GDynamicRHI->RHIWaitForCompletion(Point, Timeout);
+				};
 				const auto First = Record();
 				const auto Second = Record();
 				EXPECT_NE(First.first, Second.first);
 				EXPECT_EQ(First.second.GetState(), ERHIGPUSubmissionState::Pending);
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-				EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Second.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
+				EXPECT_EQ(SubmitAndWait(Second.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
 #if ENABLE_RHI_VALIDATION
 				if (RHIValidation::IsEnabled())
 					EXPECT_FALSE(RHIValidation::FResourceIdentity(Observed, 0, 64).Validate(
@@ -181,27 +192,22 @@ float4 FragmentMain() : SV_Target
 #endif
 				const auto Third = Record();
 				EXPECT_EQ(Third.first, First.first);
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-				EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Third.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
+				EXPECT_EQ(SubmitAndWait(Third.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
 				VulkanRHI::RunVulkanComputeGateForTesting([&](const std::function<void()>& Release) {
 					const auto Blocked = Record();
-					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Blocked.second, 0), ERHIGPUWaitResult::Timeout);
+					EXPECT_EQ(SubmitAndWait(Blocked.second, 0), ERHIGPUWaitResult::Timeout);
 					EXPECT_EQ(Blocked.second.GetState(), ERHIGPUSubmissionState::Submitted);
 					const auto WhileBlocked = Record();
 					EXPECT_NE(WhileBlocked.first, Blocked.first);
 					Release();
-					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(WhileBlocked.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
+					EXPECT_EQ(SubmitAndWait(WhileBlocked.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
 					const auto Reused = Record();
 					EXPECT_EQ(Reused.first, Blocked.first);
-					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Reused.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
+					EXPECT_EQ(SubmitAndWait(Reused.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
 				});
 				FBufferRHIRef Export;
 				const auto Promoted = Record(&Export);
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-				EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Promoted.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
+				EXPECT_EQ(SubmitAndWait(Promoted.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
 				ASSERT_TRUE(Export);
 				EXPECT_EQ(Export, Observed);
 #if ENABLE_RHI_VALIDATION
@@ -508,23 +514,25 @@ float4 FragmentMain() : SV_Target
 		EXPECT_EQ(CacheAfterAllReload.StructuralLayouts.Evictions, 0u);
 
 		FGraphicsPipelineStateInitializer PreparedPipeline;
-		FGraphicsPipelineStateRef PrewarmRequest;
+		FPSOPrecacheRequestResult PrewarmRequest;
 		EnqueueRenderCommand("PrewarmReloadPipeline", [&](FRHICommandListImmediate&) {
 			PreparedPipeline.RenderTargetLayout = MakeReloadRenderTargetLayout();
 			PreparedPipeline.BoundShaders = {Payload->VertexShader.GetRHIShader(), Payload->FragmentShader.GetRHIShader()};
 			PreparedPipeline.VertexDeclaration = Payload->VertexDeclaration;
 			PreparedPipeline.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 			PreparedPipeline.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 4});
-			PrewarmRequest = PipelineStateCache::PrecacheGraphicsPipelineState(PreparedPipeline, "AsyncReloadPrewarm");
+			const auto Batch = RequestPrecachePSOs(std::array{FPSOPrecacheData(PreparedPipeline)});
+			ASSERT_EQ(Batch.Required.size(), 1u);
+			PrewarmRequest = Batch.Required.front();
 		});
 		FlushRenderingCommands();
 		EXPECT_TRUE(PrewarmRequest);
 		if (PrewarmRequest)
 		{
-			EXPECT_EQ(PrewarmRequest->Wait(), ERHIPipelineState::Ready);
+			EXPECT_EQ(PrewarmRequest.Wait(), ERHIPipelineState::Ready);
 			ExpectReloadColor(*RenderPipeline(PreparedPipeline), 0, 255);
 		}
-		PrewarmRequest.reset();
+		PrewarmRequest = {};
 		PreparedPipeline = {};
 
 		EnqueueRenderCommand("ReleaseReloadValidationResource",

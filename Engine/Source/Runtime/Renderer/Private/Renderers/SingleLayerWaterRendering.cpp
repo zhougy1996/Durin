@@ -1,5 +1,5 @@
 #include "Renderers/SingleLayerWaterRendering.h"
-#include "PipelineStateCache.h"
+#include "PSOPrecache.h"
 #include "Renderers/ViewInfo.h"
 #include "Renderers/SingleLayerWaterPass.h"
 #include "Renderers/SceneViewPreparation.h"
@@ -101,9 +101,9 @@ namespace Durin
 			Out.Pipeline.BlendState = RHICreateBlendState({FRHIColorBlendState{
 				.bEnable = true, .SrcColorFactor = ERHIBlendFactor::One, .DstColorFactor = ERHIBlendFactor::One,
 				.ColorWriteMask = ERHIColorWriteMask::Red | ERHIColorWriteMask::Green | ERHIColorWriteMask::Blue}});
-			const auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Out.Pipeline);
-			if (!Request) return {};
-			const auto Status = Request->GetState();
+			const auto Batch = RequestPrecachePSOs(std::array{FPSOPrecacheData(Out.Pipeline)});
+			if (Batch.Required.empty()) return {};
+			const auto Status = Batch.Required.front().GetState();
 			if (Status == ERHIPipelineState::Failed || Status == ERHIPipelineState::Canceled) return {};
 			return Out;
 		}

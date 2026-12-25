@@ -675,9 +675,6 @@ namespace Durin::VulkanRHI
 		delete DescriptorPoolsManager;
 		DescriptorPoolsManager = nullptr;
 
-		delete DescriptorSetCache;
-		DescriptorSetCache = nullptr;
-
 		delete PipelineManager;
 		PipelineManager = nullptr;
 
@@ -686,6 +683,8 @@ namespace Durin::VulkanRHI
 			RenderPassManager->ReleaseFramebuffers();
 		}
 		RHIFlushDeferredResources();
+		delete DescriptorSetCache;
+		DescriptorSetCache = nullptr;
 		delete GPUTimingManager;
 		GPUTimingManager = nullptr;
 		delete RenderPassManager;

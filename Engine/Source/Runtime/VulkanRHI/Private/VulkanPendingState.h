@@ -95,8 +95,8 @@ namespace Durin::VulkanRHI
 
 		~FVulkanPendingGraphicsState() { Reset(); }
 
-		// Switches the active PSO and descriptor state, then binds the Vulkan pipeline.
-		auto SetGraphicsPipelineState(FVulkanGraphicsPipelineState& InPipelineState, FVulkanCommandBuffer& InCmdBuffer) -> void;
+		// Switches the active PSO and descriptor state.
+		auto SetGraphicsPipelineState(FVulkanGraphicsPipelineState& InPipelineState) -> void;
 
 		auto SetViewport(float MinX, float MinY, float MinZ, float MaxX, float MaxY, float MaxZ) -> void;
 

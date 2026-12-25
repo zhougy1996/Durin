@@ -5,8 +5,7 @@
 
 namespace Durin
 {
-	// Handles for the same live pipeline key share compilation state and completion.
-	// Dropping a handle never cancels compilation retained by the device queue.
+	// Equivalent pending jobs share completion independently of caller handles.
 	class FPipelineCompilation
 	{
 	public:
@@ -26,14 +25,13 @@ namespace Durin
 		// Returns Pending when the current execution context cannot safely wait.
 		RHI_API auto Wait() const -> ERHIPipelineState;
 	private:
-		RHI_API auto WaitForPublication() const -> ERHIPipelineState;
 		RHI_API auto GetGraphicsPipeline() const -> FGraphicsPipelineStateRHIRef;
 		RHI_API auto GetComputePipeline() const -> FComputePipelineStateRHIRef;
-		RHI_API auto CanWait() const -> bool;
+		friend class FRHIPipelineStateCache;
 		friend class FRHIPipelineStateCacheBackend;
 		struct FState;
 		std::shared_ptr<FState> State;
-		friend class FPipelineCompileQueue;
+		friend class FPendingPipelineCompilations;
 	};
 
 }

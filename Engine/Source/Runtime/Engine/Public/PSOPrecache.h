@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "EngineAPI.h"
 #include "Misc/Build.h"
+#include "PipelineStateCache.h"
 #include "RHIPipelineCreation.h"
 #include "RHIResources.h"
 #include "VertexFactory.h"
@@ -31,6 +32,7 @@ namespace Durin
 		int32 PSOCollectorIndex = -1;
 		const FVertexFactoryType* VertexFactoryType = nullptr;
 		bool bRequired = true;
+		EPSOPrecacheRetention Retention = EPSOPrecacheRetention::Transient;
 		EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium;
 
 		FPSOPrecacheData() = default;
@@ -62,6 +64,24 @@ namespace Durin
 		std::variant<FRHIOwnedGraphicsPipelineInitializer, FRHIOwnedComputePipelineInitializer> Inputs;
 	};
 	using FPSOPrecacheDataArray = std::vector<FPSOPrecacheData>;
+
+	struct FPSOPrecacheBatch;
+	[[nodiscard]] ENGINE_API auto RequestPrecachePSOs(std::span<const FPSOPrecacheData> Initializers,
+		EPSOPrecachePriority Priority = EPSOPrecachePriority::Low) -> FPSOPrecacheBatch;
+
+	// One wait per required ID. Moving transfers the independent retention lifetime.
+	struct FPSOPrecacheBatch
+	{
+		FPSOPrecacheBatch() = default;
+		FPSOPrecacheBatch(FPSOPrecacheBatch&&) noexcept = default;
+		ENGINE_API ~FPSOPrecacheBatch();
+		std::vector<FPSOPrecacheRequestResult> Required;
+		std::string RequiredError;
+		auto HasRetainedPSOs() const -> bool { return !Retained.empty(); }
+	private:
+		std::vector<FPSOPrecacheRequestID> Retained;
+		friend ENGINE_API auto RequestPrecachePSOs(std::span<const FPSOPrecacheData>, EPSOPrecachePriority) -> FPSOPrecacheBatch;
+	};
 
 #if PSO_PRECACHING_VALIDATE
 	// Optional full-identity validation. Records own value keys, never native resources.

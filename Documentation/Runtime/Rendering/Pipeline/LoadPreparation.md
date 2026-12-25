@@ -4,7 +4,7 @@ Summary: Define ownership, readiness and invalidation for material programs, dra
 
 Modules: Engine, RenderCore, Renderer, DurinEd, LevelEditor
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-26
 
 ## Object and program readiness
 
@@ -96,9 +96,12 @@ array. Include `PSOPrecache.h` for initializer and parameter values and
 The game thread admits work through `FMaterialPSORequestManager` using the
 resolved material resource, feature level, Vertex Factory data, participation,
 shader generation and Renderer configuration. Each admission gets one
-independently cancelable observer. Copies alias it. The material tracks shared
-work weakly, once per request. Outstanding native work retains the material
-until the render thread releases it. Terminal observers retain progress.
+independently cancelable observer. Copies alias it. The accepted material owns
+one shared record per request. Losing all observers preserves pending work
+and completed coverage for later callers. The manager indexes records weakly
+and holds the resource only while collecting or waiting for required work.
+Records refer back to the resource weakly. Observers can read terminal
+progress after resource retirement without extending its lifetime.
 
 Clearing or replacing the accepted program, detaching its resource or changing
 effective depth or sky policy unlinks that resource's requests before notifying
@@ -130,20 +133,35 @@ Shader reload advances the shader generation. Renderer shutdown closes
 admission and retires all remaining requests. Failed
 diagnostics remain available, but `IsCurrent` independently prevents reuse.
 
-Required descriptions enter the shared pipeline cache before optional ones.
-Native compilation remains asynchronous. Empty required coverage is immediately
-ready. Optional compilation or failure cannot revoke completed required coverage.
-The render-thread pump observes outstanding required pipelines, forwards
-priority boosts and releases abandoned work. It never collects or retries.
+`RequestPrecachePSOs` in Engine submits graphics and compute descriptions
+in two passes, required first. Validation uses original description indices.
+Each required admission uses the higher of description and caller priority.
+Optional work always uses Low and contributes no wait. The batch reports
+required rejection even when other descriptions were admitted. Empty
+required coverage is immediately ready. The render-thread pump observes
+one completion per required device, kind and request index, forwards boosts
+and rechecks validity before publication. It never collects or retries.
+Progress counts submitted descriptions separately from unique pending and
+failed completions.
+
+Descriptions default to transient. A move-only `FPSOPrecacheBatch` owns
+one explicit reference per retained ID, including optional requests.
+Duplicate references are returned immediately. Required results are borrowed
+observations. Only the batch releases its IDs. Material work drops the batch
+on rejection, failure or retirement. Successful work keeps explicit references
+until material replacement, destruction or manager invalidation. Separate
+batches release independently under the
+[RHI retention rules](RendererResourceRecovery.md#pipeline-cache-and-binding).
 
 Material/component observer counts and pipeline cache identities have no
 artificial admission quotas. The device queue retains ordinary backpressure
 and serialized native compilation. Terminal work releases
-material and pipeline references at admission or when the render thread
+material references and transient request results at admission or when the render thread
 finishes observing the request.
 Only a weak material reference remains for identity checks. A successful precache
-records preparation, not permanent native residency. Drawing still uses the
-shared cache and recorded execution dependencies after native cache eviction.
+records preparation, not permanent native residency. Drawing acquires a separate
+[runtime state](RendererResourceRecovery.md#pipeline-cache-and-binding) and records
+execution dependencies even after native cache eviction.
 
 The build switches `PSO_PRECACHING_VALIDATE` and `MESH_DRAW_COMMAND_DEBUG_DATA`
 are independent. Both default to enabled in Debug and Release and disabled in

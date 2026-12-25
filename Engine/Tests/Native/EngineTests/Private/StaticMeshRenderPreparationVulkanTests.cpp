@@ -2436,15 +2436,15 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 	DirectParams.VertexFactoryData = Factories.front();
 	DirectParams.PreparationConfig = InitialConfig;
 	DirectParams.Priority = EPSOPrecachePriority::High;
-	FGraphicsPipelineStateRef ExpectedCommandPipeline;
+	FPSOPrecacheRequestResult ExpectedCommandPipeline;
 	FPSOPrecacheDataArray DirectInitializers;
 	DirectInitializers.emplace_back(); // The append interface must preserve its prefix.
 	struct FDirectCollectorCleanup {
 		std::unique_ptr<RendererPrivate::FMeshPassProcessor>& Processor;
 		FPSOPrecacheDataArray& Initializers;
-		FGraphicsPipelineStateRef& Expected;
+		FPSOPrecacheRequestResult& Expected;
 		~FDirectCollectorCleanup() {
-			EnqueueRenderCommand("CapturePreparedStaticMeshView", [this](FRHICommandListImmediate&) { Initializers.clear(); Processor.reset(); Expected.reset(); });
+			EnqueueRenderCommand("CapturePreparedStaticMeshView", [this](FRHICommandListImmediate&) { Initializers.clear(); Processor.reset(); Expected = {}; });
 			FlushRenderingCommands();
 		}
 	} DirectCleanup{DirectCollector, DirectInitializers, ExpectedCommandPipeline};
@@ -2488,8 +2488,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 				EXPECT_EQ(Pixel->GetOrCreateRHIShader(), SplinePixel->GetOrCreateRHIShader());
 				const auto& Initializer = DirectInitializers[1].GetGraphicsInitializer();
 				if (!ExpectedCommandPipeline) {
-					const auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Initializer, "ExpectedPrecachedMeshCommand");
-					ASSERT_TRUE(Request); ExpectedCommandPipeline = Request;
+					const auto Requests = RequestPrecachePSOs(std::array{FPSOPrecacheData(Initializer)});
+					ASSERT_EQ(Requests.Required.size(), 1u);
+					ExpectedCommandPipeline = Requests.Required.front();
 				}
 				FMeshPassShaderBindings Command;
 				const auto DrawContext = DirectCollector->PreparePipeline(Batch, Shaders, Initializer.VertexDeclaration, Command);
@@ -2500,8 +2501,10 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					auto DrawInitializer = Destination.GetPipelineStateId(Command.GetInitializer()).Resolve(&Destination.GetPipelineStateSet())->AsGraphicsPipelineStateInitializer();
 					EXPECT_EQ(DrawInitializer.RenderTargetLayout.NumColorRenderTargets, 0u);
 					DrawInitializer.SetRenderTargets(Initializer.RenderTargetLayout);
-					EXPECT_EQ(PipelineStateCache::GetAndOrCreateGraphicsPipelineState(
-						Commands, DrawInitializer), ExpectedCommandPipeline);
+					const auto DrawRequests = RequestPrecachePSOs(std::array{FPSOPrecacheData(DrawInitializer)});
+					ASSERT_EQ(DrawRequests.Required.size(), 1u);
+					EXPECT_EQ(DrawRequests.Required.front().RequestID, ExpectedCommandPipeline.RequestID);
+					EXPECT_TRUE(PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, DrawInitializer));
 					EXPECT_EQ(Command.GetInitializer().VertexShader, Initializer.BoundShaders.VertexShader);
 					EXPECT_EQ(Command.GetInitializer().FragmentShader, Initializer.BoundShaders.FragmentShader);
 					EXPECT_EQ(Command.GetInitializer().VertexDeclaration, Initializer.VertexDeclaration);
@@ -2568,17 +2571,19 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 #endif
 					FGraphicsPipelineStateInitializer ValidationInitializer;
 					ASSERT_TRUE(PassProcessor.BuildPSOInitializer(ShadowBatch, ShadowShaders, Pipeline.GetInitializer().VertexDeclaration, ValidationInitializer));
-#if PSO_PRECACHING_VALIDATE
 					FPSOPrecacheData ValidationData(ValidationInitializer);
 					ValidationData.PSOCollectorIndex = FPSOCollectorCreateManager::GetIndex(EShadingPath::Deferred, "ShadowDepth");
 					ValidationData.VertexFactoryType = &Factory->GetType();
-#endif
-					const auto ValidationNative = PipelineStateCache::PrecacheGraphicsPipelineState(ValidationInitializer, "MeshSubmissionValidation");
-					ASSERT_TRUE(ValidationNative);
-					ASSERT_EQ(ValidationNative->GetState(), ERHIPipelineState::Ready);
-#if PSO_PRECACHING_VALIDATE
-					PSOPrecacheValidation::Observe(PSOPrecacheValidation::Track(ValidationData), ValidationNative->GetStateObservation());
-#endif
+					FPSOPrecacheRequestID ShadowID;
+					{
+						ValidationData.Retention = EPSOPrecacheRetention::Retained;
+						const auto ValidationBatch = RequestPrecachePSOs(std::span(&ValidationData, 1));
+						ASSERT_EQ(ValidationBatch.Required.size(), 1u);
+						ASSERT_EQ(ValidationBatch.Required.front().Wait(), ERHIPipelineState::Ready);
+						ShadowID = ValidationBatch.Required.front().RequestID;
+						ASSERT_EQ(PipelineStateCache::GetPrecacheStatus(ShadowID)->RetainCount, 1u);
+					}
+					ASSERT_EQ(PipelineStateCache::GetPrecacheStatus(ShadowID)->RetainCount, 0u);
 
 				ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
 				FMeshMaterialUniforms PassMaterial;
@@ -2802,6 +2807,10 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					Graph.Execute(Commands, &UploadAllocator);
 					ASSERT_TRUE(SceneContext.RegisterGraphUse(Graph));
 					EXPECT_EQ(Commands.WaitAndGetNumRecordedDrawCommands(), Draws + 5);
+					const auto Used = PipelineStateCache::GetPrecacheStatus(ShadowID);
+					ASSERT_TRUE(Used);
+					EXPECT_EQ(Used->FirstUse, EPSOPrecacheFirstUse::Ready);
+					EXPECT_EQ(Used->RetainCount, 0u);
 #if PSO_PRECACHING_VALIDATE
 					EXPECT_EQ(PSOPrecacheValidation::GetStatistics().Hit, 1u); // Five draws, one full PSO identity.
 					EXPECT_EQ(PSOPrecacheValidation::GetStatistics().Missed, 0u);

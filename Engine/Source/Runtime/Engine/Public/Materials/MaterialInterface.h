@@ -103,7 +103,7 @@ namespace Durin
 	struct FMaterial : std::enable_shared_from_this<FMaterial>
 	{
 		explicit FMaterial(FMaterialCompilationConfiguration InConfiguration) : Configuration(InConfiguration) {}
-		virtual ~FMaterial() = default;
+		ENGINE_API virtual ~FMaterial();
 		virtual auto GetMaterialInterface() const -> DMaterialInterface* = 0;
 		// Prepare this configuration on the game thread. Synchronous waits for installation.
 		ENGINE_API auto BeginCacheShaders(EMaterialShaderPrecompileMode Mode = EMaterialShaderPrecompileMode::Default,
@@ -171,7 +171,7 @@ namespace Durin
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 		std::shared_ptr<const FMaterialShaderMap> RenderingThreadShaderMap;
 		friend class FMaterialPSORequestManager;
-		mutable std::vector<std::weak_ptr<FMaterialPSOPrecacheWork>> PrecachedPSORequests;
+		mutable std::vector<std::shared_ptr<FMaterialPSOPrecacheWork>> PrecachedPSORequests;
 		ENGINE_API auto ReleasePSOPrecacheData() -> void;
 		FMaterialStaticProperties RenderingThreadProperties;
 		bool bRenderingThreadCompiling = false;

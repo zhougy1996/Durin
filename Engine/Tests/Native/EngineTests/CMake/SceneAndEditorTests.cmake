@@ -310,6 +310,19 @@ durin_add_native_test(MeshPSOPrecacheVulkanTests
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
+durin_add_native_test(MeshPSOPrecacheVulkanQualificationTests
+	KIND qualification
+	DOMAINS static-mesh renderer
+	MODULES engine renderer vulkan-rhi
+	BACKENDS vulkan
+	TIMEOUT 900
+	SOURCES Private/MeshPSOPrecacheVulkanQualificationTests.cpp
+	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
+	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+	EDITOR_ONLY
+	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+)
+
 durin_add_native_test(GPUSceneVulkanTests
 	${_durin_vulkan_test_options}
 	DOMAINS renderer

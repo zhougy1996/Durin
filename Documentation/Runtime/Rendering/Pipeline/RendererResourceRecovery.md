@@ -4,7 +4,7 @@ Summary: Define asynchronous Renderer readiness, resource ownership, retry event
 
 Modules: RenderCore, Renderer, RHI, VulkanRHI, TextureEditor
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-26
 
 ## Required-Success Native Construction
 
@@ -16,37 +16,69 @@ Renderer features own preparation status, diagnostics and retry policy.
 Source/content errors and asynchronous admission remain distinct outcomes.
 
 A successful `RHICreateGraphicsPipelineState` need not produce a distinct object.
-Vulkan reuses an equal normalized pipeline key; DebugName affects diagnostics,
-not identity. Cache eviction releases only the cache reference. Explicit owners
-and recorded commands keep their pipeline/dependency references valid.
+Vulkan reuses live graphics objects by normalized key. Debug names and
+creation purpose do not affect equality. A live graphics object owns its
+reconstruction inputs and layout. Its current Vulkan handle can change.
+Compute keeps a separate cache of complete objects.
 
 Vertex declarations copy immutable CPU descriptions on the caller. Vulkan native
 result codes feed the terminal RHI diagnostic; they are not transported as asset
 errors. Texture views of external images retain ordered synchronization because
 swapchain backing can change during replay.
 
-Native graphics/compute PSO candidates receive owned input copies and retained
-shader/declaration references, with render-pass and structural-layout dependencies
-acquired separately. The Vulkan manager serializes cache misses in a creator
-domain. Ready lookup, strong-reference acquisition, LRU, capacity reservation,
-and publication use one short cache/statistics transaction. A full cache reserves
-a victim before native compilation and restores its retained node on compilation
-failure. Prefer unused entries; externally owned pipelines remain valid if their
-cache reference is evicted. Driver compilation holds a separate exclusive cache
-mutex. Synchronous misses create directly through the native manager rather than
-joining optional precache admission; ready hits require no replay submission.
+Native graphics/compute PSO creation retains input copies and shader/declaration
+references. The Vulkan manager serializes PSO and layout misses under the same
+creator lock. Ready lookup, reference acquisition, LRU and publication use the
+cache/statistics lock. Driver calls run outside that lock. Synchronous misses
+use the native manager directly. Ready hits require no replay submission.
+
+The structural cache uses the same interned layout identity as both RHI key
+builders. It covers ordered descriptor sets, canonical bindings and push constant
+ranges including stage masks, offsets and sizes. Each immutable `FVulkanLayout`
+owns one native pipeline layout and retains the descriptor layout information
+used for binding. Both the cache and live PSOs hold strong references. Only
+the last owner queues the native layout for deferred deletion. At shutdown the
+device drains PSO releases before retiring its resident descriptor set layouts.
+
+Vulkan's graphics index is non-owning. Lookup takes a reference only while
+the count is positive. Deferred destruction removes the matching pointer
+under the index lock so an older object cannot unlink a replacement.
+The index survives the manager while deferred RHI destructors drain.
+
+The graphics LRU holds rendered pipeline residency. A transient precache
+miss compiles against the driver cache and immediately releases its unused
+handle. Explicitly retained warm-ups can carry a handle outside the LRU.
+Precache lookups do not change render recency. Runtime acquisition or bind
+promotes a retained handle, touches a resident entry or rebuilds from owned
+inputs after eviction. Every bind checks residency, including RHI runtime
+cache hits. A required bind that cannot recreate the pipeline is terminal.
+
+Both LRUs link map entries in recency order. At capacity a creator
+reserves the tail in constant time, including when all objects have
+external owners. Other hits can still move to the front. Failed compilation
+restores the reservation without promoting the victim. Successful graphics
+eviction detaches the handle. The object remains discoverable while owned.
+Compute eviction drops the cache's object reference.
+
+The Vulkan recording context retains the exact graphics handle and layout
+used by each bind. Secondary recordings transfer their owners to the parent
+submission payload. Replacing the current generation or invalidating
+cached binding state leaves earlier recordings valid. Discard or native
+completion releases these references with the payload.
+Failed submissions stay quarantined until device stop. The last generation
+owner queues the handle for deferred destruction. Frame age never establishes
+GPU completion.
 
 Native PSO construction can run away from replay. Published RHI objects still
 retire through the RHI deletion owner: final reference release appends an
 intrusive node already reserved in the resource, without allocation or scheduler
 admission. Gathering reserves deletion-batch storage before removing queue
-ownership. PSO destructors notify owner-thread context caches and enqueue native
-handles for GPU-completion-aware deletion; a background final release never
+ownership. PSO destructors notify owner-thread context caches. Published generations
+use GPU-completion-aware deletion, so a background final release never
 destroys those handles directly. Native graphics/compute creation uses the basic
-Vulkan result-code interface. Its failure branch releases any returned pipeline
-and the earlier pipeline layout before the manager handles its native result.
-Native failure terminates instead of publishing a failed candidate. Successful
-cache publication and GPU-aware retirement retain their ownership ordering.
+Vulkan result-code interface. Unpublished native pipelines use scoped cleanup.
+Recognized shader rejection returns null without constructing an RHI PSO.
+Other native failures remain terminal.
 Input descriptions with raw resource fields require a live
 caller-owned reference until the factory has copied and retained them.
 
@@ -113,20 +145,37 @@ requests. Backend hooks supply native lookup and creation callbacks through
 never the public cache or a synchronous compatibility factory.
 
 After pipeline producers stop, RHI exit closes the cache. Cache shutdown
-cancels queued compilation and joins active creators. Owners release their PSO
+cancels queued compilation and joins active creators and backend lookups.
+Concurrent shutdown callers share one join. Owners release their PSO
 references and accepted command lists drain before the backend destroys the
 device. CPU outcome observations and immutable layout metadata can outlive RHI
 exit. Completed compilation outcomes remain stable. A replacement device starts
 with a fresh cache and capability snapshot.
 
-The cache constructs its private `FPipelineCompileQueue` during initialization.
-When compilation is needed, the queue submits a drain task to the existing Core
-worker pool. Only one native creator runs at a time. Valid requests are not rejected by
-artificial request-count, description-size, or metadata-budget limits.
-Each live key shares one compilation state, priority, and native result. The queue retains unfinished work independently of caller handles; dropping
-a caller does not cancel compilation. There is no per-caller cancellation,
-observer registry, or observation-count admission limit. No public request/batch admission bypasses the cache,
-and no per-item semaphore-waiting worker is launched.
+The device cache owns `FPendingPipelineCompilations`. It registers one job
+per validated executable key, comparing kind and full identity within a
+hash range. Registration precedes backend lookup. The admitting caller
+publishes the wrapper and unlocks before lookup, so a concurrent caller can
+join and boost that job even if lookup completes synchronously. A hit
+publishes directly. A miss copies owned inputs and rechecks closure before
+enqueue. The backend rechecks native residency under creator serialization.
+
+The pending table keeps jobs alive independently of caller handles.
+`FPipelineCompileQueue` borrows entries and runs one Core drain at a time.
+It selects the highest observed priority, breaking ties by registration
+sequence even when lookups returned out of order. A boost never preempts
+active work. There is no per-caller cancellation or artificial admission
+limit on requests, observations, description size or metadata.
+
+The lock order is wrapper cache, pending table (also protects scheduling),
+then individual compilation state. The worker and publication paths never
+acquire the wrapper lock. Backend lookup and creation run outside these
+locks. Publication stores the outcome, detaches the event and removes the
+job in one pending-table critical section. Waiter notification, inline
+continuations and job destruction follow after unlocking. Shutdown closes
+admission before detaching queued jobs and waits outside the cache locks.
+A lookup or creation returning after close publishes Canceled and releases
+any late native result. No completed handle points back to the device owner.
 
 Ordinary tasks admit requests directly on the calling thread without waiting for
 compilation or scheduler capacity. Launching the device-owned Worker drain does
@@ -137,8 +186,9 @@ Core is never started implicitly.
 Internal completion edges observe terminal notification and carry no native
 resource references. Accepted compilation completes Ready or Failed, or is canceled
 by its owner/lifetime. Native allocation/device errors terminate from the creator.
-Only Ready exposes complete native resources. Unavailable precache acquisition
-returns empty; required acquisition or required compilation failure is fatal.
+Ready records successful compilation. A graphics object may have no
+resident handle until bind. Unavailable precache acquisition returns empty.
+Required acquisition or required compilation failure is fatal.
 
 RHI interns canonical pipeline-layout, vertex-input, and blend descriptions in
 weak CPU-only indexes without a live-description cap. Shared metadata accounting
@@ -147,10 +197,19 @@ Keys retain immutable shared descriptions; the last strong
 description owner releases its accounting lease. Descriptions contain no device or
 shader resources and may survive backend shutdown.
 
-Vulkan PSO request metadata and native pipeline/dependency metadata have separate
-lifetime accounting; neither counter rejects creation.
-Retained PSO tables remain capped at 2,048 entries per type and structural
-layouts at 256; evicted objects can remain alive under external ownership.
+The weak indexes above contain CPU descriptions only. The device owns
+history and both runtime generations strongly. `RHIGetPipelineCreationStatistics`
+counts history records and runtime entries by kind under the cache lock.
+Runtime counts exclude wrappers kept alive solely by callers or commands.
+Unfinished description bytes leave the pending counter at publication.
+The retiring job can still own inputs while notifying continuations.
+
+Vulkan tracks RHI metadata and native pipeline and dependency metadata
+separately. Neither counter rejects creation.
+The graphics residency and compute object LRUs each default to 2,048 entries.
+Structural layouts default to 256. The live graphics index follows object
+lifetime. Occupancy counts LRU entries, while native creation counts also
+include warm-ups and reconstruction.
 Descriptor-set layouts and render passes are interned until device teardown,
 without artificial live-object count limits. Accounting is logical CPU metadata,
 not an allocator/driver memory measurement.
@@ -162,51 +221,64 @@ backend shutdown. Release explicit native PSO references before device teardown.
 
 ## Pipeline Cache And Binding
 
-`PipelineStateCache.h` separates typed `FGraphicsPipelineState` and
-`FComputePipelineState` cache identities from complete native RHI PSOs.
-`PipelineStateCache::GetAndOrCreate*PipelineState` and `Precache*PipelineState`
-share a live state for equal graphics initializers or equal compute keys. Names are diagnostic only. Ordinary acquisition
-returns a typed reference and must succeed; unavailable acquisition is fatal.
-Like UE, ordinary acquisition receives the recording command list and attaches
-the internal compilation dependency there. Native compilation may still be Pending;
-replay checks the shared PSO state before executing dependent commands. A failed PSO required by draw/dispatch is fatal,
-including a failure first discovered during precaching. `Precache*` may return
-an empty reference when acquisition is unavailable or the description is invalid;
-an acquired precache identity may settle as Failed without terminating rendering.
-There is no public rejection enum or `expected` acquisition protocol.
+Each device owns separate graphics and compute precache histories and
+runtime caches. Names are diagnostic. The precache tables compare validated
+executable keys. Runtime graphics lookup preserves shader, declaration and
+fixed-state handle identity and compatible pass state. Runtime compute uses
+the validated compute key. Distinct wrappers can join the same pending job.
 
-Identities expose Pending/Ready/Failed/Canceled, immutable layout metadata, and
-type-specific nullable `GetRHIPipeline()` results. `Wait()` returns the observed
-domain state: Pending means the caller cannot safely wait; the other states are
-terminal. Dispatch prerequisites, typed native accessors, and
-`FPipelineCompilation` belong to the Backend implementation seam. Public state
-objects hide compilation storage behind an incomplete type.
-`GetStateObservation()` returns read-only outcome metadata without atomic storage,
-native ownership, or a completion task. It is not proof of GPU completion.
-Dropping a state reference never cancels shared compilation. Shutdown cancels work that has yet to publish a result.
+`Precache*PipelineState` returns an empty result on invalid or unavailable
+admission. An accepted `FPSOPrecacheRequestResult` contains a request ID
+(device generation, kind and index) and a CPU-only observation. Copies can
+observe completion after shutdown. Query, boost and release validate the
+current device and kind. Priority changes affect active work only.
+`Wait()` on observations or runtime states can return Pending on workers,
+during RHI execution or in a creator. Completion describes compilation only.
 
-The device-owned cache validates each new request and passes its key to
-the compile queue. Draws and precache requests for the same key share a
-compilation. Pending work keeps that compilation alive even if the caller
-drops its pipeline handle. A later draw can rejoin it and raise its priority.
-The queue compares full keys within the matching hash range. Acquisition
-prunes both weak indexes after 60 seconds or after a batch of insertions
-sized to the surviving entries, with a minimum batch of 256.
-Recorded commands keep their pipeline state alive through replay.
+The device retains history through shutdown. A transient request, the
+default, keeps no native result after job retirement. A repeat returns the
+recorded outcome even after backend eviction. Requesting retention again
+after release can start a new acquisition with the same ID. Existing result
+copies continue to observe their own attempt. Retention has two forms.
 
-At frame begin, Vulkan retains at most 64 cache-only graphics and 64 cache-only
-compute PSOs, evicting older entries first. This periodic trim preserves externally
-retained entries; capacity eviction can release their cache reference. External
-owners and GPU-aware retirement protect native lifetime.
+- `UntilFirstUse` keeps a shared result through the first runtime miss for
+  this key. That lookup schedules cleanup without consuming explicit references.
+- `Retained` increments the request's reference count when
+  `RequiresRelease()` is true. The admitting owner calls
+  `ReleasePrecachedPSO(RequestID)` once per such admission. Copies do
+  not acquire references. A stale ID or a zero count rejects release.
+  RHI cannot distinguish owners sharing an ID. Engine batches balance
+  duplicates during [submission](LoadPreparation.md#material-requests).
+  Final release schedules cleanup even if compilation is still pending.
+  Reacquisition before cleanup preserves the result.
+
+`GetAndOrCreate*PipelineState` requires a valid runtime state and records
+its dispatch prerequisite. `TryGetOrCreate*PipelineState` lets optional
+renderers poll before recording a bind. Runtime hits promote previous-frame
+entries without consulting history. A miss records first use once as Ready,
+TooLate (active) or Failed when history exists. It takes a retained ready
+result, joins equivalent pending work or acquires through the backend.
+A failed warmup remains observable. The required runtime attempt must
+succeed. Replay rejects failure before dependent draw or dispatch commands.
+
+The RHI begin-frame command rotates current entries into the previous
+generation and retires unused previous entries. Pending jobs survive
+rotation. The same boundary drops released precache ownership once terminal.
+Release occurs outside the cache lock. Recorded commands and external
+runtime references keep their own states alive. The immediate recorder
+keeps the active graphics and compute bindings across flushes and frame
+rotation until replacement, a pipeline switch or teardown. Only typed runtime states
+expose immutable layout metadata and nullable native pipelines.
+Dropping an observer or state never cancels shared work. See
+[internal pipeline compilation](#internal-pipeline-compilation) for shutdown.
+
+At frame begin, Vulkan walks each PSO cache from newest to oldest once.
+It keeps externally retained entries and the newest 64 cache-only entries
+per type. Older cache-only entries use the same unlink and release path as
+capacity eviction. This needs no temporary candidate array or sort.
 Maintenance skips an active creator rather than waiting for native compilation.
 Evicted PSOs can be recreated using the persistent driver pipeline cache; this
 retention policy trades CPU/driver memory for possible future creation latency.
-Cache acquisition registers cold identities directly under the cache and queue
-mutexes; it creates no admission thread, future, or cross-thread handoff. Native
-creation remains on the existing Worker drain. Cache closure closes acquisition
-under the cache mutex, then delegates the idempotent compilation join to its
-private queue. The queue owns shutdown serialization and joins its last drain,
-including earlier compiler capture retirement.
 
 Drawing binds an explicit typed pipeline state through the command-list overload,
 which records its internal compilation dependency. Command-list overloads accept
@@ -223,8 +295,9 @@ It retains pending and failed requests while the shared table stores weak
 references. Registered program sets have their own explicit preparation owner.
 Capture-only lookups consume existing work without submitting new jobs.
 
-Component precaching and draw-time acquisition share the pipeline cache.
-An accepted native PSO can publish its handle before compilation finishes.
+Component precaching returns an observation. Drawing acquires a separate
+runtime state. Both can join one pending job for the same executable key.
+The runtime state may be published before compilation finishes.
 Recording a draw attaches the dependency to the command list. The RHI executor
 waits before replaying the commands that consume it. See
 [load preparation](LoadPreparation.md#scene-resource-readiness).
