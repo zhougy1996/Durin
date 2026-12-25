@@ -3,7 +3,9 @@
 #include "Workspace/LevelEditorContext.h"
 #include "Panels/WorldOutlinerRangeSelection.h"
 #include "Panels/MonaWorldOutliner.h"
-#include "Panels/DetailsPanelTargeting.h"
+#include "Panels/MonaDetails.h"
+#include "Editor/EditorHistoryCommands.h"
+#include "PropertyEditor/ComponentNumberEdit.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MTreeView.h"
 #include "Widgets/MWindow.h"
@@ -451,6 +453,16 @@ TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsS
 	auto Commands = std::make_shared<FLevelEditorCommands>(Context, [&](const AActor* Actor) { Fixture.Client.FocusActor(Actor); });
 	auto Panel = std::make_shared<FMonaWorldOutliner>(Context, [] { return true; }, Commands);
 	ASSERT_TRUE(Panel->Attach(Window));
+	FEditorHistoryCommands History({}, {});
+	auto Details = std::make_shared<FMonaDetails>(Host, PropertyEditor::BuildComponentPropertyRows,
+		[] { return true; }, History);
+	FMonaWidgetRoot DetailsRoot;
+	auto DetailsWindow = std::make_shared<MWindow>();
+	ASSERT_TRUE(DetailsRoot.SetSurface({380, 480}, 1));
+	ASSERT_TRUE(DetailsRoot.SetContent(DetailsWindow));
+	Details->Attach(DetailsWindow, *Fixture.Editor.GetTransactions());
+	auto Key = [&](EKey Code) { return DetailsRoot.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	EXPECT_FALSE(Key(EKey::Tab));
 	Root.Update();
 	auto Tree = Panel->GetTree();
 	int Events = 0;
@@ -460,17 +472,26 @@ TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsS
 	Input.MousePosition = {400.0f, 300.0f};
 	ASSERT_TRUE(Manager.Tick(Host, Fixture.Client, Fixture.View, Input, nullptr));
 	ASSERT_EQ(Context.GetPrimarySelectedActor(), Fixture.Actor);
-	Selection.SelectComponent(Fixture.Actor->GetStaticMeshComponent());
+	Details->Refresh();
+	DetailsRoot.Update();
+	ASSERT_TRUE(Key(EKey::Tab));
+	auto Picker = std::dynamic_pointer_cast<MComboBox>(DetailsRoot.GetFocus());
+	ASSERT_TRUE(Picker);
+	EXPECT_EQ(Picker->GetSelection(), 0u);
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down) && Key(EKey::Enter));
+	Details->Refresh();
 	Panel->Refresh();
 	Root.Update();
-	EXPECT_EQ(DetailsPanelTargeting::ResolveSelectedSceneComponent(&Selection), Fixture.Actor->GetStaticMeshComponent());
+	EXPECT_EQ(Selection.GetSelectedComponent(), Fixture.Actor->GetStaticMeshComponent());
 	EXPECT_EQ(Tree->GetSelectedItems().size(), 1u);
 	EXPECT_EQ(Events, 1);
 	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::F}));
 	EXPECT_EQ(Events, 1);
 	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Home}));
 	EXPECT_EQ(Context.GetPrimarySelectedActor(), First);
-	EXPECT_FALSE(DetailsPanelTargeting::ResolveSelectedSceneComponent(&Selection));
+	Details->Refresh();
+	EXPECT_FALSE(Selection.GetSelectedComponent());
+	EXPECT_FALSE(Key(EKey::Tab));
 	Panel->Refresh();
 	EXPECT_EQ(Events, 2);
 	EXPECT_FALSE(Fixture.Editor.GetTransactions()->CanUndo());

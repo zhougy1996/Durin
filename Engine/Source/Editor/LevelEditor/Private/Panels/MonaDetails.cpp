@@ -1,6 +1,8 @@
 #include "Panels/MonaDetails.h"
 
 #include "Components/SceneComponent.h"
+#include "Engine/Actor.h"
+#include "LevelEditorSelectionSet.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/PropertyChange.h"
 #include "Editor/EditorHistoryCommands.h"
@@ -72,7 +74,7 @@ namespace Durin::LevelEditor
 			if (auto Self = Weak.lock(); Self && Self->Settle(false)) Self->Close();
 		});
 		PropertyChanged = OnObjectPropertyChanged().AddLambda([Weak](DObject& Object, const auto& Event) {
-			if (auto Self = Weak.lock(); Self && Self->Selection.Get() == &Object) Self->Rows.Invalidate(Object, Event);
+			if (auto Self = Weak.lock(); Self && Self->Selection.Component.ResolveObjectPtr() == &Object) Self->Rows.Invalidate(Object, Event);
 		});
 		Transactions = &History;
 		auto Changed = [Weak](const FTransactionContext&, bool Success) {
@@ -101,26 +103,53 @@ namespace Durin::LevelEditor
 			else Panel->SetContent(nullptr);
 		}
 		Window.reset();
-		Selection.Reset();
+		Selection = {};
+		Components.clear();
 		Rows.Clear();
 		bRebuild = true;
 		++Generation;
 	}
 
-	auto FMonaDetails::Selected() const -> DSceneComponent*
+	auto FMonaDetails::Selected() const -> DetailsPanelTargeting::FTarget
 	{
-		return DetailsPanelTargeting::ResolveSelectedSceneComponent(Editor.GetSelectionSet());
+		auto Target = DetailsPanelTargeting::ResolveTarget(Editor.GetSelectionSet(), Editor.IsReadOnly());
+		if (Target.bMultiple) return {.bMultiple = true};
+		return Target;
 	}
 
-	auto FMonaDetails::CanEdit(DSceneComponent* Target) const -> bool
+	auto FMonaDetails::MatchesComponents() const -> bool
 	{
-		return DetailsPanelTargeting::CanEditComponent(Target, Editor.IsReadOnly());
+		auto* Actor = Selection.Actor.ResolveObjectPtr();
+		if (!Actor) return Selection.Actor.IsNull();
+		if (ActorLabel != Actor->GetActorLabel()) return false;
+		size_t Index = 0;
+		for (const auto& Entry : Actor->GetComponents())
+		{
+			auto* Component = Entry.Get();
+			if (!DetailsPanelTargeting::IsLiveComponent(Component)) continue;
+			if (Index == Components.size() || Components[Index].Key.ResolveObjectPtr() != Component
+				|| Components[Index].Name != Component->GetFName()) return false;
+			++Index;
+		}
+		return Index == Components.size();
+	}
+
+	auto FMonaDetails::ChooseComponent(size_t Index) -> void
+	{
+		const auto Previous = Selection;
+		const auto Key = Index ? Components[Index - 1].Key : TObjectKey<DActorComponent>{};
+		if (Selected() != Previous || !MatchesComponents() || !Settle(false)) return;
+		const auto Version = Generation;
+		if (!Prepare() || Generation != Version || Selected() != Previous) return;
+		auto* Actor = Previous.Actor.ResolveObjectPtr();
+		auto* Component = Key.ResolveObjectPtr();
+		if (!Actor || (Index && (!Component || !DetailsPanelTargeting::ResolveSelectedComponent(Actor, Component)))) return;
+		if (auto* Set = Editor.GetMutableSelectionSet()) Set->SelectComponent(Component);
 	}
 
 	auto FMonaDetails::IsCurrent() const -> bool
 	{
-		auto* Target = Selection.Get();
-		return CanEdit(Target) && Target == Selected();
+		return !Selection.bReadOnly && Selection.SceneComponent() && Selection == Selected();
 	}
 
 	auto FMonaDetails::Settle(bool bCommit) -> bool
@@ -139,17 +168,14 @@ namespace Durin::LevelEditor
 	{
 		auto Panel = Window.lock();
 		if (!Panel || !Panel->IsRetainedSurface()) return;
-		auto* Target = Selected();
-		if (bRebuild || Selection.Get() != Target || bWritable != CanEdit(Target) || !Rows.Refresh(Target))
+		if (bRebuild || Selection != Selected() || !MatchesComponents() || !Rows.Refresh(Selection.SceneComponent()))
 		{
 			if (!Settle(false)) return;
 			++Generation;
 			Rows.Clear();
-			Target = Selected();
-			Selection = Target;
-			bWritable = CanEdit(Target);
+			Selection = Selected();
 			bRebuild = false;
-			Panel->SetContent(Build(Target));
+			Panel->SetContent(Build());
 		}
 	}
 
@@ -273,18 +299,47 @@ namespace Durin::LevelEditor
 		}, Row.Binding);
 	}
 
-	auto FMonaDetails::Build(DSceneComponent* Target) -> std::shared_ptr<MScrollBox>
+	auto FMonaDetails::Build() -> std::shared_ptr<MScrollBox>
 	{
 		auto Form = std::make_shared<MDetailsForm>(Commands);
-		Form->AddChild(std::make_shared<MLabel>(Target ? Target->GetName() : "Component details", &FMonaStyles::Heading));
-		if (!bWritable)
+		Components.clear();
+		auto* Actor = Selection.Actor.ResolveObjectPtr();
+		if (!Actor)
 		{
-			Form->AddChild(std::make_shared<MLabel>(Target ? "Read-only component" : "Select one scene component in Details.", &FMonaStyles::Caption));
+			Form->AddChild(std::make_shared<MLabel>(Selection.bMultiple ? "Select a single actor." : "Select an actor in the Outliner or viewport.", &FMonaStyles::Caption));
 			return Form;
 		}
 
 		const auto Weak = weak_from_this();
 		const auto Version = Generation;
+		ActorLabel = Actor->GetActorLabel();
+		Form->AddChild(std::make_shared<MLabel>(ActorLabel, &FMonaStyles::Heading));
+		std::vector<std::string> Labels{"Actor"};
+		size_t SelectedIndex = 0;
+		for (const auto& Entry : Actor->GetComponents())
+		{
+			auto* Component = Entry.Get();
+			if (!DetailsPanelTargeting::IsLiveComponent(Component)) continue;
+			Components.push_back({TObjectKey(Component), Component->GetFName()});
+			Labels.push_back(Component->GetName());
+			if (Components.back().Key == Selection.Component) SelectedIndex = Components.size();
+		}
+		if (!Components.empty())
+		{
+			auto Picker = MComboBox::Create("Inspect", std::move(Labels), [Weak, Version](size_t Index) {
+				if (auto Self = Weak.lock(); Self && Version == Self->Generation) Self->ChooseComponent(Index);
+			});
+			Picker->SetSelection(SelectedIndex);
+			Form->AddChild(Picker);
+		}
+		auto* Target = Selection.SceneComponent();
+		if (!Target || Selection.bReadOnly)
+		{
+			const char* Message = Selection.bReadOnly ? "Read only" : !Selection.Component.IsNull()
+				? "No scene properties for this component." : Components.empty() ? "No components." : "Choose a component to inspect.";
+			Form->AddChild(std::make_shared<MLabel>(Message, &FMonaStyles::Caption));
+			return Form;
+		}
 		std::string_view Group;
 		for (const auto& Row : Layout(*Target))
 		{

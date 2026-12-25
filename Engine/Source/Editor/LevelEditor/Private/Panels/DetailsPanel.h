@@ -39,8 +39,8 @@ namespace Durin::LevelEditor
 		auto RequestDeactivate() -> bool;
 
 	private:
-		auto DrawReflectedProperties(DObject* Object) -> void;
-		auto MakePropertyViewContext() const -> FPropertyViewContext;
+		auto DrawReflectedProperties(DObject* Object, bool bReadOnly) -> void;
+		auto MakePropertyViewContext(bool bReadOnly) const -> FPropertyViewContext;
 
 		std::array<char, 128> PropertySearchText{};
 		TObjectPtr<AActor> PropertyActor;

@@ -1,4 +1,5 @@
 #include "Panels/DetailsComponentTree.h"
+#include "Panels/DetailsPanelTargeting.h"
 #include "Actors/EditorActorSubsystem.h"
 
 #include "Components/ActorComponent.h"
@@ -53,7 +54,7 @@ namespace Durin::LevelEditor
 		std::unordered_map<DSceneComponent*, std::vector<DSceneComponent*>> SceneChildren;
 		for (const TObjectPtr<DActorComponent>& ComponentPtr : Actor->GetComponents())
 		{
-			if (DActorComponent* Component = ComponentPtr.Get(); Component && OwnedComponents.insert(Component).second)
+			if (auto* Component = ComponentPtr.Get(); DetailsPanelTargeting::IsLiveComponent(Component) && OwnedComponents.insert(Component).second)
 				OwnedComponentOrder.push_back(Component);
 		}
 		for (DActorComponent* Component : OwnedComponentOrder)

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Delegates/Delegate.h"
+#include "Panels/DetailsPanelTargeting.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Widgets/MControls.h"
 
@@ -38,10 +39,11 @@ namespace Durin::LevelEditor
 	private:
 		using FBinding = PropertyEditor::FNumericPropertyEdit;
 		auto MakeValueWidget(DSceneComponent& Owner, const PropertyEditor::FRetainedPropertyRow& Row) -> std::shared_ptr<MWidget>;
-		auto Selected() const -> DSceneComponent*;
-		auto CanEdit(DSceneComponent* Target) const -> bool;
+		auto Selected() const -> DetailsPanelTargeting::FTarget;
+		auto MatchesComponents() const -> bool;
+		auto ChooseComponent(size_t Index) -> void;
 		auto IsCurrent() const -> bool;
-		auto Build(DSceneComponent* Target) -> std::shared_ptr<MScrollBox>;
+		auto Build() -> std::shared_ptr<MScrollBox>;
 		auto Edit(const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, double Value) -> std::optional<double>;
 
 		ILevelEditor& Editor;
@@ -49,13 +51,19 @@ namespace Durin::LevelEditor
 		std::function<bool()> Prepare;
 		const FEditorHistoryCommands& Commands;
 		std::weak_ptr<MWindow> Window;
-		TWeakObjectPtr<DSceneComponent> Selection;
+		DetailsPanelTargeting::FTarget Selection;
+		struct FComponentOption
+		{
+			TObjectKey<DActorComponent> Key;
+			FName Name;
+		};
+		std::vector<FComponentOption> Components;
+		std::string ActorLabel;
 		TWeakObjectPtr<DTransactor> Transactions;
 		FDelegateHandle PropertyChanged, Undo, Redo;
 		PropertyEditor::FRetainedPropertyRefresh Rows;
 		std::shared_ptr<FBinding> Active;
 		uint64 Generation = 0;
-		bool bWritable = false;
 		bool bRebuild = true;
 	};
 }

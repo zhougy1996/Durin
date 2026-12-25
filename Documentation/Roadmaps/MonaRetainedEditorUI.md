@@ -11,7 +11,7 @@ Completed:
 
 The [virtualized widget lifecycle handoff](../Plans/Archive/2026-12/MonaVirtualizedWidgetLifecycle.md#stage-4-evidence) is complete. Keep bounded row reuse. Defer binding and layout changes. The split Release replay flags small-scene first-use scroll and range-selection p95, plus one steady scroll p95 miss.
 
-M0 World Outliner closed as an opt-in pilot on 2026-12-25. The owner accepted the physical retest and the available [Release window evidence](../Plans/Archive/2026-12/MonaEditorPanelAcceptance.md#stage-2-capture-paired-browse-workloads). M1 Details is active at [Stage 1](../Plans/MonaDetailsMigration.md#stage-1-make-selection-independent-of-imgui-details). Keep ImGui as the docked default and fallback. M2 owns the final comparison in the integrated workspace before any default switch.
+M0 World Outliner closed as an opt-in pilot on 2026-12-25. The owner accepted the physical retest and the available [Release window evidence](../Plans/Archive/2026-12/MonaEditorPanelAcceptance.md#stage-2-capture-paired-browse-workloads). M1 Details is active at [Stage 2](../Plans/MonaDetailsMigration.md#stage-2-migrate-existing-property-workflows). Keep ImGui as the docked default and fallback. M2 owns the final comparison in the integrated workspace before any default switch.
 
 The [first roadmap](Archive/2026-12/MonaRetainedUI.md) closed with adoption on hold. The [deferred acceptance checks](../Plans/Archive/2026-12/MonaPilotAcceptance.md#deferred-acceptance) still govern Details and the game HUD. Migration is the long-term editor goal. A hold keeps the affected surface opt-in and blocks dependent rollout until the owning plan records the fix and passing evidence.
 

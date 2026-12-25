@@ -41,28 +41,33 @@ namespace Durin::LevelEditor::DetailsPanelTargeting
 		}
 	}
 
-	auto ResolveDefaultComponent(AActor*) -> DActorComponent*
+	auto IsLiveComponent(const DActorComponent* Component) -> bool
 	{
-		return nullptr;
+		return Component && !Component->IsPendingKill() && !Component->IsBeingDestroyed();
 	}
 
 	auto ResolveSelectedComponent(AActor* Actor, DActorComponent* SelectedComponent) -> DActorComponent*
 	{
-		if (!SelectedComponent) return nullptr;
-		if (Actor && Actor->OwnsComponent(SelectedComponent)) return SelectedComponent;
-		return ResolveDefaultComponent(Actor);
-	}
-	auto ResolveSelectedSceneComponent(const FLevelEditorSelectionSet* Selection) -> DSceneComponent*
-	{
-		if (!Selection || Selection->GetSelectedActors().size() != 1) return nullptr;
-		auto* Actor = Selection->GetPrimarySelectedActor();
-		if (!Actor || Actor->IsPendingKill()) return nullptr;
-		auto* Component = Cast<DSceneComponent>(ResolveSelectedComponent(Actor, Selection->GetSelectedComponent()));
-		return Component && !Component->IsPendingKill() && !Component->IsBeingDestroyed() ? Component : nullptr;
+		return Actor && Actor->OwnsComponent(SelectedComponent) && IsLiveComponent(SelectedComponent) ? SelectedComponent : nullptr;
 	}
 
-	auto CanEditComponent(const DSceneComponent* Component, bool bReadOnly) -> bool
+	auto FTarget::InspectedObject() const -> DObject*
 	{
-		return Component && !bReadOnly && Component->GetCreationMethod() != EComponentCreationMethod::Generated;
+		return (Component.IsNull() ? Actor.GetKey() : Component.GetKey()).ResolveObjectPtr();
+	}
+
+	auto FTarget::SceneComponent() const -> DSceneComponent*
+	{
+		return Cast<DSceneComponent>(Component.ResolveObjectPtr());
+	}
+
+	auto ResolveTarget(const FLevelEditorSelectionSet* Selection, bool bReadOnly) -> FTarget
+	{
+		auto* Actor = Selection ? Selection->GetPrimarySelectedActor() : nullptr;
+		if (!Actor || Actor->IsPendingKill() || !Selection->CanSelectActor(Actor)) return {.bReadOnly = bReadOnly};
+		auto* Component = ResolveSelectedComponent(Actor, Selection->GetSelectedComponent());
+		const bool Generated = Component && Component->GetCreationMethod() == EComponentCreationMethod::Generated;
+		return {.Actor = TObjectKey(Actor), .Component = TObjectKey(Component),
+			.bMultiple = Selection->GetSelectedActors().size() > 1, .bGenerated = Generated, .bReadOnly = bReadOnly || Generated};
 	}
 } // namespace Durin::LevelEditor::DetailsPanelTargeting

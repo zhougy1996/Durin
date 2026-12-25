@@ -101,8 +101,8 @@ namespace Durin::LevelEditor
 			return;
 		}
 
-		auto* Selection = Editor.GetMutableSelectionSet();
-		AActor* Actor = Selection ? Selection->GetPrimarySelectedActor() : nullptr;
+		const auto* Selection = Editor.GetSelectionSet();
+		auto* Actor = DetailsPanelTargeting::ResolveTarget(Selection, Editor.IsReadOnly()).Actor.ResolveObjectPtr();
 		if (Actor == nullptr)
 		{
 			auto* World = Context.GetWorld();
@@ -115,7 +115,6 @@ namespace Durin::LevelEditor
 				return;
 			}
 			PropertyActor = nullptr;
-			if (Selection) Selection->SelectComponent(nullptr);
 			ComponentTree.ResetRenameState();
 			if (Partition)
 			{
@@ -124,7 +123,7 @@ namespace Durin::LevelEditor
 				ImGui::SameLine();
 				if (ImGui::Button(bShowPartitionBudget ? "Grid settings" : "Streaming budgets") && RequestDeactivate())
 					bShowPartitionBudget = !bShowPartitionBudget;
-				DrawReflectedProperties(bShowPartitionBudget ? static_cast<DObject*>(Partition) : Partition->GetRuntimePartition());
+				DrawReflectedProperties(bShowPartitionBudget ? static_cast<DObject*>(Partition) : Partition->GetRuntimePartition(), Editor.IsReadOnly());
 			}
 			else DrawCenteredEmptyState("Select an actor to view its details.");
 			ImGui::End();
@@ -135,21 +134,13 @@ namespace Durin::LevelEditor
 		{
 			if (!RequestDeactivate())
 			{
-				Actor = PropertyActor.Get();
+				ImGui::TextDisabled("The active property preview must be restored before changing selection.");
+				ImGui::End();
+				return;
 			}
-			else
-			{
-				PropertyActor = Actor;
-				Selection->SelectComponent(DetailsPanelTargeting::ResolveDefaultComponent(Actor));
-				ComponentTree.ResetRenameState();
-			}
+			PropertyActor = Actor;
+			ComponentTree.ResetRenameState();
 		}
-		if (!Actor)
-		{
-			ImGui::End();
-			return;
-		}
-		Selection->SelectComponent(DetailsPanelTargeting::ResolveSelectedComponent(Actor, Selection->GetSelectedComponent()));
 
 		if (Editor.IsReadOnly()) ImGui::TextColored(MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Warning), "Runtime values (read-only)");
 		if (Selection->GetSelectedActors().size() > 1)
@@ -211,21 +202,20 @@ namespace Durin::LevelEditor
 			ImGuiChildFlags_AlwaysUseWindowPadding,
 			ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
 		{
-			DObject* InspectedObject = Selection->GetSelectedComponent() ? static_cast<DObject*>(Selection->GetSelectedComponent()) : static_cast<DObject*>(Actor);
-			const bool bGeneratedSelection = Selection->GetSelectedComponent()
-				&& Selection->GetSelectedComponent()->GetCreationMethod() == EComponentCreationMethod::Generated;
-			if (bGeneratedSelection) ImGui::TextDisabled("Generated component diagnostics (read-only)");
-			if (Editor.IsReadOnly() || bGeneratedSelection) ImGui::BeginDisabled();
-			DrawReflectedProperties(InspectedObject);
-			if (Editor.IsReadOnly() || bGeneratedSelection) ImGui::EndDisabled();
+			// Tree input can change the selection during this draw.
+			const auto Target = DetailsPanelTargeting::ResolveTarget(Selection, Editor.IsReadOnly());
+			if (Target.bGenerated) ImGui::TextDisabled("Generated component diagnostics (read-only)");
+			ImGui::BeginDisabled(Target.bReadOnly);
+			DrawReflectedProperties(Target.InspectedObject(), Target.bReadOnly);
+			ImGui::EndDisabled();
 		}
 		ImGui::EndChild();
 		ImGui::End();
 	}
 
-	auto FDetailsPanel::DrawReflectedProperties(DObject* Object) -> void
+	auto FDetailsPanel::DrawReflectedProperties(DObject* Object, bool bReadOnly) -> void
 	{
-		const FPropertyViewContext ViewContext = MakePropertyViewContext();
+		const FPropertyViewContext ViewContext = MakePropertyViewContext(bReadOnly);
 		DetailsView->SetObject(Object);
 		if (!DetailsView->PrepareToDraw(ViewContext))
 		{
@@ -256,20 +246,19 @@ namespace Durin::LevelEditor
 		ImGui::EndChild();
 	}
 
-	auto FDetailsPanel::MakePropertyViewContext() const -> FPropertyViewContext
+	auto FDetailsPanel::MakePropertyViewContext(bool bReadOnly) const -> FPropertyViewContext
 	{
-		const auto* Selection = Editor.GetSelectionSet();
-		const auto* Component = Selection ? Selection->GetSelectedComponent() : nullptr;
 		return {
 			.ReportError = [this](std::string Error) { Editor.ReportEditError(std::move(Error)); },
 			.RevealAsset = AssetActions.RevealAsset,
 			.OpenAsset = AssetActions.OpenAsset,
-			.bReadOnly = Editor.IsReadOnly() || (Component && Component->GetCreationMethod() == EComponentCreationMethod::Generated),
+			.bReadOnly = bReadOnly,
 		};
 	}
 
 	auto FDetailsPanel::RequestDeactivate() -> bool
 	{
-		return DetailsView->FinishActiveEdit(MakePropertyViewContext(), true);
+		const auto Target = DetailsPanelTargeting::ResolveTarget(Editor.GetSelectionSet(), Editor.IsReadOnly());
+		return DetailsView->FinishActiveEdit(MakePropertyViewContext(Target.bReadOnly), true);
 	}
 } // namespace Durin::LevelEditor

@@ -656,7 +656,7 @@ namespace Durin::LevelEditor
 				if (!MonaDetails)
 				{
 					MonaDetails = std::make_shared<FMonaDetails>(*this, PropertyEditor::BuildComponentPropertyRows,
-						[this] { return DetailsPanel && DetailsPanel->RequestDeactivate(); },
+						[this] { return !DetailsPanel || DetailsPanel->RequestDeactivate(); },
 						GetHistoryCommands());
 				}
 				if (auto* History = Context->EditorHost->GetTransactor()) MonaDetails->Open(*History);
