@@ -17,6 +17,7 @@
 #include "Renderers/MeshDrawCommandStats.h"
 #include "PSOPrecacheMaterial.h"
 #include "Renderers/GPUSceneRendering.h"
+#include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/MeshRenderPreparationCommon.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
@@ -61,7 +62,7 @@ namespace Durin::RendererPrivate
 		uint64 IndirectArgsByteOffset = 0;
 		uint64 IndirectArgsByteSize = 0;
 		const FInstanceCullingDrawParams* PassParameters = nullptr;
-		const FRHIUniformBufferRange* DrawUniform = nullptr;
+		std::span<const FRHIUniformBufferRange> SourceUniforms;
 	};
 	struct FMeshDrawCommandSceneArgs
 	{
@@ -104,6 +105,7 @@ namespace Durin::RendererPrivate
 			const FMeshDrawCommandOverrideArgs& Override = {}) const -> bool
 		{
 			if (!Command) return false;
+			if (!Override.SourceUniforms.empty() && (NumSourceDraws != 1 || FirstInstanceInput >= Override.SourceUniforms.size())) return false;
 			// GPU-generated IDs include direct unculled draws and indirect draws.
 			const bool bIndirect = Override.IndirectArgsBuffer != nullptr;
 			if (bIndirect && (!Override.PassParameters || !Command->IndexBuffer
@@ -121,7 +123,7 @@ namespace Durin::RendererPrivate
 					.NumInstances = bIndirect ? std::max(NumInstances, NumSourceDraws) : NumInstances,
 					.InstanceIdUniform = Override.PassParameters
 						? Override.PassParameters->InstanceIds[bIndirect ? FInstanceCullingDrawParams::Visible : InstanceIdStream] : TRDGUniformBufferRef<FInstanceIdShaderParameters>{},
-					.DrawUniform = Override.DrawUniform});
+					.DrawUniform = Override.SourceUniforms.empty() ? nullptr : &Override.SourceUniforms[FirstInstanceInput]});
 		}
 	};
 	// Functional submission result; independent of optional feature statistics.
@@ -134,10 +136,6 @@ namespace Durin::RendererPrivate
 	using FMeshCommandOneFrameArray = std::vector<FVisibleMeshDrawCommand>;
 	// Preparation owns publication and in-place compaction. Recording only borrows spans.
 	RENDERER_API void DispatchPassSetup(FMeshDrawCommandPassSet& Passes);
-	RENDERER_API auto DispatchInstanceSetup(FRDGBuilder& Graph,
-		FMeshDrawCommandPassSet& Resolved,
-		const FGPUSceneDynamicContext& ExpectedContext, bool bAllowDynamicInstancing, uint32 InstanceCount,
-		std::shared_ptr<FInstanceCullingContext> Culling = {}) -> bool;
 	// Append-only frame storage. Each consuming pass retains the allocation once.
 	// Appending must preserve pointers already stored in visible commands.
 	using FDynamicMeshDrawCommandStorage = std::deque<FMeshDrawCommand>;
@@ -145,14 +143,14 @@ namespace Durin::RendererPrivate
 	// The submission keeps GPUScene ranges alive through recording of this pass.
 	struct FParallelMeshDrawCommandPass
 	{
-		explicit FParallelMeshDrawCommandPass(EMeshPipelinePass InPass = EMeshPipelinePass::Forward) : Pass(InPass) {}
+		RENDERER_API explicit FParallelMeshDrawCommandPass(EMeshPipelinePass InPass = EMeshPipelinePass::Forward);
 		FParallelMeshDrawCommandPass(const FParallelMeshDrawCommandPass&) = delete;
 		auto operator=(const FParallelMeshDrawCommandPass&) -> FParallelMeshDrawCommandPass& = delete;
 		auto GetPass() const -> EMeshPipelinePass { return Pass; }
 		// Setup writer only. Local commands and their copies are valid through this pass's recording.
 		RENDERER_API auto GetPipelineStateId(const FGraphicsMinimalPipelineStateInitializer& Value) & -> FGraphicsMinimalPipelineStateId;
 		auto GetPipelineStateSet() const & -> const FGraphicsMinimalPipelineStateSet& { return MinimalPipelineStatePassSet; }
-		~FParallelMeshDrawCommandPass() { WaitForSetupTask(); }
+		RENDERER_API ~FParallelMeshDrawCommandPass();
 		auto GetSetupTask() const -> const Tasks::FTask& { return SetupTask; }
 		void WaitForSetupTask() const { if (SetupTask.IsValid() && !SetupTask.IsCompleted()) require(SetupTask.Wait()); }
 		// Scheduling must never join setup. Completion publishes the compacted command list,
@@ -171,8 +169,12 @@ namespace Durin::RendererPrivate
 		}
 		auto GetInstances() const -> std::span<const FMeshDrawInstance> { WaitForSetupTask(); return Instances; }
 		RENDERER_API void DispatchPassSetup(uint32 NumDynamicElements = 0, TMoveOnlyFunction<void()> Generate = {});
-		void DispatchInstanceSetup(FRDGBuilder& Graph, const FGPUSceneDynamicContext* Context, bool bMerge,
-			uint32 InstanceCount, std::shared_ptr<FInstanceCullingContext> Culling);
+		RENDERER_API auto DispatchInstanceSetup(FRDGBuilder& Graph, FGPUSceneDynamicContext& Submission,
+			bool bMerge, uint32 InstanceCount) -> bool;
+		RENDERER_API auto DispatchInstanceSetup(FRDGBuilder& Graph, FGPUSceneDynamicContext& Submission,
+			bool bMerge, uint32 InstanceCount, std::unique_ptr<FInstanceCullingContext>&& Culling) -> bool;
+		// The graph author supplies the destination once, after any generated batch is sealed.
+		RENDERER_API auto BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingDrawParams& Output) -> bool;
 		void ReservePassInputs(size_t Count)
 		{
 			require(!SetupTask.IsValid() && !bFinalized);
@@ -183,8 +185,8 @@ namespace Durin::RendererPrivate
 		auto GetBasePassRange(EMeshBasePass Bucket) const -> FMeshDrawCommandRun { WaitForSetupTask(); return BasePassRanges[static_cast<uint32>(Bucket)]; }
 		RENDERER_API auto AddCachedMeshDrawCommand(const FMeshDrawCommand& Command,
 			std::optional<std::array<float, 3>> Bias, uint32 FirstInstanceInput = 0, int32 StateBucketId = INDEX_NONE) -> void;
-		auto GetInstanceCullingContext() -> FInstanceCullingContext* { return InstanceCullingContext.get(); }
-		auto GetInstanceCullingContext() const -> const FInstanceCullingContext* { return InstanceCullingContext.get(); }
+		auto GetInstanceCullingContext() -> FInstanceCullingContext& { require(InstanceCullingContext); return *InstanceCullingContext; }
+		auto GetInstanceCullingContext() const -> const FInstanceCullingContext& { require(InstanceCullingContext); return *InstanceCullingContext; }
 		RENDERER_API auto Draw(FRHICommandList& Commands, const FMeshDrawCommandOverrideArgs& OverrideArgs = {},
 			FMeshDrawCommandStateCache* Cache = nullptr, FMeshDrawCommandPassStats* Statistics = nullptr) const -> FMeshDrawCommandPassResult;
 		RENDERER_API auto Draw(FRHICommandList& Commands, uint32 StartIndex, uint32 NumMeshDrawCommands,
@@ -204,9 +206,10 @@ namespace Durin::RendererPrivate
 		friend class FMeshPassProcessor;
 		FGraphicsMinimalPipelineStateSet MinimalPipelineStatePassSet;
 		friend struct FMeshDrawCommandPassTestAccess;
-		friend struct Durin::FMeshDrawCommandPassSet;
 		friend class Durin::FInstanceCullingContext;
 		Tasks::FTask SetupTask;
+		FGPUSceneDynamicContext* PendingSubmission = nullptr;
+		const FRDGBuilder* SetupGraph = nullptr;
 		std::vector<uint32> DirectIds;
 		bool bValidIds = true;
 		uint32 MaxNumDraws = 0;
@@ -217,7 +220,7 @@ namespace Durin::RendererPrivate
 		std::array<FMeshDrawCommandRun, 3> BasePassRanges{};
 		bool bFinalized = false;
 		EMeshPipelinePass Pass;
-		std::shared_ptr<FInstanceCullingContext> InstanceCullingContext;
+		std::unique_ptr<FInstanceCullingContext> InstanceCullingContext;
 	};
 
 	struct FMeshDrawCommandBuildInput

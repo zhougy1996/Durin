@@ -7,7 +7,6 @@
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/ForwardLighting.h"
-#include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/SingleLayerWaterRendering.h"
@@ -54,7 +53,6 @@ namespace Durin
 	{
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer;
 		FPreparedPostProcess PostProcess;
-		FInstanceCullingDrawParams ReceiverInstanceCulling;
 		std::optional<EGroundTruthAmbientOcclusionQuality> AmbientOcclusion;
 		std::shared_ptr<const FPreparedContactShadow> ContactShadow;
 		FPreparedVolumetricCloudPasses VolumetricCloudPasses;

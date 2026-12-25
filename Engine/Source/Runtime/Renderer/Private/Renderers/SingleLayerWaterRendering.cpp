@@ -188,25 +188,23 @@ namespace Durin
 		return true;
 	}
 
-	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FViewInfo& View,
+	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
 		const FFullscreenGeometryResources& Geometry, FSceneTextureExtent Extent) -> bool
 	{
 		using namespace RendererPrivate;
 		const auto& Base = View.SceneColorOutput;
-		const auto& Resolved = View.Resolved.Scene;
+		auto& Resolved = View.Resolved.Scene;
 		const auto& Shared = View.GraphResources;
-		const auto& Meshes = Resolved.Receiver;
-		const auto& Draws = Meshes.Get(EMeshPipelinePass::SingleLayerWater);
-		const auto& DepthDraws = Meshes.Get(EMeshPipelinePass::SingleLayerWaterDepth);
 		if (!Resolved.WaterSnapshot) return true;
 
-		// Preparation can see pending candidates. Resolve both ID streams at the water
-		// consumer before declaring snapshot textures. Either pass needs the full attachment chain.
+		// Either water pass needs the full attachment chain.
+		auto* DepthDraws = Resolved.Receiver.Find(EMeshPipelinePass::SingleLayerWaterDepth);
+		auto* Draws = Resolved.Receiver.Find(EMeshPipelinePass::SingleLayerWater);
 		auto Depth = Graph.AllocParameters<FWaterDepthParameters>();
 		auto Shading = Graph.AllocParameters<FWaterShadingParameters>();
-		if (!Meshes.UploadInstanceIds(Graph, EMeshPipelinePass::SingleLayerWaterDepth, Depth->InstanceCulling)
-			|| !Meshes.UploadInstanceIds(Graph, EMeshPipelinePass::SingleLayerWater, Shading->InstanceCulling)) return false;
-		if (Draws.GetMeshDrawCommands().empty() && DepthDraws.GetMeshDrawCommands().empty()) return true;
+		if (DepthDraws && !DepthDraws->BuildRenderingCommands(Graph, Depth->InstanceCulling)) return false;
+		if (Draws && !Draws->BuildRenderingCommands(Graph, Shading->InstanceCulling)) return false;
+		if ((!Draws || Draws->GetMeshDrawCommands().empty()) && (!DepthDraws || DepthDraws->GetMeshDrawCommands().empty())) return true;
 
 		auto Texture = [&](const char* Name, EPixelFormat Format) {
 			return Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(Name, Extent.Width, Extent.Height, Format)
@@ -231,11 +229,9 @@ namespace Durin
 		Depth->RenderTargets.DepthStencil = {Base.Depth, DepthRange};
 		Depth->RenderTargets[0] = {Coverage, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		(void)Graph.AddRasterPass(RDG_EVENT_NAME("Water.NearestDepth"), Depth,
-			[&View, &DepthDraws](FRHICommandListImmediate& Commands, const FWaterDepthParameters& P) {
+			[&View, DepthDraws](FRHICommandListImmediate& Commands, const FWaterDepthParameters& P) {
 				SetWaterViewRect(Commands, View);
-				FMeshDrawCommandStateCache Cache;
-				for (const auto& Draw : DepthDraws.GetMeshDrawCommands())
-					(void)Draw.SubmitDraw(Commands, DepthDraws.GetPipelineStateSet(), &Cache, {.PassParameters = &P.InstanceCulling});
+				if (DepthDraws) (void)DepthDraws->Draw(Commands, {.PassParameters = &P.InstanceCulling});
 			});
 
 		Shading->View = View.GetShaderParameters();
@@ -254,11 +250,9 @@ namespace Durin
 		Shading->RenderTargets[1] = {NormalRoughness, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		Shading->RenderTargets[2] = {SpecularF0, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		(void)Graph.AddRasterPass(RDG_EVENT_NAME("Water.Shading"), Shading,
-			[&View, &Draws](FRHICommandListImmediate& Commands, const FWaterShadingParameters& P) {
+			[&View, Draws](FRHICommandListImmediate& Commands, const FWaterShadingParameters& P) {
 				SetWaterViewRect(Commands, View);
-				FMeshDrawCommandStateCache Cache;
-				for (const auto& Draw : Draws.GetMeshDrawCommands())
-					(void)Draw.SubmitDraw(Commands, Draws.GetPipelineStateSet(), &Cache, {.PassParameters = &P.InstanceCulling});
+				if (Draws) (void)Draws->Draw(Commands, {.PassParameters = &P.InstanceCulling});
 			});
 		const auto& Environment = Shared.Environment;
 		if (!Resolved.WaterReflection || !Environment.EnvironmentSampler || !Environment.EnvironmentPrefiltered

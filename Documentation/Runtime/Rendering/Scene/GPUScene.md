@@ -219,8 +219,12 @@ through recording. GPU synchronization orders later writes to reused slots.
 GPUScene identity against the scene uniform source and retains no submission
 or borrowed payload pointers. All sources must come from the same submission.
 Each raster pass binds the common `Scene` uniform.
-`FMeshDrawCommandPassSet::UploadInstanceIds` waits for just the mesh passes
-that raster pass records and fills its direct stream. The same parameters
+Each raster consumer supplies its own RDG parameters to
+`FParallelMeshDrawCommandPass::BuildRenderingCommands`. The mesh pass
+waits for its setup and consumes its direct IDs once. It borrows the
+submission until this upload or abandonment. A foreign graph, a duplicate
+build or a generated stream whose phase is still open fails construction.
+A failed precondition leaves the destination untouched. The same parameters
 retain any GPU ID and indirect argument buffers. Each command selects either
 `Direct` (CPU) or `Visible` (GPU). Both streams use the same shader slot.
 A direct draw can use either stream. An indirect draw always uses the GPU
@@ -520,13 +524,20 @@ as a prerequisite and validates the uploaded instance capacity. RDG drains
 these scene readers on abandonment. Each pass drains its own ordering work
 before destruction.
 
-`FInstanceCullingManager::BuildRenderingCommands` consumes Forward or GBuffer setup
-before base pass authoring and shadow depth setup during lighting.
-Each phase consumes registrations in family order. Resource presence and
-capacity depend on the final stream selection, so declaration waits for that
-phase's setup, including later views in the phase. It never polls peers.
-The graph joins packing tasks at resource resolution before uploads and
-exact ranges resolve.
+`FInstanceCullingManager::RegisterPass` records only GPU participants,
+their telemetry and queue policy. Registration leaves setup running.
+`SealPhase` closes the receiver phase before base passes and the shadow
+phase before lighting. Each phase joins only its registered participants
+in family order. Exact candidate, item and argument counts determine which
+contexts fit together under the device limits. The manager rejects repeat
+registration, registration after sealing and a second seal. Empty phases
+create no compute work.
+
+Sealing declares shared graph buffers and publishes per-pass range handles.
+The graph joins packing at resource resolution before evaluating sizes,
+uploads and byte intervals. The consuming mesh pass binds those handles
+into its own raster parameters. Direct-only passes can build independently
+of phase sealing. No setup or batch record stores a raster destination.
 Forward sky owns a separate raster pass and direct ID stream when present.
 It clears or loads the attachments first. Forward then loads them and uses
 its own receiver parameters. Without sky, Forward owns the first load action.
@@ -592,10 +603,19 @@ ranges after compaction. Groups never cross base-pass buckets. Each
 indirect group keeps its argument index and source count. Submission rejects an
 undispatched indirect group without drawing its leader as a direct command.
 
-`FParallelMeshDrawCommandPass::Draw` traverses pass commands and delegates to its
-owned culling context when present. A rejected command does not suppress later commands.
-Sorted translucency preserves the order established by pass setup. Draw is serial within the supplied
-command list; independent worker shadow recording owns separate lists.
+Every nonempty `FParallelMeshDrawCommandPass::Draw` delegates its final
+range to `FInstanceCullingContext::SubmitDrawCommands`. A direct command
+clears indirect overrides and keeps the instance byte offset and pass
+parameters. It can use ordered CPU IDs or generated IDs. Both generated
+streams and indirect arguments require a successful dispatch. A rejected
+command contributes every represented source to the rejection count and
+leaves later commands eligible. Sorted translucency preserves setup order.
+Independent shadow workers record into separate command lists.
+
+Water depth and shading use the same entry point. Hit Proxy supplies a
+request-owned span of uniform ranges indexed by `FirstInstanceInput`.
+Each picking command must resolve exactly one source. The range stays
+outside the retained command. Overlay geometry records separately.
 
 Views of the same GPUScene in a family graph share one
 immutable scene uniform buffer through `SceneUniforms.GetBuffer(GraphBuilder)`.
@@ -652,9 +672,22 @@ See [buffer readback](../RHI/RHIResourceViewsAndTransfers.md#asynchronous-gpu-bu
 
 ## Instance Culling Contexts
 
-`FInstanceCullingSetup` borrows the family options, GPUScene submission and
-manager during setup. Forward, GBuffer and ShadowDepth use the same checks
-for indirect draw support and compute resources before creating a pass context.
+The renderer validates each receiver or cascade set against the current
+GPUScene submission before scheduling its entries. Each
+`FParallelMeshDrawCommandPass::DispatchInstanceSetup` schedules only its
+own continuation. It rejects a context for a different pass and rejects
+repeat dispatch even while ordering is pending. Scheduling and task
+completion have separate states.
+
+`FInstanceCullingSetup::AdmitPass` borrows the manager and family options.
+Only the primary Forward, GBuffer or ShadowDepth pass is considered for
+deferred GPU batching. An empty GBuffer still accounts for the view.
+Other entries prepare independent direct streams. Standalone capture and
+picking dispatch their own pass with merging disabled. Every scheduled entry exclusively
+owns its context. Successful dispatch moves ownership into the pass.
+Rejection of a mismatched pass or graph leaves the caller's context intact.
+Only generated IDs need a command-to-argument mapping and RDG work record.
+Admission checks indirect draw support and compute resources first.
 Disabling `bEnableIndirectDraws` forces direct submission even when GPU
 visibility was requested. When these checks fail,
 draw setup generates CPU IDs for the admitted draws. The render graph consumes
@@ -750,7 +783,7 @@ arguments without visibility tests. Ordinary shadow depth keeps
 CPU caster selection and uses unculled instance setup. Shadow shaders
 that read the mask from scene data can have an empty fragment parameter
 layout and still use this path. Indirect setup encodes a dense draw as
-one contiguous input range. Without an indirect context or when admission
+one contiguous input range. With direct-only transport or when admission
 exceeds capacity, direct submission expands the same dense or sparse
 selection in final command order. Prepared triangle totals
 include each represented instance.
@@ -760,11 +793,32 @@ The manager borrows its graph, the renderer's `SceneUniforms` and the graph's
 compute resources. During `EndInitViews`, all family uploads are queued before
 `GPUScene.GetShaderParameters(Graph)` supplies the family scene parameters.
 Draw setup registers receiver views and directional shadow caster views.
-The selected mesh pass receives the context. Other passes in the same set
-use ordered direct IDs.
+Only the selected mesh pass can generate IDs on the GPU. Other passes
+use ordered direct IDs in their own contexts. Setup reads immutable source
+metadata when deciding which draws need indirect arguments. The context
+freezes visibility observation before batch registration. Allocation of
+a copyable argument buffer and GBuffer readback use this same decision.
 Each cascade uses its own context with visibility tests disabled. The existing
 CPU caster selection, winding, LOD and depth bias determine the shadow draws.
-Graph passes retain their culling contexts through recording.
+The pass owns its final command mapping through the last serial or parallel
+draw reader. Its destructor joins setup. The recording owner joins workers
+before releasing the pass, including abandoned command lists. A context
+using generated data is valid for recording only within the creating graph.
+
+RDG allocates each immutable view separately. Appending another view can
+relocate the pointer table without moving worker inputs. The context
+snapshots the scene uniform binding and device limits before scheduling.
+The setup task borrows the submission and writes one graph work record.
+The manager releases its pass borrow at phase sealing. Only the raster
+consumer supplies the destination during graph authoring.
+After setup joins, merged packing, buffer ranges and dispatch depend on
+the graph work record alone for instance data. Deferred deletion can
+destroy that record without touching a pass or manager.
+
+The GBuffer copy pass borrows the graph result and waits for draw recording
+before publishing feedback. It copies expected arguments into the query.
+Once recorded, the query may outlive the graph and the view. Only the RHI
+readback and query data are needed to resolve counts.
 Setup validates scene IDs and uses the same bucket boundaries as CPU
 instancing. An eligible unbucketed draw receives its own indirect argument.
 Dense or sparse ISM ranges within that draw share the argument. Intervening
@@ -775,8 +829,9 @@ different GPUScene are ineligible. Capacity statistics use the three scene
 SRV byte ranges. Every dispatch reads the family graph's instance SRV,
 including the current graph's pending update during buffer growth.
 
-Forward, GBuffer and ShadowDepth queue their admitted contexts during family
-graph setup and record dispatch statistics independently.
+Forward, GBuffer and ShadowDepth register generated work during family
+setup and record dispatch statistics independently. Cascade consumers
+prepare all ID streams before opening the shared shadow timing interval.
 The manager groups consecutive nonempty contexts with the same scene snapshot,
 queue policy and visibility mode. Empty contexts declare no compute resources.
 Each context retains its 65,536-slot limit. Batch totals use 64-bit arithmetic
@@ -794,7 +849,7 @@ Draw offsets are relative to the receiver or cascade slice. With visibility test
 fills indirect instance counts from the admitted ranges and sets the visibility
 candidate count to zero. The shader writes both intervals in order.
 
-Each setup task owns its `FInstanceCullingLoadBalancer`. It reserves
+Each setup task exclusively writes its graph-owned `FInstanceCullingLoadBalancer`. It reserves
 storage using admitted instance and sparse run counts, bounded by
 candidate, byte and storage limits. The builder fills 64-lane batches
 in draw order. It splits long ranges at batch boundaries and coalesces

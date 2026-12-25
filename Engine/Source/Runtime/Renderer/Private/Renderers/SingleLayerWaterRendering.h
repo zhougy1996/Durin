@@ -20,6 +20,6 @@ namespace Durin
 		FResolvedSceneResources& Resolved,
 		bool bEnableReflections) -> bool;
 
-	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FViewInfo& View,
+	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
 		const FFullscreenGeometryResources& Geometry, FSceneTextureExtent Extent) -> bool;
 }

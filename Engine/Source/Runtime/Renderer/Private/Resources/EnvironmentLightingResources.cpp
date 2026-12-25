@@ -150,14 +150,17 @@ namespace Durin
             for (auto& Face : Faces)
             {
                 auto& Resolved = Face.Resolved;
-                if (!RendererPrivate::DispatchInstanceSetup(Graph, Resolved, Dynamic, false, SceneUniformBuffer->GPUSceneNumAllocatedInstances)) return {};
+                if (!Resolved.GPUSceneView.MatchesSubmission(Dynamic)) return {};
+                const auto& Sky = Resolved.Entries[static_cast<size_t>(RendererPrivate::EMeshPipelinePass::Sky)];
+                if (Sky && !Sky->DispatchInstanceSetup(Graph, Dynamic, false, SceneUniformBuffer->GPUSceneNumAllocatedInstances)) return {};
             }
             // Transfer lists must be queued before the timing scope spanning all six faces.
             for (auto& Face : Faces)
             {
                 Face.Parameters = Graph.AllocParameters<FSkyMeshCaptureParameters>();
                 Face.Parameters->InstanceCulling.Scene = SceneUniformBuffer;
-                if (!Face.Resolved.UploadInstanceIds(Graph, RendererPrivate::EMeshPipelinePass::Sky, Face.Parameters->InstanceCulling)) return {};
+                if (auto* Sky = Face.Resolved.Find(RendererPrivate::EMeshPipelinePass::Sky);
+                    Sky && !Sky->BuildRenderingCommands(Graph, Face.Parameters->InstanceCulling)) return {};
             }
             if (Query)
                 Graph.AddPass(RDG_EVENT_NAME("Sky.MeshCapture.BeginTiming"), ERDGPassType::Graphics,

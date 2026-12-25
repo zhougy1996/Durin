@@ -22,6 +22,7 @@
 #include "Renderers/GPUSceneRendering.h"
 #include "Renderers/InstanceCulling.h"
 #include "Renderers/ViewRenderTelemetry.h"
+#include "SceneView.h"
 #include "Renderers/GraphicsMinimalPipelineState.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
@@ -45,8 +46,14 @@ namespace Durin::RendererPrivate
 {
     struct FMeshDrawCommandPassTestAccess
     {
+        static_assert(std::is_same_v<decltype(FParallelMeshDrawCommandPass::InstanceCullingContext),
+            std::unique_ptr<FInstanceCullingContext>>);
         static auto SetCommands(FParallelMeshDrawCommandPass& Pass, FMeshCommandOneFrameArray Commands) -> void
-        { Pass.VisibleMeshDrawCommands = std::move(Commands); Pass.bFinalized = true; }
+        {
+            Pass.VisibleMeshDrawCommands = std::move(Commands);
+            Pass.InstanceCullingContext = std::make_unique<FInstanceCullingContext>(Pass.GetPass());
+            Pass.bFinalized = true;
+        }
 
         static void DelaySetup(FParallelMeshDrawCommandPass& Pass, const Tasks::FTaskEvent& Gate)
         {
@@ -79,6 +86,12 @@ namespace
 		class FGPUSceneRecordingContext : public IRHICommandContext, public IRHICommandSubmission
 		{
 		public:
+            std::shared_ptr<RHIPrivate::FReadbackState> PendingReadback;
+            auto RHIEnqueueBufferReadback(FRHIBuffer*, uint32, uint32, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override
+            {
+                ASSERT_FALSE(PendingReadback);
+                PendingReadback = std::move(Request);
+            }
             std::vector<std::string> RasterOperations;
             uint64 WrittenBytes = 0;
             FRHIGPUQueueTimeline Timeline{FRHIQueueId{}};
@@ -222,11 +235,12 @@ namespace
 				Capabilities.bSupportsIndirectDispatch = true;
 				PublishCapabilities(Capabilities);
 			}
-            void SetCullingLimits(uint32 Groups, uint32 Bytes)
+            void SetCullingLimits(uint32 Groups, uint32 Bytes, bool bIndirectDraw = true)
             {
                 auto Caps = *RHIGetCapabilities();
                 Caps.MaxComputeWorkGroupCount[0] = Groups;
                 Caps.MaxStorageBufferRange = Bytes;
+                Caps.bSupportsIndirectDraw = bIndirectDraw;
                 ClearCapabilities();
                 PublishCapabilities(Caps);
             }
@@ -274,8 +288,10 @@ namespace
 				++ShaderCreationCount;
 				return MakeRefCount<FRHIShader>(Desc);
 			}
+			bool bFailIndirectAllocation = false;
 			auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc& Desc) noexcept -> FBufferRHIRef override
 			{
+				if (bFailIndirectAllocation && EnumHasAnyFlags(Desc.Usage, EBufferUsageFlags::DrawIndirect)) return {};
 				return MakeRefCount<FSceneBuffer>(Desc);
 			}
 		private:
@@ -1444,42 +1460,46 @@ namespace
 			auto& IndirectDepth = Admitted.Get(Type);
 			IndirectDepth.AddCachedMeshDrawCommand(ShadowCommand, {}, IndirectDepth.AddInstance({
 				.SceneData = Data, .Metadata = Metadata}));
-			ASSERT_TRUE(SetupMeshDrawCommands(SetupGraph, Admitted, Context, false, 4, Indirect));
+			ASSERT_TRUE(SetupMeshDrawCommands(SetupGraph, Admitted, Context, false, 4, std::move(Indirect)));
 			IndirectDepth.WaitForSetupTask();
-			ASSERT_EQ(Indirect->GetArguments().size(), 1u);
-			const auto& Args = Indirect->GetArguments().front();
+			ASSERT_EQ(IndirectDepth.GetInstanceCullingContext().GetArguments().size(), 1u);
+			const auto& Args = IndirectDepth.GetInstanceCullingContext().GetArguments().front();
 			EXPECT_EQ(Args.InstanceCount, 3u);
 			EXPECT_EQ(Args.FirstIndex, Geometry.FirstIndex);
 			EXPECT_EQ(Args.VertexOffset, Geometry.VertexOffset);
 			EXPECT_EQ(Args.IndexCount, Geometry.IndexCount);
 			std::vector<uint32> IndirectIds;
-			for (const auto& Item : Indirect->GetLoadBalancer().GetItems())
+			for (const auto& Item : IndirectDepth.GetInstanceCullingContext().GetLoadBalancer().GetItems())
 				for (uint32 I = 0; I < Item.GetNumInstances(); ++I)
 					IndirectIds.push_back(Item.GetInstanceDataOffset() + I);
 			std::array<FBufferRHIRef, 2> ShadowExtracted;
-			for (const bool WithContext : {false, true})
+			for (const bool WithGeneratedIds : {false, true})
 			{
 				auto& Draws = *SetupGraph.AllocObject<FMeshDrawCommandPassSet>();
 				Draws.GPUSceneView = Resolved.GPUSceneView;
 				auto& Depth = Draws.Get(Type);
 				Depth.AddCachedMeshDrawCommand(ShadowCommand, {}, Depth.AddInstance({
 					.SceneData = Data, .Metadata = Metadata}));
-				auto Plan = WithContext ? Manager.CreateContext(Manager.RegisterView(FSceneView{}), Type, false) : nullptr;
-				ASSERT_TRUE(SetupMeshDrawCommands(SetupGraph, Draws, Context, true, 4, Plan));
+				auto Plan = WithGeneratedIds ? Manager.CreateContext(Manager.RegisterView(FSceneView{}), Type, false) : nullptr;
+				ASSERT_TRUE(SetupMeshDrawCommands(SetupGraph, Draws, Context, true, 4, std::move(Plan)));
 				FInstanceCullingTelemetry Stats;
 				FInstanceCullingDrawParams Shadow;
-				Manager.AddBatch(Draws, Type, Stats, Shadow, false, false);
-				ASSERT_TRUE(Manager.BuildRenderingCommands(Type));
-				EXPECT_EQ(Stats.GPUCullingOverflowCandidates, WithContext ? 3u : 0u);
+				if (WithGeneratedIds)
+				{
+					ASSERT_TRUE(Manager.RegisterPass(Depth, Stats, false));
+					ASSERT_TRUE(Manager.SealPhase(Type));
+				}
+				ASSERT_TRUE(Depth.BuildRenderingCommands(SetupGraph, Shadow));
+				EXPECT_EQ(Stats.GPUCullingOverflowCandidates, WithGeneratedIds ? 3u : 0u);
 				EXPECT_FALSE(Shadow.DrawIndirectArgsBuffer.GetBuffer());
 				ASSERT_TRUE(Shadow.InstanceIds[Shadow.Direct].operator->());
 				ASSERT_EQ(Depth.GetMeshDrawCommands().size(), 1u);
 				EXPECT_EQ(Depth.GetMeshDrawCommands().front().NumInstances, 3u);
 				SetupGraph.QueueBufferExtraction(Shadow.InstanceIds[Shadow.Direct]->GPUSceneInstanceIds->GetBuffer(),
-					&ShadowExtracted[WithContext], ERHIAccess::GraphicsShaderRead);
+					&ShadowExtracted[WithGeneratedIds], ERHIAccess::GraphicsShaderRead);
 			}
 			FInstanceCullingDrawParams Params;
-			ASSERT_TRUE(Resolved.UploadInstanceIds(SetupGraph, Pass.GetPass(), Params));
+			ASSERT_TRUE(Pass.BuildRenderingCommands(SetupGraph, Params));
 			ASSERT_TRUE(Params.InstanceIds[Params.Direct].operator->());
 			EXPECT_TRUE(Pass.GetSetupTask().IsValid());
 			EXPECT_TRUE(Pass.GetSetupTask().IsCompleted());
@@ -1530,6 +1550,41 @@ namespace
             FGPUSceneView View;
             EXPECT_FALSE(View.Bind(Context, Revision));
             ASSERT_TRUE(View.Bind(Context, Context.GetGPUScene().GetPersistentRevision()));
+        });
+        FlushRenderingCommands();
+    }
+
+    TEST_F(FGPUSceneTests, DirectPassAdmissionDistinguishesPolicyCapabilitiesAndMissingShader)
+    {
+        using namespace RendererPrivate;
+        EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
+            FInstanceCullingResources Resources;
+            FParallelMeshDrawCommandPass Pass(EMeshPipelinePass::GBuffer);
+            auto Admit = [&](bool Indirect, bool Supported) {
+                RHI.SetCullingLimits(65535, 128u << 20, Supported);
+                FSceneUniformBuffer SceneUniforms;
+                FRDGBuilder Graph;
+                FInstanceCullingManager Manager(Graph, SceneUniforms, Resources);
+                FSceneViewRenderOptions Options;
+                Options.bEnableIndirectDraws = Indirect;
+                Options.bEnableGPUCulling = true;
+                FInstanceCullingTelemetry Stats;
+                const FInstanceCullingSetup Setup{Manager, Options, true};
+                const auto Context = Setup.AdmitPass(Pass, Manager.RegisterView(FSceneView{}), Stats);
+                EXPECT_FALSE(Context->UsesGeneratedIds());
+                EXPECT_FALSE(Context->IsCullingEnabled());
+                EXPECT_FALSE(Context->ObservesVisibility());
+                EXPECT_TRUE(Context->GetArguments().empty());
+                EXPECT_EQ(Context->GetCullingBufferBytes(), 0u);
+                EXPECT_EQ(Stats.GPUCullingRequestedViews, 1u);
+                EXPECT_EQ(Stats.GPUCullingUnsupportedViews, Indirect && !Supported ? 1u : 0u);
+                EXPECT_EQ(Stats.GPUCullingResourcesUnavailableViews, Indirect && Supported ? 1u : 0u);
+                EXPECT_EQ(Stats.GPUCullingDispatchFailureViews, 0u);
+            };
+            // This contract fixture publishes no global compute shader.
+            Admit(false, false);
+            Admit(true, false);
+            Admit(true, true);
         });
         FlushRenderingCommands();
     }
@@ -2014,32 +2069,44 @@ namespace
             Parent.SwitchPipeline(ERHIPipeline::Graphics);
             Parent.BeginRenderPass({}, "AbandonedGroup");
             const auto Before = Parent.WaitAndGetNumRecordedCommands();
-            Tasks::FTask Recording;
-            std::weak_ptr<const FPipelineLayoutDesc> Layout;
-            struct FAbort {};
-            try
+            for (const bool Observe : {false, true})
             {
-                FParallelMeshDrawCommandPass Pass;
-                AddTestMeshDrawCommand(Pass, {}, {{.VertexDeclaration = new FTestMeshDeclaration,
-                    .PipelineLayout = std::make_shared<const FPipelineLayoutDesc>()}}, 0);
-                const auto* Draw = Pass.GetMeshDrawCommands().front().Command;
-                Layout = Draw->CachedPipelineId.Resolve(&Pass.GetPipelineStateSet())->PipelineLayout;
-                FParallelCommandListSet Set(FSceneView{}, Parent);
-                Tasks::FTaskEvent Gate("Mesh.Unwind");
-                Set.Prerequisites.push_back(Tasks::Launch("Mesh.DelayReader", [] {}, Tasks::Prerequisites(Gate)));
-                Recording = Set.NewParallelCommandList("Test.AbandonedDraw", [Draw, &Layout, &Pass](FRHISubCommandList& Child) {
-                    EXPECT_FALSE(Layout.expired());
-                    EXPECT_EQ(Draw->CachedPipelineId.Resolve(&Pass.GetPipelineStateSet())->PipelineLayout, Layout.lock());
-                    Child.FinishRecording();
-                });
-                EXPECT_FALSE(Recording.IsCompleted());
-                Gate.Trigger();
-                throw FAbort{};
+                Tasks::FTask Recording;
+                std::weak_ptr<const FPipelineLayoutDesc> Layout;
+                struct FAbort {};
+                try
+                {
+                    FGPUSceneDynamicContext Submission;
+                    FSceneUniformBuffer Uniforms;
+                    FInstanceCullingResources Resources;
+                    FRDGBuilder Graph;
+                    FInstanceCullingManager Manager(Graph, Uniforms, Resources);
+                    FParallelMeshDrawCommandPass Pass(EMeshPipelinePass::GBuffer);
+                    AddTestMeshDrawCommand(Pass, {}, {{.VertexDeclaration = new FTestMeshDeclaration,
+                        .PipelineLayout = std::make_shared<const FPipelineLayoutDesc>()}}, Pass.AddInstance({.SceneData = {0}}));
+                    Pass.DispatchPassSetup();
+                    ASSERT_TRUE(Pass.DispatchInstanceSetup(Graph, Submission, false, 1,
+                        Manager.CreateContext(Manager.RegisterView(FSceneView{}), Pass.GetPass(), true, Observe)));
+                    const auto* Draw = Pass.GetMeshDrawCommands().front().Command;
+                    Layout = Draw->CachedPipelineId.Resolve(&Pass.GetPipelineStateSet())->PipelineLayout;
+                    FParallelCommandListSet Set(FSceneView{}, Parent);
+                    Tasks::FTaskEvent Gate("Mesh.Unwind");
+                    Set.Prerequisites.push_back(Tasks::Launch("Mesh.DelayReader", [] {}, Tasks::Prerequisites(Gate)));
+                    Recording = Set.NewParallelCommandList("Test.AbandonedDraw", [Draw, &Layout, &Pass, Observe](FRHISubCommandList& Child) {
+                        EXPECT_FALSE(Layout.expired());
+                        EXPECT_EQ(Pass.GetInstanceCullingContext().ObservesVisibility(), Observe);
+                        EXPECT_EQ(Draw->CachedPipelineId.Resolve(&Pass.GetPipelineStateSet())->PipelineLayout, Layout.lock());
+                        Child.FinishRecording();
+                    });
+                    EXPECT_FALSE(Recording.IsCompleted());
+                    Gate.Trigger();
+                    throw FAbort{};
+                }
+                catch (const FAbort&) {}
+                EXPECT_TRUE(Recording.IsCompleted());
+                EXPECT_TRUE(Layout.expired());
+                EXPECT_EQ(Parent.WaitAndGetNumRecordedCommands(), Before);
             }
-            catch (const FAbort&) {}
-            EXPECT_TRUE(Recording.IsCompleted());
-            EXPECT_TRUE(Layout.expired());
-            EXPECT_EQ(Parent.WaitAndGetNumRecordedCommands(), Before);
             Parent.EndRenderPass();
             SubmitRecordedPass(std::move(Parent));
         });
@@ -2388,6 +2455,8 @@ namespace
 			FMeshDrawCommand Command;
 			Command.CachedPipelineId = Pipeline.GetId();
 			Command.bFinalized = Command.bCached = true;
+			FGPUSceneDynamicContext Submission;
+			FRDGBuilder Graph;
 			FParallelMeshDrawCommandPass Pass, Empty;
 			Pass.AddCachedMeshDrawCommand(Command, {}, Pass.AddInstance({.SceneData = {0}, .Metadata = {.BasePass = EMeshBasePass::Translucent}}));
 			Tasks::FTaskEvent Gate("Test.ReleaseDynamicGeneration");
@@ -2396,8 +2465,13 @@ namespace
 				Dynamic.bCached = false;
 				AddTestMeshDrawCommand(Pass, Dynamic, State, Pass.AddInstance({.SceneData = {1}}));
 			});
+			// A second dispatch must fail even while generation blocks the first continuation.
+			EXPECT_TRUE(Pass.DispatchInstanceSetup(Graph, Submission, false, 2));
+			EXPECT_FALSE(Pass.DispatchInstanceSetup(Graph, Submission, true, 2));
 			Empty.DispatchPassSetup(1, [] {});
+			EXPECT_TRUE(Empty.DispatchInstanceSetup(Graph, Submission, false, 2));
 			Empty.WaitForSetupTask();
+			EXPECT_FALSE(Empty.DispatchInstanceSetup(Graph, Submission, false, 2));
 			EXPECT_EQ(Empty.GetMaxNumDraws(), 0u);
 			EXPECT_FALSE(Pass.GetSetupTask().IsCompleted());
 			EXPECT_EQ(Pass.GetMaxNumDraws(), 3u);
@@ -2429,29 +2503,51 @@ namespace
 			FRDGBuilder Graph;
 			FInstanceCullingManager Manager(Graph, SceneUniforms, Resources);
 			Tasks::FTaskEvent LastReceiver("Test.LastReceiver"), LastCascade("Test.LastCascade");
-			// Hold completion at the consumer boundary, including the direct-only
-			// case where no compute dispatch can explain a phase dependency.
+			// Hold completion at the consumer boundary, even if setup later admits no GPU work.
 			auto Register = [&](FMeshDrawCommandPassSet& Draws, EMeshPipelinePass Type,
-				FInstanceCullingDrawParams& Output, const Tasks::FTaskEvent* Gate) {
+				const Tasks::FTaskEvent* Gate) {
 				ASSERT_TRUE(Draws.GPUSceneView.Bind(Submission, 0));
 				auto& Pass = Draws.Get(Type);
 				Pass.AddCachedMeshDrawCommand(Command, {}, Pass.AddInstance({.SceneData = {0}}));
-				ASSERT_TRUE(SetupMeshDrawCommands(Graph, Draws, Submission, false, 1));
+				ASSERT_TRUE(SetupMeshDrawCommands(Graph, Draws, Submission, false, 1,
+					Manager.CreateContext(Manager.RegisterView(FSceneView{}), Type)));
 				if (Gate) FMeshDrawCommandPassTestAccess::DelaySetup(Pass, *Gate);
-				Manager.AddBatch(Draws, Type, Stats, Output, false, false);
+				ASSERT_TRUE(Manager.RegisterPass(Pass, Stats, false));
+				EXPECT_FALSE(Manager.RegisterPass(Pass, Stats, false));
 			};
-			Register(Receivers[0], Base, Colors[0], nullptr);
-			Register(Cascades[0], Depth, Shadows[0], nullptr);
-			Register(Receivers[1], Base, Colors[1], &LastReceiver);
-			Register(Cascades[1], Depth, Shadows[1], &LastCascade);
+			Register(Receivers[0], Base, nullptr);
+			Register(Cascades[0], Depth, nullptr);
+			Register(Receivers[1], Base, &LastReceiver);
+			Register(Cascades[1], Depth, &LastCascade);
+			// A direct consumer needs no batch sizes, even from a peer in the same phase.
+			FParallelMeshDrawCommandPass Direct(Base);
+			Direct.AddCachedMeshDrawCommand(Command, {}, Direct.AddInstance({.SceneData = {0}}));
+			Direct.DispatchPassSetup();
+			ASSERT_TRUE(Direct.DispatchInstanceSetup(Graph, Submission, false, 1));
+			FInstanceCullingDrawParams DirectOutput;
+			EXPECT_TRUE(Direct.BuildRenderingCommands(Graph, DirectOutput));
+			EXPECT_TRUE(DirectOutput.InstanceIds[DirectOutput.Direct].operator->());
 			EXPECT_FALSE(Receivers[1].Get(Base).GetSetupTask().IsCompleted());
 			LastReceiver.Trigger();
-			EXPECT_TRUE(Manager.BuildRenderingCommands(Base));
+			EXPECT_TRUE(Manager.SealPhase(Base));
+			EXPECT_FALSE(Manager.SealPhase(Base));
+			FParallelMeshDrawCommandPass Late(Base);
+			Late.DispatchPassSetup();
+			ASSERT_TRUE(Late.DispatchInstanceSetup(Graph, Submission, false, 1,
+				Manager.CreateContext(Manager.RegisterView(FSceneView{}), Base)));
+			EXPECT_FALSE(Manager.RegisterPass(Late, Stats, false));
+			FInstanceCullingDrawParams Unused;
+			EXPECT_FALSE(Late.BuildRenderingCommands(Graph, Unused));
+			EXPECT_TRUE(Manager.SealPhase(EMeshPipelinePass::Forward));
+			for (uint32 I = 0; I < 2; ++I)
+				ASSERT_TRUE(Receivers[I].Get(Base).BuildRenderingCommands(Graph, Colors[I]));
 			for (const auto& Color : Colors) EXPECT_TRUE(Color.InstanceIds[Color.Direct].operator->());
 			EXPECT_FALSE(Cascades[1].Get(Depth).GetSetupTask().IsCompleted());
 			for (const auto& Shadow : Shadows) EXPECT_FALSE(Shadow.InstanceIds[Shadow.Direct].operator->());
 			LastCascade.Trigger();
-			ASSERT_TRUE(Manager.BuildRenderingCommands(Depth));
+			ASSERT_TRUE(Manager.SealPhase(Depth));
+			for (uint32 I = 0; I < 2; ++I)
+				ASSERT_TRUE(Cascades[I].Get(Depth).BuildRenderingCommands(Graph, Shadows[I]));
 			for (const auto& Shadow : Shadows) EXPECT_TRUE(Shadow.InstanceIds[Shadow.Direct].operator->());
 			EXPECT_TRUE(FRDGBuilderTestAccessor::Compile(Graph));
 		});
@@ -2477,17 +2573,33 @@ namespace
 			FInstanceCullingManager Manager(Graph, SceneUniforms, Resources);
 			FInstanceCullingTelemetry Stats;
 			FInstanceCullingDrawParams GBuffer, Translucency;
-			ASSERT_TRUE(SetupMeshDrawCommands(Graph, Receiver, Submission, false, 2,
-				Manager.CreateContext(Manager.RegisterView(FSceneView{}), Base.GetPass())));
-			Manager.AddBatch(Receiver, Base.GetPass(), Stats, GBuffer, false, false);
+			auto Context = Manager.CreateContext(Manager.RegisterView(FSceneView{}), Base.GetPass());
+			DispatchPassSetup(Receiver);
+			EXPECT_FALSE(Later.DispatchInstanceSetup(Graph, Submission, false, 2, std::move(Context)));
+			ASSERT_TRUE(Context);
+			FRDGBuilder Foreign;
+			EXPECT_FALSE(Base.DispatchInstanceSetup(Foreign, Submission, false, 2, std::move(Context)));
+			ASSERT_TRUE(Context);
+			ASSERT_TRUE(Base.DispatchInstanceSetup(Graph, Submission, false, 2, std::move(Context)));
+			ASSERT_TRUE(Later.DispatchInstanceSetup(Graph, Submission, false, 2));
+			EXPECT_FALSE(Context);
+			EXPECT_TRUE(Base.GetInstanceCullingContext().UsesGeneratedIds());
+			EXPECT_EQ(Later.GetInstanceCullingContext().GetPass(), Later.GetPass());
+			EXPECT_FALSE(Later.GetInstanceCullingContext().UsesGeneratedIds());
+			EXPECT_FALSE(Later.GetInstanceCullingContext().ObservesVisibility());
+			EXPECT_EQ(Later.GetInstanceCullingContext().GetCullingBufferBytes(), 0u);
+			ASSERT_TRUE(Manager.RegisterPass(Base, Stats, false));
+			EXPECT_FALSE(Base.BuildRenderingCommands(Graph, GBuffer));
 			Tasks::FTaskEvent Gate("Test.ReleaseTranslucency");
 			FMeshDrawCommandPassTestAccess::DelaySetup(Later, Gate);
-			EXPECT_TRUE(Manager.BuildRenderingCommands(Base.GetPass()));
+			EXPECT_TRUE(Manager.SealPhase(Base.GetPass()));
+			ASSERT_TRUE(Base.BuildRenderingCommands(Graph, GBuffer));
+			EXPECT_FALSE(Base.BuildRenderingCommands(Graph, GBuffer));
 			EXPECT_FALSE(Later.GetSetupTask().IsCompleted());
 			Gate.Trigger();
 			EXPECT_EQ(Stats.GPUCullingNoEligibleGroupViews, 1u);
 			ASSERT_TRUE(GBuffer.InstanceIds[GBuffer.Direct].operator->());
-			ASSERT_TRUE(Receiver.UploadInstanceIds(Graph, Later.GetPass(), Translucency));
+			ASSERT_TRUE(Later.BuildRenderingCommands(Graph, Translucency));
 			ASSERT_TRUE(Translucency.InstanceIds[Translucency.Direct].operator->());
 			EXPECT_NE(GBuffer.InstanceIds[GBuffer.Direct]->GPUSceneInstanceIds->GetBuffer(),
 				Translucency.InstanceIds[Translucency.Direct]->GPUSceneInstanceIds->GetBuffer());
@@ -2512,7 +2624,7 @@ namespace
 			Shadow.AddCachedMeshDrawCommand(Command, {}, Shadow.AddInstance({.SceneData = {1}, .Metadata = {.BasePass = EMeshBasePass::Opaque}}));
 			ASSERT_TRUE(SetupMeshDrawCommands(Graph, Cascade, Submission, false, 2));
 			FInstanceCullingDrawParams Params;
-			ASSERT_TRUE(Cascade.UploadInstanceIds(Graph, Shadow.GetPass(), Params));
+			ASSERT_TRUE(Shadow.BuildRenderingCommands(Graph, Params));
 			ASSERT_TRUE(Params.InstanceIds[Params.Direct].operator->());
 			EXPECT_EQ(Params.InstanceIds[Params.Direct]->GPUSceneInstanceIds->GetBuffer()->GetDesc().Size, 2u * sizeof(uint32));
 			const auto& Draws = Shadow.GetMeshDrawCommands();
@@ -2538,10 +2650,19 @@ namespace
 			auto& Forward = Receiver.Get(EMeshPipelinePass::Forward);
 			Sky.AddCachedMeshDrawCommand(Command, {}, Sky.AddInstance({.SceneData = {0}, .Metadata = {.InstanceCount = 2}}));
 			Forward.AddCachedMeshDrawCommand(Command, {}, Forward.AddInstance({.SceneData = {1}}));
-			ASSERT_TRUE(SetupMeshDrawCommands(Graph, Receiver, Submission, false, 2));
+			DispatchPassSetup(Receiver);
+			ASSERT_TRUE(Forward.DispatchInstanceSetup(Graph, Submission, false, 2));
+			EXPECT_EQ(Sky.GetMeshDrawCommands().front().PrimitiveIdBufferOffset, INDEX_NONE_U32);
+			ASSERT_TRUE(Sky.DispatchInstanceSetup(Graph, Submission, false, 2));
+			EXPECT_FALSE(Forward.DispatchInstanceSetup(Graph, Submission, false, 2));
 			FInstanceCullingDrawParams SkyParams, ForwardParams;
-			ASSERT_TRUE(Receiver.UploadInstanceIds(Graph, Sky.GetPass(), SkyParams));
-			ASSERT_TRUE(Receiver.UploadInstanceIds(Graph, Forward.GetPass(), ForwardParams));
+			FRDGBuilder Foreign;
+			EXPECT_FALSE(Sky.BuildRenderingCommands(Foreign, SkyParams));
+			ASSERT_TRUE(Sky.BuildRenderingCommands(Graph, SkyParams));
+			const auto First = SkyParams.InstanceIds[SkyParams.Direct].operator->();
+			EXPECT_FALSE(Sky.BuildRenderingCommands(Graph, SkyParams));
+			EXPECT_EQ(SkyParams.InstanceIds[SkyParams.Direct].operator->(), First);
+			ASSERT_TRUE(Forward.BuildRenderingCommands(Graph, ForwardParams));
 			ASSERT_TRUE(SkyParams.InstanceIds[SkyParams.Direct].operator->());
 			ASSERT_TRUE(ForwardParams.InstanceIds[ForwardParams.Direct].operator->());
 			EXPECT_EQ(SkyParams.InstanceIds[SkyParams.Direct]->GPUSceneInstanceIds->GetBuffer()->GetDesc().Size, 2u * sizeof(uint32));
@@ -2654,7 +2775,7 @@ namespace
 			FRDGBuilder SetupGraph;
 			ASSERT_TRUE(SetupMeshDrawCommands(SetupGraph, Resolved, Submission, true, 5));
 			FInstanceCullingDrawParams Params;
-			ASSERT_TRUE(Resolved.UploadInstanceIds(SetupGraph, Pass.GetPass(), Params));
+			ASSERT_TRUE(Pass.BuildRenderingCommands(SetupGraph, Params));
 			const auto Visible = Pass.GetMeshDrawCommands();
 			ASSERT_EQ(Visible.size(), 4u);
 			EXPECT_EQ(Visible[0].NumInstances, 2u);
@@ -2695,7 +2816,7 @@ namespace
             FRDGBuilder SetupGraph;
             ASSERT_TRUE(SetupMeshDrawCommands(SetupGraph, Resolved, *Submission, true, 6));
             FInstanceCullingDrawParams Params;
-            ASSERT_TRUE(Resolved.UploadInstanceIds(SetupGraph, Pass.GetPass(), Params));
+            ASSERT_TRUE(Pass.BuildRenderingCommands(SetupGraph, Params));
             ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 5u);
             for (const auto& Draw : Pass.GetMeshDrawCommands())
             {
@@ -3100,9 +3221,8 @@ namespace
                 SceneUniforms.Set(*(*Scene)->GPUScene);
                 return *Graph.AllocObject<FInstanceCullingManager>(Graph, SceneUniforms, CullingResources);
             };
-            auto Register = [&](FRDGBuilder& Graph, FInstanceCullingManager& Manager, const FSceneView& View,
-                FInstanceCullingTelemetry& Stats, FInstanceCullingDrawParams& Output, uint32 Count, bool Async) {
-                auto& Draws = *Graph.AllocObject<FMeshDrawCommandPassSet>();
+            auto Register = [&](FMeshDrawCommandPassSet& Draws, FRDGBuilder& Graph, FInstanceCullingManager& Manager, const FSceneView& View,
+                FInstanceCullingTelemetry& Stats, uint32 Count, bool Async, bool Observe = false) {
                 Draws.GPUSceneView = Resolved.GPUSceneView;
                 auto& Pass = Draws.Get(Type);
                 Pass.ReservePassInputs(Count);
@@ -3110,20 +3230,24 @@ namespace
                     Pass.AddCachedMeshDrawCommand(Command, std::array{Index < 64 ? 0.f : 1.f, 0.f, 0.f},
                         Pass.AddInstance({.SceneData = {Index % 128}, .Metadata = {.bSupportsGBuffer = true,
                             .bSupportsDynamicInstancing = true, .Culling = EMeshInstanceCulling::Optional}}), 0);
-                auto Context = Manager.CreateContext(Manager.RegisterView(View), Type);
-                EXPECT_TRUE(SetupMeshDrawCommands(Graph, Draws, *Persistent, true, 128, Context));
-                Manager.AddBatch(Draws, Type, Stats, Output, Async, false);
-                return Context;
+                auto Context = Manager.CreateContext(Manager.RegisterView(View), Type, true, Observe);
+                EXPECT_TRUE(SetupMeshDrawCommands(Graph, Draws, *Persistent, true, 128, std::move(Context)));
+                EXPECT_TRUE(Manager.RegisterPass(Pass, Stats, Async));
+                return &Pass.GetInstanceCullingContext();
             };
             auto Build = [&](FRDGBuilder& Graph, const FSceneView& View, FInstanceCullingTelemetry& Stats,
-                FInstanceCullingDrawParams& Output, bool Async) {
-                auto& Manager = MakeManager(Graph);
+                FInstanceCullingDrawParams& Output, bool Async, bool Observe = false) {
+                FSceneUniformBuffer Uniforms;
+                Uniforms.Set(*(*Scene)->GPUScene);
+                FInstanceCullingManager Manager(Graph, Uniforms, CullingResources);
+                FMeshDrawCommandPassSet Draws;
                 const auto SubmissionReferences = Persistent.use_count();
                 EXPECT_TRUE(Manager.SceneUniforms.GetBuffer(Graph)->GPUSceneInstanceSceneData);
                 const auto InstanceBuffer = Persistent->GetGPUScene().GetResourceBuffers()[1];
                 const auto References = InstanceBuffer->GetRefCount();
-                auto Context = Register(Graph, Manager, View, Stats, Output, 128, Async);
-                EXPECT_TRUE(Manager.BuildRenderingCommands(Type));
+                auto Context = Register(Draws, Graph, Manager, View, Stats, 128, Async, Observe);
+                EXPECT_TRUE(Manager.SealPhase(Type));
+                EXPECT_TRUE(Draws.Get(Type).BuildRenderingCommands(Graph, Output));
                 EXPECT_EQ(InstanceBuffer->GetRefCount(), References);
                 EXPECT_EQ(Persistent.use_count(), SubmissionReferences);
                 EXPECT_EQ(Context->GetCandidateCount(), 128u);
@@ -3134,7 +3258,9 @@ namespace
                     EXPECT_EQ(Context->GetLoadBalancer().GetItems()[1].GetInstanceDataOffset(), 64u);
                     EXPECT_EQ(Context->GetLoadBalancer().GetItems()[1].GetBatchPrefix(), 0u);
                 }
-                return Context;
+                // Retire the entire pass, manager and scene wrapper before compile or execution.
+                EXPECT_EQ(Context->ObservesVisibility(), Observe);
+                return &Context->GetGraphResult();
             };
             {
                 FInstanceCullingTelemetry Stats;
@@ -3142,14 +3268,75 @@ namespace
                 Graph.BeginCapture();
                 auto& Manager = MakeManager(Graph);
                 FInstanceCullingDrawParams Empty;
-                Register(Graph, Manager, FirstView, Stats, Empty, 0, false);
-                ASSERT_TRUE(Manager.BuildRenderingCommands(Type));
+                FMeshDrawCommandPassSet Draws;
+                Register(Draws, Graph, Manager, FirstView, Stats, 0, false);
+                ASSERT_TRUE(Manager.SealPhase(Type));
+                ASSERT_TRUE(Draws.Get(Type).BuildRenderingCommands(Graph, Empty));
                 ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Graph));
                 EXPECT_EQ(Stats.GPUCullingNoEligibleGroupViews, 1u);
                 EXPECT_FALSE(Empty.DrawIndirectArgsBuffer.GetBuffer());
                 EXPECT_FALSE(Empty.InstanceIds[Empty.Visible].operator->());
                 EXPECT_FALSE(Empty.InstanceIds[Empty.Direct].operator->());
                 EXPECT_TRUE(Graph.GetPasses().empty());
+            }
+            // Hold the simulated GPU completion until both the mesh pass and RDG storage have retired.
+            {
+                std::shared_ptr<const FGPUCullingVisibilityQuery> Query;
+                std::weak_ptr<int> GraphLifetime;
+                std::weak_ptr<const FPipelineLayoutDesc> PassLifetime;
+                FByteBuffer Payload;
+                FInstanceCullingTelemetry Stats;
+                {
+                    FRDGBuilder Graph;
+                    Graph.Configure({.bEnablePassCulling = true});
+                    GraphLifetime = *Graph.AllocObject<std::shared_ptr<int>>(std::make_shared<int>());
+                    auto& Manager = MakeManager(Graph);
+                    FInstanceCullingDrawParams Output;
+                    {
+                        FMeshDrawCommandPassSet Draws;
+                        auto& Pass = Draws.Get(Type);
+                        auto Layout = std::make_shared<const FPipelineLayoutDesc>();
+                        PassLifetime = Layout;
+                        (void)Pass.GetPipelineStateId({{.VertexDeclaration = new FTestMeshDeclaration, .PipelineLayout = std::move(Layout)}});
+                        auto* Context = Register(Draws, Graph, Manager, FirstView, Stats, 128, false, true);
+                        ASSERT_TRUE(Manager.SealPhase(Type));
+                        ASSERT_TRUE(Pass.BuildRenderingCommands(Graph, Output));
+                        const auto& Result = Context->GetGraphResult();
+                        auto Actual = Result.Arguments;
+                        ASSERT_EQ(Actual.size(), 2u);
+                        Actual[1].InstanceCount = 64;
+                        const auto Bytes = std::as_bytes(std::span(Actual));
+                        Payload.assign(Bytes.begin(), Bytes.end());
+                        // The test RHI supplies the producer's bytes instead of running a compute shader.
+                        auto Buffer = MakeRefCount<FSceneBuffer>(FRHIBufferCreateDesc::Create("PendingArgs",
+                            static_cast<uint32>(Bytes.size()), 4, EBufferUsageFlags::SourceCopy));
+                        auto& Commands = Executor.GetImmediateCommandList();
+                        Commands.SwitchPipeline(ERHIPipeline::Graphics);
+                        Commands.Transition({Buffer.GetReference(), ERHIAccess::None, ERHIAccess::TransferRead});
+                        auto Handle = Graph.RegisterExternalBuffer(Buffer, "PendingArgs", ERHIAccess::TransferRead, ERHIAccess::TransferRead);
+                        const auto Producer = RDGTest::AddPass(Graph, "DrawProducer", ERDGPassType::Copy,
+                            RDGTest::FEmpty{}, [](FRHICommandListImmediate&) {});
+                        FMeshDrawCommandStatsManager Observer({.bGPUVisibility = true});
+                        Query = Observer.QueueDrawRDGIndirectArgsReadback(Graph, Type, {Handle, 0, Bytes.size()}, Producer,
+                            [&Result] { return FGPUCullingVisibilityQuery::FInput{Result.CandidateCount, Result.Arguments}; });
+                        ASSERT_FALSE(PassLifetime.expired());
+                    }
+                    EXPECT_TRUE(PassLifetime.expired());
+                    Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+                    Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+                }
+                FRDGBuilder::WaitForAsyncDeleteTask();
+                EXPECT_TRUE(GraphLifetime.expired());
+                ASSERT_TRUE(Query);
+                EXPECT_EQ(Query->GetState(), ERHIGPUReadbackState::Pending);
+                ASSERT_TRUE(Backend.PendingReadback);
+                Backend.PendingReadback->Complete(std::move(Payload));
+                Backend.PendingReadback.reset();
+                const auto Counts = Query->GetCounts();
+                ASSERT_TRUE(Counts);
+                EXPECT_EQ(Counts->Candidates, 128u);
+                EXPECT_EQ(Counts->Visible, 64u);
+                EXPECT_EQ(Counts->Culled, 64u);
             }
             // Two contexts exceed the 16-bit local candidate ceiling in aggregate.
             // A third must split at either independently imposed hardware limit.
@@ -3162,11 +3349,16 @@ namespace
                 Graph.BeginCapture();
                 auto& Manager = MakeManager(Graph);
                 FInstanceCullingDrawParams A, Empty, B, C;
-                Register(Graph, Manager, FirstView, Stats, A, Count, false);
-                Register(Graph, Manager, FirstView, Stats, Empty, 0, false);
-                Register(Graph, Manager, SecondView, Stats, B, Count, false);
-                Register(Graph, Manager, FirstView, Stats, C, 1, false);
-                ASSERT_TRUE(Manager.BuildRenderingCommands(Type));
+                std::array<FMeshDrawCommandPassSet, 4> Draws;
+                Register(Draws[0], Graph, Manager, FirstView, Stats, Count, false);
+                Register(Draws[1], Graph, Manager, FirstView, Stats, 0, false);
+                Register(Draws[2], Graph, Manager, SecondView, Stats, Count, false);
+                Register(Draws[3], Graph, Manager, FirstView, Stats, 1, false);
+                ASSERT_TRUE(Manager.SealPhase(Type));
+                ASSERT_TRUE(Draws[0].Get(Type).BuildRenderingCommands(Graph, A));
+                ASSERT_TRUE(Draws[1].Get(Type).BuildRenderingCommands(Graph, Empty));
+                ASSERT_TRUE(Draws[2].Get(Type).BuildRenderingCommands(Graph, B));
+                ASSERT_TRUE(Draws[3].Get(Type).BuildRenderingCommands(Graph, C));
                 ASSERT_FALSE(B.DrawIndirectArgsBuffer.IsResolved());
                 ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Graph));
                 EXPECT_EQ(Stats.GPUCullingCandidates, 2 * Count + 1);
@@ -3181,19 +3373,40 @@ namespace
                 EXPECT_EQ(Ids->GetBuffer()->GetDesc().Size, 2 * Count * sizeof(uint32));
             }
             RHI.SetCullingLimits(65535, 128u << 20);
+            // Mixing queue policies must split otherwise compatible work.
+            {
+                FInstanceCullingTelemetry Stats;
+                FRDGBuilder Graph;
+                Graph.BeginCapture();
+                auto& Manager = MakeManager(Graph);
+                FMeshDrawCommandPassSet First, Second;
+                Register(First, Graph, Manager, FirstView, Stats, 128, false);
+                Register(Second, Graph, Manager, SecondView, Stats, 128, true);
+                ASSERT_TRUE(Manager.SealPhase(Type));
+                FInstanceCullingDrawParams A, B;
+                ASSERT_TRUE(First.Get(Type).BuildRenderingCommands(Graph, A));
+                ASSERT_TRUE(Second.Get(Type).BuildRenderingCommands(Graph, B));
+                ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Graph));
+                EXPECT_NE(A.DrawIndirectArgsBuffer.GetBuffer(), B.DrawIndirectArgsBuffer.GetBuffer());
+                EXPECT_EQ(A.DrawIndirectArgsBuffer.GetRange().Offset, 0u);
+                EXPECT_EQ(B.DrawIndirectArgsBuffer.GetRange().Offset, 0u);
+                EXPECT_EQ(Stats.GPUCullingAsyncComputeEligibleViews, 1u);
+            }
             FRDGBuilder Rejected; Rejected.Configure({.bEnableAsyncCompute = true});
             Rejected.BeginCapture();
             FInstanceCullingTelemetry FirstTelemetry, SecondTelemetry;
             FInstanceCullingDrawParams Params;
-            auto Second = Build(Rejected, SecondView, SecondTelemetry, Params, true);
-            // Unprepared culling resources cannot dispatch, even if the graph is submitted.
+            auto Second = Build(Rejected, SecondView, SecondTelemetry, Params, true, true);
+            // Abandon a pending merge with and without visibility observation.
+            for (const bool Observe : {false, true})
             {
+                FirstTelemetry = {};
                 FRDGBuilder Abandoned;
                 FInstanceCullingDrawParams Output;
-                auto First = Build(Abandoned, FirstView, FirstTelemetry, Output, true);
-                EXPECT_FALSE(First->IsCullingDispatched());
+                auto First = Build(Abandoned, FirstView, FirstTelemetry, Output, true, Observe);
+                EXPECT_FALSE(First->bDispatched);
             }
-            EXPECT_FALSE(Second->IsCullingDispatched());
+            EXPECT_FALSE(Second->bDispatched);
             EXPECT_EQ(FirstTelemetry.GPUCullingBufferBytes, 128u * sizeof(uint32) + 2u * (sizeof(FInstanceCullingLoadBalancer::FPackedItem) + 8u + sizeof(FRHIDrawIndexedIndirectArguments)));
             EXPECT_GT(FirstTelemetry.GPUCullingSceneCapacityBytes, 0u);
             EXPECT_EQ(FirstTelemetry.GPUCullingStandaloneSceneCapacityBytes, 0u);
@@ -3206,7 +3419,7 @@ namespace
                     [](FRHICommandListImmediate&, const FInstanceCullingDrawParams&) {});
                 ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Rejected));
                 EXPECT_TRUE(Rejected.HasCompiledPlan());
-                EXPECT_FALSE(Rejected.GetGPUCompletion()); EXPECT_FALSE(Second->IsCullingDispatched());
+                EXPECT_FALSE(Rejected.GetGPUCompletion()); EXPECT_FALSE(Second->bDispatched);
                 EXPECT_TRUE(std::ranges::any_of(Rejected.GetExecutionPlan().Batches, [](const auto& Batch) { return Batch.Queue == ERDGQueueAssignment::AsyncCompute; }));
                 const auto Capture = Rejected.Capture();
                 EXPECT_EQ(std::ranges::count_if(Capture.Parameters, [](const auto& Use) {
@@ -3226,20 +3439,25 @@ namespace
                 auto CompileRejected = Build(Graph, FirstView, Telemetry, Output, false);
                 FRDGBudget Budget; Budget.MaxPasses = 0; Graph.Configure({.Budget = Budget});
                 EXPECT_FALSE(FRDGBuilderTestAccessor::Compile(Graph));
-                EXPECT_FALSE(Graph.GetGPUCompletion()); EXPECT_FALSE(CompileRejected->IsCullingDispatched());
+                EXPECT_FALSE(Graph.GetGPUCompletion()); EXPECT_FALSE(CompileRejected->bDispatched);
             }
             FInstanceCullingTelemetry RetryTelemetry;
             {
                 FRDGBuilder Graph;
                 FInstanceCullingDrawParams Output;
                 auto Retry = Build(Graph, FirstView, RetryTelemetry, Output, false);
+                // Physical allocation failure is fatal. Keep the normal retry in the parent process.
+                EXPECT_DEATH({
+                    RHI.bFailIndirectAllocation = true;
+                    Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+                }, "RDG allocation failed for resource");
                 Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
 
                 Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
                 EXPECT_TRUE(Graph.GetGPUCompletion());
-                EXPECT_FALSE(Retry->IsCullingDispatched());
+                EXPECT_FALSE(Retry->bDispatched);
                 EXPECT_EQ(RetryTelemetry.GPUCullingDispatchFailureViews, 1u);
-                EXPECT_EQ(Retry->GetArgumentIndex(0), FInstanceCullingContext::InvalidArgument);
+                EXPECT_EQ(Retry->Arguments.size(), 2u);
             }
         });
         FlushRenderingCommands();

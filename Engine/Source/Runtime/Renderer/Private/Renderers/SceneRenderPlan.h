@@ -6,7 +6,6 @@
 #include "RHIResources.h"
 
 #include "Renderers/DirectionalShadowView.h"
-#include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/ShadowMapLayout.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/ViewPreparationMath.h"
@@ -46,7 +45,6 @@ namespace Durin
 			std::vector<FShadowCasterPacket> Casters;
 			FRDGPassHandle DepthPass;
 			FMeshDrawCommandPassSet Passes;
-			FInstanceCullingDrawParams InstanceCulling;
 		};
 		std::vector<FCascade> Cascades;
 		auto IsEnabled() const -> bool { return Target.Depth != nullptr; }

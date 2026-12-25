@@ -766,19 +766,4 @@ namespace Durin
 	{
 		InstanceIds[Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Buffer)});
 	}
-
-	auto FMeshDrawCommandPassSet::UploadInstanceIds(FRDGBuilder& Graph, RendererPrivate::EMeshPipelinePass Type,
-		FInstanceCullingDrawParams& Output) const -> bool
-	{
-		const auto& Entry = Entries[static_cast<size_t>(Type)];
-		if (!Entry) return true;
-		Entry->WaitForSetupTask();
-		if (!GPUSceneView.Context || !Entry->bValidIds) return false;
-		auto Ids = std::move(Entry->DirectIds);
-		if (Ids.empty()) return true;
-		const auto Buffer = GPUSceneView.Context->UploadInstanceIds(Graph, Ids);
-		if (!Buffer) return false;
-		Output.SetDirectInstanceIds(Graph, Buffer);
-		return true;
-	}
 }

@@ -135,7 +135,7 @@ namespace Durin
 			Graph.SetDrawCounter(Views[Index].Observation.DrawCounter);
 		};
 
-		if (!InstanceCullingManager.BuildRenderingCommands(FamilyPipelineState.GetReceiverPass())) return false;
+		if (!InstanceCullingManager.SealPhase(FamilyPipelineState.GetReceiverPass())) return false;
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
@@ -156,7 +156,7 @@ namespace Durin
 		}
 
 		if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope({});
-		if (!InstanceCullingManager.BuildRenderingCommands(RendererPrivate::EMeshPipelinePass::ShadowDepth)) return false;
+		if (!InstanceCullingManager.SealPhase(RendererPrivate::EMeshPipelinePass::ShadowDepth)) return false;
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
@@ -218,6 +218,7 @@ namespace Durin
 			auto& Resources = Resolved.Scene.DirectionalShadows[I];
 			const auto Depth = AddDirectionalShadowPasses(Graph, {.ShadowRecord = Shadow, .View = View.GetShaderParameters(),
 				.Shadow = Resources, .SceneUniformBuffer = Resolved.Scene.SceneUniformBuffer});
+			if (!Depth && Resources.IsEnabled()) return false;
 			if (Depth)
 			{
 				auto& Bindings = GraphResources.DirectionalVisibility[Shadow.Light];

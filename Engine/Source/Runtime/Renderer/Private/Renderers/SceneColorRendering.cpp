@@ -1,4 +1,5 @@
 #include "Renderers/SceneColorRendering.h"
+#include "Renderers/MeshPassProcessor.h"
 #include "Renderers/ViewInfo.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RDG/RDG.h"
@@ -31,8 +32,8 @@ namespace Durin
 		Parameters->View = Inputs.Record.View.GetShaderParameters();
 		Parameters->BasePass = Inputs.Record.View.GraphResources.BasePassUniformBuffer;
 		Parameters->InstanceCulling.Scene = Inputs.Resolved.SceneUniformBuffer;
-		if (!Inputs.Resolved.Receiver.UploadInstanceIds(Graph, RendererPrivate::EMeshPipelinePass::SortedTranslucency,
-			Parameters->InstanceCulling)) return false;
+		if (auto* Translucency = Inputs.Resolved.Receiver.Find(RendererPrivate::EMeshPipelinePass::SortedTranslucency);
+			Translucency && !Translucency->BuildRenderingCommands(Graph, Parameters->InstanceCulling)) return false;
 		Parameters->RenderTargets[0] = {
 			.Texture = Inputs.BaseScene.Color.Texture,
 			.Range = {ERHITextureAspect::Color, 0, 1, 0, 1}

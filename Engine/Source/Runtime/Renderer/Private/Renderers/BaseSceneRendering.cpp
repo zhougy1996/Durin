@@ -119,13 +119,17 @@ namespace Durin
 		{
 			if (!Inputs.SceneTextures.Color || !View.ViewRect.Width || !View.ViewRect.Height)
 				return std::unexpected(ERenderViewResult::InvalidOutput);
-			const auto& Receiver = Inputs.Resolved.Receiver;
-			const bool HasSky = Receiver.Get(P::Sky).GetMaxNumDraws() != 0;
+			auto& Receiver = Inputs.Resolved.Receiver;
+			auto Parameters = Graph.AllocParameters<FBaseScenePassResources>();
+			if (auto* Forward = Receiver.Find(P::Forward); Forward && !Forward->BuildRenderingCommands(Graph, Parameters->InstanceCulling))
+				return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
+			auto* SkyPass = Receiver.Find(P::Sky);
+			const bool HasSky = SkyPass && SkyPass->GetMaxNumDraws() != 0;
 			if (HasSky)
 			{
 				auto Sky = Graph.AllocParameters<FBaseScenePassResources>();
 				SetGeometryParameters(Sky.Get(), !Inputs.bLoadSceneTextures);
-				if (!Receiver.UploadInstanceIds(Graph, P::Sky, Sky->InstanceCulling))
+				if (!SkyPass->BuildRenderingCommands(Graph, Sky->InstanceCulling))
 					return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
 				(void)Graph.AddRasterPass(RDG_EVENT_NAME("Scene.Sky"), Sky, [Recorder, RecordInputs](
 					FRHICommandListImmediate& Commands, const FBaseScenePassResources& Pass) mutable {
@@ -136,8 +140,6 @@ namespace Durin
 						P::Sky, EMeshBasePass::Opaque, View, &Pass.InstanceCulling);
 				}, Raster);
 			}
-			auto Parameters = Graph.AllocParameters<FBaseScenePassResources>();
-			Parameters->InstanceCulling = Inputs.Resolved.ReceiverInstanceCulling;
 			SetGeometryParameters(Parameters.Get(), !HasSky && !Inputs.bLoadSceneTextures);
 			(void)Graph.AddRasterPass(RDG_EVENT_NAME(BaseScenePassName), Parameters, [Recorder, RecordInputs, HasSky](FRHICommandListImmediate& Commands,
 				const FBaseScenePassResources& Pass) mutable {
@@ -152,7 +154,7 @@ namespace Durin
 		{
 			auto Bootstrap = Graph.AllocParameters<FBaseScenePassResources>();
 			SetGeometryParameters(Bootstrap.Get(), false);
-			if (!Inputs.Resolved.Receiver.UploadInstanceIds(Graph, P::HybridSky, Bootstrap->InstanceCulling))
+			if (auto* Sky = Inputs.Resolved.Receiver.Find(P::HybridSky); Sky && !Sky->BuildRenderingCommands(Graph, Bootstrap->InstanceCulling))
 				return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
 			(void)Graph.AddRasterPass(RDG_EVENT_NAME(HybridBootstrapPassName), Bootstrap, [Recorder, RecordInputs](
 				FRHICommandListImmediate& Cmd, const FBaseScenePassResources& P) mutable {

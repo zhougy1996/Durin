@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "SceneTestAccess.h"
 #include "Renderers/MeshPassProcessor.h"
+#include "Renderers/InstanceCulling.h"
 #include "Rendering/MeshBatch.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "Rendering/StaticMeshSceneProxy.h"
@@ -11,11 +12,19 @@ namespace Durin::RendererPrivate
 {
     // Synthetic passes have no renderer build phase. Start it before submitting instances.
     inline auto SetupMeshDrawCommands(FRDGBuilder& Graph, FMeshDrawCommandPassSet& Passes,
-        const FGPUSceneDynamicContext& Submission, bool bMerge, uint32 InstanceCount,
-        std::shared_ptr<FInstanceCullingContext> Culling = {}) -> bool
+        FGPUSceneDynamicContext& Submission, bool bMerge, uint32 InstanceCount,
+        std::unique_ptr<FInstanceCullingContext> Culling = {}) -> bool
     {
-        DispatchPassSetup(Passes);
-        return DispatchInstanceSetup(Graph, Passes, Submission, bMerge, InstanceCount, std::move(Culling));
+        if (!Passes.GPUSceneView.MatchesSubmission(Submission)) return false;
+        if (Culling) Passes.Get(Culling->GetPass());
+        for (const auto& Entry : Passes.Entries)
+        {
+            if (!Entry) continue;
+            Entry->DispatchPassSetup();
+            if (!Entry->DispatchInstanceSetup(Graph, Submission, bMerge, InstanceCount,
+                Culling && Culling->GetPass() == Entry->GetPass() ? std::move(Culling) : std::make_unique<FInstanceCullingContext>(Entry->GetPass()))) return false;
+        }
+        return true;
     }
 
     class FStaticCommandTestProxy final : public FStaticMeshSceneProxy

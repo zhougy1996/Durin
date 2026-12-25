@@ -38,6 +38,15 @@ namespace Durin
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead, Resolved.Target.Views);
 		const char* Setting = std::getenv("DURIN_SHADOW_RECORDING");
 		const std::string_view Policy = Setting ? Setting : "auto";
+		// Keep all cascade transfers outside the shared shadow timing interval.
+		std::array<TRDGParametersRef<FDirectionalShadowPassResources>, MaxDirectionalShadowCascades> Parameters;
+		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
+		{
+			auto& P = Parameters[Cascade];
+			P = Graph.AllocParameters<FDirectionalShadowPassResources>();
+			if (auto* Depth = Resolved.Cascades[Cascade].Passes.Find(RendererPrivate::EMeshPipelinePass::ShadowDepth);
+				Depth && !Depth->BuildRenderingCommands(Graph, P->InstanceCulling)) return nullptr;
+		}
 		const auto TimingSink = RendererSamples::ShadowDepth.Get();
 		const auto Query = TimingSink && ShouldSampleRHIGPUTiming() ? GDynamicRHI->RHICreateGPUTimingQuery() : FGPUTimingQueryRHIRef{};
 		FRDGPassHandle BeginTiming;
@@ -50,10 +59,9 @@ namespace Durin
 		FRDGPassHandle LastCascade;
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
-			auto P = Graph.AllocParameters<FDirectionalShadowPassResources>();
+			auto& P = Parameters[Cascade];
 			P->View = CreateViewUniformBuffer(Graph, Shadow.Cascades[Cascade].CasterView, EMaterialViewMode::ShadowDepth, Inputs.View->WaterData);
 			if (!P->View.operator->()) return nullptr;
-			P->InstanceCulling = Resolved.Cascades[Cascade].InstanceCulling;
 			P->InstanceCulling.Scene = Inputs.SceneUniformBuffer;
 			P->RenderTargets.DepthStencil = {Atlas, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 				Cascade == 0 ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};

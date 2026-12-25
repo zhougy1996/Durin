@@ -247,8 +247,9 @@ namespace Durin
 			SceneUniforms.Set(DynamicContext.GetGPUScene());
 			Pass->InstanceCulling.Scene = SceneUniforms.GetBuffer(Graph);
 			// Keep native ranges but never merge sources with independently mapped tokens.
-			if (!DispatchInstanceSetup(Graph, SceneData, DynamicContext, false, Pass->InstanceCulling.Scene->GPUSceneNumAllocatedInstances)
-				|| !SceneData.UploadInstanceIds(Graph, EMeshPipelinePass::HitProxy, Pass->InstanceCulling)
+			if (!SceneData.GPUSceneView.MatchesSubmission(DynamicContext)
+				|| !CommandPass.DispatchInstanceSetup(Graph, DynamicContext, false, Pass->InstanceCulling.Scene->GPUSceneNumAllocatedInstances)
+				|| !CommandPass.BuildRenderingCommands(Graph, Pass->InstanceCulling)
 				|| !Picking.Prepare(Commands, CommandPass, View))
 			{
 				DynamicContext.RegisterGraphUse(Graph);
@@ -262,11 +263,8 @@ namespace Durin
 			[Params = &Pass.Get(), &View, &CommandPass, &Picking, &bReady, &OverlayPipelines, &OverlayOrder,
 			 &Request, &OverlayIds, &OverlayFragment](FRHICommandListImmediate& Cmd) {
 				Cmd.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), 0.f, float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), 1.f);
-				for (const auto& Visible : CommandPass.GetMeshDrawCommands())
-				{
-					if (!Visible.SubmitDraw(Cmd, CommandPass.GetPipelineStateSet(), nullptr, {.PassParameters = &Params->InstanceCulling,
-						.DrawUniform = &Picking.Ranges[Visible.FirstInstanceInput]})) { bReady = false; return; }
-				}
+				if (!CommandPass.Draw(Cmd, {.PassParameters = &Params->InstanceCulling, .SourceUniforms = Picking.Ranges}).bComplete)
+				{ bReady = false; return; }
 				if (Params->OverlayVertices.Binding.GetBuffer())
 				{
 					Cmd.BindVertexBuffer(0, Params->OverlayVertices.Binding.GetBuffer()->GetRHI(), 0);

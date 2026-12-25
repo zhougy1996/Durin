@@ -6,6 +6,7 @@
 #include "Tasks/TaskScheduler.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Renderers/MeshPassProcessor.h"
+#include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -37,7 +38,7 @@ namespace Durin
 
     struct FInstanceCullingContextTestAccess
     {
-        static auto SetDispatched(FInstanceCullingContext& Context, bool Value) -> void { Context.bDispatched = Value; }
+        static auto SetDispatched(FInstanceCullingContext& Context, bool Value) -> void { Context.GPU->Work.Result.bDispatched = Value; }
     };
 }
 
@@ -278,7 +279,7 @@ namespace
     auto BuildTestInstanceCullingPlan(Durin::FInstanceCullingManager& Manager, std::span<const Durin::RendererPrivate::FMeshDrawInstance> Prepared, const Durin::FMeshDrawCommandPassSet& Resolved,
         const Durin::FSceneView& View,
         size_t Budget = Durin::FInstanceCullingContext::MaximumGeneratedBytes,
-        Durin::FInstanceCullingAdmissionDiagnostics* Diagnostics = nullptr) -> std::shared_ptr<Durin::FInstanceCullingContext>
+        Durin::FInstanceCullingAdmissionDiagnostics* Diagnostics = nullptr) -> std::unique_ptr<Durin::FInstanceCullingContext>
     {
         auto Context = Manager.CreateContext(Manager.RegisterView(View), Durin::RendererPrivate::EMeshPipelinePass::GBuffer);
         Durin::FRDGBuilder Graph;
@@ -286,7 +287,7 @@ namespace
         const auto Span = Ready.Get(Durin::RendererPrivate::EMeshPipelinePass::GBuffer).GetMeshDrawCommands();
         Durin::RendererPrivate::FMeshCommandOneFrameArray Commands(Span.begin(), Span.end());
         return Context->SetupDrawCommands(Commands, Ready.Get(Durin::RendererPrivate::EMeshPipelinePass::GBuffer).GetInstances(),
-            Ready.GPUSceneView.Context, Diagnostics, true, Budget) ? Context : nullptr;
+            Ready.GPUSceneView.Context, Diagnostics, true, Budget) ? std::move(Context) : nullptr;
     }
 }
 
@@ -445,20 +446,24 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
     {
         auto Ready = MakeTestMeshDrawCommands(Prepared, Resolved);
         auto& Pass = Ready.Get(PassType);
-        FRDGBuilder SetupGraph;
-        ASSERT_TRUE(RendererPrivate::SetupMeshDrawCommands(SetupGraph, Ready, SceneData, bMerge, 64,
-            Manager.CreateContext(Manager.RegisterView(View), PassType)));
+        FInstanceCullingManager Phase(CullingGraph, SceneUniforms, CullingResources);
+        ASSERT_TRUE(RendererPrivate::SetupMeshDrawCommands(CullingGraph, Ready, SceneData, bMerge, 64,
+            Phase.CreateContext(Phase.RegisterView(View), PassType)));
         FInstanceCullingDrawParams DrawParams;
-        ASSERT_TRUE(Ready.UploadInstanceIds(SetupGraph, Pass.GetPass(), DrawParams));
+        auto& Stats = *CullingGraph.AllocObject<FInstanceCullingTelemetry>();
+        ASSERT_TRUE(Phase.RegisterPass(Pass, Stats, false));
+        ASSERT_TRUE(Phase.SealPhase(PassType));
+        ASSERT_TRUE(Pass.BuildRenderingCommands(CullingGraph, DrawParams));
+        EXPECT_TRUE(DrawParams.InstanceIds[DrawParams.Visible].operator->());
         EXPECT_FALSE(DrawParams.InstanceIds[DrawParams.Direct].operator->());
-        const auto* Context = Pass.GetInstanceCullingContext();
-        ASSERT_TRUE(Context); EXPECT_EQ(Context->GetCandidateCount(), 0u);
+        const auto& Context = Pass.GetInstanceCullingContext();
+        EXPECT_EQ(Context.GetCandidateCount(), 0u);
         ASSERT_EQ(Pass.GetMeshDrawCommands().size(), bMerge ? 1u : 64u);
         EXPECT_EQ(Pass.GetInstances().size(), 64u);
         EXPECT_EQ(Pass.GetMeshDrawCommands().front().NumSourceDraws, bMerge ? 64u : 1u);
         EXPECT_EQ(Pass.GetBasePassRange(EMeshBasePass::Opaque).NumCommands, bMerge ? 1u : 64u);
-        ASSERT_EQ(Context->GetLoadBalancer().GetItems().size(), 1u);
-        EXPECT_TRUE(Context->GetArguments().empty());
+        ASSERT_EQ(Context.GetLoadBalancer().GetItems().size(), 1u);
+        EXPECT_TRUE(Context.GetArguments().empty());
         if (bMerge)
         {
             const auto& Leader = Pass.GetMeshDrawCommands().front();
@@ -466,7 +471,7 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
             EXPECT_EQ(Leader.PrimitiveIdBufferOffset, 0u);
             EXPECT_EQ(Leader.NumInstances, 64u);
         }
-        EXPECT_EQ(Context->GetArgumentIndex(0), FInstanceCullingContext::InvalidArgument);
+        EXPECT_EQ(Context.GetArgumentIndex(0), FInstanceCullingContext::InvalidArgument);
     }
 
 	// Expanded ISM draws still require per-instance visibility.
@@ -493,6 +498,21 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
         RendererPrivate::FMeshCommandOneFrameArray Visible(Span.begin(), Span.end());
         auto Sources = std::ranges::to<std::vector>(Ready.Get(PassType).GetInstances());
         auto Context = Manager.CreateContext(Manager.RegisterView(View), PassType);
+        {
+            auto Unculled = Manager.CreateContext(Manager.RegisterView(View), PassType, false, true);
+            auto Draws = Visible;
+            ASSERT_TRUE(Unculled->SetupDrawCommands(Draws, Sources, &SceneData));
+            ASSERT_EQ(Draws.size(), 1u);
+            EXPECT_EQ(Draws.front().InstanceIdStream, FInstanceCullingDrawParams::Visible);
+            EXPECT_FALSE(Unculled->HasIndirectArgs(0));
+            EXPECT_FALSE(Unculled->ObservesVisibility());
+            EXPECT_EQ(Sources.front().Metadata.Culling, EMeshInstanceCulling::Optional);
+            const auto Failed = Unculled->SubmitDrawCommands(Draws, Ready.Get(PassType).GetPipelineStateSet(),
+                {}, 0, 1, FRHICommandListImmediate::Get());
+            EXPECT_FALSE(Failed.bComplete);
+            EXPECT_EQ(Failed.Rejected, 64u);
+            EXPECT_EQ(Failed.NativeSubmissions, 0u);
+        }
         for (const int32 Bucket : {1, INDEX_NONE})
         {
             auto Split = Visible;

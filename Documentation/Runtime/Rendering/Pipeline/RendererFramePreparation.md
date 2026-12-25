@@ -74,8 +74,18 @@ update.
 Each receiver starts command ordering as soon as its pass inputs exist.
 `EndInitViews` consumes caster packets and starts each cascade's ordering.
 Only dynamic payloads reserve new ranges. Family upload freezes these ranges
-after the last writer. Instance setup depends on both ordering and the uploaded
-scene. The renderer begins temporal transactions and authors one graph
+after the last writer. Each mesh pass schedules instance setup after upload
+with its own ordering task as a prerequisite. The renderer enumerates
+receiver and cascade entries explicitly. Only generated work registers
+for cross-view batching. The renderer seals receiver and shadow batches
+separately. Consumption calls `BuildRenderingCommands` on the mesh pass
+with the actual raster parameters. Setup never borrows an output address. Each scheduled
+pass exclusively owns a [submission context](../Scene/GPUScene.md#instance-culling-contexts)
+through recording. The context selects ordered or generated instance IDs
+and resolves direct or indirect arguments for each final draw. RDG owns
+packing inputs and the dispatch result. Pending visibility queries retain
+a copy of the expected arguments after the last CPU reader finishes.
+The renderer begins temporal transactions and authors one graph
 across those same views and executes it once. After execution, `FinishViews`
 reads each completion and collects per-view statistics. Queued submissions deliver the family result to the output callback. Synchronous draws return it to the caller. Each `FViewInfo` inherits `FSceneView`
 and owns its resources, temporal transaction, observations and graph outputs.

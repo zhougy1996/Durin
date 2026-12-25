@@ -10,7 +10,6 @@
 #include "RHIResources.h"
 #include "SceneView.h"
 #include "Renderers/GPUSceneRendering.h"
-#include "Renderers/InstanceCullingDrawParams.h"
 
 namespace Durin
 {
@@ -124,8 +123,10 @@ namespace Durin
 		void ReduceDynamicMeshStats();
 		uint64 LitMeshPassMask = 0;
 		RendererPrivate::FMeshDrawCommandPassStats* GBufferPassStats = nullptr;
-		RENDERER_API auto UploadInstanceIds(FRDGBuilder& Graph, RendererPrivate::EMeshPipelinePass Type,
-			FInstanceCullingDrawParams& Output) const -> bool;
+		auto Find(RendererPrivate::EMeshPipelinePass Pass) -> RendererPrivate::FParallelMeshDrawCommandPass*
+		{
+			return Entries[static_cast<size_t>(Pass)].get();
+		}
 		FGPUSceneView GPUSceneView;
 		std::shared_ptr<const FSkyLightingGeneration> Environment;
 		std::vector<std::shared_ptr<const struct FDynamicMeshElements>> DynamicMeshes;
