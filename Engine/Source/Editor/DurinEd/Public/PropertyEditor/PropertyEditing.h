@@ -13,7 +13,7 @@ namespace Durin
 {
 	class DObject;
 	class DStruct;
-	namespace PropertyEditor { class FPropertyHandleBase; class FPropertyHandleArray; }
+	namespace PropertyEditor { class FPropertyHandleBase; template<typename, typename> class FPropertyHandleContainer; }
 	class FProperty;
 }
 
@@ -31,9 +31,9 @@ namespace Durin
 
 	enum class EPropertyEditPathError : uint8
 	{
-		None, MissingOwner, IncompleteTarget, SnapshotIndex, Endpoints, EmptySegment,
+		None, MissingOwner, IncompleteTarget, SnapshotIndex, StaticArrayIndex, Endpoints, EmptySegment,
 		UnexpectedKeyData, SnapshotRoot, ArrayProperty, ArrayCount, ArrayIndex,
-		ArrayAccess, MapSnapshot, MapTraversal, MapCapture, MapMissing, MapSelection,
+		ArrayAccess, MapSnapshot, MapLookup, MapRestore, MapMissing, MapSelection,
 		Selector, Unresolved, Empty
 	};
 	struct FPropertyEditPathContext
@@ -136,10 +136,11 @@ namespace Durin
 		DURINED_API auto MatchesContinuousEdit(const FPropertyEditTarget& Other) const -> bool;
 	private:
 		friend class PropertyEditor::FPropertyHandleBase;
-		friend class PropertyEditor::FPropertyHandleArray;
-		// Indexed descendants are valid only for the array layout that produced them.
-		std::function<bool()> IsArrayCurrent;
-		auto ResolveArrayRow() -> bool;
+		template<typename, typename> friend class PropertyEditor::FPropertyHandleContainer;
+		// A structural edit or history replay retires descendants of the old layout.
+		std::function<std::optional<uint64>()> CurrentRevision;
+		uint64 BoundRevision = 0;
+		auto ResolveContainerRow() -> bool;
 		std::function<bool(const DStruct*, const void*)> MatchesRow;
 	};
 

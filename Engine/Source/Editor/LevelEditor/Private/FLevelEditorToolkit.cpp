@@ -655,7 +655,7 @@ namespace Durin::LevelEditor
 			{
 				if (!MonaDetails)
 				{
-					MonaDetails = std::make_shared<FMonaDetails>(*this, PropertyEditor::BuildVisiblePropertyRows,
+					MonaDetails = std::make_shared<FMonaDetails>(*this, PropertyEditor::BuildVisibleDetailRows,
 						[this] { return !DetailsPanel || DetailsPanel->RequestDeactivate(); },
 						GetHistoryCommands(), PropertyEditor::FReferenceActions{
 							.SelectedAssets = ContentBrowserCallbacks.GetSelectedAssets,

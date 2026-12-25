@@ -454,7 +454,7 @@ TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsS
 	auto Panel = std::make_shared<FMonaWorldOutliner>(Context, [] { return true; }, Commands);
 	ASSERT_TRUE(Panel->Attach(Window));
 	FEditorHistoryCommands History({}, {});
-	auto Details = std::make_shared<FMonaDetails>(Host, PropertyEditor::BuildVisiblePropertyRows,
+	auto Details = std::make_shared<FMonaDetails>(Host, PropertyEditor::BuildVisibleDetailRows,
 		[] { return true; }, History);
 	FMonaWidgetRoot DetailsRoot;
 	auto DetailsWindow = std::make_shared<MWindow>();

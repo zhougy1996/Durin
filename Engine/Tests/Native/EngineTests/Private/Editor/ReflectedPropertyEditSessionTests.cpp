@@ -16,6 +16,81 @@
 #include "DObject/PropertyChange.h"
 #include "Math/Operations.h"
 
+TEST(FReflectedPropertyEditSessionTests, MultipleProjectionDraftsValidateAfterOwnerNormalization)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> A(NewObject<DCameraComponent>());
+	TStrongObjectPtr<DCameraComponent> B(NewObject<DCameraComponent>());
+	B->SetNearClip(2.f);
+	B->SetFieldOfViewDegrees(75.f);
+	DObject* Objects[]{A.Get(), B.Get()};
+	auto Projection = MakePropertyHandle(Objects, "ProjectionSettings");
+	ASSERT_TRUE(Projection);
+	auto Near = Projection->GetChildHandle("NearClip");
+	ASSERT_TRUE(Near);
+	ASSERT_EQ(Near->SetValue(-5.f), FPropertyAccess::Success) << Near->GetLastError();
+	EXPECT_FLOAT_EQ(A->GetNearClip(), 0.001f);
+	EXPECT_FLOAT_EQ(B->GetNearClip(), 0.001f);
+	EXPECT_FLOAT_EQ(A->GetFieldOfViewDegrees(), 60.f);
+	EXPECT_FLOAT_EQ(B->GetFieldOfViewDegrees(), 75.f);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_FLOAT_EQ(A->GetNearClip(), 0.1f);
+	EXPECT_FLOAT_EQ(B->GetNearClip(), 2.f);
+}
+
+TEST(FReflectedPropertyEditSessionTests, CommonHandlesKeepPerObjectBaselinesAndOneHistoryEntry)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> A(NewObject<DCameraComponent>());
+	TStrongObjectPtr<DPointLightComponent> B(NewObject<DPointLightComponent>());
+	A->SetRelativeLocation({1, 2, 3});
+	B->SetRelativeLocation({4, 5, 6});
+	DObject* Objects[]{A.Get(), B.Get(), A.Get()};
+	EXPECT_FALSE(MakePropertyHandle(Objects, "PostProcessBlendWeight"));
+	auto Location = MakePropertyHandle(Objects, "RelativeLocation");
+	ASSERT_TRUE(Location);
+	EXPECT_EQ(Location->GetNumPerObjectValues(), 2u);
+	auto X = Location->GetChildHandle("x");
+	ASSERT_TRUE(X && X->IsEditable());
+	double Value = 99;
+	EXPECT_EQ(X->GetValue(Value), FPropertyAccess::MultipleValues);
+	EXPECT_EQ(Value, 99);
+	auto Edit = FNumericPropertyEdit::BindScalar(X);
+	ASSERT_TRUE(Edit);
+	EXPECT_FALSE(Edit->GetParameters().AllowSpin);
+	std::string Error;
+	ASSERT_TRUE(Edit->Begin(Error)) << Error;
+	ASSERT_TRUE(Edit->Preview(9., Error)) << Error;
+	EXPECT_EQ(A->GetRelativeLocation(), FVector3(9, 2, 3));
+	EXPECT_EQ(B->GetRelativeLocation(), FVector3(9, 5, 6));
+	ASSERT_TRUE(Edit->Finish(false, Error)) << Error;
+	EXPECT_EQ(A->GetRelativeLocation(), FVector3(1, 2, 3));
+	EXPECT_EQ(B->GetRelativeLocation(), FVector3(4, 5, 6));
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	ASSERT_TRUE(Edit->Begin(Error)) << Error;
+	ASSERT_TRUE(Edit->Preview(8., Error)) << Error;
+	ASSERT_TRUE(Edit->Preview(1., Error)) << Error;
+	ASSERT_TRUE(Edit->Finish(true, Error)) << Error;
+	ASSERT_EQ(X->GetValue(Value), FPropertyAccess::Success);
+	EXPECT_EQ(Value, 1);
+	ASSERT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(B->GetRelativeLocation(), FVector3(4, 5, 6));
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(B->GetRelativeLocation(), FVector3(1, 5, 6));
+	ASSERT_TRUE(X->CanResetToDefault());
+	ASSERT_TRUE(X->ResetToDefault().value_or(false));
+	EXPECT_EQ(A->GetRelativeLocation(), FVector3(0, 2, 3));
+	EXPECT_EQ(B->GetRelativeLocation(), FVector3(0, 5, 6));
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(A->GetRelativeLocation(), FVector3(1, 2, 3));
+	EXPECT_EQ(B->GetRelativeLocation(), FVector3(1, 5, 6));
+}
+
 TEST(FReflectedPropertyEditSessionTests, ScalarHandlesPreviewAndReplayTypedMembers)
 {
 	using namespace Durin;
@@ -247,7 +322,7 @@ TEST(FReflectedPropertyEditSessionTests, ComponentRowsDescribeBoundLeavesWithout
 		ASSERT_TRUE(Binding);
 		EXPECT_EQ(Binding->Read(), double(++Axis));
 		const auto Params = Binding->GetParameters();
-		EXPECT_NEAR(Params.Step, 0.1, 1.e-7);
+		EXPECT_NEAR(Params.Step.AsDouble(), 0.1, 1.e-7);
 		EXPECT_EQ(Params.Precision, 3);
 		EXPECT_TRUE(Params.Units.empty());
 		EXPECT_FALSE(Params.Minimum || Params.Maximum);
@@ -256,7 +331,7 @@ TEST(FReflectedPropertyEditSessionTests, ComponentRowsDescribeBoundLeavesWithout
 	ASSERT_TRUE(Angle);
 	EXPECT_EQ(Angle->Read(), Camera->GetFieldOfViewDegrees());
 	const auto Fov = Angle->GetParameters();
-	EXPECT_NEAR(Fov.Step, 0.1, 1.e-7);
+	EXPECT_NEAR(Fov.Step.AsDouble(), 0.1, 1.e-7);
 	EXPECT_EQ(Fov.Precision, 1);
 	EXPECT_EQ(Fov.Units, "deg");
 	EXPECT_EQ(Fov.Minimum, 1);
@@ -349,8 +424,8 @@ TEST(FReflectedPropertyEditSessionTests, RotationRowsPreviewAcrossPolesAndFollow
 	{
 		ASSERT_TRUE(Pitch->PreviewSlider(Degrees, Error)) << Error;
 		EXPECT_EQ(Pitch->Read(), Degrees);
-		EXPECT_NEAR(Roll->Read().value(), 13., 1.e-10);
-		EXPECT_NEAR(Yaw->Read().value(), -32., 1.e-10);
+		EXPECT_NEAR(Roll->Read()->AsDouble(), 13., 1.e-10);
+		EXPECT_NEAR(Yaw->Read()->AsDouble(), -32., 1.e-10);
 	}
 	ASSERT_TRUE(Pitch->Finish(false, Error)) << Error;
 	EXPECT_EQ(Camera->GetRelativeRotation(), Start);
@@ -379,7 +454,7 @@ TEST(FReflectedPropertyEditSessionTests, RotationRowsPreviewAcrossPolesAndFollow
 	for (double Pole : {-90., 90.})
 	{
 		Camera->SetRelativeRotation(Math::MakeQuaternionFromEulerDegrees({23., Pole, 41.}));
-		const FVector3 Display{Roll->Read().value(), Pitch->Read().value(), Yaw->Read().value()};
+		const FVector3 Display{Roll->Read()->AsDouble(), Pitch->Read()->AsDouble(), Yaw->Read()->AsDouble()};
 		EXPECT_NEAR(std::abs(Math::Dot(Camera->GetRelativeRotation(), Math::MakeQuaternionFromEulerDegrees(Display))), 1., 1.e-12);
 	}
 }

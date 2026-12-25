@@ -4,7 +4,7 @@ Summary: Define reflected property authoring, registration, value access, contai
 
 Modules: CoreDObject
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-25
 
 For type ownership and registration, see [Reflection system](ReflectionSystem.md).
 Struct value capabilities are defined by [Reflected struct operations](StructOperations.md).
@@ -251,7 +251,12 @@ is never silently skipped. Map traversal is single-pass and callback-scoped.
 There is no indexed Map API, no persistent iterator identity, and no permission
 to retain entry pointers across structural mutation.
 
-Container operation table version 5 adds the optional Array `MoveElement`
+Container operation table version 6 returns a borrowed key and mapped value
+together from `FindMutableEntry`. The stored key remains const. A failed
+lookup clears both addresses. Use the checked rename operation to change a
+key. This in-process interface change leaves serialized maps unchanged.
+
+Version 5 added the optional Array `MoveElement`
 callback. Both indices must refer to existing items. The destination is the
 final index and intervening items keep their relative order. The vector
 adapter moves elements in place when move construction and assignment

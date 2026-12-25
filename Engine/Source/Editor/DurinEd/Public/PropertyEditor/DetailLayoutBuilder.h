@@ -31,20 +31,22 @@ namespace Durin
 		DURINED_API auto GetProperty(FName Member) const -> std::shared_ptr<PropertyEditor::IPropertyHandle> override;
 		DURINED_API auto GetProperty(FName Member, uint32 ArrayIndex) const -> std::shared_ptr<PropertyEditor::IPropertyHandle> override;
 		DURINED_API auto SetSearchText(std::string_view Text) -> void;
-		DURINED_API auto RefreshSearchData() -> void;
+		DURINED_API auto RefreshSearchData() -> bool;
 		// Returns whether dynamic search data still matches its previous snapshot.
 		auto SetSearchValidator(std::function<bool()> Validator) -> void { SearchValidator = std::move(Validator); }
 		auto GetHostContext() const -> IDetailHostContext* override { return HostContext; }
 		auto ClearHostContext() -> void { HostContext = nullptr; }
 		auto SetCacheValidator(std::function<bool()> Validator) -> void { CacheValidator = std::move(Validator); }
 		auto IsCacheValid() const -> bool { return !CacheValidator || CacheValidator(); }
+		// Retained hosts also check registrations before dispatching callbacks between frames.
+		DURINED_API auto AreCustomizationsCurrent() const -> bool;
 		DURINED_API auto EditCategory(std::string_view Name, std::string_view DisplayName = {}) -> IDetailCategoryBuilder& override;
 		DURINED_API auto HideCategory(std::string_view Name) -> void override;
 		DURINED_API auto IsCategoryHidden(std::string_view Name) const -> bool;
 		DURINED_API auto AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex = 0,
 			const FPropertyViewOptions& Options = {}, std::string_view SearchKeywords = {}) -> void;
-		DURINED_API auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
-			FDetailRowSearchKeywords DynamicKeywords = {}) -> void override;
+		DURINED_API auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer = {},
+			FDetailRowSearchKeywords DynamicKeywords = {}) -> FDetailWidgetRow& override;
 		DURINED_API auto AddChildLayout(std::shared_ptr<FDetailLayoutBuilder> Child, std::string_view SearchKeywords,
 			std::string_view GroupLabel = {}) -> void;
 		// Suppresses the whole property across objects when composing a layout.
@@ -69,7 +71,8 @@ namespace Durin
 			std::span<const FDetailGroup> Groups;
 			std::string_view ChildFilter;
 		};
-		DURINED_API auto VisitVisibleProperties(const std::function<void(const FVisibleProperty&)>& Visit) const -> void;
+		DURINED_API auto VisitVisibleRows(const std::function<void(const FVisibleProperty&)>& Visit,
+			const std::function<void(DObject&, const FDetailWidgetRow&, std::span<const FDetailGroup>)>& VisitCustom = {}) const -> void;
 		DURINED_API auto DrawRows(FPropertyView& PropertyView,
 			const FPropertyViewContext& ViewContext) const -> FDetailLayoutBuilderResult;
 
@@ -115,6 +118,7 @@ namespace Durin
 		struct FCustomRow
 		{
 			FDetailRowDrawer Draw;
+			FDetailWidgetRow Widget;
 			FDetailRowSearchKeywords DynamicKeywords;
 		};
 
@@ -146,7 +150,7 @@ namespace Durin
 			auto AddProperty(const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle,
 				const FPropertyViewOptions& Options, std::string_view SearchKeywords) -> bool override;
 			auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
-				FDetailRowSearchKeywords DynamicKeywords = {}) -> void override;
+				FDetailRowSearchKeywords DynamicKeywords = {}) -> FDetailWidgetRow& override;
 			auto AddFunction(const DFunction& Function) -> void override;
 			auto SetSortOrder(int32 InOrder) -> void override { SortOrder = InOrder; Owner.bVisibleRowsDirty = true; }
 			auto SetTooltip(std::string_view InTooltip) -> void override { Tooltip = InTooltip; }
@@ -168,7 +172,7 @@ namespace Durin
 		auto AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex, const FPropertyViewOptions& Options,
 			std::string_view SearchKeywords, const FCategory* Category) -> bool;
 		auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
-			FDetailRowSearchKeywords DynamicKeywords, const FCategory* Category) -> void;
+			FDetailRowSearchKeywords DynamicKeywords, const FCategory* Category) -> FDetailWidgetRow&;
 		auto AddFunction(const DFunction& Function, const FCategory* Category) -> void;
 		static auto DrawFunctionGroup(const FFunctionGroup& Group, FPropertyView& View,
 			const FPropertyViewContext& Context) -> std::optional<FEditorFunctionRequest>;
@@ -177,7 +181,7 @@ namespace Durin
 		auto PrepareVisibleRows() const -> void;
 
 		std::string SearchText;
-		std::vector<FRow> Rows;
+		std::deque<FRow> Rows;
 		std::unordered_set<FPropertyRowKey, FPropertyRowKeyHash> SuppressedDefaultRows;
 		mutable std::vector<const FRow*> VisibleRows;
 		mutable bool bVisibleRowsDirty = true;
@@ -188,6 +192,7 @@ namespace Durin
 		std::unordered_set<std::string> HiddenCategories;
 		DObject* InspectedObject = nullptr;
 		IDetailHostContext* HostContext = nullptr;
+		std::optional<uint64> RegistryRevision;
 		std::function<bool()> CacheValidator;
 		std::function<bool()> SearchValidator;
 		bool bCustomizationBound = false;

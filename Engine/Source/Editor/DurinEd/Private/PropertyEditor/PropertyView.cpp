@@ -1,5 +1,6 @@
 #include "PropertyEditor/PropertyHandle.h"
 #include "PropertyNumberMetadata.h"
+#include "PropertyEditor/FixedArrayProperty.h"
 #include "PropertyEditor/PropertyView.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
@@ -33,6 +34,7 @@
 namespace Durin
 {
 	using PropertyEditor::EEditEndReason;
+	using PropertyEditor::IsVisibleArrayIndex;
 	using PropertyEditor::PropertyDragSpeed;
 	using PropertyEditor::PropertyUnitLabel;
 	namespace
@@ -58,30 +60,9 @@ namespace Durin
 			return false;
 		}
 
-		// ArrayIndexEnum maps numeric enum values to storage indices; unknown metadata
-		// falls back to ordinary array editing so a typo cannot hide authored data.
-		auto GetArrayIndexEnum(const FProperty& Property) -> DEnum*
-		{
-			if (Property.GetArrayDim() <= 1) return nullptr;
-			const std::string_view EnumName = Property.GetMetaData(FName("ArrayIndexEnum"));
-			return EnumName.empty() ? nullptr : FindEnumByQualifiedName(FName(EnumName));
-		}
-
-		auto IsVisibleArrayIndex(const FProperty& Property, uint32 ArrayIndex) -> bool
-		{
-			const DEnum* Enum = GetArrayIndexEnum(Property);
-			return !Enum || Enum->FindValueRecordByValue(ArrayIndex) != nullptr;
-		}
-
-		struct FEditableMapEntry
-		{
-			const void* Key = nullptr;
-			void* Value = nullptr;
-		};
-
 		auto CollectEditableMapEntry(void* Context, const void* Key, void* Value) -> bool
 		{
-			static_cast<std::vector<FEditableMapEntry>*>(Context)->push_back({Key, Value});
+			static_cast<std::vector<FMutableMapEntry>*>(Context)->push_back({Key, Value});
 			return true;
 		}
 
@@ -240,15 +221,6 @@ namespace Durin
 			}
 		}
 
-		// Proposal failures end at the view boundary; callers only display the message.
-		auto CheckMapMutation(EContainerOpResult Result, std::string_view Operation)
-			-> std::expected<void, std::string>
-		{
-			if (Result == EContainerOpResult::Success) return {};
-			return std::unexpected(std::format("Reflected map {} failed (result {}).",
-				Operation, static_cast<uint32>(Result)));
-		}
-
 		auto DrawNumericProperty(const FProperty& Property, ImGuiDataType DataType, void* Value,
 			const FFloatDragOptions* FloatDrag) -> bool
 		{
@@ -290,8 +262,9 @@ namespace Durin
 				? Metadata.UIMax : Metadata.ClampMax, MaximumStorage);
 			const char* Format = Kind == DurinCodeGen::EPropertyGenFlags::Float || Kind == DurinCodeGen::EPropertyGenFlags::Double
 				? PropertyDecimalFormat(Metadata, 3) : nullptr;
-			const bool bChanged = ImGui::DragScalar("##Value", DataType, Value, Speed, Minimum, Maximum,
-				Format, ImGuiSliderFlags_ClampZeroRange);
+			const bool bChanged = PropertyEditor::AllowsNumericSpin(Property)
+				? ImGui::DragScalar("##Value", DataType, Value, Speed, Minimum, Maximum, Format, ImGuiSliderFlags_ClampZeroRange)
+				: ImGui::InputScalar("##Value", DataType, Value, nullptr, nullptr, Format);
 			if (bChanged)
 			{
 				// UI bounds guide dragging; hard bounds also apply to manual input and one-sided ranges.
@@ -1081,11 +1054,14 @@ namespace Durin
 		ImGui::TableSetColumnIndex(1);
 		if (bReadOnly) ImGui::BeginDisabled();
 		bool bChanged = false;
-		auto SubmitStructure = [&](FPropertyEditTarget StructuralTarget, EPropertyChangeType::Type ChangeType, auto&& Mutation) -> bool {
-			StructuralTarget.ChangeType = ChangeType;
+		auto SubmitStructure = [&](auto Mutation) -> bool {
 			if (!PreparePropertyWrite(Context)) return false;
-			bool bAppliedChange = false;
-			return ApplyPropertyDraft(Context, StructuralTarget, false, &bAppliedChange, Mutation) && bAppliedChange;
+			const auto Map = PropertyEditor::MakePropertyHandle(EditTarget)->AsMap();
+			if (!Map) return false;
+			const auto Result = Mutation(*Map, Context.bShouldTransact
+				? PropertyEditor::EPropertyValueSetFlags::DefaultFlags : PropertyEditor::EPropertyValueSetFlags::NotTransactable);
+			if (!Result) ReportEditError(Context, Result.error());
+			return Result.value_or(false);
 		};
 		if (ImGui::SmallButton("+ Add"))
 		{
@@ -1167,27 +1143,10 @@ namespace Durin
 					}
 					else if (bConfirmInsert)
 					{
-						const void* ExistingValue = nullptr;
-						if (Property->FindValue(Container, DraftKey, &ExistingValue, ArrayIndex)
-							== EContainerOpResult::Success)
-						{
-							ReportEditError(Context, "Map keys must be unique.");
-						}
-						else
-						{
-							FPropertyEditTarget InsertTarget = EditTarget;
-							InsertTarget.Path.back().Selector = EPropertyPathSelector::MapKey;
-							InsertTarget.Path.back().MapKeyData = SerializeMapPathKey(MapInsertDraft.Key);
-							InsertTarget.Path.back().MapKey = MapInsertDraft.Key.GetPayload();
-							bChanged = SubmitStructure(std::move(InsertTarget), EPropertyChangeType::ArrayAdd,
-								[&](const FResolvedPropertyValue& DraftMap, FPropertyValueDraft&) -> std::expected<void, std::string> {
-									auto* DraftProperty = static_cast<const FMapProperty*>(DraftMap.Property);
-									const EContainerOpResult Result = DraftProperty->InsertChecked(
-										DraftMap.Container, DraftKey, DraftValue, DraftMap.ArrayIndex);
-									return CheckMapMutation(Result, "insertion");
-								});
-							if (bChanged) MapInsertDraft = {};
-						}
+						bChanged = SubmitStructure([&](auto& Map, auto Flags) {
+							return Map.AddItem(MapInsertDraft.Key, MapInsertDraft.Value, Flags);
+						});
+						if (bChanged) MapInsertDraft = {};
 					}
 				}
 				ImGui::PopID();
@@ -1198,7 +1157,7 @@ namespace Durin
 				}
 			}
 
-			std::vector<FEditableMapEntry> Entries;
+			std::vector<FMutableMapEntry> Entries;
 			Entries.reserve(static_cast<size_t>(Num));
 			if (Property->VisitMutableEntries(Container, &CollectEditableMapEntry, &Entries, ArrayIndex)
 				!= EContainerOpResult::Success)
@@ -1247,27 +1206,9 @@ namespace Durin
 				MonaImGui::PropertyEdit::BeginRow(std::format("[{}] Actions", Index).c_str(), bReadOnly);
 				const bool bRemove = ImGui::SmallButton("Remove");
 				MonaImGui::PropertyEdit::EndRow(bReadOnly);
-				// Finishing another edit can replace map storage before the mutation runs.
-				FReflectedValueStorage KeyStorage;
-				if (bRemove && (!KeyStorage.DefaultConstruct(Property->GetKeyProp(), 0)
-					|| !RestorePropertyValue(Property->GetKeyProp(), KeyStorage.GetContainer(), 0, KeySnapshot)))
-				{
-					ImGui::PopID();
-					break;
-				}
 				if (bRemove)
 				{
-					FPropertyEditTarget RemoveTarget = EditTarget;
-					RemoveTarget.Path.back().Selector = EPropertyPathSelector::MapKey;
-					RemoveTarget.Path.back().MapKeyData = SerializedKey;
-					RemoveTarget.Path.back().MapKey = KeySnapshot.GetPayload();
-					bChanged |= SubmitStructure(std::move(RemoveTarget), EPropertyChangeType::ArrayRemove,
-						[&](const FResolvedPropertyValue& DraftMap, FPropertyValueDraft&) -> std::expected<void, std::string> {
-							auto* DraftProperty = static_cast<const FMapProperty*>(DraftMap.Property);
-							const EContainerOpResult Result = DraftProperty->RemoveChecked(
-								DraftMap.Container, KeyStorage.GetValue(), DraftMap.ArrayIndex);
-							return CheckMapMutation(Result, "removal");
-						});
+					bChanged |= SubmitStructure([&](auto& Map, auto Flags) { return Map.DeleteEntry(KeySnapshot, Flags); });
 				}
 				else if (bCurrentKey || KeyEdit.AssignValue)
 				{
@@ -1349,9 +1290,11 @@ namespace Durin
 		bool bDuplicate = false;
 		const bool bWritten = ApplyPropertyDraft(Context, Target, bContinuous, OutChanged,
 			[&](const FResolvedPropertyValue& Leaf, FPropertyValueDraft& Draft) {
-				if (IsMapKeyTarget(Target)) return Draft.RenameMapKey(Target, Leaf, AssignValue, bDuplicate);
-				AssignValue(const_cast<FProperty*>(Leaf.Property), Leaf.Container, Leaf.ArrayIndex);
-				return std::expected<void, std::string>{};
+				auto Assign = [&](const FResolvedPropertyValue& Destination) {
+					AssignValue(const_cast<FProperty*>(Destination.Property), Destination.Container, Destination.ArrayIndex);
+					return std::expected<void, std::string>{};
+				};
+				return Draft.AssignLeaf(Target, Leaf, Assign, &bDuplicate);
 			});
 		// A duplicate rejects this keystroke but leaves the drag open for correction.
 		return bWritten || (bContinuous && bDuplicate);
@@ -1528,21 +1471,26 @@ namespace Durin
 		return StringUtils::HumanizeName(PropertyName);
 	}
 
+	auto PropertyEditor::MakeMemberLabel(const FProperty& Property) -> std::string
+	{
+		const FPropertyMetadata& Metadata = Property.GetTypedMetadata();
+		static const FName DisplayNameMetaDataKey("DisplayName");
+		return MakePropertyDisplayName(
+			Property.NamePrivate.ToString(),
+			Property.GetKind(),
+			Metadata.DisplayName.empty() ? Property.GetMetaData(DisplayNameMetaDataKey) : Metadata.DisplayName
+		);
+	}
+
 	auto MakePropertyLabel(const FProperty& Property, uint32 ArrayIndex) -> std::string
 	{
-		if (const DEnum* Enum = GetArrayIndexEnum(Property))
+		if (const DEnum* Enum = PropertyEditor::GetArrayIndexEnum(Property))
 		{
 			if (const FEnumValue* Value = Enum->FindValueRecordByValue(ArrayIndex))
 				return Value->DisplayName.empty()
 					? StringUtils::HumanizeName(Value->Name.ToString()) : Value->DisplayName;
 		}
-		const FPropertyMetadata& Metadata = Property.GetTypedMetadata();
-		static const FName DisplayNameMetaDataKey("DisplayName");
-		std::string Label = MakePropertyDisplayName(
-			Property.NamePrivate.ToString(),
-			Property.GetKind(),
-			Metadata.DisplayName.empty() ? Property.GetMetaData(DisplayNameMetaDataKey) : Metadata.DisplayName
-		);
+		std::string Label = PropertyEditor::MakeMemberLabel(Property);
 		if (Property.GetArrayDim() > 1) Label = std::format("{}[{}]", Label, ArrayIndex);
 		return Label;
 	}

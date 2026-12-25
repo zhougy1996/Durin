@@ -26,7 +26,7 @@ namespace Durin::LevelEditor
 	class FMonaDetails : public std::enable_shared_from_this<FMonaDetails>
 	{
 	public:
-		using FLayout = std::vector<PropertyEditor::FRetainedPropertyRow> (*)(const FDetailLayoutBuilder&);
+		using FLayout = std::vector<PropertyEditor::FRetainedDetailRow> (*)(const FDetailLayoutBuilder&);
 		FMonaDetails(ILevelEditor& InEditor, FLayout InLayout, std::function<bool()> InPrepare, const FEditorHistoryCommands& InCommands,
 			PropertyEditor::FReferenceActions InActions = {})
 			: Editor(InEditor), Layout(InLayout), Prepare(std::move(InPrepare)), Commands(InCommands), Actions(std::move(InActions)) {}
@@ -41,6 +41,7 @@ namespace Durin::LevelEditor
 
 	private:
 		using FBinding = PropertyEditor::FNumericPropertyEdit;
+		auto WidgetContext(DObject& Owner) -> FDetailWidgetContext;
 		auto MakeValueWidget(DObject& Owner, const PropertyEditor::FRetainedPropertyRow& Row,
 			std::shared_ptr<MButton>& OutReset) -> std::shared_ptr<MWidget>;
 		auto Selected() const -> DetailsPanelTargeting::FTarget;
@@ -50,11 +51,12 @@ namespace Durin::LevelEditor
 		class MDetailsForm;
 		auto Build() -> void;
 		auto ShowRows() -> void;
-		auto Edit(const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, double Value) -> std::optional<double>;
+		auto Edit(const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, FNumericValue Value) -> std::optional<FNumericValue>;
 
 		ILevelEditor& Editor;
 		FLayout Layout;
 		std::optional<FLevelDetailLayoutBuilder> DetailsLayout;
+		std::vector<std::unique_ptr<FLevelDetailLayoutBuilder>> OtherLayouts;
 		std::shared_ptr<MDetailsForm> Form;
 		std::string Filter;
 		std::map<std::vector<std::string>, bool> Expansion;

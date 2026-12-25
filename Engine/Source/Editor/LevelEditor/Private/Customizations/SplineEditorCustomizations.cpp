@@ -10,6 +10,7 @@
 #include "DObject/Class.h"
 #include "Math/Operations.h"
 #include "MonaImGui.h"
+#include "Widgets/MControls.h"
 #include "LevelEditorSelectionSet.h"
 
 namespace Durin::LevelEditor
@@ -36,6 +37,150 @@ namespace Durin::LevelEditor
 			MonaImGui::PropertyEdit::EndRow(bReadOnly);
 			Value = FVector3(Components[0], Components[1], Components[2]);
 			return bCommitted && !bReadOnly && Math::IsFinite(Value);
+		}
+
+		auto SetRotation(FQuat Rotation)
+		{
+			return [Rotation](uint32, FSplinePoint& Point) {
+				if (Math::AreRotationsEquivalent(Point.Rotation, Rotation)) return false;
+				Point.Rotation = glm::dot(Point.Rotation, Rotation) < 0.0 ? -Rotation : Rotation;
+				return true;
+			};
+		}
+
+		auto SetTangent(bool Arrive, FVector3 Value)
+		{
+			return [Arrive, Value](uint32, FSplinePoint& Point) {
+				if (Arrive) Point.ArriveTangent = Value; else Point.LeaveTangent = Value;
+				if (Point.TangentMode == ESplineTangentMode::ManualAligned) Point.ArriveTangent = Point.LeaveTangent = Value;
+				return true;
+			};
+		}
+
+		auto BuildSplineControls(DSplineComponent& Component, ILevelEditor& Editor, const FDetailWidgetContext& Context)
+			-> FDetailWidgetContent
+		{
+			auto* Spline = &Component;
+			const auto* Selection = Editor.GetElementSelection();
+			const auto Selected = Selection ? GetSelectedSplinePointIndices(*Selection, Component) : std::vector<uint32>{};
+			const auto Primary = Selection ? Selection->GetPrimary() : FEditorSubElementSelection{};
+			auto Current = [Spline, &Editor, Selected, Primary, Valid = Context.IsCurrent, Evaluation = Component.GetEvaluationData()] {
+				if (!Valid() || Evaluation != Spline->GetEvaluationData()) return false;
+				const auto* Live = Editor.GetElementSelection();
+				return Live ? Primary == Live->GetPrimary() && Selected == GetSelectedSplinePointIndices(*Live, *Spline) : Selected.empty();
+			};
+			auto Prepare = [Current, Write = Context.PrepareWrite, &Editor]() -> FComponentElementSelection* {
+				return Current() && Write() && Current() ? Editor.GetMutableElementSelection() : nullptr;
+			};
+			auto Box = std::make_shared<MVerticalBox>();
+			auto Text = [&](std::string Label) { Box->AddChild(std::make_shared<MLabel>(std::move(Label))); };
+			auto Button = [&](std::string Label, auto Action) {
+				if (Context.bReadOnly) return;
+				auto Control = MButton::Create(Label, [Prepare, Action] { if (auto* Elements = Prepare()) Action(*Elements); });
+				Control->SetName(FName(Label));
+				Box->AddChild(Control);
+			};
+			auto Number = [&](std::string Label, double Initial, auto Commit) {
+				if (Context.bReadOnly) return Text(std::format("{}  {}", Label, Initial));
+				// Spline commands transact once on accepted input. The widget owns the draft until then.
+				Box->AddChild(MNumericDrag::Create(Initial, {.Precision = 4, .Caption = Label, .AllowSpin = false},
+					[Prepare, Commit, Current](EMonaEdit Phase, FNumericValue Next) -> std::optional<FNumericValue> {
+						if (Phase == EMonaEdit::Begin && !Current()) return {};
+						if (Phase == EMonaEdit::PreviewText)
+						{
+							auto* Elements = Prepare();
+							if (!Elements || !Commit(*Elements, Next.AsDouble())) return {};
+						}
+						return Next;
+					}));
+			};
+			Text(std::format("{} points  |  {} segments  |  {:.1f} units  |  {}", Component.GetNumSplinePoints(),
+				Component.GetNumSplineSegments(), Component.GetLocalSplineLength(), Component.IsClosedLoop() ? "Closed loop" : "Open curve"));
+			if (!Context.bReadOnly)
+				Box->AddChild(MCheckBox::Create("Closed Loop", Component.IsClosedLoop(), [Prepare, Spline](bool Closed) {
+					if (Prepare()) CommitSplineEdit(*Spline, true, "Toggle Spline Loop", [&] { Spline->SetClosedLoop(Closed); return true; });
+				}));
+			if (Component.IsClosedLoop() && Component.GetNumSplineSegments())
+				Number("Loop Key", Component.GetSplineCurve().GetLoopKey(), [Spline](auto&, double Key) {
+					return CommitSplineEdit(*Spline, true, "Edit Spline Loop Key", [&] { return Spline->SetClosedLoopAtPosition(Key); });
+				});
+			Button("Add Point", [Spline](auto& Elements) { AppendPoint(Elements, *Spline, true); });
+			if (Selected.empty())
+			{
+				Text("Choose a control point in the viewport.");
+				return {Box, Current};
+			}
+			const auto& Point = *Component.GetSplinePoint(Selected.front());
+			Text(std::format("Selected points ({})", Selected.size()));
+			auto Mixed = [&](auto Get) {
+				return std::ranges::any_of(Selected, [&](uint32 Index) { return Get(Point) != Get(*Component.GetSplinePoint(Index)); });
+			};
+			auto Vector = [&](std::string Label, FVector3 Value, bool Multiple, auto Edit) {
+				if (Multiple) Label += " (Multiple Values)";
+				for (int Axis = 0; Axis < 3; ++Axis)
+					Number(Label + " " + "XYZ"[Axis], Value[Axis], [Spline, Value, Axis, Edit](auto& Elements, double Next) {
+						auto Updated = Value;
+						Updated[Axis] = Next;
+						return EditSelectedPoints(Elements, *Spline, true, "Edit Spline Point", Edit(Updated));
+					});
+			};
+			Vector("Position", Point.Position, Mixed([](const auto& P) { return P.Position; }), [Start = Point.Position](FVector3 Next) {
+				return [Delta = Next - Start](uint32, FSplinePoint& P) { P.Position += Delta; return Math::Length(Delta) > 1e-12; };
+			});
+			Vector("Rotation (Degrees)", Math::QuaternionToEulerDegrees(Point.Rotation),
+				std::ranges::any_of(Selected, [&](uint32 I) { return !Math::AreRotationsEquivalent(Point.Rotation, Component.GetSplinePoint(I)->Rotation); }),
+				[](FVector3 Next) { return SetRotation(Math::MakeQuaternionFromEulerDegrees(Next)); });
+			Vector("Scale", Point.Scale, Mixed([](const auto& P) { return P.Scale; }), [](FVector3 Next) {
+				return [Next](uint32, FSplinePoint& P) { P.Scale = Next; return true; };
+			});
+			if (Selected.size() == 1)
+			{
+				Number("Input Key", Point.InputKey, [Spline, Index = Selected.front()](auto& Elements, double Key) {
+					if (!Spline->GetSplineCurve().IsValidPointKey(Index, Key)) return false;
+					return EditSelectedPoints(Elements, *Spline, true, "Edit Spline Point Key",
+						[Key](uint32, FSplinePoint& P) { P.InputKey = Key; return true; });
+				});
+				if (Point.TangentMode == ESplineTangentMode::ManualAligned || Point.TangentMode == ESplineTangentMode::ManualBroken)
+				{
+					Vector("Arrive Tangent", Point.ArriveTangent, false, [](FVector3 V) { return SetTangent(true, V); });
+					Vector("Leave Tangent", Point.LeaveTangent, false, [](FVector3 V) { return SetTangent(false, V); });
+				}
+			}
+			auto Choice = [&](std::string Label, std::vector<std::string> Names, auto Get, auto Apply) {
+				const size_t Index = static_cast<size_t>(Get(Point));
+				const bool Multiple = Mixed(Get);
+				if (Index >= Names.size()) return Text(Label + "  Unknown");
+				if (Context.bReadOnly) return Text(Label + "  " + (Multiple ? "Multiple Values" : Names.at(Index)));
+				auto Combo = MComboBox::Create(Label, std::move(Names), [Prepare, Apply](size_t Next) {
+					if (auto* Elements = Prepare()) Apply(*Elements, Next);
+				});
+				Combo->SetSelection(Multiple ? std::nullopt : std::optional(Index), "Multiple Values");
+				Box->AddChild(Combo);
+			};
+			Choice("Interpolation", {"Linear", "Cubic", "Constant"}, [](const auto& P) { return P.OutgoingInterpolation; },
+				[Spline](auto& Elements, size_t Index) {
+					EditSelectedPoints(Elements, *Spline, true, "Set Spline Interpolation", [Index](uint32, FSplinePoint& P) {
+						P.OutgoingInterpolation = static_cast<ESplineSegmentInterpolation>(Index);
+						return true;
+					});
+				});
+			Choice("Tangent Mode", {"Automatic", "Clamped", "Manual Aligned", "Manual Broken"}, [](const auto& P) { return P.TangentMode; },
+				[Spline, &Editor](auto&, size_t Index) { SetSelectedSplineTangentMode(Editor, *Spline, true, static_cast<ESplineTangentMode>(Index)); });
+			if (Primary.Kind == EEditorSubElementKind::Point && IsValidSplineElement(Component, Primary))
+			{
+				const auto Index = static_cast<uint32>(Primary.Index);
+				auto Move = [Spline, Index](uint32 To) {
+					return [Spline, Index, To](auto&) {
+						CommitSplineEdit(*Spline, true, "Reorder Spline Point", [&] { return Spline->MoveSplinePoint(Index, To); });
+					};
+				};
+				if (Index > 0) Button("Earlier", Move(Index - 1));
+				if (Index + 1 < Component.GetNumSplinePoints()) Button("Later", Move(Index + 1));
+				Button("Duplicate", [Spline](auto& Elements) { DuplicateSelected(Elements, *Spline, true); });
+			}
+			if (Selected.size() < Component.GetNumSplinePoints())
+				Button("Delete", [Spline](auto& Elements) { DeleteSelectedSplinePoints(Elements, *Spline, true); });
+			return {Box, Current};
 		}
 
 		class FSplineDetailsCustomization final : public IDetailCustomization
@@ -143,11 +288,7 @@ namespace Durin::LevelEditor
 						{
 							const FQuat Rotation = Math::MakeQuaternionFromEulerDegrees(RotationDegrees);
 							Changed |= EditSelectedPoints(*Elements, *Spline, ViewContext.bShouldTransact, "Edit Spline Point Rotation",
-								[Rotation](uint32, FSplinePoint& Point) {
-									if (Math::AreRotationsEquivalent(Point.Rotation, Rotation)) return false;
-									Point.Rotation = glm::dot(Point.Rotation, Rotation) < 0.0 ? -Rotation : Rotation;
-									return true;
-								});
+								SetRotation(Rotation));
 						}
 
 						FVector3 Scale = FirstScale;
@@ -193,11 +334,7 @@ namespace Durin::LevelEditor
 									{
 										const FVector3 NewValue(Components[0], Components[1], Components[2]);
 										Changed |= EditSelectedPoints(*Elements, *Spline, ViewContext.bShouldTransact, "Edit Spline Tangent",
-											[bArrive, NewValue](uint32, FSplinePoint& Point) {
-												if (bArrive) Point.ArriveTangent = NewValue; else Point.LeaveTangent = NewValue;
-												if (Point.TangentMode == ESplineTangentMode::ManualAligned) Point.ArriveTangent = Point.LeaveTangent = NewValue;
-												return true;
-											});
+											SetTangent(bArrive, NewValue));
 									}
 								}
 							}
@@ -271,6 +408,8 @@ namespace Durin::LevelEditor
 					}
 					ImGui::PopID();
 					return Changed;
+					}).WholeRowContent([&Editor, Spline](const FDetailWidgetContext& Context) {
+						return BuildSplineControls(*Spline, Editor, Context);
 					});
 			}
 		};
@@ -284,8 +423,19 @@ namespace Durin::LevelEditor
 				auto& Editor = GetLevelDetailHostContext(Builder).Editor;
 				auto* Actor = Cast<ASplineMeshActor>(Object);
 				if (!Actor) return;
+				auto EditSpline = [Actor = TWeakObjectPtr<ASplineMeshActor>(Actor), &Editor] {
+					auto* Resolved = Actor.Get();
+					if (!Resolved) return;
+					if (auto* Selection = Editor.GetMutableSelectionSet())
+					{
+						auto* Spline = Resolved->GetSplineComponent();
+						Selection->SelectComponent(Spline);
+						if (auto* Elements = Editor.GetMutableElementSelection(); Elements && Spline && Spline->GetNumSplinePoints() > 0)
+							Elements->Select(Spline, SplineElement(EEditorSubElementKind::Point, 0));
+					}
+				};
 				Builder.EditCategory("Diagnostics").AddCustomRow("Spline Path Generated Segments Diagnostics Edit",
-					[Actor = TWeakObjectPtr<ASplineMeshActor>(Actor), &Editor](
+					[Actor = TWeakObjectPtr<ASplineMeshActor>(Actor), EditSpline](
 						FPropertyView&, const FPropertyViewContext& ViewContext) {
 						auto* Resolved = Actor.Get();
 						if (!Resolved) return false;
@@ -295,18 +445,19 @@ namespace Durin::LevelEditor
 						if (!Resolved->GetConstructionError().empty())
 							ImGui::TextColored(MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Error),
 								"%s", Resolved->GetConstructionError().c_str());
-						if (ImGui::Button("Edit Spline") && !ViewContext.bReadOnly)
-						{
-							if (auto* Selection = Editor.GetMutableSelectionSet())
-							{
-								auto* Spline = Resolved->GetSplineComponent();
-								Selection->SelectComponent(Spline);
-								if (auto* Elements = Editor.GetMutableElementSelection(); Elements && Spline && Spline->GetNumSplinePoints() > 0)
-									Elements->Select(Spline, SplineElement(EEditorSubElementKind::Point, 0));
-							}
-						}
+						if (ImGui::Button("Edit Spline") && !ViewContext.bReadOnly) EditSpline();
 						MonaImGui::PropertyEdit::EndRow(ViewContext.bReadOnly);
 						return false;
+					}).WholeRowContent([Actor, EditSpline](const FDetailWidgetContext& Context) {
+						auto Output = FDetailWidgetContent::Text([Actor] {
+							return std::format("Path Output  {} generated segment(s) {}", Actor->FindComponentsByClass<DSplineMeshComponent>().size(),
+								Actor->GetConstructionError());
+						});
+						auto Box = std::make_shared<MVerticalBox>();
+						Box->AddChild(Output.Widget);
+						Box->AddChild(FDetailWidgetContent::Button(Context, "Edit Spline", EditSpline).Widget);
+						Output.Widget = Box;
+						return Output;
 					});
 			}
 		};

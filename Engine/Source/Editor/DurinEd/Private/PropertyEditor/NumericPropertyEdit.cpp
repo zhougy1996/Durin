@@ -2,6 +2,7 @@
 
 #include "DObject/Class.h"
 #include "DObject/Property.h"
+#include "DObject/PropertyKindTraits.h"
 #include "DObject/PropertyChange.h"
 #include "PropertyEditor/StructPropertyChildren.h"
 #include "PropertyNumberMetadata.h"
@@ -13,77 +14,100 @@ namespace Durin::PropertyEditor
 		auto SupportsScalar(const FProperty& Property) -> bool
 		{
 			using DurinCodeGen::EPropertyGenFlags;
-			return Property.GetArrayDim() == 1
-				&& (Property.HasValueAccessors() ? IsVectorAxis(Property) : IsVisibleField(Property)
-					|| (Property.GetOwnerProperty() && Property.GetOwnerProperty()->GetKind() == EPropertyGenFlags::Array))
-				&& (Property.GetKind() == EPropertyGenFlags::Float || Property.GetKind() == EPropertyGenFlags::Double
-					|| Property.GetKind() == EPropertyGenFlags::Int32);
+			return (Property.HasValueAccessors() ? IsVectorAxis(Property) : IsVisibleField(Property)
+					|| (Property.GetOwnerProperty() && (Property.GetOwnerProperty()->GetKind() == EPropertyGenFlags::Array
+						|| Property.GetOwnerProperty()->GetKind() == EPropertyGenFlags::Map)))
+				&& DurinCodeGen::IsNumericKind(Property.GetKind());
 		}
+
+		auto VisitNumber(DurinCodeGen::EPropertyGenFlags Kind, auto Visit) -> decltype(Visit(int32{}))
+		{
+			using enum DurinCodeGen::EPropertyGenFlags;
+			switch (Kind)
+			{
+			case Int8: return Visit(int8{});
+			case Int16: return Visit(int16{});
+			case Int32: return Visit(int32{});
+			case Int64: return Visit(int64{});
+			case UInt8: return Visit(uint8{});
+			case UInt16: return Visit(uint16{});
+			case UInt32: return Visit(uint32{});
+			case UInt64: return Visit(uint64{});
+			case Float: return Visit(float{});
+			case Double: return Visit(double{});
+			default: return {};
+			}
+		}
+	}
+
+	auto IPropertyHandle::GetNumericMetadataProperty() const -> const FProperty*
+	{
+		const auto* Field = GetProperty();
+		if (!Field || !IsVectorAxis(*Field)) return Field;
+		const auto Target = ResolveTarget();
+		return Target.Path.size() >= 2 ? Target.Path[Target.Path.size() - 2].Property : Field;
 	}
 
 	auto FNumericPropertyEdit::BindScalar(std::shared_ptr<IPropertyHandle> InHandle)
 		-> std::shared_ptr<FNumericPropertyEdit>
 	{
 		const auto* Property = InHandle ? InHandle->GetProperty() : nullptr;
-		using DurinCodeGen::EPropertyGenFlags;
-		if (!Property || !SupportsScalar(*Property)) return {};
+		if (!Property || !SupportsScalar(*Property) || (Property->GetArrayDim() > 1 && !InHandle->GetIndexInArray())) return {};
 
 		auto Binding = std::shared_ptr<FNumericPropertyEdit>(new FNumericPropertyEdit);
 		Binding->Handle = std::move(InHandle);
 		Binding->Leaf = Property;
 		Binding->MemberProperty = Binding->Handle->GetMemberProperty();
+		Binding->MetadataField = Binding->Handle->GetNumericMetadataProperty();
 		if (IsVectorAxis(*Property)) Binding->DefaultStep = 0.1;
-		if (Property->GetKind() == EPropertyGenFlags::Int32) Binding->Storage = EStorage::Int32;
-		if (Property->GetKind() == EPropertyGenFlags::Double) Binding->Storage = EStorage::Double;
 		return Binding;
+	}
+
+	auto FNumericPropertyEdit::IsInteger() const -> bool
+	{
+		return Leaf && DurinCodeGen::IsIntegralKind(Leaf->GetKind());
 	}
 
 	auto FNumericPropertyEdit::GetParameters() const -> FNumericPropertyParams
 	{
 		FNumericPropertyParams Params;
-		Params.Step = DefaultStep;
-		if (!Leaf) return Params;
-		const auto& Meta = Leaf->GetTypedMetadata();
+		if (!MetadataField) return Params;
+		const auto& Meta = MetadataField->GetTypedMetadata();
 		Params.Minimum = PropertyNumberValue(Meta.ClampMin);
 		Params.Maximum = PropertyNumberValue(Meta.ClampMax);
+		Params.SliderMinimum = PropertyNumberValue(Meta.UIMin);
+		Params.SliderMaximum = PropertyNumberValue(Meta.UIMax);
+		if (!Params.SliderMinimum) Params.SliderMinimum = Params.Minimum;
+		if (!Params.SliderMaximum) Params.SliderMaximum = Params.Maximum;
+		Params.AllowSpin = (!Handle || Handle->GetNumPerObjectValues() == 1) && AllowsNumericSpin(*MetadataField);
 		Params.Units = PropertyUnitLabel(Meta.Units);
-		if (Leaf->GetKind() == DurinCodeGen::EPropertyGenFlags::Int32)
-		{
-			Params.Precision = 0;
-			Params.Step = PropertyDragSpeed(Meta, 1.);
-		}
-		else
-		{
-			Params.Step = PropertyDragSpeed(Meta, DefaultStep);
-			if (Meta.Precision >= 0) Params.Precision = Meta.Precision;
-		}
+		Params.Step = PropertyNumberValue(Meta.Step).value_or(IsInteger() ? FNumericValue(1) : FNumericValue(DefaultStep));
+		Params.Precision = IsInteger() ? 0 : Meta.Precision >= 0 ? Meta.Precision : 3;
 		return Params;
 	}
 
-	auto FNumericPropertyEdit::Read() const -> std::optional<double>
+	auto FNumericPropertyEdit::Read() const -> std::optional<FNumericValue>
 	{
-		if (!Handle) return {};
-		if (Storage == EStorage::Int32)
-		{
-			int32 Value;
-			if (Handle->GetValue(Value) == FPropertyAccess::Success) return Value;
-		}
-		else if (Storage == EStorage::Double)
-		{
-			double Value;
-			if (Handle->GetValue(Value) == FPropertyAccess::Success && std::isfinite(Value)) return Value;
-		}
-		else
-		{
-			float Value;
-			if (Handle->GetValue(Value) == FPropertyAccess::Success && std::isfinite(Value)) return Value;
-		}
-		return {};
+		if (!Handle || !Leaf) return {};
+		return VisitNumber(Leaf->GetKind(), [&](auto Value) -> std::optional<FNumericValue> {
+			if (Handle->GetValue(Value) != FPropertyAccess::Success || !FNumericValue(Value).IsFinite()) return {};
+			return Value;
+		});
 	}
 
-	auto FNumericPropertyEdit::Preview(double Proposal, std::string& Error) -> bool
+	auto FNumericPropertyEdit::MixedSample() const -> std::optional<FNumericValue>
 	{
-		if (!IsActive() || !IsEditable() || !std::isfinite(Proposal))
+		if (!Handle || Handle->GetNumPerObjectValues() == 1 || !Leaf) return {};
+		return VisitNumber(Leaf->GetKind(), [&](auto Value) -> std::optional<FNumericValue> {
+			if (Handle->GetValue(Value) != FPropertyAccess::MultipleValues
+				|| Handle->GetFirstHandle().GetValue(Value) != FPropertyAccess::Success) return {};
+			return Value;
+		});
+	}
+
+	auto FNumericPropertyEdit::Preview(FNumericValue Proposal, std::string& Error) -> bool
+	{
+		if (!IsActive() || !IsEditable() || !Proposal.IsFinite())
 		{
 			Error = "Invalid numeric preview.";
 			return false;
@@ -91,37 +115,39 @@ namespace Durin::PropertyEditor
 		return Write(Proposal, Error) && IsActive();
 	}
 
-	auto FNumericPropertyEdit::PreviewSlider(double Proposal, std::string& Error) -> bool
+	auto FNumericPropertyEdit::PreviewSlider(FNumericValue Proposal, std::string& Error) -> bool
 	{
-		// A value outside the suggested range can move back without snapping on first input.
-		if (IsActive() && std::isfinite(Proposal))
+		const auto Params = GetParameters();
+		if (!Params.AllowSpin)
 		{
-			const auto& Meta = Leaf->GetTypedMetadata();
-			if (auto Min = PropertyNumberValue(Meta.UIMin)) Proposal = std::max(Proposal, std::min(*Min, Original));
-			if (auto Max = PropertyNumberValue(Meta.UIMax)) Proposal = std::min(Proposal, std::max(*Max, Original));
+			Error = "This field only accepts typed input.";
+			return false;
+		}
+		// Let existing outliers move back gradually without snapping on first input.
+		if (Proposal.IsFinite())
+		{
+			if (Params.SliderMinimum) Proposal = std::max(Proposal, std::min(*Params.SliderMinimum, Original));
+			if (Params.SliderMaximum) Proposal = std::min(Proposal, std::max(*Params.SliderMaximum, Original));
 		}
 		return Preview(Proposal, Error);
 	}
 
-	auto FNumericPropertyEdit::Write(double Proposal, std::string& Error) -> bool
+	auto FNumericPropertyEdit::Write(FNumericValue Proposal, std::string& Error) -> bool
 	{
-		if (Storage == EStorage::Int32)
-		{
-			if (Proposal < std::numeric_limits<int32>::min() || Proposal > std::numeric_limits<int32>::max()
-				|| std::trunc(Proposal) != Proposal)
+		return VisitNumber(Leaf->GetKind(), [&]<typename T>(T) {
+			if constexpr (std::integral<T>)
 			{
-				Error = "Expected an exact 32-bit integer.";
-				return false;
+				if (auto Exact = Proposal.AsInteger<T>()) return Session.Update(*Exact, &Error);
+				Error = "Expected a whole number in the property's integer range.";
 			}
-			return Session.Update(static_cast<int32>(Proposal), &Error);
-		}
-		if (Storage == EStorage::Double) return Session.Update(Proposal, &Error);
-		if (std::abs(Proposal) > std::numeric_limits<float>::max())
-		{
-			Error = "The property value is outside the float range.";
+			else
+			{
+				const double Value = Proposal.AsDouble();
+				if (std::abs(Value) <= std::numeric_limits<T>::max()) return Session.Update(static_cast<T>(Value), &Error);
+				Error = "The property value is outside the floating-point range.";
+			}
 			return false;
-		}
-		return Session.Update(static_cast<float>(Proposal), &Error);
+		});
 	}
 
 	FNumericPropertyEdit::~FNumericPropertyEdit()
@@ -131,7 +157,9 @@ namespace Durin::PropertyEditor
 
 	auto FNumericPropertyEdit::Begin(std::string& Error) -> bool
 	{
-		const auto Current = Read();
+		auto Current = Read();
+		bMixed = !Current;
+		if (bMixed) Current = MixedSample();
 		if (!Current || !IsEditable())
 		{
 			Error = "The property is no longer editable.";
@@ -147,7 +175,7 @@ namespace Durin::PropertyEditor
 		if (!IsActive()) return true;
 		const auto Current = Read();
 		// Restoring a preview is a write too. Let the session report lost access and retain undo.
-		const bool bRestore = IsEditable() && (!bCommit || !Current || *Current == Original);
+		const bool bRestore = IsEditable() && (!bCommit || !Current || (!bMixed && *Current == Original));
 		const auto Result = Session.Finish(bRestore, &Error);
 		if (Result == FPropertyEditSession::EFinishResult::Deferred)
 		{

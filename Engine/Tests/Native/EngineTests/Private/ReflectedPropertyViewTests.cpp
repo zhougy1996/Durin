@@ -325,6 +325,43 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Component->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Ignore);
 	CheckCameraOverlap(false);
+
+	using namespace PropertyEditor;
+	FDetailLayoutBuilder Layout("Camera");
+	Layout.AddDefaultProperties(Component);
+	const auto Rows = BuildVisiblePropertyRows(Layout);
+	std::shared_ptr<FCollectionPropertyEdit> Count;
+	std::shared_ptr<FEnumPropertyEdit> Slot;
+	for (const auto& Row : Rows)
+	{
+		if (Row.GetHandle()->GetProperty() != Channels) continue;
+		if (auto* Collection = std::get_if<std::shared_ptr<FCollectionPropertyEdit>>(&Row.Binding)) Count = *Collection;
+		if (auto* Choice = std::get_if<std::shared_ptr<FEnumPropertyEdit>>(&Row.Binding))
+		{
+			EXPECT_FALSE(Slot);
+			EXPECT_EQ(Row.Label, "Camera");
+			Slot = *Choice;
+		}
+	}
+	ASSERT_TRUE(Count);
+	EXPECT_EQ(Count->Read(), (Durin::PropertyEditor::FCollectionSize{5, 5}));
+	EXPECT_FALSE(Count->IsEditable());
+	std::string Error;
+	EXPECT_FALSE(Count->Submit(FCollectionPropertyEdit::EAction::Add, Error));
+	ASSERT_TRUE(Slot);
+	EXPECT_EQ(Slot->GetHandle()->GetIndexInArray(), static_cast<uint32>(ECollisionChannel::Camera));
+	const auto Before = Transactions->GetQueueLength();
+	ASSERT_TRUE(Slot->Submit({ResponseEnum, static_cast<uint64>(ECollisionResponse::Ignore)}, Error)) << Error;
+	EXPECT_EQ(Transactions->GetQueueLength(), Before);
+	ASSERT_TRUE(Slot->Submit({ResponseEnum, static_cast<uint64>(ECollisionResponse::Overlap)}, Error)) << Error;
+	ASSERT_EQ(Transactions->GetQueueLength(), Before + 1);
+	EXPECT_EQ(Component->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Overlap);
+	EXPECT_EQ(Component->GetCollisionResponseToChannel(ECollisionChannel::Pawn), ECollisionResponse::Overlap);
+	CheckCameraOverlap(true);
+	ASSERT_TRUE(Transactions->Undo());
+	CheckCameraOverlap(false);
+	ASSERT_TRUE(Transactions->Redo());
+	CheckCameraOverlap(true);
 	Transactions->Reset();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -332,12 +369,96 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 
 namespace
 {
+	struct FNumericGroup
+	{
+		Durin::FVector3f Direction{0.f};
+	};
+
+	auto NumericGroupType() -> Durin::DStruct*
+	{
+		using namespace Durin;
+		using Number = FPropertyMetadataNumber;
+		static DStruct* Type = nullptr;
+		if (Type) return Type;
+		Type = new DStruct(EC_StaticConstructor, "FNumericGroup", "FNumericGroup", sizeof(FNumericGroup),
+			alignof(FNumericGroup), EObjectFlags::Intrinsic);
+		Type->Register(DStruct::StaticClass, "/Cpp/Tests", "FNumericGroup");
+		static constexpr FPropertyMetadataParams Axis{.Units = EPropertyUnit::Meters, .Step = Number::FromFloat(.25f),
+			.Precision = 4, .ClampMin = Number::FromFloat(-2), .UIMax = Number::FromFloat(1)};
+		static const auto Direction = DurinCodeGen::WithTypedMetadata(DurinCodeGen::FStructPropertyParams{
+			"Direction", EPropertyFlags::Edit, 1, STRUCT_OFFSET(FNumericGroup, Direction), &Z_Construct_DStruct_FVector3f}, &Axis);
+		static const DurinCodeGen::FPropertyParamsBase* Fields[] = {&Direction};
+		static const DurinCodeGen::FStructParams Params{[] { return Type; }, "FNumericGroup", "FNumericGroup",
+			sizeof(FNumericGroup), alignof(FNumericGroup), Fields, std::size(Fields), &GetDStructOps<FNumericGroup>()};
+		return DurinCodeGen::ConstructDStruct(Params);
+	}
+
+	class DNumericMetadataObject final : public DPropertyViewHostTestObject
+	{
+	public:
+		using DPropertyViewHostTestObject::DPropertyViewHostTestObject;
+		FNumericGroup Group;
+		uint64 Serial = std::numeric_limits<uint64>::max() - 3;
+		int64 Balance = 0;
+		uint8 Level = 0;
+		int16 Offset = 0;
+
+		static void __DefaultConstructor(const Durin::FObjectInitializer& Init)
+		{
+			new (Init.GetObj()) DNumericMetadataObject(Init);
+		}
+
+		static auto StaticClass() -> Durin::DClass*
+		{
+			using namespace Durin;
+			static auto* Type = [] {
+				using Kind = DurinCodeGen::EPropertyGenFlags;
+				using Number = FPropertyMetadataNumber;
+				constexpr uint64 Max = std::numeric_limits<uint64>::max();
+				auto* Class = new DClass(EC_StaticConstructor, FName("DNumericMetadataObject"), sizeof(DNumericMetadataObject),
+					alignof(DNumericMetadataObject), EObjectFlags::Transient, EClassFlags::Native, EClassCastFlags::DClass,
+					InternalConstructor<DNumericMetadataObject>);
+				Class->SetSuperStructBase(DPropertyViewHostTestObject::StaticClass());
+				Class->SetTypeNames("DNumericMetadataObject", "", "");
+				DNumericMetadataObject Probe(Class, "Probe");
+				auto OffsetOf = [&](const auto& Member) {
+					return static_cast<uint32>(reinterpret_cast<const uint8*>(&Member) - reinterpret_cast<const uint8*>(&Probe));
+				};
+				auto* Group = new FStructProperty(FFieldVariant(Class), "Group", EObjectFlags::Transient,
+					EPropertyFlags::Edit, 1, OffsetOf(Probe.Group), NumericGroupType());
+				SetPropertyViewValueLifecycle<FNumericGroup>(*Group);
+				Class->SetChildProperties(Group);
+				FProperty* Previous = Group;
+				auto Add = [&]<typename T>(FName Name, const T& Member, Kind Storage, FPropertyMetadataParams Meta = {}) {
+					auto* Field = new FNumericProperty(FFieldVariant(Class), Name, EObjectFlags::Transient, EPropertyFlags::Edit,
+						1, OffsetOf(Member), sizeof(T), Storage, nullptr);
+					SetPropertyViewValueLifecycle<T>(*Field);
+					Field->SetTypedMetadata(&Meta);
+					Previous->SetNext(Field);
+					Previous = Field;
+					return Field;
+				};
+				Add("Serial", Probe.Serial, Kind::UInt64, {.Step = Number::FromUnsigned(2),
+					.ClampMax = Number::FromUnsigned(Max), .UIMax = Number::FromUnsigned(Max - 1)});
+				Add("Balance", Probe.Balance, Kind::Int64);
+				Add("Level", Probe.Level, Kind::UInt8)->SetMetaData("NoSpinbox", "true");
+				Add("Offset", Probe.Offset, Kind::Int16);
+				Class->Register(DClass::StaticClass, "", "DNumericMetadataObject");
+				DObjectForceRegistration(Class);
+				return Class;
+			}();
+			return Type;
+		}
+	};
+
 	class DLayoutTestObject final : public DPropertyViewHostTestObject
 	{
 	public:
 		using DPropertyViewHostTestObject::DPropertyViewHostTestObject;
 		int32 Values[7]{1, 2, 3, 4, 5, 6, 7};
 		int64 Choice = -7;
+		using FChoiceMap = std::unordered_map<int64, int32>;
+		FChoiceMap Choices;
 		FSoftObjectViewValue Soft;
 		FWeakObjectViewValue Weak;
 
@@ -396,6 +517,20 @@ namespace
 				Previous->SetNext(Soft);
 				Soft->SetNext(Weak);
 				Weak->SetNext(ChoiceField);
+				const auto MapOffset = reinterpret_cast<const uint8*>(&Probe.Choices) - reinterpret_cast<const uint8*>(&Probe);
+				auto* Map = new FMapProperty(FFieldVariant(Class), "Choices", EObjectFlags::Transient,
+					EPropertyFlags::Edit, 1, static_cast<uint32>(MapOffset), sizeof(FChoiceMap),
+					DurinCodeGen::EPropertyGenFlags::Map, nullptr, ResolveMapOps<FChoiceMap>());
+				auto* Key = new FEnumProperty(FFieldVariant(Map), "Key", EObjectFlags::Transient,
+					EPropertyFlags::None, 1, 0, sizeof(int64), DurinCodeGen::EPropertyGenFlags::Enum, nullptr, Enum);
+				auto* Value = new FNumericProperty(FFieldVariant(Map), "Value", EObjectFlags::Transient,
+					EPropertyFlags::None, 1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
+				SetPropertyViewValueLifecycle<int64>(*Key);
+				SetPropertyViewValueLifecycle<int32>(*Value);
+				SetPropertyViewValueLifecycle<FChoiceMap>(*Map);
+				Map->SetKeyProp(Key);
+				Map->SetValueProp(Value);
+				ChoiceField->SetNext(Map);
 				Class->Register(DClass::StaticClass, "", "DLayoutTestObject");
 				DObjectForceRegistration(Class);
 				return Class;
@@ -405,6 +540,81 @@ namespace
 	};
 }
 
+TEST(FReflectedPropertyViewTests, NumericMetadataRetainsExactWidthsAndVectorAxisSettings)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FPropertyViewTestTransactorOwner History;
+	TStrongObjectPtr<DNumericMetadataObject> Object(NewObject<DNumericMetadataObject>());
+	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
+	auto Find = [&](FName Member, FName Leaf) -> std::shared_ptr<FNumericPropertyEdit> {
+		for (const auto& Row : Rows)
+			if (Row.GetMemberProperty()->NamePrivate == Member && Row.GetHandle()->GetProperty()->NamePrivate == Leaf)
+				return std::get<std::shared_ptr<FNumericPropertyEdit>>(Row.Binding);
+		return {};
+	};
+	auto Serial = Find("Serial", "Serial");
+	ASSERT_TRUE(Serial);
+	constexpr uint64 Max = std::numeric_limits<uint64>::max();
+	const auto Params = Serial->GetParameters();
+	EXPECT_EQ(Params.Maximum, Max);
+	EXPECT_EQ(Params.SliderMaximum, Max - 1);
+	EXPECT_EQ(Params.Step, 2);
+	EXPECT_EQ(Serial->Read(), Max - 3);
+	std::string Error;
+	ASSERT_TRUE(Serial->Begin(Error));
+	EXPECT_FALSE(Serial->Preview(-1, Error));
+	EXPECT_FALSE(Serial->Preview(std::ldexp(1., 64), Error));
+	ASSERT_TRUE(Serial->PreviewSlider(Max, Error)) << Error;
+	EXPECT_EQ(Object->Serial, Max - 1);
+	ASSERT_TRUE(Serial->Preview(Max, Error));
+	ASSERT_TRUE(Serial->Finish(true, Error));
+	EXPECT_EQ(Serial->Read(), Max);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Serial->Read(), Max - 3);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Serial->Read(), Max);
+	auto Balance = Find("Balance", "Balance");
+	ASSERT_TRUE(Balance && Balance->Begin(Error));
+	EXPECT_FALSE(Balance->Preview(Max, Error));
+	ASSERT_TRUE(Balance->Preview(std::numeric_limits<int64>::lowest(), Error));
+	EXPECT_EQ(Object->Balance, std::numeric_limits<int64>::lowest());
+	ASSERT_TRUE(Balance->Finish(false, Error));
+	EXPECT_EQ(Object->Balance, 0);
+	auto Level = Find("Level", "Level");
+	ASSERT_TRUE(Level && Level->Begin(Error));
+	EXPECT_FALSE(Level->GetParameters().AllowSpin);
+	EXPECT_FALSE(Level->PreviewSlider(1, Error));
+	EXPECT_FALSE(Level->Preview(256, Error));
+	ASSERT_TRUE(Level->Preview(255, Error));
+	ASSERT_TRUE(Level->Finish(true, Error));
+	EXPECT_EQ(Object->Level, 255);
+	auto Offset = Find("Offset", "Offset");
+	ASSERT_TRUE(Offset && Offset->Begin(Error));
+	EXPECT_FALSE(Offset->Preview(-32769, Error));
+	ASSERT_TRUE(Offset->Preview(-32768, Error));
+	ASSERT_TRUE(Offset->Finish(true, Error));
+	EXPECT_EQ(Object->Offset, -32768);
+	auto Axis = Find("Group", "x");
+	ASSERT_TRUE(Axis);
+	const auto Settings = Axis->GetParameters();
+	EXPECT_EQ(Settings.Precision, 4);
+	EXPECT_EQ(Settings.Step, .25);
+	EXPECT_EQ(Settings.Units, "m");
+	EXPECT_EQ(Settings.SliderMinimum, -2);
+	EXPECT_EQ(Settings.SliderMaximum, 1);
+	EXPECT_FALSE(Settings.Maximum);
+	EXPECT_EQ(Axis->GetHandle()->SetValue(-3.f), FPropertyAccess::Fail);
+	EXPECT_EQ(Object->Group.Direction.x, 0.f);
+	ASSERT_TRUE(Axis->Begin(Error));
+	ASSERT_TRUE(Axis->PreviewSlider(3, Error));
+	EXPECT_EQ(Object->Group.Direction.x, 1.f);
+	ASSERT_TRUE(Axis->Preview(3, Error));
+	EXPECT_EQ(Object->Group.Direction.x, 3.f);
+	ASSERT_TRUE(Axis->Finish(false, Error));
+	EXPECT_EQ(Object->Group.Direction.x, 0.f);
+}
+
 TEST(FReflectedPropertyViewTests, NumericLayoutGroupsInheritedAndInterleavedFieldsByIdentity)
 {
 	using namespace Durin;
@@ -412,19 +622,25 @@ TEST(FReflectedPropertyViewTests, NumericLayoutGroupsInheritedAndInterleavedFiel
 	TStrongObjectPtr<DLayoutTestObject> Object(NewObject<DLayoutTestObject>());
 	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
 	const auto Again = BuildRetainedPropertyRows(*Object.Get());
-	ASSERT_EQ(Rows.size(), 9u);
+	ASSERT_EQ(Rows.size(), 21u);
 	ASSERT_EQ(Again.size(), Rows.size());
-	// The inherited empty array now establishes General before the derived categories.
-	ASSERT_TRUE(std::holds_alternative<std::shared_ptr<FArrayPropertyEdit>>(Rows[1].Binding));
-	EXPECT_EQ(Rows[1].GetMemberProperty(), GetPropertyViewHostTestReflection().ArrayProperty);
+	// Fixed arrays have a count and typed slots. Empty dynamic collections keep their add actions.
+	std::vector<const FProperty*> Collections;
+	for (const auto& Row : Rows)
+		if (std::holds_alternative<std::shared_ptr<FCollectionPropertyEdit>>(Row.Binding))
+			Collections.push_back(Row.GetMemberProperty());
+	const auto& Reflection = GetPropertyViewHostTestReflection();
+	EXPECT_EQ(Collections, (std::vector<const FProperty*>{Reflection.SoftProperty, Reflection.ArrayProperty,
+		Reflection.MapProperty, Reflection.WeakProperty, Object->GetClass()->FindPropertyByName("Choices"),
+		Object->GetClass()->FindPropertyByName("Array")}));
 	std::vector<FRetainedPropertyRow> Numbers;
 	for (size_t I = 0; I < Rows.size(); ++I)
 	{
 		EXPECT_EQ(Rows[I].GetMemberProperty(), Again[I].GetMemberProperty());
 		if (std::holds_alternative<std::shared_ptr<FNumericPropertyEdit>>(Rows[I].Binding)) Numbers.push_back(Rows[I]);
 	}
-	constexpr std::array Groups{"Numbers", "General", "A|Shared", "A|Shared", "B|Shared"};
-	constexpr std::array Values{5, 4, 1, 3, 2};
+	constexpr std::array Groups{"Numbers", "General", "A|Shared", "A|Shared", "B|Shared", "Empty|Same", "Empty|Same"};
+	constexpr std::array Values{5, 4, 1, 3, 2, 6, 7};
 	ASSERT_EQ(Numbers.size(), Values.size());
 	for (size_t I = 0; I < Values.size(); ++I)
 	{
@@ -439,6 +655,93 @@ TEST(FReflectedPropertyViewTests, NumericLayoutGroupsInheritedAndInterleavedFiel
 	ASSERT_EQ(Replaced.size(), Rows.size());
 	EXPECT_EQ(Replaced.front().Label, "Override");
 	EXPECT_TRUE(std::ranges::none_of(Replaced, [](const auto& Row) { return Row.GroupPath() == "B|Shared"; }));
+}
+
+TEST(FReflectedPropertyViewTests, CommonLayoutsRespectSuppressedSlotsAndKeepFixedIndices)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FPropertyViewTestTransactorOwner History;
+	TStrongObjectPtr<DLayoutTestObject> A(NewObject<DLayoutTestObject>());
+	TStrongObjectPtr<DLayoutTestObject> B(NewObject<DLayoutTestObject>());
+	DObject* Objects[]{A.Get(), B.Get()};
+	auto Handle = MakePropertyHandle(Objects, "Array");
+	ASSERT_TRUE(Handle && Handle->AsFixedArray());
+	auto Slot = Handle->AsFixedArray()->GetElement(1);
+	ASSERT_TRUE(Slot);
+	EXPECT_EQ(Slot->GetNumPerObjectValues(), 2u);
+	EXPECT_EQ(Slot->GetIndexInArray(), 1u);
+	ASSERT_EQ(Slot->SetValue(42), FPropertyAccess::Success);
+	EXPECT_EQ(A->Values[6], 42);
+	EXPECT_EQ(B->Values[6], 42);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(A->Values[6], 7);
+	EXPECT_EQ(B->Values[6], 7);
+	FDetailLayoutBuilder First, Second;
+	First.ApplyRegisteredCustomizations(A.Get());
+	Second.ApplyRegisteredCustomizations(B.Get());
+	Second.HideProperty(MakePropertyHandle(*B.Get(), "Array", 0));
+	First.AddDefaultProperties(A.Get(), false);
+	Second.AddDefaultProperties(B.Get(), false);
+	const FDetailLayoutBuilder* Layouts[]{&First, &Second};
+	size_t Found = 0;
+	for (const auto& Entry : BuildCommonDetailRows(Layouts))
+	{
+		const auto* Row = std::get_if<FRetainedPropertyRow>(&Entry);
+		ASSERT_TRUE(Row);
+		if (Row->GetMemberProperty() != Handle->GetMemberProperty() || !Row->GetHandle()->GetIndexInArray()) continue;
+		EXPECT_EQ(Row->GetHandle()->GetIndexInArray(), 1u);
+		EXPECT_EQ(Row->GetHandle()->GetNumPerObjectValues(), 2u);
+		++Found;
+	}
+	EXPECT_EQ(Found, 1u);
+}
+
+TEST(FReflectedPropertyViewTests, FixedSlotsShareScalarGesturesResetAndIndexedHistory)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FPropertyViewTestTransactorOwner History;
+	TStrongObjectPtr<DLayoutTestObject> Object(NewObject<DLayoutTestObject>());
+	const std::array Classes{DLayoutTestObject::StaticClass()};
+	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
+	ASSERT_NE(Object->GetClass()->GetDefaultObject(), nullptr);
+	auto Root = MakePropertyHandle(*Object.Get(), "Array");
+	auto Fixed = Root->AsFixedArray();
+	ASSERT_TRUE(Fixed);
+	EXPECT_FALSE(Root->AsArray());
+	EXPECT_FALSE(Root->IsEditable());
+	EXPECT_FALSE(Root->GetIndexInArray());
+	EXPECT_EQ(Root->SetValue(123), FPropertyAccess::Fail);
+	EXPECT_FALSE(FNumericPropertyEdit::BindScalar(Root));
+	EXPECT_EQ(Fixed->GetNumElements(), 2u);
+	EXPECT_FALSE(Fixed->GetElement(2));
+	const auto Second = Fixed->GetElement(1);
+	ASSERT_TRUE(Second);
+	EXPECT_EQ(Second->GetIndexInArray(), 1u);
+	EXPECT_FALSE(Second->AsFixedArray());
+	auto Edit = FNumericPropertyEdit::BindScalar(Second);
+	ASSERT_TRUE(Edit);
+	std::string Error;
+	ASSERT_TRUE(Edit->Begin(Error)) << Error;
+	ASSERT_TRUE(Edit->Preview(72, Error)) << Error;
+	EXPECT_EQ(Object->Values[6], 72);
+	ASSERT_TRUE(Edit->Finish(false, Error)) << Error;
+	EXPECT_EQ(Edit->Read(), 7.);
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	ASSERT_EQ(Second->SetValue(19), FPropertyAccess::Success);
+	EXPECT_EQ(Object->Values[5], 6);
+	ASSERT_TRUE(Second->CanResetToDefault());
+	ASSERT_TRUE(Second->ResetToDefault().value_or(false));
+	EXPECT_EQ(Edit->Read(), 7.);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Edit->Read(), 19.);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Edit->Read(), 7.);
+	Object->bEditable = false;
+	EXPECT_FALSE(Edit->IsEditable());
+	EXPECT_EQ(Second->SetValue(42), FPropertyAccess::Fail);
+	EXPECT_EQ(Edit->Read(), 7.);
 }
 
 TEST(FReflectedPropertyViewTests, RetainedReferencesPreserveAuthoredPathsAndWeakLifetime)
@@ -460,8 +763,10 @@ TEST(FReflectedPropertyViewTests, RetainedReferencesPreserveAuthoredPathsAndWeak
 	FDetailLayoutBuilder Layout("Weak");
 	Layout.AddDefaultProperties(Object.Get(), false);
 	const auto Filtered = BuildVisiblePropertyRows(Layout);
-	ASSERT_EQ(Filtered.size(), 1u);
-	EXPECT_EQ(Filtered[0].GetMemberProperty(), Weak->GetMemberProperty());
+	ASSERT_EQ(Filtered.size(), 4u);
+	EXPECT_EQ(std::ranges::count(Filtered, Weak->GetMemberProperty(), &FRetainedPropertyRow::GetMemberProperty), 1);
+	EXPECT_EQ(std::ranges::count(Filtered, GetPropertyViewHostTestReflection().WeakProperty,
+		&FRetainedPropertyRow::GetMemberProperty), 3);
 	const auto Path = MakeSoftObjectPropertyViewPath("NotLoaded");
 	std::string Error;
 	ASSERT_TRUE(Soft->Submit(Path, Error)) << Error;
@@ -497,6 +802,26 @@ TEST(FReflectedPropertyViewTests, RetainedReferencesPreserveAuthoredPathsAndWeak
 	EXPECT_FALSE(Weak->Submit(Link, Error));
 	ASSERT_TRUE(Weak->Submit(FWeakObjectPtr{}, Error)) << Error;
 	EXPECT_FALSE(Weak->Read()->bCanClear);
+}
+
+TEST(FReflectedPropertyViewTests, EnumMapAddsUnusedDeclaredKeysAndRejectsExhaustion)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FPropertyViewTestTransactorOwner History;
+	TStrongObjectPtr<DLayoutTestObject> Object(NewObject<DLayoutTestObject>());
+	auto Map = MakePropertyHandle(*Object.Get(), "Choices")->AsMap();
+	ASSERT_TRUE(Map);
+	ASSERT_TRUE(Map->AddItem().value_or(false));
+	EXPECT_TRUE(Object->Choices.contains(-7));
+	ASSERT_TRUE(Map->AddItem().value_or(false));
+	EXPECT_TRUE(Object->Choices.contains((1ll << 54) + 1));
+	EXPECT_FALSE(Map->AddItem());
+	EXPECT_EQ(History->GetQueueLength(), 2u);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Object->Choices.size(), 1u);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Object->Choices.size(), 2u);
 }
 
 TEST(FReflectedPropertyViewTests, EnumChoicesPreserveSignedAndSparseIdentityAcrossHistory)
@@ -554,7 +879,7 @@ TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidat
 	ASSERT_TRUE(Binding->Finish(false, Error));
 	EXPECT_EQ(Object->Value, 5);
 	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
-	ASSERT_EQ(Rows.size(), 2u);
+	ASSERT_EQ(Rows.size(), 10u);
 	EXPECT_EQ(Rows[0].Label, "Bounded Value");
 	EXPECT_EQ(Rows[0].GroupPath(), "Numbers");
 	EXPECT_EQ(Rows[0].ToolTip, "A value with property-edit bounds.");
@@ -571,13 +896,13 @@ TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidat
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(Object->Value, 5);
 	const auto Locked = BuildRetainedPropertyRows(*Object.Get());
-	ASSERT_EQ(Locked.size(), 2u);
+	ASSERT_EQ(Locked.size(), Rows.size());
 	EXPECT_FALSE(std::get<std::shared_ptr<FNumericPropertyEdit>>(Locked.front().Binding)->IsEditable());
 	EXPECT_EQ(Binding->Read(), 5);
 	EXPECT_FALSE(Binding->Begin(Error));
 	FRetainedPropertyRefresh Refresh;
 	int Published = 0;
-	Refresh.Add(*Object.Get(), Binding, 5, [&](double) { ++Published; });
+	Refresh.Add(*Object.Get(), Binding, 5, [&](FNumericValue) { ++Published; });
 	EXPECT_TRUE(Refresh.Refresh(Object.Get()));
 	Object->Value = 7;
 	EXPECT_TRUE(Refresh.Refresh(Object.Get()));

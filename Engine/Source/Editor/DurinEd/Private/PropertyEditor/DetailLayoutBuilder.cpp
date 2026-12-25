@@ -1,4 +1,5 @@
 #include "PropertyEditor/DetailLayoutBuilder.h"
+#include "PropertyEditor/FixedArrayProperty.h"
 #include "Profiling/Profiling.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "PropertyEditor/PropertyHandleImpl.h"
@@ -11,6 +12,7 @@
 #include "Misc/StringHelper.h"
 #include "MonaImGui.h"
 #include "Widgets/MonaImGuiPropertyTable.h"
+#include "Widgets/MControls.h"
 
 namespace Durin
 {
@@ -28,25 +30,58 @@ namespace Durin
 			const auto* ReflectedHandle = dynamic_cast<const PropertyEditor::FPropertyHandleBase*>(Handle.get());
 			return ReflectedHandle ? ReflectedHandle->GetLayoutProperty() : PropertyEditor::FPropertyHandleBase::FLayoutProperty{};
 		}
-
-		auto ForEachLayoutIndex(const FProperty& Property, std::optional<uint32> ArrayIndex, const auto& Visit) -> void
-		{
-			if (ArrayIndex)
-			{
-				Visit(*ArrayIndex);
-				return;
-			}
-			const auto EnumName = Property.GetMetaData(FName("ArrayIndexEnum"));
-			const DEnum* IndexEnum = Property.GetArrayDim() > 1 && !EnumName.empty()
-				? FindEnumByQualifiedName(FName(EnumName)) : nullptr;
-			for (uint32 Index = 0; Index < Property.GetArrayDim(); ++Index)
-				if (!IndexEnum || IndexEnum->FindValueRecordByValue(Index)) Visit(Index);
-		}
 	}
 
 	FDetailLayoutBuilder::FDetailLayoutBuilder(std::string_view InSearchText, IDetailHostContext* InHostContext)
 		: SearchText(InSearchText), HostContext(InHostContext)
 	{
+	}
+
+	auto FDetailWidgetContent::Text(std::function<std::string()> Read) -> FDetailWidgetContent
+	{
+		auto Label = std::make_shared<MLabel>(Read());
+		return {Label, [Label, Read = std::move(Read)] {
+			Label->SetText(Read());
+			return true;
+		}};
+	}
+
+	auto FDetailWidgetContent::Button(const FDetailWidgetContext& Context, std::string Label,
+		std::function<void()> Execute) -> FDetailWidgetContent
+	{
+		if (Context.bReadOnly) return {std::make_shared<MLabel>(Label + " (read only)")};
+		auto Button = MButton::Create(Label, [Prepare = Context.PrepareWrite, Execute = std::move(Execute)] {
+			if (Prepare && Prepare()) Execute();
+		});
+		Button->SetName(FName(Label));
+		return {Button};
+	}
+
+	auto FDetailWidgetRow::Create(const FDetailWidgetContext& Context) const -> FDetailWidgetContent
+	{
+		if (!Build || !Context.IsCurrent || !Context.IsCurrent()) return {};
+		auto Scoped = Context;
+		Scoped.bReadOnly |= !CanEdit();
+		if (Enabled && !Context.bReadOnly)
+			Scoped.IsCurrent = [Current = Context.IsCurrent, Check = Enabled, Editable = !Scoped.bReadOnly] {
+				return Current() && Check() == Editable;
+			};
+		Scoped.PrepareWrite = [Current = Scoped.IsCurrent, Prepare = Context.PrepareWrite, Locked = Scoped.bReadOnly] {
+			return !Locked && Prepare && Current() && Prepare() && Current();
+		};
+		auto Content = Build(Scoped);
+		if (Content.Refresh || Enabled)
+			Content.Refresh = [Current = Scoped.IsCurrent, Refresh = std::move(Content.Refresh)] {
+				return Current() && (!Refresh || Refresh());
+			};
+		if (Content.Widget && !Label.empty())
+		{
+			auto Line = std::make_shared<MHorizontalBox>();
+			Line->AddChild(std::make_shared<MLabel>(Label));
+			Line->AddChild(Content.Widget, FMonaBoxSize::Fill());
+			Content.Widget = Line;
+		}
+		return Content;
 	}
 
 	auto FDetailLayoutBuilder::SetSearchText(std::string_view Text) -> void
@@ -56,9 +91,11 @@ namespace Durin
 		bVisibleRowsDirty = true;
 	}
 
-	auto FDetailLayoutBuilder::RefreshSearchData() -> void
+	auto FDetailLayoutBuilder::RefreshSearchData() -> bool
 	{
-		if (!SearchText.empty() && SearchValidator && !SearchValidator()) InvalidateSearch();
+		if (SearchText.empty() || !SearchValidator || SearchValidator()) return false;
+		InvalidateSearch();
+		return true;
 	}
 
 	auto FDetailLayoutBuilder::InvalidateSearch() -> void
@@ -71,7 +108,7 @@ namespace Durin
 	auto FDetailLayoutBuilder::GetProperty(FName Member) const -> std::shared_ptr<PropertyEditor::IPropertyHandle>
 	{
 		if (!IsValid(InspectedObject)) return PropertyEditor::MakePropertyHandle(FPropertyEditTarget{});
-		return std::make_shared<PropertyEditor::FPropertyHandleBase>(*InspectedObject, Member, std::nullopt);
+		return PropertyEditor::MakePropertyHandle(*InspectedObject, Member);
 	}
 
 	auto FDetailLayoutBuilder::GetProperty(FName Member, uint32 ArrayIndex) const -> std::shared_ptr<PropertyEditor::IPropertyHandle>
@@ -88,13 +125,20 @@ namespace Durin
 		Customization.CustomizeDetails(*this);
 	}
 
+	auto FDetailLayoutBuilder::AreCustomizationsCurrent() const -> bool
+	{
+		return !RegistryRevision || *RegistryRevision == FDetailCustomizationRegistry::Get().GetRevision();
+	}
+
 	auto FDetailLayoutBuilder::ApplyRegisteredCustomizations(DObject* Object) -> void
 	{
 		requiref(!bCustomizationBound || InspectedObject == Object, "A details layout cannot change its inspected object.");
 		bCustomizationBound = true;
 		InspectedObject = Object;
 		if (!Object) return;
-		const auto Customizations = FDetailCustomizationRegistry::Get().FindDetailCustomizations(Object->GetClass());
+		const auto& Registry = FDetailCustomizationRegistry::Get();
+		RegistryRevision = Registry.GetRevision();
+		const auto Customizations = Registry.FindDetailCustomizations(Object->GetClass());
 		for (const auto& Customization : Customizations)
 			ApplyCustomization(Object, *Customization);
 		for (const auto& Customization : Customizations)
@@ -156,7 +200,7 @@ namespace Durin
 		const auto [Object, Property, ArrayIndex] = ResolveLayoutProperty(Handle);
 		if (!Property) return false;
 		bool bAdded = false;
-		ForEachLayoutIndex(*Property, ArrayIndex, [&](uint32 Index) {
+		PropertyEditor::ForEachLayoutIndex(*Property, ArrayIndex, [&](uint32 Index) {
 			bAdded |= Owner.AddProperty(Object, Property, Index, Options, SearchKeywords, this);
 		});
 		return bAdded;
@@ -166,14 +210,14 @@ namespace Durin
 		const FPropertyViewOptions& Options) -> bool
 	{
 		if (!IsValid(&Object)) return false;
-		const auto Handle = std::make_shared<PropertyEditor::FPropertyHandleBase>(Object, Member, std::nullopt);
+		const auto Handle = PropertyEditor::MakePropertyHandle(Object, Member);
 		return AddProperty(Handle, Options, std::format("{} {}", Object.GetName(), Object.GetClass()->GetQualifiedName()));
 	}
 
 	auto FDetailLayoutBuilder::FCategory::AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
-		FDetailRowSearchKeywords DynamicKeywords) -> void
+		FDetailRowSearchKeywords DynamicKeywords) -> FDetailWidgetRow&
 	{
-		Owner.AddCustomRow(SearchKeywords, std::move(Drawer), std::move(DynamicKeywords), this);
+		return Owner.AddCustomRow(SearchKeywords, std::move(Drawer), std::move(DynamicKeywords), this);
 	}
 
 	auto FDetailLayoutBuilder::AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex,
@@ -196,18 +240,18 @@ namespace Durin
 	}
 
 	auto FDetailLayoutBuilder::AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
-		FDetailRowSearchKeywords DynamicKeywords) -> void
+		FDetailRowSearchKeywords DynamicKeywords) -> FDetailWidgetRow&
 	{
-		AddCustomRow(SearchKeywords, std::move(Drawer), std::move(DynamicKeywords), nullptr);
+		return AddCustomRow(SearchKeywords, std::move(Drawer), std::move(DynamicKeywords), nullptr);
 	}
 
 	auto FDetailLayoutBuilder::AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
-		FDetailRowSearchKeywords DynamicKeywords, const FCategory* Category) -> void
+		FDetailRowSearchKeywords DynamicKeywords, const FCategory* Category) -> FDetailWidgetRow&
 	{
-		if (!Drawer) return;
 		Rows.push_back({.Category = Category, .SearchText = std::string(SearchKeywords),
-			.Content = FCustomRow{std::move(Drawer), std::move(DynamicKeywords)}});
+			.Content = FCustomRow{std::move(Drawer), {}, std::move(DynamicKeywords)}});
 		bVisibleRowsDirty = true;
+		return std::get<FCustomRow>(Rows.back().Content).Widget;
 	}
 
 	auto FDetailLayoutBuilder::AddChildLayout(std::shared_ptr<FDetailLayoutBuilder> Child, std::string_view SearchKeywords,
@@ -370,7 +414,7 @@ namespace Durin
 		Object->GetClass()->ForEachProperty([&](FProperty* Property) {
 			if (!Property || !IsDefaultProperty(*Property, bIncludeTransient)) return;
 			const auto& Category = Property->GetTypedMetadata().Category;
-			ForEachLayoutIndex(*Property, std::nullopt, [&](uint32 Index) {
+			PropertyEditor::ForEachLayoutIndex(*Property, std::nullopt, [&](uint32 Index) {
 				if (!ShouldDrawDefaultProperty(Object, *Property, Index)) return;
 				const auto* TargetCategory = Category.empty() ? nullptr : &FindOrAddCategory(Category);
 				AddProperty(Object, Property, Index, {.bShowTransformHeader = Category != "Transform"}, {}, TargetCategory);
@@ -436,7 +480,8 @@ namespace Durin
 		bVisibleRowsDirty = false;
 	}
 
-	auto FDetailLayoutBuilder::VisitVisibleProperties(const std::function<void(const FVisibleProperty&)>& Visit) const -> void
+	auto FDetailLayoutBuilder::VisitVisibleRows(const std::function<void(const FVisibleProperty&)>& Visit,
+		const std::function<void(DObject&, const FDetailWidgetRow&, std::span<const FDetailGroup>)>& VisitCustom) const -> void
 	{
 		std::vector<FDetailGroup> Path;
 		auto Walk = [&](const auto& Recurse, const FDetailLayoutBuilder& Layout) -> void {
@@ -452,6 +497,14 @@ namespace Durin
 					if (!Row->Category) Path.push_back({"General", "General"});
 					const auto Filter = Layout.MatchesRow(*Row) ? std::string_view{} : std::string_view(Layout.SearchText);
 					Visit({*Field->Object, *Field->Property, Field->ArrayIndex, Field->Options, Path, Filter});
+				}
+				else if (const auto* Custom = std::get_if<FCustomRow>(&Row->Content))
+				{
+					if (VisitCustom && Custom->Widget.HasContent() && IsValid(Layout.InspectedObject))
+					{
+						if (!Row->Category) Path.push_back({"General", "General"});
+						VisitCustom(*Layout.InspectedObject, Custom->Widget, Path);
+					}
 				}
 				else if (const auto* Child = std::get_if<FChildLayoutRow>(&Row->Content))
 				{
@@ -481,7 +534,14 @@ namespace Durin
 			else if constexpr (std::same_as<T, FCustomRow>)
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("Details.CustomRow");
-				Result.bChanged |= Content.Draw(PropertyView, ViewContext);
+				if (!Content.Draw) return;
+				if (Content.Widget.CanEdit() || ViewContext.bReadOnly) Result.bChanged |= Content.Draw(PropertyView, ViewContext);
+				else
+				{
+					auto Disabled = ViewContext;
+					Disabled.bReadOnly = true;
+					Result.bChanged |= Content.Draw(PropertyView, Disabled);
+				}
 			}
 			else if constexpr (std::same_as<T, FFunctionGroup>)
 			{

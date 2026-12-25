@@ -5424,9 +5424,10 @@ namespace
 		EXPECT_TRUE(Property->Contains(Owner, &InitialKey));
 
 		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
-		void* MutableValueAddress = nullptr;
-		ASSERT_EQ(Property->FindMutableValue(Owner, &InitialKey, &MutableValueAddress), Durin::EContainerOpResult::Success);
-		auto* MutableValue = static_cast<Durin::TObjectPtr<Durin::DObject>*>(MutableValueAddress);
+		Durin::FMutableMapEntry Entry;
+		ASSERT_EQ(Property->FindMutableEntry(Owner, &InitialKey, Entry), Durin::EContainerOpResult::Success);
+		EXPECT_EQ(Entry.Key, &Owner->DirectMap.find(InitialKey)->first);
+		auto* MutableValue = static_cast<Durin::TObjectPtr<Durin::DObject>*>(Entry.Value);
 		ASSERT_NE(MutableValue, nullptr);
 		*MutableValue = ReferencedObject;
 		EXPECT_EQ(Owner->DirectMap.at(InitialKey).Get(), ReferencedObject);
@@ -5434,6 +5435,9 @@ namespace
 		const std::string RenamedKey = "Renamed";
 		EXPECT_TRUE(Property->RenameKey(Owner, &InitialKey, &RenamedKey));
 		EXPECT_FALSE(Property->Contains(Owner, &InitialKey));
+		EXPECT_EQ(Property->FindMutableEntry(Owner, &InitialKey, Entry), Durin::EContainerOpResult::NotFound);
+		EXPECT_EQ(Entry.Key, nullptr);
+		EXPECT_EQ(Entry.Value, nullptr);
 		EXPECT_EQ(Owner->DirectMap.at(RenamedKey).Get(), ReferencedObject);
 		const std::string OtherKey = "Other";
 		ASSERT_TRUE(Property->Insert(Owner, &OtherKey, &InitialValue));

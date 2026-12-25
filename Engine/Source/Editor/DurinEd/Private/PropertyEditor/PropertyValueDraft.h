@@ -74,8 +74,9 @@ namespace Durin
 		FPropertyValueDraft(const FPropertyValueDraft&) = delete;
 		auto operator=(const FPropertyValueDraft&) -> FPropertyValueDraft& = delete;
 		auto IsValid() const -> bool { return InitializationError.Code == EPropertyValueDraftError::None; }
-		auto RenameMapKey(const FPropertyEditTarget& Target, const FResolvedPropertyValue& OldKey,
-			const std::function<void(FProperty*, void*, uint32)>& Assign, bool& bDuplicate) -> std::expected<void, std::string>;
+		using FAssignment = std::function<std::expected<void, std::string>(const FResolvedPropertyValue&)>;
+		auto AssignLeaf(const FPropertyEditTarget& Target, const FResolvedPropertyValue& Leaf,
+			const FAssignment& Assign, bool* Duplicate = nullptr) -> std::expected<void, std::string>;
 		auto GetRenamedKey() const -> const std::optional<FPropertyValueSnapshot>& { return RenamedKey; }
 
 		auto GetError() const -> const FPropertyValueDraftError& { return InitializationError; }

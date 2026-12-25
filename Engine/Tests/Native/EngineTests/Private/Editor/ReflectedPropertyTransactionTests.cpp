@@ -5,6 +5,50 @@
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Editor/EditorTransactionTestSupport.h"
 
+TEST(FReflectedPropertyEditSessionTests, MultiObjectValidationPrecedesPublicationAndNotifications)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	auto* A = NewObject<DReflectedTransactionTestObject>();
+	auto* B = NewObject<DReflectedTransactionTestObject>();
+	A->Value = 1;
+	B->Value = 2;
+	DObject* Objects[]{A, B};
+	auto Handle = MakePropertyHandle(Objects, "Value");
+	ASSERT_TRUE(Handle);
+	B->PreChange = [&](FPropertyEditProposal&) -> std::expected<void, FObjectValidationError> {
+		EXPECT_EQ(A->Value, 1);
+		return std::unexpected(FObjectValidationError{.Code = EObjectValidationError::PropertyRejected,
+			.PropertyReason = EPropertyEditRejection::Rejected});
+	};
+	EXPECT_EQ(Handle->SetValue(7), FPropertyAccess::Fail);
+	EXPECT_FALSE(Handle->GetLastError().empty());
+	EXPECT_EQ(A->PreChangeCount, 1u);
+	EXPECT_EQ(B->PreChangeCount, 1u);
+	EXPECT_TRUE(A->Changes.empty() && B->Changes.empty());
+	EXPECT_EQ(A->Value, 1);
+	EXPECT_EQ(B->Value, 2);
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	B->PreChange = {};
+	ASSERT_EQ(Handle->SetValue(7), FPropertyAccess::Success);
+	ASSERT_EQ(Handle->SetValue(7), FPropertyAccess::Success);
+	EXPECT_EQ(A->Changes.size(), 1u);
+	EXPECT_EQ(B->Changes.size(), 1u);
+	ASSERT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(A->Value, 1);
+	EXPECT_EQ(B->Value, 2);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(A->Value, 7);
+	EXPECT_EQ(B->Value, 7);
+	MarkAsGarbage(B);
+	int32 Current = 11;
+	EXPECT_EQ(Handle->GetValue(Current), FPropertyAccess::Fail);
+	EXPECT_EQ(Handle->SetValue(9), FPropertyAccess::Fail);
+	EXPECT_EQ(A->Value, 7);
+}
+
 TEST(FReflectedPropertyEditSessionTests, PostEditUndoDefaultsToFullObjectChange)
 {
 	auto* Object = Durin::NewObject<DReflectedTransactionTestObject>();

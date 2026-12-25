@@ -58,7 +58,7 @@ namespace Durin::LevelEditor
 		std::vector<uint32> Result;
 		if (Selection.GetSelectedComponent() != &Spline) return Result;
 		for (const FEditorSubElementSelection& Element : Selection.GetElements())
-			if (Element.Kind == EEditorSubElementKind::Point)
+			if (Element.Kind == EEditorSubElementKind::Point && IsValidSplineElement(Spline, Element))
 				Result.push_back(static_cast<uint32>(Element.Index));
 		return Result;
 	}

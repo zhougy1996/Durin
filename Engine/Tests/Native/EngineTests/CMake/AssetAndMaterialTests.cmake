@@ -846,7 +846,7 @@ durin_add_native_test(StaticMeshSceneVulkanTests
 		${_durin_level_editor_private}/Customizations/StaticMeshMaterialSlotDetails.cpp
 		${_durin_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
 		${_durin_level_editor_private}/Viewport/EditorVisualization.cpp
-	LIBRARIES ${_static_mesh_test_libraries} ApplicationCore VulkanRHI Vulkan::Vulkan
+	LIBRARIES ${_static_mesh_test_libraries} MonaCore Mona ApplicationCore VulkanRHI Vulkan::Vulkan
 	INCLUDE_DIRECTORIES ${_static_mesh_test_includes}
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport
 	COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
@@ -866,7 +866,7 @@ durin_add_native_test(StaticMeshMaterialTests
 		${_durin_level_editor_private}/Customizations/StaticMeshMaterialSlotDetails.cpp
 		${_durin_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
 		${_durin_level_editor_private}/Viewport/EditorVisualization.cpp
-	LIBRARIES ${_static_mesh_test_libraries}
+	LIBRARIES ${_static_mesh_test_libraries} MonaCore Mona
 	INCLUDE_DIRECTORIES ${_static_mesh_test_includes}
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport
 	COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS

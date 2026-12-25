@@ -34,6 +34,7 @@ namespace Durin::LevelEditor
 		{
 			TObjectKey<AActor> Actor;
 			TObjectKey<DActorComponent> Component;
+			std::vector<TObjectKey<AActor>> Actors;
 			bool bMultiple = false;
 			bool bGenerated = false;
 			bool bReadOnly = false;

@@ -18,6 +18,7 @@
 #include "Misc/AssertionMacros.h"
 #include "Tools/EditorScriptCall.h"
 #include "PropertyEditor/PropertyEditSession.h"
+#include "Transactions/Transactor.h"
 
 namespace Durin
 {
@@ -30,33 +31,6 @@ namespace Durin
 			return std::bit_cast<uint64>(A.x) == std::bit_cast<uint64>(B.x)
 				&& std::bit_cast<uint64>(A.y) == std::bit_cast<uint64>(B.y)
 				&& std::bit_cast<uint64>(A.z) == std::bit_cast<uint64>(B.z);
-		}
-
-		struct FResolveMapEntryContext
-		{
-			FProperty* KeyProperty = nullptr;
-			const FPropertyValueSnapshotPayload* TargetKey = nullptr;
-			const void* Key = nullptr;
-			void* Value = nullptr;
-			std::optional<FPropertySnapshotError> Error;
-		};
-
-		auto ResolveMapEntry(void* RawContext, const void* Key, void* Value) -> bool
-		{
-			auto& Context = *static_cast<FResolveMapEntryContext*>(RawContext);
-			FPropertyValueSnapshotPayload StoredKey;
-			if (const auto Result = CapturePropertyValuePayload(Context.KeyProperty, Key, 0, StoredKey); !Result)
-			{
-				Context.Error = Result.error();
-				return false;
-			}
-			if (StoredKey == *Context.TargetKey)
-			{
-				Context.Key = Key;
-				Context.Value = Value;
-				return false;
-			}
-			return true;
 		}
 
 		auto CaptureTargetValue(const FPropertyEditTarget& Target,
@@ -121,6 +95,10 @@ namespace Durin
 			{
 				const auto& Segment = Target.Path[Index];
 				if (!Segment.Property) return RejectPath(Target, EPropertyEditPathError::EmptySegment, Index);
+				// An unindexed fixed array describes a group, never an implicit write to slot zero.
+				if (Segment.Property->GetArrayDim() > 1 && (Segment.Selector != EPropertyPathSelector::StaticArrayIndex
+					|| Segment.Index >= Segment.Property->GetArrayDim() || (Index == 0 && Segment.Index != Target.SnapshotArrayIndex)))
+					return RejectPath(Target, EPropertyEditPathError::StaticArrayIndex, Index, Segment.Index, Segment.Property->GetArrayDim());
 				if (Segment.Selector != EPropertyPathSelector::MapKey && !Segment.MapKeyData.empty())
 					return RejectPath(Target, EPropertyEditPathError::UnexpectedKeyData, Index, Segment.MapKeyData.size());
 			}
@@ -151,6 +129,11 @@ namespace Durin
 		if (!bChanged && (bInteractive || !bInteractiveChangeInProgress)) return;
 		bInteractiveChangeInProgress = bInteractive;
 		NotifyMutation(Target, Flags);
+		// Follow this handle's rename and final gesture notification, never a second structural edit.
+		if (PathTarget && Target.CurrentRevision && IsMapKeyTarget(Target))
+		{
+			if (Target.CurrentRevision() == Target.BoundRevision + 1) ++PathTarget->BoundRevision;
+		}
 	}
 
 	auto FormatPropertyValueDraftError(const FPropertyValueDraftError& Error) -> std::string
@@ -215,6 +198,7 @@ namespace Durin
 		case EPropertyEditPathError::MissingOwner: return "The edit target has no owning object.";
 		case EPropertyEditPathError::IncompleteTarget: return "The edit target is incomplete.";
 		case EPropertyEditPathError::SnapshotIndex: return "The snapshot property array index is out of range.";
+		case EPropertyEditPathError::StaticArrayIndex: return "Select a valid fixed array element.";
 		case EPropertyEditPathError::Endpoints: return "The property path must run from the member property to the leaf property.";
 		case EPropertyEditPathError::EmptySegment: return "The property path contains an empty segment.";
 		case EPropertyEditPathError::UnexpectedKeyData: return "Only map-key path segments may contain serialized key data.";
@@ -224,8 +208,8 @@ namespace Durin
 		case EPropertyEditPathError::ArrayIndex: return "The reflected array path index is unavailable.";
 		case EPropertyEditPathError::ArrayAccess: return "The reflected array path requires mutable random access.";
 		case EPropertyEditPathError::MapSnapshot: return "The reflected map path lacks a stable key snapshot.";
-		case EPropertyEditPathError::MapTraversal: return "The reflected map path requires mutable mapped traversal.";
-		case EPropertyEditPathError::MapCapture: return "The reflected map key snapshot could not be captured.";
+		case EPropertyEditPathError::MapLookup: return "The reflected map path requires mutable lookup.";
+		case EPropertyEditPathError::MapRestore: return "The reflected map key snapshot could not be restored.";
 		case EPropertyEditPathError::MapMissing: return "The reflected map key is unavailable.";
 		case EPropertyEditPathError::MapSelection: return "The reflected map path does not select its key or value property.";
 		case EPropertyEditPathError::Selector: return "The reflected property path selector is unsupported.";
@@ -292,17 +276,21 @@ namespace Durin
 				if (!MapProperty || !Segment.MapKey.IsValid())
 					return RejectPath(Target, EPropertyEditPathError::MapSnapshot, PathIndex,
 						static_cast<uint64>(CurrentProperty->GetKind()), static_cast<uint64>(DurinCodeGen::EPropertyGenFlags::Map));
-				FResolveMapEntryContext ResolveContext{MapProperty->GetKeyProp(), &Segment.MapKey};
-				const EContainerOpResult VisitResult = MapProperty->VisitMutableEntries(
-					Container, &ResolveMapEntry, &ResolveContext, CurrentArrayIndex);
-				if (VisitResult != EContainerOpResult::Success)
-					return RejectPath(Target, EPropertyEditPathError::MapTraversal, PathIndex, 0, 0, VisitResult);
-				if (ResolveContext.Error) return RejectPath(Target, EPropertyEditPathError::MapCapture, PathIndex, 0, 0, {}, std::move(ResolveContext.Error));
-				if (!ResolveContext.Key) return RejectPath(Target, EPropertyEditPathError::MapMissing, PathIndex);
+				// Look up one restored key. Scanning the map for every visible row makes refresh quadratic.
+				FReflectedValueStorage LookupKey;
+				const auto* Key = MapProperty->GetKeyProp();
+				if (!LookupKey.DefaultConstruct(Key, 0)) return RejectPath(Target, EPropertyEditPathError::MapRestore, PathIndex);
+				if (auto Result = RestorePropertyValuePayload(Key, LookupKey.GetContainer(), 0, Segment.MapKey); !Result)
+					return RejectPath(Target, EPropertyEditPathError::MapRestore, PathIndex, 0, 0, {}, Result.error());
+				FMutableMapEntry Entry;
+				const auto Result = MapProperty->FindMutableEntry(Container, LookupKey.GetValue(), Entry, CurrentArrayIndex);
+				if (Result == EContainerOpResult::NotFound) return RejectPath(Target, EPropertyEditPathError::MapMissing, PathIndex);
+				if (Result != EContainerOpResult::Success)
+					return RejectPath(Target, EPropertyEditPathError::MapLookup, PathIndex, 0, 0, Result);
 				if (NextProperty == MapProperty->GetKeyProp())
-					Container = const_cast<void*>(ResolveContext.Key);
+					Container = const_cast<void*>(Entry.Key);
 				else if (NextProperty == MapProperty->GetValueProp())
-					Container = ResolveContext.Value;
+					Container = Entry.Value;
 				else
 					return RejectPath(Target, EPropertyEditPathError::MapSelection, PathIndex);
 				CurrentArrayIndex = 0;
@@ -360,9 +348,9 @@ namespace Durin
 		return Target;
 	}
 
-	auto FPropertyEditTarget::ResolveArrayRow() -> bool
+	auto FPropertyEditTarget::ResolveContainerRow() -> bool
 	{
-		if (IsArrayCurrent && !IsArrayCurrent()) return false;
+		if (CurrentRevision && CurrentRevision() != BoundRevision) return false;
 		if (!MatchesRow) return true;
 		if (!Object || !MemberProperty || Path.size() < 2 || Path.front().Selector != EPropertyPathSelector::ArrayIndex
 			|| MemberProperty->GetKind() != DurinCodeGen::EPropertyGenFlags::Array) return false;
@@ -456,9 +444,12 @@ namespace Durin
 			&& static_cast<const FMapProperty*>(Parent.Property)->GetKeyProp() == Target.LeafProperty;
 	}
 
-	auto FPropertyValueDraft::RenameMapKey(const FPropertyEditTarget& Target, const FResolvedPropertyValue& OldKey,
-		const std::function<void(FProperty*, void*, uint32)>& Assign, bool& bDuplicate) -> std::expected<void, std::string>
+	auto FPropertyValueDraft::AssignLeaf(const FPropertyEditTarget& Target, const FResolvedPropertyValue& Leaf,
+		const FAssignment& Assign, bool* Duplicate) -> std::expected<void, std::string>
 	{
+		if (!IsMapKeyTarget(Target)) return Assign(Leaf);
+
+		// Never assign through the const key in the hash table, even when cancelling a preview.
 		auto Parent = Target;
 		Parent.Path.pop_back();
 		Parent.LeafProperty = Parent.Path.back().Property;
@@ -470,16 +461,18 @@ namespace Durin
 		auto* Key = MapProperty->GetKeyProp();
 		FReflectedValueStorage Proposed;
 		if (auto Result = Proposed.DefaultConstruct(Key, 0); !Result) return std::unexpected(ToString(Result.error()));
-		Assign(Key, Proposed.GetContainer(), 0);
+		if (auto Result = Assign({Key, Proposed.GetContainer(), 0}); !Result) return Result;
+		if (auto Valid = ValidatePropertyEditValue(Key, Proposed.GetContainer(), 0); !Valid)
+			return std::unexpected(ToString(Valid.error()));
 		FPropertyValueSnapshot Snapshot;
 		if (auto Result = CapturePropertyValue(Key, Proposed.GetValue(), 0, Snapshot); !Result)
 			return std::unexpected(ToString(Result.error()));
 		if (Snapshot.GetPayload() == Parent.Path.back().MapKey) return {};
 
-		const auto Result = MapProperty->RenameKeyChecked(Map.Container, OldKey.Container, Proposed.GetValue(), Map.ArrayIndex);
+		const auto Result = MapProperty->RenameKeyChecked(Map.Container, Leaf.Container, Proposed.GetValue(), Map.ArrayIndex);
 		if (Result == EContainerOpResult::DuplicateKey)
 		{
-			bDuplicate = true;
+			if (Duplicate) *Duplicate = true;
 			return std::unexpected(std::string("Map keys must be unique."));
 		}
 		if (Result != EContainerOpResult::Success)
@@ -539,12 +532,6 @@ namespace Durin
 				&& WriteTarget.Path.back().Selector == EPropertyPathSelector::MapKey))
 			return std::unexpected(FormatPropertyValueDraftError(LeafResult.error()));
 
-		// Root validation alone cannot see constraints on a nested field or array item.
-		if (bResolvedLeaf && DraftLeaf.Property != WriteTarget.SnapshotProperty)
-		{
-			if (auto Valid = ValidatePropertyEditValue(DraftLeaf.Property, DraftLeaf.Container, DraftLeaf.ArrayIndex); !Valid)
-				return std::unexpected(ToString(Valid.error()));
-		}
 		if (bResolvedLeaf && DraftLeaf.Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Object)
 		{
 			const auto* Field = static_cast<const FObjectProperty*>(DraftLeaf.Property);
@@ -579,6 +566,33 @@ namespace Durin
 		if (const auto Validation = Object->PreEditChangeProperty(Proposal); !Validation)
 			return std::unexpected(ToString(Validation.error()));
 
+		// The owner can normalize a struct or replace draft storage. Resolve the
+		// resulting leaf again before enforcing nested metadata on the actual proposal.
+		if (bResolvedLeaf && DraftLeaf.Property != WriteTarget.SnapshotProperty)
+		{
+			if (auto Path = Draft.Resolve(WriteTarget, DraftLeaf.Property, DraftLeaf.Container, DraftLeaf.ArrayIndex); !Path)
+				return std::unexpected(FormatPropertyValueDraftError(Path.error()));
+			if (auto Valid = ValidatePropertyEditValue(DraftLeaf.Property, DraftLeaf.Container, DraftLeaf.ArrayIndex); !Valid)
+				return std::unexpected(ToString(Valid.error()));
+		}
+		// An intrinsic axis can belong to a constrained vector inside a larger snapshot.
+		if (bResolvedLeaf && DraftLeaf.Property->HasValueAccessors() && WriteTarget.Path.size() > 2)
+		{
+			const auto* Parent = WriteTarget.Path[WriteTarget.Path.size() - 2].Property;
+			const auto& Meta = Parent->GetTypedMetadata();
+			if (Meta.ClampMin.Kind != EPropertyMetadataNumericKind::None || Meta.ClampMax.Kind != EPropertyMetadataNumericKind::None)
+			{
+				auto Enclosing = WriteTarget;
+				Enclosing.Path.pop_back();
+				Enclosing.LeafProperty = Parent;
+				FResolvedPropertyValue Vector;
+				if (auto Result = Draft.Resolve(Enclosing, Vector.Property, Vector.Container, Vector.ArrayIndex); !Result)
+					return std::unexpected(FormatPropertyValueDraftError(Result.error()));
+				if (auto Valid = ValidatePropertyEditValue(Parent, Vector.Container, Vector.ArrayIndex); !Valid)
+					return std::unexpected(ToString(Valid.error()));
+			}
+		}
+
 		FPropertyValueSnapshotPayload Normalized;
 		if (!Draft.IsCoordinateDraft())
 		{
@@ -609,6 +623,14 @@ namespace Durin
 				*Root->ContainerPtrToValuePtr<FVector3>(Draft.GetRootContainer(), Index))) return false;
 		}
 		else if (Normalized == LiveValue) return false;
+		if (Pending)
+		{
+			Pending->Before = std::move(LiveValue);
+			Pending->Normalized = std::move(Normalized);
+			Pending->PreserveOmitted = Proposal.bPreserveOmittedFields;
+			Pending->Changed = true;
+			return true;
+		}
 		constexpr auto Stale = "The property transaction is no longer active.";
 		if (!PropertyEditor::FPropertyEditSession::CanPublish()) return std::unexpected(Stale);
 		if (WriteTarget.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional))
@@ -625,9 +647,24 @@ namespace Durin
 				*Root->ContainerPtrToValuePtr<FVector3>(Draft.GetRootContainer(), Index);
 			return true;
 		}
+		auto Changed = ApplyNormalized(WriteTarget, Normalized, Proposal.bPreserveOmittedFields, LiveValue);
+		if (Changed.value_or(false) && PathTarget && Draft.GetRenamedKey() && IsMapKeyTarget(WriteTarget))
+		{
+			auto& Segment = PathTarget->Path[PathTarget->Path.size() - 2];
+			Segment.MapKey = Draft.GetRenamedKey()->GetPayload();
+			Segment.MapKeyData = SerializeMapPathKey(*Draft.GetRenamedKey());
+		}
+		return Changed;
+	}
+
+	auto PropertyEditor::FPropertyHandleBase::ApplyNormalized(const FPropertyEditTarget& WriteTarget,
+		const FPropertyValueSnapshotPayload& Normalized, bool PreserveOmitted, FPropertyValueSnapshotPayload& LiveValue)
+		-> std::expected<bool, std::string>
+	{
 		// A hook may have changed a keyed container after the draft was resolved.
 		// Publishing that draft would overwrite the new rows or resurrect a removed one.
-		if (WriteTarget.MatchesRow || WriteTarget.IsArrayCurrent || IsMapKeyTarget(WriteTarget)
+		if (WriteTarget.MatchesRow || WriteTarget.CurrentRevision
+			|| std::ranges::any_of(WriteTarget.Path, [](const auto& Step) { return Step.Selector == EPropertyPathSelector::MapKey; })
 			|| WriteTarget.LeafProperty->GetKind() == DurinCodeGen::EPropertyGenFlags::Array)
 		{
 			FPropertyValueSnapshotPayload Current;
@@ -636,7 +673,7 @@ namespace Durin
 			if (Current != LiveValue) return std::unexpected("The property container changed during the edit.");
 		}
 		FPropertyValueSnapshotPayload Applied;
-		if (const auto Publication = RestoreTargetValue(WriteTarget, Normalized, Proposal.bPreserveOmittedFields); !Publication)
+		if (const auto Publication = RestoreTargetValue(WriteTarget, Normalized, PreserveOmitted); !Publication)
 		{
 			LiveValue = {};
 			return std::unexpected(ToString(Publication.error()));
@@ -651,4 +688,80 @@ namespace Durin
 		return bChanged;
 	}
 
+	// Validate and normalize every draft before publishing any of them. Notifications
+	// run only after the entire selection is coherent, including during a preview.
+	auto PropertyEditor::FPropertyHandleBase::WriteSelection(EPropertyValueSetFlags::Type Flags,
+		const std::function<std::expected<bool, std::string>(IPropertyHandle&)>& Prepare) -> std::expected<bool, std::string>
+	{
+		LastError.clear();
+		auto Fail = [&](std::string Message) -> std::expected<bool, std::string> {
+			LastError = std::move(Message);
+			return std::unexpected(LastError);
+		};
+		if (!IsEditable() || !FPropertyEditSession::CanPublish() || !CanApplyEditorEdit())
+			return Fail("The selection is no longer editable.");
+		const auto Target = ResolveTarget();
+		FScopedTransaction Scope("ReflectedProperty", std::format("Edit {}", Target.MemberProperty->NamePrivate),
+			Target.Object, !(Flags & EPropertyValueSetFlags::NotTransactable)
+				&& !Target.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional));
+		std::vector<FPendingWrite> Writes(PerObject.size());
+		std::vector<TStrongObjectPtr<DObject>> Owners;
+		Owners.reserve(PerObject.size());
+		for (size_t I = 0; I < PerObject.size(); ++I)
+		{
+			auto& H = static_cast<FPropertyHandleBase&>(*PerObject[I]);
+			Owners.emplace_back(H.Object.Get());
+			if (!Owners.back() || H.Pending) return Fail("The selected property is unavailable.");
+			const TGuardValue Guard(H.Pending, &Writes[I]);
+			if (auto Result = Prepare(H); !Result) return Fail(Result.error());
+		}
+		if (!IsEditable() || !FPropertyEditSession::CanPublish()) return Fail("The selection changed during validation.");
+		bool Changed = false;
+		for (size_t I = 0; I < Writes.size(); ++I)
+		{
+			auto& Write = Writes[I];
+			if (!Write.Changed) continue;
+			const auto Field = PerObject[I]->ResolveTarget();
+			FPropertyValueSnapshotPayload Current;
+			if (!Field.Object || !CaptureTargetValue(Field, Current) || Current != Write.Before)
+				return Fail("A selected property changed during validation.");
+			if (Field.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional))
+				Field.Object->MarkPackageDirty();
+			else (void)Field.Object->Modify();
+		}
+		if (!IsEditable() || !FPropertyEditSession::CanPublish()) return Fail("The selection changed during recording.");
+		// Modify can run package listeners. Never overwrite sibling edits made by a listener.
+		for (size_t I = 0; I < Writes.size(); ++I)
+		{
+			if (!Writes[I].Changed) continue;
+			FPropertyValueSnapshotPayload Current;
+			if (!CaptureTargetValue(PerObject[I]->ResolveTarget(), Current) || Current != Writes[I].Before)
+				return Fail("A selected property changed during recording.");
+		}
+		for (size_t I = 0; I < Writes.size(); ++I)
+		{
+			auto& Write = Writes[I];
+			if (!Write.Changed) continue;
+			auto Live = Write.Before;
+			const auto Field = PerObject[I]->ResolveTarget();
+			FGenericMutationScope Mutation(Field);
+			const auto Result = ApplyNormalized(Field, Write.Normalized, Write.PreserveOmitted, Live);
+			if (!Result)
+			{
+				bool Restored = true;
+				for (size_t J = 0; J <= I; ++J)
+					if (Writes[J].Changed && !RestoreTargetValue(PerObject[J]->ResolveTarget(), Writes[J].Before, false))
+						Restored = false;
+				return Fail(Restored ? Result.error() : "Failed to restore the previous selection values.");
+			}
+			Write.Changed = *Result;
+			Changed |= *Result;
+		}
+		for (size_t I = 0; I < Writes.size(); ++I)
+		{
+			auto& H = static_cast<FPropertyHandleBase&>(*PerObject[I]);
+			if (const auto Field = H.ResolveTarget(); Field.Object) H.NotifyValueSet(Field, Flags, Writes[I].Changed);
+		}
+		return Changed;
+	}
 }

@@ -1887,7 +1887,7 @@ TEST(FMonaControls, ListCancelsOldEditBeforeRebindingAndKeepsVisibleCapture)
 	std::shared_ptr<MListView> List;
 	List = std::make_shared<MListView>(38.f, [&](int32 Index, std::shared_ptr<MWidget> Row) {
 		EXPECT_FALSE(ClearOnCancel);
-		auto Edit = [&, Index](EMonaEdit Phase, double Value) -> std::optional<double> {
+		auto Edit = [&, Index](EMonaEdit Phase, FNumericValue Value) -> std::optional<FNumericValue> {
 			if (Phase == EMonaEdit::Cancel)
 			{
 				Cancelled = Index;
@@ -3030,7 +3030,7 @@ TEST(FMonaControls, FractionalDragKeepsPrecisionAndReleasesOnRejection)
 	using namespace Durin;
 	int Begins = 0, Commits = 0, Cancels = 0;
 	auto Drag = MNumericDrag::Create(-1.125, FMonaNumber{.Maximum = 1, .Step = 0.1, .Precision = 1},
-		[&](EMonaEdit Phase, double Value) -> std::optional<double> {
+		[&](EMonaEdit Phase, FNumericValue Value) -> std::optional<FNumericValue> {
 			if (Phase == EMonaEdit::Begin) ++Begins;
 			if (Phase == EMonaEdit::Commit) ++Commits;
 			if (Phase == EMonaEdit::Cancel) ++Cancels;
@@ -3168,7 +3168,7 @@ TEST(FMonaControls, NumericTextPreservesSourceAndRejectsPartialOrStaleDrafts)
 	std::vector<EMonaEdit> Events;
 	const double Original = 1.234567890123;
 	auto Number = MNumericDrag::Create(Original, FMonaNumber{.Precision = 1, .Caption = "Range", .Units = "m"},
-		[&](EMonaEdit Phase, double Value) { Events.push_back(Phase); return std::optional(Value); });
+		[&](EMonaEdit Phase, FNumericValue Value) { Events.push_back(Phase); return std::optional(Value); });
 	ASSERT_TRUE(Root.SetContent(Number));
 	ASSERT_TRUE(Root.SetFocus(Number));
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
@@ -3207,6 +3207,54 @@ TEST(FMonaControls, NumericTextPreservesSourceAndRejectsPartialOrStaleDrafts)
 	EXPECT_EQ(Integer->GetNumber(), 2);
 }
 
+TEST(FMonaControls, NumericInputPreservesWideIntegersAndHonorsTextOnlyFields)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({320, 40}, 1));
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	auto Type = [&](std::string_view Input) {
+		ASSERT_TRUE(Key(EKey::Enter));
+		for (char Code : Input) ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Code)}));
+		ASSERT_TRUE(Key(EKey::Enter));
+	};
+	constexpr uint64 Max = std::numeric_limits<uint64>::max();
+	std::vector<FNumericValue> Commits;
+	auto Edit = [&](EMonaEdit Phase, FNumericValue Next) {
+		if (Phase == EMonaEdit::Commit) Commits.push_back(Next);
+		return std::optional(Next);
+	};
+	auto Number = MNumericDrag::Create(Max - 3, {.Step = 2, .bInteger = true}, Edit);
+	ASSERT_TRUE(Root.SetContent(Number));
+	ASSERT_TRUE(Root.SetFocus(Number));
+	ASSERT_TRUE(Key(EKey::Right));
+	EXPECT_EQ(Number->GetNumericValue(), Max - 1);
+	ASSERT_TRUE(Key(EKey::Right));
+	EXPECT_EQ(Number->GetNumericValue(), Max);
+	ASSERT_TRUE(Key(EKey::Right));
+	EXPECT_EQ(Commits.size(), 2u);
+	Type("18446744073709551616");
+	EXPECT_TRUE(Number->HasValidationError());
+	ASSERT_TRUE(Key(EKey::Escape));
+	Type("9007199254740993");
+	EXPECT_EQ(Number->GetNumericValue().ToString(), "9007199254740993");
+	EXPECT_EQ(Commits.back(), 9007199254740993ull);
+	auto Signed = MNumericDrag::Create(int64(-1), {.Step = Max, .bInteger = true}, Edit);
+	ASSERT_TRUE(Root.SetContent(Signed));
+	ASSERT_TRUE(Root.SetFocus(Signed));
+	ASSERT_TRUE(Key(EKey::Left));
+	EXPECT_EQ(Signed->GetNumericValue(), std::numeric_limits<int64>::lowest());
+	ASSERT_TRUE(Key(EKey::Right));
+	EXPECT_EQ(Signed->GetNumericValue(), std::numeric_limits<int64>::max());
+	auto Typed = MNumericDrag::Create(1., {.Precision = 17, .AllowSpin = false}, Edit);
+	ASSERT_TRUE(Root.SetContent(Typed));
+	ASSERT_TRUE(Root.SetFocus(Typed));
+	Key(EKey::Right);
+	EXPECT_EQ(Typed->GetNumber(), 1.);
+	Type("1.0000000000000002");
+	EXPECT_EQ(Typed->GetNumericValue().ToString(17), "1.00000000000000022");
+}
+
 TEST(FMonaControls, NumericCompositionKeepsSiblingsAndOneTabStop)
 {
 	using namespace Durin;
@@ -3214,7 +3262,7 @@ TEST(FMonaControls, NumericCompositionKeepsSiblingsAndOneTabStop)
 	auto Stack = std::make_shared<MScrollBox>();
 	int Commits = 0;
 	auto Number = MNumericDrag::Create(3., {.Caption = "Size", .Units = "cm"},
-		[&](EMonaEdit Phase, double Value) {
+		[&](EMonaEdit Phase, FNumericValue Value) {
 			if (Phase == EMonaEdit::Commit) ++Commits;
 			return std::optional(Value);
 		});

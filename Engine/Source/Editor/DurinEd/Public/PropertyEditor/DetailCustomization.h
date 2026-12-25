@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "DurinEdAPI.h"
 #include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/DetailWidgetRow.h"
 #include "DObject/Function.h"
 
 namespace Durin
@@ -29,8 +30,8 @@ namespace Durin
 		// Places a member of another object and includes the object's name and type in search.
 		DURINED_API auto AddExternalObjectProperty(DObject& Object, FName Member,
 			const FPropertyViewOptions& Options = {}) -> bool;
-		virtual auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
-			FDetailRowSearchKeywords DynamicKeywords = {}) -> void = 0;
+		virtual auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer = {},
+			FDetailRowSearchKeywords DynamicKeywords = {}) -> FDetailWidgetRow& = 0;
 		virtual auto AddFunction(const DFunction& Function) -> void = 0;
 		virtual auto SetSortOrder(int32 SortOrder) -> void = 0;
 		virtual auto SetTooltip(std::string_view Tooltip) -> void = 0;
@@ -50,8 +51,8 @@ namespace Durin
 		// A path such as "Rendering|Shadows" creates a child category under Rendering.
 		virtual auto EditCategory(std::string_view Name, std::string_view DisplayName = {}) -> IDetailCategoryBuilder& = 0;
 		virtual auto HideCategory(std::string_view Name) -> void = 0;
-		virtual auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
-			FDetailRowSearchKeywords DynamicKeywords = {}) -> void = 0;
+		virtual auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer = {},
+			FDetailRowSearchKeywords DynamicKeywords = {}) -> FDetailWidgetRow& = 0;
 		virtual auto HideProperty(const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle) -> void = 0;
 		virtual auto ReplaceDefaultProperties() -> void = 0;
 		virtual auto AddFunction(const DFunction& Function) -> void = 0;

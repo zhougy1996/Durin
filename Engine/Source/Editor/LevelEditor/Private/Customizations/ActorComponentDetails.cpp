@@ -176,6 +176,11 @@ namespace Durin::LevelEditor
 						[Component, Eligibility](FPropertyView& View, const FPropertyViewContext& Context) {
 							Component->RefreshEligibilityDiagnostic();
 							return View.EditProperty(Context, Component, Eligibility);
+						}).ValueContent("Eligibility Status", [Component](const FDetailWidgetContext&) {
+							return FDetailWidgetContent::Text([Component] {
+								Component->RefreshEligibilityDiagnostic();
+								return Component->GetEligibilityStatus();
+							});
 						});
 				}
 				Builder.EditCategory("Capture").AddCustomRow("Recapture Sky Light", [Component](auto&, const auto& Context) {
@@ -183,6 +188,8 @@ namespace Durin::LevelEditor
 					if (ImGui::Button("Recapture Sky Light") && !Context.bReadOnly) Component->Recapture();
 					MonaImGui::PropertyEdit::EndRow(Context.bReadOnly);
 					return false;
+				}).ValueContent("Recapture", [Component](const FDetailWidgetContext& Context) {
+					return FDetailWidgetContent::Button(Context, "Recapture Sky Light", [Component] { Component->Recapture(); });
 				});
 			}
 		};

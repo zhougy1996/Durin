@@ -87,14 +87,27 @@ whose lifetime covers the cached layout.
   object, property, and fixed-array index. Hidden or filtered explicit rows
   stay suppressed. The concrete builder's descriptor overload can suppress
   a property across objects during composition.
-- Custom drawers return a property-change `bool`. Button invocation and
-  deferred execution are covered in [Editor Function Actions](EditorFunctionActions.md).
+- `AddCustomRow` returns a [widget row](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/DetailWidgetRow.h)
+  owned by the layout. Use `WholeRowContent` for a complete widget tree or
+  `ValueContent` for a value beside a label. The optional immediate drawer
+  returns a property-change `bool`. Both presentations share the declaration,
+  filter keywords, placement and `IsEnabled` predicate. Function requests
+  follow [Editor Function Actions](EditorFunctionActions.md).
+
+The retained factory runs only for a matching row. Create fresh widgets for
+each form and copy the context callbacks that the widgets need. Use `Text`
+for a live diagnostic and `Button` for a discrete action. Custom controls
+must respect `bReadOnly` and call `PrepareWrite` before submitting an edit
+through the existing handle or feature command. The host checks the owner,
+selection and form generation across handoff. A refresh callback updates
+passive values in place and returns false to request new controls. Recheck
+domain identities such as slot indices before writing.
 
 ## Layout Cache And Search
 
-Stable hosts opt in with `FDetailPanelOptions::bCacheLayout`. Call
-`InvalidateLayoutCache()` for changes to declarations or external dependencies,
-including customization registration changes. The next draw rebuilds without
+Stable hosts opt in with `FDetailPanelOptions::bCacheLayout`. The retained host checks
+`AreCustomizationsCurrent()` before reuse and input dispatch. Immediate hosts
+call `InvalidateLayoutCache()` for registration changes and other external dependencies. The next draw rebuilds without
 ending the active edit. Validate references before reusing a cached layout.
 [Level Editor Details](../LevelEditing/LevelEditorDetails.md) owns the Actor and
 component dependency checks.
@@ -106,10 +119,12 @@ tooltip, and supplied keywords. Category matches include descendants.
 Search temporarily opens matching branches and restores normal collapse
 state when cleared.
 
-`FDetailLayoutBuilder::VisitVisibleProperties` traverses the same filtered,
+`FDetailLayoutBuilder::VisitVisibleRows` traverses the same filtered,
 sorted rows as `DrawRows`. Each segment of the group path carries an identifier,
 caption and initial collapse state. Consume owner, property, array index, options and path during
-the visit. This traversal skips custom drawers and function buttons.
+the visit. The optional custom visitor receives the inspected owner of the current
+child layout, the widget declaration and its group path. Immediate-only
+callbacks and function buttons stay outside the retained projection.
 
 ## Typed Metadata Presentation
 
@@ -119,15 +134,25 @@ and hard bounds live in
 
 ## Container Controls
 
+Mona groups fixed arrays under the member label. The count covers all
+slots exposed by `ArrayIndexEnum` or the full extent without a resolved enum.
+Search and custom placement narrow the displayed rows while preserving
+their storage indices and labels. Each slot uses the usual typed editor
+and reset action where supported. The group has no structural actions.
+
 Stop traversing a container after structural edits invalidate its elements.
 Mona groups dynamic arrays by property, including empty arrays. Add appends
 a default item. Insert places it before the selected index. Up, Down and
 Remove operate on that index. Search retains matching element fields and
 their enclosing groups. Structural changes rebuild the rows on refresh.
-Both views submit array mutations through the shared array handle.
-Map insertion drafts the key and value until confirmation. Key rename queues
-owned snapshots of the current and proposed keys. The row keeps its widget ID
-across successful renames. The frame reports the change after publication.
+Both views submit array and map mutations through shared collection handles.
+
+Mona shows the map count and Add action even for an empty map. Each entry
+has a Remove action and separate typed key and value rows for supported
+fields. A numeric key gesture defers row refresh until settlement. ImGui
+drafts the key and value together until insertion is confirmed. Its key
+widget keeps its ID across successful renames. Both views report collisions
+without replacing an existing entry.
 See the
 [property editing pipeline](ReflectedPropertyEditing.md#container-edits).
 

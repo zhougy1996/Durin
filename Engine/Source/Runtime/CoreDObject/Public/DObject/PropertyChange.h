@@ -16,6 +16,7 @@ namespace Durin
 		inline constexpr Type ArrayRemove = 1 << 2;
 		inline constexpr Type ArrayMove = 1 << 3;
 		inline constexpr Type ValueSet = 1 << 4;
+		inline constexpr Type ArrayClear = 1 << 5;
 		inline constexpr Type Interactive = 1 << 6;
 	}
 

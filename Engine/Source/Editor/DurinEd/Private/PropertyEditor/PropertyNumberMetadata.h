@@ -3,9 +3,15 @@
 #include "CoreMinimal.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/Property.h"
+#include "Math/NumericValue.h"
 
 namespace Durin::PropertyEditor
 {
+	inline auto AllowsNumericSpin(const FProperty& Field) -> bool
+	{
+		return Field.GetMetaData("NoSpinbox") != "true";
+	}
+
 	inline auto PropertyUnitLabel(EPropertyUnit Unit) -> std::string_view
 	{
 		switch (Unit)
@@ -23,13 +29,13 @@ namespace Durin::PropertyEditor
 		}
 	}
 
-	inline auto PropertyNumberValue(const FPropertyMetadataNumber& Number) -> std::optional<double>
+	inline auto PropertyNumberValue(const FPropertyMetadataNumber& Number) -> std::optional<FNumericValue>
 	{
 		switch (Number.Kind)
 		{
-		case EPropertyMetadataNumericKind::Signed: return static_cast<double>(Number.Signed);
-		case EPropertyMetadataNumericKind::Unsigned: return static_cast<double>(Number.Unsigned);
-		case EPropertyMetadataNumericKind::Float: return static_cast<double>(Number.Float);
+		case EPropertyMetadataNumericKind::Signed: return Number.Signed;
+		case EPropertyMetadataNumericKind::Unsigned: return Number.Unsigned;
+		case EPropertyMetadataNumericKind::Float: return Number.Float;
 		case EPropertyMetadataNumericKind::Double: return Number.Double;
 		default: return {};
 		}
@@ -37,6 +43,6 @@ namespace Durin::PropertyEditor
 
 	inline auto PropertyDragSpeed(const FPropertyMetadata& Metadata, double DefaultSpeed) -> double
 	{
-		return PropertyNumberValue(Metadata.Step).value_or(DefaultSpeed);
+		return PropertyNumberValue(Metadata.Step).value_or(DefaultSpeed).AsDouble();
 	}
 }

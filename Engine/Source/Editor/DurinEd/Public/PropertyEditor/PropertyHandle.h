@@ -31,18 +31,50 @@ namespace Durin::PropertyEditor
 
 	class IPropertyHandle;
 
-	class IPropertyHandleArray
+	// An available collection can have different lengths across its owners.
+	struct FCollectionSize
+	{
+		uint64 Minimum, Maximum;
+		auto IsMixed() const -> bool { return Minimum != Maximum; }
+		auto operator==(const FCollectionSize&) const -> bool = default;
+	};
+
+	class IPropertyHandleCollection
 	{
 	public:
 		using FResult = std::expected<bool, std::string>;
 		using FFlags = EPropertyValueSetFlags::Type;
-		virtual ~IPropertyHandleArray() = default;
-		virtual auto GetNumElements() const -> std::optional<uint64> = 0;
+		virtual ~IPropertyHandleCollection() = default;
+		virtual auto GetSize() const -> std::optional<FCollectionSize> = 0;
+		auto GetNumElements() const -> std::optional<uint64>
+		{
+			if (auto Size = GetSize(); Size && !Size->IsMixed()) return Size->Minimum;
+			return {};
+		}
 		virtual auto GetRevision() const -> uint64 = 0;
 		virtual auto GetElement(uint64 Index) -> std::shared_ptr<IPropertyHandle> = 0;
+	};
+
+	class IResizablePropertyHandleCollection : public IPropertyHandleCollection
+	{
+	public:
 		virtual auto AddItem(FFlags Flags = 0) -> FResult = 0;
-		virtual auto Insert(uint64 Index, FFlags Flags = 0) -> FResult = 0;
 		virtual auto DeleteItem(uint64 Index, FFlags Flags = 0) -> FResult = 0;
+	};
+
+	class IPropertyHandleMap : public IResizablePropertyHandleCollection
+	{
+	public:
+		virtual auto AddItem(const FPropertyValueSnapshot& Key, const FPropertyValueSnapshot& Value, FFlags Flags = 0) -> FResult = 0;
+		using IResizablePropertyHandleCollection::AddItem;
+		virtual auto DeleteEntry(const FPropertyValueSnapshot& Key, FFlags Flags = 0) -> FResult = 0;
+	};
+
+	class IPropertyHandleArray : public IResizablePropertyHandleCollection
+	{
+	public:
+		virtual auto EmptyArray(FFlags Flags = 0) -> FResult = 0;
+		virtual auto Insert(uint64 Index, FFlags Flags = 0) -> FResult = 0;
 		virtual auto MoveElementTo(uint64 From, uint64 To, FFlags Flags = 0) -> FResult = 0;
 	};
 
@@ -50,21 +82,40 @@ namespace Durin::PropertyEditor
 	{
 	public:
 		virtual ~IPropertyHandle() = default;
+		DURINED_API auto AsMap() const -> std::shared_ptr<IPropertyHandleMap>;
+		DURINED_API auto GetKeyHandle() const -> std::shared_ptr<IPropertyHandle>;
+		DURINED_API auto IsMapKey() const -> bool;
+		// Fixed children are enumerated in display order. Their paths carry the physical index.
+		DURINED_API auto AsFixedArray() const -> std::shared_ptr<IPropertyHandleCollection>;
+		DURINED_API auto GetIndexInArray() const -> std::optional<uint64>;
 		DURINED_API auto AsArray() const -> std::shared_ptr<IPropertyHandleArray>;
 		virtual auto GetChildHandle(FName Name) const -> std::shared_ptr<IPropertyHandle> = 0;
 		// Projected children expose their own metadata but publish through the stored leaf.
 		virtual auto GetProperty() const -> const FProperty* { return GetStorageProperty(); }
+		// Intrinsic vector axes take their numeric settings from the enclosing vector.
+		DURINED_API auto GetNumericMetadataProperty() const -> const FProperty*;
 		auto GetStorageProperty() const -> const FProperty* { return ResolveTarget().LeafProperty; }
 		auto GetMemberProperty() const -> const FProperty* { return ResolveTarget().MemberProperty; }
 		virtual auto IsEditable() const -> bool = 0;
-		auto GetEditState() const -> EPropertyEditState { return ResolveTarget().GetEditState(); }
+		DURINED_API auto GetEditState() const -> EPropertyEditState;
+		auto GetNumPerObjectValues() const -> size_t { return PerObject.empty() ? 1 : PerObject.size(); }
+		// A sample supplies the type for an indeterminate widget, never the displayed value.
+		auto GetFirstHandle() const -> const IPropertyHandle& { return PerObject.empty() ? *this : *PerObject.front(); }
 		DURINED_API virtual auto CanResetToDefault() const -> bool;
 		DURINED_API virtual auto ResetToDefault() -> std::expected<bool, std::string>;
+		virtual auto GetValue(int8& OutValue) const -> FPropertyAccess::Result = 0;
+		virtual auto GetValue(int16& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(int32& OutValue) const -> FPropertyAccess::Result = 0;
+		virtual auto GetValue(int64& OutValue) const -> FPropertyAccess::Result = 0;
+		virtual auto GetValue(uint8& OutValue) const -> FPropertyAccess::Result = 0;
+		virtual auto GetValue(uint16& OutValue) const -> FPropertyAccess::Result = 0;
+		virtual auto GetValue(uint32& OutValue) const -> FPropertyAccess::Result = 0;
+		virtual auto GetValue(uint64& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(float& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(double& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(bool& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(FName& OutValue) const -> FPropertyAccess::Result = 0;
+		virtual auto GetValue(std::string& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(FPropertyEnumValue& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(FObjectKey& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(FSoftObjectPath& OutValue) const -> FPropertyAccess::Result = 0;
@@ -74,11 +125,19 @@ namespace Durin::PropertyEditor
 		virtual auto GetValue(FVector4& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(FLinearColor& OutValue) const -> FPropertyAccess::Result = 0;
 		virtual auto GetValue(FQuat& OutValue) const -> FPropertyAccess::Result = 0;
+		virtual auto SetValue(const int8& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
+		virtual auto SetValue(const int16& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
 		virtual auto SetValue(const int32& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
+		virtual auto SetValue(const int64& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
+		virtual auto SetValue(const uint8& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
+		virtual auto SetValue(const uint16& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
+		virtual auto SetValue(const uint32& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
+		virtual auto SetValue(const uint64& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
 		virtual auto SetValue(const float& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
 		virtual auto SetValue(const double& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
 		virtual auto SetValue(const bool& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
 		virtual auto SetValue(const FName& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
+		virtual auto SetValue(const std::string& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
 		virtual auto SetValue(const FPropertyEnumValue& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
 		virtual auto SetValue(const FObjectKey& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
 		virtual auto SetValue(const FSoftObjectPath& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result = 0;
@@ -97,9 +156,14 @@ namespace Durin::PropertyEditor
 			return SetStructValue(T::StaticStruct(), &Value, Flags);
 		}
 
+	protected:
+		std::vector<std::shared_ptr<IPropertyHandle>> PerObject;
+
 	private:
+		friend class FPropertyHandleBase;
 		friend class FPropertyEditSession;
-		friend class FPropertyHandleArray;
+		friend class FFixedArrayHandle;
+		template<typename, typename> friend class FPropertyHandleContainer;
 		friend class ::Durin::FPropertyView;
 		virtual auto SetValueFromDraft(FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags)
 			-> std::expected<bool, EPropertyWriteFailure> = 0;
@@ -108,7 +172,9 @@ namespace Durin::PropertyEditor
 		virtual auto SetStructValue(const DStruct* Type, const void* Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result = 0;
 	};
 
+	DURINED_API auto MakePropertyHandle(std::span<DObject* const> Objects, FName Member, std::optional<uint32> ArrayIndex = {})
+		-> std::shared_ptr<IPropertyHandle>;
 	DURINED_API auto MakePropertyHandle(FPropertyEditTarget Target) -> std::shared_ptr<IPropertyHandle>;
-	DURINED_API auto MakePropertyHandle(DObject& Object, FName Member, uint32 ArrayIndex = 0) -> std::shared_ptr<IPropertyHandle>;
+	DURINED_API auto MakePropertyHandle(DObject& Object, FName Member, std::optional<uint32> ArrayIndex = {}) -> std::shared_ptr<IPropertyHandle>;
 
 }

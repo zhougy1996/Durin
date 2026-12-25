@@ -76,15 +76,17 @@ namespace Durin::LevelEditor
 				if (!Component) return;
 				Builder.HideProperty(Builder.GetProperty("EligibilityStatus"));
 
+				auto Status = [Component, &Editor] {
+					Component->RefreshEligibilityDiagnostic();
+					return GetCloudStatus(Component, FindActive(Editor.GetLevel()));
+				};
 				Builder.EditCategory("Diagnostics").AddCustomRow(
 					"Volumetric Cloud Active Ignored Ineligible Eligibility Status",
-					[Component, &Editor](
-						FPropertyView&,
-						const FPropertyViewContext&) {
-						Component->RefreshEligibilityDiagnostic();
-						DVolumetricCloudComponent* Active = FindActive(Editor.GetLevel());
-						DrawFact("Cloud status", GetCloudStatus(Component, Active));
+					[Status](FPropertyView&, const FPropertyViewContext&) {
+						DrawFact("Cloud status", Status());
 						return false;
+					}).ValueContent("Cloud status", [Status](const FDetailWidgetContext&) {
+						return FDetailWidgetContent::Text(Status);
 					});
 			}
 		};

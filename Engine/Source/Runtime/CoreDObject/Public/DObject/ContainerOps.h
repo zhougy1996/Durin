@@ -7,7 +7,7 @@
 
 namespace Durin
 {
-	inline constexpr uint32 ContainerOpsVersion = 5;
+	inline constexpr uint32 ContainerOpsVersion = 6;
 
 	enum class EContainerOpResult : uint8
 	{
@@ -94,6 +94,13 @@ namespace Durin
 		EContainerOpResult (*Commit)(void* Destination, void* Detached) = nullptr;
 	};
 
+	// Borrowed until the next structural change. Only the mapped value is writable.
+	struct FMutableMapEntry
+	{
+		const void* Key = nullptr;
+		void* Value = nullptr;
+	};
+
 	struct FMapOps
 	{
 		uint32 Version = ContainerOpsVersion;
@@ -109,7 +116,7 @@ namespace Durin
 		EContainerOpResult (*VisitConst)(const void* Container, FMapConstVisitor Visitor, void* Context) = nullptr;
 		EContainerOpResult (*VisitMutable)(void* Container, FMapMutableVisitor Visitor, void* Context) = nullptr;
 		EContainerOpResult (*Lookup)(const void* Container, const void* Key, const void** OutValue) = nullptr;
-		EContainerOpResult (*LookupMutable)(void* Container, const void* Key, void** OutValue) = nullptr;
+		EContainerOpResult (*LookupMutable)(void* Container, const void* Key, FMutableMapEntry& OutEntry) = nullptr;
 		EContainerOpResult (*Clear)(void* Container) = nullptr;
 		EContainerOpResult (*Reserve)(void* Container, uint64 Count) = nullptr;
 		EContainerOpResult (*InsertCopy)(void* Container, const void* Key, const void* Value) = nullptr;
@@ -413,13 +420,13 @@ namespace Durin
 				*OutValue = std::addressof(It->second);
 				return EContainerOpResult::Success;
 			}
-			static auto LookupMutable(void* Value, const void* Key, void** OutValue) -> EContainerOpResult
+			static auto LookupMutable(void* Value, const void* Key, FMutableMapEntry& OutEntry) -> EContainerOpResult
 			{
-				if (!Value || !Key || !OutValue) return EContainerOpResult::InvalidInput;
+				if (!Value || !Key) return EContainerOpResult::InvalidInput;
 				Container& Map = *static_cast<Container*>(Value);
 				const auto It = Map.find(*static_cast<const K*>(Key));
 				if (It == Map.end()) return EContainerOpResult::NotFound;
-				*OutValue = std::addressof(It->second);
+				OutEntry = {std::addressof(It->first), std::addressof(It->second)};
 				return EContainerOpResult::Success;
 			}
 			static auto InsertCopy(void* Value, const void* Key, const void* Mapped) -> EContainerOpResult

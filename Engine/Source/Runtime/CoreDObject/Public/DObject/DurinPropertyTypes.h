@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "DObject/ContainerOps.h"
 #include "DObject/Property.h"
 #include "DObject/SoftObjectPtr.h"
 #include "DObject/WeakObjectPtr.h"
@@ -375,7 +376,7 @@ namespace Durin
 		COREDOBJECT_API auto VisitEntries(const void* Container, FMapConstVisitor Visitor, void* Context, uint32 ArrayIndex = 0) const -> EContainerOpResult;
 		COREDOBJECT_API auto VisitMutableEntries(void* Container, FMapMutableVisitor Visitor, void* Context, uint32 ArrayIndex = 0) const -> EContainerOpResult;
 		COREDOBJECT_API auto FindValue(const void* Container, const void* Key, const void** OutValue, uint32 ArrayIndex = 0) const -> EContainerOpResult;
-		COREDOBJECT_API auto FindMutableValue(void* Container, const void* Key, void** OutValue, uint32 ArrayIndex = 0) const -> EContainerOpResult;
+		COREDOBJECT_API auto FindMutableEntry(void* Container, const void* Key, FMutableMapEntry& OutEntry, uint32 ArrayIndex = 0) const -> EContainerOpResult;
 		COREDOBJECT_API auto ClearChecked(void* Container, uint32 ArrayIndex = 0) const -> EContainerOpResult;
 		COREDOBJECT_API auto InsertChecked(void* Container, const void* Key, const void* Value, uint32 ArrayIndex = 0) const -> EContainerOpResult;
 		COREDOBJECT_API auto RenameKeyChecked(void* Container, const void* OldKey, const void* NewKey, uint32 ArrayIndex = 0) const -> EContainerOpResult;

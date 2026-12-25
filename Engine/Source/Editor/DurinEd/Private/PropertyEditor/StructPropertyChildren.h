@@ -5,6 +5,7 @@
 #include "DObject/MathStructs.h"
 #include "DObject/Property.h"
 #include "Misc/StringHelper.h"
+#include "PropertyEditor/FixedArrayProperty.h"
 #include "PropertyEditor/PropertyRotation.h"
 #include "PropertyEditor/PropertyView.h"
 
@@ -48,16 +49,22 @@ namespace Durin::PropertyEditor
 		if (!Type) return false;
 		bool Stop = false;
 		Type->ForEachProperty([&](FProperty* Child) {
-			if (Stop || !Child || Child->GetArrayDim() != 1 || !IsVisibleField(*Child)) return;
+			if (Stop || !Child || !IsVisibleField(*Child)) return;
 			if (Type == Z_Construct_DStruct_FLinearColor() && Child->NamePrivate == "A"
 				&& Parent.GetMetaData("HideAlpha") == "true") return;
 			const auto& Meta = Child->GetTypedMetadata();
 			const bool Match = Filter.empty() || StringUtils::ContainsInsensitive(Child->NamePrivate.ToString(), Filter)
-				|| StringUtils::ContainsInsensitive(MakePropertyLabel(*Child), Filter)
+				|| StringUtils::ContainsInsensitive(MakeMemberLabel(*Child), Filter)
 				|| StringUtils::ContainsInsensitive(Meta.Category, Filter) || StringUtils::ContainsInsensitive(Meta.ToolTip, Filter);
 			Stop = Visit(*Child, Match ? std::string_view{} : Filter);
 		});
 		return Stop;
+	}
+
+	inline auto MatchesFixedSlot(const FProperty& Field, uint32 Index, std::string_view Filter) -> bool
+	{
+		return Filter.empty() || StringUtils::ContainsInsensitive(MakePropertyLabel(Field, Index), Filter)
+			|| StringUtils::ContainsInsensitive(std::format("{}[{}]", Field.NamePrivate, Index), Filter);
 	}
 
 	inline auto MatchesChildSearch(const FProperty& Parent, std::string_view Filter, size_t Depth = 0) -> bool
@@ -69,8 +76,17 @@ namespace Durin::PropertyEditor
 			const auto* Inner = static_cast<const FArrayProperty&>(Parent).GetInner();
 			return Inner && MatchesChildSearch(*Inner, Filter, Depth + 1);
 		}
+		if (Parent.GetKind() == DurinCodeGen::EPropertyGenFlags::Map)
+		{
+			const auto* Value = static_cast<const FMapProperty&>(Parent).GetValueProp();
+			return Value && MatchesChildSearch(*Value, Filter, Depth + 1);
+		}
 		return VisitStructChildren(Parent, Filter, [&](const FProperty& Child, std::string_view Remaining) {
-			return MatchesChildSearch(Child, Remaining, Depth + 1);
+			if (MatchesChildSearch(Child, Remaining, Depth + 1)) return true;
+			if (Child.GetArrayDim() <= 1) return false;
+			bool Match = false;
+			ForEachLayoutIndex(Child, {}, [&](uint32 Index) { Match |= MatchesFixedSlot(Child, Index, Remaining); });
+			return Match;
 		});
 	}
 }

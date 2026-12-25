@@ -15,6 +15,7 @@ namespace Durin
 		if (!Class || !Customization || Entries.contains(Class)) return {};
 		const uint64 Id = NextId++;
 		Entries.emplace(Class, FEntry{Id, std::move(Customization)});
+		++Revision;
 		return {Id};
 	}
 
@@ -23,6 +24,7 @@ namespace Durin
 		if (!Handle) return false;
 		const auto It = std::ranges::find_if(Entries, [Handle](const auto& Pair) { return Pair.second.Id == Handle.Id; });
 		if (It == Entries.end()) return false;
+		++Revision;
 		Entries.erase(It);
 		return true;
 	}

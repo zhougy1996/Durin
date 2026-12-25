@@ -1,6 +1,7 @@
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "PropertyEditor/PropertyHandle.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
@@ -110,6 +111,10 @@ TEST(FSharedDetailCustomizationTests, DeduplicatesOnlyThePlacedObjectPropertyAnd
 	IndexedSearch.AddProperty(First.Get(), Values, 0, {.Label = "First Slot"});
 	IndexedSearch.AddProperty(First.Get(), Values, 1, {.Label = "Second Slot"}, "Edge Blend");
 	EXPECT_EQ(IndexedSearch.GetVisibleRowCount(), 1u);
+	const auto Selected = PropertyEditor::BuildVisiblePropertyRows(IndexedSearch);
+	ASSERT_EQ(Selected.size(), 2u);
+	EXPECT_EQ(Selected[1].Label, "Second Slot");
+	EXPECT_EQ(Selected[1].GetHandle()->GetIndexInArray(), 1u);
 	for (const auto& [Search, Expected] : std::array{
 		std::pair{"second slot", 1u}, std::pair{"edge blend", 1u}, std::pair{"sampling", 2u},
 		std::pair{"sample counts", 2u}, std::pair{"slot edge", 1u}, std::pair{"sampling sample", 2u},
@@ -150,6 +155,11 @@ TEST(FSharedDetailCustomizationTests, PlacesAndHidesWholeFixedArraysOrIndividual
 	Elements.AddDefaultProperties(First.Get());
 	Elements.SetSearchText("Values");
 	EXPECT_EQ(Elements.GetVisibleRowCount(), 2u);
+	using namespace PropertyEditor;
+	const auto Placed = BuildVisiblePropertyRows(Elements);
+	ASSERT_EQ(Placed.size(), 4u);
+	EXPECT_EQ(Placed[1].GetHandle()->GetIndexInArray(), 0u);
+	EXPECT_EQ(Placed[3].GetHandle()->GetIndexInArray(), 2u);
 
 	FDetailLayoutBuilder Hidden;
 	Hidden.HideProperty(Whole);
@@ -164,6 +174,13 @@ TEST(FSharedDetailCustomizationTests, PlacesAndHidesWholeFixedArraysOrIndividual
 	Moved.AddDefaultProperties(First.Get());
 	Moved.SetSearchText("Values");
 	EXPECT_EQ(Moved.GetVisibleRowCount(), 3u);
+	const auto Group = BuildVisiblePropertyRows(Moved);
+	ASSERT_EQ(Group.size(), 4u);
+	const auto Count = std::get<std::shared_ptr<FCollectionPropertyEdit>>(Group.front().Binding);
+	EXPECT_EQ(Count->Read(), (Durin::PropertyEditor::FCollectionSize{3, 3}));
+	EXPECT_FALSE(Count->IsEditable());
+	for (uint32 Index = 0; Index < 3; ++Index)
+		EXPECT_EQ(Group[Index + 1].GetHandle()->GetIndexInArray(), Index);
 	Moved.HideCategory("Curated");
 	EXPECT_EQ(Moved.GetVisibleRowCount(), 0u);
 

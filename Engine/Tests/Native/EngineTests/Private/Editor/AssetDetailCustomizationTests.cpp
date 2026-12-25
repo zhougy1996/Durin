@@ -3,6 +3,7 @@
 #include "NativeAssetEnvironment.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
 #include "PropertyEditor/DetailPanel.h"
 #include "TextureBuildSettingsDetails.h"
 #include "MaterialParameterCollectionDetails.h"
@@ -48,6 +49,17 @@ TEST(FAssetDetailCustomizationTests, PreservesTextureControlsAndCollectionDeclar
 	Durin::FDetailLayoutBuilder Search("Alpha Mip Mode");
 	Search.ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails());
 	EXPECT_EQ(Search.GetVisibleRowCount(), 1u);
+	Search.SetSearchText("Platform Bytes");
+	const auto Rows = Durin::PropertyEditor::BuildVisibleDetailRows(Search);
+	ASSERT_EQ(Rows.size(), 1u);
+	const auto& Status = std::get<Durin::PropertyEditor::FRetainedCustomRow>(Rows.front());
+	EXPECT_EQ(Status.Owner.Get(), Texture);
+	bool Current = true;
+	const auto Content = Status.Content.Create({.bReadOnly = true, .IsCurrent = [&] { return Current; }});
+	ASSERT_TRUE(Content.Widget && Content.Refresh);
+	EXPECT_TRUE(Content.Refresh());
+	Current = false;
+	EXPECT_FALSE(Content.Refresh());
 	Durin::FDetailLayoutBuilder CollectionLayout;
 	CollectionLayout.ApplyCustomization(Collection, *Durin::MaterialEditor::CreateMaterialParameterCollectionDetails());
 	EXPECT_EQ(CollectionLayout.GetVisibleRowCount(), 1u);

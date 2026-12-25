@@ -11,6 +11,7 @@
 #include "DObject/MathStructs.h"
 #include "DObject/Object.h"
 #include "DObject/Property.h"
+#include "DObject/PropertyKindTraits.h"
 #include "DObject/SoftObjectPtr.h"
 #include "DObject/TransactionObjectReference.h"
 #include "Math/Color.h"
@@ -41,10 +42,18 @@ namespace Durin::PropertyEditor
 		{
 			using DurinCodeGen::EPropertyGenFlags;
 			if (!Property || (Property->HasValueAccessors() && !IsVectorAxis(*Property))) return false;
+			if constexpr (std::is_same_v<TValue, int8>) return Property->GetKind() == EPropertyGenFlags::Int8;
+			if constexpr (std::is_same_v<TValue, int16>) return Property->GetKind() == EPropertyGenFlags::Int16;
 			if constexpr (std::is_same_v<TValue, int32>) return Property->GetKind() == EPropertyGenFlags::Int32;
+			if constexpr (std::is_same_v<TValue, int64>) return Property->GetKind() == EPropertyGenFlags::Int64;
+			if constexpr (std::is_same_v<TValue, uint8>) return Property->GetKind() == EPropertyGenFlags::UInt8;
+			if constexpr (std::is_same_v<TValue, uint16>) return Property->GetKind() == EPropertyGenFlags::UInt16;
+			if constexpr (std::is_same_v<TValue, uint32>) return Property->GetKind() == EPropertyGenFlags::UInt32;
+			if constexpr (std::is_same_v<TValue, uint64>) return Property->GetKind() == EPropertyGenFlags::UInt64;
 			if constexpr (std::is_same_v<TValue, float>) return Property->GetKind() == EPropertyGenFlags::Float;
 			if constexpr (std::is_same_v<TValue, double>) return Property->GetKind() == EPropertyGenFlags::Double;
 			if constexpr (std::is_same_v<TValue, bool>) return Property->GetKind() == EPropertyGenFlags::Bool;
+			if constexpr (std::is_same_v<TValue, std::string>) return Property->GetKind() == EPropertyGenFlags::String;
 			if constexpr (std::is_same_v<TValue, FName>) return Property->GetKind() == EPropertyGenFlags::Name;
 			if constexpr (std::is_same_v<TValue, FObjectKey>)
 				return Property->GetKind() == EPropertyGenFlags::Object && Property->GetReferencedClass();
@@ -79,10 +88,12 @@ namespace Durin::PropertyEditor
 				return Array->GetInner() && Array->HasArrayOps()
 					&& Array->HasCapability(EArrayOpsFlags::Count | EArrayOpsFlags::RandomAccess);
 			}
+			if (Property && Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Map)
+				return SupportsMap(*static_cast<const FMapProperty*>(Property));
 			if (MatchesValueType<FObjectKey>(Property))
 				return static_cast<const FObjectProperty*>(Property)->HasObjectValueWriter();
-			return MatchesValueType<int32>(Property) || MatchesValueType<float>(Property) || MatchesValueType<double>(Property)
-				|| MatchesValueType<bool>(Property) || MatchesValueType<FName>(Property) || MatchesValueType<FPropertyEnumValue>(Property)
+			return (Property && DurinCodeGen::IsNumericKind(Property->GetKind()) && (!Property->HasValueAccessors() || IsVectorAxis(*Property)))
+				|| MatchesValueType<bool>(Property) || MatchesValueType<FName>(Property) || MatchesValueType<std::string>(Property) || MatchesValueType<FPropertyEnumValue>(Property)
 				|| MatchesValueType<FSoftObjectPath>(Property) || MatchesValueType<FWeakObjectPtr>(Property)
 				|| MatchesValueType<FStructValue>(Property);
 		}
@@ -108,7 +119,7 @@ namespace Durin::PropertyEditor
 				|| Target.Object->GetClass()->FindPropertyByName(Target.MemberProperty->NamePrivate) != Target.MemberProperty
 				|| Target.GetEditState() != EPropertyEditState::Editable) return {};
 			const auto* Field = Target.LeafProperty;
-			if (!IsSupportedMember(Field) || Field->GetKind() == Kind::Array
+			if (!IsSupportedMember(Field) || Field->GetKind() == Kind::Array || Field->GetKind() == Kind::Map
 				|| (Field->GetKind() == Kind::Struct && !MatchesValueType<FQuat>(Field))) return {};
 			const DObject* Root = Target.Object;
 			if (const auto* Component = Cast<DActorComponent>(Root); Component && Component->GetOwner()
@@ -293,23 +304,38 @@ namespace Durin::PropertyEditor
 
 	auto FPropertyHandleBase::GetChildHandle(FName Name) const -> std::shared_ptr<IPropertyHandle>
 	{
+		if (!PerObject.empty())
+		{
+			std::vector<std::shared_ptr<IPropertyHandle>> Children;
+			for (const auto& Handle : PerObject) Children.push_back(Handle->GetChildHandle(Name));
+			return Combine(std::move(Children));
+		}
 		const auto Parent = ResolveTarget();
 		FResolvedPropertyValue Value;
-		if (!ResolveBoundPath(Parent.Object, Parent, Value)) return {};
+		if (IsMapKeyTarget(Parent) || !ResolveBoundPath(Parent.Object, Parent, Value)) return {};
 		const auto* Type = GetChildStruct(*Value.Property);
 		const auto* Field = Type ? Type->FindPropertyByName(Name) : nullptr;
-		if (!Field || Field->GetArrayDim() != 1) return {};
+		if (!Field) return {};
 		if (MatchesValueType<FQuat>(Value.Property))
 		{
 			if (!RotationCache) RotationCache = std::make_shared<FRotationCache>();
 			return std::make_shared<FRotationChannelHandle>(Parent, Field, RotationCache);
 		}
-		return MakePropertyHandle(Parent.ForStructMember(Field));
+		auto Child = Parent.ForStructMember(Field);
+		if (Field->GetArrayDim() > 1) Child.Path.back().Selector = EPropertyPathSelector::None;
+		return MakePropertyHandle(std::move(Child));
 	}
 
 	auto IPropertyHandle::CanResetToDefault() const -> bool
 	{
+		if (!PerObject.empty()) return IsEditable() && std::ranges::any_of(PerObject, [](const auto& H) { return H->CanResetToDefault(); });
 		return FindChangedDefault(ResolveTarget()).has_value();
+	}
+
+	auto FPropertyHandleBase::ResetToDefault() -> std::expected<bool, std::string>
+	{
+		if (PerObject.empty()) return IPropertyHandle::ResetToDefault();
+		return WriteSelection(0, [](IPropertyHandle& Handle) { return Handle.ResetToDefault(); });
 	}
 
 	auto IPropertyHandle::ResetToDefault() -> std::expected<bool, std::string>
@@ -343,16 +369,8 @@ namespace Durin::PropertyEditor
 	}
 
 	template<typename TValue>
-	static auto PrepareTypedValue(const FPropertyEditTarget& Target, const TValue& Value,
-		FPropertyValueDraft& Draft, FPropertyValueSnapshotPayload& Proposed, std::string* OutError) -> bool
+	static auto AssignTypedValue(const FResolvedPropertyValue& Leaf, const TValue& Value, std::string* OutError) -> bool
 	{
-		if (!IsEditablePath(Target) || !MatchesValueType<TValue>(Target.LeafProperty))
-			return Reject(OutError, "The property edit cannot write this value.");
-		if (!Draft.IsValid()) return Reject(OutError, FormatPropertyValueDraftError(Draft.GetError()));
-
-		FResolvedPropertyValue Leaf;
-		if (const auto Resolved = Draft.Resolve(Target, Leaf.Property, Leaf.Container, Leaf.ArrayIndex); !Resolved)
-			return Reject(OutError, FormatPropertyValueDraftError(Resolved.error()));
 		if constexpr (std::is_same_v<TValue, FStructValue>)
 		{
 			if (static_cast<const FStructProperty*>(Leaf.Property)->GetStruct() != Value.Type
@@ -391,6 +409,26 @@ namespace Durin::PropertyEditor
 			Field->SetObjectPropertyValue(Leaf.Container, Object, Leaf.ArrayIndex);
 		}
 		else *Leaf.Property->ContainerPtrToValuePtr<TValue>(Leaf.Container, Leaf.ArrayIndex) = Value;
+		return true;
+	}
+
+	template<typename TValue>
+	static auto PrepareTypedValue(const FPropertyEditTarget& Target, const TValue& Value,
+		FPropertyValueDraft& Draft, FPropertyValueSnapshotPayload& Proposed, std::string* OutError) -> bool
+	{
+		if (!IsEditablePath(Target) || !MatchesValueType<TValue>(Target.LeafProperty))
+			return Reject(OutError, "The property edit cannot write this value.");
+		if (!Draft.IsValid()) return Reject(OutError, FormatPropertyValueDraftError(Draft.GetError()));
+
+		FResolvedPropertyValue Leaf;
+		if (const auto Resolved = Draft.Resolve(Target, Leaf.Property, Leaf.Container, Leaf.ArrayIndex); !Resolved)
+			return Reject(OutError, FormatPropertyValueDraftError(Resolved.error()));
+		auto Assign = [&](const FResolvedPropertyValue& Destination) -> std::expected<void, std::string> {
+			std::string Error;
+			if (!AssignTypedValue(Destination, Value, &Error)) return std::unexpected(std::move(Error));
+			return {};
+		};
+		if (auto Result = Draft.AssignLeaf(Target, Leaf, Assign); !Result) return Reject(OutError, Result.error());
 		if (const auto Validated = ValidatePropertyEditValue(
 			Draft.GetRootProperty(), Draft.GetRootContainer(), Draft.GetRootArrayIndex()); !Validated)
 			return Reject(OutError, ToString(Validated.error()));
@@ -401,12 +439,44 @@ namespace Durin::PropertyEditor
 		return true;
 	}
 
+	auto IPropertyHandle::GetEditState() const -> EPropertyEditState
+	{
+		if (PerObject.empty()) return ResolveTarget().GetEditState();
+		auto State = EPropertyEditState::Editable;
+		for (const auto& Handle : PerObject) State = std::max(State, Handle->GetEditState());
+		return State;
+	}
+
+	auto FPropertyHandleBase::Combine(std::vector<std::shared_ptr<IPropertyHandle>> Handles) -> std::shared_ptr<IPropertyHandle>
+	{
+		if (Handles.empty() || !Handles.front() || !Handles.front()->GetProperty()) return {};
+		if (Handles.size() == 1) return Handles.front();
+		for (const auto& H : Handles)
+			if (!H || H->GetProperty() != Handles.front()->GetProperty()) return {};
+		auto Result = std::make_shared<FPropertyHandleBase>(Handles.front()->ResolveTarget());
+		Result->PerObject = std::move(Handles);
+		return Result;
+	}
+
+	auto MakePropertyHandle(std::span<DObject* const> Objects, FName Member, std::optional<uint32> ArrayIndex)
+		-> std::shared_ptr<IPropertyHandle>
+	{
+		std::vector<std::shared_ptr<IPropertyHandle>> Handles;
+		std::unordered_set<DObject*> Seen;
+		for (auto* Object : Objects)
+		{
+			if (!IsValid(Object)) return {};
+			if (Seen.insert(Object).second) Handles.push_back(MakePropertyHandle(*Object, Member, ArrayIndex));
+		}
+		return FPropertyHandleBase::Combine(std::move(Handles));
+	}
+
 	auto MakePropertyHandle(FPropertyEditTarget Target) -> std::shared_ptr<IPropertyHandle>
 	{
 		return std::make_shared<FPropertyHandleBase>(std::move(Target));
 	}
 
-	auto MakePropertyHandle(DObject& Object, FName Member, uint32 ArrayIndex) -> std::shared_ptr<IPropertyHandle>
+	auto MakePropertyHandle(DObject& Object, FName Member, std::optional<uint32> ArrayIndex) -> std::shared_ptr<IPropertyHandle>
 	{
 		return std::make_shared<FPropertyHandleBase>(Object, Member, ArrayIndex);
 	}
@@ -427,84 +497,139 @@ namespace Durin::PropertyEditor
 		return Target.Property;
 	}
 
+	auto FPropertyHandleBase::GetValue(int8& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue);
+	}
+
+	auto FPropertyHandleBase::GetValue(int16& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue);
+	}
+
 	auto FPropertyHandleBase::GetValue(int32& OutValue) const -> FPropertyAccess::Result
 	{
-		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		return ReadValue(OutValue);
+	}
+
+	auto FPropertyHandleBase::GetValue(int64& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue);
+	}
+
+	auto FPropertyHandleBase::GetValue(uint8& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue);
+	}
+
+	auto FPropertyHandleBase::GetValue(uint16& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue);
+	}
+
+	auto FPropertyHandleBase::GetValue(uint32& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue);
+	}
+
+	auto FPropertyHandleBase::GetValue(uint64& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue);
 	}
 
 	auto FPropertyHandleBase::GetValue(float& OutValue) const -> FPropertyAccess::Result
 	{
-		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		return ReadValue(OutValue);
 	}
 
 	auto FPropertyHandleBase::GetValue(double& OutValue) const -> FPropertyAccess::Result
 	{
-		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		return ReadValue(OutValue);
 	}
 
 	auto FPropertyHandleBase::GetValue(FName& OutValue) const -> FPropertyAccess::Result
 	{
-		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		return ReadValue(OutValue);
+	}
+
+	auto FPropertyHandleBase::GetValue(std::string& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue);
 	}
 
 	auto FPropertyHandleBase::GetValue(bool& OutValue) const -> FPropertyAccess::Result
 	{
-		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		return ReadValue(OutValue);
 	}
 
 	auto FPropertyHandleBase::GetValue(FPropertyEnumValue& OutValue) const -> FPropertyAccess::Result
 	{
-		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		return ReadValue(OutValue);
 	}
 
 	auto FPropertyHandleBase::GetValue(FObjectKey& OutValue) const -> FPropertyAccess::Result
 	{
-		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		return ReadValue(OutValue);
 	}
 
 	auto FPropertyHandleBase::GetValue(FSoftObjectPath& OutValue) const -> FPropertyAccess::Result
 	{
-		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		return ReadValue(OutValue);
 	}
 
 	auto FPropertyHandleBase::GetValue(FWeakObjectPtr& OutValue) const -> FPropertyAccess::Result
 	{
-		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		return ReadValue(OutValue);
 	}
 
 	auto FPropertyHandleBase::GetValue(FVector2& OutValue) const -> FPropertyAccess::Result
 	{
-		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		return ReadValue(OutValue);
 	}
 
 	auto FPropertyHandleBase::GetValue(FVector3& OutValue) const -> FPropertyAccess::Result
 	{
-		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		return ReadValue(OutValue);
 	}
 
 	auto FPropertyHandleBase::GetValue(FVector4& OutValue) const -> FPropertyAccess::Result
 	{
-		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		return ReadValue(OutValue);
 	}
 
 	auto FPropertyHandleBase::GetValue(FQuat& OutValue) const -> FPropertyAccess::Result
 	{
-		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		return ReadValue(OutValue);
 	}
 
 	auto FPropertyHandleBase::GetValue(FLinearColor& OutValue) const -> FPropertyAccess::Result
 	{
-		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		return ReadValue(OutValue);
 	}
 
 
 	template<typename TValue>
-	auto FPropertyHandleBase::ReadValue(TValue& OutValue) const -> bool
+	auto FPropertyHandleBase::ReadValue(TValue& OutValue) const -> FPropertyAccess::Result
 	{
+		if (!PerObject.empty())
+		{
+			TValue First{};
+			bool Mixed = false;
+			for (const auto& Handle : PerObject)
+			{
+				TValue Value{};
+				if (Handle->GetValue(Value) != FPropertyAccess::Success) return FPropertyAccess::Fail;
+				if (Handle == PerObject.front()) First = Value;
+				else if (Value != First) Mixed = true;
+			}
+			if (Mixed) return FPropertyAccess::MultipleValues;
+			OutValue = First;
+			return FPropertyAccess::Success;
+		}
 		FResolvedPropertyValue Resolved;
 		if (PathTarget)
 		{
-			if (!ResolveBoundPath(Object.Get(), ResolveTarget(), Resolved)) return false;
+			if (!ResolveBoundPath(Object.Get(), ResolveTarget(), Resolved)) return FPropertyAccess::Fail;
 		}
 		else
 		{
@@ -512,7 +637,7 @@ namespace Durin::PropertyEditor
 			const auto* Property = ResolveMember(Owner);
 			Resolved = {Property, Owner, ArrayIndex.value_or(0)};
 		}
-		if (!MatchesValueType<TValue>(Resolved.Property)) return false;
+		if (!MatchesValueType<TValue>(Resolved.Property)) return FPropertyAccess::Fail;
 		if constexpr (std::is_same_v<TValue, FPropertyEnumValue>)
 		{
 			const auto* Field = static_cast<const FEnumProperty*>(Resolved.Property);
@@ -522,25 +647,26 @@ namespace Durin::PropertyEditor
 		{
 			const auto* Reference = static_cast<const FSoftObjectProperty*>(Resolved.Property)
 				->GetSoftObjectPtr(Resolved.Container, Resolved.ArrayIndex);
-			if (!Reference) return false;
+			if (!Reference) return FPropertyAccess::Fail;
 			OutValue = Reference->ToSoftObjectPath();
 		}
 		else if constexpr (std::is_same_v<TValue, FWeakObjectPtr>)
 		{
 			const auto* Reference = static_cast<const FWeakObjectProperty*>(Resolved.Property)
 				->GetWeakObjectPtr(Resolved.Container, Resolved.ArrayIndex);
-			if (!Reference) return false;
+			if (!Reference) return FPropertyAccess::Fail;
 			OutValue = *Reference;
 		}
 		else if constexpr (std::is_same_v<TValue, FObjectKey>)
 			OutValue = FObjectKey(static_cast<const FObjectProperty*>(Resolved.Property)->GetObjectPropertyValue(
 				Resolved.Container, Resolved.ArrayIndex));
 		else OutValue = *Resolved.Property->ContainerPtrToValuePtr<TValue>(Resolved.Container, Resolved.ArrayIndex);
-		return true;
+		return FPropertyAccess::Success;
 	}
 
 	auto FPropertyHandleBase::IsEditable() const -> bool
 	{
+		if (!PerObject.empty()) return std::ranges::all_of(PerObject, [](const auto& H) { return H->IsEditable(); });
 		if (PathTarget)
 		{
 			const auto Target = ResolveTarget();
@@ -558,12 +684,13 @@ namespace Durin::PropertyEditor
 		{
 			auto Target = *PathTarget;
 			Target.Object = Object.Get();
-			if (!Target.ResolveArrayRow()) Target.Object = nullptr;
+			if (!Target.ResolveContainerRow()) Target.Object = nullptr;
 			return Target;
 		}
-		DObject* Owner = nullptr;
-		const auto* Property = ResolveMember(Owner);
-		return FPropertyEditTarget::ForMember(Owner, IsSupportedMember(Property) ? Property : nullptr, ArrayIndex.value_or(0));
+		const auto [Owner, Property, Index] = GetLayoutProperty();
+		auto Target = FPropertyEditTarget::ForMember(Owner, IsSupportedMember(Property) ? Property : nullptr, Index.value_or(0));
+		if (!Index && Property && Property->GetArrayDim() > 1) Target.Path.back().Selector = EPropertyPathSelector::None;
+		return Target;
 	}
 
 	auto FPropertyHandleBase::GetLayoutProperty() const -> FLayoutProperty
@@ -583,7 +710,42 @@ namespace Durin::PropertyEditor
 		return {Owner, Property, ArrayIndex};
 	}
 
+	auto FPropertyHandleBase::SetValue(const int8& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
+	auto FPropertyHandleBase::SetValue(const int16& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
 	auto FPropertyHandleBase::SetValue(const int32& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
+	auto FPropertyHandleBase::SetValue(const int64& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
+	auto FPropertyHandleBase::SetValue(const uint8& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
+	auto FPropertyHandleBase::SetValue(const uint16& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
+	auto FPropertyHandleBase::SetValue(const uint32& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
+	auto FPropertyHandleBase::SetValue(const uint64& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
 	{
 		return SetValueWithFlags(Value, Flags);
 	}
@@ -599,6 +761,11 @@ namespace Durin::PropertyEditor
 	}
 
 	auto FPropertyHandleBase::SetValue(const FName& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
+	auto FPropertyHandleBase::SetValue(const std::string& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
 	{
 		return SetValueWithFlags(Value, Flags);
 	}
@@ -675,6 +842,11 @@ namespace Durin::PropertyEditor
 
 	auto FPropertyHandleBase::FinishInteractiveChange() -> void
 	{
+		if (!PerObject.empty())
+		{
+			for (const auto& H : PerObject) H->FinishInteractiveChange();
+			return;
+		}
 		if (const auto Target = ResolveTarget(); Target.Object) NotifyValueSet(Target, EPropertyValueSetFlags::DefaultFlags, false);
 	}
 
@@ -691,16 +863,9 @@ namespace Durin::PropertyEditor
 	auto FPropertyHandleBase::SetValueFromDraft(FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags)
 		-> std::expected<bool, EPropertyWriteFailure>
 	{
-		auto Result = PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshotPayload& Before) {
+		return PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshotPayload& Before) {
 			return WriteDraft(Target, Draft, Flags, Before);
 		}, !Draft.IsCoordinateDraft());
-		if (Result.value_or(false) && PathTarget && Draft.GetRenamedKey())
-		{
-			auto& Segment = PathTarget->Path[PathTarget->Path.size() - 2];
-			Segment.MapKey = Draft.GetRenamedKey()->GetPayload();
-			Segment.MapKeyData = SerializeMapPathKey(*Draft.GetRenamedKey());
-		}
-		return Result;
 	}
 
 	template<typename TWrite>
@@ -712,6 +877,7 @@ namespace Durin::PropertyEditor
 			LastError = std::move(Message);
 			return std::unexpected(Kind);
 		};
+		if (!PerObject.empty()) return Fail(EPropertyWriteFailure::Access, "A shared draft cannot represent multiple property roots.");
 		const TStrongObjectPtr<DObject> Owner(Object.Get());
 		if (!Owner) return Fail(EPropertyWriteFailure::Access, "The reflected-property edit target is no longer live.");
 		const auto Target = ResolveTarget();
@@ -735,7 +901,7 @@ namespace Durin::PropertyEditor
 		}
 		auto Result = Write(Target, Before);
 		if (!Result) return Fail(EPropertyWriteFailure::Value, std::move(Result.error()));
-		NotifyValueSet(Target, Flags, *Result);
+		if (!Pending) NotifyValueSet(Target, Flags, *Result);
 		return *Result;
 	}
 
@@ -747,7 +913,19 @@ namespace Durin::PropertyEditor
 			LastError = "The property is unavailable or read-only.";
 			return FPropertyAccess::Fail;
 		}
-		const bool Coordinates = std::is_same_v<TValue, double> && PathTarget
+		if (!PerObject.empty())
+		{
+			const auto Result = WriteSelection(Flags, [&](IPropertyHandle& H) -> std::expected<bool, std::string> {
+				FPropertyAccess::Result Access;
+				if constexpr (std::is_same_v<TValue, FStructValue>)
+					Access = H.SetStructValue(Value.Type, Value.Data, Flags);
+				else Access = H.SetValue(Value, Flags);
+				if (Access != FPropertyAccess::Success) return std::unexpected(H.GetLastError());
+				return true;
+			});
+			return Result ? FPropertyAccess::Success : FPropertyAccess::Fail;
+		}
+		const bool Coordinates = !Pending && std::is_same_v<TValue, double> && PathTarget
 			&& FPropertyValueDraft::SupportsCoordinateDraft(*PathTarget);
 		auto Result = PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshotPayload& Before)
 			-> std::expected<bool, std::string> {
@@ -758,7 +936,18 @@ namespace Durin::PropertyEditor
 			std::string Error;
 			FPropertyValueSnapshotPayload Proposed;
 			if (!PrepareTypedValue(Target, Value, *Draft, Proposed, &Error)) return std::unexpected(std::move(Error));
-			if (!Coordinates && Proposed == Before) return false;
+			if (!Coordinates && Proposed == Before)
+			{
+				// A nested editor field can be omitted from snapshots. Its owner still needs
+				// the proposal to translate a changed leaf into the authored representation.
+				if (Target.Path.size() == 1) return false;
+				FResolvedPropertyValue Live, Candidate;
+				if (!ResolveBoundPath(Target.Object, Target, Live)
+					|| !Draft->Resolve(Target, Candidate.Property, Candidate.Container, Candidate.ArrayIndex))
+					return std::unexpected("The property edit target is unavailable.");
+				if (ArePropertyValuesIdentical(Live.Property, Live.Container, Live.ArrayIndex,
+					Candidate.Container, Candidate.ArrayIndex)) return false;
+			}
 			return WriteDraft(Target, *Draft, Flags, Before);
 		}, !Coordinates);
 		return Result ? FPropertyAccess::Success : FPropertyAccess::Fail;

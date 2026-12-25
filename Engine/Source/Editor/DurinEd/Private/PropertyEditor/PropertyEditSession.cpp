@@ -6,6 +6,7 @@
 #include "DObject/Property.h"
 #include "DObject/WeakObjectPtr.h"
 #include "PropertyEditor/PropertyValueDraft.h"
+#include "PropertyEditor/PropertyHandleImpl.h"
 
 namespace Durin::PropertyEditor
 {
@@ -42,14 +43,16 @@ namespace Durin::PropertyEditor
 		FResolvedPropertyValue Leaf;
 		if (auto Path = Draft.Resolve(Target, Leaf.Property, Leaf.Container, Leaf.ArrayIndex); !Path)
 			return std::unexpected(FormatPropertyValueDraftError(Path.error()));
-		if (auto Restored = RestorePropertyValue(Leaf.Property, Leaf.Container, Leaf.ArrayIndex, Original); !Restored)
-			return std::unexpected(ToString(Restored.error()));
+		auto Restore = [&](const FResolvedPropertyValue& Destination) -> std::expected<void, std::string> {
+			if (auto Result = RestorePropertyValue(Destination.Property, Destination.Container, Destination.ArrayIndex, Original); !Result)
+				return std::unexpected(ToString(Result.error()));
+			return {};
+		};
+		auto Write = Draft.AssignLeaf(Target, Leaf, Restore);
+		if (!Write) return std::unexpected(Write.error());
 		auto Result = Handle.SetValueFromDraft(Draft, EPropertyValueSetFlags::NotTransactable);
 		if (!Result) return std::unexpected(Handle.GetLastError());
 		if (!Owner.IsValid()) return std::unexpected("The property edit target is unavailable.");
-		FPropertyValueSnapshot Restored;
-		if (auto Capture = CaptureLeafValue(Handle.ResolveTarget(), Restored); !Capture) return std::unexpected(Capture.error());
-		if (Restored != Original) return std::unexpected("The property preview could not restore the original value.");
 		return *Result;
 	}
 
@@ -103,9 +106,12 @@ namespace Durin::PropertyEditor
 		const auto Target = Handle->ResolveTarget();
 		if (!Target.Object && Target.MemberProperty) return Report(OutError, "The reflected-property edit target is no longer live.");
 		if (const auto Valid = Target.Validate(); !Valid) return Report(OutError, FormatPropertyEditPathError(Valid.error()));
-		if (Target.GetEditState() != EPropertyEditState::Editable) return Report(OutError, "The property is not editable.");
-		TStrongObjectPtr<DObject> TargetOwner(Target.Object);
-		if (!TargetOwner) return Report(OutError, "The reflected-property edit target is no longer live.");
+		if (Handle->GetEditState() != EPropertyEditState::Editable) return Report(OutError, "The property is not editable.");
+		std::vector<TStrongObjectPtr<DObject>> Targets;
+		if (Handle->PerObject.empty()) Targets.emplace_back(Target.Object);
+		else for (const auto& H : Handle->PerObject) Targets.emplace_back(H->ResolveTarget().Object);
+		for (const auto& Owner : Targets)
+			if (!Owner) return Report(OutError, "The reflected-property edit target is no longer live.");
 		if (GEditor && GEditor->IsShutdownRequested()) return Report(OutError, "The editor is shutting down.");
 		const bool bStartHistory = bShouldTransact && !Target.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional);
 		const auto Resolved = ResolveEditorTransactor(bStartHistory);
@@ -117,7 +123,7 @@ namespace Durin::PropertyEditor
 			Binding.emplace(*History);
 			Callback = GetTransactionCallback();
 		}
-		Owner = std::move(TargetOwner);
+		Owners = std::move(Targets);
 		ActiveHandle = std::move(Handle);
 		if (bPreview) PreviewBaseline.emplace();
 		return true;
@@ -132,7 +138,7 @@ namespace Durin::PropertyEditor
 			return Report(OutError, "The property transaction is no longer active.");
 		}
 		const bool bStart = Binding && !Owned && !Binding->HasOperation();
-		const bool bCapture = PreviewBaseline && !PreviewBaseline->IsValid();
+		const bool bCapture = PreviewBaseline && PreviewBaseline->empty();
 		if (bStart || bCapture)
 		{
 			const auto Target = ActiveHandle->ResolveTarget();
@@ -150,8 +156,14 @@ namespace Durin::PropertyEditor
 			}
 			if (bCapture)
 			{
-				if (auto Result = CaptureLeafValue(ActiveHandle->ResolveTarget(), *PreviewBaseline); !Result)
-					return Report(OutError, Result.error());
+				std::vector<FPropertyValueSnapshot> Values(Owners.size());
+				for (size_t I = 0; I < Values.size(); ++I)
+				{
+					const auto& H = Owners.size() == 1 ? ActiveHandle : ActiveHandle->PerObject[I];
+					if (auto Result = CaptureLeafValue(H->ResolveTarget(), Values[I]); !Result)
+						return Report(OutError, Result.error());
+				}
+				*PreviewBaseline = std::move(Values);
 			}
 		}
 		return true;
@@ -184,7 +196,7 @@ namespace Durin::PropertyEditor
 		requiref(!Binding || !IsCurrent() || !GUndo || Binding->GetTransactor()->CanTransact(),
 			"cannot finish a property gesture during a protected transaction operation");
 		auto Handle = std::move(ActiveHandle);
-		auto TargetOwner = std::move(Owner);
+		auto Targets = std::exchange(Owners, {});
 		auto Baseline = std::exchange(PreviewBaseline, {});
 		if (!IsCurrent())
 		{
@@ -193,25 +205,42 @@ namespace Durin::PropertyEditor
 			return EFinishResult::Failed;
 		}
 		auto Status = EFinishResult::Closed;
-		const bool bRestore = bRestorePreview && Baseline && Baseline->IsValid();
+		const bool bRestore = bRestorePreview && Baseline && !Baseline->empty();
 		if (bRestore)
 		{
 			const TGuardValue WriteScope(CurrentWriter(), this);
-			const auto Result = IsValid(TargetOwner.Get()) ? RestorePreview(*Handle, *Baseline)
-				: std::expected<bool, std::string>(std::unexpected("The property edit target is unavailable."));
+			auto Restore = [&]() -> std::expected<bool, std::string> {
+				if (Targets.size() == 1) return RestorePreview(*Handle, Baseline->front());
+				size_t Index = 0;
+				return static_cast<FPropertyHandleBase&>(*Handle).WriteSelection(EPropertyValueSetFlags::NotTransactable,
+					[&](IPropertyHandle& H) { return RestorePreview(H, (*Baseline)[Index++]); });
+			};
+			const auto Result = Restore();
 			if (OutChanged) *OutChanged |= Result.value_or(false);
 			if (!Result)
 			{
 				Report(OutError, Result.error());
 				Status = EFinishResult::Failed;
 			}
+			// Only discard the recording once every normalized leaf matches its original.
+			for (size_t I = 0; Result && I < Targets.size(); ++I)
+			{
+				const auto& H = Targets.size() == 1 ? Handle : Handle->PerObject[I];
+				FPropertyValueSnapshot Restored;
+				if (!IsValid(Targets[I].Get()) || !CaptureLeafValue(H->ResolveTarget(), Restored) || Restored != (*Baseline)[I])
+				{
+					Report(OutError, "The property preview could not restore the original value.");
+					Status = EFinishResult::Failed;
+					break;
+				}
+			}
 		}
-		else if (const auto Target = Handle->ResolveTarget(); !IsValid(TargetOwner.Get()) || !Target.Object)
+		else if (std::ranges::any_of(Targets, [](const auto& Owner) { return !IsValid(Owner.Get()); }) || !Handle->ResolveTarget().Object)
 		{
 			Report(OutError, "The property edit target is unavailable.");
 			Status = EFinishResult::Failed;
 		}
-		else if (Target.GetEditState() != EPropertyEditState::Editable)
+		else if (Handle->GetEditState() != EPropertyEditState::Editable)
 		{
 			Report(OutError, "The property is no longer editable.");
 			Status = EFinishResult::NoLongerEditable;

@@ -1,5 +1,6 @@
 #include "PropertyEditor/PropertyEditSession.h"
 #include "ReflectedPropertyEditingTestSupport.h"
+#include "TransactionRecordTestSupport.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "DObject/Class.h"
 #include "Math/Operations.h"
@@ -7,6 +8,139 @@
 #include "DObject/ObjectDelegates.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Engine/Actor.h"
+
+TEST(FReflectedPropertyEditSessionTests, MultiArrayLengthsControlIndexedAccessAndBatchHistory)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> A(NewObject<DCameraComponent>());
+	TStrongObjectPtr<DCameraComponent> B(NewObject<DCameraComponent>());
+	auto& Left = A->PostProcessSettings.WeightedBlendables;
+	auto& Right = B->PostProcessSettings.WeightedBlendables;
+	Right.resize(1);
+	Right[0].Weight = .25f;
+	DObject* Objects[]{A.Get(), B.Get()};
+	auto Settings = MakePropertyHandle(Objects, "PostProcessSettings");
+	auto Field = Settings->GetChildHandle("WeightedBlendables");
+	auto Array = Field->AsArray();
+	ASSERT_TRUE(Array);
+	EXPECT_EQ(Array->GetSize(), (FCollectionSize{0, 1}));
+	EXPECT_FALSE(Array->GetNumElements());
+	EXPECT_FALSE(Array->GetElement(0));
+	EXPECT_FALSE(Array->Insert(0));
+	EXPECT_FALSE(Array->DeleteItem(0));
+	EXPECT_FALSE(Array->MoveElementTo(0, 0));
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	auto Count = std::make_shared<FCollectionPropertyEdit>(Field, Array, *Array->GetSize());
+	std::string Error;
+	std::vector<EPropertyChangeType::Type> Changes;
+	const auto Listener = OnObjectPropertyChanged().AddLambda([&](DObject& Owner, const FPropertyChangedEvent& Event) {
+		if (&Owner != A.Get() && &Owner != B.Get()) return;
+		EXPECT_EQ(Event.LeafProperty, Field->GetProperty());
+		EXPECT_EQ(Left.size(), 1u);
+		EXPECT_EQ(Right.size(), 2u);
+		Changes.push_back(Event.ChangeType);
+	});
+	const bool Added = Count->Submit(FCollectionPropertyEdit::EAction::Add, Error);
+	OnObjectPropertyChanged().Remove(Listener);
+	ASSERT_TRUE(Added) << Error;
+	EXPECT_EQ(Changes, (std::vector<EPropertyChangeType::Type>{EPropertyChangeType::ArrayAdd, EPropertyChangeType::ArrayAdd}));
+	EXPECT_FALSE(Count->Read());
+	EXPECT_FALSE(Count->Submit(FCollectionPropertyEdit::EAction::Clear, Error));
+	ASSERT_EQ(Array->GetSize(), (FCollectionSize{1, 2}));
+	EXPECT_EQ(Right[0].Weight, .25f);
+	EXPECT_EQ(Right[1].Weight, 1.f);
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Array->GetSize(), (FCollectionSize{0, 1}));
+	ASSERT_TRUE(History->Redo());
+	Changes.clear();
+	const auto ClearListener = OnObjectPropertyChanged().AddLambda([&](DObject& Owner, const FPropertyChangedEvent& Event) {
+		if (&Owner == A.Get() || &Owner == B.Get()) Changes.push_back(Event.ChangeType);
+	});
+	const auto Cleared = Array->EmptyArray();
+	OnObjectPropertyChanged().Remove(ClearListener);
+	ASSERT_TRUE(Cleared.value_or(false));
+	EXPECT_EQ(Changes, (std::vector<EPropertyChangeType::Type>{EPropertyChangeType::ArrayClear, EPropertyChangeType::ArrayClear}));
+	EXPECT_EQ(Array->GetNumElements(), 0u);
+	EXPECT_FALSE(Array->EmptyArray().value());
+	EXPECT_EQ(History->GetQueueLength(), 2u);
+	ASSERT_TRUE(History->Undo());
+	ASSERT_EQ(Array->GetSize(), (FCollectionSize{1, 2}));
+	EXPECT_EQ(Right[0].Weight, .25f);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_TRUE(Left.empty() && Right.empty());
+}
+
+TEST(FReflectedPropertyEditSessionTests, CommonArrayChildrenValidateCancelAndRetireOnSecondaryChanges)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> A(NewObject<DCameraComponent>());
+	TStrongObjectPtr<DCameraComponent> B(NewObject<DCameraComponent>());
+	auto& Left = A->PostProcessSettings.WeightedBlendables;
+	auto& Right = B->PostProcessSettings.WeightedBlendables;
+	Left.resize(2);
+	Right.resize(2);
+	Left[0].Weight = .25f;
+	Right[0].Weight = .75f;
+	DObject* Objects[]{A.Get(), B.Get()};
+	auto Field = MakePropertyHandle(Objects, "PostProcessSettings")->GetChildHandle("WeightedBlendables");
+	auto Array = Field->AsArray();
+	ASSERT_TRUE(Array);
+	auto Weight = Array->GetElement(0)->GetChildHandle("Weight");
+	ASSERT_TRUE(Weight);
+	float Value = 9;
+	EXPECT_EQ(Weight->GetValue(Value), FPropertyAccess::MultipleValues);
+	EXPECT_EQ(Value, 9);
+	auto Edit = FNumericPropertyEdit::BindScalar(Weight);
+	ASSERT_TRUE(Edit);
+	std::string Error;
+	ASSERT_TRUE(Edit->Begin(Error)) << Error;
+	EXPECT_FALSE(Edit->Preview(2., Error));
+	ASSERT_TRUE(Edit->Preview(.5, Error)) << Error;
+	EXPECT_EQ(Left[0].Weight, .5f);
+	EXPECT_EQ(Right[0].Weight, .5f);
+	ASSERT_TRUE(Edit->Finish(false, Error)) << Error;
+	EXPECT_EQ(Left[0].Weight, .25f);
+	EXPECT_EQ(Right[0].Weight, .75f);
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	{
+		FScopedTransaction Batch("Test", "Reorder common elements", A.Get());
+		ASSERT_TRUE(Array->Insert(0).value_or(false));
+		EXPECT_FALSE(Weight->IsEditable());
+		ASSERT_TRUE(Array->MoveElementTo(1, 2).value_or(false));
+		ASSERT_TRUE(Array->DeleteItem(0).value_or(false));
+	}
+	ASSERT_EQ(Array->GetNumElements(), 2u);
+	EXPECT_EQ(Left[1].Weight, .25f);
+	EXPECT_EQ(Right[1].Weight, .75f);
+	ASSERT_EQ(History->GetQueueLength(), 1u);
+	auto Moved = Array->GetElement(1);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_FALSE(Moved->IsEditable());
+	EXPECT_EQ(Left[0].Weight, .25f);
+	EXPECT_EQ(Right[0].Weight, .75f);
+	ASSERT_TRUE(History->Redo());
+	auto Row = std::make_shared<FCollectionPropertyEdit>(Field, Array, *Array->GetSize(), 1);
+	auto Before = Array->GetElement(1)->GetChildHandle("Weight");
+	auto Secondary = MakePropertyHandle(*B.Get(), "PostProcessSettings")->GetChildHandle("WeightedBlendables")->AsArray();
+	ASSERT_TRUE(Secondary->MoveElementTo(1, 0).value_or(false));
+	EXPECT_FALSE(Row->Read());
+	EXPECT_FALSE(Row->Submit(FCollectionPropertyEdit::EAction::Remove, Error));
+	EXPECT_EQ(Before->SetValue(.5f), FPropertyAccess::Fail);
+	EXPECT_EQ(Left[1].Weight, .25f);
+	EXPECT_EQ(Right[0].Weight, .75f);
+	auto Current = Array->GetElement(1)->GetChildHandle("Weight");
+	ASSERT_EQ(Current->SetValue(.5f), FPropertyAccess::Success);
+	EXPECT_EQ(Left[1].Weight, .5f);
+	EXPECT_EQ(Right[1].Weight, .5f);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Left[1].Weight, .25f);
+	EXPECT_EQ(Right[1].Weight, 1.f);
+}
 
 TEST(FReflectedPropertyEditSessionTests, ActorTagElementsUseNameHandlesAndJoinAnExistingTransaction)
 {
@@ -129,13 +263,13 @@ TEST(FReflectedPropertyEditSessionTests, ArrayRowsUseTypedValidationAndRebuildAf
 	const auto Rows = BuildRetainedPropertyRows(*Camera.Get());
 	std::shared_ptr<FNumericPropertyEdit> Weight;
 	std::shared_ptr<FObjectPropertyEdit> Material;
-	std::shared_ptr<FArrayPropertyEdit> First;
+	std::shared_ptr<FCollectionPropertyEdit> First;
 	FRetainedPropertyRefresh Refresh;
 	for (const auto& Row : Rows)
 	{
-		if (auto* Item = std::get_if<std::shared_ptr<FArrayPropertyEdit>>(&Row.Binding))
+		if (auto* Item = std::get_if<std::shared_ptr<FCollectionPropertyEdit>>(&Row.Binding))
 		{
-			Refresh.Add(*Camera.Get(), *Item, (*Item)->Read(), [](uint64) {});
+			Refresh.Add(*Camera.Get(), *Item, (*Item)->Read(), [](FCollectionSize) {});
 			if ((*Item)->GetIndex() == 0) First = *Item;
 		}
 		if (!Row.GroupPath().ends_with("Post Process Materials|[0]")) continue;
@@ -154,10 +288,10 @@ TEST(FReflectedPropertyEditSessionTests, ArrayRowsUseTypedValidationAndRebuildAf
 	EXPECT_EQ(Entries[0].Weight, .25f);
 	EXPECT_TRUE(Refresh.RefreshVisibleOwners());
 	EXPECT_EQ(History->GetQueueLength(), 0u);
-	ASSERT_TRUE(First->Submit(FArrayPropertyEdit::EAction::Down, Error)) << Error;
+	ASSERT_TRUE(First->Submit(FCollectionPropertyEdit::EAction::Down, Error)) << Error;
 	EXPECT_EQ(Entries[1].Weight, .25f);
 	EXPECT_FALSE(Refresh.RefreshVisibleOwners());
-	EXPECT_FALSE(First->Submit(FArrayPropertyEdit::EAction::Remove, Error));
+	EXPECT_FALSE(First->Submit(FCollectionPropertyEdit::EAction::Remove, Error));
 	EXPECT_FALSE(Weight->Read());
 	EXPECT_EQ(History->GetQueueLength(), 1u);
 }
@@ -378,6 +512,7 @@ TEST(FReflectedPropertyEditSessionTests, MapEditsPreserveStableKeyPathsAndStruct
 		1, 0, static_cast<uint16>(sizeof(std::string)), Durin::DurinCodeGen::EPropertyGenFlags::String, nullptr
 	);
 	auto ValueProperty = MakeValueProperty();
+	SetTestValueLifecycle<std::string>(KeyProperty);
 	auto MapProperty = MakeMapProperty(KeyProperty, *ValueProperty);
 	FMapValueContainer Container{{{"Alpha", 1}, {"Beta", 2}}};
 	FManagedEditObserver Object;
@@ -452,4 +587,195 @@ TEST(FReflectedPropertyEditSessionTests, MapEditsPreserveStableKeyPathsAndStruct
 	ASSERT_TRUE(RenameSession.Commit());
 	EXPECT_TRUE(Container.Values.contains("Final"));
 	EXPECT_FALSE(Container.Values.contains("Renamed"));
+}
+
+TEST(FReflectedPropertyEditSessionTests, MapHandlesRejectCollisionsAndReplayStructuralEdits)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	using Tests::ObjectState::DTransactionRecordParticipant;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DTransactionRecordParticipant> Object(NewObject<DTransactionRecordParticipant>());
+	auto& Values = Object->Values;
+	auto Root = MakePropertyHandle(*Object.Get(), "Values");
+	ASSERT_FALSE(Root->AsArray());
+	ASSERT_FALSE(Root->GetKeyHandle());
+	auto Map = Root->AsMap();
+	ASSERT_TRUE(Map);
+	EXPECT_FALSE(Map->GetElement(0));
+	EXPECT_FALSE(Map->DeleteItem(0));
+	ASSERT_TRUE(Map->AddItem().value_or(false));
+	ASSERT_EQ(Values.at(""), 0);
+	auto Value = Map->GetElement(0);
+	ASSERT_TRUE(Value);
+	auto Key = Value->GetKeyHandle();
+	ASSERT_TRUE(Key);
+	ASSERT_EQ(Value->SetValue(42), FPropertyAccess::Success);
+	ASSERT_EQ(Key->SetValue(std::string("Alpha")), FPropertyAccess::Success) << Key->GetLastError();
+	EXPECT_EQ(Values.at("Alpha"), 42);
+	std::string Name;
+	ASSERT_EQ(Key->GetValue(Name), FPropertyAccess::Success);
+	EXPECT_EQ(Name, "Alpha");
+	EXPECT_EQ(Value->SetValue(9), FPropertyAccess::Fail);
+	ASSERT_TRUE(Map->AddItem().value_or(false));
+	ASSERT_EQ(Values.at(""), 0);
+	ASSERT_EQ(Map->GetNumElements(), 2u);
+	auto First = Map->GetElement(0)->GetKeyHandle();
+	ASSERT_EQ(First->GetValue(Name), FPropertyAccess::Success);
+	const uint64 Empty = Name.empty() ? 0 : 1;
+	auto EmptyKey = Map->GetElement(Empty)->GetKeyHandle();
+	const auto Notifications = Object->PropertyNotifications;
+	const auto Count = History->GetQueueLength();
+	EXPECT_FALSE(Map->AddItem());
+	EXPECT_EQ(EmptyKey->SetValue(std::string("Alpha")), FPropertyAccess::Fail);
+	EXPECT_EQ(EmptyKey->GetLastError(), "Map keys must be unique.");
+	EXPECT_EQ(EmptyKey->SetValue(std::string()), FPropertyAccess::Success);
+	Object->bRejectNewEdits = true;
+	EXPECT_FALSE(Map->DeleteItem(Empty));
+	EXPECT_EQ(EmptyKey->SetValue(std::string("Beta")), FPropertyAccess::Fail);
+	Object->bRejectNewEdits = false;
+	EXPECT_EQ(History->GetQueueLength(), Count);
+	EXPECT_EQ(Object->PropertyNotifications, Notifications);
+	EXPECT_EQ(Values.at("Alpha"), 42);
+	EXPECT_EQ(Values.at(""), 0);
+
+	FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(EmptyKey, true, true));
+	ASSERT_TRUE(Session.Update(std::string("Preview")));
+	EXPECT_TRUE(Values.contains("Preview"));
+	ASSERT_TRUE(Session.Cancel());
+	EXPECT_TRUE(Values.contains(""));
+	EXPECT_EQ(History->GetQueueLength(), Count);
+
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Values.size(), 1u);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Values.at(""), 42);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Values.at("Alpha"), 42);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(EmptyKey->SetValue(std::string("Stale")), FPropertyAccess::Fail);
+	ASSERT_TRUE(Map->GetElement(0)->GetKeyHandle()->GetValue(Name) == FPropertyAccess::Success);
+	ASSERT_TRUE(Map->DeleteItem(Name.empty() ? 1 : 0).value_or(false));
+	EXPECT_FALSE(Values.contains("Alpha"));
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Values.at("Alpha"), 42);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Values.size(), 1u);
+	EXPECT_TRUE(Values.contains(""));
+}
+
+TEST(FReflectedPropertyEditSessionTests, RetainedMapRowsUseTypedChildrenAndRetireAfterRename)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	using Tests::ObjectState::DTransactionRecordParticipant;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DTransactionRecordParticipant> Object(NewObject<DTransactionRecordParticipant>());
+	Object->Values.emplace("One", 1);
+	std::shared_ptr<FCollectionPropertyEdit> Entry;
+	std::shared_ptr<FStringPropertyEdit> Key;
+	std::shared_ptr<FNumericPropertyEdit> Value;
+	for (const auto& Row : BuildRetainedPropertyRows(*Object.Get()))
+	{
+		if (Row.GetMemberProperty()->NamePrivate != "Values") continue;
+		if (auto* Item = std::get_if<std::shared_ptr<FCollectionPropertyEdit>>(&Row.Binding))
+		{
+			if ((*Item)->GetIndex()) Entry = *Item;
+		}
+		if (auto* Item = std::get_if<std::shared_ptr<FStringPropertyEdit>>(&Row.Binding)) Key = *Item;
+		if (auto* Item = std::get_if<std::shared_ptr<FNumericPropertyEdit>>(&Row.Binding)) Value = *Item;
+	}
+	ASSERT_TRUE(Entry && Entry->IsMap());
+	ASSERT_TRUE(Key);
+	ASSERT_TRUE(Value);
+	EXPECT_EQ(Key->Read(), "One");
+	EXPECT_EQ(Value->Read(), 1.);
+	std::string Error;
+	EXPECT_FALSE(Entry->Submit(FCollectionPropertyEdit::EAction::Insert, Error));
+	ASSERT_TRUE(Value->Begin(Error));
+	ASSERT_TRUE(Value->Preview(7, Error));
+	ASSERT_TRUE(Value->Finish(true, Error));
+	ASSERT_TRUE(Key->Submit("Two", Error)) << Error;
+	EXPECT_EQ(Object->Values.at("Two"), 7);
+	EXPECT_FALSE(Entry->Submit(FCollectionPropertyEdit::EAction::Remove, Error));
+	EXPECT_FALSE(Value->Read());
+	EXPECT_TRUE(History->Undo());
+	EXPECT_EQ(Object->Values.at("One"), 7);
+}
+
+TEST(FReflectedPropertyEditSessionTests, MapKeyHandleFollowsOnlyItsOwnGestureThroughCommit)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	using Tests::ObjectState::DTransactionRecordParticipant;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DTransactionRecordParticipant> Object(NewObject<DTransactionRecordParticipant>());
+	Object->Values.emplace("Initial", 17);
+	auto Map = MakePropertyHandle(*Object.Get(), "Values")->AsMap();
+	ASSERT_TRUE(Map);
+	const auto Value = Map->GetElement(0);
+	ASSERT_TRUE(Value);
+	auto Key = Value->GetKeyHandle();
+	auto Other = Value->GetKeyHandle();
+	FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Key, true, true));
+	ASSERT_TRUE(Session.Update(std::string("Preview")));
+	ASSERT_TRUE(Session.Update(std::string("Final")));
+	ASSERT_TRUE(Session.Commit());
+	std::string Name;
+	ASSERT_EQ(Key->GetValue(Name), FPropertyAccess::Success);
+	EXPECT_EQ(Name, "Final");
+	EXPECT_EQ(Other->GetValue(Name), FPropertyAccess::Fail);
+	EXPECT_EQ(Object->Values.at("Final"), 17);
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Object->Values.at("Initial"), 17);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Key->GetValue(Name), FPropertyAccess::Fail);
+}
+
+TEST(FReflectedPropertyEditSessionTests, MapEntryActionsFollowKeysAcrossRehashAndJoinBatch)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	using Tests::ObjectState::DTransactionRecordParticipant;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DTransactionRecordParticipant> Object(NewObject<DTransactionRecordParticipant>());
+	auto Map = MakePropertyHandle(*Object.Get(), "Values")->AsMap();
+	ASSERT_TRUE(Map);
+	std::vector<EPropertyChangeType::Type> Changes;
+	const auto Listener = OnObjectPropertyChanged().AddLambda([&](DObject& Owner, const FPropertyChangedEvent& Event) {
+		if (&Owner != Object.Get()) return;
+		EXPECT_EQ(Event.Path.front().Selector, EPropertyPathSelector::MapKey);
+		EXPECT_FALSE(Event.Path.front().MapKeyData.empty());
+		Changes.push_back(Event.ChangeType);
+	});
+	{
+		FScopedTransaction Batch("Test", "Edit map", Object.Get());
+		EXPECT_TRUE(Map->AddItem().value_or(false));
+		auto Value = Map->GetElement(0);
+		if (Value)
+		{
+			EXPECT_EQ(Value->GetKeyHandle()->SetValue(std::string("Named")), FPropertyAccess::Success);
+			EXPECT_TRUE(Map->AddItem().value_or(false));
+			auto First = Map->GetElement(0);
+			std::string Name;
+			EXPECT_EQ(First->GetKeyHandle()->GetValue(Name), FPropertyAccess::Success);
+			Object->Values.rehash(100);
+			EXPECT_EQ(First->SetValue(7), FPropertyAccess::Success);
+			EXPECT_EQ(Object->Values.at(Name), 7);
+			EXPECT_TRUE(Map->DeleteItem(0).value_or(false));
+			EXPECT_FALSE(Object->Values.contains(Name));
+		}
+	}
+	OnObjectPropertyChanged().Remove(Listener);
+	EXPECT_EQ(Changes, (std::vector<EPropertyChangeType::Type>{EPropertyChangeType::ArrayAdd,
+		EPropertyChangeType::ValueSet, EPropertyChangeType::ArrayAdd, EPropertyChangeType::ValueSet,
+		EPropertyChangeType::ArrayRemove}));
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_TRUE(Object->Values.empty());
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Object->Values.size(), 1u);
 }

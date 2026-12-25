@@ -54,38 +54,51 @@ namespace Durin::TextureEditor
 					if (!Settings.AddProperty(Builder.GetProperty(Name), {.Label = Label}))
 						Settings.AddCustomRow(Label, [Label](auto&, const auto&) {
 							DrawInfoRow(Label, "Reflection metadata unavailable"); return false;
+						}).ValueContent(Label, [](const FDetailWidgetContext&) {
+							return FDetailWidgetContent::Text([] { return "Reflection metadata unavailable"; });
 						});
 				}
+				auto VisitStatus = [Texture](auto Emit) {
+					const FTexturePlatformData* Platform = Texture->GetPlatformData();
+					if (Platform && Platform->IsValid())
+					{
+						uint64 TotalBytes = 0;
+						for (const FTexture2DMipData& Mip : Platform->Mips) TotalBytes += Mip.Pixels.size();
+						Emit("CPU Status", "Platform data ready");
+						Emit("Pixel Format", GetPixelFormatInfo(Platform->PixelFormat).Name);
+						Emit("Mip Count", std::format("{}", Platform->Mips.size()));
+						Emit("Mip Range", std::format("{} to {}", FormatDimensions(Platform->Mips.front().Width, Platform->Mips.front().Height),
+							FormatDimensions(Platform->Mips.back().Width, Platform->Mips.back().Height)));
+						Emit("Platform Bytes", StringUtils::FormatByteSize(TotalBytes));
+						Emit("Residency", "Fully resident");
+					}
+					else
+					{
+						Emit("CPU Status", "Platform data unavailable");
+					}
+
+					const auto* Resource = Texture->GetResource();
+					const bool bPending = Texture->HasPendingRenderResourceInitialization();
+					Emit("GPU Availability", Resource && !Resource->IsProxy() && !bPending && Resource->GetTextureRHI_GameThread()
+						? "Available" : "Unavailable");
+
+					Emit("GPU Initialization", bPending
+						? "Pending" : Resource ? "Complete" : "Not initialized");
+				};
 				Builder.EditCategory("ResourceStatus", "Resource Status").AddCustomRow(
 					"CPU Status Pixel Format Mip Count Mip Range Platform Bytes Residency GPU Availability Resource Update",
-					[Texture](auto&, const auto&) {
-						const FTexturePlatformData* Platform = Texture->GetPlatformData();
-						if (Platform && Platform->IsValid())
-						{
-							uint64 TotalBytes = 0;
-							for (const FTexture2DMipData& Mip : Platform->Mips) TotalBytes += Mip.Pixels.size();
-							DrawInfoRow("CPU Status", "Platform data ready");
-							DrawInfoRow("Pixel Format", GetPixelFormatInfo(Platform->PixelFormat).Name);
-							DrawInfoRow("Mip Count", std::format("{}", Platform->Mips.size()));
-							DrawInfoRow("Mip Range", std::format("{} to {}", FormatDimensions(Platform->Mips.front().Width, Platform->Mips.front().Height),
-								FormatDimensions(Platform->Mips.back().Width, Platform->Mips.back().Height)));
-							DrawInfoRow("Platform Bytes", StringUtils::FormatByteSize(TotalBytes));
-							DrawInfoRow("Residency", "Fully resident");
-						}
-						else
-						{
-							DrawInfoRow("CPU Status", "Platform data unavailable");
-						}
-
-						const auto* Resource = Texture->GetResource();
-						const bool bPending = Texture->HasPendingRenderResourceInitialization();
-						DrawInfoRow("GPU Availability", Resource && !Resource->IsProxy() && !bPending && Resource->GetTextureRHI_GameThread()
-							? "Available" : "Unavailable");
-
-						DrawInfoRow("GPU Initialization", bPending
-							? "Pending" : Resource ? "Complete" : "Not initialized");
-
+					[VisitStatus](auto&, const auto&) {
+						VisitStatus(DrawInfoRow);
 						return false;
+					}).WholeRowContent([VisitStatus](const FDetailWidgetContext&) {
+						return FDetailWidgetContent::Text([VisitStatus] {
+							std::string Text;
+							VisitStatus([&](std::string_view Label, std::string_view Value) {
+								if (!Text.empty()) Text += '\n';
+								Text += std::format("{}  {}", Label, Value);
+							});
+							return Text;
+						});
 					});
 			}
 		};

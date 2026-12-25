@@ -4,9 +4,7 @@
 #include "Engine/Actor.h"
 #include "LevelEditorSelectionSet.h"
 #include "Actors/PostProcessVolume.h"
-#include "DObject/Class.h"
-#include "DObject/PropertyChange.h"
-#include "Transactions/Transactor.h"
+#include "PropertyEditor/PropertyHandle.h"
 
 namespace Durin::LevelEditor::DetailsPanelTargeting
 {
@@ -28,17 +26,9 @@ namespace Durin::LevelEditor::DetailsPanelTargeting
 	{
 		const bool Enabled = Name == FName("bEnabled");
 		if ((!Enabled && Name != FName("bUnbound")) || !GetVolumeSelection(Actors)) return;
-		const auto* Field = APostProcessVolume::StaticClass()->FindPropertyByName(Name);
-		FScopedTransaction Transaction("Edit post process volumes");
-		for (const auto& Actor : Actors)
-		{
-			auto* Volume = Cast<APostProcessVolume>(Actor.Get());
-			if ((Enabled ? Volume->bEnabled : Volume->IsUnbound()) == Value) continue;
-			Volume->Modify();
-			if (Enabled) Volume->bEnabled = Value;
-			else Volume->SetUnbound(Value);
-			Volume->PostEditChangeProperty({.MemberProperty = Field, .LeafProperty = Field});
-		}
+		std::vector<DObject*> Objects;
+		for (const auto& Actor : Actors) Objects.push_back(Actor.Get());
+		if (const auto Handle = PropertyEditor::MakePropertyHandle(Objects, Name)) Handle->SetValue(Value);
 	}
 
 	auto IsLiveComponent(const DActorComponent* Component) -> bool
@@ -68,7 +58,17 @@ namespace Durin::LevelEditor::DetailsPanelTargeting
 		if (!Actor || Actor->IsPendingKill() || !Selection->CanSelectActor(Actor)) return {.bReadOnly = bReadOnly};
 		auto* Component = ResolveSelectedComponent(Actor, Locked ? Locked->Component.ResolveObjectPtr() : Selection->GetSelectedComponent());
 		const bool Generated = Component && Component->GetCreationMethod() == EComponentCreationMethod::Generated;
-		return {.Actor = TObjectKey(Actor), .Component = TObjectKey(Component),
-			.bMultiple = !Locked && Selection->GetSelectedActors().size() > 1, .bGenerated = Generated, .bReadOnly = bReadOnly || Generated};
+		FTarget Target{.Actor = TObjectKey(Actor), .Component = TObjectKey(Component),
+			.bGenerated = Generated, .bReadOnly = bReadOnly || Generated};
+		if (Locked) Target.Actors = Locked->Actors;
+		else if (Selection->GetSelectedActors().size() > 1)
+			for (const auto& Entry : Selection->GetSelectedActors()) Target.Actors.emplace_back(Entry.Get());
+		for (const auto& Key : Target.Actors)
+		{
+			auto* Selected = Key.ResolveObjectPtr();
+			if (!Selected || Selected->IsPendingKill() || !Selection->CanSelectActor(Selected)) return {.bReadOnly = bReadOnly};
+		}
+		Target.bMultiple = !Target.Actors.empty();
+		return Target;
 	}
 } // namespace Durin::LevelEditor::DetailsPanelTargeting

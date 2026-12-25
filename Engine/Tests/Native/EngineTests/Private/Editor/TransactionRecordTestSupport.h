@@ -174,6 +174,8 @@ namespace Durin::Tests::ObjectState
 				Durin::EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DTransactionRecordParticipant, Values),
 				sizeof(FRecordMap), Durin::DurinCodeGen::EPropertyGenFlags::Map,
 				nullptr, Durin::ResolveMapOps<FRecordMap>());
+			MapKey->SetOwner(Durin::FFieldVariant(MapProperty));
+			MapValue->SetOwner(Durin::FFieldVariant(MapProperty));
 			MapProperty->SetKeyProp(MapKey);
 			MapProperty->SetValueProp(MapValue);
 			SetValueLifecycle<FRecordMap>(*MapProperty);
@@ -287,7 +289,11 @@ namespace Durin::Tests::ObjectState
 		}
 		auto PreEditUndo() -> void override { ++UndoBegins; if (Trace) Trace("pre"); }
 		auto PostEditUndo() -> void override { ++UndoCompletions; DObject::PostEditUndo(); if (Trace) Trace("post"); }
-		auto PostTransacted(const Durin::FTransactionObjectEvent& Event) -> void override { if (TransactionObserver) TransactionObserver(Event); }
+		auto PostTransacted(const Durin::FTransactionObjectEvent& Event) -> void override
+		{
+			DObject::PostTransacted(Event);
+			if (TransactionObserver) TransactionObserver(Event);
+		}
 		std::function<void(std::string_view)> Trace;
 		std::function<void(const Durin::FTransactionObjectEvent&)> TransactionObserver;
 		auto FindOrCreateTransactionAnnotation() const -> std::shared_ptr<Durin::ITransactionObjectAnnotation> override

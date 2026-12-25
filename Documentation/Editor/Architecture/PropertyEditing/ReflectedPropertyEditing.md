@@ -157,6 +157,29 @@ rechecks target admission and authoritative editability after proposal hooks,
 before restoring the normalized draft into live storage. The native seam has no
 Python dependency; the Python adapter owns conversion and exception mapping.
 
+## Multiple objects
+
+Pass the selected objects to `MakePropertyHandle` to bind a shared member.
+The factory removes duplicate owners and requires the same field descriptor.
+Struct children, rotation channels and fixed slots preserve the selection.
+`GetValue` leaves its output unchanged on `MultipleValues` or `Fail`. A failed
+read takes precedence over a difference. All owners must permit a write.
+
+A typed write prepares each owner's draft from its own live root. Validation
+and normalization finish for the whole selection before publication. Nested
+metadata bounds apply to the leaf resolved after the owner normalizes the draft. Each
+changed owner participates in the same transaction. Post-change notifications
+follow publication so listeners can read the complete selection. A reset
+resolves each owner's own default. A preview retains every owner and captures
+each original leaf before the first update. Cancellation restores those leaves
+through the same batch and checks them before discarding the recording.
+
+`BuildCommonDetailRows` intersects the filtered, customized layouts in primary
+order by field, static index, owner role and group identifiers. Ambiguous
+placements are omitted. [Dynamic arrays](#container-edits) expose shared indices when lengths agree.
+Single-owner drawers, maps and
+whole-root snapshot assignment remain single-object operations.
+
 ## Edit Session Lifecycle
 
 `IPropertyHandle` resolves the reflected member or nested path on the bound
@@ -166,7 +189,7 @@ including structures and containers. Access and validation failures carry
 diagnostics for the caller.
 
 A host owns one `FPropertyEditSession` per continuous edit. `Begin(Handle)`
-retains the handle and target owner without recording or notifying. Call
+retains the handle and target owners without recording or notifying. Call
 `Update(Value)` for each proposal, then `Commit()` on release. No view or
 ImGui context is required. A successful update can be a no-op. Each update uses
 `InteractiveChange | NotTransactable` inside the gesture transaction. On
@@ -198,13 +221,13 @@ Map key edits use the same frame and gesture as other continuous widgets.
 Settlement resolves the old key by snapshot in a fresh draft, so a change in
 iteration order cannot redirect a rename. A missing key fails the write.
 A duplicate leaves the last published key in place and the active input can
-continue. `FPropertyValueDraft::RenameMapKey` records the proposed key on
+continue. `FPropertyValueDraft::AssignLeaf` records the proposed key on
 the draft. Only a successful publication advances the handle. Replacing a
 whole Map snapshot does not imply a rename. Matching checks the exact key
 so a sibling can reuse the original name. Undo and Redo replay the whole
 gesture.
 
-For a bound array row or Map key, the handle compares the live container
+For a bound array row or a keyed Map path, the handle compares the live container
 with its pre-hook snapshot before publishing. A hook that changes the
 container invalidates the draft. The edit fails without overwriting the
 hook's changes.
@@ -236,13 +259,13 @@ Outside an update, finishing during a protected transaction operation is invalid
 
 ## Retained Property Rows
 
-DurinEd's [BuildRetainedPropertyRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/RetainedPropertyLayout.cpp) walks inherited fields once per form build, base first. It binds bool, enum, name, float, double, int32 and hard, soft or weak object fields directly, inside editable structs or in dynamic arrays. It skips fixed arrays and arbitrary accessors. Intrinsic vector axes use reflected accessors. Both persistent and transient weak references with Edit support inspection, assignment and clearing. Other transient fields stay hidden. Explicit rows precede default rows and claim their reflected members. Each remaining handle must resolve to the enumerated member. Labels can repeat.
+DurinEd's [BuildRetainedPropertyRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/RetainedPropertyLayout.cpp) walks inherited fields once per form build, base first. It binds bool, enum, name, string, float, double, all signed and unsigned integer widths and hard, soft or weak object fields directly, inside editable structs or in fixed arrays, dynamic arrays and maps. It skips arbitrary accessors. Intrinsic vector axes use reflected accessors. Both persistent and transient weak references with Edit support inspection, assignment and clearing. Other transient fields stay hidden. Explicit rows precede default rows and claim their reflected members. Each remaining handle must resolve to the enumerated member. Labels can repeat.
 
 [Struct traversal](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/StructPropertyChildren.h) requires complete field descriptors. Follow editable children and the intrinsic fields of transforms, vectors and linear colors. For a quaternion use its [angle children](#quaternion-editing). A matching group admits its subtree. A matching leaf keeps its ancestors. Resolve each path with `GetChildHandle` so reset, validation and history retain the root member and the selected leaf.
 
 Group by full category path in first-seen order and retain reflection order within each group. Empty categories use General. Retain the tooltip and use DisplayName with a fallback to the reflected name. The layout carries no controls or draw callbacks.
 
-For a customized Details view, `BuildVisiblePropertyRows` consumes the [visible property traversal](PropertyDetailsViews.md#layout-cache-and-search). It takes group paths and labels from the layout and uses the same scalar bindings as the standalone form. A supported component member can expand into typed leaf controls. Suppressed members stay absent. Each projected row keeps a weak reference to its actual owner.
+For a customized Details view, `BuildVisibleDetailRows` interleaves reflected rows and custom widget declarations in the [visible row traversal](PropertyDetailsViews.md#layout-cache-and-search). It takes group paths and labels from the layout and uses the same scalar bindings as the standalone form. A supported component member can expand into typed leaf controls. Suppressed members stay absent. Each projected row keeps a weak reference to its actual owner. `BuildVisiblePropertyRows` selects just the reflected bindings for property-only consumers.
 
 Each [retained row](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/RetainedPropertyLayout.h) holds one typed binding. Resolve object and enum descriptors before binding booleans or numbers. Unsupported fields produce no default row. Keep option values, control indices and display labels separate. Enum writes require the exact DEnum and a declared uint64 representation, including sign extension for negative values. Unknown stored values remain visible without a write. Duplicate captions do not merge options.
 
@@ -273,7 +296,11 @@ Sibling handles share the last accepted angles and a separate preview. An extern
 
 ## Retained Numeric Properties
 
-The [numeric binding](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/NumericPropertyEdit.cpp) takes units, precision, step and hard bounds from metadata. Ordinary floats and doubles default to step 0.05 and precision 3. Integers default to step 1 and precision 0. Slider previews respect UI bounds while allowing an existing outlying value to move back gradually. Direct proposals bypass slider guidance. The retained adapter maps PreviewText to Preview and drag or arrow input to PreviewSlider. Both use a single edit session per changed gesture. Local text undo stays inside the control. Reject non-finite numbers, overflow and fractional integer proposals before typed writes. Read back the value accepted by the owner after validation.
+The [numeric binding](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/NumericPropertyEdit.cpp) reads the declared numeric type through the property handle. Signed and unsigned integer fields use exact values through 64 bits for bounds, step, display, refresh and history. Each proposal must fit the declared storage type. Reject non-finite numbers, overflow and fractional integer proposals before typed writes. Read back the value accepted by the owner after validation.
+
+Ordinary floats and doubles default to step 0.05 and precision 3. Integers default to step 1 and precision 0. Intrinsic vector axes default to step 0.1 and read units, precision, step and bounds from the immediate vector field. Publication validates constrained vectors even inside larger snapshots. Projected rotation channels keep their own degree metadata. Other nested fields use their own declarations.
+
+Each missing `UIMin` or `UIMax` falls back to the corresponding hard bound. Slider previews let an existing outlying value move back gradually. `NoSpinbox` set to `true` disables dragging and arrow steps. The retained adapter maps PreviewText to Preview and drag or arrow input to PreviewSlider. Direct proposals bypass slider guidance. Local text undo stays inside the control.
 
 One gesture uses one edit session. Request cancellation on abandonment, including binding destruction. If the owner revokes edit permission, end the gesture and report the denial. Restoration requires write access, so the accepted preview remains undoable when recorded. Finish once on release and skip history for a return to the original typed value. An idle binding does not pin the object.
 
@@ -314,27 +341,53 @@ Persistent changes outside history mark the package dirty. Reflected property ed
 
 ## Container Edits
 
+For a fixed array, `MakePropertyHandle(Object, Member)` addresses the group.
+Pass an explicit index, including zero, to address a storage slot. For a
+nested member, call `GetChildHandle()` on its enclosing struct. Use
+`AsFixedArray()` to enumerate visible slots with `GetElement()`. The ordinal
+can differ from the storage index returned by `GetIndexInArray()` when
+`ArrayIndexEnum` omits values. A root slot owns its indexed snapshot. A
+nested slot uses the enclosing snapshot and carries its index in the path.
+Only `IResizablePropertyHandleCollection` exposes add and delete operations.
+
 Call `AsArray()` on a reflected dynamic array handle. The
-[array handle](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/PropertyHandleArray.cpp)
-resolves count and indexed children against the live object. Use
+[collection handle](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/PropertyHandleContainer.cpp)
+resolves counts and indexed children against every live owner. `GetSize()`
+returns the minimum and maximum lengths, or no value if any owner is
+unavailable. `GetNumElements()` returns a count only when all lengths agree.
+Equal lengths allow indexed operations and typed child handles. Use
 `GetElement()` followed by `GetChildHandle()` for a field inside a record.
+Unequal lengths allow appending at each owner's own tail and clearing the
+selection. They expose no indexed children, even for the common prefix.
 Reacquire indexed children after an array mutation or replay of the owning
 member. Unannounced size changes also retire the current rows on refresh.
 Code that reorders storage directly must publish a structural notification.
 Use `BindArrayRow()` for custom workflows that follow a known record identity.
 
-`AddItem()`, `Insert()`, `DeleteItem()` and `MoveElementTo()` modify a detached
-draft and publish once through the same validation and transaction path as
-scalar writes. Insert moves a default tail into the requested slot. Deletion
+`AddItem()`, `Insert()`, `DeleteItem()`, `MoveElementTo()` and `EmptyArray()`
+prepare a separate draft per owner and publish through the same validation
+and transaction path as scalar writes. A structural notification from any
+owner retires the shared rows. Clear sends `ArrayClear` to changed owners.
+Clearing arrays that are already empty leaves history untouched. Insert
+moves a default tail into the requested slot. Deletion
 moves the item to the tail before shrinking. The move destination is the final
 index. A same-index move is a successful no-op. An unavailable operation or
 invalid index leaves the live array untouched.
 
-Maps distinguish value
-assignment, insertion, removal, and key rename. Structural operations preserve
-removed or resized-away values in their stable root snapshots. Key rename rejects
-collisions before notification. Draft insertion and traversal invalidation rules
-belong to [Container controls](PropertyDetailsViews.md#container-controls).
+Call `AsMap()` on a reflected map. `GetElement(index)` returns the mapped
+value handle. Call `GetKeyHandle()` on that handle to edit its key. The
+collection captures keys once per layout and resolves each path by key
+lookup. A rehash cannot redirect an indexed action. Structural changes and
+history replay retire old rows. The writing key handle follows its own
+successful rename during a gesture. Reacquire the mapped value after a rename.
+
+`AddItem()` uses the default key or the first unused declared enum value.
+The overload taking snapshots publishes an explicit key and value together.
+`DeleteItem(index)` and `DeleteEntry(key)` remove by captured key. Both
+views publish detached drafts through the same transaction and validation
+path. Duplicate insertion or rename leaves the last published value and
+history intact. Assign a key as a whole, including during preview cancellation.
+See [Container controls](PropertyDetailsViews.md#container-controls).
 
 ## Related Code
 

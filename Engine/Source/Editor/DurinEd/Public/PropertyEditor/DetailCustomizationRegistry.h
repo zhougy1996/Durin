@@ -24,6 +24,8 @@ namespace Durin
 		DURINED_API auto Unregister(FDetailCustomizationHandle Handle) -> bool;
 		DURINED_API auto FindDetailCustomization(const DClass* Class) const -> std::shared_ptr<IDetailCustomization>;
 		DURINED_API auto FindDetailCustomizations(const DClass* Class) const -> std::vector<std::shared_ptr<IDetailCustomization>>;
+		auto GetRevision() const -> uint64 { return Revision; }
+
 	private:
 		// Couples a registration identity with its editor-owned customization.
 		struct FEntry
@@ -31,6 +33,7 @@ namespace Durin
 			uint64 Id;
 			std::shared_ptr<IDetailCustomization> Customization;
 		};
+		uint64 Revision = 0;
 		uint64 NextId = 1;
 		std::unordered_map<DClass*, FEntry> Entries;
 	};

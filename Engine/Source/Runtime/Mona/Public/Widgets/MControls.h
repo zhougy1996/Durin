@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "MonaAPI.h"
+#include "Math/NumericValue.h"
 #include "Styling/MonaStyle.h"
 #include "Widgets/MWidget.h"
 
@@ -246,13 +247,15 @@ namespace Durin
 
 	struct FMonaNumber
 	{
-		std::optional<double> Minimum;
-		std::optional<double> Maximum;
-		double Step = 1;
+		std::optional<FNumericValue> Minimum;
+		std::optional<FNumericValue> Maximum;
+		FNumericValue Step = 1;
 		int Precision = 0;
 		std::string Caption;
 		std::string Units;
 		bool bInteger = false;
+		bool AllowSpin = true;
+		std::optional<FNumericValue> SliderMinimum, SliderMaximum;
 	};
 
 	class MNumericDrag final : public TMonaStyled<MCompoundWidget, &FMonaStyles::Numeric>
@@ -261,13 +264,16 @@ namespace Durin
 		using FEdit = std::function<void(EMonaEdit, int32)>;
 		MONA_API static auto Create(int32 Initial, int32 Min, int32 Max, FEdit OnEdit, std::optional<FMonaNumericStyle> Style = {})
 			-> std::shared_ptr<MNumericDrag>;
-		using FNumericEdit = std::function<std::optional<double>(EMonaEdit, double)>;
-		MONA_API static auto Create(double Initial, FMonaNumber Format, FNumericEdit OnEdit, std::optional<FMonaNumericStyle> Style = {})
+		using FNumericEdit = std::function<std::optional<FNumericValue>(EMonaEdit, FNumericValue)>;
+		MONA_API static auto Create(FNumericValue Initial, FMonaNumber Format, FNumericEdit OnEdit, std::optional<FMonaNumericStyle> Style = {})
 			-> std::shared_ptr<MNumericDrag>;
 		// Only detached, idle controls may switch editing targets.
-		MONA_API auto RebindNumber(double Initial, FMonaNumber Format, FNumericEdit OnEdit) -> bool;
-		auto GetNumber() const -> double { return Value; }
-		MONA_API auto SetNumber(double NewValue) -> void;
+		MONA_API auto RebindNumber(FNumericValue Initial, FMonaNumber Format, FNumericEdit OnEdit) -> bool;
+		auto GetNumber() const -> double { return Value.AsDouble(); }
+		auto GetNumericValue() const -> FNumericValue { return Value; }
+		MONA_API auto SetNumber(FNumericValue NewValue) -> void;
+		// Keep the input type but require an explicit text proposal for mixed values.
+		MONA_API auto SetUndetermined(std::string Label) -> void;
 		MONA_API auto GetValue() const -> int32;
 		MONA_API auto SetValue(int32 NewValue) -> void;
 		MONA_API auto IsEditingText() const -> bool;
@@ -290,13 +296,15 @@ namespace Durin
 		std::shared_ptr<MHorizontalBox> Row;
 		FMonaBrush Range;
 		FMonaFrameStyle Frame;
-		auto Display(double Next) -> void;
-		auto Preview(double Next, EMonaEdit Phase = EMonaEdit::Preview) -> bool;
+		auto Stepped(double Steps) const -> FNumericValue;
+		auto Display(FNumericValue Next) -> void;
+		auto Preview(FNumericValue Next, EMonaEdit Phase = EMonaEdit::Preview) -> bool;
 		auto Finish(bool bAccept) -> void;
 		FMonaNumber Format;
-		double Value = 0;
-		double Original = 0;
-		double Proposed = 0;
+		std::string Undetermined;
+		FNumericValue Value = 0;
+		FNumericValue Original = 0;
+		FNumericValue Proposed = 0;
 		float Origin = 0;
 		bool bEditing = false;
 		bool bChanged = false;

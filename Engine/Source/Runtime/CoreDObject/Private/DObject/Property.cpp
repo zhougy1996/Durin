@@ -1754,12 +1754,12 @@ namespace Durin
 		if (!HasCapability(EMapOpsFlags::Lookup)) return EContainerOpResult::Unsupported;
 		return Ops->Lookup(GetValuePtr(Container, ArrayIndex), Key, OutValue);
 	}
-	auto FMapProperty::FindMutableValue(void* Container, const void* Key, void** OutValue, uint32 ArrayIndex) const -> EContainerOpResult
+	auto FMapProperty::FindMutableEntry(void* Container, const void* Key, FMutableMapEntry& OutEntry, uint32 ArrayIndex) const -> EContainerOpResult
 	{
-		if (OutValue) *OutValue = nullptr;
-		if (!Container || !Key || !OutValue) return EContainerOpResult::InvalidInput;
+		OutEntry = {};
+		if (!Container || !Key) return EContainerOpResult::InvalidInput;
 		if (!HasCapability(EMapOpsFlags::MutableLookup)) return EContainerOpResult::Unsupported;
-		return Ops->LookupMutable(GetValuePtr(Container, ArrayIndex), Key, OutValue);
+		return Ops->LookupMutable(GetValuePtr(Container, ArrayIndex), Key, OutEntry);
 	}
 	auto FMapProperty::ClearChecked(void* Container, uint32 ArrayIndex) const -> EContainerOpResult
 	{

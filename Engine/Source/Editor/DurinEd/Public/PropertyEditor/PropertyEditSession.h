@@ -41,7 +41,7 @@ namespace Durin::PropertyEditor
 		auto HasPreview() const -> bool { return PreviewBaseline.has_value(); }
 		// Used by handle publication before and after synchronous callbacks.
 		DURINED_API static auto CanPublish() -> bool;
-		auto IsEditingObject(const DObject* Object) const -> bool { return ActiveHandle && Owner.Get() == Object; }
+		auto IsEditingObject(const DObject* Object) const -> bool { return ActiveHandle && std::ranges::any_of(Owners, [Object](const auto& Owner) { return Owner.Get() == Object; }); }
 		auto MatchesTarget(const FPropertyEditTarget& Target) const -> bool
 		{ return ActiveHandle && ActiveHandle->ResolveTarget().MatchesContinuousEdit(Target); }
 		auto ResolveTarget() const -> FPropertyEditTarget { return ActiveHandle ? ActiveHandle->ResolveTarget() : FPropertyEditTarget{}; }
@@ -78,13 +78,13 @@ namespace Durin::PropertyEditor
 		int32 InputDepth = 0;
 		std::optional<bool> PendingFinish;
 		std::shared_ptr<IPropertyHandle> ActiveHandle;
-		TStrongObjectPtr<DObject> Owner;
+		std::vector<TStrongObjectPtr<DObject>> Owners;
 		// No binding means unrecorded. An idle binding waits for the first update.
 		std::optional<FTransactionToken> Binding;
 		std::optional<FScopedTransaction> Owned;
 		std::optional<ETransactionStateEventType> Callback;
 		bool bFinishing = false;
 		// Engaged for previews, populated immediately before the first write.
-		std::optional<FPropertyValueSnapshot> PreviewBaseline;
+		std::optional<std::vector<FPropertyValueSnapshot>> PreviewBaseline;
 	};
 }

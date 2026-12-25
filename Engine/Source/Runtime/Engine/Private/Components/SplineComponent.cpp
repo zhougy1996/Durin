@@ -428,7 +428,7 @@ namespace Durin
 			ESplineChangeFlags Flags = ESplineChangeFlags::Geometry | ESplineChangeFlags::Build;
 			const FProperty* Points = FSplineCurve::StaticStruct()->FindPropertyByName("Points");
 			const FProperty* ClosedLoop = FSplineCurve::StaticStruct()->FindPropertyByName("bClosedLoop");
-			if ((Event.ChangeType & (EPropertyChangeType::ArrayAdd | EPropertyChangeType::ArrayRemove)) || !Event.LeafProperty
+			if ((Event.ChangeType & (EPropertyChangeType::ArrayAdd | EPropertyChangeType::ArrayRemove | EPropertyChangeType::ArrayClear)) || !Event.LeafProperty
 				|| Event.LeafProperty == Event.MemberProperty || Event.LeafProperty == Points || Event.LeafProperty == ClosedLoop)
 				Flags |= ESplineChangeFlags::Topology;
 			UpdateSpline(Flags);
