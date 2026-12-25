@@ -9,6 +9,7 @@ namespace Durin
 {
 	struct FStaticMeshRenderData;
 	struct FMeshBatch;
+	struct FDynamicMeshBatch;
 
 	// Couples static-mesh render resources with ordered per-slot material bindings.
 	class FStaticMeshSceneProxy : public FPrimitiveSceneProxy
@@ -42,9 +43,13 @@ namespace Durin
 	protected:
 		ENGINE_API auto HasStableOpaqueDepth_RenderThread() const -> bool;
 
+		ENGINE_API virtual auto SubmitDynamicMeshElement(const FMeshCollectionContext& Context,
+			FDynamicMeshBatch Batch, FMeshBatchCollector& Collector) const -> void;
+		ENGINE_API virtual auto GetMeshElement(uint32 LODIndex, uint32 SectionIndex, FMeshBatch& OutMeshBatch) const -> bool;
+		ENGINE_API virtual auto GetShadowMeshElement(uint32 LODIndex, FMeshBatch& OutMeshBatch) const -> bool;
+
 	private:
-		auto GetMeshElement(uint32 LODIndex, uint32 SectionIndex, FMeshBatch& OutMeshBatch) const -> void;
-		auto GetShadowMeshElement(uint32 LODIndex, FMeshBatch& OutMeshBatch) const -> bool;
+		template<typename F> auto EnumerateLOD(uint32 LODIndex, F&& Submit) const -> void;
 
 		// Non-owning borrow bounded by the component render-state lifetime. The
 		// component removes this proxy before the asset retires the render data.

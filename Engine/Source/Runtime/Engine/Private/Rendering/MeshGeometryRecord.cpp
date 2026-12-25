@@ -1,4 +1,5 @@
 #include "Rendering/MeshGeometryRecord.h"
+#include "Materials/MaterialTypes.h"
 
 namespace Durin
 {
@@ -11,6 +12,13 @@ namespace Durin
 			requiref(Id != 0, "Mesh geometry record identity exhausted.");
 			return Id;
 		}
+	}
+
+	// Water and sorted translucency consume individual rows in authored order.
+	auto FMeshGeometryElement::SupportsSceneInstanceRangeFor(const FMaterialStaticProperties& Material) const -> bool
+	{
+		return SupportsSceneInstanceRange() && Material.BlendMode != EMaterialBlendMode::Translucent
+			&& Material.ShadingModel != EMaterialShadingModel::SingleLayerWater;
 	}
 
 	auto ValidateMeshGeometryElement(const FGeometryDrawRange& Draw,

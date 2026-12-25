@@ -223,8 +223,7 @@ namespace Durin
 		uint32 RequestedLOD = 0;
 		uint32 SelectedLOD = 0;
 		uint32 LODCount = 1;
-		uint64 AcceptedDynamicUpdates = 0;
-		uint64 RetainedDeformationBytes = 0;
+		FMeshDeformationRasterState DeformationRaster;
 
 		auto GetNumElements() const -> size_t
 		{

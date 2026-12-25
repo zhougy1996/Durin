@@ -93,9 +93,10 @@ failure releases all resources already initialized so a later retry starts
 clean.
 
 Editor viewport picking uses the renderer's HitProxy pass and GPU readback.
-Relevance requests per-view commands for selected meshes. The processor
-binds request-specific IDs and opacity masks. The request keeps ID uniforms
-and direct instance offsets alive through recording.
+Relevance selects persistent commands for eligible geometry. The processor
+keeps the material and opacity mask bindings stable. The request owns the ID
+uniforms and direct instance offsets through recording. An unmapped primitive
+writes zero while still occluding geometry behind it.
 LOD resources retain no dedicated CPU picking hierarchy. Collision acceleration
 belongs to PhysicsCore geometry resources published through BodySetup. See
 [Viewport Editing Architecture](../../../Editor/Architecture/LevelEditing/ViewportEditing.md)
@@ -256,7 +257,7 @@ also includes vertex declaration and topology. Local/Spline labels remain in
 diagnostics and ordering; registered factory implementations select and bind
 the vertex programs. Material identity alone cannot alias those programs. `FSplineMeshSceneProxy` supplies the
 same selected LOD buffers, indices, declaration, sections, material proxies,
-and world transform as StaticMesh plus one immutable deformation uniform.
+and world transform as StaticMesh plus one multi-frame deformation uniform.
 There is no per-component position, tangent, UV, color, or index-buffer copy.
 
 `VertexFactory.SplineMeshVertexFactory` translates the normalized CPU Hermite,
@@ -264,8 +265,13 @@ attribute interpolation, forward-axis mapping, frame fallback, roll, scale, and
 offset equations. `StaticMeshBasePass.slang` selects it only for the Spline
 domain; UV/color/material behavior, masked discard, tangent-space normal
 mapping, winding, front face, Lit/Unlit behavior, prepared lights, and
-environment lighting remain common. Deformation-only FIFO updates replace the
-uniform and bounds without recreating the primitive or source GPU resources.
+environment lighting remain common. The proxy updates the uniform contents and bounds in FIFO order. Each
+geometry record holds the actual RHI buffer. The proxy computes the front
+face from the parity of the two starting scale signs. A zero endpoint or
+sign crossing on either axis disables culling for the segment. A transition
+between zero and crossing with the same front face can reuse the command.
+Component PSO collection already requests both front faces. A deformation
+edit only changes that request set when the cull policy changes.
 
 Vulkan qualification renders opaque, masked, and translucent sections, checks
 straight identity pixels against StaticMesh, and checks curved Spline shader
@@ -317,10 +323,10 @@ The view records requested and selected LOD in primitive relevance. A cached
 mesh contributes a command reference and an instance input to each eligible
 pass. Dynamic and uncached elements enter `FMeshPassProcessor::AddMeshBatch`
 with their original batch, first element and mask. The render thread resolves
-material proxies and retains uniform ranges. Each receiver or shadow pass
-selects shaders and pipeline state and writes the draw arguments and stream
-bindings in its setup task before sorting. HitProxy and sky capture generate
-commands inline. Recording uses those arguments directly.
+material proxies and retains uniform ranges. All views, including HitProxy
+and sky capture, dispatch the same pass setup for generation and ordering.
+Auxiliary views join dynamic work to check resource failures. Instance
+setup assigns ID offsets after ordering. Recording borrows the final draws.
 The pass set retains dynamic streams and material ranges through recording.
 Scene publication owns retained static streams.
 
@@ -352,7 +358,8 @@ resource changes update the stable Uniform table. Numeric material updates reuse
 persistent scene records. Pass resources remain frame-local. The implementation and
 required lifetime/recording boundaries are specified in
 [Renderer Frame Preparation](../Pipeline/RendererFramePreparation.md#required-recording-and-invalidation-contracts).
-Spline deformation uses dynamic commands. Parameter collections can use cached
+Spline receivers and casters use the [static publication rules](StaticMeshBatchPublication.md#static-command-relevance).
+Parameter collections can use cached
 commands while their source buffers remain stable. Compatible Local opaque/masked commands can share cached state buckets and
 consecutive CPU-instanced submissions; see [GPUScene dynamic instancing](GPUScene.md#cpu-dynamic-instancing).
 Storage sharing leaves sorted translucent submissions separate. Staggered cascade

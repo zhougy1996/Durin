@@ -16,9 +16,15 @@ instrumentation delta and limits. Exclusive timing qualification remains
 open. [Stage 0C architecture decisions](#0c-architecture-decisions) are
 recorded against Durin `c23fb541a` and local UE 5.8.2 CL 56702186. The
 original comparison used 5.8.0 CL 53629095. [Stage 1](#stage-1-separate-static-publication-from-view-relevance)
-through [Stage 3](#stage-3-decouple-native-instance-ranges-from-automatic-merging)
-passed functional validation on 2026-12-26. Stages 4–7 have not started.
-The remaining Stage 0 gate is quiet-lane measurement and budget acceptance.
+through [Stage 6](#stage-6-cache-eligible-editor-hit-proxy-commands)
+passed functional validation on 2026-12-26. The [Stage 7 architecture audit](#stage-7-architecture-audit)
+and [matched workload checks](#stage-7-workload-results) passed on the same
+date. Both Win64 Release builds, 20 Editor targets and the cooked Game
+target passed. Retain component-level picking, direct auxiliary streams,
+ordered row fallbacks and GBuffer-only GPU visibility. Renderer owns the
+remaining Stage 0 and Stage 7 qualification on an exclusive GPU, including
+review of shadow timing variance and acceptance of time and memory budgets.
+The plan remains active until that gate passes.
 Retain the pre-migration inputs for that run. No diagnostic latency is a budget.
 
 Baseline correction (2026-12-25). The original `4f8d3d6ff` resolves to no
@@ -844,18 +850,18 @@ The Stage 0 quiet-lane performance gate remains open.
 
 Depends on Stages 1–3. Land dense support before sparse and mixed winding.
 
-- [ ] Make `FStaticMeshSceneProxy` own one LOD, section, material and unified
+- [x] Make `FStaticMeshSceneProxy` own one LOD, section, material and unified
   shadow enumeration for Local, ISM and spline. Provide mesh and shadow
   element customization for bindings and instance intent. Remove the empty
   ISM publication override. Publish stable
   geometry, material and factory bindings for receiver and shadow commands.
   Fetch dense counts from the current primitive. Verify empty, growing,
   shrinking and relocated allocations without republishing unchanged state.
-- [ ] Extend selection to sparse runs and both winding signs. Derive raster
+- [x] Extend selection to sparse runs and both winding signs. Derive raster
   state from the selected winding, including mirrored parents. Select only
   nonempty variants and exclude inactive rows. Avoid multiplying commands
   by instance count or retaining the previous frame's run pages.
-- [ ] Validate transform and custom-data patches, material changes, LOD
+- [x] Validate transform and custom-data patches, material changes, LOD
   streaming, proxy replacement, visibility changes and shadow-only geometry.
   Retire obsolete variants after readers finish. Preserve masked and WPO
   behavior and ordered fallback for unsupported sections.
@@ -868,20 +874,81 @@ Verify mixed eligible and fallback sections in one LOD, with both unified
 and section shadows where applicable. No ISM-specific command store or
 duplicate enumeration may remain.
 
+#### Stage 4 implementation and verification
+
+The local UE 5.8.2 CL 56702186 comparison used
+`Engine/Private/StaticMeshSceneProxy.cpp:1402,1542,1582` for shared LOD,
+unified caster and section publication. ISM decorates both element builders
+and requests a live count in `InstancedStaticMesh.cpp:1659,1691,1705–1724`.
+Spline decorates both in `SplineMeshSceneProxy.cpp:214–236`.
+
+- Durin's `FStaticMeshSceneProxy::EnumerateLOD` serves publication and
+  explicit dynamic collection. It assigns each section a material and
+  makes unified and section shadow coverage mutually exclusive. Dynamic
+  extensions use a collector ID per section and row, separate from the
+  persistent instance ID. Spline inherits the asset, materials, streaming
+  notifications and LOD selection. Its factory still builds frame commands.
+  A deformation update refreshes the copied binding through deferred
+  resubmission until Stage 5 stabilizes that binding.
+- Each ISM source publishes a pair of world-winding mesh indices independent
+  of row count. Existing per-pass command slots and state buckets hold the
+  commands. A parent mirror reselects the other sign. Empty and inactive
+  groups contribute no draw. Neither current offsets nor run pages enter
+  the retained batch. See the [publication contract](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md).
+- Unsupported sections, picking and the per-row reference use one request
+  per logical source. Expansion follows authored order and resolves each
+  stable ID against the current GPUScene after submission binding. Wireframe
+  can bypass the cached raster state and still use a range. Custom dynamic
+  providers continue to supply fresh rows.
+
+The single-section fixture populated two commands per applicable pass.
+The counter measures command objects only (448 bytes per pass here).
+It excludes bucket storage, binding allocations and GPUScene data.
+The following counts are per pass for warmed GBuffer and ShadowDepth.
+
+| Fixture | Hits | Dynamic builds | Native draws | GBuffer visibility candidates when enabled |
+| --- | ---: | ---: | ---: | ---: |
+| Dense 64 rows | 1 | 0 | 1 | 64 |
+| Sparse 48 active rows, both signs | 2 | 0 | 2 | 48 |
+| Dense plus 64 fresh dynamic rows | 1 | 64 | 65 | 128 |
+
+Forward also selected one warm dense command. Merge and transport controls
+preserved the reference readbacks. Warm dense and sparse families recorded
+zero shader selections and pipeline preparations. The first dense family
+prepared six destinations across Forward, GBuffer and depth.
+
+`CachedRangesFollowLiveRowsAndRejectStaleViews` now uses the production
+proxy. Four mixed sections retain eight signed entries with one ordered
+translucent fallback. Four compatible opaque sections retain eight receiver
+entries and two unified depth entries. The test checks slot exclusivity,
+allocation movement, inactive and empty rows, pinned old runs, parent
+mirroring, proxy replacement, visibility reuse, material invalidation and
+LOD removal and restoration. The material and shadow suites cover numeric
+edits, masked and WPO output, independent views and cascades.
+
+Validation on 2026-12-26 covered the Stage 4 changes over `88def4c9d`
+including the test-only Vulkan submission synchronization fix in `f3c02794e`.
+Both Win64 Release presets built `all`. DurinEditor passed all 17 targets
+with no skips (the Stage 3 set plus `SplineTests`, `MaterialShaderReloadTests`,
+`MaterialRuntimeTests` and `RendererResourceReloadVulkanTests`). DurinGame
+passed `CookedWaterBodiesDemoVulkanTests` using the Stage 1 Sandbox cook.
+Local evidence under `Build/CachedCoverage4/` includes `editor4.xml`,
+`game.xml`, `reload2.xml` for the isolated resource reload rerun and
+`coverage.csv` with 62 diagnostic rows. The Stage 0 quiet-lane gate remains open.
+
 ### Stage 5: Cache spline mesh commands and narrow invalidation
 
-Depends on Stages 1–2 and the shared publication work in Stage 4. Spline
-work can proceed while sparse ISM selection is being qualified.
+Depends on Stages 1–2 and the shared publication work in Stage 4.
 
-- [ ] Derive the classic `FSplineMeshSceneProxy` from `FStaticMeshSceneProxy`
-  as in UE. Reuse Stage 4 publication while retaining spline
-  geometry bindings. Enable factory caching only for stable resources.
+- [x] Derive `FSplineMeshSceneProxy` from `FStaticMeshSceneProxy` and reuse
+  shared publication with spline bindings. Completed in Stage 4.
+- [x] Enable factory caching only for stable resources.
   Use the same orientation and culling decision for cached and dynamic builds.
-- [ ] Update deformation parameters, bounds and GPUScene data coherently.
+- [x] Update deformation parameters, bounds and GPUScene data coherently.
   Keep stable bindings alive across ordinary deformation. Invalidate affected
   commands on binding replacement or a raster-state transition, including
   sign changes, zero scale and orientation changes along the spline.
-- [ ] Exercise receiver, shadow, material reload, LOD changes, delayed
+- [x] Exercise receiver, shadow, material reload, LOD changes, delayed
   recording and removal. Preserve dynamic fallback for unsupported overrides.
 
 Exit when repeated deformation with unchanged bindings and raster state
@@ -890,45 +957,233 @@ for culling, winding, bounds, silhouettes and shadows.
 Trace all three proxies through one publication implementation. Require
 matching LOD and section coverage and no duplicate shadow emission.
 
+#### Stage 5 implementation and verification
+
+Local UE 5.8.2 CL 56702186 enables command caching in
+`Engine/Private/Components/SplineMeshComponent.cpp:157–189`. Its proxy
+updates packed instance data or a loose uniform in
+`Engine/Private/SplineMeshSceneProxy.cpp:82–108` and folds start-scale
+parity into both mesh paths at lines 200 and 211. Durin uses a multi-frame
+uniform for deformation and GPUScene for bounds and primitive data. It
+also keeps its existing no-cull policy at zero or across a scale crossing.
+
+- Local, ISM and Spline enter `FStaticMeshSceneProxy::EnumerateLOD`.
+  The Spline factory qualifies the published binding itself. Each capture
+  holds the exact RHI uniform and copies the current raster decision.
+  Ordered RHI uploads carry the parameter bytes. Workers never read mutable
+  proxy values or query a uniform wrapper for a later generation.
+- `ComputeDeformationRaster` classifies shader precision scales for the
+  component and proxy. Both command builders use `MeshRasterOptions`.
+  A changed front face or cull policy invalidates that primitive's commands
+  while retaining the batch list. PSO collection already covers both front
+  faces. Only a cull policy change needs a new deformation PSO request.
+  Component readiness transitions retain the normal proxy creation policy.
+- Parameters and bounds update together after validation. Stable deformation
+  keeps the list, command revision and uniform. A new RHI buffer or changed
+  geometry requires publication. Material invalidation also republishes
+  affected lists because the unified shadow decision may change.
+
+`SplineCommandsFollowRasterAndRetainTheirUniformAcrossDeformation` compares
+one section with an explicit dynamic spline in the same view configuration.
+Solid GBuffer and ShadowDepth each selected one command with zero frame
+builds. The reference built one per pass. Color, depth and shadow readbacks
+matched through narrowing, mirroring, a zero endpoint, crossing and
+restoration. Deformation changed both depth and shadow coverage. The test
+also checks material invalidation, LOD removal and restoration, replacement
+of the underlying uniform and delayed command construction after removal.
+The detached result cannot publish. The mirror suite independently checks
+Forward, normals and parent winding against transformed Local geometry.
+
+Wireframe selected a dynamic Forward receiver and a cached caster. The
+test reads `Scene.Depth` directly because Forward has no GBuffer callback.
+Component tests verify PSO request reuse and refresh. The scene membership
+test rejects non-finite scale without changing bounds or accepted data.
+
+Validation on 2026-12-26 over `6026502a1` built `all` for both Win64 Release
+presets. DurinEditor passed the Stage 4 set plus `MeshPSOPrecacheVulkanTests`
+and `EditorGridVulkanTests` with no skips. Of 19 targets, 18 passed in
+`Build/CachedCoverage5/editor.xml`. After the wireframe readback correction,
+the remaining `StaticMeshRenderPreparationVulkanTests` passed in
+`Build/CachedCoverage5/spline3.xml`. DurinGame passed
+`CookedWaterBodiesDemoVulkanTests` with the Stage 1 Sandbox cook
+(`Build/CachedCoverage5/game.xml`). Stage 0 timing qualification remains open.
+
 ### Stage 6: Cache eligible editor hit-proxy commands
 
 Depends on Stages 1–2 and the Stage 0 identity decision. Validate range
 transport and migrated ISM and spline selection after Stages 3–5.
 
-- [ ] Give stable primitive or batch identity an explicit owner and retirement
+- [x] Give stable primitive or batch identity an explicit owner and retirement
   point. Resolve request-local IDs without retaining transient uniform ranges
   or stale editor objects in a scene command.
-- [ ] Enable cached picking for eligible static geometry. Preserve selection
+- [x] Enable cached picking for eligible static geometry. Preserve selection
   filters, masked surfaces, instance identity where supported, request-specific
   overrides, material-dependent refresh and genuinely dynamic overlays.
-- [ ] Test repeated picks, changed mappings, ID reuse, hidden and removed
+- [x] Test repeated picks, changed mappings, ID reuse, hidden and removed
   primitives, multiple views and scene teardown. Check editor and game
   consumers when shared declarations or build dependencies change.
 
 Exit when repeated eligible picks reuse commands and return the expected
 current IDs. A stale request must never select a replacement object.
 
+#### Stage 6 implementation and verification
+
+UE 5.8 `SceneHitProxyRendering.cpp:206–230,862–889,962,1007–1010` resolves
+mesh or primitive IDs, supports per-instance selection and registers cached
+hit-proxy passes. Durin registers the editor pass for cached commands and
+keeps the existing component-level contract. ISM preserves native ranges.
+The scene retires its generation-checked source on detach. The viewport
+owns weak targets per map and revalidates membership and component identity
+on readback. Shared commands own neither targets nor tokens.
+
+A cold pick schedules graph publication before relevance. Cached and
+dynamic geometry use the same reflected late uniform slot. After Instance
+Culling sets up direct draws without cross-source merging, the request
+resolves each visible component to a uniform range. Missing mappings write
+zero and depth. Recording borrows the range. Each pick checks material view
+usage and current texture references. Overlays remain request geometry.
+A picking-only setting change rebuilds just that pass. Compact index changes
+transfer unaffected command references without releasing their pipelines.
+
+The diagnostic run in `Build/CachedCoverage6/pick2-trace.log` recorded 50
+HitProxy cached selections and one intentional dynamic provider. Vulkan
+coverage checks cold and repeated picking, same-frame remapping and token
+reuse, unmapped occlusion, hidden and removed geometry, ISM, spline,
+time-dependent masking, overlays and map lifetime after teardown. Viewport
+tests cover independent maps and stale targets. The two-LOD toggle test
+checks that disabling picking releases only two entries and re-enabling it
+keeps the original Forward command.
+
+Validation on 2026-12-26 over `80cab2afd` built `all` for both Win64 Release
+presets. DurinEditor passed all 20 targets (the Stage 5 set plus
+`ViewportTests`) in `Build/CachedCoverage6/editor3.xml`. DurinGame passed
+`CookedWaterBodiesDemoVulkanTests` with the Stage 1 Sandbox cook in
+`Build/CachedCoverage6/game.xml`. Neither run skipped a target. The picking
+shader entry strings matched only the Editor renderer DLL. Stage 0 timing
+qualification remains open.
+
 ### Stage 7: Audit UE alignment and qualify the migration
 
 Depends on Stages 1–6. Compare the final revision with the UE references
 and Stage 0 matrix.
 
-- [ ] Audit the four Stage 0C mappings against final types, call sites and
+- [x] Audit the four Stage 0C mappings against final types, call sites and
   lifetimes. Verify proxy relevance, one batch eligibility rule, shared
   static publication and one Instance Culling submission policy. Require
   evidence for each boundary before closing the migration.
-- [ ] Trace each migrated and retained dynamic path. Record source locations,
+- [x] Trace each migrated and retained dynamic path. Record source locations,
   ownership, fallback reasons, invalidation triggers and evidence for each
   remaining UE difference. Remove duplicate builders, obsolete routing flags
   and temporary probes. Preserve an independent correctness reference in tests.
-- [ ] Repeat matched workloads. Require zero warm dynamic builds for eligible
+- [x] Repeat matched workloads. Require zero warm dynamic builds for eligible
   sources, correct cache retirement, stable storage under equal-peak churn,
   exact source and instance coverage, expected submission counts and visual
   parity. Investigate threshold violations and document their disposition.
   Report CPU costs separately from GPU timings and memory.
-- [ ] Reconcile the owning runtime and editor contracts as each change lands.
+- [x] Reconcile the owning runtime and editor contracts as each change lands.
+- [ ] Complete the Stage 0 exclusive measurements and budget review.
   Close this plan only after recording final test results, measurements,
   accepted differences and any follow-up ownership in Current Status.
+
+#### Stage 7 architecture audit
+
+Reviewed the Stage 0C references again against local UE 5.8.2 CL 56702186
+and the working tree over `13dfa0b38`. Paths below are relative to the
+runtime Engine and Renderer modules. The Stage 0A matrix describes historical
+behavior. The following decisions supersede its migration gaps.
+
+| Boundary and UE reference | Final ownership and evidence |
+| --- | --- |
+| Relevance, `SceneVisibility.cpp:1611–1631,2011–2035` and `ShadowSetup.cpp:2328–2380` | Engine `StaticMeshSceneProxy.h::GetViewRelevance` and the base proxy answer independent participation bits. Renderer `SceneVisibility.cpp::PrepareMeshWork`, `SelectMeshWork` and `FShadowCasterPacket::AddPrimitive` carry per-view LOD and collection policy. Thread-bound collection consumes the same record. Both publication and dynamic collection can contribute. Stage 1 mixed-view and shadow tests remain in the regression set. |
+| Eligibility, `PrimitiveSceneProxy.cpp:160–193` and `PrimitiveSceneInfo.cpp:142,622–664` | Renderer `Scene.cpp::AddStaticMeshes` stores one `SupportsCachingMeshDrawCommands` result. Durin additionally requires a stable geometry record, matching binding and persistent address. `StaticMeshRenderer.cpp::Build` resolves material-dependent row requirements once. Publication and selection share `FStaticMeshBatchRelevance::CanCache`. Empty eligible destinations wait for publication. Legal direct storage does not require a bucket. The range and bucket fixtures exercise these cases. |
+| Publication, `StaticMeshSceneProxy.cpp:1402`, `InstancedStaticMesh.cpp:1716–1724`, `SplineMeshSceneProxy.cpp:226–244` | Engine `StaticMeshSceneProxy.cpp::EnumerateLOD` calls the same virtual section and shadow builders for static and dynamic providers. ISM publishes winding variants. Spline binds the retained deformation resource. Renderer owns pass slots, borrowed draws and stale-work rejection. Mixed-section, unified-caster, spline deformation and mirror readbacks cover the split. |
+| Submission, `InstanceCullingContext.cpp:1453,1523–1537,1638–1689` | Renderer `InstanceCulling.cpp::SetupPass` admits a family context. `PrepareSubmission` handles direct IDs and delegates GPU groups to `SetupDrawCommands`. `MeshDrawCommandInstancing.cpp::DispatchInstanceSetup` orders this after pass setup for every route. Generation records a source index only. The GPUScene suite checks offsets, indirect arguments, fallback ordering and source coverage. |
+
+**Retained differences and invalidation.**
+
+- `MeshGeometryRecord.cpp::SupportsSceneInstanceRangeFor` supplies one rule
+  to dynamic ISM and static publication. Unsupported geometry, sorted
+  translucency and water use ordered rows. `bEnableInstanceRanges` retains
+  an independent per-row reference for tests. Wireframe, unsupported passes
+  and uncached batches build from published sections. View-only providers,
+  transient shader data and editor overlays stay dynamic. Changing a view
+  or request token never republishes the source.
+- `SceneVisibility.cpp::GatherAuxiliaryView` takes the publication task for
+  both sky capture and picking. Both use direct IDs and preserve native
+  ranges. A second-world sky capture places the camera inside only the
+  second instance and checks irradiance. Durin keeps separate sky streams,
+  GBuffer-only GPU visibility and ordered fallback for capability or budget
+  failures. The two-stage helper for synthetic draws lives in test support.
+- `HitProxyRenderer.cpp::FHitProxyDrawBindings` uses the component-level
+  map lifetime recorded in Stage 6. UE per-instance selection would require
+  an Editor target contract. Row positions cannot provide that identity.
+  `RendererModule.cpp` invalidates picking separately. The Stage 0C
+  invalidation table remains authoritative for geometry, material and
+  factory replacement. GPUScene row edits and compatible spline updates
+  retain command references. Renderer owns these lifetime rules.
+- `CachedRangesFollowLiveRowsAndRejectStaleViews` alternates 64 and 256
+  mixed-winding rows twice, forces four material rebuilds and streams the
+  LOD out and in. It compares the set of live command addresses at every
+  step, checks reader and snapshot retirement with weak references, removes
+  the primitive and resets scene storage under zero-reference assertions.
+  This bounds command slots independently of GPUScene buffer capacity.
+- The temporary selection trace was removed after recording
+  `Build/CachedCoverage7/probe-full.log` and `trace-full.log` on
+  `13dfa0b38`. Existing opt-in family work counters serve material,
+  directional shadow and cooked workload tests. Keep them off for timing.
+
+#### Stage 7 workload results
+
+On 2026-12-26 the Win64 Release DurinEditor material case from Stage 0B
+ran separately with counts and with timestamps. Evidence is under
+`Build/CachedCoverage7/`. `final.csv` matches all 62 rows of `pass.csv`
+before cleanup byte for byte. Each active pass of the warm 64-row ISM
+selected one cached source with one submission. The sparse winding case
+selected two for 48 active rows. All 64 Local controls hit their slots.
+These families recorded zero dynamic builds, shader selections and
+pipeline preparations. The dynamic control added 64 builds for 128
+instances alongside the cached range. The Unlit shadow control stayed
+empty. Direct and indirect controls kept the same coverage. Two signed
+commands for the single-section fixture occupied 448 command-object bytes
+per populated pass, excluding allocations behind the objects.
+
+With Tracy, counts and tracing disabled, the same fixture ran twice on
+the Stage 0B host with 30 warm-ups and 120 samples per group. Both
+`scene3.csv` and `scene4.csv` contain 18 complete groups. Each additional
+`familyN.csv` contains 120 two-eye submissions with one source and one
+indirect draw per eye. Mode 0 now explicitly requests the per-row reference.
+Modes 1 and 2 enable ranges with GPU visibility off and on respectively.
+The old merge-off control also expanded rows. These modes cannot isolate
+the cost of automatic merging. The table shows median / nearest-rank p95
+in microseconds for `multi-view` view 0. See `summary.csv` for all groups.
+
+| Run / mode | CPU family recording | GPU GBuffer | GPU culling | GPU shadow |
+| --- | ---: | ---: | ---: | ---: |
+| 3 / 0 | 751.4 / 1276.3 | 13.0 / 14.5 | 5.7 / 6.5 | 20.2 / 123.5 |
+| 3 / 1 | 506.8 / 727.0 | 9.6 / 10.9 | 5.7 / 6.4 | 17.2 / 110.6 |
+| 3 / 2 | 501.8 / 720.1 | 9.6 / 11.0 | 5.7 / 6.4 | 17.0 / 110.6 |
+| 4 / 0 | 729.1 / 1336.1 | 13.9 / 14.9 | 6.4 / 6.9 | 22.1 / 22.9 |
+| 4 / 1 | 460.1 / 802.0 | 10.6 / 11.5 | 6.3 / 6.9 | 18.6 / 19.7 |
+| 4 / 2 | 459.6 / 785.4 | 10.7 / 11.6 | 6.4 / 6.8 | 18.5 / 19.7 |
+
+Both runs match Stage 0B by group for receiver and shadow submission
+counts and reported memory. Peaks in bytes were 315,392 GPUScene GPU,
+172,224 CPU mirror, 1,108 transient culling and 50,331,648 shadow targets.
+The shadow-heavy control recorded 128 versus two caster draws. Each run
+reported 120 attribute updates. No structural threshold failed.
+
+**Timing remains diagnostic.** The display-active RTX 3090 reported 15%
+and 8% GPU load before the runs. In run 3, shadow times above 80 µs in
+the displayed group occurred at samples 0–7 in all three modes. Run 4
+had none. No samples were removed. Stable submission counts do not explain
+the spike. Repeat both revisions on an exclusive GPU before attributing
+latency changes or approving budgets.
+
+Final validation built `all` for Win64 Release DurinEditor and DurinGame.
+All 20 Stage 6 Editor targets passed in `editorFinal.xml`. The cooked
+Game target passed in `game.xml` using the Stage 1 Sandbox cook. No target
+was skipped. The material case also passed in `counts.xml`, `run3.xml`
+and `run4.xml`.
 
 ## Validation and handoff
 

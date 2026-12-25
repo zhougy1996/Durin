@@ -29,7 +29,9 @@ namespace Durin
 #include "Material/SurfaceParameters.inl"
 #include "Material/ViewParameters.inl"
 #include "Material/SplineParameters.inl"
+#if DURIN_WITH_EDITOR
 #include "Material/HitProxyParameters.inl"
+#endif
 #include "Material/SceneTexturesParameters.inl"
 #include "Material/SingleLayerWaterParameters.inl"
 			END_SHADER_PARAMETERS();
@@ -133,19 +135,25 @@ namespace Durin
 		{
 			FRHIShader* Shader = nullptr;
 			std::vector<FRHIShaderParameterResource> Parameters;
-			struct FStaticBinding
+			struct FDrawUniform
 			{
-				ERHIUniformBufferStaticSlot Slot;
+				uint32 MinimumSize;
+				auto operator==(const FDrawUniform&) const -> bool = default;
+			};
+			struct FLateBinding
+			{
+				std::variant<ERHIUniformBufferStaticSlot, FDrawUniform> Source;
 				uint32 SetIndex, BindingIndex;
 				ERHIBindingType Type = ERHIBindingType::UniformBufferDynamic;
 				uint32 ResourceIndex = INDEX_NONE_U32;
-				auto operator==(const FStaticBinding&) const -> bool = default;
+				auto operator==(const FLateBinding&) const -> bool = default;
 			};
-			std::vector<FStaticBinding> StaticBindings;
+			std::vector<FLateBinding> LateBindings;
 			FMeshDrawShaderBindings() = default;
 			auto GetShader() const -> FRHIShader* { return Shader; }
 			auto GetResources() const -> std::span<const FRHIShaderParameterResource> { return Parameters; }
-			RENDERER_API auto SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State) const -> bool;
+			RENDERER_API auto SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State,
+				const FRHIUniformBufferRange* DrawUniform = nullptr) const -> bool;
 			RENDERER_API auto operator==(const FMeshDrawShaderBindings& Other) const -> bool;
 			explicit operator bool() const { return Shader != nullptr; }
 		};
@@ -154,7 +162,6 @@ namespace Durin
 			FRHIShader* Shader, const FMaterialShaderBindingLayout& Layout,
 			const FRHIUniformBufferRange& MaterialBuffer,
 			const FRHIUniformBufferRange& Lighting,
-			const FRHIUniformBufferRange& HitProxy,
 			const FRHIUniformBufferRange& View,
 			std::span<const FRHIUniformBufferRange> Collections,
 			FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode = ESurfaceBindingMode::Direct) -> bool;
@@ -162,7 +169,6 @@ namespace Durin
 			FRHIShader* Shader, const FMaterialShaderBindingLayout& Layout,
 			const FRHIUniformBufferRange& MaterialBuffer,
 			const FRHIUniformBufferRange& Lighting,
-			const FRHIUniformBufferRange& HitProxy,
 			const FRHIUniformBufferRange& View,
 			FMeshDrawShaderBindings& OutBindings) -> bool;
 

@@ -148,7 +148,7 @@ namespace Durin
 		auto CheckPrimitiveArrays() const -> void;
 		auto UnregisterPrimitiveScene() -> void;
 		auto DetachPrimitive(FPrimitiveSceneInfo& Info) -> void;
-		static auto InvalidateAllCachedMeshDrawCommands() -> void;
+		static auto InvalidateAllCachedMeshDrawCommands(uint64 Passes = UINT64_MAX) -> void;
 		friend class RendererPrivate::FCachedPassMeshDrawListContextDeferred;
 		std::array<RendererPrivate::FCachedPassMeshDrawList, RendererPrivate::MeshPassSlotCount> CachedDrawLists;
 		std::array<RendererPrivate::FStateBucketMap, RendererPrivate::MeshPassSlotCount> CachedMeshDrawCommandStateBuckets;

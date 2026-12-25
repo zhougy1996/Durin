@@ -1,6 +1,5 @@
 #include "Renderers/CachedMeshDrawCommands.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/MeshSelectionDiagnostics.h"
 #include "SceneInfo.h"
 #include "Scene.h"
 
@@ -152,7 +151,13 @@ namespace Durin
 	auto FPrimitiveSceneInfo::PrepareStaticMeshCommandInfos(std::vector<FStaticMeshBatchRelevance>&& Relevances) -> void
 	{
 		require(Scene && IsIndexValid() && StaticMeshes && Relevances.size() == StaticMeshes->Meshes.size());
-		ReleaseCachedMeshDrawCommands();
+		const uint64 Keep = ~std::exchange(PendingMeshPasses, UINT64_MAX);
+		if (Keep)
+		{
+			require(StaticMeshRelevances.size() == Relevances.size());
+			for (size_t Index = 0; Index < Relevances.size(); ++Index)
+				Relevances[Index].CommandInfosMask |= StaticMeshRelevances[Index].CommandInfosMask & Keep;
+		}
 		size_t Count = 0;
 		for (auto& Mesh : Relevances)
 		{
@@ -160,7 +165,28 @@ namespace Durin
 			Count += std::popcount(Mesh.CommandInfosMask);
 			require(Count <= INT32_MAX);
 		}
-		StaticMeshCommandInfos.resize(Count);
+		if (Keep)
+		{
+			// Compact offsets can move even for untouched passes. Transfer their bucket and PSO references.
+			std::vector<FCachedMeshDrawCommandInfo> Next(Count);
+			for (size_t Index = 0; Index < Relevances.size(); ++Index)
+			{
+				const auto& Old = StaticMeshRelevances[Index];
+				for (uint64 Bits = Old.CommandInfosMask & Keep; Bits; Bits &= Bits - 1)
+				{
+					const uint64 Bit = uint64(1) << std::countr_zero(Bits);
+					Next[Relevances[Index].GetCommandInfoOffset(Bit)] =
+						std::exchange(StaticMeshCommandInfos[Old.GetCommandInfoOffset(Bit)], {});
+				}
+			}
+			ReleaseCachedMeshDrawCommands();
+			StaticMeshCommandInfos = std::move(Next);
+		}
+		else
+		{
+			ReleaseCachedMeshDrawCommands();
+			StaticMeshCommandInfos.resize(Count);
+		}
 		StaticMeshRelevances = std::move(Relevances);
 	}
 
@@ -193,7 +219,6 @@ namespace Durin
 		auto& Destination = Owner.StaticMeshCommandInfos[Index];
 		require(!Destination);
 
-		TraceMeshSelection(nullptr, Pass, "static_publish");
 		const auto Slot = static_cast<size_t>(Pass);
 		Command.CachedPipelineId = Pipeline.GetId();
 		const auto Count = std::visit([](const auto& Args) { return Args.InstanceCount; }, Command.DrawParameters);

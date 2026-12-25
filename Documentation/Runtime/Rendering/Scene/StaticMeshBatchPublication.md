@@ -8,7 +8,10 @@ Last reviewed: 2026-12-26
 ## Publication boundary
 
 On registration, `FPrimitiveSceneInfo` calls the proxy's `DrawStaticElements`
-on the render thread. The proxy submits one material batch per section of each ready LOD through
+on the render thread. `FStaticMeshSceneProxy::EnumerateLOD` visits ready
+sections, resolves their material slots and assigns exclusive shadow coverage.
+Local, ISM and Spline share the virtual `GetMeshElement` and
+`GetShadowMeshElement` builders. Publication submits each variant through
 `FStaticPrimitiveDrawInterface::DrawMesh`. The call borrows the requested
 proxy. The scene's `FStaticMeshBatch` retains that request alongside the
 geometry, vertex bindings, section index and LOD selection. A null request
@@ -28,8 +31,9 @@ and mesh index. The bound submission resolves current GPUScene addresses. Each p
 independently in `GetViewRelevance`. An empty publication never triggers
 `CollectMeshBatches`. A mixed proxy must gather only additional geometry
 for the selected view, purpose and LOD. Static mesh proxies default to
-static participation. Explicit render instances currently opt into dynamic
-collection, as do providers using the base proxy default.
+static participation. Dynamic extensions use the same enumeration on the
+selected LOD. Each emitted section needs its own collector batch ID.
+A dynamic ISM extension keeps the stable row ID separate from that ID.
 
 Relevance selects by submitted mesh index. Selection checks that the
 primitive's list is still current, then indexes `StaticMeshRelevances` by
@@ -68,10 +72,13 @@ The proxy owns persistent instance rows in `FInstanceSceneDataBuffers`.
 Geometry capability tables remain independent of those rows.
 Static publication requires `PrimID_FromPrimitiveSceneInfo` at `DrawMesh`.
 Providers using `CollectMeshBatches` choose `EPrimitiveIdMode` per batch.
-A dynamically gathered ISM can use persistent rows. A supported winding group
-remains one batch when automatic command merging is disabled. The provider
-chooses the rows before Instance Culling selects direct or indirect submission.
-Grouped runs carry offsets
+ISM publishes positive and negative winding variants for each section or
+unified caster even when the row array is empty. The two mesh indices retain
+one logical section ID. Neither stores an instance address or run page.
+The receiver and each cascade select only nonempty signs using world winding.
+A supported group remains one draw when automatic merging is disabled.
+GPUScene supplies the live selection before Instance Culling chooses direct
+or indirect submission. Grouped runs carry offsets
 relative to the published primitive base in GPUScene order. Only batches
 requesting dynamic shader data contribute frame allocations. See
 [GPUScene submission](GPUScene.md).
@@ -105,7 +112,10 @@ bounds. Changes to those bounds follow the scene proxy publication path.
 | Missing material or out-of-range slot | Select the default proxy and its resource. Reject the section if the default is unavailable |
 | LOD screen size, readiness, count, layout or geometry record replacement | Resubmit affected primitives when the resource change is published |
 | Transform, bounds or custom numeric data | Update GPUScene rows and retain stable inputs for unchanged winding |
-| Explicit render-instance array installed | Remove retained batches and use dynamic collection |
+| ISM row edits, replacement, relocation or parent mirror | Refresh GPUScene and select the current nonempty signs from the retained pair |
+| Spline deformation with stable raster state | Update the existing multi-frame uniform, bounds and GPUScene without changing the mesh list or command revision |
+| Spline front face or orientation policy changes | Recapture raster state and rebuild the primitive's commands from the existing list |
+| Spline uniform identity changes | Republish the bindings and rebuild commands. Earlier captures retain their own RHI reference |
 | Resources released | Reset asset publication and release asset references through the existing retirement path |
 
 Resource changes reach scene lists through render-data notifications. Section and binding changes must publish
@@ -118,9 +128,9 @@ for each receiver/shadow view and preserves unavailable-LOD fallback.
 Each published mesh references one geometry segment. Scene publication records
 pass classification, instance count, section identity, triangle count and an
 optional translucent center alongside the cached command indices. Receivers,
-sky faces and cascades select commands directly. An eligible empty slot emits
-no frame build. Wireframe, unsupported variants and request-specific picking
-use published build requests. Each request selects a mesh index and a mask
+sky faces, cascades and editor picking select commands directly. An eligible
+empty slot emits no frame build. Wireframe and unsupported variants use
+published build requests. Each request selects a mesh index and a mask
 of destinations within one primitive publication revision. Water depth
 and color can take separate paths. Frame construction rejects a changed
 revision, consumes only the requested passes and also consumes any
@@ -146,15 +156,24 @@ and layout, factory opt-in and persistent addressing. Producers declare
 view-dependent arguments and external bindings outside scene invalidation
 on the batch. Either declaration excludes caching. Material readiness
 and pass availability remain separate from these structural checks.
-Local opts in. Spline and unregistered factories use frame builds.
+Local and ISM use the Local factory. The Spline factory opts in when the
+published binding retains its multi-frame deformation uniform. Each capture
+takes the current deformation raster state from the proxy. Both builders
+combine that state with world winding before pipeline selection. A view
+override such as wireframe can still request a frame build.
 
 Primitive addressing and a signed scene range can be cached. An explicit
 row, a borrowed list of runs or a submission allocation cannot. A range
 requires one indexed geometry instance at base instance zero without
 instance streams. Other geometry uses individual rows to preserve authored
-instance addressing. Range winding belongs to the mesh. Capturing the primitive transform must
-preserve it. Picking, water and sorted translucency require individual
-rows for range inputs. They use the selected rows in frame construction.
+instance addressing. Range winding belongs to the mesh. Capturing the
+primitive transform must preserve it. Static publication and dynamic ISM
+share `FMeshGeometryElement::SupportsSceneInstanceRangeFor`. Publication
+records the result for reuse by pass builders and view selection. Water
+and sorted translucency require individual rows for range inputs. One build request expands the logical section in
+authored order, resolves each stable row against GPUScene and skips inactive
+rows. The opposite signed entry contributes no second expansion. Other
+sections of the LOD can still use cached ranges.
 View-only providers stay frame-local. Water depth and shading select
 independently. The [GBuffer layout](../Pipeline/GBuffer.md) is fixed for the device.
 
@@ -182,7 +201,7 @@ frame-local storage. A dynamic build never writes a persistent slot.
 Scene changes drive republication. Scene update resets the
 storage when renderer resources change and RHI release clears its entries.
 Sky capture can precede the main view after invalidation. It publishes dirty
-commands once before selecting six faces. A missing eligible sky command
+commands once. Each face depends on that publication at relevance. A missing eligible sky command
 prevents publication of an incomplete cube. The next scene update can retry.
 Device teardown invalidates all borrowed commands.
 

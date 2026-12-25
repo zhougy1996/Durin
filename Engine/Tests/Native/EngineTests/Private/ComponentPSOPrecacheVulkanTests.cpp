@@ -353,6 +353,17 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		for (uint32 Index = 0; Index < 4; ++Index) DPrimitiveComponent::ProcessPSOPrecacheRequests(World.Get());
 		EXPECT_EQ(Count(), 1u);
 		Spline->RegisterComponent(); Pump(2);
+		const auto SplineJobs = Spline->GetPSOPrecacheComponentData().GetLatestJobSet();
+		auto Shape = Spline->GetSplineMeshParams();
+		Shape.EndScale.x = 0.75;
+		Spline->SetSplineMeshParams(Shape);
+		Shape.StartScale.x = Shape.EndScale.x = -1;
+		Spline->SetSplineMeshParams(Shape);
+		EXPECT_EQ(Spline->GetPSOPrecacheComponentData().GetLatestJobSet(), SplineJobs);
+		Shape.EndScale.x = 1;
+		Spline->SetSplineMeshParams(Shape);
+		Pump(2);
+		EXPECT_GT(Spline->GetPSOPrecacheComponentData().GetLatestJobSet(), SplineJobs);
 		auto CheckParticipation = [&](bool bMain, bool bShadow) {
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 				FSceneView View;

@@ -414,7 +414,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowRangesKeepSceneOrderAndDeferOnlyThreadBo
 			const auto Expected = ShadowBuilds(View, C);
 			FSceneVisibilityResult Selection;
 			for (auto& Packet : View.Resolved.Scene.DirectionalShadows[0].Cascades[C].Casters)
-				ASSERT_TRUE(Packet.AppendToSelection(Shadow.Cascades[C].CasterView, Selection, View.Logical.bAllowInstanceRanges));
+				ASSERT_TRUE(Packet.AppendToSelection(Shadow.Cascades[C].CasterView, Selection));
 			ASSERT_EQ(Selection.BuildRequests.size(), Expected.size());
 			for (size_t Index = 0; Index < Expected.size(); ++Index)
 			{
@@ -1282,6 +1282,9 @@ TEST_F(FRendererSceneVulkanTests, SplineDeformationAndBoundsUpdateAtomicallyInTy
 	EXPECT_EQ(Scene.GetPrimitiveBounds()[0].BoxSphereBounds.Origin, Info->GetWorldBounds().GetCenter());
 	auto Invalid = Second;
 	Invalid.LocalBounds = {};
+	Scene.UpdateSplineMeshDynamicData(Id, Invalid);
+	Invalid = First;
+	Invalid.Params.EndScale.x = std::numeric_limits<double>::quiet_NaN();
 	Scene.UpdateSplineMeshDynamicData(Id, Invalid);
 	Durin::FlushRenderingCommands();
 	Info = Scene.GetPrimitiveSceneInfos().front();

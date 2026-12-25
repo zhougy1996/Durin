@@ -116,7 +116,7 @@ namespace Durin::RendererPrivate
 
     auto PrepareCompiledSurfaceMaterial(FRHIShader* Shader, const FMaterialShaderBindingLayout& Layout,
         const FRHIUniformBufferRange& MaterialBuffer,
-        const FRHIUniformBufferRange& Lighting, const FRHIUniformBufferRange& HitProxy,
+        const FRHIUniformBufferRange& Lighting,
         const FRHIUniformBufferRange& View,
         std::span<const FRHIUniformBufferRange> Collections,
         FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode) -> bool
@@ -125,7 +125,7 @@ namespace Durin::RendererPrivate
         if (!Shader || !Layout.IsValid()) return false;
         FSurfaceParameterProviders::FParameters Values;
         Values.Material = MaterialBuffer; Values.MaterialView = View;
-        Values.Lighting = Lighting; Values.HitProxy = HitProxy;
+        Values.Lighting = Lighting;
         const auto* Uniform = MaterialBuffer.Buffer && MaterialBuffer.Buffer->GetResourceType() == ERHIResourceType::UniformBuffer
             ? static_cast<const FRHIUniformBuffer*>(MaterialBuffer.Buffer) : nullptr;
         std::vector<FRHIShaderParameterResource> Resources;
@@ -147,9 +147,18 @@ namespace Durin::RendererPrivate
             if (Mode == ESurfaceBindingMode::MeshDrawCommand && E.Scope == EShaderParameterBindingScope::Pass) {
                 if (E.OwnerName == "InstanceCulling") continue;
                 if (E.ArraySize != 1 || E.StaticSlot == ERHIUniformBufferStaticSlot::Count) return false;
-                OutBindings.StaticBindings.push_back({E.StaticSlot, E.SetIndex, E.BindingIndex, E.RuntimeType, E.StaticResourceIndex});
+                OutBindings.LateBindings.push_back({E.StaticSlot, E.SetIndex, E.BindingIndex, E.RuntimeType, E.StaticResourceIndex});
                 continue;
             }
+#if DURIN_WITH_EDITOR
+            // Keep only the reflected slot and minimum size. The visible source supplies the range.
+            if (Mode == ESurfaceBindingMode::MeshDrawCommand && E.OwnerName == "HitProxy") {
+                if (E.ArraySize != 1 || R.Type != ERHIBindingType::UniformBufferDynamic) return false;
+                OutBindings.LateBindings.push_back({FMeshDrawShaderBindings::FDrawUniform{E.ConstantBufferSize},
+                    E.SetIndex, E.BindingIndex, E.RuntimeType});
+                continue;
+            }
+#endif
             if (E.Storage == FMaterialShaderBindingLayout::EStorage::Structure) {
                 if (!E.StructureBinding) return false;
                 auto Resolved = ResolveShaderParameterResources(*FSurfaceParameterProviders::GetParametersMetadata(),
@@ -183,12 +192,11 @@ namespace Durin::RendererPrivate
 		const FMaterialShaderBindingLayout& Layout,
 		const FRHIUniformBufferRange& MaterialBuffer,
 		const FRHIUniformBufferRange& Lighting,
-		const FRHIUniformBufferRange& HitProxy,
 		const FRHIUniformBufferRange& View,
 		FMeshDrawShaderBindings& OutBindings) -> bool
 	{
 		return PrepareCompiledSurfaceMaterial(Shader, Layout,
-			MaterialBuffer, Lighting, HitProxy, View, {}, OutBindings);
+			MaterialBuffer, Lighting, View, {}, OutBindings);
 	}
 
 	auto FSurfaceMaterialResources::ResolveCollectionUniforms_RenderThread(const FScene* Scene,

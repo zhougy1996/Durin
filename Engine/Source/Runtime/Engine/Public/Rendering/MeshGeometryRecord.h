@@ -8,6 +8,8 @@
 
 namespace Durin
 {
+	struct FMaterialStaticProperties;
+
 	struct FMeshGeometryElement
 	{
 		uint64 ElementId = 0;
@@ -18,6 +20,7 @@ namespace Durin
 		FBox LocalBounds;
 		uint32 MaterialSlotIndex = 0;
 
+		ENGINE_API auto SupportsSceneInstanceRangeFor(const FMaterialStaticProperties& Material) const -> bool;
 		auto SupportsSceneInstanceRange() const -> bool
 		{
 			return Draw.bIndexed && Draw.InstanceCount == 1 && Draw.FirstInstance == 0 && InstanceStreams.empty();

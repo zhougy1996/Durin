@@ -202,7 +202,11 @@ apply their opacity mask; translucent surfaces are treated as solid selectable
 surfaces. The pass excludes lighting, post-processing, and antialiasing.
 Unmapped visible surfaces still occlude and write background ID. There is no
 Level-owned picking observer, editor scene spatial index, or physics dependency.
-Currently implemented mesh factories cover StaticMesh and SplineMesh. Restoring
+StaticMesh, InstancedStaticMesh and SplineMesh picks resolve component IDs.
+Instances of one component share its token. A new map can reuse a numeric
+ID for another target. Always resolve it against the snapshot for that map.
+[Cached draw selection](../../../Runtime/Rendering/Scene/StaticMeshRendering.md)
+does not extend the lifetime of the snapshot or its targets. Restoring
 Terrain or SkeletalMesh requires their renderer mesh-batch/vertex-factory path;
 the Hit Proxy framework does not restore removed geometry modules. Unsupported
 renderer resources fail the request explicitly.

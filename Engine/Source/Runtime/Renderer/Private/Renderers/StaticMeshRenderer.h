@@ -29,14 +29,6 @@ namespace Durin
 	enum class EMeshBasePass : uint8;
 
 	struct FSceneVisibilityResult;
-	struct FHitProxyPassBindings
-	{
-		std::unordered_map<uint64, uint32> Ids;
-		std::vector<uint32> DirectIds;
-		std::vector<FRHIUniformBufferRange> IdUniforms;
-		bool bFrameDependent = false;
-	};
-
 	// Selects scene commands and prepares frame-local draws for uncached passes.
 	class FStaticMeshRenderer final
 	{
@@ -57,8 +49,7 @@ namespace Durin
 			-> void;
 		auto BuildMeshPasses(FRHICommandListImmediate& Commands, FScene& Scene, const FSceneView& View,
 			FSceneVisibilityResult& Selection, FGPUSceneDynamicContext& Dynamic, FMeshDrawCommandPassSet& Output,
-			ERenderPreparationMode Mode, std::optional<std::array<float, 3>> Bias = {},
-			FHitProxyPassBindings* Picking = nullptr) -> bool;
+			ERenderPreparationMode Mode, std::optional<std::array<float, 3>> Bias = {}) -> bool;
 
 	private:
 		RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials;

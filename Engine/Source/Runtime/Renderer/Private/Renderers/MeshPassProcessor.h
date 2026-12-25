@@ -27,7 +27,6 @@
 
 namespace Durin
 {
-	struct FHitProxyPassBindings;
 	class FPrimitiveSceneInfo;
 	class FInstanceCullingContext;
 	class FShaderType;
@@ -62,6 +61,7 @@ namespace Durin::RendererPrivate
 		uint64 IndirectArgsByteOffset = 0;
 		uint64 IndirectArgsByteSize = 0;
 		const FInstanceCullingDrawParams* PassParameters = nullptr;
+		const FRHIUniformBufferRange* DrawUniform = nullptr;
 	};
 	struct FMeshDrawCommandSceneArgs
 	{
@@ -72,6 +72,7 @@ namespace Durin::RendererPrivate
 		uint32 NumInstances = 0; // Zero preserves the source count.
 		FByteView VertexPushConstants{};
 		TRDGUniformBufferRef<FInstanceIdShaderParameters> InstanceIdUniform;
+		const FRHIUniformBufferRange* DrawUniform = nullptr;
 	};
 	// A pass appends one instance input per selected element in submission order.
 	struct FMeshDrawInstance
@@ -119,7 +120,8 @@ namespace Durin::RendererPrivate
 					.IndirectArgsByteOffset = Override.IndirectArgsByteOffset,
 					.NumInstances = bIndirect ? std::max(NumInstances, NumSourceDraws) : NumInstances,
 					.InstanceIdUniform = Override.PassParameters
-						? Override.PassParameters->InstanceIds[bIndirect ? FInstanceCullingDrawParams::Visible : InstanceIdStream] : TRDGUniformBufferRef<FInstanceIdShaderParameters>{}});
+						? Override.PassParameters->InstanceIds[bIndirect ? FInstanceCullingDrawParams::Visible : InstanceIdStream] : TRDGUniformBufferRef<FInstanceIdShaderParameters>{},
+					.DrawUniform = Override.DrawUniform});
 		}
 	};
 	// Functional submission result; independent of optional feature statistics.
@@ -132,10 +134,7 @@ namespace Durin::RendererPrivate
 	using FMeshCommandOneFrameArray = std::vector<FVisibleMeshDrawCommand>;
 	// Preparation owns publication and in-place compaction. Recording only borrows spans.
 	RENDERER_API void DispatchPassSetup(FMeshDrawCommandPassSet& Passes);
-	auto DispatchInstanceSetup(FRDGBuilder& Graph, FMeshDrawCommandPassSet& Resolved,
-		const FGPUSceneDynamicContext& ExpectedContext, bool bAllowDynamicInstancing, uint32 InstanceCount,
-		std::shared_ptr<FInstanceCullingContext> Culling) -> bool;
-	RENDERER_API auto SetupMeshDrawCommands(FRDGBuilder& Graph,
+	RENDERER_API auto DispatchInstanceSetup(FRDGBuilder& Graph,
 		FMeshDrawCommandPassSet& Resolved,
 		const FGPUSceneDynamicContext& ExpectedContext, bool bAllowDynamicInstancing, uint32 InstanceCount,
 		std::shared_ptr<FInstanceCullingContext> Culling = {}) -> bool;
@@ -228,8 +227,6 @@ namespace Durin::RendererPrivate
 		const FMaterialShaderMap* ShaderMap;
 		const FMeshPassShaderBindings& ShaderBindings;
 		const FMeshMaterialUniforms& Material;
-		FRHIUniformBufferRange HitProxy;
-		uint32 InstanceIdOffset = INDEX_NONE_U32;
 		uint32 FirstInstanceInput = 0;
 		uint32 StaticMeshIndex = INDEX_NONE_U32;
 		// First element in the current mask window.
@@ -293,8 +290,7 @@ namespace Durin::RendererPrivate
 		// The caller owns the destination for the lifetime of the command build.
 		auto SetDrawListContext(FMeshPassDrawListContext* Context) -> void { DrawListContext = Context; }
 		virtual auto GetPass() const -> EMeshPipelinePass = 0;
-		auto AddMeshBatch(const FDynamicMeshCommandBuildRequest& Request, std::optional<std::array<float, 3>> Bias,
-			FHitProxyPassBindings* Picking, FRHICommandListImmediate* Commands, double MaterialTimeSeconds) const -> bool;
+		auto AddMeshBatch(const FDynamicMeshCommandBuildRequest& Request, std::optional<std::array<float, 3>> Bias) const -> bool;
 		RENDERER_API virtual auto AddMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
 			uint64 BatchElementMask, int32 StaticMeshId) -> void;
 		RENDERER_API auto BuildMeshDrawCommands(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,

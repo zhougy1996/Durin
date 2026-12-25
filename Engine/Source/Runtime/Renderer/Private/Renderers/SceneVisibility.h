@@ -99,12 +99,14 @@ namespace Durin
 	{
 		uint32 MeshIndex;
 		uint64 PassMask;
+		bool bExpandRows = false;
 	};
 
 	struct FPrimitiveViewWork
 	{
 		FPrimitiveViewRelevance Flags;
 		bool bHasCachedCommands = false;
+		bool bAllowInstanceRanges = true;
 		uint64 PublicationRevision = 0;
 		std::vector<FPublishedMeshBuildRequest> UncachedMeshes;
 		FMeshViewPreparationFact ViewFact;
@@ -142,7 +144,8 @@ namespace Durin
 	struct FViewInfo;
 
 	// One family owns the packets until all scene readers retire, including on early returns.
-	auto GatherAuxiliaryView(const FScene& Scene, const FSceneView& View, ERenderPreparationMode Mode)
+	auto GatherAuxiliaryView(const FScene& Scene, const FSceneView& View, ERenderPreparationMode Mode,
+		Tasks::FTask Publication)
 		-> FSceneVisibilityResult;
 
 	class FVisibilityTaskData final
@@ -181,11 +184,11 @@ namespace Durin
 		RENDERER_API void AddPrimitive(const FPrimitiveSceneInfo& Info, const FSceneView& View,
 			FProjectedScreenSizeResult Projected, uint16 CachedPasses, bool bAllowInstanceRanges);
 		// Selection borrows Builds until the cascade has consumed its requests.
-		RENDERER_API bool AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection, bool bAllowInstanceRanges);
+		RENDERER_API bool AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection);
 	};
 
 	RENDERER_API auto GatherDynamicMeshElements(const FPrimitiveSceneInfo& Info, const FSceneView& View,
-		FPrimitiveViewWork& Relevance, bool bAllowInstanceRanges,
+		FPrimitiveViewWork& Relevance,
 		EMeshCollectionPurpose Purpose = EMeshCollectionPurpose::Receiver) -> size_t;
 
 	// Replaces the result while retaining capacity. Records are opt-in; pointers

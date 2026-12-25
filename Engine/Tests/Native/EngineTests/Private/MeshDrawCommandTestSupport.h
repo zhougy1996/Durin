@@ -9,6 +9,15 @@
 
 namespace Durin::RendererPrivate
 {
+    // Synthetic passes have no renderer build phase. Start it before submitting instances.
+    inline auto SetupMeshDrawCommands(FRDGBuilder& Graph, FMeshDrawCommandPassSet& Passes,
+        const FGPUSceneDynamicContext& Submission, bool bMerge, uint32 InstanceCount,
+        std::shared_ptr<FInstanceCullingContext> Culling = {}) -> bool
+    {
+        DispatchPassSetup(Passes);
+        return DispatchInstanceSetup(Graph, Passes, Submission, bMerge, InstanceCount, std::move(Culling));
+    }
+
     class FStaticCommandTestProxy final : public FStaticMeshSceneProxy
     {
     public:
@@ -53,7 +62,7 @@ namespace Durin::RendererPrivate
         FMeshMaterialUniforms Material;
         Initializer.CachedPipelineId = Pass.GetPipelineStateId(State);
         const FMeshPassShaderBindings Bindings;
-        FMeshDrawCommandBuildInput Input{nullptr, {}, nullptr, Bindings, Material, {}, INDEX_NONE_U32, FirstInstanceInput};
+        FMeshDrawCommandBuildInput Input{nullptr, {}, nullptr, Bindings, Material, FirstInstanceInput};
         FDynamicPassMeshDrawListContext Context(Pass);
         auto& Command = Context.AddCommand(Initializer);
         Context.FinalizeCommand(Input, Command);

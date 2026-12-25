@@ -20,7 +20,13 @@ namespace Durin::RendererPrivate
 				if constexpr (bSpline) return FSplineMeshBatchBinding{}.GetLayoutKey();
 				else return FStaticMeshBatchBinding{}.GetLayoutKey();
 			}
-			auto SupportsCachingMeshDrawCommands() const -> bool override { return !bSpline; }
+			auto SupportsCachingMeshDrawCommands(const FVertexFactoryBinding& Binding) const -> bool override
+			{
+				if constexpr (!bSpline) return true;
+				const auto* Spline = dynamic_cast<const FSplineMeshBatchBinding*>(&Binding);
+				return Spline && Spline->UniformBuffer
+					&& Spline->UniformBuffer->GetLifetimeUsage() == ERHIBufferLifetimeUsage::MultiFrame;
+			}
 			auto GetShaderType(uint32 Pass) const -> FShaderType* override
 			{
 				if (Pass > MaterialMeshPassShadow) return nullptr;

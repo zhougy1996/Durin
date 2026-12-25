@@ -193,9 +193,12 @@ namespace Durin
 			if (IsRegistered()) RecreateRenderState();
 			else PrecachePSOs();
 		}
-		else if (bRebuildDeformation)
+		else if (bRebuildDeformation && Current->IsValid())
 		{
-			PrecachePSOs();
+			// RasterVariants already requests both front faces. Only the cull policy changes the PSO set.
+			if (FSplineMeshSceneProxy::ComputeDeformationRaster(Previous->Params).bOrientationChanging
+				!= FSplineMeshSceneProxy::ComputeDeformationRaster(Current->Params).bOrientationChanging)
+				PrecachePSOs();
 			if (IsPSOPrecacheReadyForProxyCreation()) PushDynamicDataToScene();
 			else MarkRenderStateDirty();
 		}
@@ -386,12 +389,7 @@ namespace Durin
 	{
 		if (!GetStaticMesh()) return;
 		const auto State = GetDerivedState();
-		bool ChangesOrientation = false;
-		if (State) for (size_t Axis = 0; Axis < 2; ++Axis)
-		{
-			const auto Start = State->Params.StartScale[Axis], End = State->Params.EndScale[Axis];
-			ChangesOrientation |= Start == 0 || End == 0 || (Start < 0) != (End < 0);
-		}
+		const bool ChangesOrientation = State && FSplineMeshSceneProxy::ComputeDeformationRaster(State->Params).bOrientationChanging;
 		CollectMeshPSOPrecacheData(Params, OutParams, "SplineVertexFactory", ChangesOrientation);
 	}
 

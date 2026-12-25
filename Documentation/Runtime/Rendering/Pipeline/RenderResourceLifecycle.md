@@ -115,8 +115,10 @@ Standalone material representations own an expression cache too. Scene owns live
 collection buffers. Renderer surface resources own [shared collection defaults](../Materials/MaterialSystem.md#world-scoped-parameter-collections).
 GPUScene owns the attribute buffers. Cached commands borrow those resources.
 Vertex-factory input bindings own deformation
-buffers. HitProxy request storage owns temporary pipelines. Scene cache entries
-and hit-proxy requests retain their direct collection ranges. Cached
+buffers. Cached HitProxy draws retain material and collection resources and
+describe a late uniform slot. The request owns token ranges, overlay data
+and fallback pipelines through recording. Each pick checks material view
+usage and live texture references for frame-dependent results. Cached
 `FMeshDrawCommand` values borrow these resources directly and
 store non-owning `FMeshDrawShaderBindings`. Each pass owns its dynamic commands by value.
 The [scene cache](../Scene/GPUScene.md#cpu-dynamic-instancing) owns direct

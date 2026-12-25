@@ -264,7 +264,7 @@ completion independently of ID contents.
 
 Scene publication sets `InstanceSceneDataOffset` and the entry count on
 `FPrimitiveSceneInfo`. Ordinary sections read the base directly. Individual
-ISM draws resolve a stable source ID. Grouped ISM draws retain proxy-owned
+ISM draws resolve a stable source ID. Grouped ISM draws borrow the current publication's
 runs in relative GPUScene order. Each run must be nonempty and fit the
 published allocation. Direct assembly and culling add the base when consuming
 the run. Reallocation changes only the base. Missing or retired members fail
@@ -283,14 +283,15 @@ all allocations through graph use and releases them at scope exit.
 
 Instance setup emits direct IDs in final command order while counting base pass
 ranges. It repeats IDs for hardware instances and expands runs in source
-order. Picking emits IDs with its own accepted draws and uses individual
-instance selection.
+order. Picking uses direct instance ID setup through Instance Culling.
+It preserves native ISM ranges and disables merging across sources because
+the fragment token can differ between components.
 
 RDG draws select the ID list through the instance-culling static slot. Direct
 draws preserve `FirstInstance` for the geometry stream. Native draws without the
 slot use `FirstInstance` as the ID offset. Fragments needing object-space
 data receive a flat selected Instance ID; referenced custom channels can remain
-flat slot varyings. HitProxy retains its per-draw picking uniform.
+flat slot varyings. The picking request owns its per-component uniforms.
 
 ## CPU Dynamic Instancing
 
@@ -322,8 +323,9 @@ the renderer reuses a zero-body buffer. Forward geometry, sky, sorted
 translucency and water share the receiver view. GBuffer always enables the
 lighting flags, so it uses a separate buffer when the receiver is unlit.
 Each shadow cascade uses its caster view. Hit proxies use the picking view.
-Sky capture collects all six faces before queuing the shared GPUScene
-attribute update and per-face instance IDs in the capture graph. These
+Sky capture selects native ranges and uses ordered direct IDs per face.
+It collects all six faces before queuing the shared GPUScene attribute
+update and per-face instance IDs in the capture graph. These
 uploads precede the GPU timing interval. Each face binds its own view and
 shares the scene uniform buffer. The capture reports graph use once after
 execution. Environment filtering runs in a separate graph.
@@ -350,7 +352,7 @@ members to its reflected descriptor locations during preparation.
 Each `FVisibleMeshDrawCommand` records its own `PrimitiveIdBufferOffset`.
 Draws use the scene table declared by their pass. Instance culling and
 direct submission use the same pass resources, including fallback draws.
-HitProxy commands keep the picking ID in their draw-level fragment bindings.
+HitProxy commands describe a late fragment slot. Recording supplies the ID.
 The skydome submits a self-contained command with projection push constants.
 Pass processors finalize commands through a draw-list context. Scene or
 pass ownership keeps borrowed resources alive through recording.
@@ -578,9 +580,10 @@ publication and drawing. Direct, fallback and indirect draws must be recorded
 within the owning submission. Keeping a mesh pass alive does not extend the
 GPUScene allocation lifetime. Draws select their ID stream from the pass
 parameters. Dynamic visible entries borrow the command's binding value.
-Each receiver and shadow pass dispatches generation and ordering when its
-inputs are complete. The culling continuation depends on this task even
-for a single dynamic element. Destruction drains tasks before releasing inputs.
+Each pass dispatches generation and ordering when its inputs are complete.
+The culling continuation depends on this task even for a single dynamic
+element. Command builders record a source index. Only instance setup
+assigns the visible ID offset. Destruction drains tasks before releasing inputs.
 
 `FInstanceCullingContext::SetupDrawCommands` compacts admitted GPU groups in the
 visible array. Exactly one submission-info entry corresponds to each final command;
@@ -731,18 +734,16 @@ allocation. With inactive rows, persistent range resolution accepts only
 a nonempty group from the current publication. An individual ID must
 still resolve to an active GPUScene row.
 
-`BeginInitViews` passes `bEnableInstanceRanges` to providers for both
-Forward and deferred scene color. This defaults on. Turning it off supplies
-a per-row reference for providers that support both representations. Receiver collection and both parallel and render-thread
-directional shadow collection read that decision from the owning view.
-Each projection selects its own LOD. Before building batches the ISM proxy
-checks that every selected section is opaque or masked, indexed, non-water
-and single-instance with no independent instance streams. Both passes use
-this predicate with the current material fallback. A qualifying LOD with
-valid aggregate bounds emits one batch per nonempty winding. The first
-active row represents the group. WPO and masking still use each row's
-transform and payload. A provider that converts batches to submission-owned
-dynamic rows must disable ranges before it delegates to ISM collection.
+The receiver and directional casters select their own LOD from the shared
+publication. Each eligible opaque or masked section can select a dense range
+or immutable runs for either winding. Changing a parent transform updates
+world winding without republishing signed commands. The current material,
+geometry and instance streams determine fallback per section. Sorted
+translucency, water and picking expand active rows in authored order.
+Disabling `bEnableInstanceRanges` requests the same reference path on both
+scene color routes and their cascades. WPO and masking still read each row's
+transform and payload. Dynamic providers allocating fresh rows must disable
+ranges before delegating collection to ISM.
 
 Only GBuffer tests per-instance visibility. Forward can use indirect
 arguments without visibility tests. Ordinary shadow depth keeps

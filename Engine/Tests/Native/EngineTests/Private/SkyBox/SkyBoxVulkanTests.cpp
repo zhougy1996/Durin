@@ -24,6 +24,7 @@
 #include "Resources/RendererResourceCoordinator.h"
 #include "Actors/SkyLightActor.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include <glm/gtc/packing.hpp>
 #include "../../../SceneViewWarmup.h"
 #include "NativeAssetTestSupport.h"
@@ -1466,6 +1467,18 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     auto& OtherScene = static_cast<FScene&>(*OtherWorld->GetRenderScene());
     Testing::FSkyMeshFixture OtherSky;
     ASSERT_TRUE(OtherSky.Initialize(*OtherWorld));
+    // The second capture must consume both rows of one native range. Only the second surrounds the camera.
+    auto* LocalDome = OtherSky.Actor->GetStaticMeshComponent();
+    LocalDome->SetVisible(false);
+    auto* Domes = Cast<DInstancedStaticMeshComponent>(
+        OtherSky.Actor->AddInstanceComponent(DInstancedStaticMeshComponent::StaticClass(), "CaptureDomes"));
+    ASSERT_TRUE(Domes);
+    Domes->SetStaticMesh(LocalDome->GetStaticMesh());
+    ASSERT_TRUE(Domes->SetMaterial(OtherSky.Material));
+    const std::array<FStaticMeshRenderInstance, 2> Instances{{
+        {11, glm::translate(FMatrix(1), FVector3(10000, 0, 0)), {}}, {22, FMatrix(1), {}}}};
+    ASSERT_TRUE(Domes->SetRenderInstances(Instances));
+    Domes->RegisterComponent();
     OtherSky.SetRadianceColors({1,3,5},{1,3,5},{1,3,5},{0,0,0});
     auto* OtherLight=OtherWorld->SpawnActor<ASkyLightActor>("OtherLight")->GetSkyLightComponent();
     OtherLight->SetSource(ESkyLightSourceMode::CapturedSky,nullptr);

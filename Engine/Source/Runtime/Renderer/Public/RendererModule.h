@@ -22,7 +22,9 @@ namespace Durin
 		RENDERER_API auto SetPreparationSettings(const FRendererPreparationSettings& Settings) -> bool override;
 		RENDERER_API auto PrecacheMaterialPSOs(FMaterialPSOPrecacheParams Params) -> FMaterialPSOPrecacheRequestID override;
 		RENDERER_API auto ShutdownModule() -> void override;
+#if DURIN_WITH_EDITOR
 		RENDERER_API auto RenderHitProxies(FRHICommandListImmediate&, FSceneInterface*, const FHitProxyRenderRequest&) -> std::shared_ptr<const FHitProxyMap> override;
+#endif
 		RENDERER_API auto CreateScene() -> FScenePtr override;
 		RENDERER_API auto CreateScene(ERHIFeatureLevel FeatureLevel) -> FScenePtr override;
 		RENDERER_API auto BeginFrame_RenderThread(FRHICommandListImmediate& Commands) -> void override;

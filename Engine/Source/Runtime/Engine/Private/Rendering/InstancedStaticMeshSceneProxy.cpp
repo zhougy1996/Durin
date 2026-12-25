@@ -3,7 +3,7 @@
 #include "Materials/MaterialInterface.h"
 #include "InstanceUniformShaderParameters.h"
 #include "PrimitiveSceneShaderData.h"
-#include "Rendering/StaticMeshBatchCollection.h"
+#include "Rendering/MeshBatch.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "Threading/RunnableThread.h"
 
@@ -158,9 +158,21 @@ namespace Durin
 		InstanceSceneData.UpdateTransforms(GetLocalToWorld());
 	}
 
-	auto FInstancedStaticMeshSceneProxy::DrawStaticElements(FStaticPrimitiveDrawInterface*) const -> void
+	auto FInstancedStaticMeshSceneProxy::GetMeshElement(uint32 LODIndex, uint32 SectionIndex, FMeshBatch& Out) const -> bool
 	{
-		CheckRenderingThread();
+		if (!FStaticMeshSceneProxy::GetMeshElement(LODIndex, SectionIndex, Out)) return false;
+		Out.bFetchInstanceCountFromScene = true;
+		return true;
+	}
+
+	auto FInstancedStaticMeshSceneProxy::GetShadowMeshElement(uint32 LODIndex, FMeshBatch& Out) const -> bool
+	{
+		if (!FStaticMeshSceneProxy::GetShadowMeshElement(LODIndex, Out)) return false;
+		const auto& Sections = GetRenderData()->LODResources[LODIndex].GeometryRecord->GetElements();
+		if (!Out.GeometryRecord->GetElements().front().SupportsSceneInstanceRange()
+			|| !std::ranges::all_of(Sections, &FMeshGeometryElement::SupportsSceneInstanceRange)) return false;
+		Out.bFetchInstanceCountFromScene = true;
+		return true;
 	}
 
 	auto FInstancedStaticMeshSceneProxy::CanBeOccluded() const -> bool
@@ -169,65 +181,49 @@ namespace Durin
 		return typeid(*this) == typeid(FInstancedStaticMeshSceneProxy) && HasStableOpaqueDepth_RenderThread();
 	}
 
-	auto FInstancedStaticMeshSceneProxy::CollectMeshBatches(const FMeshCollectionContext& Context,
-		FMeshBatchCollector& Collector) const -> void
+	auto FInstancedStaticMeshSceneProxy::SubmitDynamicMeshElement(const FMeshCollectionContext& Context,
+		FDynamicMeshBatch Batch, FMeshBatchCollector& Collector) const -> void
 	{
-		const auto* RenderData = GetRenderData();
-		// Scene attachment supplies the parent transform for the first publication.
-		if (!RenderData || InstanceSceneData.World.empty()) return;
-		auto InstanceContext = Context;
+		// Explicitly dynamic providers can extend this proxy. Normal views select retained commands.
+		if (InstanceSceneData.World.empty()) return;
+		const auto& Groups = Context.InstanceGroups;
+		const auto SupportsRanges = [&] {
+			const auto* Proxy = Batch.PublishedMaterials.front();
+			if (!Proxy) return false;
+			const FMaterialRenderProxy* Selected = nullptr;
+			const auto& Material = Proxy->GetMaterialWithFallback(GetFeatureLevel(), Selected);
+			return Batch.GeometryRecord->GetElements()[Batch.SegmentIndex].SupportsSceneInstanceRangeFor(
+				Material.GetRenderingThreadProperties());
+		};
+		const bool Range = Context.bAllowInstanceRanges && (Groups || Context.bFetchInstanceCountFromScene)
+			&& Context.WorldBounds.bIsValid && SupportsRanges();
+		Batch.bFetchInstanceCountFromScene = Range && Context.bFetchInstanceCountFromScene;
 		const auto Collect = [&](size_t Index, std::shared_ptr<const FMeshInstanceRuns> Runs = {}) {
 			const auto& Instance = InstanceSceneData.Rows[Index];
 			const auto& World = InstanceSceneData.World[Index];
-			InstanceContext.BatchId = Instance.Id.Id;
-			InstanceContext.InstanceSceneDataId = Runs || InstanceContext.bFetchInstanceCountFromScene
-				? FPrimitiveInstanceId{} : Instance.Id;
-			InstanceContext.LocalToWorld = World.LocalToWorld;
-			InstanceContext.Winding = World.Winding;
-			if (!Runs && !InstanceContext.bFetchInstanceCountFromScene)
+			// Batch identity is collector-local. Stable row identity remains in InstanceSceneDataId.
+			Batch.BatchId = uint64(Batch.SegmentIndex) * InstanceSceneData.Rows.size() + Index;
+			Batch.InstanceSceneDataId = Range ? FPrimitiveInstanceId{} : Instance.Id;
+			Batch.InstanceRuns = std::move(Runs);
+			Batch.LocalToWorld = World.LocalToWorld;
+			Batch.Winding = World.Winding;
+			if (!Range)
 			{
-				InstanceContext.CustomInstanceData = Instance.CustomData;
-				InstanceContext.WorldBounds = World.Bounds;
+				Batch.CustomInstanceData = Instance.CustomData;
+				Batch.WorldBounds = World.Bounds;
 			}
-			CollectStaticMeshAssetBatches(*this, RenderData, InstanceContext, Collector, std::move(Runs));
+			Collector.Add(Batch);
 		};
-
-		const auto& Groups = Context.InstanceGroups;
-		if (Context.bAllowInstanceRanges && (Groups || Context.bFetchInstanceCountFromScene)
-			&& Context.PreparedLOD && Context.WorldBounds.bIsValid
-			&& Context.PreparedLOD->Selected < RenderData->LODResources.size())
+		if (!Range)
 		{
-			const auto& Geometry = RenderData->LODResources[Context.PreparedLOD->Selected].GeometryRecord;
-			// A range changes instance addressing only. Masked and WPO sections
-			// still select their own material shaders in each pass.
-			const auto SupportsRuns = [&](const auto& Section) {
-				if (!Section.SupportsSceneInstanceRange()) return false;
-				const auto* Proxy = GetMaterialRenderProxy(Section.MaterialSlotIndex);
-				if (!Proxy) return false;
-				const FMaterialRenderProxy* Selected = nullptr;
-				const auto& Material = Proxy->GetMaterialWithFallback(GetFeatureLevel(), Selected);
-				const auto Blend = Material.GetBlendMode();
-				return (Blend == EMaterialBlendMode::Opaque || Blend == EMaterialBlendMode::Masked)
-					&& Material.GetShadingModel() != EMaterialShadingModel::SingleLayerWater;
-			};
-			if (Geometry && std::ranges::all_of(Geometry->GetElements(), SupportsRuns))
-			{
-				if (Context.bFetchInstanceCountFromScene)
-				{
-					Collect(InstanceSceneData.Order.front());
-					return;
-				}
-				for (const auto& Group : *Groups)
-				{
-					if (!Group.NumInstances) continue;
-					const uint32 First = Group.FirstRelativeInstance;
-					Collect(InstanceSceneData.Order[First], std::shared_ptr<const FMeshInstanceRuns>(Groups, &Group));
-				}
-				return;
-			}
+			for (size_t Index = 0; Index < InstanceSceneData.Rows.size(); ++Index) Collect(Index);
 		}
-		InstanceContext.bFetchInstanceCountFromScene = false;
-		for (size_t Index = 0; Index < InstanceSceneData.Rows.size(); ++Index)
-			Collect(Index);
+		else if (Batch.bFetchInstanceCountFromScene) Collect(InstanceSceneData.Order.front());
+		else
+		{
+			for (const auto& Group : *Groups)
+				if (Group.NumInstances)
+					Collect(InstanceSceneData.Order[Group.FirstRelativeInstance], {Groups, &Group});
+		}
 	}
 }

@@ -1,6 +1,7 @@
 #include "Rendering/StaticMeshBatchPublication.h"
 #include "RenderingThread.h"
 #include "Rendering/PrimitiveSceneProxy.h"
+#include "Rendering/SplineMeshSceneProxy.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
@@ -234,8 +235,14 @@ namespace Durin
 		std::weak_ptr<FGPUScene> GPUScene;
 		uint64 Serial = 0;
 		std::array<size_t, 3> Sections{}, Triangles{};
-		size_t Candidates = 0, Accepted = 0, Fallbacks = 0, ProjectionFallbacks = 0;
-		size_t Hits = 0, Misses = 0, SkippedGBuffer = 0;
+		struct FGeometryCounts
+		{
+			size_t Candidates = 0, Accepted = 0, SkippedGBuffer = 0;
+		};
+		FGeometryCounts Local, Spline;
+		size_t SplineSections = 0, SplineTriangles = 0, SplineUpdates = 0;
+		size_t Fallbacks = 0, ProjectionFallbacks = 0;
+		size_t Hits = 0, Misses = 0;
 		uint64 LitMeshPassMask = 0;
 		uint32 Withheld = 0;
 	};
@@ -278,8 +285,10 @@ namespace Durin
 		for (auto& Range : CommandPackets)
 		{
 			const auto& P = *Range;
-			Stats.VisibleLocalCandidates += P.Candidates;
-			Stats.RejectedPrimitives += P.Candidates - P.Accepted;
+			Stats.VisibleLocalCandidates += P.Local.Candidates;
+			Stats.VisibleSplineCandidates += P.Spline.Candidates;
+			Stats.RejectedSplinePrimitives += P.Spline.Candidates - P.Spline.Accepted;
+			Stats.RejectedPrimitives += P.Local.Candidates - P.Local.Accepted + P.Spline.Candidates - P.Spline.Accepted;
 			Stats.ProjectedSizeFallbacks += P.ProjectionFallbacks;
 			Stats.ResourceFallbacks += P.Fallbacks;
 			Stats.SelectedSections += P.Sections[0] + P.Sections[1] + P.Sections[2];
@@ -290,7 +299,11 @@ namespace Durin
 			Stats.MaskedTriangles += P.Triangles[1];
 			Stats.TranslucentTriangles += P.Triangles[2];
 			View.LitMeshPassMask |= P.LitMeshPassMask;
-			Stats.PreparedLocalPrimitives += Range->Accepted;
+			Stats.PreparedLocalPrimitives += P.Local.Accepted;
+			Stats.PreparedSplinePrimitives += P.Spline.Accepted;
+			Stats.PreparedSplineSections += P.SplineSections;
+			Stats.PreparedSplineTriangles += P.SplineTriangles;
+			Stats.AcceptedSplineDynamicUpdates += P.SplineUpdates;
 			Stats.SelectedTriangles += Range->Triangles[0] + Range->Triangles[1] + Range->Triangles[2];
 			Stats.Withheld += Range->Withheld;
 			Stats.ResourcePreparationAttemptedDraws += Range->Hits + Range->Misses;
@@ -298,7 +311,8 @@ namespace Durin
 			Stats.ResourcePreparationRejectedDraws += Range->Misses;
 			Stats.PersistentCommandHits += Range->Hits;
 			Stats.PersistentCommandMisses += Range->Misses;
-			Stats.GBufferLocalSkippedDraws += Range->SkippedGBuffer;
+			Stats.GBufferLocalSkippedDraws += P.Local.SkippedGBuffer;
+			Stats.GBufferSplineSkippedDraws += P.Spline.SkippedGBuffer;
 			for (size_t Slot = 0; Slot < Range->Commands.size(); ++Slot)
 			{
 				auto& Selected = Range->Commands[Slot];
@@ -324,6 +338,7 @@ namespace Durin
 	static void PrepareMeshWork(const FPrimitiveSceneInfo& Info, const FSceneView& View,
 		FPrimitiveViewWork& Item, EMeshCollectionPurpose Purpose, bool AllowRanges, size_t& NumDynamic)
 	{
+		Item.bAllowInstanceRanges = AllowRanges;
 		const bool Force = View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0;
 		if (Item.Flags.bStaticRelevance && Info.GetStaticMeshes())
 			Item.ViewFact.SelectLOD(Info.GetStaticMeshes()->LODs, Force);
@@ -332,19 +347,19 @@ namespace Durin
 		{
 			if (!Item.ViewFact.LOD)
 				if (const auto LODs = Provider->GetParallelLODs(); !LODs.empty()) Item.ViewFact.SelectLOD(LODs, Force);
-			NumDynamic += GatherDynamicMeshElements(Info, View, Item, AllowRanges, Purpose);
+			NumDynamic += GatherDynamicMeshElements(Info, View, Item, Purpose);
 		}
 	}
 
 	static size_t FinishMeshCollection(const FPrimitiveSceneInfo& Info, const FSceneView& View,
-		FPrimitiveViewWork& Item, EMeshCollectionPurpose Purpose, bool AllowRanges)
+		FPrimitiveViewWork& Item, EMeshCollectionPurpose Purpose)
 	{
 		if (!Item.Flags.bDynamicRelevance || Item.Dynamic) return 0;
 		check(IsInRenderingThread());
 		if (!Item.ViewFact.LOD)
 			if (const auto LODs = Info.GetProxy().CaptureLODSelection_RenderThread())
 				Item.ViewFact.SelectLOD(*LODs, View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0);
-		return GatherDynamicMeshElements(Info, View, Item, AllowRanges, Purpose);
+		return GatherDynamicMeshElements(Info, View, Item, Purpose);
 	}
 
 	static void SelectStaticCommands(FDrawCommandRelevancePacket& Packet, const FPrimitiveSceneInfo& Info,
@@ -357,6 +372,8 @@ namespace Durin
 		const auto LOD = *Output.ViewFact.LOD;
 		const bool Deferred = View.Settings.Mode.UsesDeferredSceneColor();
 		const auto& Scene = *Info.GetScene();
+		const bool Spline = Info.GetKind() == EPrimitiveSceneProxyKind::SplineMesh;
+		auto& Counts = Spline ? Packet.Spline : Packet.Local;
 		const auto Before = Packet.Hits;
 		const auto MissesBefore = Packet.Misses;
 		using P = EMeshPipelinePass;
@@ -369,29 +386,29 @@ namespace Durin
 			{
 				const auto& Mesh = List.Meshes[Index];
 				if (Shadow ? !Mesh.CastShadow : !Mesh.bUseForMaterial) continue;
-				const auto Count = Mesh.bFetchInstanceCountFromScene ? Info.GetInstanceRangeCount(Mesh.Winding) : 1u;
-				if (!Count) continue;
 				const auto& Facts = Info.GetStaticMeshRelevance(Index);
+				const bool Expand = Facts.bRequiresIndividualRows || (Mesh.bFetchInstanceCountFromScene && !Output.bAllowInstanceRanges);
+				// Both signs describe one logical section. Ordered fallback visits authored rows once.
+				if (Expand && Mesh.Winding < 0) continue;
+				const auto Count = Expand ? Info.GetInstanceRangeCount(1) + Info.GetInstanceRangeCount(-1)
+					: Mesh.bFetchInstanceCountFromScene ? Info.GetInstanceRangeCount(Mesh.Winding) : 1u;
+				if (!Count) continue;
 				if (Capture && !Facts.bSky) continue;
 				const auto Pass = SelectMeshPassForView(Mode, Deferred, Facts.bSky, Facts.Metadata.BasePass, Facts.bWater);
 				const auto Destinations = MeshPassMask(Pass) |
 					(Pass == P::SingleLayerWater ? MeshPassMask(P::SingleLayerWaterDepth) : 0);
 				const bool RasterOverride = Mode == ERenderPreparationMode::Full && View.Settings.Mode.RasterMode != ERasterMode::Solid;
-				const auto* Bypass = Mode == ERenderPreparationMode::HitProxy ? "pick_bypass"
-					: !Facts.CanCache(Mesh) ? "batch_bypass" : RasterOverride ? "raster_bypass" : nullptr;
-				const auto Cached = Bypass ? 0 : Destinations & CachedPasses;
+				const auto Cached = !Expand && !RasterOverride && Facts.CanCache(Mesh) ? Destinations & CachedPasses : 0;
 				if (const auto Build = Destinations & ~Cached)
 				{
-					TraceMeshSelection(&View, Pass, Bypass ? Bypass : "pass_bypass");
 					Output.PublicationRevision = Info.GetStaticMeshCommandRevision();
-					Output.UncachedMeshes.push_back({Index, Build});
+					Output.UncachedMeshes.push_back({Index, Build, Expand});
 				}
 				if (!Cached) continue;
 
 				// Publication owns pending slots. Never rebuild a missing cached variant in the view.
 				if (!Info.NumInstanceSceneDataEntries || (!Mesh.bFetchInstanceCountFromScene && Info.bHasInactiveInstances))
 				{
-					TraceMeshSelection(&View, Pass, "unresolved_rows");
 					++Packet.Misses;
 					continue;
 				}
@@ -403,7 +420,6 @@ namespace Durin
 				const auto AddCommandsForMesh = [&](P Type) {
 					if (!(Cached & MeshPassMask(Type))) return false;
 					const auto Selected = Scene.SelectStaticCommand(Info, List, Index, Type);
-					TraceMeshSelection(&View, Type, Selected.Command ? "selected" : "empty_destination");
 					if (!Selected.Command)
 					{
 						if (!Shadow || Facts.Metadata.BasePass != EMeshBasePass::Translucent) ++Packet.Misses;
@@ -423,19 +439,22 @@ namespace Durin
 				++Packet.Hits;
 				// A partial water bypass accounts for the logical section in the frame build.
 				if (Cached != Destinations) continue;
-				Packet.SkippedGBuffer += !Shadow && Pass != P::GBuffer;
+				Counts.SkippedGBuffer += !Shadow && Pass != P::GBuffer;
 				if (Facts.bLit) Packet.LitMeshPassMask |= MeshPassMask(Pass);
 				const auto Bucket = static_cast<size_t>(Facts.Metadata.BasePass);
 				++Packet.Sections[Bucket];
-				Packet.Triangles[Bucket] += size_t(Facts.Triangles) * Count;
+				const auto Triangles = size_t(Facts.Triangles) * Count;
+				Packet.Triangles[Bucket] += Triangles;
+				if (Spline) { ++Packet.SplineSections; Packet.SplineTriangles += Triangles; }
 			}
 		}
 		if (!Found || Packet.Misses != MissesBefore) ++Packet.Withheld;
 		Output.bHasCachedCommands = Packet.Hits != Before;
 		if (!Output.Flags.bDynamicRelevance && Output.UncachedMeshes.empty())
 		{
-			++Packet.Candidates;
-			Packet.Accepted += Output.bHasCachedCommands;
+			if (Spline) Packet.SplineUpdates += Info.GetSplineMeshProxy().GetAcceptedDynamicUpdateCount();
+			++Counts.Candidates;
+			Counts.Accepted += Output.bHasCachedCommands;
 			Packet.Fallbacks += LOD.Selected != LOD.Requested;
 			Packet.ProjectionFallbacks += Output.ViewFact.Projected.Status != EProjectedScreenSizeStatus::Valid;
 		}
@@ -737,7 +756,7 @@ namespace Durin
 			for (const auto& Request : Range.BuildRequests)
 			{
 				Range.NumDynamicPrimitives += FinishMeshCollection(*Request.Info, *View, *Request.Relevance,
-					EMeshCollectionPurpose::Receiver, bAllowInstanceRanges);
+					EMeshCollectionPurpose::Receiver);
 			}
 		}
 
@@ -760,7 +779,7 @@ namespace Durin
 				if (!Range.BuildRequests.empty()) LastWithRequests = &Range;
 				NumRequests += Range.BuildRequests.size();
 				Result->NumDynamicPrimitives += Range.NumDynamicPrimitives;
-				if (Range.Packet && (Range.Packet->Candidates || Range.Packet->Hits || Range.Packet->Misses))
+				if (Range.Packet && (Range.Packet->Local.Candidates || Range.Packet->Spline.Candidates || Range.Packet->Hits || Range.Packet->Misses))
 					Result->CommandPackets.push_back(std::move(Range.Packet));
 			}
 			if (LastWithRequests && LastWithRequests->BuildRequests.size() == NumRequests)
@@ -889,7 +908,8 @@ namespace Durin
 		return Result;
 	}
 
-	auto GatherAuxiliaryView(const FScene& Scene, const FSceneView& View, ERenderPreparationMode Mode)
+	auto GatherAuxiliaryView(const FScene& Scene, const FSceneView& View, ERenderPreparationMode Mode,
+		Tasks::FTask Publication)
 		-> FSceneVisibilityResult
 	{
 		check(Mode == ERenderPreparationMode::SkyCapture || Mode == ERenderPreparationMode::HitProxy);
@@ -897,6 +917,8 @@ namespace Durin
 		auto Work = std::make_unique<FFrustumWork>();
 		Work->View = &View;
 		Work->Mode = Mode;
+		Work->Publication = std::move(Publication);
+		Work->bAllowInstanceRanges = true;
 		Work->InitView(Scene, ResolveMainViewCullingPolicy(View), Result);
 		Work->Launch(Scene.GetPrimitiveBounds().size() >= 1024 && IsTaskSchedulerRunning());
 		require(Work->FinalizeRelevance());
@@ -933,7 +955,7 @@ namespace Durin
 namespace Durin
 {
 	auto GatherDynamicMeshElements(const FPrimitiveSceneInfo& Info, const FSceneView& View,
-		FPrimitiveViewWork& Relevance, bool bAllowInstanceRanges, EMeshCollectionPurpose Purpose) -> size_t
+		FPrimitiveViewWork& Relevance, EMeshCollectionPurpose Purpose) -> size_t
 	{
 		FMeshBatchCollector Collector(Purpose);
 		FMeshCollectionContext Context;
@@ -955,7 +977,7 @@ namespace Durin
 		}
 		Context.bForceLOD0 = View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0;
 		Context.Purpose = Purpose;
-		Context.bAllowInstanceRanges = bAllowInstanceRanges;
+		Context.bAllowInstanceRanges = Relevance.bAllowInstanceRanges;
 		Context.InstanceGroups = Info.InstanceGroups;
 		Context.bFetchInstanceCountFromScene = Info.DenseInstanceWinding != 0;
 		Info.GetProxy().CollectMeshBatches(Context, Collector);
@@ -984,7 +1006,7 @@ namespace Durin
 			Builds.emplace_back(&Info, std::move(Item));
 	}
 
-	bool FShadowCasterPacket::AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection, bool bAllowInstanceRanges)
+	bool FShadowCasterPacket::AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection)
 	{
 		check(IsInRenderingThread());
 		if (!Members) return true;
@@ -996,7 +1018,7 @@ namespace Durin
 		if (Commands) Selection.CommandPackets.push_back(std::move(Commands));
 		for (auto& [Info, Item] : Builds)
 		{
-			Selection.NumDynamicPrimitives += FinishMeshCollection(*Info, View, Item, EMeshCollectionPurpose::Shadow, bAllowInstanceRanges);
+			Selection.NumDynamicPrimitives += FinishMeshCollection(*Info, View, Item, EMeshCollectionPurpose::Shadow);
 			Selection.BuildRequests.push_back({Info, &Item, Info->GetSceneInfoRef()});
 		}
 		return true;

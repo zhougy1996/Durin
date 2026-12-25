@@ -331,13 +331,4 @@ namespace Durin::RendererPrivate
 				bAllowDynamicInstancing, InstanceCount, Culling && Entry->GetPass() == Culling->GetPass() ? Culling : nullptr);
 		return true;
 	}
-
-	auto SetupMeshDrawCommands(FRDGBuilder& Graph,
-		FMeshDrawCommandPassSet& Resolved, const FGPUSceneDynamicContext& ExpectedContext,
-		bool bAllowDynamicInstancing, uint32 InstanceCount, std::shared_ptr<FInstanceCullingContext> Culling) -> bool
-	{
-		if (!Resolved.GPUSceneView.MatchesSubmission(ExpectedContext)) return false;
-		DispatchPassSetup(Resolved);
-		return DispatchInstanceSetup(Graph, Resolved, ExpectedContext, bAllowDynamicInstancing, InstanceCount, std::move(Culling));
-	}
 }

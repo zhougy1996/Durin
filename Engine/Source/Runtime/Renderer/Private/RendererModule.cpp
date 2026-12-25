@@ -8,6 +8,7 @@
 #include "Resources/RendererResources.h"
 #include "Renderers/GraphicsMinimalPipelineState.h"
 #include "Renderers/MaterialPSOPrecacheCollector.h"
+#include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RHICapabilities.h"
 #include "GBufferContract.h"
@@ -30,6 +31,7 @@ namespace Durin
 		auto GetSupportedSettings(FRendererPreparationSettings Settings) -> FRendererPreparationSettings
 		{
 			const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
+			if (!DURIN_WITH_EDITOR) Settings.bHitProxy = false;
 			if (Caps && !GBufferContract::IsSupported(Caps->MaxColorAttachments)) Settings.bHybrid = false;
 			return Settings;
 		}
@@ -63,6 +65,8 @@ namespace Durin
 			const auto& Previous = Resources.PreparationConfigRenderThread.Settings;
 			if (Previous.bForward != Config.Settings.bForward || Previous.bHybrid != Config.Settings.bHybrid)
 				FScene::InvalidateAllCachedMeshDrawCommands();
+			else if (Previous.bHitProxy != Config.Settings.bHitProxy)
+				FScene::InvalidateAllCachedMeshDrawCommands(RendererPrivate::MeshPassMask(RendererPrivate::EMeshPipelinePass::HitProxy));
 			Resources.PreparationConfigRenderThread = Config;
 			State->MaterialPSORequests.InvalidateOutdatedPreparationConfigs();
 			Resources.InvalidateViewStates_RenderThread(ESceneViewDiscontinuity::ManualInvalidation);

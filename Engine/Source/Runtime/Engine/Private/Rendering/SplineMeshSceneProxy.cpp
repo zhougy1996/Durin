@@ -1,7 +1,9 @@
 #include "Rendering/SplineMeshSceneProxy.h"
-#include "Rendering/StaticMeshBatchCollection.h"
+#include "Rendering/MeshBatch.h"
+#include "StaticMesh/StaticMeshResources.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "UniformBuffer.h"
+#include "Spline/SplineMeshDeformer.h"
 
 #include "Math/Operations.h"
 #include "Threading/RunnableThread.h"
@@ -43,6 +45,20 @@ namespace Durin
 		}
 	}
 
+	auto FSplineMeshSceneProxy::ComputeDeformationRaster(const FSplineMeshParams& Params) -> FMeshDeformationRasterState
+	{
+		FMeshDeformationRasterState State;
+		for (size_t Axis = 0; Axis < 2; ++Axis)
+		{
+			// Classify the actual scales sent to the vertex shader.
+			const float Start = static_cast<float>(Params.StartScale[Axis]);
+			const float End = static_cast<float>(Params.EndScale[Axis]);
+			State.bReverseCulling ^= Start < 0;
+			State.bOrientationChanging |= Start == 0 || End == 0 || (Start < 0) != (End < 0);
+		}
+		return State;
+	}
+
 	void FSplineMeshSceneProxy::CreateRenderThreadResources(FRHICommandListBase& Commands)
 	{
 		CheckRenderingThread();
@@ -54,43 +70,60 @@ namespace Durin
 		const FStaticMeshRenderData* InRenderData,
 		std::vector<FMaterialRenderProxy*> InMaterialProxies,
 		FSplineMeshRenderDynamicData InDynamicData)
-		: RenderData(InRenderData), Materials(std::move(InMaterialProxies)),
-		  DynamicData(std::move(InDynamicData))
+		: FStaticMeshSceneProxy(InRenderData, std::move(InMaterialProxies)),
+		  DynamicData(std::move(InDynamicData)),
+		  DeformationRaster(ComputeDeformationRaster(DynamicData.Params))
 	{
-	}
-
-	auto FSplineMeshSceneProxy::GetMaterialRenderProxy(uint32 SlotIndex) const
-		-> FMaterialRenderProxy*
-	{
-		return SlotIndex < Materials.size() ? Materials[SlotIndex] : nullptr;
 	}
 
 	auto FSplineMeshSceneProxy::UpdateDynamicData_RenderThread(
-		FRHICommandListBase& Commands, FSplineMeshRenderDynamicData InDynamicData) -> bool
+		FRHICommandListBase& Commands, FSplineMeshRenderDynamicData InDynamicData) -> ESplineMeshUpdate
 	{
 		CheckRenderingThread();
-		if (!InDynamicData.LocalBounds.bIsValid
+		if (!UniformBuffer || !InDynamicData.LocalBounds.bIsValid
 			|| !Math::IsFinite(InDynamicData.LocalBounds.Min)
-			|| !Math::IsFinite(InDynamicData.LocalBounds.Max)) return false;
-		if (!UniformBuffer) return false;
+			|| !Math::IsFinite(InDynamicData.LocalBounds.Max)
+			|| !FSplineMeshDeformer::Normalize(InDynamicData.Params, InDynamicData.Params))
+			return ESplineMeshUpdate::Rejected;
+
+		const auto* Previous = UniformBuffer->GetRHI();
 		UpdateSplineUniform(Commands, *UniformBuffer, InDynamicData.Params);
 		DynamicData = std::move(InDynamicData);
-		GeometryBindings.clear();
 		++AcceptedDynamicUpdateCount;
+		const auto Before = std::exchange(DeformationRaster, ComputeDeformationRaster(DynamicData.Params));
+		if (Previous != UniformBuffer->GetRHI())
+		{
+			GeometryBindings.clear();
+			return ESplineMeshUpdate::Binding;
+		}
+		return Before == DeformationRaster ? ESplineMeshUpdate::Parameters : ESplineMeshUpdate::Raster;
+	}
+
+	auto FSplineMeshSceneProxy::DrawStaticElements(FStaticPrimitiveDrawInterface* PDI) const -> void
+	{
+		GeometryBindings.clear();
+		FStaticMeshSceneProxy::DrawStaticElements(PDI);
+	}
+
+	auto FSplineMeshSceneProxy::BindSpline(uint32 LODIndex, FMeshBatch& Out) const -> bool
+	{
+		Out.GeometryRecord = ResolveGeometryRecord_RenderThread(LODIndex, *Out.GeometryRecord);
+		if (!Out.GeometryRecord) return false;
+		Out.Binding = Out.GeometryRecord->GetBinding();
+		Out.FactoryKey = Out.Binding->GetFactoryKey();
+		Out.LayoutKey = Out.Binding->GetLayoutKey();
+		Out.DeformationRaster = DeformationRaster;
 		return true;
 	}
 
-	auto FSplineMeshSceneProxy::CollectMeshBatches(const FMeshCollectionContext& Context,
-		FMeshBatchCollector& Collector) const -> void
+	auto FSplineMeshSceneProxy::GetMeshElement(uint32 LODIndex, uint32 SectionIndex, FMeshBatch& Out) const -> bool
 	{
-		CollectStaticMeshAssetBatches(*this, RenderData, Context, Collector);
+		return FStaticMeshSceneProxy::GetMeshElement(LODIndex, SectionIndex, Out) && BindSpline(LODIndex, Out);
 	}
 
-	auto FSplineMeshSceneProxy::CaptureLODSelection_RenderThread() const -> std::optional<FMeshLODSelectionSnapshot>
+	auto FSplineMeshSceneProxy::GetShadowMeshElement(uint32 LODIndex, FMeshBatch& Out) const -> bool
 	{
-		CheckRenderingThread();
-		return CaptureStaticMeshLODSelection(RenderData ? std::span<const FStaticMeshLODResources>(RenderData->LODResources)
-			: std::span<const FStaticMeshLODResources>{});
+		return FStaticMeshSceneProxy::GetShadowMeshElement(LODIndex, Out) && BindSpline(LODIndex, Out);
 	}
 
 	auto FSplineMeshSceneProxy::ResolveGeometryRecord_RenderThread(uint32 LODIndex,
@@ -98,6 +131,7 @@ namespace Durin
 		-> std::shared_ptr<const FMeshGeometryRecord>
 	{
 		CheckRenderingThread();
+		const auto* RenderData = GetRenderData();
 		check(RenderData && LODIndex < RenderData->LODResources.size());
 		GeometryBindings.resize(RenderData->LODResources.size());
 		auto& Cached = GeometryBindings[LODIndex];
@@ -108,8 +142,8 @@ namespace Durin
 		Binding->DeclarationElements = Geometry.GetBinding()->DeclarationElements;
 		Binding->Streams = Geometry.GetBinding()->Streams;
 		Binding->NumVertices = Geometry.GetBinding()->NumVertices;
-		Binding->DynamicData = DynamicData;
-		Binding->UniformBuffer = UniformBuffer;
+		if (!UniformBuffer || !UniformBuffer->GetRHI()) return {};
+		Binding->UniformBuffer = UniformBuffer->GetRHI();
 		auto Record = Geometry.WithBinding(std::move(Binding));
 		if (!Record) return {};
 		Cached = {Geometry.GetRecordId(), std::move(*Record)};

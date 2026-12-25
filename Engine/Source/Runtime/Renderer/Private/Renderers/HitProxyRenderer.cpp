@@ -1,4 +1,6 @@
 #include "RendererModule.h"
+#if DURIN_WITH_EDITOR
+#include "RHITextureReference.h"
 #include "Shader/MaterialShader.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/SceneVisibility.h"
@@ -74,6 +76,61 @@ namespace Durin
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FHitProxyPassParameters)
 
+		// Inspect live texture references even when selection reused a scene command.
+		bool UsesChangingTexture(const FMeshDrawShaderBindings& Bindings)
+		{
+			for (const auto& Parameter : Bindings.Parameters)
+			{
+				if (!IsUniformBufferResource(Parameter.Resource)) continue;
+				for (const auto& Resource : static_cast<FRHIUniformBuffer*>(Parameter.Resource)->GetResourceTable())
+				{
+					if (!Resource || Resource->GetResourceType() != ERHIResourceType::TextureReference) continue;
+					auto* Texture = static_cast<FRHITextureReference*>(Resource.GetReference())->GetReferencedTexture_RenderThread();
+					if (!Texture || EnumHasAnyFlags(Texture->GetFlags(), ETextureCreateFlags::RenderTargetable
+						| ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::Storage)) return true;
+				}
+			}
+			return false;
+		}
+
+		struct FHitProxyDrawBindings
+		{
+			struct FTarget
+			{
+				uint32 Token = 0;
+				FRHIUniformBufferRange Uniform;
+			};
+			std::unordered_map<uint64, FTarget> Targets;
+			std::vector<FRHIUniformBufferRange> Ranges;
+			bool bFrameDependent = false;
+
+			bool Prepare(FRHICommandListImmediate& Commands, const FParallelMeshDrawCommandPass& Pass, const FSceneView& View)
+			{
+				const auto Sources = Pass.GetInstances();
+				Ranges.resize(Sources.size());
+				for (const auto& Draw : Pass.GetMeshDrawCommands())
+				{
+					if (Draw.NumSourceDraws != 1 || Draw.FirstInstanceInput >= Sources.size()) return false;
+					const auto& Source = Sources[Draw.FirstInstanceInput];
+					// An unmapped primitive still writes depth with the background token.
+					auto& Target = Targets[Source.PrimitiveId];
+					if (!Target.Uniform.Buffer)
+					{
+						// Mesh positions are camera-relative.
+						struct FIdUniform { std::array<uint32, 4> Id; FVector4f ViewOrigin; };
+						const FIdUniform Id{{Target.Token, 0, 0, 0}, FVector4f(0.f)};
+						Target.Uniform = Commands.CreateUniformBufferRange(&Id, sizeof(Id));
+						if (!Target.Uniform.Buffer) return false;
+					}
+					Ranges[Draw.FirstInstanceInput] = Target.Uniform;
+					const auto& Mesh = *Draw.Command;
+					bFrameDependent = bFrameDependent || (View.MaterialTimeSeconds < 0 && Mesh.bUsesMaterialView)
+						|| UsesChangingTexture(Mesh.VertexBindings) || UsesChangingTexture(Mesh.FragmentBindings);
+				}
+				return true;
+			}
+		};
+
 		auto MakeHitProxyLayout() -> FRHIRenderTargetLayout
 		{
 			auto Layout = RenderTargetLayouts::MakeSceneTargets();
@@ -90,7 +147,6 @@ namespace Durin
 		check(IsInRenderingThread());
 		auto* Scene = static_cast<FScene*>(SceneInterface);
 		auto& Resources = State->Resources;
-		auto& SurfaceMaterials = Resources.SurfaceMaterials;
 		auto View = Request.View;
 		View.FeatureLevel = Scene ? Scene->GetFeatureLevel() : Resources.PreparationConfigRenderThread.FeatureLevel;
 		const auto Config = Resources.GetPreparationConfig_RenderThread(View.GetFeatureLevel());
@@ -98,25 +154,23 @@ namespace Durin
 		const uint64 Width = uint64(View.ViewRect.X) + View.ViewRect.Width;
 		const uint64 Height = uint64(View.ViewRect.Y) + View.ViewRect.Height;
 		if ((Request.bSceneGeometry && !Scene) || !View.ViewRect.Width || !View.ViewRect.Height || !FHitProxyMap::IsValidExtent(Width, Height) || Commands.IsInsideRenderPass()) { return {}; }
+		FHitProxyDrawBindings Picking;
+		for (const auto& Entry : Request.Primitives)
+		{
+			if (!Entry.Id || !Entry.PrimitiveId || !Picking.Targets.try_emplace(Entry.PrimitiveId, Entry.Id.Value).second) return {};
+		}
+		FRDGBuilder Graph;
 		FSceneVisibilityResult Visibility;
 		if (Request.bSceneGeometry)
 		{
-			SurfaceMaterials.UpdateDeferredMaterials(Commands);
-			Scene->UpdateSceneUniformBuffers(Commands);
-			Scene->UpdateAllPrimitiveSceneInfos();
-			Visibility = GatherAuxiliaryView(*Scene, View, ERenderPreparationMode::HitProxy);
-		}
-		FHitProxyPassBindings Picking;
-		for (const auto& Entry : Request.Primitives)
-		{
-			if (!Entry.Id || !Entry.PrimitiveId || !Picking.Ids.emplace(Entry.PrimitiveId, Entry.Id.Value).second) { return {}; }
+			auto Publication = Scene->UpdateAllPrimitiveSceneInfos(Graph, Resources);
+			Visibility = GatherAuxiliaryView(*Scene, View, ERenderPreparationMode::HitProxy, std::move(Publication));
 		}
 		FGPUSceneDynamicContext DynamicContext(Scene ? Scene->GPUScene : nullptr);
 		FMeshDrawCommandPassSet SceneData;
 		if (Request.bSceneGeometry && !Resources.StaticMeshRenderer.BuildMeshPasses(Commands, *Scene, View,
-			Visibility, DynamicContext, SceneData, ERenderPreparationMode::HitProxy, {}, &Picking)) return {};
+			Visibility, DynamicContext, SceneData, ERenderPreparationMode::HitProxy)) return {};
 		auto& CommandPass = SceneData.Get(EMeshPipelinePass::HitProxy);
-		const auto& DirectIds = Picking.DirectIds;
 		bool bReady = true;
 		if (Request.Overlays.size() > 65536) { return {}; }
 		TShaderMapRef<FHitProxyOverlayFragmentShader> OverlayFragment;
@@ -171,7 +225,6 @@ namespace Durin
 		const auto Depth = RHICreateTexture(FRHITextureCreateDesc::Create2D("HitProxyDepth", uint32(Width), uint32(Height), EPixelFormat::D32)
 			.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
 		if (!Color || !Depth) { return {}; }
-		FRDGBuilder Graph;
 		auto Pass = Graph.AllocParameters<FHitProxyPassParameters>();
 		Pass->View = CreateViewUniformBuffer(Graph, View, EMaterialViewMode::Unlit, Resources.GetWaterData(Graph, Scene));
 		if (!Pass->View.operator->()) return {};
@@ -187,29 +240,32 @@ namespace Durin
 			Graph.QueueBufferUpload(Buffer, 0, std::as_bytes(std::span(Vertices)));
 			Pass->OverlayVertices = {Buffer, 0, Bytes, ERDGUse::Read, ERHIAccess::VertexBufferRead};
 		}
-		if (!DirectIds.empty())
+		if (CommandPass.GetMaxNumDraws())
 		{
-			const auto IdBuffer = DynamicContext.UploadInstanceIds(Graph, DirectIds);
-			if (!IdBuffer || !DynamicContext.Upload(Graph))
+			if (!DynamicContext.Upload(Graph)) return {};
+			FSceneUniformBuffer SceneUniforms;
+			SceneUniforms.Set(DynamicContext.GetGPUScene());
+			Pass->InstanceCulling.Scene = SceneUniforms.GetBuffer(Graph);
+			// Keep native ranges but never merge sources with independently mapped tokens.
+			if (!DispatchInstanceSetup(Graph, SceneData, DynamicContext, false, Pass->InstanceCulling.Scene->GPUSceneNumAllocatedInstances)
+				|| !SceneData.UploadInstanceIds(Graph, EMeshPipelinePass::HitProxy, Pass->InstanceCulling)
+				|| !Picking.Prepare(Commands, CommandPass, View))
 			{
 				DynamicContext.RegisterGraphUse(Graph);
 				return {};
 			}
-			FSceneUniformBuffer SceneUniforms;
-			SceneUniforms.Set(DynamicContext.GetGPUScene());
-			Pass->InstanceCulling.Scene = SceneUniforms.GetBuffer(Graph);
-			Pass->InstanceCulling.SetDirectInstanceIds(Graph, IdBuffer);
 		}
 		FRDGRasterPassOptions Raster;
 		Raster.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 0.f);
 		Raster.DepthStencilClearValue = FClearValueBinding(SceneDepthFar, 0u);
 		Graph.AddRasterPass(RDG_EVENT_NAME("HitProxies"), Pass,
-			[Params = &Pass.Get(), &View, &CommandPass, &bReady, &OverlayPipelines, &OverlayOrder,
+			[Params = &Pass.Get(), &View, &CommandPass, &Picking, &bReady, &OverlayPipelines, &OverlayOrder,
 			 &Request, &OverlayIds, &OverlayFragment](FRHICommandListImmediate& Cmd) {
 				Cmd.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), 0.f, float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), 1.f);
 				for (const auto& Visible : CommandPass.GetMeshDrawCommands())
 				{
-					if (!Visible.SubmitDraw(Cmd, CommandPass.GetPipelineStateSet(), nullptr, {.PassParameters = &Params->InstanceCulling})) { bReady = false; return; }
+					if (!Visible.SubmitDraw(Cmd, CommandPass.GetPipelineStateSet(), nullptr, {.PassParameters = &Params->InstanceCulling,
+						.DrawUniform = &Picking.Ranges[Visible.FirstInstanceInput]})) { bReady = false; return; }
 				}
 				if (Params->OverlayVertices.Binding.GetBuffer())
 				{
@@ -269,7 +325,8 @@ namespace Durin::RendererPrivate
 		auto CreateHitProxyPSOCollector(ERHIFeatureLevel) -> std::unique_ptr<IPSOCollector>
 		{ return CreatePickingMeshPassProcessor(FPSOCollectorCreateManager::GetIndex(EShadingPath::Deferred, "HitProxy")); }
 		const FRegisterPSOCollectorCreateFunction RegisterHitProxyPSO(&CreateHitProxyPSOCollector, EShadingPath::Deferred, "HitProxy");
-		const FRegisterPassProcessorCreateFunction RegisterPickingMeshPass(&CreatePickingMeshPassProcessor, EShadingPath::Deferred, EMeshPipelinePass::HitProxy, EMeshPassFlags::None, RegisterHitProxyPSO.GetIndex());
+		const FRegisterPassProcessorCreateFunction RegisterPickingMeshPass(&CreatePickingMeshPassProcessor, EShadingPath::Deferred, EMeshPipelinePass::HitProxy, EMeshPassFlags::CachedMeshCommands, RegisterHitProxyPSO.GetIndex());
 
 	}
 }
+#endif

@@ -63,17 +63,24 @@ namespace Durin::RendererPrivate
 		return Result;
 	}
 
-	auto FMeshDrawShaderBindings::SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State) const -> bool
+	auto FMeshDrawShaderBindings::SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State,
+		const FRHIUniformBufferRange* DrawUniform) const -> bool
 	{
 		if (!Shader) return false;
 		if (State.Shader != Shader) { State.Shader = Shader; State.Parameters.clear(); }
 		State.Changed.clear();
-		for (const auto& Binding : StaticBindings)
+		for (const auto& Binding : LateBindings)
 		{
-			const auto& Uniform = Commands.GetStaticUniformBuffer(Binding.Slot).Uniform;
+			if (const auto* Draw = std::get_if<FDrawUniform>(&Binding.Source))
+			{
+				if (!DrawUniform || !DrawUniform->Buffer || !DrawUniform->Size || DrawUniform->Size < Draw->MinimumSize) return false;
+				continue;
+			}
+			const auto Slot = std::get<ERHIUniformBufferStaticSlot>(Binding.Source);
+			const auto& Uniform = Commands.GetStaticUniformBuffer(Slot).Uniform;
 			if (!Uniform) return false;
-			if ((Binding.Slot == ERHIUniformBufferStaticSlot::Scene || Binding.Slot == ERHIUniformBufferStaticSlot::SingleLayerWater)
-				&& Uniform->GetLayout().StaticSlot != Binding.Slot) return false;
+			if ((Slot == ERHIUniformBufferStaticSlot::Scene || Slot == ERHIUniformBufferStaticSlot::SingleLayerWater)
+				&& Uniform->GetLayout().StaticSlot != Slot) return false;
 		}
 
 		auto Bind = [&](const FRHIShaderParameterResource& Parameter) {
@@ -87,9 +94,16 @@ namespace Durin::RendererPrivate
 			if (Found == State.Parameters.end()) State.Parameters.push_back(Parameter); else *Found = Parameter;
 		};
 		for (const auto& Parameter : Parameters) Bind(Parameter);
-		for (const auto& Binding : StaticBindings)
+		for (const auto& Binding : LateBindings)
 		{
-			auto* Uniform = Commands.GetStaticUniformBuffer(Binding.Slot).Uniform.GetReference();
+			const auto* Slot = std::get_if<ERHIUniformBufferStaticSlot>(&Binding.Source);
+			if (!Slot)
+			{
+				Bind({DrawUniform->Buffer, Binding.SetIndex, Binding.BindingIndex, 0, Binding.Type,
+					DrawUniform->Offset, DrawUniform->Size});
+				continue;
+			}
+			auto* Uniform = Commands.GetStaticUniformBuffer(*Slot).Uniform.GetReference();
 			Bind({Uniform, Binding.SetIndex, Binding.BindingIndex, 0, Binding.Type, 0,
 				Binding.ResourceIndex == INDEX_NONE_U32 ? Uniform->GetSize() : 0, Binding.ResourceIndex});
 		}
@@ -98,7 +112,7 @@ namespace Durin::RendererPrivate
 	}
 	auto FMeshDrawShaderBindings::operator==(const FMeshDrawShaderBindings& Other) const -> bool
 	{
-		return Shader == Other.Shader && StaticBindings == Other.StaticBindings
+		return Shader == Other.Shader && LateBindings == Other.LateBindings
 			&& std::ranges::equal(Parameters, Other.Parameters, [](const auto& A, const auto& B) {
 			return A.Resource == B.Resource && A.SetIndex == B.SetIndex && A.BindingIndex == B.BindingIndex
 				&& A.ArrayElement == B.ArrayElement && A.Type == B.Type && A.Offset == B.Offset && A.Size == B.Size && A.ResourceIndex == B.ResourceIndex;
@@ -133,7 +147,7 @@ namespace Durin::RendererPrivate
 		Command.bFinalized = true;
 		require(!Pass.bFinalized);
 		Pass.VisibleMeshDrawCommands.push_back({.Command = &Command, .DepthBias = Command.DepthBias,
-			.PrimitiveIdBufferOffset = Input.InstanceIdOffset, .FirstInstanceInput = Input.FirstInstanceInput});
+			.FirstInstanceInput = Input.FirstInstanceInput});
 	}
 
 
@@ -211,7 +225,7 @@ namespace Durin::RendererPrivate
 			Commands.SetUniformBufferDynamicOffset(ERHIUniformBufferStaticSlot::InstanceCulling, SceneArgs.InstanceIdByteOffset);
 		}
 		if (!VertexBindings.SetOnCommandList(Commands, Cache.Vertex)) return false;
-		if (FragmentBindings && !FragmentBindings.SetOnCommandList(Commands, Cache.Fragment)) return false;
+		if (FragmentBindings && !FragmentBindings.SetOnCommandList(Commands, Cache.Fragment, SceneArgs.DrawUniform)) return false;
 		for (const auto& Stream : VertexStreams)
 		{
 			const auto Found = std::ranges::find(Cache.VertexStreams, Stream.StreamIndex, &FMeshDrawVertexStream::StreamIndex);
@@ -264,25 +278,32 @@ namespace Durin::RendererPrivate
 			&& !Map.MaterialModifiesMeshPosition();
 	}
 
+	// Cooked maps omit picking shaders even in an editor process. Never substitute a default for this case.
+	static auto AllowsMeshPass(EMeshPipelinePass Pass, const FMaterialShaderMap* Map) -> bool
+	{
+		return Pass != EMeshPipelinePass::HitProxy || !Map || Map->GetCompilationOutput().bIncludeEditorPasses;
+	}
+
 	auto FMeshPassProcessor::SelectPassMaterial(const FPassMaterial& Requested, const FPassMaterial* Fallback,
 		const FMeshVertexFactoryImplementation& Factory, ERHIFeatureLevel FeatureLevel,
 		bool bSupportsGBuffer, FMeshPassShaders& Shaders) const -> const FPassMaterial*
 	{
-		if (!IsMeshRelevant(Requested.Properties, {}, bSupportsGBuffer)) return nullptr;
-		// Admission returns the selected stages so each eligible candidate is queried once.
+		// The caller checked the source with its actual participation. Only a replacement needs filtering.
 		const auto TrySelect = [&](const FPassMaterial& Material) {
 			const auto& Program = Material.Map;
 			if (!Program || !Material.Complete || Program->GetCompilationOutput().Domain != EMaterialDomain::Surface
 				|| Program->GetCompilationOutput().FeatureLevel != FeatureLevel) return false;
 			return bool(PrepareShaders(Material.Properties, Factory, Program, Shaders));
 		};
-		if (Fallback && Requested.Map && CanUseDefaultForShadow(GetPass(), Requested.Properties, *Requested.Map)
-			&& TrySelect(*Fallback)) return Fallback;
+		const auto TryFallback = [&] {
+			return Fallback && IsMeshRelevant(Fallback->Properties, {}, bSupportsGBuffer) && TrySelect(*Fallback);
+		};
+		if (Requested.Map && CanUseDefaultForShadow(GetPass(), Requested.Properties, *Requested.Map)
+			&& TryFallback()) return Fallback;
 		if (TrySelect(Requested)) return &Requested;
 		// Never turn a masked or displaced caster into a solid silhouette.
-		if (!Fallback || (GetPass() == EMeshPipelinePass::ShadowDepth && Requested.Map)
-			|| !IsMeshRelevant(Fallback->Properties, {}, bSupportsGBuffer) || !TrySelect(*Fallback)) return nullptr;
-		return Fallback;
+		if (GetPass() == EMeshPipelinePass::ShadowDepth && Requested.Map) return nullptr;
+		return TryFallback() ? Fallback : nullptr;
 	}
 
 	auto FMeshPassProcessor::SelectMaterial(const FMaterial& Requested, const FMaterialRenderProxy*& InOutProxy,
@@ -295,6 +316,7 @@ namespace Durin::RendererPrivate
 				Material.IsRenderingThreadShaderMapComplete()};
 		};
 		const auto Input = Installed(Requested);
+		if (!AllowsMeshPass(GetPass(), Input.Map.get())) return nullptr;
 		const auto Default = Fallback && FallbackProxy && FallbackProxy != InOutProxy ? std::optional{Installed(*Fallback)} : std::nullopt;
 		const auto* Selected = SelectPassMaterial(Input, Default ? &*Default : nullptr, Factory, FeatureLevel, bSupportsGBuffer, Shaders);
 		if (!Selected) return nullptr;
@@ -331,8 +353,8 @@ namespace Durin::RendererPrivate
 		const auto& Pipeline = Input.ShaderBindings;
 		if (uint64(Input.ElementIndex) + std::bit_width(BatchElementMask) > Mesh.GetNumElements() || !Input.Binding || !Pipeline)
 		{ return FShaderCompletion::Failure("Mesh bindings require a valid element mask, factory binding and pipeline."); }
-		if ((bCached || Input.HitProxy.Buffer) && BatchElementMask != 1)
-			return FShaderCompletion::Failure("Static slots and picking IDs require one element.");
+		if (bCached && BatchElementMask != 1)
+			return FShaderCompletion::Failure("Static slots require one element.");
 		if (!Input.Binding->Declaration || (Mesh.GeometryRecord && Mesh.GeometryRecord->GetBinding().get() != Input.Binding))
 			return FShaderCompletion::Failure("Mesh command requires the vertex binding validated with its geometry.");
 		const auto Element = Mesh.GetElement(Input.ElementIndex + std::countr_zero(BatchElementMask));
@@ -347,7 +369,7 @@ namespace Durin::RendererPrivate
 			|| !MatchesSelection(Batch, Selection, Pipeline.MaterialShaders)
 			|| State.PrimitiveTopology != Description.Topology || State.FixedState() != Description.FixedState()
 			|| (Pass && Pass->GetPass() != Selection.Pass)
-			|| (bCached && (Input.StaticMeshIndex == INDEX_NONE_U32 || Input.HitProxy.Buffer)))
+			|| (bCached && Input.StaticMeshIndex == INDEX_NONE_U32))
 		{ return FShaderCompletion::Failure("Mesh command binding context does not match the selected pass and mesh batch."); }
 		const auto* Vertex = Pipeline.MaterialShaders.GetMeshShader(EShaderFrequency::Vertex);
 		const auto* Fragment = Pipeline.MaterialShaders.GetMeshShader(EShaderFrequency::Fragment);
@@ -358,6 +380,9 @@ namespace Durin::RendererPrivate
 		Shared.DebugData = {.VertexFactoryType = &Batch.Factory.GetType(), .PSOCollectorIndex = PSOCollectorIndex};
 #endif
 		Shared.bCached = bCached;
+#if DURIN_WITH_EDITOR
+		Shared.bUsesMaterialView = Pipeline.MaterialShaders.UsesMaterialView();
+#endif
 		const auto Raster = GetPass() == EMeshPipelinePass::ShadowDepth
 			? MakeShadowRasterizerState(Batch.PipelineState.Rasterizer) : Description.Rasterizer;
 		Shared.DepthBias = {Raster.DepthBiasConstantFactor, Raster.DepthBiasSlopeFactor, Raster.DepthBiasClamp};
@@ -371,7 +396,7 @@ namespace Durin::RendererPrivate
 		const auto& FragmentLayout = Fragment->GetMaterialBindingLayout();
 		if (!FragmentLayout.GetEntries().empty() && !PrepareCompiledSurfaceMaterial(State.FragmentShader,
 			FragmentLayout, Input.Material.Uniform,
-			{}, Input.HitProxy, {}, Input.Material.CollectionUniforms, Shared.FragmentBindings, ESurfaceBindingMode::MeshDrawCommand))
+			{}, {}, Input.Material.CollectionUniforms, Shared.FragmentBindings, ESurfaceBindingMode::MeshDrawCommand))
 			return FShaderCompletion::Failure("Mesh stable fragment binding collection failed.");
 
 		// Shared shader bindings apply to one material and one topology.
@@ -417,10 +442,7 @@ namespace Durin::RendererPrivate
 		if (Properties.BlendMode != Material.BlendMode || Properties.ShadingModel != Material.ShadingModel)
 			return std::unexpected("Mesh pass properties do not match the selected material.");
 		if (auto* Counts = GetMeshWorkCounts())
-		{
 			++Counts->ShaderSelections;
-			TraceMeshSelection(nullptr, GetPass(), "select_shaders");
-		}
 		const auto Pass = GetVertexFactoryPass();
 		const auto* Vertex = Factory.GetShaderType(Pass);
 		if (!Vertex || Vertex->GetFrequency() != EShaderFrequency::Vertex)
@@ -472,10 +494,7 @@ namespace Durin::RendererPrivate
 		const FMeshPassShaders& Shaders, FRHIVertexDeclaration* Declaration, FMeshPassShaderBindings& Out) const -> FShaderCompletion
 	{
 		if (auto* Counts = GetMeshWorkCounts())
-		{
 			++Counts->Pipelines;
-			TraceMeshSelection(nullptr, GetPass(), "prepare_pipeline");
-		}
 		FBoundShaders Bound;
 		auto Layout = ResolvePipelineShaders(Batch, Shaders, Declaration, Bound);
 		if (!Layout) return FShaderCompletion::Failure(std::move(Layout.error()));
@@ -662,9 +681,7 @@ namespace Durin::RendererPrivate
 		const auto Factory = Type ? FindMeshVertexFactory(Type->GetStableKey()) : nullptr;
 		if (!Factory || &Factory->GetType() != Type || !IsEnabled(Config)
 			|| !ShouldDrawBatch(Input.Material->GetEffectiveProperties(), *Factory, Params.Participation, true)) return {};
-		// Cooked maps omit picking shaders even when the renderer enables picking.
-		const auto& Map = Input.Material->GetGameThreadShaderMap();
-		if (GetPass() == EMeshPipelinePass::HitProxy && Map && !Map->GetCompilationOutput().bIncludeEditorPasses) return {};
+		if (!AllowsMeshPass(GetPass(), Input.Material->GetGameThreadShaderMap().get())) return {};
 		const auto Variants = GetPSOPrecacheVariants(Config, Params);
 		if (Variants.empty()) return {};
 
@@ -683,7 +700,6 @@ namespace Durin::RendererPrivate
 		if (!Selected) return std::unexpected("No compatible material shaders for the requested mesh pass.");
 		const auto& Properties = Selected->Properties;
 		const auto& Raster = GetPass() == EMeshPipelinePass::ShadowDepth ? Requested.Properties : Properties;
-		if (Selected != &Requested && !ShouldDrawBatch(Properties, *Factory, Params.Participation, true)) return {};
 		if (!GDynamicRHI || !IsTaskSchedulerRunning())
 			return std::unexpected("Mesh PSO collection requires RHI and the task scheduler.");
 		const auto Elements = VertexFactoryData.GetVertexElements();

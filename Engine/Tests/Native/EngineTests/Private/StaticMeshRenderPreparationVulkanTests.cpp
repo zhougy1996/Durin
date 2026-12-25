@@ -104,6 +104,8 @@
 #include "AssetRegistry/Scan.h"
 #include "DObject/DObjectGlobals.h"
 #include "Rendering/SplineMeshSceneProxy.h"
+#include "RenderResource.h"
+#include "UniformBuffer.h"
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "Rendering/MeshBatch.h"
@@ -660,10 +662,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SelectsPublishedAndGatheredSecti
 			EXPECT_EQ(Context.PreparedLOD->Selected, 0u);
 			FMeshBatchCollector All(Context.Purpose);
 			FStaticMeshSceneProxy::CollectMeshBatches(Context, All);
-			ASSERT_EQ(All.GetBatches().size(), 1u);
-			auto Batch = All.GetBatches().front();
-			Batch.SegmentIndex = 1;
-			Batch.PublishedMaterials = {GetMaterialRenderProxy(1)};
+			ASSERT_EQ(All.GetBatches().size(), 4u);
+			auto Batch = All.GetBatches()[1];
+			ASSERT_EQ(Batch.SegmentIndex, 1u);
 			EXPECT_EQ(Collector.Add(std::move(Batch)), EGeometrySubmissionOutcome::Submitted);
 		}
 	};
@@ -732,7 +733,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SelectsPublishedAndGatheredSecti
 		FShadowCasterPacket Packet;
 		Packet.AddPrimitive(Info, Eye, {}, 0, false);
 		FSceneVisibilityResult Selection;
-		ASSERT_TRUE(Packet.AppendToSelection(Eye, Selection, false));
+		ASSERT_TRUE(Packet.AppendToSelection(Eye, Selection));
 		ASSERT_EQ(Selection.BuildRequests.size(), 1u);
 		const auto& Work = *Selection.BuildRequests.front().Relevance;
 		ASSERT_EQ(Work.UncachedMeshes.size(), 1u);
@@ -749,34 +750,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, CachedRangesFollowLiveRowsAndRej
 {
 	using namespace Durin;
 	using namespace RendererPrivate;
-	struct FRangeProxy final : FInstancedStaticMeshSceneProxy
-	{
-		using FInstancedStaticMeshSceneProxy::FInstancedStaticMeshSceneProxy;
-		auto GetViewRelevance(const FSceneView& View) const -> FPrimitiveViewRelevance override
-		{ return FStaticMeshSceneProxy::GetViewRelevance(View); }
-
-		void DrawStaticElements(FStaticPrimitiveDrawInterface* PDI) const override
-		{
-			struct FSignedSection final : FStaticPrimitiveDrawInterface
-			{
-				FStaticPrimitiveDrawInterface* Target;
-				void DrawMesh(const FMeshBatch& Mesh, float Size, const FMaterialRenderProxy* Material) override
-				{
-					if (!Mesh.bUseForMaterial || Mesh.SegmentIndex != 0) return;
-					auto Range = Mesh;
-					Range.bFetchInstanceCountFromScene = true;
-					Range.CastShadow = true;
-					for (int8 Sign : std::array<int8, 2>{1, -1})
-					{
-						Range.Winding = Sign;
-						Target->DrawMesh(Range, Size, Material);
-					}
-				}
-			} Section;
-			Section.Target = PDI;
-			FStaticMeshSceneProxy::DrawStaticElements(&Section);
-		}
-	};
 	auto Data = MakeRenderData();
 	FReleaseMesh Release{*Data};
 	FSceneTestOwner Scene;
@@ -788,7 +761,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, CachedRangesFollowLiveRowsAndRej
 	const FStaticMeshRenderInstance A{10, FMatrix(1.0), {}}, B{20, FMatrix(1.0), {}};
 	const FStaticMeshRenderInstance Mirror{15, Math::ScaleMatrix(FVector3(-1, 1, 1)), {}};
 	const FStaticMeshRenderInstance Inactive{40, Math::ScaleMatrix(FVector3(1e-40, 1e20, 1e20)), {}};
-	auto Proxy = std::make_unique<FRangeProxy>(Data.get(), MakeMixedGeometryMaterials(),
+	auto Proxy = std::make_unique<FInstancedStaticMeshSceneProxy>(Data.get(), MakeMixedGeometryMaterials(),
 		FStaticMeshRenderInstances::TryCreate(std::array{A}).value());
 	FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, Id, std::move(Proxy), FMatrix(1.0));
 	FSceneViewInitOptions View;
@@ -808,7 +781,15 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, CachedRangesFollowLiveRowsAndRej
 		EnqueueRenderCommand("InspectLiveRange", [&](FRHICommandListImmediate&) {
 			const auto& Info = *Scene->GetPrimitiveSceneInfos().front();
 			const auto& List = *Info.GetStaticMeshes();
-			ASSERT_EQ(List.Meshes.size(), 2u);
+			ASSERT_EQ(List.Meshes.size(), 8u);
+			for (uint32 Index = 0; Index < List.Meshes.size(); ++Index)
+			{
+				const auto& Mesh = List.Meshes[Index];
+				EXPECT_EQ(Mesh.Winding, Index % 2 ? -1 : 1);
+				EXPECT_EQ(Mesh.SegmentIndex, Index / 2);
+				EXPECT_TRUE(Mesh.CastShadow);
+				EXPECT_EQ(Info.GetStaticMeshRelevance(Index).CanCache(Mesh), Mesh.SegmentIndex != 2);
+			}
 			const auto Base = Info.InstanceSceneDataOffset;
 			const bool First = !Published[0];
 			if (First)
@@ -860,7 +841,15 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, CachedRangesFollowLiveRowsAndRej
 				Tasks.LaunchVisibilityTasks(*Scene, {&Eye, 1}, true);
 				ASSERT_TRUE(Tasks.FinishLightVisibility());
 				ASSERT_TRUE(Tasks.ProcessRenderThreadTasks(0));
-				EXPECT_TRUE(Eye.Logical.Visibility.BuildRequests.empty());
+				const auto& Requests = Eye.Logical.Visibility.BuildRequests;
+				ASSERT_EQ(Requests.size(), Expected.empty() ? 0u : 1u);
+				if (!Expected.empty())
+				{
+					const auto& Uncached = Requests.front().Relevance->UncachedMeshes;
+					ASSERT_EQ(Uncached.size(), 1u);
+					EXPECT_TRUE(Uncached.front().bExpandRows);
+					EXPECT_EQ(List.Meshes[Uncached.front().MeshIndex].SegmentIndex, 2u);
+				}
 			};
 			FGPUSceneDynamicContext Submission(Scene->GPUScene);
 			if (First)
@@ -873,7 +862,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, CachedRangesFollowLiveRowsAndRej
 			{
 				EXPECT_NE(Base, InitialBase);
 				FSceneVisibilityResult OldSelection;
-				EXPECT_FALSE(OldShadow.AppendToSelection(Stale, OldSelection, true));
+				EXPECT_FALSE(OldShadow.AppendToSelection(Stale, OldSelection));
 				FMeshDrawCommandPassSet Rejected;
 				Stale.Logical.Visibility.NumDynamicPrimitives = 1;
 				EXPECT_FALSE(Stale.Logical.Visibility.AppendStaticCommands(*Scene, Submission, Rejected));
@@ -889,6 +878,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, CachedRangesFollowLiveRowsAndRej
 			for (const auto& Instance : Pass.GetInstances())
 			{
 				EXPECT_FALSE(Instance.Metadata.bSupportsDynamicInstancing);
+				if (Instance.SectionId != Info.GetStaticMeshRelevance(0).SectionId) continue;
 				EXPECT_EQ(Instance.SceneData.InstanceId, Base);
 				if (Instance.SceneData.Runs && !Pinned.Runs) Pinned = Instance.SceneData;
 				Instance.SceneData.ForEachInstanceRange([&](uint32 Start, uint32 Count) {
@@ -906,12 +896,95 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, CachedRangesFollowLiveRowsAndRej
 		Check(std::move(Expected));
 	};
 	Update({A, Mirror, B, Inactive}, {0, 2, 1});
+	Scene->UpdatePrimitiveTransform(Id, Mirror.LocalToPrimitive);
+	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(*Scene);
+	Check({1, 0, 2});
+	Scene->UpdatePrimitiveTransform(Id, FMatrix(1.0));
 	Update({Inactive}, {});
 	Update({}, {});
 	Update({B, A}, {0, 1});
 	ASSERT_TRUE(Pinned.Runs);
 	EXPECT_EQ(Pinned.GetInstanceCountOverride(), 2u);
 	EXPECT_EQ(Pinned.Runs->NumRuns, 2u);
+	const std::weak_ptr<const FMeshInstanceRuns> OldRuns = Pinned.Runs;
+	Pinned = {};
+	EXPECT_TRUE(OldRuns.expired());
+
+	// Replacing the mixed materials with compatible opaque slots enables one unified depth record.
+	auto* Opaque = MakeMaterial(EMaterialBlendMode::Opaque);
+	auto Replacement = std::make_unique<FInstancedStaticMeshSceneProxy>(Data.get(), std::vector(4, Opaque),
+		FStaticMeshRenderInstances::TryCreate(std::array{A, Mirror}).value());
+	ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, Id, std::move(Replacement), FMatrix(1.0)));
+	Scene->UpdatePrimitiveVisibility(Id, false);
+	uint64 UnifiedRevision = 0;
+	std::weak_ptr<const FMeshInstanceGroups> LastGroups;
+	std::unordered_set<const FMeshDrawCommand*> Slots;
+	const auto VerifyUnified = [&](bool Visible, bool Rebuilt) {
+		ASSERT_EQ(RenderPreparedGeometryView(Rendering->GetRenderer(), *Scene, View, Target, {}), ERenderViewResult::Success);
+		EnqueueRenderCommand("VerifyUnifiedISM", [&](FRHICommandListImmediate&) {
+			const auto& Info = *Scene->GetPrimitiveSceneInfos().front();
+			EXPECT_EQ(Info.IsVisible(), Visible);
+			if (Rebuilt) EXPECT_GT(Info.GetStaticMeshCommandRevision(), UnifiedRevision);
+			else EXPECT_EQ(Info.GetStaticMeshCommandRevision(), UnifiedRevision);
+			UnifiedRevision = Info.GetStaticMeshCommandRevision();
+			ASSERT_TRUE(Info.GetStaticMeshes());
+			const auto& List = *Info.GetStaticMeshes();
+			ASSERT_EQ(List.Meshes.size(), 10u);
+			LastGroups = Info.InstanceGroups;
+			std::unordered_set<const FMeshDrawCommand*> Current;
+			for (uint32 Index = 0; Index < List.Meshes.size(); ++Index)
+			{
+				const auto& Mesh = List.Meshes[Index];
+				const bool Depth = Index < 2;
+				EXPECT_EQ(Mesh.CastShadow, Depth);
+				EXPECT_EQ(Mesh.bUseForMaterial, !Depth);
+				EXPECT_EQ(Mesh.Winding, Index % 2 ? -1 : 1);
+				EXPECT_EQ(Mesh.GeometryRecord == Data->LODResources[0].ShadowGeometryRecord, Depth);
+				EXPECT_EQ(bool(Scene->SelectStaticCommand(Info, List, Index, EMeshPipelinePass::ShadowDepth).Command), Depth);
+				EXPECT_EQ(bool(Scene->SelectStaticCommand(Info, List, Index, EMeshPipelinePass::Forward).Command), !Depth);
+				for (size_t Slot = 0; Slot < MeshPassSlotCount; ++Slot)
+					if (const auto* Draw = Scene->SelectStaticCommand(Info, List, Index, static_cast<EMeshPipelinePass>(Slot)).Command)
+						Current.insert(Draw);
+			}
+			ASSERT_FALSE(Current.empty());
+			if (Slots.empty()) Slots = Current;
+			else EXPECT_EQ(Current, Slots);
+		});
+		FlushRenderingCommands();
+	};
+	VerifyUnified(false, true);
+	Scene->UpdatePrimitiveVisibility(Id, true);
+	VerifyUnified(true, false);
+	// Row count changes and repeated material rebuilds must reuse the same paged command slots.
+	for (uint32 Count : {64u, 256u, 64u, 256u})
+	{
+		std::vector<FStaticMeshRenderInstance> Rows;
+		for (uint32 Index = 0; Index < Count; ++Index)
+			Rows.push_back({Index + 1, Index % 2 ? Mirror.LocalToPrimitive : A.LocalToPrimitive, {}});
+		const auto PreviousGroups = LastGroups;
+		ASSERT_FALSE(PreviousGroups.expired());
+		Scene->UpdatePrimitiveInstances(Id, FStaticMeshRenderInstances::TryCreate(Rows).value());
+		VerifyUnified(true, false);
+		EXPECT_TRUE(PreviousGroups.expired());
+		EnqueueRenderCommand("InvalidateISMSource", [&](FRHICommandListImmediate&) {
+			Scene->UpdateStaticDrawListsForMaterials(std::array{Opaque});
+		});
+		VerifyUnified(true, true);
+	}
+	EnqueueRenderCommand("StreamISMGeometry", [&](FRHICommandListImmediate&) {
+		Data->SetLODReady_RenderThread(0, false);
+		EXPECT_FALSE(Scene->GetPrimitiveSceneInfos().front()->GetStaticMeshes());
+		Data->SetLODReady_RenderThread(0, true);
+	});
+	VerifyUnified(true, true);
+	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, Id);
+	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(*Scene);
+	EXPECT_TRUE(LastGroups.expired());
+	EnqueueRenderCommand("CheckISMRetirement", [&](FRHICommandListImmediate&) {
+		EXPECT_TRUE(Scene->GetPrimitiveSceneInfos().empty());
+		Scene->ResetCachedMeshDrawCommands(); // Requires empty direct storage and zero bucket references.
+	});
+	FlushRenderingCommands();
 }
 
 TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeometryAndFactory)
@@ -921,9 +994,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 	const auto Local = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
 	const auto Spline = RendererPrivate::FindMeshVertexFactory(FSplineMeshBatchBinding{}.GetFactoryKey());
 	ASSERT_TRUE(Local && Spline);
-	EXPECT_TRUE(Local->SupportsCachingMeshDrawCommands());
-	EXPECT_FALSE(Spline->SupportsCachingMeshDrawCommands());
-	EXPECT_FALSE(FQualificationFactory{}.SupportsCachingMeshDrawCommands());
+	EXPECT_TRUE(Local->SupportsCachingMeshDrawCommands(FStaticMeshBatchBinding{}));
+	EXPECT_FALSE(Spline->SupportsCachingMeshDrawCommands(FSplineMeshBatchBinding{}));
+	EXPECT_FALSE(FQualificationFactory{}.SupportsCachingMeshDrawCommands(FStaticMeshBatchBinding{}));
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 
@@ -1503,6 +1576,192 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ReplacementRetiresOldResourcesAn
 	FlushRenderingCommands();
 }
 
+TEST_F(FStaticMeshRenderPreparationVulkanTests, SplineCommandsFollowRasterAndRetainTheirUniformAcrossDeformation)
+{
+	using namespace Durin;
+	using namespace Durin::Tests;
+	using namespace RendererPrivate;
+	struct FDynamicSpline final : FSplineMeshSceneProxy
+	{
+		using FSplineMeshSceneProxy::FSplineMeshSceneProxy;
+		auto GetViewRelevance(const FSceneView& View) const -> FPrimitiveViewRelevance override
+		{
+			return FPrimitiveSceneProxy::GetViewRelevance(View);
+		}
+	};
+
+	auto Data = MakeRenderData();
+	Data->LODResources[0].Sections.resize(1);
+	Data->RecalculateBounds();
+	FReleaseMesh Release{*Data};
+	EnqueueRenderCommand("InitSplineCache", [&](FRHICommandListImmediate& Commands) {
+		ASSERT_TRUE(Data->InitResources(Commands));
+	});
+	FlushRenderingCommands();
+	auto* Material = MakeMaterial(EMaterialBlendMode::Opaque);
+	const std::vector<FMaterialRenderProxy*> Materials{Material};
+	const FPrimitiveComponentId Id(872);
+	FSplineMeshRenderDynamicData Shape;
+	Shape.Params.StartPosition = {-1, 0, 0};
+	Shape.Params.EndPosition = {1, 0, 0};
+	Shape.Params.StartTangent = Shape.Params.EndTangent = {2, 0, 0};
+	Shape.Params.SourceForwardMin = -1;
+	Shape.Params.SourceForwardMax = 1;
+	Shape.LocalBounds = Data->LocalBounds;
+	auto World = Math::ScaleMatrix(FVector3(0.65));
+	World[3][2] = 0.5;
+	FSceneTestOwner Cached, Dynamic;
+	FSceneInterfaceTestAccess::AddPrimitiveProxy(*Cached, Id, std::make_unique<FSplineMeshSceneProxy>(Data.get(), Materials, Shape), World);
+	FSceneInterfaceTestAccess::AddPrimitiveProxy(*Dynamic, Id, std::make_unique<FDynamicSpline>(Data.get(), Materials, Shape), World);
+	for (auto* Scene : {Cached.Get(), Dynamic.Get()})
+		ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, FLightComponentId(1),
+			FDirectionalLightSceneData{.Direction = {0, 0, -1}, .Intensity = 3}), nullptr);
+
+	auto& Renderer = Rendering->GetRenderer();
+	FSceneViewInitOptions View;
+	View.UnconstrainedViewRect.Width = View.UnconstrainedViewRect.Height = 96;
+	SetUnitOrthoCamera(View);
+	View.Settings.Mode.RenderMode = ERenderMode::Lit;
+	View.Settings.DirectionalShadow.MaxCascadeCount = 1;
+	View.Settings.DirectionalShadow.Resolution = FSceneViewDirectionalShadowSettings::MinimumResolution;
+	const auto Target = FRHITextureCreateDesc::Create2D("SplineCache", 96, 96, EPixelFormat::SRGBA8_UNORM)
+		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
+	uint64 Revision = 0;
+	std::shared_ptr<const FStaticMeshBatchList> Published;
+	TRefCountPtr<FRHIUniformBuffer> Uniform;
+	FByteBuffer PreviousDepth, PreviousShadow;
+	const auto Compare = [&](bool Rebuild, bool Republish = false) {
+		std::array<FByteBuffer, 2> Colors, Depths, Shadows;
+		for (size_t I = 0; I < 2; ++I)
+		{
+			FPassCapture Reads;
+			CaptureFirstShadowCascade(Reads, Shadows[I]);
+			// Wireframe uses Forward and has no GBuffer completion callback.
+			Reads.TextureCaptures.push_back({"Scene.Depth", 0, true,
+				[&](FRDGBuilder& Graph, const FRDGTextureParameter& Depth, uint32) {
+					AddDepthReadbackPass(Graph, Depth.Texture, Depths[I]);
+				}});
+			static FViewRenderTelemetry Stats;
+			Stats = {};
+			ASSERT_EQ(RenderPreparedGeometryView(Renderer, I ? *Dynamic : *Cached, View, Target, [] {
+				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Stats = Value; });
+			}, [&](FRHICommandListImmediate& Commands, FRHITexture* Texture) {
+				ReadGeometryTexture(Commands, Texture, Colors[I]);
+			}, {.Readbacks = &Reads, .bCaptureFirstReadyFrame = true}), ERenderViewResult::Success);
+			const bool FrameBuild = I || View.Settings.Mode.RasterMode == ERasterMode::Wireframe;
+			EXPECT_EQ(Stats.StaticMesh.PersistentCommandHits, FrameBuild ? 0u : 1u);
+			EXPECT_EQ(Stats.StaticMesh.ReceiverDynamicBuilds, FrameBuild ? 1u : 0u);
+			EXPECT_EQ(Stats.DirectionalShadow.ShadowPersistentCommandHits, I ? 0u : 1u);
+			EXPECT_EQ(Stats.DirectionalShadow.ShadowDynamicBuilds, I);
+			EXPECT_EQ(Stats.SplineMesh.PreparedSplineMeshPrimitives, 1u);
+			EXPECT_EQ(Stats.SplineMesh.PreparedSplineMeshSections, 1u);
+		}
+		ASSERT_FALSE(Shadows[0].empty());
+		ASSERT_FALSE(Depths[0].empty());
+		EXPECT_EQ(Colors[0], Colors[1]);
+		EXPECT_EQ(Depths[0], Depths[1]);
+		EXPECT_EQ(Shadows[0], Shadows[1]);
+		PreviousDepth = std::move(Depths[0]);
+		PreviousShadow = std::move(Shadows[0]);
+		EnqueueRenderCommand("CheckSplineGeneration", [&](FRHICommandListImmediate&) {
+			const auto& Info = *Cached->GetPrimitiveSceneInfos().front();
+			const auto& List = Info.GetStaticMeshes();
+			ASSERT_TRUE(List);
+			if (Published) EXPECT_EQ(Published != List, Republish);
+			Published = List;
+			if (Rebuild) EXPECT_GT(Info.GetStaticMeshCommandRevision(), Revision);
+			else EXPECT_EQ(Info.GetStaticMeshCommandRevision(), Revision);
+			Revision = Info.GetStaticMeshCommandRevision();
+			size_t Receivers = 0, Casters = 0;
+			for (uint32 Index = 0; Index < List->Meshes.size(); ++Index)
+			{
+				const auto& Mesh = List->Meshes[Index];
+				ASSERT_TRUE(Mesh.IsCacheEligible());
+				const auto* Binding = dynamic_cast<const FSplineMeshBatchBinding*>(Mesh.Binding.get());
+				ASSERT_TRUE(Binding && Binding->UniformBuffer);
+				if (!Uniform) Uniform = Binding->UniformBuffer;
+				EXPECT_EQ(Uniform.GetReference(), Binding->UniformBuffer.GetReference());
+				Receivers += !!Cached->SelectStaticCommand(Info, *List, Index, EMeshPipelinePass::GBuffer).Command;
+				Casters += !!Cached->SelectStaticCommand(Info, *List, Index, EMeshPipelinePass::ShadowDepth).Command;
+			}
+			EXPECT_EQ(Receivers, 1u);
+			EXPECT_EQ(Casters, 1u);
+		});
+		FlushRenderingCommands();
+	};
+	Compare(true);
+	const auto Straight = PreviousDepth;
+	const auto StraightShadow = PreviousShadow;
+	const auto Update = [&](double Start, double End, bool Rebuild) {
+		SCOPED_TRACE(std::format("scale {} to {}", Start, End));
+		Shape.Params.StartScale.x = Start;
+		Shape.Params.EndScale.x = End;
+		for (auto* Scene : {Cached.Get(), Dynamic.Get()}) Scene->UpdateSplineMeshDynamicData(Id, Shape);
+		Compare(Rebuild);
+	};
+	Update(1, 0.5, false);
+	EXPECT_NE(PreviousDepth, Straight);
+	EXPECT_NE(PreviousShadow, StraightShadow);
+	Update(1, 0.75, false);
+	Update(-1, -1, true);
+	Update(-1, 0, true);
+	Update(-1, 1, false);
+	Update(1, 1, true);
+	EXPECT_EQ(PreviousDepth, Straight);
+	EXPECT_EQ(PreviousShadow, StraightShadow);
+	View.Settings.Mode.RasterMode = ERasterMode::Wireframe;
+	Compare(false);
+	View.Settings.Mode.RasterMode = ERasterMode::Solid;
+	EnqueueRenderCommand("ReloadSplineMaterial", [&](FRHICommandListImmediate&) {
+		Cached->UpdateStaticDrawListsForMaterials(std::array{Material});
+	});
+	// Material changes may alter unified shadow eligibility.
+	Compare(true, true);
+	EnqueueRenderCommand("StreamSplineLOD", [&](FRHICommandListImmediate&) {
+		Data->SetLODReady_RenderThread(0, false);
+		EXPECT_FALSE(Cached->GetPrimitiveSceneInfos().front()->GetStaticMeshes());
+		Data->SetLODReady_RenderThread(0, true);
+	});
+	Compare(true, true);
+
+	// Lose only this proxy's backing resource. The old published list still pins it.
+	EnqueueRenderCommand("ReleaseSplineUniform", [&](FRHICommandListImmediate&) {
+		FUniformBuffer* Source = nullptr;
+		VisitInitializedRenderResources([&](FRenderResource& Resource) {
+			if (auto* Buffer = dynamic_cast<FUniformBuffer*>(&Resource); Buffer && Buffer->GetRHI() == Uniform.GetReference())
+				Source = Buffer;
+		});
+		ASSERT_TRUE(Source);
+		Source->ReleaseResource();
+	});
+	FlushRenderingCommands();
+	const auto PreviousUniform = std::exchange(Uniform, {});
+	Cached->UpdateSplineMeshDynamicData(Id, Shape);
+	Compare(true, true);
+	EXPECT_NE(PreviousUniform.GetReference(), Uniform.GetReference());
+
+	using FDeferred = FCachedPassMeshDrawListContextDeferred;
+	FDeferred::FContexts Delayed;
+	const auto Config = Renderer.GetSceneRenderPreparationConfig(Cached->GetFeatureLevel());
+	EnqueueRenderCommand("CaptureSplineBeforeRemoval", [&](FRHICommandListImmediate&) {
+		Delayed = FDeferred::Capture(*Cached, Cached->GetPrimitiveSceneInfos(), Config);
+	});
+	FlushRenderingCommands();
+	ASSERT_EQ(Delayed.size(), 1u);
+	Published.reset();
+	Uniform = nullptr;
+	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Cached, Id);
+	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(*Cached);
+	std::jthread Worker([&] { EXPECT_GT(Delayed.front().Build(), 0u); });
+	Worker.join();
+	EnqueueRenderCommand("RejectRemovedSpline", [&](FRHICommandListImmediate&) {
+		FDeferred::DeferredFinalizeMeshDrawCommands(Delayed, *Cached);
+		EXPECT_TRUE(Cached->GetPrimitiveSceneInfos().empty());
+		Cached->ResetCachedMeshDrawCommands();
+	});
+	FlushRenderingCommands();
+}
+
 TEST_F(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransformsInPixelsAndNormalMapping)
 {
 	using namespace Durin;
@@ -1738,7 +1997,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 						EXPECT_FALSE(Renderer.RenderHitProxies(Commands, &Scene, Invalid));
 					}
 					const auto Before = Scene.GPUScene->GetStatistics();
-					SameFrameMap = Renderer.RenderHitProxies(Commands, &Scene, Request);
+					auto Remapped = Request;
+					std::swap(Remapped.Primitives[0].Id, Remapped.Primitives[1].Id);
+					SameFrameMap = Renderer.RenderHitProxies(Commands, &Scene, Remapped);
 					if (LastMap && SameFrameMap)
 					{
 						const auto After = Scene.GPUScene->GetStatistics();
@@ -1771,6 +2032,43 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	EXPECT_NE(SameFrameMap, InitialMap);
 	FHitProxyPixel SameFramePixel;
 	ASSERT_TRUE(SameFrameMap->ReadPixel(32, 32, SameFramePixel));
+	EXPECT_EQ(SameFramePixel.Id.Value, 17u);
+	FPrimitiveSceneInfoRef Retired;
+	const RendererPrivate::FMeshDrawCommand* SharedCommand = nullptr;
+	uint64 Revision = 0;
+	const auto InspectPicking = [&] {
+		EnqueueRenderCommand("InspectCachedPicking", [&](FRHICommandListImmediate&) {
+			const auto& Infos = Scene.GetPrimitiveSceneInfos();
+			ASSERT_EQ(Infos.size(), 2u);
+			for (auto* Info : Infos)
+			{
+				const auto& List = Info->GetStaticMeshes();
+				ASSERT_TRUE(List);
+				const auto Selected = Scene.SelectStaticCommand(*Info, *List, 0, RendererPrivate::EMeshPipelinePass::HitProxy);
+				ASSERT_TRUE(Selected.Command && Selected.Command->bCached);
+				if (!SharedCommand) SharedCommand = Selected.Command;
+				EXPECT_EQ(Selected.Command, SharedCommand);
+				if (Info->GetId().Value == 501)
+				{
+					if (!Retired.IsSceneBound())
+					{
+						Retired = Info->GetSceneInfoRef();
+						Revision = Info->GetStaticMeshCommandRevision();
+					}
+					EXPECT_EQ(Info->GetStaticMeshCommandRevision(), Revision);
+				}
+			}
+		});
+		FlushRenderingCommands();
+	};
+	InspectPicking();
+	Request.Primitives.erase(Request.Primitives.begin());
+	EXPECT_EQ(CaptureCenter(), 0u); // The unmapped front surface still occludes 502.
+	Request.Primitives.push_back({501, {93}});
+	EXPECT_EQ(CaptureCenter(), 93u);
+	Request.Primitives = {{501, {0xabcdef12}}, {502, {17}}};
+	InspectPicking();
+	ASSERT_TRUE(InitialMap->ReadPixel(32, 32, SameFramePixel));
 	EXPECT_EQ(SameFramePixel.Id.Value, 0xabcdef12u);
 	Request.View.ViewRect.Width = Request.View.ViewRect.Height = 32;
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
@@ -1810,28 +2108,31 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 			FStaticMeshRenderInstances::TryCreate(Rows).value()), FMatrix(1.0));
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
 	EnqueueRenderCommand("CheckMixedInstanceSubmission", [&](FRHICommandListImmediate& Commands) {
+		EXPECT_FALSE(Retired.Resolve());
 		const auto& Infos = Scene.GetPrimitiveSceneInfos();
 		const auto Found = std::ranges::find_if(Infos, [](const auto* Info) { return Info->GetId() == FPrimitiveComponentId(501); });
 		ASSERT_NE(Found, Infos.end());
 		FShadowCasterPacket Packet;
 		Packet.AddPrimitive(**Found, Request.View, ComputeProjectedScreenSize(Request.View, (*Found)->GetWorldBounds()), 0, true);
 		FSceneVisibilityResult Selection;
-		ASSERT_TRUE(Packet.AppendToSelection(Request.View, Selection, true));
+		ASSERT_TRUE(Packet.AppendToSelection(Request.View, Selection));
 		ASSERT_EQ(Selection.BuildRequests.size(), 1u);
 		const auto& Item = *Selection.BuildRequests.front().Relevance;
 		ASSERT_TRUE(Item.ViewFact.LOD);
-		ASSERT_TRUE(Item.Dynamic);
+		EXPECT_FALSE(Item.Dynamic);
 		ASSERT_TRUE((*Found)->bHasInactiveInstances);
-		ASSERT_EQ(Item.Dynamic->Batches.size(), 1u);
+		ASSERT_EQ(Item.UncachedMeshes.size(), 1u);
 		FGPUSceneDynamicContext Submission(Scene.GPUScene);
 		FGPUSceneView Bound;
 		ASSERT_TRUE(Bound.Bind(Submission, Scene.GPUScene->GetPersistentRevision()));
-		const auto& Batch = Item.Dynamic->Batches.front();
-		ASSERT_TRUE(Batch.InstanceRuns);
+		const auto& Batch = (*Found)->GetStaticMeshes()->Meshes.at(Item.UncachedMeshes.front().MeshIndex);
+		EXPECT_FALSE(Batch.InstanceRuns);
 		EXPECT_FALSE(Batch.InstanceSceneDataId.IsValid());
-		EXPECT_FALSE(Batch.bFetchInstanceCountFromScene);
-		EXPECT_EQ(Bound.GetPersistentInstance(**Found, Batch).value().GetInstanceCountOverride(), 1u);
-		EXPECT_EQ(Bound.GetPersistentInstance(**Found, {.bFetchInstanceCountFromScene = true}).value().Runs, Batch.InstanceRuns);
+		EXPECT_TRUE(Batch.bFetchInstanceCountFromScene);
+		const auto Data = Bound.GetPersistentInstance(**Found, Batch);
+		ASSERT_TRUE(Data);
+		EXPECT_EQ(Data->GetInstanceCountOverride(), 1u);
+		EXPECT_TRUE(Data->Runs);
 		EXPECT_EQ(Bound.GetPersistentInstance(**Found, {.InstanceSceneDataId = {9}}), std::unexpected(EInstanceSelectionError::Empty));
 		auto Owner = FMeshInstanceGroups::Create<1>(1u, std::array{1u, 0u}, [](uint32) {
 			return FMeshInstanceRunPage(std::array{1u, 0u}, [](uint32, auto Slice) { Slice.front() = {1, 1}; });
@@ -1900,6 +2201,22 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(501),
 		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxy*>{Masked->GetRenderProxy()}), FMatrix(1.0));
 	EXPECT_EQ(CaptureCenter(), 17u); // Masked-out fragments reveal the far surface.
+	// The same cached mask reads live material time. Only explicit time permits map reuse.
+	auto* Time = NewObject<DMaterialExpressionTime>(Masked, "PickTime");
+	Time->Id = FGuid::NewGuid();
+	Outputs.Get(EMaterialProperty::MP_OpacityMask) = {Time};
+	ASSERT_TRUE(Masked->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Time}, Outputs));
+	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Masked);
+	Request.View.MaterialTimeSeconds = 0;
+	EXPECT_EQ(CaptureCenter(), 17u);
+	ASSERT_TRUE(LastMap);
+	EXPECT_FALSE(LastMap->bFrameDependent);
+	Request.View.MaterialTimeSeconds = 1;
+	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
+	Request.View.MaterialTimeSeconds = -1;
+	CaptureCenter();
+	ASSERT_TRUE(LastMap);
+	EXPECT_TRUE(LastMap->bFrameDependent);
 	FSplineMeshRenderDynamicData Spline;
 	Spline.Params.SourceForwardMax = 5.0;
 	Spline.LocalBounds = Data->LocalBounds;
@@ -1917,6 +2234,23 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
 	FHitProxyPixel RetiredPixel;
 	ASSERT_TRUE(BeforeInvalidMap->ReadPixel(32, 32, RetiredPixel));
+	EXPECT_EQ(RetiredPixel.Id.Value, 0xabcdef12u);
+	struct FDynamicPickProxy final : FStaticMeshSceneProxy
+	{
+		using FStaticMeshSceneProxy::FStaticMeshSceneProxy;
+		auto GetViewRelevance(const FSceneView& View) const -> FPrimitiveViewRelevance override
+		{
+			return FPrimitiveSceneProxy::GetViewRelevance(View);
+		}
+	};
+	FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(501),
+		std::make_unique<FDynamicPickProxy>(Data.get(), std::vector<FMaterialRenderProxy*>{Material}), FMatrix(1.0));
+	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
+	FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, FPrimitiveComponentId(501));
+	EXPECT_EQ(CaptureCenter(), 17u);
+	Owner.Reset();
+	FlushRenderingCommands();
+	ASSERT_TRUE(InitialMap->ReadPixel(32, 32, RetiredPixel));
 	EXPECT_EQ(RetiredPixel.Id.Value, 0xabcdef12u);
 }
 
@@ -2022,7 +2356,7 @@ static void VerifyCasterUpdates(Durin::FStaticMeshRenderData& Data, Durin::FMate
 			{
 				ASSERT_EQ(Packet.Builds.size(), 1u);
 				FSceneVisibilityResult Selection;
-				ASSERT_TRUE(Packet.AppendToSelection(View, Selection, true));
+				ASSERT_TRUE(Packet.AppendToSelection(View, Selection));
 				ASSERT_EQ(Selection.BuildRequests.size(), 1u);
 				const auto& Request = Selection.BuildRequests.front();
 				ASSERT_EQ(Request.Relevance, &Packet.Builds.front().second);
@@ -2145,6 +2479,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 		}
 		return Count;
 	};
+	uint64 RemovalSerial = 0;
+	const FMeshDrawCommand* ForwardCommand = nullptr;
 	const auto RenderHidden = [&]() -> size_t {
 		size_t Count = 0;
 		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {},
@@ -2152,6 +2488,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 				EXPECT_FALSE(Scene->GetPrimitiveSceneInfos().front()->IsVisible());
 				EXPECT_EQ(ObservedProxy->Submissions, ExpectedSubmissions);
 				Count = CountSelectedCommands();
+				RemovalSerial = Scene->GetCachedMeshDrawCommandRemovalSerial();
+				const auto& Owner = *Scene->GetPrimitiveSceneInfos().front();
+				ForwardCommand = Scene->SelectStaticCommand(Owner, *Owner.GetStaticMeshes(), 0, RendererPrivate::EMeshPipelinePass::Forward).Command;
 				EXPECT_TRUE(Scene->UpdateStaticMeshes().empty());
 			});
 		EXPECT_EQ(Result, ERenderViewResult::Success);
@@ -2167,7 +2506,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 		FlushRenderingCommands();
 	};
 	// A complete generated map publishes all hidden LODs in the first update.
-	constexpr size_t PerLOD = 3;
+	constexpr size_t PerLOD = 4; // Forward, GBuffer, shadow and editor picking.
 	const size_t TwoLODs = 2 * PerLOD;
 	// Inspect one family before the normal helper can retry pending view resources.
 	EnqueueRenderCommand("InspectColdHiddenLODs", [&](FRHICommandListImmediate& Commands) {
@@ -2370,7 +2709,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 			ASSERT_TRUE(Packet.Builds.empty());
 			ASSERT_TRUE(Packet.Commands);
 			FSceneVisibilityResult Selection;
-			ASSERT_TRUE(Packet.AppendToSelection(View, Selection, true));
+			ASSERT_TRUE(Packet.AppendToSelection(View, Selection));
 			Selection.PersistentRevision = Scene->GPUScene->GetPersistentRevision();
 			const uint32 LOD = Extent == 2.0 ? 0u : 2u;
 			FMeshDrawCommandPassSet Output;
@@ -2396,7 +2735,20 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 	Settings.bHybrid = false;
 	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
 	const auto ForwardOnly = RenderHidden();
-	EXPECT_EQ(ForwardOnly, 4u);
+	EXPECT_EQ(ForwardOnly, 6u);
+	const auto BeforePickingToggle = RemovalSerial;
+	const auto* Preserved = ForwardCommand;
+	ASSERT_NE(Preserved, nullptr);
+	Settings.bHitProxy = false;
+	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
+	EXPECT_EQ(RenderHidden(), 4u);
+	EXPECT_EQ(RemovalSerial, BeforePickingToggle + 2);
+	EXPECT_EQ(ForwardCommand, Preserved);
+	Settings.bHitProxy = true;
+	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
+	EXPECT_EQ(RenderHidden(), ForwardOnly);
+	EXPECT_EQ(RemovalSerial, BeforePickingToggle + 2);
+	EXPECT_EQ(ForwardCommand, Preserved);
 	EXPECT_LT(ForwardOnly, Restored);
 	ASSERT_TRUE(Renderer.SetPreparationSettings(OriginalSettings));
 	EXPECT_EQ(RenderHidden(), Restored);
@@ -2444,6 +2796,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 				Check(EMeshPipelinePass::ShadowDepth, ERHIDepthCompareOp::Less);
 				Check(EMeshPipelinePass::Forward, ERHIDepthCompareOp::GreaterOrEqual);
 				Check(EMeshPipelinePass::GBuffer, ERHIDepthCompareOp::GreaterOrEqual);
+				Check(EMeshPipelinePass::HitProxy, ERHIDepthCompareOp::GreaterOrEqual);
 			}
 		}
 	});
@@ -2464,7 +2817,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 		ASSERT_TRUE(Packet.Commands);
 		ASSERT_TRUE(Packet.Builds.empty());
 		FSceneVisibilityResult Selection;
-		ASSERT_TRUE(Packet.AppendToSelection(View, Selection, true));
+		ASSERT_TRUE(Packet.AppendToSelection(View, Selection));
 		// Matching revision numbers cannot make another scene's command addresses valid.
 		Selection.PersistentRevision = OtherScene->GPUScene->GetPersistentRevision();
 		FMeshDrawCommandPassSet Foreign;
@@ -2913,7 +3266,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					const auto Data = SceneData.GetPersistentInstance(*Source, Mesh).value();
                     ASSERT_TRUE(Data.HasInstanceId());
                     std::vector<uint32> DirectIds(Element.Draw.InstanceCount, Data.InstanceId);
-                    Input.InstanceIdOffset = 0;
 					const FMeshDrawCommand* Cached = nullptr;
 					const FMeshDrawCommand *DynamicA = nullptr, *DynamicB = nullptr;
 					FParallelMeshDrawCommandPass PassA(EMeshPipelinePass::ShadowDepth), PassB(EMeshPipelinePass::ShadowDepth);
@@ -3058,7 +3410,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 						Plain.Elements.push_back({.ElementId = Element.ElementId, .Draw = Range, .Vertices = Element.Vertices,
 							.MaterialRenderProxy = const_cast<FMaterialRenderProxy*>(Proxy)});
 						FMeshDrawCommandBuildInput PlainInput{Binding.get(), Plain, LowProgram.get(), Pipeline, PassMaterial};
-						PlainInput.InstanceIdOffset = Input.InstanceIdOffset;
 						ASSERT_TRUE(PassProcessor.BuildMeshDrawCommands(ShadowBatch, PlainInput));
 					}
 					const auto& NonIndexed = *NonIndexedPass.GetMeshDrawCommands().front().Command;

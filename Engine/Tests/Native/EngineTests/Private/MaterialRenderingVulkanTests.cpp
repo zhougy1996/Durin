@@ -1131,7 +1131,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				EXPECT_EQ(Native.GBuffer, Direct.GBuffer);
 				EXPECT_EQ(Native.Shadow, Direct.Shadow);
 				const auto& T = Native.Telemetry;
-				EXPECT_EQ(T.StaticMesh.ReceiverDynamicBuilds, 1u);
+				EXPECT_EQ(T.StaticMesh.ReceiverDynamicBuilds, 0u);
+				EXPECT_EQ(T.StaticMesh.PersistentCommandHits, 1u);
 				EXPECT_EQ(T.StaticMesh.NativeDrawSubmissions, 1u);
 				const bool Deferred = Mode == ERenderMode::Lit;
 				EXPECT_EQ(Deferred ? T.GBuffer.GPUCullingIndirectDraws : T.Forward.GPUCullingIndirectDraws, Indirect ? 1u : 0u);
@@ -1150,7 +1151,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				EXPECT_EQ(DirectStats.Shadow.DrawCalls, 64u);
 			}
 			Render(Instanced.Get(), true, Mode, Grouped);
-			EXPECT_EQ(Grouped.Telemetry.StaticMesh.PersistentCommandHits, 0u);
+			EXPECT_EQ(Grouped.Telemetry.StaticMesh.PersistentCommandHits, 1u);
 			EXPECT_EQ(Direct.Pixels, Baseline.Pixels);
 			EXPECT_EQ(Direct.Pixels, Grouped.Pixels);
 			ASSERT_FALSE(Direct.Pixels.empty());
@@ -1171,7 +1172,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				ASSERT_GT(CountShadowPixels(Direct.Shadow), 0u);
 				// Both collectors publish one source before pass-local draw setup.
 				EXPECT_EQ(Grouped.Telemetry.StaticMesh.PreparedStaticMeshSections, 1u);
-				EXPECT_EQ(Grouped.Telemetry.DirectionalShadow.ShadowDynamicBuilds, 1u);
+				EXPECT_EQ(Grouped.Telemetry.DirectionalShadow.ShadowDynamicBuilds, 0u);
+				EXPECT_EQ(Grouped.Telemetry.DirectionalShadow.ShadowPersistentCommandHits, 1u);
 				EXPECT_EQ(Grouped.Telemetry.ShadowDepth.GPUCullingCommands, 1u);
 				EXPECT_EQ(Grouped.Telemetry.DirectionalShadow.ShadowPreparedTriangles, Direct.Telemetry.DirectionalShadow.ShadowPreparedTriangles);
 				EXPECT_EQ(Grouped.Telemetry.GBuffer.GPUCullingGroups, 1u);
@@ -1310,6 +1312,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			public:
 				using FInstancedStaticMeshSceneProxy::FInstancedStaticMeshSceneProxy;
 				auto DrawStaticElements(FStaticPrimitiveDrawInterface*) const -> void override {}
+				auto GetViewRelevance(const FSceneView& View) const -> FPrimitiveViewRelevance override
+				{ return FPrimitiveSceneProxy::GetViewRelevance(View); }
                 bool bDynamicSceneData = false;
 				auto CollectMeshBatches(const FMeshCollectionContext& Context, FMeshBatchCollector& Collector) const -> void override
 				{
@@ -1345,7 +1349,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 					const auto* Info = CustomScene->GetPrimitiveSceneInfos().front();
 					EXPECT_FALSE(Info->GetStaticMeshes());
 					FPrimitiveViewWork Item;
-					EXPECT_EQ(GatherDynamicMeshElements(*Info, FSceneView{}, Item, false), 1u);
+					Item.bAllowInstanceRanges = false;
+					EXPECT_EQ(GatherDynamicMeshElements(*Info, FSceneView{}, Item), 1u);
 					ASSERT_TRUE(Item.Dynamic);
 					ASSERT_EQ(Item.Dynamic->Batches.size(), 1u);
 					EXPECT_EQ(Item.Dynamic->Batches.front().PrimitiveIdMode, EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData);
@@ -1779,7 +1784,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                     const auto& Individual = Expanded.Telemetry.DirectionalShadow;
                     EXPECT_GT(Ranges.ShadowPreparedTriangles, 0u);
                     EXPECT_EQ(Ranges.ShadowPreparedTriangles, Individual.ShadowPreparedTriangles);
-                    EXPECT_EQ(Ranges.ShadowDynamicBuilds * 5, Individual.ShadowDynamicBuilds);
+                    EXPECT_EQ(Ranges.ShadowDynamicBuilds, 0u);
+                    EXPECT_EQ(Ranges.ShadowPersistentCommandHits * 5, Individual.ShadowDynamicBuilds);
                     EXPECT_GT(Grouped.Telemetry.ShadowDepth.GPUCullingCommands, 0u);
                     EXPECT_EQ(Expanded.Telemetry.ShadowDepth.GPUCullingCommands, 0u);
                 }
@@ -2050,7 +2056,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		EXPECT_EQ(SparseDirect.Pixels, ExpandedSparse.Pixels);
 		EXPECT_EQ(SparseDirect.GBuffer, ExpandedSparse.GBuffer);
 		EXPECT_EQ(SparseDirect.Shadow, ExpandedSparse.Shadow);
-		EXPECT_EQ(SparseDirect.Telemetry.StaticMesh.ReceiverDynamicBuilds, 2u);
+		EXPECT_EQ(SparseDirect.Telemetry.StaticMesh.ReceiverDynamicBuilds, 0u);
+		EXPECT_EQ(SparseDirect.Telemetry.StaticMesh.PersistentCommandHits, 2u);
 		bIndirectDraws = true;
 		Render(Instanced.Get(), true, ERenderMode::Lit, GroupedSparse);
 		ObserveCoverage("sparse", Instanced.Get(), ERenderMode::Lit, true, GroupedSparse);
@@ -2060,7 +2067,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		EXPECT_EQ(ExpandedSparse.Telemetry.StaticMesh.PreparedStaticMeshSections, 48u);
 		EXPECT_EQ(GroupedSparse.Telemetry.StaticMesh.PreparedStaticMeshSections, 2u);
 		EXPECT_EQ(GroupedSparse.Telemetry.GBuffer.GPUCullingCandidates, 48u);
-		EXPECT_EQ(GroupedSparse.Telemetry.DirectionalShadow.ShadowDynamicBuilds, 2u);
+		EXPECT_EQ(GroupedSparse.Telemetry.DirectionalShadow.ShadowDynamicBuilds, 0u);
+		EXPECT_EQ(GroupedSparse.Telemetry.DirectionalShadow.ShadowPersistentCommandHits, 2u);
 		EXPECT_EQ(GroupedSparse.Telemetry.ShadowDepth.GPUCullingCommands, 2u);
 		EXPECT_EQ(GroupedSparse.Telemetry.DirectionalShadow.ShadowPreparedTriangles, 48u);
 		Instances.pop_back();

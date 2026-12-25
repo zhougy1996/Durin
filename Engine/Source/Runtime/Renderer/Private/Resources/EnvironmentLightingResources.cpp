@@ -102,8 +102,7 @@ namespace Durin
             auto Views = std::make_shared<FRHITextureViewCache>();
             FRDGBuilder Graph;
             // A capture may be the first or only view to consume pending static commands.
-            Scene.UpdateAllPrimitiveSceneInfos(Graph, Resources);
-            Scene.WaitForCacheMeshDrawCommandsTask();
+            const auto Publication = Scene.UpdateAllPrimitiveSceneInfos(Graph, Resources);
             const auto ColorTarget = Graph.RegisterExternalTexture(Cube, "Sky.MeshCapture",
                 ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead, Views);
             const auto DepthTarget = Graph.RegisterExternalTexture(Depth, "Sky.CaptureDepth",
@@ -139,7 +138,7 @@ namespace Durin
                 auto& Resolved = Faces[Face].Resolved;
                 View = FSceneView(Options);
                 View.SetViewRectangle({0, 0, Size, Size});
-                auto Visible = GatherAuxiliaryView(Scene, View, ERenderPreparationMode::SkyCapture);
+                auto Visible = GatherAuxiliaryView(Scene, View, ERenderPreparationMode::SkyCapture, Publication);
                 if (!Meshes.BuildMeshPasses(Commands, Scene, View, Visible, Dynamic, Resolved,
                     ERenderPreparationMode::SkyCapture)) return {};
             }
@@ -151,7 +150,7 @@ namespace Durin
             for (auto& Face : Faces)
             {
                 auto& Resolved = Face.Resolved;
-                if (!RendererPrivate::SetupMeshDrawCommands(Graph, Resolved, Dynamic, false, SceneUniformBuffer->GPUSceneNumAllocatedInstances)) return {};
+                if (!RendererPrivate::DispatchInstanceSetup(Graph, Resolved, Dynamic, false, SceneUniformBuffer->GPUSceneNumAllocatedInstances)) return {};
             }
             // Transfer lists must be queued before the timing scope spanning all six faces.
             for (auto& Face : Faces)

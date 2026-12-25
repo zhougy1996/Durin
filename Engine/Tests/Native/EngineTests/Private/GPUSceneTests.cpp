@@ -2205,10 +2205,10 @@ namespace
                 {
                     const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(Frequency, FXxHash128{}));
                     FMeshDrawShaderBindings Bindings;
-                    ASSERT_TRUE(PrepareCompiledSurfaceMaterial(Shader, Layout, {}, {}, {}, {}, {}, Bindings,
+                    ASSERT_TRUE(PrepareCompiledSurfaceMaterial(Shader, Layout, {}, {}, {}, {}, Bindings,
                         ESurfaceBindingMode::MeshDrawCommand));
                     EXPECT_TRUE(Bindings.GetResources().empty());
-                    ASSERT_EQ(Bindings.StaticBindings.size(), 3u);
+                    ASSERT_EQ(Bindings.LateBindings.size(), 3u);
                     auto* Scene = Data.Scene.GetRHI();
                     ASSERT_NE(Scene, nullptr);
                     EXPECT_EQ(Scene->GetSize(), 0u);

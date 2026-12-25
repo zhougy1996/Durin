@@ -53,15 +53,11 @@ namespace Durin
 		bool bSky = false;
 		bool bWater = false;
 		bool bLit = false;
-		auto RequiresIndividualRows(const FMeshBatch& Mesh) const -> bool
-		{
-			return Mesh.bFetchInstanceCountFromScene && (bWater || Metadata.BasePass == EMeshBasePass::Translucent
-				|| !Mesh.GeometryRecord->GetElements()[Mesh.SegmentIndex].SupportsSceneInstanceRange());
-		}
+		bool bRequiresIndividualRows = false;
 
 		auto CanCache(const FStaticMeshBatch& Mesh) const -> bool
 		{
-			return Mesh.IsCacheEligible() && !RequiresIndividualRows(Mesh);
+			return Mesh.IsCacheEligible() && !bRequiresIndividualRows;
 		}
 
 		auto GetCommandInfoOffset(uint64 PassBit) const -> int32
@@ -144,7 +140,7 @@ namespace Durin
 		friend struct RendererPrivate::FCachedCommandTestAccess;
 		RENDERER_API auto PrepareStaticMeshCommandInfos(std::vector<FStaticMeshBatchRelevance>&& Relevances) -> void;
 		auto ReleaseCachedMeshDrawCommands() -> void;
-		auto RequestStaticMeshUpdate() -> void;
+		auto RequestStaticMeshUpdate(uint64 Passes = UINT64_MAX) -> void;
 		RENDERER_API auto DetachFromScene() -> void;
 		std::vector<FStaticMeshBatchRelevance> StaticMeshRelevances;
 		std::vector<RendererPrivate::FCachedMeshDrawCommandInfo> StaticMeshCommandInfos;
@@ -155,6 +151,7 @@ namespace Durin
 		std::shared_ptr<const FStaticMeshBatchList> StaticMeshes;
 		int32 StaticMeshUpdateIndex = INDEX_NONE;
 		uint64 StaticMeshCommandRevision = 0;
+		uint64 PendingMeshPasses = UINT64_MAX;
 		int32 TransformUpdateIndex = INDEX_NONE;
 		bool bNeedsStaticMeshResubmission = false;
 		FPrimitiveComponentId Id = InvalidPrimitiveComponentId;

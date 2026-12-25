@@ -1674,7 +1674,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			FlushRenderingCommands();
 		});
 
-		// An untrusted writer invalidates a provisional rejection ahead of a dynamic request.
+		// An untrusted writer restores a provisional rejection before the ISM wireframe bypass.
 		PlaceInstances(3, 2, {0, 0.45, 0.35}, 0.04);
 		FSceneInterfaceTestAccess::FlushPrimitiveUpdates(*Scene);
 		EnqueueRenderCommand("RestoreOccludedBuildRequests", [&](FRHICommandListImmediate&) {
@@ -1719,7 +1719,11 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 				EXPECT_EQ(Result.BuildRequests[0].Info, Infos[0]);
 				EXPECT_FALSE(Result.BuildRequests[0].Relevance->UncachedMeshes.empty());
 				EXPECT_EQ(Result.BuildRequests[1].Info, Infos[1]);
-				EXPECT_TRUE(Result.BuildRequests[1].Relevance->Dynamic);
+				const auto& ISM = *Result.BuildRequests[1].Relevance;
+				EXPECT_FALSE(ISM.Dynamic);
+				ASSERT_EQ(ISM.UncachedMeshes.size(), 1u);
+				EXPECT_FALSE(ISM.UncachedMeshes.front().bExpandRows);
+				EXPECT_TRUE(Infos[1]->GetStaticMeshes()->Meshes.at(ISM.UncachedMeshes.front().MeshIndex).bFetchInstanceCountFromScene);
 			}
 		});
 		FlushRenderingCommands();

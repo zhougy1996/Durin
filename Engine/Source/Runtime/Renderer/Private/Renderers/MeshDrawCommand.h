@@ -52,6 +52,9 @@ namespace Durin::RendererPrivate
 		std::array<float, 3> DepthBias{};
 		bool bFinalized = false;
 		bool bCached = false;
+#if DURIN_WITH_EDITOR
+		bool bUsesMaterialView = false;
+#endif
 		FMeshDrawShaderBindings VertexBindings, FragmentBindings;
 #if MESH_DRAW_COMMAND_DEBUG_DATA
 		FMeshDrawCommandDebugData DebugData;

@@ -65,6 +65,7 @@ namespace Durin
 			-> std::optional<FInstanceSceneDataBuffers>;
 		auto GetInstances() const -> std::span<const FInstanceSceneData> { return Rows; }
 		auto GetByRelativeId(size_t RelativeId) const -> const FInstanceSceneData& { return Rows[Order[RelativeId]]; }
+		auto GetWorldByIndex(size_t Index) const -> const FWorldInstance& { return World[Index]; }
 		auto GetWorldByRelativeId(size_t RelativeId) const -> const FWorldInstance& { return World[Order[RelativeId]]; }
 
 	private:

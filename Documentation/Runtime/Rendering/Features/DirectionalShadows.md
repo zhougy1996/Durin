@@ -4,7 +4,7 @@ Summary: Describes per-light depth atlases, cascade fitting, receiver filtering 
 
 Modules: RenderCore, Renderer, Engine, VulkanRHI
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 
 ## Ownership and selection
 
@@ -119,13 +119,18 @@ The camera's visibility and LOD remain independent. Static meshes share
 cascade owns its instance overlay and LOD selection. Range workers gather immutable
 providers and select cached commands as they classify casters. Only dynamic
 and uncached work retains per-primitive relevance. All receiver passes start
-setup before the render thread joins each view's gather. It finishes spline
-and explicit instance callbacks as it consumes each range, then resolves
+setup before the render thread joins each view's gather. It finishes dynamic
+provider callbacks as it consumes each range, then resolves
 late material requests and GPUScene IDs during pass capture. Pass setup
 consumes the packets with
 the fitted projection's raster bias. Recording and statistics need no gather packet.
 
 Each cascade selects ShadowDepth directly by published mesh index and pass.
+ISM retains both winding variants for each unified caster or casting section.
+A unified record suppresses the section depth draws. Masked, WPO or
+incompatible sections keep their individual shadow materials. Spline uses
+the same enumeration and caches depth commands with a retained deformation
+uniform. The receiver and caster share the same orientation policy.
 Overlapping cascades can borrow the same command with different depth biases.
 A different LOD selects its own mesh. Eligible empty slots emit no command.
 The scene owns default shadow material selection and binding invalidation.

@@ -2,9 +2,8 @@
 
 #include "CoreMinimal.h"
 
-#include "Rendering/SplineMeshSceneProxy.h"
 #include "VertexFactory.h"
-#include "UniformBuffer.h"
+#include "RHIResources.h"
 
 namespace Durin
 {
@@ -34,7 +33,7 @@ namespace Durin
 		{
 			return FXxHash64::HashBuffer("SplineMeshBinding.v1");
 		}
-		FSplineMeshRenderDynamicData DynamicData;
-		std::shared_ptr<const FUniformBuffer> UniformBuffer;
+		// Recording tasks retain the exact generation captured at publication.
+		TRefCountPtr<FRHIUniformBuffer> UniformBuffer;
 	};
 }

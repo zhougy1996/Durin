@@ -4,7 +4,7 @@ Summary: Define engine-to-renderer scene publication, proxies, infos, mutation, 
 
 Modules: Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-26
 
 Durin represents renderable world residents with Engine-created SceneProxy
 values and Renderer-owned scene entries. Components call only the public
@@ -35,7 +35,7 @@ requires backend completion and deferred resource processing.
 
 | Family | Detached proxy | Renderer scene entry |
 | --- | --- | --- |
-| Primitive | `FPrimitiveSceneProxy`, specialized by `FStaticMeshSceneProxy` and `FSplineMeshSceneProxy` | `FPrimitiveSceneInfo` in one authoritative generic primitive list |
+| Primitive | `FPrimitiveSceneProxy`, specialized by `FStaticMeshSceneProxy` and its ISM and Spline subclasses | `FPrimitiveSceneInfo` in one authoritative generic primitive list |
 | Light | `FLightSceneProxy`, specialized by directional, point, and spot proxies | `FLightSceneInfo` with authoritative typed family views |
 | Volumetric cloud | `FVolumetricCloudSceneProxy` | `FVolumetricCloudSceneInfo` |
 
@@ -128,14 +128,16 @@ not authorize reuse of IDs already recorded on the GPU.
 `FPrimitiveSceneInfo` owns stable identity, primitive kind,
 visibility, transform, local bounds, derived world bounds, and generic primitive
 membership. Kind is diagnostic and does not gate mesh-pass admission.
-`GetSplineMeshProxy` remains for Spline dynamic mutation and test diagnostics;
-render consumers collect batches through `GetProxy`. StaticMesh and SplineMesh proxies own
-family-specific render data and bindings. World bounds are rebuilt from the eight local AABB
+The static mesh family shares render-data registration, material slots and
+LOD selection. ISM supplies instance buffers. Spline supplies deformation
+bindings. `GetSplineMeshProxy` remains for dynamic mutation and diagnostics.
+World bounds are rebuilt from the eight local AABB
 corners whenever a finite transform is attached or updated; an invalid local
 box remains invalid and is not used for culling. SplineMesh dynamic updates transfer owned deformation values on GameThread
-in the same FIFO command stream as proxy add/remove. Each valid update replaces
-the copied parameters and local/world bounds together; invalid bounds and updates
-without scene membership are ignored without reading the component. Updates are
+in the same FIFO command stream as proxy add/remove. Each valid update changes
+the normalized parameters and local/world bounds together, marks GPUScene
+bounds dirty and advances the occlusion revision. Invalid parameters, invalid
+bounds and updates without membership leave the previous state intact. Updates are
 not detached results and must not be retained for asynchronous replay.
 
 `FLightSceneInfo` owns explicit family, conservative local influence bounds,
@@ -233,8 +235,12 @@ supplies the texture, tint and intensity. See [Sky Rendering](../../Assets/Famil
 
 The render-thread scene supplies visibility and mesh batches to the
 on-demand Hit Proxy pass. `FHitProxyRenderRequest` carries request-local numeric
-IDs and detached overlay triangles. The editor retains weak Actor/component
-identities and resolves the synchronous ID readback on the game thread.
+IDs and detached overlay triangles. Scene membership owns the primitive
+reference until detach. The visible source supplies the component ID even
+when several primitives share one command. ISM rows share a component token.
+The editor retains weak Actor/component references for each map and checks
+registration, level, visibility, selectability and component ID on the game
+thread before accepting a readback.
 The viewport owns reuse and invalidation. See the
 [semantic picking contract](../../../Editor/Architecture/LevelEditing/ViewportEditing.md#semantic-picking-contract).
 

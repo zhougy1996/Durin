@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "Materials/MaterialRenderProxy.h"
 
-#include "Rendering/PrimitiveSceneProxy.h"
+#include "Rendering/StaticMeshSceneProxy.h"
 #include "Spline/SplineTypes.h"
 
 namespace Durin
@@ -21,35 +21,37 @@ namespace Durin
 		FBox LocalBounds;
 	};
 
+	enum class ESplineMeshUpdate : uint8 { Rejected, Parameters, Raster, Binding };
+
 	// Couples static-mesh resources with owned spline deformation and material state.
-	class FSplineMeshSceneProxy final : public FPrimitiveSceneProxy
+	class FSplineMeshSceneProxy : public FStaticMeshSceneProxy
 	{
 	public:
 		ENGINE_API FSplineMeshSceneProxy(const FStaticMeshRenderData* InRenderData,
 			std::vector<FMaterialRenderProxy*> InMaterialProxies,
 			FSplineMeshRenderDynamicData InDynamicData);
-		auto GetUsedMaterials() const -> std::span<FMaterialRenderProxy* const> override { return Materials; }
 		auto GetKind() const -> EPrimitiveSceneProxyKind override { return EPrimitiveSceneProxyKind::SplineMesh; }
-		auto GetRenderData() const -> const FStaticMeshRenderData* { return RenderData; }
 		auto GetDynamicData() const -> const FSplineMeshRenderDynamicData& { return DynamicData; }
 		auto GetAcceptedDynamicUpdateCount() const -> uint64 { return AcceptedDynamicUpdateCount; }
 		auto GetLocalBounds() const -> FBox override { return DynamicData.LocalBounds; }
-		ENGINE_API auto CaptureLODSelection_RenderThread() const -> std::optional<FMeshLODSelectionSnapshot> override;
-		ENGINE_API auto GetMaterialRenderProxy(uint32 SlotIndex) const -> FMaterialRenderProxy*;
 		ENGINE_API void CreateRenderThreadResources(FRHICommandListBase& Commands);
-		ENGINE_API auto UpdateDynamicData_RenderThread(FRHICommandListBase& Commands, FSplineMeshRenderDynamicData InDynamicData) -> bool;
+		static auto ComputeDeformationRaster(const FSplineMeshParams& Params) -> FMeshDeformationRasterState;
+		auto GetDeformationRaster() const -> FMeshDeformationRasterState { return DeformationRaster; }
+		ENGINE_API auto UpdateDynamicData_RenderThread(FRHICommandListBase& Commands, FSplineMeshRenderDynamicData InDynamicData) -> ESplineMeshUpdate;
 		ENGINE_API auto ResolveGeometryRecord_RenderThread(uint32 LODIndex,
 			const FMeshGeometryRecord& Geometry) const
 			-> std::shared_ptr<const FMeshGeometryRecord>;
 
-		ENGINE_API auto CollectMeshBatches(const FMeshCollectionContext& Context,
-			FMeshBatchCollector& Collector) const -> void override;
+		ENGINE_API auto DrawStaticElements(FStaticPrimitiveDrawInterface* PDI) const -> void override;
+
+	protected:
+		ENGINE_API auto GetMeshElement(uint32 LODIndex, uint32 SectionIndex, FMeshBatch& Out) const -> bool override;
+		ENGINE_API auto GetShadowMeshElement(uint32 LODIndex, FMeshBatch& Out) const -> bool override;
 
 	private:
-		const FStaticMeshRenderData* RenderData = nullptr;
-		std::vector<FMaterialRenderProxy*> Materials;
-
+		auto BindSpline(uint32 LODIndex, FMeshBatch& Out) const -> bool;
 		FSplineMeshRenderDynamicData DynamicData;
+		FMeshDeformationRasterState DeformationRaster;
 		std::shared_ptr<FUniformBuffer> UniformBuffer;
 		uint64 AcceptedDynamicUpdateCount = 0;
 		struct FCachedBinding

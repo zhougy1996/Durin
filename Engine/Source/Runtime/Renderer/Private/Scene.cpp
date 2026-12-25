@@ -416,6 +416,8 @@ namespace Durin
 		Batch.StaticInputs = CaptureMaterialInputs(Capture);
 		Batch.PrimitiveId = SceneInfo.GetId();
 		if (!Batch.bFetchInstanceCountFromScene) Batch.Winding = SceneInfo.GetProxy().GetWinding();
+		if (SceneInfo.GetKind() == EPrimitiveSceneProxyKind::SplineMesh)
+			Batch.DeformationRaster = SceneInfo.GetSplineMeshProxy().GetDeformationRaster();
 		Batch.WorldBounds = SceneInfo.GetWorldBounds();
 		return Batch;
 	}
@@ -463,7 +465,7 @@ namespace Durin
 			|| Mesh.Binding->GetFactoryKey() != Mesh.FactoryKey || Mesh.Binding->GetLayoutKey() != Mesh.LayoutKey)
 			return E::UnstableGeometry;
 		const auto Factory = RendererPrivate::FindMeshVertexFactory(Mesh.FactoryKey);
-		if (!Factory || Factory->GetLayoutKey() != Mesh.LayoutKey || !Factory->SupportsCachingMeshDrawCommands())
+		if (!Factory || Factory->GetLayoutKey() != Mesh.LayoutKey || !Factory->SupportsCachingMeshDrawCommands(*Mesh.Binding))
 			return E::UnsupportedFactory;
 		if (Mesh.PrimitiveIdMode != EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo
 			|| Mesh.InstanceSceneDataId.IsValid() || Mesh.InstanceRuns) return E::UnsupportedAddress;
@@ -582,9 +584,15 @@ namespace Durin
 		RemoveCachedMeshDrawCommands();
 		RequestStaticMeshUpdate();
 	}
-	auto FPrimitiveSceneInfo::RequestStaticMeshUpdate() -> void
+	auto FPrimitiveSceneInfo::RequestStaticMeshUpdate(uint64 Passes) -> void
 	{
-		if (!Scene || StaticMeshUpdateIndex != INDEX_NONE || !StaticMeshes) return;
+		if (!Scene || !StaticMeshes) return;
+		if (StaticMeshUpdateIndex != INDEX_NONE)
+		{
+			PendingMeshPasses |= Passes;
+			return;
+		}
+		PendingMeshPasses = Passes;
 		StaticMeshUpdateIndex = static_cast<int32>(Scene->PrimitivesNeedingStaticMeshUpdate.size());
 		Scene->PrimitivesNeedingStaticMeshUpdate.push_back(this);
 	}
@@ -688,7 +696,8 @@ namespace Durin
 		if (Scene) ++Scene->OcclusionRevision;
 		const auto Previous = Proxy->GetWinding();
 		Proxy->SetTransform(InTransform);
-		if (Proxy->GetWinding() != Previous)
+		if (Proxy->GetWinding() != Previous && StaticMeshes && std::ranges::any_of(StaticMeshes->Meshes,
+			[](const auto& Mesh) { return !Mesh.bFetchInstanceCountFromScene; }))
 			BeginDeferredUpdateStaticMeshes();
 		UpdateWorldBounds();
 		RequestGPUSceneUpdate(EGPUSceneDirtyState::Transform);
@@ -698,8 +707,11 @@ namespace Durin
 		FSplineMeshRenderDynamicData DynamicData
 	) -> bool
 	{
-		if (Kind != EPrimitiveSceneProxyKind::SplineMesh
-			|| !GetSplineMeshProxy().UpdateDynamicData_RenderThread(FRHICommandListImmediate::Get(), std::move(DynamicData))) return false;
+		if (Kind != EPrimitiveSceneProxyKind::SplineMesh) return false;
+		const auto Update = GetSplineMeshProxy().UpdateDynamicData_RenderThread(FRHICommandListImmediate::Get(), std::move(DynamicData));
+		if (Update == ESplineMeshUpdate::Rejected) return false;
+		if (Update == ESplineMeshUpdate::Binding) bNeedsStaticMeshResubmission = true;
+		if (Update != ESplineMeshUpdate::Parameters) BeginDeferredUpdateStaticMeshes();
 		LocalBounds = GetSplineMeshProxy().GetLocalBounds();
 		UpdateWorldBounds();
 		RequestGPUSceneUpdate(EGPUSceneDirtyState::Bounds);
@@ -790,13 +802,21 @@ namespace Durin
 		for (auto& Buckets : CachedMeshDrawCommandStateBuckets) Buckets.Reset();
 	}
 
-	auto FScene::InvalidateAllCachedMeshDrawCommands() -> void
+	auto FScene::InvalidateAllCachedMeshDrawCommands(uint64 Passes) -> void
 	{
 		CheckRenderingThread();
 		for (auto* Scene : GScenesWithPrimitives)
 		{
 			Scene->WaitForCacheMeshDrawCommandsTask();
-			Scene->bNeedsStaticMeshElementUpdate = true;
+			if (Passes == UINT64_MAX)
+				Scene->bNeedsStaticMeshElementUpdate = true;
+			else if (!Scene->bNeedsStaticMeshElementUpdate)
+				for (auto* Primitive : Scene->Primitives)
+				{
+					if (!Primitive->StaticMeshes) continue;
+					++Primitive->StaticMeshCommandRevision;
+					Primitive->RequestStaticMeshUpdate(Passes);
+				}
 		}
 	}
 

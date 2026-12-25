@@ -16,7 +16,6 @@
 #include "Rendering/SceneInterface.h"
 #include "MaterialRenderRepresentationTestFixture.h"
 #include "EngineTestEnvironment.h"
-#include "Rendering/StaticMeshBatchCollection.h"
 
 TEST(FMaterialRenderRepresentationTests, SelectedMaterialOutlivesPublicationAndFailedReplacement)
 {

@@ -269,7 +269,7 @@ namespace Durin
 					Selection.PersistentRevision = View.Logical.Visibility.PersistentRevision;
 					Selection.CommandPackets.reserve(Packets.size());
 					for (auto& Packet : Packets)
-						if (!Packet.AppendToSelection(Projection.CasterView, Selection, View.Logical.bAllowInstanceRanges))
+						if (!Packet.AppendToSelection(Projection.CasterView, Selection))
 							return ERenderViewResult::RendererResourcesUnavailable;
 					const auto& Bias = Projection.Bias;
 					const bool Built = SharedResources.StaticMeshRenderer.BuildMeshPasses(Commands, *Scene, Projection.CasterView,

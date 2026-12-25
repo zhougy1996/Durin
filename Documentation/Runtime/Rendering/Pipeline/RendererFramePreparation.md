@@ -114,8 +114,9 @@ The current geometry implementation uses three boundaries.
    dynamic build. Dynamic providers and uncached variants enter the build
    list in packed order. Each shadow packet uses its own fitted projection.
    Cubemap faces and hit proxies use the same frustum and relevance tasks.
-   Each face filters sky meshes and selects the Sky pass. Picking requests
-   frame commands because its ID uniform belongs to the current request.
+   Each face filters sky meshes and selects the Sky pass. A cold pick
+   schedules scene publication in its graph before relevance. Cached and
+   dynamic draws resolve their request ID from the visible source after setup.
    Unit-w orthographic views project AABB centers and half-extents. When
    rounding could change the near-plane status or the float used for LOD
    selection, they use the same eight-corner calculation as perspective views.
@@ -125,7 +126,9 @@ The current geometry implementation uses three boundaries.
 2. A proxy deriving from `FParallelMeshBatchProvider` supplies immutable
    LODs, instance data and a reentrant collector. Workers gather batches in
    private collectors. `FinishGatherDynamicMeshElements` calls other providers on
-   the render thread, including spline geometry and explicit instances.
+   the render thread. Standard ISM and Spline use published sections. ISM
+   selects signed cached commands or requests individual rows. Spline
+   selects cached commands with the current deformation uniform.
    Published geometry records carry checked stream facts. Material discovery,
    fallback, uniform updates and mutable caches remain on the render thread.
 3. `BuildMeshPasses` appends cached references and reserves GPUScene rows
@@ -153,8 +156,9 @@ Availability searches lower detail before higher detail. Published
 using a record must use its binding. Dynamic collection checks element ranges.
 For unpublished geometry the pass processor verifies the selected elements
 and their stream bindings before emitting any command in the mask. Spline
-deformation changes invalidate binding publication. Material-only changes
-preserve geometry.
+parameter updates keep the binding and commands when the effective raster
+state is stable. A raster transition invalidates commands. A new uniform
+requires publication. Material changes can also alter caster eligibility.
 
 Visibility ranges overwrite disjoint 64-bit words of the view's
 `FrustumVisibilityMap` and publish local counts. Set bits identify packed
@@ -214,8 +218,8 @@ receiver and cascade results by primitive range. Each selected mask has
 one result with separate success flags for water shading and depth.
 Passes that did not record may still need to finish setup. Reduction needs
 no visibility requests or scene primitive pointers. The shadow plan holds light and
-projection data. Picking IDs belong to the request. Sky capture waits for
-publication and checks successful draws on all six faces.
+projection data. Picking IDs belong to the request. Sky capture passes the same
+publication dependency to all six faces and checks their draw results.
 
 ### Required recording and invalidation contracts
 
@@ -252,8 +256,9 @@ publication and checks successful draws on all six faces.
   parameters from retained inputs without a command list. Static, dynamic
   and hit-proxy draws use the same binding call.
   Changing forward or hybrid route support marks initialized scene draw lists
-  for a full static mesh update. A hit-proxy-only settings change leaves the
-  ordinary mesh commands valid.
+  for a full static mesh update. A hit-proxy-only change queues that pass on
+  published primitives. Publication remaps compact indices while retaining
+  ordinary commands and their bucket and pipeline references.
 - A view selects scene commands during relevance after deciding its LOD
   and pass. `SelectStaticCommand` reads the current source by mesh index and
   pass. An eligible pass borrows the published command or contributes no draw.
@@ -302,7 +307,9 @@ pass-local instance ranges and optional statistics follow
 [GPUScene](../Scene/GPUScene.md#cpu-dynamic-instancing).
 Dynamic batches can supply independent transforms and custom data through
 the same scene-data layout. Spline proxies share one deformation buffer across
-LODs and restore it during device recovery.
+LODs. Deferred recording retains the RHI buffer directly. Same-layout
+uploads copy their bytes onto the ordered RHI command stream. A later
+upload cannot change a captured binding's resource identity.
 
 GBuffer recording can schedule from the admitted draw count before setup
 finishes. Recording tasks depend on pass setup and partition the compacted

@@ -3,7 +3,7 @@
 Summary: Runtime numeric channels vary shared materials per primitive and stable StaticMesh instance without publishing new material owners.
 Modules: Engine, RenderCore, Renderer, MaterialEditor
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 
 ## Numeric contract
 
@@ -74,19 +74,18 @@ Stable occluders exclude masked materials and vertex displacement, so a
 channel edit preserves the occlusion revision.
 
 An ISM scene proxy takes ownership of the published rows and computes aggregate
-transformed local bounds on replacement. Batch collection can group
-compatible instances into GPUScene runs. Selected asset LOD, geometry records and materials
-remain shared. LOD selection currently belongs to the aggregate component, not
-to independent per-instance distance selection. ISM collects dynamic batches
-and retains cached geometry and material descriptions across instance edits.
+transformed local bounds on replacement. The aggregate component selects one
+LOD per projection. Geometry, materials and eligible draw commands remain
+published across row edits. Each pass selects the current dense count or
+runs per world winding from GPUScene. Incompatible sections resolve stable
+row IDs individually.
 Instanced physics bodies and an instance-painting editor are outside this API.
 
 GPUScene reads the proxy's rows synchronously in stable-ID order and patches
 changed records and payloads. See [GPUScene storage](../Scene/GPUScene.md)
 for the borrowing and publication rules.
 
-Custom primitive data also reaches SplineMesh through the ordinary mesh
-collection context. Other mesh providers must copy the context's custom
+SplineMesh reads custom primitive data through the same GPUScene binding. Other mesh providers must copy the context's custom
 channels into their published `FMeshBatch` fields. Batch admission rejects
 nonfinite custom values, including the retained-geometry fast path.
 
@@ -118,10 +117,10 @@ and geometry when assigning state buckets. Automatic merging requires a
 shared bucket in the current pass.
 
 [GBuffer GPU grouping](../Pipeline/GBuffer.md#compatible-instance-culling)
-keeps each unbucketed ISM draw independent. A single range draw can still
+keeps each native ISM range independent even when commands share a state bucket. A single range draw can still
 cover multiple rows with different numeric values using one indirect argument.
-Eligible standalone GBuffer and ShadowDepth meshes use ordered GPU IDs.
-Forward draws and unsupported inputs use CPU IDs.
+Forward, GBuffer and ShadowDepth can use ordered GPU IDs. Unsupported
+inputs use CPU IDs.
 Different material bindings or geometry still prevent merging. The 4 MiB transient limit
 charges eight bytes per run, 16 per workgroup, four per visible ID slot and
 20 per indexed argument. Scene-buffer capacity is separate; no transform
