@@ -16,16 +16,6 @@ namespace Durin
 		static auto GetComputePipeline(const FPipelineCompilation& Compilation) -> FComputePipelineStateRHIRef { return Compilation.GetComputePipeline(); }
 		static auto GetGraphicsPipeline(const FPipelineState& Pipeline) -> FGraphicsPipelineStateRHIRef { return Pipeline.Compilation->GetGraphicsPipeline(); }
 		static auto GetComputePipeline(const FPipelineState& Pipeline) -> FComputePipelineStateRHIRef { return Pipeline.Compilation->GetComputePipeline(); }
-		RHI_API static auto GetDispatchPrerequisite(const FPipelineCompilation& Request) -> Tasks::FTask;
-		// Key must describe Initializer and be validated against this device's
-		// capabilities. Cache lifecycle and payload admission still apply.
-		RHI_API static auto GetGraphicsValidated(FRHIPipelineStateCache& Cache,
-			const FGraphicsPipelineStateInitializer& Initializer, std::string_view Name,
-			FGraphicsPipelineStateKey Key)
-			-> FGraphicsPipelineStateRef;
-		RHI_API static auto GetComputeValidated(FRHIPipelineStateCache& Cache,
-			const FComputePipelineStateInitializer& Initializer, std::string_view Name,
-			FComputePipelineStateKey Key)
-			-> FComputePipelineStateRef;
+		RHI_API static auto GetDispatchPrerequisite(const FPipelineState& Pipeline) -> Tasks::FTask;
 	};
 }

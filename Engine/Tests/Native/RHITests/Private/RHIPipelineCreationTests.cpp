@@ -8,7 +8,6 @@
 #include "RHIPipelineCreation.h"
 #include "PipelineStateCache.h"
 #include "Backend/RHIPipelineStateCacheBackend.h"
-#include "PipelineCompileQueue.h"
 #include "RHICapabilities.h"
 #include "RHICommandList.h"
 #include "CoreGlobals.h"
@@ -46,28 +45,28 @@ namespace Durin
 	{
 		std::promise<void> Release;
 		auto Released = Release.get_future().share();
-		FPipelineCompileQueue Owner(Capabilities(), Backend([&](const auto&, const auto&) -> FComputePipelineStateRHIRef {
+		FRHIPipelineStateCache Owner(Capabilities(), Backend([&](const auto&, const auto&) -> FComputePipelineStateRHIRef {
 			Released.wait();
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
 		FTestComputePipeline Compute;
-		auto Request = Owner.RequestCompute(Compute.Initializer, "shared outcome");
-		auto Peer = Owner.RequestCompute(Compute.Initializer, "same compilation");
+		auto Request = Owner.GetCompute(Compute.Initializer, "shared outcome");
+		auto Peer = Owner.GetCompute(Compute.Initializer, "same compilation");
 		EXPECT_EQ(Request, Peer);
-		EXPECT_EQ(Request.GetStateObservation(), Peer.GetStateObservation());
-		const auto Gate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(Request);
+		EXPECT_EQ(Request->GetStateObservation(), Peer->GetStateObservation());
+		const auto Gate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(*Request);
 		EXPECT_FALSE(Gate.IsCompleted());
-		EXPECT_EQ(Gate.GetTaskId(), FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(Peer).GetTaskId());
+		EXPECT_EQ(Gate.GetTaskId(), FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(*Peer).GetTaskId());
 		auto Waiting = std::async(std::launch::async, [&] {
-			return Peer.Wait();
+			return Peer->Wait();
 		});
 		Release.set_value();
 		EXPECT_EQ(Waiting.get(), ERHIPipelineState::Ready);
 		EXPECT_TRUE(Gate.Wait(5.0));
-		EXPECT_FALSE(FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(Peer).IsValid());
-		EXPECT_TRUE(FRHIPipelineStateCacheBackend::GetComputePipeline(Peer));
+		EXPECT_FALSE(FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(*Peer).IsValid());
+		EXPECT_TRUE(Peer->GetRHIPipeline());
 		// Joining after publication must return the same result immediately.
-		EXPECT_EQ(Request.Wait(), ERHIPipelineState::Ready);
+		EXPECT_EQ(Request->Wait(), ERHIPipelineState::Ready);
 		Owner.Shutdown();
 	}
 
@@ -77,15 +76,15 @@ namespace Durin
 		{
 			std::promise<void> Start;
 			auto Gate = Start.get_future().share();
-			FPipelineCompileQueue Owner(Capabilities(), Backend([&](const auto&, const auto&) {
+			FRHIPipelineStateCache Owner(Capabilities(), Backend([&](const auto&, const auto&) {
 				Gate.wait();
 				return MakeRefCount<FRHIComputePipelineState>();
 			}));
 			FTestComputePipeline Compute;
-			auto Request = Owner.RequestCompute(Compute.Initializer, "wake race");
+			auto Request = Owner.GetCompute(Compute.Initializer, "wake race");
 			auto Waiter = std::async(std::launch::async, [&] {
 				Gate.wait();
-				return Request.Wait();
+				return Request->Wait();
 			});
 			Start.set_value();
 			EXPECT_EQ(Waiter.get(), ERHIPipelineState::Ready);
@@ -98,20 +97,22 @@ namespace Durin
 		std::promise<void> Entered, Release;
 		auto Released = Release.get_future().share();
 		std::atomic<bool> Retired = false;
-		FPipelineCompileQueue Owner(Capabilities(), Backend([&](const auto&, const auto&) {
+		FRHIPipelineStateCache Owner(Capabilities(), Backend([&](const auto&, const auto&) {
 			struct FRetire { std::atomic<bool>& Flag; ~FRetire() { Flag = true; } } Capture{Retired};
 			Entered.set_value(); Released.wait();
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
 		FTestComputePipeline Compute;
-		auto Request = Owner.RequestCompute(Compute.Initializer, "dropped observer");
-		ASSERT_TRUE(Request.IsValid());
+		auto Request = Owner.GetCompute(Compute.Initializer, "dropped observer");
+		ASSERT_TRUE(Request);
 		Entered.get_future().wait();
-		auto Signal = Request.GetStateObservation();
+		auto Signal = Request->GetStateObservation();
 		Request = {};
 		EXPECT_EQ(Signal.GetState(), ERHIPipelineState::Pending);
-		auto Replacement = Owner.RequestCompute(Compute.Initializer, "reattach to shared compilation");
-		EXPECT_EQ(Replacement.GetStateObservation(), Signal);
+		auto Replacement = Owner.GetCompute(Compute.Initializer, "reattach to shared compilation", EPSOPrecachePriority::Highest);
+		EXPECT_EQ(Owner.GetStatistics().SharedPendingHits, 1u);
+		EXPECT_EQ(Replacement->GetPriority(), EPSOPrecachePriority::Highest);
+		EXPECT_EQ(Replacement->GetStateObservation(), Signal);
 		Replacement = {};
 		EXPECT_FALSE(Retired.load());
 		Release.set_value(); Owner.Shutdown();
@@ -125,7 +126,7 @@ namespace Durin
 		auto Released = Release.get_future().share();
 		auto Running = Started.get_future();
 		std::vector<std::string> Order;
-		FPipelineCompileQueue Queue(Capabilities(), Backend([&](const auto& Input, const auto&) {
+		FRHIPipelineStateCache Queue(Capabilities(), Backend([&](const auto& Input, const auto&) {
 			Order.push_back(Input.DebugName);
 			if (Input.DebugName == "active") { Started.set_value(); Released.wait(); }
 			return MakeRefCount<FRHIComputePipelineState>();
@@ -134,7 +135,7 @@ namespace Durin
 		auto Request = [&](uint32 Size, std::string_view Name) {
 			FComputePipelineStateInitializer Input; Input.ComputeShader = Shader;
 			Input.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, Size});
-			return Queue.RequestCompute(Input, Name);
+			return Queue.GetCompute(Input, Name);
 		};
 		auto Active = Request(4, "active");
 		EXPECT_EQ(Running.wait_for(std::chrono::seconds(5)), std::future_status::ready);
@@ -142,14 +143,14 @@ namespace Durin
 		auto First = Request(12, "first urgent");
 		auto Peer = Request(12, "shared observer");
 		auto Second = Request(16, "second urgent");
-		Peer.BoostPriority(EPSOPrecachePriority::Highest);
-		Peer.BoostPriority(EPSOPrecachePriority::Low);
-		Second.BoostPriority(EPSOPrecachePriority::Highest);
-		EXPECT_EQ(First.GetPriority(), EPSOPrecachePriority::Highest);
+		Peer->BoostPriority(EPSOPrecachePriority::Highest);
+		Peer->BoostPriority(EPSOPrecachePriority::Low);
+		Second->BoostPriority(EPSOPrecachePriority::Highest);
+		EXPECT_EQ(First->GetPriority(), EPSOPrecachePriority::Highest);
 		EXPECT_EQ(First, Peer);
 		Peer = {};
 		Release.set_value();
-		EXPECT_EQ(Active.Wait(), ERHIPipelineState::Ready); EXPECT_EQ(First.Wait(), ERHIPipelineState::Ready); EXPECT_EQ(Second.Wait(), ERHIPipelineState::Ready); EXPECT_EQ(Medium.Wait(), ERHIPipelineState::Ready);
+		EXPECT_EQ(Active->Wait(), ERHIPipelineState::Ready); EXPECT_EQ(First->Wait(), ERHIPipelineState::Ready); EXPECT_EQ(Second->Wait(), ERHIPipelineState::Ready); EXPECT_EQ(Medium->Wait(), ERHIPipelineState::Ready);
 		Queue.Shutdown();
 		EXPECT_EQ(Order, (std::vector<std::string>{"active", "first urgent", "second urgent", "medium"}));
 		EXPECT_EQ(Queue.GetStatistics().NativeRequests, 4u);
@@ -167,13 +168,9 @@ namespace Durin
 			Released.wait();
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
-		auto& Cache = Owner;
-		auto Caps = Capabilities();
-		auto Key = BuildComputePipelineStateKey(Compute.Initializer, &Caps);
-		ASSERT_TRUE(Key);
-		auto First = Cache.GetCompute(Compute.Initializer, "precache", EPSOPrecachePriority::Low);
+		auto First = Owner.GetCompute(Compute.Initializer, "precache", EPSOPrecachePriority::Low);
 		if (First) EXPECT_EQ(First->GetPriority(), EPSOPrecachePriority::Low);
-		auto Second = FRHIPipelineStateCacheBackend::GetComputeValidated(Cache, Compute.Initializer, "draw", *Key);
+		auto Second = Owner.GetCompute(Compute.Initializer, "draw");
 		EXPECT_TRUE(First);
 		EXPECT_TRUE(Second);
 		if (First && Second)
@@ -276,22 +273,22 @@ namespace Durin
 		EXPECT_EQ(Result->Wait(), ERHIPipelineState::Ready);
 	}
 
-	TEST_F(FRHIPipelineCreationTests, QueueAdmitsTaskAndFileWorkers)
+	TEST_F(FRHIPipelineCreationTests, CacheAdmitsTaskAndFileWorkers)
 	{
-		FPipelineCompileQueue Owner(Capabilities(), Backend([](const auto&, const auto&) {
+		FRHIPipelineStateCache Owner(Capabilities(), Backend([](const auto&, const auto&) {
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
 		FTestComputePipeline Compute;
-		auto RequestCompute = [&] { return Owner.RequestCompute(Compute.Initializer, "task PSO"); };
-		auto Worker = Tasks::Launch("direct queue admission", RequestCompute);
+		auto RequestCompute = [&] { return Owner.GetCompute(Compute.Initializer, "task PSO"); };
+		auto Worker = Tasks::Launch("cache admission", RequestCompute);
 		ASSERT_TRUE(Worker.Wait(5));
-		EXPECT_EQ(Worker.GetResult().Wait(), ERHIPipelineState::Ready);
+		EXPECT_EQ(Worker.GetResult()->Wait(), ERHIPipelineState::Ready);
 		std::packaged_task<decltype(RequestCompute())()> FileWork(RequestCompute);
 		auto FileResult = FileWork.get_future();
 		ASSERT_TRUE(GetAsyncFileIOThreadPool().Enqueue("direct file worker admission",
 			[Work = std::move(FileWork)]() mutable { Work(); }));
 		ASSERT_EQ(FileResult.wait_for(std::chrono::seconds(5)), std::future_status::ready);
-		EXPECT_EQ(FileResult.get().Wait(), ERHIPipelineState::Ready);
+		EXPECT_EQ(FileResult.get()->Wait(), ERHIPipelineState::Ready);
 	}
 
 	TEST_F(FRHIPipelineCreationTests, ConcurrentWorkerAdmissionsShareCompilationAndCacheClose)
@@ -370,7 +367,7 @@ namespace Durin
 		EXPECT_EQ(Calls, 1u);
 	}
 
-	TEST_F(FRHIPipelineCreationTests, ValidatedCacheEntryPreservesAdmissionGates)
+	TEST_F(FRHIPipelineCreationTests, CacheEntryPreservesAdmissionGates)
 	{
 		std::atomic<uint32> Calls = 0;
 		auto Caps = Capabilities();
@@ -379,19 +376,17 @@ namespace Durin
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
 		FTestComputePipeline Compute;
-		auto Key = BuildComputePipelineStateKey(Compute.Initializer, &Caps);
-		ASSERT_TRUE(Key);
-		auto LargeName = FRHIPipelineStateCacheBackend::GetComputeValidated(Owner, Compute.Initializer,
-			std::string(1024 * 1024, 'x'), *Key);
+		auto LargeName = Owner.GetCompute(Compute.Initializer,
+			std::string(1024 * 1024, 'x'));
 		ASSERT_TRUE(LargeName);
 		EXPECT_EQ(LargeName->Wait(), ERHIPipelineState::Ready);
-		auto Task = Tasks::Launch("validated cache identity lookup", [&] {
-			return FRHIPipelineStateCacheBackend::GetComputeValidated(Owner, Compute.Initializer, "cpu leaf", *Key);
+		auto Task = Tasks::Launch("cache identity lookup", [&] {
+			return Owner.GetCompute(Compute.Initializer, "cpu leaf");
 		});
 		EXPECT_EQ(Task.GetResult(), LargeName);
 		Owner.Shutdown();
-		EXPECT_FALSE(FRHIPipelineStateCacheBackend::GetComputeValidated(Owner, Compute.Initializer,
-			"closed", *Key));
+		EXPECT_FALSE(Owner.GetCompute(Compute.Initializer,
+			"closed"));
 		EXPECT_EQ(Calls, 1u);
 		EXPECT_EQ(Owner.GetStatistics().UnfinishedRequests, 0u);
 	}
@@ -409,7 +404,7 @@ namespace Durin
 		auto EnteredFuture = Entered.get_future();
 		auto Released = Release.get_future().share();
 		std::atomic<uint32> Calls = 0;
-		FPipelineCompileQueue Owner(Capabilities(), Backend([&](const auto& Inputs, const auto& Key) {
+		FRHIPipelineStateCache Owner(Capabilities(), Backend([&](const auto& Inputs, const auto& Key) {
 			++Calls;
 			Entered.set_value();
 			Released.wait();
@@ -420,11 +415,11 @@ namespace Durin
 			EXPECT_EQ(Key.PipelineLayout->BindingLayouts[0].BindingLayouts[0].Slot, 3u);
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
-		auto First = Owner.RequestCompute(Initializer, Name);
+		auto First = Owner.GetCompute(Initializer, Name);
 		EXPECT_EQ(EnteredFuture.wait_for(std::chrono::seconds(5)), std::future_status::ready);
 		const auto Pending = Owner.GetStatistics();
 		EXPECT_GT(Pending.UnfinishedDescriptionBytes, 0u);
-		auto Second = Owner.RequestCompute(Initializer, "different diagnostic name");
+		auto Second = Owner.GetCompute(Initializer, "different diagnostic name");
 		EXPECT_EQ(Owner.GetStatistics().UnfinishedRequests, 1u);
 		EXPECT_EQ(Owner.GetStatistics().UnfinishedDescriptionBytes, Pending.UnfinishedDescriptionBytes);
 		Initializer.PipelineLayout.BindingLayouts.clear();
@@ -433,16 +428,16 @@ namespace Durin
 		Name.assign("modified");
 		EXPECT_EQ(First, Second);
 		First = {};
-		EXPECT_EQ(Second.GetState(), ERHIPipelineState::Pending);
+		EXPECT_EQ(Second->GetState(), ERHIPipelineState::Pending);
 		Release.set_value();
-		EXPECT_EQ(Second.Wait(), ERHIPipelineState::Ready);
-		EXPECT_TRUE(FRHIPipelineStateCacheBackend::GetComputePipeline(Second));
+		EXPECT_EQ(Second->Wait(), ERHIPipelineState::Ready);
+		EXPECT_TRUE(Second->GetRHIPipeline());
 		EXPECT_EQ(Calls, 1u);
-		EXPECT_EQ(Owner.GetStatistics().SharedPendingHits, 1u);
+		EXPECT_EQ(Owner.GetStatistics().NativeRequests, 1u);
 		Owner.Shutdown();
 		EXPECT_EQ(Owner.GetStatistics().UnfinishedRequests, 0u);
 		EXPECT_EQ(Owner.GetStatistics().UnfinishedDescriptionBytes, 0u);
-		EXPECT_EQ(Second.GetState(), ERHIPipelineState::Ready);
+		EXPECT_EQ(Second->GetState(), ERHIPipelineState::Ready);
 	}
 
 	TEST_F(FRHIPipelineCreationTests, CompiledInputsReleaseAccountingWhileSharedHandlesRetainLayout)
@@ -456,13 +451,13 @@ namespace Durin
 			return MakeRefCount<FRHIComputePipelineState>();
 		});
 		Callbacks.ReserveMetadata = [&](uint64 Bytes) { return Budget.Reserve(Bytes); };
-		FPipelineCompileQueue Owner(Capabilities(), std::move(Callbacks));
-		auto Request = Owner.RequestCompute(Compute.Initializer, "tracked inputs");
-		EXPECT_TRUE(Request.IsValid());
+		FRHIPipelineStateCache Owner(Capabilities(), std::move(Callbacks));
+		auto Request = Owner.GetCompute(Compute.Initializer, "tracked inputs");
+		EXPECT_TRUE(Request);
 		const auto PendingBytes = Budget.GetUsedBytes();
-		auto Layout = Request.GetPipelineLayout();
+		auto Layout = Request->GetPipelineLayout();
 		Release.set_value();
-		EXPECT_EQ(Request.Wait(), ERHIPipelineState::Ready);
+		EXPECT_EQ(Request->Wait(), ERHIPipelineState::Ready);
 		Owner.Shutdown();
 		EXPECT_LT(Budget.GetUsedBytes(), PendingBytes);
 		EXPECT_GT(Budget.GetUsedBytes(), 0u);
@@ -472,30 +467,50 @@ namespace Durin
 		EXPECT_TRUE(Layout->BindingLayouts.empty());
 	}
 
-	TEST_F(FRHIPipelineCreationTests, MixedBatchPreservesReadyResultsAndRejectsInvalidDescriptions)
+	TEST_F(FRHIPipelineCreationTests, ColdRequestsPruneExpiredEntriesAndPreserveSharedPendingWork)
 	{
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-		FPipelineCompileQueue Owner(Capabilities(), Backend([&](const auto& Inputs, const auto&) -> FComputePipelineStateRHIRef {
-										(void)Inputs;
-										return MakeRefCount<FRHIComputePipelineState>();
-									}));
-		std::vector<FRHIComputePipelineBatchItem> Items(3);
-		for (uint32 Index = 0; Index < Items.size(); ++Index)
+		FRHIPipelineMetadataTracker Budget;
+		std::promise<void> Release;
+		auto Gate = Release.get_future().share();
+		auto Callbacks = Backend([&](const auto&, const auto&) {
+			Gate.wait();
+			return MakeRefCount<FRHIComputePipelineState>();
+		});
+		Callbacks.ReserveMetadata = [&](uint64 Bytes) { return Budget.Reserve(Bytes); };
+		Callbacks.FindCompute = [](const FComputePipelineStateKey& Key) -> FComputePipelineStateRHIRef {
+			if (!Key.ComputeShaderHash.HashLow) return {};
+			return MakeRefCount<FRHIComputePipelineState>();
+		};
+		FRHIPipelineStateCache Cache(Capabilities(), std::move(Callbacks));
+		FTestComputePipeline Compute;
+		auto Pending = Cache.GetCompute(Compute.Initializer, "precache", EPSOPrecachePriority::Low);
+		auto Outcome = Pending->GetStateObservation();
+		Pending.reset();
+		uint64 Peak = 0;
+		bool Reclaimed = false;
+		for (uint32 Index = 1; Index <= 512; ++Index)
 		{
-			Items[Index].Initializer.ComputeShader = Shader;
-			Items[Index].Initializer.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-				EShaderStageFlags::Compute, Index, ERHIBindingType::UniformBuffer);
+			FXxHash128 Hash{};
+			Hash.HashLow = Index;
+			auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, Hash));
+			auto Ready = Cache.GetCompute({.ComputeShader = Shader}, "cold");
+			EXPECT_TRUE(Ready && Ready->GetState() == ERHIPipelineState::Ready);
+			const auto Bytes = Budget.GetUsedBytes();
+			Reclaimed |= Bytes < Peak;
+			Peak = std::max(Peak, Bytes);
 		}
-		Items[2].Initializer.ComputeShader = nullptr;
-		auto Batch = Owner.RequestComputeBatch(Items);
-		ASSERT_EQ(Batch.Items.size(), 3u);
-		EXPECT_EQ(Batch.Items[0].Wait(), ERHIPipelineState::Ready);
-		EXPECT_EQ(Batch.Items[1].Wait(), ERHIPipelineState::Ready);
-		EXPECT_FALSE(Batch.Items[2]);
-		EXPECT_EQ(Owner.RequestCompute(Items[1].Initializer, "retry").Wait(), ERHIPipelineState::Ready);
-		Items.resize(257);
-		EXPECT_EQ(Owner.RequestComputeBatch(Items).Items.size(), 257u);
-		EXPECT_EQ(Owner.RequestCompute(Items[0].Initializer, std::string(1024 * 1024, 'x')).Wait(), ERHIPipelineState::Ready);
+		auto Draw = Cache.GetCompute(Compute.Initializer, "draw", EPSOPrecachePriority::Highest);
+		Release.set_value();
+		ASSERT_TRUE(Draw);
+		EXPECT_TRUE(Reclaimed);
+		EXPECT_EQ(Draw->GetStateObservation(), Outcome);
+		EXPECT_EQ(Draw->GetPriority(), EPSOPrecachePriority::Highest);
+		EXPECT_EQ(Draw->Wait(), ERHIPipelineState::Ready);
+		EXPECT_EQ(Cache.GetStatistics().NativeRequests, 1u);
+		EXPECT_FALSE(Cache.GetCompute({}, "invalid"));
+		Cache.Shutdown();
+		Draw.reset();
+		EXPECT_EQ(Budget.GetUsedBytes(), 0u);
 	}
 
 	TEST_F(FRHIPipelineCreationTests, CloseSettlesQueuedWorkAndJoinsActiveCompilationBeforeRetirement)
@@ -505,33 +520,33 @@ namespace Durin
 		auto EnteredFuture = Entered.get_future();
 		auto Released = Release.get_future().share();
 		std::atomic<bool> Exited = false;
-		FPipelineCompilation Request;
+		FComputePipelineStateRef Request;
 		{
-			FPipelineCompileQueue Owner(Capabilities(), Backend([&](const auto&, const auto&) {
+			FRHIPipelineStateCache Owner(Capabilities(), Backend([&](const auto&, const auto&) {
 				Entered.set_value();
 				Released.wait();
 				Exited = true;
 				return MakeRefCount<FRHIComputePipelineState>();
 			}));
-			Request = Owner.RequestCompute(Compute.Initializer, "close in flight");
+			Request = Owner.GetCompute(Compute.Initializer, "close in flight");
 			EXPECT_EQ(EnteredFuture.wait_for(std::chrono::seconds(5)), std::future_status::ready);
 			Compute.Initializer.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, 4});
-			auto Queued = Owner.RequestCompute(Compute.Initializer, "never started");
-			const auto QueuedGate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(Queued);
-			const auto ActiveGate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(Request);
+			auto Queued = Owner.GetCompute(Compute.Initializer, "never started");
+			const auto QueuedGate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(*Queued);
+			const auto ActiveGate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(*Request);
 			auto QueuedWait = std::async(std::launch::async, [&] {
-				return Queued.Wait();
+				return Queued->Wait();
 			});
 			auto ConcurrentStop = std::async(std::launch::async, [&] { Owner.Shutdown(); });
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-			while ((!Owner.IsClosed() || Queued.GetState() == ERHIPipelineState::Pending)
+			while (Queued->GetState() == ERHIPipelineState::Pending
 				&& std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-			EXPECT_TRUE(Owner.IsClosed());
-			EXPECT_EQ(Request.GetState(), ERHIPipelineState::Pending);
+			EXPECT_FALSE(Owner.GetCompute(Compute.Initializer, "closing"));
+			EXPECT_EQ(Request->GetState(), ERHIPipelineState::Pending);
 			EXPECT_FALSE(Exited.load());
 			// Queued work can settle immediately; the active compile must retire first.
-			EXPECT_EQ(Queued.GetState(), ERHIPipelineState::Canceled);
-			EXPECT_EQ(Queued.Wait(), ERHIPipelineState::Canceled);
+			EXPECT_EQ(Queued->GetState(), ERHIPipelineState::Canceled);
+			EXPECT_EQ(Queued->Wait(), ERHIPipelineState::Canceled);
 			EXPECT_TRUE(QueuedGate.Wait(5.0));
 			EXPECT_FALSE(ActiveGate.IsCompleted());
 			Release.set_value();
@@ -540,9 +555,9 @@ namespace Durin
 			ConcurrentStop.get();
 			EXPECT_EQ(QueuedWait.get(), ERHIPipelineState::Canceled);
 			EXPECT_TRUE(Exited.load());
-			EXPECT_FALSE(Owner.RequestCompute(Compute.Initializer, "closed"));
+			EXPECT_FALSE(Owner.GetCompute(Compute.Initializer, "closed"));
 		}
-		EXPECT_EQ(Request.GetState(), ERHIPipelineState::Canceled);
+		EXPECT_EQ(Request->GetState(), ERHIPipelineState::Canceled);
 	}
 }
 
@@ -574,13 +589,13 @@ namespace Durin
         };
         FRHIPipelineStateObservation Outcome;
         {
-            FPipelineCompileQueue Owner(Capabilities(), Backend([&](const auto&, const auto&) -> FComputePipelineStateRHIRef {
+            FRHIPipelineStateCache Owner(Capabilities(), Backend([&](const auto&, const auto&) -> FComputePipelineStateRHIRef {
                 return MakeRefCount<FObservedPipeline>(Destroyed);
             }));
             FTestComputePipeline Compute;
-            auto Request = Owner.RequestCompute(Compute.Initializer, "outcome lifetime");
-            ASSERT_TRUE(Request.IsValid()); Outcome = Request.GetStateObservation();
-            ASSERT_EQ(Request.Wait(), ERHIPipelineState::Ready);
+            auto Request = Owner.GetCompute(Compute.Initializer, "outcome lifetime");
+            ASSERT_TRUE(Request); Outcome = Request->GetStateObservation();
+            ASSERT_EQ(Request->Wait(), ERHIPipelineState::Ready);
             EXPECT_EQ(Outcome.GetState(), ERHIPipelineState::Ready);
             Request = {};
             Owner.Shutdown();

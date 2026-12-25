@@ -162,16 +162,14 @@ namespace Durin::VulkanRHI
 			std::shared_ptr<FVulkanLayout> Layout;
 			uint64 LastUsed = 0;
 		};
-		struct FPipelineCacheEntry
+		template<typename TPipeline>
+		struct TPipelineCacheEntry
 		{
-			TRefCountPtr<FVulkanGraphicsPipelineState> Pipeline;
+			TRefCountPtr<TPipeline> Pipeline;
 			uint64 LastUsed = 0;
 		};
-		struct FComputePipelineCacheEntry
-		{
-			TRefCountPtr<FVulkanComputePipelineState> Pipeline;
-			uint64 LastUsed = 0;
-		};
+		template<typename TMap, typename TCreate>
+		auto GetOrCreatePipeline(TMap& Map, typename TMap::key_type Key, std::string_view DebugName, TCreate&& Create);
 
 		auto InitializeDriverPipelineCache() -> void;
 		auto SaveDriverPipelineCache() -> void;
@@ -180,8 +178,8 @@ namespace Durin::VulkanRHI
 		FVulkanDevice& Device;
 
 		std::unordered_map<FVulkanDescriptorSetsLayoutInfo, FLayoutCacheEntry> LayoutMap;
-		std::unordered_map<FGraphicsPipelineStateKey, FPipelineCacheEntry, FGraphicsPipelineStateKeyHasher> GraphicsPipelineMap;
-		std::unordered_map<FComputePipelineStateKey, FComputePipelineCacheEntry,
+		std::unordered_map<FGraphicsPipelineStateKey, TPipelineCacheEntry<FVulkanGraphicsPipelineState>, FGraphicsPipelineStateKeyHasher> GraphicsPipelineMap;
+		std::unordered_map<FComputePipelineStateKey, TPipelineCacheEntry<FVulkanComputePipelineState>,
 			FComputePipelineStateKeyHasher> ComputePipelineMap;
 		vk::PipelineCache DriverPipelineCache{};
 		std::mutex CreationMutex;

@@ -3108,7 +3108,7 @@ namespace Durin
 		require(IsRecording() && Pipeline);
 		const auto& Request = *Pipeline->Compilation;
 		if (Request.GetState() == ERHIPipelineState::Ready) return;
-		auto Gate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(Request);
+		auto Gate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(*Pipeline);
 		if (Gate.IsValid())
 		{
 			// The common acquire-then-bind pair shares one prerequisite and validation.

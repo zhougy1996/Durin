@@ -138,8 +138,9 @@ namespace Durin
 	}
 	auto FPipelineCompilation::GetPriority() const -> EPSOPrecachePriority
 	{ return State ? State->Priority.load() : EPSOPrecachePriority::NotSet; }
-	auto FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(const FPipelineCompilation& Request) -> Tasks::FTask
+	auto FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(const FPipelineState& Pipeline) -> Tasks::FTask
 	{
+		const auto& Request = *Pipeline.Compilation;
 		auto& State = *Request.State;
 		std::lock_guard Lock(State.Mutex);
 		if (Request.GetState() != ERHIPipelineState::Pending) return {};
@@ -183,8 +184,8 @@ namespace Durin
 			FState& Owner;
 			bool Finished = true;
 		};
-		FState(const FRHICapabilities& InCapabilities, FBackend InBackend)
-			: Capabilities(InCapabilities), Backend(std::move(InBackend)) {}
+		explicit FState(FBackend InBackend)
+			: Backend(std::move(InBackend)) {}
 
 		auto ReserveInputMetadata(uint64 Bytes) -> std::shared_ptr<void>
 		{ return Backend.ReserveMetadata ? Backend.ReserveMetadata(Bytes) : Metadata.Reserve(Bytes); }
@@ -197,8 +198,8 @@ namespace Durin
 			auto Owner = std::make_shared<FIdentityOwner>(Key, std::move(Lease));
 			return {std::move(Owner), Key.get()};
 		}
-		template<typename T, typename TKeyFactory>
-		auto Request(const T& Initializer, std::string_view Name, TKeyFactory&& MakeKey, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium) -> FPipelineCompilation
+		template<typename T, typename TKey>
+		auto Request(const T& Initializer, std::string_view Name, const TKey& ValidatedKey, EPSOPrecachePriority Priority) -> FPipelineCompilation
 		{
 			std::lock_guard Lock(Mutex);
 			if (Closed.load()) return {};
@@ -207,16 +208,18 @@ namespace Durin
 			constexpr bool Graphics = std::same_as<T, FGraphicsPipelineStateInitializer>;
 			try
 			{
-				auto Valid = MakeKey();
-				if (!Valid)
-				{
-					return {};
-				}
-				auto Key = std::make_shared<const FKey>(std::move(*Valid));
+				auto Key = std::make_shared<const FKey>(ValidatedKey);
 				const auto KeyHash = FKeyHash{}(Key);
 				const auto [Begin, End] = Compilations.equal_range(KeyHash);
-				for (auto It = Begin; It != End; ++It)
-					if (auto Shared = It->second.lock(); Shared && *Shared->Identity == *Key)
+				for (auto It = Begin; It != End;)
+				{
+					auto Shared = It->second.lock();
+					if (!Shared)
+					{
+						It = Compilations.erase(It);
+						continue;
+					}
+					if (*Shared->Identity == *Key)
 					{
 						if (Shared->Outcome->load() == ERHIPipelineState::Pending) ++Statistics.SharedPendingHits;
 						FPipelineCompilation Result;
@@ -224,9 +227,8 @@ namespace Durin
 						Result.BoostPriority(Priority);
 						return Result;
 					}
-				// Only cold acquisition scans weak cache entries; duplicate handles do
-				// not consume new states, events, or native work.
-				std::erase_if(Compilations, [](const auto& Item) { return Item.second.expired(); });
+					++It;
+				}
 				using TNative = std::conditional_t<Graphics, FGraphicsPipelineStateRHIRef, FComputePipelineStateRHIRef>;
 				TNative Ready;
 				if constexpr (Graphics) Ready = Backend.FindGraphics(std::get<FGraphicsPipelineStateKey>(*Key));
@@ -319,7 +321,6 @@ namespace Durin
 			}
 		}
 
-		FRHICapabilities Capabilities;
 		FBackend Backend;
 		std::atomic<bool> Closed = false;
 		FRHIPipelineMetadataTracker Metadata;
@@ -335,8 +336,8 @@ namespace Durin
 		std::mutex CloseMutex;
 	};
 
-	FPipelineCompileQueue::FPipelineCompileQueue(const FRHICapabilities& Capabilities, FBackend Backend)
-		: State(std::make_unique<FState>(Capabilities, std::move(Backend)))
+	FPipelineCompileQueue::FPipelineCompileQueue(FBackend Backend)
+		: State(std::make_unique<FState>(std::move(Backend)))
 	{}
 	auto FPipelineCompileQueue::ReserveCacheMetadata(uint64 Bytes) -> std::shared_ptr<void>
 	{ return State->Backend.ReserveMetadata ? State->Backend.ReserveMetadata(Bytes) : State->Metadata.Reserve(Bytes); }
@@ -345,45 +346,21 @@ namespace Durin
 	{
 		return State->Closed.load();
 	}
-	auto FPipelineCompileQueue::RequestGraphicsBatch(std::span<const FRHIGraphicsPipelineBatchItem> Items)
-		-> FRHIPipelineCreationBatch
+	auto FPipelineCompileQueue::PruneExpired() -> size_t
 	{
-		FRHIPipelineCreationBatch Result;
-		Result.Items.reserve(Items.size());
-		for (const auto& Item : Items) Result.Items.push_back(RequestGraphics(Item.Initializer, Item.DebugName));
-		return Result;
+		std::lock_guard Lock(State->Mutex);
+		std::erase_if(State->Compilations, [](const auto& Entry) { return Entry.second.expired(); });
+		return State->Compilations.size();
 	}
-	auto FPipelineCompileQueue::RequestComputeBatch(std::span<const FRHIComputePipelineBatchItem> Items)
-		-> FRHIPipelineCreationBatch
-	{
-		FRHIPipelineCreationBatch Result;
-		Result.Items.reserve(Items.size());
-		for (const auto& Item : Items) Result.Items.push_back(RequestCompute(Item.Initializer, Item.DebugName));
-		return Result;
-	}
-	auto FPipelineCompileQueue::RequestGraphics(const FGraphicsPipelineStateInitializer& Initializer,
-		std::string_view Name) -> FPipelineCompilation
-	{
-		return State->Request(Initializer, Name, [&] {
-			return BuildGraphicsPipelineStateKey(Initializer, &State->Capabilities);
-		});
-	}
-	auto FPipelineCompileQueue::RequestCompute(const FComputePipelineStateInitializer& Initializer,
-		std::string_view Name) -> FPipelineCompilation
-	{
-		return State->Request(Initializer, Name, [&] {
-			return BuildComputePipelineStateKey(Initializer, &State->Capabilities);
-		});
-	}
-	auto FPipelineCompileQueue::RequestValidated(const FGraphicsPipelineStateInitializer& Initializer,
+	auto FPipelineCompileQueue::Request(const FGraphicsPipelineStateInitializer& Initializer,
 		std::string_view Name, const FGraphicsPipelineStateKey& Key, EPSOPrecachePriority Priority) -> FPipelineCompilation
 	{
-		return State->Request(Initializer, Name, [&] { return std::optional{Key}; }, Priority);
+		return State->Request(Initializer, Name, Key, Priority);
 	}
-	auto FPipelineCompileQueue::RequestValidated(const FComputePipelineStateInitializer& Initializer,
+	auto FPipelineCompileQueue::Request(const FComputePipelineStateInitializer& Initializer,
 		std::string_view Name, const FComputePipelineStateKey& Key, EPSOPrecachePriority Priority) -> FPipelineCompilation
 	{
-		return State->Request(Initializer, Name, [&] { return std::optional{Key}; }, Priority);
+		return State->Request(Initializer, Name, Key, Priority);
 	}
 	auto FPipelineCompileQueue::GetStatistics() const -> FRHIPipelineCreationStatistics
 	{

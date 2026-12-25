@@ -76,7 +76,7 @@ namespace Durin
 			FVertexDeclarationRHIRef Declaration;
 		};
 		FState(const FRHICapabilities& InCapabilities, FRHIPipelineCompileBackend Backend)
-			: Capabilities(InCapabilities), Queue(InCapabilities, std::move(Backend)) {}
+			: Capabilities(InCapabilities), Queue(std::move(Backend)) {}
 
 		template<typename TPipeline, typename TMap, typename TKey>
 		static auto Find(TMap& Entries, const TKey& Key) -> std::shared_ptr<TPipeline>
@@ -89,19 +89,22 @@ namespace Durin
 			return {};
 		}
 
-		template<typename T, typename TKeyFactory>
-		auto Get(const T& Initializer, std::string_view Name, TKeyFactory&& MakeKey, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium)
+		template<typename T>
+		auto Get(const T& Initializer, std::string_view Name, EPSOPrecachePriority Priority)
 		{
 			constexpr bool Graphics = std::same_as<T, FGraphicsPipelineStateInitializer>;
 			using TPipeline = std::conditional_t<Graphics, FGraphicsPipelineState, FComputePipelineState>;
 			using TResult = std::shared_ptr<TPipeline>;
 			std::lock_guard Lock(Mutex);
 			const auto Now = std::chrono::steady_clock::now();
-			if (Now - LastPrune >= std::chrono::seconds(60))
+			if (!AdmissionsUntilPrune || Now - LastPrune >= std::chrono::seconds(60))
 			{
 				const auto Expired = [](const auto& Entry) { return Entry.second.Pipeline.expired(); };
 				std::erase_if(GraphicsEntries, Expired);
 				std::erase_if(ComputeEntries, Expired);
+				// Amortize both weak-index sweeps over at least as many new entries as survived.
+				const auto Live = GraphicsEntries.size() + ComputeEntries.size() + Queue.PruneExpired();
+				AdmissionsUntilPrune = std::max(MinPruneInterval, Live);
 				LastPrune = Now;
 			}
 			if (Closed || Queue.IsClosed()) return TResult{};
@@ -109,11 +112,14 @@ namespace Durin
 			{
 				if constexpr (Graphics)
 					if (auto Hit = Find<TPipeline>(GraphicsEntries, Initializer)) { Hit->BoostPriority(Priority); return Hit; }
-				auto Key = MakeKey();
+				auto Key = [&] {
+					if constexpr (Graphics) return BuildGraphicsPipelineStateKey(Initializer, &Capabilities);
+					else return BuildComputePipelineStateKey(Initializer, &Capabilities);
+				}();
 				if (!Key) return TResult{};
 				if constexpr (!Graphics)
 					if (auto Hit = Find<TPipeline>(ComputeEntries, *Key)) { Hit->BoostPriority(Priority); return Hit; }
-				auto Observation = Queue.RequestValidated(Initializer, Name, *Key, Priority);
+				auto Observation = Queue.Request(Initializer, Name, *Key, Priority);
 				if (!Observation.IsValid()) return TResult{};
 				uint64 Bytes = sizeof(TPipeline) + 256;
 				if constexpr (Graphics)
@@ -133,6 +139,7 @@ namespace Durin
 					GraphicsEntries.emplace(Initializer, FGraphicsEntry{std::move(Entry), Initializer.BoundShaders.VertexShader,
 						Initializer.BoundShaders.FragmentShader, Initializer.VertexDeclaration});
 				else ComputeEntries.emplace(std::move(*Key), std::move(Entry));
+				--AdmissionsUntilPrune;
 				return Pipeline;
 			}
 			catch (const std::bad_alloc&)
@@ -146,6 +153,8 @@ namespace Durin
 		std::mutex Mutex;
 		std::unordered_map<FGraphicsPipelineStateInitializer, FGraphicsEntry, FGraphicsHash, FGraphicsEqual> GraphicsEntries;
 		std::unordered_map<FComputePipelineStateKey, FEntry, FComputePipelineStateKeyHasher> ComputeEntries;
+		static constexpr size_t MinPruneInterval = 256;
+		size_t AdmissionsUntilPrune = MinPruneInterval;
 		std::chrono::steady_clock::time_point LastPrune = std::chrono::steady_clock::now();
 		bool Closed = false;
 	};
@@ -156,28 +165,12 @@ namespace Durin
 	auto FRHIPipelineStateCache::GetGraphics(const FGraphicsPipelineStateInitializer& Initializer, std::string_view Name, EPSOPrecachePriority Priority)
 		-> FGraphicsPipelineStateRef
 	{
-		return State->Get(Initializer, Name, [&] {
-			return BuildGraphicsPipelineStateKey(Initializer, &State->Capabilities);
-		}, Priority);
+		return State->Get(Initializer, Name, Priority);
 	}
 	auto FRHIPipelineStateCache::GetCompute(const FComputePipelineStateInitializer& Initializer, std::string_view Name, EPSOPrecachePriority Priority)
 		-> FComputePipelineStateRef
 	{
-		return State->Get(Initializer, Name, [&] {
-			return BuildComputePipelineStateKey(Initializer, &State->Capabilities);
-		}, Priority);
-	}
-	auto FRHIPipelineStateCacheBackend::GetGraphicsValidated(FRHIPipelineStateCache& Cache,
-		const FGraphicsPipelineStateInitializer& Initializer, std::string_view Name, FGraphicsPipelineStateKey Key)
-		-> FGraphicsPipelineStateRef
-	{
-		return Cache.State->Get(Initializer, Name, [&] { return std::optional{std::move(Key)}; });
-	}
-	auto FRHIPipelineStateCacheBackend::GetComputeValidated(FRHIPipelineStateCache& Cache,
-		const FComputePipelineStateInitializer& Initializer, std::string_view Name, FComputePipelineStateKey Key)
-		-> FComputePipelineStateRef
-	{
-		return Cache.State->Get(Initializer, Name, [&] { return std::optional{std::move(Key)}; });
+		return State->Get(Initializer, Name, Priority);
 	}
 
 	auto FRHIPipelineStateCache::Shutdown() -> void

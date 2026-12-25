@@ -248,6 +248,8 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(Stats.StructuralLayouts.Occupancy, 2u);
 				EXPECT_EQ(Stats.StructuralLayouts.FailedCandidates, 0u);
 				EXPECT_EQ(Cache.NativeCreations, 3u);
+				EXPECT_EQ(Cache.Misses, 3u);
+				EXPECT_EQ(Cache.Hits, 3u);
 				EXPECT_EQ(Cache.FailedCandidates, 0u);
 				EXPECT_EQ(Cache.Evictions, 1u);
 				Warm = nullptr;

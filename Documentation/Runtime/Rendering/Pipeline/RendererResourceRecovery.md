@@ -185,9 +185,14 @@ objects hide compilation storage behind an incomplete type.
 native ownership, or a completion task. It is not proof of GPU completion.
 Dropping a state reference never cancels shared compilation. Shutdown cancels work that has yet to publish a result.
 
-The device-owned cache keeps weak pipeline states and periodically prunes
-expired entries during acquisition. Recorded commands keep their pipeline
-state alive through replay.
+The device-owned cache validates each new request and passes its key to
+the compile queue. Draws and precache requests for the same key share a
+compilation. Pending work keeps that compilation alive even if the caller
+drops its pipeline handle. A later draw can rejoin it and raise its priority.
+The queue compares full keys within the matching hash range. Acquisition
+prunes both weak indexes after 60 seconds or after a batch of insertions
+sized to the surviving entries, with a minimum batch of 256.
+Recorded commands keep their pipeline state alive through replay.
 
 At frame begin, Vulkan retains at most 64 cache-only graphics and 64 cache-only
 compute PSOs, evicting older entries first. This periodic trim preserves externally
