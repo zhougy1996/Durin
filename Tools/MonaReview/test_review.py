@@ -1,5 +1,6 @@
 import unittest
 
+from compare_details import compare_details
 from compare_game import compare
 from compare_outliner import compare_outliner
 from review import summarize
@@ -15,6 +16,34 @@ def capture():
 
 
 class ReviewTests(unittest.TestCase):
+    def test_details_pairs_match_surfaces_and_count_only_measured_stalls(self):
+        rows = []
+        for offset in (0, 780):
+            for row in capture():
+                index = int(row["frame"])
+                row["frame"] = str(offset + index + 10)
+                if row["kind"] == "frame":
+                    row["raw_interval"] = 100 if index < 180 else 10
+                    if offset and index >= 749:
+                        row["raw_interval"] = 25
+                else:
+                    row["kind"] = "immediate"
+                    rows.append(dict(row, kind="native", surface="8", reused=int(offset == 0)))
+                rows.append(row)
+        self.assertEqual(compare_details(rows, 180, 960), {
+            "idle": ("190", "789", 10, 10, 10, 0, 1),
+            "drag": ("970", "1569", 10, 25, 25, 31, 0),
+        })
+        with self.assertRaisesRegex(ValueError, "separate"):
+            compare_details(rows, 180, 959)
+        with self.assertRaisesRegex(ValueError, "numbering"):
+            compare_details(rows[2340:] + rows[:2340], 180, 960)
+        for row in rows:
+            if row["kind"] == "native" and int(row["frame"]) >= 790:
+                row["width"] = "400"
+        with self.assertRaisesRegex(ValueError, "geometry"):
+            compare_details(rows, 180, 960)
+
     def test_outliner_preserves_pairs_and_checks_both_cpu_allowances(self):
         rows = []
         for pair in ("1", "2", "3"):
