@@ -680,16 +680,18 @@ namespace Durin::RendererPrivate
 			return std::unexpected("Mesh PSO collection requires RHI and the task scheduler.");
 		const auto Elements = VertexFactoryData.GetVertexElements();
 		if (!Elements) return std::unexpected("Invalid precache vertex elements.");
-		FVertexDeclarationRHIRef Declaration = GDynamicRHI->RHICreateVertexDeclaration(*Elements);
+		FVertexDeclarationRHIRef Declaration = PipelineStateCache::GetOrCreateVertexDeclaration(*Elements);
 		if (!Declaration) return std::unexpected("Precache vertex declaration creation failed.");
+		// Raster variants share the pass selection, shader objects and binding layout.
+		FMeshPassProcessorBatch Batch{Properties, *Factory, {}, Params.Topology, Params.Participation, true};
+		FBoundShaders Bound;
+		auto Layout = ResolvePipelineShaders(Batch, Shaders, Declaration, Bound);
+		if (!Layout) return std::unexpected(std::move(Layout.error()));
 		for (const auto& Variant : Variants)
 		{
-			auto PipelineState = MakeMeshPipelineState(Raster, Variant.Raster);
-			const FMeshPassProcessorBatch Batch{Properties, *Factory, PipelineState, Params.Topology, Params.Participation, true};
-			FGraphicsPipelineStateInitializer Initializer;
-			if (auto Result = BuildPSOInitializer(Batch, Shaders, Declaration, Initializer); !Result)
-				return std::unexpected(std::move(Result.Error));
-			Out.emplace_back(std::move(Initializer), Variant.bRequired);
+			const auto State = MakeMeshPipelineState(Raster, Variant.Raster);
+			Out.emplace_back(DescribeMeshDraw(State, Params.Topology, Properties.BlendMode)
+				.MakeInitializer(Bound.VertexShader, Bound.FragmentShader, Declaration, **Layout), Variant.bRequired);
 			Out.back().PSOCollectorIndex = PSOCollectorIndex;
 			Out.back().VertexFactoryType = VertexFactoryData.VertexFactoryType;
 		}

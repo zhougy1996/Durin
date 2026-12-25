@@ -143,17 +143,23 @@ namespace Durin
 		auto First = Request(12, "first urgent");
 		auto Peer = Request(12, "shared observer");
 		auto Second = Request(16, "second urgent");
+		Second->BoostPriority(EPSOPrecachePriority::Highest);
 		Peer->BoostPriority(EPSOPrecachePriority::Highest);
 		Peer->BoostPriority(EPSOPrecachePriority::Low);
-		Second->BoostPriority(EPSOPrecachePriority::Highest);
+		// A later admission must not bypass earlier, promoted work at the same priority.
+		FComputePipelineStateInitializer Later;
+		Later.ComputeShader = Shader;
+		Later.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, 20});
+		auto Last = Queue.GetCompute(Later, "later urgent", EPSOPrecachePriority::Highest);
 		EXPECT_EQ(First->GetPriority(), EPSOPrecachePriority::Highest);
 		EXPECT_EQ(First, Peer);
 		Peer = {};
 		Release.set_value();
 		EXPECT_EQ(Active->Wait(), ERHIPipelineState::Ready); EXPECT_EQ(First->Wait(), ERHIPipelineState::Ready); EXPECT_EQ(Second->Wait(), ERHIPipelineState::Ready); EXPECT_EQ(Medium->Wait(), ERHIPipelineState::Ready);
+		EXPECT_EQ(Last->Wait(), ERHIPipelineState::Ready);
 		Queue.Shutdown();
-		EXPECT_EQ(Order, (std::vector<std::string>{"active", "first urgent", "second urgent", "medium"}));
-		EXPECT_EQ(Queue.GetStatistics().NativeRequests, 4u);
+		EXPECT_EQ(Order, (std::vector<std::string>{"active", "first urgent", "second urgent", "later urgent", "medium"}));
+		EXPECT_EQ(Queue.GetStatistics().NativeRequests, 5u);
 	}
 
 	TEST_F(FRHIPipelineCreationTests, CacheSharesPendingCompilationAcrossPrecacheAndDraw)

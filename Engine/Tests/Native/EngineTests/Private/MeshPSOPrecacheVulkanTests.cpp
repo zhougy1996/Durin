@@ -144,6 +144,44 @@ namespace
     };
 }
 
+TEST_F(FMeshPSOPrecacheVulkanTests, MeshPassDeclarationsReuseCanonicalDeviceLayout)
+{
+    using namespace Durin; using namespace RendererPrivate;
+    auto& Renderer = Rendering->GetRenderer();
+    Durin::Testing::FEngineTestEnvironment Env;
+    ASSERT_TRUE(Env.InitForRendering(Renderer));
+    const auto Level = FSceneInterface::GetDefaultFeatureLevel();
+    const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
+    ASSERT_TRUE(Factory);
+    auto Params = FMaterialPSOPrecacheParams::FromMaterial(*DMaterial::GetDefaultMaterial(), Level);
+    ASSERT_TRUE(Params);
+    Params->PreparationConfig = Renderer.GetSceneRenderPreparationConfig(Level);
+    Params->VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory->GetType());
+    FPSOPrecacheDataArray Items;
+    ASSERT_TRUE(CollectPSOPrecacheData(*Params, Items));
+    auto Layout = Params->VertexFactoryData.GetVertexElements();
+    ASSERT_TRUE(Layout);
+    auto Declaration = PipelineStateCache::GetOrCreateVertexDeclaration(*Layout);
+    ASSERT_TRUE(Declaration);
+    std::unordered_set<int32> Collectors;
+    for (auto& Item : Items)
+    {
+        if (Item.GetType() != FPSOPrecacheData::EType::Graphics) continue;
+        Collectors.insert(Item.PSOCollectorIndex);
+        EXPECT_EQ(Item.GetGraphicsInitializer().VertexDeclaration, Declaration.GetReference());
+        Item.SetGraphicsInitializer(Item.GetGraphicsInitializer());
+        EXPECT_EQ(Item.GetGraphicsInitializer().VertexDeclaration, Declaration.GetReference());
+        EXPECT_TRUE(Item.IsValid());
+    }
+    EXPECT_GT(Collectors.size(), 1u);
+    Layout->back().Offset = 1;
+    EXPECT_EQ(PipelineStateCache::GetOrCreateVertexDeclaration(*Layout), Declaration);
+    (*Layout)[0].Stride += 4;
+    EXPECT_NE(PipelineStateCache::GetOrCreateVertexDeclaration(*Layout), Declaration);
+    (*Layout)[0].Stride = 0;
+    EXPECT_FALSE(PipelineStateCache::GetOrCreateVertexDeclaration(*Layout));
+}
+
 TEST_F(FMeshPSOPrecacheVulkanTests, DefaultShadowShadersPreserveRequestedTwoSidedRaster)
 {
     auto& Renderer = Rendering->GetRenderer();

@@ -1,6 +1,7 @@
 #include "VertexFactory.h"
 
 #include "DynamicRHI.h"
+#include "PipelineStateCache.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 
@@ -75,8 +76,7 @@ namespace Durin
 				return Element.Type != EVertexElementType::None;
 			});
 		if (!bHasElements || Streams.empty()) return;
-		VertexDeclarationRHI =
-			GDynamicRHI->RHICreateVertexDeclaration(DeclarationElements);
+		VertexDeclarationRHI = PipelineStateCache::GetOrCreateVertexDeclaration(DeclarationElements);
 	}
 
 	auto FVertexFactory::ReleaseRHI() -> void

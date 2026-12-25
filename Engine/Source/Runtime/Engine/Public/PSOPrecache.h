@@ -36,46 +36,30 @@ namespace Durin
 		FPSOPrecacheData() = default;
 		explicit FPSOPrecacheData(FGraphicsPipelineStateInitializer Initializer,
 			bool bInRequired = true, EPSOPrecachePriority InPriority = EPSOPrecachePriority::Medium)
-			: bRequired(bInRequired), Priority(InPriority) { SetGraphicsInitializer(std::move(Initializer)); }
+			: bRequired(bInRequired), Priority(InPriority),
+			Inputs(std::in_place_type<FRHIOwnedGraphicsPipelineInitializer>, std::move(Initializer)) {}
 		explicit FPSOPrecacheData(FComputePipelineStateInitializer Initializer,
 			bool bInRequired = true, EPSOPrecachePriority InPriority = EPSOPrecachePriority::Medium)
-			: bRequired(bInRequired), Priority(InPriority) { SetComputeInitializer(std::move(Initializer)); }
-		auto GetType() const -> EType { return Type; }
-		auto GetGraphicsInitializer() const -> const FGraphicsPipelineStateInitializer& { return GraphicsInitializer; }
-		auto GetComputeInitializer() const -> const FComputePipelineStateInitializer& { return ComputeInitializer; }
-		// Capture every new input before replacing any previous owner, including
-		// replacement from an initializer borrowed from this description itself.
+			: bRequired(bInRequired), Priority(InPriority),
+			Inputs(std::in_place_type<FRHIOwnedComputePipelineInitializer>, std::move(Initializer)) {}
+		auto GetType() const -> EType
+		{ return std::holds_alternative<FRHIOwnedGraphicsPipelineInitializer>(Inputs) ? EType::Graphics : EType::Compute; }
+		auto GetGraphicsInitializer() const -> const FGraphicsPipelineStateInitializer&
+		{ return std::get<FRHIOwnedGraphicsPipelineInitializer>(Inputs).Initializer; }
+		auto GetComputeInitializer() const -> const FComputePipelineStateInitializer&
+		{ return std::get<FRHIOwnedComputePipelineInitializer>(Inputs).Initializer; }
+		// Acquire borrowed inputs before releasing the old alternative, even on self-replacement.
 		auto SetGraphicsInitializer(FGraphicsPipelineStateInitializer Initializer) -> void
-		{
-			FShaderRHIRef Vertex = Initializer.BoundShaders.VertexShader, Fragment = Initializer.BoundShaders.FragmentShader;
-			FVertexDeclarationRHIRef VertexDeclaration = Initializer.VertexDeclaration;
-			GraphicsInitializer = std::move(Initializer); ComputeInitializer = {};
-			VertexShader = std::move(Vertex); FragmentShader = std::move(Fragment); Declaration = std::move(VertexDeclaration);
-			ComputeShader = nullptr; Type = EType::Graphics;
-		}
+		{ Inputs = FRHIOwnedGraphicsPipelineInitializer(std::move(Initializer)); }
 		auto SetComputeInitializer(FComputePipelineStateInitializer Initializer) -> void
-		{
-			FShaderRHIRef Shader = Initializer.ComputeShader;
-			ComputeInitializer = std::move(Initializer); GraphicsInitializer = {};
-			ComputeShader = std::move(Shader);
-			VertexShader = nullptr; FragmentShader = nullptr; Declaration = nullptr; Type = EType::Compute;
-		}
+		{ Inputs = FRHIOwnedComputePipelineInitializer(std::move(Initializer)); }
 		[[nodiscard]] auto IsValid() const -> bool
 		{
-			if (Priority >= EPSOPrecachePriority::Num) return false;
-			switch (Type)
-			{
-			case EType::Graphics: return GraphicsInitializer.IsValid();
-			case EType::Compute: return ComputeInitializer.IsValid();
-			}
-			return false;
+			return Priority < EPSOPrecachePriority::Num
+				&& std::visit([](const auto& Value) { return Value.Initializer.IsValid(); }, Inputs);
 		}
 	private:
-		EType Type = EType::Graphics;
-		FGraphicsPipelineStateInitializer GraphicsInitializer;
-		FComputePipelineStateInitializer ComputeInitializer;
-		FShaderRHIRef VertexShader, FragmentShader, ComputeShader;
-		FVertexDeclarationRHIRef Declaration;
+		std::variant<FRHIOwnedGraphicsPipelineInitializer, FRHIOwnedComputePipelineInitializer> Inputs;
 	};
 	using FPSOPrecacheDataArray = std::vector<FPSOPrecacheData>;
 

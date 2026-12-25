@@ -11,6 +11,14 @@ namespace Durin
 	class FRHICommandList;
 	class FRHIPipelineStateCache;
 	class FPipelineCompilation;
+	struct FVertexDeclarationElementListHasher
+	{
+		RHI_API auto operator()(const FVertexDeclarationElementList& Elements) const -> size_t;
+	};
+	namespace PipelineStateCache
+	{
+		RHI_API auto GetOrCreateVertexDeclaration(const FVertexDeclarationElementList& Elements) -> FVertexDeclarationRHIRef;
+	}
 
 	// Cache identity may exist before its complete native PSO. Drawing retains
 	// shared compilation without owning cancellation authority.
@@ -74,6 +82,7 @@ namespace Durin
 		auto Shutdown() -> void;
 		auto GetStatistics() const -> FRHIPipelineCreationStatistics;
 	private:
+		friend auto PipelineStateCache::GetOrCreateVertexDeclaration(const FVertexDeclarationElementList&) -> FVertexDeclarationRHIRef;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

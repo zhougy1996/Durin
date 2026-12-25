@@ -106,6 +106,20 @@ namespace Durin::RHICommandListTest
 		};
 	}
 
+	TEST_F(FRHIPipelineCacheTests, MalformedPrecacheDescriptionsAreRejectedBeforeNativeCreation)
+	{
+		FScopedPipelineCacheRHI RHI;
+		FTestGraphicsPipeline Draw;
+		auto Missing = Draw.Initializer;
+		Missing.VertexDeclaration = nullptr;
+		EXPECT_FALSE(PipelineStateCache::PrecacheGraphicsPipelineState(Missing));
+		Missing = Draw.Initializer;
+		Missing.BoundShaders.FragmentShader = nullptr;
+		EXPECT_FALSE(PipelineStateCache::PrecacheGraphicsPipelineState(Missing));
+		EXPECT_FALSE(PipelineStateCache::PrecacheComputePipelineState({}));
+		EXPECT_EQ(GDynamicRHI->RHIGetPipelineStateCache()->GetStatistics().NativeRequests, 0u);
+	}
+
 	TEST_F(FRHIPipelineCacheTests, RecordedPipelineRequestsRetainPrecacheIdentityAndResolveBeforeReplay)
 	{
 		FScopedPipelineCacheRHI RHI;

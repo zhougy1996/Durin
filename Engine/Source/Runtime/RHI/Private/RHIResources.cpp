@@ -3,6 +3,7 @@
 #include "RHITextureReference.h"
 #include "ShaderCore.h"
 #include "RHIPipelineCreation.h"
+#include "PipelineStateCache.h"
 #include "Backend/RHICreation.h"
 #include "Backend/RHIValidation.h"
 #include "Backend/RHIShaderParameterValidationInternal.h"
@@ -656,10 +657,9 @@ namespace Durin
 			return Result;
 		}
 
-		auto HashVertexElements(FXxHash64Builder& Builder,
-			const std::vector<FRHIVertexElementIdentity>& Value) -> void
+		auto HashVertexElements(FXxHash64Builder& Builder, const auto& Value) -> void
 		{
-			for (const FRHIVertexElementIdentity& Element : Value)
+			for (const auto& Element : Value)
 			{
 				HashValue(Builder, Element.StreamIndex);
 				HashValue(Builder, Element.Offset);
@@ -733,6 +733,14 @@ namespace Durin
 			HashPipelineLayout(Builder, Value);
 			return SharePipelineDescription(Value, Bytes, Builder.Finalize().HashValue);
 		}
+	}
+
+	auto FVertexDeclarationElementListHasher::operator()(const FVertexDeclarationElementList& Elements) const -> size_t
+	{
+		FXxHash64Builder Builder;
+		const auto End = std::ranges::find(Elements, EVertexElementType::None, &FVertexElement::Type);
+		HashVertexElements(Builder, std::span(Elements.begin(), End));
+		return Builder.Finalize().HashValue;
 	}
 
 	auto ValidateVertexDeclarationElements(const FVertexDeclarationElementList& Elements)

@@ -151,6 +151,7 @@ namespace Durin
 		FRHICapabilities Capabilities;
 		FPipelineCompileQueue Queue;
 		std::mutex Mutex;
+		std::unordered_map<FVertexDeclarationElementList, FVertexDeclarationRHIRef, FVertexDeclarationElementListHasher> Declarations;
 		std::unordered_map<FGraphicsPipelineStateInitializer, FGraphicsEntry, FGraphicsHash, FGraphicsEqual> GraphicsEntries;
 		std::unordered_map<FComputePipelineStateKey, FEntry, FComputePipelineStateKeyHasher> ComputeEntries;
 		static constexpr size_t MinPruneInterval = 256;
@@ -180,6 +181,7 @@ namespace Durin
 			State->Closed = true;
 			State->GraphicsEntries.clear();
 			State->ComputeEntries.clear();
+			State->Declarations.clear();
 		}
 		State->Queue.Shutdown();
 	}
@@ -188,6 +190,23 @@ namespace Durin
 
 	namespace PipelineStateCache
 	{
+		auto GetOrCreateVertexDeclaration(const FVertexDeclarationElementList& Elements) -> FVertexDeclarationRHIRef
+		{
+			if (!GDynamicRHI) return {};
+			auto* Cache = GDynamicRHI->RHIGetPipelineStateCache();
+			if (!Cache) return GDynamicRHI->RHICreateVertexDeclaration(Elements);
+			auto& State = *Cache->State;
+			auto Key = Elements;
+			std::fill(std::ranges::find(Key, EVertexElementType::None, &FVertexElement::Type), Key.end(), FVertexElement{});
+			std::lock_guard Lock(State.Mutex);
+			if (State.Closed) return {};
+			if (auto It = State.Declarations.find(Key); It != State.Declarations.end()) return It->second;
+			if (!ValidateVertexDeclarationElements(Key)) return {};
+			auto Declaration = GDynamicRHI->RHICreateVertexDeclaration(Key);
+			if (Declaration) State.Declarations.emplace(Key, Declaration);
+			return Declaration;
+		}
+
 		template<typename T> static auto Precache(const T& Initializer, FName Name, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium)
 		{
 			constexpr bool Graphics = std::same_as<T, FGraphicsPipelineStateInitializer>;
@@ -195,10 +214,8 @@ namespace Durin
 			if (!GDynamicRHI) return TResult{};
 			auto* Cache = GDynamicRHI->RHIGetPipelineStateCache();
 			if (!Cache) return TResult{};
-			if constexpr (Graphics)
-				requiref(Initializer.BoundShaders.VertexShader && Initializer.BoundShaders.FragmentShader && Initializer.VertexDeclaration
-					&& Initializer.BlendState && Initializer.DepthStencilState && Initializer.RasterizerState,
-					"Graphics PSO needs vertex and fragment shaders and a vertex declaration with fixed states.");
+			// Optional requests may be malformed. The cache validates cold keys, and
+			// AcquireRequired handles rejection for commands that must have a PSO.
 			char NameBuffer[FName::StringBufferSize];
 			std::string_view NameView = Name.GetPlainNameView();
 			if (Name.HasNumber())

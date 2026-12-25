@@ -21,28 +21,38 @@ namespace Durin
 	private:
 		std::shared_ptr<std::atomic<uint64>> Used;
 	};
-	struct FRHIGraphicsPipelineCreationInputs
+	// Initializers borrow shader and declaration pointers. A collected description
+	// and a queued compile both have to outlive the objects that supplied them.
+	struct FRHIOwnedGraphicsPipelineInitializer
 	{
-		FRHIGraphicsPipelineCreationInputs(const FGraphicsPipelineStateInitializer& InInitializer,
-			std::string_view InDebugName)
-			: Initializer(InInitializer), DebugName(InDebugName),
-			VertexShader(InInitializer.BoundShaders.VertexShader),
-			FragmentShader(InInitializer.BoundShaders.FragmentShader),
-			VertexDeclaration(InInitializer.VertexDeclaration) {}
-		const FGraphicsPipelineStateInitializer Initializer;
-		const std::string DebugName;
-		const FShaderRHIRef VertexShader, FragmentShader;
-		const FVertexDeclarationRHIRef VertexDeclaration;
+		explicit FRHIOwnedGraphicsPipelineInitializer(FGraphicsPipelineStateInitializer Value = {})
+			: Initializer(std::move(Value)), VertexShader(Initializer.BoundShaders.VertexShader),
+			FragmentShader(Initializer.BoundShaders.FragmentShader), VertexDeclaration(Initializer.VertexDeclaration) {}
+		FGraphicsPipelineStateInitializer Initializer;
+		FShaderRHIRef VertexShader, FragmentShader;
+		FVertexDeclarationRHIRef VertexDeclaration;
 	};
 
-	struct FRHIComputePipelineCreationInputs
+	struct FRHIOwnedComputePipelineInitializer
 	{
-		FRHIComputePipelineCreationInputs(const FComputePipelineStateInitializer& InInitializer,
-			std::string_view InDebugName)
-			: Initializer(InInitializer), DebugName(InDebugName), Shader(InInitializer.ComputeShader) {}
-		const FComputePipelineStateInitializer Initializer;
+		explicit FRHIOwnedComputePipelineInitializer(FComputePipelineStateInitializer Value)
+			: Initializer(std::move(Value)), Shader(Initializer.ComputeShader) {}
+		FComputePipelineStateInitializer Initializer;
+		FShaderRHIRef Shader;
+	};
+
+	struct FRHIGraphicsPipelineCreationInputs : FRHIOwnedGraphicsPipelineInitializer
+	{
+		FRHIGraphicsPipelineCreationInputs(const FGraphicsPipelineStateInitializer& Value, std::string_view Name)
+			: FRHIOwnedGraphicsPipelineInitializer(Value), DebugName(Name) {}
 		const std::string DebugName;
-		const FShaderRHIRef Shader;
+	};
+
+	struct FRHIComputePipelineCreationInputs : FRHIOwnedComputePipelineInitializer
+	{
+		FRHIComputePipelineCreationInputs(const FComputePipelineStateInitializer& Value, std::string_view Name)
+			: FRHIOwnedComputePipelineInitializer(Value), DebugName(Name) {}
+		const std::string DebugName;
 	};
 
 	// Failed means compilation returned no usable pipeline.

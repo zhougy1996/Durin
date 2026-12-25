@@ -684,6 +684,42 @@ TEST_F(FMaterialPSOPrecacheTests, ComponentPSONotificationsIgnoreReplacedAndDest
     EXPECT_EQ(NewChanges, 2u);
 }
 
+TEST_F(FMaterialPSOPrecacheTests, MaterialRequestIndexPreservesLiveKeysAcrossSweepsAndObserverChurn)
+{
+	using namespace Durin;
+	FMaterialPSORequestManager Manager;
+	uint32 Collections = 0;
+	auto Collect = [&](const auto& Params, auto&) -> FPSOCollectorResult {
+		EXPECT_TRUE(Params.VertexFactoryData.CustomDefaultVertexElements.has_value());
+		++Collections;
+		return {};
+	};
+	auto First = Manager.PrecachePSOs(BaseParams, Collect);
+	ASSERT_TRUE(First.IsValid());
+	for (uint16 Index = 0; Index < 600; ++Index)
+	{
+		auto Other = BaseParams;
+		FVertexDeclarationElementList Layout{};
+		Layout[0] = FVertexElement(0, 0, EVertexElementType::Float3, 0, uint16(64 + Index));
+		Other.VertexFactoryData.CustomDefaultVertexElements = Layout;
+		auto Request = Manager.PrecachePSOs(Other, Collect);
+		EXPECT_TRUE(Request.IsValid());
+		EXPECT_NE(First.GetValue(), Request.GetValue());
+		auto Peer = Manager.PrecachePSOs(BaseParams, Collect);
+		EXPECT_EQ(Peer.GetValue(), First.GetValue());
+		Peer.Cancel();
+	}
+	EXPECT_EQ(Collections, 601u);
+	auto Changed = BaseParams;
+	Changed.PreparationConfig.Settings.bHitProxy = !Changed.PreparationConfig.Settings.bHitProxy;
+	EXPECT_NE(Manager.PrecachePSOs(Changed, Collect).GetValue(), First.GetValue());
+	EXPECT_TRUE(First.GetProgress().bRequiredReady);
+	const auto Id = First.GetValue();
+	First = {};
+	EXPECT_NE(Manager.PrecachePSOs(BaseParams, Collect).GetValue(), Id);
+	EXPECT_EQ(Collections, 603u);
+}
+
 TEST_F(FMaterialPSOPrecacheTests, MaterialPSORequestsShareWorkWithoutSharingCancellation)
 {
 	using namespace Durin;
@@ -987,7 +1023,9 @@ TEST_F(FMaterialPSOPrecacheTests, OptionalPSOAdmissionFailuresDoNotWithholdRequi
     auto Request = Manager.PrecachePSOs(BaseParams, [&](const auto&, auto& Items) -> FPSOCollectorResult {
         auto Optional = Pipelines.Describe(Ready, false);
         Optional.SetComputeInitializer({});
-        Items = {Pipelines.Describe(Ready), Optional};
+        FPSOPrecacheData InvalidGraphics;
+        InvalidGraphics.bRequired = false;
+        Items = {Pipelines.Describe(Ready), Optional, InvalidGraphics};
         return {};
     });
     EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Ready);

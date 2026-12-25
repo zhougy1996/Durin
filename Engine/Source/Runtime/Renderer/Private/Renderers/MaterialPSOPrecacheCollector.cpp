@@ -26,7 +26,7 @@ namespace Durin::RendererPrivate
             const auto Start = Initializers.size();
             if (auto Result = Collector->CollectPSOInitializers(Params, Initializers); !Result) return Result;
             for (auto& Data : std::span(Initializers).subspan(Start)) {
-                Data.PSOCollectorIndex = Collector->PSOCollectorIndex;
+                if (Data.PSOCollectorIndex == INDEX_NONE) Data.PSOCollectorIndex = Index;
                 if (!Data.VertexFactoryType && Data.GetType() == FPSOPrecacheData::EType::Graphics)
                     Data.VertexFactoryType = Params.VertexFactoryData.VertexFactoryType;
             }

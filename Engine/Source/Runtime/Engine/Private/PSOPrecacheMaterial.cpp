@@ -62,7 +62,11 @@ namespace Durin
 			const auto Version = PreparationConfigVersion ? PreparationConfigVersion->load() : 0;
 			return !Version || Version == Params.PreparationConfig.Version;
 		}
-		FVertexDeclarationElementList Elements{};
+		auto IsCurrent() const -> bool
+		{
+			return Phase != EPSOPhase::Retired && IsPreparationConfigCurrent()
+				&& (!Id || (IsMaterialCurrent() && ShaderGeneration == GetShaderReloadGeneration()));
+		}
 		std::vector<std::shared_ptr<FPipelineState>> RequiredPipelines;
 		std::atomic<EPSOPhase> Phase = EPSOPhase::Pending;
 		std::mutex ObserversMutex;
@@ -73,7 +77,7 @@ namespace Durin
 		{
 			const auto CurrentPhase = Phase.load();
 			if (Failure.Load()) return EMaterialPSOPrecacheState::Failed;
-			if (CurrentPhase == EPSOPhase::Retired || !IsPreparationConfigCurrent() || (Id && !IsMaterialCurrent())) return EMaterialPSOPrecacheState::Stale;
+			if (!IsCurrent()) return EMaterialPSOPrecacheState::Stale;
 			if (CurrentPhase == EPSOPhase::Completed) return EMaterialPSOPrecacheState::Ready;
 			return EMaterialPSOPrecacheState::Pending;
 		}
@@ -133,12 +137,23 @@ namespace Durin
 		}
 		for (const auto& Item : Active) Item->Notify();
 	}
+	// Prune on growth, leaving room even when only a few observers expired.
+	template<class T>
+	static auto AppendWeak(std::vector<std::weak_ptr<T>>& Entries, const std::shared_ptr<T>& Entry) -> void
+	{
+		if (Entries.size() == Entries.capacity())
+		{
+			std::erase_if(Entries, [](const auto& Weak) { return Weak.expired(); });
+			Entries.reserve(Entries.size() * 2 + 1);
+		}
+		Entries.push_back(Entry);
+	}
 	static auto AttachWork(const std::shared_ptr<FMaterialPSOPrecacheObserver>& Observer,
 		std::shared_ptr<FMaterialPSOPrecacheWork> Work) -> void
 	{
 		Observer->Work = std::move(Work);
 		std::lock_guard Lock(Observer->Work->ObserversMutex);
-		Observer->Work->Observers.push_back(Observer);
+		AppendWeak(Observer->Work->Observers, Observer);
 	}
 	auto FMaterial::ReleasePSOPrecacheData() -> void
 	{
@@ -152,7 +167,9 @@ namespace Durin
 	struct FMaterialPSORequestManager::FState
 	{
 		std::mutex Mutex;
-		std::vector<std::weak_ptr<FMaterialPSOPrecacheWork>> Entries;
+		std::unordered_multimap<size_t, std::weak_ptr<FMaterialPSOPrecacheWork>> Entries;
+		static constexpr size_t MinPruneInterval = 256;
+		size_t UntilPrune = MinPruneInterval;
 		std::vector<std::shared_ptr<FMaterialPSOPrecacheWork>> Pending;
 		bool Closed = false;
 		std::shared_ptr<std::atomic<uint64>> PreparationConfigVersion = std::make_shared<std::atomic<uint64>>(0);
@@ -170,23 +187,19 @@ namespace Durin
 	auto FMaterialPSOPrecacheRequestID::IsCurrent() const -> bool
 	{
 		return Observer && Observer->Override == EMaterialPSOPrecacheState::Pending
-			&& Observer->Work->Phase != EPSOPhase::Retired
-			&& Observer->Work->IsPreparationConfigCurrent()
-			&& (!Observer->Work->Id || Observer->Work->IsMaterialCurrent())
-			&& (!Observer->Work->Id || Observer->Work->ShaderGeneration == GetShaderReloadGeneration());
+			&& Observer->Work->IsCurrent();
 	}
 	auto FMaterialPSOPrecacheRequestID::GetProgress() const -> FMaterialPSOPrecacheProgress
 	{
 		if (!Observer) return {};
-		const auto& Work = *Observer->Work;
-		auto Status = Work.GetState();
-		if (Status != EMaterialPSOPrecacheState::Failed)
+		auto Progress = Observer->Work->GetProgress();
+		const auto Override = Observer->Override.load();
+		if (Progress.State != EMaterialPSOPrecacheState::Failed && Override != EMaterialPSOPrecacheState::Pending)
 		{
-			if (const auto Override = Observer->Override.load(); Override != EMaterialPSOPrecacheState::Pending) Status = Override;
-			else if (Work.Id && Work.ShaderGeneration != GetShaderReloadGeneration()) Status = EMaterialPSOPrecacheState::Stale;
+			Progress.State = Override;
+			Progress.bRequiredReady = false;
 		}
-		return {Status, Work.Pipelines.load(), Work.Pending.load(), Work.Failed.load(),
-			IsCurrent() && Status == EMaterialPSOPrecacheState::Ready};
+		return Progress;
 	}
 	auto FMaterialPSOPrecacheRequestID::GetDiagnostic() const -> std::string
 	{
@@ -211,7 +224,7 @@ namespace Durin
 	{
 		if (!Observer || !Changed) return {};
 		auto Subscription = std::make_shared<FMaterialPSOPrecacheNotification>(std::move(Changed));
-		{ std::lock_guard Lock(Observer->Mutex); Observer->Notifications.push_back(Subscription); }
+		{ std::lock_guard Lock(Observer->Mutex); AppendWeak<const FMaterialPSOPrecacheNotification>(Observer->Notifications, Subscription); }
 		// Subscription races with completion are covered by an immediate observation.
 		Subscription->Changed();
 		return Subscription;
@@ -233,7 +246,7 @@ namespace Durin
 			const auto& Data = Initializers[Index];
 			if (Data.bRequired != Required) continue;
 			std::string Error;
-			if (!Data.IsValid()) Error = "Invalid PSO precache initializer or priority.";
+			if (Data.Priority >= EPSOPrecachePriority::Num) Error = "Invalid PSO precache initializer or priority.";
 			else {
 				const auto Priority = Data.bRequired ? std::max(Data.Priority, Work.Priority.load()) : EPSOPrecachePriority::Low;
 				std::shared_ptr<FPipelineState> Pipeline;
@@ -248,7 +261,8 @@ namespace Durin
 					if (Data.bRequired) Work.RequiredPipelines.push_back(std::move(Pipeline));
 					continue;
 				}
-				Error = "Material PSO pipeline admission failed.";
+				// Full validation belongs to RHI. Only diagnose rejected descriptions here.
+				Error = Data.IsValid() ? "Material PSO pipeline admission failed." : "Invalid PSO precache initializer or priority.";
 			}
 			if (Data.bRequired) {
 				if (!RequiredError) RequiredError = std::move(Error);
@@ -288,20 +302,35 @@ namespace Durin
 			|| !Params.Material->GetGameThreadShaderMap())
 			return FMaterialPSOPrecacheRequestID::Rejected("Material PSO request requires a matching accepted resource.");
 		const auto Generation = GetShaderReloadGeneration();
+		// Freeze the factory layout once. Priority is a property of the shared work.
+		Params.VertexFactoryData.CustomDefaultVertexElements = *Elements;
+		size_t Hash = FVertexDeclarationElementListHasher{}(*Elements);
+		const auto Combine = [&](size_t Value) { Hash ^= Value + 0x9e3779b9u + (Hash << 6) + (Hash >> 2); };
+		Combine(std::hash<const FMaterial*>{}(Params.Material.get()));
+		Combine(std::hash<const FVertexFactoryType*>{}(Params.VertexFactoryData.VertexFactoryType));
+		Combine(Generation);
+		Combine(Params.PreparationConfig.Version);
+		Combine(static_cast<size_t>(Options.Topology));
+		Combine(size_t(Options.bWireframe) | Options.bOrientationChanging << 1
+			| Options.Participation.bCastShadow << 2 | Options.Participation.bRenderInMainPass << 3);
 		std::unique_lock Lock(State->Mutex);
 		if (State->Closed) return FMaterialPSOPrecacheRequestID::Rejected("Material PSO request manager is closed.");
 		FMaterialPSOPrecacheRequestID Result;
 		Result.Observer = std::make_shared<FMaterialPSOPrecacheObserver>();
-		std::erase_if(State->Entries, [](const auto& Entry) { return Entry.expired(); });
+		if (!State->UntilPrune)
+		{
+			std::erase_if(State->Entries, [](const auto& Pair) { return Pair.second.expired(); });
+			State->UntilPrune = std::max(FState::MinPruneInterval, State->Entries.size());
+		}
 		if (const auto Version = State->PreparationConfigVersion->load(); Version && Version != Params.PreparationConfig.Version)
 			return FMaterialPSOPrecacheRequestID::Rejected("Material PSO preparation configuration is stale.");
-		for (const auto& Weak : State->Entries)
-			if (const auto Entry = Weak.lock(); Entry && Entry->Phase != EPSOPhase::Retired && Entry->ShaderGeneration == Generation
+		const auto [Begin, End] = State->Entries.equal_range(Hash);
+		for (auto It = Begin; It != End; ++It)
+			if (const auto Entry = It->second.lock(); Entry && Entry->Phase != EPSOPhase::Retired && Entry->ShaderGeneration == Generation
 				&& Entry->Material.load().lock() == Params.Material && Entry->Params.FeatureLevel == Params.FeatureLevel
 				&& Entry->Params.PreparationConfig == Params.PreparationConfig
 				&& Entry->Params.PrecachePSOParams == Options
-				&& Entry->Params.VertexFactoryData.VertexFactoryType == Params.VertexFactoryData.VertexFactoryType
-				&& Entry->Elements == *Elements)
+				&& Entry->Params.VertexFactoryData == Params.VertexFactoryData)
 			{
 				AttachWork(Result.Observer, Entry);
 				Result.BoostPriority(Params.Priority);
@@ -312,14 +341,12 @@ namespace Durin
 		if (!Work->Id) return FMaterialPSOPrecacheRequestID::Rejected("Material PSO request identity exhausted.");
 		Work->ShaderGeneration = Generation;
 		Work->Material = Params.Material;
-		auto& Requests = Params.Material->PrecachedPSORequests;
-		std::erase_if(Requests, [](const auto& Weak) { return Weak.expired(); });
-		Requests.push_back(Work);
+		AppendWeak(Params.Material->PrecachedPSORequests, Work);
 		Work->PreparationConfigVersion = State->PreparationConfigVersion;
 		Work->Priority = Params.Priority;
 		Work->Params = Params;
-		Work->Elements = *Elements;
-		State->Entries.push_back(Work);
+		State->Entries.emplace(Hash, Work);
+		--State->UntilPrune;
 		AttachWork(Result.Observer, Work);
 		Lock.unlock();
 
@@ -366,8 +393,7 @@ namespace Durin
 						return Observer && Observer->Override == EMaterialPSOPrecacheState::Pending;
 					});
 				}
-				if (!Observed || Work->ShaderGeneration != GetShaderReloadGeneration()
-					|| !Work->IsPreparationConfigCurrent() || !Work->IsMaterialCurrent()) Work->Retire();
+				if (!Observed || !Work->IsCurrent()) Work->Retire();
 				else PollRequiredPipelines(*Work);
 				if (Work->Phase == EPSOPhase::Retired || Before != Work->GetProgress()) Changed.push_back(Work);
 				if (Work->Phase == EPSOPhase::Pending) return false;
@@ -387,8 +413,10 @@ namespace Durin
 		std::vector<std::shared_ptr<FMaterialPSOPrecacheWork>> Retired;
 		{
 			std::lock_guard Lock(State->Mutex);
-			for (const auto& Weak : State->Entries) if (auto Entry = Weak.lock()) Retired.push_back(std::move(Entry));
-			State->Entries.clear(); State->Pending.clear();
+			for (const auto& Pair : State->Entries) if (auto Entry = Pair.second.lock()) Retired.push_back(std::move(Entry));
+			State->Entries.clear();
+			State->UntilPrune = FState::MinPruneInterval;
+			State->Pending.clear();
 			for (const auto& Entry : Retired) Entry->Retire();
 		}
 		for (const auto& Entry : Retired) Entry->Notify();
@@ -404,8 +432,8 @@ namespace Durin
 		std::vector<std::shared_ptr<FMaterialPSOPrecacheWork>> Retired;
 		{
 			std::lock_guard Lock(State->Mutex);
-			std::erase_if(State->Entries, [&](const auto& Weak) {
-				const auto Work = Weak.lock();
+			std::erase_if(State->Entries, [&](const auto& Pair) {
+				const auto Work = Pair.second.lock();
 				if (!Work) return true;
 				if (Work->IsPreparationConfigCurrent()) return false;
 				Retired.push_back(Work);
