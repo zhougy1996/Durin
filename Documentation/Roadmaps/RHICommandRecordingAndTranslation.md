@@ -2,12 +2,17 @@
 
 Summary: Align RDG recording, RHI translation and ordered backend submission with UE 5.8 by making resource dependencies explicit.
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-25
 
 Status: Active
 Completed:
 
 ## Current Status
+
+[P19 remains conditional](#p19-scheduling-audit). Win64 Vulkan can replay
+the next submission while driver acceptance is pending. The open question
+is whether an earlier collection gap delays an independent translation
+before that replay release. P18 remains the last completed milestone.
 
 P0–P14 are complete. [P15 attribution](../Plans/Archive/2026-12/RHIRecordingOverlapTuning.md#stage-1-results)
 found both chain grouping and pending texture fences. Timing is diagnostic
@@ -106,9 +111,9 @@ distinguish worker participation from overlap and whole-call gain.
 
 ### Conditional follow-up
 
-- [ ] P19: Translation and submission scheduling. After P18, if ordered
-  collection delays otherwise ready jobs, separate encoder ownership,
-  translation completion and submission close. Prove prefix progress,
+- [ ] P19: Translation and submission scheduling. After P18, extend the
+  [existing replay split](#p19-scheduling-audit) only if ordered collection
+  delays otherwise ready translation jobs. Prove prefix progress,
   parent/child order, present and frame boundaries on each enabled backend
   or document why the wait remains necessary.
 - [ ] P20: Compute translation coverage. Advance ahead of P19 only if new traces identify material serial compute. Verify independent
@@ -118,6 +123,43 @@ distinguish worker participation from overlap and whole-call gain.
   Reuse P4 and P6 evidence only for unchanged inputs. Check recording
   prerequisites, ordered translation and equivalent draws in the replacement.
   The Renderer qualification plans retain performance controls at both scales.
+
+### P19 scheduling audit
+
+Source and evidence reviewed at `b23ad9d82` on 2026-12-25.
+
+- **Within a submission.** Independent primary jobs depend on the last
+  mutation. The [collector](../Runtime/Rendering/RHI/RHICommandExecution.md#submission-and-completion)
+  submits the ready prefix and resumes at the first gap.
+  `OrdinaryPrimaryJobsCloseBeforeSerialBoundaries` holds the middle job
+  while the last finishes and the first reaches the owner. Children need
+  the parent pass to begin and the parent must resume with ordered results.
+  Reversed child tests and [Vulkan ownership checks](../Plans/Archive/2026-12/RHIParallelTranslation.md#binding-and-child-ownership-results)
+  cover those constraints.
+- **Across submissions.** Nonempty threaded submissions with `None` or
+  `SubmitToGPU` can release replay after sealing and detaching encoder
+  bindings when the backend returns an acceptance ticket. The
+  [Vulkan experiment](../Development/Build/RenderingPerformanceBaselineReceipt20261225CrossSubmission.md)
+  demonstrated later replay during driver submission with ordered CPU
+  retirement. A missing ticket keeps the prior close as the gate.
+- **Boundaries.** Vulkan drains submissions before Present so the queue
+  has accepted the final draw. EndFrame retains ordered closure and
+  BeginFrame waits for prior completion before reusing frame state.
+  `PresentSubmitsTheFinalDrawBeforeFrameRetirement` checks both replay
+  modes with a test context. The cross-submission experiment does not
+  exercise a windowed frame under delayed acceptance. Metal uses a serial
+  context and requires a closed submission for Present. It advertises
+  neither parallel capability. This is a source review only for Metal.
+
+**Decision gate.** Hold a middle primary in submission A and trace a
+published, PSO-ready independent primary in B. Compare its start with
+A's ordered handoff, `RHI.ReplayReleased` and acceptance. B inherits the
+previous replay gate even before its first local mutation.
+[Finalization-to-handoff time](../Plans/Archive/2026-12/RHIParallelTranslation.md#win64-build-and-translation-measurements)
+alone includes useful overlap. If collection alone blocks B, open a
+scheduling plan and verify the split through Present and the next frame
+with delayed acceptance. Otherwise record the dependency that requires
+the wait or the observed independent progress and defer P19.
 
 ## Cross-plan constraints
 
