@@ -60,7 +60,9 @@ namespace Durin
 	{
 		uint64 Triangles = 0;
 		uint64 DrawCalls = 0;
-		uint32 Cascades = 0;
+		uint32 MainLightCascades = 0;
+		uint32 Projections = 0;
+		uint32 ShadowedLights = 0;
 		bool bEnabled = false;
 		bool bContactEnabled = false;
 		EContactShadowExecutionRoute ContactRoute =

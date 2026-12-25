@@ -1,4 +1,5 @@
 #include "Renderers/DirectionalShadowView.h"
+#include "Renderers/ShadowMapLayout.h"
 
 #include "SceneViewProjection.h"
 
@@ -195,44 +196,6 @@ namespace Durin
 			return true;
 		}
 
-		auto TryBuildLegacyReceiverCorners(
-			const FSceneView& View,
-			double MaxDistance,
-			std::array<FVector3, 8>& OutCorners) -> bool
-		{
-			const bool bPerspective = IsPerspectiveProjection(View.ProjectionMatrix);
-			if (!bPerspective && !IsOrthographicProjection(View.ProjectionMatrix))
-				return false;
-			FMatrix ClipToWorld;
-			if (!Math::TryInverse(
-					View.ViewProjectionMatrix, ClipToWorld, MatrixEpsilon)) return false;
-			const double NearDeviceDepth =
-				SceneDepthNear;
-			const double FarDeviceDepth =
-				SceneDepthFar;
-			for (uint32 Corner = 0; Corner < 4; ++Corner)
-			{
-				const double X = (Corner & 1u) != 0 ? 1.0 : -1.0;
-				const double Y = (Corner & 2u) != 0 ? 1.0 : -1.0;
-				if (!TryTransformPoint(ClipToWorld,
-						FVector4(X, Y, NearDeviceDepth, 1.0), OutCorners[Corner])
-					|| !TryTransformPoint(ClipToWorld,
-						FVector4(X, Y, FarDeviceDepth, 1.0), OutCorners[Corner + 4]))
-					return false;
-				const FVector3 Origin = bPerspective
-					? View.ViewLocation : OutCorners[Corner];
-				const FVector3 Delta = OutCorners[Corner + 4] - Origin;
-				const double Length = Math::Length(Delta);
-				if (!Math::IsFinite(Origin) || !Math::IsFinite(Delta)
-					|| !std::isfinite(Length) || Length <= MatrixEpsilon) return false;
-				const double ClampedLength = std::min(
-					Length, MaxDistance);
-				OutCorners[Corner + 4] = Origin
-					+ Delta * (ClampedLength / Length);
-			}
-			return true;
-		}
-
 		auto BuildReceiverSlice(
 			const FReceiverFrustum& Frustum,
 			double NearDepth,
@@ -351,18 +314,27 @@ namespace Durin
 			Maximum.x = CenterX + HalfX;
 			Minimum.y = CenterY - HalfY;
 			Maximum.y = CenterY + HalfY;
-			Minimum.z -= DirectionalShadowCasterExtrusion;
+			Candidate.CasterVolume.MinimumXY = FVector2(Minimum);
+			Candidate.CasterVolume.Maximum = Maximum;
+
+			// Fit depth to the receiver box's enclosing sphere, independently of
+			// upstream casters. Leave room for biased receivers at the near plane.
+			const double CenterZ = (Minimum.z + Maximum.z) * 0.5;
+			// Keep a minimum depth span for small cascades so normalized bias
+			// still covers the filter footprint, subject to the cap below.
+			constexpr double MinimumDepthRadius = 50.0;
+			const double Radius = std::max(MinimumDepthRadius,
+				Math::Length(Maximum - Minimum) * 0.5 + Math::Length(Candidate.TexelWorldSize));
+			Minimum.z = CenterZ - Radius;
+			Maximum.z = CenterZ + Radius;
 			Candidate.Bias = CalculateDirectionalShadowBias(
 				Candidate.TexelWorldSize, BiasSettings);
-			// Caster extrusion expands the light depth span even in close-ups.
 			// The corner of the square PCF footprint is its furthest comparison.
 			const double FootprintDepth = Filter.FootprintRadiusTexels
 				* Math::Length(Candidate.TexelWorldSize)
 				/ (Maximum.z - Minimum.z);
 			Candidate.Bias.ComparisonDepth *= static_cast<float>(
 				std::min(1.0, FootprintDepth / DirectionalShadowComparisonDepthBias));
-			Candidate.CasterVolume.Minimum = Minimum;
-			Candidate.CasterVolume.Maximum = Maximum;
 			Candidate.CasterView.ViewMatrix = BuildWorldToLight(Right, Up, Forward);
 			Candidate.CasterView.ProjectionMatrix = BuildLightProjection(Minimum, Maximum);
 			Candidate.CasterView.ViewProjectionMatrix =
@@ -384,42 +356,32 @@ namespace Durin
 		const FSceneView& View,
 		FLightComponentId LightId,
 		const FDirectionalLightSceneData& Light,
-		FPreparedDirectionalShadowView& OutShadow, uint32 MaxResolution) -> bool
+		FPreparedDirectionalShadowView& OutShadow, uint32 MaxTextureDimension) -> bool
 	{
 		FPreparedDirectionalShadowView Candidate;
 		using FSettings = FSceneViewDirectionalShadowSettings;
 		const auto& Settings = View.Settings.DirectionalShadow;
+		if (!Settings.bEnabled || !Light.bCastShadows) return false;
+		Candidate.CascadeCount = DirectionalShadow::ClampCascades(std::min(Light.CascadeCount, Settings.MaxCascadeCount));
+		Candidate.ContactShadowLength = Settings.bAllowContactShadows
+			? DirectionalShadow::NormalizeContactLength(Light.ContactShadowLength) : 0.0f;
+		const uint32 MaxResolution = FDirectionalShadowMapLayout::MaxProjectionSize(
+			MaxTextureDimension, Candidate.CascadeCount);
 		if (MaxResolution < FSettings::MinimumResolution) return false;
 		Candidate.Resolution = std::clamp(Settings.Resolution ? Settings.Resolution : FSettings::DefaultResolution,
 			FSettings::MinimumResolution, std::min(MaxResolution, FSettings::MaximumResolution));
-		const double MaxDistance = !std::isfinite(Settings.MaxDistance) || Settings.MaxDistance <= 0.0
-			? FSettings::DefaultMaxDistance
-			: std::clamp(Settings.MaxDistance, FSettings::MinimumMaxDistance, FSettings::MaximumMaxDistance);
+		const double Scale = std::isfinite(Settings.DistanceScale) && Settings.DistanceScale > 0.0f
+			? std::min(Settings.DistanceScale, 2.0f) : 1.0f;
+		const double MaxDistance = DirectionalShadow::NormalizeDistance(Light.ShadowDistance) * Scale;
 		FReceiverFrustum ReceiverFrustum;
-		const EDirectionalShadowCandidate RequestedCandidate =
-			View.Settings.DirectionalShadow.Candidate
-			== EDirectionalShadowCandidate::ThreeCascades
-			? EDirectionalShadowCandidate::ThreeCascades
-			: EDirectionalShadowCandidate::SingleMap;
-		if (!Light.bCastShadows || LightId == InvalidLightComponentId
+		if (LightId == InvalidLightComponentId
 			|| !Math::IsFinite(Light.Direction)
 			|| Math::LengthSquared(Light.Direction) <= MatrixEpsilon * MatrixEpsilon)
 			return false;
-		std::array<FVector3, 8> LegacyCorners;
-		if (RequestedCandidate == EDirectionalShadowCandidate::ThreeCascades)
-		{
-			if (!TryBuildReceiverFrustum(View, MaxDistance, ReceiverFrustum)) return false;
-		}
-		else if (!TryBuildLegacyReceiverCorners(View, MaxDistance, LegacyCorners)) return false;
+		if (!TryBuildReceiverFrustum(View, MaxDistance, ReceiverFrustum)) return false;
 
 		Candidate.LightId = LightId;
-		Candidate.Candidate = RequestedCandidate;
-		Candidate.CascadeCount = Candidate.Candidate
-			== EDirectionalShadowCandidate::ThreeCascades
-			? DirectionalShadowCascadeCount : 1u;
-		Candidate.ViewDepthTransform = RequestedCandidate
-			== EDirectionalShadowCandidate::ThreeCascades
-			? ReceiverFrustum.DepthTransform : FVector4{0.0};
+		Candidate.ViewDepthTransform = ReceiverFrustum.DepthTransform;
 		const FDirectionalShadowFilter Filter = PrepareDirectionalShadowFilter(
 			View.Settings.DirectionalShadow.FilterQuality);
 		const FVector3 Forward = Math::Normalize(Light.Direction);
@@ -432,33 +394,23 @@ namespace Durin
 		const FVector3 Up = Math::Normalize(Math::Cross(Forward, Right));
 		if (!Math::IsFinite(Right) || !Math::IsFinite(Up))
 			return false;
-		Candidate.LightDirection = Light.Direction;
-		Candidate.DiagnosticMode = static_cast<size_t>(
-			View.Settings.DirectionalShadow.DiagnosticMode)
-			< static_cast<size_t>(EDirectionalShadowDiagnosticMode::Count)
-			? View.Settings.DirectionalShadow.DiagnosticMode
-			: EDirectionalShadowDiagnosticMode::Lit;
-		Candidate.SplitDepths[0] = RequestedCandidate
-			== EDirectionalShadowCandidate::ThreeCascades
-			? ReceiverFrustum.NearDepth : 0.0;
-		Candidate.SplitDepths[Candidate.CascadeCount] = RequestedCandidate
-			== EDirectionalShadowCandidate::ThreeCascades
-			? ReceiverFrustum.FarDepth : MaxDistance;
+		Candidate.LightDirection = Forward;
+		Candidate.DiagnosticMode = Settings.GetMapDiagnostic();
+		Candidate.SplitDepths[0] = ReceiverFrustum.NearDepth;
+		Candidate.SplitDepths[Candidate.CascadeCount] = ReceiverFrustum.FarDepth;
+		// Geometric interval lengths keep the distribution independent of the near clip.
+		const double Ratio = ReceiverFrustum.bPerspective
+			? DirectionalShadow::NormalizeDistribution(Light.CascadeDistributionExponent) : 1.0;
+		double TotalWeight = 1.0;
+		for (uint32 Index = 1; Index < Candidate.CascadeCount; ++Index)
+			TotalWeight = TotalWeight * Ratio + 1.0;
+		double Interval = (ReceiverFrustum.FarDepth - ReceiverFrustum.NearDepth) / TotalWeight;
 		for (uint32 Boundary = 1; Boundary < Candidate.CascadeCount; ++Boundary)
 		{
-			const double P = static_cast<double>(Boundary)
-				/ static_cast<double>(Candidate.CascadeCount);
-			const double Uniform = ReceiverFrustum.NearDepth
-				+ (ReceiverFrustum.FarDepth - ReceiverFrustum.NearDepth) * P;
-			const double Logarithmic = ReceiverFrustum.bPerspective
-				? ReceiverFrustum.NearDepth * std::pow(
-					ReceiverFrustum.FarDepth / ReceiverFrustum.NearDepth, P)
-				: Uniform;
-			Candidate.SplitDepths[Boundary] = ReceiverFrustum.bPerspective
-				? DirectionalShadowSplitLambda * Logarithmic
-					+ (1.0 - DirectionalShadowSplitLambda) * Uniform
-				: Uniform;
+			Candidate.SplitDepths[Boundary] = Candidate.SplitDepths[Boundary - 1] + Interval;
+			Interval *= Ratio;
 		}
+		const double Transition = DirectionalShadow::NormalizeTransition(Light.CascadeTransitionFraction);
 		for (uint32 CascadeIndex = 0;
 			CascadeIndex < Candidate.CascadeCount; ++CascadeIndex)
 		{
@@ -467,27 +419,17 @@ namespace Durin
 			if (!std::isfinite(NearDepth) || !std::isfinite(FarDepth)
 				|| FarDepth <= NearDepth + MatrixEpsilon) return false;
 			const double TransitionStart = CascadeIndex == 0 ? NearDepth
-				: NearDepth - DirectionalShadowTransitionFraction
-					* (FarDepth - NearDepth);
+				: NearDepth - Transition * (NearDepth - Candidate.SplitDepths[CascadeIndex - 1]);
 			std::array<FVector3, 8> SliceCorners{};
-			if (RequestedCandidate == EDirectionalShadowCandidate::ThreeCascades)
-			{
-				if (!BuildReceiverSlice(
-						ReceiverFrustum, TransitionStart, FarDepth, SliceCorners)) return false;
-			}
-			else
-			{
-				SliceCorners = LegacyCorners;
-			}
+			if (!BuildReceiverSlice(ReceiverFrustum, TransitionStart, FarDepth, SliceCorners)) return false;
 			if (!TryFitCascade(SliceCorners, Candidate.Resolution, Filter, Light.ShadowBias, Right, Up, Forward,
 					NearDepth, FarDepth, TransitionStart,
 					Candidate.Cascades[CascadeIndex])) return false;
 			Candidate.Cascades[CascadeIndex].CasterView.MaterialTimeSeconds = View.MaterialTimeSeconds;
 			Candidate.Cascades[CascadeIndex].CasterView.FeatureLevel = View.GetFeatureLevel();
+			Candidate.Cascades[CascadeIndex].CasterView.ViewLocation = View.ViewLocation;
 		}
 		Candidate.bEnabled = true;
-		for (uint32 Index = 0; Index < Candidate.CascadeCount; ++Index)
-			Candidate.Cascades[Index].CasterView.ViewLocation = View.ViewLocation;
 
 		OutShadow = Candidate;
 		return true;
@@ -510,15 +452,13 @@ namespace Durin
 			FVector3 AbsoluteRight;
 			FVector3 AbsoluteUp;
 			FVector3 AbsoluteForward;
-			double MaximumAxisSum;
 		};
 
 		struct FProjectedCasterBox
 		{
 			FVector3 Minimum;
 			FVector3 Maximum;
-			double ContactEpsilon;
-			double Roundoff;
+			double Tolerance;
 		};
 
 		auto MakeCasterProjectionBasis(const FDirectionalShadowVolume& Volume) -> FCasterProjectionBasis
@@ -526,16 +466,7 @@ namespace Durin
 			const auto Right = Math::Abs(Volume.Right);
 			const auto Up = Math::Abs(Volume.Up);
 			const auto Forward = Math::Abs(Volume.Forward);
-			return {Volume.Right, Volume.Up, Volume.Forward, Right, Up, Forward,
-				std::max({Right.x + Right.y + Right.z, Up.x + Up.y + Up.z,
-					Forward.x + Forward.y + Forward.z})};
-		}
-
-		auto ShadowBoundsContactEpsilon(const FVector3& Minimum, const FVector3& Maximum) -> double
-		{
-			const auto Min = Math::Abs(Minimum);
-			const auto Max = Math::Abs(Maximum);
-			return BoundsContactEpsilon * std::max({1.0, Min.x, Min.y, Min.z, Max.x, Max.y, Max.z});
+			return {Volume.Right, Volume.Up, Volume.Forward, Right, Up, Forward};
 		}
 
 		auto ProjectCasterBox(const FCasterProjectionBasis& Basis, const FBoxSphereBounds& Box)
@@ -548,58 +479,27 @@ namespace Durin
 			const FVector3 Minimum = Center - Extent;
 			const FVector3 Maximum = Center + Extent;
 			if (!Math::IsFinite(Minimum) || !Math::IsFinite(Maximum)) return {};
+			// Account for cancellation in the basis transform as well as contact
+			// tolerance. Keep ambiguous boxes instead of reprojecting eight corners.
 			const FVector3 Magnitude = Math::Abs(Box.Origin) + Box.BoxExtent;
-			const double ArithmeticScale = std::max({1.0, Magnitude.x, Magnitude.y, Magnitude.z})
-				* Basis.MaximumAxisSum;
-			return FProjectedCasterBox{Minimum, Maximum, ShadowBoundsContactEpsilon(Minimum, Maximum),
-				32.0 * std::numeric_limits<double>::epsilon() * ArithmeticScale};
-		}
-
-		auto ClassifyCasterBoxRange(const FDirectionalShadowVolume& Volume,
-			const FVector3& Minimum, const FVector3& Maximum, double Epsilon)
-			-> EDirectionalShadowBoundsClassification
-		{
-			const bool bOutside = Maximum.x < Volume.Minimum.x - Epsilon
-				|| Minimum.x > Volume.Maximum.x + Epsilon
-				|| Maximum.y < Volume.Minimum.y - Epsilon
-				|| Minimum.y > Volume.Maximum.y + Epsilon
-				|| Maximum.z < Volume.Minimum.z - Epsilon
-				|| Minimum.z > Volume.Maximum.z + Epsilon;
-			return bOutside ? EDirectionalShadowBoundsClassification::Outside
-				: EDirectionalShadowBoundsClassification::InsideOrIntersecting;
+			const double Roundoff = 32.0 * std::numeric_limits<double>::epsilon()
+				* std::max({Magnitude.x, Magnitude.y, Magnitude.z});
+			const double Contact = BoundsContactEpsilon * std::max({1.0, Extent.x, Extent.y, Extent.z});
+			return FProjectedCasterBox{Minimum, Maximum, Contact + Roundoff};
 		}
 
 		auto ClassifyProjectedCasterBox(const FDirectionalShadowVolume& Volume,
-			const std::optional<FProjectedCasterBox>& Projected, const FBox& WorldBounds)
-			-> EDirectionalShadowBoundsClassification
+			const std::optional<FProjectedCasterBox>& Projected) -> EDirectionalShadowBoundsClassification
 		{
 			if (!Projected) return EDirectionalShadowBoundsClassification::InvalidBoundsFallback;
-			bool bNearBoundary = false;
-			for (uint32 Axis = 0; Axis < 3; ++Axis)
-			{
-				const double Lower = Volume.Minimum[Axis] - Projected->ContactEpsilon;
-				const double Upper = Volume.Maximum[Axis] + Projected->ContactEpsilon;
-				bNearBoundary |= std::abs(Projected->Maximum[Axis] - Lower) <= Projected->Roundoff
-					|| std::abs(Projected->Minimum[Axis] - Upper) <= Projected->Roundoff;
-			}
-			if (!bNearBoundary)
-				return ClassifyCasterBoxRange(Volume, Projected->Minimum, Projected->Maximum, Projected->ContactEpsilon);
-
-			// Center/extent changes rounding order. Preserve the old decision at the
-			// contact tolerance threshold; ordinary interior/exterior boxes avoid this path.
-			FVector3 Minimum(std::numeric_limits<double>::max());
-			FVector3 Maximum(std::numeric_limits<double>::lowest());
-			for (uint32 Corner = 0; Corner < 8; ++Corner)
-			{
-				const FVector3 World{(Corner & 1u) != 0 ? WorldBounds.Max.x : WorldBounds.Min.x,
-					(Corner & 2u) != 0 ? WorldBounds.Max.y : WorldBounds.Min.y,
-					(Corner & 4u) != 0 ? WorldBounds.Max.z : WorldBounds.Min.z};
-				const FVector3 LightSpace{Math::Dot(Volume.Right, World), Math::Dot(Volume.Up, World),
-					Math::Dot(Volume.Forward, World)};
-				Minimum = Math::Min(Minimum, LightSpace);
-				Maximum = Math::Max(Maximum, LightSpace);
-			}
-			return ClassifyCasterBoxRange(Volume, Minimum, Maximum, ShadowBoundsContactEpsilon(Minimum, Maximum));
+			const auto& [Minimum, Maximum, Epsilon] = *Projected;
+			const bool bOutside = Maximum.x < Volume.MinimumXY.x - Epsilon
+				|| Minimum.x > Volume.Maximum.x + Epsilon
+				|| Maximum.y < Volume.MinimumXY.y - Epsilon
+				|| Minimum.y > Volume.Maximum.y + Epsilon
+				|| Minimum.z > Volume.Maximum.z + Epsilon;
+			return bOutside ? EDirectionalShadowBoundsClassification::Outside
+				: EDirectionalShadowBoundsClassification::InsideOrIntersecting;
 		}
 	}
 
@@ -640,7 +540,7 @@ namespace Durin
 			std::vector<FCasterProjectionBasis> Bases;
 			auto& Resolved = View.Resolved.Scene.DirectionalShadows;
 			Resolved.resize(Lights.size());
-			Projections.reserve(Lights.size() * DirectionalShadowCascadeCount);
+			Projections.reserve(Lights.size() * MaxDirectionalShadowCascades);
 			for (size_t I = 0; I < Lights.size(); ++I)
 			{
 				const auto Fit = Lights[I].View.GetProjections();
@@ -696,7 +596,7 @@ namespace Durin
 									LastBasis = P.Basis;
 									if (Box.IsValid()) Projected = ProjectCasterBox(Bases[P.Basis], Box);
 								}
-								const auto Classification = ClassifyProjectedCasterBox(P.Shadow.CasterVolume, Projected, Info.GetWorldBounds());
+								const auto Classification = ClassifyProjectedCasterBox(P.Shadow.CasterVolume, Projected);
 								if (Classification == EDirectionalShadowBoundsClassification::Outside) continue;
 								Packet.InvalidBoundsFallbacks += Classification == EDirectionalShadowBoundsClassification::InvalidBoundsFallback;
 							}

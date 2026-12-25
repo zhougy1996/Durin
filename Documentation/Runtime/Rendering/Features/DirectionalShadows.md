@@ -4,7 +4,7 @@ Summary: Describes per-light depth atlases, cascade fitting, receiver filtering 
 
 Modules: RenderCore, Renderer, Engine, VulkanRHI
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-25
 
 ## Ownership and selection
 
@@ -31,37 +31,57 @@ sampler through graph setup. The depth pass registers that target directly.
 
 Each slot owns a D32 `Texture2D` atlas with a sampled 2D view,
 one 2D depth attachment and a linear clamp-to-border opaque-white
-`LessOrEqual` sampler. `SingleMap` uses one square. `ThreeCascades` packs
-three equal squares in one row when the width fits the device limit.
-Otherwise it uses a 2×2 layout with the bottom-right square unused.
+`LessOrEqual` sampler. Each active cascade occupies one square. The atlas
+packs equal squares in one row when the width fits the device limit.
+Three cascades can wrap to a 2×2 layout with the bottom-right square unused.
 
 `FSceneViewSettings.DirectionalShadow.Resolution` is the side of each square.
 Zero restores the default of 2048. Other values clamp to 256–4096.
 Before fitting, the renderer also caps this value at the device's maximum
-2D dimension for a single projection or half that limit for three cascades.
+2D dimension for a single projection or half that limit for two or three cascades.
 Fitting, texel snapping and caster LOD use the resulting square size.
 Sampling uses the atlas extent and the guard inside each square. Logical
 storage is `Width * Height * 4` bytes. At 2048 per projection the single map
-costs 16 MiB, the 6144×2048 strip costs 48 MiB and a wrapped atlas costs 64 MiB.
+costs 16 MiB, two squares cost 32 MiB and three cost 48 MiB in a row or
+64 MiB when wrapped.
 
 ## Fitting and caster preparation
 
-`ThreeCascades` is the default. Reconstruct the camera frustum from eight
-clip corners with depth in [0, 1]. Limit receiver depth to the nearer of the
-camera far plane and `DirectionalShadow.MaxDistance`. Positive values clamp to
-1–4096 world units. Non-finite or non-positive values restore 256.
+The directional light component publishes `CascadeCount` (1–3, default 3)
+and `ShadowDistance` (1–4096 world units, default 256) through
+`FDirectionalLightSceneData`. A non-finite or non-positive distance restores
+the default. These properties persist with the light alongside its bias and
+`bCastShadows` settings.
 
-- Perspective splits blend logarithmic and uniform distances with weights
-  0.65 and 0.35. Orthographic splits are uniform.
-- Each cascade after the first starts fitting before its nominal near split
-  by 10% of **its own** depth interval. The shader blends both projections
-  over this overlap. Outside the split range the receiver is fully lit.
+`FSceneViewSettings.DirectionalShadow` limits each light independently.
+`bEnabled` defaults to true. Disabling it skips directional shadow maps and
+contact shadows for the view. The active count is the smaller of the light's
+request and `MaxCascadeCount` (1–3, default 3). The renderer reconstructs the
+camera frustum from eight clip corners with depth in [0, 1]. Receiver coverage
+ends at the nearer of the camera far plane and `ShadowDistance * DistanceScale`.
+The scale defaults to 1, caps at 2 and falls back to 1 for invalid or
+non-positive values. Empty depth intervals produce no shadow.
+
+All counts use the same camera-depth interval, filter guard and receiver checks.
+One cascade covers the full interval without internal splits or blending.
+
+- `CascadeDistributionExponent` sets the ratio of successive perspective
+  interval lengths (1–4, default 3). Normalize geometric weights over the
+  effective receiver range. A ratio of 1 and all orthographic views use equal
+  intervals. Non-finite settings restore their defaults.
+- `CascadeTransitionFraction` blends over the end of each interval that has
+  a successor (0–0.3, default 0.1). Fit the next projection from that blend
+  start so both maps cover the overlap. The CPU publishes these same depths
+  for sampling. Zero or a collapsed floating-point interval selects a hard
+  switch. Outside the split range the receiver is fully lit.
 - The normalized light direction is the forward axis. Use world +Z as up,
   falling back to +Y for parallel directions. Expand XY by the filter guard
-  and snap each center to its own texel grid. Extrude the caster volume
-  256 world units against light travel.
+  and snap each center to its own texel grid. Keep the receiver's downstream
+  light-space Z limit for culling. The search stays open toward the light.
+  A caster must overlap the padded XY rectangle and reach at least as far
+  upstream as the last receiver plane.
 - Invalid inversion, basis, extents, matrices or split intervals disable
-  that light's shadow. `SingleMap` uses one fit without cascade blending.
+  that light's shadow.
 
 All fitted directional lights in a view share one packed scene traversal,
 including off-camera primitives. Gathering depends on command publication
@@ -73,10 +93,25 @@ cascade owns one output packet per range, consumed in packed scene order.
 Exclude primitives without cast intent before counting submissions or
 projecting bounds. Evaluate visibility and primitive kind once, then count
 membership and invalid bounds per cascade. Consecutive projections sharing
-a light basis reuse projected world AABB centers and half-extents. Near a rounding-sensitive
-boundary, classify all eight corners with a scale-relative contact tolerance.
-Keep touching boxes and invalid bounds conservatively. Disabling culling
-skips projection.
+a light basis reuse projected world AABB centers and half-extents. Keep
+touching boxes, rounding-sensitive contacts and invalid bounds conservatively.
+Disabling culling skips projection.
+
+Fit the depth map independently of caster distance. Center its Z interval
+on the receiver box. Its half-span is half the padded box diagonal plus a
+world-space texel diagonal, with a minimum half-span of 50 world units
+(UE's 5000 cm). This preserves comparison bias on small cascades without
+limiting caster reach. The near margin separates the nearest receivers
+from clamped casters. A distant caster can enter or leave without rescaling
+the depth map or its comparison bias.
+
+The shadow depth pass sets `MaterialView.Parameters.y`. Both the shared mesh
+vertex path and generated material path clamp negative clip Z to zero for
+these orthographic views, after deformation and world-position offsets.
+XY, W and the far plane are unchanged. This uses forward shadow depth.
+Camera and picking passes retain their ordinary clipping rules. A triangle
+straddling the near plane keeps its silhouette but interpolates clamped
+vertex depths across the triangle.
 
 Static and spline meshes select LOD using the fitted projection resolution.
 The camera's visibility and LOD remain independent. Static meshes share
@@ -166,13 +201,16 @@ the light's detached render-state snapshot.
 Raster clamp is automatic at `clamp(2+8t,2,4)`. Invalid texel inputs use
 constant/slope/clamp values of 1.25/1.75/4. Vulkan enables depth bias clamp
 when supported. At unit strength, comparison bias is
-`min(0.00005, radius * length(texel.xy) / depthSpan)`, including caster
-extrusion in the depth span. Scale the normal offset by `sqrt(1-cosine²)`
+`min(0.00005, radius * length(texel.xy) / depthSpan)`, using the fitted receiver
+depth span. Scale the normal offset by `sqrt(1-cosine²)`
 using the geometric-normal/light cosine, project, then apply comparison bias.
 
 The 544-byte view lighting uniform contains a 448-byte shadow block at offset
 64. It stores control, view-depth transform, four split boundaries, light
-direction, transition fraction and three 128-byte cascade records.
+direction, active count and three 128-byte cascade records.
+`Control.zw` holds the start depths for transitions into the second and third
+cascades. `LightDirectionCount.w` stores the count. Only the first
+`CascadeCount + 1` split boundaries and `CascadeCount` records are active.
 Environment rotation starts at offset 512.
 
 | Cascade field | Contents |
@@ -198,15 +236,24 @@ unless a diagnostic requests it. Unlit color stays unchanged.
 | `FilterTapValidity` | Invalid weight in red and valid weight in green |
 | `FilterDifference` | Extra Low comparison. Red means darker, blue lighter and green unchanged |
 | `CascadeIndex`, `CascadeTransition` | Blended red/green/blue cascade colors or grayscale transition weight |
-| `CascadeCoverage`, `CascadeDifference` | Coverage or signed attenuation difference between adjacent cascades |
 
 ## Qualification and Decision Evidence
 
 `DirectionalShadowBaselineVulkanTests` checks material eligibility, disabled
-and Unlit behavior, subpixel motion, filtering and cascade selection. Read
+and Unlit behavior, filtering and cascade selection. For each filter tier,
+the edge fixture compares small camera and light movements against disabling
+shadows in the same scene. Raw changed-pixel counts are diagnostic. Off-camera
+casters must affect the receiver with one, two and three cascades, including
+casters upstream of the depth interval. Check masked and near-plane-crossing
+geometry as well as downstream and lateral rejection. Read
 the completed atlas once, compare immediate, serial and parallel recording
 and verify depth coverage per rectangle. CPU tests cover split fitting,
 atlas limits, overlap and caster membership.
+
+View statistics report the number of lights with valid shadow fits and the
+sum of their active projections. The main light's cascade count and split
+geometry are separate and stay empty when only secondary lights cast shadows.
+Caster counters at each cascade index aggregate all lights.
 
 Telemetry separates unique casters from per-cascade submissions. CPU timings
 separate fitting and caster preparation from resource preparation. Optional

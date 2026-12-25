@@ -15,10 +15,7 @@ namespace Durin
 	struct FViewInfo;
 	struct FRHISamplerDesc;
 	class FPrimitiveSceneInfo;
-	inline constexpr uint32 DirectionalShadowCascadeCount = 3;
-	inline constexpr double DirectionalShadowCasterExtrusion = 256.0;
-	inline constexpr double DirectionalShadowSplitLambda = 0.65;
-	inline constexpr double DirectionalShadowTransitionFraction = 0.10;
+	inline constexpr uint32 MaxDirectionalShadowCascades = DirectionalShadow::MaxCascades;
 	inline constexpr uint32 DirectionalShadowLowGuardTexels = 2;
 	inline constexpr uint32 DirectionalShadowMediumGuardTexels = 2;
 	inline constexpr uint32 DirectionalShadowHighGuardTexels = 3;
@@ -45,7 +42,8 @@ namespace Durin
 		FVector3 Right{0.0};
 		FVector3 Up{0.0};
 		FVector3 Forward{0.0};
-		FVector3 Minimum{0.0};
+		// Open toward the light. Only the downstream Z plane rejects casters.
+		FVector2 MinimumXY{0.0};
 		FVector3 Maximum{0.0};
 	};
 
@@ -80,17 +78,16 @@ namespace Durin
 	{
 		FLightComponentId LightId = InvalidLightComponentId;
 		bool bEnabled = false;
-		EDirectionalShadowCandidate Candidate =
-			EDirectionalShadowCandidate::SingleMap;
 		uint32 CascadeCount = 0;
+		float ContactShadowLength = 0.0f;
 		uint32 Resolution = FSceneViewDirectionalShadowSettings::DefaultResolution;
-		std::array<double, DirectionalShadowCascadeCount + 1> SplitDepths{};
+		std::array<double, MaxDirectionalShadowCascades + 1> SplitDepths{};
 		FVector4 ViewDepthTransform{0.0};
 		FVector3 LightDirection{0.0, 0.0, -1.0};
 		EDirectionalShadowDiagnosticMode DiagnosticMode =
 			EDirectionalShadowDiagnosticMode::Lit;
 		std::array<FProjectedShadowInfo,
-			DirectionalShadowCascadeCount> Cascades{};
+			MaxDirectionalShadowCascades> Cascades{};
 
 		auto GetProjections() const -> std::span<const FProjectedShadowInfo>
 		{
@@ -106,7 +103,7 @@ namespace Durin
 		FLightComponentId LightId,
 		const FDirectionalLightSceneData& Light,
 		FPreparedDirectionalShadowView& OutShadow,
-		uint32 MaxResolution = FSceneViewDirectionalShadowSettings::MaximumResolution) -> bool;
+		uint32 MaxTextureDimension = std::numeric_limits<uint32>::max()) -> bool;
 
 	// All fitted directional lights in this view share a single traversal.
 	RENDERER_API auto GatherShadowPrimitives(std::span<const FPrimitiveSceneInfo* const> Primitives,

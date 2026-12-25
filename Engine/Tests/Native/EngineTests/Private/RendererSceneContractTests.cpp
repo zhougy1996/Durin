@@ -546,25 +546,6 @@ TEST_F(FRendererSceneContractTests, GBufferRequiresFiveColorAttachments)
 }
 
 
-TEST_F(FRendererSceneContractTests, ContactShadowRequestRequiresAnEnabledDirectionalShadow)
-{
-	using namespace Durin;
-	FSceneView View;
-	FPreparedDirectionalShadow Shadow;
-	View.Settings.DirectionalShadow.bEnableContactShadows = true;
-	Shadow.View.bEnabled = false;
-	EXPECT_FALSE(AnalyzeContactShadowRequest(View, &Shadow, true));
-	Shadow.View.bEnabled = true;
-	Shadow.View.LightDirection = {0.0, -1.0, 0.0};
-	EXPECT_FALSE(AnalyzeContactShadowRequest(View, nullptr, true));
-	EXPECT_FALSE(AnalyzeContactShadowRequest(View, &Shadow, false));
-	const auto Request = AnalyzeContactShadowRequest(View, &Shadow, true);
-	ASSERT_TRUE(Request);
-	EXPECT_EQ(Request->LightDirection, Shadow.View.LightDirection);
-	View.Settings.DirectionalShadow.bEnableContactShadows = false;
-	EXPECT_FALSE(AnalyzeContactShadowRequest(View, &Shadow, true));
-}
-
 TEST_F(FRendererSceneContractTests, FeatureScheduleOrderIsStableAndUnique)
 {
 	const std::array<std::string_view, 12> Names{
@@ -601,7 +582,7 @@ TEST_F(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRe
 		Buffers[Index] = Graph.RegisterExternalBuffer(Buffer, std::format("ShadowRead{}", Index),
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 	}
-	std::array<FDirectionalShadowPassResources, DirectionalShadowCascadeCount> Resources;
+	std::array<FDirectionalShadowPassResources, MaxDirectionalShadowCascades> Resources;
 	for (size_t Index = 0; Index < Resources.size(); ++Index)
 	{
 		auto& Cascade = Resources[Index].InstanceCulling;
@@ -1441,7 +1422,8 @@ TEST_F(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	RenderView.VisibleDirectionalLights.push_back(&Sun.GetDirectionalProxy());
 	RenderView.VisibleLightInfos.resize(Lights.SortedLights.size(), {true});
 	Telemetry.DirectionalShadow.ShadowValidReceiverViews = 1;
-	Telemetry.DirectionalShadow.ShadowCascadeCount = 3;
+	Telemetry.DirectionalShadow.MainLightCascadeCount = 3;
+	Telemetry.DirectionalShadow.TotalShadowProjections = 3;
 	Telemetry.ContactShadow.ContactShadowDispatches = 1;
 	Telemetry.VolumetricCloud.VolumetricCloudQuality = Durin::EVolumetricCloudQuality::Epic;
 	Telemetry.VolumetricCloud.VolumetricCloudDebugMode = Durin::EVolumetricCloudDebugMode::Transmittance;
@@ -1473,7 +1455,9 @@ TEST_F(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	EXPECT_EQ(Statistics.StaticMesh.DrawCalls, 2u);
 	EXPECT_EQ(Statistics.Shadow.DrawCalls, 3u);
 	EXPECT_TRUE(Statistics.Shadow.bEnabled);
-	EXPECT_EQ(Statistics.Shadow.Cascades, 3u);
+	EXPECT_EQ(Statistics.Shadow.MainLightCascades, 3u);
+	EXPECT_EQ(Statistics.Shadow.Projections, 3u);
+	EXPECT_EQ(Statistics.Shadow.ShadowedLights, 1u);
 	EXPECT_TRUE(Statistics.Shadow.bContactEnabled);
 	EXPECT_EQ(Statistics.Shadow.ContactRoute, Durin::EContactShadowExecutionRoute::Compute);
 	EXPECT_EQ(Statistics.Lights.Directional, 1u);

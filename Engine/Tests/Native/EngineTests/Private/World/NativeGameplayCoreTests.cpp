@@ -1536,7 +1536,7 @@ TEST(FEditorPlayViewportTests, SeedsAndIsolatesNewWindowRenderSettingsPerSession
 			.RasterMode = Durin::ERasterMode::Wireframe,
 		},
 		.PostProcess = {.bEnableFXAA = false, .ExposureEV = -1.25f},
-		.DirectionalShadow = {.bEnableContactShadows = true},
+		.DirectionalShadow = {.bAllowContactShadows = false},
 	});
 
 	Durin::FEditorEngineTestAccess::InitializePlayWindowViewportClient(*Engine, &EditorClient);
@@ -1550,7 +1550,7 @@ TEST(FEditorPlayViewportTests, SeedsAndIsolatesNewWindowRenderSettingsPerSession
 	EXPECT_FLOAT_EQ(PlayClient->GetViewSettings().PostProcess.ExposureEV, -1.25f);
 	EXPECT_EQ(PlayClient->GetViewSettings().Mode.RenderMode, Durin::ERenderMode::Unlit);
 	EXPECT_EQ(PlayClient->GetViewSettings().Mode.RasterMode, Durin::ERasterMode::Wireframe);
-	EXPECT_TRUE(PlayClient->GetViewSettings().DirectionalShadow.bEnableContactShadows);
+	EXPECT_FALSE(PlayClient->GetViewSettings().DirectionalShadow.bAllowContactShadows);
 
 	Durin::FSceneViewSettings PlaySettings = PlayClient->GetViewSettings();
 	PlaySettings.Mode.RenderMode = Durin::ERenderMode::Lit;

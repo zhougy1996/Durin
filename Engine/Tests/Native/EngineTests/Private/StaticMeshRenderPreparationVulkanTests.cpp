@@ -1,3 +1,4 @@
+#include "UnitOrthoCameraTestSupport.h"
 #include "NativeCookFixture.h"
 #include "Materials/MaterialUniformTestSupport.h"
 #include "AssetForgeBuiltinsEnvironment.h"
@@ -793,7 +794,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 	FSceneViewInitOptions View;
 	View.UnconstrainedViewRect.Width = 1920; View.UnconstrainedViewRect.Height = 1080;
 	View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-	View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
+	Durin::Tests::SetUnitOrthoCamera(View);
+	View.Settings.DirectionalShadow.MaxCascadeCount = 1u;
 	for (auto Mode : {ERenderMode::Unlit, ERenderMode::Lit})
 	{
 		View.Settings.Mode.RenderMode = Mode;
@@ -901,7 +903,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 		View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 		View.Settings.Mode.RenderMode = ERenderMode::Lit;
-		View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
+		Durin::Tests::SetUnitOrthoCamera(View);
+		View.Settings.DirectionalShadow.MaxCascadeCount = 1u;
 		static FViewRenderTelemetry Telemetry;
 		Telemetry = {};
 		FRDGCapture Graph;
@@ -985,7 +988,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 		View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 		View.Settings.Mode.RenderMode = ERenderMode::Lit;
-		View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
+		Durin::Tests::SetUnitOrthoCamera(View);
+		View.Settings.DirectionalShadow.MaxCascadeCount = 1u;
 		const auto Desc = FRHITextureCreateDesc::Create2D("MeshPassFallback", 192, 108, EPixelFormat::SRGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
 		static FViewRenderTelemetry Telemetry;
@@ -1079,12 +1083,11 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLigh
 			{
 				FSceneViewInitOptions View(Family);
 				View.Settings.Mode.RenderMode = ERenderMode::Lit;
-				View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
+				View.Settings.DirectionalShadow.MaxCascadeCount = 1u;
 				View.Settings.DirectionalShadow.Resolution = Eye == 0 ? 256u : 512u;
 				View.ViewLightingChannelMask = Eye == 0 ? 1 : RightMask;
 				View.UnconstrainedViewRect = {Eye * 64, 0, 64, 64};
-				View.ViewLocation = {1.5 * Eye, 0, 0};
-				View.ViewMatrix = Math::TranslationMatrix(-View.ViewLocation);
+				Durin::Tests::SetUnitOrthoCamera(View, {1.5 * Eye, 0, 0});
 				AddSceneView(std::move(View));
 			}
 			const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);

@@ -1044,9 +1044,9 @@ TEST(FViewportSelectionTests, PrefersViewportClientThenPlayerViewAndFallsBackToP
 		},
 		.PostProcess = {.bEnableFXAA = false, .ExposureEV = -2.0f},
 		.DirectionalShadow = {
+			.bAllowContactShadows = false,
 			.DiagnosticMode =
 				Durin::EDirectionalShadowDiagnosticMode::CascadeIndex,
-			.bEnableContactShadows = true,
 		},
 	});
 	auto ClientViewport = Durin::FSceneViewport::CreateOffscreen(&Client);
@@ -1054,7 +1054,7 @@ TEST(FViewportSelectionTests, PrefersViewportClientThenPlayerViewAndFallsBackToP
 	const Durin::FSceneView ClientView = Engine.BuildMainSceneView(640, 480);
 	ExpectVectorNear(ClientView.ViewLocation, {11.0, 12.0, 13.0});
 	EXPECT_FALSE(ClientView.Settings.PostProcess.bEnableFXAA);
-	EXPECT_TRUE(ClientView.Settings.DirectionalShadow.bEnableContactShadows);
+	EXPECT_FALSE(ClientView.Settings.DirectionalShadow.bAllowContactShadows);
 	EXPECT_FLOAT_EQ(ClientView.Settings.PostProcess.ExposureEV, -2.0f);
 	EXPECT_EQ(ClientView.Settings.Mode.RenderMode, Durin::ERenderMode::Unlit);
 	EXPECT_EQ(ClientView.Settings.Mode.RasterMode, Durin::ERasterMode::Wireframe);
@@ -1093,9 +1093,9 @@ TEST(FViewportSelectionTests, PrefersViewportClientThenPlayerViewAndFallsBackToP
 		},
 		.PostProcess = {.bEnableFXAA = false, .ExposureEV = 1.5f},
 		.DirectionalShadow = {
+			.bAllowContactShadows = false,
 			.DiagnosticMode =
 				Durin::EDirectionalShadowDiagnosticMode::CascadeIndex,
-			.bEnableContactShadows = true,
 		},
 	});
 	Engine.SetTestViewport(Durin::FSceneViewport::CreateOffscreen(&FallbackClient));
@@ -1104,7 +1104,7 @@ TEST(FViewportSelectionTests, PrefersViewportClientThenPlayerViewAndFallsBackToP
 	EXPECT_FALSE(Engine.BuildMainSceneView(640, 480).bDiscardHistory);
 	ExpectVectorNear(FallbackView.ViewLocation, {21.0, 22.0, 23.0});
 	EXPECT_FALSE(FallbackView.Settings.PostProcess.bEnableFXAA);
-	EXPECT_TRUE(FallbackView.Settings.DirectionalShadow.bEnableContactShadows);
+	EXPECT_FALSE(FallbackView.Settings.DirectionalShadow.bAllowContactShadows);
 	EXPECT_FLOAT_EQ(FallbackView.Settings.PostProcess.ExposureEV, 1.5f);
 	EXPECT_EQ(FallbackView.Settings.Mode.RenderMode, Durin::ERenderMode::Unlit);
 	EXPECT_EQ(FallbackView.Settings.Mode.RasterMode, Durin::ERasterMode::Wireframe);

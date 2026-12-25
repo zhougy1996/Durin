@@ -285,12 +285,13 @@ TEST_F(FRendererSceneVulkanTests, DirectionalShadowCandidatesStartFromSceneAndKe
 	Add(1, {3.0, 0.0, 0.0});
 	Add(2, {3.0, 10.0, 0.0});
 	Add(3, {3.0, 1000.0, 0.0});
+	Add(4, {3.0, 0.0, 2048.0});  // Upstream, beyond the fitted depth range.
+	Add(5, {3.0, 0.0, -2048.0}); // Downstream of every receiver.
 	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	Durin::FSceneView View;
 	View.ProjectionMatrix = MakePerspectiveProjection();
 	View.ViewProjectionMatrix = View.ProjectionMatrix;
-	View.Settings.DirectionalShadow.Candidate =
-		Durin::EDirectionalShadowCandidate::SingleMap;
+	View.Settings.DirectionalShadow.MaxCascadeCount = 1u;
 	View.ViewRect.Width = 1920;
 	View.ViewRect.Height = 1080;
 	const Durin::FSceneVisibilityResult Camera =
@@ -315,16 +316,17 @@ TEST_F(FRendererSceneVulkanTests, DirectionalShadowCandidatesStartFromSceneAndKe
 	ASSERT_TRUE(Durin::GatherShadowPrimitives(Scene.GetPrimitiveSceneInfos(), Scene.GetPrimitiveBounds(),
 		Scene.GetPrimitiveFlagsCompact(), Comparison, {}, true).GetResult());
 	const auto Casters = ShadowBuilds(Main, 0);
-	ASSERT_EQ(Casters.size(), 2u);
+	ASSERT_EQ(Casters.size(), 3u);
 	EXPECT_EQ(Casters[0]->GetId().Value, 1u);
 	EXPECT_EQ(Casters[1]->GetId().Value, 2u);
-	EXPECT_EQ(ShadowBuilds(Comparison, 0).size(), 3u);
+	EXPECT_EQ(Casters[2]->GetId().Value, 4u);
+	EXPECT_EQ(ShadowBuilds(Comparison, 0).size(), 5u);
 	const auto& Stats = Main.Observation.Telemetry.View.DirectionalShadow;
-	EXPECT_EQ(Stats.ShadowCulledCasters, 1u);
+	EXPECT_EQ(Stats.ShadowCulledCasters, 2u);
 	EXPECT_EQ(Stats.ShadowSceneTraversals, 1u);
-	EXPECT_EQ(Stats.ShadowUniqueSubmittedCasters, 3u);
-	EXPECT_EQ(Stats.ShadowCascadeClassificationTests, 3u);
-	EXPECT_EQ(Stats.ShadowMembershipPopcount, 2u);
+	EXPECT_EQ(Stats.ShadowUniqueSubmittedCasters, 5u);
+	EXPECT_EQ(Stats.ShadowCascadeClassificationTests, 5u);
+	EXPECT_EQ(Stats.ShadowMembershipPopcount, 3u);
 }
 
 TEST_F(FRendererSceneVulkanTests, ShadowRangesKeepSceneOrderAndDeferOnlyThreadBoundProviders)
@@ -356,7 +358,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowRangesKeepSceneOrderAndDeferOnlyThreadBo
 	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	ASSERT_EQ(Scene.GetPrimitiveSceneInfos().size(), Count);
 	FPreparedDirectionalShadowView Shadow;
-	Shadow.CascadeCount = DirectionalShadowCascadeCount;
+	Shadow.CascadeCount = MaxDirectionalShadowCascades;
 	for (uint32 Index = 0; Index < Shadow.CascadeCount; ++Index)
 	{
 		auto& Cascade = Shadow.Cascades[Index];
@@ -365,7 +367,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowRangesKeepSceneOrderAndDeferOnlyThreadBo
 		Volume.Right = {1.0, 0.0, 0.0};
 		Volume.Up = {0.0, 1.0, 0.0};
 		Volume.Forward = {0.0, 0.0, 1.0};
-		Volume.Minimum = FVector3(-1.0);
+		Volume.MinimumXY = FVector2(-1.0);
 		Volume.Maximum = FVector3(Index + 0.5);
 	}
 	FViewInfo View;
@@ -439,7 +441,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowGatherSharesOneTraversalAcrossLightsAndC
 
 	Durin::FPreparedDirectionalShadowView Shadow;
 	Shadow.bEnabled = true;
-	Shadow.CascadeCount = Durin::DirectionalShadowCascadeCount;
+	Shadow.CascadeCount = Durin::MaxDirectionalShadowCascades;
 	for (uint32 CascadeIndex = 0;
 		 CascadeIndex < Shadow.CascadeCount; ++CascadeIndex)
 	{
@@ -449,7 +451,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowGatherSharesOneTraversalAcrossLightsAndC
 		Cascade.CasterVolume.Up = {0.0, 1.0, 0.0};
 		Cascade.CasterVolume.Forward = {0.0, 0.0, 1.0};
 		const double Extent = static_cast<double>(CascadeIndex + 1);
-		Cascade.CasterVolume.Minimum = {-Extent, -Extent, -Extent};
+		Cascade.CasterVolume.MinimumXY = {-Extent, -Extent};
 		Cascade.CasterVolume.Maximum = {Extent, Extent, Extent};
 	}
 	Durin::FViewInfo View;
@@ -458,7 +460,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowGatherSharesOneTraversalAcrossLightsAndC
 	auto& Other = Lights.emplace_back().View;
 	Other.CascadeCount = 1;
 	Other.Cascades[0] = Shadow.Cascades[0];
-	Other.Cascades[0].CasterVolume.Minimum.x = 9.0;
+	Other.Cascades[0].CasterVolume.MinimumXY.x = 9.0;
 	Other.Cascades[0].CasterVolume.Maximum.x = 11.0;
 	ASSERT_TRUE(Durin::GatherShadowPrimitives(Scene.GetPrimitiveSceneInfos(), Scene.GetPrimitiveBounds(),
 		Scene.GetPrimitiveFlagsCompact(), View).GetResult());
@@ -582,7 +584,7 @@ TEST_F(FRendererSceneVulkanTests, VisibilityClassifiesOnceAndKeepsFallbacksVisib
 	Projection.CasterVolume.Right = {1, 0, 0};
 	Projection.CasterVolume.Up = {0, 1, 0};
 	Projection.CasterVolume.Forward = {0, 0, 1};
-	Projection.CasterVolume.Minimum = {-4, -4, -4};
+	Projection.CasterVolume.MinimumXY = {-4, -4};
 	Projection.CasterVolume.Maximum = {4, 4, 4};
 	Durin::FViewInfo ShadowView;
 	auto& Fit = ShadowView.Logical.PreparedView.emplace().DirectionalShadows.emplace_back().View;

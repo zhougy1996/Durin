@@ -92,7 +92,7 @@ float4 FragmentMain(
                 Lighting.DirectionalShadowControl,
                 Lighting.DirectionalShadowViewDepthTransform,
                 Lighting.DirectionalShadowSplitDepths,
-                Lighting.DirectionalShadowLightTransition,
+                Lighting.DirectionalShadowLightDirectionCount,
                 Lighting.DirectionalShadowCascades,
                 DirectionalShadowTexture, DirectionalShadowSampler);
         if (Lighting.DirectionalShadowControl.y > 0.5)

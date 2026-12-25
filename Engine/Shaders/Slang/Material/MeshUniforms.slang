@@ -27,6 +27,15 @@ public struct MaterialViewUniform
     public float4 ClearColor;
 };
 
+// Directional shadow maps use forward [0,1] depth. Caster selection extends
+// upstream of the fitted near plane. Clamp only Z, after vertex displacement.
+public float4 ApplyShadowNearClamp(float4 clip, float shadowDepth)
+{
+    if (shadowDepth > 0.5)
+        clip.z = max(clip.z, 0.0);
+    return clip;
+}
+
 public struct MaterialPrimitiveUniform
 {
     public float4x4 LocalToWorld;

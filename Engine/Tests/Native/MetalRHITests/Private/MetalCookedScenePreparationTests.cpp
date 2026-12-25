@@ -110,7 +110,7 @@ namespace Durin
 				std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector{InstanceMaterial.get()}, FStaticMeshRenderInstances::TryCreate(Instances).value()),
 				Math::TranslationMatrix(FVector3{100, -45, 2510})));
 			ASSERT_TRUE(FSceneInterfaceTestAccess::TryAddLightProxy(*static_cast<FScene*>(Scene.get()),
-				std::make_unique<FDirectionalLightSceneProxy>(FLightComponentId(40004), FDirectionalLightSceneData{.Intensity = 1, .AmbientIntensity = 0.2f})));
+				std::make_unique<FDirectionalLightSceneProxy>(FLightComponentId(40004), FDirectionalLightSceneData{.Intensity = 1, .AmbientIntensity = 0.2f, .ContactShadowLength = 0.2f})));
 			FlushRenderingCommands();
 			auto State = ERenderViewResult::RendererResourcesPending;
 			EnqueueRenderCommand("PrepareCookedScene", [&](FRHICommandListImmediate& Commands) {
@@ -121,7 +121,6 @@ namespace Durin
 				auto View = MakeSceneCloudView(96, 64);
 				View.Settings.Mode.RenderMode = ERenderMode::Lit;
 				View.Settings.AmbientOcclusion.bEnabled = true;
-				View.Settings.DirectionalShadow.bEnableContactShadows = true;
 				const auto Initial = GetMetalShaderCreationStatistics();
 				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 				do {

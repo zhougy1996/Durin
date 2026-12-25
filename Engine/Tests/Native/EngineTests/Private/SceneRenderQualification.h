@@ -300,6 +300,7 @@ namespace Durin
 		ASSERT_NE(Sun, nullptr);
 		EXPECT_FALSE(Sun->GetLightComponent()->GetSceneData().bCastCloudShadows);
 		Sun->GetLightComponent()->SetCastCloudShadows(true);
+		Sun->GetLightComponent()->SetContactShadowLength(0.2f);
 		auto* Actor = World->SpawnActor<AVolumetricCloudActor>("SceneCloud");
 		DVolumetricCloudComponent* Component =
 			Actor->GetVolumetricCloudComponent();
@@ -369,7 +370,7 @@ namespace Durin
 					View.Settings.Mode.RasterMode = RasterMode;
 					View.Settings.AmbientOcclusion.bEnabled = bAmbientOcclusion;
 					View.Settings.AmbientOcclusion.Quality = AOQuality;
-					View.Settings.DirectionalShadow.bEnableContactShadows = bContactShadows;
+					View.Settings.DirectionalShadow.bAllowContactShadows = bContactShadows;
 					View.Settings.DirectionalShadow.ContactRoutePreference = ContactRoute;
 					Options.bAllowVolumetricCloudCompute = !bForceFragment;
 					Renderer.BeginFrame_RenderThread(CommandList);

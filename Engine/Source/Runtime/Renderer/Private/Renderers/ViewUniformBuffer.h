@@ -43,5 +43,7 @@ namespace Durin
 			ERHIBindingType::UniformBufferDynamic);
 	}
 
-	auto CreateViewUniformBuffer(FRDGBuilder& Graph, const FSceneView& View, bool bLighting, FRDGBufferSRVRef WaterData) -> FViewUniformBufferRef;
+	enum class EMaterialViewMode : uint8 { Scene, Unlit, ShadowDepth };
+
+	auto CreateViewUniformBuffer(FRDGBuilder& Graph, const FSceneView& View, EMaterialViewMode Mode, FRDGBufferSRVRef WaterData) -> FViewUniformBufferRef;
 }

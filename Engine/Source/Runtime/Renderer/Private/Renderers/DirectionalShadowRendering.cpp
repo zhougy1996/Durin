@@ -51,7 +51,7 @@ namespace Durin
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
 			auto P = Graph.AllocParameters<FDirectionalShadowPassResources>();
-			P->View = CreateViewUniformBuffer(Graph, Shadow.Cascades[Cascade].CasterView, false, Inputs.View->WaterData);
+			P->View = CreateViewUniformBuffer(Graph, Shadow.Cascades[Cascade].CasterView, EMaterialViewMode::ShadowDepth, Inputs.View->WaterData);
 			if (!P->View.operator->()) return nullptr;
 			P->InstanceCulling = Resolved.Cascades[Cascade].InstanceCulling;
 			P->InstanceCulling.Scene = Inputs.SceneUniformBuffer;

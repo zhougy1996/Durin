@@ -77,15 +77,8 @@ namespace Durin
 		RENDERER_API auto SelectRoute(const FRouteInputs& Inputs) -> FRouteDecision;
 	} // namespace ContactShadow
 
-	struct FContactShadowRequest final
-	{
-		FVector3 LightDirection{0.0};
-	};
-
-	RENDERER_API auto AnalyzeContactShadowRequest(const FSceneView& View, const FPreparedDirectionalShadow* Shadow,
-		bool bProductionDeferred) -> std::optional<FContactShadowRequest>;
 	auto PrepareContactShadow_RenderThread(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
-		const FSceneView& View, FSceneTextureExtent Extent, const std::optional<FContactShadowRequest>& Request)
+		const FSceneView& View, FSceneTextureExtent Extent)
 		-> std::shared_ptr<const FPreparedContactShadow>;
 
 	struct FContactShadowGraphOutput final

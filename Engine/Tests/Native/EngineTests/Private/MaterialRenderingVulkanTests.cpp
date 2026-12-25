@@ -1,3 +1,4 @@
+#include "UnitOrthoCameraTestSupport.h"
 #include "VolumeTrackTestSupport.h"
 #include "BufferVisualizationData.h"
 #include "BufferVisualizationCapture.h"
@@ -671,7 +672,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		bool bCaptureOutputs = true;
 		bool bObserveDrawStats = true;
 		FSceneViewStatistics* RequestedStatistics = nullptr;
-        auto ShadowCandidate = EDirectionalShadowCandidate::SingleMap;
+        auto ShadowCascadeCount = 1u;
 		const bool bProfile = std::getenv("DURIN_PROFILE_MAIN_VIEW_CULLING") != nullptr;
 		bool bFirstReadyControl = false;
 		const bool bSampling = Profile || bProfile || std::getenv("DURIN_GPUSCENE_FAMILY_SAMPLE_FILE")
@@ -681,8 +682,9 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			FInstanceCullingCapture* OutCulling = nullptr, FRDGCapture* OutGraph = nullptr) {
 			static FObservation* Sink = nullptr;
 			FSceneViewInitOptions View; View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 192;
-			View.ViewLocation = ViewOrigin; View.ViewMatrix = Math::TranslationMatrix(-ViewOrigin);
-            if (ShadowCandidate == EDirectionalShadowCandidate::ThreeCascades)
+			if (ShadowCascadeCount == 1)
+				Durin::Tests::SetUnitOrthoCamera(View, ViewOrigin);
+			else
             {
                 // Cascades require positive +X camera depths. Map the fixture's XY
                 // planes onto that camera basis, with near/far distances 1 and 11.
@@ -702,7 +704,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             }
 			View.Settings.Mode.RenderMode = Mode;
 			View.Settings.Mode.VisibilityMode = VisibilityMode;
-			View.Settings.DirectionalShadow.Candidate = ShadowCandidate;
+			View.Settings.DirectionalShadow.MaxCascadeCount = ShadowCascadeCount;
 			// Compare coverage on the 192 px fixture. Keep production resolution for profiling runs.
 			if (!bSampling) View.Settings.DirectionalShadow.Resolution = FSceneViewDirectionalShadowSettings::MinimumResolution;
 			FSceneViewRenderOptions Options; Options.bEnableGPUCulling = GPU; Options.bEnableDynamicInstancing = bDynamicInstancing; Options.bEnableAsyncCompute = bAsyncCompute;
@@ -729,8 +731,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			if (bCaptureOutputs && Readback == EReadback::All)
 			{
 				CaptureFirstShadowCascade(Reads, Result.Shadow);
-				if (ShadowCandidate == EDirectionalShadowCandidate::ThreeCascades)
-					Reads.TextureCaptures.back().Version = 2; // Read the atlas after its final writer.
+				Reads.TextureCaptures.back().Version = ShadowCascadeCount - 1;
 			}
 			if (bCaptureOutputs && Readback != EReadback::ColorOnly)
 			{
@@ -1633,12 +1634,12 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                 {
                     // Opaque WPO uses one source per winding in each selected cascade.
                     FObservation Expanded, Grouped;
-                    ShadowCandidate = EDirectionalShadowCandidate::ThreeCascades;
+                    ShadowCascadeCount = 3u;
                     bDynamicInstancing = false;
                     Render(OpaqueISM.Get(), false, ERenderMode::Lit, Expanded);
                     bDynamicInstancing = true;
                     Render(OpaqueISM.Get(), false, ERenderMode::Lit, Grouped);
-                    ShadowCandidate = EDirectionalShadowCandidate::SingleMap;
+                    ShadowCascadeCount = 1u;
                     ASSERT_GT(CountShadowPixels(Expanded.Shadow), 0u);
                     EXPECT_EQ(Grouped.Shadow, Expanded.Shadow);
                     EXPECT_EQ(Grouped.Pixels, Expanded.Pixels);
@@ -1769,7 +1770,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                     Layout.push_back(Instance);
                 }
                 Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Layout).value());
-                ShadowCandidate = Work.Cascades ? EDirectionalShadowCandidate::ThreeCascades : EDirectionalShadowCandidate::SingleMap;
+                ShadowCascadeCount = Work.Cascades ? 3u : 1u;
                 VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled; bTimePasses = true;
                 for (uint32 Iteration = 0; Iteration < Warmups + Samples; ++Iteration)
                 {
@@ -1800,7 +1801,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                                 return Query->GetResult().DurationNanoseconds;
                             };
                             ASSERT_TRUE(Observed.RasterTime); ASSERT_TRUE(Observed.ShadowTime);
-                            EXPECT_EQ(Observed.Telemetry.DirectionalShadow.ShadowCascadeCount, Work.Cascades ? 3u : 1u);
+                            EXPECT_EQ(Observed.Telemetry.DirectionalShadow.MainLightCascadeCount, Work.Cascades ? 3u : 1u);
                             const auto Upload = After.UploadBytes - Before.UploadBytes;
                             if (Iteration >= Warmups)
                             {
@@ -1813,7 +1814,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                                     Upload, After.UploadRanges - Before.UploadRanges, After.BufferRebuilds - Before.BufferRebuilds,
                                     After.CapacityBytes, After.MirrorCapacityBytes, Observed.Telemetry.StaticMesh.NativeDrawSubmissions,
                                     Observed.Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions, Observed.Telemetry.StaticMesh.PersistentCommandHits,
-                                    Observed.Telemetry.StaticMesh.PersistentCommandMisses, Observed.Telemetry.GBuffer.GPUCullingBufferBytes, Observed.Telemetry.DirectionalShadow.ShadowCascadeCount, Observed.Telemetry.DirectionalShadow.ShadowTargetBackendBytes, Observed.RecordingNanoseconds,
+                                    Observed.Telemetry.StaticMesh.PersistentCommandMisses, Observed.Telemetry.GBuffer.GPUCullingBufferBytes, Observed.Telemetry.DirectionalShadow.MainLightCascadeCount, Observed.Telemetry.DirectionalShadow.ShadowTargetBackendBytes, Observed.RecordingNanoseconds,
                                     After.InstanceIdBufferCreates - Before.InstanceIdBufferCreates, After.InstanceIdUploadBytes - Before.InstanceIdUploadBytes,
                                     After.CPUPrimitiveUpdateVisits - Before.CPUPrimitiveUpdateVisits, After.UpdateQueueCapacityBytes);
                             }
@@ -1826,7 +1827,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             std::cout << "GPUScene " << (bReleaseSampling ? "Release" : "diagnostic")
                 << " samples: " << SampleFile << " warmups=" << Warmups << " samples=" << Samples
                 << " per mode/view; external quiet-lane admission required\n";
-            bCaptureOutputs = true; bTimePasses = false; bDynamicInstancing = true; ViewOrigin = FVector3(0.0); ShadowCandidate = EDirectionalShadowCandidate::SingleMap;
+            bCaptureOutputs = true; bTimePasses = false; bDynamicInstancing = true; ViewOrigin = FVector3(0.0); ShadowCascadeCount = 1u;
             Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Instances).value());
         }
 		auto ExpectMissingStage = [&](std::string_view FactoryName, RendererPrivate::EMeshPipelinePass Pass) {
@@ -2274,7 +2275,8 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 
 		auto LitView = View;
 		LitView.Settings.Mode.RenderMode = ERenderMode::Lit;
-		LitView.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
+		Durin::Tests::SetUnitOrthoCamera(LitView);
+		LitView.Settings.DirectionalShadow.MaxCascadeCount = 1;
 		for (auto* Scene : {RedWorld.Get(), GreenWorld.Get()})
 			ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, LitView,
 				FRHITextureCreateDesc::Create2D("CollectionLitPreparation", 192, 108, EPixelFormat::SRGBA8_UNORM)
@@ -4445,7 +4447,7 @@ TEST_F(FMaterialRenderingVulkanTests, BufferVisualizationPreservesDataAcrossDisp
 	View.Settings.PostProcess.ExposureEV = 3.f;
 	View.Settings.PostProcess.bEnableFXAA = true;
 	View.Settings.PostProcess.bEnableBloom = true;
-	View.Settings.DirectionalShadow.bShowContactDebug = true;
+	View.Settings.DirectionalShadow.DiagnosticMode = EDirectionalShadowDiagnosticMode::ContactShadowContribution;
 	View.EditorGrid.bVisible = true;
 	FByteBuffer Selected;
 	ASSERT_NO_FATAL_FAILURE(Capture("Specular", Selected, 2));

@@ -4,7 +4,7 @@ Summary: Define Level Editor render controls, the viewport statistics summary, a
 
 Modules: LevelEditor, Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-25
 
 ## Ownership
 
@@ -67,17 +67,29 @@ such as grid and collision remain checkboxes. Instantaneous commands use plain
 actions. Checkbox and radio controls do not close their popup hierarchy,
 allowing repeated A/B changes without reopening the menu.
 
-`Shadows > Directional Shadows` groups shadow controls. `Filter Quality`
-contains the PCF tier. `Resolution` selects a common 256, 512, 1024, 2048
-(default), or 4096 size for all three cascades; `Distance` edits maximum receiver
-coverage in world units (1–4096, default 256) and offers a default reset. These
-are per-view settings and apply on the next render. `Contact Shadows` contains an `Enabled` checkbox
-and a `Visibility Route` selector. `Auto` preserves compute-first production fallback,
-`Compute Only` suppresses fragment fallback, and `Fragment Only` bypasses
-compute. Its mutually exclusive `Debug Views > Contact Shadow Contribution`
-mode enables the pass and displays the computed contribution as a red mask;
-selecting another diagnostic clears that mode. `Debug Views > Reset Debug
-Views` restores normal rendering and clears every shadow diagnostic mode.
+Select a directional light and use `Shadows` in Details to author its cascade
+count, shadow distance, bias and contact shadow length. A length of zero
+disables contact shadows. Under `Advanced Shadows`, `Cascade Distribution
+Exponent` controls the ratio between successive perspective cascade lengths.
+`Cascade Transition Fraction` controls how much of each interval blends into
+the next. Set it to zero for hard switches. These properties are saved with
+the light. Use `Cascade Index` and `Cascade Transition` in the shadow debug
+menu to inspect coverage and blending.
+
+The viewport's `Directional Shadows` group controls view quality. `Enabled`
+gates all directional shadows. `Max Cascades` limits each light to 1–3
+cascades. `Distance Scale` multiplies each authored distance and resets to 1.
+`Resolution` selects the requested square size per cascade (256, 512, 1024,
+2048 or 4096). `Filter Quality` selects the PCF tier. `Allow Contact Shadows`
+permits tracing on eligible lights. See [directional shadows](../../../Runtime/Rendering/Features/DirectionalShadows.md)
+for effective limits.
+
+Under `Debug Views`, `Contact Visibility Route` selects Auto, Compute Only or
+Fragment Only. Auto prefers compute with fragment fallback. `Shadow > Contact
+Shadow Contribution` shows the main light's contact contribution when available.
+It is mutually exclusive with shadow map diagnostics and leaves the light
+and quality settings unchanged. `Reset Debug Views` clears diagnostics and
+restores the automatic route.
 
 `Post Processing > GTAO` contains an `Enabled` checkbox and mutually exclusive
 half/full-resolution quality choices.

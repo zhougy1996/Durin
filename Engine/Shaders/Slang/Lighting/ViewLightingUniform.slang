@@ -21,7 +21,7 @@ public struct FViewLightingUniform
     public float4 DirectionalShadowControl;
     public float4 DirectionalShadowViewDepthTransform;
     public float4 DirectionalShadowSplitDepths;
-    public float4 DirectionalShadowLightTransition;
+    public float4 DirectionalShadowLightDirectionCount;
     public FDirectionalShadowCascadeUniform DirectionalShadowCascades[3];
     public float4 EnvironmentRotation;
     public float4 EnvironmentControl;

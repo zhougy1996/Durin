@@ -31,7 +31,7 @@ namespace Durin
 		{
 			float InverseViewProjection[16]{};
 			float ViewProjection[16]{};
-			float ToLightMaxDistance[4]{0.0f, 0.0f, 0.0f, 0.20f};
+			float ToLightMaxDistance[4]{};
 			float SurfaceBias[4]{1.5f, 0.0005f, 0.0f, 0.0f};
 			float Viewport[4]{1.0f, 1.0f, 0.0f, 0.0f};
 			float Trace[4]{48.0f, 0.0f, 0.0f, 0.0f};
@@ -107,7 +107,7 @@ namespace Durin
 
 
 		auto CreateContactVisibilityUniformBuffer(FRHICommandListImmediate& CommandList,
-			const FSceneView& View, const FVector3& LightDirection) -> FRHIUniformBufferRange
+			const FSceneView& View, const FPreparedDirectionalShadowView& Shadow) -> FRHIUniformBufferRange
 		{
 			FMatrix InverseViewProjection;
 			if (!Math::TryInverse(View.GetTranslatedWorldToClip(), InverseViewProjection, 1.0e-8))
@@ -121,10 +121,11 @@ namespace Durin
 					Uniform.ViewProjection[Row * 4 + Col] =
 						static_cast<float>(View.GetTranslatedWorldToClip()[Col][Row]);
 				}
-			const FVector3 ToLight = -Math::Normalize(LightDirection);
+			const FVector3 ToLight = -Shadow.LightDirection;
 			Uniform.ToLightMaxDistance[0] = static_cast<float>(ToLight.x);
 			Uniform.ToLightMaxDistance[1] = static_cast<float>(ToLight.y);
 			Uniform.ToLightMaxDistance[2] = static_cast<float>(ToLight.z);
+			Uniform.ToLightMaxDistance[3] = Shadow.ContactShadowLength;
 			Uniform.Viewport[0] = 1.0f / static_cast<float>(View.ViewRect.Width);
 			Uniform.Viewport[1] = 1.0f / static_cast<float>(View.ViewRect.Height);
 			Uniform.Viewport[2] = static_cast<float>(View.ViewRect.X);
@@ -245,22 +246,18 @@ namespace Durin
 	}
 
 	auto PrepareContactShadow_RenderThread(FRHICommandListImmediate& CommandList, FFullscreenGeometryResources& FullscreenGeometry,
-		const FSceneView& View, FSceneTextureExtent Extent, const std::optional<FContactShadowRequest>& Request)
+		const FSceneView& View, FSceneTextureExtent Extent)
 		-> std::shared_ptr<const FPreparedContactShadow>
 	{
-		if (!Request) return {};
 		const auto [Width, Height] = Extent;
-		const auto& LightDirection = Request->LightDirection;
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
 		const auto Preference = View.Settings.DirectionalShadow.ContactRoutePreference;
-		const double LightLengthSquared = Math::Dot(LightDirection, LightDirection);
 		const bool bViewFits = View.ViewRect.X <= Width && View.ViewRect.Y <= Height
 			&& View.ViewRect.Width <= Width - View.ViewRect.X
 			&& View.ViewRect.Height <= Height - View.ViewRect.Y;
 		const bool bInputsValid = View.ViewRect.Width != 0
-			&& View.ViewRect.Height != 0 && bViewFits
-			&& std::isfinite(LightLengthSquared) && LightLengthSquared > 1.0e-8;
+			&& View.ViewRect.Height != 0 && bViewFits;
 		auto Compute = bInputsValid ? PrepareContactComputeDraw() : std::nullopt;
 		const FRHICapabilities* Capabilities =
 			GDynamicRHI != nullptr ? GDynamicRHI->RHIGetCapabilities() : nullptr;
@@ -306,21 +303,13 @@ namespace Durin
 		}
 	}
 
-	auto AnalyzeContactShadowRequest(const FSceneView& View, const FPreparedDirectionalShadow* Shadow,
-		bool bProductionDeferred) -> std::optional<FContactShadowRequest>
-	{
-		if (!bProductionDeferred || !View.Settings.DirectionalShadow.bEnableContactShadows || !Shadow || !Shadow->View.bEnabled)
-			return std::nullopt;
-		return FContactShadowRequest{Shadow->View.LightDirection};
-	}
-
 	auto AddContactShadowVisibilityPasses(
 		FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FContactShadowFeatureInputs& Inputs) -> FContactShadowGraphOutput
 	{
 		using ERoute = ContactShadow::ERoute;
 		using EReason = ContactShadow::ERouteReason;
 		const auto& Prepared = Inputs.Prepared;
-		if (!Prepared || !Inputs.GBuffer.bHasDrawCommands) return {};
+		if (!Prepared || Inputs.Shadow.View.ContactShadowLength <= 0.0f || !Inputs.GBuffer.bHasDrawCommands) return {};
 
 		const auto PreparedContactRoute = Prepared->Decision;
 		const auto Route = PreparedContactRoute.Route;
@@ -331,7 +320,7 @@ namespace Durin
 		const bool bHasInputs = Textures && GBuffer.Depth
 			&& std::ranges::all_of(Textures->Colors, [](auto Color) { return Color != nullptr; });
 		const auto UniformBuffer = Route != ERoute::FactorOne && bHasInputs
-			? CreateContactVisibilityUniformBuffer(Commands, Inputs.View, Inputs.Shadow.View.LightDirection)
+			? CreateContactVisibilityUniformBuffer(Commands, Inputs.View, Inputs.Shadow.View)
 			: FRHIUniformBufferRange{};
 		std::optional<EReason> Failure;
 		if (Route == ERoute::FactorOne)

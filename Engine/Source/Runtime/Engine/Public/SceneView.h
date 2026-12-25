@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Rendering/DirectionalShadowSettings.h"
 #include "EngineAPI.h"
 #include "BlendableInterface.h"
 #include "DObject/WeakObjectPtr.h"
@@ -76,8 +77,7 @@ namespace Durin
 		FilterDifference,
 		CascadeIndex,
 		CascadeTransition,
-		CascadeCoverage,
-		CascadeDifference,
+		ContactShadowContribution,
 		Count,
 	};
 
@@ -87,14 +87,6 @@ namespace Durin
 		Low,
 		Medium,
 		High,
-		Count,
-	};
-
-	// Selects the bounded directional-shadow representation prepared for one view.
-	enum class EDirectionalShadowCandidate : uint8
-	{
-		SingleMap,
-		ThreeCascades,
 		Count,
 	};
 
@@ -180,27 +172,23 @@ namespace Durin
 		static constexpr uint32 DefaultResolution = 2048;
 		static constexpr uint32 MinimumResolution = 256;
 		static constexpr uint32 MaximumResolution = 4096;
-		static constexpr double DefaultMaxDistance = 256.0;
-		static constexpr double MinimumMaxDistance = 1.0;
-		static constexpr double MaximumMaxDistance = 4096.0;
-		// Square depth-map size shared by all three cascades. Zero restores the default.
+		bool bEnabled = true;
+		uint32 MaxCascadeCount = DirectionalShadow::MaxCascades;
+		// Square depth-map size per cascade. Zero restores the default.
 		uint32 Resolution = DefaultResolution;
-		// Receiver coverage in world units, capped by camera far depth. Invalid
-		// values restore the default; finite positive values clamp to the limits.
-		double MaxDistance = DefaultMaxDistance;
-		EDirectionalShadowDiagnosticMode DiagnosticMode =
-			EDirectionalShadowDiagnosticMode::Lit;
-		EDirectionalShadowFilterQuality FilterQuality =
-			EDirectionalShadowFilterQuality::Medium;
-		EDirectionalShadowCandidate Candidate =
-			EDirectionalShadowCandidate::ThreeCascades;
-		// Screen-space contact-shadow supplement for the selected directional
-		// light; enabled only when the directional shadow is prepared.
-		bool bEnableContactShadows = false;
-		EContactShadowRoutePreference ContactRoutePreference =
-			EContactShadowRoutePreference::Auto;
-		// Development overlay that visualizes the contact-shadow occlusion.
-		bool bShowContactDebug = false;
+		float DistanceScale = 1.0f;
+		EDirectionalShadowFilterQuality FilterQuality = EDirectionalShadowFilterQuality::Medium;
+		bool bAllowContactShadows = true;
+
+		// Development diagnostics and execution overrides.
+		EDirectionalShadowDiagnosticMode DiagnosticMode = EDirectionalShadowDiagnosticMode::Lit;
+		EContactShadowRoutePreference ContactRoutePreference = EContactShadowRoutePreference::Auto;
+
+		auto GetMapDiagnostic() const -> EDirectionalShadowDiagnosticMode
+		{
+			return DiagnosticMode < EDirectionalShadowDiagnosticMode::ContactShadowContribution
+				? DiagnosticMode : EDirectionalShadowDiagnosticMode::Lit;
+		}
 	};
 
 	struct FSceneViewAmbientOcclusionSettings

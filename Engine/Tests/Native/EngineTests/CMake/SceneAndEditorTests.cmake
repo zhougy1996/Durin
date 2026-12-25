@@ -369,9 +369,6 @@ set(_directional_shadow_fixture
 	TIMEOUT 900
 	RUNTIME_ONLY_TARGETS VulkanRHI
 	LIBRARIES Core CoreDObject Engine AssetForgeBuiltins ApplicationCore MeshBuilder RenderCore Renderer ShaderBuild
-	DATA_DIRECTORIES
-		${CMAKE_CURRENT_SOURCE_DIR}/Data/DirectionalShadowQ0
-		${CMAKE_CURRENT_SOURCE_DIR}/Data/DirectionalShadowQ1
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private

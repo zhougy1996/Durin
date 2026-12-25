@@ -173,7 +173,7 @@ namespace Durin
 		if (!Color || !Depth) { return {}; }
 		FRDGBuilder Graph;
 		auto Pass = Graph.AllocParameters<FHitProxyPassParameters>();
-		Pass->View = CreateViewUniformBuffer(Graph, View, false, Resources.GetWaterData(Graph, Scene));
+		Pass->View = CreateViewUniformBuffer(Graph, View, EMaterialViewMode::Unlit, Resources.GetWaterData(Graph, Scene));
 		if (!Pass->View.operator->()) return {};
 		Pass->RenderTargets[0] = {Graph.RegisterExternalTexture(Color, "HitProxyIds", ERHIAccess::Discard, ERHIAccess::TransferRead),
 			{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};

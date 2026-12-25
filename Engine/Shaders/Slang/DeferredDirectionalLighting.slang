@@ -66,7 +66,7 @@ FDeferredLightingOutput DirectionalLightMain(VSOutput input)
                 Lighting.DirectionalShadowControl,
                 Lighting.DirectionalShadowViewDepthTransform,
                 Lighting.DirectionalShadowSplitDepths,
-                Lighting.DirectionalShadowLightTransition,
+                Lighting.DirectionalShadowLightDirectionCount,
                 Lighting.DirectionalShadowCascades,
                 DirectionalShadowTexture,
                 DirectionalShadowSampler);

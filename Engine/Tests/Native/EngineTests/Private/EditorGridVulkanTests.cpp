@@ -1282,7 +1282,7 @@ namespace Durin
 			View.ClearColor = {4.0f, 2.0f, 0.5f, 0.5f};
 			View.Settings.PostProcess.ExposureEV = ExposureEV;
 			View.Settings.PostProcess.bEnableFXAA = bEnableFXAA;
-			View.Settings.DirectionalShadow.bEnableContactShadows = bEnableContactShadows;
+			View.Settings.DirectionalShadow.bAllowContactShadows = bEnableContactShadows;
 			auto Result = ERenderViewResult::RendererResourcesPending;
 			PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
 				if (!PreparationTarget)

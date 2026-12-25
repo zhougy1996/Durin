@@ -78,10 +78,9 @@ namespace Durin
 	struct FDirectionalShadowRenderTelemetry
 	{
 		size_t ShadowSelectedLights = 0;
-		EDirectionalShadowCandidate ShadowCandidate =
-			EDirectionalShadowCandidate::SingleMap;
-		size_t ShadowCascadeCount = 0;
-		std::array<FDirectionalShadowCascadeTelemetry, 3> ShadowCascades{};
+		uint32 MainLightCascadeCount = 0;
+		uint32 TotalShadowProjections = 0;
+		std::array<FDirectionalShadowCascadeTelemetry, DirectionalShadow::MaxCascades> ShadowCascades{};
 		size_t ShadowValidReceiverViews = 0;
 		size_t ShadowInvalidReceiverViews = 0;
 		size_t ShadowSubmittedCasters = 0;

@@ -169,8 +169,7 @@ namespace Durin
 
 		auto HasPostProcessDiagnostic(const FSceneView& View) -> bool
 		{
-			return View.Settings.DirectionalShadow.bShowContactDebug
-				|| View.Settings.DirectionalShadow.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit
+			return View.Settings.DirectionalShadow.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit
 				|| View.Settings.VolumetricCloud.DebugMode != EVolumetricCloudDebugMode::Lit;
 		}
 

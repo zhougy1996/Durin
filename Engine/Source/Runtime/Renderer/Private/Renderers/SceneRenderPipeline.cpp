@@ -148,7 +148,6 @@ namespace Durin
 			{
 				// Mask competing diagnostics on the submitted copy only.
 				View.Settings.DirectionalShadow.DiagnosticMode = EDirectionalShadowDiagnosticMode::Lit;
-				View.Settings.DirectionalShadow.bShowContactDebug = false;
 				View.Settings.VolumetricCloud.DebugMode = EVolumetricCloudDebugMode::Lit;
 			}
 			View.Logical.MainViewCulling = ResolveMainViewCullingPolicy(View);
@@ -510,8 +509,9 @@ namespace Durin
 				return ERenderViewResult::RendererResourcesUnavailable;
 			const bool bDeferredSceneColor = FamilyPipelineState.UsesDeferredSceneColor();
 			const FSceneTextureExtent OutputExtent{Output.GetSizeX(), Output.GetSizeY()};
-			ResolvedSceneResources.ContactShadow = PrepareContactShadow_RenderThread(CommandList,
-				SharedResources.FullscreenGeometry, ViewInfo, OutputExtent, FeaturePlan.ContactShadowRequest);
+			if (FeaturePlan.bContactShadows)
+				ResolvedSceneResources.ContactShadow = PrepareContactShadow_RenderThread(CommandList,
+					SharedResources.FullscreenGeometry, ViewInfo, OutputExtent);
 			ResolvedSceneResources.VolumetricCloudPasses = PrepareVolumetricCloudResources_RenderThread(CommandList,
 				{.View = ViewInfo,
 				 .Cloud = PreparedView.VolumetricCloud ? &*PreparedView.VolumetricCloud : nullptr,

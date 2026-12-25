@@ -28,6 +28,11 @@ namespace Durin
 		Result.RimLightIntensity = FMath::Max(0.0f, RimLightIntensity);
 		Result.ForwardShadingPriority = ForwardShadingPriority;
 		Result.bCastShadows = bCastShadows;
+		Result.CascadeCount = DirectionalShadow::ClampCascades(CascadeCount);
+		Result.CascadeDistributionExponent = DirectionalShadow::NormalizeDistribution(CascadeDistributionExponent);
+		Result.CascadeTransitionFraction = DirectionalShadow::NormalizeTransition(CascadeTransitionFraction);
+		Result.ShadowDistance = DirectionalShadow::NormalizeDistance(ShadowDistance);
+		Result.ContactShadowLength = DirectionalShadow::NormalizeContactLength(ContactShadowLength);
 		Result.bAtmosphereSunLight = bAtmosphereSunLight;
 		Result.AtmosphereSunLightIndex = std::clamp(AtmosphereSunLightIndex, 0, 1);
 		Result.bCastCloudShadows = bCastCloudShadows;
@@ -91,6 +96,36 @@ namespace Durin
 	auto DDirectionalLightComponent::SetCastShadows(bool bInCastShadows) -> void
 	{
 		bCastShadows = bInCastShadows;
+		MarkRenderStateDirty();
+	}
+
+	auto DDirectionalLightComponent::SetCascadeCount(uint32 Count) -> void
+	{
+		CascadeCount = DirectionalShadow::ClampCascades(Count);
+		MarkRenderStateDirty();
+	}
+
+	auto DDirectionalLightComponent::SetCascadeDistributionExponent(float Ratio) -> void
+	{
+		CascadeDistributionExponent = DirectionalShadow::NormalizeDistribution(Ratio);
+		MarkRenderStateDirty();
+	}
+
+	auto DDirectionalLightComponent::SetCascadeTransitionFraction(float Fraction) -> void
+	{
+		CascadeTransitionFraction = DirectionalShadow::NormalizeTransition(Fraction);
+		MarkRenderStateDirty();
+	}
+
+	auto DDirectionalLightComponent::SetShadowDistance(double Distance) -> void
+	{
+		ShadowDistance = DirectionalShadow::NormalizeDistance(Distance);
+		MarkRenderStateDirty();
+	}
+
+	auto DDirectionalLightComponent::SetContactShadowLength(float Length) -> void
+	{
+		ContactShadowLength = DirectionalShadow::NormalizeContactLength(Length);
 		MarkRenderStateDirty();
 	}
 

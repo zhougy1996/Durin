@@ -174,7 +174,7 @@ namespace Durin
                 auto& View = Faces[Face].View;
                 auto& Resolved = Faces[Face].Resolved;
                 auto& Parameters = Faces[Face].Parameters;
-                Parameters->View = CreateViewUniformBuffer(Graph, View, View.Settings.Mode.RenderMode == ERenderMode::Lit, WaterData);
+                Parameters->View = CreateViewUniformBuffer(Graph, View, EMaterialViewMode::Scene, WaterData);
                 if (!Parameters->View.operator->()) return {};
                 Parameters->RenderTargets[0] = {ColorTarget, {ERHITextureAspect::Color, 0, 1, Face, 1}, ERHIRenderTargetLoadAction::Clear};
                 Parameters->RenderTargets.DepthStencil = {DepthTarget, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};

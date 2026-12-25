@@ -119,7 +119,7 @@ namespace Durin
 		for (auto& View : Views)
 		{
 			View.Resolved.Scene.SceneUniformBuffer = SceneUniformBuffer;
-			View.ViewUniformBuffer = CreateViewUniformBuffer(Graph, View, View.Settings.Mode.RenderMode == ERenderMode::Lit, WaterData);
+			View.ViewUniformBuffer = CreateViewUniformBuffer(Graph, View, EMaterialViewMode::Scene, WaterData);
 			if (!View.ViewUniformBuffer.operator->()) return false;
 			check(View.Logical.PreparedView.has_value());
 		}

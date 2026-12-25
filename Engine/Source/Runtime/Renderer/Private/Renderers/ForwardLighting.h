@@ -43,14 +43,14 @@ namespace Durin
 
 	struct alignas(16) FForwardDirectionalShadowUniform
 	{
-		// x = enabled, y = diagnostic mode, z = cascade count, w = candidate.
+		// x = enabled, y = diagnostic mode, zw = transition start depths.
 		FVector4f Control{0.0f};
 		// View-matrix forward row; its dot with world position is receiver depth.
 		FVector4f ViewDepthTransform{0.0f};
-		// Four ordered boundaries; unused entries repeat the far boundary.
+		// The first cascade count + 1 boundaries are active.
 		FVector4f SplitDepths{0.0f};
-		// xyz = selected light travel direction, w = transition fraction.
-		FVector4f LightTransition{0.0f};
+		// xyz = selected light travel direction, w = cascade count.
+		FVector4f LightDirectionCount{0.0f};
 		std::array<FForwardDirectionalShadowCascadeUniform,
 			3> Cascades{};
 	};

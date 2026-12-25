@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Rendering/DirectionalShadowSettings.h"
 
 #include "EngineAPI.h"
 #include "Math/Operations.h"
@@ -37,6 +38,11 @@ namespace Durin
 		float RimLightIntensity = 0.0f;
 		bool bCastShadows = true;
 		FDirectionalLightShadowBiasSettings ShadowBias;
+		uint32 CascadeCount = DirectionalShadow::MaxCascades;
+		float CascadeDistributionExponent = DirectionalShadow::DefaultDistribution;
+		float CascadeTransitionFraction = DirectionalShadow::DefaultTransition;
+		double ShadowDistance = DirectionalShadow::DefaultDistance;
+		float ContactShadowLength = 0.0f;
 		int32 ForwardShadingPriority = 0;
 		bool bAtmosphereSunLight = true;
 		int32 AtmosphereSunLightIndex = 0;

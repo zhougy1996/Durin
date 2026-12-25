@@ -57,11 +57,10 @@ namespace Durin
 			if (Light.SortKey == FSortedLightSceneInfo::ESortKey::Point) ++Result.Lights.Point;
 			else ++Result.Lights.Spot;
 		}
-		Result.Shadow.Cascades = static_cast<uint32>(std::min<size_t>(
-			Telemetry.DirectionalShadow.ShadowCascadeCount, std::numeric_limits<uint32>::max()
-		));
-		Result.Shadow.bEnabled = Telemetry.DirectionalShadow.ShadowValidReceiverViews != 0
-								 && Telemetry.DirectionalShadow.ShadowCascadeCount != 0;
+		Result.Shadow.MainLightCascades = Telemetry.DirectionalShadow.MainLightCascadeCount;
+		Result.Shadow.Projections = Telemetry.DirectionalShadow.TotalShadowProjections;
+		Result.Shadow.ShadowedLights = static_cast<uint32>(Telemetry.DirectionalShadow.ShadowValidReceiverViews);
+		Result.Shadow.bEnabled = Result.Shadow.Projections != 0;
 		if (Telemetry.ContactShadow.ContactShadowDispatches != 0)
 			Result.Shadow.ContactRoute = EContactShadowExecutionRoute::Compute;
 		else if (Telemetry.ContactShadow.ContactShadowDraws != 0)

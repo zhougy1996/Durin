@@ -389,8 +389,8 @@ namespace Durin::LevelEditor
 			DrawValueRow("Spline mesh", std::format("{} tris",
 				Statistics.SplineMesh.Triangles));
 			DrawValueRow("Shadow", Statistics.Shadow.bEnabled
-				? std::format("{} cascades, {} tris, {} draws",
-					Statistics.Shadow.Cascades, Statistics.Shadow.Triangles,
+				? std::format("{} lights, {} projections, {} tris, {} draws",
+					Statistics.Shadow.ShadowedLights, Statistics.Shadow.Projections, Statistics.Shadow.Triangles,
 					Statistics.Shadow.DrawCalls)
 				: "Off");
 			DrawValueRow("Lights (directional / point / spot)",

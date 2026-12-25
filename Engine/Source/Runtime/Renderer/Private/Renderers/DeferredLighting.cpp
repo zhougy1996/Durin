@@ -130,8 +130,8 @@ namespace Durin::DeferredLighting
 	{
 		const auto& Main = View.GraphResources.GetDirectionalVisibility(View.GetMainDirectionalLight());
 		const auto& Settings = View.Settings.DirectionalShadow;
-		return (Main.HasShadow() && Settings.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit)
-			|| (Main.Contact && Settings.bShowContactDebug);
+		return Settings.DiagnosticMode == EDirectionalShadowDiagnosticMode::ContactShadowContribution
+			? Main.Contact != nullptr : Main.HasShadow() && Settings.GetMapDiagnostic() != EDirectionalShadowDiagnosticMode::Lit;
 	}
 
 	static auto MakeDirectionalUniform(const FViewInfo& View, const FDirectionalLightSceneProxy& Light,
@@ -142,7 +142,7 @@ namespace Durin::DeferredLighting
 		Uniform.DirectionalShadowEnabled = Visibility.HasShadow();
 		Uniform.ContactVisibilityEnabled = Visibility.Contact != nullptr;
 		Uniform.ContactVisibilityDebug = &Light == View.GetMainDirectionalLight() && Uniform.ContactVisibilityEnabled
-			&& View.Settings.DirectionalShadow.bShowContactDebug;
+			&& View.Settings.DirectionalShadow.DiagnosticMode == EDirectionalShadowDiagnosticMode::ContactShadowContribution;
 		if (Visibility.Cloud)
 		{
 			Uniform.CloudProjection = Visibility.CloudProjection;

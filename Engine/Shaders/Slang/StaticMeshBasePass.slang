@@ -43,6 +43,7 @@ VSOutput EvaluateMeshGeometry(FLocalVertexFactoryInput input, uint instanceId)
     output.uv2 = vertex.texCoords[2];
     output.uv3 = vertex.texCoords[3];
 
+    output.pos = ApplyShadowNearClamp(output.pos, MaterialView.Parameters.y);
     return output;
 }
 

@@ -19,6 +19,7 @@ VSOutput EvaluateGeneratedGeometry(FLocalVertexFactoryIntermediates vertex, uint
     float3 offset;
     VSOutput output = EvaluateGeneratedVertex(input, primitive, offset);
     output.pos += mul(MaterialView.WorldToClip, float4(offset, 0.0));
+    output.pos = ApplyShadowNearClamp(output.pos, MaterialView.Parameters.y);
     return output;
 }
 

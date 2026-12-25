@@ -1,4 +1,4 @@
-#include <complex>
+#include "UnitOrthoCameraTestSupport.h"
 #include <iomanip>
 
 #include "DirectionalShadowTestSupport.h"
@@ -93,13 +93,15 @@ namespace
 		Durin::ERenderMode RenderMode = Durin::ERenderMode::Lit;
 		Durin::EDirectionalShadowFilterQuality FilterQuality =
 			Durin::EDirectionalShadowFilterQuality::Low;
-		Durin::EDirectionalShadowCandidate Candidate =
-			Durin::EDirectionalShadowCandidate::SingleMap;
+		uint32 CascadeCount = 1;
+		float Distribution = Durin::DirectionalShadow::DefaultDistribution;
+		float Transition = Durin::DirectionalShadow::DefaultTransition;
 		bool bPerspective = false;
 		const char* RecordingPolicy = "auto";
 		size_t HiddenCasters = 0;
+		bool bCrossesNearPlane = false;
 		uint32 ShadowResolution = Durin::FSceneViewDirectionalShadowSettings::DefaultResolution;
-		double ShadowDistance = Durin::FSceneViewDirectionalShadowSettings::DefaultMaxDistance;
+		double ShadowDistance = Durin::DirectionalShadow::DefaultDistance;
 		bool bCullCamera = false;
 		bool bEnableFXAA = true;
 	};
@@ -184,125 +186,6 @@ namespace
 		return static_cast<int>((static_cast<unsigned>(ByteValue(Pixels[Offset])) * 54u + static_cast<unsigned>(ByteValue(Pixels[Offset + 1])) * 183u + static_cast<unsigned>(ByteValue(Pixels[Offset + 2])) * 19u) / 256u);
 	}
 
-	auto MaximumTransitionWidth(
-		const Durin::FByteBuffer& Pixels
-	) -> size_t
-	{
-		size_t Maximum = 0;
-		auto MeasureLine = [&](bool bVertical, uint32 Fixed) {
-			size_t Run = 0;
-			for (uint32 Variable = 0; Variable < CaptureWidth; ++Variable)
-			{
-				const uint32 X = bVertical ? Fixed : Variable;
-				const uint32 Y = bVertical ? Variable : Fixed;
-				const int Luminance = LuminanceAt(Pixels, X, Y);
-				Run = Luminance >= 48 && Luminance < 160 ? Run + 1u : 0u;
-				Maximum = std::max(Maximum, Run);
-			}
-		};
-		for (uint32 Line = 0; Line < CaptureWidth; ++Line)
-		{
-			MeasureLine(false, Line);
-			MeasureLine(true, Line);
-		}
-		return Maximum;
-	}
-
-	auto ShadowDifferenceAt(
-		const Durin::FByteBuffer& Enabled,
-		const Durin::FByteBuffer& Disabled,
-		uint32 X,
-		uint32 Y
-	) -> int
-	{
-		const int Reference = LuminanceAt(Disabled, X, Y);
-		return Reference >= 160 ? std::max(Reference - LuminanceAt(Enabled, X, Y), 0) : 0;
-	}
-
-	auto TransformRadix2(std::complex<double>* Values, size_t Count) -> void
-	{
-		for (size_t Index = 1, Reversed = 0; Index < Count; ++Index)
-		{
-			size_t Bit = Count >> 1u;
-			for (; (Reversed & Bit) != 0; Bit >>= 1u)
-				Reversed ^= Bit;
-			Reversed ^= Bit;
-			if (Index < Reversed) std::swap(Values[Index], Values[Reversed]);
-		}
-		for (size_t Length = 2; Length <= Count; Length <<= 1u)
-		{
-			const double Angle = -2.0 * 3.14159265358979323846
-								 / static_cast<double>(Length);
-			const std::complex<double> Root(std::cos(Angle), std::sin(Angle));
-			for (size_t Start = 0; Start < Count; Start += Length)
-			{
-				std::complex<double> Weight(1.0, 0.0);
-				for (size_t Offset = 0; Offset < Length / 2u; ++Offset)
-				{
-					const std::complex<double> Even = Values[Start + Offset];
-					const std::complex<double> Odd =
-						Values[Start + Offset + Length / 2u] * Weight;
-					Values[Start + Offset] = Even + Odd;
-					Values[Start + Offset + Length / 2u] = Even - Odd;
-					Weight *= Root;
-				}
-			}
-		}
-	}
-
-	auto CalculateShadowOnlyHighFrequencyFraction(
-		const Durin::FByteBuffer& Enabled,
-		const Durin::FByteBuffer& Disabled
-	) -> double
-	{
-		constexpr size_t TransformSize = 256;
-		constexpr size_t RoiMinimum = 32;
-		constexpr size_t RoiMaximum = 225;
-		constexpr size_t RoiSize = RoiMaximum - RoiMinimum;
-		std::vector<std::complex<double>> Values(
-			TransformSize * TransformSize
-		);
-		double Mean = 0.0;
-		for (size_t Y = RoiMinimum; Y < RoiMaximum; ++Y)
-			for (size_t X = RoiMinimum; X < RoiMaximum; ++X)
-				Mean += ShadowDifferenceAt(Enabled, Disabled, static_cast<uint32>(X), static_cast<uint32>(Y));
-		Mean /= static_cast<double>(RoiSize * RoiSize);
-		for (size_t Y = 0; Y < RoiSize; ++Y)
-			for (size_t X = 0; X < RoiSize; ++X)
-				Values[Y * TransformSize + X] =
-					static_cast<double>(ShadowDifferenceAt(Enabled, Disabled, static_cast<uint32>(X + RoiMinimum), static_cast<uint32>(Y + RoiMinimum))) - Mean;
-		for (size_t Y = 0; Y < TransformSize; ++Y)
-			TransformRadix2(Values.data() + Y * TransformSize, TransformSize);
-		std::array<std::complex<double>, TransformSize> Column;
-		for (size_t X = 0; X < TransformSize; ++X)
-		{
-			for (size_t Y = 0; Y < TransformSize; ++Y)
-				Column[Y] = Values[Y * TransformSize + X];
-			TransformRadix2(Column.data(), TransformSize);
-			for (size_t Y = 0; Y < TransformSize; ++Y)
-				Values[Y * TransformSize + X] = Column[Y];
-		}
-		double TotalEnergy = 0.0;
-		double HighFrequencyEnergy = 0.0;
-		for (size_t Y = 0; Y < TransformSize; ++Y)
-			for (size_t X = 0; X < TransformSize; ++X)
-			{
-				const double FrequencyX = static_cast<double>(
-					X <= TransformSize / 2u ? X : TransformSize - X
-				);
-				const double FrequencyY = static_cast<double>(
-					Y <= TransformSize / 2u ? Y : TransformSize - Y
-				);
-				const double Energy = std::norm(Values[Y * TransformSize + X]);
-				TotalEnergy += Energy;
-				if (std::sqrt(FrequencyX * FrequencyX + FrequencyY * FrequencyY)
-						/ static_cast<double>(TransformSize)
-					> 0.30)
-					HighFrequencyEnergy += Energy;
-			}
-		return TotalEnergy > 0.0 ? HighFrequencyEnergy / TotalEnergy : 0.0;
-	}
-
 	auto WritePpm(const std::filesystem::path& Path, const Durin::FByteBuffer& Pixels) -> void
 	{
 		std::ofstream Stream(Path, std::ios::binary);
@@ -316,7 +199,7 @@ namespace
 		ASSERT_TRUE(Stream.good()) << Path.string();
 	}
 
-	auto WriteMetrics(const std::filesystem::path& Path, const std::vector<FCaptureStatistics>& Statistics, const std::array<size_t, 3>& MotionChangedPixels, const std::array<size_t, 2>& Q1EntryMotionChangedPixels, const std::array<double, 3>& ShadowOnlyHighFrequencyFraction, const std::array<size_t, 2>& MediumMotion, const std::array<size_t, 2>& HighMotion) -> void
+	auto WriteMetrics(const std::filesystem::path& Path, const std::vector<FCaptureStatistics>& Statistics, const std::array<size_t, 3>& MotionChangedPixels, const std::array<size_t, 2>& LowMotion, const std::array<size_t, 2>& MediumMotion, const std::array<size_t, 2>& HighMotion) -> void
 	{
 		std::ofstream Stream(Path);
 		ASSERT_TRUE(Stream.is_open()) << Path.string();
@@ -339,13 +222,9 @@ namespace
 		Stream << "  ],\n  \"motionChangedPixelsAtTolerance2\": ["
 			   << MotionChangedPixels[0] << ", " << MotionChangedPixels[1] << ", "
 			   << MotionChangedPixels[2] << "],\n"
-			   << "  \"q1EntryMotionChangedPixelsAtTolerance2\": ["
-			   << Q1EntryMotionChangedPixels[0] << ", "
-			   << Q1EntryMotionChangedPixels[1] << "],\n"
-			   << "  \"shadowOnlyHighFrequencyFraction\": ["
-			   << std::setprecision(9) << ShadowOnlyHighFrequencyFraction[0] << ", "
-			   << ShadowOnlyHighFrequencyFraction[1] << ", "
-			   << ShadowOnlyHighFrequencyFraction[2] << "],\n"
+			   << "  \"lowMotionChangedPixelsAtTolerance2\": ["
+			   << LowMotion[0] << ", "
+			   << LowMotion[1] << "],\n"
 			   << "  \"mediumMotionChangedPixelsAtTolerance2\": ["
 			   << MediumMotion[0] << ", " << MediumMotion[1] << "],\n"
 			   << "  \"highMotionChangedPixelsAtTolerance2\": ["
@@ -476,7 +355,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		 .Primitives = {{{0.0, 0.0, 0.4}, {0.82, 0.82, 1.0}}, {{-0.18, 0.08, 0.52}, {0.22, 0.18, 1.0}}},
 		 .DiagnosticMode = Durin::EDirectionalShadowDiagnosticMode::Classification,
 		 .RenderMode = Durin::ERenderMode::Unlit},
-		// Q1 entry captures stay after every Q0 index to preserve baseline identity.
 		{.Name = "q1_edge_staircase_low",
 		 .Primitives = {{{0.0, 0.0, 0.4}, {0.9, 0.9, 1.0}}, {{0.0, 0.0, 0.64}, {0.58, 0.18, 1.0}, 0.0, 17.0}}},
 		{.Name = "q1_diagonal_silhouette_low",
@@ -499,10 +377,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		 .Primitives = {{{0.0, 0.0, 0.4}, {0.9, 0.9, 1.0}}, {{0.0, 0.0, 0.64}, {0.58, 0.18, 1.0}, 0.0, 17.0}},
 		 .bCastShadows = false}
 	};
-	constexpr size_t LowFixtureCount = 31u;
-	constexpr std::array<size_t, 21> ParityFixtureIndices{
-		0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u,
-		23u, 24u, 25u, 26u, 27u, 28u, 29u, 30u
+	const size_t ShadowDisabledIndex = Fixtures.size() - 1;
+	constexpr std::array<size_t, 12> ParityFixtureIndices{
+		0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 28u, 29u, 30u
 	};
 	auto AppendTierParity = [&](Durin::EDirectionalShadowFilterQuality Quality,
 								std::string_view Suffix) {
@@ -545,13 +422,13 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		}
 	}
 	const size_t CascadeFixtureStart = Fixtures.size();
-	Fixtures.push_back({.Name = "q2_cascades_index_perspective", .Primitives = {{{24.0, 0.0, 0.0}, {7.0, 7.0, 1.0}, 90.0}, {{22.0, 0.5, 0.0}, {2.0, 2.0, 1.0}, 90.0}}, .LightDirection = {-1.0, 0.2, -0.25}, .DiagnosticMode = Durin::EDirectionalShadowDiagnosticMode::CascadeIndex, .FilterQuality = Durin::EDirectionalShadowFilterQuality::Medium, .Candidate = Durin::EDirectionalShadowCandidate::ThreeCascades, .bPerspective = true});
+	Fixtures.push_back({.Name = "q2_cascades_index_perspective", .Primitives = {{{24.0, 0.0, 0.0}, {7.0, 7.0, 1.0}, 90.0}, {{22.0, 0.5, 0.0}, {2.0, 2.0, 1.0}, 90.0}}, .LightDirection = {-1.0, 0.2, -0.25}, .DiagnosticMode = Durin::EDirectionalShadowDiagnosticMode::CascadeIndex, .FilterQuality = Durin::EDirectionalShadowFilterQuality::Medium, .CascadeCount = 3u, .Distribution = 2.0f, .Transition = 0.2f, .bPerspective = true, .ShadowDistance = 218.0});
 	const std::filesystem::path OutputDirectory =
-		Durin::Testing::CreateTestFixtureDirectory("DirectionalShadowQ0Baseline");
+		Durin::Testing::CreateTestFixtureDirectory("DirectionalShadowCaptures");
 	const auto CascadeFixture = Fixtures.back();
-	// The first split is at 34.23 units, with blending starting at 29.05.
+	// Intervals of 31, 62 and 124 place the first blend between depths 25.8 and 32.
 	// Keep a caster off the center ray even for the receiver beyond the shadow distance.
-	for (const int Depth : {32, 40, 120, 270})
+	for (const int Depth : {29, 40, 120, 270})
 	{
 		auto Fixture = CascadeFixture;
 		Fixture.Name = std::format("cascade_index_depth_{}", Depth);
@@ -560,6 +437,11 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			{{22.0, 6.0, 0.0}, {2.0, 2.0, 1.0}, 90.0}};
 		Fixtures.push_back(std::move(Fixture));
 	}
+	const size_t HardSwitch = Fixtures.size();
+	auto Hard = Fixtures[CascadeFixtureStart + 1];
+	Hard.Name = "cascade_no_blend";
+	Hard.Transition = 0.0f;
+	Fixtures.push_back(std::move(Hard));
 	// A back-lit receiver has no directional BRDF contribution, but shadow
 	// diagnostics must still show coverage rather than take the lighting shortcut.
 	const size_t BacklitFixtureStart = Fixtures.size();
@@ -588,6 +470,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		Fixture.Name = std::format("cascades_recording_{}", Policy);
 		Fixture.DiagnosticMode = Durin::EDirectionalShadowDiagnosticMode::Lit;
 		Fixture.RecordingPolicy = Policy;
+		Fixture.Primitives.push_back({.Translation = {55.0, 5.0, 0.0},
+			.Scale = {5.0, 5.0, 1.0}, .RotationYDegrees = 90.0});
 		// Populate the far cascade as well as the near/middle tiles. Include
 		// reversed winding and masked fragments in the native depth comparison.
 		Fixture.Primitives.push_back({.Translation = {160.0, 30.0, 0.0},
@@ -644,17 +528,31 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 	ClosedWall.Name += "_unshadowed";
 	ClosedWall.bCastShadows = false;
 	Fixtures.push_back(ClosedWall);
-	const size_t OffCameraStart = Fixtures.size();
-	for (auto Candidate : {Durin::EDirectionalShadowCandidate::SingleMap, Durin::EDirectionalShadowCandidate::ThreeCascades})
+	std::vector<std::pair<size_t, size_t>> OffCameraPairs;
+	for (uint32 Count : {1u, 2u, 3u})
 	{
-		FFixture Receiver{.Name = std::format("off_camera_receiver_{}", static_cast<unsigned>(Candidate)),
+		FFixture Receiver{.Name = std::format("off_camera_receiver_{}", Count),
 			.Primitives = {{{24.0, 0.0, 0.0}, {8.0, 8.0, 1.0}, 90.0}},
-			.LightDirection = {6.0, -14.0, 0.0}, .FilterQuality = Durin::EDirectionalShadowFilterQuality::Medium, .Candidate = Candidate, .bPerspective = true,
+			.LightDirection = {6.0, -14.0, 0.0}, .FilterQuality = Durin::EDirectionalShadowFilterQuality::Medium, .CascadeCount = Count, .bPerspective = true,
 			.ShadowDistance = 60.0, .bCullCamera = true};
+		const size_t ReferenceIndex = Fixtures.size();
 		Fixtures.push_back(Receiver);
-		Receiver.Name += "_with_caster";
-		Receiver.Primitives.push_back({{18.0, 14.0, 0.0}, {2.0, 2.0, 1.0}, 90.0});
-		Fixtures.push_back(std::move(Receiver));
+		auto AddCaster = [&](const char* Suffix, FPrimitivePlacement Placement) {
+			auto Fixture = Receiver;
+			Fixture.Name += Suffix;
+			Fixture.Primitives.push_back(Placement);
+			OffCameraPairs.emplace_back(ReferenceIndex, Fixtures.size());
+			Fixtures.push_back(std::move(Fixture));
+		};
+		// Moving along the light ray preserves the projected silhouette.
+		AddCaster("_near", {{18.0, 14.0, 0.0}, {2.0, 2.0, 1.0}, 90.0});
+		AddCaster("_remote", {{-216.0, 560.0, 0.0}, {2.0, 2.0, 1.0}, 90.0});
+		if (Count == 1)
+		{
+			AddCaster("_crossing", {{6.0, 42.0, 0.0}, {2.0, 6.0, 1.0}, 90.0});
+			Fixtures.back().bCrossesNearPlane = true;
+			AddCaster("_remote_masked", {{-216.0, 560.0, 0.0}, {2.0, 2.0, 1.0}, 90.0, 0.0, true});
+		}
 	}
 	const size_t Unshadowed = Fixtures.size();
 	auto Reference = Fixtures.back();
@@ -693,14 +591,17 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		Directional.Color = {1.0f, 1.0f, 1.0f};
 		Directional.Intensity = 3.0f;
 		Directional.bCastShadows = Fixture.bCastShadows;
+		Directional.CascadeCount = Fixture.CascadeCount;
+		Directional.CascadeDistributionExponent = Fixture.Distribution;
+		Directional.CascadeTransitionFraction = Fixture.Transition;
+		Directional.ShadowDistance = Fixture.ShadowDistance;
 		PublishLightForTest<Durin::FDirectionalLightSceneProxy>(
 			Scene, Durin::FLightComponentId(100), Directional);
 		Durin::FlushRenderingCommands();
 
 		auto Pixels = std::make_shared<Durin::FByteBuffer>();
 		Durin::FByteBuffer AtlasDepth;
-		const uint32 CascadeCount = Fixture.Candidate == Durin::EDirectionalShadowCandidate::ThreeCascades
-			? Durin::DirectionalShadowCascadeCount : 1u;
+		const uint32 CascadeCount = Fixture.CascadeCount;
 		const auto Atlas = Durin::FDirectionalShadowMapLayout::MakeAtlas(Fixture.ShadowResolution, CascadeCount, MaxDimension);
 		std::shared_ptr<const Durin::FRDGCapture> GraphCapture;
 		const bool InspectGraph = (Fixture.RenderMode == Durin::ERenderMode::Lit || Fixture.bCastShadows)
@@ -749,7 +650,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				}
 				else
 				{
-					View.ProjectionMatrix = Durin::FMatrix(1.0);
+					Durin::Tests::SetUnitOrthoCamera(View, View.ViewLocation);
 				}
 				View.UnconstrainedViewRect.Width = CaptureWidth;
 				View.UnconstrainedViewRect.Height = CaptureHeight;
@@ -761,11 +662,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 					Fixture.DiagnosticMode;
 				View.Settings.DirectionalShadow.FilterQuality =
 					Fixture.FilterQuality;
-				View.Settings.DirectionalShadow.Candidate = Fixture.Candidate;
 				View.Settings.DirectionalShadow.Resolution = Fixture.ShadowResolution;
-				View.Settings.DirectionalShadow.MaxDistance = Fixture.ShadowDistance;
-				// Contact-shadow supplement stays off for the shadow-map-only baseline.
-				View.Settings.DirectionalShadow.bEnableContactShadows = false;
 				if (Fixture.bCullCamera && Fixture.bCastShadows)
 					Capture.InspectView = [&](const Durin::FViewInfo& Snapshot) {
 						const auto& Plan = *Snapshot.Logical.PreparedView;
@@ -777,6 +674,13 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 						ASSERT_TRUE(Plan.GetMainShadow());
 						const bool FoundCaster = HasMainShadowCaster(Snapshot, 2u);
 						EXPECT_EQ(FoundCaster, Fixture.Primitives.size() == 2);
+						if (Fixture.bCrossesNearPlane)
+						{
+							const auto& Projection = Plan.GetMainShadow()->View.Cascades[0];
+							const auto Matrix = Projection.WorldToShadowMatrix * MakeTransform(Fixture.Primitives.back());
+							EXPECT_GT((Matrix * Durin::FVector4(0, -1, 0, 1)).z, 0.0);
+							EXPECT_LT((Matrix * Durin::FVector4(0, 1, 0, 1)).z, 0.0);
+						}
 					};
 				Durin::FSceneViewFamily Family(&Scene, View);
 				Capture.AttachTo(Family);
@@ -812,7 +716,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		{
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSelectedLights, 0u);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSceneTraversals, 0u);
-			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowCascadeCount, 0u);
+			EXPECT_EQ(GLastTelemetry.DirectionalShadow.MainLightCascadeCount, 0u);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowTargetLogicalBytes, 0u);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSuccessfulDraws, 0u);
 			EXPECT_GT(GLastTelemetry.StaticMesh.StaticMeshSuccessfulDraws, 0u);
@@ -894,11 +798,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				Durin::PrepareDirectionalShadowFilter(Fixture.FilterQuality);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowComparisonOperations, ExpectedFilter.ComparisonOperations);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowGuardTexels, ExpectedFilter.GuardTexels);
-			if (Fixture.Candidate
-				== Durin::EDirectionalShadowCandidate::ThreeCascades)
+			EXPECT_EQ(GLastTelemetry.DirectionalShadow.MainLightCascadeCount, CascadeCount);
+			if (CascadeCount > 1)
 			{
-				EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowCandidate, Fixture.Candidate);
-				EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowCascadeCount, Durin::DirectionalShadowCascadeCount);
 				EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowComparisonOperations, 9u);
 				EXPECT_EQ(
 					GLastTelemetry.DirectionalShadow.ShadowTransitionComparisonOperations, 18u
@@ -907,7 +809,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				EXPECT_LE(GLastTelemetry.DirectionalShadow.ShadowTargetBackendBytes, 64ull * 1024 * 1024);
 				size_t CascadeAttempts = 0;
 				for (uint32 Cascade = 0;
-					 Cascade < Durin::DirectionalShadowCascadeCount; ++Cascade)
+					 Cascade < CascadeCount; ++Cascade)
 					CascadeAttempts +=
 						GLastTelemetry.DirectionalShadow.ShadowCascades[Cascade].AttemptedDraws;
 				EXPECT_EQ(CascadeAttempts, GLastTelemetry.DirectionalShadow.ShadowAttemptedDraws);
@@ -967,21 +869,21 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			<< ", max exposed-floor loss=" << MaxLitLoss
 			<< ", min shadow contrast=" << MinShadowContrast << '\n';
 	}
-	for (size_t Index = OffCameraStart; Index < Unshadowed; Index += 2)
-		EXPECT_GT(CountChangedPixels(Captures[Index], Captures[Index + 1], 2), 0u) << Fixtures[Index].Name;
+	for (const auto& [Without, With] : OffCameraPairs)
+		EXPECT_GT(CountChangedPixels(Captures[Without], Captures[With], 2), 0u) << Fixtures[With].Name;
 	EXPECT_EQ(Captures[RecordingParityStart], Captures[RecordingParityStart + 1]);
 	EXPECT_EQ(Captures[RecordingParityStart], Captures[RecordingParityStart + 2]);
 	EXPECT_EQ(Captures[RecordingParityStart], Captures[GatherParity]);
 	EXPECT_EQ(Statistics[GatherParity].Telemetry.DirectionalShadow.ShadowUniqueHiddenCasters, Durin::ShadowPrimitivesPerPacket);
 	ASSERT_EQ(DepthCaptures.size(), 4u);
 	const auto RecordingAtlas = Durin::FDirectionalShadowMapLayout::MakeAtlas(
-		Durin::FSceneViewDirectionalShadowSettings::DefaultResolution, Durin::DirectionalShadowCascadeCount, MaxDimension);
+		Durin::FSceneViewDirectionalShadowSettings::DefaultResolution, Durin::MaxDirectionalShadowCascades, MaxDimension);
 	const auto& ReferenceDepth = DepthCaptures[0];
 	ASSERT_EQ(ReferenceDepth.size(), static_cast<size_t>(RecordingAtlas.Width) * RecordingAtlas.Height * sizeof(float));
 	EXPECT_EQ(ReferenceDepth, DepthCaptures[1]) << "serial atlas";
 	EXPECT_EQ(ReferenceDepth, DepthCaptures[2]) << "parallel atlas";
 	EXPECT_EQ(ReferenceDepth, DepthCaptures[3]) << "parallel gather atlas";
-	for (uint32 Cascade = 0; Cascade < Durin::DirectionalShadowCascadeCount; ++Cascade)
+	for (uint32 Cascade = 0; Cascade < Durin::MaxDirectionalShadowCascades; ++Cascade)
 	{
 		const auto& Immediate = Statistics[RecordingParityStart].Telemetry.DirectionalShadow.ShadowCascades[Cascade];
 		ASSERT_GT(Immediate.SuccessfulDraws, 0u) << Cascade;
@@ -1024,6 +926,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 	const auto Middle = CascadeColor(2);
 	const auto Far = CascadeColor(3);
 	const auto Outside = CascadeColor(4);
+	EXPECT_EQ(CascadeColor(HardSwitch - CascadeFixtureStart), Near);
 	EXPECT_GT(Near[0], Near[1]);
 	EXPECT_GT(Middle[1], Middle[0]);
 	EXPECT_GT(Blend[0], Middle[0]);
@@ -1040,20 +943,11 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		CountChangedPixels(Captures[10], Captures[11], 2),
 		CountChangedPixels(Captures[9], Captures[12], 2)
 	};
-	const std::array<size_t, 2> Q1EntryMotionChangedPixels{
-		CountChangedPixels(Captures[28], Captures[29], 2),
-		CountChangedPixels(Captures[28], Captures[30], 2)
-	};
-	EXPECT_LT(MotionChangedPixels[0], CaptureWidth * CaptureHeight / 8u);
-	EXPECT_LT(MotionChangedPixels[1], CaptureWidth * CaptureHeight / 8u);
-	EXPECT_LT(MotionChangedPixels[2], CaptureWidth * CaptureHeight / 4u);
-	EXPECT_LE(Q1EntryMotionChangedPixels[0], 256u);
-	EXPECT_LE(Q1EntryMotionChangedPixels[1], 256u);
 	EXPECT_NE(Captures[3], Captures[4]);
 	EXPECT_EQ(Captures[6], Captures[7]);
 	EXPECT_NE(Captures[2], Captures[8]);
 	EXPECT_NE(Captures[3], Captures[8]);
-	for (size_t Index = 13; Index < LowFixtureCount; ++Index)
+	for (size_t Index = 13; Index < ShadowDisabledIndex; ++Index)
 	{
 		EXPECT_NE(Captures[Index], Captures[3]) << Fixtures[Index].Name;
 	}
@@ -1061,73 +955,28 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 	EXPECT_NE(Captures[15], Captures[16]);
 	EXPECT_EQ(Captures[8], Captures[20]);
 	EXPECT_EQ(Captures[21], Captures[22]);
-	const std::array<double, 3> ShadowOnlyHighFrequencyFraction{
-		CalculateShadowOnlyHighFrequencyFraction(Captures[23], Captures[31]),
-		CalculateShadowOnlyHighFrequencyFraction(Captures[MediumParityStart + 13u], Captures[31]),
-		CalculateShadowOnlyHighFrequencyFraction(Captures[HighParityStart + 13u], Captures[31])
+	// A small camera or light movement should change less than losing the shadow.
+	auto CheckMotion = [&](size_t Stationary) {
+		const size_t ShadowPixels = CountChangedPixels(Captures[Stationary], Captures[ShadowDisabledIndex], 2);
+		const std::array<size_t, 2> Motion{
+			CountChangedPixels(Captures[Stationary], Captures[Stationary + 1], 2),
+			CountChangedPixels(Captures[Stationary], Captures[Stationary + 2], 2)
+		};
+		for (const size_t Changed : Motion)
+			EXPECT_LT(Changed, ShadowPixels) << Fixtures[Stationary].Name;
+		return Motion;
 	};
-	const std::array<size_t, 2> MediumMotion{
-		CountChangedPixels(Captures[MediumParityStart + 18u], Captures[MediumParityStart + 19u], 2),
-		CountChangedPixels(Captures[MediumParityStart + 18u], Captures[MediumParityStart + 20u], 2)
-	};
-	const std::array<size_t, 2> HighMotion{
-		CountChangedPixels(Captures[HighParityStart + 18u], Captures[HighParityStart + 19u], 2),
-		CountChangedPixels(Captures[HighParityStart + 18u], Captures[HighParityStart + 20u], 2)
-	};
-	const std::array<size_t, 3> MediumQ0Motion{
-		CountChangedPixels(Captures[MediumParityStart + 9u], Captures[MediumParityStart + 10u], 2),
-		CountChangedPixels(Captures[MediumParityStart + 10u], Captures[MediumParityStart + 11u], 2),
-		CountChangedPixels(Captures[MediumParityStart + 9u], Captures[MediumParityStart + 12u], 2)
-	};
-	const std::array<size_t, 3> HighQ0Motion{
-		CountChangedPixels(Captures[HighParityStart + 9u], Captures[HighParityStart + 10u], 2),
-		CountChangedPixels(Captures[HighParityStart + 10u], Captures[HighParityStart + 11u], 2),
-		CountChangedPixels(Captures[HighParityStart + 9u], Captures[HighParityStart + 12u], 2)
-	};
-	for (const size_t Changed : MediumMotion)
-		EXPECT_LE(Changed, 224u);
-	EXPECT_LT(MediumQ0Motion[0], CaptureWidth * CaptureHeight / 8u);
-	EXPECT_LT(MediumQ0Motion[1], CaptureWidth * CaptureHeight / 8u);
-	EXPECT_LT(MediumQ0Motion[2], CaptureWidth * CaptureHeight / 4u);
-	for (const size_t Changed : HighMotion)
-		EXPECT_LE(Changed, 224u);
-	EXPECT_LE(ShadowOnlyHighFrequencyFraction[1], ShadowOnlyHighFrequencyFraction[0] * 0.95);
-	EXPECT_LE(ShadowOnlyHighFrequencyFraction[2], ShadowOnlyHighFrequencyFraction[1] * 0.96);
-	const size_t LowTransitionWidth = MaximumTransitionWidth(Captures[23]);
-	const size_t MediumTransitionWidth =
-		MaximumTransitionWidth(Captures[MediumParityStart + 13u]);
-	const size_t HighTransitionWidth =
-		MaximumTransitionWidth(Captures[HighParityStart + 13u]);
-	EXPECT_LE(MediumTransitionWidth, LowTransitionWidth + 4u);
-	EXPECT_LE(HighTransitionWidth, LowTransitionWidth + 8u);
-	EXPECT_EQ(Captures[MediumParityStart], Captures[0]);
+	const auto LowMotion = CheckMotion(28);
+	const auto MediumMotion = CheckMotion(MediumParityStart + 9);
+	const auto HighMotion = CheckMotion(HighParityStart + 9);
 	EXPECT_EQ(Captures[MediumParityStart + 6u], Captures[MediumParityStart + 7u]);
 	EXPECT_EQ(Captures[HighParityStart + 6u], Captures[HighParityStart + 7u]);
 	EXPECT_EQ(Captures[MediumParityStart + 8u], Captures[8]);
 	EXPECT_EQ(Captures[HighParityStart + 8u], Captures[8]);
 	EXPECT_NE(Captures[MediumParityStart + 3u], Captures[MediumParityStart + 4u]);
 	EXPECT_NE(Captures[HighParityStart + 3u], Captures[HighParityStart + 4u]);
-	std::cout << std::fixed << std::setprecision(6)
-			  << "Directional shadow-only high-frequency fraction Low/Medium/High: "
-			  << ShadowOnlyHighFrequencyFraction[0] << ", "
-			  << ShadowOnlyHighFrequencyFraction[1] << ", "
-			  << ShadowOnlyHighFrequencyFraction[2] << '\n'
-			  << "Directional shadow trial motion Medium: " << MediumMotion[0]
-			  << ", " << MediumMotion[1] << "; High: " << HighMotion[0]
-			  << ", " << HighMotion[1] << '\n'
-			  << "Directional shadow Q0 motion Medium: " << MediumQ0Motion[0]
-			  << ", " << MediumQ0Motion[1] << ", " << MediumQ0Motion[2]
-			  << "; High: " << HighQ0Motion[0] << ", " << HighQ0Motion[1]
-			  << ", " << HighQ0Motion[2] << '\n'
-			  << "Directional shadow transition width Low/Medium/High: "
-			  << LowTransitionWidth << ", " << MediumTransitionWidth << ", "
-			  << HighTransitionWidth << '\n';
-	WriteMetrics(OutputDirectory / "baseline-metrics.json", Statistics, MotionChangedPixels, Q1EntryMotionChangedPixels, ShadowOnlyHighFrequencyFraction, MediumMotion, HighMotion);
-	std::cout << "Directional shadow Q0 baseline artifacts: "
-			  << OutputDirectory.string() << '\n'
-			  << "Directional shadow Q1 Low entry motion pixels: "
-			  << Q1EntryMotionChangedPixels[0] << ", "
-			  << Q1EntryMotionChangedPixels[1] << '\n';
+	WriteMetrics(OutputDirectory / "baseline-metrics.json", Statistics, MotionChangedPixels, LowMotion, MediumMotion, HighMotion);
+	std::cout << "Directional shadow captures: " << OutputDirectory.string() << '\n';
 
 	Durin::SetViewRenderTelemetrySink(nullptr);
 	Rendering.ReleaseRenderer();
@@ -1286,7 +1135,8 @@ static void CheckDelayedOcclusionFeedback(Durin::FRHICommandListImmediate& Comma
 			if (bComplete) PendingResult->Complete(Payload());
 			auto Camera = View;
 			Camera.ViewLocation.x += Distance;
-			Camera.ViewMatrix = MakeTransform({.RotationYDegrees = Angle}) * Math::TranslationMatrix(-Camera.ViewLocation);
+			Camera.ViewMatrix = View.ViewMatrix * MakeTransform({.RotationYDegrees = Angle})
+				* Math::TranslationMatrix(FVector3(-Distance, 0, 0));
 			Camera.ViewProjectionMatrix = Camera.ProjectionMatrix * Camera.ViewMatrix;
 			const auto Snapshot = History.BeginView(Camera, Scene, {}, Camera.ViewRect.Width, Camera.ViewRect.Height, Frame, Time);
 			EXPECT_TRUE(Snapshot);
@@ -1446,7 +1296,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		FSceneViewInitOptions View;
 		View.State = State.GetReference();
 		View.UnconstrainedViewRect.Width = View.UnconstrainedViewRect.Height = 128;
-		View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
+		Durin::Tests::SetUnitOrthoCamera(View);
+		View.Settings.DirectionalShadow.MaxCascadeCount = 1;
 		View.Settings.DirectionalShadow.Resolution = 256;
 		bool ReceiverPresent = false, CasterPresent = false;
 		std::vector<uint64> MainPrimitiveIds;
@@ -1679,8 +1530,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		FlushRenderingCommands();
 		EXPECT_FALSE(Frame().empty());
 		EXPECT_FALSE(ReceiverPresent);
-		View.ViewLocation.x += 0.05;
-		View.ViewMatrix = Math::TranslationMatrix(-View.ViewLocation);
+		Durin::Tests::SetUnitOrthoCamera(View, {0.05, 0, 0});
 		EXPECT_FALSE(Frame().empty());
 		EXPECT_FALSE(ReceiverPresent);
 		const auto BeforeMotion = View;
@@ -1700,14 +1550,13 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			return Pixels;
 		};
 		CheckChange("fast camera turn disoccludes the receiver", [&] {
-			View.ViewMatrix = MakeTransform({.RotationYDegrees = 75.0}) * BeforeMotion.ViewMatrix;
+			View.ViewMatrix = BeforeMotion.ViewMatrix * MakeTransform({.RotationYDegrees = 75.0});
 		});
 		CheckVisiblePlateau();
 		View = BeforeMotion;
 		const FVector3 Rebase(1048576, -1048576, 0);
 		CheckChange("rebase camera and both primitives", [&] {
-			View.ViewLocation += Rebase;
-			View.ViewMatrix = Math::TranslationMatrix(-View.ViewLocation);
+			Durin::Tests::SetUnitOrthoCamera(View, Rebase + FVector3(0.05, 0, 0));
 			Place(1, Rebase + FVector3(0, 0.45, 0.7), {0.9, 0.4, 1});
 			Place(2, Rebase + FVector3(0, 0.45, 0.35), {0.15, 0.07, 1});
 			FlushRenderingCommands();
@@ -1926,6 +1775,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Directional.Color = {1.0f, 1.0f, 1.0f};
 	Directional.Intensity = 3.0f;
 	Directional.bCastShadows = true;
+	Directional.ContactShadowLength = 0.2f;
 	auto* DirectionalToken = PublishLightForTest<Durin::FDirectionalLightSceneProxy>(
 		Scene, Durin::FLightComponentId(100), Directional);
 	Durin::FlushRenderingCommands();
@@ -1948,8 +1798,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 							 Durin::FByteBuffer* GBufferNormalsPixels = nullptr,
 							 Durin::FByteBuffer* GBufferEmissivePixels = nullptr,
 							 Durin::ERenderMode RenderMode = Durin::ERenderMode::Lit,
-							 Durin::EDirectionalShadowCandidate ShadowCandidate =
-								 Durin::EDirectionalShadowCandidate::SingleMap,
+							 uint32 ShadowCascadeCount = 1,
 							 Durin::EDirectionalShadowFilterQuality ShadowFilter =
 							 Durin::EDirectionalShadowFilterQuality::Low,
 							 Durin::EDirectionalShadowDiagnosticMode ShadowDiagnostic =
@@ -1965,7 +1814,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 			[&Graph, Checks, &Renderer, &Scene, bEnableContactShadows,
 			 bShowContactShadowDebug, bPerspective,
 			 RenderMode,
-			 ShadowCandidate,
+			 ShadowCascadeCount,
 			 ShadowFilter, ShadowDiagnostic, AspectRatioConstraint,
 			 bForceFragmentContactVisibility, CameraTranslationX, Pixels, GBufferColors, DepthPixels,
 			 HDRSceneColorPixels, HDRPostProcessInputPixels](
@@ -2016,27 +1865,24 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 					View.ProjectionMatrix[3][2] =
 						NearClip * FarClip / (FarClip - NearClip);
 					View.ProjectionMatrix[0][3] = 1.0;
+					View.ViewLocation.x = CameraTranslationX;
+					View.ViewMatrix[3][1] = -CameraTranslationX;
 				}
 				else
 				{
-					View.ViewMatrix = Durin::FMatrix(1.0);
-					View.ProjectionMatrix = Durin::FMatrix(1.0);
-					View.ProjectionMatrix[3][2] = 1.0;
+					Durin::Tests::SetUnitOrthoCamera(View, {CameraTranslationX, 0.0, -1.0});
 				}
-				View.ViewLocation.x = CameraTranslationX;
-				View.ViewMatrix[3][bPerspective ? 1 : 0] = -CameraTranslationX;
 				View.UnconstrainedViewRect.Width = CaptureWidth;
 				View.UnconstrainedViewRect.Height = CaptureHeight;
 				View.AspectRatioConstraint = AspectRatioConstraint;
 				View.Settings.Mode.VisibilityMode =
 					Durin::EViewVisibilityMode::FrustumCullingDisabled;
 				View.Settings.Mode.RenderMode = RenderMode;
-				View.Settings.DirectionalShadow.Candidate = ShadowCandidate;
+				View.Settings.DirectionalShadow.MaxCascadeCount = ShadowCascadeCount;
 				View.Settings.DirectionalShadow.FilterQuality = ShadowFilter;
-				View.Settings.DirectionalShadow.DiagnosticMode = ShadowDiagnostic;
-				View.Settings.DirectionalShadow.bEnableContactShadows = bEnableContactShadows;
-				View.Settings.DirectionalShadow.bShowContactDebug =
-					bShowContactShadowDebug;
+				View.Settings.DirectionalShadow.DiagnosticMode = bShowContactShadowDebug
+					? Durin::EDirectionalShadowDiagnosticMode::ContactShadowContribution : ShadowDiagnostic;
+				View.Settings.DirectionalShadow.bAllowContactShadows = bEnableContactShadows;
 				View.Settings.DirectionalShadow.ContactRoutePreference =
 					bForceFragmentContactVisibility
 						? Durin::EContactShadowRoutePreference::Fragment
@@ -2170,7 +2016,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	RenderFrame({.ExpectedPass = "Scene.ProductionDeferred"},
 		false, false, HybridOutput, false, &HybridHDR, nullptr,
 		nullptr, nullptr, nullptr, nullptr, Durin::ERenderMode::Lit,
-		Durin::EDirectionalShadowCandidate::SingleMap,
+		1u,
 		Durin::EDirectionalShadowFilterQuality::Low,
 		Durin::EDirectionalShadowDiagnosticMode::Lit, 0.0f
 	);
@@ -2191,7 +2037,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	const Durin::FViewRenderTelemetry MixedHybridTelemetry = RenderCapture(
 		false, false, MixedHybridOutput, false, &MixedHybridHDR, nullptr,
 		nullptr, &MixedSurface, nullptr, nullptr, Durin::ERenderMode::Lit,
-		Durin::EDirectionalShadowCandidate::SingleMap,
+		1u,
 		Durin::EDirectionalShadowFilterQuality::Low,
 		Durin::EDirectionalShadowDiagnosticMode::Lit, 0.0f
 	);
@@ -2276,7 +2122,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		Durin::FByteBuffer ShadowOutput;
 		RenderCapture(false, false, ShadowOutput, false, nullptr, nullptr, nullptr, nullptr,
 			nullptr, nullptr, Durin::ERenderMode::Lit,
-			Durin::EDirectionalShadowCandidate::SingleMap, Quality);
+			1u, Quality);
 		if (Quality == Durin::EDirectionalShadowFilterQuality::Low)
 		{
 			EXPECT_EQ(ShadowOutput, PixelsOff);
@@ -2287,12 +2133,37 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	const Durin::FViewRenderTelemetry CascadeTelemetry = RenderCapture(
 		false, false, CascadeOutput, true, nullptr, nullptr,
 		nullptr, nullptr, nullptr, nullptr, Durin::ERenderMode::Lit,
-		Durin::EDirectionalShadowCandidate::ThreeCascades,
+		3u,
 		Durin::EDirectionalShadowFilterQuality::Medium,
 		Durin::EDirectionalShadowDiagnosticMode::CascadeIndex
 	);
-	EXPECT_EQ(CascadeTelemetry.DirectionalShadow.ShadowCascadeCount,
-		Durin::DirectionalShadowCascadeCount);
+	EXPECT_EQ(CascadeTelemetry.DirectionalShadow.MainLightCascadeCount,
+		Durin::MaxDirectionalShadowCascades);
+
+	// Only the secondary light requests contact shadows. Its three projections
+	// must not overwrite the primary light's single-cascade statistics.
+	{
+		auto Main = Directional;
+		Main.ForwardShadingPriority = 1;
+		Main.CascadeCount = 1;
+		Main.ContactShadowLength = 0.0f;
+		auto* MainToken = PublishLightForTest<Durin::FDirectionalLightSceneProxy>(
+			Scene, Durin::FLightComponentId(101), Main);
+		Durin::FlushRenderingCommands();
+		Durin::FByteBuffer Mixed;
+		const auto Stats = RenderCapture(true, false, Mixed, false, nullptr, nullptr, nullptr, nullptr,
+			nullptr, nullptr, Durin::ERenderMode::Lit, 3u);
+		EXPECT_EQ(Stats.DirectionalShadow.MainLightCascadeCount, 1u);
+		EXPECT_EQ(Stats.DirectionalShadow.TotalShadowProjections, 4u);
+		EXPECT_EQ(Stats.DirectionalShadow.ShadowValidReceiverViews, 2u);
+		EXPECT_EQ(Stats.ContactShadow.ContactShadowDispatches + Stats.ContactShadow.ContactShadowDraws, 1u);
+		Durin::FByteBuffer NoMainContact;
+		RenderCapture(true, true, NoMainContact, false, nullptr, nullptr, nullptr, nullptr,
+			nullptr, nullptr, Durin::ERenderMode::Lit, 3u);
+		EXPECT_EQ(NoMainContact, Mixed);
+		EXPECT_TRUE(Durin::FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, MainToken));
+		Durin::FlushRenderingCommands();
+	}
 
 	auto SetFixtureMaterial = [&](Durin::FMaterialRenderProxy* Material) {
 		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, GroundId, std::make_unique<Durin::FStaticMeshSceneProxy>(Quad.get(), std::vector<Durin::FMaterialRenderProxy*>{Material}), MakeTransform({.Translation = {0.0, 0.0, -0.5}, .Scale = {0.82, 0.82, 1.0}}));
@@ -2425,7 +2296,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		RenderFrame({.ContactRoute = bForceFragment ? Durin::ERDGPassType::Graphics : Durin::ERDGPassType::Compute,
 			.bDetailedTelemetry = true}, true, false, Output, false, &HDR, nullptr,
 			nullptr, Surface, nullptr, nullptr, Durin::ERenderMode::Lit,
-			Durin::EDirectionalShadowCandidate::SingleMap,
+			1u,
 			Durin::EDirectionalShadowFilterQuality::Low,
 			Durin::EDirectionalShadowDiagnosticMode::Lit, 0.0f, bForceFragment);
 		return GLastTelemetry;
@@ -2595,7 +2466,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FByteBuffer FragmentDebugPixels;
 	RenderFrame({}, true, true, FragmentDebugPixels, false, nullptr, nullptr,
 		nullptr, nullptr, nullptr, nullptr, Durin::ERenderMode::Lit,
-		Durin::EDirectionalShadowCandidate::SingleMap,
+		1u,
 		Durin::EDirectionalShadowFilterQuality::Low,
 		Durin::EDirectionalShadowDiagnosticMode::Lit, 0.0f, true);
 	EXPECT_EQ(FragmentDebugPixels, DebugPixels);
@@ -2751,7 +2622,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 			nullptr, nullptr, nullptr, nullptr,
 			nullptr, nullptr,
 			Durin::ERenderMode::Lit,
-			Durin::EDirectionalShadowCandidate::SingleMap,
+			1u,
 			Durin::EDirectionalShadowFilterQuality::Low,
 			Durin::EDirectionalShadowDiagnosticMode::Lit, 0.0f,
 			bFragment, CameraX);

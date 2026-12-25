@@ -41,7 +41,7 @@ namespace Durin
 	struct FPerViewPipelineState final
 	{
 		std::optional<EGroundTruthAmbientOcclusionQuality> AmbientOcclusionRequest;
-		std::optional<FContactShadowRequest> ContactShadowRequest;
+		bool bContactShadows = false;
 	};
 
 	struct FResolvedSceneResources

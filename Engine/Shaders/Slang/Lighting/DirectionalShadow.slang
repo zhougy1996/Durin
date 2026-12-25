@@ -15,8 +15,6 @@ static const uint ShadowDiagnosticFilterTapValidity = 9u;
 static const uint ShadowDiagnosticFilterDifference = 10u;
 static const uint ShadowDiagnosticCascadeIndex = 11u;
 static const uint ShadowDiagnosticCascadeTransition = 12u;
-static const uint ShadowDiagnosticCascadeCoverage = 13u;
-static const uint ShadowDiagnosticCascadeDifference = 14u;
 
 // Numeric values match EDirectionalShadowFilterQuality in SceneView.h.
 // These constants describe the existing CPU uniform encoding.
@@ -280,7 +278,7 @@ public FDirectionalShadowSample EvaluateDirectionalShadow(
     float4 control,
     float4 viewDepthTransform,
     float4 splitDepths,
-    float4 lightTransition,
+    float4 lightDirectionCount,
     FDirectionalShadowCascadeUniform cascades[3],
     Texture2D<float> shadowTexture,
     SamplerComparisonState shadowSampler)
@@ -288,14 +286,13 @@ public FDirectionalShadowSample EvaluateDirectionalShadow(
     FDirectionalShadowSample result;
     result.attenuation = 1.0;
     result.diagnosticColor = float3(1.0);
-    // control: enabled, diagnostic mode, cascade count, cascaded-candidate flag.
-    uint cascadeCount = min((uint)(control.z + 0.5), 3u);
-    bool cascadedCandidate = control.w > 0.5;
+    // control: enabled, diagnostic mode, transition start depths.
+    uint cascadeCount = min((uint)(lightDirectionCount.w + 0.5), 3u);
     float receiverDepth = dot(viewDepthTransform, float4(worldPosition, 1.0));
     if (control.x < 0.5 || cascadeCount == 0u
-        || (cascadedCandidate && (!isfinite(receiverDepth)
-            || receiverDepth < splitDepths[0]
-            || receiverDepth > splitDepths[cascadeCount])))
+        || !isfinite(receiverDepth)
+        || receiverDepth < splitDepths[0]
+        || receiverDepth > splitDepths[cascadeCount])
         return result;
 
     uint nearCascade = cascadeCount - 1u;
@@ -313,10 +310,8 @@ public FDirectionalShadowSample EvaluateDirectionalShadow(
     if (nearCascade + 1u < cascadeCount)
     {
         float boundary = splitDepths[nearCascade + 1u];
-        float nextBoundary = splitDepths[nearCascade + 2u];
-        float transitionStart = boundary
-            - lightTransition.w * (nextBoundary - boundary);
-        if (receiverDepth >= transitionStart)
+        float transitionStart = control[nearCascade + 2u];
+        if (transitionStart < boundary && receiverDepth >= transitionStart)
         {
             farCascade = nearCascade + 1u;
             transitionWeight = saturate(
@@ -330,13 +325,13 @@ public FDirectionalShadowSample EvaluateDirectionalShadow(
     if (mode >= ShadowDiagnosticCascadeIndex)
         localControl.y = float(ShadowDiagnosticLit);
     FDirectionalShadowSample nearSample = EvaluateDirectionalShadowCascade(
-        worldPosition, geometricNormal, localControl, lightTransition.xyz,
+        worldPosition, geometricNormal, localControl, lightDirectionCount.xyz,
         cascades[nearCascade], shadowTexture, shadowSampler);
     FDirectionalShadowSample farSample = nearSample;
     if (farCascade != nearCascade)
     {
         farSample = EvaluateDirectionalShadowCascade(
-            worldPosition, geometricNormal, localControl, lightTransition.xyz,
+            worldPosition, geometricNormal, localControl, lightDirectionCount.xyz,
             cascades[farCascade], shadowTexture, shadowSampler);
     }
     result.attenuation = lerp(
@@ -356,32 +351,5 @@ public FDirectionalShadowSample EvaluateDirectionalShadow(
     }
     else if (mode == ShadowDiagnosticCascadeTransition)
         result.diagnosticColor = float3(transitionWeight);
-    else if (mode == ShadowDiagnosticCascadeCoverage)
-    {
-        float4 coverageControl = control;
-        coverageControl.y = float(ShadowDiagnosticShadowDepthCoverage);
-        FDirectionalShadowSample nearCoverage = EvaluateDirectionalShadowCascade(
-            worldPosition, geometricNormal, coverageControl, lightTransition.xyz,
-            cascades[nearCascade], shadowTexture, shadowSampler);
-        FDirectionalShadowSample farCoverage = nearCoverage;
-        if (farCascade != nearCascade)
-        {
-            farCoverage = EvaluateDirectionalShadowCascade(
-                worldPosition, geometricNormal, coverageControl, lightTransition.xyz,
-                cascades[farCascade], shadowTexture, shadowSampler);
-        }
-        result.diagnosticColor = lerp(
-            nearCoverage.diagnosticColor, farCoverage.diagnosticColor,
-            transitionWeight);
-    }
-    else if (mode == ShadowDiagnosticCascadeDifference)
-    {
-        float signedDifference = farSample.attenuation - nearSample.attenuation;
-        float magnitude = saturate(abs(signedDifference) * 4.0);
-        result.diagnosticColor = float3(
-            signedDifference < 0.0 ? magnitude : 0.0,
-            1.0 - magnitude,
-            signedDifference > 0.0 ? magnitude : 0.0);
-    }
     return result;
 }

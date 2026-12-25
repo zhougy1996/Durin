@@ -104,7 +104,7 @@ SingleLayerWaterMaterialOutput SingleLayerWaterFragmentMain(VSOutput input, bool
         float3 radiance = Lighting.DirectionalColorIntensity.rgb * Lighting.DirectionalColorIntensity.a;
         FDirectionalShadowSample shadow = EvaluateDirectionalShadow(input.worldPosition, shading.normalFrame.geometricNormal,
             Lighting.DirectionalShadowControl, Lighting.DirectionalShadowViewDepthTransform,
-            Lighting.DirectionalShadowSplitDepths, Lighting.DirectionalShadowLightTransition,
+            Lighting.DirectionalShadowSplitDepths, Lighting.DirectionalShadowLightDirectionCount,
             Lighting.DirectionalShadowCascades, DirectionalShadowTexture, DirectionalShadowSampler);
         float3 ray = refract(-frame.toView, normal, 1.0 / waterIor);
         if (dot(ray, ray) > 0.0)

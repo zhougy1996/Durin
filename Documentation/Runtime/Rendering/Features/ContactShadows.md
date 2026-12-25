@@ -2,16 +2,21 @@
 
 Summary: Screen-space contact shadows add short-range visibility to each eligible deferred directional light.
 
-Modules: RenderCore, Renderer
+Modules: Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-25
 
 ## Selection and composition
 
-`FSceneViewSettings.DirectionalShadow.bEnableContactShadows` defaults to false.
+Each directional light sets `ContactShadowLength` in world units. Zero
+(the default), negative or non-finite lengths disable the effect. A positive
+length requires an active directional shadow map and a deferred view whose
+`DirectionalShadow.bAllowContactShadows` is true (the default).
 The [viewport controls](../../../Editor/Architecture/LevelEditing/ViewportRenderingDiagnostics.md)
-or a view owner can enable it. Views without admitted deferred receiver draws
-skip the pass. Only opaque and masked `GBufferStandardLitFlag` receivers participate.
+can suppress contact shadows for the whole view. Prepare the execution route
+once if any prepared light requests tracing, then bind each eligible light's
+direction and length separately. Views without deferred receiver draws skip
+the pass. Only opaque and masked `GBufferStandardLitFlag` receivers participate.
 
 After GBuffer completion, the pass produces one `R8_UNORM` visibility texture
 per eligible light. Deferred lighting multiplies that light's direct term by
@@ -28,7 +33,7 @@ The directional BRDF already handles the grazing-angle cosine.
 
 | Limit | Value |
 |---|---|
-| World-space ray length toward the light | 0.20 world units |
+| World-space ray length toward the light | Per-light `ContactShadowLength` |
 | Projected length from the biased origin | 48 pixels |
 | Distance fade | Actual hit distance and the last 25% of the screen budget |
 | Traversal bound | `2 * ceil(screen budget) + 3`, currently 99 iterations |

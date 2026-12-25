@@ -1,3 +1,4 @@
+#include "UnitOrthoCameraTestSupport.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeAuthoredShaderEnvironment.h"
@@ -498,6 +499,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 	SplineData.Params.SourceForwardMax = 1.0;
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(2), std::make_unique<Durin::FSplineMeshSceneProxy>(StaticQuad.get(), std::vector<Durin::FMaterialRenderProxy*>{Material}, SplineData), Translate(0.0, -1.0));
 	Durin::FDirectionalLightSceneData Directional;
+	Directional.ContactShadowLength = 0.2f;
 	Directional.Direction = {0.35, 0.2, -1.0};
 	Directional.Color = {1.0f, 1.0f, 1.0f};
 	Directional.Intensity = 3.0f;
@@ -1308,14 +1310,14 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 				View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 				View.Settings.Mode.VisibilityMode =
 					Durin::EViewVisibilityMode::FrustumCullingDisabled;
-				View.Settings.DirectionalShadow.Candidate =
-					Durin::EDirectionalShadowCandidate::SingleMap;
+				Durin::Tests::SetUnitOrthoCamera(View);
+				View.Settings.DirectionalShadow.MaxCascadeCount = 1;
 				View.Settings.DirectionalShadow.FilterQuality =
 					Durin::EDirectionalShadowFilterQuality::Medium;
 				View.Settings.PostProcess.bEnableFXAA = true;
 				View.Settings.AmbientOcclusion.bEnabled =
 					bEnableProductionAmbientOcclusion;
-				View.Settings.DirectionalShadow.bEnableContactShadows =
+				View.Settings.DirectionalShadow.bAllowContactShadows =
 					bEnableProductionContactShadows;
 				View.Settings.AmbientOcclusion.Quality =
 					ProductionAmbientOcclusionQuality;
@@ -1909,8 +1911,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 			View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 			View.Settings.Mode.VisibilityMode =
 				Durin::EViewVisibilityMode::FrustumCullingDisabled;
-			View.Settings.DirectionalShadow.Candidate =
-				Durin::EDirectionalShadowCandidate::SingleMap;
+			Durin::Tests::SetUnitOrthoCamera(View);
+			View.Settings.DirectionalShadow.MaxCascadeCount = 1;
 			Durin::FSceneViewRenderOptions Options;
 			for (uint32 Frame = 0; Frame < 2; ++Frame)
 			{

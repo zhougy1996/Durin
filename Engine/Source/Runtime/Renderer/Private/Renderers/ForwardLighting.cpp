@@ -62,8 +62,8 @@ namespace Durin
 		{
 			Result.DirectionalShadow.Control = {
 				1.0f, static_cast<float>(Shadow.DiagnosticMode),
-				static_cast<float>(Shadow.CascadeCount),
-				static_cast<float>(Shadow.Candidate)};
+				static_cast<float>(Shadow.Cascades[1].TransitionStartDepth),
+				static_cast<float>(Shadow.Cascades[2].TransitionStartDepth)};
 			Result.DirectionalShadow.ViewDepthTransform = FVector4f(
 				FVector4(FVector3(Shadow.ViewDepthTransform),
 					Shadow.ViewDepthTransform.w + Math::Dot(FVector3(Shadow.ViewDepthTransform), View.ViewLocation)));
@@ -72,18 +72,11 @@ namespace Durin
 				static_cast<float>(Shadow.SplitDepths[1]),
 				static_cast<float>(Shadow.SplitDepths[2]),
 				static_cast<float>(Shadow.SplitDepths[3])};
-			if (Shadow.CascadeCount == 1)
-			{
-				Result.DirectionalShadow.SplitDepths.z =
-					Result.DirectionalShadow.SplitDepths.y;
-				Result.DirectionalShadow.SplitDepths.w =
-					Result.DirectionalShadow.SplitDepths.y;
-			}
-			Result.DirectionalShadow.LightTransition = {
+			Result.DirectionalShadow.LightDirectionCount = {
 				static_cast<float>(Shadow.LightDirection.x),
 				static_cast<float>(Shadow.LightDirection.y),
 				static_cast<float>(Shadow.LightDirection.z),
-				static_cast<float>(DirectionalShadowTransitionFraction)};
+				static_cast<float>(Shadow.CascadeCount)};
 			for (uint32 CascadeIndex = 0;
 				CascadeIndex < Shadow.CascadeCount; ++CascadeIndex)
 			{
@@ -107,8 +100,7 @@ namespace Durin
 					Cascade.Bias.ComparisonDepth, Cascade.Bias.NormalWorld};
 				const float StepX = 1.0f / static_cast<float>(Layout.Width);
 				const float StepY = 1.0f / static_cast<float>(Layout.Height);
-				const float Guard = Shadow.Candidate == EDirectionalShadowCandidate::ThreeCascades
-					? static_cast<float>(Cascade.Filter.GuardTexels) : 0.0f;
+				const float Guard = static_cast<float>(Cascade.Filter.GuardTexels);
 				Packed.MapInfo = {static_cast<float>(Rect.X), static_cast<float>(Rect.Y), static_cast<float>(Rect.Width),
 					Cascade.Bias.NormalizedRasterSeparation};
 				Packed.Filter = {StepX, StepY, static_cast<float>(Cascade.Filter.Quality),

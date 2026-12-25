@@ -111,6 +111,11 @@ TEST(FDirectionalLightTests, LinearColorRoundTripsThroughLevelAssets)
 	*ColorProperty->ContainerPtrToValuePtr<Durin::FLinearColor>(Light->GetLightComponent()) = Durin::FLinearColor(0.1f, 0.35f, 0.8f, 1.0f);
 	Light->GetLightComponent()->SetCastShadows(false);
 	Light->GetLightComponent()->SetShadowBias(0.5f, 0.75f, 0.25f);
+	Light->GetLightComponent()->SetCascadeCount(2);
+	Light->GetLightComponent()->SetCascadeDistributionExponent(2.5f);
+	Light->GetLightComponent()->SetCascadeTransitionFraction(0.15f);
+	Light->GetLightComponent()->SetShadowDistance(96.0);
+	Light->GetLightComponent()->SetContactShadowLength(0.25f);
 
 	ASSERT_TRUE(Durin::SavePackage(Level->GetPackage()));
 	ASSERT_TRUE(Durin::UnloadPackage(Path));
@@ -128,6 +133,11 @@ TEST(FDirectionalLightTests, LinearColorRoundTripsThroughLevelAssets)
 	EXPECT_NEAR(SceneData.Color.g, 0.35f, 1.e-6f);
 	EXPECT_NEAR(SceneData.Color.b, 0.8f, 1.e-6f);
 	EXPECT_FALSE(SceneData.bCastShadows);
+	EXPECT_EQ(SceneData.CascadeCount, 2u);
+	EXPECT_FLOAT_EQ(SceneData.CascadeDistributionExponent, 2.5f);
+	EXPECT_FLOAT_EQ(SceneData.CascadeTransitionFraction, 0.15f);
+	EXPECT_DOUBLE_EQ(SceneData.ShadowDistance, 96.0);
+	EXPECT_FLOAT_EQ(SceneData.ContactShadowLength, 0.25f);
 	EXPECT_FLOAT_EQ(SceneData.ShadowBias.Depth, 0.5f);
 	EXPECT_FLOAT_EQ(SceneData.ShadowBias.Slope, 0.75f);
 	EXPECT_FLOAT_EQ(SceneData.ShadowBias.Normal, 0.25f);
@@ -142,7 +152,17 @@ TEST(FDirectionalLightTests, ShadowBiasPropertiesValidateAuthoredValues)
 	ASSERT_NE(Actor, nullptr);
 	auto* Light = Actor->GetLightComponent();
 	Light->SetShadowBias(-1.0f, 9.0f, std::numeric_limits<float>::infinity());
+	Light->SetCascadeCount(0);
+	Light->SetCascadeDistributionExponent(std::numeric_limits<float>::quiet_NaN());
+	Light->SetCascadeTransitionFraction(1.0f);
+	Light->SetShadowDistance(std::numeric_limits<double>::quiet_NaN());
+	Light->SetContactShadowLength(-1.0f);
 	const auto SetterData = Light->GetSceneData();
+	EXPECT_EQ(SetterData.CascadeCount, 1u);
+	EXPECT_FLOAT_EQ(SetterData.CascadeDistributionExponent, DirectionalShadow::DefaultDistribution);
+	EXPECT_FLOAT_EQ(SetterData.CascadeTransitionFraction, 0.3f);
+	EXPECT_DOUBLE_EQ(SetterData.ShadowDistance, 256.0);
+	EXPECT_FLOAT_EQ(SetterData.ContactShadowLength, 0.0f);
 	EXPECT_FLOAT_EQ(SetterData.ShadowBias.Depth, 0.0f);
 	EXPECT_FLOAT_EQ(SetterData.ShadowBias.Slope, 4.0f);
 	EXPECT_FLOAT_EQ(SetterData.ShadowBias.Normal, 0.0f);

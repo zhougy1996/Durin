@@ -13,12 +13,14 @@ namespace Durin::RendererPrivate
 		Commands.SetScissor(float(Rect.X), float(Rect.Y), float(Rect.Width), float(Rect.Height));
 	}
 
-	static auto BuildViewUniform(const FSceneView& View, bool bLighting) -> std::optional<FMaterialViewUniform>
+	static auto BuildViewUniform(const FSceneView& View, EMaterialViewMode Mode) -> std::optional<FMaterialViewUniform>
 	{
 		FMatrix ViewToWorld;
 		if (!Math::TryInverse(View.GetTranslatedWorldToView(), ViewToWorld, 1.0e-12)) return {};
 		FMaterialViewUniform Uniform;
-		Uniform.Parameters = FVector4f(static_cast<float>(View.MaterialTimeSeconds), 0.0f,
+		const bool bLighting = Mode == EMaterialViewMode::Scene && View.Settings.Mode.RenderMode == ERenderMode::Lit;
+		Uniform.Parameters = FVector4f(static_cast<float>(View.MaterialTimeSeconds),
+			Mode == EMaterialViewMode::ShadowDepth ? 1.0f : 0.0f,
 			bLighting ? 1.0f : 0.0f, bLighting && View.Settings.Mode.bEnableSpecularAA ? 1.0f : 0.0f);
 		Uniform.CameraWorldPosition = FVector4f(0.0f, 0.0f, 0.0f, 1.0f);
 		Uniform.Viewport = FVector4f(static_cast<float>(View.ViewRect.X), static_cast<float>(View.ViewRect.Y),
@@ -39,7 +41,7 @@ namespace Durin::RendererPrivate
 
 	auto PrepareDirectViewUniform(FRHICommandListImmediate& CommandList, const FSceneView& View) -> FRHIUniformBufferRange
 	{
-		const auto Uniform = BuildViewUniform(View, false);
+		const auto Uniform = BuildViewUniform(View, EMaterialViewMode::Unlit);
 		return Uniform ? CommandList.CreateUniformBufferRange(&*Uniform, sizeof(*Uniform)) : FRHIUniformBufferRange{};
 	}
 }
@@ -58,9 +60,9 @@ namespace Durin
 		return &Metadata;
 	}
 
-	auto CreateViewUniformBuffer(FRDGBuilder& Graph, const FSceneView& View, bool bLighting, FRDGBufferSRVRef WaterData) -> FViewUniformBufferRef
+	auto CreateViewUniformBuffer(FRDGBuilder& Graph, const FSceneView& View, EMaterialViewMode Mode, FRDGBufferSRVRef WaterData) -> FViewUniformBufferRef
 	{
-		const auto Uniform = RendererPrivate::BuildViewUniform(View, bLighting);
+		const auto Uniform = RendererPrivate::BuildViewUniform(View, Mode);
 		return Uniform ? Graph.CreateUniformBuffer(FViewUniformShaderParameters{*Uniform, WaterData}) : FViewUniformBufferRef{};
 	}
 }

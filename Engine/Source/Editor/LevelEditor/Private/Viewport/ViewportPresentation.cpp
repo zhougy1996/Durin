@@ -122,9 +122,7 @@ namespace Durin::LevelEditor
 
 		constexpr std::array DirectionalShadowCascadeDiagnosticOptions = {
 			TViewportModeOption{EDirectionalShadowDiagnosticMode::CascadeIndex, "Cascade Index"},
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::CascadeTransition, "Cascade Transition"},
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::CascadeCoverage, "Cascade Coverage"},
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::CascadeDifference, "Cascade Difference"}
+			TViewportModeOption{EDirectionalShadowDiagnosticMode::CascadeTransition, "Cascade Transition"}
 		};
 
 		template<typename T, size_t Size>
@@ -198,78 +196,54 @@ namespace Durin::LevelEditor
 				TViewportModeOption<uint32>{4096, "4096"}
 			};
 
-			bool bChanged = DrawModeRow("Resolution", Shadows.Resolution, ResolutionOptions);
-			MonaImGui::PropertyEdit::BeginRow("Max Distance");
+			constexpr std::array CascadeLimits = {
+				TViewportModeOption<uint32>{1, "1"},
+				TViewportModeOption<uint32>{2, "2"},
+				TViewportModeOption<uint32>{3, "3 (Default)"}
+			};
+			bool bChanged = DrawToggleRow("Enabled", Shadows.bEnabled);
+			bChanged |= DrawModeRow("Resolution", Shadows.Resolution, ResolutionOptions);
+			bChanged |= DrawModeRow("Max Cascades", Shadows.MaxCascadeCount, CascadeLimits);
+			MonaImGui::PropertyEdit::BeginRow("Distance Scale");
 			ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Reset").x
 				- 2.0f * ImGui::GetStyle().FramePadding.x - ImGui::GetStyle().ItemSpacing.x);
-			float Distance = static_cast<float>(Shadows.MaxDistance);
-			if (ImGui::DragFloat("##ShadowMaxDistance", &Distance, 1.0f,
-				static_cast<float>(FSceneViewDirectionalShadowSettings::MinimumMaxDistance),
-				static_cast<float>(FSceneViewDirectionalShadowSettings::MaximumMaxDistance),
-				"%.1f", ImGuiSliderFlags_AlwaysClamp))
-			{
-				Shadows.MaxDistance = Distance;
-				bChanged = true;
-			}
+			bChanged |= ImGui::DragFloat("##ShadowDistanceScale", &Shadows.DistanceScale, 0.01f,
+				0.01f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 			ImGui::SameLine();
 			if (ImGui::Button("Reset"))
 			{
-				Shadows.MaxDistance = FSceneViewDirectionalShadowSettings::DefaultMaxDistance;
+				Shadows.DistanceScale = 1.0f;
 				bChanged = true;
 			}
 			MonaImGui::PropertyEdit::EndRow();
-
 			bChanged |= DrawModeRow("Filter Quality", Shadows.FilterQuality, DirectionalShadowQualityOptions);
-			if (DrawToggleRow("Contact Shadows", Shadows.bEnableContactShadows))
-			{
-				if (!Shadows.bEnableContactShadows) Shadows.bShowContactDebug = false;
-				bChanged = true;
-			}
-			bChanged |= DrawModeRow("Visibility Route", Shadows.ContactRoutePreference, ContactShadowRouteOptions,
-				true, "Contact shadow visibility. Compute Only disables fragment fallback for A/B testing.");
+			bChanged |= DrawToggleRow("Allow Contact Shadows", Shadows.bAllowContactShadows);
 			return bChanged;
 		}
 
 		auto DrawShadowDebugRow(FSceneViewDirectionalShadowSettings& Shadows) -> bool
 		{
-			constexpr const char* ContactContribution = "Contact Shadow Contribution";
-			const char* Preview = "Off";
-			if (Shadows.bShowContactDebug)
-			{
-				Preview = ContactContribution;
-			}
-			else if (Shadows.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit)
-			{
-				const char* Label = GetModeLabel(Shadows.DiagnosticMode, DirectionalShadowBiasDiagnosticOptions, nullptr);
-				if (!Label) Label = GetModeLabel(Shadows.DiagnosticMode, DirectionalShadowFilterDiagnosticOptions, nullptr);
-				if (!Label) Label = GetModeLabel(Shadows.DiagnosticMode, DirectionalShadowCascadeDiagnosticOptions);
-				Preview = Label;
-			}
+			constexpr std::array GeneralOptions = {
+				TViewportModeOption{EDirectionalShadowDiagnosticMode::Lit, "Off"},
+				TViewportModeOption{EDirectionalShadowDiagnosticMode::ContactShadowContribution, "Contact Shadow Contribution"}
+			};
+			const char* Preview = GetModeLabel(Shadows.DiagnosticMode, GeneralOptions, nullptr);
+			if (!Preview) Preview = GetModeLabel(Shadows.DiagnosticMode, DirectionalShadowBiasDiagnosticOptions, nullptr);
+			if (!Preview) Preview = GetModeLabel(Shadows.DiagnosticMode, DirectionalShadowFilterDiagnosticOptions, nullptr);
+			if (!Preview) Preview = GetModeLabel(Shadows.DiagnosticMode, DirectionalShadowCascadeDiagnosticOptions);
 
 			MonaImGui::PropertyEdit::BeginRow("Shadow");
 			bool bChanged = false;
 			if (ImGui::BeginCombo("##ShadowDebugView", Preview))
 			{
-				if (ImGui::Selectable(ContactContribution, Shadows.bShowContactDebug))
-				{
-					Shadows.DiagnosticMode = EDirectionalShadowDiagnosticMode::Lit;
-					Shadows.bEnableContactShadows = true;
-					Shadows.bShowContactDebug = true;
-					bChanged = true;
-				}
-				if (Shadows.bShowContactDebug) ImGui::SetItemDefaultFocus();
+				bChanged |= DrawModeEntries(Shadows.DiagnosticMode, GeneralOptions);
 
 				ImGui::SeparatorText("Coverage and Bias");
-				bool bModeChanged = DrawModeEntries(Shadows.DiagnosticMode, DirectionalShadowBiasDiagnosticOptions);
+				bChanged |= DrawModeEntries(Shadows.DiagnosticMode, DirectionalShadowBiasDiagnosticOptions);
 				ImGui::SeparatorText("Filtering");
-				bModeChanged |= DrawModeEntries(Shadows.DiagnosticMode, DirectionalShadowFilterDiagnosticOptions);
+				bChanged |= DrawModeEntries(Shadows.DiagnosticMode, DirectionalShadowFilterDiagnosticOptions);
 				ImGui::SeparatorText("Cascades");
-				bModeChanged |= DrawModeEntries(Shadows.DiagnosticMode, DirectionalShadowCascadeDiagnosticOptions);
-				if (bModeChanged)
-				{
-					Shadows.bShowContactDebug = false;
-					bChanged = true;
-				}
+				bChanged |= DrawModeEntries(Shadows.DiagnosticMode, DirectionalShadowCascadeDiagnosticOptions);
 				ImGui::EndCombo();
 			}
 			MonaImGui::PropertyEdit::EndRow();
@@ -423,12 +397,14 @@ namespace Durin::LevelEditor
 					TViewportModeOption{EVolumetricCloudDebugMode::ShadowVisibility, "Shadow Visibility"}
 				};
 				bChanged |= DrawShadowDebugRow(Settings.DirectionalShadow);
+				bChanged |= DrawModeRow("Contact Visibility Route", Settings.DirectionalShadow.ContactRoutePreference,
+					ContactShadowRouteOptions, true, "Compute Only disables fragment fallback for A/B testing.");
 				bChanged |= DrawModeRow("Volumetric Clouds", Settings.VolumetricCloud.DebugMode, CloudDebugOptions);
 				BeginRow("Diagnostics");
 				if (ImGui::Button("Reset Debug Views"))
 				{
 					Settings.DirectionalShadow.DiagnosticMode = EDirectionalShadowDiagnosticMode::Lit;
-					Settings.DirectionalShadow.bShowContactDebug = false;
+					Settings.DirectionalShadow.ContactRoutePreference = EContactShadowRoutePreference::Auto;
 					Settings.VolumetricCloud.DebugMode = EVolumetricCloudDebugMode::Lit;
 					bChanged = true;
 				}

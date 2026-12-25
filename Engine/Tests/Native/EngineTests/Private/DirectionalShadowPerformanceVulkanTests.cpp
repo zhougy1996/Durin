@@ -96,12 +96,12 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 		std::vector<uint64> StaticSpline;
 		Durin::FViewRenderTelemetry LastTelemetry;
 	};
-	auto ProfileCandidate = [&](Durin::EDirectionalShadowCandidate Candidate) {
+	auto ProfileCascades = [&](uint32 CascadeCount) {
 		auto Profile = std::make_shared<FProfile>();
 		GPreparationTimingQueries = &Profile->Queries;
 		auto ShadowDepthSampling = Durin::RendererSamples::ShadowDepth.Observe(CapturePreparationTiming);
 		Durin::EnqueueRenderCommand("ShadowBaselineCapture",
-			[&Renderer, &Scene, Candidate, Profile, PrimitiveCount](
+			[&Renderer, &Scene, CascadeCount, Profile, PrimitiveCount](
 				Durin::FRHICommandListImmediate& CommandList) {
 				const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
 					"DirectionalShadowPreparationQualificationTarget",
@@ -131,10 +131,10 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 					View.UnconstrainedViewRect.Height = 1080;
 					View.Settings.Mode.VisibilityMode =
 						Durin::EViewVisibilityMode::FrustumCullingDisabled;
-					View.Settings.DirectionalShadow.Candidate = Candidate;
+					View.Settings.DirectionalShadow.MaxCascadeCount = CascadeCount;
 					View.Settings.DirectionalShadow.FilterQuality =
 						Durin::EDirectionalShadowFilterQuality::Medium;
-					View.Settings.DirectionalShadow.bEnableContactShadows = false;
+					View.Settings.DirectionalShadow.bAllowContactShadows = false;
 					if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View), Target));
 					++Durin::GRenderFrameCounterRenderThread;
 					CommandList.GetExecutor().SubmitBeginFrame();
@@ -195,18 +195,16 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 		return *Profile;
 	};
 
-	const FProfile SingleMap = ProfileCandidate(
-		Durin::EDirectionalShadowCandidate::SingleMap);
-	const FProfile ThreeCascades = ProfileCandidate(
-		Durin::EDirectionalShadowCandidate::ThreeCascades);
-	const FTimingSummary SingleLogical = SummarizeTimings(SingleMap.Logical);
+	const FProfile SingleCascade = ProfileCascades(1);
+	const FProfile ThreeCascades = ProfileCascades(3);
+	const FTimingSummary SingleLogical = SummarizeTimings(SingleCascade.Logical);
 	const FTimingSummary CascadeLogical = SummarizeTimings(ThreeCascades.Logical);
 	const FTimingSummary CascadeGather =
 		SummarizeTimings(ThreeCascades.Gather);
 	const FTimingSummary CascadeStatic =
 		SummarizeTimings(ThreeCascades.StaticSpline);
 
-	ASSERT_EQ(SingleMap.Logical.size(), MeasuredFrames);
+	ASSERT_EQ(SingleCascade.Logical.size(), MeasuredFrames);
 	ASSERT_EQ(ThreeCascades.Logical.size(), MeasuredFrames);
 	const size_t UniqueEligible =
 		ThreeCascades.LastTelemetry.DirectionalShadow.ShadowUniqueEligibleStaticMeshCasters
@@ -217,13 +215,13 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 	EXPECT_GT(CascadeLogical.MedianNanoseconds, 0u);
 	EXPECT_GT(CascadeGather.MedianNanoseconds, 0u);
 	EXPECT_GT(CascadeStatic.MedianNanoseconds, 0u);
-	for (const auto* Profile : {&SingleMap, &ThreeCascades})
+	for (const auto* Profile : {&SingleCascade, &ThreeCascades})
 	{
 		const auto& Shadow = Profile->LastTelemetry.DirectionalShadow;
 		EXPECT_EQ(Shadow.ShadowSceneTraversals, 1u);
 		EXPECT_EQ(Shadow.ShadowUniqueSubmittedCasters, PrimitiveCount);
 		EXPECT_EQ(Shadow.ShadowCascadeClassificationTests,
-			PrimitiveCount * (Profile == &SingleMap ? 1u : Durin::DirectionalShadowCascadeCount));
+			PrimitiveCount * (Profile == &SingleCascade ? 1u : Durin::MaxDirectionalShadowCascades));
 		EXPECT_GT(Shadow.ShadowMembershipPopcount, 0u);
 		EXPECT_EQ(Shadow.ShadowPersistentCommandHits, Shadow.ShadowMembershipPopcount);
 		EXPECT_EQ(Shadow.ShadowPersistentCommandMisses, 0u);
@@ -260,9 +258,9 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 	// Export after both runs so file I/O cannot affect the measured frames.
 	if (testing::Test::HasFailure()) return;
 	std::string Csv = "cascades,sample,logical_ns,gather_ns,static_ns,resource_ns,submission_ns,shadow_gpu_ns\n";
-	for (const auto* Profile : {&SingleMap, &ThreeCascades})
+	for (const auto* Profile : {&SingleCascade, &ThreeCascades})
 	{
-		const int Cascades = Profile == &SingleMap ? 1 : 3;
+		const int Cascades = Profile == &SingleCascade ? 1 : 3;
 		for (size_t Index = 0; Index < MeasuredFrames; ++Index)
 			Csv += std::format("{},{},{},{},{},{},{},{}\n", Cascades, Index,
 				Profile->Logical[Index], Profile->Gather[Index], Profile->StaticSpline[Index],

@@ -1,6 +1,5 @@
 #include "Renderers/SceneRenderer.h"
 #include "DynamicRHI.h"
-#include "Renderers/ShadowMapLayout.h"
 #include "RHITextureReference.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
@@ -43,8 +42,7 @@ namespace Durin
 			Shadow.bMainLight = bMainLight;
 			const auto* Caps = GDynamicRHI->RHIGetCapabilities();
 			if (Caps && TryPrepareDirectionalShadowView(ViewInfo, Selected.GetDesc().Id, Selected.GetData(),
-				Shadow.View, FDirectionalShadowMapLayout::MaxProjectionSize(
-					Caps->MaxTextureDimension2D, ViewInfo.Settings.DirectionalShadow.Candidate)))
+				Shadow.View, Caps->MaxTextureDimension2D))
 			{
 				if (!bMainLight) Shadow.View.DiagnosticMode = EDirectionalShadowDiagnosticMode::Lit;
 				++Telemetry.View.DirectionalShadow.ShadowValidReceiverViews;
@@ -54,10 +52,8 @@ namespace Durin
 				if (DiagnosticIndex
 					< Telemetry.View.DirectionalShadow.ShadowDiagnosticViews.size())
 					++Telemetry.View.DirectionalShadow.ShadowDiagnosticViews[DiagnosticIndex];
-				Telemetry.View.DirectionalShadow.ShadowCandidate =
-					Shadow.View.Candidate;
-				Telemetry.View.DirectionalShadow.ShadowCascadeCount =
-					Shadow.View.CascadeCount;
+				Telemetry.View.DirectionalShadow.TotalShadowProjections += Shadow.View.CascadeCount;
+				if (bMainLight) Telemetry.View.DirectionalShadow.MainLightCascadeCount = Shadow.View.CascadeCount;
 				const FDirectionalShadowFilter& Filter =
 					Shadow.View.Cascades[0].Filter;
 				const size_t QualityIndex = static_cast<size_t>(Filter.Quality);
@@ -80,8 +76,8 @@ namespace Durin
 						Shadow.View.Cascades[CascadeIndex];
 					auto& CascadeTelemetry =
 						Telemetry.View.DirectionalShadow.ShadowCascades[CascadeIndex];
-					// Report the first shadow's projection and aggregate caster counts across all lights.
-					if (PreparedView.DirectionalShadows.size() == 1)
+					// Projection geometry belongs to the main light. Caster counters aggregate all lights.
+					if (bMainLight)
 					{
 						CascadeTelemetry.NearDepth = Cascade.NearDepth;
 						CascadeTelemetry.FarDepth = Cascade.FarDepth;
@@ -123,15 +119,14 @@ namespace Durin
 				PreparedView.DirectionalShadows.pop_back();
 			}
 		};
-		const auto Diagnostic = ViewInfo.Settings.DirectionalShadow.DiagnosticMode;
-		const bool bShadowDiagnostic = Diagnostic > EDirectionalShadowDiagnosticMode::Lit
-			&& Diagnostic < EDirectionalShadowDiagnosticMode::Count;
-		if ((ViewInfo.Settings.Mode.RenderMode == ERenderMode::Lit || bShadowDiagnostic) && ViewInfo.GetMainDirectionalLight())
+		const auto& Settings = ViewInfo.Settings.DirectionalShadow;
+		const bool bShadowDiagnostic = Settings.GetMapDiagnostic() != EDirectionalShadowDiagnosticMode::Lit;
+		if (Settings.bEnabled && ViewInfo.GetMainDirectionalLight()
+			&& (ViewInfo.Settings.Mode.RenderMode == ERenderMode::Lit || bShadowDiagnostic))
 		{
 			PreparedView.DirectionalShadows.reserve(ViewInfo.VisibleDirectionalLights.size());
 			PrepareShadow(*ViewInfo.GetMainDirectionalLight(), true);
-			if (FamilyPipelineState.UsesDeferredSceneColor() && (!PreparedView.GetMainShadow()
-				|| ViewInfo.Settings.DirectionalShadow.DiagnosticMode == EDirectionalShadowDiagnosticMode::Lit))
+			if (FamilyPipelineState.UsesDeferredSceneColor() && (!bShadowDiagnostic || !PreparedView.GetMainShadow()))
 			{
 				for (const auto* Light : ViewInfo.VisibleDirectionalLights)
 					if (Light != ViewInfo.GetMainDirectionalLight() && Light->GetData().bCastShadows)
@@ -217,13 +212,18 @@ namespace Durin
 		Timings.Next("LocalLightResources");
 		const auto* MainShadow = PreparedView.GetMainShadow();
 		const bool bShadowEnabled = MainShadow && ResolvedSceneResources.DirectionalShadows.front().IsEnabled();
+		// An unavailable diagnostic must not suppress regular lighting or post-processing.
+		auto& Diagnostic = ViewInfo.Settings.DirectionalShadow.DiagnosticMode;
+		if (!bShadowEnabled || (Diagnostic == EDirectionalShadowDiagnosticMode::ContactShadowContribution
+			&& (!FamilyPipelineState.UsesDeferredSceneColor() || MainShadow->View.ContactShadowLength <= 0.0f)))
+			Diagnostic = EDirectionalShadowDiagnosticMode::Lit;
 
 		using P = RendererPrivate::EMeshPipelinePass;
 		const auto LitPasses = ViewInfo.NumVisibleLocalLights ? ResolvedSceneResources.Receiver.LitMeshPassMask : 0;
 		const bool Forward = LitPasses & (MeshPassMask(P::Forward) | MeshPassMask(P::SortedTranslucency));
 		const bool Deferred = LitPasses & MeshPassMask(P::GBuffer);
 		if (!Deferred || !FamilyPipelineState.UsesDeferredSceneColor()
-			|| View.Settings.DirectionalShadow.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit || View.Settings.DirectionalShadow.bShowContactDebug)
+			|| View.Settings.DirectionalShadow.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit)
 			ViewInfo.StandardDeferredStart = ViewInfo.NumVisibleLocalLights;
 		else if (Family.Options.bEnableLocalLightVolumes)
 			ViewInfo.StandardDeferredStart = 0;
@@ -264,8 +264,8 @@ namespace Durin
 		FPerViewPipelineState Plan;
 		const bool bProductionDeferred = FamilyPipelineState.UsesDeferredSceneColor();
 		Plan.AmbientOcclusionRequest = AnalyzeAmbientOcclusionRequest(View, bProductionDeferred);
-		Plan.ContactShadowRequest = AnalyzeContactShadowRequest(View,
-			PreparedView.DirectionalShadows.empty() ? nullptr : &PreparedView.DirectionalShadows.front(), bProductionDeferred);
+		Plan.bContactShadows = bProductionDeferred && std::ranges::any_of(PreparedView.DirectionalShadows,
+			[](const auto& Shadow) { return Shadow.View.ContactShadowLength > 0.0f; });
 		return Plan;
 	}
 

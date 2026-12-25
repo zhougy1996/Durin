@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Rendering/DirectionalShadowSettings.h"
 
 #include "Components/LightComponent.h"
 
@@ -25,6 +26,11 @@ namespace Durin
 		ENGINE_API auto SetAmbientIntensity(float InIntensity) -> void;
 		ENGINE_API auto SetRimLightIntensity(float InIntensity) -> void;
 		ENGINE_API auto SetCastShadows(bool bInCastShadows) -> void;
+		ENGINE_API auto SetCascadeCount(uint32 Count) -> void;
+		ENGINE_API auto SetCascadeDistributionExponent(float Ratio) -> void;
+		ENGINE_API auto SetCascadeTransitionFraction(float Fraction) -> void;
+		ENGINE_API auto SetShadowDistance(double Distance) -> void;
+		ENGINE_API auto SetContactShadowLength(float Length) -> void;
 		// Finite strengths are clamped to [0,4]; non-finite values restore defaults.
 		ENGINE_API auto SetShadowBias(float InDepthBias, float InSlopeBias, float InNormalBias) -> void;
 
@@ -62,6 +68,27 @@ namespace Durin
 
 		DPROPERTY(Edit, Category = "Shadows")
 		bool bCastShadows = true;
+
+		DPROPERTY(Edit, Category = "Shadows", DisplayName = "Cascade Count", ClampMin = "1", ClampMax = "3")
+		uint32 CascadeCount = DirectionalShadow::MaxCascades;
+
+		DPROPERTY(Edit, Category = "Advanced Shadows", DisplayName = "Cascade Distribution Exponent",
+			ClampMin = "1", ClampMax = "4", Step = "0.05", Precision = 2,
+			ToolTip = "Ratio of successive perspective cascade lengths. 1 splits evenly. Larger values favor nearby receivers.")
+		float CascadeDistributionExponent = DirectionalShadow::DefaultDistribution;
+
+		DPROPERTY(Edit, Category = "Advanced Shadows", DisplayName = "Cascade Transition Fraction",
+			ClampMin = "0", ClampMax = "0.3", Step = "0.01", Precision = 2,
+			ToolTip = "Fraction of each cascade blended into the next at its far end. Zero switches without blending.")
+		float CascadeTransitionFraction = DirectionalShadow::DefaultTransition;
+
+		DPROPERTY(Edit, Category = "Shadows", DisplayName = "Shadow Distance", ClampMin = "1", ClampMax = "4096",
+			ToolTip = "Camera depth covered by directional shadows before view quality scaling, in world units.")
+		double ShadowDistance = DirectionalShadow::DefaultDistance;
+
+		DPROPERTY(Edit, Category = "Shadows", DisplayName = "Contact Shadow Length", ClampMin = "0", Step = "0.01",
+			ToolTip = "Screen-space contact ray length in world units. Zero disables contact shadows.")
+		float ContactShadowLength = 0.0f;
 
 		DPROPERTY(Edit, Category = "Shadows", DisplayName = "Depth Bias",
 			ClampMin = "0", ClampMax = "4", Step = "0.01", Precision = 2,

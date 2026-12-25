@@ -12,18 +12,19 @@ namespace Durin
 	{
 		uint32 Width = 0;
 		uint32 Height = 0;
-		std::array<FSceneViewRect, DirectionalShadowCascadeCount> Regions{};
+		std::array<FSceneViewRect, MaxDirectionalShadowCascades> Regions{};
 
-		static auto MaxProjectionSize(uint32 MaxDimension, EDirectionalShadowCandidate Candidate) -> uint32
+		static auto MaxProjectionSize(uint32 MaxDimension, uint32 Count) -> uint32
 		{
-			return Candidate == EDirectionalShadowCandidate::ThreeCascades ? MaxDimension / 2 : MaxDimension;
+			// Two or three squares need at least two slots along one axis.
+			return Count == 1 ? MaxDimension : MaxDimension / 2;
 		}
 
 		// Equal-size cascades fit tightly in one row. Wrap to a second row
 		// only when the device cannot address the full strip.
 		static auto MakeAtlas(uint32 Resolution, uint32 Count, uint32 MaxDimension) -> FDirectionalShadowMapLayout
 		{
-			if (!Resolution || !Count || Count > DirectionalShadowCascadeCount) return {};
+			if (!Resolution || !Count || Count > MaxDirectionalShadowCascades) return {};
 			const uint32 Capacity = MaxDimension / Resolution;
 			if (!Capacity) return {};
 			const uint32 Columns = std::min(Count, Capacity);
