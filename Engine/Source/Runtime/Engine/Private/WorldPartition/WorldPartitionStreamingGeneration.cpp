@@ -11,8 +11,8 @@ namespace Durin::WorldPartition
 {
 	namespace
 	{
-		// Use persistent serialization semantics: weak and soft values never establish
-		// residency, and a reference to an owned component is an edge to its actor.
+		// Every persistent package index must resolve when the cell loads, including
+		// weak fields. A reference to an owned component is an edge to its actor.
 		class FActorReferences final : public FObjectArchive
 		{
 		public:
@@ -23,7 +23,6 @@ namespace Durin::WorldPartition
 			std::vector<DObject*> Targets;
 			auto SerializeRawBytes(FMutableByteView Bytes) -> void override { Position += Bytes.size(); }
 			auto Tell() const -> uint64 override { return Position; }
-			auto SerializeWeakObjectReference(FWeakObjectPtr&) -> void override {}
 			auto SerializeSoftObjectValue(FSoftObjectPath&) -> void override {}
 			auto SerializeObjectReference(DObject*& Object) -> void override
 			{
@@ -43,7 +42,7 @@ namespace Durin::WorldPartition
 				case UInt8: case UInt16: case UInt32: case UInt64:
 				case Float: case Double:
 				case String: case Enum: case Name: case Guid:
-				case SoftObject: case WeakObject:
+				case SoftObject:
 				case Byte: case Blob:
 					return EArchivePropertySaveDisposition::Omit;
 				default:

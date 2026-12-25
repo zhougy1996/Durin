@@ -349,10 +349,6 @@ def _apply_property_annotation(
     prop.legacy_names = list(annotation.legacy_names)
     prop.typed_metadata = _typed_metadata_from_annotation(prop, entries, location)
     prop.deprecation = _deprecation_from_annotation(prop, entries, location)
-    if not prop.has_flag("Transient") and any(t.kind == "WeakObject" for t in prop.value_type.walk()):
-        raise ValueError(
-            f"[DHT-WEAK007] {location}: weak object properties must be explicitly Transient"
-        )
 
 
 @dataclass(frozen=True)

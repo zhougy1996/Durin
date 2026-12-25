@@ -41,6 +41,7 @@ namespace
 	public:
 		using APlayerStart::APlayerStart;
 		TObjectPtr<AActor> Peer;
+		TWeakObjectPtr<AActor> WeakPeer;
 		TObjectPtr<AActor> TransientPeer;
 		static auto __DefaultConstructor(const FObjectInitializer& I) -> void { new (I.GetObj()) ALinkedMarker(I); }
 		static auto StaticClassNoRegister() -> DClass*
@@ -61,7 +62,9 @@ namespace
 				EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(ALinkedMarker, Peer), &AActor::StaticClass);
 			static const auto Transient = FObjectPropertyParams::ObjectPtr<AActor>("TransientPeer",
 				EPropertyFlags::Transient, 1, STRUCT_OFFSET_UINT16(ALinkedMarker, TransientPeer), &AActor::StaticClass);
-			static const FPropertyParamsBase* Properties[]{&Property, &Transient};
+			static const auto Weak = FWeakObjectPropertyParams::Create<TWeakObjectPtr<AActor>>("WeakPeer",
+				EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(ALinkedMarker, WeakPeer), &AActor::StaticClass);
+			static const FPropertyParamsBase* Properties[]{&Property, &Transient, &Weak};
 			static const FClassParams Params{&StaticClassNoRegister, "ALinkedMarker", "ALinkedMarker", Properties, std::size(Properties)};
 			static DClass* Class = ConstructDClass(Params);
 			return Class;
@@ -243,6 +246,9 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 		EXPECT_THROW(FWorldPartitionCook::Capture(*Map, Context, [](const FPackagePath&, FXxHash128) { return false; }), std::runtime_error);
 	}
+	A->Peer = nullptr;
+	A->WeakPeer = B;
+	ASSERT_NO_FATAL_FAILURE(Capture({"L0_X1_Y0_Z0", "L2_X0_Y0_Z0"}, false));
 	A->Peer = B;
 	ASSERT_NO_FATAL_FAILURE(Capture({"L0_X1_Y0_Z0", "L2_X0_Y0_Z0"}, false));
 	B->Peer = A;
@@ -314,6 +320,7 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 		ASSERT_TRUE(West && East && Middle);
 		ASSERT_TRUE(West->IsA(ALinkedMarker::StaticClass()) && East->IsA(ALinkedMarker::StaticClass()));
 		EXPECT_EQ(static_cast<ALinkedMarker*>(West)->Peer.Get(), East);
+		EXPECT_EQ(static_cast<ALinkedMarker*>(West)->WeakPeer.Get(), East);
 		EXPECT_EQ(static_cast<ALinkedMarker*>(East)->Peer.Get(), West);
 		EXPECT_EQ(Middle->GetRootComponent()->GetAttachParent(), East->GetRootComponent());
 	};

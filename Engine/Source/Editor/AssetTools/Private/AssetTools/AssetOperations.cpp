@@ -17,6 +17,7 @@
 #include "DObject/Archive.h"
 #include "DObject/SoftObjectPtr.h"
 #include "DObject/DurinPropertyTypes.h"
+#include "DObject/WeakObjectPtr.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
@@ -117,7 +118,17 @@ namespace Durin
 
 			auto SerializeRawBytes(FMutableByteView) -> void override {}
 			auto SerializeBulkData(FArchiveBulkDataValue&, const FArchiveBulkDataParameters&) -> void override {}
-			auto SerializeWeakObjectReference(FWeakObjectPtr&) -> void override {}
+			auto SerializeWeakObjectReference(FWeakObjectPtr& Reference) -> void override
+			{
+				const auto* Field = std::exchange(ReflectedWeak, nullptr);
+				auto* Value = Reference.Get();
+				auto* Before = Value;
+				SerializeObjectReference(Value);
+				if (Value == Before) return;
+				if (Field && !Value->IsA(Field->GetReferencedClass()))
+				{ SetError("Invalid weak reference destination."); return; }
+				Reference.SetObject(Value);
+			}
 			auto SerializeObjectReference(DObject*& Value) -> void override
 			{
 				auto* Alias = Cast<DAssetRedirector>(Value);
@@ -155,6 +166,11 @@ namespace Durin
 					ReflectedSoft = static_cast<FSoftObjectProperty&>(Property).GetSoftObjectPtr(const_cast<void*>(Container), Index);
 					return;
 				}
+				if (Property.GetKind() == DurinCodeGen::EPropertyGenFlags::WeakObject)
+				{
+					ReflectedWeak = &Property;
+					return;
+				}
 				if (Property.GetKind() != DurinCodeGen::EPropertyGenFlags::Object) return;
 				auto& Field = static_cast<FObjectProperty&>(Property);
 				auto* Value = Field.GetObjectPropertyValue(Container, Index);
@@ -189,6 +205,7 @@ namespace Durin
 			DPackage* Owner;
 			std::span<const FAssetRenameData> Mappings;
 			FSoftObjectPtr* ReflectedSoft = nullptr;
+			const FProperty* ReflectedWeak = nullptr;
 		};
 	}
 

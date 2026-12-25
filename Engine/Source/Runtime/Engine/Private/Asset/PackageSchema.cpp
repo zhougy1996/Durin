@@ -6,54 +6,11 @@
 
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
+#include "DObject/PackageTypeSignature.h"
 #include "Misc/FileHelper.h"
 
 namespace Durin
 {
-	namespace
-	{
-		auto SerializedTypeSignature(FProperty* Property) -> std::string
-		{
-			if (!Property) return "Invalid";
-			const auto Kind = Property->GetKind();
-			if (Kind == DurinCodeGen::EPropertyGenFlags::Array)
-				return std::format("Array<{}>", SerializedTypeSignature(static_cast<FArrayProperty*>(Property)->GetInner()));
-			if (Kind == DurinCodeGen::EPropertyGenFlags::Map)
-			{
-				auto* Map = static_cast<FMapProperty*>(Property);
-				return std::format("Map<{},{}>", SerializedTypeSignature(Map->GetKeyProp()), SerializedTypeSignature(Map->GetValueProp()));
-			}
-			if (Kind == DurinCodeGen::EPropertyGenFlags::Object)
-				return std::format("Object:{}:{}", Property->GetReferencedClass()
-					? Property->GetReferencedClass()->GetQualifiedName().ToString() : "DObject", Property->IsObjectPtrWrapper());
-			if (Kind == DurinCodeGen::EPropertyGenFlags::SoftObject)
-			{
-				auto* SoftObject = static_cast<FSoftObjectProperty*>(Property);
-				return std::format("SoftObject:{}:v1", SoftObject->GetExpectedClass()
-					? SoftObject->GetExpectedClass()->GetQualifiedName().ToString() : "DObject");
-			}
-			if (Kind == DurinCodeGen::EPropertyGenFlags::Enum)
-			{
-				auto* Enum = static_cast<FEnumProperty*>(Property);
-				return std::format("Enum:{}:{}", Enum->GetEnum() ? Enum->GetEnum()->GetQualifiedName().ToString() : "", Property->GetElementSize());
-			}
-			if (Kind == DurinCodeGen::EPropertyGenFlags::Struct)
-			{
-				auto* Struct = static_cast<FStructProperty*>(Property);
-				return std::format("Struct<{}>", Struct->GetStruct() ? Struct->GetStruct()->GetQualifiedName().ToString() : "");
-			}
-			if (Kind == DurinCodeGen::EPropertyGenFlags::String
-				|| Kind == DurinCodeGen::EPropertyGenFlags::Name
-				|| Kind == DurinCodeGen::EPropertyGenFlags::Guid
-				|| Kind == DurinCodeGen::EPropertyGenFlags::Byte
-				|| Kind == DurinCodeGen::EPropertyGenFlags::Blob
-				|| Kind == DurinCodeGen::EPropertyGenFlags::BulkData)
-				return std::format("{}:v1", static_cast<uint32>(Kind));
-			return std::format("{}:{}", static_cast<uint32>(Kind), Property->GetElementSize());
-		}
-
-	}
-
 	auto FReflectionSchemaCatalog::Capture() -> FReflectionSchemaCatalog
 	{
 		FReflectionSchemaCatalog Result;
@@ -66,8 +23,8 @@ namespace Durin
 					.DeclaringType = DeclaringType,
 					.DeprecatedPropertyName = Property->NamePrivate.ToString(),
 					.StoredName = Deprecation->HistoricalName.ToString(),
-					.Kind = Property->GetKind(),
-					.TypeSignature = SerializedTypeSignature(Property)};
+					.Kind = PackagePrivate::GetSerializedKind(*Property),
+					.TypeSignature = PackagePrivate::GetSerializedTypeSignature(Property)};
 				Result.DeprecatedPropertyRoutes.push_back(std::move(Route));
 			}
 			if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Struct)
@@ -118,8 +75,8 @@ namespace Durin
 					Entry.Fields.push_back({
 						.DeclaringType = Declaring->GetQualifiedName().ToString(),
 						.Name = Property->NamePrivate.ToString(),
-						.Kind = Property->GetKind(),
-						.TypeSignature = SerializedTypeSignature(Property)});
+						.Kind = PackagePrivate::GetSerializedKind(*Property),
+						.TypeSignature = PackagePrivate::GetSerializedTypeSignature(Property)});
 				}, EPropertyScope::DeclaredOnly);
 			}
 			std::ranges::sort(Entry.Ancestry);

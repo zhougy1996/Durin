@@ -4,6 +4,7 @@
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/Package.h"
+#include "DObject/WeakObjectPtr.h"
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
 
@@ -21,7 +22,17 @@ namespace Durin::PackagePrivate
 			return false;
 		}
 
+		auto LogicalRoot(const DObject* Object, const FExternalPackageRoots& Roots) -> const DObject*
+		{
+			const auto* Package = Object->GetPackage();
+			if (!Package || Object == Package) return nullptr;
+			while (Object->GetOuter() != Package) Object = Object->GetOuter();
+			const auto It = Roots.find(FObjectKey(Object));
+			return It == Roots.end() ? Object : It->second.ResolveObjectPtr();
+		}
+
 		enum class ENodeKind : uint8 { Field, Fixed, Array, MapKey, MapValue };
+		enum class ECapturedReference : uint8 { Null, Export, Import, ExistingImport };
 
 		struct FCapturedNode
 		{
@@ -97,6 +108,7 @@ namespace Durin::PackagePrivate
 		auto EqualManifest(const FCapturedPackage& A, const FCapturedPackage& B) -> bool
 		{
 			if (A.CustomVersions != B.CustomVersions || A.Dependencies != B.Dependencies
+				|| A.HardReferenceTargets != B.HardReferenceTargets
 				|| A.InternalReferences != B.InternalReferences
 				|| A.Objects.size() != B.Objects.size()
 				|| A.BulkFields != B.BulkFields) return false;
@@ -239,10 +251,34 @@ namespace Durin::PackagePrivate
 				Node.BulkStorage = bExternal ? ObjectPackage::EBulkStorageKind::External : ObjectPackage::EBulkStorageKind::Inline;
 			}
 
+			auto SerializeWeakObjectReference(FWeakObjectPtr& Reference) -> void override
+			{
+				if (IsError() || SuppressedDepth != 0) return;
+				auto* Value = Reference.Get();
+				if (Options.bCooking || !Value || ObjectIds.contains(Value))
+					return SerializeObjectReference(Value);
+
+				if (!CurrentDObject || !Value->GetPackage() || Value->GetPackage() == CurrentDObject->GetPackage()
+					|| IsTransientObjectGraph(Value))
+					return Append(ECapturedReference::Null);
+				if (const auto& Roots = Options.ExternalPackageRoots)
+				{
+					const auto* Root = LogicalRoot(CurrentDObject, *Roots);
+					if (Root && Root == LogicalRoot(Value, *Roots))
+						return SerializeObjectReference(Value);
+				}
+
+				// Ordinary weak references can reuse an import harvested by a later
+				// field, but never create one. Resolve against the final object table.
+				if (!bCapturePayload) return;
+				Append(ECapturedReference::ExistingImport);
+				AppendString(Value->GetObjectPath());
+			}
+
 			auto SerializeObjectReference(DObject*& Value) -> void override
 			{
 				if (IsError() || SuppressedDepth != 0) return;
-				uint8 Kind = 0;
+				auto Kind = ECapturedReference::Null;
 				uint64 Id = 0;
 				std::string_view ExternalPath;
 				// Runtime-only targets have no persistent identity, including children
@@ -265,7 +301,7 @@ namespace Durin::PackagePrivate
 				{
 					if (auto It = ObjectIds.find(Value); It != ObjectIds.end())
 					{
-						Kind = 1;
+						Kind = ECapturedReference::Export;
 						Id = It->second;
 						if (!CurrentObject)
 						{
@@ -286,7 +322,7 @@ namespace Durin::PackagePrivate
 							FailCapture(EPackageCaptureReason::InvalidHardReference, EArchiveFailureCode::InvalidObjectReference);
 							return;
 						}
-						Kind = 2;
+						Kind = ECapturedReference::Import;
 						Dependencies.insert(TargetPath.GetPackagePath());
 						HardReferenceTargets.insert(TargetPath);
 						ExternalPaths.push_back(TargetPath.ToString());
@@ -294,8 +330,8 @@ namespace Durin::PackagePrivate
 					}
 				}
 				Append(Kind);
-				if (Kind == 1) Append(Id);
-				else if (Kind == 2) AppendString(ExternalPath);
+				if (Kind == ECapturedReference::Export) Append(Id);
+				else if (Kind == ECapturedReference::Import) AppendString(ExternalPath);
 			}
 
 			auto SerializeSoftObjectValue(FSoftObjectPath& Value) -> void override
@@ -651,12 +687,10 @@ namespace Durin::PackagePrivate
 			case K::Bytes: Kind = O::Bytes; break;
 			case K::BulkData: Kind = O::BulkData; break;
 			case K::Object:
+			case K::WeakObject:
 				Kind = O::HardReference; Name = Input.QualifiedType.ToString(); break;
 			case K::SoftObject:
 				Kind = O::SoftReference; Name = Input.QualifiedType.ToString(); break;
-			case K::WeakObject:
-				OutError = {.Reason = EPackageCaptureReason::WeakObject};
-				return false;
 			case K::Struct:
 				Kind = O::Struct;
 				Parameter = Input.NativeFieldVersion;
@@ -811,10 +845,12 @@ namespace Durin::PackagePrivate
 				Out.BulkStorage = Node.BulkStorage;
 				break;
 			case K::Object:
+			case K::WeakObject:
 			{
-				uint8 ReferenceTag = 0;
-				if (!ReadCaptured(std::span(Node.Raw), Offset, ReferenceTag) || ReferenceTag > 2) return Invalid();
-				if (ReferenceTag == 1)
+				ECapturedReference ReferenceTag;
+				if (!ReadCaptured(std::span(Node.Raw), Offset, ReferenceTag) || ReferenceTag > ECapturedReference::ExistingImport
+					|| (ReferenceTag == ECapturedReference::ExistingImport && Type.Kind != K::WeakObject)) return Invalid();
+				if (ReferenceTag == ECapturedReference::Export)
 				{
 					uint64 CapturedId = 0;
 					if (!ReadCaptured(std::span(Node.Raw), Offset, CapturedId) || CapturedId == 0
@@ -822,12 +858,16 @@ namespace Durin::PackagePrivate
 					if (!ObjectPackage::FPackageIndex::TryExport(
 						InternalReferenceIds[CapturedId - 1] - 1, Out.Reference)) return Invalid();
 				}
-				if (ReferenceTag == 2)
+				if (ReferenceTag == ECapturedReference::Import || ReferenceTag == ECapturedReference::ExistingImport)
 				{
 					std::string Path; if (!ReadCapturedString(Node.Raw, Offset, Path)) return Invalid();
 					const auto It = std::ranges::find_if(Package.HardReferenceTargets,
 						[&](const FSoftObjectPath& Value) { return Value.ToString() == Path; });
-					if (It == Package.HardReferenceTargets.end()) return Invalid();
+					if (It == Package.HardReferenceTargets.end())
+					{
+						if (ReferenceTag == ECapturedReference::ExistingImport) break;
+						return Invalid();
+					}
 					if (!ObjectPackage::FPackageIndex::TryImport(
 						std::distance(Package.HardReferenceTargets.begin(), It), Out.Reference)) return Invalid();
 				}
@@ -1089,7 +1129,6 @@ namespace Durin
 		case EPackageCaptureReason::OuterOutsideGraph: return "Package inner object has an outer outside the frozen graph.";
 		case EPackageCaptureReason::FieldOutsideObject: return "An authored field was entered outside an object scope.";
 		case EPackageCaptureReason::ValueOutsideField: return "Authored values require an active named field.";
-		case EPackageCaptureReason::WeakObject: return "Archive weak-object values cannot be represented by the package linker.";
 		case EPackageCaptureReason::ValueManifest: return "Captured Archive events do not match their frozen logical type.";
 		case EPackageCaptureReason::ObjectTopology: return "Captured object ids are not topological.";
 		case EPackageCaptureReason::DeltaGraph: return "Delta plan object graph differs from Archive discovery.";

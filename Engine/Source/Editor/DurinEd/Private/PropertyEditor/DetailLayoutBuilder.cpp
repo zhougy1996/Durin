@@ -357,7 +357,7 @@ namespace Durin
 
 	auto FDetailLayoutBuilder::IsDefaultProperty(const FProperty& Property, bool bIncludeTransient) -> bool
 	{
-		// Reflected weak references must be transient even when explicitly editable.
+		// Keep explicitly editable weak runtime links visible for inspection and clearing.
 		return Property.HasAnyPropertyFlags(EPropertyFlags::Edit)
 			&& (bIncludeTransient || !Property.HasAnyPropertyFlags(EPropertyFlags::Transient)
 				|| Property.GetKind() == DurinCodeGen::EPropertyGenFlags::WeakObject);

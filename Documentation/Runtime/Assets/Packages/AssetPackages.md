@@ -303,9 +303,30 @@ Choose a reference by ownership and loading behavior:
 | Type | Persistent meaning |
 | --- | --- |
 | Reflected `TObjectPtr<T>` | Hard package dependency. It loads and retains the target, participates in GC, blocks unload, and blocks deletion outside the deletion set. |
-| Reflected `TWeakObjectPtr<T>` | Transient, non-owning handle to an already loaded object. It is omitted from authored and cooked packages. |
+| Reflected `TWeakObjectPtr<T>` | Non-owning at runtime. Ordinary saves reuse existing object indices. Cook and shared logical roots can require imports. Use `Transient` to omit the field from authored and cooked packages. |
 | Reflected `TSoftObjectPtr<T>` | Typed exact-object identity without eager loading or retention. It persists an authored `FSoftObjectPath` and keeps only an invalidatable weak runtime cache. |
 | `FPackagePath` or path string | Service-defined package identity whose owner specifies persistence, move, and load behavior explicitly. |
+
+Persistent weak fields share the DAST object index and expected class with
+`TObjectPtr<T>`. Expired and transient targets write null. An ordinary save
+uses an existing export or an exact import from the completed table. Importing
+another object in the same package is insufficient. A missing index writes
+null without changing the live weak handle or creating a soft dependency.
+
+Cook harvests live weak targets like hard references. An ordinary save also
+does this for external exports sharing a logical root. Supply
+`ExternalPackageRoots` on the save or serialization options to associate
+each external top-level export with its owning root, such as a World.
+Descendants inherit the binding. Unbound exports use their own top-level
+object. Streaming two levels together does not establish a binding.
+Cooking a reloaded package cannot recover a weak target previously saved as
+null. Use a soft path when the target needs independent persistent identity.
+
+The loader resolves the index and assigns a new weak handle. Slot indices and
+generations never enter package bytes. Reference indexing, Cook, redirect
+fixup and missing imports follow the same rules as other object indices.
+The reflected field determines GC ownership after load. A weak handle that
+expires cannot reload a target by path.
 
 An invalid default `FSoftObjectPath` is the null soft-reference value. A typed
 soft reference resolves only exact object paths, so a package-only path yields

@@ -658,7 +658,7 @@ class TestReflectionProperties:
             assert "EPropertyGenFlags::Object" not in line
 
 
-    def test_weak_objects_require_transient_and_emit_typed_metadata(self):
+    def test_weak_objects_preserve_explicit_storage_flags_and_typed_metadata(self):
         shape_info = next(info for info in self.header_info.classes if info.short_name == "AContainerShapes")
         properties = {prop.name: prop for prop in shape_info.properties}
         assert properties["WeakReference"].kind == "WeakObject"
@@ -670,20 +670,16 @@ class TestReflectionProperties:
         assert nested_info.properties[0].name == "Target"
         assert nested_info.properties[0].kind == "WeakObject"
         assert properties["WeakNested"].kind == "Struct"
+        assert properties["WeakFixed"].has_flag("Edit")
+        for name in ("WeakFixed", "WeakReferences", "WeakValues", "WeakNested"):
+            assert not properties[name].has_flag("Transient")
+            assert "Durin::EPropertyFlags::Transient" not in self.property_definition(name, 'AContainerShapes_Statics')
+        assert not nested_info.properties[0].has_flag("Transient")
         direct_definition = self.property_definition('WeakReference', 'AContainerShapes_Statics')
         assert "FWeakObjectPropertyParams::Create<" in direct_definition
         assert "Durin::EPropertyFlags::Transient" in direct_definition
         assert "::Durin::Z_Construct_DClass_DObject" in direct_definition
 
-
-    def test_weak_object_requires_exact_transient_flag(self):
-        prop = ReflectedPropertyInfo(
-            "Value", ValueType("WeakObject"),
-            flags="Durin::EPropertyFlags::TransientForTest",
-        )
-
-        with pytest.raises(ValueError, match=r"\[DHT-WEAK007\].*must be explicitly Transient"):
-            property_parser._apply_property_annotation(prop, parse_property_annotation(""), "DPROPERTY 'Value'")
 
     @pytest.mark.parametrize(
         ("spelling", "diagnostic"),
@@ -699,14 +695,6 @@ class TestReflectionProperties:
     def test_unsupported_weak_object_forms_have_stable_diagnostics(self, spelling, diagnostic):
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
             property_parser._classify_type(spelling, self.symbols, "", location="DPROPERTY 'Value' at line 23")
-
-
-    def test_non_transient_weak_property_is_rejected(self):
-        prop = ReflectedPropertyInfo(
-            name="Value", value_type=ValueType("WeakObject", "Durin::DObject"),
-        )
-        with pytest.raises(ValueError, match="DHT-WEAK007"):
-            property_parser._apply_property_annotation(prop, parse_property_annotation(""), "DPROPERTY 'Value'")
 
 
     @pytest.mark.parametrize(

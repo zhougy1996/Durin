@@ -277,7 +277,6 @@ DCLASS() class AOwner {
     ("DPROPERTY(Deprecated) int32 Value;", "DHT-DEPR003"),
     ('DPROPERTY(LegacyNames="Old") int32 Value; DPROPERTY() int32 Old;', "collides with a current"),
     ("DPROPERTY(ScriptReadWrite) float Value;", "requires Edit"),
-    ("DPROPERTY() std::vector<Durin::TWeakObjectPtr<Durin::DObject>> Values;", "DHT-WEAK007"),
     ("DPROPERTY() std::vector<Durin::TSoftObjectPtr<const Durin::DObject>> Value;", "DHT-SOFT003.*const Durin::DObject"),
     ("DPROPERTY(Transient) std::unordered_map<int32, std::vector<const Durin::TWeakObjectPtr<Durin::DObject>>> Value;", "DHT-WEAK003"),
     ("DPROPERTY() std::vector <bool> Value;", "DHT-CONT002"),

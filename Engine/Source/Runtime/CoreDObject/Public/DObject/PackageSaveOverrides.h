@@ -7,6 +7,7 @@
 #include "DObject/ObjectPtr.h"
 #include "DObject/Property.h"
 #include "DObject/SoftObjectPtr.h"
+#include "DObject/WeakObjectPtr.h"
 
 namespace Durin
 {
@@ -26,6 +27,15 @@ namespace Durin
 			static constexpr bool Value = false;
 		};
 		template<typename T> struct TSoftObjectPtrType<TSoftObjectPtr<T>>
+		{
+			static constexpr bool Value = true;
+			using ElementType = T;
+		};
+		template<typename T> struct TWeakObjectPtrType
+		{
+			static constexpr bool Value = false;
+		};
+		template<typename T> struct TWeakObjectPtrType<TWeakObjectPtr<T>>
 		{
 			static constexpr bool Value = true;
 			using ElementType = T;
@@ -53,6 +63,7 @@ namespace Durin
 			else if constexpr (std::is_same_v<TValue, std::byte>) return Byte;
 			else if constexpr (TObjectPtrType<TValue>::Value) return Object;
 			else if constexpr (TSoftObjectPtrType<TValue>::Value) return SoftObject;
+			else if constexpr (TWeakObjectPtrType<TValue>::Value) return WeakObject;
 			else if constexpr (std::is_enum_v<TValue>) return Enum;
 			else if constexpr (requires { TValue::StaticStruct(); }) return Struct;
 			else return None;
@@ -72,6 +83,8 @@ namespace Durin
 				return TObjectPtrType<TValue>::ElementType::StaticClass();
 			else if constexpr (TSoftObjectPtrType<TValue>::Value)
 				return TSoftObjectPtrType<TValue>::ElementType::StaticClass();
+			else if constexpr (TWeakObjectPtrType<TValue>::Value)
+				return TWeakObjectPtrType<TValue>::ElementType::StaticClass();
 			else return nullptr;
 		}
 	}

@@ -8,10 +8,17 @@
 
 namespace Durin::PackagePrivate
 {
+	// Both wrappers use a package index. The receiving property determines GC ownership.
+	inline auto GetSerializedKind(const FProperty& Property) -> DurinCodeGen::EPropertyGenFlags
+	{
+		using K = DurinCodeGen::EPropertyGenFlags;
+		return Property.GetKind() == K::WeakObject ? K::Object : Property.GetKind();
+	}
+
 	inline auto GetSerializedTypeSignature(FProperty* Property) -> std::string
 	{
 		if (!Property) return "Invalid";
-		const auto Kind = Property->GetKind();
+		const auto Kind = GetSerializedKind(*Property);
 		if (Kind == DurinCodeGen::EPropertyGenFlags::Array)
 			return std::format("Array<{}>", GetSerializedTypeSignature(
 				static_cast<FArrayProperty*>(Property)->GetInner()));
@@ -24,7 +31,7 @@ namespace Durin::PackagePrivate
 		if (Kind == DurinCodeGen::EPropertyGenFlags::Object)
 			return std::format("Object:{}:{}", Property->GetReferencedClass()
 				? Property->GetReferencedClass()->GetQualifiedName().ToString() : "DObject",
-				Property->IsObjectPtrWrapper());
+				Property->GetKind() == DurinCodeGen::EPropertyGenFlags::WeakObject || Property->IsObjectPtrWrapper());
 		if (Kind == DurinCodeGen::EPropertyGenFlags::SoftObject)
 		{
 			auto* SoftObject = static_cast<FSoftObjectProperty*>(Property);
@@ -85,9 +92,9 @@ namespace Durin::PackagePrivate
 		case EKind::String: return DurinCodeGen::EPropertyGenFlags::String;
 		case EKind::Name: return DurinCodeGen::EPropertyGenFlags::Name;
 		case EKind::Guid: return DurinCodeGen::EPropertyGenFlags::Guid;
+		case EKind::WeakObject:
 		case EKind::Object: return DurinCodeGen::EPropertyGenFlags::Object;
 		case EKind::SoftObject: return DurinCodeGen::EPropertyGenFlags::SoftObject;
-		case EKind::WeakObject: return DurinCodeGen::EPropertyGenFlags::WeakObject;
 		case EKind::Struct: return DurinCodeGen::EPropertyGenFlags::Struct;
 		case EKind::Array: return DurinCodeGen::EPropertyGenFlags::Array;
 		case EKind::Map: return DurinCodeGen::EPropertyGenFlags::Map;
@@ -119,6 +126,7 @@ namespace Durin::PackagePrivate
 				? GetNativeTypeSignature(*Type.KeyType) : "Invalid", Type.ValueType
 				? GetNativeTypeSignature(*Type.ValueType) : "Invalid");
 		case EKind::Object:
+		case EKind::WeakObject:
 			return std::format("Object:{}:true", Type.QualifiedType.IsNone()
 				? "DObject" : Type.QualifiedType.ToString());
 		case EKind::SoftObject:

@@ -501,8 +501,8 @@ and `TStrongObjectPtr<DObject>(Key.ResolveObjectPtr())` only when independent re
 - `TSoftObjectPtr` retains an exact authored `FSoftObjectPath` plus an epoch-qualified weak loaded-object cache. It never keeps the target alive; collection invalidates the weak handle, while unload, identity mutation, catalog changes, and runtime shutdown invalidate populated caches globally without changing authored identity.
 - Workers may carry independent weak handles and strong owners. Resolve weak handles, acquire from raw pointers and access object state on the game thread.
 
-Reflected `TWeakObjectPtr<T>` is supported only as explicit `Transient` runtime
-state, including fixed arrays, Array values, Map values, and nested Structs.
+Reflected `TWeakObjectPtr<T>` can be persistent or transient, including
+fixed arrays, Array values, Map values, and nested Structs.
 GC schema compilation deliberately ignores every such leaf, so neither direct
 nor container values retain a target. Property snapshots copy the generation
 handle without rooting its target. Weak Map keys are prohibited. `TSoftObjectPtr`

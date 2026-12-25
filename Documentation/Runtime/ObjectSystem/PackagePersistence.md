@@ -92,6 +92,21 @@ writes descriptions inline, with no process-local indices. Both export and
 Struct fields use `FPropertyTag`. Each tag carries its own type, so the reader
 can decode sparse fields directly without a separate schema table.
 
+The logical Archive keeps weak and owning references distinct. Both use the
+same typed object index in v18. The package schema maps either wrapper to
+that representation recursively, including Array elements and Map values.
+The live descriptor selects the wrapper during deserialization. A type-default
+Struct must serialize both kinds explicitly to preserve the saved indices.
+
+Capture harvests strong imports in both passes. Cook also harvests weak
+references, as does a cross-package link between exports with the same
+logical outermost object. `FPackageCaptureOptions::ExternalPackageRoots`
+provides save-scoped bindings from external top-level exports to that object.
+Only live keys identify a shared root. Ordinary weak references resolve
+against the completed import table during materialization, independent of
+field order. Missing entries produce a null index. See the
+[asset reference model](../Assets/Packages/AssetPackages.md#reference-model).
+
 ## Operation Lifetime and Completion
 
 `FSavePackageContext::SaveAsync(Package)` returns

@@ -324,7 +324,8 @@ namespace Durin::AssetPrivate
 				if (!Property && DeclaringStruct)
 					Property = DeclaringStruct->FindPropertyByName(Descriptor.Name, EPropertyScope::DeclaredOnly);
 				const bool bByteStorage = Property && (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Byte || Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Blob);
-				const auto ExpectedKind = Property && !bByteStorage ? Property->GetKind() : PackagePrivate::GetNativeKind(Descriptor.LogicalType);
+				const auto ExpectedKind = Property && !bByteStorage ? PackagePrivate::GetSerializedKind(*Property)
+					: PackagePrivate::GetNativeKind(Descriptor.LogicalType);
 				std::string ExpectedSignature;
 				if (Property && !bByteStorage)
 					ExpectedSignature = PackagePrivate::GetSerializedTypeSignature(Property);
@@ -366,7 +367,7 @@ namespace Durin::AssetPrivate
 					if (bForced && Route == LinkerSchema::EPropertyLoadRoute::Current) ObserveOverriddenProperty();
 					return;
 				}
-				if (Parent && !Deprecation && Descriptor.LogicalType.Kind == FArchiveLogicalTypeDescriptor::EKind::Object)
+				if (Parent && !Deprecation && ExpectedKind == DurinCodeGen::EPropertyGenFlags::Object)
 				{
 					for (auto It = Scopes.rbegin(); It != Scopes.rend(); ++It)
 					{

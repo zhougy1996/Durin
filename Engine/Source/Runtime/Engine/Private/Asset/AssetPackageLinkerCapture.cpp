@@ -34,6 +34,7 @@ namespace Durin::AssetPrivate
   if (Options.CookTarget) Capture.Target = *Options.CookTarget;
   Capture.SaveOverrides = Options.Serialization.SaveOverrides;
   Capture.PropertyFilter = Options.Serialization.PropertyFilter;
+  Capture.ExternalPackageRoots = Options.Serialization.ExternalPackageRoots;
   if (auto Result = CaptureRedirectDestinations(Package, Capture); !Result) return Result;
   return SaveContext.Capture(Package, OutLinker);
  }

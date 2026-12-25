@@ -116,6 +116,7 @@ namespace Durin
 				SaveContext.Options.Destination = PackageFiles::Destination(Resolved->PhysicalPath, InPackage->GetPreferredExtension());
 				SaveContext.Options.Mode = Args.Mode;
 				SaveContext.Options.bKeepDirty = Args.bKeepDirty;
+				SaveContext.Options.Capture.ExternalPackageRoots = Args.ExternalPackageRoots;
 				if (auto Result = AssetPrivate::CaptureRedirectDestinations(InPackage, SaveContext.Options.Capture); !Result)
 					return {.Error = ToError(Result.error())};
 				if (auto Result = Prepare(InPackage, std::move(SaveContext), &Registry); !Result) return Result;

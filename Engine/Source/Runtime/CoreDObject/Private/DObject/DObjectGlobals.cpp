@@ -84,17 +84,6 @@ namespace Durin
 				   && Ops.CopyAssignValue;
 		}
 
-		auto HasTransientPropertyContext(const FFieldVariant& Owner, EPropertyFlags Flags) -> bool
-		{
-			if (EnumHasAnyFlags(Flags, EPropertyFlags::Transient)) return true;
-			for (FField* Field = Owner.ToField(); Field; Field = Field->GetOwnerVariant().ToField())
-			{
-				// Generated property descriptors only nest fields beneath container properties.
-				if (static_cast<FProperty*>(Field)->HasAnyPropertyFlags(EPropertyFlags::Transient)) return true;
-			}
-			return false;
-		}
-
 		auto SetValueOps(FProperty* Property, const DurinCodeGen::FPropertyValueOps& Ops) -> void
 		{
 			Property->SetValueLifecycle(
@@ -470,11 +459,6 @@ namespace Durin
 					const std::string OwnerName = GetGeneratedPropertyOwnerName(Owner);
 					const char* PropertyName = PropertyParams->NameUTF8 ? PropertyParams->NameUTF8 : "<null>";
 					DClass* ExpectedClass = WeakParams->ExpectedClassResolver ? WeakParams->ExpectedClassResolver() : nullptr;
-					if (!HasTransientPropertyContext(Owner, PropertyParams->Flags))
-					{
-						checkf(false, "WeakObjectPropertyRegistration.NonTransient owner '{}' property '{}'.", OwnerName, PropertyName);
-						return nullptr;
-					}
 					if (!ExpectedClass || !WeakParams->MutableWeakValueAccessor || !WeakParams->ConstWeakValueAccessor
 						|| !IsValidValueOps(WeakParams->ValueOps)
 						|| WeakParams->ValueOps.ValueSize > std::numeric_limits<uint16>::max())

@@ -33,6 +33,7 @@ namespace Durin
 		switch (Property->GetKind())
 		{
 		case DurinCodeGen::EPropertyGenFlags::Object:
+		case DurinCodeGen::EPropertyGenFlags::WeakObject:
 		case DurinCodeGen::EPropertyGenFlags::SoftObject:
 			return true;
 		case DurinCodeGen::EPropertyGenFlags::Array:
@@ -228,8 +229,7 @@ namespace Durin
 				case K::HardReference:
 				{
 					if (Value.Reference.IsNull()) return {};
-					auto* Object = static_cast<FObjectProperty*>(Property);
-					if (!Object->IsObjectPtrWrapper())
+					if (Property->GetKind() != DurinCodeGen::EPropertyGenFlags::WeakObject && !Property->IsObjectPtrWrapper())
 						return Error(AssetLoadErrors::UnsupportedProperty, "AssetReferenceSchemaMismatch: raw object pointers are unsupported.");
 					FSoftObjectPath Target;
 					if (Value.Reference.IsExport())
@@ -246,7 +246,7 @@ namespace Durin
 							return Error(AssetLoadErrors::InvalidObjectGraph, "AssetReferenceImport: missing target.");
 						Target = Import->ObjectPath;
 					}
-					return AppendReference(Context, Route, Path, Context.ObjectKind, Object->GetReferencedClass(), std::move(Target));
+					return AppendReference(Context, Route, Path, Context.ObjectKind, Property->GetReferencedClass(), std::move(Target));
 				}
 				case K::SoftReference:
 				{

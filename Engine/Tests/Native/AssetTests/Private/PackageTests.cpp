@@ -126,6 +126,7 @@ namespace AssetStructTest
 	{
 		int32 Value = 7;
 		Durin::TObjectPtr<Durin::DObject> Reference;
+		Durin::TWeakObjectPtr<Durin::DObject> Weak;
 		Durin::FVector3 Nested{1.0, 2.0, 3.0};
 		Durin::FVector3 Required{7.0, 8.0, 9.0};
 	};
@@ -1062,6 +1063,7 @@ namespace
 		using FSoftReference = Durin::TSoftObjectPtr<DPackageAssetForTest>;
 		using FSoftReferenceArray = std::vector<FSoftReference>;
 		using FSoftReferenceMap = std::unordered_map<std::string, FSoftReference>;
+		using FWeak = Durin::TWeakObjectPtr<Durin::DObject>;
 
 		explicit DSoftPackageAssetForTest(
 			const Durin::FObjectInitializer& Initializer = Durin::FObjectInitializer::Get()
@@ -1144,8 +1146,22 @@ namespace
 				STRUCT_OFFSET_UINT16(DSoftPackageAssetForTest, Map),
 				&MapKey, &MapValue, &ResolveSoftMapOps
 			};
+			using namespace Durin;
+			using namespace DurinCodeGen;
+			const auto WeakField = [](const char* Name, uint16 Offset, uint16 Count = 1, EPropertyFlags Flags = EPropertyFlags::None) {
+				return FWeakObjectPropertyParams::Create<FWeak>(Name, Flags, Count, Offset, &DObject::StaticClass);
+			};
+			static const auto WeakProp = WeakField("Weak", STRUCT_OFFSET_UINT16(DSoftPackageAssetForTest, Weak));
+			static const auto CacheProp = WeakField("Cache", STRUCT_OFFSET_UINT16(DSoftPackageAssetForTest, Cache), 1, EPropertyFlags::Transient);
+			static const auto WeakFixedProp = WeakField("WeakFixed", STRUCT_OFFSET_UINT16(DSoftPackageAssetForTest, WeakFixed), 2);
+			static const auto WeakInner = WeakField("WeakArray_Inner", 0);
+			static const FArrayPropertyParams WeakArrayProp{"WeakArray", EPropertyFlags::None, 1,
+				STRUCT_OFFSET_UINT16(DSoftPackageAssetForTest, WeakArray), &WeakInner, &ResolveArrayOps<std::vector<FWeak>>};
+			static const auto WeakValue = WeakField("WeakMap_Value", 0);
+			static const FMapPropertyParams WeakMapProp{"WeakMap", EPropertyFlags::None, 1,
+				STRUCT_OFFSET_UINT16(DSoftPackageAssetForTest, WeakMap), &MapKey, &WeakValue, &ResolveMapOps<std::unordered_map<std::string, FWeak>>};
 			static const Durin::DurinCodeGen::FPropertyParamsBase* Properties[] = {
-				&DirectProp, &FixedProp, &ArrayProp, &MapProp
+				&DirectProp, &FixedProp, &ArrayProp, &MapProp, &WeakProp, &CacheProp, &WeakFixedProp, &WeakArrayProp, &WeakMapProp
 			};
 			static const Durin::DurinCodeGen::FClassParams Params = {
 				&StaticClassNoRegister, "Tests::DSoftPackageAssetForTest",
@@ -1159,6 +1175,9 @@ namespace
 		FSoftReference Fixed[2];
 		FSoftReferenceArray Array;
 		FSoftReferenceMap Map;
+		FWeak Weak, Cache, WeakFixed[2];
+		std::vector<FWeak> WeakArray;
+		std::unordered_map<std::string, FWeak> WeakMap;
 	};
 
 	auto GetCodecSourceStructNoRegister() -> Durin::DStruct*
@@ -1295,7 +1314,9 @@ namespace
 			"Reference", EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(V, Reference), &DObject::StaticClass);
 		static const FStructPropertyParams Nested{"Nested", EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(V, Nested), &Z_Construct_DStruct_FVector3};
 		static const FStructPropertyParams Required{"Required", EPropertyFlags::AlwaysSerialize, 1, STRUCT_OFFSET_UINT16(V, Required), &Z_Construct_DStruct_FVector3};
-		static const FPropertyParamsBase* Properties[]{&Value, &Reference, &Nested, &Required};
+		static const auto Weak = FWeakObjectPropertyParams::Create<TWeakObjectPtr<DObject>>(
+			"Weak", EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(V, Weak), &DObject::StaticClass);
+		static const FPropertyParamsBase* Properties[]{&Value, &Reference, &Nested, &Required, &Weak};
 		static const FStructParams Params{NoRegister, "Tests::FDefaultReferenceValue", "FDefaultReferenceValue",
 			sizeof(V), alignof(V), Properties, std::size(Properties), &GetDStructOps<V>()};
 		return ConstructDStruct(Params);
@@ -5131,6 +5152,7 @@ TEST_F(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAcrossReload)
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(DependencyPath, Dependency));
 	Default->Reference = Dependency;
+	Default->Weak = Dependency;
 	Asset->References = {*Default};
 	ASSERT_TRUE(SavePackage(Dependency->GetPackage()));
 	{ const auto Report = SavePackageDetailed(Asset->GetPackage()); ASSERT_TRUE(Report) << (Report.Error ? Report.Error->ToString() : std::string{}); }
@@ -5142,7 +5164,9 @@ TEST_F(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAcrossReload)
 	ASSERT_NE(Field, Linker.Exports.front().Properties.end());
 	auto& Value = Field->Value.Elements[0];
 	EXPECT_EQ(Value.Baseline, EArchiveStructBaseline::TypeDefault);
-	ASSERT_EQ(Value.Properties.size(), 2u);
+	ASSERT_EQ(Value.Properties.size(), 3u);
+	EXPECT_EQ(Value.Properties[2].FieldName, "Weak");
+	EXPECT_TRUE(Value.Properties[2].Value.Reference.IsImport());
 	EXPECT_EQ(Value.Properties[0].FieldName, "Reference");
 	EXPECT_EQ(Value.Properties[1].FieldName, "Required");
 	EXPECT_EQ(Value.Properties[1].Value.Baseline, EArchiveStructBaseline::Complete);
@@ -5153,6 +5177,7 @@ TEST_F(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAcrossReload)
 	const std::array<DObject*, 1> Objects{Asset};
 	EXPECT_FALSE(ReadPackageExportForTest(*Asset, Linker.Exports.front().Properties, Linker, Objects, {}));
 	Default->Reference = nullptr;
+	Default->Weak = nullptr;
 	Default->Value = 13;
 	Default->Nested = FVector3(4.0, 5.0, 6.0);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
@@ -5168,6 +5193,7 @@ TEST_F(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAcrossReload)
 	EXPECT_EQ(Asset->References[0].Nested, Default->Nested);
 	EXPECT_EQ(Asset->References[0].Required, FVector3(7.0, 8.0, 9.0));
 	ASSERT_NE(Asset->References[0].Reference.Get(), nullptr);
+	EXPECT_EQ(Asset->References[0].Weak.Get(), Asset->References[0].Reference.Get());
 	EXPECT_EQ(Asset->References[0].Reference->GetPackage()->GetPackagePath(), DependencyPath.ToString());
 	EXPECT_EQ(AssetStructTest::DefaultReferenceCallbacks, 1u);
 	EXPECT_FALSE(Durin::FOverridableManager::HasOverriddenProperties(*Asset));
@@ -8613,6 +8639,10 @@ TEST_F(FPackageAssetTests, PerSaveOverridesOwnValuesOmitFieldsAndPreserveLiveSta
 	ASSERT_NE(DirectProperty, nullptr);
 	DSoftPackageAssetForTest::FSoftReference ReplacementSoft(MakeFormerMainObjectPath(ForeignPath));
 	auto SoftOverrides = std::make_shared<Durin::FObjectSaveOverrides>();
+	auto* WeakProperty = SoftOwner->GetClass()->FindPropertyByName("Weak");
+	ASSERT_TRUE(WeakProperty);
+	EXPECT_FALSE(SoftOverrides->AddPropertyValue(*SoftOwner, *WeakProperty, Durin::TWeakObjectPtr<DPackageAssetForTest>(Foreign)));
+	ASSERT_TRUE(SoftOverrides->AddPropertyValue(*SoftOwner, *WeakProperty, DSoftPackageAssetForTest::FWeak(Foreign)));
 	ASSERT_TRUE((OverrideResult = SoftOverrides->AddPropertyValue(
 		*SoftOwner, *DirectProperty, ReplacementSoft))) << Durin::ToString(OverrideResult.error());
 	Durin::FAssetPackageSerializationOptions SoftOptions;
@@ -8621,6 +8651,14 @@ TEST_F(FPackageAssetTests, PerSaveOverridesOwnValuesOmitFieldsAndPreserveLiveSta
 	ASSERT_TRUE(Durin::SerializeAssetPackageBytes(
 		SoftOwner->GetPackage(), SoftBytes, SoftOptions));
 	EXPECT_TRUE(SoftOwner->Direct.IsNull());
+	EXPECT_FALSE(SoftOwner->Weak.Get());
+	Durin::ObjectPackage::FLinkerTables OverrideLinker;
+	ASSERT_TRUE(Durin::ObjectPackage::ReadPackage(SoftBytes, {}, SoftOwnerPath, OverrideLinker));
+	EXPECT_TRUE(OverrideLinker.Imports.empty());
+	EXPECT_TRUE(OverrideLinker.Metadata.HardPackageDependencies.empty());
+	const auto* WeakTag = Durin::Testing::FindTestTag(OverrideLinker, "Weak");
+	ASSERT_TRUE(WeakTag);
+	EXPECT_TRUE(WeakTag->Value.Reference.IsNull());
 	const Durin::FByteView ForeignPathBytes =
 		std::as_bytes(std::span{ForeignPath.GetView().data(), ForeignPath.GetView().size()});
 	EXPECT_NE(std::search(SoftBytes.begin(), SoftBytes.end(),
@@ -9433,6 +9471,148 @@ namespace
 		EXPECT_EQ(Inventory->References, External->Edges);
 		ASSERT_TRUE(AssetPrivate::TaggedPackage::ExtractReferences(Linker, External->Fingerprint, Edges, true));
 	}
+}
+
+TEST_F(FPackageAssetTests, WeakImportsDependOnSaveContextAndExactObjectIdentity)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath SourcePath, TargetPath, WorldPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ExternalSource", SourcePath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ExternalTarget", TargetPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LogicalWorld", WorldPath));
+	DSoftPackageAssetForTest* Source = nullptr;
+	DPackageAssetForTest* Target = nullptr;
+	DObject* World = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, Source));
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(TargetPath, Target));
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(WorldPath, World));
+	ASSERT_TRUE(SavePackage(World->GetPackage()));
+	ASSERT_TRUE(SavePackage(Target->GetPackage()));
+	Source->Weak = Target;
+	auto Check = [&](const ObjectPackage::FLinkerTables& Tables, bool bImported) {
+		const auto* Weak = Testing::FindTestTag(Tables, "Weak");
+		ASSERT_TRUE(Weak);
+		EXPECT_EQ(Weak->Value.Reference.IsImport(), bImported);
+		EXPECT_EQ(Weak->Value.Reference.IsNull(), !bImported);
+		EXPECT_TRUE(Tables.Metadata.SoftPackageDependencies.empty());
+		EXPECT_EQ(Tables.Imports.size(), bImported ? 1u : 0u);
+		EXPECT_EQ(Tables.Metadata.HardPackageDependencies,
+			bImported ? std::vector{TargetPath} : std::vector<FPackagePath>{});
+	};
+	auto Encode = [&](std::shared_ptr<const FExternalPackageRoots> Roots, bool bImported) {
+		FByteBuffer Bytes;
+		ASSERT_TRUE(SerializeAssetPackageBytes(Source->GetPackage(), Bytes, {.ExternalPackageRoots = Roots}));
+		ObjectPackage::FLinkerTables Tables;
+		ASSERT_TRUE(ObjectPackage::ReadPackage(Bytes, {}, SourcePath, Tables));
+		Check(Tables, bImported);
+		EXPECT_EQ(Source->Weak.Get(), Target);
+	};
+	ASSERT_NO_FATAL_FAILURE(Encode(nullptr, false));
+	ASSERT_TRUE(SavePackage(Source->GetPackage()));
+	EXPECT_TRUE(CaptureAssetReferenceIndex().FindReferencers(TargetPath).empty());
+	EXPECT_EQ(Source->Weak.Get(), Target);
+	auto Roots = std::make_shared<FExternalPackageRoots>();
+	Roots->emplace(FObjectKey(Source), FObjectKey(World));
+	ASSERT_NO_FATAL_FAILURE(Encode(Roots, false));
+	Roots->emplace(FObjectKey(Target), FObjectKey(World));
+	ASSERT_NO_FATAL_FAILURE(Encode(Roots, true));
+#if DURIN_WITH_EDITOR
+	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	ASSERT_TRUE(Cook.AddPackage(Source->GetPackage()));
+	std::vector<FCookSavePlan> Plans;
+	ASSERT_TRUE(Cook.TakeSavePlans(Plans));
+	ASSERT_EQ(Plans.size(), 1u);
+	const auto& Capture = std::get<FCookCapturedPackage>(Plans.front().GetSource());
+	ObjectPackage::FLinkerTables Cooked;
+	ASSERT_TRUE(ObjectPackage::ReadPackage(Capture.PackageBytes, Capture.BulkBytes, SourcePath, Cooked));
+	ASSERT_NO_FATAL_FAILURE(Check(Cooked, true));
+#endif
+	// A hard import of the parent does not implicitly import its child.
+	Source->ExternalReference = Target;
+	Source->Weak = Target->DefaultChild.Get();
+	ASSERT_TRUE(SavePackage(Source->GetPackage()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(SourcePath));
+	Source = LoadObject<DSoftPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(SourcePath));
+	ASSERT_TRUE(Source);
+	EXPECT_TRUE(Source->ExternalReference.Get());
+	EXPECT_FALSE(Source->Weak.Get());
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(SourcePath));
+	const auto Removed = Testing::RemoveAssetPackagesForTests(std::array{SourcePath, TargetPath, WorldPath});
+	ASSERT_TRUE(Removed) << Removed.error().ToString();
+}
+
+TEST_F(FPackageAssetTests, PersistentWeakFieldsUsePackageIndicesAndPreserveWeakOwnership)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path, TargetPath, CachePath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/WeakOwner", Path));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/WeakExternal", TargetPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/WeakCache", CachePath));
+	DSoftPackageAssetForTest* Owner = nullptr;
+	DPackageAssetForTest *Target = nullptr, *Cache = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Owner));
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(TargetPath, Target));
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(CachePath, Cache));
+	ASSERT_TRUE(SavePackage(Target->GetPackage()));
+	ASSERT_TRUE(SavePackage(Cache->GetPackage()));
+	Owner->Weak = Target;
+	Owner->Cache = Cache;
+	Owner->WeakFixed[1] = Owner->DefaultChild.Get();
+	Owner->WeakArray.emplace_back(Target);
+	Owner->WeakArray.emplace_back(Owner);
+	auto* Retired = NewObject<DObject>(GetTransientPackage());
+	Owner->WeakArray.emplace_back(Retired);
+	MarkObjectHierarchyAsGarbage(Retired);
+	Owner->WeakMap.emplace("External", Target);
+	Owner->WeakMap.emplace("Internal", Owner->DefaultChild.Get());
+	auto Roots = std::make_shared<FExternalPackageRoots>();
+	Roots->emplace(FObjectKey(Target), FObjectKey(Owner));
+	const auto Saved = SavePackageDetailed(Owner->GetPackage(), {.ExternalPackageRoots = Roots});
+	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
+	const auto Data = FindPackageExact(Path);
+	ASSERT_TRUE(Data);
+	EXPECT_EQ(Data->Dependencies, std::vector{TargetPath});
+	ObjectPackage::FLinkerTables Linker;
+	std::vector<FAssetReferenceEdge> Edges;
+	ASSERT_NO_FATAL_FAILURE(CheckLinkerReferences(Path, Linker, Edges));
+	ASSERT_EQ(Linker.Imports.size(), 1u);
+	EXPECT_FALSE(Testing::FindTestTag(Linker, "Cache"));
+	EXPECT_TRUE(Linker.Metadata.SoftPackageDependencies.empty());
+	EXPECT_EQ(std::ranges::count_if(Edges, [&](const auto& Edge) {
+		return Edge.Kind == EAssetReferenceKind::HardObject && Edge.TargetPath.GetPackagePath() == TargetPath;
+	}), 3);
+	EXPECT_TRUE(CaptureAssetReferenceIndex().FindReferencers(CachePath).empty());
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(TargetPath));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(CachePath));
+	Owner = LoadObject<DSoftPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_TRUE(Owner);
+	ASSERT_TRUE(Owner->Weak.Get());
+	EXPECT_EQ(Owner->Weak.Get()->GetPackage()->GetPackagePathIdentity(), TargetPath);
+	EXPECT_FALSE(Owner->Cache.Get());
+	EXPECT_FALSE(FindResidentPackage(CachePath));
+	EXPECT_FALSE(Owner->WeakFixed[0].Get());
+	EXPECT_EQ(Owner->WeakFixed[1].Get(), Owner->DefaultChild.Get());
+	ASSERT_EQ(Owner->WeakArray.size(), 3u);
+	EXPECT_EQ(Owner->WeakArray[0].Get(), Owner->Weak.Get());
+	EXPECT_EQ(Owner->WeakArray[1].Get(), Owner);
+	EXPECT_TRUE(Owner->WeakArray[2].GetBase().GetKey().IsNull());
+	EXPECT_EQ(Owner->WeakMap.at("External").Get(), Owner->Weak.Get());
+	EXPECT_EQ(Owner->WeakMap.at("Internal").Get(), Owner->DefaultChild.Get());
+	{
+		TStrongObjectPtr<DObject> KeepOwner(Owner);
+		auto* Observed = NewObject<DObject>(GetTransientPackage());
+		Owner->Weak = Observed;
+		Owner->WeakArray.emplace_back(Observed);
+		ASSERT_EQ(Owner->Weak.Get(), Observed);
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_FALSE(Owner->Weak.Get());
+		EXPECT_FALSE(Owner->WeakArray.back().Get());
+	}
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	ASSERT_TRUE(Testing::RemoveAssetPackagesForTests(std::array{Path, TargetPath, CachePath}));
 }
 
 TEST_F(FPackageAssetTests, ExactReferenceReadsRequireMatchingIdentityAndBothFileLocks)
@@ -10289,6 +10469,7 @@ TEST_F(FPackageAssetTests, RedirectorFixupRewritesHardAndSoftOccurrencesBeforeDe
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(OwnerPath, Owner));
 	Owner->Label = "unrelated-fixup-bytes";
 	Owner->ExternalReference = CreatedAlias;
+	Owner->Weak = CreatedAlias;
 	Owner->Direct = MakeFormerMainObjectPath(OldPath);
 	ASSERT_TRUE(Durin::SavePackage(Owner->GetPackage()));
 	auto OwnerData = Durin::FindPackageExact(OwnerPath);
@@ -10300,6 +10481,7 @@ TEST_F(FPackageAssetTests, RedirectorFixupRewritesHardAndSoftOccurrencesBeforeDe
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OwnerPath));
 
 	const auto Incoming = Durin::CaptureAssetReferenceIndex().FindReferencers(OldPath);
+	// Strong and weak occurrences share one package-level hard dependency.
 	ASSERT_EQ(Incoming.size(), 2u);
 	EXPECT_TRUE(std::ranges::any_of(Incoming, [](const auto& Edge) {
 		return Edge.Kind == Durin::EAssetReferenceKind::HardObject;
@@ -10330,6 +10512,7 @@ TEST_F(FPackageAssetTests, RedirectorFixupRewritesHardAndSoftOccurrencesBeforeDe
 	ASSERT_NE(ReloadedOwner, nullptr);
 	EXPECT_EQ(ReloadedOwner->Direct.ToSoftObjectPath().GetPackagePath(), NewPath);
 	EXPECT_EQ(ReloadedOwner->ExternalReference.Get(), Target);
+	EXPECT_EQ(ReloadedOwner->Weak.Get(), Target);
 }
 #endif
 

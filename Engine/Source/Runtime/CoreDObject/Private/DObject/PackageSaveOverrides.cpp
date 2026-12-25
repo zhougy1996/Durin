@@ -105,6 +105,7 @@ namespace Durin
 			return Result;
 		}
 		if ((ReplacementKind == DurinCodeGen::EPropertyGenFlags::Object
+				|| ReplacementKind == DurinCodeGen::EPropertyGenFlags::WeakObject
 				|| ReplacementKind == DurinCodeGen::EPropertyGenFlags::SoftObject)
 			&& (Property.GetReferencedClass() != ReplacementClass
 				|| (ReplacementKind == DurinCodeGen::EPropertyGenFlags::Object

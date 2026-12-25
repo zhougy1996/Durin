@@ -108,7 +108,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 	{
 		if (!Owner) return {};
 		FProperty* Current = Owner->FindPropertyByName(FName(StoredName), EPropertyScope::DeclaredOnly);
-		if (Current && !Current->IsDeprecated() && Current->GetKind() == Kind
+		if (Current && !Current->IsDeprecated() && PackagePrivate::GetSerializedKind(*Current) == Kind
 			&& PackagePrivate::GetSerializedTypeSignature(Current) == Signature)
 			return {EPropertyLoadRoute::Current, Current, true};
 		FProperty* Match = nullptr;
@@ -118,7 +118,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 			const auto* Route = Property ? Property->GetDeprecation() : nullptr;
 			if (!Route || Route->HistoricalName.ToString() != StoredName) return;
 			bHistoricalIdentity = true;
-			if (Property->GetKind() != Kind
+			if (PackagePrivate::GetSerializedKind(*Property) != Kind
 				|| PackagePrivate::GetSerializedTypeSignature(Property) != Signature) return;
 			if (Match) bAmbiguous = true;
 			else Match = Property;

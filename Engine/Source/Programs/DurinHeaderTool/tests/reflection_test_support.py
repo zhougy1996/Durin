@@ -220,7 +220,7 @@ namespace Fixture
     struct FWeakNested
     {
         GENERATED_BODY()
-        DPROPERTY(Transient)
+        DPROPERTY()
         Durin::TWeakObjectPtr<Durin::DObject> Target;
     };
 
@@ -271,16 +271,16 @@ namespace Fixture
 	    DPROPERTY(Transient)
 	    Durin::TWeakObjectPtr<Durin::DObject> WeakReference;
 
-	    DPROPERTY(Transient)
+	    DPROPERTY(Edit)
 	    Durin::TWeakObjectPtr<Durin::DObject> WeakFixed[2];
 
-	    DPROPERTY(Transient)
+	    DPROPERTY()
 	    std::vector<Durin::TWeakObjectPtr<Durin::DObject>> WeakReferences;
 
-	    DPROPERTY(Transient)
+	    DPROPERTY()
 	    std::unordered_map<std::string, Durin::TWeakObjectPtr<Durin::DObject>> WeakValues;
 
-        DPROPERTY(Transient)
+        DPROPERTY()
         FWeakNested WeakNested;
     };
 

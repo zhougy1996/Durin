@@ -376,12 +376,14 @@ bounds and streaming states separately.
 
 Project Cook and PIE startup follow persistent hard object references from
 Level actors and their reachable subobjects. The shared walk skips known
-scalar, byte, blob, soft and weak fields. It still visits containers, nested
+scalar, byte, blob and soft fields. It still visits containers, nested
 structures and custom serializers under the applicable editor-only filter.
 A reference to an actor-owned component connects its owning actor. A single
 directed reference joins both actors into one residency group. Chains and
-cycles share the same group. Transient fields, weak pointers and soft paths
-do not establish residency. A hard edge between a spatial actor and an
+cycles share the same group. During cell generation, persistent weak fields
+join the same group so their targets resolve at cell load. They do not
+keep objects alive through GC. Transient fields and soft paths do not
+establish residency. A hard edge between a spatial actor and an
 always-loaded actor fails Cook or PIE startup with both object paths.
 
 `AActor::GetStreamingBounds()` combines the world-space bounds of eligible

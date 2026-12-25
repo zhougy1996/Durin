@@ -30,8 +30,7 @@ namespace Durin
 		OuterOutsideGraph,
 		FieldOutsideObject,
 		ValueOutsideField,
-		WeakObject,
-		ValueManifest,
+		ValueManifest = 14,
 		ObjectTopology,
 		DeltaGraph,
 		DeltaObject,
@@ -73,6 +72,9 @@ namespace Durin
 	};
 	COREDOBJECT_API auto ToString(const FPackageCaptureError& Error) -> std::string;
 	COREDOBJECT_API auto ToError(const FPackageCaptureError& Error) -> UnifiedError::FError;
+	// Physical top-level export -> logical outermost object (e.g. an external
+	// actor's world). Bindings are save-scoped, non-owning and never serialized.
+	using FExternalPackageRoots = std::unordered_map<FObjectKey, FObjectKey, FObjectKeyHash>;
 	struct FPackageCaptureOptions
 	{
 		bool bCooking = false;
@@ -83,6 +85,7 @@ namespace Durin
 		std::function<bool(const DObject*, const FProperty*)> PropertyFilter;
 		std::function<bool(const DObject*)> ObjectFilter;
 		std::unordered_map<const DObject*, FSoftObjectPath> RedirectDestinations;
+		std::shared_ptr<const FExternalPackageRoots> ExternalPackageRoots;
 	};
 	// GameThread capture. Does not validate catalog dependencies or publish assets.
 	COREDOBJECT_API auto CapturePackageLinker(DPackage* Package, EDefaultDeltaMode DeltaMode,

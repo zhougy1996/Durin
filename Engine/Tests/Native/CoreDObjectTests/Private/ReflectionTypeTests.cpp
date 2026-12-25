@@ -8182,15 +8182,6 @@ TEST(FCoreDObjectReflectionTests, TypedStructPropertyRegistrationRejectsInvalidM
 		EXPECT_DEATH(
 			([] {
 				Durin::Testing::InitializeDObjectSystemForTests();
-				const auto Params = Durin::DurinCodeGen::FWeakObjectPropertyParams::Create<Durin::TWeakObjectPtr<Durin::DObject>>(
-					"PersistentWeak", Durin::EPropertyFlags::None, 1, 0, &Durin::DObject::StaticClass);
-				ConstructInvalidStructProperty(Params);
-			}()),
-			"WeakObjectPropertyRegistration.NonTransient"
-		);
-		EXPECT_DEATH(
-			([] {
-				Durin::Testing::InitializeDObjectSystemForTests();
 				using FWeakPtr = Durin::TWeakObjectPtr<Durin::DObject>;
 				const auto Key = Durin::DurinCodeGen::FWeakObjectPropertyParams::Create<FWeakPtr>(
 					"WeakKey", Durin::EPropertyFlags::None, 1, 0, &Durin::DObject::StaticClass);

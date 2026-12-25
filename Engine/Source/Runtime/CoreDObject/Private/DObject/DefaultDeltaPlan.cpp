@@ -128,7 +128,7 @@ namespace Durin
 			auto SerializeObjectReference(DObject*& Value) -> void override
 			{
 				FDefaultDeltaNode* Node = ResolveAtomicTarget();
-				if (!Node || Node->LogicalType.Kind != ETypeKind::Object)
+				if (!Node || (Node->LogicalType.Kind != ETypeKind::Object && Node->LogicalType.Kind != ETypeKind::WeakObject))
 				{
 					Fail(EArchiveFailureCode::UnsupportedType,
 						"Object reference does not match the active logical descriptor.");
@@ -740,12 +740,11 @@ namespace Durin
 					? (Left.ByteValue == Right.ByteValue ? EPropertyIdentityResult::Identical : EPropertyIdentityResult::Different)
 					: EPropertyIdentityResult::Unsupported;
 			case ETypeKind::Object:
+			case ETypeKind::WeakObject:
 				if (!Left.bHasAtomicValue || !Right.bHasAtomicValue) return EPropertyIdentityResult::Unsupported;
 				return (Left.ObjectValue == Right.ObjectValue
 					|| (Context.Graph && Context.Graph->AreReferencesEquivalent(Left.ObjectValue, Right.ObjectValue)))
 					? EPropertyIdentityResult::Identical : EPropertyIdentityResult::Different;
-			case ETypeKind::WeakObject:
-				return EPropertyIdentityResult::Unsupported;
 			case ETypeKind::Struct:
 				if (Left.SourceStruct && Left.SourceStruct == Right.SourceStruct
 					&& Left.SourceStruct->HasIdentical())
@@ -813,7 +812,7 @@ namespace Durin
 
 		auto ContainsHardReference(const FDefaultDeltaNode& Node) -> bool
 		{
-			if (Node.LogicalType.Kind == ETypeKind::Object) return true;
+			if (Node.LogicalType.Kind == ETypeKind::Object || Node.LogicalType.Kind == ETypeKind::WeakObject) return true;
 			for (const auto& Field : Node.Fields)
 				if (Field.Value && ContainsHardReference(*Field.Value)) return true;
 			for (const auto& Element : Node.Elements)

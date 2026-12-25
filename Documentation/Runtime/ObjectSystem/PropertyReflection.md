@@ -19,7 +19,7 @@ where permitted by the family's authoring restrictions:
 | Scalar | `bool`, fixed-width signed/unsigned integers, `float`, `double`, `std::byte` |
 | Text and identifiers | `std::string`, `FName`, `FGuid` |
 | Enum and struct | Reflected enums and `DSTRUCT` values, including intrinsic math structs |
-| Object reference | `DObject*`, `TObjectPtr<T>`, `TSoftObjectPtr<T>`, transient `TWeakObjectPtr<T>` |
+| Object reference | `DObject*`, `TObjectPtr<T>`, `TSoftObjectPtr<T>`, `TWeakObjectPtr<T>` |
 | Container | `std::vector<T>`, `std::unordered_map<K, V>` |
 | Opaque storage | Direct `FByteBuffer` and distinct `FEditorBulkData` fields |
 
@@ -120,10 +120,12 @@ rejected rather than emitted with incomplete metadata. `FSoftObjectProperty`
 is a distinct property kind: serialization and editor access use its exact
 authored `FSoftObjectPath`, while GC deliberately excludes it from the strong-reference
 schema. DHT also recognizes typed `TWeakObjectPtr<T>` in direct, fixed-array,
-Array, Map-value, and reflected-Struct positions. The top-level property must
-be explicitly `Transient`, and weak Map keys are invalid. Generated weak
-properties retain exact wrapper lifecycle operations and the expected class;
-they are non-owning runtime state and never acquire a soft path identity.
+Array, Map-value, and reflected-Struct positions. Weak Map keys are invalid.
+Generated weak properties retain exact wrapper lifecycle operations and the
+expected class. Use `DPROPERTY(Transient)` for a runtime cache or
+`DPROPERTY(Edit)` for an editable persistent link. Both are non-owning.
+See the [package reference model](../Assets/Packages/AssetPackages.md#reference-model)
+for load dependencies.
 
 ## Leaf Property Registration
 

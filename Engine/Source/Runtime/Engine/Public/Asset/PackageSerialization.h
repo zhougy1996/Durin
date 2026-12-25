@@ -22,6 +22,7 @@ namespace Durin
 		std::shared_ptr<const FObjectSaveOverrides> SaveOverrides;
 		std::function<bool(const DObject*, const FProperty*)> PropertyFilter;
 		EPackageSaveMode Mode = EPackageSaveMode::Delta;
+		std::shared_ptr<const FExternalPackageRoots> ExternalPackageRoots;
 	};
 
 	// Options shared by synchronous, asynchronous and batch saves.
@@ -29,6 +30,7 @@ namespace Durin
 	{
 		EPackageSaveMode Mode = EPackageSaveMode::Delta;
 		bool bKeepDirty = false;
+		std::shared_ptr<const FExternalPackageRoots> ExternalPackageRoots;
 	};
 
 	// A cleanup error does not undo a committed write.
