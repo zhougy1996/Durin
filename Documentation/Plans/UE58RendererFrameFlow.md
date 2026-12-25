@@ -26,7 +26,7 @@ pins source identity, live indices and addresses. [P1-3b.1](#stage-7-paged-spars
 provides tested Core storage. [P1-3b.2](#stage-7-per-pass-static-storage-results)
 moved source records to primitives and both destinations into pass-local
 lists. [P1-3c](#stage-7-borrowed-pipeline-id-results) established the
-recording lifetime. The [pipeline state audit](UE58MeshDrawPipelineState.md#stage-4-architecture-audit)
+recording lifetime. The [pipeline state audit](Archive/2026-12/UE58MeshDrawPipelineState.md#stage-4-architecture-audit)
 replaced borrowed pointers with pass-relative local IDs and per-source
 persistent references. [P2](#stage-7-recording-width-and-consumer-results)
 qualified recording width after compaction and measured the remaining waits.
@@ -2301,7 +2301,7 @@ material corpus applicable. Release timing and platform gates remain open.
 
 #### Stage 7 pipeline ID ownership and migration
 
-The [mesh draw pipeline migration](UE58MeshDrawPipelineState.md#stage-4-store-commands-directly-and-qualify-the-migration-9d)
+The [mesh draw pipeline migration](Archive/2026-12/UE58MeshDrawPipelineState.md#stage-4-store-commands-directly-and-qualify-the-migration-9d)
 supersedes the pointer decision below. Current draws carry packed IDs.
 Each destination pass supplies its own local set. Each published source
 holds one persistent table reference, including sources sharing a bucket.

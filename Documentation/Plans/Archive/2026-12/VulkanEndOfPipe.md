@@ -4,7 +4,7 @@ Summary: Move native deletion behind ordered Vulkan queue signals and remove rec
 
 Last reviewed: 2026-12-25
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-25
 
 ## Current Status
@@ -35,7 +35,7 @@ Follow UE 5.8 submission ordering and its Vulkan `EnqueueEndOfPipeTask`
 model. Establish a boundary in constant work per physical queue independent
 of recording count. Keep CPU replay, driver acceptance and GPU completion
 distinct. Do not change Metal scheduling or use frame age as completion evidence.
-Use the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Use the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows on Win64 Debug Editor. Each stage depends on the preceding stage.
 
 ## Implementation Stages
@@ -66,7 +66,7 @@ workflows on Win64 Debug Editor. Each stage depends on the preceding stage.
 ### Stage 4: Remove recording snapshots and validate retirement
 
 - [x] Remove the snapshot APIs and migrate their remaining tests to observable
-  submission and lifetime behavior. Update the [runtime contract](../Runtime/Rendering/RHI/VulkanMemoryAndGPUCompletion.md).
+  submission and lifetime behavior. Update the [runtime contract](../../../Runtime/Rendering/RHI/VulkanMemoryAndGPUCompletion.md).
 - [x] Run RHICommandListTests, RHIThreadTests, RendererRDGAllocatorTests and
   VulkanRHIIntegrationTests. Check the submission qualification target for
   changes to queue ordering and native submit counts.

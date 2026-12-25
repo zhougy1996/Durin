@@ -13,7 +13,7 @@ Stage 0 is ready. The source review covers Durin `4f8d3d6ff` and UE 5.8.0
 CL 53629095. No implementation or performance qualification has run under
 this plan.
 
-The [pipeline state migration](UE58MeshDrawPipelineState.md#stage-4-architecture-audit)
+The [pipeline state migration](Archive/2026-12/UE58MeshDrawPipelineState.md#stage-4-architecture-audit)
 established packed IDs, direct command storage and per-source ownership.
 The subsequent bucket change at `4f8d3d6ff` supersedes that audit's account
 of unbucketed merging. The [current grouping contract](../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)

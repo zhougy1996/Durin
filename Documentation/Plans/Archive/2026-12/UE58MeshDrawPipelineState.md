@@ -4,7 +4,7 @@ Summary: Align mesh draw pipeline identity, ownership and command storage with U
 
 Last reviewed: 2026-12-25
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-25
 
 ## Current Status
@@ -59,13 +59,13 @@ variant changes front face. After removing the probes, the full
 `RendererSceneContractTests` (181/181) and `StaticMeshRenderPreparationVulkanTests`
 (13/13, GTX 1060 6GB) passed. See `Build/MDPS0/clean.raw` and `clean.xml`.
 
-The [frame flow plan](UE58RendererFrameFlow.md#stage-7-pipeline-id-ownership-and-migration)
+The [frame flow plan](../../UE58RendererFrameFlow.md#stage-7-pipeline-id-ownership-and-migration)
 selected borrowed pointers to avoid table resolution at submission and to
 preserve cross-table matching. Since then, the scene has acquired per-pass
 storage and primitives now store only destination indices. This plan supersedes
 the borrowed-pointer target and owns the migration to scoped IDs. The existing
-[command lifetime](../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)
-and [recording boundaries](../Runtime/Rendering/Pipeline/RendererFramePreparation.md#required-recording-and-invalidation-contracts)
+[command lifetime](../../../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)
+and [recording boundaries](../../../Runtime/Rendering/Pipeline/RendererFramePreparation.md#required-recording-and-invalidation-contracts)
 apply until the corresponding stage lands. Existing frame flow qualification
 remains with its owner.
 
@@ -458,7 +458,7 @@ temporary compatibility layer.
   recording caches, concurrent access and retirement. Document each remaining
   difference, why Durin needs it and the evidence covering its behavior.
 - [x] Update the owning runtime contracts and reconcile the earlier
-  [frame flow ownership decision](UE58RendererFrameFlow.md#stage-7-pipeline-id-ownership-and-migration).
+  [frame flow ownership decision](../../UE58RendererFrameFlow.md#stage-7-pipeline-id-ownership-and-migration).
   Retain historical measurements with their original revisions.
 
 Exit when both storage paths use the same command type, the alignment audit
@@ -529,8 +529,8 @@ resource allocations and retained table capacity.
 
 ## Validation and handoff
 
-Follow the [build workflow](../Agents/BuildAndRun.md) and
-[test workflow](../Agents/Testing.md#choose-execution). Select targets by
+Follow the [build workflow](../../../Agents/BuildAndRun.md) and
+[test workflow](../../../Agents/Testing.md#choose-execution). Select targets by
 changed behavior and reuse passing evidence for unchanged inputs.
 
 | Coverage | Targets and purpose |
@@ -544,4 +544,4 @@ Record the tested revision, configuration, selected cases, results, reusable
 evidence and remaining blockers in Current Status. Use matched optimized
 builds for timing comparisons because debug checks change ID resolution cost.
 Keep raw reports outside the plan. Validate documentation using the
-[documentation workflow](../Agents/Documentation.md).
+[documentation workflow](../../../Agents/Documentation.md).
