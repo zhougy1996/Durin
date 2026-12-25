@@ -329,6 +329,7 @@ namespace Durin
 		COREDOBJECT_API auto GetElement(const void* Container, uint64 Index, const void** OutElement, uint32 ArrayIndex = 0) const -> EContainerOpResult;
 		COREDOBJECT_API auto GetMutableElement(void* Container, uint64 Index, void** OutElement, uint32 ArrayIndex = 0) const -> EContainerOpResult;
 		COREDOBJECT_API auto ResizeChecked(void* Container, uint64 Num, uint32 ArrayIndex = 0) const -> EContainerOpResult;
+		COREDOBJECT_API auto MoveElement(void* Container, uint64 From, uint64 To, uint32 ArrayIndex = 0) const -> EContainerOpResult;
 		COREDOBJECT_API auto Num(const void* Container, uint32 ArrayIndex = 0) const -> uint64;
 		COREDOBJECT_API auto GetElementPtr(const void* Container, uint64 Index, uint32 ArrayIndex = 0) const -> const void*;
 		COREDOBJECT_API auto GetMutableElementPtr(void* Container, uint64 Index, uint32 ArrayIndex = 0) const -> void*;

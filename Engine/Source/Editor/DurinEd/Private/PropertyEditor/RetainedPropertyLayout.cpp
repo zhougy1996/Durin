@@ -7,17 +7,34 @@
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/Property.h"
 #include "DObject/PropertyChange.h"
-#include "PropertyEditor/PropertyHandleImpl.h"
+#include "PropertyEditor/StructPropertyChildren.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
-#include "PropertyEditor/ComponentNumberEdit.h"
-#include "Components/SceneComponent.h"
 
 namespace Durin::PropertyEditor
 {
+	auto FArrayPropertyEdit::Submit(EAction Action, std::string& Error) -> bool
+	{
+		auto Apply = [&]() -> IPropertyHandleArray::FResult {
+			if (!IsEditable()) return std::unexpected("The array layout has changed or is read-only.");
+			if (!Index && Action == EAction::Add) return Array->AddItem();
+			if (Index && *Index < Count)
+			{
+				if (Action == EAction::Insert) return Array->Insert(*Index);
+				if (Action == EAction::Remove) return Array->DeleteItem(*Index);
+				if (Action == EAction::Up && *Index > 0) return Array->MoveElementTo(*Index, *Index - 1);
+				if (Action == EAction::Down && *Index + 1 < Count) return Array->MoveElementTo(*Index, *Index + 1);
+			}
+			return std::unexpected("Invalid array action.");
+		};
+		const auto Result = Apply();
+		if (!Result) Error = Result.error();
+		return Result.has_value();
+	}
+
 	auto FObjectPropertyEdit::Read() const -> std::optional<FReferenceDisplay>
 	{
 		using DurinCodeGen::EPropertyGenFlags;
-		if (Member->GetKind() == EPropertyGenFlags::Object)
+		if (Leaf->GetKind() == EPropertyGenFlags::Object)
 		{
 			FObjectKey Key;
 			if (Handle->GetValue(Key) != FPropertyAccess::Success) return {};
@@ -25,11 +42,11 @@ namespace Durin::PropertyEditor
 			return FReferenceDisplay{Key, Object ? AssetPicker::GetAssetPathOrNone(Object, Object->GetName())
 				: Key.IsNull() ? "None" : "Unavailable", false, !Key.IsNull()};
 		}
-		if (Member->GetKind() == EPropertyGenFlags::SoftObject)
+		if (Leaf->GetKind() == EPropertyGenFlags::SoftObject)
 		{
 			FSoftObjectPath Path;
 			if (Handle->GetValue(Path) != FPropertyAccess::Success) return {};
-			const auto State = InspectSoftObject(FSoftObjectPtr(Path), Member->GetReferencedClass());
+			const auto State = InspectSoftObject(FSoftObjectPtr(Path), Leaf->GetReferencedClass());
 			return FReferenceDisplay{State.Path, State.Path.IsValid()
 				? std::format("{} ({})", State.Path.ToString(), GetSoftObjectStateLabel(State.State)) : "None",
 				State.CanLoad(), State.Path.IsValid()};
@@ -58,7 +75,7 @@ namespace Durin::PropertyEditor
 			return false;
 		}
 		DObject* Object = nullptr;
-		const auto Result = LoadSoftObjectPath(std::get<FSoftObjectPath>(Current->Value), Member->GetReferencedClass(), Object);
+		const auto Result = LoadSoftObjectPath(std::get<FSoftObjectPath>(Current->Value), Leaf->GetReferencedClass(), Object);
 		if (Result) return true;
 		Error = FormatPropertySoftLoadResult(Result);
 		return false;
@@ -115,12 +132,10 @@ namespace Durin::PropertyEditor
 
 	namespace
 	{
-		auto BindScalar(DObject& Owner, FProperty* Property) -> std::optional<FRetainedPropertyRow::FBinding>
+		auto BindScalar(const std::shared_ptr<IPropertyHandle>& Handle) -> std::optional<FRetainedPropertyRow::FBinding>
 		{
-			if (Property->GetArrayDim() != 1 || Property->HasValueAccessors()
-				|| !FDetailLayoutBuilder::IsDefaultProperty(*Property, false)) return {};
-			auto Handle = std::make_shared<FPropertyHandleBase>(Owner, Property->NamePrivate, 0);
-			if (Handle->GetLayoutProperty().Property != Property) return {};
+			const auto* Property = Handle->GetProperty();
+			if (!Property || Property->GetArrayDim() != 1) return {};
 			FRetainedPropertyRow::FBinding Binding;
 			using DurinCodeGen::EPropertyGenFlags;
 			if ((Property->GetKind() == EPropertyGenFlags::Object || Property->GetKind() == EPropertyGenFlags::SoftObject
@@ -134,11 +149,65 @@ namespace Durin::PropertyEditor
 			}
 			else if (Property->GetKind() == EPropertyGenFlags::Bool)
 				Binding = std::make_shared<FBoolPropertyEdit>(Handle, *Property);
+			else if (Property->GetKind() == EPropertyGenFlags::Name)
+				Binding = std::make_shared<FNamePropertyEdit>(Handle, *Property);
 			else if (auto Numeric = FNumericPropertyEdit::BindScalar(Handle))
 				Binding = std::move(Numeric);
 			else return {};
 
 			return Binding;
+		}
+
+		auto AppendPropertyRows(std::vector<FRetainedPropertyRow>& Rows, DObject& Owner, const FProperty& Property,
+			std::string_view Label, std::span<const FDetailGroup> Groups, std::string_view Filter = {}) -> void
+		{
+			if (Property.GetArrayDim() != 1 || Property.HasValueAccessors()
+				|| !FDetailLayoutBuilder::IsDefaultProperty(Property, false)) return;
+			const auto Root = MakePropertyHandle(Owner, Property.NamePrivate);
+			if (Root->GetProperty() != &Property) return;
+			std::vector<FDetailGroup> Path(Groups.begin(), Groups.end());
+			auto Append = [&](std::string_view Name, FRetainedPropertyRow::FBinding Binding) {
+				Rows.emplace_back("", Name, std::move(Binding));
+				Rows.back().Owner = &Owner;
+				Rows.back().Groups = Path;
+			};
+			auto Walk = [&](const auto& Recurse, const std::shared_ptr<IPropertyHandle>& Handle,
+				std::string_view Name, std::string_view Remaining, size_t Depth) -> void {
+				if (!Handle || Depth >= PropertyIdentityMaxDepth) return;
+				const auto* Field = Handle->GetProperty();
+				if (!Field || !MatchesChildSearch(*Field, Remaining, Depth)) return;
+				if (Field->GetKind() == DurinCodeGen::EPropertyGenFlags::Array)
+				{
+					const auto Array = Handle->AsArray();
+					if (!Array) return;
+					const auto Count = Array->GetNumElements();
+					if (!Count) return;
+					Path.push_back({"Array:" + Field->NamePrivate.ToString(), std::string(Name),
+						Field->GetMetaData("DefaultCollapsed") == "true"});
+					Append("Elements", std::make_shared<FArrayPropertyEdit>(Handle, Array, *Count));
+					for (uint64 Index = 0; Index < *Count; ++Index)
+					{
+						const auto Element = Array->GetElement(Index);
+						if (!Element) continue;
+						const auto Item = std::format("[{}]", Index);
+						Append(Item, std::make_shared<FArrayPropertyEdit>(Handle, Array, *Count, Index));
+						Recurse(Recurse, Element, Item, Remaining, Depth + 1);
+					}
+					Path.pop_back();
+				}
+				else if (GetChildStruct(*Field))
+				{
+					Path.push_back({"Member:" + Field->NamePrivate.ToString() + ":" + std::string(Name),
+						std::string(Name), Field->GetMetaData("DefaultCollapsed") == "true"});
+					VisitStructChildren(*Field, Remaining, [&](const FProperty& Child, std::string_view Query) {
+						Recurse(Recurse, Handle->GetChildHandle(Child.NamePrivate), MakePropertyLabel(Child), Query, Depth + 1);
+						return false;
+					});
+					Path.pop_back();
+				}
+				else if (auto Binding = BindScalar(Handle)) Append(Name, std::move(*Binding));
+			};
+			Walk(Walk, Root, Label, Filter, 0);
 		}
 	}
 
@@ -146,24 +215,7 @@ namespace Durin::PropertyEditor
 	{
 		std::vector<FRetainedPropertyRow> Rows;
 		Layout.VisitVisibleProperties([&](const FDetailLayoutBuilder::FVisibleProperty& Field) {
-			auto& Owner = Field.Owner;
-			if (Field.Property.GetArrayDim() != 1) return;
-			if (auto* Scene = Cast<DSceneComponent>(&Owner); Scene && Field.Property.GetKind() == DurinCodeGen::EPropertyGenFlags::Struct)
-			{
-				for (auto& Row : BuildCustomComponentRows(*Scene, &Field.Property))
-				{
-					Row.Owner = &Owner;
-					Row.Groups.assign(Field.Groups.begin(), Field.Groups.end());
-					Row.Groups.push_back({"Member:" + Field.Property.NamePrivate.ToString(), Field.Options.Label});
-					Rows.push_back(std::move(Row));
-				}
-			}
-			else if (auto Binding = BindScalar(Owner, &Field.Property))
-			{
-				Rows.emplace_back("", Field.Options.Label, std::move(*Binding));
-				Rows.back().Groups.assign(Field.Groups.begin(), Field.Groups.end());
-				Rows.back().Owner = &Owner;
-			}
+			AppendPropertyRows(Rows, Field.Owner, Field.Property, Field.Options.Label, Field.Groups, Field.ChildFilter);
 		});
 		return Rows;
 	}
@@ -179,8 +231,6 @@ namespace Durin::PropertyEditor
 		std::vector<FGroup> Groups;
 		Owner.GetClass()->ForEachProperty([&](FProperty* Property) {
 			if (std::ranges::any_of(Custom, [&](const auto& Row) { return Row.GetMemberProperty() == Property; })) return;
-			auto Binding = BindScalar(Owner, Property);
-			if (!Binding) return;
 			const auto& Meta = Property->GetTypedMetadata();
 			const std::string_view Path = Meta.Category.empty() ? std::string_view("General") : Meta.Category;
 			auto Group = std::ranges::find(Groups, Path, &FGroup::Path);
@@ -189,8 +239,10 @@ namespace Durin::PropertyEditor
 				Groups.push_back({std::string(Path), {}});
 				Group = std::prev(Groups.end());
 			}
-			Group->Rows.emplace_back(Path, Meta.DisplayName.empty() ? Property->NamePrivate.ToString() : Meta.DisplayName,
-				std::move(*Binding));
+			const FDetailGroup Category{Group->Path, Group->Path};
+			AppendPropertyRows(Group->Rows, Owner, *Property, MakePropertyLabel(*Property), {&Category, 1});
+			// Unsupported members must not reserve an earlier category position.
+			if (Group->Rows.empty()) Groups.pop_back();
 		});
 		for (auto& Group : Groups)
 			for (auto& Row : Group.Rows) Custom.push_back(std::move(Row));
@@ -238,9 +290,8 @@ namespace Durin::PropertyEditor
 		bool Valid = true;
 		for (auto& [Key, Row] : ByOwner)
 		{
-			auto* Owner = Key.ResolveObjectPtr();
-			if (!Owner) return false;
-			Valid &= Row.Update(Owner, std::exchange(Row.bDirty, false) || Force);
+			if (!Key.ResolveObjectPtr()) return false;
+			Valid &= Row.Update(std::exchange(Row.bDirty, false) || Force);
 		}
 		return Valid;
 	}
@@ -253,7 +304,7 @@ namespace Durin::PropertyEditor
 			for (auto& [Owner, Row] : ByOwner)
 			{
 				Row.bDirty = false;
-				bValid &= Row.Update(Owner.ResolveObjectPtr() == LiveOwner ? LiveOwner : nullptr, true);
+				bValid &= Row.Update(true);
 			}
 		}
 		else
@@ -265,12 +316,11 @@ namespace Durin::PropertyEditor
 				for (auto It = First; It != Last; ++It)
 				{
 					auto& Row = It->second;
-					// Even a forced read can reuse the resolved owner for access checks.
-					bValid &= Row.Update(LiveOwner, std::exchange(Row.bDirty, false));
+					bValid &= Row.Update(std::exchange(Row.bDirty, false));
 				}
 			}
 			for (auto* Row : Pending)
-				if (std::exchange(Row->bDirty, false)) bValid &= Row->Update(nullptr, true);
+				if (std::exchange(Row->bDirty, false)) bValid &= Row->Update(true);
 		}
 		Pending.clear();
 		return bValid;

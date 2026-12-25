@@ -120,6 +120,11 @@ and hard bounds live in
 ## Container Controls
 
 Stop traversing a container after structural edits invalidate its elements.
+Mona groups dynamic arrays by property, including empty arrays. Add appends
+a default item. Insert places it before the selected index. Up, Down and
+Remove operate on that index. Search retains matching element fields and
+their enclosing groups. Structural changes rebuild the rows on refresh.
+Both views submit array mutations through the shared array handle.
 Map insertion drafts the key and value until confirmation. Key rename queues
 owned snapshots of the current and proposed keys. The row keeps its widget ID
 across successful renames. The frame reports the change after publication.

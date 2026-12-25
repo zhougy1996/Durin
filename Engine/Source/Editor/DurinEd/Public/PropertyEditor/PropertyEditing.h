@@ -13,7 +13,7 @@ namespace Durin
 {
 	class DObject;
 	class DStruct;
-	namespace PropertyEditor { class FPropertyHandleBase; }
+	namespace PropertyEditor { class FPropertyHandleBase; class FPropertyHandleArray; }
 	class FProperty;
 }
 
@@ -86,6 +86,8 @@ namespace Durin
 
 	DURINED_API auto FormatPropertyValueDraftError(const FPropertyValueDraftError& Error) -> std::string;
 
+	enum class EPropertyEditState : uint8 { Editable, ReadOnly, ConditionDisabled, Hidden };
+
 	// Describes a reflected edit using a stable snapshot root and logical path.
 	struct FPropertyEditTarget
 	{
@@ -104,6 +106,7 @@ namespace Durin
 		EPropertyChangeType::Type ChangeType = EPropertyChangeType::ValueSet;
 
 		DURINED_API auto Validate() const -> std::expected<void, FPropertyEditPathError>;
+		DURINED_API auto GetEditState() const -> EPropertyEditState;
 		DURINED_API static auto ForMember(DObject* Object, const FProperty* Property, uint32 ArrayIndex = 0) -> FPropertyEditTarget;
 		DURINED_API auto ForStructMember(const FProperty* Property, uint32 ArrayIndex = 0) const -> FPropertyEditTarget;
 		DURINED_API auto ForArrayElement(const FProperty* ElementProperty, uint64 ElementIndex) const -> FPropertyEditTarget;
@@ -133,6 +136,9 @@ namespace Durin
 		DURINED_API auto MatchesContinuousEdit(const FPropertyEditTarget& Other) const -> bool;
 	private:
 		friend class PropertyEditor::FPropertyHandleBase;
+		friend class PropertyEditor::FPropertyHandleArray;
+		// Indexed descendants are valid only for the array layout that produced them.
+		std::function<bool()> IsArrayCurrent;
 		auto ResolveArrayRow() -> bool;
 		std::function<bool(const DStruct*, const void*)> MatchesRow;
 	};

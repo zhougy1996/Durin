@@ -1,4 +1,7 @@
 #include "PropertyEditor/PropertyEditSession.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
+#include "Components/CameraComponent.h"
+#include "Materials/Material.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -13,6 +16,34 @@
 #include "Editor/EditorTransactionTestSupport.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "MaterialProgramTestFixture.h"
+
+TEST(FMaterialPropertyEditingTests, ArrayReferenceChecksPostProcessDomainBeforePublication)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	auto& Entries = Camera->PostProcessSettings.WeightedBlendables;
+	Entries.resize(1);
+	Tests::FTestEditorTransactorOwner History;
+	auto Array = MakePropertyHandle(*Camera.Get(), "PostProcessSettings")->GetChildHandle("WeightedBlendables")->AsArray();
+	ASSERT_TRUE(Array);
+	auto Object = Array->GetElement(0)->GetChildHandle("Object");
+	ASSERT_TRUE(Object);
+	EXPECT_EQ(Object->SetValue(FObjectKey(Material.Get())), FPropertyAccess::Fail);
+	EXPECT_EQ(Entries.front().Object.Get(), nullptr);
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	FMaterialConfiguration Effect{.Domain = EMaterialDomain::PostProcess};
+	Effect.Properties.ShadingModel = EMaterialShadingModel::Unlit;
+	ASSERT_TRUE(Material->SetMaterialConfiguration(Effect));
+	ASSERT_EQ(Object->SetValue(FObjectKey(Material.Get())), FPropertyAccess::Success);
+	EXPECT_EQ(Entries.front().Object.Get(), Material.Get());
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Entries.front().Object.Get(), nullptr);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Entries.front().Object.Get(), Material.Get());
+}
 
 TEST(FMaterialPropertyEditingTests, OwnedParametersShareIdentityAndRejectConflictingNamesAtomically)
 {

@@ -70,6 +70,7 @@ namespace Durin::LevelEditor
 	{
 	public:
 		explicit MDetailsForm(const FEditorHistoryCommands& Commands) : History(Commands.Actions) {}
+		auto DisableHistory() -> void { History.reset(); }
 		std::shared_ptr<MEditableText> Search;
 		std::shared_ptr<MDetailsRows> Results;
 
@@ -296,16 +297,22 @@ namespace Durin::LevelEditor
 			.bInteger = Binding.IsInteger()};
 	}
 
-	auto FMonaDetails::MakeValueWidget(DObject& Owner, const PropertyEditor::FRetainedPropertyRow& Row)
+	auto FMonaDetails::MakeValueWidget(DObject& Owner, const PropertyEditor::FRetainedPropertyRow& Row,
+		std::shared_ptr<MButton>& OutReset)
 		-> std::shared_ptr<MWidget>
 	{
 		using namespace PropertyEditor;
 		const auto Weak = weak_from_this();
 		const auto Version = Generation;
-		auto Submit = [Weak, Version](const auto& Binding, auto Proposal) {
+		auto PrepareWrite = [Weak, Version]() -> std::shared_ptr<FMonaDetails> {
 			auto Self = Weak.lock();
-			if (!Self || Version != Self->Generation || !Self->IsCurrent() || !Self->Settle(true)
-				|| !Self->Prepare() || !Self->IsCurrent() || Version != Self->Generation) return false;
+			auto Current = [&] { return Self && Version == Self->Generation && !Self->Selection.bReadOnly && Self->IsCurrent(); };
+			if (!Current() || !Self->Settle(true) || !Current() || !Self->Prepare() || !Current()) return {};
+			return Self;
+		};
+		auto Submit = [PrepareWrite](const auto& Binding, auto Proposal) {
+			auto Self = PrepareWrite();
+			if (!Self) return false;
 			std::string Error;
 			if (Binding->Submit(Proposal, Error)) return true;
 			Self->Editor.ReportEditError(std::move(Error));
@@ -313,13 +320,39 @@ namespace Durin::LevelEditor
 		};
 		return std::visit([&]<typename T>(const std::shared_ptr<T>& Binding) -> std::shared_ptr<MWidget> {
 			const auto Value = Binding->Read();
-			if (!Value || !Binding->IsEditable())
+			if constexpr (std::is_same_v<T, FArrayPropertyEdit>)
+			{
+				using Action = FArrayPropertyEdit::EAction;
+				auto Line = std::make_shared<MHorizontalBox>();
+				const auto Index = Binding->GetIndex();
+				const auto Caption = Index ? Row.Label : std::format("{} ({})", Row.Label, Value.value_or(0));
+				Line->AddChild(std::make_shared<MLabel>(Caption), FMonaBoxSize::Fill());
+				Rows.Add(Owner, Binding, Value, [](uint64) {});
+				if (!Value || Selection.bReadOnly || !Binding->IsEditable()) return Line;
+				auto Button = [&](const char* Text, Action Operation) {
+					auto Control = MButton::Create(Text, [Submit, Binding, Operation] { Submit(Binding, Operation); });
+					Control->SetName(FName(std::string("Array") + Text));
+					Line->AddChild(Control);
+				};
+				if (!Index) Button("Add", Action::Add);
+				else
+				{
+					Button("Insert", Action::Insert);
+					if (*Index > 0) Button("Up", Action::Up);
+					if (*Index + 1 < *Value) Button("Down", Action::Down);
+					Button("Remove", Action::Remove);
+				}
+				return Line;
+			}
+			if (!Value || Selection.bReadOnly || !Binding->IsEditable())
 			{
 				auto Line = std::make_shared<MHorizontalBox>();
 				Line->AddChild(std::make_shared<MLabel>(Row.Label));
 				auto Label = std::make_shared<MLabel>("unavailable");
 				Line->AddChild(Label, FMonaBoxSize::Fill());
-				auto Display = [Label, Binding](auto Current) {
+				const bool Disabled = !Selection.bReadOnly && Binding->GetHandle()
+					&& Binding->GetHandle()->GetEditState() == EPropertyEditState::ConditionDisabled;
+				auto Display = [Label, Binding, Disabled](auto Current) {
 					std::string Text;
 					if constexpr (std::is_same_v<T, FNumericPropertyEdit>)
 					{
@@ -328,14 +361,28 @@ namespace Durin::LevelEditor
 						if (!Params.Units.empty()) Text += std::format(" {}", Params.Units);
 					}
 					else if constexpr (std::is_same_v<T, FBoolPropertyEdit>) Text = Current ? "On" : "Off";
+					else if constexpr (std::is_same_v<T, FNamePropertyEdit>) Text = Current.ToString();
 					else if constexpr (std::is_same_v<T, FObjectPropertyEdit>) Text = Current.Label;
-					else Text = Binding->Display(Current);
-					Label->SetText(Text + " (read only)");
+					else if constexpr (std::is_same_v<T, FEnumPropertyEdit>) Text = Binding->Display(Current);
+					Label->SetText(Text + (Disabled ? " (condition not met)" : " (read only)"));
 				};
 				if (Value) Display(*Value);
 				Rows.Add(Owner, Binding, Value, std::move(Display));
 				return Line;
 			}
+			const auto Handle = Binding->GetHandle();
+			OutReset = MButton::Create("Reset", [PrepareWrite, Handle] {
+				if (auto Self = PrepareWrite())
+					if (auto Result = Handle->ResetToDefault(); !Result) Self->Editor.ReportEditError(std::move(Result.error()));
+			});
+			OutReset->SetName("ResetToDefault");
+			OutReset->SetCollapsed(!Handle->CanResetToDefault());
+			auto Track = [&](auto Display) {
+				Rows.Add(Owner, Binding, Value, [Handle, Reset = OutReset, Display = std::move(Display)](const auto& Current) {
+					Display(Current);
+					Reset->SetCollapsed(!Handle->CanResetToDefault());
+				});
+			};
 			if constexpr (std::is_same_v<T, FNumericPropertyEdit>)
 			{
 				auto Control = MNumericDrag::Create(*Value, MakeMonaNumber(Row.Label, *Binding),
@@ -344,14 +391,26 @@ namespace Durin::LevelEditor
 							return Self->Edit(Binding, Phase, Next);
 						return {};
 					});
-				Rows.Add(Owner, Binding, Value, [Control](double Current) { Control->SetNumber(Current); });
+				Track([Control](double Current) { Control->SetNumber(Current); });
 				return Control;
+			}
+			else if constexpr (std::is_same_v<T, FNamePropertyEdit>)
+			{
+				auto Line = std::make_shared<MHorizontalBox>();
+				Line->AddChild(std::make_shared<MLabel>(Row.Label));
+				auto Control = std::make_shared<MEditableText>(Value->ToString(),
+					[Submit, Binding](const std::string& Text, EMonaTextCommit) {
+						return Text.size() < FName::MaxSize && Submit(Binding, FName(Text));
+					});
+				Line->AddChild(Control, FMonaBoxSize::Fill());
+				Track([Control](FName Current) { Control->SetText(Current.ToString()); });
+				return Line;
 			}
 			else if constexpr (std::is_same_v<T, FBoolPropertyEdit>)
 			{
 				auto Control = MCheckBox::Create(Row.Label, *Value,
 					[Submit, Binding](bool Next) { Submit(Binding, Next); });
-				Rows.Add(Owner, Binding, Value, [Control](bool Current) { Control->SetChecked(Current); });
+				Track([Control](bool Current) { Control->SetChecked(Current); });
 				return Control;
 			}
 			else if constexpr (std::is_same_v<T, FObjectPropertyEdit>)
@@ -368,7 +427,7 @@ namespace Durin::LevelEditor
 					Self->Locked = Self->Selection;
 					Self->bRebuild = true;
 				};
-				auto Control = MObjectReference::Create(Row.Label, Binding->GetMemberProperty()->GetReferencedClass(), *Value,
+				auto Control = MObjectReference::Create(Row.Label, Binding->GetLeaf()->GetReferencedClass(), *Value,
 					[Submit, Binding](FReferenceValue Next) { return Submit(Binding, std::move(Next)); },
 					[Weak, Version, Binding] {
 						auto Self = Weak.lock();
@@ -382,10 +441,10 @@ namespace Durin::LevelEditor
 						auto Self = Weak.lock();
 						return Self && Version == Self->Generation && Self->IsCurrent();
 					}, std::move(Host));
-				Rows.Add(Owner, Binding, Value, [Control](const FReferenceDisplay& State) { Control->Display(State); });
+				Track([Control](const FReferenceDisplay& State) { Control->Display(State); });
 				return Control;
 			}
-			else
+			else if constexpr (std::is_same_v<T, FEnumPropertyEdit>)
 			{
 				std::vector<std::string> Labels;
 				for (const auto& Option : Binding->GetOptions()) Labels.push_back(Option.Label);
@@ -397,9 +456,10 @@ namespace Durin::LevelEditor
 					else Control->SetSelection({}, Binding->Display(Current));
 				};
 				Display(*Value);
-				Rows.Add(Owner, Binding, Value, std::move(Display));
+				Track(std::move(Display));
 				return Control;
 			}
+			return {};
 		}, Row.Binding);
 	}
 
@@ -449,10 +509,11 @@ namespace Durin::LevelEditor
 			Form->AddChild(Picker);
 		}
 		auto* Target = Selection.InspectedObject();
-		if (!Target || Selection.bReadOnly)
+		if (!Target) return;
+		if (Selection.bReadOnly)
 		{
+			Form->DisableHistory();
 			Form->AddChild(std::make_shared<MLabel>("Read only", &FMonaStyles::Caption));
-			return;
 		}
 		DetailsLayout.emplace(Editor);
 		DetailsLayout->ApplyRegisteredCustomizations(Target);
@@ -480,6 +541,13 @@ namespace Durin::LevelEditor
 		{
 			auto* Owner = Row.Owner.Get();
 			if (!Owner) continue;
+			const auto Handle = Row.GetHandle();
+			if (Handle && Handle->GetEditState() == EPropertyEditState::Hidden)
+			{
+				// Keep watching the condition even when its entire group is absent.
+				std::visit([&](const auto& Binding) { Rows.Add(*Owner, Binding, {}, [](const auto&) {}); }, Row.Binding);
+				continue;
+			}
 			size_t Common = 0;
 			while (Common < Branch.size() && Common < Row.Groups.size() && Path[Common + 1] == Row.Groups[Common].Id)
 				++Common;
@@ -506,19 +574,30 @@ namespace Durin::LevelEditor
 				Append(Section);
 				Branch.push_back(std::move(Section));
 			}
-			auto Control = MakeValueWidget(*Owner, Row);
+			std::shared_ptr<MButton> Reset;
+			auto Control = MakeValueWidget(*Owner, Row, Reset);
 			if (auto Reference = std::dynamic_pointer_cast<PropertyEditor::MObjectReference>(Control)) Results->References.push_back(Reference);
 			Results->Controls.push_back(Control);
-			Append(Control);
+			if (Reset)
+			{
+				auto Line = std::make_shared<MHorizontalBox>();
+				Line->AddChild(Control, FMonaBoxSize::Fill());
+				Line->AddChild(Reset);
+				Append(Line);
+			}
+			else Append(Control);
 		}
-		if (Fields.empty())
+		if (Results->Controls.empty())
 			Results->AddChild(std::make_shared<MLabel>(Filter.empty() ? "No supported properties." : "No matching properties.", &FMonaStyles::Caption));
-		else Results->AddChild(std::make_shared<MLabel>("Click to type or drag   ·   Esc to cancel", &FMonaStyles::Caption));
-		for (const auto& Command : {Commands.Undo, Commands.Redo})
-			Results->AddChild(MButton::Create(Command->Name, [Weak, Version, Command] {
-				if (auto Self = Weak.lock(); Self && Version == Self->Generation)
-					Self->Commands.Actions->TryExecuteAction(Command);
-			}));
+		else if (!Selection.bReadOnly) Results->AddChild(std::make_shared<MLabel>("Click to type or drag   ·   Esc to cancel", &FMonaStyles::Caption));
+		if (!Selection.bReadOnly)
+		{
+			for (const auto& Command : {Commands.Undo, Commands.Redo})
+				Results->AddChild(MButton::Create(Command->Name, [Weak, Version, Command] {
+					if (auto Self = Weak.lock(); Self && Version == Self->Generation && Self->IsCurrent())
+						Self->Commands.Actions->TryExecuteAction(Command);
+				}));
+		}
 		if (Form->Results) Form->RemoveChild(Form->Results);
 		Form->Results = Results;
 		Form->AddChild(Results, FMonaBoxSize::Fill());

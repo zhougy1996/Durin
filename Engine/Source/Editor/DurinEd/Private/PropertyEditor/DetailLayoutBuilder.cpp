@@ -2,6 +2,7 @@
 #include "Profiling/Profiling.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "PropertyEditor/PropertyHandleImpl.h"
+#include "PropertyEditor/StructPropertyChildren.h"
 #include "DObject/Class.h"
 
 #include "DObject/Property.h"
@@ -383,21 +384,28 @@ namespace Durin
 		return static_cast<uint32>(VisibleRows.size());
 	}
 
-	auto FDetailLayoutBuilder::IsRowVisible(const FRow& Row) const -> bool
+	auto FDetailLayoutBuilder::MatchesRow(const FRow& Row) const -> bool
 	{
 		const FCategory* Category = Row.Category;
-		if (IsCategoryHidden(Category ? std::string_view(Category->Name) : std::string_view{})) return false;
 		const auto* PropertyRow = std::get_if<FPropertyRow>(&Row.Content);
-		const bool bMatchesRow = SearchText.empty()
+		return SearchText.empty()
 			|| (Category && (MatchesSearch(Category->Name) || std::ranges::any_of(Category->Path,
 				[this](const FCategory* Ancestor) { return MatchesSearch(Ancestor->Label); })))
 			|| (PropertyRow ? MatchesPropertySearch(*PropertyRow, Row.SearchText) : MatchesSearch(Row.SearchText));
+	}
+
+	auto FDetailLayoutBuilder::IsRowVisible(const FRow& Row) const -> bool
+	{
+		if (IsCategoryHidden(Row.Category ? std::string_view(Row.Category->Name) : std::string_view{})) return false;
+		const bool bMatchesRow = MatchesRow(Row);
 		if (const auto* Child = std::get_if<FChildLayoutRow>(&Row.Content))
 		{
 			Child->Layout->SetSearchText(bMatchesRow ? std::string_view{} : SearchText);
 			return Child->Layout->GetVisibleRowCount() != 0;
 		}
 		if (bMatchesRow) return true;
+		if (const auto* Field = std::get_if<FPropertyRow>(&Row.Content))
+			return PropertyEditor::MatchesChildSearch(*Field->Property, SearchText);
 		const auto* Custom = std::get_if<FCustomRow>(&Row.Content);
 		return Custom && Custom->DynamicKeywords && MatchesSearch(Custom->DynamicKeywords());
 	}
@@ -442,7 +450,8 @@ namespace Durin
 				if (const auto* Field = std::get_if<FPropertyRow>(&Row->Content))
 				{
 					if (!Row->Category) Path.push_back({"General", "General"});
-					Visit({*Field->Object, *Field->Property, Field->ArrayIndex, Field->Options, Path});
+					const auto Filter = Layout.MatchesRow(*Row) ? std::string_view{} : std::string_view(Layout.SearchText);
+					Visit({*Field->Object, *Field->Property, Field->ArrayIndex, Field->Options, Path, Filter});
 				}
 				else if (const auto* Child = std::get_if<FChildLayoutRow>(&Row->Content))
 				{

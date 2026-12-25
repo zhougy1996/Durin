@@ -1,4 +1,5 @@
 #include "PropertyEditor/PropertyHandleImpl.h"
+#include "PropertyEditor/EditCondition.h"
 
 #include "PropertyEditor/PropertyValueDraft.h"
 #include "PropertyEditor/PropertyReference.h"
@@ -170,6 +171,41 @@ namespace Durin
 
 	auto FPropertyEditTarget::Validate() const -> std::expected<void, FPropertyEditPathError> { return ValidateTarget(*this); }
 
+	auto FPropertyEditTarget::GetEditState() const -> EPropertyEditState
+	{
+		using State = EPropertyEditState;
+		if (!Object || !MemberProperty || Path.empty()) return State::ReadOnly;
+		bool ReadOnly = false;
+		for (size_t Index = 0; Index < Path.size(); ++Index)
+		{
+			const auto* Field = Path[Index].Property;
+			if (!Field) return State::ReadOnly;
+			ReadOnly |= Field->HasAnyPropertyFlags(EPropertyFlags::ReadOnly);
+			static const FName EditCondition("EditCondition");
+			const std::string_view Condition = Field->GetMetaData(EditCondition);
+			if (Condition.empty()) continue;
+			const DStructBase* Type = Index == 0 ? static_cast<const DStructBase*>(Object->GetClass())
+				: Cast<DStruct>(Field->GetOwnerVariant().ToDObject());
+			if (!Type) return State::ReadOnly;
+			const void* Container = Object;
+			if (Index == 0 && Object->GetClass()->FindPropertyByName(Field->NamePrivate) != Field) return State::ReadOnly;
+			if (Index != 0)
+			{
+				auto Parent = *this;
+				Parent.Path.resize(Index + 1);
+				Parent.LeafProperty = Field;
+				FResolvedPropertyValue Value;
+				if (!ResolveReflectedPropertyValue(Parent, Value)) return State::ReadOnly;
+				Container = Value.Container;
+			}
+			const auto Enabled = PropertyEditor::EvaluateEditCondition(Condition, *Type, Container, *Field);
+			if (!Enabled) return State::ReadOnly;
+			if (!*Enabled)
+				return Field->GetMetaData("EditConditionHides") == "true" ? State::Hidden : State::ConditionDisabled;
+		}
+		return !ReadOnly && Object->CanEditChange(MemberProperty) ? State::Editable : State::ReadOnly;
+	}
+
 	auto FormatPropertyEditPathError(const FPropertyEditPathError& Error) -> std::string
 	{
 		if (Error.SnapshotCause) return ToString(*Error.SnapshotCause);
@@ -326,6 +362,7 @@ namespace Durin
 
 	auto FPropertyEditTarget::ResolveArrayRow() -> bool
 	{
+		if (IsArrayCurrent && !IsArrayCurrent()) return false;
 		if (!MatchesRow) return true;
 		if (!Object || !MemberProperty || Path.size() < 2 || Path.front().Selector != EPropertyPathSelector::ArrayIndex
 			|| MemberProperty->GetKind() != DurinCodeGen::EPropertyGenFlags::Array) return false;
@@ -456,15 +493,22 @@ namespace Durin
 		return ChangeType == Other.ChangeType && IsSameMutationTarget(Other);
 	}
 
+	auto FPropertyValueDraft::SupportsCoordinateDraft(const FPropertyEditTarget& Target) -> bool
+	{
+		const auto* Property = Target.SnapshotProperty;
+		return Target.Object && Property && Property == Target.MemberProperty && Target.SnapshotContainer == Target.Object
+			&& Target.Path.size() == 2 && !Property->HasValueAccessors()
+			&& Target.Path.front().Selector == EPropertyPathSelector::None
+			&& Target.Path.back().Selector == EPropertyPathSelector::None
+			&& Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Struct
+			&& static_cast<const FStructProperty*>(Property)->GetStruct() == Z_Construct_DStruct_FVector3()
+			&& Target.LeafProperty && Target.LeafProperty->GetOwnerVariant().ToDObject() == Z_Construct_DStruct_FVector3();
+	}
+
 	FPropertyValueDraft::FPropertyValueDraft(const FPropertyEditTarget& Target, const FVector3& Coordinates)
 		: Property(Target.SnapshotProperty), ArrayIndex(Target.SnapshotArrayIndex)
 	{
-		if (!Target.Object || !Property || Property != Target.MemberProperty || Target.SnapshotContainer != Target.Object
-			|| Target.Path.size() != 2 || Property->HasValueAccessors()
-			|| Target.Path.front().Selector != EPropertyPathSelector::None
-			|| Target.Path.back().Selector != EPropertyPathSelector::None
-			|| Property->GetKind() != DurinCodeGen::EPropertyGenFlags::Struct
-			|| static_cast<const FStructProperty*>(Property)->GetStruct() != Z_Construct_DStruct_FVector3())
+		if (!SupportsCoordinateDraft(Target))
 		{
 			InitializationError = Reject(EPropertyValueDraftError::RootMismatch).error();
 			return;
@@ -495,6 +539,18 @@ namespace Durin
 				&& WriteTarget.Path.back().Selector == EPropertyPathSelector::MapKey))
 			return std::unexpected(FormatPropertyValueDraftError(LeafResult.error()));
 
+		// Root validation alone cannot see constraints on a nested field or array item.
+		if (bResolvedLeaf && DraftLeaf.Property != WriteTarget.SnapshotProperty)
+		{
+			if (auto Valid = ValidatePropertyEditValue(DraftLeaf.Property, DraftLeaf.Container, DraftLeaf.ArrayIndex); !Valid)
+				return std::unexpected(ToString(Valid.error()));
+		}
+		if (bResolvedLeaf && DraftLeaf.Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Object)
+		{
+			const auto* Field = static_cast<const FObjectProperty*>(DraftLeaf.Property);
+			if (!AcceptsObjectReference(*Field, Field->GetObjectPropertyValue(DraftLeaf.Container, DraftLeaf.ArrayIndex)))
+				return std::unexpected("Choose a PostProcess material or an instance of one.");
+		}
 		// Recheck catalog type at submission without loading or rewriting the authored path.
 		if (bResolvedLeaf && DraftLeaf.Property->GetKind() == DurinCodeGen::EPropertyGenFlags::SoftObject)
 		{
@@ -539,7 +595,7 @@ namespace Durin
 			Script->Reject("Property target is no longer writable.");
 			return std::unexpected("Script property publication lost target admission.");
 		}
-		if (!Object->CanEditChange(WriteTarget.MemberProperty))
+		if (WriteTarget.GetEditState() != EPropertyEditState::Editable)
 		{
 			constexpr auto ReadOnly = "The property is no longer editable.";
 			if (auto* Script = FScopedEditorScriptCall::Current()) Script->Reject(ReadOnly);
@@ -571,7 +627,8 @@ namespace Durin
 		}
 		// A hook may have changed a keyed container after the draft was resolved.
 		// Publishing that draft would overwrite the new rows or resurrect a removed one.
-		if (WriteTarget.MatchesRow || IsMapKeyTarget(WriteTarget))
+		if (WriteTarget.MatchesRow || WriteTarget.IsArrayCurrent || IsMapKeyTarget(WriteTarget)
+			|| WriteTarget.LeafProperty->GetKind() == DurinCodeGen::EPropertyGenFlags::Array)
 		{
 			FPropertyValueSnapshotPayload Current;
 			if (auto Result = CaptureTargetValue(WriteTarget, Current); !Result)

@@ -4,7 +4,8 @@
 #include "Panels/MonaDetails.h"
 #include "Viewport/TransformGizmoStateTarget.h"
 #include "Viewport/TransformProxy.h"
-#include "PropertyEditor/ComponentNumberEdit.h"
+#include "PropertyEditor/DetailLayoutBuilder.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
 #include "PropertyEditor/NumericPropertyEdit.h"
 #include "PropertyEditor/PropertyHandle.h"
 #include "PropertyEditor/MObjectReference.h"
@@ -14,6 +15,7 @@
 #include "Editor/EditorTransactionTestSupport.h"
 #include "LevelEditorModeTestHost.h"
 #include "Components/CameraComponent.h"
+#include "Components/DirectionalLightComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Texture/TextureCube.h"
 #include "Components/VolumetricCloudComponent.h"
@@ -55,6 +57,14 @@ namespace
 			{[&] { EXPECT_TRUE(History.Redo()); }, [&] { return History.CanRedo(); }});
 	}
 
+	auto BuildComponentPropertyRows(DSceneComponent& Component) -> std::vector<PropertyEditor::FRetainedPropertyRow>
+	{
+		FDetailLayoutBuilder Layout;
+		Layout.ApplyRegisteredCustomizations(&Component);
+		Layout.AddDefaultProperties(&Component, false);
+		return PropertyEditor::BuildVisiblePropertyRows(Layout);
+	}
+
 	auto TabToField(FMonaWidgetRoot& Root) -> bool
 	{
 		const auto Start = Root.GetFocus();
@@ -62,7 +72,8 @@ namespace
 		{
 			if (!Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab})) return false;
 			const auto Focus = Root.GetFocus();
-			if (!Focus || (Focus->GetName() != FName("DetailsGroup") && Focus->GetName() != FName("ReferenceActions"))) return true;
+			if (!Focus || (Focus->GetName() != FName("DetailsGroup") && Focus->GetName() != FName("ReferenceActions")
+				&& Focus->GetName() != FName("ResetToDefault"))) return true;
 		} while (Root.GetFocus() != Start);
 		return false;
 	}
@@ -244,6 +255,10 @@ TEST(FDetailsPanelTargetingTests, RetainedPickerRevalidatesOwnershipAndHandoffWi
 	Refresh();
 	ASSERT_TRUE(Key(EKey::Tab));
 	ASSERT_TRUE(std::dynamic_pointer_cast<MComboBox>(Root.GetFocus()));
+	auto InspectMenu = Root.GetFocus();
+	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
+	ASSERT_TRUE(Root.SetFocus(InspectMenu));
 	for (int Y = 0; Y < 480; ++Y) EXPECT_FALSE(PickNumber(Root, {30, float(Y)}));
 	ASSERT_TRUE(ChooseNext());
 	EXPECT_EQ(Inspect(), Actor);
@@ -271,30 +286,32 @@ TEST(FDetailsPanelTargetingTests, RetainedRefreshScopesPendingChangesAndFallsBac
 	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
 	TStrongObjectPtr<DCameraComponent> Other(NewObject<DCameraComponent>());
 	FRetainedPropertyRefresh Rows;
-	std::weak_ptr<FComponentNumberEdit> LastBinding;
+	std::weak_ptr<FNumericPropertyEdit> LastBinding;
 	double X = 0, Y = 0, Z = 0, OtherX = 0;
 	int Published = 0;
-	auto Add = [&](DCameraComponent& Owner, EComponentNumber Field, double& Output) {
-		auto Binding = std::make_shared<FComponentNumberEdit>(Owner, Field);
+	auto Add = [&](DCameraComponent& Owner, FName Field, double& Output) {
+		auto Binding = FNumericPropertyEdit::BindScalar(MakePropertyHandle(Owner, "RelativeLocation")->GetChildHandle(Field));
+		ASSERT_TRUE(Binding);
 		LastBinding = Binding;
 		Rows.Add(Owner, Binding, Output, [&](double Value) { Output = Value; ++Published; });
 	};
-	Add(*Camera.Get(), EComponentNumber::X, X);
-	Add(*Camera.Get(), EComponentNumber::Y, Y);
-	Add(*Camera.Get(), EComponentNumber::Z, Z);
-	Add(*Other.Get(), EComponentNumber::X, OtherX);
+	Add(*Camera.Get(), "x", X);
+	Add(*Camera.Get(), "y", Y);
+	Add(*Camera.Get(), "z", Z);
+	Add(*Other.Get(), "x", OtherX);
 	// Silent changes make any unintended sibling or cross-object refresh observable.
 	Camera->SetRelativeLocation({1, 2, 3});
 	Other->SetRelativeLocation({4, 0, 0});
-	auto Member = FComponentNumberEdit(*Camera.Get(), EComponentNumber::X).GetMemberProperty();
-	auto Mark = [&](EComponentNumber Field, EPropertyChangeType::Type Type = EPropertyChangeType::Interactive) {
-		FComponentNumberEdit Binding(*Camera.Get(), Field);
-		const FPropertyPathSegment Path[] = {{Member}, {Binding.GetLeaf()}};
-		Rows.Invalidate(*Camera.Get(), {Member, Binding.GetLeaf(), Path, Type});
+	auto Location = MakePropertyHandle(*Camera.Get(), "RelativeLocation");
+	auto Member = Location->GetProperty();
+	auto Mark = [&](FName Field, EPropertyChangeType::Type Type = EPropertyChangeType::Interactive) {
+		auto* Leaf = Location->GetChildHandle(Field)->GetProperty();
+		const FPropertyPathSegment Path[] = {{Member}, {Leaf}};
+		Rows.Invalidate(*Camera.Get(), {Member, Leaf, Path, Type});
 	};
-	Mark(EComponentNumber::X);
-	Mark(EComponentNumber::X);
-	Mark(EComponentNumber::Z);
+	Mark("x");
+	Mark("x");
+	Mark("z");
 	ASSERT_TRUE(Rows.Refresh());
 	EXPECT_EQ(Published, 2);
 	EXPECT_EQ(X, 1);
@@ -311,24 +328,24 @@ TEST(FDetailsPanelTargetingTests, RetainedRefreshScopesPendingChangesAndFallsBac
 	EXPECT_EQ(Y, 6);
 	EXPECT_EQ(Z, 7);
 	EXPECT_EQ(OtherX, 0);
-	Mark(EComponentNumber::X);
-	Mark(EComponentNumber::X, EPropertyChangeType::ArrayRemove);
+	Mark("x");
+	Mark("x", EPropertyChangeType::ArrayRemove);
 	ASSERT_TRUE(Rows.Refresh());
 	EXPECT_EQ(OtherX, 4);
 	Other->SetRelativeLocation({8, 0, 0});
 	Rows.Invalidate(*Camera.Get(), {});
-	Mark(EComponentNumber::X);
+	Mark("x");
 	ASSERT_TRUE(Rows.Refresh());
 	EXPECT_EQ(OtherX, 8);
 	const int Before = Published;
 	ASSERT_TRUE(Rows.Refresh(Camera.Get()));
 	EXPECT_EQ(Published, Before);
 	Camera->SetRelativeLocation({5, 9, 7});
-	Mark(EComponentNumber::X);
+	Mark("x");
 	ASSERT_TRUE(Rows.Refresh(Camera.Get()));
 	EXPECT_EQ(Published, Before + 2);
 	EXPECT_EQ(Y, 9);
-	Mark(EComponentNumber::X);
+	Mark("x");
 	EXPECT_FALSE(LastBinding.expired());
 	Rows.Clear();
 	EXPECT_TRUE(LastBinding.expired());
@@ -539,6 +556,149 @@ TEST(FDetailsPanelTargetingTests, ObjectReferenceUsesTypedHandleAndClearRespects
 	EXPECT_EQ(Context.GetPrimarySelectedActor(), Other);
 	EXPECT_EQ(Sky->GetTextureCube(), Second.Get());
 	EXPECT_EQ(History->GetQueueLength(), 3u);
+	ASSERT_TRUE(It->GetHandle()->CanResetToDefault());
+	ASSERT_TRUE(It->GetHandle()->ResetToDefault().value_or(false));
+	EXPECT_FALSE(Sky->GetTextureCube());
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Sky->GetTextureCube(), Second.Get());
+}
+
+TEST(FDetailsPanelTargetingTests, ConditionsGateWritesAndResetAtSubmission)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DDirectionalLightComponent> Light(NewObject<DDirectionalLightComponent>());
+	auto Index = MakePropertyHandle(*Light.Get(), "AtmosphereSunLightIndex");
+	auto Strength = MakePropertyHandle(*Light.Get(), "CloudShadowStrength");
+	EXPECT_EQ(Strength->GetEditState(), EPropertyEditState::Hidden);
+	auto Binding = FNumericPropertyEdit::BindScalar(Strength);
+	ASSERT_TRUE(Binding);
+	FRetainedPropertyRefresh Rows;
+	Rows.Add(*Light.Get(), Binding, {}, [](double) { ADD_FAILURE() << "Hidden field published a value"; });
+	EXPECT_TRUE(Rows.RefreshVisibleOwners());
+	EXPECT_EQ(Strength->SetValue(0.5f), FPropertyAccess::Fail);
+	Light->SetCastCloudShadows(true);
+	EXPECT_FALSE(Rows.RefreshVisibleOwners());
+	ASSERT_EQ(Strength->GetEditState(), EPropertyEditState::Editable);
+	EXPECT_FALSE(Strength->CanResetToDefault());
+	ASSERT_EQ(Strength->SetValue(0.5f), FPropertyAccess::Success);
+	ASSERT_TRUE(Strength->CanResetToDefault());
+	Rows.Clear();
+	Rows.Add(*Light.Get(), Binding, Binding->Read(), [](double) {});
+	Light->SetCastCloudShadows(false);
+	EXPECT_FALSE(Rows.RefreshVisibleOwners());
+	EXPECT_FALSE(Strength->CanResetToDefault());
+	EXPECT_FALSE(Strength->ResetToDefault().has_value());
+	Light->SetAtmosphereSunLight(false, 0);
+	EXPECT_EQ(Index->GetEditState(), EPropertyEditState::ConditionDisabled);
+	EXPECT_FALSE(Index->IsEditable());
+	EXPECT_EQ(Index->SetValue(1), FPropertyAccess::Fail);
+	Light->SetCastCloudShadows(true);
+	ASSERT_TRUE(Strength->ResetToDefault().value_or(false));
+	EXPECT_FALSE(Strength->ResetToDefault().value_or(true));
+	EXPECT_EQ(History->GetQueueLength(), 2u);
+	ASSERT_TRUE(History->Undo());
+	float Value = 0;
+	ASSERT_EQ(Strength->GetValue(Value), FPropertyAccess::Success);
+	EXPECT_EQ(Value, 0.5f);
+	ASSERT_TRUE(History->Redo());
+	ASSERT_EQ(Strength->GetValue(Value), FPropertyAccess::Success);
+	EXPECT_EQ(Value, 1.f);
+	auto Toggle = MakePropertyHandle(*Light.Get(), "bCastCloudShadows");
+	ASSERT_TRUE(Toggle->ResetToDefault().value_or(false));
+	EXPECT_EQ(Strength->GetEditState(), EPropertyEditState::Hidden);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Strength->GetEditState(), EPropertyEditState::Editable);
+}
+
+TEST(FDetailsPanelTargetingTests, ResetButtonRestoresOnlyTheSelectedComponentAxis)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	Tests::FTestEditorTransactorOwner History;
+	auto* World = NewObject<DWorld>(GetTransientPackage(), "ResetAxisWorld");
+	ASSERT_TRUE(World->InitWorld());
+	auto* Actor = World->GetPersistentLevel()->SpawnActor<ACameraActor>("Camera");
+	ASSERT_TRUE(Actor);
+	auto* Camera = Actor->GetCameraComponent();
+	ASSERT_TRUE(Camera);
+	const auto Initial = Camera->GetRelativeLocation();
+	Camera->SetRelativeLocation({42, 17, 3});
+	LevelEditor::FLevelEditorContext Context;
+	Context.SynchronizeWorld(World);
+	Tests::FLevelEditorModeTestHost Host(Context);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
+	Context.GetMutableSelectionSet().SelectComponent(Camera);
+	auto Commands = MakeDetailsHistoryCommands(*History.Get());
+	bool Allow = false;
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildVisiblePropertyRows, [&] { return Allow; }, Commands);
+	auto Window = std::make_shared<MWindow>();
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
+	ASSERT_TRUE(Root.SetContent(Window));
+	Details->Attach(Window, *History.Get());
+	Root.Update();
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab) && TabToField(Root));
+	auto X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+	ASSERT_TRUE(X);
+	ASSERT_DOUBLE_EQ(X->GetNumber(), 42);
+	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_EQ(Root.GetFocus()->GetName(), FName("ResetToDefault"));
+	ASSERT_TRUE(Key(EKey::Enter));
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	Allow = true;
+	ASSERT_TRUE(Key(EKey::Enter));
+	Details->Refresh();
+	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(Initial.x, 17, 3));
+	EXPECT_EQ(X->GetNumber(), Initial.x);
+	ASSERT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	Details->Refresh();
+	EXPECT_EQ(X->GetNumber(), 42);
+	ASSERT_TRUE(History->Redo());
+	Details->Refresh();
+	EXPECT_EQ(X->GetNumber(), Initial.x);
+	Details->Close();
+}
+
+TEST(FDetailsPanelTargetingTests, SkyRefreshConditionRechecksTheLiveOwnerBeforePublishing)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DSkyLightComponent> Sky(NewObject<DSkyLightComponent>());
+	TStrongObjectPtr<DSkyLightComponent> Other(NewObject<DSkyLightComponent>());
+	auto Interval = MakePropertyHandle(*Sky.Get(), "RefreshInterval");
+	auto OtherInterval = MakePropertyHandle(*Other.Get(), "RefreshInterval");
+	EXPECT_EQ(Interval->GetEditState(), EPropertyEditState::ConditionDisabled);
+	Sky->SetSource(ESkyLightSourceMode::CapturedSky, nullptr);
+	ASSERT_TRUE(Interval->IsEditable());
+	EXPECT_FALSE(OtherInterval->IsEditable());
+	ASSERT_EQ(Interval->SetValue(2.f), FPropertyAccess::Success);
+	ASSERT_TRUE(Interval->CanResetToDefault());
+	auto Automatic = MakePropertyHandle(*Sky.Get(), "bAutomaticRefresh");
+	ASSERT_EQ(Automatic->SetValue(false), FPropertyAccess::Success);
+	EXPECT_EQ(Interval->GetEditState(), EPropertyEditState::ConditionDisabled);
+	EXPECT_EQ(Interval->SetValue(3.f), FPropertyAccess::Fail);
+	EXPECT_FALSE(Interval->ResetToDefault().has_value());
+	EXPECT_EQ(History->GetQueueLength(), 2u);
+	auto Check = [&](float Expected, bool Enabled) {
+		float Value = 0;
+		ASSERT_EQ(Interval->GetValue(Value), FPropertyAccess::Success);
+		EXPECT_EQ(Value, Expected);
+		EXPECT_EQ(Interval->IsEditable(), Enabled);
+	};
+	Check(2.f, false);
+	ASSERT_TRUE(History->Undo());
+	Check(2.f, true);
+	ASSERT_TRUE(History->Undo());
+	Check(1.f, true);
+	ASSERT_TRUE(History->Redo());
+	Check(2.f, true);
+	ASSERT_TRUE(History->Redo());
+	Check(2.f, false);
 }
 
 TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistory)
@@ -641,15 +801,31 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	EXPECT_EQ(History->GetQueueLength(), 1u);
 	AllowEdit = true;
 	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down) && Key(EKey::Enter));
-	Details->Refresh();
+	// Each source mode transition changes the interval's permission and rebuilds the form.
+	auto RefreshMode = [&](bool IntervalEditable) -> bool {
+		Details->Refresh();
+		Root.Update();
+		if (!Root.SetFocus(nullptr) || !Key(EKey::Tab) || !Key(EKey::Tab)) return false;
+		Check.reset();
+		Combo.reset();
+		for (size_t I = 0; I < Fields.size(); ++I)
+		{
+			if (!TabToField(Root)) return false;
+			if (!Check) Check = std::dynamic_pointer_cast<MCheckBox>(Root.GetFocus());
+			Combo = std::dynamic_pointer_cast<MComboBox>(Root.GetFocus());
+			if (Combo) break;
+		}
+		return Check && Combo && MakePropertyHandle(*Sky, "RefreshInterval")->IsEditable() == IntervalEditable;
+	};
+	ASSERT_TRUE(RefreshMode(true));
 	EXPECT_EQ(Sky->GetSourceMode(), ESkyLightSourceMode::CapturedSky);
 	EXPECT_EQ(Combo->GetSelection(), 1u);
 	ASSERT_EQ(History->GetQueueLength(), 2u);
 	ASSERT_TRUE(History->Undo());
-	Details->Refresh();
+	ASSERT_TRUE(RefreshMode(false));
 	EXPECT_EQ(Combo->GetSelection(), 0u);
 	ASSERT_TRUE(History->Redo());
-	Details->Refresh();
+	ASSERT_TRUE(RefreshMode(true));
 	EXPECT_EQ(Combo->GetSelection(), 1u);
 	Sky->SetEnabled(true);
 	Details->Refresh();
@@ -1106,15 +1282,17 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	EXPECT_EQ(Y->GetNumber(), 0);
 	EXPECT_DOUBLE_EQ(X->GetNumber(), 0.1);
 	// A preview from a second editor must reach X through the notification alone.
-	PropertyEditor::FComponentNumberEdit External(*Camera, PropertyEditor::EComponentNumber::X);
+	auto External = PropertyEditor::FNumericPropertyEdit::BindScalar(
+		PropertyEditor::MakePropertyHandle(*Camera, "RelativeLocation")->GetChildHandle("x"));
+	ASSERT_TRUE(External);
 	std::string Error;
-	ASSERT_TRUE(External.Begin(Error)) << Error;
+	ASSERT_TRUE(External->Begin(Error)) << Error;
 	Y->SetNumber(42);
-	ASSERT_TRUE(External.Preview(3.25, Error)) << Error;
+	ASSERT_TRUE(External->Preview(3.25, Error)) << Error;
 	Details->Refresh();
 	EXPECT_DOUBLE_EQ(X->GetNumber(), 3.25);
 	EXPECT_EQ(Y->GetNumber(), 42);
-	ASSERT_TRUE(External.Finish(false, Error)) << Error;
+	ASSERT_TRUE(External->Finish(false, Error)) << Error;
 	Details->Refresh();
 	EXPECT_DOUBLE_EQ(X->GetNumber(), 0.1);
 	auto OtherView = PropertyEditor::MakePropertyHandle(*Camera, "RelativeLocation");
@@ -1128,9 +1306,10 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	}
 	EXPECT_EQ(History.Get()->GetQueueLength(), 1u);
 	// Shared category ordering can put other editable properties between location and projection.
-	const auto Fields = PropertyEditor::BuildComponentPropertyRows(*Camera);
-	auto Projection = PropertyEditor::FComponentNumberEdit(*Camera, PropertyEditor::EComponentNumber::FieldOfView);
-	const auto Field = std::ranges::find(Fields, Projection.GetMemberProperty(), &PropertyEditor::FRetainedPropertyRow::GetMemberProperty);
+	const auto Fields = BuildComponentPropertyRows(*Camera);
+	auto Projection = PropertyEditor::MakePropertyHandle(*Camera, "ProjectionSettings")->GetChildHandle("FieldOfViewDegrees");
+	ASSERT_TRUE(Projection);
+	const auto Field = std::ranges::find_if(Fields, [&](const auto& Row) { return Row.GetHandle()->GetProperty() == Projection->GetProperty(); });
 	ASSERT_NE(Field, Fields.end());
 	ASSERT_GE(Fields.size(), 4u);
 	for (auto It = Fields.begin() + 2; It <= Field; ++It)
@@ -1293,7 +1472,11 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 	Style.WindowPadding = Style.ItemSpacing = {0, 0};
 	Style.WindowBorderSize = 0;
 
-	const auto Fields = BuildCustomComponentRows(*Camera);
+	auto Fields = BuildComponentPropertyRows(*Camera);
+	std::erase_if(Fields, [](const auto& Row) {
+		return Row.GetMemberProperty()->NamePrivate != FName("RelativeLocation")
+			&& Row.GetHandle()->GetProperty()->NamePrivate != FName("FieldOfViewDegrees");
+	});
 	ASSERT_EQ(Fields.size(), 4u);
 	std::array<std::shared_ptr<FNumericPropertyEdit>, 4> Numbers;
 	for (size_t I = 0; I < Fields.size(); ++I)

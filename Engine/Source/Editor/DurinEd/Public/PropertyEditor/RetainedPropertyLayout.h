@@ -15,17 +15,17 @@ namespace Durin::PropertyEditor
 	{
 	public:
 		TDiscretePropertyEdit(std::shared_ptr<IPropertyHandle> InHandle, const FProperty& Field)
-			: Handle(std::move(InHandle)), Member(&Field) {}
-		auto GetMemberProperty() const -> const FProperty* { return Member; }
-		auto GetLeaf() const -> const FProperty* { return Member; }
-		auto IsEditable(const DObject* = nullptr) const -> bool { return Handle->IsEditable(); }
+			: Handle(std::move(InHandle)), Leaf(&Field) {}
+		auto GetMemberProperty() const -> const FProperty* { return Handle->GetMemberProperty(); }
+		auto GetLeaf() const -> const FProperty* { return Leaf; }
+		auto GetHandle() const -> const std::shared_ptr<IPropertyHandle>& { return Handle; }
+		auto IsEditable() const -> bool { return Handle->IsEditable(); }
 		auto Read() const -> std::optional<T>
 		{
 			T Value;
 			if (Handle->GetValue(Value) == FPropertyAccess::Success) return Value;
 			return {};
 		}
-		auto ReadLive(const DObject&, T) const -> std::optional<T> { return Read(); }
 		auto Submit(T Proposal, std::string& Error) -> bool
 		{
 			if (Handle->SetValue(Proposal) == FPropertyAccess::Success) return true;
@@ -35,10 +35,11 @@ namespace Durin::PropertyEditor
 
 	private:
 		std::shared_ptr<IPropertyHandle> Handle;
-		const FProperty* Member;
+		const FProperty* Leaf;
 	};
 
 	using FBoolPropertyEdit = TDiscretePropertyEdit<bool>;
+	using FNamePropertyEdit = TDiscretePropertyEdit<FName>;
 
 	using FReferenceValue = std::variant<FObjectKey, FSoftObjectPath, FWeakObjectPtr>;
 
@@ -56,18 +57,18 @@ namespace Durin::PropertyEditor
 	{
 	public:
 		FObjectPropertyEdit(std::shared_ptr<IPropertyHandle> InHandle, const FProperty& Field)
-			: Handle(std::move(InHandle)), Member(&Field) {}
-		auto GetMemberProperty() const -> const FProperty* { return Member; }
-		auto GetLeaf() const -> const FProperty* { return Member; }
-		auto IsEditable(const DObject* = nullptr) const -> bool { return Handle->IsEditable(); }
+			: Handle(std::move(InHandle)), Leaf(&Field) {}
+		auto GetMemberProperty() const -> const FProperty* { return Handle->GetMemberProperty(); }
+		auto GetLeaf() const -> const FProperty* { return Leaf; }
+		auto GetHandle() const -> const std::shared_ptr<IPropertyHandle>& { return Handle; }
+		auto IsEditable() const -> bool { return Handle->IsEditable(); }
 		DURINED_API auto Read() const -> std::optional<FReferenceDisplay>;
-		auto ReadLive(const DObject&, const FReferenceDisplay&) const -> std::optional<FReferenceDisplay> { return Read(); }
 		DURINED_API auto Submit(const FReferenceValue& Value, std::string& Error) -> bool;
 		DURINED_API auto Load(std::string& Error) const -> bool;
 
 	private:
 		std::shared_ptr<IPropertyHandle> Handle;
-		const FProperty* Member;
+		const FProperty* Leaf;
 	};
 
 	class FEnumPropertyEdit final : public TDiscretePropertyEdit<FPropertyEnumValue>
@@ -87,16 +88,49 @@ namespace Durin::PropertyEditor
 		std::vector<FOption> Options;
 	};
 
+	// A count row or one indexed set of actions, bound to a single layout generation.
+	class FArrayPropertyEdit
+	{
+	public:
+		FArrayPropertyEdit(std::shared_ptr<IPropertyHandle> InHandle, std::shared_ptr<IPropertyHandleArray> InArray,
+			uint64 InCount, std::optional<uint64> InIndex = {})
+			: Handle(std::move(InHandle)), Array(std::move(InArray)), Count(InCount), Index(InIndex), Revision(Array->GetRevision()) {}
+		auto GetMemberProperty() const -> const FProperty* { return Handle->GetMemberProperty(); }
+		auto GetLeaf() const -> const FProperty* { return Handle->GetProperty(); }
+		auto GetHandle() const -> const std::shared_ptr<IPropertyHandle>& { return Handle; }
+		auto IsEditable() const -> bool { return Handle->IsEditable() && Read().has_value(); }
+		auto Read() const -> std::optional<uint64>
+		{
+			if (Revision != Array->GetRevision() || Array->GetNumElements() != Count) return {};
+			return Count;
+		}
+		auto GetIndex() const -> std::optional<uint64> { return Index; }
+		enum class EAction { Add, Insert, Remove, Up, Down };
+		DURINED_API auto Submit(EAction Action, std::string& Error) -> bool;
+
+	private:
+		std::shared_ptr<IPropertyHandle> Handle;
+		std::shared_ptr<IPropertyHandleArray> Array;
+		uint64 Count;
+		std::optional<uint64> Index;
+		uint64 Revision;
+	};
+
 	struct FRetainedPropertyRow
 	{
 		using FBinding = std::variant<std::shared_ptr<FNumericPropertyEdit>, std::shared_ptr<FBoolPropertyEdit>,
-			std::shared_ptr<FEnumPropertyEdit>, std::shared_ptr<FObjectPropertyEdit>>;
+			std::shared_ptr<FEnumPropertyEdit>, std::shared_ptr<FObjectPropertyEdit>,
+			std::shared_ptr<FNamePropertyEdit>, std::shared_ptr<FArrayPropertyEdit>>;
 		DURINED_API FRetainedPropertyRow(std::string_view InGroup, std::string_view InLabel, FBinding InBinding);
 		auto GetMemberProperty() const -> const FProperty*
 		{
 			return std::visit([](const auto& Edit) { return Edit->GetMemberProperty(); }, Binding);
 		}
 		DURINED_API auto GroupPath() const -> std::string;
+		auto GetHandle() const -> std::shared_ptr<IPropertyHandle>
+		{
+			return std::visit([](const auto& Edit) { return Edit->GetHandle(); }, Binding);
+		}
 		std::vector<FDetailGroup> Groups;
 		std::string Label;
 		std::string ToolTip;
@@ -120,18 +154,21 @@ namespace Durin::PropertyEditor
 		template<typename TBinding, typename TPublish>
 		auto Add(DObject& Owner, const std::shared_ptr<TBinding>& Binding, decltype(Binding->Read()) Initial, TPublish Publish) -> void
 		{
-			auto Update = [Binding, Last = Initial, Editable = Binding->IsEditable(), Publish = std::move(Publish)]
-				(const DObject* LiveOwner, bool Force) mutable {
-				const auto Value = !Force && Last ? Binding->ReadLive(*LiveOwner, *Last) : Binding->Read();
+			const auto& Handle = Binding->GetHandle();
+			const auto State = Handle ? Handle->GetEditState() : EPropertyEditState::ReadOnly;
+			auto Update = [Binding, Last = Initial, State, Publish = std::move(Publish)]
+				(bool Force) mutable {
+				if (const auto& Handle = Binding->GetHandle(); Handle && Handle->GetEditState() != State) return false;
+				if (State == EPropertyEditState::Hidden) return true;
+				const auto Value = Binding->Read();
 				if (Value.has_value() != Last.has_value()) return false;
 				if (!Value) return true;
-				if (Binding->IsEditable(LiveOwner) != Editable) return false;
 				if (!Force && Value == Last) return true;
 				Last = Value;
 				Publish(*Value);
 				return true;
 			};
-			ByOwner.emplace(FObjectKey(&Owner), FRow{Binding->GetMemberProperty(), Binding->GetLeaf(), std::move(Update)});
+			ByOwner.emplace(FObjectKey(&Owner), FRow{Binding->GetMemberProperty(), Handle ? Handle->GetStorageProperty() : Binding->GetLeaf(), std::move(Update)});
 		}
 		DURINED_API auto Invalidate(DObject& Owner, const FPropertyChangedEvent& Event) -> void;
 		auto InvalidateAll() -> void { bAll = true; }
@@ -146,7 +183,7 @@ namespace Durin::PropertyEditor
 		{
 			const FProperty* Member;
 			const FProperty* Leaf;
-			std::function<bool(const DObject*, bool)> Update;
+			std::function<bool(bool)> Update;
 			bool bDirty = false;
 		};
 		std::unordered_multimap<FObjectKey, FRow, FObjectKeyHash> ByOwner;

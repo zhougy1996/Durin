@@ -41,7 +41,8 @@ namespace Durin::LevelEditor
 
 	private:
 		using FBinding = PropertyEditor::FNumericPropertyEdit;
-		auto MakeValueWidget(DObject& Owner, const PropertyEditor::FRetainedPropertyRow& Row) -> std::shared_ptr<MWidget>;
+		auto MakeValueWidget(DObject& Owner, const PropertyEditor::FRetainedPropertyRow& Row,
+			std::shared_ptr<MButton>& OutReset) -> std::shared_ptr<MWidget>;
 		auto Selected() const -> DetailsPanelTargeting::FTarget;
 		auto MatchesComponents() const -> bool;
 		auto ChooseComponent(size_t Index) -> void;

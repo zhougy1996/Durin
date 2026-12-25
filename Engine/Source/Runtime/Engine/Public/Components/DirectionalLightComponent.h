@@ -54,16 +54,16 @@ namespace Durin
 		DPROPERTY(Edit, Category = "Atmosphere")
 		bool bAtmosphereSunLight = true;
 
-		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1")
+		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1", MetaData = "EditCondition=bAtmosphereSunLight")
 		int32 AtmosphereSunLightIndex = 0;
 
 		DPROPERTY(Edit, Category = "Atmosphere")
 		bool bCastCloudShadows = false;
 
-		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1")
+		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1", MetaData = "EditCondition=bCastCloudShadows;EditConditionHides")
 		float CloudShadowStrength = 1.0f;
 
-		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1")
+		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1", MetaData = "EditCondition=bCastCloudShadows;EditConditionHides")
 		float CloudShadowOnSurfaceStrength = 1.0f;
 
 		DPROPERTY(Edit, Category = "Shadows")

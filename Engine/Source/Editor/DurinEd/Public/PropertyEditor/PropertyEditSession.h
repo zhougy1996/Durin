@@ -48,7 +48,6 @@ namespace Durin::PropertyEditor
 
 	private:
 		friend class ::Durin::FPropertyView;
-		friend class FComponentNumberEdit;
 		static constexpr auto InteractiveFlags = EPropertyValueSetFlags::InteractiveChange | EPropertyValueSetFlags::NotTransactable;
 		static auto Accepted(EFinishResult Result) -> bool
 		{ return Result == EFinishResult::Closed || Result == EFinishResult::Deferred; }

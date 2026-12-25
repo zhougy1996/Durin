@@ -247,7 +247,7 @@ namespace Durin::Math
 
 	[[nodiscard]] FORCEINLINE auto MakeQuaternionFromEulerRadians(const FVector3& Radians) -> FQuat
 	{
-		return glm::quat(Radians);
+		return FQuat(Radians);
 	}
 
 	[[nodiscard]] FORCEINLINE auto MakeQuaternionFromEulerDegrees(const FVector3& Degrees) -> FQuat
@@ -257,6 +257,13 @@ namespace Durin::Math
 
 	[[nodiscard]] FORCEINLINE auto QuaternionToEulerRadians(const FQuat& Rotation) -> FVector3
 	{
+		// At either pitch pole only the combined roll/yaw is observable. For a unit
+		// quaternion choose yaw zero instead of extracting two angles from roundoff.
+		const auto& Q = Rotation;
+		const double CosPitch = std::hypot(1 - 2 * (Q.y * Q.y + Q.z * Q.z), 2 * (Q.x * Q.y + Q.w * Q.z));
+		if (CosPitch < 1.e-12)
+			return {std::remainder(2 * std::atan2(Q.x, Q.w), TwoPi<double>()),
+				std::copysign(HalfPi<double>(), Q.w * Q.y - Q.z * Q.x), 0.};
 		return glm::eulerAngles(Rotation);
 	}
 

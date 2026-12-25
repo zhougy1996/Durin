@@ -244,12 +244,20 @@ backend and is not part of reflected type identity or serialized schema.
 The operation tables advertise individual capabilities instead of
 assuming every container can perform every operation. Consumers request and
 check only what they need: count and const/mutable traversal, indexed Array
-element access, resizing, Map lookup/insertion/removal/key rename, and detached
+element access, resizing, moving, Map lookup/insertion/removal/key rename, and detached
 construction plus transactional commit. Missing capability slots return a
 typed `EContainerOpResult`; a property is never treated as empty and a mutation
 is never silently skipped. Map traversal is single-pass and callback-scoped.
 There is no indexed Map API, no persistent iterator identity, and no permission
 to retain entry pointers across structural mutation.
+
+Container operation table version 5 adds the optional Array `MoveElement`
+callback. Both indices must refer to existing items. The destination is the
+final index and intervening items keep their relative order. The vector
+adapter moves elements in place when move construction and assignment
+cannot throw. For other copyable elements it builds a reordered copy and
+swaps it in after success. This changes the in-process table layout.
+The serialized array representation stays unchanged.
 
 Array/Map tables also advertise optional `CopyConstruct` and `CopyAssign`
 callbacks. Generated properties install these callbacks into the ordinary

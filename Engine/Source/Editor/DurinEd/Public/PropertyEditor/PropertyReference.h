@@ -8,6 +8,8 @@ namespace Durin
 {
 	class DObject;
 	class DClass;
+	class FProperty;
+	DURINED_API auto AcceptsObjectReference(const FProperty& Field, DObject* Value) -> bool;
 	class FSoftObjectPtr;
 	class FWeakObjectPtr;
 	class FSoftObjectProperty;

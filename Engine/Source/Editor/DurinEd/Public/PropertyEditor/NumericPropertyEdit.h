@@ -21,13 +21,12 @@ namespace Durin::PropertyEditor
 		DURINED_API virtual ~FNumericPropertyEdit();
 		DURINED_API auto GetParameters() const -> FNumericPropertyParams;
 		DURINED_API virtual auto Read() const -> std::optional<double>;
-		DURINED_API virtual auto ReadLive(const DObject& Owner, double Previous) const -> std::optional<double>;
 		DURINED_API auto Begin(std::string& Error) -> bool;
 		DURINED_API auto Preview(double Proposal, std::string& Error) -> bool;
 		DURINED_API auto PreviewSlider(double Proposal, std::string& Error) -> bool;
 		DURINED_API auto Finish(bool bCommit, std::string& Error) -> bool;
-		// During passive refresh the form already resolved the live owner.
-		DURINED_API virtual auto IsEditable(const DObject* LiveOwner = nullptr) const -> bool;
+		auto GetHandle() const -> const std::shared_ptr<IPropertyHandle>& { return Handle; }
+		auto IsEditable() const -> bool { return Handle && Handle->IsEditable(); }
 		auto IsActive() const -> bool { return Session.IsActive(); }
 		auto IsInteger() const -> bool { return Storage == EStorage::Int32; }
 		auto GetLeaf() const -> const FProperty* { return Leaf; }

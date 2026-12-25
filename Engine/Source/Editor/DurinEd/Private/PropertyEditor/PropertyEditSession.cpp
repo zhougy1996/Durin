@@ -103,6 +103,7 @@ namespace Durin::PropertyEditor
 		const auto Target = Handle->ResolveTarget();
 		if (!Target.Object && Target.MemberProperty) return Report(OutError, "The reflected-property edit target is no longer live.");
 		if (const auto Valid = Target.Validate(); !Valid) return Report(OutError, FormatPropertyEditPathError(Valid.error()));
+		if (Target.GetEditState() != EPropertyEditState::Editable) return Report(OutError, "The property is not editable.");
 		TStrongObjectPtr<DObject> TargetOwner(Target.Object);
 		if (!TargetOwner) return Report(OutError, "The reflected-property edit target is no longer live.");
 		if (GEditor && GEditor->IsShutdownRequested()) return Report(OutError, "The editor is shutting down.");
@@ -210,7 +211,7 @@ namespace Durin::PropertyEditor
 			Report(OutError, "The property edit target is unavailable.");
 			Status = EFinishResult::Failed;
 		}
-		else if (!TargetOwner->CanEditChange(Target.MemberProperty))
+		else if (Target.GetEditState() != EPropertyEditState::Editable)
 		{
 			Report(OutError, "The property is no longer editable.");
 			Status = EFinishResult::NoLongerEditable;

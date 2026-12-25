@@ -110,6 +110,26 @@ TEST(FMathFacadeTests, UsesExplicitAngleUnitsAndQuaternionSignEquivalence)
 		QuarterTurn * Durin::Math::Inverse(QuarterTurn), Durin::FQuatConstants::Identity));
 }
 
+TEST(FMathFacadeTests, EulerConversionsPreserveDoublePrecisionAndPoleOrientation)
+{
+	using namespace Durin;
+	const FVector3 Input(13.125, -17.5, 32.25);
+	const auto Rotation = Math::MakeQuaternionFromEulerDegrees(Input);
+	EXPECT_NEAR(Math::LengthSquared(Rotation), 1., 1.e-14);
+	EXPECT_LT(Math::LengthSquared(Math::QuaternionToEulerDegrees(Rotation) - Input), 1.e-22);
+	for (double Pitch : {-90., 90.})
+	{
+		const auto Pole = Math::MakeQuaternionFromEulerDegrees({37., Pitch, 93.});
+		for (const auto& Q : {Pole, -Pole})
+		{
+			const auto Angles = Math::QuaternionToEulerDegrees(Q);
+			EXPECT_NEAR(Angles.y, Pitch, 1.e-10);
+			EXPECT_EQ(Angles.z, 0.);
+			EXPECT_TRUE(Math::AreRotationsEquivalent(Q, Math::MakeQuaternionFromEulerDegrees(Angles), 1.e-14));
+		}
+	}
+}
+
 TEST(FMathFacadeTests, PreservesColumnMajorTransformOrder)
 {
 	Durin::FMatrix Matrix(1.0);

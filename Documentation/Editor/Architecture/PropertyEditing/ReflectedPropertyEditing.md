@@ -64,7 +64,8 @@ they never overwrite a primitive component's independent `bVisible` state.
 
 `FPropertyChangedEvent::ChangeType` reports `ValueSet` for assignment, including
 a map key rename. Container insertions and removals use `ArrayAdd` and
-`ArrayRemove` for both arrays and maps. Interactive scalar writes report
+`ArrayRemove` for both arrays and maps. Reordering reports `ArrayMove` on
+the array itself. Interactive scalar writes report
 `Interactive`; interactive structural writes combine that bit with the container
 operation. `Origin` identifies direct editing, Undo, or Redo.
 
@@ -235,7 +236,9 @@ Outside an update, finishing during a protected transaction operation is invalid
 
 ## Retained Property Rows
 
-DurinEd's [BuildRetainedPropertyRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/RetainedPropertyLayout.cpp) walks inherited fields once per form build, base first. It accepts direct Edit bool, enum, float, double, int32 and hard, soft or weak object members. It skips arrays and accessor-backed values. Both persistent and transient weak references with Edit support inspection, assignment and clearing. Other transient fields stay hidden. Explicit rows precede default rows and claim their reflected members. Each remaining handle must resolve to the enumerated member. Labels can repeat.
+DurinEd's [BuildRetainedPropertyRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/RetainedPropertyLayout.cpp) walks inherited fields once per form build, base first. It binds bool, enum, name, float, double, int32 and hard, soft or weak object fields directly, inside editable structs or in dynamic arrays. It skips fixed arrays and arbitrary accessors. Intrinsic vector axes use reflected accessors. Both persistent and transient weak references with Edit support inspection, assignment and clearing. Other transient fields stay hidden. Explicit rows precede default rows and claim their reflected members. Each remaining handle must resolve to the enumerated member. Labels can repeat.
+
+[Struct traversal](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/StructPropertyChildren.h) requires complete field descriptors. Follow editable children and the intrinsic fields of transforms, vectors and linear colors. For a quaternion use its [angle children](#quaternion-editing). A matching group admits its subtree. A matching leaf keeps its ancestors. Resolve each path with `GetChildHandle` so reset, validation and history retain the root member and the selected leaf.
 
 Group by full category path in first-seen order and retain reflection order within each group. Empty categories use General. Retain the tooltip and use DisplayName with a fallback to the reflected name. The layout carries no controls or draw callbacks.
 
@@ -245,7 +248,28 @@ Each [retained row](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEdit
 
 Boolean activation, enum selection and reference assignment each use one typed handle write. Hard references use `FObjectKey`, soft references use the authored `FSoftObjectPath` and weak references use `FWeakObjectPtr`. Clear submits the empty value of the same type. Direct weak snapshots compare the stored keys so clearing an expired reference is observable. Ordinary object comparison still treats two unresolved weak values as equal. Undo can restore a weak target only while it remains available. Preserve owner validation and any enclosing transaction. Selection highlights and dismissed choices do not publish. Register each binding under its owner in `FRetainedPropertyRefresh`. Notifications identify pending rows and history replay requests a full read. For silent writes, sample the specified live owner in a single-object form or call `RefreshVisibleOwners` on a validated aggregate layout. An expired owner requires rebuilding the results. Display callbacks must stay passive. Clear the registry before discarding the form. No immediate property view participates in this lifecycle.
 
-Bindings separate typed reads from edit permission. A locked field can display its current value. Keep unsuccessful reads subscribed so recovery can replace the unavailable label. During passive sampling the resolved owner checks CanEditChange even for unchanged values. A change in availability or permission requests a rebuild after traversal. The write path still checks the handle.
+Bindings separate typed reads from edit permission. A locked field can display its current value. Keep unsuccessful reads subscribed so recovery can replace the unavailable label. Passive sampling checks the edit state even for unchanged values. Hidden rows keep watching their conditions. A change in availability or permission requests a rebuild after traversal.
+
+## Quaternion editing
+
+Use `GetValue(FQuat&)` and `SetValue(const FQuat&)` on a quaternion handle. Request `Roll`, `Pitch` and `Yaw` with `GetChildHandle` on the same parent to work in degrees. These double-valued children rotate about forward X, right Y and up Z respectively. The [editor projection](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/PropertyRotation.h) supplies the display fields, search terms and numeric metadata. Stored quaternion coefficients remain private to the value.
+
+`GetProperty()` describes the displayed field. Use `GetStorageProperty()` to match change notifications. Each angle writes the normalized quaternion through its [property handle](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/PropertyHandle.cpp). Validation, access checks and transaction snapshots use the real owner path. Reset changes only the chosen angle. Cancellation restores the quaternion captured at the start of the gesture.
+
+Sibling handles share the last accepted angles and a separate preview. An external orientation change or a new form can display a different equivalent representation. At pitch ±90° the [math conversion](../../../../Engine/Source/Runtime/Core/Public/Math/Operations.h) chooses zero yaw when deriving angles from storage. Assets store only the quaternion.
+
+## Edit conditions and defaults
+
+`FPropertyEditTarget::GetEditState` checks the reflected path, read-only flags and the owner's `CanEditChange`. The two property views, handle writes and session completion share this policy. Publication rechecks access after proposal callbacks. The [expression evaluator](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/EditCondition.cpp) caches parsed syntax by expression text and reads sibling fields from the current object or enclosing struct on every evaluation.
+
+- Use boolean fields, `true`, `false`, `!`, parentheses, `&&` and `||`. As in UE 5.8, negation binds first, comparisons next and both logical operators last. Equal-precedence operators associate to the right. Write parentheses for mixed logic. For example, `A && B || C` means `A && (B || C)`.
+- Compare booleans and same-type enums with `==` or `!=`. An enum field accepts another field of the same type or a named constant such as `ESkyLightSourceMode::CapturedSky`. The type may include its namespace. The sky light uses `MetaData = "EditCondition=bAutomaticRefresh && SourceMode == ESkyLightSourceMode::CapturedSky"` for its refresh interval.
+- Numeric fields and literals accept `==`, `!=`, `<`, `<=`, `>` and `>=`. Use decimal or scientific notation without type suffixes. Integral comparisons preserve all 64 bits. Non-finite operands are invalid.
+- A false condition keeps the value visible unless `EditConditionHides` is set. Both operands must be valid even when one decides the logical result. Missing fields, self references, unknown enumerators, incompatible types and unsupported syntax leave the row read-only. Conditions do not call functions or evaluate arithmetic.
+
+`IPropertyHandle::CanResetToDefault` compares the live leaf with the corresponding class default through `FDefaultObjectGraphMap`. Native components use the owning Actor's default subobject. Instance components use their own class defaults. A missing template or an unsupported comparison suppresses reset. The operation covers supported scalar and reference leaves through fixed member and struct paths. Dynamic containers and whole structs need separate reset policies.
+
+`ResetToDefault` resolves the target again, maps template references to live instances and submits a typed reference or a fresh draft of the live root. Restoring one coordinate preserves its siblings. The normal validation, notification and transaction paths handle the result. Unchanged values create no history.
 
 ## Retained Numeric Properties
 
@@ -290,7 +314,23 @@ Persistent changes outside history mark the package dirty. Reflected property ed
 
 ## Container Edits
 
-Arrays distinguish assignment, add, remove, and resize. Maps distinguish value
+Call `AsArray()` on a reflected dynamic array handle. The
+[array handle](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/PropertyHandleArray.cpp)
+resolves count and indexed children against the live object. Use
+`GetElement()` followed by `GetChildHandle()` for a field inside a record.
+Reacquire indexed children after an array mutation or replay of the owning
+member. Unannounced size changes also retire the current rows on refresh.
+Code that reorders storage directly must publish a structural notification.
+Use `BindArrayRow()` for custom workflows that follow a known record identity.
+
+`AddItem()`, `Insert()`, `DeleteItem()` and `MoveElementTo()` modify a detached
+draft and publish once through the same validation and transaction path as
+scalar writes. Insert moves a default tail into the requested slot. Deletion
+moves the item to the tail before shrinking. The move destination is the final
+index. A same-index move is a successful no-op. An unavailable operation or
+invalid index leaves the live array untouched.
+
+Maps distinguish value
 assignment, insertion, removal, and key rename. Structural operations preserve
 removed or resized-away values in their stable root snapshots. Key rename rejects
 collisions before notification. Draft insertion and traversal invalidation rules

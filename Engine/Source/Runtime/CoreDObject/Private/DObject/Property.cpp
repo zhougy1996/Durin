@@ -1619,6 +1619,14 @@ namespace Durin
 		return Ops->GetMutableAt(GetValuePtr(Container, ArrayIndex), Index, OutElement);
 	}
 
+	auto FArrayProperty::MoveElement(void* Container, uint64 From, uint64 To, uint32 ArrayIndex) const -> EContainerOpResult
+	{
+		if (!Container) return EContainerOpResult::InvalidInput;
+		if (ArrayIndex >= GetArrayDim()) return EContainerOpResult::OutOfRange;
+		if (!HasArrayOps() || !HasCapability(EArrayOpsFlags::MoveElement)) return EContainerOpResult::Unsupported;
+		return Ops->MoveElement(GetValuePtr(Container, ArrayIndex), From, To);
+	}
+
 	auto FArrayProperty::ResizeChecked(void* Container, uint64 Num, uint32 ArrayIndex) const -> EContainerOpResult
 	{
 		if (!Container) return EContainerOpResult::InvalidInput;

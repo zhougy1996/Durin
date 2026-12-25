@@ -142,8 +142,7 @@ namespace Durin::LevelEditor
 			auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override
 			{
 				if (Cast<DCameraComponent>(Builder.GetObject()))
-					Builder.EditCategory("Projection").AddProperty(Builder.GetProperty("ProjectionSettings"), {},
-						"Field of view FieldOfViewDegrees");
+					Builder.EditCategory("Projection").AddProperty(Builder.GetProperty("ProjectionSettings"));
 			}
 
 			auto FinalizeDetails(FDetailLayoutBuilder& Builder) -> void override

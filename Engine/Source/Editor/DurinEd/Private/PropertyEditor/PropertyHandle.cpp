@@ -1,6 +1,10 @@
 #include "PropertyEditor/PropertyHandleImpl.h"
+#include "PropertyEditor/StructPropertyChildren.h"
 
 #include "CoreGlobals.h"
+#include "Components/ActorComponent.h"
+#include "Engine/Actor.h"
+#include "DObject/DefaultObjectGraph.h"
 #include "Editor/EditorEngine.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
@@ -10,6 +14,7 @@
 #include "DObject/SoftObjectPtr.h"
 #include "DObject/TransactionObjectReference.h"
 #include "Math/Color.h"
+#include "Math/Operations.h"
 #include "Math/Vector.h"
 #include "PropertyEditor/PropertyValueDraft.h"
 #include "Transactions/Transactor.h"
@@ -25,11 +30,6 @@ namespace Durin::PropertyEditor
 			return false;
 		}
 
-		auto IsEditableMember(const FProperty* Property) -> bool
-		{
-			return Property && !Property->HasAnyPropertyFlags(EPropertyFlags::ReadOnly);
-		}
-
 		struct FStructValue
 		{
 			const DStruct* Type;
@@ -40,11 +40,12 @@ namespace Durin::PropertyEditor
 		auto MatchesValueType(const FProperty* Property) -> bool
 		{
 			using DurinCodeGen::EPropertyGenFlags;
-			if (!Property || Property->HasValueAccessors()) return false;
+			if (!Property || (Property->HasValueAccessors() && !IsVectorAxis(*Property))) return false;
 			if constexpr (std::is_same_v<TValue, int32>) return Property->GetKind() == EPropertyGenFlags::Int32;
 			if constexpr (std::is_same_v<TValue, float>) return Property->GetKind() == EPropertyGenFlags::Float;
 			if constexpr (std::is_same_v<TValue, double>) return Property->GetKind() == EPropertyGenFlags::Double;
 			if constexpr (std::is_same_v<TValue, bool>) return Property->GetKind() == EPropertyGenFlags::Bool;
+			if constexpr (std::is_same_v<TValue, FName>) return Property->GetKind() == EPropertyGenFlags::Name;
 			if constexpr (std::is_same_v<TValue, FObjectKey>)
 				return Property->GetKind() == EPropertyGenFlags::Object && Property->GetReferencedClass();
 			if constexpr (std::is_same_v<TValue, FSoftObjectPath>)
@@ -61,21 +62,27 @@ namespace Durin::PropertyEditor
 			if constexpr (std::is_same_v<TValue, FVector3>) return Type == Z_Construct_DStruct_FVector3();
 			if constexpr (std::is_same_v<TValue, FVector4>) return Type == Z_Construct_DStruct_FVector4();
 			if constexpr (std::is_same_v<TValue, FLinearColor>) return Type == Z_Construct_DStruct_FLinearColor();
+			if constexpr (std::is_same_v<TValue, FQuat>) return Type == Z_Construct_DStruct_FQuat();
 			return std::is_same_v<TValue, FStructValue>;
 		}
 
 		auto IsEditablePath(const FPropertyEditTarget& Target) -> bool
 		{
-			return Target.Object->CanEditChange(Target.MemberProperty)
-				&& std::ranges::all_of(Target.Path, [](const auto& Segment) { return IsEditableMember(Segment.Property); });
+			return Target.GetEditState() == EPropertyEditState::Editable;
 		}
 
 		auto IsSupportedMember(const FProperty* Property) -> bool
 		{
+			if (Property && Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Array)
+			{
+				const auto* Array = static_cast<const FArrayProperty*>(Property);
+				return Array->GetInner() && Array->HasArrayOps()
+					&& Array->HasCapability(EArrayOpsFlags::Count | EArrayOpsFlags::RandomAccess);
+			}
 			if (MatchesValueType<FObjectKey>(Property))
 				return static_cast<const FObjectProperty*>(Property)->HasObjectValueWriter();
 			return MatchesValueType<int32>(Property) || MatchesValueType<float>(Property) || MatchesValueType<double>(Property)
-				|| MatchesValueType<bool>(Property) || MatchesValueType<FPropertyEnumValue>(Property)
+				|| MatchesValueType<bool>(Property) || MatchesValueType<FName>(Property) || MatchesValueType<FPropertyEnumValue>(Property)
 				|| MatchesValueType<FSoftObjectPath>(Property) || MatchesValueType<FWeakObjectPtr>(Property)
 				|| MatchesValueType<FStructValue>(Property);
 		}
@@ -84,6 +91,255 @@ namespace Durin::PropertyEditor
 		{
 			return Owner && Target.SnapshotContainer == Owner && ResolveReflectedPropertyValue(Target, OutValue).has_value();
 		}
+
+		struct FDefaultLeaf
+		{
+			const void* Container = nullptr;
+			uint32 Index = 0;
+			FObjectKey Reference;
+		};
+
+		// A native component's constructor defaults belong to its owning actor's template graph.
+		auto FindChangedDefault(const FPropertyEditTarget& Target) -> std::optional<FDefaultLeaf>
+		{
+			using Kind = DurinCodeGen::EPropertyGenFlags;
+			if (!Target.Object || Target.Object->IsTemplateObject() || !Target.Validate()
+				|| Target.SnapshotProperty != Target.MemberProperty || Target.SnapshotContainer != Target.Object
+				|| Target.Object->GetClass()->FindPropertyByName(Target.MemberProperty->NamePrivate) != Target.MemberProperty
+				|| Target.GetEditState() != EPropertyEditState::Editable) return {};
+			const auto* Field = Target.LeafProperty;
+			if (!IsSupportedMember(Field) || Field->GetKind() == Kind::Array
+				|| (Field->GetKind() == Kind::Struct && !MatchesValueType<FQuat>(Field))) return {};
+			const DObject* Root = Target.Object;
+			if (const auto* Component = Cast<DActorComponent>(Root); Component && Component->GetOwner()
+				&& Component->GetCreationMethod() == EComponentCreationMethod::Native)
+				Root = Component->GetOwner();
+			FDefaultObjectGraphMap Graph;
+			if (!Graph.Build(Root->GetClass()->GetDefaultObject(), Root)) return {};
+			FDefaultLeaf Default{Graph.FindTemplate(Target.Object)};
+			if (!Default.Container) return {};
+			for (const auto& Segment : Target.Path)
+			{
+				if (Segment.Selector != EPropertyPathSelector::None && Segment.Selector != EPropertyPathSelector::StaticArrayIndex)
+					return {};
+				if (Segment.Index >= Segment.Property->GetArrayDim()) return {};
+				Default.Index = static_cast<uint32>(Segment.Index);
+				if (&Segment == &Target.Path.back()) break;
+				if (Segment.Property->GetKind() != Kind::Struct) return {};
+				Default.Container = Segment.Property->GetValuePtr(Default.Container, Default.Index);
+				if (!Default.Container) return {};
+			}
+			FResolvedPropertyValue Live;
+			if (!ResolveBoundPath(Target.Object, Target, Live)) return {};
+			if (Field->GetKind() == Kind::Object || Field->GetKind() == Kind::WeakObject)
+			{
+				const DObject* Reference = nullptr;
+				if (Field->GetKind() == Kind::Object)
+					Reference = static_cast<const FObjectProperty*>(Field)->GetObjectPropertyValue(Default.Container, Default.Index);
+				else
+				{
+					const auto* Weak = static_cast<const FWeakObjectProperty*>(Field)->GetWeakObjectPtr(Default.Container, Default.Index);
+					if (!Weak) return {};
+					Reference = Weak->Get();
+				}
+				if (Reference && Reference->IsTemplateObject())
+				{
+					Reference = Graph.FindInstance(Reference);
+					if (!Reference) return {};
+				}
+				Default.Reference = FObjectKey(Reference);
+			}
+			if (ComparePropertyValuesWithDefaultGraph(Field, Live.Container, Live.ArrayIndex,
+				Default.Container, Default.Index, Graph) != EPropertyIdentityResult::Different) return {};
+			return Default;
+		}
+	}
+
+	// All three handles share the authored Euler branch until the stored orientation changes.
+	struct FRotationSample
+	{
+		FQuat Rotation = FQuatConstants::Identity;
+		FPropertyRotation Degrees;
+
+		static auto FromQuaternion(const FQuat& Unit) -> FPropertyRotation
+		{
+			const auto Angles = Math::QuaternionToEulerDegrees(Unit);
+			FPropertyRotation Result;
+			Result.Roll = Angles.x;
+			Result.Pitch = Angles.y;
+			Result.Yaw = Angles.z;
+			return Result;
+		}
+
+		auto Matches(const FQuat& Unit) const -> bool
+		{
+			return Math::LengthSquared(Math::Dot(Unit, Rotation) < 0 ? Unit + Rotation : Unit - Rotation) < 1.e-28;
+		}
+	};
+
+	struct FRotationCache
+	{
+		FRotationSample Committed;
+		std::optional<FRotationSample> Preview;
+
+		auto Resolve(const FQuat& Unit) -> const FPropertyRotation&
+		{
+			// Cancellation restores the stored quaternion, including its previous Euler branch.
+			if (Preview && Preview->Matches(Unit)) return Preview->Degrees;
+			Preview.reset();
+			if (!Committed.Matches(Unit)) Committed = {Unit, FRotationSample::FromQuaternion(Unit)};
+			return Committed.Degrees;
+		}
+	};
+
+	class FRotationChannelHandle final : public FPropertyHandleBase
+	{
+	public:
+		FRotationChannelHandle(FPropertyEditTarget Target, const FProperty* InChannel, std::shared_ptr<FRotationCache> InCache)
+			: FPropertyHandleBase(std::move(Target)), Channel(InChannel), Cache(std::move(InCache)) {}
+
+		auto GetProperty() const -> const FProperty* override { return Channel; }
+		auto GetChildHandle(FName) const -> std::shared_ptr<IPropertyHandle> override { return {}; }
+		using FPropertyHandleBase::GetValue;
+		using FPropertyHandleBase::SetValue;
+
+		auto GetValue(FQuat&) const -> FPropertyAccess::Result override { return FPropertyAccess::Fail; }
+		auto SetValue(const FQuat&, EPropertyValueSetFlags::Type) -> FPropertyAccess::Result override
+		{
+			LastError = "Use the parent handle to assign a quaternion.";
+			return FPropertyAccess::Fail;
+		}
+
+		auto GetValue(double& Out) const -> FPropertyAccess::Result override
+		{
+			const auto* Degrees = ReadRotation();
+			if (!Degrees) return FPropertyAccess::Fail;
+			Out = *Channel->ContainerPtrToValuePtr<double>(Degrees);
+			return FPropertyAccess::Success;
+		}
+
+		auto SetValue(const double& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result override
+		{
+			const auto* Degrees = ReadRotation();
+			if (!std::isfinite(Value) || !IsEditable() || !Degrees)
+			{
+				LastError = "Invalid or unavailable rotation channel.";
+				return FPropertyAccess::Fail;
+			}
+			LastError.clear();
+			auto Next = *Degrees;
+			auto& Angle = *Channel->ContainerPtrToValuePtr<double>(&Next);
+			if (std::remainder(Value - Angle, 360.) == 0) return FPropertyAccess::Success;
+			Angle = Value;
+			const auto Unit = Math::Normalize(Math::MakeQuaternionFromEulerDegrees({
+				std::remainder(Next.Roll, 360.), std::remainder(Next.Pitch, 360.), std::remainder(Next.Yaw, 360.)}));
+			const auto Result = FPropertyHandleBase::SetValue(Unit, Flags);
+			if (Result == FPropertyAccess::Success)
+			{
+				Cache->Preview.reset();
+				if (!(Flags & EPropertyValueSetFlags::InteractiveChange)) Cache->Committed = {Unit, Next};
+				else if (!Cache->Committed.Matches(Unit)) Cache->Preview = FRotationSample{Unit, Next};
+			}
+			return Result;
+		}
+
+		auto CanResetToDefault() const -> bool override { return ChangedDefault().has_value(); }
+		auto ResetToDefault() -> std::expected<bool, std::string> override
+		{
+			if (!IsEditable()) return std::unexpected("The rotation is no longer editable.");
+			const auto Default = ChangedDefault();
+			if (!Default) return false;
+			if (SetValue(*Default, EPropertyValueSetFlags::DefaultFlags) != FPropertyAccess::Success)
+				return std::unexpected(LastError);
+			return true;
+		}
+
+	private:
+		auto ReadRotation() const -> const FPropertyRotation*
+		{
+			FQuat Live, Unit;
+			if (FPropertyHandleBase::GetValue(Live) != FPropertyAccess::Success || !Math::TryNormalize(Live, Unit))
+				return nullptr;
+			return &Cache->Resolve(Unit);
+		}
+
+		auto FinishInteractiveChange() -> void override
+		{
+			if (Cache->Preview)
+			{
+				Cache->Committed = *Cache->Preview;
+				Cache->Preview.reset();
+			}
+			FPropertyHandleBase::FinishInteractiveChange();
+		}
+
+		auto ChangedDefault() const -> std::optional<double>
+		{
+			const auto Target = ResolveTarget();
+			const auto Default = FindChangedDefault(Target);
+			double Current;
+			if (!Default || GetValue(Current) != FPropertyAccess::Success) return {};
+			const auto* Value = Target.LeafProperty->ContainerPtrToValuePtr<FQuat>(Default->Container, Default->Index);
+			FQuat Unit;
+			if (!Math::TryNormalize(*Value, Unit)) return {};
+			auto Degrees = FRotationSample::FromQuaternion(Unit);
+			const double Angle = *Channel->ContainerPtrToValuePtr<double>(&Degrees);
+			if (std::abs(std::remainder(Current - Angle, 360.)) < 1.e-10) return {};
+			return Angle;
+		}
+		const FProperty* Channel;
+		std::shared_ptr<FRotationCache> Cache;
+	};
+
+	auto FPropertyHandleBase::GetChildHandle(FName Name) const -> std::shared_ptr<IPropertyHandle>
+	{
+		const auto Parent = ResolveTarget();
+		FResolvedPropertyValue Value;
+		if (!ResolveBoundPath(Parent.Object, Parent, Value)) return {};
+		const auto* Type = GetChildStruct(*Value.Property);
+		const auto* Field = Type ? Type->FindPropertyByName(Name) : nullptr;
+		if (!Field || Field->GetArrayDim() != 1) return {};
+		if (MatchesValueType<FQuat>(Value.Property))
+		{
+			if (!RotationCache) RotationCache = std::make_shared<FRotationCache>();
+			return std::make_shared<FRotationChannelHandle>(Parent, Field, RotationCache);
+		}
+		return MakePropertyHandle(Parent.ForStructMember(Field));
+	}
+
+	auto IPropertyHandle::CanResetToDefault() const -> bool
+	{
+		return FindChangedDefault(ResolveTarget()).has_value();
+	}
+
+	auto IPropertyHandle::ResetToDefault() -> std::expected<bool, std::string>
+	{
+		const auto Target = ResolveTarget();
+		if (!IsEditablePath(Target)) return std::unexpected("The property is no longer editable.");
+		const auto Default = FindChangedDefault(Target);
+		if (!Default) return false;
+		const auto* Field = Target.LeafProperty;
+		using Kind = DurinCodeGen::EPropertyGenFlags;
+		if (Field->GetKind() == Kind::Object || Field->GetKind() == Kind::WeakObject)
+		{
+			const auto Result = Field->GetKind() == Kind::Object ? SetValue(Default->Reference)
+				: SetValue(FWeakObjectPtr(Default->Reference));
+			if (Result != FPropertyAccess::Success) return std::unexpected(GetLastError());
+			return true;
+		}
+		// Start from the live root, so a reset never replaces sibling values.
+		FPropertyValueSnapshotPayload Payload;
+		if (auto Result = CapturePropertyValuePayload(Field, Default->Container, Default->Index, Payload); !Result)
+			return std::unexpected(ToString(Result.error()));
+		FPropertyValueDraft Draft(Target);
+		FResolvedPropertyValue Leaf;
+		if (auto Result = Draft.Resolve(Target, Leaf.Property, Leaf.Container, Leaf.ArrayIndex); !Result)
+			return std::unexpected(FormatPropertyValueDraftError(Result.error()));
+		if (auto Result = RestorePropertyValuePayload(Field, Leaf.Container, Leaf.ArrayIndex, Payload); !Result)
+			return std::unexpected(ToString(Result.error()));
+		const auto Result = SetValueFromDraft(Draft, EPropertyValueSetFlags::DefaultFlags);
+		if (!Result) return std::unexpected(GetLastError());
+		return *Result;
 	}
 
 	template<typename TValue>
@@ -139,6 +395,7 @@ namespace Durin::PropertyEditor
 			Draft.GetRootProperty(), Draft.GetRootContainer(), Draft.GetRootArrayIndex()); !Validated)
 			return Reject(OutError, ToString(Validated.error()));
 
+		if (Draft.IsCoordinateDraft()) return true;
 		if (const auto Captured = Draft.Capture(Proposed); !Captured)
 			return Reject(OutError, FormatPropertyValueDraftError(Captured.error()));
 		return true;
@@ -185,6 +442,11 @@ namespace Durin::PropertyEditor
 		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
 	}
 
+	auto FPropertyHandleBase::GetValue(FName& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+	}
+
 	auto FPropertyHandleBase::GetValue(bool& OutValue) const -> FPropertyAccess::Result
 	{
 		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
@@ -221,6 +483,11 @@ namespace Durin::PropertyEditor
 	}
 
 	auto FPropertyHandleBase::GetValue(FVector4& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+	}
+
+	auto FPropertyHandleBase::GetValue(FQuat& OutValue) const -> FPropertyAccess::Result
 	{
 		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
 	}
@@ -282,7 +549,7 @@ namespace Durin::PropertyEditor
 		}
 		DObject* Owner = nullptr;
 		const auto* Property = ResolveMember(Owner);
-		return Owner && IsSupportedMember(Property) && Owner->CanEditChange(Property);
+		return Owner && IsSupportedMember(Property) && IsEditablePath(FPropertyEditTarget::ForMember(Owner, Property, ArrayIndex.value_or(0)));
 	}
 
 	auto FPropertyHandleBase::ResolveTarget() const -> FPropertyEditTarget
@@ -331,6 +598,11 @@ namespace Durin::PropertyEditor
 		return SetValueWithFlags(Value, Flags);
 	}
 
+	auto FPropertyHandleBase::SetValue(const FName& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
 	auto FPropertyHandleBase::SetValue(const bool& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
 	{
 		return SetValueWithFlags(Value, Flags);
@@ -367,6 +639,11 @@ namespace Durin::PropertyEditor
 	}
 
 	auto FPropertyHandleBase::SetValue(const FVector4& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
+	auto FPropertyHandleBase::SetValue(const FQuat& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
 	{
 		return SetValueWithFlags(Value, Flags);
 	}
@@ -465,38 +742,25 @@ namespace Durin::PropertyEditor
 	template<typename TValue>
 	auto FPropertyHandleBase::SetValueWithFlags(const TValue& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
 	{
-		LastError.clear();
-		auto Fail = [&](std::string_view Message) { LastError = Message; return FPropertyAccess::Fail; };
-		if (!IsEditable()) return Fail("The property is unavailable or read-only.");
-		const auto Target = ResolveTarget();
-		if (!Target.Object || !Target.SnapshotProperty) return Fail("The property edit target is unavailable.");
-		const TStrongObjectPtr<DObject> Owner(Target.Object);
-		if (!Owner || (GEditor && GEditor->IsShutdownRequested()))
-			return Fail("The property edit target is unavailable.");
-
-		std::optional<FScopedTransaction> Scope;
-		if (!PreparePropertyWrite(Target, Owner.Get(), Flags, Scope)) return Fail("The property edit is unavailable.");
-
-		FPropertyValueSnapshotPayload Before;
-		if (const auto Capture = CapturePropertyValuePayload(Target.SnapshotProperty, Target.SnapshotContainer,
-			Target.SnapshotArrayIndex, Before); !Capture)
-			return Fail(ToString(Capture.error()));
-		FPropertyValueDraft Draft(Target, &Before);
-		FPropertyValueSnapshotPayload Proposed;
-		if (!PrepareTypedValue(Target, Value, Draft, Proposed, &LastError)) return FPropertyAccess::Fail;
-		const bool bProposedChange = Proposed != Before;
-		bool bChanged = false;
-		if (bProposedChange)
+		if (!IsEditable())
 		{
-			auto Result = WriteDraft(Target, Draft, Flags, Before);
-			if (!Result)
-			{
-				LastError = std::move(Result.error());
-				return FPropertyAccess::Fail;
-			}
-			bChanged = *Result;
+			LastError = "The property is unavailable or read-only.";
+			return FPropertyAccess::Fail;
 		}
-		NotifyValueSet(Target, Flags, bChanged);
-		return FPropertyAccess::Success;
+		const bool Coordinates = std::is_same_v<TValue, double> && PathTarget
+			&& FPropertyValueDraft::SupportsCoordinateDraft(*PathTarget);
+		auto Result = PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshotPayload& Before)
+			-> std::expected<bool, std::string> {
+			// Copy the live root on every preview to preserve edits to sibling fields.
+			std::optional<FPropertyValueDraft> Draft;
+			if (Coordinates) Draft.emplace(Target, *Target.SnapshotProperty->ContainerPtrToValuePtr<FVector3>(Target.Object));
+			else Draft.emplace(Target, &Before);
+			std::string Error;
+			FPropertyValueSnapshotPayload Proposed;
+			if (!PrepareTypedValue(Target, Value, *Draft, Proposed, &Error)) return std::unexpected(std::move(Error));
+			if (!Coordinates && Proposed == Before) return false;
+			return WriteDraft(Target, *Draft, Flags, Before);
+		}, !Coordinates);
+		return Result ? FPropertyAccess::Success : FPropertyAccess::Fail;
 	}
 }

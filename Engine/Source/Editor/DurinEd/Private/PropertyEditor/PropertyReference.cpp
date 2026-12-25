@@ -5,9 +5,19 @@
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/SoftObjectPtr.h"
 #include "Misc/UnifiedError.h"
+#include "Materials/Material.h"
+#include "PostProcessSettings.h"
 
 namespace Durin
 {
+	auto AcceptsObjectReference(const FProperty& Field, DObject* Value) -> bool
+	{
+		if (!Value || Field.GetOwnerVariant().ToDObject() != FWeightedBlendable::StaticStruct()) return true;
+		const auto* Material = Cast<DMaterialInterface>(Value);
+		const auto* Base = Material ? Material->GetMaterial() : nullptr;
+		return Base && Base->GetDomain() == EMaterialDomain::PostProcess;
+	}
+
 	auto GetSoftObjectStateLabel(ESoftObjectViewState State) -> std::string_view
 	{
 		switch (State)

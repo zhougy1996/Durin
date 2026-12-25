@@ -6,6 +6,7 @@
 #include "Editor/EditorTransactionTestSupport.h"
 #include "PropertyEditor/PropertyValueDraft.h"
 
+#include "Collision/CollisionTypes.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/ShapeComponent.h"
@@ -83,6 +84,113 @@ TEST(FReflectedPropertyViewTests, HidesConventionalBoolPrefixFromDisplayName)
 	EXPECT_EQ(Durin::MakePropertyDisplayName("URLValue", EPropertyGenFlags::String), "URL Value");
 	EXPECT_EQ(Durin::MakePropertyDisplayName("bSimulatePhysics", EPropertyGenFlags::String), "b Simulate Physics");
 	EXPECT_EQ(Durin::MakePropertyDisplayName("bSimulatePhysics", EPropertyGenFlags::Bool, "Simulate Physics"), "Simulate Physics");
+}
+
+TEST(FReflectedPropertyViewTests, NegatedConditionsAndUnknownFlagsKeepPermissionChecks)
+{
+	using namespace Durin;
+	using Kind = DurinCodeGen::EPropertyGenFlags;
+	DClass Type(EC_StaticConstructor, FName("FEditConditionTestObject"),
+		sizeof(DPropertyViewHostTestObject), alignof(DPropertyViewHostTestObject), EObjectFlags::Transient,
+		EClassFlags::Native, EClassCastFlags::DClass, nullptr);
+	DPropertyViewHostTestObject Object(&Type, "ConditionOwner");
+	auto Offset = [&](const auto& Member) {
+		return static_cast<uint32>(reinterpret_cast<const uint8*>(&Member) - reinterpret_cast<const uint8*>(&Object));
+	};
+	FBoolProperty Flag(FFieldVariant(&Type), "Locked", EObjectFlags::Transient, EPropertyFlags::Edit,
+		1, Offset(Object.bLockOnProposal), sizeof(bool), Kind::Bool, nullptr);
+	FNumericProperty Value(FFieldVariant(&Type), "Value", EObjectFlags::Transient, EPropertyFlags::Edit,
+		1, Offset(Object.Value), sizeof(int32), Kind::Int32, nullptr);
+	Value.SetNext(&Flag);
+	Type.SetChildProperties(&Value);
+	ASSERT_EQ(Object.GetClass(), &Type);
+	ASSERT_EQ(Type.FindPropertyByName("Locked"), &Flag);
+	ASSERT_EQ(Type.FindPropertyByName("Value"), &Value);
+	Value.SetMetaData("EditCondition", "!Locked");
+	const auto Target = FPropertyEditTarget::ForMember(&Object, &Value);
+	EXPECT_EQ(Target.GetEditState(), EPropertyEditState::Editable);
+	Object.bLockOnProposal = true;
+	EXPECT_EQ(Target.GetEditState(), EPropertyEditState::ConditionDisabled);
+	Object.bLockOnProposal = false;
+	Object.bEditable = false;
+	EXPECT_EQ(Target.GetEditState(), EPropertyEditState::ReadOnly);
+	Object.bEditable = true;
+	Value.SetMetaData("EditCondition", "!Missing");
+	EXPECT_EQ(Target.GetEditState(), EPropertyEditState::ReadOnly);
+}
+
+TEST(FReflectedPropertyViewTests, ExpressionsUseTypedOperandsAndUEGrouping)
+{
+	using namespace Durin;
+	using Kind = DurinCodeGen::EPropertyGenFlags;
+	using State = EPropertyEditState;
+	struct DConditionOwner : DPropertyViewHostTestObject
+	{
+		using DPropertyViewHostTestObject::DPropertyViewHostTestObject;
+		ECollisionResponse Response = ECollisionResponse::Block;
+		ECollisionResponse Peer = ECollisionResponse::Ignore;
+		ECollisionChannel Channel = ECollisionChannel::Pawn;
+		int64 Count = -4;
+		uint64 Serial = 9007199254740993ull;
+		double Threshold = 1.25;
+	};
+	DClass Type(EC_StaticConstructor, FName("FConditionOperands"), sizeof(DConditionOwner), alignof(DConditionOwner),
+		EObjectFlags::Transient, EClassFlags::Native, EClassCastFlags::DClass, nullptr);
+	DConditionOwner Object(&Type, "Operands");
+	auto Offset = [&](const auto& Member) {
+		return static_cast<uint32>(reinterpret_cast<const uint8*>(&Member) - reinterpret_cast<const uint8*>(&Object));
+	};
+	const FFieldVariant Owner(&Type);
+	constexpr auto Flags = EPropertyFlags::Edit;
+	constexpr auto Transient = EObjectFlags::Transient;
+	auto* ResponseType = FindEnumByQualifiedName("Durin::ECollisionResponse");
+	auto* ChannelType = FindEnumByQualifiedName("Durin::ECollisionChannel");
+	ASSERT_TRUE(ResponseType && ChannelType);
+	FEnumProperty Response(Owner, "Response", Transient, Flags, 1, Offset(Object.Response), 1, Kind::Enum, nullptr, ResponseType);
+	FEnumProperty Peer(Owner, "Peer", Transient, Flags, 1, Offset(Object.Peer), 1, Kind::Enum, nullptr, ResponseType);
+	FEnumProperty Channel(Owner, "Channel", Transient, Flags, 1, Offset(Object.Channel), 1, Kind::Enum, nullptr, ChannelType);
+	FNumericProperty Count(Owner, "Count", Transient, Flags, 1, Offset(Object.Count), sizeof(int64), Kind::Int64, nullptr);
+	FNumericProperty Serial(Owner, "Serial", Transient, Flags, 1, Offset(Object.Serial), sizeof(uint64), Kind::UInt64, nullptr);
+	FNumericProperty Threshold(Owner, "Threshold", Transient, Flags, 1, Offset(Object.Threshold), sizeof(double), Kind::Double, nullptr);
+	FBoolProperty Flag(Owner, "Flag", Transient, Flags, 1, Offset(Object.bEditable), sizeof(bool), Kind::Bool, nullptr);
+	FNumericProperty Value(Owner, "Value", Transient, Flags, 1, Offset(Object.Value), sizeof(int32), Kind::Int32, nullptr);
+	Value.SetNext(&Response);
+	Response.SetNext(&Peer);
+	Peer.SetNext(&Channel);
+	Channel.SetNext(&Count);
+	Count.SetNext(&Serial);
+	Serial.SetNext(&Threshold);
+	Threshold.SetNext(&Flag);
+	Type.SetChildProperties(&Value);
+	const auto Target = FPropertyEditTarget::ForMember(&Object, &Value);
+	auto Check = [&](const std::string& Text, State Expected) {
+		Value.SetMetaData("EditCondition", Text);
+		EXPECT_EQ(Target.GetEditState(), Expected) << Text;
+	};
+	Check("Flag && (Response == ECollisionResponse::Block || Count >= 0)", State::Editable);
+	Check("Durin::ECollisionResponse::Ignore != Response && Peer != Response", State::Editable);
+	Check("Response == Peer", State::ConditionDisabled);
+	Object.Peer = Object.Response;
+	Check("Response == Peer", State::Editable);
+	Check("false && true || true", State::ConditionDisabled);
+	Check("(false && true) || true", State::Editable);
+	Check("!Flag == FALSE && !(Threshold <= 1.24)", State::Editable);
+	Check("Count >= -4 && -4 == Count && Count < Threshold && 1.25e0 <= Threshold", State::Editable);
+	Check("Serial > 9007199254740992.0 && Serial != 9007199254740992 && Count < Serial", State::Editable);
+	Object.Serial = std::numeric_limits<uint64>::max();
+	Check("Serial == 18446744073709551615 && Serial < 18446744073709551616.0", State::Editable);
+	Object.Count = std::numeric_limits<int64>::min();
+	Check("Count == -9223372036854775808 && -1 > Count", State::Editable);
+	Value.SetMetaData("EditConditionHides", "true");
+	Check("Response != ECollisionResponse::Block", State::Hidden);
+	for (const auto* Text : {"Response == Channel", "Response != ECollisionChannel::Pawn", "Peer == ECollisionResponse::Bad",
+		"Response < Peer", "Response == 2", "Flag == 1", "Count && Flag", "!Threshold", "Value == 0",
+		"true || Missing", "false && Missing", "Count <", "(Flag", "Flag)", "Flag & true", "Count == 2.0f",
+		"Serial > 18446744073709551616", "Count < -9223372036854775809", "Threshold > 1e500", "Count", "  "})
+		Check(Text, State::ReadOnly);
+	Check(std::string(100, '!') + "Flag", State::ReadOnly);
+	Object.Threshold = std::numeric_limits<double>::quiet_NaN();
+	Check("Threshold != 0", State::ReadOnly);
 }
 
 TEST(FReflectedPropertyViewTests, ArrayIndexEnumFiltersGenericArraysAndFallsBackForUnknownEnums)
@@ -304,21 +412,30 @@ TEST(FReflectedPropertyViewTests, NumericLayoutGroupsInheritedAndInterleavedFiel
 	TStrongObjectPtr<DLayoutTestObject> Object(NewObject<DLayoutTestObject>());
 	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
 	const auto Again = BuildRetainedPropertyRows(*Object.Get());
-	ASSERT_EQ(Rows.size(), 8u);
+	ASSERT_EQ(Rows.size(), 9u);
 	ASSERT_EQ(Again.size(), Rows.size());
-	constexpr std::array Groups{"Numbers", "A|Shared", "A|Shared", "B|Shared", "General"};
-	constexpr std::array Values{5, 1, 3, 2, 4};
+	// The inherited empty array now establishes General before the derived categories.
+	ASSERT_TRUE(std::holds_alternative<std::shared_ptr<FArrayPropertyEdit>>(Rows[1].Binding));
+	EXPECT_EQ(Rows[1].GetMemberProperty(), GetPropertyViewHostTestReflection().ArrayProperty);
+	std::vector<FRetainedPropertyRow> Numbers;
+	for (size_t I = 0; I < Rows.size(); ++I)
+	{
+		EXPECT_EQ(Rows[I].GetMemberProperty(), Again[I].GetMemberProperty());
+		if (std::holds_alternative<std::shared_ptr<FNumericPropertyEdit>>(Rows[I].Binding)) Numbers.push_back(Rows[I]);
+	}
+	constexpr std::array Groups{"Numbers", "General", "A|Shared", "A|Shared", "B|Shared"};
+	constexpr std::array Values{5, 4, 1, 3, 2};
+	ASSERT_EQ(Numbers.size(), Values.size());
 	for (size_t I = 0; I < Values.size(); ++I)
 	{
-		EXPECT_EQ(Rows[I].GroupPath(), Groups[I]);
-		EXPECT_EQ(std::get<std::shared_ptr<FNumericPropertyEdit>>(Rows[I].Binding)->Read(), Values[I]);
-		EXPECT_EQ(Rows[I].GetMemberProperty(), Again[I].GetMemberProperty());
+		EXPECT_EQ(Numbers[I].GroupPath(), Groups[I]);
+		EXPECT_EQ(std::get<std::shared_ptr<FNumericPropertyEdit>>(Numbers[I].Binding)->Read(), Values[I]);
 	}
 	EXPECT_EQ(Rows.front().GetMemberProperty(), GetPropertyViewHostTestReflection().Property);
-	EXPECT_EQ(Rows[1].Label, Rows[3].Label);
-	EXPECT_EQ(Rows[4].Label, "Fallback");
-	EXPECT_FALSE(std::get<std::shared_ptr<FNumericPropertyEdit>>(Rows[3].Binding)->IsEditable());
-	const auto Replaced = BuildRetainedPropertyRows(*Object.Get(), {{"Custom", "Override", Rows[3].Binding}});
+	EXPECT_EQ(Numbers[2].Label, Numbers[4].Label);
+	EXPECT_EQ(Numbers[1].Label, "Fallback");
+	EXPECT_FALSE(std::get<std::shared_ptr<FNumericPropertyEdit>>(Numbers[4].Binding)->IsEditable());
+	const auto Replaced = BuildRetainedPropertyRows(*Object.Get(), {{"Custom", "Override", Numbers[4].Binding}});
 	ASSERT_EQ(Replaced.size(), Rows.size());
 	EXPECT_EQ(Replaced.front().Label, "Override");
 	EXPECT_TRUE(std::ranges::none_of(Replaced, [](const auto& Row) { return Row.GroupPath() == "B|Shared"; }));
@@ -389,7 +506,9 @@ TEST(FReflectedPropertyViewTests, EnumChoicesPreserveSignedAndSparseIdentityAcro
 	FPropertyViewTestTransactorOwner History;
 	TStrongObjectPtr<DLayoutTestObject> Object(NewObject<DLayoutTestObject>());
 	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
-	const auto& Binding = std::get<std::shared_ptr<FEnumPropertyEdit>>(Rows.back().Binding);
+	const auto Choice = std::ranges::find(Rows, Object->GetClass()->FindPropertyByName("Choice"), &FRetainedPropertyRow::GetMemberProperty);
+	ASSERT_NE(Choice, Rows.end());
+	const auto& Binding = std::get<std::shared_ptr<FEnumPropertyEdit>>(Choice->Binding);
 	const auto& Options = Binding->GetOptions();
 	ASSERT_EQ(Options.size(), 2u);
 	EXPECT_EQ(Options[0].Label, Options[1].Label);
@@ -435,7 +554,7 @@ TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidat
 	ASSERT_TRUE(Binding->Finish(false, Error));
 	EXPECT_EQ(Object->Value, 5);
 	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
-	ASSERT_EQ(Rows.size(), 1u);
+	ASSERT_EQ(Rows.size(), 2u);
 	EXPECT_EQ(Rows[0].Label, "Bounded Value");
 	EXPECT_EQ(Rows[0].GroupPath(), "Numbers");
 	EXPECT_EQ(Rows[0].ToolTip, "A value with property-edit bounds.");
@@ -452,7 +571,7 @@ TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidat
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(Object->Value, 5);
 	const auto Locked = BuildRetainedPropertyRows(*Object.Get());
-	ASSERT_EQ(Locked.size(), 1u);
+	ASSERT_EQ(Locked.size(), 2u);
 	EXPECT_FALSE(std::get<std::shared_ptr<FNumericPropertyEdit>>(Locked.front().Binding)->IsEditable());
 	EXPECT_EQ(Binding->Read(), 5);
 	EXPECT_FALSE(Binding->Begin(Error));

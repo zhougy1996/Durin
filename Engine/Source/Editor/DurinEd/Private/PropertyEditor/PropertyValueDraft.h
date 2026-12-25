@@ -27,9 +27,10 @@ namespace Durin
 	class FPropertyValueDraft
 	{
 	public:
-		// Only component coordinates opt into typed publication. Other roots can have
+		// Only direct vector coordinates opt into typed publication. Other roots can have
 		// omitted fields, references or custom serialization and need snapshots.
 		FPropertyValueDraft(const FPropertyEditTarget& Target, const FVector3& Coordinates);
+		static auto SupportsCoordinateDraft(const FPropertyEditTarget& Target) -> bool;
 		auto IsCoordinateDraft() const -> bool { return bCoordinates; }
 
 		explicit FPropertyValueDraft(const FPropertyEditTarget& Target, const FPropertyValueSnapshotPayload* InitialValue = nullptr)
@@ -113,6 +114,23 @@ namespace Durin
 			OutProperty = Resolved.Property;
 			OutContainer = Resolved.Container;
 			OutArrayIndex = Resolved.ArrayIndex;
+			return {};
+		}
+
+		// The draft lives outside the object graph. Keep authored references alive
+		// through transaction admission and synchronous validation callbacks.
+		template<typename TWrite>
+		auto Prepare(const FPropertyEditTarget& Target, FPropertyValueSnapshot& References, TWrite&& Write)
+			-> std::expected<void, std::string>
+		{
+			FResolvedPropertyValue Leaf;
+			if (auto Path = Resolve(Target, Leaf.Property, Leaf.Container, Leaf.ArrayIndex); !Path)
+				return std::unexpected(FormatPropertyValueDraftError(Path.error()));
+			if (auto Written = Write(Leaf, *this); !Written) return std::unexpected(Written.error());
+			if (auto Valid = ValidatePropertyEditValue(Property, Memory, ArrayIndex); !Valid)
+				return std::unexpected(ToString(Valid.error()));
+			if (auto Result = Capture(References); !Result)
+				return std::unexpected(FormatPropertyValueDraftError(Result.error()));
 			return {};
 		}
 

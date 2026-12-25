@@ -9,7 +9,7 @@ Completed: 2026-12-23
 
 ## Current Status
 
-[Mona Scalar Properties](MonaScalarProperties.md#current-status) proved typed editing on two unrelated owners. The [companion](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaDetails.cpp) now uses [BuildComponentNumberRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/ComponentNumberEdit.cpp) to compose the custom block and reflected fields. The default editor and game settings are unchanged.
+[Mona Scalar Properties](MonaScalarProperties.md#current-status) proved typed editing on two unrelated owners. The [companion](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaDetails.cpp) now uses [BuildComponentNumberRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/RetainedPropertyLayout.cpp) to compose the custom block and reflected fields. The default editor and game settings are unchanged.
 
 ### Stages 1–3 evidence
 

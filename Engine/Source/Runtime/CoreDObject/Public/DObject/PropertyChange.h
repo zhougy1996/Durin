@@ -14,6 +14,7 @@ namespace Durin
 		using Type = uint32;
 		inline constexpr Type ArrayAdd = 1 << 1;
 		inline constexpr Type ArrayRemove = 1 << 2;
+		inline constexpr Type ArrayMove = 1 << 3;
 		inline constexpr Type ValueSet = 1 << 4;
 		inline constexpr Type Interactive = 1 << 6;
 	}

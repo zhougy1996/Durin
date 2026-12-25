@@ -67,6 +67,7 @@ namespace Durin
 			uint32 ArrayIndex;
 			const FPropertyViewOptions& Options;
 			std::span<const FDetailGroup> Groups;
+			std::string_view ChildFilter;
 		};
 		DURINED_API auto VisitVisibleProperties(const std::function<void(const FVisibleProperty&)>& Visit) const -> void;
 		DURINED_API auto DrawRows(FPropertyView& PropertyView,
@@ -162,6 +163,7 @@ namespace Durin
 
 		auto MatchesSearch(std::string_view Candidate) const -> bool;
 		auto MatchesPropertySearch(const FPropertyRow& Row, std::string_view Keywords) const -> bool;
+		auto MatchesRow(const FRow& Row) const -> bool;
 		auto FindOrAddCategory(std::string_view Name, std::string_view DisplayName = {}) -> FCategory&;
 		auto AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex, const FPropertyViewOptions& Options,
 			std::string_view SearchKeywords, const FCategory* Category) -> bool;

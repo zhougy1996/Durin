@@ -121,7 +121,7 @@ TEST(FActorComponentDetailsTests, StaticMeshActorUsesCuratedCategoriesAndKeepsCo
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	for (const auto& [Search, Expected] : std::array{
-		std::pair{"", 7u}, std::pair{"Transform", 3u}, std::pair{"Location", 1u},
+		std::pair{"", 7u}, std::pair{"Transform", 3u}, std::pair{"Location", 1u}, std::pair{"Pitch", 1u},
 		std::pair{"Static Mesh", 2u}, std::pair{"Materials", 1u}, std::pair{"Rendering", 1u},
 		std::pair{"Visible", 1u}, std::pair{"Collision", 1u}, std::pair{"Body Instance", 1u},
 		std::pair{"DStaticMeshComponent", 7u}, std::pair{"OverrideMaterials", 0u},
@@ -143,7 +143,14 @@ TEST(FActorComponentDetailsTests, StaticMeshActorUsesCuratedCategoriesAndKeepsCo
 			EXPECT_EQ(Rows.front().Owner.Get(), Actor->GetStaticMeshComponent());
 			EXPECT_EQ(Rows.front().GroupPath(), "Rendering");
 		}
-		if (std::string_view(Search) == "Transform") EXPECT_EQ(Rows.size(), 3u);
+		if (std::string_view(Search) == "Transform") EXPECT_EQ(Rows.size(), 9u);
+		if (std::string_view(Search) == "Pitch")
+		{
+			ASSERT_EQ(Rows.size(), 1u);
+			EXPECT_EQ(Rows.front().GroupPath(), "Transform|Rotation");
+			EXPECT_EQ(Rows.front().Label, "Pitch");
+			EXPECT_EQ(Rows.front().Owner.Get(), Actor->GetStaticMeshComponent());
+		}
 		EXPECT_TRUE(Builder.ShouldDrawDefaultProperty(Actor, *Actor->GetStaticMeshComponent()->GetClass()->FindPropertyByName("StaticMesh"), 0));
 		EXPECT_FALSE(Builder.ShouldDrawDefaultProperty(Actor->GetStaticMeshComponent(), *Actor->GetStaticMeshComponent()->GetClass()->FindPropertyByName("StaticMesh"), 0));
 	}
@@ -195,7 +202,18 @@ TEST(FActorComponentDetailsTests, RetainedActorUsesSharedGroupsSearchAndComponen
 	ASSERT_FALSE(Side.empty());
 	for (const auto& Row : Side) EXPECT_EQ(Row.Owner.Get(), Other);
 	EXPECT_EQ(Find("FIELD OF VIEW").size(), 2u);
-	EXPECT_EQ(Find("Post Process").size(), 2u);
+	EXPECT_EQ(Find("Post Process").size(), 8u);
+	EXPECT_EQ(Find("WeightedBlendables").size(), 2u);
+	const auto Near = Find("Near Clip");
+	ASSERT_EQ(Near.size(), 2u);
+	EXPECT_NE(Near[0].Owner.Get(), Near[1].Owner.Get());
+	for (const auto& Row : Near)
+	{
+		EXPECT_EQ(Row.GetMemberProperty()->NamePrivate, FName("ProjectionSettings"));
+		EXPECT_EQ(Row.GetHandle()->GetProperty()->NamePrivate, FName("NearClip"));
+	}
+	EXPECT_EQ(Find("ProjectionSettings").size(), 10u);
+	EXPECT_EQ(Find("Override Exposure EV").size(), 2u);
 	EXPECT_TRUE(Find("NoSuchProperty").empty());
 
 	FEditorHistoryCommands Commands({[&] { EXPECT_TRUE(History->Undo()); }, [&] { return History->CanUndo(); }},
@@ -257,6 +275,63 @@ TEST(FActorComponentDetailsTests, RetainedActorUsesSharedGroupsSearchAndComponen
 	Refresh();
 	EXPECT_NE(Root.GetFocus(), X);
 	EXPECT_EQ(History->GetQueueLength(), 1u);
+}
+
+TEST(FActorComponentDetailsTests, ArrayButtonsRebuildTheFilteredFormAndUseWorkspaceHistory)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	using namespace Durin::PropertyEditor;
+	Tests::FTestEditorTransactorOwner History;
+	auto* World = NewObject<DWorld>(GetTransientPackage(), "ArrayEditWorld");
+	ASSERT_TRUE(World->InitWorld());
+	auto* Actor = World->GetPersistentLevel()->SpawnActor<AActor>("Rig");
+	ASSERT_TRUE(Actor);
+	auto* Camera = Cast<DCameraComponent>(Actor->AddInstanceComponent(DCameraComponent::StaticClass(), "Lens"));
+	ASSERT_TRUE(Camera);
+	FLevelEditorContext Context;
+	Context.SynchronizeWorld(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
+	Context.GetMutableSelectionSet().SelectComponent(Camera);
+	Tests::FLevelEditorModeTestHost Host(Context);
+	FEditorHistoryCommands Commands({[&] { EXPECT_TRUE(History->Undo()); }, [&] { return History->CanUndo(); }},
+		{[&] { EXPECT_TRUE(History->Redo()); }, [&] { return History->CanRedo(); }});
+	auto Details = std::make_shared<FMonaDetails>(Host, BuildVisiblePropertyRows, [] { return true; }, Commands);
+	auto Window = std::make_shared<MWindow>();
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
+	ASSERT_TRUE(Root.SetContent(Window));
+	Details->Attach(Window, *History.Get());
+	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	auto Focus = [&](FName Name) {
+		for (int Step = 0; Step < 40 && Key(EKey::Tab); ++Step)
+			if (Root.GetFocus() && Root.GetFocus()->GetName() == Name) return true;
+		return false;
+	};
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
+	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
+	for (const char C : std::string_view("WeightedBlendables"))
+	{
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
+		Refresh();
+	}
+	ASSERT_TRUE(Focus("ArrayAdd"));
+	const auto Old = Root.GetFocus();
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
+	EXPECT_FALSE(Window->ContainsWidget(Old));
+	ASSERT_EQ(Camera->PostProcessSettings.WeightedBlendables.size(), 1u);
+	ASSERT_TRUE(Focus("ArrayRemove"));
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
+	EXPECT_TRUE(Camera->PostProcessSettings.WeightedBlendables.empty());
+	EXPECT_EQ(History->GetQueueLength(), 2u);
+	ASSERT_TRUE(History->Undo());
+	Refresh();
+	EXPECT_EQ(Camera->PostProcessSettings.WeightedBlendables.size(), 1u);
+	ASSERT_TRUE(Focus("ArrayRemove"));
 }
 
 TEST(FActorComponentDetailsTests, CuratedActorTransformAndVisibilityPreserveUndoRedo)
@@ -458,12 +533,21 @@ TEST(FActorComponentDetailsTests, CombinesReflectedCameraAndCustomizedMeshInActo
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	for (const auto& [Search, Expected] : std::array{
-		std::pair{"View Distance", 1u}, std::pair{"Materials", 1u},
+		// The mesh customization and the camera's nested Post Process Materials both match.
+		std::pair{"View Distance", 1u}, std::pair{"Materials", 2u}, std::pair{"Post Process Materials", 1u},
 		std::pair{"ProjectionSettings", 1u}, std::pair{"OverrideMaterials", 0u}})
 	{
 		Durin::FDetailLayoutBuilder Builder(Search);
 		Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder);
 		EXPECT_EQ(Builder.GetVisibleRowCount(), Expected) << Search;
+		if (std::string_view(Search) == "Post Process Materials")
+		{
+			const auto Rows = Durin::PropertyEditor::BuildVisiblePropertyRows(Builder);
+			ASSERT_EQ(Rows.size(), 1u);
+			const auto* Array = std::get_if<std::shared_ptr<Durin::PropertyEditor::FArrayPropertyEdit>>(&Rows.front().Binding);
+			ASSERT_TRUE(Array);
+			EXPECT_EQ((*Array)->Read(), 0u);
+		}
 	}
 	ImGuiContext* ImContext = ImGui::CreateContext();
 	ASSERT_NE(ImContext, nullptr);

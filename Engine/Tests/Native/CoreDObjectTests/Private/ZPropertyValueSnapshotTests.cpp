@@ -771,6 +771,49 @@ TEST(FReflectedContainerOpsTests, ArchiveLoadingRollsBackFailureAndRejectsDuplic
 		}
 	}
 
+	TEST(FReflectedContainerOpsTests, MoveElementPreservesInterveningOrderAndRejectsBadIndices)
+	{
+		using namespace Durin;
+		const auto* Ops = ResolveArrayOps<std::vector<std::string>>();
+		ASSERT_TRUE(IsValidArrayOps(Ops));
+		ASSERT_TRUE(Ops->MoveElement);
+		std::vector<std::string> Values{"one", "two", "three", "four"};
+		const auto Original = Values;
+		ASSERT_EQ(Ops->MoveElement(&Values, 0, 3), EContainerOpResult::Success);
+		EXPECT_EQ(Values, (std::vector<std::string>{"two", "three", "four", "one"}));
+		ASSERT_EQ(Ops->MoveElement(&Values, 3, 0), EContainerOpResult::Success);
+		EXPECT_EQ(Ops->MoveElement(&Values, 4, 1), EContainerOpResult::OutOfRange);
+		EXPECT_EQ(Ops->MoveElement(&Values, 2, 4), EContainerOpResult::OutOfRange);
+		EXPECT_EQ(Values, Original);
+		auto Missing = *Ops;
+		Missing.MoveElement = nullptr;
+		EXPECT_FALSE(IsValidArrayOps(&Missing));
+	}
+
+	TEST(FReflectedContainerOpsTests, FailedReorderPreservesCopyOnlyElements)
+	{
+		struct FItem
+		{
+			int Value;
+			explicit FItem(int InValue) : Value(InValue) {}
+			FItem(const FItem& Other) : Value(Other.Value)
+			{
+				if (Value == 2) throw std::runtime_error("copy rejected");
+			}
+			auto operator=(const FItem&) -> FItem& = delete;
+		};
+		std::vector<FItem> Items;
+		Items.reserve(3);
+		for (int Value : {1, 2, 3}) Items.emplace_back(Value);
+		const auto* Ops = Durin::ResolveArrayOps<std::vector<FItem>>();
+		ASSERT_TRUE(Ops->MoveElement);
+		EXPECT_EQ(Ops->MoveElement(&Items, 2, 0), Durin::EContainerOpResult::ConstructionFailure);
+		ASSERT_EQ(Items.size(), 3u);
+		EXPECT_EQ(Items[0].Value, 1);
+		EXPECT_EQ(Items[1].Value, 2);
+		EXPECT_EQ(Items[2].Value, 3);
+	}
+
 	TEST(FReflectedContainerOpsTests, DescriptorValidationAndUnsupportedCapabilitiesAreStable)
 	{
 		const Durin::FArrayOps* IntOps = Durin::ResolveArrayOps<std::vector<int32>>();
@@ -786,6 +829,7 @@ TEST(FReflectedContainerOpsTests, ArchiveLoadingRollsBackFailureAndRejectsDuplic
 
 		const Durin::FArrayOps* ImmovableOps = Durin::ResolveArrayOps<std::vector<StructConsumerTest::FImmovable>>();
 		ASSERT_TRUE(Durin::IsValidArrayOps(ImmovableOps));
+		EXPECT_FALSE(ImmovableOps->MoveElement);
 		EXPECT_FALSE(Durin::EnumHasAnyFlags(ImmovableOps->Flags, Durin::EArrayOpsFlags::Reserve));
 		EXPECT_FALSE(Durin::EnumHasAnyFlags(ImmovableOps->Flags, Durin::EArrayOpsFlags::DefaultGrow));
 		std::vector<StructConsumerTest::FImmovable> Values;

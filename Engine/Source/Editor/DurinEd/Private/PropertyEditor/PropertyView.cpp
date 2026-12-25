@@ -22,7 +22,7 @@
 #include "Icons/FontAwesomeIcons.h"
 #include "Logging/LogMacros.h"
 #include "Math/Color.h"
-#include "Materials/Material.h"
+#include "PropertyEditor/PropertyReference.h"
 #include "PostProcessSettings.h"
 #include "Misc/StringHelper.h"
 #include "MonaImGui.h"
@@ -359,14 +359,13 @@ namespace Durin
 			DURIN_PROFILE_CPU_ZONE_NAMED("Details.Property.Prepare");
 			if (!Object || !Property || ArrayIndex >= Property->GetArrayDim()) return false;
 			if (!IsVisibleArrayIndex(*Property, ArrayIndex)) return false;
+			const auto State = Target ? Target->GetEditState()
+				: FPropertyEditTarget::ForMember(Object, Property, ArrayIndex).GetEditState();
+			if (State == EPropertyEditState::Hidden) return false;
 			if (!IsEditing() && TrySkipClippedPropertyRow(*Property, Options.Label)) return false;
 			Label = Options.Label;
 			if (Label.empty()) Label = MakePropertyLabel(*Property, ArrayIndex);
-			bReadOnly = Context.bReadOnly || Property->HasAnyPropertyFlags(EPropertyFlags::ReadOnly)
-				|| !Object->CanEditChange(Target ? Target->MemberProperty : Property)
-				|| (Target && std::ranges::any_of(Target->Path, [](const auto& Segment) {
-					return Segment.Property->HasAnyPropertyFlags(EPropertyFlags::ReadOnly);
-				}));
+			bReadOnly = Context.bReadOnly || State != EPropertyEditState::Editable;
 		}
 		ImGui::PushID(Property);
 		ImGui::PushID(static_cast<int>(ArrayIndex));
@@ -731,12 +730,7 @@ namespace Durin
 			DClass* RequiredClass = ObjectProperty->GetReferencedClass();
 			DObject* Current = ObjectProperty->GetObjectPropertyValue(Container, ArrayIndex);
 			const bool IsBlendable = Property->GetOwnerVariant().ToDObject() == FWeightedBlendable::StaticStruct();
-			const auto AcceptsMaterial = [IsBlendable](DObject* Value) {
-				if (!IsBlendable || !Value) return true;
-				const auto* Material = Cast<DMaterialInterface>(Value);
-				const auto* Base = Material ? Material->GetMaterial() : nullptr;
-				return Base && Base->GetDomain() == EMaterialDomain::PostProcess;
-			};
+			const auto AcceptsMaterial = [Property](DObject* Value) { return AcceptsObjectReference(*Property, Value); };
 			DObject* SelectedObject = Current;
 			FPackagePath CurrentAssetPath;
 			const bool bHasCurrentAsset = Current && Current->GetPackage()
@@ -913,18 +907,8 @@ namespace Durin
 			return false;
 		};
 		FPropertyValueDraft Draft(Target);
-		if (!Draft.IsValid()) return Reject(FormatPropertyValueDraftError(Draft.GetError()));
-		FResolvedPropertyValue Leaf;
-		if (auto Result = Draft.Resolve(Target, Leaf.Property, Leaf.Container, Leaf.ArrayIndex); !Result)
-			return Reject(FormatPropertyValueDraftError(Result.error()));
-		if (auto Written = Write(Leaf, Draft); !Written) return Reject(Written.error());
-		if (auto Valid = ValidatePropertyEditValue(Draft.GetRootProperty(), Draft.GetRootContainer(), Draft.GetRootArrayIndex()); !Valid)
-			return Reject(ToString(Valid.error()));
-
-		// The detached storage is outside the object graph. Keep its authored references alive
-		// across transaction admission and synchronous validation callbacks.
 		FPropertyValueSnapshot References;
-		if (auto Result = Draft.Capture(References); !Result) return Reject(FormatPropertyValueDraftError(Result.error()));
+		if (auto Result = Draft.Prepare(Target, References, Write); !Result) return Reject(Result.error());
 
 		if (!bContinuous)
 		{
@@ -982,36 +966,21 @@ namespace Durin
 		ImGui::TableSetColumnIndex(1);
 		if (bReadOnly) ImGui::BeginDisabled();
 		bool bChanged = false;
-		auto SubmitStructure = [&](EPropertyChangeType::Type ChangeType, auto&& Mutation) -> bool {
-			FPropertyEditTarget StructuralTarget = EditTarget;
-			StructuralTarget.ChangeType = ChangeType;
+		auto SubmitStructure = [&](auto Mutation) -> bool {
 			if (!PreparePropertyWrite(Context)) return false;
-			bool bAppliedChange = false;
-			return ApplyPropertyDraft(Context, StructuralTarget, false, &bAppliedChange,
-				[&](const FResolvedPropertyValue& Leaf, FPropertyValueDraft&) -> std::expected<void, std::string> {
-					auto Mutated = Mutation(*static_cast<const FArrayProperty*>(Leaf.Property), Leaf.Container, Leaf.ArrayIndex);
-					if (!Mutated) return std::unexpected(ToString(Mutated.error()));
-					return {};
-				}) && bAppliedChange;
+			const auto Array = PropertyEditor::MakePropertyHandle(EditTarget)->AsArray();
+			if (!Array || Array->GetNumElements() != Num) return false;
+			const auto Result = Mutation(*Array, Context.bShouldTransact
+				? PropertyEditor::EPropertyValueSetFlags::DefaultFlags : PropertyEditor::EPropertyValueSetFlags::NotTransactable);
+			if (!Result) ReportEditError(Context, Result.error());
+			return Result.value_or(false);
 		};
 		if (ImGui::SmallButton("+"))
-		{
-			bChanged = SubmitStructure(EPropertyChangeType::ArrayAdd,
-				[&](const FArrayProperty& DraftProperty, void* DraftContainer, uint32 DraftArrayIndex) {
-					return DraftProperty.Resize(DraftContainer, Num + 1, DraftArrayIndex);
-				});
-			if (bChanged) ++Num;
-		}
+			bChanged = SubmitStructure([](auto& Array, auto Flags) { return Array.AddItem(Flags); });
 		ImGui::SameLine();
 		ImGui::BeginDisabled(Num == 0);
 		if (ImGui::SmallButton("-") && Num > 0)
-		{
-			bChanged = SubmitStructure(EPropertyChangeType::ArrayRemove,
-				[&](const FArrayProperty& DraftProperty, void* DraftContainer, uint32 DraftArrayIndex) {
-					return DraftProperty.Resize(DraftContainer, Num - 1, DraftArrayIndex);
-				});
-			if (bChanged) --Num;
-		}
+			bChanged = SubmitStructure([&](auto& Array, auto Flags) { return Array.DeleteItem(Num - 1, Flags); });
 		ImGui::EndDisabled();
 		if (bReadOnly) ImGui::EndDisabled();
 		// Restoring the stable outer snapshot may reallocate this array itself when
@@ -1050,16 +1019,16 @@ namespace Durin
 					ImGui::EndDisabled();
 					if (Up || Down || Reset || Remove)
 					{
-						auto Target = EditTarget;
-						Target.ChangeType = Remove ? EPropertyChangeType::ArrayRemove : EPropertyChangeType::ValueSet;
-						bChanged = SubmitPropertyValueEdit(Context, Target, [=](FProperty* Field, void* Draft, uint32 Slot) {
-							auto& Entries = *static_cast<std::vector<FWeightedBlendable>*>(Field->GetValuePtr(Draft, Slot));
-							if (Index >= Entries.size()) return;
-							if (Remove) Entries.erase(Entries.begin() + Index);
-							else if (Reset) Entries[Index] = {};
-							else if (Up && Index) std::swap(Entries[Index], Entries[Index - 1]);
-							else if (Down && Index + 1 < Entries.size()) std::swap(Entries[Index], Entries[Index + 1]);
-						}, false);
+						if (Reset)
+							bChanged = SubmitPropertyValueEdit(Context, EditTarget.ForArrayElement(Property->GetInner(), Index),
+								[](FProperty* Field, void* Draft, uint32 Slot) {
+									*Field->ContainerPtrToValuePtr<FWeightedBlendable>(Draft, Slot) = {};
+								}, false);
+						else
+							bChanged = SubmitStructure([&](auto& Array, auto Flags) {
+								return Remove ? Array.DeleteItem(Index, Flags)
+									: Array.MoveElementTo(Index, Up ? Index - 1 : Index + 1, Flags);
+							});
 						ImGui::PopID();
 						break;
 					}

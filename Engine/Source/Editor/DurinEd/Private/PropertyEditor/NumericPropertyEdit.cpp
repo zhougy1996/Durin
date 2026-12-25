@@ -3,7 +3,7 @@
 #include "DObject/Class.h"
 #include "DObject/Property.h"
 #include "DObject/PropertyChange.h"
-#include "PropertyEditor/PropertyHandleImpl.h"
+#include "PropertyEditor/StructPropertyChildren.h"
 #include "PropertyNumberMetadata.h"
 
 namespace Durin::PropertyEditor
@@ -13,8 +13,9 @@ namespace Durin::PropertyEditor
 		auto SupportsScalar(const FProperty& Property) -> bool
 		{
 			using DurinCodeGen::EPropertyGenFlags;
-			return Property.GetArrayDim() == 1 && !Property.HasValueAccessors()
-				&& Property.HasAnyPropertyFlags(EPropertyFlags::Edit)
+			return Property.GetArrayDim() == 1
+				&& (Property.HasValueAccessors() ? IsVectorAxis(Property) : IsVisibleField(Property)
+					|| (Property.GetOwnerProperty() && Property.GetOwnerProperty()->GetKind() == EPropertyGenFlags::Array))
 				&& (Property.GetKind() == EPropertyGenFlags::Float || Property.GetKind() == EPropertyGenFlags::Double
 					|| Property.GetKind() == EPropertyGenFlags::Int32);
 		}
@@ -23,15 +24,15 @@ namespace Durin::PropertyEditor
 	auto FNumericPropertyEdit::BindScalar(std::shared_ptr<IPropertyHandle> InHandle)
 		-> std::shared_ptr<FNumericPropertyEdit>
 	{
-		const auto* Reflected = dynamic_cast<const FPropertyHandleBase*>(InHandle.get());
-		if (!Reflected) return {};
-		const auto* Property = Reflected->GetLayoutProperty().Property;
+		const auto* Property = InHandle ? InHandle->GetProperty() : nullptr;
 		using DurinCodeGen::EPropertyGenFlags;
 		if (!Property || !SupportsScalar(*Property)) return {};
 
 		auto Binding = std::shared_ptr<FNumericPropertyEdit>(new FNumericPropertyEdit);
 		Binding->Handle = std::move(InHandle);
-		Binding->Leaf = Binding->MemberProperty = Property;
+		Binding->Leaf = Property;
+		Binding->MemberProperty = Binding->Handle->GetMemberProperty();
+		if (IsVectorAxis(*Property)) Binding->DefaultStep = 0.1;
 		if (Property->GetKind() == EPropertyGenFlags::Int32) Binding->Storage = EStorage::Int32;
 		if (Property->GetKind() == EPropertyGenFlags::Double) Binding->Storage = EStorage::Double;
 		return Binding;
@@ -59,12 +60,6 @@ namespace Durin::PropertyEditor
 		return Params;
 	}
 
-	auto FNumericPropertyEdit::IsEditable(const DObject* LiveOwner) const -> bool
-	{
-		if (LiveOwner) return MemberProperty && LiveOwner->CanEditChange(MemberProperty);
-		return Handle && Handle->IsEditable();
-	}
-
 	auto FNumericPropertyEdit::Read() const -> std::optional<double>
 	{
 		if (!Handle) return {};
@@ -84,11 +79,6 @@ namespace Durin::PropertyEditor
 			if (Handle->GetValue(Value) == FPropertyAccess::Success && std::isfinite(Value)) return Value;
 		}
 		return {};
-	}
-
-	auto FNumericPropertyEdit::ReadLive(const DObject&, double) const -> std::optional<double>
-	{
-		return Read();
 	}
 
 	auto FNumericPropertyEdit::Preview(double Proposal, std::string& Error) -> bool

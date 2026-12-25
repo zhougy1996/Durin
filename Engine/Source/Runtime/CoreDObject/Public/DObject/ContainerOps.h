@@ -7,7 +7,7 @@
 
 namespace Durin
 {
-	inline constexpr uint32 ContainerOpsVersion = 4;
+	inline constexpr uint32 ContainerOpsVersion = 5;
 
 	enum class EContainerOpResult : uint8
 	{
@@ -37,7 +37,8 @@ namespace Durin
 		DetachedStorage = 1 << 8,
 		TransactionalCommit = 1 << 9,
 		CopyConstruct = 1 << 10,
-		CopyAssign = 1 << 11
+		CopyAssign = 1 << 11,
+		MoveElement = 1 << 12
 	};
 	ENUM_CLASS_FLAGS(EArrayOpsFlags)
 
@@ -86,6 +87,8 @@ namespace Durin
 		EContainerOpResult (*Clear)(void* Container) = nullptr;
 		EContainerOpResult (*Reserve)(void* Container, uint64 Count) = nullptr;
 		EContainerOpResult (*Resize)(void* Container, uint64 Count) = nullptr;
+		// Move to the final index, preserving the relative order of intervening elements.
+		EContainerOpResult (*MoveElement)(void* Container, uint64 From, uint64 To) = nullptr;
 		EContainerOpResult (*CreateDetached)(void** OutContainer) = nullptr;
 		void (*DestroyDetached)(void* Container) = nullptr;
 		EContainerOpResult (*Commit)(void* Destination, void* Detached) = nullptr;
@@ -137,6 +140,7 @@ namespace Durin
 			&& (EnumHasAnyFlags(Ops->Flags, EArrayOpsFlags::RandomAccess) == (Ops->GetConstAt && Ops->GetMutableAt))
 			&& Matches(EArrayOpsFlags::Clear, Ops->Clear)
 			&& Matches(EArrayOpsFlags::Reserve, Ops->Reserve)
+			&& Matches(EArrayOpsFlags::MoveElement, Ops->MoveElement)
 			&& (EnumHasAnyFlags(Ops->Flags, EArrayOpsFlags::DefaultGrow | EArrayOpsFlags::Shrink) == (Ops->Resize != nullptr))
 			&& (EnumHasAnyFlags(Ops->Flags, EArrayOpsFlags::DetachedStorage) == (Ops->CreateDetached && Ops->DestroyDetached))
 			&& Matches(EArrayOpsFlags::TransactionalCommit, Ops->Commit);
@@ -317,6 +321,45 @@ namespace Durin
 				*OutElement = std::addressof(Vector[static_cast<typename Container::size_type>(Index)]);
 				return EContainerOpResult::Success;
 			}
+			static auto MoveElement(void* Value, uint64 From, uint64 To) -> EContainerOpResult
+			{
+				if (!Value) return EContainerOpResult::InvalidInput;
+				auto& Vector = *static_cast<Container*>(Value);
+				if (From >= Vector.size() || To >= Vector.size()) return EContainerOpResult::OutOfRange;
+				if (From == To) return EContainerOpResult::Success;
+				if constexpr (std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T>)
+				{
+					T Element(std::move(Vector[From]));
+					while (From != To)
+					{
+						const auto Next = From < To ? From + 1 : From - 1;
+						Vector[From] = std::move(Vector[Next]);
+						From = Next;
+					}
+					Vector[To] = std::move(Element);
+				}
+				else
+				{
+					// Copy-only and potentially throwing elements need a strong publication boundary.
+					try
+					{
+						Container Reordered;
+						Reordered.reserve(Vector.size());
+						for (uint64 Index = 0; Index < Vector.size(); ++Index)
+						{
+							uint64 Source = Index;
+							if (Index == To) Source = From;
+							else if (From <= Index && Index < To) ++Source;
+							else if (To < Index && Index <= From) --Source;
+							Reordered.push_back(Vector[Source]);
+						}
+						Vector.swap(Reordered);
+					}
+					catch (const std::bad_alloc&) { return EContainerOpResult::AllocationFailure; }
+					catch (...) { return EContainerOpResult::ConstructionFailure; }
+				}
+				return EContainerOpResult::Success;
+			}
 			static auto Resize(void* Value, uint64 Count) -> EContainerOpResult
 			{
 				if (!Value || Count > static_cast<uint64>(std::numeric_limits<typename Container::size_type>::max()))
@@ -473,6 +516,12 @@ namespace Durin
 				Result.Clear = &Private::ClearContainer<Container>;
 				if constexpr (std::is_move_constructible_v<T> || std::is_copy_constructible_v<T>) Result.Reserve = &Private::ReserveContainer<Container>;
 				Result.Resize = &Adapter::Resize;
+				if constexpr ((std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T>)
+					|| Private::TContainerCopySupported<Container>::value)
+				{
+					Result.Flags |= EArrayOpsFlags::MoveElement;
+					Result.MoveElement = &Adapter::MoveElement;
+				}
 				Result.CreateDetached = &Private::CreateDetachedContainer<Container>;
 				Result.DestroyDetached = &Private::DestroyDetachedContainer<Container>;
 				if constexpr (noexcept(std::declval<Container&>().swap(std::declval<Container&>()))) Result.Commit = &Adapter::Commit;

@@ -3,6 +3,164 @@
 #include "Components/VolumetricCloudComponent.h"
 #include "DObject/Class.h"
 #include "Math/Operations.h"
+#include "Components/CameraComponent.h"
+#include "DObject/ObjectDelegates.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
+#include "Engine/Actor.h"
+
+TEST(FReflectedPropertyEditSessionTests, ActorTagElementsUseNameHandlesAndJoinAnExistingTransaction)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<AActor> Actor(NewObject<AActor>());
+	const auto Tags = MakePropertyHandle(*Actor.Get(), "Tags")->AsArray();
+	ASSERT_TRUE(Tags);
+	{
+		FScopedTransaction Batch("Test", "Edit tags", Actor.Get());
+		ASSERT_TRUE(Tags->AddItem().value_or(false));
+		auto Item = Tags->GetElement(0);
+		ASSERT_TRUE(Item);
+		ASSERT_EQ(Item->SetValue(FName("First")), FPropertyAccess::Success);
+		ASSERT_TRUE(Tags->AddItem().value_or(false));
+		EXPECT_EQ(Item->SetValue(FName("Stale")), FPropertyAccess::Fail);
+		ASSERT_EQ(Tags->GetElement(1)->SetValue(FName("Second")), FPropertyAccess::Success);
+		ASSERT_TRUE(Tags->MoveElementTo(1, 0).value_or(false));
+	}
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	const auto Rows = BuildRetainedPropertyRows(*Actor.Get());
+	std::vector<FName> Names;
+	for (const auto& Row : Rows)
+		if (Row.GetMemberProperty()->NamePrivate == "Tags")
+			if (auto* Name = std::get_if<std::shared_ptr<FNamePropertyEdit>>(&Row.Binding))
+				Names.push_back((*Name)->Read().value());
+	EXPECT_EQ(Names, (std::vector<FName>{"Second", "First"}));
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Tags->GetNumElements(), 0u);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Tags->GetNumElements(), 2u);
+}
+
+TEST(FReflectedPropertyEditSessionTests, ArrayHandlesPreserveOrderAndRetireIndexedChildrenAcrossHistory)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	auto Settings = MakePropertyHandle(*Camera.Get(), "PostProcessSettings");
+	ASSERT_FALSE(Settings->AsArray());
+	auto Field = Settings->GetChildHandle("WeightedBlendables");
+	ASSERT_TRUE(Field);
+	auto Array = Field->AsArray();
+	ASSERT_TRUE(Array);
+	auto& Entries = Camera->PostProcessSettings.WeightedBlendables;
+	EXPECT_EQ(Array->GetNumElements(), 0u);
+	EXPECT_FALSE(Array->GetElement(0));
+	EXPECT_FALSE(Array->DeleteItem(0));
+	EXPECT_FALSE(Array->Insert(1));
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	ASSERT_TRUE(Array->AddItem().value_or(false));
+	ASSERT_EQ(Entries.size(), 1u);
+	EXPECT_EQ(Entries[0].Weight, 1.f);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_TRUE(Entries.empty());
+	ASSERT_TRUE(History->Redo());
+	ASSERT_EQ(Entries.size(), 1u);
+	for (float Weight : {.25f, .5f, .75f})
+	{
+		const auto Index = Entries.size() - 1;
+		auto Item = Array->GetElement(Index);
+		ASSERT_TRUE(Item);
+		auto Numeric = Item->GetChildHandle("Weight");
+		ASSERT_TRUE(Numeric);
+		ASSERT_EQ(Numeric->SetValue(Weight), FPropertyAccess::Success);
+		if (Weight < .75f) ASSERT_TRUE(Array->AddItem().value_or(false));
+	}
+	auto Weights = [&] {
+		std::vector<float> Values;
+		for (const auto& Entry : Entries) Values.push_back(Entry.Weight);
+		return Values;
+	};
+	auto Old = Field->AsArray()->GetElement(0)->GetChildHandle("Weight");
+	const auto Before = History->GetQueueLength();
+	EXPECT_FALSE(Array->MoveElementTo(0, 3));
+	EXPECT_FALSE(Array->MoveElementTo(1, 1).value());
+	EXPECT_EQ(History->GetQueueLength(), Before);
+	std::vector<EPropertyChangeType::Type> Changes;
+	const auto Listener = OnObjectPropertyChanged().AddLambda([&](DObject& Object, const FPropertyChangedEvent& Event) {
+		if (&Object != Camera.Get()) return;
+		EXPECT_EQ(Event.MemberProperty, Settings->GetProperty());
+		EXPECT_EQ(Event.LeafProperty, Field->GetProperty());
+		Changes.push_back(Event.ChangeType);
+	});
+	const auto Move = Array->MoveElementTo(0, 2);
+	OnObjectPropertyChanged().Remove(Listener);
+	ASSERT_TRUE(Move.value_or(false));
+	EXPECT_EQ(Changes, (std::vector<EPropertyChangeType::Type>{EPropertyChangeType::ArrayMove}));
+	EXPECT_EQ(Weights(), (std::vector<float>{.5f, .75f, .25f}));
+	EXPECT_FALSE(Old->IsEditable());
+	EXPECT_EQ(Old->SetValue(.1f), FPropertyAccess::Fail);
+	EXPECT_EQ(History->GetQueueLength(), Before + 1);
+	auto Moved = Array->GetElement(2)->GetChildHandle("Weight");
+	ASSERT_TRUE(History->Undo());
+	EXPECT_FALSE(Moved->IsEditable());
+	EXPECT_EQ(Weights(), (std::vector<float>{.25f, .5f, .75f}));
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Weights(), (std::vector<float>{.5f, .75f, .25f}));
+	ASSERT_TRUE(Array->Insert(1).value_or(false));
+	EXPECT_EQ(Weights(), (std::vector<float>{.5f, 1.f, .75f, .25f}));
+	ASSERT_TRUE(Array->DeleteItem(2).value_or(false));
+	EXPECT_EQ(Weights(), (std::vector<float>{.5f, 1.f, .25f}));
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Weights(), (std::vector<float>{.5f, 1.f, .75f, .25f}));
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Weights(), (std::vector<float>{.5f, 1.f, .25f}));
+}
+
+TEST(FReflectedPropertyEditSessionTests, ArrayRowsUseTypedValidationAndRebuildAfterStructuralChange)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	auto& Entries = Camera->PostProcessSettings.WeightedBlendables;
+	Entries.resize(2);
+	Entries[0].Weight = .25f;
+	const auto Rows = BuildRetainedPropertyRows(*Camera.Get());
+	std::shared_ptr<FNumericPropertyEdit> Weight;
+	std::shared_ptr<FObjectPropertyEdit> Material;
+	std::shared_ptr<FArrayPropertyEdit> First;
+	FRetainedPropertyRefresh Refresh;
+	for (const auto& Row : Rows)
+	{
+		if (auto* Item = std::get_if<std::shared_ptr<FArrayPropertyEdit>>(&Row.Binding))
+		{
+			Refresh.Add(*Camera.Get(), *Item, (*Item)->Read(), [](uint64) {});
+			if ((*Item)->GetIndex() == 0) First = *Item;
+		}
+		if (!Row.GroupPath().ends_with("Post Process Materials|[0]")) continue;
+		if (Row.Label == "Weight") Weight = std::get<std::shared_ptr<FNumericPropertyEdit>>(Row.Binding);
+		if (Row.Label == "Material") Material = std::get<std::shared_ptr<FObjectPropertyEdit>>(Row.Binding);
+	}
+	ASSERT_TRUE(Weight && Material && First);
+	std::string Error;
+	EXPECT_FALSE(Material->Submit(FObjectKey(Camera.Get()), Error));
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	ASSERT_TRUE(Weight->Begin(Error)) << Error;
+	EXPECT_FALSE(Weight->Preview(2., Error));
+	ASSERT_TRUE(Weight->Preview(.5, Error)) << Error;
+	EXPECT_EQ(Entries[0].Weight, .5f);
+	ASSERT_TRUE(Weight->Finish(false, Error)) << Error;
+	EXPECT_EQ(Entries[0].Weight, .25f);
+	EXPECT_TRUE(Refresh.RefreshVisibleOwners());
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	ASSERT_TRUE(First->Submit(FArrayPropertyEdit::EAction::Down, Error)) << Error;
+	EXPECT_EQ(Entries[1].Weight, .25f);
+	EXPECT_FALSE(Refresh.RefreshVisibleOwners());
+	EXPECT_FALSE(First->Submit(FArrayPropertyEdit::EAction::Remove, Error));
+	EXPECT_FALSE(Weight->Read());
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+}
 
 TEST(FReflectedPropertyEditSessionTests,
 	GenericVolumetricCloudPropertyCommitsAndUndoRedoes)

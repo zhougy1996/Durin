@@ -15,6 +15,12 @@ supplies scene services and per-layout `ComponentDetailsTargets` during
 
 ## Retained component pilot
 
+**Reset** appears beside an editable value that differs from its resolved
+default. The [shared property policy](../PropertyEditing/ReflectedPropertyEditing.md#edit-conditions-and-defaults)
+distinguishes read-only, disabled and hidden fields. Generated components
+and read-only worlds retain inspection and search. Their Mona Details
+panels omit editing controls and history commands.
+
 Choose **Lock Details** in a reference row's **…** menu to keep inspecting
 the current owner while selecting another Actor. Component switches stay
 local while locked. **Use Selected** reads the primary Actor from the live
@@ -28,7 +34,7 @@ In the Windows Level Editor, **Window → Panels → Mona Details** opens or foc
 
 [DetailsPanelTargeting](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/DetailsPanelTargeting.cpp) resolves the primary Actor, component ownership and write access for both panels from the workspace selection set. Drawing or reopening a panel preserves an explicit component choice. The companion keeps object keys for the displayed choices, settles active edits and checks the target again after handoff. A stale menu cannot select a replacement by index. Switching targets cancels outstanding previews before rebuilding the form. Selection alone creates no property transaction.
 
-The companion builds a cached `FLevelDetailLayoutBuilder` with the registered customizations and default properties for the inspected object. [Actor aggregation](#actor-and-component-targets) determines the root transform and child layouts. DurinEd projects [supported retained rows](../PropertyEditing/ReflectedPropertyEditing.md#retained-property-rows) from the visible layout. Component, category and member groups form nested branches. Each panel remembers expansion by inspected class and group identifiers until close. Categories start with their declared collapse state. Search opens matching paths temporarily and leaves saved expansion unchanged. Relative location axes and camera field of view occupy their declared member positions.
+The companion builds a cached `FLevelDetailLayoutBuilder` with the registered customizations and default properties for the inspected object. [Actor aggregation](#actor-and-component-targets) determines the root transform and child layouts. DurinEd projects [supported retained rows](../PropertyEditing/ReflectedPropertyEditing.md#retained-property-rows) from the visible layout. Component, category and member groups form nested branches. Each panel remembers expansion by inspected class and group identifiers until close. Categories start with their declared collapse state. Search opens matching paths temporarily and leaves saved expansion unchanged. Relative location, rotation, scale and camera settings expand through shared struct child handles. Rotation shows Roll, Pitch and Yaw in degrees. Each angle uses the [quaternion projection](../PropertyEditing/ReflectedPropertyEditing.md#quaternion-editing) for preview, reset and history.
 
 The fixed search box applies its draft to the [shared filter](../PropertyEditing/PropertyDetailsViews.md#layout-cache-and-search). Only the scrollable results change during typing. Escape restores the committed query. The companion checks layout dependencies before refreshing or accepting edits. Each result reads and writes its actual owner, so editing a child through the Actor leaves workspace selection intact.
 
@@ -43,11 +49,7 @@ On release the accepted net change joins the current transaction or creates one 
 The toolkit refreshes the companion after viewport finalization and immediate property edits. When the workspace tab is hidden, an open companion still follows active-world synchronization. Passive refresh never appends a transaction.
 
 Direct setters such as viewport gizmo writes can bypass property notifications.
-The pilot bindings compare their component getters with the last model value
-held by the row. A mismatch, a pending notification or history replay triggers
-the same reflected read and silent control update. The comparison only skips
-unchanged samples. Edit sessions still validate through property handles.
-[Ordinary rows](../PropertyEditing/ReflectedPropertyEditing.md#retained-property-rows) sample their handles directly. Readable locked fields use passive labels. A change in availability or permission requests a form rebuild after refresh. If an owner revokes write permission during preview, the session reports the loss and retains the published change for undo.
+[Retained rows](../PropertyEditing/ReflectedPropertyEditing.md#retained-property-rows) sample their handles directly and update controls silently. Readable locked fields use passive labels. A change in availability or permission requests a form rebuild after refresh. If an owner revokes write permission during preview, the session reports the loss and retains the published change for undo.
 Moving a parent alone leaves the child's relative coordinates unchanged. Gizmo history restores world transforms, so replay after a parent move can change the relative coordinates shown by Details.
 
 ## Actor And Component Targets

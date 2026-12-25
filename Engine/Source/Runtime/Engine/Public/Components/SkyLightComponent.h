@@ -76,7 +76,8 @@ namespace Durin
 		DPROPERTY(Category = "Capture", Edit)
 		bool bAutomaticRefresh = true;
 
-		DPROPERTY(Category = "Capture", Edit, Units = "Seconds")
+		DPROPERTY(Category = "Capture", Edit, Units = "Seconds",
+			MetaData = "EditCondition=bAutomaticRefresh && SourceMode == ESkyLightSourceMode::CapturedSky")
 		float RefreshInterval = 1.0f;
 
 		DPROPERTY(Category = "Diagnostics", Edit, ReadOnly, Transient)
