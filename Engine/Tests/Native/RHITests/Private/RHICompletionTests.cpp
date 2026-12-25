@@ -325,8 +325,6 @@ namespace Durin
 		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Observer).Value, 0u);
 		EXPECT_FALSE(Queue.CanSubmit(First));
 		EXPECT_FALSE(Foreign.AssignTimelineValue(First));
-		FRHIRetirementPrerequisites Uses;
-		Queue.AppendUnassignedUses(Uses);
 		ASSERT_TRUE(Queue.Cancel(Discarded));
 		EXPECT_FALSE(Queue.AssignTimelineValue(Discarded));
 		ASSERT_TRUE(Queue.AssignTimelineValue(First));
@@ -335,18 +333,46 @@ namespace Durin
 		ASSERT_TRUE(Queue.MarkSubmitted(First));
 		ASSERT_TRUE(Queue.ObserveCompleted(First));
 		EXPECT_TRUE(Observer.IsComplete());
-		EXPECT_FALSE(Uses.IsRetirementEligible());
+		EXPECT_FALSE(Last.IsRetirementEligible());
 		ASSERT_TRUE(Queue.AssignTimelineValue(Last));
 		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Last).Value, 2u);
 		ASSERT_TRUE(Queue.MarkSubmitted(Last));
 		ASSERT_TRUE(Queue.ObserveCompleted(Last));
-		EXPECT_TRUE(Uses.IsRetirementEligible());
+		EXPECT_TRUE(Last.IsRetirementEligible());
 		EXPECT_EQ(Queue.GetPendingCount(), 0u);
 		const auto Abandoned = Queue.CreateSyncPoint();
 		Queue.Fail(true);
 		EXPECT_EQ(Abandoned.GetState(), ERHIGPUSubmissionState::DeviceLost);
 		EXPECT_FALSE(Abandoned.IsRetirementEligible());
 		EXPECT_FALSE(Queue.AssignTimelineValue(Abandoned));
+	}
+
+	TEST(FRHICompletionTests, PendingCountExcludesCanceledAndCoalescedRecordingsBeforeCompletion)
+	{
+		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
+		std::vector<FRHIGPUSyncPointRef> Recordings;
+		for (uint32 Index = 0; Index < 4096; ++Index) Recordings.push_back(Queue.CreateSyncPoint());
+		EXPECT_EQ(Queue.GetPendingCount(), Recordings.size());
+		for (size_t Index = 1; Index + 1 < Recordings.size(); ++Index)
+			ASSERT_TRUE(Queue.Cancel(Recordings[Index]));
+		EXPECT_EQ(Queue.GetPendingCount(), 2u);
+		ASSERT_TRUE(Queue.MarkSubmittedInOrder(Recordings.back(), 1, std::span(Recordings).first(1)));
+		EXPECT_EQ(Queue.GetPendingCount(), 0u);
+		EXPECT_FALSE(Recordings.front().IsRetirementEligible());
+		ASSERT_TRUE(Queue.ObserveCompletedInOrder(Recordings.back()));
+		EXPECT_TRUE(Recordings.front().IsComplete());
+	}
+
+	TEST(FRHICompletionTests, EmptyRecordingTableAfterFailureDoesNotAuthorizeRetirement)
+	{
+		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
+		const auto Submitted = Queue.CreateSyncPoint();
+		ASSERT_TRUE(Queue.MarkSubmittedInOrder(Submitted, 1));
+		const auto Recording = Queue.CreateSyncPoint();
+		Queue.Fail(true);
+		EXPECT_EQ(Queue.GetPendingCount(), 0u);
+		EXPECT_FALSE(Submitted.IsRetirementEligible());
+		EXPECT_FALSE(Recording.IsRetirementEligible());
 	}
 
 	TEST(FRHICompletionTests, LogicalIdentitySurvivesCoalescingAndObserverRelease)

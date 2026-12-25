@@ -350,8 +350,7 @@ namespace Durin::Tests
 			EXPECT_EQ(RHI.Creates, 5u);
 			EXPECT_EQ(RHI.Collections, 0u);
 			EXPECT_EQ(Restored.AllocationStatistics.RetainedBytes, 2 * MiB);
-			FRHICommandListExecutor Executor;
-			Executor.Submit(ERHISubmitFlags::DeleteResources);
+			RHIFlushDeferredResources();
 			EXPECT_EQ(RHI.LiveBytes, 2 * MiB);
 		});
 		FlushRenderingCommands();
@@ -374,8 +373,7 @@ namespace Durin::Tests
 			// remain live until the RHI drains its normal deferred deletion queue.
 			EXPECT_EQ(RHI.Collections, 0u);
 			EXPECT_EQ(RHI.LiveBytes, (546 + 98 + 99 + 100) * MiB);
-			FRHICommandListExecutor Executor;
-			Executor.Submit(ERHISubmitFlags::DeleteResources);
+			RHIFlushDeferredResources();
 			EXPECT_EQ(RHI.LiveBytes, Evicted.AllocationStatistics.RetainedBytes);
 			const auto Reused = ExecuteAllocationBatch(Allocator,
 				{{true, 102}, {false, 101}, {false, 103}, {false, 240}});

@@ -11,6 +11,7 @@
 
 namespace Durin
 {
+	namespace RHIPrivate { class FTranslationExecutor; }
 	struct FRHIRenderPassInfo;
 
 	// Command-specific owners with lifetimes beyond native handle destruction.
@@ -54,7 +55,7 @@ namespace Durin
 		virtual ~IRHIPlatformCommandBatch() = default;
 	};
 
-	// Device-owned ordered consumer. Submit takes only the detached prefix it receives.
+	// Device-owned consumer. The replay owner transfers each ready prefix in executor order.
 	struct IRHICommandSubmission
 	{
 		virtual ~IRHICommandSubmission() = default;
@@ -193,6 +194,15 @@ namespace Durin
 		// backends validate the requested queue in RHIBeginGPUSubmission.
 		virtual auto RHIGetQueueContext(FRHIQueueId Queue) -> IRHICommandContext* { return this; }
 		virtual auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void = 0;
+		// Direct replay may hand off the entire pending prefix, never extract it.
+		auto RHISubmitCommands() -> void { RHISubmitCommands(RHIFinalizePendingCommands()); }
+
+	private:
+		friend class FRHICommandListBase;
+		friend class FRHICommandListExecutor;
+		friend class RHIPrivate::FTranslationExecutor;
+		friend struct FRHISubmissionTestAccess;
+
 		// Seal only this encoder, preserving the logical submission and other queue tails.
 		virtual auto RHIFinalizeLocalCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> { return {}; }
 		// Seal the complete pending prefix on the replay owner. A null batch represents no work.
@@ -202,13 +212,13 @@ namespace Durin
 		{
 			if (Batch) RHIGetCommandSubmission().Submit({&Batch, 1});
 		}
-		auto RHISubmitCommands() -> void { RHISubmitCommands(RHIFinalizePendingCommands()); }
 		// Return the native prefix that must be submitted before the corresponding backend operation.
 		// An empty result requires no submission at that boundary.
 		virtual auto RHIFinalizeBeforeBeginDrawingViewport() -> std::unique_ptr<IRHIPlatformCommandBatch> { return {}; }
 		virtual auto RHIFinalizeForPresent(FRHIViewport*) -> std::unique_ptr<IRHIPlatformCommandBatch> { return {}; }
 		// EndFrame is a submission boundary. Backends may attach their frame retirement signal here.
 		virtual auto RHIFinalizeForEndFrame() -> std::unique_ptr<IRHIPlatformCommandBatch> { return RHIFinalizePendingCommands(); }
+	public:
 		virtual auto RHIEndFrame() -> void = 0;
 		virtual auto RHIBeginRenderPass(const FRHIRenderPassInfo& InInfo, FName InName) -> void = 0;
 		virtual auto RHIEndRenderPass() -> void = 0;

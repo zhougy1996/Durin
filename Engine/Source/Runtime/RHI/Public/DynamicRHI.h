@@ -296,8 +296,17 @@ namespace Durin
 			}
 		};
 
+	private:
+		friend class FRHICommandListBase;
+		friend class FRHICommandListExecutor;
+		friend class RHIPrivate::FTranslationExecutor;
+		friend class FValidationRHI;
+		friend struct FRHISubmissionTestAccess;
+
+		// Only the executor can create independent recordings or close a deletion boundary.
 		virtual auto RHIGetCommandContext(ERHIPipeline) noexcept -> FRecordingContext { return {}; }
 
+	public:
 		struct FRHIFinalizeContextsArgs
 		{
 			FRecordingContext Graphics;
@@ -316,6 +325,7 @@ namespace Durin
 			std::unique_ptr<IRHIPlatformCommandBatch> AsyncCompute;
 			std::unique_ptr<IRHIPlatformRenderPassChild> RenderPassChild;
 		};
+	private:
 		// Consume every active context once on the translating thread. Results outlive the encoders.
 		virtual auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&&) noexcept -> FRHIFinalizeContextsResult
 		{
@@ -323,14 +333,17 @@ namespace Durin
 			return {};
 		}
 
+	public:
 		virtual auto RHISupportsParallelTranslate() const -> bool { return false; }
 		virtual auto RHISupportsParallelRenderPasses() const -> bool { return false; }
 		// Recording-thread query. Only inspect immutable resource identity here.
 		virtual auto RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource>) const -> bool { return true; }
+	private:
 		// The job acquires its child context on first replay and finalizes it once.
 		// The parent keeps the parallel pass alive until all children have joined.
 		virtual auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState&) noexcept
 			-> FRecordingContext { return {}; }
+	public:
 		virtual auto RHIGetViewportBackBuffer(FRHIViewport* InViewportRHI) -> TRefCountPtr<FRHITexture> = 0;
 
 		virtual auto RHICreateVertexDeclaration(const FVertexDeclarationElementList& Elements) noexcept -> TRefCountPtr<FRHIVertexDeclaration> = 0;
@@ -343,10 +356,12 @@ namespace Durin
 		// The returned resource owns the shared backing independently of graph lifetime.
 		RHI_API virtual auto RHICreateAliasedTexture(const FRHITextureCreateDesc& Desc, FRHITexture* Source) noexcept -> FTextureRHIRef;
 		RHI_API virtual auto RHICreateAliasedBuffer(const FRHIBufferCreateDesc& Desc, FRHIBuffer* Source) noexcept -> FBufferRHIRef;
+	private:
 		// Called on the RHI owner after cascading wrapper destruction.
 		// Seal native deletes without flushing recordings or waiting for the GPU.
 		virtual void RHIProcessDeleteQueue() {}
 
+	public:
 		// Process CPU retirement and completed GPU deletions without waiting for GPU idle.
 		// Called on the rendering thread before allocating under memory pressure.
 		RHI_API virtual auto RHICollectCompletedResources() -> void;

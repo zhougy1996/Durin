@@ -709,10 +709,14 @@ first missing chain. As in UE's eager parallel translation path, closed
 chains can reach the GPU before an explicit `SubmitToGPU`. This flag
 closes the submission and drains the tail. It does not wait for GPU completion.
 
-`RHIFinalizePendingCommands` seals a complete pending prefix. Viewport and
-frame boundaries can prepare specialized prefixes. Direct submission
-uses the same consumer with a single detached batch and leaves later
-recordings untouched. Context overrides provide their own backend owner.
+The executor owns independent context acquisition, finalization and
+submission. Only the translation jobs and their validation decorators
+can produce independent platform batches. The ordered collector consumes
+each ready prefix before the deletion close. Serial replay can call
+`RHISubmitCommands()` to hand off the complete pending prefix in one
+operation. Viewport and frame commands seal and hand off their specialized
+prefixes at the same replay boundary. Context overrides provide their own
+backend owner.
 The immediate stream retains its pipeline selection. The executor schedules
 ordinary lists and handles explicit submits. During replay Vulkan may also
 submit pending native work to make a readback available or reclaim upload
@@ -777,7 +781,8 @@ Each submission follows this order.
 4. On the split path, release executor leases after backend handoff.
 5. Confirm driver acceptance before retiring the prefix. Synchronous paths
    release their executor leases here. Backend leases survive both paths.
-6. For `DeleteResources`, drain the intrusive RHI delete queue, including
+6. A `DeleteResources` close requires `SubmitToGPU`. CPU-only fences do
+   not authorize destruction. Drain the intrusive RHI delete queue, including
    references released by destructors. Invoke `RHIProcessDeleteQueue` on
    the backend after that drain or at frame end. This hook runs on the RHI
    owner and may seal native work for later deletion without a GPU wait.

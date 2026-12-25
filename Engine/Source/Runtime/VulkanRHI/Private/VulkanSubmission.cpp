@@ -576,6 +576,43 @@ namespace Durin::VulkanRHI
 		return SubmissionDevice == &Device;
 	}
 
+	void FVulkanSubmissionCoordinator::EnqueueEndOfPipeTask(TMoveOnlyFunction<void(bool)> Task)
+	{
+		CheckRHIExecutionThread();
+		// The executor has handed off every earlier prefix. No recording table is needed.
+		check(PendingPayloads.empty());
+		auto Queues = Device.GetPhysicalQueues();
+		if (std::ranges::any_of(Queues, &FVulkanQueue::HasFailed)) Queues = {};
+		FBatch Markers;
+		Markers.reserve(Queues.size());
+		std::vector<FRHIGPUSyncPointRef> Signals;
+		Signals.reserve(Queues.size());
+		std::vector<Tasks::FTask> Prerequisites;
+		Prerequisites.reserve(Queues.size() + 1);
+		if (EndOfPipeTask.IsValid()) Prerequisites.push_back(EndOfPipeTask);
+		for (auto* Queue : Queues)
+		{
+			auto& Marker = Markers.emplace_back(std::make_unique<FVulkanPayload>(*Queue, Queue->CreateSyncPoint()));
+			Marker->CompletionEvent = std::make_unique<FVulkanPayload::FCompletionEvent>();
+			Signals.push_back(Marker->GetSyncPoint());
+			Prerequisites.push_back(Marker->CompletionEvent->Ready);
+		}
+		// Install the continuation before dispatch. Rejected payloads also close
+		// their events, so the batch remains owned if submission throws.
+		EndOfPipeTask = Tasks::Launch("Vulkan.EndOfPipe",
+			[Signals = std::move(Signals), Task = std::move(Task)]() mutable {
+				Task(!Signals.empty() && std::ranges::all_of(Signals, &FRHIGPUSyncPointRef::IsComplete));
+			}, Prerequisites);
+		if (Markers.empty()) return;
+		if (Thread) Thread->Dispatch(std::move(Markers), EDispatch::Preordered);
+		else SubmitNative(Markers);
+	}
+
+	void FVulkanSubmissionCoordinator::WaitForEndOfPipe() const
+	{
+		if (EndOfPipeTask.IsValid()) require(EndOfPipeTask.Wait());
+	}
+
 	void FVulkanSubmissionCoordinator::StartThread()
 	{
 		CheckRHIExecutionThread();
@@ -638,22 +675,6 @@ namespace Durin::VulkanRHI
 		return false;
 	}
 
-	auto FVulkanSubmissionCoordinator::Submit(std::unique_ptr<FVulkanPayload> Payload) -> FRHIGPUSyncPointRef
-	{
-		require(Payload);
-		const auto SyncPoint = Payload->GetSyncPoint();
-		std::vector<std::unique_ptr<FVulkanPayload>> Batch;
-		Batch.push_back(std::move(Payload));
-		SubmitBatch(std::move(Batch));
-		return SyncPoint;
-	}
-
-	auto FVulkanSubmissionCoordinator::SubmitBatch(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> void
-	{
-		CheckRHIExecutionThread();
-		if (auto Batch = CollectPending(std::move(Payloads))) Dispatch(std::move(Batch->Payloads), EDispatch::Immediate);
-	}
-
 	auto FVulkanSubmissionCoordinator::CollectPending(std::vector<std::unique_ptr<FVulkanPayload>> Payloads)
 		-> std::unique_ptr<FVulkanPlatformCommandBatch>
 	{
@@ -675,7 +696,8 @@ namespace Durin::VulkanRHI
 		std::vector<std::unique_ptr<FVulkanPayload>> Payloads;
 		for (auto& Batch : Batches)
 		{
-			auto& Native = static_cast<FVulkanPlatformCommandBatch&>(*Batch);
+			auto Owner = std::move(Batch);
+			auto& Native = static_cast<FVulkanPlatformCommandBatch&>(*Owner);
 			const auto Valid = Native.RecordedAccess.ValidateOwnership(Native.Family);
 			requiref(Valid, "{}", Valid.error());
 			Native.RecordedAccess.CommitOwnership(Native.Family);
@@ -793,11 +815,11 @@ namespace Durin::VulkanRHI
 
 	void FVulkanSubmissionCoordinator::WaitForUpload(const FRHIGPUSyncPointRef& Target)
 	{
-		DrainSubmissions();
 		const auto Id = FRHIGPUSyncPointBackend::GetPoint(Target).Queue;
 		auto* Queue = Device.FindQueue(Id);
 		require(Queue && Queue->Owns(Target));
-		if (Target.GetState() == ERHIGPUSubmissionState::Pending && !TrySubmitPending(Target))
+		// TrySubmitPending drains first. Acceptance may have resolved the target.
+		if (!TrySubmitPending(Target) && Target.GetState() == ERHIGPUSubmissionState::Pending)
 			SubmitPendingContexts(Device.GetQueueContext(Id));
 		// Synchronize with payload release even if the public signal already says Complete.
 		require(Queue->WaitForSyncPoint(Target, UINT64_MAX) == ERHIGPUWaitResult::Complete);

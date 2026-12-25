@@ -589,7 +589,7 @@ namespace Durin::RHICommandListTest
 			EXPECT_EQ(static_cast<FRHIUniformBuffer*>(Buffer.GetReference())->GetPendingData()->GetData().size(), 16u);
 		}, 0);
 		Range = {};
-		Executor.Submit(ERHISubmitFlags::DeleteResources);
+		Executor.Submit(ERHISubmitFlags::SubmitToGPU | ERHISubmitFlags::DeleteResources);
 	}
 
 	TEST_F(FScheduledCommandListTests, LaterFramesPrepareWhileRHIReplayIsDelayed)
@@ -624,7 +624,7 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Executor.GetFrameNumber(), 4u);
 		EXPECT_EQ(Context.ObservedBufferData, FByteBuffer(16, std::byte{13}));
 		Uniforms.clear();
-		Executor.Submit(ERHISubmitFlags::DeleteResources | ERHISubmitFlags::FlushRHIThread);
+		Executor.Submit(ERHISubmitFlags::SubmitToGPU | ERHISubmitFlags::DeleteResources | ERHISubmitFlags::FlushRHIThread);
 	}
 
 	TEST(FRHICommandListTests, LogicalUniformCreationDoesNotSplitRecordedWork)

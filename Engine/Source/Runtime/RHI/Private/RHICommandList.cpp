@@ -4070,6 +4070,9 @@ namespace Durin
 
 	auto FRHICommandListExecutor::Dispatch(ERHISubmitFlags SubmitFlags) -> Tasks::FTask
 	{
+		requiref(!EnumHasAnyFlags(SubmitFlags, ERHISubmitFlags::DeleteResources)
+			|| EnumHasAnyFlags(SubmitFlags, ERHISubmitFlags::SubmitToGPU),
+			"Resource deletion requires a GPU submission boundary.");
 		if (CommandListImmediate.HasOpenBufferLocks()
 			|| CommandListImmediate.ActiveRenderPass
 			|| !CommandListImmediate.ActiveGPUTimingQueries.empty())

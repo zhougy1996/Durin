@@ -52,12 +52,6 @@ namespace Durin
 		return true;
 	}
 
-	auto FRHIGPUQueueTimeline::AppendUnassignedUses(FRHIRetirementPrerequisites& Uses) const -> void
-	{
-		std::lock_guard Lock(RecordingMutex);
-		for (const auto& Entry : Unassigned) require(Uses.Add(Entry.second));
-	}
-
 	auto FRHIGPUQueueTimeline::Reserve() -> FRHIGPUSyncPointRef
 	{
 		auto Signal = CreateSyncPoint();

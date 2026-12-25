@@ -64,12 +64,17 @@ namespace Durin::VulkanRHI
 
 		auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override;
 
+	private:
 		auto RHIFinalizeLocalCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override;
 		auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override;
 		auto RHIGetCommandSubmission() -> IRHICommandSubmission& override;
 
 		auto RHIFinalizeForEndFrame() -> std::unique_ptr<IRHIPlatformCommandBatch> override;
 		auto RHIFinalizeForPresent(FRHIViewport* Viewport) -> std::unique_ptr<IRHIPlatformCommandBatch> override;
+#ifdef __APPLE__
+		auto RHIFinalizeBeforeBeginDrawingViewport() -> std::unique_ptr<IRHIPlatformCommandBatch> override;
+#endif
+	public:
 		auto RHIEndFrame() -> void override;
 		auto RHIBeginDiagnosticRegion(std::string_view Name) -> void override;
 		auto RHIEndDiagnosticRegion() -> void override;
@@ -82,9 +87,6 @@ namespace Durin::VulkanRHI
 		auto RHIEndParallelRenderPass(FRHIParallelRenderPassState&, std::span<std::unique_ptr<IRHIPlatformRenderPassChild>> Children) -> void override;
 		auto RHIEndRenderPass() -> void override;
 
-#ifdef __APPLE__
-		auto RHIFinalizeBeforeBeginDrawingViewport() -> std::unique_ptr<IRHIPlatformCommandBatch> override;
-#endif
 		auto RHIBeginDrawingViewport(FRHIViewport* Viewport, FRHITexture* RenderTargetRHI) -> void override;
 
 		auto RHIEndDrawingViewport(FRHIViewport* Viewport, bool bPresent, bool bLockToVsync) -> void override;

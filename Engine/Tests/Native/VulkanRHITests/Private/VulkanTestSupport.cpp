@@ -1,3 +1,4 @@
+#include "../../RHISubmissionTestAccess.h"
 #include "VulkanTestSupport.h"
 #include "RHITransition.h"
 
@@ -13,6 +14,7 @@
 #include "VulkanUniformBufferPool.h"
 #include "VulkanDescriptorSets.h"
 #include "VulkanSubmission.h"
+#include "VulkanSubmissionTestSupport.h"
 #include "VulkanCommandBuffer.h"
 #include "VulkanContext.h"
 #include "VulkanDynamicRHI.h"
@@ -215,7 +217,7 @@ namespace Durin::VulkanRHI
 				// Destruction before submission must preserve the payload's interval.
 			}
 			if (UniformOwner) Payload->RetainAllocation(UniformOwner);
-			return Device.GetSubmissionCoordinator().Submit(std::move(Payload));
+			return SubmitTestPayload(Device.GetSubmissionCoordinator(), std::move(Payload));
 		};
 		FVulkanCrossQueueWaitTestResult Result;
 		Result.bTimingSupported = Device.GetQueueFamilyProperties(Compute.GetFamilyIndex()).timestampValidBits != 0;
@@ -256,7 +258,7 @@ namespace Durin::VulkanRHI
 			const auto Producer = Submit(Compute, Timing.GetReference());
 			// A graphics frame can pace independently while compute still owns resources.
 			auto& FrameContext = *static_cast<IRHICommandContext*>(Device.GetImmediateContext());
-			FrameContext.RHISubmitCommands(FrameContext.RHIFinalizeForEndFrame());
+			FRHISubmissionTestAccess::SubmitFrame(FrameContext);
 			FrameContext.RHIEndFrame();
 			Device.GetCurrentFrame().Prepare();
 			Result.bFramePacingIndependent = Producer.GetState() == ERHIGPUSubmissionState::Submitted;
@@ -290,23 +292,26 @@ namespace Durin::VulkanRHI
 			std::vector<std::unique_ptr<FVulkanPayload>> Pair;
 			Pair.push_back(std::move(Early));
 			Pair.push_back(std::move(Late));
-			Device.GetSubmissionCoordinator().SubmitBatch(std::move(Pair));
+			SubmitTestPayloads(Device.GetSubmissionCoordinator(), std::move(Pair));
 			require(Graphics.WaitForSyncPoint(EarlySignal, 1'000'000'000) == ERHIGPUWaitResult::Complete);
 			require(EarlyObserver.expired() && Consumer.GetState() == ERHIGPUSubmissionState::Submitted);
 			require(&Device.GetImmediateContext()->GetDescriptorPoolSetContainer() == &GraphicsPools);
 			Device.GetImmediateContext()->Finalize().reset();
-			const auto Uses = Device.GetOutstandingUses();
+			auto Retired = std::make_shared<std::atomic<bool>>(false);
+			Device.GetSubmissionCoordinator().EnqueueEndOfPipeTask(
+				[Retired](bool Completed) { *Retired = Completed; });
 			Result.Producer = FRHIGPUSyncPointBackend::GetPoint(Producer);
 			Result.Consumer = FRHIGPUSyncPointBackend::GetPoint(Consumer);
 			Result.bConsumerBlocked = Graphics.WaitForSyncPoint(Consumer, 0) == ERHIGPUWaitResult::Timeout;
-			Result.bRetirementBlocked = !Uses.IsRetirementEligible();
+			Result.bRetirementBlocked = !Retired->load();
 			ReleaseGate();
 			require(Compute.WaitForSyncPoint(Producer, 1'000'000'000) == ERHIGPUWaitResult::Complete);
 			Result.bTimingCompleted = Timing && Timing->GetResult().State == ERHIGPUTimingResultState::Ready;
 			Result.bTransferReusedAfterCompletion = bool(TestTransfers.Acquire(256, 16, Producer).Range);
 			Result.bCompleted = Graphics.WaitForSyncPoint(Consumer, 1'000'000'000) == ERHIGPUWaitResult::Complete
-				&& Compute.WaitForSyncPoint(Producer, 1'000'000'000) == ERHIGPUWaitResult::Complete
-				&& Uses.IsRetirementEligible();
+				&& Compute.WaitForSyncPoint(Producer, 1'000'000'000) == ERHIGPUWaitResult::Complete;
+			Device.WaitUtilIdle();
+			Result.bCompleted &= Retired->load();
 			auto ReusedUniform = TestUniforms->Reserve(AdmissionPage);
 			Result.bUniformReusedAfterCompletion = ReusedUniform
 				&& ReusedUniform->Slot.Page == UniformSlot.Page
@@ -331,7 +336,7 @@ namespace Durin::VulkanRHI
 			std::vector<std::unique_ptr<FVulkanPayload>> Batch;
 			Batch.push_back(std::move(ConsumerPayload)); // Admission order is deliberately reversed.
 			Batch.push_back(std::move(ProducerPayload));
-			Device.GetSubmissionCoordinator().SubmitBatch(std::move(Batch));
+			SubmitTestPayloads(Device.GetSubmissionCoordinator(), std::move(Batch));
 			Result.bBatchOrdered = Graphics.WaitForSyncPoint(BatchConsumer,
 				1'000'000'000) == ERHIGPUWaitResult::Complete;
 			Device.PollQueues();
@@ -348,7 +353,7 @@ namespace Durin::VulkanRHI
 				std::vector<std::unique_ptr<FVulkanPayload>> Cycle;
 				Cycle.push_back(std::move(First)); Cycle.push_back(std::move(Second));
 				bool bRejected = false;
-				try { Device.GetSubmissionCoordinator().SubmitBatch(std::move(Cycle)); }
+				try { SubmitTestPayloads(Device.GetSubmissionCoordinator(), std::move(Cycle)); }
 				catch (const std::runtime_error&) { bRejected = true; }
 				Result.bBatchCycleRejected &= bRejected && FirstSyncPoint.GetState() == ERHIGPUSubmissionState::Canceled
 					&& SecondSyncPoint.GetState() == ERHIGPUSubmissionState::Canceled
@@ -373,7 +378,7 @@ namespace Durin::VulkanRHI
 				Batch.push_back(std::move(Independent));
 				Batch.push_back(std::move(First));
 				Batch.push_back(std::move(Last));
-				Device.GetSubmissionCoordinator().SubmitBatch(std::move(Batch));
+				SubmitTestPayloads(Device.GetSubmissionCoordinator(), std::move(Batch));
 				Result.bBatchIgnoresUnassignedRecording =
 					FRHIGPUSyncPointBackend::GetPoint(FirstSyncPoint).Value == BeforeGraphics + 1
 					&& FRHIGPUSyncPointBackend::GetPoint(LastSyncPoint).Value == BeforeGraphics + 2
@@ -387,7 +392,7 @@ namespace Durin::VulkanRHI
 			auto Dependent = MakePayload(Graphics);
 			const auto DependentSyncPoint = Dependent->GetSyncPoint();
 			Dependent->AddCompletionWait(Missing->GetSyncPoint());
-			try { Device.GetSubmissionCoordinator().Submit(std::move(Dependent)); }
+			try { SubmitTestPayload(Device.GetSubmissionCoordinator(), std::move(Dependent)); }
 			catch (const std::runtime_error&) { Result.bBatchMissingProducerRejected = true; }
 			Result.bBatchMissingProducerRejected &= DependentSyncPoint.GetState() == ERHIGPUSubmissionState::Canceled
 				&& FRHIGPUSyncPointBackend::GetPoint(DependentSyncPoint).Value == 0
@@ -417,19 +422,18 @@ namespace Durin::VulkanRHI
 			const auto EarlierSyncPoint = Queue.CreateSyncPoint();
 			auto Later = std::make_unique<FVulkanPayload>(Queue, LaterSyncPoint);
 			auto Earlier = std::make_unique<FVulkanPayload>(Queue, EarlierSyncPoint);
-			const auto Uses = Device.GetOutstandingUses();
 			Result.bPayloadUsesExplicitSyncPoint = Earlier->GetSyncPoint() == EarlierSyncPoint
 				&& Later->GetSyncPoint() == LaterSyncPoint
 				&& FRHIGPUSyncPointBackend::GetPoint(EarlierSyncPoint).Value == 0;
 			const auto Base = Queue.GetLastSubmittedTimelineSemaphoreValue();
-			Device.GetSubmissionCoordinator().Submit(std::move(Earlier));
+			SubmitTestPayload(Device.GetSubmissionCoordinator(), std::move(Earlier));
 			Queue.WaitForAll();
 			Result.bPayloadUsesExplicitSyncPoint &= EarlierSyncPoint.IsComplete()
 				&& FRHIGPUSyncPointBackend::GetPoint(EarlierSyncPoint).Value == Base + 1
-				&& LaterSyncPoint.GetState() == ERHIGPUSubmissionState::Pending && !Uses.IsRetirementEligible();
-			Device.GetSubmissionCoordinator().Submit(std::move(Later));
+				&& LaterSyncPoint.GetState() == ERHIGPUSubmissionState::Pending;
+			SubmitTestPayload(Device.GetSubmissionCoordinator(), std::move(Later));
 			Queue.WaitForAll();
-			Result.bPayloadUsesExplicitSyncPoint &= LaterSyncPoint.IsComplete() && Uses.IsRetirementEligible()
+			Result.bPayloadUsesExplicitSyncPoint &= LaterSyncPoint.IsComplete()
 				&& FRHIGPUSyncPointBackend::GetPoint(LaterSyncPoint).Value == Base + 2;
 		}
 		const auto Before = Queue.GetLastSubmittedTimelineSemaphoreValue();
@@ -466,7 +470,7 @@ namespace Durin::VulkanRHI
 			&& FirstSyncPoint.GetState() == ERHIGPUSubmissionState::Pending
 			&& SecondSyncPoint.GetState() == ERHIGPUSubmissionState::Pending;
 		Result.bStorageRetained = !Weak.expired();
-		Device.GetSubmissionCoordinator().Submit(std::move(First));
+		SubmitTestPayload(Device.GetSubmissionCoordinator(), std::move(First));
 		Result.bEarlierSyncPointSubmitted = FirstSyncPoint.GetState() == ERHIGPUSubmissionState::Submitted
 			&& SecondSyncPoint.GetState() == ERHIGPUSubmissionState::Pending;
 		Second.reset();
@@ -707,7 +711,7 @@ namespace Durin::VulkanRHI
 		std::weak_ptr<int> Observer = Owner;
 		Context.RetainAllocation(Owner);
 		Owner.reset();
-		const auto Signal = Device.GetSubmissionCoordinator().Submit(Context.Finalize());
+		const auto Signal = SubmitTestPayload(Device.GetSubmissionCoordinator(), Context.Finalize());
 		if (Enabled)
 		{
 			// Keep the RHI executor here. No polling, exact wait or additional submission can drive progress.
@@ -744,7 +748,7 @@ namespace Durin::VulkanRHI
 		for (uint32 Index = 0; Index < 128; ++Index)
 		{
 			auto Payload = std::make_unique<FVulkanPayload>(Queue, Queue.CreateSyncPoint());
-			Signals.push_back(Device.GetSubmissionCoordinator().Submit(std::move(Payload)));
+			Signals.push_back(SubmitTestPayload(Device.GetSubmissionCoordinator(), std::move(Payload)));
 			if ((Index + 1) % 16 == 0)
 			{
 				if (Queue.WaitForSyncPoint(Signals.back(), 3'000'000'000) != ERHIGPUWaitResult::Complete
@@ -755,7 +759,7 @@ namespace Durin::VulkanRHI
 		}
 		if (!std::ranges::all_of(Signals, [](const auto& Point) { return Point.IsComplete(); })) return false;
 		// Leave the final submission to shutdown.
-		Device.GetSubmissionCoordinator().Submit(Context.Finalize());
+		SubmitTestPayload(Device.GetSubmissionCoordinator(), Context.Finalize());
 		return Reused;
 	}
 
@@ -783,7 +787,7 @@ namespace Durin::VulkanRHI
 			}
 			else
 			{
-				Coordinator.Submit(std::move(Payload));
+				SubmitTestPayload(Coordinator, std::move(Payload));
 				bPassed &= Queue.WaitForSyncPoint(First, 1'000'000'000) == ERHIGPUWaitResult::Complete;
 				bPassed &= First->IsComplete() && Second->IsComplete();
 			}

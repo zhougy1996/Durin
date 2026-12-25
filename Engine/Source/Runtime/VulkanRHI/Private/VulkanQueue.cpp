@@ -242,15 +242,6 @@ namespace Durin::VulkanRHI
 		return Signal;
 	}
 
-	auto FVulkanQueue::AppendOutstandingUses(FRHIRetirementPrerequisites& Uses) const -> void
-	{
-		// Acceptance moves a recording into the ordered prefix atomically with this snapshot.
-		std::lock_guard Lock(SubmissionMutex);
-		if (LastAssignedSyncPoint && !LastAssignedSyncPoint.IsRetirementEligible())
-			require(Uses.Add(LastAssignedSyncPoint));
-		Timeline.AppendUnassignedUses(Uses);
-	}
-
 	auto FVulkanQueue::CancelUnsubmitted(const FRHIGPUSyncPointRef& SyncPoint) -> void
 	{
 		CheckRHIExecutionThread();
@@ -354,7 +345,10 @@ namespace Durin::VulkanRHI
 
 			// Publish only after releasing every owner. No queue lock spans destructors.
 			if (bFailed) return 0;
+			// Signal after publication and outside the queue lock, even on failure.
+			auto Completion = std::move(Payload->CompletionEvent);
 			const bool Publish = Payload->bEndsSubmit;
+			check(!Completion || Publish);
 			const auto Signal = Payload->SyncPoint;
 			PendingInterrupt.Pop();
 			for (auto* Buffer : Payload->CommandBuffers) Buffer->Retire();

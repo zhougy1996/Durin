@@ -87,6 +87,7 @@ namespace Durin::VulkanRHI
 		auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState& Pass) noexcept -> FRecordingContext override;
 		auto RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> FRecordingContext override;
 		auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult override;
+		void RHIProcessDeleteQueue() override;
 		auto RHIGetDefaultContext() -> IRHICommandContext* override;
 	public:
 		auto RHIGetViewportBackBuffer(FRHIViewport* ViewportRHI) -> FTextureRHIRef override;
@@ -97,7 +98,6 @@ namespace Durin::VulkanRHI
 		auto RHISupportsTransientAliasing() const -> bool override { return true; }
 		auto RHICreateAliasedTexture(const FRHITextureCreateDesc& Desc, FRHITexture* Source) noexcept -> FTextureRHIRef override;
 		auto RHICreateAliasedBuffer(const FRHIBufferCreateDesc& Desc, FRHIBuffer* Source) noexcept -> FBufferRHIRef override;
-		void RHIProcessDeleteQueue() override;
 		auto RHICollectCompletedResources() -> void override;
 		auto RHICreateSampler(const FRHISamplerDesc& CreateDesc) noexcept -> TRefCountPtr<FRHISampler> override;
 		auto RHICreateBuffer(FRHICommandListImmediate& RHICmdList, const FRHIBufferCreateDesc& CreateDesc) noexcept -> FBufferRHIRef override;

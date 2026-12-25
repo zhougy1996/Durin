@@ -578,7 +578,7 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanMemoryBaselineTracker::RecordDeferredDeletesReleased(
-		uint64 Count, uint64 MaxAgeFrames) -> void
+		uint64 Count, uint64 MaxGraphicsTokenLag) -> void
 	{
 		std::lock_guard Lock(Mutex);
 		Statistics.DeferredDeletePendingCount =
@@ -586,8 +586,8 @@ namespace Durin::VulkanRHI
 			? 0 : Statistics.DeferredDeletePendingCount - Count;
 		Statistics.DeferredDeleteReleasedCount = SaturatingAdd(
 			Statistics.DeferredDeleteReleasedCount, Count);
-		Statistics.DeferredDeleteMaxAgeFrames = std::max(
-			Statistics.DeferredDeleteMaxAgeFrames, MaxAgeFrames);
+		Statistics.DeferredDeleteMaxGraphicsTokenLag = std::max(
+			Statistics.DeferredDeleteMaxGraphicsTokenLag, MaxGraphicsTokenLag);
 	}
 
 	auto FVulkanMemoryBaselineTracker::RecordHeapBudgets(
@@ -721,7 +721,7 @@ namespace Durin::VulkanRHI
 			"upload[ops/bytes/framePeak]={}/{}/{} "
 			"readback[ops/bytes/framePeak]={}/{}/{} frameWait[count/ns]={}/{} "
 			"command[alloc/reuse]={}/{} descriptor[pools/cap/live/peak]={}/{}/{}/{} "
-			"delete[pending/peak/released/maxAge]={}/{}/{}/{} heaps[usage/budget]=[{}]",
+			"delete[pending/peak/released/maxGraphicsTokenLag]={}/{}/{}/{} heaps[usage/budget]=[{}]",
 			Classes, Arenas, Statistics.UploadOperationCount, Statistics.UploadBytes,
 			Statistics.PeakUploadBytesPerFrame, Statistics.ReadbackOperationCount,
 			Statistics.ReadbackBytes, Statistics.PeakReadbackBytesPerFrame,
@@ -734,7 +734,7 @@ namespace Durin::VulkanRHI
 			Statistics.DeferredDeletePendingCount,
 			Statistics.DeferredDeleteHighWater,
 			Statistics.DeferredDeleteReleasedCount,
-			Statistics.DeferredDeleteMaxAgeFrames, Heaps);
+			Statistics.DeferredDeleteMaxGraphicsTokenLag, Heaps);
 	}
 
 	auto GetRHIMemoryStatistics() -> FRHIMemoryStatistics
@@ -780,7 +780,7 @@ namespace Durin::VulkanRHI
 		Result.RetirementPendingCount = Source.DeferredDeletePendingCount;
 		Result.RetirementHighWater = Source.DeferredDeleteHighWater;
 		Result.RetirementReleasedCount = Source.DeferredDeleteReleasedCount;
-		Result.RetirementMaxTokenLag = Source.DeferredDeleteMaxAgeFrames;
+		Result.RetirementMaxTokenLag = Source.DeferredDeleteMaxGraphicsTokenLag;
 		return Result;
 	}
 } // namespace Durin::VulkanRHI

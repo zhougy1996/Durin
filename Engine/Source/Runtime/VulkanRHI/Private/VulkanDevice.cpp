@@ -173,46 +173,36 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.ProcessDeleteQueue");
+		if (bDeleteImmediately)
 		{
-			// A concurrent enqueue belongs to the next cut. No queue locks,
-			// prerequisite collection or native destruction under this mutex.
+			for (auto& Batch : Quarantine) ReleaseBatch(Batch);
+			Quarantine.clear();
+		}
+		FDeletionBatch Batch;
+		{
 			std::lock_guard Lock(Mutex);
-			// If snapshot allocation previously threw, retry that cut first.
-			if (!Incoming.empty() && (bDeleteImmediately || Batches.empty() || Batches.back().EndOfPipe))
-				Batches.emplace_back().Entries.swap(Incoming);
+			if (Incoming.Entries.empty()) return;
+			std::swap(Batch, Incoming);
 		}
-		if (Batches.empty()) return;
-
-		if (!bDeleteImmediately)
+		if (bDeleteImmediately)
 		{
-			// Failed timelines can clear their recording maps. An empty
-			// snapshot in that state would not prove GPU completion.
-			auto Failed = [&] {
-				return std::ranges::any_of(Device->GetPhysicalQueues(),
-					[](const FVulkanQueue* Queue) { return Queue->HasFailed(); });
-			};
-			if (Failed()) return;
-			auto& Boundary = Batches.back().EndOfPipe;
-			if (!Boundary) Boundary = Device->GetOutstandingUses();
-			if (Failed()) return;
+			ReleaseBatch(Batch);
+			return;
 		}
+		Device->GetSubmissionCoordinator().EnqueueEndOfPipeTask([this, Batch = std::move(Batch)](bool Completed) mutable {
+			if (!Completed || !Quarantine.empty() || std::ranges::any_of(Device->GetPhysicalQueues(), &FVulkanQueue::HasFailed))
+				Quarantine.push_back(std::move(Batch));
+			else ReleaseBatch(Batch);
+		});
+	}
 
+	void FDeferredDeletionQueue::ReleaseBatch(FDeletionBatch& Batch)
+	{
 		const auto* Graphics = Device->GetGraphicsQueue();
-		const uint64 Watermark = !Graphics ? 0 : bDeleteImmediately
-			? Graphics->GetLastSubmittedTimelineSemaphoreValue() : Graphics->GetCompletedTimelineSemaphoreValue();
-		// Like chained end-of-pipe tasks, later batches cannot overtake
-		// earlier destruction (e.g. image views before their allocation).
-		while (!Batches.empty())
-		{
-			auto& Batch = Batches.front();
-			if (!bDeleteImmediately && (!Batch.EndOfPipe || !Batch.EndOfPipe->IsRetirementEligible())) break;
-			uint64 MaxTokenLag = 0;
-			for (const FEntry& Entry : Batch.Entries)
-				MaxTokenLag = std::max(MaxTokenLag, Watermark - std::min(Entry.CompletionToken, Watermark));
-			ReleaseResourceImmediately(Batch.Entries);
-			GVulkanMemoryBaselineTracker.RecordDeferredDeletesReleased(Batch.Entries.size(), MaxTokenLag);
-			Batches.pop_front();
-		}
+		const uint64 Watermark = Graphics ? Graphics->GetCompletedTimelineSemaphoreValue() : 0;
+		const uint64 MaxTokenLag = Watermark - std::min(Batch.MinGraphicsToken, Watermark);
+		ReleaseResourceImmediately(Batch.Entries);
+		GVulkanMemoryBaselineTracker.RecordDeferredDeletesReleased(Batch.Entries.size(), MaxTokenLag);
 	}
 
 	auto FDeferredDeletionQueue::Clear() -> void
@@ -225,7 +215,8 @@ namespace Durin::VulkanRHI
 		const auto* Queue = Device->GetGraphicsQueue();
 		const uint64 Token = Queue ? Queue->GetLastSubmittedTimelineSemaphoreValue() : 0;
 		std::lock_guard Lock(Mutex);
-		Incoming.push_back({Type, Token, Handle, Allocation});
+		Incoming.Entries.push_back({Type, Handle, Allocation});
+		Incoming.MinGraphicsToken = std::min(Incoming.MinGraphicsToken, Token);
 		GVulkanMemoryBaselineTracker.RecordDeferredDeleteEnqueued();
 	}
 
@@ -537,6 +528,8 @@ namespace Durin::VulkanRHI
 		Device.waitIdle();
 		if (Observer) Observer->OnWait(IVulkanSubmissionObserver::EWait::DeviceIdle, Begin, FClock::now());
 		for (auto* Queue : PhysicalQueues) Queue->WaitForAll();
+		if (SubmissionCoordinator && std::ranges::none_of(PhysicalQueues, &FVulkanQueue::HasFailed))
+			SubmissionCoordinator->WaitForEndOfPipe();
 	}
 
 	vk::Device FVulkanDevice::GetHandle() const
@@ -639,14 +632,6 @@ namespace Durin::VulkanRHI
 			for (auto* Queue : PhysicalQueues) Queue->ProcessInterruptQueue();
 	}
 
-	auto FVulkanDevice::GetOutstandingUses() const -> FRHIRetirementPrerequisites
-	{
-		FRHIRetirementPrerequisites Result;
-		for (auto* Queue : PhysicalQueues)
-			Queue->AppendOutstandingUses(Result);
-		return Result;
-	}
-
 	auto FVulkanDevice::WaitForUses(const FRHIRetirementPrerequisites& Uses) const -> void
 	{
 		CheckRHIExecutionThread();
@@ -682,6 +667,7 @@ namespace Durin::VulkanRHI
 		// terminal timeline teardown and before destroying those pools.
 		if (SubmissionCoordinator) SubmissionCoordinator->DiscardPending();
 		for (auto* Queue : PhysicalQueues) Queue->ReleaseAfterDeviceStopped();
+		if (SubmissionCoordinator) SubmissionCoordinator->WaitForEndOfPipe();
 
 		delete ImmediateContext;
 		ImmediateContext = nullptr;

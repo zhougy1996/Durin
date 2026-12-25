@@ -1,3 +1,4 @@
+#include "../../RHISubmissionTestAccess.h"
 #include "RenderTracing.h"
 #include "Templates/GuardValue.h"
 #include "RHICommandListTestSupport.h"
@@ -18,6 +19,13 @@
 
 namespace Durin::RHICommandListTest
 {
+	template<class T>
+	concept CCanDetachPending = requires(T& Context) { Context.RHIFinalizePendingCommands(); };
+	template<class T>
+	concept CCanAcquirePrimary = requires(T& RHI) { RHI.RHIGetCommandContext(ERHIPipeline::Graphics); };
+	static_assert(!CCanDetachPending<IRHICommandContext>);
+	static_assert(!CCanAcquirePrimary<FDynamicRHI>);
+
 	namespace
 	{
 		template<class T>
@@ -1757,18 +1765,19 @@ namespace Durin::RHICommandListTest
 		Resource = nullptr;
 
 		EXPECT_FALSE(bDestroyed);
-		Executor.Submit(ERHISubmitFlags::DeleteResources);
+		Executor.Submit(ERHISubmitFlags::SubmitToGPU | ERHISubmitFlags::DeleteResources);
 
 		EXPECT_TRUE(bObservedDuringReplay);
 		EXPECT_TRUE(bDestroyed);
 	}
 
-	TEST(FRHICommandListTests, BackendRetainsOnlyGPUResourcesAcrossCPUCompletionWithoutSubmission)
+	TEST(FRHICommandListTests, DeletionCloseHandsOffBeforeDroppingReplayReferences)
 	{
 		FRecordingCommandContext Context;
 		Context.bRetainGPUStorage = true;
 		FRHICommandListExecutor Executor(Context);
 		bool bDestroyed = false;
+		Context.ResourceDestroyed = &bDestroyed;
 		auto Resource = MakeRefCount<FTrackedRHIResource>(bDestroyed);
 		Executor.GetImmediateCommandList().EnqueueLambda([Owned = Resource] {}, 0);
 		auto Buffer = MakeRefCount<FTestBuffer>(16);
@@ -1776,8 +1785,9 @@ namespace Durin::RHICommandListTest
 		Executor.GetImmediateCommandList().BindVertexBuffer(0, Buffer, 0);
 		Executor.GetImmediateCommandList().BindVertexBuffer(0, nullptr, 0);
 		Resource = nullptr;
-		Executor.Submit(ERHISubmitFlags::DeleteResources);
+		Executor.Submit(ERHISubmitFlags::SubmitToGPU | ERHISubmitFlags::DeleteResources);
 		EXPECT_EQ(Executor.GetCompletedSerial(), Executor.GetLastSubmittedSerial());
+		EXPECT_TRUE(Context.ObservedResourceAliveAtSubmit);
 		EXPECT_TRUE(bDestroyed);
 		EXPECT_EQ(Buffer->GetRefCount(), 2u);
 		ASSERT_EQ(Context.GPUStorage.size(), 1u);
@@ -3065,7 +3075,7 @@ namespace Durin::RHICommandListTest
 			EXPECT_EQ(Device.get() != Native, RHIValidation::IsEnabled());
 			EXPECT_EQ(Device->RHIGetCapabilities(), Native->RHIGetCapabilities());
 			EXPECT_FALSE(Device->RHICreateComputePipelineState({}, {}));
-			EXPECT_FALSE(Device->RHIGetCommandContext(ERHIPipeline::Graphics).Get());
+			EXPECT_FALSE(FRHISubmissionTestAccess::Acquire(*Device, ERHIPipeline::Graphics).Get());
 			auto* Default = Device->RHIGetDefaultContext();
 			ASSERT_TRUE(Default);
 			{
@@ -4497,9 +4507,9 @@ namespace Durin::RHICommandListTest
 		Source->RHIBeginGPUSubmission({});
 		Source->RHIBeginTransition(First);
 		Source->RHIBeginTransition(Second);
-		auto Signals = Source->RHIFinalizeLocalCommands();
+		auto Signals = FRHISubmissionTestAccess::Local(*Source);
 		ASSERT_TRUE(Signals);
-		Source->RHISubmitCommands(std::move(Signals));
+		FRHISubmissionTestAccess::Submit(*Source, std::move(Signals));
 		EXPECT_EQ(Graphics.Operations, (std::vector<std::string>{"BeginSubmission", "BeginTransition", "BeginTransition"}));
 		Source->RHIEndGPUSubmission(Done);
 		Source->RHISubmitCommands();
@@ -4507,11 +4517,11 @@ namespace Durin::RHICommandListTest
 		ASSERT_TRUE(Timeline.ObserveCompletedInOrder(Done));
 		Destination->RHIEndTransition(Second);
 		Second.reset();
-		Destination->RHISubmitCommands(Destination->RHIFinalizeLocalCommands());
+		FRHISubmissionTestAccess::Submit(*Destination, FRHISubmissionTestAccess::Local(*Destination));
 		EXPECT_DEATH(Source->RHIBlockUntilGPUIdle(), "Missing transition wait");
 		Destination->RHIEndTransition(First);
 		First.reset();
-		Destination->RHISubmitCommands(Destination->RHIFinalizeLocalCommands());
+		FRHISubmissionTestAccess::Submit(*Destination, FRHISubmissionTestAccess::Local(*Destination));
 		Source->RHIBlockUntilGPUIdle();
 		EXPECT_TRUE(Done->IsComplete());
 	}
@@ -5212,7 +5222,7 @@ namespace Durin::RHICommandListTest
 		auto Device = CreateDevice(std::make_unique<FDevice>());
 		auto& Native = *CastDynamicRHI<FDevice>(Device.get());
 		auto& Parent = *Device->RHIGetDefaultContext();
-		auto& Submission = Parent.RHIGetCommandSubmission();
+		auto& Submission = FRHISubmissionTestAccess::Submission(Parent);
 		constexpr auto Graphics = ERHIPipeline::Graphics;
 		constexpr auto Read = ERHIAccess::TransferRead;
 		constexpr auto Write = ERHIAccess::TransferWrite;
@@ -5220,11 +5230,11 @@ namespace Durin::RHICommandListTest
 		auto Is = [&](ERHIAccess Access) { return bool(FResourceIdentity(Buffer, 0, 16).Validate(Access, Graphics)); };
 		auto Close = [&](ERHIAccess Before, ERHIAccess After) {
 			FDynamicRHI::FRHIFinalizeContextsArgs Args;
-			Args.Graphics = Device->RHIGetCommandContext(Graphics);
+			Args.Graphics = FRHISubmissionTestAccess::Acquire(*Device, Graphics);
 			static_cast<FContext&>(*Args.Graphics.Native).Record(Buffer, Before, After);
-			return Device->RHIFinalizeContexts(std::move(Args)).Graphics;
+			return FRHISubmissionTestAccess::Finalize(*Device, std::move(Args)).Graphics;
 		};
-		EXPECT_FALSE(Parent.RHIFinalizeLocalCommands());
+		EXPECT_FALSE(FRHISubmissionTestAccess::Local(Parent));
 		Close(ERHIAccess::Discard, Write).reset();
 		EXPECT_TRUE(Is(ERHIAccess::None));
 		EXPECT_EQ(Buffer->GetRefCount(), 1u);
@@ -5234,12 +5244,12 @@ namespace Durin::RHICommandListTest
 			ASSERT_TRUE(Pass);
 			FDynamicRHI::FRHIFinalizeContextsArgs Args;
 			Args.bRenderPassChild = true;
-			Args.Graphics = Device->RHIGetParallelCommandContext(*Pass);
+			Args.Graphics = FRHISubmissionTestAccess::AcquireChild(*Device, *Pass);
 			static_cast<FContext&>(*Args.Graphics.Native).Record(Buffer, ERHIAccess::Discard, Write);
-			std::array Children{Device->RHIFinalizeContexts(std::move(Args)).RenderPassChild};
+			std::array Children{FRHISubmissionTestAccess::Finalize(*Device, std::move(Args)).RenderPassChild};
 			EXPECT_THROW(Parent.RHIEndParallelRenderPass(*Pass, Children), std::runtime_error);
 		}
-		EXPECT_FALSE(Parent.RHIFinalizeLocalCommands());
+		EXPECT_FALSE(FRHISubmissionTestAccess::Local(Parent));
 		EXPECT_EQ(Buffer->GetRefCount(), 1u);
 
 		// Finish the second worker before the first. The prefix has no native work.
@@ -5247,14 +5257,14 @@ namespace Durin::RHICommandListTest
 		Native.bNative = true;
 		auto First = Close(Read, Write);
 		Native.Default.Record(Buffer, ERHIAccess::Discard, Read);
-		auto Prefix = Parent.RHIFinalizeLocalCommands();
+		auto Prefix = FRHISubmissionTestAccess::Local(Parent);
 		ASSERT_TRUE(Prefix && First && Second);
 		EXPECT_TRUE(Is(ERHIAccess::None));
 		std::array Ready{std::move(Prefix), std::move(First), std::move(Second)};
 		EXPECT_DEATH({
 			Parent.ValidateAccess({Buffer}, Read);
 			Parent.ValidateAccess({Buffer}, Write);
-			auto Invalid = Parent.RHIFinalizeLocalCommands();
+			auto Invalid = FRHISubmissionTestAccess::Local(Parent);
 			std::swap(Ready.back(), Invalid);
 			Submission.Submit(Ready);
 		}, "RHI buffer use mismatch.*offset=0, size=64");
@@ -5268,12 +5278,12 @@ namespace Durin::RHICommandListTest
 		Submission.Submit(Ready);
 		EXPECT_TRUE(Is(Read));
 		Native.Default.Record(Buffer, Read, Write);
-		auto Tail = Parent.RHIFinalizePendingCommands();
-		Native.Default.Record(Buffer, Write, Read);
 		EXPECT_TRUE(Is(Read));
-		Parent.RHISubmitCommands(std::move(Tail));
+		Parent.RHISubmitCommands();
 		EXPECT_TRUE(Is(Write));
-		Parent.RHISubmitCommands(Parent.RHIFinalizeForEndFrame());
+		Native.Default.Record(Buffer, Write, Read);
+		EXPECT_TRUE(Is(Write));
+		FRHISubmissionTestAccess::SubmitFrame(Parent);
 		EXPECT_TRUE(Is(Read));
 		Parent.RHISubmitCommands();
 		EXPECT_EQ(Native.Default.Operations, (std::vector<std::string>{"SubmitToGPU", "SubmitToGPU", "SubmitToGPU", "SubmitToGPU"}));
@@ -5299,7 +5309,7 @@ namespace Durin::RHICommandListTest
 		};
 		auto Device = RHIValidation::CreateDevice(std::make_unique<FDevice>());
 		FDynamicRHI::FRHIFinalizeContextsArgs Args;
-		Args.Graphics = Device->RHIGetCommandContext(ERHIPipeline::Graphics);
+		Args.Graphics = FRHISubmissionTestAccess::Acquire(*Device, ERHIPipeline::Graphics);
 		auto* Context = Args.Graphics.Get();
 		auto& Native = static_cast<FRecordingCommandContext&>(*Args.Graphics.Native);
 		auto Source = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
@@ -5322,7 +5332,7 @@ namespace Durin::RHICommandListTest
 		if (RHIValidation::IsEnabled())
 		{
 			// Abandoning a recording must release the use without replay.
-			auto Cancelled = Device->RHIGetCommandContext(ERHIPipeline::Graphics);
+			auto Cancelled = FRHISubmissionTestAccess::Acquire(*Device, ERHIPipeline::Graphics);
 			Cancelled.Get()->RHICopyBuffer(Source, Destination, std::span(Bytes).first(1));
 			EXPECT_EQ(Source->GetRefCount(), 2u);
 		}
@@ -5336,11 +5346,11 @@ namespace Durin::RHICommandListTest
 		Context->RHICopyTexture(Image, Target, Pixels);
 		EXPECT_EQ(Native.Operations, (std::vector<std::string>{
 			"CopyBuffer", "CopyBufferToTexture", "CopyTextureToBuffer", "CopyTexture"}));
-		auto Result = Device->RHIFinalizeContexts(std::move(Args));
+		auto Result = FRHISubmissionTestAccess::Finalize(*Device, std::move(Args));
 		ASSERT_TRUE(Result.Graphics);
 #if ENABLE_RHI_VALIDATION
 		if (!RHIValidation::IsEnabled()) return;
-		auto Submit = [&] { Device->RHIGetDefaultContext()->RHISubmitCommands(std::move(Result.Graphics)); };
+		auto Submit = [&] { FRHISubmissionTestAccess::Submit(*Device->RHIGetDefaultContext(), std::move(Result.Graphics)); };
 		EXPECT_EQ(Source->GetRefCount(), 4u);
 		EXPECT_FALSE(Args.Graphics.Get());
 		EXPECT_DEATH(Submit(), "Copy source region 0");

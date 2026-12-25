@@ -266,7 +266,7 @@ namespace Durin::VulkanRHI
 		uint64 DeferredDeletePendingCount = 0;
 		uint64 DeferredDeleteHighWater = 0;
 		uint64 DeferredDeleteReleasedCount = 0;
-		uint64 DeferredDeleteMaxAgeFrames = 0;
+		uint64 DeferredDeleteMaxGraphicsTokenLag = 0;
 		uint32 HeapCount = 0;
 		std::array<uint64, MaxMemoryHeaps> HeapUsageBytes = {};
 		std::array<uint64, MaxMemoryHeaps> HeapBudgetBytes = {};
@@ -303,7 +303,7 @@ namespace Durin::VulkanRHI
 		auto RecordDescriptorSetsAllocated(uint64 SetCount) -> void;
 		auto RecordDescriptorPoolReset(uint64 ReleasedSetCount) -> void;
 		auto RecordDeferredDeleteEnqueued() -> void;
-		auto RecordDeferredDeletesReleased(uint64 Count, uint64 MaxAgeFrames) -> void;
+		auto RecordDeferredDeletesReleased(uint64 Count, uint64 MaxGraphicsTokenLag) -> void;
 		auto RecordHeapBudgets(std::span<const uint64> UsageBytes,
 			std::span<const uint64> BudgetBytes) -> void;
 

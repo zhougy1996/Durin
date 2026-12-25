@@ -1,3 +1,4 @@
+#include "../../RHISubmissionTestAccess.h"
 #include "Backend/RHIValidation.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "RHITransition.h"
@@ -438,10 +439,10 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(Buffer->GetTrackedAccess().Access, Write);
 				EXPECT_EQ(Buffer->GetTrackedAccess().Pipelines, ERHIPipeline::Graphics);
 				FDynamicRHI::FRHIFinalizeContextsArgs Uses;
-				Uses.Graphics = GDynamicRHI->RHIGetCommandContext(ERHIPipeline::Graphics);
+				Uses.Graphics = FRHISubmissionTestAccess::Acquire(*GDynamicRHI, ERHIPipeline::Graphics);
 				FVulkanCommandListContext::FromContext(*Uses.Graphics.Get()).UseBufferRange(Bytes, 0, 16);
 				Uses.Graphics.Get()->ValidateAccess({Bytes}, Read);
-				auto Checks = GDynamicRHI->RHIFinalizeContexts(std::move(Uses));
+				auto Checks = FRHISubmissionTestAccess::Finalize(*GDynamicRHI, std::move(Uses));
 				ASSERT_EQ(bool(Checks.Graphics), RHIValidation::IsEnabled());
 #if ENABLE_RHI_VALIDATION
 				if (Checks.Graphics)
@@ -449,9 +450,9 @@ namespace Durin::VulkanRHI
 					const RHIValidation::FResourceIdentity WrongRange(Bytes, 16, 16);
 					EXPECT_FALSE(WrongRange.Validate(Read, ERHIPipeline::Graphics, RHIValidation::EAccessCheck::Binding));
 					auto* Parent = GDynamicRHI->RHIGetDefaultContext();
-					std::array Ready{Parent->RHIFinalizeLocalCommands(), std::move(Checks.Graphics)};
+					std::array Ready{FRHISubmissionTestAccess::Local(*Parent), std::move(Checks.Graphics)};
 					ASSERT_TRUE(Ready.front());
-					Parent->RHIGetCommandSubmission().Submit(Ready);
+					FRHISubmissionTestAccess::Submission(*Parent).Submit(Ready);
 				}
 #endif
 				EXPECT_EQ(Buffer->GetTrackedAccess().Access, Write);
@@ -485,7 +486,7 @@ namespace Durin::VulkanRHI
 					// escape into the parent or wait for a future submission.
 					auto Owner = std::make_shared<int>(0);
 					std::weak_ptr<int> CancelledLease = Owner;
-					auto Cancelled = GDynamicRHI->RHIGetCommandContext(ERHIPipeline::Graphics);
+					auto Cancelled = FRHISubmissionTestAccess::Acquire(*GDynamicRHI, ERHIPipeline::Graphics);
 					Cancelled.Get()->RHISetReplayStorageOwner(std::move(Owner));
 					EXPECT_FALSE(CancelledLease.expired());
 					Cancelled = {};
@@ -502,8 +503,8 @@ namespace Durin::VulkanRHI
 					auto Record = [&](uint32 Index, FRHIParallelRenderPassState* Pass) {
 						FDynamicRHI::FRHIFinalizeContextsArgs Args;
 						Args.bRenderPassChild = Pass != nullptr;
-						Args.Graphics = Pass ? GDynamicRHI->RHIGetParallelCommandContext(*Pass)
-							: GDynamicRHI->RHIGetCommandContext(ERHIPipeline::Graphics);
+						Args.Graphics = Pass ? FRHISubmissionTestAccess::AcquireChild(*GDynamicRHI, *Pass)
+							: FRHISubmissionTestAccess::Acquire(*GDynamicRHI, ERHIPipeline::Graphics);
 						auto& Context = FVulkanCommandListContext::FromContext(*Args.Graphics.Get());
 						EXPECT_EQ(&Context != Args.Graphics.Get(), RHIValidation::IsEnabled());
 						const uint32 Offset = Index * 16;
@@ -524,7 +525,7 @@ namespace Durin::VulkanRHI
 						Context.UseTextureRange(Texture, Range(Index));
 						Args.Graphics.Get()->ValidateAccess({Texture, Range(Index)}, ERHIAccess::GraphicsShaderRead);
 						Args.Graphics.Get()->RHISetReplayStorageOwner({});
-						return GDynamicRHI->RHIFinalizeContexts(std::move(Args));
+						return FRHISubmissionTestAccess::Finalize(*GDynamicRHI, std::move(Args));
 					};
 					auto Check = [&](uint32 Index, bool Claimed) {
 						EXPECT_EQ(Bytes->GetStateTracker().CanUse(Other), Index == 0 && !Claimed);
@@ -534,7 +535,7 @@ namespace Durin::VulkanRHI
 					};
 					auto Primary = Record(0, nullptr);
 					Check(0, false);
-					Parent->RHISubmitCommands(std::move(Primary.Graphics));
+					FRHISubmissionTestAccess::Submit(*Parent, std::move(Primary.Graphics));
 					Check(0, true);
 					FRHIRenderPassInfo Info;
 					Info.RenderTargetLayout.NumColorRenderTargets = 1;
@@ -583,15 +584,15 @@ namespace Durin::VulkanRHI
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				Commands.EnqueueLambda([&] {
 					FDynamicRHI::FRHIFinalizeContextsArgs Args;
-					Args.Graphics = GDynamicRHI->RHIGetCommandContext(ERHIPipeline::Graphics);
+					Args.Graphics = FRHISubmissionTestAccess::Acquire(*GDynamicRHI, ERHIPipeline::Graphics);
 					const std::array Regions{FRHIBufferCopyRegion{0, 0, 16}, FRHIBufferCopyRegion{32, 32, 16}};
 					Args.Graphics.Get()->RHICopyBuffer(Source, Destination, Regions);
-					auto Batch = GDynamicRHI->RHIFinalizeContexts(std::move(Args)).Graphics;
+					auto Batch = FRHISubmissionTestAccess::Finalize(*GDynamicRHI, std::move(Args)).Graphics;
 					ASSERT_TRUE(Batch);
 					// Seed the wrong state after recording but before ordered replay.
 					if (bWrongSource) Destination->GetValidationState().Apply(ERHIAccess::TransferWrite);
 					else Source->GetValidationState().Apply(ERHIAccess::TransferRead);
-					GDynamicRHI->RHIGetDefaultContext()->RHISubmitCommands(std::move(Batch));
+					FRHISubmissionTestAccess::Submit(*GDynamicRHI->RHIGetDefaultContext(), std::move(Batch));
 				});
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			});

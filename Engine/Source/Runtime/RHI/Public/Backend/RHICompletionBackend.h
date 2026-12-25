@@ -42,7 +42,7 @@ namespace Durin
 		// Only the unique recording owner may register or discard a signal.
 		RHI_API auto RegisterSyncPoint(const FRHIGPUSyncPointRef& Signal) -> bool;
 		RHI_API auto AssignTimelineValue(const FRHIGPUSyncPointRef& Signal) -> bool;
-		RHI_API auto AppendUnassignedUses(FRHIRetirementPrerequisites& Uses) const -> void;
+
 		// Convenience for callers that already own an ordered submission position.
 		RHI_API auto Reserve() -> FRHIGPUSyncPointRef;
 		RHI_API auto CanSubmit(const FRHIGPUSyncPointRef& SyncPoint) const -> bool;

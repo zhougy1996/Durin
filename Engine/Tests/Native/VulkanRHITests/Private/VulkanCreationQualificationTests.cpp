@@ -22,6 +22,7 @@
 #include "VulkanDiagnostics.h"
 #include "VulkanQueue.h"
 #include "VulkanSubmission.h"
+#include "VulkanSubmissionTestSupport.h"
 #include "Shader/Shader.h"
 
 namespace Durin::VulkanRHI
@@ -64,7 +65,7 @@ namespace Durin::VulkanRHI
 				Queue.WaitForAll();
 				const auto Start = VulkanCreationTimestamp();
 				for (uint32 Index = 0; Index < Count; ++Index)
-					Device.GetSubmissionCoordinator().Submit(std::make_unique<FVulkanPayload>(Queue, Queue.CreateSyncPoint()));
+					SubmitTestPayload(Device.GetSubmissionCoordinator(), std::make_unique<FVulkanPayload>(Queue, Queue.CreateSyncPoint()));
 				const auto Submitted = VulkanCreationTimestamp();
 				Queue.WaitForAll();
 				const auto End = VulkanCreationTimestamp();

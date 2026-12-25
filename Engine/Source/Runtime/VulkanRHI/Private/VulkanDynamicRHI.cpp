@@ -222,6 +222,9 @@ namespace Durin::VulkanRHI
 	auto FVulkanDynamicRHI::RHICollectCompletedResources() -> void
 	{
 		GCommandListExecutor.ExecuteSynchronousOperation(false, [this] {
+			// A CPU-only close can leave a serial tail. Hand it off through
+			// validation before releasing the wrappers used by that tail.
+			Device->GetImmediateContext()->GetHighestLevelContext().RHISubmitCommands();
 			Device->PollQueues();
 			RHIFlushDeferredResources();
 			RHIProcessDeleteQueue();

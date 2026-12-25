@@ -8,7 +8,6 @@
 #include "VulkanPlatform.h"
 
 #include "RHICompletion.h"
-#include "Backend/RHICompletionBackend.h"
 
 #include "RHIDefinitions.h"
 #include "RHIPipelineCreation.h"
@@ -96,7 +95,7 @@ namespace Durin::VulkanRHI
 	class FVulkanDynamicBufferPool;
 	class FVulkanGPUTimingManager;
 
-	// Defers destruction of Vulkan handles until their queue completion token retires.
+	// Releases native handles in batch order after all physical queues retire.
 	class FDeferredDeletionQueue
 	{
 	public:
@@ -147,18 +146,13 @@ namespace Durin::VulkanRHI
 
 		VULKANRHI_API auto ReleaseResources(bool bDeleteImmediately = false) -> void;
 
-		// RHI owner diagnostics. Incoming handles have no batch yet.
-		auto GetPendingBatchCount() const -> size_t { return Batches.size(); }
-
 		// Teardown only, after all native consumers have stopped.
 		auto Clear() -> void;
 
 	private:
-		// The graphics token is diagnostic only. One batch owns the safety boundary.
 		struct FEntry
 		{
 			EType Type;
-			uint64 CompletionToken;
 			uint64 Handle;
 			FVulkanAllocation Allocation;
 		};
@@ -166,7 +160,8 @@ namespace Durin::VulkanRHI
 		struct FDeletionBatch
 		{
 			std::vector<FEntry> Entries;
-			std::optional<FRHIRetirementPrerequisites> EndOfPipe;
+			// Diagnostic only. Queue events govern native destruction.
+			uint64 MinGraphicsToken = UINT64_MAX;
 		};
 
 		void Enqueue(EType Type, uint64 Handle, const FVulkanAllocation& Allocation = {});
@@ -176,9 +171,10 @@ namespace Durin::VulkanRHI
 		FVulkanDevice* Device;
 
 		std::mutex Mutex;
-		std::vector<FEntry> Incoming;
-		// Only the RHI owner seals and drains batches.
-		std::deque<FDeletionBatch> Batches;
+		FDeletionBatch Incoming;
+		// Written by ordered tasks, drained after device consumers stop.
+		std::vector<FDeletionBatch> Quarantine;
+		void ReleaseBatch(FDeletionBatch& Batch);
 	};
 
 	// Owns the selected physical/logical device and all device-scoped backend services.
@@ -242,13 +238,9 @@ namespace Durin::VulkanRHI
 		VULKANRHI_API void SetSubmissionObserver(IVulkanSubmissionObserver* InObserver);
 		auto GetSubmissionObserver() const -> IVulkanSubmissionObserver* { return SubmissionObserver; }
 		auto GetSubmissionCoordinator() const -> FVulkanSubmissionCoordinator& { return *SubmissionCoordinator; }
-		// Conservative native-deletion floor; payload ownership retains exact users.
-		VULKANRHI_API auto GetOutstandingUses() const -> FRHIRetirementPrerequisites;
-
 		auto GetMemoryManager() -> FVulkanMemoryManager& { return MemoryManager; }
 
 		auto GetFenceManager() -> FVulkanFenceManager& { return FenceManager; }
-		// Graphics-only compatibility path for consumers not yet migrated to use sets.
 		auto GetUploadArena() -> FVulkanTransferArena& { return *UploadArena; }
 		auto GetDynamicBufferPool() -> FVulkanDynamicBufferPool& { return *DynamicBufferPool; }
 		auto GetUniformBufferPool() -> FVulkanUniformBufferPool&

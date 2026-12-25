@@ -1,3 +1,4 @@
+#include "../../RHISubmissionTestAccess.h"
 #include "NativeRHIEnvironment.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "NativeTestEnvironmentVariable.h"
@@ -49,7 +50,7 @@ namespace Durin::VulkanRHI
 			auto& Context = static_cast<IRHICommandContext&>(*Device.GetImmediateContext());
 			using FClock = IVulkanSubmissionObserver::FClock;
 			const auto Begin = FClock::now();
-			for (auto& Request : Requests) Context.RHISubmitCommands(std::move(Request));
+			for (auto& Request : Requests) FRHISubmissionTestAccess::Submit(Context, std::move(Request));
 			Device.GetSubmissionCoordinator().DrainSubmissions();
 			const auto Ns = std::chrono::duration_cast<std::chrono::nanoseconds>(FClock::now() - Begin).count();
 			Device.WaitUtilIdle();

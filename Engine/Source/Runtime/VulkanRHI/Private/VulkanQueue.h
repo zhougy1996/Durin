@@ -47,7 +47,6 @@ namespace Durin::VulkanRHI
 		bool Owns(const FRHIGPUSyncPointRef& Signal) const { return Timeline.Owns(Signal); }
 		bool HasFailed() const { return bFailed; }
 		void CancelUnsubmitted(const FRHIGPUSyncPointRef& Signal);
-		void AppendOutstandingUses(FRHIRetirementPrerequisites& Uses) const;
 		VULKANRHI_API auto WaitForSyncPoint(const FRHIGPUSyncPointRef& Signal, uint64 TimeoutNanoseconds)
 			-> ERHIGPUWaitResult;
 		VULKANRHI_API void WaitForAll();

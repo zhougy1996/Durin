@@ -52,17 +52,15 @@ participation uses an all-commands execution barrier with no memory accesses.
 No resource ownership transfer or event is needed for this path.
 
 The coordinator owns sealed, pending payloads between submission scopes.
-All queue contexts expose the device coordinator as their submission owner.
-Local serial seals and independent primary batches append payloads to the
-same sequence without assigning timeline values. Queue changes may also
-seal the outgoing encoder. A local seal leaves every other queue untouched.
-Explicit submission, presentation and readback collect pending payloads
-and participating tails into a detached batch. Submitting that batch consumes
-only its contents. Dropping it cancels its unsubmitted reservations. Cancellation and device shutdown
-discard queued recordings while their context command pools still exist.
-These submission paths seal all participating contexts before submitting a batch.
+The executor collects independent primary results in translation order,
+preceded by the serial prefix. Queue changes may seal the outgoing encoder.
+Explicit submission, presentation and readback hand off the participating
+tails through the same device coordinator. Platform batches remain internal
+to translation and submission. A caller cannot keep a finalized prefix
+across a deletion boundary. Canceled recordings release their reservations
+while their context command pools still exist.
 
-The native submission owner plans detached batches. Each physical
+The native submission owner plans the transferred batches. Each physical
 queue gets a FIFO in first appearance order. Every producer and logical
 alias maps to a queue and a prefix length. This coordinate is local to
 the plan. Only the owning queue can assign a native timeline value.
@@ -305,7 +303,7 @@ the sentinel until the consumer advances its tail again. Only the producer
 recycles nodes. Serial fence lookup and teardown require exclusive access.
 
 Submission and publication have separate locks. Submission protects
-recording snapshots and acceptance. Publication serializes completion
+recording admission and acceptance. Publication serializes completion
 against failure and the blocking waiter. Only terminal failure needs both.
 The consumer never edits the recording map. Allocation
 pressure never inspects the consumer's payloads.
@@ -323,8 +321,7 @@ UE 5.8 separates two lifetimes. `FVulkanQueue::ProcessInterruptQueue`
 in `VulkanQueue.cpp` destroys completed payloads.
 `FDeferredDeletionQueue2::ReleaseResources` in `VulkanMemory.cpp` uses
 `EnqueueEndOfPipeTask` for deferred native destruction, joining queue
-sync points. Durin uses a snapshot of outstanding uses for that second
-responsibility. A wrapper reference count alone cannot authorize native
+sync points. Durin follows this split through its submission coordinator. A wrapper reference count alone cannot authorize native
 destruction.
 
 A primary payload used to keep a second strong-reference table for
@@ -353,14 +350,19 @@ lease through collection. Manual opaque leases also remain supported.
 2. `RHIProcessDeleteQueue` detaches the incoming vector under the deletion
    mutex. It collects one end-of-pipe boundary for that entire batch
    outside the mutex. A concurrent enqueue belongs to the next batch.
-3. The RHI owner drains eligible batches in FIFO order. An empty pump
-   only checks existing batches. No pump waits, forces a recording to
-   submit or moves a sealed boundary forward. Explicit collection polls
-   queues before draining the RHI delete queue and processing native work.
-4. Failure can clear a timeline's recording table. A failed queue stops
-   normal batch release even if a later snapshot would appear empty.
-   Device teardown drains both incoming and sealed handles after consumers
-   stop and before the allocator is destroyed.
+   The replay owner transfers the batch directly to the task chain.
+3. `FVulkanSubmissionCoordinator::EnqueueEndOfPipeTask` creates one empty
+   signal payload per physical queue, independent of recording count.
+   It installs the continuation before dispatch so rejection closes the
+   events and preserves ownership. The submission thread receives a single
+   preordered request through the normal FIFO. Inline mode submits directly.
+4. Each marker closes a task event after payload release and publication.
+   The deletion task depends on all events and the preceding task. A worker
+   destroys native handles in order outside the queue locks. Explicit
+   collection polls GPU progress and hands off new work without joining it.
+5. On queue failure, keep native handles for teardown. Stop consumers,
+   release quarantined payloads and join the task chain before clearing
+   remaining handles and destroying the allocator.
 
 UE 5.8 gathers normal wrapper deletions at submission and can drain
 recursively on a flush. `Submit_Close` calls `RHIProcessDeleteQueue`.
@@ -368,29 +370,24 @@ The base hook is empty. UE Vulkan processes its deferred queue in the
 end-frame path in `VulkanRHI.cpp` after an optional frame delay. Durin
 uses the hook to include handles created by the current destructor pass
 and does not delay eligibility by frame number.
-Each UE end-of-pipe task depends on the prior
-task and fresh GPU/CPU signals on every queue. Durin instead reuses the
-physical queues' assigned tails and outstanding recordings. A fresh signal
-could overtake a previously sealed, unsubmitted recording. Its cancellation
-or eventual completion must still be observed. The owner checks the FIFO
-during maintenance, so GPU completion alone does not run destruction.
+Both implementations order destruction through the previous task and
+fresh queue signals. Explicit `RHICollectCompletedResources` closes the
+executor submission and hands off any replayed serial tail through the
+decorated context before flushing wrappers. It leaves undispatched commands
+on the recorder and does not wait for GPU idle.
 
-`DeleteBatchesCaptureOnlyRecordingsPresentAtTheirCut` checks grouped
-deletion with two independent unsubmitted recordings.
+`OneMarkerPerDeletionBatchIgnoresUnboundSignalIdentities` checks that an
+unused signal cannot stall a deletion batch and an empty pass adds no
+marker. `DeletionOrdersSharedBufferAfterSerialTail` checks the queue order
+for both explicit collection and a normal deletion close.
 `SubmissionPublishesTokenAndRetirementWaitsForItsFence` checks that a
 buffer wrapper can die before its native allocation becomes eligible.
-`SubmittedPrefixCanDropWrappersWhileASealedSuffixStillProtectsNativeDeletes`
-also submits a real prefix while a detached suffix is waiting to submit,
-then checks both cancellation and submission of that suffix.
 
 Submitted payloads, [GPU resource leases](RHICommandExecution.md#ownership-through-replay), command buffers, and fences stay
 owned by their physical queue until their sync point retires. Native buffers,
 images, views, samplers,
 pipelines, layouts, framebuffers, descriptor objects, and other deferred
-handles retain queue-qualified retirement prerequisites. Each batch
-captures each queue's last outstanding assigned signal and every unassigned
-sync point in one snapshot per queue. The assigned signal covers its FIFO prefix.
-Creation order provides no such guarantee for unassigned producers. The numeric graphics token is
+handles retire through the ordered task chain. The numeric graphics token is
 retained for graphics-only transfer/timing policy and diagnostic lag, not as a cross-queue
 comparison. Frame number, CPU serial, cache age, and object age are
 not GPU-lifetime evidence. Present fences and semaphores remain owned by each
