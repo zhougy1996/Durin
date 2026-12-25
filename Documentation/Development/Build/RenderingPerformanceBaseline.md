@@ -299,6 +299,30 @@ multi-draw, bindless grouping, GPU Scene or Hi-Z still requires a separate
 measured justification under this protocol. Native correctness receipts do not
 replace those measurements.
 
+### Vulkan creation and binding
+
+`VulkanCreationQualificationTests` shares one threaded headless device
+across the suite. Each synchronous and asynchronous PSO scenario runs 30
+rounds for graphics and 30 for compute. Unused descriptor slots give
+each round fresh layout keys on the same device. Shader bytes stay fixed.
+Cold creation measures an engine cache miss. Driver caches remain
+uncontrolled. Warm-up, frame boundaries and cache trimming stay outside
+the timed request interval.
+
+| Scenario | Requests | Expected native creations per round |
+| --- | ---: | ---: |
+| cold | 1 | 1 |
+| hot | 100 after one warm-up | 0 |
+| duplicate16 | 16 concurrent, same key | 1 |
+| distinct16 | 16 concurrent, different keys | 16 |
+| batch64 | 64 sequential, different keys | 64 |
+
+Warm and duplicate requests must return the same object. Resource batches
+reuse the device and release each batch before the next round. Queue peaks
+and cache metadata reflect the shared lifetime. Compare measurements only
+with the same selection and order of cases. Earlier per-device rounds used
+different cache and memory baselines.
+
 `FVulkanCreationQualificationTests.BindingUpdateAndSubmission` uses the checked
 `DeferredBufferVersions.slang` input for graphics and compute, each with direct
 and indirect commands. Each sample records 1024 draws or dispatches in a complete
@@ -352,7 +376,7 @@ Target-owned fixtures define their frozen resolution, content, warm-up, sample
 count, and correctness checks. New frame-oriented measurements use at least 30
 warm-up frames, 120 measured frames, median and nearest-rank p95, and three
 consecutive runs. Creation workloads may use a smaller explicitly documented
-round count because cold-state reset is part of their cost.
+round count when exercising many independent cache keys.
 
 ## Authority and Comparison
 
