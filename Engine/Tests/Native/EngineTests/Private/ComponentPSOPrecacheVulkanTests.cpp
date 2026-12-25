@@ -33,8 +33,6 @@
 #include "Misc/MountPaths.h"
 #include "SceneTestAccess.h"
 #include "SceneInfo.h"
-#include "RenderPipelineCreation.h"
-#include "RenderResourceCreation.h"
 #include "Resources/RendererResourceCoordinator.h"
 #include "SceneView.h"
 #include "Engine/World.h"
@@ -280,8 +278,6 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		ASSERT_TRUE(Accepted);
 		auto CheckDraws = [&](bool bUseDefault, ERenderMode Mode) {
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&, bUseDefault, Mode](FRHICommandListImmediate& Commands) {
-				FRenderResourceAttemptState Attempt;
-				FRenderPipelinePreparationScope Scope(Attempt, {});
 				FSceneView View;
 				View.Settings.Mode.RenderMode = Mode;
 				View.ViewRect.Width = View.ViewRect.Height = 64;
@@ -292,7 +288,6 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 				const auto* Selected = Materials.ResolveMaterial(Meshes->Meshes.front().RequestedMaterial);
 				EXPECT_EQ(Selected, bUseDefault ? DefaultMaterialProxy : MaterialProxy);
 				ASSERT_TRUE(Selected && Selected->GetMaterialNoFallback(Scene.GetFeatureLevel()));
-				EXPECT_FALSE(Scope.HasPending());
 			});
 		};
 		MaterialProxy->SetMaterial_GameThread(nullptr, {});

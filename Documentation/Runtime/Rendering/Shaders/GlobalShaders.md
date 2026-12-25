@@ -115,22 +115,20 @@ cache and compiler ownership without depending on Engine.
 `FShaderMapPreparation` can prepare exact registered programs before a thumbnail
 submission. Engine submits it through `FShaderCompilingManager`, sharing
 in-flight and completed CPU outputs per target, type set, macros, and accepted
-Shader generation. Reload/manual generations retire earlier preparation; forced
+Shader generation. Reload and manual retry retire earlier preparations. Forced
 reload forces replacement compilation. Failed requests remain terminal until
 invalidation. Preparation does not construct typed maps or RHI objects on workers.
-`FPreparedShaderMapScope` forbids synchronous compilation during thumbnail capture.
-Thumbnail passes read their global shaders directly from the published map.
-Unavailable prepared outputs defer the resource attempt as `Pending`, without
-publishing a failure or suppressing a same-generation retry. Pending observations
-are local to the current capture; each slot defers only when its own factory
-encounters an unavailable output. Scene capture returns `RendererResourcesPending`
-before graph execution so the thumbnail owner can retry. Material passes read the
+During thumbnail capture, `FPreparedShaderMapScope` restricts lookups to
+existing preparations and forbids synchronous compilation. Thumbnail passes
+read global shaders directly from the published map. Missing prepared output
+returns `Pending` and the thumbnail owner can retry after preparation.
+Material passes read the
 [accepted game-thread map for PSO collection and the installed map for drawing](../Materials/MaterialShaderStages.md#atomic-admission).
 
 Global map lookup and publication occur on the rendering thread after
 Engine initialization. A retained section allows workers to resolve its
 RHI shaders concurrently. Shutdown drains those users before releasing
-the resource slots. One process owns one RHI lifetime.
+the published sections. One process owns one RHI lifetime.
 Renderer owns command admission but passes values
 and callbacks explicitly; RenderCore has no dependency on Renderer and no
 pointer to `FRendererResourceCoordinator`.

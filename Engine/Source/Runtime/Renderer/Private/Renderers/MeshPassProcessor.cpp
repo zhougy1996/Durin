@@ -1,4 +1,6 @@
 #include "Renderers/MeshPassProcessor.h"
+#include "Math/Operations.h"
+#include "Rendering/MeshBatch.h"
 #include "RDG/RDG.h"
 #include "Tasks/TaskScheduler.h"
 #include "PSOPrecache.h"
@@ -17,12 +19,50 @@
 #include "Materials/MaterialShaderMap.h"
 #include "Renderers/MeshRenderingCommon.h"
 #include "Renderers/MeshRendererShared.h"
-#include "RenderPipelineCreation.h"
-#include "RenderResourcePreparation.h"
 #include "RenderingThread.h"
 
 namespace Durin::RendererPrivate
 {
+	auto FMeshDrawInstance::SetTranslucentSortDepth(const FSceneView& View, FVector3 WorldCenter,
+		const FMatrix& LocalToWorld, const std::optional<FVector3>& LocalCenter) -> bool
+	{
+		if (LocalCenter)
+		{
+			const auto World = LocalToWorld * FVector4(*LocalCenter, 1.0);
+			if (Math::IsFinite(World)) WorldCenter = FVector3(World);
+		}
+		SortDepth = ComputeTranslucentSortDepth(View, WorldCenter);
+		return std::isfinite(SortDepth);
+	}
+
+	auto GetMeshInstanceSource(const FMeshBatch& Mesh) -> EMeshInstanceSource
+	{
+		if (Mesh.bFetchInstanceCountFromScene || Mesh.InstanceRuns) return EMeshInstanceSource::SceneRange;
+		return Mesh.InstanceSceneDataId.IsValid() ? EMeshInstanceSource::SceneRow : EMeshInstanceSource::Primitive;
+	}
+
+	auto FMeshDrawCommandMetadata::Build(const FGeometryDrawRange& Draw, const FVertexDeclarationElementList& Elements,
+		EMaterialBlendMode Blend, EMeshInstanceSource Source, bool bSpline, bool bSupportsGBuffer) -> FMeshDrawCommandMetadata
+	{
+		FMeshDrawCommandMetadata Result;
+		Result.InstanceCount = Draw.InstanceCount;
+		Result.BasePass = Blend == EMaterialBlendMode::Translucent ? EMeshBasePass::Translucent
+			: Blend == EMaterialBlendMode::Masked ? EMeshBasePass::Masked : EMeshBasePass::Opaque;
+		Result.bSpline = bSpline;
+		Result.bSupportsGBuffer = bSupportsGBuffer;
+		if (Source == EMeshInstanceSource::SceneRange)
+		{
+			// Dense and sparse ranges supply their own instance count; never merge their source draws.
+			if (Draw.bIndexed) Result.Culling = EMeshInstanceCulling::Required;
+			return Result;
+		}
+		Result.bSupportsDynamicInstancing = Result.BasePass != EMeshBasePass::Translucent && !bSpline
+			&& HasSingleInstanceGeometry(Draw.InstanceCount, Elements);
+		if (Draw.bIndexed && Source == EMeshInstanceSource::SceneRow && Result.bSupportsDynamicInstancing)
+			Result.Culling = EMeshInstanceCulling::Optional;
+		return Result;
+	}
+
 	auto FMeshDrawShaderBindings::SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State) const -> bool
 	{
 		if (!Shader) return false;

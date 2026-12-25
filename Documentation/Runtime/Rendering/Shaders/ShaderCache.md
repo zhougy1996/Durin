@@ -334,8 +334,7 @@ ShaderBuild; Slang remains the compiler backend. Test cache reset reuses service
 initialization while retaining the resident, thread-affine compiler pool.
 
 Global and Material Shader owners publish complete typed sets atomically.
-Renderer resource slots expose only the requested Ready generation; pending
-or failed replacements do not return a previous set. Accepted Material program
+Consumers use the published set for binding. Accepted Material program
 installation remains a separate owner transaction.
 
 DurinEditor and Cook-capable tools select ShaderBuild. Its resident

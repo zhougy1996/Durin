@@ -21,6 +21,10 @@ namespace Durin
 		{
 			Context.DrawPrepared(Renderer, Object, Output);
 		}
+		static auto GetComponentPSOs(const FThumbnailDrawContext& Context) -> const std::vector<FMaterialPSOPrecacheRequestID>&
+		{
+			return Context.ComponentPSOs;
+		}
 		static auto Result(FThumbnailDrawContext& Context) -> FAsyncObjectThumbnail& { return Context.Result; }
 		static auto IsWaiting(const FThumbnailDrawContext& Context) -> bool { return Context.Status == FThumbnailDrawContext::EState::Waiting; }
 		static auto HasSubmitted(const FThumbnailDrawContext& Context) -> bool { return Context.Status == FThumbnailDrawContext::EState::Submitted; }

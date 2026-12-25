@@ -6,11 +6,9 @@
 #include "Renderers/ComputePass.h"
 #include "Renderers/SceneEnvironment.h"
 #include "Resources/DefaultTextureResources.h"
-#include "RenderResourceCreation.h"
 
 #include "Resources/RendererResourceRetirement.h"
 #include "Renderers/RendererRDGAllocator.h"
-#include "Renderers/RendererResourceDiagnostics.h"
 #include "Renderers/StaticMeshRenderer.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
@@ -262,12 +260,12 @@ namespace Durin
         return std::exchange(Job, std::nullopt);
     }
 
-    auto FEnvironmentLightingResources::PrepareResources_RenderThread() -> ERenderResourceAvailability
+    auto FEnvironmentLightingResources::PrepareResources_RenderThread() -> bool
     {
         CheckRenderingThread();
         const auto Shader = GetGlobalShaderMap().GetShader<FSkyLightingShader>();
         auto* ComputeShader = Shader.GetRHIShader(false);
-        if (!ComputeShader) return ERenderResourceAvailability::Failed;
+        if (!ComputeShader) return false;
         if (GetSkyLightingShaderKey(State->Shader) != GetSkyLightingShaderKey(Shader))
             State->Lut = nullptr;
         State->Shader = Shader;
@@ -276,8 +274,7 @@ namespace Durin
         Initializer.PipelineLayout = Shader.GetPipelineLayout();
         State->PipelineInitializer = Initializer;
         if (!State->Sampler) State->Sampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());
-        if (!State->Sampler) return ERenderResourceAvailability::Failed;
-		return ERenderResourceAvailability::Ready;
+        return bool(State->Sampler);
 	}
 
 	auto FEnvironmentLightingResources::RetirePublished_RenderThread(FRHICommandListImmediate& Commands, std::shared_ptr<const FSkyLightingGeneration> Generation) -> void
@@ -381,12 +378,10 @@ namespace Durin
             S.bUpdatePending = false;
             return;
         }
-        const auto Availability = PrepareResources_RenderThread();
-        if (Availability != ERenderResourceAvailability::Ready)
+        if (!PrepareResources_RenderThread())
         {
-            const bool Failed = Availability == ERenderResourceAvailability::Failed;
-            PreparationLight->UpdateStatus->State = Failed ? ESkyLightUpdateState::Failed : ESkyLightUpdateState::Pending;
-            if (Failed) S.Schedule.Fail(Request, Time, PreparationLight->RefreshInterval);
+            PreparationLight->UpdateStatus->State = ESkyLightUpdateState::Failed;
+            S.Schedule.Fail(Request, Time, PreparationLight->RefreshInterval);
             return;
         }
         if (!Light) return;

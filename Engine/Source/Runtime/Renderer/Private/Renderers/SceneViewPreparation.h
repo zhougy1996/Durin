@@ -5,7 +5,6 @@
 #include "RendererAPI.h"
 #include "Renderers/ViewUniformBuffer.h"
 #include "IRendererModule.h"
-#include "RenderPipelineCreation.h"
 
 namespace Durin
 {

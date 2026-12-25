@@ -57,7 +57,7 @@ namespace Durin
 	auto FOcclusionViewKey::CanReuseResults(const FOcclusionViewKey& Previous) const -> bool
 	{
 		if (Scene.owner_before(Previous.Scene) || Previous.Scene.owner_before(Scene)
-			|| SceneRevision != Previous.SceneRevision || Generation != Previous.Generation
+			|| SceneRevision != Previous.SceneRevision
 			|| Projection != Previous.Projection || FeatureLevel != Previous.FeatureLevel || FadeRange != Previous.FadeRange
 			|| Viewport != Previous.Viewport || Width != Previous.Width || Height != Previous.Height
 			|| LODMode != Previous.LODMode) return false;
@@ -172,7 +172,7 @@ namespace Durin
 	}
 
 	auto FHZBOcclusionTester::BeginView(const FSceneView& View, const FScene& Scene,
-		const FRenderResourceGeneration& Generation, uint32 Width, uint32 Height, uint64 Frame, double RealTimeSeconds)
+		uint32 Width, uint32 Height, uint64 Frame, double RealTimeSeconds)
 		-> std::shared_ptr<const FHZBOcclusionFrame>
 	{
 		if (!Width || !Height || Width > MaxExtent || Height > MaxExtent
@@ -182,7 +182,7 @@ namespace Durin
 			|| RealTimeSeconds - LastRenderTime > ProbablyVisibleSeconds))) Invalidate();
 		auto Snapshot = std::make_shared<FHZBOcclusionFrame>();
 		Snapshot->WorldToClip = View.GetTranslatedWorldToClip();
-		Snapshot->Key = {Scene.GPUScene, Scene.GetOcclusionRevision_RenderThread(), Generation, View.ViewMatrix,
+		Snapshot->Key = {Scene.GPUScene, Scene.GetOcclusionRevision_RenderThread(), View.ViewMatrix,
 			View.ProjectionMatrix, View.ViewProjectionMatrix, View.FeatureLevel, {View.ViewFadeStart, View.ViewRenderDistance},
 			View.ViewLocation, {View.ViewRect.X, View.ViewRect.Y, View.ViewRect.Width, View.ViewRect.Height},
 			Width, Height, View.Settings.Mode.LODMode};

@@ -22,7 +22,6 @@
 #include "MetalShaderFormat.h"
 #include "ShaderBuild/ShaderPaths.h"
 #include "Shader/ShaderMapPreparation.h"
-#include "RenderResourceCreation.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
 
@@ -1824,7 +1823,7 @@ namespace Durin
 		}
 		Backend.Stub->DeferMounted = true;
 		// A host-side ordinary demand must remain nonblocking too.
-		EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, ERenderResourceAvailability::Pending);
+		EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderMapStatus::Pending);
 		EXPECT_FALSE(Backend.Stub->LastInlineExecution);
 		EXPECT_EQ(Backend.Stub->Waits, 1u);
 		auto& Manager = FShaderCompilingManager::Get();
@@ -1860,7 +1859,7 @@ namespace Durin
 		ClearShaderMapPreparations();
 	}
 
-	TEST_F(FShaderFoundationTests, PendingResourceSlotPollsSharedShaderWorkAndRetriesAfterInvalidation)
+	TEST_F(FShaderFoundationTests, PendingQueriesShareShaderWorkAndRetryAfterInvalidation)
 	{
 		ASSERT_TRUE(InitializeGlobalShaderFixture());
 		ClearShaderMapPreparations();
@@ -1877,30 +1876,19 @@ namespace Durin
 		Backend.Stub->DeferMounted = true;
 		Backend.Stub->Completion = {.Status = EShaderBuildStatus::Canceled};
 		const FShaderType* Types[] = {&FGlobalFixtureVertexShader::StaticType()};
-		TRenderResourceCreationSlot<int> Slot;
-		using FResult = TRenderResourceCreateResult<int>;
-		uint32 Attempts = 0;
-		auto Factory = [&] {
-			++Attempts;
-			FShaderMapBase Map;
-			const auto Completion = InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
-			if (Completion.Status == ERenderResourceAvailability::Pending) return FResult::Pending();
-			EXPECT_EQ(Completion.Status, ERenderResourceAvailability::Canceled);
-			return FResult::Canceled();
+		FShaderMapBase Map;
+		FShaderMapQueryResult Query;
+		auto Poll = [&] {
+			Query = InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
+			return Query.Status;
 		};
-		auto Report = [](const auto&) { ADD_FAILURE() << "Cancellation must remain observable without failure diagnostics"; };
-		for (uint32 Index = 0; Index < 15; ++Index) EXPECT_EQ(Slot.Resolve({}, Factory, Report), nullptr);
-		EXPECT_EQ(Attempts, 1u);
+		for (uint32 Index = 0; Index < 15; ++Index) EXPECT_EQ(Poll(), EShaderMapStatus::Pending);
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
-		// A preparation epoch can change without the slot's render generation changing.
 		InvalidateShaderMapPreparations();
-		EXPECT_EQ(Slot.Resolve({}, Factory, Report), nullptr);
-		EXPECT_EQ(Attempts, 2u);
+		EXPECT_EQ(Poll(), EShaderMapStatus::Pending);
 		EXPECT_EQ(Backend.Stub->Compiles, 2u);
 		for (auto& Pending : Backend.Stub->Pending) if (auto Callback = std::move(Pending)) Callback();
-		EXPECT_EQ(Slot.Resolve({}, Factory, Report), nullptr);
-		EXPECT_EQ(Attempts, 3u);
-		EXPECT_EQ(Slot.GetAvailability(), ERenderResourceAvailability::Canceled);
+		EXPECT_EQ(Poll(), EShaderMapStatus::Canceled);
 		EXPECT_EQ(Backend.Stub->Waits, 0u);
 	}
 
@@ -1914,7 +1902,7 @@ namespace Durin
 			{&FGlobalFixtureVertexShader::StaticType()});
 		ASSERT_TRUE(Registration.IsValid());
 		auto Preparation = FShaderMapPreparation::Request("CanceledPreparation", {"Shader"});
-		EXPECT_EQ(Preparation.Poll().Status, ERenderResourceAvailability::Canceled);
+		EXPECT_EQ(Preparation.Poll().Status, EShaderMapStatus::Canceled);
 	}
 
 	TEST_F(FShaderFoundationTests, CompletedPreparationOutputLivesOnlyWhileAnExplicitOwnerNeedsIt)
@@ -1931,8 +1919,8 @@ namespace Durin
 		ASSERT_TRUE(Registration.IsValid());
 		auto First = FShaderMapPreparation::Request("PreparationLifetime", {"Shader"});
 		auto Second = FShaderMapPreparation::Request("PreparationLifetime", {"Shader"});
-		ASSERT_TRUE(First.Poll().Status == ERenderResourceAvailability::Ready);
-		ASSERT_TRUE(Second.Poll().Status == ERenderResourceAvailability::Ready);
+		ASSERT_TRUE(First.Poll().Status == EShaderMapStatus::Ready);
+		ASSERT_TRUE(Second.Poll().Status == EShaderMapStatus::Ready);
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
 		Backend.Stub->Completion.CompiledShaders.clear();
 		Bytes.reset();
@@ -1943,7 +1931,7 @@ namespace Durin
 		const FShaderType* Types[] = {&FGlobalFixtureVertexShader::StaticType()};
 		FPreparedShaderMapScope Capture;
 		FShaderMapBase Map;
-		EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, ERenderResourceAvailability::Pending);
+		EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderMapStatus::Pending);
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
 	}
 
@@ -1993,7 +1981,7 @@ namespace Durin
 			FPreparedShaderMapScope Capture;
 			FShaderMapBase Map;
 			const auto Result = InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
-			EXPECT_EQ(Result.Status, ERenderResourceAvailability::Pending);
+			EXPECT_EQ(Result.Status, EShaderMapStatus::Pending);
 			EXPECT_TRUE(Result.Error.empty());
 		}
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
@@ -2007,7 +1995,7 @@ namespace Durin
 		{
 			FPreparedShaderMapScope Capture;
 			FShaderMapBase Map;
-			EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, ERenderResourceAvailability::Pending);
+			EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderMapStatus::Pending);
 		}
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
 	}
@@ -2026,22 +2014,22 @@ namespace Durin
 		ASSERT_TRUE(First->IsValid());
 		ASSERT_TRUE(Second.IsValid());
 		auto Preparation = FShaderMapPreparation::Request("IncrementalPreparation", {"First"});
-		ASSERT_TRUE(Preparation.Poll().Status == ERenderResourceAvailability::Ready);
+		ASSERT_TRUE(Preparation.Poll().Status == EShaderMapStatus::Ready);
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
 		// Removing registration makes any unintended re-resolution observable.
 		First.reset();
 		Preparation.Add("IncrementalPreparation", {"Second"});
-		EXPECT_TRUE(Preparation.Poll().Status == ERenderResourceAvailability::Ready);
+		EXPECT_TRUE(Preparation.Poll().Status == EShaderMapStatus::Ready);
 		EXPECT_EQ(Backend.Stub->Compiles, 2u);
 		EXPECT_EQ(Backend.Stub->Waits, 0u);
 		InvalidateShaderMapPreparations();
-		EXPECT_EQ(Preparation.Poll().Status, ERenderResourceAvailability::Failed);
+		EXPECT_EQ(Preparation.Poll().Status, EShaderMapStatus::Failed);
 		EXPECT_EQ(Backend.Stub->Compiles, 2u);
 		First = std::make_unique<FShaderProgramRegistration>("IncrementalPreparation", "First",
 			EShaderRequestEligibility::EditorOnly, std::initializer_list<const FShaderType*>{&FGlobalFixtureVertexShader::StaticType()});
 		// A prior resolution error is retried in full, including both old entries.
 		Preparation.Add("IncrementalPreparation", {});
-		EXPECT_TRUE(Preparation.Poll().Status == ERenderResourceAvailability::Ready);
+		EXPECT_TRUE(Preparation.Poll().Status == EShaderMapStatus::Ready);
 		EXPECT_EQ(Backend.Stub->Compiles, 4u);
 	}
 
@@ -2076,32 +2064,21 @@ namespace Durin
 			Thread->WaitForCompletion();
 		};
 		const FShaderType* Types[] = {&FGlobalFixtureVertexShader::StaticType()};
-		TRenderResourceCreationSlot<int> Slot;
-		FRenderResourceGeneration Generation;
-		uint32 Diagnostics = 0;
+		FShaderMapQueryResult Query;
 		auto Resolve = [&] {
-			return Slot.Resolve(Generation, [&] {
-				FShaderMapBase Map;
-				const auto Completion = InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
-				EXPECT_FALSE(Completion);
-				if (Completion.Status == ERenderResourceAvailability::Pending) return TRenderResourceCreateResult<int>::Pending();
-				return TRenderResourceCreateResult<int>::Failure({.Category = ERenderResourceCreateErrorCategory::ShaderCompile,
-					.Cause = Completion.Error});
-			}, [&](const FRenderResourceCreateDiagnostic&) { ++Diagnostics; });
+			FShaderMapBase Map;
+			Query = InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
+			return Query.Status;
 		};
 		OnRenderThread([&] {
 			FPreparedShaderMapScope Capture;
-			EXPECT_EQ(Resolve(), nullptr);
-			EXPECT_EQ(Slot.GetAvailability(), ERenderResourceAvailability::Pending);
+			EXPECT_EQ(Resolve(), EShaderMapStatus::Pending);
 		});
 		EXPECT_EQ(Backend.Stub->Compiles, 0u);
 		OnRenderThread([&] {
-			EXPECT_EQ(Resolve(), nullptr);
-			EXPECT_EQ(Resolve(), nullptr);
-			EXPECT_EQ(Slot.GetAvailability(), ERenderResourceAvailability::Pending);
-			EXPECT_FALSE(Slot.GetFailure());
+			EXPECT_EQ(Resolve(), EShaderMapStatus::Pending);
+			EXPECT_EQ(Resolve(), EShaderMapStatus::Pending);
 		});
-		EXPECT_EQ(Diagnostics, 0u);
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
 		EXPECT_EQ(Backend.Stub->Waits, 0u);
 		EXPECT_FALSE(Backend.Stub->LastInlineExecution);
@@ -2109,11 +2086,9 @@ namespace Durin
 		auto Complete = std::move(Backend.Stub->Pending.front());
 		Complete();
 		OnRenderThread([&] {
-			EXPECT_EQ(Resolve(), nullptr);
-			EXPECT_EQ(Slot.GetAvailability(), ERenderResourceAvailability::Failed);
-			EXPECT_EQ(Resolve(), nullptr);
+			EXPECT_EQ(Resolve(), EShaderMapStatus::Failed);
+			EXPECT_EQ(Resolve(), EShaderMapStatus::Failed);
 		});
-		EXPECT_EQ(Diagnostics, 1u);
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
 		EXPECT_EQ(Backend.Stub->Waits, 0u);
 		InvalidateShaderMapPreparations();
@@ -2121,7 +2096,7 @@ namespace Durin
 		Backend.Stub->Completion = {.Status = EShaderBuildStatus::Canceled};
 		OnRenderThread([&] {
 			FShaderMapBase Map;
-			EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, ERenderResourceAvailability::Canceled);
+			EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderMapStatus::Canceled);
 		});
 		EXPECT_EQ(Backend.Stub->Compiles, 2u);
 		EXPECT_EQ(Backend.Stub->Waits, 0u);

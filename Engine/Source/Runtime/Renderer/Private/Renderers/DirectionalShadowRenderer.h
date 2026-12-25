@@ -4,7 +4,6 @@
 
 namespace Durin
 {
-	class FRendererResourceCoordinator;
 	class FRHICommandListImmediate;
 	struct FViewInfo;
 	struct FPreparedDirectionalShadow;
@@ -15,8 +14,7 @@ namespace Durin
 	class FDirectionalShadowRenderer final
 	{
 	public:
-		explicit FDirectionalShadowRenderer(
-			FRendererResourceCoordinator& InCoordinator);
+		FDirectionalShadowRenderer();
 		~FDirectionalShadowRenderer();
 
 		auto PrepareResources_RenderThread(FRHICommandListImmediate& CommandList,
@@ -27,7 +25,6 @@ namespace Durin
 
 	private:
 		struct FSlot;
-		FRendererResourceCoordinator& Coordinator;
 		std::vector<FSlot> Slots;
 	};
 }

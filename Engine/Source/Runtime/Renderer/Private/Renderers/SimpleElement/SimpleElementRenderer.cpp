@@ -2,7 +2,6 @@
 #include "RHITransition.h"
 
 #include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
-#include "RenderPipelineCreation.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "Renderers/SimpleElement/EditorIconAtlas.h"
 #include "Misc/AssertionMacros.h"

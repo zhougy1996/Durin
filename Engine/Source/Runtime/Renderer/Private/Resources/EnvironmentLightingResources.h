@@ -4,7 +4,6 @@
 
 #include "Hash/XxHash.h"
 #include "RendererAPI.h"
-#include "RenderResourceCreation.h"
 #include "RHIResources.h"
 #include "RHICompletion.h"
 #include "Rendering/SkyLightSceneProxy.h"
@@ -82,7 +81,7 @@ namespace Durin
         auto ReleaseScene_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void;
         auto ReleaseResources_RenderThread(FRHICommandListImmediate& Commands) -> void;
     private:
-        auto PrepareResources_RenderThread() -> ERenderResourceAvailability;
+        auto PrepareResources_RenderThread() -> bool;
         auto RetirePublished_RenderThread(FRHICommandListImmediate& Commands,
             std::shared_ptr<const FSkyLightingGeneration> Generation) -> void;
         FRendererResourceRetirementQueue& Retirement;

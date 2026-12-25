@@ -7,7 +7,6 @@
 #include "CoreGlobals.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/MaterialPSOPrecacheCollector.h"
-#include "Renderers/MeshPassProcessor.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RHICapabilities.h"
 #include "GBufferContract.h"
@@ -20,6 +19,7 @@
 #include "RHI.h"
 #include "RenderingThread.h"
 #include "Shader/GlobalShader.h"
+#include "Renderers/SceneViewState.h"
 #include "Scene.h"
 
 namespace Durin
@@ -61,7 +61,7 @@ namespace Durin
 			auto& Resources = State->Resources;
 			const auto& Previous = Resources.PreparationConfigRenderThread.Settings;
 			if (Previous.bForward != Config.Settings.bForward || Previous.bHybrid != Config.Settings.bHybrid)
-				RendererPrivate::FCachedMeshDrawCommandStorage::SynchronizeCachedMeshDrawCommands(true);
+				FScene::InvalidateAllCachedMeshDrawCommands();
 			Resources.PreparationConfigRenderThread = Config;
 			State->MaterialPSORequests.InvalidateOutdatedPreparationConfigs();
 			Resources.InvalidateViewStates_RenderThread(ESceneViewDiscontinuity::ManualInvalidation);
@@ -190,8 +190,12 @@ namespace Durin
 #if PSO_PRECACHING_VALIDATE
 		PSOPrecacheValidation::Clear();
 #endif
-		RendererPrivate::FCachedMeshDrawCommandStorage::SynchronizeCachedMeshDrawCommands();
-		State->Resources.Coordinator.Apply_RenderThread(Cause);
+		FScene::InvalidateAllCachedMeshDrawCommands();
+		auto& Resources = State->Resources;
+		for (auto* View : Resources.ViewStates) View->HZBOcclusionTester.Invalidate();
+		if (Cause == ERendererResourceInvalidationCause::ManualRetry)
+			Resources.DirectionalShadowRenderer.ReleaseResources_RenderThread();
+		Resources.Coordinator.Apply_RenderThread(Cause);
 		CompileGlobalShaderMap();
 	}
 
@@ -204,13 +208,6 @@ namespace Durin
 				"Renderer resource invalidation is not available."
 			);
 		return State->Resources.Coordinator.Request(Cause);
-	}
-
-	auto FRendererModule::GetResourceInvalidationSnapshot_RenderThread() const
-		-> FRendererResourceInvalidationSnapshot
-	{
-		check(State);
-		return State->Resources.Coordinator.GetSnapshot_RenderThread();
 	}
 
 	auto FRendererModule::CreateScene() -> FScenePtr

@@ -1,6 +1,6 @@
 # Renderer Resource Recovery
 
-Summary: Define asynchronous Renderer readiness, asset/shader preparation errors, generation-scoped invalidation, and required-success native creation.
+Summary: Define asynchronous Renderer readiness, resource ownership, retry events and required-success native creation.
 
 Modules: RenderCore, Renderer, RHI, VulkanRHI, TextureEditor
 
@@ -12,8 +12,7 @@ Ordinary texture/buffer/shader/view factories require complete non-null resource
 Known PSO compilation failure may return null and produces an accepted Failed
 pipeline result. OOM, device loss and unexpected failures remain terminal through
 the [RHI creation boundary](../RHI/RHICommandExecution.md#required-success-resource-creation).
-Renderer owns preparation availability and generation-scoped failure suppression,
-not native fault classification. It does not retry a failed compilation each frame.
+Renderer features own preparation status, diagnostics and retry policy.
 Source/content errors and asynchronous admission remain distinct outcomes.
 
 A successful `RHICreateGraphicsPipelineState` need not produce a distinct object.
@@ -76,7 +75,7 @@ permission to concurrently record into one command list or mutate image backing.
 | Buffer / local texture view | Complete view retaining its source resource | The caller retains stable backing during creation. RDG owners retain reusable views for their resource lifetime |
 
 These categories use ordered ordinary calls rather than a second asynchronous
-service. Normal-return native results are complete. Renderer slots and RDG retain
+service. Normal-return native results are complete. Renderer features and RDG retain
 transactional publication for logical preparation and validation.
 Buffer/texture initial-data commands may already own an unpublished candidate
 after a later batch failure; their references retire in command order. No batch
@@ -211,27 +210,19 @@ native compilation. There is no scheduler-dependent synchronous fallback. Withou
 Core, precache returns empty and required acquisition is fatal; startup tools use
 the explicit native creation factories.
 
-## Transactional Resource Slots
+## Resource Publication And Readiness
 
-Resource factories return exactly one owned result: Pending, Canceled, payload or
-error. A tagged union prevents empty or contradictory result combinations.
-
-Resource slots use `FRenderPipelinePreparationScope` to track pending CPU
-dependencies while resolving the current draw. The slot retries when a dependency
-changes or its generation is invalidated. Pending work does not consume a failure
-retry or require a synchronous compiler wait.
+Shader queries distinguish Pending, Ready, Failed and Canceled. Callers polling
+an on-demand lookup keep the previous query result alive until the next lookup.
+It retains pending and failed requests while the shared table stores weak
+references. Registered program sets have their own explicit preparation owner.
+Capture-only lookups consume existing work without submitting new jobs.
 
 Component precaching and draw-time acquisition share the pipeline cache.
 An accepted native PSO can publish its handle before compilation finishes.
 Recording a draw attaches the dependency to the command list. The RHI executor
 waits before replaying the commands that consume it. See
 [load preparation](LoadPreparation.md#scene-resource-readiness).
-
-A slot invalidates its previous payload before attempting the requested generation;
-neither Pending nor Failed returns an earlier shader/PSO/binding version.
-Generation changes release obsolete cache identities. Late results may populate
-the backend cache but cannot replace the current slot. Startup without Core keeps explicit synchronous
-compatibility. Shader preparation itself is not made asynchronous by this helper.
 
 Recorded command lists retain typed cache identities and their internal creation
 dependencies. Pending identities expose immutable layout metadata, never
@@ -255,13 +246,11 @@ accounting includes the retained compilation handles. Each PSO publishes its
 native result before storing the terminal outcome and notifying waiters. An
 atomic wait that starts after publication returns immediately.
 
-Shared fullscreen geometry and Texture Editor previews use
-`TRenderResourceCreationSlot`. A slot constructs a complete candidate in local
-ownership and publishes only after every binding, RHI resource, and pipeline
-succeeds. Callers observe a complete payload only in Ready; Pending and Failed return null.
-Uninitialized denotes a slot that has not been requested. The availability query
-distinguishes deferred creation from terminal failure; partially initialized
-aggregates are never visible.
+The directional shadow renderer caches one atlas allocation attempt per light
+index, resolution and cascade count. A failed attempt remains empty until
+eviction or manual retry. Texture Editor previews reuse complete resources
+for the same published shader map and target format. They suppress repeated
+diagnostics for the same failure and report recovery on success.
 
 Fixed non-Material shader compilation and typed lookup are centralized in
 Engine's [Global Shader](../Shaders/GlobalShaders.md) map. Renderer feature
@@ -271,8 +260,9 @@ PSOs through the RHI cache. StaticMesh, Shadow and GBuffer use the same mesh
 pass initializer for drawing and precaching. Commands retain native pipeline state.
 Scene and pass owners keep binding resources alive through recording. Material and vertex-factory/mesh combinations use
 `TMaterialShaderRef` over the selected stages. Shader lookup uses the
-published content directly. Generation checks still protect cached command
-publication and renderer-owned pipeline resources.
+published content directly. Scene updates join cached command work before
+mutation. Deferred publication checks primitive identity, mesh list and
+command revision.
 
 `FSimpleElementRenderer` follows the same contract. Its line and sprite Global
 Shader references come from the same publication. An unavailable class skips only
@@ -282,27 +272,7 @@ buffers grow to bounded power-of-two capacities through required-success
 native factories. Renderer shutdown releases pipelines, declarations,
 atlas resources and upload buffers.
 
-Creation slots track their declared shader and manual dependencies. Successful
-payloads remain cached until a relevant generation changes. Shader preparation
-failures retain their owned cause and retry dependencies, suppressing repeated
-attempts until a relevant generation changes. This includes recognized PSO
-compilation failures. Native allocation/device faults terminate; no native
-allocation retry exists.
-
-`FRenderResourceCreateError` owns an optional Shader cause plus resource context,
-identity, category and reason. Native error details remain at the backend logging
-boundary. Accepted async compilation may publish Failed with no pipeline, while
-allocation/device faults terminate. Preparation scopes distinguish an empty
-acquisition result from an acquired identity whose compilation failed. `FormatRenderResourceCreateError`
-formats owner diagnostics when they are reported. Material validation formats its
-own typed error at its logging boundary.
-
-Failure fingerprints include category, reason, owner/identity, Shader semantic
-context and retry dependencies. They exclude attempt generations and opaque
-compiler diagnostics. Repeated failures with the same fingerprint do not emit
-duplicate owner diagnostics; successful creation reports recovery once.
-
-Fallback belongs to the consuming owner, not the creation slot. Material-data
+Each consuming feature chooses its fallback. Material-data
 validation selects the complete default publication before draw planning.
 Renderer resource failure does not combine an earlier PSO with current material
 bindings. Unavailable draw resources prevent that draw from becoming Ready;
@@ -310,8 +280,8 @@ optional effects follow their explicit skip or neutral-resource policy, and requ
 frame resources keep their failure boundary. Pending replacements participate in
 preparation waits without turning deferred creation into a failure diagnostic.
 Editor installation may retain an accepted version only through its own explicit
-transaction, such as the texture update protocol above. The generic slot supplies
-no installed-version fallback. This seam does not recover a lost Vulkan device or a failed RHI executor.
+transaction, such as the texture update protocol above. Device loss and RHI
+executor failure remain terminal.
 
 Engine render data retains the [finalized material map](../Materials/MaterialShaderStages.md#atomic-admission).
 Each material resource owns its collection bindings. Passes reuse both stages from one factory partition of the selected map. Renderer invalidation drops pass bindings and PSOs
@@ -326,8 +296,8 @@ protects active borrows and pending GPU retirement, evicts idle resources before
 a miss, and warns on retained-byte budget overruns. An incompatible or missing
 backing terminates execution at acquisition. Extractions publish after recording.
 
-Qualification policy does not participate in generation state or mutate a
-prepared plan. A Renderer-private scoped policy may add feature-bounded target
+Qualification policy leaves the prepared plan intact. A Renderer-private
+scoped policy may add feature-bounded target
 requirements for one test/tool submission, but those targets follow the same
 pool transaction and invalidation rules as production and supported debug
 views.
@@ -336,36 +306,32 @@ views.
 
 Renderer route-policy changes use the separate configuration version described
 in [Load preparation](LoadPreparation.md#renderer-preparation-configuration).
-They retire obsolete readiness observations without advancing shader or manual
-generations or clearing exact native PSO cache entries.
+They retire obsolete readiness observations while preserving shader versions
+and exact native PSO cache entries.
 
-Renderer owns these development commands:
+Renderer owns three development commands.
 
 - `renderer.reload-shaders changed` advances shader generation and uses changed dependencies
   to find affected materials and shader entries.
 - `renderer.reload-shaders all` advances shader generation and refreshes all loaded
   compilable materials. Both modes reuse current translations, shader maps and stage bytecode.
-- `renderer.retry-resources` advances manual generation for eligible failed
-  shader/content preparation; it does not recover native resource failures.
+- `renderer.retry-resources` clears directional shadow targets so the next
+  view can retry allocation. Native device faults remain terminal.
 
-Console callbacks enqueue one render command. Views submitted before that
-command retain the old generation; later views observe the new one. Resource
-resolution remains demand-driven on the rendering thread. Later draws can
-reuse completed shader and pipeline work.
-New failures and changed fingerprints produce one diagnostic, and successful
-retry reports one recovery transition.
-
-`FRendererResourceCoordinator` owns command admission and the shader and
-manual generation counters. `FRendererModule` invalidates mesh preparation,
-applies the requested generation change and requests global shader compilation.
-Feature resources resolve on demand. A device rebuild is outside this lifecycle.
+`FRendererResourceCoordinator` admits commands and queues them on the render
+thread. For each request, `FRendererModule` invalidates mesh preparation,
+waits for cached mesh command publication and schedules one full static mesh
+update per affected scene. It invalidates HZB feedback on live view states.
+The coordinator retires pending shader preparations. Only shader reloads
+advance the shader reload counter and notify materials. The module requests
+global shader compilation after invalidation. Recorded work keeps its references.
 
 Shutdown stops admission, unregisters development commands and waits for
 asynchronous RDG execution before releasing renderer resources on the render
 thread. Explicit release empties the RDG texture and buffer pools. The allocator
 does not consult the coordinator on acquisition. The module flushes queued
 commands before destroying its state. Texture Editor releases its preview
-slot through its own ordered shutdown. Installed maps have no reuse guarantee
+resources through its own ordered shutdown. Installed maps have no reuse guarantee
 across RHI exit.
 
 ## Creation Measurement Boundaries

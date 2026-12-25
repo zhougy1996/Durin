@@ -1,5 +1,4 @@
 #include "Renderers/RenderStageTimings.h"
-#include "RenderResourcePreparation.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/GBufferRendering.h"
@@ -167,7 +166,7 @@ namespace Durin
 				continue;
 			}
 			Scene->UpdatePrimitiveOcclusion_RenderThread();
-			History = State->HZBOcclusionTester.BeginView(View, *Scene, SharedResources.Coordinator.GetGeneration_RenderThread(),
+			History = State->HZBOcclusionTester.BeginView(View, *Scene,
 				Output.GetSizeX(), Output.GetSizeY(), GRenderFrameCounterRenderThread, FTime::Seconds());
 		}
 		Visibility.LaunchVisibilityTasks(*Scene, Views);
@@ -335,7 +334,6 @@ namespace Durin
 
 	auto FSceneRenderer::ExecuteFamily(FRHICommandListImmediate& Commands) -> FSceneViewFamilyResult
 	{
-		FPreparedShaderMapScope ShaderScope(true);
 		FSceneViewFamilyResult Result;
 		if (Family.StatisticsScope == EViewStatisticsScope::AllViews) Result.PerViewStatistics.resize(Views.size());
 		else if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView) Result.PerViewStatistics.resize(1);

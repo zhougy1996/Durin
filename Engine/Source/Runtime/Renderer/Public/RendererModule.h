@@ -10,7 +10,6 @@ namespace Durin
 	struct FRendererModuleState;
 	enum class ERendererResourceInvalidationCause : uint8;
 	struct FConsoleCommandResult;
-	struct FRendererResourceInvalidationSnapshot;
 
 	class FRendererModule final : public IRendererModule
 	{
@@ -33,8 +32,6 @@ namespace Durin
 		RENDERER_API auto InvalidateAllViewStates() -> void override;
 		RENDERER_API auto RequestResourceInvalidation(
 			ERendererResourceInvalidationCause Cause) -> FConsoleCommandResult;
-		RENDERER_API auto GetResourceInvalidationSnapshot_RenderThread() const
-			-> FRendererResourceInvalidationSnapshot;
 		RENDERER_API auto RenderViewFamily_RenderThread(FRHICommandListImmediate& Commands,
 			const FSceneViewFamily& Family, FRHITexture* Output) -> FSceneViewFamilyResult override;
 

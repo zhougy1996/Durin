@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 
 #include "Console/ConsoleCommand.h"
-#include "RenderResourceCreation.h"
 #include "RendererAPI.h"
 
 namespace Durin
@@ -15,13 +14,6 @@ namespace Durin
 		ManualRetry,
 	};
 
-	struct FRendererResourceInvalidationSnapshot
-	{
-		FRenderResourceGeneration Generation;
-	};
-
-	// Owns renderer generation state and development-command admission for one
-	// module lifetime.
 	class FRendererResourceCoordinator
 	{
 	public:
@@ -39,10 +31,6 @@ namespace Durin
 			ERendererResourceInvalidationCause Cause)
 			-> FConsoleCommandResult;
 		RENDERER_API auto Apply_RenderThread(ERendererResourceInvalidationCause Cause) -> void;
-		RENDERER_API auto GetSnapshot_RenderThread() const
-			-> FRendererResourceInvalidationSnapshot;
-		auto GetGeneration_RenderThread() const
-			-> const FRenderResourceGeneration&;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
@@ -52,7 +40,6 @@ namespace Durin
 			ERendererResourceInvalidationCause Cause,
 			std::string Message) -> FConsoleCommandResult;
 
-		FRenderResourceGeneration Generation;
 		std::shared_ptr<FSharedState> SharedState;
 		FConsoleCommandRegistry* Registry = nullptr;
 		FConsoleCommandHandle ReloadShadersHandle = 0;

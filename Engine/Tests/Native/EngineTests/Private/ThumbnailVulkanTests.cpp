@@ -71,8 +71,6 @@
 #include "Shader/GlobalShader.h"
 #include "Console/ConsoleCommand.h"
 #include "Shader/Shader.h"
-#include "RenderResourceCreation.h"
-#include "RenderPipelineCreation.h"
 #include "PipelineStateCache.h"
 #include "Threading/ThreadEvent.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
@@ -393,46 +391,30 @@ TEST_F(FThumbnailVulkanTests, CaptureWaitsForPreparedShadersAndHandlesInvalidati
 	std::vector<const FShaderType*> Types;
 	ASSERT_TRUE(GetShaderRuntimeRequestBuildTypes(
 		{.Owner = "DurinEd", .Name = "DurinEd.TextureCubeDisplay"}, Types));
-	TRenderResourceCreationSlot<std::shared_ptr<FShaderMapBase>> Slot;
-	const FRenderResourceGeneration Generation;
-	uint32 Diagnostics = 0;
-	auto Resolve = [&] {
-		return Slot.Resolve(Generation, [&] {
-			using FResult = TRenderResourceCreateResult<std::shared_ptr<FShaderMapBase>>;
-			auto Map = std::make_shared<FShaderMapBase>();
-			const auto Completion = InitializeShaderMapFromTypes(*Map, Types, FShaderCompileOptions(VulkanShaderTarget));
-			if (Completion.Status == ERenderResourceAvailability::Pending) return FResult::Pending();
-			if (Completion) return FResult::Success(std::move(Map));
-			return FResult::Failure({.Category = ERenderResourceCreateErrorCategory::ShaderCompile,
-				.Cause = Completion.Error});
-		}, [&](const FRenderResourceCreateDiagnostic&) { ++Diagnostics; });
-	};
+	FShaderMapBase Map;
+	auto Resolve = [&] { return InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)); };
 	{
 		FPreparedShaderMapScope Scope;
-		EXPECT_EQ(Resolve(), nullptr);
-		EXPECT_EQ(Slot.GetAvailability(), ERenderResourceAvailability::Pending);
-		EXPECT_EQ(Diagnostics, 0u);
+		EXPECT_EQ(Resolve().Status, EShaderMapStatus::Pending);
 	}
 	auto First = FShaderMapPreparation::Request("DurinEd", {"DurinEd.TextureCubeDisplay"});
 	auto Second = FShaderMapPreparation::Request("DurinEd", {"DurinEd.TextureCubeDisplay"});
 	ASSERT_TRUE(WaitForResourcePublication([&] {
-		return First.Poll().Status != ERenderResourceAvailability::Pending;
+		return First.Poll().Status != EShaderMapStatus::Pending;
 	}));
-	ASSERT_TRUE(First.Poll().Status == ERenderResourceAvailability::Ready);
-	ASSERT_TRUE(Second.Poll().Status == ERenderResourceAvailability::Ready);
+	ASSERT_TRUE(First.Poll().Status == EShaderMapStatus::Ready);
+	ASSERT_TRUE(Second.Poll().Status == EShaderMapStatus::Ready);
 	std::ranges::reverse(Types);
 	{
 		FPreparedShaderMapScope Scope;
-		const auto* Map = Resolve();
-		ASSERT_NE(Map, nullptr);
-		for (const auto* Type : Types) EXPECT_NE((*Map)->GetShader(Type), nullptr);
-		EXPECT_EQ(Diagnostics, 0u);
+		ASSERT_TRUE(Resolve());
+		for (const auto* Type : Types) EXPECT_NE(Map.GetShader(Type), nullptr);
 	}
 	InvalidateShaderMapPreparations();
-	ASSERT_TRUE(WaitForResourcePublication([&] { return First.Poll().Status == ERenderResourceAvailability::Ready; }));
+	ASSERT_TRUE(WaitForResourcePublication([&] { return First.Poll().Status == EShaderMapStatus::Ready; }));
 	ClearShaderMapPreparations();
 	auto Invalid = FShaderMapPreparation::Request("DurinEd", {"Missing.Program"});
-	EXPECT_EQ(Invalid.Poll().Status, ERenderResourceAvailability::Failed);
+	EXPECT_EQ(Invalid.Poll().Status, EShaderMapStatus::Failed);
 }
 
 TEST_F(FThumbnailVulkanTests, SharedImageTargetReturnsIndependentReadbacksWhileNativeObservationIsPending)
@@ -646,7 +628,7 @@ TEST_F(FThumbnailVulkanTests, MaterialThumbnailSizesRefreshAndReleaseIndependent
 	EXPECT_EQ(Pool.GetStats().CaptureOutputCreations, After.CaptureOutputCreations + 3);
 }
 
-TEST_F(FThumbnailVulkanTests, MaterialSphereRetriesColdPSOsAndIsolatesConsecutiveDraws)
+TEST_F(FThumbnailVulkanTests, MaterialSphereRetainsReadyPSOsAndIsolatesConsecutiveDraws)
 {
 	using namespace Durin;
 	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Enabled);
@@ -666,7 +648,6 @@ TEST_F(FThumbnailVulkanTests, MaterialSphereRetriesColdPSOsAndIsolatesConsecutiv
 	auto Renderer = MakeThumbnailRenderer<MaterialEditor::DMaterialThumbnailRenderer>();
 	FThumbnailDrawContext ContextA(Red), ContextB(Green);
 	FThumbnailRenderTarget SharedTarget(Contract.Output);
-	bool SawColdComponentWait = false;
 	auto Prepare = [&](DMaterial* Material, FThumbnailDrawContext& Context) {
 		std::expected<bool, std::string> Ready = false;
 		ASSERT_TRUE(WaitForResourcePublication([&] {
@@ -678,11 +659,15 @@ TEST_F(FThumbnailVulkanTests, MaterialSphereRetriesColdPSOsAndIsolatesConsecutiv
 			if (Component && Component->GetStaticMesh())
 			{
 				EXPECT_TRUE(Component->GetOverrideMaterials().empty());
-				if (Material == Red && Ready && !*Ready) SawColdComponentWait = true;
 			}
 			return !Ready || *Ready;
 		}));
 		ASSERT_TRUE(Ready) << Ready.error();
+		// A warm cache may satisfy the very first poll. Check the requests retained
+		// by this draw after the preview component has dropped its overrides.
+		const auto& Requests = FThumbnailManagerTestAccess::GetComponentPSOs(Context);
+		ASSERT_FALSE(Requests.empty());
+		for (const auto& Request : Requests) EXPECT_TRUE(Request.GetProgress().bRequiredReady);
 	};
 	auto Draw = [&](DMaterial* Material, FThumbnailDrawContext& Context, FThumbnailRenderTarget& Output) {
 		FThumbnailManagerTestAccess::DrawPrepared(*Renderer, Material, Context, Output);
@@ -695,7 +680,6 @@ TEST_F(FThumbnailVulkanTests, MaterialSphereRetriesColdPSOsAndIsolatesConsecutiv
 	ASSERT_NO_FATAL_FAILURE(Prepare(Red, ContextA));
 	ASSERT_NO_FATAL_FAILURE(Prepare(Green, ContextB));
 	ASSERT_NO_FATAL_FAILURE(Draw(Red, ContextA, SharedTarget));
-	EXPECT_TRUE(SawColdComponentWait);
 	FByteBuffer GreenReference, RedReference;
 	ASSERT_NO_FATAL_FAILURE(Draw(Green, ContextB, SharedTarget));
 	ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(ContextB), GreenReference, Error)) << Error;

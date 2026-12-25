@@ -993,7 +993,7 @@ static auto TestOcclusionCandidates(Durin::FHZBOcclusionTester& History, Durin::
 	std::span<uint64> Definite = {}) -> std::shared_ptr<Durin::FOcclusionFeedback>
 {
 	using namespace Durin;
-	const auto Snapshot = History.BeginView(View, Scene, {}, Width, Height, Frame, Time);
+	const auto Snapshot = History.BeginView(View, Scene, Width, Height, Frame, Time);
 	if (!Snapshot) return {};
 	FHZBRange Range;
 	std::vector<const FPrimitiveSceneInfo*> Visible;
@@ -1067,7 +1067,7 @@ static void CheckDelayedOcclusionFeedback(Durin::FRHICommandListImmediate& Comma
 			Hold(Third)->Complete(Payload());
 			std::vector<FViewInfo> Views(2);
 			for (auto& Eye : Views) static_cast<FSceneView&>(Eye) = View;
-			Views.front().Logical.Visibility.Occlusion = Churn.BeginView(View, Scene, {}, Width, Height, 4, 4.);
+			Views.front().Logical.Visibility.Occlusion = Churn.BeginView(View, Scene, Width, Height, 4, 4.);
 			FVisibilityTaskData Work;
 			Work.LaunchVisibilityTasks(Scene, Views);
 			ASSERT_TRUE(Work.ProcessRenderThreadTasks(1));
@@ -1077,7 +1077,8 @@ static void CheckDelayedOcclusionFeedback(Durin::FRHICommandListImmediate& Comma
 			auto Fourth = Churn.Prepare(Commands, std::move(Views.front().Logical.Visibility.PendingTests));
 			ASSERT_TRUE(Fourth);
 			Hold(Fourth)->Complete(Payload());
-			EXPECT_FALSE(Churn.BeginView(View, Scene, {.Shader = 2}, Width, Height, 5, 5.)->Previous);
+			Churn.Invalidate();
+			EXPECT_FALSE(Churn.BeginView(View, Scene, Width, Height, 5, 5.)->Previous);
 		}
 		for (bool bLeavesFrustum : {false, true})
 		{
@@ -1101,7 +1102,7 @@ static void CheckDelayedOcclusionFeedback(Durin::FRHICommandListImmediate& Comma
 			EXPECT_GT(Third->Batch->HistoryHits, 0u);
 			PendingCopy->Fail();
 			// Missing production breaks the chain to the otherwise valid first result.
-			EXPECT_FALSE(Static.BeginView(View, Scene, {}, Width, Height, 4, 4.)->Previous);
+			EXPECT_FALSE(Static.BeginView(View, Scene, Width, Height, 4, 4.)->Previous);
 		}
 		for (size_t Index = 0; Index < Pending.size(); ++Index)
 		{
@@ -1138,7 +1139,7 @@ static void CheckDelayedOcclusionFeedback(Durin::FRHICommandListImmediate& Comma
 			Camera.ViewMatrix = View.ViewMatrix * MakeTransform({.RotationYDegrees = Angle})
 				* Math::TranslationMatrix(FVector3(-Distance, 0, 0));
 			Camera.ViewProjectionMatrix = Camera.ProjectionMatrix * Camera.ViewMatrix;
-			const auto Snapshot = History.BeginView(Camera, Scene, {}, Camera.ViewRect.Width, Camera.ViewRect.Height, Frame, Time);
+			const auto Snapshot = History.BeginView(Camera, Scene, Camera.ViewRect.Width, Camera.ViewRect.Height, Frame, Time);
 			EXPECT_TRUE(Snapshot);
 			if (!Snapshot) return PendingResult;
 			EXPECT_EQ(bool(Snapshot->Previous), Reuse);
@@ -1208,7 +1209,7 @@ static void CheckOcclusionHistoryBudget(const Durin::FScene& Scene, const Durin:
 	FHZBOcclusionTester History;
 	const auto& Infos = Scene.GetPrimitiveSceneInfos();
 	ASSERT_FALSE(Infos.empty());
-	const auto Snapshot = History.BeginView(View, Scene, {}, 4096, 4096, 1, 1.0);
+	const auto Snapshot = History.BeginView(View, Scene, 4096, 4096, 1, 1.0);
 	ASSERT_TRUE(Snapshot);
 	std::array<FHZBRange, 2> Ranges;
 	for (uint32 Index = 1; Index <= 4097; ++Index)
@@ -1226,7 +1227,7 @@ static void CheckOcclusionHistoryBudget(const Durin::FScene& Scene, const Durin:
 	Flags.bRenderInMainPass = true;
 	EXPECT_EQ(Snapshot->Test(View, *Infos.front(), Flags, Ranges.back()), EOcclusionResult::Unknown);
 	EXPECT_FALSE(Snapshot->BuildBatch(Ranges));
-	EXPECT_FALSE(History.BeginView(View, Scene, {}, 4097, 4096, 3, 3.0));
+	EXPECT_FALSE(History.BeginView(View, Scene, 4097, 4096, 3, 3.0));
 }
 
 TEST(FDirectionalShadowBaselineVulkanTests, OcclusionRequiresCompleteDepthDraws)

@@ -150,7 +150,6 @@ durin_add_native_test(RenderContractTests
 	MODULES engine rendercore rhi
 	SOURCES
 		Private/GeometrySubmissionTests.cpp
-		Private/RenderResourceCreationTests.cpp
 		Private/RenderResourceLifecycleTests.cpp
 		Private/RDGBufferTests.cpp
 		Private/RDGTests.cpp

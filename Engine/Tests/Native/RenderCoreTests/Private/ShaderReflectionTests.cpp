@@ -262,6 +262,8 @@ namespace Durin
 			std::vector<std::string> Observed;
 		};
 		std::vector<FException> Exceptions{
+			{"Engine/Shaders/Slang/Qualification/AsyncReaders.slang", "", {"v:0,0", "v:1,0"}, "Direct graphics and async compute shared-read bindings"},
+			{"Engine/Tests/Native/VulkanRHITests/Data/SharedReadCompute.slang", "", {"v:0,0", "v:1,0"}, "Direct RHI shared texture read and storage output bindings"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/RecoverableResourceFactories.slang", "", {"v:5,2", "v:3,0", "v:7,2"}, "Sparse sets, dynamic offsets and compatible pipeline transitions"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/DualUseTexture.slang", "", {"v:0,0", "v:0,0", "v:0,0", "v:0,0", "v:1,0"}, "Entry-specific texture and buffer descriptors at binding zero"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/DeferredBufferVersions.slang", "", {"v:0,0", "v:1,0", "v:2,0"}, "Direct RHI versioned-resource replay ABI"},

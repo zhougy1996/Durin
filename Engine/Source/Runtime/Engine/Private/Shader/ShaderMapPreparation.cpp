@@ -3,12 +3,15 @@
 #include "Shader/IShaderBuildModule.h"
 #include "Shader/Shader.h"
 #include "Shader/ShaderData.h"
-#include "RenderResourceCreation.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin
 {
-	struct FPreparedShaderMapState : FRenderPreparationDependency
+	static thread_local uint32 CaptureOnlyDepth = 0;
+	FPreparedShaderMapScope::FPreparedShaderMapScope() { ++CaptureOnlyDepth; }
+	FPreparedShaderMapScope::~FPreparedShaderMapScope() { --CaptureOnlyDepth; }
+
+	struct FPreparedShaderMapState
 	{
 		explicit FPreparedShaderMapState(const FShaderCompileOptions& InOptions) : Options(InOptions) {}
 		uint64 Generation = 0;
@@ -19,7 +22,6 @@ namespace Durin
 		std::optional<FShaderCompilerOutput> Output;
 		FShaderBuildHandle Handle;
 		EShaderBuildPriority Priority = EShaderBuildPriority::Low;
-		auto IsPending() const -> bool override;
 	};
 
 	namespace
@@ -99,12 +101,6 @@ namespace Durin
 			return State;
 		}
 	}
-	auto FPreparedShaderMapState::IsPending() const -> bool
-	{
-		if (Generation != GetShaderReloadGeneration() || Epoch != PreparationEpoch.load()) return false;
-		std::lock_guard Lock(Mutex);
-		return !Output.has_value();
-	}
 	auto FShaderMapPreparation::Request(std::string_view Owner,
 		std::initializer_list<std::string_view> Programs, EShaderBuildPriority Priority) -> FShaderMapPreparation
 	{
@@ -167,11 +163,11 @@ namespace Durin
 		{
 			std::lock_guard Lock(State->Mutex);
 			if (!State->Output) { Ready = false; continue; }
-			if (State->Output->Status == EShaderBuildStatus::Canceled) return {ERenderResourceAvailability::Canceled};
+			if (State->Output->Status == EShaderBuildStatus::Canceled) return {EShaderMapStatus::Canceled};
 			if (!*State->Output) return std::unexpected(State->Output->Errors.empty()
 				? std::string("Shader preparation failed.") : FormatShaderCompilerErrors(State->Output->Errors));
 		}
-		return {Ready ? ERenderResourceAvailability::Ready : ERenderResourceAvailability::Pending};
+		return {Ready ? EShaderMapStatus::Ready : EShaderMapStatus::Pending};
 	}
 
 	auto ClearShaderMapPreparations() -> void
@@ -209,7 +205,7 @@ namespace Durin
 		std::vector<FShaderMacroDefinition> Macros;
 		if (!(Result = NormalizeShaderMacros(EffectiveCompileOptions, Macros))) return Result;
 		EffectiveCompileOptions.Macros = std::move(Macros);
-		const bool bCaptureOnly = FPreparedShaderMapScope::IsActive() && !FPreparedShaderMapScope::AllowsAsyncRequests();
+		const bool bCaptureOnly = CaptureOnlyDepth != 0;
 		if (!bCaptureOnly && !IShaderBuildModule::Get())
 			return std::unexpected(std::string("ShaderBuild module is unavailable."));
 		std::shared_ptr<const FPreparedShaderMapState> Prepared = !bCaptureOnly
@@ -217,7 +213,6 @@ namespace Durin
 			: FindPreparation(StableTypes, EffectiveCompileOptions);
 		if (Prepared)
 		{
-			FRenderPipelinePreparationScope::RetainPreparation(Prepared);
 			std::lock_guard Lock(Prepared->Mutex);
 			if (Prepared->Output && *Prepared->Output)
 			{
@@ -235,11 +230,12 @@ namespace Durin
 			}
 			if (Prepared->Output)
 			{
-				if (Prepared->Output->Status == EShaderBuildStatus::Canceled) return {ERenderResourceAvailability::Canceled};
-				return {ERenderResourceAvailability::Failed, FormatShaderCompilerErrors(Prepared->Output->Errors)};
+				if (Prepared->Output->Status == EShaderBuildStatus::Canceled) return {EShaderMapStatus::Canceled};
+				return {EShaderMapStatus::Failed, FormatShaderCompilerErrors(Prepared->Output->Errors),
+					bCaptureOnly ? nullptr : Prepared};
 			}
 		}
-		return {ERenderResourceAvailability::Pending};
+		return {EShaderMapStatus::Pending, {}, bCaptureOnly ? nullptr : std::move(Prepared)};
 	}
 
 	auto InitializeShaderMapFromTypesSync(FShaderMapBase& Map,
@@ -248,7 +244,7 @@ namespace Durin
 	{
 		if (IsInRenderingThread())
 			return FShaderCompletion::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
-		if (FPreparedShaderMapScope::IsActive() && !FPreparedShaderMapScope::AllowsAsyncRequests())
+		if (CaptureOnlyDepth != 0)
 			return FShaderCompletion::Failure("Synchronous shader compilation is forbidden during shader capture.");
 		auto EffectiveCompileOptions = CompileOptions;
 		if (auto Result = BuildShaderMapCompileOptions(ShaderTypes, EffectiveCompileOptions); !Result)

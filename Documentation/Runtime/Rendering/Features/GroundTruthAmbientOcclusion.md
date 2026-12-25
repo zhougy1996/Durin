@@ -96,8 +96,8 @@ feature intervals.
 Target, shader, pipeline, uniform, sampler, selector, render, filter, or resolve
 failure disables GTAO only for the affected view. It never silently falls back
 from half to full resolution. Required deferred opaque rendering continues
-with factor one. Resources publish complete-or-null against renderer device,
-shader, and manual generations. Resize, quality changes, reload, device
+with factor one. Each view uses the current shader publication and graph
+targets. Resize, quality changes, reload, device
 invalidation, retry, explicit release, cache eviction, recorded-command
 lifetime, and shutdown cannot reuse stale payloads from another quality, view,
 or extent.

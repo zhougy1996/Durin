@@ -363,8 +363,9 @@ sharing require the same persistent identity and selection (pass, factory,
 layout and vertex factory pass). Bucket sharing also compares the draw
 bindings and geometry. Additional sources increment the bucket count.
 Removing the last source releases the stored draw. A visibility packet
-borrows the canonical command and must validate the storage and removal
-serial before consuming it. Slot indices can be reused.
+borrows the canonical command. Before consuming it, the receiver verifies
+GPUScene identity, persistent revision and the scene's command removal serial.
+Slot indices can be reused.
 
 Each `FParallelMeshDrawCommandPass` owns a `MinimalPipelineStatePassSet`.
 Only the pass's dynamic build writer inserts into it. Each node owns an
@@ -411,10 +412,17 @@ and resource transitions belong to the render pass.
 Each primitive owns a compact source array. The mesh relevance prefix
 and pass mask locate one record per candidate. Rejected candidates leave
 empty records. Each live source retains its own binding identity, input and
-material uniform ranges. `FindCachedCommand` also checks the binding keys
-and pipeline when validating a source.
+material uniform ranges. During ordered finalization, `FPrimitiveSceneInfo`
+releases previous destinations, computes mesh offsets from the pass masks
+and sizes its source array. The deferred draw list context installs each
+accepted draw in the scene and records its destination in the primitive.
+Replacement runs inside the cache task. External invalidation joins that
+task before releasing destinations and advancing the primitive revision.
 
-Each scene partitions both destinations by mesh pass. A live
+Each `FScene` owns two arrays indexed by mesh pass. `CachedDrawLists`
+holds a direct `FCachedPassMeshDrawList` for each pass and
+`CachedMeshDrawCommandStateBuckets` holds its independent `FStateBucketMap`.
+Sparse pages are allocated on demand. A live
 `FCachedMeshDrawCommandInfo` contains exactly one nonnegative index.
 Multi-instance draws and instance-rate streams use `CommandIndex` in
 the direct list. Other draws use `StateBucketId` in the bucket list.
@@ -427,7 +435,6 @@ Only batches published through `DrawStaticElements` can own scene command slots.
 Batches from `CollectMeshBatches` use frame-local commands even when they reference
 persistent GPUScene instance data. They remain eligible for instancing and culling.
 
-`Num()` counts live sources, including each member of a shared bucket.
 `FCachedMeshDrawCommandInfo` describes a location. Its indices alone
 cannot prove membership. Use `SelectStaticCommand` with the current
 primitive, static batch list, mesh index, pass and optional input binding.
@@ -442,8 +449,8 @@ can reuse every index or even the same address.
 Scene update dispatches dirty static commands before view-family collection.
 Cache publication precedes `ComputeRelevance` for static receivers. Each range
 borrows commands by mesh and pass and pairs them with view instance inputs.
-The receiver checks scene and storage revisions before merging those references
-into `FVisibleMeshDrawCommand` lists. An explicit pass exclusion skips selection.
+The receiver validates the packet before merging borrowed references into
+`FVisibleMeshDrawCommand` lists. An explicit pass exclusion skips selection.
 Only uncached work enters the
 frame builder. Only scene changes request republication. Views resolve current
 instance IDs independently of command reuse.
@@ -494,10 +501,10 @@ factory resources and captures retained batches. Each dirty range has a private
 selects eligible elements. AddCommand reuses the initializer and FinalizeCommand
 seals the result in that range. After the parallel loop, the same cache task
 runs DeferredFinalizeMeshDrawCommands in capture order. This single writer
-checks resource generation, persistent slot and generation, owner identity,
+checks persistent slot and generation, owner identity,
 retained mesh list, revision and factory binding before updating command
-slots and state buckets. The finalizer is the sole off-thread membership
-reader in this implementation. Scene updates join before modifying the slot table.
+slots and state buckets. Visibility workers read published commands after the
+cache task completes. Scene updates join the task before mutating the slot table.
 
 The render thread creates a processor on the first request for each pass.
 [Material admission](../Materials/MaterialShaderStages.md#atomic-admission)

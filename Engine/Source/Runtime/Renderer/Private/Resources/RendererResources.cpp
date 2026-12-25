@@ -3,8 +3,6 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Renderers/ForwardLighting.h"
-#include "Renderers/MeshPassProcessor.h"
-#include "RenderResourcePreparation.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
 #include "Scene.h"
@@ -18,7 +16,6 @@ namespace Durin
 	FRendererResources::FRendererResources()
 		: EnvironmentLighting(Retirement)
 		, SurfaceMaterials(DefaultTextures)
-		, DirectionalShadowRenderer(Coordinator)
 		, StaticMeshRenderer(SurfaceMaterials)
 		, VolumetricCloudRenderer(FullscreenGeometry)
 		, VolumetricCloudShadowRenderer(FullscreenGeometry)
@@ -67,7 +64,6 @@ namespace Durin
 
 	auto FRendererResources::UpdateSkyLighting_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void
 	{
-		FPreparedShaderMapScope ShaderScope(true);
 		EnvironmentLighting.UpdateScene_RenderThread(Commands, Scene, *this);
 		if (Scene.SkyLighting->bUpdatePending) PendingSkyScenes.insert(&Scene);
 		else PendingSkyScenes.erase(&Scene);
@@ -82,7 +78,6 @@ namespace Durin
 		EmptyWaterData = nullptr;
 		DefaultTextures.ReleaseResources_RenderThread();
 		EnvironmentLighting.ReleaseResources_RenderThread(FRHICommandListImmediate::Get());
-		RendererPrivate::FCachedMeshDrawCommandStorage::ReleaseRHIForAllResources();
 		FMaterialRenderProxy::ReleaseRHIForAllResources();
 		FUniformBuffer::ReleaseRHIForAllResources();
 		DirectionalShadowRenderer.ReleaseResources_RenderThread();

@@ -21,7 +21,7 @@ namespace Durin
 	struct FStaticMeshRenderObservations;
 	struct FInstanceCullingDrawParams;
 	struct FMeshDrawCommandPassSet;
-	namespace RendererPrivate { class FCachedMeshDrawCommandStorage; struct FMeshPassShaderBindings; class FMeshPassProcessor; }
+	namespace RendererPrivate { struct FMeshPassShaderBindings; class FMeshPassProcessor; }
 	enum class ERasterMode : uint8;
 	enum class ERenderMode : uint8;
 	struct FRHIUniformBufferRange;

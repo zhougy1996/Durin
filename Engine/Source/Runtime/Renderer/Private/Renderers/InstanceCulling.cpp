@@ -7,10 +7,8 @@
 #include "RHICommandList.h"
 #include "DynamicRHI.h"
 #include "RHICapabilities.h"
-#include "RenderPipelineCreation.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Shader/GlobalShader.h"
-#include "RenderResourcePreparation.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/RendererRDGAllocator.h"
@@ -199,11 +197,11 @@ namespace Durin
 			if (!NumSourceDraws || Visible.FirstInstanceInput > Sources.size() || NumSourceDraws > Sources.size() - Visible.FirstInstanceInput)
 			{ Diagnostics.PreparationUnavailableCandidates += NumSourceDraws; continue; }
 			const auto DrawSources = Sources.subspan(Visible.FirstInstanceInput, NumSourceDraws);
-			const bool bCull = DrawSources.front().bSupportsInstanceCulling;
+			const bool bCull = DrawSources.front().Metadata.SupportsInstanceCulling();
 			if (!Command || (bCull && (!Command->IndexBuffer || !std::holds_alternative<FRHIDrawIndexedArguments>(Command->DrawParameters)))
 				|| std::ranges::any_of(DrawSources, [this, bCull](const auto& Source) {
-					return !(bCull ? Source.bSupportsInstanceCulling : Source.bSupportsDynamicInstancing)
-						|| (Pass == RendererPrivate::EMeshPipelinePass::GBuffer && !Source.bSupportsGBuffer);
+					return !(bCull ? Source.Metadata.SupportsInstanceCulling() : Source.Metadata.bSupportsDynamicInstancing)
+						|| (Pass == RendererPrivate::EMeshPipelinePass::GBuffer && !Source.Metadata.bSupportsGBuffer);
 				}))
 			{ Diagnostics.IncompatibleCandidates += GetInstanceCount(DrawSources); continue; }
 			// A masked depth shader can read its mask entirely from scene data.
@@ -306,7 +304,7 @@ namespace Durin
 					Leader.NumSourceDraws += Item.NumSourceDraws;
 				}
 			}
-			else if (bAdmitted && !Sources[Leader.FirstInstanceInput].bSupportsInstanceCulling)
+			else if (bAdmitted && !Sources[Leader.FirstInstanceInput].Metadata.SupportsInstanceCulling())
 			{
 				const auto Count = Leader.NumSourceDraws;
 				if (Count > MaximumCandidates - LoadBalancer.GetTotalNumInstances()

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "IRendererModule.h"
-#include "RenderResourceCreation.h"
 
 namespace Durin::Tests
 {
@@ -21,11 +20,6 @@ namespace Durin::Tests
 			Copy = View;
 			Copy.State = nullptr;
 		}
-		FRenderResourceAttemptState Attempt;
-		FRenderPipelinePreparationScope Resources(Attempt, {});
-		const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result;
-		if (Resources.HasPending() && Result != ERenderViewResult::InvalidOutput)
-			return ERenderViewResult::RendererResourcesPending;
-		return Result;
+		return Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result;
 	}
 }

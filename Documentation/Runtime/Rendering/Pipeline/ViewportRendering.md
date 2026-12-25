@@ -511,7 +511,7 @@ boundary without exposing intermediate scene targets.
 
 ## Recoverable Renderer Resources
 
-Complete-or-null publication, explicit readiness, generation-scoped retry, development commands, and shutdown ownership
+Complete publication, readiness, feature retry policies, development commands and shutdown ownership
 are defined by [Renderer Resource Recovery](RendererResourceRecovery.md).
 
 ## Interface Boundary

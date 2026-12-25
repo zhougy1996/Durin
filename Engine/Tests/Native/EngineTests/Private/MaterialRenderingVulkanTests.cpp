@@ -49,8 +49,6 @@
 #include "StaticMeshTestAccess.h"
 #include "PSOPrecache.h"
 #include "PSOPrecacheComponent.h"
-#include "RenderPipelineCreation.h"
-#include "RenderResourceCreation.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/InstanceCulling.h"
@@ -2123,12 +2121,14 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				const auto Stats = RenderCollection(Scene, Pixels);
 				EXPECT_GT(Stats.PersistentCommandHits, 0u);
 				EnqueueRenderCommand("InspectCollectionCommand", [&](FRHICommandListImmediate&) {
-					const auto* Storage = Scene->FindCachedMeshDrawCommands();
-					ASSERT_TRUE(Storage);
 					ASSERT_EQ(Scene->GetPrimitiveSceneInfos().size(), 1u);
 					const auto* Owner = Scene->GetPrimitiveSceneInfos().front();
 					ASSERT_TRUE(Owner->GetStaticMeshes());
-					const auto Selected = Storage->SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0,
+					const auto& Metadata = Owner->GetStaticMeshRelevance(0).Metadata;
+					EXPECT_EQ(Metadata.InstanceCount, 1u);
+					EXPECT_TRUE(Metadata.bSupportsDynamicInstancing);
+					EXPECT_FALSE(Metadata.SupportsInstanceCulling());
+					const auto Selected = Scene->SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0,
 						EMeshPipelinePass::Forward);
 					const auto& MaterialData = MaterialProxy->GetUniformExpressionCache();
 					ASSERT_TRUE(MaterialData.UniformBuffer);
@@ -2691,11 +2691,9 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 			const auto* Resource = Asset->GetResource();
 			ASSERT_TRUE(Resource);
 			const auto Inspect = [&](FRHICommandListImmediate& Commands, FRHITexture* Target) {
-				const auto* Storage = Scene->FindCachedMeshDrawCommands();
-				ASSERT_TRUE(Storage);
 				ASSERT_EQ(Scene->GetPrimitiveSceneInfos().size(), 1u);
 				const auto* Owner = Scene->GetPrimitiveSceneInfos().front();
-				const auto Selected = Storage->SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0, EMeshPipelinePass::Forward);
+				const auto Selected = Scene->SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0, EMeshPipelinePass::Forward);
 				const auto* Command = Selected.Command;
 				ASSERT_TRUE(Command);
 				const auto& Cache = Proxy->GetUniformExpressionCache();
@@ -2788,9 +2786,6 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 		EnqueueRenderCommand("CheckRetiredSamplerDraw", [&, Scene = Scene.Get()](FRHICommandListImmediate& Commands) {
 			Scene->UpdateAllPrimitiveSceneInfos();
 			EXPECT_TRUE(Scene->GetPrimitiveSceneInfos().empty());
-			const auto* Storage = Scene->FindCachedMeshDrawCommands();
-			ASSERT_TRUE(Storage);
-			EXPECT_EQ(Storage->Num(), 0u);
 			ASSERT_TRUE(Prepared && Prepared->Material);
 			EXPECT_TRUE(Prepared->Material->IsRenderingThreadShaderMapComplete());
 			ASSERT_TRUE(Range.ResourceOwner);
@@ -2944,18 +2939,15 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 			}, Read);
 			EnqueueRenderCommand("InspectCubeMaterialCommand", [&](FRHICommandListImmediate&) {
 				SetViewRenderTelemetrySink(nullptr);
-				const auto* Storage = Persistent->FindCachedMeshDrawCommands();
-				ASSERT_TRUE(Storage);
 				ASSERT_EQ(Persistent->GetPrimitiveSceneInfos().size(), 1u);
 				const auto* Owner = Persistent->GetPrimitiveSceneInfos().front();
 				ASSERT_TRUE(Owner->GetStaticMeshes());
-				const auto Selected = Storage->SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0,
+				const auto Selected = Persistent->SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0,
 					EMeshPipelinePass::Forward);
 				if (!bExpectCached)
 				{
 					EXPECT_FALSE(Selected.Source);
 					EXPECT_FALSE(Selected.Command);
-					EXPECT_EQ(Storage->Num(), 0u);
 					return;
 				}
 				const auto* Draw = Selected.Command;

@@ -36,7 +36,6 @@ namespace Durin
 		struct FCachedMeshDrawCommandSource
 		{
 			FCachedMeshDrawCommandInfo Info;
-			std::array<uint64, 2> Bindings{};
 			const FVertexFactoryInputBinding* Input = nullptr;
 			FMeshMaterialUniforms Material;
 		};

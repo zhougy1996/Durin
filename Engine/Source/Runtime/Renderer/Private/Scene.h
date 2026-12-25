@@ -6,6 +6,7 @@
 
 #include "PrimitiveBounds.h"
 #include "RendererAPI.h"
+#include "Renderers/CachedMeshDrawCommands.h"
 #include "Resources/EnvironmentLightingResources.h"
 
 #include "Rendering/PrimitiveSceneProxy.h"
@@ -16,7 +17,8 @@
 
 namespace Durin
 {
-	namespace RendererPrivate { class FCachedMeshDrawCommandStorage; }
+	namespace RendererPrivate { class FCachedPassMeshDrawListContextDeferred; }
+	struct FStaticMeshBatchList;
 	class FScene;
 	class FRDGBuilder;
 	class FGPUScene;
@@ -31,7 +33,7 @@ namespace Durin
 	class FStaticMeshSceneProxy;
 	class FRHICommandListBase;
 	struct FSplineMeshRenderDynamicData;
-	struct FRenderResourceGeneration;
+	struct FSceneRenderPreparationConfig;
 	struct FMaterialParameterCollectionLayout;
 
 	struct FVolumetricCloudSceneSnapshot
@@ -59,10 +61,16 @@ namespace Durin
 		) -> void override;
 		RENDERER_API auto UpdateSkyLighting() -> void override;
 		std::shared_ptr<FSkyLightingSceneState> SkyLighting = std::make_shared<FSkyLightingSceneState>();
-		auto WaitForCacheMeshDrawCommandsTask() -> void;
-		RENDERER_API auto FindCachedMeshDrawCommands() -> RendererPrivate::FCachedMeshDrawCommandStorage*;
-		RENDERER_API auto GetCachedMeshDrawCommands(FRHICommandListBase& Commands, const FRenderResourceGeneration& Generation)
-			-> RendererPrivate::FCachedMeshDrawCommandStorage&;
+		RENDERER_API auto WaitForCacheMeshDrawCommandsTask() -> void;
+		RENDERER_API auto CacheMeshDrawCommands(FRDGBuilder& Graph, std::span<FPrimitiveSceneInfo* const> Dirty,
+			const FSceneRenderPreparationConfig& Config, std::span<const Tasks::FTask> Prerequisites = {}) -> Tasks::FTask;
+		RENDERER_API auto ResetCachedMeshDrawCommands() -> void;
+		// Visibility readers depend on the cache task and must never join it here.
+		// Borrowed until the next scene mutation. Reacquire even if the command index is reused.
+		RENDERER_API auto SelectStaticCommand(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
+			uint32 MeshIndex, RendererPrivate::EMeshPipelinePass Pass, const FVertexFactoryInputBinding* Input = nullptr) const
+			-> RendererPrivate::FSelectedStaticCommand;
+		auto GetCachedMeshDrawCommandRemovalSerial() const -> uint64 { return CachedCommandRemovalSerial; }
 		std::shared_ptr<FGPUScene> GPUScene;
 		// Publish queued primitive changes before any consumer reads the packed scene.
 		RENDERER_API auto UpdateAllPrimitiveSceneInfos() -> void;
@@ -139,7 +147,13 @@ namespace Durin
 		auto AttachPrimitive(FPrimitiveSceneInfo& Info) -> void;
 		auto CheckPrimitiveArrays() const -> void;
 		auto DetachPrimitive(FPrimitiveSceneInfo& Info) -> void;
-		std::shared_ptr<RendererPrivate::FCachedMeshDrawCommandStorage> CachedDrawLists;
+		static auto InvalidateAllCachedMeshDrawCommands() -> void;
+		friend class RendererPrivate::FCachedPassMeshDrawListContextDeferred;
+		std::array<RendererPrivate::FCachedPassMeshDrawList, RendererPrivate::MeshPassSlotCount> CachedDrawLists;
+		std::array<RendererPrivate::FStateBucketMap, RendererPrivate::MeshPassSlotCount> CachedMeshDrawCommandStateBuckets;
+		uint64 CachedCommandRemovalSerial = 0;
+		Tasks::FTask CacheMeshDrawCommandsTask;
+		bool bNeedsStaticMeshElementUpdate = false;
 		std::unordered_map<FPrimitiveComponentId, std::unique_ptr<FPrimitiveSceneInfo>, FPrimitiveComponentIdHash> PrimitiveInfosById;
 		std::vector<FPrimitiveSceneInfo*> AddedPrimitives;
 		std::vector<std::unique_ptr<FPrimitiveSceneInfo>> RemovedPrimitives;

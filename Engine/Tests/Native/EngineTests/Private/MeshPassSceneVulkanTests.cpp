@@ -1,3 +1,4 @@
+#include "CachedCommandTestAccess.h"
 #include "VulkanRenderingTest.h"
 #include "MeshDrawCommandTestSupport.h"
 #include "Materials/MaterialInterface.h"
@@ -24,57 +25,50 @@ using FRendererSceneVulkanTests = Durin::Testing::FVulkanRenderingTest;
 
 namespace
 {
-    // Each test owns the data borrowed by its commands; no process-wide fixture state.
-    struct FStoredCommandSource
+    auto PublishForward(Durin::FPrimitiveSceneInfo& Owner, const Durin::RendererPrivate::FGraphicsMinimalPipelineStateRef& Pipeline,
+        Durin::RendererPrivate::FMeshDrawCommand Command = {})
     {
-        Durin::RendererPrivate::FMeshDrawPipelineKey Pipeline;
-        explicit FStoredCommandSource(Durin::RendererPrivate::EMeshPipelinePass Pass)
-            : Pipeline{Durin::RendererPrivate::AcquirePersistentPipelineState({{.VertexDeclaration = new FTestMeshDeclaration}}), {.Pass = Pass}} {}
-        auto Key(const Durin::FPrimitiveSceneInfo& Owner) const -> Durin::RendererPrivate::FCachedMeshDrawCommandStorage::FKey
-        { return Durin::RendererPrivate::FCachedMeshDrawCommandStorage::MakeKey({Owner.GetStaticMeshes(), 0}, nullptr, Pipeline); }
-        auto MakeCommand() const -> Durin::RendererPrivate::FMeshDrawCommand
-        {
-            using namespace Durin; using namespace RendererPrivate;
-            FMeshDrawCommand Command; Command.bFinalized = true; Command.bCached = true;
-            return Command;
-        }
-    };
+        using namespace Durin::RendererPrivate;
+        Command.bFinalized = Command.bCached = true;
+        FCachedCommandTestAccess::Prepare(Owner, MeshPassMask(EMeshPipelinePass::Forward));
+        return FCachedCommandTestAccess::Store(Owner, {Pipeline}, std::move(Command));
+    }
 }
 
-TEST_F(FRendererSceneVulkanTests, StaticCommandsAreBorrowedUntilFamilyRecordingEnds)
+TEST_F(FRendererSceneVulkanTests, SceneResetSkipsRetiredPrimitivesBeforePackedRemoval)
 {
     using namespace Durin; using namespace RendererPrivate;
     FSceneTestOwner Scene;
-    EnqueueRenderCommand("StaticDrawSelection", [&](FRHICommandListImmediate&) {
-        constexpr auto Pass = EMeshPipelinePass::Forward;
-        FStoredCommandSource DrawSource(Pass);
-        FPrimitiveSceneInfo Source(FPrimitiveComponentId(1),
-            std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxy*>{}), FMatrix(1.0), Scene.Get());
-        Source.AddStaticMeshes();
-        const auto Key = DrawSource.Key(Source);
-        FCachedMeshDrawCommandStorage Cache;
-        const auto Published = Cache.Publish(Key, DrawSource.MakeCommand(), Source);
-        ASSERT_TRUE(Published);
-        {
-            const auto Selected = Cache.SelectStaticCommand(Source, *Source.GetStaticMeshes(), 0, Pass);
-            ASSERT_EQ(Selected.Source, Published);
-            ASSERT_TRUE(Selected.Command);
-            FParallelMeshDrawCommandPass First(Pass);
-            First.AddCachedMeshDrawCommand(*Selected.Command, {});
-            ASSERT_EQ(First.GetMeshDrawCommands().size(), 1u);
-            const auto* Command = First.GetMeshDrawCommands().front().Command;
-            ASSERT_EQ(Command, Selected.Command);
-            {
-                FParallelMeshDrawCommandPass Second(Pass);
-                Second.AddCachedMeshDrawCommand(*Selected.Command, {});
-                ASSERT_EQ(Second.GetMeshDrawCommands().front().Command, Command);
-            }
-            EXPECT_EQ(First.GetMeshDrawCommands().front().Command, Command);
-        }
-        Cache.Reset();
-        EXPECT_FALSE(Cache.FindCachedCommand(Key, Source));
-        const auto Replacement = Cache.Publish(Key, DrawSource.MakeCommand(), Source);
-        EXPECT_EQ(Cache.FindCachedCommand(Key, Source), Replacement);
+    AddStaticCommandTestPrimitives(*Scene, 2);
+    constexpr auto Pass = EMeshPipelinePass::Forward;
+    std::weak_ptr<const FGraphicsMinimalPipelineState> State;
+    EnqueueRenderCommand("ShareSceneCommand", [&](FRHICommandListImmediate&) {
+        const auto Owners = Scene->UpdateStaticMeshes();
+        ASSERT_EQ(Owners.size(), 2u);
+        const auto Pipeline = AcquirePersistentPipelineState({{.VertexDeclaration = new FTestMeshDeclaration}});
+        State = Pipeline;
+        const auto A = PublishForward(*Owners[0], Pipeline);
+        const auto B = PublishForward(*Owners[1], Pipeline);
+        ASSERT_NE(A.StateBucketId, INDEX_NONE);
+        EXPECT_EQ(A, B);
+    });
+    FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(1));
+    EnqueueRenderCommand("ResetBeforePackedRemoval", [&](FRHICommandListImmediate&) {
+        const auto& Packed = Scene->GetPrimitiveSceneInfos();
+        ASSERT_EQ(Packed.size(), 2u);
+        EXPECT_FALSE(Packed[0]->GetScene());
+        auto* Live = Packed[1];
+        EXPECT_FALSE(State.expired());
+        EXPECT_TRUE(Scene->SelectStaticCommand(*Live, *Live->GetStaticMeshes(), 0, Pass).Command);
+        Scene->ResetCachedMeshDrawCommands();
+        EXPECT_TRUE(State.expired());
+        Scene->UpdateAllPrimitiveSceneInfos();
+        ASSERT_EQ(Packed.size(), 1u);
+        EXPECT_EQ(Packed.front(), Live);
+        const auto Dirty = Scene->UpdateStaticMeshes();
+        ASSERT_EQ(Dirty.size(), 1u);
+        EXPECT_EQ(Dirty.front(), Live);
+        EXPECT_TRUE(Scene->UpdateStaticMeshes().empty());
     });
     FlushRenderingCommands();
 }
@@ -83,26 +77,26 @@ TEST_F(FRendererSceneVulkanTests, RepublishingStaticMeshesInvalidatesBorrowedBin
 {
     using namespace Durin; using namespace RendererPrivate;
     FSceneTestOwner Scene;
+    AddStaticCommandTestPrimitives(*Scene, 1);
     EnqueueRenderCommand("RepublishStaticMeshes", [&](FRHICommandListImmediate& Commands) {
-        auto Source = std::make_shared<FPrimitiveSceneInfo>(FPrimitiveComponentId(1), std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxy*>{}), FMatrix(1.0), Scene.Get());
-        Source->AddStaticMeshes();
+        auto* Source = Scene->GetPrimitiveSceneInfos().front();
         auto Storage = FUniformBuffer::Create();
         auto& Uniform = *Storage;
         Uniform.Update(Commands, FByteBuffer(16));
         const TRefCountPtr<FRHIResource> ObservedBuffer(Uniform.GetRange().Buffer);
         const auto InitialReferences = ObservedBuffer->GetRefCount();
         constexpr auto Pass = EMeshPipelinePass::Forward;
-        FStoredCommandSource DrawSource(Pass);
-        auto Draw = DrawSource.MakeCommand();
+        FMeshDrawCommand Draw;
         Draw.VertexBindings.Parameters.push_back({Uniform.GetRange().Buffer});
-        const auto Key = DrawSource.Key(*Source);
-        FCachedMeshDrawCommandStorage Cache;
-        const auto Cached = Cache.Publish(Key, std::move(Draw), *Source);
-        ASSERT_EQ(Cache.FindCachedCommand(Key, *Source), Cached);
+        const auto List = Source->GetStaticMeshes();
+        const auto Cached = PublishForward(*Source, AcquirePersistentPipelineState({{.VertexDeclaration = new FTestMeshDeclaration}}),
+            std::move(Draw));
+        ASSERT_TRUE(Cached);
+        ASSERT_EQ(Scene->SelectStaticCommand(*Source, *List, 0, Pass).Source, Cached);
         EXPECT_EQ(ObservedBuffer->GetRefCount(), InitialReferences);
         Source->AddStaticMeshes();
         EXPECT_EQ(ObservedBuffer->GetRefCount(), InitialReferences);
-        EXPECT_EQ(Cache.Num(), 0u); EXPECT_FALSE(Cache.FindCachedCommand(Key, *Source));
+        EXPECT_FALSE(Scene->SelectStaticCommand(*Source, *List, 0, Pass).Command);
     });
     FlushRenderingCommands();
 }
@@ -156,19 +150,16 @@ TEST_F(FRendererSceneVulkanTests, StructuralMaterialPublicationInvalidatesOnlyPr
     FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(9102),
         std::make_unique<FStaticCommandTestProxy>(nullptr, std::vector{B.get()}), FMatrix(1));
     FlushRenderingCommands();
-    EnqueueRenderCommand("MaterialSceneInvalidation", [&](FRHICommandListImmediate& Commands) {
+    EnqueueRenderCommand("MaterialSceneInvalidation", [&](FRHICommandListImmediate&) {
         Scene->UpdateAllPrimitiveSceneInfos();
-        auto& DrawLists = Scene->GetCachedMeshDrawCommands(Commands, {});
         const auto& Primitives = Scene->GetPrimitiveSceneInfos(); ASSERT_EQ(Primitives.size(), 2u);
-        FStoredCommandSource DrawSource(EMeshPipelinePass::Forward);
-        auto Key = DrawSource.Key(*Primitives[0]);
-        auto OtherKey = DrawSource.Key(*Primitives[1]);
-        const auto FirstInfo = DrawLists.Publish(Key, DrawSource.MakeCommand(), *Primitives[0]);
-        const auto OtherInfo = DrawLists.Publish(OtherKey, DrawSource.MakeCommand(), *Primitives[1]);
+        auto Pipeline = AcquirePersistentPipelineState({{.VertexDeclaration = new FTestMeshDeclaration}});
+        const auto FirstInfo = PublishForward(*Primitives[0], Pipeline);
+        const auto OtherInfo = PublishForward(*Primitives[1], Pipeline);
         ASSERT_TRUE(FirstInfo && OtherInfo);
         auto Select = [&](size_t Index) {
             const auto& Owner = *Primitives[Index];
-            return DrawLists.SelectStaticCommand(Owner, *Owner.GetStaticMeshes(), 0, EMeshPipelinePass::Forward);
+            return Scene->SelectStaticCommand(Owner, *Owner.GetStaticMeshes(), 0, EMeshPipelinePass::Forward);
         };
         auto Program = std::make_shared<FMaterialShaderMap>();
         auto& Expressions = Program->CompilationOutput.UniformExpressionSet;
@@ -179,32 +170,26 @@ TEST_F(FRendererSceneVulkanTests, StructuralMaterialPublicationInvalidatesOnlyPr
         Expressions.Layout = Layout.Layout;
         Durin::Testing::InstallTestShaderMap_RenderThread(*A, Program);
         EXPECT_FALSE(Select(0).Command); EXPECT_TRUE(Select(1).Command);
-        EXPECT_EQ(DrawLists.Num(), 1u);
         Scene->UpdateStaticMeshes();
-        Key = DrawSource.Key(*Primitives[0]);
-        const auto RebuiltInfo = DrawLists.Publish(Key, DrawSource.MakeCommand(), *Primitives[0]);
+        const auto RebuiltInfo = PublishForward(*Primitives[0], Pipeline);
         ASSERT_TRUE(RebuiltInfo);
         A->UpdateParameter_RenderThread(0, 0.5f);
         EXPECT_TRUE(Select(0).Command); EXPECT_TRUE(Select(1).Command);
         A->InvalidateUniformExpressionCache_RenderThread();
-        EXPECT_EQ(DrawLists.FindCachedCommand(Key, *Primitives[0]), RebuiltInfo);
+        EXPECT_EQ(Select(0).Source, RebuiltInfo);
         auto Replacement = std::make_shared<FMaterialShaderMap>();
         Replacement->CompilationOutput.UniformExpressionSet.Layout = CompileMaterialLayout({}).Layout;
         ASSERT_NE(Replacement->GetUniformExpressionSet().Layout.Identity, Expressions.Layout.Identity);
         Durin::Testing::InstallTestShaderMap_RenderThread(*A, Replacement);
         EXPECT_FALSE(Select(0).Command);
-        EXPECT_FALSE(DrawLists.FindCachedCommand(Key, *Primitives[0]));
-        EXPECT_EQ(DrawLists.FindCachedCommand(OtherKey, *Primitives[1]), OtherInfo);
+        EXPECT_EQ(Select(1).Source, OtherInfo);
         Scene->UpdateStaticMeshes();
-        Key = DrawSource.Key(*Primitives[0]);
-        const auto AfterRecreation = DrawLists.Publish(Key, DrawSource.MakeCommand(), *Primitives[0]);
+        const auto AfterRecreation = PublishForward(*Primitives[0], Pipeline);
         ASSERT_TRUE(AfterRecreation);
         A->ReleaseRHI();
         EXPECT_FALSE(Select(0).Command); EXPECT_TRUE(Select(1).Command);
-        std::weak_ptr<const FGraphicsMinimalPipelineState> State = OtherKey.Pipeline.State;
-        OtherKey = {};
-        Key = {};
-        DrawSource.Pipeline = {};
+        std::weak_ptr<const FGraphicsMinimalPipelineState> State = Pipeline;
+        Pipeline.reset();
         EXPECT_FALSE(State.expired());
         Durin::Testing::InstallTestShaderMap_RenderThread(*B, Replacement);
         EXPECT_FALSE(Select(1).Command);

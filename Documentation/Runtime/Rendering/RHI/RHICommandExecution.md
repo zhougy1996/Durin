@@ -936,8 +936,8 @@ A known nullable PSO result publishes Failed for accepted optional async work.
 Empty precache acquisition has no compilation to poll. Required drawing failure
 is fatal at acquisition or when replay reaches the required PSO. Compilation stores one native pipeline alternative and
 one authoritative outcome; typed accessors replace the generic result snapshot.
-Failed pipeline identities are shared while retained and Renderer resource slots
-suppress another attempt until the relevant content/generation changes.
+Failed pipeline identities are shared while retained. Each consumer owns
+the retry policy for its preparation requests.
 
 Returned fatal errors use `RHITerminateOnFailure`: bounded diagnostics go directly
 to stderr, then `std::terminate` invokes Launch's existing process crash handler.

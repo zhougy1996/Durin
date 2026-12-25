@@ -8,8 +8,6 @@
 #include "ShaderBuild/ShaderPaths.h"
 #include "PreDisplayReadbackTestSupport.h"
 #include "Modules/ModuleTestSupport.h"
-#include "RenderPipelineCreation.h"
-#include "RenderResourceCreation.h"
 #include "RendererModule.h"
 #include "Renderers/InstanceCulling.h"
 #include "Renderers/ViewRenderTelemetry.h"
@@ -165,12 +163,9 @@ namespace
 				if (!Target) Target = GDynamicRHI->RHICreateTexture(Commands, TargetDesc);
 				if (!Target) { Result = ERenderViewResult::RendererResourcesUnavailable; return; }
 				Family.StatisticsScope = Capture.Statistics ? EViewStatisticsScope::PrimaryView : EViewStatisticsScope::None;
-				FRenderResourceAttemptState Preparation;
-				std::optional<FRenderPipelinePreparationScope> Resources;
 				if (Capture.bCaptureFirstReadyFrame)
 				{
 					ASSERT_FALSE(View.State);
-					Resources.emplace(Preparation, FRenderResourceGeneration{});
 				}
 				else
 				{
@@ -194,9 +189,8 @@ namespace
 				const auto RecordingStart = std::chrono::steady_clock::now();
 				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
 				Result = Outcome.Result;
-				if (Resources && Resources->HasPending() && Result != ERenderViewResult::InvalidOutput)
+				if (Capture.bCaptureFirstReadyFrame && Result == ERenderViewResult::RendererResourcesPending)
 				{
-					Result = ERenderViewResult::RendererResourcesPending;
 					PendingTarget = std::move(Target);
 					return;
 				}

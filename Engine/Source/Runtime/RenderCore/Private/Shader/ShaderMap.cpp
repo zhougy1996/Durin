@@ -3,7 +3,6 @@
 #include "ShaderCore.h"
 #include "Hash/CanonicalHash.h"
 #include "DynamicRHI.h"
-#include "RenderPipelineCreation.h"
 #include "Shader/ShaderCookedLibrary.h"
 
 namespace Durin

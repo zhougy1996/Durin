@@ -2,7 +2,6 @@
 #include "Materials/MaterialInterface.h"
 #include "PSOPrecache.h"
 #include "PipelineStateCache.h"
-#include "RenderResourcePreparation.h"
 #include "CoreGlobals.h"
 #include "RenderingThread.h"
 #include "Templates/AtomicSharedPtr.h"

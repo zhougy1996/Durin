@@ -36,6 +36,8 @@ namespace Durin
 	{
 		std::atomic<size_t> GActiveSceneCount = 0;
 		std::atomic<size_t> GAllocatedSceneCount = 0;
+		// Render thread only. Only packed primitives can publish cached commands.
+		std::unordered_set<FScene*> GScenesWithPrimitives;
 
 		auto TransformBounds(const FBox& Bounds, const FMatrix& Transform) -> FBox
 		{
@@ -437,7 +439,8 @@ namespace Durin
 	{
 		if (Scene) Scene->WaitForCacheMeshDrawCommandsTask();
 		++StaticMeshCommandRevision;
-		if (DrawLists) DrawLists->RemovePrimitive(*this);
+		if (Scene) ReleaseCachedMeshDrawCommands();
+		std::ranges::fill(StaticMeshRelevances, FStaticMeshBatchRelevance{});
 	}
 
 	auto FPrimitiveSceneInfo::AddStaticMeshes() -> void
@@ -463,7 +466,10 @@ namespace Durin
 					List.Sections.push_back({Mesh.SelectedLOD, static_cast<uint32>(List.Meshes.size()), 0});
 				++List.Sections.back().Count;
 				auto& Static = List.Meshes.emplace_back(Mesh, Material);
-				Static.bSupportsCachingMeshDrawCommands = bCacheCommands && Mesh.GetNumElements() == 1;
+				// Cached visibility addresses the primitive's first row. Explicit rows and ranges
+				// must be resolved against the current GPU scene on the render thread.
+				Static.bSupportsCachingMeshDrawCommands = bCacheCommands && Mesh.GetNumElements() == 1
+					&& RendererPrivate::GetMeshInstanceSource(Mesh) == RendererPrivate::EMeshInstanceSource::Primitive;
 			}
 		} PDI;
 		Proxy->DrawStaticElements(&PDI);
@@ -511,10 +517,9 @@ namespace Durin
 	{ return Scene ? FPrimitiveSceneInfoRef{Scene->GPUScene, GPUSceneHandle} : FPrimitiveSceneInfoRef{}; }
 	auto FPrimitiveSceneInfo::DetachFromScene() -> void
 	{
-		if (Scene) Scene->WaitForCacheMeshDrawCommandsTask();
-		if (DrawLists) DrawLists->Detach(*this);
 		if (Scene)
 		{
+			RemoveCachedMeshDrawCommands();
 			if (StaticMeshUpdateIndex != INDEX_NONE)
 			{
 				auto& Dirty = Scene->PrimitivesNeedingStaticMeshUpdate;
@@ -623,19 +628,13 @@ namespace Durin
 		UpdateAllPrimitiveSceneInfos();
 		const auto Config = Resources.GetPreparationConfig_RenderThread(GetFeatureLevel());
 		if (!Config.Version) return {};
-		auto& Storage = GetCachedMeshDrawCommands(FRHICommandListImmediate::Get(), Resources.Coordinator.GetGeneration_RenderThread());
-		return Storage.CacheMeshDrawCommands(Graph, *this, UpdateStaticMeshes(), Config);
+		return CacheMeshDrawCommands(Graph, UpdateStaticMeshes(), Config);
 	}
 
 	auto FScene::UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>
 	{
 		WaitForCacheMeshDrawCommandsTask();
-		if (CachedDrawLists && CachedDrawLists->bNeedsStaticMeshElementUpdate)
-		{
-			CachedDrawLists->bNeedsStaticMeshElementUpdate = false;
-			CachedDrawLists->Reset();
-			for (auto* Primitive : Primitives) Primitive->RequestStaticMeshUpdate();
-		}
+		if (bNeedsStaticMeshElementUpdate) ResetCachedMeshDrawCommands();
 		std::vector<FPrimitiveSceneInfo*> Dirty;
 		Dirty.swap(PrimitivesNeedingStaticMeshUpdate);
 		for (auto* Primitive : Dirty)
@@ -706,6 +705,7 @@ namespace Durin
 			DefaultMaterial = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(GetFeatureLevel());
 			if (DefaultMaterial) DefaultMaterial->AddSceneReference(*this);
 		}
+		if (Primitives.empty()) GScenesWithPrimitives.insert(this);
 		Primitives.push_back(&Info);
 		PrimitiveBounds.push_back({FBoxSphereBounds(Info.GetWorldBounds())});
 		PrimitiveFlagsCompact.push_back(MakePrimitiveFlags(Info));
@@ -729,6 +729,7 @@ namespace Durin
 		if (NumOcclusionFlagsReady == Primitives.size()) --NumOcclusionFlagsReady;
 		else NumOcclusionFlagsReady = std::min(NumOcclusionFlagsReady, static_cast<size_t>(Index));
 		Primitives.pop_back();
+		if (Primitives.empty()) GScenesWithPrimitives.erase(this);
 		if (Primitives.empty() && DefaultMaterial)
 		{
 			DefaultMaterial->RemoveSceneReference(*this);
@@ -741,28 +742,34 @@ namespace Durin
 
 	auto FScene::WaitForCacheMeshDrawCommandsTask() -> void
 	{
-		if (CachedDrawLists) CachedDrawLists->WaitForCacheMeshDrawCommandsTask();
+		if (!CacheMeshDrawCommandsTask.IsValid()) return;
+		require(CacheMeshDrawCommandsTask.Wait());
+		CacheMeshDrawCommandsTask = {};
 	}
-	auto FScene::FindCachedMeshDrawCommands() -> RendererPrivate::FCachedMeshDrawCommandStorage*
+
+	auto FScene::ResetCachedMeshDrawCommands() -> void
 	{
 		WaitForCacheMeshDrawCommandsTask();
-		return CachedDrawLists.get();
+		bNeedsStaticMeshElementUpdate = false;
+		// Removed primitives can still occupy a packed slot until the next scene update.
+		for (auto* Primitive : Primitives)
+			if (Primitive->GetScene()) Primitive->BeginDeferredUpdateStaticMeshes();
+		for (auto& List : CachedDrawLists)
+		{
+			require(List.Commands.size() == 0);
+			List.Commands.Reset();
+		}
+		for (auto& Buckets : CachedMeshDrawCommandStateBuckets) Buckets.Reset();
 	}
-	auto FScene::GetCachedMeshDrawCommands(FRHICommandListBase& Commands, const FRenderResourceGeneration& Generation)
-		-> RendererPrivate::FCachedMeshDrawCommandStorage&
+
+	auto FScene::InvalidateAllCachedMeshDrawCommands() -> void
 	{
 		CheckRenderingThread();
-		if (!CachedDrawLists) CachedDrawLists = std::make_shared<RendererPrivate::FCachedMeshDrawCommandStorage>();
-		auto& Storage = *CachedDrawLists;
-		Storage.WaitForCacheMeshDrawCommandsTask();
-		if (Storage.Generation != Generation)
+		for (auto* Scene : GScenesWithPrimitives)
 		{
-			Storage.Reset();
-			Storage.Generation = Generation;
-			for (auto* Primitive : Primitives) Primitive->RequestStaticMeshUpdate();
+			Scene->WaitForCacheMeshDrawCommandsTask();
+			Scene->bNeedsStaticMeshElementUpdate = true;
 		}
-		if (!Storage.IsInitialized()) Storage.InitResource(Commands);
-		return Storage;
 	}
 
 	auto FScene::OnStaticMeshGeometryChanged_RenderThread(const FStaticMeshRenderData& Mesh) -> void
@@ -969,7 +976,7 @@ namespace Durin
 		RemovedPrimitives.clear();
 		PrimitiveInfosById.clear();
 		check(PrimitivesNeedingStaticMeshUpdate.empty());
-		CachedDrawLists.reset();
+		GScenesWithPrimitives.erase(this);
 		GPUScene.reset();
 		Lights->Clear();
 		VolumetricClouds->Clear();

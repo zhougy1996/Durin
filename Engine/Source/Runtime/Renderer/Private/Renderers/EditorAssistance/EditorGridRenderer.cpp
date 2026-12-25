@@ -1,6 +1,5 @@
 #include "Renderers/EditorAssistance/EditorGridRenderer.h"
 
-#include "RenderPipelineCreation.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "CoreGlobals.h"

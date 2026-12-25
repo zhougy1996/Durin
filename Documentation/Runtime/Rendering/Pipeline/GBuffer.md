@@ -197,9 +197,8 @@ those buffers or waits for a CPU visibility result to render. A failed graph or
 submission is terminal; it cannot trigger an unordered late redraw. Async compute
 is a scheduling hint with a graphics-queue fallback.
 
-Target publication is transactional. A partially created extent is not
-published. Shader or pipeline refresh exposes no payload until the requested
-generation is Ready, following the renderer resource slot contract. Device
+The pass uses a complete set of targets for the requested extent. It requires
+published shader bindings and a compatible pipeline. Device
 invalidation, explicit release, and shutdown clear dependent resources before
 retry. A failed production pass returns `RendererResourcesUnavailable`. It does not
 present a partial image or select another lighting owner. No

@@ -64,9 +64,9 @@ callbacks run during packet handoff. Early exits drain outstanding readers.
 Visibility may read immutable LOD ranges
 during collection. Relevance readers need the completed task before using
 pass exclusions, command masks or offsets into primitive command storage.
-A dependent setup task may read the captured storage after its cache task
-prerequisite completes. `FindCachedMeshDrawCommands` is a synchronous
-render-thread reader and must not be used as a prerequisite getter.
+A dependent setup task may call `FScene::SelectStaticCommand` after its cache
+task prerequisite completes. Selection never waits. Synchronous render-thread
+readers use `WaitForCacheMeshDrawCommandsTask` before accessing pending results.
 A later scene update, invalidation or release also orders conflicting access
 after the same task. Resource-free updates publish scene and
 GPUScene CPU changes while leaving dirty commands queued for a resource-bearing

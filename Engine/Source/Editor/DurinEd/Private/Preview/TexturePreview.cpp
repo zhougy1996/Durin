@@ -5,7 +5,6 @@
 #include "MonaUIBackend.h"
 #include "RHI.h"
 #include "RHICommandList.h"
-#include "RenderResourceCreation.h"
 #include "RenderingThread.h"
 #include "Shader/GlobalShader.h"
 #include "Shader/ShaderCookedLibrary.h"
@@ -126,9 +125,9 @@ namespace Durin
 				FSamplerRHIRef Sampler;
 			};
 
-			FRenderResourceGeneration Generation;
-			TRenderResourceCreationSlot<FPayload> Slot{
-				ERenderResourceGenerationDependency::Shader};
+			std::optional<FPayload> Payload;
+			EPixelFormat Format = EPixelFormat::Unknown;
+			std::string LastError;
 		};
 
 		FTexturePreviewRendererState<FTexturePreviewFragmentShader> GTexturePreviewRendererState;
@@ -152,137 +151,108 @@ namespace Durin
 		{
 			const auto ShaderMap = GetGlobalShaderMap().FindSection(TFragment::StaticType());
 			if (!ShaderMap) return nullptr;
-			if (const auto* Cached = State.Slot.GetPayload(); Cached && Cached->ShaderMap != ShaderMap)
-				State.Slot.Reset();
-			if (State.Slot.GetFailure())
-				State.Generation.Advance(ERenderResourceGenerationDependency::Manual);
+			if (State.Payload && State.Payload->ShaderMap == ShaderMap && State.Format == Format)
+				return &*State.Payload;
+			State.Payload.reset();
 			using FPayload = typename FTexturePreviewRendererState<TFragment, TVertex>::FPayload;
-			using FResult = TRenderResourceCreateResult<FPayload>;
-			auto* Payload = State.Slot.Resolve(
-				State.Generation,
-				[&CommandList, Format, &ShaderMap]() -> FResult {
-					FShaderType& VertexShaderType = TVertex::StaticType();
-					FShaderType& FragmentShaderType = TFragment::StaticType();
-					auto MakeError = [&FragmentShaderType](auto Category, ERenderResourceCreateErrorReason Reason, std::string Cause = {}) {
-						return FRenderResourceCreateError{
-							.Category = Category,
-							.Reason = Reason,
-							.Context = "TexturePreview",
-							.Identity = std::string(FragmentShaderType.GetName()),
-							.Cause = std::move(Cause),
-							.RetryDependencies =
-								ERenderResourceGenerationDependency::Shader
-								| ERenderResourceGenerationDependency::Manual,
-						};
-					};
-					auto* VertexShader =
-						static_cast<TVertex*>(
-							ShaderMap->GetShader(&VertexShaderType));
-					auto* FragmentShader =
-						static_cast<TFragment*>(
-							ShaderMap->GetShader(&FragmentShaderType));
-					if (VertexShader == nullptr || FragmentShader == nullptr)
-						return FResult::Failure(MakeError(
-							ERenderResourceCreateErrorCategory::ShaderBinding,
-							ERenderResourceCreateErrorReason::ShaderFailure, std::format("Missing preview shader '{}'.", !VertexShader ? VertexShaderType.GetName() : FragmentShaderType.GetName())));
-					FPayload Candidate;
-					Candidate.ShaderMap = ShaderMap;
-					Candidate.VertexShader =
-						TShaderRef<TVertex>(
-							VertexShader, Candidate.ShaderMap.get());
-					Candidate.FragmentShader =
-						TShaderRef<TFragment>(
-							FragmentShader, Candidate.ShaderMap.get());
-					FRHIShader* VertexRHI =
-						Candidate.VertexShader.GetRHIShader(false);
-					FRHIShader* FragmentRHI =
-						Candidate.FragmentShader.GetRHIShader(false);
-					if (VertexRHI == nullptr || FragmentRHI == nullptr)
-						return FResult::Failure(MakeError(ERenderResourceCreateErrorCategory::RHIResource,
-							ERenderResourceCreateErrorReason::ShaderFailure, "Failed to create a published texture preview shader."));
-					constexpr uint32 VertexStride =
-						sizeof(FTexturePreviewVertex);
-					FVertexDeclarationElementList VertexElements;
-					VertexElements[0] = FVertexElement(
-						0, offsetof(FTexturePreviewVertex, Position),
-						EVertexElementType::Float2, 0, VertexStride);
-					VertexElements[1] = FVertexElement(
-						0, offsetof(FTexturePreviewVertex, UV),
-						EVertexElementType::Float2, 1, VertexStride);
-					Candidate.VertexDeclaration =
-						GDynamicRHI->RHICreateVertexDeclaration(
-							VertexElements);
-					const std::array<FTexturePreviewVertex, 3> Vertices = {
-						FTexturePreviewVertex{
-							FVector2f{-1.0f, -1.0f},
-							FVector2f{0.0f, 0.0f}},
-						FTexturePreviewVertex{
-							FVector2f{3.0f, -1.0f},
-							FVector2f{2.0f, 0.0f}},
-						FTexturePreviewVertex{
-							FVector2f{-1.0f, 3.0f},
-							FVector2f{0.0f, 2.0f}},
-					};
-					const std::array<uint32, 3> Indices = {0, 1, 2};
-					FRHIBufferCreateDesc VertexBufferDesc =
-						FRHIBufferCreateDesc::CreateVertex(
-							"TexturePreviewFullscreenVertexBuffer",
-							static_cast<uint32>(sizeof(Vertices)));
-					VertexBufferDesc.Usage |= EBufferUsageFlags::Static;
-					VertexBufferDesc.InitialData = {
-						Vertices.data(),
-						static_cast<uint32>(sizeof(Vertices))};
-					Candidate.VertexBuffer =
-						GDynamicRHI->RHICreateBuffer(
-							CommandList, VertexBufferDesc);
-					FRHIBufferCreateDesc IndexBufferDesc =
-						FRHIBufferCreateDesc::CreateIndex(
-							"TexturePreviewFullscreenIndexBuffer",
-							static_cast<uint32>(sizeof(Indices)),
-							sizeof(uint32));
-					IndexBufferDesc.Usage |= EBufferUsageFlags::Static;
-					IndexBufferDesc.InitialData = {
-						Indices.data(),
-						static_cast<uint32>(sizeof(Indices))};
-					Candidate.IndexBuffer =
-						GDynamicRHI->RHICreateBuffer(
-							CommandList, IndexBufferDesc);
-					Candidate.Sampler =
-						GDynamicRHI->RHICreateSampler(
-							FRHISamplerDesc::LinearClamp());
-					FGraphicsPipelineStateInitializer PipelineInitializer;
-					PipelineInitializer.RenderTargetLayout =
-						MakeTexturePreviewRenderTargetLayout(Format);
-					PipelineInitializer.BoundShaders.VertexShader =
-						VertexRHI;
-					PipelineInitializer.BoundShaders.FragmentShader =
-						FragmentRHI;
-					PipelineInitializer.VertexDeclaration =
-						Candidate.VertexDeclaration;
-					PipelineInitializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-					PipelineInitializer.PipelineLayout =
-						Candidate.ShaderMap->GetMergedPipelineLayout();
-					Candidate.PipelineInitializer = PipelineInitializer;
-					return FResult::Success(std::move(Candidate));
-				},
-				[](const FRenderResourceCreateDiagnostic& Diagnostic) {
-					if (!Diagnostic.Error)
-						return;
-					if (Diagnostic.Kind
-						== ERenderResourceCreateDiagnosticKind::Recovery)
-					{
-						DURIN_INFO(
-							"Recovered Texture Editor preview resources.");
-						return;
-					}
-					DURIN_ERROR(
-						"Texture Editor preview resource creation failed: category={}, shader={}, manual={}, message={}",
-						static_cast<uint8>(Diagnostic.Error->Category),
-						Diagnostic.Error->AttemptedGeneration.Shader,
-						Diagnostic.Error->AttemptedGeneration.Manual,
-						FormatRenderResourceCreateError(*Diagnostic.Error));
-				});
-			return Payload;
+			const auto Fail = [&](std::string Message) -> FPayload* {
+				if (State.LastError != Message) DURIN_ERROR("Texture preview resource creation failed: {}", Message);
+				State.LastError = std::move(Message);
+				return nullptr;
+			};
+			FShaderType& VertexShaderType = TVertex::StaticType();
+			FShaderType& FragmentShaderType = TFragment::StaticType();
+			auto* VertexShader =
+				static_cast<TVertex*>(
+					ShaderMap->GetShader(&VertexShaderType));
+			auto* FragmentShader =
+				static_cast<TFragment*>(
+					ShaderMap->GetShader(&FragmentShaderType));
+			if (VertexShader == nullptr || FragmentShader == nullptr)
+				return Fail(std::format("Missing preview shader '{}'.", !VertexShader ? VertexShaderType.GetName() : FragmentShaderType.GetName()));
+			FPayload Candidate;
+			Candidate.ShaderMap = ShaderMap;
+			Candidate.VertexShader =
+				TShaderRef<TVertex>(
+					VertexShader, Candidate.ShaderMap.get());
+			Candidate.FragmentShader =
+				TShaderRef<TFragment>(
+					FragmentShader, Candidate.ShaderMap.get());
+			FRHIShader* VertexRHI =
+				Candidate.VertexShader.GetRHIShader(false);
+			FRHIShader* FragmentRHI =
+				Candidate.FragmentShader.GetRHIShader(false);
+			if (VertexRHI == nullptr || FragmentRHI == nullptr)
+				return Fail("Failed to create a published texture preview shader.");
+			constexpr uint32 VertexStride =
+				sizeof(FTexturePreviewVertex);
+			FVertexDeclarationElementList VertexElements;
+			VertexElements[0] = FVertexElement(
+				0, offsetof(FTexturePreviewVertex, Position),
+				EVertexElementType::Float2, 0, VertexStride);
+			VertexElements[1] = FVertexElement(
+				0, offsetof(FTexturePreviewVertex, UV),
+				EVertexElementType::Float2, 1, VertexStride);
+			Candidate.VertexDeclaration =
+				GDynamicRHI->RHICreateVertexDeclaration(
+					VertexElements);
+			const std::array<FTexturePreviewVertex, 3> Vertices = {
+				FTexturePreviewVertex{
+					FVector2f{-1.0f, -1.0f},
+					FVector2f{0.0f, 0.0f}},
+				FTexturePreviewVertex{
+					FVector2f{3.0f, -1.0f},
+					FVector2f{2.0f, 0.0f}},
+				FTexturePreviewVertex{
+					FVector2f{-1.0f, 3.0f},
+					FVector2f{0.0f, 2.0f}},
+			};
+			const std::array<uint32, 3> Indices = {0, 1, 2};
+			FRHIBufferCreateDesc VertexBufferDesc =
+				FRHIBufferCreateDesc::CreateVertex(
+					"TexturePreviewFullscreenVertexBuffer",
+					static_cast<uint32>(sizeof(Vertices)));
+			VertexBufferDesc.Usage |= EBufferUsageFlags::Static;
+			VertexBufferDesc.InitialData = {
+				Vertices.data(),
+				static_cast<uint32>(sizeof(Vertices))};
+			Candidate.VertexBuffer =
+				GDynamicRHI->RHICreateBuffer(
+					CommandList, VertexBufferDesc);
+			FRHIBufferCreateDesc IndexBufferDesc =
+				FRHIBufferCreateDesc::CreateIndex(
+					"TexturePreviewFullscreenIndexBuffer",
+					static_cast<uint32>(sizeof(Indices)),
+					sizeof(uint32));
+			IndexBufferDesc.Usage |= EBufferUsageFlags::Static;
+			IndexBufferDesc.InitialData = {
+				Indices.data(),
+				static_cast<uint32>(sizeof(Indices))};
+			Candidate.IndexBuffer =
+				GDynamicRHI->RHICreateBuffer(
+					CommandList, IndexBufferDesc);
+			Candidate.Sampler =
+				GDynamicRHI->RHICreateSampler(
+					FRHISamplerDesc::LinearClamp());
+			if (!Candidate.VertexDeclaration || !Candidate.VertexBuffer || !Candidate.IndexBuffer || !Candidate.Sampler)
+				return Fail("Failed to allocate texture preview geometry or sampler.");
+			FGraphicsPipelineStateInitializer PipelineInitializer;
+			PipelineInitializer.RenderTargetLayout =
+				MakeTexturePreviewRenderTargetLayout(Format);
+			PipelineInitializer.BoundShaders.VertexShader =
+				VertexRHI;
+			PipelineInitializer.BoundShaders.FragmentShader =
+				FragmentRHI;
+			PipelineInitializer.VertexDeclaration =
+				Candidate.VertexDeclaration;
+			PipelineInitializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
+			PipelineInitializer.PipelineLayout =
+				Candidate.ShaderMap->GetMergedPipelineLayout();
+			Candidate.PipelineInitializer = PipelineInitializer;
+			if (!State.LastError.empty()) DURIN_INFO("Recovered Texture Editor preview resources.");
+			State.LastError.clear();
+			State.Format = Format;
+			return &State.Payload.emplace(std::move(Candidate));
 		}
 
 		template<class TFragment, class TVertex, class TBind>

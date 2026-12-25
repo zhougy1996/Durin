@@ -4,6 +4,7 @@
 
 #include "RendererAPI.h"
 #include "Renderers/CachedMeshDrawCommandInfo.h"
+#include "Renderers/MeshDrawCommandMetadata.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "GPUScene.h"
 
@@ -15,7 +16,7 @@
 
 namespace Durin
 {
-	namespace RendererPrivate { class FCachedMeshDrawCommandStorage; }
+	namespace RendererPrivate { class FCachedPassMeshDrawListContextDeferred; struct FCachedCommandTestAccess; }
 	class FVertexFactoryInputBinding;
 	class FScene;
 	struct FViewInfo;
@@ -34,19 +35,17 @@ namespace Durin
 		auto CaptureMaterialInputs(FStaticMeshBatchCaptureContext& Context) const -> std::shared_ptr<const FStaticMeshBatchInputs>;
 	};
 
-	enum class EMeshBasePass : uint8;
 	struct FStaticMeshBatchRelevance
 	{
 		uint64 CommandInfosMask = 0;
 		uint32 CommandInfosBase = 0;
-		EMeshBasePass BasePass{};
-		uint32 InstanceCount = 0, Triangles = 0;
+		RendererPrivate::FMeshDrawCommandMetadata Metadata;
+		uint32 Triangles = 0;
 		uint64 SectionId = 0;
 		std::optional<FVector3> LocalSortCenter;
 		bool bSky = false;
 		bool bWater = false;
 		bool bLit = false;
-		bool bCanInstance = false;
 
 		auto GetCommandInfoOffset(uint64 PassBit) const -> int32
 		{
@@ -94,7 +93,6 @@ namespace Durin
 		int8 DenseInstanceWinding = 0;
 		std::shared_ptr<const FMeshInstanceGroups> InstanceGroups;
 		auto GetStaticMeshRelevance(uint32 Index) const -> const FStaticMeshBatchRelevance& { return StaticMeshRelevances.at(Index); }
-		auto GetPublishedDrawLists() const -> const RendererPrivate::FCachedMeshDrawCommandStorage* { return DrawLists; }
 		auto GetStaticMeshCommandRevision() const -> uint64 { return StaticMeshCommandRevision; }
 		RENDERER_API auto RemoveCachedMeshDrawCommands() -> void;
 		RENDERER_API auto GetSceneInfoRef() const -> FPrimitiveSceneInfoRef;
@@ -118,10 +116,12 @@ namespace Durin
 
 	private:
 		friend class FScene;
-		friend class RendererPrivate::FCachedMeshDrawCommandStorage;
+		friend class RendererPrivate::FCachedPassMeshDrawListContextDeferred;
+		friend struct RendererPrivate::FCachedCommandTestAccess;
+		RENDERER_API auto PrepareStaticMeshCommandInfos(std::vector<FStaticMeshBatchRelevance>&& Relevances) -> void;
+		auto ReleaseCachedMeshDrawCommands() -> void;
 		auto RequestStaticMeshUpdate() -> void;
 		RENDERER_API auto DetachFromScene() -> void;
-		RendererPrivate::FCachedMeshDrawCommandStorage* DrawLists = nullptr;
 		std::vector<FStaticMeshBatchRelevance> StaticMeshRelevances;
 		std::vector<RendererPrivate::FCachedMeshDrawCommandSource> StaticMeshCommandInfos;
 		FScene* Scene = nullptr;

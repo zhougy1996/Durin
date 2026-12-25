@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "SceneTestAccess.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Rendering/MeshBatch.h"
 #include "Rendering/StaticMeshBatchBinding.h"
@@ -38,13 +39,21 @@ namespace Durin::RendererPrivate
         }
     };
 
+    inline void AddStaticCommandTestPrimitives(FScene& Scene, uint32 Count)
+    {
+        for (uint32 Index = 0; Index < Count; ++Index)
+            FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, FPrimitiveComponentId(Index + 1),
+                std::make_unique<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxy*>{}), FMatrix(1.0));
+        FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
+    }
+
     inline auto AddTestMeshDrawCommand(FParallelMeshDrawCommandPass& Pass,
         FMeshDrawCommand Initializer, const FGraphicsMinimalPipelineStateInitializer& State, uint32 FirstInstanceInput) -> void
     {
         FMeshMaterialUniforms Material;
         Initializer.CachedPipelineId = Pass.GetPipelineStateId(State);
         const FMeshPassShaderBindings Bindings;
-        FMeshDrawCommandBuildInput Input{nullptr, {}, nullptr, nullptr, Bindings, Material, {}, INDEX_NONE_U32, FirstInstanceInput};
+        FMeshDrawCommandBuildInput Input{nullptr, {}, nullptr, Bindings, Material, {}, INDEX_NONE_U32, FirstInstanceInput};
         FDynamicPassMeshDrawListContext Context(Pass);
         auto& Command = Context.AddCommand(Initializer);
         Context.FinalizeCommand(Input, Command);

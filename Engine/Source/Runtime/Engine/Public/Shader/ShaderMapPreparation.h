@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "EngineAPI.h"
-#include "RenderResourceCreation.h"
 #include "Shader/ShaderBuildRequest.h"
 
 namespace Durin
@@ -10,28 +9,41 @@ namespace Durin
 	class FShaderMapBase;
 	class FShaderType;
 	struct FPreparedShaderMapState;
+	// Capture may consume existing CPU output but cannot submit or wait for compilation.
+	class ENGINE_API FPreparedShaderMapScope
+	{
+	public:
+		FPreparedShaderMapScope();
+		~FPreparedShaderMapScope();
+		FPreparedShaderMapScope(const FPreparedShaderMapScope&) = delete;
+		auto operator=(const FPreparedShaderMapScope&) -> FPreparedShaderMapScope& = delete;
+	};
+
+	enum class EShaderMapStatus : uint8 { Pending, Ready, Failed, Canceled };
+
 	// Availability describes this lookup; the compiler only produces terminal outputs.
 	struct FShaderMapQueryResult
 	{
-		ERenderResourceAvailability Status;
-		ERenderResourceCreateErrorCategory FailureCategory = ERenderResourceCreateErrorCategory::ShaderCompile;
+		EShaderMapStatus Status;
 		std::string Error;
 
-		FShaderMapQueryResult(ERenderResourceAvailability InStatus = ERenderResourceAvailability::Ready, std::string InError = {})
-			: Status(InStatus), Error(std::move(InError))
+		FShaderMapQueryResult(EShaderMapStatus InStatus = EShaderMapStatus::Ready, std::string InError = {},
+			std::shared_ptr<const FPreparedShaderMapState> InRequest = {})
+			: Status(InStatus), Error(std::move(InError)), Request(std::move(InRequest))
 		{ Error.resize(std::min(Error.size(), ShaderBuildDiagnosticMaxBytes)); }
 		FShaderMapQueryResult(std::unexpected<std::string> Failure)
-			: FShaderMapQueryResult(ERenderResourceAvailability::Failed, std::move(Failure.error())) {}
+			: FShaderMapQueryResult(EShaderMapStatus::Failed, std::move(Failure.error())) {}
 		FShaderMapQueryResult(FShaderOperationResult Result)
-			: FShaderMapQueryResult(Result ? ERenderResourceAvailability::Ready : ERenderResourceAvailability::Failed,
+			: FShaderMapQueryResult(Result ? EShaderMapStatus::Ready : EShaderMapStatus::Failed,
 				Result ? std::string{} : std::move(Result.error())) {}
-		FShaderMapQueryResult(ERenderResourceCreateErrorCategory Category, std::string Cause)
-			: FShaderMapQueryResult(ERenderResourceAvailability::Failed, std::move(Cause))
-		{ FailureCategory = Category; }
-		explicit operator bool() const { return Status == ERenderResourceAvailability::Ready; }
+		explicit operator bool() const { return Status == EShaderMapStatus::Ready; }
+	private:
+		// The shared preparation table only holds weak references.
+		std::shared_ptr<const FPreparedShaderMapState> Request;
 	};
 
-	// Nonblocking: request shared preparation, or consume only inside capture.
+	// Keep the previous result alive while polling. Pending work and failures are
+	// shared until invalidation or last release. Capture only reads existing output.
 	ENGINE_API auto InitializeShaderMapFromTypes(FShaderMapBase& Map, std::span<const FShaderType* const> Types,
 		const FShaderCompileOptions& Options) -> FShaderMapQueryResult;
 

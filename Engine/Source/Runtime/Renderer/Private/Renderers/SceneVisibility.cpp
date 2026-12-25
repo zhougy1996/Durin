@@ -228,7 +228,7 @@ namespace Durin
 			RendererPrivate::FMeshDrawInstance Instance;
 		};
 		std::array<std::vector<FDraw>, RendererPrivate::MeshPassSlotCount> Commands;
-		const RendererPrivate::FCachedMeshDrawCommandStorage* Storage = nullptr;
+		std::weak_ptr<FGPUScene> GPUScene;
 		uint64 Serial = 0;
 		std::array<size_t, 3> Sections{}, Triangles{};
 		size_t Candidates = 0, Accepted = 0, Fallbacks = 0, ProjectionFallbacks = 0;
@@ -243,11 +243,12 @@ namespace Durin
 		using namespace RendererPrivate;
 		if (CommandPackets.empty()) return true;
 		if (PersistentRevision != Scene.GPUScene->GetPersistentRevision()) return false;
-		const auto* Storage = Scene.FindCachedMeshDrawCommands();
+		Scene.WaitForCacheMeshDrawCommandsTask();
 		std::array<size_t, MeshPassSlotCount> Counts{};
 		for (const auto& Range : CommandPackets)
 		{
-			if (Range->Storage && (Range->Storage != Storage || Range->Serial != Storage->GetRemovalSerial())) return false;
+			if (Range->Hits && (Range->GPUScene.lock() != Scene.GPUScene
+				|| Range->Serial != Scene.GetCachedMeshDrawCommandRemovalSerial())) return false;
 			for (size_t Slot = 0; Slot < Counts.size(); ++Slot)
 				Counts[Slot] += Range->Commands[Slot].size();
 		}
@@ -306,7 +307,7 @@ namespace Durin
 		const auto& List = *Info.GetStaticMeshes();
 		const auto LOD = *Output.ViewFact.LOD;
 		const bool Deferred = View.Settings.Mode.UsesDeferredSceneColor();
-		const auto* Storage = Info.GetPublishedDrawLists();
+		const auto& Scene = *Info.GetScene();
 		const auto Before = Packet.Hits;
 		const auto MissesBefore = Packet.Misses;
 		using P = EMeshPipelinePass;
@@ -321,7 +322,7 @@ namespace Durin
 				if (Shadow ? !Mesh.CastShadow : !Mesh.bUseForMaterial) continue;
 				const auto& Facts = Info.GetStaticMeshRelevance(Index);
 				if (Capture && !Facts.bSky) continue;
-				const auto Pass = SelectMeshPassForView(Mode, Deferred, Facts.bSky, Facts.BasePass, Facts.bWater);
+				const auto Pass = SelectMeshPassForView(Mode, Deferred, Facts.bSky, Facts.Metadata.BasePass, Facts.bWater);
 				if (Mode == ERenderPreparationMode::HitProxy || !Mesh.bSupportsCachingMeshDrawCommands
 					|| (Mode == ERenderPreparationMode::Full && View.Settings.Mode.RasterMode != ERasterMode::Solid)
 					|| !(CachedPasses & MeshPassMask(Pass)))
@@ -331,38 +332,32 @@ namespace Durin
 				}
 
 				// Publication owns pending slots. Never rebuild a missing cached variant in the view.
-				if (!Storage || !Info.NumInstanceSceneDataEntries || Info.bHasInactiveInstances)
+				if (!Info.NumInstanceSceneDataEntries || Info.bHasInactiveInstances)
 				{
 					++Packet.Misses;
 					continue;
 				}
 				FMeshDrawInstance Instance{.SceneData = {Info.InstanceSceneDataOffset},
-					.InstanceCount = Facts.InstanceCount, .BasePass = Facts.BasePass,
-					.bSupportsGBuffer = Pass == P::GBuffer, .bSupportsDynamicInstancing = Facts.bCanInstance,
+					.Metadata = Facts.Metadata,
 					.PrimitiveId = Info.GetId().Value, .SectionId = Facts.SectionId};
-				if (!Shadow && Facts.BasePass == EMeshBasePass::Translucent)
-				{
-					auto Center = Info.GetWorldBounds().GetCenter();
-					if (Facts.LocalSortCenter)
-					{
-						const auto World = Info.GetProxy().GetLocalToWorld() * FVector4(*Facts.LocalSortCenter, 1.0);
-						if (Math::IsFinite(World)) Center = FVector3(World);
-					}
-					Instance.SortDepth = ComputeTranslucentSortDepth(View, Center);
-					if (!std::isfinite(Instance.SortDepth)) continue;
-				}
+				if (!Shadow && Facts.Metadata.BasePass == EMeshBasePass::Translucent
+					&& !Instance.SetTranslucentSortDepth(View, Info.GetWorldBounds().GetCenter(),
+						Info.GetProxy().GetLocalToWorld(), Facts.LocalSortCenter)) continue;
 				const auto AddCommandsForMesh = [&](P Type) {
-					const auto Selected = Storage->SelectStaticCommand(Info, List, Index, Type);
+					const auto Selected = Scene.SelectStaticCommand(Info, List, Index, Type);
 					if (!Selected.Command) return false;
-					Packet.Storage = Storage;
-					Packet.Serial = Storage->GetRemovalSerial();
+					if (!Packet.Hits)
+					{
+						Packet.GPUScene = Scene.GPUScene;
+						Packet.Serial = Scene.GetCachedMeshDrawCommandRemovalSerial();
+					}
 					Instance.StateBucket = Selected.Source.StateBucketId;
 					Packet.Commands[static_cast<size_t>(Type)].push_back({Selected.Command, Instance});
 					return true;
 				};
 				bool Selected = AddCommandsForMesh(Pass);
 				if (Pass == P::SingleLayerWater) Selected |= AddCommandsForMesh(P::SingleLayerWaterDepth);
-				if (!Selected && Shadow && Facts.BasePass == EMeshBasePass::Translucent) continue;
+				if (!Selected && Shadow && Facts.Metadata.BasePass == EMeshBasePass::Translucent) continue;
 				if (!Selected)
 				{
 					++Packet.Misses;
@@ -371,7 +366,7 @@ namespace Durin
 				++Packet.Hits;
 				Packet.SkippedGBuffer += !Shadow && Pass != P::GBuffer;
 				if (Facts.bLit) Packet.LitMeshPassMask |= MeshPassMask(Pass);
-				const auto Bucket = static_cast<size_t>(Facts.BasePass);
+				const auto Bucket = static_cast<size_t>(Facts.Metadata.BasePass);
 				++Packet.Sections[Bucket];
 				Packet.Triangles[Bucket] += Facts.Triangles;
 			}

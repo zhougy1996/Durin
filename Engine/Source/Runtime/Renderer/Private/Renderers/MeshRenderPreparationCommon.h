@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/MeshDrawCommandMetadata.h"
 #include "Renderers/MeshPassShaderBindings.h"
 #include "RDG/RDGParameters.h"
 
@@ -12,13 +13,6 @@
 
 namespace Durin
 {
-	enum class EMeshBasePass : uint8
-	{
-		Opaque,
-		Masked,
-		Translucent,
-	};
-
 	enum class ERenderPreparationMode : uint8
 	{
 		Full,

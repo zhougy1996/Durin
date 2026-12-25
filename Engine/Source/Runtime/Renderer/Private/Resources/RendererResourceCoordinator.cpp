@@ -140,48 +140,18 @@ namespace Durin
 	auto FRendererResourceCoordinator::Apply_RenderThread(ERendererResourceInvalidationCause Cause) -> void
 	{
 		check(IsInRenderingThread());
-		switch (Cause)
+		if (Cause != ERendererResourceInvalidationCause::ManualRetry)
 		{
-		case ERendererResourceInvalidationCause::ShaderChanged:
-		case ERendererResourceInvalidationCause::ShaderAll:
-			Generation.Advance(
-				ERenderResourceGenerationDependency::Shader);
 			AdvanceShaderReloadGeneration();
 			NotifyMaterialShaderReload(Cause == ERendererResourceInvalidationCause::ShaderAll
 				? EMaterialShaderReloadScope::All : EMaterialShaderReloadScope::Changed);
-			break;
-		case ERendererResourceInvalidationCause::ManualRetry:
-			Generation.Advance(
-				ERenderResourceGenerationDependency::Manual);
-			break;
 		}
 		InvalidateShaderMapPreparations();
-
-		DURIN_INFO(
-			"Renderer resource invalidation applied: cause={}, shader={}, manual={}",
-			static_cast<uint8>(Cause),
-			Generation.Shader,
-			Generation.Manual);
-	}
-
-	auto FRendererResourceCoordinator::GetSnapshot_RenderThread() const
-		-> FRendererResourceInvalidationSnapshot
-	{
-		check(IsInRenderingThread());
-		return {.Generation = Generation};
-	}
-
-	auto FRendererResourceCoordinator::GetGeneration_RenderThread() const
-		-> const FRenderResourceGeneration&
-	{
-		check(IsInRenderingThread());
-		return Generation;
 	}
 
 	auto FRendererResourceCoordinator::ReleaseResources_RenderThread() -> void
 	{
 		check(IsInRenderingThread());
-		Generation = {};
 		GetGlobalShaderMap().Shutdown_RenderThread();
 	}
 

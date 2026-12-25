@@ -205,7 +205,7 @@ TEST_F(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrCo
                 EXPECT_EQ(Preparation.Error, "Mesh pipeline preparation does not match the selected pass shaders.");
             }
             FMeshMaterialUniforms Uniform;
-            const FMeshDrawCommandBuildInput Input{nullptr, {}, nullptr, nullptr, {}, Uniform};
+            const FMeshDrawCommandBuildInput Input{nullptr, {}, nullptr, {}, Uniform};
             FParallelMeshDrawCommandPass Published(Pass);
             FDynamicPassMeshDrawListContext Context(Published);
             Processor.SetDrawListContext(&Context);
@@ -227,15 +227,14 @@ TEST_F(FRendererSceneContractTests, CachedAndDynamicMeshContextsRejectUnprepared
         FMeshBatch Mesh;
         FMeshPassShaderBindings Pipeline;
         FMeshMaterialUniforms Material;
-        FMeshDrawCommandBuildInput Input{Binding.get(), Mesh, nullptr, nullptr, Pipeline, Material};
+        FMeshDrawCommandBuildInput Input{Binding.get(), Mesh, nullptr, Pipeline, Material};
         const FMeshPassProcessorBatch Batch{FMaterialStaticProperties{}, *Factory,
             {}, EGeometryTopology::TriangleList, {}};
         auto ProcessorInstance = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward); auto& Processor = *ProcessorInstance;
-        FCachedMeshDrawCommandStorage Persistent;
         FCachedPassMeshDrawListContextDeferred Cached;
         Processor.SetDrawListContext(&Cached);
         const auto CachedResult = Processor.BuildMeshDrawCommands(Batch, Input);
-        EXPECT_EQ(CachedResult.Status, EShaderBuildStatus::Error); EXPECT_EQ(Persistent.Num(), 0u);
+        EXPECT_EQ(CachedResult.Status, EShaderBuildStatus::Error);
         FParallelMeshDrawCommandPass Pass(EMeshPipelinePass::Forward);
         FDynamicPassMeshDrawListContext Dynamic(Pass);
         Processor.SetDrawListContext(&Dynamic);
@@ -335,10 +334,84 @@ TEST(InstanceCullingLoadBalancer, SplitsRangesAndRestoresPartialBatches)
     EXPECT_EQ(Balancer.GetTotalNumInstances(), Candidate);
 }
 
+TEST_F(FRendererSceneContractTests, MeshCommandMetadataSeparatesGeometryEligibilityFromSceneAddressing)
+{
+	using namespace Durin;
+	using namespace RendererPrivate;
+	FMeshBatch Mesh;
+	FGeometryDrawRange Draw{.bIndexed = true, .ElementCount = 3};
+	FVertexDeclarationElementList Elements{};
+	const auto Build = [&](EMaterialBlendMode Blend = EMaterialBlendMode::Opaque, bool Spline = false) {
+		return FMeshDrawCommandMetadata::Build(Draw, Elements, Blend, GetMeshInstanceSource(Mesh), Spline, true);
+	};
+	const auto Plain = Build();
+	EXPECT_EQ(Plain.BasePass, EMeshBasePass::Opaque);
+	EXPECT_TRUE(Plain.bSupportsGBuffer);
+	EXPECT_TRUE(Plain.bSupportsDynamicInstancing);
+	EXPECT_EQ(Plain.Culling, EMeshInstanceCulling::None);
+
+	Mesh.InstanceSceneDataId = {7};
+	const auto Masked = Build(EMaterialBlendMode::Masked);
+	EXPECT_EQ(Masked.BasePass, EMeshBasePass::Masked);
+	EXPECT_TRUE(Masked.bSupportsDynamicInstancing);
+	EXPECT_EQ(Masked.Culling, EMeshInstanceCulling::Optional);
+	const auto Translucent = Build(EMaterialBlendMode::Translucent);
+	EXPECT_EQ(Translucent.BasePass, EMeshBasePass::Translucent);
+	EXPECT_FALSE(Translucent.bSupportsDynamicInstancing);
+	EXPECT_FALSE(Translucent.SupportsInstanceCulling());
+	const auto Spline = Build(EMaterialBlendMode::Opaque, true);
+	EXPECT_TRUE(Spline.bSpline);
+	EXPECT_FALSE(Spline.bSupportsDynamicInstancing);
+	EXPECT_FALSE(Spline.SupportsInstanceCulling());
+
+	Draw.bIndexed = false;
+	EXPECT_TRUE(Build().bSupportsDynamicInstancing);
+	EXPECT_FALSE(Build().SupportsInstanceCulling());
+	Draw.bIndexed = true;
+	Draw.InstanceCount = 2;
+	EXPECT_EQ(Build().InstanceCount, 2u);
+	EXPECT_FALSE(Build().bSupportsDynamicInstancing);
+	EXPECT_FALSE(Build().SupportsInstanceCulling());
+	Draw.InstanceCount = 1;
+	Elements[0] = FVertexElement(1, 0, EVertexElementType::Float4, 0, 16, FRHIVertexElementIdentity::EInputRate::Instance);
+	EXPECT_FALSE(Build().bSupportsDynamicInstancing);
+	EXPECT_FALSE(Build().SupportsInstanceCulling());
+
+	Elements = {};
+	Mesh.InstanceSceneDataId = {};
+	Mesh.bFetchInstanceCountFromScene = true;
+	EXPECT_FALSE(Build().bSupportsDynamicInstancing);
+	EXPECT_EQ(Build().Culling, EMeshInstanceCulling::Required);
+	Draw.bIndexed = false;
+	EXPECT_FALSE(Build().bSupportsDynamicInstancing);
+	EXPECT_FALSE(Build().SupportsInstanceCulling());
+}
+
+TEST_F(FRendererSceneContractTests, TranslucentCommandSortUsesSectionCenterOrWorldBounds)
+{
+	using namespace Durin;
+	FSceneView View;
+	View.Settings.Mode.TranslucentSortPolicy = ETranslucentSortPolicy::ViewDepth;
+	View.ViewMatrix = FMatrix(1.0);
+	RendererPrivate::FMeshDrawInstance Instance;
+	const auto Transform = Math::TranslationMatrix(FVector3{5.0, 0.0, 0.0});
+	const FVector3 Center{10.0, 0.0, 0.0};
+	ASSERT_TRUE(Instance.SetTranslucentSortDepth(View, Center, Transform, FVector3{2.0, 0.0, 0.0}));
+	EXPECT_DOUBLE_EQ(Instance.SortDepth, 7.0);
+	ASSERT_TRUE(Instance.SetTranslucentSortDepth(View, Center, Transform, std::nullopt));
+	EXPECT_DOUBLE_EQ(Instance.SortDepth, 10.0);
+	const FVector3 Invalid{std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0};
+	ASSERT_TRUE(Instance.SetTranslucentSortDepth(View, Center, Transform, Invalid));
+	EXPECT_DOUBLE_EQ(Instance.SortDepth, 10.0);
+	EXPECT_FALSE(Instance.SetTranslucentSortDepth(View, Invalid, Transform, std::nullopt));
+}
+
 TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments)
 {
 	using namespace Durin;
-	std::vector<RendererPrivate::FMeshDrawInstance> Prepared{{.SceneData = {0}, .bSupportsGBuffer = true, .bSupportsDynamicInstancing = true}};
+	using RendererPrivate::EMeshInstanceCulling;
+	std::vector<RendererPrivate::FMeshDrawInstance> Prepared{{.SceneData = {0},
+		.Metadata = {.bSupportsGBuffer = true, .bSupportsDynamicInstancing = true}}};
 	const FGeometryDrawRange Geometry{.bIndexed = true, .ElementCount = 36, .FirstElement = 7, .VertexOffset = -2};
 	FMeshDrawCommandPassSet Resolved;
 
@@ -397,7 +470,7 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
     }
 
 	// Expanded ISM draws still require per-instance visibility.
-	for (auto& Instance : Prepared) Instance.bSupportsInstanceCulling = true;
+	for (auto& Instance : Prepared) Instance.Metadata.Culling = EMeshInstanceCulling::Optional;
 	const auto Plan = BuildTestInstanceCullingPlan(
 		Manager, Prepared, Resolved, View);
 	ASSERT_TRUE(Plan);
@@ -494,7 +567,7 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
         Visible = OriginalVisible;
         Commands[32].FragmentBindings.Shader = FragmentShader;
         Visible.push_back(Visible.back()); ++Visible.back().FirstInstanceInput;
-        Sources.push_back(Sources.back()); Sources.back().bSupportsInstanceCulling = false;
+        Sources.push_back(Sources.back()); Sources.back().Metadata.Culling = EMeshInstanceCulling::None;
         ASSERT_TRUE(Context->SetupDrawCommands(Visible, Sources, &SceneData));
         ASSERT_EQ(Visible.size(), 2u);
         EXPECT_TRUE(Context->HasIndirectArgs(0));
@@ -586,18 +659,18 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
         EXPECT_EQ(Partial->GetCandidateCount(), 63u);
         EXPECT_EQ(Admission.PreparationUnavailableCandidates, 1u);
         auto Unsupported = Prepared;
-        for (auto& Instance : Unsupported) Instance.bSupportsInstanceCulling = Instance.bSupportsDynamicInstancing = false;
+        for (auto& Instance : Unsupported) Instance.Metadata = {.bSupportsGBuffer = true};
         EXPECT_FALSE(BuildTestInstanceCullingPlan(Manager, Unsupported, Resolved, View, FInstanceCullingContext::MaximumGeneratedBytes, &Admission));
         EXPECT_EQ(Admission.IncompatibleCandidates, 64u);
     }
 
-	for (auto& Instance : Prepared) Instance.bSupportsInstanceCulling = Instance.bSupportsDynamicInstancing = false;
+	for (auto& Instance : Prepared) Instance.Metadata = {.bSupportsGBuffer = true};
 	EXPECT_FALSE(BuildTestInstanceCullingPlan(
 		Manager, Prepared, Resolved, View));
 	// Translating the whole scene by a huge origin must not collapse GPU bounds.
 	View.ViewLocation = FVector3{1099511627776.0, -1099511627776.0, 1099511627776.0};
 	View.ViewMatrix = Math::TranslationMatrix(-View.ViewLocation);
-	for (auto& Instance : Prepared) Instance.bSupportsInstanceCulling = true;
+	for (auto& Instance : Prepared) Instance.Metadata.Culling = EMeshInstanceCulling::Optional;
 	const auto TranslatedPlan = BuildTestInstanceCullingPlan(Manager, Prepared, Resolved, View);
 	ASSERT_TRUE(TranslatedPlan);
 	ASSERT_EQ(TranslatedPlan->GetCandidateCount(), Plan->GetCandidateCount());
@@ -749,7 +822,7 @@ TEST_F(FRendererSceneContractTests, DynamicDrawListContextBuildsInStableStorageB
     constexpr auto PassType = EMeshPipelinePass::Forward;
     FMeshPassShaderBindings Pipeline;
     FMeshMaterialUniforms Material;
-    FMeshDrawCommandBuildInput Input{nullptr, {}, nullptr, nullptr, Pipeline, Material};
+    FMeshDrawCommandBuildInput Input{nullptr, {}, nullptr, Pipeline, Material};
     FMeshDrawCommand Initializer;
     Input.InstanceIdOffset = 17;
     Input.FirstInstanceInput = 7;
@@ -862,7 +935,7 @@ TEST_F(FRendererSceneContractTests, TranslucentPassSortsBackToFrontAndBreaksDept
 		{
 			FMeshDrawCommand Command;
 			AddTestMeshDrawCommand(Pass, std::move(Command), {}, Pass.AddInstance({
-				.SceneData = {Id}, .BasePass = EMeshBasePass::Translucent,
+				.SceneData = {Id}, .Metadata = {.BasePass = EMeshBasePass::Translucent},
 				.SortDepth = Id == 3 ? 10.0 : 20.0, .PrimitiveId = Id}));
 		}
 		FRDGBuilder Graph;

@@ -95,9 +95,9 @@ shadow route independently from complete cloud-route timing.
 Each light uses 2 MiB of logical texture storage at any output resolution.
 The selected route declares a transient graph target. The
 [frame resource lifetimes](../Pipeline/RendererFramePreparation.md#resource-lifetime-classes)
-own allocation and retention. Feature shader/pipeline payloads follow Renderer
-resource generations and complete-or-null publication for the requested generation. Invalidation
-and shutdown release feature payloads and views without a device-idle wait.
+own allocation and retention. Cloud passes select shaders from the current
+publication and bind a compatible pipeline. Shutdown releases feature
+payloads and views without a device-idle wait.
 
 ## Qualification
 

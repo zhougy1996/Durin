@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "RendererAPI.h"
-#include "RenderResourceCreation.h"
 #include "RHIGPUReadback.h"
 #include "SceneView.h"
 #include "GPUScene.h"
@@ -20,7 +19,6 @@ namespace Durin
 	{
 		std::weak_ptr<FGPUScene> Scene;
 		uint64 SceneRevision;
-		FRenderResourceGeneration Generation;
 		FMatrix View, Projection, ViewProjection;
 		ERHIFeatureLevel FeatureLevel;
 		FVector2 FadeRange;
@@ -105,7 +103,7 @@ namespace Durin
 		RENDERER_API auto Invalidate() -> void;
 
 		RENDERER_API auto BeginView(const FSceneView& View, const FScene& Scene,
-			const FRenderResourceGeneration& Generation, uint32 Width, uint32 Height,
+			uint32 Width, uint32 Height,
 			uint64 Frame, double RealTimeSeconds) -> std::shared_ptr<const FHZBOcclusionFrame>;
 		RENDERER_API auto Prepare(FRHICommandListImmediate& Commands, std::shared_ptr<FHZBBoundsBatch> Batch)
 			-> std::shared_ptr<FOcclusionFeedback>;

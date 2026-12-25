@@ -8,7 +8,7 @@
 #include "Math/Operations.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
-#include "RenderResourcePreparation.h"
+#include "Shader/ShaderMapPreparation.h"
 #include "SceneViewProjection.h"
 #include "Threading/Future.h"
 

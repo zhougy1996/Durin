@@ -1,5 +1,6 @@
 #include "RenderTracing.h"
 #include "Renderers/MeshPassProcessor.h"
+#include "Renderers/CachedMeshDrawCommands.h"
 #include "Tasks/TaskScheduler.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "RHICommandList.h"
@@ -207,28 +208,44 @@ namespace Durin::RendererPrivate
 			}
 			return Hash;
 		}
-		auto GeometryWithoutInstanceOffset(const FMeshDrawCommand& Command)
+
+		auto CanMatch(const FMeshDrawCommand& Draw) -> bool
 		{
-			auto Args = Command.DrawParameters;
-			std::visit([](auto& Draw) { Draw.FirstInstance = 0; }, Args);
-			return Args;
+			return Draw.bFinalized && !Draw.IndirectArgs && Draw.CachedPipelineId && Draw.CachedPipelineId->VertexDeclaration;
 		}
+
+		auto MatchesStreamsAndBindings(const FMeshDrawCommand& A, const FMeshDrawCommand& B) -> bool
+		{
+			return A.IndexBuffer == B.IndexBuffer && A.IndexBufferOffset == B.IndexBufferOffset
+				&& A.DepthBias == B.DepthBias && A.VertexStreams == B.VertexStreams
+				&& A.VertexBindings == B.VertexBindings && A.FragmentBindings == B.FragmentBindings;
+		}
+	}
+
+	auto FCachedMeshDrawCommand::MatchesForCachedStorage(const FCachedMeshDrawCommand& Other) const -> bool
+	{
+		// Pipeline includes the persistent state identity and the source selection.
+		// A shared command must also preserve the original FirstInstance.
+		return Pipeline == Other.Pipeline && Command.DrawParameters == Other.Command.DrawParameters
+			&& CanMatch(Command) && CanMatch(Other.Command) && MatchesStreamsAndBindings(Command, Other.Command);
 	}
 
 	auto FMeshDrawCommand::MatchesForDynamicInstancing(const FMeshDrawCommand& Other) const -> bool
 	{
-		if (!bFinalized || !Other.bFinalized || !CachedPipelineId || !Other.CachedPipelineId || IndirectArgs || Other.IndirectArgs
-			|| !CachedPipelineId->VertexDeclaration || !Other.CachedPipelineId->VertexDeclaration) return false;
-		return MatchesPipelineState(CachedPipelineId, Other.CachedPipelineId)
-			&& VertexStreams == Other.VertexStreams && IndexBuffer == Other.IndexBuffer && IndexBufferOffset == Other.IndexBufferOffset
-			&& GeometryWithoutInstanceOffset(*this) == GeometryWithoutInstanceOffset(Other)
-			&& VertexBindings == Other.VertexBindings && FragmentBindings == Other.FragmentBindings && DepthBias == Other.DepthBias;
+		if (!CanMatch(*this) || !CanMatch(Other) || !MatchesPipelineState(CachedPipelineId, Other.CachedPipelineId))
+			return false;
+		// A run supplies its own instance offset. Compare all remaining arguments.
+		return std::visit([&](auto Args) {
+			const auto* Rhs = std::get_if<decltype(Args)>(&Other.DrawParameters);
+			if (!Rhs) return false;
+			Args.FirstInstance = Rhs->FirstInstance;
+			return Args == *Rhs;
+		}, DrawParameters) && MatchesStreamsAndBindings(*this, Other);
 	}
 
 	auto FMeshDrawCommand::GetDynamicInstancingHash() const -> uint32
 	{
-		// A hash only narrows candidates. Full effective state, including PSO values,
-		// layout and bindings, is compared before a command enters the same bucket.
+		// Storage uses this same candidate hash, then checks selection and FirstInstance.
 		size_t Hash = CachedPipelineId ? GetMinimalPipelineStateHash(*CachedPipelineId) : 0;
 		Combine(Hash, BindingHash(VertexBindings)); Combine(Hash, BindingHash(FragmentBindings));
 		Combine(Hash, reinterpret_cast<uintptr_t>(IndexBuffer)); Combine(Hash, IndexBufferOffset);
@@ -250,13 +267,8 @@ namespace Durin::RendererPrivate
 
 	auto FVisibleMeshDrawCommand::MatchesForDynamicInstancing(const FVisibleMeshDrawCommand& Other) const -> bool
 	{
-		if (!Command || !Other.Command) return false;
-		if (!Command->bFinalized || !Other.Command->bFinalized || !Command->CachedPipelineId || !Other.Command->CachedPipelineId
-			|| !Command->CachedPipelineId->VertexDeclaration || !Other.Command->CachedPipelineId->VertexDeclaration
-			|| Command->IndirectArgs || Other.Command->IndirectArgs) return false;
-		const bool SameCommand = Command == Other.Command;
-		return (SameCommand || Command->MatchesForDynamicInstancing(*Other.Command))
-			&& DepthBias == Other.DepthBias;
+		if (!Command || !Other.Command || DepthBias != Other.DepthBias) return false;
+		return Command == Other.Command ? CanMatch(*Command) : Command->MatchesForDynamicInstancing(*Other.Command);
 	}
 
 	auto GroupMeshDrawCommands(FMeshCommandOneFrameArray& Visible, std::span<const FMeshDrawInstance> Sources,
@@ -266,7 +278,7 @@ namespace Durin::RendererPrivate
 			if (!Item.Command || Item.FirstInstanceInput >= Sources.size()) return false;
 			const auto& Source = Sources[Item.FirstInstanceInput];
 			if (!Source.SceneData.FitsInstanceCount(InstanceCount)) return false;
-			return Source.bSupportsDynamicInstancing || (DrawRuns && Source.bSupportsInstanceCulling);
+			return Source.Metadata.bSupportsDynamicInstancing || (DrawRuns && Source.Metadata.SupportsInstanceCulling());
 		};
 		uint32 Output = 0;
 		for (uint32 First = 0; First < Visible.size();)
@@ -282,7 +294,8 @@ namespace Durin::RendererPrivate
 				const auto& A = Visible[End - 1];
 				const auto& B = Visible[End];
 				if (A.BasePass != B.BasePass
-					|| (DrawRuns && Sources[A.FirstInstanceInput].bSupportsInstanceCulling != Sources[B.FirstInstanceInput].bSupportsInstanceCulling)
+					|| (DrawRuns && Sources[A.FirstInstanceInput].Metadata.SupportsInstanceCulling()
+						!= Sources[B.FirstInstanceInput].Metadata.SupportsInstanceCulling())
 					|| !A.MatchesForDynamicInstancing(B)) break;
 			}
 
@@ -291,14 +304,14 @@ namespace Durin::RendererPrivate
 			{
 				auto Leader = Visible[First];
 				uint32 Next = First + 1;
-				if (bMerge && Sources[Leader.FirstInstanceInput].bSupportsDynamicInstancing)
-					while (Next < End && Sources[Visible[Next].FirstInstanceInput].bSupportsDynamicInstancing)
+				if (bMerge && Sources[Leader.FirstInstanceInput].Metadata.bSupportsDynamicInstancing)
+					while (Next < End && Sources[Visible[Next].FirstInstanceInput].Metadata.bSupportsDynamicInstancing)
 						++Next;
 				if (Next - First > 1) Leader.NumInstances = Leader.NumSourceDraws = Next - First;
 				Visible[Output++] = Leader;
 				First = Next;
 			}
-			if (DrawRuns && Sources[Visible[RunStart].FirstInstanceInput].bSupportsInstanceCulling)
+			if (DrawRuns && Sources[Visible[RunStart].FirstInstanceInput].Metadata.SupportsInstanceCulling())
 				DrawRuns->push_back({RunStart, Output - RunStart});
 		}
 		Visible.resize(Output);
@@ -354,18 +367,18 @@ namespace Durin::RendererPrivate
 				auto& Item = Visible[Index];
 				check(Item.FirstInstanceInput == Index);
 				const auto& Source = Instances[Index];
-				Item.BasePass = Source.BasePass;
-				Item.bSpline = Source.bSpline;
+				Item.BasePass = Source.Metadata.BasePass;
+				Item.bSpline = Source.Metadata.bSpline;
 				Item.NumInstances = Source.SceneData.GetInstanceCountOverride();
 			}
 			if (Pass != EMeshPipelinePass::ShadowDepth)
 			{
 				// Dynamic builds and cached commands share a single pass order.
 				const auto Less = [&](const FVisibleMeshDrawCommand& A, const FVisibleMeshDrawCommand& B) {
+					if (A.BasePass != B.BasePass) return A.BasePass < B.BasePass;
 					const auto& X = Instances[A.FirstInstanceInput];
 					const auto& Y = Instances[B.FirstInstanceInput];
-					if (X.BasePass != Y.BasePass) return X.BasePass < Y.BasePass;
-					if (X.BasePass == EMeshBasePass::Translucent)
+					if (A.BasePass == EMeshBasePass::Translucent)
 					{
 						if (X.SortDepth != Y.SortDepth) return X.SortDepth > Y.SortDepth;
 						if (X.PrimitiveId != Y.PrimitiveId) return X.PrimitiveId < Y.PrimitiveId;
@@ -401,7 +414,7 @@ namespace Durin::RendererPrivate
 		if (!Data.HasInstanceId()) return false;
 		const uint32 Override = Data.GetInstanceCountOverride();
 		const auto Count = Item.NumSourceDraws > 1 ? Item.NumSourceDraws
-			: Override ? Override : std::max(1u, Source.InstanceCount);
+			: Override ? Override : std::max(1u, Source.Metadata.InstanceCount);
 		if (Ids.size() + uint64(Count) > UINT32_MAX / sizeof(uint32)) return false;
 		Item.PrimitiveIdBufferOffset = static_cast<uint32>(Ids.size());
 		if (Item.NumSourceDraws > 1)
@@ -428,7 +441,9 @@ namespace Durin::RendererPrivate
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.InstanceSetup");
 			auto& Visible = VisibleMeshDrawCommands;
 			if (InstanceCullingContext && !InstanceCullingContext->IsCullingEnabled())
-				for (auto& Source : Instances) Source.bSupportsInstanceCulling &= Source.bForceCulling;
+				for (auto& Source : Instances)
+					if (Source.Metadata.Culling == EMeshInstanceCulling::Optional)
+						Source.Metadata.Culling = EMeshInstanceCulling::None;
 			const auto& Sources = Instances;
 			if (InstanceCullingContext)
 				InstanceCullingContext->SetupDrawCommands(Visible, Sources, Context, nullptr, bMerge);

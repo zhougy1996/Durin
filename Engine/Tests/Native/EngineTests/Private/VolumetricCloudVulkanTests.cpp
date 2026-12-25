@@ -18,7 +18,6 @@
 #include "NativeTestSupport.h"
 #include "PipelineStateCache.h"
 #include "PSOPrecache.h"
-#include "RenderPipelineCreation.h"
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"

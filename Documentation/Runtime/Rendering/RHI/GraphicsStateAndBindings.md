@@ -28,9 +28,8 @@ color attachments has independent color/alpha blending and RGBA write masks.
 
 Validation rejects invalid enums, attachment/sample mismatches, unsupported
 device features, inconsistent vertex streams, and shader/layout mismatches
-before a Vulkan pipeline is created. A nullable creation result is either one
-complete PSO or null; renderer creation slots retain their previous complete
-payload when a replacement fails.
+before a Vulkan pipeline is created. Consumers publish a complete pipeline
+only after successful creation and own any fallback policy.
 
 ## Vertex Input and Draws
 
