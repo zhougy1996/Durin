@@ -7,7 +7,6 @@
 #include "Backend/RHIDynamicBufferWrite.h"
 #include "RHICommandList.h"
 #include "Backend/RHICreation.h"
-#include "Backend/RHISubmission.h"
 #include "Backend/RHIValidation.h"
 #include "Backend/RHITransitionResolution.h"
 #include "Backend/RHICompletionBackend.h"
@@ -26,28 +25,6 @@
 
 namespace Durin
 {
-	// Valid only while replaying an executor-owned task. Raw synchronous
-	// operations and inline replay keep their immediate acceptance contract.
-	struct FSubmissionBoundary
-	{
-		IRHISubmissionDrain* Owner = nullptr;
-
-		void Drain()
-		{
-			if (auto* Pending = std::exchange(Owner, nullptr)) Pending->DrainSubmissions();
-		}
-	};
-
-	static thread_local FSubmissionBoundary* GSubmissionBoundary = nullptr;
-
-	auto RHIRegisterSubmissionDrain(IRHISubmissionDrain& Owner) -> bool
-	{
-		if (!GSubmissionBoundary) return false;
-		if (GSubmissionBoundary->Owner != &Owner) GSubmissionBoundary->Drain();
-		GSubmissionBoundary->Owner = &Owner;
-		return true;
-	}
-
 	static thread_local bool GExecutingRHICommands = false;
 	auto IsExecutingRHICommands() -> bool { return GExecutingRHICommands; }
 	namespace
@@ -1835,7 +1812,6 @@ namespace Durin
 #endif
 			FRun* OpenPrimary = nullptr;
 			Tasks::FTask LastMutation;
-			FSubmissionBoundary SubmissionBoundary;
 			FTaskPipe SubmitPipe;
 			FTaskPipe SingleTranslatePipe{FTaskPipe::ETarget::RHIThread};
 
@@ -1844,7 +1820,6 @@ namespace Durin
 			{
 				Pipe.Enqueue(Name, Gate, [this, Body = std::move(Body)](FTaskPipe::FTask& Task) mutable {
 					if (bThreaded) CheckRHIThread();
-					TGuardValue Scope(GSubmissionBoundary, bThreaded ? &SubmissionBoundary : nullptr);
 					TGuardValue Executing(GExecutingRHICommands, true);
 					const auto Start = std::chrono::steady_clock::now();
 					Body(Task);
@@ -2183,35 +2158,6 @@ namespace Durin
 			}
 		};
 
-		// The queue needs a driver result and late accounting, never the
-		// translation graph. Written by the replay tail, read after its join.
-		struct FRetirement
-		{
-			using FClock = std::chrono::steady_clock;
-			FSubmissionBoundary Boundary;
-			std::shared_ptr<FRHISubmissionAcceptance> Acceptance;
-			FClock::time_point Sealed;
-			uint64 LateBytes = 0;
-
-			void Complete(FRHIThread& Thread, uint64 SubmissionId)
-			{
-				TGuardValue Executing(GExecutingRHICommands, true);
-				if (LateBytes) Thread.AccountPublishedPayload(LateBytes);
-				if (Acceptance)
-				{
-					const auto Duration = FClock::now() - Sealed;
-					Thread.RetireAcceptance(static_cast<uint64>(
-						std::chrono::duration_cast<std::chrono::nanoseconds>(Duration).count()));
-					if (Acceptance->Failure)
-					{
-						Boundary.Drain();
-						std::rethrow_exception(Acceptance->Failure);
-					}
-				}
-				DURIN_RENDER_TRACE(RHISubmission, Emit(EEvent::SubmitEnd, {SubmissionId, 1}));
-			}
-		};
-
 		class FSubmitState
 		{
 		public:
@@ -2299,14 +2245,6 @@ namespace Durin
 				if (!BatchCount) return Executor.SubmitPipe.Close();
 				DispatchPipe.Enqueue("RHI.CloseSubmission", {}, [Self](FTaskPipe::FTask&) {
 					Self->Executor.ClosePrimary(Self);
-					if (Self->ReplayReleased)
-					{
-						// Join nested replay work before sealing. Only acceptance
-						// may outlive this submission's replay dependency.
-						Self->Executor.SubmitPipe.Close();
-						Self->Executor.EnqueueOwner(Self->Executor.SubmitPipe, "RHI.SealReplay", {},
-							[Self](FTaskPipe::FTask&) { Self->SealReplay(); });
-					}
 					const auto Last = Self->Executor.SubmitPipe.Close();
 					if (!Last.IsCompleted()) Tasks::AddNested(Last);
 				});
@@ -2321,8 +2259,7 @@ namespace Durin
 				PublishedLists.clear();
 				Owner.RecordedCommandCount.fetch_add(Late.Commands, std::memory_order_relaxed);
 				Owner.RecordedPayloadBytes.fetch_add(Late.Bytes, std::memory_order_relaxed);
-				if (Retirement) Retirement->LateBytes = Late.Bytes;
-				else if (Late.Bytes && Owner.RHIThread) Owner.RHIThread->AccountPublishedPayload(Late.Bytes);
+				if (Late.Bytes && Owner.RHIThread) Owner.RHIThread->AccountPublishedPayload(Late.Bytes);
 				Late = {};
 			}
 
@@ -2356,39 +2293,13 @@ namespace Durin
 				}
 			}
 
-			void SealReplay()
-			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.SealReplay");
-				SubmitCommands();
-				auto& Result = *Retirement;
-				Result.Boundary = std::exchange(Executor.SubmissionBoundary, {});
-				if (auto* Backend = Result.Boundary.Owner) Result.Acceptance = Backend->SealSubmissions();
-
-				// All native work now owns its leases, including pending payloads.
-				// Drop serial and parallel translation state on the replay owner.
-				Resources->Detach();
-				Retire();
-				Resources.reset();
-				if (Result.Acceptance)
-				{
-					Result.Sealed = FRetirement::FClock::now();
-					Owner.RHIThread->TrackAcceptance();
-					Tasks::AddNested(Result.Acceptance->Ready);
-				}
-				else ReplayReleased->AddPrerequisites(Completion);
-				ReplayReleased->Trigger();
-			}
-
 			auto Submit() -> void
 			{
 				TGuardValue Executing(GExecutingRHICommands, true);
 				Retire();
 				{
-					TGuardValue Scope(GSubmissionBoundary, Owner.RHIThread ? &Executor.SubmissionBoundary : nullptr);
 					FReplayStorageScope StorageOwnerScope{Resources};
 					SubmitCommands();
-					GSubmissionBoundary = nullptr;
-					Executor.SubmissionBoundary.Drain();
 				}
 				Resources.reset();
 				if (EnumHasAnyFlags(Flags, ERHISubmitFlags::DeleteResources))
@@ -2435,8 +2346,6 @@ namespace Durin
 				}
 			}
 
-			std::optional<Tasks::FTaskEvent> ReplayReleased;
-			std::shared_ptr<FRetirement> Retirement;
 			Tasks::FTaskEvent Completion{"RHI.SubmissionClosed"};
 			uint32 BatchCount = 0;
 			size_t PayloadBytes = 0;
@@ -2494,22 +2403,12 @@ namespace Durin
 			auto Completion = Closing->Completion;
 			if (RHIThread)
 			{
-				// Frame, flush and deletion operations retain their ordered close.
-				Tasks::FTask Replay;
+				auto Ready = Closing->CloseDispatch(Closing);
 				FRHIThreadWork Work;
 				Work.BatchCount = Closing->BatchCount;
 				Work.PayloadBytes = Closing->PayloadBytes;
-				if (Closing->BatchCount && (Flags == ERHISubmitFlags::None || Flags == ERHISubmitFlags::SubmitToGPU))
-				{
-					Replay = Closing->ReplayReleased.emplace("RHI.ReplayReleased");
-					Closing->Retirement = std::make_shared<FRetirement>();
-					Work.Execute = [Result = Closing->Retirement, Thread = RHIThread, Id = Completion.GetTaskId()] {
-						Result->Complete(*Thread, Id);
-					};
-				}
-				auto Ready = Closing->CloseDispatch(Closing);
-				if (!Replay.IsValid()) Work.Execute = [Closing = std::move(Closing)] { Closing->Submit(); };
-				RHIThread->EnqueueAfter(std::move(Work), Ready, std::move(Completion), std::move(Replay));
+				Work.Execute = [Closing = std::move(Closing)] { Closing->Submit(); };
+				RHIThread->EnqueueAfter(std::move(Work), Ready, std::move(Completion));
 				return;
 			}
 			const uint64 Serial = ++LastSubmittedSerial;
@@ -4101,9 +4000,7 @@ namespace Durin
 		if (!State->SubmitState)
 		{
 			State->SubmitState = std::make_shared<FState::FSubmitState>(*State);
-			const auto Previous = State->RHIThread && !BeginFrame
-				? State->RHIThread->CaptureLastReplay() : State->GetLastCompletion();
-			State->SubmitState->Begin(Previous, BeginFrame, !Batches.empty());
+			State->SubmitState->Begin(State->GetLastCompletion(), BeginFrame, !Batches.empty());
 		}
 		auto& Submission = *State->SubmitState;
 		if (Batches.size() > std::numeric_limits<uint32>::max() - Submission.BatchCount)

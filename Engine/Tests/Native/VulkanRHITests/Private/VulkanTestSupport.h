@@ -36,15 +36,6 @@ namespace Durin::VulkanRHI
 		bool bTimingDiscarded = false;
 	};
 	auto TestVulkanSubmissionBoundary() -> FVulkanSubmissionBoundaryTestResult;
-	struct FVulkanSealedPressureTestResult
-	{
-		bool bUnqueuedRecordingPreserved = false;
-		bool bOnlyRequiredPrefixSubmitted = false;
-		bool bLeaseReleasedAfterWait = false;
-		bool bActiveUsePreserved = false;
-	};
-	auto TestVulkanSealedPressure() -> FVulkanSealedPressureTestResult;
-	auto TestVulkanSealedPressureDependency() -> bool;
 	auto TestVulkanUniformBufferAdmission() -> bool;
 	auto ReserveVulkanUniformBufferBackingForTest(uint32 Size) -> std::shared_ptr<void>;
 	struct FVulkanCrossQueueWaitTestResult

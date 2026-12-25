@@ -9,6 +9,7 @@
 #include "VulkanQueue.h"
 #include "VulkanExtensions.h"
 #include "VulkanDevice.h"
+#include "VulkanTransferArena.h"
 #include "VulkanGPUTiming.h"
 #include "VulkanDiagnostics.h"
 #include "VulkanSubmission.h"
@@ -276,7 +277,7 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		Device->GetImmediateContext()->RHIEndFrame();
-		Device->PollQueues();
+		Device->GetUploadArena().ReclaimCompleted();
 		Device->GetDescriptorPoolsManager().GC();
 	}
 

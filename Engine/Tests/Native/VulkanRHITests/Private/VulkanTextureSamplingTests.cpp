@@ -1496,16 +1496,17 @@ namespace Durin
 			FRHIRenderPassTranslationProbe Probe;
 			Probe.OnPrimary = [&](size_t) { ++Primaries; };
 			Probe.MaxCommandsPerTranslate = -1;
+			auto* Device = VulkanRHI::GetVulkanDeviceForTest(VulkanRHI::FVulkanDynamicRHI::Get());
 			auto Snapshot = [&] {
 				VulkanRHI::FVulkanCompletionTestStats Stats;
 				RHICmdList.GetExecutor().ExecuteSynchronousOperation(false, [&] {
+					Device->GetSubmissionCoordinator().DrainSubmissions();
 					Stats = VulkanRHI::GetVulkanCompletionTestStats();
 				});
 				return Stats;
 			};
 			RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 			const auto Before = Snapshot();
-			auto* Device = VulkanRHI::GetVulkanDeviceForTest(VulkanRHI::FVulkanDynamicRHI::Get());
 			VulkanRHI::FSubmissionSample Collected;
 			{
 				VulkanRHI::FVulkanSubmissionProbe Submits(*Device);
@@ -1521,15 +1522,17 @@ namespace Durin
 				RHICmdList.Transition({SecondBuffer, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
 				RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 				SetRenderPassTranslationProbe(nullptr);
+				Submits.WaitForDriver();
 				Collected = Submits.Snapshot();
 			}
 			// Collection may encounter a gap after the first primary. The
 			// serial prefix travels with it. Each ready prefix groups separately.
 			EXPECT_EQ(Collected.ScheduledPayloads, 3u);
 			EXPECT_GE(Collected.Schedules, 1u);
-			EXPECT_LE(Collected.Schedules, 2u);
 			const bool Timeline = Device->SupportsTimelineSemaphores();
-			EXPECT_EQ(Collected.Calls, Timeline ? Collected.Schedules : 3u);
+			if (Timeline) EXPECT_LE(Collected.Schedules, 2u);
+			else EXPECT_EQ(Collected.Schedules, 3u);
+			EXPECT_EQ(Collected.Calls, Collected.Schedules);
 			const auto Signals = Timeline && Device->UseMinimalSubmits() ? Collected.Schedules : 3u;
 			EXPECT_EQ(Collected.Payloads, Signals);
 			const auto Ready = Snapshot();

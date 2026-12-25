@@ -53,12 +53,12 @@ namespace Durin::VulkanRHI
 			for (auto& Request : Requests) FRHISubmissionTestAccess::Submit(Context, std::move(Request));
 			Device.GetSubmissionCoordinator().DrainSubmissions();
 			const auto Ns = std::chrono::duration_cast<std::chrono::nanoseconds>(FClock::now() - Begin).count();
-			Device.WaitUtilIdle();
+			Device.WaitUntilIdle();
 			EXPECT_TRUE(Tail.IsComplete());
 			EXPECT_TRUE(Producer.IsComplete());
 			const auto S = Probe.Snapshot();
 			EXPECT_EQ(S.Requests, Count + 1);
-			EXPECT_EQ(S.WorkerPlans, Count + 1);
+			EXPECT_EQ(S.WorkerPlans, Count + 2);
 			EXPECT_EQ(S.Calls, Count + 2);
 			EXPECT_EQ(S.Payloads, 2 * Count + 1);
 			EXPECT_EQ(S.Waits, 1u);
@@ -68,11 +68,8 @@ namespace Durin::VulkanRHI
 			EXPECT_EQ(S.Graphics.OtherQueueCalls, Forward ? Count : 0u);
 			EXPECT_EQ(S.Compute.Parks, 0u);
 			EXPECT_LE(S.CallsBeforeLastAdmission, Count);
-			EXPECT_LE(S.PeakDepth, 8u);
-			EXPECT_EQ(S.Detached, S.Requests);
-			EXPECT_GE(S.Takes * S.PeakDepth, S.Requests);
-			EXPECT_LE(S.Takes, S.Requests);
-			EXPECT_LE(S.LocalNs, S.InboxNs);
+			EXPECT_GE(S.PeakDepth, 1u);
+			EXPECT_LE(S.PeakDepth, S.Requests);
 			return {S, static_cast<uint64>(Ns)};
 		}
 
@@ -94,10 +91,9 @@ namespace Durin::VulkanRHI
 			const auto Key = std::format("{}_n{}_r{}", Forward ? "forward" : "ready", Count, Round);
 			std::string Raw;
 			for (const auto& [S, Drain] : Bursts)
-				Raw += std::format(" {},{},{},{},{},{},{},{},{},{},{},{},{},{}", Drain, S.Graphics.ParkedNs,
-					S.ScheduleNs, S.SubmitNs, S.AcceptanceNs, S.BackpressureNs, S.FullInbox, S.PeakDepth,
-					S.Graphics.PeakDepth, S.Graphics.OtherQueueCalls, S.CallsBeforeLastAdmission, S.InboxNs,
-					S.Takes, S.LocalNs);
+				Raw += std::format(" {},{},{},{},{},{},{},{},{},{}", Drain, S.Graphics.ParkedNs,
+					S.ScheduleNs, S.SubmitNs, S.AcceptanceNs, S.PeakDepth, S.Graphics.PeakDepth,
+					S.Graphics.OtherQueueCalls, S.CallsBeforeLastAdmission, S.InboxNs);
 			std::printf("[Submission.Raw] %s%s\n", Key.c_str(), Raw.c_str());
 			auto Metric = [&](const char* Name, auto Read) { ReportMetric(Key, Bursts, Name, Read); };
 			Metric("drain_ns", [](const auto& B) { return B.DrainNs; });
@@ -105,10 +101,7 @@ namespace Durin::VulkanRHI
 			Metric("schedule_ns", [](const auto& B) { return B.Sample.ScheduleNs; });
 			Metric("submit_ns", [](const auto& B) { return B.Sample.SubmitNs; });
 			Metric("acceptance_ns", [](const auto& B) { return B.Sample.AcceptanceNs; });
-			Metric("backpressure_ns", [](const auto& B) { return B.Sample.BackpressureNs; });
 			Metric("early_calls", [](const auto& B) { return B.Sample.CallsBeforeLastAdmission; });
-			Metric("takes", [](const auto& B) { return B.Sample.Takes; });
-			Metric("local_ns", [](const auto& B) { return B.Sample.LocalNs; });
 			std::fflush(stdout);
 		}
 	}
@@ -246,6 +239,7 @@ namespace Durin::VulkanRHI
 					Commands.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
 					const auto Fence = Ns(FClock::now() - Begin);
 					if (First) EXPECT_TRUE(First->IsComplete());
+					Probe.WaitForDriver();
 					const auto S = Probe.Snapshot();
 					ASSERT_EQ(S.Requests, 2u);
 					ASSERT_EQ(S.WorkerCalls, 2u);

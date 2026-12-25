@@ -116,36 +116,37 @@ value and hexadecimal destination stage mask. `[AsyncRDG.Signal]` maps
 RDG batch IDs to queue values. `[AsyncRDG.Readers]` locates each reader's
 end timestamp in a payload. The fixture checks actual wait placement
 against the dependency plan and the final graphics join. Check the call
-containing the reader end as well. With equal call counts the compute
-reader launches in the second call and raster in the return call.
+containing the reader end as well. The compute reader launches in the
+second call. Independent raster work can launch in the first graphics
+call. Raster work that waits for compute launches in the return call.
 Compare individual submit infos even when calls are shared.
 
-Each `[AsyncRDG.Schedule]` tuple gives the number of successful plans,
-the number of original payloads and total host nanoseconds for those plans
-in the corresponding frame. The `schedule` metric includes producer
-indexing, dependency resolution and rearranging payload ownership. It
-excludes recording, native submit-info preparation, driver calls and GPU
-execution. This work precedes the first submit of each plan. The host
-`between` metric cannot measure the initial plan.
+Each `[AsyncRDG.Schedule]` tuple gives the number of ready physical queue
+groups, their original payload count and total host scheduling time in
+nanoseconds. Counts include the end-of-frame retirement markers, one
+per physical queue. Each ready group makes one native call. Each interval starts at request dispatch or the end of the
+previous group and ends before native preparation. It includes routing
+and queue-head dependency checks. The between-call interval can include
+scheduling of the next queue group.
 
 For submission-thread measurements run the threaded timeline fixture
 with `DURIN_VULKAN_SUBMISSION_THREAD=on` and `off`. Keep both batching
 switches fixed. Check `worker` in the policy log and `submission_thread`
 in JUnit. Each `[AsyncRDG.Dispatch]` tuple gives native calls executed
-on the device worker, nanoseconds from plan completion to first native
+on the device worker, nanoseconds from group collection to first native
 entry (launch), and RHI nanoseconds joining the worker (acceptance).
 Launch includes submit-info preparation. With worker-side planning it
 excludes inbox residence and scheduling. Older launch measurements
 included the thread handoff. Acceptance includes scheduling and driver
 work that overlaps the join. Do not add it to submit time.
 
-Each `[AsyncRDG.Inbox]` tuple records started requests, peak waiting
-request count at block handoff, plans built by the worker and total
+Each `[AsyncRDG.Inbox]` tuple records started requests, peak FIFO
+depth at request start (including the active request), groups prepared by the worker and total
 nanoseconds from admission to request start. This includes waiting behind
-other detached requests and excludes waiting for free space.
+earlier requests in the FIFO.
 Use `inbox`, `schedule` and `launch` to distinguish these host intervals.
 The worker counts are zero in direct mode. The schedule metric only
-records successful plans, excluding incomplete preflight attempts.
+records productive queue visits, excluding visits that remain blocked.
 The one-frame drained fixture exposes little replay to overlap.
 
 Each `[AsyncRDG.Host]` tuple matches one `[AsyncRDG.Raw]` tuple by policy,
@@ -161,13 +162,16 @@ opposite queue in the fixture. The remaining eight fields are nanoseconds.
 | compute_submit | Subsequent compute submits |
 | return | Subsequent graphics submits |
 | between | Sum of gaps from call return to next call entry, including observer overhead |
-| idle | Explicit device idle at frame drain |
+| idle | Wall time for all physical queue waits at frame drain, including publication and native waits |
 | publication | RHI thread blocking for completion publication |
 | native_wait | Direct fence or timeline wait on the RHI thread |
 
 Read `[AsyncRDG.Counts]` for the per-frame counts, checked for consistency
-within a round. The probe rejects overflow and host waits before a later
-submit in this drained fixture. Counts carry no performance thresholds.
+within a round. The probe rejects overflow and GPU waits that begin
+before the last request is handed off. With inline submission, the last
+driver return marks that handoff. The worker can submit another queue
+while the owner waits for an earlier point. Historical idle values timed
+the native device idle call alone. Counts carry no performance thresholds.
 The host steady clock and GPU timestamps have independent origins. Do not
 subtract one from the other or add the drain to the GPU frame duration.
 
@@ -184,10 +188,11 @@ requests carry the same 2N + 1 payloads in two arrival patterns.
 
 - Ready places all graphics payloads after the producer in the final request.
 - Forward adds one graphics payload to each independent compute request.
-  The blocked graphics FIFO grows to N entries and wakes once. All N
-  independent calls must return during that stall.
+  The blocked graphics FIFO grows to N entries and wakes once. The first independent
+  call precedes stall reporting. The other N - 1 independent calls and
+  the producer return before the graphics head wakes.
 
-Use N of 1, 4 and 15 to cross the eight-request inbox capacity. Each of
+Use N of 1, 4 and 15 to compare increasing burst sizes. Each of
 three rounds alternates which pattern runs first in each pair. Each pattern
 gets 30 warm-ups and 120 measured bursts. The RHI thread constructs the
 batches before the clock starts. It waits for device idle after timing each
@@ -200,26 +205,19 @@ p95 per round. Several intervals overlap across threads.
 | Field | Meaning |
 | --- | --- |
 | drain | First request handoff through return from the acceptance drain |
-| parked | First unresolved preflight through simulated producer issue |
-| schedule | Sum of productive plans, including observer work inside planning |
+| parked | First blocked sweep through successful wait recheck |
+| schedule | Sum of scheduling intervals for ready queue groups |
 | submit | Sum of successful driver calls |
 | acceptance | Time spent joining the worker at drain |
-| backpressure | Time waiting for free inbox slots through admission |
-| full | Number of admissions that encountered a full inbox |
-| inbox peak | Maximum waiting requests at admission |
+| inbox peak | Maximum FIFO depth sampled at request start |
 | parked peak | Maximum graphics suffix depth, including its head |
 | other calls | Compute driver returns while graphics was parked |
 | early calls | Driver returns strictly before final request admission |
 | inbox | Sum of admission-to-request-start intervals across requests |
-| takes | Number of nonempty blocks detached by the worker |
-| local | Sum of intervals from block handoff to individual request start |
 
-The last two fields were added with block handoff. Subtract local from
-inbox per burst for time accumulated in shared storage. These are sums
-over simultaneous waits. Neither sum measures wall-clock latency. A
-full inbox can release eight slots at once. Earlier producer admission
-can lower the early-call count even when the worker issues the same
-independent prefix before resolving the dependency.
+The current tuple omits the former full-inbox, backpressure and
+block-handoff fields. Queue residence sums overlapping intervals
+across requests and can exceed wall-clock latency.
 
 Early calls establish progress before producer admission. Other calls can
 include work performed while the producer waits in the inbox. Neither
@@ -241,7 +239,9 @@ The `cross_join` and `cross_defer` cases close the readback with
 `SubmitFence(SubmitToGPU)`. The timed interval includes both submissions
 and the wait for ordered CPU retirement. The fixture alternates arm
 order, warms up 30 pairs and measures 120 pairs in each of three rounds
-per size. GPU idle, polling and byte verification follow the timed fence.
+per size. After the timed CPU fence the fixture drains the submission
+worker before reading its probe. GPU idle, polling and byte verification
+follow.
 
 Each `[Replay.Raw]` tuple contains five steady-clock intervals in
 nanoseconds. `[Submission]` reports nearest-rank median and p95 by
@@ -256,8 +256,10 @@ arm, upload count and round.
 | driver | Sum of both native calls |
 
 The acceptance counter here and in `[AsyncRDG.Dispatch]` measures only
-blocking joins on the RHI thread. A pending asynchronous ticket can
-still delay the CPU fence when the counter is zero.
+blocking joins on the RHI thread. The readback sample includes the
+post-fence drain in this counter. The CPU fence interval excludes it.
+Older measurements that required driver acceptance at CPU close use a
+different fence definition.
 
 Overlap excludes inbox residence, native preparation and GPU execution.
 The control requires zero intersection. Scheduling can also produce zero

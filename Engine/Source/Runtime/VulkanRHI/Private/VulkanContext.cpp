@@ -401,7 +401,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch>
 	{
 		CheckRHIExecutionThread();
-		return Device.GetSubmissionCoordinator().FinalizePendingContexts(this);
+		return Device.GetSubmissionCoordinator().FinalizePendingContexts(*this);
 	}
 
 	auto FVulkanCommandListContext::RHIGetCommandSubmission() -> IRHICommandSubmission&
@@ -730,7 +730,7 @@ namespace Durin::VulkanRHI
 		auto* VulkanViewport = static_cast<FVulkanViewport*>(Viewport);
 
 		FVulkanQueue* PresentQueue = Device.GetPresentQueue();
-		Device.DrainSubmissions();
+		PresentQueue->WaitForSubmission();
 		VulkanViewport->Present(*PresentQueue);
 	}
 
@@ -1132,12 +1132,12 @@ namespace Durin::VulkanRHI
 		}
 		auto& Payload = GetPayload();
 		auto Result = Device.GetReadbackArena().Acquire(Size, Alignment, Payload.GetSyncPoint());
-		if (Result.Range)
+		if (Result)
 		{
 			Payload.bRequiresSignal = true;
-			Payload.RetainAllocation(Result.Range.GetAllocationOwner());
+			Payload.RetainAllocation(Result.GetAllocationOwner());
 		}
-		return std::move(Result.Range);
+		return Result;
 	}
 
 	auto FVulkanCommandListContext::SubmitReadback(FVulkanTransferRange Range,
@@ -1146,8 +1146,7 @@ namespace Durin::VulkanRHI
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Readback.SubmitCopy");
 		// Seal at the copy so later updates cannot change the result. The range
 		// pins the exact pending point until polling observes GPU retirement.
-		Device.GetSubmissionCoordinator().SubmitPendingContexts(this,
-			FVulkanSubmissionCoordinator::EAcceptance::ReplayBoundary);
+		GetHighestLevelContext().RHISubmitCommands();
 		PendingReadbacks.push_back({std::move(Range), std::move(Request)});
 	}
 
@@ -1204,8 +1203,8 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::RHIBlockUntilGPUIdle() -> void
 	{
 		CheckRHIExecutionThread();
-		Device.GetSubmissionCoordinator().SubmitPendingContexts(this);
-		Device.WaitUtilIdle();
+		GetHighestLevelContext().RHISubmitCommands();
+		Device.WaitUntilIdle();
 	}
 
 	auto FVulkanCommandListContext::RHIPushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void
@@ -1578,25 +1577,11 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::AcquireUploadRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange
 	{
 		CheckRHIExecutionThread();
-		constexpr auto AllocationClass = EVulkanAllocationClassCandidate::TransferUpload;
-		auto& Arena = Device.GetUploadArena();
-		for (;;)
-		{
-			auto& Payload = GetPayload();
-			FVulkanTransferAcquireResult Result =
-				Arena.Acquire(Size, Alignment, Payload.GetSyncPoint());
-			if (Result.Range)
-			{
-				Payload.RetainAllocation(Result.Range.GetAllocationOwner());
-				return std::move(Result.Range);
-			}
-			requiref(Result.WaitSyncPoint.GetState() != ERHIGPUSubmissionState::Invalid,
-				"Vulkan transfer arena exhausted without a retireable range: class={}, bytes={}.",
-				static_cast<uint32>(AllocationClass), Size);
-			GVulkanMemoryBaselineTracker.RecordArenaWait(AllocationClass);
-			Device.GetSubmissionCoordinator().WaitForUpload(Result.WaitSyncPoint);
-			requiref(Result.WaitOwner.expired(), "Upload range retained outside its recording payload.");
-		}
+		auto& Payload = GetPayload();
+		auto Result = Device.GetUploadArena().Acquire(Size, Alignment, Payload.GetSyncPoint());
+		require(Result);
+		Payload.RetainAllocation(Result.GetAllocationOwner());
+		return Result;
 	}
 
 	auto FVulkanCommandListContext::PrepareNewCommandBuffer(FVulkanPayload& InPayload) -> void
@@ -1679,7 +1664,7 @@ namespace Durin::VulkanRHI
 		CurrentPhase = Phase;
 		auto& Payload = CurrentPayload();
 		// Capture after phase rollover. A command may acquire more than
-		// one payload (e.g. upload pressure), so never consume the view.
+		// one payload, so never consume the view.
 		if (ReplayView)
 			for (const auto& Owner : ReplayView->Owners) Payload.Owners.insert(Owner);
 		if (Phase >= EPhase::Release) Payload.bRequiresSignal = true;

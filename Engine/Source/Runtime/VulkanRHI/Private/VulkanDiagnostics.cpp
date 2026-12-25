@@ -460,15 +460,6 @@ namespace Durin::VulkanRHI
 		Value = SaturatingAdd(Value, 1);
 	}
 
-	auto FVulkanMemoryBaselineTracker::RecordArenaWait(
-		EVulkanAllocationClassCandidate Candidate) -> void
-	{
-		std::lock_guard Lock(Mutex);
-		auto& Value = Statistics.AllocationClasses[static_cast<uint32>(Candidate)]
-			.ArenaWaitCount;
-		Value = SaturatingAdd(Value, 1);
-	}
-
 	auto FVulkanMemoryBaselineTracker::RecordUpload(uint64 Bytes) -> void
 	{
 		std::lock_guard Lock(Mutex);

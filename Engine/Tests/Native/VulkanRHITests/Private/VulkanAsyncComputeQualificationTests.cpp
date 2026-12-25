@@ -241,7 +241,7 @@ namespace Durin::VulkanRHI
 			return T;
 		}
 
-		void Report(const char* Policy, uint32 Size, uint32 Run, size_t PhysicalQueues, const std::vector<FTimeline>& Frames)
+		void Report(const char* Policy, uint32 Size, uint32 Run, const std::vector<FTimeline>& Frames)
 		{
 			const auto Key = std::format("s{}_r{}", Size, Run);
 			std::string Raw;
@@ -288,11 +288,13 @@ namespace Durin::VulkanRHI
 				testing::Test::RecordProperty(Key + "_" + Name + "_count", std::to_string(First.*Member));
 			};
 			EXPECT_GT(First.Schedules, 0u);
-			// EndFrame adds one preordered request with one retirement marker
-			// per physical queue. Only graph work goes through the planner.
-			EXPECT_EQ(First.Payloads, First.ScheduledPayloads + PhysicalQueues);
+			// EndFrame retirement markers participate in ordinary queue scheduling.
+			EXPECT_EQ(First.Payloads, First.ScheduledPayloads);
 			EXPECT_EQ(First.WorkerPlans, First.WorkerCalls ? First.Schedules : 0u);
-			EXPECT_EQ(First.Requests, First.WorkerPlans + (First.WorkerCalls ? 1u : 0u));
+			EXPECT_LE(First.PeakDepth, First.Requests);
+			if (First.WorkerCalls) EXPECT_GE(First.Requests, 2u);
+			else EXPECT_EQ(First.Requests, 0u);
+			EXPECT_EQ(First.Calls, First.Schedules);
 			CountMetric("worker_plans", &FSubmissionSample::WorkerPlans);
 			CountMetric("requests", &FSubmissionSample::Requests);
 			Metric("inbox", [](const auto& T) { return T.CPU.InboxNs; });
@@ -451,7 +453,7 @@ namespace Durin::VulkanRHI
 						Timeline->CPU = Probe.Snapshot();
 						if (I >= Warmup) Frames.push_back(*Timeline);
 					}
-					Report(Variant.Name, Size, Run, Native->GetPhysicalQueues().size(), Frames);
+					Report(Variant.Name, Size, Run, Frames);
 					ASSERT_NO_FATAL_FAILURE(Frame.CheckPixels());
 				}
 			}

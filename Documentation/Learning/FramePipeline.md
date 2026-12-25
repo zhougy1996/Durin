@@ -73,8 +73,8 @@ GPU queues                                             execute → signal
 Interrupt processing                              retire and publish point
 ```
 
-Follow the arrows as dependencies. CPU acceptance feeds ordered executor
-retirement. Published GPU points enable resource reuse. These paths can
+Follow the arrows as dependencies. CPU closure follows handoff and can precede
+driver acceptance. Published GPU points enable resource reuse. These paths can
 affect different frames. The RHI owner can wait for a reusable slot, which in
 turn can delay an older CPU fence at the Game Thread. Presentation adds
 another branch from rendering to the window system, detailed in section 6.
@@ -218,7 +218,7 @@ present require the proper ordering. A later list finishing translation
 first does not give it permission to present ahead of the draw.
 
 In [RHICommandList.cpp](../../Engine/Source/Runtime/RHI/Private/RHICommandList.cpp)
-compare `TranslateSlice`, `SubmitCommands`, `SealReplay` and `SubmitFence`.
+compare `TranslateSlice`, `SubmitCommands`, `CloseDispatch` and `SubmitFence`.
 UE's `RHI/Private/RHICommandList.cpp` groups translation jobs in
 `FRHICommandListExecutor::FSubmitState`. Follow the finalized platform
 lists through `Submit_SubmitToGPU` and the closing work in `Submit_Close`.
@@ -237,7 +237,7 @@ assigns its own timeline values when preparing native submissions.
 
 In [VulkanSubmission.cpp](../../Engine/Source/Runtime/VulkanRHI/Private/VulkanSubmission.cpp)
 the RHI owner can pass requests to `RHISubmissionThread`. The worker
-takes the available inbox block, plans the work and enters the driver.
+takes requests in FIFO order and submits ready physical queue heads.
 A queue head waiting for an unresolved producer blocks its own suffix.
 Another queue can make progress. Several native submit infos can share
 a driver call while retaining their individual waits.
@@ -247,8 +247,7 @@ UE's `VulkanRHI/Private/VulkanSubmission.cpp` gives a useful comparison.
 `ProcessSubmissionQueue` distributes the payloads to each queue's
 `PendingSubmission`, visits queues through `SubmitQueuedPayloads` and
 wakes interrupt processing. Compare the responsibilities before comparing
-data structures. Durin's bounded inbox, dependency index and executor
-acceptance tickets are local implementation choices.
+data structures. Both engines let the backend own pending submissions.
 
 Both engines support configurations in which the work runs without a
 separate submission worker. In UE inspect `r.Vulkan.Submission.UseSubmissionThread`
@@ -265,9 +264,8 @@ for another view. The first driver call is slow. In an eligible deferred
 path the following ordering is possible.
 
 ```text
-RHI owner      encode copy → hand off → release replay → encode uploads
+RHI owner      encode copy → hand off → CPU fence → encode uploads
 Submission                       └→ enter driver ───────────→ accepted
-CPU retirement                                                └→ fence
 GPU                                     submitted work → copy completes
 ```
 
@@ -275,11 +273,10 @@ There are three separate decisions here.
 
 - **Admission** transfers a request to the worker. A request can still
   be waiting for a dependency or fail during submission.
-- **Replay release** lets the next eligible replay use the encoder.
-  A pending ticket can keep the earlier CPU completion unresolved.
-- **Acceptance** establishes the native submission result. Ordered
-  retirement also waits for earlier serials. Durin's executor CPU fence
-  includes this guarantee for the covered submissions.
+- **CPU close** joins nested replay and lets the next replay use the
+  encoder. The executor fence can complete here.
+- **Acceptance** establishes the native submission result. Operations
+  such as presentation explicitly join the worker when needed.
 
 The actual GPU can start work while a driver call is still in progress.
 The host observes acceptance and device progress through different
@@ -347,8 +344,8 @@ has yet to signal.
    image state, checks per-image resource reuse and adds the rendering-done
    semaphore signal. The executor submits the finalized batch.
 4. **Queue the presentation.** In [VulkanContext.cpp](../../Engine/Source/Runtime/VulkanRHI/Private/VulkanContext.cpp),
-   `RHIEndDrawingViewport` calls `DrainSubmissions` before viewport
-   `Present`. The RHI owner needs the relevant work submitted. The
+   `RHIEndDrawingViewport` waits for acceptance of the graphics queue
+   tail before `Present`. Independent compute work can continue. The
    presentation operation waits for the rendering-done semaphore.
    UE's `FVulkanViewport::Present` in `VulkanRHI/Private/VulkanViewport.cpp`
    similarly uses `FlushCommands(EVulkanFlushFlags::WaitForSubmission)`
@@ -432,8 +429,8 @@ UE retains one Render fence and selects a second depth as follows.
 
 UE's swapchain branch requests a flip event for the preceding present.
 Disabling `r.OneFrameThreadLag` forces full synchronization. Durin's
-normal counts resemble UE's zero mode. The exact command covered and
-the backend acceptance guarantee still depend on each implementation.
+normal counts resemble UE's zero mode. The exact commands covered depend on the
+implementation. A Durin RHI fence alone does not guarantee driver acceptance.
 The switches in this table apply to UE only.
 
 ### Limit GPU lead independently
@@ -504,10 +501,9 @@ inside the wait. Find the work that could have released it earlier.
 | `EngineLoop.SceneSubmission` | Was the Game Thread expensive to run, or did the Render Thread start its queued command late? |
 | `RHI.BeginFrame.Dispatch` and `RHI.BeginFrame.Replay` | How long did the dispatched work wait to run? |
 | `Vulkan.BeginFrame.FrameSlotWait` | Which earlier graphics point owns this slot? |
-| `RHI.Commands.Replay` and `RHI.SealReplay` | Is the owner translating, closing a replay or waiting on a prerequisite? |
-| `Vulkan.Submission.Backpressure` | Could the producer enter the inbox? |
-| `Vulkan.Submission.BuildOrder` and `Vulkan.Submission.QueueSubmit` | How much CPU time went into scheduling and how much into the driver? |
-| `Vulkan.Submission.WaitForAcceptance` | Which operation required a blocking join? Deferred ticket latency can appear elsewhere. |
+| RHI.Commands.Replay and RHI.SubmitCommands | When does the RHI owner hand off the work? |
+| Vulkan.Submission.SubmitPayloads and Vulkan.Submission.QueueSubmit | How much CPU time went into preparation and the driver call? |
+| Vulkan.Submission.WaitForAcceptance | Which backend operation required a blocking join? |
 | `VulkanViewport.Present` and `Vulkan.Presentation.WaitPresentFence` | Is time spent presenting this image or preparing to reuse resources from an earlier present? |
 | `Vulkan.Completion.WaitInterrupt` | Which queue point was the caller expecting the host to publish? |
 
@@ -530,7 +526,7 @@ at 14.5 ms. The last required event determines when the waiter can run.
   drawing commands leave the executor and the point where its frame
   number advances.
 - In [VulkanMemoryPolicyTests.cpp](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanMemoryPolicyTests.cpp),
-  inspect `ReadbackCopiesOverlapReplayButHoldTheExecutorFence`. Identify
+  inspect `ReadbackCopiesOutliveTheExecutorFence`. Identify
   the evidence for useful CPU overlap and the separate proof needed to
   access the result.
 

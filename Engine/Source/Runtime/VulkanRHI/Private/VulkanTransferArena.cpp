@@ -120,7 +120,7 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanTransferArena::Acquire(uint64 Size, uint64 Alignment,
-		const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferAcquireResult
+		const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferRange
 	{
 		CheckRHIExecutionThread();
 		check(Size > 0 && Size <= std::numeric_limits<uint32>::max()
@@ -130,50 +130,47 @@ namespace Durin::VulkanRHI
 		require(SyncPoint.GetState() == ERHIGPUSubmissionState::Pending
 			|| SyncPoint.GetState() == ERHIGPUSubmissionState::Submitted
 			|| SyncPoint.GetState() == ERHIGPUSubmissionState::Complete);
-		ReclaimCompleted();
+		ReclaimRanges();
 		if (Config.AllocationClass == EVulkanAllocationClassCandidate::DynamicUpload)
 		{
 			for (const auto& Page : OversizePages)
 				if (auto Range = TryAllocateFromPage(*Page, Size, Alignment, SyncPoint))
-					return {.Range = std::move(Range)};
+					return Range;
 		}
-		const auto Pressure = [&]() -> FVulkanTransferAcquireResult {
+		const auto Pressure = [&]() -> FVulkanTransferRange {
 			GVulkanMemoryBaselineTracker.RecordArenaOverflow(Config.AllocationClass);
-			const auto* Oldest = Config.AllocationClass == EVulkanAllocationClassCandidate::DynamicUpload
-				? GetOldestRetiredRange(Size, FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue)
-				: GetOldestRetiredRange();
-			if (!Oldest) return {};
-			return {.WaitSyncPoint = Oldest->SyncPoint, .WaitOwner = Oldest->AllocationOwner};
+			return {};
 		};
 		if (Size > Config.PageSize)
 		{
 			if (Config.MaxCapacity && Size > Config.MaxCapacity - GetCapacity()) return Pressure();
-			return {.Range = AllocateDedicatedRange(Size, Alignment, SyncPoint)};
+			return AllocateDedicatedRange(Size, Alignment, SyncPoint);
 		}
 
 		for (const auto& Page : Pages)
 		{
 			if (auto Range = TryAllocateFromPage(*Page, Size, Alignment, SyncPoint))
 			{
-				return {.Range = std::move(Range)};
+				return Range;
 			}
 		}
 		if (Pages.size() >= Config.MaxPageCount && Config.AllocationClass != EVulkanAllocationClassCandidate::DynamicUpload)
 			std::erase_if(Pages, [&](const auto& Page) {
-				if (Page->Queue == FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue || !Page->RetiredRanges.empty()
-					|| Page->FreeRanges.size() != 1 || Page->FreeRanges[0].Size != Page->Size) return false;
+				if (Page->Queue == FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue || !Page->IsFree()) return false;
 				DestroyPage(*Page);
 				return true;
 			});
-		if (Pages.size() < Config.MaxPageCount
+		const bool Burst = Pages.size() >= Config.MaxPageCount;
+		if ((!Burst || Config.AllocationClass == EVulkanAllocationClassCandidate::TransferUpload)
 			&& (!Config.MaxCapacity || Config.PageSize <= Config.MaxCapacity - GetCapacity()))
 		{
 			try
 			{
+				if (Burst) GVulkanMemoryBaselineTracker.RecordArenaOverflow(Config.AllocationClass);
 				FPage* Page = CreatePage(Config.PageSize, false, FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue);
 				auto Range = TryAllocateFromPage(*Page, Size, Alignment, SyncPoint);
 				check(Range);
-				return {.Range = std::move(Range)};
+				return Range;
 			}
 			catch (const vk::SystemError& Error)
 			{
@@ -189,7 +186,7 @@ namespace Durin::VulkanRHI
 	{
 		check(Config.AllocationClass == EVulkanAllocationClassCandidate::TransferReadback);
 		auto Result = Acquire(Size, Alignment, SyncPoint);
-		if (Result.Range) return std::move(Result.Range);
+		if (Result) return Result;
 
 		// A synchronous caller can have only one copy outstanding on the replay lane.
 		// Give it a private page rather than waiting for another request to release a range.
@@ -213,6 +210,20 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanTransferArena::ReclaimCompleted() -> void
+	{
+		ReclaimRanges();
+		// Trim at collection boundaries, leaving free pages available for reuse during a burst.
+		for (size_t I = Pages.size(); I && Pages.size() > Config.MaxPageCount;)
+		{
+			auto& Page = Pages[--I];
+			if (!Page->IsFree()) continue;
+			DestroyPage(*Page);
+			Page.swap(Pages.back());
+			Pages.pop_back();
+		}
+	}
+
+	auto FVulkanTransferArena::ReclaimRanges() -> void
 	{
 		CheckRHIExecutionThread();
 		Device.PollQueues();
@@ -257,24 +268,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanTransferArena::GetPageCount() const -> uint32
 	{
 		return static_cast<uint32>(Pages.size());
-	}
-
-	auto FVulkanTransferArena::MarkUsed(const std::shared_ptr<void>& Owner,
-		const FRHIGPUSyncPointRef& SyncPoint) -> void
-	{
-		CheckRHIExecutionThread();
-		const auto Update = [&](auto& Pool) {
-			for (auto& Page : Pool)
-				for (auto& Range : Page->RetiredRanges)
-					if (Range.AllocationOwner.lock() == Owner)
-					{
-						require(Page->Queue == FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue);
-						Range.SyncPoint = SyncPoint;
-						return true;
-					}
-			return false;
-		};
-		require(Update(Pages) || Update(OversizePages));
 	}
 
 	auto FVulkanTransferArena::GetCapacity() const -> uint64
@@ -373,28 +366,6 @@ namespace Durin::VulkanRHI
 		return {};
 	}
 
-	auto FVulkanTransferArena::GetOldestRetiredRange(uint64 RequiredSize, FRHIQueueId Queue) const
-		-> const FRetiredRange*
-	{
-		const FRetiredRange* Oldest = nullptr;
-		uint64 Order = UINT64_MAX;
-		auto Consider = [&Oldest, &Order, RequiredSize, Queue](const FPage& Page) {
-			if (RequiredSize && (Page.Size < RequiredSize || Page.Queue != Queue)) return;
-			for (const FRetiredRange& Range : Page.RetiredRanges)
-			{
-				if (Range.RetirementOrder < Order)
-				{
-					Oldest = &Range;
-					Order = Range.RetirementOrder;
-				}
-			}
-		};
-		for (const auto& Page : Pages) Consider(*Page);
-		if (Config.AllocationClass == EVulkanAllocationClassCandidate::DynamicUpload)
-			for (const auto& Page : OversizePages) Consider(*Page);
-		return Oldest;
-	}
-
 	auto FVulkanTransferArena::Cancel(FVulkanTransferRange& Range) -> void
 	{
 		check(Range.Owner == this && Range.Page);
@@ -430,8 +401,7 @@ namespace Durin::VulkanRHI
 	{
 		check(Range.Owner == this && Range.Page);
 		auto& Page = *static_cast<FPage*>(Range.Page);
-		Page.RetiredRanges.push_back({Range.Offset, Range.Size, Range.SyncPoint,
-			Range.AllocationOwner, NextRetirementOrder++});
+		Page.RetiredRanges.push_back({Range.Offset, Range.Size, Range.AllocationOwner});
 		Range.Owner = nullptr;
 		Range.Page = nullptr;
 		Range.Buffer = nullptr;

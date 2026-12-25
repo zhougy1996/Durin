@@ -4,7 +4,6 @@
 #include "RHICommandListTestSupport.h"
 
 #include "Backend/RHICreation.h"
-#include "Backend/RHISubmission.h"
 #include "Backend/RHICompletionBackend.h"
 #include "Backend/RHIShaderParameterValidationInternal.h"
 #include "Backend/RHIValidation.h"
@@ -2552,21 +2551,8 @@ namespace Durin::RHICommandListTest
 		}
 	}
 
-	struct FDeferredAcceptance final : IRHISubmissionDrain
+	TEST_F(FScheduledCommandListTests, CloseReleasesRecordedResourcesAndAccountsLatePayloads)
 	{
-		std::shared_ptr<FRHISubmissionAcceptance> Ticket = std::make_shared<FRHISubmissionAcceptance>();
-		FThreadEvent Sealed;
-		void DrainSubmissions() override { ADD_FAILURE() << "Unexpected blocking drain"; }
-		auto SealSubmissions() -> std::shared_ptr<FRHISubmissionAcceptance> override
-		{
-			Sealed.Trigger();
-			return Ticket;
-		}
-	};
-
-	TEST_F(FScheduledCommandListTests, AcceptanceRetainsOnlyBackendLeasesAndOrderedAccounting)
-	{
-		FDeferredAcceptance First, Second;
 		FRecordingCommandContext Context;
 		FRHIThread Thread;
 		ASSERT_TRUE(Thread.Start());
@@ -2576,7 +2562,6 @@ namespace Durin::RHICommandListTest
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		Commands.BindVertexBuffer(0, Buffer, 0);
 		Commands.BindVertexBuffer(0, nullptr, 0);
-		Commands.EnqueueLambda([&] { EXPECT_TRUE(RHIRegisterSubmissionDrain(First)); });
 		auto A = Executor.SubmitFence(ERHISubmitFlags::None);
 
 		auto [List, Writer] = FRHICommandList::CreateRecording();
@@ -2585,26 +2570,14 @@ namespace Durin::RHICommandListTest
 		FThreadEvent Resumed;
 		Commands.EnqueueLambda([&] { Resumed.Trigger(); });
 		auto C = Executor.SubmitFence(ERHISubmitFlags::None);
-		Writer.Get().EnqueueLambda([&] { EXPECT_TRUE(RHIRegisterSubmissionDrain(Second)); }, 128 * 1024);
+		Writer.Get().EnqueueLambda([] {}, 128 * 1024);
 		Writer.Get().FinishRecording();
 
 		EXPECT_TRUE(Resumed.WaitFor(3));
-		EXPECT_FALSE(A.IsComplete());
-		EXPECT_EQ(Buffer->GetRefCount(), 1u);
-		EXPECT_EQ(Thread.GetRetirementStats().Pending, 2u);
-		First.Ticket->Resolve();
-		A.Wait();
-		EXPECT_EQ(Thread.GetRetirementStats().Pending, 1u);
-		EXPECT_FALSE(B.IsComplete());
-		EXPECT_FALSE(C.IsComplete());
-		Second.Ticket->Resolve();
 		C.Wait();
-		const auto Stats = Thread.GetRetirementStats();
-		EXPECT_EQ(Stats.Pending, 0u);
-		EXPECT_EQ(Stats.PeakPending, 2u);
-		EXPECT_EQ(Stats.Retired, 2u);
-		EXPECT_GT(Stats.MaxLatencyNs, 0u);
-		EXPECT_GE(Stats.TotalLatencyNs, Stats.MaxLatencyNs);
+		EXPECT_TRUE(A.IsComplete());
+		EXPECT_TRUE(B.IsComplete());
+		EXPECT_EQ(Buffer->GetRefCount(), 1u);
 		EXPECT_EQ(Thread.GetStats().OutstandingPayloadBytes, 0u);
 		EXPECT_GE(Thread.GetStats().PeakOutstandingPayloadBytes, 128u * 1024);
 		EXPECT_GE(Executor.GetStats().RecordedPayloadBytes, 128u * 1024);
@@ -2612,9 +2585,8 @@ namespace Durin::RHICommandListTest
 		Thread.Stop();
 	}
 
-	TEST_F(FScheduledCommandListTests, ReplayAdvancesWhileAcceptanceAndSerialRetirementStayOrdered)
+	TEST_F(FScheduledCommandListTests, NestedReplayDelaysLaterReplayAndNativeCommands)
 	{
-		FDeferredAcceptance First, Second;
 		FRecordingCommandContext Context;
 		FRHIThread Thread;
 		ASSERT_TRUE(Thread.Start());
@@ -2623,12 +2595,12 @@ namespace Durin::RHICommandListTest
 		Tasks::FTaskEvent Nested("Test.NestedReplay");
 		FThreadEvent Started;
 		Commands.EnqueueLambda([&] {
-			EXPECT_TRUE(RHIRegisterSubmissionDrain(First));
 			Tasks::AddNested(Nested);
 			Started.Trigger();
 		});
 		auto A = Executor.SubmitFence(ERHISubmitFlags::None);
-		Commands.EnqueueLambda([&] { EXPECT_TRUE(RHIRegisterSubmissionDrain(Second)); });
+		FThreadEvent Replayed;
+		Commands.EnqueueLambda([&] { Replayed.Trigger(); });
 		auto B = Executor.SubmitFence(ERHISubmitFlags::SubmitToGPU);
 		FThreadEvent Native;
 		FRHIThreadWork Work;
@@ -2636,17 +2608,14 @@ namespace Durin::RHICommandListTest
 		const auto Last = Thread.Enqueue(std::move(Work));
 
 		EXPECT_TRUE(Started.WaitFor(3));
-		EXPECT_FALSE(First.Sealed.WaitFor(0.02));
-		Nested.Trigger();
-		EXPECT_TRUE(First.Sealed.WaitFor(3));
-		EXPECT_TRUE(Second.Sealed.WaitFor(3));
-		Second.Ticket->Resolve();
+		EXPECT_FALSE(Replayed.WaitFor(0.02));
 		EXPECT_FALSE(Native.WaitFor(0.02));
 		EXPECT_FALSE(A.IsComplete());
 		EXPECT_FALSE(B.IsComplete());
 		EXPECT_EQ(Thread.GetStats().CompletedSerial, 0u);
-		First.Ticket->Resolve();
+		Nested.Trigger();
 		Thread.WaitForSerial(Last);
+		EXPECT_TRUE(Replayed.WaitFor(1));
 		EXPECT_TRUE(A.IsComplete());
 		EXPECT_TRUE(B.IsComplete());
 		EXPECT_TRUE(Native.WaitFor(1));

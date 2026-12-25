@@ -4,7 +4,6 @@
 #include "VulkanRHIAPI.h"
 
 #include "RHI.h"
-#include "Backend/RHISubmission.h"
 #include "RHIContext.h"
 
 #include "VulkanPlatform.h"
@@ -25,19 +24,18 @@ namespace Durin::VulkanRHI
 	class FVulkanCommandListContext;
 	class FVulkanGPUTimingQuery;
 
-	// The native producer schedules and submits. Pressure planning and host
-	// waits run on the RHI owner. No callback may retain views or reenter.
+	// The native producer schedules and submits. Host waits
+	// run on the RHI owner. No callback may retain views or reenter.
 	class IVulkanSubmissionObserver
 	{
 	public:
 		using FClock = std::chrono::steady_clock;
-		enum class EWait { Native, Publication, DeviceIdle, Acceptance, Backpressure };
+		enum class EWait { Native, Publication, DeviceIdle, Acceptance };
 		// Only waits that survive a planning pass count as parked. Depth
 		// includes the blocked head and its entire physical queue suffix.
 		enum class EStall { Park, Grow, Wake, Abandon };
 		virtual void OnQueueStall(FRHIQueueId Queue, EStall Event, size_t Depth, FClock::time_point At) noexcept {}
-		virtual void OnInboxTake(size_t Count, FClock::time_point Taken) noexcept {}
-		virtual void OnRequestStart(FClock::time_point Enqueued, FClock::time_point Started) noexcept {}
+		virtual void OnRequestStart(size_t Depth, FClock::time_point Enqueued, FClock::time_point Started) noexcept {}
 		virtual void OnSchedule(size_t PayloadCount, FClock::time_point Begin, FClock::time_point End) noexcept = 0;
 		virtual void OnSubmit(FRHIQueueId Queue, uint64 FirstValue, std::span<const vk::SubmitInfo> Infos,
 			FClock::time_point Begin, FClock::time_point End) noexcept = 0;
@@ -121,7 +119,7 @@ namespace Durin::VulkanRHI
 	};
 
 	// Replay hands off ordered prefixes. One native producer resolves dependencies and submits.
-	class FVulkanSubmissionCoordinator final : public IRHICommandSubmission, public IRHISubmissionDrain
+	class FVulkanSubmissionCoordinator final : public IRHICommandSubmission
 	{
 	public:
 		explicit FVulkanSubmissionCoordinator(FVulkanDevice& InDevice);
@@ -131,35 +129,27 @@ namespace Durin::VulkanRHI
 		VULKANRHI_API void EnqueueEndOfPipeTask(TMoveOnlyFunction<void(bool)> Task);
 		void WaitForEndOfPipe() const;
 		void StopThread();
-		VULKANRHI_API void DrainSubmissions() override;
-		auto SealSubmissions() -> std::shared_ptr<FRHISubmissionAcceptance> override;
+		VULKANRHI_API void DrainSubmissions();
+		void WaitForSubmission(const FVulkanQueue& Queue, const FRHIGPUSyncPointRef& Target);
 		bool UsesSubmissionThread() const { return Thread != nullptr; }
 		VULKANRHI_API static bool IsSubmissionThread(const FVulkanDevice& Device);
 		VULKANRHI_API auto EnqueueContext(FVulkanCommandListContext& Context) -> FRHIGPUSyncPointRef;
 		VULKANRHI_API auto DiscardPending() -> void;
 		VULKANRHI_API void Submit(FBatches Batches) override;
-		// Sealing a recording and waiting for driver acceptance are separate
-		// decisions. Only replay with a registered CPU fence can defer the join.
-		enum class EAcceptance { BeforeReturn, ReplayBoundary };
-		VULKANRHI_API auto SubmitPendingContexts(FVulkanCommandListContext* CallingContext = nullptr,
-			EAcceptance Acceptance = EAcceptance::BeforeReturn) -> void;
-		// Drain dispatched work, then submit only the sealed producer and its required queue prefixes.
-		VULKANRHI_API auto TrySubmitPending(const FRHIGPUSyncPointRef& Target) -> bool;
-		VULKANRHI_API void WaitForUpload(const FRHIGPUSyncPointRef& Target);
 	private:
-		friend bool TestVulkanInterruptFailure();
 		friend class FVulkanCommandListContext;
-		auto FinalizePendingContexts(FVulkanCommandListContext* CallingContext) -> std::unique_ptr<FVulkanPlatformCommandBatch>;
+		auto FinalizePendingContexts(FVulkanCommandListContext& CallingContext) -> std::unique_ptr<FVulkanPlatformCommandBatch>;
 		using FBatch = std::vector<std::unique_ptr<FVulkanPayload>>;
-		enum class EDispatch { Deferred, Immediate, Preordered };
-		class FSchedule;
+		bool HasPendingSubmissions() const;
+		void SubmitQueued(FBatch& Batch);
+		void AbandonSubmissions();
+		void DiscardQueued();
 		class FSubmissionThread;
 		std::unique_ptr<FSubmissionThread> Thread;
 		Tasks::FTask EndOfPipeTask;
 		auto Append(std::unique_ptr<FVulkanPayload> Payload) -> void;
 		auto CollectPending(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> std::unique_ptr<FVulkanPlatformCommandBatch>;
-		VULKANRHI_API void Dispatch(FBatch&& Batch, EDispatch Mode);
-		auto SubmitNative(std::span<std::unique_ptr<FVulkanPayload>> Ordered) -> void;
+		void Enqueue(FBatch&& Batch);
 		FVulkanDevice& Device;
 		std::vector<std::unique_ptr<FVulkanPayload>> PendingPayloads;
 	};

@@ -180,7 +180,7 @@ planner also supports execution on the RHI owner.
 ### Work an example by hand
 
 Consider a separate backend scheduling exercise. Both requests belong
-to one open replay interval. Letters denote payloads in queue order.
+to one interval between backend drains. Letters denote payloads in queue order.
 
 ```text
                 Request 1                         Request 2
@@ -192,39 +192,26 @@ Compute         X                                 Y (produces y)
    parks on y. D must stay behind B even if D touches unrelated data.
 2. Request 2 arrives. Compute can schedule Y. If Y itself had a pending
    wait, merely discovering Y would leave B parked.
-3. Scheduling Y in the simulated plan wakes B at its saved wait. B and
-   then D can enter the plan. Before the driver receives the graphics
-   wait, the compute submission must have succeeded and supplied a
-   timeline value. The GPU can satisfy that wait later.
+3. Once the driver accepts Y and publishes its timeline value, the
+   worker rechecks B's saved wait. B and D can now issue. The GPU can
+   satisfy the wait later.
 
 Blocking the entire worker at B would prevent it from discovering Y.
-Skipping B to submit D would violate queue order. This explains both the
-per-queue FIFO and the index from a producer point to the heads waiting
-for it. Logical roles that share a physical queue share one FIFO.
+Skipping B to submit D would violate queue order. Logical roles sharing
+a physical queue share a FIFO. A CPU fence can complete while B is
+parked. A backend drain must report unresolved work if Y is still
+missing. RDG still declares its dependencies up front.
 
-The open interval matters. At an executor marker, all earlier requests
-must be accounted for. If y is still missing, a later executor submission
-cannot rescue the interval. A cycle has no legal first producer either.
-This example exercises backend scheduling. RDG should still declare its
-dependencies up front.
+### Where queued work lives
 
-### Where backpressure goes
+The RHI owner appends to a single FIFO. The worker keeps the current
+request at the front during driver calls and processes it outside the
+lock. There is no fixed slot limit. Parked suffixes remain on their
+physical queues, so request count alone cannot measure live bytes.
 
-The RHI owner places requests in an eight-slot inbox. The worker swaps
-out the available block under the lock and processes it outside the lock.
-It can take one request immediately. Taking eight at once frees all eight
-slots before the first driver call. The producer can now fill another block.
-
-That bounds the two blocks to sixteen request slots. A request can contain
-many payloads, and parked suffixes survive a block change. Counting slots
-alone tells us very little about live bytes. A hard cap on all parked work
-can even prevent the missing producer from entering.
-
-Each request keeps its own failure boundary. On worker failure, untouched
-requests in both blocks and unsubmitted parked work return to the RHI owner
-for cancellation. Accepted work requires completion tracking. An ambiguous
-driver failure requires quarantine. Those distinctions become important
-when a payload is the last user of a texture.
+On worker failure, unaccepted requests and parked payloads return to
+the RHI owner for cancellation. Accepted work requires completion
+tracking. An ambiguous driver failure requires quarantine.
 
 For the detailed algorithm see [submission thread](../Runtime/Rendering/RHI/VulkanMemoryAndGPUCompletion.md#submission-thread)
 and the [queue progress experiment](../Development/Build/RenderingPerformanceBaselineReceipt20261225QueueProgress.md).
@@ -240,40 +227,31 @@ accepting earlier work. Access to the copied bytes has a later deadline.
 | Observation | What we know | What may still be pending |
 | --- | --- | --- |
 | Inbox admission | The worker has responsibility for a request | Planning and the driver call |
-| Replay released | The next replay may use the encoder | Acceptance of earlier requests |
+| Ordered CPU close | The next replay may use the encoder and the CPU fence can complete | Driver acceptance and GPU work |
 | Successful acceptance | The covered native submits succeeded and their points were published | GPU execution |
-| Ordered CPU retirement | The executor can publish the serial and complete its CPU fence | GPU work and readback availability |
 | GPU completion of the copy | The copy point has passed and the result can be published | Other queues using the original texture |
 
 The table describes guarantees. Several observations can occur in a
 different wall-clock order. A fast driver can finish acceptance before
-the RHI thread releases replay.
+the RHI thread signals the CPU fence.
 
 ### What the executor keeps
 
-An asynchronous copy takes a `ReplayBoundary` handoff. It seals the copy
+An asynchronous readback seals its copy
 and records the pending point and destination range. Even a first
 `SubmitFence(None)` can therefore have backend work to account for.
 A following `SubmitFence(SubmitToGPU).Wait()` waits for ordered CPU
 completion. Check the readback itself before reading the bytes. Canceling
 interest in the result cannot free the destination under a running copy.
 
-`SealReplay` joins nested replay work, detaches encoder state and leaves
-a compact `FRetirement` with the information needed for ordered completion.
-`RHI.ReplayReleased` allows the next replay to proceed. A backend ticket's
-`Ready` event tells the executor when it can examine the result. Retirement
-also needs the previous serial to retire.
+The executor joins nested replay, accounts for late command bytes and
+releases encoder bindings before signaling its CPU fence. Vulkan owns
+the pending copy independently. Presentation and device idle join
+driver acceptance inside the backend.
 
-Try reversing two ticket completions in a test backend. Resolve the second
-ticket first. Both CPU fences stay pending. Resolve the first successfully
-and both can retire in order. Holding the entire translation state until
-this moment would unnecessarily extend its lifetime. Publishing the second
-serial early would let a caller infer that the first submission succeeded.
-
-An executor marker occupies no inbox slot and emits no GPU work. It covers
-the earlier requests even when the worker already detached the block.
-Synchronous operations such as presentation and device idle still join
-admitted work. Inline replay can finish acceptance directly.
+Try holding the submission worker just before it publishes acceptance.
+A second CPU fence can still finish. The readback remains unavailable
+until the worker proceeds and the GPU completes the copy.
 
 Follow [submission and completion](../Runtime/Rendering/RHI/RHICommandExecution.md#submission-and-completion)
 into [RHICommandList.cpp](../../Engine/Source/Runtime/RHI/Private/RHICommandList.cpp)
@@ -321,7 +299,7 @@ percentiles. Subtracting separately aggregated medians cannot recover it.
 
 ### Did taking the inbox in blocks save time?
 
-In the [sixteen-request forward dependency case](../Development/Build/RenderingPerformanceBaselineReceipt20261225Inbox.md#sixteen-requests-with-a-forward-dependency),
+The following historical comparison used a bounded inbox. In the [sixteen-request forward dependency case](../Development/Build/RenderingPerformanceBaselineReceipt20261225Inbox.md#sixteen-requests-with-a-forward-dependency),
 compare Before 1 and After 1. Graphics was parked while fifteen independent
 compute calls could issue.
 
@@ -350,8 +328,8 @@ Each cell with a pair reports median / p95 over 360 samples per arm.
 
 Immediate controls had zero intersections. Deferred replay overlapped the
 driver in 716 of 720 samples. CPU fence medians fell by 37.2% and 34.1%.
-A zero blocking join on the RHI thread can coexist with a pending ticket
-on the CPU fence. This is a host-side result for a controlled workload.
+These historical CPU fences included driver acceptance. Current fences
+end at CPU close. This is a host-side result for a controlled workload.
 It gives no direct estimate of GPU overlap or game FPS. Also inspect the
 32-upload rows in the report. Repetition A's p95 rose from 160.1 to 263.4.
 
@@ -376,13 +354,10 @@ work. It could neither measure live backing memory nor tell us which
 native handles were safe to destroy. A window could also stall replay
 before useful work like the eight uploads above.
 
-The executor can drop translation state at handoff and keep small ordered
-retirement records. At normal frame end, `FFrameSync::Sync` keeps one
-Render fence and two RHI fences. This limits frame lead but leaves the
-number of submissions within a frame unbounded. Use
-`RHIGetRetirementStats` to distinguish a growing backlog from a transient
-peak. Its pending count includes ready tickets waiting behind earlier ones.
-Track outstanding retirement records, charged allocator ranges and pending
+The executor releases translation state at CPU close. At normal frame
+end, FFrameSync keeps one Render fence and two RHI fences. This limits
+frame lead but leaves the number of submissions within a frame unbounded.
+Track CPU queue depth, reserved allocator ranges and pending
 native deletes separately. A budget for readback memory should follow the
 actual reserved ranges through pending and submitted work.
 
@@ -456,8 +431,8 @@ first become false. These tests isolate different parts of the same story.
 | Question | Test to open | What to look for |
 | --- | --- | --- |
 | Did both readers get the same fork and join? | [RDGTransitionTests.cpp](../../Engine/Tests/Native/RenderCoreTests/Private/RDGTransitionTests.cpp) · `SharedTransitionParticipantsReplayOneObjectPerForkAndJoin` | Compare transition identity across participants and count the joins. |
-| Can a later replay run while an earlier fence is pending? | [RHICommandListTests.cpp](../../Engine/Tests/Native/RHITests/Private/RHICommandListTests.cpp) · `ReplayAdvancesWhileAcceptanceAndSerialRetirementStayOrdered` | Resolve tickets out of order and check the published serial. |
-| Can a readback overlap useful work? | [VulkanMemoryPolicyTests.cpp](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanMemoryPolicyTests.cpp) · `ReadbackCopiesOverlapReplayButHoldTheExecutorFence` | Distinguish entry into the next replay from completion of its fence. |
+| What holds up a later replay? | [RHICommandListTests.cpp](../../Engine/Tests/Native/RHITests/Private/RHICommandListTests.cpp) · NestedReplayDelaysLaterReplayAndNativeCommands | Check the serial before and after the nested task completes. |
+| Can a readback overlap useful work? | [VulkanMemoryPolicyTests.cpp](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanMemoryPolicyTests.cpp) · `ReadbackCopiesOutliveTheExecutorFence` | Check both CPU fences while the worker is blocked. |
 | Can a wrapper die before the last native use? | In the same file, `SubmittedPrefixCanDropWrappersWhileASealedSuffixStillProtectsNativeDeletes` | Compare wrapper destruction with native allocation release. |
 | Can a new recording prolong an old deletion batch? | In the same file, `DeleteBatchesCaptureOnlyRecordingsPresentAtTheirCut` | Cancel recordings on either side of the snapshot separately. |
 

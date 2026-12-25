@@ -741,47 +741,28 @@ namespace Durin::VulkanRHI
 	auto FVulkanViewport::WaitForSwapchainIdle() -> void
 	{
 		CheckRHIExecutionThread();
-		Device.DrainSubmissions();
+		// Presentation and graphics share the same physical queue.
+		auto* Graphics = Device.GetGraphicsQueue();
+		check(Graphics == Device.GetPresentQueue());
 		if (!Device.SupportsSwapchainMaintenance1())
 		{
-			Device.GetGraphicsQueue()->GetHandle().waitIdle();
-			if (Device.GetPresentQueue() != Device.GetGraphicsQueue())
-			{
-				Device.GetPresentQueue()->GetHandle().waitIdle();
-			}
+			Graphics->WaitForSubmission();
+			Graphics->GetHandle().waitIdle();
 			return;
 		}
 
 		// Present fences cover both rendering-done semaphore consumption and the
 		// presentation engine's access, so unrelated viewport work may continue.
-		bool bHasRetiredResources = false;
 		for (FVulkanViewportFrameResources& FrameResource : FrameResources)
 		{
 			if (FrameResource.State == EVulkanPresentResourceState::PresentPending)
 			{
 				WaitForFrameResource(FrameResource);
 			}
-			else if (FrameResource.State == EVulkanPresentResourceState::Retired)
-			{
-				bHasRetiredResources = true;
-			}
 		}
 
-		// Present fences do not cover an acquire semaphore whose graphics wait was
-		// submitted before the frame reached PresentPending. Resize can land in that
-		// interval, so drain graphics work before destroying swapchain-owned acquire
-		// semaphores. Swapchain recreation is rare and correctness owns this stall.
-		Device.GetGraphicsQueue()->GetHandle().waitIdle();
-
-		// A failed-to-enqueue present did not consume its rendering-done semaphore.
-		// Drain the queues before destroying those resources during recreation.
-		if (bHasRetiredResources)
-		{
-			if (Device.GetPresentQueue() != Device.GetGraphicsQueue())
-			{
-				Device.GetPresentQueue()->GetHandle().waitIdle();
-			}
-		}
+		// Also cover acquire waits and signals whose present was never queued.
+		Graphics->WaitForAll();
 	}
 
 	auto FVulkanDynamicRHI::RHICreateViewport(

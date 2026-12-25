@@ -291,7 +291,6 @@ namespace Durin::VulkanRHI
 		auto RecordArenaRangeReclaimed(EVulkanAllocationClassCandidate Candidate,
 			uint64 Bytes) -> void;
 		auto RecordArenaOverflow(EVulkanAllocationClassCandidate Candidate) -> void;
-		auto RecordArenaWait(EVulkanAllocationClassCandidate Candidate) -> void;
 		auto RecordUpload(uint64 Bytes) -> void;
 		auto RecordReadback(uint64 Bytes) -> void;
 		auto RecordFrameFenceWait(uint64 Nanoseconds) -> void;

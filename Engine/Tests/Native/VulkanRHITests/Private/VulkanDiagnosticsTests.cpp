@@ -408,6 +408,7 @@ namespace Durin::VulkanRHI
 				Immediate.ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);
 
+				const auto ReadyBefore = ReadDiagnosticSnapshot().Timing.ReadyResultCount;
 				FGPUTimingQueryRHIRef Orphaned =
 					GDynamicRHI->RHICreateGPUTimingQuery();
 				ASSERT_TRUE(Orphaned);
@@ -426,12 +427,16 @@ namespace Durin::VulkanRHI
 						PollVulkanGPUTimingForTest(
 							*Durin::GetDynamicRHI<FVulkanDynamicRHI>());
 					});
-					if (ReadDiagnosticSnapshot().Timing.PendingIntervals == 0) break;
+					// Pending is also zero before the worker accepts this query.
+					if (ReadDiagnosticSnapshot().Timing.ReadyResultCount > ReadyBefore) break;
 					std::this_thread::sleep_for(std::chrono::milliseconds(1));
 				}
 				Immediate.ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);
-				EXPECT_EQ(ReadDiagnosticSnapshot().Timing.LiveIntervals, 0u);
+				const auto Retired = ReadDiagnosticSnapshot().Timing;
+				EXPECT_EQ(Retired.ReadyResultCount, ReadyBefore + 1);
+				EXPECT_EQ(Retired.PendingIntervals, 0u);
+				EXPECT_EQ(Retired.LiveIntervals, 0u);
 			});
 		}
 	}

@@ -52,20 +52,6 @@ namespace Durin
 		uint64 PeakOutstandingPayloadBytes = 0;
 	};
 
-	// Sealed CPU submissions still waiting for ordered retirement.
-	// Recorded command bytes and backend GPU leases have separate lifetimes.
-	struct FRHIRetirementStats
-	{
-		uint64 Pending = 0;
-		uint64 PeakPending = 0;
-		uint64 Retired = 0;
-		uint64 TotalLatencyNs = 0;
-		uint64 MaxLatencyNs = 0;
-	};
-
-	// Query during a stable RHI lifecycle. Inline execution has no backlog.
-	RHI_API auto RHIGetRetirementStats() -> FRHIRetirementStats;
-
 	// Owns the single FIFO consumer used by threaded RHI execution.
 	class FRHIThread
 	{
@@ -95,16 +81,11 @@ namespace Durin
 		RHI_API auto CaptureLastSubmittedSerial() const -> uint64;
 
 		RHI_API auto GetStats() const -> FRHIThreadStats;
-		RHI_API auto GetRetirementStats() const -> FRHIRetirementStats;
 
 	private:
 		friend class FRHICommandListExecutor;
-		void TrackAcceptance();
-		void RetireAcceptance(uint64 LatencyNs);
-		auto CaptureLastReplay() const -> Tasks::FTask;
 		auto CaptureLastClose() const -> Tasks::FTask;
-		auto EnqueueAfter(FRHIThreadWork&& Work, const Tasks::FTask& Ready, Tasks::FTaskEvent Closed,
-			Tasks::FTask Replay = {}) -> uint64;
+		auto EnqueueAfter(FRHIThreadWork&& Work, const Tasks::FTask& Ready, Tasks::FTaskEvent Closed) -> uint64;
 
 		class FState;
 		class FRunnableOwner;

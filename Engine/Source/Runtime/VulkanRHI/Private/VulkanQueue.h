@@ -27,8 +27,6 @@ namespace Durin::VulkanRHI
 		auto AcquireCommandBufferPool(vk::CommandBufferLevel Level) -> FVulkanCommandBufferPool&;
 		auto ReleaseCommandBufferPool(FVulkanCommandBufferPool& Pool) -> void;
 
-		auto SubmitPayloads(std::span<std::unique_ptr<FVulkanPayload>> Payloads) -> bool;
-
 		VULKANRHI_API auto GetHandle() const -> vk::Queue;
 
 		VULKANRHI_API auto GetFamilyIndex() const -> uint32;
@@ -49,11 +47,23 @@ namespace Durin::VulkanRHI
 		void CancelUnsubmitted(const FRHIGPUSyncPointRef& Signal);
 		VULKANRHI_API auto WaitForSyncPoint(const FRHIGPUSyncPointRef& Signal, uint64 TimeoutNanoseconds)
 			-> ERHIGPUWaitResult;
+		VULKANRHI_API void WaitForSubmission();
 		VULKANRHI_API void WaitForAll();
 
 	private:
 		friend class FVulkanDevice;
 		friend class FVulkanPayload;
+		friend class FVulkanSubmissionCoordinator;
+
+		// Only the submission owner touches this FIFO. On rejection the RHI
+		// owner takes over after the worker has stopped consuming requests.
+		std::deque<std::unique_ptr<FVulkanPayload>> PendingSubmission;
+		size_t NextWait = 0;
+		size_t ReportedDepth = 0;
+		void CollectReady(std::vector<std::unique_ptr<FVulkanPayload>>& Batch);
+		auto SubmitPayloads(std::span<std::unique_ptr<FVulkanPayload>> Payloads) -> bool;
+		void ReportDepth(size_t Depth, bool Abandon = false);
+
 		friend class FVulkanInterruptThread;
 		friend bool TestVulkanInterruptFailure();
 		// Returns the next value for the device wait set, or zero when idle.
@@ -77,6 +87,7 @@ namespace Durin::VulkanRHI
 		const FRHIQueueId Id;
 		vk::Semaphore TimelineSemaphore;
 		FRHIGPUQueueTimeline Timeline;
+		FRHIGPUSyncPointRef LastEnqueued;
 		FRHIGPUSyncPointRef LastAssignedSyncPoint;
 		mutable std::mutex SubmissionMutex;
 		std::mutex PublicationMutex;

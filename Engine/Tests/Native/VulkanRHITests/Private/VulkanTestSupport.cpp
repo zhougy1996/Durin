@@ -118,7 +118,7 @@ namespace Durin::VulkanRHI
 		struct FDrainBeforePoolDestruction
 		{
 			FVulkanDevice& Device;
-			~FDrainBeforePoolDestruction() { try { Device.WaitUtilIdle(); } catch (const vk::SystemError&) {} }
+			~FDrainBeforePoolDestruction() { try { Device.WaitUntilIdle(); } catch (const vk::SystemError&) {} }
 		} Drain{Device};
 		const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 1, 1, 0, 1};
 		const std::array InitializeBuffer{FRHITransitionInfo{Shared.GetReference(), ERHIAccess::None, ERHIAccess::TransferWrite}};
@@ -150,7 +150,8 @@ namespace Durin::VulkanRHI
 		const std::array HostRead{FRHITransitionInfo{Readback.GetReference(), ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
 		Compute.GetHighestLevelContext().RHITransition(HostRead);
 		// Seal consumer first; the coordinator orders its still-unsubmitted release.
-		Device.GetSubmissionCoordinator().SubmitPendingContexts(&Compute);
+		Compute.GetHighestLevelContext().RHISubmitCommands();
+		DestinationQueue.WaitForSubmission();
 		const auto Completion = DestinationQueue.GetLastAssignedSyncPoint();
 		std::weak_ptr<FVulkanTransition> Observer = Transfer;
 		Transfer.reset();
@@ -194,7 +195,7 @@ namespace Durin::VulkanRHI
 		};
 		FVulkanTransferArena TestTransfers(Device, {
 			.AllocationClass = EVulkanAllocationClassCandidate::TransferUpload,
-			.PageSize = 256, .MaxPageCount = 1, .DebugName = "DelayedComputeTransfer"});
+			.PageSize = 256, .MaxPageCount = 1, .DebugName = "DelayedComputeTransfer", .MaxCapacity = 256});
 		constexpr uint64 AdmissionPage = 4ull * 1024 * 1024;
 		auto TestUniforms = std::make_shared<FVulkanUniformBufferAdmission>(256);
 		auto UniformOwner = TestUniforms->Reserve(AdmissionPage);
@@ -212,8 +213,8 @@ namespace Durin::VulkanRHI
 			if (&Queue == &Compute)
 			{
 				auto Allocation = TestTransfers.Acquire(256, 16, Payload->GetSyncPoint());
-				require(Allocation.Range);
-				Payload->RetainAllocation(Allocation.Range.GetAllocationOwner());
+				require(Allocation);
+				Payload->RetainAllocation(Allocation.GetAllocationOwner());
 				// Destruction before submission must preserve the payload's interval.
 			}
 			if (UniformOwner) Payload->RetainAllocation(UniformOwner);
@@ -273,7 +274,7 @@ namespace Durin::VulkanRHI
 			require(Graphics.WaitForSyncPoint(Independent, 1'000'000'000) == ERHIGPUWaitResult::Complete);
 			Device.PollQueues();
 			Result.bTimingBlocked = Timing && Timing->GetResult().State == ERHIGPUTimingResultState::Pending;
-			Result.bTransferReuseBlocked = !TestTransfers.Acquire(256, 16, Producer).Range;
+			Result.bTransferReuseBlocked = !TestTransfers.Acquire(256, 16, Producer);
 			UniformOwner.reset();
 			const auto ConcurrentUniform = TestUniforms->Reserve(AdmissionPage);
 			Result.bUniformReuseBlocked = ConcurrentUniform->Slot.Page != UniformSlot.Page;
@@ -307,10 +308,10 @@ namespace Durin::VulkanRHI
 			ReleaseGate();
 			require(Compute.WaitForSyncPoint(Producer, 1'000'000'000) == ERHIGPUWaitResult::Complete);
 			Result.bTimingCompleted = Timing && Timing->GetResult().State == ERHIGPUTimingResultState::Ready;
-			Result.bTransferReusedAfterCompletion = bool(TestTransfers.Acquire(256, 16, Producer).Range);
+			Result.bTransferReusedAfterCompletion = bool(TestTransfers.Acquire(256, 16, Producer));
 			Result.bCompleted = Graphics.WaitForSyncPoint(Consumer, 1'000'000'000) == ERHIGPUWaitResult::Complete
 				&& Compute.WaitForSyncPoint(Producer, 1'000'000'000) == ERHIGPUWaitResult::Complete;
-			Device.WaitUtilIdle();
+			Device.WaitUntilIdle();
 			Result.bCompleted &= Retired->load();
 			auto ReusedUniform = TestUniforms->Reserve(AdmissionPage);
 			Result.bUniformReusedAfterCompletion = ReusedUniform
@@ -320,7 +321,7 @@ namespace Durin::VulkanRHI
 			ComputeContext.AllocateDescriptorSets(Usage, Layouts, Sets);
 			require(Sets.front());
 			ComputeContext.Finalize().reset();
-			Device.WaitUtilIdle();
+			Device.WaitUntilIdle();
 			// Both containers were reacquired after the busy interval.
 			require(!Manager.GC());
 			require(!Manager.GC());
@@ -386,7 +387,7 @@ namespace Durin::VulkanRHI
 					&& FRHIGPUSyncPointBackend::GetPoint(IndependentSyncPoint).Value == BeforeCompute + 1
 					&& FRHIGPUSyncPointBackend::GetPoint(Unrelated->GetSyncPoint()).Value == 0
 					&& Unrelated->GetSyncPoint().GetState() == ERHIGPUSubmissionState::Pending;
-				Device.WaitUtilIdle();
+				Device.WaitUntilIdle();
 			}
 			auto Missing = MakePayload(Compute);
 			auto Dependent = MakePayload(Graphics);
@@ -401,7 +402,7 @@ namespace Durin::VulkanRHI
 		catch (...)
 		{
 			ReleaseGate();
-			Device.WaitUtilIdle();
+			Device.WaitUntilIdle();
 			Device.GetHandle().destroySemaphore(Gate, nullptr, GetVulkanTestDispatcher());
 			throw;
 		}
@@ -508,7 +509,8 @@ namespace Durin::VulkanRHI
 				auto& Coordinator = Device.GetSubmissionCoordinator();
 				const auto Last = Coordinator.EnqueueContext(Context);
 				const auto Pending = Queue.GetPendingSubmissionCount();
-				Coordinator.SubmitPendingContexts();
+				Context.GetHighestLevelContext().RHISubmitCommands();
+				Queue.WaitForSubmission();
 				bPassed &= Queue.GetPendingSubmissionCount() == Pending + 2;
 				bPassed &= FRHIGPUSyncPointBackend::GetPoint(Last).Value > FRHIGPUSyncPointBackend::GetPoint(Queued).Value;
 				// Each reservation is independently waitable.
@@ -526,121 +528,6 @@ namespace Durin::VulkanRHI
 	{
 		Context.GetCommandBuffer();
 		return Context.GetRecordingSyncPoint();
-	}
-
-	auto TestVulkanSealedPressure() -> FVulkanSealedPressureTestResult
-	{
-		CheckRHIExecutionThread();
-		auto& RHI = FVulkanDynamicRHI::Get();
-		auto& Device = *GetTestDevice(RHI);
-		auto& Coordinator = Device.GetSubmissionCoordinator();
-		auto& Queue = *Device.GetGraphicsQueue();
-		auto& Context = *Device.GetImmediateContext();
-		FVulkanSealedPressureTestResult Result;
-		{
-			auto Gap = Context.Finalize();
-			const auto Prefix = Coordinator.EnqueueContext(Context);
-			FVulkanTransferArena Arena(Device, {
-				.AllocationClass = EVulkanAllocationClassCandidate::DynamicUpload,
-				.PageSize = 256, .MaxPageCount = 1, .DebugName = "SealedPressurePage",
-				.MaxCapacity = 256, .BindingUsage = EBufferUsageFlags::UniformBuffer});
-			auto Allocation = Arena.Acquire(256, 256, GetRecordingSyncPoint(Context));
-			require(Allocation.Range);
-			auto Owner = Allocation.Range.GetAllocationOwner();
-			auto* Buffer = Allocation.Range.GetBuffer();
-			std::weak_ptr<void> Weak = Owner;
-			Context.RetainAllocation(Owner);
-			Allocation.Range.Retire();
-			const auto Target = Coordinator.EnqueueContext(Context);
-			const auto Unrelated = Coordinator.EnqueueContext(Context);
-			const auto Active = GetRecordingSyncPoint(Context);
-			Owner.reset();
-			const auto Pressure = Arena.Acquire(256, 256, Active);
-			require(!Pressure.Range && Pressure.WaitOwner.lock() == Weak.lock()
-				&& Pressure.WaitSyncPoint == Target);
-			const auto Before = Queue.GetLastSubmittedTimelineSemaphoreValue();
-			Result.bOnlyRequiredPrefixSubmitted = Coordinator.TrySubmitPending(Target)
-				&& Prefix.GetState() == ERHIGPUSubmissionState::Submitted
-				&& Target.GetState() == ERHIGPUSubmissionState::Submitted
-				&& Unrelated.GetState() == ERHIGPUSubmissionState::Pending
-				&& Active.GetState() == ERHIGPUSubmissionState::Pending && Context.HasPendingCommands();
-			Result.bUnqueuedRecordingPreserved = Gap->GetSyncPoint().GetState() == ERHIGPUSubmissionState::Pending
-				&& FRHIGPUSyncPointBackend::GetPoint(Gap->GetSyncPoint()).Value == 0
-				&& FRHIGPUSyncPointBackend::GetPoint(Prefix).Value == Before + 1
-				&& FRHIGPUSyncPointBackend::GetPoint(Target).Value == Before + 2;
-			Gap.reset();
-			Result.bLeaseReleasedAfterWait = !Weak.expired();
-			Coordinator.WaitForUpload(Target);
-			auto Reused = Arena.Acquire(256, 256, Active);
-			Result.bLeaseReleasedAfterWait &= Weak.expired() && Target.GetState() == ERHIGPUSubmissionState::Complete
-				&& Reused.Range && Reused.Range.GetBuffer() == Buffer && Arena.GetCapacity() == 256;
-			Coordinator.DiscardPending();
-			Context.Finalize().reset();
-		}
-		{
-			auto Owner = std::make_shared<int>(42);
-			Context.RetainAllocation(Owner);
-			const auto Sealed = Coordinator.EnqueueContext(Context);
-			Context.RetainAllocation(Owner);
-			const auto Active = GetRecordingSyncPoint(Context);
-			Result.bActiveUsePreserved = !Coordinator.TrySubmitPending(Active)
-				&& Sealed.GetState() == ERHIGPUSubmissionState::Pending
-				&& Active.GetState() == ERHIGPUSubmissionState::Pending && Context.HasPendingCommands();
-			Context.Finalize().reset();
-			Coordinator.DiscardPending();
-		}
-
-		return Result;
-	}
-
-	auto TestVulkanSealedPressureDependency() -> bool
-	{
-		CheckRHIExecutionThread();
-		auto& RHI = FVulkanDynamicRHI::Get();
-		auto& Device = *GetTestDevice(RHI);
-		auto& Coordinator = Device.GetSubmissionCoordinator();
-		require(Device.GetComputeQueue());
-		auto& Producer = *Device.GetQueueContext(Device.GetComputeQueue()->GetId());
-		auto& Consumer = *Device.GetImmediateContext();
-		const auto RecordDependency = [&] {
-			auto Edge = FVulkanTransition::Create(Device, {ERHIPipeline::AsyncCompute, ERHIPipeline::Graphics, {}});
-			require(Edge);
-			const auto Point = GetRecordingSyncPoint(Producer);
-			static_cast<IRHICommandContext&>(Producer).RHIBeginTransition(Edge);
-			auto& Commands = static_cast<IRHICommandContext&>(Consumer);
-			Commands.RHIBeginGPUSubmission({Consumer.GetQueue()->GetId()});
-			Commands.RHIEndTransition(Edge);
-			return Point;
-		};
-		const auto Dependency = RecordDependency();
-		auto Owner = std::make_shared<int>(42);
-		std::weak_ptr<void> Weak = Owner;
-		Consumer.RetainAllocation(Owner);
-		auto& Commands = static_cast<IRHICommandContext&>(Consumer);
-		const auto Target = FRHIGPUSyncPoint::Create();
-		Commands.RHIEndGPUSubmission(Target);
-		Owner.reset();
-		bool bPassed = !Coordinator.TrySubmitPending(Target)
-			&& Dependency.GetState() == ERHIGPUSubmissionState::Pending
-			&& Target.GetState() == ERHIGPUSubmissionState::Pending && Producer.HasPendingCommands();
-		Coordinator.EnqueueContext(Producer);
-		// An unrelated suffix depends on a still-open compute recording.
-		const auto Open = RecordDependency();
-		const auto Suffix = FRHIGPUSyncPoint::Create();
-		Commands.RHIEndGPUSubmission(Suffix);
-		bPassed &= Coordinator.TrySubmitPending(Target)
-			&& Suffix.GetState() == ERHIGPUSubmissionState::Pending
-			&& Open.GetState() == ERHIGPUSubmissionState::Pending
-			&& Dependency.GetState() == ERHIGPUSubmissionState::Submitted
-			&& Target.GetState() == ERHIGPUSubmissionState::Submitted;
-		Coordinator.WaitForUpload(Target);
-		// The producer does not own the allocation; wait for its completion separately.
-		bPassed &= Device.GetComputeQueue()->WaitForSyncPoint(Dependency,
-			1'000'000'000) == ERHIGPUWaitResult::Complete;
-		Coordinator.DiscardPending();
-		Producer.Finalize().reset();
-		return bPassed && Weak.expired() && Target.GetState() == ERHIGPUSubmissionState::Complete
-			&& Suffix.GetState() == ERHIGPUSubmissionState::Canceled && Open.GetState() == ERHIGPUSubmissionState::Canceled;
 	}
 
 	auto GetLastVulkanSyncPointForTesting() -> FRHIGPUSyncPointRef
@@ -662,12 +549,7 @@ namespace Durin::VulkanRHI
 			FVulkanQueue Queue(&Graphics.GetDevice(), Graphics.GetFamilyIndex(), Graphics.GetIndex(), Graphics.GetId());
 			const auto Signal = Queue.CreateSyncPoint();
 			const auto Alias = Queue.CreateSyncPoint();
-			// Simulate an interrupt failure between preflight and dispatch.
-			// Neither the failed queue nor the untouched tail may reach the driver.
-			std::vector<std::unique_ptr<FVulkanPayload>> Batch;
-			Batch.push_back(std::make_unique<FVulkanPayload>(Queue, Queue.CreateSyncPoint()));
-			const auto Tail = Graphics.CreateSyncPoint();
-			Batch.push_back(std::make_unique<FVulkanPayload>(Graphics, Tail));
+			const auto Pending = Queue.CreateSyncPoint();
 			if (!Queue.Timeline.MarkSubmittedInOrder(Signal, 1, std::array{Alias})) return false;
 			// Matching physical coordinates must not confer ownership of a foreign reservation.
 			if (Graphics.WaitForSyncPoint(Signal, 0) != ERHIGPUWaitResult::Invalid) return false;
@@ -681,14 +563,8 @@ namespace Durin::VulkanRHI
 				|| Queue.WaitForSyncPoint(Alias, 0) != Expected
 				|| Signal.IsRetirementEligible() || Alias.IsRetirementEligible()
 				|| Queue.GetCompletedTimelineSemaphoreValue()) return false;
-			auto& Coordinator = Graphics.GetDevice().GetSubmissionCoordinator();
-			Coordinator.DrainSubmissions();
-			bool Rejected = false;
-			try { Coordinator.Dispatch(std::move(Batch), FVulkanSubmissionCoordinator::EDispatch::Preordered); }
-			catch (const std::runtime_error&) { Rejected = true; }
-			Batch.clear();
-			if (!Rejected || Tail.GetState() != ERHIGPUSubmissionState::Canceled
-				|| FRHIGPUSyncPointBackend::GetPoint(Tail).Value) return false;
+			if (!Queue.HasFailed() || Queue.WaitForSyncPoint(Pending, 0) != Expected
+				|| FRHIGPUSyncPointBackend::GetPoint(Pending).Value) return false;
 		}
 		return true;
 	}
@@ -724,23 +600,26 @@ namespace Durin::VulkanRHI
 		if (Queue.WaitForSyncPoint(Signal, 1'000'000'000) != ERHIGPUWaitResult::Complete) return false;
 		if (!Observer.expired() || Timing->GetResult().State != ERHIGPUTimingResultState::Ready) return false;
 		const bool Reused = &Context.GetDescriptorPoolSetContainer() == Pools;
-		// A full upload page waits on its sealed recording, leaving newer work untouched.
+		// Growing the upload cache must leave sealed and active recordings untouched.
 		{
 			auto& Coordinator = Device.GetSubmissionCoordinator();
-			FVulkanTransferArena Arena(Device, {.PageSize = 256, .MaxPageCount = 1, .DebugName = "ExactUploadWait"});
+			FVulkanTransferArena Arena(Device, {.PageSize = 256, .MaxPageCount = 1, .DebugName = "UploadBurst"});
 			auto Upload = Arena.Acquire(256, 16, GetRecordingSyncPoint(Context));
-			Context.RetainAllocation(Upload.Range.GetAllocationOwner());
-			Upload.Range.Retire();
+			auto* Original = Upload.GetBuffer();
+			std::weak_ptr<void> Lease = Upload.GetAllocationOwner();
+			Context.RetainAllocation(Upload.GetAllocationOwner());
+			Upload.Retire();
 			const auto Target = Coordinator.EnqueueContext(Context);
 			const auto Suffix = Coordinator.EnqueueContext(Context);
 			const auto Active = GetRecordingSyncPoint(Context);
-			const auto Pressure = Arena.Acquire(256, 16, Active);
-			if (Pressure.WaitSyncPoint != Target) return false;
-			Coordinator.WaitForUpload(Pressure.WaitSyncPoint);
-			if (!Pressure.WaitOwner.expired() || !Target.IsComplete() || !Arena.Acquire(256, 16, Active).Range
-				|| Suffix.GetState() != ERHIGPUSubmissionState::Pending || Active.GetState() != ERHIGPUSubmissionState::Pending)
-				return false;
+			auto Extra = Arena.Acquire(256, 16, Active);
+			const bool Preserved = Extra && Extra.GetBuffer() != Original && Arena.GetCapacity() == 512
+				&& !Lease.expired() && Target.GetState() == ERHIGPUSubmissionState::Pending
+				&& Suffix.GetState() == ERHIGPUSubmissionState::Pending && Active.GetState() == ERHIGPUSubmissionState::Pending;
+			Extra = {};
 			Coordinator.DiscardPending();
+			Arena.ReclaimCompleted();
+			if (!Preserved || !Lease.expired() || Arena.GetCapacity() != 256) return false;
 		}
 
 		// Exercise repeated empty-to-nonempty transitions and append while the consumer drains.
@@ -769,7 +648,7 @@ namespace Durin::VulkanRHI
 		auto& Device = *GetTestDevice();
 		auto& Queue = *Device.GetGraphicsQueue();
 		auto& Coordinator = Device.GetSubmissionCoordinator();
-		Coordinator.SubmitPendingContexts();
+		Device.GetImmediateContext()->GetHighestLevelContext().RHISubmitCommands();
 		Queue.WaitForAll();
 		std::vector<FRHIGPUSyncPointRef> Observers;
 		bool bPassed = true;
@@ -818,7 +697,8 @@ namespace Durin::VulkanRHI
 		FVulkanDevice* Device = GetTestDevice();
 		auto& Coordinator = Device->GetSubmissionCoordinator();
 		const auto Signal = Coordinator.EnqueueContext(*Device->GetImmediateContext());
-		Coordinator.SubmitPendingContexts();
+		Device->GetImmediateContext()->GetHighestLevelContext().RHISubmitCommands();
+		Device->GetGraphicsQueue()->WaitForSubmission();
 		return FRHIGPUSyncPointBackend::GetPoint(Signal).Value;
 	}
 

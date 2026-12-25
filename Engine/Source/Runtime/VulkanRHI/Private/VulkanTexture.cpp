@@ -692,7 +692,7 @@ namespace Durin::VulkanRHI
 			Context.SubmitReadback(std::move(Readback), std::move(AsyncRequest));
 			return true;
 		}
-		Device->GetSubmissionCoordinator().SubmitPendingContexts(&Context);
+		Context.GetHighestLevelContext().RHISubmitCommands();
 		FRHIRetirementPrerequisites ReadbackUses;
 		require(ReadbackUses.Add(Readback.GetSyncPoint()));
 		Device->WaitForUses(ReadbackUses);

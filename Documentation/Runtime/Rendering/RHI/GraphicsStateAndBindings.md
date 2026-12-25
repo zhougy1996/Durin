@@ -116,7 +116,7 @@ missing bindings or partial push writes fail before submission. Resource
 retention and native push-buffer uploads remain submission work.
 
 Vulkan command contexts preserve binding state across native command-buffer
-boundaries caused by submission or allocator pressure. A new command buffer
+boundaries caused by submission. A new command buffer
 rebinds active graphics/compute pipelines, vertex streams and the index buffer,
 then restores recorded push-constant words with their original stage masks and
 latest-write order. Constant storage is bounded by device limits and stage masks;

@@ -291,8 +291,8 @@ for the required staging copy. Calls record through
 methods. Complete mip/face initialization and ImGui dirty-region batches
 transition to the consumer state after the complete batch.
 Vulkan readback records the copy and host transition, then calls
-`SubmitPendingContexts` on the Vulkan submission coordinator with the producing
-context. Hit proxy output already has transfer-read access. Thumbnail
+`RHISubmitCommands()` through the producing context and its validation
+decorator. Hit proxy output already has transfer-read access. Thumbnail
 capture publishes graphics shader read in the graph epilogue. Readback
 uses the published state at ordered replay and restores it after copying.
 The temporary readback barriers do not publish intermediate access.

@@ -22,16 +22,15 @@ namespace Durin::VulkanRHI
 		uint64 Calls = 0, Payloads = 0, Waits = 0, Covered = 0;
 		uint64 Schedules = 0, ScheduledPayloads = 0, ScheduleNs = 0;
 		uint64 Requests = 0, PeakDepth = 0, InboxNs = 0, WorkerPlans = 0;
-		uint64 Takes = 0, Detached = 0, LocalNs = 0;
 		FQueueStallSample Graphics, Compute;
-		uint64 BackpressureNs = 0, FullInbox = 0, CallsBeforeLastAdmission = 0;
+		uint64 CallsBeforeLastAdmission = 0;
 		uint64 WorkerCalls = 0, LaunchNs = 0, AcceptanceNs = 0;
 		uint64 FirstNs = 0, ComputeNs = 0, ReturnNs = 0;
 		uint64 SubmitNs = 0, BetweenNs = 0, IdleNs = 0, PublicationNs = 0, NativeWaitNs = 0;
 	};
 
 	// One graphics and at most one compute queue. Use only across drained frames.
-	// RHI callbacks never allocate. The rendering thread reads after FlushRHIThread.
+	// RHI callbacks never allocate. Read after the covered submissions finish.
 	class FVulkanSubmissionProbe final : public IVulkanSubmissionObserver
 	{
 	public:
@@ -53,11 +52,15 @@ namespace Durin::VulkanRHI
 			LastAdmission = {};
 			PlanEnd = {};
 			Invalid = false;
-			WaitBeforeLastSubmit = false;
-			SawHostWait = false;
+			FirstHostWait = FClock::time_point::max();
 		}
 
-		// Read only after the executor fence. Keep the two host clocks aligned.
+		void WaitForDriver()
+		{
+			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] { Device.GetSubmissionCoordinator().DrainSubmissions(); });
+		}
+
+		// Read only after driver acceptance. Keep the two host clocks aligned.
 		auto FirstDriverOverlap(FClock::time_point Begin, FClock::time_point End) const -> uint64
 		{
 			if (!Sample.Calls) return 0;
@@ -69,7 +72,9 @@ namespace Durin::VulkanRHI
 		auto Snapshot() const -> FSubmissionSample
 		{
 			EXPECT_FALSE(Invalid) << "Unexpected submit layout or probe capacity exceeded";
-			EXPECT_FALSE(WaitBeforeLastSubmit) << "Host wait before submission completed";
+			// Waiting for one queue may overlap another queue's driver call.
+			// The frame must already have handed off all of its requests.
+			EXPECT_GE(FirstHostWait, Sample.Requests ? LastAdmission : LastEnd);
 			EXPECT_GT(Sample.Calls, 0u);
 			EXPECT_EQ(Sample.WorkerCalls, Device.GetSubmissionCoordinator().UsesSubmissionThread() ? Sample.Calls : 0u);
 			if (Device.UseMinimalSubmits()) EXPECT_EQ(Sample.Covered, 0u);
@@ -120,9 +125,9 @@ namespace Durin::VulkanRHI
 			const auto RasterInfo = std::ranges::find(View, FRHIGPUCompletionPoint{G.Queue, RasterEnd}, &FPayload::Point);
 			ASSERT_NE(ComputeInfo, View.end());
 			ASSERT_NE(RasterInfo, View.end());
-			// Both orders take three calls. Preserve the compute launch before
-			// raster while checking its actual wait separately below.
-			EXPECT_EQ(RasterInfo->Call, 3u);
+			// Independent raster drains with the graphics head. A compute wait
+			// keeps ordered raster behind the compute submit.
+			EXPECT_EQ(RasterInfo->Call, Ordered ? 3u : 1u);
 			EXPECT_EQ(ComputeInfo->Call, 2u);
 			std::printf("[AsyncRDG.Readers] policy=%s compute_end=%llu raster_end=%llu\n", Policy,
 				static_cast<unsigned long long>(ComputeEnd), static_cast<unsigned long long>(RasterEnd));
@@ -174,21 +179,13 @@ namespace Durin::VulkanRHI
 			}
 		}
 
-		void OnInboxTake(size_t Count, FClock::time_point Taken) noexcept override
-		{
-			++Sample.Takes;
-			Sample.Detached += Count;
-			Sample.PeakDepth = std::max<uint64>(Sample.PeakDepth, Count);
-			LastTake = Taken;
-		}
-
-		void OnRequestStart(FClock::time_point Enqueued, FClock::time_point Started) noexcept override
+		void OnRequestStart(size_t Depth, FClock::time_point Enqueued, FClock::time_point Started) noexcept override
 		{
 			++Sample.Requests;
+			Sample.PeakDepth = std::max<uint64>(Sample.PeakDepth, Depth);
 			LastAdmission = Enqueued;
-			Invalid |= Enqueued > LastTake || LastTake > Started;
+			Invalid |= Enqueued > Started;
 			Sample.InboxNs += Ns(Started - Enqueued);
-			Sample.LocalNs += Ns(Started - LastTake);
 		}
 
 		void OnSchedule(size_t PayloadCount, FClock::time_point Begin, FClock::time_point End) noexcept override
@@ -221,7 +218,6 @@ namespace Durin::VulkanRHI
 			if (Sample.Calls == 1) Sample.FirstNs = Elapsed;
 			else if (Queue == Device.GetGraphicsQueue()->GetId()) Sample.ReturnNs += Elapsed;
 			else Sample.ComputeNs += Elapsed;
-			WaitBeforeLastSubmit |= SawHostWait.load();
 			for (const auto& Info : Infos)
 			{
 				if (Sample.Payloads == Payloads.size())
@@ -255,13 +251,9 @@ namespace Durin::VulkanRHI
 
 		void OnWait(EWait Kind, FClock::time_point Begin, FClock::time_point End) noexcept override
 		{
-			if (Kind != EWait::Acceptance && Kind != EWait::Backpressure) SawHostWait = true;
+			if (Kind != EWait::Acceptance) FirstHostWait = std::min(FirstHostWait, Begin);
 			switch (Kind)
 			{
-			case EWait::Backpressure:
-				++Sample.FullInbox;
-				Sample.BackpressureNs += Ns(End - Begin);
-				break;
 			case EWait::Acceptance: Sample.AcceptanceNs += Ns(End - Begin); break;
 			case EWait::DeviceIdle: Sample.IdleNs += Ns(End - Begin); break;
 			case EWait::Publication: Sample.PublicationNs += Ns(End - Begin); break;
@@ -274,8 +266,8 @@ namespace Durin::VulkanRHI
 		std::array<FPayload, 32> Payloads{};
 		std::array<FClock::time_point, 32> Returns{};
 		std::array<FClock::time_point, 2> ParkedAt{};
-		FClock::time_point FirstDriverEntry{}, PlanEnd{}, LastEnd{}, LastAdmission{}, LastTake{};
-		bool Invalid = false, WaitBeforeLastSubmit = false;
-		std::atomic<bool> SawHostWait{false};
+		FClock::time_point FirstDriverEntry{}, PlanEnd{}, LastEnd{}, LastAdmission{};
+		FClock::time_point FirstHostWait = FClock::time_point::max();
+		bool Invalid = false;
 	};
 }

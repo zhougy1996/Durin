@@ -17,11 +17,6 @@ namespace Durin
 	static FRHIReleaseResourcesDelegate RHIReleaseResourcesDelegate;
 	static std::atomic<bool> GSampleGPUTiming{!DURIN_BUILD_SHIPPING};
 
-	auto RHIGetRetirementStats() -> FRHIRetirementStats
-	{
-		return RHIThreadOwner ? RHIThreadOwner->GetRetirementStats() : FRHIRetirementStats{};
-	}
-
 	auto IsRHIGPUTimingSamplingEnabled() -> bool
 	{
 		return GSampleGPUTiming.load(std::memory_order_relaxed);

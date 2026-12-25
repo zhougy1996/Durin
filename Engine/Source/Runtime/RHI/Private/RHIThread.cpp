@@ -34,7 +34,6 @@ namespace Durin
 		// Native retirement stays FIFO. A backend may release the encoder
 		// for another replay before its retirement command is publishable.
 		Tasks::FTask PublicationTail;
-		Tasks::FTask LastReplay;
 		Tasks::FTask LastClose;
 		uint64 LastSubmittedSerial = 0;
 		uint64 CompletedSerial = 0;
@@ -42,7 +41,6 @@ namespace Durin
 		uint64 OutstandingBatchCount = 0;
 		uint64 OutstandingPayloadBytes = 0;
 		uint64 ActivePayloadGrowth = 0;
-		FRHIRetirementStats Retirement;
 		uint64 PeakOutstandingEntryCount = 0;
 		uint64 PeakOutstandingBatchCount = 0;
 		uint64 PeakOutstandingPayloadBytes = 0;
@@ -223,37 +221,6 @@ namespace Durin
 		return Serial;
 	}
 
-	void FRHIThread::TrackAcceptance()
-	{
-		std::lock_guard Lock(State->Mutex);
-		auto& Stats = State->Retirement;
-		++Stats.Pending;
-		Stats.PeakPending = std::max(Stats.Pending, Stats.PeakPending);
-	}
-
-	void FRHIThread::RetireAcceptance(uint64 LatencyNs)
-	{
-		std::lock_guard Lock(State->Mutex);
-		auto& Stats = State->Retirement;
-		check(Stats.Pending);
-		--Stats.Pending;
-		++Stats.Retired;
-		Stats.TotalLatencyNs += LatencyNs;
-		Stats.MaxLatencyNs = std::max(Stats.MaxLatencyNs, LatencyNs);
-	}
-
-	auto FRHIThread::GetRetirementStats() const -> FRHIRetirementStats
-	{
-		std::lock_guard Lock(State->Mutex);
-		return State->Retirement;
-	}
-
-	auto FRHIThread::CaptureLastReplay() const -> Tasks::FTask
-	{
-		std::lock_guard Lock(State->Mutex);
-		return State->LastReplay;
-	}
-
 	auto FRHIThread::CaptureLastClose() const -> Tasks::FTask
 	{
 		std::lock_guard Lock(State->Mutex);
@@ -265,13 +232,11 @@ namespace Durin
 		return EnqueueAfter(std::move(Work), {}, Tasks::FTaskEvent("RHI.QueueClosed"));
 	}
 
-	auto FRHIThread::EnqueueAfter(FRHIThreadWork&& Work, const Tasks::FTask& Ready, Tasks::FTaskEvent Closed,
-		Tasks::FTask Replay) -> uint64
+	auto FRHIThread::EnqueueAfter(FRHIThreadWork&& Work, const Tasks::FTask& Ready, Tasks::FTaskEvent Closed) -> uint64
 	{
 		std::lock_guard Lock(State->Mutex);
 		const auto Serial = State->AdmitLocked(Work);
 		State->LastClose = Closed;
-		State->LastReplay = Replay.IsValid() ? std::move(Replay) : State->LastClose;
 		auto Command = [Owner = State.get(), Serial, Closed = std::move(Closed), Entry = std::move(Work)]() mutable {
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.Execute");

@@ -101,12 +101,68 @@ namespace Durin::VulkanRHI
 		}
 	};
 
+	void FVulkanQueue::ReportDepth(size_t Depth, bool Abandon)
+	{
+		if (Depth == ReportedDepth) return;
+		using EStall = IVulkanSubmissionObserver::EStall;
+		const auto Event = Depth ? (ReportedDepth ? EStall::Grow : EStall::Park)
+			: (Abandon ? EStall::Abandon : EStall::Wake);
+		ReportedDepth = Depth;
+		DURIN_RENDER_TRACE(RHISubmission, RenderTracing::NativeQueueDepth(Id.Index, Depth, Abandon));
+		if (auto* Observer = Device->GetSubmissionObserver())
+			Observer->OnQueueStall(Id, Event, Depth, IVulkanSubmissionObserver::FClock::now());
+	}
+
+	void FVulkanQueue::CollectReady(std::vector<std::unique_ptr<FVulkanPayload>>& Batch)
+	{
+		// Only earlier signals in this queue's current group can satisfy a
+		// pending wait. Other queues must have published native acceptance.
+		std::unordered_set<const FRHIGPUSyncPoint*> Signals;
+		while (!PendingSubmission.empty())
+		{
+			auto& Payload = PendingSubmission.front();
+			for (; NextWait < Payload->CompletionWaits.size(); ++NextWait)
+			{
+				const auto& Wait = Payload->CompletionWaits[NextWait];
+				auto* Producer = Device->FindQueue(FRHIGPUSyncPointBackend::GetPoint(Wait).Queue);
+				if (!Producer || !Producer->Owns(Wait))
+					throw std::runtime_error("Vulkan queue dependency has foreign completion authority.");
+				const auto State = Wait.GetState();
+				if (State == ERHIGPUSubmissionState::Pending)
+				{
+					if (Producer != this) return;
+					if (!Signals.contains(Wait.GetReference()))
+					{
+						if (!Batch.empty()) return;
+						throw std::runtime_error("Vulkan queue cannot wait on a later or missing local signal.");
+					}
+				}
+				else if (State != ERHIGPUSubmissionState::Submitted && State != ERHIGPUSubmissionState::Complete)
+					throw std::runtime_error("Vulkan queue dependency cannot complete successfully.");
+				ReportDepth(0);
+			}
+
+			auto AddSignal = [&](const FRHIGPUSyncPointRef& Signal) {
+				if (!Owns(Signal) || Signal.GetState() != ERHIGPUSubmissionState::Pending
+					|| FRHIGPUSyncPointBackend::GetPoint(Signal).Value || !Signals.insert(Signal.GetReference()).second)
+					throw std::runtime_error("Vulkan submission requires distinct unassigned queue signals.");
+			};
+			AddSignal(Payload->SyncPoint);
+			for (const auto& Alias : Payload->SyncPoints) AddSignal(Alias);
+			Batch.push_back(std::move(Payload));
+			PendingSubmission.pop_front();
+			NextWait = 0;
+			// Fence fallback requires a separate native submit for each payload.
+			if (!TimelineSemaphore) break;
+		}
+	}
+
 	auto FVulkanQueue::SubmitPayloads(std::span<std::unique_ptr<FVulkanPayload>> Payloads) -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.SubmitPayloads");
 		check(IsInRHIExecutionThread() || FVulkanSubmissionCoordinator::IsSubmissionThread(*Device));
 		check(!Payloads.empty());
-		// The interrupt thread can close admission after preflight.
+		// The interrupt thread can close admission after queue-head collection.
 		if (bFailed) throw std::runtime_error("Vulkan queue failed before native submission.");
 		std::vector<FVulkanSubmitInfoStorage> SubmitInfoStorages;
 		SubmitInfoStorages.reserve(Payloads.size());
@@ -219,10 +275,15 @@ namespace Durin::VulkanRHI
 					require(Timeline.MarkSubmittedInOrder(Tail.SyncPoint, Tail.TimelineSemaphoreValue, Additional));
 				}
 				LastAssignedSyncPoint = Payloads.back()->SyncPoint;
-				LastSubmittedValue = Payloads.back()->TimelineSemaphoreValue;
 			}
 		}
-		return PendingInterrupt.Enqueue(Payloads) && !bFailed;
+		// Once the watermark is visible, even a native-only waiter can
+		// consume the corresponding payload without a second handoff.
+		const auto Value = Payloads.back()->TimelineSemaphoreValue;
+		const bool Wake = PendingInterrupt.Enqueue(Payloads);
+		if (bFailed) return false;
+		LastSubmittedValue = Value;
+		return Wake;
 	}
 
 	auto FVulkanQueue::GetHandle() const -> vk::Queue
@@ -420,8 +481,8 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		if (!Timeline.Owns(SyncPoint)) return ERHIGPUWaitResult::Invalid;
 		// A finite wait cannot spend an unbounded interval joining the driver.
-		if (TimeoutNanoseconds == UINT64_MAX && SyncPoint.GetState() == ERHIGPUSubmissionState::Pending)
-			Device->DrainSubmissions();
+		if (TimeoutNanoseconds == UINT64_MAX)
+			Device->GetSubmissionCoordinator().WaitForSubmission(*this, SyncPoint);
 		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("queue={} token={}",
 			FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue.Index,
 			FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value));
@@ -458,15 +519,21 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	auto FVulkanQueue::WaitForAll() -> void
+	void FVulkanQueue::WaitForSubmission()
 	{
-		Device->DrainSubmissions();
-		if (Device->UsesInterruptThread()) WaitForPublication(LastSubmittedValue.load(), UINT64_MAX);
-		else if (!bFailed && PendingInterrupt.Peek())
-		{
-			const auto Signal = LastAssignedSyncPoint;
-			require(WaitForSyncPoint(Signal, UINT64_MAX) == ERHIGPUWaitResult::Complete);
-		}
+		CheckRHIExecutionThread();
+		if (!LastEnqueued) return;
+		Device->GetSubmissionCoordinator().WaitForSubmission(*this, LastEnqueued);
+		if (bFailed) throw std::runtime_error("Cannot present on a failed Vulkan queue.");
+	}
+
+	void FVulkanQueue::WaitForAll()
+	{
+		CheckRHIExecutionThread();
+		if (!LastEnqueued || bFailed) return;
+		const auto Tail = LastEnqueued;
+		const auto Result = WaitForSyncPoint(Tail, UINT64_MAX);
+		require(Result == ERHIGPUWaitResult::Complete || bFailed);
 	}
 
 	auto FVulkanQueue::GetPendingSubmissionCount() const -> uint64

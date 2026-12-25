@@ -19,6 +19,7 @@ namespace Durin::VulkanRHI
 		EVulkanAllocationClassCandidate AllocationClass =
 			EVulkanAllocationClassCandidate::TransferUpload;
 		uint64 PageSize = 0;
+		// Transfer uploads may burst above this cache size. Other arenas enforce it.
 		uint32 MaxPageCount = 0;
 		const char* DebugName = nullptr;
 		// Dynamic binding pools include normal and oversize pages in this hard cap.
@@ -65,14 +66,7 @@ namespace Durin::VulkanRHI
 		bool bOversize = false;
 	};
 
-	struct FVulkanTransferAcquireResult
-	{
-		FVulkanTransferRange Range;
-		FRHIGPUSyncPointRef WaitSyncPoint;
-		std::weak_ptr<void> WaitOwner;
-	};
-
-	// Owns bounded mapped pages; range reuse follows CPU and payload lease release.
+	// Owns mapped pages; range reuse follows CPU and payload lease release.
 	class VULKANRHI_API FVulkanTransferArena
 	{
 	public:
@@ -84,11 +78,10 @@ namespace Durin::VulkanRHI
 			-> FVulkanTransferArena& = delete;
 
 		auto Acquire(uint64 Size, uint64 Alignment,
-			const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferAcquireResult;
+			const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferRange;
 		auto AcquireSynchronousReadback(uint64 Size, uint64 Alignment,
 			const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferRange;
 		auto ReclaimCompleted() -> void;
-		auto MarkUsed(const std::shared_ptr<void>& Owner, const FRHIGPUSyncPointRef& SyncPoint) -> void;
 		auto GetConfig() const -> const FVulkanTransferArenaConfig&
 		{
 			return Config;
@@ -107,9 +100,7 @@ namespace Durin::VulkanRHI
 		{
 			uint64 Offset = 0;
 			uint64 Size = 0;
-			FRHIGPUSyncPointRef SyncPoint;
 			std::weak_ptr<void> AllocationOwner;
-			uint64 RetirementOrder = 0;
 		};
 		struct FPage
 		{
@@ -120,13 +111,18 @@ namespace Durin::VulkanRHI
 			bool bHasServedAllocation = false;
 			std::vector<FFreeRange> FreeRanges;
 			std::vector<FRetiredRange> RetiredRanges;
+
+			bool IsFree() const
+			{
+				return RetiredRanges.empty() && FreeRanges.size() == 1 && FreeRanges.front().Size == Size;
+			}
 		};
+		auto ReclaimRanges() -> void;
 		auto AllocateDedicatedRange(uint64 Size, uint64 Alignment,
 			const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferRange;
 		auto CreatePage(uint64 Size, bool bOversize, FRHIQueueId Queue) -> FPage*;
 		auto TryAllocateFromPage(FPage& Page, uint64 Size, uint64 Alignment,
 			const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferRange;
-		auto GetOldestRetiredRange(uint64 RequiredSize = 0, FRHIQueueId Queue = {}) const -> const FRetiredRange*;
 		auto Cancel(FVulkanTransferRange& Range) -> void;
 		auto Retire(FVulkanTransferRange& Range) -> void;
 		auto InsertFreeRange(FPage& Page, FFreeRange Range) -> void;
@@ -136,6 +132,5 @@ namespace Durin::VulkanRHI
 		FVulkanTransferArenaConfig Config;
 		std::vector<std::unique_ptr<FPage>> Pages;
 		std::vector<std::unique_ptr<FPage>> OversizePages;
-		uint64 NextRetirementOrder = 1;
 	};
 }

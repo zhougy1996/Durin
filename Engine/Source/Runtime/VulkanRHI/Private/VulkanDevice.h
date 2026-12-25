@@ -194,7 +194,7 @@ namespace Durin::VulkanRHI
 
 		auto SetupPresentQueue(vk::SurfaceKHR InSurface) -> bool;
 
-		VULKANRHI_API auto WaitUtilIdle() const -> void;
+		VULKANRHI_API auto WaitUntilIdle() const -> void;
 
 		VULKANRHI_API auto GetHandle() const -> vk::Device;
 		auto GetRHI() const -> FVulkanDynamicRHI& { return *RHI; }
@@ -232,7 +232,6 @@ namespace Durin::VulkanRHI
 		auto GetPhysicalQueues() const -> std::span<FVulkanQueue* const> { return PhysicalQueues; }
 		bool UsesInterruptThread() const { return InterruptThread != nullptr; }
 		void KickInterruptThread();
-		void DrainSubmissions() const;
 		VULKANRHI_API auto PollQueues() const -> void;
 		auto WaitForUses(const FRHIRetirementPrerequisites& Uses) const -> void;
 		VULKANRHI_API void SetSubmissionObserver(IVulkanSubmissionObserver* InObserver);

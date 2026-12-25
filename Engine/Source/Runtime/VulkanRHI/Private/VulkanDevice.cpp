@@ -518,16 +518,14 @@ namespace Durin::VulkanRHI
 		SubmissionObserver = InObserver;
 	}
 
-	auto FVulkanDevice::WaitUtilIdle() const -> void
+	auto FVulkanDevice::WaitUntilIdle() const -> void
 	{
 		CheckRHIExecutionThread();
-		DrainSubmissions();
 		auto* Observer = GetSubmissionObserver();
 		using FClock = IVulkanSubmissionObserver::FClock;
 		const auto Begin = Observer ? FClock::now() : FClock::time_point{};
-		Device.waitIdle();
-		if (Observer) Observer->OnWait(IVulkanSubmissionObserver::EWait::DeviceIdle, Begin, FClock::now());
 		for (auto* Queue : PhysicalQueues) Queue->WaitForAll();
+		if (Observer) Observer->OnWait(IVulkanSubmissionObserver::EWait::DeviceIdle, Begin, FClock::now());
 		if (SubmissionCoordinator && std::ranges::none_of(PhysicalQueues, &FVulkanQueue::HasFailed))
 			SubmissionCoordinator->WaitForEndOfPipe();
 	}
@@ -614,12 +612,6 @@ namespace Durin::VulkanRHI
 		return nullptr;
 	}
 
-	void FVulkanDevice::DrainSubmissions() const
-	{
-		CheckRHIExecutionThread();
-		if (SubmissionCoordinator) SubmissionCoordinator->DrainSubmissions();
-	}
-
 	void FVulkanDevice::KickInterruptThread()
 	{
 		if (InterruptThread) InterruptThread->Kick();
@@ -654,14 +646,16 @@ namespace Durin::VulkanRHI
 		}
 		try
 		{
-			WaitUtilIdle();
+			// Teardown also covers WSI operations and quarantined native work.
+			if (SubmissionCoordinator) SubmissionCoordinator->StopThread();
+			Device.waitIdle();
+			WaitUntilIdle();
 		}
 		catch (const vk::SystemError& Error)
 		{
 			if (Error.code().value() != static_cast<int>(vk::Result::eErrorDeviceLost)) throw;
 			for (auto* Queue : PhysicalQueues) Queue->FailSubmission(true);
 		}
-		if (SubmissionCoordinator) SubmissionCoordinator->StopThread();
 		InterruptThread.reset();
 		// Sealed recordings still refer to context command pools. Detach them before
 		// terminal timeline teardown and before destroying those pools.

@@ -667,13 +667,11 @@ namespace Durin
 				Commands.Draw({.VertexCount = 6});
 				Commands.EndRenderPass();
 				Commands.EndGPUSubmission();
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
-					ERHISubmitFlags::SubmitToGPU);
-				ASSERT_EQ(GDynamicRHI->RHIWaitForCompletion(
-					Signal, 1'000'000'000), ERHIGPUWaitResult::Complete);
+				// The synchronous copy follows the draw on the graphics queue.
 				FByteBuffer Pixels;
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(
 					Commands, Color.GetReference(), 0, 0, Pixels));
+				ASSERT_TRUE(Signal.IsComplete());
 				ASSERT_EQ(Pixels.size(), 4u * 4u * 4u);
 				for (size_t Y = 0; Y < 4; ++Y)
 				for (size_t X = 0; X < 4; ++X)
