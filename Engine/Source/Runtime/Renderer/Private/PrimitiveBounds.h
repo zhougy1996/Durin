@@ -38,6 +38,5 @@ namespace Durin
 		uint8 bHasStableDepth : 1 = false;
 		uint8 bRenderInMainPass : 1 = false;
 		uint8 bCastShadow : 1 = false;
-		uint8 bHasStaticMeshes : 1 = false;
 	};
 }

@@ -359,6 +359,8 @@ TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestD
 			struct FDynamicGrid final : FStaticMeshSceneProxy
 			{
 				using FStaticMeshSceneProxy::FStaticMeshSceneProxy;
+				Durin::FPrimitiveViewRelevance GetViewRelevance(const Durin::FSceneView& View) const override
+				{ return FPrimitiveSceneProxy::GetViewRelevance(View); }
 				void DrawStaticElements(FStaticPrimitiveDrawInterface*) const override {}
 			};
 			auto* Data = Mesh ? Mesh : Grid.get();

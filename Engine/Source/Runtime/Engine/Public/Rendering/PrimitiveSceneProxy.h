@@ -12,6 +12,7 @@
 
 namespace Durin
 {
+	struct FSceneView;
 	class FMaterialRenderProxy;
 	struct FMeshCollectionContext;
 	class FStaticPrimitiveDrawInterface;
@@ -49,6 +50,12 @@ namespace Durin
 		// Optional value snapshot for threshold-based LOD preparation. Capture and
 		// collection belong to one render command, without intervening scene mutation.
 		virtual auto CaptureLODSelection_RenderThread() const -> std::optional<FMeshLODSelectionSnapshot> { return {}; }
+		// Called concurrently for different views. Read only immutable proxy and view facts.
+		virtual auto GetViewRelevance(const FSceneView&) const -> FPrimitiveViewRelevance
+		{
+			return {.bDrawRelevance = RenderParticipation.bRenderInMainPass, .bDynamicRelevance = true,
+				.bRenderInMainPass = RenderParticipation.bRenderInMainPass, .bShadowRelevance = RenderParticipation.bCastShadow};
+		}
 		virtual auto DrawStaticElements(FStaticPrimitiveDrawInterface*) const -> void {}
 		// Called on the rendering thread; an empty default emits no geometry.
 		virtual auto CollectMeshBatches(

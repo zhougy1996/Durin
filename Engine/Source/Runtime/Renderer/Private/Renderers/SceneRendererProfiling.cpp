@@ -25,10 +25,10 @@ namespace Durin
 		TRendererSampleChannel<FGraphStatisticsSample> SceneGraphStatistics;
 	}
 
-	void FSceneColorTiming::SetupDeferred()
+	void FSceneColorTiming::Setup(bool bDeferred)
 	{
 		SceneSink = RendererSamples::SceneColor.Get();
-		LightingSink = RendererSamples::DeferredDirectional.Get();
+		LightingSink = bDeferred ? RendererSamples::DeferredDirectional.Get() : nullptr;
 		const bool bSample = (SceneSink || LightingSink) && ShouldSampleRHIGPUTiming();
 		SceneQuery = bSample && SceneSink ? GDynamicRHI->RHICreateGPUTimingQuery() : FGPUTimingQueryRHIRef{};
 		LightingQuery = bSample && LightingSink ? GDynamicRHI->RHICreateGPUTimingQuery() : FGPUTimingQueryRHIRef{};

@@ -225,7 +225,7 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 		Reads->InspectView = [&](const FViewInfo& Snapshot) {
 			LodDraws.fill(0);
 			for (const auto& Item : Snapshot.Logical.Visibility.PrimitiveViewRelevanceMap)
-				if (Item.bStaticRelevance && Item.ViewFact.LOD && Item.ViewFact.LOD->Selected < LodDraws.size())
+				if (Item.Flags.bStaticRelevance && Item.ViewFact.LOD && Item.ViewFact.LOD->Selected < LodDraws.size())
 					++LodDraws[Item.ViewFact.LOD->Selected];
 		};
 		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, nullptr, Reads);

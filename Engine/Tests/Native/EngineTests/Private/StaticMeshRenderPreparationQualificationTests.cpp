@@ -48,6 +48,8 @@ TEST(FStaticMeshRenderPreparationQualificationTests, SelectsCachedCommandsAcross
 	struct FDynamicProxy final : FStaticMeshSceneProxy
 	{
 		using FStaticMeshSceneProxy::FStaticMeshSceneProxy;
+		auto GetViewRelevance(const FSceneView& View) const -> FPrimitiveViewRelevance override
+		{ return FPrimitiveSceneProxy::GetViewRelevance(View); }
 		void DrawStaticElements(FStaticPrimitiveDrawInterface*) const override {}
 	};
 	std::array<std::unique_ptr<FStaticMeshRenderData>, ViewCenters.size()> Meshes;
@@ -81,6 +83,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests, SelectsCachedCommandsAcross
 			ASSERT_TRUE(Target);
 			FSceneViewRenderOptions Options;
 			Options.bEnableDynamicInstancing = false;
+			Options.bEnableInstanceRanges = false;
 			Options.bEnableGPUCulling = false;
 			std::array<FSceneViewInitOptions, ViewCenters.size()> Views;
 			for (size_t Index = 0; Index < Views.size(); ++Index)

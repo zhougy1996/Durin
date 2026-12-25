@@ -18,6 +18,7 @@ namespace Durin
 	struct FInstanceCullingTelemetry;
 	struct FMeshDrawCommandStateCache;
 	struct FSceneView;
+	struct FSceneViewRenderOptions;
 
 	struct FInstanceCullingAdmissionDiagnostics
 	{
@@ -40,9 +41,12 @@ namespace Durin
 		static constexpr size_t MaximumCandidates = 65'536;
 		static constexpr size_t MaximumGeneratedBytes = 4 * 1024 * 1024;
 		RENDERER_API FInstanceCullingContext(std::shared_ptr<const FInstanceCullingView> InView, RendererPrivate::EMeshPipelinePass InPass, FInstanceCullingManager& InManager);
+		// Common pass setup, including direct-only submissions without a GPU context.
+		static auto PrepareSubmission(RendererPrivate::FParallelMeshDrawCommandPass& Draws,
+			const FGPUSceneDynamicContext* Submission, bool bMerge, uint32 InstanceCount) -> bool;
 		// Setup borrows the sources. The submission keeps their GPUScene ranges alive through graph registration.
 		RENDERER_API auto SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& VisibleMeshDrawCommands, std::span<const RendererPrivate::FMeshDrawInstance> Sources,
-			const FGPUSceneDynamicContext* Submission, FInstanceCullingAdmissionDiagnostics* Diagnostics = nullptr, bool bMerge = false, size_t Budget = MaximumGeneratedBytes) -> bool;
+			const FGPUSceneDynamicContext* Submission, FInstanceCullingAdmissionDiagnostics* Diagnostics = nullptr, bool bMerge = true, size_t Budget = MaximumGeneratedBytes) -> bool;
 		RENDERER_API auto SubmitDrawCommands(std::span<const RendererPrivate::FVisibleMeshDrawCommand> VisibleMeshDrawCommands,
 			const RendererPrivate::FGraphicsMinimalPipelineStateSet& Pipelines, const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs, uint32 StartIndex, uint32 NumMeshDrawCommands, FRHICommandList& Commands, FMeshDrawCommandStateCache* Cache = nullptr, RendererPrivate::FMeshDrawCommandPassStats* Statistics = nullptr) const -> RendererPrivate::FMeshDrawCommandPassResult;
 		auto HasIndirectArgs(uint32 Draw) const -> bool
@@ -94,6 +98,7 @@ namespace Durin
 
 	private:
 		friend class FInstanceCullingContext;
+		friend struct FInstanceCullingSetup;
 		friend class FInstanceCullingManager;
 		struct FState;
 		std::unique_ptr<FState> State;
@@ -103,7 +108,7 @@ namespace Durin
 	class FInstanceCullingManager
 	{
 	public:
-		RENDERER_API FInstanceCullingManager(FRDGBuilder& InGraph, FSceneUniformBuffer& InSceneUniforms, const FInstanceCullingResources& InResources);
+		RENDERER_API FInstanceCullingManager(FRDGBuilder& InGraph, FSceneUniformBuffer& InSceneUniforms, FInstanceCullingResources& InResources);
 		RENDERER_API auto RegisterView(const FSceneView& View, std::optional<FViewFrustum> Frustum = {}) -> uint32;
 		RENDERER_API auto CreateContext(uint32 ViewId, RendererPrivate::EMeshPipelinePass Pass, bool bCullInstances = true) -> std::shared_ptr<FInstanceCullingContext>;
 		RENDERER_API auto AddBatch(FMeshDrawCommandPassSet& Passes, RendererPrivate::EMeshPipelinePass Pass, FInstanceCullingTelemetry& Telemetry, FInstanceCullingDrawParams& Output,
@@ -113,6 +118,7 @@ namespace Durin
 
 	private:
 		friend class FInstanceCullingContext;
+		friend struct FInstanceCullingSetup;
 		struct FDeferredBatch
 		{
 			FInstanceCullingTelemetry* Telemetry;
@@ -127,7 +133,18 @@ namespace Durin
 		std::array<std::vector<FDeferredBatch>, RendererPrivate::MeshPassSlotCount> DeferredBatches;
 		uint32 MaxStorageBytes = UINT32_MAX;
 		uint32 MaxGroups = UINT32_MAX;
-		const FInstanceCullingResources& Resources;
+		FInstanceCullingResources& Resources;
 		std::vector<std::shared_ptr<const FInstanceCullingView>> Views;
+	};
+
+	// Borrowed only during family setup. Tasks capture their pass context, never this scope.
+	struct FInstanceCullingSetup
+	{
+		FInstanceCullingManager& Manager;
+		const FGPUSceneDynamicContext& Submission;
+		const FSceneViewRenderOptions& Options;
+
+		auto SetupPass(FMeshDrawCommandPassSet& Draws, RendererPrivate::EMeshPipelinePass Pass, uint32 ViewId,
+			FInstanceCullingDrawParams& Output, FInstanceCullingTelemetry& Stats, bool bObserveVisibility = false) const -> bool;
 	};
 } // namespace Durin

@@ -287,7 +287,7 @@ namespace
         const auto Span = Ready.Get(Durin::RendererPrivate::EMeshPipelinePass::GBuffer).GetMeshDrawCommands();
         Durin::RendererPrivate::FMeshCommandOneFrameArray Commands(Span.begin(), Span.end());
         return Context->SetupDrawCommands(Commands, Ready.Get(Durin::RendererPrivate::EMeshPipelinePass::GBuffer).GetInstances(),
-            Ready.GPUSceneView.Context, Diagnostics, false, Budget) ? Context : nullptr;
+            Ready.GPUSceneView.Context, Diagnostics, true, Budget) ? Context : nullptr;
     }
 }
 
@@ -450,7 +450,7 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
         ASSERT_TRUE(RendererPrivate::SetupMeshDrawCommands(SetupGraph, Ready, SceneData, bMerge, 64,
             Manager.CreateContext(Manager.RegisterView(View), PassType)));
         FInstanceCullingDrawParams DrawParams;
-        ASSERT_TRUE(Ready.UploadInstanceIds(SetupGraph, {Pass.GetPass()}, DrawParams));
+        ASSERT_TRUE(Ready.UploadInstanceIds(SetupGraph, Pass.GetPass(), DrawParams));
         EXPECT_FALSE(DrawParams.InstanceIds[DrawParams.Direct].operator->());
         const auto* Context = Pass.GetInstanceCullingContext();
         ASSERT_TRUE(Context); EXPECT_EQ(Context->GetCandidateCount(), 0u);
@@ -508,6 +508,10 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
             EXPECT_EQ(Context->GetArguments().size(), 3u);
             EXPECT_EQ(Context->GetCandidateCount(), 64u);
         }
+        auto Unmerged = Visible;
+        ASSERT_TRUE(Context->SetupDrawCommands(Unmerged, Sources, &SceneData, nullptr, false));
+        EXPECT_EQ(Unmerged.size(), 64u);
+        EXPECT_EQ(Context->GetArguments().size(), 64u);
         auto Direct = Visible;
         for (auto& Item : Direct) Item.StateBucketId = INDEX_NONE;
         ASSERT_TRUE(Context->SetupDrawCommands(Direct, Sources, &SceneData));
@@ -559,6 +563,16 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
             ASSERT_TRUE(Context->SetupDrawCommands(Draws, Sparse, &SceneData, &Diagnostics, true, 80));
             EXPECT_EQ(Diagnostics.OverflowCandidates, 4u);
             EXPECT_EQ(Context->GetLoadBalancer().GetItems().size(), 3u);
+            Draws = Pair;
+            for (auto& Source : Sparse)
+            {
+                Source.Metadata.bSupportsDynamicInstancing = false;
+                Source.Metadata.Culling = EMeshInstanceCulling::Required;
+            }
+            Draws[1].DepthBias = Draws[0].DepthBias;
+            ASSERT_TRUE(Context->SetupDrawCommands(Draws, Sparse, &SceneData));
+            EXPECT_EQ(Context->GetArguments().size(), 2u);
+            EXPECT_EQ(Draws.size(), 2u);
             Draws = Pair;
             Sparse[0].SceneData.InstanceId = 2;
             ASSERT_TRUE(Context->SetupDrawCommands(Draws, Sparse, &SceneData));

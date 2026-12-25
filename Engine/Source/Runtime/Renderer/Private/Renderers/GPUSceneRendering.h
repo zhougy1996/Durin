@@ -58,6 +58,9 @@ namespace Durin
 		}
 	};
 
+	enum class EInstanceSelectionError : uint8 { Empty, Stale, InvalidAddress };
+	using FResolvedSceneInstance = std::expected<FGPUScenePrimitiveData, EInstanceSelectionError>;
+
 	// Only the submission owns allocations. Passes copy IDs and retain immutable relative runs.
 	struct FGPUSceneView
 	{
@@ -66,7 +69,7 @@ namespace Durin
 		uint32 FirstDynamicInstance = INDEX_NONE_U32;
 		uint32 NumDynamicInstances = 0;
 
-		RENDERER_API auto GetPersistentInstance(const FPrimitiveSceneInfo& Info, const FMeshBatch& Mesh) const -> FGPUScenePrimitiveData;
+		RENDERER_API auto GetPersistentInstance(const FPrimitiveSceneInfo& Info, const FMeshBatch& Mesh) const -> FResolvedSceneInstance;
 		RENDERER_API auto MatchesSubmission(const FGPUSceneDynamicContext& Expected) const -> bool;
 		RENDERER_API auto Bind(FGPUSceneDynamicContext& Submission, uint64 Revision, size_t NumDynamic = 0) -> bool;
 		RENDERER_API auto WriteDynamicPrimitive(const FDynamicMeshBatch& Batch) -> FGPUScenePrimitiveData;

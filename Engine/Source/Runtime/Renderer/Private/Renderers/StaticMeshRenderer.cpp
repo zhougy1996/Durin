@@ -6,6 +6,7 @@
 #include "Rendering/StaticMeshBatchPublication.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "Rendering/PrimitiveSceneProxy.h"
+#include "Rendering/InstanceSceneDataBuffers.h"
 #include "Renderers/SceneTextures.h"
 #include "GPUScene.h"
 #include "SceneInfo.h"
@@ -49,6 +50,7 @@ namespace Durin
 		Observations.SuccessfulDraws += Result.Successful;
 		Observations.RejectedDraws += Result.Rejected;
 		Observations.NativeDrawSubmissions = Result.NativeSubmissions;
+		Observations.IndirectSubmissions = Result.IndirectSubmissions;
 		check(Observations.AttemptedDraws == Observations.SuccessfulDraws + Observations.RejectedDraws);
 	}
 	namespace RendererPrivate
@@ -154,7 +156,7 @@ namespace Durin
 				{
 					const auto& Frozen = Source.Meshes.emplace_back(Mesh.CaptureMeshBatch(*Info, Materials));
 					const auto& Material = Frozen.StaticInputs->Material;
-					if (!Material || !Mesh.bSupportsCachingMeshDrawCommands) continue;
+					if (!Material || !Mesh.IsCacheEligible()) continue;
 					CaptureMaterial(*Material, *Frozen.StaticInputs->MaterialRenderProxy);
 				}
 			}
@@ -180,7 +182,7 @@ namespace Durin
 					Relevance.bSky = Properties.bIsSky;
 					Relevance.bWater = Properties.ShadingModel == EMaterialShadingModel::SingleLayerWater;
 					Relevance.bLit = !Properties.bIsSky && Properties.ShadingModel != EMaterialShadingModel::Unlit;
-					if (!Primitive.List->Meshes[Index].bSupportsCachingMeshDrawCommands) continue;
+					// Frame-only published batches still need pass classification during relevance.
 					auto& Support = Primitive.Support[Index];
 					Support.Binding = std::dynamic_pointer_cast<const FVertexFactoryInputBinding>(Mesh.Binding);
 					Support.Factory = FindMeshVertexFactory(Mesh.FactoryKey);
@@ -210,7 +212,7 @@ namespace Durin
 					Context->Current = &Primitive;
 					require(Primitive.Meshes.size() <= INT32_MAX);
 					for (int32 Index = 0; Index < static_cast<int32>(Primitive.Meshes.size()); ++Index)
-						if (Primitive.List->Meshes[Index].bSupportsCachingMeshDrawCommands)
+						if (Primitive.Relevances[Index].CanCache(Primitive.List->Meshes[Index]))
 							Processor->AddMeshBatch(*Context, Primitive.Meshes[Index], ~uint64(0), Index);
 				}
 			}
@@ -366,6 +368,7 @@ namespace Durin
 				size_t End;
 				bool bSpline;
 				bool bMissing;
+				bool bHasCachedCommands;
 			};
 			// One result per selected mask. Water passes write separate scalar objects.
 			struct FSource
@@ -446,7 +449,11 @@ namespace Durin
 				DrawListContext->GetDynamicPass()->AddInstance(Source);
 			}
 		}
-		if (auto* Counts = GetMeshWorkCounts()) ++Counts->DynamicBuilds;
+		if (auto* Counts = GetMeshWorkCounts())
+		{
+			++Counts->DynamicBuilds;
+			TraceMeshSelection(nullptr, GetPass(), "dynamic_build");
+		}
 		return true;
 	}
 
@@ -460,12 +467,11 @@ namespace Durin
 		const bool Shadow = Mode == ERenderPreparationMode::ShadowDepth;
 		const bool Deferred = Receiver && View.Settings.Mode.UsesDeferredSceneColor();
 		check(bool(Picking) == (Mode == ERenderPreparationMode::HitProxy));
-		if (!Selection.AppendStaticCommands(Scene, Output, Bias)) return false;
+		const auto NumDynamic = Selection.NumDynamicPrimitives;
+		if (!Selection.AppendStaticCommands(Scene, Dynamic, Output, Bias)) return false;
 		auto& Stats = Output.Observations;
 		if (!Receiver && !Shadow && Stats.ResourcePreparationRejectedDraws) return false;
 
-		const auto NumDynamic = std::exchange(Selection.NumDynamicPrimitives, 0);
-		if (!Output.GPUSceneView.Bind(Dynamic, Selection.PersistentRevision, NumDynamic)) return false;
 		if (Selection.BuildRequests.empty())
 		{
 			if (Receiver || Shadow) DispatchPassSetup(Output);
@@ -488,16 +494,16 @@ namespace Durin
 			return *Processor;
 		};
 		Work.Primitives.reserve(Selection.BuildRequests.size());
-		for (const auto& [Info, Item] : std::exchange(Selection.BuildRequests, {}))
+		for (const auto& Request : std::exchange(Selection.BuildRequests, {}))
 		{
-			if (Info->GetScene() != &Scene) return false;
+			const auto* Info = Request.Info;
+			auto* Item = Request.Relevance;
 			const bool Spline = Info->GetKind() == EPrimitiveSceneProxyKind::SplineMesh;
 			++(Spline ? Stats.VisibleSplineCandidates : Stats.VisibleLocalCandidates);
 			Stats.ProjectedSizeFallbacks += Item->ViewFact.Projected.Status != EProjectedScreenSizeStatus::Valid;
 			bool Missing = Item->Dynamic && Item->Dynamic->bResourceFailure;
-			auto Submit = [&](const FMeshBatch& Mesh, const FMatrix& LocalToWorld, const FGPUScenePrimitiveData& Data) {
-				// Filter inactive siblings without marking the whole primitive as missing.
-				if (!Data.HasInstanceId() && Info->bHasInactiveInstances) return;
+			auto Submit = [&](const FMeshBatch& Mesh, const FMatrix& LocalToWorld, const FGPUScenePrimitiveData& Data,
+				uint64 RequestedPasses = UINT64_MAX) {
 				const auto* Binding = dynamic_cast<const FVertexFactoryInputBinding*>(Mesh.Binding.get());
 				const auto Factory = FindMeshVertexFactory(Mesh.FactoryKey);
 				if (!Data.HasInstanceId() || !Binding || !Binding->Declaration || Binding->Streams.empty()
@@ -516,7 +522,8 @@ namespace Durin
 					if (Mode == ERenderPreparationMode::SkyCapture && !Props.bIsSky) continue;
 					const bool GBuffer = !Shadow && Factory->Supports(MaterialMeshPassGBuffer, Element.Draw);
 					const auto Metadata = FMeshDrawCommandMetadata::Build(Element.Draw, Binding->DeclarationElements,
-						Props.BlendMode, GetMeshInstanceSource(Mesh), Spline, GBuffer);
+						Props.BlendMode, Mesh.bFetchInstanceCountFromScene && !Data.GetInstanceCountOverride()
+							? EMeshInstanceSource::SceneRow : GetMeshInstanceSource(Mesh), Spline, GBuffer);
 					const auto Bucket = Metadata.BasePass;
 					const bool Translucent = Bucket == EMeshBasePass::Translucent;
 					const auto Type = SelectMeshPassForView(Mode, Deferred, Props.bIsSky, Bucket,
@@ -544,6 +551,11 @@ namespace Durin
 						Mask |= uint64(1) << Count++;
 					}
 					Stats.ResourcePreparationAttemptedDraws += Count;
+					if (IsMeshSelectionTraceEnabled())
+						TraceMeshSelection(&View, Type, !Item->Dynamic ? "published_rebuild" : Spline ? "spline"
+							: Mesh.PrimitiveIdMode == EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData ? "dynamic_row"
+							: Mesh.InstanceRuns ? "runs" : Mesh.bFetchInstanceCountFromScene ? "dense"
+							: Mesh.InstanceSceneDataId.IsValid() ? "row" : "provider", Count);
 					Stats.PersistentCommandMisses += Count;
 					const auto Queue = [&](FMeshPassProcessor& Target) {
 						auto* SelectedProxy = Proxy;
@@ -570,8 +582,9 @@ namespace Durin
 							*Ranges, Instance, Index, Mask, Work.Sources.size(), Wireframe);
 						return true;
 					};
-					bool Queued = Queue(Processor);
-					if (Type == P::SingleLayerWater) Queued |= Queue(ProcessorFor(P::SingleLayerWaterDepth));
+					bool Queued = (RequestedPasses & MeshPassMask(Type)) && Queue(Processor);
+					if (Type == P::SingleLayerWater && (RequestedPasses & MeshPassMask(P::SingleLayerWaterDepth)))
+						Queued |= Queue(ProcessorFor(P::SingleLayerWaterDepth));
 					if (Queued)
 					{
 						// Lighting needs pass relevance before asynchronous generation reports success.
@@ -587,26 +600,50 @@ namespace Durin
 			{
 				for (const auto& Mesh : Item->Dynamic->Batches)
 				{
-					const bool IsDynamic = Mesh.PrimitiveIdMode == EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData;
-					const auto Data = IsDynamic ? Output.GPUSceneView.WriteDynamicPrimitive(Mesh)
-						: Output.GPUSceneView.GetPersistentInstance(*Info, Mesh);
-					if (IsDynamic && !Data.HasInstanceId()) return false;
-					Submit(Mesh, Mesh.LocalToWorld, Data);
+					if (Mesh.PrimitiveIdMode == EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData)
+					{
+						const auto Data = Output.GPUSceneView.WriteDynamicPrimitive(Mesh);
+						if (!Data.HasInstanceId()) return false;
+						Submit(Mesh, Mesh.LocalToWorld, Data);
+					}
+					else
+					{
+						const auto Data = Output.GPUSceneView.GetPersistentInstance(*Info, Mesh);
+						if (Data) Submit(Mesh, Mesh.LocalToWorld, *Data);
+						else if (Data.error() != EInstanceSelectionError::Empty) return false;
+					}
 				}
 				Output.DynamicMeshes.push_back(std::move(Item->Dynamic));
 			}
-			else
+			if (!Item->UncachedMeshes.empty())
 			{
 				const auto& List = Info->GetStaticMeshes();
-				if (!List) return false;
 				if (auto* Counts = GetMeshWorkCounts()) Counts->UncachedStaticMeshes += Item->UncachedMeshes.size();
-				for (const auto Index : Item->UncachedMeshes)
+				for (const auto& [Index, Passes] : Item->UncachedMeshes)
 				{
 					const auto& Mesh = Work.Uncached.emplace_back(List->Meshes.at(Index).CaptureMeshBatch(*Info, Materials));
-					Submit(Mesh, Info->GetProxy().GetLocalToWorld(), Output.GPUSceneView.GetPersistentInstance(*Info, Mesh));
+					const auto Data = Output.GPUSceneView.GetPersistentInstance(*Info, Mesh);
+					if (!Data)
+					{
+						if (Data.error() == EInstanceSelectionError::Empty) continue;
+						return false;
+					}
+					if (Mesh.bFetchInstanceCountFromScene && (Picking || Info->GetStaticMeshRelevance(Index).RequiresIndividualRows(Mesh)))
+					{
+						const auto* Rows = Info->GetProxy().GetInstanceSceneDataBuffers();
+						if (!Rows) return false;
+						Data->ForEachInstanceRange([&](uint32 First, uint32 Count) {
+							for (uint32 Row = First; Row < First + Count; ++Row)
+							{
+								const auto& World = Rows->GetWorldByRelativeId(Row - Data->InstanceId);
+								Submit(Mesh, World.LocalToWorld, {Row}, Passes);
+							}
+						});
+					}
+					else Submit(Mesh, Info->GetProxy().GetLocalToWorld(), *Data, Passes);
 				}
 			}
-			Work.Primitives.push_back({Work.Sources.size(), Spline, Missing});
+			Work.Primitives.push_back({Work.Sources.size(), Spline, Missing, Item->bHasCachedCommands});
 		}
 		if (Output.GPUSceneView.NumDynamicInstances != NumDynamic) return false;
 
@@ -650,7 +687,7 @@ namespace Durin
 			if (Pass) Pass->WaitForSetupTask();
 		auto& Stats = Observations;
 		size_t Current = 0;
-		for (const auto& [End, Spline, Failed] : Work->Primitives)
+		for (const auto& [End, Spline, Failed, HasCachedCommands] : Work->Primitives)
 		{
 			const auto Before = Stats.SelectedSections;
 			bool Missing = Failed;
@@ -685,7 +722,7 @@ namespace Durin
 				}
 			}
 			if (Missing) ++Stats.Withheld;
-			if (Stats.SelectedSections != Before) ++(Spline ? Stats.PreparedSplinePrimitives : Stats.PreparedLocalPrimitives);
+			if (HasCachedCommands || Stats.SelectedSections != Before) ++(Spline ? Stats.PreparedSplinePrimitives : Stats.PreparedLocalPrimitives);
 			else { ++Stats.RejectedPrimitives; Stats.RejectedSplinePrimitives += Spline; }
 		}
 	}
@@ -707,11 +744,12 @@ namespace Durin
 				float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), FarDepth);
 		}
 		const auto Result = Pass.DispatchDraw(Bucket == EMeshBasePass::Translucent ? nullptr : &ParallelCommandLists,
-			CommandList, Range.FirstCommand, Range.NumCommands, {.PassParameters = PassParameters});
+			CommandList, Range.FirstCommand, Range.NumCommands, PassParameters ? GetMeshDrawCommandOverrideArgs(*PassParameters) : FMeshDrawCommandOverrideArgs{});
 		ResolvedView.Observations.AttemptedDraws += Result.Attempted;
 		ResolvedView.Observations.SuccessfulDraws += Result.Successful;
 		ResolvedView.Observations.RejectedDraws += Result.Rejected;
 		ResolvedView.Observations.NativeDrawSubmissions += Result.NativeSubmissions;
+		ResolvedView.Observations.IndirectSubmissions += Result.IndirectSubmissions;
 	}
 
 	auto FStaticMeshRenderer::FinalizeExecution_RenderThread(

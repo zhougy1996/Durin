@@ -180,7 +180,8 @@ namespace Durin
 			const auto& Instance = InstanceSceneData.Rows[Index];
 			const auto& World = InstanceSceneData.World[Index];
 			InstanceContext.BatchId = Instance.Id.Id;
-			InstanceContext.InstanceSceneDataId = Instance.Id;
+			InstanceContext.InstanceSceneDataId = Runs || InstanceContext.bFetchInstanceCountFromScene
+				? FPrimitiveInstanceId{} : Instance.Id;
 			InstanceContext.LocalToWorld = World.LocalToWorld;
 			InstanceContext.Winding = World.Winding;
 			if (!Runs && !InstanceContext.bFetchInstanceCountFromScene)
@@ -200,7 +201,7 @@ namespace Durin
 			// A range changes instance addressing only. Masked and WPO sections
 			// still select their own material shaders in each pass.
 			const auto SupportsRuns = [&](const auto& Section) {
-				if (!Section.Draw.bIndexed || !Section.InstanceStreams.empty() || Section.Draw.InstanceCount != 1) return false;
+				if (!Section.SupportsSceneInstanceRange()) return false;
 				const auto* Proxy = GetMaterialRenderProxy(Section.MaterialSlotIndex);
 				if (!Proxy) return false;
 				const FMaterialRenderProxy* Selected = nullptr;

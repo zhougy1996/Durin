@@ -1644,15 +1644,14 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 				Options.bEnableOcclusionHistory = false;
 				const auto All = Frame();
 				auto ExpectedIds = MainPrimitiveIds;
-				const bool bUsesInstanceRanges = CPUInstancing;
-				EXPECT_EQ(std::erase(ExpectedIds, 2u), bUsesInstanceRanges ? 1u : 2u);
+				EXPECT_EQ(std::erase(ExpectedIds, 2u), 1u);
 				Options.bEnableOcclusionHistory = true;
 				ASSERT_TRUE(RequireReadyHistory());
 				EXPECT_EQ(Frame(), All);
 				EXPECT_EQ(MainPrimitiveIds, ExpectedIds);
 				EXPECT_TRUE(CasterPresent);
 				const auto& Stats = GLastTelemetry.GBuffer;
-				EXPECT_EQ(Stats.GPUCullingIndirectDraws > 0, GPUCulling || bUsesInstanceRanges);
+				EXPECT_GT(Stats.GPUCullingIndirectDraws, 0u);
 				EXPECT_GT(GLastTelemetry.ShadowDepth.GPUCullingDispatchedViews, 0u);
 				EXPECT_EQ(GLastTelemetry.ShadowDepth.GPUCullingCandidates, 0u);
 				if (!GPUCulling) EXPECT_EQ(GLastTelemetry.StaticMesh.NativeDrawSubmissions, ExpectedIds.size());

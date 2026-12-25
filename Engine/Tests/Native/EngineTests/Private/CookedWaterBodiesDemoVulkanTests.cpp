@@ -167,7 +167,7 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 				for (const auto* Info : Scene->GetPrimitiveSceneInfos())
 				{
 					const auto& Item = Map[Info->GetIndex()];
-					if (!Item.bStaticRelevance || !Item.ViewFact.LOD) continue;
+					if (!Item.Flags.bStaticRelevance || !Item.ViewFact.LOD) continue;
 					const auto& Bounds = Info->GetWorldBounds();
 					const auto LOD = Item.ViewFact.LOD->Selected;
 					if (std::abs(Bounds.Min.x) < .001 && std::abs(Bounds.Max.x - 16) < .001

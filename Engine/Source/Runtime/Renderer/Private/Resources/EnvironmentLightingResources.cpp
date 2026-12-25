@@ -158,7 +158,7 @@ namespace Durin
             {
                 Face.Parameters = Graph.AllocParameters<FSkyMeshCaptureParameters>();
                 Face.Parameters->InstanceCulling.Scene = SceneUniformBuffer;
-                if (!Face.Resolved.UploadInstanceIds(Graph, {RendererPrivate::EMeshPipelinePass::Sky}, Face.Parameters->InstanceCulling)) return {};
+                if (!Face.Resolved.UploadInstanceIds(Graph, RendererPrivate::EMeshPipelinePass::Sky, Face.Parameters->InstanceCulling)) return {};
             }
             if (Query)
                 Graph.AddPass(RDG_EVENT_NAME("Sky.MeshCapture.BeginTiming"), ERDGPassType::Graphics,

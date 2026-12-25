@@ -84,6 +84,7 @@ namespace Durin
 		size_t AttemptedDraws = 0;
 		size_t SuccessfulDraws = 0;
 		size_t NativeDrawSubmissions = 0;
+		size_t IndirectSubmissions = 0;
 		size_t RejectedDraws = 0;
 		size_t GBufferAttemptedDraws = 0;
 		size_t GBufferSuccessfulDraws = 0;
@@ -91,7 +92,6 @@ namespace Durin
 		size_t GBufferLocalAttemptedDraws = 0;
 		size_t GBufferLocalSuccessfulDraws = 0;
 		size_t GBufferLocalDirectSubmissions = 0;
-		size_t GBufferIndirectSubmissions = 0;
 		size_t GBufferLocalRejectedDraws = 0;
 		size_t GBufferLocalSkippedDraws = 0;
 		size_t GBufferSplineAttemptedDraws = 0;
@@ -124,7 +124,7 @@ namespace Durin
 		void ReduceDynamicMeshStats();
 		uint64 LitMeshPassMask = 0;
 		RendererPrivate::FMeshDrawCommandPassStats* GBufferPassStats = nullptr;
-		RENDERER_API auto UploadInstanceIds(FRDGBuilder& Graph, std::initializer_list<RendererPrivate::EMeshPipelinePass> Passes,
+		RENDERER_API auto UploadInstanceIds(FRDGBuilder& Graph, RendererPrivate::EMeshPipelinePass Type,
 			FInstanceCullingDrawParams& Output) const -> bool;
 		FGPUSceneView GPUSceneView;
 		std::shared_ptr<const FSkyLightingGeneration> Environment;

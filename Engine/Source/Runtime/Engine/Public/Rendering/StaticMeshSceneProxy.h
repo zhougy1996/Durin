@@ -19,6 +19,13 @@ namespace Durin
 			std::vector<FMaterialRenderProxy*> InMaterialProxies);
 
 		ENGINE_API auto GetRenderData() const -> const FStaticMeshRenderData*;
+		auto GetViewRelevance(const FSceneView& View) const -> FPrimitiveViewRelevance override
+		{
+			auto Result = FPrimitiveSceneProxy::GetViewRelevance(View);
+			Result.bStaticRelevance = true;
+			Result.bDynamicRelevance = false;
+			return Result;
+		}
 		ENGINE_API auto DrawStaticElements(FStaticPrimitiveDrawInterface* PDI) const -> void override;
 		auto GetUsedMaterials() const -> std::span<FMaterialRenderProxy* const> override { return Materials; }
 		auto GetKind() const -> EPrimitiveSceneProxyKind override { return EPrimitiveSceneProxyKind::StaticMesh; }

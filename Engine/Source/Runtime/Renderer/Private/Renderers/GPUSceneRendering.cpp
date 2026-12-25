@@ -154,34 +154,44 @@ namespace Durin
 namespace Durin
 {
 	auto FGPUSceneView::GetPersistentInstance(const FPrimitiveSceneInfo& Info, const FMeshBatch& Mesh) const
-		-> FGPUScenePrimitiveData
+		-> FResolvedSceneInstance
 	{
-		if (!Context || !MatchesSubmission(*Context) || !Info.GetScene() || Info.GetScene()->GPUScene.get() != &Context->GetGPUScene()) return {};
-		if (!Info.NumInstanceSceneDataEntries) return {};
+		using E = EInstanceSelectionError;
+		if (!Context || !MatchesSubmission(*Context) || !Info.GetScene() || Info.GetScene()->GPUScene.get() != &Context->GetGPUScene())
+			return std::unexpected(E::Stale);
+		if ((Mesh.InstanceSceneDataId.IsValid() && (Mesh.bFetchInstanceCountFromScene || Mesh.InstanceRuns))
+			|| (Mesh.bFetchInstanceCountFromScene && (Mesh.InstanceRuns || (Mesh.Winding != 1 && Mesh.Winding != -1))))
+			return std::unexpected(E::InvalidAddress);
+		if (!Info.NumInstanceSceneDataEntries) return std::unexpected(E::Empty);
 		if (Mesh.bFetchInstanceCountFromScene)
 		{
-			if (Mesh.InstanceRuns || !Info.DenseInstanceWinding || Mesh.Winding != Info.DenseInstanceWinding) return {};
-			return {Info.InstanceSceneDataOffset, Info.NumInstanceSceneDataEntries};
+			if (!Info.GetInstanceRangeCount(Mesh.Winding)) return std::unexpected(E::Empty);
+			if (Info.InstanceGroups)
+			{
+				const auto& Group = (*Info.InstanceGroups)[Mesh.Winding < 0];
+				return FGPUScenePrimitiveData{Info.InstanceSceneDataOffset, Info.NumInstanceSceneDataEntries, {Info.InstanceGroups, &Group}};
+			}
+			return FGPUScenePrimitiveData{Info.InstanceSceneDataOffset, Info.NumInstanceSceneDataEntries};
 		}
 		if (Mesh.InstanceRuns)
 		{
 			// Published runs already exclude inactive rows and fit this primitive.
 			if (Info.InstanceGroups && std::ranges::any_of(*Info.InstanceGroups, [&](const auto& Group) {
 				return &Group == Mesh.InstanceRuns.get() && Group.NumInstances;
-			})) return {Info.InstanceSceneDataOffset, Info.NumInstanceSceneDataEntries, Mesh.InstanceRuns};
-			if (Info.bHasInactiveInstances) return {};
+			})) return FGPUScenePrimitiveData{Info.InstanceSceneDataOffset, Info.NumInstanceSceneDataEntries, Mesh.InstanceRuns};
+			if (Info.bHasInactiveInstances) return std::unexpected(E::InvalidAddress);
 			uint64 Count = 0;
 			for (const auto& Page : Mesh.InstanceRuns->Pages)
 			{
 				for (const auto& Run : Page.GetRuns(Mesh.InstanceRuns->Sign))
 				{
 					if (Run.LastRelativeInstance < Run.FirstRelativeInstance || Run.LastRelativeInstance >= Info.NumInstanceSceneDataEntries)
-						return {};
+						return std::unexpected(E::InvalidAddress);
 					Count += Run.GetNumInstances();
 				}
 			}
-			if (!Count || Count != Mesh.InstanceRuns->NumInstances) return {};
-			return {Info.InstanceSceneDataOffset, Info.NumInstanceSceneDataEntries, Mesh.InstanceRuns};
+			if (!Count || Count != Mesh.InstanceRuns->NumInstances) return std::unexpected(E::InvalidAddress);
+			return FGPUScenePrimitiveData{Info.InstanceSceneDataOffset, Info.NumInstanceSceneDataEntries, Mesh.InstanceRuns};
 		}
 		// Dynamic allocation can relocate the instance array while gather workers
 		// run. Resolve and test the persistent row together on the render thread.
@@ -189,9 +199,9 @@ namespace Durin
 		const auto Id = Mesh.InstanceSceneDataId.IsValid()
 			? GPUScene.FindInstanceId(Info.GetPersistentIndex(), Mesh.InstanceSceneDataId).value_or(INDEX_NONE_U32)
 			: Info.InstanceSceneDataOffset;
-		if (Id == INDEX_NONE_U32 || (Info.bHasInactiveInstances && !GPUScene.GetInstanceSceneData()[Id].IsActive()))
-			return {};
-		return {Id};
+		if (Id == INDEX_NONE_U32) return std::unexpected(E::InvalidAddress);
+		if (Info.bHasInactiveInstances && !GPUScene.GetInstanceSceneData()[Id].IsActive()) return std::unexpected(E::Empty);
+		return FGPUScenePrimitiveData{Id};
 	}
 
 }

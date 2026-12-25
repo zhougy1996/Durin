@@ -193,55 +193,6 @@ namespace Durin::RendererPrivate
 		return Result;
 	}
 
-	auto GroupMeshDrawCommands(FMeshCommandOneFrameArray& Visible, std::span<const FMeshDrawInstance> Sources,
-		bool bMerge, std::vector<FMeshDrawCommandRun>* DrawRuns, uint32 InstanceCount) -> void
-	{
-		const auto CanGroup = [&](const FVisibleMeshDrawCommand& Item) {
-			if (!Item.Command || Item.FirstInstanceInput >= Sources.size()) return false;
-			const auto& Source = Sources[Item.FirstInstanceInput];
-			if (!Source.SceneData.FitsInstanceCount(InstanceCount)) return false;
-			return Source.Metadata.bSupportsDynamicInstancing || (DrawRuns && Source.Metadata.SupportsInstanceCulling());
-		};
-		uint32 Output = 0;
-		for (uint32 First = 0; First < Visible.size();)
-		{
-			if (!CanGroup(Visible[First]))
-			{
-				Visible[Output++] = Visible[First++];
-				continue;
-			}
-			uint32 End = First + 1;
-			// Unbucketed draws still need their own culling argument, including native ISM ranges.
-			const auto& LeaderDraw = Visible[First];
-			const bool bCull = DrawRuns && Sources[LeaderDraw.FirstInstanceInput].Metadata.SupportsInstanceCulling();
-			if (LeaderDraw.StateBucketId != INDEX_NONE)
-			{
-				for (; End < Visible.size(); ++End)
-				{
-					const auto& Next = Visible[End];
-					if (Next.StateBucketId != LeaderDraw.StateBucketId || Next.BasePass != LeaderDraw.BasePass
-						|| Next.DepthBias != LeaderDraw.DepthBias || !CanGroup(Next)
-						|| (DrawRuns && Sources[Next.FirstInstanceInput].Metadata.SupportsInstanceCulling() != bCull)) break;
-				}
-			}
-
-			const uint32 RunStart = Output;
-			while (First < End)
-			{
-				auto Leader = Visible[First];
-				uint32 Next = First + 1;
-				if (bMerge && Sources[Leader.FirstInstanceInput].Metadata.bSupportsDynamicInstancing)
-					while (Next < End && Sources[Visible[Next].FirstInstanceInput].Metadata.bSupportsDynamicInstancing)
-						++Next;
-				if (Next - First > 1) Leader.NumInstances = Leader.NumSourceDraws = Next - First;
-				Visible[Output++] = Leader;
-				First = Next;
-			}
-			if (bCull)
-				DrawRuns->push_back({RunStart, Output - RunStart});
-		}
-		Visible.resize(Output);
-	}
 	auto FMeshDrawCommandPassResult::Record(uint32 NumSourceDraws, bool bSuccess, uint32 NativeCalls, bool bIndirect) -> void
 	{
 		Attempted += NumSourceDraws;
@@ -270,8 +221,7 @@ namespace Durin::RendererPrivate
 		{
 			const uint32 Before = Cache->DrawCalls;
 			const auto& Visible = VisibleMeshDrawCommands[Index];
-			const bool Submitted = Visible.SubmitDraw(Commands, MinimalPipelineStatePassSet, Cache,
-				{.InstanceIdByteOffset = DirectIdByteOffset, .PassParameters = OverrideArgs.PassParameters});
+			const bool Submitted = Visible.SubmitDraw(Commands, MinimalPipelineStatePassSet, Cache, OverrideArgs);
 			Result.Record(Visible.NumSourceDraws, Submitted, Cache->DrawCalls - Before, false);
 			if (Statistics) Statistics->Record(Visible.bSpline, Visible.NumSourceDraws, Submitted, Cache->DrawCalls - Before, false);
 		}
@@ -331,33 +281,6 @@ namespace Durin::RendererPrivate
 		else SetupTask = Tasks::Launch("Renderer.MeshPassSetup", std::move(Setup));
 	}
 
-	static auto AppendDirectIds(FVisibleMeshDrawCommand& Item, std::span<const FMeshDrawInstance> Sources,
-		std::vector<uint32>& Ids) -> bool
-	{
-		const auto Group = Sources.subspan(Item.FirstInstanceInput, Item.NumSourceDraws);
-		const auto& Source = Group.front();
-		const auto& Data = Source.SceneData;
-		if (!Data.HasInstanceId()) return false;
-		const uint32 Override = Data.GetInstanceCountOverride();
-		const auto Count = Item.NumSourceDraws > 1 ? Item.NumSourceDraws
-			: Override ? Override : std::max(1u, Source.Metadata.InstanceCount);
-		if (Ids.size() + uint64(Count) > UINT32_MAX / sizeof(uint32)) return false;
-		Item.PrimitiveIdBufferOffset = static_cast<uint32>(Ids.size());
-		if (Item.NumSourceDraws > 1)
-			for (const auto& Member : Group) Ids.push_back(Member.SceneData.InstanceId);
-		else if (!Override) Ids.insert(Ids.end(), Count, Data.InstanceId);
-		else
-		{
-			Ids.resize(Ids.size() + Count);
-			auto Out = Ids.end() - Count;
-			Data.ForEachInstanceRange([&](uint32 First, uint32 Length) {
-				std::iota(Out, Out + Length, First);
-				Out += Length;
-			});
-		}
-		return true;
-	}
-
 	void FParallelMeshDrawCommandPass::DispatchInstanceSetup(FRDGBuilder& Graph, const FGPUSceneDynamicContext* Context,
 		bool bMerge, uint32 InstanceCount, std::shared_ptr<FInstanceCullingContext> Culling)
 	{
@@ -365,24 +288,9 @@ namespace Durin::RendererPrivate
 		InstanceCullingContext = std::move(Culling);
 		auto Setup = [this, Context, bMerge, InstanceCount] {
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.InstanceSetup");
-			auto& Visible = VisibleMeshDrawCommands;
-			if (InstanceCullingContext && !InstanceCullingContext->IsCullingEnabled())
-				for (auto& Source : Instances)
-					if (Source.Metadata.Culling == EMeshInstanceCulling::Optional)
-						Source.Metadata.Culling = EMeshInstanceCulling::None;
-			const auto& Sources = Instances;
-			if (InstanceCullingContext)
-				InstanceCullingContext->SetupDrawCommands(Visible, Sources, Context, nullptr, bMerge);
-			else if (bMerge && Context)
-				GroupMeshDrawCommands(Visible, Sources, true, nullptr, InstanceCount);
-			// Shadow draws retain source order. ID generation must visit every command.
-			for (auto& Item : Visible)
-			{
+			bValidIds = FInstanceCullingContext::PrepareSubmission(*this, Context, bMerge, InstanceCount);
+			for (const auto& Item : VisibleMeshDrawCommands)
 				++BasePassRanges[static_cast<uint32>(Item.BasePass)].NumCommands;
-				if (Item.InstanceIdStream == FInstanceCullingDrawParams::Direct && Context
-					&& !AppendDirectIds(Item, Sources, DirectIds))
-					bValidIds = false;
-			}
 			uint32 Cursor = 0;
 			for (auto& Range : BasePassRanges)
 			{

@@ -242,6 +242,7 @@ namespace Durin
 		FStaticMeshRenderTelemetry StaticMesh;
 		FSplineMeshRenderTelemetry SplineMesh;
 		FDirectionalShadowRenderTelemetry DirectionalShadow;
+		FInstanceCullingTelemetry Forward;
 		FInstanceCullingTelemetry ShadowDepth;
 		FContactShadowRenderTelemetry ContactShadow;
 		FGBufferRenderTelemetry GBuffer;

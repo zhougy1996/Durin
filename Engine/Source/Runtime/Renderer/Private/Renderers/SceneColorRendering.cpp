@@ -31,7 +31,7 @@ namespace Durin
 		Parameters->View = Inputs.Record.View.GetShaderParameters();
 		Parameters->BasePass = Inputs.Record.View.GraphResources.BasePassUniformBuffer;
 		Parameters->InstanceCulling.Scene = Inputs.Resolved.SceneUniformBuffer;
-		if (!Inputs.Resolved.Receiver.UploadInstanceIds(Graph, {RendererPrivate::EMeshPipelinePass::SortedTranslucency},
+		if (!Inputs.Resolved.Receiver.UploadInstanceIds(Graph, RendererPrivate::EMeshPipelinePass::SortedTranslucency,
 			Parameters->InstanceCulling)) return false;
 		Parameters->RenderTargets[0] = {
 			.Texture = Inputs.BaseScene.Color.Texture,

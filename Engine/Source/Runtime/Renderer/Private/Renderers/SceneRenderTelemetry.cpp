@@ -162,6 +162,7 @@ namespace Durin
 		{
 			const auto& Observations = Cascades[CascadeIndex].Passes.Observations;
 			Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions += Observations.NativeDrawSubmissions;
+			Telemetry.ShadowDepth.GPUCullingIndirectDraws += Observations.IndirectSubmissions;
 			if (!bDetailed) continue;
 			Telemetry.DirectionalShadow.ShadowPersistentCommandHits += Observations.PersistentCommandHits;
 			Telemetry.DirectionalShadow.ShadowPersistentCommandMisses += Observations.PersistentCommandMisses;
@@ -186,6 +187,8 @@ namespace Durin
 		if (!Sink && !OutStatistics) return;
 		auto& Resolved = RenderView.Resolved.Scene;
 		Resolved.Receiver.ReduceDynamicMeshStats();
+		if (!RenderView.Settings.Mode.UsesDeferredSceneColor())
+			View.Forward.GPUCullingIndirectDraws = Resolved.Receiver.Observations.IndirectSubmissions;
 		for (size_t I = 0; I < Resolved.DirectionalShadows.size(); ++I)
 		{
 			auto& Shadow = Resolved.DirectionalShadows[I];

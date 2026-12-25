@@ -51,6 +51,7 @@
 #include "PSOPrecacheComponent.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Renderers/MeshPassProcessor.h"
+#include "Renderers/MeshSelectionDiagnostics.h"
 #include "Renderers/InstanceCulling.h"
 #include "MeshReadbackTestSupport.h"
 #include "Renderers/RendererRDGAllocator.h"
@@ -549,6 +550,26 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 	const bool bProfileGrouping = bTraceTranslation || (Profile && std::string_view(Profile) == "grouping");
 	const bool bProfileReplay = Profile && std::string_view(Profile) == "replay";
 	const bool bProfileDefault = bProfileReplay || (Profile && std::string_view(Profile) == "default");
+	const auto* SampleProfile = std::getenv("DURIN_GPUSCENE_SAMPLE_PROFILE");
+	const bool bReleaseSampling = SampleProfile && std::string_view(SampleProfile) == "release";
+	const auto* FamilyFile = std::getenv("DURIN_GPUSCENE_FAMILY_SAMPLE_FILE");
+	const auto* SceneFile = std::getenv("DURIN_GPUSCENE_SAMPLE_FILE");
+#if !defined(NDEBUG) || DURIN_WITH_TRACY
+	if (FamilyFile || (SceneFile && bReleaseSampling))
+		FAIL() << "Release GPUScene sampling requires Release with Tracy disabled.";
+#endif
+	const bool bProfile = std::getenv("DURIN_PROFILE_MAIN_VIEW_CULLING") != nullptr;
+	const bool bSampling = Profile || bProfile || FamilyFile || SceneFile;
+	const char* CoverageFile = std::getenv("DURIN_MESH_COVERAGE_FILE");
+	std::ofstream Coverage;
+	if (CoverageFile)
+	{
+		ASSERT_FALSE(bSampling);
+		const auto* Counts = std::getenv("DURIN_MESH_WORK_COUNTS");
+		ASSERT_TRUE(Counts && std::string_view(Counts) == "1");
+		Coverage.open(std::filesystem::path(CoverageFile));
+		ASSERT_TRUE(Coverage.good());
+	}
 	if ((bProfileGrouping || bProfileDefault) && !bProfileReplay) ASSERT_EQ(GetTaskSchedulerWorkerCount(), 8u);
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests())
 		InitializeAssetCompilingManager();
@@ -663,7 +684,9 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			uint64 RecordingNanoseconds = 0;
 		};
 		auto VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+		bool bInstanceRanges = true;
 		bool bDynamicInstancing = true;
+		bool bIndirectDraws = true;
         bool bAsyncCompute = false;
         FVector3 ViewOrigin(0.0);
 		bool bTimePasses = false;
@@ -671,10 +694,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		bool bObserveDrawStats = true;
 		FSceneViewStatistics* RequestedStatistics = nullptr;
         auto ShadowCascadeCount = 1u;
-		const bool bProfile = std::getenv("DURIN_PROFILE_MAIN_VIEW_CULLING") != nullptr;
 		bool bFirstReadyControl = false;
-		const bool bSampling = Profile || bProfile || std::getenv("DURIN_GPUSCENE_FAMILY_SAMPLE_FILE")
-			|| std::getenv("DURIN_GPUSCENE_SAMPLE_FILE");
 		enum class EReadback { All, NoShadow, ColorOnly };
 		auto Render = [&](FScene* Scene, bool GPU, ERenderMode Mode, FObservation& Result, EReadback Readback = EReadback::All,
 			FInstanceCullingCapture* OutCulling = nullptr, FRDGCapture* OutGraph = nullptr) {
@@ -705,7 +725,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			View.Settings.DirectionalShadow.MaxCascadeCount = ShadowCascadeCount;
 			// Compare coverage on the 192 px fixture. Keep production resolution for profiling runs.
 			if (!bSampling) View.Settings.DirectionalShadow.Resolution = FSceneViewDirectionalShadowSettings::MinimumResolution;
-			FSceneViewRenderOptions Options; Options.bEnableGPUCulling = GPU; Options.bEnableDynamicInstancing = bDynamicInstancing; Options.bEnableAsyncCompute = bAsyncCompute;
+			FSceneViewRenderOptions Options; Options.bEnableGPUCulling = GPU; Options.bEnableInstanceRanges = bInstanceRanges;
+			Options.bEnableDynamicInstancing = bDynamicInstancing; Options.bEnableIndirectDraws = bIndirectDraws; Options.bEnableAsyncCompute = bAsyncCompute;
 			Durin::Tests::FPassCapture Reads;
 			if (Result.ExpectedDynamicRows)
 			{
@@ -760,6 +781,78 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			Sink = nullptr;
 			EXPECT_EQ(Outcome, ERenderViewResult::Success);
 		};
+		// Collect work separately from timing. Each scene here uses one section at LOD 0.
+		auto ObserveCoverage = [&](const char* Scenario, FScene* Scene, ERenderMode Mode, bool GPU, const FObservation& Frame) {
+			if (!CoverageFile) return;
+			using namespace RendererPrivate;
+			EnqueueRenderCommand("ObserveMeshCoverage", [&](FRHICommandListImmediate&) {
+				const auto* Work = GetLastMeshWorkSample();
+				ASSERT_TRUE(Work);
+				const auto& T = Frame.Telemetry;
+				const bool Deferred = Mode == ERenderMode::Lit;
+				for (const bool Shadow : {false, true})
+				{
+					const auto Pass = Shadow ? EMeshPipelinePass::ShadowDepth
+						: Deferred ? EMeshPipelinePass::GBuffer : EMeshPipelinePass::Forward;
+					size_t Eligible = 0, Populated = 0, Bucketed = 0;
+					std::unordered_set<const FMeshDrawCommand*> Unique;
+					for (const auto* Info : Scene->GetPrimitiveSceneInfos())
+					{
+						const auto& List = Info->GetStaticMeshes();
+						if (!List) continue;
+						for (uint32 Index = 0; Index < List->Meshes.size(); ++Index)
+						{
+							const auto& Mesh = List->Meshes[Index];
+							if (!(Shadow ? Mesh.CastShadow : Mesh.bUseForMaterial) || !Info->GetStaticMeshRelevance(Index).CanCache(Mesh)) continue;
+							++Eligible;
+							const auto Selected = Scene->SelectStaticCommand(*Info, *List, Index, Pass);
+							if (!Selected.Command) continue;
+							++Populated;
+							Bucketed += Selected.Source.StateBucketId != INDEX_NONE;
+							Unique.insert(Selected.Command);
+						}
+					}
+					const auto& Culling = Shadow ? T.ShadowDepth : Deferred ? static_cast<const FInstanceCullingTelemetry&>(T.GBuffer) : T.Forward;
+					const auto& S = T.DirectionalShadow;
+					const auto& R = T.StaticMesh;
+					const auto Native = Shadow ? S.ShadowNativeDrawSubmissions : R.NativeDrawSubmissions;
+					const auto Indirect = Culling.GPUCullingIndirectDraws;
+					ASSERT_LE(Indirect, Native);
+					Coverage << Scenario << ',' << Deferred << ',' << bDynamicInstancing << ',' << bInstanceRanges << ',' << bIndirectDraws << ',' << GPU << ','
+						<< (Shadow ? "shadow" : Deferred ? "gbuffer" : "forward") << ',' << Eligible << ',' << Populated
+						<< ',' << Bucketed << ',' << Unique.size() << ',' << Unique.size() * sizeof(FMeshDrawCommand)
+						<< ',' << (Shadow ? S.ShadowPersistentCommandHits : R.PersistentCommandHits)
+						<< ',' << (Shadow ? S.ShadowPersistentCommandMisses : R.PersistentCommandMisses)
+						<< ',' << (Shadow ? S.ShadowDynamicBuilds : R.ReceiverDynamicBuilds)
+						<< ',' << Native << ',' << Native - Indirect << ',' << Indirect << ',' << Culling.GPUCullingCandidates
+						<< ',' << Culling.GPUCullingBufferBytes << ',' << Work->ShaderSelections << ',' << Work->Pipelines << '\n';
+				}
+			});
+			WaitForRenderCommand(ERenderCommandFenceMode::RenderThread);
+			EXPECT_TRUE(Coverage.good());
+		};
+		if (CoverageFile)
+		{
+			Coverage << "scenario,deferred,merge,ranges,allow_indirect,gpu,pass,batch_eligible,populated,bucketed,unique_commands,command_object_bytes,"
+				"hits,misses,builds,native,direct,indirect,candidates,culling_bytes,family_shader_selections,family_pipelines\n";
+			for (auto* Scene : {Instanced.Get(), Dynamic.Get()})
+			{
+				FObservation First;
+				Render(Scene, false, ERenderMode::Lit, First);
+				ObserveCoverage(Scene == Instanced.Get() ? "ism_first" : "local_first", Scene, ERenderMode::Lit, false, First);
+				for (auto Mode : {ERenderMode::Unlit, ERenderMode::Lit})
+				for (bool Merge : {false, true})
+				for (bool GPU : {false, true})
+				{
+					bDynamicInstancing = Merge;
+					FObservation Warm;
+					Render(Scene, GPU, Mode, Warm);
+					ObserveCoverage(Scene == Instanced.Get() ? "ism" : "local", Scene, Mode, GPU, Warm);
+				}
+			}
+			Coverage.flush();
+			EXPECT_TRUE(Coverage.good());
+		}
 		const auto CheckIndirectDraw = [&](const FObservation& Frame, uint32 Visible) {
 			ASSERT_TRUE(Frame.Telemetry.GBuffer.GPUCullingVisibility);
 			const auto Args = FGPUCullingVisibilityQueryTestAccess::ReadSingleDraw(*Frame.Telemetry.GBuffer.GPUCullingVisibility);
@@ -781,7 +874,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		FObservation Direct, Grouped, Baseline;
 		for (const auto Mode : {ERenderMode::Unlit, ERenderMode::Lit})
 		{
-			bDynamicInstancing = false;
+			bInstanceRanges = false;
 			FSceneViewStatistics DirectStats;
 			RequestedStatistics = &DirectStats;
 			Render(Instanced.Get(), false, Mode, Direct);
@@ -1005,15 +1098,15 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			EXPECT_EQ(ParallelRecording.Telemetry.StaticMesh.NativeDrawSubmissions, SerialRecording.Telemetry.StaticMesh.NativeDrawSubmissions);
 			EXPECT_EQ(ParallelRecording.Telemetry.GBuffer.GBufferSuccessfulDraws, SerialRecording.Telemetry.GBuffer.GBufferSuccessfulDraws);
 			Render(Dynamic.Get(), true, Mode, Baseline);
-			bDynamicInstancing = true;
+			bInstanceRanges = true;
 			FSceneViewStatistics Exported;
 			RequestedStatistics = &Exported;
 			bObserveDrawStats = false;
 			FObservation WithInstancing; Render(Instanced.Get(), false, Mode, WithInstancing);
 			EXPECT_EQ(WithInstancing.Pixels, Direct.Pixels); EXPECT_EQ(WithInstancing.GBuffer, Direct.GBuffer); EXPECT_EQ(WithInstancing.Shadow, Direct.Shadow);
 			EXPECT_EQ(DirectStats.StaticMesh.DrawCalls, 64u);
-			// Deferred collection emits one ISM range. Forward emits unbucketed rows.
-			EXPECT_EQ(Exported.StaticMesh.DrawCalls, Mode == ERenderMode::Lit ? 1u : Instances.size());
+			// Both receiver paths consume the native range.
+			EXPECT_EQ(Exported.StaticMesh.DrawCalls, 1u);
 			// All 64 instances belong to one visible scene primitive.
 			EXPECT_EQ(Exported.Visibility.SubmittedPrimitives, 1u);
 			EXPECT_EQ(Exported.Visibility.VisiblePrimitives, 1u);
@@ -1026,6 +1119,30 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             EXPECT_EQ(UnobservedGPU.Shadow, WithInstancing.Shadow);
 			bObserveDrawStats = true;
 
+			for (bool Merge : {false, true})
+			for (bool Indirect : {false, true})
+			{
+				bDynamicInstancing = Merge;
+				bIndirectDraws = Indirect;
+				FObservation Native;
+				Render(Instanced.Get(), false, Mode, Native);
+				ObserveCoverage("native", Instanced.Get(), Mode, false, Native);
+				EXPECT_EQ(Native.Pixels, Direct.Pixels);
+				EXPECT_EQ(Native.GBuffer, Direct.GBuffer);
+				EXPECT_EQ(Native.Shadow, Direct.Shadow);
+				const auto& T = Native.Telemetry;
+				EXPECT_EQ(T.StaticMesh.ReceiverDynamicBuilds, 1u);
+				EXPECT_EQ(T.StaticMesh.NativeDrawSubmissions, 1u);
+				const bool Deferred = Mode == ERenderMode::Lit;
+				EXPECT_EQ(Deferred ? T.GBuffer.GPUCullingIndirectDraws : T.Forward.GPUCullingIndirectDraws, Indirect ? 1u : 0u);
+				EXPECT_EQ(T.GBuffer.GPUCullingCandidates, 0u);
+				if (Deferred)
+				{
+					EXPECT_EQ(T.DirectionalShadow.ShadowNativeDrawSubmissions, 1u);
+					EXPECT_EQ(T.ShadowDepth.GPUCullingIndirectDraws, Indirect ? 1u : 0u);
+				}
+			}
+			bDynamicInstancing = bIndirectDraws = true;
 			if (Mode == ERenderMode::Lit)
 			{
 				EXPECT_TRUE(Direct.Telemetry.GBuffer.bDetailedDrawStats);
@@ -1071,7 +1188,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		if (bProfileDefault)
 		{
 			FScopedMeshDrawRecordingPolicy Policy("auto");
-			bDynamicInstancing = false;
+			bInstanceRanges = false;
 			struct FSample { size_t Children, Contexts; uint64 Draws; double Microseconds; };
 			static std::optional<FSample> Sample;
 			auto Report = +[](FName Name, size_t Children, size_t Contexts, uint64 Draws, double Microseconds) {
@@ -1171,8 +1288,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			else { auto Extra = Layout.back(); Extra.Id = 1001; Extra.LocalToPrimitive[3].x = 0.0; Layout.push_back(Extra); }
 			Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Layout).value());
 			FObservation D, CPU, Policy;
-			bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, D);
-			bDynamicInstancing = true; Render(Instanced.Get(), false, ERenderMode::Lit, CPU);
+			bInstanceRanges = false; Render(Instanced.Get(), false, ERenderMode::Lit, D);
+			bInstanceRanges = true; Render(Instanced.Get(), false, ERenderMode::Lit, CPU);
 			EXPECT_EQ(D.Pixels, CPU.Pixels); EXPECT_EQ(D.GBuffer, CPU.GBuffer); EXPECT_EQ(D.Shadow, CPU.Shadow);
 			EXPECT_EQ(D.Telemetry.StaticMesh.NativeDrawSubmissions, Count);
 			EXPECT_EQ(CPU.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
@@ -1227,7 +1344,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 					CustomScene->UpdateAllPrimitiveSceneInfos();
 					const auto* Info = CustomScene->GetPrimitiveSceneInfos().front();
 					EXPECT_FALSE(Info->GetStaticMeshes());
-					FPrimitiveViewRelevance Item;
+					FPrimitiveViewWork Item;
 					EXPECT_EQ(GatherDynamicMeshElements(*Info, FSceneView{}, Item, false), 1u);
 					ASSERT_TRUE(Item.Dynamic);
 					ASSERT_EQ(Item.Dynamic->Batches.size(), 1u);
@@ -1247,9 +1364,10 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1001), std::move(Extra), FMatrix(1.0));
 			Instanced->UpdatePrimitiveCustomData(FPrimitiveComponentId(1001), PrimitiveData);
 			FObservation D, CPU, Mixed;
-			bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, D);
-			bDynamicInstancing = true; Render(Instanced.Get(), false, ERenderMode::Lit, CPU);
+			bInstanceRanges = false; Render(Instanced.Get(), false, ERenderMode::Lit, D);
+			bInstanceRanges = true; Render(Instanced.Get(), false, ERenderMode::Lit, CPU);
 			Render(Instanced.Get(), true, ERenderMode::Lit, Mixed);
+			ObserveCoverage("two_proxies", Instanced.Get(), ERenderMode::Lit, true, Mixed);
 			EXPECT_EQ(CPU.Pixels, D.Pixels); EXPECT_EQ(CPU.GBuffer, D.GBuffer); EXPECT_EQ(CPU.Shadow, D.Shadow);
 			EXPECT_EQ(Mixed.Pixels, D.Pixels); EXPECT_EQ(Mixed.GBuffer, D.GBuffer); EXPECT_EQ(Mixed.Shadow, D.Shadow);
 			EXPECT_EQ(D.Telemetry.StaticMesh.NativeDrawSubmissions, 67u);
@@ -1261,12 +1379,12 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			EXPECT_EQ(Mixed.Telemetry.StaticMesh.NativeDrawSubmissions, 2u);
 
 			// Expanding both proxies produces one unbucketed draw per row.
-			bDynamicInstancing = false;
+			bInstanceRanges = false;
 			FObservation ExpandedGPU; Render(Instanced.Get(), true, ERenderMode::Lit, ExpandedGPU);
 			EXPECT_EQ(ExpandedGPU.Pixels, D.Pixels); EXPECT_EQ(ExpandedGPU.GBuffer, D.GBuffer); EXPECT_EQ(ExpandedGPU.Shadow, D.Shadow);
 			EXPECT_EQ(ExpandedGPU.Telemetry.StaticMesh.NativeDrawSubmissions, Instances.size() + Small.size());
 			EXPECT_EQ(ExpandedGPU.Telemetry.GBuffer.GPUCullingIndirectDraws, Instances.size() + Small.size());
-			bDynamicInstancing = true;
+			bInstanceRanges = true;
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Instanced, FPrimitiveComponentId(1001));
 			FObservation Removed; Render(Instanced.Get(), true, ERenderMode::Lit, Removed, EReadback::NoShadow);
 			EXPECT_EQ(Removed.Pixels, Grouped.Pixels); EXPECT_EQ(Removed.GBuffer, Grouped.GBuffer);
@@ -1286,9 +1404,10 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             ASSERT_NE(Point, nullptr);
             FObservation DualDirect, DualGPU;
             DualDirect.ExpectedDynamicRows = DynamicInstances.size();
-            bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, DualDirect);
+            bInstanceRanges = false; Render(Instanced.Get(), false, ERenderMode::Lit, DualDirect);
             FInstanceCullingCapture Capture;
-            bDynamicInstancing = true; bAsyncCompute = true; Render(Instanced.Get(), true, ERenderMode::Lit, DualGPU, EReadback::All, &Capture);
+            bInstanceRanges = true; bAsyncCompute = true; Render(Instanced.Get(), true, ERenderMode::Lit, DualGPU, EReadback::All, &Capture);
+            ObserveCoverage("dynamic_rows", Instanced.Get(), ERenderMode::Lit, true, DualGPU);
             ASSERT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(*Instanced, Point));
             EXPECT_GT(DualDirect.Telemetry.StaticMesh.ReceiverDynamicBuilds, 0u);
             EXPECT_EQ(DualGPU.Pixels, DualDirect.Pixels); EXPECT_EQ(DualGPU.GBuffer, DualDirect.GBuffer); EXPECT_EQ(DualGPU.Shadow, DualDirect.Shadow);
@@ -1312,8 +1431,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				FStaticMeshRenderInstances::TryCreate(DynamicInstances).value());
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1003), std::move(SecondMaterial), FMatrix(1.0));
 			FObservation TwoDirect, TwoIndirect;
-			bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, TwoDirect);
-			bDynamicInstancing = true; Render(Instanced.Get(), true, ERenderMode::Lit, TwoIndirect);
+			bInstanceRanges = false; Render(Instanced.Get(), false, ERenderMode::Lit, TwoDirect);
+			bInstanceRanges = true; Render(Instanced.Get(), true, ERenderMode::Lit, TwoIndirect);
 			EXPECT_EQ(TwoIndirect.Telemetry.GBuffer.GPUCullingIndirectDraws, 2u);
 			EXPECT_EQ(TwoIndirect.Telemetry.GBuffer.GPUCullingCandidates, 128u);
 			EXPECT_NE(TwoDirect.GBuffer, Removed.GBuffer);
@@ -1342,10 +1461,10 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 					FInstanceCullingCapture Culling;
 					for (bool Indirect : {Pair % 2 == 0, Pair % 2 != 0})
 					{
-						bDynamicInstancing = Indirect;
+						bInstanceRanges = Indirect;
 						Render(Instanced.Get(), Indirect, ERenderMode::Lit, Indirect ? G : D, EReadback::NoShadow, Indirect ? &Culling : nullptr);
 					}
-					bDynamicInstancing = true;
+					bInstanceRanges = true;
 					EXPECT_EQ(D.Pixels, G.Pixels);
 					EXPECT_EQ(D.GBuffer, G.GBuffer);
 					EXPECT_EQ(D.Telemetry.GBuffer.GBufferSuccessfulDraws, 64u);
@@ -1403,9 +1522,9 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             Zero->UpdatePrimitiveCustomData(FPrimitiveComponentId(5000), PrimitiveData);
             VisibilityMode = EViewVisibilityMode::Normal;
             FObservation D, G;
-            bDynamicInstancing = false; Render(Zero.Get(), false, ERenderMode::Lit, D, EReadback::NoShadow);
+            bInstanceRanges = false; Render(Zero.Get(), false, ERenderMode::Lit, D, EReadback::NoShadow);
             FInstanceCullingCapture Capture;
-            bDynamicInstancing = true; Render(Zero.Get(), true, ERenderMode::Lit, G, EReadback::NoShadow, &Capture);
+            bInstanceRanges = true; Render(Zero.Get(), true, ERenderMode::Lit, G, EReadback::NoShadow, &Capture);
             EXPECT_EQ(G.Pixels, D.Pixels); EXPECT_EQ(G.GBuffer, D.GBuffer);
             EXPECT_EQ(G.Telemetry.GBuffer.GPUCullingCandidates, 64u);
             const auto Counts = ReadVisibilityCounts(Capture); ASSERT_TRUE(Counts);
@@ -1426,9 +1545,9 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             {
                 bAsyncCompute = Async;
                 FObservation D, G;
-                bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, D, EReadback::NoShadow);
+                bInstanceRanges = false; Render(Instanced.Get(), false, ERenderMode::Lit, D, EReadback::NoShadow);
                 FInstanceCullingCapture Capture;
-                bDynamicInstancing = true; Render(Instanced.Get(), true, ERenderMode::Lit, G, EReadback::NoShadow, &Capture);
+                bInstanceRanges = true; Render(Instanced.Get(), true, ERenderMode::Lit, G, EReadback::NoShadow, &Capture);
                 EXPECT_EQ(G.Pixels, D.Pixels); EXPECT_EQ(G.GBuffer, D.GBuffer);
                 const auto Counts = ReadVisibilityCounts(Capture); ASSERT_TRUE(Counts);
                 EXPECT_EQ(Counts->Visible, 32u); EXPECT_EQ(Counts->Culled, 32u);
@@ -1439,10 +1558,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Instances).value());
         }
         {
-            const char* SampleFile = std::getenv("DURIN_GPUSCENE_FAMILY_SAMPLE_FILE");
-#if !defined(NDEBUG) || DURIN_WITH_TRACY
-            if (SampleFile) FAIL() << "View-family sampling requires Release with Tracy disabled.";
-#endif
+            const char* SampleFile = FamilyFile;
             constexpr uint32 Warmups = 30;
             constexpr uint32 Samples = 120;
             const uint32 TimedIterations = SampleFile ? Warmups + Samples : 0;
@@ -1530,8 +1646,17 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                         ReadGeometryTexture(Commands, Target, FamilyPixels);
                         {
                             Family.bCaptureGraph = false;
-                            // Disable CPU merging so the ISM emits one source draw per instance.
                             Family.Options.bEnableDynamicInstancing = false;
+                            SeenViews = 0;
+                            const auto Unmerged = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+                            ASSERT_EQ(Unmerged.Result, ERenderViewResult::Success);
+                            ASSERT_EQ(SeenViews, 2u);
+                            EXPECT_EQ(SourceBatches, (std::array<size_t, 2>{1, 1}));
+                            EXPECT_EQ(IndirectDraws, (std::array<uint64, 2>{1, 1}));
+                            FByteBuffer UnmergedPixels;
+                            ReadGeometryTexture(Commands, Target, UnmergedPixels);
+                            EXPECT_EQ(FamilyPixels, UnmergedPixels);
+                            Family.Options.bEnableInstanceRanges = false;
                             SeenViews = 0;
                             const auto Expanded = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
                             ASSERT_EQ(Expanded.Result, ERenderViewResult::Success);
@@ -1543,6 +1668,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                             FByteBuffer ExpandedPixels;
                             ReadGeometryTexture(Commands, Target, ExpandedPixels);
                             EXPECT_EQ(FamilyPixels, ExpandedPixels);
+                            Family.Options.bEnableInstanceRanges = true;
                             Family.Options.bEnableDynamicInstancing = true;
                             Family.Options.bEnableGPUCulling = false;
                             Family.bCaptureGraph = true;
@@ -1617,9 +1743,9 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                     FInstanceDataDelta{.CustomData = {{{Instances.front().Id}, Tint}}});
                 Render(OpaqueISM.Get(), true, ERenderMode::Lit, GroupedPatch, EReadback::ColorOnly);
                 EXPECT_NE(BeforePatch.Pixels, GroupedPatch.Pixels);
-                bDynamicInstancing = false;
+                bInstanceRanges = false;
                 Render(OpaqueISM.Get(), false, ERenderMode::Lit, IndividualPatch, EReadback::ColorOnly);
-                bDynamicInstancing = true;
+                bInstanceRanges = true;
                 EXPECT_EQ(GroupedPatch.Pixels, IndividualPatch.Pixels);
             }
             {
@@ -1641,9 +1767,9 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                     // Opaque WPO uses one source per winding in each selected cascade.
                     FObservation Expanded, Grouped;
                     ShadowCascadeCount = 3u;
-                    bDynamicInstancing = false;
+                    bInstanceRanges = false;
                     Render(OpaqueISM.Get(), false, ERenderMode::Lit, Expanded);
-                    bDynamicInstancing = true;
+                    bInstanceRanges = true;
                     Render(OpaqueISM.Get(), false, ERenderMode::Lit, Grouped);
                     ShadowCascadeCount = 1u;
                     ASSERT_GT(CountShadowPixels(Expanded.Shadow), 0u);
@@ -1722,15 +1848,10 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                 ASSERT_TRUE(Pixels.good());
             }
         }
-        if (const char* SampleFile = std::getenv("DURIN_GPUSCENE_SAMPLE_FILE"))
+        if (const char* SampleFile = SceneFile)
         {
-            const char* Profile = std::getenv("DURIN_GPUSCENE_SAMPLE_PROFILE");
-            const bool bReleaseSampling = Profile && std::string_view(Profile) == "release";
             if (bReleaseSampling)
             {
-#if !defined(NDEBUG) || DURIN_WITH_TRACY
-                FAIL() << "Release GPUScene sampling requires Release with Tracy disabled.";
-#endif
                 FRHIDiagnosticAvailability Diagnostics;
                 GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
                     Diagnostics = GDynamicRHI->RHIGetDiagnosticSnapshot().Availability;
@@ -1750,15 +1871,18 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                 EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) { Result = Instanced->GPUScene->GetStatistics(); });
                 WaitForRenderCommand(ERenderCommandFenceMode::RenderThread); return Result;
             };
-            auto WaitTimings = [&](const FObservation& Observation) {
-                for (uint32 Poll = 0; Poll < 128; ++Poll)
+            auto WaitTimings = [](const FObservation& Observation) {
+                // Render-thread round trips can finish before one GPU submission.
+                const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                const auto Pending = [](const FGPUTimingQueryRHIRef& Query) {
+                    return Query && Query->GetResult().State == ERHIGPUTimingResultState::Pending;
+                };
+                while (Pending(Observation.RasterTime) || Pending(Observation.CullTime) || Pending(Observation.ShadowTime))
                 {
-                    const auto Ready = [](const FGPUTimingQueryRHIRef& Query) {
-                        return !Query || Query->GetResult().State == ERHIGPUTimingResultState::Ready;
-                    };
-                    if (Ready(Observation.RasterTime) && Ready(Observation.CullTime) && Ready(Observation.ShadowTime)) break;
+                    if (std::chrono::steady_clock::now() >= Deadline) return false;
                     PollGeometryTimings();
                 }
+                return true;
             };
             struct FWorkload { const char* Name; uint32 Count; bool Dynamic; uint32 Views; bool Cascades; };
             for (const auto Work : {FWorkload{"static-small", 3, false, 1, false}, FWorkload{"static-large", 256, false, 1, false},
@@ -1797,10 +1921,11 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                         for (uint32 Order = 0; Order < 3; ++Order)
                         {
                             const uint32 Mode = Iteration % 2 ? 2 - Order : Order;
-                            bDynamicInstancing = Mode != 0;
+                            bInstanceRanges = Mode != 0;
                             const auto Before = Statistics();
                             FObservation Observed; Render(Instanced.Get(), Mode == 2, ERenderMode::Lit, Observed);
-                            const auto After = Statistics(); WaitTimings(Observed);
+                            const auto After = Statistics();
+                            ASSERT_TRUE(WaitTimings(Observed)) << Work.Name << " iteration " << Iteration << " mode " << Mode;
                             const auto Duration = [](const FGPUTimingQueryRHIRef& Query) -> uint64 {
                                 if (!Query) return 0;
                                 EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Ready);
@@ -1833,7 +1958,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             std::cout << "GPUScene " << (bReleaseSampling ? "Release" : "diagnostic")
                 << " samples: " << SampleFile << " warmups=" << Warmups << " samples=" << Samples
                 << " per mode/view; external quiet-lane admission required\n";
-            bCaptureOutputs = true; bTimePasses = false; bDynamicInstancing = true; ViewOrigin = FVector3(0.0); ShadowCascadeCount = 1u;
+            bCaptureOutputs = true; bTimePasses = false; bInstanceRanges = true; ViewOrigin = FVector3(0.0); ShadowCascadeCount = 1u;
             Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Instances).value());
         }
 		auto ExpectMissingStage = [&](std::string_view FactoryName, RendererPrivate::EMeshPipelinePass Pass) {
@@ -1916,10 +2041,19 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		}
 		Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Sparse).value());
 		FObservation ExpandedSparse, GroupedSparse;
-		bDynamicInstancing = false;
+		bInstanceRanges = false;
 		Render(Instanced.Get(), false, ERenderMode::Lit, ExpandedSparse);
-		bDynamicInstancing = true;
+		bInstanceRanges = true;
+		bIndirectDraws = false;
+		FObservation SparseDirect;
+		Render(Instanced.Get(), false, ERenderMode::Lit, SparseDirect);
+		EXPECT_EQ(SparseDirect.Pixels, ExpandedSparse.Pixels);
+		EXPECT_EQ(SparseDirect.GBuffer, ExpandedSparse.GBuffer);
+		EXPECT_EQ(SparseDirect.Shadow, ExpandedSparse.Shadow);
+		EXPECT_EQ(SparseDirect.Telemetry.StaticMesh.ReceiverDynamicBuilds, 2u);
+		bIndirectDraws = true;
 		Render(Instanced.Get(), true, ERenderMode::Lit, GroupedSparse);
+		ObserveCoverage("sparse", Instanced.Get(), ERenderMode::Lit, true, GroupedSparse);
 		EXPECT_EQ(GroupedSparse.Pixels, ExpandedSparse.Pixels);
 		EXPECT_EQ(GroupedSparse.GBuffer, ExpandedSparse.GBuffer);
 		EXPECT_EQ(GroupedSparse.Shadow, ExpandedSparse.Shadow);
@@ -1933,7 +2067,9 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Instances).value());
 		FObservation Changed, Repeated;
 		Render(Instanced.Get(), false, ERenderMode::Lit, Changed, EReadback::ColorOnly);
+		ObserveCoverage("resize", Instanced.Get(), ERenderMode::Lit, false, Changed);
 		Render(Instanced.Get(), false, ERenderMode::Lit, Repeated, EReadback::ColorOnly);
+		ObserveCoverage("repeat", Instanced.Get(), ERenderMode::Lit, false, Repeated);
 		EXPECT_NE(Changed.Pixels, Grouped.Pixels); EXPECT_EQ(Changed.Pixels, Repeated.Pixels);
 		EXPECT_EQ(Changed.Telemetry.GBuffer.GBufferSuccessfulDraws, 1u);
 		EXPECT_EQ(Changed.Telemetry.StaticMesh.PreparedStaticMeshTriangles, 63u);

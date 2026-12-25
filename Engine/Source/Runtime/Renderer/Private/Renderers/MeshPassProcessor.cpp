@@ -416,7 +416,11 @@ namespace Durin::RendererPrivate
 		const auto& Properties = Program->GetCompilationOutput().StaticProperties;
 		if (Properties.BlendMode != Material.BlendMode || Properties.ShadingModel != Material.ShadingModel)
 			return std::unexpected("Mesh pass properties do not match the selected material.");
-		if (auto* Counts = GetMeshWorkCounts()) ++Counts->ShaderSelections;
+		if (auto* Counts = GetMeshWorkCounts())
+		{
+			++Counts->ShaderSelections;
+			TraceMeshSelection(nullptr, GetPass(), "select_shaders");
+		}
 		const auto Pass = GetVertexFactoryPass();
 		const auto* Vertex = Factory.GetShaderType(Pass);
 		if (!Vertex || Vertex->GetFrequency() != EShaderFrequency::Vertex)
@@ -467,7 +471,11 @@ namespace Durin::RendererPrivate
 	auto FMeshPassProcessor::PreparePipeline(const FMeshPassProcessorBatch& Batch,
 		const FMeshPassShaders& Shaders, FRHIVertexDeclaration* Declaration, FMeshPassShaderBindings& Out) const -> FShaderCompletion
 	{
-		if (auto* Counts = GetMeshWorkCounts()) ++Counts->Pipelines;
+		if (auto* Counts = GetMeshWorkCounts())
+		{
+			++Counts->Pipelines;
+			TraceMeshSelection(nullptr, GetPass(), "prepare_pipeline");
+		}
 		FBoundShaders Bound;
 		auto Layout = ResolvePipelineShaders(Batch, Shaders, Declaration, Bound);
 		if (!Layout) return FShaderCompletion::Failure(std::move(Layout.error()));
@@ -743,22 +751,14 @@ namespace Durin
 		InstanceIds[Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Buffer)});
 	}
 
-	auto FMeshDrawCommandPassSet::UploadInstanceIds(FRDGBuilder& Graph, std::initializer_list<RendererPrivate::EMeshPipelinePass> Passes,
+	auto FMeshDrawCommandPassSet::UploadInstanceIds(FRDGBuilder& Graph, RendererPrivate::EMeshPipelinePass Type,
 		FInstanceCullingDrawParams& Output) const -> bool
 	{
-		std::vector<uint32> Ids;
-		for (const auto Type : Passes)
-		{
-			const auto& Entry = Entries[static_cast<size_t>(Type)];
-			if (!Entry) continue;
-			Entry->WaitForSetupTask();
-			if (!GPUSceneView.Context || !Entry->bValidIds
-				|| Ids.size() + Entry->DirectIds.size() > UINT32_MAX / sizeof(uint32)) return false;
-			// Sky and forward share a raster binding. Commands retain pass-local offsets.
-			Entry->DirectIdByteOffset = static_cast<uint32>(Ids.size() * sizeof(uint32));
-			if (Ids.empty()) Ids = std::move(Entry->DirectIds);
-			else Ids.insert(Ids.end(), Entry->DirectIds.begin(), Entry->DirectIds.end());
-		}
+		const auto& Entry = Entries[static_cast<size_t>(Type)];
+		if (!Entry) return true;
+		Entry->WaitForSetupTask();
+		if (!GPUSceneView.Context || !Entry->bValidIds) return false;
+		auto Ids = std::move(Entry->DirectIds);
 		if (Ids.empty()) return true;
 		const auto Buffer = GPUSceneView.Context->UploadInstanceIds(Graph, Ids);
 		if (!Buffer) return false;

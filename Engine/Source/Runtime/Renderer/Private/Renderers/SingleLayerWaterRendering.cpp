@@ -204,8 +204,8 @@ namespace Durin
 		// consumer before declaring snapshot textures. Either pass needs the full attachment chain.
 		auto Depth = Graph.AllocParameters<FWaterDepthParameters>();
 		auto Shading = Graph.AllocParameters<FWaterShadingParameters>();
-		if (!Meshes.UploadInstanceIds(Graph, {EMeshPipelinePass::SingleLayerWaterDepth}, Depth->InstanceCulling)
-			|| !Meshes.UploadInstanceIds(Graph, {EMeshPipelinePass::SingleLayerWater}, Shading->InstanceCulling)) return false;
+		if (!Meshes.UploadInstanceIds(Graph, EMeshPipelinePass::SingleLayerWaterDepth, Depth->InstanceCulling)
+			|| !Meshes.UploadInstanceIds(Graph, EMeshPipelinePass::SingleLayerWater, Shading->InstanceCulling)) return false;
 		if (Draws.GetMeshDrawCommands().empty() && DepthDraws.GetMeshDrawCommands().empty()) return true;
 
 		auto Texture = [&](const char* Name, EPixelFormat Format) {

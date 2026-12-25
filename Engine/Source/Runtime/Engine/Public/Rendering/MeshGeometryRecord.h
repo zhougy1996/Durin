@@ -17,6 +17,11 @@ namespace Durin
 		std::vector<FGeometryBufferView> InstanceStreams;
 		FBox LocalBounds;
 		uint32 MaterialSlotIndex = 0;
+
+		auto SupportsSceneInstanceRange() const -> bool
+		{
+			return Draw.bIndexed && Draw.InstanceCount == 1 && Draw.FirstInstance == 0 && InstanceStreams.empty();
+		}
 	};
 
 	// Shared by dynamic admission and immutable publication; neither path trusts

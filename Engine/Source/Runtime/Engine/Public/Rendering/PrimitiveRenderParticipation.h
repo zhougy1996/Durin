@@ -10,6 +10,16 @@ namespace Durin
 		Shadow,
 	};
 
+	// Per-view participation only. Proxies may provide disjoint static and dynamic geometry.
+	struct FPrimitiveViewRelevance
+	{
+		bool bDrawRelevance : 1 = false;
+		bool bStaticRelevance : 1 = false;
+		bool bDynamicRelevance : 1 = false;
+		bool bRenderInMainPass : 1 = false;
+		bool bShadowRelevance : 1 = false;
+	};
+
 	// Copied primitive intent shared by scene publication and PSO collection.
 	struct FPrimitiveRenderParticipation
 	{

@@ -8,6 +8,7 @@
 #include "SceneView.h"
 #include "ViewRenderStatistics.h"
 #include "PrimitiveBounds.h"
+#include "GPUScene.h"
 #include "Rendering/MeshBatch.h"
 #include "Rendering/PrimitiveRenderParticipation.h"
 #include "StaticMesh/StaticMeshLODSelection.h"
@@ -15,6 +16,7 @@
 
 namespace Durin
 {
+	class FGPUSceneDynamicContext;
 	class FPrimitiveSceneInfo;
 	class FScene;
 
@@ -93,15 +95,18 @@ namespace Durin
 	struct FDrawCommandRelevancePacket;
 	struct FStaticMeshRenderObservations;
 	struct FMeshDrawCommandPassSet;
-	struct FPrimitiveViewRelevance
+	struct FPublishedMeshBuildRequest
 	{
-		uint8 bDrawRelevance : 1 = false;
-		uint8 bStaticRelevance : 1 = false;
-		uint8 bDynamicRelevance : 1 = false;
-		uint8 bRenderInMainPass : 1 = false;
-		uint8 bShadowRelevance : 1 = false;
-		// Mesh indices are local to the primitive's published batch list.
-		std::vector<uint32> UncachedMeshes;
+		uint32 MeshIndex;
+		uint64 PassMask;
+	};
+
+	struct FPrimitiveViewWork
+	{
+		FPrimitiveViewRelevance Flags;
+		bool bHasCachedCommands = false;
+		uint64 PublicationRevision = 0;
+		std::vector<FPublishedMeshBuildRequest> UncachedMeshes;
 		FMeshViewPreparationFact ViewFact;
 		std::shared_ptr<FDynamicMeshElements> Dynamic;
 	};
@@ -110,7 +115,8 @@ namespace Durin
 	struct FMeshBuildRequest
 	{
 		const FPrimitiveSceneInfo* Info;
-		FPrimitiveViewRelevance* Relevance;
+		FPrimitiveViewWork* Relevance;
+		FPrimitiveSceneInfoRef Owner;
 	};
 
 	// All primitive maps use the packed scene index. Only PrepareSceneVisibility returns ordered SceneInfos.
@@ -122,12 +128,12 @@ namespace Durin
 		std::vector<uint64> FrustumVisibilityMap;
 		std::vector<uint64> PrimitiveVisibilityMap;
 		std::vector<uint64> PrimitiveDefinitelyUnoccludedMap;
-		std::vector<FPrimitiveViewRelevance> PrimitiveViewRelevanceMap;
+		std::vector<FPrimitiveViewWork> PrimitiveViewRelevanceMap;
 		std::vector<FMeshBuildRequest> BuildRequests;
 		size_t NumDynamicPrimitives = 0;
 		std::vector<std::shared_ptr<FDrawCommandRelevancePacket>> CommandPackets;
 		uint64 PersistentRevision = 0;
-		RENDERER_API auto AppendStaticCommands(FScene& Scene, FMeshDrawCommandPassSet& View,
+		RENDERER_API auto AppendStaticCommands(FScene& Scene, FGPUSceneDynamicContext& Submission, FMeshDrawCommandPassSet& View,
 			std::optional<std::array<float, 3>> Bias = {}) -> bool;
 		std::vector<FPrimitiveVisibilityRecord> PrimitiveRecords;
 		std::vector<const FPrimitiveSceneInfo*> SceneInfos;
@@ -164,8 +170,10 @@ namespace Durin
 	// One packed primitive range for one projection. Only frame builds retain relevance.
 	struct FShadowCasterPacket
 	{
+		std::weak_ptr<FGPUScene> GPUScene;
+		uint64 PersistentRevision = 0;
 		std::shared_ptr<FDrawCommandRelevancePacket> Commands;
-		std::vector<std::pair<const FPrimitiveSceneInfo*, FPrimitiveViewRelevance>> Builds;
+		std::vector<std::pair<const FPrimitiveSceneInfo*, FPrimitiveViewWork>> Builds;
 		size_t NumDynamicPrimitives = 0;
 		size_t Members = 0;
 		size_t InvalidBoundsFallbacks = 0;
@@ -173,11 +181,11 @@ namespace Durin
 		RENDERER_API void AddPrimitive(const FPrimitiveSceneInfo& Info, const FSceneView& View,
 			FProjectedScreenSizeResult Projected, uint16 CachedPasses, bool bAllowInstanceRanges);
 		// Selection borrows Builds until the cascade has consumed its requests.
-		RENDERER_API void AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection, bool bAllowInstanceRanges);
+		RENDERER_API bool AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection, bool bAllowInstanceRanges);
 	};
 
 	RENDERER_API auto GatherDynamicMeshElements(const FPrimitiveSceneInfo& Info, const FSceneView& View,
-		FPrimitiveViewRelevance& Relevance, bool bAllowInstanceRanges,
+		FPrimitiveViewWork& Relevance, bool bAllowInstanceRanges,
 		EMeshCollectionPurpose Purpose = EMeshCollectionPurpose::Receiver) -> size_t;
 
 	// Replaces the result while retaining capacity. Records are opt-in; pointers

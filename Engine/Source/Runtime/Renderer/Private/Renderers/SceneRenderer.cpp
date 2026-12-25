@@ -135,7 +135,7 @@ namespace Durin
 			Graph.SetDrawCounter(Views[Index].Observation.DrawCounter);
 		};
 
-		if (!InstanceCullingManager.BuildRenderingCommands(RendererPrivate::EMeshPipelinePass::GBuffer)) return false;
+		if (!InstanceCullingManager.BuildRenderingCommands(FamilyPipelineState.GetReceiverPass())) return false;
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
@@ -279,8 +279,8 @@ namespace Durin
 				View.SceneResult = ERenderViewResult::RendererResourcesUnavailable;
 				return true;
 			}
-			View.Observation.SceneColorTiming.SetupDeferred();
 		}
+		View.Observation.SceneColorTiming.Setup(bDeferredSceneColor);
 		const FSceneGeometryRecordInputs GeometryInputs{View};
 		const auto BaseSceneOutput = AddBaseScenePass(Graph, { .Record = GeometryInputs,
 			.SceneTextures = SceneTextures, .bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,

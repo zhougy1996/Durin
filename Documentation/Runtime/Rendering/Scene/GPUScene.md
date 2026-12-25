@@ -2,7 +2,7 @@
 
 Summary: Define scene-owned Primitive and Instance records, incremental uploads, selected-instance shader access and allocation retirement.
 Modules: RenderCore, Engine, Renderer
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 
 ## Scope and Ownership
 
@@ -248,8 +248,9 @@ GPUScene as persistent records. A submission commits updates with an explicit
 RDG allocator. RDG retains the registered buffers through recording. Standalone
 consumers create a transient GPUScene through the same allocation/upload path.
 HitProxy and environment captures each own a local context for their graph.
-The six environment faces share one context. Each face and cascade appends
-published pass inputs, binds a dynamic interval and builds uncached commands.
+The six environment faces share one context. Each face and cascade validates its
+selection, binds the submission, resolves published instance inputs and
+builds uncached commands.
 The family uploads instance rows before culling and recording. Shadow depth
 passes supply no placeholder lighting uniform. After grouping, each pass
 uploads its remaining CPU IDs through the submission context.
@@ -479,9 +480,17 @@ can reuse every index or even the same address.
 
 Scene update dispatches dirty static commands before view-family collection.
 Cache publication precedes `ComputeRelevance` for static receivers. Each range
-borrows commands by mesh and pass and pairs them with view instance inputs.
-The receiver validates the packet before merging borrowed references into
-`FVisibleMeshDrawCommand` lists. An explicit pass exclusion skips selection.
+borrows commands by mesh and pass with an owner handle and mesh index.
+The render thread checks the GPUScene identity, persistent revision,
+owner generation, command removal serial and published rebuild revision
+before dynamic reservation. Caster packets also verify the revision before
+finishing thread-bound collection. A stale selection fails the submission.
+After binding, both paths use `FGPUSceneView::GetPersistentInstance`.
+The resolver returns resolved data or a typed error. `Empty` skips an
+inactive row or absent winding. `InvalidAddress` identifies conflicting
+address modes, unknown row IDs and invalid runs. `Stale` rejects a
+mismatched scene or submission revision. The pass retains resolved instance
+inputs alongside the borrowed commands. An explicit pass exclusion skips selection.
 Only uncached work enters the
 frame builder. Only scene changes request republication. Views resolve current
 instance IDs independently of command reuse.
@@ -499,8 +508,9 @@ assembly and culling read these ranges without traversing geometry again.
 
 A change between direct and per-instance visibility splits a group.
 Original multi-instance, spline, translucent and instance-frequency inputs
-remain separate. `bEnableDynamicInstancing` independently controls CPU
-compaction. Statistics carry the deformation family and logical count.
+remain separate. `bEnableDynamicInstancing` controls grouping of compatible
+commands in both direct and indirect submission. It never splits a native
+range. Each unbucketed input keeps its own command. Statistics carry the deformation family and logical count.
 Pass setup generates dynamic commands and orders them with cached commands
 without reading uploaded GPUScene buffers. The render thread
 resolves scene uniforms after upload. Instance setup uses the ordering task
@@ -508,15 +518,17 @@ as a prerequisite and validates the uploaded instance capacity. RDG drains
 these scene readers on abandonment. Each pass drains its own ordering work
 before destruction.
 
-`FInstanceCullingManager::BuildRenderingCommands` consumes GBuffer setup
+`FInstanceCullingManager::BuildRenderingCommands` consumes Forward or GBuffer setup
 before base pass authoring and shadow depth setup during lighting.
 Each phase consumes registrations in family order. Resource presence and
 capacity depend on the final stream selection, so declaration waits for that
 phase's setup, including later views in the phase. It never polls peers.
 The graph joins packing tasks at resource resolution before uploads and
 exact ranges resolve.
-Forward and sky share one ID stream because the same raster pass draws
-both. The pass base is added once to the command-local offset. Hybrid sky, water depth, water shading and sorted translucency
+Forward sky owns a separate raster pass and direct ID stream when present.
+It clears or loads the attachments first. Forward then loads them and uses
+its own receiver parameters. Without sky, Forward owns the first load action.
+Hybrid sky, water depth, water shading and sorted translucency
 each start offsets at zero in a separate stream. A delayed later pass
 cannot block GBuffer ID upload. Standalone sky capture prepares all six
 face streams before opening the shared GPU timing query. This keeps
@@ -637,8 +649,11 @@ See [buffer readback](../RHI/RHIResourceViewsAndTransfers.md#asynchronous-gpu-bu
 
 ## Instance Culling Contexts
 
-GBuffer and ShadowDepth draw setup checks indirect-draw support and
-compute resources before creating a pass context. When these checks fail,
+`FInstanceCullingSetup` borrows the family options, GPUScene submission and
+manager during setup. Forward, GBuffer and ShadowDepth use the same checks
+for indirect draw support and compute resources before creating a pass context.
+Disabling `bEnableIndirectDraws` forces direct submission even when GPU
+visibility was requested. When these checks fail,
 draw setup generates CPU IDs for the admitted draws. The render graph consumes
 the completed decision without retrying resource creation.
 
@@ -691,7 +706,9 @@ paths even when the selection is unchanged.
 An entirely inactive multi-row publication retains two empty views
 and allocates no run array. This lets collection skip both windings.
 
-An eligible dense batch sets `bFetchInstanceCountFromScene`. After
+A published range sets `bFetchInstanceCountFromScene` and declares one
+winding. An empty selection skips the mesh without a miss or a frame build.
+The retained command stores no row address, current count or run page. After
 checking the submission revision, `FGPUSceneView::GetPersistentInstance`
 verifies the winding and snapshots `InstanceSceneDataOffset` and
 `NumInstanceSceneDataEntries` together. Workers consume that value
@@ -699,22 +716,24 @@ without borrowing the scene info. The count overrides the authored draw
 count. An ordinary repeated draw still repeats one ID. A dense draw
 consumes consecutive IDs beginning at the scene offset.
 
-For a subset the batch aliases the noncopyable `FMeshInstanceRuns`
+For a sparse scene range the resolver aliases the current winding group.
+A frame provider can also supply explicit relative runs. Both retain the
+noncopyable `FMeshInstanceRuns`
 view inside the shared owner. Its page span stays valid through
 asynchronous setup. Resolution records the validated primitive extent.
 When that extent fits, grouping and admission skip the page walk.
 A narrower buffer requires exact checks of the selected endpoints.
 Culling and direct ID expansion read contiguous page slices in order.
-Neither path needs a temporary flat array. A batch cannot request
-both a scene count and explicit
-runs. Replacement leaves earlier snapshots intact. Payload patches
+Neither path needs a temporary flat array. A range cannot also name an individual row. A batch cannot request
+both a scene count and explicit runs. Replacement leaves earlier snapshots intact. Payload patches
 preserve the selection. Offsets are relative to the current primitive
 allocation. With inactive rows, persistent range resolution accepts only
 a nonempty group from the current publication. An individual ID must
 still resolve to an active GPUScene row.
 
-`BeginInitViews` enables instance ranges for deferred scene color with
-dynamic instancing. Receiver collection and both parallel and render-thread
+`BeginInitViews` passes `bEnableInstanceRanges` to providers for both
+Forward and deferred scene color. This defaults on. Turning it off supplies
+a per-row reference for providers that support both representations. Receiver collection and both parallel and render-thread
 directional shadow collection read that decision from the owning view.
 Each projection selects its own LOD. Before building batches the ISM proxy
 checks that every selected section is opaque or masked, indexed, non-water
@@ -725,7 +744,8 @@ active row represents the group. WPO and masking still use each row's
 transform and payload. A provider that converts batches to submission-owned
 dynamic rows must disable ranges before it delegates to ISM collection.
 
-GBuffer can test per-instance visibility. Ordinary shadow depth keeps
+Only GBuffer tests per-instance visibility. Forward can use indirect
+arguments without visibility tests. Ordinary shadow depth keeps
 CPU caster selection and uses unculled instance setup. Shadow shaders
 that read the mask from scene data can have an empty fragment parameter
 layout and still use this path. Indirect setup encodes a dense draw as
@@ -738,8 +758,9 @@ The render graph allocates one `FInstanceCullingManager` before `BeginInitViews`
 The manager borrows its graph, the renderer's `SceneUniforms` and the graph's
 compute resources. During `EndInitViews`, all family uploads are queued before
 `GPUScene.GetShaderParameters(Graph)` supplies the family scene parameters.
-Draw setup prepares the compute shader
-and registers supported GBuffer views and directional shadow caster views.
+Draw setup registers receiver views and directional shadow caster views.
+The selected mesh pass receives the context. Other passes in the same set
+use ordered direct IDs.
 Each cascade uses its own context with visibility tests disabled. The existing
 CPU caster selection, winding, LOD and depth bias determine the shadow draws.
 Graph passes retain their culling contexts through recording.
@@ -753,8 +774,8 @@ different GPUScene are ineligible. Capacity statistics use the three scene
 SRV byte ranges. Every dispatch reads the family graph's instance SRV,
 including the current graph's pending update during buffer growth.
 
-GBuffer and ShadowDepth queue their admitted contexts during family graph setup.
-ShadowDepth records dispatch statistics separately from GBuffer.
+Forward, GBuffer and ShadowDepth queue their admitted contexts during family
+graph setup and record dispatch statistics independently.
 The manager groups consecutive nonempty contexts with the same scene snapshot,
 queue policy and visibility mode. Empty contexts declare no compute resources.
 Each context retains its 65,536-slot limit. Batch totals use 64-bit arithmetic

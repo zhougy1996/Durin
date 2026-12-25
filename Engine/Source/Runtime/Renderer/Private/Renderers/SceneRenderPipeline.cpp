@@ -85,43 +85,19 @@ namespace Durin
 		return PrepareFeatureResources_RenderThread(CommandList, ViewInfo);
 	}
 
-	auto FSceneRenderer::SetupMeshDrawCommands(FRDGBuilder& Graph, FViewInfo& ViewInfo,
-		FInstanceCullingResources& CullingResources, FInstanceCullingManager& Manager) -> ERenderViewResult
+	auto FSceneRenderer::SetupMeshDrawCommands(FViewInfo& ViewInfo, const FInstanceCullingSetup& Setup) -> ERenderViewResult
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.SetupMeshDrawCommands");
-		const auto& Options = Family.Options;
 		auto& Telemetry = ViewInfo.Observation.Telemetry;
 		auto& ViewPlan = *ViewInfo.Logical.PreparedView;
 		auto& SceneResources = ViewInfo.Resolved.Scene;
 		auto& ReceiverMeshes = SceneResources.Receiver;
-		const auto SceneBuffer = Manager.SceneUniforms.GetBuffer(Graph);
-		const uint32 InstanceCount = SceneBuffer.operator->() ? SceneBuffer->GPUSceneNumAllocatedInstances : 0;
 		using RendererPrivate::EMeshPipelinePass;
-		const auto SetupPass = [&](FMeshDrawCommandPassSet& Draws,
-			EMeshPipelinePass Pass, const FSceneView& View, FInstanceCullingDrawParams& Output,
-			FInstanceCullingTelemetry& Stats) {
-			const bool bGBuffer = Pass == EMeshPipelinePass::GBuffer;
-			const bool bCullInstances = bGBuffer && Options.bEnableGPUCulling;
-			std::shared_ptr<FInstanceCullingContext> Context;
-			if (bGBuffer ? FamilyPipelineState.UsesDeferredSceneColor() : std::as_const(Draws).Get(Pass).GetMaxNumDraws() != 0)
-			{
-				if (bCullInstances) ++Stats.GPUCullingRequestedViews;
-				else ++Stats.GPUCullingPolicyDisabledViews;
-				const auto* Caps = GDynamicRHI->RHIGetCapabilities();
-				if (!Caps || !Caps->bSupportsIndirectDraw) ++Stats.GPUCullingUnsupportedViews;
-				else if (!CullingResources.Prepare_RenderThread()) ++Stats.GPUCullingResourcesUnavailableViews;
-				else
-					Context = Manager.CreateContext(Manager.RegisterView(View, bCullInstances ? ViewInfo.Logical.MainViewCulling.Frustum : std::nullopt),
-						Pass, bCullInstances);
-			}
-			if (!RendererPrivate::DispatchInstanceSetup(Graph, Draws, GPUSceneDynamicContext,
-				Options.bEnableDynamicInstancing, InstanceCount, Context)) return false;
-			Manager.AddBatch(Draws, Pass, Stats, Output, Options.bEnableAsyncCompute,
-				bCullInstances && ViewInfo.Observation.MeshDrawCommandStats.CollectGPUVisibilityStats());
-			return true;
-		};
-		if (!SetupPass(ReceiverMeshes, EMeshPipelinePass::GBuffer, ViewInfo,
-			SceneResources.GBufferInstanceCulling, Telemetry.View.GBuffer))
+		const auto ReceiverPass = FamilyPipelineState.GetReceiverPass();
+		const auto ViewId = Setup.Manager.RegisterView(ViewInfo, ViewInfo.Logical.MainViewCulling.Frustum);
+		auto& Stats = ReceiverPass == EMeshPipelinePass::Forward ? Telemetry.View.Forward : Telemetry.View.GBuffer;
+		if (!Setup.SetupPass(ReceiverMeshes, ReceiverPass, ViewId, SceneResources.ReceiverInstanceCulling, Stats,
+			ViewInfo.Observation.MeshDrawCommandStats.CollectGPUVisibilityStats()))
 			return ERenderViewResult::RendererResourcesUnavailable;
 		for (size_t I = 0; I < ViewPlan.DirectionalShadows.size(); ++I)
 		{
@@ -130,9 +106,9 @@ namespace Durin
 			if (!Resolved.IsEnabled()) continue;
 			for (uint32 Cascade = 0; Cascade < Shadow.View.CascadeCount; ++Cascade)
 			{
-				auto& Draws = Resolved.Cascades[Cascade].Passes;
-				if (!SetupPass(Draws, EMeshPipelinePass::ShadowDepth, Shadow.View.Cascades[Cascade].CasterView,
-					Resolved.Cascades[Cascade].InstanceCulling, Telemetry.View.ShadowDepth))
+				auto& Depth = Resolved.Cascades[Cascade];
+				const auto CasterId = Setup.Manager.RegisterView(Shadow.View.Cascades[Cascade].CasterView);
+				if (!Setup.SetupPass(Depth.Passes, EMeshPipelinePass::ShadowDepth, CasterId, Depth.InstanceCulling, Telemetry.View.ShadowDepth))
 					return ERenderViewResult::RendererResourcesUnavailable;
 			}
 		}
@@ -222,7 +198,7 @@ namespace Durin
 		for (auto& ViewInfo : Views)
 		{
 			BeginViewSubmission_RenderThread(ViewInfo);
-			ViewInfo.Logical.bAllowInstanceRanges = FamilyPipelineState.UsesDeferredSceneColor() && Family.Options.bEnableDynamicInstancing;
+			ViewInfo.Logical.bAllowInstanceRanges = Family.Options.bEnableInstanceRanges;
 			auto& PreparedView = ViewInfo.Logical.PreparedView.emplace();
 			PreparedView.PreparationConfig = SharedResources.GetPreparationConfig_RenderThread(Scene->GetFeatureLevel());
 			if (!PreparedView.PreparationConfig.Version
@@ -252,7 +228,7 @@ namespace Durin
 	}
 
 	auto FSceneRenderer::EndInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
-		FInstanceCullingResources& CullingResources, FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult
+		FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult
 	{
 		// Dynamic providers and post process materials can first appear during view collection.
 		for (const auto& View : Views)
@@ -293,7 +269,8 @@ namespace Durin
 					Selection.PersistentRevision = View.Logical.Visibility.PersistentRevision;
 					Selection.CommandPackets.reserve(Packets.size());
 					for (auto& Packet : Packets)
-						Packet.AppendToSelection(Projection.CasterView, Selection, View.Logical.bAllowInstanceRanges);
+						if (!Packet.AppendToSelection(Projection.CasterView, Selection, View.Logical.bAllowInstanceRanges))
+							return ERenderViewResult::RendererResourcesUnavailable;
 					const auto& Bias = Projection.Bias;
 					const bool Built = SharedResources.StaticMeshRenderer.BuildMeshPasses(Commands, *Scene, Projection.CasterView,
 						Selection, GPUSceneDynamicContext, Resolved.Passes, ERenderPreparationMode::ShadowDepth,
@@ -315,10 +292,11 @@ namespace Durin
 			const auto Outcome = ResolveViewForSubmission(Commands, View);
 			if (Outcome != ERenderViewResult::Success) return Outcome;
 		}
+		const FInstanceCullingSetup Setup{InstanceCullingManager, GPUSceneDynamicContext, Family.Options};
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
-			const auto DrawSetup = SetupMeshDrawCommands(Graph, View, CullingResources, InstanceCullingManager);
+			const auto DrawSetup = SetupMeshDrawCommands(View, Setup);
 			if (DrawSetup != ERenderViewResult::Success) return DrawSetup;
 			auto& ResolvedScene = View.Resolved.Scene;
 			if (FamilyPipelineState.UsesDeferredSceneColor() && !PrepareSingleLayerWaterResources(Commands,
@@ -367,7 +345,7 @@ namespace Durin
 		// Successful relevance and caster readers already depend on publication.
 		if (Scene && Initialized != ERenderViewResult::Success) Scene->WaitForCacheMeshDrawCommandsTask();
 		if (Initialized == ERenderViewResult::Success)
-			Initialized = EndInitViews(Graph, Commands, Result, CullingResources, InstanceCullingManager);
+			Initialized = EndInitViews(Graph, Commands, Result, InstanceCullingManager);
 		if (InitViewsTimingSink)
 			InitViewsTimingSink(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - InitViewsStart).count());
 		Result.Result = Initialized;
@@ -431,7 +409,7 @@ namespace Durin
 			const auto& Primary = Views.front();
 			const auto& Draws = Primary.Resolved.Scene.Receiver.Observations;
 			Result.InstanceCulling.LocalDirectDraws = Draws.GBufferLocalDirectSubmissions;
-			Result.InstanceCulling.IndirectDraws = Draws.GBufferIndirectSubmissions;
+			Result.InstanceCulling.IndirectDraws = Draws.IndirectSubmissions;
 			if (auto Query = Primary.Observation.Telemetry.View.GBuffer.GPUCullingVisibility)
 				Result.InstanceCulling.PollVisibility = [Query](FGPUCullingVisibilityCounts& Counts) {
 					const auto State = Query->GetState();

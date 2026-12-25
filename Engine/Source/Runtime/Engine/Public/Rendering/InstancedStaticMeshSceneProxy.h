@@ -17,6 +17,8 @@ namespace Durin
 		auto GetInstanceSceneDataBuffers() const -> const FInstanceSceneDataBuffers* override { return &InstanceSceneData; }
 
 		auto GetLocalBounds() const -> FBox override { return LocalBounds; }
+		auto GetViewRelevance(const FSceneView& View) const -> FPrimitiveViewRelevance override
+		{ return FPrimitiveSceneProxy::GetViewRelevance(View); }
 		ENGINE_API auto DrawStaticElements(FStaticPrimitiveDrawInterface* PDI) const -> void override;
 		ENGINE_API auto CanBeOccluded() const -> bool override;
 		ENGINE_API auto CollectMeshBatches(const FMeshCollectionContext& Context, FMeshBatchCollector& Collector) const -> void override;

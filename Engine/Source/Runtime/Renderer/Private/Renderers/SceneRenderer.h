@@ -57,12 +57,11 @@ namespace Durin
 		auto InitFamilyLayout() -> ERenderViewResult;
 		auto BeginInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result) -> ERenderViewResult;
 		auto EndInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
-			FInstanceCullingResources& CullingResources, FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult;
+			FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult;
 		auto CollectViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,
 			FSceneViewStatistics* Statistics) -> ERenderViewResult;
 		auto ResolveViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& View) -> ERenderViewResult;
-		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FViewInfo& ViewInfo,
-			FInstanceCullingResources& CullingResources, FInstanceCullingManager& Manager) -> ERenderViewResult;
+		auto SetupMeshDrawCommands(FViewInfo& ViewInfo, const FInstanceCullingSetup& Setup) -> ERenderViewResult;
 		auto FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result) -> void;
 		auto BeginViewSubmission_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto BeginTemporalState_RenderThread(FViewInfo& ViewInfo) -> void;

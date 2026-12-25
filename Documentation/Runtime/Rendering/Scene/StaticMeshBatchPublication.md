@@ -3,7 +3,7 @@
 Summary: StaticMesh publishes geometry, material inputs and cached commands for independent selection by each view.
 Modules: Engine, Renderer
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-26
 
 ## Publication boundary
 
@@ -23,10 +23,13 @@ A mesh eligible for Forward, GBuffer and ShadowDepth occupies three slots.
 The batch list groups consecutive sections of each LOD into ranges.
 A view visits every matching range in submission order, including repeated
 runs of one LOD. Each section retains its geometry segment and factory
-binding. All LODs of the same primitive share its published GPUScene base
-and count. View selection reads the scene handle and current range when
-selecting commands. Proxies that submit no static meshes use
-`CollectMeshBatches`, including explicit render instances.
+binding. All LODs share the same scene owner. Selection carries its handle
+and mesh index. The bound submission resolves current GPUScene addresses. Each proxy declares static and dynamic participation
+independently in `GetViewRelevance`. An empty publication never triggers
+`CollectMeshBatches`. A mixed proxy must gather only additional geometry
+for the selected view, purpose and LOD. Static mesh proxies default to
+static participation. Explicit render instances currently opt into dynamic
+collection, as do providers using the base proxy default.
 
 Relevance selects by submitted mesh index. Selection checks that the
 primitive's list is still current, then indexes `StaticMeshRelevances` by
@@ -65,7 +68,10 @@ The proxy owns persistent instance rows in `FInstanceSceneDataBuffers`.
 Geometry capability tables remain independent of those rows.
 Static publication requires `PrimID_FromPrimitiveSceneInfo` at `DrawMesh`.
 Providers using `CollectMeshBatches` choose `EPrimitiveIdMode` per batch.
-A dynamically gathered ISM can use persistent rows. Grouped runs carry offsets
+A dynamically gathered ISM can use persistent rows. A supported winding group
+remains one batch when automatic command merging is disabled. The provider
+chooses the rows before Instance Culling selects direct or indirect submission.
+Grouped runs carry offsets
 relative to the published primitive base in GPUScene order. Only batches
 requesting dynamic shader data contribute frame allocations. See
 [GPUScene submission](GPUScene.md).
@@ -114,8 +120,12 @@ pass classification, instance count, section identity, triangle count and an
 optional translucent center alongside the cached command indices. Receivers,
 sky faces and cascades select commands directly. An eligible empty slot emits
 no frame build. Wireframe, unsupported variants and request-specific picking
-use explicit mesh indices. Only dynamic providers and these requests enter
-frame construction.
+use published build requests. Each request selects a mesh index and a mask
+of destinations within one primitive publication revision. Water depth
+and color can take separate paths. Frame construction rejects a changed
+revision, consumes only the requested passes and also consumes any
+independently gathered batches. A missing eligible slot stays with scene
+publication even when another section of that proxy is dynamic.
 
 Only frame builds require view material grouping. The pass orders cached and
 new inputs together, using per-view depth for translucency. Persistent custom
@@ -130,8 +140,21 @@ The scene owns published commands. Receiver and cascade preparation select
 the current primitive's submitted mesh and pass before requesting
 shaders or a pipeline layout. Eligible local StaticMesh draws use the exact
 published geometry record and binding. The static draw interface records
-eligibility for single-element meshes whose factory guarantees view-independent
-inputs. Local opts in. Spline and unregistered factories use frame builds.
+the result of `SupportsCachingMeshDrawCommands` once per mesh. It checks
+one element, immutable geometry and binding identity, matching factory
+and layout, factory opt-in and persistent addressing. Producers declare
+view-dependent arguments and external bindings outside scene invalidation
+on the batch. Either declaration excludes caching. Material readiness
+and pass availability remain separate from these structural checks.
+Local opts in. Spline and unregistered factories use frame builds.
+
+Primitive addressing and a signed scene range can be cached. An explicit
+row, a borrowed list of runs or a submission allocation cannot. A range
+requires one indexed geometry instance at base instance zero without
+instance streams. Other geometry uses individual rows to preserve authored
+instance addressing. Range winding belongs to the mesh. Capturing the primitive transform must
+preserve it. Picking, water and sorted translucency require individual
+rows for range inputs. They use the selected rows in frame construction.
 View-only providers stay frame-local. Water depth and shading select
 independently. The [GBuffer layout](../Pipeline/GBuffer.md) is fixed for the device.
 
@@ -177,9 +200,8 @@ instance array. Dynamic batch validation checks bounds and channels without
 inverting matrices. Persistent data is validated during scene publication.
 
 [GPUScene packing](GPUScene.md#values-and-packing) computes the origin-relative
-inverse, preserving shear. Inactive rows
-disable grouped draws for that primitive. Gather workers collect separate batches
-without reading GPUScene rows. Dynamic allocations on the render thread
+inverse, preserving shear. Inactive rows drop out of the signed selection.
+Gather workers read immutable group metadata without reading GPUScene rows. Dynamic allocations on the render thread
 can move the instance array during collection. At pass capture,
 `FGPUSceneView::GetPersistentInstance` resolves the stable ID and checks
 the current row together. Inactive instances are skipped individually.

@@ -2,7 +2,7 @@
 
 Summary: Define submission ownership, CPU preparation, resource resolution, graph execution and transactional output.
 Modules: Engine, Renderer, RenderCore, RHI
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 
 ## Ownership Boundary
 
@@ -172,9 +172,18 @@ With occlusion disabled, all survivors are definitely unoccluded. With
 history enabled, only visible results with valid projected bounds set
 definite bits. Missing feedback keeps candidates visible without that bit.
 
-Receiver relevance uses main-pass intent and the published static list
-or dynamic provider. Shadow traversal remains independent of receiver
-visibility. Each range counts visible and draw-relevant primitives during
+Receivers, sky faces and picking views query the proxy's `GetViewRelevance`
+and require draw and main-pass participation. Each fitted directional
+caster view checks shadow participation independently of receiver visibility.
+Queries may run concurrently and read immutable facts. Viewless classification
+uses compact scene flags. Renderer stores the returned participation bits
+in `FPrimitiveViewWork` alongside projection, LOD and collection results.
+Static selection and dynamic gathering can both contribute to a single
+view. They share the selected LOD when a static list is available. Only
+parallel providers gather on workers. Other providers finish on the render
+thread in packed order.
+
+Each range counts visible and draw-relevant primitives during
 classification. It emits dynamic and uncached build requests in packed
 order. While static publication is pending, the range keeps indices from
 its first unresolved static primitive through later draw-relevant entries.
@@ -298,6 +307,9 @@ LODs and restore it during device recovery.
 GBuffer recording can schedule from the admitted draw count before setup
 finishes. Recording tasks depend on pass setup and partition the compacted
 list in order. Forward ranges require finalized base pass boundaries.
+The family selects Forward or GBuffer once for receiver submission. Instance
+Culling builds that pass's rendering commands before raster graph authoring.
+Sky uses its own direct IDs and never rebases Forward's instance offsets.
 Each child owns independent state and statistics. A split
 GBuffer uses `FParallelMeshDrawCommandPass::Dispatch` and borrows the resolved
 view through [RDG recording](RenderGraph.md#dispatched-raster-recording).
@@ -370,8 +382,10 @@ records and services outlive synchronous Execute and publication.
    color, cloud reconstruction/composition, stable sorted translucency, postprocess
    and optional editor assistance.
 5. Compile/cull, allocate exact retained resources, and record declared dependencies.
-   Forward clears color/depth. Hybrid bootstrap loads GBuffer depth; production
-   samples depth and loads color; retained geometry and translucency load attachments.
+   On the Forward route, sky draws first when present. The first pass clears
+   color and depth or loads shared family attachments. Later passes load both.
+   Hybrid bootstrap loads GBuffer depth. Production samples depth and loads
+   color. Retained geometry and translucency load attachments.
 6. Restore viewport/scissor and finish imported output in Present (window) or shader
    read access (offscreen). Inspect completion only after successful Execute and
    publish statistics only on complete view success.

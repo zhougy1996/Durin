@@ -8,6 +8,7 @@
 #include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/InstanceCullingDrawParams.h"
+#include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/SingleLayerWaterRendering.h"
 #include "Renderers/SceneRenderPlan.h"
@@ -35,6 +36,11 @@ namespace Durin
 		bool bEnableTransientAliasing = false;
 
 		auto UsesDeferredSceneColor() const -> bool { return SceneColorRoute == ESceneColorRoute::Deferred; }
+		auto GetReceiverPass() const -> RendererPrivate::EMeshPipelinePass
+		{
+			using P = RendererPrivate::EMeshPipelinePass;
+			return UsesDeferredSceneColor() ? P::GBuffer : P::Forward;
+		}
 	};
 
 	// Feature choices collected for the current view.
@@ -48,7 +54,7 @@ namespace Durin
 	{
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer;
 		FPreparedPostProcess PostProcess;
-		FInstanceCullingDrawParams GBufferInstanceCulling;
+		FInstanceCullingDrawParams ReceiverInstanceCulling;
 		std::optional<EGroundTruthAmbientOcclusionQuality> AmbientOcclusion;
 		std::shared_ptr<const FPreparedContactShadow> ContactShadow;
 		FPreparedVolumetricCloudPasses VolumetricCloudPasses;

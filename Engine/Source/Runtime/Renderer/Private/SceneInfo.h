@@ -23,12 +23,20 @@ namespace Durin
 	struct FSplineMeshRenderDynamicData;
 
 	class FPrimitiveSceneInfo;
+	enum class EMeshCommandCacheEligibility : uint8
+	{
+		Eligible, ElementCount, ViewDependent, ExternalBinding, UnstableGeometry, UnsupportedFactory, UnsupportedAddress
+	};
+
+	RENDERER_API auto SupportsCachingMeshDrawCommands(const FMeshBatch& Mesh) -> EMeshCommandCacheEligibility;
+
 	struct FStaticMeshBatch : FMeshBatch
 	{
 		FStaticMeshBatch(const FMeshBatch& MeshBatch, const FMaterialRenderProxy* Material)
 			: FMeshBatch(MeshBatch), RequestedMaterial(Material) {}
 		const FMaterialRenderProxy* RequestedMaterial;
-		bool bSupportsCachingMeshDrawCommands = false;
+		EMeshCommandCacheEligibility CacheEligibility = EMeshCommandCacheEligibility::UnstableGeometry;
+		auto IsCacheEligible() const -> bool { return CacheEligibility == EMeshCommandCacheEligibility::Eligible; }
 		mutable std::shared_ptr<const FStaticMeshBatchInputs> MaterialInputs;
 		auto CaptureMeshBatch(const FPrimitiveSceneInfo& SceneInfo, FStaticMeshBatchCaptureContext& Capture) const -> FMeshBatch;
 		auto CaptureMaterialInputs(FStaticMeshBatchCaptureContext& Context) const -> std::shared_ptr<const FStaticMeshBatchInputs>;
@@ -45,6 +53,16 @@ namespace Durin
 		bool bSky = false;
 		bool bWater = false;
 		bool bLit = false;
+		auto RequiresIndividualRows(const FMeshBatch& Mesh) const -> bool
+		{
+			return Mesh.bFetchInstanceCountFromScene && (bWater || Metadata.BasePass == EMeshBasePass::Translucent
+				|| !Mesh.GeometryRecord->GetElements()[Mesh.SegmentIndex].SupportsSceneInstanceRange());
+		}
+
+		auto CanCache(const FStaticMeshBatch& Mesh) const -> bool
+		{
+			return Mesh.IsCacheEligible() && !RequiresIndividualRows(Mesh);
+		}
 
 		auto GetCommandInfoOffset(uint64 PassBit) const -> int32
 		{
@@ -91,6 +109,13 @@ namespace Durin
 		// Nonzero only for a complete, drawable range with one winding.
 		int8 DenseInstanceWinding = 0;
 		std::shared_ptr<const FMeshInstanceGroups> InstanceGroups;
+		// A sign selects either the full allocation or an immutable subset of its relative rows.
+		auto GetInstanceRangeCount(int8 Winding) const -> uint32
+		{
+			if (!Winding) return 0;
+			if (DenseInstanceWinding == Winding) return NumInstanceSceneDataEntries;
+			return InstanceGroups ? (*InstanceGroups)[Winding < 0].NumInstances : 0;
+		}
 		auto GetStaticMeshRelevance(uint32 Index) const -> const FStaticMeshBatchRelevance& { return StaticMeshRelevances.at(Index); }
 		auto GetStaticMeshCommandRevision() const -> uint64 { return StaticMeshCommandRevision; }
 		RENDERER_API auto RemoveCachedMeshDrawCommands() -> void;

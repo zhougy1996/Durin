@@ -227,6 +227,8 @@ namespace Durin
 			const RendererPrivate::FMeshDrawCommand* Command;
 			RendererPrivate::FMeshDrawInstance Instance;
 			int32 StateBucketId;
+			FGPUScenePrimitiveHandle Owner;
+			uint32 MeshIndex;
 		};
 		std::array<std::vector<FDraw>, RendererPrivate::MeshPassSlotCount> Commands;
 		std::weak_ptr<FGPUScene> GPUScene;
@@ -238,21 +240,33 @@ namespace Durin
 		uint32 Withheld = 0;
 	};
 
-	auto FSceneVisibilityResult::AppendStaticCommands(FScene& Scene, FMeshDrawCommandPassSet& View,
+	auto FSceneVisibilityResult::AppendStaticCommands(FScene& Scene, FGPUSceneDynamicContext& Submission, FMeshDrawCommandPassSet& View,
 		std::optional<std::array<float, 3>> Bias) -> bool
 	{
 		using namespace RendererPrivate;
-		if (CommandPackets.empty()) return true;
-		if (PersistentRevision != Scene.GPUScene->GetPersistentRevision()) return false;
-		Scene.WaitForCacheMeshDrawCommandsTask();
+		if (&Submission.GetGPUScene() != Scene.GPUScene.get()
+			|| (PersistentRevision && PersistentRevision != Scene.GPUScene->GetPersistentRevision())) return false;
+		if (!CommandPackets.empty()) Scene.WaitForCacheMeshDrawCommandsTask();
+		for (const auto& [Info, Item, Owner] : BuildRequests)
+		{
+			if (!Info || Owner.Resolve() != Info || Info->GetScene() != &Scene) return false;
+			if (!Item->UncachedMeshes.empty() && (!Info->GetStaticMeshes()
+				|| Item->PublicationRevision != Info->GetStaticMeshCommandRevision())) return false;
+		}
 		std::array<size_t, MeshPassSlotCount> Counts{};
 		for (const auto& Range : CommandPackets)
 		{
 			if (Range->Hits && (Range->GPUScene.lock() != Scene.GPUScene
 				|| Range->Serial != Scene.GetCachedMeshDrawCommandRemovalSerial())) return false;
 			for (size_t Slot = 0; Slot < Counts.size(); ++Slot)
+			{
+				for (const auto& Draw : Range->Commands[Slot])
+					if (!Scene.GPUScene->ResolvePrimitive(Draw.Owner)) return false;
 				Counts[Slot] += Range->Commands[Slot].size();
+			}
 		}
+		if (!View.GPUSceneView.Bind(Submission, PersistentRevision, NumDynamicPrimitives)) return false;
+		NumDynamicPrimitives = 0;
 		for (size_t Slot = 0; Slot < Counts.size(); ++Slot)
 		{
 			if (!Counts[Slot]) continue;
@@ -268,7 +282,7 @@ namespace Durin
 			Stats.RejectedPrimitives += P.Candidates - P.Accepted;
 			Stats.ProjectedSizeFallbacks += P.ProjectionFallbacks;
 			Stats.ResourceFallbacks += P.Fallbacks;
-			Stats.SelectedSections += P.Hits;
+			Stats.SelectedSections += P.Sections[0] + P.Sections[1] + P.Sections[2];
 			Stats.OpaqueSections += P.Sections[0];
 			Stats.MaskedSections += P.Sections[1];
 			Stats.TranslucentSections += P.Sections[2];
@@ -292,15 +306,49 @@ namespace Durin
 				const auto Type = static_cast<EMeshPipelinePass>(Slot);
 				auto& Pass = View.Get(Type);
 				for (auto& Draw : Selected)
+				{
+					const auto& Info = *Scene.GPUScene->ResolvePrimitive(Draw.Owner);
+					const auto& Mesh = Info.GetStaticMeshes()->Meshes.at(Draw.MeshIndex);
+					auto Data = View.GPUSceneView.GetPersistentInstance(Info, Mesh);
+					if (!Data) return false;
+					Draw.Instance.SceneData = std::move(*Data);
 					Pass.AddCachedMeshDrawCommand(*Draw.Command, Bias, Pass.AddInstance(std::move(Draw.Instance)), Draw.StateBucketId);
+				}
 			}
 		}
 		CommandPackets.clear();
 		return true;
 	}
 
+	// View queries may run concurrently. Only immutable providers opt in to worker collection.
+	static void PrepareMeshWork(const FPrimitiveSceneInfo& Info, const FSceneView& View,
+		FPrimitiveViewWork& Item, EMeshCollectionPurpose Purpose, bool AllowRanges, size_t& NumDynamic)
+	{
+		const bool Force = View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0;
+		if (Item.Flags.bStaticRelevance && Info.GetStaticMeshes())
+			Item.ViewFact.SelectLOD(Info.GetStaticMeshes()->LODs, Force);
+		if (!Item.Flags.bDynamicRelevance) return;
+		if (const auto* Provider = dynamic_cast<const FParallelMeshBatchProvider*>(&Info.GetProxy()))
+		{
+			if (!Item.ViewFact.LOD)
+				if (const auto LODs = Provider->GetParallelLODs(); !LODs.empty()) Item.ViewFact.SelectLOD(LODs, Force);
+			NumDynamic += GatherDynamicMeshElements(Info, View, Item, AllowRanges, Purpose);
+		}
+	}
+
+	static size_t FinishMeshCollection(const FPrimitiveSceneInfo& Info, const FSceneView& View,
+		FPrimitiveViewWork& Item, EMeshCollectionPurpose Purpose, bool AllowRanges)
+	{
+		if (!Item.Flags.bDynamicRelevance || Item.Dynamic) return 0;
+		check(IsInRenderingThread());
+		if (!Item.ViewFact.LOD)
+			if (const auto LODs = Info.GetProxy().CaptureLODSelection_RenderThread())
+				Item.ViewFact.SelectLOD(*LODs, View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0);
+		return GatherDynamicMeshElements(Info, View, Item, AllowRanges, Purpose);
+	}
+
 	static void SelectStaticCommands(FDrawCommandRelevancePacket& Packet, const FPrimitiveSceneInfo& Info,
-		const FSceneView& View, FPrimitiveViewRelevance& Output, ERenderPreparationMode Mode, uint16 CachedPasses)
+		const FSceneView& View, FPrimitiveViewWork& Output, ERenderPreparationMode Mode, uint16 CachedPasses)
 	{
 		using namespace RendererPrivate;
 		const bool Shadow = Mode == ERenderPreparationMode::ShadowDepth;
@@ -321,66 +369,89 @@ namespace Durin
 			{
 				const auto& Mesh = List.Meshes[Index];
 				if (Shadow ? !Mesh.CastShadow : !Mesh.bUseForMaterial) continue;
+				const auto Count = Mesh.bFetchInstanceCountFromScene ? Info.GetInstanceRangeCount(Mesh.Winding) : 1u;
+				if (!Count) continue;
 				const auto& Facts = Info.GetStaticMeshRelevance(Index);
 				if (Capture && !Facts.bSky) continue;
 				const auto Pass = SelectMeshPassForView(Mode, Deferred, Facts.bSky, Facts.Metadata.BasePass, Facts.bWater);
-				if (Mode == ERenderPreparationMode::HitProxy || !Mesh.bSupportsCachingMeshDrawCommands
-					|| (Mode == ERenderPreparationMode::Full && View.Settings.Mode.RasterMode != ERasterMode::Solid)
-					|| !(CachedPasses & MeshPassMask(Pass)))
+				const auto Destinations = MeshPassMask(Pass) |
+					(Pass == P::SingleLayerWater ? MeshPassMask(P::SingleLayerWaterDepth) : 0);
+				const bool RasterOverride = Mode == ERenderPreparationMode::Full && View.Settings.Mode.RasterMode != ERasterMode::Solid;
+				const auto* Bypass = Mode == ERenderPreparationMode::HitProxy ? "pick_bypass"
+					: !Facts.CanCache(Mesh) ? "batch_bypass" : RasterOverride ? "raster_bypass" : nullptr;
+				const auto Cached = Bypass ? 0 : Destinations & CachedPasses;
+				if (const auto Build = Destinations & ~Cached)
 				{
-					Output.UncachedMeshes.push_back(Index);
-					continue;
+					TraceMeshSelection(&View, Pass, Bypass ? Bypass : "pass_bypass");
+					Output.PublicationRevision = Info.GetStaticMeshCommandRevision();
+					Output.UncachedMeshes.push_back({Index, Build});
 				}
+				if (!Cached) continue;
 
 				// Publication owns pending slots. Never rebuild a missing cached variant in the view.
-				if (!Info.NumInstanceSceneDataEntries || Info.bHasInactiveInstances)
+				if (!Info.NumInstanceSceneDataEntries || (!Mesh.bFetchInstanceCountFromScene && Info.bHasInactiveInstances))
 				{
+					TraceMeshSelection(&View, Pass, "unresolved_rows");
 					++Packet.Misses;
 					continue;
 				}
-				FMeshDrawInstance Instance{.SceneData = {Info.InstanceSceneDataOffset},
-					.Metadata = Facts.Metadata,
+				FMeshDrawInstance Instance{.Metadata = Facts.Metadata,
 					.PrimitiveId = Info.GetId().Value, .SectionId = Facts.SectionId};
 				if (!Shadow && Facts.Metadata.BasePass == EMeshBasePass::Translucent
 					&& !Instance.SetTranslucentSortDepth(View, Info.GetWorldBounds().GetCenter(),
 						Info.GetProxy().GetLocalToWorld(), Facts.LocalSortCenter)) continue;
 				const auto AddCommandsForMesh = [&](P Type) {
+					if (!(Cached & MeshPassMask(Type))) return false;
 					const auto Selected = Scene.SelectStaticCommand(Info, List, Index, Type);
-					if (!Selected.Command) return false;
+					TraceMeshSelection(&View, Type, Selected.Command ? "selected" : "empty_destination");
+					if (!Selected.Command)
+					{
+						if (!Shadow || Facts.Metadata.BasePass != EMeshBasePass::Translucent) ++Packet.Misses;
+						return false;
+					}
 					if (!Packet.Hits)
 					{
 						Packet.GPUScene = Scene.GPUScene;
 						Packet.Serial = Scene.GetCachedMeshDrawCommandRemovalSerial();
 					}
-					Packet.Commands[static_cast<size_t>(Type)].push_back({Selected.Command, Instance, Selected.Source.StateBucketId});
+					Packet.Commands[static_cast<size_t>(Type)].push_back({Selected.Command, Instance, Selected.Source.StateBucketId, Info.GPUSceneHandle, Index});
 					return true;
 				};
 				bool Selected = AddCommandsForMesh(Pass);
 				if (Pass == P::SingleLayerWater) Selected |= AddCommandsForMesh(P::SingleLayerWaterDepth);
-				if (!Selected && Shadow && Facts.Metadata.BasePass == EMeshBasePass::Translucent) continue;
-				if (!Selected)
-				{
-					++Packet.Misses;
-					continue;
-				}
+				if (!Selected) continue;
 				++Packet.Hits;
+				// A partial water bypass accounts for the logical section in the frame build.
+				if (Cached != Destinations) continue;
 				Packet.SkippedGBuffer += !Shadow && Pass != P::GBuffer;
 				if (Facts.bLit) Packet.LitMeshPassMask |= MeshPassMask(Pass);
 				const auto Bucket = static_cast<size_t>(Facts.Metadata.BasePass);
 				++Packet.Sections[Bucket];
-				Packet.Triangles[Bucket] += Facts.Triangles;
+				Packet.Triangles[Bucket] += size_t(Facts.Triangles) * Count;
 			}
 		}
 		if (!Found || Packet.Misses != MissesBefore) ++Packet.Withheld;
-		if (Output.UncachedMeshes.empty())
+		Output.bHasCachedCommands = Packet.Hits != Before;
+		if (!Output.Flags.bDynamicRelevance && Output.UncachedMeshes.empty())
 		{
 			++Packet.Candidates;
-			Packet.Accepted += Packet.Hits != Before;
+			Packet.Accepted += Output.bHasCachedCommands;
 			Packet.Fallbacks += LOD.Selected != LOD.Requested;
 			Packet.ProjectionFallbacks += Output.ViewFact.Projected.Status != EProjectedScreenSizeStatus::Valid;
 		}
 	}
 
+	static bool SelectMeshWork(std::shared_ptr<FDrawCommandRelevancePacket>& Packet,
+		const FPrimitiveSceneInfo& Info, const FSceneView& View, FPrimitiveViewWork& Item,
+		ERenderPreparationMode Mode, uint16 CachedPasses)
+	{
+		if (Item.Flags.bStaticRelevance && Info.GetStaticMeshes())
+		{
+			if (!Packet) Packet = std::make_shared<FDrawCommandRelevancePacket>();
+			SelectStaticCommands(*Packet, Info, View, Item, Mode, CachedPasses);
+		}
+		return Item.Flags.bDynamicRelevance || !Item.UncachedMeshes.empty();
+	}
 
 	struct FFrustumWork
 	{
@@ -426,27 +497,24 @@ namespace Durin
 			const auto& Input = Flags[Index];
 			auto& Output = Result->PrimitiveViewRelevanceMap[Index];
 			Output = {};
-			Output.bRenderInMainPass = Output.bDrawRelevance = Input.bRenderInMainPass;
-			Output.bShadowRelevance = Input.bCastShadow;
-			Output.bStaticRelevance = Input.bHasStaticMeshes;
-			Output.bDynamicRelevance = !Input.bHasStaticMeshes;
 			++Range.Counts.VisiblePrimitives;
-			Range.Counts.DrawRelevantPrimitives += Input.bRenderInMainPass;
-			if (!View || !Input.bRenderInMainPass) return;
-			const auto& Info = *Infos[Index];
-			auto& Fact = Output.ViewFact;
-			Fact.Projected = Projection->Project(Info.GetWorldBounds());
-			const bool Force = View->Settings.Mode.LODMode == EViewLODMode::ForceLOD0;
-			if (const auto& Static = Info.GetStaticMeshes()) Fact.SelectLOD(Static->LODs, Force);
-			else if (const auto* Parallel = dynamic_cast<const FParallelMeshBatchProvider*>(&Info.GetProxy()))
+			if (!View)
 			{
-				if (const auto LODs = Parallel->GetParallelLODs(); !LODs.empty()) Fact.SelectLOD(LODs, Force);
-				Range.NumDynamicPrimitives += GatherDynamicMeshElements(Info, *View, Output, bAllowInstanceRanges);
+				Output.Flags.bRenderInMainPass = Output.Flags.bDrawRelevance = Input.bRenderInMainPass;
+				Output.Flags.bShadowRelevance = Input.bCastShadow;
+				Range.Counts.DrawRelevantPrimitives += Input.bRenderInMainPass;
+				return;
 			}
-			else Range.bHasThreadBound = true;
+			const auto& Info = *Infos[Index];
+			Output.Flags = Info.GetProxy().GetViewRelevance(*View);
+			if (!Output.Flags.bDrawRelevance || !Output.Flags.bRenderInMainPass) return;
+			++Range.Counts.DrawRelevantPrimitives;
+			Output.ViewFact.Projected = Projection->Project(Info.GetWorldBounds());
+			PrepareMeshWork(Info, *View, Output, EMeshCollectionPurpose::Receiver, bAllowInstanceRanges, Range.NumDynamicPrimitives);
+			Range.bHasThreadBound |= Output.Flags.bDynamicRelevance && !Output.Dynamic;
 
 			// Once a static command needs publication, defer the rest of the range in packed order.
-			if (!bPublished && (Input.bHasStaticMeshes || !Range.PendingRelevance.empty()))
+			if (!bPublished && (Output.Flags.bStaticRelevance || !Range.PendingRelevance.empty()))
 				Range.PendingRelevance.push_back(Index);
 			else ComputeRelevance(Range, Index);
 		}
@@ -455,13 +523,8 @@ namespace Durin
 		{
 			auto& Item = Result->PrimitiveViewRelevanceMap[Primitive];
 			const auto* Info = Infos[Primitive];
-			if (Item.bStaticRelevance)
-			{
-				if (!Range.Packet) Range.Packet = std::make_shared<FDrawCommandRelevancePacket>();
-				SelectStaticCommands(*Range.Packet, *Info, *View, Item, Mode, CachedPasses);
-				if (Item.UncachedMeshes.empty()) return;
-			}
-			Range.BuildRequests.push_back({Info, &Item});
+			if (SelectMeshWork(Range.Packet, *Info, *View, Item, Mode, CachedPasses))
+				Range.BuildRequests.push_back({Info, &Item, Info->GetSceneInfoRef()});
 		}
 
 		void ComputeRangeRelevance(size_t Index)
@@ -673,12 +736,8 @@ namespace Durin
 		{
 			for (const auto& Request : Range.BuildRequests)
 			{
-				auto& Item = *Request.Relevance;
-				if (!Item.bDynamicRelevance || Item.Dynamic) continue;
-				const auto& Info = *Request.Info;
-				if (const auto LODs = Info.GetProxy().CaptureLODSelection_RenderThread())
-					Item.ViewFact.SelectLOD(*LODs, View->Settings.Mode.LODMode == EViewLODMode::ForceLOD0);
-				Range.NumDynamicPrimitives += GatherDynamicMeshElements(Info, *View, Item, bAllowInstanceRanges);
+				Range.NumDynamicPrimitives += FinishMeshCollection(*Request.Info, *View, *Request.Relevance,
+					EMeshCollectionPurpose::Receiver, bAllowInstanceRanges);
 			}
 		}
 
@@ -874,7 +933,7 @@ namespace Durin
 namespace Durin
 {
 	auto GatherDynamicMeshElements(const FPrimitiveSceneInfo& Info, const FSceneView& View,
-		FPrimitiveViewRelevance& Relevance, bool bAllowInstanceRanges, EMeshCollectionPurpose Purpose) -> size_t
+		FPrimitiveViewWork& Relevance, bool bAllowInstanceRanges, EMeshCollectionPurpose Purpose) -> size_t
 	{
 		FMeshBatchCollector Collector(Purpose);
 		FMeshCollectionContext Context;
@@ -910,40 +969,37 @@ namespace Durin
 	void FShadowCasterPacket::AddPrimitive(const FPrimitiveSceneInfo& Info, const FSceneView& View,
 		FProjectedScreenSizeResult Projected, uint16 CachedPasses, bool bAllowInstanceRanges)
 	{
+		FPrimitiveViewWork Item;
+		Item.Flags = Info.GetProxy().GetViewRelevance(View);
+		if (!Item.Flags.bShadowRelevance) return;
+		if (!Members && Info.GetScene())
+		{
+			GPUScene = Info.GetScene()->GPUScene;
+			PersistentRevision = Info.GetScene()->GPUScene->GetPersistentRevision();
+		}
 		++Members;
-		FPrimitiveViewRelevance Item;
 		Item.ViewFact.Projected = Projected;
-		const bool Force = View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0;
-		if (const auto& Static = Info.GetStaticMeshes())
-		{
-			Item.ViewFact.SelectLOD(Static->LODs, Force);
-			if (!Commands) Commands = std::make_shared<FDrawCommandRelevancePacket>();
-			SelectStaticCommands(*Commands, Info, View, Item, ERenderPreparationMode::ShadowDepth, CachedPasses);
-			if (Item.UncachedMeshes.empty()) return;
-		}
-		else if (const auto* Provider = dynamic_cast<const FParallelMeshBatchProvider*>(&Info.GetProxy()))
-		{
-			if (const auto LODs = Provider->GetParallelLODs(); !LODs.empty()) Item.ViewFact.SelectLOD(LODs, Force);
-			NumDynamicPrimitives += GatherDynamicMeshElements(Info, View, Item, bAllowInstanceRanges, EMeshCollectionPurpose::Shadow);
-		}
-		Builds.emplace_back(&Info, std::move(Item));
+		PrepareMeshWork(Info, View, Item, EMeshCollectionPurpose::Shadow, bAllowInstanceRanges, NumDynamicPrimitives);
+		if (SelectMeshWork(Commands, Info, View, Item, ERenderPreparationMode::ShadowDepth, CachedPasses))
+			Builds.emplace_back(&Info, std::move(Item));
 	}
 
-	void FShadowCasterPacket::AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection, bool bAllowInstanceRanges)
+	bool FShadowCasterPacket::AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection, bool bAllowInstanceRanges)
 	{
 		check(IsInRenderingThread());
+		if (!Members) return true;
+		const auto Scene = GPUScene.lock();
+		if (!Scene || Scene->GetPersistentRevision() != PersistentRevision
+			|| (Selection.PersistentRevision && Selection.PersistentRevision != PersistentRevision)) return false;
+		Selection.PersistentRevision = PersistentRevision;
 		Selection.NumDynamicPrimitives += NumDynamicPrimitives;
 		if (Commands) Selection.CommandPackets.push_back(std::move(Commands));
 		for (auto& [Info, Item] : Builds)
 		{
-			if (!Item.Dynamic && Item.UncachedMeshes.empty())
-			{
-				if (const auto LODs = Info->GetProxy().CaptureLODSelection_RenderThread())
-					Item.ViewFact.SelectLOD(*LODs, View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0);
-				Selection.NumDynamicPrimitives += GatherDynamicMeshElements(*Info, View, Item, bAllowInstanceRanges, EMeshCollectionPurpose::Shadow);
-			}
-			Selection.BuildRequests.push_back({Info, &Item});
+			Selection.NumDynamicPrimitives += FinishMeshCollection(*Info, View, Item, EMeshCollectionPurpose::Shadow, bAllowInstanceRanges);
+			Selection.BuildRequests.push_back({Info, &Item, Info->GetSceneInfoRef()});
 		}
+		return true;
 	}
 
 }

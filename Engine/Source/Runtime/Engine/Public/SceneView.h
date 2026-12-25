@@ -230,8 +230,10 @@ namespace Durin
 		bool bEnableAsyncCompute = false;
 		// Opt in to dependency-proven transient backing aliasing on capable backends.
 		bool bEnableTransientAliasing = false;
-		// Explicit pilot opt-in. Unsupported capabilities or preparation failures
-		// deterministically retain the direct GBuffer submission path.
+		// Instance transport is independent of automatic merging and GPU visibility.
+		bool bEnableInstanceRanges = true;
+		bool bEnableIndirectDraws = true;
+		// Request GBuffer instance visibility when indirect transport is available.
 		bool bEnableGPUCulling = false;
 		// CPU command merging is independent of GPU visibility selection.
 		bool bEnableDynamicInstancing = true;

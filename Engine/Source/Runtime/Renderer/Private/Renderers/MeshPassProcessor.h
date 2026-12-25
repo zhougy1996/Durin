@@ -130,8 +130,6 @@ namespace Durin::RendererPrivate
 		RENDERER_API auto Record(uint32 NumSourceDraws, bool bSuccess, uint32 NativeCalls, bool bIndirect) -> void;
 	};
 	using FMeshCommandOneFrameArray = std::vector<FVisibleMeshDrawCommand>;
-	auto GroupMeshDrawCommands(FMeshCommandOneFrameArray& Visible, std::span<const FMeshDrawInstance> Sources,
-		bool bMerge, std::vector<FMeshDrawCommandRun>* DrawRuns, uint32 InstanceCount) -> void;
 	// Preparation owns publication and in-place compaction. Recording only borrows spans.
 	RENDERER_API void DispatchPassSetup(FMeshDrawCommandPassSet& Passes);
 	auto DispatchInstanceSetup(FRDGBuilder& Graph, FMeshDrawCommandPassSet& Resolved,
@@ -208,9 +206,9 @@ namespace Durin::RendererPrivate
 		FGraphicsMinimalPipelineStateSet MinimalPipelineStatePassSet;
 		friend struct FMeshDrawCommandPassTestAccess;
 		friend struct Durin::FMeshDrawCommandPassSet;
+		friend class Durin::FInstanceCullingContext;
 		Tasks::FTask SetupTask;
 		std::vector<uint32> DirectIds;
-		uint32 DirectIdByteOffset = 0;
 		bool bValidIds = true;
 		uint32 MaxNumDraws = 0;
 		FDynamicMeshDrawCommandStorage MeshDrawCommandStorage;

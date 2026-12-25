@@ -208,6 +208,9 @@ namespace Durin
 		FMeshGeometryRecord::FRef GeometryRecord;
 		bool bUseForMaterial = true;
 		bool CastShadow = true;
+		// Producers must declare arguments or external resources outside scene invalidation.
+		bool bViewDependentArguments = false;
+		bool bHasExternalBindings = false;
 		bool bFetchInstanceCountFromScene = false;
 		std::vector<FMeshBatchElement> Elements;
 		// Proxy borrows expire after collection and recording. Replay retains resolved resources.

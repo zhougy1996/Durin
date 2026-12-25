@@ -261,7 +261,15 @@ TEST_F(FRendererSceneVulkanTests, RendererShutdownRejectsAnActiveScene)
 	Durin::FSceneInterfaceTestAccess::ReleaseScene(Scene);
 }
 
-// Geometry-only fixtures have no published meshes. All members need frame builds.
+// Bounds-only fixtures expose caster membership through explicit dynamic requests.
+struct FBoundsCasterProxy final : Durin::FStaticMeshSceneProxy
+{
+	explicit FBoundsCasterProxy(const Durin::FStaticMeshRenderData* Data) : FStaticMeshSceneProxy(Data, {}) {}
+	auto GetViewRelevance(const Durin::FSceneView& View) const -> Durin::FPrimitiveViewRelevance override
+	{ return FPrimitiveSceneProxy::GetViewRelevance(View); }
+	void DrawStaticElements(Durin::FStaticPrimitiveDrawInterface*) const override {}
+};
+
 static auto ShadowBuilds(const Durin::FViewInfo& View, size_t Cascade, size_t Light = 0)
 	-> std::vector<const Durin::FPrimitiveSceneInfo*>
 {
@@ -280,7 +288,7 @@ TEST_F(FRendererSceneVulkanTests, DirectionalShadowCandidatesStartFromSceneAndKe
 		Durin::FVector3(-0.25), Durin::FVector3(0.25)
 	);
 	auto Add = [&](uint64 Id, const Durin::FVector3& Position) {
-		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(Id), std::make_unique<Durin::FStaticMeshSceneProxy>(&RenderData, std::vector<Durin::FMaterialRenderProxy*>{}), Durin::Math::TranslationMatrix(Position));
+		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(Id), std::make_unique<FBoundsCasterProxy>(&RenderData), Durin::Math::TranslationMatrix(Position));
 	};
 	Add(1, {3.0, 0.0, 0.0});
 	Add(2, {3.0, 10.0, 0.0});
@@ -406,7 +414,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowRangesKeepSceneOrderAndDeferOnlyThreadBo
 			const auto Expected = ShadowBuilds(View, C);
 			FSceneVisibilityResult Selection;
 			for (auto& Packet : View.Resolved.Scene.DirectionalShadows[0].Cascades[C].Casters)
-				Packet.AppendToSelection(Shadow.Cascades[C].CasterView, Selection, View.Logical.bAllowInstanceRanges);
+				ASSERT_TRUE(Packet.AppendToSelection(Shadow.Cascades[C].CasterView, Selection, View.Logical.bAllowInstanceRanges));
 			ASSERT_EQ(Selection.BuildRequests.size(), Expected.size());
 			for (size_t Index = 0; Index < Expected.size(); ++Index)
 			{
@@ -435,7 +443,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowGatherSharesOneTraversalAcrossLightsAndC
 			 std::pair<uint64, double>{4u, 10.0}
 		 })
 	{
-		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(Id), std::make_unique<Durin::FStaticMeshSceneProxy>(&RenderData, std::vector<Durin::FMaterialRenderProxy*>{}), Durin::Math::TranslationMatrix(Durin::FVector3(X, 0.0, 0.0)));
+		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(Id), std::make_unique<FBoundsCasterProxy>(&RenderData), Durin::Math::TranslationMatrix(Durin::FVector3(X, 0.0, 0.0)));
 	}
 	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 
@@ -560,7 +568,7 @@ TEST_F(FRendererSceneVulkanTests, VisibilityClassifiesOnceAndKeepsFallbacksVisib
 
 	auto AddStaticMesh = [&](uint64 Id, const Durin::FVector3& Location,
 							 bool bVisible, const Durin::FStaticMeshRenderData* RenderData) {
-		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(Id), std::make_unique<Durin::FStaticMeshSceneProxy>(RenderData, std::vector<Durin::FMaterialRenderProxy*>{}), Durin::Math::TranslationMatrix(Location), bVisible);
+		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(Id), std::make_unique<FBoundsCasterProxy>(RenderData), Durin::Math::TranslationMatrix(Location), bVisible);
 	};
 	AddStaticMesh(1, {3.0, 0.0, 0.0}, true, &RenderData);
 	AddStaticMesh(2, {3.0, 0.0, 0.0}, false, &RenderData);
@@ -684,13 +692,13 @@ TEST_F(FRendererSceneVulkanTests, MainPassRelevanceFollowsProxyReplacementAndVie
 	ASSERT_EQ(Result.PrimitiveViewRelevanceMap.size(), 1u);
 	EXPECT_EQ(Result.Counts.VisiblePrimitives, 1u);
 	EXPECT_EQ(Result.Counts.DrawRelevantPrimitives, 0u);
-	EXPECT_FALSE(Result.PrimitiveViewRelevanceMap[0].bDrawRelevance);
-	EXPECT_TRUE(Result.PrimitiveViewRelevanceMap[0].bShadowRelevance);
+	EXPECT_FALSE(Result.PrimitiveViewRelevanceMap[0].Flags.bDrawRelevance);
+	EXPECT_TRUE(Result.PrimitiveViewRelevanceMap[0].Flags.bShadowRelevance);
 	Replace(true, false);
 	ASSERT_EQ(Result.PrimitiveViewRelevanceMap.size(), 1u);
 	EXPECT_EQ(Result.Counts.DrawRelevantPrimitives, 1u);
-	EXPECT_TRUE(Result.PrimitiveViewRelevanceMap[0].bRenderInMainPass);
-	EXPECT_FALSE(Result.PrimitiveViewRelevanceMap[0].bShadowRelevance);
+	EXPECT_TRUE(Result.PrimitiveViewRelevanceMap[0].Flags.bRenderInMainPass);
+	EXPECT_FALSE(Result.PrimitiveViewRelevanceMap[0].Flags.bShadowRelevance);
 	FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, FPrimitiveComponentId(1));
 	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	PrepareSceneVisibility(Scene, View, Result);
@@ -745,7 +753,7 @@ TEST_F(FRendererSceneVulkanTests, VisibilityWordsPreservePackedOrderAcrossViewsA
 			const auto Class = Inline.Primitives[Index];
 			EXPECT_EQ(Class != EPrimitiveVisibilityClassification::Hidden
 				&& Class != EPrimitiveVisibilityClassification::FrustumCulled, bExpected);
-			EXPECT_EQ(bool(Visible.PrimitiveViewRelevanceMap[Index].bDrawRelevance), bExpected);
+			EXPECT_EQ(bool(Visible.PrimitiveViewRelevanceMap[Index].Flags.bDrawRelevance), bExpected);
 			if (!bExpected) continue;
 			Expected[Index / 64] |= uint64{1} << (Index % 64);
 			ASSERT_LT(Candidate, Visible.SceneInfos.size());
@@ -914,7 +922,11 @@ TEST_F(FRendererSceneVulkanTests, RelevanceAdvancesWhileAnotherRangeIsGathering)
 	{
 		uint32* Visits = nullptr;
 		auto GetLocalBounds() const -> FBox override { return FBox(FVector3(-0.5), FVector3(0.5)); }
-		void CollectMeshBatches(const FMeshCollectionContext&, FMeshBatchCollector&) const override { ++*Visits; }
+		void CollectMeshBatches(const FMeshCollectionContext&, FMeshBatchCollector&) const override
+		{
+			EXPECT_TRUE(IsInRenderingThread());
+			++*Visits;
+		}
 	};
 	FMeshTestScene Mesh;
 	auto& Scene = *Mesh.Owner;
@@ -951,7 +963,10 @@ TEST_F(FRendererSceneVulkanTests, RelevanceAdvancesWhileAnotherRangeIsGathering)
 	EXPECT_EQ(Late.load(), 0u);
 	EXPECT_EQ(OwnerVisits, 0u);
 	Gate.Trigger();
-	ASSERT_TRUE(Work.ProcessRenderThreadTasks(0));
+	EnqueueRenderCommand("FinishReceiverRanges", [&](FRHICommandListImmediate&) {
+		ASSERT_TRUE(Work.ProcessRenderThreadTasks(0));
+	});
+	FlushRenderingCommands();
 	EXPECT_EQ(OwnerVisits, 1u);
 	EXPECT_EQ(Late.load(), 1u);
 	const auto& Visible = View.Logical.Visibility;

@@ -52,11 +52,11 @@ namespace Durin
 	using FCPUTimingSample = void (*)(uint64 Nanoseconds);
 	using FGraphStatisticsSample = void (*)(const FRDGStatistics&, uint32 SubmissionBatches);
 
-	// Nested GPU intervals spanning the bootstrap and deferred lighting passes of one view.
+	// One scene color interval per view, including sky and optional deferred lighting.
 	class FSceneColorTiming final
 	{
 	public:
-		void SetupDeferred();
+		void Setup(bool bDeferred);
 		void BeginSceneColor(FRHICommandListImmediate& Cmd) const;
 		void BeginLighting(FRHICommandListImmediate& Cmd) const;
 		void Finish(FRHICommandListImmediate& Cmd) const;

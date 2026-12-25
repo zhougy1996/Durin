@@ -58,9 +58,9 @@ namespace Durin
 				O.GBufferExpectedDraws = std::as_const(ResolvedView).Get(RendererPrivate::EMeshPipelinePass::GBuffer).GetInstances().size();
 				if (Statistics) ReduceGBufferMeshDrawCommandStats(*Statistics, O);
 				O.GBufferAttemptedDraws += Result.Attempted; O.GBufferSuccessfulDraws += Result.Successful; O.GBufferRejectedDraws += Result.Rejected;
-				O.NativeDrawSubmissions += Result.NativeSubmissions; O.GBufferIndirectSubmissions += Result.IndirectSubmissions;
+				O.NativeDrawSubmissions += Result.NativeSubmissions; O.IndirectSubmissions += Result.IndirectSubmissions;
 				check(O.GBufferAttemptedDraws == O.GBufferSuccessfulDraws + O.GBufferRejectedDraws);
-				Telemetry.View.GBuffer.GPUCullingIndirectDraws += O.GBufferIndirectSubmissions;
+				Telemetry.View.GBuffer.GPUCullingIndirectDraws += O.IndirectSubmissions;
 				Telemetry.View.GBuffer.GPUCullingDirectDraws += O.GBufferLocalDirectSubmissions;
 				++Telemetry.View.GBuffer.GBufferEnabledViews;
 				Telemetry.View.GBuffer.GBufferAttachmentBytes =
@@ -124,7 +124,7 @@ namespace Durin
 		Inputs.Telemetry.View.GBuffer.bDetailedDrawStats = ResolvedMeshes.GBufferPassStats != nullptr;
 		auto& MeshPass = ResolvedMeshes.Get(RendererPrivate::EMeshPipelinePass::GBuffer);
 		auto* GPUCullingPlan = MeshPass.GetInstanceCullingContext();
-		const auto& DrawParams = Inputs.Resolved.GBufferInstanceCulling;
+		const auto& DrawParams = Inputs.Resolved.ReceiverInstanceCulling;
 
 		auto Parameters = Graph.AllocParameters<FGBufferPassParameters>();
 		const auto ColorBinding = [](FRDGTextureRef Texture, bool bLoad) {
