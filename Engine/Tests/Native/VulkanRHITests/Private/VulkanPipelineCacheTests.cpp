@@ -215,7 +215,7 @@ namespace Durin::VulkanRHI
 	TEST_F(FVulkanPipelineCacheTests, ConcurrentDistinctPipelinesShareOneNativeLayout)
 	{
 		WithPipelineInitializers([](FVulkanDevice& Device, auto Graphics, auto Compute) {
-			auto& Manager = Device.GetPipelineManager();
+			auto& Manager = Device.GetPipelineStateCache();
 			const auto& Caps = GDynamicRHI->RHIGetCapabilities();
 			auto GraphicsKey = BuildGraphicsPipelineStateKey(Graphics, Caps);
 			auto ComputeKey = BuildComputePipelineStateKey(Compute, Caps);
@@ -255,7 +255,7 @@ namespace Durin::VulkanRHI
 
 		static auto PauseCreation(FVulkanDevice& Device)
 		{
-			return std::unique_lock(Device.GetPipelineManager().CreationMutex);
+			return std::unique_lock(Device.GetPipelineStateCache().CreationMutex);
 		}
 
 		static auto ObserveGeneration(FVulkanDevice& Device, const FGraphicsPipelineStateRHIRef& State)
@@ -265,7 +265,7 @@ namespace Durin::VulkanRHI
 			return static_cast<const FVulkanGraphicsPipelineState&>(*State).Generation;
 		}
 
-		static auto RejectGraphics(FVulkanPipelineManager& Manager, const FGraphicsPipelineStateInitializer& Input,
+		static auto RejectGraphics(FVulkanPipelineStateCacheManager& Manager, const FGraphicsPipelineStateInitializer& Input,
 			const FGraphicsPipelineStateKey& Key) -> TRefCountPtr<FVulkanGraphicsPipelineState>
 		{
 			auto Dispatch = *Manager.PipelineDispatch;
@@ -277,7 +277,7 @@ namespace Durin::VulkanRHI
 			return Manager.GetOrCreateGraphicsPipelineState(Input, Key, "Reject");
 		}
 
-		static auto ObserveLayout(FVulkanPipelineManager& Manager, const FVulkanGraphicsPipelineState& Pipeline)
+		static auto ObserveLayout(FVulkanPipelineStateCacheManager& Manager, const FVulkanGraphicsPipelineState& Pipeline)
 			-> std::weak_ptr<const FVulkanLayout>
 		{
 			std::lock_guard Lock(Manager.CreationMutex);
@@ -285,7 +285,7 @@ namespace Durin::VulkanRHI
 		}
 
 		// Substitute only this fresh manager's compiler. Leave device-wide Vulkan dispatch intact.
-		static auto RejectCompute(FVulkanPipelineManager& Manager, const FComputePipelineStateInitializer& Input,
+		static auto RejectCompute(FVulkanPipelineStateCacheManager& Manager, const FComputePipelineStateInitializer& Input,
 			const FComputePipelineStateKey& Key) -> TRefCountPtr<FVulkanComputePipelineState>
 		{
 			auto Dispatch = *Manager.PipelineDispatch;
@@ -316,7 +316,7 @@ namespace Durin::VulkanRHI
 			auto First = Create({EShaderStageFlags::Vertex, 0, 4});
 			ASSERT_TRUE(First);
 			const auto Pinned = Handle(First);
-			const auto Lifetime = FVulkanPipelineCacheTestAccess::ObserveLayout(Device.GetPipelineManager(),
+			const auto Lifetime = FVulkanPipelineCacheTestAccess::ObserveLayout(Device.GetPipelineStateCache(),
 				static_cast<const FVulkanGraphicsPipelineState&>(*First));
 			for (const auto Range : {FPushConstantRange{EShaderStageFlags::Vertex, 4, 4},
 				FPushConstantRange{EShaderStageFlags::Vertex, 0, 8},
@@ -354,7 +354,7 @@ namespace Durin::VulkanRHI
 			Changed.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, 4});
 			auto Key = BuildComputePipelineStateKey(Changed, GDynamicRHI->RHIGetCapabilities());
 			ASSERT_TRUE(Key);
-			EXPECT_FALSE(FVulkanPipelineCacheTestAccess::RejectCompute(Device.GetPipelineManager(), Changed, *Key));
+			EXPECT_FALSE(FVulkanPipelineCacheTestAccess::RejectCompute(Device.GetPipelineStateCache(), Changed, *Key));
 			EXPECT_EQ(GDynamicRHI->RHICreateComputePipelineState("Warm", Compute), First);
 			const auto Before = Device.GetPipelineCacheStatistics();
 			EXPECT_EQ(Before.ComputePipelines.FailedCandidates, 1u);
@@ -381,7 +381,7 @@ namespace Durin::VulkanRHI
 			Miss.PipelineLayout.PushConstantRanges.front().Size = 8;
 			auto Key = BuildComputePipelineStateKey(Miss, GDynamicRHI->RHIGetCapabilities());
 			ASSERT_TRUE(Key);
-			EXPECT_FALSE(FVulkanPipelineCacheTestAccess::RejectCompute(Device.GetPipelineManager(), Miss, *Key));
+			EXPECT_FALSE(FVulkanPipelineCacheTestAccess::RejectCompute(Device.GetPipelineStateCache(), Miss, *Key));
 			ASSERT_TRUE(GDynamicRHI->RHICreateComputePipelineState("Retry", Miss));
 			EXPECT_EQ(GDynamicRHI->RHICreateComputePipelineState("Recent", Compute), Recent);
 			Compute.PipelineLayout.PushConstantRanges.clear();
@@ -456,7 +456,7 @@ namespace Durin::VulkanRHI
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
 				auto& Context = *static_cast<IRHICommandContext*>(Device.GetImmediateContext());
 				Context.RHISetGraphicsPipelineState(*State);
-				ASSERT_TRUE(Device.GetPipelineManager().GetOrCreateGraphicsPipelineState(Other, *Key, "replace"));
+				ASSERT_TRUE(Device.GetPipelineStateCache().GetOrCreateGraphicsPipelineState(Other, *Key, "replace"));
 				EXPECT_FALSE(Old.expired());
 				FRHISubmissionTestAccess::Discard(Context);
 				EXPECT_TRUE(Old.expired());
@@ -589,7 +589,7 @@ namespace Durin::VulkanRHI
 			ASSERT_TRUE(Victim);
 			auto Key = BuildGraphicsPipelineStateKey(Graphics, GDynamicRHI->RHIGetCapabilities());
 			ASSERT_TRUE(Key);
-			auto& Manager = Device.GetPipelineManager();
+			auto& Manager = Device.GetPipelineStateCache();
 			EXPECT_FALSE(FVulkanPipelineCacheTestAccess::RejectGraphics(Manager, Graphics, *Key));
 			EXPECT_EQ(GDynamicRHI->RHICreateGraphicsPipelineState("rollback", Other), Victim);
 			EXPECT_EQ(Device.GetPipelineCacheStatistics().GraphicsPipelines.Evictions, 1u);
@@ -704,7 +704,7 @@ namespace Durin::VulkanRHI
 		Cmd.EnqueueLambda([&] {
 			auto Key = BuildGraphicsPipelineStateKey(Other, GDynamicRHI->RHIGetCapabilities());
 			ASSERT_TRUE(Key);
-			auto Replacement = Device.GetPipelineManager().GetOrCreateGraphicsPipelineState(Other, *Key, "evict");
+			auto Replacement = Device.GetPipelineStateCache().GetOrCreateGraphicsPipelineState(Other, *Key, "evict");
 			ASSERT_TRUE(Replacement);
 			Displaced = FVulkanPipelineCacheTestAccess::ObserveGeneration(Device, Replacement);
 			EXPECT_FALSE(Displaced.expired());
@@ -948,7 +948,7 @@ namespace Durin::VulkanRHI
 			auto Gate = Start.get_future().share();
 			auto Request = [&] {
 				Gate.wait();
-				return Device.GetPipelineManager().GetOrCreateComputePipelineState(Compute, *Key, "Concurrent");
+				return Device.GetPipelineStateCache().GetOrCreateComputePipelineState(Compute, *Key, "Concurrent");
 			};
 			std::array<std::future<TRefCountPtr<FVulkanComputePipelineState>>, 8> Producers;
 			for (auto& Producer : Producers) Producer = std::async(std::launch::async, Request);
@@ -989,14 +989,14 @@ namespace Durin::VulkanRHI
 						auto Key = BuildComputePipelineStateKey(C, GDynamicRHI->RHIGetCapabilities());
 						if (!Key)
 							throw std::runtime_error(std::string(ToString(Key.error())));
-						Result = Device->GetPipelineManager().GetOrCreateComputePipelineState(C, *Key, "BackgroundCompute");
+						Result = Device->GetPipelineStateCache().GetOrCreateComputePipelineState(C, *Key, "BackgroundCompute");
 					}
 					else
 					{
 						auto Key = BuildGraphicsPipelineStateKey(G, GDynamicRHI->RHIGetCapabilities());
 						if (!Key)
 							throw std::runtime_error(std::string(ToString(Key.error())));
-						Result = Device->GetPipelineManager().GetOrCreateGraphicsPipelineState(G, *Key, "BackgroundGraphics");
+						Result = Device->GetPipelineStateCache().GetOrCreateGraphicsPipelineState(G, *Key, "BackgroundGraphics");
 					}
 					return Result;
 				};

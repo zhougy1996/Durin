@@ -2,7 +2,7 @@
 
 **Status:** Open — native fault mechanism captured; the writer or owner that invalidates the driver callback remains unresolved
 
-**Last reviewed:** 2026-09-23
+**Last reviewed:** 2026-12-26
 
 ## Scope And Verdict
 
@@ -16,7 +16,7 @@ Do not report the stability problem as fixed after a successful rerun.
 Relevant owners are the [test environment](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanRHITestEnvironment.cpp),
 [RHI startup and shutdown](../../Engine/Source/Runtime/VulkanRHI/Private/VulkanDynamicRHI.cpp),
 [device lifecycle](../../Engine/Source/Runtime/VulkanRHI/Private/VulkanDevice.cpp),
-and [driver pipeline cache](../../Engine/Source/Runtime/VulkanRHI/Private/VulkanPipeline.cpp).
+and [driver pipeline cache](../../Engine/Source/Runtime/VulkanRHI/Private/VulkanPipelineCache.cpp).
 The implemented startup contract is [RHI capabilities and Vulkan startup](../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md).
 
 ## Verified Findings
@@ -41,8 +41,9 @@ target is invalid in different ways across captures. A stale or reused worker
 record is a candidate explanation, not an allocation/free-stack proof.
 
 In the OBS-disabled capture, the engine RHIThread was concurrently initializing
-the persistent driver pipeline cache through `FVulkanDevice::InitGpu` and
-`FVulkanPipelineManager::InitializeDriverPipelineCache`. The main thread was
+the persistent driver pipeline cache through `FVulkanDevice::InitGpu`.
+The corresponding cache initialization method in current source is
+`FVulkanPipelineStateCacheManager::InitAndLoad`. The main thread was
 running `ThreadedSubmissionScopesRoundTripOnDedicatedFamily`. This snapshot
 does not prove that pipeline cache initialization caused the corruption.
 

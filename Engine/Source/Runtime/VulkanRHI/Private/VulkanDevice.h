@@ -84,7 +84,7 @@ namespace Durin::VulkanRHI
 	class FVulkanQueue;
 	class FVulkanCommandListContext;
 	class FVulkanRenderPassManager;
-	class FVulkanPipelineManager;
+	class FVulkanPipelineStateCacheManager;
 	class FVulkanGraphicsPipelineState;
 	class FVulkanComputePipelineState;
 	class FVulkanFrame;
@@ -244,7 +244,7 @@ namespace Durin::VulkanRHI
 		auto GetReadbackArena() -> FVulkanTransferArena& { return *ReadbackArena; }
 		auto GetGPUTimingManager() -> FVulkanGPUTimingManager& { return *GPUTimingManager; }
 
-		auto GetPipelineManager() const -> FVulkanPipelineManager& { return *PipelineManager; }
+		auto GetPipelineStateCache() const -> FVulkanPipelineStateCacheManager& { return *PipelineStateCache; }
 
 		auto GetDescriptorPoolsManager() const -> FVulkanDescriptorPoolsManager& { return *DescriptorPoolsManager; }
 
@@ -327,7 +327,7 @@ namespace Durin::VulkanRHI
 
 		FVulkanRenderPassManager* RenderPassManager = nullptr;
 
-		FVulkanPipelineManager* PipelineManager = nullptr;
+		FVulkanPipelineStateCacheManager* PipelineStateCache = nullptr;
 
 		FVulkanDescriptorPoolsManager* DescriptorPoolsManager = nullptr;
 

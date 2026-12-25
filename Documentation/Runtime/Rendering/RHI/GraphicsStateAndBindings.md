@@ -4,7 +4,7 @@ Summary: Define portable graphics-pipeline identity, draw submission, reflected 
 
 Modules: RHI, RenderCore, ShaderFormat, MetalRHI, VulkanRHI, Renderer
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-26
 
 ## Graphics Pipeline Contract
 
@@ -237,8 +237,11 @@ capacities and live occupancy.
 
 ## Vulkan Driver Pipeline Cache
 
-The device shares one `vk::PipelineCache` across graphics and compute
-creation. VulkanRHI reads `Saved/Vulkan/PipelineCache-v1.bin` at startup.
+The device's `FVulkanPipelineStateCacheManager` owns `GlobalPSOCache`,
+one `vk::PipelineCache` shared by graphics and compute creation.
+`InitAndLoad` reads `Saved/Vulkan/PipelineCache-v1.bin` at startup.
+`SavePSOCache` runs before handle destruction. Both operations live in
+`VulkanPipelineCache.cpp`.
 It checks the wrapper schema and payload length, the exact Vulkan v1 header
 size and version, and both sets of vendor, device and pipeline-cache UUID
 fields. Missing, incompatible or driver-rejected data falls back to an

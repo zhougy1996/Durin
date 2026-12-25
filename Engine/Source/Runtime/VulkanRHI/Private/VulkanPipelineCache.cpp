@@ -32,7 +32,7 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	auto FVulkanPipelineManager::InitializeDriverPipelineCache() -> void
+	auto FVulkanPipelineStateCacheManager::InitAndLoad() -> void
 	{
 		FByteBuffer FileBytes;
 		FByteView InitialData;
@@ -73,9 +73,9 @@ namespace Durin::VulkanRHI
 		CreateInfo.setInitialDataSize(InitialData.size()).setPInitialData(InitialData.data());
 		try
 		{
-			DriverPipelineCache = Device.GetHandle().createPipelineCache(CreateInfo);
+			GlobalPSOCache = Device.GetHandle().createPipelineCache(CreateInfo);
 			Device.GetRHI().GetDebugUtils().NameObject(
-				DriverPipelineCache, "Durin.DriverPipelineCache");
+				GlobalPSOCache, "Durin.GlobalPSOCache");
 			if (!InitialData.empty())
 			{
 				LoadedPipelineCacheHash = FXxHash128::HashBuffer(InitialData);
@@ -88,9 +88,9 @@ namespace Durin::VulkanRHI
 			TerminateVulkanFailure(static_cast<vk::Result>(Error.code().value()), "Vulkan native allocation");
 			++Stats.PersistentRejects;
 			DURIN_WARN("Vulkan rejected persisted pipeline cache '{}': {}. Using an empty cache.", Path.generic_string(), Error.what());
-			DriverPipelineCache = Device.GetHandle().createPipelineCache({});
+			GlobalPSOCache = Device.GetHandle().createPipelineCache({});
 			Device.GetRHI().GetDebugUtils().NameObject(
-				DriverPipelineCache, "Durin.DriverPipelineCache");
+				GlobalPSOCache, "Durin.GlobalPSOCache");
 		}
 		auto StatsAccess = Device.AccessPipelineCacheStatistics();
 		StatsAccess.Get().PersistentLoads += Stats.PersistentLoads;
@@ -98,16 +98,16 @@ namespace Durin::VulkanRHI
 		StatsAccess.Get().PersistentBytes = Stats.PersistentBytes;
 	}
 
-	auto FVulkanPipelineManager::SaveDriverPipelineCache() -> void
+	auto FVulkanPipelineStateCacheManager::SavePSOCache() -> void
 	{
 		try
 		{
-			if (!DriverPipelineCache) return;
+			if (!GlobalPSOCache) return;
 			// Creation has stopped. Query the size before allocating and ask Vulkan
 			// to write directly behind the wrapper, without a second payload copy.
 			const auto Handle = Device.GetHandle();
 			size_t Size = 0;
-			auto Result = Handle.getPipelineCacheData(DriverPipelineCache, &Size, nullptr);
+			auto Result = Handle.getPipelineCacheData(GlobalPSOCache, &Size, nullptr);
 			if (Result != vk::Result::eSuccess || Size < PipelineCacheHeaderBytes
 				|| Size > PipelineCacheMaximumBytes - PipelineCachePrefixBytes)
 			{
@@ -119,7 +119,7 @@ namespace Durin::VulkanRHI
 			FByteBuffer Bytes(PipelineCachePrefixBytes + Size);
 			auto Written = Size;
 			auto* Payload = Bytes.data() + PipelineCachePrefixBytes;
-			Result = Handle.getPipelineCacheData(DriverPipelineCache, &Written, Payload);
+			Result = Handle.getPipelineCacheData(GlobalPSOCache, &Written, Payload);
 			if (Result != vk::Result::eSuccess || Written != Size)
 			{
 				++Device.AccessPipelineCacheStatistics().Get().PersistentRejects;

@@ -367,7 +367,7 @@ namespace Durin::VulkanRHI
 			ComputeContext = new FVulkanCommandListContext(RHI, *this, ComputeQueue);
 
 		RenderPassManager = new FVulkanRenderPassManager(*this);
-		PipelineManager = new FVulkanPipelineManager(*this);
+		PipelineStateCache = new FVulkanPipelineStateCacheManager(*this);
 		DescriptorSetCache = new FVulkanDescriptorSetLayoutCache(*this);
 		DescriptorPoolsManager = new FVulkanDescriptorPoolsManager();
 		PipelineCacheStatistics.StructuralLayouts.Capacity = 256;
@@ -675,8 +675,8 @@ namespace Durin::VulkanRHI
 		delete DescriptorPoolsManager;
 		DescriptorPoolsManager = nullptr;
 
-		delete PipelineManager;
-		PipelineManager = nullptr;
+		delete PipelineStateCache;
+		PipelineStateCache = nullptr;
 
 		if (RenderPassManager)
 		{

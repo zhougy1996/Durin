@@ -227,7 +227,7 @@ namespace Durin::VulkanRHI
 	{
 	}
 
-	auto FVulkanPipelineManager::CompileGraphicsPipeline(
+	auto FVulkanPipelineStateCacheManager::CompileGraphicsPipeline(
 		const FVulkanGraphicsPipelineInputs& Inputs, vk::PipelineLayout Layout) -> vk::ResultValue<vk::Pipeline>
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.CompileGraphicsPipeline");
@@ -392,7 +392,7 @@ namespace Durin::VulkanRHI
 			.setBasePipelineIndex(-1);
 
 		vk::Pipeline Pipeline{};
-		const auto Result = Device.GetHandle().createGraphicsPipelines(DriverPipelineCache, 1, &Info, nullptr, &Pipeline, *PipelineDispatch);
+		const auto Result = Device.GetHandle().createGraphicsPipelines(GlobalPSOCache, 1, &Info, nullptr, &Pipeline, *PipelineDispatch);
 		return {Result, Pipeline};
 	}
 
@@ -410,7 +410,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanGraphicsPipelineState::Bind(FVulkanCommandBuffer& CmdBuffer)
 		-> std::shared_ptr<FVulkanGraphicsGeneration>
 	{
-		auto Native = Device.GetPipelineManager().LRUTouch(*this);
+		auto Native = Device.GetPipelineStateCache().LRUTouch(*this);
 		if (!Native) RHITerminateOnFailure("Vulkan graphics pipeline bind", "recreation failed");
 		CmdBuffer.BindPipeline(vk::PipelineBindPoint::eGraphics, Native->Handle);
 		return Native;
@@ -435,7 +435,7 @@ namespace Durin::VulkanRHI
 	{
 	}
 
-	auto FVulkanPipelineManager::CompileComputePipeline(
+	auto FVulkanPipelineStateCacheManager::CompileComputePipeline(
 		const FVulkanComputePipelineInputs& Inputs, vk::PipelineLayout Layout) -> vk::ResultValue<vk::Pipeline>
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.CompileComputePipeline");
@@ -447,7 +447,7 @@ namespace Durin::VulkanRHI
 		vk::ComputePipelineCreateInfo Info;
 		Info.setStage(StageInfo).setLayout(Layout);
 		vk::Pipeline Pipeline{};
-		const auto Result = Device.GetHandle().createComputePipelines(DriverPipelineCache, 1, &Info, nullptr, &Pipeline, *PipelineDispatch);
+		const auto Result = Device.GetHandle().createComputePipelines(GlobalPSOCache, 1, &Info, nullptr, &Pipeline, *PipelineDispatch);
 		return {Result, Pipeline};
 	}
 
@@ -478,24 +478,24 @@ namespace Durin::VulkanRHI
 			ToVulkan_ShaderStageFlags(StageFlags), Offset, Size, Values);
 	}
 
-	FVulkanPipelineManager::FVulkanPipelineManager(FVulkanDevice& InDevice)
+	FVulkanPipelineStateCacheManager::FVulkanPipelineStateCacheManager(FVulkanDevice& InDevice)
 		: Device(InDevice), GraphicsIndex(std::make_shared<FVulkanGraphicsIndex>()), PipelineDispatch(&VULKAN_HPP_DEFAULT_DISPATCHER)
 	{
-		InitializeDriverPipelineCache();
+		InitAndLoad();
 	}
 
-	FVulkanPipelineManager::~FVulkanPipelineManager()
+	FVulkanPipelineStateCacheManager::~FVulkanPipelineStateCacheManager()
 	{
-		SaveDriverPipelineCache();
-		if (DriverPipelineCache)
+		SavePSOCache();
+		if (GlobalPSOCache)
 		{
-			Device.GetHandle().destroyPipelineCache(DriverPipelineCache);
-			DriverPipelineCache = nullptr;
+			Device.GetHandle().destroyPipelineCache(GlobalPSOCache);
+			GlobalPSOCache = nullptr;
 		}
 	}
 
 	template<typename TCache, typename TInitializer>
-	auto FVulkanPipelineManager::GetOrCreatePipeline(TCache& Cache, const typename TCache::FKey& Key,
+	auto FVulkanPipelineStateCacheManager::GetOrCreatePipeline(TCache& Cache, const typename TCache::FKey& Key,
 		std::string_view DebugName, const TInitializer& Initializer, EGraphicsPipelinePurpose Purpose)
 	{
 		constexpr bool Graphics = std::same_as<typename TCache::FKey, FGraphicsPipelineStateKey>;
@@ -650,13 +650,13 @@ namespace Durin::VulkanRHI
 		return Snapshot(Cache.Publish(Key, std::move(Candidate), Stats));
 	}
 
-	auto FVulkanPipelineManager::LRUTouch(FVulkanGraphicsPipelineState& State)
+	auto FVulkanPipelineStateCacheManager::LRUTouch(FVulkanGraphicsPipelineState& State)
 		-> std::shared_ptr<FVulkanGraphicsGeneration>
 	{
 		return GetOrCreatePipeline(GraphicsPipelines, State.Key, State.Inputs.DebugName, State.Inputs.Initializer).Generation;
 	}
 
-	auto FVulkanPipelineManager::GetOrCreateGraphicsPipelineState(
+	auto FVulkanPipelineStateCacheManager::GetOrCreateGraphicsPipelineState(
 		const FGraphicsPipelineStateInitializer& Initializer, const FGraphicsPipelineStateKey& Key,
 		std::string_view DebugName, EGraphicsPipelinePurpose Purpose)
 		-> TRefCountPtr<FVulkanGraphicsPipelineState>
@@ -664,14 +664,14 @@ namespace Durin::VulkanRHI
 		return GetOrCreatePipeline(GraphicsPipelines, Key, DebugName, Initializer, Purpose).State;
 	}
 
-	auto FVulkanPipelineManager::GetOrCreateComputePipelineState(
+	auto FVulkanPipelineStateCacheManager::GetOrCreateComputePipelineState(
 		const FComputePipelineStateInitializer& Initializer, const FComputePipelineStateKey& Key, std::string_view DebugName)
 		-> TRefCountPtr<FVulkanComputePipelineState>
 	{
 		return GetOrCreatePipeline(ComputePipelines, Key, DebugName, Initializer);
 	}
 
-	auto FVulkanPipelineManager::TrimUnusedPipelineStates() -> void
+	auto FVulkanPipelineStateCacheManager::TrimUnusedPipelineStates() -> void
 	{
 		std::unique_lock CreatorLock(CreationMutex, std::try_to_lock);
 		if (!CreatorLock.owns_lock()) return;
@@ -680,7 +680,7 @@ namespace Durin::VulkanRHI
 		ComputePipelines.TrimUnused(Access.Get().ComputePipelines);
 	}
 
-	auto FVulkanPipelineManager::CreatePipelineCompileBackend() -> FRHIPipelineCompileBackend
+	auto FVulkanPipelineStateCacheManager::CreatePipelineCompileBackend() -> FRHIPipelineCompileBackend
 	{
 		FRHIPipelineCompileBackend Backend;
 		Backend.FindGraphics = [this](const FGraphicsPipelineStateKey& Key) -> FGraphicsPipelineStateRHIRef {
@@ -735,7 +735,7 @@ namespace Durin::VulkanRHI
 				RHITerminateOnFailure("Vulkan pipeline creation", "invalid description");
 			}
 			const auto& Key = *ValidationResult;
-			auto& Manager = Device->GetPipelineManager();
+			auto& Manager = Device->GetPipelineStateCache();
 			// Required synchronous creation is independent of optional precache admission.
 			if constexpr (Graphics)
 				return Manager.GetOrCreateGraphicsPipelineState(Initializer, Key, Name);

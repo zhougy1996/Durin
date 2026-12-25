@@ -45,6 +45,11 @@ the count is positive. Deferred destruction removes the matching pointer
 under the index lock so an older object cannot unlink a replacement.
 The index survives the manager while deferred RHI destructors drain.
 
+`FVulkanDevice::GetPipelineStateCache()` returns the device's
+`FVulkanPipelineStateCacheManager`. Its two `TVulkanPipelineStateLRU`
+instances manage graphics and compute residency separately from the
+[driver cache](../RHI/GraphicsStateAndBindings.md#vulkan-driver-pipeline-cache).
+
 The graphics LRU holds rendered pipeline residency. A transient precache
 can reuse a live graphics object even after eviction detached its handle.
 An object miss compiles against the driver cache and immediately releases

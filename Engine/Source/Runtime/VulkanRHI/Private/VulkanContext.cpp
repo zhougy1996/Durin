@@ -395,7 +395,7 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		RHIPollReadbacks();
-		Device.GetPipelineManager().TrimUnusedPipelineStates();
+		Device.GetPipelineStateCache().TrimUnusedPipelineStates();
 	}
 
 	auto FVulkanCommandListContext::RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch>

@@ -95,8 +95,9 @@ UE references here are in `RHI/Private/PipelineStateCache.cpp`.
   native handle immediately. `LRURemove` (3482) deletes the native pipeline,
   while `LRUTouch` (3364) can recreate it. See also
   `VulkanRHI/Private/VulkanCommands.cpp:605` at bind. Durin's
-  `VulkanPipelineCache.h:43` erases the whole entry. Split object lookup
-  from native residency and protect the exact handle recorded for GPU use.
+  `TVulkanPipelineStateLRU` in `VulkanPipelineStateLRU.h` detaches graphics
+  residency independently of live object lookup. Commands protect the
+  exact generation recorded for GPU use.
 - UE `VulkanPipeline.cpp:2945–2995` uses a separate compute map keyed by
   shader and specialization data. It does not apply the graphics LRU there.
   Keep compute native lifetime tied to the live compute object, with bounded
@@ -105,7 +106,7 @@ UE references here are in `RHI/Private/PipelineStateCache.cpp`.
 - UE `RenderCore/Private/ShaderPipelineCache.cpp:1180–1260` can replay file
   descriptions via RHI. RHI records usage through `FPipelineFileCacheManager`
   (4805). Vulkan cache-open and completion handlers (612, 687) operate on
-  driver caches. Durin's `VulkanPipeline.cpp` persists driver bytes.
+  driver caches. Durin's `VulkanPipelineCache.cpp` persists driver bytes.
   A warm driver cache supplies neither a request ID nor a live handle.
   Keep its compatibility checks and persistence unchanged. Bundled PSO
   recording/replay, ray tracing and new backend features are outside this
@@ -956,7 +957,7 @@ below use the same Runtime roots as the comparison.
 | Compute | `RHIResources.h:4935` compares CS handle and specialization constants. Precache uses shader hash plus constants. Vulkan seeds the constants hash with the shader key. | Wrapper, compilation and backend all use the validated CS key including XYZ thread-group size and layout. No specialization constant input in either Durin initializer. Never drop layout or group size to mimic UE. |
 | Layout and backend | `VulkanPipeline.cpp:1228–1266,1284` serializes the graphics fields above plus descriptor bindings, shader keys/hashes, specialization and render-target description. Layout lookup uses descriptor-set layout info, checks graphics kind on hits and supplies bindless mode at construction (2409). | Both Vulkan maps consume the RHI executable keys unchanged. Set position matters. Sort bindings within each set by slot, retain stage, slot, type and array size. Sort push ranges by offset, size and stages. Layout map shares the canonical layout across kinds. |
 | Interning and diagnostics | UE precache tracking and executable runtime maps have different lookup contracts. | `RHIResources.cpp:639–735,776–910,962–985` interns layout, elements and blends in mutex-protected weak pools with content checks within hash ranges. Default key equality relies on those shared identities. Only compare validated keys. Engine validation tracks the tagged canonical key and outcome under its own lock until reset. It cannot supply a pipeline. |
-| Persistent data | UE file replay and Vulkan driver cache are separate paths. | `VulkanPipeline.cpp:594–652` checks magic, schema, size, vendor, device, UUID and inner Vulkan header. Compatible data seeds the driver only. Rejected data falls back to an empty cache. |
+| Persistent data | UE file replay and Vulkan driver cache are separate paths. | `FVulkanPipelineStateCacheManager::InitAndLoad` in `VulkanPipelineCache.cpp` checks magic, schema, size, vendor, device, UUID and inner Vulkan header. Compatible data seeds the driver only. Rejected data falls back to an empty cache. |
 
 ### Ownership trace
 

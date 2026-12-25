@@ -9,7 +9,7 @@ namespace Durin::VulkanRHI
 	// The device cache lock protects lookups and recency. Only the serialized
 	// creator can reserve, publish or trim. Map nodes stay put across rehash.
 	template<typename TKey, typename TPipeline, typename THasher>
-	class TVulkanPipelineCache
+	class TVulkanPipelineStateLRU
 	{
 		struct FEntry
 		{
@@ -51,9 +51,9 @@ namespace Durin::VulkanRHI
 
 	public:
 		using FKey = TKey;
-		TVulkanPipelineCache() = default;
-		TVulkanPipelineCache(const TVulkanPipelineCache&) = delete;
-		auto operator=(const TVulkanPipelineCache&) -> TVulkanPipelineCache& = delete;
+		TVulkanPipelineStateLRU() = default;
+		TVulkanPipelineStateLRU(const TVulkanPipelineStateLRU&) = delete;
+		auto operator=(const TVulkanPipelineStateLRU&) -> TVulkanPipelineStateLRU& = delete;
 
 		auto Find(const TKey& Key, FRHICacheStatistics& Stats) -> TRefCountPtr<TPipeline>
 		{

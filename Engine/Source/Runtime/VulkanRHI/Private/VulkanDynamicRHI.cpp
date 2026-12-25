@@ -137,7 +137,7 @@ namespace Durin::VulkanRHI
 		CapabilityCandidate.GPUTimestampNanosecondsPerTick =
 			CapabilityCandidate.bSupportsGPUTimestamps ? TimestampPeriod : 0.0;
 		PublishCapabilities(std::move(CapabilityCandidate));
-		InitializePipelineStateCache(*RHIGetCapabilities(), Device->GetPipelineManager().CreatePipelineCompileBackend());
+		InitializePipelineStateCache(*RHIGetCapabilities(), Device->GetPipelineStateCache().CreatePipelineCompileBackend());
 	}
 
 	auto FVulkanDynamicRHI::IsInstanceExtensionEnabled(const char* ExtensionName) const -> bool

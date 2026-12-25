@@ -12,7 +12,7 @@
 #include "VulkanCommon.h"
 #include "VulkanDescriptorSets.h"
 #include "VulkanShader.h"
-#include "VulkanPipelineCache.h"
+#include "VulkanPipelineStateLRU.h"
 #include "RHIPipelineCreation.h"
 #include "Backend/RHIValidation.h"
 
@@ -56,7 +56,7 @@ namespace Durin::VulkanRHI
 		vk::Pipeline Pipeline{};
 		std::shared_ptr<void> MetadataReservation;
 		FComputePipelineStateKey Key;
-		friend class FVulkanPipelineManager;
+		friend class FVulkanPipelineStateCacheManager;
 	};
 
 	struct FVulkanGraphicsIndex;
@@ -120,19 +120,19 @@ namespace Durin::VulkanRHI
 		std::shared_ptr<void> MetadataReservation;
 		FGraphicsPipelineStateKey Key;
 		auto EvictNative() -> void { Generation.reset(); }
-		template<typename, typename, typename> friend class TVulkanPipelineCache;
+		template<typename, typename, typename> friend class TVulkanPipelineStateLRU;
 		friend struct FVulkanGraphicsIndex;
 		friend struct FVulkanPipelineCacheTestAccess;
 
-		friend class FVulkanPipelineManager;
+		friend class FVulkanPipelineStateCacheManager;
 	};
 
 	// Owns cache lookup/publication and acquires candidate dependencies explicitly.
-	class FVulkanPipelineManager
+	class FVulkanPipelineStateCacheManager
 	{
 	public:
-		FVulkanPipelineManager(FVulkanDevice& InDevice);
-		~FVulkanPipelineManager();
+		FVulkanPipelineStateCacheManager(FVulkanDevice& InDevice);
+		~FVulkanPipelineStateCacheManager();
 
 		auto CreatePipelineCompileBackend() -> FRHIPipelineCompileBackend;
 		VULKANRHI_API auto GetOrCreateGraphicsPipelineState(const FGraphicsPipelineStateInitializer& Initializer,
@@ -162,8 +162,8 @@ namespace Durin::VulkanRHI
 		auto LRUTouch(FVulkanGraphicsPipelineState& State) -> std::shared_ptr<FVulkanGraphicsGeneration>;
 		friend class FVulkanGraphicsPipelineState;
 
-		auto InitializeDriverPipelineCache() -> void;
-		auto SaveDriverPipelineCache() -> void;
+		auto InitAndLoad() -> void;
+		auto SavePSOCache() -> void;
 
 		FVulkanDevice& Device;
 
@@ -171,9 +171,9 @@ namespace Durin::VulkanRHI
 		// shared key so its identity stays valid even after the last PSO is evicted.
 		std::unordered_map<std::shared_ptr<const FPipelineLayoutDesc>, FLayoutCacheEntry> LayoutMap;
 		std::shared_ptr<FVulkanGraphicsIndex> GraphicsIndex;
-		TVulkanPipelineCache<FGraphicsPipelineStateKey, FVulkanGraphicsPipelineState, FGraphicsPipelineStateKeyHasher> GraphicsPipelines;
-		TVulkanPipelineCache<FComputePipelineStateKey, FVulkanComputePipelineState, FComputePipelineStateKeyHasher> ComputePipelines;
-		vk::PipelineCache DriverPipelineCache{};
+		TVulkanPipelineStateLRU<FGraphicsPipelineStateKey, FVulkanGraphicsPipelineState, FGraphicsPipelineStateKeyHasher> GraphicsPipelines;
+		TVulkanPipelineStateLRU<FComputePipelineStateKey, FVulkanComputePipelineState, FComputePipelineStateKeyHasher> ComputePipelines;
+		vk::PipelineCache GlobalPSOCache{};
 		std::optional<FXxHash128> LoadedPipelineCacheHash;
 		std::mutex CreationMutex;
 		const VULKAN_HPP_DEFAULT_DISPATCHER_TYPE* PipelineDispatch;
