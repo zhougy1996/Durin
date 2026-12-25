@@ -589,15 +589,12 @@ swapchain creation may retain the old complete output when Vulkan still permits
 its use. Failure after native replacement has retired that old output exposes an
 explicitly unavailable viewport with no backbuffer.
 
-When swapchain maintenance present fences are available and no acquired or
-failed-to-enqueue frame remains, resize commits the new candidate without first
-draining the graphics or present queue. The replaced swapchain, image views,
-semaphores, fences, and frame state move together into a retired generation.
-Each frame polls the generation's present fences and destroys it only after the
-presentation engine releases every pending resource. Retired generations are
-bounded; sustained resize waits for the oldest generation at the bound rather
-than allowing unbounded presentation memory growth. Unsupported devices and
-ambiguous acquire or failed-present states retain the synchronous idle fallback.
+Vulkan synchronously releases the old output on replacement or destruction.
+Graphics and presentation share one physical queue. When present fences are
+available, the viewport waits for its pending presents and graphics queue
+completion. Otherwise it waits for submission and native idle on that queue.
+Neither path drains independent queues. Initial creation skips this wait.
+A present without an acquired image returns before waiting for submission.
 
 Each candidate first revalidates the startup-provisioned queue family against
 its concrete surface, then queries one fresh capabilities/formats/present-modes

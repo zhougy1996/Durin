@@ -256,11 +256,6 @@ namespace Durin::VulkanRHI
 		--DiagnosticRegionDepth;
 	}
 
-	auto FVulkanCommandBuffer::IsSubmitted() const -> bool
-	{
-		return State == EState::Submitted;
-	}
-
 	FVulkanCommandBufferPool::FVulkanCommandBufferPool(FVulkanDevice& InDevice, vk::CommandBufferLevel InLevel)
 		: Level(InLevel), Device(InDevice)
 	{

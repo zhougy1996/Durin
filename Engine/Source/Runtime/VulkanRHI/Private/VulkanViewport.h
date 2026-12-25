@@ -15,7 +15,6 @@ namespace Durin::VulkanRHI
 	class FVulkanDevice;
 	class FVulkanSwapchain;
 	class FVulkanCommandListContext;
-	class FVulkanQueue;
 	class FVulkanSemaphore;
 	struct FVulkanView;
 
@@ -27,22 +26,12 @@ namespace Durin::VulkanRHI
 		Retired
 	};
 
-	// Bundles the semaphores and image index reused for one frame in flight.
+	// One rendering-done semaphore and optional present fence per swapchain image.
 	struct FVulkanViewportFrameResources
 	{
 		FVulkanSemaphore* RenderingDoneSemaphore = nullptr;
 		vk::Fence PresentFence = VK_NULL_HANDLE;
 		EVulkanPresentResourceState State = EVulkanPresentResourceState::Available;
-	};
-
-	// Retains one replaced presentation generation until its present fences prove
-	// that the presentation engine no longer owns any of its resources.
-	struct FVulkanRetiredSwapchainGeneration
-	{
-		FVulkanSwapchain* Swapchain = nullptr;
-		std::vector<vk::Image> BackBufferImages;
-		std::vector<FVulkanView> TextureViews;
-		std::vector<FVulkanViewportFrameResources> FrameResources;
 	};
 
 	class FVulkanViewport;
@@ -91,10 +80,6 @@ namespace Durin::VulkanRHI
 
 		~FVulkanViewport() override;
 
-		virtual auto GetWindowHandle() -> void*;
-
-		auto GetSizeXY() const -> FIntPoint { return FIntPoint(SizeX, SizeY); }
-
 		auto Resize(
 			FRHICommandListImmediate& RHICmdList,
 			uint32 InSizeX,
@@ -115,16 +100,12 @@ namespace Durin::VulkanRHI
 
 		auto GetSwapchain() const -> FVulkanSwapchain* { return Swapchain; }
 
-		auto HasAvailableOutput() const -> bool { return Swapchain != nullptr && RHIBackBuffer; }
-
-		auto GetBackBufferImages() -> const std::vector<vk::Image>& { return BackBufferImages; }
-
 		auto AcquireBackBufferImage(FVulkanBackBuffer& Target) -> FVulkanView*;
 
 		auto GetBackBuffer(FRHICommandListImmediate& InRHICmdList) -> TRefCountPtr<FRHITexture> override;
 
 		auto PreparePresent(FVulkanCommandListContext& Context) -> bool;
-		auto Present(FVulkanQueue& PresentQueue) -> bool;
+		auto Present() -> bool;
 
 		// Get the specified preferred pixel format when creating the viewport.
 		auto GetFormat() const -> EPixelFormat override;
@@ -142,21 +123,6 @@ namespace Durin::VulkanRHI
 		auto TryCreateSwapchain(uint32 TargetSizeX, uint32 TargetSizeY) -> bool;
 
 		auto DestroySwapchain() -> void;
-
-		auto SetOutputUnavailable() -> void;
-
-		auto CanDeferCurrentSwapchainDestruction() const -> bool;
-
-		auto RetireCurrentSwapchain() -> void;
-
-		auto CollectRetiredSwapchains(bool bWaitForCompletion) -> void;
-
-		auto IsRetiredSwapchainReady(
-			FVulkanRetiredSwapchainGeneration& Generation,
-			bool bWaitForCompletion) -> bool;
-
-		auto DestroySwapchainGeneration(
-			FVulkanRetiredSwapchainGeneration& Generation) -> void;
 
 		auto DestroyFrameResources(
 			std::vector<FVulkanViewportFrameResources>& Resources) -> void;
@@ -178,13 +144,9 @@ namespace Durin::VulkanRHI
 		std::atomic<EViewportPresentationPolicy> RequestedPresentationPolicy{EViewportPresentationPolicy::FramePaced};
 		std::atomic<EViewportPresentMode> PublishedPresentMode{EViewportPresentMode::Unavailable};
 
-		std::vector<vk::Image> BackBufferImages;
-
 		std::vector<FVulkanView> TextureViews;
 
 		std::vector<FVulkanViewportFrameResources> FrameResources;
-
-		std::vector<FVulkanRetiredSwapchainGeneration> RetiredSwapchainGenerations;
 
 		TRefCountPtr<FVulkanTexture> RenderingBackBuffer;
 		std::mutex BackBufferMutex;
@@ -211,8 +173,6 @@ namespace Durin::VulkanRHI
 		bool bSwapchainFailureReported = false;
 
 		bool bIsFullScreen;
-
-		void* NativeWindowHandle;
 
 		friend class FVulkanBackBuffer;
 	};

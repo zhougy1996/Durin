@@ -50,10 +50,7 @@ namespace Durin::VulkanRHI
 
 		auto GetHandle() const -> vk::CommandBuffer { return Handle; }
 
-		auto IsSubmitted() const -> bool;
-
 		auto IsInsideRenderPass() const -> bool { return State == EState::IsInsideRenderPass; }
-		auto IsReadyForBegin() const -> bool { return State == EState::ReadyForBegin; }
 
 		// Enforces the legal recording and submission transitions of a command buffer.
 		enum class EState : uint8

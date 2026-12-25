@@ -292,7 +292,6 @@ namespace Durin::VulkanRHI
 		ComputeQueueIndex = InEvaluation.ComputeQueueIndex;
 		bSupportsCalibratedTimestamps = InEvaluation.bEnableCalibratedTimestamps;
 		bSupportsTimelineSemaphores = InEvaluation.bEnableTimelineSemaphores;
-		TransferQueueFamilyIndex = GraphicsQueueFamilyIndex;
 		DeviceExtensions = std::move(InEvaluation.EnabledExtensions);
 		bSupportsSwapchainMaintenance1 = InEvaluation.bEnableSwapchainMaintenance1;
 		bSupportsShaderDrawParameters = InEvaluation.bEnableShaderDrawParameters;
@@ -493,13 +492,11 @@ namespace Durin::VulkanRHI
 			PhysicalQueues.push_back(ComputeQueue);
 			RHI->GetDebugUtils().NameObject(ComputeQueue->GetHandle(), "Durin.Queue.Compute");
 		}
-		TransferQueue = GraphicsQueue;
-		PresentQueue = GraphicsQueue;
 		DURIN_TRACE("Vulkan queue selection: graphics=({},0), compute=({},{}), timeline={}; transfer and presentation use graphics.",
 			GraphicsQueueFamilyIndex, ComputeQueueFamilyIndex, ComputeQueueIndex, bSupportsTimelineSemaphores);
 	}
 
-	auto FVulkanDevice::SetupPresentQueue(vk::SurfaceKHR InSurface) -> bool
+	auto FVulkanDevice::ValidatePresentSupport(vk::SurfaceKHR InSurface) const -> bool
 	{
 		if (!Gpu.getSurfaceSupportKHR(GraphicsQueueFamilyIndex, InSurface))
 		{
@@ -558,12 +555,6 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		check(FrameIndex < Frames.size());
 		CurrentFrameIndex = FrameIndex;
-	}
-
-	auto FVulkanDevice::GetCurrentFrameIndex() const -> uint32
-	{
-		CheckRHIExecutionThread();
-		return CurrentFrameIndex;
 	}
 
 	auto FVulkanDevice::NotifyDeleted_Image(vk::Image Image) -> void
@@ -706,9 +697,6 @@ namespace Durin::VulkanRHI
 		PhysicalQueues.clear();
 		GraphicsQueue = nullptr;
 		ComputeQueue = nullptr;
-		TransferQueue = nullptr;
-		PresentQueue = nullptr;
-
 		FenceManager.Deinit();
 
 		DeferredDeletionQueue.ReleaseResources(true);

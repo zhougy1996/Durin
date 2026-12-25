@@ -249,40 +249,6 @@ namespace Durin::VulkanRHI
 		InAllocation.Info = {};
 	}
 
-	auto FVulkanMemoryManager::MapMemory(FVulkanAllocation& Allocation) const -> void*
-	{
-		if (!Allocation.IsValid())
-		{
-			DURIN_ERROR("Failed to map Vulkan memory: the allocation handle is invalid.");
-			return nullptr;
-		}
-
-		void* Data = nullptr;
-		VkResult Result = vmaMapMemory(Allocator, Allocation.Handle, &Data);
-		if (Result != VK_SUCCESS)
-		{
-			const vk::MemoryType MemoryType = GetMemoryType(Allocation);
-			const vk::MemoryHeap MemoryHeap = GetMemoryHeap(MemoryType.heapIndex);
-			DURIN_ERROR("Failed to map Vulkan memory: result={}, size={}, memoryType={}, heap={}, heapFlags={}, propertyFlags={}.",
-				vk::to_string(static_cast<vk::Result>(Result)), Allocation.GetSize(), Allocation.GetMemoryTypeIndex(), MemoryType.heapIndex,
-				vk::to_string(MemoryHeap.flags), vk::to_string(MemoryType.propertyFlags));
-			return nullptr;
-		}
-
-		vmaGetAllocationInfo(Allocator, Allocation.Handle, &Allocation.Info);
-		return Data;
-	}
-
-	auto FVulkanMemoryManager::UnmapMemory(FVulkanAllocation& Allocation) const -> void
-	{
-		if (!Allocation.IsValid())
-		{
-			return;
-		}
-		vmaUnmapMemory(Allocator, Allocation.Handle);
-		vmaGetAllocationInfo(Allocator, Allocation.Handle, &Allocation.Info);
-	}
-
 	auto FVulkanMemoryManager::Flush(const FVulkanAllocation& Allocation, vk::DeviceSize Offset, vk::DeviceSize Size) const -> void
 	{
 		const FVulkanMappedRange Range = NormalizeVulkanMappedRange(
@@ -318,12 +284,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanMemoryManager::GetMemoryType(const FVulkanAllocation& Allocation) const -> vk::MemoryType
 	{
 		return GetMemoryType(Allocation.GetMemoryTypeIndex());
-	}
-
-	auto FVulkanMemoryManager::GetMemoryHeap(uint32 MemoryHeapIndex) const -> vk::MemoryHeap
-	{
-		check(MemoryHeapIndex < MemoryProperties.memoryHeapCount);
-		return MemoryProperties.memoryHeaps[MemoryHeapIndex];
 	}
 
 	auto FVulkanMemoryManager::RefreshBaselineHeapBudgets() const -> void

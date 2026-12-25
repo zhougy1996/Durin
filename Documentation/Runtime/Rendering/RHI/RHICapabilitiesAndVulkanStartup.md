@@ -148,7 +148,7 @@ also checks sharing rules and the effective pipeline masks.
 RDG scheduling additionally requires explicit builder/view opt-in and an
 allocator supporting multi-queue lifetime proofs. A later main or
 ImGui detached surface must support the graphics/presentation family.
-`FVulkanDevice::SetupPresentQueue` only validates compatibility; it never creates
+`FVulkanDevice::ValidatePresentSupport` only validates compatibility; it never creates
 a wrapper for an unprovisioned family. An incompatible surface fails its new
 swapchain/viewport candidate before native swapchain creation and cannot disturb
 an existing complete viewport.
@@ -273,7 +273,7 @@ the provider extension list from ApplicationCore before creating its
 instance. It selects a device without a window. Explicit `Headless` startup
 skips provider discovery. Neither mode creates or retains a surface.
 
-Each Vulkan viewport creates its own surface. `SetupPresentQueue` validates
+Each Vulkan viewport creates its own surface. `ValidatePresentSupport` validates
 the provisioned queue against the concrete surface before creating a
 swapchain. A rejected target fails that viewport without device reselection.
 The first viewport follows the same path as later windows.

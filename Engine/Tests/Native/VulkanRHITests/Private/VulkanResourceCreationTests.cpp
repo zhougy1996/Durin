@@ -13,6 +13,9 @@
 #include "SlangShaderCompiler.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanDevice.h"
+#include "VulkanQueue.h"
+#include "VulkanSubmission.h"
+#include "VulkanSubmissionTestSupport.h"
 #include "VulkanBuffer.h"
 #include "VulkanViewport.h"
 #include "VulkanContext.h"
@@ -22,6 +25,7 @@
 #include "Window/GenericWindow.h"
 #include "Window/GenericWindowDefinition.h"
 #include <gtest/gtest.h>
+#include <semaphore>
 
 namespace Durin::VulkanRHI
 {
@@ -91,6 +95,46 @@ namespace Durin::VulkanRHI
 	using FVulkanInlineResourceTests = TFreshVulkanRHITest<ERHIExecutionMode::Inline>;
 
 	using FVulkanInlineViewportTests = TVulkanViewportTest<ERHIExecutionMode::Inline>;
+
+	TEST_F(FVulkanInlineViewportTests, ReplacementCompletesGraphicsAndLeavesIndependentComputeAlone)
+	{
+		const auto Window = FVulkanTestApplication::MakeTestWindow();
+		ASSERT_TRUE(Window);
+		Application->Register(Window);
+		const FRHIPresentationTarget Target{.PlatformTarget = Window->GetPresentationTarget()};
+		Testing::RunOnRHIRenderingThreadForTests([&] {
+			auto Viewport = GDynamicRHI->RHICreateViewport({.PresentationTarget = Target, .SizeX = 64, .SizeY = 64});
+			ASSERT_TRUE(Viewport);
+			auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
+			auto& Commands = FRHICommandListImmediate::Get();
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			// Inline execution has no interrupt thread. Only queues polled or waited
+			// by the replacement publish completion for these fresh markers.
+			auto SubmitMarker = [&](FVulkanQueue& Queue) {
+				return SubmitTestPayload(Device.GetSubmissionCoordinator(),
+					std::make_unique<FVulkanPayload>(Queue, Queue.CreateSyncPoint()));
+			};
+			for (uint64 Frame = 0; Frame < 4; ++Frame)
+			{
+				Commands.BeginDrawingViewport(Viewport, nullptr);
+				auto Buffer = Viewport->GetBackBuffer(Commands);
+				ASSERT_TRUE(Buffer);
+				Commands.Transition({Buffer.GetReference(), ERHIAccess::Discard, ERHIAccess::Present});
+				Commands.EndDrawingViewport(Viewport, true, false);
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				ASSERT_EQ(Viewport->GetPresentationSerial(), Frame + 1);
+				auto* Compute = Device.GetComputeQueue();
+				const auto Independent = Compute ? SubmitMarker(*Compute) : FRHIGPUSyncPointRef{};
+				const auto Graphics = SubmitMarker(*Device.GetGraphicsQueue());
+				ASSERT_FALSE(Graphics.IsComplete());
+				static_cast<FVulkanViewport*>(Viewport.GetReference())->RecreateSwapchain();
+				if (Device.SupportsSwapchainMaintenance1()) EXPECT_TRUE(Graphics.IsComplete());
+				if (Compute) EXPECT_FALSE(Independent.IsComplete());
+				EXPECT_NE(Viewport->GetPresentMode(), EViewportPresentMode::Unavailable);
+				EXPECT_TRUE(FVulkanBackBuffer::GetBoundRenderingBackBuffer(*static_cast<FVulkanTexture*>(Buffer.GetReference())));
+			}
+		});
+	}
 
 	TEST_F(FVulkanInlineViewportTests, InlineViewportGameThreadEntryDispatchesNativeWorkToRenderingThread)
 	{
@@ -172,6 +216,59 @@ namespace Durin::VulkanRHI
 
 	using FVulkanThreadedViewportTests = TVulkanViewportTest<ERHIExecutionMode::Threaded>;
 
+	class FVulkanViewportSubmissionTests : public FVulkanThreadedViewportTests
+	{
+		Testing::FScopedEnvironmentVariable Worker{"DURIN_VULKAN_SUBMISSION_THREAD", "on"};
+	};
+
+	TEST_F(FVulkanViewportSubmissionTests, CreationAndPresentWithoutAcquireLeaveGraphicsSubmissionPending)
+	{
+		const auto Window = FVulkanTestApplication::MakeTestWindow();
+		ASSERT_TRUE(Window);
+		Application->Register(Window);
+		const FRHIPresentationTarget Target{.PlatformTarget = Window->GetPresentationTarget()};
+		auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
+		auto& Coordinator = Device.GetSubmissionCoordinator();
+		ASSERT_TRUE(Coordinator.UsesSubmissionThread());
+
+		// Hold an unrelated graphics marker before native submission. The timeout
+		// only breaks a deadlock if either viewport operation joins the worker.
+		struct FGate final : IVulkanSubmissionObserver
+		{
+			std::binary_semaphore Resume{0};
+			std::optional<bool> Resumed;
+			void OnRequestStart(size_t, FClock::time_point, FClock::time_point) noexcept override
+			{
+				if (!Resumed.has_value()) Resumed = Resume.try_acquire_for(std::chrono::seconds(5));
+			}
+			void OnSchedule(size_t, FClock::time_point, FClock::time_point) noexcept override {}
+			void OnSubmit(FRHIQueueId, uint64, std::span<const vk::SubmitInfo>,
+				FClock::time_point, FClock::time_point) noexcept override {}
+			void OnWait(EWait, FClock::time_point, FClock::time_point) noexcept override {}
+		} Gate;
+		GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
+			Device.SetSubmissionObserver(&Gate);
+			Coordinator.EnqueueEndOfPipeTask([](bool Completed) { EXPECT_TRUE(Completed); });
+		});
+		auto Viewport = GDynamicRHI->RHICreateViewport({.PresentationTarget = Target, .SizeX = 64, .SizeY = 64});
+		if (Viewport)
+		{
+			auto& Commands = FRHICommandListImmediate::Get();
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			Commands.BeginDrawingViewport(Viewport, nullptr);
+			Commands.EndDrawingViewport(Viewport, true, false);
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		}
+		Gate.Resume.release();
+		GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
+			Device.SetSubmissionObserver(nullptr);
+			Device.WaitUntilIdle();
+		});
+		ASSERT_TRUE(Viewport);
+		EXPECT_NE(Viewport->GetPresentMode(), EViewportPresentMode::Unavailable);
+		EXPECT_EQ(Gate.Resumed, true);
+	}
+
 	TEST_F(FVulkanThreadedViewportTests, DetachedWindowUsesTheExistingDeviceAndLeavesPrimaryUsable)
 	{
 		const auto PrimaryWindow = FVulkanTestApplication::MakeTestWindow();
@@ -192,6 +289,9 @@ namespace Durin::VulkanRHI
 		auto Second = GDynamicRHI->RHICreateViewport(Info);
 		ASSERT_TRUE(Second);
 		EXPECT_NE(First.GetReference(), Second.GetReference());
+		auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
+		EXPECT_EQ(Device.GetPhysicalQueues().size(), Device.GetComputeQueue() ? 2u : 1u);
+		EXPECT_EQ(Device.GetGraphicsQueue()->GetId(), GDynamicRHI->RHIGetQueueCapabilities().Graphics);
 		Second = nullptr;
 		auto& Commands = FRHICommandListImmediate::Get();
 		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);

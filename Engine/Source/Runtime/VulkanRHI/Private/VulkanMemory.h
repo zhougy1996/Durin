@@ -36,8 +36,6 @@ namespace Durin::VulkanRHI
 
 		auto GetSize() const -> vk::DeviceSize { return Info.size; }
 
-		auto GetMemory() const -> vk::DeviceMemory { return Info.deviceMemory; }
-
 		auto GetOffset() const -> vk::DeviceSize { return Info.offset; }
 
 		auto GetMemoryTypeIndex() const -> uint32 { return Info.memoryType; }
@@ -76,10 +74,6 @@ namespace Durin::VulkanRHI
 
 		auto DestroyBuffer(FVulkanAllocation& InAllocation, vk::Buffer InBuffer) const -> void;
 
-		auto MapMemory(FVulkanAllocation& Allocation) const -> void*;
-
-		auto UnmapMemory(FVulkanAllocation& Allocation) const -> void;
-
 		auto Flush(const FVulkanAllocation& Allocation, vk::DeviceSize Offset = 0, vk::DeviceSize Size = VK_WHOLE_SIZE) const -> void;
 
 		auto Invalidate(const FVulkanAllocation& Allocation, vk::DeviceSize Offset = 0, vk::DeviceSize Size = VK_WHOLE_SIZE) const -> void;
@@ -87,8 +81,6 @@ namespace Durin::VulkanRHI
 		auto GetMemoryType(uint32 MemoryTypeIndex) const -> vk::MemoryType;
 
 		auto GetMemoryType(const FVulkanAllocation& Allocation) const -> vk::MemoryType;
-
-		auto GetMemoryHeap(uint32 MemoryHeapIndex) const -> vk::MemoryHeap;
 
 		auto RefreshBaselineHeapBudgets() const -> void;
 

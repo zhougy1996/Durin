@@ -8,6 +8,6 @@
 
 namespace Durin::VulkanRHI
 {
-	// Platform eligibility only. Validate each actual surface with SetupPresentQueue.
+	// Platform eligibility only. Validate each actual surface with ValidatePresentSupport.
 	auto SupportsPlatformPresentation(vk::PhysicalDevice Gpu, uint32 QueueFamilyIndex) -> bool;
 }

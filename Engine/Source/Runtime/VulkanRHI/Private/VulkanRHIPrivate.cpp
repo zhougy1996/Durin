@@ -87,26 +87,6 @@ namespace Durin::VulkanRHI
 		return vk::Extent3D{static_cast<uint32>(Size.x), static_cast<uint32>(Size.y), static_cast<uint32>(Size.z)};
 	}
 
-	auto ToVulkan_TextureDimension(ETextureDimension Dimension) -> vk::ImageViewType
-	{
-		switch (Dimension)
-		{
-		case ETextureDimension::Texture2D:
-			return vk::ImageViewType::e2D;
-		case ETextureDimension::Texture3D:
-			return vk::ImageViewType::e3D;
-		case ETextureDimension::TextureCube:
-			return vk::ImageViewType::eCube;
-		case ETextureDimension::Texture2DArray:
-			return vk::ImageViewType::e2DArray;
-		case ETextureDimension::TextureCubeArray:
-			return vk::ImageViewType::eCubeArray;
-		default:
-			DURIN_ERROR("Unsupported Vulkan texture dimension: value={}.", static_cast<int32>(Dimension));
-			return vk::ImageViewType::e2D;
-		}
-	}
-
 	auto ToVulkan_PixelFormat(EPixelFormat InFormat) -> vk::Format
 	{
 		check(InFormat < EPixelFormat::Count);

@@ -729,9 +729,7 @@ namespace Durin::VulkanRHI
 
 		auto* VulkanViewport = static_cast<FVulkanViewport*>(Viewport);
 
-		FVulkanQueue* PresentQueue = Device.GetPresentQueue();
-		PresentQueue->WaitForSubmission();
-		VulkanViewport->Present(*PresentQueue);
+		VulkanViewport->Present();
 	}
 
 	auto FVulkanCommandListContext::RHISetGraphicsPipelineState(FRHIGraphicsPipelineState& GraphicsPipelineState) -> void

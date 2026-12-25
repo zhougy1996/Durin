@@ -192,7 +192,7 @@ namespace Durin::VulkanRHI
 
 		auto CreateDevice() -> void;
 
-		auto SetupPresentQueue(vk::SurfaceKHR InSurface) -> bool;
+		auto ValidatePresentSupport(vk::SurfaceKHR InSurface) const -> bool;
 
 		VULKANRHI_API auto WaitUntilIdle() const -> void;
 
@@ -214,8 +214,6 @@ namespace Durin::VulkanRHI
 
 		VULKANRHI_API auto GetImmediateContext() const -> FVulkanCommandListContext*;
 		VULKANRHI_API auto GetQueueContext(FRHIQueueId Id) const -> FVulkanCommandListContext*;
-
-		auto GetPresentQueue() const -> FVulkanQueue* { return PresentQueue; }
 
 		auto SupportsSwapchainMaintenance1() const -> bool { return bSupportsSwapchainMaintenance1; }
 		auto SupportsShaderDrawParameters() const -> bool { return bSupportsShaderDrawParameters; }
@@ -257,7 +255,6 @@ namespace Durin::VulkanRHI
 
 		VULKANRHI_API auto GetCurrentFrame() -> FVulkanFrame&;
 		auto SetCurrentFrameIndex(uint32 FrameIndex) -> void;
-		auto GetCurrentFrameIndex() const -> uint32;
 		auto GetPipelineCacheStatistics() const -> FRHIPipelineCacheStatistics
 		{
 			std::lock_guard Lock(PipelineCacheStatisticsMutex);
@@ -352,10 +349,6 @@ namespace Durin::VulkanRHI
 
 		FVulkanQueue* ComputeQueue = nullptr;
 
-		FVulkanQueue* TransferQueue = nullptr;
-
-		FVulkanQueue* PresentQueue = nullptr;
-
 		std::vector<std::string> DeviceExtensions;
 
 		bool bSupportsSwapchainMaintenance1 = false;
@@ -366,8 +359,6 @@ namespace Durin::VulkanRHI
 		int32 GraphicsQueueFamilyIndex = -1;
 
 		int32 ComputeQueueFamilyIndex = -1;
-
-		int32 TransferQueueFamilyIndex = -1;
 
 		FVulkanCommandListContext* ImmediateContext = nullptr;
 		FVulkanCommandListContext* ComputeContext = nullptr;

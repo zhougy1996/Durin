@@ -22,8 +22,6 @@ namespace Durin::VulkanRHI
 {
 	namespace
 	{
-		constexpr size_t MaxRetiredSwapchainGenerations = 3;
-
 		auto ToRHISwapchainPixelFormat(vk::Format Format) -> EPixelFormat
 		{
 			switch (Format)
@@ -149,7 +147,6 @@ namespace Durin::VulkanRHI
 		, SizeX(InSizeX)
 		, SizeY(InSizeY)
 		, bIsFullScreen(bInIsFullScreen)
-		, NativeWindowHandle(InWindowHandle)
 	 	, PixelFormat(InPreferredPixelFormat)
 		, PresentationPolicy(InPresentationPolicy)
 		, RequestedPresentationPolicy(InPresentationPolicy)
@@ -184,18 +181,12 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		WaitForSwapchainIdle();
 		DestroySwapchain();
-		CollectRetiredSwapchains(true);
 
 		if (Surface != VK_NULL_HANDLE)
 		{
 			FVulkanDynamicRHI::Get().RHIGetVkInstance().destroySurfaceKHR(Surface);
 			Surface = VK_NULL_HANDLE;
 		}
-	}
-
-	auto FVulkanViewport::GetWindowHandle() -> void*
-	{
-		return NativeWindowHandle;
 	}
 
 	auto FVulkanViewport::Resize(
@@ -225,7 +216,6 @@ namespace Durin::VulkanRHI
 			PresentationPolicy = RequestedPolicy;
 			MarkSwapchainNeedsRecreate();
 		}
-		CollectRetiredSwapchains(false);
 		PrepareSwapchain();
 	}
 
@@ -363,7 +353,7 @@ namespace Durin::VulkanRHI
 		return true;
 	}
 
-	auto FVulkanViewport::Present(FVulkanQueue& InPresentQueue) -> bool
+	auto FVulkanViewport::Present() -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("VulkanViewport.Present");
 		CheckRHIExecutionThread();
@@ -372,7 +362,7 @@ namespace Durin::VulkanRHI
 		auto* RenderingDoneSemaphore = FrameResource.RenderingDoneSemaphore;
 		const bool bTrackPresent = Device.SupportsSwapchainMaintenance1();
 		const FVulkanPresentOutcome PresentOutcome =
-			Swapchain->Present(&InPresentQueue, RenderingDoneSemaphore, bTrackPresent ? FrameResource.PresentFence : VK_NULL_HANDLE);
+			Swapchain->Present(RenderingDoneSemaphore, bTrackPresent ? FrameResource.PresentFence : VK_NULL_HANDLE);
 		if (bTrackPresent)
 		{
 			FrameResource.State = PresentOutcome.bQueueOperationsEnqueued
@@ -408,54 +398,25 @@ namespace Durin::VulkanRHI
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("VulkanViewport.TryCreateSwapchain");
 		CheckRHIExecutionThread();
-		CollectRetiredSwapchains(false);
-		const bool bDeferCurrentSwapchainDestruction =
-			CanDeferCurrentSwapchainDestruction();
-		if (!bDeferCurrentSwapchainDestruction)
-		{
-			WaitForSwapchainIdle();
-		}
-		else if (RetiredSwapchainGenerations.size()
-			>= MaxRetiredSwapchainGenerations)
-		{
-			FVulkanRetiredSwapchainGeneration& OldestGeneration =
-				RetiredSwapchainGenerations.front();
-			check(IsRetiredSwapchainReady(OldestGeneration, true));
-			DestroySwapchainGeneration(OldestGeneration);
-			RetiredSwapchainGenerations.erase(
-				RetiredSwapchainGenerations.begin());
-		}
+		WaitForSwapchainIdle();
 		AcquiredBackBufferIndex = -1;
 		AcquiredSemaphore = nullptr;
 
 		std::unique_ptr<FVulkanSwapchain> CandidateSwapchain;
-		std::vector<vk::Image> CandidateImages;
 		std::vector<FVulkanView> CandidateViews;
 		std::vector<FVulkanViewportFrameResources> CandidateFrameResources;
 		bool bNativeSwapchainCreated = false;
 
 		auto DestroyCandidateResources = [&]() {
-			for (FVulkanViewportFrameResources& FrameResource : CandidateFrameResources)
-			{
-				if (FrameResource.RenderingDoneSemaphore != nullptr)
-				{
-					FrameResource.RenderingDoneSemaphore->DestroyImmediately();
-					delete FrameResource.RenderingDoneSemaphore;
-					FrameResource.RenderingDoneSemaphore = nullptr;
-				}
-				if (FrameResource.PresentFence != VK_NULL_HANDLE)
-				{
-					Device.GetHandle().destroyFence(FrameResource.PresentFence);
-					FrameResource.PresentFence = VK_NULL_HANDLE;
-				}
-			}
-			CandidateFrameResources.clear();
+			DestroyFrameResources(CandidateFrameResources);
 			for (const FVulkanView& View : CandidateViews)
 			{
 				Device.GetHandle().destroyImageView(View.ImageView);
 			}
 			CandidateViews.clear();
 			CandidateSwapchain.reset();
+			// A successful native replacement has already retired the old handle.
+			if (bNativeSwapchainCreated) DestroySwapchain();
 		};
 
 		try
@@ -467,7 +428,7 @@ namespace Durin::VulkanRHI
 				Device, Surface, TargetSizeX, TargetSizeY, bIsFullScreen,
 				PresentationPolicy, OldSwapchain, bNativeSwapchainCreated);
 			CandidateSwapchain->InitializeSynchronizationResources();
-			CandidateImages = CandidateSwapchain->GetImages();
+			const auto& CandidateImages = CandidateSwapchain->GetImages();
 			for (uint32 ImageIndex = 0; ImageIndex < CandidateImages.size(); ++ImageIndex)
 			{
 				Device.GetRHI().GetDebugUtils().NameObjectLazy(CandidateImages[ImageIndex],
@@ -523,32 +484,15 @@ namespace Durin::VulkanRHI
 					bNativeSwapchainCreated, Error.what());
 				bSwapchainFailureReported = true;
 			}
-			if (bNativeSwapchainCreated)
-			{
-				WaitForSwapchainIdle();
-				SetOutputUnavailable();
-			}
 			return false;
 		}
 		catch (...)
 		{
 			DestroyCandidateResources();
-			if (bNativeSwapchainCreated)
-			{
-				WaitForSwapchainIdle();
-				SetOutputUnavailable();
-			}
 			throw;
 		}
 
-		if (bDeferCurrentSwapchainDestruction)
-		{
-			RetireCurrentSwapchain();
-		}
-		else
-		{
-			DestroySwapchain();
-		}
+		DestroySwapchain();
 		Swapchain = CandidateSwapchain.release();
 		switch (Swapchain->GetPresentMode())
 		{
@@ -556,7 +500,6 @@ namespace Durin::VulkanRHI
 		case vk::PresentModeKHR::eMailbox: PublishedPresentMode.store(EViewportPresentMode::Mailbox, std::memory_order_relaxed); break;
 		default: PublishedPresentMode.store(EViewportPresentMode::Fifo, std::memory_order_relaxed); break;
 		}
-		BackBufferImages = std::move(CandidateImages);
 		TextureViews = std::move(CandidateViews);
 		FrameResources = std::move(CandidateFrameResources);
 		const vk::Extent2D SwapchainExtent = Swapchain->GetExtent();
@@ -593,10 +536,9 @@ namespace Durin::VulkanRHI
 		DestroyFrameResources(FrameResources);
 		if (Swapchain != nullptr)
 		{
-			const std::vector<vk::Image>& OldImages = Swapchain->GetImages();
-			for (uint32 i = 0; i < OldImages.size(); ++i)
+			for (const vk::Image Image : Swapchain->GetImages())
 			{
-				Device.NotifyDeleted_Image(OldImages[i]);
+				Device.NotifyDeleted_Image(Image);
 			}
 
 			delete Swapchain;
@@ -605,102 +547,6 @@ namespace Durin::VulkanRHI
 
 		AcquiredBackBufferIndex = -1;
 		AcquiredSemaphore = nullptr;
-		BackBufferImages.clear();
-	}
-
-	auto FVulkanViewport::CanDeferCurrentSwapchainDestruction() const -> bool
-	{
-		if (Swapchain == nullptr || !Device.SupportsSwapchainMaintenance1()
-			|| AcquiredBackBufferIndex >= 0 || AcquiredSemaphore != nullptr)
-		{
-			return false;
-		}
-		return std::ranges::none_of(FrameResources, [](const auto& Resource) {
-			return Resource.State == EVulkanPresentResourceState::Retired;
-		});
-	}
-
-	auto FVulkanViewport::RetireCurrentSwapchain() -> void
-	{
-		if (RHIBackBuffer) RHIBackBuffer->InvalidateSwapchain();
-		check(Swapchain != nullptr);
-		FVulkanRetiredSwapchainGeneration& Generation =
-			RetiredSwapchainGenerations.emplace_back();
-		Generation.Swapchain = std::exchange(Swapchain, nullptr);
-		Generation.BackBufferImages = std::move(BackBufferImages);
-		Generation.TextureViews = std::move(TextureViews);
-		Generation.FrameResources = std::move(FrameResources);
-	}
-
-	auto FVulkanViewport::CollectRetiredSwapchains(
-		const bool bWaitForCompletion) -> void
-	{
-		for (auto It = RetiredSwapchainGenerations.begin();
-			It != RetiredSwapchainGenerations.end();)
-		{
-			if (!IsRetiredSwapchainReady(*It, bWaitForCompletion))
-			{
-				++It;
-				continue;
-			}
-			DestroySwapchainGeneration(*It);
-			It = RetiredSwapchainGenerations.erase(It);
-		}
-	}
-
-	auto FVulkanViewport::IsRetiredSwapchainReady(
-		FVulkanRetiredSwapchainGeneration& Generation,
-		const bool bWaitForCompletion) -> bool
-	{
-		for (FVulkanViewportFrameResources& Resource : Generation.FrameResources)
-		{
-			check(Resource.State != EVulkanPresentResourceState::Retired);
-			if (Resource.State != EVulkanPresentResourceState::PresentPending)
-			{
-				continue;
-			}
-			if (bWaitForCompletion)
-			{
-				WaitForFrameResource(Resource);
-				continue;
-			}
-			const vk::Result FenceStatus =
-				Device.GetHandle().getFenceStatus(Resource.PresentFence);
-			if (FenceStatus == vk::Result::eNotReady)
-			{
-				return false;
-			}
-			check(FenceStatus == vk::Result::eSuccess);
-			Resource.State = EVulkanPresentResourceState::Available;
-		}
-		return true;
-	}
-
-	auto FVulkanViewport::DestroySwapchainGeneration(
-		FVulkanRetiredSwapchainGeneration& Generation) -> void
-	{
-		for (const FVulkanView& View : Generation.TextureViews)
-		{
-			Device.GetHandle().destroyImageView(View.ImageView);
-		}
-		Generation.TextureViews.clear();
-		DestroyFrameResources(Generation.FrameResources);
-		if (Generation.Swapchain != nullptr)
-		{
-			for (const vk::Image Image : Generation.BackBufferImages)
-			{
-				Device.NotifyDeleted_Image(Image);
-			}
-			delete Generation.Swapchain;
-			Generation.Swapchain = nullptr;
-		}
-		Generation.BackBufferImages.clear();
-	}
-
-	auto FVulkanViewport::SetOutputUnavailable() -> void
-	{
-		CheckRHIExecutionThread();
-		DestroySwapchain();
 	}
 
 	auto FVulkanViewport::DestroyFrameResources(
@@ -710,9 +556,11 @@ namespace Durin::VulkanRHI
 		for (FVulkanViewportFrameResources& FrameResource : Resources)
 		{
 			check(FrameResource.State != EVulkanPresentResourceState::PresentPending);
-			FrameResource.RenderingDoneSemaphore->DestroyImmediately();
-			delete FrameResource.RenderingDoneSemaphore;
-			FrameResource.RenderingDoneSemaphore = nullptr;
+			if (FrameResource.RenderingDoneSemaphore)
+			{
+				FrameResource.RenderingDoneSemaphore->DestroyImmediately();
+				delete FrameResource.RenderingDoneSemaphore;
+			}
 			if (FrameResource.PresentFence != VK_NULL_HANDLE)
 			{
 				Device.GetHandle().destroyFence(FrameResource.PresentFence);
@@ -741,9 +589,10 @@ namespace Durin::VulkanRHI
 	auto FVulkanViewport::WaitForSwapchainIdle() -> void
 	{
 		CheckRHIExecutionThread();
+		if (!Swapchain) return;
+
 		// Presentation and graphics share the same physical queue.
 		auto* Graphics = Device.GetGraphicsQueue();
-		check(Graphics == Device.GetPresentQueue());
 		if (!Device.SupportsSwapchainMaintenance1())
 		{
 			Graphics->WaitForSubmission();
@@ -751,8 +600,7 @@ namespace Durin::VulkanRHI
 			return;
 		}
 
-		// Present fences cover both rendering-done semaphore consumption and the
-		// presentation engine's access, so unrelated viewport work may continue.
+		// The graphics timeline alone does not cover presentation engine access.
 		for (FVulkanViewportFrameResources& FrameResource : FrameResources)
 		{
 			if (FrameResource.State == EVulkanPresentResourceState::PresentPending)

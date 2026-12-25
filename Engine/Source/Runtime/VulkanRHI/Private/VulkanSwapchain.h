@@ -12,7 +12,6 @@ namespace Durin::VulkanRHI
 {
 	class FVulkanDevice;
 	class FVulkanFence;
-	class FVulkanQueue;
 	class FVulkanSemaphore;
 
 	inline constexpr vk::ImageUsageFlags RequiredSwapchainImageUsage =
@@ -94,7 +93,7 @@ namespace Durin::VulkanRHI
 		// Returns the index of the acquired image, or INDEX_NONE_U32 if the swapchain must be recreated.
 		auto AcquireImageIndex(FVulkanSemaphore** OutImageAcquiredSemaphore) -> uint32;
 
-		auto Present(FVulkanQueue* PresentQueue, FVulkanSemaphore* BackBufferRenderingDoneSemaphore, vk::Fence PresentFence = VK_NULL_HANDLE) -> FVulkanPresentOutcome;
+		auto Present(FVulkanSemaphore* BackBufferRenderingDoneSemaphore, vk::Fence PresentFence = VK_NULL_HANDLE) -> FVulkanPresentOutcome;
 
 		auto NeedsRecreate() const -> bool { return bNeedsRecreate; }
 

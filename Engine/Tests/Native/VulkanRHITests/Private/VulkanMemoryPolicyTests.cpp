@@ -1921,6 +1921,43 @@ namespace Durin::VulkanRHI
 		});
 	}
 
+	TEST_F(FInlineVulkanMemoryTest, GraphicsCopiesPreserveUploadAndReadbackMappings)
+	{
+		RunVulkanTestFrame([] {
+			auto& Commands = FRHICommandListImmediate::Get();
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			auto Source = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create(
+				"MappedUpload", 64, 4, EBufferUsageFlags::Dynamic | EBufferUsageFlags::SourceCopy));
+			auto Destination = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create(
+				"MappedReadback", 64, 4, EBufferUsageFlags::Dynamic | EBufferUsageFlags::DestinationCopy
+					| EBufferUsageFlags::KeepCPUAccessible));
+			ASSERT_TRUE(Source && Destination);
+			auto* Upload = static_cast<FVulkanBuffer*>(Source.GetReference());
+			auto* Readback = static_cast<FVulkanBuffer*>(Destination.GetReference());
+			auto* Write = static_cast<std::byte*>(Upload->GetMappedPointer());
+			const auto* Read = static_cast<const std::byte*>(Readback->GetMappedPointer());
+			ASSERT_TRUE(Write && Read);
+			auto& Graphics = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetGraphicsQueue();
+			for (const auto Pattern : {std::byte{0x35}, std::byte{0xca}})
+			{
+				const auto Before = Graphics.GetLastSubmittedTimelineSemaphoreValue();
+				std::fill_n(Write, 64, Pattern);
+				Upload->FlushMappedMemory();
+				Commands.Transition(std::array{
+					FRHITransitionInfo{Source, ERHIAccess::Discard, ERHIAccess::TransferRead},
+					FRHITransitionInfo{Destination, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+				Commands.CopyBuffer(Source, Destination, std::array{FRHIBufferCopyRegion{0, 0, 64}});
+				Commands.Transition({Destination, ERHIAccess::TransferWrite, ERHIAccess::HostRead});
+				Commands.BlockUntilGPUIdle();
+				EXPECT_GT(Graphics.GetLastSubmittedTimelineSemaphoreValue(), Before);
+				ASSERT_EQ(Upload->GetMappedPointer(), Write);
+				ASSERT_EQ(Readback->GetMappedPointer(), Read);
+				Readback->InvalidateMappedMemory();
+				EXPECT_TRUE(std::equal(Write, Write + 64, Read));
+			}
+		});
+	}
+
 	TEST_F(FInlineVulkanMemoryTest, BindingPagesBoundCapacityAndRetainExactLeases)
 	{
 		RunVulkanTestFrame([&] {

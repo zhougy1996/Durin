@@ -34,8 +34,6 @@ namespace Durin::VulkanRHI
 	class FVulkanPayload;
 
 	auto ToVulkan_Extent3D(const FIntVector& Size) -> vk::Extent3D;
-	auto ToVulkan_TextureDimension(ETextureDimension Dimension) -> vk::ImageViewType;
-
 	auto ToVulkan_PixelFormat(EPixelFormat InFormat) -> vk::Format;
 	auto ToVulkan_VertexElementType(EVertexElementType InType) -> vk::Format;
 	auto ToVulkan_BufferUsageFlags(EBufferUsageFlags InUsage) -> vk::BufferUsageFlags;

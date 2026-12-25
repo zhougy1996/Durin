@@ -189,7 +189,7 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		bOutNativeSwapchainCreated = false;
-		if (!Device.SetupPresentQueue(Surface))
+		if (!Device.ValidatePresentSupport(Surface))
 		{
 			throw std::runtime_error(
 				"Vulkan swapchain creation rejected an incompatible surface before native creation.");
@@ -346,13 +346,16 @@ namespace Durin::VulkanRHI
 		return static_cast<uint32>(Acquisition.CurrentImageIndex);
 	}
 
-	auto FVulkanSwapchain::Present(FVulkanQueue* PresentQueue, FVulkanSemaphore* BackBufferRenderingDoneSemaphore, vk::Fence PresentFence) -> FVulkanPresentOutcome
+	auto FVulkanSwapchain::Present(FVulkanSemaphore* BackBufferRenderingDoneSemaphore, vk::Fence PresentFence) -> FVulkanPresentOutcome
 	{
 		CheckRHIExecutionThread();
 		if (Acquisition.CurrentImageIndex < 0)
 		{
 			return {};
 		}
+
+		auto* Graphics = Device.GetGraphicsQueue();
+		Graphics->WaitForSubmission();
 
 		vk::PresentInfoKHR PresentInfo;
 		auto Semaphore = BackBufferRenderingDoneSemaphore->GetHandle();
@@ -373,7 +376,7 @@ namespace Durin::VulkanRHI
 		try
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Presentation.PresentImage");
-			Result = PresentQueue->GetHandle().presentKHR(PresentInfo);
+			Result = Graphics->GetHandle().presentKHR(PresentInfo);
 		}
 		catch (const vk::SystemError& Error)
 		{
