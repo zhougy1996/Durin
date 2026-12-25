@@ -97,9 +97,12 @@ namespace Durin
 			virtual ~ISearch() = default;
 			virtual auto Update(const FAssetPickerConfig& Config, std::string_view Text) -> bool = 0;
 			virtual auto Matches() const -> std::span<const FTopLevelAssetPath> = 0;
+			// A menu may outlive the catalog revision from which it was built.
+			virtual auto IsSelectable(const FTopLevelAssetPath& Path) const -> bool = 0;
 			virtual auto IsTruncated() const -> bool = 0;
 		};
 		DURINED_API auto CreateSearch() -> std::unique_ptr<ISearch>;
+		DURINED_API auto IsSelectable(const FTopLevelAssetPath& Path, const FAssetPickerConfig& Config) -> bool;
 		DURINED_API auto LoadSelection(const FTopLevelAssetPath& Path, const FAssetPickerConfig& Config,
 			std::string& Error) -> DObject*;
 		// Returns whether an asset path passes an optional literal path-prefix filter.

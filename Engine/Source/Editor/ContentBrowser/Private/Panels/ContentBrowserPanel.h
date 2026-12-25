@@ -39,6 +39,7 @@ namespace Durin::ContentBrowser::Private
 		auto TickWhenHidden() -> void override;
 		auto DrawContents(bool bAllowAssetMutation) -> void override;
 		auto DrawHostPresenters(bool bAllowAssetMutation) -> void override;
+		auto GetSelectedAssets() const -> std::vector<FTopLevelAssetPath> override;
 		auto RevealAsset(std::string_view AssetPath) -> bool override;
 		auto RevealDirectory(std::string_view DirectoryPath) -> bool override;
 		auto RequestFocus() -> bool override;
@@ -83,6 +84,7 @@ namespace Durin::ContentBrowser::Private
 		auto DrawDirectoryNode(const std::filesystem::path& Path, std::string_view Label, bool bMountRoot) -> void;
 		auto DrawContentArea() -> void;
 		auto DrawGrid() -> void;
+		auto TakeRevealIndex() -> std::optional<int32>;
 		auto DrawDetails() -> void;
 		auto DrawItemContextMenu(const FContentBrowserItem& Item) -> void;
 		auto MakeExtensionContext(const FContentBrowserItem* PrimaryItem = nullptr,
@@ -165,6 +167,7 @@ namespace Durin::ContentBrowser::Private
 		};
 		std::optional<FPendingFolder> PendingFolder;
 		FContentBrowserItemKey RenameTarget;
+		FContentBrowserItemKey PendingReveal;
 		std::array<char, 256> RenameBuffer{};
 		bool bFocusRename = false;
 		bool bRenameEditorHovered = false;

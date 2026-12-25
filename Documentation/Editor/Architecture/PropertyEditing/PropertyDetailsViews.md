@@ -130,14 +130,37 @@ See the
 
 ImGui and Mona share [AssetPicker](../../../../Engine/Source/Editor/DurinEd/Public/Asset/AssetPicker.h)
 search sessions. An open picker filters catalog paths by class and text and
-tracks catalog changes. Confirming a hard reference loads the asset and
-checks its class again. Mona then submits the object through the property handle.
+tracks catalog changes. Confirming a catalog entry rechecks its eligibility.
+Mona loads a hard or weak selection, checks its class and pins it only for
+the property handle write. Undo history can independently retain a replay
+target. The weak field itself provides no GC ownership or guaranteed import
+on ordinary save. See the
+[package reference model](../../../Runtime/Assets/Packages/AssetPackages.md#reference-model).
+
+For Actor classes the [reference picker](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/ReferencePicker.cpp)
+searches the inspected Actor's world by label and object path. It retains
+keys, rechecks world membership on confirmation and requires a valid
+soft path for soft Actor properties. Picking a target leaves editor selection
+unchanged. A rejected choice leaves the picker open for correction.
+
+The Mona reference menu accepts the primary selected Actor or the first
+compatible selected Content Browser asset in display order. Drops accept a
+single Actor or asset. Hover checks eligibility without loading. Selection,
+paste and drop use the same picker checks and typed property handle as search.
+The [host callbacks](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/ReferenceActions.h)
+provide selection, navigation and clipboard access.
+
+Copy and paste also respond to Ctrl+C and Ctrl+V outside search.
+Use Durin object paths for Actors and top-level asset paths for assets.
+Copy preserves authored soft paths. Only the literal `None` clears on paste.
+Expired weak references cannot be copied. Browse focuses an Actor in the
+viewport or reveals the asset in the Content Browser.
 
 The [reference helpers](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/PropertyReference.h)
 inspect typed values and reflected storage for both views. Soft selection
 stores the authored path. Only an explicit Load action resolves it to a
 resident object. A redirect leaves the authored path intact. Weak rows
-display a live name, Null or Expired and can clear a nonempty key.
+display a live name, Null or Expired and can replace or clear a nonempty key in Mona.
 Refresh the display when residency or liveness changes even if the
 stored path or key is unchanged.
 The storage and retention rules live in

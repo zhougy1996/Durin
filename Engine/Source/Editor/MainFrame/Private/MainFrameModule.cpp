@@ -155,6 +155,7 @@ namespace Durin::MainFrame
 		std::string EditorStateProject;
 		bool bRestoreAssetEditorsRequested = false;
 		bool bProjectBrowserOpen = false;
+		bool bRevealContentBrowser = false;
 		bool bExitRequested = false;
 		bool bExitApproved = false;
 		bool bExitSaveFailed = false;
@@ -336,6 +337,7 @@ namespace Durin::MainFrame
 			bool bAssetUpgradeOpen = false;
             bool bPluginsOpen = false;
 			bool bContentBrowserOpen = false;
+			bool bFocusContentBrowser = false;
 			bool bConsoleOpen = false;
 			bool bPythonOpen = false;
 			bool bActivityHistoryRequested = false;
@@ -363,12 +365,17 @@ namespace Durin::MainFrame
 					*Context.AssetEditors.Get(),
 					{
 						.RevealAsset = [&Context](std::string_view Path) {
-							return Context.ContentBrowserTool
-								&& Context.ContentBrowserTool->RevealAsset(Path);
+							if (!Context.ContentBrowserTool || !Context.ContentBrowserTool->RevealAsset(Path)) return false;
+							Context.bRevealContentBrowser = true;
+							return true;
 						},
 						.RevealDirectory = [&Context](std::string_view Path) {
 							return Context.ContentBrowserTool
 								&& Context.ContentBrowserTool->RevealDirectory(Path);
+						},
+						.GetSelectedAssets = [&Context] {
+							return Context.ContentBrowserTool ? Context.ContentBrowserTool->GetSelectedAssets()
+								: std::vector<FTopLevelAssetPath>{};
 						},
 					},
 					[&Context] { Context.bProjectBrowserOpen = true; }))
@@ -1025,6 +1032,12 @@ namespace Durin::MainFrame
 
 			bool bBrowserSubmitted = false;
 			bool bConsoleSubmitted = false;
+			if (std::exchange(ViewState.bFocusContentBrowser, false))
+			{
+				ViewState.bContentBrowserOpen = true;
+				ContentBrowserTool.RequestFocus();
+				ImGui::SetNextWindowFocus();
+			}
 			const bool bAllowAssetMutation = !GEditor || (GEditor->GetCapabilities().bEditWorld && GEditor->CanTransact());
 			if (ViewState.bContentBrowserOpen)
 			{
@@ -1331,6 +1344,7 @@ namespace Durin
 			}
 			if (bReadyWorkspace && !Context->bProjectBrowserOpen)
 			{
+				ViewState.bFocusContentBrowser = std::exchange(Context->bRevealContentBrowser, false);
 				auto& ThumbnailPool = GetDefaultThumbnailManager().GetSharedPool();
 				DrawMainFrame(
 					*Context->AssetEditors.Get(),

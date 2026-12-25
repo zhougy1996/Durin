@@ -122,6 +122,7 @@ namespace
 		std::string Text;
 		Durin::FVector3f FloatVector{0.0f};
 		FSoftObjectViewValue SoftValues[2];
+		FWeakObjectViewValue WeakValues[2];
 		FSoftObjectViewArray SoftArray;
 		FSoftObjectViewMap SoftMap;
 	};
@@ -176,6 +177,12 @@ namespace
 				Durin::EPropertyFlags::Edit, 2, SoftValuesOffset, sizeof(FSoftObjectViewValue),
 				Durin::DObject::StaticClass(), &GetMutableSoftObjectViewValue, &GetConstSoftObjectViewValue);
 			SetPropertyViewValueLifecycle<FSoftObjectViewValue>(*SoftProperty);
+			WeakProperty = new Durin::FWeakObjectProperty(
+				Durin::FFieldVariant(Class), "WeakValues", Durin::EObjectFlags::Transient,
+				Durin::EPropertyFlags::Edit, 2, static_cast<uint16>(reinterpret_cast<const uint8*>(&OffsetProbe.WeakValues)
+					- reinterpret_cast<const uint8*>(&OffsetProbe)), sizeof(FWeakObjectViewValue),
+				Durin::DObject::StaticClass(), &GetMutableWeakObjectViewValue, &GetConstWeakObjectViewValue);
+			SetPropertyViewValueLifecycle<FWeakObjectViewValue>(*WeakProperty);
 
 			ArrayInner = new Durin::FSoftObjectProperty(
 				Durin::FFieldVariant(), Durin::FName("SoftArray_Inner"), Durin::EObjectFlags::Transient,
@@ -225,6 +232,7 @@ namespace
 			TextProperty->SetNext(SoftProperty);
 			SoftProperty->SetNext(ArrayProperty);
 			ArrayProperty->SetNext(MapProperty);
+			MapProperty->SetNext(WeakProperty);
 			Class->SetChildProperties(Property);
 			Class->Register(Durin::DClass::StaticClass, "", "DPropertyViewHostTestObject");
 			Durin::DObjectForceRegistration(Class);
@@ -234,6 +242,7 @@ namespace
 		Durin::FStringProperty* TextProperty = nullptr;
 		Durin::FNumericProperty* Property = nullptr;
 		Durin::FSoftObjectProperty* SoftProperty = nullptr;
+		Durin::FWeakObjectProperty* WeakProperty = nullptr;
 		Durin::FArrayProperty* ArrayProperty = nullptr;
 		Durin::FSoftObjectProperty* ArrayInner = nullptr;
 		Durin::FMapProperty* MapProperty = nullptr;

@@ -6,6 +6,7 @@
 #include "Panels/DetailsPanelTargeting.h"
 #include "LevelDetailCustomization.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
+#include "PropertyEditor/ReferenceActions.h"
 #include "Widgets/MControls.h"
 
 namespace Durin
@@ -26,8 +27,9 @@ namespace Durin::LevelEditor
 	{
 	public:
 		using FLayout = std::vector<PropertyEditor::FRetainedPropertyRow> (*)(const FDetailLayoutBuilder&);
-		FMonaDetails(ILevelEditor& InEditor, FLayout InLayout, std::function<bool()> InPrepare, const FEditorHistoryCommands& InCommands)
-			: Editor(InEditor), Layout(InLayout), Prepare(std::move(InPrepare)), Commands(InCommands) {}
+		FMonaDetails(ILevelEditor& InEditor, FLayout InLayout, std::function<bool()> InPrepare, const FEditorHistoryCommands& InCommands,
+			PropertyEditor::FReferenceActions InActions = {})
+			: Editor(InEditor), Layout(InLayout), Prepare(std::move(InPrepare)), Commands(InCommands), Actions(std::move(InActions)) {}
 		~FMonaDetails();
 		static auto CreateStyleSet() -> std::shared_ptr<const FMonaStyleSet>;
 		auto IsOpen() const -> bool { return !Window.expired(); }
@@ -57,6 +59,8 @@ namespace Durin::LevelEditor
 		std::map<std::vector<std::string>, bool> Expansion;
 		std::function<bool()> Prepare;
 		const FEditorHistoryCommands& Commands;
+		PropertyEditor::FReferenceActions Actions;
+		std::optional<DetailsPanelTargeting::FTarget> Locked;
 		std::weak_ptr<MWindow> Window;
 		DetailsPanelTargeting::FTarget Selection;
 		struct FComponentOption

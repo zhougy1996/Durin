@@ -235,7 +235,7 @@ Outside an update, finishing during a protected transaction operation is invalid
 
 ## Retained Property Rows
 
-DurinEd's [BuildRetainedPropertyRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/RetainedPropertyLayout.cpp) walks inherited fields once per form build, base first. It accepts direct Edit bool, enum, float, double, int32 and hard, soft or weak object members. It skips arrays and accessor-backed values. Both persistent and transient weak references with Edit support inspection and clearing. Other transient fields stay hidden. Explicit rows precede default rows and claim their reflected members. Each remaining handle must resolve to the enumerated member. Labels can repeat.
+DurinEd's [BuildRetainedPropertyRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/RetainedPropertyLayout.cpp) walks inherited fields once per form build, base first. It accepts direct Edit bool, enum, float, double, int32 and hard, soft or weak object members. It skips arrays and accessor-backed values. Both persistent and transient weak references with Edit support inspection, assignment and clearing. Other transient fields stay hidden. Explicit rows precede default rows and claim their reflected members. Each remaining handle must resolve to the enumerated member. Labels can repeat.
 
 Group by full category path in first-seen order and retain reflection order within each group. Empty categories use General. Retain the tooltip and use DisplayName with a fallback to the reflected name. The layout carries no controls or draw callbacks.
 

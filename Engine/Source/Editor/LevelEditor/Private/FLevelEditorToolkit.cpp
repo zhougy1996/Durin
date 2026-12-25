@@ -657,7 +657,10 @@ namespace Durin::LevelEditor
 				{
 					MonaDetails = std::make_shared<FMonaDetails>(*this, PropertyEditor::BuildVisiblePropertyRows,
 						[this] { return !DetailsPanel || DetailsPanel->RequestDeactivate(); },
-						GetHistoryCommands());
+						GetHistoryCommands(), PropertyEditor::FReferenceActions{
+							.SelectedAssets = ContentBrowserCallbacks.GetSelectedAssets,
+							.RevealAsset = ContentBrowserCallbacks.RevealAsset,
+							.FocusActor = [this](AActor* Actor) { SceneViewportPanel->FocusActor(Actor); } });
 				}
 				if (auto* History = Context->EditorHost->GetTransactor()) MonaDetails->Open(*History);
 			}

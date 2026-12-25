@@ -646,6 +646,20 @@ namespace Durin::ContentBrowser::Private
 		if (!Data || !Data->BulkDeleteItems(Items)) SetError("Content was not deleted. See Console for details.");
 	}
 
+	auto FContentBrowserPanel::GetSelectedAssets() const -> std::vector<FTopLevelAssetPath>
+	{
+		std::vector<FTopLevelAssetPath> Result;
+		if (AdmissionState != EAdmissionState::Accepting || SelectionState.Selected.empty()) return Result;
+		for (const auto& Item : Model.GetItems())
+		{
+			if (!Item.IsAsset() || Item.IsRedirector() || !SelectionState.Selected.contains(Item.GetItemKey())) continue;
+			FTopLevelAssetPath Path;
+			if (FTopLevelAssetPath::TryCreate(ItemAttributes::String(Item, ContentBrowserItemAttributes::AssetPath), Path))
+				Result.push_back(std::move(Path));
+		}
+		return Result;
+	}
+
 	auto FContentBrowserPanel::RevealAsset(std::string_view AssetPath) -> bool
 	{
 		if (AdmissionState != EAdmissionState::Accepting)
@@ -664,6 +678,7 @@ namespace Durin::ContentBrowser::Private
 		SelectionState.Selected.clear();
 		SelectionState.Selected.insert(Key);
 		SelectionState.Anchor = {};
+		PendingReveal = Key;
 		return true;
 	}
 

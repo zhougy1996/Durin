@@ -4056,6 +4056,40 @@ TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)
 	Right->OnLeave = {};
 	EXPECT_EQ(Interrupted->Results, (std::vector{EMonaDropResult::Cancelled}));
 	EXPECT_FALSE(App.IsDragDropping());
+	auto Immediate = std::make_shared<MWindow>();
+	auto Native = std::make_shared<FWindow>();
+	Native->X = 200;
+	Immediate->SetNativeWindow(Native);
+	ASSERT_TRUE(Immediate->SetImmediateDrawCallback([] {}));
+	App.AddWindow(Immediate, false);
+	Input->OnWindowFocus(Native, true);
+	struct FSourceHandler final : Mona::FMonaEventHandler
+	{
+		int Releases = 0;
+		auto OnMouseUp(const std::shared_ptr<FGenericWindow>&, EMouseButton, FVector2d) -> bool override
+		{
+			++Releases;
+			return true;
+		}
+	};
+	auto Observer = std::make_unique<FSourceHandler>();
+	auto* SourceHandler = Observer.get();
+	App.SetMonaEventHandler(std::move(Observer));
+	auto External = std::make_shared<FOperation>();
+	App.OfferExternalDrag(External);
+	Input->OnMouseMove(Native, {-180, 20});
+	EXPECT_TRUE(App.IsDragDropping());
+	Input->OnMouseUp(Native, EMouseButton::Left, {-180, 20});
+	EXPECT_EQ(External->Results, (std::vector{EMonaDropResult::Accepted}));
+	EXPECT_EQ(App.GetFocusedWindow(), Native);
+	auto Cancel = std::make_shared<FOperation>();
+	App.OfferExternalDrag(Cancel);
+	Input->OnMouseMove(Native, {-180, 20});
+	Input->OnKeyDown(Native, EKey::Escape, EKeyModFlags::None, false);
+	Input->OnMouseUp(Native, EMouseButton::Left, {-180, 20});
+	EXPECT_EQ(Cancel->Results, (std::vector{EMonaDropResult::Cancelled}));
+	EXPECT_EQ(SourceHandler->Releases, 2);
+	Input->OnWindowFocus(A, true);
 	for (int Cause = 0; Cause < 4; ++Cause)
 	{
 		auto Cancelled = Begin();
@@ -4072,7 +4106,7 @@ TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)
 	}
 	EXPECT_EQ(Left->Enters, Left->Leaves);
 	EXPECT_EQ(Right->Enters, Right->Leaves);
-	EXPECT_EQ(Right->Drops, 1);
+	EXPECT_EQ(Right->Drops, 2);
 	EXPECT_EQ(Left->Drops, 0);
 }
 

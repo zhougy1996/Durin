@@ -121,6 +121,8 @@ namespace Durin::Mona
 		MONA_API auto GetFocusedWindow() const -> std::shared_ptr<FGenericWindow>;
 		MONA_API auto LocateWindowUnderMouse(FVector2d DesktopPosition) -> FMonaPointerHit;
 		auto IsDragDropping() const -> bool { return User.Drag.IsActive(); }
+		// The immediate backend keeps native capture and receives the physical release.
+		MONA_API auto OfferExternalDrag(std::shared_ptr<FMonaDragDropOperation> Operation) -> void;
 		MONA_API auto CancelDragDrop() -> void;
 		MONA_API auto GetPointerCaptureWindow() const -> std::shared_ptr<FGenericWindow>;
 		MONA_API auto GetActiveTopLevelWindow() const -> std::shared_ptr<MWindow>;
@@ -169,6 +171,7 @@ namespace Durin::Mona
 			std::weak_ptr<FGenericWindow> Focus;
 			std::weak_ptr<FNativeSurface> PointerSurface;
 			FMonaDragDropSession Drag;
+			std::shared_ptr<FMonaDragDropOperation> ExternalDrag;
 			uint64 FocusVersion = 0;
 			bool bGameCapture = false;
 

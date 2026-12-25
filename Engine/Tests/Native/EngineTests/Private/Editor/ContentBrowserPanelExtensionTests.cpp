@@ -392,6 +392,9 @@ namespace Durin::ContentBrowser::Private
 			BrowserData->Tick(0.0f);
 			FContentBrowserPanelTestAccess::FinishCapture(Panel);
 			EXPECT_TRUE(FContentBrowserPanelTestAccess::IsSelected(Panel, Object));
+			const auto Selected = Panel.GetSelectedAssets();
+			ASSERT_EQ(Selected.size(), 1u);
+			EXPECT_EQ(Selected.front().ToString(), Object);
 		}
 		const auto Import = AssetForge::Builtins::ImportStaticMeshForTest(Source, "/BrowserImportReveal/Imported/ClosedPanel");
 		ASSERT_TRUE(Import) << Import.Message;

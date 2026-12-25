@@ -1,11 +1,15 @@
 #include "Editor/PropertyViewTestSupport.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Engine/GameMapsSettings.h"
+#include "Engine/Actor.h"
+#include "Engine/Level.h"
+#include "Engine/World.h"
 #include "PropertyEditor/MObjectReference.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MControls.h"
 #include "PropertyEditor/PropertyView.h"
 #include "Asset/PackageSerialization.h"
+#include "Asset/MAssetDragDrop.h"
 #include "Asset/Load.h"
 #include "Asset/Mutation.h"
 #include "Asset/Redirector.h"
@@ -15,6 +19,102 @@
 #include "NativePackageUnloadTestSupport.h"
 
 #include <gtest/gtest.h>
+
+namespace
+{
+	auto OpenReferenceMenu(Durin::FMonaWidgetRoot& Root, Durin::PropertyEditor::MObjectReference& Row,
+		std::string_view Query) -> void
+	{
+		using namespace Durin;
+		auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+		Root.Update();
+		ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+		Row.Refresh();
+		Root.Update();
+		ASSERT_TRUE(Key(EKey::Tab));
+		for (char Ch : Query)
+			ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
+		Row.Refresh();
+		Root.Update();
+		ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	}
+}
+
+TEST(FSoftObjectPropertyViewTests, ReferenceActionsUseExactAssetsWithoutLoadingAndRejectInvalidInput)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	const auto Path = MakeSoftObjectPropertyViewPath("ActionTarget");
+	const auto Package = Path.GetPackagePath();
+	DObject* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package, Asset));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+	ASSERT_TRUE(UnloadPackage(Package));
+	Tests::FTestEditorTransactorOwner History;
+	auto& Reflection = GetPropertyViewHostTestReflection();
+	TStrongObjectPtr<DPropertyViewHostTestObject> Owner(NewObject<DPropertyViewHostTestObject>());
+	FObjectPropertyEdit Binding(MakePropertyHandle(*Owner.Get(), "SoftValues", 0), *Reflection.SoftProperty);
+	std::string Error, Text, Revealed;
+	auto Row = MObjectReference::Create("Reference", DObject::StaticClass(), *Binding.Read(),
+		[&](FReferenceValue Next) { return Binding.Submit(Next, Error); }, {},
+		[&](std::string Message) { Error = std::move(Message); }, {}, {}, {
+			.SelectedAssets = [&] { return std::vector{Path.GetAssetPath()}; },
+			.RevealAsset = [&](std::string_view Value) { Revealed = Value; return true; },
+			.Copy = [&](const std::string& Value) { Text = Value; return true; },
+			.Paste = [&] { return std::optional{Text}; }});
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
+	ASSERT_TRUE(Root.SetContent(Row));
+	auto Refresh = [&] { Row->Display(*Binding.Read()); Root.Update(); };
+	auto Key = [&](EKey Code, EKeyModFlags Mods = EKeyModFlags::None) {
+		return Root.Dispatch({EMonaInput::KeyDown, {}, Code, 0, Mods});
+	};
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
+	ASSERT_EQ(Root.GetFocus()->GetName(), FName("ReferenceActions"));
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Enter));
+	Refresh();
+	ASSERT_EQ(Owner->SoftValues[0].ToSoftObjectPath(), Path) << Error;
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down) && Key(EKey::Enter));
+	EXPECT_EQ(Revealed, Path.ToString());
+	ASSERT_TRUE(Key(EKey::C, EKeyModFlags::Control));
+	EXPECT_EQ(Text, Path.ToString());
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	Text = "invalid";
+	ASSERT_TRUE(Key(EKey::V, EKeyModFlags::Control));
+	EXPECT_FALSE(Error.empty());
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	EXPECT_EQ(Owner->SoftValues[0].ToSoftObjectPath(), Path);
+	Text = "None";
+	ASSERT_TRUE(Key(EKey::V, EKeyModFlags::Control));
+	Refresh();
+	EXPECT_TRUE(Owner->SoftValues[0].IsNull());
+	Text = Path.ToString();
+	ASSERT_TRUE(Key(EKey::V, EKeyModFlags::Control));
+	EXPECT_EQ(Owner->SoftValues[0].ToSoftObjectPath(), Path);
+	ASSERT_TRUE(History->Undo());
+	Refresh();
+	ASSERT_TRUE(Owner->SoftValues[0].IsNull());
+	bool Live = true;
+	auto Start = [&] {
+		ASSERT_TRUE(Root.BeginExternalDrag(std::make_shared<FAssetDragDropOp>(Path.GetAssetPath(), [&] { return Live; })));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {10, 10}}));
+		EXPECT_TRUE(Owner->SoftValues[0].IsNull());
+		EXPECT_FALSE(FindResidentPackage(Package));
+	};
+	ASSERT_NO_FATAL_FAILURE(Start());
+	Live = false;
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {10, 10}}));
+	EXPECT_TRUE(Owner->SoftValues[0].IsNull());
+	Live = true;
+	ASSERT_NO_FATAL_FAILURE(Start());
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {10, 10}}));
+	EXPECT_EQ(Owner->SoftValues[0].ToSoftObjectPath(), Path);
+	EXPECT_FALSE(FindResidentPackage(Package));
+	ASSERT_TRUE(History->Undo());
+	EXPECT_TRUE(Owner->SoftValues[0].IsNull());
+	ASSERT_TRUE(Testing::RemoveAssetPackagesForTests(std::array{Package}));
+}
 
 TEST(FSoftObjectPropertyViewTests, RetainedPickerCommitsPathBeforeExplicitLoad)
 {
@@ -41,7 +141,7 @@ TEST(FSoftObjectPropertyViewTests, RetainedPickerCommitsPathBeforeExplicitLoad)
 	ASSERT_TRUE(Binding.Read());
 	std::string Error;
 	auto Row = MObjectReference::Create("Soft", Reflection.SoftProperty->GetExpectedClass(), *Binding.Read(),
-		[&](FReferenceValue Next) { EXPECT_TRUE(Binding.Submit(Next, Error)) << Error; },
+		[&](FReferenceValue Next) { return Binding.Submit(Next, Error); },
 		[&] { EXPECT_TRUE(Binding.Load(Error)) << Error; },
 		[](std::string Message) { ADD_FAILURE() << Message; });
 	FMonaWidgetRoot Root;
@@ -83,6 +183,123 @@ TEST(FSoftObjectPropertyViewTests, RetainedPickerCommitsPathBeforeExplicitLoad)
 	EXPECT_EQ(Owner->SoftValues[0].ToSoftObjectPath(), Path);
 	ASSERT_TRUE(UnloadPackage(Package));
 	ASSERT_TRUE(Testing::RemoveAssetPackagesForTests(std::array{Package}));
+}
+
+TEST(FSoftObjectPropertyViewTests, WeakPickerChecksCurrentRowBeforeLoadingAndCommitsThroughHistory)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	const auto Path = MakeSoftObjectPropertyViewPath("WeakPickerTarget");
+	const auto Package = Path.GetPackagePath();
+	DObject* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package, Asset));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+	ASSERT_TRUE(UnloadPackage(Package));
+	Tests::FTestEditorTransactorOwner History;
+	auto& Reflection = GetPropertyViewHostTestReflection();
+	TStrongObjectPtr<DPropertyViewHostTestObject> Owner(NewObject<DPropertyViewHostTestObject>());
+	FObjectPropertyEdit Binding(MakePropertyHandle(*Owner.Get(), "WeakValues", 1), *Reflection.WeakProperty);
+	ASSERT_TRUE(Binding.Read());
+	bool Current = false;
+	std::string Error;
+	auto Row = MObjectReference::Create("Weak", DObject::StaticClass(), *Binding.Read(),
+		[&](FReferenceValue Next) { return Binding.Submit(Next, Error); }, {},
+		[](std::string Message) { ADD_FAILURE() << Message; }, {}, [&] { return Current; });
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
+	ASSERT_TRUE(Root.SetContent(Row));
+	auto Refresh = [&] { Row->Display(*Binding.Read()); Row->Refresh(); Root.Update(); };
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	const auto Value = Root.GetFocus();
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab));
+	for (char Ch : std::string_view("weakpickertarget"))
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter) && Key(EKey::Enter));
+	EXPECT_FALSE(FindResidentPackage(Package));
+	EXPECT_FALSE(History->CanUndo());
+	Current = true;
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Enter));
+	Refresh();
+	ASSERT_TRUE(Owner->WeakValues[1].Get()) << Error;
+	EXPECT_EQ(Owner->WeakValues[1].Get()->GetObjectPath(), Path.ToString());
+	EXPECT_FALSE(Owner->WeakValues[0].Get());
+	EXPECT_EQ(Root.GetFocus(), Value);
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	Refresh();
+	EXPECT_FALSE(Owner->WeakValues[1].Get());
+	ASSERT_TRUE(History->Undo());
+	EXPECT_TRUE(Owner->WeakValues[1].Get());
+	ASSERT_TRUE(History->Redo());
+	EXPECT_FALSE(Owner->WeakValues[1].Get());
+	ASSERT_TRUE(History->Undo());
+	// Transaction records retain replay targets independently of the weak field.
+	History->Reset();
+	ASSERT_TRUE(Owner->WeakValues[1].Get());
+	const auto Unloaded = UnloadPackage(Package);
+	ASSERT_TRUE(Unloaded) << Unloaded.error().ToString();
+	Refresh();
+	EXPECT_EQ(Binding.Read()->Label, "Expired");
+	EXPECT_TRUE(Binding.Read()->bCanClear);
+	ASSERT_TRUE(Testing::RemoveAssetPackagesForTests(std::array{Package}));
+}
+
+TEST(FSoftObjectPropertyViewTests, RemovedCatalogEntryCannotCommitFromAnOpenSoftMenu)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	const auto Package = MakeSoftObjectPropertyViewPath("PickerRemoved").GetPackagePath();
+	DObject* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package, Asset));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+	ASSERT_TRUE(UnloadPackage(Package));
+	std::string Error;
+	auto Row = MObjectReference::Create("Soft", DObject::StaticClass(), {FSoftObjectPath{}, "None"},
+		[](FReferenceValue) { ADD_FAILURE() << "Stale selection reached the property"; return false; }, {},
+		[&](std::string Message) { Error = std::move(Message); });
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
+	ASSERT_TRUE(Root.SetContent(Row));
+	ASSERT_NO_FATAL_FAILURE(OpenReferenceMenu(Root, *Row, "PickerRemoved"));
+	ASSERT_TRUE(Testing::RemoveAssetPackagesForTests(std::array{Package}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	EXPECT_FALSE(Error.empty());
+	EXPECT_FALSE(FindResidentPackage(Package));
+}
+
+TEST(FSoftObjectPropertyViewTests, ActorChoicesPreserveHardIdentityAndSoftSubobjectPath)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	const auto Package = MakeSoftObjectPropertyViewPath("PickerMap").GetPackagePath();
+	DWorld* World = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package, World));
+	ASSERT_TRUE(World->InitWorld());
+	auto* Owner = World->GetPersistentLevel()->SpawnActor<AActor>("Owner");
+	auto* Target = World->GetPersistentLevel()->SpawnActor<AActor>("PickedActor");
+	ASSERT_TRUE(Owner && Target);
+	auto Pick = [&](FReferenceValue& Value) {
+		auto Row = MObjectReference::Create("Actor", AActor::StaticClass(), {Value, "None"},
+			[&](FReferenceValue Next) { Value = Next; return true; }, {},
+			[](std::string Message) { ADD_FAILURE() << Message; }, TObjectKey<AActor>(Owner));
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
+		ASSERT_TRUE(Root.SetContent(Row));
+		ASSERT_NO_FATAL_FAILURE(OpenReferenceMenu(Root, *Row, "pickedactor"));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	};
+	FReferenceValue Hard = FObjectKey{};
+	FReferenceValue Soft = FSoftObjectPath{};
+	ASSERT_NO_FATAL_FAILURE(Pick(Hard));
+	ASSERT_NO_FATAL_FAILURE(Pick(Soft));
+	EXPECT_EQ(std::get<FObjectKey>(Hard).ResolveObjectPtr(), Target);
+	EXPECT_EQ(std::get<FSoftObjectPath>(Soft).ToString(), Target->GetObjectPath());
+	World->CleanupWorld();
+	ASSERT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
 TEST(FSoftObjectPropertyViewTests, SoftObjectStateInspectionDoesNotLoadUntilRequested)

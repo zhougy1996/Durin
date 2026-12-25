@@ -61,13 +61,14 @@ namespace Durin::LevelEditor::DetailsPanelTargeting
 		return Cast<DSceneComponent>(Component.ResolveObjectPtr());
 	}
 
-	auto ResolveTarget(const FLevelEditorSelectionSet* Selection, bool bReadOnly) -> FTarget
+	auto ResolveTarget(const FLevelEditorSelectionSet* Selection, bool bReadOnly, const FTarget* Locked) -> FTarget
 	{
-		auto* Actor = Selection ? Selection->GetPrimarySelectedActor() : nullptr;
+		if (!Selection) return {.bReadOnly = bReadOnly};
+		auto* Actor = Locked ? Locked->Actor.ResolveObjectPtr() : Selection->GetPrimarySelectedActor();
 		if (!Actor || Actor->IsPendingKill() || !Selection->CanSelectActor(Actor)) return {.bReadOnly = bReadOnly};
-		auto* Component = ResolveSelectedComponent(Actor, Selection->GetSelectedComponent());
+		auto* Component = ResolveSelectedComponent(Actor, Locked ? Locked->Component.ResolveObjectPtr() : Selection->GetSelectedComponent());
 		const bool Generated = Component && Component->GetCreationMethod() == EComponentCreationMethod::Generated;
 		return {.Actor = TObjectKey(Actor), .Component = TObjectKey(Component),
-			.bMultiple = Selection->GetSelectedActors().size() > 1, .bGenerated = Generated, .bReadOnly = bReadOnly || Generated};
+			.bMultiple = !Locked && Selection->GetSelectedActors().size() > 1, .bGenerated = Generated, .bReadOnly = bReadOnly || Generated};
 	}
 } // namespace Durin::LevelEditor::DetailsPanelTargeting

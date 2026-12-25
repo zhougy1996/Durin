@@ -303,6 +303,12 @@ Pass unhandled key downs to `ProcessCommandBindings` after the focused control h
 
 ### Drag and drop
 
+An immediate editor window can offer a typed operation once at drag start
+through `FMonaApplication::OfferExternalDrag`. The first retained surface
+under the pointer admits it to the shared session. Normal drag routing then
+handles hover, drop and cancellation. The source keeps native focus and
+receives the original button release so it can finish its own gesture.
+
 The desktop user owns one `FMonaDragDropSession` for all registered retained surfaces. A standalone root uses its own session. The [root drag router](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaDragDrop.cpp) keeps the weak target path, scroll handler and clipped preview local to the current surface. The desktop user outlives every root that borrows its session. The [headless tests](../../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaRetainedTests.cpp) exercise source recycling, nested targets, cancellation and reentrant teardown.
 
 1. Handle `Down` with `{.bHandled = true, .bDetectDrag = true}`. This requests capture. Once a move reaches five logical units from the press, the root sends the captor one internal `EMonaInput::DragDetected`. Hosts cannot inject this event. Return `{.bHandled = true, .DragDrop = Operation}` to begin. Table rows expose the same decision through `OnDragDetected`.

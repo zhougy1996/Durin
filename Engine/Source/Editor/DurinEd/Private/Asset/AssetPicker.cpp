@@ -68,6 +68,14 @@ namespace Durin::AssetPicker
 			ImGui::EndTooltip();
 		}
 
+		auto Accepts(const FAssetData& Asset, const DClass* RequiredClass, EAssetClassPolicy ClassPolicy,
+			std::string_view PathPrefix, decltype(FAssetPickerConfig::AcceptsAsset) AcceptsAsset) -> bool
+		{
+			return !Asset.IsRedirector() && MatchesPathPrefix(Asset.AssetPath.ToString(), PathPrefix)
+				&& MatchesClass(FindClassByQualifiedName(Asset.AssetClassName), RequiredClass, ClassPolicy)
+				&& (!AcceptsAsset || AcceptsAsset(Asset));
+		}
+
 		struct FPickerSearch : ISearch
 		{
 			const DClass* RequiredClass = nullptr;
@@ -106,11 +114,10 @@ namespace Durin::AssetPicker
 				}
 			}
 
-			bool Accepts(const FAssetData& Asset) const
+			auto IsSelectable(const FTopLevelAssetPath& Path) const -> bool override
 			{
-				return !Asset.IsRedirector() && MatchesPathPrefix(Asset.AssetPath.ToString(), PathPrefix)
-					&& MatchesClass(FindClassByQualifiedName(Asset.AssetClassName), RequiredClass, ClassPolicy)
-					&& (!AcceptsAsset || AcceptsAsset(Asset));
+				const auto Entry = FindAssetExact(Path);
+				return Entry && Accepts(*Entry.Asset, RequiredClass, ClassPolicy, PathPrefix, AcceptsAsset);
 			}
 
 			auto Update(const FAssetPickerConfig& Config, std::string_view Text) -> bool override
@@ -130,7 +137,7 @@ namespace Durin::AssetPicker
 					PendingPaths.clear();
 					Candidates.clear();
 					for (const auto& [Path, Asset] : Snapshot.Assets)
-						if (Accepts(Asset)) Candidates.insert(Path);
+						if (Accepts(Asset, RequiredClass, ClassPolicy, PathPrefix, AcceptsAsset)) Candidates.insert(Path);
 					bResetSearch = true;
 				}
 				else
@@ -138,8 +145,7 @@ namespace Durin::AssetPicker
 					// Resolving a path may deliver another batch. Leave it for the next draw.
 					for (const auto& Path : std::exchange(PendingPaths, {}))
 					{
-						const auto Entry = FindAssetExact(Path);
-						const bool bChanged = Entry && Accepts(*Entry.Asset)
+						const bool bChanged = IsSelectable(Path)
 							? Candidates.insert(Path).second : Candidates.erase(Path) != 0;
 						if (bChanged && !bResetSearch && (!FirstChangedMatch || Path < *FirstChangedMatch)
 							&& StringUtils::ContainsInsensitive(Path.ToString(), Text))
@@ -229,6 +235,12 @@ namespace Durin::AssetPicker
 			return std::string_view(Storage.data(),
 				static_cast<size_t>(std::distance(Storage.begin(), Terminator)));
 		}
+	}
+
+	auto IsSelectable(const FTopLevelAssetPath& Path, const FAssetPickerConfig& Config) -> bool
+	{
+		const auto Entry = FindAssetExact(Path);
+		return Entry && Accepts(*Entry.Asset, Config.RequiredClass, Config.ClassPolicy, Config.PathPrefixFilter, Config.AcceptsAsset);
 	}
 
 	auto MatchesPathPrefix(std::string_view AssetPath, std::string_view PathPrefix) -> bool
@@ -410,6 +422,11 @@ namespace Durin::AssetPicker
 						if (bHovered) DrawAssetTooltip(PathString, Entry, Thumbnail);
 					}
 					if (!bChosen) continue;
+					if (!Search.IsSelectable(Path))
+					{
+						PickerResult.Error = "The selected asset is no longer available or compatible.";
+						continue;
+					}
 					if (bPathAssignment)
 					{
 						AssignPath(PathString);

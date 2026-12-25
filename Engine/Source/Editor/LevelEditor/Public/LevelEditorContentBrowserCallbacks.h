@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "LevelEditorAPI.h"
+#include "DObject/AssetPath.h"
 
 namespace Durin::LevelEditor
 {
@@ -11,5 +12,6 @@ namespace Durin::LevelEditor
 	{
 		std::function<bool(std::string_view)> RevealAsset;
 		std::function<bool(std::string_view)> RevealDirectory;
+		std::function<std::vector<FTopLevelAssetPath>()> GetSelectedAssets;
 	};
 } // namespace Durin::LevelEditor

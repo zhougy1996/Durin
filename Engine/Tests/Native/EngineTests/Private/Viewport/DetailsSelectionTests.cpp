@@ -7,6 +7,9 @@
 #include "PropertyEditor/ComponentNumberEdit.h"
 #include "PropertyEditor/NumericPropertyEdit.h"
 #include "PropertyEditor/PropertyHandle.h"
+#include "PropertyEditor/MObjectReference.h"
+#include "Actors/CameraActor.h"
+#include "Actors/SceneOutlinerDragDrop.h"
 #include "Editor/EditorHistoryCommands.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "LevelEditorModeTestHost.h"
@@ -58,7 +61,8 @@ namespace
 		do
 		{
 			if (!Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab})) return false;
-			if (!Root.GetFocus() || Root.GetFocus()->GetName() != FName("DetailsGroup")) return true;
+			const auto Focus = Root.GetFocus();
+			if (!Focus || (Focus->GetName() != FName("DetailsGroup") && Focus->GetName() != FName("ReferenceActions"))) return true;
 		} while (Root.GetFocus() != Start);
 		return false;
 	}
@@ -69,6 +73,87 @@ namespace
 			if (auto Number = std::dynamic_pointer_cast<MNumericDrag>(Hit)) return Number;
 		return {};
 	}
+}
+
+TEST(FDetailsPanelTargetingTests, ActorReferenceSearchRejectsRetiredRowsAndKeepsSelectionIndependent)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	auto* World = NewObject<DWorld>(GetTransientPackage(), "ActorReferenceWorld");
+	ASSERT_TRUE(World->InitWorld());
+	auto* Level = World->GetPersistentLevel();
+	auto* Owner = Level->SpawnActor<AActor>("CameraSearchOwner");
+	auto* Target = Level->SpawnActor<ACameraActor>("CameraSearchTarget");
+	ASSERT_TRUE(Owner && Target);
+	LevelEditor::FLevelEditorContext Context;
+	Context.SynchronizeWorld(World);
+	Context.GetMutableSelectionSet().SelectActor(Owner);
+	FWeakObjectPtr Assigned;
+	std::string Error;
+	AActor* Selected = nullptr;
+	AActor* Focused = nullptr;
+	std::string ClipboardText;
+	auto Row = MObjectReference::Create("Camera", ACameraActor::StaticClass(), {FWeakObjectPtr{}, "Null"},
+		[&](FReferenceValue Next) { Assigned = std::get<FWeakObjectPtr>(Next); return true; }, {},
+		[&](std::string Message) { Error = std::move(Message); }, TObjectKey<AActor>(Owner), {}, {
+			.SelectedActor = [&] { return Selected; },
+			.FocusActor = [&](AActor* Actor) { Focused = Actor; },
+			.Copy = [&](const std::string& Text) { ClipboardText = Text; return true; },
+			.Paste = [&] { return std::optional{ClipboardText}; }});
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
+	ASSERT_TRUE(Root.SetContent(Row));
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	auto Refresh = [&] { Row->Refresh(); Root.Update(); };
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	const auto Value = Root.GetFocus();
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Escape));
+	Refresh();
+	EXPECT_EQ(Root.GetFocus(), Value);
+	ASSERT_TRUE(Assigned.GetKey().IsNull());
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab));
+	for (char Ch : std::string_view("camerasearch"))
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	ASSERT_TRUE(Level->DestroyActor(Target));
+	ASSERT_TRUE(Key(EKey::Enter));
+	EXPECT_FALSE(Error.empty());
+	EXPECT_TRUE(Assigned.GetKey().IsNull());
+	auto* Replacement = Level->SpawnActor<ACameraActor>("CameraSearchReplacement");
+	ASSERT_TRUE(Replacement);
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Enter));
+	Refresh();
+	EXPECT_EQ(Assigned.Get(), Replacement);
+	EXPECT_EQ(Root.GetFocus(), Value);
+	Row->Display({Assigned, "Replacement"});
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::C, 0, EKeyModFlags::Control}));
+	EXPECT_EQ(ClipboardText, Replacement->GetObjectPath());
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter) && Key(EKey::Down) && Key(EKey::Enter));
+	EXPECT_EQ(Focused, Replacement);
+	Selected = Level->SpawnActor<ACameraActor>("AnotherCamera");
+	ASSERT_TRUE(Selected);
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Enter));
+	EXPECT_EQ(Assigned.Get(), Selected);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::V, 0, EKeyModFlags::Control}));
+	EXPECT_EQ(Assigned.Get(), Replacement);
+	auto Drop = [&](AActor* Actor) {
+		ASSERT_TRUE(Root.BeginExternalDrag(std::make_shared<FActorDragDropOp>(TObjectKey(Level),
+			std::vector{TObjectKey<AActor>(Actor)}, "Actor")));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {10, 10}}));
+		EXPECT_EQ(Assigned.Get(), Replacement);
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {10, 10}}));
+	};
+	ASSERT_NO_FATAL_FAILURE(Drop(Owner));
+	EXPECT_EQ(Assigned.Get(), Replacement);
+	ASSERT_NO_FATAL_FAILURE(Drop(Selected));
+	EXPECT_EQ(Assigned.Get(), Selected);
+	EXPECT_EQ(Context.GetPrimarySelectedActor(), Owner);
 }
 
 TEST(FDetailsPanelTargetingTests, RetainedComponentRequiresSingleExplicitEditableSelection)
@@ -435,6 +520,25 @@ TEST(FDetailsPanelTargetingTests, ObjectReferenceUsesTypedHandleAndClearRespects
 	Refresh();
 	EXPECT_TRUE(Clear->IsEnabled());
 	EXPECT_EQ(Sky->GetTextureCube(), Second.Get());
+	ASSERT_TRUE(Root.SetFocus(Clear));
+	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_EQ(Root.GetFocus()->GetName(), FName("ReferenceActions"));
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Up) && Key(EKey::Enter));
+	Refresh();
+	auto* Other = World->GetPersistentLevel()->SpawnActor<AActor>("Other");
+	ASSERT_TRUE(Other);
+	Context.GetMutableSelectionSet().SelectActor(Other);
+	Refresh();
+	ASSERT_TRUE(Root.SetFocus(nullptr));
+	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_EQ(Root.GetFocus()->GetName(), FName("UnlockDetails"));
+	auto Unlock = Root.GetFocus();
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
+	EXPECT_FALSE(Root.SetFocus(Unlock));
+	EXPECT_EQ(Context.GetPrimarySelectedActor(), Other);
+	EXPECT_EQ(Sky->GetTextureCube(), Second.Get());
+	EXPECT_EQ(History->GetQueueLength(), 3u);
 }
 
 TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistory)

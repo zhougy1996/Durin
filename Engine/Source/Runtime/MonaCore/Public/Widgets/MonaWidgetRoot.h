@@ -54,6 +54,8 @@ namespace Durin
 		MONACORE_API auto PointerLeave() -> void;
 		MONACORE_API auto LoseCapture() -> void;
 		auto IsDragDropping() const -> bool { return Session.Target == this; }
+		// Admit a gesture already detected by another backend before routing a move or release.
+		MONACORE_API auto BeginExternalDrag(std::shared_ptr<FMonaDragDropOperation> Operation) -> bool;
 		// Withdraw the old path before the destination processes its first pointer sample.
 		MONACORE_API auto TransferDragTo(FMonaWidgetRoot& Destination, FMonaInput Leaving) -> bool;
 		MONACORE_API auto CancelDragDrop() -> void;

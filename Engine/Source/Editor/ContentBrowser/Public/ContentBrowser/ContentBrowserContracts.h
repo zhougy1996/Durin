@@ -250,6 +250,7 @@ namespace Durin::ContentBrowser
 	{
 	public:
 		virtual ~IContentBrowser() = default;
+		virtual auto GetSelectedAssets() const -> std::vector<FTopLevelAssetPath> = 0;
 		virtual auto RevealAsset(std::string_view AssetPath) -> bool = 0;
 		virtual auto RevealDirectory(std::string_view DirectoryPath) -> bool = 0;
 		virtual auto RequestFocus() -> bool = 0;

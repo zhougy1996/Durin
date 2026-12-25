@@ -73,6 +73,16 @@ namespace Durin
 		return Reply.bHandled || GetCapture() != Source;
 	}
 
+	auto FMonaWidgetRoot::BeginExternalDrag(std::shared_ptr<FMonaDragDropOperation> Operation) -> bool
+	{
+		if (bDispatch || bTraversing || Session.IsActive() || GetCapture() || !Operation || !Operation->IsSourceCurrent()) return false;
+		Session.Event = {{}, std::move(Operation)};
+		Session.Target = this;
+		LastDragUpdate = std::chrono::steady_clock::now();
+		bRefreshHover = bPaint = true;
+		return true;
+	}
+
 	auto FMonaWidgetRoot::TransferDragTo(FMonaWidgetRoot& Destination, FMonaInput Leaving) -> bool
 	{
 		if (!IsDragDropping() || &Destination.Session != &Session || bDispatch || bTraversing

@@ -41,6 +41,6 @@ namespace Durin::LevelEditor
 			auto SceneComponent() const -> DSceneComponent*;
 			friend auto operator==(const FTarget&, const FTarget&) -> bool = default;
 		};
-		auto ResolveTarget(const FLevelEditorSelectionSet* Selection, bool bReadOnly) -> FTarget;
+		auto ResolveTarget(const FLevelEditorSelectionSet* Selection, bool bReadOnly, const FTarget* Locked = nullptr) -> FTarget;
 	} // namespace DetailsPanelTargeting
 } // namespace Durin::LevelEditor

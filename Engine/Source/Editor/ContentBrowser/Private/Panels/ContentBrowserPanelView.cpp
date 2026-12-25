@@ -15,6 +15,8 @@
 #include "AssetRegistry/References.h"
 #include "Assets/ContentBrowserThumbnailReferences.h"
 #include "Asset/AssetDragDrop.h"
+#include "Asset/MAssetDragDrop.h"
+#include "Application/MonaApplication.h"
 #include "Framework/TabLayout.h"
 #include "Icons/FontAwesomeIcons.h"
 #include "Misc/Paths.h"
@@ -608,6 +610,17 @@ namespace Durin::ContentBrowser::Private
 		}
 	}
 
+	auto FContentBrowserPanel::TakeRevealIndex() -> std::optional<int32>
+	{
+		if (!PendingReveal.IsValid() || Model.IsLoading()) return {};
+		const auto Key = std::exchange(PendingReveal, FContentBrowserItemKey{});
+		if (!SelectionState.Selected.contains(Key)) return {};
+		const auto& Items = Model.GetItems();
+		const auto It = std::ranges::find_if(Items, [&](const auto& Item) { return Item.GetItemKey() == Key; });
+		if (It == Items.end()) return {};
+		return static_cast<int32>(std::distance(Items.begin(), It));
+	}
+
 	auto FContentBrowserPanel::DrawGrid() -> void
 	{
 		const FGridMetrics Metrics =
@@ -623,6 +636,8 @@ namespace Durin::ContentBrowser::Private
 
 		ImGuiListClipper Clipper;
 		Clipper.Begin(RowCount, Metrics.RowHeight);
+		const auto Reveal = TakeRevealIndex();
+		if (Reveal) Clipper.IncludeItemByIndex(*Reveal / Columns);
 		while (Clipper.Step())
 		{
 			const int32 PrefetchStart = std::max(0, Clipper.DisplayStart - 2);
@@ -657,6 +672,7 @@ namespace Durin::ContentBrowser::Private
 					const ImVec2 NameMin = Metrics.NameMin(TileStart, TileSize);
 					const ImVec2 NameMax = Metrics.NameMax(TileStart, TileSize);
 					ImGui::InvisibleButton("##Tile", TileSize);
+					if (Reveal && Index == static_cast<size_t>(*Reveal)) ImGui::SetScrollHereY();
 					const ImVec2 CursorAfterTile = ImGui::GetCursorScreenPos();
 					const bool bHovered = ImGui::IsItemHovered();
 					bContentItemHovered |= bHovered;
@@ -810,6 +826,8 @@ namespace Durin::ContentBrowser::Private
 		}
 		ImGuiListClipper Clipper;
 		Clipper.Begin(static_cast<int32>(Model.GetItems().size()));
+		const auto Reveal = TakeRevealIndex();
+		if (Reveal) Clipper.IncludeItemByIndex(*Reveal);
 		while (Clipper.Step())
 		{
 			for (int32 Index = Clipper.DisplayStart; Index < Clipper.DisplayEnd; ++Index)
@@ -825,6 +843,7 @@ namespace Durin::ContentBrowser::Private
 					const std::string Label = std::format(
 						"{} {}", ContentBrowserItemView::Icon(Item), Item.GetItemName());
 					ImGui::Selectable(Label.c_str(), SelectionState.Selected.contains(Item.GetItemKey()), ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick);
+					if (Reveal && Index == *Reveal) ImGui::SetScrollHereY();
 					bContentItemHovered |= ImGui::IsItemHovered();
 					if (ImGui::IsItemClicked() && (!SelectionState.Selected.contains(Item.GetItemKey())
 						|| ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyShift)) SelectItem(static_cast<size_t>(Index));
@@ -1137,7 +1156,8 @@ namespace Durin::ContentBrowser::Private
 				if (SelectionState.Selected.contains(Selected.GetItemKey())) Items.push_back(Selected);
 		if (Items.empty()) Items.push_back(Item);
 		const auto* ActivePayload = ImGui::GetDragDropPayload();
-		if (!DragSnapshot || !ActivePayload || ActivePayload->DataFrameCount == -1)
+		const bool Starting = !DragSnapshot || !ActivePayload || ActivePayload->DataFrameCount == -1;
+		if (Starting)
 		{
 			auto Snapshot = std::make_shared<FDragSnapshot>();
 			Snapshot->Serial = ++DragSerial;
@@ -1159,6 +1179,12 @@ namespace Durin::ContentBrowser::Private
 			return;
 		}
 
+		FTopLevelAssetPath Path;
+		if (Starting && Mona::FMonaApplication::IsInitialized() && FTopLevelAssetPath::TryCreate(ResourcePath, Path))
+		{
+			Mona::FMonaApplication::Get().OfferExternalDrag(std::make_shared<FAssetDragDropOp>(std::move(Path),
+				[Source = std::weak_ptr(DragSnapshot)] { return !Source.expired(); }));
+		}
 		FAssetDragDropPayload Payload;
 		std::memcpy(Payload.AssetPath.data(), ResourcePath.data(), std::min(ResourcePath.size(), Payload.AssetPath.size() - 1));
 		const auto ClassName = ItemAttributes::String(Item, ContentBrowserItemAttributes::Class);

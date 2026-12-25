@@ -581,8 +581,18 @@ namespace Durin::Mona
 		return User.Focus.lock();
 	}
 
+	auto FMonaApplication::OfferExternalDrag(std::shared_ptr<FMonaDragDropOperation> Operation) -> void
+	{
+		const auto Source = GetFocusedWindow();
+		if (!Source || FindSurface(Source) || IsDragDropping()) return;
+		const auto Owner = InputOwner(Source);
+		if (Owner == EInputOwner::Shared || Owner == EInputOwner::Editor)
+			User.ExternalDrag = std::move(Operation);
+	}
+
 	auto FMonaApplication::CancelDragDrop() -> void
 	{
+		User.ExternalDrag.reset();
 		if (auto Target = User.PointerSurface.lock()) Target->Root.CancelDragDrop();
 	}
 
@@ -775,6 +785,7 @@ namespace Durin::Mona
 	auto FMonaApplication::OnKeyDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods, bool IsRepeat) -> bool
 	{
 		if (!User.HasFocus(InPlatformWindow)) return true;
+		if (!FindSurface(InPlatformWindow) && Key == EKey::Escape) CancelDragDrop();
 		if (auto Surface = FindSurface(InPlatformWindow))
 		{
 			if (IsDragDropping())
@@ -900,6 +911,29 @@ namespace Durin::Mona
 		auto Origin = FindWindowByPlatformWindow(Source);
 		if (!Origin) return false;
 		const bool FromSurface = Surfaces.contains(Origin.get());
+		// Once admitted, the root owns the operation. Never resume a cancelled gesture.
+		if ((User.ExternalDrag || (IsDragDropping() && !FindSurface(GetFocusedWindow())))
+			&& (Event.Type == EMonaInput::Move || Event.Type == EMonaInput::Up))
+		{
+			const auto Owner = InputOwner(Source);
+			if (Owner == EInputOwner::Game || Owner == EInputOwner::Blocked || Source->IsMinimized()
+				|| !Source->IsVisible() || Source->GetCursorMode() == ECursorMode::Captured)
+				CancelDragDrop();
+			else
+			{
+				const auto Desktop = Origin->GetWindowGeometryInScreen().ClientToDesktop(Client);
+				Event.DesktopPosition = Desktop;
+				if (User.ExternalDrag)
+				{
+					auto Under = FindPointerWindow(Desktop);
+					auto Hit = Under ? FindSurface(Under->GetNativeWindow()) : nullptr;
+					if (Hit && Hit->Root.BeginExternalDrag(std::move(User.ExternalDrag))) User.PointerSurface = Hit;
+				}
+				if (IsDragDropping()) RouteDesktopDrag(Desktop, Event);
+			}
+			if (Event.Type == EMonaInput::Up) User.ExternalDrag.reset();
+			return FromSurface;
+		}
 		if (Source->GetCursorMode() == ECursorMode::Captured || Source->IsMinimized() || !Source->IsVisible()) return FromSurface;
 		// Only a retained capture can borrow a move or release from another backend.
 		auto Capture = GetPointerCaptureWindow();
@@ -977,7 +1011,11 @@ namespace Durin::Mona
 			}
 			Surface->Root.LoseCapture();
 		}
-		else if (GameEventHandler) GameEventHandler->OnMouseCaptureLost(Window);
+		else
+		{
+			if (User.HasFocus(Window)) CancelDragDrop();
+			if (GameEventHandler) GameEventHandler->OnMouseCaptureLost(Window);
+		}
 	}
 
 	auto FMonaApplication::OnMouseEnter(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void
@@ -1025,6 +1063,7 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnMouseUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos) -> bool
 	{
+		if (Button == EMouseButton::Left && User.ExternalDrag && Surfaces.empty()) CancelDragDrop();
 		if (Button == EMouseButton::Left ? RouteSurfacePointer(InPlatformWindow, CursorPos, {EMonaInput::Up})
 			: FindSurface(InPlatformWindow) != nullptr)
 		{

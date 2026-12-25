@@ -1,6 +1,6 @@
 #include "Panels/MonaDetails.h"
-
 #include "PropertyEditor/MObjectReference.h"
+
 #include "Components/SceneComponent.h"
 #include "DObject/Class.h"
 #include "DObject/Property.h"
@@ -154,6 +154,7 @@ namespace Durin::LevelEditor
 		}
 		Window.reset();
 		Selection = {};
+		Locked.reset();
 		DetailsLayout.reset();
 		Form.reset();
 		Filter.clear();
@@ -166,7 +167,7 @@ namespace Durin::LevelEditor
 
 	auto FMonaDetails::Selected() const -> DetailsPanelTargeting::FTarget
 	{
-		auto Target = DetailsPanelTargeting::ResolveTarget(Editor.GetSelectionSet(), Editor.IsReadOnly());
+		auto Target = DetailsPanelTargeting::ResolveTarget(Editor.GetSelectionSet(), Editor.IsReadOnly(), Locked ? &*Locked : nullptr);
 		if (Target.bMultiple) return {.bMultiple = true};
 		return Target;
 	}
@@ -198,7 +199,8 @@ namespace Durin::LevelEditor
 		auto* Actor = Previous.Actor.ResolveObjectPtr();
 		auto* Component = Key.ResolveObjectPtr();
 		if (!Actor || (Index && (!Component || !DetailsPanelTargeting::ResolveSelectedComponent(Actor, Component)))) return;
-		if (auto* Set = Editor.GetMutableSelectionSet()) Set->SelectComponent(Component);
+		if (Locked) Locked->Component = Key;
+		else if (auto* Set = Editor.GetMutableSelectionSet()) Set->SelectComponent(Component);
 	}
 
 	auto FMonaDetails::IsCurrent() const -> bool
@@ -222,6 +224,7 @@ namespace Durin::LevelEditor
 	{
 		auto Panel = Window.lock();
 		if (!Panel || !Panel->IsRetainedSurface()) return;
+		if (Locked && Selected().Actor.IsNull()) Locked.reset();
 		if (bRebuild || Selection != Selected() || !MatchesComponents()
 			|| (DetailsLayout && !DetailsLayout->IsCacheValid()) || !Rows.RefreshVisibleOwners())
 		{
@@ -302,9 +305,11 @@ namespace Durin::LevelEditor
 		auto Submit = [Weak, Version](const auto& Binding, auto Proposal) {
 			auto Self = Weak.lock();
 			if (!Self || Version != Self->Generation || !Self->IsCurrent() || !Self->Settle(true)
-				|| !Self->Prepare() || !Self->IsCurrent() || Version != Self->Generation) return;
+				|| !Self->Prepare() || !Self->IsCurrent() || Version != Self->Generation) return false;
 			std::string Error;
-			if (!Binding->Submit(Proposal, Error)) Self->Editor.ReportEditError(std::move(Error));
+			if (Binding->Submit(Proposal, Error)) return true;
+			Self->Editor.ReportEditError(std::move(Error));
+			return false;
 		};
 		return std::visit([&]<typename T>(const std::shared_ptr<T>& Binding) -> std::shared_ptr<MWidget> {
 			const auto Value = Binding->Read();
@@ -351,8 +356,20 @@ namespace Durin::LevelEditor
 			}
 			else if constexpr (std::is_same_v<T, FObjectPropertyEdit>)
 			{
+				auto Host = Actions;
+				Host.SelectedActor = [Weak]() -> AActor* {
+					auto Self = Weak.lock();
+					auto* Set = Self ? Self->Editor.GetSelectionSet() : nullptr;
+					return Set ? Set->GetPrimarySelectedActor() : nullptr;
+				};
+				if (!Locked) Host.LockDetails = [Weak, Version] {
+					auto Self = Weak.lock();
+					if (!Self || Version != Self->Generation || !Self->Settle(false) || !Self->IsCurrent()) return;
+					Self->Locked = Self->Selection;
+					Self->bRebuild = true;
+				};
 				auto Control = MObjectReference::Create(Row.Label, Binding->GetMemberProperty()->GetReferencedClass(), *Value,
-					[Submit, Binding](FReferenceValue Next) { Submit(Binding, std::move(Next)); },
+					[Submit, Binding](FReferenceValue Next) { return Submit(Binding, std::move(Next)); },
 					[Weak, Version, Binding] {
 						auto Self = Weak.lock();
 						if (!Self || Version != Self->Generation || !Self->IsCurrent()) return;
@@ -361,7 +378,10 @@ namespace Durin::LevelEditor
 					},
 					[Weak](std::string Error) {
 						if (auto Self = Weak.lock()) Self->Editor.ReportEditError(std::move(Error));
-					});
+					}, Selection.Actor, [Weak, Version] {
+						auto Self = Weak.lock();
+						return Self && Version == Self->Generation && Self->IsCurrent();
+					}, std::move(Host));
 				Rows.Add(Owner, Binding, Value, [Control](const FReferenceDisplay& State) { Control->Display(State); });
 				return Control;
 			}
@@ -399,6 +419,17 @@ namespace Durin::LevelEditor
 		const auto Weak = weak_from_this();
 		ActorLabel = Actor->GetActorLabel();
 		Form->AddChild(std::make_shared<MLabel>(ActorLabel, &FMonaStyles::Heading));
+		if (Locked)
+		{
+			auto Unlock = MButton::Create("Unlock Details", [Weak, Parent = std::weak_ptr(Form)] {
+				auto Self = Weak.lock();
+				if (!Self || !Self->Form || Parent.lock() != Self->Form || !Self->Settle(false)) return;
+				Self->Locked.reset();
+				Self->bRebuild = true;
+			});
+			Unlock->SetName("UnlockDetails");
+			Form->AddChild(Unlock);
+		}
 		std::vector<std::string> Labels{"Actor"};
 		size_t SelectedIndex = 0;
 		for (const auto& Entry : Actor->GetComponents())
