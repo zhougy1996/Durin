@@ -230,6 +230,8 @@ namespace
 		using DPropertyViewHostTestObject::DPropertyViewHostTestObject;
 		int32 Values[7]{1, 2, 3, 4, 5, 6, 7};
 		int64 Choice = -7;
+		FSoftObjectViewValue Soft;
+		FWeakObjectViewValue Weak;
 
 		static void __DefaultConstructor(const Durin::FObjectInitializer& Init)
 		{
@@ -273,7 +275,19 @@ namespace
 					EPropertyFlags::Edit, 1, static_cast<uint32>(Offset), sizeof(int64),
 					DurinCodeGen::EPropertyGenFlags::Enum, nullptr, Enum);
 				SetPropertyViewValueLifecycle<int64>(*ChoiceField);
-				Previous->SetNext(ChoiceField);
+				auto* Soft = new FSoftObjectProperty(FFieldVariant(Class), "Soft", EObjectFlags::Transient,
+					EPropertyFlags::Edit, 1, static_cast<uint32>(reinterpret_cast<const uint8*>(&Probe.Soft)
+						- reinterpret_cast<const uint8*>(&Probe)), sizeof(FSoftObjectViewValue), DObject::StaticClass(),
+					&GetMutableSoftObjectViewValue, &GetConstSoftObjectViewValue);
+				SetPropertyViewValueLifecycle<FSoftObjectViewValue>(*Soft);
+				auto* Weak = new FWeakObjectProperty(FFieldVariant(Class), "Weak", EObjectFlags::Transient,
+					EPropertyFlags::Edit | EPropertyFlags::Transient, 1, static_cast<uint32>(reinterpret_cast<const uint8*>(&Probe.Weak)
+						- reinterpret_cast<const uint8*>(&Probe)), sizeof(FWeakObjectViewValue), DObject::StaticClass(),
+					&GetMutableWeakObjectViewValue, &GetConstWeakObjectViewValue);
+				SetPropertyViewValueLifecycle<FWeakObjectViewValue>(*Weak);
+				Previous->SetNext(Soft);
+				Soft->SetNext(Weak);
+				Weak->SetNext(ChoiceField);
 				Class->Register(DClass::StaticClass, "", "DLayoutTestObject");
 				DObjectForceRegistration(Class);
 				return Class;
@@ -290,13 +304,13 @@ TEST(FReflectedPropertyViewTests, NumericLayoutGroupsInheritedAndInterleavedFiel
 	TStrongObjectPtr<DLayoutTestObject> Object(NewObject<DLayoutTestObject>());
 	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
 	const auto Again = BuildRetainedPropertyRows(*Object.Get());
-	ASSERT_EQ(Rows.size(), 6u);
+	ASSERT_EQ(Rows.size(), 8u);
 	ASSERT_EQ(Again.size(), Rows.size());
 	constexpr std::array Groups{"Numbers", "A|Shared", "A|Shared", "B|Shared", "General"};
 	constexpr std::array Values{5, 1, 3, 2, 4};
 	for (size_t I = 0; I < Values.size(); ++I)
 	{
-		EXPECT_EQ(Rows[I].Group, Groups[I]);
+		EXPECT_EQ(Rows[I].GroupPath(), Groups[I]);
 		EXPECT_EQ(std::get<std::shared_ptr<FNumericPropertyEdit>>(Rows[I].Binding)->Read(), Values[I]);
 		EXPECT_EQ(Rows[I].GetMemberProperty(), Again[I].GetMemberProperty());
 	}
@@ -307,7 +321,65 @@ TEST(FReflectedPropertyViewTests, NumericLayoutGroupsInheritedAndInterleavedFiel
 	const auto Replaced = BuildRetainedPropertyRows(*Object.Get(), {{"Custom", "Override", Rows[3].Binding}});
 	ASSERT_EQ(Replaced.size(), Rows.size());
 	EXPECT_EQ(Replaced.front().Label, "Override");
-	EXPECT_TRUE(std::ranges::none_of(Replaced, [](const auto& Row) { return Row.Group == "B|Shared"; }));
+	EXPECT_TRUE(std::ranges::none_of(Replaced, [](const auto& Row) { return Row.GroupPath() == "B|Shared"; }));
+}
+
+TEST(FReflectedPropertyViewTests, RetainedReferencesPreserveAuthoredPathsAndWeakLifetime)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FPropertyViewTestTransactorOwner History;
+	TStrongObjectPtr<DLayoutTestObject> Object(NewObject<DLayoutTestObject>());
+	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
+	auto Find = [&](FName Name) -> std::shared_ptr<FObjectPropertyEdit> {
+		const auto Field = Object->GetClass()->FindPropertyByName(Name);
+		const auto It = std::ranges::find(Rows, Field, &FRetainedPropertyRow::GetMemberProperty);
+		if (It == Rows.end()) return {};
+		return std::get<std::shared_ptr<FObjectPropertyEdit>>(It->Binding);
+	};
+	const auto Soft = Find("Soft");
+	const auto Weak = Find("Weak");
+	ASSERT_TRUE(Soft && Weak);
+	FDetailLayoutBuilder Layout("Weak");
+	Layout.AddDefaultProperties(Object.Get(), false);
+	const auto Filtered = BuildVisiblePropertyRows(Layout);
+	ASSERT_EQ(Filtered.size(), 1u);
+	EXPECT_EQ(Filtered[0].GetMemberProperty(), Weak->GetMemberProperty());
+	const auto Path = MakeSoftObjectPropertyViewPath("NotLoaded");
+	std::string Error;
+	ASSERT_TRUE(Soft->Submit(Path, Error)) << Error;
+	EXPECT_EQ(Object->Soft.ToSoftObjectPath(), Path);
+	EXPECT_FALSE(Object->Soft.Get());
+	EXPECT_FALSE(Soft->Read()->bCanLoad);
+	EXPECT_TRUE(Soft->Read()->bCanClear);
+	EXPECT_FALSE(Soft->Load(Error));
+	EXPECT_FALSE(Soft->Submit(FWeakObjectPtr{}, Error));
+	ASSERT_TRUE(Soft->Submit(FSoftObjectPath{}, Error)) << Error;
+	EXPECT_FALSE(Soft->Read()->bCanClear);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(std::get<FSoftObjectPath>(Soft->Read()->Value), Path);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_FALSE(Object->Soft.ToSoftObjectPath().IsValid());
+
+	auto* Target = NewObject<DLayoutTestObject>();
+	const FWeakObjectPtr Link(Target);
+	ASSERT_TRUE(Weak->Submit(Link, Error)) << Error;
+	EXPECT_EQ(Object->Weak.Get(), Target);
+	ASSERT_TRUE(Weak->Submit(FWeakObjectPtr{}, Error)) << Error;
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Object->Weak.Get(), Target);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_FALSE(Weak->Read()->bCanClear);
+	Object->Weak = Target;
+	FRetainedPropertyRefresh Refresh;
+	std::string Label;
+	Refresh.Add(*Object.Get(), Weak, Weak->Read(), [&](const FReferenceDisplay& State) { Label = State.Label; });
+	MarkObjectHierarchyAsGarbage(Target);
+	ASSERT_TRUE(Refresh.Refresh(Object.Get()));
+	EXPECT_EQ(Label, "Expired");
+	EXPECT_FALSE(Weak->Submit(Link, Error));
+	ASSERT_TRUE(Weak->Submit(FWeakObjectPtr{}, Error)) << Error;
+	EXPECT_FALSE(Weak->Read()->bCanClear);
 }
 
 TEST(FReflectedPropertyViewTests, EnumChoicesPreserveSignedAndSparseIdentityAcrossHistory)
@@ -365,7 +437,7 @@ TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidat
 	const auto Rows = BuildRetainedPropertyRows(*Object.Get());
 	ASSERT_EQ(Rows.size(), 1u);
 	EXPECT_EQ(Rows[0].Label, "Bounded Value");
-	EXPECT_EQ(Rows[0].Group, "Numbers");
+	EXPECT_EQ(Rows[0].GroupPath(), "Numbers");
 	EXPECT_EQ(Rows[0].ToolTip, "A value with property-edit bounds.");
 	ASSERT_TRUE(Binding->Begin(Error));
 	ASSERT_TRUE(Binding->Preview(6, Error));

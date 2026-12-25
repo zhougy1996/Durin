@@ -4,7 +4,7 @@ Summary: Define Details composition, layout cache invalidation, and property vie
 
 Modules: DurinEd, MonaImGui, CoreDObject
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-25
 
 ## View Ownership And Submission
 
@@ -106,6 +106,11 @@ tooltip, and supplied keywords. Category matches include descendants.
 Search temporarily opens matching branches and restores normal collapse
 state when cleared.
 
+`FDetailLayoutBuilder::VisitVisibleProperties` traverses the same filtered,
+sorted rows as `DrawRows`. Each segment of the group path carries an identifier,
+caption and initial collapse state. Consume owner, property, array index, options and path during
+the visit. This traversal skips custom drawers and function buttons.
+
 ## Typed Metadata Presentation
 
 Read `FProperty::GetTypedMetadata()` for presentation. Runtime authoring rules
@@ -123,8 +128,18 @@ See the
 
 ## Reference Controls
 
-Weak rows display and clear a weak reference. Soft asset pickers use
-`InspectSoftObject()` for inspection and `LoadSoftObject()` when loading is needed.
+ImGui and Mona share [AssetPicker](../../../../Engine/Source/Editor/DurinEd/Public/Asset/AssetPicker.h)
+search sessions. An open picker filters catalog paths by class and text and
+tracks catalog changes. Confirming a hard reference loads the asset and
+checks its class again. Mona then submits the object through the property handle.
+
+The [reference helpers](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/PropertyReference.h)
+inspect typed values and reflected storage for both views. Soft selection
+stores the authored path. Only an explicit Load action resolves it to a
+resident object. A redirect leaves the authored path intact. Weak rows
+display a live name, Null or Expired and can clear a nonempty key.
+Refresh the display when residency or liveness changes even if the
+stored path or key is unchanged.
 The storage and retention rules live in
 [Property Reflection](../../../Runtime/ObjectSystem/PropertyReflection.md#soft-and-weak-references).
 

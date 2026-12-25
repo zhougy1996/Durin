@@ -4,7 +4,7 @@ Summary: Define detached property validation, stable edit targets, notifications
 
 Modules: DurinEd, CoreDObject
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-25
 
 ## Scope And Ownership
 
@@ -235,13 +235,15 @@ Outside an update, finishing during a protected transaction operation is invalid
 
 ## Retained Property Rows
 
-DurinEd's [BuildRetainedPropertyRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/RetainedPropertyLayout.cpp) walks inherited fields once per form build, base first. It accepts direct Edit bool, enum, float, double and int32 members and skips transient fields, arrays and accessor-backed values. Explicit rows precede default rows and claim their reflected members. Each remaining handle must resolve to the enumerated member. Labels can repeat.
+DurinEd's [BuildRetainedPropertyRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/RetainedPropertyLayout.cpp) walks inherited fields once per form build, base first. It accepts direct Edit bool, enum, float, double, int32 and hard, soft or weak object members. It skips arrays and accessor-backed values. Editable weak references are the only transient fields included because reflection requires them to be transient. Explicit rows precede default rows and claim their reflected members. Each remaining handle must resolve to the enumerated member. Labels can repeat.
 
 Group by full category path in first-seen order and retain reflection order within each group. Empty categories use General. Retain the tooltip and use DisplayName with a fallback to the reflected name. The layout carries no controls or draw callbacks.
 
-Each [retained row](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/RetainedPropertyLayout.h) holds one typed binding. Resolve enum descriptors first, then bool, then numbers. Unsupported fields produce no default row. Keep option values, control indices and display labels separate. Enum writes require the exact DEnum and a declared uint64 representation, including sign extension for negative values. Unknown stored values remain visible without a write. Duplicate captions do not merge options.
+For a customized Details view, `BuildVisiblePropertyRows` consumes the [visible property traversal](PropertyDetailsViews.md#layout-cache-and-search). It takes group paths and labels from the layout and uses the same scalar bindings as the standalone form. A supported component member can expand into typed leaf controls. Suppressed members stay absent. Each projected row keeps a weak reference to its actual owner.
 
-Boolean activation and confirmed enum selection use one typed handle write. Preserve owner validation and any enclosing transaction. Selection highlights and dismissed choices do not publish. Register each binding under its owner in `FRetainedPropertyRefresh`. Notifications identify pending rows and history replay requests a full read. To catch silent writes, sample only the live owner's remaining rows. Display callbacks must stay passive. Clear the registry before discarding the form. No immediate property view participates in this lifecycle.
+Each [retained row](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/RetainedPropertyLayout.h) holds one typed binding. Resolve object and enum descriptors before binding booleans or numbers. Unsupported fields produce no default row. Keep option values, control indices and display labels separate. Enum writes require the exact DEnum and a declared uint64 representation, including sign extension for negative values. Unknown stored values remain visible without a write. Duplicate captions do not merge options.
+
+Boolean activation, enum selection and reference assignment each use one typed handle write. Hard references use `FObjectKey`, soft references use the authored `FSoftObjectPath` and weak references use `FWeakObjectPtr`. Clear submits the empty value of the same type. Direct weak snapshots compare the stored keys so clearing an expired reference is observable. Ordinary object comparison still treats two unresolved weak values as equal. Undo can restore a weak target only while it remains available. Preserve owner validation and any enclosing transaction. Selection highlights and dismissed choices do not publish. Register each binding under its owner in `FRetainedPropertyRefresh`. Notifications identify pending rows and history replay requests a full read. For silent writes, sample the specified live owner in a single-object form or call `RefreshVisibleOwners` on a validated aggregate layout. An expired owner requires rebuilding the results. Display callbacks must stay passive. Clear the registry before discarding the form. No immediate property view participates in this lifecycle.
 
 Bindings separate typed reads from edit permission. A locked field can display its current value. Keep unsuccessful reads subscribed so recovery can replace the unavailable label. During passive sampling the resolved owner checks CanEditChange even for unchanged values. A change in availability or permission requests a rebuild after traversal. The write path still checks the handle.
 

@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-[M1](../Roadmaps/MonaRetainedEditorUI.md#milestones) is active after the [Outliner pilot](Archive/2026-12/MonaEditorPanelAcceptance.md#stage-4-decide-and-publish). Stages 0 and 1 passed focused correctness checks. Stage 2 is active. On 2026-12-25 the owner deferred live editor checks to Stage 3 because the development machine is busy. Use focused correctness tests for Stages 1 and 2 without launching the editor. Investigate obvious bottlenecks as they arise. Keep both ImGui defaults, the feature freeze and the Windows opt-in companion.
+[M1](../Roadmaps/MonaRetainedEditorUI.md#milestones) is active after the [Outliner pilot](Archive/2026-12/MonaEditorPanelAcceptance.md#stage-4-decide-and-publish). Stages 0 and 1 passed focused correctness checks. Stage 2 is active. Mona now uses the shared Actor layout, nested collapsible groups, search and direct hard, soft and weak reference controls for supported rows. On 2026-12-25 the owner deferred live editor checks to Stage 3 because the development machine is busy. Use focused correctness tests for Stages 1 and 2 without launching the editor. Investigate obvious bottlenecks as they arise. Keep both ImGui defaults, the feature freeze and the Windows opt-in companion.
 
 ## Goal
 
@@ -43,7 +43,16 @@ On 2026-12-25, 16 Release ViewportTests passed on the Stage 1 changes over `48e4
 
 ### Stage 2: Migrate existing property workflows
 
-- [ ] Move one existing workflow at a time through [Property Editor](../Editor/Architecture/PropertyEditing/PropertyDetailsViews.md). Cover scalar metadata, groups and search, references, containers, custom layouts and existing multi-selection behavior. Check validation, cancellation, refresh and history with each slice. Add a generic control only when the current workflow needs it.
+- [x] Project supported Actor and component properties from the [shared layout](../Editor/Architecture/PropertyEditing/PropertyDetailsViews.md#layout-cache-and-search). Keep component groups, category order, root transform suppression, search and per-owner refresh. Verify filtered edits and history without changing selection.
+- [x] Preserve nested group expansion across search. Edit direct hard references through shared asset queries and typed property handles. Check class and lifetime rejection, clear, undo and redo.
+- [x] Extract the Mona reference control into DurinEd. Share soft path inspection and explicit load with ImGui. Display and clear live or expired weak references through Property Editor.
+- [ ] Continue one workflow at a time through Property Editor. Cover remaining scalar metadata, containers, custom drawers and existing multi-selection behavior. Check validation, cancellation, refresh and history with each slice. Add a generic control only when the current workflow needs it.
+
+On 2026-12-25 the Stage 2 changes over `f5e8f1ab5` passed 277 Release EditorObjectTests and 249 Release ViewportTests. The [Actor tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportCustomizationTests.cpp) cover curated mesh categories, two camera owners, generated exclusions, search focus and cancellation, direct setters, undo/redo and stale input. No editor session ran.
+
+On 2026-12-25 the changes over `9297133a6` passed 277 Release EditorObjectTests, 251 ViewportTests and 55 EditorShellTests. MaterialEditor and MainFrame built. [Details tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/DetailsSelectionTests.cpp) cover nested collapse and search restoration, picker open and dismissal, typed texture replacement, invalid proposals, clear and history. Live asset selection remains deferred to Stage 3.
+
+On 2026-12-25 the changes over `8173b5792` passed 870 Release tests across CoreObjectTests, CorePropertyValueSnapshotTests, CoreTransactionContractTests, EditorPropertyTests, EditorObjectTests, ViewportTests and EditorShellTests. The [picker test](../../Engine/Tests/Native/EngineTests/Private/Editor/SoftObjectPropertyViewTests.cpp) uses a temporary asset to check class rejection, selection without loading, explicit load, keyboard focus, clear and undo. [Reference tests](../../Engine/Tests/Native/EngineTests/Private/ReflectedPropertyViewTests.cpp) check transient weak visibility, expiry, clearing and live target history. No editor session ran.
 
 ### Stage 3: Accept the Details pilot
 

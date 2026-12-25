@@ -355,12 +355,19 @@ namespace Durin
 			StringUtils::ToLowerAscii, StringUtils::ToLowerAscii).empty();
 	}
 
+	auto FDetailLayoutBuilder::IsDefaultProperty(const FProperty& Property, bool bIncludeTransient) -> bool
+	{
+		// Reflected weak references must be transient even when explicitly editable.
+		return Property.HasAnyPropertyFlags(EPropertyFlags::Edit)
+			&& (bIncludeTransient || !Property.HasAnyPropertyFlags(EPropertyFlags::Transient)
+				|| Property.GetKind() == DurinCodeGen::EPropertyGenFlags::WeakObject);
+	}
+
 	auto FDetailLayoutBuilder::AddDefaultProperties(DObject* Object, bool bIncludeTransient) -> void
 	{
 		if (!Object || bReplaceDefaultProperties) return;
 		Object->GetClass()->ForEachProperty([&](FProperty* Property) {
-			if (!Property || !Property->HasAnyPropertyFlags(EPropertyFlags::Edit)
-				|| (!bIncludeTransient && Property->HasAnyPropertyFlags(EPropertyFlags::Transient))) return;
+			if (!Property || !IsDefaultProperty(*Property, bIncludeTransient)) return;
 			const auto& Category = Property->GetTypedMetadata().Category;
 			ForEachLayoutIndex(*Property, std::nullopt, [&](uint32 Index) {
 				if (!ShouldDrawDefaultProperty(Object, *Property, Index)) return;
@@ -419,6 +426,37 @@ namespace Durin
 			if (const auto* Category = VisibleRows[Index]->Category)
 				for (const auto* Ancestor : Category->Path) Ancestor->VisibleRowEnd = Index + 1;
 		bVisibleRowsDirty = false;
+	}
+
+	auto FDetailLayoutBuilder::VisitVisibleProperties(const std::function<void(const FVisibleProperty&)>& Visit) const -> void
+	{
+		std::vector<FDetailGroup> Path;
+		auto Walk = [&](const auto& Recurse, const FDetailLayoutBuilder& Layout) -> void {
+			Layout.PrepareVisibleRows();
+			const auto Prefix = Path.size();
+			for (const auto* Row : Layout.VisibleRows)
+			{
+				if (Row->Category)
+					for (const auto* Category : Row->Category->Path)
+						Path.push_back({"Category:" + Category->Name, Category->Label, Category->bInitiallyCollapsed});
+				if (const auto* Field = std::get_if<FPropertyRow>(&Row->Content))
+				{
+					if (!Row->Category) Path.push_back({"General", "General"});
+					Visit({*Field->Object, *Field->Property, Field->ArrayIndex, Field->Options, Path});
+				}
+				else if (const auto* Child = std::get_if<FChildLayoutRow>(&Row->Content))
+				{
+					if (!Child->GroupLabel.empty())
+					{
+						const auto Name = Child->Object ? Child->Object->GetName() : Child->GroupLabel;
+						Path.push_back({"Child:" + Name, Child->GroupLabel});
+					}
+					Recurse(Recurse, *Child->Layout);
+				}
+				Path.resize(Prefix);
+			}
+		};
+		Walk(Walk, *this);
 	}
 
 	auto FDetailLayoutBuilder::DrawRows(FPropertyView& PropertyView,

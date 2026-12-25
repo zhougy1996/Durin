@@ -12,6 +12,7 @@
 #include "LevelEditorModeTestHost.h"
 #include "Components/CameraComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Texture/TextureCube.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MTreeExpander.h"
@@ -49,6 +50,17 @@ namespace
 	{
 		return FEditorHistoryCommands({[&] { EXPECT_TRUE(History.Undo()); }, [&] { return History.CanUndo(); }},
 			{[&] { EXPECT_TRUE(History.Redo()); }, [&] { return History.CanRedo(); }});
+	}
+
+	auto TabToField(FMonaWidgetRoot& Root) -> bool
+	{
+		const auto Start = Root.GetFocus();
+		do
+		{
+			if (!Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab})) return false;
+			if (!Root.GetFocus() || Root.GetFocus()->GetName() != FName("DetailsGroup")) return true;
+		} while (Root.GetFocus() != Start);
+		return false;
 	}
 
 	auto PickNumber(FMonaWidgetRoot& Root, FVector2f Position) -> std::shared_ptr<MNumericDrag>
@@ -107,7 +119,7 @@ TEST(FDetailsPanelTargetingTests, RetainedPickerRevalidatesOwnershipAndHandoffWi
 	Selection.SelectActor(Actor);
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
 	bool Allow = false;
-	auto Details = std::make_shared<FMonaDetails>(Host, PropertyEditor::BuildComponentPropertyRows,
+	auto Details = std::make_shared<FMonaDetails>(Host, PropertyEditor::BuildVisiblePropertyRows,
 		[&] { return Allow; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
@@ -119,7 +131,8 @@ TEST(FDetailsPanelTargetingTests, RetainedPickerRevalidatesOwnershipAndHandoffWi
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	Refresh();
 	EXPECT_EQ(Inspect(), Actor);
-	EXPECT_FALSE(Key(EKey::Tab));
+	ASSERT_TRUE(Key(EKey::Tab));
+	EXPECT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 	auto* Logic = Actor->AddInstanceComponent(DActorComponent::StaticClass(), "Logic");
 	auto* Camera = Actor->AddInstanceComponent(DCameraComponent::StaticClass(), "Camera");
 	ASSERT_TRUE(Logic && Camera);
@@ -351,6 +364,79 @@ TEST(FDetailsPanelTargetingTests, ReflectedLayoutRefreshIsPassiveAndRecoversUnav
 	EXPECT_FALSE(Rows.Refresh(Camera.Get()));
 }
 
+TEST(FDetailsPanelTargetingTests, ObjectReferenceUsesTypedHandleAndClearRespectsHistory)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	Tests::FTestEditorTransactorOwner History;
+	auto* World = NewObject<DWorld>(GetTransientPackage(), "ReferenceDetailsWorld");
+	ASSERT_TRUE(World->InitWorld());
+	auto* Actor = World->GetPersistentLevel()->SpawnActor<AActor>("Owner");
+	ASSERT_TRUE(Actor);
+	auto* Sky = Cast<DSkyLightComponent>(Actor->AddInstanceComponent(DSkyLightComponent::StaticClass(), "Sky"));
+	ASSERT_TRUE(Sky);
+	TStrongObjectPtr<DTextureCube> First(NewObject<DTextureCube>());
+	TStrongObjectPtr<DTextureCube> Second(NewObject<DTextureCube>());
+	auto Fields = BuildComponentPropertyRows(*Sky);
+	const auto It = std::ranges::find(Fields, Sky->GetClass()->FindPropertyByName("TextureCube"), &FRetainedPropertyRow::GetMemberProperty);
+	ASSERT_NE(It, Fields.end());
+	auto Binding = std::get<std::shared_ptr<FObjectPropertyEdit>>(It->Binding);
+	ASSERT_TRUE(std::get<FObjectKey>(Binding->Read()->Value).IsNull());
+	std::string Error;
+	EXPECT_FALSE(Binding->Submit(FObjectKey(Actor), Error));
+	EXPECT_FALSE(Error.empty());
+	auto* Retired = NewObject<DTextureCube>();
+	const FObjectKey Stale(Retired);
+	MarkObjectHierarchyAsGarbage(Retired);
+	ASSERT_FALSE(Stale.ResolveObjectPtr());
+	EXPECT_FALSE(Binding->Submit(Stale, Error));
+	EXPECT_FALSE(History->CanUndo());
+	ASSERT_TRUE(Binding->Submit(FObjectKey(First.Get()), Error)) << Error;
+	ASSERT_TRUE(Binding->Submit(FObjectKey(Second.Get()), Error)) << Error;
+	EXPECT_EQ(Sky->GetTextureCube(), Second.Get());
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(std::get<FObjectKey>(Binding->Read()->Value), FObjectKey(First.Get()));
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(History->GetQueueLength(), 2u);
+
+	LevelEditor::FLevelEditorContext Context;
+	Context.SynchronizeWorld(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
+	Context.GetMutableSelectionSet().SelectComponent(Sky);
+	Tests::FLevelEditorModeTestHost Host(Context);
+	auto Commands = MakeDetailsHistoryCommands(*History.Get());
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildVisiblePropertyRows, [] { return true; }, Commands);
+	auto Window = std::make_shared<MWindow>();
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
+	ASSERT_TRUE(Root.SetContent(Window));
+	Details->Attach(Window, *History.Get());
+	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
+	for (char Ch : std::string_view("TextureCube"))
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
+	EXPECT_EQ(History->GetQueueLength(), 2u);
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab));
+	auto Clear = Root.GetFocus();
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
+	EXPECT_FALSE(Sky->GetTextureCube());
+	EXPECT_FALSE(Clear->IsEnabled());
+	ASSERT_EQ(History->GetQueueLength(), 3u);
+	ASSERT_TRUE(History->Undo());
+	Refresh();
+	EXPECT_TRUE(Clear->IsEnabled());
+	EXPECT_EQ(Sky->GetTextureCube(), Second.Get());
+}
+
 TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistory)
 {
 	using namespace Durin;
@@ -371,7 +457,7 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	Selection.SelectComponent(Sky);
 	bool AllowEdit = true;
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildComponentPropertyRows, [&] { return AllowEdit; }, Commands);
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildVisiblePropertyRows, [&] { return AllowEdit; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 240}, 1));
@@ -386,15 +472,14 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	}), 2);
 	for (const auto& Row : Fields)
 	{
-		EXPECT_NE(Row.Label, "TextureCube");
 		EXPECT_NE(Row.Label, "bMeasureGPUTime");
 	}
-	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
 	std::shared_ptr<MCheckBox> Check;
 	std::shared_ptr<MComboBox> Combo;
 	for (const auto& Row : Fields)
 	{
-		ASSERT_TRUE(Key(EKey::Tab));
+		ASSERT_TRUE(TabToField(Root));
 		if (!Check && std::holds_alternative<std::shared_ptr<FBoolPropertyEdit>>(Row.Binding))
 		{
 			Check = std::dynamic_pointer_cast<MCheckBox>(Root.GetFocus());
@@ -473,10 +558,10 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	const auto Distance = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Cloud, "MaximumDistance"));
 	ASSERT_TRUE(Distance);
 	std::shared_ptr<MNumericDrag> Drag;
-	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
 	for (const auto& Row : BuildComponentPropertyRows(*Cloud))
 	{
-		ASSERT_TRUE(Key(EKey::Tab));
+		ASSERT_TRUE(TabToField(Root));
 		if (Row.GetMemberProperty() != Distance->GetLeaf()) continue;
 		Drag = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 		break;
@@ -560,7 +645,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	Selection.SelectActor(Actor);
 	Selection.SelectComponent(Camera);
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildComponentPropertyRows, [] { return true; }, Commands);
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildVisiblePropertyRows, [] { return true; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 160}, 1));
@@ -570,15 +655,16 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	auto Focus = [&](DSceneComponent& Owner, FName Name, std::string_view Group) -> std::shared_ptr<MNumericDrag> {
 		Root.Update();
 		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
+		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
 		const auto Field = FNumericPropertyEdit::BindScalar(MakePropertyHandle(Owner, Name));
 		for (const auto& Row : BuildComponentPropertyRows(Owner))
 		{
 			if (!std::visit([](const auto& Binding) { return Binding->IsEditable() && Binding->Read().has_value(); }, Row.Binding)) continue;
-			Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
+			EXPECT_TRUE(TabToField(Root));
 			Root.Update();
 			if (Field && Row.GetMemberProperty() == Field->GetLeaf())
 			{
-				EXPECT_EQ(Row.Group, Group);
+				EXPECT_EQ(Row.GroupPath(), Group);
 				return std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 			}
 		}
@@ -662,19 +748,22 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	EXPECT_EQ(History->GetQueueLength(), 1u);
 	ASSERT_TRUE(Actor->DestroyInstanceComponent(Cloud));
 	Selection.SelectComponent(Camera);
-	// A readable, locked row is passive. Focus moves from the picker to history.
+	// A readable, locked row is passive. Focus moves from search to history.
 	struct FLockedNumber final : FNumericPropertyEdit
 	{
 		auto Read() const -> std::optional<double> override { return 42.; }
 	};
-	auto LockedLayout = [](DSceneComponent&) {
-		return std::vector<FRetainedPropertyRow>{{"Group", "Locked", std::make_shared<FLockedNumber>()}};
+	auto LockedLayout = [](const FDetailLayoutBuilder& Layout) {
+		std::vector<FRetainedPropertyRow> Rows{{"Group", "Locked", std::make_shared<FLockedNumber>()}};
+		Rows.front().Owner = Layout.GetObject();
+		return Rows;
 	};
 	Details = std::make_shared<LevelEditor::FMonaDetails>(Host, LockedLayout, [] { return true; }, Commands);
 	Details->Attach(Window, *History.Get());
 	Root.Update();
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	ASSERT_TRUE(TabToField(Root));
 	auto Button = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
 	ASSERT_TRUE(Button);
 	Details->Refresh();
@@ -706,7 +795,7 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.GetMutableSelectionSet().SelectComponent(Component);
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildComponentPropertyRows,
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildVisiblePropertyRows,
 		[] { return true; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
@@ -716,10 +805,11 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	Details->Attach(Window, *History.Get());
 	Root.Update();
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
 	std::array<std::shared_ptr<MNumericDrag>, 3> Axes;
 	for (auto& Axis : Axes)
 	{
-		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+		ASSERT_TRUE(TabToField(Root));
 		Axis = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 		ASSERT_TRUE(Axis);
 	}
@@ -797,6 +887,63 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	Details->Close();
 }
 
+TEST(FDetailsPanelTargetingTests, SearchTemporarilyExpandsNestedGroups)
+{
+	using namespace Durin;
+	Tests::FTestEditorTransactorOwner History;
+	auto* World = NewObject<DWorld>(GetTransientPackage(), "GroupDetailsWorld");
+	ASSERT_TRUE(World->InitWorld());
+	auto* Actor = World->GetPersistentLevel()->SpawnActor<AActor>("Owner");
+	ASSERT_TRUE(Actor);
+	auto* Scene = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Scene"));
+	ASSERT_TRUE(Scene);
+	LevelEditor::FLevelEditorContext Context;
+	Context.SynchronizeWorld(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
+	Context.GetMutableSelectionSet().SelectComponent(Scene);
+	Tests::FLevelEditorModeTestHost Host(Context);
+	auto Commands = MakeDetailsHistoryCommands(*History.Get());
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildVisiblePropertyRows, [] { return true; }, Commands);
+	auto Window = std::make_shared<MWindow>();
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
+	ASSERT_TRUE(Root.SetContent(Window));
+	Details->Attach(Window, *History.Get());
+	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
+	auto Search = Root.GetFocus();
+	ASSERT_TRUE(Key(EKey::Tab));
+	auto Parent = Root.GetFocus();
+	ASSERT_EQ(Parent->GetName(), FName("DetailsGroup"));
+	ASSERT_TRUE(Key(EKey::Tab));
+	auto Child = Root.GetFocus();
+	ASSERT_EQ(Child->GetName(), FName("DetailsGroup"));
+	ASSERT_TRUE(Key(EKey::Enter));
+	Parent->RequestFocus();
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab));
+	EXPECT_NE(Root.GetFocus(), Child);
+	Search->RequestFocus();
+	for (char Ch : std::string_view("RelativeLocation"))
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
+	Refresh();
+	bool FoundAxis = false;
+	for (int Y = 0; Y < 560 && !FoundAxis; ++Y)
+		FoundAxis = bool(PickNumber(Root, {60, float(Y)}));
+	ASSERT_TRUE(FoundAxis);
+	ASSERT_TRUE(Key(EKey::Escape));
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_EQ(Root.GetFocus()->GetName(), FName("DetailsGroup"));
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Tab));
+	EXPECT_TRUE(std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus()));
+	EXPECT_FALSE(History->CanUndo());
+}
+
 TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLifetime)
 {
 	using namespace Durin;
@@ -817,7 +964,7 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	Selection.SelectComponent(Camera);
 	int Prepared = 0;
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildComponentPropertyRows,
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildVisiblePropertyRows,
 		[&] { return ++Prepared > 1; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
@@ -828,8 +975,8 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	auto Initial = Root.Update();
 	Details->Refresh();
 	EXPECT_EQ(Root.Update(), Initial);
-	auto Tab = [&] { return Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}); };
-	ASSERT_TRUE(Tab() && Tab());
+	auto Tab = [&] { return TabToField(Root); };
+	ASSERT_TRUE(Tab() && Tab() && Tab());
 	auto X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X);
 	// A refused handoff must leave both controls and history untouched.
@@ -876,7 +1023,15 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 		EXPECT_EQ(Y->GetNumber(), 0);
 	}
 	EXPECT_EQ(History.Get()->GetQueueLength(), 1u);
-	ASSERT_TRUE(Tab() && Tab());
+	// Shared category ordering can put other editable properties between location and projection.
+	const auto Fields = PropertyEditor::BuildComponentPropertyRows(*Camera);
+	auto Projection = PropertyEditor::FComponentNumberEdit(*Camera, PropertyEditor::EComponentNumber::FieldOfView);
+	const auto Field = std::ranges::find(Fields, Projection.GetMemberProperty(), &PropertyEditor::FRetainedPropertyRow::GetMemberProperty);
+	ASSERT_NE(Field, Fields.end());
+	ASSERT_GE(Fields.size(), 4u);
+	for (auto It = Fields.begin() + 2; It <= Field; ++It)
+		if (std::visit([](const auto& Edit) { return Edit->IsEditable() && Edit->Read().has_value(); }, It->Binding))
+			ASSERT_TRUE(Tab());
 	const float Original = Camera->GetFieldOfViewDegrees();
 	auto Fov = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(Fov);
@@ -906,14 +1061,15 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	EXPECT_FLOAT_EQ(Fov->GetNumber(), Original + 0.1f);
 
 	auto StartDrag = [&] {
-		for (int Y = 0; Y < 600; ++Y)
-		{
-			if (PickNumber(Root, {10, float(Y)}) != X) continue;
-			Root.Dispatch({EMonaInput::Down, {10, float(Y)}});
-			Root.Dispatch({EMonaInput::Move, {50, float(Y)}});
-			return Root.GetCapture() == X;
-		}
-		return false;
+		X->RequestFocus();
+		Root.Update();
+		const auto Bounds = X->GetArrangedGeometry().Clip;
+		auto Point = (Bounds.Min + Bounds.Max) * 0.5f;
+		if (PickNumber(Root, Point) != X) return false;
+		Root.Dispatch({EMonaInput::Down, Point});
+		Point.x += 40;
+		Root.Dispatch({EMonaInput::Move, Point});
+		return Root.GetCapture() == X;
 	};
 	for (bool Escape : {true, false})
 	{
@@ -940,7 +1096,7 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	EXPECT_EQ(History.Get()->GetQueueLength(), 2u);
 	Selection.SelectComponent(Camera);
 	Details->Refresh();
-	ASSERT_TRUE(Tab() && Tab());
+	ASSERT_TRUE(Tab() && Tab() && Tab());
 	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X && StartDrag());
 	Window->RequestCloseWindow();
@@ -948,7 +1104,7 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 0.1);
 	EXPECT_EQ(History.Get()->GetQueueLength(), 2u);
 	Details->Attach(Window, *History.Get());
-	ASSERT_TRUE(Tab() && Tab());
+	ASSERT_TRUE(Tab() && Tab() && Tab());
 	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X && StartDrag());
 	ASSERT_TRUE(Details->Settle(true));
@@ -956,7 +1112,7 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	EXPECT_FALSE(Root.GetCapture());
 	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 1.1);
 	EXPECT_EQ(History.Get()->GetQueueLength(), 3u);
-	ASSERT_TRUE(Tab() && Tab());
+	ASSERT_TRUE(Tab() && Tab() && Tab());
 	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X && StartDrag());
 	// The document can detach while a drag still owns capture.
@@ -971,7 +1127,7 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	Selection.SelectActor(Actor);
 	Selection.SelectComponent(Camera);
 	Details->Refresh();
-	ASSERT_TRUE(Tab() && Tab());
+	ASSERT_TRUE(Tab() && Tab() && Tab());
 	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X && StartDrag());
 	ASSERT_TRUE(Details->Settle(false));

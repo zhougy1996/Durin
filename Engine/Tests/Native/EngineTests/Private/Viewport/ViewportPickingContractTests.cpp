@@ -5,7 +5,7 @@
 #include "Panels/MonaWorldOutliner.h"
 #include "Panels/MonaDetails.h"
 #include "Editor/EditorHistoryCommands.h"
-#include "PropertyEditor/ComponentNumberEdit.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MTreeView.h"
 #include "Widgets/MWindow.h"
@@ -454,7 +454,7 @@ TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsS
 	auto Panel = std::make_shared<FMonaWorldOutliner>(Context, [] { return true; }, Commands);
 	ASSERT_TRUE(Panel->Attach(Window));
 	FEditorHistoryCommands History({}, {});
-	auto Details = std::make_shared<FMonaDetails>(Host, PropertyEditor::BuildComponentPropertyRows,
+	auto Details = std::make_shared<FMonaDetails>(Host, PropertyEditor::BuildVisiblePropertyRows,
 		[] { return true; }, History);
 	FMonaWidgetRoot DetailsRoot;
 	auto DetailsWindow = std::make_shared<MWindow>();
@@ -491,7 +491,8 @@ TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsS
 	EXPECT_EQ(Context.GetPrimarySelectedActor(), First);
 	Details->Refresh();
 	EXPECT_FALSE(Selection.GetSelectedComponent());
-	EXPECT_FALSE(Key(EKey::Tab));
+	ASSERT_TRUE(Key(EKey::Tab));
+	EXPECT_TRUE(std::dynamic_pointer_cast<MEditableText>(DetailsRoot.GetFocus()));
 	Panel->Refresh();
 	EXPECT_EQ(Events, 2);
 	EXPECT_FALSE(Fixture.Editor.GetTransactions()->CanUndo());

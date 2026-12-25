@@ -1,6 +1,7 @@
 #include "PropertyEditor/PropertyHandleImpl.h"
 
 #include "PropertyEditor/PropertyValueDraft.h"
+#include "PropertyEditor/PropertyReference.h"
 #include "Containers/InlineAllocator.h"
 #include "Editor/EditorEngine.h"
 
@@ -493,6 +494,17 @@ namespace Durin
 			&& !(WriteTarget.ChangeType == EPropertyChangeType::ArrayRemove && !WriteTarget.Path.empty()
 				&& WriteTarget.Path.back().Selector == EPropertyPathSelector::MapKey))
 			return std::unexpected(FormatPropertyValueDraftError(LeafResult.error()));
+
+		// Recheck catalog type at submission without loading or rewriting the authored path.
+		if (bResolvedLeaf && DraftLeaf.Property->GetKind() == DurinCodeGen::EPropertyGenFlags::SoftObject)
+		{
+			const auto* Field = static_cast<const FSoftObjectProperty*>(DraftLeaf.Property);
+			const auto* Reference = Field->GetSoftObjectPtr(DraftLeaf.Container, DraftLeaf.ArrayIndex);
+			if (!Reference) return std::unexpected("The soft reference is unavailable.");
+			const auto State = InspectSoftObject(*Reference, Field->GetExpectedClass());
+			if (State.State == ESoftObjectViewState::TypeMismatch)
+				return std::unexpected("The selected asset does not match the soft reference class.");
+		}
 
 		FPropertyEditProposal Proposal{
 			WriteTarget.MemberProperty,

@@ -6676,6 +6676,12 @@ namespace
 		EXPECT_EQ(Owner.Direct.Get(), nullptr);
 		FWeakObjectPropertyOwnerForTest NullOwner;
 		EXPECT_TRUE(Durin::ArePropertyValuesIdentical(Direct, &Owner, 0, &NullOwner, 0));
+		Durin::FPropertyValueSnapshot Expired, Empty;
+		ASSERT_TRUE(Durin::CapturePropertyValue(Direct, &Owner, 0, Expired));
+		ASSERT_TRUE(Durin::CapturePropertyValue(Direct, &NullOwner, 0, Empty));
+		EXPECT_EQ(Snapshot, Expired);
+		EXPECT_NE(Expired, Empty);
+		EXPECT_NE(Expired.GetPayload(), Empty.GetPayload());
 	}
 
 	TEST(FCoreDObjectReflectionTests, WeakObjectPropertySchemaIgnoresDirectArrayAndMapTargets)

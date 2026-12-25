@@ -4,6 +4,7 @@
 #include "DObject/WeakObjectPtr.h"
 #include "Delegates/Delegate.h"
 #include "Panels/DetailsPanelTargeting.h"
+#include "LevelDetailCustomization.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Widgets/MControls.h"
 
@@ -24,7 +25,7 @@ namespace Durin::LevelEditor
 	class FMonaDetails : public std::enable_shared_from_this<FMonaDetails>
 	{
 	public:
-		using FLayout = std::vector<PropertyEditor::FRetainedPropertyRow> (*)(DSceneComponent&);
+		using FLayout = std::vector<PropertyEditor::FRetainedPropertyRow> (*)(const FDetailLayoutBuilder&);
 		FMonaDetails(ILevelEditor& InEditor, FLayout InLayout, std::function<bool()> InPrepare, const FEditorHistoryCommands& InCommands)
 			: Editor(InEditor), Layout(InLayout), Prepare(std::move(InPrepare)), Commands(InCommands) {}
 		~FMonaDetails();
@@ -38,16 +39,22 @@ namespace Durin::LevelEditor
 
 	private:
 		using FBinding = PropertyEditor::FNumericPropertyEdit;
-		auto MakeValueWidget(DSceneComponent& Owner, const PropertyEditor::FRetainedPropertyRow& Row) -> std::shared_ptr<MWidget>;
+		auto MakeValueWidget(DObject& Owner, const PropertyEditor::FRetainedPropertyRow& Row) -> std::shared_ptr<MWidget>;
 		auto Selected() const -> DetailsPanelTargeting::FTarget;
 		auto MatchesComponents() const -> bool;
 		auto ChooseComponent(size_t Index) -> void;
 		auto IsCurrent() const -> bool;
-		auto Build() -> std::shared_ptr<MScrollBox>;
+		class MDetailsForm;
+		auto Build() -> void;
+		auto ShowRows() -> void;
 		auto Edit(const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, double Value) -> std::optional<double>;
 
 		ILevelEditor& Editor;
 		FLayout Layout;
+		std::optional<FLevelDetailLayoutBuilder> DetailsLayout;
+		std::shared_ptr<MDetailsForm> Form;
+		std::string Filter;
+		std::map<std::vector<std::string>, bool> Expansion;
 		std::function<bool()> Prepare;
 		const FEditorHistoryCommands& Commands;
 		std::weak_ptr<MWindow> Window;

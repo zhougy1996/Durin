@@ -1,6 +1,9 @@
 #include "Panels/MonaDetails.h"
 
+#include "PropertyEditor/MObjectReference.h"
 #include "Components/SceneComponent.h"
+#include "DObject/Class.h"
+#include "DObject/Property.h"
 #include "Engine/Actor.h"
 #include "LevelEditorSelectionSet.h"
 #include "DObject/ObjectDelegates.h"
@@ -16,24 +19,71 @@ namespace Durin::LevelEditor
 {
 	namespace
 	{
-		class MDetailsForm final : public MScrollBox
+		class MDetailsGroup final : public MVerticalBox
 		{
 		public:
-			explicit MDetailsForm(const FEditorHistoryCommands& Commands) : History(Commands.Actions) {}
+			auto Initialize(const FDetailGroup& Group, bool Expanded, std::function<void(bool)> Save) -> void
+			{
+				Label = Group.Label;
+				if (Save)
+				{
+					Button = MButton::Create("", [Weak = weak_from_this(), Save = std::move(Save)] {
+						if (auto Self = std::static_pointer_cast<MDetailsGroup>(Weak.lock()))
+						{
+							const bool Open = Self->Body->IsCollapsed();
+							Self->Expand(Open);
+							Save(Open);
+						}
+					});
+					Button->SetName("DetailsGroup");
+					AddChild(Button);
+					Expand(Expanded);
+				}
+				else AddChild(std::make_shared<MLabel>(Label, &FMonaStyles::Caption));
+				AddChild(Body, {}, {.Padding = {8, 0, 0, 0}});
+			}
+			std::shared_ptr<MVerticalBox> Body = std::make_shared<MVerticalBox>();
 
 		private:
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto Expand(bool Open) -> void
 			{
-				if (Event.Type != EMonaInput::KeyDown) return MScrollBox::OnInput(Event);
-				// Text entries handle their own history first. Never replay over a captured slider.
-				if (std::ranges::any_of(GetChildren(), [](const auto& Row) { return Row->HasCapture(); })) return {};
-				auto List = History.lock();
-				return {List && List->ProcessCommandBindings({Event.Key, Event.Mods}, Event.bRepeat)};
+				Body->SetCollapsed(!Open);
+				Button->SetText((Open ? "-  " : "+  ") + Label);
 			}
+			std::string Label;
+			std::shared_ptr<MButton> Button;
+		};
 
-			std::weak_ptr<const FMonaUICommandList> History;
+		class MDetailsRows final : public MScrollBox
+		{
+		public:
+			std::vector<std::shared_ptr<PropertyEditor::MObjectReference>> References;
+			std::vector<std::shared_ptr<MWidget>> Controls;
+			auto HasCapturedRow() const -> bool
+			{
+				return std::ranges::any_of(Controls, [](const auto& Row) { return Row->HasCapture(); });
+			}
 		};
 	}
+
+	class FMonaDetails::MDetailsForm final : public MVerticalBox
+	{
+	public:
+		explicit MDetailsForm(const FEditorHistoryCommands& Commands) : History(Commands.Actions) {}
+		std::shared_ptr<MEditableText> Search;
+		std::shared_ptr<MDetailsRows> Results;
+
+	private:
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			// Text entries handle their own history first. Never replay over a captured slider.
+			if (Event.Type != EMonaInput::KeyDown || (Results && Results->HasCapturedRow())) return {};
+			auto List = History.lock();
+			return {List && List->ProcessCommandBindings({Event.Key, Event.Mods}, Event.bRepeat)};
+		}
+
+		std::weak_ptr<const FMonaUICommandList> History;
+	};
 
 	FMonaDetails::~FMonaDetails() { Close(); }
 
@@ -74,7 +124,7 @@ namespace Durin::LevelEditor
 			if (auto Self = Weak.lock(); Self && Self->Settle(false)) Self->Close();
 		});
 		PropertyChanged = OnObjectPropertyChanged().AddLambda([Weak](DObject& Object, const auto& Event) {
-			if (auto Self = Weak.lock(); Self && Self->Selection.Component.ResolveObjectPtr() == &Object) Self->Rows.Invalidate(Object, Event);
+			if (auto Self = Weak.lock()) Self->Rows.Invalidate(Object, Event);
 		});
 		Transactions = &History;
 		auto Changed = [Weak](const FTransactionContext&, bool Success) {
@@ -104,6 +154,10 @@ namespace Durin::LevelEditor
 		}
 		Window.reset();
 		Selection = {};
+		DetailsLayout.reset();
+		Form.reset();
+		Filter.clear();
+		Expansion.clear();
 		Components.clear();
 		Rows.Clear();
 		bRebuild = true;
@@ -149,7 +203,7 @@ namespace Durin::LevelEditor
 
 	auto FMonaDetails::IsCurrent() const -> bool
 	{
-		return !Selection.bReadOnly && Selection.SceneComponent() && Selection == Selected();
+		return DetailsLayout && Selection == Selected() && DetailsLayout->IsCacheValid();
 	}
 
 	auto FMonaDetails::Settle(bool bCommit) -> bool
@@ -168,14 +222,27 @@ namespace Durin::LevelEditor
 	{
 		auto Panel = Window.lock();
 		if (!Panel || !Panel->IsRetainedSurface()) return;
-		if (bRebuild || Selection != Selected() || !MatchesComponents() || !Rows.Refresh(Selection.SceneComponent()))
+		if (bRebuild || Selection != Selected() || !MatchesComponents()
+			|| (DetailsLayout && !DetailsLayout->IsCacheValid()) || !Rows.RefreshVisibleOwners())
 		{
 			if (!Settle(false)) return;
-			++Generation;
 			Rows.Clear();
 			Selection = Selected();
 			bRebuild = false;
-			Panel->SetContent(Build());
+			Build();
+			Panel->SetContent(Form);
+		}
+		else if (const auto& Search = Form->Search)
+		{
+			const auto Query = Search->IsEditingText() ? Search->GetDraft() : std::string_view(Search->GetText());
+			if (Query == Filter)
+			{
+				for (const auto& Reference : Form->Results->References) Reference->Refresh();
+				return;
+			}
+			if (!Settle(false)) return;
+			Filter = Query;
+			ShowRows();
 		}
 	}
 
@@ -226,7 +293,7 @@ namespace Durin::LevelEditor
 			.bInteger = Binding.IsInteger()};
 	}
 
-	auto FMonaDetails::MakeValueWidget(DSceneComponent& Owner, const PropertyEditor::FRetainedPropertyRow& Row)
+	auto FMonaDetails::MakeValueWidget(DObject& Owner, const PropertyEditor::FRetainedPropertyRow& Row)
 		-> std::shared_ptr<MWidget>
 	{
 		using namespace PropertyEditor;
@@ -256,6 +323,7 @@ namespace Durin::LevelEditor
 						if (!Params.Units.empty()) Text += std::format(" {}", Params.Units);
 					}
 					else if constexpr (std::is_same_v<T, FBoolPropertyEdit>) Text = Current ? "On" : "Off";
+					else if constexpr (std::is_same_v<T, FObjectPropertyEdit>) Text = Current.Label;
 					else Text = Binding->Display(Current);
 					Label->SetText(Text + " (read only)");
 				};
@@ -281,6 +349,22 @@ namespace Durin::LevelEditor
 				Rows.Add(Owner, Binding, Value, [Control](bool Current) { Control->SetChecked(Current); });
 				return Control;
 			}
+			else if constexpr (std::is_same_v<T, FObjectPropertyEdit>)
+			{
+				auto Control = MObjectReference::Create(Row.Label, Binding->GetMemberProperty()->GetReferencedClass(), *Value,
+					[Submit, Binding](FReferenceValue Next) { Submit(Binding, std::move(Next)); },
+					[Weak, Version, Binding] {
+						auto Self = Weak.lock();
+						if (!Self || Version != Self->Generation || !Self->IsCurrent()) return;
+						std::string Error;
+						if (!Binding->Load(Error)) Self->Editor.ReportEditError(std::move(Error));
+					},
+					[Weak](std::string Error) {
+						if (auto Self = Weak.lock()) Self->Editor.ReportEditError(std::move(Error));
+					});
+				Rows.Add(Owner, Binding, Value, [Control](const FReferenceDisplay& State) { Control->Display(State); });
+				return Control;
+			}
 			else
 			{
 				std::vector<std::string> Labels;
@@ -299,19 +383,20 @@ namespace Durin::LevelEditor
 		}, Row.Binding);
 	}
 
-	auto FMonaDetails::Build() -> std::shared_ptr<MScrollBox>
+	auto FMonaDetails::Build() -> void
 	{
-		auto Form = std::make_shared<MDetailsForm>(Commands);
+		++Generation;
+		DetailsLayout.reset();
+		Form = std::make_shared<MDetailsForm>(Commands);
 		Components.clear();
 		auto* Actor = Selection.Actor.ResolveObjectPtr();
 		if (!Actor)
 		{
 			Form->AddChild(std::make_shared<MLabel>(Selection.bMultiple ? "Select a single actor." : "Select an actor in the Outliner or viewport.", &FMonaStyles::Caption));
-			return Form;
+			return;
 		}
 
 		const auto Weak = weak_from_this();
-		const auto Version = Generation;
 		ActorLabel = Actor->GetActorLabel();
 		Form->AddChild(std::make_shared<MLabel>(ActorLabel, &FMonaStyles::Heading));
 		std::vector<std::string> Labels{"Actor"};
@@ -326,38 +411,85 @@ namespace Durin::LevelEditor
 		}
 		if (!Components.empty())
 		{
-			auto Picker = MComboBox::Create("Inspect", std::move(Labels), [Weak, Version](size_t Index) {
-				if (auto Self = Weak.lock(); Self && Version == Self->Generation) Self->ChooseComponent(Index);
+			auto Picker = MComboBox::Create("Inspect", std::move(Labels), [Weak, Parent = std::weak_ptr(Form)](size_t Index) {
+				if (auto Self = Weak.lock(); Self && Self->Form && Parent.lock() == Self->Form) Self->ChooseComponent(Index);
 			});
 			Picker->SetSelection(SelectedIndex);
 			Form->AddChild(Picker);
 		}
-		auto* Target = Selection.SceneComponent();
+		auto* Target = Selection.InspectedObject();
 		if (!Target || Selection.bReadOnly)
 		{
-			const char* Message = Selection.bReadOnly ? "Read only" : !Selection.Component.IsNull()
-				? "No scene properties for this component." : Components.empty() ? "No components." : "Choose a component to inspect.";
-			Form->AddChild(std::make_shared<MLabel>(Message, &FMonaStyles::Caption));
-			return Form;
+			Form->AddChild(std::make_shared<MLabel>("Read only", &FMonaStyles::Caption));
+			return;
 		}
-		std::string_view Group;
-		for (const auto& Row : Layout(*Target))
+		DetailsLayout.emplace(Editor);
+		DetailsLayout->ApplyRegisteredCustomizations(Target);
+		DetailsLayout->AddDefaultProperties(Target, false);
+		Form->Search = std::make_shared<MEditableText>(Filter, MEditableText::FCommit{});
+		auto Bar = std::make_shared<MHorizontalBox>();
+		Bar->AddChild(std::make_shared<MLabel>("Search"));
+		Bar->AddChild(Form->Search, FMonaBoxSize::Fill());
+		Form->AddChild(Bar);
+		ShowRows();
+	}
+
+	auto FMonaDetails::ShowRows() -> void
+	{
+		Rows.Clear();
+		const auto Weak = weak_from_this();
+		const auto Version = ++Generation;
+		auto Results = std::make_shared<MDetailsRows>();
+		DetailsLayout->SetSearchText(Filter);
+		DetailsLayout->RefreshSearchData();
+		const auto Fields = Layout(*DetailsLayout);
+		std::vector<std::string> Path{Selection.InspectedObject()->GetClass()->GetQualifiedName().ToString()};
+		std::vector<std::shared_ptr<MDetailsGroup>> Branch;
+		for (const auto& Row : Fields)
 		{
-			if (Group != Row.Group)
+			auto* Owner = Row.Owner.Get();
+			if (!Owner) continue;
+			size_t Common = 0;
+			while (Common < Branch.size() && Common < Row.Groups.size() && Path[Common + 1] == Row.Groups[Common].Id)
+				++Common;
+			Branch.resize(Common);
+			Path.resize(Common + 1);
+			auto Append = [&](const std::shared_ptr<MWidget>& Widget) {
+				if (Branch.empty()) Results->AddChild(Widget);
+				else Branch.back()->Body->AddChild(Widget);
+			};
+			for (size_t Depth = Common; Depth < Row.Groups.size(); ++Depth)
 			{
-				Group = Row.Group;
-				auto Heading = Row.Group;
-				std::ranges::replace(Heading, '|', '/');
-				Form->AddChild(std::make_shared<MLabel>(std::move(Heading), &FMonaStyles::Caption));
+				const auto& Group = Row.Groups[Depth];
+				Path.push_back(Group.Id);
+				auto Section = std::make_shared<MDetailsGroup>();
+				if (Filter.empty())
+				{
+					const auto It = Expansion.find(Path);
+					Section->Initialize(Group, It == Expansion.end() ? !Group.bInitiallyCollapsed : It->second,
+						[Weak, Version, Path](bool Open) {
+							if (auto Self = Weak.lock(); Self && Self->Generation == Version) Self->Expansion[Path] = Open;
+						});
+				}
+				else Section->Initialize(Group, true, {});
+				Append(Section);
+				Branch.push_back(std::move(Section));
 			}
-			Form->AddChild(MakeValueWidget(*Target, Row));
+			auto Control = MakeValueWidget(*Owner, Row);
+			if (auto Reference = std::dynamic_pointer_cast<PropertyEditor::MObjectReference>(Control)) Results->References.push_back(Reference);
+			Results->Controls.push_back(Control);
+			Append(Control);
 		}
-		Form->AddChild(std::make_shared<MLabel>("Click to type or drag   ·   Esc to cancel", &FMonaStyles::Caption));
+		if (Fields.empty())
+			Results->AddChild(std::make_shared<MLabel>(Filter.empty() ? "No supported properties." : "No matching properties.", &FMonaStyles::Caption));
+		else Results->AddChild(std::make_shared<MLabel>("Click to type or drag   ·   Esc to cancel", &FMonaStyles::Caption));
 		for (const auto& Command : {Commands.Undo, Commands.Redo})
-			Form->AddChild(MButton::Create(Command->Name, [Weak, Version, Command] {
+			Results->AddChild(MButton::Create(Command->Name, [Weak, Version, Command] {
 				if (auto Self = Weak.lock(); Self && Version == Self->Generation)
 					Self->Commands.Actions->TryExecuteAction(Command);
 			}));
-		return Form;
+		if (Form->Results) Form->RemoveChild(Form->Results);
+		Form->Results = Results;
+		Form->AddChild(Results, FMonaBoxSize::Fill());
 	}
 }

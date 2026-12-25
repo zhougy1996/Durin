@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "DurinEdAPI.h"
 #include "PropertyEditor/DetailCustomization.h"
+#include "PropertyEditor/DetailGroup.h"
 #include "PropertyEditor/EditorFunctionAction.h"
 
 namespace Durin
@@ -52,11 +53,22 @@ namespace Durin
 		DURINED_API auto ReplaceDefaultProperties() -> void override;
 		DURINED_API auto IsDefaultPropertySuppressed(const DObject* Object, const FProperty& Property, uint32 ArrayIndex) const -> bool;
 		DURINED_API auto ShouldDrawDefaultProperty(const DObject* Object, const FProperty& Property, uint32 ArrayIndex) const -> bool;
+		DURINED_API static auto IsDefaultProperty(const FProperty& Property, bool bIncludeTransient) -> bool;
 		// Appends remaining reflected rows to the same category layout as custom rows.
 		DURINED_API auto AddDefaultProperties(DObject* Object, bool bIncludeTransient = true) -> void;
 		DURINED_API auto AddDefaultFunctions() -> void;
 		DURINED_API auto AddFunction(const DFunction& Function) -> void override;
 		DURINED_API auto GetVisibleRowCount() const -> uint32;
+		// Borrowed for the duration of a visit, in the same filtered order as DrawRows.
+		struct FVisibleProperty
+		{
+			DObject& Owner;
+			FProperty& Property;
+			uint32 ArrayIndex;
+			const FPropertyViewOptions& Options;
+			std::span<const FDetailGroup> Groups;
+		};
+		DURINED_API auto VisitVisibleProperties(const std::function<void(const FVisibleProperty&)>& Visit) const -> void;
 		DURINED_API auto DrawRows(FPropertyView& PropertyView,
 			const FPropertyViewContext& ViewContext) const -> FDetailLayoutBuilderResult;
 

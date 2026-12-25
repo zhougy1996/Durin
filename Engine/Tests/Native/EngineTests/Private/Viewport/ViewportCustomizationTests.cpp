@@ -2,6 +2,10 @@
 #include "ViewportTestSupport.h"
 #include "Customizations/PostProcessVolumeVisualizer.h"
 #include "Panels/DetailsPanelTargeting.h"
+#include "Panels/MonaDetails.h"
+#include "Editor/EditorHistoryCommands.h"
+#include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MWindow.h"
 #include "SceneViewExtension.h"
 #include "Viewport/SelectEdMode.h"
 #include "Viewport/TransformProxy.h"
@@ -126,11 +130,133 @@ TEST(FActorComponentDetailsTests, StaticMeshActorUsesCuratedCategoriesAndKeepsCo
 		Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor, Search);
 		Builder.ApplyRegisteredCustomizations(Actor);
 		EXPECT_EQ(Builder.GetVisibleRowCount(), Expected) << Search;
+		const auto Rows = Durin::PropertyEditor::BuildVisiblePropertyRows(Builder);
+		if (std::string_view(Search) == "Static Mesh")
+		{
+			ASSERT_EQ(Rows.size(), 1u);
+			EXPECT_TRUE(std::holds_alternative<std::shared_ptr<Durin::PropertyEditor::FObjectPropertyEdit>>(Rows.front().Binding));
+			EXPECT_EQ(Rows.front().Owner.Get(), Actor->GetStaticMeshComponent());
+		}
+		if (std::string_view(Search) == "Rendering")
+		{
+			ASSERT_EQ(Rows.size(), 1u);
+			EXPECT_EQ(Rows.front().Owner.Get(), Actor->GetStaticMeshComponent());
+			EXPECT_EQ(Rows.front().GroupPath(), "Rendering");
+		}
+		if (std::string_view(Search) == "Transform") EXPECT_EQ(Rows.size(), 3u);
 		EXPECT_TRUE(Builder.ShouldDrawDefaultProperty(Actor, *Actor->GetStaticMeshComponent()->GetClass()->FindPropertyByName("StaticMesh"), 0));
 		EXPECT_FALSE(Builder.ShouldDrawDefaultProperty(Actor->GetStaticMeshComponent(), *Actor->GetStaticMeshComponent()->GetClass()->FindPropertyByName("StaticMesh"), 0));
 	}
 	Durin::MarkObjectHierarchyAsGarbage(Actor);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FActorComponentDetailsTests, RetainedActorUsesSharedGroupsSearchAndComponentHistory)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	using namespace Durin::PropertyEditor;
+	auto& Registry = FDetailCustomizationRegistry::Get();
+	FDetailCustomizationGuard ActorGuard{Registry.RegisterDetailCustomization(AActor::StaticClass(), CreateActorDetailsCustomization())};
+	FDetailCustomizationGuard ComponentGuard{Registry.RegisterDetailCustomization(DActorComponent::StaticClass(), CreateComponentDetailsCustomization())};
+	ASSERT_TRUE(ActorGuard.Handle && ComponentGuard.Handle);
+	Tests::FTestEditorTransactorOwner History;
+	auto* World = NewObject<DWorld>(GetTransientPackage(), "ActorSearchWorld");
+	ASSERT_TRUE(World->InitWorld());
+	auto* Actor = World->GetPersistentLevel()->SpawnActor<AActor>("Rig");
+	ASSERT_TRUE(Actor);
+	auto Add = [&](const char* Name) {
+		return Cast<DCameraComponent>(Actor->AddInstanceComponent(DCameraComponent::StaticClass(), Name));
+	};
+	auto* Main = Add("PrimaryLens");
+	auto* Other = Add("SideLens");
+	auto* Generated = Add("GeneratedLens");
+	ASSERT_TRUE(Main && Other && Generated);
+	Generated->SetCreationMethod(EComponentCreationMethod::Generated);
+	FLevelEditorContext Context;
+	Context.SynchronizeWorld(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
+	Tests::FLevelEditorModeTestHost Host(Context);
+	FLevelDetailLayoutBuilder Layout(Host);
+	Layout.ApplyRegisteredCustomizations(Actor);
+	Layout.AddDefaultProperties(Actor, false);
+	auto Find = [&](std::string_view Query) {
+		Layout.SetSearchText(Query);
+		return BuildVisiblePropertyRows(Layout);
+	};
+	const auto Locations = Find("relativeLocation");
+	ASSERT_EQ(Locations.size(), 6u);
+	EXPECT_EQ(Locations[0].GroupPath(), "Transform|Location");
+	EXPECT_EQ(Locations[0].Owner.Get(), Main);
+	EXPECT_TRUE(Locations[3].GroupPath().starts_with("SideLens|Transform|"));
+	EXPECT_EQ(Locations[3].Owner.Get(), Other);
+	EXPECT_TRUE(Find("GeneratedLens").empty());
+	const auto Side = Find("sIDElens");
+	ASSERT_FALSE(Side.empty());
+	for (const auto& Row : Side) EXPECT_EQ(Row.Owner.Get(), Other);
+	EXPECT_EQ(Find("FIELD OF VIEW").size(), 2u);
+	EXPECT_EQ(Find("Post Process").size(), 2u);
+	EXPECT_TRUE(Find("NoSuchProperty").empty());
+
+	FEditorHistoryCommands Commands({[&] { EXPECT_TRUE(History->Undo()); }, [&] { return History->CanUndo(); }},
+		{[&] { EXPECT_TRUE(History->Redo()); }, [&] { return History->CanRedo(); }});
+	auto Details = std::make_shared<FMonaDetails>(Host, BuildVisiblePropertyRows, [] { return true; }, Commands);
+	auto Window = std::make_shared<MWindow>();
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
+	ASSERT_TRUE(Root.SetContent(Window));
+	Details->Attach(Window, *History.Get());
+	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab));
+	auto Picker = Root.GetFocus();
+	ASSERT_TRUE(Key(EKey::Tab));
+	auto Search = std::dynamic_pointer_cast<MEditableText>(Root.GetFocus());
+	ASSERT_TRUE(Search);
+	for (const char C : std::string_view("sidelens"))
+	{
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
+		Refresh();
+		EXPECT_EQ(Root.GetFocus(), Search);
+	}
+	EXPECT_FALSE(History->CanUndo());
+	ASSERT_TRUE(Key(EKey::Tab));
+	auto X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+	ASSERT_TRUE(X);
+	Other->SetRelativeLocation({2, 0, 0});
+	Refresh();
+	EXPECT_DOUBLE_EQ(X->GetNumber(), 2);
+	ASSERT_TRUE(Key(EKey::Right));
+	EXPECT_DOUBLE_EQ(Other->GetRelativeLocation().x, 2.1);
+	EXPECT_DOUBLE_EQ(Main->GetRelativeLocation().x, 0);
+	EXPECT_FALSE(Context.GetSelectedComponent());
+	ASSERT_EQ(History->GetQueueLength(), 1u);
+	Picker->RequestFocus();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Z, 0, EKeyModFlags::Control}));
+	Refresh();
+	EXPECT_DOUBLE_EQ(X->GetNumber(), 2);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Y, 0, EKeyModFlags::Control}));
+	Refresh();
+	EXPECT_DOUBLE_EQ(X->GetNumber(), 2.1);
+	Search->RequestFocus();
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'q'}));
+	Refresh();
+	EXPECT_FALSE(Window->ContainsWidget(X));
+	ASSERT_TRUE(Key(EKey::Escape));
+	Refresh();
+	EXPECT_EQ(Search->GetText(), "sidelens");
+	ASSERT_TRUE(Key(EKey::Tab));
+	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+	ASSERT_TRUE(X);
+	EXPECT_DOUBLE_EQ(X->GetNumber(), 2.1);
+	Other->SetCreationMethod(EComponentCreationMethod::Generated);
+	EXPECT_FALSE(Layout.IsCacheValid());
+	Key(EKey::Right);
+	EXPECT_DOUBLE_EQ(Other->GetRelativeLocation().x, 2.1);
+	Refresh();
+	EXPECT_NE(Root.GetFocus(), X);
+	EXPECT_EQ(History->GetQueueLength(), 1u);
 }
 
 TEST(FActorComponentDetailsTests, CuratedActorTransformAndVisibilityPreserveUndoRedo)

@@ -176,6 +176,9 @@ namespace Durin
 		if (this == &Other) return true;
 		if (Property != Other.Property || bTransacting != Other.bTransacting) return false;
 		if (!Property) return true;
+		// A direct weak snapshot stores the exact key. Clearing an expired key changes
+		// that identity even though both values resolve to null in object comparisons.
+		if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::WeakObject) return Bytes == Other.Bytes;
 
 		FReflectedValueStorage Left;
 		FReflectedValueStorage Right;
@@ -1567,6 +1570,7 @@ namespace Durin
 		const FProperty* Property = Payload.GetProperty();
 		if (Property != Other.Payload.GetProperty()) return false;
 		if (!Property) return true;
+		if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::WeakObject) return Payload == Other.Payload;
 
 		FReflectedValueStorage Left;
 		FReflectedValueStorage Right;

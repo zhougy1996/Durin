@@ -1,6 +1,12 @@
 #pragma once
 
+#include "CoreMinimal.h"
+#include "DObject/ObjectKey.h"
+#include "DObject/WeakObjectPtr.h"
 #include "PropertyEditor/NumericPropertyEdit.h"
+#include "PropertyEditor/DetailGroup.h"
+
+namespace Durin { class FDetailLayoutBuilder; }
 
 namespace Durin::PropertyEditor
 {
@@ -34,6 +40,36 @@ namespace Durin::PropertyEditor
 
 	using FBoolPropertyEdit = TDiscretePropertyEdit<bool>;
 
+	using FReferenceValue = std::variant<FObjectKey, FSoftObjectPath, FWeakObjectPtr>;
+
+	// Retain the identity and presentation, never a resolved object pointer.
+	struct FReferenceDisplay
+	{
+		FReferenceValue Value;
+		std::string Label;
+		bool bCanLoad = false;
+		bool bCanClear = false;
+		auto operator==(const FReferenceDisplay&) const -> bool = default;
+	};
+
+	class FObjectPropertyEdit
+	{
+	public:
+		FObjectPropertyEdit(std::shared_ptr<IPropertyHandle> InHandle, const FProperty& Field)
+			: Handle(std::move(InHandle)), Member(&Field) {}
+		auto GetMemberProperty() const -> const FProperty* { return Member; }
+		auto GetLeaf() const -> const FProperty* { return Member; }
+		auto IsEditable(const DObject* = nullptr) const -> bool { return Handle->IsEditable(); }
+		DURINED_API auto Read() const -> std::optional<FReferenceDisplay>;
+		auto ReadLive(const DObject&, const FReferenceDisplay&) const -> std::optional<FReferenceDisplay> { return Read(); }
+		DURINED_API auto Submit(const FReferenceValue& Value, std::string& Error) -> bool;
+		DURINED_API auto Load(std::string& Error) const -> bool;
+
+	private:
+		std::shared_ptr<IPropertyHandle> Handle;
+		const FProperty* Member;
+	};
+
 	class FEnumPropertyEdit final : public TDiscretePropertyEdit<FPropertyEnumValue>
 	{
 	public:
@@ -54,17 +90,21 @@ namespace Durin::PropertyEditor
 	struct FRetainedPropertyRow
 	{
 		using FBinding = std::variant<std::shared_ptr<FNumericPropertyEdit>, std::shared_ptr<FBoolPropertyEdit>,
-			std::shared_ptr<FEnumPropertyEdit>>;
+			std::shared_ptr<FEnumPropertyEdit>, std::shared_ptr<FObjectPropertyEdit>>;
 		DURINED_API FRetainedPropertyRow(std::string_view InGroup, std::string_view InLabel, FBinding InBinding);
 		auto GetMemberProperty() const -> const FProperty*
 		{
 			return std::visit([](const auto& Edit) { return Edit->GetMemberProperty(); }, Binding);
 		}
-		std::string Group;
+		DURINED_API auto GroupPath() const -> std::string;
+		std::vector<FDetailGroup> Groups;
 		std::string Label;
 		std::string ToolTip;
 		FBinding Binding;
+		TWeakObjectPtr<DObject> Owner;
 	};
+
+	DURINED_API auto BuildVisiblePropertyRows(const FDetailLayoutBuilder& Layout) -> std::vector<FRetainedPropertyRow>;
 
 	// Custom rows stay first and claim their members before default grouping.
 	DURINED_API auto BuildRetainedPropertyRows(DObject& Owner, std::vector<FRetainedPropertyRow> Custom = {})
@@ -91,12 +131,14 @@ namespace Durin::PropertyEditor
 				Publish(*Value);
 				return true;
 			};
-			ByOwner.emplace(&Owner, FRow{Binding->GetMemberProperty(), Binding->GetLeaf(), std::move(Update)});
+			ByOwner.emplace(FObjectKey(&Owner), FRow{Binding->GetMemberProperty(), Binding->GetLeaf(), std::move(Update)});
 		}
 		DURINED_API auto Invalidate(DObject& Owner, const FPropertyChangedEvent& Event) -> void;
 		auto InvalidateAll() -> void { bAll = true; }
 		// False requests a form rebuild after a change in availability or edit permission.
 		DURINED_API auto Refresh(const DObject* LiveOwner = nullptr) -> bool;
+		// The host validates layout dependencies before sampling every displayed owner.
+		DURINED_API auto RefreshVisibleOwners() -> bool;
 		DURINED_API auto Clear() -> void;
 
 	private:
@@ -107,7 +149,7 @@ namespace Durin::PropertyEditor
 			std::function<bool(const DObject*, bool)> Update;
 			bool bDirty = false;
 		};
-		std::unordered_multimap<const DObject*, FRow> ByOwner;
+		std::unordered_multimap<FObjectKey, FRow, FObjectKeyHash> ByOwner;
 		// Node addresses survive rehash. Clear pending work before destroying the rows.
 		std::vector<FRow*> Pending;
 		bool bAll = false;

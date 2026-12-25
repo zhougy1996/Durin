@@ -8,6 +8,7 @@ namespace Durin
 {
 	class DClass;
 	class DObject;
+	class FTopLevelAssetPath;
 	struct FAssetData;
 }
 
@@ -89,6 +90,18 @@ namespace Durin
 
 	namespace AssetPicker
 	{
+		// One catalog subscription per open picker. Returned paths last until the next search.
+		class ISearch
+		{
+		public:
+			virtual ~ISearch() = default;
+			virtual auto Update(const FAssetPickerConfig& Config, std::string_view Text) -> bool = 0;
+			virtual auto Matches() const -> std::span<const FTopLevelAssetPath> = 0;
+			virtual auto IsTruncated() const -> bool = 0;
+		};
+		DURINED_API auto CreateSearch() -> std::unique_ptr<ISearch>;
+		DURINED_API auto LoadSelection(const FTopLevelAssetPath& Path, const FAssetPickerConfig& Config,
+			std::string& Error) -> DObject*;
 		// Returns whether an asset path passes an optional literal path-prefix filter.
 		DURINED_API auto MatchesPathPrefix(std::string_view AssetPath, std::string_view PathPrefix) -> bool;
 		DURINED_API auto MatchesClass(

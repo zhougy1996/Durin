@@ -1,4 +1,5 @@
 #include "PropertyEditor/ComponentNumberEdit.h"
+#include "PropertyEditor/DetailLayoutBuilder.h"
 
 #include "Components/CameraComponent.h"
 #include "Components/SceneComponent.h"
@@ -10,21 +11,26 @@ namespace Durin::PropertyEditor
 {
 	auto BuildComponentPropertyRows(DSceneComponent& Component) -> std::vector<FRetainedPropertyRow>
 	{
-		return BuildRetainedPropertyRows(Component, BuildCustomComponentRows(Component));
+		FDetailLayoutBuilder Layout;
+		Layout.ApplyRegisteredCustomizations(&Component);
+		Layout.AddDefaultProperties(&Component, false);
+		return BuildVisiblePropertyRows(Layout);
 	}
 
-	auto BuildCustomComponentRows(DSceneComponent& Component) -> std::vector<FRetainedPropertyRow>
+	auto BuildCustomComponentRows(DSceneComponent& Component, const FProperty* Member) -> std::vector<FRetainedPropertyRow>
 	{
 		std::vector<FRetainedPropertyRow> Rows;
-		Rows.reserve(4);
 		auto Add = [&](EComponentNumber Field, std::string_view Group, std::string_view Label) {
 			Rows.emplace_back(Group, Label, std::make_shared<FComponentNumberEdit>(Component, Field));
 		};
 		constexpr std::string_view Location = "Transform   /   Relative location";
-		Add(EComponentNumber::X, Location, "X");
-		Add(EComponentNumber::Y, Location, "Y");
-		Add(EComponentNumber::Z, Location, "Z");
-		if (Cast<DCameraComponent>(&Component))
+		if (!Member || Member == Component.GetClass()->FindPropertyByName("RelativeLocation"))
+		{
+			Add(EComponentNumber::X, Location, "X");
+			Add(EComponentNumber::Y, Location, "Y");
+			Add(EComponentNumber::Z, Location, "Z");
+		}
+		if (Cast<DCameraComponent>(&Component) && (!Member || Member == Component.GetClass()->FindPropertyByName("ProjectionSettings")))
 			Add(EComponentNumber::FieldOfView, "Camera   /   Projection", "Field of view");
 		return Rows;
 	}

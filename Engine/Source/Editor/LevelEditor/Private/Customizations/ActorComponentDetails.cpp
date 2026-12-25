@@ -1,8 +1,10 @@
 #include "LevelDetailCustomization.h"
+#include "Panels/DetailsPanelTargeting.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "Customizations/ActorComponentDetails.h"
 
 #include "Components/ActorComponent.h"
+#include "Components/CameraComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Actors/StaticMeshActor.h"
@@ -81,7 +83,7 @@ namespace Durin::LevelEditor
 
 		auto IsAggregatedComponent(const DActorComponent* Component) -> bool
 		{
-			return Component && Component->GetCreationMethod() != EComponentCreationMethod::Generated;
+			return DetailsPanelTargeting::IsLiveComponent(Component) && Component->GetCreationMethod() != EComponentCreationMethod::Generated;
 		}
 
 		auto TrackActorLayout(FDetailLayoutBuilder& Builder, AActor& Actor) -> void
@@ -137,7 +139,12 @@ namespace Durin::LevelEditor
 		class FComponentDetailsCustomization final : public IDetailCustomization
 		{
 		public:
-			auto CustomizeDetails(IDetailLayoutBuilder&) -> void override {}
+			auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override
+			{
+				if (Cast<DCameraComponent>(Builder.GetObject()))
+					Builder.EditCategory("Projection").AddProperty(Builder.GetProperty("ProjectionSettings"), {},
+						"Field of view FieldOfViewDegrees");
+			}
 
 			auto FinalizeDetails(FDetailLayoutBuilder& Builder) -> void override
 			{
@@ -255,7 +262,7 @@ namespace Durin::LevelEditor
 	{
 		if (!Actor) return;
 		DSceneComponent* Root = Actor->GetRootComponent();
-		if (Root && Root->GetCreationMethod() != EComponentCreationMethod::Generated)
+		if (IsAggregatedComponent(Root) && Actor->OwnsComponent(Root))
 		{
 			auto& TransformCategory = Builder.EditCategory("Transform");
 			TransformCategory.SetSortOrder(-100);

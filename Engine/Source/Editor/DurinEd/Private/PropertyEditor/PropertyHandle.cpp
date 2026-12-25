@@ -7,6 +7,7 @@
 #include "DObject/MathStructs.h"
 #include "DObject/Object.h"
 #include "DObject/Property.h"
+#include "DObject/SoftObjectPtr.h"
 #include "DObject/TransactionObjectReference.h"
 #include "Math/Color.h"
 #include "Math/Vector.h"
@@ -44,6 +45,14 @@ namespace Durin::PropertyEditor
 			if constexpr (std::is_same_v<TValue, float>) return Property->GetKind() == EPropertyGenFlags::Float;
 			if constexpr (std::is_same_v<TValue, double>) return Property->GetKind() == EPropertyGenFlags::Double;
 			if constexpr (std::is_same_v<TValue, bool>) return Property->GetKind() == EPropertyGenFlags::Bool;
+			if constexpr (std::is_same_v<TValue, FObjectKey>)
+				return Property->GetKind() == EPropertyGenFlags::Object && Property->GetReferencedClass();
+			if constexpr (std::is_same_v<TValue, FSoftObjectPath>)
+				return Property->GetKind() == EPropertyGenFlags::SoftObject && Property->GetReferencedClass()
+					&& static_cast<const FSoftObjectProperty*>(Property)->HasSoftValueAccessors();
+			if constexpr (std::is_same_v<TValue, FWeakObjectPtr>)
+				return Property->GetKind() == EPropertyGenFlags::WeakObject && Property->GetReferencedClass()
+					&& static_cast<const FWeakObjectProperty*>(Property)->HasWeakValueAccessors();
 			if constexpr (std::is_same_v<TValue, FPropertyEnumValue>)
 				return Property->GetKind() == EPropertyGenFlags::Enum && static_cast<const FEnumProperty*>(Property)->GetEnum();
 			if (Property->GetKind() != EPropertyGenFlags::Struct) return false;
@@ -63,8 +72,12 @@ namespace Durin::PropertyEditor
 
 		auto IsSupportedMember(const FProperty* Property) -> bool
 		{
+			if (MatchesValueType<FObjectKey>(Property))
+				return static_cast<const FObjectProperty*>(Property)->HasObjectValueWriter();
 			return MatchesValueType<int32>(Property) || MatchesValueType<float>(Property) || MatchesValueType<double>(Property)
-				|| MatchesValueType<bool>(Property) || MatchesValueType<FPropertyEnumValue>(Property) || MatchesValueType<FStructValue>(Property);
+				|| MatchesValueType<bool>(Property) || MatchesValueType<FPropertyEnumValue>(Property)
+				|| MatchesValueType<FSoftObjectPath>(Property) || MatchesValueType<FWeakObjectPtr>(Property)
+				|| MatchesValueType<FStructValue>(Property);
 		}
 
 		auto ResolveBoundPath(DObject* Owner, const FPropertyEditTarget& Target, FResolvedPropertyValue& OutValue) -> bool
@@ -96,6 +109,30 @@ namespace Durin::PropertyEditor
 			if (Field->GetEnum() != Value.Type || !Value.Type->FindValueRecordByValue(Value.Value))
 				return Reject(OutError, "Invalid enum choice.");
 			Field->SetValueFromUInt64(Leaf.Container, Value.Value, Leaf.ArrayIndex);
+		}
+		else if constexpr (std::is_same_v<TValue, FSoftObjectPath>)
+		{
+			auto* Reference = static_cast<const FSoftObjectProperty*>(Leaf.Property)->GetSoftObjectPtr(Leaf.Container, Leaf.ArrayIndex);
+			if (!Reference) return Reject(OutError, "The soft reference is unavailable.");
+			*Reference = Value;
+		}
+		else if constexpr (std::is_same_v<TValue, FWeakObjectPtr>)
+		{
+			auto* Reference = static_cast<const FWeakObjectProperty*>(Leaf.Property)->GetWeakObjectPtr(Leaf.Container, Leaf.ArrayIndex);
+			if (!Reference) return Reject(OutError, "The weak reference is unavailable.");
+			auto* Object = Value.Get();
+			if (!Value.GetKey().IsNull() && (!Object || !Object->IsA(Leaf.Property->GetReferencedClass())))
+				return Reject(OutError, "The weak target is no longer available or has an incompatible class.");
+			*Reference = Value;
+		}
+		else if constexpr (std::is_same_v<TValue, FObjectKey>)
+		{
+			const auto* Field = static_cast<const FObjectProperty*>(Leaf.Property);
+			auto* Object = Value.ResolveObjectPtr();
+			if (!Value.IsNull() && (!Object || !Object->IsA(Field->GetReferencedClass())))
+				return Reject(OutError, "The selected object is no longer available or has an incompatible class.");
+			if (!Field->HasObjectValueWriter()) return Reject(OutError, "The reference cannot be assigned.");
+			Field->SetObjectPropertyValue(Leaf.Container, Object, Leaf.ArrayIndex);
 		}
 		else *Leaf.Property->ContainerPtrToValuePtr<TValue>(Leaf.Container, Leaf.ArrayIndex) = Value;
 		if (const auto Validated = ValidatePropertyEditValue(
@@ -158,6 +195,21 @@ namespace Durin::PropertyEditor
 		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
 	}
 
+	auto FPropertyHandleBase::GetValue(FObjectKey& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+	}
+
+	auto FPropertyHandleBase::GetValue(FSoftObjectPath& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+	}
+
+	auto FPropertyHandleBase::GetValue(FWeakObjectPtr& OutValue) const -> FPropertyAccess::Result
+	{
+		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
+	}
+
 	auto FPropertyHandleBase::GetValue(FVector2& OutValue) const -> FPropertyAccess::Result
 	{
 		return ReadValue(OutValue) ? FPropertyAccess::Success : FPropertyAccess::Fail;
@@ -199,6 +251,23 @@ namespace Durin::PropertyEditor
 			const auto* Field = static_cast<const FEnumProperty*>(Resolved.Property);
 			OutValue = {Field->GetEnum(), Field->GetValueAsUInt64(Resolved.Container, Resolved.ArrayIndex)};
 		}
+		else if constexpr (std::is_same_v<TValue, FSoftObjectPath>)
+		{
+			const auto* Reference = static_cast<const FSoftObjectProperty*>(Resolved.Property)
+				->GetSoftObjectPtr(Resolved.Container, Resolved.ArrayIndex);
+			if (!Reference) return false;
+			OutValue = Reference->ToSoftObjectPath();
+		}
+		else if constexpr (std::is_same_v<TValue, FWeakObjectPtr>)
+		{
+			const auto* Reference = static_cast<const FWeakObjectProperty*>(Resolved.Property)
+				->GetWeakObjectPtr(Resolved.Container, Resolved.ArrayIndex);
+			if (!Reference) return false;
+			OutValue = *Reference;
+		}
+		else if constexpr (std::is_same_v<TValue, FObjectKey>)
+			OutValue = FObjectKey(static_cast<const FObjectProperty*>(Resolved.Property)->GetObjectPropertyValue(
+				Resolved.Container, Resolved.ArrayIndex));
 		else OutValue = *Resolved.Property->ContainerPtrToValuePtr<TValue>(Resolved.Container, Resolved.ArrayIndex);
 		return true;
 	}
@@ -268,6 +337,21 @@ namespace Durin::PropertyEditor
 	}
 
 	auto FPropertyHandleBase::SetValue(const FPropertyEnumValue& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
+	auto FPropertyHandleBase::SetValue(const FObjectKey& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
+	auto FPropertyHandleBase::SetValue(const FSoftObjectPath& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
+	{
+		return SetValueWithFlags(Value, Flags);
+	}
+
+	auto FPropertyHandleBase::SetValue(const FWeakObjectPtr& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
 	{
 		return SetValueWithFlags(Value, Flags);
 	}

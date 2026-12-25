@@ -1,4 +1,9 @@
 #include "Editor/PropertyViewTestSupport.h"
+#include "Editor/EditorTransactionTestSupport.h"
+#include "Engine/GameMapsSettings.h"
+#include "PropertyEditor/MObjectReference.h"
+#include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MControls.h"
 #include "PropertyEditor/PropertyView.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/Load.h"
@@ -10,6 +15,75 @@
 #include "NativePackageUnloadTestSupport.h"
 
 #include <gtest/gtest.h>
+
+TEST(FSoftObjectPropertyViewTests, RetainedPickerCommitsPathBeforeExplicitLoad)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	const auto Path = MakeSoftObjectPropertyViewPath("RetainedPickerAsset");
+	const auto Package = Path.GetPackagePath();
+	DObject* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package, Asset));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+	ASSERT_TRUE(UnloadPackage(Package));
+
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DGameMapsSettings> Settings(NewObject<DGameMapsSettings>());
+	auto Map = MakePropertyHandle(*Settings.Get(), "EditorStartupMap");
+	ASSERT_TRUE(Map->IsEditable());
+	EXPECT_EQ(Map->SetValue(Path), FPropertyAccess::Fail);
+	EXPECT_TRUE(Settings->EditorStartupMap.IsNull());
+	EXPECT_FALSE(History->CanUndo());
+	EXPECT_EQ(FindResidentPackage(Package), nullptr);
+	auto& Reflection = GetPropertyViewHostTestReflection();
+	TStrongObjectPtr<DPropertyViewHostTestObject> Owner(NewObject<DPropertyViewHostTestObject>());
+	FObjectPropertyEdit Binding(MakePropertyHandle(*Owner.Get(), "SoftValues", 0), *Reflection.SoftProperty);
+	ASSERT_TRUE(Binding.Read());
+	std::string Error;
+	auto Row = MObjectReference::Create("Soft", Reflection.SoftProperty->GetExpectedClass(), *Binding.Read(),
+		[&](FReferenceValue Next) { EXPECT_TRUE(Binding.Submit(Next, Error)) << Error; },
+		[&] { EXPECT_TRUE(Binding.Load(Error)) << Error; },
+		[](std::string Message) { ADD_FAILURE() << Message; });
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
+	ASSERT_TRUE(Root.SetContent(Row));
+	auto Refresh = [&] {
+		Row->Display(*Binding.Read());
+		Row->Refresh();
+		Root.Update();
+	};
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	Refresh();
+	const auto ValueButton = Root.GetFocus();
+	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
+	for (char Ch : std::string_view("RetainedPickerAsset"))
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_TRUE(std::dynamic_pointer_cast<MComboBox>(Root.GetFocus()));
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Enter));
+	Refresh();
+	ASSERT_EQ(Owner->SoftValues[0].ToSoftObjectPath(), Path);
+	ASSERT_EQ(FindResidentPackage(Package), nullptr);
+	ASSERT_TRUE(Binding.Read()->bCanLoad);
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	Refresh();
+	EXPECT_TRUE(Owner->SoftValues[0].IsValid());
+	EXPECT_EQ(Root.GetFocus(), ValueButton);
+	EXPECT_FALSE(Binding.Read()->bCanLoad);
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	Refresh();
+	ASSERT_TRUE(Owner->SoftValues[0].IsNull());
+	EXPECT_EQ(Root.GetFocus(), ValueButton);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Owner->SoftValues[0].ToSoftObjectPath(), Path);
+	ASSERT_TRUE(UnloadPackage(Package));
+	ASSERT_TRUE(Testing::RemoveAssetPackagesForTests(std::array{Package}));
+}
 
 TEST(FSoftObjectPropertyViewTests, SoftObjectStateInspectionDoesNotLoadUntilRequested)
 {

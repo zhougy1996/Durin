@@ -68,7 +68,7 @@ namespace Durin::AssetPicker
 			ImGui::EndTooltip();
 		}
 
-		struct FPickerPopup
+		struct FPickerSearch : ISearch
 		{
 			const DClass* RequiredClass = nullptr;
 			EAssetClassPolicy ClassPolicy = EAssetClassPolicy::Derived;
@@ -83,9 +83,13 @@ namespace Durin::AssetPicker
 			bool bFullRefresh = true;
 			std::unordered_set<FTopLevelAssetPath> PendingPaths;
 			FDelegateHandle QueryChanged;
-			ImGuiID EndFrameHook = 0;
-			ImGuiID ShutdownHook = 0;
-			int LastDrawnFrame = -1;
+			FPickerSearch()
+			{
+				QueryChanged = OnAssetQueryChanged().AddLambda([this](const FContentChangeBatch& Batch) { QueueChanges(Batch); });
+			}
+			~FPickerSearch() override { OnAssetQueryChanged().Remove(QueryChanged); }
+			auto Matches() const -> std::span<const FTopLevelAssetPath> override { return MatchingPaths; }
+			auto IsTruncated() const -> bool override { return bTruncated; }
 
 			void QueueChanges(const FContentChangeBatch& Batch)
 			{
@@ -109,9 +113,8 @@ namespace Durin::AssetPicker
 					&& (!AcceptsAsset || AcceptsAsset(Asset));
 			}
 
-			void Update(const FAssetPickerConfig& Config)
+			auto Update(const FAssetPickerConfig& Config, std::string_view Text) -> bool override
 			{
-				const std::string_view Text(Config.SearchText.data());
 				bool bResetSearch = Text != SearchText || Limit != Config.MaxSearchResults;
 				std::optional<FTopLevelAssetPath> FirstChangedMatch;
 				if (bFullRefresh || RequiredClass != Config.RequiredClass || AcceptsAsset != Config.AcceptsAsset
@@ -143,7 +146,7 @@ namespace Durin::AssetPicker
 							FirstChangedMatch = Path;
 					}
 				}
-				if (!bResetSearch && !FirstChangedMatch) return;
+				if (!bResetSearch && !FirstChangedMatch) return false;
 				SearchText = Text;
 				Limit = Config.MaxSearchResults;
 				if (bResetSearch) MatchingPaths.clear();
@@ -161,7 +164,15 @@ namespace Durin::AssetPicker
 					}
 					MatchingPaths.push_back(*Next);
 				}
+				return true;
 			}
+		};
+
+		struct FPickerPopup final : FPickerSearch
+		{
+			ImGuiID EndFrameHook = 0;
+			ImGuiID ShutdownHook = 0;
+			int LastDrawnFrame = -1;
 		};
 
 		// A host window can disappear without submitting its combo again.
@@ -171,7 +182,6 @@ namespace Durin::AssetPicker
 			if (Hook->Type == ImGuiContextHookType_EndFramePost && Popup->LastDrawnFrame == Context->FrameCount
 				&& std::ranges::any_of(Context->OpenPopupStack, [&](const ImGuiPopupData& Open) { return Open.PopupId == Hook->Owner; }))
 				return;
-			OnAssetQueryChanged().Remove(Popup->QueryChanged);
 			ImGui::RemoveContextHook(Context, Popup->EndFrameHook);
 			ImGui::RemoveContextHook(Context, Popup->ShutdownHook);
 			IM_DELETE(Popup);
@@ -186,7 +196,6 @@ namespace Durin::AssetPicker
 					return *static_cast<FPickerPopup*>(Hook.UserData);
 
 			auto* Popup = IM_NEW(FPickerPopup)();
-			Popup->QueryChanged = OnAssetQueryChanged().AddLambda([Popup](const FContentChangeBatch& Batch) { Popup->QueueChanges(Batch); });
 			ImGuiContextHook Hook;
 			Hook.Owner = PopupId;
 			Hook.UserData = Popup;
@@ -268,6 +277,22 @@ namespace Durin::AssetPicker
 				return std::string(ObjectPath.substr(0, AssetSeparator));
 		}
 		return std::string(ObjectPath);
+	}
+
+	auto CreateSearch() -> std::unique_ptr<ISearch>
+	{
+		return std::make_unique<FPickerSearch>();
+	}
+
+	auto LoadSelection(const FTopLevelAssetPath& Path, const FAssetPickerConfig& Config, std::string& Error) -> DObject*
+	{
+		std::optional<Durin::UnifiedError::FError> Failure;
+		auto* Object = LoadObject<DObject>(Path, nullptr, &Failure);
+		if (!Object) Error = Failure ? Failure->ToString() : "The selected asset could not be loaded.";
+		else if (!MatchesClass(Object->GetClass(), Config.RequiredClass, Config.ClassPolicy))
+			Error = "The loaded asset does not match the required class.";
+		else return Object;
+		return nullptr;
 	}
 
 	auto Draw(const FAssetPickerConfig& Config) -> FAssetPickerResult
@@ -352,7 +377,7 @@ namespace Durin::AssetPicker
 
 			auto& Search = GetOpenPicker();
 			Search.LastDrawnFrame = ImGui::GetFrameCount();
-			Search.Update(Config);
+			Search.Update(Config, Config.SearchText.data());
 			ImGuiListClipper Clipper;
 			const float ThumbnailSize = std::max(MonaImGui::ScaleUI(40.0f), ImGui::GetTextLineHeight() * 2.0f);
 			Clipper.Begin(static_cast<int>(Search.MatchingPaths.size()), ThumbnailSize + ImGui::GetStyle().ItemSpacing.y);
@@ -360,7 +385,6 @@ namespace Durin::AssetPicker
 			{
 				for (int Index = Clipper.DisplayStart; Index < Clipper.DisplayEnd; ++Index)
 				{
-					std::optional<Durin::UnifiedError::FError> LoadResultError;
 					const FTopLevelAssetPath& Path = Search.MatchingPaths[Index];
 					const std::string PathString = Path.ToString();
 					const bool bSelected = CurrentPath == PathString;
@@ -391,15 +415,7 @@ namespace Durin::AssetPicker
 						AssignPath(PathString);
 						continue;
 					}
-					DObject* LoadedAsset = nullptr;
-					const auto LoadResult = LoadObject<DObject>(Path, nullptr, &LoadResultError);
-					LoadedAsset = LoadResult;
-					if (!LoadResult || !LoadedAsset)
-					{
-						PickerResult.Error = LoadResultError ? LoadResultError->ToString() : "The selected asset could not be loaded.";
-						continue;
-					}
-					AssignObject(LoadedAsset);
+					if (auto* Loaded = LoadSelection(Path, Config, PickerResult.Error)) AssignObject(Loaded);
 				}
 			}
 			if (Search.MatchingPaths.empty()) ImGui::TextDisabled("No matching assets.");
@@ -454,19 +470,7 @@ namespace Durin::AssetPicker
 				if (bCompatible && Payload->IsDelivery())
 				{
 					if (bPathAssignment) AssignPath(DroppedPath.ToString());
-					else
-					{
-						std::optional<Durin::UnifiedError::FError> LoadResultError;
-						DObject* LoadedAsset = nullptr;
-						const auto LoadResult = LoadObject<DObject>(DroppedPath, nullptr, &LoadResultError);
-						LoadedAsset = LoadResult;
-						if (!LoadResult || !LoadedAsset)
-							PickerResult.Error = LoadResultError ? LoadResultError->ToString()
-								: "The dropped asset could not be loaded.";
-						else if (!MatchesClass(LoadedAsset->GetClass(), Config.RequiredClass, Config.ClassPolicy))
-							PickerResult.Error = "The loaded asset does not match the required class.";
-						else AssignObject(LoadedAsset);
-					}
+					else if (auto* Loaded = LoadSelection(DroppedPath, Config, PickerResult.Error)) AssignObject(Loaded);
 				}
 			}
 			ImGui::EndDragDropTarget();

@@ -30,6 +30,9 @@ namespace Durin::PropertyEditor
 		auto GetValue(double& OutValue) const -> FPropertyAccess::Result override;
 		auto GetValue(bool& OutValue) const -> FPropertyAccess::Result override;
 		auto GetValue(FPropertyEnumValue& OutValue) const -> FPropertyAccess::Result override;
+		auto GetValue(FObjectKey& OutValue) const -> FPropertyAccess::Result override;
+		auto GetValue(FSoftObjectPath& OutValue) const -> FPropertyAccess::Result override;
+		auto GetValue(FWeakObjectPtr& OutValue) const -> FPropertyAccess::Result override;
 		auto GetValue(FVector2& OutValue) const -> FPropertyAccess::Result override;
 		auto GetValue(FVector3& OutValue) const -> FPropertyAccess::Result override;
 		auto GetValue(FVector4& OutValue) const -> FPropertyAccess::Result override;
@@ -39,6 +42,9 @@ namespace Durin::PropertyEditor
 		auto SetValue(const double& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
 		auto SetValue(const bool& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
 		auto SetValue(const FPropertyEnumValue& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
+		auto SetValue(const FObjectKey& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
+		auto SetValue(const FSoftObjectPath& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
+		auto SetValue(const FWeakObjectPtr& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
 		auto SetValue(const FVector2& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
 		auto SetValue(const FVector3& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
 		auto SetValue(const FVector4& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;

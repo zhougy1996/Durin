@@ -23,6 +23,6 @@ namespace Durin::PropertyEditor
 		std::shared_ptr<IPropertyHandle> Member;
 	};
 
-	DURINED_API auto BuildCustomComponentRows(DSceneComponent& Component) -> std::vector<FRetainedPropertyRow>;
+	DURINED_API auto BuildCustomComponentRows(DSceneComponent& Component, const FProperty* Member = nullptr) -> std::vector<FRetainedPropertyRow>;
 	DURINED_API auto BuildComponentPropertyRows(DSceneComponent& Component) -> std::vector<FRetainedPropertyRow>;
 }

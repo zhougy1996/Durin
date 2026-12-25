@@ -243,13 +243,13 @@ TEST(FReflectedPropertyEditSessionTests, ComponentRowsDescribeBoundLeavesWithout
 		EXPECT_EQ(Binding->Read(), I == 3 ? Camera->GetFieldOfViewDegrees() : double(I + 1));
 		EXPECT_NEAR(Params.Step, 0.1, 1.e-7);
 		if (I == 3) break;
-		EXPECT_EQ(Row.Group, Rows.front().Group);
+		EXPECT_EQ(Row.GroupPath(), Rows.front().GroupPath());
 		EXPECT_EQ(Params.Precision, 3);
 		EXPECT_TRUE(Params.Units.empty());
 		EXPECT_FALSE(Params.Minimum || Params.Maximum);
 	}
 	const auto Fov = std::get<std::shared_ptr<FNumericPropertyEdit>>(Rows.back().Binding)->GetParameters();
-	EXPECT_NE(Rows.back().Group, Rows.front().Group);
+	EXPECT_NE(Rows.back().GroupPath(), Rows.front().GroupPath());
 	EXPECT_EQ(Fov.Precision, 1);
 	EXPECT_EQ(Fov.Units, "deg");
 	EXPECT_EQ(Fov.Minimum, 1);
