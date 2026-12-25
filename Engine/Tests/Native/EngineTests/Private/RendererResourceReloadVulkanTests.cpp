@@ -17,6 +17,9 @@
 #include "Renderers/RendererRDGAllocator.h"
 #include <vulkan/vulkan.hpp>
 #include "VulkanRHIPrivate.h"
+#include "VulkanDevice.h"
+#include "VulkanDynamicRHI.h"
+#include "VulkanSubmission.h"
 
 #include "Console/ConsoleCommand.h"
 #include "CoreGlobals.h"
@@ -171,13 +174,14 @@ float4 FragmentMain() : SV_Target
 					Graph.Execute(Commands, &Allocator);
 					return std::pair{Graph.Capture().Resources[0].PhysicalAllocationId, FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph).back()};
 				};
-				// FlushRHIThread finishes CPU replay. The Vulkan submission thread
-				// can still be publishing the exact point, even for a zero GPU timeout.
-				auto SubmitAndWait = [&](const FRHIGPUSyncPointRef& Point, uint64 Timeout) {
-					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-					const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-					while (Point.GetState() == ERHIGPUSubmissionState::Pending && std::chrono::steady_clock::now() < Deadline)
-						std::this_thread::yield();
+				// Exact waits cannot advance a Pending point. Drain driver submission, not GPU execution.
+				const auto SubmitAndWait = [&](const FRHIGPUSyncPointRef& Point, uint64 Timeout) {
+					auto& Executor = Commands.GetExecutor();
+					Executor.SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
+					Executor.ExecuteSynchronousOperation(false, [] {
+						using namespace VulkanRHI;
+						GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetSubmissionCoordinator().DrainSubmissions();
+					});
 					return GDynamicRHI->RHIWaitForCompletion(Point, Timeout);
 				};
 				const auto First = Record();
