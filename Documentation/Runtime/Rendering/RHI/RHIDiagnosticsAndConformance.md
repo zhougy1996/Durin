@@ -6,7 +6,7 @@ and diagnostic shutdown ownership.
 
 Modules: RHI, VulkanRHI, MetalRHI, RenderCore, ApplicationCore
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-27
 
 ## Portable RHI validation
 
@@ -174,17 +174,25 @@ either extension, ordinary duration queries remain available. See the
 [Vulkan timestamp query rules](https://docs.vulkan.org/spec/latest/chapters/queries.html#queries-timestamps)
 and the [RDG measurement protocol](../../../Development/Build/RenderingPerformanceBaseline.md#rdg-async-compute).
 
-Metal grows shared buffers of 256 interval pairs when existing slots are live. Queries retain their pool
-and slots, including across backend shutdown. Begin/end use timestamp attachments
-at the start of short nonempty blit encoders outside render passes, allowing intervals to span logical submissions on the
-single ordered graphics queue. Native completion resolves the end sample before
-publishing its submission's completion. Unsubmitted cancellation and native
-failure invalidate affected intervals. Successful intervals may be recorded
-again; pending queries cannot be reused. On admitted Apple GPUs, counter ticks
-use `mach_absolute_time`; conversion uses `mach_timebase_info` to produce
-nanoseconds. Supported query creation succeeds or terminates on native failure;
-capability checks occur before creation, and result readiness remains asynchronous. Timing results do not
-replace completion markers for renderer update admission or resource retirement.
+Metal grows shared buffers of 256 interval pairs. Queries retain their
+slots through backend shutdown. Markers use the start of a nonempty blit
+encoder outside a render pass. On the admitted Apple GPU path, resolved
+counter timestamps are host nanoseconds. The published period is 1 ns.
+Do not apply the CPU Mach timebase to these values.
+
+A blit can finish while earlier graphics work is still running. For each
+recording, take the earliest start and latest end across the marker pair
+and the native GPU times of fully enclosed command buffers, including
+standalone markers. Convert command buffer seconds to nanoseconds once.
+Keep marker boundaries for a buffer containing work outside the interval.
+The span includes gaps and counts overlapping work once.
+
+Completion handlers contribute to the recording before retiring their
+submission. Publish the result only after all contributions arrive.
+Cancellation or native failure invalidates the interval. The query keeps
+no command buffer alive and inserts no GPU wait. Pending queries cannot be
+reused. Timing results do not replace completion markers for renderer
+update admission or resource retirement.
 
 ## Aggregate Snapshot and Reset
 

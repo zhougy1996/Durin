@@ -39,8 +39,8 @@ namespace Durin
 	{
 		struct FTimingSample
 		{
-			TRefCountPtr<FMetalGPUTimingQuery> Query;
-			bool bEnd = false;
+			std::shared_ptr<FMetalTimingInterval> Interval;
+			bool bWholeBuffer = false;
 		};
 		struct FReadback
 		{
@@ -110,5 +110,5 @@ namespace Durin
 	// Native completion status is an input so failure handling can be tested safely.
 	auto CompleteMetalSubmission(FMetalSubmissionState& State,
 		const FRHIGPUSyncPointRef& Producer, FMetalSubmissionOwners& Owners,
-		MTL::CommandBufferStatus Status) -> void;
+		MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed = nullptr) -> void;
 }

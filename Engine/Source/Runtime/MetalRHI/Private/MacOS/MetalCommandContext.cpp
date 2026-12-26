@@ -51,7 +51,7 @@ namespace Durin
 			{
 				if (Submission.Producer.GetState() != ERHIGPUSubmissionState::Pending) continue;
 				for (const auto& Readback : Submission.Readbacks) Readback.Request->Abandon();
-				for (const auto& Sample : Submission.TimingSamples) Sample.Query->Invalidate();
+				for (const auto& Sample : Submission.TimingSamples) Sample.Interval->Complete(false);
 				State.Timeline->Cancel(Submission.Producer);
 			}
 		}
@@ -115,8 +115,7 @@ namespace Durin
 						"Metal GPU signal must be live and unassigned.");
 					Active->Producer = Signal;
 				}
-				Pending.push_back(std::move(*Active));
-				Active.reset();
+				QueueActiveSubmission();
 			}
 			auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override
 			{
@@ -155,14 +154,14 @@ namespace Durin
 				auto* Timing = dynamic_cast<FMetalGPUTimingQuery*>(Query);
 				requiref(Timing && State && Timing->Pool == State->TimingPool && !RenderEncoder,
 					"Metal timing requires a live device query outside a render pass.");
-				OpenTimingQueries.emplace_back(Timing);
+				OpenTimingQueries.push_back(std::make_shared<FMetalTimingInterval>(Timing));
 				RecordTimingSample(*Timing, false);
 			}
 			auto RHIEndGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void override
 			{
 				CheckRHIExecutionThread();
 				auto* Timing = dynamic_cast<FMetalGPUTimingQuery*>(Query);
-				requiref(Timing && !OpenTimingQueries.empty() && OpenTimingQueries.back() == Timing,
+				requiref(Timing && !OpenTimingQueries.empty() && OpenTimingQueries.back()->Query == Timing,
 					"Metal timing intervals must end in nesting order.");
 				require(Timing->CommitRecording());
 				RecordTimingSample(*Timing, true);
@@ -314,8 +313,7 @@ namespace Durin
 					Active->Producer = State->Timeline->CreateSyncPoint();
 					requiref(Active->Producer,
 						"Metal implicit render submission could not reserve its queue.");
-					Pending.push_back(std::move(*Active));
-					Active.reset();
+					QueueActiveSubmission();
 					bImplicitRenderSubmission = false;
 				}
 			}
@@ -669,8 +667,7 @@ namespace Durin
 					Active->Producer = State->Timeline->CreateSyncPoint();
 					requiref(Active->Producer,
 						"Metal implicit buffer upload could not reserve its queue.");
-					Pending.push_back(std::move(*Active));
-					Active.reset();
+					QueueActiveSubmission();
 				}
 			}
 			auto RHIInitializeTexture(FRHITexture* Texture) -> void override
@@ -1201,6 +1198,21 @@ namespace Durin
 				Command->commit();
 			}
 
+			auto QueueActiveSubmission() -> void
+			{
+				for (const auto& Interval : OpenTimingQueries)
+				{
+					// A marker inside this buffer already defines a partial boundary.
+					if (std::ranges::any_of(Active->TimingSamples, [&](const auto& Sample) {
+						return Sample.Interval == Interval;
+					})) continue;
+					Interval->AddSubmission();
+					Active->TimingSamples.push_back({Interval, true});
+				}
+				Pending.push_back(std::move(*Active));
+				Active.reset();
+			}
+
 			auto RecordTimingSample(FMetalGPUTimingQuery& Query, bool bEnd) -> void
 			{
 				const FMetalAutoreleasePool Pool;
@@ -1223,14 +1235,14 @@ namespace Durin
 				// Metal elides empty encoders, including their timestamp attachments.
 				Encoder->fillBuffer(Query.Pool->Marker.get(), NS::Range::Make(0, 4), bEnd ? 1 : 0);
 				Encoder->endEncoding();
-				Active->TimingSamples.push_back({TRefCountPtr<FMetalGPUTimingQuery>(&Query), bEnd});
+				if (!bEnd) OpenTimingQueries.back()->AddSubmission();
+				Active->TimingSamples.push_back({OpenTimingQueries.back(), bStandalone});
 				if (bStandalone)
 				{
 					std::lock_guard Lock(State->Mutex);
 					Active->Producer = State->Timeline->CreateSyncPoint();
 					require(Active->Producer);
-					Pending.push_back(std::move(*Active));
-					Active.reset();
+					QueueActiveSubmission();
 				}
 			}
 			struct FBufferBinding
@@ -1333,8 +1345,8 @@ namespace Durin
 					for (const auto& Readback : Active->Readbacks)
 						Readback.Request->Abandon();
 				if (Active)
-					for (const auto& Sample : Active->TimingSamples) Sample.Query->Invalidate();
-				for (const auto& Query : OpenTimingQueries) Query->Invalidate();
+					for (const auto& Sample : Active->TimingSamples) Sample.Interval->Complete(false);
+				for (const auto& Interval : OpenTimingQueries) Interval->Complete(false);
 				OpenTimingQueries.clear();
 				Active.reset();
 				bImplicitRenderSubmission = false;
@@ -1374,7 +1386,7 @@ namespace Durin
 			FMetalParameterState ComputeParameters;
 			FBoundBufferAllocations ComputeBufferAllocations;
 			std::vector<FMetalPendingSubmission> Pending;
-			std::vector<TRefCountPtr<FMetalGPUTimingQuery>> OpenTimingQueries;
+			std::vector<std::shared_ptr<FMetalTimingInterval>> OpenTimingQueries;
 		};
 
 	}
@@ -1405,7 +1417,7 @@ namespace Durin
 					std::move(static_cast<FMetalSubmissionOwners&>(Submission)));
 				Submission.Command->addCompletedHandler(MTL::HandlerFunction(
 					[SharedState, Producer, Owners](MTL::CommandBuffer* Completed) {
-					CompleteMetalSubmission(*SharedState, Producer, *Owners, Completed->status());
+					CompleteMetalSubmission(*SharedState, Producer, *Owners, Completed->status(), Completed);
 				}));
 				++PendingCallbacks;
 				{

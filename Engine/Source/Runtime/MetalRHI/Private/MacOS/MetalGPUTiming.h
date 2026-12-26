@@ -13,7 +13,6 @@ namespace Durin
 		static constexpr uint32 Capacity = 256;
 		NS::SharedPtr<MTL::CounterSampleBuffer> Buffer;
 		NS::SharedPtr<MTL::Buffer> Marker;
-		double NanosecondsPerTick = 0;
 		std::mutex Mutex;
 		std::array<bool, Capacity> Used{};
 		std::shared_ptr<FMetalGPUTimingPool> Next;
@@ -36,7 +35,7 @@ namespace Durin
 			Pool->Used[Slot] = false;
 		}
 		auto Invalidate() -> void { PublishInvalid(); }
-		auto Resolve() -> void
+		auto Resolve(uint64 FirstStart, uint64 LastEnd) -> void
 		{
 			const FMetalAutoreleasePool AutoreleasePool;
 			if (GetResult().State != ERHIGPUTimingResultState::Pending) return;
@@ -50,14 +49,52 @@ namespace Durin
 				|| Samples[1].timestamp == MTL::CounterErrorValue
 				|| Samples[1].timestamp < Samples[0].timestamp)
 				return PublishInvalid();
-			const long double Duration = (Samples[1].timestamp - Samples[0].timestamp)
-				* static_cast<long double>(Pool->NanosecondsPerTick);
-			if (!std::isfinite(Duration)
-				|| Duration >= static_cast<long double>(std::numeric_limits<uint64>::max()))
-				return PublishInvalid();
-			PublishReady(static_cast<uint64>(std::round(Duration)));
+			const uint64 Start = std::min<uint64>(FirstStart, Samples[0].timestamp);
+			const uint64 End = std::max<uint64>(LastEnd, Samples[1].timestamp);
+			PublishReady(End - Start);
 		}
 		std::shared_ptr<FMetalGPUTimingPool> Pool;
 		uint32 Slot;
+	};
+
+	// A trailing blit can execute before earlier graphics work finishes. Include
+	// the span of every fully enclosed command buffer without inserting a GPU wait.
+	struct FMetalTimingInterval
+	{
+		explicit FMetalTimingInterval(FMetalGPUTimingQuery* InQuery) : Query(InQuery) {}
+
+		auto AddSubmission() -> void
+		{
+			std::lock_guard Lock(Mutex);
+			++Pending;
+		}
+
+		auto Complete(bool bSuccess, MTL::CommandBuffer* WholeBuffer = nullptr) -> void
+		{
+			std::lock_guard Lock(Mutex);
+			bFailed |= !bSuccess;
+			if (bSuccess && WholeBuffer)
+			{
+				const double Start = WholeBuffer->GPUStartTime();
+				const double End = WholeBuffer->GPUEndTime();
+				if (Start > 0 && End >= Start && End < double(std::numeric_limits<int64>::max()) / 1.e9)
+				{
+					FirstStart = std::min(FirstStart, uint64(std::llround(Start * 1.e9)));
+					LastEnd = std::max(LastEnd, uint64(std::llround(End * 1.e9)));
+				}
+			}
+			if (--Pending != 0) return;
+			if (bFailed) Query->Invalidate();
+			else Query->Resolve(FirstStart, LastEnd);
+		}
+
+		TRefCountPtr<FMetalGPUTimingQuery> Query;
+	private:
+		// Reserve the end marker up front so an early completion cannot publish.
+		uint32 Pending = 1;
+		std::mutex Mutex;
+		uint64 FirstStart = std::numeric_limits<uint64>::max();
+		uint64 LastEnd = 0;
+		bool bFailed = false;
 	};
 }

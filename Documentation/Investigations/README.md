@@ -1,5 +1,7 @@
 # Engineering Investigations
 
+- [Graybox directional shadow ripples](GrayboxDirectionalShadowRipples.md) —
+  floor banding on Metal and MoltenVK varies with cascade resolution.
 - [Native test selection and granularity](NativeTestSelectionAndGranularity.md) —
   serialized GPU targets still dominate
   the projected cost of recent RHI verification sets.

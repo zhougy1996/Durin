@@ -15,7 +15,6 @@
 #include "MetalViewport.h"
 #include "MetalResourceDescriptors.h"
 #include "MetalResourceState.h"
-#include <mach/mach_time.h>
 #include "RHICommandList.h"
 #include "RHIThread.h"
 #include "CoreGlobals.h"
@@ -193,17 +192,13 @@ namespace Durin
 						NS::Error* Error = nullptr;
 						auto Buffer = NS::TransferPtr(Device->newCounterSampleBuffer(Desc.get(), &Error));
 						auto Marker = NS::TransferPtr(Device->newBuffer(4, MTL::ResourceStorageModeShared));
-						mach_timebase_info_data_t Timebase{};
 						if (!Buffer || !Marker) RHITerminateOnFailure("Metal timestamp pool", "native allocation failed");
-						if (mach_timebase_info(&Timebase) != KERN_SUCCESS || !Timebase.denom)
-							RHITerminateOnFailure("Metal timestamps", "invalid timebase");
 						State->TimingPool = std::make_shared<FMetalGPUTimingPool>();
 						State->TimingPool->Buffer = std::move(Buffer);
 						State->TimingPool->Marker = std::move(Marker);
-						// The admitted Apple GPUs use the mach_absolute_time clock for counters.
-						State->TimingPool->NanosecondsPerTick = double(Timebase.numer) / Timebase.denom;
 						Supported.bSupportsGPUTimestamps = true;
-						Supported.GPUTimestampNanosecondsPerTick = State->TimingPool->NanosecondsPerTick;
+						// Resolved Apple GPU counter timestamps are already in nanoseconds.
+						Supported.GPUTimestampNanosecondsPerTick = 1.0;
 						break;
 					}
 				}
@@ -245,7 +240,6 @@ namespace Durin
 						Next->Marker = NS::TransferPtr(Device->newBuffer(4, MTL::ResourceStorageModeShared));
 						if (!Next->Buffer || !Next->Marker)
 							RHITerminateOnFailure("Metal timestamp pool growth", "native allocation failed");
-						Next->NanosecondsPerTick = Pool->NanosecondsPerTick;
 						Pool->Next = std::move(Next);
 					}
 					auto Next = Pool->Next;

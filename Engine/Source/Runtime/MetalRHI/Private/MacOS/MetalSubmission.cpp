@@ -4,7 +4,7 @@ namespace Durin
 {
 	auto CompleteMetalSubmission(FMetalSubmissionState& State,
 		const FRHIGPUSyncPointRef& Producer, FMetalSubmissionOwners& Owners,
-		MTL::CommandBufferStatus Status) -> void
+		MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed) -> void
 	{
 		const FMetalAutoreleasePool Pool;
 		for (auto& Readback : Owners.Readbacks)
@@ -21,8 +21,8 @@ namespace Durin
 		}
 		for (const auto& Sample : Owners.TimingSamples)
 		{
-			if (Status != MTL::CommandBufferStatusCompleted) Sample.Query->Invalidate();
-			else if (Sample.bEnd) Sample.Query->Resolve();
+			Sample.Interval->Complete(Status == MTL::CommandBufferStatusCompleted,
+				Sample.bWholeBuffer ? Completed : nullptr);
 		}
 		// Release GPU dependencies before publishing completion/allowing shutdown to return.
 		Owners.Release();

@@ -2,7 +2,7 @@
 
 Summary: Qualify Durin's shared rendering workloads on native macOS Metal and Vulkan, migrate restrictive RHI contracts, and measure Metal memory and scheduling improvements.
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 Status: Active
 Completed:
@@ -17,8 +17,25 @@ matched across Metal and MoltenVK in the Debug Editor baseline. The
 [far-origin fix](#far-origin-water-detail) restores coverage and normal phase
 in cooked Metal Game. [Release shader measurements](#metal-reassociation-cost)
 support keeping the current policy pending a quiet full-frame comparison.
-Next finish the workload matrix. Native Win64 Vulkan, standalone presentation
-and authoritative performance and memory budgets remain open.
+The [workload matrix](#workload-capability-matrix) records all six workloads.
+[Graybox](#graybox-rendering-baseline) matched within one code on the Mac.
+Its visibility query had no candidates. [Shadow ripples](../Investigations/GrayboxDirectionalShadowRipples.md)
+remain open. The [M4 Release baseline](#release-graybox-baseline) sets
+1080p offscreen time and memory limits using native command buffer times.
+[Metal view timing](#metal-view-timing) now includes overlapping graphics work.
+The [cooked Water baseline](#release-cooked-water-baseline) passed memory
+and median limits. GPU p95 exceeded 2 ms in the first check and passed
+on repeat. [GPU performance states](#cooked-water-gpu-performance-states)
+explain the reproduced swings. Keep 30 warm-up frames and leave the
+2 ms gate open.
+[Standalone Water](#standalone-water-presentation) passed the M4
+2560×1440 source Game presentation and GPU checks with cooked content.
+[Standalone Metal allocations](#standalone-water-memory) stayed within
+360 MiB including startup and 328 MiB during play. Exact physical GPU
+residency, native Win64 Vulkan, Editor presentation and staged Game
+delivery remain open. The [Mac feature checks](#mac-feature-checks-and-water-repeat)
+passed their semantic oracles. Desktop activity limits timing to diagnostics.
+The Water repeat still straddled the original 2 ms p95 limit.
 
 Historical source baseline `5e6558a69`, Apple M4, macOS arm64 Debug Editor.
 At that revision the Water change was exercised on the working tree with the
@@ -149,14 +166,29 @@ reproducible failure inventory before changing shared behavior.
   and decoded normals over the full frame at two whole-period translations.
 - [x] Measure the effect of disabling Metal reassociation on non-Water
   workloads and review whether to narrow the policy.
-- [ ] Complete the C1–C9 matrix for each workload. Define formats, usages,
-  shader inputs and first failing operation. Classify each cell as required,
+- [x] Complete the [C1–C9 matrix](#workload-capability-matrix) for each workload.
+  Define formats, usages, shader inputs and first failing operation. Classify each cell as required,
   device-dependent with fallback, explicitly unsupported, or unverified.
   Name the evidence for each.
+- [x] Correct [Metal view timing](#metal-view-timing) and compare both replay modes against native GPU spans.
+- [x] Set and independently recheck [Release Graybox budgets](#release-graybox-baseline)
+  for render CPU, native GPU, serialized elapsed time and memory on M4.
+- [x] Establish [Release cooked Water budgets](#release-cooked-water-baseline)
+  on M4 with independent checks and unchanged image oracles.
+- [x] Trace [cooked Water GPU performance states](#cooked-water-gpu-performance-states)
+  and compare fixed warm-up lengths with equal sample counts.
+- [x] Measure [standalone Water presentation](#standalone-water-presentation)
+  and check the M4 sustained view and presentation budgets independently.
+- [x] Establish [standalone Water memory](#standalone-water-memory)
+  budgets for in-flight allocations and process peaks on M4.
+- [x] Record [Mac feature checks and Water repeat](#mac-feature-checks-and-water-repeat)
+  with matching output oracles and separate timing qualification status.
+- [ ] Demonstrate repeatable cooked Water GPU p95 at the original 2 ms
+  limit before accepting the timing gate.
 - [ ] Pin device, OS, SDK, driver, shader profile, backend, validation mode,
   replay mode, asset revision, camera, resolution, time and image tolerances.
-  Set numerical performance and memory budgets from repeated baseline runs
-  before tuning. Record the rationale for any device-dependent exclusion.
+  Set budgets for the remaining workloads from repeated runs before tuning.
+  Record the rationale for any device-dependent exclusion.
 - [ ] Establish the baseline using MetalRHIHeadlessTests, MetalBindingPlanTests,
   MetalSceneQualificationTests and matching native Win64 Vulkan cases. Record
   failures separately from unavailable hardware and check actual map and plugin
@@ -164,6 +196,108 @@ reproducible failure inventory before changing shared behavior.
 - [ ] Exit when each required cell has an owner, a reproducer, a comparison
   oracle and an acceptance threshold. Carry unresolved platform access as a
   visible gate. Freeze independent rows even if another owner is blocked.
+
+#### Workload capability matrix
+
+This inventory classifies the six [reference workloads](#goal) on M4 Metal.
+Water Editor uses the shared surface and zone fixtures. Cooked Game uses the
+actual WaterBodiesDemo map. Picking covers the renderer hit map. The Editor
+selection service remains open. See the separate [source Game check](#standalone-water-presentation).
+
+- **R** requires the named path and its row's oracle. **F** allows a
+  device-dependent optimization only with the stated fallback.
+- **X** records an explicit implementation rejection of the named variant.
+  A workload can render without using that variant. **U** means the stated
+  operation lacks evidence. No native Win64 result is inferred from a Mac
+  run. All native Win64 cells await independent qualification.
+- Use the row links and boundary notes for reproducers and first failures.
+  Shared policy evidence applies at the indicated boundary. A successful
+  draw alone does not establish that an optional path ran.
+
+| Contract and owner | Graybox | Water Editor | Sky lighting | GPU culling | Picking | Cooked Game |
+| --- | --- | --- | --- | --- | --- | --- |
+| [C1 creation](#stage-0-evidence) · RHI | R atlas | R depth snapshot | R cube | R draw buffers | R ID and depth | R wet targets |
+| [C2 limits](#stage-0-evidence) · MetalRHI | R sampled D32 | R sampled R32_FLOAT | R 128² cube | R 64 instances per group | R 640×360 | R 257² capture |
+| [C3 views](#c3c8-baseline) · RHI and Renderer | R depth SRV and volume sampling | R 2D SRVs | R cube SRV and face UAV | R structured views | R 2D attachments | R depth and detail SRVs |
+| [C4 formatted SRV/UAV](#c3c8-baseline) · ShaderBuild and MetalRHI | X | X | X | X | X | X |
+| [C5 graphics](#c3c8-baseline) · MetalRHI | R D32 cascades | R color and depth | R face targets | R GBuffer and depth | R RG32_UINT and D32 | R wet color and depth |
+| [C6 PSO compatibility](#c3c8-baseline) · RHI | R cascade reuse | R snapshot outputs | R face rendering | R direct and indirect | R integer output | R cooked layouts |
+| [C7 queues](#c3c8-baseline) · RenderCore | F serial cloud work | F serial | F serial filtering | F serial visibility | R graphics and copy | F serial |
+| [C8 allocation](#c3c8-baseline) · Renderer and RHI | F independent | F independent | F independent | F independent | R separate targets | F independent |
+| [C9 observations](#graybox-rendering-baseline) · Renderer, World and Water | R pixels and fallback, U counts | R surface and zone | R energy and SH9 | R counts and bytes | R IDs, U Editor selection | R wet and far probes, U launch |
+
+**Resource and failure boundaries.** For C1–C3 the Renderer must reject
+unsupported optional descriptors before RDG allocation. Ordinary creation
+is terminal on failure. Use the exact query and negative tests in
+[Stage 0 evidence](#stage-0-evidence). For C5–C6 all required targets here
+are single-sample. Multiple-mip D32 fails Metal admission, layered storage
+fails shared view validation and Metal rejects D24S8, D32S8 and the tested
+multisample targets. A PSO mismatch on format, depth access, resolve or
+sample count must fail compatibility. Clear versus Load must remain legal.
+The [C3–C8 tests](#c3c8-baseline) also isolate these boundaries independently
+of map content.
+
+- **Graybox and picking.** The shadow receiver samples a D32 atlas through
+  `Texture2D<float>` and a comparison sampler. Clouds consume sampled 3D
+  density. Hit proxies write an ID and distance bits to RG32_UINT against
+  D32. Check the [captured IDs and feature controls](#graybox-rendering-baseline).
+  The ID comparison covers only the first word. The independent authored
+  scissor test checks both words.
+- **Water and cooked data.** The [Water captures](#water-rendering-baseline)
+  require the snapshot SRVs listed under C2, including explicit loads of
+  R32_FLOAT. Missing Water content first breaks dependency resolution.
+  The historical Metal allocation failure was at the depth snapshot. With
+  that fixed, the first cooked numerical failure was detail phase after
+  translation. Retain the [full-frame coverage and normal oracle](#far-origin-water-detail).
+- **Sky and visibility.** `SkyLighting.slang` reads `TextureCube<float4>` and
+  writes `RWTexture2D<float4>` on RGBA16_FLOAT faces. Use the C3 energy and
+  SH9 limits. `InstanceCulling.slang` reads structured items, batches, views
+  and scene rows, then writes structured visible IDs and raw indirect
+  arguments. Require exact attachments and counts in the grouped fixture.
+  No workload requires a formatted buffer. C4 fails first when ShaderBuild checks
+  reflected texel roles before MSL translation, independently of these structured and raw
+  bindings. The direct view guard is a separate negative test.
+- **Execution and storage.** C7 falls back at queue selection because both
+  Metal roles map to queue zero. C8 falls back before alias creation because
+  the allocator lacks backend support. Require serial completion in order,
+  zero physical alias barriers and unchanged pixels in the respective
+  [queue, allocator and scene tests](#c3c8-baseline). Independent overlap
+  and heap savings remain unverified across workloads.
+
+#### Graybox rendering baseline
+
+On 2026-12-26 the temporary `FMetalGrayboxQualificationTests.AuthoredArena`
+probe used the runtime and assets of `6ea17764b` with the M4 Debug Editor
+environment in [Stage 0 evidence](#stage-0-evidence). The local harness and
+receipts remain under `Build/Graybox/` (`temporary.cpp`, `*-details.log`,
+XML, raw frames and PNG previews). The temporary target was removed after capture. Recreate it by mounting Engine and Sandbox content, loading
+`/Game/Levels/GrayboxStage15.GrayboxStage15` (map blob `cd7e4d274`),
+waiting for compiled assets and published sky lighting, then rendering an
+offscreen view family after warmup. Use zero tick delta, no temporal view
+state, eye (−12, −7, 31), aim (0, 0, 1.5), 60° perspective, near/far
+0.1/500000, 640×360 SRGBA8_UNORM with CPU readback, default FXAA and EV 0.
+
+Metal threaded with validation on and inline with validation off matched
+byte for byte across captures. Threaded MoltenVK with validation on
+(API 1.3.334, driver 0x28a1) differed on five lit pixels by at most one
+code per channel. Use exact replay and ID equality, and at most one code
+per channel for this same-host lit comparison only. Count a changed RGB
+pixel below when any channel changes by more than two codes.
+
+| Control | Required observation and M4 result |
+| --- | --- |
+| Directional shadows | Three cascade passes and a visible floor shadow. Disabling shadows changed 10,374 floor pixels. Track [floor ripples](../Investigations/GrayboxDirectionalShadowRipples.md) separately. |
+| StudioSkyLight | Zero intensity changed all 31,167 floor pixels. Center RGB fell from (89, 100, 122) to (55, 55, 55). Background at (10, 10) stayed (144, 170, 202). |
+| Post processing | `Scene.PostProcess` ran. Disabling FXAA changed 4,418 pixels. EV +1 brightened the center to (137, 149, 171). |
+| Picking | Assign IDs 1–5 to floor, east, north, south and west. Require identical maps, a floor center and zero background at (10, 10). Counts were 31,167, 4,431, 4,172, 2,188 and 1,946 respectively, plus 186,496 background pixels. |
+| Culling | Repeat, GPU culling disabled and indirect draws disabled each reproduced the lit bytes exactly. The enabled view had one local direct submission and zero indirect submissions. The [statistics observer](../../Engine/Source/Runtime/Renderer/Private/Renderers/MeshDrawCommandStats.h) cancels an empty candidate readback. No Graybox visibility count was measured. |
+
+For actual GPU work, `GPUCullingPreservesAttachmentsCountsAndFallback`
+passed all four Metal/MoltenVK and inline/threaded combinations with validation
+on and off (`Build/Graybox/counts{,-off}.xml`). Each 64-instance group
+retained exact visible and culled counts, including 0, 32 and 64 visible.
+Keep the Stage 4 map gate open until an eligible view demonstrates indirect
+work or the workload requirement is explicitly revised.
 
 #### Stage 0 evidence
 
@@ -208,8 +342,8 @@ The cooked Water reference uses 257×257, zero origins, half-width 257/9,
 0.75 s, forced LOD0 and automatic LOD. Require one nearest-depth and one
 shading pass when wet, zero shading passes after zone removal, changed wet
 versus dry probe colors and the existing normal thresholds at 0.25 and 1.5 s.
-Cross-device image tolerances, repeated optimized time and memory budgets
-and the remaining workload settings are still unmeasured.
+Cross-device image tolerances and optimized budgets outside
+[Graybox](#release-graybox-baseline) and [cooked Water](#release-cooked-water-baseline) remain open.
 
 **Receipts.** `Build/ParityS0-{on,off}.xml` passed MetalRHIHeadlessTests,
 MetalBindingPlanTests and MetalSceneQualificationTests with corresponding
@@ -298,7 +432,7 @@ and point `DURIN_WATER_DEMO_COOK_DIR` at that output. The fresh cook built
 validation on and inline validation off. Each checks the 257×257 coverage
 mask exactly and requires decoded normal distance below 0.001 at every pixel
 for both translations. `near-normal`, `far-normal` and `split-normal` were
-byte-identical in both modes. Standalone presentation is a separate gate.
+byte-identical in both modes. See [standalone presentation](#standalone-water-presentation).
 
 `Build/WaterFar-regression.xml` passed both Metal Water targets, material
 cook, Metal scene, shader qualification and Metal shader cook. Its one failure
@@ -307,6 +441,414 @@ the validator diagnostic for cache-only requests, `Build/WaterFar-cache.xml`
 passed RenderShaderBuilderTests, DerivedDataBuildTests, ShaderBuildQualificationTests
 and MetalShaderCookIntegrationTests. `Build/WaterFar-vulkan.xml` passed both
 MoltenVK Water targets.
+
+#### Metal view timing
+
+On M4, the original Release Graybox comparison at `0185a2a27` reported
+20.225 ms median RHI time against 2.333 ms native and 2.912 ms elapsed.
+All 120 queries exceeded their enclosing CPU intervals. Two independent
+errors contributed.
+
+- Native blits separated by 0, 10 and 20 ms showed that resolved timestamp
+  differences already matched native GPU seconds converted to nanoseconds.
+  The CPU Mach conversion multiplied those differences by another 41⅔.
+- Removing the conversion alone yielded 0.488 ms median against a native
+  2.301 ms. The trailing blit could run before earlier graphics finished.
+  [Metal timing](../Runtime/Rendering/RHI/RHIDiagnosticsAndConformance.md#gpu-timing)
+  now includes fully enclosed buffers while preserving partial boundaries.
+
+At `765f1b129` plus the fix and temporary observer, repeat the [Release
+Graybox setup](#release-graybox-baseline) with the view timing sink on.
+Each frame had 15 buffers. All 120 threaded and 120 inline queries agreed
+with the native span within 1 ns, including rounding. These are accuracy
+checks with different instrumentation from the original 13-buffer budget.
+See `Build/WaterRelease/{probe-full.log,check.csv,span.csv,span-inline.csv}`.
+The permanent `ResolvedMarkersAndEnclosedBuffersUseHostNanoseconds` case
+compares a single encoder with native time and delivers a late buffer after
+the marker. Keep the existing nested reuse and shutdown case in both modes.
+
+#### Release cooked Water baseline
+
+2026-12-27, `765f1b129` plus the Metal timing fix. Use the same M4, OS,
+SDK, driver, compiler and quiet desktop protocol as [Graybox](#release-graybox-baseline).
+Both Release presets used `-O3` and Tracy off. Build DurinAssetTool, Sandbox
+and SandboxPluginBuild in Release Editor and SandboxGameReceipt in Release
+Game from matching source. Select the Release Editor Cook host explicitly,
+target macOS Release and cook `/Game/Levels/WaterBodiesDemo` without
+incremental reuse. The validated generation in `Build/WaterRelease/Cook`
+contained 16 packages, zero hits. RuntimeCook.json SHA-256 was
+`2a078f0d8e05cc3b1c0583154a0df209c8214e0645b7c27ad4be373f87aacb8d`.
+
+Use `MacOS-arm64-Release-DurinGame`, `CookedWaterBodiesDemoMetalTests`,
+threaded Metal, validation off, one test job and prepared Metal shaders.
+The temporary test-only `instrument.patch` adds `DURIN_WATER_FRAME_BASELINE=1`
+to the existing fixture. Preserve its independent CPU-only timing mode.
+Set `DURIN_WATER_DEMO_COOK_DIR` to the absolute Cook directory. Render the
+same 257×257 SRGBA8 target at 0.75 s, forced LOD0, zero origins, orthographic
+half-width 257/9, frustum culling disabled. This measures the fixed semantic
+probe, not a 1080p viewport. Exclude loading, graph capture and pixel copies
+from timing. Drain after each frame. The GPU column uses the corrected
+whole-view RHI query with both markers. Keep this instrumentation fixed
+because it changes dispatch relative to the Graybox measurement.
+
+Each of nine fresh processes warmed 30 frames and measured 120. The first
+three set limits using the [Graybox rounding and headroom rules](#release-graybox-baseline).
+Use 1 MiB rounding for the smaller Metal and RDG allocations, 8 MiB for
+process memory. Times below are the median of three run medians and the
+median of three nearest-rank p95s, in ms. Memory rows are maxima in MiB.
+
+| Metric | Calibration 1–3 | Limit | Check 4–6 | Repeat 7–9 |
+| --- | ---: | ---: | ---: | ---: |
+| Render CPU | 0.127 / 0.138 | 0.15 / 0.18 | 0.129 / 0.159 | 0.126 / 0.137 |
+| GPU view | 1.543 / 1.660 | 1.8 / 2.0 | 1.557 / **2.054** | 1.544 / 1.581 |
+| Elapsed through drain | 2.070 / 2.231 | 2.3 / 2.8 | 2.092 / 2.700 | 2.066 / 2.280 |
+| Metal allocated at frame end | 10.250 | 11 | 10.250 | 10.375 |
+| RDG peak active, logical | 2.583 | 3 | 2.583 | 2.583 |
+| RDG retained, logical | 3.701 | 4 | 3.701 | 3.701 |
+| Process physical footprint | 191.94 | 208 | 192.05 | 191.56 |
+| Process resident set | 64.30 | 72 | 64.22 | 64.14 |
+
+**Decision.** Retain the limits. The first GPU p95 check failed and the
+repeat passed. Keep tail acceptance open. Runs 5 and 6 had 10 and 20
+samples above 2 ms respectively, all within the first 30 measured frames.
+Keep those samples and the original warm-up. All 1,080 GPU intervals
+were positive and within elapsed time. Each process held Metal allocation
+constant over sampling.
+RDG reported 17 cumulative misses and no evictions. Frame-end allocation
+cannot establish peak physical residency.
+
+**Evidence.** All nine runs passed the [cooked scene oracles](#water-rendering-baseline).
+Each of six readback files matched across processes. Near, far and split
+normal captures also matched one another. Under `Build/WaterRelease/` retain
+`run.zsh`, `instrument.patch`, `collect.py`, `budget.py`, `verify-tail.py`,
+`r1`–`r9` CSV, XML, hashes and full logs, `cal.txt`, `verify.txt`, `tailcheck.txt`
+and both result tables. With temporary code removed, Release Game passed
+inline validation off and threaded validation on. Release Editor validation
+on passed 51 Metal headless and 16 scene tests. Both timing cases passed
+again with validation off. See `game-inline.xml`, `game-on.xml`,
+`editor-on.xml` and `editor-off.xml`.
+
+#### Cooked Water GPU performance states
+
+2026-12-27, `befd88d56`. Reused the Release Cook, view and per-frame
+drain above. In two diagnostic processes (d1, d2), recorded seven blocks
+of 240 frames each. After the initial block, repeated three pairs of
+a 1.5 s pause, a block and an immediate second block. Sampled system GPU
+state residency via IOReport with 4 ms and 20 ms sleeps respectively.
+Only associated a frame with a state when the entire draw through drain
+fell between reads and one active state accounted for at least 80% of
+the residency delta including idle. All frames count toward timing.
+
+| Dominant state | Matched frames | Median GPU ms | Above 2 ms |
+| --- | ---: | ---: | ---: |
+| P3 | 1,669 | 2.369 | 1,669 |
+| P15 | 177 | 1.468 | 0 |
+
+In d1 block 4 (zero-based), matched frames went from P3 through intermediate
+states to P15. Median GPU time fell from 2.439 ms (P3 through frame 150)
+to 1.468 ms (P15 from frame 176). P3 returned after the pause. In d2
+block 0, the direction reversed from P15 to P3 by frame 42. The GPU can
+slow down again within the same fixed view. These system-wide readings
+strongly implicate GPU performance state in the reproduced swings.
+The original runs 5 and 6 lack residency data, so their exact states and
+any concurrent load remain unknown.
+
+**Warm-up decision.** Keep 30 frames. For each block, skip 30, 60, 90
+or 120 frames and take the 114th sorted GPU time from the next 120.
+All 14 monitored blocks exceeded 2 ms at every offset. In a control
+without IOReport (c1), all 1,680 frames exceeded 2 ms. In five fresh
+unmonitored processes (r1–r3, r5, r6), r1 failed at every offset
+(2.421 ms at 30, 2.427 ms at 120) and the other four passed at every offset.
+In r5, 26 of the first 30 frames exceeded 2 ms, then only one of the
+next 120 did. No measured frame triggered a Metal source compile,
+binary load, function or pipeline creation in these runs. All six images
+per process matched the baseline.
+
+Longer warm-up cannot reliably remove the slow state. Keep slow frames
+and the original limit. Use [standalone Game](#standalone-water-presentation)
+for gameplay latency.
+
+**Local evidence.** See `Build/WaterTail/` for the temporary patch,
+run scripts, frame and residency CSVs, `blocks.py`, `report.py`,
+`d1-4.svg`, XML and logs. Exclude r4 and d3 due to concurrent builds.
+These diagnostics do not replace the three-process acceptance checks.
+
+#### Standalone Water presentation
+
+2026-12-27, `4f2cd44c7` with temporary probes, same M4 and
+[Release Cook](#release-cooked-water-baseline). Rebuilt DurinGame,
+Sandbox, SandboxPluginBuild and SandboxGameReceipt together after an
+older executable rejected the plugin EngineBuild. Launch through
+`./DevTool run --preset MacOS-arm64-Release-DurinGame --project Sandbox/Sandbox.dproject`
+with the absolute Cook root and `--exit-after-ticks=630`. Temporarily set
+Game.DefaultLevel to `/Game/Levels/WaterBodiesDemo`. Use the default
+Sandbox player camera without input, threaded Metal, validation off,
+2560×1440, FramePaced, display sync on, two drawables. This covers
+source Game with cooked content. Staged delivery remains separate.
+
+Keep normal world ticks and frames in flight. Record raw host intervals,
+Water shading draw counts and Metal drawable presented times. In q runs
+also record whole-view GPU queries and sample system GPU states every
+50 ms plus read overhead. The query affects graph dispatch. Controls
+c1–c3 omit both queries and state sampling. Skip 30 frames per stream,
+then take 600 consecutive samples (nearest-rank p95 at 570). Use the
+interval ending at each measured presentation. Startup and shutdown
+callbacks outside this window do not contribute. Require focus, Water
+draws and valid presentation timestamps throughout the measured window.
+
+**Local acceptance.** Require a quiet lane and three fresh processes.
+For GPU time use the median of run medians and the median of run p95s.
+Apply [Graybox headroom](#release-graybox-baseline) to the highest q1–q3
+values, capping the resulting 17.2 ms tail at one nominal 60 Hz period.
+For each process require presentation p95 ≤17 ms and at least 99% of
+intervals ≤25 ms (halfway between one refresh and two). Freeze these
+criteria before q4–q6. Calibration and controls required three consecutive
+one-second GPU utilization readings ≤8%, verification required four.
+Preflight and postflight found no competing builds. No thermal warnings
+were reported.
+
+| Metric (ms) | Calibration q1–q3 | Limit | Check q4–q6 | Controls c1–c3 |
+| --- | ---: | ---: | ---: | ---: |
+| Whole-view GPU median / p95 | 13.506 / 14.769 | 15.2 / 16.67 (one refresh) | 12.880 / 14.459 | Disabled |
+| Presented interval, worst run p95 | 16.668 | 17 | 16.668 | 16.668 |
+| Intervals over 25 ms | 0 | ≤6 per run | 0 | 0 |
+
+All 5,400 measured intervals had valid timestamps. Two q4 GPU spans
+exceeded one refresh without delaying presentation. Each measured frame
+had 8 or 10 Water shading commands. Counts varied within q5. GPU p95 during the
+first 30 frames ranged from 32.1 to 48.1 ms. Keep startup latency separate.
+
+**GPU states.** Using the [same residency rule](#cooked-water-gpu-performance-states)
+on complete GPU spans, matched P6, P8, P10 and P12 medians were 14.761,
+13.677, 12.676 and 12.350 ms (93, 352, 167 and 35 views). No sampled
+interval fully inside the measured windows showed P3 residency.
+Dynamic state changes persisted without reproducing the sustained P3 slowdown. System residency cannot isolate
+Water cost. Use the presentation and view criteria above for this M4
+playback profile. Keep the 257×257 serialized 2 ms check open as an
+independent regression check. Do not transfer thresholds between them.
+
+After removing the probes, rebuilt and reran the same map for 630 ticks.
+All 600 measured host frames retained focus at 2560×1440. Raw tick
+median / p95 was 16.644 / 17.673 ms. This checks the unmodified game
+loop only. Host ticks and displayed intervals measure different events.
+
+**Evidence.** Under `Build/WaterGame/`, retain `probe.patch`, `run.zsh`,
+`check.zsh`, `state.py`, `criteria.txt`, `report.py`, `verify.py`,
+`results.txt`, raw logs and CSVs. The scripts require fresh output names.
+
+#### Standalone Water memory
+
+2026-12-27, `989478af7` plus a temporary Metal probe. Reuse the
+[standalone Water](#standalone-water-presentation) Release build, Cook,
+player start, 2560×1440 window and frame pacing on M4. Keep normal
+submissions and two drawables. Disable whole-view queries, GPU state
+polling and per-frame drains. Require four consecutive one-second GPU
+utilization readings ≤8% before launch. Check for other builds and tests
+before and after each process.
+
+**Measurement.** Start a sampler at Metal device initialization. Read
+`currentAllocatedSize` and Mach `TASK_VM_INFO` with a 1 ms sleep between
+reads. Also sample Metal allocation before presentation and in command
+completion callbacks before releasing submission owners. Split startup
+and play at the 30th present submission and stop counting at the 630th.
+Keep the larger allocation peak across both phases. For the sustained
+in-flight measurement, require the entire Metal read to fall within a
+native command buffer's GPU start and end timestamps on the uptime clock.
+No allocation is attributed exclusively to a single command or to Water.
+
+Report Mach graphics ledger charges separately for footprint and
+non-footprint categories. Use process high-water marks for physical
+footprint and resident set as of the last sample in scope. These include
+process startup before Metal initialization. The M4 uses shared memory.
+Do not add these overlapping counters or equate allocated bytes with
+physical GPU residency. Sampling can miss shorter peaks.
+
+**Local regression budgets.** Take the largest observation per metric
+over three fresh runs (a1–a3), add 5% and round up to 8 MiB as in
+[Graybox](#release-graybox-baseline). Require every independent check
+(b1–b3) to meet all limits.
+
+| MiB | Calibration max | Limit | Check max |
+| --- | ---: | ---: | ---: |
+| Metal allocation including startup | 339.17 | 360 | 339.05 |
+| Metal allocation during active GPU spans in play | 310.84 | 328 | 310.84 |
+| Graphics ledger, footprint | 456.36 | 480 | 446.97 |
+| Graphics ledger, non-footprint | 35.09 | 40 | 26.53 |
+| Process physical footprint peak | 591.81 | 624 | 580.74 |
+| Process resident set peak | 149.25 | 160 | 143.64 |
+
+All six runs passed. The sampler observed the startup peak by present
+4 or 5. Median sampling gaps were 1.274 ms. The GPU overlap check
+covered 3,599 of 3,600 play intervals. Every 120-frame block reached
+the same 310.844 MiB allocation peak. All six runs had presentation
+p95 of 16.668 ms and no measured intervals over 25 ms.
+
+**Cross-checks.** The first six runs passed automated preflight before
+the operator confirmed an exclusive window. During that window, three
+more fresh processes (v1–v3) independently passed all six limits.
+Their maxima in table order were 339.09, 310.84, 450.88, 29.86, 586.13
+and 145.19 MiB. A 250 µs sleep (326 µs median gap) reproduced the same
+in-flight peak. A 30 s run held that peak across all 15 blocks of 120
+frames and reached 592.14 MiB process footprint. Neither check exceeded
+any budget. This bounds the observed workload only. Longer sessions,
+other resolutions, level transitions and exact physical GPU residency
+remain unqualified.
+
+**Local evidence.** Under `Build/WaterMem/`, retain `probe.patch`,
+`run.zsh`, `criteria.txt`, `report.py`, `extra.py`, `verify.py`,
+`results.txt`, `coverage.txt`, raw logs and CSVs. Use a1–a3 for
+calibration, b1–b3 for checks, then fast, long and v1–v3. The pilot
+is excluded. The rebuilt Game completed 630 ticks on the same map after
+probe removal. The default map was then restored.
+
+#### Mac feature checks and Water repeat
+
+2026-12-27, `c47858bd4`, same M4, OS, SDK, driver and shader profile as
+[Graybox](#release-graybox-baseline). Release Editor for the three
+feature fixtures, Release Game for [cooked Water](#release-cooked-water-baseline).
+Threaded Metal, validation off, one test job. Six fresh runs per fixture,
+30 warm-ups and 120 measured samples each. The desktop remained active.
+These are diagnostic observations under the [quiet lane policy](../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents).
+Do not use them to reset budgets or accept a timing gate.
+
+Use the median of three run medians and separately the median of three
+nearest-rank p95s in ms. Allocation is the largest sampled Metal device
+allocation in MiB. The feature probes sample at command completion before
+releasing owners. Water retains its original end-of-frame measurement.
+
+| Fixture | Runs 1–3 median / p95 | Runs 4–6 median / p95 | Max MiB |
+| --- | ---: | ---: | ---: |
+| Sky recapture | 3.795 / 5.374 | 3.777 / 5.437 | 6.27 |
+| Grouped culling | 1.348 / 1.526 | 1.291 / 1.493 | 57.58 |
+| Graybox picking | 0.193 / 0.223 | 0.187 / 0.227 | 72.64 |
+| Cooked Water | 1.532 / 2.059 | 1.538 / 1.684 | 10.25 |
+
+- **Sky** uses the published GPU duration for a fresh 128² captured-sky
+  update, RGB (1, 3, 5). Require a new completion per request and recheck
+  energy across all six faces, eight mips and SH9 with the existing oracle.
+- **Culling** uses the grouped 96×64 lit fixture with two groups of 64,
+  async off, graph diagnostics and output readback. Require 64 visible,
+  64 culled and two indirect draws each time. Keep the direct/indirect
+  attachment checks outside the loop. Graybox itself still has no eligible
+  candidates.
+- **Picking** repeats the [Graybox camera](#graybox-rendering-baseline)
+  at 640×360. Compare the entire ID map with the original Metal reference
+  before the loop and require center ID 1 and background ID 0 on every
+  iteration. This covers renderer picking, excluding Editor selection.
+- Culling and picking span the first native GPU start through the last
+  GPU end observed for the operation, including gaps. They measure the
+  fixture paths. Keep the run 6 culling p95 of 2.754 ms visible alongside
+  the aggregate.
+- **Water** matched all six original file hashes in all runs. The first
+  triple exceeded the original 2 ms p95, the second passed. Runs 1 and
+  3 had 12 and 7 slow samples, including 2 and 6 after the first 30
+  measured frames. Keep the 30-frame warm-up and the original limit.
+  No GPU state samples were taken during this repeat.
+
+**Stage 0 disposition.** Retain the existing Graybox and standalone
+budgets. Keep Editor Water surface and zone correctness independent from
+the cooked performance fixture. No new formal timing thresholds were set
+under contention. Native Win64 Vulkan remains unrun because the available
+host is macOS arm64 with no connected Windows runner. Reuse the matrix
+owners and oracles above on native Windows. MoltenVK only covers the Mac
+comparison.
+
+**Evidence.** Under `Build/S0Finish/`, keep the temporary `editor.patch`,
+`MetalFrameBaselineTests.mm`, Water patch, diagnostic scripts, raw CSVs,
+full logs, XML and `all-results.txt`. Use `MetalSkyLightingTests` and
+`MetalFrameBaselineTests` together, then `MetalSceneQualificationTests`
+filtered to `*GPUCullingPreservesAttachmentsCountsAndFallback/metal_threaded`.
+After probe removal, the Release Editor rerun passed MetalBindingPlanTests
+(7), MetalRHIHeadlessTests (51), MetalSceneQualificationTests (16) and
+MetalSkyLightingTests (1). Release Game passed CookedWaterBodiesDemoMetalTests.
+See `original.xml`, `original-full.log` and `game.xml`.
+
+#### Release Graybox baseline
+
+On 2026-12-26, `0185a2a27` plus temporary measurement code, Apple M4
+(10 GPU cores, 16 GiB unified memory), macOS 27.0.1 build 26A434, system
+Metal driver, SDK 26.5, Apple Clang 21.0.0 (2100.1.1.101).
+`MacOS-arm64-Release-DurinEditor` used `-O3`, `DURIN_WITH_TRACY=0`, SPIR-V
+1.5 to MSL 2.0, threaded Metal, validation off, one graphics queue, no
+aliasing or capture tool. Use the [Graybox camera and assets](#graybox-rendering-baseline)
+at **1920×1080**, GPU culling requested, indirect draws enabled, 2048 per
+cascade. Keep the target alive and the world fixed after sky publication.
+Use warm caches. Exclude asset preparation, world tick, presentation and UI.
+
+**Measurement.** The operator reserved a quiet interval. Wait for competing
+builds and tests to finish. Before each process require four consecutive
+one-second device utilization samples at or below 8% on this desktop.
+No thermal or performance warnings were reported. The utilization check
+supplements the [exclusive lane requirement](../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents).
+Run one process at a time with 30 warmup and 120 measured frames, one
+frame in flight. Use the median of the middle pair and nearest-rank p95
+(sample 114). The first three processes set the limits before three more
+independent processes checked them. All six passed the same output checks.
+
+- CPU measures render-thread frame begin through end submission, excluding
+  queue drain. Elapsed time starts at the same point and includes GPU idle
+  and RHI thread flush. These intervals overlap GPU work. They measure
+  serialized offscreen latency and cannot predict presented frame rate.
+- GPU spans the earliest `GPUStartTime` through the latest `GPUEndTime`
+  across the frame's submitted Metal command buffers, including gaps.
+  The completion handler recorded 13 buffers per measured frame. All 720
+  spans were positive and within elapsed time. The original measurement excluded the
+  [whole-view RHI query](#metal-view-timing). Keep that selection for comparisons.
+- Read `MTLDevice.currentAllocatedSize` and Mach task VM counters after
+  each drain, outside timing. Report the maximum sampled value per process.
+  Capture RDG statistics and read pixels on a separate subsequent frame.
+  The RDG peak is the allocator's lifetime logical high-water mark.
+  Retained bytes are the pool snapshot at acquisition. Neither measures
+  physical residency. Do not sum these overlapping memory counters.
+
+**Local regression budgets.** Times are median / p95 in milliseconds.
+Check the median of three consecutive run medians and separately the
+median of their p95s. A single excursion calls for investigation. Use
+the highest calibration value for each statistic plus 10% for typical
+cost and 15% for the noisier tail, rounded up to 0.01 ms for CPU and
+0.1 ms otherwise. This preserves the slower first run and gives less
+slack to sustained regressions. These are engineering limits for this
+fixture, not device-wide targets or confidence bounds.
+
+| Interval | Run 1 | Run 2 | Run 3 | Limit | Check runs 4–6, median of each statistic |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Render CPU | 0.154 / 0.197 | 0.153 / 0.176 | 0.158 / 0.236 | 0.18 / 0.28 | 0.158 / 0.180 |
+| Native GPU span | 2.412 / 3.080 | 2.386 / 2.471 | 2.405 / 2.601 | 2.7 / 3.6 | 2.412 / 2.636 |
+| Elapsed through drain | 2.798 / 3.462 | 2.763 / 2.849 | 2.796 / 3.164 | 3.1 / 4.0 | 2.811 / 3.022 |
+
+Use a separate maximum for each memory metric in every run. Allow 5%
+over the largest calibration observation, rounded up to 8 MiB for page
+and pool variation. The stable allocation counters justify tighter
+relative headroom than the timing tails. Report process metrics separately
+to detect host regressions. They include loaded assets and runtime state.
+
+| MiB | Calibration maximum | Limit | Check maximum |
+| --- | ---: | ---: | ---: |
+| Metal allocated at frame end | 147.31 | 160 | 147.31 |
+| RDG peak active, logical | 58.34 | 64 | 58.34 |
+| RDG pool retained, logical | 78.61 | 88 | 78.61 |
+| Process physical footprint | 475.30 | 504 | 483.58 |
+| Process resident set | 234.11 | 248 | 237.47 |
+
+Every measured frame ended at 154,468,352 Metal bytes. Each diagnostic
+graph reported 61,171,200 peak active and 82,426,088 retained bytes,
+27 cumulative misses and zero evictions. All six final SRGBA8 readbacks
+matched SHA-256 `0715947cb0b30e59b86dcf5c3737a15ba2b8b9d57bf716bfa5f77e9615e05628`.
+Require identical output for unchanged inputs. Repeat the reference
+alongside candidates under the [comparison protocol](../Development/Build/RenderingPerformanceBaseline.md#authority-and-comparison).
+A changed workload needs its own baseline. These limits do not cover
+in-flight residency peaks, first-use cost, cooked Water or windowed play.
+
+**Receipts.** Local `Build/MetalS0/` contains `instrument.patch`,
+`MetalFrameBaselineTests.mm`, `run.zsh`, `collect.py` and `budget.py`.
+The patch adds the completion observer and temporary target registration.
+Place the fixture in `Engine/Tests/Native/MetalRHITests/Private/` when
+reproducing. The selection was `MetalFrameBaselineTests` case
+`FMetalFrameBaselineTests.AuthoredArena`, one test job. Preserve
+`r1`–`r6` CSV, XML, full logs, `cal2.txt`, `verify.txt`, `limits.txt` and
+`results.txt`. The temporary code was removed. The rebuilt Release
+`MetalRHIHeadlessTests` timing lifecycle case passed (`restore.xml`).
+That case does not verify elapsed-time accuracy.
 
 #### Metal reassociation cost
 

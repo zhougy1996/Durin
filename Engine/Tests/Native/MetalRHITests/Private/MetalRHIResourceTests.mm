@@ -18,6 +18,8 @@
 #include "MetalCppDevice.h"
 #include "MetalPipeline.h"
 #include "MetalResourceDescriptors.h"
+#include "MetalAutoreleasePool.h"
+#include "MetalGPUTiming.h"
 #include "MetalSubmission.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
@@ -85,6 +87,74 @@ namespace
 			{Region.TextureAspect, Region.TextureMip, 1, Region.TextureFirstArrayLayer, Region.TextureNumArrayLayers},
 			Before, After});
 	}
+}
+
+TEST(FMetalRHITimingTests, ResolvedMarkersAndEnclosedBuffersUseHostNanoseconds)
+{
+	using namespace Durin;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		const FMetalAutoreleasePool Pool;
+		auto Queue = NS::RetainPtr(GetMetalSubmissionQueue(*GDynamicRHI));
+		EXPECT_EQ(GDynamicRHI->RHIGetCapabilities()->GPUTimestampNanosecondsPerTick, 1.0);
+		auto Handle = GDynamicRHI->RHICreateGPUTimingQuery();
+		auto* Query = static_cast<FMetalGPUTimingQuery*>(Handle.GetReference());
+		auto Buffer = NS::TransferPtr(Queue->device()->newBuffer(16 * 1024 * 1024, MTL::ResourceStorageModeShared));
+		ASSERT_TRUE(Buffer);
+		auto Marked = NS::RetainPtr(Queue->commandBuffer());
+		auto Desc = NS::TransferPtr(MTL::BlitPassDescriptor::alloc()->init());
+		auto* Attachment = Desc->sampleBufferAttachments()->object(0);
+		Attachment->setSampleBuffer(Query->Pool->Buffer.get());
+		Attachment->setStartOfEncoderSampleIndex(Query->Slot * 2);
+		Attachment->setEndOfEncoderSampleIndex(Query->Slot * 2 + 1);
+		auto* Encoder = Marked->blitCommandEncoder(Desc.get());
+		Encoder->fillBuffer(Buffer.get(), NS::Range::Make(0, Buffer->length()), 1);
+		Encoder->endEncoding();
+		Marked->commit();
+		Marked->waitUntilCompleted();
+		ASSERT_EQ(Marked->status(), MTL::CommandBufferStatusCompleted);
+
+		// Use one encoder for both samples so no other work can extend its span.
+		ASSERT_TRUE(Query->TryReserveRecording());
+		ASSERT_TRUE(Query->CommitRecording());
+		FMetalTimingInterval Single(Query);
+		Single.Complete(true);
+		const auto Result = Query->GetResult();
+		ASSERT_EQ(Result.State, ERHIGPUTimingResultState::Ready);
+		const double Native = (Marked->GPUEndTime() - Marked->GPUStartTime()) * 1.e9;
+		ASSERT_GT(Native, 0.);
+		EXPECT_NEAR(double(Result.DurationNanoseconds), Native, std::max(1000., Native * .05));
+
+		// Deliver the end marker before a late command buffer. Only the final
+		// completion can publish the span, even when the marker pair is shorter.
+		auto Later = NS::RetainPtr(Queue->commandBuffer());
+		auto* Work = Later->blitCommandEncoder();
+		Work->fillBuffer(Buffer.get(), NS::Range::Make(0, Buffer->length()), 2);
+		Work->endEncoding();
+		Later->commit();
+		Later->waitUntilCompleted();
+		ASSERT_EQ(Later->status(), MTL::CommandBufferStatusCompleted);
+		ASSERT_TRUE(Query->TryReserveRecording());
+		ASSERT_TRUE(Query->CommitRecording());
+		FMetalTimingInterval Spanning(Query);
+		Spanning.AddSubmission();
+		Spanning.Complete(true);
+		EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Pending);
+		Spanning.Complete(true, Later.get());
+		ASSERT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Ready);
+		EXPECT_NEAR(double(Query->GetResult().DurationNanoseconds),
+			(Later->GPUEndTime() - Marked->GPUStartTime()) * 1.e9, 1000.);
+
+		ASSERT_TRUE(Query->TryReserveRecording());
+		ASSERT_TRUE(Query->CommitRecording());
+		FMetalTimingInterval Failed(Query);
+		Failed.AddSubmission();
+		Failed.Complete(false);
+		EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Pending);
+		Failed.Complete(true, Later.get());
+		EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Invalid);
+	});
 }
 
 TEST(FMetalRHIBufferTests, CopyRejectsInvalidSourceAndDestination)
