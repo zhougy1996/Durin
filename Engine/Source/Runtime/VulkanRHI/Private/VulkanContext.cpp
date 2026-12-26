@@ -395,7 +395,7 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		RHIPollReadbacks();
-		Device.GetPipelineStateCache().TrimUnusedPipelineStates();
+		Device.GetPipelineStateCache().TrimUnusedGraphicsPipelines();
 	}
 
 	auto FVulkanCommandListContext::RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch>
@@ -741,7 +741,7 @@ namespace Durin::VulkanRHI
 			GraphicsPushConstants.clear();
 		auto& Commands = *GetCommandBuffer();
 		PendingGfxState->SetGraphicsPipelineState(Pipeline);
-		RetainAllocation(Pipeline.Bind(Commands));
+		Pipeline.Bind(Commands);
 	}
 
 	auto FVulkanCommandListContext::RHISetComputePipelineState(
@@ -1602,9 +1602,7 @@ namespace Durin::VulkanRHI
 		const auto Commands = CommandBuffer.GetHandle();
 		auto RestorePipeline = [&](auto* Pipeline, const auto& Words) {
 			if (!Pipeline) return;
-			if constexpr (std::same_as<decltype(Pipeline), FVulkanGraphicsPipelineState*>)
-				InPayload.RetainAllocation(Pipeline->Bind(CommandBuffer));
-			else Pipeline->Bind(CommandBuffer);
+			Pipeline->Bind(CommandBuffer);
 			for (const auto& Word : Words)
 				Commands.pushConstants(Pipeline->GetPipelineLayout(),
 					ToVulkan_ShaderStageFlags(Word.Stages), Word.Offset, 4, Word.Data.data());

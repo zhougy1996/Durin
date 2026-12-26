@@ -18,8 +18,8 @@ Source/content errors and asynchronous admission remain distinct outcomes.
 A successful `RHICreateGraphicsPipelineState` need not produce a distinct object.
 Vulkan reuses live graphics objects by normalized key. Debug names and
 creation purpose do not affect equality. A live graphics object owns its
-reconstruction inputs and layout. Its current Vulkan handle can change.
-Compute keeps a separate cache of complete objects.
+reconstruction inputs. Its current Vulkan handle can change. A live compute
+object owns one fixed pipeline. Both borrow their layout from the manager.
 
 Vertex declarations copy immutable CPU descriptions on the caller. Vulkan native
 result codes feed the terminal RHI diagnostic; they are not transported as asset
@@ -36,9 +36,12 @@ The structural cache uses the same interned layout identity as both RHI key
 builders. It covers ordered descriptor sets, canonical bindings and push constant
 ranges including stage masks, offsets and sizes. Each immutable `FVulkanLayout`
 owns one native pipeline layout and retains the descriptor layout information
-used for binding. Both the cache and live PSOs hold strong references. Only
-the last owner queues the native layout for deferred deletion. At shutdown the
-device drains PSO releases before retiring its resident descriptor set layouts.
+used for binding. Under the creator lock, `FindOrAddLayout` constructs the
+layout in the manager's `LayoutMap` before PSO compilation. A rejected shader
+leaves the layout available for retry. References remain stable across map
+growth. Graphics reconstruction reuses the object's reference directly.
+After command buffers release their recorded uses, manager destruction queues
+native pipeline layouts for deferred deletion before descriptor set teardown.
 
 Vulkan's graphics index is non-owning. Lookup takes a reference only while
 the count is positive. Deferred destruction removes the matching pointer
@@ -46,41 +49,55 @@ under the index lock so an older object cannot unlink a replacement.
 The index survives the manager while deferred RHI destructors drain.
 
 `FVulkanDevice::GetPipelineStateCache()` returns the device's
-`FVulkanPipelineStateCacheManager`. Its two `TVulkanPipelineStateLRU`
-instances manage graphics and compute residency separately from the
+`FVulkanPipelineStateCacheManager`. The graphics index is the only
+graphics key lookup. The manager holds resident PSOs in a recency list
+and each resident PSO points back to its node. The manager also owns the
 [driver cache](../RHI/GraphicsStateAndBindings.md#vulkan-driver-pipeline-cache).
+
+`ComputePipelineEntries` indexes live objects by complete compute key.
+It holds no strong reference. Under the cache lock, lookup uses `TryAddRef`
+to exclude objects awaiting destruction. Publication can replace a zero-count
+entry. A deferred destructor removes its entry only if the manager still
+exists and the pointer matches. Runtime wrappers, retained requests and
+direct callers decide how long the object lives. A completed transient
+request alone does not guarantee native reuse on first dispatch.
 
 The graphics LRU holds rendered pipeline residency. A transient precache
 can reuse a live graphics object even after eviction detached its handle.
 An object miss compiles against the driver cache and immediately releases
-the unused transient handle. Explicit retention requires a native generation
+the unused transient handle. Explicit retention requires a native handle
 and can restore it outside the LRU.
 Precache lookups do not change render recency. Runtime acquisition or bind
 promotes a retained handle, touches a resident entry or rebuilds from owned
 inputs after eviction. Every bind checks residency, including RHI runtime
 cache hits. A required bind that cannot recreate the pipeline is terminal.
 
-Both LRUs link map entries in recency order. At capacity a creator
-reserves the tail in constant time, including when all objects have
-external owners. Other hits can still move to the front. Failed compilation
-restores the reservation without promoting the victim. Successful graphics
-eviction detaches the handle. The object remains discoverable while owned.
-Compute eviction drops the cache's object reference.
+At the graphics capacity limit the serialized creator reserves the least
+recent entry while compiling. Other hits can move to the front. A failed
+compilation cancels the reservation without changing the victim's position.
+Graphics eviction detaches the handle and drops the list reference.
+Frame cleanup keeps the newest 64 cache-only graphics objects in addition
+to externally owned entries within the capacity limit.
 
-The Vulkan recording context retains the exact graphics handle and layout
-used by each bind. Secondary recordings transfer their owners to the parent
-submission payload. Replacing the current generation or invalidating
-cached binding state leaves earlier recordings valid. Discard or native
-completion releases these references with the payload.
-Failed submissions stay quarantined until device stop. The last generation
-owner queues the handle for deferred destruction. Frame age never establishes
-GPU completion.
+Each command buffer registers each bound graphics or compute handle once.
+Graphics registration happens under the cache lock.
+Compute registers while the caller owns the immutable pipeline. Both
+register before the Vulkan bind. Invalidating recorded state, sealing a payload or
+rebuilding the same PSO cannot end an earlier recording's use.
+
+The deferred deletion queue counts command buffers by native handle.
+A deletion request for a recorded handle stays pending outside the
+deletion batch. Discard and GPU completion release uses before returning
+the buffer to its pool. Failed submissions keep their uses until device
+stop. Only after the final release can the old handle enter a normal
+end-of-pipe deletion batch. A marker inserted before submission cannot
+establish completion of a sealed recording.
 
 Native PSO construction can run away from replay. Published RHI objects still
 retire through the RHI deletion owner: final reference release appends an
 intrusive node already reserved in the resource, without allocation or scheduler
 admission. Gathering reserves deletion-batch storage before removing queue
-ownership. PSO destructors notify owner-thread context caches. Published generations
+ownership. PSO destructors notify owner-thread context caches. Published handles
 use GPU-completion-aware deletion, so a background final release never
 destroys those handles directly. Native graphics/compute creation uses the basic
 Vulkan result-code interface. Unpublished native pipelines use scoped cleanup.
@@ -219,9 +236,12 @@ The retiring job can still own inputs while notifying continuations.
 
 Vulkan tracks RHI metadata and native pipeline and dependency metadata
 separately. Neither counter rejects creation.
-The graphics residency and compute object LRUs each default to 2,048 entries.
-Structural layouts default to 256. The live graphics index follows object
-lifetime. Occupancy counts LRU entries, while native creation counts also
+Graphics residency defaults to 2,048 entries. Structural layout occupancy
+counts unique descriptions for the device lifetime. Capacity and evictions
+stay zero. Statistics reset preserves occupancy.
+Graphics occupancy counts LRU entries. Compute occupancy counts indexed
+keys until removal or replacement, including entries awaiting destruction.
+Compute capacity and eviction counts stay zero. Native creation counts
 include warm-ups and reconstruction.
 Descriptor-set layouts and render passes are interned until device teardown,
 without artificial live-object count limits. Accounting is logical CPU metadata,

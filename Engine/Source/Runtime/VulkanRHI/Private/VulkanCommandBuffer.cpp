@@ -27,6 +27,7 @@ namespace Durin::VulkanRHI
 		{
 			FreeMemory();
 		}
+		check(PipelineUses.empty());
 	}
 
 	auto FVulkanCommandBuffer::CheckRecordingThread() const -> void
@@ -62,6 +63,20 @@ namespace Durin::VulkanRHI
 			Binding.Sets.clear();
 			Binding.DynamicOffsets.clear();
 		}
+	}
+
+	void FVulkanCommandBuffer::PinPipeline(vk::Pipeline Pipeline)
+	{
+		CheckRecordingThread();
+		if (PipelineUses.insert(static_cast<VkPipeline>(Pipeline)).second)
+			Device.GetDeferredDeletionQueue().PinPipeline(Pipeline);
+	}
+
+	void FVulkanCommandBuffer::ReleasePipelines()
+	{
+		for (const auto Pipeline : PipelineUses)
+			Device.GetDeferredDeletionQueue().UnpinPipeline(Pipeline);
+		PipelineUses.clear();
 	}
 
 	auto FVulkanCommandBuffer::BindPipeline(vk::PipelineBindPoint BindPoint, vk::Pipeline Pipeline) -> void
@@ -199,6 +214,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandBuffer::Retire() -> void
 	{
 		check(IsInRHIExecutionThread() || FVulkanInterruptThread::IsCurrent(Device));
+		ReleasePipelines();
 		// Only publish the buffer here. vkResetCommandBuffer needs exclusive pool access.
 		std::lock_guard Lock(Pool->FreeMutex);
 		require(State != EState::NeedReset && State != EState::NotAllocated);

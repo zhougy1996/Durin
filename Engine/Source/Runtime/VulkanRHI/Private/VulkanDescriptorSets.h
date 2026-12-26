@@ -186,7 +186,7 @@ namespace Durin::VulkanRHI
 		std::vector<vk::DescriptorSetLayout> LayoutHandles;
 	};
 
-	// Immutable after construction. Both the cache and live PSOs retain this owner.
+	// Immutable after construction. PSOs borrow this layout from the pipeline state cache manager.
 	class FVulkanLayout
 	{
 	public:

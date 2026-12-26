@@ -4,7 +4,7 @@ Summary: Define recorded GPU command ownership, submission, synchronization, and
 
 Modules: RHI, RenderCore
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-26
 
 Durin's renderer records backend-neutral RHI commands into owned command-list
 storage and replays them through one executor. The normal runtime uses one
@@ -921,10 +921,11 @@ recovery or upper-layer retry.
 
 Synchronous native PSO creation uses the backend native manager directly, without
 optional precache admission or worker waits. Vulkan graphics objects remain
-discoverable across native eviction. A bind acquires the exact native
-generation and retains it through discard or GPU completion. The graphics
-residency LRU and compute object LRU evict their respective tails, including
-externally held entries. See [Vulkan pipeline ownership](../Pipeline/RendererResourceRecovery.md)
+discoverable across native eviction. Only graphics uses a residency LRU.
+The compute index reuses live objects without retaining them. Both bind
+paths protect the recorded handle until discard, GPU completion or device
+stop after failure. The manager keeps pipeline layouts alive across recordings.
+See [Vulkan pipeline ownership](../Pipeline/RendererResourceRecovery.md)
 for admission, accounting and reconstruction. Interned descriptor-set-layout
 and render-pass handles remain device-owned and grow with unique descriptions.
 

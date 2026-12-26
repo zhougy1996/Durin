@@ -4,7 +4,7 @@ Summary: Define portable compute PSO identity, recorded dispatch, reflected bind
 
 Modules: RHI, RenderCore, ShaderFormat, MetalRHI, VulkanRHI
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-26
 
 Ordinary compute dispatch runs on the graphics pipeline. Selecting a compute
 PSO does not request another queue or introduce a synchronization dependency.
@@ -20,8 +20,12 @@ hash, complete shader identity, and complete layout.
 
 `RHICreateComputePipelineState` returns one complete `FRHIComputePipelineState`
 or null. Debug names label native objects but do not participate in identity.
-Vulkan reuses equal keys in a bounded LRU cache, keeps failed candidates out of
-the cache, and permits a later retry. Compute and graphics PSO statistics are
+Vulkan indexes live objects by complete key without taking ownership.
+Failed PSOs are never published. A retry can reuse the layout that the
+manager created before compilation, even after all compute PSOs are released.
+Use RHI precache retention when the result must survive until first use.
+See [Vulkan object lifetime](../Pipeline/RendererResourceRecovery.md).
+Compute and graphics PSO statistics are
 reported separately by `RHIGetPipelineCacheStatistics`; descriptor and
 structural-layout statistics remain shared.
 

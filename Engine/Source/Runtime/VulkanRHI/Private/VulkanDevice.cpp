@@ -210,11 +210,44 @@ namespace Durin::VulkanRHI
 		ReleaseResources(true);
 	}
 
+	void FDeferredDeletionQueue::PinPipeline(VkPipeline Pipeline)
+	{
+		std::lock_guard Lock(Mutex);
+		auto& Use = RecordedPipelines[Pipeline];
+		check(!Use.bDeletePending);
+		++Use.Count;
+	}
+
+	void FDeferredDeletionQueue::UnpinPipeline(VkPipeline Pipeline)
+	{
+		{
+			std::lock_guard Lock(Mutex);
+			auto It = RecordedPipelines.find(Pipeline);
+			check(It != RecordedPipelines.end() && It->second.Count);
+			if (--It->second.Count) return;
+			const bool Pending = It->second.bDeletePending;
+			RecordedPipelines.erase(It);
+			if (!Pending) return;
+		}
+		// Graphics eviction or object destruction detached the handle before
+		// requesting deletion. No new recording can acquire it now.
+		EnqueueResource(EType::Pipeline, vk::Pipeline(Pipeline));
+	}
+
 	void FDeferredDeletionQueue::Enqueue(EType Type, uint64 Handle, const FVulkanAllocation& Allocation)
 	{
 		const auto* Queue = Device->GetGraphicsQueue();
 		const uint64 Token = Queue ? Queue->GetLastSubmittedTimelineSemaphoreValue() : 0;
 		std::lock_guard Lock(Mutex);
+		if (Type == EType::Pipeline)
+		{
+			if (auto It = RecordedPipelines.find(reinterpret_cast<VkPipeline>(Handle)); It != RecordedPipelines.end())
+			{
+				check(!It->second.bDeletePending);
+				It->second.bDeletePending = true;
+				return;
+			}
+		}
 		Incoming.Entries.push_back({Type, Handle, Allocation});
 		Incoming.MinGraphicsToken = std::min(Incoming.MinGraphicsToken, Token);
 		GVulkanMemoryBaselineTracker.RecordDeferredDeleteEnqueued();
@@ -370,9 +403,7 @@ namespace Durin::VulkanRHI
 		PipelineStateCache = new FVulkanPipelineStateCacheManager(*this);
 		DescriptorSetCache = new FVulkanDescriptorSetLayoutCache(*this);
 		DescriptorPoolsManager = new FVulkanDescriptorPoolsManager();
-		PipelineCacheStatistics.StructuralLayouts.Capacity = 256;
 		PipelineCacheStatistics.GraphicsPipelines.Capacity = 2048;
-		PipelineCacheStatistics.ComputePipelines.Capacity = 2048;
 
 		for (auto& Frame : Frames)
 		{
@@ -403,11 +434,9 @@ namespace Durin::VulkanRHI
 		GraphicsSetHits.store(0, std::memory_order_relaxed);
 		PipelineCacheStatistics.DescriptorSnapshots.Occupancy = DescriptorOccupancy;
 		PipelineCacheStatistics.DescriptorValueOccupancy = DescriptorValueOccupancy;
-		PipelineCacheStatistics.StructuralLayouts.Capacity = 256;
 		PipelineCacheStatistics.StructuralLayouts.Occupancy = LayoutOccupancy;
 		PipelineCacheStatistics.GraphicsPipelines.Capacity = 2048;
 		PipelineCacheStatistics.GraphicsPipelines.Occupancy = PipelineOccupancy;
-		PipelineCacheStatistics.ComputePipelines.Capacity = 2048;
 		PipelineCacheStatistics.ComputePipelines.Occupancy =
 			ComputePipelineOccupancy;
 	}
@@ -578,6 +607,7 @@ namespace Durin::VulkanRHI
 		FVulkanComputePipelineState* PipelineState) -> void
 	{
 		CheckRHIExecutionThread();
+		if (PipelineStateCache) PipelineStateCache->NotifyDeletedComputePipeline(PipelineState);
 		if (ImmediateContext)
 			ImmediateContext->NotifyDeleted_ComputePipeline(PipelineState);
 		if (ComputeContext && ComputeContext != ImmediateContext)

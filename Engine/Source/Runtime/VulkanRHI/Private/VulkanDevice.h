@@ -126,6 +126,10 @@ namespace Durin::VulkanRHI
 
 		explicit FDeferredDeletionQueue(FVulkanDevice* InDevice);
 
+		// A queue marker cannot cover a recording that has yet to be submitted.
+		void PinPipeline(VkPipeline Pipeline);
+		void UnpinPipeline(VkPipeline Pipeline);
+
 		template<typename T>
 		auto EnqueueResource(EType Type, T Handle) -> void
 		{
@@ -172,6 +176,13 @@ namespace Durin::VulkanRHI
 
 		std::mutex Mutex;
 		FDeletionBatch Incoming;
+		struct FRecordingUse
+		{
+			uint32 Count = 0;
+			bool bDeletePending = false;
+		};
+		std::unordered_map<VkPipeline, FRecordingUse> RecordedPipelines;
+		friend struct FVulkanPipelineCacheTestAccess;
 		// Written by ordered tasks, drained after device consumers stop.
 		std::vector<FDeletionBatch> Quarantine;
 		void ReleaseBatch(FDeletionBatch& Batch);

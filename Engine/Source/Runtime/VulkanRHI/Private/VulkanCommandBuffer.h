@@ -27,6 +27,7 @@ namespace Durin::VulkanRHI
 
 		VULKANRHI_API auto Begin(const vk::CommandBufferInheritanceInfo* Inheritance = nullptr, bool bIndependent = false) -> void;
 		auto InvalidateCachedState() -> void;
+		void PinPipeline(vk::Pipeline Pipeline);
 		auto BindPipeline(vk::PipelineBindPoint BindPoint, vk::Pipeline Pipeline) -> void;
 		auto BindVertexBuffer(uint32 Stream, vk::Buffer Buffer, vk::DeviceSize Offset) -> void;
 		auto BindIndexBuffer(vk::Buffer Buffer, vk::DeviceSize Offset, vk::IndexType Type) -> void;
@@ -82,6 +83,9 @@ namespace Durin::VulkanRHI
 		double SubmittedTime = 0.0;
 
 		vk::CommandBuffer Handle;
+		// Survives state invalidation and secondary command buffer handoff.
+		std::unordered_set<VkPipeline> PipelineUses;
+		void ReleasePipelines();
 		std::array<vk::Pipeline, 2> RecordedPipelines{};
 		std::vector<std::tuple<vk::Buffer, vk::DeviceSize>> RecordedVertexBuffers;
 		std::optional<std::tuple<vk::Buffer, vk::DeviceSize, vk::IndexType>> RecordedIndexBuffer;

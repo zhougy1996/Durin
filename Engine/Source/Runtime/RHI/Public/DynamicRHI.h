@@ -42,7 +42,7 @@ namespace Durin
 		uint64 PeakQueueBatchCount = 0;
 		uint64 PeakQueuePayloadBytes = 0;
 	};
-	// Reports one bounded cache's current occupancy and lifetime counters.
+	// Reports occupancy and counters. Zero capacity means no fixed entry limit.
 	struct FRHICacheStatistics
 	{
 		uint64 Capacity = 0;

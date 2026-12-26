@@ -25,7 +25,7 @@ See [object creation counts](#graphics-object-creation-counts),
 the [scheduling experiment](#stage-10-local-diagnosis) and the
 [Stage 9 architecture gate](#stage-9-architecture-acceptance).
 [Stage 8](#stage-8-vulkan-graphics-residency) separated live graphics
-objects from native residency and pinned each recorded generation.
+objects from native residency and protected each recorded handle.
 [Stage 7](#stage-7-engine-submission-and-ownership) centralized batch
 submission and anchored coverage to the accepted material.
 [Stage 6](#stage-6-cache-separation) separated request history from bindable
@@ -95,14 +95,20 @@ UE references here are in `RHI/Private/PipelineStateCache.cpp`.
   native handle immediately. `LRURemove` (3482) deletes the native pipeline,
   while `LRUTouch` (3364) can recreate it. See also
   `VulkanRHI/Private/VulkanCommands.cpp:605` at bind. Durin's
-  `TVulkanPipelineStateLRU` in `VulkanPipelineStateLRU.h` detaches graphics
+  `FVulkanPipelineStateCacheManager::LRURemove` detaches graphics
   residency independently of live object lookup. Commands protect the
-  exact generation recorded for GPU use.
+  exact handle recorded for GPU use.
 - UE `VulkanPipeline.cpp:2945–2995` uses a separate compute map keyed by
   shader and specialization data. It does not apply the graphics LRU there.
-  Keep compute native lifetime tied to the live compute object, with bounded
-  idle retention in Durin. Share compiled layouts across both paths
-  (`FindOrAddLayout`, 2409), including Durin's push constant requirements.
+  Durin also ties compute lifetime to live objects. As in UE's
+  `NotifyDeletedComputePipeline` (3128–3139), destruction unlinks the
+  entry. Durin additionally checks pointer identity against delayed
+  destruction and retains its complete key.
+- UE `VulkanPipeline.cpp:368–376,2409–2422,2822,2995` creates layouts through
+  `FindOrAddLayout` before PSO compilation and deletes them at manager teardown.
+  UE checks the pipeline kind. Durin shares compatible layouts across kinds
+  using complete interned descriptions including push constant ranges.
+  The 256-layout limits in earlier measurements describe those builds only.
 - UE `RenderCore/Private/ShaderPipelineCache.cpp:1180–1260` can replay file
   descriptions via RHI. RHI records usage through `FPipelineFileCacheManager`
   (4805). Vulkan cache-open and completion handlers (612, 687) operate on
@@ -120,7 +126,7 @@ UE references here are in `RHI/Private/PipelineStateCache.cpp`.
 | RHI precache, device generation plus kind and validated precache key | Request ID, outcome, use and retention metadata, completion while active | Reuse active work. Keep terminal history through the device generation without pinning resources. Invalidate obsolete generations, reject stale IDs and account for history growth. |
 | RHI runtime, device plus kind and complete runtime initializer | Strong typed state, layout, pending dependency or usable backend object | Acquire on runtime demand only. Generation rotation drops cache ownership. Recorded commands keep their state through replay. |
 | RHI pending work, exact executable key | Owned inputs, priority, completion and subscribers | Publish each outcome once before removing the pending entry. Last observer loss cannot abandon queued work. No terminal lookup table in the scheduler. |
-| VulkanRHI, device plus backend descriptor | Live object index, reconstruction inputs, shared layouts and separately accounted native handles | Eviction drops residency. Last object release removes its lookup entry. Retire handles and dependencies only after all recorded and submitted uses are safe. |
+| VulkanRHI, device plus backend descriptor | Live object index, reconstruction inputs, shared layouts and separately tracked native handles | Eviction drops residency. Last object release removes its lookup entry. Retire handles and dependencies only after all recorded and submitted uses are safe. |
 
 Use the following cases as a shared test oracle for both kinds. Distinguish
 the result of a precache query from the outcome of the current draw.
@@ -233,11 +239,11 @@ only during collection and while required submissions are pending.
   Release precache-only residency after warm-up unless explicitly retained.
 - [x] Touch or reconstruct on runtime use, including a runtime cache hit
   after native eviction. Serialize concurrent reconstruction per key.
-  Pin the exact native generation through recording, submission and GPU
+  Protect the exact native handle through recording, submission and GPU
   retirement. Cover discarded commands, failed creation, reuse while an
-  older generation is in flight, device loss and shutdown. Never destroy
+  older handle is in flight, device loss and shutdown. Never destroy
   an in-flight handle based only on frame age.
-- [x] Keep compute lookup and idle trimming separate. Verify graphics and
+- [x] Keep compute lookup independent of graphics trimming. Verify graphics and
   compute layout reuse, incompatible push ranges, descriptor dependencies,
   concurrent acquisition, accounting and deferred destruction. Preserve
   driver cache load/save and failure recovery.
@@ -525,7 +531,7 @@ Removed probes and rebuilt the Release qualification target. Debug passed
 177 Vulkan integration, 9 mesh precache and 13 static mesh preparation
 tests. Release passed all three `FVulkanPipelineExecutionModeTests`.
 Coverage includes invalid native header repair, deleted-file recovery,
-unchanged snapshot timestamps and live generation pins across eviction.
+unchanged snapshot timestamps and recorded handle protection across eviction.
 
 ### Graphics object creation counts
 
@@ -602,7 +608,7 @@ The following checks supersede its conclusions about live wrappers.
 | Engine, `PSOPrecache.cpp:230–278`, `PSOPrecacheMaterial.cpp:197–278,450–457,561–565,915` | The accepted material owns work for the resolved resource and shader generation, feature level, preparation configuration, factory and declaration, topology, flags and participation. Priority can change. The manager indexes weakly. Batch destruction balances one retained ID per unique admission. | MaterialReplacementReleasesRetainedPassBeforeNotification checks 32 repeat observers, one collection, one retention and zero before notification. MaterialRequestIndexPreservesLiveKeysAcrossSweepsAndObserverChurn covers distinct keys. Durin's independent observers support component replacement. ComponentPSOSetsWaitOnlyForRequiredWorkAndIgnoreLateBatches and OptionalCompilationDoesNotBlockNewUrgentRequiredCollection isolate required waits. |
 | RHI history, `PipelineStateCache.cpp:2559,2796,2870,2927,2997`, Vulkan `VulkanRHI.cpp:1906,1977,2032` | Device and kind scope validated keys. Shader code identity and entry points, normalized fixed state, vertex input, compatible targets, samples and ordered layout describe graphics. Compute uses its shader and layout. Full equality resolves collisions. Device, kind and index address a record. Outcomes survive release. | Durin validates its own shader stages and push ranges and uses full keys to protect executable identity. Explicit retention and first-use policy replace vendor heuristics. RequiredRetentionUpgradeFollowsTheCurrentAttempt covers reacquisition. The restart test rejects the old ID before accepting new work. |
 | RHI pending jobs and runtime, `PipelineStateCache.cpp:2362,2385,3939,4040,4234,4776–4859,5301` | The pending table owns one job per executable key through publication. The queue borrows it. Runtime graphics compares shader, declaration and fixed-state handles, topology, layout and compatible attachments. Compute uses its canonical key. Current and previous maps own typed states. | Synchronized maps rotate on submitted frames to match Durin's frame boundary. FrameRotationRetiresColdEntriesAndPreservesSharedPendingWork covers promotion and pending survival. DrawJoinsPendingWarmupAndBindsAfterPublication records a real draw while creation is blocked. Durin can join identical work across caches. One pending job, one join and TooLate yield two graphics creations because a transient warm-up discards its handle before bind. CloseSettlesQueuedWorkAndJoinsActiveCompilationBeforeRetirement covers shutdown. |
-| Vulkan, `VulkanPipeline.cpp:2723–2904,3269,3319,3364,3416,3442,3482` | The graphics descriptor indexes live objects. Only positive references can be acquired. The LRU owns resident generations. Commands pin the exact bound generation. Compute retains complete objects. Structural layouts share validated descriptions. Driver bytes require a compatible device and UUID. | Durin serializes creation and bounds residency by count because it has no reliable per-pipeline driver size. Sealed submissions require actual use protection. ConcurrentSameKeyMissReservesOnlyOneSlot, DeferredDeletionCannotUnlinkReplacementWithSameKey, DiscardReleasesEvictedRecordingWithoutSubmission and the readback test cover those choices. |
+| Vulkan, `VulkanPipeline.cpp:2723–2904,3269,3319,3364,3416,3442,3482` | The graphics descriptor indexes live objects. Only positive references can be acquired. The manager owns a recency list of resident PSOs. Commands protect the exact bound handle. Compute indexes live objects without owning them. Structural layouts share validated descriptions. Driver bytes require a compatible device and UUID. | Durin serializes creation and bounds residency by count because it has no reliable per-pipeline driver size. Sealed submissions require actual use protection. ConcurrentComputeMissPublishesOneLiveObject, DeferredDeletionCannotUnlinkReplacementWithSameKey, DiscardReleasesEvictedRecordingWithoutSubmission and the readback test cover those choices. |
 
 ### Lifecycle and accounting
 
@@ -613,31 +619,32 @@ The Vulkan test uses a controlled shader and a one-entry graphics LRU so
 it can force eviction without adding a renderer policy or an Engine
 dependency to VulkanRHI.
 
-`RuntimeHitRebuildsWhileOldRecordingPinsItsExactGeneration` runs this
+`RuntimeHitRebuildsWhileRecordingProtectsEvictedHandle` runs this
 sequence twice, starting with an absent driver file and then loading the
 first device's saved payload. It restores the previous file afterward.
 
 | Checkpoint per device | Observed invariant |
 | --- | --- |
 | Required completion and final release | One graphics and one compute history record, two native jobs, no runtime entries. A second graphics release fails. Frame cleanup precedes acquisition. |
-| Dispatch, draw, eviction and redraw | Two runtime entries, three total native jobs, zero pending descriptions. Compute reuses one native pipeline. Four graphics creations comprise warm-up, runtime acquisition, displacement and one reconstruction. Two evictions leave one resident entry. Disjoint left and right scissors prove both draws contributed pixels. The original and replacement generations expire after readback. The rebuilt generation survives runtime retirement and expires on device exit. |
+| Dispatch, draw, eviction and redraw | Two runtime entries, three total native jobs, zero pending descriptions. Compute uses UntilFirstUse to reuse one native pipeline. Four graphics creations comprise warm-up, runtime acquisition, displacement and one reconstruction. Two evictions leave one resident entry. Disjoint left and right scissors prove both draws contributed pixels. After readback the old handle has no recorded users, the replacement is nonresident and the original object holds a distinct rebuilt handle. |
 | 32 repeated pairs | Stable request IDs, wrappers and both metadata totals. |
 | Two frame rotations | Both maps empty. Each wrapper still has one immediate recording owner. Clearing the active bindings expires both wrappers and lowers the RHI byte count. Both history records survive. |
-| Eight additional compute layouts | Nine compute records and resident objects, nine compute creations, eleven total jobs, zero unfinished description bytes. Both metadata totals grow. |
+| Eight additional compute layouts | Nine compute records, nine compute creations, eleven total jobs, zero unfinished description bytes. RHI history grows while the Vulkan index releases objects. After RHI shutdown joins the worker and deferred destruction runs, compute occupancy is zero. |
 | Device exit | Copies of the two accounting counters observe zero bytes after teardown. They retain no pipeline objects. Cold and warm loads are zero and one respectively. |
 
 Byte checks cover the logical leases for jobs, history and wrappers and
-the separate Vulkan leases for objects, generations, layouts and render
-passes. Material coverage is checked by collection, observer and retention
-counts. Interned CPU descriptions may outlive a device. These checks do
+the Vulkan accounting for objects, layouts and render passes. Material
+coverage is checked by collection, observer and retention counts. Interned CPU descriptions may outlive a device. These checks do
 not measure allocator overhead, process memory or driver-private bytes.
 No timing or throughput work was run.
 
 ### Win64 Debug memory reconciliation
 
-The following inline sizes come from MSVC type records for this build.
-Match current fields when inspecting incremental PDBs, particularly
-`Batch`, `RetainCount`, `RenderTargets` and generation `Metadata`.
+These historical MSVC measurements predate the manager-owned graphics
+LRU. The current graphics object holds a raw handle and list iterator.
+The logical key allowance covers the object and live index only. The
+old generation allocation and third key charge have been removed.
+Command buffer use tables are outside the PSO metadata counters.
 Inline sizes exclude separately allocated storage. Logical reservations
 below already include their own allowances. Do not add the two columns.
 
@@ -667,10 +674,15 @@ the measured charge for the first key, independent of platform sizes.
 | Eight more distinct keys, each repeated | 20 | 11 | Nine records, exactly nine times the first record's bytes |
 | Shutdown with CPU observations still alive | 20 | 20 | Zero bytes |
 
-The Vulkan test observes generation lifetime through weak references.
-Generation destruction enqueues a pipeline for deferred deletion.
-Expiration measures the end of ownership, not the instant the driver
-returns memory.
+The migrated Vulkan test observes the recorded handle directly and
+checks both draws by readback. `SealedRecordingsDelayDeletionUntilLastDiscard`
+also checks that two sealed recordings share the handle and that only
+the final discard admits it to the deferred deletion batch.
+
+The subsequent manager-owned LRU migration passed 179 Debug Vulkan
+integration cases. Release passed those 179 cases plus 16 static mesh
+preparation and 9 mesh precache cases. This was behavioral validation only.
+The original Stage 9 results below describe the earlier implementation.
 
 ### Stage 9 validation
 
@@ -714,27 +726,26 @@ PSO before using the pending state. The UE command buffer has one
   A separate graphics index now pins only positive RHI reference counts.
   Deferred destruction removes the matching pointer under the index lock.
   A replacement cannot be erased by its predecessor. Live PSOs retain the
-  shader modules, declaration, initializer and structural layout for reuse.
+  shader modules, declaration and initializer and borrow the manager’s layout.
   The creator rechecks under serialization and can restore a failed reservation.
 - Graphics job purpose travels with creation inputs, outside the key.
   Transient warm-up handles are destroyed before cache publication.
   Retained warm-ups stay outside the rendered LRU until runtime promotion.
   Occupancy counts rendered entries. Compiles count warm-ups and recreation.
-  Compute retains its independent object cache. Structural layouts and driver
+  Compute has its own non-owning index. Structural layouts and driver
   cache load, compatibility and persistence continue through the same manager.
 - Durin keeps its cache-only frame trim and serialized creator. UE's
   frame-age shortcut for immediate deletion is unsafe for Durin's sealed
-  submissions. The existing primary payload and secondary allocation owners
-  pin each bound handle and its layout. Release follows discard, GPU completion
-  or device-stop teardown after a queue failure. No extra command buffer API
-  or CPU wait was introduced. See [the ownership contract](../Runtime/Rendering/Pipeline/RendererResourceRecovery.md).
-- Searched Engine and Sandbox. Both ordinary binding and automatic restoration
-  now retain the returned generation. Direct RHI callers still use the same
-  typed states. No Sandbox consumer needed changes.
+  submissions. Primary and secondary command buffers
+  register the bound handles with the deletion queue. Release follows
+  discard, GPU completion or device stop after a queue failure.
+  See [the ownership contract](../Runtime/Rendering/Pipeline/RendererResourceRecovery.md).
+- Ordinary binding and automatic restoration both register handle use.
+  No Sandbox consumer needed changes.
 
 The capacity-one test precaches, draws, evicts during recording and rebinds
-the same runtime state. It checks a single remaining owner of the old
-generation, expiration after readback, pixels outside the first scissor,
+the same runtime state. It checks one recording of the detached handle,
+zero remaining uses after readback, pixels outside the first scissor,
 stable object identity, four native creations (warm-up, runtime, displacement,
 rebuild), two evictions and one resident slot. Further tests cover discard,
 deferred removal racing replacement, eight concurrent rebuild callers,
@@ -989,9 +1000,9 @@ below use the same Runtime roots as the comparison.
 4. Single worker: select highest priority with FIFO ties under queue lock.
    Release it before creation. Vulkan releases statistics access before
    taking the creator mutex, rechecks, reserves a victim and releases table
-   access for driver calls. Failure cancels the reservation. Success publishes
-   a strong backend entry and shared compiled layout. Layout eviction drops
-   the oldest map reference. Queue accounting decreases before publication.
+   access for driver calls. The manager caches the layout independently
+   before compilation. Failure cancels the PSO reservation and preserves the
+   layout for retry. Queue accounting decreases before publication.
    The compilation mutex protects native publication. Signal after unlocking.
    A zero unfinished count alone cannot prove a particular result is ready.
 5. Direct paths: Mona surface and MonaImGui keep format-indexed native refs
@@ -1391,7 +1402,7 @@ and dequeue. Eviction includes extraction.
 
 Release created 12,288 graphics pipelines and as many native layouts for
 4096 requests despite just **four** distinct complete layout descriptions.
-The structural cache shares descriptor set layouts, while each PSO creates
+That build shared descriptor set layouts, while each PSO created
 its own pipeline layout. At 1024 requests the same four descriptions generated
 3072 creations. Queue scans grew from 3.51M to 60.69M and median peak depth
 from 2395 to 9880. Removing repeated layout creation may reduce both backlog

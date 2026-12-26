@@ -384,6 +384,10 @@ namespace Durin::VulkanRHI
 			if (Payload->Fence) Device->GetFenceManager().DestroyFenceAfterDeviceStopped(Payload->Fence);
 			delete Payload;
 		}
+		// Failed recordings never return to the free list. Drop their pins
+		// while the deletion queue and every physical queue are still alive.
+		for (auto& Pool : CommandPools)
+			for (auto& Buffer : Pool->CmdBuffers) Buffer->ReleasePipelines();
 	}
 
 	uint64 FVulkanQueue::ProcessInterruptQueue()

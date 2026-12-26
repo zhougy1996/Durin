@@ -513,8 +513,11 @@ float4 FragmentMain() : SV_Target
 		EXPECT_LT(CacheAfterAllReload.GraphicsPipelines.Occupancy,
 			CacheAfterAllReload.GraphicsPipelines.Capacity);
 		EXPECT_EQ(CacheAfterAllReload.GraphicsPipelines.Evictions, 0u);
-		EXPECT_LT(CacheAfterAllReload.StructuralLayouts.Occupancy,
-			CacheAfterAllReload.StructuralLayouts.Capacity);
+		EXPECT_EQ(CacheAfterAllReload.StructuralLayouts.Capacity, 0u);
+		EXPECT_EQ(CacheAfterAllReload.StructuralLayouts.Occupancy,
+			CacheBeforeAllReload.StructuralLayouts.Occupancy);
+		EXPECT_EQ(CacheAfterAllReload.StructuralLayouts.NativeCreations,
+			CacheBeforeAllReload.StructuralLayouts.NativeCreations);
 		EXPECT_EQ(CacheAfterAllReload.StructuralLayouts.Evictions, 0u);
 
 		FGraphicsPipelineStateInitializer PreparedPipeline;

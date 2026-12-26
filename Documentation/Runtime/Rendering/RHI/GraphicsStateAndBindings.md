@@ -214,16 +214,13 @@ fields are zero because there is no separate descriptor LRU budget. Writer
 count follows the active pipeline layouts. The payload owns the native pools
 through GPU completion.
 
-Each device also owns bounded structural-layout and graphics-PSO caches:
+The Vulkan pipeline state cache manager owns one immutable pipeline layout
+per canonical description until device teardown. Compatible graphics and
+compute pipelines borrow the same layout. The graphics LRU limits resident
+native pipelines to 2,048 by default. Eviction preserves the live PSO and
+its layout for reconstruction. See [Vulkan ownership](../Pipeline/RendererResourceRecovery.md).
 
-- structural layouts: 256 entries;
-- graphics PSOs: 2048 entries.
-
-Both use canonical structural keys and least-recently-used eviction. Only an
-entry held solely by its cache can be evicted. Candidate creation publishes a
-complete cache entry or fails without replacing the renderer's current PSO.
-
-`RHIGetGraphicsCacheStatistics` returns capacity, live occupancy, hits,
+`RHIGetPipelineCacheStatistics` returns capacity, live occupancy, hits,
 misses, native creations, evictions, failed candidates, descriptor allocation
 and pool-expansion counts, and persistence counters without waiting for the
 GPU. Compute set allocations and graphics hits use relaxed counters, merged
@@ -232,7 +229,7 @@ mutation that inserts or removes their owner; insertion, hits, and statistics
 reset do not rescan unrelated pipeline descriptor states. Debug/test cold
 boundaries may independently recompute the totals to check this invariant.
 Counters accumulate for the device lifetime.
-`RHIResetGraphicsCacheStatistics` clears accumulated counters while preserving
+`RHIResetPipelineCacheStatistics` clears accumulated counters while preserving
 capacities and live occupancy.
 
 ## Vulkan Driver Pipeline Cache
