@@ -1,0 +1,89 @@
+# macOS Native Crash Symbolication Plan
+
+Summary: Connect Durin crash contexts to Apple incident reports and recover source stacks from archived symbols.
+
+Last reviewed: 2026-12-26
+
+Status: Active
+Completed:
+
+## Current Status
+
+At `6ed01528e` with the disabled Debug probe, main PID 67725 reported
+EXC_CRASH in dyld instead of the protected write. Worker 67750 retained
+EXC_BAD_ACCESS at the write. Abort 67763 reported SIGABRT. Restore default
+delivery and retry synchronous memory faults at the original PC. Use
+thread-directed redelivery for software signals. Apple redacted external
+volume paths, so cache LC_UUID at installation and require matching slice
+identity for redacted paths. The protected page raised SIGBUS on arm64.
+
+Stage 0 passed on the same base with the capture changes. Debug
+MacOSProcessCrashHandlerTests passed. Direct isolated disabled probes
+(PIDs 68651, 68662, 68673, 68684, 15 s deadline) produced markers, contexts
+and same-UUID IPS files. Independent dsymutil and atos resolved both
+EXC_BAD_ACCESS top frames to MacOSProcessCrashHandlerTests.cpp:57 on the
+main queue and DurinFaultWorker respectively. Abort resolved to line 68
+and terminate to the handler. Receipts in `Build/CrashProbe`. Next: Stage 1.
+
+## Goal
+
+A developer can analyze a copied crash from Debug or Release Editor and Game,
+including exported Game, without the original checkout or a symbol server.
+Launch owns capture, build and export own symbol preservation, CrashTool owns
+offline analysis, and DevTool points to it. Keep the Windows CDB interface.
+Exclude remote collection, system policy changes and production crash switches.
+
+## Implementation Stages
+
+Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+workflows. Each stage consumes the preceding evidence. Preserve raw receipts
+under Build and record the revision, configuration and limitations here.
+
+### Stage 0: Verify native fault fidelity
+
+- [x] In isolated test processes exercise main and worker invalid memory
+  accesses through the real handler. Check bounded termination, context,
+  marker, matching incident, thread and original instruction against source.
+- [x] If redelivery obscures the fault, correct capture and repeat both probes
+  before accepting system stacks. Characterize abort separately.
+
+### Stage 1: Separate offline analysis backends
+
+- [ ] Dispatch by artifact, preserve context-only and Windows CDB behavior,
+  and test shared output and missing inputs without platform tools.
+
+### Stage 2: Correlate Apple incident reports
+
+- [ ] Parse modern IPS metadata and payload, validate thread and image
+  references, match PID, normalized executable and UTC capture window.
+  Reject conflicting identities and ambiguous matches. Support explicit
+  reports, retained copies and bounded retry without modifying originals.
+- [ ] Cover malformed, delayed, absent and consecutive incidents with fixtures.
+
+### Stage 3: Preserve build and export symbols
+
+- [ ] Keep Release optimization with debug information. Generate dSYMs while
+  object files exist, verify each owned Mach-O UUID and architecture, and
+  archive independently of rebuilt outputs. Avoid unchanged Debug work.
+- [ ] Verify final export identities, preserve a separate manifest with
+  symbols and exclude private symbols from the distributed Game.
+
+### Stage 4: Symbolicate and report threads
+
+- [ ] Group addresses by image, use matching DWARF and ASLR load bases with
+  atos, emit text and JSON with thread, module, function and available lines.
+  Keep raw offsets with diagnostics for missing tools or mismatched symbols.
+- [ ] Prove source recovery on the Stage 0 reports and reject incorrect dSYMs.
+
+### Stage 5: Integrate developer workflows
+
+- [ ] Point DevTool at explicit offline analysis, document copied crash and
+  symbol archive workflows, and verify Windows recovery behavior.
+
+### Stage 6: Qualify native crashes and regression coverage
+
+- [ ] Automate opt-in isolated fault, abort, terminate and dynamic module
+  probes with deadlines. Verify Debug and optimized source recovery.
+- [ ] Exercise Editor and Game in both configurations and relocated exported
+  Game with independent symbols. Check Windows CDB on a Windows host and
+  run portable regression tests before completion.

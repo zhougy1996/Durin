@@ -3,6 +3,8 @@
 #include "NativeTestSupport.h"
 
 #include <csignal>
+#include <pthread.h>
+#include <sys/mman.h>
 #include <gtest/gtest.h>
 
 namespace
@@ -45,4 +47,42 @@ TEST(FMacOSProcessCrashHandlerTests, RootPublicationRequiresInstallAndAbsoluteSa
 	EXPECT_TRUE(Durin::PublishMacOSProcessCrashRoot(
 		Durin::Testing::GetTestWorkDirectory().string()));
 	Durin::UninstallMacOSProcessCrashHandler();
+}
+
+// Started only by the external crash qualification driver in a disposable process.
+namespace
+{
+	[[gnu::noinline]] void FaultAtProtectedPage(volatile char* Page)
+	{
+		*Page = 1;
+	}
+}
+
+TEST(FMacOSProcessCrashHandlerTests, DISABLED_NativeFault)
+{
+	const char* Root = std::getenv("DURIN_PROBE_ROOT");
+	const char* Mode = std::getenv("DURIN_PROBE_MODE");
+	ASSERT_NE(Root, nullptr);
+	ASSERT_NE(Mode, nullptr);
+	ASSERT_TRUE(Durin::InstallMacOSProcessCrashHandler());
+	ASSERT_TRUE(Durin::PublishMacOSProcessCrashRoot(Root));
+	const std::string_view Kind(Mode);
+	if (Kind == "abort") std::abort();
+	if (Kind == "terminate") std::terminate();
+	void* Page = mmap(nullptr, 1, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	ASSERT_NE(Page, MAP_FAILED);
+	auto Fault = [Page] { FaultAtProtectedPage(static_cast<volatile char*>(Page)); };
+	if (Kind == "worker")
+	{
+		std::thread([Fault] {
+			pthread_setname_np("DurinFaultWorker");
+			Fault();
+		}).join();
+	}
+	else
+	{
+		ASSERT_EQ(Kind, "main");
+		Fault();
+	}
+	FAIL() << "Protected page write returned";
 }

@@ -7,6 +7,8 @@
 #include <csignal>
 #include <fcntl.h>
 #include <limits.h>
+#include <mach-o/dyld.h>
+#include <uuid/uuid.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -37,6 +39,7 @@ namespace Durin
 			std::array<std::array<char, PATH_MAX>, 2> RootSlots{};
 			std::atomic<uint32> ActiveRootSlot{0};
 			std::string ExecutablePath;
+			std::string ExecutableUuid;
 			bool bInstalled = false;
 		};
 
@@ -44,6 +47,25 @@ namespace Durin
 		volatile sig_atomic_t GCrashWriter = 0;
 		int GEventWrite = -1;
 		int GAcknowledgementRead = -1;
+
+		auto MainImageUuid() -> std::string
+		{
+			const auto* Header = reinterpret_cast<const mach_header_64*>(_dyld_get_image_header(0));
+			if (!Header || Header->magic != MH_MAGIC_64) return {};
+			auto* Cursor = reinterpret_cast<const uint8*>(Header + 1);
+			for (uint32 Index = 0; Index < Header->ncmds; ++Index)
+			{
+				const auto* Command = reinterpret_cast<const load_command*>(Cursor);
+				if (Command->cmd == LC_UUID)
+				{
+					uuid_string_t Text{};
+					uuid_unparse_lower(reinterpret_cast<const uuid_command*>(Command)->uuid, Text);
+					return Text;
+				}
+				Cursor += Command->cmdsize;
+			}
+			return {};
+		}
 
 		auto PublishRootValue(const std::filesystem::path& Root) -> bool
 		{
@@ -190,6 +212,7 @@ namespace Durin
 				<< "RuntimeVariant=" << Snapshot.RuntimeVariant.data() << '\n'
 				<< "BuildConfiguration=" << Snapshot.BuildConfiguration.data() << '\n'
 				<< "BuildIdentity=" << Snapshot.BuildIdentity.data() << '\n'
+				<< "ExecutableUuid=" << GCrashHandler.ExecutableUuid << '\n'
 				<< "ExecutableImagePath=" << GCrashHandler.ExecutablePath << '\n'
 				<< "UtcTimestamp=" << Timestamp << '\n'
 				<< "ProcessUptimeMicroseconds="
@@ -240,8 +263,11 @@ namespace Durin
 			struct sigaction DefaultAction{};
 			DefaultAction.sa_handler = SIG_DFL;
 			sigemptyset(&DefaultAction.sa_mask);
-			(void)sigaction(Signal, &DefaultAction, nullptr);
-			(void)kill(getpid(), Signal);
+			if (sigaction(Signal, &DefaultAction, nullptr) != 0) _exit(128 + Signal);
+			// Retry a hardware memory fault with the original PC and thread intact.
+			if (Signal == SIGBUS && (Event.Code == BUS_ADRALN || Event.Code == BUS_ADRERR || Event.Code == BUS_OBJERR)) return;
+			if (Signal == SIGSEGV && (Event.Code == SEGV_MAPERR || Event.Code == SEGV_ACCERR)) return;
+			if (raise(Signal) != 0) _exit(128 + Signal);
 		}
 
 		auto TerminateHandler() -> void
@@ -270,6 +296,7 @@ namespace Durin
 			ClosePipe(GCrashHandler.Events);
 			return false;
 		}
+		GCrashHandler.ExecutableUuid = MainImageUuid();
 		GCrashHandler.ExecutablePath = FPlatformProcess::ExecutablePath();
 		if (GCrashHandler.ExecutablePath.empty())
 		{
