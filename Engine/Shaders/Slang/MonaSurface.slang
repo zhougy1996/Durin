@@ -3,7 +3,7 @@ struct Quad
     float4 bounds : POSITION;
     float4 uv : TEXCOORD;
     float4 color : COLOR;
-    float isText : TEXCOORD1;
+    float source : TEXCOORD1;
     float2 halfExtent : TEXCOORD2;
     float2 shape : TEXCOORD3;
     float4 outline : COLOR1;
@@ -14,7 +14,7 @@ struct Pixel
     float4 position : SV_Position;
     float2 uv : TEXCOORD;
     nointerpolation float4 color : COLOR;
-    nointerpolation float isText : TEXCOORD1;
+    nointerpolation float source : TEXCOORD1;
     float2 local : TEXCOORD2;
     nointerpolation float4 box : TEXCOORD3;
     nointerpolation float4 outline : COLOR1;
@@ -31,7 +31,7 @@ Pixel VertexMain(Quad input, uint index : SV_VertexID)
                              bottom ? input.bounds.w : input.bounds.y, 0, 1);
     result.uv = float2(right ? input.uv.z : input.uv.x, bottom ? input.uv.w : input.uv.y);
     result.color = input.color;
-    result.isText = input.isText;
+    result.source = input.source;
     result.local = float2(right ? 1 : -1, bottom ? 1 : -1) * input.halfExtent;
     result.box = float4(input.halfExtent, input.shape);
     result.outline = input.outline;
@@ -39,6 +39,7 @@ Pixel VertexMain(Quad input, uint index : SV_VertexID)
 }
 
 Texture2D<float4> Image;
+Texture2D<float4> Mask;
 SamplerState ImageSampler;
 
 float coverage(float2 point, float2 extent, float radius, float pixel)
@@ -70,6 +71,9 @@ float4 FragmentMain(Pixel input) : SV_Target
         float alpha = fill + stroke;
         return float4((input.color.rgb * fill + input.outline.rgb * stroke) / max(alpha, 1e-6), alpha);
     }
-    float4 texel = Image.Sample(ImageSampler, input.uv);
-    return input.color * (input.isText > 0.5 ? float4(1, 1, 1, texel.r) : texel);
+    // FSurfaceQuad selects solid, coverage or color per instance.
+    if (input.source < 0.5) return input.color;
+    if (input.source < 1.5)
+        return input.color * float4(1, 1, 1, Mask.SampleLevel(ImageSampler, input.uv, 0).r);
+    return input.color * Image.SampleLevel(ImageSampler, input.uv, 0);
 }

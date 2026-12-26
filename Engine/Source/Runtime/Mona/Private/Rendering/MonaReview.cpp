@@ -31,19 +31,21 @@ namespace Durin::Mona::Review
 	{
 		FBatchStats Stats;
 		Stats.ClipRuns = Packet.ClipRuns;
-		std::unordered_set<const FMonaTextMask*> Masks;
-		std::unordered_set<const FMonaImageData*> Artwork;
+		for (const auto& Resource : Packet.Resources)
+		{
+			if (Resource.Text) ++Stats.MaskPages;
+			if (Resource.Artwork) ++Stats.ArtPages;
+		}
 		const FSurfaceBatch* Previous = nullptr;
 		for (const auto& Batch : Packet.Batches)
 		{
-			if (Batch.Text) Masks.insert(Batch.Text.get());
-			if (Batch.Artwork) Artwork.insert(Batch.Artwork.get());
 			if (Batch.Receipt) ++Stats.ReceiptBatches;
 			const bool Clip = !Previous || Batch.Scissor != Previous->Scissor;
 			if (Clip) ++Stats.ScissorRuns;
 			if (Previous)
 			{
-				const bool Texture = Batch.Texture != Previous->Texture;
+				const bool Texture = Packet.ResourceFor(Batch.Image).Texture != Packet.ResourceFor(Previous->Image).Texture
+					|| Packet.ResourceFor(Batch.Mask).Texture != Packet.ResourceFor(Previous->Mask).Texture;
 				if (Clip && Texture) ++Stats.Both;
 				else if (Clip) ++Stats.ClipOnly;
 				else if (Texture) ++Stats.TextureOnly;
@@ -52,8 +54,6 @@ namespace Durin::Mona::Review
 			}
 			Previous = &Batch;
 		}
-		Stats.MaskPages = Masks.size();
-		Stats.ArtPages = Artwork.size();
 		return Stats;
 	}
 

@@ -11,6 +11,7 @@
 #include "Rendering/MonaRHIRenderer.h"
 #include "Rendering/MonaSurfaceRenderer.h"
 #include "Rendering/MonaReview.h"
+#include "Rendering/MonaArtworkAtlas.h"
 #include "Styling/MonaStyle.h"
 #include "Widgets/MWindow.h"
 
@@ -132,6 +133,7 @@ namespace Durin::Mona
 
 		FVector2f Logical{};
 		float Scale = 1;
+		FArtworkAtlas Atlas;
 		std::optional<FSurfacePacket> Packet;
 		std::function<void(FSurfacePacket)> Submit;
 
@@ -270,7 +272,7 @@ namespace Durin::Mona
 			const double Start = Review::Now();
 			const auto* Previous = Review::CaptureSurfaces ? Surface->Root.GetSnapshot().get() : nullptr;
 			auto Paint = Surface->Root.Update();
-			Surface->Packet = PrepareSurfacePacket(*Paint, Surface->Logical, Pixels);
+			Surface->Packet = PrepareSurfacePacket(*Paint, Surface->Logical, Pixels, &Surface->Atlas);
 			if (const auto* Style = Surface->Root.GetPublishedStyle())
 				Surface->Packet->WindowBackground = Style->Values.WindowBackground;
 			if (Review::CaptureSurfaces)

@@ -89,9 +89,22 @@ namespace Durin
 
 	auto FMonaWidgetRoot::Arrange(MWidget& Widget, FMonaGeometry Geometry) -> void
 	{
-		if (Widget.bCollapsed || !Geometry.IsArranged()) return;
-		Widget.ArrangementIndex = Entries.size();
-		Entries.push_back({Widget.weak_from_this(), Geometry});
+		if (Widget.bCollapsed) return;
+		const auto Policy = Widget.GetClipping();
+		const auto Size = Geometry.GetLocalSize();
+		const bool Overflow = Policy == EMonaClipping::OnDemand
+			&& (Widget.Desired.x > Size.x || Widget.Desired.y > Size.y);
+		if (Policy == EMonaClipping::ClipToBounds || Overflow || Popup.get() == &Widget)
+			Geometry.PaintClip = Geometry.Clip;
+
+		// An inheriting container outside its own hit area can still arrange a
+		// visible descendant. Only an empty clipping zone prunes the subtree.
+		if (Geometry.PaintClip.Min.x >= Geometry.PaintClip.Max.x || Geometry.PaintClip.Min.y >= Geometry.PaintClip.Max.y) return;
+		if (Geometry.IsArranged())
+		{
+			Widget.ArrangementIndex = Entries.size();
+			Entries.push_back({Widget.weak_from_this(), Geometry});
+		}
 		Widget.OnArrangeChildren(Geometry.Bounds, {[&](MWidget& Child, FMonaRect ChildBounds) {
 			if (Child.GetParent().get() == &Widget) Arrange(Child, Geometry.MakeChild(ChildBounds));
 		}});
@@ -370,7 +383,7 @@ namespace Durin
 		auto Output = std::make_shared<FMonaPaintList>();
 		if (Snapshot) Output->reserve(Snapshot->size());
 		for (const auto& Entry : Entries)
-			if (auto Widget = Entry.Widget.lock()) Widget->Paint(*Output, Entry.Geometry.Bounds, Entry.Geometry.Clip);
+			if (auto Widget = Entry.Widget.lock()) Widget->OnPaint(*Output, Entry.Geometry.Bounds, Entry.Geometry.PaintClip);
 		if (auto Handler = DragHandler.lock())
 		{
 			const auto Geometry = Handler->GetArrangedGeometry();

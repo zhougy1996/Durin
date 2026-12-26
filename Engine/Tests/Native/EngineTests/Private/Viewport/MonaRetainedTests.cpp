@@ -1540,6 +1540,75 @@ TEST_F(FMonaRetainedTests, RejectsCyclesAndMultipleOwnersBeforeChangingEitherTre
 	EXPECT_TRUE(Other->AddChild(Child));
 }
 
+TEST_F(FMonaRetainedTests, InheritingParentCanArrangeAVisibleChildOutsideItsOwnHitRect)
+{
+	struct FOffsetPanel final : MPanel
+	{
+		FMonaRect Placement;
+		EMonaClipping Policy = EMonaClipping::Inherit;
+		auto GetClipping() const -> EMonaClipping override { return Policy; }
+		auto OnArrangeChildren(FMonaRect, const FArrangeChild& Arrange) const -> void override
+		{
+			Arrange(*GetChildren().front(), Placement);
+		}
+	};
+	for (const auto Policy : {EMonaClipping::Inherit, EMonaClipping::ClipToBounds, EMonaClipping::OnDemand})
+	{
+		FMonaWidgetRoot Root;
+		auto Host = std::make_shared<FOffsetPanel>();
+		auto Panel = std::make_shared<FOffsetPanel>();
+		auto Leaf = std::make_shared<MBox>(FVector2f{24, 16}, 1);
+		Host->Placement = {{-12, 0}, {-2, 16}};
+		Panel->Placement = {{0, 0}, {24, 16}};
+		Panel->Policy = Policy;
+		ASSERT_TRUE(Panel->AddChild(Leaf));
+		ASSERT_TRUE(Host->AddChild(Panel));
+		ASSERT_TRUE(Root.SetContent(Host));
+		ASSERT_TRUE(Root.SetSurface({80, 40}, 1));
+		const auto List = Root.Update();
+		EXPECT_FALSE(Panel->GetArrangedGeometry().IsArranged());
+		if (Policy == EMonaClipping::Inherit)
+		{
+			ASSERT_EQ(List->size(), 1u);
+			EXPECT_EQ(Root.Pick({2, 2}), Leaf);
+		}
+		else
+		{
+			EXPECT_TRUE(List->empty());
+			EXPECT_EQ(Root.Pick({2, 2}), Host);
+		}
+	}
+}
+
+TEST_F(FMonaRetainedTests, SharedPaintClipPreservesSiblingHitsAtFractionalScale)
+{
+	for (const int Count : {2, 40})
+	{
+		FMonaWidgetRoot Root;
+		auto Stack = std::make_shared<MVerticalBox>();
+		std::vector<std::shared_ptr<MBox>> Rows;
+		for (int I = 0; I < Count; ++I)
+		{
+			auto Row = std::make_shared<MBox>(FVector2f{40, 16}, I + 1);
+			ASSERT_TRUE(Stack->AddChild(Row));
+			Rows.push_back(Row);
+		}
+		ASSERT_TRUE(Root.SetContent(Stack));
+		ASSERT_TRUE(Root.SetSurface({40, 16.f * Count}, 1.25f));
+		const auto List = Root.Update();
+		ASSERT_EQ(List->size(), Count);
+		for (int I = 0; I < Count; ++I)
+		{
+			const auto& Box = List->at(I);
+			EXPECT_EQ(Box.Clip, Stack->GetArrangedGeometry().PaintClip);
+			EXPECT_EQ(Rows[I]->GetArrangedGeometry().Clip, Box.Bounds);
+			EXPECT_EQ(Root.Pick({10, 20.f * I}), Rows[I]);
+			EXPECT_EQ(Root.Pick({10, 20.f * I + 19}), Rows[I]);
+		}
+		EXPECT_FALSE(Root.Pick({10, 20.f * Count}));
+	}
+}
+
 TEST_F(FMonaRetainedTests, NestedClipAndPickingShareLogicalEdges)
 {
 	FMonaWidgetRoot Root;
@@ -1556,7 +1625,8 @@ TEST_F(FMonaRetainedTests, NestedClipAndPickingShareLogicalEdges)
 	ASSERT_EQ(List->size(), 2u);
 	EXPECT_EQ(Stack->GetCachedDesiredSize(), FVector2f(60, 50));
 	EXPECT_EQ(List->at(1).Bounds.Max, FVector2f(100, 50));
-	EXPECT_EQ(List->at(1).Clip.Min, FVector2f(0, 25));
+	EXPECT_EQ(Second->GetArrangedGeometry().Clip.Min, FVector2f(0, 25));
+	EXPECT_EQ(List->at(1).Clip.Min, FVector2f(0, 0));
 	EXPECT_EQ(List->at(1).Clip.Max, FVector2f(100, 40));
 	EXPECT_EQ(Root.Pick({0, 49}), First);
 	EXPECT_EQ(Root.Pick({0, 50}), Second);

@@ -13,6 +13,8 @@ namespace Durin
 	// use nullopt and keep their desired length during fractional resizes.
 	class MSplitter final : public TMonaStyled<MFixedPanel, &FMonaStyles::Splitter>
 	{
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
+
 	public:
 		struct FPane
 		{

@@ -22,6 +22,7 @@
 #include "ApplicationCoreGlobals.h"
 #if defined(_WIN32)
 #include "Rendering/MonaSurfaceRenderer.h"
+#include "Rendering/MonaArtworkAtlas.h"
 #include "EditorStyle.h"
 #include "Widgets/MControls.h"
 #endif
@@ -436,6 +437,198 @@ namespace Durin
 		}
 	}
 
+	TEST_F(FEditorGridVulkanTests, MonaMixedAtlasMatchesStandaloneLinearSamplingAndMissingSlotsStayTransparent)
+	{
+		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
+			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
+		});
+		ASSERT_TRUE(Resources);
+		const FVector2f Size{64, 16};
+		const FMonaRect Full{{}, Size};
+		const std::array<uint8, 16> Pixels{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 0, 255, 255, 255};
+		auto A = FMonaImageData::Create(2, 2, Pixels);
+		auto B = FMonaImageData::Create(1, 1, std::array<uint8, 4>{255, 0, 255, 255});
+		auto Mask = std::make_shared<FMonaTextMask>();
+		Mask->Width = Mask->Height = 1;
+		Mask->Pixels = {128};
+		auto Text = std::make_shared<FMonaTextLayout>();
+		Text->Mask = Mask;
+		Text->Size = Text->PixelSize = {16, 16};
+		FMonaPaintList Paint{
+			{Full, Full, 0xff000000},
+			{.Bounds = {{0, 0}, {16, 16}}, .Clip = Full, .Color = 0xffffffff, .Artwork = A},
+			{.Bounds = {{16, 0}, {32, 16}}, .Clip = Full, .Color = 0x80ffffff, .Text = Text},
+			{.Bounds = {{32, 0}, {48, 16}}, .Clip = Full, .Color = 0xffffffff, .Artwork = B},
+			{.Bounds = {{48, 0}, {64, 16}}, .Clip = Full, .Color = 0xffffffff, .UV = {{.25f, .5f}, {1, 1}}, .Artwork = A}
+		};
+		Mona::FArtworkAtlas Atlas;
+		auto Shared = Mona::PrepareSurfacePacket(Paint, Size, Size, &Atlas);
+		auto Separate = Mona::PrepareSurfacePacket(Paint, Size, Size);
+		ASSERT_EQ(Shared.Batches.size(), 1u);
+		ASSERT_EQ(Shared.Batches.front().Count, 5u);
+		ASSERT_EQ(Separate.Batches.size(), 3u);
+		auto NoImage = Shared, NoMask = Shared;
+		NoImage.Resources.at(Shared.Batches.front().Image) = {};
+		NoMask.Resources.at(Shared.Batches.front().Mask) = {};
+		FByteBuffer Actual, Expected, OnlyMask, OnlyImage;
+		EnqueueRenderCommand("MixedSurfaceReadback", [&](FRHICommandListImmediate& Cmd) {
+			FValidationFrame Frame(Cmd);
+			Mona::FSurfaceBuffers Buffers;
+			auto Render = [&](Mona::FSurfacePacket& Packet, FByteBuffer& Bytes) {
+				auto Target = GDynamicRHI->RHICreateTexture(Cmd,
+					FRHITextureCreateDesc::Create2D("MixedSurface", 64, 16, EPixelFormat::RGBA8_UNORM)
+						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback));
+				ASSERT_TRUE(Target);
+				FConsumedViewportOutputs Outputs;
+				ASSERT_TRUE(Mona::DrawSurface(Cmd, Target, *Resources, Buffers, Packet, ERHIAccess::Discard, Outputs));
+				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Target, 0, 0, Bytes));
+			};
+			Render(Separate, Expected);
+			Render(Shared, Actual);
+			Render(NoImage, OnlyMask);
+			Render(NoMask, OnlyImage);
+		});
+		FlushRenderingCommands();
+		ASSERT_EQ(Actual.size(), 64u * 16 * 4);
+		ASSERT_EQ(Expected.size(), Actual.size());
+		ASSERT_EQ(OnlyMask.size(), Actual.size());
+		ASSERT_EQ(OnlyImage.size(), Actual.size());
+		for (size_t I = 0; I < Actual.size(); ++I)
+			ASSERT_NEAR(std::to_integer<int>(Actual[I]), std::to_integer<int>(Expected[I]), 1) << I;
+		EXPECT_EQ(Actual[0], std::byte{255});
+		EXPECT_NEAR(std::to_integer<int>(Actual[16 * 4]), 64, 1);
+		EXPECT_EQ(OnlyMask[0], std::byte{0});
+		EXPECT_EQ(OnlyMask[16 * 4], Actual[16 * 4]);
+		EXPECT_EQ(OnlyImage[0], Actual[0]);
+		EXPECT_EQ(OnlyImage[16 * 4], std::byte{0});
+	}
+
+	TEST_F(FEditorGridVulkanTests, MonaSkippedProducersPreserveDrawOrderBindingsAndOverlay)
+	{
+		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
+			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
+		});
+		ASSERT_TRUE(Resources);
+		const FVector2f Size{32, 16};
+		const FMonaRect Full{{}, Size}, Left{{}, {16, 16}};
+		const std::array<uint8, 4> Green{0, 255, 0, 255};
+		auto Image = FMonaImageData::Create(1, 1, Green);
+		const std::array<uint8, 4> White{255, 255, 255, 255};
+		FMonaBox Red{.Bounds = Full, .Clip = Left, .Color = 0x800000ff, .Artwork = FMonaImageData::Create(1, 1, White)};
+		FMonaBox Tint{.Bounds = Full, .Clip = Left, .Color = 0x80ffffff, .Artwork = Image};
+		auto Skipped = Red;
+		Skipped.Clip = Full;
+		auto Packet = Mona::PrepareSurfacePacket({Red, Tint, Skipped, Tint, Skipped, Red}, Size, Size);
+		ASSERT_EQ(Packet.Batches.size(), 6u);
+		auto First = std::make_shared<FViewportOutputReceipt>();
+		auto Failed = std::make_shared<FViewportOutputReceipt>();
+		auto Pending = std::make_shared<FViewportOutputReceipt>();
+		auto Last = std::make_shared<FViewportOutputReceipt>();
+		First->RecordProduced(7);
+		Failed->RecordProduced(8, true);
+		Last->RecordProduced(9);
+		Packet.Batches[1].Receipt = First;
+		Packet.Batches[2].Receipt = Failed;
+		Packet.Batches[3].Receipt = Last;
+		Packet.Batches[4].Receipt = Pending;
+		FByteBuffer Bytes;
+		EnqueueRenderCommand("MonaOrderedOverlay", [&](FRHICommandListImmediate& Cmd) {
+			FValidationFrame Frame(Cmd);
+			auto Target = GDynamicRHI->RHICreateTexture(Cmd,
+				FRHITextureCreateDesc::Create2D("OrderedOverlay", 32, 16, EPixelFormat::RGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback));
+			ASSERT_TRUE(Target);
+			Mona::FSurfaceBuffers Native, Overlay;
+			FConsumedViewportOutputs Outputs;
+			Mona::FSurfacePacket Scene{Size};
+			Scene.WindowBackground = 0xffff0000;
+			ASSERT_TRUE(Mona::DrawSurface(Cmd, Target, *Resources, Native, Scene, ERHIAccess::Discard, Outputs));
+			const auto Before = Cmd.TryGetNumRecordedDrawCommands();
+			ASSERT_TRUE(Mona::DrawSurface(Cmd, Target, *Resources, Overlay, Packet, ERHIAccess::ColorAttachmentReadWrite, Outputs));
+			ASSERT_TRUE(Before);
+			EXPECT_EQ(Cmd.TryGetNumRecordedDrawCommands(), *Before + 4);
+			ASSERT_EQ(Outputs.Receipts.size(), 2u);
+			EXPECT_EQ(Outputs.Receipts[0], std::make_pair(First, uint64{7}));
+			EXPECT_EQ(Outputs.Receipts[1], std::make_pair(Last, uint64{9}));
+			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Target, 0, 0, Bytes));
+		});
+		FlushRenderingCommands();
+		ASSERT_EQ(Bytes.size(), 32u * 16 * 4);
+		// Red, green, green, red over blue. The right side must retain the loaded scene.
+		EXPECT_NEAR(std::to_integer<int>(Bytes[0]), 144, 2);
+		EXPECT_NEAR(std::to_integer<int>(Bytes[1]), 96, 2);
+		EXPECT_NEAR(std::to_integer<int>(Bytes[2]), 16, 2);
+		EXPECT_EQ(std::to_integer<int>(Bytes[24 * 4 + 2]), 255);
+	}
+
+	TEST_F(FEditorGridVulkanTests, MonaInheritedClipMatchesBoundedSiblings)
+	{
+		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
+			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
+		});
+		ASSERT_TRUE(Resources);
+		FEditorStyle Publisher;
+		ASSERT_TRUE(Publisher.Publish(FEditorTheme{}));
+		Mona::FMonaApplication::Create();
+		struct FShutdown
+		{
+			~FShutdown() { Mona::FMonaApplication::Shutdown(); }
+		} Shutdown;
+		const FVector2f Logical{192, 160};
+		FMonaWidgetRoot Root;
+		Root.SetStyleSource(Publisher.GetSource());
+		auto Stack = std::make_shared<MVerticalBox>();
+		std::vector<std::shared_ptr<MWidget>> Rows{
+			std::make_shared<MBox>(FVector2f{192, 40}, 0xff3377cc),
+			std::make_shared<MBox>(FVector2f{192, 40}, 0xffaa5522),
+			MButton::Create("Apply", [] {}),
+			MCheckBox::Create("Enabled", true, [](bool) {})
+		};
+		for (const auto& Row : Rows) ASSERT_TRUE(Stack->AddChild(Row, FMonaBoxSize::Fill()));
+		ASSERT_TRUE(Root.SetContent(Stack));
+		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
+		{
+			Root.SetSurface(Logical, Scale);
+			const auto Size = Logical * Scale;
+			auto Paint = *Root.Update();
+			ASSERT_TRUE(std::ranges::any_of(Paint, [](const FMonaBox& Box) { return Box.Text != nullptr; }));
+			auto Shared = Mona::PrepareSurfacePacket(Paint, Logical, Size);
+			// Compare against explicit row masks without changing geometry or material order.
+			for (auto& Box : Paint)
+			{
+				const auto Center = (Box.Bounds.Min + Box.Bounds.Max) * 0.5f;
+				const auto Row = std::ranges::find_if(Rows, [&](const auto& Widget) {
+					return Widget->GetArrangedGeometry().Bounds.Contains(Center);
+				});
+				ASSERT_NE(Row, Rows.end());
+				const auto Clip = (*Row)->GetArrangedGeometry().Clip;
+				Box.Clip.Min.y = std::max(Box.Clip.Min.y, Clip.Min.y);
+				Box.Clip.Max.y = std::min(Box.Clip.Max.y, Clip.Max.y);
+			}
+			auto Local = Mona::PrepareSurfacePacket(Paint, Logical, Size);
+			ASSERT_LT(Shared.Batches.size(), Local.Batches.size());
+			FByteBuffer Actual, Reference;
+			EnqueueRenderCommand("MonaClipReadback", [&](FRHICommandListImmediate& Cmd) {
+				FValidationFrame Frame(Cmd);
+				auto Draw = [&](Mona::FSurfacePacket& Packet, FByteBuffer& Bytes) {
+					Mona::FSurfaceBuffers Buffers;
+					auto Target = GDynamicRHI->RHICreateTexture(Cmd,
+						FRHITextureCreateDesc::Create2D("Clip", uint32(Size.x), uint32(Size.y), EPixelFormat::RGBA8_UNORM)
+							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback));
+					ASSERT_TRUE(Target);
+					FConsumedViewportOutputs Outputs;
+					ASSERT_TRUE(Mona::DrawSurface(Cmd, Target, *Resources, Buffers, Packet, ERHIAccess::Discard, Outputs));
+					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Target, 0, 0, Bytes));
+				};
+				Draw(Shared, Actual);
+				Draw(Local, Reference);
+			});
+			FlushRenderingCommands();
+			ASSERT_EQ(Actual.size(), size_t(Size.x * Size.y) * 4);
+			EXPECT_EQ(Actual, Reference) << Scale;
+		}
+	}
+
 	TEST_F(FEditorGridVulkanTests, MonaEditorControlStatesAtFixedDensity)
 	{
 		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
@@ -618,29 +811,31 @@ namespace Durin
 				if (RGBAReference)
 				{
 					// Reconstruct the previous white RGBA mask and sample it as a normal image.
-					for (auto& Batch : Packet.Batches)
+					for (auto& Resource : Packet.Resources)
 					{
-						if (!Batch.Text) continue;
-						const auto Mask = std::move(Batch.Text);
+						if (!Resource.Text) continue;
+						const auto Mask = std::move(Resource.Text);
 						std::vector<uint32> RGBA;
 						RGBA.reserve(Mask->Pixels.size());
 						for (uint8 Alpha : Mask->Pixels) RGBA.push_back(0x00ffffffu | (uint32(Alpha) << 24));
-						Batch.Texture = GDynamicRHI->RHICreateTexture(Cmd,
+						Resource.Texture = GDynamicRHI->RHICreateTexture(Cmd,
 							FRHITextureCreateDesc::Create2D("MonaRGBAReference", Mask->Width, Mask->Height, EPixelFormat::RGBA8_UNORM)
 								.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy));
-						Cmd.UpdateTexture2D(Batch.Texture, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, Mask->Width, Mask->Height),
+						Cmd.UpdateTexture2D(Resource.Texture, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, Mask->Width, Mask->Height),
 							Mask->Width * 4, std::as_bytes(std::span(RGBA)));
-						Cmd.Transition({Batch.Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
-						for (uint32 I = Batch.First; I < Batch.First + Batch.Count; ++I) Packet.Quads[I].IsText = 0;
+						Cmd.Transition({Resource.Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 					}
+					for (auto& Quad : Packet.Quads)
+						if (Quad.Source == Mona::FSurfaceQuad::Mask) Quad.Source = Mona::FSurfaceQuad::Image;
+					for (auto& Batch : Packet.Batches) Batch.Image = std::exchange(Batch.Mask, Mona::FSurfaceBatch::Unbound);
 				}
 				FConsumedViewportOutputs Outputs;
 				ASSERT_TRUE(Mona::DrawSurface(Cmd, Target, *Resources, Buffers, Packet, ERHIAccess::Discard, Outputs));
 				ASSERT_EQ(Buffers.Textures.size(), Paint.empty() || RGBAReference ? 0u : 1u);
 				if (!Buffers.Textures.empty())
 				{
-					EXPECT_TRUE(Buffers.Textures.contains(Packet.Batches.back().Text));
-					EXPECT_EQ(Packet.Batches.back().Texture->GetFormat(), EPixelFormat::R8_UNORM);
+					EXPECT_TRUE(Buffers.Textures.contains(Packet.ResourceFor(Packet.Batches.back().Mask).Text));
+					EXPECT_EQ(Packet.ResourceFor(Packet.Batches.back().Mask).Texture->GetFormat(), EPixelFormat::R8_UNORM);
 				}
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Target, 0, 0, Bytes));
 			});

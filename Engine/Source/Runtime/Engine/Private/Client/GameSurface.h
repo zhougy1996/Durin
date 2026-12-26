@@ -4,6 +4,7 @@
 #include "Client/GameLayerHost.h"
 #include "Input/MenuGamepad.h"
 #include "Rendering/MonaOverlay.h"
+#include "Rendering/MonaArtworkAtlas.h"
 
 namespace Durin
 {
@@ -22,6 +23,7 @@ namespace Durin
 		std::weak_ptr<FSceneViewport> Target;
 		uint64 Generation = 0;
 		Mona::FOverlayRenderer Renderer;
+		Mona::FArtworkAtlas Atlas;
 		std::shared_ptr<FViewportOutputReceipt> Presented;
 		FMenuNavigation Navigation;
 	};

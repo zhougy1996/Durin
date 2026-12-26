@@ -12,6 +12,8 @@ namespace Durin
 	// Mount above the list in the same surface, with the same available width.
 	class MHeaderRow final : public MCompoundWidget
 	{
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
+
 	public:
 		struct FColumn
 		{

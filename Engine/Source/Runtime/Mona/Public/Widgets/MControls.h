@@ -10,6 +10,8 @@ namespace Durin
 {
 	class MTextBlock : public MLeafWidget
 	{
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
+
 	public:
 		explicit MTextBlock(std::string Value) : Text(std::move(Value)) {}
 		MONA_API auto SetText(std::string Value) -> void;
@@ -89,6 +91,8 @@ namespace Durin
 
 	class MBorder : public MCompoundWidget
 	{
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
+
 	public:
 		MBorder() = default;
 		explicit MBorder(FMonaFrameStyle Style) { SetFrameStyle(std::move(Style)); }
@@ -264,6 +268,8 @@ namespace Durin
 	// Shared draft, selection and text gestures. The owner accepts or rejects a complete draft.
 	class MTextEntry : public TMonaStyled<MTextBlock, &FMonaStyles::Editable>
 	{
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
+
 	public:
 		auto IsEditingText() const -> bool { return Draft != nullptr; }
 		MONA_API auto GetDraft() const -> std::string_view;
@@ -323,6 +329,8 @@ namespace Durin
 
 	class MNumericDrag final : public TMonaStyled<MCompoundWidget, &FMonaStyles::Numeric>
 	{
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
+
 	public:
 		using FEdit = std::function<void(EMonaEdit, int32)>;
 		MONA_API static auto Create(int32 Initial, int32 Min, int32 Max, FEdit OnEdit, std::optional<FMonaNumericStyle> Style = {})
@@ -376,6 +384,8 @@ namespace Durin
 
 	class MScrollBox : public MPanel
 	{
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
+
 	public:
 		explicit MScrollBox(float Padding = 0) : RevealPadding(std::isfinite(Padding) ? std::max(0.f, Padding) : 0.f) {}
 		MONA_API auto RevealRow(size_t Index) -> void;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "Styling/MonaStyle.h"
 #include "Widgets/MTreeView.h"
 
@@ -13,6 +14,7 @@ namespace Durin
 			: Indent(std::isfinite(InIndent) ? std::max(0.f, InIndent) : 16.f) { InitializeStyle({}); }
 
 	private:
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
 		auto HasDynamicChildren() const -> bool override { return true; }
 		MONA_API auto UpdateChildrenAfterLayout() -> void override;
 		MONA_API auto ApplyStyle(const FMonaIconStyle& Value) -> void override;

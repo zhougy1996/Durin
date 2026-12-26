@@ -101,6 +101,8 @@ namespace Durin
 		// split, the center stacks. Paint and commit use the same hit calculation.
 		class MDockStack final : public TMonaStyled<MCompoundWidget, &FMonaStyles::Dock>
 		{
+			auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
+
 		public:
 			std::vector<std::shared_ptr<MDockTab>> Tabs;
 			std::shared_ptr<MHorizontalBox> Well;

@@ -58,6 +58,7 @@ namespace Durin
 	auto FGameSurface::Retire() -> void
 	{
 		Renderer.Retire();
+		Atlas = {};
 		Detach();
 		Target.reset();
 		Presented.reset();
@@ -200,7 +201,7 @@ namespace Durin
 		const auto* Previous = Mona::Review::CaptureSurfaces ? Snapshot().get() : nullptr;
 		auto List = Paint(Logical);
 		if (!List) return {};
-		auto Packet = Mona::PrepareSurfacePacket(*List, Logical, Viewport->GetDesiredSize());
+		auto Packet = Mona::PrepareSurfacePacket(*List, Logical, Viewport->GetDesiredSize(), &Atlas);
 		if (Mona::Review::CaptureSurfaces)
 		{
 			Packet.PrepareMilliseconds = Mona::Review::Now() - Start;

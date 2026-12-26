@@ -280,11 +280,6 @@ namespace Durin
 			if (!Child->IsCollapsed()) Arrange(*Child, Child->AlignIn(Bounds));
 	}
 
-	auto MWidget::Paint(FMonaPaintList& Output, FMonaRect Bounds, FMonaRect Clip) const -> void
-	{
-		OnPaint(Output, Bounds, Clip);
-	}
-
 	auto MBox::SetSize(FVector2f Value) -> void
 	{
 		if (!CanChange() || Value == Size || Value.x < 0 || Value.y < 0

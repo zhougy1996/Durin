@@ -14,20 +14,33 @@ namespace Durin::Mona
 		FMonaRect Position;
 		FMonaRect UV;
 		uint32 Color;
-		float IsText;
+		// Matches the non-interpolated selector in MonaSurface.slang.
+		static constexpr float Solid = 0, Mask = 1, Image = 2;
+		float Source;
 		FVector2f HalfExtent;
 		FMonaBoxShape Shape;
 	};
+
+	// The packet owns each source once. Text and artwork gain an RHI binding
+	// during upload. Solid instances require no resource.
+	struct FSurfaceResource
+	{
+		FTextureRHIRef Texture;
+		std::shared_ptr<const FMonaTextMask> Text;
+		std::shared_ptr<const FMonaImageData> Artwork;
+	};
+
+	using FSurfaceScissor = std::array<int32, 4>;
 
 	struct FSurfaceBatch
 	{
 		uint32 First;
 		uint32 Count;
-		std::array<int32, 4> Scissor;
-		FTextureRHIRef Texture;
+		FSurfaceScissor Scissor;
+		static constexpr uint32 Unbound = UINT32_MAX;
+		uint32 Mask = Unbound, Image = Unbound;
+		bool External = false;
 		std::shared_ptr<FViewportOutputReceipt> Receipt;
-		std::shared_ptr<const FMonaTextMask> Text{};
-		std::shared_ptr<const FMonaImageData> Artwork{};
 	};
 
 	// Only resolved resources and values cross the render command boundary.
@@ -36,6 +49,14 @@ namespace Durin::Mona
 		FVector2f Pixels;
 		std::vector<FSurfaceQuad> Quads;
 		std::vector<FSurfaceBatch> Batches;
+		std::vector<FSurfaceResource> Resources;
+
+		auto ResourceFor(uint32 Index) const -> const FSurfaceResource&
+		{
+			static const FSurfaceResource Empty;
+			return Index == FSurfaceBatch::Unbound ? Empty : Resources[Index];
+		}
+
 		std::optional<uint32> WindowBackground;
 		// Optional diagnostics copied with the packet across thread boundaries.
 		uint64 SurfaceId = 0, Generation = 0;
@@ -59,13 +80,13 @@ namespace Durin::Mona
 		template<typename FUpload>
 		auto Resolve(FSurfacePacket& Packet, FUpload Upload) -> void
 		{
-			for (auto& Batch : Packet.Batches)
+			for (auto& Resource : Packet.Resources)
 			{
-				if (!Batch.Artwork) continue;
-				auto& Entry = Images[Batch.Artwork];
-				if (!Entry.Texture) Entry.Texture = Upload(*Batch.Artwork);
+				if (!Resource.Artwork) continue;
+				auto& Entry = Images[Resource.Artwork];
+				if (!Entry.Texture) Entry.Texture = Upload(*Resource.Artwork);
 				Entry.Visible = true;
-				Batch.Texture = Entry.Texture;
+				Resource.Texture = Entry.Texture;
 			}
 			std::erase_if(Images, [](const auto& Pair) { return !Pair.second.Visible; });
 			for (auto& Pair : Images) Pair.second.Visible = false;
@@ -80,5 +101,7 @@ namespace Durin::Mona
 		std::unordered_map<std::shared_ptr<const FMonaImageData>, FEntry> Images;
 	};
 
-	MONA_API auto PrepareSurfacePacket(const FMonaPaintList& Paint, FVector2f Logical, FVector2f Pixels) -> FSurfacePacket;
+	class FArtworkAtlas;
+	MONA_API auto PrepareSurfacePacket(const FMonaPaintList& Paint, FVector2f Logical, FVector2f Pixels,
+		FArtworkAtlas* Atlas = nullptr) -> FSurfacePacket;
 }

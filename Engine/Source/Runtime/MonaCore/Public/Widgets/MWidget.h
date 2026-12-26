@@ -27,13 +27,14 @@ namespace Durin
 		}
 	};
 
-	// Bounds and effective clip are in logical surface units. Local origin is
-	// the uncut top-left, even for a scrolled child with a negative offset.
+	// Clip is the visible part of Bounds for interaction and culling. PaintClip
+	// can span siblings. Both are logical, relative to the surface origin.
 	struct FMonaGeometry
 	{
 		FMonaRect Bounds{};
 		FMonaRect Clip{};
 		float PixelScale = 1;
+		FMonaRect PaintClip = Clip;
 
 		auto IsArranged() const -> bool { return Clip.Min.x < Clip.Max.x && Clip.Min.y < Clip.Max.y; }
 		auto GetLocalSize() const -> FVector2f { return Bounds.Max - Bounds.Min; }
@@ -44,11 +45,13 @@ namespace Durin
 		auto MakeChild(FMonaRect ChildBounds) const -> FMonaGeometry
 		{
 			return {ChildBounds, {
-				{std::max(ChildBounds.Min.x, Clip.Min.x), std::max(ChildBounds.Min.y, Clip.Min.y)},
-				{std::min(ChildBounds.Max.x, Clip.Max.x), std::min(ChildBounds.Max.y, Clip.Max.y)}
-			}, PixelScale};
+				{std::max(ChildBounds.Min.x, PaintClip.Min.x), std::max(ChildBounds.Min.y, PaintClip.Min.y)},
+				{std::min(ChildBounds.Max.x, PaintClip.Max.x), std::min(ChildBounds.Max.y, PaintClip.Max.y)}
+			}, PixelScale, PaintClip};
 		}
 	};
+
+	enum class EMonaClipping { Inherit, ClipToBounds, OnDemand };
 
 	enum class EMonaAlign { Start, Center, End, Fill };
 
@@ -424,6 +427,7 @@ namespace Durin
 		virtual auto HasDynamicChildren() const -> bool { return false; }
 		// Runs outside traversal with an empty clip for hidden widgets.
 		virtual auto UpdateChildrenAfterLayout() -> void {}
+		virtual auto GetClipping() const -> EMonaClipping { return EMonaClipping::Inherit; }
 		virtual auto OnPaint(FMonaPaintList&, FMonaRect, FMonaRect) const -> void {}
 		virtual auto OnInput(const FMonaInput&) -> FMonaReply { return {}; }
 		virtual auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> { return {}; }
@@ -451,7 +455,6 @@ namespace Durin
 		auto SetRoot(FMonaWidgetRoot* Owner) -> void;
 		auto RefreshStyle() -> void;
 		auto Measure() -> void;
-		auto Paint(FMonaPaintList& Output, FMonaRect Bounds, FMonaRect Clip) const -> void;
 
 		FName Name;
 		std::weak_ptr<MWidget> ParentWidget;
@@ -491,6 +494,8 @@ namespace Durin
 
 	class MSizeBox final : public MCompoundWidget
 	{
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
+
 	public:
 		auto SetContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool { return ReplaceContent(Child, Slot); }
 		MONACORE_API auto SetConstraints(FMonaDimension Width, FMonaDimension Height) -> bool;
@@ -535,6 +540,8 @@ namespace Durin
 
 	class MGridPanel final : public TMonaPanel<FMonaGridCell>
 	{
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
+
 	public:
 		MONACORE_API auto SetColumnFill(int32 Index, float Weight) -> bool;
 		MONACORE_API auto SetRowFill(int32 Index, float Weight) -> bool;
@@ -557,6 +564,8 @@ namespace Durin
 
 	class MBoxPanel : public TMonaPanel<FMonaBoxSize>
 	{
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
+
 	protected:
 		explicit MBoxPanel(bool Horizontal) : bHorizontal(Horizontal) {}
 		MONACORE_API auto ComputeDesiredSize() const -> FVector2f override;
@@ -584,6 +593,8 @@ namespace Durin
 	// Optional direct child of a keyed list. Selection and keyboard focus belong to the list.
 	class MTableRowBase : public MCompoundWidget
 	{
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
+
 	public:
 		auto SetContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool { return ReplaceContent(Child, Slot); }
 		MONACORE_API auto GetOwnerList() const -> std::shared_ptr<MListView>;
@@ -663,6 +674,7 @@ namespace Durin
 		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 
 	private:
+		auto GetClipping() const -> EMonaClipping final { return EMonaClipping::ClipToBounds; }
 		auto IsVerticalScrollOwner() const -> bool final { return true; }
 		MONACORE_API auto RevealRect(FMonaRect Target) -> float final;
 		auto HasDynamicChildren() const -> bool final { return true; }

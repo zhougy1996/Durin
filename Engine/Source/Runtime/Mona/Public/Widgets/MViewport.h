@@ -16,6 +16,8 @@ namespace Durin
 	// Presents a neutral display source inside the Mona widget tree without owning its lifetime.
 	class MViewport : public MLeafWidget
 	{
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
+
 	public:
 		MViewport() = default;
 		MONA_API ~MViewport() override;

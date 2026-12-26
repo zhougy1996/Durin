@@ -1,4 +1,5 @@
 #include "Rendering/MonaSurface.h"
+#include "Rendering/MonaArtworkAtlas.h"
 #include "Rendering/MonaReview.h"
 
 namespace Durin::Mona
@@ -27,7 +28,105 @@ namespace Durin::Mona
 		return Mask;
 	}
 
-	auto PrepareSurfacePacket(const FMonaPaintList& Paint, FVector2f Logical, FVector2f Pixels) -> FSurfacePacket
+	namespace
+	{
+		auto PixelScissor(FMonaRect Rect, FVector2f Scale, FVector2f Pixels) -> FSurfaceScissor
+		{
+			const auto Edge = [](float Value, float Limit) {
+				return static_cast<int32>(std::round(std::clamp(Value, 0.f, Limit)));
+			};
+			const auto Min = Rect.Min * Scale;
+			const auto Max = Rect.Max * Scale;
+			const auto X = Edge(Min.x, Pixels.x), Y = Edge(Min.y, Pixels.y);
+			return {X, Y, Edge(Max.x, Pixels.x) - X, Edge(Max.y, Pixels.y) - Y};
+		}
+
+		// Resource identity is independent of clip and producer. The packet
+		// retains every key's source until after recording.
+		class FPacketResources
+		{
+		public:
+			explicit FPacketResources(std::vector<FSurfaceResource>& InEntries) : Entries(InEntries) {}
+
+			auto Add(const FTextureRHIRef& Texture, const std::shared_ptr<const FMonaTextMask>& Text,
+				const std::shared_ptr<const FMonaImageData>& Artwork) -> uint32
+			{
+				if (!Texture && !Text && !Artwork) return FSurfaceBatch::Unbound;
+				if (Text && CurrentMask && Entries[*CurrentMask].Text == Text) return *CurrentMask;
+
+				FKey Key = Texture.GetReference();
+				if (Text) Key = Text.get();
+				else if (Artwork) Key = Artwork.get();
+				const auto [It, Added] = Indices.try_emplace(Key, static_cast<uint32>(Entries.size()));
+				if (Added) Entries.push_back({Texture, Text, Artwork});
+				if (Text) CurrentMask = It->second;
+				return It->second;
+			}
+
+		private:
+			using FKey = std::variant<const FRHITexture*, const FMonaTextMask*, const FMonaImageData*>;
+			std::vector<FSurfaceResource>& Entries;
+			std::unordered_map<FKey, uint32> Indices;
+			std::optional<uint32> CurrentMask;
+		};
+
+		auto EmitInstances(std::vector<FSurfaceQuad>& Quads, const FMonaBox& Box, FVector2f Logical,
+			FVector2f Pixels, FVector2f Half, const FMonaBoxShape& Shape, FMonaRect ImageUV) -> std::shared_ptr<const FMonaTextMask>
+		{
+			const bool HasGlyphs = Box.Text && !Box.Text->Glyphs.empty();
+			const auto Start = Box.Bounds.Min;
+			const bool DeviceSize = Box.Text && Box.Text->PixelSize != Box.Text->Size;
+			const float Dpi = DeviceSize ? Box.Text->Scale : 1.f;
+			// Snap the run once. DirectWrite already accounted for fractional glyph advances.
+			const auto Origin = DeviceSize ? FVector2f{std::round(Start.x * Dpi), std::round(Start.y * Dpi)} : Start;
+			const bool Direct = HasGlyphs && Logical == Pixels / Dpi && (Box.Color >> 24) == 255
+				&& Origin.x == std::floor(Origin.x) && Origin.y == std::floor(Origin.y);
+
+			const float Source = Box.Text ? FSurfaceQuad::Mask :
+				(Box.Artwork || Box.Image ? FSurfaceQuad::Image : FSurfaceQuad::Solid);
+			auto Emit = [&](FMonaRect Bounds, FMonaRect UV) {
+				const auto A = Bounds.Min / Logical * 2.f - 1.f;
+				const auto B = Bounds.Max / Logical * 2.f - 1.f;
+				Quads.push_back({{A, B}, UV, Box.Color, Source, Half, Shape});
+			};
+			if (Direct)
+			{
+				for (const auto& Glyph : Box.Text->Glyphs)
+					Emit({(Origin + Glyph.Bounds.Min) / Dpi, (Origin + Glyph.Bounds.Max) / Dpi}, Glyph.UV);
+			}
+			else if (DeviceSize)
+				Emit({Origin / Dpi, (Origin + Box.Text->PixelSize) / Dpi}, Box.UV);
+			else Emit(Box.Bounds, ImageUV);
+			if (HasGlyphs && !Direct) return ComposeCoverage(*Box.Text);
+			return Box.Text ? Box.Text->Mask : nullptr;
+		}
+
+		// Pipeline, sampler and target are fixed for the entire packet. There
+		// are no independent layers that permit searching past another batch.
+		auto AppendRange(std::vector<FSurfaceBatch>& Batches, FSurfaceBatch Next) -> void
+		{
+			if (!Batches.empty())
+			{
+				auto& Last = Batches.back();
+				const auto Compatible = [](uint32 A, uint32 B) {
+					return A == FSurfaceBatch::Unbound || B == FSurfaceBatch::Unbound || A == B;
+				};
+				if (Last.First + Last.Count == Next.First && Last.Scissor == Next.Scissor
+					&& Last.External == Next.External && Last.Receipt == Next.Receipt
+					&& Compatible(Last.Mask, Next.Mask) && Compatible(Last.Image, Next.Image))
+				{
+					if (Last.Mask == FSurfaceBatch::Unbound) Last.Mask = Next.Mask;
+					if (Last.Image == FSurfaceBatch::Unbound) Last.Image = Next.Image;
+					Last.Count += Next.Count;
+					return;
+				}
+			}
+			Batches.push_back(std::move(Next));
+		}
+	}
+
+	auto PrepareSurfacePacket(const FMonaPaintList& Paint, FVector2f Logical, FVector2f Pixels,
+		FArtworkAtlas* Atlas) -> FSurfacePacket
 	{
 		FSurfacePacket Packet{Pixels};
 		Packet.PaintItems = Paint.size();
@@ -36,9 +135,9 @@ namespace Durin::Mona
 				Packet.ClipRuns += I == 0 || Paint[I].Clip != Paint[I - 1].Clip;
 		if (Logical.x <= 0 || Logical.y <= 0 || Pixels.x <= 0 || Pixels.y <= 0) return Packet;
 		const FVector2f Scale = Pixels / Logical;
-		auto Edge = [](float Value, float Limit) {
-			return static_cast<int32>(std::round(std::clamp(Value, 0.f, Limit)));
-		};
+		if (Atlas) Atlas->Update(Paint);
+		FPacketResources Resources(Packet.Resources);
+		Packet.Batches.reserve(Paint.size());
 		Packet.Quads.reserve(Paint.size());
 		for (const auto& Box : Paint)
 		{
@@ -53,10 +152,7 @@ namespace Durin::Mona
 				Shape.Radius = std::min(Shape.Radius, Limit);
 				Shape.OutlineWidth = std::min(Shape.OutlineWidth, Limit);
 			}
-			const auto Min = Box.Clip.Min * Scale;
-			const auto Max = Box.Clip.Max * Scale;
-			const auto X = Edge(Min.x, Pixels.x), Y = Edge(Min.y, Pixels.y);
-			const std::array Clip{X, Y, Edge(Max.x, Pixels.x) - X, Edge(Max.y, Pixels.y) - Y};
+			const auto Clip = PixelScissor(Box.Clip, Scale, Pixels);
 			if (Clip[2] <= 0 || Clip[3] <= 0) continue;
 
 			FTextureRHIRef Texture;
@@ -72,37 +168,18 @@ namespace Durin::Mona
 				Source->OnDisplaySubmitted();
 			}
 
-			auto Text = Box.Text ? Box.Text->Mask : nullptr;
-			const bool HasGlyphs = Box.Text && !Box.Text->Glyphs.empty();
-			const auto Start = Box.Bounds.Min;
-			const bool DeviceSize = Box.Text && Box.Text->PixelSize != Box.Text->Size;
-			const float Dpi = DeviceSize ? Box.Text->Scale : 1.f;
-			// Snap the run once. DirectWrite already accounted for fractional glyph advances.
-			const auto Origin = DeviceSize ? FVector2f{std::round(Start.x * Dpi), std::round(Start.y * Dpi)} : Start;
-			const bool Direct = HasGlyphs && Logical == Pixels / Dpi && (Box.Color >> 24) == 255
-				&& Origin.x == std::floor(Origin.x) && Origin.y == std::floor(Origin.y);
-			if (HasGlyphs && !Direct) Text = ComposeCoverage(*Box.Text);
-
-			if (Packet.Batches.empty() || Packet.Batches.back().Scissor != Clip
-				|| Packet.Batches.back().Texture != Texture || Packet.Batches.back().Receipt != Receipt
-				|| Packet.Batches.back().Text != Text || Packet.Batches.back().Artwork != Box.Artwork)
-			{
-				Packet.Batches.push_back({static_cast<uint32>(Packet.Quads.size()), 0, Clip, Texture, Receipt, Text, Box.Artwork});
-			}
-			auto Emit = [&](FMonaRect Bounds, FMonaRect UV) {
-				++Packet.Batches.back().Count;
-				const auto A = Bounds.Min / Logical * 2.f - 1.f;
-				const auto B = Bounds.Max / Logical * 2.f - 1.f;
-				Packet.Quads.push_back({{A, B}, UV, Box.Color, Text ? 1.f : 0.f, Half, Shape});
-			};
-			if (Direct)
-			{
-				for (const auto& Glyph : Box.Text->Glyphs)
-					Emit({(Origin + Glyph.Bounds.Min) / Dpi, (Origin + Glyph.Bounds.Max) / Dpi}, Glyph.UV);
-			}
-			else if (DeviceSize)
-				Emit({Origin / Dpi, (Origin + Box.Text->PixelSize) / Dpi}, Box.UV);
-			else Emit(Box.Bounds, Box.UV);
+			const auto First = static_cast<uint32>(Packet.Quads.size());
+			auto UV = Box.UV;
+			const auto& Artwork = Atlas && Box.Artwork ? Atlas->Resolve(Box, UV) : Box.Artwork;
+			const auto Text = EmitInstances(Packet.Quads, Box, Logical, Pixels, Half, Shape, UV);
+			const auto Index = Resources.Add(Texture, Text, Artwork);
+			const auto Count = static_cast<uint32>(Packet.Quads.size()) - First;
+			FSurfaceBatch Range{First, Count, Clip};
+			if (Text) Range.Mask = Index;
+			else Range.Image = Index;
+			Range.External = Box.Image.has_value();
+			Range.Receipt = std::move(Receipt);
+			AppendRange(Packet.Batches, std::move(Range));
 		}
 		return Packet;
 	}

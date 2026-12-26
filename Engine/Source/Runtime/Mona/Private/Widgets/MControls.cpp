@@ -195,6 +195,8 @@ namespace Durin
 	// Reserve the largest state so even an undetermined mark only repaints.
 	class MStateImage final : public MLeafWidget
 	{
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
+
 	public:
 		auto SetStyle(const FMonaIconStyle& Value, const FMonaBrush& Mixed = {}) -> void
 		{

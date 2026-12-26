@@ -28,6 +28,7 @@ namespace Durin::Mona
 	public:
 		BEGIN_SHADER_PARAMETERS(FMonaSurfacePS)
 			SHADER_PARAMETER_TEXTURE(Image);
+			SHADER_PARAMETER_TEXTURE(Mask);
 			SHADER_PARAMETER_SAMPLER(ImageSampler);
 		END_SHADER_PARAMETERS();
 		DURIN_DECLARE_SHADER(FMonaSurfacePS, FShader, "/Engine/MonaSurface", EShaderFrequency::Fragment, "FragmentMain");
@@ -42,7 +43,7 @@ namespace Durin::Mona
 		FShaderMapBase Map;
 		TShaderRef<FMonaSurfaceVS> VS;
 		TShaderRef<FMonaSurfacePS> PS;
-		FTextureRHIRef White;
+		FTextureRHIRef Transparent;
 		FSamplerRHIRef Sampler;
 		FVertexDeclarationRHIRef Declaration;
 		std::unordered_map<EPixelFormat, FGraphicsPipelineStateRHIRef> Pipelines;
@@ -57,7 +58,7 @@ namespace Durin::Mona
 			Elements[0] = FVertexElement(0, offsetof(FSurfaceQuad, Position), EVertexElementType::Float4, 0, Stride, Rate);
 			Elements[1] = FVertexElement(0, offsetof(FSurfaceQuad, UV), EVertexElementType::Float4, 1, Stride, Rate);
 			Elements[2] = FVertexElement(0, offsetof(FSurfaceQuad, Color), EVertexElementType::UByte4N, 2, Stride, Rate);
-			Elements[3] = FVertexElement(0, offsetof(FSurfaceQuad, IsText), EVertexElementType::Float1, 3, Stride, Rate);
+			Elements[3] = FVertexElement(0, offsetof(FSurfaceQuad, Source), EVertexElementType::Float1, 3, Stride, Rate);
 			Elements[4] = FVertexElement(0, offsetof(FSurfaceQuad, HalfExtent), EVertexElementType::Float2, 4, Stride, Rate);
 			Elements[5] = FVertexElement(0, offsetof(FSurfaceQuad, Shape), EVertexElementType::Float2, 5, Stride, Rate);
 			Elements[6] = FVertexElement(0, offsetof(FSurfaceQuad, Shape) + offsetof(FMonaBoxShape, OutlineColor),
@@ -100,12 +101,13 @@ namespace Durin::Mona
 		ENQUEUE_RENDER_COMMAND(CreateSurfaceDefaults)([R](FRHICommandListImmediate& Cmd) {
 			Cmd.SwitchPipeline(ERHIPipeline::Graphics);
 			R->Sampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());
-			auto Desc = FRHITextureCreateDesc::Create2D("MonaWhite", 1, 1, EPixelFormat::RGBA8_UNORM);
+			auto Desc = FRHITextureCreateDesc::Create2D("MonaTransparent", 1, 1, EPixelFormat::RGBA8_UNORM);
 			Desc.Flags = ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy;
-			R->White = RHICreateTexture(Desc);
-			static constexpr uint32 Pixel = 0xffffffffu;
-			Cmd.UpdateTexture2D(R->White, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 1, 1), 4, std::as_bytes(std::span(&Pixel, 1)));
-			Cmd.Transition({R->White, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
+			R->Transparent = RHICreateTexture(Desc);
+			if (!R->Transparent) return;
+			static constexpr uint32 Pixel = 0;
+			Cmd.UpdateTexture2D(R->Transparent, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 1, 1), 4, std::as_bytes(std::span(&Pixel, 1)));
+			Cmd.Transition({R->Transparent, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 		});
 		return R;
 	}
@@ -114,11 +116,11 @@ namespace Durin::Mona
 	static auto ResolveText(FRHICommandListImmediate& Cmd, FSurfaceBuffers& Buffers, FSurfacePacket& Packet, uint64& Uploaded) -> void
 	{
 		for (auto& Pair : Buffers.Textures) Pair.second.bVisible = false;
-		for (auto& Batch : Packet.Batches)
+		for (auto& Resource : Packet.Resources)
 		{
-			if (!Batch.Text) continue;
-			auto& Run = Buffers.Textures[Batch.Text];
-			const auto& Mask = *Batch.Text;
+			if (!Resource.Text) continue;
+			auto& Run = Buffers.Textures[Resource.Text];
+			const auto& Mask = *Resource.Text;
 			std::lock_guard Lock(Mask.UploadMutex);
 			const bool First = !Run.Texture;
 			if (First)
@@ -126,6 +128,11 @@ namespace Durin::Mona
 				auto Desc = FRHITextureCreateDesc::Create2D("MonaText", Mask.Width, Mask.Height, EPixelFormat::R8_UNORM);
 				Desc.Flags = ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy;
 				Run.Texture = RHICreateTexture(Desc);
+				if (!Run.Texture)
+				{
+					Resource.Texture = nullptr;
+					continue;
+				}
 			}
 			else if (Run.Revision != Mask.Revision)
 				Cmd.Transition({Run.Texture, ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferWrite});
@@ -144,7 +151,7 @@ namespace Durin::Mona
 				Cmd.Transition({Run.Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 			}
 			Run.bVisible = true;
-			Batch.Texture = Run.Texture;
+			Resource.Texture = Run.Texture;
 		}
 		std::erase_if(Buffers.Textures, [](const auto& Pair) { return !Pair.second.bVisible; });
 	}
@@ -153,7 +160,7 @@ namespace Durin::Mona
 		FSurfaceBuffers& Buffers, FSurfacePacket& Packet, ERHIAccess Before, FConsumedViewportOutputs& Outputs) -> bool
 	{
 		const bool bOverlay = Before != ERHIAccess::Discard;
-		if (!Back || Back->GetSizeX() != Packet.Pixels.x || Back->GetSizeY() != Packet.Pixels.y) return false;
+		if (!R.Transparent || !R.Sampler || !Back || Back->GetSizeX() != Packet.Pixels.x || Back->GetSizeY() != Packet.Pixels.y) return false;
 		const auto Start = Review::Now();
 		uint64 TextureBytes = 0, Draws = 0;
 		ResolveText(Cmd, Buffers, Packet, TextureBytes);
@@ -205,30 +212,43 @@ namespace Durin::Mona
 			Cmd.SetGraphicsPipelineState(*Pipeline);
 			Cmd.SetViewport(0, 0, 0, Packet.Pixels.x, Packet.Pixels.y, 1);
 			Cmd.BindVertexBuffer(0, Buffer, 0);
-			FMonaSurfacePS::FParameters Params;
+			// State belongs to this pass. A skipped producer must not become
+			// the previous draw, even when it references an already bound page.
+			const FSurfaceScissor* LastScissor = nullptr;
+			FMonaSurfacePS::FParameters Params{};
 			Params.ImageSampler = R.Sampler;
+			auto Bind = [&](FRHITexture* Image, FRHITexture* Mask) {
+				// Both descriptors must be valid. A failed upload contributes
+				// zero coverage without suppressing other instances in the batch.
+				if (!Image) Image = R.Transparent;
+				if (!Mask) Mask = R.Transparent;
+				if (Params.Image == Image && Params.Mask == Mask) return;
+				Params.Image = Image;
+				Params.Mask = Mask;
+				SetShaderParameters(Cmd, R.PS, Params);
+				if (Probe) ++Probe->Parameters;
+			};
 			for (const auto& Batch : Packet.Batches)
 			{
-				if (Batch.Artwork && !Batch.Texture) continue;
 				if (Batch.Receipt)
 				{
 					const auto Generation = Batch.Receipt->GetProduced();
 					if (Batch.Receipt->HasFailed() || !Generation) continue;
 					Outputs.Receipts.emplace_back(Batch.Receipt, Generation);
 				}
-				const auto [X, Y, W, H] = Batch.Scissor;
-				Cmd.SetScissor(X, Y, W, H);
-				if (Probe) ++Probe->Scissors;
-				Params.Image = Batch.Texture ? Batch.Texture : R.White;
-				SetShaderParameters(Cmd, R.PS, Params);
-				if (Probe) ++Probe->Parameters;
+				if (!LastScissor || *LastScissor != Batch.Scissor)
+				{
+					const auto [X, Y, W, H] = Batch.Scissor;
+					Cmd.SetScissor(X, Y, W, H);
+					if (Probe) ++Probe->Scissors;
+					LastScissor = &Batch.Scissor;
+				}
+				Bind(Packet.ResourceFor(Batch.Image).Texture, Packet.ResourceFor(Batch.Mask).Texture);
 				Cmd.Draw({.VertexCount = 6, .InstanceCount = Batch.Count, .FirstInstance = Batch.First});
 				++Draws;
 			}
-			// The shared pipeline retains its last binding even after a window closes.
-			Params.Image = R.White;
-			SetShaderParameters(Cmd, R.PS, Params);
-			if (Probe) ++Probe->Parameters;
+			// The shared pipeline must not retain a window's last sampled texture.
+			if (LastScissor) Bind(nullptr, nullptr);
 		}
 		Cmd.EndRenderPass();
 		if (Probe) Review::EndPass(Cmd, Probe, Outputs);

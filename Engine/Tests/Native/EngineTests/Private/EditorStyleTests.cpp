@@ -153,7 +153,7 @@ namespace Durin
 		ASSERT_TRUE(Third);
 		EXPECT_GT(Third->Min.y, First->Min.y);
 		EXPECT_LE(Third->Max.y, 1.001f);
-		EXPECT_TRUE(std::ranges::any_of(Last.Batches, [](const auto& Batch) { return bool(Batch.Artwork); }));
+		EXPECT_TRUE(std::ranges::any_of(Last.Resources, [](const auto& Resource) { return bool(Resource.Artwork); }));
 		Key(EKey::Enter);
 		EXPECT_EQ(Calls, std::vector<size_t>{2});
 		EXPECT_TRUE(Menu->HasFocus());
@@ -208,15 +208,15 @@ namespace Durin
 			App.SubmitSurfaces();
 			EXPECT_FLOAT_EQ(Window->GetWindowGeometryInScreen().Scale, Scale);
 			EXPECT_EQ(Icon->GetCachedDesiredSize(), FVector2f(16.f));
-			ASSERT_EQ(Last.Batches.size(), 2u);
-			EXPECT_EQ(Last.Batches.front().Artwork, Brush.IconSource->Resolve(Scale));
-			const auto Mask = Last.Batches.back().Text;
+			ASSERT_EQ(Last.Batches.size(), 1u);
+			EXPECT_EQ(Last.ResourceFor(Last.Batches.front().Image).Artwork, Brush.IconSource->Resolve(Scale));
+			const auto Mask = Last.ResourceFor(Last.Batches.back().Mask).Text;
 			ASSERT_TRUE(Mask);
 			const auto Revision = Mask->Revision;
 			App.PrepareSurfaces();
 			App.SubmitSurfaces();
-			ASSERT_EQ(Last.Batches.size(), 2u);
-			EXPECT_EQ(Last.Batches.back().Text, Mask);
+			ASSERT_EQ(Last.Batches.size(), 1u);
+			EXPECT_EQ(Last.ResourceFor(Last.Batches.back().Mask).Text, Mask);
 			EXPECT_EQ(Mask->Revision, Revision);
 		}
 		App.RequestDestroyWindow(Window);
