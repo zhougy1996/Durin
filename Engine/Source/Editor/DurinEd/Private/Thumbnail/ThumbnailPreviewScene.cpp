@@ -115,14 +115,6 @@ namespace Durin
 	{
 		// Publish the bound material before checking component readiness.
 		if (auto* World = GetWorld()) World->SendAllEndOfFrameUpdates();
-		const bool Pending = Primitive.CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority::Highest);
-		const auto& Data = Primitive.GetPSOPrecacheComponentData();
-		if (IsComponentPSOPrecachingEnabled() && !Data.IsReadyForProxyCreation())
-		{
-			if (Pending) return false;
-			const auto& Error = Primitive.GetPSOPrecacheDiagnostic();
-			return std::unexpected(Error.empty() ? "Thumbnail component PSO preparation failed." : Error);
-		}
 		DPrimitiveComponent::ProcessPSOPrecacheRequests(GetWorld());
 		if (!Primitive.HasSceneProxy()) return false;
 		if (!Impl->SkyStatus) return std::unexpected(GetDiagnostic());

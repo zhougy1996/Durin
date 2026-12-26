@@ -107,7 +107,6 @@ namespace Durin
 		RequireComponentBoundary(Primitive, "AddPrimitive");
 		requiref(Primitive->GetRenderScene() == this, "AddPrimitive requires the component to target this scene.");
 		requiref(Primitive->SceneProxy == nullptr, "AddPrimitive cannot publish a component twice.");
-		if (!Primitive->IsPSOPrecacheReadyForProxyCreation()) return;
 		std::unique_ptr<FPrimitiveSceneProxy> Proxy = Primitive->CreateSceneProxy();
 		if (Proxy == nullptr) return;
 		const FPrimitiveComponentId Id = Primitive->EnsurePrimitiveComponentId();

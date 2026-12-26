@@ -4,7 +4,7 @@ Summary: Define the ownership, compilation, publication, and rendering contracts
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-26
 
 Engine owns authored material assets, resolves instances and prepares render
 resources. RenderCore defines shader and binding contracts. Renderer consumes
@@ -307,6 +307,14 @@ same resource cache checks.
 The return value covers all selected configurations. Asynchronous failures
 are reported per resource. Proxy publication alone never requests compilation.
 
+Mesh and water scene bindings call `GetRenderProxyForScene`. The shader owner
+starts a missing feature-level and quality configuration before acquiring the
+proxy. The same entry handles authored and cooked programs with automatic PSO
+warming enabled or disabled. Pending compilations, failed or canceled outcomes
+and unsubmitted edits retain their normal lifecycle. Plain `GetRenderProxy`
+lookups remain passive. A missing program uses normal material fallback until
+publication. Thumbnail content checks still require the requested material.
+
 Each persistent viewport slot contributes one binding, including repeated
 entries. Copying a client adds its bindings. Replacing or clearing slots
 removes their demand. Copying settings or submitting a view adds no demand.
@@ -472,13 +480,13 @@ retires draws because its map may already have changed in place.
 Scene notifications are combined per batch. Standalone proxy setters
 retain command order even inside a context.
 
-The context only batches publication. It keeps components registered and
-retires affected draw commands in render order without a global flush.
-When a live resource retires PSO coverage, the game thread checks affected
-bindings, including withheld primitives and descendants. A delayed proxy
-with stale coverage leaves the scene before the next draw. Automatic
-precaching must be enabled for this withdrawal. A parent change refreshes component PSO requests for affected
-primitives that already requested precaching. Static switch and property
+The update context expands structural roots once. Before publishing, it
+queries registered primitives using the entire closure, including descendants
+and withheld components, and marks each match dirty once. World applies the
+latest bindings before drawing. Components stay registered and the old proxy
+may remain until the end-of-frame update. Reparenting or changing a depth
+override refreshes the child even when its previous parent's PSO ID survives.
+Resource retirement never discovers components. Static switch and property
 edits schedule compilation through the material owner before publication.
 Compile completion and shader reload can submit the resulting state
 without scheduling another permutation.

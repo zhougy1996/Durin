@@ -69,7 +69,7 @@ namespace Durin
 	auto DWaterZoneTileComponent::CreateSceneProxy() -> std::unique_ptr<FPrimitiveSceneProxy>
 	{
 		if (!Geometry || !WaterMaterial || !GetRenderScene()) return {};
-		auto* Material = WaterMaterial->GetRenderProxy(GetRenderScene()->GetFeatureLevel());
+		auto* Material = WaterMaterial->GetRenderProxyForScene(*GetRenderScene());
 		return Material ? std::make_unique<FWaterTileSceneProxy>(Geometry, Material) : nullptr;
 	}
 

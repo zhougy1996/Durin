@@ -296,13 +296,6 @@ namespace Durin::Tests
 			if (auto* Primitive = Actor ? Actor->FindComponentByClass<DStaticMeshComponent>() : nullptr)
 			{
 				DPrimitiveComponent::ProcessPSOPrecacheRequests(Scene.GetWorld());
-				const bool Pending = Primitive->CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority::Highest);
-				if (IsComponentPSOPrecachingEnabled() && !Primitive->GetPSOPrecacheComponentData().IsReadyForProxyCreation())
-				{
-					bWaitingForPrimitive = Pending;
-					if (!Pending) return std::unexpected(Primitive->GetPSOPrecacheDiagnostic());
-					return {};
-				}
 				bWaitingForPrimitive = !Primitive->HasSceneProxy();
 				if (bWaitingForPrimitive) return {};
 			}

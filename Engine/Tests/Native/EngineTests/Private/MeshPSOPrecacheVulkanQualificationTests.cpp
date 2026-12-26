@@ -114,7 +114,7 @@ namespace Durin::Testing
 		using FClock = std::chrono::steady_clock;
 		const auto Start = FClock::now();
 		const auto Elapsed = [Start] { return std::chrono::duration<double, std::milli>(FClock::now() - Start).count(); };
-		for (const auto& Input : Inputs) Requests.push_back(Manager.PrecachePSOs(Input, Collect).value());
+		for (const auto& Input : Inputs) Requests.push_back(Manager.PrecachePSOs(Input, Collect));
 		const double Admission = Elapsed();
 		const auto Backlog = GDynamicRHI->RHIGetPipelineCreationStatistics().UnfinishedRequests;
 		while (Manager.GetPendingRequestCount())
@@ -128,7 +128,7 @@ namespace Durin::Testing
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		const double Total = Elapsed();
 		const double RepeatStart = Elapsed();
-		for (const auto& Input : Inputs) Repeats.push_back(Manager.PrecachePSOs(Input, Collect).value());
+		for (const auto& Input : Inputs) Repeats.push_back(Manager.PrecachePSOs(Input, Collect));
 		const double Repeat = Elapsed() - RepeatStart;
 		double CPU = -1;
 #ifdef _WIN32
@@ -145,9 +145,9 @@ namespace Durin::Testing
 		EXPECT_EQ(Collections, Base.PreparationConfig.bSupportsWireframe ? Size : Size / 2);
 		for (uint32 Index = 0; Index < Size; ++Index)
 		{
-			EXPECT_TRUE(Requests[Index] != 0) << Manager.GetDiagnostic(Requests[Index]);
+			EXPECT_TRUE(Requests[Index] != 0);
 			EXPECT_EQ(Requests[Index], Repeats[Index]);
-			EXPECT_EQ(Manager.GetState(Requests[Index]), EMaterialPSOPrecacheState::Ready) << Manager.GetDiagnostic(Requests[Index]);
+			EXPECT_EQ(Manager.GetState(Requests[Index]), EMaterialPSOPrecacheState::Completed);
 		}
 		EnqueueRenderCommand("InvalidateChainScale", [&](FRHICommandListImmediate&) { Manager.Invalidate(); });
 		FlushRenderingCommands();

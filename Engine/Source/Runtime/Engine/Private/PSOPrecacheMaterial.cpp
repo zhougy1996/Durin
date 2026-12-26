@@ -5,9 +5,6 @@
 #include "PipelineStateCache.h"
 #include "CoreGlobals.h"
 #include "RenderingThread.h"
-#include "Components/PrimitiveComponent.h"
-#include "Materials/ObjectCacheContext.h"
-
 #include "Shader/ShaderCompilerCore.h"
 #include "RHIDefinitions.h"
 #include "RHIResources.h"
@@ -52,9 +49,6 @@ namespace Durin
 		size_t MaterialIndex;
 		EPSOPrecachePriority Priority;
 		EMaterialPSOPrecacheState Status = EMaterialPSOPrecacheState::Pending;
-		std::string Diagnostic;
-		bool Failed = false;
-
 		bool IsPreparationConfigCurrent() const
 		{
 			const auto Version = PreparationConfigVersion;
@@ -81,17 +75,6 @@ namespace Durin
 			// RHI only decrements and queues cleanup. It never calls back into Engine.
 			for (const auto ID : Cached) PipelineStateCache::ReleasePrecachedPSO(ID);
 			std::vector<FPSOPrecacheRequestID>().swap(Cached);
-		}
-		void Complete(std::optional<std::string> Error = {})
-		{
-			std::vector<FPSOPrecacheRequestResult>().swap(Active);
-			if (Error)
-			{
-				ReleaseCached();
-				Diagnostic = std::move(*Error);
-				Status = EMaterialPSOPrecacheState::Failed;
-			}
-			else Status = EMaterialPSOPrecacheState::Ready;
 		}
 	};
 
@@ -157,26 +140,20 @@ namespace Durin
 		}
 	};
 
-	auto FMaterialPSORequestManager::ReleaseMaterial(FMaterial& Material) -> bool
+	auto FMaterialPSORequestManager::ReleaseMaterial(FMaterial& Material) -> void
 	{
 		std::lock_guard Lock(State->Mutex);
 		const auto& IDs = Material.PrecachedPSORequestIDs;
-		if (IDs.empty()) return false;
 		while (!IDs.empty()) State->Retire(IDs.back());
-		return true;
 	}
 
 	FMaterial::~FMaterial()
 	{
 		check(PrecachedPSORequestIDs.empty());
 	}
-	auto FMaterial::ReleasePSOPrecacheData(bool bNotify) -> void
+	auto FMaterial::ReleasePSOPrecacheData() -> void
 	{
-		if (!FMaterialPSORequestManager::Get().ReleaseMaterial(*this)) return;
-		if (!bNotify || !IsComponentPSOPrecachingEnabled()) return;
-		FObjectCacheContext Objects;
-		for (auto* Primitive : Objects.GetPrimitivesAffectedByMaterial(GetMaterialInterface()))
-			Primitive->RefreshStalePSOPrecache();
+		FMaterialPSORequestManager::Get().ReleaseMaterial(*this);
 	}
 
 	auto FMaterialPSORequestManager::GetState(FMaterialPSOPrecacheRequestID Id) const -> EMaterialPSOPrecacheState
@@ -186,13 +163,6 @@ namespace Durin
 		return Entry ? Entry->Status : EMaterialPSOPrecacheState::Stale;
 	}
 
-	auto FMaterialPSORequestManager::GetDiagnostic(FMaterialPSOPrecacheRequestID Id) const -> std::string
-	{
-		std::lock_guard Lock(State->Mutex);
-		auto* Entry = State->Lookup(Id);
-		return Entry ? Entry->Diagnostic : "Material PSO request retired.";
-	}
-
 	auto FMaterialPSORequestManager::BoostPriority(FMaterialPSOPrecacheRequestID Id, EPSOPrecachePriority Priority) -> void
 	{
 		std::lock_guard Lock(State->Mutex);
@@ -200,22 +170,17 @@ namespace Durin
 	}
 
 	auto FMaterialPSORequestManager::CheckRequests(std::span<const FMaterialPSOPrecacheRequestID> IDs,
-		EPSOPrecachePriority Priority) -> EMaterialPSOPrecacheState
+		EPSOPrecachePriority Priority) -> bool
 	{
 		std::lock_guard Lock(State->Mutex);
-		auto Result = EMaterialPSOPrecacheState::Ready;
+		bool Pending = false;
 		for (const auto Id : IDs)
-		{
-			auto* Entry = State->Lookup(Id);
-			if (!Entry) return EMaterialPSOPrecacheState::Stale;
-			if (Entry->Status == EMaterialPSOPrecacheState::Failed) Result = Entry->Status;
-			if (Entry->Status == EMaterialPSOPrecacheState::Pending)
+			if (auto* Entry = State->Lookup(Id); Entry && Entry->Status == EMaterialPSOPrecacheState::Pending)
 			{
 				Entry->Boost(Priority);
-				if (Result == EMaterialPSOPrecacheState::Ready) Result = Entry->Status;
+				Pending = true;
 			}
-		}
-		return Result;
+		return Pending;
 	}
 
 	auto FMaterialPSORequestManager::WaitForRequests(FObjectKey Owner,
@@ -266,19 +231,16 @@ namespace Durin
 
 	void FMaterialPSOEntry::Poll()
 	{
-		std::erase_if(Active, [&](const auto& Pipeline) {
-			const auto State = Pipeline.GetState();
-			if (State == ERHIPipelineState::Pending) return false;
-			Failed |= State != ERHIPipelineState::Ready;
-			return true;
-		});
-		if (!Active.empty()) return;
-		if (Failed) Complete("One or more required material PSOs failed.");
-		else Complete();
+		std::erase_if(Active, [](const auto& Pipeline) { return Pipeline.GetState() != ERHIPipelineState::Pending; });
+		if (Active.empty())
+		{
+			std::vector<FPSOPrecacheRequestResult>().swap(Active);
+			Status = EMaterialPSOPrecacheState::Completed;
+		}
 	}
 
 	auto FMaterialPSORequestManager::PrecachePSOs(FMaterialPSOPrecacheParams Params,
-		const FMaterialPSOCollector& Collect) -> FMaterialPSOAdmission
+		const FMaterialPSOCollector& Collect) -> FMaterialPSOPrecacheRequestID
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		const auto Elements = Params.VertexFactoryData.GetVertexElements();
@@ -286,23 +248,24 @@ namespace Durin
 		if (!Elements || Params.FeatureLevel > ERHIFeatureLevel::SM6 || Params.Priority >= EPSOPrecachePriority::Num
 			|| (Params.PreparationConfig.Version && Params.PreparationConfig.FeatureLevel != Params.FeatureLevel)
 			|| Options.Topology >= FGraphicsPipelineStateInitializer::EPrimitiveTopology::Count)
-			return std::unexpected("Invalid material PSO precache parameters or unsupported Vertex Factory.");
+			return 0;
 		if (!Params.Material || Params.Material->Configuration.FeatureLevel != Params.FeatureLevel
 			|| !Params.Material->GetGameThreadShaderMap())
-			return std::unexpected("Material PSO request requires a matching accepted resource.");
+			return 0;
 		const auto* Owner = Params.Material->GetMaterialInterface();
 		if (!Owner || Owner->IsPendingKill()
 			|| Owner->GetMaterialResource(Params.FeatureLevel, Params.Material->Configuration.Quality) != Params.Material.get())
-			return std::unexpected("Material PSO request requires an attached resource.");
+			return 0;
 		const auto Generation = GetShaderReloadGeneration();
 		// Freeze the factory layout once. Priority is a property of the shared work.
 		Params.VertexFactoryData.CustomDefaultVertexElements = *Elements;
 		FMaterialPSOKey Key{Params.Material.get(), Generation, Params.FeatureLevel, Params.PreparationConfig,
 			Params.VertexFactoryData, Options};
+		FPSOPrecacheDataArray Initializers;
 		std::unique_lock Lock(State->Mutex);
-		if (State->Closed) return std::unexpected("Material PSO request manager is closed.");
+		if (State->Closed) return 0;
 		if (const auto Version = PreparationConfigVersion; Version && Version != Params.PreparationConfig.Version)
-			return std::unexpected("Material PSO preparation configuration is stale.");
+			return 0;
 		if (auto It = State->Keys.find(Key); It != State->Keys.end())
 		{
 			State->Entries.at(It->second).Boost(Params.Priority);
@@ -317,35 +280,25 @@ namespace Durin
 		Lock.unlock();
 
 		// Collection can reenter and remove this entry. Look it up again under the lock.
-		FPSOPrecacheDataArray Initializers;
 		FPSOCollectorResult Collected;
 		try { Collected = Collect(Params, Initializers); }
 		catch (const std::exception& Error) { Collected = std::unexpected(Error.what()); }
 
+		if (!Collected) DURIN_WARN("Material PSO collection incomplete: {}", Collected.error());
+
 		Lock.lock();
 		auto It = State->Entries.find(Id);
-		if (It == State->Entries.end())
-		{
-			Lock.unlock();
-			return Id;
-		}
+		if (It == State->Entries.end()) return 0;
 		auto& Entry = It->second;
-		try
+		if (!Entry.IsCurrent())
 		{
-			if (!Collected) Entry.Complete(std::move(Collected.error()));
-			else if (Entry.IsCurrent())
-			{
-				auto Error = SubmitMaterialPSOs(Initializers, Entry.Priority, Entry.Active, Entry.Cached);
-				if (!Error.empty()) Entry.Complete(std::move(Error));
-				else Entry.Poll();
-				if (Entry.Status == EMaterialPSOPrecacheState::Pending && Entry.IsCurrent())
-					State->Pending.insert(Id);
-			}
+			State->Retire(Id);
+			return 0;
 		}
-		catch (const std::exception& Error) { Entry.Complete(Error.what()); }
-		if (!Entry.IsCurrent()) State->Retire(Id);
-		else if (Entry.Status != EMaterialPSOPrecacheState::Pending) State->Signal(Id);
-		Lock.unlock();
+		SubmitMaterialPSOs(Initializers, Entry.Priority, Entry.Active, Entry.Cached);
+		Entry.Poll();
+		if (Entry.Status == EMaterialPSOPrecacheState::Pending) State->Pending.insert(Id);
+		else State->Signal(Id);
 		return Id;
 	}
 

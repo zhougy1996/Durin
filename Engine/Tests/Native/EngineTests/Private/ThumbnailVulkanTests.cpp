@@ -1819,7 +1819,7 @@ TEST_F(FThumbnailVulkanTests, CaptureSucceedsWithComponentPSOPrecachingDisabled)
 		DStaticMeshComponent::StaticClass(), "DisabledPSOPrecacheComponent"));
 	ASSERT_NE(Component, nullptr);
 	ASSERT_TRUE(Component->IsVisible());
-	ASSERT_FALSE(Component->GetPSOPrecacheComponentData().IsReadyForProxyCreation());
+	ASSERT_FALSE(Component->IsPSOPrecaching());
 
 	FByteBuffer Pixels;
 	std::string Error;

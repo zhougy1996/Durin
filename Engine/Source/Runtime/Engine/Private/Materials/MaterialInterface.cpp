@@ -123,7 +123,8 @@ namespace Durin
 		GetMaterialFunctionChangedEvent().Broadcast(Function);
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 #if DURIN_WITH_EDITORONLY_DATA
-		FObjectCacheContext Context;
+		FMaterialUpdateContext Updates;
+		FObjectCacheContext Context(Updates);
 		const auto Owners = QueryLoadedMaterialHandles(
 			[&](const DMaterialInterface* Material) {
 				std::unordered_set<const DMaterialFunctionInterface*> Visited;
@@ -159,15 +160,14 @@ namespace Durin
 					// A function change retires previous editor requests for parameter-only instances.
 					// Their proxies follow the parent's replacement in every rendering configuration.
 					Material->ReleaseCompilationResources();
+					Updates.AddMaterialInterface(Material);
 				}
 			}
+		Updates.Update(Context, nullptr, false);
 		Context.EndDiscovery();
 		for (const auto Key : Owners)
 			if (auto* Material = Cast<DMaterialInterface>(Key.ResolveObjectPtr()))
 			{
-				// Refresh inheriting proxies after every owning parent has invalidated its program.
-				if (Material->ResolveShaderResourceOwner() != Material)
-					Material->InstallMaterialResources();
 				Material->ParameterChanges.Broadcast();
 			}
 #endif
@@ -182,7 +182,8 @@ namespace Durin
 				DURIN_ERROR("Failed to refresh material parameter collection '{}': {}",
 					Collection.GetObjectPath(), Refreshed.error().Message);
 		if (!bSchemaChanged || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
-		FObjectCacheContext Context;
+		FMaterialUpdateContext Updates;
+		FObjectCacheContext Context(Updates);
 		const auto Owners = QueryLoadedMaterialHandles(
 			[&](const DMaterialInterface* Material) {
 				return std::ranges::any_of(Material->CompilationState.Resources, [&](const auto& Resource) {
@@ -690,8 +691,9 @@ namespace Durin
 				[Proxies = std::exchange(RenderProxies, {})](FRHICommandListImmediate&) mutable { Proxies.clear(); });
 		else RenderProxies.clear();
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*this);
-		ReleaseCompilationResources(false);
-		FObjectCacheContext Context;
+		ReleaseCompilationResources();
+		FMaterialUpdateContext Updates;
+		FObjectCacheContext Context(Updates);
 		std::vector<FWeakObjectPtr> Notifications;
 		// A live child must retire a broken chain even if no compile is pending.
 		for (auto* Material : Context.GetMaterialsAffectedByMaterial(this))
@@ -711,6 +713,7 @@ namespace Durin
 			Owner->UpdateMaterialStructure(&Context);
 			Notifications.emplace_back(Owner);
 		}
+		Updates.Update(Context, nullptr, false);
 		Context.EndDiscovery();
 		for (const auto& Weak : Notifications)
 			if (auto* Owner = Cast<DMaterialInterface>(Weak.Get())) Owner->ParameterChanges.Broadcast();

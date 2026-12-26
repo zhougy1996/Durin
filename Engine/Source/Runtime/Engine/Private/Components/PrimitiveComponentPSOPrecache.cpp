@@ -10,7 +10,6 @@
 #include "Materials/MaterialInterface.h"
 #include "Rendering/SceneInterface.h"
 #include "RenderingThread.h"
-#include "Shader/ShaderCompilerCore.h"
 
 namespace Durin
 {
@@ -21,12 +20,6 @@ namespace Durin
 		std::unordered_set<FObjectKey> GPrecacheComponentOwners;
 		std::unordered_set<FObjectKey> GPendingPrecacheComponents;
 		bool GProcessingPrecacheComponents = false;
-		auto TrackPrecacheComponent(DPrimitiveComponent* Component) -> void
-		{
-			const FObjectKey Key(Component);
-			GPrecacheComponentOwners.insert(Key);
-			GPendingPrecacheComponents.insert(Key);
-		}
 	}
 	auto GetComponentPSOPrecacheMode() -> EComponentPSOPrecacheMode
 	{
@@ -58,7 +51,6 @@ namespace Durin
 		if (IsComponentPSOPrecachingEnabled()) return false;
 		UntrackPSOPrecache();
 		if (PSOPrecacheComponentData.IsPSOPrecacheCalled()) PSOPrecacheComponentData.Reset();
-		bPSOPrecacheSubmissionPending = false;
 		return true;
 	}
 	auto DPrimitiveComponent::UntrackPSOPrecache() -> void
@@ -76,8 +68,7 @@ namespace Durin
 	auto DPrimitiveComponent::PostLoad() -> void
 	{
 		Super::PostLoad();
-		if (!IsTemplateObject() && !ResetPSOPrecacheIfDisabled())
-		{ bPSOPrecacheSubmissionPending = true; TrackPrecacheComponent(this); }
+		PrecachePSOs();
 	}
 	auto DPrimitiveComponent::CollectPSOPrecacheData(const FPSOPrecacheParams&, FComponentPSOPrecacheParamsList&) -> void {}
 	auto DPrimitiveComponent::PrecachePSOs() -> void
@@ -89,7 +80,6 @@ namespace Durin
 		struct FScope { bool& Flag; ~FScope() { Flag = false; } } Scope{bProcessingPSOPrecache};
 		const FObjectKey Owner(this);
 		PSOPrecacheComponentData.Reset();
-		bPSOPrecacheSubmissionPending = false;
 		const auto* Scene = GetRenderScene();
 		const auto Quality = Scene ? Scene->GetMaterialQuality() : GetMaterialQualityLevel();
 		const auto FeatureLevel = Scene ? Scene->GetFeatureLevel() : FSceneInterface::GetDefaultFeatureLevel();
@@ -101,77 +91,26 @@ namespace Durin
 		else GPrecacheComponentOwners.insert(Owner);
 		std::vector<FMaterialPSOPrecacheRequestID> Requests;
 		auto* Renderer = GetPSOPrecacheRenderer();
-		// Validate readiness for the whole set before admitting any work. A missing
-		// program must not discard and resubmit an already accepted prefix.
-		for (const auto& Param : Params)
-		{
-			if (Renderer && GDynamicRHI && GDynamicRHI->RHIGetCapabilities() && Param.MaterialInterface)
-				Param.MaterialInterface->CacheResourceShadersForRendering(FeatureLevel, Quality, EMaterialShaderPrecompileMode::Default);
-			if (!Renderer || !GDynamicRHI || !GDynamicRHI->RHIGetCapabilities()
-				|| !Param.MaterialInterface || !Param.MaterialInterface->GetGameThreadShaderMap(FeatureLevel, Quality))
-			{
-				auto* Material = Param.MaterialInterface;
-				if (Renderer && GDynamicRHI && Material)
-				{
-					const auto* Resource = Material->GetMaterialResource(FeatureLevel, Quality);
-					const auto State = Resource ? Resource->GetCompileStatus().State : EMaterialCompileState::NeverRequested;
-					const auto Diagnostics = Resource ? Resource->GetCompileDiagnostics()
-						: Material->GetMaterialCompileDiagnostics(FeatureLevel, Quality);
-					if (State == EMaterialCompileState::Failed || State == EMaterialCompileState::Canceled || !Diagnostics.empty())
-					{
-						PSOPrecacheComponentData.Reject(std::format("Material '{}' has no accepted program: {}",
-							Material->GetObjectPath(), FormatMaterialProgramDiagnostics(Diagnostics,
-								State == EMaterialCompileState::Canceled ? "Material compilation canceled." : "Material compilation failed.")));
-						return;
-					}
-				}
-				bPSOPrecacheSubmissionPending = true;
-				TrackPrecacheComponent(this);
-				return;
-			}
-		}
-		for (const auto& Param : Params)
-		{
-			std::vector<FMaterialPSOPrecacheRequestID> MaterialRequests;
-			const auto Submitted = Param.MaterialInterface->PrecachePSOs(*Renderer, FeatureLevel, Param.VertexFactoryDataList,
-				Param.PSOPrecacheParams, Param.Priority, MaterialRequests, Quality);
-			if (!Submitted)
-			{
-				PSOPrecacheComponentData.Reject(Submitted.error());
-				return;
-			}
-			Requests.insert(Requests.end(), MaterialRequests.begin(), MaterialRequests.end());
-		}
+		if (Renderer && GDynamicRHI && GDynamicRHI->RHIGetCapabilities())
+			for (const auto& Param : Params)
+				if (Param.MaterialInterface)
+					Param.MaterialInterface->PrecachePSOs(*Renderer, FeatureLevel, Param.VertexFactoryDataList,
+						Param.PSOPrecacheParams, Param.Priority, Requests, Quality);
 		PSOPrecacheComponentData.SetRequests(std::move(Requests),
 			PSOPrecacheProxyCreationStrategy == EPSOPrecacheProxyCreationStrategy::AlwaysCreate ? FObjectKey{} : Owner);
 	}
 
-	auto DPrimitiveComponent::RefreshStalePSOPrecache() -> void
-	{
-		if (bProcessingPSOPrecache || !IsComponentPSOPrecachingEnabled()) return;
-		const auto State = PSOPrecacheComponentData.GetState();
-		const bool Rejected = State == EMaterialPSOPrecacheState::Failed
-			&& PSOPrecacheComponentData.GetMaterialPSOPrecacheRequests().empty();
-		if (State != EMaterialPSOPrecacheState::Stale && !Rejected) return;
-		bPSOPrecacheSubmissionPending = true;
-		TrackPrecacheComponent(this);
-		if (IsRegistered() && SceneProxy && PSOPrecacheProxyCreationStrategy == EPSOPrecacheProxyCreationStrategy::DelayUntilPSOPrecached)
-			if (auto* Scene = GetRenderScene()) Scene->RemovePrimitive(this);
-	}
 	auto DPrimitiveComponent::CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority Priority) -> bool
 	{
 		if (ResetPSOPrecacheIfDisabled()) return false;
-		if (!PSOPrecacheComponentData.IsPSOPrecacheCalled() && !bPSOPrecacheSubmissionPending) PrecachePSOs();
-		return PSOPrecacheComponentData.CheckPSOPrecachingAndBoostPriority(Priority) || bPSOPrecacheSubmissionPending;
+		if (!PSOPrecacheComponentData.IsPSOPrecacheCalled()) PrecachePSOs();
+		return PSOPrecacheComponentData.CheckPSOPrecachingAndBoostPriority(Priority);
 	}
 	auto DPrimitiveComponent::IsPSOPrecacheReadyForProxyCreation() -> bool
 	{
-		if (ResetPSOPrecacheIfDisabled()) return true;
 		const bool bVisible = IsVisible() && (!GetOwner() || !GetOwner()->IsHidden());
-		CheckPSOPrecachingAndBoostPriority(bVisible ? EPSOPrecachePriority::Highest : EPSOPrecachePriority::High);
-		// Custom scenes without a PSO backend retain their existing publication contract.
-		return !GetPSOPrecacheRenderer() || PSOPrecacheProxyCreationStrategy == EPSOPrecacheProxyCreationStrategy::AlwaysCreate
-			|| (!bPSOPrecacheSubmissionPending && PSOPrecacheComponentData.IsReadyForProxyCreation());
+		const bool Pending = CheckPSOPrecachingAndBoostPriority(bVisible ? EPSOPrecachePriority::Highest : EPSOPrecachePriority::High);
+		return !Pending || PSOPrecacheProxyCreationStrategy == EPSOPrecacheProxyCreationStrategy::AlwaysCreate;
 	}
 	auto DPrimitiveComponent::SetPSOPrecacheProxyCreationStrategy(EPSOPrecacheProxyCreationStrategy Strategy) -> void
 	{
@@ -186,7 +125,16 @@ namespace Durin
 		GProcessingPrecacheComponents = true;
 		struct FScope { ~FScope() { GProcessingPrecacheComponents = false; } } Scope;
 		if (FMaterialPSORequestManager::Get().TakeCompletions(GPendingPrecacheComponents))
-			GPendingPrecacheComponents.insert(GPrecacheComponentOwners.begin(), GPrecacheComponentOwners.end());
+		{
+			// Only renderer-wide changes need to revisit dormant owners.
+			const auto Owners = GPrecacheComponentOwners;
+			for (const auto& Key : Owners)
+			{
+				if (auto* Component = Cast<DPrimitiveComponent>(FWeakObjectPtr(Key).Get()))
+					Component->MarkRenderStateDirty();
+				else GPrecacheComponentOwners.erase(Key);
+			}
+		}
 		const auto Components = std::exchange(GPendingPrecacheComponents, {});
 		for (const auto& Key : Components)
 		{
@@ -198,26 +146,10 @@ namespace Durin
 			// Pending recreation will collect the final material set at publication.
 			if (auto* Scene = Component->GetRenderScene();
 				Scene && Scene->GetWorld()->PendingRenderStateUpdates.contains(Component)) continue;
-			if (Component->ResetPSOPrecacheIfDisabled())
-			{
-				if (Component->IsRegistered() && !Component->SceneProxy) Component->CreateRenderState();
-				continue;
-			}
-			const bool Stale = Component->PSOPrecacheComponentData.GetState() == EMaterialPSOPrecacheState::Stale;
-			if (Stale || Component->bPSOPrecacheSubmissionPending)
-			{
-				if (Component->IsRegistered() && Component->SceneProxy
-					&& Component->PSOPrecacheProxyCreationStrategy == EPSOPrecacheProxyCreationStrategy::DelayUntilPSOPrecached)
-					Component->DestroyRenderState();
-				Component->PrecachePSOs();
-			}
-			if (Component->IsRegistered() && !Component->SceneProxy && Component->IsPSOPrecacheReadyForProxyCreation())
+			if (Component->IsRegistered() && !Component->SceneProxy)
 				Component->CreateRenderState();
-			// Accepted work wakes this owner once on completion; only unsubmitted
-			// asset/RHI demand needs another host tick.
-			GPendingPrecacheComponents.erase(Key);
-			if (Component->bPSOPrecacheSubmissionPending)
-				TrackPrecacheComponent(Component);
+			else
+				Component->ResetPSOPrecacheIfDisabled();
 		}
 	}
 

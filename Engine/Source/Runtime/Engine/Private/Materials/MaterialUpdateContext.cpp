@@ -5,8 +5,8 @@
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/ObjectCacheContext.h"
-#include "PSOPrecacheComponent.h"
 #include "Threading/RunnableThread.h"
+#include "RenderingThread.h"
 
 namespace Durin
 {
@@ -32,13 +32,20 @@ namespace Durin
 
 	auto FMaterialUpdateContext::Update(FObjectCacheContext& Objects, DMaterialInterface* Notify, bool ParentChanged) -> void
 	{
+		if (UpdatedMaterials.empty()) return;
 		std::vector<DMaterialInterface*> Roots(UpdatedMaterials.begin(), UpdatedMaterials.end());
 		UpdatedMaterials.clear();
-		const auto Dependents = Roots.size() == 1 && Roots.front()->IsDynamicInstance()
+		const bool DynamicOnly = Roots.size() == 1 && Roots.front()->IsDynamicInstance();
+		const auto Dependents = DynamicOnly
 			? TObjectCacheIterator<DMaterialInterface>({}) : Objects.GetMaterialsAffectedByMaterials(Roots);
 		// Explicit roots may be private to a loading package and absent from discovery.
 		std::unordered_set<DMaterialInterface*> Affected(Roots.begin(), Roots.end());
 		for (auto* Owner : Dependents) Affected.insert(Owner);
+		// A child may switch drawing resources while its parent's requests stay valid.
+		// Discover once, before publication consumes the closure or calls out to the editor.
+		if (IsRenderingThreadRunning() && !DynamicOnly)
+			for (auto* Primitive : Objects.GetPrimitivesUsingMaterials(Affected))
+				Primitive->MarkRenderStateDirty();
 		auto Publish = [&](auto&& Self, DMaterialInterface* Owner) -> void {
 			if (!Affected.erase(Owner) || !IsValid(Owner)) return;
 			if (auto* Parent = Owner->GetParent()) Self(Self, Parent);
@@ -49,14 +56,6 @@ namespace Durin
 		for (auto* Root : Roots) Publish(Publish, Root);
 		for (auto* Owner : Dependents) Publish(Publish, Owner);
 		Submit();
-		// A child may leave a shared parent resource whose requests remain valid.
-		if (IsComponentPSOPrecachingEnabled())
-			for (auto* Root : Roots)
-				for (auto* Primitive : Objects.GetPrimitivesAffectedByMaterial(Root))
-					if (ParentChanged && Primitive->GetPSOPrecacheComponentData().IsPSOPrecacheCalled())
-						Primitive->MarkRenderStateDirty();
-					else if (Primitive->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().empty())
-						Primitive->RefreshStalePSOPrecache();
 		if (Notify)
 		{
 			Objects.EndDiscovery();

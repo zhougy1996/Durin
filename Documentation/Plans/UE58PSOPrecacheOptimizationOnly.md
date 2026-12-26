@@ -4,16 +4,59 @@ Summary: Make material preparation and drawing independent of PSO precaching. De
 
 Last reviewed: 2026-12-26
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-26
 
 ## Current Status
 
-Planned against Durin `f72957990` and local UE 5.8.2 CL 56702186.
-Implementation starts at Stage 0. Supersede the success and retry gates in
-the [completion migration](UE58MaterialPSOCompletion.md). Existing APIs and
-tests may change. Preserve shared compilation, priority promotion, material
-retention, reference counts and one game-thread completion per waiting set.
+Completed on Durin `11932e346` plus this change against local UE 5.8.2
+CL 56702186. Supersedes the success and retry gates in the
+[completion migration](UE58MaterialPSOCompletion.md). Engine, plugin and
+Sandbox searches found no remaining consumers of the withdrawn APIs.
+
+- **A and B.** Zero skips an input. Material callers append unique IDs.
+  Only pending required work delays proxies. Completion says nothing about
+  native success. The RHI owns failure evidence and draw acquisition.
+  Existing joining and replay coverage plus a failed retained graphics
+  warmup followed by a successful draw cover both demand paths. Tests also
+  cover duplicate acquisitions, mixed failures, priority and invalidation.
+- **C.** PostLoad still prepares the default program. The original component
+  path started missing scene permutations only when warming was enabled.
+  Moving demand into every proxy lookup also compiled detached snapshots.
+  `SceneBindingRequestsTheInheritedPermutation` exposed that extra demand.
+  Mesh and water now bind through `GetRenderProxyForScene`. The shader owner
+  handles first scene use, including nondefault quality and feature level.
+  Manual edits and failed attempts stay with the compiler. Disabling warming
+  still prepares the low feature level. A broken parent falls back and
+  recovers in both modes without a new request over eight idle ticks.
+- **D and E.** A single binding lookup uses the structural material closure
+  before redraw callbacks. The old parent ID can remain valid across child
+  depth overrides. World coalesces dirty primitives and applies them before
+  view submission. Static edits may recreate primitive proxies while retaining
+  material proxies. Numeric edits preserve both. Direct scene inspections
+  bypassing view submission must drain World updates each frame. Pumping
+  only PSO completions left one of two primitives waiting after settings
+  changes. The Vulkan fixture now follows the normal frame boundary.
+  Thumbnail readiness still checks requested content. Nested collection
+  covers replacement before delivery, duplicate IDs and out-of-order wakes.
+
+Win64-Debug-DurinEditor passed all 20 native targets on the implementation.
+MaterialSceneVulkanTests and MeshPSOPrecacheVulkanTests passed again after
+the last test-only edits.
+
+- RHIPipelineCreationTests, RHICommandListTests, RendererSceneContractTests,
+  MeshPSOPrecacheVulkanTests, StaticMeshRenderPreparationVulkanTests,
+  RendererResourceReloadVulkanTests, WorldTests, WaterSurfaceRenderingVulkanTests
+- MaterialRuntimeTests, MaterialSceneVulkanTests, StaticMeshSceneVulkanTests,
+  StaticMeshTests, SceneImportVulkanTests, ThumbnailVulkanTests, ThumbnailTests,
+  MaterialThumbnailTests, TextureThumbnailTests, StaticMeshThumbnailTests,
+  EditorShellTests, ContentBrowserWorkflowTests
+
+Win64-Debug-DurinGame passed MaterialGamePreparationTests. Build-only coverage
+includes Game MaterialCookGameDrawTests and Editor VolumetricCloudVulkanTests
+and MeshPSOPrecacheVulkanQualificationTests. The external cooked draw corpus
+and GPU qualification runs were outside this gate. DocTool checked changed
+documents and the plan catalog including archives.
 
 ## Goal
 
@@ -32,7 +75,7 @@ and `RHI/Private/PipelineStateCache.cpp:709` (draw failures).
 
 ### Stage 0: Resolve ownership and failure boundaries
 
-- [ ] Trace Engine and Sandbox callers. Record the first material demand for
+- [x] Trace Engine and Sandbox callers. Record the first material demand for
   PostLoad, runtime creation and scene quality changes. Reproduce missing
   programs with precaching off. Identify render submissions that bypass
   World updates. Resolve the following obstacles before dependent edits.
@@ -45,14 +88,14 @@ and `RHI/Private/PipelineStateCache.cpp:709` (draw failures).
 
 ### Stage 1: A — Remove transactional admission
 
-- [ ] Replace `FMaterialPSOAdmission` and component rejection with valid IDs
+- [x] Replace `FMaterialPSOAdmission` and component rejection with valid IDs
   appended per eligible input. Skip unsupported factories and unavailable
   maps. Keep internal misuse checks and diagnostics. Verify mixed inputs
   retain valid work, empty sets complete inline and shutdown admits nothing.
 
 ### Stage 2: B — Wait for completion only
 
-- [ ] After A, count only active Required attempts. Failure ends that wait.
+- [x] After A, count only active Required attempts. Failure ends that wait.
   Other pending dependencies still count. Optional work never delays a proxy.
   Remove material success gates. Preserve RHI failure evidence and cached
   release accounting. Verify shared peers, partial failure, duplicate IDs,
@@ -60,14 +103,14 @@ and `RHI/Private/PipelineStateCache.cpp:709` (draw failures).
 
 ### Stage 3: C — Move shader demand to materials
 
-- [ ] After B, implement the Stage 0 demand path. Remove whole-set readiness
+- [x] After B, implement the Stage 0 demand path. Remove whole-set readiness
   checks, `bPSOPrecacheSubmissionPending` and per-tick resubmission. Verify
   fallback while compiling, after failure and on recovery with precaching
   both enabled and disabled. Verify no repeated compile requests on idle ticks.
 
 ### Stage 4: D — Batch material changes before drawing
 
-- [ ] After C, remove component discovery from PSO release and delete
+- [x] After C, remove component discovery from PSO release and delete
   `RefreshStalePSOPrecache`. Reuse the affected material closure. Query
   bindings at most once per relevant batch and mark each affected primitive
   dirty once. Verify overlapping roots, reparenting, depth overrides and
@@ -76,12 +119,12 @@ and `RHI/Private/PipelineStateCache.cpp:709` (draw failures).
 
 ### Stage 5: E — Simplify consumers and verify parity
 
-- [ ] After D, consolidate proxy gating around pending work and strategy.
+- [x] After D, consolidate proxy gating around pending work and strategy.
   AlwaysCreate skips waiting. Remove redundant state, diagnostics and tests
   for synthetic rejection. Keep thumbnail content checks in thumbnail code.
   Verify replacement, unregister, late completion and Renderer shutdown.
   Avoid persistent observers, global per-frame scans and device generations.
-- [ ] Update [load preparation](../Runtime/Rendering/Pipeline/LoadPreparation.md),
+- [x] Update [load preparation](../Runtime/Rendering/Pipeline/LoadPreparation.md),
   material and test contracts. Record tested revision, presets, results and
   gaps under Current Status using the [build](../Agents/BuildAndRun.md) and
   [test](../Agents/Testing.md) workflows.

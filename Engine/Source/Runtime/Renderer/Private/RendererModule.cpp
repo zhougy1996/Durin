@@ -78,11 +78,11 @@ namespace Durin
 		return true;
 	}
 
-	auto FRendererModule::PrecacheMaterialPSOs(FMaterialPSOPrecacheParams Params) -> FMaterialPSOAdmission
+	auto FRendererModule::PrecacheMaterialPSOs(FMaterialPSOPrecacheParams Params) -> FMaterialPSOPrecacheRequestID
 	{
 		CheckGameThread();
 		Params.PreparationConfig = GetSceneRenderPreparationConfig(Params.FeatureLevel);
-		if (!Params.PreparationConfig.Version) return std::unexpected("Renderer has no preparation configuration for this feature level.");
+		if (!Params.PreparationConfig.Version) return 0;
 		return FMaterialPSORequestManager::Get().PrecachePSOs(std::move(Params), RendererPrivate::CollectPSOPrecacheData);
 	}
 

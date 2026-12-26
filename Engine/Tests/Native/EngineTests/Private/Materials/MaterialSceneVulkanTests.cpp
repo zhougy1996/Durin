@@ -137,7 +137,7 @@ TEST_F(FMaterialSceneVulkanTests, SceneCommandsPreserveLatestTransformAndRelease
 
 }
 
-TEST_F(FMaterialSceneVulkanTests, StaticPropertyChangesUpdateStaticPropertiesWithoutRecreatingProxy)
+TEST_F(FMaterialSceneVulkanTests, StaticPropertyChangesPreserveMaterialProxyAndPublishCurrentProperties)
 {
 	FRenderSceneHarness Harness;
 	auto* Material = MakeCompiledPBRMaterialForTest();
@@ -161,8 +161,6 @@ TEST_F(FMaterialSceneVulkanTests, StaticPropertyChangesUpdateStaticPropertiesWit
 
 	const FMaterialSlotsSnapshot Updated = CaptureMaterialSlots(Harness.Scene);
 	ASSERT_EQ(Updated.MaterialProxies.size(), 1u);
-	EXPECT_EQ(Updated.Proxy, Initial.Proxy);
-
 	EXPECT_EQ(Updated.MaterialProxies, Initial.MaterialProxies);
 	const auto Proxy = Material->GetRenderProxy(Harness.Scene->GetFeatureLevel());
 	ASSERT_EQ(Updated.MaterialProxies.front(), Proxy);

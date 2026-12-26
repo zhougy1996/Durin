@@ -94,8 +94,7 @@ namespace Durin
 				if (Scope == EObjectQueryScope::LiveOnly)
 				{
 					if (!IsValid(Component) || !Component->IsRegistered()) continue;
-					if (!Component->HasSceneProxy() && !Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled()
-						&& !Component->IsPSOPrecaching()) continue;
+					if (!Component->HasSceneProxy() && !Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled()) continue;
 				}
 				else if (!Component->HasSceneProxy()) continue;
 				Materials.clear();
@@ -231,7 +230,16 @@ namespace Durin
 		-> TObjectCacheIterator<DPrimitiveComponent>
 	{
 		State->CheckDiscovery();
-		if (!IsValid(Material)) return TObjectCacheIterator<DPrimitiveComponent>({});
+		std::unordered_set<DMaterialInterface*> Materials;
+		for (auto* Affected : GetMaterialsAffectedByMaterial(Material)) Materials.insert(Affected);
+		return GetPrimitivesUsingMaterials(Materials);
+	}
+
+	auto FObjectCacheContext::GetPrimitivesUsingMaterials(const std::unordered_set<DMaterialInterface*>& Materials)
+		-> TObjectCacheIterator<DPrimitiveComponent>
+	{
+		State->CheckDiscovery();
+		if (Materials.empty()) return TObjectCacheIterator<DPrimitiveComponent>({});
 		auto& Snapshot = State->GetComponents();
 		if (!Snapshot.PrimitivesByMaterial)
 		{
@@ -242,7 +250,7 @@ namespace Durin
 			});
 		}
 		std::unordered_set<DPrimitiveComponent*> Result;
-		for (auto* Affected : GetMaterialsAffectedByMaterial(Material))
+		for (auto* Affected : Materials)
 		{
 			const auto It = Snapshot.PrimitivesByMaterial->find(Affected);
 			if (It != Snapshot.PrimitivesByMaterial->end())

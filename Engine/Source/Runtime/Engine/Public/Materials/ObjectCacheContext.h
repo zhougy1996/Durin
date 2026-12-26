@@ -69,6 +69,9 @@ namespace Durin
 		// until scope exit; any new discovery must use a fresh context.
 		ENGINE_API auto EndDiscovery() -> void;
 	private:
+		friend class FMaterialUpdateContext;
+		auto GetPrimitivesUsingMaterials(const std::unordered_set<DMaterialInterface*>& Materials)
+			-> TObjectCacheIterator<DPrimitiveComponent>;
 		friend class DStaticMesh;
 		auto GetStaticMeshesUsingComplexCollision(const DStaticMesh* Source) -> TObjectCacheIterator<DStaticMesh>;
 		friend class DMaterialInterface;

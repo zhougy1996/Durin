@@ -27,8 +27,7 @@ namespace Durin
 			-> std::optional<FMaterialPSOPrecacheParams>;
 	};
 
-	enum class EMaterialPSOPrecacheState : uint8 { Pending, Ready, Failed, Canceled, Stale };
-	using FMaterialPSOAdmission = std::expected<FMaterialPSOPrecacheRequestID, std::string>;
+	enum class EMaterialPSOPrecacheState : uint8 { Pending, Completed, Stale };
 
 	using FPSOCollectorResult = std::expected<void, std::string>;
 	using FMaterialPSOCollector = std::function<FPSOCollectorResult(
@@ -43,9 +42,8 @@ namespace Durin
 		FMaterialPSORequestManager(const FMaterialPSORequestManager&) = delete;
 		auto operator=(const FMaterialPSORequestManager&) -> FMaterialPSORequestManager& = delete;
 		// Collect once on the game thread. Pump observes outstanding native work on the render thread.
-		ENGINE_API auto PrecachePSOs(FMaterialPSOPrecacheParams Params, const FMaterialPSOCollector& Collect) -> FMaterialPSOAdmission;
+		ENGINE_API auto PrecachePSOs(FMaterialPSOPrecacheParams Params, const FMaterialPSOCollector& Collect) -> FMaterialPSOPrecacheRequestID;
 		ENGINE_API auto GetState(FMaterialPSOPrecacheRequestID Id) const -> EMaterialPSOPrecacheState;
-		ENGINE_API auto GetDiagnostic(FMaterialPSOPrecacheRequestID Id) const -> std::string;
 		ENGINE_API auto BoostPriority(FMaterialPSOPrecacheRequestID Id, EPSOPrecachePriority Priority) -> void;
 		ENGINE_API auto Pump() -> void;
 		ENGINE_API auto Invalidate() -> void;
@@ -64,9 +62,9 @@ namespace Durin
 		auto TakeCompletions(std::unordered_set<FObjectKey>& Owners) -> bool;
 		FMaterialPSORequestManager();
 		~FMaterialPSORequestManager();
-		auto ReleaseMaterial(FMaterial& Material) -> bool;
+		auto ReleaseMaterial(FMaterial& Material) -> void;
 		auto CheckRequests(std::span<const FMaterialPSOPrecacheRequestID> IDs,
-			EPSOPrecachePriority Priority = EPSOPrecachePriority::NotSet) -> EMaterialPSOPrecacheState;
+			EPSOPrecachePriority Priority = EPSOPrecachePriority::NotSet) -> bool;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

@@ -7,6 +7,7 @@
 namespace Durin
 {
 	class FObjectCacheContext;
+	class DMaterialFunctionInterface;
 	struct FMaterial;
 	struct FMaterialResource;
 
@@ -25,6 +26,7 @@ namespace Durin
 
 	private:
 		friend class DMaterialInterface;
+		friend ENGINE_API auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface&, bool) -> void;
 		friend class FMaterialRenderProxy;
 		auto Update(FObjectCacheContext& Objects, DMaterialInterface* Notify, bool ParentChanged) -> void;
 		auto AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const std::shared_ptr<FMaterialResource>& Resource) -> void;

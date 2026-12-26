@@ -4,7 +4,7 @@ Summary: Define application startup, frame execution, project admission, and shu
 
 Modules: Launch, Projects, ApplicationCore, Engine, MonaCore, Mona, MonaImGui
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-26
 
 This document defines Durin's process startup, frame entry, lifecycle
 integration boundaries, and explicit process-exit ordering.
@@ -351,8 +351,8 @@ budgets or wait for resource/PSO readiness. Components own delayed proxy creatio
 
 Travel completion requires no offscreen render, render receipt or retries.
 Components with pending required PSOs appear after their normal owner notification
-creates the proxy. Failed required requests keep that component withheld and
-diagnosable without failing travel. View-dependent renderer preparation runs
+creates the proxy. Failed precache attempts end their waits. Material fallback
+and required draw acquisition apply independently. View-dependent renderer preparation runs
 through the committed viewport. Only automation waits for a presentation receipt.
 
 Editor map opening has a separate editor-owned destructive lifecycle, matching

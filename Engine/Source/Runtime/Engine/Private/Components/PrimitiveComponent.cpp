@@ -86,16 +86,14 @@ namespace Durin
 	{
 		Super::OnRegister();
 		EnsurePrimitiveComponentId();
-		// PostLoad can submit before this component enters material binding queries.
-		if (PSOPrecacheComponentData.GetState() == EMaterialPSOPrecacheState::Stale)
-			PSOPrecacheComponentData.Reset();
+		// Recollect for the registered scene's feature level and quality.
+		PSOPrecacheComponentData.Reset();
 		CreateRenderState();
 		ApplyPhysicsStateCreationPolicy();
 	}
 
 	auto DPrimitiveComponent::OnUnregister() -> void
 	{
-		PSOPrecacheComponentData.Reset();
 		DestroyPhysicsState();
 		DestroyRenderState();
 		Super::OnUnregister();
@@ -552,7 +550,6 @@ namespace Durin
 	{
 		UntrackPSOPrecache();
 		PSOPrecacheComponentData.Reset();
-		bPSOPrecacheSubmissionPending = false;
 		if (!IsRegistered()) return;
 		if (FSceneInterface* Scene = GetRenderScene())
 		{
@@ -599,7 +596,6 @@ namespace Durin
 	{
 		UntrackPSOPrecache();
 		PSOPrecacheComponentData.Reset();
-		bPSOPrecacheSubmissionPending = false;
 		Super::OnComponentPendingKill();
 	}
 

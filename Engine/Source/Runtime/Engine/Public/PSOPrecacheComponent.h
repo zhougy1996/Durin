@@ -35,19 +35,14 @@ namespace Durin
 		FPSOPrecacheComponentData(const FPSOPrecacheComponentData&) = delete;
 		auto operator=(const FPSOPrecacheComponentData&) -> FPSOPrecacheComponentData& = delete;
 		ENGINE_API auto SetRequests(std::vector<FMaterialPSOPrecacheRequestID> IDs, FObjectKey WaitingOwner = {}) -> void;
-		auto Reject(std::string Error) -> void { Reset(); Called = true; AdmissionError = std::move(Error); }
 		ENGINE_API auto Reset() -> void;
-		ENGINE_API auto GetState() const -> EMaterialPSOPrecacheState;
-		ENGINE_API auto GetDiagnostic() const -> std::string;
 		ENGINE_API auto CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority Priority) -> bool;
-		auto IsPSOPrecaching() const -> bool { return GetState() == EMaterialPSOPrecacheState::Pending; }
-		auto IsReadyForProxyCreation() const -> bool { return GetState() == EMaterialPSOPrecacheState::Ready; }
+		ENGINE_API auto IsPSOPrecaching() const -> bool;
 		auto IsPSOPrecacheCalled() const -> bool { return Called; }
 		auto GetMaterialPSOPrecacheRequests() const -> std::span<const FMaterialPSOPrecacheRequestID> { return Requests; }
 	private:
 		FObjectKey Owner;
 		std::vector<FMaterialPSOPrecacheRequestID> Requests;
-		std::string AdmissionError;
 		bool Called = false;
 	};
 }

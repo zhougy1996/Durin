@@ -3013,8 +3013,17 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 		return Component;
 	};
 	auto* HighComponent = AddComponent(*HighWorld);
+	// A scene's first use of a different feature level must prepare its program
+	// even with automatic PSO warming disabled.
+	SetComponentPSOPrecacheMode(EComponentPSOPrecacheMode::Disabled);
 	auto* LowComponent = AddComponent(*LowWorld);
 	ASSERT_TRUE(HighComponent && LowComponent);
+	ASSERT_TRUE(LowComponent->HasSceneProxy());
+	ASSERT_FALSE(LowComponent->GetPSOPrecacheComponentData().IsPSOPrecacheCalled());
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+	ASSERT_TRUE(Material->GetGameThreadShaderMap(LowScene->GetFeatureLevel()));
+	SetComponentPSOPrecacheMode(EComponentPSOPrecacheMode::Enabled);
+	LowComponent->RecreateRenderState();
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 	bool Ready = false;
 	while (!Ready && std::chrono::steady_clock::now() < Deadline) {
@@ -3031,7 +3040,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 		});
 		FlushRenderingCommands(); if (!Ready) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
-	ASSERT_TRUE(Ready) << HighComponent->GetPSOPrecacheDiagnostic() << "; " << LowComponent->GetPSOPrecacheDiagnostic();
+	ASSERT_TRUE(Ready);
 	const auto HighProgram = Material->GetGameThreadShaderMap(HighScene->GetFeatureLevel());
 	const auto LowProgram = Material->GetGameThreadShaderMap(LowScene->GetFeatureLevel());
 	ASSERT_TRUE(HighProgram && LowProgram);
@@ -3043,7 +3052,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 	const auto Factory = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey()); ASSERT_TRUE(Factory);
 	const std::array Factories{FPSOPrecacheVertexFactoryData(&Factory->GetType())};
 	std::vector<FMaterialPSOPrecacheRequestID> Repeated;
-	ASSERT_TRUE(Material->PrecachePSOs(Renderer, ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, Repeated));
+	Material->PrecachePSOs(Renderer, ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, Repeated);
 	ASSERT_EQ(Repeated.size(), 1u);
 	ASSERT_EQ(LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().size(), 1u);
 	EXPECT_EQ(Repeated[0], LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests()[0]);
@@ -3051,7 +3060,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 		Testing::FRenderTestEngine Host(Renderer, EWorldType::Game);
 		Testing::FEngineTestEnvironment EngineEnv(&Host);
 		std::vector<FMaterialPSOPrecacheRequestID> ViaHost;
-		ASSERT_TRUE(Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, ViaHost));
+		Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, ViaHost);
 		ASSERT_EQ(ViaHost.size(), 1u);
 		EXPECT_EQ(ViaHost[0], Repeated[0]);
 		if (HighScene->GetFeatureLevel() != ERHIFeatureLevel::ES3_1)
@@ -3060,13 +3069,13 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 			ASSERT_EQ(HighRequests.size(), 1u);
 			EXPECT_NE(ViaHost[0], HighRequests[0]);
 		}
-		// Rejection must preserve the caller's existing observations.
+		// Skipped inputs leave earlier observations intact.
 		EngineEnv.SetEngine(nullptr);
-		EXPECT_FALSE(Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, ViaHost));
+		Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, ViaHost);
 		ASSERT_EQ(ViaHost.size(), 1u);
 		EXPECT_EQ(ViaHost[0], Repeated[0]);
 		EXPECT_NE(FMaterialPSORequestManager::Get().GetState(ViaHost[0]), EMaterialPSOPrecacheState::Stale);
-		EXPECT_FALSE(Material->PrecachePSOs(Renderer, static_cast<ERHIFeatureLevel>(255), Factories, {}, EPSOPrecachePriority::Medium, ViaHost));
+		Material->PrecachePSOs(Renderer, static_cast<ERHIFeatureLevel>(255), Factories, {}, EPSOPrecachePriority::Medium, ViaHost);
 		ASSERT_EQ(ViaHost.size(), 1u);
 		EXPECT_EQ(ViaHost[0], Repeated[0]);
 		EXPECT_NE(FMaterialPSORequestManager::Get().GetState(ViaHost[0]), EMaterialPSOPrecacheState::Stale);
@@ -3552,11 +3561,11 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 	Settings.bHitProxy = false;
 	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
 	EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Repeated[0]), EMaterialPSOPrecacheState::Stale);
-	EXPECT_NE(FMaterialPSORequestManager::Get().GetState(Repeated[0]), EMaterialPSOPrecacheState::Ready);
+	EXPECT_NE(FMaterialPSORequestManager::Get().GetState(Repeated[0]), EMaterialPSOPrecacheState::Completed);
 	const auto Updated = Renderer.GetSceneRenderPreparationConfig(LowScene->GetFeatureLevel());
 	EXPECT_GT(Updated.Version, InitialConfig.Version);
 	// Admit before the queued render-thread update: it must survive old-work retirement.
-	ASSERT_TRUE(Material->PrecachePSOs(Renderer, LowScene->GetFeatureLevel(), Factories, {}, EPSOPrecachePriority::Medium, UpdatedRequests));
+	Material->PrecachePSOs(Renderer, LowScene->GetFeatureLevel(), Factories, {}, EPSOPrecachePriority::Medium, UpdatedRequests);
 	ASSERT_EQ(UpdatedRequests.size(), 1u);
 	EXPECT_NE(UpdatedRequests[0], Repeated[0]);
 	// Collection and cache submission finish even while the old RT config is installed.
@@ -3574,7 +3583,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 		DPrimitiveComponent::ProcessPSOPrecacheRequests(HighWorld.Get());
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
-	ASSERT_EQ(FMaterialPSORequestManager::Get().GetState(UpdatedRequests[0]), EMaterialPSOPrecacheState::Ready) << FMaterialPSORequestManager::Get().GetDiagnostic(UpdatedRequests[0]);
+	ASSERT_EQ(FMaterialPSORequestManager::Get().GetState(UpdatedRequests[0]), EMaterialPSOPrecacheState::Completed);
 	Settings.bForward = false;
 	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {

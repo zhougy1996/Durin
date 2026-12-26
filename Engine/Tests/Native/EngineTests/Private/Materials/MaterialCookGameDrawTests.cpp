@@ -196,7 +196,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		Leaf->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
 		EXPECT_FALSE(Leaf->GetGameThreadShaderMap(Level));
 		std::vector<FMaterialPSOPrecacheRequestID> Rejected;
-		EXPECT_FALSE(Leaf->PrecachePSOs(Renderer, Level, Factories, {}, EPSOPrecachePriority::High, Rejected));
+		Leaf->PrecachePSOs(Renderer, Level, Factories, {}, EPSOPrecachePriority::High, Rejected);
 		EXPECT_TRUE(Rejected.empty());
 		EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
 		EXPECT_EQ(Leaf->GetMaterialCompileStatus(Level).State, EMaterialCompileState::Failed);
@@ -247,8 +247,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	std::vector<FMaterialPSOPrecacheRequestID> Requests;
 	const auto Precache = [&](DMaterialInterface& Material, EMaterialQualityLevel Quality) {
 		std::vector<FMaterialPSOPrecacheRequestID> Submitted;
-		const auto Admission = Material.PrecachePSOs(Renderer, Level, Factories, {}, EPSOPrecachePriority::High, Submitted, Quality);
-		ASSERT_TRUE(Admission) << Admission.error();
+		Material.PrecachePSOs(Renderer, Level, Factories, {}, EPSOPrecachePriority::High, Submitted, Quality);
 		ASSERT_EQ(Submitted.size(), 1u);
 		Requests.push_back(Submitted.front());
 	};
@@ -330,7 +329,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		FlushRenderingCommands();
 		std::this_thread::yield();
 	}
-	for (const auto& Request : Requests) ASSERT_EQ(FMaterialPSORequestManager::Get().GetState(Request), EMaterialPSOPrecacheState::Ready) << FMaterialPSORequestManager::Get().GetDiagnostic(Request);
+	for (const auto& Request : Requests) ASSERT_EQ(FMaterialPSORequestManager::Get().GetState(Request), EMaterialPSOPrecacheState::Completed);
 	ASSERT_EQ(Maps[Parent] != Maps[Middle], bMiddleOwnsProgram);
 	ASSERT_EQ(Maps[Parent]->ShaderMapId != Maps[Middle]->ShaderMapId, bMiddleOwnsProgram);
 	ASSERT_EQ(Maps[Middle] != Maps[TextureOverride], bLeafOwnsProgram);

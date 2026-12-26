@@ -1669,7 +1669,6 @@ TEST(FWorldTests, MapChangeCommitsWithoutAViewportOrWaitingForComponentPSOs)
 	auto* Component = Actor->GetStaticMeshComponent();
 	auto* Mesh = NewObject<DStaticMesh>(Host.Get(), "UnpreparedMesh");
 	Component->SetStaticMesh(Mesh);
-	Component->GetPSOPrecacheComponentData().Reject("Required pipeline failed");
 	ASSERT_TRUE(Host->OpenLevel({.Path = Testing::MakePackageLeafAssetObjectPathForTests(PackagePath),
 		.OnComplete = [&](const FMapChangeProgress& Progress) {
 			++Completions;
@@ -1692,8 +1691,6 @@ TEST(FWorldTests, MapChangeCommitsWithoutAViewportOrWaitingForComponentPSOs)
 	EXPECT_NE(Host->GetWorld()->GetCurrentLevel(), Level);
 	EXPECT_EQ(Host->GetWorld()->GetPersistentLevel(), Host->GetWorld()->GetCurrentLevel());
 	EXPECT_EQ(Mesh->GetRenderData(), nullptr); // Resource readiness does not gate commit.
-	EXPECT_FALSE(Component->IsPSOPrecacheReadyForProxyCreation());
-	EXPECT_EQ(Component->GetPSOPrecacheDiagnostic(), "Required pipeline failed");
 	EXPECT_EQ(Renderer.RenderCalls, 0);
 	UnsavedSource.Reset();
 	Host->PreExit();
@@ -1984,24 +1981,6 @@ TEST(FWorldTests, ResourceQueriesDoNotStartPreparationAndTextureFailureStaysOnOw
 	Mesh.Reset(); Texture.Reset(); MarkObjectHierarchyAsGarbage(RetiredMesh); MarkObjectHierarchyAsGarbage(RetiredTexture); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FWorldTests, ComponentProxyGatePreservesRequiredFailureAndHonorsProxyStrategy)
-{
-	using namespace Durin;
-	FPreviewLifecycleRenderer Renderer;
-	FPreviewLifecycleEngine Host(Renderer);
-	Durin::Testing::FEngineTestEnvironment EngineEnv(&Host);
-	auto* World = CreateWorld(&Host, EWorldType::Editor);
-	Host.SetWorld(World);
-	auto* Actor = World->SpawnActor<AStaticMeshActor>("PSOReadinessActor");
-	auto* Component = Actor->GetStaticMeshComponent();
-	Component->GetPSOPrecacheComponentData().Reject("Required pipeline failed");
-	EXPECT_FALSE(Component->IsPSOPrecacheReadyForProxyCreation());
-	EXPECT_EQ(Component->GetPSOPrecacheDiagnostic(), "Required pipeline failed");
-	Component->SetPSOPrecacheProxyCreationStrategy(EPSOPrecacheProxyCreationStrategy::AlwaysCreate);
-	EXPECT_TRUE(Component->IsPSOPrecacheReadyForProxyCreation());
-	Host.PreExit(); Host.SetWorld(nullptr); MarkObjectHierarchyAsGarbage(World); CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
 TEST(FWorldTests, AutomaticComponentPSOPolicyUsesHostInsteadOfWorldOrBuildCapabilities)
 {
 	using namespace Durin;
@@ -2042,16 +2021,15 @@ TEST(FWorldTests, AutomaticComponentPSOPolicyUsesHostInsteadOfWorldOrBuildCapabi
 	EXPECT_FALSE(IsComponentPSOPrecachingEnabled());
 }
 
-TEST(FWorldTests, DisabledComponentPSOPolicyDropsRequestsAndAdmissionErrors)
+TEST(FWorldTests, DisabledComponentPSOPolicyDropsRequests)
 {
 	using namespace Durin;
 	Tests::FScopedComponentPSOPrecacheMode Mode(EComponentPSOPrecacheMode::Disabled);
 	TStrongObjectPtr<DStaticMeshComponent> Component(NewObject<DStaticMeshComponent>());
-	Component->GetPSOPrecacheComponentData().Reject("Required pipeline failed");
+	Component->GetPSOPrecacheComponentData().SetRequests({1});
 	EXPECT_TRUE(Component->IsPSOPrecacheReadyForProxyCreation());
 	EXPECT_TRUE(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().empty());
 	EXPECT_FALSE(Component->CheckPSOPrecachingAndBoostPriority());
-	EXPECT_TRUE(Component->GetPSOPrecacheDiagnostic().empty());
 	auto* Retired = Component.Get(); Component.Reset(); MarkObjectHierarchyAsGarbage(Retired); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 

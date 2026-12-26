@@ -27,9 +27,13 @@ namespace Durin::RHICommandListTest
 			FPipelineCacheTestRHI() { InitializePipelineStateCache(*RHIGetCapabilities(), CreatePipelineCompileBackend()); }
 			std::atomic<uint32> GraphicsCreations = 0, ComputeCreations = 0;
 			std::function<void()> BeforeCreate;
+			bool FailFirstGraphics = false;
 			std::function<FGraphicsPipelineStateRHIRef()> FindGraphics;
 			auto RHICreateGraphicsPipelineState(FName, const FGraphicsPipelineStateInitializer&) noexcept -> FGraphicsPipelineStateRHIRef override
-			{ ++GraphicsCreations; return MakeRefCount<FRHIGraphicsPipelineState>(); }
+			{
+				if (++GraphicsCreations == 1 && FailFirstGraphics) return {};
+				return MakeRefCount<FRHIGraphicsPipelineState>();
+			}
 			auto RHICreateComputePipelineState(FName, const FComputePipelineStateInitializer&) noexcept -> FComputePipelineStateRHIRef override
 			{ ++ComputeCreations; return MakeRefCount<FRHIComputePipelineState>(); }
 		protected:
@@ -203,6 +207,23 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Third->GetRHIPipeline(), Resident);
 		EXPECT_EQ(Lookups, 2u);
 		EXPECT_EQ(RHI.GraphicsCreations, 0u);
+	}
+
+	TEST_F(FRHIPipelineCacheTests, DrawAcquiresFreshGraphicsStateAfterFailedRetainedPrecache)
+	{
+		FScopedPipelineCacheRHI RHI;
+		RHI.FailFirstGraphics = true;
+		FTestGraphicsPipeline Draw;
+		const auto Warm = PipelineStateCache::PrecacheGraphicsPipelineState(Draw.Initializer, "warm",
+			EPSOPrecachePriority::Medium, EPSOPrecacheInMemoryMode::Cached);
+		ASSERT_TRUE(Warm);
+		EXPECT_EQ(Warm.Wait(), ERHIPipelineState::Failed);
+		auto Runtime = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Draw.Initializer, "draw");
+		ASSERT_TRUE(Runtime);
+		EXPECT_EQ(Runtime->Wait(), ERHIPipelineState::Ready);
+		EXPECT_EQ(Warm.GetState(), ERHIPipelineState::Failed);
+		EXPECT_EQ(RHI.GraphicsCreations, 2u);
+		if (Warm.RequiresRelease()) EXPECT_TRUE(PipelineStateCache::ReleasePrecachedPSO(Warm.RequestID));
 	}
 
 	TEST_F(FRHIPipelineCacheTests, RecordedDrawJoinsPrecacheWorkAndResolvesBeforeReplay)

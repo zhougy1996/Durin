@@ -11,35 +11,32 @@ namespace Durin
 {
 	auto DMaterialInterface::PrecachePSOs(ERHIFeatureLevel FeatureLevel,
 		std::span<const FPSOPrecacheVertexFactoryData> VertexFactoryDataList, const FPSOPrecacheParams& PrecacheParams,
-		EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequests) -> std::expected<void, std::string>
+		EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequests) -> void
 	{
 		CheckGameThread();
 		auto* Renderer = GEngine ? GEngine->GetRendererModule() : nullptr;
-		if (!Renderer) return std::unexpected(std::string("Material PSO precache requires an initialized Renderer."));
-		return PrecachePSOs(*Renderer, FeatureLevel, VertexFactoryDataList, PrecacheParams, Priority, OutMaterialPSORequests);
+		if (!Renderer) return;
+		PrecachePSOs(*Renderer, FeatureLevel, VertexFactoryDataList, PrecacheParams, Priority, OutMaterialPSORequests);
 	}
 	auto DMaterialInterface::PrecachePSOs(IRendererModule& Renderer, ERHIFeatureLevel FeatureLevel,
 		std::span<const FPSOPrecacheVertexFactoryData> VertexFactoryDataList, const FPSOPrecacheParams& PrecacheParams,
 		EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequests,
-		EMaterialQualityLevel Quality) -> std::expected<void, std::string>
+		EMaterialQualityLevel Quality) -> void
 	{
 		CheckGameThread();
 		if (IsPendingKill() || VertexFactoryDataList.empty())
-			return std::unexpected(std::string("Material PSO precache requires a live material and a nonempty Vertex Factory list."));
-		if (FeatureLevel > FSceneInterface::GetDefaultFeatureLevel()) return std::unexpected(std::string("Material PSO feature level exceeds RHI capability."));
+			return;
+		if (FeatureLevel > FSceneInterface::GetDefaultFeatureLevel()) return;
 		auto Params = FMaterialPSOPrecacheParams::FromMaterial(*this, FeatureLevel, Quality);
-		if (!Params) return std::unexpected(std::string("Material PSO precache requires an accepted material program."));
+		if (!Params) return;
 		Params->Priority = Priority;
 		Params->PrecachePSOParams = PrecacheParams;
-		std::vector<FMaterialPSOPrecacheRequestID> Requests;
 		for (const auto& Factory : VertexFactoryDataList)
 		{
 			Params->VertexFactoryData = Factory;
-			auto Request = Renderer.PrecacheMaterialPSOs(*Params);
-			if (!Request) return std::unexpected(std::move(Request.error()));
-			Requests.push_back(*Request);
+			const auto Id = Renderer.PrecacheMaterialPSOs(*Params);
+			if (Id && !std::ranges::contains(OutMaterialPSORequests, Id))
+				OutMaterialPSORequests.push_back(Id);
 		}
-		OutMaterialPSORequests = std::move(Requests);
-		return {};
 	}
 }

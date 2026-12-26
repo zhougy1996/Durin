@@ -144,8 +144,7 @@ namespace Durin
 			Resource->ClearAcceptedProgram();
 			MaterialReload::Forget(*Resource);
 		}
-		if (Context && Context->MaterialUpdates) Context->MaterialUpdates->AddMaterialInterface(this);
-		else InstallMaterialResources();
+		UpdateMaterialStructure(Context);
 		RescheduleMaterialEdit(Context);
 #endif
 	}

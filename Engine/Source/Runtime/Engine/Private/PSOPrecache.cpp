@@ -54,13 +54,12 @@ namespace Durin
 	}
 
 	auto SubmitMaterialPSOs(std::span<const FPSOPrecacheData> Initializers, EPSOPrecachePriority Priority,
-		std::vector<FPSOPrecacheRequestResult>& Active, std::vector<FPSOPrecacheRequestID>& Cached) -> std::string
+		std::vector<FPSOPrecacheRequestResult>& Active, std::vector<FPSOPrecacheRequestID>& Cached) -> void
 	{
 #if PSO_PRECACHING_VALIDATE
 		FPSOValidationBatch Validation;
 		Validation.Track(Initializers);
 #endif
-		std::string RequiredError;
 		std::unordered_map<size_t, size_t> WaitIndices;
 		Cached.reserve(std::ranges::count_if(Initializers, [](const auto& Data) {
 			return Data.bRequired && Data.InMemoryMode == EPSOPrecacheInMemoryMode::Cached;
@@ -75,8 +74,7 @@ namespace Durin
 			{
 				const auto Error = Data.IsValid() && Priority < EPSOPrecachePriority::Num
 					? "PSO pipeline admission failed." : "Invalid PSO precache initializer or priority.";
-				if (Required && RequiredError.empty()) RequiredError = Error;
-				if (!Required) DURIN_WARN("Optional PSO admission failed at index {}: {}", Index, Error);
+				DURIN_WARN("PSO precache skipped at index {}: {}", Index, Error);
 				continue;
 			}
 			// Record the release before any allocating validation or wait bookkeeping.
@@ -91,7 +89,6 @@ namespace Durin
 			if (First) Active.push_back(std::move(Pipeline));
 			else Active[It->second] = std::move(Pipeline);
 		}
-		return RequiredError;
 	}
 
 	namespace

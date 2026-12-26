@@ -59,13 +59,6 @@ namespace Durin
 		ENGINE_API auto IsPSOPrecacheReadyForProxyCreation() -> bool;
 		ENGINE_API auto SetPSOPrecacheProxyCreationStrategy(EPSOPrecacheProxyCreationStrategy Strategy) -> void;
 		auto GetPSOPrecacheProxyCreationStrategy() const -> EPSOPrecacheProxyCreationStrategy { return PSOPrecacheProxyCreationStrategy; }
-		auto GetPSOPrecacheDiagnostic() const -> std::string
-		{
-			return bPSOPrecacheSubmissionPending ? "Waiting for Renderer, RHI and accepted material programs."
-				: PSOPrecacheComponentData.GetDiagnostic();
-		}
-		auto RefreshStalePSOPrecache() -> void;
-		// Called by engine/world owner ticks, including editor and paused worlds.
 		ENGINE_API static auto ProcessPSOPrecacheRequests(DWorld* World = nullptr) -> void;
 		ENGINE_API static auto GetPendingPSOPrecacheComponentCount() -> size_t;
 		ENGINE_API auto OnUnregister() -> void override;
@@ -85,7 +78,7 @@ namespace Durin
 		ENGINE_API auto MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags DirtyFlags = EPrimitiveRenderStateDirtyFlags::Proxy) -> void;
 		auto GetPSOPrecacheComponentData() -> FPSOPrecacheComponentData& { return PSOPrecacheComponentData; }
 		auto GetPSOPrecacheComponentData() const -> const FPSOPrecacheComponentData& { return PSOPrecacheComponentData; }
-		auto IsPSOPrecaching() const -> bool { return bPSOPrecacheSubmissionPending || PSOPrecacheComponentData.IsPSOPrecaching(); }
+		auto IsPSOPrecaching() const -> bool { return PSOPrecacheComponentData.IsPSOPrecaching(); }
 		ENGINE_API auto SetCastShadow(bool bValue) -> void;
 		ENGINE_API auto SetRenderInMainPass(bool bValue) -> void;
 		auto CastsShadow() const -> bool { return bCastShadow; }
@@ -157,7 +150,6 @@ namespace Durin
 		FPrimitiveComponentId PrimitiveComponentId = InvalidPrimitiveComponentId;
 		FPrimitiveCustomData CustomPrimitiveData;
 		FPSOPrecacheComponentData PSOPrecacheComponentData;
-		bool bPSOPrecacheSubmissionPending = false;
 		bool bProcessingPSOPrecache = false;
 		EPSOPrecacheProxyCreationStrategy PSOPrecacheProxyCreationStrategy = EPSOPrecacheProxyCreationStrategy::DelayUntilPSOPrecached;
 		// Non-owning publication token; the scene keeps the proxy alive until its removal command runs.

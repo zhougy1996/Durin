@@ -1,5 +1,6 @@
 #include "Shader/ShaderCompilerCore.h"
 #include "PSOPrecacheMaterial.h"
+#include "Rendering/SceneInterface.h"
 #include "Shader/ShaderData.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -290,6 +291,26 @@ namespace Durin
 		return AcquireRenderProxy(FMaterialCompilationConfiguration{Level, Quality});
 	}
 
+	auto DMaterialInterface::GetRenderProxyForScene(const FSceneInterface& Scene) -> FMaterialRenderProxy*
+	{
+		CheckGameThread();
+		const auto Level = Scene.GetFeatureLevel();
+		const auto Quality = Scene.GetMaterialQuality();
+		if (!IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return {};
+		// Detached proxy snapshots create no demand. Bind the exact scene permutation
+		// here, before acquiring the proxy, since a resident hit can publish inline.
+		auto* Source = ResolveShaderResourceOwner();
+		if (Source && !Source->IsPendingKill()
+			&& Source->CompilationState.SubmittedRevision == Source->CompilationState.AuthoredRevision)
+		{
+			const auto Resource = Source->GetCompilationResource(Level, Quality, true);
+			if (!Resource->ShaderMap && !Resource->HasPendingPreparation()
+				&& (Resource->Outcome == EMaterialCompileState::NeverRequested || Resource->Outcome == EMaterialCompileState::Ready))
+				Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Default);
+		}
+		return AcquireRenderProxy(FMaterialCompilationConfiguration{Level, Quality});
+	}
+
 	auto DMaterialInterface::AcquireRenderProxy(std::optional<FMaterialCompilationConfiguration> Pinned) const
 		-> FMaterialRenderProxy*
 	{
@@ -414,14 +435,14 @@ namespace Durin
 		CollectRenderProxies(Updates);
 	}
 
-	auto DMaterialInterface::ReleaseCompilationResources(bool bNotify) -> void
+	auto DMaterialInterface::ReleaseCompilationResources() -> void
 	{
 		CancelResourceCompilation();
 		for (const auto& Resource : CompilationState.Resources)
 		{
 			MaterialReload::Forget(*Resource);
 			// A retained proxy still owns the render-thread installation after asset detachment.
-			Resource->ClearAcceptedProgram(bNotify);
+			Resource->ClearAcceptedProgram();
 			Resource->Material.Reset();
 		}
 		CompilationState.Resources.clear();

@@ -625,8 +625,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 				if (PreviewComponent->IsPSOPrecacheReadyForProxyCreation()) break;
 				std::this_thread::yield();
 			} while (std::chrono::steady_clock::now() < Deadline);
-			EXPECT_TRUE(PreviewComponent->IsPSOPrecacheReadyForProxyCreation())
-				<< PreviewComponent->GetPSOPrecacheDiagnostic();
+			EXPECT_TRUE(PreviewComponent->IsPSOPrecacheReadyForProxyCreation());
 			EXPECT_TRUE(Pool.BeginCapture(false));
 			Durin::FlushRenderingCommands();
 			EXPECT_EQ(

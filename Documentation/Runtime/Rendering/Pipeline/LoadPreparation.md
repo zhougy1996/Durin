@@ -62,8 +62,8 @@ IDs to preserve the measured views' temporal histories. Attach readbacks and
 timing observers to the measured draw only.
 
 Scene thumbnail renderers wait for preview mesh and material resources before
-submitting a regular view family. Component gates use `IsReadyForProxyCreation` because unrelated
-optional PSOs must not delay capture. Once an image
+submitting a regular view family. They check the preview proxy and actual
+material content independently of PSO outcomes. Once an image
 renderer has submitted valid drawing and readback, native PSO dependencies belong
 to that submission; a Pending observation must not restart capture. Missing CPU
 resources or an absent output can still defer submission.
@@ -92,26 +92,29 @@ Engine owns one `FMaterialPSORequestManager`. Renderer opens it with its
 initial configuration, supplies collectors, pumps it on the render thread
 and closes it before RHI shutdown. Admission is closed without Renderer.
 `DMaterialInterface::PrecachePSOs` keeps the accepted resource alive through
-collection and submission. Rejection preserves the caller's output array.
+collection and submission. Append unique nonzero IDs to the caller's array.
+Skip unavailable programs, unsupported factories and unavailable backends
+independently. Earlier contributions remain valid.
 Include `PSOPrecache.h` for initializer and parameter values and
 `PSOPrecacheMaterial.h` for request admission and collectors.
 
 The game thread admits work through `FMaterialPSORequestManager` using the
 resolved material resource, feature level, Vertex Factory data, participation,
-shader generation and Renderer configuration. An admission returns a numeric
-`FMaterialPSOPrecacheRequestID` or an explicit error. Equal keys share a
-manager entry, priority, status and diagnostics. Dropping component IDs
+shader generation and Renderer configuration. Zero means the input was
+skipped. Equal keys share a numeric `FMaterialPSOPrecacheRequestID`, priority
+and completion state. Dropping component IDs
 preserves pending compilation and completed coverage. Each material registers
 only IDs. The manager indexes live entries by key and ID. IDs increase
 across clears. A reentrant collector must still find its original ID before
 publishing. A missing ID, changed shader generation or obsolete configuration
-reads as stale. Copy any needed diagnostic before retirement. Native
+reads as stale. Native
 compilation owns its RHI inputs and never pins the material.
 
 Clearing or replacing the accepted program, detaching its resource or changing
-effective depth or sky policy unlinks that resource's requests before refreshing
-affected primitives. Numeric edits and unchanged publication preserve the requests. Rebinding
-an instance refreshes affected component bindings, including withheld proxies.
+effective depth or sky policy unlinks that resource's requests. Retirement
+only releases acquisitions and wakes pending waiters. The material update
+batch refreshes affected component bindings, including withheld proxies.
+Numeric edits and unchanged publication preserve the requests.
 The previous parent's requests remain available to other users.
 
 For each new request the manager registers shared work before calling collectors
@@ -122,8 +125,8 @@ Collection needs no Scene, live vertex buffer or draw submission.
 is shared with drawing.
 
 Each registered collector appends owned `FPSOPrecacheData` descriptions in
-one call. An inapplicable pass appends nothing. A collection error discards
-the entire batch. Registration uses shading path and stable collector index
+one call. An inapplicable pass appends nothing. A collection error leaves earlier
+descriptions available for submission. Registration uses shading path and stable collector index
 at module startup. Removal requires quiescent users. Local/Spline fixed
 vertex-fetch layouts share the drawing layout provider. Each graphics
 description retains its RHI shaders and vertex declaration through submission.
@@ -135,15 +138,14 @@ Collectors run outside the manager lock with locally owned inputs. Cache
 admission rechecks material, shader and configuration validity and serializes
 with renderer invalidation. A late collector cannot restore retired work.
 Shader reload advances the shader generation. Renderer shutdown closes
-admission and retires all remaining requests. Failed
-diagnostics remain available, but `IsCurrent` independently prevents reuse.
+admission and retires all remaining requests.
 
 `SubmitMaterialPSOs` in Engine submits graphics and compute descriptions
 in two passes, required first. Validation uses original description indices.
 Each required admission uses the higher of description and caller priority.
-Optional work always uses Low and contributes no wait. Admission reports
-required rejection even when other descriptions were admitted. Empty
-required coverage is immediately ready. The render-thread pump observes
+Optional work always uses Low and contributes no wait. Skip invalid
+descriptions. A failed native attempt ends only its own wait. Empty required
+coverage completes inline. The render-thread pump observes
 one completion per unique required native attempt and never collects or
 retries. Only a priority increase promotes active waits. Promotion during
 collection sets the priority used for submission.
@@ -157,8 +159,11 @@ The manager records every acquired reference, including duplicate IDs, under
 the [RHI retention rules](RendererResourceRecovery.md#pipeline-cache-and-binding).
 Only waits are unique. A required cached upgrade can replace an earlier
 observation under the same ID. Rejoining a material request adds no references.
-Failed admission or compilation releases all acquisitions. Success keeps them
-until material replacement, destruction, invalidation or manager close.
+Keep every acquired reference until material replacement, destruction,
+invalidation or manager close, including references to failed attempts.
+Native outcomes and validation retain failure evidence. A draw may join
+work in flight or acquire a fresh pipeline after failed warming. Required
+draw failures still follow the RHI execution contract.
 
 The manager lock serializes submission, polling, retirement and changes to
 the material's ID list. The game thread retires requests before giving up
@@ -215,16 +220,12 @@ components emit no requests. Ordinary transforms and instance numeric data do no
 recreate the PSO set. Shadow PSOs use the same material substitution as drawing. Global and
 GPU-culling PSOs remain outside component coverage.
 
-Default `DelayUntilPSOPrecached` withholds a proxy until every required request is
-ready. Failed or stale required work never authorizes publication. Optional
-failure remains diagnostic. `AlwaysCreate` allows drawing during preparation.
-Submission readiness is checked for the entire collection before any prefix can
-authorize a proxy; lower-level capacity pressure remains with its accepted owner.
-
-`FPSOPrecacheComponentData` stores IDs or a terminal admission error.
-Only unsubmitted demand for Renderer, RHI or unfinished programs retries
-on subsequent ticks. Rejection discards the entire component set, including
-any admitted prefix. A material edit can trigger another attempt.
+Default `DelayUntilPSOPrecached` delays creation only for outstanding
+required work. `AlwaysCreate` never waits. A skipped input, a failed attempt
+or a retired ID contributes no delay and cannot settle another pending ID.
+`FPSOPrecacheComponentData` stores the current IDs. Collection never starts
+shader compilation or retries missing inputs on idle ticks. A new binding,
+configuration or material publication can trigger another collection.
 
 The manager registers a weak component key once per unique pending ID
 under the same lock that publishes terminal state. Empty and settled sets
@@ -234,7 +235,7 @@ before replacement, unregister or destruction. The game thread resolves the
 key and checks the current set before creating a withheld proxy. Shared
 compilation continues for peers. No completed entry retains a listener.
 
-World and host ticks process completion and unsubmitted demand, including
+World and host ticks process completion and policy changes, including
 paused and preview worlds. Global Renderer invalidation and settings changes
 wake automatic owners once. Per-material changes use affected bindings.
 Manager shutdown discards completions before device release.

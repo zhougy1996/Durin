@@ -4,7 +4,7 @@ Summary: Define loaded material and component queries, batch cache ownership, re
 
 Modules: Engine, CoreDObject, MaterialEditor
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-26
 
 ## Identity and authority
 
@@ -78,7 +78,9 @@ do not guarantee iteration order.
   delayed work. Render state restoration retains generation-bearing keys only.
 - `GetPrimitivesAffectedByMaterial(Material)` includes the material and its
   descendants, including dynamic instances. Registered primitives qualify with
-  a scene proxy, pending PSO submission or recorded PSO requests. It returns each matching primitive
+  a scene proxy or a recorded component precache set. Structural batches use
+  `GetPrimitivesUsingMaterials` with their already expanded closure, including
+  explicit roots. Both paths return each matching primitive
   once, even when several slots match. `GetUsedMaterials` reports game-thread bindings.
   Mesh slots resolve overrides, asset defaults, then the engine fallback.
   Components with non-slot bindings such as water tiles report them directly.

@@ -100,7 +100,7 @@ TEST_F(FMaterialSceneVulkanTests, SceneBindingRequestsTheInheritedPermutation)
 	Component->RegisterComponent();
 	Harness.World->SendAllEndOfFrameUpdates();
 	WaitForRenderingThread();
-	ASSERT_TRUE(RequestMaterialRecompile(*Parent));
+	ASSERT_TRUE(Parent->GetMaterialResource(Level, Quality));
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	const auto Map = Parent->GetGameThreadShaderMap(Level, Quality);
 	ASSERT_TRUE(Map);
