@@ -1,4 +1,5 @@
 #include "GameExport.h"
+#include "Misc/FilePath.h"
 #include "Json/Json.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/RuntimePaths.h"
@@ -58,12 +59,12 @@ int main(int ArgC,char** ArgV)
             R.SetChildValue(It->second,ArgV[++I]);
         }
         if(R.GetView("Operation").GetString()=="export") {
-            const auto Directory=std::filesystem::path(Durin::FPlatformProcess::ExecutablePath()).parent_path();
+            const auto Directory=Durin::FilePathFromUtf8(Durin::FPlatformProcess::ExecutablePath()).parent_path();
             Durin::FJsonDocument Component;
             if(!Component.LoadFromFile(Directory/"ExportComponent.json")) {std::cerr<<"Missing export component metadata beside worker\n"; return 3;}
             const auto C=Component.GetRootView();
             if(!ExplicitBackend) R.SetChildValue("Backend",C.GetView("DefaultBackend").GetString("source"));
-            if(!R.GetView("EngineRoot").IsString()) {auto P=std::filesystem::u8path(C.GetView("EngineRoot").GetString()); R.SetChildValue("EngineRoot",(P.is_absolute()?P:Directory/P).generic_string());}
+            if(!R.GetView("EngineRoot").IsString()) {auto P=Durin::FilePathFromUtf8(C.GetView("EngineRoot").GetString()); R.SetChildValue("EngineRoot",(P.is_absolute()?P:Directory/P).generic_string());}
             if(!R.GetView("BackendMetadata").IsString()) R.SetChildValue("BackendMetadata",(Directory/C.GetView("BackendMetadata").GetString()).generic_string());
             if(!R.GetView("Configuration").IsString()) R.SetChildValue("Configuration","Release");
             if(!R.GetView("Platform").IsString()) R.SetChildValue("Platform",DURIN_BUILD_PLATFORM_STRING);
@@ -78,7 +79,7 @@ int main(int ArgC,char** ArgV)
         const auto R=Parsed.GetRootView(); Id=R.GetView("RequestId").GetString();
         // Manifest package-path decoding initializes Core mounts. Bind the tool's
         // explicit engine root before that first consumer, including installed tools.
-        const auto Engine=std::filesystem::u8path(R.GetView("EngineRoot").GetString());
+        const auto Engine=Durin::FilePathFromUtf8(R.GetView("EngineRoot").GetString());
         if (Engine.is_absolute())
         {
             Durin::FRuntimePathContext Paths;

@@ -1,4 +1,5 @@
 #include "PythonRuntime.h"
+#include "Misc/FilePath.h"
 #include "Tools/EditorToolService.h"
 #include "Tools/EditorToolSubsystem.h"
 #include "Tools/EditorScriptPump.h"
@@ -691,7 +692,7 @@ namespace Durin
         auto Directory = Options.RuntimeDirectory;
         if (Directory.empty())
         {
-            Directory = std::filesystem::u8path(FPlatformProcess::ExecutablePath()).parent_path();
+            Directory = FilePathFromUtf8(FPlatformProcess::ExecutablePath()).parent_path();
             if (!std::filesystem::exists(Directory / "python313.zip")) Directory = FPaths::EngineThirdPartyRuntimeBinariesDir();
         }
         if (!std::filesystem::exists(Directory / "python313.zip") || !std::filesystem::exists(Directory / DURIN_PYTHON_LIBRARY) ||

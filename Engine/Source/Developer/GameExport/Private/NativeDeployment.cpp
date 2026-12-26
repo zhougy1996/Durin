@@ -1,4 +1,5 @@
 #include "NativeDeployment.h"
+#include "Misc/FilePath.h"
 #include "Misc/FileHelper.h"
 #include "Misc/RuntimePaths.h"
 #include "Misc/StringHelper.h"
@@ -35,7 +36,7 @@ namespace Durin
         auto SourcePath(FJsonNodeView Ref,const FNativeReceiptRoots& Roots,bool Input) -> std::filesystem::path
         {
             const auto Root=Str(Ref,"Root"),Path=Str(Ref,"Path");
-            if(Root=="Host") { Need(Input,"Host input cannot authorize a runtime product"); const auto File=std::filesystem::u8path(Path); Need(File.is_absolute(),"Host native input must be absolute"); return std::filesystem::canonical(File); }
+            if(Root=="Host") { Need(Input,"Host input cannot authorize a runtime product"); const auto File=FilePathFromUtf8(Path); Need(File.is_absolute(),"Host native input must be absolute"); return std::filesystem::canonical(File); }
             if(Root=="Workspace") { Need(Input,"Workspace input cannot authorize a runtime product"); return ResolveDeploymentPath(Roots.Engine.parent_path(),Path); }
             if(Root=="Engine") return ResolveDeploymentPath(Roots.Engine,Path);
             if(Root=="Project") return ResolveDeploymentPath(!Input && !Roots.ProjectProducts.empty()?Roots.ProjectProducts:Roots.Project.parent_path(),Path);

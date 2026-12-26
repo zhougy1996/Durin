@@ -1,4 +1,5 @@
 #include "PackageTools.h"
+#include "Misc/FilePath.h"
 #include "Misc/PackageFilePath.h"
 #include "Tasks/TaskScheduler.h"
 #include "Async/AsyncFileHandle.h"
@@ -972,7 +973,7 @@ namespace
 					Options.Target, Options.Configuration, {}, Options.AllowedPresets);
 				if (!Product) TargetError = Product.error();
 				else if (const auto Path = Product->GetView("TargetReceipt").GetString(); !Path.empty())
-					Receipt = (Options.BackendMetadata.parent_path() / std::filesystem::u8path(Path)).lexically_normal();
+					Receipt = (Options.BackendMetadata.parent_path() / Durin::FilePathFromUtf8(Path)).lexically_normal();
 				else TargetError = "Game product has no target receipt";
 			}
 		}
@@ -1200,7 +1201,7 @@ int main(int ArgC, char** ArgV)
 		// Load Shader type registrations for all material-aware authoring and Cook operations.
 		{
 			Durin::FModuleManager::Get().LoadModuleChecked("RenderCore");
-			const auto RendererPath = std::filesystem::u8path(Durin::FPlatformProcess::ExecutablePath()).parent_path()
+			const auto RendererPath = Durin::FilePathFromUtf8(Durin::FPlatformProcess::ExecutablePath()).parent_path()
 				/ std::format("{}{}-Renderer{}", Durin::FPlatformMisc::FLibraryPrefix,
 					DURIN_RUNTIME_VARIANT, Durin::FPlatformMisc::FLibraryExtension);
 			const auto Loaded = Durin::FPlatformLibrary::Load(RendererPath);

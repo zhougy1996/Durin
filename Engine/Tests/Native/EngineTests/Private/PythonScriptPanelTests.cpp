@@ -1,4 +1,5 @@
 #include "Panels/PythonScriptPanel.h"
+#include "Misc/FilePath.h"
 #include "DurinPythonModule.h"
 #include "PythonEditorSubsystem.h"
 #include "ContentBrowserDataSubsystem.h"
@@ -123,7 +124,7 @@ namespace
         }
         static auto Script(std::string_view Source, std::string_view Filename = "browser_script.py") -> std::filesystem::path
         {
-            const auto Path = Testing::GetTestWorkDirectory() / std::filesystem::u8path(Filename);
+            const auto Path = Testing::GetTestWorkDirectory() / FilePathFromUtf8(Filename);
             std::ofstream Stream(Path, std::ios::binary); Stream << Source; Stream.close();
             EXPECT_TRUE(Stream); return Path;
         }
@@ -203,7 +204,7 @@ namespace
         FEditorEngineTestAccess::SetEditorWorld(*Host, World);
         FEditorScriptTargetPolicyRegistration Policy(*Host, *Level, [] { return EEditorScriptTargetAccess::Writable; });
         ASSERT_TRUE(Level->GetActors().empty());
-        ASSERT_TRUE(Panel->RunFile(std::filesystem::u8path(DURIN_PYTHON_EXAMPLE_PATH)));
+        ASSERT_TRUE(Panel->RunFile(FilePathFromUtf8(DURIN_PYTHON_EXAMPLE_PATH)));
         Pump();
         const auto& Result = FPythonScriptPanelTestAccess::Result(*Panel); ASSERT_TRUE(Result);
         ASSERT_EQ(Result->State, EPythonJobState::Succeeded) << Result->Error;
@@ -221,14 +222,14 @@ namespace
         ASSERT_TRUE(Host->GetTransactor()->Undo()); EXPECT_TRUE(Level->GetActors().empty());
         ASSERT_TRUE(Host->GetTransactor()->Redo()); EXPECT_EQ(Level->GetActors().size(), ExpectedActorCount);
         EXPECT_EQ(FindCamera(), Camera);
-        ASSERT_TRUE(Panel->RunFile(std::filesystem::u8path(DURIN_PYTHON_EXAMPLE_PATH)));
+        ASSERT_TRUE(Panel->RunFile(FilePathFromUtf8(DURIN_PYTHON_EXAMPLE_PATH)));
         Pump();
         EXPECT_EQ(FPythonScriptPanelTestAccess::Result(*Panel)->State, EPythonJobState::Failed);
         EXPECT_EQ(Level->GetActors().size(), ExpectedActorCount);
         EXPECT_EQ(Cast<DTransBuffer>(Host->GetTransactor())->GetQueueLength(), 1u);
         // Undo + rerun reuses visible labels, while retained object names stay unique.
         ASSERT_TRUE(Host->GetTransactor()->Undo());
-        ASSERT_TRUE(Panel->RunFile(std::filesystem::u8path(DURIN_PYTHON_EXAMPLE_PATH)));
+        ASSERT_TRUE(Panel->RunFile(FilePathFromUtf8(DURIN_PYTHON_EXAMPLE_PATH)));
         Pump();
         ASSERT_EQ(FPythonScriptPanelTestAccess::Result(*Panel)->State, EPythonJobState::Succeeded);
         ASSERT_EQ(Level->GetActors().size(), ExpectedActorCount);
@@ -239,7 +240,7 @@ namespace
         // Renaming labels must not defeat the example's persistent membership marker.
         ASSERT_TRUE(Recreated->SetActorLabel("User camera label"));
         for (const auto& Actor : Level->GetActors()) ASSERT_TRUE(Actor->SetActorLabel("Changed"));
-        ASSERT_TRUE(Panel->RunFile(std::filesystem::u8path(DURIN_PYTHON_EXAMPLE_PATH)));
+        ASSERT_TRUE(Panel->RunFile(FilePathFromUtf8(DURIN_PYTHON_EXAMPLE_PATH)));
         Pump();
         EXPECT_EQ(FPythonScriptPanelTestAccess::Result(*Panel)->State, EPythonJobState::Failed);
         EXPECT_EQ(Level->GetActors().size(), ExpectedActorCount);

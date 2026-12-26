@@ -18,6 +18,9 @@ namespace Durin::MaterialEditor
 		case EMaterialParameterType::Scalar: Scalar = Definition.Value.GetScalar(); Member = "Scalar"; break;
 		case EMaterialParameterType::Vector4: Vector4 = Definition.Value.GetVector4(); Member = "Vector4"; break;
 		case EMaterialParameterType::Texture: Texture = Definition.Value.GetTexture(); Member = "Texture"; break;
+		case EMaterialParameterType::Vector:
+		case EMaterialParameterType::Vector2:
+			requiref(false, "Unsupported material preview parameter type.");
 		}
 	}
 
@@ -28,8 +31,10 @@ namespace Durin::MaterialEditor
 		case EMaterialParameterType::Scalar: return Scalar;
 		case EMaterialParameterType::Vector4: return Vector4;
 		case EMaterialParameterType::Texture: return Texture;
+		case EMaterialParameterType::Vector:
+		case EMaterialParameterType::Vector2:
+			std::unreachable();
 		}
-		std::unreachable();
 	}
 
 	auto DMaterialEditorPreviewParameter::GetEditTarget() -> FPropertyEditTarget
@@ -61,6 +66,9 @@ namespace Durin::MaterialEditor
 		case EMaterialParameterType::Scalar: Candidate.Value = *static_cast<const float*>(Storage); break;
 		case EMaterialParameterType::Vector4: Candidate.Value = *static_cast<const FVector4*>(Storage); break;
 		case EMaterialParameterType::Texture: Candidate.Value = *static_cast<const FMaterialTextureValue*>(Storage); break;
+		case EMaterialParameterType::Vector:
+		case EMaterialParameterType::Vector2:
+			return RejectPropertyEdit(*this, Proposal, EPropertyEditRejection::Rejected);
 		}
 		if (auto Valid = ValidateMaterialParameterDefinitions(std::span(&Candidate, 1)); !Valid)
 			return std::unexpected(FObjectValidationError{.Code = EObjectValidationError::PropertyRejected,

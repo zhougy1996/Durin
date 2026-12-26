@@ -1,4 +1,5 @@
 #include "ExportWindow.h"
+#include "Misc/FilePath.h"
 #include "Toolkits/ToolkitManager.h"
 #include "GameExport.h"
 #include "HAL/PlatformProcess.h"
@@ -21,12 +22,12 @@ namespace Durin::MainFrame {
         Worker=std::jthread([this,Project,Directory,Config,Check,Zip,Preview] {
             try {
                 const auto* Override=std::getenv("DURIN_EXPORT_COMPONENT");
-                const auto ComponentFile=Override?std::filesystem::u8path(Override):std::filesystem::path(FPlatformProcess::ExecutablePath()).parent_path()/"ExportComponent.json";
+                const auto ComponentFile=Override?FilePathFromUtf8(Override):FilePathFromUtf8(FPlatformProcess::ExecutablePath()).parent_path()/"ExportComponent.json";
                 if(!ComponentFile.is_absolute()) throw std::runtime_error("Export component path must be absolute.");
                 const auto Root=ComponentFile.parent_path();
                 FJsonDocument Component; if(!Component.LoadFromFile(ComponentFile)) throw std::runtime_error("Export tools are missing; build or install the export component.");
                 const auto C=Component.GetRootView();
-                const auto Path=[&](std::string_view K) { auto P=std::filesystem::u8path(C.GetView(K).GetString()); return (P.is_absolute()?P:Root/P).lexically_normal(); };
+                const auto Path=[&](std::string_view K) { auto P=FilePathFromUtf8(C.GetView(K).GetString()); return (P.is_absolute()?P:Root/P).lexically_normal(); };
                 const auto Backend=C.GetView("DefaultBackend").GetString("source");
                 FJsonDocument Request; auto R=Request.GetMutableRoot(); R.EnsureObject();
                 R.SetChildValue("ProtocolVersion",1); R.SetChildValue("Kind","request"); R.SetChildValue("RequestId","Editor1"); R.SetChildValue("Operation","export");

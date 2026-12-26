@@ -319,7 +319,7 @@ namespace Durin
 				auto& Shared = *Job.Compilation;
 				std::lock_guard StateLock(Shared.Mutex);
 				const auto Outcome = Closed ? ERHIPipelineState::Canceled
-					: Native ? ERHIPipelineState::Ready : ERHIPipelineState::Failed;
+					: Native != nullptr ? ERHIPipelineState::Ready : ERHIPipelineState::Failed;
 				if constexpr (!std::same_as<T, std::nullptr_t>)
 					if (Outcome == ERHIPipelineState::Ready) Shared.Pipeline = std::move(Native);
 				Shared.Outcome->store(Outcome, std::memory_order_release);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "HAL/PlatformLibrary.h"
+#include "Misc/FilePath.h"
 #include "HAL/PlatformProcess.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "Shader/IShaderBuildModule.h"
@@ -32,7 +33,7 @@ namespace Durin
 		std::string MountError;
 		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints(&MountError)) << MountError;
 		ASSERT_TRUE(FModuleManager::Get().LoadModule("RenderCore"));
-		const auto RendererPath = std::filesystem::u8path(FPlatformProcess::ExecutablePath()).parent_path()
+		const auto RendererPath = FilePathFromUtf8(FPlatformProcess::ExecutablePath()).parent_path()
 			/ std::format("{}{}-Renderer{}", FPlatformMisc::FLibraryPrefix,
 				DURIN_RUNTIME_VARIANT, FPlatformMisc::FLibraryExtension);
 		const auto RendererLibrary = FPlatformLibrary::Load(RendererPath);

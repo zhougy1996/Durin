@@ -1,4 +1,5 @@
 #include "Modules/ModuleManager.h"
+#include "Misc/FilePath.h"
 
 #include "CoreGlobals.h"
 #include "HAL/ExecutableExports.h"
@@ -213,9 +214,9 @@ namespace Durin
 		if (ModuleInfo->bWasUnloadedAtShutdown || ModuleInfo->Handle || ModuleInfo->FileName.empty()) return nullptr;
 
 		DURIN_TRACE(STR("Try load: {}"), ModuleInfo->FileName);
-		const auto RequestedPath = std::filesystem::path(std::u8string(ModuleInfo->FileName.begin(), ModuleInfo->FileName.end()));
+		const auto RequestedPath = FilePathFromUtf8(ModuleInfo->FileName);
 		const std::string_view ExecutablePath = FPlatformProcess::ExecutablePath();
-		const auto ExecutableDirectory = std::filesystem::path(std::u8string(ExecutablePath.begin(), ExecutablePath.end())).parent_path();
+		const auto ExecutableDirectory = FilePathFromUtf8(ExecutablePath).parent_path();
 		const auto InitialPath = RequestedPath.is_absolute() ? RequestedPath : (RuntimePathBinding("Binaries").empty() ? ExecutableDirectory : std::filesystem::path(RuntimePathBinding("Binaries"))) / RequestedPath;
         if (const auto* Context=GetRuntimePathContext(); Context && Context->bStaged)
         {

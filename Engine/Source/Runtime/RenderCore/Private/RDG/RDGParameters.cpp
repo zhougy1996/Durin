@@ -154,7 +154,8 @@ namespace Durin::RDGPrivate
 				case ERDGParameterMemberKind::ManagedTexture:
 					ExpectedElementSize = sizeof(FRDGManagedTextureParameter);
 					break;
-				case ERDGParameterMemberKind::Nested: break;
+				case ERDGParameterMemberKind::Opaque:
+				case ERDGParameterMemberKind::Nested: std::unreachable();
 				}
 				requiref(Member.ElementSize == ExpectedElementSize,
 					"wrapper layout mismatch: {}.{}", Metadata->StructName, Member.Name);
@@ -239,7 +240,8 @@ namespace Durin::RDGPrivate
 						&& Member.bPassManagedTransition
 						&& Member.ResultAccess != ERHIAccess::None;
 					break;
-				case ERDGParameterMemberKind::Nested: break;
+				case ERDGParameterMemberKind::Opaque:
+				case ERDGParameterMemberKind::Nested: std::unreachable();
 				}
 				requiref(bShapeValid,
 					"declaration semantics invalid: {}.{}", Metadata->StructName, Member.Name);
@@ -648,7 +650,8 @@ namespace Durin
 					case ERDGParameterMemberKind::DepthStencilAttachmentBinding:
 					case ERDGParameterMemberKind::DepthStencilAttachment:
 						AddCategory(Layout->AttachmentElements); break;
-					case ERDGParameterMemberKind::Nested: break;
+					case ERDGParameterMemberKind::Opaque:
+					case ERDGParameterMemberKind::Nested: std::unreachable();
 					}
 				}
 				if (Member.bShaderBinding)

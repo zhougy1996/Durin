@@ -1,4 +1,5 @@
 #include "GameExport.h"
+#include "Misc/FilePath.h"
 #include "ExportPipeline.h"
 #include "ExportComponent.h"
 #include "HAL/PlatformProcess.h"
@@ -15,10 +16,10 @@ namespace Durin
         void Need(bool OK, std::string Message) { if(!OK) throw std::runtime_error(std::move(Message)); }
         auto Text(FJsonNodeView N, std::string_view K) -> std::string { auto V=N.GetView(K); Need(V.IsString() && !V.GetString().empty(),"Missing field: "+std::string(K)); return V.GetString(); }
         auto Read(const Path& P) -> FJsonDocument { FJsonDocument D; Need(D.LoadFromFile(P).has_value(),"Missing/invalid metadata: "+P.generic_string()); return D; }
-        auto Absolute(std::string_view S) -> Path { auto P=std::filesystem::u8path(S); Need(P.is_absolute(),"Expected absolute path: "+std::string(S)); return std::filesystem::weakly_canonical(P); }
+        auto Absolute(std::string_view S) -> Path { auto P=FilePathFromUtf8(S); Need(P.is_absolute(),"Expected absolute path: "+std::string(S)); return std::filesystem::weakly_canonical(P); }
         void Save(const Path& P, std::string_view S) { auto B=std::as_bytes(std::span(S.data(),S.size())); const auto R=FFileHelper::SaveArrayToFileAtomically(B,P); Need(R.has_value(),"Cannot write: "+P.generic_string()); }
         auto Hash(std::string_view S) -> std::string { return BytesSha256(std::as_bytes(std::span(S.data(),S.size()))); }
-        auto Resolve(const Path& Metadata,std::string_view S) -> Path { const auto P=std::filesystem::u8path(S); return P.is_absolute()?Absolute(S):ResolveDeploymentPath(Metadata.parent_path(),S); }
+        auto Resolve(const Path& Metadata,std::string_view S) -> Path { const auto P=FilePathFromUtf8(S); return P.is_absolute()?Absolute(S):ResolveDeploymentPath(Metadata.parent_path(),S); }
     }
     auto RunGameExportWorker(const Path& Worker,std::string_view Request,const std::function<bool()>& Cancel,
         const std::function<void(std::string_view)>& OnEvent) -> int

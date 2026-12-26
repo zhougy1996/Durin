@@ -1,4 +1,5 @@
 #include "Panels/PythonScriptPanel.h"
+#include "Misc/FilePath.h"
 #include "DurinPythonModule.h"
 #include "MonaImGui.h"
 
@@ -23,14 +24,14 @@ namespace Durin::MainFrame
                     || Context.PrimaryItem->GetItemKey() != Context.Selection.front().GetItemKey()) return false;
                 std::string PhysicalPath;
                 if (!Context.PrimaryItem->GetItemPhysicalPath(PhysicalPath)) return false;
-                auto Extension = std::filesystem::u8path(PhysicalPath).extension().string();
+                auto Extension = FilePathFromUtf8(PhysicalPath).extension().string();
                 for (char& C : Extension) if (C >= 'A' && C <= 'Z') C += 'a' - 'A';
                 return Extension == ".py";
             },
             .Invoke = [this](const ContentBrowser::FExtensionInvocation& Invocation) {
                 std::string PhysicalPath;
                 if ((!Invocation.Context.PrimaryItem || !Invocation.Context.PrimaryItem->GetItemPhysicalPath(PhysicalPath)
-                    || !RunFile(std::filesystem::u8path(PhysicalPath))) && Invocation.ReportError)
+                    || !RunFile(FilePathFromUtf8(PhysicalPath))) && Invocation.ReportError)
                     Invocation.ReportError(Message);
             },
         }, Message);
@@ -67,7 +68,7 @@ namespace Durin::MainFrame
     {
         if (IsBusy()) { Message = "A Python script is already running."; return false; }
         auto& Module = PythonModule();
-        auto Submitted = Module.RunFileForEditor(Editor, std::filesystem::u8path(Path.data()));
+        auto Submitted = Module.RunFileForEditor(Editor, FilePathFromUtf8(Path.data()));
         if (!Submitted) { Message = Submitted.error(); DURIN_WARN("Python script admission failed: {}", Message); return false; }
         Job = *Submitted; Reported = false; Result.reset(); Message.clear();
         return true;
