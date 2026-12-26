@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "MeshDescription/MeshDescription.h"
 
 #include "AssetForge/Builtins/ImportedScene.h"
 
@@ -11,7 +12,7 @@ namespace Durin::AssetForge::Builtins
 	{
 		uint32 SourceMeshIndex = 0;
 		std::string SourceName;
-		std::vector<FImportedMeshData> Primitives;
+		std::vector<FMeshDescriptionSection> Primitives;
 	};
 
 	struct FImportedTransformNode
@@ -46,15 +47,13 @@ namespace Durin::AssetForge::Builtins
 		std::vector<FSceneImportDiagnostic> Diagnostics;
 	};
 
-	// Expand instances for combined assets. Empty SceneIndices
-	// selects the default source scene; no scene means no instances to expand.
+	// Empty SceneIndices selects the default scene. Shared nodes expand once.
 	ASSETFORGEBUILTINS_API auto ExpandImportedDocument(const FImportedDocument& Document,
-		FImportedGeometry& OutGeometry, std::string& OutError,
-		std::span<const uint32> SceneIndices = {},
-		std::span<const uint32> MeshIndices = {}) -> bool;
+		std::span<const uint32> SceneIndices = {}, std::span<const uint32> MeshIndices = {})
+		-> std::expected<FMeshDescription, std::string>;
 
-	ASSETFORGEBUILTINS_API auto SelectImportedMeshResource(const FImportedDocument& Document,
-		uint32 MeshIndex, FImportedGeometry& OutGeometry, std::string& OutError) -> bool;
+	ASSETFORGEBUILTINS_API auto SelectImportedMeshResource(const FImportedDocument& Document, uint32 MeshIndex)
+		-> std::expected<FMeshDescription, std::string>;
 
 	ASSETFORGEBUILTINS_API auto ImportDocumentFromFile(std::string_view FilePath,
 		FImportedDocument& OutDocument, const FMeshImportOptions& Options = {}) -> bool;

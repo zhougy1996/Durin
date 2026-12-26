@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "MeshDescription/MeshDescription.h"
 
 #include "AssetForge/Builtins/ImportedDocument.h"
 
@@ -84,6 +85,8 @@ namespace Durin::AssetForge::Builtins::Private
 		const FMeshImportOptions& Options, bool bGltf,
 		FImportedDocument& Document, std::string& OutError) -> bool;
 
+	auto CollectSceneNodes(const FImportedDocument& Document, std::span<const uint32> SceneIndices)
+		-> std::expected<std::vector<uint32>, std::string>;
 	auto ImportGeometryFromMemory(FByteView EncodedBytes, std::string_view ExtensionHint,
-		const FMeshImportOptions& Options) -> std::expected<FImportedGeometry, std::string>;
+		const FMeshImportOptions& Options) -> std::expected<FMeshDescription, std::string>;
 }

@@ -37,116 +37,34 @@
 #include "Import/AssetDestinationValidation.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshBuild.h"
-#include "StaticMeshImportAdapter.h"
 #include "Texture/Texture2D.h"
 #include "Texture/Texture2DCompilation.h"
 
 namespace Durin::AssetForge::Builtins
 {
-namespace
+struct FSceneMeshBuildProduct
 {
-auto ResolveImportedMaterialSlot(const DStaticMesh &Mesh, uint32 SourceMaterialIndex, uint32 &OutSlotIndex,
-                                 std::string &OutError) -> bool
-{
-	const auto Slots = Mesh.GetMaterialSlots();
-	const auto Slot =
-	    std::ranges::find(Slots, SourceMaterialIndex, &FMeshMaterialSlotDefinition::SourceMaterialIndex);
-	if (Slot == Slots.end())
-	{
-		OutError = std::format("Static mesh has no slot for source material {}.", SourceMaterialIndex);
-		return false;
-	}
-	if (std::find_if(std::next(Slot), Slots.end(), [&](const auto &Other)
-	                 { return Other.SourceMaterialIndex == SourceMaterialIndex; }) != Slots.end())
-	{
-		OutError =
-		    std::format("Static mesh has ambiguous slots for source material {}.", SourceMaterialIndex);
-		return false;
-	}
-	OutSlotIndex = static_cast<uint32>(std::distance(Slots.begin(), Slot));
-	OutError.clear();
-	return true;
-}
-
-struct FPreparedSceneOutput
-{
-	const FSceneOutputData *Descriptor = nullptr;
-	FPackagePath AssetPath;
-	FStaticMeshSource StaticMeshSource;
-	std::vector<FMeshMaterialSlotDefinition> StaticMeshMaterialSlots;
-	std::unique_ptr<FStaticMeshRenderData> StaticMesh;
-	FSceneTextureBuildProduct Texture;
-	DObject *Candidate = nullptr;
-	DPackage *Package = nullptr;
-	TStrongObjectPtr<DObject> CandidatePin;
+	FStaticMeshSource Source;
+	std::vector<FMeshMaterialSlotDefinition> MaterialSlots;
+	std::vector<size_t> MaterialOutputs;
+	std::unique_ptr<FStaticMeshRenderData> RenderData;
 };
 
-auto AddError(FAssetImportReport &Result, EImportDiagnosticCategory Category, std::string Phase,
-              std::string Message, std::string OutputIdentity = {}) -> void
+namespace
 {
-	if (!OutputIdentity.empty())
-		if (auto Output = std::ranges::find(Result.Outputs, OutputIdentity, &FImportOutputSummary::StableIdentity);
-			Output != Result.Outputs.end()) Output->State = EImportOutputState::Failed;
+auto AddError(FAssetImportReport &Result, EImportDiagnosticCategory Category, std::string Phase,
+              std::string Message, FSceneOutputData* Output = nullptr) -> void
+{
+	if (Output) Output->Summary.State = EImportOutputState::Failed;
 	Result.Diagnostics.push_back({.Severity = EImportDiagnosticSeverity::Error,
 	                              .Category = Category,
 	                              .Phase = std::move(Phase),
-	                              .OutputIdentity = std::move(OutputIdentity),
+	                              .OutputIdentity = Output ? Output->Summary.StableIdentity : std::string{},
 	                              .Message = Message});
 	Result.Message = std::move(Message);
 }
 
-auto MakeStableOutputOrder(const FAssetImportPlan &Data, std::vector<size_t> &OutOrder, std::string &OutError)
-    -> bool
-{
-	std::unordered_map<std::string, size_t> Indices;
-	for (size_t Index = 0; Index < Data.Outputs.size(); ++Index)
-		if (!Indices.emplace(Data.Outputs[Index].StableIdentity, Index).second)
-		{
-			OutError = "Scene output identities are not unique.";
-			return false;
-		}
-	std::vector<std::vector<size_t>> Dependents(Data.Outputs.size());
-	std::vector<size_t> RemainingDependencies(Data.Outputs.size(), 0);
-	for (size_t Index = 0; Index < Data.Outputs.size(); ++Index)
-	{
-		const FSceneOutputData &Output = Data.Outputs[Index];
-		std::vector<std::string> Dependencies = Output.Dependencies;
-		std::ranges::sort(Dependencies);
-		Dependencies.erase(std::unique(Dependencies.begin(), Dependencies.end()), Dependencies.end());
-		for (const std::string &Identity : Dependencies)
-		{
-			const auto Found = Indices.find(Identity);
-			if (Found == Indices.end())
-			{
-				OutError = std::format("Scene output '{}' depends on missing output '{}'.",
-				                       Output.StableIdentity, Identity);
-				return false;
-			}
-			++RemainingDependencies[Index];
-			Dependents[Found->second].push_back(Index);
-		}
-	}
-	OutOrder.clear();
-	OutOrder.reserve(Data.Outputs.size());
-	while (OutOrder.size() != Data.Outputs.size())
-	{
-		const auto Ready = std::ranges::find(RemainingDependencies, 0u);
-		if (Ready == RemainingDependencies.end())
-		{
-			OutError = "Scene output dependencies contain a cycle.";
-			return false;
-		}
-		const size_t Index = static_cast<size_t>(Ready - RemainingDependencies.begin());
-		RemainingDependencies[Index] = std::numeric_limits<size_t>::max();
-		OutOrder.push_back(Index);
-		for (const size_t Dependent : Dependents[Index])
-			--RemainingDependencies[Dependent];
-	}
-	OutError.clear();
-	return true;
-}
-
-auto Abandon(std::vector<FPreparedSceneOutput>& Outputs, std::span<DObject* const> Objects) -> void
+auto Abandon(std::span<DObject* const> Objects) -> void
 {
 	for (auto* Object : Objects)
 		if (auto* Mesh = Cast<DStaticMesh>(Object))
@@ -161,19 +79,13 @@ auto Abandon(std::vector<FPreparedSceneOutput>& Outputs, std::span<DObject* cons
 			AssetPrivate::FinishPhysicsMeshCompilationForOwner(*Mesh);
 			if (auto* Body = Mesh->GetBodySetup()) Body->FinishPhysicsMeshes();
 		}
-	for (FPreparedSceneOutput &Output : Outputs)
-	{
-		if (Output.Package && IsValid(Output.Package) && Output.Package->IsGraphPrivate())
-			MarkObjectHierarchyAsGarbage(Output.Package);
-		Output.Candidate = nullptr;
-		Output.Package = nullptr;
-	}
+	for (auto* Object : Objects)
+		MarkObjectHierarchyAsGarbage(Object->GetPackage());
 }
 
 template <typename T>
-auto ConstructSceneCandidate(const FTopLevelAssetPath &AssetPath, T *&OutAsset, std::string &OutError) -> bool
+auto ConstructSceneCandidate(const FTopLevelAssetPath& AssetPath, TStrongObjectPtr<DObject>& Asset, std::string& OutError) -> bool
 {
-	OutAsset = nullptr;
 	DPackage *Package = CreatePreparedPackage(AssetPath.GetPackagePath());
 	if (!Package)
 	{
@@ -185,79 +97,53 @@ auto ConstructSceneCandidate(const FTopLevelAssetPath &AssetPath, T *&OutAsset, 
 	                                            sizeof(T), (Durin::EObjectFlags::Public | Durin::EObjectFlags::Standalone | Durin::EObjectFlags::Transactional)};
 	DObject *Object = StaticConstructObject(Parameters);
 	DObjectForceRegistration(Object);
-	OutAsset = Cast<T>(Object);
-	if (!OutAsset || Package->FindTopLevelAsset(OutAsset->GetFName()) != OutAsset)
+	auto* Candidate = Cast<T>(Object);
+	if (!Candidate || Package->FindTopLevelAsset(Candidate->GetFName()) != Candidate)
 	{
 		MarkObjectHierarchyAsGarbage(Package);
 		RequestGarbageCollection();
-		OutAsset = nullptr;
 		OutError = "The scene candidate could not be registered as a top-level asset.";
 		return false;
 	}
 	Package->MarkDirty();
 	Package->MarkAsNewlyCreated();
+	Asset.Reset(Object);
 	return true;
 }
 
 // Scene candidates stay private until the complete peer set is
 // dependency-bound, validated, and ready for per-package publication.
-auto CreateCandidate(FPreparedSceneOutput &Output, std::string &OutError) -> bool
+auto CreateCandidate(FSceneOutputData &Output, std::string &OutError) -> bool
 {
-	bool bCreated = false;
 	FTopLevelAssetPath AssetPath;
-	if (!FTopLevelAssetPath::TryCreate(Output.AssetPath, Output.AssetPath.GetPackageName(), AssetPath))
+	const auto& Path = Output.Summary.AssetPath;
+	if (!FTopLevelAssetPath::TryCreate(Path, Path.GetPackageName(), AssetPath))
 	{
 		OutError = "The scene output top-level asset path is invalid.";
 		return false;
 	}
-	const ESceneOutputKind Kind = Output.Descriptor->Kind;
-	if (Kind == ESceneOutputKind::StaticMesh)
+	switch (Output.Kind)
 	{
-		DStaticMesh *Value = nullptr;
-		bCreated = ConstructSceneCandidate(AssetPath, Value, OutError);
-		Output.Candidate = Value;
+	case ESceneOutputKind::StaticMesh:
+		return ConstructSceneCandidate<DStaticMesh>(AssetPath, Output.Asset, OutError);
+	case ESceneOutputKind::Material:
+		return ConstructSceneCandidate<DMaterial>(AssetPath, Output.Asset, OutError);
+	case ESceneOutputKind::MaterialInstance:
+		return ConstructSceneCandidate<DMaterialInstanceConstant>(AssetPath, Output.Asset, OutError);
+	case ESceneOutputKind::Texture2D:
+		return ConstructSceneCandidate<DTexture2D>(AssetPath, Output.Asset, OutError);
 	}
-	else if (Kind == ESceneOutputKind::Material)
-	{
-		DMaterial *Value = nullptr;
-		bCreated = ConstructSceneCandidate(AssetPath, Value, OutError);
-		Output.Candidate = Value;
-	}
-	else if (Kind == ESceneOutputKind::MaterialInstance)
-	{
-		DMaterialInstanceConstant *Value = nullptr;
-		bCreated = ConstructSceneCandidate(AssetPath, Value, OutError);
-		Output.Candidate = Value;
-	}
-	else if (Kind == ESceneOutputKind::Texture2D)
-	{
-		DTexture2D *Value = nullptr;
-		bCreated = ConstructSceneCandidate(AssetPath, Value, OutError);
-		Output.Candidate = Value;
-	}
-	if (!bCreated || !Output.Candidate)
-	{
-		if (OutError.empty())
-			OutError = "Scene candidate could not be created.";
-		return false;
-	}
-	Output.CandidatePin = TStrongObjectPtr<DObject>(Output.Candidate);
-	Output.Package = Output.Candidate->GetPackage();
-	return Output.Package != nullptr;
+	OutError = "Unknown scene output kind.";
+	return false;
 }
 
-auto ValidateCandidate(const FPreparedSceneOutput &Output, std::string &OutError) -> bool
+auto ValidateCandidate(DObject* Asset) -> bool
 {
-	if (const auto *Mesh = Cast<DStaticMesh>(Output.Candidate))
-		return Mesh->GetRenderData() != nullptr;
-	if (const auto *Texture = Cast<DTexture2D>(Output.Candidate))
-		return Texture->GetPlatformData() != nullptr && Texture->HasPlatformData();
-	return Cast<DMaterialInterface>(Output.Candidate) != nullptr;
+	if (const auto* Mesh = Cast<DStaticMesh>(Asset)) return Mesh->GetRenderData() != nullptr;
+	if (const auto* Texture = Cast<DTexture2D>(Asset)) return Texture->HasPlatformData();
+	return Cast<DMaterialInterface>(Asset) != nullptr;
 }
-} // namespace
 
-namespace
-{
 auto MaterialWorkPending(std::span<DObject *const> Objects) -> bool
 {
 	return std::ranges::any_of(Objects,
@@ -279,11 +165,11 @@ struct FSceneImportState final : IAssetImportOperation
 	std::string DestinationName;
 	FSceneMaterialImportOptions MaterialOptions;
 	std::optional<FAssetPackageSaveArgs> SaveArgs;
-	std::vector<FPreparedSceneOutput> Prepared;
+	std::vector<size_t> DependencyOrder;
 	Tasks::TTask<std::expected<bool, std::exception_ptr>> PreparationTask;
 	enum class EStage
 	{
-		Source, Build, CreateCandidates, BindDependencies, Compile, Publish, Save, Cleanup, Finish
+		Source, Build, Materialize, Compile, Publish, Save, Cleanup, Finish
 	};
 	size_t OutputIndex = 0;
 	EStage Stage = EStage::Source;
@@ -320,8 +206,7 @@ struct FSceneImportState final : IAssetImportOperation
 	}
 
 	auto StartBuild(FAssetImportProgress& Progress, const std::atomic<bool>& bCanceled) -> void;
-	auto MaterializeOutput(FPreparedSceneOutput& Output) -> void;
-	auto BindOutputDependencies(FPreparedSceneOutput& Output) -> void;
+	auto MaterializeOutput(FSceneOutputData& Output) -> void;
 	auto UpdateOutputProgress(FAssetImportProgress& Progress) -> void;
 	auto StartCompilation(FAssetImportProgress& Progress) -> void;
 	auto ValidateCompiledMaterials() -> void;
@@ -330,8 +215,8 @@ struct FSceneImportState final : IAssetImportOperation
 	auto BeginCleanup(FAssetImportProgress& Progress) -> void;
 	auto Finish() -> FCompletion;
 	auto Fail(EImportDiagnosticCategory Category, std::string Phase, std::string Message,
-		std::string OutputIdentity = {}) -> void;
-	auto BuildProducts(FAssetImportReport& Result, const std::atomic<bool>& bCanceled) -> bool;
+		FSceneOutputData* Output = nullptr) -> void;
+	auto BuildProducts(const std::atomic<bool>& bCanceled) -> bool;
 };
 
 static auto ResolveOutputs(FAssetImportPlan& Data, FAssetImportReport& Result,
@@ -340,10 +225,10 @@ static auto ResolveOutputs(FAssetImportPlan& Data, FAssetImportReport& Result,
 {
 	if (!DestinationName.empty())
 	{
-		const auto Mesh = std::ranges::find(Result.Outputs, "StaticMesh", &FImportOutputSummary::Role);
+		const auto Mesh = std::ranges::find(Data.Outputs, ESceneOutputKind::StaticMesh, &FSceneOutputData::Kind);
 		FPackagePath Path;
 		FTopLevelAssetPath Identity;
-		if (std::ranges::count(Result.Outputs, "StaticMesh", &FImportOutputSummary::Role) != 1
+		if (std::ranges::count(Data.Outputs, ESceneOutputKind::StaticMesh, &FSceneOutputData::Kind) != 1
 			|| !FPackagePath::TryCreate(std::format("{}/Meshes/{}", DestinationDirectory.ToString(), DestinationName), Path)
 			|| !FTopLevelAssetPath::TryCreate(Path, DestinationName, Identity))
 		{
@@ -351,7 +236,7 @@ static auto ResolveOutputs(FAssetImportPlan& Data, FAssetImportReport& Result,
 				"An explicit scene destination name requires one mesh and a valid name.");
 			return false;
 		}
-		Mesh->AssetPath = std::move(Path);
+		Mesh->Summary.AssetPath = std::move(Path);
 	}
 	const auto Directory = InspectContentDirectory(DestinationDirectory.ToString());
 	if (!Directory) { Result.Message = FormatContentDirectoryValidation(Directory); return false; }
@@ -360,24 +245,20 @@ static auto ResolveOutputs(FAssetImportPlan& Data, FAssetImportReport& Result,
 	{
 		std::unordered_set<std::string> RequiredTextures;
 		for (const auto& Output : Data.Outputs)
-			if (IsSceneMaterial(Output.Kind))
-				for (const auto& Identity : Output.Dependencies) RequiredTextures.insert(Identity);
-		std::unordered_set<std::string> Omitted;
+			for (const auto& Binding : Output.TextureBindings)
+				RequiredTextures.insert(Binding.Sample.ResourceIdentity);
 		std::erase_if(Data.Outputs, [&](const auto& Output) {
-			const bool bOmit = Output.Kind == ESceneOutputKind::Texture2D && !RequiredTextures.contains(Output.StableIdentity);
-			if (bOmit) Omitted.insert(Output.StableIdentity);
-			return bOmit;
+			return Output.Kind == ESceneOutputKind::Texture2D && !RequiredTextures.contains(Output.Summary.StableIdentity);
 		});
-		std::erase_if(Result.Outputs, [&](const auto& Output) { return Omitted.contains(Output.StableIdentity); });
 	}
-	if (Result.Outputs.empty()) { Result.Message = "No asset outputs are selected."; return false; }
+	if (Data.Outputs.empty()) { Result.Message = "No asset outputs are selected."; return false; }
 	bool bValid = true;
 	std::unordered_set<std::string> Destinations;
-	for (auto& Summary : Result.Outputs)
+	for (auto& Output : Data.Outputs)
 	{
-		auto Descriptor = std::ranges::find(Data.Outputs, Summary.StableIdentity, &FSceneOutputData::StableIdentity);
+		auto& Summary = Output.Summary;
+		if (Summary.Disposition == EImportOutputDisposition::Preserve) continue;
 		std::string Error;
-		if (Descriptor->bExistingMaterialMapping) continue;
 		const auto Destination = InspectAssetDestination(Summary.AssetPath.ToString());
 		if (!Destination) Error = FormatAssetDestinationValidation(Destination);
 		if (!Destinations.insert(Summary.AssetPath.ToString()).second) Error = "Two outputs resolve to the same destination.";
@@ -390,88 +271,94 @@ static auto ResolveOutputs(FAssetImportPlan& Data, FAssetImportReport& Result,
 	return bValid;
 }
 
-auto FSceneImportState::BuildProducts(FAssetImportReport& Result, const std::atomic<bool>& bCanceled) -> bool
+auto FSceneImportState::BuildProducts(const std::atomic<bool>& bCanceled) -> bool
 {
 	const TGuardValue CancellationScope(Private::GSceneImportCancellation, &bCanceled);
-	std::vector<size_t> OutputOrder;
-	if (!MakeStableOutputOrder(Data, OutputOrder, Result.Message))
+	// Filtering is complete. Resolve dependencies to plan rows before creating any objects.
+	std::unordered_map<std::string_view, size_t> TextureRows;
+	std::unordered_map<uint32, size_t> MaterialRows;
+	DependencyOrder.reserve(Data.Outputs.size());
+	for (size_t I = 0; I < Data.Outputs.size(); ++I)
+		if (Data.Outputs[I].Kind == ESceneOutputKind::Texture2D) DependencyOrder.push_back(I);
+	for (size_t I = 0; I < Data.Outputs.size(); ++I)
+		if (IsSceneMaterial(Data.Outputs[I].Kind)) DependencyOrder.push_back(I);
+	for (size_t I = 0; I < Data.Outputs.size(); ++I)
+		if (Data.Outputs[I].Kind == ESceneOutputKind::StaticMesh) DependencyOrder.push_back(I);
+
+	for (const size_t Row : DependencyOrder)
 	{
-		AddError(Result, EImportDiagnosticCategory::DependencyCycle, "scene-order", Result.Message);
-		return false;
-	}
-	Prepared.reserve(Data.Outputs.size());
-	for (const size_t Index : OutputOrder)
-	{
+		auto& Output = Data.Outputs[Row];
 		if (bCanceled)
 		{
-			AddError(Result, EImportDiagnosticCategory::Canceled, "scene-build",
+			AddError(Report, EImportDiagnosticCategory::Canceled, "scene-build",
 			         "Scene import was canceled during product construction.");
 			return false;
 		}
-		const FSceneOutputData &Descriptor = Data.Outputs[Index];
-		const auto Summary = std::ranges::find(Result.Outputs, Descriptor.StableIdentity,
-		                                       &FImportOutputSummary::StableIdentity);
-		if (Summary == Result.Outputs.end())
+		if (Output.Kind == ESceneOutputKind::Texture2D)
 		{
-			AddError(Result, EImportDiagnosticCategory::InvalidPlan, "scene-build",
-			         "Scene output mapping is incomplete.", Descriptor.StableIdentity);
-			return false;
-		}
-		FPreparedSceneOutput &Output = Prepared.emplace_back();
-		Output.Descriptor = &Descriptor;
-		Output.AssetPath = Summary->AssetPath;
-		std::string Error;
-		if (Descriptor.Kind == ESceneOutputKind::Texture2D)
-		{
-			auto Product = BuildSceneImportTextureProduct(Data, Descriptor, bCanceled);
+			auto Product = BuildSceneImportTextureProduct(Data, Output, bCanceled);
 			if (!Product)
 			{
-				AddError(Result, Product.error().Category, "scene-build",
-				         std::move(Product.error().Message), Descriptor.StableIdentity);
+				AddError(Report, Product.error().Category, "scene-build",
+				         std::move(Product.error().Message), &Output);
 				return false;
 			}
-			Output.Texture = std::move(*Product);
+			Output.Texture = std::make_shared<FSceneTextureBuildProduct>(std::move(*Product));
+			TextureRows.emplace(Output.Summary.StableIdentity, Row);
 		}
-		else if (Descriptor.Kind == ESceneOutputKind::StaticMesh)
+		else if (IsSceneMaterial(Output.Kind))
 		{
-			FImportedGeometry Selected;
-			if (!Descriptor.bCombinedMesh && !SelectImportedMeshResource(*Data.Document, Descriptor.SourceIndex, Selected, Error))
+			for (auto& Binding : Output.TextureBindings)
+				Binding.TextureOutput = TextureRows.at(Binding.Sample.ResourceIdentity);
+			MaterialRows.emplace(Data.Document->Materials[Output.SourceIndex].SourceMaterialIndex, Row);
+		}
+		else if (Output.Kind == ESceneOutputKind::StaticMesh)
+		{
+			auto Geometry = Input.ImportOptions.MeshMode == EAssetImportMeshMode::Combined
+				? ExpandImportedDocument(*Data.Document, Input.ImportOptions.SelectedScenes, Input.ImportOptions.SelectedMeshes)
+				: SelectImportedMeshResource(*Data.Document, Output.SourceIndex);
+			if (!Geometry)
 			{
-				AddError(Result, EImportDiagnosticCategory::InvalidPlan, "asset-build", Error, Descriptor.StableIdentity);
+				AddError(Report, bCanceled ? EImportDiagnosticCategory::Canceled : EImportDiagnosticCategory::InvalidPlan,
+					"asset-build", std::move(Geometry.error()), &Output);
 				return false;
 			}
-			auto Geometry = MakeMeshDescription(Descriptor.bCombinedMesh ? *Input.CombinedGeometry : Selected);
-			Output.StaticMeshMaterialSlots = ReconcileStaticMeshMaterialSlots({}, Geometry.PolygonGroups);
+			Output.Mesh = std::make_shared<FSceneMeshBuildProduct>();
+			auto& Product = *Output.Mesh;
+			Product.MaterialSlots = ReconcileStaticMeshMaterialSlots({}, Geometry->PolygonGroups);
+			if (Input.ImportOptions.bCreateMaterials)
+				for (const auto& Slot : Product.MaterialSlots)
+					Product.MaterialOutputs.push_back(MaterialRows.at(Slot.SourceMaterialIndex));
 			if (const auto Initialized =
-			        Output.StaticMeshSource.Initialize(std::move(Geometry));
+			        Product.Source.Initialize(std::move(*Geometry));
 			    !Initialized)
 			{
-				AddError(Result, EImportDiagnosticCategory::CandidateFailure, "scene-build",
-				         FormatStaticMeshSourceError(Initialized.error()), Descriptor.StableIdentity);
+				AddError(Report, EImportDiagnosticCategory::CandidateFailure, "scene-build",
+				         FormatStaticMeshSourceError(Initialized.error()), &Output);
 				return false;
 			}
-			FStaticMeshBuildRequest Request{.Settings = MakeStaticMeshBuildSettings(Output.StaticMeshMaterialSlots),
-				.Source = Output.StaticMeshSource};
+			FStaticMeshBuildRequest Request{.Settings = MakeStaticMeshBuildSettings(Product.MaterialSlots),
+				.Source = Product.Source};
 			if (bCanceled)
 			{
-				AddError(Result, EImportDiagnosticCategory::Canceled, "scene-build",
-				    "Scene mesh build was cancelled.", Descriptor.StableIdentity);
+				AddError(Report, EImportDiagnosticCategory::Canceled, "scene-build",
+				    "Scene mesh build was cancelled.", &Output);
 				return false;
 			}
 			auto Outcome = BuildStaticMeshRenderData(std::move(Request));
 			if (bCanceled)
 			{
-				AddError(Result, EImportDiagnosticCategory::Canceled, "scene-build",
-				         "Scene mesh build was cancelled.", Descriptor.StableIdentity);
+				AddError(Report, EImportDiagnosticCategory::Canceled, "scene-build",
+				         "Scene mesh build was cancelled.", &Output);
 				return false;
 			}
 			if (!Outcome)
 			{
-				AddError(Result, EImportDiagnosticCategory::CandidateFailure, "scene-build",
-				         Outcome.error(), Descriptor.StableIdentity);
+				AddError(Report, EImportDiagnosticCategory::CandidateFailure, "scene-build",
+				         Outcome.error(), &Output);
 				return false;
 			}
-			Output.StaticMesh = std::move(*Outcome);
+			Product.RenderData = std::move(*Outcome);
 		}
 		++BuiltCount;
 	}
@@ -487,110 +374,96 @@ auto FSceneImportState::StartBuild(FAssetImportProgress& Progress, const std::at
 		return;
 	}
 	Progress = {EAssetImportPhase::Building, "Building textures and mesh", 0, Data.Outputs.size()};
-	LaunchPreparation("Scene.BuildProducts", [this, &bCanceled] { return BuildProducts(Report, bCanceled); });
+	LaunchPreparation("Scene.BuildProducts", [this, &bCanceled] { return BuildProducts(bCanceled); });
 	Stage = EStage::Build;
 }
 
 auto FSceneImportState::UpdateOutputProgress(FAssetImportProgress& Progress) -> void
 {
 	Progress.Completed = OutputIndex;
-	Progress.Activity = Prepared[OutputIndex].AssetPath.ToString();
+	Progress.Activity = Data.Outputs[DependencyOrder[OutputIndex]].Summary.AssetPath.ToString();
 }
 
-auto FSceneImportState::MaterializeOutput(FPreparedSceneOutput& Output) -> void
+auto FSceneImportState::MaterializeOutput(FSceneOutputData& Output) -> void
 {
 	std::string Error;
-	if (Output.Descriptor->PreservedMaterial.Get())
+	if (Output.Summary.Disposition == EImportOutputDisposition::Preserve)
 	{
-		Output.Candidate = Output.Descriptor->PreservedMaterial.Get();
-		Output.Package = Output.Candidate->GetPackage();
-		std::ranges::find(Report.Outputs, Output.Descriptor->StableIdentity,
-			&FImportOutputSummary::StableIdentity)->State = EImportOutputState::Preserved;
+		Output.Summary.State = EImportOutputState::Preserved;
 		return;
 	}
 	if (!CreateCandidate(Output, Error))
-	{
-		return Fail(EImportDiagnosticCategory::CandidateFailure,
-		                   "scene-materialization", std::move(Error),
-		                   Output.Descriptor->StableIdentity);
-	}
-	const FSceneOutputData &Descriptor = *Output.Descriptor;
-	if (Descriptor.Kind == ESceneOutputKind::Texture2D)
+		return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-materialization", std::move(Error), &Output);
+
+	if (Output.Kind == ESceneOutputKind::Texture2D)
 	{
 		auto Failed = [&](std::string Message) {
 			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-materialization",
-			            std::move(Message), Descriptor.StableIdentity);
+			            std::move(Message), &Output);
 		};
-		auto& TextureInput = Output.Texture.Input;
-		auto PackagePath = TexturePackageFilename(*Output.Package);
+		auto Product = std::move(Output.Texture);
+		auto& TextureInput = Product->Input;
+		auto PackagePath = TexturePackageFilename(*Output.Asset->GetPackage());
 		if (!PackagePath) return Failed(std::move(PackagePath.error()));
 		auto Hint = MakeSourceHint(TextureInput.Filename, *PackagePath);
 		if (!Hint) return Failed(FormatSourceHintError(Hint.error()));
-		if (!Output.Texture.PlatformData.IsValid()) return Failed("Texture platform data is invalid.");
+		if (!Product->PlatformData.IsValid()) return Failed("Texture platform data is invalid.");
 
-		auto* Texture = Cast<DTexture2D>(Output.Candidate);
+		auto* Texture = Cast<DTexture2D>(Output.Asset.Get());
 		auto* ImportData = NewObject<DSceneAssetImportData>(Texture, "AssetImportData");
 		if (!ImportData) return Failed("Scene texture import data could not be published.");
 		ImportData->SourceIdentity = Data.RootSource().SourcePath;
-		ImportData->OutputIdentity = Descriptor.StableIdentity;
+		ImportData->OutputIdentity = Output.Summary.StableIdentity;
 		Texture->SetAssetImportData(*ImportData);
 		auto State = MakeTexture2DImportState(TextureInput, std::move(*Hint));
-		if (auto Applied = Texture->SetImportedSource(std::move(TextureInput.Source), Output.Texture.Settings, std::move(State)); !Applied)
+		if (auto Applied = Texture->SetImportedSource(std::move(TextureInput.Source), Product->Settings, std::move(State)); !Applied)
 			return Failed(std::move(Applied.error()));
 
 		// The scene owns this private candidate and already built its platform data.
-		Texture->Filter = Descriptor.Filter;
-		Texture->AddressX = Descriptor.AddressX;
-		Texture->AddressY = Descriptor.AddressY;
-		Texture->SetPlatformData(std::make_unique<FTexturePlatformData>(std::move(Output.Texture.PlatformData)));
+		Texture->Filter = Output.Filter;
+		Texture->AddressX = Output.AddressX;
+		Texture->AddressY = Output.AddressY;
+		Texture->SetPlatformData(std::make_unique<FTexturePlatformData>(std::move(Product->PlatformData)));
 		Texture->UpdateResource();
 	}
-	else if (Descriptor.Kind == ESceneOutputKind::StaticMesh)
+	else if (Output.Kind == ESceneOutputKind::StaticMesh)
 	{
-		auto *Mesh = Cast<DStaticMesh>(Output.Candidate);
+		auto Product = std::move(Output.Mesh);
+		auto *Mesh = Cast<DStaticMesh>(Output.Asset.Get());
 		auto *ImportData = NewObject<DSceneAssetImportData>(Mesh, "AssetImportData");
 		if (!ImportData)
 		{
 			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-materialization",
-			    "Scene mesh import data could not be created.", Descriptor.StableIdentity);
+			    "Scene mesh import data could not be created.", &Output);
 		}
 		ImportData->SourceIdentity = Data.RootSource().SourcePath;
-		ImportData->OutputIdentity = Descriptor.StableIdentity;
+		ImportData->OutputIdentity = Output.Summary.StableIdentity;
+		for (size_t I = 0; I < Product->MaterialOutputs.size(); ++I)
+		{
+			const auto& Material = Data.Outputs[Product->MaterialOutputs[I]];
+			Product->MaterialSlots[I].DefaultMaterial = Cast<DMaterialInterface>(Material.Asset.Get());
+		}
 		if (const auto Applied = CommitStaticMeshBuild(
-		        *Mesh, std::move(Output.StaticMesh), Output.StaticMeshSource, CaptureStaticMeshReconciliation(*Mesh), true,
-		        ImportData, &Output.StaticMeshMaterialSlots);
+		        *Mesh, std::move(Product->RenderData), Product->Source, CaptureStaticMeshReconciliation(*Mesh), true,
+		        ImportData, &Product->MaterialSlots);
 		    !Applied)
 		{
 			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-materialization",
-			    Applied.error(), Descriptor.StableIdentity);
+			    Applied.error(), &Output);
 		}
 	}
-}
-
-auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> void
-{
-	auto FindOutput = [&](std::string_view Identity) -> FPreparedSceneOutput *
+	else
 	{
-		const auto It = std::ranges::find_if(Prepared, [&](const FPreparedSceneOutput &Value)
-		                                     { return Value.Descriptor->StableIdentity == Identity; });
-		return It == Prepared.end() ? nullptr : &*It;
-	};
-	const FSceneOutputData &Descriptor = *Output.Descriptor;
-	std::string Error;
-	if (Descriptor.PreservedMaterial.Get())
-		return;
-	if (IsSceneMaterial(Descriptor.Kind))
-	{
-		const auto Imported = std::ranges::find(Data.Document->Materials, Descriptor.SourceIndex,
-		                                        &FImportedMaterial::SourceMaterialIndex);
-		const auto Roles = MakeSceneSurfaceRoles(Data, Descriptor);
-		auto* Parent = Descriptor.Parent.Get();
+		const auto& Imported = Data.Document->Materials[Output.SourceIndex];
+		auto* Material = Cast<DMaterialInterface>(Output.Asset.Get());
+		const auto Roles = MakeSceneSurfaceRoles(Imported, Output);
+		auto* Parent = Output.Parent.Get();
 		const auto StandardDefinitions = GetPBRMaterialParameterDefinitions();
-		auto *Standard = Descriptor.Kind == ESceneOutputKind::Material
-		                     ? Cast<DMaterial>(Output.Candidate)
+		auto *Standard = Output.Kind == ESceneOutputKind::Material
+		                     ? Cast<DMaterial>(Output.Asset.Get())
 		                     : Parent;
 		std::vector<FImportedSurfaceOwner> Owners;
-		if (Descriptor.Kind == ESceneOutputKind::Material && Standard)
+		if (Output.Kind == ESceneOutputKind::Material && Standard)
 		{
 			auto Recipe = MakeImportedSurfaceRecipe(Roles);
 			Owners = std::move(Recipe.Owners);
@@ -607,16 +480,15 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 			{
 				return Fail(EImportDiagnosticCategory::ValidationFailure,
 				                   "scene-material-graph",
-				                   "Could not create the imported material graph.");
+				                   "Could not create the imported material graph.", &Output);
 			}
 		}
-		if (Imported == Data.Document->Materials.end() || !Standard)
+		if (!Standard)
 		{
 			return Fail(EImportDiagnosticCategory::MissingDependency, "scene-dependency-binding",
-			    Error.empty() ? "Scene material dependency is unavailable." : std::move(Error),
-			    Descriptor.StableIdentity);
+			    "Scene material dependency is unavailable.",
+			    &Output);
 		}
-		auto *Material = Cast<DMaterialInterface>(Output.Candidate);
 		auto *Instance = Cast<DMaterialInstanceConstant>(Material);
 		FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideBlendMode = true;
@@ -624,16 +496,16 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 		Overrides.bOverrideTwoSided = true;
 		auto &Properties = Overrides.Values;
 		Properties.BlendMode =
-		    Imported->AlphaMode == EImportedAlphaMode::Mask    ? EMaterialBlendMode::Masked
-		    : Imported->AlphaMode == EImportedAlphaMode::Blend ? EMaterialBlendMode::Translucent
+		    Imported.AlphaMode == EImportedAlphaMode::Mask    ? EMaterialBlendMode::Masked
+		    : Imported.AlphaMode == EImportedAlphaMode::Blend ? EMaterialBlendMode::Translucent
 		                                                       : EMaterialBlendMode::Opaque;
-		Properties.bTwoSided = Imported->bDoubleSided;
-		Properties.OpacityMaskThreshold = Imported->AlphaCutoff;
+		Properties.bTwoSided = Imported.bDoubleSided;
+		Properties.OpacityMaskThreshold = Imported.AlphaCutoff;
 		if (!Material || !(Instance ? Instance->SetParentAndPropertyOverrides(Standard, Overrides)
 		                            : Material == Standard && static_cast<bool>(Standard->SetStaticProperties(Properties))))
 		{
 			return Fail(EImportDiagnosticCategory::MissingDependency, "scene-dependency-binding",
-			    "Scene material parent could not be applied.", Descriptor.StableIdentity);
+			    "Scene material parent could not be applied.", &Output);
 		}
 		const auto Reachability = Instance ? Instance->GetParameterReachability() : nullptr;
 		const size_t ParameterCount = Instance ? StandardDefinitions.size() : Owners.size();
@@ -663,23 +535,23 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 				continue;
 			if (!Definition || Definition->Type != StandardDefinition->Type)
 				return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
-				                   "The material no longer exposes the expected PBR parameter.", Descriptor.StableIdentity);
+				                   "The material no longer exposes the expected PBR parameter.", &Output);
 			const auto &Role = Roles[static_cast<uint32>(Owner.Role)];
-			const auto *Sample = Role.Sample ? &*Role.Sample : nullptr;
+			auto SampleRole = static_cast<uint32>(Owner.Role);
 			// Instance opacity uses base-color alpha, while editable imports use
 			// the derived red-channel mask. Alpha is unaffected by the source's sRGB view.
-			if (Instance && Owner.Role == EMaterialProperty::MP_Opacity &&
-			    Sample)
-				Sample = &*Roles[0].Sample;
+			if (Instance && Owner.Role == EMaterialProperty::MP_Opacity && Role.Sample) SampleRole = 0;
+			const auto& Sample = Roles[SampleRole].Sample;
 			FMaterialParameterValue Value;
 			if (Instance && Owner.Kind != Kind::Value && !Sample)
 				Value = StandardDefinition->Value;
 			else if (Owner.Kind == Kind::Texture)
 			{
-				auto *Texture = FindOutput(Sample->ResourceIdentity);
-				require(Texture && Cast<DTexture2D>(Texture->Candidate));
+				const auto Link = std::ranges::find_last(Output.TextureBindings, SampleRole,
+					&FSceneMaterialTextureBinding::MaterialRole);
+				require(!Link.empty());
 				Value = FMaterialParameterValue::MakeTexture(
-				    Cast<DTexture2D>(Texture->Candidate), ESamplerSourceMode::FromTextureAsset,
+				    Cast<DTexture2D>(Data.Outputs[Link.front().TextureOutput].Asset.Get()), ESamplerSourceMode::FromTextureAsset,
 				    Definition->Value.GetTexture().TextureFallback);
 			}
 			else
@@ -705,7 +577,7 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 			{
 				return Fail(EImportDiagnosticCategory::ValidationFailure,
 				                   "scene-material-parameters", Applied.error(),
-				                   Descriptor.StableIdentity);
+				                   &Output);
 			}
 		}
 		const auto& Source = Data.RootSource();
@@ -717,71 +589,45 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 			.ByteCount = Source.ByteCount});
 		if (const auto Validation = ImportState.Validate(); !Validation)
 			return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
-				FormatAssetImportDataError(Validation.error()), Descriptor.StableIdentity);
+				FormatAssetImportDataError(Validation.error()), &Output);
 		auto* ImportData = NewObject<DSceneAssetImportData>(Material, "AssetImportData");
 		if (!ImportData || !Material->SetAssetImportData(*ImportData))
 		{
 			return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
-			    "Scene material import data could not be attached.", Descriptor.StableIdentity);
+			    "Scene material import data could not be attached.", &Output);
 		}
 		ImportData->SourceIdentity = Source.SourcePath;
-		ImportData->OutputIdentity = Descriptor.StableIdentity;
+		ImportData->OutputIdentity = Output.Summary.StableIdentity;
 		ImportData->SetState(std::move(ImportState));
 	}
-	else if (Descriptor.Kind == ESceneOutputKind::StaticMesh)
-	{
-		auto *Mesh = Cast<DStaticMesh>(Output.Candidate);
-		for (const FSceneOutputData &Candidate : Data.Outputs)
-			if (IsSceneMaterial(Candidate.Kind) && std::ranges::contains(Descriptor.Dependencies, Candidate.StableIdentity))
-			{
-				FPreparedSceneOutput *Material = FindOutput(Candidate.StableIdentity);
-				uint32 SlotIndex = 0;
-				if (!Material ||
-				    !ResolveImportedMaterialSlot(*Mesh, Candidate.SourceIndex, SlotIndex, Error))
-				{
-					return Fail(EImportDiagnosticCategory::MissingDependency,
-					                   "scene-dependency-binding",
-					                   Error.empty() ? "Scene material dependency is unavailable."
-					                                 : std::move(Error),
-					                   Descriptor.StableIdentity);
-				}
-				Mesh->SetMaterialSlotDefaultMaterial(SlotIndex,
-				                                     Cast<DMaterialInterface>(Material->Candidate));
-
-			}
-	}
-	Output.Candidate->MarkPackageDirty();
-	if (!ValidateCandidate(Output, Error))
-	{
+	Output.Asset->MarkPackageDirty();
+	if (!ValidateCandidate(Output.Asset.Get()))
 		return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-validation",
-		                   Error.empty() ? "Scene candidate has no validated runtime data."
-		                                 : std::move(Error),
-		                   Descriptor.StableIdentity);
-	}
+			"Scene candidate has no validated runtime data.", &Output);
+	Pairs.push_back({nullptr, Output.Asset->GetPackage()});
 }
 
 auto FSceneImportState::Fail(EImportDiagnosticCategory Category, std::string Phase, std::string Message,
-	std::string OutputIdentity) -> void
+	FSceneOutputData* Output) -> void
 {
-	AddError(Report, Category, std::move(Phase), std::move(Message), std::move(OutputIdentity));
+	AddError(Report, Category, std::move(Phase), std::move(Message), Output);
 	Stage = EStage::Cleanup;
 }
 
 auto FSceneImportState::StartCompilation(FAssetImportProgress& Progress) -> void
 {
 	Progress = {EAssetImportPhase::Compiling, "Compiling materials"};
-	for (const auto &Output : Prepared)
+	for (auto& Output : Data.Outputs)
 	{
-		if (Output.Descriptor->PreservedMaterial.Get())
-			continue;
-		auto *Material = Cast<DMaterialInterface>(Output.Candidate);
+		if (Output.Summary.Disposition == EImportOutputDisposition::Preserve) continue;
+		auto *Material = Cast<DMaterialInterface>(Output.Asset.Get());
 		if (!Material)
 			continue;
 		const bool bCompiled = Cast<DMaterial>(Material) ? Cast<DMaterial>(Material)->CompileEdits()
 		                                                 : RequestMaterialRecompile(*Material);
 		if (!bCompiled)
 			return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-compile",
-				"Private material candidate could not be compiled.");
+				"Private material candidate could not be compiled.", &Output);
 		Materials.push_back(Material);
 	}
 	for (auto* Material : Materials)
@@ -807,29 +653,27 @@ auto FSceneImportState::ValidateCompiledMaterials() -> void
 		        : Diagnostics.front().Message;
 		return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-compile", Message);
 	}
-	for (const auto& Output : Prepared)
-		if (!Output.Descriptor->bExistingMaterialMapping) Pairs.push_back({nullptr, Output.Package});
 	Stage = EStage::Publish;
 }
 
 auto FSceneImportState::Publish(FAssetImportProgress& Progress) -> void
 {
-	for (const auto& Output : Prepared)
+	for (auto& Output : Data.Outputs)
 	{
-		const auto& Descriptor = *Output.Descriptor;
-		if (Descriptor.bExistingMaterialMapping)
+		const auto& Path = Output.Summary.AssetPath;
+		if (Output.Summary.Disposition == EImportOutputDisposition::Preserve)
 		{
-			auto* Package = FindResidentPackage(Output.AssetPath);
-			auto* Material = Descriptor.PreservedMaterial.Get();
-			if (!Material || !Package || Package->FindTopLevelAsset(FName(Descriptor.MappedName)) != Material)
+			auto* Package = FindResidentPackage(Path);
+			auto* Material = Output.Asset.Get();
+			if (!Material || !Package || Package->FindTopLevelAsset(FName(Output.MappedName)) != Material)
 				return Fail(EImportDiagnosticCategory::Collision, "asset-mapping",
-					std::format("Mapped material changed after preflight: {}", Output.AssetPath.ToString()),
-					Descriptor.StableIdentity);
+					std::format("Mapped material changed after preflight: {}", Path.ToString()),
+					&Output);
 		}
-		else if (const auto Destination = InspectAssetDestination(Output.AssetPath.ToString()); !Destination)
+		else if (const auto Destination = InspectAssetDestination(Path.ToString()); !Destination)
 			return Fail(EImportDiagnosticCategory::Collision, "scene-publication",
-				std::format("{}: {}", Output.AssetPath.ToString(), FormatAssetDestinationValidation(Destination)),
-				Descriptor.StableIdentity);
+				std::format("{}: {}", Path.ToString(), FormatAssetDestinationValidation(Destination)),
+				&Output);
 	}
 	if (!Pairs.empty())
 	{
@@ -844,12 +688,13 @@ auto FSceneImportState::Publish(FAssetImportProgress& Progress) -> void
 	}
 	Stage = SaveArgs ? EStage::Save : EStage::Cleanup;
 	Report.bSucceeded = true;
-	for (const auto& Pair : Pairs)
+	for (const auto Row : DependencyOrder)
 	{
-		Pair.Prepared->MarkDirty();
-		const auto& Path = Pair.Prepared->GetPackagePathIdentity();
-		Report.ImportedPackages.push_back(Path);
-		std::ranges::find(Report.Outputs, Path, &FImportOutputSummary::AssetPath)->State = EImportOutputState::Imported;
+		auto& Output = Data.Outputs[Row];
+		if (Output.Summary.State == EImportOutputState::Preserved) continue;
+		Output.Asset->GetPackage()->MarkDirty();
+		Report.ImportedPackages.push_back(Output.Summary.AssetPath);
+		Output.Summary.State = EImportOutputState::Imported;
 	}
 }
 
@@ -900,9 +745,9 @@ auto FSceneImportState::AdvanceSave(FAssetImportProgress& Progress, bool bCancel
 auto FSceneImportState::BeginCleanup(FAssetImportProgress& Progress) -> void
 {
 	Progress = {EAssetImportPhase::Finishing, "Releasing import resources"};
-	for (const auto& Output : Prepared)
-		if (Output.Package && IsValid(Output.Package) && Output.Package->IsGraphPrivate())
-			CleanupObjects.push_back(Output.Candidate);
+	for (auto& Output : Data.Outputs)
+		if (Output.Asset && Output.Asset->GetPackage()->IsGraphPrivate())
+			CleanupObjects.push_back(Output.Asset.Get());
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(CleanupObjects);
 	Stage = EStage::Finish;
 }
@@ -910,12 +755,11 @@ auto FSceneImportState::BeginCleanup(FAssetImportProgress& Progress) -> void
 auto FSceneImportState::Finish() -> FCompletion
 {
 	std::vector<TStrongObjectPtr<DObject>> OutputOwners;
-	for (const auto& Output : Prepared)
-		if (Output.Package && IsValid(Output.Candidate) && !Output.Package->IsGraphPrivate()
-			&& std::ranges::contains(Report.ImportedPackages, Output.AssetPath))
-			OutputOwners.emplace_back(Output.Candidate);
-	Abandon(Prepared, CleanupObjects);
-	Prepared.clear();
+	for (const auto Row : DependencyOrder)
+		if (Data.Outputs[Row].Summary.State == EImportOutputState::Imported)
+			OutputOwners.push_back(std::move(Data.Outputs[Row].Asset));
+	Abandon(CleanupObjects);
+	Report.Outputs = Data.TakeSummaries();
 	Data = {};
 	Input = {};
 	if (!Report || (Report.SaveResult && !*Report.SaveResult))
@@ -973,28 +817,16 @@ auto FSceneImportState::Advance(FAssetImportProgress& Progress, const std::atomi
 				break;
 			case EStage::Build:
 				// ResolveOutputs rejects an empty plan. BuildProducts prepares every output.
-				Progress = {EAssetImportPhase::Preparing, "Preparing assets", 0, Prepared.size()};
-				Stage = EStage::CreateCandidates;
+				Progress = {EAssetImportPhase::Preparing, "Preparing assets", 0, Data.Outputs.size()};
+				Stage = EStage::Materialize;
 				UpdateOutputProgress(Progress);
 				return std::nullopt;
-			case EStage::CreateCandidates:
-			case EStage::BindDependencies:
-				if (Stage == EStage::CreateCandidates) MaterializeOutput(Prepared[OutputIndex]);
-				else BindOutputDependencies(Prepared[OutputIndex]);
+			case EStage::Materialize:
+				MaterializeOutput(Data.Outputs[DependencyOrder[OutputIndex]]);
 				if (Stage == EStage::Cleanup) break;
-				++OutputIndex;
-				if (OutputIndex == Prepared.size() && Stage == EStage::BindDependencies)
-				{
-					StartCompilation(Progress);
-					if (Stage == EStage::Cleanup) break;
-					return std::nullopt;
-				}
-				if (OutputIndex == Prepared.size())
-				{
-					OutputIndex = 0;
-					Stage = EStage::BindDependencies;
-				}
-				UpdateOutputProgress(Progress);
+				if (++OutputIndex == DependencyOrder.size()) StartCompilation(Progress);
+				else UpdateOutputProgress(Progress);
+				if (Stage == EStage::Cleanup) break;
 				return std::nullopt;
 			case EStage::Compile:
 				Progress.Total = Materials.size();
@@ -1137,7 +969,6 @@ auto FSceneImportPreview::SetOptions(FAssetImportOptions Options) -> bool
 {
 	if (!IsReady()) return false;
 	Impl->Input.ImportOptions = std::move(Options);
-	Impl->Input.CombinedGeometry.reset();
 	Progress = {EAssetImportPhase::Reading, "Resolving selected resources"};
 	return true;
 }
@@ -1151,23 +982,27 @@ auto FSceneImportPreview::PreviewOutputs(const FPackagePath& Destination,
 	FAssetImportPreview Preview;
 	FAssetImportReport Report;
 	Report.Diagnostics = Result.Diagnostics;
-	Report.Outputs = Result.Outputs;
 	if (Destination != Impl->Destination)
 	{
 		const auto Prefix = Impl->Destination.ToString().size();
-		for (auto& Output : Report.Outputs)
-			if (!FPackagePath::TryCreate(Destination.ToString() + Output.AssetPath.ToString().substr(Prefix), Output.AssetPath))
+		for (auto& Output : Data.Outputs)
+		{
+			auto& Path = Output.Summary.AssetPath;
+			if (!FPackagePath::TryCreate(Destination.ToString() + Path.ToString().substr(Prefix), Path))
 				return {.Message = "Invalid import destination."};
+		}
 	}
 	const size_t FirstPlanningDiagnostic = Report.Diagnostics.size();
 	Preview.bSucceeded = ResolveOutputs(Data, Report, Destination,
 		Impl->Input.ImportOptions.bIncludeUnusedResources, Options, DestinationName);
-	if (Preview.bSucceeded || std::ranges::contains(Report.Outputs, EImportOutputDisposition::Conflict, &FImportOutputSummary::Disposition))
+	if (Preview.bSucceeded || std::ranges::any_of(Data.Outputs, [](const auto& Output) {
+		return Output.Summary.Disposition == EImportOutputDisposition::Conflict;
+	}))
 	{
 		const auto PlanningDiagnostics = std::span(Report.Diagnostics).subspan(FirstPlanningDiagnostic);
-		Preview.Materials = MakeSceneMaterialPreview(Data, Report.Outputs, PlanningDiagnostics, Options);
+		Preview.Materials = MakeSceneMaterialPreview(Data, PlanningDiagnostics, Options);
 	}
-	Preview.Outputs = std::move(Report.Outputs);
+	Preview.Outputs = Data.TakeSummaries();
 	Preview.Diagnostics = std::move(Report.Diagnostics);
 	Preview.Message = std::move(Report.Message);
 	return Preview;

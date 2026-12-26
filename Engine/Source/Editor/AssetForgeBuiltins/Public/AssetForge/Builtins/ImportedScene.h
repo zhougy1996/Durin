@@ -9,7 +9,6 @@
 
 namespace Durin::AssetForge::Builtins
 {
-	inline constexpr uint32 MaxImportedUVChannels = 4;
 	inline constexpr uint32 ImportedSceneParserVersion = 3;
 	inline constexpr uint32 MaxImportedSourceMaterials = 4096;
 	inline constexpr uint32 MaxImportedImages = 4096;
@@ -123,32 +122,6 @@ namespace Durin::AssetForge::Builtins
 	{
 		FMatrix4f SourceToEngine{1.0f};
 		std::string RootSourcePath;
-	};
-
-	struct FImportedMaterialSlot
-	{
-		std::string Name;
-		uint32 SourceMaterialIndex = 0;
-		std::string SourceName;
-	};
-
-	struct FImportedMeshData
-	{
-		std::string Name;
-		std::vector<FVector3f> Positions;
-		std::vector<FVector3f> Normals;
-		std::vector<FVector4f> Tangents;
-		std::array<std::vector<FVector2f>, MaxImportedUVChannels> UVChannels;
-		std::vector<FVector4f> Colors;
-		std::vector<uint32> Indices;
-		uint32 SourceMaterialIndex = 0;
-	};
-
-	// Mesh build input after resource selection or instance expansion.
-	struct FImportedGeometry
-	{
-		std::vector<FImportedMaterialSlot> MaterialSlots;
-		std::vector<FImportedMeshData> Meshes;
 	};
 
 	ASSETFORGEBUILTINS_API auto IsSceneSurfaceImageEncodingSupported(

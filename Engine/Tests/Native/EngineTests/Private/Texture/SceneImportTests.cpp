@@ -6,6 +6,7 @@
 #include "NativeRenderingThreadEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "Misc/PackageWriter.h"
+#include "MeshDescription/MeshDescription.h"
 #include "Materials/MaterialExpressionParameter.h"
 #include "Texture/Texture2D.h"
 #include "DObject/Class.h"
@@ -211,6 +212,7 @@ TEST(FSceneImportTests, OutputSelectionReplansDecodedDocument)
 	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin(), {});
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
 	ASSERT_EQ(Session.GetSourceMeshes().size(), 2u);
+	EXPECT_TRUE(Session.GetReport().Outputs.empty());
 	ASSERT_EQ(Session.GetSourceScenes().size(), 1u);
 	ASSERT_TRUE(Session.SetOptions({.SelectedMeshes = {1}, .bCreateMaterials = false}));
 	EXPECT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
@@ -311,6 +313,36 @@ TEST(FSceneImportTests, SessionDefaultsToSplitAndCombinesOnlyWithExplicitOptions
 	auto* CombinedMesh = LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(CombinedRow->AssetPath));
 	ASSERT_NE(CombinedMesh, nullptr);
 	EXPECT_EQ(CombinedMesh->GetSource().GetMeshCount(), 4u);
+}
+
+TEST(FSceneImportTests, CombinedPreviewAndBuildUseOnlyInstancesInSelectedScene)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Fixture = InitializeFixture("CombinedSelection", "StaticModelMaterials/ResourceInstances.gltf");
+	std::filesystem::copy_file(std::filesystem::path(DURIN_TEST_DATA_DIR) / "StaticModelMaterials/Triangle.bin",
+		std::filesystem::path(Fixture.Source).parent_path() / "Triangle.bin");
+	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin(),
+		{.MeshMode = EAssetImportMeshMode::Combined, .SelectedMeshes = {0, 1}, .SelectedScenes = {1}});
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+	const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory);
+	ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
+	ASSERT_EQ(Preview.Outputs.size(), 2u);
+	ASSERT_EQ(Preview.Materials.size(), 1u);
+	EXPECT_EQ(Preview.Materials.front().SourceName, "One");
+	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
+	const auto& Report = Session.GetReport();
+	ASSERT_TRUE(Report) << Report.Message;
+	ASSERT_EQ(Report.Outputs.size(), Preview.Outputs.size());
+	const auto Row = std::ranges::find(Report.Outputs, std::string("StaticMesh"), &FImportOutputSummary::Role);
+	ASSERT_NE(Row, Report.Outputs.end());
+	auto* Mesh = LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Row->AssetPath));
+	ASSERT_NE(Mesh, nullptr);
+	auto Geometry = Mesh->GetSource().AcquireGeometry();
+	ASSERT_TRUE(Geometry);
+	ASSERT_EQ((*Geometry)->Sections.size(), 1u);
+	EXPECT_EQ((*Geometry)->Sections.front().SourceMaterialIndex, 1u);
 }
 
 TEST(FSceneImportTests, ExplicitSelectionAndGeometryOnlyHaveClosedDependencies)
@@ -572,7 +604,7 @@ TEST(FSceneImportTests, CombinedPreviewChecksOccupancyInSelectedDirectory)
 	EXPECT_EQ(Rebased.Materials.size(), Preview.Materials.size());
 }
 
-TEST(FSceneImportTests, PreparationAdvancesOneOutputPerTickInEachPass)
+TEST(FSceneImportTests, PreparationVisitsEachOutputOnceInPublicationOrder)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
@@ -580,28 +612,39 @@ TEST(FSceneImportTests, PreparationAdvancesOneOutputPerTickInEachPass)
 	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin(),
 		{.MeshMode = EAssetImportMeshMode::Combined});
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+	const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory);
+	ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
 	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Preparing));
 
 	const size_t Total = Session.GetProgress().Total;
 	ASSERT_GT(Total, 1u);
-	std::vector<std::string> Paths;
-	for (int Pass = 0; Pass < 2; ++Pass)
+	ASSERT_EQ(Total, Preview.Outputs.size());
+	std::vector<std::string> PreparedPaths;
+	for (size_t Index = 0; Index < Total; ++Index)
 	{
-		for (size_t Index = 0; Index < Total; ++Index)
-		{
-			const auto& Progress = Session.GetProgress();
-			ASSERT_EQ(Progress.Phase, EAssetImportPhase::Preparing);
-			EXPECT_EQ(Progress.Total, Total);
-			EXPECT_EQ(Progress.Completed, Index);
-			if (Pass == 0) Paths.push_back(Progress.Activity);
-			else EXPECT_EQ(Progress.Activity, Paths[Index]);
-			Session.Tick();
-		}
+		const auto& Progress = Session.GetProgress();
+		ASSERT_EQ(Progress.Phase, EAssetImportPhase::Preparing);
+		EXPECT_EQ(Progress.Total, Total);
+		EXPECT_EQ(Progress.Completed, Index);
+		PreparedPaths.push_back(Progress.Activity);
+		Session.Tick();
 	}
 	EXPECT_EQ(Session.GetProgress().Phase, EAssetImportPhase::Compiling);
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
-	EXPECT_TRUE(Session.GetReport()) << Session.GetReport().Message;
+	const auto& Report = Session.GetReport();
+	ASSERT_TRUE(Report) << Report.Message;
+	ASSERT_EQ(Report.Outputs.size(), Total);
+	ASSERT_EQ(Report.ImportedPackages.size(), Total);
+	for (size_t Index = 0; Index < Total; ++Index)
+	{
+		EXPECT_EQ(PreparedPaths[Index], Report.ImportedPackages[Index].ToString());
+		EXPECT_EQ(Report.Outputs[Index].AssetPath, Preview.Outputs[Index].AssetPath);
+		EXPECT_EQ(Preview.Outputs[Index].State, EImportOutputState::Unexecuted);
+		EXPECT_EQ(Report.Outputs[Index].State, EImportOutputState::Imported);
+	}
+	EXPECT_EQ(Report.ImportedPackages.back(), Preview.Outputs.front().AssetPath);
+	EXPECT_EQ(Preview.Outputs.front().Role, "StaticMesh");
 }
 
 TEST(FSceneImportTests, AsyncSessionPublishesIndependentImports)
@@ -795,12 +838,16 @@ TEST(FSceneImportTests, MissingOrChangedExternalTextureFailsBeforePublication)
 		const auto& Report = Session.GetReport();
 		EXPECT_FALSE(Report);
 		EXPECT_TRUE(Report.Message.contains("shared.dds")) << Report.Message;
+		const auto Failed = std::ranges::find(Report.Outputs, EImportOutputState::Failed, &FImportOutputSummary::State);
+		ASSERT_NE(Failed, Report.Outputs.end());
+		EXPECT_TRUE(Failed->Role.starts_with("Texture2D."));
+		EXPECT_TRUE(std::ranges::contains(Report.Diagnostics, Failed->StableIdentity, &FImportDiagnostic::OutputIdentity));
 		EXPECT_TRUE(Report.ImportedPackages.empty());
 		for (const auto& Output : Report.Outputs) EXPECT_EQ(FindResidentPackage(Output.AssetPath), nullptr);
 	}
 }
 
-TEST(FSceneImportTests, AsyncSessionCancelsBeforePublication)
+TEST(FSceneImportTests, CancelDuringMaterializationReleasesPartialCandidates)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
@@ -810,13 +857,21 @@ TEST(FSceneImportTests, AsyncSessionCancelsBeforePublication)
 		{.MeshMode = EAssetImportMeshMode::Combined});
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
 	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Preparing));
+	ASSERT_GT(Session.GetProgress().Total, 1u);
 	Session.Tick();
+	ASSERT_EQ(Session.GetProgress().Completed, 1u);
 	Session.Cancel();
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
 	EXPECT_FALSE(Session.GetReport());
 	EXPECT_TRUE(Session.GetReport().ImportedPackages.empty());
+	EXPECT_TRUE(Session.GetTask()->GetObjects().empty());
+	for (const auto& Output : Session.GetReport().Outputs)
+		EXPECT_EQ(FindResidentPackage(Output.AssetPath), nullptr);
 	EXPECT_EQ(std::ranges::count(Session.GetReport().Diagnostics, EImportDiagnosticSeverity::Error,
 		&FImportDiagnostic::Severity), 1);
+	EXPECT_EQ(std::ranges::count(Session.GetReport().Diagnostics, EImportDiagnosticCategory::Canceled,
+		&FImportDiagnostic::Category), 1);
 }
 
 TEST(FSceneImportTests, CancelDuringCompilationReleasesCandidatesForRetry)
@@ -866,7 +921,10 @@ TEST(FSceneImportTests, AsyncSessionReportsImportAndSaveResultsSeparately)
 	ASSERT_TRUE(Result.SaveResult);
 	EXPECT_FALSE(*Result.SaveResult);
 	ASSERT_NE(Session.GetTask(), nullptr);
-	EXPECT_EQ(Session.GetTask()->GetObjects().size(), Result.ImportedPackages.size());
+	const auto& Objects = Session.GetTask()->GetObjects();
+	ASSERT_EQ(Objects.size(), Result.ImportedPackages.size());
+	for (size_t Index = 0; Index < Objects.size(); ++Index)
+		EXPECT_EQ(Objects[Index]->GetPackage()->GetPackagePathIdentity(), Result.ImportedPackages[Index]);
 
 	ASSERT_EQ(Result.ImportedPackages.size(), 5u);
 	const auto& Batch = *Result.SaveResult;

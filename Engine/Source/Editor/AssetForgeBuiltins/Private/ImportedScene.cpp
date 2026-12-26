@@ -1,4 +1,5 @@
 #include "AssetForge/Builtins/ImportedScene.h"
+#include "MeshDescription/MeshDescription.h"
 
 #include "ImportedSceneInternal.h"
 
@@ -90,7 +91,7 @@ namespace Durin::AssetForge::Builtins
 	}
 
 	auto Private::ImportGeometryFromMemory(FByteView EncodedBytes, std::string_view ExtensionHint,
-		const FMeshImportOptions& Options) -> std::expected<FImportedGeometry, std::string>
+		const FMeshImportOptions& Options) -> std::expected<FMeshDescription, std::string>
 	{
 		if (EncodedBytes.empty() || EncodedBytes.size() > MaxImportedSceneSourceBytes)
 			return std::unexpected("Invalid static mesh source size.");
@@ -109,11 +110,9 @@ namespace Durin::AssetForge::Builtins
 			Document.Materials.push_back({.SourceMaterialIndex = Index, .SourceName = Name.C_Str()});
 		}
 		if (Document.Materials.empty()) Document.Materials.push_back({.SourceMaterialIndex = 0});
-		FImportedGeometry Geometry;
 		std::string Error;
-		if (!ImportAssimpDocumentGeometry(*Scene, Options, false, Document, Error)
-			|| !ExpandImportedDocument(Document, Geometry, Error))
+		if (!ImportAssimpDocumentGeometry(*Scene, Options, false, Document, Error))
 			return std::unexpected(std::move(Error));
-		return Geometry;
+		return ExpandImportedDocument(Document);
 	}
 }

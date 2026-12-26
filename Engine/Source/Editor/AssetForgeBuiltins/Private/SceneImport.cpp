@@ -1,4 +1,5 @@
 #include "AssetForge/Builtins/AssetImport.h"
+#include "MeshDescription/MeshDescription.h"
 #include "StaticMesh/StaticMeshImportSettings.h"
 
 #include "DObject/Package.h"
@@ -105,34 +106,22 @@ namespace Durin::AssetForge::Builtins
 		}
 	}
 
-	auto MakeSceneSurfaceRoles(const FAssetImportPlan& Plan, const FSceneOutputData& Output)
+	auto MakeSceneSurfaceRoles(const FImportedMaterial& Source, const FSceneOutputData& Output)
 		-> std::array<FImportedSurfaceRole, 8>
 	{
-		const auto Source = std::ranges::find(Plan.Document->Materials, Output.SourceIndex, &FImportedMaterial::SourceMaterialIndex);
-		require(Source != Plan.Document->Materials.end());
 		std::array<FImportedSurfaceRole, 8> Roles;
 		const FMaterialAttributeValues Defaults;
 		for (uint32 I = 0; I < 8; ++I)
 			Roles[I].Value = GetMaterialSurfaceOutputDefault(Defaults, MaterialParameters::PBRMaterialProperties.at(I));
-		Roles[0].Value = {Source->BaseColorFactor.r, Source->BaseColorFactor.g, Source->BaseColorFactor.b};
-		Roles[2].Value = {Source->MetallicFactor};
-		Roles[3].Value = {Source->RoughnessFactor};
-		Roles[5].Value = {Source->EmissiveFactor.r, Source->EmissiveFactor.g, Source->EmissiveFactor.b};
-		if (Source->AlphaMode != EImportedAlphaMode::Opaque)
-			Roles[Source->AlphaMode == EImportedAlphaMode::Mask ? 7 : 6].Value = {Source->BaseColorFactor.a};
+		Roles[0].Value = {Source.BaseColorFactor.r, Source.BaseColorFactor.g, Source.BaseColorFactor.b};
+		Roles[2].Value = {Source.MetallicFactor};
+		Roles[3].Value = {Source.RoughnessFactor};
+		Roles[5].Value = {Source.EmissiveFactor.r, Source.EmissiveFactor.g, Source.EmissiveFactor.b};
+		if (Source.AlphaMode != EImportedAlphaMode::Opaque)
+			Roles[Source.AlphaMode == EImportedAlphaMode::Mask ? 7 : 6].Value = {Source.BaseColorFactor.a};
 		for (const auto& Link : Output.TextureBindings)
 		{
-			const auto Texture = std::ranges::find(Plan.Outputs, Link.TextureIdentity, &FSceneOutputData::StableIdentity);
-			require(Texture != Plan.Outputs.end());
-			const auto& Binding = Link.Binding;
-			constexpr std::array<uint8, 8> Channels{1, 1, 4, 3, 2, 1, 2, 2};
-			Roles[Link.MaterialRole].Sample = FImportedSurfaceSample{
-				.ResourceIdentity = Link.TextureIdentity, .Usage = Texture->TextureUsage,
-				.UVChannel = {static_cast<float>(Binding.UVChannel)},
-				.UVScale = {Binding.Scale.x, Binding.Scale.y},
-				.UVOffset = {Binding.Offset.x, Binding.Offset.y},
-				.UVRotation = {Binding.RotationRadians},
-				.OutputIndex = Channels[Link.MaterialRole]};
+			Roles[Link.MaterialRole].Sample = Link.Sample;
 			// Emissive and normal strength are already baked into derived source images.
 			if (Link.MaterialRole == 5) Roles[5].Value = {1, 1, 1};
 		}
@@ -144,15 +133,14 @@ namespace Durin::AssetForge::Builtins
 	{
 		const TGuardValue CancellationScope(Private::GSceneImportCancellation, &bCanceled);
 		auto& OutError = Result.Message;
-		auto& OutOutputs = Result.Outputs;
 		auto& OutDiagnostics = Result.Diagnostics;
 		const auto& Options = ImportOptions;
 		OutError = "Scene translation failed.";
 		auto CheckCanceled = [&]() -> bool {
 			if (!Private::IsSceneImportCancellationRequested())
 				return false;
-			AddDiagnostic(OutDiagnostics, EImportDiagnosticCategory::Canceled,
-				"scene-parse", "Scene import preparation was canceled.", "root");
+			OutError = "Scene import preparation was canceled.";
+			AddDiagnostic(OutDiagnostics, EImportDiagnosticCategory::Canceled, "scene-parse", OutError, "root");
 			return true;
 		};
 		if (CheckCanceled()) return false;
@@ -166,7 +154,6 @@ namespace Durin::AssetForge::Builtins
 			return false;
 		}
 		OutPlan = {};
-		OutOutputs.clear();
 		bool bDecoded = true;
 		if (!Document)
 		{
@@ -208,8 +195,7 @@ namespace Durin::AssetForge::Builtins
 		}
 		auto& SelectedMeshes = OutPlan.SelectedMeshes;
 		SelectedMeshes = Options.SelectedMeshes;
-		std::vector<uint32> Scenes = Options.SelectedScenes;
-		if (Scenes.empty() && !Document->Scenes.empty()) Scenes.push_back(Document->DefaultSceneIndex);
+		const auto& Scenes = Options.SelectedScenes;
 		std::unordered_set<uint32> SeenMeshes;
 		for (const auto Index : SelectedMeshes)
 			if (Index >= Document->Meshes.size() || !SeenMeshes.insert(Index).second)
@@ -226,26 +212,26 @@ namespace Durin::AssetForge::Builtins
 			}
 		if (SelectedMeshes.empty() && Options.bIncludeUnusedResources)
 			for (uint32 Index = 0; Index < Document->Meshes.size(); ++Index) SelectedMeshes.push_back(Index);
-		if (SelectedMeshes.empty())
+		const bool bCombined = Options.MeshMode == EAssetImportMeshMode::Combined;
+		std::unordered_set<uint32> CombinedMaterials;
+		if (SelectedMeshes.empty() || bCombined)
 		{
-			std::vector<uint32> Pending;
-			for (const auto Index : Scenes)
+			auto Nodes = Private::CollectSceneNodes(*Document, Scenes);
+			if (CheckCanceled()) return false;
+			if (!Nodes) { OutError = std::move(Nodes.error()); return false; }
+			std::vector<bool> Reachable(Document->Meshes.size());
+			for (const auto Index : *Nodes)
+				for (const auto Mesh : Document->Nodes[Index].MeshIndices) Reachable[Mesh] = true;
+			if (SelectedMeshes.empty())
+				for (uint32 Mesh = 0; Mesh < Reachable.size(); ++Mesh)
+					if (Reachable[Mesh]) SelectedMeshes.push_back(Mesh);
+			if (bCombined)
 			{
-				if (Index >= Document->Scenes.size()) { OutError = "Selected scene index is invalid."; return false; }
-				const auto& Roots = Document->Scenes[Index].RootNodeIndices;
-				Pending.insert(Pending.end(), Roots.begin(), Roots.end());
-			}
-			std::vector<std::vector<uint32>> Children(Document->Nodes.size());
-			for (uint32 Index = 0; Index < Document->Nodes.size(); ++Index)
-				if (const auto Parent = Document->Nodes[Index].ParentNodeIndex; Parent >= 0) Children[Parent].push_back(Index);
-			std::unordered_set<uint32> SeenNodes;
-			while (!Pending.empty())
-			{
-				const auto Index = Pending.back(); Pending.pop_back();
-				if (!SeenNodes.insert(Index).second) continue;
-				for (const auto Mesh : Document->Nodes[Index].MeshIndices)
-					if (SeenMeshes.insert(Mesh).second) SelectedMeshes.push_back(Mesh);
-				Pending.insert(Pending.end(), Children[Index].begin(), Children[Index].end());
+				for (const auto Mesh : SelectedMeshes)
+					if (Reachable[Mesh])
+						for (const auto& Primitive : Document->Meshes[Mesh].Primitives)
+							CombinedMaterials.insert(Primitive.SourceMaterialIndex);
+				if (CombinedMaterials.empty()) { OutError = "Selected scenes contain no selected mesh instances."; return false; }
 			}
 		}
 		if (SelectedMeshes.empty()) { OutError = "The selection has no mesh resources."; return false; }
@@ -257,21 +243,6 @@ namespace Durin::AssetForge::Builtins
 		std::unordered_map<std::string, uint32> MeshNameCounts;
 		for (const auto& Mesh : Document->Meshes) ++MeshNameCounts[Mesh.SourceName];
 		std::unordered_set<std::string> MeshNames;
-		const bool bCombined = Options.MeshMode == EAssetImportMeshMode::Combined;
-		if (bCombined && !CombinedGeometry)
-		{
-			auto Geometry = std::make_shared<FImportedGeometry>();
-			if (!ExpandImportedDocument(*Document, *Geometry, Error, Scenes, SelectedMeshes))
-			{
-				OutError = Error;
-				return false;
-			}
-			if (Geometry->Meshes.empty()) { OutError = "Selected scenes contain no selected mesh instances."; return false; }
-			CombinedGeometry = std::move(Geometry);
-		}
-		const auto MeshPrimitives = [&](uint32 Index) -> const auto& {
-			return bCombined ? CombinedGeometry->Meshes : Document->Meshes[Index].Primitives;
-		};
 		std::unordered_set<uint32> UsedMaterialIndices;
 		std::vector<uint32> MaterialIndices;
 		if (bCombined && Options.bIncludeUnusedResources)
@@ -280,12 +251,16 @@ namespace Durin::AssetForge::Builtins
 		{
 			const auto MeshIndex = SelectedMeshes[Index];
 			const auto& Resource = Document->Meshes[MeshIndex];
-			std::unordered_set<uint32> Used;
-			for (const auto& Primitive : MeshPrimitives(MeshIndex)) Used.insert(Primitive.SourceMaterialIndex);
-			for (const auto& Material : Document->Materials)
-				if (Used.erase(Material.SourceMaterialIndex) && UsedMaterialIndices.insert(Material.SourceMaterialIndex).second)
-					MaterialIndices.push_back(Material.SourceMaterialIndex);
-			if (!Used.empty()) { OutError = "Mesh resource references a missing source material."; return false; }
+			if (Options.bCreateMaterials)
+			{
+				std::unordered_set<uint32> LocalMaterials;
+				if (!bCombined)
+					for (const auto& Primitive : Resource.Primitives) LocalMaterials.insert(Primitive.SourceMaterialIndex);
+				const auto& Used = bCombined ? CombinedMaterials : LocalMaterials;
+				for (uint32 I = 0; I < Document->Materials.size(); ++I)
+					if (Used.contains(Document->Materials[I].SourceMaterialIndex) && UsedMaterialIndices.insert(I).second)
+						MaterialIndices.push_back(I);
+			}
 			if (!Options.bCreateMeshes) continue;
 			const auto Identity = bCombined ? std::string("scene:mesh:combined")
 				: "asset:mesh:" + StableSuffix(!Resource.SourceName.empty() && MeshNameCounts[Resource.SourceName] == 1
@@ -293,17 +268,18 @@ namespace Durin::AssetForge::Builtins
 			FPackagePath MeshPath;
 			if (!MakeSceneOutputPath(DestinationDirectory, "Meshes", bCombined ? SceneName
 				: MakeUniqueName(Resource.SourceName, std::format("Mesh_{}", MeshIndex), MeshNames), MeshPath, Error)) return false;
-			OutOutputs.push_back({.StableIdentity = Identity, .Role = "StaticMesh", .AssetPath = MeshPath,
-				.AssetClassName = "Durin::DStaticMesh"});
-			OutPlan.Outputs.push_back({.StableIdentity = Identity, .Kind = ESceneOutputKind::StaticMesh,
-				.SourceIndex = MeshIndex, .bCombinedMesh = bCombined});
+			OutPlan.Outputs.push_back({
+				.Summary = {.StableIdentity = Identity, .Role = "StaticMesh", .AssetPath = std::move(MeshPath),
+					.AssetClassName = "Durin::DStaticMesh"},
+				.Kind = ESceneOutputKind::StaticMesh,
+				.SourceIndex = MeshIndex});
 		}
 
-		if (Options.bIncludeUnusedResources)
-			for (const auto& Material : Document->Materials)
-				if (UsedMaterialIndices.insert(Material.SourceMaterialIndex).second) MaterialIndices.push_back(Material.SourceMaterialIndex);
 		if (!Options.bCreateMaterials)
 			Warnings.push_back("Material outputs disabled; mesh material slots use the unassigned default fallback.");
+		else if (Options.bIncludeUnusedResources)
+			for (uint32 I = 0; I < Document->Materials.size(); ++I)
+				if (!UsedMaterialIndices.contains(I)) MaterialIndices.push_back(I);
 
 		std::unordered_map<std::string, uint32> MaterialNameCounts;
 		for (const FImportedMaterial& Material : Document->Materials)
@@ -311,25 +287,23 @@ namespace Durin::AssetForge::Builtins
 		std::unordered_set<std::string> MaterialNames;
 		std::unordered_set<std::string> TextureNames;
 		std::unordered_map<std::string, std::string> TextureByKey;
-		for (const uint32 MaterialIndex : Options.bCreateMaterials ? MaterialIndices : std::vector<uint32>{})
+		for (const uint32 MaterialIndex : MaterialIndices)
 		{
 			if (CheckCanceled()) return false;
-			const auto Material = std::ranges::find(
-				Document->Materials, MaterialIndex,
-				&FImportedMaterial::SourceMaterialIndex);
-			if (Material == Document->Materials.end()) return false;
-			const std::string MaterialKey = !Material->SourceName.empty()
-				&& MaterialNameCounts[StringUtils::FoldAscii(Material->SourceName)] == 1
-				? std::string("name:") + StringUtils::FoldAscii(Material->SourceName)
-				: std::format("index:{}", MaterialIndex);
+			const auto& Material = Document->Materials[MaterialIndex];
+			const std::string MaterialKey = !Material.SourceName.empty()
+				&& MaterialNameCounts[StringUtils::FoldAscii(Material.SourceName)] == 1
+				? std::string("name:") + StringUtils::FoldAscii(Material.SourceName)
+				: std::format("index:{}", Material.SourceMaterialIndex);
 			const std::string MaterialIdentity =
 				std::string("scene:material:") + StableSuffix(MaterialKey);
 			FPackagePath MaterialPath;
 			if (!MakeSceneOutputPath(DestinationDirectory, "Materials",
-				MakeUniqueName(Material->SourceName, "Material", MaterialNames),
+				MakeUniqueName(Material.SourceName, "Material", MaterialNames),
 				MaterialPath, Error)) return false;
 			FSceneOutputData MaterialOutput{
-				.StableIdentity = MaterialIdentity,
+				.Summary = {.StableIdentity = MaterialIdentity, .Role = "MaterialInstance", .AssetPath = std::move(MaterialPath),
+					.AssetClassName = "Durin::DMaterialInstanceConstant"},
 				.Kind = ESceneOutputKind::MaterialInstance,
 				.SourceIndex = MaterialIndex};
 			auto AddTexture = [&](const FImportedTextureBinding& Binding,
@@ -383,13 +357,9 @@ namespace Durin::AssetForge::Builtins
 					if (!MakeSceneOutputPath(DestinationDirectory, "Textures",
 						MakeUniqueName(Image.SuggestedName + "_" + std::string(Role),
 							"Image_" + std::string(Role), TextureNames), TexturePath, Error)) return false;
-					OutOutputs.push_back({
-						.StableIdentity = TextureIdentity,
-						.Role = "Texture2D." + std::string(Role),
-						.AssetPath = TexturePath,
-						.AssetClassName = "Durin::DTexture2D"});
 					OutPlan.Outputs.push_back({
-						.StableIdentity = TextureIdentity,
+						.Summary = {.StableIdentity = TextureIdentity, .Role = "Texture2D." + std::string(Role),
+							.AssetPath = std::move(TexturePath), .AssetClassName = "Durin::DTexture2D"},
 						.Kind = ESceneOutputKind::Texture2D,
 						.SourceIndex = Binding.ImageIndex,
 						.TextureUsage = Usage,
@@ -399,25 +369,30 @@ namespace Durin::AssetForge::Builtins
 						.TextureDerivationColorScale = DerivationColorScale});
 					Texture = TextureByKey.emplace(TextureKey, TextureIdentity).first;
 				}
+				constexpr std::array<uint8, 8> Channels{1, 1, 4, 3, 2, 1, 2, 2};
 				MaterialOutput.TextureBindings.push_back({
 					.MaterialRole = MaterialRole,
-					.TextureIdentity = Texture->second,
-					.Binding = Binding});
+					.Sample = {.ResourceIdentity = Texture->second, .Usage = Usage,
+						.UVChannel = {static_cast<float>(Binding.UVChannel)},
+						.UVScale = {Binding.Scale.x, Binding.Scale.y},
+						.UVOffset = {Binding.Offset.x, Binding.Offset.y},
+						.UVRotation = {Binding.RotationRadians},
+						.OutputIndex = Channels[MaterialRole]}});
 				return true;
 			};
 			if (Options.bCreateTextures)
 			{
-				for (const auto& Binding : Material->TextureBindings)
+				for (const auto& Binding : Material.TextureBindings)
 				{
 					switch (Binding.Semantic)
 					{
 					case EImportedTextureSemantic::BaseColor:
 						if (!AddTexture(Binding, 0, "BaseColor", ETextureUsage::Color)) return false;
-						if (Material->AlphaMode == EImportedAlphaMode::Mask
-							|| Material->AlphaMode == EImportedAlphaMode::Blend)
+						if (Material.AlphaMode == EImportedAlphaMode::Mask
+							|| Material.AlphaMode == EImportedAlphaMode::Blend)
 							if (!AddTexture(Binding,
-								Material->AlphaMode == EImportedAlphaMode::Mask ? 7u : 6u,
-								Material->AlphaMode == EImportedAlphaMode::Mask
+								Material.AlphaMode == EImportedAlphaMode::Mask ? 7u : 6u,
+								Material.AlphaMode == EImportedAlphaMode::Mask
 									? "OpacityMask" : "Opacity",
 								ETextureUsage::DataMask, ESceneTextureDerivation::Alpha)) return false;
 						break;
@@ -439,16 +414,11 @@ namespace Durin::AssetForge::Builtins
 					case EImportedTextureSemantic::Emissive:
 						if (!AddTexture(Binding, 5, "Emissive", ETextureUsage::Color,
 							ESceneTextureDerivation::ScaledColor, 1.0f,
-							Material->EmissiveFactor)) return false;
+							Material.EmissiveFactor)) return false;
 						break;
 					}
 				}
 			}
-			OutOutputs.push_back({
-				.StableIdentity = MaterialIdentity,
-				.Role = "MaterialInstance",
-				.AssetPath = MaterialPath,
-				.AssetClassName = "Durin::DMaterialInstanceConstant"});
 			OutPlan.Outputs.push_back(std::move(MaterialOutput));
 		}
 
@@ -465,25 +435,13 @@ namespace Durin::AssetForge::Builtins
 				FPackagePath Path;
 				if (!MakeSceneOutputPath(DestinationDirectory, "Textures", MakeUniqueName(Image.SuggestedName,
 					std::format("Image_{}", Index), TextureNames), Path, Error)) return false;
-				OutOutputs.push_back({.StableIdentity = Identity, .Role = "Texture2D.Color", .AssetPath = Path, .AssetClassName = "Durin::DTexture2D"});
-				OutPlan.Outputs.push_back({.StableIdentity = Identity, .Kind = ESceneOutputKind::Texture2D,
+				OutPlan.Outputs.push_back({
+					.Summary = {.StableIdentity = Identity, .Role = "Texture2D.Color", .AssetPath = std::move(Path),
+						.AssetClassName = "Durin::DTexture2D"},
+					.Kind = ESceneOutputKind::Texture2D,
 					.SourceIndex = Index, .TextureUsage = ETextureUsage::Color});
 			}
 
-		for (auto& Output : OutPlan.Outputs)
-		{
-			if (IsSceneMaterial(Output.Kind))
-				for (const auto& Binding : Output.TextureBindings) Output.Dependencies.push_back(Binding.TextureIdentity);
-			if (Output.Kind == ESceneOutputKind::StaticMesh)
-			{
-				const auto& Primitives = MeshPrimitives(Output.SourceIndex);
-				for (const auto& Material : OutPlan.Outputs)
-					if (IsSceneMaterial(Material.Kind) && std::ranges::contains(Primitives, Material.SourceIndex,
-						&FImportedMeshData::SourceMaterialIndex)) Output.Dependencies.push_back(Material.StableIdentity);
-			}
-			std::ranges::sort(Output.Dependencies);
-			Output.Dependencies.erase(std::unique(Output.Dependencies.begin(), Output.Dependencies.end()), Output.Dependencies.end());
-		}
 		for (const auto& Warning : Warnings)
 			OutDiagnostics.push_back({.Severity = EImportDiagnosticSeverity::Warning,
 				.Category = EImportDiagnosticCategory::TranslationFailure, .Phase = "asset-plan",
@@ -650,7 +608,7 @@ namespace Durin::AssetForge::Builtins
 			Captured.FileSize = Captured.GetBytes().size();
 			Captured.ContentHash = FXxHash128::HashBuffer(Captured.GetBytes());
 			const auto Directory = RootPath.stem().generic_string() + (Derived ? "_Derived" : "_Embedded");
-			const auto Name = std::format("{}_{}{}", StableSuffix(Descriptor.StableIdentity),
+			const auto Name = std::format("{}_{}{}", StableSuffix(Descriptor.Summary.StableIdentity),
 				Captured.ContentHash.ToString(), Derived ? ".tga" : EmbeddedImageExtension(Image.Encoding));
 			Captured.Filename = (RootPath.parent_path() / Directory / Name).generic_string();
 		}

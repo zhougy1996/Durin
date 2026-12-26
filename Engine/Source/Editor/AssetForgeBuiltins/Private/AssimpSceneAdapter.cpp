@@ -1,4 +1,5 @@
 #include "ImportedSceneInternal.h"
+#include "MeshDescription/MeshDescription.h"
 
 #include "TextureDDSImport.h"
 #include "Misc/StringHelper.h"
@@ -247,7 +248,7 @@ namespace Durin::AssetForge::Builtins::Private
 					return FailImport(Context, ESceneImportDiagnosticCategory::InvalidReference,
 						std::format("material:{}", MaterialIndex), "Assimp material texture reference is invalid.");
 				}
-				if (UVChannel >= MaxImportedUVChannels)
+				if (UVChannel >= MaximumMeshDescriptionUVChannels)
 				{
 					return FailImport(Context, ESceneImportDiagnosticCategory::InvalidReference,
 						TexturePath.C_Str(), "Material texture UV channel exceeds the imported UV limit.");

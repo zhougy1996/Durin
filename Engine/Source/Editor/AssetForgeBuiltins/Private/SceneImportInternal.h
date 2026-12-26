@@ -27,16 +27,16 @@ namespace Durin::AssetForge::Builtins
 	struct FSceneMaterialTextureBinding
 	{
 		uint32 MaterialRole = 0;
-		std::string TextureIdentity;
-		FImportedTextureBinding Binding;
+		size_t TextureOutput = 0;
+		FImportedSurfaceSample Sample;
 	};
+	struct FSceneMeshBuildProduct;
+	struct FSceneTextureBuildProduct;
 	struct FSceneOutputData
 	{
-		std::string StableIdentity;
+		FImportOutputSummary Summary;
 		ESceneOutputKind Kind = ESceneOutputKind::StaticMesh;
 		uint32 SourceIndex = 0;
-		bool bCombinedMesh = true;
-		std::vector<std::string> Dependencies;
 		ETextureUsage TextureUsage = ETextureUsage::Color;
 		ETextureFilter Filter = ETextureFilter::Default;
 		ETextureAddress AddressX = ETextureAddress::Wrap;
@@ -46,9 +46,11 @@ namespace Durin::AssetForge::Builtins
 		FVector3f TextureDerivationColorScale{1.0f};
 		std::vector<FSceneMaterialTextureBinding> TextureBindings;
 		TStrongObjectPtr<DMaterial> Parent;
-		bool bExistingMaterialMapping = false;
-		TStrongObjectPtr<DMaterialInterface> PreservedMaterial;
 		std::string MappedName;
+		TStrongObjectPtr<DObject> Asset;
+		// Preview copies only the plan. The worker allocates the relevant product during execution.
+		std::shared_ptr<FSceneMeshBuildProduct> Mesh;
+		std::shared_ptr<FSceneTextureBuildProduct> Texture;
 	};
 	// Carries decoded scene data and stable output descriptors into product construction.
 	struct FAssetImportPlan
@@ -56,6 +58,14 @@ namespace Durin::AssetForge::Builtins
 		std::shared_ptr<const FImportedDocument> Document;
 		std::vector<uint32> SelectedMeshes;
 		std::vector<FSceneOutputData> Outputs;
+
+		auto TakeSummaries() -> std::vector<FImportOutputSummary>
+		{
+			std::vector<FImportOutputSummary> Summaries;
+			Summaries.reserve(Outputs.size());
+			for (auto& Output : Outputs) Summaries.push_back(std::move(Output.Summary));
+			return Summaries;
+		}
 
 		// The decoder records the root before it visits any external references.
 		auto RootSource() const -> const FImportedDependency& { return Document->Dependencies.front(); }
@@ -66,7 +76,6 @@ namespace Durin::AssetForge::Builtins
 		FStaticMeshImportSettings Settings;
 		FAssetImportOptions ImportOptions;
 		std::shared_ptr<const FImportedDocument> Document;
-		std::shared_ptr<const FImportedGeometry> CombinedGeometry;
 
 		auto Prepare(const FPackagePath& Destination, FAssetImportPlan& Data,
 			FAssetImportReport& Result, const std::atomic<bool>& bCanceled) -> bool;
@@ -89,10 +98,10 @@ namespace Durin::AssetForge::Builtins
 
 	auto ConfigureSceneMaterials(FAssetImportPlan& Plan, FAssetImportReport& Report,
 		const FPackagePath& Destination, const FSceneMaterialImportOptions& Options) -> bool;
-	auto MakeSceneMaterialPreview(const FAssetImportPlan& Plan, std::span<const FImportOutputSummary> Outputs,
+	auto MakeSceneMaterialPreview(const FAssetImportPlan& Plan,
 		std::span<const FImportDiagnostic> PlanningDiagnostics,
 		const FSceneMaterialImportOptions& Options) -> std::vector<FSceneMaterialPreview>;
-	auto MakeSceneSurfaceRoles(const FAssetImportPlan& Plan, const FSceneOutputData& Output)
+	auto MakeSceneSurfaceRoles(const FImportedMaterial& Source, const FSceneOutputData& Output)
 		-> std::array<FImportedSurfaceRole, 8>;
 
 	auto BuildSceneImportTextureProduct(

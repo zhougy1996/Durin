@@ -3,6 +3,7 @@
 #include "AssetForge/Builtins/ImportedScene.h"
 #include "AssetForge/Builtins/ImportedDocument.h"
 #include "Json/Json.h"
+#include "MeshDescription/MeshDescription.h"
 #include "Math/Operations.h"
 #include "NativeTestSupport.h"
 
@@ -31,7 +32,7 @@ namespace Durin::AssetForge::Builtins
 			EXPECT_FLOAT_EQ(Expected.w, Actual.w);
 		}
 
-		auto ExpectTriangleMesh(const FImportedMeshData& Mesh) -> void
+		auto ExpectTriangleMesh(const FMeshDescriptionSection& Mesh) -> void
 		{
 			ASSERT_EQ(3u, Mesh.Positions.size());
 			ASSERT_EQ(3u, Mesh.Normals.size());
@@ -74,12 +75,15 @@ namespace Durin::AssetForge::Builtins
 			});
 		}
 
-		auto LoadCombinedGeometry(std::string_view Path, FImportedGeometry& Geometry,
+		auto LoadCombinedGeometry(std::string_view Path, FMeshDescription& Geometry,
 			const FMeshImportOptions& Options = {}) -> bool
 		{
 			FImportedDocument Document;
-			std::string Error;
-			return ImportDocumentFromFile(Path, Document, Options) && ExpandImportedDocument(Document, Geometry, Error);
+			if (!ImportDocumentFromFile(Path, Document, Options)) return false;
+			auto Combined = ExpandImportedDocument(Document);
+			if (!Combined) return false;
+			Geometry = std::move(*Combined);
+			return true;
 		}
 
 		auto TestDataPath(std::string_view FileName) -> std::string
@@ -175,25 +179,25 @@ namespace Durin::AssetForge::Builtins
 
 	TEST(FAssetImportTests, CombinedGeometryLoadsTriangleMesh)
 	{
-		FImportedGeometry Scene;
+		FMeshDescription Scene;
 
 		ASSERT_TRUE(LoadCombinedGeometry(TestDataPath("Triangle.obj"), Scene));
-		ASSERT_EQ(1u, Scene.Meshes.size());
-		ASSERT_FALSE(Scene.MaterialSlots.empty());
+		ASSERT_EQ(1u, Scene.Sections.size());
+		ASSERT_FALSE(Scene.PolygonGroups.empty());
 
-		ExpectTriangleMesh(Scene.Meshes[0]);
+		ExpectTriangleMesh(Scene.Sections[0]);
 	}
 
 	TEST(FAssetImportTests, ImportsMaterialsMultipleUVsColorsAndNodeInstances)
 	{
-		FImportedGeometry Scene;
+		FMeshDescription Scene;
 		ASSERT_TRUE(LoadCombinedGeometry(TestDataPath("MultiSection.gltf"), Scene));
-		ASSERT_EQ(Scene.MaterialSlots.size(), 2u);
-		EXPECT_EQ(Scene.MaterialSlots[0].Name, "Red");
-		EXPECT_EQ(Scene.MaterialSlots[1].Name, "Blue");
-		ASSERT_EQ(Scene.Meshes.size(), 4u);
+		ASSERT_EQ(Scene.PolygonGroups.size(), 2u);
+		EXPECT_EQ(Scene.PolygonGroups[0].Name, "Red");
+		EXPECT_EQ(Scene.PolygonGroups[1].Name, "Blue");
+		ASSERT_EQ(Scene.Sections.size(), 4u);
 
-		for (const FImportedMeshData& Mesh : Scene.Meshes)
+		for (const FMeshDescriptionSection& Mesh : Scene.Sections)
 		{
 			EXPECT_EQ(Mesh.Positions.size(), 3u);
 			EXPECT_EQ(Mesh.Normals.size(), 3u);
@@ -212,12 +216,12 @@ namespace Durin::AssetForge::Builtins
 			}
 		}
 
-		EXPECT_EQ(Scene.Meshes[0].SourceMaterialIndex, Scene.MaterialSlots[0].SourceMaterialIndex);
-		EXPECT_EQ(Scene.Meshes[1].SourceMaterialIndex, Scene.MaterialSlots[1].SourceMaterialIndex);
-		ExpectVec3Eq(FVector3f(1.0f, 2.0f, 3.0f), Scene.Meshes[0].Positions[0]);
-		ExpectVec3Eq(FVector3f(3.0f, 2.0f, 3.0f), Scene.Meshes[0].Positions[1]);
-		EXPECT_EQ(Scene.Meshes[2].Indices, (std::vector<uint32>{0, 2, 1}));
-		EXPECT_FLOAT_EQ(Scene.Meshes[2].Tangents[0].w, 1.0f);
+		EXPECT_EQ(Scene.Sections[0].SourceMaterialIndex, Scene.PolygonGroups[0].SourceMaterialIndex);
+		EXPECT_EQ(Scene.Sections[1].SourceMaterialIndex, Scene.PolygonGroups[1].SourceMaterialIndex);
+		ExpectVec3Eq(FVector3f(1.0f, 2.0f, 3.0f), Scene.Sections[0].Positions[0]);
+		ExpectVec3Eq(FVector3f(3.0f, 2.0f, 3.0f), Scene.Sections[0].Positions[1]);
+		EXPECT_EQ(Scene.Sections[2].Indices, (std::vector<uint32>{0, 2, 1}));
+		EXPECT_FLOAT_EQ(Scene.Sections[2].Tangents[0].w, 1.0f);
 	}
 
 	TEST(FAssetImportTests, RejectsSkeletalOrAnimatedGltfBeforeProducingStaticOutputs)
@@ -255,7 +259,7 @@ namespace Durin::AssetForge::Builtins
 			std::string FileName;
 			std::vector<std::string> MaterialNames;
 			std::vector<uint32> PrimitiveMaterialIndices;
-			std::vector<FImportedMaterialSlot> ExpectedSlots;
+			std::vector<FMeshPolygonGroup> ExpectedSlots;
 		};
 		const std::vector<FCase> Cases = {
 			{"Base.gltf", {"Red", "Blue"}, {0, 1}, {{"Red", 0}, {"Blue", 1}}},
@@ -274,14 +278,14 @@ namespace Durin::AssetForge::Builtins
 			SCOPED_TRACE(Case.FileName);
 			const std::filesystem::path Fixture = WriteMaterialSlotFixture(
 				Case.FileName, Case.MaterialNames, Case.PrimitiveMaterialIndices);
-			FImportedGeometry Scene;
+			FMeshDescription Scene;
 			ASSERT_TRUE(LoadCombinedGeometry(Fixture.generic_string(), Scene));
-			ASSERT_EQ(Scene.MaterialSlots.size(), Case.ExpectedSlots.size());
+			ASSERT_EQ(Scene.PolygonGroups.size(), Case.ExpectedSlots.size());
 			for (size_t Index = 0; Index < Case.ExpectedSlots.size(); ++Index)
 			{
-				EXPECT_EQ(Scene.MaterialSlots[Index].Name, Case.ExpectedSlots[Index].Name);
-				EXPECT_EQ(Scene.MaterialSlots[Index].SourceMaterialIndex, Case.ExpectedSlots[Index].SourceMaterialIndex);
-				EXPECT_EQ(Scene.MaterialSlots[Index].SourceName, Case.MaterialNames[Case.PrimitiveMaterialIndices[Index]]);
+				EXPECT_EQ(Scene.PolygonGroups[Index].Name, Case.ExpectedSlots[Index].Name);
+				EXPECT_EQ(Scene.PolygonGroups[Index].SourceMaterialIndex, Case.ExpectedSlots[Index].SourceMaterialIndex);
+				EXPECT_EQ(Scene.PolygonGroups[Index].SourceName, Case.MaterialNames[Case.PrimitiveMaterialIndices[Index]]);
 			}
 		}
 	}
@@ -305,40 +309,40 @@ namespace Durin::AssetForge::Builtins
 		for (const FCase& Case : Cases)
 		{
 			SCOPED_TRACE(Case.FileName);
-			FImportedGeometry Scene;
+			FMeshDescription Scene;
 			ASSERT_TRUE(LoadCombinedGeometry(TestDataPath(Case.FileName), Scene));
-			ASSERT_EQ(Scene.Meshes.size(), Case.ExpectedMeshCount);
-			ASSERT_EQ(Scene.MaterialSlots.size(), Case.ExpectedUsedMaterialNames.size());
+			ASSERT_EQ(Scene.Sections.size(), Case.ExpectedMeshCount);
+			ASSERT_EQ(Scene.PolygonGroups.size(), Case.ExpectedUsedMaterialNames.size());
 			for (size_t Index = 0; Index < Case.ExpectedUsedMaterialNames.size(); ++Index)
 			{
-				EXPECT_EQ(Scene.MaterialSlots[Index].Name, Case.ExpectedUsedMaterialNames[Index]);
+				EXPECT_EQ(Scene.PolygonGroups[Index].Name, Case.ExpectedUsedMaterialNames[Index]);
 			}
 		}
 	}
 
 	TEST(FAssetImportTests, GltfPrimitiveProjectionPreservesMaterialsAcrossNodeInstances)
 	{
-		FImportedGeometry Scene;
+		FMeshDescription Scene;
 		ASSERT_TRUE(LoadCombinedGeometry(
 			TestDataPath("StaticModelMaterials/PrimitiveProjection.gltf"), Scene));
 
-		ASSERT_EQ(Scene.Meshes.size(), 4u);
+		ASSERT_EQ(Scene.Sections.size(), 4u);
 		const std::array<uint32, 4> ExpectedInstanceMaterials = {1, 2, 0, 1};
 		for (size_t Index = 0; Index < ExpectedInstanceMaterials.size(); ++Index)
 		{
-			EXPECT_EQ(Scene.Meshes[Index].SourceMaterialIndex, ExpectedInstanceMaterials[Index]);
+			EXPECT_EQ(Scene.Sections[Index].SourceMaterialIndex, ExpectedInstanceMaterials[Index]);
 		}
 
-		ASSERT_EQ(Scene.MaterialSlots.size(), 3u);
-		EXPECT_EQ(Scene.MaterialSlots[0].Name, "Zero");
-		EXPECT_EQ(Scene.MaterialSlots[0].SourceMaterialIndex, 0u);
-		EXPECT_EQ(Scene.MaterialSlots[1].Name, "One");
-		EXPECT_EQ(Scene.MaterialSlots[1].SourceMaterialIndex, 1u);
-		EXPECT_EQ(Scene.MaterialSlots[2].Name, "Two");
-		EXPECT_EQ(Scene.MaterialSlots[2].SourceMaterialIndex, 2u);
+		ASSERT_EQ(Scene.PolygonGroups.size(), 3u);
+		EXPECT_EQ(Scene.PolygonGroups[0].Name, "Zero");
+		EXPECT_EQ(Scene.PolygonGroups[0].SourceMaterialIndex, 0u);
+		EXPECT_EQ(Scene.PolygonGroups[1].Name, "One");
+		EXPECT_EQ(Scene.PolygonGroups[1].SourceMaterialIndex, 1u);
+		EXPECT_EQ(Scene.PolygonGroups[2].Name, "Two");
+		EXPECT_EQ(Scene.PolygonGroups[2].SourceMaterialIndex, 2u);
 		EXPECT_TRUE(std::ranges::none_of(
-			Scene.MaterialSlots,
-			[](const FImportedMaterialSlot& Slot) { return Slot.SourceName == "Unused"; }));
+			Scene.PolygonGroups,
+			[](const FMeshPolygonGroup& Slot) { return Slot.SourceName == "Unused"; }));
 	}
 
 	TEST(FAssetImportTests, DocumentSeparatesSourceResourcesFromInstances)
@@ -430,14 +434,14 @@ namespace Durin::AssetForge::Builtins
 		for (const auto File : {"StaticModelMaterials/ResourceInstances.gltf", "StaticModelMaterials/PhongMaterial.fbx"})
 		{
 			SCOPED_TRACE(File);
-			FImportedGeometry Original, Converted;
+			FMeshDescription Original, Converted;
 			ASSERT_TRUE(LoadCombinedGeometry(TestDataPath(File), Original));
 			ASSERT_TRUE(LoadCombinedGeometry(TestDataPath(File), Converted, Options));
-			ASSERT_EQ(Original.Meshes.size(), Converted.Meshes.size());
-			for (size_t Index = 0; Index < Original.Meshes.size(); ++Index)
+			ASSERT_EQ(Original.Sections.size(), Converted.Sections.size());
+			for (size_t Index = 0; Index < Original.Sections.size(); ++Index)
 			{
-				const auto& Expected = Original.Meshes[Index];
-				const auto& Actual = Converted.Meshes[Index];
+				const auto& Expected = Original.Sections[Index];
+				const auto& Actual = Converted.Sections[Index];
 				EXPECT_EQ(Actual.SourceMaterialIndex, Expected.SourceMaterialIndex);
 				auto Indices = Expected.Indices;
 				ASSERT_EQ(Indices.size() % 3, 0u);
@@ -460,18 +464,19 @@ namespace Durin::AssetForge::Builtins
 	{
 		FImportedDocument Document;
 		ASSERT_TRUE(ImportDocumentFromFile(TestDataPath("StaticModelMaterials/ResourceInstances.gltf"), Document));
-		FImportedGeometry Geometry;
-		std::string Error;
-		ASSERT_TRUE(SelectImportedMeshResource(Document, 0, Geometry, Error)) << Error;
-		EXPECT_EQ(Geometry.Meshes.size(), 2u);
-		EXPECT_EQ(Geometry.MaterialSlots.size(), 2u);
-		ExpectVec3Eq({0, 0, 0}, Geometry.Meshes[0].Positions[0]);
+		auto Local = SelectImportedMeshResource(Document, 0);
+		ASSERT_TRUE(Local) << Local.error();
+		ASSERT_EQ(Local->Sections.size(), 2u);
+		EXPECT_EQ(Local->PolygonGroups.size(), 2u);
+		ExpectVec3Eq({0, 0, 0}, Local->Sections[0].Positions[0]);
+		Local->Sections[0].Positions[0].x = 42;
+		ExpectVec3Eq({0, 0, 0}, Document.Meshes[0].Primitives[0].Positions[0]);
 		const std::array<uint32, 1> OtherScene{1};
-		ASSERT_TRUE(ExpandImportedDocument(Document, Geometry, Error, OtherScene)) << Error;
-		ASSERT_EQ(Geometry.Meshes.size(), 1u);
-		EXPECT_EQ(Geometry.Meshes[0].SourceMaterialIndex, 1u);
-		EXPECT_FALSE(SelectImportedMeshResource(Document, 99, Geometry, Error));
-		EXPECT_TRUE(Geometry.Meshes.empty());
+		const auto Combined = ExpandImportedDocument(Document, OtherScene);
+		ASSERT_TRUE(Combined) << Combined.error();
+		ASSERT_EQ(Combined->Sections.size(), 1u);
+		EXPECT_EQ(Combined->Sections[0].SourceMaterialIndex, 1u);
+		EXPECT_FALSE(SelectImportedMeshResource(Document, 99));
 	}
 
 	TEST(FAssetImportTests, FbxDocumentContainsGeometryAndRootDependency)
@@ -487,21 +492,21 @@ namespace Durin::AssetForge::Builtins
 
 	TEST(FAssetImportTests, CombinedGeometryRetainsInstanceTransformsAndOrigin)
 	{
-		FImportedGeometry Scene;
+		FMeshDescription Scene;
 		ASSERT_TRUE(LoadCombinedGeometry(TestDataPath("StaticModelMaterials/ResourceInstances.gltf"), Scene));
-		ASSERT_EQ(Scene.Meshes.size(), 4u);
-		const auto& Mirrored = Scene.Meshes[0];
+		ASSERT_EQ(Scene.Sections.size(), 4u);
+		const auto& Mirrored = Scene.Sections[0];
 		ASSERT_EQ(Mirrored.Positions.size(), 3u);
 		ExpectVec3Eq({11, 22, 33}, Mirrored.Positions[0]);
 		ExpectVec3Eq({9, 22, 33}, Mirrored.Positions[1]);
 		ExpectVec3Eq({11, 25, 33}, Mirrored.Positions[2]);
 		EXPECT_EQ(Mirrored.Indices, (std::vector<uint32>{0, 2, 1}));
 		ExpectVec3Eq({0, 0, 1}, Mirrored.Normals[0]);
-		EXPECT_FLOAT_EQ(Mirrored.Tangents[0].w, -Scene.Meshes[2].Tangents[0].w);
-		ExpectVec3Eq({9, 20, 32}, Scene.Meshes[2].Positions[0]);
-		EXPECT_EQ(Scene.Meshes[0].SourceMaterialIndex, 2u);
-		EXPECT_EQ(Scene.Meshes[1].SourceMaterialIndex, 0u);
-		EXPECT_EQ(Scene.MaterialSlots.size(), 2u);
+		EXPECT_FLOAT_EQ(Mirrored.Tangents[0].w, -Scene.Sections[2].Tangents[0].w);
+		ExpectVec3Eq({9, 20, 32}, Scene.Sections[2].Positions[0]);
+		EXPECT_EQ(Scene.Sections[0].SourceMaterialIndex, 2u);
+		EXPECT_EQ(Scene.Sections[1].SourceMaterialIndex, 0u);
+		EXPECT_EQ(Scene.PolygonGroups.size(), 2u);
 	}
 
 	TEST(FAssetImportTests, SharedImageKeepsIndependentUsageUvAndSamplerBindings)
@@ -628,13 +633,12 @@ namespace Durin::AssetForge::Builtins
 
 		EXPECT_EQ(Scene.Materials[2].AlphaMode, EImportedAlphaMode::Blend);
 		EXPECT_EQ(Scene.Materials[3].SourceName, "Unused");
-		FImportedGeometry Geometry;
-		std::string Error;
-		ASSERT_TRUE(ExpandImportedDocument(Scene, Geometry, Error)) << Error;
-		ASSERT_EQ(Geometry.MaterialSlots.size(), 3u);
-		EXPECT_EQ(Geometry.MaterialSlots[0].Name, "Shared");
-		EXPECT_EQ(Geometry.MaterialSlots[1].Name, "Shared_1");
-		EXPECT_EQ(Geometry.MaterialSlots[2].Name, "Blend");
+		const auto Geometry = ExpandImportedDocument(Scene);
+		ASSERT_TRUE(Geometry) << Geometry.error();
+		ASSERT_EQ(Geometry->PolygonGroups.size(), 3u);
+		EXPECT_EQ(Geometry->PolygonGroups[0].Name, "Shared");
+		EXPECT_EQ(Geometry->PolygonGroups[1].Name, "Shared_1");
+		EXPECT_EQ(Geometry->PolygonGroups[2].Name, "Blend");
 		EXPECT_TRUE(HasDiagnostic(Scene, EImportDiagnosticSeverity::Warning,
 			ESceneImportDiagnosticCategory::UnsupportedOptionalExtension, "EXT_fixture_optional"));
 	}
@@ -756,10 +760,10 @@ namespace Durin::AssetForge::Builtins
 
 	TEST(FAssetImportTests, AppliesSourceCoordinateSystemToAllMeshAttributes)
 	{
-		FImportedGeometry Scene;
+		FMeshDescription Scene;
 		ASSERT_TRUE(LoadCombinedGeometry(TestDataPath("AsymmetricAxes.obj"), Scene, MakeYUpNegativeZForwardOptions()));
-		ASSERT_EQ(Scene.Meshes.size(), 1u);
-		const FImportedMeshData& Mesh = Scene.Meshes[0];
+		ASSERT_EQ(Scene.Sections.size(), 1u);
+		const FMeshDescriptionSection& Mesh = Scene.Sections[0];
 		ASSERT_EQ(Mesh.Positions.size(), 3u);
 		ASSERT_EQ(Mesh.Normals.size(), 3u);
 		ASSERT_EQ(Mesh.Tangents.size(), 3u);

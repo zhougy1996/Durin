@@ -1,4 +1,5 @@
 #include "ImportedSceneInternal.h"
+#include "MeshDescription/MeshDescription.h"
 
 #include "Json/Json.h"
 
@@ -623,7 +624,7 @@ namespace Durin::AssetForge::Builtins::Private
 		OutBinding.ImageIndex = SourceImageIndices[static_cast<size_t>(ImageIndex)];
 		OutBinding.Strength = DefaultStrength;
 		const uint64 UVChannel = TextureInfo.GetView("texCoord").GetUInt(0);
-		if (UVChannel >= MaxImportedUVChannels)
+		if (UVChannel >= MaximumMeshDescriptionUVChannels)
 		{
 			return FailImport(Context, ESceneImportDiagnosticCategory::InvalidReference,
 				std::string(Subject), "glTF texture UV channel exceeds the imported UV limit.");
@@ -646,7 +647,7 @@ namespace Durin::AssetForge::Builtins::Private
 			{
 				const uint64 TransformedUVChannel = Transform.GetView("texCoord").GetUInt(
 					std::numeric_limits<uint64>::max());
-				if (TransformedUVChannel >= MaxImportedUVChannels)
+				if (TransformedUVChannel >= MaximumMeshDescriptionUVChannels)
 				{
 					return FailImport(Context, ESceneImportDiagnosticCategory::InvalidReference,
 						std::string(Subject), "KHR_texture_transform UV channel is invalid.");

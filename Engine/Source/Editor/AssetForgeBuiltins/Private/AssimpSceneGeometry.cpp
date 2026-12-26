@@ -1,4 +1,5 @@
 #include "ImportedSceneInternal.h"
+#include "MeshDescription/MeshDescription.h"
 
 #include "Logging/LogMacros.h"
 
@@ -35,7 +36,7 @@ namespace Durin::AssetForge::Builtins::Private
 		const aiScene& Scene,
 		uint32 MeshIndex,
 		const aiMatrix4x4& Transform,
-		FImportedMeshData& OutMesh,
+		FMeshDescriptionSection& OutMesh,
 		std::string& OutError) -> bool
 	{
 		if (!Scene.mMeshes[MeshIndex])
@@ -60,15 +61,15 @@ namespace Durin::AssetForge::Builtins::Private
 		OutMesh.Name = Mesh.mName.length > 0 ? Mesh.mName.C_Str() : Scene.mRootNode->mName.C_Str();
 		if (OutMesh.Name.empty()) OutMesh.Name = std::format("Mesh_{}", MeshIndex);
 		OutMesh.SourceMaterialIndex = Mesh.mMaterialIndex;
-		if (Mesh.GetNumUVChannels() > MaxImportedUVChannels)
+		if (Mesh.GetNumUVChannels() > MaximumMeshDescriptionUVChannels)
 		{
-			DURIN_WARN("Mesh '{}' has {} UV channels; only the first {} are imported.", OutMesh.Name, Mesh.GetNumUVChannels(), MaxImportedUVChannels);
+			DURIN_WARN("Mesh '{}' has {} UV channels; only the first {} are imported.", OutMesh.Name, Mesh.GetNumUVChannels(), MaximumMeshDescriptionUVChannels);
 		}
 		OutMesh.Positions.reserve(Mesh.mNumVertices);
 		if (Mesh.HasNormals()) OutMesh.Normals.reserve(Mesh.mNumVertices);
 		if (Mesh.HasTangentsAndBitangents()) OutMesh.Tangents.reserve(Mesh.mNumVertices);
 		if (Mesh.HasVertexColors(0)) OutMesh.Colors.reserve(Mesh.mNumVertices);
-		for (uint32 Channel = 0; Channel < MaxImportedUVChannels; ++Channel)
+		for (uint32 Channel = 0; Channel < MaximumMeshDescriptionUVChannels; ++Channel)
 		{
 			if (Mesh.HasTextureCoords(Channel)) OutMesh.UVChannels[Channel].reserve(Mesh.mNumVertices);
 		}
@@ -118,7 +119,7 @@ namespace Durin::AssetForge::Builtins::Private
 				OutMesh.Colors.emplace_back(Color.r, Color.g, Color.b, Color.a);
 			}
 
-			for (uint32 Channel = 0; Channel < MaxImportedUVChannels; ++Channel)
+			for (uint32 Channel = 0; Channel < MaximumMeshDescriptionUVChannels; ++Channel)
 			{
 				if (Mesh.HasTextureCoords(Channel))
 				{
@@ -172,7 +173,7 @@ namespace Durin::AssetForge::Builtins::Private
 			return false;
 		}
 		const auto Basis = ToAssimpMatrix(Options.SourceToEngine);
-		std::unordered_map<std::string, FImportedMeshData*> PrimitiveByToken;
+		std::unordered_map<std::string, FMeshDescriptionSection*> PrimitiveByToken;
 		if (bGltf)
 			for (auto& Resource : Document.Meshes)
 				for (auto& Primitive : Resource.Primitives)
@@ -180,7 +181,7 @@ namespace Durin::AssetForge::Builtins::Private
 		else Document.Meshes.resize(Scene.mNumMeshes);
 		for (uint32 Index = 0; Index < Scene.mNumMeshes; ++Index)
 		{
-			FImportedMeshData Primitive;
+			FMeshDescriptionSection Primitive;
 			if (!ImportPrimitive(Scene, Index, Basis, Primitive, OutError)) return false;
 			if (bGltf)
 			{

@@ -1,27 +1,25 @@
 #include "AssetForge/Builtins/ImportedDocument.h"
+#include "MeshDescription/MeshDescription.h"
 #include "ImportedSceneInternal.h"
 
 namespace Durin::AssetForge::Builtins
 {
 	namespace
 	{
-		auto MakeMaterialSlots(const FImportedDocument& Document, FImportedGeometry& Geometry,
-			std::string& Error) -> bool
+		auto MakeMeshDescription(const FImportedDocument& Document, std::vector<FMeshDescriptionSection> Sections)
+			-> std::expected<FMeshDescription, std::string>
 		{
+			FMeshDescription Geometry{.Sections = std::move(Sections)};
 			std::unordered_set<uint32> Used;
-			for (const auto& Mesh : Geometry.Meshes) Used.insert(Mesh.SourceMaterialIndex);
+			for (const auto& Mesh : Geometry.Sections) Used.insert(Mesh.SourceMaterialIndex);
 			std::unordered_map<std::string, uint32> Names;
 			for (const auto& Material : Document.Materials)
 				if (Used.erase(Material.SourceMaterialIndex))
-					Geometry.MaterialSlots.push_back({
+					Geometry.PolygonGroups.push_back({
 						Private::MakeUniqueName(Material.SourceName, Material.SourceMaterialIndex, Names),
 						Material.SourceMaterialIndex, Material.SourceName});
-			if (!Used.empty())
-			{
-				Error = "Mesh resource references a missing source material.";
-				return false;
-			}
-			return true;
+			if (!Used.empty()) return std::unexpected("Mesh resource references a missing source material.");
+			return Geometry;
 		}
 
 		auto NormalizeSafe(const FVector3f& Value) -> FVector3f
@@ -31,7 +29,7 @@ namespace Durin::AssetForge::Builtins
 				? Value / std::sqrt(LengthSquared) : FVector3f(0);
 		}
 
-		auto TransformPrimitive(FImportedMeshData& Mesh, const FMatrix4f& Transform,
+		auto TransformPrimitive(FMeshDescriptionSection& Mesh, const FMatrix4f& Transform,
 			std::string& Error) -> bool
 		{
 			const glm::mat3 Linear(Transform);
@@ -73,37 +71,25 @@ namespace Durin::AssetForge::Builtins
 		}
 	}
 
-	auto SelectImportedMeshResource(const FImportedDocument& Document, uint32 MeshIndex,
-		FImportedGeometry& OutGeometry, std::string& OutError) -> bool
+	auto SelectImportedMeshResource(const FImportedDocument& Document, uint32 MeshIndex)
+		-> std::expected<FMeshDescription, std::string>
 	{
-		OutGeometry = {};
 		if (MeshIndex >= Document.Meshes.size())
-		{
-			OutError = "Requested mesh resource is outside the source table.";
-			return false;
-		}
-		FImportedGeometry Geometry;
-		Geometry.Meshes = Document.Meshes[MeshIndex].Primitives;
-		if (!MakeMaterialSlots(Document, Geometry, OutError)) return false;
-		OutGeometry = std::move(Geometry);
-		return true;
+			return std::unexpected("Requested mesh resource is outside the source table.");
+		return MakeMeshDescription(Document, Document.Meshes[MeshIndex].Primitives);
 	}
 
-	auto ExpandImportedDocument(const FImportedDocument& Document, FImportedGeometry& OutGeometry,
-		std::string& OutError, std::span<const uint32> SceneIndices, std::span<const uint32> MeshIndices) -> bool
+	auto Private::CollectSceneNodes(const FImportedDocument& Document, std::span<const uint32> SceneIndices)
+		-> std::expected<std::vector<uint32>, std::string>
 	{
-		OutGeometry = {};
-		FImportedGeometry Geometry;
+		std::vector<uint32> Nodes;
 		if (SceneIndices.empty() && !Document.Scenes.empty())
 			SceneIndices = std::span{&Document.DefaultSceneIndex, size_t(1)};
 		std::vector<uint32> Pending;
 		for (const auto SceneIndex : SceneIndices)
 		{
 			if (SceneIndex >= Document.Scenes.size())
-			{
-				OutError = "Requested source scene is outside the source table.";
-				return false;
-			}
+				return std::unexpected("Requested source scene is outside the source table.");
 			const auto& Roots = Document.Scenes[SceneIndex].RootNodeIndices;
 			Pending.insert(Pending.end(), Roots.rbegin(), Roots.rend());
 		}
@@ -112,48 +98,50 @@ namespace Durin::AssetForge::Builtins
 		{
 			const auto Parent = Document.Nodes[Index].ParentNodeIndex;
 			if (Parent < -1 || Parent >= static_cast<int32>(Document.Nodes.size()))
-			{
-				OutError = "Source node has an invalid parent.";
-				return false;
-			}
+				return std::unexpected("Source node has an invalid parent.");
 			if (Parent >= 0) Children[Parent].push_back(Index);
 		}
 		std::vector<bool> Seen(Document.Nodes.size());
 		while (!Pending.empty())
 		{
-			if (Private::IsSceneImportCancellationRequested())
-			{
-				OutError = "Mesh instance expansion canceled.";
-				return false;
-			}
+			if (IsSceneImportCancellationRequested())
+				return std::unexpected("Mesh instance expansion canceled.");
 			const auto Index = Pending.back(); Pending.pop_back();
 			if (Index >= Document.Nodes.size())
-			{
-				OutError = "Source scene references an invalid node.";
-				return false;
-			}
+				return std::unexpected("Source scene references an invalid node.");
 			if (Seen[Index]) continue; // Shared roots across selected scenes expand once.
 			Seen[Index] = true;
+			const auto& Meshes = Document.Nodes[Index].MeshIndices;
+			for (const auto Mesh : Meshes)
+				if (Mesh >= Document.Meshes.size())
+					return std::unexpected("Source node references a missing mesh resource.");
+			if (!Meshes.empty()) Nodes.push_back(Index);
+			Pending.insert(Pending.end(), Children[Index].rbegin(), Children[Index].rend());
+		}
+		return Nodes;
+	}
+
+	auto ExpandImportedDocument(const FImportedDocument& Document, std::span<const uint32> SceneIndices,
+		std::span<const uint32> MeshIndices) -> std::expected<FMeshDescription, std::string>
+	{
+		auto Nodes = Private::CollectSceneNodes(Document, SceneIndices);
+		if (!Nodes) return std::unexpected(std::move(Nodes.error()));
+		std::vector<FMeshDescriptionSection> Sections;
+		for (const auto Index : *Nodes)
+		{
+			if (Private::IsSceneImportCancellationRequested()) return std::unexpected("Mesh instance expansion canceled.");
 			const auto& Node = Document.Nodes[Index];
 			for (const auto MeshIndex : Node.MeshIndices)
 			{
-				if (MeshIndex >= Document.Meshes.size())
-				{
-					OutError = "Source node references an invalid mesh resource.";
-					return false;
-				}
 				if (!MeshIndices.empty() && !std::ranges::contains(MeshIndices, MeshIndex)) continue;
 				for (const auto& Primitive : Document.Meshes[MeshIndex].Primitives)
 				{
-					auto Mesh = Primitive;
-					if (!TransformPrimitive(Mesh, Node.GlobalTransform, OutError)) return false;
-					Geometry.Meshes.push_back(std::move(Mesh));
+					std::string Error;
+					if (!TransformPrimitive(Sections.emplace_back(Primitive), Node.GlobalTransform, Error))
+						return std::unexpected(std::move(Error));
 				}
 			}
-			Pending.insert(Pending.end(), Children[Index].rbegin(), Children[Index].rend());
 		}
-		if (!MakeMaterialSlots(Document, Geometry, OutError)) return false;
-		OutGeometry = std::move(Geometry);
-		return true;
+		return MakeMeshDescription(Document, std::move(Sections));
 	}
 }

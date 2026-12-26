@@ -45,12 +45,15 @@ current serials alone may publish an upload.
 AssetForgeBuiltins owns the glTF form; LevelEditor owns the FBX form. Both use
 `FSceneImportPreview` to configure `DAssetImportTask` and submit through
 `IAssetTools::ImportAssetAsync`, which returns the accepted run's `FImportResult` or the admission error. This entry point requires an asynchronous adapter. Batch callers use `ImportAssetTasks`, which also supports synchronous factories. DurinEd advances accepted imports on each AssetTools tick. Each submission owns its active background task. The owner thread polls for completion on each tick, resolves output destinations after source preparation, and consumes the build result before creating candidates. A submission with a decoded scene starts by planning outputs on a worker.
-The worker reuses the decoded document and any combined geometry. The owner
+The worker reuses the decoded document. Combined output expands instances into
+the mesh description during product construction. The owner
 thread then applies material mappings and checks destination occupancy. The FBX form explicitly selects
 `MeshMode = EAssetImportMeshMode::Combined`; the shared session defaults to split outputs. Selecting a
 source starts scene decoding on a worker. The Ready
 phase exposes `PreviewOutputs` for all selected outputs, material configuration
-and collision diagnostics using the decoded scene.
+and collision diagnostics using the decoded scene. At Ready, `GetReport()`
+exposes source diagnostics and leaves `Outputs` empty. The preview retains
+its unconfigured plan for subsequent requests.
 Both forms use this result; destination and material changes do not decode
 geometry again. Coordinate changes create a new session. The worker builds products serially,
 reading external images as needed. It reuses decoded geometry and embedded
@@ -63,7 +66,7 @@ GameThread. The session yields between candidate operations and observes materia
 completion with `HasPendingMaterialCompilation`, including canceled requests awaiting
 owner-side reap. It does not finish pending compilation from normal UI ticks.
 
-Candidate preparation advances one output per tick. The first pass creates or reuses each candidate. The second pass follows the same order to bind dependencies and validate the private outputs. Both passes report the current output path and its zero-based index. The final binding step starts material compilation. The next tick checks completion before publication, including when no material needed compilation.
+Candidate preparation visits one output per tick in dependency order. Each tick creates or reuses the asset and completes its bindings before the next output. Progress reports the current path and a zero-based index that advances once per output. Publication, task objects and saving follow this order, excluding preserved materials. Preview and report rows retain plan order. The last preparation tick starts material compilation. The next tick checks completion before publication.
 
 Cancellation before publication waits for any source or build worker to return
 its report and products. Cleanup collects private candidates once, requests

@@ -347,9 +347,12 @@ outputs are available; headless hosts have no presentation work.
 `ImportDocumentFromFile` translates a scene into one `FImportedDocument`.
 The document owns local mesh resources, transform nodes, scenes, materials,
 images, dependencies and diagnostics. Translation failure returns only diagnostics.
-`SelectImportedMeshResource` selects local primitives for split output.
-`ExpandImportedDocument` applies node transforms for combined output.
-Both produce `FImportedGeometry` containing only meshes and material slots.
+Mesh resources store local primitives as `FMeshDescriptionSection` values.
+`SelectImportedMeshResource` copies the selected sections into an independent
+`FMeshDescription`. `ExpandImportedDocument` writes one section per instanced
+primitive and applies the node transform in place. Both return an expected
+mesh description with polygon groups in source material order, or an error.
+The build moves the result into static mesh source storage.
 
 Standalone static mesh import decodes the supplied bytes in memory and uses the
 same resource conversion and instance expansion. Its private decoder reads only
@@ -367,10 +370,16 @@ mesh selection can include uninstanced resources. Include-unused adds otherwise
 unused meshes, materials and images; combined geometry still expands instances
 and reports that uninstanced geometry requires split mode.
 
-The private `FAssetImportPlan` carries source resource references, destination
-summaries, family build policy and each output's actual dependency identities.
-Mesh dependencies include only its used materials; material dependencies include
-its texture products. Texture reuse includes source image identity, usage and
+Each output in the private `FAssetImportPlan` owns its summary, source index and
+build settings. Resolution, build errors and publication update that same output.
+Preview plans keep both product handles empty. Execution allocates only the
+mesh or texture product needed by a row and releases it during materialization.
+The row holds a strong reference to its created asset or mapped material.
+Only newly published assets transfer to the task result.
+Preview and execution each move their summaries out in plan order when returning
+the configured preview or completed report. Stable identities link material
+overrides, texture samples, diagnostics and import records across those boundaries.
+Mesh slots bind directly by source material index. Texture reuse includes source image identity, usage and
 color/data interpretation, channel derivation and factor scaling. Sampler/UV
 semantics remain on each binding.
 
@@ -387,8 +396,10 @@ dispositions, material mappings and destination occupancy from the retained
 scene document without decoding again or publishing assets. It returns
 `FAssetImportPreview` with `Outputs`, `Materials`, `Diagnostics` and `Message`;
 material-only views read `Materials` from that same result. `ConfigureTask` captures
-the mesh settings and selection with the decoded document and
-any expanded combined geometry. The direct-file mesh settings and selection on
+the mesh settings and selection with the decoded document. For combined output,
+preview checks reachability and material references. Instance expansion and
+vertex transform validation run during the build before publication.
+The direct-file mesh settings and selection on
 `DSceneImportOptions` apply only to tasks without a prepared input. Later preview
 edits and preview destruction leave configured tasks independent.
 Each submission builds its own output plan for the requested destination and
@@ -410,19 +421,14 @@ output identity. Scene configuration lives in `AssetImport.h`. DurinEd owns the 
 
 ## Scene Import
 
-The shared asset import session owns a private transient dependency model for
-textures, materials, and static meshes. Sources with skins or animation channels
-fail before staging outputs. The private model is not a public AssetForge graph
-and is never persisted for replay.
-
-The importer:
+Sources with skins or animation channels fail before staging outputs.
+The scene importer follows these steps.
 
 - decodes FBX or glTF/GLB directly from the source location and resolves its dependencies;
-- derives a stable private topological order;
 - preflights every destination collision;
-- constructs and validates all peer candidates before publication;
-- binds material and texture relationships in dependency order;
-- applies the validated peer graph to memory and marks imported packages Dirty;
+- resolves texture bindings and mesh slots to plan rows after unused textures are removed;
+- creates, binds and validates each candidate in one pass through textures, materials and instances, then static meshes;
+- publishes the validated graph and marks imported packages Dirty;
 - optionally saves ordinary packages in dependency order, retaining all imported objects on save failure.
 
 Scene material policy is explicit. `FSceneMaterialImportOptions` defaults to
@@ -480,8 +486,9 @@ texture preparation still reuse their family build adapters below that
 publication boundary. Engine exposes no generic `CreateAsset` materialization
 seam.
 
-The feature progress view exposes `FAssetImportReport` diagnostics and output
-summaries; these planned identities do not prove saving. Task `GetObjects` and
+The completed `FAssetImportReport` exposes diagnostics and output summaries.
+`ImportedPackages` follows publication and save order. Output summaries alone
+do not prove saving. Task `GetObjects` and
 `ImportedObjectPaths` contain actual published outputs, excluding existing material
 mappings that were used without modification. `bSave` is false by default: ordinary
 imports create Dirty, NewlyCreated assets. When saving is selected, `SaveResult`

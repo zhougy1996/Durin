@@ -199,7 +199,6 @@ namespace Durin::AssetForge::Builtins
 			auto Decoded = Private::ImportGeometryFromMemory(Snapshot.GetBytes(), PhysicalPath.extension().generic_string(), Options);
 			if (!Decoded)
 				return std::unexpected("Failed to decode StaticMesh source: " + PhysicalPath.generic_string() + "\n" + Decoded.error());
-			auto Geometry = MakeMeshDescription(*Decoded);
 			auto State = MakeImportDataState(Filename, HintBase, PhysicalPath, Snapshot, Settings);
 			std::vector<FMeshDescription> LODs;
 			const auto* Previous = dynamic_cast<const DStaticMeshImportData*>(Mesh.GetAssetImportData());
@@ -247,15 +246,15 @@ namespace Durin::AssetForge::Builtins
 						auto Lower = Private::ImportGeometryFromMemory(Input->GetBytes(), Path->extension().generic_string(), Options);
 						if (!Lower)
 							return std::unexpected("Failed to decode StaticMesh LOD source: " + Path->generic_string() + "\n" + Lower.error());
-						LODs[LOD] = MakeMeshDescription(*Lower);
+						LODs[LOD] = std::move(*Lower);
 						Found->ContentHashLow = Input->ContentHash.HashLow;
 						Found->ContentHashHigh = Input->ContentHash.HashHigh;
 						Found->ByteCount = Input->FileSize;
 					}
 				}
 			}
-			if (LODIndex == LODs.size()) LODs.push_back(std::move(Geometry));
-			else LODs[LODIndex] = std::move(Geometry);
+			if (LODIndex == LODs.size()) LODs.push_back(std::move(*Decoded));
+			else LODs[LODIndex] = std::move(*Decoded);
 			// Separate files have independent material indices. Reconcile them into the
 			// primary namespace by source name before producing immutable source data.
 			auto& Groups = LODs.front().PolygonGroups;
