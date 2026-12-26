@@ -4,12 +4,12 @@ Summary: Reduce Debug UI submission cost by separating widget bounds from inheri
 
 Last reviewed: 2026-12-26
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-26
 
 ## Current Status
 
-Stage 4 passed atlas, mixed submission and residency checks. Stage 5 is next. Qualified time comparisons remain open. The owner selected Debug for the entire optimization comparison. The [editor roadmap](../Roadmaps/MonaRetainedEditorUI.md) keeps Mona enabled. [M2 Stage 7](MonaEditorWorkspace.md#stage-7-measure-and-adopt-the-workspace) separately owns integrated Release adoption. This plan requires no Release run or historical rebuild.
+On 2026-12-26 the owner accepted the [Stage 4 evidence](#stage-4-evidence) and waived the remaining Stage 5 acceptance work because this machine could not provide stable comparison conditions. The same 118 items took 11 draws and 8 parameter sets, down from 90 and 88. Atlas, submission, residency and game HUD checks passed. The [surface contract](../Runtime/Application/MonaWidgets.md#native-surfaces) applies to the renderer handed to [M2 Stage 7](MonaEditorWorkspace.md#stage-7-measure-and-adopt-the-workspace). Integrated Release adoption remains a separate decision.
 
 ## Goal
 
@@ -127,9 +127,7 @@ On 2026-12-26, Win64 Debug at `05173592a` plus the Stage 4 diff passed. Local UE
 
 ### Stage 5: Verify Debug performance and rendering parity
 
-- [ ] After Stage 4, repeat the matched comparison. Report stage deltas and remaining cost by thread. If targets fail, isolate the largest remaining cause before expanding scope. Consider generic RHI validation work or persistent geometry only with measured evidence.
-- [ ] Verify compact 640 × 360, three-column, maximized and floating windows across 100%, fractional and 200% DPI. Check text, icons, edges, scrolling, selection, numeric drag, camera preview, live FPS, popup dismissal, viewport resizing, rollback and game overlay. Compare deterministic UI pixels with dynamic scene and FPS regions controlled separately.
-- [ ] Publish results, raw paths, remaining risks and lasting contracts in the owning runtime documents. Hand the final renderer to M2 Stage 7. Preserve the existing adoption decision process.
+The owner waived the matched Debug comparison and full rendering and input parity sweep. Frame p95, the gap to ImGui and pixel parity across window sizes and DPI settings remain unverified. The criteria below record the original measurement protocol. Stage 4 captures remain diagnostic.
 
 ## Debug measurement and exit criteria
 
