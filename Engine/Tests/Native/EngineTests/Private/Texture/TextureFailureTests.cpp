@@ -7,6 +7,9 @@
 #include "Misc/MountPathTestSupport.h"
 #include "TextureTestSupport.h"
 #include "TextureDDSFixtures.h"
+#include "AssetImportTask.h"
+#include "Asset/AssetImportData.h"
+#include "DObject/Package.h"
 #include "AssetForge/Builtins/TextureCubeFactory.h"
 #include "AssetForge/Builtins/VolumeTextureFactory.h"
 #include "DObject/DObjectArray.h"
@@ -848,14 +851,73 @@ TEST(FTextureDDSTests, HeaderSelectionKeeps2DAndDistinguishesCubeTailAlpha)
 	EXPECT_EQ(Cube->GetPixelFormat(), EPixelFormat::BC3_UNORM_SRGB);
 	ASSERT_TRUE(ReadTextureCubeFaces(Cube->GetSource()).IsValid());
 	auto* Factory = NewObject<DTextureCubeFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+	auto* Task = NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+	Task->Filename = "PositiveX.png";
+	Factory->ConfigureFaces({});
+	std::function<void()> Restore;
+	FFeedbackContext Feedback;
+	EXPECT_FALSE(Factory->ConfigureImportTask(*Task, Cube, &Feedback, Restore));
+
 	FReimportResult Result;
+	int Completions = 0;
+	auto Complete = [&](FReimportResult Done) { ++Completions; Result = std::move(Done); };
 	const std::array Files{File.generic_string()};
+	auto Metadata = Cube->GetAssetImportData()->GetState();
+	Metadata.SourceData.Sources.front().Hint.clear();
+	Cube->GetAssetImportData()->SetState(Metadata);
+	const auto Caps = Factory->GetReimportCapabilities(*Cube);
+	EXPECT_FALSE(Caps.bCanReimport);
+	EXPECT_TRUE(Caps.bCanReimportFromFile);
+	const auto Platform = Cube->GetPlatformDataShared();
+	Cube->GetPackage()->ClearDirty();
+	Factory->ReimportFromFiles(*Cube, {}, Complete);
+	EXPECT_EQ(Completions, 1);
+	EXPECT_EQ(Result.Status, EReimportResult::Failed);
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 28, 1, 1, 1, FByteBuffer(4, std::byte{255})));
+	Factory->ReimportFromFiles(*Cube, Files, Complete);
+	EXPECT_EQ(Completions, 2);
+	EXPECT_EQ(Result.Status, EReimportResult::Failed);
+	EXPECT_EQ(Cube->GetPlatformDataShared(), Platform);
+	EXPECT_EQ(Cube->GetAssetImportData()->GetState(), Metadata);
+	EXPECT_FALSE(Cube->GetPackage()->IsDirty());
+
 	ASSERT_TRUE(Testing::WriteTextureDDS(File, 28, 2, 2, 1, FByteBuffer(96, std::byte{255}), 1, 0, true));
-	Factory->ReimportFromFiles(*Cube, Files, [&](auto Completed) { Result = std::move(Completed); });
+	{
+		FScopedSlowTask Parent(1, "Reimport");
+		Parent.MakeDialog(true);
+		const auto Snapshot = Parent.GetSnapshot();
+		ASSERT_TRUE(Snapshot);
+		ASSERT_TRUE(FFeedbackContext::Get().RequestCancel(Snapshot->Id));
+		Factory->ReimportFromFiles(*Cube, Files, Complete);
+		EXPECT_EQ(Completions, 3);
+		EXPECT_TRUE(Result.Interrupted());
+	}
+	EXPECT_EQ(Cube->GetPlatformDataShared(), Platform);
+	EXPECT_EQ(Cube->GetAssetImportData()->GetState(), Metadata);
+	EXPECT_FALSE(Cube->GetPackage()->IsDirty());
+
+	int Notifications = 0;
+	const auto Handle = OnAssetPackagesChanged().AddLambda([&](const FPackagePath* Changed) {
+		if (!Changed || *Changed != CubePath) return;
+		++Notifications;
+		EXPECT_TRUE(Factory->GetReimportCapabilities(*Cube).bCanReimport);
+		EXPECT_EQ(Cube->GetSource().GetLayers().front().NumMips, 1u);
+		EXPECT_EQ(Cube->GetPixelFormat(), EPixelFormat::BC1_UNORM_SRGB);
+	});
+	Factory->ReimportFromFiles(*Cube, Files, Complete);
+	OnAssetPackagesChanged().Remove(Handle);
+	EXPECT_EQ(Notifications, 1);
+	EXPECT_EQ(Completions, 4);
 	ASSERT_TRUE(Result) << Result.Message;
 	EXPECT_TRUE(Cube->IsSRGB());
 	EXPECT_EQ(Cube->GetSource().GetLayers().front().NumMips, 1u);
 	EXPECT_EQ(Cube->GetNumMips(), 2u);
 	EXPECT_EQ(Cube->GetPixelFormat(), EPixelFormat::BC1_UNORM_SRGB);
+	ASSERT_TRUE(Factory->GetReimportCapabilities(*Cube).bCanReimport);
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 29, 2, 2, 2, Bytes, 1, 0, true));
+	Factory->Reimport(*Cube, Complete);
+	EXPECT_EQ(Completions, 5);
+	ASSERT_TRUE(Result) << Result.Message;
+	EXPECT_EQ(Cube->GetSource().GetTransparencyMask(), 32u);
 	EXPECT_TRUE(UnloadPackage(CubePath, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }

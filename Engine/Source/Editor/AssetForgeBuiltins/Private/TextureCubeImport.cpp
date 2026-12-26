@@ -1,12 +1,11 @@
 #include "AssetImportTask.h"
 #include "TextureDDSImport.h"
 #include "Misc/StringHelper.h"
-#include "Misc/PackageFilePath.h"
+#include "TextureSourceImport.h"
 #include "Texture/TextureCube.h"
 #include "AssetForge/Builtins/TextureCubeImport.h"
 #include "AssetForge/Builtins/TextureCubeFactory.h"
 #include "Asset/AssetImportData.h"
-
 #include "Asset/SourceHint.h"
 #include "Asset/Asset.h"
 #include "DObject/Package.h"
@@ -14,8 +13,6 @@
 #include "EncodedSourceSnapshot.h"
 #include "Image/ImageDecoder.h"
 #include "Misc/FileHelper.h"
-#include "Misc/Paths.h"
-#include "Misc/MountPaths.h"
 #include "Texture/TextureDerivedData.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
 
@@ -28,133 +25,89 @@ namespace Durin::AssetForge::Builtins
 			"PositiveX", "NegativeX", "PositiveY", "NegativeY", "PositiveZ", "NegativeZ"};
 		constexpr std::array<std::string_view, TextureCubeFaceCount> FaceRoles = {
 			"positive-x", "negative-x", "positive-y", "negative-y", "positive-z", "negative-z"};
+		constexpr std::array<std::string_view, 1> PanoramaRole{"panorama"};
+		constexpr std::array<std::string_view, 1> DDSRole{"dds"};
 		constexpr uint64 MaximumTextureCubeEncodedBytes = 256ull * 1024ull * 1024ull;
-		auto ResolveOwningPackagePhysicalPath(const DTextureCube& Texture,
-			std::filesystem::path& OutPath, std::string& OutError) -> bool
+
+		auto CubeRoles(ETextureCubeSourceLayout Layout, bool bDDS) -> std::span<const std::string_view>
 		{
-			if (!Texture.GetPackage())
-			{
-				OutError = "TextureCube source capture requires an owning package.";
-				return false;
-			}
-			const auto Resolved =
-				FMountPaths::ResolveAssetPath(Texture.GetPackage()->GetPackagePath(),
-					EMountPathExistence::AllowMissing);
-			if (!Resolved) { OutError = (Resolved ? std::string{} : ToString(Resolved.error())); return false; }
-			OutPath = PackageFiles::Destination(Resolved->PhysicalPath);
-			return true;
+			if (bDDS) return DDSRole;
+			if (Layout == ETextureCubeSourceLayout::EquirectangularPanorama) return PanoramaRole;
+			if (Layout == ETextureCubeSourceLayout::SixFaces) return FaceRoles;
+			return {};
 		}
 
-		struct FCapturedCubeSource
+		auto CubeRoles(const DTextureCube& Texture) -> std::span<const std::string_view>
 		{
-			std::string Filename;
-			ESourceHintBase HintBase =
-				ESourceHintBase::AssetRelative;
-			std::filesystem::path PhysicalPath;
-			FEncodedSourceSnapshot Snapshot;
-		};
-
-		auto CaptureCubeSource(const DTextureCube& Texture, std::string_view FilePath,
-			FCapturedCubeSource& OutSource, std::string& OutError) -> bool
-		{
-			std::filesystem::path OwningPackagePath;
-			if (!ResolveOwningPackagePhysicalPath(Texture, OwningPackagePath, OutError))
-				return false;
-			OutSource.PhysicalPath = std::filesystem::absolute(FilePath).lexically_normal();
-			if (!std::filesystem::is_regular_file(OutSource.PhysicalPath)) return false;
-			if (auto Hint = MakeSourceHint(OutSource.PhysicalPath.generic_string(), OwningPackagePath.generic_string()); !Hint)
-			{ OutError = FormatSourceHintError(Hint.error()); return false; }
-			else { OutSource.HintBase = Hint->Base; OutSource.Filename = std::move(Hint->Hint); }
-			auto Captured = CaptureEncodedSource(OutSource.Filename, OutSource.PhysicalPath,
-				MaximumTextureCubeEncodedBytes);
-			if (!Captured) { OutError = FormatEncodedSourceError(Captured.error()); return false; }
-			OutSource.Snapshot = std::move(*Captured);
-			OutError.clear();
-			return true;
+			return CubeRoles(Texture.GetSourceLayout(), GetSlicedDDSSource(Texture) != nullptr);
 		}
 
-		auto PublishCubeImportData(DTextureCube& Texture,
-			const std::span<const FCapturedCubeSource> Sources,
-			ETextureCubeSourceLayout Layout, std::string& OutError) -> bool
+		auto PanoramaSettingsFor(const DTextureCube& Texture) -> FTextureCubePanoramaImportSettings
 		{
-			FAssetImportDataState State;
-			for (size_t Index = 0; Index < Sources.size(); ++Index)
-			{
-				const auto& Source = Sources[Index];
-				State.SourceData.Sources.push_back({
-					.Role = Layout == ETextureCubeSourceLayout::EquirectangularPanorama
-						? "panorama" : std::string(FaceRoles[Index]),
-					.DisplayLabel = Source.PhysicalPath.filename().generic_string(),
-					.Hint = Source.Filename,
-					.HintBase = Source.HintBase,
-					.ContentHashLow = Source.Snapshot.ContentHash.HashLow,
-					.ContentHashHigh = Source.Snapshot.ContentHash.HashHigh,
-					.ByteCount = Source.Snapshot.FileSize});
-			}
-			auto* Data = Texture.GetAssetImportData();
-			if (!Data) Data = NewObject<DAssetImportData>(&Texture, "AssetImportData");
-			State.SourceData.Normalize();
-			if (const auto Validation = State.Validate(); !Validation)
-			{ OutError = FormatAssetImportDataError(Validation.error()); return false; }
-			if (!Data) { OutError = "Could not allocate asset import data."; return false; }
-			Data->SetState(std::move(State));
-			Texture.SetAssetImportData(*Data);
-			Texture.MarkPackageDirty();
-			return true;
+			return {Texture.GetPanoramaFaceDimension(), Texture.GetPanoramaExposureEV(), Texture.GetOutput()};
 		}
 
-		auto RebuildPanorama(DTextureCube& Texture, std::string_view FilePath,
-			const FTextureCubePanoramaImportSettings& Settings, std::string& OutError) -> bool
+		auto ImportImages(DTextureCube& Texture, ETextureCubeSourceLayout Layout,
+			std::optional<std::span<const std::string>> Files, const FTextureCubeImportSettings& Faces,
+			const FTextureCubePanoramaImportSettings& Panorama) -> std::expected<void, std::string>
 		{
-			FCapturedCubeSource Source;
-			if (!CaptureCubeSource(Texture, FilePath, Source, OutError)
-				|| !IsTextureCubePanoramaSourceExtension(
-					Source.PhysicalPath.extension().generic_string())) return false;
-			auto Panorama = TranslateTextureCubePanoramaSource(Source.Snapshot.GetBytes(),
-				Source.PhysicalPath.extension().generic_string(), Settings);
-			if (!Panorama)
-			{
-				OutError = std::format("TextureCube panorama decode failed: {}", Panorama.error());
-				return false;
-			}
-			auto Built = Texture.CachePlatformData({.Input = std::move(*Panorama)});
-			if (!Built)
-			{
-				OutError = FormatTextureBuildOperationError(Built.error());
-				return false;
-			}
-			return PublishCubeImportData(Texture, std::span(&Source, 1),
-				ETextureCubeSourceLayout::EquirectangularPanorama, OutError);
-		}
+			const auto Roles = CubeRoles(Layout, false);
+			if (Roles.empty() || (Files && Files->size() != Roles.size()))
+				return std::unexpected("TextureCube reimport sources do not match its source layout.");
+			auto Base = TexturePackageFilename(*Texture.GetPackage());
+			if (!Base) return std::unexpected(Base.error());
 
-		auto RebuildFaces(DTextureCube& Texture,
-			const std::array<std::string, TextureCubeFaceCount>& FaceFiles,
-			const FTextureCubeImportSettings& Settings, std::string& OutError) -> bool
-		{
-			std::array<FCapturedCubeSource, TextureCubeFaceCount> Sources;
-			std::array<FByteView, TextureCubeFaceCount> Encoded;
-			for (size_t Index = 0; Index < TextureCubeFaceCount; ++Index)
+			FAssetImportDataState Import;
+			const auto* Data = Texture.GetAssetImportData();
+			std::array<FEncodedSourceSnapshot, TextureCubeFaceCount> Sources;
+			std::array<FByteView, TextureCubeFaceCount> Encoded{};
+			for (size_t Index = 0; Index < Roles.size(); ++Index)
 			{
-				if (!CaptureCubeSource(Texture, FaceFiles[Index], Sources[Index], OutError)
-					|| !IsTextureCubeFaceSourceExtension(
-						Sources[Index].PhysicalPath.extension().generic_string()))
+				std::string Filename;
+				if (Files) Filename = (*Files)[Index];
+				else
 				{
-					if (OutError.empty()) OutError = std::format(
-						"{} TextureCube face source is unsupported.", FaceNames[Index]);
-					return false;
+					const auto* Stored = Data ? Data->GetSourceData().FindByRole(Roles[Index]) : nullptr;
+					if (!Stored || Stored->Hint.empty()) return std::unexpected("TextureCube source import data is incomplete.");
+					auto Path = ResolveSourceHint(Stored->HintBase, Stored->Hint, *Base);
+					if (!Path) return std::unexpected(FormatSourceHintError(Path.error()));
+					Filename = Path->generic_string();
 				}
-				Encoded[Index] = Sources[Index].Snapshot.GetBytes();
+				if (Layout == ETextureCubeSourceLayout::SixFaces &&
+					!IsTextureCubeFaceSourceExtension(std::filesystem::path(Filename).extension().generic_string()))
+					return std::unexpected(std::format("{} TextureCube face source is unsupported.", FaceNames[Index]));
+				auto Source = CaptureTextureSource(*Base, Filename, Roles[Index], MaximumTextureCubeEncodedBytes, Import);
+				if (!Source) return std::unexpected(std::move(Source.error()));
+				Sources[Index] = std::move(*Source);
+				Encoded[Index] = Sources[Index].GetBytes();
 			}
-			FTextureCubeFaceImages SourceData;
-			if (!TranslateTextureCubeFaceSources(Encoded, SourceData, OutError))
-				return false;
-			auto Built = Texture.CachePlatformData({.Input = FTextureCubeFacesBuildInput{std::cref(SourceData), Settings}});
-			if (!Built)
+
+			Import.SourceData.Normalize();
+			if (auto Valid = Import.Validate(); !Valid) return std::unexpected(FormatAssetImportDataError(Valid.error()));
+			if (Layout == ETextureCubeSourceLayout::EquirectangularPanorama)
 			{
-				OutError = FormatTextureBuildOperationError(Built.error());
-				return false;
+				auto Input = TranslateTextureCubePanoramaSource(Encoded.front(),
+					Sources.front().PhysicalPath.extension().generic_string(), Panorama);
+				if (!Input) return std::unexpected(std::format("TextureCube panorama decode failed: {}", Input.error()));
+				return CommitCubeImport(Texture, {.Input = std::move(*Input)}, std::move(Import));
 			}
-			return PublishCubeImportData(Texture, Sources, ETextureCubeSourceLayout::SixFaces, OutError);
+
+			FTextureCubeFaceImages Images;
+			std::string Error;
+			if (!TranslateTextureCubeFaceSources(Encoded, Images, Error)) return std::unexpected(std::move(Error));
+			return CommitCubeImport(Texture, {.Input = FTextureCubeFacesBuildInput{std::cref(Images), Faces}}, std::move(Import));
+		}
+
+		auto ReimportCube(DObject& Object, std::optional<std::span<const std::string>> Files) -> FReimportResult
+		{
+			auto* Texture = Cast<DTextureCube>(&Object);
+			if (!Texture || !Texture->GetPackage())
+				return {EReimportResult::Failed, "Only packaged TextureCube assets can be reimported."};
+			if (const auto* DDS = GetSlicedDDSSource(*Texture)) return ReimportSlicedDDS(*Texture, *DDS, Files);
+			auto Result = ImportImages(*Texture, Texture->GetSourceLayout(), Files,
+				{Texture->IsSRGB()}, PanoramaSettingsFor(*Texture));
+			if (!Result) return {EReimportResult::Failed, std::move(Result.error())};
+			return {EReimportResult::Succeeded};
 		}
 
 		auto ValidateCube(const FTextureCubeBuildRequest& Request) -> FTextureCubeImportValidation
@@ -204,7 +157,8 @@ namespace Durin::AssetForge::Builtins
 		{
 			const auto* Texture = Cast<DTextureCube>(Existing);
 			const bool DDS = IsDDSFile(Task.Filename);
-			if (DDS != (GetSlicedDDSSource(*Texture) != nullptr) || (!DDS && SourceLayout != Texture->GetSourceLayout()))
+			const auto Requested = CubeRoles(SourceLayout, DDS);
+			if (!Texture || Requested.empty() || !std::ranges::equal(Requested, CubeRoles(*Texture)))
 			{
 				(Warn ? *Warn : FFeedbackContext::Get()).Error("Retaining cube import settings requires the same source layout.");
 				return false;
@@ -216,7 +170,7 @@ namespace Durin::AssetForge::Builtins
 			};
 			if (DDS) DDSOverride = Texture->IsSRGB();
 			FaceSettings.bSRGB = Texture->IsSRGB();
-			PanoramaSettings = {Texture->GetPanoramaFaceDimension(), Texture->GetPanoramaExposureEV(), Texture->GetOutput()};
+			PanoramaSettings = PanoramaSettingsFor(*Texture);
 		}
 		return true;
 	}
@@ -228,17 +182,16 @@ namespace Durin::AssetForge::Builtins
 		EObjectFlags Flags,
 		std::string_view Filename,
 		std::string_view Parms,
-			FFeedbackContext* Warn, bool& bOutOperationCanceled) -> DObject*
+		FFeedbackContext* Warn, bool& bOutOperationCanceled) -> DObject*
 	{
-		FFactoryDiagnostics DiagnosticStorage(Warn);
-		auto* Diagnostics = &DiagnosticStorage;
+		FFactoryDiagnostics Diagnostics(Warn);
 		bOutOperationCanceled = false;
 		auto Failed = [&](std::string Message) -> DObject* {
-			if (Diagnostics) Diagnostics->Report(Message);
+			Diagnostics.Report(Message);
 			return nullptr;
 		};
 		auto Reject = [&](EFactoryError Code, std::string_view SourceRole = {}) -> DObject* {
-			if (Diagnostics) Diagnostics->ReportFailure({
+			Diagnostics.ReportFailure({
 				.Code = Code,
 				.ExpectedClass = DTextureCube::StaticClass()->GetName(),
 				.RequestedClass = InClass ? InClass->GetName() : std::string{},
@@ -260,29 +213,25 @@ namespace Durin::AssetForge::Builtins
 		auto* Texture = NewObject<DTextureCube>(InClass, Package, InName, Flags);
 		if (!Texture) return Reject(EFactoryError::ObjectCreation);
 
-		std::string Error;
+		const std::string PanoramaFile(Filename);
+		std::span<const std::string> Files;
 		if (SourceLayout == ETextureCubeSourceLayout::SixFaces)
 		{
 			for (size_t Index = 0; Index < FaceFiles.size(); ++Index)
 				if (FaceFiles[Index].empty())
 					return Reject(EFactoryError::SourceRoleMissing, FaceNames[Index]);
-			if (!RebuildFaces(*Texture, FaceFiles, FaceSettings, Error))
-				return Failed(std::move(Error));
-			return Texture;
+			Files = FaceFiles;
 		}
-		if (SourceLayout != ETextureCubeSourceLayout::EquirectangularPanorama)
-			return Reject(EFactoryError::SourceLayout);
-		const std::filesystem::path Input =
-			std::filesystem::absolute(Filename).lexically_normal();
-		if (!std::filesystem::is_regular_file(Input))
-			return Reject(EFactoryError::SourceMissing);
-		if (!IsTextureCubePanoramaSourceExtension(
-				Input.extension().generic_string()))
-			return Reject(EFactoryError::SourceFormat);
-		if (!RebuildPanorama(
-			*Texture, Input.generic_string(), PanoramaSettings, Error))
-			return Failed(std::move(Error));
-		return Texture;
+		else if (SourceLayout == ETextureCubeSourceLayout::EquirectangularPanorama)
+		{
+			if (!std::filesystem::is_regular_file(PanoramaFile)) return Reject(EFactoryError::SourceMissing);
+			if (!IsTextureCubePanoramaSourceExtension(std::filesystem::path(Filename).extension().generic_string()))
+				return Reject(EFactoryError::SourceFormat);
+			Files = std::span(&PanoramaFile, 1);
+		}
+		else return Reject(EFactoryError::SourceLayout);
+		auto Imported = ImportImages(*Texture, SourceLayout, Files, FaceSettings, PanoramaSettings);
+		return Imported ? Texture : Failed(std::move(Imported.error()));
 	}
 
 	auto DTextureCubeFactory::QueryReimportActions(std::string_view AssetClassName) const
@@ -312,126 +261,29 @@ namespace Durin::AssetForge::Builtins
 		const DObject& Object) const -> FReimportCapabilities
 	{
 		const auto* Texture = Cast<DTextureCube>(&Object);
-		if (Texture && Texture->GetPackage())
-			if (const auto* DDS = GetSlicedDDSSource(*Texture))
-				return {.bCanReimport = !DDS->Hint.empty(), .bCanReimportFromFile = true};
 		if (!Texture || !Texture->GetPackage())
 			return {.Diagnostic = "Only packaged TextureCube assets can be reimported."};
-		const DAssetImportData* Data = Texture->GetAssetImportData();
-		bool bHasSource = false;
-		if (Data && Texture->GetSourceLayout()
-			== ETextureCubeSourceLayout::EquirectangularPanorama)
-		{
-			const FSourceFile* Source = Data->GetSourceData().FindByRole("panorama");
-			bHasSource = Source && !Source->Hint.empty();
-		}
-		else if (Data && Texture->GetSourceLayout() == ETextureCubeSourceLayout::SixFaces)
-		{
-			bHasSource = std::ranges::all_of(FaceRoles, [&](std::string_view Role) {
-				const FSourceFile* Source = Data->GetSourceData().FindByRole(Role);
-				return Source && !Source->Hint.empty();
-			});
-		}
+		const auto* Data = Texture->GetAssetImportData();
+		const auto Roles = CubeRoles(*Texture);
+		const bool bHasSource = Data && !Roles.empty() && std::ranges::all_of(Roles, [&](std::string_view Role) {
+			const auto* Source = Data->GetSourceData().FindByRole(Role);
+			return Source && !Source->Hint.empty();
+		});
 		return {.bCanReimport = bHasSource, .bCanReimportFromFile = true,
-			.Diagnostic = bHasSource ? std::string{}
-				: "TextureCube source import data is incomplete."};
+			.Diagnostic = bHasSource ? std::string{} : "TextureCube source import data is incomplete."};
 	}
 
-	auto DTextureCubeFactory::Reimport(
-		DObject& Object, FReimportCompletion Completion) const -> void
+	auto DTextureCubeFactory::Reimport(DObject& Object, FReimportCompletion Completion) const -> void
 	{
-		auto* Texture = Cast<DTextureCube>(&Object);
-		if (Texture && GetSlicedDDSSource(*Texture))
-		{
-			auto Result = ReimportSlicedDDS(*Texture);
-			if (Completion) Completion(std::move(Result));
-			return;
-		}
-		std::string Error;
-		bool bSucceeded = false;
-		if (Texture && Texture->GetSourceLayout()
-			== ETextureCubeSourceLayout::EquirectangularPanorama)
-		{
-			std::filesystem::path OwningPackagePath;
-			const DAssetImportData* Data = Texture->GetAssetImportData();
-			const FSourceFile* Source = Data
-				? Data->GetSourceData().FindByRole("panorama") : nullptr;
-			std::string SourcePath;
-			if (Source && ResolveOwningPackagePhysicalPath(*Texture, OwningPackagePath, Error))
-			{
-				auto Resolved = ResolveSourceHint(Source->HintBase, Source->Hint, OwningPackagePath.generic_string());
-				if (Resolved) { SourcePath = Resolved->generic_string(); }
-				if (!Resolved) Error = FormatSourceHintError(Resolved.error());
-				else bSucceeded = RebuildPanorama(*Texture, SourcePath,
-					{.FaceDimension = Texture->GetPanoramaFaceDimension(),
-						.ExposureEV = Texture->GetPanoramaExposureEV(), .Output = Texture->GetOutput()}, Error);
-			}
-		}
-		else if (Texture && Texture->GetSourceLayout() == ETextureCubeSourceLayout::SixFaces)
-		{
-			std::filesystem::path OwningPackagePath;
-			std::array<std::string, TextureCubeFaceCount> Sources;
-			const DAssetImportData* Data = Texture->GetAssetImportData();
-			bSucceeded = ResolveOwningPackagePhysicalPath(*Texture, OwningPackagePath, Error);
-			for (size_t Index = 0; bSucceeded && Index < Sources.size(); ++Index)
-			{
-				const FSourceFile* Source = Data
-					? Data->GetSourceData().FindByRole(FaceRoles[Index]) : nullptr;
-				bSucceeded = Source != nullptr;
-				if (Source)
-				{
-					auto Resolved = ResolveSourceHint(Source->HintBase, Source->Hint, OwningPackagePath.generic_string());
-					bSucceeded = Resolved.has_value();
-					if (Resolved) Sources[Index] = Resolved->generic_string();
-					else Error = FormatSourceHintError(Resolved.error());
-				}
-			}
-			if (bSucceeded) bSucceeded = RebuildFaces(
-				*Texture, Sources, {.bSRGB = Texture->IsSRGB()}, Error);
-		}
-		if (!bSucceeded && Error.empty()) Error = "TextureCube source import data is incomplete.";
-		if (Completion) Completion(bSucceeded
-			? FReimportResult{EReimportResult::Succeeded, {}}
-			: FReimportResult{EReimportResult::Failed, std::move(Error)});
+		auto Result = ReimportCube(Object, std::nullopt);
+		if (Completion) Completion(std::move(Result));
 	}
 
 	auto DTextureCubeFactory::ReimportFromFiles(DObject& Object,
-		std::span<const std::string> Filenames, FReimportCompletion Completion) const
-		-> void
+		std::span<const std::string> Filenames, FReimportCompletion Completion) const -> void
 	{
-		auto* Texture = Cast<DTextureCube>(&Object);
-		if (Texture && GetSlicedDDSSource(*Texture))
-		{
-			auto Result = ReimportSlicedDDS(*Texture, Filenames);
-			if (Completion) Completion(std::move(Result));
-			return;
-		}
-		std::string Error;
-		bool bSucceeded = false;
-		if (Texture && Texture->GetSourceLayout()
-			== ETextureCubeSourceLayout::EquirectangularPanorama
-			&& Filenames.size() == 1 && !Filenames.front().empty())
-		{
-			const std::filesystem::path Requested =
-				std::filesystem::absolute(Filenames.front()).lexically_normal();
-			bSucceeded = RebuildPanorama(*Texture, Requested.generic_string(),
-				{.FaceDimension = Texture->GetPanoramaFaceDimension(),
-					.ExposureEV = Texture->GetPanoramaExposureEV(), .Output = Texture->GetOutput()}, Error);
-		}
-		else if (Texture && Texture->GetSourceLayout() == ETextureCubeSourceLayout::SixFaces
-			&& Filenames.size() == TextureCubeFaceCount)
-		{
-			std::array<std::string, TextureCubeFaceCount> Sources;
-			for (size_t Index = 0; Index < Sources.size(); ++Index)
-				Sources[Index] = std::filesystem::absolute(Filenames[Index])
-					.lexically_normal().generic_string();
-			bSucceeded = RebuildFaces(
-				*Texture, Sources, {.bSRGB = Texture->IsSRGB()}, Error);
-		}
-		else Error = "TextureCube reimport sources do not match its source layout.";
-		if (Completion) Completion(bSucceeded
-			? FReimportResult{EReimportResult::Succeeded, {}}
-			: FReimportResult{EReimportResult::Failed, std::move(Error)});
+		auto Result = ReimportCube(Object, Filenames);
+		if (Completion) Completion(std::move(Result));
 	}
 
 	auto IsTextureCubeFaceSourceExtension(std::string_view Extension) -> bool

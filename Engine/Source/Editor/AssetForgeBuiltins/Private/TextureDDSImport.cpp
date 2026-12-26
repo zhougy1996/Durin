@@ -1,4 +1,5 @@
 #include "TextureDDSImport.h"
+#include "TextureSourceImport.h"
 
 #include "Asset/SourceHint.h"
 #include "Texture/TextureCubeBuild.h"
@@ -6,8 +7,6 @@
 #include "DObject/DObjectGlobals.h"
 #include "DObject/Package.h"
 #include "EncodedSourceSnapshot.h"
-#include "Misc/MountPaths.h"
-#include "Misc/PackageFilePath.h"
 #include "Misc/ScopedSlowTask.h"
 #include "Misc/StringHelper.h"
 #include "Texture/TextureDerivedData.h"
@@ -28,13 +27,6 @@ namespace Durin::AssetForge::Builtins
 			case Image::ERawImageFormat::RGBA16F: return EVolumeTextureFormat::RGBA16_FLOAT;
 			default: return {};
 			}
-		}
-
-		auto PackageFilename(const DPackage& Package) -> std::expected<std::string, std::string>
-		{
-			auto Path = FMountPaths::ResolveAssetPath(Package.GetPackagePath(), EMountPathExistence::AllowMissing);
-			if (!Path) return std::unexpected("DDS owning package path could not be resolved.");
-			return PackageFiles::Destination(Path->PhysicalPath).generic_string();
 		}
 	}
 
@@ -79,25 +71,15 @@ namespace Durin::AssetForge::Builtins
 		bool bSRGB = false;
 	};
 
-	static auto PrepareSlicedDDS(const DPackage& Package, std::string_view Filename, EDDSDimension Dimension)
+	static auto PrepareSlicedDDS(std::string_view Base, std::string_view Filename, EDDSDimension Dimension)
 		-> std::expected<FPreparedSlicedDDS, std::string>
 	{
 		if (!IsDDSFile(Filename)) return std::unexpected("Expected one DDS source file.");
-		std::error_code Error;
-		const auto Path = std::filesystem::absolute(Filename, Error).lexically_normal();
-		if (Error) return std::unexpected(Error.message());
-		auto Base = PackageFilename(Package);
-		if (!Base) return std::unexpected(Base.error());
-		auto Hint = MakeSourceHint(Path.generic_string(), *Base);
-		if (!Hint) return std::unexpected(FormatSourceHintError(Hint.error()));
-		auto Snapshot = CaptureEncodedSource(Path.generic_string(), Path, MaximumTextureSourceBytes);
-		if (!Snapshot) return std::unexpected(FormatEncodedSourceError(Snapshot.error()));
+		FPreparedSlicedDDS Result;
+		auto Snapshot = CaptureTextureSource(Base, Filename, "dds", MaximumTextureSourceBytes, Result.Import);
+		if (!Snapshot) return std::unexpected(std::move(Snapshot.error()));
 		auto DDS = DecodeSlicedDDS(*Snapshot, Dimension);
 		if (!DDS) return std::unexpected(std::move(DDS.error()));
-		FPreparedSlicedDDS Result;
-		Result.Import.SourceData.Sources.push_back({.Role = "dds", .DisplayLabel = Path.filename().generic_string(),
-			.Hint = std::move(Hint->Hint), .HintBase = Hint->Base, .ContentHashLow = Snapshot->ContentHash.HashLow,
-			.ContentHashHigh = Snapshot->ContentHash.HashHigh, .ByteCount = Snapshot->FileSize});
 		Result.Import.SourceData.Normalize();
 		if (auto Valid = Result.Import.Validate(); !Valid) return std::unexpected(FormatAssetImportDataError(Valid.error()));
 
@@ -136,15 +118,14 @@ namespace Durin::AssetForge::Builtins
 
 	static auto CommitSlicedDDS(DTexture& Texture, FPreparedSlicedDDS Prepared) -> std::expected<void, std::string>
 	{
+		if (const auto* Faces = std::get_if<FTextureCubeFaceImages>(&Prepared.Pixels))
+			return CommitCubeImport(*Cast<DTextureCube>(&Texture),
+				{.Input = FTextureCubeFacesBuildInput{std::cref(*Faces), {Prepared.bSRGB}}}, std::move(Prepared.Import));
+
 		auto* Data = Texture.GetAssetImportData();
 		if (!Data) Data = NewObject<DAssetImportData>(&Texture, "AssetImportData");
 		if (!Data) return std::unexpected("Could not allocate DDS import metadata.");
-		std::expected<void, FTextureBuildOperationError> Built;
-		if (const auto* Faces = std::get_if<FTextureCubeFaceImages>(&Prepared.Pixels))
-			Built = Cast<DTextureCube>(&Texture)->CachePlatformData(FTextureCubeBuildRequest{
-				.Input = FTextureCubeFacesBuildInput{std::cref(*Faces), {Prepared.bSRGB}}});
-		else
-			Built = Cast<DVolumeTexture>(&Texture)->CachePlatformData(std::get<FVolumeTextureBuildRequest>(Prepared.Pixels));
+		auto Built = Cast<DVolumeTexture>(&Texture)->CachePlatformData(std::get<FVolumeTextureBuildRequest>(Prepared.Pixels));
 		if (!Built) return std::unexpected(FormatTextureBuildOperationError(Built.error()));
 		Data->SetState(std::move(Prepared.Import));
 		Texture.SetAssetImportData(*Data);
@@ -160,7 +141,9 @@ namespace Durin::AssetForge::Builtins
 		if (Canceled) return nullptr;
 		const bool Cube = Class == DTextureCube::StaticClass();
 		if (!Cube && Class != DVolumeTexture::StaticClass()) return std::unexpected("Invalid sliced texture class.");
-		auto Prepared = PrepareSlicedDDS(Package, Filename, Cube ? EDDSDimension::Cube : EDDSDimension::Volume);
+		auto Base = TexturePackageFilename(Package);
+		if (!Base) return std::unexpected(Base.error());
+		auto Prepared = PrepareSlicedDDS(*Base, Filename, Cube ? EDDSDimension::Cube : EDDSDimension::Volume);
 		Canceled = Task.ShouldCancel();
 		if (Canceled) return nullptr;
 		if (!Prepared) return std::unexpected(std::move(Prepared.error()));
@@ -178,25 +161,25 @@ namespace Durin::AssetForge::Builtins
 		return Data ? Data->GetSourceData().FindByRole("dds") : nullptr;
 	}
 
-	auto ReimportSlicedDDS(DTexture& Texture, std::optional<std::span<const std::string>> Files) -> FReimportResult
+	auto ReimportSlicedDDS(DTexture& Texture, const FSourceFile& Source,
+		std::optional<std::span<const std::string>> Files) -> FReimportResult
 	{
 		FScopedSlowTask Task(0, "Reimport DDS");
 		if (Task.ShouldCancel()) return {EReimportResult::Canceled};
-		const auto* Source = GetSlicedDDSSource(Texture);
-		if (!Texture.GetPackage() || !Source || (Files && Files->size() != 1))
+		if (!Texture.GetPackage() || (Files && Files->size() != 1))
 			return {EReimportResult::Failed, "DDS reimport requires a packaged texture and one source."};
+		const auto Base = TexturePackageFilename(*Texture.GetPackage());
+		if (!Base) return {EReimportResult::Failed, Base.error()};
 		std::string Filename;
 		if (Files) Filename = Files->front();
 		else
 		{
-			const auto Base = PackageFilename(*Texture.GetPackage());
-			if (!Base) return {EReimportResult::Failed, Base.error()};
-			auto Path = ResolveSourceHint(Source->HintBase, Source->Hint, *Base);
+			auto Path = ResolveSourceHint(Source.HintBase, Source.Hint, *Base);
 			if (!Path) return {EReimportResult::Failed, FormatSourceHintError(Path.error())};
 			Filename = Path->generic_string();
 		}
 		auto* Cube = Cast<DTextureCube>(&Texture);
-		auto Prepared = PrepareSlicedDDS(*Texture.GetPackage(), Filename, Cube ? EDDSDimension::Cube : EDDSDimension::Volume);
+		auto Prepared = PrepareSlicedDDS(*Base, Filename, Cube ? EDDSDimension::Cube : EDDSDimension::Volume);
 		if (Task.ShouldCancel()) return {EReimportResult::Canceled};
 		if (!Prepared) return {EReimportResult::Failed, std::move(Prepared.error())};
 		if (Cube) Prepared->bSRGB = Cube->IsSRGB();

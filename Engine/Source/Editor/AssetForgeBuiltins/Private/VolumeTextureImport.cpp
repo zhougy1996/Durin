@@ -546,9 +546,9 @@ namespace Durin::AssetForge::Builtins
 		DObject& Object, FReimportCompletion Completion) const -> void
 	{
 		auto* Texture = Cast<DVolumeTexture>(&Object);
-		if (Texture && GetSlicedDDSSource(*Texture))
+		if (const auto* DDS = Texture ? GetSlicedDDSSource(*Texture) : nullptr)
 		{
-			auto Result = ReimportSlicedDDS(*Texture);
+			auto Result = ReimportSlicedDDS(*Texture, *DDS);
 			if (Completion) Completion(std::move(Result));
 			return;
 		}
@@ -576,9 +576,9 @@ namespace Durin::AssetForge::Builtins
 		-> void
 	{
 		auto* Texture = Cast<DVolumeTexture>(&Object);
-		if (Texture && GetSlicedDDSSource(*Texture))
+		if (const auto* DDS = Texture ? GetSlicedDDSSource(*Texture) : nullptr)
 		{
-			auto Result = ReimportSlicedDDS(*Texture, Filenames);
+			auto Result = ReimportSlicedDDS(*Texture, *DDS, Filenames);
 			if (Completion) Completion(std::move(Result));
 			return;
 		}

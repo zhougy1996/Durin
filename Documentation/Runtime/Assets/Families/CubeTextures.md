@@ -4,17 +4,16 @@ Summary: Define cube-texture assets, source capture, platform payloads, upload, 
 
 Modules: Engine, AssetForgeBuiltins, TextureCompressor, Renderer, RHI
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-26
 
 This document defines the coordinate, face-order, and source-image orientation
 contract shared by cube-texture import, the RHI, VulkanRHI, and sky rendering.
 
 Runtime Engine owns reflected source provenance, TextureCube runtime/platform
 values, serialization, editor-only DDC orchestration, Cooked loading, detached result application, and render
-resources. `AssetForge/Builtins/TextureCubeImport.h` owns validation,
-format admission, typed source translation, direct import/reimport, package
-save, and failure handling. One immutable source capture supplies the
-bytes, hash, size, path, and fingerprint used by each operation. TextureCompressor
+resources. AssetForgeBuiltins owns format admission, source translation,
+direct import and reimport. The caller handles any subsequent package save.
+One immutable source capture supplies the bytes, hash, size, path, and fingerprint used by each operation. TextureCompressor
 owns source-independent face/panorama recipes and recipe versions behind
 `ITextureCompressorModule`. Engine owns typed request variants, canonical
 decoded values, DDC keys and Get/Put policy, derived-only result validation,
@@ -155,8 +154,18 @@ must not be inferred from nonempty source strings. Only the active layout owns
 source files; inactive-layout strings never participate in rebuild, move, or
 delete.
 
-Six-face imports retain one normalized, explicitly based physical source hint
-for each canonical face role; panorama imports retain one panorama hint.
+Six separate images retain one physical source hint per canonical face role.
+A [single DDS](#single-file-dds-import) uses the same layout with one `dds`
+role. Panoramas retain one `panorama` hint. Stored-path reimport requires
+all active hints. Explicit replacement can supply paths when hints are
+missing. Legacy cubes without import records use their layout to determine
+the required image files.
+
+The importer validates the source record and secures its destination before
+building. It defers the package dirty notification until the successful build
+and matching provenance are both installed. Failed replacement leaves the
+prior data and dirty state intact. Saving is a separate operation.
+
 Provenance stores exact XXH3-128 encoded-source hashes. Generic Source identity
 covers decoded pixels and interpretation; projection version 3 is part of build
 identity. Import never copies, moves, or deletes source art, and

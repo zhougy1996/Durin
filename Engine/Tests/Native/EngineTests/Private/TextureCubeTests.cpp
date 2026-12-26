@@ -12,6 +12,7 @@
 #include "Asset/AssetCook.h"
 #include "Import/EditorReimportHandler.h"
 #include "Asset/SourceHint.h"
+#include "Asset/AssetImportData.h"
 #include "AssetForge/Builtins/TextureCubeImport.h"
 #include "AssetForge/Builtins/TextureCubeFactory.h"
 #include "Texture/TextureCubeFactoryTestSupport.h"
@@ -406,11 +407,23 @@ TEST(FTextureCubeTests, ReimportsSixFacesTransactionally)
 	WriteSolidTga(Transparent, 128, 128, 128);
 	Faces[static_cast<size_t>(Durin::ETextureCubeFace::NegativeZ)] =
 		Transparent.generic_string();
+	// Legacy six-face assets can recover missing source roles via explicit files.
+	Texture->GetAssetImportData()->SetState({});
+	auto* Factory = Durin::NewObject<Durin::AssetForge::Builtins::DTextureCubeFactory>(
+		Durin::GetTransientPackage(), Durin::NAME_None, Durin::EObjectFlags::Transient);
+	const auto Caps = Factory->GetReimportCapabilities(*Texture);
+	EXPECT_FALSE(Caps.bCanReimport);
+	EXPECT_TRUE(Caps.bCanReimportFromFile);
 	Durin::FReimportResult Reimported;
+	const auto Handle = Durin::OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath* Changed) {
+		if (Changed && *Changed == Texture->GetPackage()->GetPackagePathIdentity() && Texture->GetPackage()->IsDirty())
+			EXPECT_FALSE(GetSourceHint(*Texture, FaceRoles[5]).empty());
+	});
 	Durin::FReimportManager::ReimportFromFiles(*Texture, Faces, {},
 		[&](Durin::FReimportResult ResultValue) {
 			Reimported = std::move(ResultValue);
 		});
+	Durin::OnAssetPackagesChanged().Remove(Handle);
 	ASSERT_TRUE(Reimported) << Reimported.Message;
 	ASSERT_TRUE(Reimported.SaveResult);
 	EXPECT_TRUE(*Reimported.SaveResult);
@@ -436,21 +449,26 @@ TEST(FTextureCubeTests, ReimportsSixFacesTransactionally)
 	const Durin::FXxHash128 ValidSourceId =
 		Texture->GetSource().GetBulkData().GetPayloadId();
 	const auto ValidPlatformDataIdentity = Texture->GetPlatformDataShared();
-	const std::filesystem::path Corrupt =
-		Durin::Testing::GetTestWorkDirectory() / "ReimportFaceCorrupt.png";
+	const auto ValidMetadata = Texture->GetAssetImportData()->GetState();
+	ASSERT_FALSE(Texture->GetPackage()->IsDirty());
+	const auto Corrupt = Durin::Testing::GetTestWorkDirectory() / "ReimportFaceCorrupt.png";
 	{
 		std::ofstream Stream(Corrupt, std::ios::binary | std::ios::trunc);
 		Stream << "not an image";
 	}
-	Faces[static_cast<size_t>(Durin::ETextureCubeFace::PositiveY)] =
-		Corrupt.generic_string();
-	Durin::FReimportManager::ReimportFromFiles(*Texture, Faces, {},
-		[&](Durin::FReimportResult ResultValue) {
-			Reimported = std::move(ResultValue);
-		});
-	EXPECT_EQ(Reimported.Status, Durin::EReimportResult::Failed);
-	EXPECT_EQ(Texture->GetSource().GetBulkData().GetPayloadId(), ValidSourceId);
-	EXPECT_EQ(Texture->GetPlatformDataShared(), ValidPlatformDataIdentity);
+	const auto Mismatched = Durin::Testing::GetTestWorkDirectory() / "ReimportFaceMismatch.tga";
+	WriteSolidTga(Mismatched, 4, 4);
+	for (const auto& Replacement : {Corrupt, Mismatched})
+	{
+		Faces[static_cast<size_t>(Durin::ETextureCubeFace::PositiveY)] = Replacement.generic_string();
+		Durin::FReimportManager::ReimportFromFiles(*Texture, Faces, {},
+			[&](Durin::FReimportResult Completed) { Reimported = std::move(Completed); });
+		EXPECT_EQ(Reimported.Status, Durin::EReimportResult::Failed);
+		EXPECT_EQ(Texture->GetAssetImportData()->GetState(), ValidMetadata);
+		EXPECT_FALSE(Texture->GetPackage()->IsDirty());
+		EXPECT_EQ(Texture->GetSource().GetBulkData().GetPayloadId(), ValidSourceId);
+		EXPECT_EQ(Texture->GetPlatformDataShared(), ValidPlatformDataIdentity);
+	}
 	EXPECT_TRUE(Texture->IsSRGB());
 	EXPECT_EQ(Texture->GetPixelFormat(), Durin::EPixelFormat::BC3_UNORM_SRGB);
 }

@@ -16,5 +16,6 @@ namespace Durin::AssetForge::Builtins
 		std::string_view Filename, FFeedbackContext& Feedback, bool& Canceled,
 		std::optional<bool> SRGBOverride = {}) -> std::expected<DObject*, std::string>;
 	auto GetSlicedDDSSource(const DTexture& Texture) -> const FSourceFile*;
-	auto ReimportSlicedDDS(DTexture& Texture, std::optional<std::span<const std::string>> Files = {}) -> FReimportResult;
+	auto ReimportSlicedDDS(DTexture& Texture, const FSourceFile& Source,
+		std::optional<std::span<const std::string>> Files = {}) -> FReimportResult;
 }
