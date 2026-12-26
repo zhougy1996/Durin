@@ -46,8 +46,6 @@ REQUIRED_CONTEXT_KEYS = {
     "DirectoryError",
     "ContextError",
     "DumpError",
-    "AccessViolationOperation",
-    "AccessViolationAddress",
 }
 
 
@@ -96,7 +94,10 @@ def parse_crash_context(path: Path) -> tuple[dict[str, str], str]:
         key, value = line.split("=", 1)
         if key and key not in values:
             values[key] = value
-    missing = sorted(REQUIRED_CONTEXT_KEYS - values.keys())
+    required = REQUIRED_CONTEXT_KEYS
+    if values.get("ReasonKind") != "POSIXSignal":
+        required = required | {"AccessViolationOperation", "AccessViolationAddress"}
+    missing = sorted(required - values.keys())
     diagnostics: list[str] = []
     if missing:
         diagnostics.append("missing required keys: " + ", ".join(missing))

@@ -25,7 +25,7 @@ EXC_BAD_ACCESS top frames to MacOSProcessCrashHandlerTests.cpp:57 on the
 main queue and DurinFaultWorker respectively. Abort resolved to line 68
 and terminate to the handler. Receipts in `Build/CrashProbe`. Stage 1 on `07098c91d` with the backend split passed 13 portable
 crash diagnostics tests, including CDB regression and a POSIX context
-without a dump. Next: Stage 2.
+without a dump. Stage 2 on `33a276c9c` plus incident changes passed 22 portable tests and matched all four retained Stage 0 PIDs using the standalone CLI. Next: Stage 3.
 
 ## Goal
 
@@ -56,11 +56,11 @@ under Build and record the revision, configuration and limitations here.
 
 ### Stage 2: Correlate Apple incident reports
 
-- [ ] Parse modern IPS metadata and payload, validate thread and image
+- [x] Parse modern IPS metadata and payload, validate thread and image
   references, match PID, normalized executable and UTC capture window.
   Reject conflicting identities and ambiguous matches. Support explicit
   reports, retained copies and bounded retry without modifying originals.
-- [ ] Cover malformed, delayed, absent and consecutive incidents with fixtures.
+- [x] Cover malformed, delayed, absent and consecutive incidents with fixtures.
 
 ### Stage 3: Preserve build and export symbols
 

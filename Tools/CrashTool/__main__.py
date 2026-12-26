@@ -17,7 +17,11 @@ def main(argv=None) -> int:
     parser.add_argument("path", type=Path, help="crash directory or CrashContext file")
     parser.add_argument("--symbols", type=Path, help="original runtime directory with matching binaries and PDBs")
     parser.add_argument("--context-only", action="store_true", help="show context without offline analysis")
+    parser.add_argument("--report", type=Path, help="explicit Apple .ips incident")
+    parser.add_argument("--wait", type=int, default=0, help="seconds to wait for an Apple report (0-60)")
     args = parser.parse_args(argv)
+    if not 0 <= args.wait <= 60:
+        parser.error("--wait must be between 0 and 60")
     path = args.path.resolve()
     if path.is_dir():
         contexts = list(path.glob("*-CrashContext-v*.txt"))
@@ -49,7 +53,8 @@ def main(argv=None) -> int:
         parser.error("use --symbols to select the original runtime directory for a copied crash")
     if not apple and not symbols.is_dir():
         parser.error(f"missing runtime directory: {symbols}")
-    analysis = analyze_crash(artifact, symbols, log_directory=TOOLS.parent / "Build" / "CrashAnalysis")
+    analysis = analyze_crash(artifact, symbols, report=args.report, wait=args.wait,
+                             log_directory=TOOLS.parent / "Build" / "CrashAnalysis")
     print(format_crash_summary(artifact, analysis))
     return analysis.exit_code
 

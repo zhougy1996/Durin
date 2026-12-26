@@ -1,9 +1,11 @@
 """Dispatch offline analysis by captured artifact, independent of the current host."""
+from __future__ import annotations
 
 from pathlib import Path
 from typing import Mapping
 
 from .artifacts import CrashArtifact, artifact_paths, format_windows_status
+from .incident import find_incident
 from .report import CrashAnalysis
 from .windows import analyze_minidump
 
@@ -12,13 +14,20 @@ def analyze_crash(
     artifact: CrashArtifact,
     binary_directory: Path,
     *,
+    report: Path | None = None,
+    wait: float = 0,
     cdb: Path | None = None,
     environment: Mapping[str, str] | None = None,
     timeout_seconds: int = 120,
     log_directory: Path,
 ) -> CrashAnalysis:
     if artifact.values.get("ReasonKind") == "POSIXSignal":
-        return CrashAnalysis(None, "", "Apple incident report unavailable. Context remains available.")
+        try:
+            incident = find_incident(artifact, report, wait)
+        except (ValueError, OSError) as error:
+            return CrashAnalysis(None, "", f"Apple incident report unavailable: {error}")
+        thread = incident["threads"][incident["faultingThread"]]
+        return CrashAnalysis(None, "", f"Matched Apple incident report, thread {thread.get('id')}", exit_code=0)
     return analyze_minidump(artifact, binary_directory, cdb=cdb, environment=environment,
                             timeout_seconds=timeout_seconds, log_directory=log_directory)
 
