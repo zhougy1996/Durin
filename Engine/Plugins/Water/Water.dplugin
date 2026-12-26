@@ -3,7 +3,7 @@
   "Id": "Water",
   "DisplayName": "Water",
   "Version": "1.0",
-  "Platforms": ["Win64"],
+  "Platforms": ["Win64", "MacOS"],
   "Content": "Content",
   "Shaders": "Shaders",
   "Modules": [

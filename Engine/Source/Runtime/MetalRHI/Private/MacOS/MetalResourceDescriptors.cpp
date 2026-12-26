@@ -6,6 +6,7 @@ namespace Durin
 	auto IsMetalColorRenderFormat(EPixelFormat Format) -> bool
 	{
 		return Format == EPixelFormat::R8_UNORM
+			|| Format == EPixelFormat::R32_FLOAT
 			|| Format == EPixelFormat::RGBA8_UNORM
 			|| Format == EPixelFormat::BGRA8_UNORM
 			|| Format == EPixelFormat::SRGBA8_UNORM
@@ -55,6 +56,7 @@ namespace Durin
 		case EPixelFormat::R8_UNORM: return MTL::PixelFormatR8Unorm;
 		case EPixelFormat::RG8_UNORM: return MTL::PixelFormatRG8Unorm;
 		case EPixelFormat::R16_FLOAT: return MTL::PixelFormatR16Float;
+		case EPixelFormat::R32_FLOAT: return MTL::PixelFormatR32Float;
 		case EPixelFormat::RGBA8_UNORM: return MTL::PixelFormatRGBA8Unorm;
 		case EPixelFormat::BGRA8_UNORM: return MTL::PixelFormatBGRA8Unorm;
 		case EPixelFormat::SRGBA8_UNORM: return MTL::PixelFormatRGBA8Unorm_sRGB;

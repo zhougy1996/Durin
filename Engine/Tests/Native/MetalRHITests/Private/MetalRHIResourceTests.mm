@@ -2085,6 +2085,22 @@ TEST(FMetalRHITextureTests, BufferTextureCopiesRespectOffsetAndRowPitch)
 	}
 }
 
+TEST(FMetalRHITextureTests, R32FloatSupportsSampledColorTargets)
+{
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
+	Durin::Testing::RunOnRHIRenderingThreadForTests([] {
+		auto& Commands = Durin::FRHICommandListImmediate::Get();
+		auto Desc = Durin::FRHITextureCreateDesc::Create2D("Water.BackgroundDeviceZ", 16, 16, Durin::EPixelFormat::R32_FLOAT);
+		Desc.SetFlags(Durin::ETextureCreateFlags::RenderTargetable | Durin::ETextureCreateFlags::ShaderResource);
+		ASSERT_TRUE(Durin::GDynamicRHI->RHIIsTextureSupported(Desc));
+		auto Target = Durin::GDynamicRHI->RHICreateTexture(Commands, Desc);
+		ASSERT_TRUE(Target);
+		EXPECT_EQ(Durin::ToMetalPixelFormat(Desc.Format), MTL::PixelFormatR32Float);
+		EXPECT_TRUE(Commands.CreateShaderResourceView(Target.GetReference(), Durin::FRHIViewDesc::CreateTextureSRV()));
+	});
+}
+
 TEST(FMetalRHITextureTests, RequiredColorFormatsPreserveTransferBytes)
 {
 	@autoreleasepool
@@ -2094,6 +2110,7 @@ TEST(FMetalRHITextureTests, RequiredColorFormatsPreserveTransferBytes)
 			Durin::EPixelFormat::R8_UNORM,
 			Durin::EPixelFormat::RG8_UNORM,
 			Durin::EPixelFormat::R16_FLOAT,
+			Durin::EPixelFormat::R32_FLOAT,
 			Durin::EPixelFormat::RGBA8_UNORM,
 			Durin::EPixelFormat::BGRA8_UNORM,
 			Durin::EPixelFormat::SRGBA8_UNORM,
