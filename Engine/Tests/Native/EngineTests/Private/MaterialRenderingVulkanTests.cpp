@@ -1176,7 +1176,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 				EXPECT_EQ(Grouped.Telemetry.DirectionalShadow.ShadowPersistentCommandHits, 1u);
 				EXPECT_EQ(Grouped.Telemetry.ShadowDepth.GPUCullingCommands, 1u);
 				EXPECT_EQ(Grouped.Telemetry.DirectionalShadow.ShadowPreparedTriangles, Direct.Telemetry.DirectionalShadow.ShadowPreparedTriangles);
-				EXPECT_EQ(Grouped.Telemetry.GBuffer.GPUCullingGroups, 1u);
+				EXPECT_EQ(Grouped.Telemetry.GBuffer.GPUCullingCommands, 1u);
 				EXPECT_EQ(Grouped.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
 				EXPECT_EQ(Grouped.Telemetry.GBuffer.GPUCullingCandidates, 64u);
 				EXPECT_EQ(Baseline.Telemetry.GBuffer.GPUCullingIndirectDraws, 0u);
@@ -1300,7 +1300,6 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			EXPECT_EQ(Policy.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
 			EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
 			EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingCandidates, Count);
-			EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingDispatchFailureViews, 0u);
 			EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingResourcesUnavailableViews, 0u);
 		}
 		Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Instances).value());
@@ -1685,9 +1684,11 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                             uint64 SingleBytes = 0;
                             for (const auto& Resource : Singles.GraphCapture->Resources)
                             {
-                                EXPECT_FALSE(Resource.Name.ends_with("Scene.InstanceCulling.IndirectArguments"));
-                                EXPECT_FALSE(Resource.Name.ends_with("Scene.InstanceCulling.Views"));
-                                EXPECT_FALSE(Resource.Name.ends_with("Scene.InstanceCulling.Items"));
+                                // The fixed Generic bin has storage but no work in this frame.
+                                if (Resource.Name.ends_with("Scene.InstanceCulling.IndirectArguments"))
+                                    EXPECT_EQ(Resource.BufferSize, sizeof(FRHIDrawIndexedIndirectArguments));
+                                if (Resource.Name.ends_with("Scene.InstanceCulling.Items"))
+                                    EXPECT_EQ(Resource.BufferSize, sizeof(FInstanceCullingLoadBalancer::FPackedItem));
                                 if (Resource.Name.ends_with("Scene.InstanceCulling.UnCulled.Items"))
                                     SingleBytes += Resource.BufferSize;
                             }
@@ -4779,6 +4780,14 @@ r.ShowTest: false
 
 	Tests::Inspection::FFixture Fixture;
 	ASSERT_NO_FATAL_FAILURE(Fixture.Init());
+	// These captures use additional materials beyond the fixture's inspection set.
+	for (const auto* Name : {"PreTonemapHDRColor", "PostTonemapHDRColor", "SceneDepthWorldUnits", "SceneColor", "Specular"})
+	{
+		auto* Material = Data.GetMaterial(Name);
+		ASSERT_TRUE(Material) << Name;
+		Material->CacheResourceShadersForRendering(Fixture.Scene->GetFeatureLevel(), EMaterialShaderPrecompileMode::Synchronous);
+		ASSERT_TRUE(Material->GetGameThreadShaderMap()) << Name;
+	}
 	FSceneView Snapshot;
 	Snapshot.FeatureLevel = Fixture.Scene->GetFeatureLevel();
 	Snapshot.MaterialQualityOverride = EMaterialQualityLevel::High;

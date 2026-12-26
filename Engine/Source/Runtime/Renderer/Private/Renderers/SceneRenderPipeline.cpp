@@ -94,30 +94,29 @@ namespace Durin
 		using P = RendererPrivate::EMeshPipelinePass;
 		const auto Buffer = SceneUniforms.GetBuffer(Graph);
 		const auto Count = Buffer.operator->() ? Buffer->GPUSceneNumAllocatedInstances : 0;
-		const FInstanceCullingSetup Setup{Manager, Family.Options, ViewInfo.Observation.MeshDrawCommandStats.CollectGPUVisibilityStats()};
+		const bool ObserveVisibility = ViewInfo.Observation.MeshDrawCommandStats.CollectGPUVisibilityStats();
 		// Only the phase's primary pass participates in deferred GPU batching.
 		// Siblings still order and prepare their own direct streams independently.
-		const auto Schedule = [&](FMeshDrawCommandPassSet& Draws, P Primary, uint32 ViewId,
-			FInstanceCullingTelemetry& Stats) {
+		const auto Schedule = [&](FMeshDrawCommandPassSet& Draws, P Primary, const FSceneView& View,
+			FInstanceCullingTelemetry& Stats, const std::optional<FViewFrustum>& Frustum = {}) {
 			if (!Draws.GPUSceneView.MatchesSubmission(GPUSceneDynamicContext)) return false;
 			if (Primary == P::GBuffer) Draws.Get(Primary); // Account for an empty GBuffer view.
 			for (const auto& Entry : Draws.Entries)
 			{
 				if (!Entry) continue;
-				const bool Selected = Entry->GetPass() == Primary;
-				auto Context = Selected ? Setup.AdmitPass(*Entry, ViewId, Stats)
-					: std::make_unique<FInstanceCullingContext>(Entry->GetPass());
+				const bool IsActivePrimary = Entry->GetPass() == Primary && (Primary == P::GBuffer || Entry->GetMaxNumDraws());
+				auto Context = IsActivePrimary
+					? FInstanceCullingContext(Primary, Manager, View, Family.Options, Stats, ObserveVisibility,
+						Frustum ? &*Frustum : nullptr)
+					: FInstanceCullingContext(Entry->GetPass());
 				if (!Entry->DispatchInstanceSetup(Graph, GPUSceneDynamicContext, Family.Options.bEnableDynamicInstancing,
 					Count, std::move(Context))) return false;
-				if (Entry->GetInstanceCullingContext().UsesGeneratedIds()
-					&& !Manager.RegisterPass(*Entry, Stats, Family.Options.bEnableAsyncCompute)) return false;
 			}
 			return true;
 		};
 		const auto ReceiverPass = FamilyPipelineState.GetReceiverPass();
-		const auto ViewId = Manager.RegisterView(ViewInfo, ViewInfo.Logical.MainViewCulling.Frustum);
 		auto& Stats = ReceiverPass == P::Forward ? Telemetry.View.Forward : Telemetry.View.GBuffer;
-		if (!Schedule(SceneResources.Receiver, ReceiverPass, ViewId, Stats))
+		if (!Schedule(SceneResources.Receiver, ReceiverPass, ViewInfo, Stats, ViewInfo.Logical.MainViewCulling.Frustum))
 			return ERenderViewResult::RendererResourcesUnavailable;
 		for (size_t I = 0; I < ViewPlan.DirectionalShadows.size(); ++I)
 		{
@@ -127,8 +126,7 @@ namespace Durin
 			for (uint32 Cascade = 0; Cascade < Shadow.View.CascadeCount; ++Cascade)
 			{
 				auto& Depth = Resolved.Cascades[Cascade];
-				const auto CasterId = Manager.RegisterView(Shadow.View.Cascades[Cascade].CasterView);
-				if (!Schedule(Depth.Passes, P::ShadowDepth, CasterId, Telemetry.View.ShadowDepth))
+				if (!Schedule(Depth.Passes, P::ShadowDepth, Shadow.View.Cascades[Cascade].CasterView, Telemetry.View.ShadowDepth))
 					return ERenderViewResult::RendererResourcesUnavailable;
 			}
 		}

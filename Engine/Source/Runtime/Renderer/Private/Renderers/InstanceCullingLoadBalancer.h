@@ -14,6 +14,7 @@ namespace Durin
 #include "InstanceCullingLoadBalancer.inl"
 #undef INSTANCE_CULLING_CONSTANT
 		static constexpr uint32 OffsetLimit = 1u << (32 - CountBits);
+		static constexpr uint32 PayloadLimit = 1u << (32 - PrefixBits);
 
 		struct FPackedItem
 		{
@@ -41,34 +42,27 @@ namespace Durin
 			FPackedItem LastItem;
 		};
 
-		auto Reset() -> void
-		{
-			TotalInstances = 0;
-			Items.clear();
-			Batches.clear();
-		}
-
 		auto ReserveStorage(size_t NumBatches, size_t NumItems) -> void
 		{
 			Batches.reserve(NumBatches);
 			Items.reserve(NumItems);
 		}
 
-		auto Add(uint32 Offset, uint32 Count, uint32 Payload) -> void
+		[[nodiscard]] auto Add(uint32 Offset, uint32 Count, uint32 Payload, size_t MaxItems = OffsetLimit) -> bool
 		{
-			check(uint64(Offset) + Count <= OffsetLimit && Payload < (1u << (32 - PrefixBits)));
+			check(uint64(Offset) + Count <= OffsetLimit && Payload < PayloadLimit && MaxItems <= OffsetLimit);
 			while (Count)
 			{
 				const uint32 Prefix = TotalInstances % ThreadGroupSize;
 				const uint32 Length = std::min(Count, ThreadGroupSize - Prefix);
-				if (!Prefix)
-					Batches.push_back({static_cast<uint32>(Items.size()) << CountBits});
 				// Adjacent source draws may already represent the same argument.
 				if (Prefix && Items.back().GetPayload() == Payload
 					&& Items.back().GetInstanceDataOffset() + Items.back().GetNumInstances() == Offset)
 					Items.back().OffsetAndCount += Length;
 				else
 				{
+					if (Items.size() >= MaxItems) return false;
+					if (!Prefix) Batches.push_back({static_cast<uint32>(Items.size()) << CountBits});
 					Items.push_back({(Offset << CountBits) | Length, (Payload << PrefixBits) | Prefix});
 					++Batches.back().FirstAndCount;
 				}
@@ -76,6 +70,7 @@ namespace Durin
 				Offset += Length;
 				Count -= Length;
 			}
+			return true;
 		}
 
 		auto Checkpoint() const -> FCheckpoint
@@ -121,7 +116,6 @@ namespace Durin
 	public:
 		RENDERER_API static auto FillItems(std::span<const uint32> Source, std::span<std::byte> Destination) noexcept -> void;
 
-		auto Reset() -> void { Ids.clear(); Count = 0; }
 		auto ReserveStorage(size_t Size) -> void { Ids.reserve(Size); }
 		auto AddSingle(uint32 Id) -> void
 		{

@@ -76,8 +76,11 @@ Each receiver starts command ordering as soon as its pass inputs exist.
 Only dynamic payloads reserve new ranges. Family upload freezes these ranges
 after the last writer. Each mesh pass schedules instance setup after upload
 with its own ordering task as a prerequisite. The renderer enumerates
-receiver and cascade entries explicitly. Only generated work registers
-for cross-view batching. The renderer seals receiver and shadow batches
+receiver and cascade entries explicitly. It chooses the primary pass
+and view and moves the constructed context into the pass. Construction
+updates the view counters synchronously. Setup workers borrow neither
+the manager nor those counters. Only generated work registers for cross-view
+batching. The renderer seals receiver and shadow batches
 separately. Consumption calls `BuildRenderingCommands` on the mesh pass
 with the actual raster parameters. Setup never borrows an output address. Each scheduled
 pass exclusively owns a [submission context](../Scene/GPUScene.md#instance-culling-contexts)

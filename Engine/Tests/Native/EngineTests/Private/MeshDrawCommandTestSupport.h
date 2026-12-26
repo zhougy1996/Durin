@@ -22,7 +22,7 @@ namespace Durin::RendererPrivate
             if (!Entry) continue;
             Entry->DispatchPassSetup();
             if (!Entry->DispatchInstanceSetup(Graph, Submission, bMerge, InstanceCount,
-                Culling && Culling->GetPass() == Entry->GetPass() ? std::move(Culling) : std::make_unique<FInstanceCullingContext>(Entry->GetPass()))) return false;
+                Culling && Culling->GetPass() == Entry->GetPass() ? std::move(*Culling) : FInstanceCullingContext(Entry->GetPass()))) return false;
         }
         return true;
     }

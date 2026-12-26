@@ -118,18 +118,14 @@ types always use the same typed command representation:
 
 Renderer mesh passes partition work through `FParallelCommandListSet` when eligible. A null set, unavailable scheduler or small
 draw range uses `Draw`. GBuffer chooses RDG pass ownership at declaration.
-Full-pass dispatch samples `GetMaxNumDraws` again before allocating children.
-Both reads use the candidate bound while setup runs and the visible command
-count after completion, without waiting. Logical feedback still counts every
-admitted source. A manual pass that drops below two tasks records inline,
-including attachment loads and clears for zero commands. Pending setup is
-a prerequisite of parallel recording.
-Workers partition the actual compacted list in visible-command order after
-setup. An empty range still finishes its child. Synchronous readers wait
-before accessing final ranges. Each recorder
+Full-pass dispatch partitions the finalized command list. Pending instance
+setup joins during culling resource resolution, before recording starts.
+Logical feedback still counts every admitted source. A manual pass that
+drops below two tasks records inline, including attachment loads and clears
+for zero commands. Each recorder
 sets its viewport/scissor and owns a fresh draw-state cache and optional local
 statistics. `NewParallelCommandList` prepares the child on the calling thread and
-schedules recording with the group's prerequisites. A child of the executing RDG
+schedules recording through RDG. A child of the executing RDG
 command list receives the pass declarations and static uniform-buffer defaults.
 RDG installs the declared `View`, `Scene`, `BasePass` and `SingleLayerWater` uniform
 buffers on each recording list. Mesh draws preserve the pass's `View` binding.

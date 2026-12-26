@@ -3389,7 +3389,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
                     EXPECT_EQ(PassB.GetMeshDrawCommands().back().Command->VertexBindings, Original->VertexBindings);
                     EXPECT_NE(PassB.GetMeshDrawCommands().back().Command, Original);
                     EXPECT_EQ(PassB.GetMeshDrawCommands().back().Command->CachedPipelineId, Original->CachedPipelineId);
-                    EXPECT_EQ(PassB.GetMeshDrawCommands().back().PrimitiveIdBufferOffset, VisibleB.PrimitiveIdBufferOffset);
+                    EXPECT_EQ(PassB.GetMeshDrawCommands().back().DrawInfo.Offset, VisibleB.DrawInfo.Offset);
                     EXPECT_EQ(Original->DepthBias, *Input.RasterBias);
                     Input.FirstInstanceInput = OriginalInput;
 					EXPECT_EQ(Commands.WaitAndGetNumRecordedDrawCommands(), Draws);
@@ -3432,7 +3432,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					auto Parameters = Graph.AllocParameters<FDirectionalShadowPassResources>();
 					Parameters->View = Graph.CreateUniformBuffer(ViewParameters);
 					Parameters->InstanceCulling.Scene = Uniforms.GetBuffer(Graph);
-					Parameters->InstanceCulling.SetDirectInstanceIds(Graph, SceneContext.UploadInstanceIds(Graph, DirectIds));
+					Parameters->InstanceCulling.SetInstanceIds(Graph, SceneContext.UploadInstanceIds(Graph, DirectIds));
 					Parameters->RenderTargets.DepthStencil = {Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 					Graph.AddRasterPass(RDG_EVENT_NAME("MeshCommandSubmission"), Parameters,
 						[&](FRHICommandListImmediate& Cmd, const FDirectionalShadowPassResources& Params) {

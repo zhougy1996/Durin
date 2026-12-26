@@ -762,8 +762,4 @@ namespace Durin
 		return Entry ? *Entry : Empty;
 	}
 
-	void FInstanceCullingDrawParams::SetDirectInstanceIds(FRDGBuilder& Graph, FRDGBufferRef Buffer)
-	{
-		InstanceIds[Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Buffer)});
-	}
 }

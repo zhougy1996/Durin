@@ -124,7 +124,14 @@ role and extent. The former buffer wire value 4 is invalid.
 Include `Shader/Shader.h` for ordinary parameter binding. Include
 `RDG/RDGShaderParameters.h` when binding RDG parameters or clearing unused graph resources.
 
-Declare shader-backed graph fields on the shader's RDG parameter structure. Assign texture or buffer SRVs and UAVs during setup. In the pass, call `SetShaderParameters(Commands, Shader, Parameters)`. The command list and the address of the registered parameter object identify the current recording scope. The graph supplies access and ranges. The selected shader supplies descriptor positions. Ordinary fields such as uniform buffers come from the same parameter object.
+Declare shader-backed graph fields on the shader's RDG parameter structure. Assign texture or buffer SRVs and UAVs during setup. In the pass, call `SetShaderParameters(Commands, Shader, Parameters)`. The command list and the address of the registered parameter object identify the current recording scope. The graph supplies access and ranges. The selected shader supplies descriptor positions. Ordinary fields such as uniform buffers come from the same parameter object by default.
+
+When ordinary values depend on deferred work, use
+`SetShaderParameters(Commands, Shader, Parameters, Values)` with a separate
+payload of the same type. Supply all ordinary bindings in `Values`. Graph
+bindings still resolve exclusively from the registered `Parameters` object.
+For example, instance culling binds the final group count at recording time
+while its storage buffers remain fixed when the pass is added.
 
 Use `RDG_SHADER_STRUCT_INCLUDE` to include a nested RDG shader parameter
 structure in both layouts. Shader names stay unprefixed and ordinary bindings

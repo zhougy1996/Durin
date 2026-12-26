@@ -747,9 +747,9 @@ namespace Durin
         return Result;
     }
 
-	auto FGPUScene::RecordInstanceIdUpload(uint32 Bytes) -> void
+	auto FGPUScene::RecordInstanceIdUpload(uint32 Bytes, bool CreatesBuffer) -> void
 	{
-		++State->Statistics.InstanceIdBufferCreates;
+		if (CreatesBuffer) ++State->Statistics.InstanceIdBufferCreates;
 		State->Statistics.InstanceIdUploadBytes += Bytes;
 	}
 

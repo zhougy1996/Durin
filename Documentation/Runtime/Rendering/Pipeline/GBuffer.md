@@ -70,10 +70,9 @@ Only adjacent commands sharing a valid state bucket can share an indirect
 argument across draws. A dynamically built draw keeps its own argument
 even when the next draw has identical geometry and shader bindings.
 
-Admission accepts whole groups within 65,536 candidates and 4 MiB of transient
-storage. The budget counts packed items, batch headers, visible IDs and indexed
-arguments separately from scene capacity. Unsupported or over-budget groups
-use the CPU stream. Setup builds that stream after grouping, only for the
+Admission checks the storage ranges, packed indices and dispatch capacity
+needed by each group. Unsupported groups and groups that cannot fit use
+the CPU stream. Setup builds that stream after grouping, only for the
 remaining draws. Both GPU modes require a successful dispatch. Transitions
 between modes split command groups. The shader writes ordered IDs directly
 after the generic output interval, without bounds tests or atomic increments.

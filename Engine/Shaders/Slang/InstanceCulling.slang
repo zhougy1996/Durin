@@ -10,7 +10,7 @@ struct CullingUniform
 {
     float4 planes[6];
     float4 worldOriginAndRelativeTolerance;
-    float4 viewOriginLow; // xyz origin, w visibility-tested instance count
+    float4 viewOriginLow; // xyz origin, w enables visibility testing
     uint4 counts; // first batch, planes, first argument, first visible instance
 };
 
@@ -125,7 +125,7 @@ void CullMain(uint3 groupId : SV_GroupID, uint lane : SV_GroupIndex)
     const CullingUniform view = CullingViews[batch.y];
     const uint candidate = (batchIndex - view.counts.x) * ThreadGroupSize + lane;
     const uint instanceId = (item.x >> CountBits) + local;
-    if (candidate < uint(view.viewOriginLow.w))
+    if (view.viewOriginLow.w != 0.0)
         CullInstance(instanceId, item.y >> PrefixBits, view);
     else
         VisibleInstances[view.counts.w + candidate] = instanceId;

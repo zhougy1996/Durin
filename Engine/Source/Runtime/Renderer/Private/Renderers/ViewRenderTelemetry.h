@@ -146,9 +146,7 @@ namespace Durin
 		size_t GPUCullingUnsupportedViews = 0;
 		size_t GPUCullingNoEligibleGroupViews = 0;
 		size_t GPUCullingResourcesUnavailableViews = 0;
-		size_t GPUCullingDispatchFailureViews = 0;
 		size_t GPUCullingCandidates = 0;
-		size_t GPUCullingGroups = 0;
 		size_t GPUCullingCommands = 0;
 		size_t GPUCullingIndirectDraws = 0;
 		// Local direct submissions, including normal policy routing.

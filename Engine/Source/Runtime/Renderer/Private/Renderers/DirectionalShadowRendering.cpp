@@ -38,12 +38,22 @@ namespace Durin
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead, Resolved.Target.Views);
 		const char* Setting = std::getenv("DURIN_SHADOW_RECORDING");
 		const std::string_view Policy = Setting ? Setting : "auto";
-		// Keep all cascade transfers outside the shared shadow timing interval.
 		std::array<TRDGParametersRef<FDirectionalShadowPassResources>, MaxDirectionalShadowCascades> Parameters;
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
 			auto& P = Parameters[Cascade];
 			P = Graph.AllocParameters<FDirectionalShadowPassResources>();
+			P->View = CreateViewUniformBuffer(Graph, Shadow.Cascades[Cascade].CasterView, EMaterialViewMode::ShadowDepth, Inputs.View->WaterData);
+			if (!P->View.operator->()) return nullptr;
+			P->InstanceCulling.Scene = Inputs.SceneUniformBuffer;
+			P->RenderTargets.DepthStencil = {Atlas, {ERHITextureAspect::Depth, 0, 1, 0, 1},
+				Cascade == 0 ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
+		}
+		// Prepare every view while the cascades are still sorting and grouping draws.
+		// Resolve exact ID streams before the first raster declaration and timing marker.
+		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
+		{
+			auto& P = Parameters[Cascade];
 			if (auto* Depth = Resolved.Cascades[Cascade].Passes.Find(RendererPrivate::EMeshPipelinePass::ShadowDepth);
 				Depth && !Depth->BuildRenderingCommands(Graph, P->InstanceCulling)) return nullptr;
 		}
@@ -60,11 +70,6 @@ namespace Durin
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
 			auto& P = Parameters[Cascade];
-			P->View = CreateViewUniformBuffer(Graph, Shadow.Cascades[Cascade].CasterView, EMaterialViewMode::ShadowDepth, Inputs.View->WaterData);
-			if (!P->View.operator->()) return nullptr;
-			P->InstanceCulling.Scene = Inputs.SceneUniformBuffer;
-			P->RenderTargets.DepthStencil = {Atlas, {ERHITextureAspect::Depth, 0, 1, 0, 1},
-				Cascade == 0 ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 			const auto Name = std::format("Scene.DirectionalShadow.Cascade{}", Cascade);
 			auto Record = [Params = &P.Get(), Rect = Layout.Regions[Cascade],
 				&Meshes = Resolved.Cascades[Cascade].Passes](FRHICommandList& Cmd) {

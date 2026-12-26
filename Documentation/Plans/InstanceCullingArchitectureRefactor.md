@@ -4,8 +4,8 @@ Summary: Give each mesh pass one instance submission lifecycle while preserving 
 
 Last reviewed: 2026-12-26
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-26
 
 ## Current Status
 
@@ -16,13 +16,18 @@ Release artifacts establish the [behavior baseline](#behavior-baseline).
 2026-12-26. [Stage 2](#stage-2-unify-direct-and-gpu-submission-through-pass-contexts)
 completed on 2026-12-26. [Stage 3](#stage-3-establish-pass-ownership-and-bounded-graph-borrows)
 completed on 2026-12-26. [Stage 4](#stage-4-build-draw-parameters-at-the-consuming-pass)
-completed on 2026-12-26. Stage 5 is next. Stages 5–6 remain open.
+completed on 2026-12-26. [Stage 5](#stage-5-retire-the-setup-wrapper-and-narrow-the-manager-api)
+completed on 2026-12-26. [Stage 6](#stage-6-audit-the-final-lifecycle-and-qualify-the-refactor)
+completed on 2026-12-26 against `7ccc4b4de`. All 62 rows match the
+refreshed baseline. The 17 Editor targets and cooked Sandbox replay
+passed. The final audit below records the coverage and reference version.
+No temporary probes or unresolved behavioral differences remain.
 
 This work starts from the [cached command migration](UE58CachedMeshDrawCommandCoverage.md#stage-7-architecture-audit).
 That plan owns cache coverage and its open exclusive-GPU budget review.
 This plan owns instance preparation, graph parameter construction, submission
-and retirement. It can proceed using the structural baseline. It makes no
-performance claim from shared-GPU measurements.
+and retirement. The structural comparison makes no performance claim from
+shared-GPU measurements.
 
 ## Goal
 
@@ -445,10 +450,10 @@ produced 62 rows in `final.csv`, byte-identical to
 
 Depends on Stage 4. Leave cross-view coordination in the manager.
 
-- [ ] Move capability and resource admission behind the manager API. Keep
+- [x] Move capability and resource admission behind the manager API. Keep
   view selection in the renderer and per-pass decisions in the context.
   Remove `FInstanceCullingSetup`, its friend access and redundant pass IDs.
-- [ ] Separate observation requirements from counter reduction. Preserve
+- [x] Separate observation requirements from counter reduction. Preserve
   GBuffer readback eligibility and per-view aggregation across cascades.
   Eliminate alternate production setup paths and migrate all callers.
 
@@ -456,16 +461,43 @@ Exit when no setup call bundles a pass set, phase ID, output, mutable stats
 and a readback switch. Verify resource preparation reuse, empty-view totals,
 observation parity and absence of new renderer dependencies in Engine.
 
+#### Stage 5 implementation and verification
+
+The older ignored Stage 4 CSV was unavailable. Before editing, the Stage 0
+counts case on `400a47e75` produced 62 rows in
+`Build/InstanceCulling56/baseline.csv` (Win64 Release DurinEditor,
+Tracy off, both layer exclusions, timing off). This comparison includes
+the Generic and UnCulled split, wrapped dispatch and staging changes in
+`94feefba4`, `c0321f330` and `d01234671`. It isolates the admission change
+from those earlier optimizations.
+
+The manager snapshots indirect support with its device limits and owns
+lazy kernel preparation. Only contract fixtures can force generated work
+without shaders. The renderer selects the view, accumulates the returned
+admission once and transfers the context. The phase supplies its name
+during declaration, so the merged graph record no longer stores a pass ID.
+Engine and Sandbox require no new dependencies. The source and test audit
+found no remaining setup wrapper or public bypass.
+
+Win64 Release verification used the source and tests in this Stage 5
+commit. Under `Build/InstanceCulling56/`, `editor.xml` passed 17 targets
+with no target skipped. Admission tests check empty views, disabled
+indirect draws, unsupported hardware, missing shaders and the sum of
+three cascades. The material suite used `DURIN_WRAPPED_DISPATCH_CSV`
+to exercise kernel reuse and observation on and off across 65 views.
+The separate counts run (`final.xml`) matched the refreshed baseline
+byte for byte. The cooked Game replay also passed. Stage 6 records the final audit.
+
 ### Stage 6: Audit the final lifecycle and qualify the refactor
 
 Depends on Stages 1–5.
 
-- [ ] Repeat the UE comparison, ownership matrix and task audit against final
+- [x] Repeat the UE comparison, ownership matrix and task audit against final
   symbols. Document intentional differences and update runtime contracts.
-- [ ] Compare all 62 count rows by scenario, route, options and pass. Require
+- [x] Compare all 62 count rows by scenario, route, options and pass. Require
   equivalent IDs, pixels, ordering, submission counts and cache work. Explain
   any changes in allocations, graph shape, CPU costs and GPU spans separately.
-- [ ] Reconcile coverage for the final inputs. Include the GPUScene anchors,
+- [x] Reconcile coverage for the final inputs. Include the GPUScene anchors,
   renderer contract and Vulkan suites, material, shadow, sky, water, picking,
   viewport and Sandbox consumers. Qualify the cooked Game path because shared
   renderer lifetimes also run without editor observers.
@@ -475,3 +507,64 @@ and recording final evidence and follow-up ownership in Current Status.
 Use the [build workflow](../Agents/BuildAndRun.md) and [test workflow](../Agents/Testing.md)
 for affected targets and presets. Reuse passing results for unchanged inputs.
 Keep raw reports under `Build/`. Follow the [plan lifecycle](AGENTS.md#status-maintenance).
+
+#### Final ownership and task audit
+
+The local Windows installation reports UE 5.8.0 CL 53629095. Stage 0
+records 5.8.2 separately. The following comparison uses the installed
+Renderer private sources. Both versions use the same ownership boundaries
+at the points checked.
+
+| Boundary | UE 5.8.0 | Durin at acceptance |
+| --- | --- | --- |
+| Family and views | `InstanceCullingManager.cpp:49,99` registers views and starts deferred work. `SceneRendering.cpp:5102` and `ShadowSetup.cpp:2724` dispatch the selected passes. | `SceneRenderPipeline.cpp` selects receivers and caster views. The graph owns the family manager, resources and immutable view records. GPUScene owns rows. The pass set keeps inputs alive and drains entries first. |
+| Setup | `MeshDrawCommands.cpp:1422,1492-1508` moves the context and connects the finalization callback. | `DispatchInstanceSetup` takes the matching context once after upload. Ordering precedes inline work or the Execute continuation. Each pass waits for its own last task on destruction. Abandoned RDG work drains before graph storage retires. |
+| Batching | `InstanceCullingContext.cpp:728-732` queues a batch with a destination or waits for immediate setup. | `RegisterPass` borrows a generated pass until its phase seals. `SceneRenderer.cpp` seals receivers before base and shadows before lighting. The manager joins only participating passes. RDG owns work, merged bins and range handles. Resources tasks finish packing before sizes, uploads and ranges resolve. |
+| Consumption | `BasePassRendering.cpp:1636,1679` and `ShadowDepthRendering.cpp:1255` delegate through `MeshDrawCommands.cpp:1643-1659`. | `BuildRenderingCommands` validates graph identity and consumes the submission once. Direct streams wait locally. Sky faces, picking, water and translucency use their own pass outputs. No deferred callback holds the destination. |
+| Recording and retirement | `MeshDrawCommands.cpp:1625,1754` submits through the context. The destructor at 1562 checks cleanup. | `Draw` reads the final mapping through recording. Compute publishes each participating view once across both bins. `FinishViews` waits for base and cascade recording before publishing totals. GBuffer feedback requires successful recording and dispatch. The pending query keeps its own expected arguments and readback. |
+
+Durin keeps one registered view per receiver or cascade, direct CPU
+streams and phase-local size decisions. These support independent sibling
+recording, per-source picking and exact buffer limits. The manager has
+no stereo or hierarchical visibility inputs. Runtime ownership is recorded
+in [GPUScene](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts)
+and [frame preparation](../Runtime/Rendering/Pipeline/RendererFramePreparation.md#ownership-boundary).
+
+#### Final verification
+
+All paths below are under `Build/InstanceCulling56/`. Stage 5 and this
+audit use identical runtime, test, shader and fixture inputs. Only the
+plan changes after the tested revision.
+
+- `baseline.csv` and `final.csv` match in order and in all columns across
+  62 rows and ten scenarios, including route, merging, ranges, indirect
+  policy, visibility, pass, cache work, submission counts and culling
+  bytes. Both SHA-256 digests are
+  `e598d042e1607d68a2db67f8a6a35b67bda246197d372de69d94a3cf17339e21`.
+  The CSV records work. ID streams, ordering, reference pixels and
+  graph intervals are checked separately by the native tests.
+- `editor.xml` covers `GPUSceneVulkanTests` including the Stage 0 anchors,
+  `RendererSceneContractTests`, `RendererSceneVulkanTests`,
+  `RenderContractTests`, `ShadowGatherTests`,
+  `DirectionalShadowBaselineVulkanTests`,
+  `StaticMeshRenderPreparationVulkanTests`,
+  `StaticMeshRenderPreparationQualificationTests`,
+  `MaterialRenderingVulkanTests`, `SkyBoxTests`,
+  `SkyBoxVulkanIntegrationTests`, `WaterSurfaceRenderingVulkanTests`,
+  `WaterZoneVulkanTests`, `ViewportTests` including picking,
+  `EditorGridVulkanTests`, `MeshPSOPrecacheVulkanTests` and
+  `SandboxGameplayTests`.
+- `dispatch.csv` has 36 samples in each of 12 combinations of workload,
+  dispatch mode and profiling state. The replay verifies split, wrapped
+  and native work. Admission adds a stack result and replaces per-pass
+  capability queries with a family snapshot. The context allocation,
+  kernel reuse, graph passes, binding ranges and upload path are retained.
+  No CPU or GPU time comparison was made. Timing samples are diagnostic.
+- `game.xml` passed `CookedWaterBodiesDemoVulkanTests` without skips
+  on Win64 Release DurinGame. Build `SandboxGameReceipt` for Game and
+  `DurinAssetTool`, `SandboxPluginBuild` and `Sandbox` for Release Editor.
+  Refreshing the host and stale Water plugin inventory resolved the
+  initial cook failures. The Editor cooked 16 packages into `Cook/`
+  with roots `/Game/Levels/WaterBodiesDemo` and
+  `/Engine/Materials/DefaultMaterial`. The replay used that absolute
+  directory as `DURIN_WATER_DEMO_COOK_DIR`.

@@ -33,7 +33,6 @@ namespace Durin::RendererPrivate
 		auto SetViewportAndScissor(FRHICommandList& Commands) const -> void;
 		auto GetCompletePass() const -> const FRHIParallelRenderPassRef& { return CompletePass; }
 		float MinDepth = 0.0f, MaxDepth = 1.0f;
-		std::vector<Tasks::FTask> Prerequisites;
 	private:
 		friend struct FParallelMeshDrawCommandPass;
 		auto InsertRecordingPass() -> void;

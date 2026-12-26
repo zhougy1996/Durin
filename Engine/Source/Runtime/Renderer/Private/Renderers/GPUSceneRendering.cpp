@@ -65,7 +65,7 @@ namespace Durin
 		const auto Bytes = static_cast<uint32>(Ids.size_bytes());
 		const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, sizeof(uint32),
 			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy)}, "GPUScene.InstanceIds");
-		InstanceIdUploads.emplace_back(Graph.QueueBufferUpload(Buffer, 0, std::as_bytes(Ids)), Bytes);
+		TrackInstanceIdUpload(Graph.QueueBufferUpload(Buffer, 0, std::as_bytes(Ids)), Bytes, true);
 		return Buffer;
 	}
 
@@ -87,8 +87,8 @@ namespace Durin
 			PendingUpdate = {};
 		}
 		// Count recorded writes only. RDG may cull an unused direct stream.
-		for (const auto& [Pass, Bytes] : InstanceIdUploads)
-			if (Graph.GetPassQueueInfo(Pass)) GPUScene->RecordInstanceIdUpload(Bytes);
+		for (const auto& [Pass, Bytes, CreatesBuffer] : InstanceIdUploads)
+			if (Graph.GetPassQueueInfo(Pass)) GPUScene->RecordInstanceIdUpload(Bytes, CreatesBuffer);
 		InstanceIdUploads.clear();
 		return bCommitted;
 	}

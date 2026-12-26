@@ -881,8 +881,6 @@ TEST_F(FRendererSceneVulkanTests, ShadowGatherDependsOnPublicationAndSkipsNonCas
 	for (int32 Bucket : {3, 1})
 		Base.AddCachedMeshDrawCommand(Cached, {}, Base.AddInstance({}), Bucket);
 	RendererPrivate::DispatchPassSetup(Receiver);
-	EXPECT_TRUE(Base.GetSetupTask().IsValid());
-	EXPECT_TRUE(Base.GetSetupTask().Wait());
 	EXPECT_EQ(Base.GetMeshDrawCommands().front().StateBucketId, 1);
 	EXPECT_FALSE(Gather.IsCompleted());
 	Gate.Trigger();

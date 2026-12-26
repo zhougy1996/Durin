@@ -16,7 +16,7 @@ namespace Durin
 			ERHIBindingType::BufferSRV, BindingName);
 	}
 
-	// The draw selects one stream for this shader slot. A compacted stream is produced by the graph.
+	// CPU and GPU writes occupy disjoint intervals of the same view-local slice.
 	struct FInstanceIdShaderParameters
 	{
 #define INSTANCE_CULLING_DRAW_OFFSET(Name)
@@ -29,10 +29,14 @@ namespace Durin
 	struct FInstanceCullingDrawParams
 	{
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> Scene;
-		enum EInstanceIdStream : uint32 { Direct, Visible, StreamCount };
-		std::array<TRDGUniformBufferRef<FInstanceIdShaderParameters>, StreamCount> InstanceIds;
+		// Slot 1 is used only when a mixed pass exceeds one storage descriptor.
+		std::array<TRDGUniformBufferRef<FInstanceIdShaderParameters>, 2> InstanceIds;
+		auto GetInstanceIds(bool bGenerated) const
+		{
+			return InstanceIds[!bGenerated && InstanceIds[1].operator->() ? 1 : 0];
+		}
 		FRDGBufferParameter DrawIndirectArgsBuffer;
-		RENDERER_API void SetDirectInstanceIds(FRDGBuilder& Graph, FRDGBufferRef Buffer);
+		RENDERER_API void SetInstanceIds(FRDGBuilder& Graph, FRDGBufferParameter Buffer);
 		RENDERER_API static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
 	};
 

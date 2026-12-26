@@ -590,10 +590,10 @@ TEST_F(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRe
 		Scene.GPUSceneInstancePayloadData = Graph.CreateSRV({Buffers[2], 0, 64});
 		Scene.GPUSceneNumAllocatedPrimitives = 10 + uint32(Index);
 		Cascade.Scene = Graph.CreateUniformBuffer(Scene);
-		Cascade.InstanceIds[Cascade.Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV({Buffers[3 + Index], 0, 64})});
+		Cascade.InstanceIds[0] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV({Buffers[3 + Index], 0, 64})});
 	}
 	EXPECT_TRUE(Resources[1].InstanceCulling.Scene->GPUScenePrimitiveSceneData);
-	EXPECT_TRUE(Resources[2].InstanceCulling.InstanceIds[FInstanceCullingDrawParams::Direct]->GPUSceneInstanceIds);
+	EXPECT_TRUE(Resources[2].InstanceCulling.InstanceIds[0]->GPUSceneInstanceIds);
 	for (size_t Index = 0; Index < Resources.size(); ++Index)
 		EXPECT_EQ(Resources[Index].InstanceCulling.Scene->GPUSceneNumAllocatedPrimitives, 10u + Index);
 	// The same resource must still be declared by every consuming logical pass.

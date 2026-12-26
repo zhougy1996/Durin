@@ -458,6 +458,7 @@ namespace Durin
 		Output.DynamicCommands.reset(new FDynamicMeshCommandBuildContext);
 		auto& Work = *Output.DynamicCommands;
 		std::array<uint32, MeshPassSlotCount> NumElements{};
+		std::array<uint64, MeshPassSlotCount> NumInstances{};
 		std::array<std::vector<FDynamicMeshCommandBuildRequest>, MeshPassSlotCount> PassRequests;
 		std::array<std::unique_ptr<FMeshPassProcessor>, MeshPassSlotCount> Processors;
 		auto ProcessorFor = [&](P Type) -> FMeshPassProcessor& {
@@ -545,6 +546,7 @@ namespace Durin
 						}
 						const auto Slot = static_cast<size_t>(Target.GetPass());
 						NumElements[Slot] += Count;
+						NumInstances[Slot] += uint64(Count) * std::max({1u, Element.Draw.InstanceCount, Data.GetInstanceCountOverride()});
 						PassRequests[Slot].emplace_back(Mesh, *Binding, Factory, *Requested, *Material, std::move(Shaders),
 							*Ranges, Instance, Index, Mask, Work.Sources.size(), Wireframe);
 						return true;
@@ -640,7 +642,7 @@ namespace Durin
 					Built = Processor->AddMeshBatch(Input, Bias);
 				}
 			};
-			Pass.DispatchPassSetup(NumElements[Slot], std::move(Generate));
+			Pass.DispatchPassSetup(NumElements[Slot], std::move(Generate), NumInstances[Slot]);
 		}
 		if (Receiver || Shadow) return true;
 		Output.ReduceDynamicMeshStats();

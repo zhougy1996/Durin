@@ -63,9 +63,10 @@ namespace Durin
 			Content->GetBindings(), ShaderType::FParameters::GetRDGParametersMetadata(), Type.GetParametersMetadata(), &Parameters);
 	}
 
-	// Bind graph resources from the executing pass and ordinary parameters from the draw payload.
+	// Graph bindings always come from the executing pass. A same-layout payload
+	// can supply ordinary values that only become known at recording time.
 	template<typename ShaderType, CRDGParameters PassType>
-		requires (!CRDGParameters<typename ShaderType::FParameters>)
+		requires (!CRDGParameters<typename ShaderType::FParameters> || std::same_as<PassType, typename ShaderType::FParameters>)
 	auto SetShaderParameters(FRHIComputeCommandList& Commands, const TShaderRef<ShaderType>& Shader,
 		const PassType& Pass, const typename ShaderType::FParameters& DrawParameters) -> void
 	{

@@ -126,7 +126,7 @@ namespace Durin
 		friend class FGPUSceneDynamicContext;
 		friend struct RendererPrivate::FStaticMeshCommandBuildContext;
 		auto FindPrimitiveByHandle(FGPUScenePrimitiveHandle Handle) const -> FPrimitiveSceneInfo*;
-		auto RecordInstanceIdUpload(uint32 Bytes) -> void;
+		auto RecordInstanceIdUpload(uint32 Bytes, bool CreatesBuffer) -> void;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

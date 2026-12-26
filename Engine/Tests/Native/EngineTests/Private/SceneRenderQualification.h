@@ -1609,9 +1609,8 @@ namespace Durin
 				const auto& T = GSceneCloudTelemetry.GBuffer;
 				const uint32 Groups = TwoGroups ? 2 : 1;
 				EXPECT_EQ(T.GPUCullingDispatchedViews, 1u);
-				EXPECT_EQ(T.GPUCullingDispatchFailureViews, 0u);
 				EXPECT_EQ(T.GPUCullingCandidates, Groups * 64);
-				EXPECT_EQ(T.GPUCullingGroups, Groups);
+				EXPECT_EQ(T.GPUCullingCommands, Groups);
 				EXPECT_EQ(T.GPUCullingAsyncComputeEligibleViews, Async ? 1u : 0u);
 				EXPECT_EQ(T.GPUCullingIndirectDraws, Groups);
 				ASSERT_TRUE(Capture.PollVisibility);

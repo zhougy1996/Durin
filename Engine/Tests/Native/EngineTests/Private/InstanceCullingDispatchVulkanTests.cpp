@@ -1,3 +1,4 @@
+#include "InstanceCullingTestAccess.h"
 #include "VulkanRenderingTest.h"
 #include "ComputeShaderUtils.h"
 #include "DynamicRHI.h"
@@ -17,30 +18,6 @@
 
 namespace Durin
 {
-	namespace RendererPrivate
-	{
-		struct FMeshDrawCommandPassTestAccess
-		{
-			static void Attach(FParallelMeshDrawCommandPass& Pass, std::unique_ptr<FInstanceCullingContext> Context)
-			{
-				Pass.InstanceCullingContext = std::move(Context);
-			}
-		};
-	}
-
-	// Reuse the production phase, packing, graph and kernels. Only the admission
-	// ceiling differs between the linear baseline and the wrapped path.
-	struct FInstanceCullingContextTestAccess
-	{
-		static void SetPortableLimit(FInstanceCullingManager& Manager, bool Wrapped)
-		{
-			Manager.DispatchLimits[0] = 65535;
-			Manager.MaxGroups = Wrapped ? FComputeShaderUtils::GetMaxGroupCountWrapped(Manager.DispatchLimits) : 65535;
-		}
-
-		static auto& Work(FInstanceCullingContext& Context) { return Context.GPU->Work; }
-	};
-
 	namespace
 	{
 		using namespace RendererPrivate;
@@ -62,14 +39,20 @@ namespace Durin
 			uint32 Count;
 		};
 
+		// Move one group between views to cross 65,536 without changing the batch totals.
 		// The last view creates a partial row. Each view has both bins.
-		auto ViewSize(uint32 Index) -> uint32 { return Index + 1 == Views ? 32771u : Rows; }
+		auto ViewSize(uint32 Index) -> uint32
+		{
+			if (Index == 0) return Rows + FInstanceCullingLoadBalancer::ThreadGroupSize;
+			if (Index == 1) return Rows - FInstanceCullingLoadBalancer::ThreadGroupSize;
+			return Index + 1 == Views ? 32771u : Rows;
+		}
 
 		void Verify(FRHICommandListImmediate& Commands, const FOutput& Output, uint32 Base, bool Singles)
 		{
 			ASSERT_TRUE(Output.Visible && Output.Indirect);
 			uint32 ExpectedSize = 0;
-			for (uint32 I = 0; I < Output.Count; ++I) ExpectedSize += ViewSize(Output.FirstView + I);
+			for (uint32 I = 0; I < Output.Count; ++I) ExpectedSize += ViewSize(Output.FirstView + I) + 1;
 			ASSERT_EQ(Output.Visible->GetSize(), ExpectedSize * sizeof(uint32));
 			ASSERT_EQ(Output.Indirect->GetSize(), Output.Count * sizeof(FRHIDrawIndexedIndirectArguments));
 			FRHIGPUBufferReadback Visible, Indirect;
@@ -100,6 +83,7 @@ namespace Durin
 						break;
 					}
 				Offset += Size;
+				EXPECT_EQ(Ids[Offset++], Base + Output.FirstView + I);
 			}
 			Visible.Unlock();
 			Indirect.Unlock();
@@ -119,7 +103,6 @@ namespace Durin
 			const auto Limits = GDynamicRHI->RHIGetCapabilities()->MaxComputeWorkGroupCount;
 			FSceneViewRenderOptions Options;
 			Options.bEnableGPUCulling = true;
-			FInstanceCullingSetup Setup{Manager, Options, Check};
 			FInstanceCullingTelemetry Stats;
 			FViewFrustum Frustum{};
 			for (uint32 Axis = 0; Axis < 3; ++Axis)
@@ -129,26 +112,20 @@ namespace Durin
 			}
 			for (auto& Plane : Frustum.Planes) Plane.w = 2;
 			uint32 GenericGroups = 0, SingleGroups = 0;
-			std::array<std::unique_ptr<FParallelMeshDrawCommandPass>, Views> Passes;
+			FGPUSceneDynamicContext Submission(Scene.shared_from_this());
+			std::vector<FInstanceCullingContext> Contexts;
+			Contexts.reserve(Views);
 			for (uint32 I = 0; I < Views; ++I)
 			{
-				Passes[I] = std::make_unique<FParallelMeshDrawCommandPass>(PassType);
-				auto& Pass = *Passes[I];
-				auto Context = Setup.AdmitPass(Pass, Manager.RegisterView(FSceneView{}, Frustum), Stats);
-				ASSERT_TRUE(Context && Context->UsesGeneratedIds()) << "Unavailable kernels: " << Stats.GPUCullingResourcesUnavailableViews;
-				auto& Work = FAccess::Work(*Context);
+				auto& Context = Contexts.emplace_back(PassType, Manager, FSceneView{}, Options, Stats, Check, &Frustum);
+				ASSERT_TRUE(Context.UsesGeneratedIds()) << "Unavailable kernels: " << Stats.GPUCullingResourcesUnavailableViews;
+				EXPECT_EQ(Context.ObservesVisibility(), Check);
 				const uint32 Size = ViewSize(I);
-				const uint32 Generic = Singles ? 2 : Size - 1;
-				Work.Generic.Add(Base + I, Generic, 0);
-				Work.Result.CandidateCount = Generic;
-				Work.Result.Arguments.push_back({.IndexCount = 3});
-				Work.UnCulled.ReserveStorage(Size - Generic);
-				for (uint32 J = Generic; J < Size; ++J) Work.UnCulled.AddSingle(Base + I + J);
-				GenericGroups += static_cast<uint32>(Work.Generic.GetBatches().size());
-				SingleGroups += Work.UnCulled.GetNumBatches();
-				ASSERT_LE(Context->GetCullingBufferBytes(), FInstanceCullingContext::MaximumGeneratedBytes);
-				FMeshDrawCommandPassTestAccess::Attach(Pass, std::move(Context));
-				ASSERT_TRUE(Manager.RegisterPass(Pass, Stats, false));
+				FAccess::AddDispatchInputs(Context, Base + I, Size, Singles ? 2 : Size - 1);
+				// Verification frames interleave a CPU tail after both GPU bins in every view.
+				if (Check) FAccess::AddFallbackId(Context, Submission, Base + I);
+				GenericGroups += static_cast<uint32>(FAccess::Generic(Context).GetBatches().size());
+				SingleGroups += FAccess::UnCulled(Context).GetNumBatches();
 			}
 
 			ASSERT_EQ(GenericGroups, Singles ? Views : LargeGroups);
@@ -170,7 +147,12 @@ namespace Durin
 			const auto FirstToken = Submitted();
 			const auto Before = GDynamicRHI->RHIGetMemoryStatistics();
 			const auto Start = Clock::now();
-			ASSERT_TRUE(Manager.SealPhase(PassType));
+			EXPECT_EQ(Stats.GPUCullingRequestedViews, Views);
+			EXPECT_EQ(Stats.GPUCullingPolicyDisabledViews, 0u);
+			Manager.BeginDeferredCulling(false);
+			std::array<FInstanceCullingDrawParams, Views> Draws{};
+			for (uint32 I = 0; I < Views; ++I)
+				ASSERT_TRUE(Contexts[I].BuildRenderingCommands(Graph, Draws[I]));
 			std::array<FOutput, 2> Outputs{};
 			const uint32 Batches = Mode == EDispatch::Split ? 2 : 1;
 			if (Check)
@@ -180,9 +162,10 @@ namespace Durin
 					auto& Out = Outputs[I];
 					Out.FirstView = I * FullViewsPerSplit;
 					Out.Count = I + 1 == Batches ? Views - Out.FirstView : FullViewsPerSplit;
-					auto& Work = FAccess::Work(Passes[Out.FirstView]->GetInstanceCullingContext());
-					Graph.QueueBufferExtraction(Work.VisibleRange.GetBuffer(), &Out.Visible, ERHIAccess::TransferRead);
-					Graph.QueueBufferExtraction(Work.ArgumentRange.GetBuffer(), &Out.Indirect, ERHIAccess::TransferRead);
+					const auto& DrawParams = Draws[Out.FirstView];
+					Graph.QueueBufferExtraction(DrawParams.InstanceIds[0]->GPUSceneInstanceIds->GetBuffer(),
+						&Out.Visible, ERHIAccess::TransferRead);
+					Graph.QueueBufferExtraction(DrawParams.DrawIndirectArgsBuffer.GetBuffer(), &Out.Indirect, ERHIAccess::TransferRead);
 				}
 			}
 			Commands.BeginGPUTimingQuery(Query);
@@ -201,7 +184,6 @@ namespace Durin
 			const auto Time = GDynamicRHI->RHIGetGPUTimingResult(Query);
 			ASSERT_EQ(Time.State, ERHIGPUTimingResultState::Ready);
 			ASSERT_EQ(Stats.GPUCullingDispatchedViews, Views);
-			ASSERT_EQ(Stats.GPUCullingDispatchFailureViews, 0u);
 			if (Check)
 			{
 				const auto Capture = Graph.Capture();
@@ -217,7 +199,7 @@ namespace Durin
 					if (!Resource.Name.ends_with(".Views")) GeneratedBytes += Resource.BufferSize;
 				}
 				EXPECT_EQ(Buffers, Batches * 7);
-				EXPECT_EQ(GeneratedBytes, Stats.GPUCullingBufferBytes);
+				EXPECT_EQ(GeneratedBytes, Stats.GPUCullingBufferBytes + Views * sizeof(uint32));
 				for (uint32 I = 0; I < Batches; ++I) Verify(Commands, Outputs[I], Base, Singles);
 			}
 			ASSERT_EQ(Queries.size(), Profile ? Batches * 2 : 0u);

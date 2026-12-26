@@ -103,7 +103,7 @@ namespace Durin
 		const auto AuthoringSink = RendererSamples::SceneGraphAuthoring.Get();
 		const uint64 AuthoringStarted = AuthoringSink ? FTime::Nanoseconds() : 0;
 		check(!OutputTexture);
-		const auto SceneUniformBuffer = InstanceCullingManager.SceneUniforms.GetBuffer(Graph);
+		const auto SceneUniformBuffer = SceneUniforms.GetBuffer(Graph);
 		ConfigureGraph(Graph);
 		SceneTextures = CreateSceneTextures(Graph, {Output.GetSizeX(), Output.GetSizeY()});
 		if (FamilyPipelineState.bFamilyOutput && !PostProcess::AddFamilyClearPass(Graph, Commands, SharedResources.FullscreenGeometry, Views, SceneTextures.Color, SceneTextures.Depth))
@@ -135,7 +135,7 @@ namespace Durin
 			Graph.SetDrawCounter(Views[Index].Observation.DrawCounter);
 		};
 
-		if (!InstanceCullingManager.SealPhase(FamilyPipelineState.GetReceiverPass())) return false;
+		InstanceCullingManager.BeginDeferredCulling(Family.Options.bEnableAsyncCompute);
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
@@ -156,7 +156,7 @@ namespace Durin
 		}
 
 		if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope({});
-		if (!InstanceCullingManager.SealPhase(RendererPrivate::EMeshPipelinePass::ShadowDepth)) return false;
+		InstanceCullingManager.BeginDeferredCulling(Family.Options.bEnableAsyncCompute);
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];

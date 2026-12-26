@@ -85,6 +85,8 @@ namespace Durin
 		auto operator=(const FGPUSceneDynamicContext&) -> FGPUSceneDynamicContext& = delete;
 		RENDERER_API auto RegisterGraphUse(const FRDGBuilder& Graph) -> bool;
 		RENDERER_API auto UploadInstanceIds(FRDGBuilder& Graph, std::span<const uint32> Ids) -> FRDGBufferRef;
+		void TrackInstanceIdUpload(FRDGPassHandle Pass, uint32 Bytes, bool CreatesBuffer)
+		{ InstanceIdUploads.push_back({Pass, Bytes, CreatesBuffer}); }
 		auto GetAttributeUploadRanges() const -> uint32 { return PendingUpdate.UploadRanges; }
 		auto GetGPUScene() const -> FGPUScene& { return *GPUScene; }
 		auto IsUsingPersistentGPUScene() const -> bool { return !bStandaloneScene; }
@@ -100,7 +102,8 @@ namespace Durin
 		enum class ECollectionState : uint8 { Empty, Collecting, Frozen };
 		ECollectionState CollectionState = ECollectionState::Empty;
 		FGPUSceneUpdateResult PendingUpdate;
-		std::vector<std::pair<FRDGPassHandle, uint32>> InstanceIdUploads;
+		struct FInstanceIdUpload { FRDGPassHandle Pass; uint32 Bytes; bool CreatesBuffer; };
+		std::vector<FInstanceIdUpload> InstanceIdUploads;
 	};
 
 }

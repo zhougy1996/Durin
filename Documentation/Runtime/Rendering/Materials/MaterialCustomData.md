@@ -121,9 +121,10 @@ keeps each native ISM range independent even when commands share a state bucket.
 cover multiple rows with different numeric values using one indirect argument.
 Forward, GBuffer and ShadowDepth can use ordered GPU IDs. Unsupported
 inputs use CPU IDs.
-Different material bindings or geometry still prevent merging. The 4 MiB transient limit
-charges eight bytes per run, 16 per workgroup, four per visible ID slot and
-20 per indexed argument. Scene-buffer capacity is separate; no transform
+Different material bindings or geometry still prevent merging. Generated
+storage uses eight bytes per packed item, eight per workgroup, four per
+visible ID slot and 20 per indexed argument. Each buffer is bounded
+by the device's storage range. Scene-buffer capacity is separate. No transform
 array is generated per view. Attribute upload bytes and retained scene capacity
 must accompany draw-count comparisons.
 

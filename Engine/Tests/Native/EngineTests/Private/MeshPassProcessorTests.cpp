@@ -1,3 +1,4 @@
+#include "InstanceCullingTestAccess.h"
 #include "RHIBufferUploadData.h"
 #include "RenderingThreadTest.h"
 #include "MeshDrawCommandTestSupport.h"
@@ -35,11 +36,6 @@ namespace Durin
             Uniforms.Set(Scene);
             Uniforms.Buffer = Graph.CreateUniformBuffer(FGPUSceneResourceParameters::Register(Graph, {FBufferRHIRef{}, Instances, FBufferRHIRef{}}, 1, 64, 1));
         }
-    };
-
-    struct FInstanceCullingContextTestAccess
-    {
-        static auto SetDispatched(FInstanceCullingContext& Context, bool Value) -> void { Context.GPU->Work.Result.bDispatched = Value; }
     };
 }
 
@@ -279,16 +275,15 @@ namespace
     }
     auto BuildTestInstanceCullingPlan(Durin::FInstanceCullingManager& Manager, std::span<const Durin::RendererPrivate::FMeshDrawInstance> Prepared, const Durin::FMeshDrawCommandPassSet& Resolved,
         const Durin::FSceneView& View,
-        size_t Budget = Durin::FInstanceCullingContext::MaximumGeneratedBytes,
         Durin::FInstanceCullingAdmissionDiagnostics* Diagnostics = nullptr) -> std::unique_ptr<Durin::FInstanceCullingContext>
     {
-        auto Context = Manager.CreateContext(Manager.RegisterView(View), Durin::RendererPrivate::EMeshPipelinePass::GBuffer);
+        auto Context = Durin::FInstanceCullingContextTestAccess::Create(Manager, View, Durin::RendererPrivate::EMeshPipelinePass::GBuffer);
         Durin::FRDGBuilder Graph;
         const auto Ready = PrepareTestMeshDrawCommands(Graph, Prepared, Resolved);
         const auto Span = Ready.Get(Durin::RendererPrivate::EMeshPipelinePass::GBuffer).GetMeshDrawCommands();
         Durin::RendererPrivate::FMeshCommandOneFrameArray Commands(Span.begin(), Span.end());
-        return Context->SetupDrawCommands(Commands, Ready.Get(Durin::RendererPrivate::EMeshPipelinePass::GBuffer).GetInstances(),
-            Ready.GPUSceneView.Context, Diagnostics, true, Budget) ? std::move(Context) : nullptr;
+        return Durin::FInstanceCullingContextTestAccess::Setup(*Context, Commands, Ready.Get(Durin::RendererPrivate::EMeshPipelinePass::GBuffer).GetInstances(),
+            *Ready.GPUSceneView.Context, Diagnostics) ? std::move(Context) : nullptr;
     }
 }
 
@@ -296,18 +291,18 @@ TEST(InstanceCullingLoadBalancer, SplitsRangesAndRestoresPartialBatches)
 {
     using namespace Durin;
     FInstanceCullingLoadBalancer Balancer;
-    Balancer.Add(10, 5, 0);
+    ASSERT_TRUE(Balancer.Add(10, 5, 0));
     const auto Before = Balancer.Checkpoint();
-    Balancer.Add(15, 130, 0);
+    ASSERT_TRUE(Balancer.Add(15, 130, 0));
     ASSERT_EQ(Balancer.GetBatches().size(), 3u);
     ASSERT_EQ(Balancer.GetItems().size(), 3u);
     EXPECT_EQ(Balancer.GetItems()[0].GetNumInstances(), 64u);
     EXPECT_EQ(Balancer.GetItems()[2].GetInstanceDataOffset(), 138u);
     EXPECT_EQ(Balancer.GetItems()[2].GetNumInstances(), 7u);
     Balancer.Restore(Before);
-    Balancer.Add(15, 60, 1);
-    for (uint32 I = 0; I < 63; ++I) Balancer.Add(200 + 2 * I, 1, I + 2);
-    Balancer.Add(FInstanceCullingLoadBalancer::OffsetLimit - 1, 1, 65);
+    ASSERT_TRUE(Balancer.Add(15, 60, 1));
+    for (uint32 I = 0; I < 63; ++I) ASSERT_TRUE(Balancer.Add(200 + 2 * I, 1, I + 2));
+    ASSERT_TRUE(Balancer.Add(FInstanceCullingLoadBalancer::OffsetLimit - 1, 1, 65));
     ASSERT_EQ(Balancer.GetBatches().size(), 3u);
     EXPECT_EQ(Balancer.GetBatches()[0].GetNumItems(), 2u);
     EXPECT_EQ(Balancer.GetBatches()[1].GetNumItems(), 64u);
@@ -350,9 +345,9 @@ TEST_F(FRendererSceneContractTests, UnCulledFillRestartsPrefixesAndRetainsOnlySc
     EXPECT_EQ(Singles.GetBatch(0).GetNumItems(), 64u);
     EXPECT_EQ(Singles.GetBatch(1).GetFirstItem(), 64u);
     EXPECT_EQ(Singles.GetBatch(1).GetNumItems(), 1u);
-    Singles.Reset();
-    for (uint32 I = 0; I < 7; ++I) Singles.AddSingle(FBalancer::OffsetLimit - 1 - I);
-    Views.push_back(Singles.TakeIds());
+    FUnCulledInstanceLoadBalancer Second;
+    for (uint32 I = 0; I < 7; ++I) Second.AddSingle(FBalancer::OffsetLimit - 1 - I);
+    Views.push_back(Second.TakeIds());
     const auto Capacity = (Views[0].capacity() + Views[1].capacity()) * sizeof(uint32);
     auto Upload = FRHIBufferUploadData::TakeSegments<uint32, FBalancer::FPackedItem, FUnCulledInstanceLoadBalancer::FillItems>(std::move(Views));
     EXPECT_EQ(Upload->GetOwnedPayloadBytes(), Capacity);
@@ -480,38 +475,36 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
 	}
     for (const bool bMerge : {false, true})
     {
-        auto Ready = MakeTestMeshDrawCommands(Prepared, Resolved);
+        auto& Phase = *CullingGraph.AllocObject<FInstanceCullingManager>(CullingGraph, SceneUniforms, CullingResources);
+        auto& Ready = *CullingGraph.AllocObject<FMeshDrawCommandPassSet>(MakeTestMeshDrawCommands(Prepared, Resolved));
         auto& Pass = Ready.Get(PassType);
-        FInstanceCullingManager Phase(CullingGraph, SceneUniforms, CullingResources);
-        ASSERT_TRUE(RendererPrivate::SetupMeshDrawCommands(CullingGraph, Ready, SceneData, bMerge, 64,
-            Phase.CreateContext(Phase.RegisterView(View), PassType)));
-        FInstanceCullingDrawParams DrawParams;
         auto& Stats = *CullingGraph.AllocObject<FInstanceCullingTelemetry>();
-        ASSERT_TRUE(Phase.RegisterPass(Pass, Stats, false));
-        ASSERT_TRUE(Phase.SealPhase(PassType));
+        ASSERT_TRUE(RendererPrivate::SetupMeshDrawCommands(CullingGraph, Ready, SceneData, bMerge, 64,
+            Durin::FInstanceCullingContextTestAccess::Create(Phase, View, PassType, true, false, &Stats)));
+        FInstanceCullingDrawParams DrawParams;
         ASSERT_TRUE(Pass.BuildRenderingCommands(CullingGraph, DrawParams));
-        EXPECT_TRUE(DrawParams.InstanceIds[DrawParams.Visible].operator->());
-        EXPECT_FALSE(DrawParams.InstanceIds[DrawParams.Direct].operator->());
+        EXPECT_TRUE(DrawParams.InstanceIds[0].operator->());
+        Pass.WaitForSetupTask();
         const auto& Context = Pass.GetInstanceCullingContext();
         EXPECT_EQ(Context.GetCandidateCount(), 0u);
         ASSERT_EQ(Pass.GetMeshDrawCommands().size(), bMerge ? 1u : 64u);
         EXPECT_EQ(Pass.GetInstances().size(), 64u);
         EXPECT_EQ(Pass.GetMeshDrawCommands().front().NumSourceDraws, bMerge ? 64u : 1u);
         EXPECT_EQ(Pass.GetBasePassRange(EMeshBasePass::Opaque).NumCommands, bMerge ? 1u : 64u);
-        EXPECT_TRUE(Context.GetGenericLoadBalancer().GetItems().empty());
-        const auto& Singles = Context.GetUnCulledLoadBalancer();
+        EXPECT_TRUE(FInstanceCullingContextTestAccess::Generic(Context).GetItems().empty());
+        const auto& Singles = FInstanceCullingContextTestAccess::UnCulled(Context);
         ASSERT_EQ(Singles.GetTotalNumInstances(), 64u);
         ASSERT_EQ(Singles.GetNumBatches(), 1u);
         EXPECT_EQ(Singles.GetBatch(0).GetNumItems(), 64u);
-        EXPECT_TRUE(Context.GetArguments().empty());
+        EXPECT_TRUE(Context.GetIndirectArgs().empty());
         if (bMerge)
         {
             const auto& Leader = Pass.GetMeshDrawCommands().front();
-            EXPECT_EQ(Leader.InstanceIdStream, FInstanceCullingDrawParams::Visible);
-            EXPECT_EQ(Leader.PrimitiveIdBufferOffset, 0u);
+            EXPECT_EQ(Leader.DrawInfo.Mode, RendererPrivate::FMeshDrawCommandInfo::UnCulled);
+            EXPECT_EQ(Leader.DrawInfo.Offset, 0u);
             EXPECT_EQ(Leader.NumInstances, 64u);
         }
-        EXPECT_EQ(Context.GetArgumentIndex(0), FInstanceCullingContext::InvalidArgument);
+        EXPECT_EQ(Pass.GetMeshDrawCommands().front().DrawInfo.Mode, RendererPrivate::FMeshDrawCommandInfo::UnCulled);
     }
 
 	// Expanded ISM draws still require per-instance visibility.
@@ -520,16 +513,16 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
 		Manager, Prepared, Resolved, View);
 	ASSERT_TRUE(Plan);
 	ASSERT_EQ(Plan->GetCandidateCount(), 64u);
-	ASSERT_EQ(Plan->GetArguments().size(), 1u);
-	EXPECT_EQ(Plan->GetArguments()[0].IndexCount, 36u);
-	EXPECT_EQ(Plan->GetArguments()[0].InstanceCount, 0u);
-	EXPECT_EQ(Plan->GetArguments()[0].FirstIndex, 7u);
-	EXPECT_EQ(Plan->GetArguments()[0].VertexOffset, -2);
-	EXPECT_EQ(Plan->GetArgumentIndex(0), FInstanceCullingContext::InvalidArgument);
-    ASSERT_EQ(Plan->GetGenericLoadBalancer().GetItems().size(), 1u);
-    EXPECT_EQ(Plan->GetGenericLoadBalancer().GetItems().front().GetInstanceDataOffset(), 0u);
-    EXPECT_EQ(Plan->GetGenericLoadBalancer().GetItems().front().GetPayload(), 0u);
-    EXPECT_EQ(Plan->GetGenericLoadBalancer().GetItems().front().GetBatchPrefix(), 0u);
+	ASSERT_EQ(Plan->GetIndirectArgs().size(), 1u);
+	EXPECT_EQ(Plan->GetIndirectArgs()[0].IndexCount, 36u);
+	EXPECT_EQ(Plan->GetIndirectArgs()[0].InstanceCount, 0u);
+	EXPECT_EQ(Plan->GetIndirectArgs()[0].FirstIndex, 7u);
+	EXPECT_EQ(Plan->GetIndirectArgs()[0].VertexOffset, -2);
+	EXPECT_FALSE(Plan->IsCullingDispatched());
+    ASSERT_EQ(FInstanceCullingContextTestAccess::Generic(*Plan).GetItems().size(), 1u);
+    EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*Plan).GetItems().front().GetInstanceDataOffset(), 0u);
+    EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*Plan).GetItems().front().GetPayload(), 0u);
+    EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*Plan).GetItems().front().GetBatchPrefix(), 0u);
     // Only adjacent draws with the same valid bucket can share a culling argument.
     {
         FRDGBuilder SetupGraph;
@@ -537,14 +530,22 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
         const auto Span = Ready.Get(PassType).GetMeshDrawCommands();
         RendererPrivate::FMeshCommandOneFrameArray Visible(Span.begin(), Span.end());
         auto Sources = std::ranges::to<std::vector>(Ready.Get(PassType).GetInstances());
-        auto Context = Manager.CreateContext(Manager.RegisterView(View), PassType);
+        std::unique_ptr<FInstanceCullingContext> Context;
+        const auto Setup = [&](auto& Draws, const auto& Inputs, bool Merge = true,
+            FInstanceCullingAdmissionDiagnostics* Diagnostics = nullptr, uint32 StorageLimit = UINT32_MAX) {
+            Context = FInstanceCullingContextTestAccess::Create(Manager, View, PassType);
+            const auto Previous = FInstanceCullingContextTestAccess::SetStorageLimit(Manager, StorageLimit);
+            const bool HasWork = FInstanceCullingContextTestAccess::Setup(*Context, Draws, Inputs, SceneData, Diagnostics, Merge);
+            FInstanceCullingContextTestAccess::SetStorageLimit(Manager, Previous);
+            return HasWork;
+        };
         {
-            auto Unculled = Manager.CreateContext(Manager.RegisterView(View), PassType, false, true);
+            auto Unculled = Durin::FInstanceCullingContextTestAccess::Create(Manager, View, PassType, false, true);
             auto Draws = Visible;
-            ASSERT_TRUE(Unculled->SetupDrawCommands(Draws, Sources, &SceneData));
+            ASSERT_TRUE(Durin::FInstanceCullingContextTestAccess::Setup(*Unculled, Draws, Sources, SceneData));
             ASSERT_EQ(Draws.size(), 1u);
-            EXPECT_EQ(Draws.front().InstanceIdStream, FInstanceCullingDrawParams::Visible);
-            EXPECT_FALSE(Unculled->HasIndirectArgs(0));
+            EXPECT_EQ(Draws.front().DrawInfo.Mode, RendererPrivate::FMeshDrawCommandInfo::UnCulled);
+            EXPECT_FALSE(Draws[0].DrawInfo.UsesIndirectArgs());
             EXPECT_FALSE(Unculled->ObservesVisibility());
             EXPECT_EQ(Sources.front().Metadata.Culling, EMeshInstanceCulling::Optional);
             const auto Failed = Unculled->SubmitDrawCommands(Draws, Ready.Get(PassType).GetPipelineStateSet(),
@@ -558,47 +559,49 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
             auto Mixed = Sources;
             Mixed[1].Metadata.Culling = EMeshInstanceCulling::None;
             auto Draws = Visible;
-            ASSERT_TRUE(Context->SetupDrawCommands(Draws, Mixed, &SceneData));
+            ASSERT_TRUE(Setup(Draws, Mixed));
             ASSERT_EQ(Draws.size(), 3u);
-            EXPECT_EQ(Context->GetGenericLoadBalancer().GetTotalNumInstances(), 63u);
-            EXPECT_EQ(Context->GetUnCulledLoadBalancer().GetTotalNumInstances(), 1u);
+            EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*Context).GetTotalNumInstances(), 63u);
+            EXPECT_EQ(FInstanceCullingContextTestAccess::UnCulled(*Context).GetTotalNumInstances(), 1u);
             EXPECT_EQ(Context->GetCandidateCount(), 63u);
-            EXPECT_EQ(Draws[1].PrimitiveIdBufferOffset, 63u);
-            ASSERT_EQ(Context->GetArguments().size(), 2u);
-            EXPECT_EQ(Context->GetArguments()[1].FirstInstance, 1u);
-            const auto Budget = Context->GetCullingBufferBytes();
-            EXPECT_EQ(Budget, 64u * sizeof(uint32) + 3u * sizeof(FInstanceCullingLoadBalancer::FPackedItem)
-                + 2u * 8u + 2u * sizeof(FRHIDrawIndexedIndirectArguments));
+            EXPECT_EQ(Draws[0].DrawInfo.Mode, RendererPrivate::FMeshDrawCommandInfo::Indirect);
+            EXPECT_EQ(Draws[1].DrawInfo.Mode, RendererPrivate::FMeshDrawCommandInfo::UnCulled);
+            EXPECT_EQ(Draws[1].DrawInfo.Offset, 63u);
+            EXPECT_EQ(Draws[2].DrawInfo.Mode, RendererPrivate::FMeshDrawCommandInfo::Indirect);
+            EXPECT_EQ(Draws[2].DrawInfo.Offset, 1u);
+            ASSERT_EQ(Context->GetIndirectArgs().size(), 2u);
+            EXPECT_EQ(Context->GetIndirectArgs()[1].FirstInstance, 1u);
             Draws = Visible;
             FInstanceCullingAdmissionDiagnostics Diagnostics;
-            ASSERT_TRUE(Context->SetupDrawCommands(Draws, Mixed, &SceneData, &Diagnostics, true, Budget - 1));
+            ASSERT_TRUE(Setup(Draws, Mixed, true, &Diagnostics, 63 * sizeof(uint32)));
             EXPECT_EQ(Diagnostics.OverflowCandidates, 1u);
-            EXPECT_EQ(Context->GetUnCulledLoadBalancer().GetTotalNumInstances(), 0u);
-            EXPECT_EQ(Context->GetGenericLoadBalancer().GetTotalNumInstances(), 63u);
+            EXPECT_EQ(Draws[1].DrawInfo.Mode, RendererPrivate::FMeshDrawCommandInfo::Direct);
+            EXPECT_EQ(FInstanceCullingContextTestAccess::UnCulled(*Context).GetTotalNumInstances(), 0u);
+            EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*Context).GetTotalNumInstances(), 63u);
         }
         for (const int32 Bucket : {1, INDEX_NONE})
         {
             auto Split = Visible;
             Split[2].StateBucketId = Bucket;
-            ASSERT_TRUE(Context->SetupDrawCommands(Split, Sources, &SceneData));
+            ASSERT_TRUE(Setup(Split, Sources));
             ASSERT_EQ(Split.size(), 3u);
             EXPECT_EQ(Split[0].NumSourceDraws, 2u);
             EXPECT_EQ(Split[1].FirstInstanceInput, 2u);
             EXPECT_EQ(Split[1].NumSourceDraws, 1u);
             EXPECT_EQ(Split[2].FirstInstanceInput, 3u);
             EXPECT_EQ(Split[2].NumSourceDraws, 61u);
-            EXPECT_EQ(Context->GetArguments().size(), 3u);
+            EXPECT_EQ(Context->GetIndirectArgs().size(), 3u);
             EXPECT_EQ(Context->GetCandidateCount(), 64u);
         }
         auto Unmerged = Visible;
-        ASSERT_TRUE(Context->SetupDrawCommands(Unmerged, Sources, &SceneData, nullptr, false));
+        ASSERT_TRUE(Setup(Unmerged, Sources, false));
         EXPECT_EQ(Unmerged.size(), 64u);
-        EXPECT_EQ(Context->GetArguments().size(), 64u);
+        EXPECT_EQ(Context->GetIndirectArgs().size(), 64u);
         auto Direct = Visible;
         for (auto& Item : Direct) Item.StateBucketId = INDEX_NONE;
-        ASSERT_TRUE(Context->SetupDrawCommands(Direct, Sources, &SceneData));
+        ASSERT_TRUE(Setup(Direct, Sources));
         EXPECT_EQ(Direct.size(), 64u);
-        EXPECT_EQ(Context->GetArguments().size(), 64u);
+        EXPECT_EQ(Context->GetIndirectArgs().size(), 64u);
         EXPECT_EQ(Context->GetCandidateCount(), 64u);
         const auto OriginalVisible = Visible;
         {
@@ -621,30 +624,37 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
             auto Pair = OriginalVisible;
             Pair.resize(2);
             Pair[1].DepthBias[0] = 1.f;
-            auto Shadow = Manager.CreateContext(Manager.RegisterView(View), RendererPrivate::EMeshPipelinePass::ShadowDepth, false);
+            auto Shadow = Durin::FInstanceCullingContextTestAccess::Create(Manager, View, RendererPrivate::EMeshPipelinePass::ShadowDepth, false);
             auto Draws = Pair;
-            ASSERT_TRUE(Context->SetupDrawCommands(Draws, Sparse, &SceneData));
-            ASSERT_EQ(Context->GetGenericLoadBalancer().GetItems().size(), 6u);
-            EXPECT_EQ(Context->GetGenericLoadBalancer().GetItems()[2].GetInstanceDataOffset(), 6u);
-            EXPECT_EQ(Context->GetGenericLoadBalancer().GetItems()[3].GetPayload(), 1u);
-            EXPECT_EQ(Context->GetGenericLoadBalancer().GetItems()[3].GetBatchPrefix(), 4u);
+            ASSERT_TRUE(Setup(Draws, Sparse));
+            ASSERT_EQ(FInstanceCullingContextTestAccess::Generic(*Context).GetItems().size(), 6u);
+            EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*Context).GetItems()[2].GetInstanceDataOffset(), 6u);
+            EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*Context).GetItems()[3].GetPayload(), 1u);
+            EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*Context).GetItems()[3].GetBatchPrefix(), 4u);
             Draws = Pair;
-            ASSERT_TRUE(Shadow->SetupDrawCommands(Draws, Sparse, &SceneData));
-            ASSERT_EQ(Shadow->GetGenericLoadBalancer().GetItems().size(), 6u);
-            EXPECT_NE(Shadow->GetGenericLoadBalancer().GetItems().data(), Context->GetGenericLoadBalancer().GetItems().data());
-            EXPECT_NE(Shadow->GetArguments().data(), Context->GetArguments().data());
-            EXPECT_EQ(Shadow->GetArguments().front().InstanceCount, 4u);
-            EXPECT_EQ(Context->GetArguments().front().InstanceCount, 0u);
+            ASSERT_TRUE(Durin::FInstanceCullingContextTestAccess::Setup(*Shadow, Draws, Sparse, SceneData));
+            ASSERT_EQ(FInstanceCullingContextTestAccess::Generic(*Shadow).GetItems().size(), 6u);
+            EXPECT_NE(FInstanceCullingContextTestAccess::Generic(*Shadow).GetItems().data(), FInstanceCullingContextTestAccess::Generic(*Context).GetItems().data());
+            EXPECT_NE(Shadow->GetIndirectArgs().data(), Context->GetIndirectArgs().data());
+            EXPECT_EQ(Shadow->GetIndirectArgs().front().InstanceCount, 4u);
+            EXPECT_EQ(Context->GetIndirectArgs().front().InstanceCount, 0u);
             Draws = Pair;
             Draws[1].DepthBias = Draws[0].DepthBias;
-            ASSERT_TRUE(Context->SetupDrawCommands(Draws, Sparse, &SceneData));
-            EXPECT_EQ(Context->GetGenericLoadBalancer().GetItems().size(), 5u);
-            EXPECT_EQ(Context->GetArguments().size(), 1u);
+            ASSERT_TRUE(Setup(Draws, Sparse));
+            EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*Context).GetItems().size(), 5u);
+            EXPECT_EQ(Context->GetIndirectArgs().size(), 1u);
             Draws = Pair;
             FInstanceCullingAdmissionDiagnostics Diagnostics;
-            ASSERT_TRUE(Context->SetupDrawCommands(Draws, Sparse, &SceneData, &Diagnostics, true, 80));
+            // Six separate arguments fill the packed item buffer. The seventh must roll back.
+            for (int I = 2; I < 7; ++I)
+            {
+                Draws.push_back(Pair[I % 2]);
+                Draws.back().DepthBias[0] = static_cast<float>(I);
+            }
+            ASSERT_TRUE(Setup(Draws, Sparse, true, &Diagnostics, 18 * sizeof(FInstanceCullingLoadBalancer::FPackedItem)));
             EXPECT_EQ(Diagnostics.OverflowCandidates, 4u);
-            EXPECT_EQ(Context->GetGenericLoadBalancer().GetItems().size(), 3u);
+            EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*Context).GetItems().size(), 18u);
+            ASSERT_EQ(Context->GetIndirectArgs().size(), 6u);
             Draws = Pair;
             for (auto& Source : Sparse)
             {
@@ -652,21 +662,21 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
                 Source.Metadata.Culling = EMeshInstanceCulling::Required;
             }
             Draws[1].DepthBias = Draws[0].DepthBias;
-            ASSERT_TRUE(Context->SetupDrawCommands(Draws, Sparse, &SceneData));
-            EXPECT_EQ(Context->GetArguments().size(), 2u);
+            ASSERT_TRUE(Setup(Draws, Sparse));
+            EXPECT_EQ(Context->GetIndirectArgs().size(), 2u);
             EXPECT_EQ(Draws.size(), 2u);
             Draws = Pair;
             Sparse[0].SceneData.InstanceId = 2;
-            ASSERT_TRUE(Context->SetupDrawCommands(Draws, Sparse, &SceneData));
-            EXPECT_EQ(Context->GetGenericLoadBalancer().GetItems().front().GetInstanceDataOffset(), 2u);
-            EXPECT_EQ(Shadow->GetGenericLoadBalancer().GetItems().front().GetInstanceDataOffset(), 1u);
+            ASSERT_TRUE(Setup(Draws, Sparse));
+            EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*Context).GetItems().front().GetInstanceDataOffset(), 2u);
+            EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*Shadow).GetItems().front().GetInstanceDataOffset(), 1u);
         }
-        EXPECT_TRUE(Context->SetupDrawCommands(Visible, Sources, &SceneData));
+        EXPECT_TRUE(Setup(Visible, Sources));
         ASSERT_EQ(Visible.size(), 1u); EXPECT_EQ(Visible[0].NumSourceDraws, 64u);
         Visible = OriginalVisible;
-        EXPECT_EQ(Context->GetArguments().size(), 1u); EXPECT_EQ(Context->GetCandidateCount(), 64u);
+        EXPECT_EQ(Context->GetIndirectArgs().size(), 1u); EXPECT_EQ(Context->GetCandidateCount(), 64u);
         Visible[32].DepthBias[0] = 1.f;
-        ASSERT_TRUE(Context->SetupDrawCommands(Visible, Sources, &SceneData));
+        ASSERT_TRUE(Setup(Visible, Sources));
         ASSERT_EQ(Visible.size(), 3u);
         EXPECT_EQ(Visible[1].NumSourceDraws, 1u);
         Visible = OriginalVisible;
@@ -674,58 +684,41 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
         Invalid.FragmentBindings.Shader = nullptr;
         Visible[32].Command = &Invalid;
         Visible[32].StateBucketId = INDEX_NONE;
-        ASSERT_TRUE(Context->SetupDrawCommands(Visible, Sources, &SceneData));
+        ASSERT_TRUE(Setup(Visible, Sources));
         EXPECT_EQ(Context->GetCandidateCount(), 63u);
         Visible = OriginalVisible;
         Visible.push_back(Visible.back()); ++Visible.back().FirstInstanceInput;
         Sources.push_back(Sources.back()); Sources.back().Metadata.Culling = EMeshInstanceCulling::None;
-        ASSERT_TRUE(Context->SetupDrawCommands(Visible, Sources, &SceneData));
+        ASSERT_TRUE(Setup(Visible, Sources));
         ASSERT_EQ(Visible.size(), 2u);
-        EXPECT_TRUE(Context->HasIndirectArgs(0));
-        EXPECT_FALSE(Context->HasIndirectArgs(1));
+        EXPECT_TRUE(Visible[0].DrawInfo.UsesIndirectArgs());
+        EXPECT_FALSE(Visible[1].DrawInfo.UsesIndirectArgs());
         Visible = OriginalVisible; Sources.pop_back();
-        EXPECT_TRUE(Context->SetupDrawCommands(Visible, Sources, &SceneData));
-        Durin::FInstanceCullingContextTestAccess::SetDispatched(*Context, true);
-        EXPECT_TRUE(Context->IsCullingDispatched());
-        EXPECT_EQ(Context->GetArgumentIndex(0), 0u);
-        EXPECT_EQ(Context->GetArgumentIndex(1), FInstanceCullingContext::InvalidArgument);
+        EXPECT_TRUE(Setup(Visible, Sources));
+        EXPECT_EQ(Visible.front().DrawInfo.Offset, 0u);
+        EXPECT_TRUE(Visible.front().DrawInfo.UsesIndirectArgs());
         EXPECT_EQ(Visible.size(), 1u);
         const auto InvalidSubset = Context->SubmitDrawCommands(Visible, Ready.Get(PassType).GetPipelineStateSet(), {}, 1, 1, FRHICommandListImmediate::Get());
         EXPECT_FALSE(InvalidSubset.bComplete); EXPECT_EQ(InvalidSubset.NativeSubmissions, 0u);
-        Durin::FInstanceCullingContextTestAccess::SetDispatched(*Context, false);
-        EXPECT_FALSE(Context->IsCullingDispatched());
-        EXPECT_EQ(Context->GetArgumentIndex(0), FInstanceCullingContext::InvalidArgument);
         // A second GPU group is command 1 in the final array, not a skipped member of group 0.
         Visible = OriginalVisible;
         for (auto Item : OriginalVisible) { Sources.push_back(Sources[Item.FirstInstanceInput]); Item.FirstInstanceInput += 64; Item.DepthBias[0] = 1.f; Visible.push_back(Item); }
-        ASSERT_TRUE(Context->SetupDrawCommands(Visible, Sources, &SceneData)); ASSERT_EQ(Visible.size(), 2u);
-        Durin::FInstanceCullingContextTestAccess::SetDispatched(*Context, true);
-        const auto Subset = Context->SubmitDrawCommands(Visible, Ready.Get(PassType).GetPipelineStateSet(), {}, 1, 1, FRHICommandListImmediate::Get());
-        EXPECT_FALSE(Subset.bComplete); EXPECT_EQ(Subset.Attempted, 64u); EXPECT_EQ(Subset.Rejected, 64u);
-        EXPECT_EQ(Subset.Successful, 0u); EXPECT_EQ(Subset.NativeSubmissions, 0u);
-        Durin::FInstanceCullingContextTestAccess::SetDispatched(*Context, false);
+        ASSERT_TRUE(Setup(Visible, Sources)); ASSERT_EQ(Visible.size(), 2u);
         // A planned indirect group cannot draw its leader as a direct instance range.
         const auto Undispatched = Context->SubmitDrawCommands(Visible, Ready.Get(PassType).GetPipelineStateSet(), {}, 1, 1, FRHICommandListImmediate::Get());
         EXPECT_FALSE(Undispatched.bComplete);
+        EXPECT_EQ(Undispatched.Attempted, 64u);
         EXPECT_EQ(Undispatched.Rejected, 64u);
         EXPECT_EQ(Undispatched.NativeSubmissions, 0u);
     }
-	const size_t ExactBudget = Plan->GetCullingBufferBytes();
-	EXPECT_EQ(ExactBudget, 64u * sizeof(uint32) + sizeof(FInstanceCullingLoadBalancer::FPackedItem) + 8u + sizeof(FRHIDrawIndexedIndirectArguments));
-
 	FInstanceCullingAdmissionDiagnostics Admission;
-	EXPECT_TRUE(BuildTestInstanceCullingPlan(Manager, Prepared, Resolved, View, ExactBudget, &Admission));
-	EXPECT_EQ(Admission.OverflowCandidates, 0u);
-	EXPECT_FALSE(BuildTestInstanceCullingPlan(Manager, Prepared, Resolved, View, ExactBudget - 1, &Admission));
-	EXPECT_EQ(Admission.OverflowCandidates, 64u);
-	EXPECT_FALSE(BuildTestInstanceCullingPlan(Manager, Prepared, Resolved, View, 0, &Admission));
-	EXPECT_EQ(Admission.OverflowCandidates, 64u);
 	{
 		auto ManyPrepared = Prepared;
 		auto ManyResolved = MakeTestMeshDrawCommands(Prepared, Resolved);
 		std::deque<RendererPrivate::FMeshDrawCommand> GroupDraws;
-		const size_t MaximumGroups = std::min(FInstanceCullingContext::MaximumGeneratedBytes / ExactBudget, FInstanceCullingContext::MaximumCandidates / 64);
-		for (size_t Group = 1; Group <= MaximumGroups; ++Group)
+		// One context crosses the former 65,536-instance boundary.
+		constexpr size_t NumGroups = 1025;
+		for (size_t Group = 1; Group < NumGroups; ++Group)
 		{
 			auto& GroupDraw = GroupDraws.emplace_back(*GPUCommand);
             std::get<FRHIDrawIndexedArguments>(GroupDraw.DrawParameters).FirstIndex += static_cast<uint32>(Group);
@@ -735,15 +728,16 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
 				ManyResolved.Get(PassType).AddCachedMeshDrawCommand(GroupDraw, {}, static_cast<uint32>(ManyPrepared.size() - 1), static_cast<int32>(Group));
 			}
 		}
-		const auto ManyPlan = BuildTestInstanceCullingPlan(Manager, ManyPrepared, ManyResolved, View, FInstanceCullingContext::MaximumGeneratedBytes, &Admission);
+		const auto ManyPlan = BuildTestInstanceCullingPlan(Manager, ManyPrepared, ManyResolved, View, &Admission);
 		ASSERT_TRUE(ManyPlan);
-		ASSERT_EQ(ManyPlan->GetArguments().size(), MaximumGroups);
-		EXPECT_EQ(Admission.OverflowCandidates, 64u);
-		for (size_t Group = 0; Group < MaximumGroups; ++Group)
+		ASSERT_EQ(ManyPlan->GetIndirectArgs().size(), NumGroups);
+		EXPECT_EQ(Admission.OverflowCandidates, 0u);
+		EXPECT_EQ(ManyPlan->GetCandidateCount(), NumGroups * 64);
+		for (size_t Group = 0; Group < NumGroups; ++Group)
 		{
-			EXPECT_EQ(ManyPlan->GetArguments()[Group].FirstInstance, Group * 64);
-			EXPECT_EQ(ManyPlan->GetGenericLoadBalancer().GetItems()[Group].GetPayload(), Group);
-			EXPECT_EQ(ManyPlan->GetGenericLoadBalancer().GetItems()[Group].GetBatchPrefix(), 0u);
+			EXPECT_EQ(ManyPlan->GetIndirectArgs()[Group].FirstInstance, Group * 64);
+			EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*ManyPlan).GetItems()[Group].GetPayload(), Group);
+			EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*ManyPlan).GetItems()[Group].GetBatchPrefix(), 0u);
 		}
 	}
 	{
@@ -760,19 +754,18 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
         auto Foreign = MakeTestMeshDrawCommands(Prepared, Resolved);
         FGPUSceneDynamicContext Other;
         Foreign.GPUSceneView.Context = &Other;
-        EXPECT_FALSE(BuildTestInstanceCullingPlan(Manager, Prepared, Foreign, View,
-            FInstanceCullingContext::MaximumGeneratedBytes, &Admission));
+        EXPECT_FALSE(BuildTestInstanceCullingPlan(Manager, Prepared, Foreign, View, &Admission));
         EXPECT_EQ(Admission.IncompatibleCandidates, 64u);
 
         auto Invalid = Prepared;
         Invalid[0].SceneData.InstanceId = 64;
-        const auto Partial = BuildTestInstanceCullingPlan(Manager, Invalid, Resolved, View, FInstanceCullingContext::MaximumGeneratedBytes, &Admission);
+        const auto Partial = BuildTestInstanceCullingPlan(Manager, Invalid, Resolved, View, &Admission);
         ASSERT_TRUE(Partial);
         EXPECT_EQ(Partial->GetCandidateCount(), 63u);
         EXPECT_EQ(Admission.PreparationUnavailableCandidates, 1u);
         auto Unsupported = Prepared;
         for (auto& Instance : Unsupported) Instance.Metadata = {.bSupportsGBuffer = true};
-        EXPECT_FALSE(BuildTestInstanceCullingPlan(Manager, Unsupported, Resolved, View, FInstanceCullingContext::MaximumGeneratedBytes, &Admission));
+        EXPECT_FALSE(BuildTestInstanceCullingPlan(Manager, Unsupported, Resolved, View, &Admission));
         EXPECT_EQ(Admission.IncompatibleCandidates, 64u);
     }
 
@@ -786,10 +779,10 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
 	const auto TranslatedPlan = BuildTestInstanceCullingPlan(Manager, Prepared, Resolved, View);
 	ASSERT_TRUE(TranslatedPlan);
 	ASSERT_EQ(TranslatedPlan->GetCandidateCount(), Plan->GetCandidateCount());
-	ASSERT_EQ(TranslatedPlan->GetGenericLoadBalancer().GetItems().size(), Plan->GetGenericLoadBalancer().GetItems().size());
-	for (size_t Index = 0; Index < Plan->GetGenericLoadBalancer().GetItems().size(); ++Index)
+	ASSERT_EQ(FInstanceCullingContextTestAccess::Generic(*TranslatedPlan).GetItems().size(), FInstanceCullingContextTestAccess::Generic(*Plan).GetItems().size());
+	for (size_t Index = 0; Index < FInstanceCullingContextTestAccess::Generic(*Plan).GetItems().size(); ++Index)
 	{
-		EXPECT_EQ(TranslatedPlan->GetGenericLoadBalancer().GetItems()[Index], Plan->GetGenericLoadBalancer().GetItems()[Index]);
+		EXPECT_EQ(FInstanceCullingContextTestAccess::Generic(*TranslatedPlan).GetItems()[Index], FInstanceCullingContextTestAccess::Generic(*Plan).GetItems()[Index]);
 	}
 
 }
@@ -963,7 +956,7 @@ TEST_F(FRendererSceneContractTests, DynamicDrawListContextBuildsInStableStorageB
     ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 1u);
     EXPECT_EQ(Pass.GetMeshDrawCommands().front().Command, Stored);
     const auto& Visible = Pass.GetMeshDrawCommands().front();
-    EXPECT_EQ(Visible.PrimitiveIdBufferOffset, INDEX_NONE_U32);
+    EXPECT_EQ(Visible.DrawInfo.Offset, INDEX_NONE_U32);
     EXPECT_EQ(Stored->DepthBias, (std::array<float, 3>{1.f, 2.f, 3.f}));
 }
 
