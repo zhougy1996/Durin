@@ -68,7 +68,7 @@ namespace Durin::VulkanRHI
 					{
 						SCOPED_TRACE(IsCompute);
 						const auto Request = [&] { return IsCompute
-							? PipelineStateCache::PrecacheComputePipelineState(Compute, "async", EPSOPrecachePriority::Medium, EPSOPrecacheRetention::UntilFirstUse)
+							? PipelineStateCache::PrecacheComputePipelineState(Compute, "async")
 							: PipelineStateCache::PrecacheGraphicsPipelineState(Graphics, "async"); };
 						auto Warm = Request();
 						ASSERT_EQ(Warm.Wait(), ERHIPipelineState::Ready);
@@ -79,12 +79,16 @@ namespace Durin::VulkanRHI
 							IsCompute ? EShaderStageFlags::Compute : EShaderStageFlags::Vertex, 0, 4});
 						const auto Before = GDynamicRHI->RHIGetPipelineCacheStatistics();
 						std::vector<FPSOPrecacheRequestResult> Requests;
-						Requests.push_back(Request());
+						Requests.push_back(IsCompute
+							? PipelineStateCache::PrecacheComputePipelineState(Compute, "async",
+								EPSOPrecachePriority::Medium, EPSOPrecacheInMemoryMode::Cached)
+							: Request());
 						std::vector<std::future<FPSOPrecacheRequestResult>> Producers;
 						for (uint32 Index = 1; Index < 16; ++Index)
 							Producers.push_back(std::async(std::launch::async, Request));
 						for (auto& Producer : Producers) Requests.push_back(Producer.get());
-						Requests[0] = {}; // Releasing one precache owner does not cancel shared compilation.
+						if (IsCompute) ASSERT_TRUE(PipelineStateCache::ReleasePrecachedPSO(Requests[0].RequestID));
+						Requests[0] = {};
 						std::promise<void> Marker;
 						auto MarkerFuture = Marker.get_future();
 						auto& Immediate = FRHICommandListImmediate::Get();
@@ -416,7 +420,6 @@ namespace Durin::VulkanRHI
 			AdvancePipelineFrame();
 			EXPECT_TRUE(PreviousDraw.expired());
 			EXPECT_EQ(PipelineStateCache::PrecacheGraphicsPipelineState(Graphics).RequestID, Warm.RequestID);
-			EXPECT_EQ(PipelineStateCache::GetPrecacheStatus(Warm.RequestID)->FirstUse, EPSOPrecacheFirstUse::Ready);
 		});
 	}
 
@@ -532,7 +535,7 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanPipelineCacheTests, TransientPrecacheReusesEvictedObjectWithoutRestoringResidency)
+	TEST_F(FVulkanPipelineCacheTests, UncachedPrecacheReusesEvictedObjectWithoutRestoringResidency)
 	{
 		WithPipelineInitializers([](FVulkanDevice& Device, auto Graphics, auto) {
 			FScopedGraphicsCapacity Capacity(Device);
@@ -549,14 +552,14 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(Stats.Occupancy, 1u);
 			};
 			CheckCounts(2, 1);
-			const auto Warm = PipelineStateCache::PrecacheGraphicsPipelineState(Graphics, "transient");
+			const auto Warm = PipelineStateCache::PrecacheGraphicsPipelineState(Graphics, "uncached");
 			ASSERT_TRUE(Warm);
 			ASSERT_EQ(Warm.Wait(), ERHIPipelineState::Ready);
 			CheckCounts(2, 1);
 			EXPECT_FALSE(FVulkanPipelineCacheTestAccess::Handle(Device, Original));
 
 			const auto Retained = PipelineStateCache::PrecacheGraphicsPipelineState(Graphics, "retain",
-				EPSOPrecachePriority::High, EPSOPrecacheRetention::Retained);
+				EPSOPrecachePriority::High, EPSOPrecacheInMemoryMode::Cached);
 			ASSERT_TRUE(Retained);
 			ASSERT_EQ(Retained.Wait(), ERHIPipelineState::Ready);
 			EXPECT_EQ(Retained.RequestID, Warm.RequestID);
@@ -589,7 +592,7 @@ namespace Durin::VulkanRHI
 			auto Retained = Graphics;
 			Retained.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 8});
 			auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Retained, "retained",
-				EPSOPrecachePriority::High, EPSOPrecacheRetention::Retained);
+				EPSOPrecachePriority::High, EPSOPrecacheInMemoryMode::Cached);
 			ASSERT_TRUE(Request);
 			ASSERT_EQ(Request.Wait(), ERHIPipelineState::Ready);
 			const auto Stats = Device.GetPipelineCacheStatistics().GraphicsPipelines;
@@ -667,29 +670,28 @@ namespace Durin::VulkanRHI
 			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Output, 0, 0, Pixels));
 			ASSERT_EQ(Pixels.size(), 8u * 8u * 4u);
 			EXPECT_EQ(Warm.GetState(), ERHIPipelineState::Ready);
-			EXPECT_EQ(PipelineStateCache::GetPrecacheStatus(Warm.RequestID)->FirstUse, EPSOPrecacheFirstUse::TooLate);
 			EXPECT_EQ(GDynamicRHI->RHIGetPipelineCreationStatistics().NativeRequests, 1u);
-			// The transient compile drops its handle. Binding reconstructs one resident pipeline.
+			// The uncached compile drops its handle. Binding reconstructs one resident pipeline.
 			EXPECT_EQ(Device.GetPipelineCacheStatistics().GraphicsPipelines.NativeCreations, 2u);
 			EXPECT_GT(std::count(Pixels.begin(), Pixels.end(), std::byte{191}), 20);
 		});
 	}
 
 	static void ExercisePipelineLifetime(FVulkanDevice& Device, FGraphicsPipelineStateInitializer Graphics,
-		FComputePipelineStateInitializer Compute, FPSOPrecacheRequestID& Previous)
+		FComputePipelineStateInitializer Compute)
 	{
 		auto [Cache, Native] = FVulkanPipelineCacheTestAccess::TrackMetadata(Device);
 		FScopedGraphicsCapacity Capacity(Device);
 		Graphics.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 		auto Warm = PipelineStateCache::PrecacheGraphicsPipelineState(Graphics, "warm",
-			EPSOPrecachePriority::High, EPSOPrecacheRetention::Retained);
+			EPSOPrecachePriority::High, EPSOPrecacheInMemoryMode::Cached);
 		ASSERT_TRUE(Warm);
 		ASSERT_EQ(Warm.Wait(), ERHIPipelineState::Ready);
 		ASSERT_TRUE(PipelineStateCache::ReleasePrecachedPSO(Warm.RequestID));
 		EXPECT_FALSE(PipelineStateCache::ReleasePrecachedPSO(Warm.RequestID));
 		AdvancePipelineFrame();
 		auto ComputeWarm = PipelineStateCache::PrecacheComputePipelineState(Compute, "compute",
-			EPSOPrecachePriority::Medium, EPSOPrecacheRetention::UntilFirstUse);
+			EPSOPrecachePriority::Medium, EPSOPrecacheInMemoryMode::Cached);
 		ASSERT_TRUE(ComputeWarm);
 		ASSERT_EQ(ComputeWarm.Wait(), ERHIPipelineState::Ready);
 		const auto Before = GDynamicRHI->RHIGetPipelineCreationStatistics();
@@ -698,9 +700,9 @@ namespace Durin::VulkanRHI
 		EXPECT_EQ(Before.GraphicsRuntimeEntries + Before.ComputeRuntimeEntries, 0u);
 		EXPECT_EQ(Before.NativeRequests, 2u);
 		EXPECT_EQ(Device.GetPipelineCacheStatistics().GraphicsPipelines.Occupancy, 0u);
-		Previous = Warm.RequestID;
 		auto Dispatch = PipelineStateCache::TryGetOrCreateComputePipelineState(Compute);
 		ASSERT_TRUE(Dispatch);
+		ASSERT_TRUE(PipelineStateCache::ReleasePrecachedPSO(ComputeWarm.RequestID));
 		auto Runtime = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Graphics);
 		ASSERT_TRUE(Runtime);
 		ASSERT_EQ(Runtime->Wait(), ERHIPipelineState::Ready);
@@ -769,7 +771,6 @@ namespace Durin::VulkanRHI
 		EXPECT_EQ(FVulkanPipelineCacheTestAccess::RecordingCount(Device, Old), 0u);
 		EXPECT_EQ(Hit->GetRHIPipeline(), Original);
 		EXPECT_EQ(GDynamicRHI->RHICreateGraphicsPipelineState("same", Graphics), Original);
-		EXPECT_EQ(PipelineStateCache::GetPrecacheStatus(Warm.RequestID)->FirstUse, EPSOPrecacheFirstUse::Ready);
 		const auto Stats = Device.GetPipelineCacheStatistics().GraphicsPipelines;
 		EXPECT_EQ(Stats.Occupancy, 1u);
 		EXPECT_EQ(Stats.NativeCreations, 4u);
@@ -903,7 +904,6 @@ namespace Durin::VulkanRHI
 	TEST_F(FVulkanPipelineExecutionModeTests, RuntimeHitRebuildsWhileRecordingProtectsEvictedHandle)
 	{
 		WithIsolatedDriverCache([](const auto&) {
-			FPSOPrecacheRequestID Previous;
 			for (uint32 Cycle : {0u, 1u})
 			{
 				SCOPED_TRACE(Cycle);
@@ -915,13 +915,8 @@ namespace Durin::VulkanRHI
 						auto Driver = Device.GetPipelineCacheStatistics();
 						EXPECT_EQ(Driver.PersistentLoads, Cycle);
 						EXPECT_EQ(Driver.PersistentRejects, 0u);
-						if (Cycle)
-						{
-							EXPECT_GT(Driver.PersistentBytes, 0u);
-							EXPECT_FALSE(PipelineStateCache::GetPrecacheStatus(Previous));
-							EXPECT_FALSE(PipelineStateCache::ReleasePrecachedPSO(Previous));
-						}
-						ExercisePipelineLifetime(Device, Graphics, Compute, Previous);
+						if (Cycle) EXPECT_GT(Driver.PersistentBytes, 0u);
+						ExercisePipelineLifetime(Device, Graphics, Compute);
 					});
 				}
 				EXPECT_EQ(Cache.GetUsedBytes(), 0u);

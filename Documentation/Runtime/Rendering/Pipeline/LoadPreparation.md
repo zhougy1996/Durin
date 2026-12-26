@@ -80,7 +80,7 @@ the same snapshot.
 
 `SetPreparationSettings` publishes on GameThread and applies through ordered
 render commands. Equal settings preserve the version. Changed settings make old
-observers non-current and retire obsolete collection requests and view
+requests non-current and retire obsolete collection work and view
 history. Newly admitted requests collect immediately with the game-thread
 configuration, even while an earlier render command uses the previous one.
 Configuration identity governs coverage; equal native PSOs can still share the
@@ -88,24 +88,30 @@ device cache across policy changes.
 
 ### Material requests
 
-`DMaterialInterface::PrecachePSOs` retains the accepted `FMaterial` resource
-for the requested configuration. Rejection preserves the caller's output
-array. Include `PSOPrecache.h` for initializer and parameter values and
-`PSOPrecacheMaterial.h` for request IDs and collectors.
+Engine owns one `FMaterialPSORequestManager`. Renderer opens it with its
+initial configuration, supplies collectors, pumps it on the render thread
+and closes it before RHI shutdown. Admission is closed without Renderer.
+`DMaterialInterface::PrecachePSOs` keeps the accepted resource alive through
+collection and submission. Rejection preserves the caller's output array.
+Include `PSOPrecache.h` for initializer and parameter values and
+`PSOPrecacheMaterial.h` for request handles and collectors.
 
 The game thread admits work through `FMaterialPSORequestManager` using the
 resolved material resource, feature level, Vertex Factory data, participation,
-shader generation and Renderer configuration. Each admission gets one
-independently cancelable observer. Copies alias it. The accepted material owns
-one shared record per request. Losing all observers preserves pending work
-and completed coverage for later callers. The manager indexes records weakly
-and holds the resource only while collecting or waiting for required work.
-Records refer back to the resource weakly. Observers can read terminal
-progress after resource retirement without extending its lifetime.
+shader generation and Renderer configuration. Equivalent requests return
+handles to the same manager entry and share priority, progress and
+diagnostics. Dropping all handles preserves pending compilation and completed
+coverage for later callers. Each material registers only numeric
+`FMaterialPSOPrecacheRequestID` values. The manager indexes live entries by
+key and ID. IDs increase across clears. A late collector must still find its
+original ID even if an identical key has already been admitted again.
+Component handles (`FMaterialPSOPrecacheRequest`) retain shared progress and
+diagnostics independently of the resource and cached pipelines. Native
+compilation owns its RHI inputs and never pins the material.
 
 Clearing or replacing the accepted program, detaching its resource or changing
 effective depth or sky policy unlinks that resource's requests before notifying
-observers. Numeric edits and unchanged publication preserve them. Rebinding
+subscribers. Numeric edits and unchanged publication preserve the requests. Rebinding
 an instance refreshes affected component bindings, including withheld proxies.
 The previous parent's requests remain available to other users.
 
@@ -128,38 +134,48 @@ when picking is enabled in the renderer configuration.
 
 Collectors run outside the manager lock with locally owned inputs. Cache
 admission rechecks material, shader and configuration validity and serializes
-with renderer invalidation. An invalidated batch cannot restore retired work.
+with renderer invalidation. A late collector cannot restore retired work.
 Shader reload advances the shader generation. Renderer shutdown closes
 admission and retires all remaining requests. Failed
 diagnostics remain available, but `IsCurrent` independently prevents reuse.
 
-`RequestPrecachePSOs` in Engine submits graphics and compute descriptions
+`SubmitMaterialPSOs` in Engine submits graphics and compute descriptions
 in two passes, required first. Validation uses original description indices.
 Each required admission uses the higher of description and caller priority.
-Optional work always uses Low and contributes no wait. The batch reports
+Optional work always uses Low and contributes no wait. Admission reports
 required rejection even when other descriptions were admitted. Empty
 required coverage is immediately ready. The render-thread pump observes
-one completion per required device, kind and request index, forwards boosts
+one completion per unique required request ID, forwards boosts
 and rechecks validity before publication. It never collects or retries.
 Progress counts submitted descriptions separately from unique pending and
 failed completions.
 
-Descriptions default to transient. A move-only `FPSOPrecacheBatch` owns
-one explicit reference per retained ID, including optional requests.
-Duplicate references are returned immediately. Required results are borrowed
-observations. Only the batch releases its IDs. Material work drops the batch
-on rejection, failure or retirement. Successful work keeps explicit references
-until material replacement, destruction or manager invalidation. Separate
-batches release independently under the
-[RHI retention rules](RendererResourceRecovery.md#pipeline-cache-and-binding).
+Descriptions default to `Uncached`. Only required material descriptions
+honor `EPSOPrecacheInMemoryMode::Cached`. Optional work and
+standalone `PrecachePSO` warmups always use `Uncached`. Standalone callers
+receive an observation or an empty result on rejection.
 
-Material/component observer counts and pipeline cache identities have no
+The manager records every acquired reference, including duplicate IDs, under
+the [RHI retention rules](RendererResourceRecovery.md#pipeline-cache-and-binding).
+Only waits are unique. A required cached upgrade can replace an earlier
+observation under the same ID. Rejoining a material request adds no references.
+Failed admission or compilation releases all acquisitions. Success keeps them
+until material replacement, destruction, invalidation or manager close.
+
+The manager lock serializes submission, polling, retirement and changes to
+the material's ID list. The game thread retires requests before giving up
+the asset's resource reference, so render-thread invalidation can remove
+registrations under that same lock. RHI release only updates counts and
+queues cleanup. Release all affected IDs before unlocking and notifying
+subscribers. Asset destruction silently drains its own registrations.
+Proxies and queued updates can defer final resource deletion to the render
+thread. The destructor checks that the registration list is empty.
+
+Material request handles, subscriptions and pipeline cache identities have no
 artificial admission quotas. The device queue retains ordinary backpressure
-and serialized native compilation. Terminal work releases
-material references and transient request results at admission or when the render thread
-finishes observing the request.
-Only a weak material reference remains for identity checks. A successful precache
-records preparation, not permanent native residency. Drawing acquires a separate
+and serialized native compilation. Terminal work drops its wait observations.
+A successful precache records preparation without guaranteeing permanent
+native residency. Drawing acquires a separate
 [runtime state](RendererResourceRecovery.md#pipeline-cache-and-binding) and records
 execution dependencies even after native cache eviction.
 
@@ -203,14 +219,17 @@ recreate the PSO set. Shadow PSOs use the same material substitution as drawing.
 GPU-culling PSOs remain outside component coverage.
 
 Default `DelayUntilPSOPrecached` withholds a proxy until every required request is
-ready. Failed/canceled/stale required work never authorizes publication. Optional
+ready. Failed or stale required work never authorizes publication. Optional
 failure remains diagnostic. `AlwaysCreate` allows drawing during preparation.
 Submission readiness is checked for the entire collection before any prefix can
 authorize a proxy; lower-level capacity pressure remains with its accepted owner.
 
-`FPSOPrecacheComponentData` owns the observer set and JobSet identity. Reset,
-replacement, unregister and destruction withdraw it. Weak subscriptions notify
-only affected owners; render-thread notifications enter a coalesced GameThread
+`FPSOPrecacheComponentData` owns request handles, subscriptions and a JobSet
+identity. Shared work tracks subscriptions weakly. Subscription immediately
+reports the current state and subsequent notifications run outside the work
+and manager locks. Reset, replacement, unregister and destruction detach the
+component without affecting shared compilation or other subscribers.
+Render-thread notifications enter a coalesced GameThread
 mailbox. Every callback rechecks the JobSet, so an old completion cannot publish a
 replacement proxy or retain a destroyed component. There is no per-frame scan of
 all registered components. Engine/world ticks pump unsubmitted work and owner

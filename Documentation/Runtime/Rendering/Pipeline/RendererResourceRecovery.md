@@ -59,13 +59,13 @@ It holds no strong reference. Under the cache lock, lookup uses `TryAddRef`
 to exclude objects awaiting destruction. Publication can replace a zero-count
 entry. A deferred destructor removes its entry only if the manager still
 exists and the pointer matches. Runtime wrappers, retained requests and
-direct callers decide how long the object lives. A completed transient
+direct callers decide how long the object lives. A completed `Uncached`
 request alone does not guarantee native reuse on first dispatch.
 
-The graphics LRU holds rendered pipeline residency. A transient precache
+The graphics LRU holds rendered pipeline residency. An `Uncached` request
 can reuse a live graphics object even after eviction detached its handle.
 An object miss compiles against the driver cache and immediately releases
-the unused transient handle. Explicit retention requires a native handle
+the unused handle. A `Cached` creation requires a native handle
 and can restore it outside the LRU.
 Precache lookups do not change render recency. Runtime acquisition or bind
 promotes a retained handle, touches a resident entry or rebuilds from owned
@@ -262,35 +262,38 @@ the validated compute key. Distinct wrappers can join the same pending job.
 
 `Precache*PipelineState` returns an empty result on invalid or unavailable
 admission. An accepted `FPSOPrecacheRequestResult` contains a request ID
-(device generation, kind and index) and a CPU-only observation. Copies can
-observe completion after shutdown. Query, boost and release validate the
-current device and kind. Priority changes affect active work only.
+(kind and index) and a CPU-only observation. Use the ID only with the
+issuing cache during its [device lifetime](../RHI/RHICapabilitiesAndVulkanStartup.md#device-and-queue-publication).
+Query, boost and release reject a closed cache, an out-of-range index or a
+kind mismatch. Copies of the observation can report completion after shutdown.
+Priority changes affect active work only.
 `Wait()` on observations or runtime states can return Pending on workers,
 during RHI execution or in a creator. Completion describes compilation only.
 
-The device retains history through shutdown. A transient request, the
-default, keeps no native result after job retirement. A repeat returns the
-recorded outcome even after backend eviction. Requesting retention again
-after release can start a new acquisition with the same ID. Existing result
-copies continue to observe their own attempt. Retention has two forms.
+The device keeps precache history until shutdown. `EPSOPrecacheInMemoryMode`
+controls ownership of the compiled result independently of runtime use.
 
-- `UntilFirstUse` keeps a shared result through the first runtime miss for
-  this key. That lookup schedules cleanup without consuming explicit references.
-- `Retained` increments the request's reference count when
+- `Uncached` is the default. It acquires no reference and leaves existing
+  owners unaffected. A repeat returns the recorded outcome even after
+  backend eviction.
+- `Cached` increments the request's reference count when
   `RequiresRelease()` is true. The admitting owner calls
   `ReleasePrecachedPSO(RequestID)` once per such admission. Copies do
-  not acquire references. A stale ID or a zero count rejects release.
-  RHI cannot distinguish owners sharing an ID. Engine batches balance
-  duplicates during [submission](LoadPreparation.md#material-requests).
+  not acquire references. Release fails when the count is already zero.
+  RHI cannot distinguish owners sharing an ID. The
+  [material request manager](LoadPreparation.md#material-requests) records
+  each acquisition and releases it when the owner fails or retires.
   Final release schedules cleanup even if compilation is still pending.
-  Reacquisition before cleanup preserves the result.
+  Reacquisition before cleanup preserves the result. After cleanup a new
+  `Cached` request can start another acquisition under the same ID. Existing
+  observations continue to report their own attempt.
 
 `GetAndOrCreate*PipelineState` requires a valid runtime state and records
 its dispatch prerequisite. `TryGetOrCreate*PipelineState` lets optional
 renderers poll before recording a bind. Runtime hits promote previous-frame
-entries without consulting history. A miss records first use once as Ready,
-TooLate (active) or Failed when history exists. It takes a retained ready
-result, joins equivalent pending work or acquires through the backend.
+entries without consulting history. A miss takes a retained ready result,
+joins equivalent pending work or acquires through the backend. Drawing
+and dispatching leave the precache reference count unchanged.
 A failed warmup remains observable. The required runtime attempt must
 succeed. Replay rejects failure before dependent draw or dispatch commands.
 
@@ -466,6 +469,7 @@ uncertainty instead of treating microsecond percentage drift as a functional gat
 
 ## Related Documentation
 
+- [Historical PSO cache decisions and differences from UE 5.8](../../../Plans/Archive/2026-12/PSOPrecacheThroughput.md#differences-retained-at-archival)
 - [Viewport Rendering](ViewportRendering.md)
 - [HDR Scene Color and Display Mapping](HDRSceneColorAndDisplayMapping.md)
 - [Renderer Frame Preparation and Render Graph Execution](RendererFramePreparation.md)

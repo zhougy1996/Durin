@@ -96,6 +96,11 @@ inherit that device requirement from the host operating system.
 
 ## Device and Queue Publication
 
+Durin uses one RHI device per application run. Device loss is terminal.
+The runtime does not replace the device or restart the RHI. Owners release
+device resources and discard device-local IDs before RHI shutdown. A later
+initialization in a test process may reuse the same ID values.
+
 Every physical device is evaluated locally before ranking. Hard requirements
 are Vulkan 1.1, `VK_KHR_swapchain`, `fillModeNonSolid`,
 nonzero 2D/3D/cube limits, at least six array layers,

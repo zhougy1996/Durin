@@ -94,8 +94,8 @@ namespace Durin::Testing
 			Input.PrecachePSOParams.Participation.bCastShadow = (Index & 2) != 0;
 		}
 
-		FMaterialPSORequestManager Manager;
-		std::vector<FMaterialPSOPrecacheRequestID> Requests, Repeats;
+		auto& Manager = FMaterialPSORequestManager::Get();
+		std::vector<FMaterialPSOPrecacheRequest> Requests, Repeats;
 		Requests.reserve(Size);
 		Repeats.reserve(Size);
 		uint32 Collections = 0, Descriptions = 0;
@@ -149,7 +149,7 @@ namespace Durin::Testing
 			EXPECT_EQ(Requests[Index].GetValue(), Repeats[Index].GetValue());
 			EXPECT_TRUE(Requests[Index].GetProgress().bRequiredReady) << Requests[Index].GetDiagnostic();
 		}
-		EnqueueRenderCommand("CloseChainScale", [&](FRHICommandListImmediate&) { Manager.Close(); });
+		EnqueueRenderCommand("InvalidateChainScale", [&](FRHICommandListImmediate&) { Manager.Invalidate(); });
 		FlushRenderingCommands();
 	}
 

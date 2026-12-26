@@ -37,29 +37,27 @@ namespace Durin
 		auto operator==(const FMaterialPSOPrecacheProgress&) const -> bool = default;
 	};
 	struct FMaterialPSOPrecacheWork;
-	struct FMaterialPSOPrecacheObserver;
 	class FMaterialPSORequestManager;
 	struct FMaterialPSOPrecacheNotification;
 	using FMaterialPSOPrecacheSubscription = std::shared_ptr<const FMaterialPSOPrecacheNotification>;
 
-	// Copies alias one observer. Separate requests share work but cancel independently.
-	class FMaterialPSOPrecacheRequestID
+	// Equivalent requests share work and progress. Each subscription has its own lifetime.
+	class FMaterialPSOPrecacheRequest
 	{
 	public:
-		ENGINE_API static auto Rejected(std::string Error) -> FMaterialPSOPrecacheRequestID;
-		ENGINE_API auto GetValue() const -> uint64;
+		ENGINE_API static auto Rejected(std::string Error) -> FMaterialPSOPrecacheRequest;
+		ENGINE_API auto GetValue() const -> FMaterialPSOPrecacheRequestID;
 		auto IsValid() const -> bool { return GetValue() != 0; }
 		// Outcome diagnostics survive invalidation; currentness controls reuse.
 		ENGINE_API auto IsCurrent() const -> bool;
 		ENGINE_API auto GetProgress() const -> FMaterialPSOPrecacheProgress;
 		ENGINE_API auto GetDiagnostic() const -> std::string;
-		ENGINE_API auto Cancel() const -> void;
 		ENGINE_API auto BoostPriority(EPSOPrecachePriority Priority) const -> void;
 		ENGINE_API auto GetPriority() const -> EPSOPrecachePriority;
 		// Callbacks may run on the resource thread; subscriptions never own a component.
 		ENGINE_API auto Subscribe(std::function<void()> Changed) const -> FMaterialPSOPrecacheSubscription;
 	private:
-		std::shared_ptr<FMaterialPSOPrecacheObserver> Observer;
+		std::shared_ptr<FMaterialPSOPrecacheWork> Work;
 		friend class FMaterialPSORequestManager;
 	};
 
@@ -70,12 +68,13 @@ namespace Durin
 	class FMaterialPSORequestManager
 	{
 	public:
-		ENGINE_API FMaterialPSORequestManager();
-		ENGINE_API ~FMaterialPSORequestManager();
+		ENGINE_API static auto Get() -> FMaterialPSORequestManager&;
+		// Renderer opens once at startup. Standalone tests without Renderer use version zero.
+		ENGINE_API auto Open(uint64 ConfigVersion) -> void;
 		FMaterialPSORequestManager(const FMaterialPSORequestManager&) = delete;
 		auto operator=(const FMaterialPSORequestManager&) -> FMaterialPSORequestManager& = delete;
 		// Collect once on the game thread. Pump observes outstanding native work on the render thread.
-		ENGINE_API auto PrecachePSOs(FMaterialPSOPrecacheParams Params, const FMaterialPSOCollector& Collect) -> FMaterialPSOPrecacheRequestID;
+		ENGINE_API auto PrecachePSOs(FMaterialPSOPrecacheParams Params, const FMaterialPSOCollector& Collect) -> FMaterialPSOPrecacheRequest;
 		ENGINE_API auto Pump() -> void;
 		ENGINE_API auto Invalidate() -> void;
 		// Publish currentness on the GameThread; retire resources later on the render thread.
@@ -85,6 +84,10 @@ namespace Durin
 		ENGINE_API auto Close() -> void;
 		ENGINE_API auto GetPendingRequestCount() const -> size_t;
 	private:
+		friend struct FMaterial;
+		FMaterialPSORequestManager();
+		~FMaterialPSORequestManager();
+		auto ReleaseMaterial(FMaterial& Material, bool bNotify) -> void;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

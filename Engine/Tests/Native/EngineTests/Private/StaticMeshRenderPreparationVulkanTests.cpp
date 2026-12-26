@@ -3042,21 +3042,21 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 		EXPECT_NE(HighProgram->ShaderMapId, LowProgram->ShaderMapId);
 	const auto Factory = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey()); ASSERT_TRUE(Factory);
 	const std::array Factories{FPSOPrecacheVertexFactoryData(&Factory->GetType())};
-	std::vector<FMaterialPSOPrecacheRequestID> Repeated;
+	std::vector<FMaterialPSOPrecacheRequest> Repeated;
 	ASSERT_TRUE(Material->PrecachePSOs(Renderer, ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, Repeated));
 	ASSERT_EQ(Repeated.size(), 1u);
-	ASSERT_EQ(LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequestIDs().size(), 1u);
-	EXPECT_EQ(Repeated[0].GetValue(), LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequestIDs()[0].GetValue());
+	ASSERT_EQ(LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().size(), 1u);
+	EXPECT_EQ(Repeated[0].GetValue(), LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests()[0].GetValue());
 	{
 		Testing::FRenderTestEngine Host(Renderer, EWorldType::Game);
 		Testing::FEngineTestEnvironment EngineEnv(&Host);
-		std::vector<FMaterialPSOPrecacheRequestID> ViaHost;
+		std::vector<FMaterialPSOPrecacheRequest> ViaHost;
 		ASSERT_TRUE(Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, ViaHost));
 		ASSERT_EQ(ViaHost.size(), 1u);
 		EXPECT_EQ(ViaHost[0].GetValue(), Repeated[0].GetValue());
 		if (HighScene->GetFeatureLevel() != ERHIFeatureLevel::ES3_1)
 		{
-			const auto HighRequests = HighComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequestIDs();
+			const auto HighRequests = HighComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests();
 			ASSERT_EQ(HighRequests.size(), 1u);
 			EXPECT_NE(ViaHost[0].GetValue(), HighRequests[0].GetValue());
 		}
@@ -3151,9 +3151,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 				EXPECT_EQ(Pixel->GetOrCreateRHIShader(), SplinePixel->GetOrCreateRHIShader());
 				const auto& Initializer = DirectInitializers[1].GetGraphicsInitializer();
 				if (!ExpectedCommandPipeline) {
-					const auto Requests = RequestPrecachePSOs(std::array{FPSOPrecacheData(Initializer)});
-					ASSERT_EQ(Requests.Required.size(), 1u);
-					ExpectedCommandPipeline = Requests.Required.front();
+					ExpectedCommandPipeline = PrecachePSO(FPSOPrecacheData(Initializer));
+					ASSERT_TRUE(ExpectedCommandPipeline);
 				}
 				FMeshPassShaderBindings Command;
 				const auto DrawContext = DirectCollector->PreparePipeline(Batch, Shaders, Initializer.VertexDeclaration, Command);
@@ -3164,9 +3163,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					auto DrawInitializer = Destination.GetPipelineStateId(Command.GetInitializer()).Resolve(&Destination.GetPipelineStateSet())->AsGraphicsPipelineStateInitializer();
 					EXPECT_EQ(DrawInitializer.RenderTargetLayout.NumColorRenderTargets, 0u);
 					DrawInitializer.SetRenderTargets(Initializer.RenderTargetLayout);
-					const auto DrawRequests = RequestPrecachePSOs(std::array{FPSOPrecacheData(DrawInitializer)});
-					ASSERT_EQ(DrawRequests.Required.size(), 1u);
-					EXPECT_EQ(DrawRequests.Required.front().RequestID, ExpectedCommandPipeline.RequestID);
+					const auto DrawRequest = PrecachePSO(FPSOPrecacheData(DrawInitializer));
+					ASSERT_TRUE(DrawRequest);
+					EXPECT_EQ(DrawRequest.RequestID, ExpectedCommandPipeline.RequestID);
 					EXPECT_TRUE(PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, DrawInitializer));
 					EXPECT_EQ(Command.GetInitializer().VertexShader, Initializer.BoundShaders.VertexShader);
 					EXPECT_EQ(Command.GetInitializer().FragmentShader, Initializer.BoundShaders.FragmentShader);
@@ -3237,16 +3236,10 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					FPSOPrecacheData ValidationData(ValidationInitializer);
 					ValidationData.PSOCollectorIndex = FPSOCollectorCreateManager::GetIndex(EShadingPath::Deferred, "ShadowDepth");
 					ValidationData.VertexFactoryType = &Factory->GetType();
-					FPSOPrecacheRequestID ShadowID;
-					{
-						ValidationData.Retention = EPSOPrecacheRetention::Retained;
-						const auto ValidationBatch = RequestPrecachePSOs(std::span(&ValidationData, 1));
-						ASSERT_EQ(ValidationBatch.Required.size(), 1u);
-						ASSERT_EQ(ValidationBatch.Required.front().Wait(), ERHIPipelineState::Ready);
-						ShadowID = ValidationBatch.Required.front().RequestID;
-						ASSERT_EQ(PipelineStateCache::GetPrecacheStatus(ShadowID)->RetainCount, 1u);
-					}
-					ASSERT_EQ(PipelineStateCache::GetPrecacheStatus(ShadowID)->RetainCount, 0u);
+					const auto ShadowRequest = PrecachePSO(ValidationData);
+					ASSERT_EQ(ShadowRequest.Wait(), ERHIPipelineState::Ready);
+					const auto ShadowID = ShadowRequest.RequestID;
+					EXPECT_FALSE(ShadowRequest.RequiresRelease());
 
 				ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
 				FMeshMaterialUniforms PassMaterial;
@@ -3470,7 +3463,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					EXPECT_EQ(Commands.WaitAndGetNumRecordedDrawCommands(), Draws + 5);
 					const auto Used = PipelineStateCache::GetPrecacheStatus(ShadowID);
 					ASSERT_TRUE(Used);
-					EXPECT_EQ(Used->FirstUse, EPSOPrecacheFirstUse::Ready);
 					EXPECT_EQ(Used->RetainCount, 0u);
 #if PSO_PRECACHING_VALIDATE
 					EXPECT_EQ(PSOPrecacheValidation::GetStatistics().Hit, 1u); // Five draws, one full PSO identity.
@@ -3534,7 +3526,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 		if (!SceneLessPicking) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	} while (!SceneLessPicking && std::chrono::steady_clock::now() < PickingDeadline);
 	ASSERT_TRUE(SceneLessPicking);
-	std::vector<FMaterialPSOPrecacheRequestID> UpdatedRequests;
+	std::vector<FMaterialPSOPrecacheRequest> UpdatedRequests;
 	FScopedRenderThreadBlocker ConfigUpdateBlocker;
 	struct FConfigUpdateDrain {
 		FScopedRenderThreadBlocker& Blocker;

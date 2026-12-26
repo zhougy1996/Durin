@@ -66,21 +66,18 @@ namespace Durin
 	using FGraphicsPipelineStateRef = std::shared_ptr<FGraphicsPipelineState>;
 	using FComputePipelineStateRef = std::shared_ptr<FComputePipelineState>;
 
-	enum class EPSOPrecacheRetention : uint8 { Transient, UntilFirstUse, Retained };
-	enum class EPSOPrecacheFirstUse : uint8 { Unused, Ready, TooLate, Failed };
+	enum class EPSOPrecacheInMemoryMode : uint8 { Uncached, Cached };
 	struct FPSOPrecacheRequestID
 	{
-		uint64 Device = 0;
-		size_t Index = 0;
+		// Valid only in the issuing cache. Index zero is a valid request.
+		size_t Index = std::numeric_limits<size_t>::max();
 		enum class EType : uint8 { Graphics, Compute } Type = EType::Graphics;
 		auto operator==(const FPSOPrecacheRequestID&) const -> bool = default;
 	};
 	struct FPSOPrecacheStatus
 	{
 		ERHIPipelineState State;
-		EPSOPrecacheFirstUse FirstUse;
 		size_t RetainCount;
-		bool bUntilFirstUse;
 		EPSOPrecachePriority ActivePriority;
 	};
 	// Copies observe one submission. Release by ID once per retained admission.
@@ -110,9 +107,9 @@ namespace Durin
 		auto GetCompute(const FComputePipelineStateInitializer& Initializer, std::string_view Name, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium)
 			-> FComputePipelineStateRef;
 		auto PrecacheGraphics(const FGraphicsPipelineStateInitializer& Initializer, std::string_view Name,
-			EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium, EPSOPrecacheRetention Retention = EPSOPrecacheRetention::Transient) -> FPSOPrecacheRequestResult;
+			EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium, EPSOPrecacheInMemoryMode InMemoryMode = EPSOPrecacheInMemoryMode::Uncached) -> FPSOPrecacheRequestResult;
 		auto PrecacheCompute(const FComputePipelineStateInitializer& Initializer, std::string_view Name,
-			EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium, EPSOPrecacheRetention Retention = EPSOPrecacheRetention::Transient) -> FPSOPrecacheRequestResult;
+			EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium, EPSOPrecacheInMemoryMode InMemoryMode = EPSOPrecacheInMemoryMode::Uncached) -> FPSOPrecacheRequestResult;
 		auto GetPrecacheStatus(FPSOPrecacheRequestID ID) const -> std::optional<FPSOPrecacheStatus>;
 		auto BoostPrecachePriority(FPSOPrecacheRequestID ID, EPSOPrecachePriority Priority) -> bool;
 		auto ReleasePrecachedPSO(FPSOPrecacheRequestID ID) -> bool;
@@ -140,10 +137,10 @@ namespace Durin
 		RHI_API auto TryGetOrCreateComputePipelineState(const FComputePipelineStateInitializer& Initializer, FName Name = {}) -> FComputePipelineStateRef;
 		RHI_API auto PrecacheGraphicsPipelineState(const FGraphicsPipelineStateInitializer& Initializer,
 			FName Name = {}, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium,
-			EPSOPrecacheRetention Retention = EPSOPrecacheRetention::Transient) -> FPSOPrecacheRequestResult;
+			EPSOPrecacheInMemoryMode InMemoryMode = EPSOPrecacheInMemoryMode::Uncached) -> FPSOPrecacheRequestResult;
 		RHI_API auto PrecacheComputePipelineState(const FComputePipelineStateInitializer& Initializer,
 			FName Name = {}, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium,
-			EPSOPrecacheRetention Retention = EPSOPrecacheRetention::Transient) -> FPSOPrecacheRequestResult;
+			EPSOPrecacheInMemoryMode InMemoryMode = EPSOPrecacheInMemoryMode::Uncached) -> FPSOPrecacheRequestResult;
 		RHI_API auto GetPrecacheStatus(FPSOPrecacheRequestID ID) -> std::optional<FPSOPrecacheStatus>;
 		RHI_API auto BoostPrecachePriority(FPSOPrecacheRequestID ID, EPSOPrecachePriority Priority) -> bool;
 		RHI_API auto ReleasePrecachedPSO(FPSOPrecacheRequestID ID) -> bool;

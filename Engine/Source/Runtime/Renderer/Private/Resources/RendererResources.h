@@ -13,7 +13,6 @@
 #include "Renderers/VolumetricCloudRenderer.h"
 #include "Renderers/VolumetricCloudShadowRenderer.h"
 #include "Renderers/SceneViewState.h"
-#include "PSOPrecacheMaterial.h"
 #include "Resources/DefaultTextureResources.h"
 #include "Resources/EnvironmentLightingResources.h"
 #include "Resources/RendererResourceRetirement.h"
@@ -70,6 +69,5 @@ namespace Durin
 		FRendererResources Resources;
 		std::unordered_set<FSceneViewState*> LiveViewStates;
 		FSceneRenderPreparationConfig PreparationConfigGameThread;
-		FMaterialPSORequestManager MaterialPSORequests;
 	};
 } // namespace Durin

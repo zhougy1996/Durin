@@ -21,7 +21,7 @@ namespace Durin
 		{
 			Context.DrawPrepared(Renderer, Object, Output);
 		}
-		static auto GetComponentPSOs(const FThumbnailDrawContext& Context) -> const std::vector<FMaterialPSOPrecacheRequestID>&
+		static auto GetComponentPSOs(const FThumbnailDrawContext& Context) -> const std::vector<FMaterialPSOPrecacheRequest>&
 		{
 			return Context.ComponentPSOs;
 		}

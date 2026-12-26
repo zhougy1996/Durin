@@ -26,8 +26,8 @@ namespace Durin
 		EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium;
 	};
 	using FComponentPSOPrecacheParamsList = std::vector<FComponentPSOPrecacheParams>;
-	// GameThread observer set. Completion is polled by its owner, never by a worker
-	// holding a component pointer. Reset releases observers without canceling peers.
+	// The game-thread owner polls completion. Reset drops its subscriptions and
+	// request handles without affecting other components sharing the work.
 	class FPSOPrecacheComponentData
 	{
 	public:
@@ -35,7 +35,7 @@ namespace Durin
 		ENGINE_API ~FPSOPrecacheComponentData();
 		FPSOPrecacheComponentData(const FPSOPrecacheComponentData&) = delete;
 		auto operator=(const FPSOPrecacheComponentData&) -> FPSOPrecacheComponentData& = delete;
-		ENGINE_API auto SetMaterialPSOPrecacheData(std::vector<FMaterialPSOPrecacheRequestID> Requests,
+		ENGINE_API auto SetMaterialPSOPrecacheData(std::vector<FMaterialPSOPrecacheRequest> Requests,
 			std::function<void()> Finished = {}, std::function<void()> Changed = {}) -> void;
 		ENGINE_API static auto DispatchOwnerNotifications() -> void;
 		ENGINE_API auto Poll() -> EMaterialPSOPrecacheState;
@@ -47,10 +47,10 @@ namespace Durin
 		auto IsPSOPrecacheCalled() const -> bool { return Called; }
 		auto GetLatestJobSet() const -> uint64 { return LatestPSOPrecacheJobSet; }
 		auto GetLatestJobSetCompleted() const -> uint64 { return LatestPSOPrecacheJobSetCompleted; }
-		auto GetMaterialPSOPrecacheRequestIDs() const -> std::span<const FMaterialPSOPrecacheRequestID> { return MaterialPSOPrecacheRequestIDs; }
+		auto GetMaterialPSOPrecacheRequests() const -> std::span<const FMaterialPSOPrecacheRequest> { return MaterialPSOPrecacheRequests; }
 	private:
 		auto GetState() const -> EMaterialPSOPrecacheState;
-		std::vector<FMaterialPSOPrecacheRequestID> MaterialPSOPrecacheRequestIDs;
+		std::vector<FMaterialPSOPrecacheRequest> MaterialPSOPrecacheRequests;
 		std::function<void()> Completion;
 		std::vector<FMaterialPSOPrecacheSubscription> Subscriptions;
 		std::shared_ptr<std::atomic<uint64>> CompletionEpoch;

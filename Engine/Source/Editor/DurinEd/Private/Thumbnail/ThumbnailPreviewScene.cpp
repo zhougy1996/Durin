@@ -117,7 +117,7 @@ namespace Durin
 		if (auto* World = GetWorld()) World->SendAllEndOfFrameUpdates();
 		const bool Pending = Primitive.CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority::Highest);
 		const auto& Data = Primitive.GetPSOPrecacheComponentData();
-		const auto Requests = Data.GetMaterialPSOPrecacheRequestIDs();
+		const auto Requests = Data.GetMaterialPSOPrecacheRequests();
 		// Keep this job's PSOs alive when the shared preview component is unbound.
 		Context.ComponentPSOs.assign(Requests.begin(), Requests.end());
 		if (IsComponentPSOPrecachingEnabled() && !Data.IsReadyForProxyCreation())

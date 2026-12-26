@@ -190,7 +190,6 @@ namespace Durin::RHICommandListTest
 		Release.Trigger();
 		auto First = Producer.get();
 		ASSERT_TRUE(First);
-		EXPECT_EQ(PipelineStateCache::GetPrecacheStatus(First.RequestID)->FirstUse, EPSOPrecacheFirstUse::TooLate);
 		EXPECT_EQ(Peer->GetStateObservation(), First.Observation);
 		EXPECT_EQ(Peer->GetRHIPipeline(), Resident);
 		Executor.Submit(ERHISubmitFlags::None);
@@ -246,7 +245,6 @@ namespace Durin::RHICommandListTest
 		auto Hit = PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, DrawPipeline.Initializer, "different name");
 		EXPECT_TRUE(Hit);
 		if (Hit) EXPECT_EQ(Hit->GetStateObservation(), Precached.Observation);
-		EXPECT_EQ(PipelineStateCache::GetPrecacheStatus(Precached.RequestID)->FirstUse, EPSOPrecacheFirstUse::TooLate);
 		Precached = {};
 		Equivalent = {};
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);

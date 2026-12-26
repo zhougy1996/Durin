@@ -690,7 +690,7 @@ namespace Durin
 				[Proxies = std::exchange(RenderProxies, {})](FRHICommandListImmediate&) mutable { Proxies.clear(); });
 		else RenderProxies.clear();
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*this);
-		ReleaseCompilationResources();
+		ReleaseCompilationResources(false);
 		FObjectCacheContext Context;
 		std::vector<FWeakObjectPtr> Notifications;
 		// A live child must retire a broken chain even if no compile is pending.

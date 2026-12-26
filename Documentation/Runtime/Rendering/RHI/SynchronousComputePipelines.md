@@ -23,7 +23,8 @@ or null. Debug names label native objects but do not participate in identity.
 Vulkan indexes live objects by complete key without taking ownership.
 Failed PSOs are never published. A retry can reuse the layout that the
 manager created before compilation, even after all compute PSOs are released.
-Use RHI precache retention when the result must survive until first use.
+Use `Cached` to retain a precached compute result. The owner releases its
+reference explicitly, even when a dispatch has already used the result.
 See [Vulkan object lifetime](../Pipeline/RendererResourceRecovery.md).
 Compute and graphics PSO statistics are
 reported separately by `RHIGetPipelineCacheStatistics`; descriptor and

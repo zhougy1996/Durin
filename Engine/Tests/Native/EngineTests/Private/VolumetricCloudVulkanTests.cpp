@@ -492,11 +492,12 @@ namespace Durin
 					CloudShadows.PrepareRoute_RenderThread(Commands, Shadow, false, true, &Initializers);
 					if (Clouds.EnsureCompositeResources_RenderThread(Commands))
 						Clouds.CollectCompositePSOInitializers(Initializers);
-					if (!Initializers.empty()) Initializers.push_back(Initializers.front());
-					auto Batch = RequestPrecachePSOs(Initializers);
-					EXPECT_TRUE(Batch.RequiredError.empty());
-					EXPECT_EQ(Batch.Required.size() + 1, Initializers.size());
-					Pipelines = std::move(Batch.Required);
+					for (const auto& Data : Initializers)
+					{
+						auto Request = PrecachePSO(Data);
+						EXPECT_TRUE(Request);
+						Pipelines.push_back(std::move(Request));
+					}
 					Commands.GetExecutor().SubmitEndFrame();
 				});
 				FlushRenderingCommands();

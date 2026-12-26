@@ -25,21 +25,21 @@ namespace Durin
 		require(LatestPSOPrecacheJobSet != std::numeric_limits<uint64>::max());
 		++LatestPSOPrecacheJobSet;
 		if (CompletionEpoch) *CompletionEpoch = LatestPSOPrecacheJobSet;
-		Called = false; Completion = {}; Subscriptions.clear(); MaterialPSOPrecacheRequestIDs.clear();
+		Called = false; Completion = {}; Subscriptions.clear(); MaterialPSOPrecacheRequests.clear();
 	}
-	auto FPSOPrecacheComponentData::SetMaterialPSOPrecacheData(std::vector<FMaterialPSOPrecacheRequestID> Requests,
+	auto FPSOPrecacheComponentData::SetMaterialPSOPrecacheData(std::vector<FMaterialPSOPrecacheRequest> Requests,
 		std::function<void()> Finished, std::function<void()> Changed) -> void
 	{
 		CheckPrecacheOwnerThread();
 		if (!CompletionEpoch) CompletionEpoch = std::make_shared<std::atomic<uint64>>(0);
 		Reset(); Called = true;
-		MaterialPSOPrecacheRequestIDs = std::move(Requests); Completion = std::move(Finished);
+		MaterialPSOPrecacheRequests = std::move(Requests); Completion = std::move(Finished);
 		if (Changed)
 		{
 			const std::weak_ptr<std::atomic<uint64>> Epoch = CompletionEpoch;
 			const auto JobSet = LatestPSOPrecacheJobSet;
 			auto Queued = std::make_shared<std::atomic_bool>(false);
-			for (const auto& Request : MaterialPSOPrecacheRequestIDs)
+			for (const auto& Request : MaterialPSOPrecacheRequests)
 				Subscriptions.push_back(Request.Subscribe([Epoch, JobSet, Queued, Changed] {
 					if (GIsGameThreadIdInitialized && IsInGameThread())
 					{
@@ -59,7 +59,7 @@ namespace Durin
 	{
 		if (!Called) return EMaterialPSOPrecacheState::Canceled;
 		bool Pending = false;
-		for (const auto& Request : MaterialPSOPrecacheRequestIDs)
+		for (const auto& Request : MaterialPSOPrecacheRequests)
 		{
 			const auto State = Request.GetProgress().State;
 			if (State == EMaterialPSOPrecacheState::Pending) Pending = true;
@@ -70,19 +70,19 @@ namespace Durin
 	auto FPSOPrecacheComponentData::IsPSOPrecaching() const -> bool
 	{
 		CheckPrecacheOwnerThread();
-		return Called && std::ranges::any_of(MaterialPSOPrecacheRequestIDs,
+		return Called && std::ranges::any_of(MaterialPSOPrecacheRequests,
 			[](const auto& Request) { return Request.GetProgress().State == EMaterialPSOPrecacheState::Pending; });
 	}
 	auto FPSOPrecacheComponentData::IsReadyForProxyCreation() const -> bool
 	{
 		CheckPrecacheOwnerThread();
-		return Called && std::ranges::all_of(MaterialPSOPrecacheRequestIDs,
+		return Called && std::ranges::all_of(MaterialPSOPrecacheRequests,
 			[](const auto& Request) { return Request.GetProgress().bRequiredReady; });
 	}
 	auto FPSOPrecacheComponentData::CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority Priority) -> bool
 	{
 		CheckPrecacheOwnerThread();
-		for (const auto& Request : MaterialPSOPrecacheRequestIDs) Request.BoostPriority(Priority);
+		for (const auto& Request : MaterialPSOPrecacheRequests) Request.BoostPriority(Priority);
 		return IsPSOPrecaching();
 	}
 	auto FPSOPrecacheComponentData::SetLatestJobSetCompleted(uint64 JobSet) -> bool

@@ -2,6 +2,7 @@
 #include "BufferVisualizationCapture.h"
 #include "EditorSupportDelegates.h"
 #include "PSOPrecache.h"
+#include "PSOPrecacheMaterial.h"
 
 #include "Console/ConsoleCommand.h"
 #include "CoreGlobals.h"
@@ -59,7 +60,7 @@ namespace Durin
 		require(Config.Version != UINT64_MAX);
 		Config.Settings = Supported;
 		++Config.Version;
-		State->MaterialPSORequests.SetPreparationConfigVersion(Config.Version);
+		FMaterialPSORequestManager::Get().SetPreparationConfigVersion(Config.Version);
 		EnqueueRenderCommand("UpdateRendererPreparationConfig", [this, Config](FRHICommandListImmediate&) {
 			auto& Resources = State->Resources;
 			const auto& Previous = Resources.PreparationConfigRenderThread.Settings;
@@ -68,7 +69,7 @@ namespace Durin
 			else if (Previous.bHitProxy != Config.Settings.bHitProxy)
 				FScene::InvalidateAllCachedMeshDrawCommands(RendererPrivate::MeshPassMask(RendererPrivate::EMeshPipelinePass::HitProxy));
 			Resources.PreparationConfigRenderThread = Config;
-			State->MaterialPSORequests.InvalidateOutdatedPreparationConfigs();
+			FMaterialPSORequestManager::Get().InvalidateOutdatedPreparationConfigs();
 			Resources.InvalidateViewStates_RenderThread(ESceneViewDiscontinuity::ManualInvalidation);
 		});
 #if DURIN_WITH_EDITOR
@@ -77,12 +78,12 @@ namespace Durin
 		return true;
 	}
 
-	auto FRendererModule::PrecacheMaterialPSOs(FMaterialPSOPrecacheParams Params) -> FMaterialPSOPrecacheRequestID
+	auto FRendererModule::PrecacheMaterialPSOs(FMaterialPSOPrecacheParams Params) -> FMaterialPSOPrecacheRequest
 	{
 		CheckGameThread();
 		Params.PreparationConfig = GetSceneRenderPreparationConfig(Params.FeatureLevel);
-		if (!Params.PreparationConfig.Version) return FMaterialPSOPrecacheRequestID::Rejected("Renderer has no preparation configuration for this feature level.");
-		return State->MaterialPSORequests.PrecachePSOs(std::move(Params), RendererPrivate::CollectPSOPrecacheData);
+		if (!Params.PreparationConfig.Version) return FMaterialPSOPrecacheRequest::Rejected("Renderer has no preparation configuration for this feature level.");
+		return FMaterialPSORequestManager::Get().PrecachePSOs(std::move(Params), RendererPrivate::CollectPSOPrecacheData);
 	}
 
 	auto FRendererModule::BeginFrame_RenderThread(FRHICommandListImmediate& Commands) -> void
@@ -92,7 +93,7 @@ namespace Durin
 		auto& Resources = State->Resources;
 		(void)GetGlobalShaderMap().ProcessCompilationResults_RenderThread();
 		Resources.Retirement.Collect();
-		State->MaterialPSORequests.Pump();
+		FMaterialPSORequestManager::Get().Pump();
 		// A sky update may requeue itself while dependencies are pending.
 		for (auto* Scene : std::exchange(Resources.PendingSkyScenes, {}))
 		{
@@ -122,7 +123,7 @@ namespace Durin
 		Config.Settings = GetSupportedSettings(Config.Settings);
 		Config.Version = 1;
 		Resources.PreparationConfigRenderThread = Config;
-		State->MaterialPSORequests.SetPreparationConfigVersion(Config.Version);
+		FMaterialPSORequestManager::Get().Open(Config.Version);
 		const bool bCommandsRegistered = Resources.Coordinator.Start(FConsoleCommandRegistry::Get(),
 			[this](ERendererResourceInvalidationCause Cause) {
 				ENQUEUE_RENDER_COMMAND(InvalidateRendererResources)(
@@ -169,7 +170,7 @@ namespace Durin
 			[this](FRHICommandListImmediate& Commands) {
 				auto& Resources = State->Resources;
 				require(Resources.ViewStates.empty());
-				State->MaterialPSORequests.Close();
+				FMaterialPSORequestManager::Get().Close();
 #if PSO_PRECACHING_VALIDATE
 				PSOPrecacheValidation::Clear();
 #endif
@@ -193,7 +194,7 @@ namespace Durin
 	auto FRendererModule::ApplyResourceInvalidation_RenderThread(ERendererResourceInvalidationCause Cause) -> void
 	{
 		check(IsInRenderingThread());
-		State->MaterialPSORequests.Invalidate();
+		FMaterialPSORequestManager::Get().Invalidate();
 #if PSO_PRECACHING_VALIDATE
 		PSOPrecacheValidation::Clear();
 #endif

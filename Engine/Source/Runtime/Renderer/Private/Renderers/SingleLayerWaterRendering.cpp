@@ -101,9 +101,9 @@ namespace Durin
 			Out.Pipeline.BlendState = RHICreateBlendState({FRHIColorBlendState{
 				.bEnable = true, .SrcColorFactor = ERHIBlendFactor::One, .DstColorFactor = ERHIBlendFactor::One,
 				.ColorWriteMask = ERHIColorWriteMask::Red | ERHIColorWriteMask::Green | ERHIColorWriteMask::Blue}});
-			const auto Batch = RequestPrecachePSOs(std::array{FPSOPrecacheData(Out.Pipeline)});
-			if (Batch.Required.empty()) return {};
-			const auto Status = Batch.Required.front().GetState();
+			const auto Warmup = PrecachePSO(FPSOPrecacheData(Out.Pipeline));
+			if (!Warmup) return {};
+			const auto Status = Warmup.GetState();
 			if (Status == ERHIPipelineState::Failed || Status == ERHIPipelineState::Canceled) return {};
 			return Out;
 		}

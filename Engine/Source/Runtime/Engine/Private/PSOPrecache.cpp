@@ -1,4 +1,5 @@
 #include "PSOPrecache.h"
+#include "PSOPrecacheSubmission.h"
 
 namespace Durin
 {
@@ -29,69 +30,68 @@ namespace Durin
 	};
 #endif
 
-	FPSOPrecacheBatch::~FPSOPrecacheBatch()
+	static auto SubmitPSO(const FPSOPrecacheData& Data, EPSOPrecachePriority Priority,
+		EPSOPrecacheInMemoryMode Mode) -> FPSOPrecacheRequestResult
 	{
-		for (const auto ID : Retained) PipelineStateCache::ReleasePrecachedPSO(ID);
+		if (Data.Priority >= EPSOPrecachePriority::Num || Priority >= EPSOPrecachePriority::Num) return {};
+		const auto Effective = Data.bRequired ? std::max(Data.Priority, Priority) : EPSOPrecachePriority::Low;
+		return Data.GetType() == FPSOPrecacheData::EType::Graphics
+			? PipelineStateCache::PrecacheGraphicsPipelineState(Data.GetGraphicsInitializer(), "PSOPrecache", Effective, Mode)
+			: PipelineStateCache::PrecacheComputePipelineState(Data.GetComputeInitializer(), "PSOPrecache", Effective, Mode);
 	}
 
-	auto RequestPrecachePSOs(std::span<const FPSOPrecacheData> Initializers, EPSOPrecachePriority Priority)
-		-> FPSOPrecacheBatch
+	auto PrecachePSO(const FPSOPrecacheData& Data) -> FPSOPrecacheRequestResult
 	{
-		FPSOPrecacheBatch Batch;
+#if PSO_PRECACHING_VALIDATE
+		FPSOValidationBatch Validation;
+		Validation.Track(std::span(&Data, 1));
+#endif
+		auto Result = SubmitPSO(Data, EPSOPrecachePriority::Low, EPSOPrecacheInMemoryMode::Uncached);
+#if PSO_PRECACHING_VALIDATE
+		if (Result) Validation.Admit(0, Result);
+#endif
+		return Result;
+	}
+
+	auto SubmitMaterialPSOs(std::span<const FPSOPrecacheData> Initializers, EPSOPrecachePriority Priority,
+		std::vector<FPSOPrecacheRequestResult>& Active, std::vector<FPSOPrecacheRequestID>& Cached) -> std::string
+	{
 #if PSO_PRECACHING_VALIDATE
 		FPSOValidationBatch Validation;
 		Validation.Track(Initializers);
 #endif
-		struct FHash
-		{
-			auto operator()(FPSOPrecacheRequestID ID) const -> size_t
-			{ return ID.Index ^ (ID.Device << 1) ^ size_t(ID.Type); }
-		};
-		struct FSubmission
-		{
-			size_t WaitIndex;
-			bool Retained = false;
-		};
-		std::unordered_map<FPSOPrecacheRequestID, FSubmission, FHash> Seen;
-		Batch.Retained.reserve(std::ranges::count(Initializers, EPSOPrecacheRetention::Retained, &FPSOPrecacheData::Retention));
+		std::string RequiredError;
+		std::unordered_map<size_t, size_t> WaitIndices;
+		Cached.reserve(std::ranges::count_if(Initializers, [](const auto& Data) {
+			return Data.bRequired && Data.InMemoryMode == EPSOPrecacheInMemoryMode::Cached;
+		}));
 		for (const bool Required : {true, false})
 		for (size_t Index = 0; Index < Initializers.size(); ++Index)
 		{
 			const auto& Data = Initializers[Index];
 			if (Data.bRequired != Required) continue;
-			FPSOPrecacheRequestResult Pipeline;
-			if (Data.Priority < EPSOPrecachePriority::Num && Priority < EPSOPrecachePriority::Num)
-			{
-				const auto Effective = Required ? std::max(Data.Priority, Priority) : EPSOPrecachePriority::Low;
-				Pipeline = Data.GetType() == FPSOPrecacheData::EType::Graphics
-					? PipelineStateCache::PrecacheGraphicsPipelineState(Data.GetGraphicsInitializer(), "PSOPrecache", Effective, Data.Retention)
-					: PipelineStateCache::PrecacheComputePipelineState(Data.GetComputeInitializer(), "PSOPrecache", Effective, Data.Retention);
-			}
+			auto Pipeline = SubmitPSO(Data, Priority, Required ? Data.InMemoryMode : EPSOPrecacheInMemoryMode::Uncached);
 			if (!Pipeline)
 			{
 				const auto Error = Data.IsValid() && Priority < EPSOPrecachePriority::Num
 					? "PSO pipeline admission failed." : "Invalid PSO precache initializer or priority.";
-				if (Required && Batch.RequiredError.empty()) Batch.RequiredError = Error;
+				if (Required && RequiredError.empty()) RequiredError = Error;
 				if (!Required) DURIN_WARN("Optional PSO admission failed at index {}: {}", Index, Error);
 				continue;
 			}
-			if (Pipeline.RequiresRelease()) Batch.Retained.push_back(Pipeline.RequestID);
-			auto [It, First] = Seen.try_emplace(Pipeline.RequestID, FSubmission{Batch.Required.size()});
-			if (Pipeline.RequiresRelease() && std::exchange(It->second.Retained, true))
-			{
-				PipelineStateCache::ReleasePrecachedPSO(Pipeline.RequestID);
-				Batch.Retained.pop_back();
-			}
+			// Record the release before any allocating validation or wait bookkeeping.
+			if (Pipeline.RequiresRelease()) Cached.push_back(Pipeline.RequestID);
 #if PSO_PRECACHING_VALIDATE
 			Validation.Admit(Index, Pipeline);
 #endif
-			// A required retention upgrade can restart compilation under the same ID.
-			// Optional admissions never replace the required observation.
 			if (!Required) continue;
-			if (First) Batch.Required.push_back(std::move(Pipeline));
-			else Batch.Required[It->second.WaitIndex] = std::move(Pipeline);
+			// Graphics and compute share the cache's index space. A cached upgrade
+			// can start a new attempt at the same index.
+			auto [It, First] = WaitIndices.try_emplace(Pipeline.RequestID.Index, Active.size());
+			if (First) Active.push_back(std::move(Pipeline));
+			else Active[It->second] = std::move(Pipeline);
 		}
-		return Batch;
+		return RequiredError;
 	}
 
 	namespace

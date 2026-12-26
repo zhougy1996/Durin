@@ -89,7 +89,7 @@ namespace Durin
 		bProcessingPSOPrecache = true;
 		struct FScope { bool& Flag; ~FScope() { Flag = false; } } Scope{bProcessingPSOPrecache};
 		const FObjectKey Owner(this);
-		auto SetRequests = [&](std::vector<FMaterialPSOPrecacheRequestID> Requests) {
+		auto SetRequests = [&](std::vector<FMaterialPSOPrecacheRequest> Requests) {
 			PSOPrecacheComponentData.SetMaterialPSOPrecacheData(std::move(Requests), {}, [Owner] {
 				auto* Component = Cast<DPrimitiveComponent>(FWeakObjectPtr(Owner).Get());
 				if (!Component || Component->IsPendingKill()) return;
@@ -97,7 +97,7 @@ namespace Durin
 				// Keep the wake-up so the owner tick can release a withheld proxy,
 				// but never withdraw a visible proxy after policy was disabled.
 				if (!IsComponentPSOPrecachingEnabled()) return;
-				const bool Stale = std::ranges::any_of(Component->PSOPrecacheComponentData.GetMaterialPSOPrecacheRequestIDs(),
+				const bool Stale = std::ranges::any_of(Component->PSOPrecacheComponentData.GetMaterialPSOPrecacheRequests(),
 					[](const auto& Request) { return !Request.IsCurrent(); });
 				if (!Stale) return;
 				Component->bPSOPrecacheSubmissionPending = true;
@@ -117,7 +117,7 @@ namespace Durin
 		CollectPSOPrecacheData(PrecacheParams, Params);
 		if (Params.empty()) UntrackPSOPrecache();
 		else TrackPrecacheComponent(this);
-		std::vector<FMaterialPSOPrecacheRequestID> Requests;
+		std::vector<FMaterialPSOPrecacheRequest> Requests;
 		auto* Renderer = GetPSOPrecacheRenderer();
 		// Validate readiness for the whole set before admitting any work. A missing
 		// program must not discard and resubmit an already accepted prefix.
@@ -140,7 +140,7 @@ namespace Durin
 						PSOPrecacheDiagnostic = std::format("Material '{}' has no accepted program: {}",
 							Material->GetObjectPath(), FormatMaterialProgramDiagnostics(Diagnostics,
 								State == EMaterialCompileState::Canceled ? "Material compilation canceled." : "Material compilation failed."));
-						SetRequests({FMaterialPSOPrecacheRequestID::Rejected(PSOPrecacheDiagnostic)});
+						SetRequests({FMaterialPSOPrecacheRequest::Rejected(PSOPrecacheDiagnostic)});
 						return;
 					}
 				}
@@ -151,7 +151,7 @@ namespace Durin
 		}
 		for (const auto& Param : Params)
 		{
-			std::vector<FMaterialPSOPrecacheRequestID> MaterialRequests;
+			std::vector<FMaterialPSOPrecacheRequest> MaterialRequests;
 			const auto Submitted = Param.MaterialInterface->PrecachePSOs(*Renderer, FeatureLevel, Param.VertexFactoryDataList,
 				Param.PSOPrecacheParams, Param.Priority, MaterialRequests, Quality);
 			if (!Submitted)
@@ -159,7 +159,7 @@ namespace Durin
 				PSOPrecacheDiagnostic = Submitted.error();
 				// Material admission has no aggregate capacity limit. Invalid/closed
 				// requests are terminal; lower-level pressure stays inside the collector.
-				Requests.push_back(FMaterialPSOPrecacheRequestID::Rejected(PSOPrecacheDiagnostic));
+				Requests.push_back(FMaterialPSOPrecacheRequest::Rejected(PSOPrecacheDiagnostic));
 				SetRequests(std::move(Requests));
 				return;
 			}
@@ -215,7 +215,7 @@ namespace Durin
 				if (Component->IsRegistered() && !Component->SceneProxy) Component->CreateRenderState();
 				continue;
 			}
-			const bool Stale = std::ranges::any_of(Component->PSOPrecacheComponentData.GetMaterialPSOPrecacheRequestIDs(),
+			const bool Stale = std::ranges::any_of(Component->PSOPrecacheComponentData.GetMaterialPSOPrecacheRequests(),
 				[](const auto& Request) { return !Request.IsCurrent(); });
 			if (Stale || Component->bPSOPrecacheSubmissionPending)
 			{

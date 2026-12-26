@@ -4,7 +4,7 @@ Summary: Align graphics and compute PSO ownership, caches and lifetimes with UE 
 
 Last reviewed: 2026-12-26
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-26
 
 ## Current Status
@@ -18,7 +18,12 @@ improved throughput or absence of performance regressions follows.
 At `e9075e3cd`, 200 Release tests passed across Vulkan integration, mesh
 precache and static mesh preparation. The uninstrumented 4096 workload
 recorded 12,288 creations and zero LRU evictions in all six batches.
-This closeout changes documentation only, so the tested inputs still apply.
+Those results describe the Stage 10 inputs. Subsequent Vulkan cleanup
+moved graphics residency into the manager, removed compute retention and
+gave the manager sole ownership of pipeline layouts. The layout change
+at `67458ddd7` passed 206 Release tests across Vulkan integration, mesh
+precache, static mesh preparation and renderer resource reload, plus 179
+Debug Vulkan integration tests. These checks covered behavior only.
 
 See [object creation counts](#graphics-object-creation-counts),
 [driver persistence](#driver-cache-persistence-and-creation-feedback),
@@ -60,11 +65,35 @@ Reference checkout: UE 5.8.2 CL 56702186, verified in
 `Engine/Source/Runtime` in each tree. Line numbers refer to that UE build.
 Compare behavior at the named functions when the source revision changes.
 
+### Differences retained at archival
+
+The [runtime contract](../../../Runtime/Rendering/Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding)
+defines current behavior. The comparisons below record the choices made
+during this work.
+
+- Engine admits material work on the game thread and advances it on the
+  render thread. Independent observers can cancel without invalidating
+  another component's coverage.
+- RHI rotates synchronized current and previous maps on submitted frames.
+  Precache and runtime records can join identical pending compilation work.
+  UE uses thread-local consolidation and configurable discard intervals.
+- Vulkan serializes creation and budgets graphics residency by entry count.
+  Recorded handles stay protected even before submission. Compute uses the
+  complete validated key and has no residency budget.
+- UE includes the bind point in layout identity
+  (`VulkanDescriptorSets.cpp:159–189`). Durin shares identical descriptions
+  across graphics and compute because its layouts carry no bind-point-specific
+  stage remapping. Stage visibility and push constant ranges remain part of the key.
+- Static vertex strides still distinguish graphics keys. UE's optional
+  dynamic vertex input and pipeline library path was outside scope.
+  Durin persists Vulkan driver data. UE's separate PSO description recording
+  and replay system was also outside scope.
+
 ### Collection and submission
 
 | UE source and behavior | Durin baseline and selected change |
 | --- | --- |
-| `Engine/Private/Components/PrimitiveComponent.cpp:5407–5447` gathers material parameters, request IDs and compile events for component publication. | Preserve the [component and material publication rules](../Runtime/Rendering/Pipeline/LoadPreparation.md#automatic-component-collection-and-proxy-publication). Components observe material work and never own native PSOs. |
+| `Engine/Private/Components/PrimitiveComponent.cpp:5407–5447` gathers material parameters, request IDs and compile events for component publication. | Preserve the [component and material publication rules](../../../Runtime/Rendering/Pipeline/LoadPreparation.md#automatic-component-collection-and-proxy-publication). Components observe material work and never own native PSOs. |
 | `Engine/Private/PSOPrecacheMaterial.cpp:197–278,370–457,543–565,792–915` rechecks requests, tracks lifecycle and request IDs, boosts work and releases cached requests. Collection can run as a task. | Keep Durin's game-thread admission, independently cancelable observers and render-thread pump. Recheck generation after collection and reject stale callbacks. Do not move shader access across threads as part of this change. |
 | `Engine/Private/Materials/MaterialShader.cpp:3462–3519` dispatches registered collectors. `Renderer/Private/BasePassRendering.cpp:2345` builds pass-specific descriptions. `Renderer/Private/MeshPassProcessor.cpp:1554` acquires the runtime state for a draw. | Keep collector registration and pass selection shared with drawing. Compare collected and final draw initializers after target application. Renderer supplies descriptions, never a second precache database. |
 | `Engine/Private/PSOPrecache.cpp:230–278` submits graphics and compute, records validation and adds unique valid required results. | Engine now submits batches in `PSOPrecache.cpp`. Preserve required-first ordering, per-description diagnostics and explicit required rejection. Deduplicate waits without losing release obligations. |
@@ -145,8 +174,8 @@ the result of a precache query from the outcome of the current draw.
 Stages 0–3 are recorded below under [historical evidence](#historical-evidence).
 Execute the following stages in order. Each stage must leave a working tree
 with passing affected tests. Update the owning contracts in the same change
-as each behavioral migration. Follow [build guidance](../Agents/BuildAndRun.md)
-and [test selection](../Agents/Testing.md). Search source and tests for every
+as each behavioral migration. Follow [build guidance](../../../Agents/BuildAndRun.md)
+and [test selection](../../../Agents/Testing.md). Search source and tests for every
 project in `Durin.dworkspace` (currently Engine and Sandbox) before changing
 shared interfaces and validate all affected consumers.
 
@@ -202,7 +231,7 @@ shared interfaces and validate all affected consumers.
   release before and after completion, repeated release, malformed keys,
   stale IDs, shutdown and restart in RHI cache, creation and command tests.
   Verify runtime hits after external references drop and bounded retirement
-  of cold states. Update [pipeline cache and binding](../Runtime/Rendering/Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding).
+  of cold states. Update [pipeline cache and binding](../../../Runtime/Rendering/Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding).
 
 ### Stage 7: Centralize Engine submission and material lifetimes
 
@@ -228,7 +257,7 @@ only during collection and while required submissions are pending.
   rejected and failed batches, independent cancellation, priority escalation,
   material replacement, shader reload, proxy withholding and renderer teardown.
   Verify collected pass coverage against actual draws and update
-  [material requests](../Runtime/Rendering/Pipeline/LoadPreparation.md#material-requests).
+  [material requests](../../../Runtime/Rendering/Pipeline/LoadPreparation.md#material-requests).
 
 ### Stage 8: Separate Vulkan graphics objects from native residency
 
@@ -258,7 +287,7 @@ only during collection and while required submissions are pending.
 - [x] Run affected cases in `MeshPSOPrecacheVulkanTests`,
   `StaticMeshRenderPreparationVulkanTests` and `VulkanRHIIntegrationTests`.
   Cover reload, renderer fallbacks and all migrated consumers. Reuse
-  [applicable passing results](../Agents/Testing.md#choose-execution).
+  [applicable passing results](../../../Agents/Testing.md#choose-execution).
 - [x] Demonstrate collection → required completion → last request release →
   first draw → runtime hit → native eviction → redraw → runtime retirement →
   shutdown. Also draw during compilation, dispatch compute and repeat after
@@ -277,7 +306,7 @@ only during collection and while required submissions are pending.
 ### Stage 10: Rebaseline, optimize measured costs and close
 
 - **Waived at closure.** The original [reproduction protocol](#reproduction-protocol)
-  and [timing isolation](../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents)
+  and [timing isolation](../../../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents)
   called for an exclusive comparison of Stage 0, pre-alignment
   `31a609c6c`, Stage 9 and the final revision under matched conditions.
 - [x] Reprofile producer identity, registration, queue waits, dispatch and
@@ -739,7 +768,7 @@ PSO before using the pending state. The UE command buffer has one
   submissions. Primary and secondary command buffers
   register the bound handles with the deletion queue. Release follows
   discard, GPU completion or device stop after a queue failure.
-  See [the ownership contract](../Runtime/Rendering/Pipeline/RendererResourceRecovery.md).
+  See [the ownership contract](../../../Runtime/Rendering/Pipeline/RendererResourceRecovery.md).
 - Ordinary binding and automatic restoration both register handle use.
   No Sandbox consumer needed changes.
 
@@ -805,8 +834,8 @@ Two earlier contracts changed.
 
 Engine and Sandbox were searched. Single-layer water and Engine test
 submission sites now use the common path. RHI and backend tests can still
-exercise direct device admission. See [material requests](../Runtime/Rendering/Pipeline/LoadPreparation.md#material-requests)
-and [RHI ownership](../Runtime/Rendering/Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding).
+exercise direct device admission. See [material requests](../../../Runtime/Rendering/Pipeline/LoadPreparation.md#material-requests)
+and [RHI ownership](../../../Runtime/Rendering/Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding).
 
 Behavior checks cover empty and optional-only collections, mixed cloud
 graphics and compute routes, stable validation provenance across required-first
@@ -849,7 +878,7 @@ history on misses and classify active warmup as late. See also
 `DiscardAndSwap` (2385), `ReleasePrecachedPSO` (2796), query and mark used
 (2870), delayed cleanup (2997), first-use cleanup (3050), retention reentry
 (3067) and frame processing (4086). Durin's
-[pipeline cache contract](../Runtime/Rendering/Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding)
+[pipeline cache contract](../../../Runtime/Rendering/Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding)
 defines the implemented behavior.
 
 - Runtime lookup uses synchronized current/previous maps per kind. Durin
@@ -874,7 +903,7 @@ defines the implemented behavior.
   `AsyncPoolReuseWaitsForTheRecordedTerminalJoin` also reproduced Pending
   in isolation after CPU flush on threaded Vulkan. The test now waits for
   submission publication before applying the original GPU timeout and
-  reuse assertions, following [the exact wait contract](../Runtime/Rendering/RHI/RHICommandExecution.md#submission-and-completion).
+  reuse assertions, following [the exact wait contract](../../../Runtime/Rendering/RHI/RHICommandExecution.md#submission-and-completion).
   Production GPU wait behavior is unchanged.
 
 Coverage includes malformed descriptions, blocked shared work, failure
@@ -918,7 +947,7 @@ access and supplies a lazy publication event synchronized with completion.
 It keeps one worker and shares equivalent jobs across both acquisition
 routes. UE's precache history and separate runtime maps remain Stage 6 work.
 
-See [internal pipeline compilation](../Runtime/Rendering/Pipeline/RendererResourceRecovery.md#internal-pipeline-compilation)
+See [internal pipeline compilation](../../../Runtime/Rendering/Pipeline/RendererResourceRecovery.md#internal-pipeline-compilation)
 for ownership, lock order and shutdown. A fresh wrapper after publication
 now probes the backend even when another equivalent wrapper survives.
 During a stalled lookup the registered job contributes to unfinished count.

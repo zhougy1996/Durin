@@ -1669,7 +1669,7 @@ TEST(FWorldTests, MapChangeCommitsWithoutAViewportOrWaitingForComponentPSOs)
 	auto* Component = Actor->GetStaticMeshComponent();
 	auto* Mesh = NewObject<DStaticMesh>(Host.Get(), "UnpreparedMesh");
 	Component->SetStaticMesh(Mesh);
-	const auto Request = FMaterialPSOPrecacheRequestID::Rejected("Required pipeline failed");
+	const auto Request = FMaterialPSOPrecacheRequest::Rejected("Required pipeline failed");
 	Component->SetMaterialPSOPrecacheData({Request});
 	ASSERT_TRUE(Host->OpenLevel({.Path = Testing::MakePackageLeafAssetObjectPathForTests(PackagePath),
 		.OnComplete = [&](const FMapChangeProgress& Progress) {
@@ -1995,9 +1995,9 @@ TEST(FWorldTests, ComponentProxyGatePreservesRequiredFailureAndHonorsProxyStrate
 	Host.SetWorld(World);
 	auto* Actor = World->SpawnActor<AStaticMeshActor>("PSOReadinessActor");
 	auto* Component = Actor->GetStaticMeshComponent();
-	Component->SetMaterialPSOPrecacheData({FMaterialPSOPrecacheRequestID::Rejected("Required pipeline failed")});
+	Component->SetMaterialPSOPrecacheData({FMaterialPSOPrecacheRequest::Rejected("Required pipeline failed")});
 	EXPECT_FALSE(Component->IsPSOPrecacheReadyForProxyCreation());
-	EXPECT_EQ(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequestIDs()[0].GetDiagnostic(), "Required pipeline failed");
+	EXPECT_EQ(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests()[0].GetDiagnostic(), "Required pipeline failed");
 	Component->SetPSOPrecacheProxyCreationStrategy(EPSOPrecacheProxyCreationStrategy::AlwaysCreate);
 	EXPECT_TRUE(Component->IsPSOPrecacheReadyForProxyCreation());
 	Host.PreExit(); Host.SetWorld(nullptr); MarkObjectHierarchyAsGarbage(World); CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -2043,15 +2043,15 @@ TEST(FWorldTests, AutomaticComponentPSOPolicyUsesHostInsteadOfWorldOrBuildCapabi
 	EXPECT_FALSE(IsComponentPSOPrecachingEnabled());
 }
 
-TEST(FWorldTests, DisabledComponentPSOPolicyReleasesFailedObserversWithoutCancelingSharedWork)
+TEST(FWorldTests, DisabledComponentPSOPolicyDropsRequestsAndPreservesFailureDiagnostics)
 {
 	using namespace Durin;
 	Tests::FScopedComponentPSOPrecacheMode Mode(EComponentPSOPrecacheMode::Disabled);
 	TStrongObjectPtr<DStaticMeshComponent> Component(NewObject<DStaticMeshComponent>());
-	auto Request = FMaterialPSOPrecacheRequestID::Rejected("Required pipeline failed");
+	auto Request = FMaterialPSOPrecacheRequest::Rejected("Required pipeline failed");
 	Component->SetMaterialPSOPrecacheData({Request});
 	EXPECT_TRUE(Component->IsPSOPrecacheReadyForProxyCreation());
-	EXPECT_TRUE(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequestIDs().empty());
+	EXPECT_TRUE(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().empty());
 	EXPECT_FALSE(Component->CheckPSOPrecachingAndBoostPriority());
 	EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Failed);
 	EXPECT_EQ(Request.GetDiagnostic(), "Required pipeline failed");

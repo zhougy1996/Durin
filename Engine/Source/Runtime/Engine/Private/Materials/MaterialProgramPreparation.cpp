@@ -414,7 +414,7 @@ namespace Durin
 		CollectRenderProxies(Updates);
 	}
 
-	auto DMaterialInterface::ReleaseCompilationResources() -> void
+	auto DMaterialInterface::ReleaseCompilationResources(bool bNotify) -> void
 	{
 		CancelResourceCompilation();
 		for (const auto& Resource : CompilationState.Resources)
@@ -422,7 +422,7 @@ namespace Durin
 			MaterialReload::Forget(*Resource);
 			Resource->Material.Reset();
 			// A retained proxy still owns the render-thread installation after asset detachment.
-			Resource->ClearAcceptedProgram();
+			Resource->ClearAcceptedProgram(bNotify);
 		}
 		CompilationState.Resources.clear();
 	}

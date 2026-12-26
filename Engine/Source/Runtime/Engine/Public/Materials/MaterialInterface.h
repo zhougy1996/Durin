@@ -34,8 +34,7 @@ namespace Durin
 	struct FShaderTargetIdentity;
 	struct FMaterialCachedExpressionData;
 	struct FMaterialGraphCapture;
-	class FMaterialPSOPrecacheRequestID;
-	struct FMaterialPSOPrecacheWork;
+	class FMaterialPSOPrecacheRequest;
 	struct FPSOPrecacheParams;
 	struct FPSOPrecacheVertexFactoryData;
 	enum class EPSOPrecachePriority : uint8;
@@ -155,15 +154,14 @@ namespace Durin
 #endif
 		// A resident map may defer resolving its expression locations until queried.
 		std::optional<std::vector<MIR::FSource>> AcceptedExpressionSources{std::in_place};
-		auto ClearAcceptedProgram() -> void
+		auto ClearAcceptedProgram(bool bNotify = true) -> void
 		{
-			const bool HadProgram = bool(ShaderMap);
 			ShaderMap.reset();
 			CollectionBindings.reset();
 			if (!HasPendingPreparation()) GraphCapture.reset();
 			AcceptedExpressionSources.emplace();
 			EffectiveProperties = {};
-			if (HadProgram) ReleasePSOPrecacheData();
+			ReleasePSOPrecacheData(bNotify);
 		}
 		friend struct FMaterialResource;
 		friend struct FMaterialPSOPrecacheParams;
@@ -171,8 +169,8 @@ namespace Durin
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 		std::shared_ptr<const FMaterialShaderMap> RenderingThreadShaderMap;
 		friend class FMaterialPSORequestManager;
-		mutable std::vector<std::shared_ptr<FMaterialPSOPrecacheWork>> PrecachedPSORequests;
-		ENGINE_API auto ReleasePSOPrecacheData() -> void;
+		mutable std::vector<FMaterialPSOPrecacheRequestID> PrecachedPSORequestIDs;
+		ENGINE_API auto ReleasePSOPrecacheData(bool bNotify = true) -> void;
 		FMaterialStaticProperties RenderingThreadProperties;
 		bool bRenderingThreadCompiling = false;
 		bool bRenderingThreadShaderMapIsComplete = false;
@@ -334,7 +332,7 @@ namespace Durin
 		ENGINE_API auto IsDependent(const DMaterialInterface* TestDependency) const -> bool;
 		ENGINE_API auto PrecachePSOs(ERHIFeatureLevel FeatureLevel,
 			std::span<const FPSOPrecacheVertexFactoryData> VertexFactoryDataList, const FPSOPrecacheParams& PrecacheParams,
-			EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequestIDs) -> std::expected<void, std::string>;
+			EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequest>& OutMaterialPSORequests) -> std::expected<void, std::string>;
 		// The static permutation owner can have scheduled edits before it has a resource.
 		// The optional drawing owner can differ when only pipeline state changes.
 		ENGINE_API auto ResolveShaderResourceOwner(const DMaterialInterface** DrawingOwner = nullptr) const -> const DMaterialInterface*;
@@ -361,7 +359,7 @@ namespace Durin
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> FMaterialRenderProxy*;
 		ENGINE_API auto PrecachePSOs(IRendererModule& Renderer, ERHIFeatureLevel FeatureLevel,
 			std::span<const FPSOPrecacheVertexFactoryData> VertexFactoryDataList, const FPSOPrecacheParams& PrecacheParams,
-			EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequestIDs,
+			EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequest>& OutMaterialPSORequests,
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) -> std::expected<void, std::string>;
 		ENGINE_API auto GetRenderProxy() const
 			-> FMaterialRenderProxy*;
@@ -402,7 +400,7 @@ namespace Durin
 		template<class F> void VisitRenderProxies(F&& Visit) const;
 		template<class F> void UpdatePublishedParameters(F&& Write) const;
 		void RebindProxyParameters() const;
-		auto ReleaseCompilationResources() -> void;
+		auto ReleaseCompilationResources(bool bNotify = true) -> void;
 #if DURIN_WITH_EDITOR
 		auto BeginMaterialCookPreparation(FCookedPlatformData& Preparation) -> void;
 #endif

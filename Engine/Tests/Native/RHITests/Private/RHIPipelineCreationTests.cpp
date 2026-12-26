@@ -202,7 +202,6 @@ namespace Durin
 		if (First && Second)
 		{
 			EXPECT_EQ(First.Observation, Second->GetStateObservation());
-			EXPECT_EQ(Owner.GetPrecacheStatus(First.RequestID)->FirstUse, EPSOPrecacheFirstUse::TooLate);
 			EXPECT_EQ(Second->GetPriority(), EPSOPrecachePriority::Medium);
 			EXPECT_EQ(First.GetState(), ERHIPipelineState::Pending);
 			EXPECT_EQ(Second->GetPipelineLayout()->PushConstantRanges.size(), 1u);
@@ -272,17 +271,16 @@ namespace Durin
 		auto Request = Cache.PrecacheCompute(Compute.Initializer, "first warmup");
 		ASSERT_TRUE(Request);
 		EXPECT_EQ(Request.Wait(), ERHIPipelineState::Ready);
-		EXPECT_EQ(Cache.GetPrecacheStatus(Request.RequestID)->FirstUse, EPSOPrecacheFirstUse::Unused);
 		EXPECT_EQ(Cache.GetStatistics().NativeRequests, 2u);
 	}
 
-	TEST_F(FRHIPipelineCreationTests, RetainedRequestsReleaseIndependentlyAndRejectStaleDeviceAndKind)
+	TEST_F(FRHIPipelineCreationTests, RetainedRequestsReleaseIndependentlyAndRejectInvalidIDs)
 	{
 		FTestComputePipeline Compute;
 		const auto Create = [](const auto&, const auto&) { return MakeRefCount<FRHIComputePipelineState>(); };
 		FRHIPipelineStateCache Cache(Capabilities(), Backend(Create));
 		const auto Retain = [&] {
-			return Cache.PrecacheCompute(Compute.Initializer, "retain", EPSOPrecachePriority::Medium, EPSOPrecacheRetention::Retained);
+			return Cache.PrecacheCompute(Compute.Initializer, "retain", EPSOPrecachePriority::Medium, EPSOPrecacheInMemoryMode::Cached);
 		};
 		const auto First = Retain();
 		ASSERT_TRUE(First);
@@ -294,6 +292,10 @@ namespace Durin
 		EXPECT_EQ(Cache.GetPrecacheStatus(Other.RequestID)->RetainCount, 1u);
 		auto WrongKind = First.RequestID;
 		WrongKind.Type = FPSOPrecacheRequestID::EType::Graphics;
+		const FPSOPrecacheRequestID Invalid{.Type = First.RequestID.Type};
+		EXPECT_FALSE(Cache.GetPrecacheStatus(Invalid));
+		EXPECT_FALSE(Cache.ReleasePrecachedPSO(Invalid));
+		EXPECT_FALSE(Cache.BoostPrecachePriority(Invalid, EPSOPrecachePriority::Highest));
 		EXPECT_FALSE(Cache.GetPrecacheStatus(WrongKind));
 		EXPECT_FALSE(Cache.ReleasePrecachedPSO(WrongKind));
 		EXPECT_FALSE(Cache.BoostPrecachePriority(WrongKind, EPSOPrecachePriority::Highest));
@@ -303,7 +305,6 @@ namespace Durin
 		auto Runtime = Cache.GetCompute(Compute.Initializer, "first use");
 		ASSERT_TRUE(Runtime);
 		EXPECT_EQ(Runtime->GetStateObservation(), First.Observation);
-		EXPECT_EQ(Cache.GetPrecacheStatus(First.RequestID)->FirstUse, EPSOPrecacheFirstUse::Ready);
 		EXPECT_TRUE(Cache.ReleasePrecachedPSO(Reacquired.RequestID));
 		Cache.BeginFrame();
 		Cache.BeginFrame();
@@ -317,45 +318,33 @@ namespace Durin
 		EXPECT_EQ(Cache.GetPrecacheStatus(First.RequestID)->RetainCount, 0u);
 		Cache.Shutdown();
 		EXPECT_FALSE(Cache.GetPrecacheStatus(First.RequestID));
-		FRHIPipelineStateCache NewDevice(Capabilities(), Backend(Create));
-		auto Fresh = NewDevice.PrecacheCompute(Compute.Initializer, "fresh", EPSOPrecachePriority::Low, EPSOPrecacheRetention::Retained);
-		ASSERT_TRUE(Fresh);
-		EXPECT_NE(Fresh.RequestID, First.RequestID);
-		EXPECT_FALSE(NewDevice.ReleasePrecachedPSO(First.RequestID));
-		EXPECT_FALSE(NewDevice.GetPrecacheStatus(First.RequestID));
-		EXPECT_FALSE(NewDevice.BoostPrecachePriority(First.RequestID, EPSOPrecachePriority::Highest));
-		EXPECT_TRUE(NewDevice.ReleasePrecachedPSO(Fresh.RequestID));
 		EXPECT_EQ(First.GetState(), ERHIPipelineState::Ready);
 	}
 
-	TEST_F(FRHIPipelineCreationTests, FirstUseDropsOnlyAutomaticRetentionAndNeverTurnsHistoryIntoARuntimeHit)
+	TEST_F(FRHIPipelineCreationTests, RuntimeUsePreservesExplicitReferenceAcrossFrameRotation)
 	{
 		FTestComputePipeline Compute;
 		FRHIPipelineStateCache Cache(Capabilities(), Backend([](const auto&, const auto&) {
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
-		const auto Warm = Cache.PrecacheCompute(Compute.Initializer, "until used",
-			EPSOPrecachePriority::Low, EPSOPrecacheRetention::UntilFirstUse);
-		ASSERT_TRUE(Warm);
-		EXPECT_FALSE(Warm.RequiresRelease());
+		const auto Warm = Cache.PrecacheCompute(Compute.Initializer, "cached",
+			EPSOPrecachePriority::Low, EPSOPrecacheInMemoryMode::Cached);
+		ASSERT_TRUE(Warm.RequiresRelease());
 		ASSERT_EQ(Warm.Wait(), ERHIPipelineState::Ready);
 		Cache.BeginFrame();
-		EXPECT_TRUE(Cache.GetPrecacheStatus(Warm.RequestID)->bUntilFirstUse);
-		const auto Lease = Cache.PrecacheCompute(Compute.Initializer, "explicit",
-			EPSOPrecachePriority::Medium, EPSOPrecacheRetention::Retained);
-		EXPECT_TRUE(Lease.RequiresRelease());
+		const auto Peer = Cache.PrecacheCompute(Compute.Initializer, "uncached");
+		EXPECT_EQ(Peer.Observation, Warm.Observation);
+		EXPECT_FALSE(Peer.RequiresRelease());
 		auto Draw = Cache.GetCompute(Compute.Initializer, "first draw");
 		ASSERT_TRUE(Draw);
 		EXPECT_EQ(Draw->GetStateObservation(), Warm.Observation);
 		auto Status = Cache.GetPrecacheStatus(Warm.RequestID);
 		ASSERT_TRUE(Status);
-		EXPECT_FALSE(Status->bUntilFirstUse);
 		EXPECT_EQ(Status->RetainCount, 1u);
-		EXPECT_EQ(Status->FirstUse, EPSOPrecacheFirstUse::Ready);
 		Cache.BeginFrame();
 		Cache.BeginFrame();
 		EXPECT_EQ(Cache.GetCompute(Compute.Initializer, "still retained")->GetRHIPipeline(), Draw->GetRHIPipeline());
-		EXPECT_TRUE(Cache.ReleasePrecachedPSO(Lease.RequestID));
+		EXPECT_TRUE(Cache.ReleasePrecachedPSO(Warm.RequestID));
 		Cache.BeginFrame();
 		Cache.BeginFrame();
 		auto NewDraw = Cache.GetCompute(Compute.Initializer, "new runtime entry");
@@ -381,12 +370,11 @@ namespace Durin
 		auto Runtime = Cache.GetCompute(Compute.Initializer, "runtime");
 		ASSERT_TRUE(Runtime);
 		EXPECT_EQ(Runtime->Wait(), ERHIPipelineState::Ready);
-		EXPECT_EQ(Cache.GetPrecacheStatus(Failed.RequestID)->FirstUse, EPSOPrecacheFirstUse::Failed);
 		EXPECT_EQ(Failed.GetState(), ERHIPipelineState::Failed);
 		EXPECT_EQ(Calls, 2u);
 	}
 
-	TEST_F(FRHIPipelineCreationTests, EarlyReleaseAndFrameRotationPreservePendingWorkAndLateFirstUse)
+	TEST_F(FRHIPipelineCreationTests, EarlyReleaseAndFrameRotationPreservePendingWork)
 	{
 		FTestComputePipeline Compute;
 		std::promise<void> Release;
@@ -395,7 +383,7 @@ namespace Durin
 			EXPECT_EQ(Gate.wait_for(std::chrono::seconds(10)), std::future_status::ready);
 			return MakeRefCount<FRHIComputePipelineState>();
 		}));
-		auto Warm = Cache.PrecacheCompute(Compute.Initializer, "early", EPSOPrecachePriority::Low, EPSOPrecacheRetention::Retained);
+		auto Warm = Cache.PrecacheCompute(Compute.Initializer, "early", EPSOPrecachePriority::Low, EPSOPrecacheInMemoryMode::Cached);
 		ASSERT_TRUE(Warm);
 		EXPECT_TRUE(Cache.BoostPrecachePriority(Warm.RequestID, EPSOPrecachePriority::Highest));
 		EXPECT_TRUE(Cache.ReleasePrecachedPSO(Warm.RequestID));
@@ -417,7 +405,6 @@ namespace Durin
 		ASSERT_TRUE(Fresh);
 		EXPECT_EQ(Fresh->Wait(), ERHIPipelineState::Ready);
 		EXPECT_NE(Fresh->GetStateObservation(), Warm.Observation);
-		EXPECT_EQ(Cache.GetPrecacheStatus(Warm.RequestID)->FirstUse, EPSOPrecacheFirstUse::TooLate);
 		EXPECT_EQ(Cache.GetStatistics().NativeRequests, 2u);
 	}
 
@@ -462,7 +449,7 @@ namespace Durin
 		EXPECT_EQ(Owner.GetStatistics().NativeRequests, 1u);
 	}
 
-	TEST_F(FRHIPipelineCreationTests, FailedComputeResultIsSharedOnlyWhileLiveAndCannotPoisonANewDevice)
+	TEST_F(FRHIPipelineCreationTests, FailedComputeResultCanBeRetriedAfterCacheRetirement)
 	{
 		FTestComputePipeline Compute;
 		std::atomic<uint32> Calls = 0;
@@ -492,13 +479,8 @@ namespace Durin
 		ASSERT_TRUE(Retry);
 		ASSERT_EQ(Retry->Wait(), ERHIPipelineState::Ready);
 		Owner.Shutdown();
-		FRHIPipelineStateCache Restarted(Capabilities(), Backend(Create));
-		auto Fresh = Restarted.GetCompute(Compute.Initializer, "new device");
-		ASSERT_TRUE(Fresh);
-		ASSERT_EQ(Fresh->Wait(), ERHIPipelineState::Ready);
-		EXPECT_NE(Fresh->GetRHIPipeline(), Retry->GetRHIPipeline());
 		EXPECT_EQ(Outcome.GetState(), ERHIPipelineState::Failed);
-		EXPECT_EQ(Calls, 4u);
+		EXPECT_EQ(Calls, 3u);
 	}
 
 	TEST_F(FRHIPipelineCreationTests, MetadataLeasesTrackLiveBytesAndOutliveTracker)
@@ -743,10 +725,10 @@ namespace Durin
 		const auto PerRecord = Budget.GetUsedBytes();
 		ASSERT_GT(PerRecord, 0u);
 		EXPECT_EQ(Leases.size(), 2u);
-		EXPECT_EQ(Released(), 1); // Transient compilation, leaving just the record.
+		EXPECT_EQ(Released(), 1); // Uncached compilation, leaving just the record.
 
 		const auto Retained = Cache.PrecacheCompute(Compute.Initializer, "held",
-			EPSOPrecachePriority::High, EPSOPrecacheRetention::Retained);
+			EPSOPrecachePriority::High, EPSOPrecacheInMemoryMode::Cached);
 		ASSERT_EQ(Retained.RequestID, First.RequestID);
 		ASSERT_TRUE(Retained.RequiresRelease());
 		const auto HeldBytes = Budget.GetUsedBytes();
@@ -1071,17 +1053,17 @@ namespace Durin
                 return MakeRefCount<FObservedPipeline>(Destroyed);
             }));
             FTestComputePipeline Compute;
-            auto Transient = Owner.PrecacheCompute(Compute.Initializer, "transient");
-            ASSERT_TRUE(Transient);
-            ASSERT_EQ(Transient.Wait(), ERHIPipelineState::Ready);
+            auto Uncached = Owner.PrecacheCompute(Compute.Initializer, "uncached");
+            ASSERT_TRUE(Uncached);
+            ASSERT_EQ(Uncached.Wait(), ERHIPipelineState::Ready);
             // A second job on the serial creator proves the first job has retired.
             auto Request = Owner.GetCompute(Compute.Initializer, "outcome lifetime");
             ASSERT_TRUE(Request); Outcome = Request->GetStateObservation();
             ASSERT_EQ(Request->Wait(), ERHIPipelineState::Ready);
             RHIFlushDeferredResources();
             EXPECT_EQ(Destroyed.load(), 1u);
-            EXPECT_EQ(Transient.GetState(), ERHIPipelineState::Ready);
-            EXPECT_EQ(Owner.GetPrecacheStatus(Transient.RequestID)->RetainCount, 0u);
+            EXPECT_EQ(Uncached.GetState(), ERHIPipelineState::Ready);
+            EXPECT_EQ(Owner.GetPrecacheStatus(Uncached.RequestID)->RetainCount, 0u);
             EXPECT_EQ(Outcome.GetState(), ERHIPipelineState::Ready);
             Request = {};
             Owner.Shutdown();

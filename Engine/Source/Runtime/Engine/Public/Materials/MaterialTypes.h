@@ -16,6 +16,7 @@
 
 namespace Durin
 {
+	using FMaterialPSOPrecacheRequestID = uint64;
 	class DMaterialInterface;
 	class DTexture;
 	class DTextureCube;

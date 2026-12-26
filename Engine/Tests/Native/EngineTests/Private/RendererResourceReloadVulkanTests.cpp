@@ -528,9 +528,8 @@ float4 FragmentMain() : SV_Target
 			PreparedPipeline.VertexDeclaration = Payload->VertexDeclaration;
 			PreparedPipeline.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 			PreparedPipeline.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 4});
-			const auto Batch = RequestPrecachePSOs(std::array{FPSOPrecacheData(PreparedPipeline)});
-			ASSERT_EQ(Batch.Required.size(), 1u);
-			PrewarmRequest = Batch.Required.front();
+			PrewarmRequest = PrecachePSO(FPSOPrecacheData(PreparedPipeline));
+			ASSERT_TRUE(PrewarmRequest);
 		});
 		FlushRenderingCommands();
 		EXPECT_TRUE(PrewarmRequest);

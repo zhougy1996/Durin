@@ -111,34 +111,23 @@ namespace Durin
 			std::weak_ptr<FPipelineCompilation::FState> Active;
 			FPipelineCompilation Retained;
 			size_t RetainCount = 0;
-			EPSOPrecacheFirstUse FirstUse = EPSOPrecacheFirstUse::Unused;
 			std::shared_ptr<void> Metadata;
-			bool UntilFirstUse = false;
 			bool CleanupQueued = false;
 		};
-		// The maps own stable nodes for this device generation. IDs and cleanup
+		// The maps own stable nodes for the cache lifetime. IDs and cleanup
 		// lists refer to them only under Mutex and are cleared together on close.
 		std::unordered_map<FGraphicsPipelineStateKey, FRecord, FGraphicsPipelineStateKeyHasher> GraphicsHistory;
 		std::unordered_map<FComputePipelineStateKey, FRecord, FComputePipelineStateKeyHasher> ComputeHistory;
 		std::vector<FRecord*> Records, Cleanup;
-		inline static std::atomic<uint64> NextDevice{1};
-		const uint64 Device = NextDevice.fetch_add(1);
 
 		FState(const FRHICapabilities& InCapabilities, FRHIPipelineCompileBackend Backend)
-			: Capabilities(InCapabilities), Compilations(std::move(Backend)) { require(Device != 0); }
+			: Capabilities(InCapabilities), Compilations(std::move(Backend)) {}
 
 		auto Lookup(FPSOPrecacheRequestID ID) -> FRecord*
 		{
-			if (ID.Device != Device || ID.Index >= Records.size() || Compilations.IsClosed()) return nullptr;
+			if (ID.Index >= Records.size() || Compilations.IsClosed()) return nullptr;
 			auto* Record = Records[ID.Index];
 			return Record->ID == ID ? Record : nullptr;
-		}
-
-		auto DeferRelease(FRecord& Record) -> void
-		{
-			if (Record.UntilFirstUse || Record.RetainCount || Record.CleanupQueued) return;
-			Cleanup.push_back(&Record);
-			Record.CleanupQueued = true;
 		}
 
 		template<typename T> auto BuildKey(const T& Initializer) const
@@ -156,7 +145,7 @@ namespace Durin
 
 		template<typename T>
 		auto Precache(const T& Initializer, std::string_view Name, EPSOPrecachePriority Priority,
-			EPSOPrecacheRetention Retention) -> FPSOPrecacheRequestResult
+			EPSOPrecacheInMemoryMode InMemoryMode) -> FPSOPrecacheRequestResult
 		try
 		{
 			if (Priority >= EPSOPrecachePriority::Num) return {};
@@ -169,15 +158,13 @@ namespace Durin
 			if (Inserted)
 			{
 				using EType = FPSOPrecacheRequestID::EType;
-				Record.ID = {Device, Records.size(), std::same_as<T, FGraphicsPipelineStateInitializer> ? EType::Graphics : EType::Compute};
+				Record.ID = {Records.size(), std::same_as<T, FGraphicsPipelineStateInitializer> ? EType::Graphics : EType::Compute};
 				Record.Metadata = Compilations.ReserveCacheMetadata(sizeof(FRecord) + GetPipelineKeyOwnedBytes(It->first));
 				Records.push_back(&Record);
 			}
 
 			FPendingPipelineCompilations::FAdmission Admission;
-			const bool UntilUse = Retention == EPSOPrecacheRetention::UntilFirstUse
-				&& Record.FirstUse == EPSOPrecacheFirstUse::Unused;
-			const bool Retain = UntilUse || Retention == EPSOPrecacheRetention::Retained;
+			const bool Retain = InMemoryMode == EPSOPrecacheInMemoryMode::Cached;
 			if (Inserted || (Retain && !Record.Retained && Record.Outcome.GetState() != ERHIPipelineState::Failed))
 			{
 				Admission = Compilations.Admit(It->first, Priority);
@@ -196,12 +183,8 @@ namespace Durin
 			if (Retain && Admission.Compilation && Result.GetState() != ERHIPipelineState::Failed)
 			{
 				Record.Retained = Admission.Compilation;
-				if (UntilUse) Record.UntilFirstUse = true;
-				else
-				{
-					++Record.RetainCount;
-					Result.bRetained = true;
-				}
+				++Record.RetainCount;
+				Result.bRetained = true;
 			}
 			Lock.unlock();
 			if (Admission.NewJob)
@@ -237,17 +220,8 @@ namespace Durin
 			if (auto It = Table.find(*Key); It != Table.end())
 			{
 				auto& Record = It->second;
-				const auto Status = Record.Outcome.GetState();
-				if (Record.FirstUse == EPSOPrecacheFirstUse::Unused)
-					Record.FirstUse = Status == ERHIPipelineState::Pending ? EPSOPrecacheFirstUse::TooLate
-						: Status == ERHIPipelineState::Ready ? EPSOPrecacheFirstUse::Ready : EPSOPrecacheFirstUse::Failed;
-				if (Status == ERHIPipelineState::Ready && Record.Retained)
+				if (Record.Retained && Record.Outcome.GetState() == ERHIPipelineState::Ready)
 					Admission.Compilation = Record.Retained;
-				if (Record.UntilFirstUse)
-				{
-					Record.UntilFirstUse = false;
-					DeferRelease(Record);
-				}
 			}
 			if (!Admission.Compilation) Admission = Compilations.Admit(*Key, Priority);
 			if (!Admission.Compilation) return TResult{};
@@ -297,11 +271,11 @@ namespace Durin
 	}
 
 	auto FRHIPipelineStateCache::PrecacheGraphics(const FGraphicsPipelineStateInitializer& Initializer, std::string_view Name,
-		EPSOPrecachePriority Priority, EPSOPrecacheRetention Retention) -> FPSOPrecacheRequestResult
-	{ return State->Precache(Initializer, Name, Priority, Retention); }
+		EPSOPrecachePriority Priority, EPSOPrecacheInMemoryMode InMemoryMode) -> FPSOPrecacheRequestResult
+	{ return State->Precache(Initializer, Name, Priority, InMemoryMode); }
 	auto FRHIPipelineStateCache::PrecacheCompute(const FComputePipelineStateInitializer& Initializer, std::string_view Name,
-		EPSOPrecachePriority Priority, EPSOPrecacheRetention Retention) -> FPSOPrecacheRequestResult
-	{ return State->Precache(Initializer, Name, Priority, Retention); }
+		EPSOPrecachePriority Priority, EPSOPrecacheInMemoryMode InMemoryMode) -> FPSOPrecacheRequestResult
+	{ return State->Precache(Initializer, Name, Priority, InMemoryMode); }
 	auto FRHIPipelineStateCache::GetPrecacheStatus(FPSOPrecacheRequestID ID) const -> std::optional<FPSOPrecacheStatus>
 	{
 		std::lock_guard Lock(State->Mutex);
@@ -310,7 +284,7 @@ namespace Durin
 		const auto Status = Record->Outcome.GetState();
 		FPipelineCompilation Active;
 		if (Status == ERHIPipelineState::Pending) Active.State = Record->Active.lock();
-		return FPSOPrecacheStatus{Status, Record->FirstUse, Record->RetainCount, Record->UntilFirstUse, Active.GetPriority()};
+		return FPSOPrecacheStatus{Status, Record->RetainCount, Active.GetPriority()};
 	}
 	auto FRHIPipelineStateCache::BoostPrecachePriority(FPSOPrecacheRequestID ID, EPSOPrecachePriority Priority) -> bool
 	{
@@ -328,8 +302,11 @@ namespace Durin
 		std::lock_guard Lock(State->Mutex);
 		auto* Record = State->Lookup(ID);
 		if (!Record || !Record->RetainCount) return false;
-		--Record->RetainCount;
-		State->DeferRelease(*Record);
+		if (--Record->RetainCount == 0 && !Record->CleanupQueued)
+		{
+			State->Cleanup.push_back(Record);
+			Record->CleanupQueued = true;
+		}
 		return true;
 	}
 	auto FRHIPipelineStateCache::BeginFrame() -> void
@@ -341,7 +318,7 @@ namespace Durin
 		State->GraphicsStates.Rotate(Graphics);
 		State->ComputeStates.Rotate(Compute);
 		std::erase_if(State->Cleanup, [&](auto* Record) {
-			if (!Record->RetainCount && !Record->UntilFirstUse)
+			if (!Record->RetainCount)
 			{
 				if (Record->Outcome.GetState() == ERHIPipelineState::Pending) return false;
 				Released.push_back(std::move(Record->Retained));
@@ -400,7 +377,7 @@ namespace Durin
 		{ return GDynamicRHI ? GDynamicRHI->RHIGetPipelineStateCache() : nullptr; }
 
 		template<typename TResult, typename T> static auto Acquire(const T& Initializer, FName Name,
-			EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium, EPSOPrecacheRetention Retention = EPSOPrecacheRetention::Transient) -> TResult
+			EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium, EPSOPrecacheInMemoryMode InMemoryMode = EPSOPrecacheInMemoryMode::Uncached) -> TResult
 		{
 			auto* Cache = DeviceCache();
 			if (!Cache) return {};
@@ -415,19 +392,19 @@ namespace Durin
 			}
 			if constexpr (std::same_as<TResult, FGraphicsPipelineStateRef>) return Cache->GetGraphics(Initializer, NameView);
 			else if constexpr (std::same_as<TResult, FComputePipelineStateRef>) return Cache->GetCompute(Initializer, NameView);
-			else if constexpr (std::same_as<T, FGraphicsPipelineStateInitializer>) return Cache->PrecacheGraphics(Initializer, NameView, Priority, Retention);
-			else return Cache->PrecacheCompute(Initializer, NameView, Priority, Retention);
+			else if constexpr (std::same_as<T, FGraphicsPipelineStateInitializer>) return Cache->PrecacheGraphics(Initializer, NameView, Priority, InMemoryMode);
+			else return Cache->PrecacheCompute(Initializer, NameView, Priority, InMemoryMode);
 		}
 		auto TryGetOrCreateGraphicsPipelineState(const FGraphicsPipelineStateInitializer& Initializer, FName Name) -> FGraphicsPipelineStateRef
 		{ return Acquire<FGraphicsPipelineStateRef>(Initializer, Name); }
 		auto TryGetOrCreateComputePipelineState(const FComputePipelineStateInitializer& Initializer, FName Name) -> FComputePipelineStateRef
 		{ return Acquire<FComputePipelineStateRef>(Initializer, Name); }
 		auto PrecacheGraphicsPipelineState(const FGraphicsPipelineStateInitializer& Initializer, FName Name,
-			EPSOPrecachePriority Priority, EPSOPrecacheRetention Retention) -> FPSOPrecacheRequestResult
-		{ return Acquire<FPSOPrecacheRequestResult>(Initializer, Name, Priority, Retention); }
+			EPSOPrecachePriority Priority, EPSOPrecacheInMemoryMode InMemoryMode) -> FPSOPrecacheRequestResult
+		{ return Acquire<FPSOPrecacheRequestResult>(Initializer, Name, Priority, InMemoryMode); }
 		auto PrecacheComputePipelineState(const FComputePipelineStateInitializer& Initializer, FName Name,
-			EPSOPrecachePriority Priority, EPSOPrecacheRetention Retention) -> FPSOPrecacheRequestResult
-		{ return Acquire<FPSOPrecacheRequestResult>(Initializer, Name, Priority, Retention); }
+			EPSOPrecachePriority Priority, EPSOPrecacheInMemoryMode InMemoryMode) -> FPSOPrecacheRequestResult
+		{ return Acquire<FPSOPrecacheRequestResult>(Initializer, Name, Priority, InMemoryMode); }
 		auto GetPrecacheStatus(FPSOPrecacheRequestID ID) -> std::optional<FPSOPrecacheStatus>
 		{
 			if (auto* Cache = DeviceCache()) return Cache->GetPrecacheStatus(ID);

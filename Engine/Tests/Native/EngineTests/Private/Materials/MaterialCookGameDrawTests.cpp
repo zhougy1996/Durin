@@ -195,7 +195,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	{
 		Leaf->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
 		EXPECT_FALSE(Leaf->GetGameThreadShaderMap(Level));
-		std::vector<FMaterialPSOPrecacheRequestID> Rejected;
+		std::vector<FMaterialPSOPrecacheRequest> Rejected;
 		EXPECT_FALSE(Leaf->PrecachePSOs(Renderer, Level, Factories, {}, EPSOPrecachePriority::High, Rejected));
 		EXPECT_TRUE(Rejected.empty());
 		EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
@@ -244,9 +244,9 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	PSOPrecacheValidation::SetEnabled(true);
 	struct FValidationScope { ~FValidationScope() { PSOPrecacheValidation::SetEnabled(false); } } ValidationScope;
 #endif
-	std::vector<FMaterialPSOPrecacheRequestID> Requests;
+	std::vector<FMaterialPSOPrecacheRequest> Requests;
 	const auto Precache = [&](DMaterialInterface& Material, EMaterialQualityLevel Quality) {
-		std::vector<FMaterialPSOPrecacheRequestID> Submitted;
+		std::vector<FMaterialPSOPrecacheRequest> Submitted;
 		const auto Admission = Material.PrecachePSOs(Renderer, Level, Factories, {}, EPSOPrecachePriority::High, Submitted, Quality);
 		ASSERT_TRUE(Admission) << Admission.error();
 		ASSERT_EQ(Submitted.size(), 1u);

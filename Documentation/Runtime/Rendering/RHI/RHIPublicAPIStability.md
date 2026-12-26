@@ -134,12 +134,13 @@ pending dispatch prerequisite. Optional rendering paths can poll
 `TryGetOrCreate*PipelineState` and skip unavailable work. Required runtime
 failure is fatal before dependent commands execute.
 
-`Precache*PipelineState` returns a generation-scoped request ID and
+`Precache*PipelineState` returns a request ID local to the issuing cache and a
 read-only outcome observation. Invalid admission returns an empty result.
-A request cannot be bound. Retained acquisitions require balanced release
-by typed request ID. Copying a result does not acquire another reference.
+A request cannot be bound. The default `Uncached` mode requires no release.
+For `Cached` requests, release once by typed request ID when
+`RequiresRelease()` is true. Copying a result does not acquire another reference.
 See [pipeline cache and binding](../Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding)
-for status, first use, ownership and frame cleanup. The Backend seam owns
+for status, ownership and frame cleanup. The Backend seam owns
 compilation storage and publication events.
 
 Dropping a reference never cancels compilation. Cache shutdown closes acquisition,

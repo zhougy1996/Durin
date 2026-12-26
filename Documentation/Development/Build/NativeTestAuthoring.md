@@ -423,6 +423,16 @@ a subsystem twice when its production module already owns the registration.
   callback for custom initialization. Both modes reuse a running scheduler
   or start one for the device lifetime. For custom workers, declare a task
   scope before the device or rendering environment.
+- Material PSO tests using a Renderer share its Engine request manager.
+  Leave opening and closing to Renderer. Isolated manager tests without a
+  Renderer open the Engine service explicitly and close it before their
+  RHI double goes away. For lifecycle coverage, detach the asset while a
+  resource reference survives and verify retirement before final deletion.
+- Sequential RHI environments simulate separate application runs. Each
+  fixture must release device resources and discard device-local IDs before
+  teardown. Never pass a previous environment's IDs to a new one or require
+  distinct ID values across runs. Tests may verify persistent data such as
+  a driver cache on disk across these [device lifetimes](../../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md#device-and-queue-publication).
 - For headless Vulkan RHI cases with fixed settings, use `TVulkanRHITest`
   and `RunVulkanTestFrame` to share a device and drain each frame. Let local
   RHI references fall out of scope when the callback returns. The helper
