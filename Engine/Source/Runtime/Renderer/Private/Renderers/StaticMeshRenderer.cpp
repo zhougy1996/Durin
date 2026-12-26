@@ -54,66 +54,44 @@ namespace Durin
 	}
 	namespace RendererPrivate
 	{
+		struct FStaticMeshCommandInputs
+		{
+			FSceneRenderPreparationConfig Config;
+			const FMaterialRenderProxy* DefaultProxy = nullptr;
+			std::shared_ptr<const FMaterial> Default;
+			std::unordered_map<const FMaterialRenderProxy*, FMeshMaterialUniforms> Uniforms;
+		};
+
+		struct FStaticMeshPrimitive
+		{
+			const FStaticMeshCommandInputs& Inputs;
+			FPrimitiveSceneInfo& Owner;
+			FPrimitiveRenderParticipation Participation;
+			int8 Winding;
+			FMeshDeformationRasterState Deformation;
+		};
+
 		struct FStaticMeshCommandBuildContext
 		{
-			struct FInputs
-			{
-				FSceneRenderPreparationConfig Config;
-				const FMaterialRenderProxy* DefaultProxy = nullptr;
-				std::shared_ptr<const FMaterial> Default;
-				std::unordered_map<const FUniformExpressionCache*, FMeshMaterialUniforms> Uniforms;
-			};
-			struct FPrimitive
-			{
-				FPrimitiveSceneInfoRef Owner;
-				FPrimitiveComponentId Id;
-				uint64 Revision;
-				uint64 Passes;
-				std::shared_ptr<const FStaticMeshBatchList> List;
-				FPrimitiveRenderParticipation Participation;
-				bool bSpline;
-				std::vector<FMeshBatch> Meshes;
-				struct FElementSupport
-				{
-					std::shared_ptr<const FMeshVertexFactoryImplementation> Factory;
-					std::shared_ptr<const FVertexFactoryInputBinding> Binding;
-					std::array<std::optional<bool>, MaterialMeshPassShadow + 1> Passes;
-				};
-				std::vector<FElementSupport> Support;
-				std::vector<FStaticMeshBatchRelevance> Relevances;
-				FPrimitiveSceneInfo* Destination = nullptr;
-
-				auto GetLiveOwner(const FScene& Scene) const -> FPrimitiveSceneInfo*
-				{
-					// Scene mutation joins this task before changing persistent slots.
-					const auto GPU = Owner.GPUScene.lock();
-					if (!GPU || GPU != Scene.GPUScene) return nullptr;
-					auto* Info = GPU->FindPrimitiveByHandle(Owner.Handle);
-					return Info && Info->GetScene() == &Scene && Info->GetId() == Id && Info->GetStaticMeshes() == List
-						&& Info->GetStaticMeshCommandRevision() == Revision ? Info : nullptr;
-				}
-			};
 			struct FEntry
 			{
-				const FPrimitive* Primitive;
+				FPrimitiveSceneInfo* Owner;
 				uint32 MeshIndex;
 				EMeshPipelinePass Pass;
-				FGraphicsMinimalPipelineStateInitializer Pipeline;
+				std::optional<uint32> BucketHash;
 				FMeshDrawCommand Command;
 			};
 
-			std::shared_ptr<const FInputs> Inputs;
-			std::vector<FPrimitive> Primitives;
+			std::shared_ptr<const FStaticMeshCommandInputs> Inputs;
+			std::vector<FStaticMeshPrimitive> Primitives;
 			std::vector<FEntry> Entries;
-			bool bBuilt = false;
 
-		};
-
-		struct FStaticMeshCommandBuildRequest
-		{
-			const FStaticMeshCommandBuildContext::FInputs& Inputs;
-			FStaticMeshCommandBuildContext::FPrimitive& Primitive;
-			uint32 MeshIndex;
+			~FStaticMeshCommandBuildContext()
+			{
+				// On failure only uncommitted entries still own an ID.
+				for (const auto& Entry : Entries)
+					if (Entry.Command.CachedPipelineId) ReleasePersistentPipelineState(Entry.Command.CachedPipelineId);
+			}
 		};
 
 		FCachedPassMeshDrawListContextDeferred::FCachedPassMeshDrawListContextDeferred()
@@ -125,16 +103,16 @@ namespace Durin
 		{
 			CheckRenderingThread();
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.CaptureStaticMeshPrimitives");
-			auto Inputs = std::make_shared<FStaticMeshCommandBuildContext::FInputs>();
+			auto Inputs = std::make_shared<FStaticMeshCommandInputs>();
 			Inputs->Config = Config;
 			const auto CaptureMaterial = [&](const FMaterial& Material, const FMaterialRenderProxy& Proxy) {
 				const auto& Cache = Proxy.GetUniformExpressionCache();
 				const auto& Map = Material.GetRenderingThreadShaderMap();
-				if (Inputs->Uniforms.contains(&Cache) || !Cache.IsUpToDate(Map.get())) return;
+				if (Inputs->Uniforms.contains(&Proxy) || !Cache.IsUpToDate(Map.get())) return;
 				FMeshMaterialUniforms Uniforms;
 				Uniforms.Uniform = Cache.GetRetainedUniformRange();
 				if (!FSurfaceMaterialResources::ResolveCollectionUniforms_RenderThread(&Scene, *Map, Uniforms.CollectionUniforms)) return;
-				Inputs->Uniforms.emplace(&Cache, std::move(Uniforms));
+				Inputs->Uniforms.emplace(&Proxy, std::move(Uniforms));
 			};
 			if (auto* Default = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Config.FeatureLevel))
 			{
@@ -151,138 +129,152 @@ namespace Durin
 			{
 				const auto& List = Info->GetStaticMeshes();
 				if (!List || List->Meshes.empty()) continue;
+				require(Info->StaticMeshCommandInfos.empty());
 				if (Ranges.empty() || Ranges.back().Context->Primitives.size() == BatchSize)
 					Ranges.emplace_back().Context->Inputs = Inputs;
 				const auto& Proxy = Info->GetProxy();
-				auto& Source = Ranges.back().Context->Primitives.emplace_back(Info->GetSceneInfoRef(), Info->GetId(),
-					Info->GetStaticMeshCommandRevision(), Info->PendingMeshPasses, List,
-					Proxy.GetRenderParticipation(), Info->GetKind() == EPrimitiveSceneProxyKind::SplineMesh);
-				Source.Meshes.reserve(List->Meshes.size());
-				for (const auto& Mesh : List->Meshes)
+				const auto Deformation = Info->GetKind() == EPrimitiveSceneProxyKind::SplineMesh
+					? Info->GetSplineMeshProxy().GetDeformationRaster() : FMeshDeformationRasterState{};
+				Ranges.back().Context->Primitives.emplace_back(*Inputs, *Info, Proxy.GetRenderParticipation(),
+					Proxy.GetWinding(), Deformation);
+				for (size_t Index = 0; Index < List->Meshes.size(); ++Index)
 				{
-					const auto& Frozen = Source.Meshes.emplace_back(Mesh.CaptureMeshBatch(*Info, Materials));
-					const auto& Material = Frozen.StaticInputs->Material;
-					if (!Material || !Mesh.IsCacheEligible()) continue;
-					CaptureMaterial(*Material, *Frozen.StaticInputs->MaterialRenderProxy);
+					const auto& Mesh = List->Meshes[Index];
+					if (!ValidateMeshBatchValues(Info->GetWorldBounds(), Mesh.CustomPrimitiveData, Mesh.CustomInstanceData)) continue;
+					const auto* Selected = Materials.ResolveMaterial(Mesh.RequestedMaterial);
+					const auto* Material = Selected ? Selected->GetMaterialNoFallback(Selected->GetFeatureLevel()) : nullptr;
+					if (!Material) continue;
+					auto& Relevance = Info->StaticMeshRelevances[Index];
+					Relevance.Material = Material->shared_from_this();
+					Relevance.MaterialRenderProxy = Selected;
+					if (Mesh.IsCacheEligible()) CaptureMaterial(*Material, *Selected);
 				}
 			}
 			return Ranges;
 		}
 
-		auto FCachedPassMeshDrawListContextDeferred::Build() -> size_t
+		auto FCachedPassMeshDrawListContextDeferred::Build() -> void
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.BuildStaticMeshCommandRange");
-			require(Context->Inputs && !Context->bBuilt);
-			size_t MeshCount = 0;
-			for (auto& Primitive : Context->Primitives)
+			require(Context->Inputs);
+			struct FCandidate
 			{
-				MeshCount += Primitive.Meshes.size();
-				Primitive.Relevances.resize(Primitive.Meshes.size());
-				Primitive.Support.resize(Primitive.Meshes.size());
-				for (size_t Index = 0; Index < Primitive.Meshes.size(); ++Index)
+				const FStaticMeshPrimitive& Primitive;
+				uint32 MeshIndex;
+			};
+			// Each primitive belongs to one range. Visibility waits for ordered publication.
+			std::vector<FCandidate> Candidates;
+			for (const auto& Primitive : Context->Primitives)
+			{
+				auto& Owner = Primitive.Owner;
+				const auto& Meshes = Owner.GetStaticMeshes()->Meshes;
+				const bool Spline = Owner.GetKind() == EPrimitiveSceneProxyKind::SplineMesh;
+				for (uint32 Index = 0; Index < Meshes.size(); ++Index)
 				{
-					const auto& Mesh = Primitive.Meshes[Index];
-					if (!Mesh.StaticInputs || !Mesh.StaticInputs->Material) continue;
-					const auto& Properties = Mesh.StaticInputs->Material->GetRenderingThreadProperties();
-					auto& Relevance = Primitive.Relevances[Index];
+					const auto& Mesh = Meshes[Index];
+					auto& Relevance = Owner.StaticMeshRelevances[Index];
+					if (!Relevance.Material) continue;
+					const auto& Properties = Relevance.Material->GetRenderingThreadProperties();
+					const auto& Element = Mesh.GeometryRecord->GetElements()[Mesh.SegmentIndex];
 					Relevance.bRequiresIndividualRows = Mesh.bFetchInstanceCountFromScene
-						&& !Mesh.GeometryRecord->GetElements()[Mesh.SegmentIndex].SupportsSceneInstanceRangeFor(Properties);
+						&& !Element.SupportsSceneInstanceRangeFor(Properties);
 					Relevance.bSky = Properties.bIsSky;
 					Relevance.bWater = Properties.ShadingModel == EMaterialShadingModel::SingleLayerWater;
 					Relevance.bLit = !Properties.bIsSky && Properties.ShadingModel != EMaterialShadingModel::Unlit;
 					// Frame-only published batches still need pass classification during relevance.
-					auto& Support = Primitive.Support[Index];
-					Support.Binding = std::dynamic_pointer_cast<const FVertexFactoryInputBinding>(Mesh.Binding);
-					Support.Factory = FindMeshVertexFactory(Mesh.FactoryKey);
-					if (!Support.Binding || !Support.Factory || Support.Factory->GetLayoutKey() != Mesh.LayoutKey) continue;
-					const auto Element = Mesh.GetElement(0);
-					const bool GBuffer = Support.Factory->Supports(MaterialMeshPassGBuffer, Element.Draw);
-					Support.Passes.at(MaterialMeshPassGBuffer) = GBuffer;
-					Relevance.Metadata = FMeshDrawCommandMetadata::Build(Element.Draw, Support.Binding->DeclarationElements,
-						Properties.BlendMode, GetMeshInstanceSource(Mesh), Primitive.bSpline, GBuffer);
+					if (!Mesh.VertexFactory) continue;
+					const auto& Binding = *Mesh.GeometryRecord->GetBinding();
+					const bool GBuffer = Mesh.VertexFactory->GetShaderType(MaterialMeshPassGBuffer) != nullptr;
+					Relevance.Metadata = FMeshDrawCommandMetadata::Build(Element.Draw, Binding.DeclarationElements,
+						Properties.BlendMode, GetMeshInstanceSource(Mesh), Spline, GBuffer);
 					Relevance.SectionId = Element.ElementId;
 					if (Element.Draw.Topology == EGeometryTopology::TriangleList)
 						Relevance.Triangles = Element.Draw.ElementCount / 3;
 					if (Relevance.Metadata.BasePass == EMeshBasePass::Translucent && Element.LocalBounds.bIsValid)
 						Relevance.LocalSortCenter = Element.LocalBounds.GetCenter();
+					if (Relevance.CanCache(Mesh) && (Mesh.bFetchInstanceCountFromScene || Primitive.Winding))
+						Candidates.emplace_back(Primitive, Index);
 				}
 			}
+			if (Candidates.empty()) return;
 			const auto& Settings = Context->Inputs->Config.Settings;
 			const size_t CommonVariants = size_t(Settings.bForward) + size_t(Settings.bHybrid) + 1;
-			Context->Entries.reserve(MeshCount * CommonVariants);
+			Context->Entries.reserve(Candidates.size() * CommonVariants);
 			for (size_t PassIndex = 0; PassIndex < MeshPassSlotCount; ++PassIndex)
 			{
 				const auto Pass = static_cast<EMeshPipelinePass>(PassIndex);
 				if (!EnumHasAnyFlags(FPassProcessorManager::GetPassFlags(EShadingPath::Deferred, Pass), EMeshPassFlags::CachedMeshCommands)) continue;
 				auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass, this);
 				if (!Processor->IsEnabled(Context->Inputs->Config)) continue;
-				for (auto& Primitive : Context->Primitives)
+				for (const auto& [Primitive, Index] : Candidates)
 				{
-					if (!(Primitive.Passes & MeshPassMask(Pass))) continue;
-					require(Primitive.Meshes.size() <= UINT32_MAX);
-					for (uint32 Index = 0; Index < Primitive.Meshes.size(); ++Index)
-					{
-						auto& Relevance = Primitive.Relevances[Index];
-						if (!Relevance.CanCache(Primitive.List->Meshes[Index])) continue;
-						const auto Before = Context->Entries.size();
-						Processor->AddMeshBatch({*Context->Inputs, Primitive, Index}, Primitive.Meshes[Index]);
-						if (Context->Entries.size() == Before) continue;
-						// Cacheable meshes emit at most one command for each pass.
-						auto& Entry = Context->Entries.back();
-						require(Context->Entries.size() == Before + 1 && Entry.Command.bFinalized);
-						Entry.Primitive = &Primitive;
-						Entry.MeshIndex = Index;
-						Entry.Pass = Pass;
-						Relevance.CommandInfosMask |= MeshPassMask(Pass);
-					}
+					auto& Owner = Primitive.Owner;
+					const auto& Mesh = Owner.GetStaticMeshes()->Meshes[Index];
+					auto& Relevance = Owner.StaticMeshRelevances[Index];
+					const auto Before = Context->Entries.size();
+					Processor->AddMeshBatch(Mesh, Relevance, Primitive);
+					if (Context->Entries.size() == Before) continue;
+					// Cacheable meshes emit at most one command for each pass.
+					auto& Entry = Context->Entries.back();
+					require(Context->Entries.size() == Before + 1 && Entry.Command.bFinalized);
+					Entry.Owner = &Owner;
+					Entry.MeshIndex = Index;
+					Entry.Pass = Pass;
+					Entry.BucketHash = Entry.Command.GetStateBucketHash(Mesh.GeometryRecord->GetBinding()->DeclarationElements);
+					Relevance.CommandInfosMask |= MeshPassMask(Pass);
 				}
 			}
-			Context->bBuilt = true;
-			return Context->Entries.size();
 		}
 
 		auto FCachedPassMeshDrawListContextDeferred::AddCommand(FMeshDrawCommand& Initializer,
 			const FGraphicsMinimalPipelineStateInitializer& State) -> FMeshDrawCommand&
 		{
-			return Context->Entries.emplace_back(nullptr, INDEX_NONE_U32, EMeshPipelinePass::Num, State, std::move(Initializer)).Command;
+			auto Pipeline = AcquirePersistentPipelineState(State);
+			auto& Entry = Context->Entries.emplace_back(nullptr, INDEX_NONE_U32, EMeshPipelinePass::Num,
+				std::nullopt, std::move(Initializer));
+			Entry.Command.CachedPipelineId = Pipeline.Detach();
+			return Entry.Command;
 		}
 
 		void FCachedPassMeshDrawListContextDeferred::FinalizeCommand(FMeshDrawCommand& Command, const FMeshDrawInstance*, uint64)
 		{
-			require(!Command.bFinalized && !Command.CachedPipelineId);
+			require(!Command.bFinalized && Command.CachedPipelineId && !Command.CachedPipelineId.IsLocal());
 			Command.bCached = true;
 			Command.bFinalized = true;
 		}
 
-		void FCachedPassMeshDrawListContextDeferred::DeferredFinalizeMeshDrawCommands(FContexts& Contexts, FScene& Scene)
+		void FCachedPassMeshDrawListContextDeferred::DeferredFinalizeMeshDrawCommands()
 		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PublishStaticMeshCommands");
-			// Preparing a later range can retire the last source of a previous draw.
-			// Pin each pass's last match until it is replaced or this merge finishes.
-			std::array<FGraphicsMinimalPipelineStateRef, MeshPassSlotCount> LastPipelines{};
-			for (auto& Range : Contexts)
+			for (auto& Source : Context->Primitives)
 			{
-				auto& Work = *Range.Context;
-				require(Work.bBuilt);
-				for (auto& Source : Work.Primitives)
+				size_t Count = 0;
+				for (auto& Mesh : Source.Owner.StaticMeshRelevances)
 				{
-					Source.Destination = Source.GetLiveOwner(Scene);
-					if (Source.Destination) Source.Destination->PrepareStaticMeshCommandInfos(std::move(Source.Relevances));
+					Mesh.CommandInfosBase = static_cast<uint32>(Count);
+					Count += std::popcount(Mesh.CommandInfosMask);
+					require(Count <= INT32_MAX);
 				}
-				for (auto& Entry : Work.Entries)
-				{
-					const auto& Source = *Entry.Primitive;
-					auto* Owner = Source.Destination;
-					if (!Owner) continue;
-					const auto Index = Entry.MeshIndex;
-					const auto& Mesh = Source.Meshes[Index];
-					if (Source.List->Meshes[Index].Binding != Mesh.Binding) continue;
-					auto& Last = LastPipelines[static_cast<size_t>(Entry.Pass)];
-					if (!Last || !Last->Matches(Entry.Pipeline)) Last = AcquirePersistentPipelineState(Entry.Pipeline);
-					StoreCommand(*Owner, Index, Last, Entry.Pass, std::move(Entry.Command));
-				}
+				Source.Owner.StaticMeshCommandInfos.resize(Count);
 			}
-			Contexts.clear();
+			for (auto& Entry : Context->Entries)
+			{
+				auto& Owner = *Entry.Owner;
+				auto& Scene = *Owner.GetScene();
+				const auto Index = Owner.GetStaticMeshRelevance(Entry.MeshIndex).GetStaticMeshCommandInfoIndex(Entry.Pass);
+				require(Index != INDEX_NONE);
+				auto& Info = Owner.StaticMeshCommandInfos[Index];
+				require(!Info);
+
+				const auto Slot = static_cast<size_t>(Entry.Pass);
+				if (Entry.BucketHash)
+					Info.StateBucketId = Scene.CachedMeshDrawCommandStateBuckets[Slot].Acquire(std::move(Entry.Command), *Entry.BucketHash);
+				else
+					Info.CommandIndex = Scene.CachedDrawLists[Slot].Commands.Emplace(std::move(Entry.Command));
+
+				Info.MeshPass = Entry.Pass;
+				Entry.Command.CachedPipelineId = {};
+			}
+			Context->Entries.clear();
 		}
 	}
 
@@ -296,63 +288,50 @@ namespace Durin
 		using FDeferred = FCachedPassMeshDrawListContextDeferred;
 		auto Ranges = FDeferred::Capture(*this, Dirty, Config);
 		if (Ranges.empty()) return {};
-		CacheMeshDrawCommandsTask = Graph.AddSetupTask([this, Ranges = std::move(Ranges)]() mutable {
+		CacheMeshDrawCommandsTask = Graph.AddSetupTask([Ranges = std::move(Ranges)]() mutable {
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.CacheStaticMeshDrawCommands");
 			Tasks::ParallelFor("Renderer.BuildStaticMeshCommands", Ranges.size(),
 				[&Ranges](uint64 Index) { Ranges[Index].Build(); });
-			FDeferred::DeferredFinalizeMeshDrawCommands(Ranges, *this);
+			{
+				DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PublishStaticMeshCommands");
+				for (auto& Range : Ranges) Range.DeferredFinalizeMeshDrawCommands();
+				Ranges.clear();
+			}
 		}, Prerequisites);
 		return CacheMeshDrawCommandsTask;
 	}
 
-	auto FMeshPassProcessor::AddMeshBatch(const FStaticMeshCommandBuildRequest& Request, const FMeshBatch& MeshBatch) -> void
-	{
-		if (MeshBatch.bUseForMaterial)
-			ProcessStaticMeshBatch(Request, MeshBatch, EMeshCollectionPurpose::Receiver);
-	}
-
-	static auto MeshRasterOptions(const FMeshBatch& Mesh, bool Wireframe = false) -> FMeshPipelineRasterOptions
+	static auto MeshRasterOptions(int8 Winding, FMeshDeformationRasterState Deformation, bool Wireframe = false) -> FMeshPipelineRasterOptions
 	{
 		return {.bWireframe = Wireframe,
-			.bReverseCulling = (Mesh.Winding < 0) != Mesh.DeformationRaster.bReverseCulling,
-			.bOrientationChanging = Mesh.DeformationRaster.bOrientationChanging};
+			.bReverseCulling = (Winding < 0) != Deformation.bReverseCulling,
+			.bOrientationChanging = Deformation.bOrientationChanging};
 	}
 
-	auto FMeshPassProcessor::ProcessStaticMeshBatch(const FStaticMeshCommandBuildRequest& Request, const FMeshBatch& MeshBatch, EMeshCollectionPurpose Purpose) const -> void
+	auto FMeshPassProcessor::AddMeshBatch(const FStaticMeshBatch& Mesh, const FStaticMeshBatchRelevance& Relevance,
+		const FStaticMeshPrimitive& Primitive) const -> void
 	{
-		auto& Source = Request.Primitive;
-		const auto& Inputs = Request.Inputs;
-		const auto& Batch = MeshBatch;
-		const bool bGBuffer = GetVertexFactoryPass() == MaterialMeshPassGBuffer;
-		if (FMeshBatchCollector(Purpose).Validate(Batch) != EGeometrySubmissionOutcome::Submitted) return;
-		const auto Element = Batch.GetElement(0);
-		auto& Support = Source.Support[Request.MeshIndex];
-		const auto& Binding = Support.Binding;
-		const auto& Factory = Support.Factory;
-		if (!Binding || !Binding->Declaration || Binding->Streams.empty() || !Factory || Factory->GetLayoutKey() != Batch.LayoutKey) return;
-		const auto Supports = [&](uint32 Pass) {
-			auto& Result = Support.Passes.at(Pass);
-			if (!Result) Result = Factory->Supports(Pass, Element.Draw);
-			return *Result;
-		};
-		if (!Supports(GetVertexFactoryPass())) return;
-		const bool bSupportsGBuffer = bGBuffer || (Purpose == EMeshCollectionPurpose::Receiver && Supports(MaterialMeshPassGBuffer));
-		const auto& Requested = Batch.StaticInputs->Material;
-		if (!Requested) return;
-		if (!ShouldDrawBatch(Requested->GetRenderingThreadProperties(), *Factory, Source.Participation, bSupportsGBuffer)) return;
-		const auto* Proxy = Element.MaterialRenderProxy;
+		const bool Shadow = GetPass() == EMeshPipelinePass::ShadowDepth;
+		if (Shadow ? !Mesh.CastShadow : !Mesh.bUseForMaterial) return;
+		const auto& Inputs = Primitive.Inputs;
+		const auto& Requested = *Relevance.Material;
+		const bool bSupportsGBuffer = !Shadow && Relevance.Metadata.bSupportsGBuffer;
+		if (!IsMeshRelevant(Requested.GetRenderingThreadProperties(), Primitive.Participation, bSupportsGBuffer)) return;
+		const auto* Proxy = Relevance.MaterialRenderProxy;
 		FMaterialShaders Shaders;
-		const auto* Selected = SelectMaterial(*Requested, Proxy, Inputs.Default.get(), Inputs.DefaultProxy,
-			*Factory, Inputs.Config.FeatureLevel, bSupportsGBuffer, Shaders);
+		const auto* Selected = SelectMaterial(Requested, Proxy, Inputs.Default.get(), Inputs.DefaultProxy,
+			*Mesh.VertexFactory, Inputs.Config.FeatureLevel, bSupportsGBuffer, Shaders);
 		if (!Selected) return;
 		const auto& Material = *Selected;
-		const auto Found = Inputs.Uniforms.find(&Proxy->GetUniformExpressionCache());
+		const auto Found = Inputs.Uniforms.find(Proxy);
 		if (Found == Inputs.Uniforms.end()) return;
 		const auto& Uniforms = Found->second;
 
-		const auto& RasterMaterial = GetPass() == EMeshPipelinePass::ShadowDepth ? *Requested : Material;
-		const auto State = GetRenderState(RasterMaterial.GetRenderingThreadProperties(), MeshRasterOptions(Batch));
-		if (!BuildMeshDrawCommands(Batch, *Binding, State, Shaders, Uniforms))
+		const auto& RasterMaterial = Shadow ? Requested : Material;
+		const auto Winding = Mesh.bFetchInstanceCountFromScene ? Mesh.Winding : Primitive.Winding;
+		const auto Deformation = Relevance.Metadata.bSpline ? Primitive.Deformation : Mesh.DeformationRaster;
+		const auto State = GetRenderState(RasterMaterial.GetRenderingThreadProperties(), MeshRasterOptions(Winding, Deformation));
+		if (!BuildMeshDrawCommands(Mesh, *Mesh.GeometryRecord->GetBinding(), State, Shaders, Uniforms))
 			DURIN_ERROR("Static mesh command build failed for pass {}", static_cast<uint8>(GetPass()));
 	}
 
@@ -476,7 +455,8 @@ namespace Durin
 					if (!Requested) { Missing = true; continue; }
 					const auto& Props = Requested->GetRenderingThreadProperties();
 					if (Mode == ERenderPreparationMode::SkyCapture && !Props.bIsSky) continue;
-					const bool GBuffer = !Shadow && Factory->Supports(MaterialMeshPassGBuffer, Element.Draw);
+					if (!FMeshVertexFactoryImplementation::SupportsTopology(Element.Draw.Topology)) continue;
+					const bool GBuffer = !Shadow && Factory->GetShaderType(MaterialMeshPassGBuffer) != nullptr;
 					const auto Metadata = FMeshDrawCommandMetadata::Build(Element.Draw, Binding->DeclarationElements,
 						Props.BlendMode, GetMeshInstanceSource(Mesh), Spline, GBuffer);
 					const auto Bucket = Metadata.BasePass;
@@ -484,8 +464,7 @@ namespace Durin
 					const auto Type = SelectMeshPassForView(Mode, Deferred, Props.bIsSky, Bucket,
 						Props.ShadingModel == EMaterialShadingModel::SingleLayerWater);
 					auto& Processor = ProcessorFor(Type);
-					if (!Factory->Supports(Processor.GetVertexFactoryPass(), Element.Draw)
-						|| !Processor.ShouldDrawBatch(Props, *Factory, Info->GetProxy().GetRenderParticipation(), GBuffer)) continue;
+					if (!Processor.ShouldDrawBatch(Props, *Factory, Info->GetProxy().GetRenderParticipation(), GBuffer)) continue;
 					FMeshDrawInstance Instance{.SceneData = Data, .Metadata = Metadata,
 						.PrimitiveId = Info->GetId().Value};
 					if (!Shadow && Translucent && !Instance.SetTranslucentSortDepth(View, Mesh.WorldBounds.GetCenter(),
@@ -499,9 +478,7 @@ namespace Durin
 					{
 						const auto Next = Mesh.GetElement(Index + Count);
 						if (Next.MaterialRenderProxy != Element.MaterialRenderProxy || Next.Draw.Topology != Element.Draw.Topology
-							|| Next.Draw.InstanceCount != Element.Draw.InstanceCount || Next.Draw.bIndexed != Element.Draw.bIndexed
-							|| !Factory->Supports(Processor.GetVertexFactoryPass(), Next.Draw)
-							|| (!Shadow && Factory->Supports(MaterialMeshPassGBuffer, Next.Draw) != GBuffer)) break;
+							|| Next.Draw.InstanceCount != Element.Draw.InstanceCount || Next.Draw.bIndexed != Element.Draw.bIndexed) break;
 						if (Next.Draw.Topology == EGeometryTopology::TriangleList) Triangles += Next.Draw.ElementCount / 3;
 						Mask |= uint64(1) << Count++;
 					}
@@ -530,7 +507,7 @@ namespace Durin
 						NumElements[Slot] += Count;
 						NumInstances[Slot] += uint64(Count) * std::max({1u, Element.Draw.InstanceCount, Data.GetInstanceCountOverride()});
 						const auto& Raster = Target.GetPass() == P::ShadowDepth ? *Requested : *Material;
-						auto State = Target.GetRenderState(Raster.GetRenderingThreadProperties(), MeshRasterOptions(Mesh, Wireframe));
+						auto State = Target.GetRenderState(Raster.GetRenderingThreadProperties(), MeshRasterOptions(Mesh.Winding, Mesh.DeformationRaster, Wireframe));
 						PassRequests[Slot].emplace_back(Mesh, *Binding, std::move(Shaders), *Ranges, Instance,
 							std::move(State), Index, Mask, Work.Sources.size());
 						return true;
@@ -574,7 +551,7 @@ namespace Durin
 				if (auto* Counts = GetMeshWorkCounts()) Counts->UncachedStaticMeshes += Item->UncachedMeshes.size();
 				for (const auto& [Index, Passes, Expand] : Item->UncachedMeshes)
 				{
-					auto Batch = List->Meshes.at(Index).CaptureMeshBatch(*Info, Materials);
+					auto Batch = List->Meshes.at(Index).CaptureMeshBatch(*Info);
 					Batch.RequestedLOD = Item->ViewFact.LOD->Requested;
 					if (Expand)
 					{

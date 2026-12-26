@@ -15,7 +15,7 @@ namespace Durin::RendererPrivate
 	class FStateBucketMap
 	{
 	public:
-		auto Acquire(FMeshDrawCommand&& Draw) -> int32;
+		auto Acquire(FMeshDrawCommand&& Draw, uint32 Hash) -> int32;
 		auto Release(int32 Id) -> FGraphicsMinimalPipelineStateId;
 		auto Find(int32 Id) const -> const FMeshDrawCommand*;
 		auto Reset() -> void;

@@ -360,8 +360,8 @@ Pass processors finalize commands through a draw-list context. Scene or
 pass ownership keeps borrowed resources alive through recording.
 
 The processor builds minimal pipeline state from the selected stages and
-the geometry binding inside the draw build. Static ranges retain the state
-for ordered publication. The cache loop associates each emitted command with
+the geometry binding inside the draw build. Static workers acquire a persistent
+ID before finalizing each command. The cache loop associates each emitted command with
 its primitive and mesh slot. Dynamic commands share one local pipeline ID
 per batch and remain valid through recording in their destination pass.
 
@@ -406,25 +406,20 @@ resources with the pass's rasterizer, depth and blend references in one
 same type. Collection applies the pass target layout to the full initializer
 once per variant. Draw recording takes attachments from the active render pass.
 
-Static workers seal private commands with the minimal initializer and no pipeline
-ID. Ordered publication validates the source and binding before reusing a
-neighboring state or querying the persistent table. The merge retains the
-last state per pass across ranges that may replace earlier sources.
-Reuse requires a full initializer match. Each reference expires on the
-next miss for that pass or when the merge returns.
+Each static source acquires one persistent pipeline reference. The worker
+records the ID in the command and computes a bucket hash for shareable
+geometry. Ordered publication transfers the reference to the source slot,
+including hits on existing buckets. Pending commands release their IDs if
+the range is discarded. Removal reads the ID before erasing a direct entry
+or decrementing the bucket and releases once per source. The last release
+removes the index and destroys the state.
 
-`AcquirePersistentPipelineState` returns a counted reference. `StoreCommand`
-takes a separate reference even on hint or bucket hits and transfers it
-only after committing the source destination. Failed insertions unwind
-the pending reference. Removal reads the ID before erasing the direct
-entry or decrementing the bucket and releases once per source. The last
-release removes the index and destroys the state. Renderer shutdown checks
-that all references have retired before freeing retained pages.
-
-The persistent table shares its lock for slot resolution and takes exclusive
-access for lookup with acquisition, retention and removal. Stable pages
-allow unrelated growth and retirement after resolution. Source or pass
-teardown must still join the final recording reader.
+The persistent table uses shared access for resolution and lookup hits.
+Workers retain a hit atomically while the shared lock protects the slot.
+A miss takes exclusive access and repeats the lookup before insertion.
+Release and shutdown take exclusive access. Stable pages allow unrelated
+growth and retirement after resolution. Source or pass teardown must still
+join the final recording reader.
 
 Minimal equality covers native shader identity,
 vertex declaration elements, pipeline layout, canonical fixed-state references, topology
@@ -440,16 +435,15 @@ and resource transitions belong to the render pass.
 
 Each primitive stores a compact array of `FCachedMeshDrawCommandInfo`.
 The mesh relevance prefix and pass mask locate one destination per candidate.
-Rejected candidates leave empty records. During ordered finalization, `FPrimitiveSceneInfo`
-releases previous destinations, computes mesh offsets from the pass masks
-and sizes its array. The deferred draw list context installs each
-accepted draw in the scene and records its destination in the primitive.
-Replacement runs inside the cache task. External invalidation joins that
-task before releasing destinations and advancing the primitive revision.
+Only emitted commands contribute pass bits. Invalidation joins the cache task,
+releases every destination of the affected primitive and advances its revision.
+A rebuild starts with an empty command array. Ordered finalization computes
+mesh offsets from the new masks, sizes the array and installs each destination.
+Every source transfers one persistent pipeline reference, including sources
+that share a state bucket.
 Build inputs retain uniform ranges through finalization. The published draws
 borrow their bindings from the material proxy and collection owners, which
-retire dependent commands before replacing a buffer. Each direct draw or
-shared bucket retains its pipeline state.
+retire dependent commands before replacing a buffer.
 
 Each `FScene` owns two arrays indexed by mesh pass. `CachedDrawLists`
 holds a direct `FCachedPassMeshDrawList` for each pass and
@@ -470,8 +464,8 @@ and culling eligibility without participating in automatic draw merging.
 
 `FCachedMeshDrawCommandInfo` describes a location. Its indices alone
 cannot prove membership. Use `SelectStaticCommand` with the current
-primitive, static batch list, mesh index and pass. The publisher validates
-the captured vertex factory binding before installing each draw.
+primitive, static batch list, mesh index and pass. Static publication checks
+the geometry binding and resolves its vertex factory once per mesh.
 Invalid passes are rejected before indexing the relevance mask.
 
 Live draws retain their indices and addresses across unrelated growth,
@@ -551,16 +545,13 @@ and keep it alive while building commands. Shader selection and PSO preparation
 can use a local processor without a draw-list context. The registry stores
 only factories, flags and collector indices.
 
-For cached draws the render thread prepares material, primitive and vertex
-factory resources and captures retained batches. Each dirty range has a private
-`FCachedPassMeshDrawListContextDeferred` and pass processors. AddMeshBatch
-selects eligible elements. AddCommand moves the initializer into the range and
-FinalizeCommand seals the result. After the parallel loop, the same cache task
-runs DeferredFinalizeMeshDrawCommands in capture order. This single writer
-checks persistent slot and generation, owner identity,
-retained mesh list, revision and factory binding before updating command
-slots and state buckets. Visibility workers read published commands after the
-cache task completes. Scene updates join the task before mutating the slot table.
+For cached draws the render thread resolves materials, retains uniform
+ranges and captures participation, winding and spline raster state.
+Each dirty range reads published geometry, writes its primitives' relevance
+records and builds private commands. After the parallel loop the same cache task publishes
+command slots and state buckets in capture order. Primitive removal, mesh
+replacement and scene teardown join the task before changing its sources.
+Visibility workers read published commands after the cache task completes.
 
 The render thread creates a processor on the first request for each pass.
 [Material admission](../Materials/MaterialShaderStages.md#atomic-admission)

@@ -1,12 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "SceneTestAccess.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/InstanceCulling.h"
-#include "Rendering/MeshBatch.h"
-#include "Rendering/StaticMeshBatchBinding.h"
-#include "Rendering/StaticMeshSceneProxy.h"
 
 namespace Durin::RendererPrivate
 {
@@ -25,44 +21,6 @@ namespace Durin::RendererPrivate
                 Culling && Culling->GetPass() == Entry->GetPass() ? std::move(*Culling) : FInstanceCullingContext(Entry->GetPass()))) return false;
         }
         return true;
-    }
-
-    class FStaticCommandTestProxy final : public FStaticMeshSceneProxy
-    {
-    public:
-        using FStaticMeshSceneProxy::FStaticMeshSceneProxy;
-        auto DrawStaticElements(FStaticPrimitiveDrawInterface* PDI) const -> void override
-        {
-            struct FDeclaration final : FRHIVertexDeclaration
-            {
-                FVertexDeclarationElementList Elements;
-                auto GetElements() const -> const FVertexDeclarationElementList& override { return Elements; }
-            };
-            FMeshGeometryElement Element;
-            Element.ElementId = 1;
-            Element.Draw = {.bIndexed = false, .ElementCount = 3};
-            Element.Vertices = {new FRHIBuffer(FRHIBufferCreateDesc::CreateVertex("StaticCommand", 36)), {36, 0, 12, 12}};
-            auto Binding = std::make_unique<FStaticMeshBatchBinding>();
-            auto* Declaration = new FDeclaration;
-            Declaration->Elements[0] = FVertexElement(0, 0, EVertexElementType::Float3, 0, 12);
-            Binding->Declaration = Declaration;
-            Binding->DeclarationElements = Declaration->Elements;
-            Binding->Streams = {{0, Element.Vertices.Buffer, 0, 12}};
-            Binding->NumVertices = 3;
-            FMeshBatch Batch;
-            Batch.PrimitiveIdMode = EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo;
-            Batch.GeometryRecord = FMeshGeometryRecord::Publish(std::move(Binding), {Element}).value();
-            Batch.SegmentIndex = 0;
-            PDI->DrawMesh(Batch, 1.f, nullptr);
-        }
-    };
-
-    inline void AddStaticCommandTestPrimitives(FScene& Scene, uint32 Count)
-    {
-        for (uint32 Index = 0; Index < Count; ++Index)
-            FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, FPrimitiveComponentId(Index + 1),
-                std::make_unique<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxy*>{}), FMatrix(1.0));
-        FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
     }
 
     inline auto AddTestMeshDrawCommand(FParallelMeshDrawCommandPass& Pass,

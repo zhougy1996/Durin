@@ -37,6 +37,7 @@ namespace Durin::RendererPrivate
 			const std::array<float, 3>& Bias, FMeshDrawCommandStateCache* Cache, const FMeshDrawCommandSceneArgs& SceneArgs) const -> bool;
 		RENDERER_API auto MatchesForDynamicInstancing(const FMeshDrawCommand& Other) const -> bool;
 		RENDERER_API auto GetDynamicInstancingHash() const -> uint32;
+		auto GetStateBucketHash(const FVertexDeclarationElementList& Elements) const -> std::optional<uint32>;
 		auto GetFirstInstance() const -> uint32
 		{
 			return std::visit([](const auto& Draw) { return Draw.FirstInstance; }, DrawParameters);

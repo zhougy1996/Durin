@@ -8,7 +8,6 @@
 #include "CoreGlobals.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/GraphicsMinimalPipelineState.h"
-#include "Renderers/MeshPassTypes.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RHICapabilities.h"
 #include "GBufferContract.h"
@@ -62,11 +61,7 @@ namespace Durin
 		FMaterialPSORequestManager::Get().SetPreparationConfigVersion(Config.Version);
 		EnqueueRenderCommand("UpdateRendererPreparationConfig", [this, Config](FRHICommandListImmediate&) {
 			auto& Resources = State->Resources;
-			const auto& Previous = Resources.PreparationConfigRenderThread.Settings;
-			if (Previous.bForward != Config.Settings.bForward || Previous.bHybrid != Config.Settings.bHybrid)
-				FScene::InvalidateAllCachedMeshDrawCommands();
-			else if (Previous.bHitProxy != Config.Settings.bHitProxy)
-				FScene::InvalidateAllCachedMeshDrawCommands(RendererPrivate::MeshPassMask(RendererPrivate::EMeshPipelinePass::HitProxy));
+			FScene::InvalidateAllCachedMeshDrawCommands();
 			Resources.PreparationConfigRenderThread = Config;
 			FMaterialPSORequestManager::Get().InvalidateOutdatedPreparationConfigs();
 			Resources.InvalidateViewStates_RenderThread(ESceneViewDiscontinuity::ManualInvalidation);

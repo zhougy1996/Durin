@@ -79,7 +79,7 @@ namespace Durin::RendererPrivate
 			explicit FEntry(const FGraphicsMinimalPipelineStateInitializer& Value) : State(Value) {}
 			FGraphicsMinimalPipelineStateInitializer State;
 			FGraphicsMinimalPipelineStateId Id;
-			uint32 References = 1;
+			std::atomic<uint32> References{1};
 		};
 
 		std::shared_mutex Mutex;
@@ -95,10 +95,24 @@ namespace Durin::RendererPrivate
 			return Entry;
 		}
 
-		static void Retain(FEntry& Entry)
+		auto FindAndRetain(size_t Hash, const FGraphicsMinimalPipelineStateInitializer& Value)
+			-> FGraphicsMinimalPipelineStateRef
 		{
-			if (Entry.References == UINT32_MAX) throw std::overflow_error("Mesh pipeline reference overflow");
-			++Entry.References;
+			const auto [First, End] = Lookup.equal_range(Hash);
+			for (auto It = First; It != End; ++It)
+			{
+				auto& Entry = *Entries.Find(It->second);
+				if (!Entry.State.Matches(Value)) continue;
+				// A shared lock excludes removal while other readers retain the same slot.
+				auto Count = Entry.References.load(std::memory_order_relaxed);
+				do
+				{
+					if (Count == UINT32_MAX) throw std::overflow_error("Mesh pipeline reference overflow");
+				}
+				while (!Entry.References.compare_exchange_weak(Count, Count + 1, std::memory_order_relaxed));
+				return FGraphicsMinimalPipelineStateRef(Entry.Id);
+			}
+			return {};
 		}
 
 	public:
@@ -119,15 +133,12 @@ namespace Durin::RendererPrivate
 		auto Acquire(const FGraphicsMinimalPipelineStateInitializer& Value) -> FGraphicsMinimalPipelineStateRef
 		{
 			const auto Hash = GetMinimalPipelineStateHash(Value);
-			std::unique_lock Lock(Mutex);
-			const auto [First, End] = Lookup.equal_range(Hash);
-			for (auto It = First; It != End; ++It)
 			{
-				auto& Entry = *Entries.Find(It->second);
-				if (!Entry.State.Matches(Value)) continue;
-				Retain(Entry);
-				return FGraphicsMinimalPipelineStateRef(Entry.Id);
+				std::shared_lock Read(Mutex);
+				if (auto Hit = FindAndRetain(Hash, Value)) return Hit;
 			}
+			std::unique_lock Write(Mutex);
+			if (auto Hit = FindAndRetain(Hash, Value)) return Hit;
 			if (Entries.size() >= FGraphicsMinimalPipelineStateId::MaxSlots) throw std::length_error("Persistent mesh pipeline table full");
 			const int32 Index = Entries.Emplace(Value);
 			auto& Entry = *Entries.Find(Index);
@@ -144,21 +155,13 @@ namespace Durin::RendererPrivate
 			return Entry ? &Entry->State : nullptr;
 		}
 
-		void AddRef(FGraphicsMinimalPipelineStateId Id)
-		{
-			std::unique_lock Lock(Mutex);
-			auto* Entry = Find(Id);
-			require(Entry);
-			Retain(*Entry);
-		}
-
 		void Release(FGraphicsMinimalPipelineStateId Id)
 		{
 			require(Id && !Id.IsLocal());
 			std::unique_lock Lock(Mutex);
 			auto* Entry = Find(Id);
-			require(Entry && Entry->References);
-			if (--Entry->References) return;
+			require(Entry && Entry->References.load(std::memory_order_relaxed));
+			if (Entry->References.fetch_sub(1, std::memory_order_relaxed) != 1) return;
 			const auto [First, End] = Lookup.equal_range(GetMinimalPipelineStateHash(Entry->State));
 			const auto It = std::find_if(First, End, [Id](const auto& Pair) { return Pair.second == Id.GetIndex(); });
 			require(It != End);
@@ -177,12 +180,6 @@ namespace Durin::RendererPrivate
 		if (DebugSalt != Local->DebugSalt) return nullptr;
 #endif
 		return Local->States.Find(GetIndex());
-	}
-
-	FGraphicsMinimalPipelineStateRef::FGraphicsMinimalPipelineStateRef(const FGraphicsMinimalPipelineStateRef& Other)
-		: Id(Other.Id)
-	{
-		if (Id) FPersistentPipelineTable::Get().AddRef(Id);
 	}
 
 	FGraphicsMinimalPipelineStateRef::~FGraphicsMinimalPipelineStateRef()

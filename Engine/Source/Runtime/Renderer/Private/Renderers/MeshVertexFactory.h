@@ -21,10 +21,9 @@ namespace Durin::RendererPrivate
 		// The published binding and draw arguments must be independent of the view.
 		virtual auto SupportsCachingMeshDrawCommands(const FVertexFactoryBinding&) const -> bool { return false; }
 		virtual auto GetShaderType(uint32 Pass) const -> FShaderType* = 0;
-		virtual auto Supports(uint32 Pass, const FGeometryDrawRange& Draw) const -> bool
+		static auto SupportsTopology(EGeometryTopology Topology) -> bool
 		{
-			return GetShaderType(Pass) != nullptr
-				&& (Draw.Topology == EGeometryTopology::TriangleList || Draw.Topology == EGeometryTopology::LineList);
+			return Topology == EGeometryTopology::TriangleList || Topology == EGeometryTopology::LineList;
 		}
 	};
 

@@ -14,14 +14,15 @@ Local, ISM and Spline share the virtual `GetMeshElement` and
 `GetShadowMeshElement` builders. Publication submits each variant through
 `FStaticPrimitiveDrawInterface::DrawMesh`. The call borrows the requested
 proxy. The scene's `FStaticMeshBatch` retains that request alongside the
-geometry, vertex bindings, section index and LOD selection. A null request
-selects the default material during capture. Command
-caching captures this list before visibility. The scene cache task may
-traverse it concurrently with read-only view collection. For each enabled pass registered with
-`CachedMeshCommands`, the scene calls the processor’s `AddMeshBatch` with the
-submitted batch, all local elements, the proxy and the batch’s list index. The
-processor checks batch usage, material and vertex factory support before building
-one command per eligible mesh and pass. Scene depth is always reversed-Z.
+geometry, section index and LOD selection. It borrows the factory implementation
+from the module registry and uses the geometry record's typed binding.
+A null request selects the default material during capture.
+
+Each worker range classifies its primitives directly in their existing
+relevance arrays. It collects indices of cacheable meshes and calls
+`AddMeshBatch` for each enabled cached pass. The processor checks mesh usage
+and material eligibility, selects shaders and builds at most one command
+per mesh and pass. Scene depth is always reversed-Z.
 A mesh eligible for Forward, GBuffer and ShadowDepth occupies three slots.
 The batch list groups consecutive sections of each LOD into ranges.
 A view visits every matching range in submission order, including repeated
@@ -58,15 +59,17 @@ draws. The combined batch reuses the LOD index buffer and the first compatible
 section's material proxy. It sets `bUseForMaterial` to false. The section batches
 then set `CastShadow` to false.
 
-Each `FStaticMeshBatchInputs` retains the selected `FMaterial` and borrows
-its proxy. A view copies the selection. The scene keeps the original
-request for recapture after fallback. Dynamic providers borrow one proxy
-per element in `PublishedMaterials` or the inline element. The render
-thread resolves fallback and evaluates parameters before worker reads.
-A pass that substitutes shaders also selects the corresponding proxy. Shadow substitution
-preserves the requested material's raster state.
-Both static and dynamic batches use the collector admission and renderer
-capability checks.
+The render thread resolves each requested proxy and records the selected
+material and borrowed proxy in the mesh relevance. This retains the material
+for shader selection and collection invalidation. The range shares retained
+uniforms by proxy. Changing a parameter value does not require a second
+copy of the material parameter representation in the batch.
+
+Dynamic providers supply a proxy per element in `PublishedMaterials` or
+the inline element. Uncached static sections resolve the original request
+while building the frame. A pass that substitutes shaders also selects the
+corresponding proxy. Shadow substitution preserves the requested material's
+raster state.
 
 The proxy owns persistent instance rows in `FInstanceSceneDataBuffers`.
 Geometry capability tables remain independent of those rows.
@@ -106,7 +109,7 @@ bounds. Changes to those bounds follow the scene proxy publication path.
 | Change | Next capture behavior |
 | --- | --- |
 | No input change | Reuse the publication and per-batch material references |
-| Material publication on the same proxy, including inherited changes | Refresh the input owner when the resource, proxy or evaluated parameter values change |
+| Material publication on the same proxy, including inherited changes | Update uniform resources and invalidate commands when their bindings change |
 | Material shader or compilation state changes | Resubmit static meshes before command caching to reevaluate unified shadows |
 | Material slot replacement | Resubmit the primitive’s static meshes with the new proxy |
 | Missing material or out-of-range slot | Select the default proxy and its resource. Reject the section if the default is unavailable |
@@ -150,7 +153,7 @@ The scene owns published commands. Receiver and cascade preparation select
 the current primitive's submitted mesh and pass before requesting
 shaders or a pipeline layout. Eligible local StaticMesh draws use the exact
 published geometry record and binding. The static draw interface records
-the result of `SupportsCachingMeshDrawCommands` once per mesh. It checks
+cache eligibility once per mesh. It checks
 one element, immutable geometry and binding identity, matching factory
 and layout, factory opt-in and persistent addressing. Producers declare
 view-dependent arguments and external bindings outside scene invalidation

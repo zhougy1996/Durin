@@ -2323,10 +2323,13 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 					{
 						ASSERT_TRUE(Override->ResourceOwner);
 						Binding.Collection = std::move(*Override);
-						EXPECT_TRUE(std::ranges::any_of(Draw->FragmentBindings.Parameters, [&](const auto& Parameter) {
-							return Parameter.Resource == Binding.Collection.Buffer && Parameter.ResourceIndex == INDEX_NONE_U32;
-						}));
 					}
+					const auto Range = Binding.Collection.Buffer ? Binding.Collection
+						: DMaterialParameterCollection::FindDefaultResource(Inputs.Layout);
+					ASSERT_TRUE(Range.Buffer);
+					EXPECT_TRUE(std::ranges::any_of(Draw->FragmentBindings.Parameters, [&](const auto& Parameter) {
+						return Parameter.Resource == Range.Buffer && Parameter.ResourceIndex == INDEX_NONE_U32;
+					}));
 				});
 				FlushRenderingCommands();
 				return Binding;
@@ -2355,23 +2358,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			EXPECT_EQ(Edited.Revision, InitialB.Revision);
 			Observe(A.Get(), Current);
 			EXPECT_EQ(Current, First);
-			// A detached build retains the override while its primitive moves back to the default.
-			using FDeferred = FCachedPassMeshDrawListContextDeferred;
-			FDeferred::FContexts Pending;
-			const auto Config = Renderer.GetSceneRenderPreparationConfig(B->GetFeatureLevel());
-			EnqueueRenderCommand("CaptureCollectionOverride", [&](FRHICommandListImmediate&) {
-				Pending = FDeferred::Capture(*B, B->GetPrimitiveSceneInfos(), Config);
-				ASSERT_EQ(Pending.size(), 1u);
-				ASSERT_GT(Pending.front().Build(), 0u);
-			});
 			B->RemoveMaterialParameterCollection(Inputs.Layout.CollectionId);
-			EnqueueRenderCommand("RejectRetiredCollectionOverride", [&](FRHICommandListImmediate&) {
-				const auto& Owner = *B->GetPrimitiveSceneInfos().front();
-				ASSERT_GT(Owner.GetStaticMeshCommandRevision(), Edited.Revision);
-				FDeferred::DeferredFinalizeMeshDrawCommands(Pending, *B);
-				EXPECT_FALSE(B->SelectStaticCommand(Owner, *Owner.GetStaticMeshes(), 0, EMeshPipelinePass::Forward).Command);
-			});
-			FlushRenderingCommands();
 			const auto Fallback = Observe(B.Get(), Current);
 			EXPECT_FALSE(Fallback.Collection.Buffer);
 			EXPECT_GT(Fallback.Revision, Edited.Revision);
@@ -2867,7 +2854,6 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 		using FChannels = std::array<bool, 3>;
 		FChannels PriorChannels{};
 		constexpr FChannels Checker{true, true, true}, Red{true, false, false}, Blend{true, false, true};
-		std::shared_ptr<const FStaticMeshBatchInputs> Prepared;
 		FRHIUniformBufferRange Range;
 		auto Check = [](FRHICommandListImmediate& Commands, FRHITexture* Output, FChannels Lit) {
 			FByteBuffer Data;
@@ -2912,7 +2898,6 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 				{
 					EXPECT_NE(Initial.GetReference(), Uniform);
 					EXPECT_GT(Owner->GetStaticMeshCommandRevision(), Revision);
-					Prepared = Owner->GetStaticMeshes()->Meshes.front().MaterialInputs;
 					Range = Cache.GetRetainedUniformRange();
 				}
 				else
@@ -2980,14 +2965,11 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 		EnqueueRenderCommand("CheckRetiredSamplerDraw", [&, Scene = Scene.Get()](FRHICommandListImmediate& Commands) {
 			Scene->UpdateAllPrimitiveSceneInfos();
 			EXPECT_TRUE(Scene->GetPrimitiveSceneInfos().empty());
-			ASSERT_TRUE(Prepared && Prepared->Material);
-			EXPECT_TRUE(Prepared->Material->IsRenderingThreadShaderMapComplete());
 			ASSERT_TRUE(Range.ResourceOwner);
 			const auto& Table = static_cast<FRHIUniformBuffer*>(Range.Buffer)->GetResourceTable();
 			ASSERT_EQ(Table.size(), 2u);
 			EXPECT_EQ(Table[0].GetReference(), Reference.GetReference());
 			EXPECT_EQ(Table[1].GetReference(), FTextureResource::GetOrCreateSamplerState(Point));
-			Prepared.reset();
 			Range = {};
 			Check(Commands, Prior.GetReference(), Red);
 		});
@@ -3083,8 +3065,7 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		TRefCountPtr<FRHIUniformBuffer> Held;
 		FCachedMeshDrawCommandInfo Slot;
 		uint64 Revision = 0;
-		const auto Capture = [&](const std::array<uint8,3>& Expected, DMaterialInterface* PreviewInstance = nullptr,
-			bool bExpectCached = true) {
+		const auto Capture = [&](const std::array<uint8,3>& Expected, DMaterialInterface* PreviewInstance = nullptr) {
 			FlushRenderingCommands();
 			const auto ProxyRef = PreviewInstance
 				? PreviewInstance->GetRenderProxy(Scene->GetFeatureLevel(), EMaterialQualityLevel::High)
@@ -3122,13 +3103,11 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 			if (PreviewInstance) return;
 
 			Pixels.clear();
-			static uint64 Hits, Misses, Draws;
-			Hits = Misses = Draws = 0;
+			static uint64 Hits;
+			Hits = 0;
 			const auto Result = RenderPreparedGeometryView(Renderer, *Persistent, View, TargetDesc, [] {
 				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) {
 					Hits = Value.StaticMesh.PersistentCommandHits;
-					Misses = Value.StaticMesh.PersistentCommandMisses;
-					Draws = Value.StaticMesh.StaticMeshSuccessfulDraws;
 				});
 			}, Read);
 			EnqueueRenderCommand("InspectCubeMaterialCommand", [&](FRHICommandListImmediate&) {
@@ -3138,12 +3117,6 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 				ASSERT_TRUE(Owner->GetStaticMeshes());
 				const auto Selected = Persistent->SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0,
 					EMeshPipelinePass::Forward);
-				if (!bExpectCached)
-				{
-					EXPECT_FALSE(Selected.Source);
-					EXPECT_FALSE(Selected.Command);
-					return;
-				}
 				const auto* Draw = Selected.Command;
 				ASSERT_TRUE(Draw);
 				const auto& Data = InstanceProxy->GetUniformExpressionCache();
@@ -3165,17 +3138,7 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 			});
 			FlushRenderingCommands();
 			ASSERT_EQ(Result, ERenderViewResult::Success);
-			if (bExpectCached) { EXPECT_GT(Hits, 0u); }
-			else
-			{
-				EXPECT_EQ(Hits, 0u);
-				EXPECT_GT(Misses, 0u);
-				EXPECT_EQ(Draws, 0u);
-				ASSERT_EQ(Pixels.size(), 96u * 96u * 4u);
-				for (uint32 C = 0; C < 3; ++C)
-					EXPECT_EQ(Pixels[(48 * 96 + 48) * 4 + C], std::byte{0});
-				return;
-			}
+			EXPECT_GT(Hits, 0u);
 			CheckPixel(48);
 		};
 		TStrongObjectPtr<DMaterialInstanceConstant> PreviewInstance(NewObject<DMaterialInstanceConstant>());
@@ -3285,20 +3248,6 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		ASSERT_FALSE(Instance->SetTextureParameterValue("Cube", NewObject<DTexture2D>()));
 		ASSERT_TRUE(Instance->SetTextureParameterValue("Cube", nullptr));
 		Capture({255,255,255});
-
-		// A cacheable pass with no slot stays absent across views. Only the explicit
-		// scene invalidation below may republish it. The dynamic control still draws.
-		EnqueueRenderCommand("EvictVisibleStaticCommands", [&](FRHICommandListImmediate&) {
-			Persistent->GetPrimitiveSceneInfos().front()->RemoveCachedMeshDrawCommands();
-		});
-		ASSERT_NO_FATAL_FAILURE(Capture({255,255,255}, nullptr, false));
-		ASSERT_NO_FATAL_FAILURE(Capture({255,255,255}, nullptr, false));
-		EnqueueRenderCommand("InvalidateVisibleStaticCommands", [&](FRHICommandListImmediate&) {
-			EXPECT_TRUE(Persistent->UpdateStaticMeshes().empty());
-			Persistent->GetPrimitiveSceneInfos().front()->BeginDeferredUpdateStaticMeshes();
-		});
-		Held = nullptr;
-		ASSERT_NO_FATAL_FAILURE(Capture({255,255,255}));
 
 		FResolvedMaterialParameter Resolved; ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = Sample->Metadata.Name}, Resolved));
 		Resolved.Value.GetTexture().TextureFallback = EMaterialTextureFallback::Black;

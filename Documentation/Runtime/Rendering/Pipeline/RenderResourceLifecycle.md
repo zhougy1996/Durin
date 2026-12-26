@@ -136,12 +136,13 @@ Resource preparation and sky capture use the same published commands.
 The render thread completes these reads before another update can publish,
 retire or reset commands. Passes hold only borrowed pointers to cached commands.
 
-The minimal pipeline ID is a borrowed pointer. The destination pass owns
-dynamic and picking states. Each stored static draw retains its persistent
-state in the key. Command copies and recording caches cannot extend either
-lifetime. Scope a cache to one uninterrupted recording span inside all
+A minimal pipeline ID identifies a slot in a pipeline table. The destination
+pass owns local states. A worker holds one persistent reference per pending
+static command until publication transfers it to the source. Sources sharing a
+bucket release their references independently. Command copies and recording
+caches cannot extend either lifetime. Scope a cache to one uninterrupted recording span inside all
 contributing owners. Reset it when switching command lists or render passes,
-after foreign state changes and before any owner retires. Address reuse
+after foreign state changes and before any owner retires. Slot reuse
 cannot detect stale IDs. Base and shadow recording must finish even when
 statistics are disabled. Recorded RHI work retains the graphics request
 and resources needed for replay independently of these CPU states.

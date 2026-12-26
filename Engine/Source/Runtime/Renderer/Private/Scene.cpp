@@ -292,10 +292,9 @@ namespace Durin
 		const bool DefaultAffected = DefaultMaterial && UsesCollection(DefaultMaterial->GetMaterialNoFallback(GetFeatureLevel()));
 		for (auto* Primitive : Primitives)
 		{
-			const auto& List = Primitive->GetStaticMeshes();
-			if (!Primitive->GetScene() || !List) continue;
-			if (DefaultAffected || std::ranges::any_of(List->Meshes, [&](const FStaticMeshBatch& Mesh) {
-				return Mesh.MaterialInputs && UsesCollection(Mesh.MaterialInputs->Material.get());
+			if (!Primitive->GetScene() || !Primitive->GetStaticMeshes()) continue;
+			if (DefaultAffected || std::ranges::any_of(Primitive->StaticMeshRelevances, [&](const auto& Mesh) {
+				return UsesCollection(Mesh.Material.get());
 			}))
 				Primitive->BeginDeferredUpdateStaticMeshes();
 		}
@@ -407,32 +406,15 @@ namespace Durin
 		return static_cast<const FSpotLightSceneProxy&>(*Proxy);
 	}
 
-	auto FStaticMeshBatch::CaptureMeshBatch(const FPrimitiveSceneInfo& SceneInfo, FStaticMeshBatchCaptureContext& Capture) const -> FMeshBatch
+	auto FStaticMeshBatch::CaptureMeshBatch(const FPrimitiveSceneInfo& SceneInfo) const -> FMeshBatch
 	{
 		FMeshBatch Batch = *this;
-		Batch.StaticInputs = CaptureMaterialInputs(Capture);
 		Batch.PrimitiveId = SceneInfo.GetId();
 		if (!Batch.bFetchInstanceCountFromScene) Batch.Winding = SceneInfo.GetProxy().GetWinding();
 		if (SceneInfo.GetKind() == EPrimitiveSceneProxyKind::SplineMesh)
 			Batch.DeformationRaster = SceneInfo.GetSplineMeshProxy().GetDeformationRaster();
 		Batch.WorldBounds = SceneInfo.GetWorldBounds();
 		return Batch;
-	}
-
-	auto FStaticMeshBatch::CaptureMaterialInputs(FStaticMeshBatchCaptureContext& Context) const
-		-> std::shared_ptr<const FStaticMeshBatchInputs>
-	{
-		CheckRenderingThread();
-		const auto* Proxy = Context.ResolveMaterial(RequestedMaterial);
-		const auto* Material = Proxy ? Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel()) : nullptr;
-		const auto* Parameters = Proxy ? &Proxy->GetUniformExpressionCache().Representation : nullptr;
-		if (!MaterialInputs || MaterialInputs->Material.get() != Material
-			|| MaterialInputs->MaterialRenderProxy != Proxy
-			|| (Parameters && MaterialInputs->Parameters != *Parameters))
-			MaterialInputs = std::make_shared<const FStaticMeshBatchInputs>(GeometryRecord, SegmentIndex,
-				Material ? Material->shared_from_this() : nullptr, Proxy,
-				Parameters ? *Parameters : FMaterialRenderRepresentation{});
-		return MaterialInputs;
 	}
 
 	static auto MakePrimitiveFlags(const FPrimitiveSceneInfo& Info) -> FPrimitiveFlagsCompact
@@ -443,37 +425,27 @@ namespace Durin
 			.bCastShadow = Participation.bCastShadow};
 	}
 
-	auto FPrimitiveSceneInfo::RemoveCachedMeshDrawCommands() -> void
+	FStaticMeshBatch::FStaticMeshBatch(const FMeshBatch& MeshBatch, const FMaterialRenderProxy* Material)
+		: FMeshBatch(MeshBatch)
 	{
-		if (Scene) Scene->WaitForCacheMeshDrawCommandsTask();
-		++StaticMeshCommandRevision;
-		if (Scene) ReleaseCachedMeshDrawCommands();
-		std::ranges::fill(StaticMeshRelevances, FStaticMeshBatchRelevance{});
-	}
-
-	auto SupportsCachingMeshDrawCommands(const FMeshBatch& Mesh) -> EMeshCommandCacheEligibility
-	{
-		using E = EMeshCommandCacheEligibility;
-		if (Mesh.GetNumElements() != 1) return E::ElementCount;
-		if (Mesh.bViewDependentArguments) return E::ViewDependent;
-		if (Mesh.bHasExternalBindings) return E::ExternalBinding;
-		if (!Mesh.GeometryRecord || Mesh.SegmentIndex >= Mesh.GeometryRecord->GetElements().size()
-			|| !Mesh.Binding || Mesh.Binding != Mesh.GeometryRecord->GetBinding()
-			|| Mesh.Binding->GetFactoryKey() != Mesh.FactoryKey || Mesh.Binding->GetLayoutKey() != Mesh.LayoutKey)
-			return E::UnstableGeometry;
-		const auto Factory = RendererPrivate::FindMeshVertexFactory(Mesh.FactoryKey);
-		if (!Factory || Factory->GetLayoutKey() != Mesh.LayoutKey || !Factory->SupportsCachingMeshDrawCommands(*Mesh.Binding))
-			return E::UnsupportedFactory;
-		if (Mesh.PrimitiveIdMode != EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo
-			|| Mesh.InstanceSceneDataId.IsValid() || Mesh.InstanceRuns) return E::UnsupportedAddress;
-		if (Mesh.bFetchInstanceCountFromScene)
+		RequestedMaterial = Material;
+		// The registry owns implementations for the module lifetime.
+		VertexFactory = RendererPrivate::FindMeshVertexFactory(FactoryKey).get();
+		if (!VertexFactory || VertexFactory->GetLayoutKey() != LayoutKey)
 		{
-			const auto& Element = Mesh.GeometryRecord->GetElements()[Mesh.SegmentIndex];
-			if ((Mesh.Winding != 1 && Mesh.Winding != -1) || !Element.SupportsSceneInstanceRange()
-				|| !RendererPrivate::HasSingleInstanceGeometry(Element.Draw.InstanceCount,
-					Mesh.GeometryRecord->GetBinding()->DeclarationElements)) return E::UnsupportedAddress;
+			VertexFactory = nullptr;
+			return;
 		}
-		return E::Eligible;
+		const auto& Input = GeometryRecord->GetBinding();
+		const auto& Element = GeometryRecord->GetElements()[SegmentIndex];
+		if (bViewDependentArguments || bHasExternalBindings || InstanceSceneDataId.IsValid()
+			|| Binding != Input || !Input || !Input->Declaration || Input->Streams.empty()
+			|| Input->GetFactoryKey() != FactoryKey || Input->GetLayoutKey() != LayoutKey
+			|| !RendererPrivate::FMeshVertexFactoryImplementation::SupportsTopology(Element.Draw.Topology)
+			|| !VertexFactory->SupportsCachingMeshDrawCommands(*Input)) return;
+		bCacheEligible = !bFetchInstanceCountFromScene || ((Winding == 1 || Winding == -1)
+			&& Element.SupportsSceneInstanceRange()
+			&& RendererPrivate::HasSingleInstanceGeometry(Element.Draw.InstanceCount, Input->DeclarationElements));
 	}
 
 	auto FPrimitiveSceneInfo::AddStaticMeshes() -> void
@@ -485,7 +457,9 @@ namespace Durin
 			{
 				// Explicit runs belong to a frame. A retained range selects from the live scene.
 				require(Mesh.PrimitiveIdMode == EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo && !Mesh.InstanceRuns);
-				require(Mesh.GeometryRecord && Mesh.SegmentIndex < Mesh.GeometryRecord->GetElements().size() && Mesh.SelectedLOD < Mesh.LODCount);
+				require(Mesh.GeometryRecord && Mesh.SegmentIndex < Mesh.GeometryRecord->GetElements().size());
+				require(Mesh.Elements.empty() && Mesh.PublishedMaterials.empty());
+				require(Mesh.SelectedLOD < Mesh.LODCount && Mesh.RequestedLOD < Mesh.LODCount);
 				if (List.LODs.size() < Mesh.LODCount) List.LODs.resize(Mesh.LODCount);
 				List.LODs[Mesh.SelectedLOD].ScreenSize = ScreenSize;
 				List.LODs[Mesh.SelectedLOD].bReadyForRendering = true;
@@ -493,8 +467,7 @@ namespace Durin
 				if (List.Sections.empty() || List.Sections.back().LOD != Mesh.SelectedLOD)
 					List.Sections.push_back({Mesh.SelectedLOD, static_cast<uint32>(List.Meshes.size()), 0});
 				++List.Sections.back().Count;
-				auto& Static = List.Meshes.emplace_back(Mesh, Material);
-				Static.CacheEligibility = SupportsCachingMeshDrawCommands(Mesh);
+				List.Meshes.emplace_back(Mesh, Material);
 			}
 		} PDI;
 		Proxy->DrawStaticElements(&PDI);
@@ -581,15 +554,9 @@ namespace Durin
 		RemoveCachedMeshDrawCommands();
 		RequestStaticMeshUpdate();
 	}
-	auto FPrimitiveSceneInfo::RequestStaticMeshUpdate(uint64 Passes) -> void
+	auto FPrimitiveSceneInfo::RequestStaticMeshUpdate() -> void
 	{
-		if (!Scene || !StaticMeshes) return;
-		if (StaticMeshUpdateIndex != INDEX_NONE)
-		{
-			PendingMeshPasses |= Passes;
-			return;
-		}
-		PendingMeshPasses = Passes;
+		if (!Scene || !StaticMeshes || StaticMeshUpdateIndex != INDEX_NONE) return;
 		StaticMeshUpdateIndex = static_cast<int32>(Scene->PrimitivesNeedingStaticMeshUpdate.size());
 		Scene->PrimitivesNeedingStaticMeshUpdate.push_back(this);
 	}
@@ -799,21 +766,13 @@ namespace Durin
 		for (auto& Buckets : CachedMeshDrawCommandStateBuckets) Buckets.Reset();
 	}
 
-	auto FScene::InvalidateAllCachedMeshDrawCommands(uint64 Passes) -> void
+	auto FScene::InvalidateAllCachedMeshDrawCommands() -> void
 	{
 		CheckRenderingThread();
 		for (auto* Scene : GScenesWithPrimitives)
 		{
 			Scene->WaitForCacheMeshDrawCommandsTask();
-			if (Passes == UINT64_MAX)
-				Scene->bNeedsStaticMeshElementUpdate = true;
-			else if (!Scene->bNeedsStaticMeshElementUpdate)
-				for (auto* Primitive : Scene->Primitives)
-				{
-					if (!Primitive->StaticMeshes) continue;
-					++Primitive->StaticMeshCommandRevision;
-					Primitive->RequestStaticMeshUpdate(Passes);
-				}
+			Scene->bNeedsStaticMeshElementUpdate = true;
 		}
 	}
 

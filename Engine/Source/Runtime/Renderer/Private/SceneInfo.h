@@ -8,6 +8,7 @@
 #include "Renderers/MeshPassTypes.h"
 #include "GPUScene.h"
 
+#include "StaticMesh/StaticMeshLODSelection.h"
 #include "Rendering/PrimitiveComponentId.h"
 #include "Rendering/MeshBatch.h"
 #include "Rendering/PrimitiveSceneProxy.h"
@@ -16,34 +17,31 @@
 
 namespace Durin
 {
-	namespace RendererPrivate { class FCachedPassMeshDrawListContextDeferred; struct FCachedCommandTestAccess; }
+	namespace RendererPrivate
+	{
+		class FCachedPassMeshDrawListContextDeferred;
+		class FMeshVertexFactoryImplementation;
+	}
 	class FScene;
+	class FMaterial;
 	struct FViewInfo;
 	class FSplineMeshSceneProxy;
 	struct FSplineMeshRenderDynamicData;
 
 	class FPrimitiveSceneInfo;
-	enum class EMeshCommandCacheEligibility : uint8
-	{
-		Eligible, ElementCount, ViewDependent, ExternalBinding, UnstableGeometry, UnsupportedFactory, UnsupportedAddress
-	};
-
-	RENDERER_API auto SupportsCachingMeshDrawCommands(const FMeshBatch& Mesh) -> EMeshCommandCacheEligibility;
-
 	struct FStaticMeshBatch : FMeshBatch
 	{
-		FStaticMeshBatch(const FMeshBatch& MeshBatch, const FMaterialRenderProxy* Material)
-			: FMeshBatch(MeshBatch), RequestedMaterial(Material) {}
-		const FMaterialRenderProxy* RequestedMaterial;
-		EMeshCommandCacheEligibility CacheEligibility = EMeshCommandCacheEligibility::UnstableGeometry;
-		auto IsCacheEligible() const -> bool { return CacheEligibility == EMeshCommandCacheEligibility::Eligible; }
-		mutable std::shared_ptr<const FStaticMeshBatchInputs> MaterialInputs;
-		auto CaptureMeshBatch(const FPrimitiveSceneInfo& SceneInfo, FStaticMeshBatchCaptureContext& Capture) const -> FMeshBatch;
-		auto CaptureMaterialInputs(FStaticMeshBatchCaptureContext& Context) const -> std::shared_ptr<const FStaticMeshBatchInputs>;
+		FStaticMeshBatch(const FMeshBatch& MeshBatch, const FMaterialRenderProxy* Material);
+		const RendererPrivate::FMeshVertexFactoryImplementation* VertexFactory = nullptr;
+		bool bCacheEligible = false;
+		auto IsCacheEligible() const -> bool { return bCacheEligible; }
+		auto CaptureMeshBatch(const FPrimitiveSceneInfo& SceneInfo) const -> FMeshBatch;
 	};
 
 	struct FStaticMeshBatchRelevance
 	{
+		std::shared_ptr<const FMaterial> Material;
+		const FMaterialRenderProxy* MaterialRenderProxy = nullptr;
 		uint64 CommandInfosMask = 0;
 		uint32 CommandInfosBase = 0;
 		RendererPrivate::FMeshDrawCommandMetadata Metadata;
@@ -60,15 +58,11 @@ namespace Durin
 			return Mesh.IsCacheEligible() && !bRequiresIndividualRows;
 		}
 
-		auto GetCommandInfoOffset(uint64 PassBit) const -> int32
-		{
-			return static_cast<int32>(CommandInfosBase + std::popcount(CommandInfosMask & (PassBit - 1)));
-		}
-
 		auto GetStaticMeshCommandInfoIndex(RendererPrivate::EMeshPipelinePass Pass) const -> int32
 		{
 			const auto Bit = RendererPrivate::MeshPassMask(Pass);
-			return (CommandInfosMask & Bit) ? GetCommandInfoOffset(Bit) : INDEX_NONE;
+			if (!(CommandInfosMask & Bit)) return INDEX_NONE;
+			return static_cast<int32>(CommandInfosBase + std::popcount(CommandInfosMask & (Bit - 1)));
 		}
 	};
 
@@ -114,7 +108,6 @@ namespace Durin
 		}
 		auto GetStaticMeshRelevance(uint32 Index) const -> const FStaticMeshBatchRelevance& { return StaticMeshRelevances.at(Index); }
 		auto GetStaticMeshCommandRevision() const -> uint64 { return StaticMeshCommandRevision; }
-		RENDERER_API auto RemoveCachedMeshDrawCommands() -> void;
 		RENDERER_API auto GetSceneInfoRef() const -> FPrimitiveSceneInfoRef;
 		auto GetStaticMeshes() const -> const std::shared_ptr<const FStaticMeshBatchList>& { return StaticMeshes; }
 		auto GetKind() const -> EPrimitiveSceneProxyKind { return Kind; }
@@ -137,10 +130,8 @@ namespace Durin
 	private:
 		friend class FScene;
 		friend class RendererPrivate::FCachedPassMeshDrawListContextDeferred;
-		friend struct RendererPrivate::FCachedCommandTestAccess;
-		RENDERER_API auto PrepareStaticMeshCommandInfos(std::vector<FStaticMeshBatchRelevance>&& Relevances) -> void;
-		auto ReleaseCachedMeshDrawCommands() -> void;
-		auto RequestStaticMeshUpdate(uint64 Passes = UINT64_MAX) -> void;
+		auto RemoveCachedMeshDrawCommands() -> void;
+		auto RequestStaticMeshUpdate() -> void;
 		RENDERER_API auto DetachFromScene() -> void;
 		std::vector<FStaticMeshBatchRelevance> StaticMeshRelevances;
 		std::vector<RendererPrivate::FCachedMeshDrawCommandInfo> StaticMeshCommandInfos;
@@ -151,7 +142,6 @@ namespace Durin
 		std::shared_ptr<const FStaticMeshBatchList> StaticMeshes;
 		int32 StaticMeshUpdateIndex = INDEX_NONE;
 		uint64 StaticMeshCommandRevision = 0;
-		uint64 PendingMeshPasses = UINT64_MAX;
 		int32 TransformUpdateIndex = INDEX_NONE;
 		bool bNeedsStaticMeshResubmission = false;
 		FPrimitiveComponentId Id = InvalidPrimitiveComponentId;

@@ -365,7 +365,6 @@ TEST(FPSOPrecacheTests, VertexFactoryRouteEligibilityUsesTheSharedPassFilter)
         { return Pass == Unavailable ? nullptr : Base.GetShaderType(Pass); }
     };
     const FLimitedFactory NoShadow(*Local, MaterialMeshPassShadow);
-    EXPECT_FALSE(NoShadow.Supports(MaterialMeshPassShadow, {}));
     const auto Shadow = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::ShadowDepth);
     const auto Forward = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
     const auto GBuffer = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);

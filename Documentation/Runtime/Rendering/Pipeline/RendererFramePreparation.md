@@ -256,12 +256,16 @@ publication dependency to all six faces and checks their draw results.
   shading path at all supported feature levels. Cache workers iterate the
   pass slots and check the flags before creating a processor. Empty slots,
   including HitProxy in Game, have no flags and are skipped.
-  RenderThread freezes batches, material data, uniforms and material map
-  references once per update. Each range (one primitive in Editor, up to 12 in
-  Game) runs enabled pass processors and builds private commands. Each published
+  The render thread resolves materials, retains uniform ranges and captures
+  primitive raster state. Each range (one primitive in Editor, up to 12 in
+  Game) reads the published batches and writes its own primitives' relevance
+  records. Enabled pass processors visit the cacheable indices and build
+  private commands. Each published
   mesh has at most one command per pass. Scene depth and GBuffer layout are fixed.
-  The cache task merges in range order, checking generation, owner, list,
-  revision and binding before obtaining persistent pipeline IDs and publishing.
+  Each worker acquires one persistent pipeline ID per source and computes
+  a hash for commands eligible for bucket sharing. The cache task joins
+  the workers and publishes in range order. Scene mutation waits for that
+  task before replacing its inputs.
   Geometry release and LOD readiness changes retire the affected slots.
   Each range selects all stages from one published
   [material map](../Materials/MaterialShaderStages.md#logical-bindings-and-runtime-projection).
@@ -272,10 +276,10 @@ publication dependency to all six faces and checks their draw results.
   shader's map resource. The command builder packs factory
   parameters from retained inputs without a command list. Static, dynamic
   and hit-proxy draws use the same binding call.
-  Changing forward or hybrid route support marks initialized scene draw lists
-  for a full static mesh update. A hit-proxy-only change queues that pass on
-  published primitives. Publication remaps compact indices while retaining
-  ordinary commands and their bucket and pipeline references.
+  Changing forward, hybrid or hit-proxy support marks each scene for a full
+  static command update. The next update rebuilds all enabled raster passes
+  for each affected primitive. A view changing routes or a picking request
+  changing IDs does not change this configuration.
 - A view selects scene commands during relevance after deciding its LOD
   and pass. `SelectStaticCommand` reads the current source by mesh index and
   pass. An eligible pass borrows the published command or contributes no draw.

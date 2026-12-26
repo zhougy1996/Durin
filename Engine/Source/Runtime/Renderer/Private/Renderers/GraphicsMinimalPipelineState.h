@@ -89,13 +89,13 @@ namespace Durin::RendererPrivate
 		std::unordered_multimap<size_t, int32> Lookup;
 	};
 
-	// One counted reference for a pending publication, merge hint or detached draw.
+	// One move-only reference until ownership transfers to a pending command.
 	// A committed source assumes its reference and releases it via its destination.
 	class FGraphicsMinimalPipelineStateRef
 	{
 	public:
 		FGraphicsMinimalPipelineStateRef() = default;
-		RENDERER_API FGraphicsMinimalPipelineStateRef(const FGraphicsMinimalPipelineStateRef& Other);
+		FGraphicsMinimalPipelineStateRef(const FGraphicsMinimalPipelineStateRef&) = delete;
 		FGraphicsMinimalPipelineStateRef(FGraphicsMinimalPipelineStateRef&& Other) noexcept : Id(Other.Detach()) {}
 		auto operator=(FGraphicsMinimalPipelineStateRef Other) noexcept -> FGraphicsMinimalPipelineStateRef&
 		{

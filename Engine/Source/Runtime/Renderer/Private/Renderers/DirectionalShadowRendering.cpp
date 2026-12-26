@@ -107,11 +107,6 @@ namespace Durin::RendererPrivate
 			using FMeshPassProcessor::FMeshPassProcessor;
 			static constexpr EMeshPipelinePass PassType = EMeshPipelinePass::ShadowDepth;
 			auto GetPass() const -> EMeshPipelinePass override { return PassType; }
-			auto AddMeshBatch(const FStaticMeshCommandBuildRequest& Request, const FMeshBatch& MeshBatch) -> void override
-			{
-				if (MeshBatch.CastShadow)
-					ProcessStaticMeshBatch(Request, MeshBatch, EMeshCollectionPurpose::Shadow);
-			}
 			auto IsMaterialRelevant(const FMaterialStaticProperties& Material, bool bSupportsGBuffer) const -> bool override
 			{
 				return Material.BlendMode != EMaterialBlendMode::Translucent;

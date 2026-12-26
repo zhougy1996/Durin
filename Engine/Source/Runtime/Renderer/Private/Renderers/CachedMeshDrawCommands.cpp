@@ -1,5 +1,6 @@
 #include "Renderers/CachedMeshDrawCommands.h"
-#include "Renderers/MeshPassProcessor.h"
+#include "Renderers/MeshDrawCommandMetadata.h"
+#include "PSOPrecache.h"
 #include "SceneInfo.h"
 #include "Scene.h"
 
@@ -72,9 +73,15 @@ namespace Durin::RendererPrivate
 		return uint32(Hash) ^ uint32(Hash >> 32);
 	}
 
-	auto FStateBucketMap::Acquire(FMeshDrawCommand&& Draw) -> int32
+	auto FMeshDrawCommand::GetStateBucketHash(const FVertexDeclarationElementList& Elements) const -> std::optional<uint32>
 	{
-		const auto Hash = Draw.GetDynamicInstancingHash();
+		const auto Count = std::visit([](const auto& Args) { return Args.InstanceCount; }, DrawParameters);
+		if (!HasSingleInstanceGeometry(Count, Elements)) return std::nullopt;
+		return GetDynamicInstancingHash();
+	}
+
+	auto FStateBucketMap::Acquire(FMeshDrawCommand&& Draw, uint32 Hash) -> int32
+	{
 		const auto [First, Last] = Lookup.equal_range(Hash);
 		for (auto It = First; It != Last; ++It)
 		{
@@ -133,9 +140,10 @@ namespace Durin
 {
 	using namespace RendererPrivate;
 
-	// Called either by the sole publisher or after the render thread has joined it.
-	auto FPrimitiveSceneInfo::ReleaseCachedMeshDrawCommands() -> void
+	auto FPrimitiveSceneInfo::RemoveCachedMeshDrawCommands() -> void
 	{
+		if (Scene) Scene->WaitForCacheMeshDrawCommandsTask();
+		++StaticMeshCommandRevision;
 		for (const auto& Info : StaticMeshCommandInfos)
 		{
 			if (!Info) continue;
@@ -155,48 +163,7 @@ namespace Durin
 			++Scene->CachedCommandRemovalSerial;
 		}
 		StaticMeshCommandInfos.clear();
-	}
-
-	auto FPrimitiveSceneInfo::PrepareStaticMeshCommandInfos(std::vector<FStaticMeshBatchRelevance>&& Relevances) -> void
-	{
-		require(Scene && IsIndexValid() && StaticMeshes && Relevances.size() == StaticMeshes->Meshes.size());
-		const uint64 Keep = ~std::exchange(PendingMeshPasses, UINT64_MAX);
-		if (Keep)
-		{
-			require(StaticMeshRelevances.size() == Relevances.size());
-			for (size_t Index = 0; Index < Relevances.size(); ++Index)
-				Relevances[Index].CommandInfosMask |= StaticMeshRelevances[Index].CommandInfosMask & Keep;
-		}
-		size_t Count = 0;
-		for (auto& Mesh : Relevances)
-		{
-			Mesh.CommandInfosBase = static_cast<uint32>(Count);
-			Count += std::popcount(Mesh.CommandInfosMask);
-			require(Count <= INT32_MAX);
-		}
-		if (Keep)
-		{
-			// Compact offsets can move even for untouched passes. Transfer their bucket and PSO references.
-			std::vector<FCachedMeshDrawCommandInfo> Next(Count);
-			for (size_t Index = 0; Index < Relevances.size(); ++Index)
-			{
-				const auto& Old = StaticMeshRelevances[Index];
-				for (uint64 Bits = Old.CommandInfosMask & Keep; Bits; Bits &= Bits - 1)
-				{
-					const uint64 Bit = uint64(1) << std::countr_zero(Bits);
-					Next[Relevances[Index].GetCommandInfoOffset(Bit)] =
-						std::exchange(StaticMeshCommandInfos[Old.GetCommandInfoOffset(Bit)], {});
-				}
-			}
-			ReleaseCachedMeshDrawCommands();
-			StaticMeshCommandInfos = std::move(Next);
-		}
-		else
-		{
-			ReleaseCachedMeshDrawCommands();
-			StaticMeshCommandInfos.resize(Count);
-		}
-		StaticMeshRelevances = std::move(Relevances);
+		std::ranges::fill(StaticMeshRelevances, FStaticMeshBatchRelevance{});
 	}
 
 	auto FScene::SelectStaticCommand(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
@@ -214,33 +181,5 @@ namespace Durin
 			: CachedDrawLists[Slot].Commands.Find(Info.CommandIndex);
 		if (!Draw) return {};
 		return {Info, Draw};
-	}
-
-	auto FCachedPassMeshDrawListContextDeferred::StoreCommand(FPrimitiveSceneInfo& Owner, uint32 MeshIndex,
-		FGraphicsMinimalPipelineStateRef Pipeline, EMeshPipelinePass Pass,
-		FMeshDrawCommand Command) -> FCachedMeshDrawCommandInfo
-	{
-		require(Command.bFinalized && Command.bCached && !Command.CachedPipelineId && Pipeline);
-		auto& Scene = *Owner.GetScene();
-		const auto Index = Owner.GetStaticMeshRelevance(MeshIndex).GetStaticMeshCommandInfoIndex(Pass);
-		require(Index != INDEX_NONE);
-		auto& Destination = Owner.StaticMeshCommandInfos[Index];
-		require(!Destination);
-
-		const auto Slot = static_cast<size_t>(Pass);
-		Command.CachedPipelineId = Pipeline.GetId();
-		const auto Count = std::visit([](const auto& Args) { return Args.InstanceCount; }, Command.DrawParameters);
-		const bool bShare = HasSingleInstanceGeometry(Count, Pipeline->VertexDeclaration->GetElements());
-
-		FCachedMeshDrawCommandInfo Info{.MeshPass = Pass};
-		if (bShare)
-			Info.StateBucketId = Scene.CachedMeshDrawCommandStateBuckets[Slot].Acquire(std::move(Command));
-		else
-			Info.CommandIndex = Scene.CachedDrawLists[Slot].Commands.Emplace(std::move(Command));
-
-		Destination = Info;
-		// Commit one reference per source, including hits on an existing bucket.
-		(void)Pipeline.Detach();
-		return Info;
 	}
 }

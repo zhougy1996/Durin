@@ -217,8 +217,8 @@ namespace Durin
 		// Exactly one material per published element. Dynamic batches use Elements.
 		std::vector<FMaterialRenderProxy*> PublishedMaterials;
 		std::shared_ptr<const FMeshInstanceRuns> InstanceRuns;
-		// Retained static batches share one geometry segment and one captured material across views.
-		std::shared_ptr<const FStaticMeshBatchInputs> StaticInputs;
+		// A static segment borrows its requested proxy. Dynamic geometry supplies one per element.
+		const FMaterialRenderProxy* RequestedMaterial = nullptr;
 		// Optional provider diagnostics; execution never dereferences an asset LOD.
 		uint32 RequestedLOD = 0;
 		uint32 SelectedLOD = 0;
@@ -236,7 +236,7 @@ namespace Durin
 			{
 				const auto& Element = GeometryRecord->GetElements()[SegmentIndex == INDEX_NONE_U32 ? Index : SegmentIndex];
 				return {Element.ElementId, Element.Draw, Element.Vertices, Element.Indices,
-					Element.InstanceStreams, StaticInputs ? StaticInputs->MaterialRenderProxy : PublishedMaterials[Index], Element.LocalBounds, Element.MaterialSlotIndex};
+					Element.InstanceStreams, PublishedMaterials.empty() ? RequestedMaterial : PublishedMaterials[Index], Element.LocalBounds, Element.MaterialSlotIndex};
 			}
 			const auto& Element = Elements[Index];
 			return {Element.ElementId, Element.Draw, Element.Vertices, Element.Indices,
@@ -308,11 +308,8 @@ namespace Durin
 				return EGeometrySubmissionOutcome::Excluded;
 			if (Batch.SegmentIndex != INDEX_NONE_U32 && (!Batch.GeometryRecord || Batch.SegmentIndex >= Batch.GeometryRecord->GetElements().size()))
 				return EGeometrySubmissionOutcome::InvalidSubmission;
-			if ((Batch.StaticInputs && (!Batch.GeometryRecord || !Batch.PublishedMaterials.empty()
-					|| Batch.SegmentIndex == INDEX_NONE_U32 || Batch.StaticInputs->SegmentIndex != Batch.SegmentIndex
-					|| Batch.StaticInputs->Geometry != Batch.GeometryRecord))
-				|| (Batch.GeometryRecord && (!Batch.Elements.empty()
-				|| (!Batch.StaticInputs && Batch.PublishedMaterials.size() != Batch.GetNumElements())
+			if ((Batch.GeometryRecord && (!Batch.Elements.empty()
+				|| Batch.PublishedMaterials.size() != Batch.GetNumElements()
 				|| Batch.Binding != Batch.GeometryRecord->GetBinding()))
 				|| (!Batch.GeometryRecord && !Batch.PublishedMaterials.empty()))
 				return EGeometrySubmissionOutcome::InvalidSubmission;
