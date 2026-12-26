@@ -25,6 +25,7 @@ namespace Durin
 	struct FSceneView;
 	class DWorldPartition;
 	class AGameMode;
+	class AGameState;
 	class APlayerController;
 	class DPrimitiveComponent;
 	class DInstancedStaticMeshComponent;
@@ -177,6 +178,7 @@ namespace Durin
 		// Select an attached level in an editor world. Returns true when the selection changes.
 		ENGINE_API auto SetCurrentLevel(DLevel* Level) -> bool;
 		ENGINE_API auto GetGameMode() const -> AGameMode*;
+		ENGINE_API auto GetGameState() const -> AGameState*;
 		ENGINE_API auto GetLocalPlayerController() const -> APlayerController*;
 		auto GetPhysicsScene() -> FPhysicsScene& { return PhysicsScene; }
 		auto GetPhysicsScene() const -> const FPhysicsScene& { return PhysicsScene; }
@@ -265,6 +267,7 @@ namespace Durin
 		bool bPhysicsSimulationEnabled = true;
 		DPROPERTY(Transient, NonTransactional)
 		TObjectPtr<AGameMode> AuthorityGameMode;
+		TWeakObjectPtr<AGameState> GameState;
 		TWeakObjectPtr<APlayerController> LocalPlayerController;
 		struct FComponentOverlapNotification
 		{

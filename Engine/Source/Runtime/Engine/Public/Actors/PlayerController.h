@@ -12,6 +12,7 @@
 namespace Durin
 {
 	class FGameInputState;
+	class APlayerState;
 	class IGameLayer;
 
 	// Translates raw local-player input and owns the local controller's transient camera target.
@@ -21,6 +22,8 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		ENGINE_API explicit APlayerController(const FObjectInitializer& ObjectInitializer);
+		ENGINE_API auto GetPlayerState() const -> APlayerState*;
+
 		DPROPERTY(Edit)
 		bool bEnableStreamingSource = true;
 		DPROPERTY(Edit)
@@ -45,6 +48,7 @@ namespace Durin
 		ENGINE_API auto OnActorDestroyed() -> void override;
 
 	private:
+		TWeakObjectPtr<APlayerState> PlayerState;
 		FInputActionEvaluator InputActions;
 		auto PreparePlayerInput(const FGameInputState& Input) -> void;
 		mutable TWeakObjectPtr<AActor> ViewTarget;

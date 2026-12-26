@@ -20,6 +20,8 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		ENGINE_API explicit AGameMode(const FObjectInitializer& ObjectInitializer);
+		ENGINE_API virtual auto GetGameStateClass() const -> DClass*;
+		ENGINE_API virtual auto GetPlayerStateClass() const -> DClass*;
 		ENGINE_API virtual auto GetPlayerControllerClass() const -> DClass*;
 		ENGINE_API virtual auto GetDefaultPawnClass() const -> DClass*;
 		ENGINE_API virtual auto ChoosePlayerStart(AController* Player) const -> APlayerStart*;
@@ -28,6 +30,9 @@ namespace Durin
 		ENGINE_API virtual auto RestartPlayer(AController* NewPlayer) -> std::expected<void, std::string>;
 
 	protected:
+		// Called with the World state published, before Login.
+		ENGINE_API virtual auto InitGameState() -> void;
+
 		// The default starts Actors now. Overrides may call Super::StartPlay() later.
 		ENGINE_API virtual auto StartPlay() -> void;
 

@@ -1,6 +1,7 @@
 #include "Actors/PlayerController.h"
 
 #include "Actors/Pawn.h"
+#include "Actors/PlayerState.h"
 #include "Actors/CameraActor.h"
 #include "Components/CameraComponent.h"
 #include "Engine/Level.h"
@@ -12,6 +13,14 @@ namespace Durin
 	APlayerController::APlayerController(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
 	{
+	}
+
+	auto APlayerController::GetPlayerState() const -> APlayerState*
+	{
+		auto* State = PlayerState.Get();
+		if (!State || State->IsBeingDestroyed() || !State->GetGameState()) return nullptr;
+		auto* World = GetLevel()->GetWorld();
+		return World && World->GetGameState() == State->GetGameState() ? State : nullptr;
 	}
 
 	auto APlayerController::GetPlayerViewPoint() const -> FMinimalViewInfo
@@ -111,6 +120,11 @@ namespace Durin
 	{
 		CancelPlayerInput();
 		ViewTarget = nullptr;
+		auto* State = PlayerState.Get();
+		PlayerState.Reset();
+		auto* World = GetLevel()->GetWorld();
+		if (State && World && !World->IsShutdownRequested() && !State->IsBeingDestroyed())
+			World->DestroyActor(State);
 		Super::OnActorDestroyed();
 	}
 }

@@ -4,7 +4,7 @@ Summary: Define levels, actors, world ownership, lifecycle mutation, and iterati
 
 Modules: Engine
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-27
 
 A package can contain at most one top-level `DWorld`. Authored maps use
 `.dmap` and can share a package with auxiliary assets. `ResolveLevelPackage`
@@ -702,12 +702,33 @@ and reports startup errors to the host. A null class starts the World lifecycle
 without creating gameplay actors. When a class is supplied, startup proceeds
 in this order.
 
-1. `DWorld::SetGameMode` spawns the authority game mode in the persistent Level.
-2. `DWorld::SpawnPlayActor` calls `AGameMode::Login`. The default implementation
-   spawns a local player controller. An override may reject login with an error.
-3. The World stores a weak reference to the controller before calling
-   `AGameMode::HandleStartingNewPlayer`. By default this calls `RestartPlayer`.
-   A mode can accept the player and defer spawning until after BeginPlay.
+1. `DWorld::SetGameMode` spawns the authority GameMode and its selected
+   `AGameState` in the persistent Level. `GetGameState()` is available to
+   `AGameMode::InitGameState` before Login.
+2. `DWorld::SpawnPlayActor` calls `AGameMode::Login`. The default spawns a
+   local player controller. An override may reject login with an error.
+3. The World binds the returned persistent-Level controller, spawns the
+   GameMode-selected `APlayerState` with that controller as its gameplay
+   owner and registers it in GameState. The Level owns both lifetimes.
+4. `AGameMode::HandleStartingNewPlayer` can now read
+   `NewPlayer->GetPlayerState()`. By default it calls `RestartPlayer`.
+   A mode can defer Pawn creation until after BeginPlay without delaying
+   player admission.
+
+`AGameState::GetPlayerArray()` returns a read-only view of weak references
+in admission order. Reacquire the view after membership changes. Only live
+persistent-Level players in the same game or PIE World may join, once per
+player. The player ID is a local object key valid while admitted. Never
+persist it. Score starts at zero and rejects non-finite updates. A manually
+spawned controller has no PlayerState. Possession transfers only the Pawn.
+Pawn destruction, failed restart and retry preserve local identity and score.
+
+Destroying the local controller retires its PlayerState during live play.
+Destroying PlayerState removes its roster entry. Destroying GameState clears
+membership and makes controller state unavailable. None of these operations
+automatically replaces the removed role. Failed startup and World stop clear
+role references and membership even if Actor BeginPlay never ran. A new
+gameplay World creates fresh state.
 
 Gameplay calls `AGameMode::RestartPlayer(AController*)` with the controller
 to restart. The mode passes that controller to `ChoosePlayerStart`, spawns

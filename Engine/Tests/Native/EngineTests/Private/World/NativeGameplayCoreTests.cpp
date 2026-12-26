@@ -1,4 +1,6 @@
 #include "GameplayTestSupport.h"
+#include "Actors/GameState.h"
+#include "Actors/PlayerState.h"
 #include "Collision/CollisionDebugSubsystem.h"
 #include "EndPlayReasonTestSupport.h"
 #include "WorldTestSupport.h"
@@ -217,12 +219,38 @@ namespace
 		return GetTestClass<FIntentGameMode, Durin::AGameMode>("Durin::Tests::FIntentGameMode");
 	}
 
+	class FInvalidGameStateMode final : public Durin::AGameMode
+	{
+	public:
+		using AGameMode::AGameMode;
+		auto GetGameStateClass() const -> Durin::DClass* override { return Durin::AActor::StaticClass(); }
+	};
+
+	class FInvalidPlayerStateMode final : public Durin::AGameMode
+	{
+	public:
+		using AGameMode::AGameMode;
+		auto GetPlayerStateClass() const -> Durin::DClass* override { return nullptr; }
+	};
+
+	class FInterruptedAdmissionMode final : public Durin::AGameMode
+	{
+	public:
+		using AGameMode::AGameMode;
+		auto HandleStartingNewPlayer(Durin::APlayerController* Player) -> std::expected<void, std::string> override
+		{
+			EXPECT_TRUE(GetLevel()->GetWorld()->DestroyActor(Player->GetPlayerState()));
+			return {};
+		}
+	};
+
 	class FRejectingGameMode final : public Durin::AGameMode
 	{
 	public:
 		using AGameMode::AGameMode;
 		auto Login() -> std::expected<Durin::APlayerController*, std::string> override
 		{
+			EXPECT_NE(GetLevel()->GetWorld()->GetGameState(), nullptr);
 			return std::unexpected("Login refused by game mode");
 		}
 	};
@@ -261,6 +289,7 @@ namespace
 			auto* World = GetLevel()->GetWorld();
 			EXPECT_EQ(World->GetGameMode(), this);
 			EXPECT_EQ(World->GetLocalPlayerController(), Player);
+			EXPECT_NE(Player->GetPlayerState(), nullptr);
 			EXPECT_FALSE(Player->HasBegunPlay());
 			return {};
 		}
@@ -799,6 +828,7 @@ TEST(FNativeGameplayBootstrapTests, LifecycleOnlyPlayCreatesNoGameplayActors)
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 	EXPECT_EQ(World->GetActors().size(), ActorCount);
 	EXPECT_EQ(World->GetGameMode(), nullptr);
+	EXPECT_EQ(World->GetGameState(), nullptr);
 	EXPECT_EQ(World->GetLocalPlayerController(), nullptr);
 	World->EndPlay();
 	EXPECT_EQ(World->GetActors().size(), ActorCount);
@@ -820,7 +850,16 @@ TEST(FNativeGameplayBootstrapTests, UsesFirstStablePlayerStartAndEndsRolesBefore
 	ASSERT_NE(World->GetLocalPlayerController(), nullptr);
 	auto* Pawn = World->GetLocalPlayerController()->GetPawn();
 	ASSERT_NE(Pawn, nullptr);
-	EXPECT_EQ(World->GetActors().size(), AuthoredCount + 3);
+	EXPECT_EQ(World->GetActors().size(), AuthoredCount + 5);
+	auto* GameState = World->GetGameState();
+	auto* PlayerState = World->GetLocalPlayerController()->GetPlayerState();
+	ASSERT_NE(GameState, nullptr);
+	ASSERT_NE(PlayerState, nullptr);
+	EXPECT_EQ(GameState->GetClass(), Durin::AGameState::StaticClass());
+	EXPECT_EQ(PlayerState->GetClass(), Durin::APlayerState::StaticClass());
+	EXPECT_EQ(PlayerState->GetOwner(), World->GetLocalPlayerController());
+	ASSERT_EQ(GameState->GetPlayerArray().size(), 1u);
+	EXPECT_EQ(GameState->GetPlayerArray().front().Get(), PlayerState);
 	ExpectVectorNear(Pawn->GetActorTransform().Translation, {1.0, 2.0, 3.0});
 	EXPECT_EQ(Pawn->GetController(), World->GetLocalPlayerController());
 	EXPECT_EQ(World->GetLocalPlayerController()->GetViewTarget(), Pawn);
@@ -829,6 +868,7 @@ TEST(FNativeGameplayBootstrapTests, UsesFirstStablePlayerStartAndEndsRolesBefore
 	EXPECT_EQ(Pawn->GetController(), nullptr);
 	EXPECT_TRUE(World->IsShutdownRequested());
 	EXPECT_EQ(World->GetGameMode(), nullptr);
+	EXPECT_EQ(World->GetGameState(), nullptr);
 	EXPECT_EQ(World->GetLocalPlayerController(), nullptr);
 	EXPECT_TRUE(World->ContainsActor(FirstStart));
 	EXPECT_TRUE(World->ContainsActor(SecondStart));
@@ -848,6 +888,12 @@ TEST(FNativeGameplayBootstrapTests, FailedSetupClosesWorldAndReleasesResourcesOn
 		EXPECT_TRUE(World->IsShutdownRequested());
 		EXPECT_EQ(World->GetGameMode(), nullptr);
 		EXPECT_EQ(World->GetLocalPlayerController(), nullptr);
+		EXPECT_EQ(World->GetGameState(), nullptr);
+		for (const auto& Actor : World->GetActors())
+		{
+			if (auto* State = Cast<AGameState>(Actor.Get())) EXPECT_TRUE(State->GetPlayerArray().empty());
+			if (auto* Player = Cast<APlayerController>(Actor.Get())) EXPECT_EQ(Player->GetPlayerState(), nullptr);
+		}
 		EXPECT_FALSE(World->TryStartPlay());
 		EXPECT_FALSE(World->SpawnActor<AActor>());
 		World->CleanupWorld();
@@ -856,7 +902,10 @@ TEST(FNativeGameplayBootstrapTests, FailedSetupClosesWorldAndReleasesResourcesOn
 		MarkObjectHierarchyAsGarbage(World);
 	};
 	CheckFailure(AActor::StaticClass(), false, "game-mode class");
+	CheckFailure(GetTestClass<FInvalidGameStateMode, AGameMode>("Durin::Tests::FInvalidGameStateMode"), false, "game-state class");
+	CheckFailure(GetTestClass<FInvalidPlayerStateMode, AGameMode>("Durin::Tests::FInvalidPlayerStateMode"), false, "player-state class");
 	CheckFailure(GetTestClass<FRejectingGameMode, AGameMode>("Durin::Tests::FRejectingGameMode"), false, "Login refused by game mode");
+	CheckFailure(GetTestClass<FInterruptedAdmissionMode, AGameMode>("Durin::Tests::FInterruptedAdmissionMode"), false, "interrupted");
 	CheckFailure(AGameMode::StaticClass(), false, "player start");
 	CheckFailure(InvalidPawnGameModeClass(), true, "default-pawn class");
 	CheckFailure(UnplaceablePawnGameModeClass(), true, "spawn the default pawn");
@@ -925,20 +974,50 @@ TEST(FNativeGameplayBootstrapTests, DeferredBeginBetweenFramesHonorsStopDuringAc
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
+TEST(FNativeGameplayBootstrapTests, StopBeforeActorBeginPlayReleasesAdmissionExactlyOnce)
+{
+	using namespace Durin;
+	auto* World = CreateWorld();
+	ASSERT_TRUE(SpawnPlayerStart(*World, "Start", {0., 0., 0.}));
+	ASSERT_TRUE(World->TryStartPlay(DeferredGameModeClass()));
+	auto* State = World->GetGameState();
+	auto* Controller = World->GetLocalPlayerController();
+	ASSERT_TRUE(State && Controller);
+	auto* Player = Controller->GetPlayerState();
+	ASSERT_TRUE(Player);
+	EXPECT_FALSE(Player->HasBegunPlay());
+	EXPECT_EQ(Player->GetGameState(), State);
+	World->EndPlay();
+	World->EndPlay();
+	EXPECT_TRUE(State->GetPlayerArray().empty());
+	EXPECT_EQ(Controller->GetPlayerState(), nullptr);
+	EXPECT_EQ(Player->GetGameState(), nullptr);
+	EXPECT_EQ(World->GetGameState(), nullptr);
+	World->CleanupWorld();
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
 TEST(FNativeGameplayBootstrapTests, GameModeCanDeferFirstSpawnUntilAfterBeginPlay)
 {
 	using namespace Durin;
 	auto* World = CreateWorld();
 	auto* ModeClass = GetTestClass<FWaitingGameMode, AGameMode>("Durin::Tests::FWaitingGameMode");
+	const auto Authored = World->GetActors().size();
 	ASSERT_TRUE(World->TryStartPlay(ModeClass));
+	EXPECT_EQ(World->GetActors().size(), Authored + 4);
+	ASSERT_NE(World->GetGameState(), nullptr);
 	auto* Controller = World->GetLocalPlayerController();
 	ASSERT_TRUE(Controller);
 	EXPECT_TRUE(Controller->HasBegunPlay());
 	EXPECT_EQ(Controller->GetPawn(), nullptr);
+	auto* Player = Controller->GetPlayerState();
+	ASSERT_NE(Player, nullptr);
 	ASSERT_TRUE(SpawnPlayerStart(*World, "LateStart", {1., 2., 3.}));
 	ASSERT_TRUE(World->GetGameMode()->RestartPlayer(Controller));
 	ASSERT_TRUE(Controller->GetPawn());
 	EXPECT_TRUE(Controller->GetPawn()->HasBegunPlay());
+	EXPECT_EQ(Controller->GetPlayerState(), Player);
 	World->EndPlay();
 	World->CleanupWorld();
 	MarkObjectHierarchyAsGarbage(World);
@@ -1057,11 +1136,16 @@ TEST(FNativeGameplayBootstrapTests, DestroyedRolesAreUnavailableWithoutRetiringT
 	ASSERT_TRUE(Controller);
 	auto* Pawn = Controller->GetPawn();
 	ASSERT_TRUE(Pawn);
+	auto* State = World->GetGameState();
+	auto* Player = Controller->GetPlayerState();
+	ASSERT_TRUE(State && Player);
 	ASSERT_TRUE(World->DestroyActor(World->GetGameMode()));
 	EXPECT_EQ(World->GetGameMode(), nullptr);
 	EXPECT_EQ(Controller->GetPawn(), Pawn);
 	ASSERT_TRUE(World->DestroyActor(Controller));
 	EXPECT_EQ(World->GetLocalPlayerController(), nullptr);
+	EXPECT_TRUE(State->GetPlayerArray().empty());
+	EXPECT_FALSE(World->ContainsActor(Player));
 	EXPECT_TRUE(World->ContainsActor(Pawn));
 	EXPECT_EQ(Pawn->GetController(), nullptr);
 	World->EndPlay();

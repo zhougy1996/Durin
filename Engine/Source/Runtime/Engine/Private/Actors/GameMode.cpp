@@ -1,6 +1,8 @@
 #include "Actors/GameMode.h"
 
 #include "Actors/Controller.h"
+#include "Actors/GameState.h"
+#include "Actors/PlayerState.h"
 #include "Actors/Pawn.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/Level.h"
@@ -17,6 +19,20 @@ namespace Durin
 {
 	AGameMode::AGameMode(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
+	{
+	}
+
+	auto AGameMode::GetGameStateClass() const -> DClass*
+	{
+		return AGameState::StaticClass();
+	}
+
+	auto AGameMode::GetPlayerStateClass() const -> DClass*
+	{
+		return APlayerState::StaticClass();
+	}
+
+	auto AGameMode::InitGameState() -> void
 	{
 	}
 
@@ -55,7 +71,10 @@ namespace Durin
 
 	auto AGameMode::Login() -> std::expected<APlayerController*, std::string>
 	{
+		auto* World = GetLevel()->GetWorld();
 		auto* Class = GetPlayerControllerClass();
+		if (!World->IsLive() || World->GetGameMode() != this || !World->GetGameState())
+			return std::unexpected("Controller selection was interrupted.");
 		if (!CanConstructObjectOfClass(Class, APlayerController::StaticClass()))
 			return std::unexpected("The game mode selected an invalid player-controller class.");
 		auto* Controller = Cast<APlayerController>(GetLevel()->SpawnActor(Class, "LocalPlayerController"));

@@ -9,6 +9,8 @@
 #include "Tickable.h"
 
 #include "Actors/GameMode.h"
+#include "Actors/GameState.h"
+#include "Actors/PlayerState.h"
 #include "Actors/PlayerController.h"
 #include "Components/ActorComponent.h"
 #include "DObject/ObjectLifecycle.h"
@@ -68,19 +70,48 @@ namespace Durin
 		if (!CanConstructObjectOfClass(GameModeClass, AGameMode::StaticClass()))
 			return std::unexpected("The requested game-mode class is not a constructible AGameMode.");
 		AuthorityGameMode = Cast<AGameMode>(GetPersistentLevel()->SpawnActor(GameModeClass, "GameMode"));
-		if (!AuthorityGameMode) return std::unexpected("Could not spawn the requested game mode.");
+		auto* Mode = GetGameMode();
+		if (!Mode || !IsLive()) return std::unexpected("Could not spawn the requested game mode.");
+		auto* StateClass = Mode->GetGameStateClass();
+		if (!IsLive() || GetGameMode() != Mode) return std::unexpected("Game-state selection was interrupted.");
+		if (!CanConstructObjectOfClass(StateClass, AGameState::StaticClass()))
+			return std::unexpected("The game mode selected an invalid game-state class.");
+		GameState = Cast<AGameState>(GetPersistentLevel()->SpawnActor(StateClass, "GameState"));
+		if (!IsLive() || GetGameMode() != Mode || !GetGameState())
+			return std::unexpected("Could not spawn the game state.");
+		Mode->InitGameState();
+		if (!IsLive() || GetGameMode() != Mode || !GetGameState())
+			return std::unexpected("Game-state initialization was interrupted.");
 		return {};
 	}
 
 	auto DWorld::SpawnPlayActor() -> std::expected<void, std::string>
 	{
 		auto* Mode = GetGameMode();
-		const auto Player = Mode->Login();
-		if (!Player) return std::unexpected(Player.error());
-		if (!IsLive() || GetGameMode() != Mode || !GetPersistentLevel()->ContainsActor(*Player))
+		const auto Login = Mode->Login();
+		if (!Login) return std::unexpected(Login.error());
+		auto* Player = *Login;
+		auto CanContinue = [&] {
+			return IsLive() && GetGameMode() == Mode && GetGameState() && ContainsActor(Player)
+				&& Player->GetLevel() == GetPersistentLevel() && !Player->IsBeingDestroyed();
+		};
+		if (!CanContinue())
 			return std::unexpected("Login did not complete with a controller in the persistent level.");
-		LocalPlayerController = *Player;
-		return Mode->HandleStartingNewPlayer(*Player);
+		LocalPlayerController = Player;
+		auto* StateClass = Mode->GetPlayerStateClass();
+		if (!CanContinue()) return std::unexpected("Player-state selection was interrupted.");
+		if (!CanConstructObjectOfClass(StateClass, APlayerState::StaticClass()))
+			return std::unexpected("The game mode selected an invalid player-state class.");
+		auto* State = Cast<APlayerState>(SpawnActor(StateClass, {.Name = "PlayerState",
+			.OverrideLevel = GetPersistentLevel(), .Owner = Player}));
+		if (!CanContinue() || !GetGameState()->AddPlayerState(State))
+			return std::unexpected("Could not register the local player state.");
+		Player->PlayerState = State;
+		auto Result = Mode->HandleStartingNewPlayer(Player);
+		if (!Result) return Result;
+		if (!CanContinue() || Player->GetPlayerState() != State)
+			return std::unexpected("Starting the local player was interrupted.");
+		return {};
 	}
 
 	auto DWorld::BeginPlay() -> void
@@ -200,6 +231,10 @@ namespace Durin
 			}
 			Subsystems.EndPlay();
 		}
+		// Failed login and deferred start can bypass Actor EndPlay entirely.
+		if (auto* State = GameState.Get()) State->ClearPlayers();
+		if (auto* Player = LocalPlayerController.Get()) Player->PlayerState.Reset();
+		GameState.Reset();
 		LocalPlayerController = nullptr;
 		AuthorityGameMode = nullptr;
 	}
@@ -215,6 +250,12 @@ namespace Durin
 	auto DWorld::GetGameMode() const -> AGameMode*
 	{
 		return AuthorityGameMode.Get();
+	}
+
+	auto DWorld::GetGameState() const -> AGameState*
+	{
+		auto* State = GameState.Get();
+		return State && !State->IsBeingDestroyed() && ContainsActor(State) ? State : nullptr;
 	}
 
 	auto DWorld::GetLocalPlayerController() const -> APlayerController*

@@ -1,3 +1,5 @@
+#include "Actors/GameState.h"
+#include "Actors/PlayerState.h"
 #include "NativeAssetEnvironment.h"
 #include "Client/GameLayerHost.h"
 #include "DObject/StrongObjectPtr.h"
@@ -627,7 +629,16 @@ TEST(FSandboxGameplayBootstrapTests, SelectsOwnsRestartsAndTearsDownConcreteRole
 	Durin::Sandbox::APlayerPawn* Pawn = BeginGameplay(*World);
 	ASSERT_NE(Pawn, nullptr);
 	ASSERT_NE(World->GetLocalPlayerController(), nullptr);
-	EXPECT_EQ(World->GetActors().size(), AuthoredActorCount + 3);
+	EXPECT_EQ(World->GetActors().size(), AuthoredActorCount + 5);
+	auto* GameState = World->GetGameState();
+	auto* PlayerState = World->GetLocalPlayerController()->GetPlayerState();
+	ASSERT_NE(GameState, nullptr);
+	ASSERT_NE(PlayerState, nullptr);
+	EXPECT_EQ(GameState->GetClass(), Durin::AGameState::StaticClass());
+	EXPECT_EQ(PlayerState->GetClass(), Durin::APlayerState::StaticClass());
+	EXPECT_EQ(PlayerState->GetOwner(), World->GetLocalPlayerController());
+	ASSERT_EQ(GameState->GetPlayerArray().size(), 1u);
+	EXPECT_EQ(GameState->GetPlayerArray().front().Get(), PlayerState);
 	EXPECT_EQ(World->GetLocalPlayerController()->GetClass(),
 		Durin::Sandbox::ADefaultPlayerController::StaticClass());
 	EXPECT_EQ(World->GetLocalPlayerController()->GetPawn(), Pawn);
@@ -642,6 +653,8 @@ TEST(FSandboxGameplayBootstrapTests, SelectsOwnsRestartsAndTearsDownConcreteRole
 	EXPECT_EQ(Pawn->GetCameraComponent()->GetAttachParent(), Pawn->GetRootComponent());
 	EXPECT_EQ(Pawn->GetRootComponent()->GetAttachChildren().size(), 2u);
 	EXPECT_EQ(Pawn->FindComponentsByClass<Durin::DPawnMovementComponent>().size(), 1u);
+	ASSERT_TRUE(PlayerState->SetScore(12.5));
+	const auto PlayerId = PlayerState->GetPlayerId();
 	ASSERT_TRUE(World->DestroyActor(Pawn));
 	auto* Controller = World->GetLocalPlayerController();
 	const auto Restart = World->GetGameMode()->RestartPlayer(Controller);
@@ -649,6 +662,10 @@ TEST(FSandboxGameplayBootstrapTests, SelectsOwnsRestartsAndTearsDownConcreteRole
 	auto* Replacement = Controller->GetPawn();
 	ASSERT_TRUE(Replacement);
 	EXPECT_NE(Replacement, Pawn);
+	EXPECT_EQ(Controller->GetPlayerState(), PlayerState);
+	EXPECT_EQ(PlayerState->GetPlayerId(), PlayerId);
+	EXPECT_DOUBLE_EQ(PlayerState->GetScore(), 12.5);
+	EXPECT_EQ(GameState->GetPlayerArray().size(), 1u);
 	World->EndPlay();
 	EXPECT_FALSE(Replacement->HasBegunPlay());
 	EXPECT_FALSE(Replacement->GetController());
