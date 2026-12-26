@@ -620,6 +620,27 @@ and R32F. Current family validators reject combinations absent from this table
 with a family-specific import/build diagnostic; representation support does not
 imply a provider exists.
 
+### Optional DDS block retention
+
+Direct Texture2D callers opt in with `DTexture2DFactory::SetPreserveDDSBlocks`
+or the second argument of `PrepareTexture2DImport`. Prepared inputs carry
+their own policy. Engine builds the authoritative decoded source and can
+retain the validated BC1, BC3, BC5 UNORM or BC7 file as a version 1 editor
+bulk attachment. Its header supplies the layout. Absent attachments use the
+original recipe. The stored source plus the complete attachment must fit
+512 MiB independently of the decoded limit. Reimport replaces the attachment
+from the new snapshot. Source initialization clears it. Storage-only
+recompression preserves it if the combined size still fits.
+
+Before selecting a cache key, Engine checks the source binding and file digest.
+A complete chain can bypass the encoder only for the matching Game target,
+transfer, channel and alpha interpretation, with no downscaling or coverage
+adjustment. BC5 requires explicit normal usage. A mismatch logs the reason
+and uses the decoded key. Corruption fails the build. Reuse adds a version,
+stable output format and digest covering header and blocks to the recipe.
+Both paths publish through the same platform layout validator. Cooked assets
+contain only the resulting platform data.
+
 ## Source storage and budgets
 
 Texture source schema 3 separates raw texel format from storage compression.

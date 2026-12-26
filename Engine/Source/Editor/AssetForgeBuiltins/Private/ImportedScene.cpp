@@ -19,6 +19,7 @@ namespace Durin::AssetForge::Builtins
 		case EImportedImageEncoding::Png:
 		case EImportedImageEncoding::Jpeg:
 		case EImportedImageEncoding::Bmp:
+		case EImportedImageEncoding::DDS:
 		case EImportedImageEncoding::Tga:
 			return true;
 		}

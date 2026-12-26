@@ -209,10 +209,12 @@ selects one face through the attachment range. Metal binds the cube directly
 and uses the face index as the native slice. RGBA8_UNORM 2D arrays and
 cube arrays support layer-wise copies, uploads, readback, and transfer views;
 cube-array layers are numbered by face across cubes. A 2D texture can copy into
-an array layer. RGBA32_FLOAT cube textures and BC1_UNORM/BC1_UNORM_SRGB cubes
-are also admitted for sampled use; BC1 requires the native device's BC texture
-compression capability and uses block-aware upload/readback pitches. BC1 buffer
-and texture copy usages remain unsupported by the Metal support query. Other
+an array layer. Metal maps R16_UNORM for 2D textures and admits RGBA32_FLOAT
+cubes for sampling. BC1, BC3, BC5 and BC7 textures require native BC support
+and use block-aware upload and readback pitches. The Metal support query
+limits these formats to shader resource and CPU readback flags for 2D and
+cube textures. The same upload rules apply to encoded and
+[retained blocks](../../Assets/Families/TextureSystem.md#optional-dds-block-retention). Other
 array/cube/volume formats require their own exact support result. Metal retains
 upload and readback storage through GPU completion; an unsubmitted readback is
 canceled at shutdown. Sampled and storage views, shader functions and pipelines,

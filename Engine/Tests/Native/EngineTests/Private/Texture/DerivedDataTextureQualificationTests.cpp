@@ -8,6 +8,7 @@
 #include "Modules/ModuleManager.h"
 #include "Misc/Paths.h"
 #include "NativeTestSupport.h"
+#include "TextureDDSFixtures.h"
 #include "NativeQualificationSupport.h"
 #include "DerivedDataBuildTestSupport.h"
 #include "Texture/Texture2DBuild.h"
@@ -23,6 +24,10 @@
 #include "Runtime/Engine/Private/Texture/TextureBuildInternal.h"
 #include "Runtime/Engine/Private/Texture/TextureDerivedDataBuild.h"
 #include <gtest/gtest.h>
+#ifdef _WIN32
+#include "Windows/WindowsPlatform.h"
+#include <psapi.h>
+#endif
 
 namespace Durin::Testing
 {
@@ -247,6 +252,123 @@ namespace
 		for (const auto& Mip : Data.Mips) { Hash.Update(Mip.Pixels); Bytes += Mip.Pixels.size(); }
 		return Bytes;
 	}
+}
+
+TEST_F(FDerivedDataTextureQualificationTests, RetainedDDSSeparatesEquivalentStreamsAndSkipsEncoding)
+{
+	FPaths::SetDerivedDataCacheDir((Root / "Blocks").generic_string());
+	Provider->ResetObservation();
+	FXxHash128 Identity{};
+	for (uint8 Marker : {1, 2})
+	{
+		FByteBuffer Blocks(24);
+		// Only endpoint zero is referenced. Changing endpoint one preserves every decoded pixel.
+		Blocks[2] = std::byte{Marker};
+		auto Source = FTextureSource::FromDDS2D(FSharedByteBuffer::Take(
+			Testing::MakeTextureDDS(71, 4, 4, 3, Blocks)), true);
+		ASSERT_TRUE(Source);
+		if (!Identity.IsZero()) EXPECT_EQ(Source->GetIdentity(), Identity);
+		Identity = Source->GetIdentity();
+		auto* Field = FTextureSource::StaticStruct()->FindPropertyByName("RetainedDDS");
+		ASSERT_TRUE(Field);
+		auto& Attachments = *Field->ContainerPtrToValuePtr<std::vector<FRetainedTextureDDS>>(&*Source);
+		ASSERT_EQ(Attachments.size(), 1u);
+		auto Probe = Testing::AttachBuildSourceReadProbe(Attachments.front(), Attachments.front().File, "File");
+		ASSERT_TRUE(Probe);
+		auto Request = MakeTexture2DBuildRequest(*Source, {.bSRGB = false});
+		ASSERT_TRUE(Request);
+		for (int Pass = 0; Pass < 2; ++Pass)
+		{
+			auto Built = BuildTexture2DPlatformData(*Request);
+			ASSERT_TRUE(Built) << FormatTexture2DBuildError(Built.error());
+			ASSERT_EQ(Built->Mips.size(), 3u);
+			EXPECT_EQ(Built->Mips.front().Pixels[2], std::byte{Marker});
+			EXPECT_EQ(Provider->BuildCalls, 0u);
+			// Verify before lookup on every build. A miss consumes that same buffer.
+			EXPECT_EQ(Probe->GetReadStats().RequestCount, Pass + 1);
+		}
+	}
+}
+
+TEST_F(FDerivedDataTextureQualificationTests, DDSFallbackUsesDecodedRecipe)
+{
+	FPaths::SetDerivedDataCacheDir((Root / "Fallback").generic_string());
+	const auto Bytes = FSharedByteBuffer::Take(Testing::MakeTextureDDS(71, 4, 4, 3, FByteBuffer(24)));
+	for (const auto& Settings : {FTexture2DBuildSettings{.bSRGB = true},
+		FTexture2DBuildSettings{.Usage = ETextureUsage::DataMask, .bSRGB = false},
+		FTexture2DBuildSettings{.AlphaMipMode = ETextureAlphaMipMode::PreserveCoverage, .bSRGB = false},
+		FTexture2DBuildSettings{.MaxResolution = 2, .bSRGB = false}})
+	{
+		Provider->ResetObservation();
+		for (bool Retain : {true, false})
+		{
+			auto Source = FTextureSource::FromDDS2D(Bytes, Retain);
+			ASSERT_TRUE(Source);
+			auto Request = MakeTexture2DBuildRequest(*Source, Settings);
+			ASSERT_TRUE(Request);
+			auto Built = BuildTexture2DPlatformData(*Request);
+			ASSERT_TRUE(Built) << FormatTexture2DBuildError(Built.error());
+			EXPECT_EQ(Provider->BuildCalls, 1u);
+		}
+	}
+}
+
+TEST_F(FDerivedDataTextureQualificationTests, TamperedRetainedBytesFailBeforeWarmCacheLookup)
+{
+	FPaths::SetDerivedDataCacheDir((Root / "Tamper").generic_string());
+	auto Storage = std::make_shared<FByteBuffer>(Testing::MakeTextureDDS(71, 4, 4, 3, FByteBuffer(24)));
+	auto Source = FTextureSource::FromDDS2D(FSharedByteBuffer::Share(Storage), true);
+	ASSERT_TRUE(Source);
+	auto Request = MakeTexture2DBuildRequest(*Source, {.bSRGB = false});
+	ASSERT_TRUE(Request);
+	ASSERT_TRUE(BuildTexture2DPlatformData(*Request));
+	Storage->back() ^= std::byte{1};
+	auto Corrupt = BuildTexture2DPlatformData(*Request);
+	ASSERT_FALSE(Corrupt);
+	EXPECT_NE(FormatTexture2DBuildError(Corrupt.error()).find("integrity"), std::string::npos);
+}
+
+TEST_F(FDerivedDataTextureQualificationTests, IncompleteDDSGeneratesMissingLevels)
+{
+	FPaths::SetDerivedDataCacheDir((Root / "BaseOnly").generic_string());
+	auto Source = FTextureSource::FromDDS2D(FSharedByteBuffer::Take(
+		Testing::MakeTextureDDS(71, 4, 4, 1, FByteBuffer(8))), true);
+	ASSERT_TRUE(Source);
+	auto Request = MakeTexture2DBuildRequest(*Source, {.bSRGB = false});
+	ASSERT_TRUE(Request);
+	Provider->ResetObservation();
+	auto Built = BuildTexture2DPlatformData(*Request);
+	ASSERT_TRUE(Built);
+	EXPECT_EQ(Built->Mips.size(), 3u);
+	EXPECT_EQ(Provider->BuildCalls, 1u);
+}
+
+TEST_F(FDerivedDataTextureQualificationTests, BoundedDDSWorkingSet)
+{
+	FPaths::SetDerivedDataCacheDir((Root / "BoundedDDS").generic_string());
+	constexpr uint32 Size = 2048;
+	uint64 Output = 0;
+	for (uint32 N = Size; N; N >>= 1) Output += uint64((N + 3) / 4) * ((N + 3) / 4) * 8;
+	auto Bytes = FSharedByteBuffer::Take(Testing::MakeTextureDDS(71, Size, Size, 12, FByteBuffer(Output)));
+	Testing::FQualificationAllocationSampler Sampler;
+	auto Source = FTextureSource::FromDDS2D(Bytes, true);
+	ASSERT_TRUE(Source);
+	auto Request = MakeTexture2DBuildRequest(*Source, {.bSRGB = false});
+	ASSERT_TRUE(Request);
+	auto Product = BuildTexture2DPlatformData(*Request);
+	const auto Allocation = Sampler.Finish();
+	ASSERT_TRUE(Product);
+	std::cout << "DDS captured_shared_with_retained=" << Bytes.GetSize()
+		<< " stored=" << Source->GetBulkData().GetPayloadSize() << " decoded=" << Source->GetDecodedPayloadSize()
+		<< " output=" << Output << " sampled_peak_increase=" << Allocation.GetPeakIncrease()
+		<< " available=" << Allocation.bAvailable << std::endl;
+	if (Allocation.bAvailable) EXPECT_LT(Allocation.GetPeakIncrease() + Bytes.GetSize(), 1ull << 30);
+#ifdef _WIN32
+	// Run this case alone for a conservative process-wide upper bound including capture and codec scratch.
+	PROCESS_MEMORY_COUNTERS Counters{};
+	ASSERT_TRUE(K32GetProcessMemoryInfo(GetCurrentProcess(), &Counters, sizeof(Counters)));
+	std::cout << "DDS process_peak_commit=" << Counters.PeakPagefileUsage << std::endl;
+#endif
 }
 
 TEST_F(FDerivedDataTextureQualificationTests, CancellationDiscardsCompletedRecipeProduct)

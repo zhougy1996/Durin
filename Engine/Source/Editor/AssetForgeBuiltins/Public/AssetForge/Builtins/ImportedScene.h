@@ -25,7 +25,7 @@ namespace Durin::AssetForge::Builtins
 	inline constexpr uint32 MaxImportedSourceMeshes = 65536;
 	inline constexpr uint32 MaxImportedPrimitivesPerMesh = 65536;
 
-	enum class EImportedImageEncoding : uint8 { Png, Jpeg, Bmp, Tga };
+	enum class EImportedImageEncoding : uint8 { Png, Jpeg, Bmp, Tga, DDS };
 	enum class EImportedTextureSemantic : uint8
 	{
 		BaseColor, MetallicRoughness, Normal, Occlusion, Emissive

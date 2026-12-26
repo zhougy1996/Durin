@@ -32,12 +32,15 @@ using Durin::Testing::ImportSceneForTest;
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "TextureTestSupport.h"
+#include "TextureDDSFixtures.h"
 
 #include "Asset/PackageSerialization.h"
 #include "Asset/PackageInventory.h"
 #include "Asset/PackageReload.h"
 #include "Asset/Mutation.h"
 #include "Asset/AssetCook.h"
+#include "Asset/Cook.h"
+#include "NativeCookFixture.h"
 #include "AssetTools/IAssetTools.h"
 #include "Materials/MaterialInstance.h"
 #include "Modules/ModuleManager.h"
@@ -1051,6 +1054,98 @@ TEST(FSceneImportTests, SavedGltfOutputsReloadWithoutSourcesAndRejectEveryReimpo
 			EXPECT_TRUE(Material->GetPackage()->IsDirty());
 		}
 	}
+}
+
+TEST(FSceneImportTests, FbxSharedAndEmbeddedDDSUseCapturedMipChains)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Fixture = InitializeFixture("FbxDDS", "StaticModelMaterials/DDS.fbx");
+	const auto Path = std::filesystem::path(Fixture.Source).parent_path() / "shared.dds";
+	for (bool Malformed : {false, true})
+	{
+		if (Malformed) std::ofstream(Path) << "DDS ";
+		const auto Failed = ImportSceneForTest(Fixture.Source, Fixture.DestinationDirectory);
+		EXPECT_FALSE(Failed);
+		EXPECT_TRUE(Failed.ImportedPackages.empty());
+	}
+	ASSERT_TRUE(Testing::WriteTextureDDS(Path, 28, 2, 2, 2, FByteBuffer(20, std::byte{255})));
+	const auto Direct = PrepareTexture2DImport(Path.generic_string());
+	ASSERT_TRUE(Direct);
+	const auto Result = RunScene(Fixture);
+	ASSERT_TRUE(Result) << Result.Message;
+	ASSERT_TRUE(Result.SaveResult && *Result.SaveResult);
+	FCookContext Cook(GetHostCookPlatform(), ECookTargetProfile::Game);
+	uint32 Count = 0;
+	for (const auto& Output : Result.Outputs)
+	{
+		if (!Output.Role.starts_with("Texture2D.")) continue;
+		++Count;
+		auto* Texture = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath));
+		ASSERT_TRUE(Texture);
+		EXPECT_TRUE(IsOneTimeModelImportedAsset(*Texture));
+		const auto* Data = Texture->GetAssetImportData();
+		ASSERT_TRUE(Data);
+		const auto* Receipt = Data->GetSourceData().FindByRole("source");
+		ASSERT_TRUE(Receipt);
+		EXPECT_TRUE(std::filesystem::path(Receipt->Hint).is_relative());
+		EXPECT_EQ(std::filesystem::path(Receipt->Hint).extension(), ".dds");
+		EXPECT_EQ(Texture->GetSource().GetIdentity(), Direct->Source.GetIdentity());
+		EXPECT_EQ(Texture->GetBuildSettings(), Direct->ResolveSettings({}, true));
+		ASSERT_TRUE(Cook.AddPackage(Texture->GetPackage()));
+	}
+	EXPECT_EQ(Count, 2u);
+	ASSERT_TRUE(Testing::PublishCookFixture(Cook, Testing::GetTestWorkDirectory() / "FbxDDSCook"));
+}
+
+TEST(FSceneImportTests, SharedDDSColorAndMaskRolesKeepSeparateTransfersAndFetches)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Fixture = InitializeFixture("DDSRoles");
+	const auto Path = std::filesystem::path(Fixture.Source).parent_path() / "roles.dds";
+	ASSERT_TRUE(Testing::WriteTextureDDS(Path, 29, 2, 2, 2, FByteBuffer(20, std::byte{255})));
+	const auto Prepared = PrepareTexture2DImport(Path.generic_string());
+	ASSERT_TRUE(Prepared);
+	std::array<FImportedSurfaceRole, 8> Roles;
+	for (uint32 I = 0; I < Roles.size(); ++I)
+		Roles[I].Value = GetMaterialSurfaceOutputDefault(FMaterialAttributeValues{}, MaterialParameters::PBRMaterialProperties.at(I));
+	for (uint32 I : {0u, 2u, 3u})
+	{
+		const auto Usage = I == 0 ? ETextureUsage::Color : ETextureUsage::DataMask;
+		const auto Settings = Prepared->ResolveSettings({.Usage = Usage}, false);
+		EXPECT_EQ(Settings.bSRGB, I == 0);
+		Roles[I].Sample = FImportedSurfaceSample{.ResourceIdentity = "external:roles.dds",
+			.Usage = Settings.Usage, .OutputIndex = static_cast<uint8>(I == 0 ? 1 : I == 2 ? 4 : 3)};
+	}
+	const auto Recipe = MakeImportedSurfaceRecipe(Roles);
+	std::vector<FMaterialParameterInfo> Parameters;
+	for (const auto& Owner : Recipe.Owners)
+		if (Owner.Kind == MaterialParameters::EMaterialBuiltinParameterKind::Texture)
+			Parameters.push_back(Owner.ParameterInfo);
+	ASSERT_EQ(Parameters.size(), 3u);
+	EXPECT_NE(Parameters[0], Parameters[1]);
+	EXPECT_EQ(Parameters[1], Parameters[2]);
+}
+
+TEST(FSceneImportTests, GltfDoesNotAdmitFbxDDSEncoding)
+{
+	using namespace Durin;
+	const auto Fixture = InitializeFixture("GltfDDS", "StaticModelMaterials/SharedImageUsage.gltf");
+	const auto Directory = std::filesystem::path(Fixture.Source).parent_path();
+	std::filesystem::copy_file(std::filesystem::path(DURIN_TEST_DATA_DIR) / "StaticModelMaterials/Triangle.bin",
+		Directory / "Triangle.bin");
+	std::ifstream Input(Fixture.Source);
+	std::string Source((std::istreambuf_iterator<char>(Input)), {});
+	Input.close();
+	const auto Position = Source.find("Red.png");
+	ASSERT_NE(Position, std::string::npos);
+	Source.replace(Position, 7, "Red.dds");
+	std::ofstream(Fixture.Source, std::ios::trunc) << Source;
+	ASSERT_TRUE(Testing::WriteTextureDDS(Directory / "Red.dds", 29, 2, 2, 2, FByteBuffer(20)));
+	const auto Result = ImportSceneForTest(Fixture.Source, Fixture.DestinationDirectory);
+	EXPECT_FALSE(Result);
+	EXPECT_TRUE(Result.ImportedPackages.empty());
 }
 
 TEST(FSceneImportTests, FbxSceneImportRejectsImplicitUpdates)

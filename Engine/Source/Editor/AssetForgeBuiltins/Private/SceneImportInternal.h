@@ -13,6 +13,8 @@
 
 namespace Durin::AssetForge::Builtins
 {
+	namespace Private { auto DiscoverFbxImages(const FSourceSnapshotEntry& Root, FDependencyRequestSink& Sink) -> bool; }
+
 	enum class ESceneOutputKind : uint8
 	{
 		StaticMesh, Material, MaterialInstance, Texture2D
@@ -67,7 +69,6 @@ namespace Durin::AssetForge::Builtins
 		FTexturePlatformData PlatformData;
 		FXxHash128 EncodedSourceHash;
 		std::string SourceFilename;
-		FByteBuffer GeneratedSourceBytes;
 		uint64 SourceFileSize = 0;
 	};
 	inline auto RecordOutputConflict(FAssetImportReport& Report, FImportOutputSummary& Output,

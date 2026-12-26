@@ -1,11 +1,50 @@
 #include "ImportedSceneInternal.h"
 
+#include "TextureDDSImport.h"
+#include "SceneImportInternal.h"
+#include "Misc/StringHelper.h"
+#include <assimp/Importer.hpp>
+
 #include <assimp/material.h>
 #include <assimp/scene.h>
 
 namespace Durin::AssetForge::Builtins::Private
 {
 	using namespace Durin;
+	static auto DiffuseTextureType(const aiMaterial& Material) -> aiTextureType
+	{
+		if (Material.GetTextureCount(aiTextureType_BASE_COLOR) == 1) return aiTextureType_BASE_COLOR;
+		if (Material.GetTextureCount(aiTextureType_DIFFUSE) == 1) return aiTextureType_DIFFUSE;
+		return aiTextureType_NONE;
+	}
+
+	auto DiscoverFbxImages(const FSourceSnapshotEntry& Root, FDependencyRequestSink& Sink) -> bool
+	{
+		const auto Bytes = Root.GetBytes();
+		Assimp::Importer Importer;
+		const auto* Scene = Importer.ReadFileFromMemory(Bytes.data(), Bytes.size(), 0, "fbx");
+		if (!Scene) return true; // Full translation owns malformed document diagnostics.
+		std::unordered_set<std::string> Paths;
+		for (uint32 Index = 0; Index < Scene->mNumMaterials; ++Index)
+		{
+			const auto* Material = Scene->mMaterials[Index];
+			if (!Material) continue;
+			const auto Type = DiffuseTextureType(*Material);
+			aiString Name;
+			if (Type == aiTextureType_NONE || Material->GetTexture(Type, 0, &Name) != aiReturn_SUCCESS) continue;
+			std::string Path = Name.C_Str();
+			std::ranges::replace(Path, '\\', '/');
+			if (Scene->GetEmbeddedTexture(Path.c_str())) continue;
+			std::filesystem::path Physical;
+			std::string Relative;
+			if (!ResolveDependencyPath(Root.Filename, Path, Physical, Relative)) return false;
+			if (!Paths.insert(Relative).second) continue;
+			if (!Sink.AddRelative("root", std::format("scene-dependency:{}", Index), Relative, false,
+				MaxImportedImageEncodedBytes)) return false;
+		}
+		return true;
+	}
+
 	auto ImportAssimpImage(
 		const aiScene& Scene,
 		const std::filesystem::path& RootPath,
@@ -90,7 +129,9 @@ namespace Durin::AssetForge::Builtins::Private
 			EncodingHint = NormalizedUri;
 			EncodedBytes = OwnedBytes;
 		}
-		if (!EncodingFromMimeOrPath({}, EncodingHint, Imported.Encoding))
+		if (StringUtils::FoldAscii(EncodingHint) == ".dds" || IsDDSFile(EncodingHint))
+			Imported.Encoding = EImportedImageEncoding::DDS;
+		else if (!EncodingFromMimeOrPath({}, EncodingHint, Imported.Encoding))
 		{
 			return FailImport(Result, ESceneImportDiagnosticCategory::UnsupportedEncoding,
 				TexturePath, "Material image encoding is unsupported.");
@@ -221,13 +262,9 @@ namespace Durin::AssetForge::Builtins::Private
 				Material.BaseColorFactor.a *= Opacity;
 			}
 
-			aiTextureType TextureType = aiTextureType_NONE;
-			if (SourceMaterial->GetTextureCount(aiTextureType_BASE_COLOR) == 1)
-				TextureType = aiTextureType_BASE_COLOR;
-			else if (SourceMaterial->GetTextureCount(aiTextureType_DIFFUSE) == 1)
-				TextureType = aiTextureType_DIFFUSE;
-			else if (SourceMaterial->GetTextureCount(aiTextureType_BASE_COLOR) > 1 ||
-				SourceMaterial->GetTextureCount(aiTextureType_DIFFUSE) > 1)
+			const auto TextureType = DiffuseTextureType(*SourceMaterial);
+			if (TextureType == aiTextureType_NONE && (SourceMaterial->GetTextureCount(aiTextureType_BASE_COLOR) > 1
+				|| SourceMaterial->GetTextureCount(aiTextureType_DIFFUSE) > 1))
 			{
 				if (!AddDiagnostic(Result.Scene, EImportDiagnosticSeverity::Warning,
 					ESceneImportDiagnosticCategory::UnsupportedMaterialProperty,

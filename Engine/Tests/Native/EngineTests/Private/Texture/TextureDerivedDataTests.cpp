@@ -976,12 +976,12 @@ TEST(FTexturePlatformSessionTests, SyncCompletionCarriesCancellationAndFailureDi
 	ASSERT_TRUE(Source.Init2D(Pixels->GetView(), 4));
 	auto Request = MakeTexture2DBuildRequest(Source);
 	ASSERT_TRUE(Request);
-	auto Definition = TexturePrivate::PrepareTexture2DDefinition(*Request);
-	ASSERT_TRUE(Definition);
+	auto Prepared = TexturePrivate::PrepareTexture2DBuild(*Request);
+	ASSERT_TRUE(Prepared);
 	DerivedData::FRequestOwner Owner; Owner.Cancel();
 	auto Session = std::make_shared<DerivedData::FBuildSession>(DerivedData::GetBuild().CreateSession("Fixture"));
 	std::optional<DerivedData::FBuildCompleteParams> CanceledResult;
-	Session->Build(*Definition, {}, {}, Owner, [&](auto Value) { CanceledResult = std::move(Value); });
+	Session->Build(Prepared->Definition, {}, {}, Owner, [&](auto Value) { CanceledResult = std::move(Value); });
 	Owner.Wait();
 	ASSERT_TRUE(CanceledResult);
 	const auto& Canceled = *CanceledResult;
@@ -991,7 +991,7 @@ TEST(FTexturePlatformSessionTests, SyncCompletionCarriesCancellationAndFailureDi
 	EXPECT_TRUE(Canceled.Output.GetValues().empty());
 	Durin::DerivedData::FBuildPolicy OptionsPolicy = DerivedData::EBuildPolicy::Build | DerivedData::EBuildPolicy::CacheStore;
 	// No resolver is supplied for a definition requiring source inputs.
-	auto Failed = TexturePrivate::Build(*Definition, {}, OptionsPolicy);
+	auto Failed = TexturePrivate::Build(Prepared->Definition, {}, OptionsPolicy);
 	EXPECT_EQ(Failed.Ddc.Status, DerivedData::EStatus::Error);
 	EXPECT_TRUE(Failed.Ddc.Output.IsValid());
 	EXPECT_FALSE((Failed.Ddc.Output.GetLogs().empty() ? std::string_view{} : std::string_view(Failed.Ddc.Output.GetLogs().front().Text)).empty());

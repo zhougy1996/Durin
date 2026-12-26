@@ -68,6 +68,7 @@
 #include "Shader/IShaderBuildModule.h"
 #include "Shader/Shader.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
+#include "AssetForge/Builtins/Texture2DFactory.h"
 #include "Texture/Texture2DRenderResource.h"
 #include "TexturePlatformDataTestFixtures.h"
 
@@ -324,6 +325,38 @@ TEST_F(FTextureCookTests, DDSFacesAndDepthSurviveReimportColdReloadCookAndSampli
 	const auto CookRoot = std::filesystem::absolute(Root / "Cook");
 	const auto Cache = Root / "Cache";
 	FScopedDerivedDataCacheRoot ScopedCache(Cache);
+	FPackagePath BlockPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/DDSCook/Blocks", BlockPath));
+	const auto BlockFile = Root / "Blocks.dds";
+	FByteBuffer Blocks(24);
+	Blocks[2] = std::byte{17};
+	ASSERT_TRUE(Testing::WriteTextureDDS(BlockFile, 71, 4, 4, 3, Blocks));
+	TStrongObjectPtr<DTexture2DFactory> BlockFactory(NewObject<DTexture2DFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
+	BlockFactory->SetPreserveDDSBlocks(true);
+	auto* BlockTexture = Cast<DTexture2D>(Testing::ImportFactoryAssetForTest(BlockPath, DTexture2D::StaticClass(),
+		BlockFile.generic_string(), BlockFactory.Get()));
+	ASSERT_TRUE(BlockTexture && BlockTexture->FinishCachePlatformData());
+	const auto Identity = BlockTexture->GetSource().GetIdentity();
+	Blocks[2] = std::byte{32};
+	Blocks[18] = std::byte{9};
+	ASSERT_TRUE(Testing::WriteTextureDDS(BlockFile, 71, 4, 4, 3, Blocks));
+	ASSERT_TRUE(ReimportTexture2D(*BlockTexture));
+	EXPECT_EQ(Identity, BlockTexture->GetSource().GetIdentity());
+	ASSERT_TRUE(SavePackageDetailed(BlockTexture->GetPackage()));
+	ASSERT_TRUE(UnloadPackage(BlockPath));
+	ASSERT_TRUE(std::filesystem::remove(BlockFile));
+	Testing::RemoveTestWorkDirectory(Cache / "records" / "v5" / "Texture2D");
+	BlockTexture = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(BlockPath));
+	ASSERT_TRUE(BlockTexture && BlockTexture->FinishCachePlatformData());
+	auto CheckBlocks = [&](DTexture2D& Texture) {
+		const auto* Data = Texture.GetPlatformData();
+		ASSERT_TRUE(Data);
+		ASSERT_EQ(Data->Mips.size(), 3u);
+		for (uint32 I = 0; I < 3; ++I)
+			EXPECT_TRUE(std::ranges::equal(Data->Mips[I].Pixels.GetBytes(), FByteView(Blocks).subspan(I * 8, 8)));
+	};
+	EXPECT_EQ(BlockTexture->GetSource().GetRetainedDDSSize(), 172u);
+	CheckBlocks(*BlockTexture);
 	FPackagePath CubePath, VolumePath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/DDSCook/Cube", CubePath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/DDSCook/Volume", VolumePath));
@@ -386,12 +419,14 @@ TEST_F(FTextureCookTests, DDSFacesAndDepthSurviveReimportColdReloadCookAndSampli
 	EXPECT_TRUE(VolumeFactory->GetReimportCapabilities(*Volume).bCanReimport);
 	{
 		FCookContext Cook(GetHostCookPlatform(), ECookTargetProfile::Game);
+		ASSERT_TRUE(Cook.AddPackage(BlockTexture->GetPackage()));
 		ASSERT_TRUE(Cook.AddPackage(Cube->GetPackage()));
 		ASSERT_TRUE(Cook.AddPackage(Volume->GetPackage()));
 		ASSERT_TRUE(Testing::PublishCookFixture(Cook, CookRoot));
 	}
 	ASSERT_TRUE(UnloadPackage(CubePath));
 	ASSERT_TRUE(UnloadPackage(VolumePath));
+	ASSERT_TRUE(UnloadPackage(BlockPath));
 	Testing::RemoveTestWorkDirectory(Cache);
 	FModuleManager::Get().LoadModule("RenderCore");
 	std::optional<Testing::FScopedRenderingEnvironment> Rendering(std::in_place);
@@ -413,6 +448,10 @@ TEST_F(FTextureCookTests, DDSFacesAndDepthSurviveReimportColdReloadCookAndSampli
 	ASSERT_TRUE(Cube->FinishCachePlatformData() && Volume->FinishCachePlatformData());
 	FlushRenderingCommands();
 	ASSERT_TRUE(Cube->GetResource() && Volume->GetResource());
+	BlockTexture = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(BlockPath));
+	ASSERT_TRUE(BlockTexture && BlockTexture->FinishCachePlatformData());
+	EXPECT_EQ(BlockTexture->GetSource().GetRetainedDDSSize(), 0u);
+	CheckBlocks(*BlockTexture);
 	EXPECT_FALSE(Cube->GetSource().IsValid() || Volume->GetSource().IsValid());
 	EnqueueRenderCommand("SampleDDS", [C = Cube->GetResource()->GetTextureRHI_GameThread(),
 		V = Volume->GetResource()->GetTextureRHI_GameThread(), &Compiled](FRHICommandListImmediate& Commands) {
@@ -420,6 +459,7 @@ TEST_F(FTextureCookTests, DDSFacesAndDepthSurviveReimportColdReloadCookAndSampli
 		Commands.GetExecutor().SubmitEndFrame();
 	});
 	FlushRenderingCommands();
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(BlockPath));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(CubePath));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(VolumePath));
 	FlushRenderingCommands();

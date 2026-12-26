@@ -9,9 +9,64 @@ Completed:
 
 ## Current Status
 
-Stages 0 through 5 complete. Next is Stage 6 for headless FBX references.
-All three texture families use decoded source. UI changes and original BC
-block reuse remain outside this milestone.
+Stages 0 through 7 complete. Stage 8 remains open for native macOS Metal
+qualification. No UI change or new UI dependency. Windows receipts below
+use Win64-Debug-DurinEditor with Vulkan under `Build/.agent-state/logs/`.
+
+Import simplification on `2a4d6bb05` plus this change
+
+- `20261226-192251-176582-64932-ctest.log` passed seven targets including
+  DerivedDataTextureQualificationTests. The retained input probe measured
+  one attachment read per build on both hits and misses. Later changes
+  touched only editor import code outside this qualification target.
+- `20261226-192444-096286-16848-ctest.log` passed TextureTests, SceneImportTests,
+  SceneImportVulkanTests, TextureCookIntegrationTests, TextureImportWorkflowTests,
+  EditorAssetWorkflowTests, AssetImportTests and EditorOperationTests after
+  removing redundant embedded file copies and sharing DDS transfer policy.
+  Two unrelated symlink deletion cases skipped as below. Cache key formats
+  and cooked payloads are unchanged.
+
+Initial Stage 6 and 7 implementation on `dcd746934` through `2a4d6bb05`
+
+- `20261226-190911-124851-64236-ctest.log` passed 13 targets. The unchanged
+  ImageCodecTests, RHITransferValidationTests, TextureCompressionQualificationTests,
+  DerivedDataTextureQualificationTests and VulkanRHIIntegrationTests results
+  cover the final Core, Engine, compressor and Vulkan inputs.
+- `20261226-191214-239113-64584-ctest.log` passed all eight affected targets
+  after the final factory policy and normalized role test changes. These were
+  SceneImportTests, AssetImportTests, TextureTests, TextureImportWorkflowTests,
+  TextureCookIntegrationTests, SceneImportVulkanTests, EditorAssetWorkflowTests
+  and EditorOperationTests. Two unrelated asset deletion cases skipped because
+  the Windows account lacks symlink privileges. No DDS case skipped.
+- `20261226-191311-622940-36828-cmake.log` built all non-test targets including
+  Sandbox after the shared reflected source layout change.
+- `StaticModelMaterials/DDS.fbx` uses two diffuse references to one external
+  texture and one embedded texture. Missing and malformed siblings publish
+  nothing. The two valid texture outputs match direct import, preserve relative
+  hints and cook. Normalized color and mask fetches remain distinct. The
+  glTF negative fixture rejects the same DDS extension.
+- The version 1 attachment lives on the editor-only Texture2D source snapshot
+  so replacement, detached builds and reimport move both representations
+  together. The reflected list contains zero or one entry because empty bulk
+  values have no valid package instance ID. No change to the decoded identity
+  scheme or TXPL. The attachment costs the original block bytes plus the
+  128 or 148 byte layout header, version, binding and package metadata.
+  The 4x4 BC1 fixture adds 172 bulk bytes. The cold reload and cooked comparison
+  checks every mip after deleting the DDS. Observed encoder calls were zero
+  on reuse. Distinct encodings of identical pixels, fallback cache sharing,
+  malformed attachments and unsupported profiles have regression tests.
+- `20261226-191002-DDS-memory.log` records the isolated
+  `FDerivedDataTextureQualificationTests.BoundedDDSWorkingSet` case. The 2048²
+  BC1 chain has 12 mips, 2,796,364 bytes shared by capture and retention,
+  22,369,620 decoded bytes, 191 stored canonical bytes and 2,796,216 bytes
+  of output views. Reuse allocates no encoder scratch. The Windows process
+  peak commit of 187,932,672 bytes bounds all live allocations including
+  decoder and compression scratch, runtime and test overhead for this case.
+  It is not an allocator-only measurement. Layout-only probes straddle both
+  512 MiB limits. Compilation and cook estimates include retained storage.
+- Run `MetalRHIHeadlessTests` on a macOS host with BC support. The extended
+  BC3 block-row and mip-tail tests and R16 UNORM transfer test have not been
+  built or run on Windows. Verify native sampling and transfer before closure.
 
 Stage 5 validated on Win64-Debug-DurinEditor against `d3409dd50` plus this
 stage's changes. Local receipts under `Build/.agent-state/logs/`
@@ -484,14 +539,14 @@ Depends on Stage 4. Share source translation while retaining shape policy.
 
 Depends on Stage 4. Can proceed independently of Stage 5.
 
-- [ ] Admit supported external and compressed embedded 2D DDS in the Assimp
+- [x] Admit supported external and compressed embedded 2D DDS in the Assimp
   adapter, encoding validation, source capture, output planning and detached
   build. Keep path containment, byte limits and cancellation. Retain glTF
   MIME rules. Reject unsupported derivations before staging any packages.
-- [ ] Share effective settings with direct import. Deduplicate identical
+- [x] Share effective settings with direct import. Deduplicate identical
   source and usage combinations while separating transfer, sampler and
   derivation variants. Preserve one-time scene import semantics.
-- [ ] Exit with a small synthetic FBX referencing shared diffuse DDS,
+- [x] Exit with a small synthetic FBX referencing shared diffuse DDS,
   embedded DDS and a missing or malformed sibling. Verify output counts,
   relative references, matching direct-import results, cook and atomic
   failure. Exercise conflicting roles through normalized scene tests without
@@ -502,22 +557,22 @@ Depends on Stage 4. Can proceed independently of Stage 5.
 Depends on Stages 4 and 5. Limit initial reuse to 2D. Keep decoded source
 authoritative for editing and portable rebuilds.
 
-- [ ] Add explicit opt-in preservation of a validated immutable block stream
+- [x] Add explicit opt-in preservation of a validated immutable block stream
   and layout alongside decoded source in editor packages. Version the reader
   and writer. Old packages default to decoded builds. Bind retained bytes to
   source identity and invalidate them on edits or replacement. Verify
   integrity before use and exclude retained data from cooked packages.
-- [ ] Have one pure eligibility check require a complete chain, exact target
+- [x] Have one pure eligibility check require a complete chain, exact target
   format, transfer, channel and alpha semantics, supported profile and no
   required filtering, coverage changes, swizzle or other pixel transform.
   Resolve eligibility before key creation. A valid mismatch selects the
   standard recipe with an observable reason. Corrupt retained data fails
   validation. Never read the original file to recover missing bytes.
-- [ ] Key reuse by mode, block digest, layout, profile and algorithm version
+- [x] Key reuse by mode, block digest, layout, profile and algorithm version
   in addition to the effective recipe identity. Two streams decoding to the
   same pixels may produce different output bytes. Keep decoded-only keys
   independent of retained bytes. Validate reused output like encoded output.
-- [ ] Exit with byte-exact mip comparisons after cache eviction, save/reload
+- [x] Exit with byte-exact mip comparisons after cache eviction, save/reload
   and cook. Demonstrate zero encoder calls on reuse, deterministic fallback
   on every disqualifier, no alias across distinct streams, invalidation on
   reimport and rejection of tampered side data. Report storage overhead.
@@ -526,7 +581,7 @@ authoritative for editing and portable rebuilds.
 
 Depends on Stages 5 through 7. Close only with reproducible evidence.
 
-- [ ] Exercise the full matrix with tiny generated files and bounded stress
+- [x] Exercise the full matrix with tiny generated files and bounded stress
   inputs. Test just below and above the 512 MiB stored and decoded source
   limits using layout tests before large allocations. Account for retained
   blocks, captured bytes, scratch and output separately. Measure peak live
@@ -535,7 +590,7 @@ Depends on Stages 5 through 7. Close only with reproducible evidence.
 - [ ] Run headless regressions for existing texture families and scene formats,
   editor-free cooked loading, supported backend uploads and unsupported
   profile diagnostics. Verify no UI dependencies were introduced.
-- [ ] Publish implemented contracts in [Core](../Runtime/Core/ImageCodec.md),
+- [x] Publish implemented contracts in [Core](../Runtime/Core/ImageCodec.md),
   [textures](../Runtime/Assets/Families/TextureSystem.md),
   [cubes](../Runtime/Assets/Families/CubeTextures.md),
   [volumes](../Runtime/Assets/Families/VolumeTextures.md) and

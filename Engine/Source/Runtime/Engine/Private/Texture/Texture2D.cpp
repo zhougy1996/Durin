@@ -167,7 +167,7 @@ namespace Durin
 
 	auto DTexture2D::PrepareCookedPlatformData(FCookedPlatformData& Preparation) const -> void
 	{
-		if (!Preparation.ReserveWorkingSet(std::max<uint64>(1, TexturePrivate::GetTexture2DBuildInputSize(GetSource()) * 4))) return;
+		if (!Preparation.ReserveWorkingSet(std::max<uint64>(1, TexturePrivate::GetTexture2DBuildInputSize(GetSource()) * 4 + GetSource().GetRetainedDDSSize()))) return;
 		FTexture2DBuildRequest Request{.Source = GetSource().CopyTornOff(), .Settings = GetBuildSettings(),
 			.TargetPlatform = Preparation.GetTargetPlatform(), .TargetProfile = Preparation.GetTargetProfile()};
 		TexturePrivate::StartTextureCook(Preparation, [Request = std::move(Request)](const FAssetBuildTaskContext& Control)

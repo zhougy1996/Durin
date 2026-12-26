@@ -5,6 +5,7 @@
 #include "Texture/TextureDerivedData.h"
 #include "TextureDerivedDataKey.h"
 #include "Texture2DSharedOutput.h"
+#include "Image/DDSFile.h"
 #include "Texture2DSourceFormats.h"
 
 namespace Durin::TexturePrivate
@@ -51,9 +52,9 @@ namespace Durin::TexturePrivate
 		class FTexture2DResolver final : public IBuildInputResolver
 		{
 		public:
-			explicit FTexture2DResolver(const FTextureSource& Source)
+			FTexture2DResolver(const FTextureSource& Source, FSharedByteBuffer RetainedDDS)
 				: Source(Source.CopyTornOff()), Reference(MakeTextureSourceInputReference(
-					Source.GetIdentity(), ETextureSourceKind::Texture2D, GetInputFormat(Source))) {}
+					Source.GetIdentity(), ETextureSourceKind::Texture2D, GetInputFormat(Source))), RetainedDDS(std::move(RetainedDDS)) {}
 			auto ResolveInputMeta(const FBuildDefinition& Definition, IRequestOwner& Owner, FOnBuildInputMetaResolved&& OnResolved) const -> void override
 			{
 				const auto Sources = Definition.GetSources();
@@ -70,6 +71,12 @@ namespace Durin::TexturePrivate
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
 				if (Inputs.size() != 1 || Inputs[0] != Reference)
 					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
+				if (!RetainedDDS.IsEmpty())
+				{
+					FBuildInput Result{.Identity = Inputs[0]};
+					Result.Values.push_back({"DDS", RetainedDDS});
+					return OnResolved({std::vector<FBuildInput>{std::move(Result)}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
+				}
 				// GetMipData verifies the decoded payload hash against captured semantic metadata.
 				const auto Mips = Source.GetMipData();
 				if (!Mips.IsValid()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
@@ -100,7 +107,34 @@ namespace Durin::TexturePrivate
 		private:
 			FTextureSource Source;
 			FBuildInputReference Reference;
+			FSharedByteBuffer RetainedDDS;
 		};
+
+		auto ReadRetainedProduct(const FBuildContext& Context, const FBuildInput& Source, uint64 Version)
+			-> std::expected<FTexturePlatformData, std::string>
+		{
+			const auto* Low = Context.FindConstant<uint64>("DDSLow");
+			const auto* High = Context.FindConstant<uint64>("DDSHigh");
+			const auto* Stable = Context.FindConstant<uint64>("DDSFormat");
+			FTexturePlatformData Product;
+			if (Version != 1 || !Low || !High || !Stable || *Stable > UINT32_MAX
+				|| !FromTexture2DStableFormat(uint32(*Stable), Product.PixelFormat)
+				|| Source.Values.size() != 1 || Source.Values.front().Name != "DDS")
+				return std::unexpected("Invalid retained DDS recipe.");
+			const auto& Bytes = Source.Values.front().Data;
+			if (FXxHash128::HashBuffer(Bytes.GetBytes()) != FXxHash128{.HashLow = *Low, .HashHigh = *High})
+				return std::unexpected("Retained DDS build input changed.");
+			auto File = Image::FDDSFile::Open(Bytes);
+			if (!File) return std::unexpected(File.error().ToString());
+			for (uint32 Index = 0; Index < File->GetInfo().MipCount; ++Index)
+			{
+				const auto Mip = File->GetMip(0, 0, Index);
+				if (!Mip || Mip->FileRowPitch > UINT32_MAX) return std::unexpected("Invalid DDS mip.");
+				Product.Mips.push_back({Bytes.MakeView(Mip->FileOffset, Mip->FileSlicePitch),
+					Mip->Extent.Width, Mip->Extent.Height, uint32(Mip->FileRowPitch)});
+			}
+			return Product;
+		}
 
 		class FTexture2DFunction final : public IBuildFunction
 		{
@@ -122,6 +156,17 @@ namespace Durin::TexturePrivate
 				const auto Format = Source ? ReadInputFormat(Source->Identity) : Image::ERawImageFormat::Invalid;
 				if (Format == Image::ERawImageFormat::Invalid)
 					return Fail("Texture2D input representation is invalid.");
+				auto Publish = [&](const FTexturePlatformData& Product) {
+					if (Context.IsCanceled()) return;
+					if (auto Error = WriteTexture2DSharedOutput(Context, Product, Input->TargetPlatform,
+						Input->TargetProfile); !Error.empty()) Context.FailExecution(std::move(Error));
+				};
+				if (const auto* Version = Context.FindConstant<uint64>("DDSVersion"))
+				{
+					auto Product = ReadRetainedProduct(Context, *Source, *Version);
+					if (!Product) return Fail(std::move(Product.error()));
+					return Publish(*Product);
+				}
 				FBinaryReader Reader(Source->Metadata.GetBytes(), {.MaximumTotalBytes = 4 + MaximumTextureMipCount * 12});
 				uint32 Count = 0;
 				if (!Reader.ReadU32(Count) || !Count || Count > MaximumTextureMipCount || Source->Values.size() != Count) return Fail("Texture2D input mip count is invalid.");
@@ -148,16 +193,14 @@ namespace Durin::TexturePrivate
 				auto Built = Module->BuildTexture2D(*Input);
 				if (Context.IsCanceled()) return;
 				if (!Built) return Context.FailExecution(std::move(Built.error()));
-				if (auto Error = WriteTexture2DSharedOutput(Context, *Built,
-					Input->TargetPlatform, Input->TargetProfile); !Error.empty())
-					Context.FailExecution(std::move(Error));
+				Publish(*Built);
 			}
 		};
 	}
 	auto MakeTexture2DBuildFunction() -> std::shared_ptr<const IBuildFunction>
 	{ return std::make_shared<FTexture2DFunction>(); }
-	auto MakeTexture2DInputResolver(const FTextureSource& Source) -> std::shared_ptr<const IBuildInputResolver>
-	{ return std::make_shared<FTexture2DResolver>(Source); }
+	auto MakeTexture2DInputResolver(const FTextureSource& Source, FSharedByteBuffer RetainedDDS) -> std::shared_ptr<const IBuildInputResolver>
+	{ return std::make_shared<FTexture2DResolver>(Source, std::move(RetainedDDS)); }
 	auto MakeTexture2DSessionDefinition(const FTexture2DBuildKeyInput& Input)
 		-> std::expected<FBuildDefinition, FBuildDefinitionError>
 	{
@@ -168,6 +211,9 @@ namespace Durin::TexturePrivate
 			.AddConstant("MaximumResolution", uint64(Input.MaximumResolution)).AddConstant("AlphaThreshold", Input.AlphaCoverageThreshold)
 			.AddConstant("TargetPlatform", uint64(Input.TargetPlatform)).AddConstant("TargetProfile", uint64(Input.TargetProfile))
 			.AddInput("Source", "CapturedSource");
+		if (!Input.RetainedDigest.IsZero())
+			Builder.AddConstant("DDSVersion", uint64(1)).AddConstant("DDSFormat", uint64(Input.RetainedFormat))
+				.AddConstant("DDSLow", Input.RetainedDigest.HashLow).AddConstant("DDSHigh", Input.RetainedDigest.HashHigh);
 		return std::move(Builder).Build();
 	}
 }

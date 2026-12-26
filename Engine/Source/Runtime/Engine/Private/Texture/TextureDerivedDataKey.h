@@ -40,6 +40,8 @@ namespace Durin
 		uint64 BuilderVersion = 0;
 		ECookTargetPlatform TargetPlatform = ECookTargetPlatform::Invalid;
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Invalid;
+		FXxHash128 RetainedDigest{};
+		uint32 RetainedFormat = 0;
 		// Optionally reports the first invalid field; success clears the supplied failure.
 		ENGINE_API auto IsValid(FArchiveFailure* OutFailure = nullptr) const -> bool;
 	};

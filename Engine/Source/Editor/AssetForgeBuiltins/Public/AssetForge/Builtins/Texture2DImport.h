@@ -15,8 +15,6 @@
 namespace Durin::AssetForge::Builtins
 {
 
-	enum class ETexture2DReplacementPolicy : uint8 { CommitSource, BuildBeforeCommit };
-
 	// Detached source capture. Safe to prepare on a worker; no object or mount access.
 	struct FPreparedTexture2DImport
 	{
@@ -25,14 +23,13 @@ namespace Durin::AssetForge::Builtins
 		FXxHash128 ContentHash{};
 		uint64 ByteCount = 0;
 		FTexture2DImportSettings InferredSettings;
-		// Typed inputs default to inferred usage and derive transfer from source metadata.
-		bool bUseSourceDefaults = false;
-		ETexture2DReplacementPolicy Replacement = ETexture2DReplacementPolicy::CommitSource;
+		// DDS uses typed source defaults and builds replacements before commit.
+		bool bDDS = false;
 
 		ASSETFORGEBUILTINS_API auto ResolveSettings(const FTexture2DImportSettings& Settings,
 			std::optional<bool> AutoDetect) const -> FTexture2DBuildSettings;
 	};
-	[[nodiscard]] ASSETFORGEBUILTINS_API auto PrepareTexture2DImport(std::string_view Filename)
+	[[nodiscard]] ASSETFORGEBUILTINS_API auto PrepareTexture2DImport(std::string_view Filename, bool PreserveBlocks = false)
 		-> std::expected<FPreparedTexture2DImport, std::string>;
 
 	// Conservative first-import defaults from the filename's final semantic token,

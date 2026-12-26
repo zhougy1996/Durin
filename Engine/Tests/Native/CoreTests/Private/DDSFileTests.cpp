@@ -43,6 +43,20 @@ namespace Durin::Image
 		}
 	}
 
+	TEST(FDDSFileTests, SourceBudgetBoundariesDoNotAllocatePayloads)
+	{
+		constexpr uint64 Limit = 512ull << 20;
+		for (uint32 Height : {8191u, 8192u, 8193u})
+		{
+			const auto Info = FDDSFile::Inspect(Header(16384, Height, 28));
+			ASSERT_TRUE(Info);
+			EXPECT_EQ(Info->FileBytes <= Limit, Height < 8192);
+			const auto Layout = GetTightImageLayout({1, 4}, Info->Extent, 0);
+			EXPECT_EQ(Layout.EndOffset <= Limit, Height <= 8192);
+			EXPECT_EQ(Layout.EndOffset + 148, Info->FileBytes);
+		}
+	}
+
 	TEST(DDSFileTests, LegacyFourCCAndExactPayload)
 	{
 		struct FCase { const char* Tag; EDDSFormat Format; uint32 Size; };

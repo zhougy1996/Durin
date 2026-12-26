@@ -3318,6 +3318,41 @@ TEST(FTextureSourceTests, ShippedTextureAndMeshSourcesRoundTripThroughSavedPacka
 	}
 }
 
+TEST(FTexture2DBuildModuleTests, RetainedDDSStorageAndFormatMatrix)
+{
+	using namespace Durin;
+	EXPECT_TRUE(FitsTextureSourceStorage(MaximumTextureSourceBytes - 25, 24));
+	EXPECT_TRUE(FitsTextureSourceStorage(MaximumTextureSourceBytes - 24, 24));
+	EXPECT_FALSE(FitsTextureSourceStorage(MaximumTextureSourceBytes - 23, 24));
+	EXPECT_FALSE(FitsTextureSourceStorage(1, UINT64_MAX));
+	InitializeTextureImportMount();
+	FScopedDerivedDataCacheRoot CacheRoot(Testing::GetTestWorkDirectory() / "RetainedMatrixCache");
+	for (const uint32 DXGI : {71u, 72u, 77u, 78u, 83u, 98u})
+	{
+		SCOPED_TRACE(DXGI);
+		const uint32 Stride = DXGI <= 72 ? 8 : 16;
+		FByteBuffer Blocks(Stride * 3);
+		for (uint32 I = 0; I < 3; ++I)
+		{
+			if (DXGI == 98) Blocks[Stride * I] = std::byte{0x40};
+			Blocks[Stride * I + 2] = std::byte{static_cast<uint8>(I + 1)};
+		}
+		auto Source = FTextureSource::FromDDS2D(FSharedByteBuffer::Take(
+			Testing::MakeTextureDDS(DXGI, 4, 4, 3, Blocks)), true);
+		ASSERT_TRUE(Source) << Source.error();
+		const auto Usage = DXGI == 83 ? ETextureUsage::Normal : DXGI == 98 ? ETextureUsage::DataMask : ETextureUsage::Color;
+		auto Request = MakeTexture2DBuildRequest(*Source, {.Usage = Usage, .bSRGB = DXGI == 72 || DXGI == 78});
+		ASSERT_TRUE(Request);
+		auto Product = BuildTexture2DPlatformData(*Request);
+		ASSERT_TRUE(Product) << FormatTexture2DBuildError(Product.error());
+		ASSERT_EQ(Product->Mips.size(), 3u);
+		for (uint32 I = 0; I < 3; ++I)
+			EXPECT_TRUE(std::ranges::equal(Product->Mips[I].Pixels.GetBytes(), FByteView(Blocks).subspan(Stride * I, Stride)));
+		Request->TargetProfile = ECookTargetProfile::Invalid;
+		EXPECT_FALSE(BuildTexture2DPlatformData(*Request));
+	}
+}
+
 TEST(FTexture2DBuildModuleTests, DDSInputsPreservePrecisionAndExplicitVectorIntent)
 {
 	using namespace Durin;

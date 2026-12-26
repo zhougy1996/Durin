@@ -44,7 +44,7 @@ namespace Durin::AssetForge::Builtins
 				.Hint = std::move(Hint.Hint), .HintBase = Hint.Base,
 				.ContentHashLow = Input.ContentHash.HashLow, .ContentHashHigh = Input.ContentHash.HashHigh,
 				.ByteCount = Input.ByteCount});
-			if (bReplacing && Input.Replacement == ETexture2DReplacementPolicy::BuildBeforeCommit)
+			if (bReplacing && Input.bDDS)
 				return Texture.ReplaceImportedSource(Input.Source, Settings, std::move(State));
 
 			// New assets and raster reimports commit authored data independently of derived data.
@@ -77,7 +77,7 @@ namespace Durin::AssetForge::Builtins
 				if (!Path) return ReimportFailure(FormatSourceHintError(Path.error()));
 				Filename = Path->generic_string();
 			}
-			auto Input = PrepareTexture2DImport(Filename);
+			auto Input = PrepareTexture2DImport(Filename, Texture.GetSource().GetRetainedDDSSize() != 0);
 			if (Task.ShouldCancel()) return {EReimportResult::Canceled};
 			if (!Input) return ReimportFailure(std::move(Input.error()));
 			if (SelectedFile)
@@ -99,7 +99,7 @@ namespace Durin::AssetForge::Builtins
 		: Super(ObjectInitializer)
 	{
 		SupportedClass = DTexture2D::StaticClass();
-		for (const auto& Format : Texture2DFileFormats) Formats.emplace_back(Format.Extension);
+		for (const auto& Format : Texture2DFileFormats) Formats.emplace_back(Format);
 	}
 
 	auto DTexture2DFactory::MatchesSourceHeader(std::string_view Extension, FByteView Header) const -> std::expected<bool, std::string>
@@ -114,8 +114,14 @@ namespace Durin::AssetForge::Builtins
 		if (!Super::ConfigureImportTask(Task, nullptr, Warn, Restore)) return false;
 		if (Existing && !Task.bReplaceExistingSettings)
 		{
-			Restore = [this, Settings = Settings, AutoDetect = bAutoDetectSettings] { this->Settings = Settings; bAutoDetectSettings = AutoDetect; };
-			Settings = Cast<DTexture2D>(Existing)->GetBuildSettings();
+			Restore = [this, Previous = Settings, AutoDetect = bAutoDetectSettings, Preserve = bPreserveBlocks] {
+				Settings = Previous;
+				bAutoDetectSettings = AutoDetect;
+				bPreserveBlocks = Preserve;
+			};
+			const auto* Texture = Cast<DTexture2D>(Existing);
+			Settings = Texture->GetBuildSettings();
+			bPreserveBlocks = Texture->GetSource().GetRetainedDDSSize() != 0;
 			bAutoDetectSettings = false;
 		}
 		return true;
@@ -159,7 +165,7 @@ namespace Durin::AssetForge::Builtins
 		if (Canceled()) return nullptr;
 		if (!Prepared)
 		{
-			auto Preparation = PrepareTexture2DImport(Filename);
+			auto Preparation = PrepareTexture2DImport(Filename, bPreserveBlocks);
 			if (Canceled()) return nullptr;
 			if (!Preparation) return RejectImport(std::move(Preparation.error()));
 			Captured = std::move(*Preparation);

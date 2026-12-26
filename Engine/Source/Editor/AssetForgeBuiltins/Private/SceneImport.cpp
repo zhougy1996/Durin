@@ -13,7 +13,7 @@
 #include "Misc/Paths.h"
 #include "Misc/StringHelper.h"
 #include "SceneImportInternal.h"
-#include "AssetForge/Builtins/Texture2DImport.h"
+#include "Texture2DPreparation.h"
 #include "StaticMeshImportAdapter.h"
 #include "StaticMesh/StaticMeshBuild.h"
 #include "Texture/Texture2D.h"
@@ -521,6 +521,11 @@ namespace Durin::AssetForge::Builtins
 				const FVector3f& DerivationColorScale = FVector3f(1.0f)) -> bool {
 				if (Binding.ImageIndex >= ProjectedScene->Images.size()) return false;
 				const FImportedImage& Image = ProjectedScene->Images[Binding.ImageIndex];
+				if (Image.Encoding == EImportedImageEncoding::DDS && Derivation != ESceneTextureDerivation::None)
+				{
+					OutError = "Derived scene textures are unsupported for DDS image " + Image.SuggestedName;
+					return false;
+				}
 				const auto& Sampler = Binding.Sampler;
 				using F = EImportedSamplerFilter;
 				const bool Point = Sampler.MinFilter == F::Nearest || Sampler.MinFilter == F::NearestMipmapNearest
@@ -692,33 +697,20 @@ namespace Durin::AssetForge::Builtins
 
 	namespace
 	{
-		auto FindSnapshotImageBytes(
-			const FSourceSnapshot& Snapshot,
-			const FImportedSceneData& Scene,
-			const FImportedImage& Image,
-			FByteView& OutBytes,
-			std::string& OutFilename) -> bool
+		auto FindSnapshotImageBytes(const FSourceSnapshot& Snapshot,
+			const std::shared_ptr<const FImportedSceneData>& Scene, const FImportedImage& Image,
+			std::string& OutFilename) -> FSharedByteBuffer
 		{
 			if (!Image.EmbeddedEncodedBytes.empty())
-			{
-				OutBytes = Image.EmbeddedEncodedBytes;
-				const FSourceSnapshotEntry* Root = Snapshot.FindSource("root");
-				if (!Root) return false;
-				OutFilename = Root->Filename;
-				return true;
-			}
-			if (!Image.ExternalDependencyIndex
-				|| *Image.ExternalDependencyIndex >= Scene.Dependencies.size()) return false;
-			const std::string& Dependency =
-				Scene.Dependencies[*Image.ExternalDependencyIndex].SourcePath;
-			const auto Source = std::ranges::find_if(
-				Snapshot.GetSources(), [&](const FSourceSnapshotEntry& Entry) {
-					return Entry.Filename == Dependency;
-				});
-			if (Source == Snapshot.GetSources().end()) return false;
-			OutBytes = Source->GetBytes();
+				return FSharedByteBuffer::Share(std::shared_ptr<const FByteBuffer>(Scene, &Image.EmbeddedEncodedBytes));
+			if (!Image.ExternalDependencyIndex || *Image.ExternalDependencyIndex >= Scene->Dependencies.size())
+				return {};
+			const auto& Dependency = Scene->Dependencies[*Image.ExternalDependencyIndex].SourcePath;
+			const auto Sources = Snapshot.GetSources();
+			const auto Source = std::ranges::find(Sources, Dependency, &FSourceSnapshotEntry::Filename);
+			if (Source == Sources.end()) return {};
 			OutFilename = Source->Filename;
-			return true;
+			return FSharedByteBuffer::Share(Source->Bytes);
 		}
 
 		auto EmbeddedImageExtension(EImportedImageEncoding Encoding)
@@ -730,25 +722,9 @@ namespace Durin::AssetForge::Builtins
 			case EImportedImageEncoding::Jpeg: return ".jpg";
 			case EImportedImageEncoding::Bmp: return ".bmp";
 			case EImportedImageEncoding::Tga: return ".tga";
+			case EImportedImageEncoding::DDS: return ".dds";
 			}
 			return ".image";
-		}
-
-		auto MakeEmbeddedImageSourcePath(
-			std::string_view RootSource,
-			const FImportedImage& Image,
-			std::string_view TextureIdentity,
-			FByteView Bytes) -> std::string
-		{
-			const std::filesystem::path RootPath(RootSource);
-			const std::string FileName = std::format(
-				"{}_{}{}",
-				StableSuffix(TextureIdentity),
-				FXxHash128::HashBuffer(Bytes).ToString(),
-				EmbeddedImageExtension(Image.Encoding));
-			return (RootPath.parent_path()
-				/ (RootPath.stem().generic_string() + "_Embedded")
-				/ FileName).generic_string();
 		}
 
 		auto BuildDerivedTextureBytes(
@@ -837,18 +813,6 @@ namespace Durin::AssetForge::Builtins
 			OutError.clear();
 			return true;
 		}
-
-		auto MakeDerivedImageSourcePath(
-			std::string_view RootSource,
-			std::string_view TextureIdentity,
-			FByteView Bytes) -> std::string
-		{
-			const std::filesystem::path RootPath(RootSource);
-			return (RootPath.parent_path()
-				/ (RootPath.stem().generic_string() + "_Derived")
-				/ std::format("{}_{}.tga", StableSuffix(TextureIdentity),
-					FXxHash128::HashBuffer(Bytes).ToString())).generic_string();
-		}
 	}
 
 	auto DiscoverSceneImportDependencies(
@@ -861,6 +825,13 @@ namespace Durin::AssetForge::Builtins
 		if (Root == Sources.end()) return false;
 		const std::string Extension = StringUtils::FoldAscii(
 			std::filesystem::path(Root->Filename).extension().generic_string());
+		if (Extension == ".fbx")
+		{
+			if (Sources.size() > 1 || Private::DiscoverFbxImages(*Root, Sink)) return true;
+			AddDiagnostic(OutDiagnostics, EImportDiagnosticCategory::UnsafeDependency,
+				"dependency-discovery", "FBX contains an unsupported or unsafe texture reference.", "root");
+			return false;
+		}
 		if (Extension != ".gltf") return true;
 		if (DiscoverGltfUris(Root->GetBytes(), Sink)) return true;
 		AddDiagnostic(OutDiagnostics, EImportDiagnosticCategory::UnsafeDependency,
@@ -896,44 +867,42 @@ namespace Durin::AssetForge::Builtins
 			|| Descriptor.SourceIndex >= Data.Scene->Images.size())
 			return Failed("Scene texture product mapping is invalid.");
 		const FImportedImage& Image = Data.Scene->Images[Descriptor.SourceIndex];
-		FByteView Bytes;
-		std::string SourceFilename;
-		if (!IsSceneSurfaceImageEncodingSupported(Image.Encoding)
-			|| !FindSnapshotImageBytes(Snapshot, *Data.Scene, Image, Bytes, SourceFilename))
-			return Failed("Scene image snapshot mapping is invalid.");
+		if (!IsSceneSurfaceImageEncodingSupported(Image.Encoding))
+			return Failed("Unsupported scene image encoding.");
 		FSceneTextureBuildProduct Product;
-		if (Descriptor.TextureDerivation != ESceneTextureDerivation::None)
+		auto Captured = FindSnapshotImageBytes(Snapshot, Data.Scene, Image, Product.SourceFilename);
+		if (Captured.IsEmpty()) return Failed("Scene image snapshot mapping is invalid.");
+		const bool Derived = Descriptor.TextureDerivation != ESceneTextureDerivation::None;
+		if (Derived)
 		{
+			FByteBuffer Generated;
 			std::string Error;
-			if (!BuildDerivedTextureBytes(Bytes, Descriptor.TextureDerivation,
+			if (!BuildDerivedTextureBytes(Captured.GetBytes(), Descriptor.TextureDerivation,
 				Descriptor.TextureDerivationScale, Descriptor.TextureDerivationColorScale,
-				Product.GeneratedSourceBytes, Error)) return Failed(std::move(Error));
-			Bytes = Product.GeneratedSourceBytes;
-			const FSourceSnapshotEntry* Root = Snapshot.FindSource("root");
-			if (!Root) return Failed("Scene root source is unavailable.");
-			Product.SourceFilename = MakeDerivedImageSourcePath(
-				Root->Filename, Descriptor.StableIdentity, Bytes);
+				Generated, Error)) return Failed(std::move(Error));
+			Captured = FSharedByteBuffer::Take(std::move(Generated));
 		}
-		else if (!Image.EmbeddedEncodedBytes.empty())
+		Product.SourceFileSize = Captured.GetSize();
+		Product.EncodedSourceHash = FXxHash128::HashBuffer(Captured.GetBytes());
+		if (Derived || !Image.EmbeddedEncodedBytes.empty())
 		{
-			Product.GeneratedSourceBytes.assign(Bytes.begin(), Bytes.end());
-			const FSourceSnapshotEntry* Root = Snapshot.FindSource("root");
+			const auto* Root = Snapshot.FindSource("root");
 			if (!Root) return Failed("Scene root source is unavailable.");
-			Product.SourceFilename = MakeEmbeddedImageSourcePath(
-				Root->Filename, Image, Descriptor.StableIdentity, Bytes);
+			const std::filesystem::path Path(Root->Filename);
+			const auto Directory = Path.stem().generic_string() + (Derived ? "_Derived" : "_Embedded");
+			const auto Name = std::format("{}_{}{}", StableSuffix(Descriptor.StableIdentity),
+				Product.EncodedSourceHash.ToString(), Derived ? ".tga" : EmbeddedImageExtension(Image.Encoding));
+			Product.SourceFilename = (Path.parent_path() / Directory / Name).generic_string();
 		}
-		else Product.SourceFilename = std::move(SourceFilename);
-		Product.SourceFileSize = Bytes.size();
-		Product.EncodedSourceHash = FXxHash128::HashBuffer(Bytes);
-		Product.Settings = {
-			.Usage = Descriptor.TextureUsage,
-			.bSRGB = Descriptor.TextureUsage == ETextureUsage::Color};
 		if (IsCancellationRequested()) return Canceled();
-		auto Translated = TranslateTexture2DSource(Bytes);
+		const bool DDS = Image.Encoding == EImportedImageEncoding::DDS;
+		auto Translated = DDS ? FTextureSource::FromDDS2D(std::move(Captured), false)
+			: TranslateTexture2DSource(Captured.GetBytes());
 		if (IsCancellationRequested()) return Canceled();
 		if (!Translated) return Failed(std::move(Translated.error()));
-		auto Request = MakeTexture2DBuildRequest(
-			*Translated, Product.Settings);
+		Product.Settings = DDS ? ResolveDDSSettings(*Translated, {.Usage = Descriptor.TextureUsage})
+			: FTexture2DBuildSettings{.Usage = Descriptor.TextureUsage, .bSRGB = GetDefaultTextureSRGB(Descriptor.TextureUsage)};
+		auto Request = MakeTexture2DBuildRequest(*Translated, Product.Settings);
 		if (!Request) return Failed(FormatTexture2DInputError(Request.error()));
 		auto BuildResult = BuildTexture2DDetached(*Request);
 		if (IsCancellationRequested()) return Canceled();

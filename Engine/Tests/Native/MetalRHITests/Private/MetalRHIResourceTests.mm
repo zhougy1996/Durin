@@ -1790,7 +1790,7 @@ TEST(FMetalRHITextureTests, BC1SrgbCubeUploadsAndReadsBlockRowsAndMipTail)
 	}
 }
 
-TEST(FMetalRHITextureTests, BC5AndBC7UploadPitchedBlockRowsAndMipTails)
+TEST(FMetalRHITextureTests, BC3BC5AndBC7UploadPitchedBlockRowsAndMipTails)
 {
 	@autoreleasepool
 	{
@@ -1799,6 +1799,8 @@ TEST(FMetalRHITextureTests, BC5AndBC7UploadPitchedBlockRowsAndMipTails)
 		ASSERT_TRUE(Candidate.Device);
 		const bool bSupportsBC = Candidate.Device->supportsBCTextureCompression();
 		const std::array Formats{
+			std::pair{Durin::EPixelFormat::BC3_UNORM, MTL::PixelFormatBC3_RGBA},
+			std::pair{Durin::EPixelFormat::BC3_UNORM_SRGB, MTL::PixelFormatBC3_RGBA_sRGB},
 			std::pair{Durin::EPixelFormat::BC5_UNORM, MTL::PixelFormatBC5_RGUnorm},
 			std::pair{Durin::EPixelFormat::BC5_SNORM, MTL::PixelFormatBC5_RGSnorm},
 			std::pair{Durin::EPixelFormat::BC7_UNORM, MTL::PixelFormatBC7_RGBAUnorm},
@@ -2194,6 +2196,7 @@ TEST(FMetalRHITextureTests, RequiredColorFormatsPreserveTransferBytes)
 		constexpr Durin::EPixelFormat Formats[] = {
 			Durin::EPixelFormat::R8_UNORM,
 			Durin::EPixelFormat::RG8_UNORM,
+			Durin::EPixelFormat::R16_UNORM,
 			Durin::EPixelFormat::R16_FLOAT,
 			Durin::EPixelFormat::R32_FLOAT,
 			Durin::EPixelFormat::RGBA8_UNORM,

@@ -5,8 +5,8 @@
 
 namespace Durin::Testing
 {
-	inline auto WriteTextureDDS(const std::filesystem::path& Path, uint32 DXGI, uint32 Width, uint32 Height,
-		uint32 Mips, FByteView Payload, uint32 ArrayCount = 1, uint32 Depth = 0, bool Cube = false) -> bool
+	inline auto MakeTextureDDS(uint32 DXGI, uint32 Width, uint32 Height,
+		uint32 Mips, FByteView Payload, uint32 ArrayCount = 1, uint32 Depth = 0, bool Cube = false) -> FByteBuffer
 	{
 		FByteBuffer Header(148);
 		auto Put = [&](uint32 Offset, uint32 Word) {
@@ -28,9 +28,16 @@ namespace Durin::Testing
 		Put(132, Depth ? 4 : 3);
 		Put(136, Cube ? 4 : 0);
 		Put(140, ArrayCount);
+		Header.insert(Header.end(), Payload.begin(), Payload.end());
+		return Header;
+	}
+
+	inline auto WriteTextureDDS(const std::filesystem::path& Path, uint32 DXGI, uint32 Width, uint32 Height,
+		uint32 Mips, FByteView Payload, uint32 ArrayCount = 1, uint32 Depth = 0, bool Cube = false) -> bool
+	{
+		const auto Header = MakeTextureDDS(DXGI, Width, Height, Mips, Payload, ArrayCount, Depth, Cube);
 		std::ofstream File(Path, std::ios::binary | std::ios::trunc);
 		File.write(reinterpret_cast<const char*>(Header.data()), Header.size());
-		File.write(reinterpret_cast<const char*>(Payload.data()), Payload.size());
 		return File.good();
 	}
 }

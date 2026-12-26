@@ -4,7 +4,7 @@ Summary: Define Factory-backed standalone import, immutable source capture, fami
 
 Modules: CoreDObject, AssetTools, AssetForgeBuiltins, DurinEd
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-26
 
 Durin creates standalone authored assets through `IAssetTools` and reflected
 concrete `DFactory` classes. Texture2D, TextureCube, VolumeTexture, and StaticMesh
@@ -454,7 +454,17 @@ Scene asset, primary output, generated-output ownership record, reconciliation
 tombstone, or repair action. Model outputs reject destination reuse. Unrelated
 collisions fail, including outputs carrying matching legacy source receipts.
 
-FBX remains static-only. The selected glTF 2.0 subset supports contained
+FBX remains static-only. Assimp discovers the selected base-color or diffuse
+reference in the captured document. External images must resolve inside the
+source directory and pass the per-image budget before capture. Compressed
+embedded images use their encoded bytes. Both accept single 2D DDS files
+through the [Texture2D source contract](../../../Runtime/Assets/Families/TextureSystem.md#source-capability-matrix).
+Scene roles select usage. DDS color honors typed transfer, and data is linear.
+Repeated bindings share an output only when source, role, sampler and derivation
+agree. Unsupported DDS derivations fail during planning. Scene imports keep
+decoded source and remain one-time operations.
+
+The selected glTF 2.0 subset supports contained
 external buffers, data URIs, GLB BIN data, static geometry, materials and
 textures, skins, and STEP/LINEAR transform animation. Unsupported sparse
 accessors, morphs, cubic interpolation, second influence sets, ambiguous skin

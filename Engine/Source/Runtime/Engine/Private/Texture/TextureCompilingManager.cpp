@@ -49,7 +49,8 @@ namespace Durin
 				WorkingBytes = std::max<uint64>(
 					SaturatingMultiply(Request.Build.Source.GetDecodedPayloadSize(), 3),
 					64ull * 1024ull * 1024ull);
-			return SaturatingAdd(TexturePrivate::GetTexture2DBuildInputSize(Request.Build.Source), WorkingBytes);
+			return SaturatingAdd(Request.Build.Source.GetRetainedDDSSize(),
+				SaturatingAdd(TexturePrivate::GetTexture2DBuildInputSize(Request.Build.Source), WorkingBytes));
 		}
 
 		auto PlatformDataBytes(const FTexturePlatformData& PlatformData) -> uint64

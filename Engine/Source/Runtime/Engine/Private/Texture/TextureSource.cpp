@@ -6,6 +6,7 @@
 
 #include "Hash/XxHash.h"
 #include "Image/ImageLayout.h"
+#include "Image/DDSFile.h"
 #include "RHIDefinitions.h"
 #include "Texture/TextureCubeData.h"
 #include "Texture/TextureDerivedData.h"
@@ -186,7 +187,8 @@ namespace Durin
 
 	auto FTextureSource::IsValid() const -> bool
 	{
-		if (SchemaVersion != TextureSourceSchemaVersion) return false;
+		if (SchemaVersion != TextureSourceSchemaVersion || RetainedDDS.size() > 1
+			|| !FitsTextureSourceStorage(Payload.GetPayloadSize(), GetRetainedDDSSize())) return false;
 		FTextureSourceMipInfo Ignored;
 		uint64 Total = 0;
 		if (!ResolveMipInfo(Kind, GammaSpace, Blocks, Layers, 0, 0, 0,
@@ -461,6 +463,78 @@ namespace Durin
 			&& InitCubeFromValidatedFaces(*this, Faces, InSourceChannelCount, InTransparencyMask, PreferredCompression);
 	}
 
+	static auto BindDDS(FXxHash128 Source, FXxHash128 Encoding) -> FXxHash128
+	{
+		FXxHash128Builder Builder;
+		Builder.UpdateValue(uint32(1));
+		Builder.UpdateValue(Source);
+		Builder.UpdateValue(Encoding);
+		return Builder.Finalize();
+	}
+
+	auto FTextureSource::FromDDS2D(FSharedByteBuffer Bytes, bool PreserveBlocks)
+		-> std::expected<FTextureSource, std::string>
+	{
+		if (Bytes.GetSize() > MaximumTextureSourceBytes) return std::unexpected("DDS exceeds the source budget.");
+		auto File = Image::FDDSFile::Open(Bytes);
+		if (!File) return std::unexpected(File.error().ToString());
+		const auto& Header = File->GetInfo();
+		if (Header.Dimension != Image::EDDSDimension::Texture2D || Header.ArrayCount != 1
+			|| std::max(Header.Extent.Width, Header.Extent.Height) > MaximumTexture2DDimension)
+			return std::unexpected("DDS requires a single 2D texture within the dimension limit.");
+		auto Decoded = File->Decode({.MaximumDecodedBytes = MaximumTextureSourceBytes});
+		if (!Decoded) return std::unexpected(Decoded.error().ToString());
+		const auto& Info = Decoded->Source;
+		if (Info.Gamma == Image::EImageGammaSpace::Unknown && Info.DecodedFormat == Image::ERawImageFormat::RGBA8)
+		{
+			// Only legacy DDS color defaults to sRGB. Retag views without converting texels.
+			uint64 Offset = 0;
+			for (auto& Mip : Decoded->Mips)
+			{
+				auto Descriptor = Mip.GetInfo();
+				Descriptor.GammaSpace = Image::EImageGammaSpace::SRGB;
+				Mip = Image::FImageView(Descriptor, Mip.GetBuffer(), Offset);
+				Offset += Mip.GetPixels().size();
+			}
+		}
+		uint8 Channels = Image::GetRawImageFormatInfo(Info.DecodedFormat).ChannelCount;
+		if (Info.Format == Image::EDDSFormat::BC5Signed) Channels = 2;
+		if (Info.Format == Image::EDDSFormat::BC6H || Info.Format == Image::EDDSFormat::BC6HSigned
+			|| Info.Format == Image::EDDSFormat::BGRX8) Channels = 3;
+		auto Source = PrepareTexture2DSourceMipChain(Decoded->Mips, Channels, Decoded->bHasTransparency ? 1 : 0);
+		if (!Source) return std::unexpected("DDS mip chain cannot form a Texture2D source.");
+		using enum Image::EDDSFormat;
+		if (PreserveBlocks && (Info.Format == BC1 || Info.Format == BC3 || Info.Format == BC5 || Info.Format == BC7))
+		{
+			const auto Stored = Source->Payload.GetPayloadSize();
+			if (!FitsTextureSourceStorage(Stored, Bytes.GetSize()))
+				return std::unexpected(std::format("Retaining DDS requires {} stored bytes. Limit is {}. Import decoded-only instead.",
+					Stored + Bytes.GetSize(), MaximumTextureSourceBytes));
+			auto& Attachment = Source->RetainedDDS.emplace_back();
+			if (!Attachment.File.UpdatePayload(std::move(Bytes)))
+				return std::unexpected("Could not retain DDS blocks.");
+			const auto Binding = BindDDS(Source->GetIdentity(), Attachment.File.GetPayloadId());
+			Attachment.BindingLow = Binding.HashLow;
+			Attachment.BindingHigh = Binding.HashHigh;
+		}
+		return std::move(*Source);
+	}
+
+	auto FTextureSource::ReadRetainedDDS() const -> std::expected<FSharedByteBuffer, std::string>
+	{
+		if (RetainedDDS.empty()) return FSharedByteBuffer{};
+		if (!IsValid() || Kind != ETextureSourceKind::Texture2D || !GetRetainedDDSSize())
+			return std::unexpected("Invalid retained DDS storage.");
+		const auto& Attachment = RetainedDDS.front();
+		const auto Binding = BindDDS(GetIdentity(), Attachment.File.GetPayloadId());
+		if (Attachment.Version != 1 || Binding.HashLow != Attachment.BindingLow || Binding.HashHigh != Attachment.BindingHigh)
+			return std::unexpected("Invalid retained DDS version or source binding.");
+		auto Bytes = Attachment.File.GetPayload().GetResult();
+		if (!Bytes || FXxHash128::HashBuffer(Bytes->GetBytes()) != Attachment.File.GetPayloadId())
+			return std::unexpected("Retained DDS integrity check failed.");
+		return *Bytes;
+	}
+
 	auto FTextureSource::Recompress(ETextureSourceCompression PreferredCompression) -> bool
 	{
 		// Decode a detached snapshot so failed operations cannot change this residency.
@@ -477,7 +551,7 @@ namespace Durin
 			|| !std::ranges::equal(Original.GetData().GetBytes(), Verified.GetData().GetBytes()))
 			return false;
 		const auto Stored = Candidate.Payload.GetPayload().GetResult();
-		if (!Stored) return false;
+		if (!Stored || !FitsTextureSourceStorage(Stored->GetSize(), GetRetainedDDSSize())) return false;
 		if (Compression == Candidate.Compression
 			&& Payload.GetPayloadId() == Candidate.Payload.GetPayloadId()) return true;
 		FEditorBulkData Replacement(Payload.GetInstanceId());

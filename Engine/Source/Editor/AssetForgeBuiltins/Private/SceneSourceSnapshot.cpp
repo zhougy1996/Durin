@@ -105,7 +105,7 @@ namespace Durin::AssetForge
 		std::string_view DeclaringIdentity,
 		std::string_view StableIdentity,
 		std::string_view RelativePath,
-		bool bOptional) -> bool
+		bool bOptional, uint64 MaximumBytes) -> bool
 	{
 		if (!IsStableIdentifier(DeclaringIdentity) || !IsStableIdentifier(StableIdentity)
 			|| RelativePath.empty())
@@ -126,7 +126,7 @@ namespace Durin::AssetForge
 			.DeclaringIdentity = std::string(DeclaringIdentity),
 			.StableIdentity = std::string(StableIdentity),
 			.RelativePath = std::string(RelativePath),
-			.bOptional = bOptional});
+			.bOptional = bOptional, .MaximumBytes = MaximumBytes});
 		return true;
 	}
 
@@ -179,7 +179,7 @@ namespace Durin::AssetForge
 			const std::filesystem::path& PhysicalPath,
 			uint32 Depth,
 			bool bOptional,
-			std::vector<FImportDiagnostic>& Diagnostics) -> bool
+			std::vector<FImportDiagnostic>& Diagnostics, uint64 MaximumBytes = UINT64_MAX) -> bool
 		{
 			if (Sources.size() >= Limits.MaximumSourceCount)
 			{
@@ -215,12 +215,19 @@ namespace Durin::AssetForge
 				Existing != PhysicalBytes.end())
 			{
 				Bytes = Existing->second;
+				if (Bytes->size() > MaximumBytes)
+				{
+					AddDiagnostic(Diagnostics, EImportDiagnosticSeverity::Error,
+						EImportDiagnosticCategory::ResourceLimitExceeded, "source-capture",
+						StableIdentity, "Image byte limit was exceeded.");
+					return false;
+				}
 			}
 			else
 			{
 				std::error_code Error;
 				const uint64 FileSize = std::filesystem::file_size(PhysicalPath, Error);
-				if (Error || FileSize > Limits.MaximumBytesPerSource
+				if (Error || FileSize > std::min(Limits.MaximumBytesPerSource, MaximumBytes)
 					|| FileSize > Limits.MaximumAggregateBytes - AggregateBytes)
 				{
 					AddDiagnostic(Diagnostics, EImportDiagnosticSeverity::Error,
@@ -296,12 +303,12 @@ namespace Durin::AssetForge
 			std::string Filename,
 			uint32 Depth,
 			bool bOptional,
-			std::vector<FImportDiagnostic>& Diagnostics) -> bool
+			std::vector<FImportDiagnostic>& Diagnostics, uint64 MaximumBytes = UINT64_MAX) -> bool
 		{
 			const std::filesystem::path PhysicalPath =
 				std::filesystem::absolute(Filename).lexically_normal();
 			return CapturePhysical(std::move(StableIdentity),
-				PhysicalPath.generic_string(), PhysicalPath, Depth, bOptional, Diagnostics);
+				PhysicalPath.generic_string(), PhysicalPath, Depth, bOptional, Diagnostics, MaximumBytes);
 		}
 	};
 
@@ -410,7 +417,7 @@ namespace Durin::AssetForge
 				std::string Filename = DependencyPhysical.generic_string();
 				if (!Impl->CaptureFilename(std::move(Request.StableIdentity),
 					std::move(Filename), Depth, Request.bOptional,
-					OutDiagnostics)) return false;
+					OutDiagnostics, Request.MaximumBytes)) return false;
 				bCapturedNewSource = bCapturedNewSource || Impl->Sources.size() != CountBefore;
 			}
 			if (!bCapturedNewSource)

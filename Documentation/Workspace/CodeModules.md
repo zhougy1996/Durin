@@ -69,7 +69,7 @@ folder. Module entrypoints and API export headers remain at the root.
 | `MaterialEditor` | Shared private FMaterialEditor controller for material/function sessions, with family-specific editing and UI | [source](../../Engine/Source/Editor/MaterialEditor) |
 | `TextureEditor` | Shared private FTextureEditorToolkit controller for 2D/volume sessions, import/build-setting UI, previews and texture-specific diagnostics | [source](../../Engine/Source/Editor/TextureEditor) |
 | `StaticMeshEditor` | Static-mesh inspector, preview, material overrides, and mesh-specific editor tools | [source](../../Engine/Source/Editor/StaticMeshEditor) |
-| `AssetForgeBuiltins` | Direct built-in texture, static-mesh, Scene, and material import implementations | [source](../../Engine/Source/Editor/AssetForgeBuiltins) |
+| `AssetForgeBuiltins` | Built-in texture, static-mesh, Scene and material imports, including FBX image discovery and DDS capture. Engine owns decoded texture source and optional block retention | [source](../../Engine/Source/Editor/AssetForgeBuiltins) |
 | `DurinLauncher` | Minimal executable entrypoint for the configured editor or game runtime variant | [source](../../Engine/Source/Editor/DurinLauncher) |
 
 ## Developer Modules

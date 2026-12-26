@@ -30,6 +30,9 @@ namespace Durin::AssetForge::Builtins
 		{
 			Prepared = std::move(InPrepared);
 		}
+		// Applies to factory capture only. Prepared sources already own their storage policy.
+		auto SetPreserveDDSBlocks(bool Enabled) -> void { bPreserveBlocks = Enabled; }
+
 		// Opt-in first-import inference after capture/decode; explicit callers and
 		// reimport retain their configured settings.
 		auto SetAutoDetectSettings(bool bEnabled) -> void { bAutoDetectSettings = bEnabled; }
@@ -73,6 +76,7 @@ namespace Durin::AssetForge::Builtins
 		ASSETFORGEBUILTINS_API explicit DTexture2DFactory(
 			const FObjectInitializer& ObjectInitializer);
 
+		bool bPreserveBlocks = false;
 		FTexture2DImportSettings Settings;
 		// Without an explicit policy, use DDS semantics and keep legacy image defaults.
 		std::optional<bool> bAutoDetectSettings;

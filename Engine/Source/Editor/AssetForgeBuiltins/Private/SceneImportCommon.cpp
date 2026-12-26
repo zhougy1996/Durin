@@ -1,3 +1,4 @@
+#include "Image/DDSFile.h"
 #include "ImportedSceneInternal.h"
 #include "Misc/StringHelper.h"
 
@@ -273,6 +274,19 @@ namespace Durin::AssetForge::Builtins::Private
 		uint64 Height = 0;
 		switch (Encoding)
 		{
+		case EImportedImageEncoding::DDS:
+		{
+			const auto Info = Image::FDDSFile::Inspect(Bytes);
+			if (!Info || Info->Dimension != Image::EDDSDimension::Texture2D || Info->ArrayCount != 1
+				|| Info->FileBytes != Bytes.size())
+			{
+				OutError = "Expected a complete single 2D DDS image.";
+				return false;
+			}
+			Width = Info->Extent.Width;
+			Height = Info->Extent.Height;
+			break;
+		}
 		case EImportedImageEncoding::Png:
 			if (Bytes.size() < 24 ||
 				!std::equal(Bytes.begin(), Bytes.begin() + 8,

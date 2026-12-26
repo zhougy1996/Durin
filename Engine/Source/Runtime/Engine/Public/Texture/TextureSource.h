@@ -7,6 +7,7 @@
 #include "Asset/EditorBulkData.h"
 #include "EngineAPI.h"
 #include "DObject/StructOps.h"
+#include "DObject/ObjectValidation.h"
 #include "Texture/TextureSourceFormat.h"
 #include "Image/Image.h"
 
@@ -92,6 +93,26 @@ namespace Durin
 		}
 	};
 
+	inline constexpr auto FitsTextureSourceStorage(uint64 Stored, uint64 Retained) -> bool
+	{
+		return Stored <= MaximumTextureSourceBytes && Retained <= MaximumTextureSourceBytes - Stored;
+	}
+
+	DSTRUCT()
+	struct FRetainedTextureDDS
+	{
+		GENERATED_BODY()
+
+		DPROPERTY()
+		uint32 Version = 1;
+		DPROPERTY()
+		uint64 BindingLow = 0;
+		DPROPERTY()
+		uint64 BindingHigh = 0;
+		DPROPERTY()
+		FEditorBulkData File;
+	};
+
 	// Owns authoritative editor source art independently from family builds.
 	DSTRUCT()
 	struct FTextureSource
@@ -132,6 +153,10 @@ namespace Durin
 
 		DPROPERTY()
 		FEditorBulkData Payload;
+
+		// Zero or one attachments. An absent attachment has no package bulk entry.
+		DPROPERTY()
+		std::vector<FRetainedTextureDDS> RetainedDDS;
 
 		// Non-persistent decoded source residency, shared by read-only mip handles.
 		mutable std::shared_ptr<FMipDataState> MipDataState =
@@ -230,6 +255,10 @@ namespace Durin
 		// Failure leaves the source unchanged; an identical representation is a no-op.
 		ENGINE_API auto Recompress(
 			ETextureSourceCompression PreferredCompression = ETextureSourceCompression::Zstd) -> bool;
+		ENGINE_API static auto FromDDS2D(FSharedByteBuffer Bytes, bool PreserveBlocks)
+			-> std::expected<FTextureSource, std::string>;
+		auto GetRetainedDDSSize() const -> uint64 { return RetainedDDS.empty() ? 0 : RetainedDDS.front().File.GetPayloadSize(); }
+		ENGINE_API auto ReadRetainedDDS() const -> std::expected<FSharedByteBuffer, std::string>;
 		ENGINE_API auto Reset() -> void;
 		ENGINE_API auto GetIdentity() const -> FXxHash128;
 		// Metadata-only snapshot with independent decoded residency and no live owner.
@@ -267,6 +296,11 @@ namespace Durin
 		static auto PostDeserialize(FTextureSource& Value, FDStructPostDeserializeContext&) -> std::expected<void, FObjectValidationError>
 		{
 			Value.MipDataState = std::make_shared<FTextureSource::FMipDataState>();
+			if (!Value.RetainedDDS.empty())
+			{
+				if (auto Verified = Value.ReadRetainedDDS(); !Verified)
+					return RejectLoadedObjectGraph({}, std::move(Verified.error()));
+			}
 			return {};
 		}
 	};

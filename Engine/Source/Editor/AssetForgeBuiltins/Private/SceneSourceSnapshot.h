@@ -54,6 +54,7 @@ namespace Durin::AssetForge
 		std::string StableIdentity;
 		std::string RelativePath;
 		bool bOptional = false;
+		uint64 MaximumBytes = UINT64_MAX;
 	};
 
 	// Validates and collects bounded dependency requests during Scene discovery.
@@ -64,7 +65,7 @@ namespace Durin::AssetForge
 			std::string_view DeclaringIdentity,
 			std::string_view StableIdentity,
 			std::string_view RelativePath,
-			bool bOptional = false) -> bool;
+			bool bOptional = false, uint64 MaximumBytes = UINT64_MAX) -> bool;
 
 	private:
 		explicit FDependencyRequestSink(

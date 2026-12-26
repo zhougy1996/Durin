@@ -52,7 +52,7 @@ namespace Durin::AssetForge::Builtins
 		return StringUtils::FoldAscii(std::filesystem::path(Filename).extension().generic_string()) == ".dds";
 	}
 
-	auto DecodeTextureDDS(const FEncodedSourceSnapshot& Snapshot, EDDSDimension Dimension)
+	static auto DecodeSlicedDDS(const FEncodedSourceSnapshot& Snapshot, EDDSDimension Dimension)
 		-> std::expected<Image::FDecodedDDS, std::string>
 	{
 		auto File = Image::FDDSFile::Open(FSharedByteBuffer::Share(Snapshot.Bytes));
@@ -60,8 +60,7 @@ namespace Durin::AssetForge::Builtins
 		const auto& Info = File->GetInfo();
 		if (Info.Dimension != Dimension || Info.ArrayCount != 1)
 			return std::unexpected("DDS must contain a single texture matching the requested asset dimension.");
-		const uint32 Limit = Dimension == EDDSDimension::Cube ? MaximumTextureCubeDimension
-			: Dimension == EDDSDimension::Volume ? MaximumVolumeTextureDimension : MaximumTexture2DDimension;
+		const uint32 Limit = Dimension == EDDSDimension::Cube ? MaximumTextureCubeDimension : MaximumVolumeTextureDimension;
 		if (std::max({Info.Extent.Width, Info.Extent.Height, Info.Extent.Depth}) > Limit)
 			return std::unexpected(std::format("DDS exceeds the {} pixel dimension limit.", Limit));
 		if (Dimension == EDDSDimension::Cube && Info.DecodedFormat != Image::ERawImageFormat::RGBA8)
@@ -93,7 +92,7 @@ namespace Durin::AssetForge::Builtins
 		if (!Hint) return std::unexpected(FormatSourceHintError(Hint.error()));
 		auto Snapshot = CaptureEncodedSource(Path.generic_string(), Path, MaximumTextureSourceBytes);
 		if (!Snapshot) return std::unexpected(FormatEncodedSourceError(Snapshot.error()));
-		auto DDS = DecodeTextureDDS(*Snapshot, Dimension);
+		auto DDS = DecodeSlicedDDS(*Snapshot, Dimension);
 		if (!DDS) return std::unexpected(std::move(DDS.error()));
 		FPreparedSlicedDDS Result;
 		Result.Import.SourceData.Sources.push_back({.Role = "dds", .DisplayLabel = Path.filename().generic_string(),

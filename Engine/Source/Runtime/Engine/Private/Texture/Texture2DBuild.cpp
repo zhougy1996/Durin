@@ -1,6 +1,10 @@
 #include "Misc/Build.h"
 #if DURIN_WITH_EDITOR
 #include "DerivedDataRequestOwner.h"
+#include "Image/DDSFile.h"
+#include "TargetPlatform.h"
+#include "TexturePlatformFormat.h"
+#include "Logging/LogMacros.h"
 #endif
 #if DURIN_WITH_EDITORONLY_DATA
 #include "Texture/Texture2DBuild.h"
@@ -161,8 +165,37 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITOR
-	auto TexturePrivate::PrepareTexture2DDefinition(const FTexture2DBuildRequest& Request)
-		-> std::expected<DerivedData::FBuildDefinition, FTexture2DBuildError>
+	static auto SelectRetainedFormat(const FTexture2DBuildRequest& Request, const Image::FDDSInfo& Info)
+		-> std::expected<EPixelFormat, std::string_view>
+	{
+		const auto& S = Request.Settings;
+		const auto* Target = ResolveTargetPlatform(Request.TargetPlatform);
+		if (!Target || Request.TargetProfile != ECookTargetProfile::Game)
+			return std::unexpected("unsupported target");
+		const auto Size = std::max(Info.Extent.Width, Info.Extent.Height);
+		if (Info.MipCount != std::bit_width(Size)) return std::unexpected("missing lower mips");
+		if (S.MaxResolution && Size > S.MaxResolution) return std::unexpected("resolution clamp");
+		if (S.AlphaMipMode != ETextureAlphaMipMode::Average) return std::unexpected("alpha coverage adjustment");
+		const bool SRGB = ResolveTexture2DSRGB(S);
+		if (SRGB != (Request.Source.GetGammaSpace() == ETextureSourceGammaSpace::SRGB))
+			return std::unexpected("transfer mismatch");
+		const auto Usage = S.Usage == ETextureUsage::Normal ? ETargetTextureUsage::Normal
+			: S.Usage == ETextureUsage::Color ? ETargetTextureUsage::Color : ETargetTextureUsage::DataMask;
+		const auto Format = Target->GetTextureFormat({Usage, Info.DecodedFormat, SRGB, Request.Source.HasTransparency()});
+		using enum EPixelFormat;
+		switch (Info.Format)
+		{
+		case Image::EDDSFormat::BC1: if (Format == (SRGB ? BC1_UNORM_SRGB : BC1_UNORM)) return Format; break;
+		case Image::EDDSFormat::BC3: if (Format == (SRGB ? BC3_UNORM_SRGB : BC3_UNORM)) return Format; break;
+		case Image::EDDSFormat::BC5: if (Format == BC5_UNORM && S.Usage == ETextureUsage::Normal) return Format; break;
+		case Image::EDDSFormat::BC7: if (Format == (SRGB ? BC7_UNORM_SRGB : BC7_UNORM)) return Format; break;
+		default: break;
+		}
+		return std::unexpected("target format, channels or alpha differ");
+	}
+
+	auto TexturePrivate::PrepareTexture2DBuild(const FTexture2DBuildRequest& Request)
+		-> std::expected<FPreparedTexture2DBuild, FTexture2DBuildError>
 	{
 		if (auto Error = ValidateTexture2DBuildRequest(Request)) return std::unexpected(std::move(*Error));
 		auto* Module = ITextureCompressorModule::Get();
@@ -171,22 +204,43 @@ namespace Durin
 		if (!Version) return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidBuilderVersion});
 
 		const auto& S = Request.Settings;
-		auto Definition = MakeTexture2DSessionDefinition({
+		FTexture2DBuildKeyInput Key{
 			.Usage = S.Usage, .bSRGB = ResolveTexture2DSRGB(S),
 			.CompressionQuality = S.CompressionQuality, .AlphaMipMode = S.AlphaMipMode,
 			.MaximumResolution = S.MaxResolution, .AlphaCoverageThreshold = S.AlphaCoverageThreshold,
-			.BuilderVersion = Version, .TargetPlatform = Request.TargetPlatform, .TargetProfile = Request.TargetProfile});
+			.BuilderVersion = Version, .TargetPlatform = Request.TargetPlatform, .TargetProfile = Request.TargetProfile};
+		auto Retained = Request.Source.ReadRetainedDDS();
+		if (!Retained) return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidInput,
+			.Description = std::move(Retained.error())});
+		if (!Retained->IsEmpty())
+		{
+			const auto File = Image::FDDSFile::Open(*Retained);
+			if (!File) return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidInput,
+				.Description = File.error().ToString()});
+			const auto Format = SelectRetainedFormat(Request, File->GetInfo());
+			if (Format)
+			{
+				ETextureStablePixelFormat Stable;
+				if (!ToTexture2DStableFormat(*Format, Stable))
+					return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidInput});
+				Key.RetainedFormat = static_cast<uint32>(Stable);
+				Key.RetainedDigest = FXxHash128::HashBuffer(Retained->GetBytes());
+			}
+			else DURIN_WARN("Using decoded texture recipe: {}.", Format.error());
+		}
+		auto Definition = MakeTexture2DSessionDefinition(Key);
 		if (!Definition) return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidInput,
 			.Description = "Texture build definition is invalid."});
-		return std::move(*Definition);
+		return FPreparedTexture2DBuild{std::move(*Definition), MakeTexture2DInputResolver(Request.Source,
+			Key.RetainedDigest.IsZero() ? FSharedByteBuffer{} : std::move(*Retained))};
 	}
 
 	auto TexturePrivate::BuildTexture2DAsync(FTexture2DBuildRequest Request, DerivedData::IRequestOwner& Owner,
 		FTextureBuildCompletion::FCallback Completion) -> void
 	{
-		auto Definition = PrepareTexture2DDefinition(Request);
-		if (!Definition) return Completion(FailedBuild(FormatTexture2DBuildError(Definition.error())));
-		BuildAsync(std::move(*Definition), MakeTexture2DInputResolver(Request.Source), Owner,
+		auto Prepared = PrepareTexture2DBuild(Request);
+		if (!Prepared) return Completion(FailedBuild(FormatTexture2DBuildError(Prepared.error())));
+		BuildAsync(std::move(Prepared->Definition), std::move(Prepared->Resolver), Owner,
 			std::move(Completion), TexturePrivate::BuildPolicy(Request.bPersistDerivedData));
 	}
 #endif
@@ -195,13 +249,12 @@ namespace Durin
 		DerivedData::FRequestOwner* RequestOwner) -> std::expected<FTexturePlatformData, FTexture2DBuildError>
 	{
 #if DURIN_WITH_EDITOR
-		auto Definition = TexturePrivate::PrepareTexture2DDefinition(Request);
-		if (!Definition) return std::unexpected(std::move(Definition.error()));
+		auto Prepared = TexturePrivate::PrepareTexture2DBuild(Request);
+		if (!Prepared) return std::unexpected(std::move(Prepared.error()));
 		if (RequestOwner && RequestOwner->IsCanceled())
 			return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::Cancelled});
-		auto Built = TexturePrivate::Build(std::move(*Definition),
-			TexturePrivate::MakeTexture2DInputResolver(Request.Source), TexturePrivate::BuildPolicy(Request.bPersistDerivedData),
-			RequestOwner);
+		auto Built = TexturePrivate::Build(std::move(Prepared->Definition), std::move(Prepared->Resolver),
+			TexturePrivate::BuildPolicy(Request.bPersistDerivedData), RequestOwner);
 		if ((RequestOwner && RequestOwner->IsCanceled()) || Built.Ddc.Status == DerivedData::EStatus::Canceled)
 			return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::Cancelled});
 		if (Built.Ddc.Status != DerivedData::EStatus::Ok)
