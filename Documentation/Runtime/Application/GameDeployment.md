@@ -4,7 +4,7 @@ Summary: Explicit source Game and Runtime.json v2 startup paths and the native p
 
 Modules: Core, Launch, Projects, GameExport
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 ## Startup modes
 
@@ -17,6 +17,9 @@ launch configurations need the same explicit arguments.
 Source Game still consumes cooked assets and Shader data. It can select an
 independent committed Cook generation with `--cook-root=<absolute-directory>`;
 without that argument its existing executable-directory Cook binding remains.
+Source Game admits a v4 workspace manifest at that root and resolves
+mounts, packages and shaders below its `Content/` directory. Staged Game
+requires a v4 delivery manifest directly inside the bound content directory.
 Neither launch mode builds or cooks implicitly.
 
 ```powershell
@@ -150,15 +153,18 @@ directories and report failures without falling back to the installation or
 working directory. The user data root override is available only for staged Game.
 The old `ExecutableSaved` manifest policy is rejected.
 
-Cook atomically commits both full `ExportEvidence.json` and reduced schema-v2
-`RuntimeCook.json` as existing PluginSnapshot auxiliary outputs. The reduced
+Cook atomically commits both full `Metadata/ExportEvidence.json` and reduced schema-v2
+`Content/RuntimeCook.json` as existing PluginSnapshot auxiliary outputs. The reduced
 snapshot contains project/base-module identity, target/ABI, stable application ID,
 frozen Runtime plugin/module selection, mount permissions and configuration hashes.
 It excludes source descriptors, source paths and embedded YAML. Its selection digest
 hashes the serialized minimal selection. Stage checks this projection against the
 full committed evidence. Delivery retains the original reduced snapshot bytes and
-projects CookManifest by removing only the evidence record; all asset records and
-checksums remain unchanged. Old full-only Cook generations require recooking.
+projects CookManifest with delivery magic, omitting export evidence and
+removing one `Content/` prefix from each remaining path. Asset checksums
+remain unchanged. Stage retains the admitted manifest and evidence bytes,
+verifies the copied files against that generation and withholds completion
+on mismatch. Old workspace layouts require a fresh Cook.
 
 Full source capture, backend metadata, source/destination hashes, original
 CookManifest and native input evidence are retained directly at

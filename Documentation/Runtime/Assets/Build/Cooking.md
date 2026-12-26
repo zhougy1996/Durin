@@ -2,7 +2,7 @@
 
 Summary: Define offline Cook inputs, dependency reuse, typed failures, and transactional output publication.
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-27
 
 ## Coordinator and input ownership
 
@@ -42,7 +42,7 @@ reverse-order rollback; it is never published beside the Cook transaction.
 
 Tool-hosted Game Cook also captures the effective Game plugin selection, target,
 mount permissions and runtime defaults before discovery. Its detached
-full `ExportEvidence.json` and reduced `RuntimeCook.json` are PluginSnapshot CMNF
+full `Metadata/ExportEvidence.json` and reduced `Content/RuntimeCook.json` are PluginSnapshot CMNF
 auxiliary outputs in that same transaction. Plugin assets follow ordinary retained references and Primary Asset
 policy; there is no additional plugin root list. Native plugin programs join the
 existing runtime Shader inventory and project library, even without retained
@@ -188,11 +188,11 @@ or distribution-specific Cook modes are provided.
 
 `FCookCoordinator` uses `BuildCookedRegistryIndex` to
 write the DAST front matter of every retained package, including generated
-cells and incremental hits, to `CookedRegistry.bin`. Even an empty Cook
-requires an index with zero rows. Only CookManifest v3 is accepted. Recook
+cells and incremental hits, to `Content/CookedRegistry.bin`. Even an empty Cook
+requires an index with zero rows. Only CookManifest v4 is accepted. Recook
 older output into a clean directory because a rejected manifest cannot establish
 ownership of stale files. Rows follow the manifest's
-relative package path order and carry the main file digest. Each v3 record contains an 8-bit kind, a 16-bit UTF-8 path length, a 64-bit
+relative package path order and carry the main file digest. Each v4 record contains an 8-bit kind, a 16-bit UTF-8 path length, a 64-bit
 file size, the two 64-bit halves of the XXH128 digest and the path bytes.
 Records have no flags. The manifest binds the index by kind, path, size and digest. Publication stages the
 index with the other auxiliary files and commits the manifest last.
@@ -464,7 +464,7 @@ runtime stripping. Automatic hard imports remain transitive; explicit declaratio
 retain their direct/transitive semantics. Native behavior changes still require
 an appropriate schema/version bump.
 
-`CookState.bin` version 8 binds the entire incremental cache to the XXH128
+`Metadata/CookState.bin` version 8 binds the entire incremental cache to the XXH128
 digest of the exact published `CookManifest.bin` bytes. A mismatched pair
 invalidates both package hits and input projections, including after an interrupted
 publication. A trailing XXH128 checksum protects the state including its dependency projections. The state retains input fingerprints, serializer identity, build
@@ -634,6 +634,29 @@ The report exposes `PeakRetainedBytes` as `peakRetainedBytes`.
 
 ## Output transaction
 
+A workspace has a root `CookManifest.bin` with workspace magic and
+root-relative paths. `Content/` holds the virtual mount trees, registry,
+runtime snapshot and shader library. `Metadata/` holds export evidence and
+incremental state. State is excluded from the manifest and binds its exact
+bytes. A missing or stale state forces recapture. A damaged, projected or
+legacy manifest requires a fresh Cook root. No migration reader is installed.
+
+The asset tool validates the Game receipt before opening the log or DDC.
+Its defaults are project-relative `DerivedDataCache/Cook/<Platform>-<Architecture>/<Configuration>/`
+and `Saved/Logs/Cook/<RunId>/`. Absolute `DURIN_COOK_DDC_ROOT` and
+`DURIN_COOK_LOG_ROOT` overrides replace the parents above the target and
+run ID. Set both and supply an external output for a read-only project.
+Keep these roots disjoint. Removing a disposable Cook leaves both intact.
+Only the workspace receives a recursive entry bound and redirect scan.
+The filesystem DDC checks the directories of each requested key, including
+namespace and bucket ancestors, without inventorying the persistent cache.
+
+Core validates portable UTF-8 relative paths for both manifests and deployment.
+The workspace rejects nested symbolic links and Windows reparse points,
+including links between mounts. The store probes staged names on the output
+volume before commit so aliases cannot overwrite another staged file or
+cause retirement of a newly published file under an older spelling.
+
 All save plans are detached before `ICookOutputStore` opens its transaction.
 The local loose store enforces one writer per output root. Captured plans expose
 read-only bytes and digests. The store checks target, order, path, summary,
@@ -643,7 +666,7 @@ files byte for byte in chunks of at most 1 MiB with cancellation checks.
 A conflicting alternate extension blocks publication. An extension change
 can retire a sole alternate owned by the previous manifest by moving it into
 the rollback transaction. The store retains overwritten bytes, commits segments before packages,
-then the registry index and other auxiliary outputs, then `CookState.bin`, and commits `CookManifest.bin` last. Failure or
+then the registry index and other auxiliary outputs, then `Metadata/CookState.bin`, and commits `CookManifest.bin` last. Failure or
 cancellation before the manifest commit restores the prior closure in reverse
 order. Unchanged validated plans preserve bytes and timestamps.
 Only after manifest publication may paths owned solely by the previous

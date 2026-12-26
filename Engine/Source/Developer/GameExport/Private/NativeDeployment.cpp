@@ -59,8 +59,7 @@ namespace Durin
         }
     }
 
-    auto ReadNativeReceipt(const std::filesystem::path& File,const FNativeReceiptRoots& Roots,
-        FJsonNodeView Snapshot,FJsonNodeView Selection) -> FNativeReceipt
+    auto ReadCookReceipt(const std::filesystem::path& File,FJsonNodeView Snapshot) -> FNativeReceipt
     {
         FNativeReceipt Result;
         const auto Bytes=FFileHelper::LoadFileToArray(File);
@@ -86,6 +85,14 @@ namespace Durin
             Need(Str(Prerequisites,"SystemPolicy")=="win64-system-v1" && Str(Prerequisites,"CRT")== (Str(Identity,"Configuration")=="Debug"?"developer-debug-crt":"vcredist-x64"),"Wrong receipt prerequisite policy");
             for(const auto* Key:{"MinimumVersion","Provenance","License"}) (void)Str(Prerequisites,Key);
         }
+        return Result;
+    }
+
+    auto ReadNativeReceipt(const std::filesystem::path& File,const FNativeReceiptRoots& Roots,
+        FJsonNodeView Snapshot,FJsonNodeView Selection) -> FNativeReceipt
+    {
+        auto Result=ReadCookReceipt(File,Snapshot);
+        const auto R=Result.Document.GetRootView();
         const auto Inputs=R.GetView("Inputs");
         Need(Inputs.IsArray() && Inputs.Num()>0 && Inputs.Num()<=131072,"Missing/bounded receipt native inputs");
         std::string Fingerprint,Previous;

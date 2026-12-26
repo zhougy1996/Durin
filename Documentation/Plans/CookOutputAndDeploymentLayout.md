@@ -9,19 +9,93 @@ Completed:
 
 ## Current Status
 
-Planning only. At `5b3f07e8f`, the export fallback is
-`<GameArtifactsRoot>/ExportCook/<ProjectName>`. The Sandbox macOS arm64 Release
-sample has `Engine/`, `Game/`, `Shaders/`, the registry, snapshots, state,
-manifest, DDC and logs together. The asset tool explicitly selects those DDC
-and log directories. Export already verifies declared files, projects the
-manifest and excludes working data from `Delivery/Content/`. The sample
-illustrates the layout only. Stage 0 records a reproducible baseline.
+Stage 0 completed on macOS arm64 at `dcc508e0e`. Debug and Release
+`Build/CrashProbe/Final{Debug,Release}` each had 48 delivery files matching
+ZIP bytes, valid completion hashes, 67 evidence files and an original
+manifest matching the corresponding ExportCook tree (419/418 files).
+Historical commands and revision were unavailable. Fresh Debug-host runs
+of `bash Build/CookLayout/baseline.sh traced` used both Sandbox Game
+receipts, each with Water enabled and disabled. All four succeeded with
+the expected selection. Inventories, sizes, hashes and reproduction scripts
+are under ignored `Build/CookLayout/`. For the disabled project, copy the
+workspace inputs and executable under one isolated root and set the child
+`DYLD_LIBRARY_PATH` to its editor runtime directory. Absolute build RPATHs
+otherwise load a second AssetForgeBuiltins image during module startup.
 
-Only Stage 0 is ready for independent Mac work. Review identified three
-integration risks. AssetTool receives no delivery destination, Stage can
-reread the manifest after the writer lock is released, and prebuilt assembly
-recursively copies Cook files with directory-name exclusions. The decisions
-and baseline below remain open. No runtime or CLI behavior has changed.
+The integrated crash export changes are present. The visible concurrent
+Metal work changes backend internals only. No competing changes to the
+files below were found in the local worktrees or visible active tasks.
+Windows execution and remote work outside this view remain unverified.
+
+Stage 1 validated on macOS arm64 Debug at `f1b0cf1b1`. DurinAssetTool, DurinExportTool, matching SandboxGameReceipt
+and GameExportContractTests passed. In `Build/CookLayout/work2`, cold, warm
+and fresh-root runs had identical manifests, distinct logs and DDC hits of
+55/161, 91/91 and 161/161. The old receipt failed before cache initialization.
+An isolated read-only Sandbox without Water succeeded with both overrides.
+An alias into Cook and overlapping export working roots were rejected.
+
+Stage 2 validated on macOS arm64 at `51541b4b6`.
+All eight Debug Editor targets passed (AssetCookTests, AssetRuntimeLifecycleTests,
+AssetPackageTests, CookFunctionalTests, GameExportContractTests, MaterialCookTests,
+StaticMeshTests and TextureTests), plus five component recipe tests.
+Debug and Release SandboxGameReceipt and Debug ExportComponent built.
+Across all four baseline selections, 17 files per run matched byte-for-byte
+including registry, packages, bulk and shaders. Snapshot selections matched
+and identities bound the new receipts. Standalone Stage and an explicit
+reuse ZIP matched the workspace payloads. See `Build/CookLayout/final2.xml`,
+`clean-baseline.sh`, `compare.py` and `stage2.sh` in the same directory.
+
+Isolated Stage exposed missing built-in plugin metadata, Mach-O loader aliases
+and Vulkan's imported UNKNOWN target. Component assembly now includes those
+declared inputs. Both Mac tools prefer colocated images. The copied prebuilt
+component completed export in a Unicode temporary path with reads of the
+checkout and Vulkan SDK denied. All four final Cooks ran without a dyld
+override. The initial override above was used only for the old baseline.
+Windows-only test sources are migrated but unexecuted on this host.
+
+Stage 3 is open only for Windows x64 qualification. On macOS arm64,
+`51541b4b6` plus this stage's GameExport fallback and test passed
+GameExportContractTests. A Debug Editor ExportComponent exported Sandbox
+with automatic build and Cook, archive enabled, and fresh Debug and Release
+default roots. Both archives were extracted with ditto into a temporary
+Unicode path with spaces. With checkout reads denied, each loaded Water
+and MetalRHI, presented frames, completed 30 ticks and exited normally.
+The archive, runtime manifest, declared files, selected receipt, full Cook
+manifest and evidence hashes matched. Release explicit reuse produced
+identical Runtime.json. Source Debug Game also passed 30 ticks using
+`--cook-root` after building SandboxPluginBuild. A file blocking the export
+parent failed clearly. A v3 Cook was rejected without changing its manifest.
+See `Build/CookLayout/{stage3.xml,FreshDebug,FreshRelease,relocate.log,direct.log}`.
+Game Export Pipeline retains Editor acceptance. Worker protocol, destination
+selection and evidence distribution are unchanged. No Windows runner was
+available on this Darwin arm64 host.
+
+Stage 3 review fixes on top of `066618363` passed macOS arm64 Debug
+AssetCookTests, DerivedDataCacheTests, GameExportContractTests and
+CookFunctionalTests (`Build/CookLayout/review-final.xml`) and all five Python
+component tests. The Debug Game Water Metal qualification target compiled.
+GPU execution was outside this fixture-only change. A fresh Sandbox Game
+Cook and warm repeat using the rebuilt Debug receipt produced identical
+manifest bytes. The prebuilt worker exported from a Unicode path with spaces.
+All 18 content files matched across workspace, bundle and delivery, and
+the evidence retained the original manifest. See `Build/CookLayout/review-*.log`.
+
+### Implementation decisions
+
+- Projects owns shared Game target path selection. AssetTool and GameExport
+  use absolute cache and log parent overrides via `DURIN_COOK_DDC_ROOT` and
+  `DURIN_COOK_LOG_ROOT`. Append target identity to the cache and a GUID to
+  logs. Preview computes paths without writes. Reuse needs no writable cache.
+- Engine owns v4 manifest admission with distinct workspace and delivery
+  magic values. Reject old Cook without migration or fallback, including
+  explicit roots. A missing manifest permits initial publication. An existing
+  unreadable or invalid one requires a fresh root. No current plugin collides
+  with the reserved shader directory. Launch selects the layout explicitly
+  and passes the content root to mounts and RenderCore.
+- GameExport verifies a snapshot of one manifest and its input bytes.
+  Change the source between validation and copy via the progress callback.
+  Use DurinExportTool to materialize the declared Cook for prebuilt assembly
+  with the Engine decoder. Preserve standalone Stage and symbol handling.
 
 ## Goal
 
@@ -44,7 +118,7 @@ platform-specific packaging can change the physical representation.
 
 ## Selected layout
 
-For source projects the proposed Game default is
+For source projects the Game default is
 `<Project>/Saved/Cooked/<Platform>-<Architecture>/<Configuration>/`.
 Use the selected Game target identity even when the host is a Debug Editor.
 Preserve explicit request, backend override, then default precedence. Direct
@@ -139,27 +213,27 @@ App bundles, signing, containers, patches and shared DDC policy are separate wor
 
 ### Stage 0: Capture the Mac baseline and confirm ownership
 
-- [ ] Inspect existing Sandbox Debug and Release outputs read-only. Record
+- [x] Inspect existing Sandbox Debug and Release outputs read-only. Record
   revision, target, plugin selection, commands, file classes, sizes, hashes
   and differences between committed Cook, delivery, evidence and ZIP. Keep
   raw inventories under ignored `Build/`. Collect plugin-enabled and disabled
   baselines for the comparisons above. Flag missing cases or provenance
   for a fresh run before migration.
-- [ ] Trace root selection and relative path consumers across all projects
+- [x] Trace root selection and relative path consumers across all projects
   in `Durin.dworkspace`, including direct cooked launch, reuse, tests and
   scripts. Identify hard-coded paths and any plugin names colliding with
   reserved directories. Check installed and read-only project behavior.
-- [ ] Name the shared path resolver's owner, define target identity and
+- [x] Name the shared path resolver's owner, define target identity and
   override transport, and record preflight order for preview, auto-build,
   direct Cook and reuse. Confirm that a clean build needs no prior receipt.
-- [ ] Specify the manifest version and layout discriminator for the admission
+- [x] Specify the manifest version and layout discriminator for the admission
   table. Trace registry, package, bulk and shader lookup in both layouts.
   Define how an empty root differs from a corrupt or incompatible workspace.
-- [ ] Choose a read lease or a verified snapshot for Stage and prebuilt
+- [x] Choose a read lease or a verified snapshot for Stage and prebuilt
   assembly. Document the lifetime, failure behavior and how to coordinate a
   competing writer during tests. Identify the owner of manifest decoding
   for `Engine/Scripts/Build/export_component.py` without a second parser.
-- [ ] Record the owner and integration point for each shared file. Confirm
+- [x] Record the owner and integration point for each shared file. Confirm
   default-root migration and the existing delivery compatibility boundary
   before source edits. Restrict tracked changes in this stage to this plan.
 
@@ -168,18 +242,18 @@ App bundles, signing, containers, patches and shared DDC policy are separate wor
 Depends on Stage 0 and agreement with the GameExport and AssetTool owners.
 Keep the existing Cook layout and default output location during this stage.
 
-- [ ] Run GameExport preflight before creating output or launching children.
+- [x] Run GameExport preflight before creating output or launching children.
   Keep preview free of writes. Validate AssetTool roots before initializing
   Cook logging or caches. Reject authored overlap, escaping aliases and
   destructive overlap in either direction. Preserve isolated overrides.
-- [ ] Exercise direct and export-driven overrides, a read-only project,
+- [x] Exercise direct and export-driven overrides, a read-only project,
   Debug host with Release target, conflicting receipts and aliased roots.
   Verify GameExport preflight failures create no output and start no child.
   A receipt mismatch detected after build must leave Cook and DDC untouched.
-- [ ] Test cold Cook, warm Cook, deletion of only the disposable test Cook,
+- [x] Test cold Cook, warm Cook, deletion of only the disposable test Cook,
   then rebuild with retained cache. Compare declared payload hashes and cache
   diagnostics. Verify two isolated jobs cannot overwrite each other's logs.
-- [ ] Confirm failures leave previous committed files intact and no new cache
+- [x] Confirm failures leave previous committed files intact and no new cache
   or logs appear in the published tree. Leave legacy unowned files alone.
 
 ### Stage 2: Migrate committed paths and deployment together
@@ -187,30 +261,30 @@ Keep the existing Cook layout and default output location during this stage.
 Depends on Stage 1 and integration of overlapping Cook, launch, shader path
 and GameExport changes. Land producers and consumers atomically.
 
-- [ ] Centralize logical-to-relative path mapping in the owning Cook layer.
+- [x] Centralize logical-to-relative path mapping in the owning Cook layer.
   Keep Core independent of Engine. Migrate publication, reuse, direct cooked
   startup, export projection and all discovered consumers in one change.
-- [ ] Distinguish the new workspace layout explicitly at admission. Reject
+- [x] Distinguish the new workspace layout explicitly at admission. Reject
   incompatible reuse with a fresh-root recook instruction before writing.
   Never guess by probing both trees or modify old deliveries in place.
-- [ ] Test each admission row, unknown versions and inconsistent layout tags.
+- [x] Test each admission row, unknown versions and inconsistent layout tags.
   Verify the same virtual package and bulk resolve from workspace and
   delivery, with identical mount names and shader lookup.
-- [ ] Attempt a competing Cook commit between admission and copy, and between
+- [x] Attempt a competing Cook commit between admission and copy, and between
   copy and evidence publication. Allow a lease to defer the writer. Require
   a complete verified generation or failure without a completion marker.
-  Check the evidence manifest against
-  the projected delivery and exercise cancellation while reading.
-- [ ] Replace recursive prebuilt Cook copying with the admitted manifest
+  Check the evidence manifest against the projected delivery and exercise
+  cancellation while reading.
+- [x] Replace recursive prebuilt Cook copying with the admitted manifest
   and its declared files. Exclude state, locks, stale and unowned files.
   Include declared assets under directories named `Logs` and
   `DerivedDataCache`. Stage offline from the relocated component without
   access to the original Cook or checkout. Reject missing or corrupt inputs.
-- [ ] Preserve single-writer locking, manifest-last commit, rollback and
+- [x] Preserve single-writer locking, manifest-last commit, rollback and
   owned-file cleanup. Exercise cancellation between state and manifest,
   no-op timestamp preservation, missing bulk, corrupt registry, mismatched
   snapshots, path traversal, case collisions and unowned sibling files.
-- [ ] Apply the file-class comparisons above with plugins enabled and disabled.
+- [x] Apply the file-class comparisons above with plugins enabled and disabled.
   Check both standalone Stage and full export for correct relative paths,
   no doubled Content prefix and no working files in runtime output or ZIP.
 
@@ -218,16 +292,21 @@ and GameExport changes. Land producers and consumers atomically.
 
 Depends on Stage 2. GameExport resolves defaults once for all clients.
 
-- [ ] Switch the source-project fallback. Verify override precedence, cold
+- [x] Switch the source-project fallback. Verify override precedence, cold
   export and explicit reuse, Debug host to Release target, distinct target
   roots, writable overrides and diagnostics for inaccessible destinations.
-- [ ] Export Sandbox Debug and Release on macOS arm64. Extract to a new
+- [x] Export Sandbox Debug and Release on macOS arm64. Extract to a new
   Unicode path with spaces, run without checkout or build access, verify
   plugin startup, assets, shader availability, 30 ticks and clean shutdown.
   Check the original evidence and final receipt hashes after relocation.
+- [x] Share portable path and Game Cook admission rules, reject redirects
+  and physical name collisions, separate cache validation from workspace
+  inventory and migrate the Water Game fixture.
 - [ ] Run the affected Windows x64 Cook, staging and relocated launch checks
-  after integration. Record tested revisions, selections and outstanding
+  after integration. Include NTFS junctions, Unicode case-only renames,
+  long paths with spaces, Water enabled and disabled, the Vulkan Water
+  fixture and mismatched prebuilt receipts. Record revisions and outstanding
   platform gaps. Keep acceptance open until both platforms pass.
-- [ ] Update the owning Cook and export documentation with implemented
+- [x] Update the owning Cook and export documentation with implemented
   defaults, cleanup ownership and recook guidance. Reconcile remaining
   dependencies with Game Export Pipeline and complete plan validation.

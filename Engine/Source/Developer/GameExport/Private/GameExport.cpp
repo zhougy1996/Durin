@@ -1,3 +1,4 @@
+#include "GameExport.h"
 #include "ExportPipeline.h"
 #include "NativeDeployment.h"
 #include "Asset/Cook.h"
@@ -160,14 +161,19 @@ namespace Durin
             }
             return Result;
         }
-        // Cook and completed native receipts determine the candidate generation.
+        struct FGameCookInputs
+        {
+            FJsonDocument Snapshot,RuntimeSnapshot;
+            FByteBuffer OriginalManifest;
+            std::string OriginalEvidence;
+        };
         struct FStagingPlan
         {
-            FJsonDocument Snapshot,RuntimeSnapshot,Selection,Descriptor;
+            FGameCookInputs Cook;
+            FJsonDocument Selection,Descriptor;
             FNativeDeployment Native;
             FByteBuffer DeliveryManifest;
-            std::set<std::string> NativeFiles,NativeBinaries,NativeLibraries,RequiredFiles;
-            std::map<std::string,std::string> Destinations;
+            std::set<std::string> NativeBinaries,NativeLibraries,RequiredFiles;
             std::map<std::string,Path> Files;
             std::map<std::string,std::string> Hashes,ImageUuids;
             std::string SelectedReceiptJson,AvailabilityReceiptJson,Executable;
@@ -199,6 +205,52 @@ namespace Durin
             }
             Save(Evidence/"Symbols.json",Manifest.ToString());
         }
+        auto AsText(FByteView Bytes) -> std::string_view
+        {
+            return {reinterpret_cast<const char*>(Bytes.data()),Bytes.size()};
+        }
+
+        // The callback consumes only bytes verified against this exact manifest.
+        template<typename Visitor>
+        auto AdmitGameCook(const Path& Root,FGameCookInputs& P,Visitor&& Visit) -> FCookManifest
+        {
+            auto Bytes=FFileHelper::LoadFileToArray(Root/"CookManifest.bin",{.MaximumBytes=256ull*1024*1024+48});
+            FCookManifest Manifest;
+            Require(Bytes && DecodeCookManifest(*Bytes,Manifest) && Manifest.Layout==ECookLayout::Workspace
+                && Manifest.TargetProfile==ECookTargetProfile::Game,"Expected a committed Game workspace. Recook into a fresh root.");
+            P.OriginalManifest=std::move(*Bytes);
+            for (const auto& Entry:Manifest.Entries)
+            {
+                const auto Source=ResolveDeploymentPath(Root,Entry.RelativePath);
+                if (Entry.Kind==ECookManifestEntryKind::CookedPackage)
+                    Require(!PackageFiles::CheckAlternate(Source),"Invalid or conflicting cooked package: "+Entry.RelativePath);
+                const auto Data=FFileHelper::LoadFileToArray(Source,{.MaximumBytes=Entry.FileSize});
+                Require(Data && Data->size()==Entry.FileSize && FXxHash128::HashBuffer(*Data)==FXxHash128{Entry.HashLow,Entry.HashHigh},
+                    "Cook output missing/corrupt: "+Entry.RelativePath);
+                const FByteView Payload(*Data);
+                if (Entry.RelativePath==CookLayout::Evidence)
+                {
+                    P.OriginalEvidence=AsText(Payload);
+                    Require(P.Snapshot.Parse(P.OriginalEvidence).has_value(),"Invalid Cook evidence");
+                }
+                if (Entry.RelativePath==CookLayout::Snapshot)
+                    Require(P.RuntimeSnapshot.Parse(AsText(Payload)).has_value(),"Invalid runtime snapshot");
+                Visit(Entry,Payload);
+            }
+            Require(P.Snapshot.IsValid() && P.RuntimeSnapshot.IsValid(),"Runtime snapshot/evidence missing; recook before staging");
+            std::string Projected,ProjectionError;
+            Require(MakeRuntimeCookSnapshot(P.Snapshot.ToString(),Projected,ProjectionError),ProjectionError);
+            FJsonDocument Projection; Require(Projection.Parse(Projected).has_value(),"Invalid runtime projection");
+            Require(Projection.ToString(EJsonFormat::Compact)==P.RuntimeSnapshot.ToString(EJsonFormat::Compact),"Cook runtime/evidence drift; recook");
+            const auto S=P.Snapshot.GetRootView();
+            Require(S.GetView("SchemaVersion").GetInt()==1,"Unsupported Cook snapshot; recook");
+            Require(GetTargetPlatformName(Manifest.TargetPlatform)==Text(S,"Platform"),"Mismatched Cook platform");
+            Require(std::ranges::any_of(Manifest.Entries,[](const auto& Entry) {
+                return Entry.Kind==ECookManifestEntryKind::ShaderLibrary;
+            }),"Cooked Shader library missing; recook");
+            return Manifest;
+        }
+
         auto MakePlan(const FExportTarget& Target,const std::function<bool()>& Cancel,std::string& Category) -> FStagingPlan
         {
             FStagingPlan P;
@@ -212,30 +264,13 @@ namespace Durin
                 P.Hashes[Key]=Hash; P.Files[Relative]=std::filesystem::canonical(Source);
             };
             Category="identity";
-            const auto ManifestBytes=FFileHelper::LoadFileToArray(Target.Cook/"CookManifest.bin"); FCookManifest CM;
-            Require(ManifestBytes && DecodeCookManifest(*ManifestBytes,CM) && CM.TargetProfile==ECookTargetProfile::Game,"Invalid committed Game Cook manifest");
-            for (const auto& Entry:CM.Entries)
-            {
-                const auto Source=ResolveDeploymentPath(Target.Cook,Entry.RelativePath);
-                if (Entry.Kind == ECookManifestEntryKind::CookedPackage)
-                    Require(PackageFiles::IsPackage(Source) && !PackageFiles::CheckAlternate(Source),
-                        "Invalid or conflicting cooked package: " + Entry.RelativePath);
-                const auto Data=FFileHelper::LoadFileToArray(Source);
-                Require(Data && Data->size()==Entry.FileSize && FXxHash128::HashBuffer(*Data)==FXxHash128{Entry.HashLow,Entry.HashHigh},"Cook output missing/corrupt: "+Entry.RelativePath);
-                if (Entry.Kind==ECookManifestEntryKind::PluginSnapshot)
-                {
-                    if (Entry.RelativePath=="ExportEvidence.json") { Require(!P.Snapshot.IsValid(),"Duplicate Cook evidence"); P.Snapshot=Read(Source); }
-                    else if (Entry.RelativePath=="RuntimeCook.json") { Require(!P.RuntimeSnapshot.IsValid(),"Duplicate runtime snapshot"); P.RuntimeSnapshot=Read(Source); }
-                    else throw std::runtime_error("Unsupported Cook snapshot; recook with the current tool");
-                }
-            }
-            Require(P.Snapshot.IsValid() && P.RuntimeSnapshot.IsValid(),"Runtime snapshot/evidence missing; recook before staging");
-            std::string Projected,ProjectionError;
-            Require(MakeRuntimeCookSnapshot(P.Snapshot.ToString(),Projected,ProjectionError),ProjectionError);
-            FJsonDocument Projection; Require(Projection.Parse(Projected).has_value(),"Invalid runtime projection");
-            Require(Projection.ToString(EJsonFormat::Compact)==P.RuntimeSnapshot.ToString(EJsonFormat::Compact),"Cook runtime/evidence drift; recook"); const auto S=P.Snapshot.GetRootView();
-            Require(S.GetView("SchemaVersion").GetInt()==1,"Unsupported Cook snapshot; recook");
-            Require(Text(S,"Platform")==Target.Platform && GetTargetPlatformName(CM.TargetPlatform)==Target.Platform,"Unsupported/mismatched Cook platform");
+            std::map<std::string,std::string> CookHashes;
+            auto CM=AdmitGameCook(Target.Cook,P.Cook,[&](const FCookManifestEntry& Entry,FByteView Bytes) {
+                Check();
+                CookHashes.emplace(Entry.RelativePath,BytesSha256(Bytes));
+            });
+            const auto S=P.Cook.Snapshot.GetRootView();
+            Require(Text(S,"Platform")==Target.Platform,"Unsupported/mismatched Cook platform");
             Require(Text(S,"Configuration")==Target.Configuration,"Cook/Game configuration differs");
             Require(P.Selection.Parse(Text(S,"Selection")).has_value() && P.Descriptor.Parse(Text(S,"ProjectDescriptor")).has_value(),"Invalid frozen Cook selection");
             Require(Target.ProjectDescriptorJson==P.Descriptor.ToString(EJsonFormat::Compact),"Project changed since Cook; recook");
@@ -253,9 +288,9 @@ namespace Durin
             auto Current=ResolvePlugins(Resolve); Require(Current.has_value(),Current?"":Current.error());
             FJsonDocument CurrentJson; Require(CurrentJson.Parse(Current->ManifestJson).has_value(),"Invalid resolved selection");
             Require(CurrentJson.ToString(EJsonFormat::Compact)==P.Selection.ToString(EJsonFormat::Compact),"Selection changed since Cook; recook");
-            const auto Receipt=ReadNativeReceipt(Target.Receipt,{Target.Engine,Target.Project,Target.Artifacts,Target.Dependencies,Target.Prebuilt,Target.ProjectProducts},P.RuntimeSnapshot.GetRootView(),P.Selection.GetRootView());
-            P.Native=SelectNativeDeployment(Receipt,P.RuntimeSnapshot.GetRootView(),*Current);
-            ValidateNativeDeployment(P.Native,P.RuntimeSnapshot.GetRootView());
+            const auto Receipt=ReadNativeReceipt(Target.Receipt,{Target.Engine,Target.Project,Target.Artifacts,Target.Dependencies,Target.Prebuilt,Target.ProjectProducts},P.Cook.RuntimeSnapshot.GetRootView(),P.Selection.GetRootView());
+            P.Native=SelectNativeDeployment(Receipt,P.Cook.RuntimeSnapshot.GetRootView(),*Current);
+            ValidateNativeDeployment(P.Native,P.Cook.RuntimeSnapshot.GetRootView());
             P.AvailabilityReceiptJson=Receipt.Bytes;
             P.SelectedReceiptJson=P.Native.SelectedReceipt.ToString(EJsonFormat::Compact);
             for(const auto& Product:P.Native.Products)
@@ -286,31 +321,54 @@ namespace Durin
                     Require(SystemNames.contains(Name),"Missing declared native dependency: "+Name+" imported by "+Queue[I]);
                 }
             }
-            for (const auto& [Relative,Source]:P.Files) P.NativeFiles.insert(Relative);
-            for (const auto& Entry:CM.Entries) Add(ResolveDeploymentPath(Target.Cook,Entry.RelativePath),Entry.RelativePath);
-            Add(Target.Cook/"CookManifest.bin","CookManifest.bin");
-            std::erase_if(CM.Entries,[](const auto& Entry){return Entry.RelativePath=="ExportEvidence.json";});
+            for (const auto& [Relative,Source]:P.Files)
+            {
+                Require(Relative!="CookManifest.bin","Colliding delivery destination: "+Relative);
+                P.RequiredFiles.insert(Relative);
+            }
+            for (const auto& [Relative,Hash]:CookHashes)
+            {
+                Require(!P.Hashes.contains(StringUtils::FoldAscii(Relative)),"Colliding delivery destination: "+Relative);
+                Add(ResolveDeploymentPath(Target.Cook,Relative),Relative,Hash);
+            }
+            Add(Target.Cook/"CookManifest.bin","CookManifest.bin",BytesSha256(P.Cook.OriginalManifest));
+            std::erase_if(CM.Entries,[](const auto& Entry){return Entry.RelativePath==CookLayout::Evidence;});
+            CM.Layout=ECookLayout::Delivery;
+            for (auto& Entry:CM.Entries) Entry.RelativePath.erase(0,std::string_view(CookLayout::Prefix).size());
             Require(static_cast<bool>(EncodeCookManifest(CM,P.DeliveryManifest)),"Cannot project runtime Cook manifest");
-            Require(P.Files.contains("Shaders/ShaderLibrary.dslb"),"Cooked Shader library missing; recook");
-            P.RequiredFiles={"Content/CookManifest.bin","Content/RuntimeCook.json","Content/Shaders/ShaderLibrary.dslb","Config/PrerequisitePolicy.json","Config/Defaults/DurinGame.yaml","Config/Project.yaml","Config/DurinGame.yaml"};
-            P.RequiredFiles.insert(P.NativeFiles.begin(),P.NativeFiles.end());
+            P.RequiredFiles.insert({"Content/CookManifest.bin","Content/RuntimeCook.json","Content/Shaders/ShaderLibrary.dslb","Config/PrerequisitePolicy.json","Config/Defaults/DurinGame.yaml","Config/Project.yaml","Config/DurinGame.yaml"});
             std::set<std::string> DeliveryPaths{"runtime.json","rungame.bat","content/cookmanifest.bin","config/prerequisitepolicy.json","config/defaults/duringame.yaml","config/project.yaml","config/duringame.yaml"};
             for(const auto& [Relative,Source]:P.Files)
-                if(Relative!="ExportEvidence.json" && Relative!="CookManifest.bin")
-                {
-                    const auto Destination=P.NativeFiles.contains(Relative)?Relative:"Content/"+Relative;
-                    Require(DeliveryPaths.insert(StringUtils::FoldAscii(Destination)).second,"Colliding delivery destination: "+Destination);
-                    P.Destinations.emplace(Relative,Destination);
-                }
+                if(Relative!=CookLayout::Evidence && Relative!="CookManifest.bin")
+                    Require(DeliveryPaths.insert(StringUtils::FoldAscii(Relative)).second,"Colliding delivery destination: "+Relative);
             return P;
         }
+    }
+
+    auto CopyPrebuiltCook(const Path& Root,const Path& Receipt,const Path& Destination) -> std::expected<void,std::string>
+    {
+        try
+        {
+            Require(Root.is_absolute() && Receipt.is_absolute() && Destination.is_absolute() && std::filesystem::create_directory(Destination),
+                "Prebuilt Cook requires absolute paths and a fresh destination");
+            FGameCookInputs Plan;
+            AdmitGameCook(Root,Plan,[&](const FCookManifestEntry& Entry,FByteView Bytes) {
+                const auto File=ResolveDeploymentPath(Destination,Entry.RelativePath);
+                Require(!std::filesystem::exists(File),"Colliding prebuilt Cook destination: "+Entry.RelativePath);
+                Save(File,AsText(Bytes));
+            });
+            (void)ReadCookReceipt(Receipt,Plan.RuntimeSnapshot.GetRootView());
+            Save(Destination/"CookManifest.bin",AsText(Plan.OriginalManifest));
+            return {};
+        }
+        catch (const std::exception& Error) { return std::unexpected(Error.what()); }
     }
 
     void StageGame(const FExportTarget& Target,const std::function<bool()>& IsCancelled,
         const FStageProgress& Progress,std::string& Category,std::string& Fingerprint)
     {
         auto Plan=MakePlan(Target,IsCancelled,Category); Category="stage";
-        const auto Snapshot=Plan.Snapshot.GetRootView();
+        const auto Snapshot=Plan.Cook.Snapshot.GetRootView();
         // Content fingerprint is independent of output/correlation paths.
         std::string DigestInput; for (const auto& [Relative,Source]:Plan.Files) DigestInput+=Relative+":"+Plan.Hashes.at(StringUtils::FoldAscii(Relative))+"\n";
         // Bind the selected input bytes in the completed product fingerprint.
@@ -330,8 +388,8 @@ namespace Durin
             Progress("stage",Relative,Copied++,static_cast<uint64>(Plan.Files.size()));
             Check();
             Require(FileSha256(Source)==Plan.Hashes.at(StringUtils::FoldAscii(Relative)),"Input changed during Stage: "+Relative);
-            if (!Plan.Destinations.contains(Relative)) continue;
-            const auto Target=ResolveDeploymentPath(Runtime,Plan.Destinations.at(Relative)); std::filesystem::create_directories(Target.parent_path());
+            if (Relative==CookLayout::Evidence || Relative=="CookManifest.bin") continue;
+            const auto Target=ResolveDeploymentPath(Runtime,Relative); std::filesystem::create_directories(Target.parent_path());
             std::filesystem::copy_file(Source,Target); Require(FileSha256(Target)==Plan.Hashes.at(StringUtils::FoldAscii(Relative)),"Copied file differs: "+Relative);
         }
         Save(Runtime/"Content/CookManifest.bin",std::string_view(reinterpret_cast<const char*>(Plan.DeliveryManifest.data()),Plan.DeliveryManifest.size()));
@@ -344,7 +402,7 @@ namespace Durin
         const auto BinariesDir="Binaries/"+Target.Platform;
         Identity.SetChildValue("Architecture",Mac?"arm64":"x64"); Identity.SetChildValue("Target","DurinLauncher"); Identity.SetChildValue("Project",Name);
 
-        M.SetChildValue("ApplicationId",Text(Plan.RuntimeSnapshot.GetRootView(),"ApplicationId")); M.SetChildValue("Executable",Plan.Executable);
+        M.SetChildValue("ApplicationId",Text(Plan.Cook.RuntimeSnapshot.GetRootView(),"ApplicationId")); M.SetChildValue("Executable",Plan.Executable);
         auto Paths=M.AddObject("Paths"); Paths.SetChildValue("Engine","."); Paths.SetChildValue("Project",".");
         Paths.SetChildValue("EngineContent","Content/Engine"); Paths.SetChildValue("ProjectContent","Content/Game"); Paths.SetChildValue("Binaries",BinariesDir); Paths.SetChildValue("ThirdParty",BinariesDir); Paths.SetChildValue("Config","Config"); Paths.SetChildValue("Cook","Content");
         auto Project=M.AddObject("Project"); Project.SetChildValue("Name",Name); auto Roots=Project.AddArray("BaseModules");
@@ -355,7 +413,7 @@ namespace Durin
         CopyJson(M.AddObject("Prerequisites"),Plan.Native.SelectedReceipt.GetRootView().GetView("Prerequisites"));
         const auto HashEntry=[&](FJsonNodeRef Item,const std::string& Relative) { Item.SetChildValue("Path",Relative); Item.SetChildValue("Sha256",FileSha256(Runtime/Relative)); };
         auto Cook=M.AddObject("Cook"); HashEntry(Cook.AddObject("Manifest"),"Content/CookManifest.bin"); HashEntry(Cook.AddObject("Snapshot"),"Content/RuntimeCook.json"); HashEntry(Cook.AddObject("ShaderLibrary"),"Content/Shaders/ShaderLibrary.dslb");
-        Cook.SetChildValue("SelectionFingerprint",Text(Plan.RuntimeSnapshot.GetRootView(),"SelectionFingerprint"));
+        Cook.SetChildValue("SelectionFingerprint",Text(Plan.Cook.RuntimeSnapshot.GetRootView(),"SelectionFingerprint"));
         // Full source/backend/native provenance is an external immutable generation.
         const auto Evidence=Path(Target.Output.generic_string()+".evidence");
         Require(std::filesystem::create_directory(Evidence),"Stage evidence directory already exists");
@@ -363,11 +421,11 @@ namespace Durin
             PublishSymbols(Plan,Target.Artifacts.parent_path()/"Symbols"/"MacOS",Evidence/"Symbols");
         Save(Evidence/"TargetReceipt.json",Plan.SelectedReceiptJson); M.SetChildValue("NativeReceiptSha256",FileSha256(Evidence/"TargetReceipt.json"));
         Save(Evidence/"AvailabilityReceipt.json",Plan.AvailabilityReceiptJson);
-        Save(Evidence/"ExportEvidence.json",Plan.Snapshot.ToString()); Save(Evidence/"Backend.json",Target.BackendJson);
+        Save(Evidence/"ExportEvidence.json",Plan.Cook.OriginalEvidence); Save(Evidence/"Backend.json",Target.BackendJson);
         FJsonDocument Sources; auto Inputs=Sources.GetMutableRoot(); Inputs.EnsureArray();
         for (const auto& [Relative,Source]:Plan.Files) {auto I=Inputs.AppendObject(); I.SetChildValue("Source",Source.generic_string()); I.SetChildValue("Logical",Relative); I.SetChildValue("Sha256",Plan.Hashes.at(StringUtils::FoldAscii(Relative)));}
         Save(Evidence/"Sources.json",Sources.ToString());
-        std::filesystem::copy_file(Target.Cook/"CookManifest.bin",Evidence/"CookManifest.bin");
+        Save(Evidence/"CookManifest.bin",AsText(Plan.Cook.OriginalManifest));
         std::filesystem::create_directories(Runtime/"Config"); std::filesystem::copy_file(Target.Policy,Runtime/"Config/PrerequisitePolicy.json");
         auto NativeLibraries=M.AddArray("NativeLibraries");
         for(const auto& Relative:Plan.NativeLibraries) NativeLibraries.AppendValue(Relative);

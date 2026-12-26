@@ -29,7 +29,8 @@ namespace
 		const std::filesystem::path Destination =
 			Durin::Testing::GetTestWorkDirectory() / std::string(Name);
 		Durin::Testing::RemoveTestWorkDirectory(Destination);
-		std::filesystem::copy(Source, Destination,
+		std::filesystem::create_directories(Destination);
+		std::filesystem::copy(Source, Destination / "Content",
 			std::filesystem::copy_options::recursive
 				| std::filesystem::copy_options::overwrite_existing);
 		EXPECT_TRUE(Durin::Testing::WriteCookFixtureManifest(Destination,
@@ -94,17 +95,17 @@ TEST_F(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentit
 	std::optional<Durin::UnifiedError::FError> VolumeLoadError;
 	const std::filesystem::path Root = CopyFixtureTree("CookedPackages");
 	ASSERT_NO_FATAL_FAILURE(ExpectNoAuthoredState(
-		Root / "Game/Texture2D.dasset", "/Game/Texture2D"));
+		Root / "Content/Game/Texture2D.dasset", "/Game/Texture2D"));
 	ASSERT_NO_FATAL_FAILURE(ExpectNoAuthoredState(
-		Root / "Game/TextureCube.dasset", "/Game/TextureCube"));
+		Root / "Content/Game/TextureCube.dasset", "/Game/TextureCube"));
 	ASSERT_NO_FATAL_FAILURE(ExpectNoAuthoredState(
-		Root / "Game/VolumeTexture.dasset", "/Game/VolumeTexture"));
+		Root / "Content/Game/VolumeTexture.dasset", "/Game/VolumeTexture"));
 	for (const std::string Name : {"Texture2D", "TextureCube", "VolumeTexture"})
 	{
 		Durin::FPackagePath PackagePath;
 		ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent("/Game/" + Name, PackagePath));
 		Durin::ObjectPackage::FLinkerTables Linker;
-		ASSERT_TRUE(Durin::Testing::ReadTestLinker(Root / "Game" / (Name + ".dasset"), PackagePath, Linker));
+		ASSERT_TRUE(Durin::Testing::ReadTestLinker(Root / "Content/Game" / (Name + ".dasset"), PackagePath, Linker));
 		const auto* Platform = Durin::Testing::FindTestTag(Linker, "PlatformData");
 		ASSERT_NE(Platform, nullptr);
 		EXPECT_EQ(Platform->DeclaringType, "Durin::D" + Name);

@@ -1,3 +1,4 @@
+#include "Misc/FilePathPolicy.h"
 #include "HAL/PlatformFile.h"
 #include "Misc/PackageWriter.h"
 #include "PackageLoadTransaction.h"
@@ -73,7 +74,7 @@ namespace Durin
 			return Check && Check();
 		}
 
-		auto ReadBoundedCookFile(const std::filesystem::path& Path, FByteBuffer& Out,
+		auto ReadBoundedCookFile(const std::filesystem::path& Path, FByteBuffer& Out, uint64 Limit,
 			const std::function<bool()>& Continue = {}) -> bool
 		{
 			const std::array Paths{Path};
@@ -83,7 +84,7 @@ namespace Durin
 			auto File = IPlatformFile::GetPlatformPhysical().OpenRead(Path, IPlatformFile::EOpenReadFlags::AllowWrite | IPlatformFile::EOpenReadFlags::AllowDelete);
 			if (!File) return false;
 			const int64 Size = (*File)->Size();
-			if (Size < 0 || static_cast<uint64>(Size) > MaximumCookStateBytes) return false;
+			if (Size < 0 || static_cast<uint64>(Size) > Limit) return false;
 			Out.resize(static_cast<size_t>(Size));
 			constexpr size_t Chunk = 4 * 1024 * 1024;
 			for (size_t Offset = 0; Offset < Out.size(); Offset += Chunk)
@@ -179,15 +180,16 @@ namespace Durin
 		switch (Result.Error)
 		{
 		case ECookOutputRootError::None: return {};
+		case ECookOutputRootError::IncompatibleManifest: return "Incompatible Cook manifest. Recook into a fresh root: " + Result.OutputRoot.generic_string();
 		case ECookOutputRootError::AbsolutePath: return "Cook output must be an absolute path.";
 		case ECookOutputRootError::AuthoredOverlap: return "Cook output overlaps an authored input tree: " + Result.RelatedPath.generic_string();
 		case ECookOutputRootError::EntryLimit: return std::format("Cook output tree exceeds its {} entry bound.", Result.MaximumEntries);
-		case ECookOutputRootError::AliasEscape: return "Cook output contains an alias outside its writable tree: " + Result.RelatedPath.generic_string();
+		case ECookOutputRootError::Redirect: return "Cook workspace contains a filesystem redirect: " + Result.RelatedPath.generic_string();
 		default: return Result.SystemError.message();
 		}
 	}
 
-	auto ValidateCookOutputRoot(const std::filesystem::path& OutputRoot) -> FCookOutputRootResult
+	auto ValidateCookWriteRoot(const std::filesystem::path& OutputRoot) -> FCookOutputRootResult
 	{
 		if (OutputRoot.empty() || !OutputRoot.is_absolute())
 			return {.Error = ECookOutputRootError::AbsolutePath, .OutputRoot = OutputRoot};
@@ -210,10 +212,26 @@ namespace Durin
 				|| FPaths::TryMakeLexicalRelativePath(Source, Output, Relative))
 				return {.Error = ECookOutputRootError::AuthoredOverlap, .OutputRoot = OutputRoot, .RelatedPath = Source};
 		}
-		// Existing aliases anywhere in the writable tree must not redirect writes
-		// outside that tree, including cache/log paths created before package work.
+		return {};
+	}
+
+	auto ValidateCookOutputRoot(const std::filesystem::path& OutputRoot) -> FCookOutputRootResult
+	{
+		if (auto Result = ValidateCookWriteRoot(OutputRoot); !Result) return Result;
+		std::error_code Error;
+		const auto& Output = OutputRoot;
 		if (std::filesystem::exists(Output, Error))
 		{
+			const auto File = Output / "CookManifest.bin";
+			if (std::filesystem::exists(File, Error))
+			{
+				FByteBuffer Bytes;
+				FCookManifest Manifest;
+				if (!ReadBoundedCookFile(File, Bytes, MaximumManifestBytes) || !DecodeCookManifest(Bytes, Manifest)
+					|| Manifest.Layout != ECookLayout::Workspace)
+					return {.Error = ECookOutputRootError::IncompatibleManifest, .OutputRoot = OutputRoot};
+			}
+			if (Error) return {.Error = ECookOutputRootError::InspectTree, .OutputRoot = OutputRoot, .SystemError = Error};
 			uint64 Entries = 0;
 			std::filesystem::recursive_directory_iterator It(Output, Error), End;
 			if (Error) return {.Error = ECookOutputRootError::EnumerateTree, .OutputRoot = OutputRoot, .RelatedPath = Output, .SystemError = Error};
@@ -223,17 +241,10 @@ namespace Durin
 					return {.Error = ECookOutputRootError::EnumerateTree, .OutputRoot = OutputRoot, .SystemError = Error, .Entries = Entries};
 				if (++Entries > MaximumCookStateEntries)
 					return {.Error = ECookOutputRootError::EntryLimit, .OutputRoot = OutputRoot, .Entries = Entries, .MaximumEntries = MaximumCookStateEntries};
-				if (!It->is_symlink(Error))
-				{
-					if (Error) return {.Error = ECookOutputRootError::InspectEntry, .OutputRoot = OutputRoot, .RelatedPath = It->path(), .SystemError = Error};
-					continue;
-				}
-				const auto Resolved = std::filesystem::weakly_canonical(It->path(), Error);
-				std::filesystem::path Relative;
+				if (IsFileSystemRedirect(It->path(), Error))
+					return {.Error = ECookOutputRootError::Redirect, .OutputRoot = OutputRoot, .RelatedPath = It->path()};
 				if (Error)
-					return {.Error = ECookOutputRootError::ResolveAlias, .OutputRoot = OutputRoot, .RelatedPath = It->path(), .SystemError = Error};
-				if (!FPaths::TryMakeLexicalRelativePath(Resolved, Output, Relative))
-					return {.Error = ECookOutputRootError::AliasEscape, .OutputRoot = OutputRoot, .RelatedPath = It->path(), .ResolvedPath = Resolved};
+					return {.Error = ECookOutputRootError::InspectEntry, .OutputRoot = OutputRoot, .RelatedPath = It->path(), .SystemError = Error};
 			}
 			if (Error) return {.Error = ECookOutputRootError::EnumerateTree, .OutputRoot = OutputRoot, .SystemError = Error, .Entries = Entries};
 		}
@@ -451,13 +462,13 @@ namespace Durin
 			&& !Request.OutputRoot.empty())
 		{
 			FByteBuffer Bytes;
-			if (ReadBoundedCookFile(Request.OutputRoot / "CookManifest.bin", Bytes)
-				&& DecodeCookManifest(Bytes, PreviousManifest)
+			if (ReadBoundedCookFile(Request.OutputRoot / "CookManifest.bin", Bytes, MaximumManifestBytes)
+				&& DecodeCookManifest(Bytes, PreviousManifest) && PreviousManifest.Layout == ECookLayout::Workspace
 				&& PreviousManifest.TargetPlatform == Request.TargetPlatform
 				&& PreviousManifest.TargetProfile == Request.TargetProfile)
 			{
 				const auto ManifestDigest = FXxHash128::HashBuffer(Bytes);
-				bHasPreviousState = ReadBoundedCookFile(Request.OutputRoot / "CookState.bin", Bytes)
+				bHasPreviousState = ReadBoundedCookFile(Request.OutputRoot / CookLayout::State, Bytes, MaximumCookStateBytes)
 					&& DecodeCookState(Bytes, ManifestDigest, PreviousState)
 					&& PreviousState.TargetPlatform == Request.TargetPlatform
 					&& PreviousState.TargetProfile == Request.TargetProfile;
@@ -477,7 +488,7 @@ namespace Durin
 			if (!TriedPreviousLibrary)
 			{
 				TriedPreviousLibrary = true;
-				if (!FShaderCookedLibrary::Open(Request.OutputRoot / ShaderCookedLibraryRelativePath, ShaderPlatform,
+				if (!FShaderCookedLibrary::Open(Request.OutputRoot / CookLayout::Content / ShaderCookedLibraryRelativePath, ShaderPlatform,
 					EShaderTargetProfile::Game, {}, PreviousLibrary)) return false;
 			}
 			return std::ranges::all_of(Entry.MaterialShaderHashes,
@@ -537,11 +548,11 @@ namespace Durin
         if (!PluginSnapshot.empty())
         {
             const auto Bytes=std::as_bytes(std::span(PluginSnapshot.data(),PluginSnapshot.size()));
-            AuxiliaryOutputs.push_back({ECookManifestEntryKind::PluginSnapshot,"ExportEvidence.json",FByteBuffer(Bytes.begin(),Bytes.end()),FXxHash128::HashBuffer(Bytes)});
+            AuxiliaryOutputs.push_back({ECookManifestEntryKind::PluginSnapshot,CookLayout::Evidence,FByteBuffer(Bytes.begin(),Bytes.end()),FXxHash128::HashBuffer(Bytes)});
             std::string RuntimeSnapshot;
             if (!MakeRuntimeCookSnapshot(PluginSnapshot,RuntimeSnapshot,OutResult.ShaderDiagnostic)) return PolicyFailure(OutResult.ShaderDiagnostic);
             const auto RuntimeBytes=std::as_bytes(std::span(RuntimeSnapshot.data(),RuntimeSnapshot.size()));
-            AuxiliaryOutputs.push_back({ECookManifestEntryKind::PluginSnapshot,"RuntimeCook.json",FByteBuffer(RuntimeBytes.begin(),RuntimeBytes.end()),FXxHash128::HashBuffer(RuntimeBytes)});
+            AuxiliaryOutputs.push_back({ECookManifestEntryKind::PluginSnapshot,CookLayout::Snapshot,FByteBuffer(RuntimeBytes.begin(),RuntimeBytes.end()),FXxHash128::HashBuffer(RuntimeBytes)});
         }
 		FAssetCompilingManager::Get().FinishAllCompilation();
 		{
@@ -792,7 +803,7 @@ namespace Durin
 					RetainedOutputBytes -= MaterialCodeBytes;
 					if (!RetainOutput(ShaderBytes.size(), 0)) return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
 					AuxiliaryOutputs.push_back({ECookManifestEntryKind::ShaderLibrary,
-						std::string(ShaderCookedLibraryRelativePath), std::move(ShaderBytes)});
+						CookLayout::Prefix + std::string(ShaderCookedLibraryRelativePath), std::move(ShaderBytes)});
 					AuxiliaryOutputs.back().Digest = FXxHash128::HashBuffer(AuxiliaryOutputs.back().Bytes);
 					if (auto Result = CheckInputs(); !Result) return InputFailure(Result);
 					OutResult.PeakRetainedBytes = std::max(OutResult.PeakRetainedBytes,

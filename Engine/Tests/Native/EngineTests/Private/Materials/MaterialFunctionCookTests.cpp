@@ -63,7 +63,7 @@ TEST(FMaterialFunctionCookTests, NestedSurfaceReopensAndCooksFromTheMaterialRoot
 	FCookRunResult Result;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	ObjectPackage::FLinkerTables Package;
-	ASSERT_TRUE(Testing::ReadTestLinker(Output / "NestedSurface/M_Surface.dasset", Fixture.MaterialPath, Package));
+	ASSERT_TRUE(Testing::ReadTestLinker(Output / "Content/NestedSurface/M_Surface.dasset", Fixture.MaterialPath, Package));
 	const auto* Program = Testing::FindTestTag(Package, "ProgramData");
 	ASSERT_TRUE(Program);
 	EXPECT_FALSE(Program->Value.Bytes.empty());

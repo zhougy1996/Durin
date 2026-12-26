@@ -315,12 +315,12 @@ TEST_F(FCookFunctionalTests, PrimaryMapAndDataAssetCookDiscoverAndReleaseWithout
 	ASSERT_EQ(Result.Packages.size(), 3u);
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
-	EXPECT_TRUE(std::filesystem::exists(Request.OutputRoot / "CookPrimary/Map.dmap"));
-	EXPECT_FALSE(std::filesystem::exists(Request.OutputRoot / "CookPrimary/Map.dasset"));
+	EXPECT_TRUE(std::filesystem::exists(Request.OutputRoot / "Content/CookPrimary/Map.dmap"));
+	EXPECT_FALSE(std::filesystem::exists(Request.OutputRoot / "Content/CookPrimary/Map.dasset"));
 	EXPECT_EQ(Inventory(Fixture / "Content"), Before);
 	std::filesystem::rename(Fixture / "Content", Fixture / "HiddenContent");
 	Testing::FScopedAssetRuntimeForTests Runtime;
-	const auto IndexFile = Request.OutputRoot / "CookedRegistry.bin";
+	const auto IndexFile = Request.OutputRoot / "Content/CookedRegistry.bin";
 	const auto Index = FFileHelper::LoadFileToArray(IndexFile);
 	ASSERT_TRUE(Index);
 	auto BadIndex = *Index;
@@ -329,7 +329,7 @@ TEST_F(FCookFunctionalTests, PrimaryMapAndDataAssetCookDiscoverAndReleaseWithout
 	EXPECT_FALSE(Runtime.RestartCooked(Request.OutputRoot));
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Index, IndexFile));
 
-	const auto SecondaryFile = Request.OutputRoot / "CookPrimary/Secondary.dasset";
+	const auto SecondaryFile = Request.OutputRoot / "Content/CookPrimary/Secondary.dasset";
 	const auto SecondaryBytes = FFileHelper::LoadFileToArray(SecondaryFile);
 	ASSERT_TRUE(SecondaryBytes);
 	ASSERT_TRUE(std::filesystem::remove(SecondaryFile));
@@ -515,7 +515,7 @@ TEST_F(FCookFunctionalTests, RemovedReferenceFieldsDoNotBlockCookOrDropSurviving
 		ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 		EXPECT_EQ(Result.Packages.size(), KeepReference ? 2u : 1u);
 		ObjectPackage::FLinkerTables Cooked;
-		ASSERT_TRUE(Testing::ReadTestLinker(Request.OutputRoot / "Removed/Root.dasset", Root, Cooked));
+		ASSERT_TRUE(Testing::ReadTestLinker(Request.OutputRoot / "Content/Removed/Root.dasset", Root, Cooked));
 		EXPECT_EQ(Testing::FindTestTag(Cooked, "RetiredReference"), nullptr);
 		EXPECT_EQ(Inventory(Fixture / "Content"), Before);
 		ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
@@ -657,7 +657,7 @@ TEST_F(FCookFunctionalTests, ReusedOutputsCarryOnlyMetadataAndCorruptionRecaptur
 	FCookRunResult Result;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	const auto Before = Inventory(Request.OutputRoot);
-	const auto IndexFile = Request.OutputRoot / "CookedRegistry.bin";
+	const auto IndexFile = Request.OutputRoot / "Content/CookedRegistry.bin";
 	const auto IndexTime = std::filesystem::last_write_time(IndexFile);
 	class FCheckingStore final : public ICookOutputStore
 	{
@@ -689,12 +689,12 @@ TEST_F(FCookFunctionalTests, ReusedOutputsCarryOnlyMetadataAndCorruptionRecaptur
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::CookHit);
 	EXPECT_EQ(Inventory(Request.OutputRoot), Before);
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Corrupt, Request.OutputRoot / "CookTests/Reuse.dasset"));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Corrupt, Request.OutputRoot / "Content/CookTests/Reuse.dasset"));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::Captured);
 	EXPECT_EQ(Inventory(Request.OutputRoot), Before);
 	// An interrupted publish can leave valid state bound to a different manifest.
-	const auto StateFile = Request.OutputRoot / "CookState.bin";
+	const auto StateFile = Request.OutputRoot / "Metadata/CookState.bin";
 	const auto ManifestBytes = FFileHelper::LoadFileToArray(Request.OutputRoot / "CookManifest.bin");
 	auto StateBytes = FFileHelper::LoadFileToArray(StateFile);
 	ASSERT_TRUE(ManifestBytes && StateBytes);
@@ -708,9 +708,11 @@ TEST_F(FCookFunctionalTests, ReusedOutputsCarryOnlyMetadataAndCorruptionRecaptur
 	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::Captured);
 	EXPECT_EQ(Inventory(Request.OutputRoot), Before);
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Corrupt, Request.OutputRoot / "CookManifest.bin"));
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::Captured);
-	EXPECT_EQ(Inventory(Request.OutputRoot), Before);
+	const auto Damaged = Inventory(Request.OutputRoot);
+	EXPECT_FALSE(FCookCoordinator().Run(Request, Result));
+	ASSERT_TRUE(Result.OutputRootCause);
+	EXPECT_EQ(Result.OutputRootCause->Error, ECookOutputRootError::IncompatibleManifest);
+	EXPECT_EQ(Inventory(Request.OutputRoot), Damaged);
 }
 
 TEST_F(FCookFunctionalTests, AssetSchemasRequireNoRequestValues)
@@ -1353,7 +1355,7 @@ TEST_F(FCookFunctionalTests, PolicyStrippedReferencesSerializeNullBeforeReuse)
 		ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 		EXPECT_EQ(Root->RuntimeReference.Get(), Source);
 		ObjectPackage::FLinkerTables Cooked;
-		const auto File = Request.OutputRoot / (Path.ToString().substr(1) + ".dasset");
+		const auto File = Request.OutputRoot / "Content" / (Path.ToString().substr(1) + ".dasset");
 		ASSERT_TRUE(Testing::ReadTestLinker(File, Path, Cooked));
 		const auto Record = std::ranges::find_if(Cooked.Exports, [](const auto& Export) {
 			return Export.Outer.IsNull() && Export.ObjectName == "Root";
@@ -1474,7 +1476,7 @@ TEST_F(FCookFunctionalTests, LoadedInstanceValuesCanHitButIncompleteInputsCannot
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	EXPECT_EQ(Evaluations, 2u);
 	const auto Manifest = FFileHelper::LoadFileToArray(Request.OutputRoot / "CookManifest.bin");
-	const auto Bytes = FFileHelper::LoadFileToArray(Request.OutputRoot / "CookState.bin");
+	const auto Bytes = FFileHelper::LoadFileToArray(Request.OutputRoot / "Metadata/CookState.bin");
 	ASSERT_TRUE(Manifest && Bytes);
 	FCookState State;
 	ASSERT_TRUE(DecodeCookState(*Bytes, FXxHash128::HashBuffer(*Manifest), State));
@@ -1615,7 +1617,7 @@ TEST_F(FCookFunctionalTests, CustomVersionsInvalidateStoredObjectDeclarations)
 	ASSERT_TRUE(FCustomVersionRegistry::Register({VersionGuid, 1, "CookProjectionRegression"}));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	EXPECT_EQ(Events, 2u);
-	const auto StateBytes = FFileHelper::LoadFileToArray(Request.OutputRoot / "CookState.bin");
+	const auto StateBytes = FFileHelper::LoadFileToArray(Request.OutputRoot / "Metadata/CookState.bin");
 	ASSERT_TRUE(StateBytes);
 	FCookState State;
 	const auto Published = FFileHelper::LoadFileToArray(Request.OutputRoot / "CookManifest.bin");
@@ -1849,9 +1851,9 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	FCookRunResult Result;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
 	EXPECT_EQ(Inventory(Source), Before);
-	const auto First = Inventory(Output / "Game");
+	const auto First = Inventory(Output / "Content/Game");
 	// A retired publisher identity must invalidate otherwise valid generated state.
-	const auto LegacyBytes = FFileHelper::LoadFileToArray(Output / "CookState.bin");
+	const auto LegacyBytes = FFileHelper::LoadFileToArray(Output / "Metadata/CookState.bin");
 	ASSERT_TRUE(LegacyBytes);
 	FCookState LegacyState;
 	const auto LegacyManifest = FFileHelper::LoadFileToArray(Output / "CookManifest.bin");
@@ -1860,18 +1862,18 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	for (auto& Entry : LegacyState.Entries) Entry.Serializer = "retired-package-publisher";
 	FByteBuffer LegacyEncoded;
 	ASSERT_TRUE(EncodeCookState(LegacyState, FXxHash128::HashBuffer(*LegacyManifest), LegacyEncoded));
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(LegacyEncoded, Output / "CookState.bin"));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(LegacyEncoded, Output / "Metadata/CookState.bin"));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	for (const auto& Package : Result.Packages) EXPECT_NE(Package.Status, ECookPackageStatus::CookHit);
-	EXPECT_EQ(Inventory(Output / "Game"), First);
+	EXPECT_EQ(Inventory(Output / "Content/Game"), First);
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
 	ASSERT_EQ(Result.Packages.size(), Paths.size());
 	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
 	EXPECT_EQ(Inventory(Source), Before);
-	EXPECT_EQ(Inventory(Output / "Game"), First);
-	const auto Configured = Inventory(Output / "Game");
+	EXPECT_EQ(Inventory(Output / "Content/Game"), First);
+	const auto Configured = Inventory(Output / "Content/Game");
 	FByteBuffer StateBytes;
-	auto StateBytesRead = FFileHelper::LoadFileToArray(Output / "CookState.bin");
+	auto StateBytesRead = FFileHelper::LoadFileToArray(Output / "Metadata/CookState.bin");
 	ASSERT_TRUE(StateBytesRead) << StateBytesRead.error().GetMessage();
 	StateBytes = std::move(*StateBytesRead);
 	FCookState State;
@@ -1907,22 +1909,22 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	}
 	ASSERT_EQ(MeshRecipes, 1u);
 	ASSERT_TRUE(EncodeCookState(State, FXxHash128::HashBuffer(*PublishedManifest), StateBytes));
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(StateBytes, Output / "CookState.bin"));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(StateBytes, Output / "Metadata/CookState.bin"));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
 	for (const auto& Package : Result.Packages)
 		if (std::ranges::any_of(State.Entries, [&](const auto& Entry) { return Entry.VirtualPackagePath == Package.PackagePath.ToString() && std::ranges::any_of(Entry.BuildDependencies, [](const auto& Input) { return Input.LogicalName == "recipe/static-mesh"; }); }))
 			EXPECT_NE(Package.Status, ECookPackageStatus::CookHit);
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
 	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
-	EXPECT_EQ(Inventory(Output / "Game"), Configured);
+	EXPECT_EQ(Inventory(Output / "Content/Game"), Configured);
 	Request.IncrementalPolicy = ECookIncrementalPolicy::Disabled;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
-	EXPECT_EQ(Inventory(Output / "Game"), Configured);
+	EXPECT_EQ(Inventory(Output / "Content/Game"), Configured);
 	EXPECT_EQ(Inventory(Source), Before);
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	ASSERT_TRUE(Runtime.RestartCooked(Output));
 	ASSERT_TRUE(IsGameThreadAcceptingTasks());
-	Testing::RegisterMountPointForTests("/Game/", (Output / "Game").generic_string(), true, false);
+	Testing::RegisterMountPointForTests("/Game/", (Output / "Content/Game").generic_string(), true, false);
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	for (const auto& Path : Paths)
 	{

@@ -58,9 +58,9 @@ namespace Durin::Testing
 		std::vector<FCookSavePlan> Plans;
 		for (const auto Relative : Packages)
 		{
-			const std::filesystem::path File(Relative);
+			const auto File = std::filesystem::path("Content") / Relative;
 			FPackagePath Path;
-			const auto Name = "/" + std::filesystem::path(File).replace_extension().generic_string();
+			const auto Name = "/" + std::filesystem::path(Relative).replace_extension().generic_string();
 			if (!FPackagePath::TryCreate(Name, Path) && !FPackagePath::TryCreateProjectContent(Name, Path))
 				return ::testing::AssertionFailure() << File;
 			auto Main = FFileHelper::LoadFileToArray(Root / File);

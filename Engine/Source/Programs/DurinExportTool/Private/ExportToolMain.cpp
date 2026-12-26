@@ -34,6 +34,12 @@ namespace
 }
 int main(int ArgC,char** ArgV)
 {
+    if (ArgC==5 && std::string_view(ArgV[1])=="copy-prebuilt-cook")
+    {
+        const auto Result=Durin::CopyPrebuiltCook(Durin::FilePathFromUtf8(ArgV[2]),Durin::FilePathFromUtf8(ArgV[3]),Durin::FilePathFromUtf8(ArgV[4]));
+        if (!Result) { std::cerr<<Result.error()<<'\n'; return 1; }
+        return 0;
+    }
     if (ArgC==2 && std::string_view(ArgV[1])=="--help")
     { std::cout<<"DurinExportTool preview|stage|export --project PATH --platform Win64|MacOS --configuration Debug|Release --output PATH --engine-root PATH --backend-metadata PATH --cook-dir PATH\nDurinExportTool --protocol=1 (JSON-line request/cancel on stdin; events on stdout)\n"; return 0; }
     std::signal(SIGINT,Cancel); std::signal(SIGTERM,Cancel);

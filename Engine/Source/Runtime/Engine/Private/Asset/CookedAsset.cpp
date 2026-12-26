@@ -6,6 +6,8 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Asset/Cook.h"
+#include "Misc/StringHelper.h"
+#include "Shader/ShaderCookedLibrary.h"
 #include "CookOutputInternal.h"
 #include "CookedPreparation.h"
 #include "AssetRegistry/Catalog.h"
@@ -22,6 +24,7 @@
 #include "DObject/Package.h"
 #include "Hash/XxHash.h"
 #include "Misc/Paths.h"
+#include "Misc/FilePathPolicy.h"
 #include "Misc/FileHelper.h"
 
 namespace Durin
@@ -29,9 +32,15 @@ namespace Durin
 	namespace
 	{
 		constexpr uint32 ManifestMagic = 0x464e4d43;
-		constexpr uint32 ManifestVersion = 3;
-		constexpr uint32 ManifestHeaderSize = 48;
-		constexpr uint64 MaximumManifestRecordBytes = 256ull * 1024 * 1024;
+		constexpr uint32 DeliveryMagic = 0x444e4d43;
+		constexpr uint32 ManifestVersion = 4;
+
+		auto LayoutMagic(ECookLayout Layout) -> uint32
+		{
+			return Layout == ECookLayout::Delivery ? DeliveryMagic : ManifestMagic;
+		}
+		using AssetPrivate::ManifestHeaderSize;
+		using AssetPrivate::MaximumManifestRecordBytes;
 		constexpr uint32 MaximumManifestEntries = 1'000'000;
 
 		struct FManifestHeader
@@ -132,69 +141,36 @@ namespace Durin
 
 		auto IsValidRelativeManifestPath(std::string_view Value) -> bool
 		{
-			if (Value.empty() || Value.size() > 1024 || Value.front() == '/' || Value.back() == '/') return false;
-			if (Value.find('\\') != std::string_view::npos || Value.find('\0') != std::string_view::npos) return false;
-			size_t Byte = 0;
-			while (Byte < Value.size())
-			{
-				const uint8 Lead = static_cast<uint8>(Value[Byte++]);
-				if (Lead < 0x80) continue;
-				uint32 CodePoint = 0;
-				size_t Continuations = 0;
-				if ((Lead & 0xe0) == 0xc0)
-				{
-					CodePoint = Lead & 0x1f;
-					Continuations = 1;
-				}
-				else if ((Lead & 0xf0) == 0xe0)
-				{
-					CodePoint = Lead & 0x0f;
-					Continuations = 2;
-				}
-				else if ((Lead & 0xf8) == 0xf0)
-				{
-					CodePoint = Lead & 0x07;
-					Continuations = 3;
-				}
-				else
-					return false;
-				if (Byte + Continuations > Value.size()) return false;
-				for (size_t Index = 0; Index < Continuations; ++Index)
-				{
-					const uint8 Tail = static_cast<uint8>(Value[Byte++]);
-					if ((Tail & 0xc0) != 0x80) return false;
-					CodePoint = (CodePoint << 6) | (Tail & 0x3f);
-				}
-				const uint32 Minimum = Continuations == 1 ? 0x80 : Continuations == 2 ? 0x800 :
-																						0x10000;
-				if (CodePoint < Minimum || CodePoint > 0x10ffff || (CodePoint >= 0xd800 && CodePoint <= 0xdfff))
-					return false;
-			}
-			const std::filesystem::path Path(Value);
-			if (Path.is_absolute() || Path.has_root_path() || Path.lexically_normal().generic_string() != Value) return false;
-			return std::ranges::none_of(Path, [](const std::filesystem::path& Part) {
-				if (Part.empty() || Part == "." || Part == "..") return true;
-				std::string Stem = Part.stem().generic_string();
-				std::ranges::transform(Stem, Stem.begin(), [](char Character) {
-					return static_cast<char>(std::toupper(static_cast<unsigned char>(Character)));
-				});
-				static constexpr std::array<std::string_view, 4> FixedDevices = {"CON", "PRN", "AUX", "NUL"};
-				if (std::ranges::contains(FixedDevices, Stem)) return true;
-				return Stem.size() == 4 && (Stem.starts_with("COM") || Stem.starts_with("LPT"))
-					   && Stem[3] >= '1' && Stem[3] <= '9';
-			});
+			return Value.size() <= 1024 && IsPortableRelativePath(Value);
 		}
 
-		auto IsValidManifestEntry(const FCookManifestEntry& Entry) -> bool
+		auto IsValidManifestEntry(const FCookManifestEntry& Entry, ECookLayout Layout,
+			std::unordered_set<std::string>& Paths) -> bool
 		{
-			if (!IsValidRelativeManifestPath(Entry.RelativePath) || Entry.FileSize == 0) return false;
-			if (Entry.Kind == ECookManifestEntryKind::RegistryIndex)
-				return Entry.RelativePath == AssetPrivate::CookRegistryFilename;
-			if (Entry.RelativePath == AssetPrivate::CookRegistryFilename) return false;
-			return Entry.Kind == ECookManifestEntryKind::CookedPackage
-				|| Entry.Kind == ECookManifestEntryKind::PackageBulk
-				|| Entry.Kind == ECookManifestEntryKind::ShaderLibrary
-				|| Entry.Kind == ECookManifestEntryKind::PluginSnapshot;
+			if (!IsValidRelativeManifestPath(Entry.RelativePath) || !Entry.FileSize
+				|| !Paths.insert(StringUtils::FoldAscii(Entry.RelativePath)).second) return false;
+			std::string_view Path = Entry.RelativePath;
+			if (Layout == ECookLayout::Workspace)
+			{
+				if (Path == CookLayout::Evidence) return Entry.Kind == ECookManifestEntryKind::PluginSnapshot;
+				if (!Path.starts_with(CookLayout::Prefix)) return false;
+				Path.remove_prefix(std::string_view(CookLayout::Prefix).size());
+			}
+			switch (Entry.Kind)
+			{
+			case ECookManifestEntryKind::RegistryIndex: return Path == "CookedRegistry.bin";
+			case ECookManifestEntryKind::PluginSnapshot: return Path == "RuntimeCook.json";
+			case ECookManifestEntryKind::ShaderLibrary: return Path == ShaderCookedLibraryRelativePath;
+			case ECookManifestEntryKind::CookedPackage:
+			case ECookManifestEntryKind::PackageBulk:
+			{
+				const auto Slash = Path.find('/');
+				if (Slash == Path.npos || StringUtils::FoldAscii(Path.substr(0, Slash)) == "shaders") return false;
+				return Entry.Kind == ECookManifestEntryKind::PackageBulk
+					? Path.ends_with(PackageFiles::BulkExtension) : PackageFiles::IsPackage(FilePathFromUtf8(Path));
+			}
+			default: return false;
+			}
 		}
 
 		auto ValidateManifestEnvelope(FByteView Bytes, FManifestHeader& Header) -> FCookManifestResult
@@ -205,7 +181,7 @@ namespace Durin
 			);
 			if (!ReadManifestHeader(Reader, Header))
 				return {.Error = ECookManifestError::Truncated, .Offset = Reader.Tell(), .Actual = Bytes.size(), .Expected = ManifestHeaderSize};
-			if (Header.Magic != ManifestMagic || Header.Version != ManifestVersion
+			if ((Header.Magic != ManifestMagic && Header.Magic != DeliveryMagic) || Header.Version != ManifestVersion
 				|| Header.HeaderSize != ManifestHeaderSize
 				|| Header.Count > MaximumManifestEntries
 				|| Header.RecordBytes > MaximumManifestRecordBytes
@@ -239,7 +215,7 @@ namespace Durin
 
 	auto FAssetRuntimeConfiguration::Cooked(
 		std::filesystem::path InCookRoot,
-		FAssetRuntimeConfiguration& OutConfiguration
+		FAssetRuntimeConfiguration& OutConfiguration, ECookLayout Layout
 	) -> std::expected<void, Durin::UnifiedError::FError>
 	{
 		if (InCookRoot.empty() || !InCookRoot.is_absolute()
@@ -251,12 +227,13 @@ namespace Durin
 		Result.ExecutionDomain = EAssetExecutionDomain::Cooked;
 		Result.PayloadPolicy = EAssetPayloadPolicy::CookedPayloadRequired;
 		Result.CookRoot = std::move(InCookRoot);
+		Result.Layout = Layout;
 		auto Bytes = LoadManifestBytes(Result.CookRoot);
 		if (!Bytes) return std::unexpected(std::move(Bytes.error()));
 		FManifestHeader Header;
-		if (!ValidateManifestEnvelope(*Bytes, Header) || Header.Profile != static_cast<uint32>(ECookTargetProfile::Game))
+		if (!ValidateManifestEnvelope(*Bytes, Header) || Header.Magic != LayoutMagic(Layout) || Header.Profile != static_cast<uint32>(ECookTargetProfile::Game))
 			return std::unexpected(UnifiedError::FError{PackageReadErrors::CorruptFile,
-				"Expected a v3 Game Cook manifest. Recook the project."});
+				"Expected a v4 Game manifest matching the selected layout. Recook into a fresh root."});
 		Result.CookManifestDigest = FXxHash128::HashBuffer(*Bytes);
 		Result.CookTargetPlatform = static_cast<ECookTargetPlatform>(Header.Platform);
 		OutConfiguration = std::move(Result);
@@ -275,7 +252,7 @@ namespace Durin
 			if (FXxHash128::HashBuffer(*Bytes) != Configuration.GetCookManifestDigest())
 				return InvalidIndex("CookManifest changed since configuration.");
 			if (!DecodeCookManifest(*Bytes, Manifest))
-				return InvalidIndex("Invalid v3 Cook manifest. Recook the project with CookedRegistry.bin.");
+				return InvalidIndex("Invalid v4 Cook manifest. Recook the project with CookedRegistry.bin.");
 		}
 		const auto& IndexEntry = *std::ranges::find(Manifest.Entries, ECookManifestEntryKind::RegistryIndex, &FCookManifestEntry::Kind);
 		auto IndexBytes = FFileHelper::LoadFileToArray(Configuration.GetCookRoot() / IndexEntry.RelativePath,
@@ -303,10 +280,10 @@ namespace Durin
             }
 			if (Entry.Kind != ECookManifestEntryKind::CookedPackage) continue;
 			const std::filesystem::path Relative(Entry.RelativePath);
-			FPackagePath Path;
-			if (!PackageFiles::IsPackage(Relative) || !FPackagePath::TryCreate("/" + std::filesystem::path(Relative).replace_extension().generic_string(), Path))
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidPath, "Invalid cooked package identity: " + Entry.RelativePath});
 			const auto Physical = Configuration.GetCookRoot() / Relative;
+			FPackagePath Path;
+			if (!PackageFiles::IsPackage(Relative) || !FPackagePath::TryCreate("/" + std::filesystem::path(Physical.lexically_relative(Configuration.GetCookContentRoot())).replace_extension().generic_string(), Path))
+				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidPath, "Invalid cooked package identity: " + Entry.RelativePath});
 			FAssetPackageHeader Header;
 			FXxHash128 Digest;
 			uint64 HeaderBytes;
@@ -454,21 +431,20 @@ namespace Durin
 				Manifest.Entries, &FCookManifestEntry::RelativePath, Entries
 			))
 			return {.Error = ECookManifestError::Entry};
+		std::unordered_set<std::string> Paths;
 		bool HasIndex = false;
 		BulkContainer::FBoundedWriter Records(MaximumManifestRecordBytes);
 		for (const FCookManifestEntry* EntryPointer : Entries)
 		{
 			const FCookManifestEntry& Entry = *EntryPointer;
-			if (!IsValidManifestEntry(Entry))
+			if (!IsValidManifestEntry(Entry, Manifest.Layout, Paths))
 				return {.Error = ECookManifestError::Entry, .RelativePath = Entry.RelativePath, .Offset = Records.Tell()};
 			HasIndex |= Entry.Kind == ECookManifestEntryKind::RegistryIndex;
 			if (!WriteManifestRecord(Records, Entry))
 				return {.Error = ECookManifestError::RecordLimit, .Actual = Records.Tell(), .Expected = MaximumManifestRecordBytes};
 		}
 		if (!HasIndex) return {.Error = ECookManifestError::Entry};
-		uint64 MaximumManifestBytes = 0;
-		if (!BulkContainer::TryAdd(ManifestHeaderSize, MaximumManifestRecordBytes, std::numeric_limits<uint64>::max(), MaximumManifestBytes))
-			return {.Error = ECookManifestError::RecordLimit, .Actual = Records.Tell(), .Expected = MaximumManifestRecordBytes};
+		using AssetPrivate::MaximumManifestBytes;
 		BulkContainer::FBoundedWriter Writer(MaximumManifestBytes);
 		const uint64 RecordBytes = Records.Tell();
 		uint64 FileSize = 0;
@@ -478,7 +454,7 @@ namespace Durin
 			))
 			return {.Error = ECookManifestError::Encoding, .Actual = RecordBytes, .Expected = MaximumManifestBytes};
 		const FManifestHeader Header{
-			.Magic = ManifestMagic,
+			.Magic = LayoutMagic(Manifest.Layout),
 			.Version = ManifestVersion,
 			.Platform = static_cast<uint32>(Manifest.TargetPlatform),
 			.Profile = static_cast<uint32>(Manifest.TargetProfile),
@@ -504,6 +480,8 @@ namespace Durin
 		BulkContainer::FBoundedReader RecordReader(Records, MaximumManifestRecordBytes);
 		std::vector<FCookManifestEntry> Entries;
 		Entries.reserve(Header.Count);
+		std::unordered_set<std::string> Paths;
+		const auto Layout = Header.Magic == DeliveryMagic ? ECookLayout::Delivery : ECookLayout::Workspace;
 		for (uint32 Index = 0; Index < Header.Count; ++Index)
 		{
 			FManifestRecordHeader RecordHeader;
@@ -520,7 +498,7 @@ namespace Durin
 			Entry.HashLow = RecordHeader.HashLow;
 			Entry.HashHigh = RecordHeader.HashHigh;
 			Entry.RelativePath.assign(reinterpret_cast<const char*>(Path.data()), Path.size());
-			if (!IsValidManifestEntry(Entry) || (Index && !(Entries.back().RelativePath < Entry.RelativePath)))
+			if (!IsValidManifestEntry(Entry, Layout, Paths) || (Index && !(Entries.back().RelativePath < Entry.RelativePath)))
 				return {.Error = ECookManifestError::Entry, .RelativePath = Entry.RelativePath, .Offset = RecordReader.Tell(), .EntryIndex = Index};
 			Entries.push_back(std::move(Entry));
 		}
@@ -529,6 +507,7 @@ namespace Durin
 		if (!HasIndex) return {.Error = ECookManifestError::Entry};
 		OutManifest.TargetPlatform = static_cast<ECookTargetPlatform>(Header.Platform);
 		OutManifest.TargetProfile = static_cast<ECookTargetProfile>(Header.Profile);
+		OutManifest.Layout = Layout;
 		OutManifest.Entries = std::move(Entries);
 		return {};
 	}

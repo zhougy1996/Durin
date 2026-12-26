@@ -67,7 +67,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	{
 		const auto Text = FFileHelper::LoadFileToString(Output / "unused-stage-ranges.txt");
 		ASSERT_TRUE(Text);
-		const auto Handle = CreateFileW((Output / ShaderCookedLibraryRelativePath).c_str(), GENERIC_READ,
+		const auto Handle = CreateFileW((Output / "Content" / ShaderCookedLibraryRelativePath).c_str(), GENERIC_READ,
 			FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
 		ASSERT_NE(Handle, INVALID_HANDLE_VALUE);
 		RangeLock.reset(Handle);
@@ -92,13 +92,13 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	std::istringstream ExpectedMaps(*Expected);
 	Testing::InitializeAssetSystemForTests();
 	std::vector Mounts{FMountPoint{.VirtualRoot = "/MaterialTests/", .Owner = EMountOwner::Test,
-		.Root = Output / "MaterialTests", .bAutoScan = true}};
+		.Root = Output / "Content/MaterialTests", .bAutoScan = true}};
 	const bool bBootDefault = std::string_view(Snapshot) == "Cooked";
 	if (bBootDefault) Mounts.push_back({.VirtualRoot = "/Engine/", .Owner = EMountOwner::Engine,
-		.Root = Output / "Engine", .bAutoScan = true});
+		.Root = Output / "Content/Engine", .bAutoScan = true});
 	Testing::FScopedMountRegistryFixture Registry(Mounts);
 	ASSERT_TRUE(Registry.IsValid());
-	const auto Shaders = InitializeShaderData(FShaderDataConfiguration::Cooked(FaultLibrary ? Output.parent_path() / FaultLibrary : Output));
+	const auto Shaders = InitializeShaderData(FShaderDataConfiguration::Cooked(FaultLibrary ? Output.parent_path() / FaultLibrary : Output / "Content"));
 	ASSERT_TRUE(Shaders) << Shaders.error();
 	const std::shared_ptr<void> ShaderScope(nullptr, [](void*) { ShutdownShaderData(); });
 	FModuleManager::Get().LoadModule("RenderCore");

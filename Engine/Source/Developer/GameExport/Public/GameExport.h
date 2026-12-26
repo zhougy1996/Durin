@@ -4,6 +4,10 @@
 
 namespace Durin
 {
+    GAMEEXPORT_API auto CopyPrebuiltCook(const std::filesystem::path& Root,
+        const std::filesystem::path& Receipt,const std::filesystem::path& Destination)
+        -> std::expected<void,std::string>;
+
     // Native policy owner. Clients supply wire requests and explicit backend inputs only.
     GAMEEXPORT_API auto ExecuteGameExportRequest(std::string_view Json,
         const std::function<bool()>& IsCancelled,

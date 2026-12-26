@@ -557,14 +557,14 @@ TEST(FVolumeTextureSourceImportTests, ImportsSavesReloadsReimportsAndCooksHorizo
 		ECookTargetProfile::Game);
 	ASSERT_TRUE(Cook.AddPackage(Imported.Asset->GetPackage())) << Error;
 	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Cook, CookRoot)) << Error;
-	EXPECT_TRUE(std::filesystem::exists(CookRoot / "TextureImportTests/ProductionVolume.dasset"));
-	EXPECT_TRUE(std::filesystem::exists(CookRoot / "TextureImportTests/ProductionVolume.dbulk"));
+	EXPECT_TRUE(std::filesystem::exists(CookRoot / "Content/TextureImportTests/ProductionVolume.dasset"));
+	EXPECT_TRUE(std::filesystem::exists(CookRoot / "Content/TextureImportTests/ProductionVolume.dbulk"));
 	Durin::FByteBuffer FirstCookedPackage;
 	Durin::FByteBuffer FirstCookedBulk;
-	auto FirstCookedPackageRead = FFileHelper::LoadFileToArray(CookRoot / "TextureImportTests/ProductionVolume.dasset");
+	auto FirstCookedPackageRead = FFileHelper::LoadFileToArray(CookRoot / "Content/TextureImportTests/ProductionVolume.dasset");
 	ASSERT_TRUE(FirstCookedPackageRead) << FirstCookedPackageRead.error().GetMessage();
 	FirstCookedPackage = std::move(*FirstCookedPackageRead);
-	auto FirstCookedBulkRead = FFileHelper::LoadFileToArray(CookRoot / "TextureImportTests/ProductionVolume.dbulk");
+	auto FirstCookedBulkRead = FFileHelper::LoadFileToArray(CookRoot / "Content/TextureImportTests/ProductionVolume.dbulk");
 	ASSERT_TRUE(FirstCookedBulkRead) << FirstCookedBulkRead.error().GetMessage();
 	FirstCookedBulk = std::move(*FirstCookedBulkRead);
 
@@ -609,10 +609,10 @@ TEST(FVolumeTextureSourceImportTests, ImportsSavesReloadsReimportsAndCooksHorizo
 	ASSERT_TRUE(Durin::Testing::PublishCookFixture(RollbackCook, RollbackCookRoot)) << Error;
 	Durin::FByteBuffer RepeatedCookedPackage;
 	Durin::FByteBuffer RepeatedCookedBulk;
-	auto RepeatedCookedPackageRead = FFileHelper::LoadFileToArray(RollbackCookRoot / "TextureImportTests/ProductionVolume.dasset");
+	auto RepeatedCookedPackageRead = FFileHelper::LoadFileToArray(RollbackCookRoot / "Content/TextureImportTests/ProductionVolume.dasset");
 	ASSERT_TRUE(RepeatedCookedPackageRead) << RepeatedCookedPackageRead.error().GetMessage();
 	RepeatedCookedPackage = std::move(*RepeatedCookedPackageRead);
-	auto RepeatedCookedBulkRead = FFileHelper::LoadFileToArray(RollbackCookRoot / "TextureImportTests/ProductionVolume.dbulk");
+	auto RepeatedCookedBulkRead = FFileHelper::LoadFileToArray(RollbackCookRoot / "Content/TextureImportTests/ProductionVolume.dbulk");
 	ASSERT_TRUE(RepeatedCookedBulkRead) << RepeatedCookedBulkRead.error().GetMessage();
 	RepeatedCookedBulk = std::move(*RepeatedCookedBulkRead);
 	EXPECT_EQ(RepeatedCookedPackage, FirstCookedPackage);

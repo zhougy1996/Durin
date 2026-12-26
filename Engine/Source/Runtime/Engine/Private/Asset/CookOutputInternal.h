@@ -13,10 +13,13 @@ namespace Durin::AssetPrivate
 		-> std::expected<void, UnifiedError::FError>;
 	inline constexpr std::string_view CookPackageSerializer = "engine-package";
 	inline constexpr uint32 CookPackageSerializerVersion = 8;
-	inline constexpr char CookRegistryFilename[] = "CookedRegistry.bin";
+	inline constexpr char CookRegistryFilename[] = "Content/CookedRegistry.bin";
 	inline constexpr uint32 CookRegistryMagic = 0x47455243; // CREG
 	inline constexpr uint32 CookRegistryVersion = 1;
 	inline constexpr uint64 MaximumCookRegistryBytes = 256ull * 1024 * 1024;
+	inline constexpr uint32 ManifestHeaderSize = 48;
+	inline constexpr uint64 MaximumManifestRecordBytes = 256ull * 1024 * 1024;
+	inline constexpr uint64 MaximumManifestBytes = ManifestHeaderSize + MaximumManifestRecordBytes;
 	inline constexpr uint32 CookStateMagic = 0x54414e53; // SNAT
 	inline constexpr uint32 CookStateVersion = 8;
 	inline constexpr uint64 MaximumCookStateBytes = 256ull * 1024 * 1024;
@@ -81,11 +84,11 @@ namespace Durin::AssetPrivate
 
 	inline auto RelativePackagePath(std::string_view VirtualPath, EPackageExtension Extension) -> std::string
 	{
-		return PackageFiles::Destination(VirtualPath.substr(1), Extension).generic_string();
+		return CookLayout::Prefix + PackageFiles::Destination(VirtualPath.substr(1), Extension).generic_string();
 	}
 
 	inline auto RelativeSegmentPath(std::string_view VirtualPath) -> std::string
 	{
-		return std::string(VirtualPath.substr(1)) + PackageFiles::BulkExtension;
+		return CookLayout::Prefix + std::string(VirtualPath.substr(1)) + PackageFiles::BulkExtension;
 	}
 }

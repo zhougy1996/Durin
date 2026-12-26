@@ -11,6 +11,22 @@
 
 namespace Durin
 {
+	enum class ECookLayout : uint8 { Workspace, Delivery };
+
+	namespace CookLayout
+	{
+		inline constexpr char Content[] = "Content";
+		inline constexpr char Prefix[] = "Content/";
+		inline constexpr char State[] = "Metadata/CookState.bin";
+		inline constexpr char Evidence[] = "Metadata/ExportEvidence.json";
+		inline constexpr char Snapshot[] = "Content/RuntimeCook.json";
+
+		inline auto ContentRoot(const std::filesystem::path& Root, ECookLayout Layout) -> std::filesystem::path
+		{
+			return Layout == ECookLayout::Workspace ? Root / Content : Root;
+		}
+	}
+
 	enum class EAssetExecutionDomain : uint8
 	{
 		Authored,
@@ -31,12 +47,14 @@ namespace Durin
 		// Requires a committed Game manifest and leaves OutConfiguration unchanged on failure.
 		ENGINE_API static auto Cooked(
 			std::filesystem::path CookRoot,
-			FAssetRuntimeConfiguration& OutConfiguration
+			FAssetRuntimeConfiguration& OutConfiguration,
+			ECookLayout Layout = ECookLayout::Workspace
 		) -> std::expected<void, Durin::UnifiedError::FError>;
 
 		auto GetExecutionDomain() const -> EAssetExecutionDomain { return ExecutionDomain; }
 		auto GetPayloadPolicy() const -> EAssetPayloadPolicy { return PayloadPolicy; }
 		auto GetCookRoot() const -> const std::filesystem::path& { return CookRoot; }
+		auto GetCookContentRoot() const { return CookLayout::ContentRoot(CookRoot, Layout); }
 		auto GetCookManifestDigest() const -> FXxHash128 { return CookManifestDigest; }
 		auto GetCookTargetPlatform() const -> ECookTargetPlatform { return CookTargetPlatform; }
 		auto IsAuthored() const -> bool
@@ -64,6 +82,7 @@ namespace Durin
 		EAssetExecutionDomain ExecutionDomain = EAssetExecutionDomain::Authored;
 		EAssetPayloadPolicy PayloadPolicy = EAssetPayloadPolicy::SourceAndDerivedDataAllowed;
 		std::filesystem::path CookRoot;
+		ECookLayout Layout = ECookLayout::Workspace;
 		FXxHash128 CookManifestDigest{};
 		ECookTargetPlatform CookTargetPlatform = ECookTargetPlatform::Win64;
 	};

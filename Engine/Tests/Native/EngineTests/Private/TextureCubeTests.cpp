@@ -871,20 +871,20 @@ TEST(FTextureCubeTests, CookIsDeterministicAndRuntimeLoadsWithoutSources)
 
 	Durin::FByteBuffer FirstPackage;
 	Durin::FByteBuffer SecondPackage;
-	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((FirstRoot / "TextureCubeTests/CookedCube.dasset"));
+	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((FirstRoot / "Content/TextureCubeTests/CookedCube.dasset"));
 	ASSERT_TRUE(FirstPackageRead) << FirstPackageRead.error().GetMessage();
 	FirstPackage = std::move(*FirstPackageRead);
-	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondRoot / "TextureCubeTests/CookedCube.dasset"));
+	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondRoot / "Content/TextureCubeTests/CookedCube.dasset"));
 	ASSERT_TRUE(SecondPackageRead) << SecondPackageRead.error().GetMessage();
 	SecondPackage = std::move(*SecondPackageRead);
 	EXPECT_EQ(FirstPackage, SecondPackage);
-	EXPECT_FALSE(std::filesystem::exists(FirstRoot / "TextureCubeTests/CookedCube.dbulk"));
-	EXPECT_FALSE(std::filesystem::exists(SecondRoot / "TextureCubeTests/CookedCube.dbulk"));
+	EXPECT_FALSE(std::filesystem::exists(FirstRoot / "Content/TextureCubeTests/CookedCube.dbulk"));
+	EXPECT_FALSE(std::filesystem::exists(SecondRoot / "Content/TextureCubeTests/CookedCube.dbulk"));
 	Durin::ObjectPackage::FLinkerTables CookedInspection;
 	Durin::FPackagePath CookedInspectionPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
 		"/TextureCubeTests/CookedCube", CookedInspectionPath));
-	ASSERT_TRUE(Durin::Testing::ReadTestLinker((FirstRoot / "TextureCubeTests/CookedCube.dasset"), CookedInspectionPath, CookedInspection));
+	ASSERT_TRUE(Durin::Testing::ReadTestLinker((FirstRoot / "Content/TextureCubeTests/CookedCube.dasset"), CookedInspectionPath, CookedInspection));
 	EXPECT_NE(Durin::Testing::FindTestTag(CookedInspection, "PlatformData"), nullptr);
 
 	for (size_t FaceIndex = 0; FaceIndex < Durin::TextureCubeFaceCount; ++FaceIndex)

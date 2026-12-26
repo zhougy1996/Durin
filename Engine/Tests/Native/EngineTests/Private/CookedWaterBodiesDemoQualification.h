@@ -8,6 +8,7 @@
 #include "Async/AsyncFileHandle.h"
 #include "Asset/CookedMeshLoadManager.h"
 #include "Asset/Load.h"
+#include "Asset/CookedAsset.h"
 #include "AssetRegistry/Scan.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
@@ -51,14 +52,15 @@ static auto QualifyCookedWaterBodiesDemo(Durin::ERHIBackend Backend, Durin::ESha
 	const auto* Directory = std::getenv("DURIN_WATER_DEMO_COOK_DIR");
 	ASSERT_TRUE(Directory && *Directory) << "Set DURIN_WATER_DEMO_COOK_DIR to the Sandbox Cook directory.";
 	const auto Cook = std::filesystem::absolute(Directory);
+	const auto Content = CookLayout::ContentRoot(Cook, ECookLayout::Workspace);
 	const std::array MountDefinitions{
-		FMountPoint{.VirtualRoot = "/Engine/", .Owner = EMountOwner::Engine, .Root = Cook / "Engine", .bAutoScan = true},
-		FMountPoint{.VirtualRoot = "/Game/", .Owner = EMountOwner::ActiveProject, .Root = Cook / "Game", .bAutoScan = true},
-		FMountPoint{.VirtualRoot = "/Plugins/Water/", .Owner = EMountOwner::Extension, .Root = Cook / "Plugins/Water", .bAutoScan = true}};
+		FMountPoint{.VirtualRoot = "/Engine/", .Owner = EMountOwner::Engine, .Root = Content / "Engine", .bAutoScan = true},
+		FMountPoint{.VirtualRoot = "/Game/", .Owner = EMountOwner::ActiveProject, .Root = Content / "Game", .bAutoScan = true},
+		FMountPoint{.VirtualRoot = "/Plugins/Water/", .Owner = EMountOwner::Extension, .Root = Content / "Plugins/Water", .bAutoScan = true}};
 	Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
 	ASSERT_NE(FModuleManager::Get().LoadModule("Water"), nullptr);
-	const auto ShaderData = InitializeShaderData(FShaderDataConfiguration::Cooked(Cook, Platform));
+	const auto ShaderData = InitializeShaderData(FShaderDataConfiguration::Cooked(Content, Platform));
 	ASSERT_TRUE(ShaderData) << (ShaderData ? "" : ShaderData.error());
 	const std::shared_ptr<void> ShaderCleanup(nullptr, [](void*) { ShutdownShaderData(); });
 	FModuleManager::Get().LoadModuleChecked("RenderCore");

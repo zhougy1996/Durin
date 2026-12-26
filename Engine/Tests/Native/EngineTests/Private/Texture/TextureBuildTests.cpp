@@ -1770,12 +1770,12 @@ TEST(FVolumeTextureTests, PackageReloadCookAndFailedReplacementAreTransactional)
 		Durin::ECookTargetProfile::Game);
 	ASSERT_TRUE(Cook.AddPackage(Texture->GetPackage())) << Error;
 	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Cook, CookRoot)) << Error;
-	EXPECT_FALSE(std::filesystem::exists(CookRoot / "TextureImportTests/VolumePackage.dbulk"));
+	EXPECT_FALSE(std::filesystem::exists(CookRoot / "Content/TextureImportTests/VolumePackage.dbulk"));
 	Durin::ObjectPackage::FLinkerTables CookedInspection;
 	Durin::FPackagePath CookedInspectionPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
 		"/TextureImportTests/VolumePackage", CookedInspectionPath));
-	ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "TextureImportTests/VolumePackage.dasset"), CookedInspectionPath, CookedInspection));
+	ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "Content/TextureImportTests/VolumePackage.dasset"), CookedInspectionPath, CookedInspection));
 	EXPECT_NE(Durin::Testing::FindTestTag(CookedInspection, "PlatformData"), nullptr);
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	Texture = nullptr;
@@ -3037,7 +3037,7 @@ TEST(FTexture2DTests, FailedSettingsBuildRetainsEditAndDoesNotSupplySaveOrCookPa
 	ObjectPackage::FLinkerTables Cooked;
 	FPackagePath CookedPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TextureImportTests/FailedSettingsBuild", CookedPath));
-	ASSERT_TRUE(Testing::ReadTestLinker(Root / "Cook/TextureImportTests/FailedSettingsBuild.dasset", CookedPath, Cooked));
+	ASSERT_TRUE(Testing::ReadTestLinker(Root / "Cook/Content/TextureImportTests/FailedSettingsBuild.dasset", CookedPath, Cooked));
 	const auto* CookedPlatform = Testing::FindTestTag(Cooked, "PlatformData");
 	ASSERT_NE(CookedPlatform, nullptr);
 	auto Request = Texture.CreateBuildRequest({.MaxResolution = 1, .bSRGB = true});

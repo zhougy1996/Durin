@@ -1337,6 +1337,22 @@ TEST(FCacheStorageTests, LockedEntryPreservesReadAndPublicationDiagnostics)
 }
 #endif
 
+TEST(FCacheStorageTests, RedirectedNamespaceCannotBecomeTrustedBucket)
+{
+	FScopedCacheDirectory Directory("RedirectedNamespace");
+	const auto Key = MakeKey(FCacheBucket::FromString("Test/Objects"), '9');
+	const auto Other = Directory.Root / "other";
+	std::filesystem::create_directories(Other);
+	std::error_code Error;
+	std::filesystem::create_directory_symlink(Other, Directory.Root / "records", Error);
+	if (Error) GTEST_SKIP() << Error.message();
+	const auto Value = Bytes({9, 8, 7});
+	const auto Result = DerivedData::GetCacheStorage().Put({Key, Value, 1024, ECacheStorageNamespace::Records});
+	ASSERT_FALSE(Result);
+	EXPECT_EQ(Result.error().Code, ECacheError::StorageFailure);
+	EXPECT_TRUE(std::filesystem::is_empty(Other));
+}
+
 TEST(FCacheStorageTests, SymlinkEntriesAreNeverRead)
 {
 	FScopedCacheDirectory Directory("CacheSymlinkSafety");

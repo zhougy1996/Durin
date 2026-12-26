@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 
@@ -51,6 +52,14 @@ def generate_backend(engine, runtime, cmake, output):
         output.write_text(content, encoding="utf-8")
 
 
+def mac_loader_name(source):
+    # Linker aliases can differ from the Mach-O install name used by dyld.
+    lines = subprocess.check_output(["otool", "-arch", "arm64", "-D", source], text=True).splitlines()
+    if len(lines) != 2 or lines[1] != "@rpath/" + Path(lines[1]).name:
+        raise ValueError(f"Expected a colocated macOS library: {source}")
+    return Path(lines[1]).name
+
+
 def publish(recipe, runtime, engine, compatibility, abi, backend_file, platform):
     runtime.mkdir(parents=True, exist_ok=True)
     files = {}
@@ -58,7 +67,8 @@ def publish(recipe, runtime, engine, compatibility, abi, backend_file, platform)
         if not line.strip():
             continue
         source = Path(line)
-        dest = runtime / source.name
+        name = mac_loader_name(source) if platform == "MacOS" and source.suffix == ".dylib" else source.name
+        dest = runtime / name
         digest = sha(source)
         if dest.name in files and files[dest.name] != digest:
             raise ValueError("Conflicting tool component file: " + dest.name)
@@ -111,7 +121,13 @@ def bundle(component_file, project, receipt_file, destination, cook=None):
     workspace_file = workspace / "Durin.dworkspace"
     project_files = [workspace / p for p in json.loads(workspace_file.read_text(encoding="utf-8"))["Projects"]]
     metadata = [workspace_file, *project_files]
+    builtin_plugins = engine / "BuiltinPlugins.json"
+    if builtin_plugins.is_file():
+        metadata.append(builtin_plugins)
     for file in project_files:
+        plugins = file.parent / "Configs/Plugins.json"
+        if plugins.is_file():
+            metadata.append(plugins)
         for folder, pattern in [("Source", "*.dmodule"), ("Plugins", "*.dmodule"), ("Plugins", "*.dplugin")]:
             metadata.extend((file.parent / folder).rglob(pattern))
     for source in metadata:
@@ -143,7 +159,7 @@ def bundle(component_file, project, receipt_file, destination, cook=None):
                    CMake="cmake.exe" if component["Platform"] == "Win64" else backend_source["CMake"])
     write(destination / "ExportBackend.json", backend)
     if cook:
-        shutil.copytree(cook, destination / "Cook", ignore=shutil.ignore_patterns("Logs", "DerivedDataCache"))
+        subprocess.run([root / component["Worker"], "copy-prebuilt-cook", cook, destination / "TargetReceipt.json", destination / "Cook"], check=True)
         backend["CookDirectory"] = "Cook"
         write(destination / "ExportBackend.json", backend)
     component.update(DefaultBackend="prebuilt", EngineRoot="Metadata/Engine", Capabilities=["preview", "stage-prebuilt", "export-prebuilt", "verify", "archive"])

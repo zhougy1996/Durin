@@ -44,6 +44,7 @@ namespace Durin
         std::vector<FNativeDeploymentPlugin> Plugins;
         std::string EngineBuild;
     };
+    auto ReadCookReceipt(const std::filesystem::path& File,FJsonNodeView Snapshot) -> FNativeReceipt;
     auto ReadNativeReceipt(const std::filesystem::path& File,const FNativeReceiptRoots& Roots,
         FJsonNodeView Snapshot,FJsonNodeView Selection) -> FNativeReceipt;
     // Pure graph selection/projection: no filesystem access or publication.

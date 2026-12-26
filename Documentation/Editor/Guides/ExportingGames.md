@@ -1,7 +1,7 @@
 # Exporting A Game
 
 Summary: Export a Win64 or macOS arm64 Game through the engine tool, DevTool, or Editor and identify a completed delivery.
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 ## Prepare the project
 
@@ -50,6 +50,16 @@ without executing the job. A successful preview does not establish product
 freshness or closure; those checks run during export. Preview creates no output
 and reports no product fingerprint. `--build reuse --cook reuse` explicitly
 requires existing compatible native receipts and committed Cook outputs.
+
+Source exports keep reusable Cook output under
+`<Project>/Saved/Cooked/<Platform>-<Architecture>/<Configuration>/`.
+For example, a Release export on Apple silicon uses
+`Sandbox/Saved/Cooked/MacOS-arm64/Release/` for Sandbox. Use `--cook-dir`
+to select an exact directory. Old flat Cook directories cannot be reused.
+Choose a fresh directory and run `--cook auto` with matching Game products.
+Only remove a Cook directory you own after all users have finished.
+The [cache and logs](../../Runtime/Assets/Build/Cooking.md#output-transaction)
+remain available outside that directory.
 
 In the Editor, open **File > Export Game**, choose the configuration and a new
 absolute output path, and select optional startup verification/archive. **Preview**

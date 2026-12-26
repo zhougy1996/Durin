@@ -43,7 +43,7 @@ namespace Durin
 				const auto Identity = FAssetRuntimeState::Get().FindCookedPackage(Path);
 				std::filesystem::path CookedPath;
 				if (!Identity || !ResolveCookedPackagePath(
-					Context.GetCookRoot(), Path.GetView(), Identity->Extension, CookedPath)) return std::unexpected("Cannot resolve cooked package " + Path.ToString());
+					Context.GetCookContentRoot(), Path.GetView(), Identity->Extension, CookedPath)) return std::unexpected("Cannot resolve cooked package " + Path.ToString());
 				return CookedPath.generic_string();
 			}
 			const auto Resolved =

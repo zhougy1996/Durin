@@ -135,8 +135,8 @@ TEST(FAssetRuntimeLifecycleTests, ColdCookedBootAndReflectedDefaultsPreserveFina
 	FByteBuffer Bytes, Bulk;
 	const auto Encoded = ObjectPackage::WritePackage(Linker, Bytes, Bulk);
 	ASSERT_TRUE(Encoded) << ObjectPackage::FormatPackageError(Encoded);
-	std::filesystem::create_directories(Root / "Boot");
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, Root / "Boot/Default.dasset"));
+	std::filesystem::create_directories(Root / "Content/Boot");
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, Root / "Content/Boot/Default.dasset"));
 	ASSERT_TRUE(Testing::WriteCookFixtureManifest(Root, {"Boot/Default.dasset"}));
 	TAssetDefaultOwner<0>::Register();
 	InitDObject();

@@ -78,7 +78,7 @@ namespace Durin::Testing
 			if (!Mount.empty())
 			{
 				CookedMounts.emplace();
-				RegisterMountPointForTests(std::format("/{}/", Mount), (CookRoot / Mount).generic_string(), true, false);
+				RegisterMountPointForTests(std::format("/{}/", Mount), (CookRoot / "Content" / Mount).generic_string(), true, false);
 			}
 			const auto Result = InitializeAssetRuntime(std::move(Configuration));
 			if (!Result) return ::testing::AssertionFailure() << Result.error().ToString();

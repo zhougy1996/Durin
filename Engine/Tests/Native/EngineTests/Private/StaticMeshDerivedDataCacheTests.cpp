@@ -700,10 +700,10 @@ TEST(FStaticMeshDerivedDataCacheTests, CookedCollisionCompanionIsDeterministicAn
 		ASSERT_TRUE(Durin::Testing::PublishCookFixture(Context, Root)) << Error;
 	}
 	Durin::FByteBuffer FirstPackage, SecondPackage, SecondBulk, FirstManifest, SecondManifest;
-	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "StaticMeshCookedCollisionConsumer/Mesh.dasset"));
+	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "Content/StaticMeshCookedCollisionConsumer/Mesh.dasset"));
 	ASSERT_TRUE(FirstPackageRead) << FirstPackageRead.error().GetMessage();
 	FirstPackage = std::move(*FirstPackageRead);
-	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "StaticMeshCookedCollisionConsumer/Mesh.dasset"));
+	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "Content/StaticMeshCookedCollisionConsumer/Mesh.dasset"));
 	ASSERT_TRUE(SecondPackageRead) << SecondPackageRead.error().GetMessage();
 	SecondPackage = std::move(*SecondPackageRead);
 	auto FirstManifestRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "CookManifest.bin"));
@@ -714,17 +714,17 @@ TEST(FStaticMeshDerivedDataCacheTests, CookedCollisionCompanionIsDeterministicAn
 	SecondManifest = std::move(*SecondManifestRead);
 	EXPECT_EQ(FirstPackage, SecondPackage);
 	EXPECT_EQ(FirstManifest, SecondManifest);
-	auto FirstBulk = Durin::FFileHelper::LoadFileToArray(CookRoot / "StaticMeshCookedCollisionConsumer/Mesh.dbulk");
+	auto FirstBulk = Durin::FFileHelper::LoadFileToArray(CookRoot / "Content/StaticMeshCookedCollisionConsumer/Mesh.dbulk");
 	if (!FirstBulk)
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedError;
 		EXPECT_FALSE(std::filesystem::exists(
-			SecondCookRoot / "StaticMeshCookedCollisionConsumer/Mesh.dbulk"));
+			SecondCookRoot / "Content/StaticMeshCookedCollisionConsumer/Mesh.dbulk"));
 		Durin::ObjectPackage::FLinkerTables Inspection;
 		Durin::FPackagePath CookedPath;
 		ASSERT_TRUE(Durin::FPackagePath::TryCreate(
 			"/StaticMeshCookedCollisionConsumer/Mesh", CookedPath));
-		ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "StaticMeshCookedCollisionConsumer/Mesh.dasset"), CookedPath, Inspection));
+		ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "Content/StaticMeshCookedCollisionConsumer/Mesh.dasset"), CookedPath, Inspection));
 		EXPECT_NE(Durin::Testing::FindTestTag(Inspection, "RenderData"), nullptr);
 		EXPECT_NE(Durin::Testing::FindTestTag(Inspection, "CollisionData"), nullptr);
 		Durin::Testing::RemoveTestWorkDirectory(Fixture.CacheRoot);
@@ -830,7 +830,7 @@ TEST(FStaticMeshDerivedDataCacheTests, ComplexProxyRoundTripsAndCookedSplineNeed
 	ASSERT_TRUE(Cook.AddPackage(Primary.Mesh->GetPackage()));
 	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Cook, CookRoot));
 	// Publish only the primary asset. Editor reference and both source trees are absent.
-	EXPECT_FALSE(std::filesystem::exists(CookRoot / "StaticMeshComplexProxySource"));
+	EXPECT_FALSE(std::filesystem::exists(CookRoot / "Content/StaticMeshComplexProxySource"));
 	Testing::RemoveTestWorkDirectory(Primary.CacheRoot);
 	Testing::RemoveTestWorkDirectory(Proxy.CacheRoot);
 	Testing::FScopedAssetRuntimeForTests AssetRuntime;
@@ -920,24 +920,24 @@ TEST(FStaticMeshDerivedDataCacheTests, CookedPackageLoadsWithoutSourceOrDerivedD
 	Durin::FByteBuffer FirstPackage;
 	Durin::FByteBuffer SecondPackage;
 	Durin::FByteBuffer SecondBulk;
-	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "StaticMeshCookedConsumer/Mesh.dasset"));
+	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "Content/StaticMeshCookedConsumer/Mesh.dasset"));
 	ASSERT_TRUE(FirstPackageRead) << FirstPackageRead.error().GetMessage();
 	FirstPackage = std::move(*FirstPackageRead);
-	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "StaticMeshCookedConsumer/Mesh.dasset"));
+	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "Content/StaticMeshCookedConsumer/Mesh.dasset"));
 	ASSERT_TRUE(SecondPackageRead) << SecondPackageRead.error().GetMessage();
 	SecondPackage = std::move(*SecondPackageRead);
 	EXPECT_EQ(FirstPackage, SecondPackage);
-	auto FirstBulk = Durin::FFileHelper::LoadFileToArray(CookRoot / "StaticMeshCookedConsumer/Mesh.dbulk");
+	auto FirstBulk = Durin::FFileHelper::LoadFileToArray(CookRoot / "Content/StaticMeshCookedConsumer/Mesh.dbulk");
 	if (!FirstBulk)
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedError;
 		EXPECT_FALSE(std::filesystem::exists(
-			SecondCookRoot / "StaticMeshCookedConsumer/Mesh.dbulk"));
+			SecondCookRoot / "Content/StaticMeshCookedConsumer/Mesh.dbulk"));
 		Durin::ObjectPackage::FLinkerTables Inspection;
 		Durin::FPackagePath CookedPath;
 		ASSERT_TRUE(Durin::FPackagePath::TryCreate(
 			"/StaticMeshCookedConsumer/Mesh", CookedPath));
-		ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "StaticMeshCookedConsumer/Mesh.dasset"), CookedPath, Inspection));
+		ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "Content/StaticMeshCookedConsumer/Mesh.dasset"), CookedPath, Inspection));
 		EXPECT_NE(Durin::Testing::FindTestTag(Inspection, "RenderData"), nullptr);
 		Durin::Testing::RemoveTestWorkDirectory(Fixture.CacheRoot);
 		Durin::Testing::RemoveTestWorkDirectory(Fixture.Root / "Content" / "Models");
@@ -2296,7 +2296,7 @@ TEST(FStaticMeshPayloadInspectionTests, AuthoredAndCookedPackagesExposeTheirOwnB
 	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Context, CookRoot));
 	FPackagePath CookedPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/StaticMeshInspectionPackages/Mesh", CookedPath));
-	ASSERT_TRUE(Testing::ReadTestLinker(CookRoot / "StaticMeshInspectionPackages/Mesh.dasset", CookedPath, Package));
+	ASSERT_TRUE(Testing::ReadTestLinker(CookRoot / "Content/StaticMeshInspectionPackages/Mesh.dasset", CookedPath, Package));
 	EXPECT_EQ(std::ranges::find(Package.Metadata.CustomVersions, FStaticMeshSourceVersion::Guid, &FCustomVersion::Guid), Package.Metadata.CustomVersions.end());
 	EXPECT_EQ(Durin::Testing::FindTestTag(Package, "Source"), nullptr);
 	for (const auto* Name : {"RenderData", "CollisionData"})

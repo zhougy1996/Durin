@@ -180,7 +180,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	std::vector<uint64> StoredSizes;
 	const auto CheckStoredProgram = [&](const FPackagePath& Path, bool Expected) {
 		ObjectPackage::FLinkerTables Package;
-		const auto File = Output / (Path.ToString().substr(1) + ".dasset");
+		const auto File = Output / "Content" / (Path.ToString().substr(1) + ".dasset");
 		ASSERT_TRUE(Testing::ReadTestLinker(File, Path, Package)) << File;
 		const auto* Field = Durin::Testing::FindTestTag(Package, "ProgramData");
 		ASSERT_TRUE(Field);
@@ -265,7 +265,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(TextureInstance->SetPropertyOverrides(LeafOverrides));
 	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(CookInstances(true));
-	const auto LibraryPath = Output / ShaderCookedLibraryRelativePath;
+	const auto LibraryPath = Output / "Content" / ShaderCookedLibraryRelativePath;
 	const auto BeforeHits = FFileHelper::LoadFileToArray(LibraryPath);
 	ASSERT_TRUE(BeforeHits);
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
@@ -277,7 +277,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 
 	FShaderCookedLibrary Library;
 	ASSERT_TRUE(FShaderCookedLibrary::Open(LibraryPath, ToShaderTargetPlatform(Platform).value(), EShaderTargetProfile::Game, {}, Library));
-	const auto StateBytes = FFileHelper::LoadFileToArray(Output / "CookState.bin");
+	const auto StateBytes = FFileHelper::LoadFileToArray(Output / "Metadata/CookState.bin");
 	ASSERT_TRUE(StateBytes);
 	FCookState State;
 	const auto PublishedManifest = FFileHelper::LoadFileToArray(Output / "CookManifest.bin");
@@ -293,12 +293,13 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		if (Hashes.empty()) continue;
 		PackageHashes.emplace(Entry.VirtualPackagePath, Hashes);
 		ReferencedCode.insert(Hashes.begin(), Hashes.end());
-		const auto Header = FFileHelper::LoadFileToArray(Output / (Entry.VirtualPackagePath.substr(1) + ".dasset"));
+		const auto Header = FFileHelper::LoadFileToArray(Output / "Content" / (Entry.VirtualPackagePath.substr(1) + ".dasset"));
 		ASSERT_TRUE(Header);
 		FByteBuffer Bulk;
-		if (std::ranges::contains(Manifest.Entries, Entry.VirtualPackagePath.substr(1) + ".dbulk", &FCookManifestEntry::RelativePath))
+		const auto BulkPath = CookLayout::Prefix + Entry.VirtualPackagePath.substr(1) + ".dbulk";
+		if (std::ranges::contains(Manifest.Entries, BulkPath, &FCookManifestEntry::RelativePath))
 		{
-			auto Bytes = FFileHelper::LoadFileToArray(Output / (Entry.VirtualPackagePath.substr(1) + ".dbulk"));
+			auto Bytes = FFileHelper::LoadFileToArray(Output / BulkPath);
 			ASSERT_TRUE(Bytes);
 			Bulk = std::move(*Bytes);
 		}

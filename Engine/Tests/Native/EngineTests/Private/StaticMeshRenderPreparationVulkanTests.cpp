@@ -452,7 +452,7 @@ TEST(FStaticMeshStartupVulkanTests,
 		Durin::FMountPoint{
 			.VirtualRoot = "/CookedStaticMeshRenderPreparation/",
 			.Owner = Durin::EMountOwner::Test,
-			.Root = CookRoot / "CookedStaticMeshRenderPreparation",
+			.Root = CookRoot / "Content/CookedStaticMeshRenderPreparation",
 			.bAutoScan = true,
 			.bContentWritable = false}};
 	Durin::Testing::FScopedMountRegistryFixture CookedMountFixture(CookedMounts);

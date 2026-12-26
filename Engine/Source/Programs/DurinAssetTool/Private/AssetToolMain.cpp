@@ -49,6 +49,8 @@
 #include "Misc/MountPaths.h"
 #include "Project/Project.h"
 #include "Project/GameProduct.h"
+#include "Project/GameCookPaths.h"
+#include "Misc/Guid.h"
 #include "ProjectDescriptor.h"
 #include "Interfaces/IProjectManager.h"
 #include "Plugins/PluginResources.h"
@@ -926,7 +928,42 @@ namespace
 		return Document.ToString();
 	}
 
-	auto RunCook(const FOptions& Options) -> int
+	auto ResolveCookTarget(const FOptions& Options, Durin::FGameCookTarget& GameTarget) -> int
+	{
+		using namespace Durin;
+		std::string TargetError;
+        const auto Platform=ParseTargetPlatform(Options.Target).value();
+		auto Receipt = Options.TargetReceipt;
+		if (Receipt.empty())
+		{
+			FJsonDocument Backend;
+			if (!Backend.LoadFromFile(Options.BackendMetadata)
+				|| Backend.GetRootView().GetView("SchemaVersion").GetInt() != 1
+				|| Backend.GetRootView().GetView("Kind").GetString() != "source-stage")
+				TargetError = "Missing or invalid Game backend: " + Options.BackendMetadata.generic_string();
+			else
+			{
+				const auto Product = SelectGameProduct(Backend.GetRootView(), GetCurrentProject()->Name,
+					Options.Target, Options.Configuration, {}, Options.AllowedPresets);
+				if (!Product) TargetError = Product.error();
+				else if (const auto Path = Product->GetView("TargetReceipt").GetString(); !Path.empty())
+					Receipt = (Options.BackendMetadata.parent_path() / Durin::FilePathFromUtf8(Path)).lexically_normal();
+				else TargetError = "Game product has no target receipt";
+			}
+		}
+		if (!TargetError.empty() || !ReadGameCookTarget(Receipt, GetTargetPlatformName(Platform), GameTarget, TargetError)
+			|| (!Options.Configuration.empty() && Options.Configuration != GameTarget.Identity.Configuration))
+        {
+            if (TargetError.empty()) TargetError = "Cook receipt configuration differs from the selected Game product.";
+            FCookRunResult Result; Result.TargetPlatform=Platform; Result.TargetProfile=ECookTargetProfile::Game;
+            Result.Error=ECookRunError::InputFailed; Result.InputFailure={ECookInputStatus::InvalidDependency,std::move(TargetError)};
+            if(Options.Format==EOutputFormat::Json) std::cout<<SerializeCookRunResult(Result)<<'\n'; else std::cerr<<FormatCookRunError(Result)<<'\n';
+            return 1;
+        }
+		return 0;
+	}
+
+	auto RunCook(const FOptions& Options, Durin::FGameCookTarget GameTarget) -> int
 	{
 		using namespace Durin;
 		std::vector<FPackagePath> Roots;
@@ -957,33 +994,6 @@ namespace
 			}
 			Roots.push_back(std::move(Path));
 		}
-        FGameCookTarget GameTarget; std::string TargetError;
-        const auto Platform=ParseTargetPlatform(Options.Target).value();
-		auto Receipt = Options.TargetReceipt;
-		if (Receipt.empty())
-		{
-			FJsonDocument Backend;
-			if (!Backend.LoadFromFile(Options.BackendMetadata)
-				|| Backend.GetRootView().GetView("SchemaVersion").GetInt() != 1
-				|| Backend.GetRootView().GetView("Kind").GetString() != "source-stage")
-				TargetError = "Missing or invalid Game backend: " + Options.BackendMetadata.generic_string();
-			else
-			{
-				const auto Product = SelectGameProduct(Backend.GetRootView(), GetCurrentProject()->Name,
-					Options.Target, Options.Configuration, {}, Options.AllowedPresets);
-				if (!Product) TargetError = Product.error();
-				else if (const auto Path = Product->GetView("TargetReceipt").GetString(); !Path.empty())
-					Receipt = (Options.BackendMetadata.parent_path() / Durin::FilePathFromUtf8(Path)).lexically_normal();
-				else TargetError = "Game product has no target receipt";
-			}
-		}
-		if (!TargetError.empty() || !ReadGameCookTarget(Receipt, GetTargetPlatformName(Platform), GameTarget, TargetError))
-        {
-            FCookRunResult Result; Result.TargetPlatform=Platform; Result.TargetProfile=ECookTargetProfile::Game;
-            Result.Error=ECookRunError::InputFailed; Result.InputFailure={ECookInputStatus::InvalidDependency,std::move(TargetError)};
-            if(Options.Format==EOutputFormat::Json) std::cout<<SerializeCookRunResult(Result)<<'\n'; else std::cerr<<FormatCookRunError(Result)<<'\n';
-            return 1;
-        }
 		const FAssetCatalogRefreshResult Refresh = RefreshAssetRegistry(
 			EAssetRegistryScanMode::FullValidation
 		);
@@ -1110,12 +1120,21 @@ int main(int ArgC, char** ArgV)
 		std::cerr << Error << '\n'; return 1;
 	}
 	Durin::CollisionProfile::ApplyDefaultResponses();
+	Durin::FGameCookTarget GameTarget;
 	if (Options.Operation == EOperation::Cook)
 	{
-		// Validate all host-owned writable roots before starting the logger or caches.
-		for (const auto& Destination : {Options.OutputRoot,
-			Options.OutputRoot / "DerivedDataCache", Options.OutputRoot / "Logs"})
-			if (const auto Validated = Durin::ValidateCookOutputRoot(Destination); !Validated)
+		if (const int Code = ResolveCookTarget(Options, GameTarget)) return Code;
+		const auto Paths = Durin::ResolveGameCookPaths(Durin::GetCurrentProject()->ProjectDir, Options.OutputRoot,
+			GameTarget.Identity.Platform, GameTarget.Identity.Configuration);
+		if (!Paths)
+		{
+			std::cerr << Paths.error() << '\n';
+			return 1;
+		}
+		const auto Log = Paths->Logs / Durin::FGuid::NewGuid().ToString();
+		for (const auto& Destination : {Options.OutputRoot, Paths->Cache, Log})
+			if (const auto Validated = Destination == Options.OutputRoot
+				? Durin::ValidateCookOutputRoot(Destination) : Durin::ValidateCookWriteRoot(Destination); !Validated)
 			{
 				Error = Durin::FormatCookOutputRootError(Validated);
 				Durin::FCookRunResult Result;
@@ -1128,10 +1147,10 @@ int main(int ArgC, char** ArgV)
 				else std::cerr << "Error: " << Error << '\n';
 				return 1;
 			}
-		Durin::FPaths::SetDerivedDataCacheDir((Options.OutputRoot / "DerivedDataCache").generic_string());
+		Durin::FPaths::SetDerivedDataCacheDir(Paths->Cache.generic_string());
 		Durin::FLogSettings Settings;
 		Settings.ConsoleLevel = Durin::ELogLevel::Fatal;
-		Settings.LogDirectory = (Options.OutputRoot / "Logs").generic_string();
+		Settings.LogDirectory = Log.generic_string();
 		if (!Durin::FLogger::Get().Initialize(Settings))
 		{
 			std::cerr << "Error: Cook logger initialization failed.\n";
@@ -1224,7 +1243,7 @@ int main(int ArgC, char** ArgV)
 		return 1;
 	}
 	(void)Durin::DLevel::StaticClass(); // Force the Engine reflection module into this process.
-	if (Options.Operation == EOperation::Cook) return RunCook(Options);
+	if (Options.Operation == EOperation::Cook) return RunCook(Options, std::move(GameTarget));
 	if (Options.Operation == EOperation::MaterialTemplate)
 	{
 #if DURIN_WITH_EDITOR

@@ -65,7 +65,7 @@ namespace Durin
                 S.SetChildValue("Selection",Selection->ManifestJson); S.SetChildValue("ProjectDescriptor",R"({"ProjectName":"Example","BaseModules":[]})");
                 S.SetChildValue("PluginStartupConfig","{}");
                 S.SetChildValue("EngineGameDefaults","{}\n"); S.SetChildValue("Project.yaml","{}\n"); S.SetChildValue("DurinGame.yaml","{}\n"); S.AddArray("Mounts");
-                Write(Cook/"ExportEvidence.json",Snapshot.ToString()); Write(Cook/"Shaders/ShaderLibrary.dslb","fixture shader");
+                Write(Cook/"Metadata/ExportEvidence.json",Snapshot.ToString()); Write(Cook/"Content/Shaders/ShaderLibrary.dslb","fixture shader");
                 FJsonDocument Backend; auto B=Backend.GetMutableRoot(); B.EnsureObject(); B.SetChildValue("SchemaVersion",1); B.SetChildValue("Kind","source-stage"); B.SetChildValue("TargetReceipt",(Root/"build/TargetReceipt.json").generic_string()); B.SetChildValue("ArtifactsRoot",(Root/"build").generic_string()); B.SetChildValue("DependenciesRoot",Engine.generic_string());
                 Backend.SaveToFile((Root/"backend.json").generic_string());
                 ASSERT_TRUE(Receipt.Parse(R"({"SchemaVersion":1,"Status":"succeeded","Identity":{"EngineBuild":"fixture","Project":"Example","Platform":"Win64","Architecture":"x64","Configuration":"Debug","RuntimeVariant":"DurinGame","ToolchainABI":"fixture-abi","Target":"DurinLauncher"},"Products":[],"Modules":[],"Inputs":[],"SelectionFingerprint":"fixture","BuildInputs":[],"CookCompatibility":"fixture-compat","Prerequisites":{"SystemPolicy":"win64-system-v1","CRT":"developer-debug-crt","MinimumVersion":"14.44.0.0","Provenance":"fixture-abi","License":"fixture"}})"));
@@ -108,17 +108,17 @@ namespace Durin
             }
             void CommitCook()
             {
-                std::ifstream File(Cook/"ExportEvidence.json",std::ios::binary); const std::string Evidence((std::istreambuf_iterator<char>(File)),{});
+                std::ifstream File(Cook/"Metadata/ExportEvidence.json",std::ios::binary); const std::string Evidence((std::istreambuf_iterator<char>(File)),{});
                 FJsonDocument TargetEvidence; ASSERT_TRUE(TargetEvidence.Parse(Evidence));
                 TargetEvidence.GetMutableRoot().SetChildValue("GameBuild","fixture:"+FileSha256(Runtime/"DurinGame-Core.dll"));
                 TargetEvidence.GetMutableRoot().SetChildValue("TargetReceiptSha256",FileSha256(Root/"build/TargetReceipt.json"));
                 TargetEvidence.GetMutableRoot().SetChildValue("CookCompatibility","fixture-compat");
-                Write(Cook/"ExportEvidence.json",TargetEvidence.ToString());
+                Write(Cook/"Metadata/ExportEvidence.json",TargetEvidence.ToString());
                 std::string RuntimeJson,Reason; ASSERT_TRUE(MakeRuntimeCookSnapshot(TargetEvidence.ToString(),RuntimeJson,Reason))<<Reason;
-                Write(Cook/"RuntimeCook.json",RuntimeJson);
+                Write(Cook/"Content/RuntimeCook.json",RuntimeJson);
                 FCookManifest CM; CM.TargetPlatform=TargetEvidence.GetRootView().GetView("Platform").GetString()=="MacOS"
                     ? ECookTargetPlatform::MacOS : ECookTargetPlatform::Win64; CM.TargetProfile=ECookTargetProfile::Game;
-                for (const auto& [Path,Kind]:{std::pair{"ExportEvidence.json",ECookManifestEntryKind::PluginSnapshot},std::pair{"RuntimeCook.json",ECookManifestEntryKind::PluginSnapshot},std::pair{"Shaders/ShaderLibrary.dslb",ECookManifestEntryKind::ShaderLibrary}})
+                for (const auto& [Path,Kind]:{std::pair{"Metadata/ExportEvidence.json",ECookManifestEntryKind::PluginSnapshot},std::pair{"Content/RuntimeCook.json",ECookManifestEntryKind::PluginSnapshot},std::pair{"Content/Shaders/ShaderLibrary.dslb",ECookManifestEntryKind::ShaderLibrary}})
                 {
                     const auto Data=FFileHelper::LoadFileToArray(Cook/Path); ASSERT_TRUE(Data);
                     const auto Hash=FXxHash128::HashBuffer(*Data); CM.Entries.push_back({Kind,Path,Data->size(),Hash.HashLow,Hash.HashHigh});
@@ -148,11 +148,11 @@ namespace Durin
         const auto Selection=ResolvePlugins(Resolve);
         ASSERT_TRUE(Selection) << Selection.error();
         FJsonDocument Snapshot;
-        ASSERT_TRUE(Snapshot.LoadFromFile(Cook/"ExportEvidence.json"));
+        ASSERT_TRUE(Snapshot.LoadFromFile(Cook/"Metadata/ExportEvidence.json"));
         auto S=Snapshot.GetMutableRoot();
         S.SetChildValue("Platform","MacOS"); S.SetChildValue("Architecture","arm64");
         S.SetChildValue("Selection",Selection->ManifestJson);
-        Write(Cook/"ExportEvidence.json",Snapshot.ToString());
+        Write(Cook/"Metadata/ExportEvidence.json",Snapshot.ToString());
 
         auto R=Receipt.GetMutableRoot();
         R.GetRef("Identity").SetChildValue("Platform","MacOS");
@@ -212,7 +212,7 @@ namespace Durin
     }
     TEST_F(FGameExportTests, PreviewChecksConfigurationWithoutAdmittingCookProducts)
     {
-        Write(Cook/"Shaders/ShaderLibrary.dslb","corrupt");
+        Write(Cook/"Content/Shaders/ShaderLibrary.dslb","corrupt");
         for(const auto* Operation:{"preview","stage","export"}) {
             Request.GetMutableRoot().SetChildValue("Operation",Operation);
             Request.GetMutableRoot().SetChildValue("Preview",true);
@@ -266,7 +266,7 @@ namespace Durin
     TEST_F(FGameExportTests, FailedExportRemainsUnmarkedAndNeverReplacesAnotherInvocation)
     {
         Request.GetMutableRoot().SetChildValue("Operation","export");
-        Write(Cook/"Shaders/ShaderLibrary.dslb","corrupt");
+        Write(Cook/"Content/Shaders/ShaderLibrary.dslb","corrupt");
         EXPECT_NE(Execute(),0); EXPECT_FALSE(std::filesystem::exists(Output/"ExportComplete.json"));
         EXPECT_TRUE(std::filesystem::is_directory(Output));
         EXPECT_EQ(Execute(),2);
@@ -282,6 +282,45 @@ namespace Durin
                 std::filesystem::create_directory(Output/"ExportComplete.json");
         }),11);
         EXPECT_FALSE(std::filesystem::is_regular_file(Output/"ExportComplete.json"));
+    }
+    TEST_F(FGameExportTests, ExplicitCookOverridesBackendThenProjectTargetDefault)
+    {
+        FJsonDocument Backend;
+        ASSERT_TRUE(Backend.LoadFromFile(Root/"backend.json"));
+        const auto Original=Backend.ToString();
+        Backend.GetMutableRoot().SetChildValue("CookDirectory",(Root/"missing").generic_string());
+        ASSERT_TRUE(Backend.SaveToFile((Root/"backend.json").generic_string()));
+        ASSERT_EQ(ExecuteFresh(),0);
+        Request.GetMutableRoot().SetChildValue("CookDirectory","");
+        EXPECT_NE(ExecuteFresh(),0);
+        Backend.GetMutableRoot().SetChildValue("CookDirectory",Cook.generic_string());
+        ASSERT_TRUE(Backend.SaveToFile((Root/"backend.json").generic_string()));
+        ASSERT_EQ(ExecuteFresh(),0);
+        Write(Root/"backend.json",Original);
+        const auto Default=Project.parent_path()/"Saved/Cooked/Win64-x64/Debug";
+        std::filesystem::create_directories(Default.parent_path());
+        std::filesystem::rename(Cook,Default);
+        ASSERT_EQ(ExecuteFresh(),0) << Events.back();
+        Request.GetMutableRoot().SetChildValue("Configuration","Release");
+        EXPECT_NE(ExecuteFresh(),0);
+        EXPECT_FALSE(std::filesystem::exists(Default.parent_path()/"Release"));
+    }
+
+    TEST_F(FGameExportTests, RejectsWorkingDirectoryOverlapBeforeAllocation)
+    {
+        Request.GetMutableRoot().SetChildValue("Operation","export");
+        Request.GetMutableRoot().SetChildValue("Cook","auto");
+        FJsonDocument Backend;
+        ASSERT_TRUE(Backend.LoadFromFile(Root/"backend.json"));
+        Backend.GetMutableRoot().SetChildValue("AssetTool",(Root/"backend.json").generic_string());
+        auto Environment=Backend.GetMutableRoot().AddObject("Environment");
+        for (const auto& Directory : {Cook/"logs", Output/"logs", std::filesystem::path(Output.generic_string()+".cook.log")})
+        {
+            Environment.SetChildValue("DURIN_COOK_LOG_ROOT",Directory.generic_string());
+            ASSERT_TRUE(Backend.SaveToFile((Root/"backend.json").generic_string()));
+            EXPECT_NE(Execute(),0);
+            EXPECT_FALSE(std::filesystem::exists(Output));
+        }
     }
     TEST_F(FGameExportTests, NonExecutableBuildCookAndArchiveToolsLeaveExportIncomplete)
     {
@@ -344,16 +383,106 @@ namespace Durin
         EXPECT_EQ(FileSha256(Output/"Runtime.json"),Previous);
         EXPECT_NE(Events.back().find("Cook target receipt differs"),std::string::npos);
     }
+    TEST_F(FGameExportTests, PrebuiltRequiresMatchingReceiptAndCompleteGameInputs)
+    {
+        const auto ReceiptPath=Root/"build/TargetReceipt.json";
+        Write(Root/"Other.json",Receipt.ToString()+"\n");
+        EXPECT_FALSE(CopyPrebuiltCook(Cook,Root/"Other.json",Output));
+        EXPECT_FALSE(std::filesystem::exists(Output/"CookManifest.bin"));
+        const auto File=Cook/"CookManifest.bin";
+        FCookManifest Original;
+        ASSERT_TRUE(DecodeCookManifest(FFileHelper::LoadFileToArray(File).value(),Original));
+        for (const auto& Entry:Original.Entries)
+        {
+            if (Entry.Kind!=ECookManifestEntryKind::ShaderLibrary && Entry.Kind!=ECookManifestEntryKind::PluginSnapshot) continue;
+            auto Manifest=Original;
+            std::erase_if(Manifest.Entries,[&](const auto& Item){return Item.RelativePath==Entry.RelativePath;});
+            FByteBuffer Bytes;
+            ASSERT_TRUE(EncodeCookManifest(Manifest,Bytes));
+            ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes,File));
+            const auto Destination=Root/("Missing-"+std::filesystem::path(Entry.RelativePath).filename().string());
+            EXPECT_FALSE(CopyPrebuiltCook(Cook,ReceiptPath,Destination));
+            EXPECT_FALSE(std::filesystem::exists(Destination/"CookManifest.bin"));
+        }
+    }
+
+    TEST_F(FGameExportTests, PrebuiltCopyIncludesOnlyDeclaredFilesRegardlessOfDirectoryNames)
+    {
+        const auto File=Cook/"CookManifest.bin";
+        FCookManifest Manifest;
+        ASSERT_TRUE(DecodeCookManifest(FFileHelper::LoadFileToArray(File).value(),Manifest));
+        for (const auto* Name:{"Content/Game/Logs/A.dasset","Content/Game/DerivedDataCache/B.dasset"})
+        {
+            Write(Cook/Name,"data");
+            const auto Data=FFileHelper::LoadFileToArray(Cook/Name).value();
+            const auto Hash=FXxHash128::HashBuffer(Data);
+            Manifest.Entries.push_back({ECookManifestEntryKind::CookedPackage,Name,Data.size(),Hash.HashLow,Hash.HashHigh});
+        }
+        FByteBuffer Bytes;
+        ASSERT_TRUE(EncodeCookManifest(Manifest,Bytes));
+        ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes,File));
+        Write(Cook/"Content/Game/unowned","skip");
+        Write(Cook/CookLayout::State,"skip");
+        ASSERT_TRUE(CopyPrebuiltCook(Cook,Root/"build/TargetReceipt.json",Output));
+        for (const auto& Entry:Manifest.Entries)
+            EXPECT_EQ(FileSha256(Output/Entry.RelativePath),FileSha256(Cook/Entry.RelativePath));
+        EXPECT_EQ(FileSha256(Output/"CookManifest.bin"),FileSha256(File));
+        EXPECT_FALSE(std::filesystem::exists(Output/CookLayout::State));
+        EXPECT_FALSE(std::filesystem::exists(Output/"Content/Game/unowned"));
+        Write(Cook/"Content/Game/Logs/A.dasset","changed");
+        EXPECT_FALSE(CopyPrebuiltCook(Cook,Root/"build/TargetReceipt.json",Root/"Rejected"));
+        EXPECT_FALSE(std::filesystem::exists(Root/"Rejected/CookManifest.bin"));
+    }
+
+    TEST_F(FGameExportTests, CompetingCommitCannotReplaceAdmittedEvidence)
+    {
+        const auto Original=FileSha256(Cook/"CookManifest.bin");
+        bool Changed=false;
+        const auto Code=Execute({},[&](std::string_view Event) {
+            if (!Changed && Event.find("Metadata/ExportEvidence.json")!=std::string_view::npos)
+            {
+                Changed=true;
+                Write(Cook/"Content/Shaders/ShaderLibrary.dslb","next generation");
+                CommitCook();
+            }
+        });
+        ASSERT_TRUE(Changed);
+        ASSERT_NE(Original,FileSha256(Cook/"CookManifest.bin"));
+        if (Code==0)
+        {
+            const auto Evidence=std::filesystem::path(Output.generic_string()+".evidence");
+            EXPECT_EQ(FileSha256(Evidence/"CookManifest.bin"),Original);
+            EXPECT_NE(FileSha256(Output/"Content/Shaders/ShaderLibrary.dslb"),FileSha256(Cook/"Content/Shaders/ShaderLibrary.dslb"));
+        }
+        else EXPECT_FALSE(std::filesystem::exists(Output/"ExportComplete.json"));
+    }
+
+    TEST_F(FGameExportTests, ChangedPayloadDuringCopyLeavesNoMarker)
+    {
+        bool Changed=false;
+        const auto Code=Execute({},[&](std::string_view Event) {
+            if (!Changed && Event.find("Content/Shaders/ShaderLibrary.dslb")!=std::string_view::npos)
+            {
+                Changed=true;
+                Write(Cook/"Content/Shaders/ShaderLibrary.dslb","next generation");
+                CommitCook();
+            }
+        });
+        ASSERT_TRUE(Changed);
+        EXPECT_NE(Code,0);
+        EXPECT_FALSE(std::filesystem::exists(Output/"ExportComplete.json"));
+    }
+
     TEST_F(FGameExportTests, RejectsConflictingCookedPackageExtensions)
     {
         const auto File = Cook / "CookManifest.bin";
         FCookManifest Manifest;
         ASSERT_TRUE(DecodeCookManifest(FFileHelper::LoadFileToArray(File).value(), Manifest));
-        Write(Cook / "Game/Conflict.dasset", "package");
-        Write(Cook / "Game/Conflict.dmap", "conflict");
-        const auto Data = FFileHelper::LoadFileToArray(Cook / "Game/Conflict.dasset").value();
+        Write(Cook / "Content/Game/Conflict.dasset", "package");
+        Write(Cook / "Content/Game/Conflict.dmap", "conflict");
+        const auto Data = FFileHelper::LoadFileToArray(Cook / "Content/Game/Conflict.dasset").value();
         const auto Hash = FXxHash128::HashBuffer(Data);
-        Manifest.Entries.push_back({ECookManifestEntryKind::CookedPackage, "Game/Conflict.dasset", Data.size(), Hash.HashLow, Hash.HashHigh});
+        Manifest.Entries.push_back({ECookManifestEntryKind::CookedPackage, "Content/Game/Conflict.dasset", Data.size(), Hash.HashLow, Hash.HashHigh});
         FByteBuffer Bytes;
         ASSERT_TRUE(EncodeCookManifest(Manifest, Bytes));
         ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, File));
@@ -364,7 +493,7 @@ namespace Durin
 
     TEST_F(FGameExportTests, CorruptCookAndChangedSelectionPreserveCommittedOutput)
     {
-        Write(Output/"previous","keep"); Write(Cook/"Shaders/ShaderLibrary.dslb","corrupt");
+        Write(Output/"previous","keep"); Write(Cook/"Content/Shaders/ShaderLibrary.dslb","corrupt");
         EXPECT_NE(ExecuteFresh(),0); EXPECT_TRUE(std::filesystem::exists(Output/"previous"));
         Write(Project,R"({"ProjectName":"Changed","BaseModules":[]})"); EXPECT_NE(ExecuteFresh(),0);
         EXPECT_TRUE(std::filesystem::exists(Output/"previous"));
@@ -440,10 +569,10 @@ namespace Durin
         Write(Project.parent_path()/"Plugins/Water/Source/Water.dmodule",R"({"ModuleName":"Water"})");
         FPluginResolveRequest Resolve; Resolve.EngineRoot=Engine; Resolve.ProjectFile=Project; Resolve.ProjectFiles={Engine/"Engine.dproject",Project}; Resolve.RuntimeVariant="DurinGame";
         const auto Selection=ResolvePlugins(Resolve); ASSERT_TRUE(Selection) << Selection.error();
-        FJsonDocument Snapshot; ASSERT_TRUE(Snapshot.LoadFromFile(Cook/"ExportEvidence.json"));
+        FJsonDocument Snapshot; ASSERT_TRUE(Snapshot.LoadFromFile(Cook/"Metadata/ExportEvidence.json"));
         Snapshot.GetMutableRoot().SetChildValue("Selection",Selection->ManifestJson); Snapshot.GetMutableRoot().SetChildValue("ProjectDescriptor",Descriptor);
         Snapshot.GetMutableRoot().SetChildValue("PluginStartupConfig",Startup);
-        Write(Cook/"ExportEvidence.json",Snapshot.ToString()); CommitCook();
+        Write(Cook/"Metadata/ExportEvidence.json",Snapshot.ToString()); CommitCook();
         const auto Inventory=Root/"build/PluginBuild.json";
         Write(Inventory.parent_path()/"Runtime/Water.dll",EmptyPE()); Write(Inventory.parent_path()/"Runtime/native.dll",EmptyPE());
         FJsonDocument Frozen; ASSERT_TRUE(Frozen.Parse(Selection->ManifestJson));
@@ -503,7 +632,7 @@ namespace Durin
         FCookManifest CM; ASSERT_TRUE(DecodeCookManifest(*Bytes,CM));
         EXPECT_TRUE(std::filesystem::is_regular_file(Output/"Content/CookedRegistry.bin"));
         EXPECT_EQ(std::ranges::count(CM.Entries,ECookManifestEntryKind::RegistryIndex,&FCookManifestEntry::Kind),1);
-        EXPECT_TRUE(std::ranges::none_of(CM.Entries,[](const auto& E){return E.RelativePath=="ExportEvidence.json";}));
+        EXPECT_TRUE(std::ranges::none_of(CM.Entries,[](const auto& E){return E.RelativePath==CookLayout::Evidence;}));
         const auto Evidence=std::filesystem::path(Output.generic_string()+".evidence");
         ASSERT_TRUE(std::filesystem::is_directory(Evidence));
         EXPECT_TRUE(std::filesystem::is_regular_file(Evidence/"ExportEvidence.json"));
@@ -517,7 +646,7 @@ namespace Durin
     }
     TEST_F(FGameExportTests, MissingFrozenConfigOrRuntimeSnapshotPreservesOutput)
     {
-        Write(Output/"previous","keep"); std::filesystem::remove(Cook/"RuntimeCook.json");
+        Write(Output/"previous","keep"); std::filesystem::remove(Cook/"Content/RuntimeCook.json");
         EXPECT_NE(ExecuteFresh(),0); EXPECT_TRUE(std::filesystem::is_regular_file(Output/"previous"));
     }
     TEST_F(FGameExportTests, DynamicModuleAndRuntimeDataAreDeclaredWithoutDirectoryDiscovery)

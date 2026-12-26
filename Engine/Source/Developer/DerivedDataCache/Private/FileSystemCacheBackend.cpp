@@ -4,6 +4,7 @@
 #include "CacheStorageOwnership.h"
 
 #include "Misc/FileHelper.h"
+#include "Misc/FilePathPolicy.h"
 #include "Misc/Paths.h"
 
 namespace Durin::DerivedData
@@ -38,7 +39,16 @@ namespace Durin::DerivedData
 			return std::unexpected(FCacheError{ECacheError::InvalidRequest,
 				"Cache key has an invalid path representation."});
 		}
-		return Directory / KeyText.substr(0, 2) / (KeyText + ".bin");
+		// Check only this key's ancestors. A redirected namespace or bucket
+		// would otherwise become the trusted base for containment checks.
+		const auto Path = Directory / KeyText.substr(0, 2) / (KeyText + ".bin");
+		std::error_code Error;
+		for (auto Parent = Path.parent_path(); Parent != Lease.Root; Parent = Parent.parent_path())
+		{
+			if (Parent == Parent.root_path() || IsFileSystemRedirect(Parent, Error) || Error)
+				return std::unexpected(FCacheError{ECacheError::StorageFailure, "Invalid or redirected cache directory."});
+		}
+		return Path;
 	}
 
 	auto FFileSystemCacheBackend::FindEntry(const FCacheKey& Key, ECacheStorageNamespace Namespace) const

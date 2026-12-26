@@ -39,11 +39,13 @@ def fixture(tmp_path, platform="Win64"):
     return engine, project, runtime, recipe
 
 
-def test_mac_component_publishes_native_tool_names_and_policy(tmp_path):
+def test_mac_component_publishes_native_tool_names_and_policy(tmp_path, monkeypatch):
+    monkeypatch.setattr(component.subprocess, "check_output", lambda args, **kw: "image:\n@rpath/libNative.1.dylib\n")
     _, _, runtime, _ = fixture(tmp_path, "MacOS")
     metadata = json.loads((runtime / "ExportComponent.json").read_text())
     assert (metadata["Platform"], metadata["Architecture"]) == ("MacOS", "arm64")
     assert metadata["Worker"] == "DurinExportTool"
+    assert (runtime / "libNative.1.dylib").read_text() == "libNative.dylib"
     assert metadata["AssetTool"] == "DurinAssetTool"
     assert json.loads((runtime / "ExportPolicy.json").read_text())["SystemPolicy"] == "macos-system-v1"
 
@@ -57,8 +59,11 @@ def test_component_inventory_binds_worker_tools_and_metadata(tmp_path):
     assert all(component.sha(runtime / p) == h for p, h in files.items())
 
 
-def test_bundle_uses_receipt_products_and_catalog_metadata_without_native_source(tmp_path):
+def test_bundle_uses_receipt_products_and_catalog_metadata_without_native_source(tmp_path, monkeypatch):
     engine, project, runtime, _ = fixture(tmp_path)
+    (engine / "BuiltinPlugins.json").write_text('{"Descriptors":[]}')
+    (project.parent / "Configs").mkdir()
+    (project.parent / "Configs/Plugins.json").write_text('{"Plugins":{}}')
     product = engine / "Native.dll"
     product.write_text("native product")
     receipt = tmp_path / "TargetReceipt.json"
@@ -68,9 +73,18 @@ def test_bundle_uses_receipt_products_and_catalog_metadata_without_native_source
     (cook / "CookManifest.bin").write_text("manifest")
     (cook / "Logs/discard.log").write_text("log")
     dest = tmp_path / "bundle"
+    def copy_declared(args, *, check):
+        assert check and args == [runtime / "DurinExportTool.exe", "copy-prebuilt-cook", cook, dest / "TargetReceipt.json", dest / "Cook"]
+        args[-1].mkdir()
+        (args[-1] / "CookManifest.bin").write_bytes((cook / "CookManifest.bin").read_bytes())
+
+    monkeypatch.setattr(component.subprocess, "run", copy_declared)
     component.bundle(runtime / "ExportComponent.json", project, receipt, dest, cook)
+    assert (dest / "Cook/CookManifest.bin").read_text() == "manifest"
     assert not list(dest.rglob("*.cpp"))
     assert (dest / "Metadata/Engine/Source/Runtime/Native/Native.dmodule").exists()
+    assert (dest / "Metadata/Engine/BuiltinPlugins.json").is_file()
+    assert (dest / "Metadata/Example/Configs/Plugins.json").is_file()
     assert (dest / "Metadata/Engine/Native.dll").read_bytes() == product.read_bytes()
     assert not (dest / "Cook/Logs").exists()
     data = json.loads((dest / "ExportComponent.json").read_text())

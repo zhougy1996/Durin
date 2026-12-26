@@ -2,7 +2,7 @@
 
 Summary: Define engine-owned Game export orchestration, isolated completion, source/prebuilt components, and shared worker clients.
 Modules: GameExport, Projects, Core, MainFrame, DurinEd
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 ## Invocation and completion
 
@@ -18,8 +18,14 @@ Each export and low-level Stage exclusively creates a new requested directory.
 Existing directories are rejected, including incomplete invocations. Delivery contains the
 ordinary Runtime.json/Binaries/Config/Content tree; Game.zip, if requested, contains
 that Delivery tree. Logs, Cook caches and isolated verification user data remain
-outside Delivery. Source backend metadata selects the per-project/configuration
-Cook cache unless the caller supplies a committed Cook directory.
+outside Delivery. GameExport selects the request's Cook directory, then the backend's
+`CookDirectory`, then the source project default
+`Saved/Cooked/<Platform>-<Architecture>/<Configuration>/`. The selected
+Game product determines the directory even under a Debug Editor host.
+A prebuilt backend requires an explicit or bundled Cook. Preview and
+reuse never initialize Cook caches. Automatic Cook checks canonical output,
+cache and log roots against the export destination and phase outputs before
+starting children. See [Cook ownership](../Assets/Build/Cooking.md#output-transaction).
 
 ExportComplete.json is written atomically and last, after requested phases and
 owned children finish. Version 1 binds RuntimeManifestSha256 and optional
@@ -65,15 +71,20 @@ Orchestration resolves backend/project/preset paths once into a plain FExportTar
 and calls Stage with that value and ordinary progress callbacks. Stage owns Cook/
 receipt/closure validation and file copying/admission; it does not reload backend
 metadata or select a target again. The descriptor comparison uses the already
-captured canonical project document. Native receipt parsing remains single-pass.
+captured canonical project document. Automatic Cook checks receipt identity before starting the host. Stage validates the complete receipt against the admitted snapshot.
 Before package-path decoding, the worker initializes Core's existing path context
 from explicit EngineRoot. Installed components therefore also work with the source
 Engine Content/Shaders directories unavailable.
 
 Engine/Scripts/Build/export_component.py can package an installed-style component
 from that recipe, a completed Game receipt, project catalog metadata and committed
-Cook input. It copies only declared native products and tool files, plus logical
-project/module/plugin descriptors; native C++/headers, DevTool, .agents and a Python
+Cook input. The native worker copies only verified manifest entries. Before
+publishing the original manifest it requires the shader library, checks the
+runtime snapshot against the evidence projection and validates the bundled
+Game receipt identity and digest using the same checks as Stage. The component includes the built-in plugin catalog,
+project plugin settings, declared native products and tool files. On macOS
+the tools prefer colocated libraries packaged under their Mach-O install
+names. The component includes logical project/module/plugin descriptors; native C++/headers, DevTool, .agents and a Python
 environment are not runtime dependencies. The installed component declares
 Build=reuse and Cook=reuse, not source build or new offline Cook capability.
 Packaging does not establish a complete installed Editor/SDK distribution.

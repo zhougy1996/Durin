@@ -245,9 +245,9 @@ TEST_F(FTextureCookTests, ColdCookRebuildsFromAuthoredPixelsWithoutSourceOrDdc)
 	EXPECT_FALSE(Loaded->HasPlatformData());
 	ASSERT_TRUE(Durin::Testing::PublishCookFixture(Cook, CookRoot)) << Error;
 	EXPECT_TRUE(std::filesystem::is_regular_file(
-		CookRoot / "TextureColdCookTests/Texture.dasset"));
+		CookRoot / "Content/TextureColdCookTests/Texture.dasset"));
 	EXPECT_TRUE(std::filesystem::is_regular_file(
-		CookRoot / "TextureColdCookTests/Texture.dbulk"));
+		CookRoot / "Content/TextureColdCookTests/Texture.dbulk"));
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(AssetPath));
 }
@@ -574,19 +574,19 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	Durin::FByteBuffer FirstBulk;
 	Durin::FByteBuffer SecondBulk;
 	Durin::FByteBuffer DiagnosticPackage;
-	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "TextureCookTests/Texture.dasset"));
+	auto FirstPackageRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "Content/TextureCookTests/Texture.dasset"));
 	ASSERT_TRUE(FirstPackageRead) << FirstPackageRead.error().GetMessage();
 	FirstPackage = std::move(*FirstPackageRead);
-	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "TextureCookTests/Texture.dasset"));
+	auto SecondPackageRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "Content/TextureCookTests/Texture.dasset"));
 	ASSERT_TRUE(SecondPackageRead) << SecondPackageRead.error().GetMessage();
 	SecondPackage = std::move(*SecondPackageRead);
-	auto FirstBulkRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "TextureCookTests/Texture.dbulk"));
+	auto FirstBulkRead = Durin::FFileHelper::LoadFileToArray((CookRoot / "Content/TextureCookTests/Texture.dbulk"));
 	ASSERT_TRUE(FirstBulkRead) << FirstBulkRead.error().GetMessage();
 	FirstBulk = std::move(*FirstBulkRead);
-	auto SecondBulkRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "TextureCookTests/Texture.dbulk"));
+	auto SecondBulkRead = Durin::FFileHelper::LoadFileToArray((SecondCookRoot / "Content/TextureCookTests/Texture.dbulk"));
 	ASSERT_TRUE(SecondBulkRead) << SecondBulkRead.error().GetMessage();
 	SecondBulk = std::move(*SecondBulkRead);
-	auto DiagnosticPackageRead = Durin::FFileHelper::LoadFileToArray((DiagnosticCookRoot / "TextureCookTests/Texture.dasset"));
+	auto DiagnosticPackageRead = Durin::FFileHelper::LoadFileToArray((DiagnosticCookRoot / "Content/TextureCookTests/Texture.dasset"));
 	ASSERT_TRUE(DiagnosticPackageRead) << DiagnosticPackageRead.error().GetMessage();
 	DiagnosticPackage = std::move(*DiagnosticPackageRead);
 	EXPECT_EQ(FirstPackage, SecondPackage);
@@ -618,7 +618,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	CorruptBulk.back() ^= std::byte{0x80};
 	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(
 		std::as_bytes(std::span(CorruptBulk)),
-		CorruptRoot / "TextureCookTests/Texture.dbulk"));
+		CorruptRoot / "Content/TextureCookTests/Texture.dbulk"));
 
 	Durin::Testing::RemoveTestWorkDirectory(CacheRoot);
 	Durin::Testing::RemoveTestWorkDirectory(Root / "Content" / "Textures");
@@ -935,7 +935,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	Durin::FlushRenderingCommands();
 	Rendering.reset();
 	ASSERT_TRUE(AssetRuntime.Restore());
-	ASSERT_TRUE(std::filesystem::remove(CookRoot / "TextureCookTests/Texture.dbulk"));
+	ASSERT_TRUE(std::filesystem::remove(CookRoot / "Content/TextureCookTests/Texture.dbulk"));
 	// Catalog admission uses the index. The missing companion fails at first payload access.
 	ASSERT_TRUE(AssetRuntime.RestartCooked(CookRoot, "TextureCookTests"));
 	EXPECT_FALSE(Durin::LoadObject<Durin::DTexture2D>(CookedAssetPath, Durin::EObjectLoadFlags::NoWarn));

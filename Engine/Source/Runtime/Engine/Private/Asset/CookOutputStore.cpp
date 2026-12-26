@@ -2,6 +2,8 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Guid.h"
+#include "Misc/StringHelper.h"
 #include "DObject/PackageFileSummary.h"
 namespace Durin
 {
@@ -190,12 +192,11 @@ namespace Durin
 					}
 				} LockCleanup{LockPath};
 
-				static std::atomic_uint64_t NextTransaction{1};
-				const std::filesystem::path TransactionRoot = Root / std::format(".durin-cook-transaction-{}", NextTransaction.fetch_add(1));
+				const std::filesystem::path TransactionRoot = Root / std::format(".durin-cook-transaction-{}", FGuid::NewGuid().ToString());
 				const std::filesystem::path StagedRoot = TransactionRoot / "staged";
 				const std::filesystem::path BackupRoot = TransactionRoot / "backup";
-				std::filesystem::create_directories(StagedRoot, ErrorCode);
-				if (ErrorCode) return RejectOperation(ECookPublishOperationError::CreateTransaction, ECookOperationStage::Prepare, StagedRoot, ErrorCode);
+				if (!std::filesystem::create_directory(TransactionRoot, ErrorCode))
+					return RejectOperation(ECookPublishOperationError::CreateTransaction, ECookOperationStage::Prepare, TransactionRoot, ErrorCode);
 				struct FTransactionCleanup
 				{
 					std::filesystem::path Path;
@@ -207,9 +208,23 @@ namespace Durin
 				} TransactionCleanup{TransactionRoot};
 
 				FCookManifest PreviousManifest;
-				auto PreviousManifestBytes = FFileHelper::LoadFileToArray(Root / "CookManifest.bin");
+				auto PreviousManifestBytes = FFileHelper::LoadFileToArray(Root / "CookManifest.bin", {.MaximumBytes = MaximumManifestBytes});
 				const bool bHasPreviousManifest = PreviousManifestBytes
-					&& DecodeCookManifest(*PreviousManifestBytes, PreviousManifest);
+					&& DecodeCookManifest(*PreviousManifestBytes, PreviousManifest)
+					&& PreviousManifest.Layout == ECookLayout::Workspace;
+				if (!bHasPreviousManifest && (std::filesystem::exists(Root / "CookManifest.bin", ErrorCode) || ErrorCode))
+				{
+					Failure.RootCause = std::make_shared<FCookOutputRootResult>(FCookOutputRootResult{
+						.Error = ECookOutputRootError::IncompatibleManifest, .OutputRoot = Root});
+					Failure.Error = ECookPublishError::Root;
+					return false;
+				}
+
+				// On a case-insensitive volume, retiring an old spelling could unlink
+				// the newly committed file. Reject that rename before staging.
+				std::unordered_map<std::string, std::string_view> PriorPaths;
+				for (const auto& Entry : PreviousManifest.Entries)
+					PriorPaths.emplace(StringUtils::FoldAscii(Entry.RelativePath), Entry.RelativePath);
 
 				std::vector<std::filesystem::path> RetiredPackages;
 				std::vector<FOutputRecord> Outputs;
@@ -218,6 +233,9 @@ namespace Durin
 				{
 					const auto* Capture = std::get_if<FCookCapturedPackage>(&Plan.GetSource());
 					const auto Relative = RelativePackagePath(Plan.GetPackagePath().GetView(), Plan.GetExtension());
+					const auto Prior = PriorPaths.find(StringUtils::FoldAscii(Relative));
+					if (Prior != PriorPaths.end() && Prior->second != Relative)
+						return RejectValidation(ECookPublishValidationError::PackageIdentity, Plan.GetPackagePath().ToString());
 					const auto Alternate = PackageFiles::Alternate(Relative);
 					if (std::filesystem::exists(Root / Alternate, ErrorCode))
 					{
@@ -275,6 +293,9 @@ namespace Durin
 						return RejectOperation(ECookPublishOperationError::CancelledStaging, Stage, Root / Relative);
 					}
 					const std::filesystem::path Staged = StagedRoot / Relative;
+					// Let the destination volume decide whether two spellings alias.
+					if (std::filesystem::exists(Staged, ErrorCode) || ErrorCode)
+						return RejectValidation(ECookPublishValidationError::PackageIdentity, Relative);
 					if (auto Saved = FFileHelper::SaveArrayToFile(Bytes, Staged); !Saved)
 						return RejectOperation(ECookPublishOperationError::StageWrite, Stage, Staged, Saved.error().NativeError);
 					std::error_code ReadError;
@@ -293,14 +314,11 @@ namespace Durin
 				{
 					FOutputRecord& Output = Outputs[Index];
 					const bool bReference = !Output.Bytes;
-					if (bReference || Output.Kind == ECookManifestEntryKind::RegistryIndex)
-					{
-						Output.bReuse = bHasPreviousManifest && PreviousManifest.TargetPlatform == Platform
-							&& PreviousManifest.TargetProfile == Profile
-							&& MatchesCookManifestOutput(PreviousManifest, Output.RelativePath, Output.Kind, Output.Size, Output.Digest)
-							&& ValidateCookOutputFile(Root / Output.RelativePath, Output.Size, Output.Digest,
-								[&] { return !IsCancelled(Cancellation); });
-					}
+					Output.bReuse = bHasPreviousManifest && PreviousManifest.TargetPlatform == Platform
+						&& PreviousManifest.TargetProfile == Profile
+						&& MatchesCookManifestOutput(PreviousManifest, Output.RelativePath, Output.Kind, Output.Size, Output.Digest)
+						&& ValidateCookOutputFile(Root / Output.RelativePath, Output.Size, Output.Digest,
+							[&] { return !IsCancelled(Cancellation); });
 					if (IsCancelled(Cancellation)) {
 						bOutCancelled = true;
 						return RejectOperation(ECookPublishOperationError::CancelledStaging, Output.Stage, Root / Output.RelativePath);
@@ -309,14 +327,28 @@ namespace Durin
 						return RejectValidation(ECookPublishValidationError::ReusedOutput, Output.RelativePath, Index);
 					if (!Output.bReuse && !StageBytes(Output.RelativePath, *Output.Bytes, Output.Stage)) return false;
 				}
+				// A staged file must never shadow a reused or retired name. Probe the
+				// transaction tree before any live rename, including bulk and auxiliary files.
+				const bool HasStagedFiles = !std::ranges::all_of(Outputs, &FOutputRecord::bReuse);
+				std::unordered_map<std::string_view, const FOutputRecord*> Current;
+				for (const auto& Output : Outputs) Current.emplace(Output.RelativePath, &Output);
+				std::vector<std::filesystem::path> Obsolete;
+				for (const auto& Entry : PreviousManifest.Entries)
+				{
+					const auto Match = Current.find(Entry.RelativePath);
+					if (Match != Current.end() && !Match->second->bReuse) continue;
+					if (HasStagedFiles && (std::filesystem::exists(StagedRoot / Entry.RelativePath, ErrorCode) || ErrorCode))
+						return RejectValidation(ECookPublishValidationError::PackageIdentity, Entry.RelativePath);
+					if (Match == Current.end()) Obsolete.push_back(Root / Entry.RelativePath);
+				}
 				const FXxHash128 StateDigest = FXxHash128::HashBuffer(StateBytes);
 				const bool bReuseState = ValidateCookOutputFile(
-					Root / "CookState.bin", StateBytes.size(), StateDigest
+					Root / CookLayout::State, StateBytes.size(), StateDigest
 				);
 				const bool bReuseManifest = ValidateCookOutputFile(
 					Root / "CookManifest.bin", ManifestBytes.size(), ManifestDigest
 				);
-				if (!bReuseState && !StageBytes("CookState.bin", StateBytes, ECookOperationStage::CommitState)) return false;
+				if (!bReuseState && !StageBytes(CookLayout::State, StateBytes, ECookOperationStage::CommitState)) return false;
 				if (!bReuseManifest && !StageBytes("CookManifest.bin", ManifestBytes, ECookOperationStage::CommitManifest)) return false;
 
 				struct FCommitted
@@ -383,7 +415,7 @@ namespace Durin
 						Rollback();
 						return false;
 					}
-				if (!bReuseState && !CommitFile("CookState.bin", ECookOperationStage::CommitState))
+				if (!bReuseState && !CommitFile(CookLayout::State, ECookOperationStage::CommitState))
 				{
 					Rollback();
 					return false;
@@ -394,20 +426,8 @@ namespace Durin
 					return false;
 				}
 
-				if (bHasPreviousManifest)
-				{
-					std::unordered_set<std::string> Current;
-					for (const FCookManifestEntry& Entry : Manifest.Entries)
-						Current.insert(Entry.RelativePath);
-					for (const FCookManifestEntry& Entry : PreviousManifest.Entries)
-					{
-						if (Current.contains(Entry.RelativePath)) continue;
-						const std::filesystem::path Candidate = (Root / Entry.RelativePath).lexically_normal();
-						const std::filesystem::path Relative = Candidate.lexically_relative(Root);
-						if (Relative.empty() || Relative.native().starts_with(std::filesystem::path("..").native())) continue;
-						std::filesystem::remove(Candidate, ErrorCode);
-					}
-				}
+				for (const auto& Candidate : Obsolete)
+					std::filesystem::remove(Candidate, ErrorCode);
 				InOutResult.CommitTimeNanoseconds += std::chrono::duration_cast<
 														 std::chrono::nanoseconds>(std::chrono::steady_clock::now() - CommitStart)
 														 .count();

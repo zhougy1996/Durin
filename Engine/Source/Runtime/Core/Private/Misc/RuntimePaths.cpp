@@ -1,5 +1,5 @@
 #include "Misc/RuntimePaths.h"
-#include "Misc/FilePath.h"
+#include "Misc/FilePathPolicy.h"
 #include "Misc/Paths.h"
 #include "Misc/Build.h"
 #include "Misc/FileHelper.h"
@@ -28,25 +28,69 @@ namespace Durin
         if (Context) return false;
         Context=std::move(Value); return true;
     }
+    auto IsPortableRelativePath(std::string_view Value) -> bool
+    {
+        if (Value.empty() || Value.front()=='/' || Value.back()=='/' || Value.find("//")!=Value.npos
+            || Value.find_first_of("\\:<>\"|?*")!=Value.npos
+            || std::ranges::any_of(Value,[](unsigned char C){return C<32;})) return false;
+        size_t Byte = 0;
+        while (Byte < Value.size())
+        {
+            const uint8 Lead = static_cast<uint8>(Value[Byte++]);
+            if (Lead < 0x80) continue;
+            uint32 CodePoint = 0;
+            size_t Continuations = 0;
+            if ((Lead & 0xe0) == 0xc0)
+            {
+                CodePoint = Lead & 0x1f;
+                Continuations = 1;
+            }
+            else if ((Lead & 0xf0) == 0xe0)
+            {
+                CodePoint = Lead & 0x0f;
+                Continuations = 2;
+            }
+            else if ((Lead & 0xf8) == 0xf0)
+            {
+                CodePoint = Lead & 0x07;
+                Continuations = 3;
+            }
+            else
+                return false;
+            if (Byte + Continuations > Value.size()) return false;
+            for (size_t Index = 0; Index < Continuations; ++Index)
+            {
+                const uint8 Tail = static_cast<uint8>(Value[Byte++]);
+                if ((Tail & 0xc0) != 0x80) return false;
+                CodePoint = (CodePoint << 6) | (Tail & 0x3f);
+            }
+            const uint32 Minimum = Continuations == 1 ? 0x80 : Continuations == 2 ? 0x800 : 0x10000;
+            if (CodePoint < Minimum || CodePoint > 0x10ffff || (CodePoint >= 0xd800 && CodePoint <= 0xdfff))
+                return false;
+        }
+        while (!Value.empty())
+        {
+            const auto End=Value.find('/');
+            const auto Part=Value.substr(0,End);
+            auto Stem=Part.substr(0,Part.find('.'));
+            while (Stem.ends_with(' ')) Stem.remove_suffix(1);
+            const auto Name=StringUtils::FoldAscii(Stem);
+            const auto Number=std::string_view(Name).substr(std::min<size_t>(3,Name.size()));
+            if (Part.back()=='.' || Part.back()==' ' || Name=="con" || Name=="prn" || Name=="aux" || Name=="nul"
+                || ((Name.starts_with("com") || Name.starts_with("lpt"))
+                    && ((Number.size()==1 && Number[0]>='1' && Number[0]<='9')
+                        || Number=="¹" || Number=="²" || Number=="³")))
+                return false;
+            if (End==Value.npos) break;
+            Value.remove_prefix(End+1);
+        }
+        return true;
+    }
     auto ResolveDeploymentPath(const std::filesystem::path& Root,std::string_view Relative,bool bAllowRoot) -> std::filesystem::path
     {
         if (bAllowRoot && Relative==".") return std::filesystem::canonical(Root);
-        if (Relative.empty() || Relative.front()=='/' || Relative.back()=='/'
-            || Relative.find_first_of("\\:<>\"|?*")!=std::string_view::npos
-            || std::ranges::any_of(Relative,[](unsigned char C){return C<32;}))
-            throw std::runtime_error("Invalid deployment path: "+std::string(Relative));
+        if (!IsPortableRelativePath(Relative)) throw std::runtime_error("Invalid deployment path: "+std::string(Relative));
         const auto Path=FilePathFromUtf8(Relative);
-        if (Path.is_absolute() || Path.has_root_name() || Relative.find("//")!=std::string_view::npos)
-            throw std::runtime_error("Invalid deployment path");
-        for (const auto& Part:Path)
-        {
-            const auto Text=Part.generic_string();
-            const auto Name=StringUtils::FoldAscii(Text.substr(0,Text.find('.')));
-            if (Text=="." || Text==".." || Text.back()=='.' || Text.back()==' '
-                || Name=="con" || Name=="prn" || Name=="aux" || Name=="nul"
-                || (Name.size()==4 && (Name.starts_with("com") || Name.starts_with("lpt")) && Name[3]>='1' && Name[3]<='9'))
-                throw std::runtime_error("Invalid deployment path component: "+Text);
-        }
         std::filesystem::path Resolved; std::error_code Error;
         if (!FPaths::TryResolveContainedPath(std::filesystem::weakly_canonical(Root)/Path,
                 std::filesystem::weakly_canonical(Root),Resolved,Error))

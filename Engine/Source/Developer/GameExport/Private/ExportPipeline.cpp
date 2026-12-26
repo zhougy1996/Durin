@@ -5,6 +5,7 @@
 #include "HAL/PlatformProcess.h"
 #include "Json/Json.h"
 #include "Project/GameProduct.h"
+#include "Project/GameCookPaths.h"
 #include "Misc/FileHelper.h"
 #include "Misc/RuntimePaths.h"
 
@@ -101,8 +102,8 @@ namespace Durin
                 }
             }
             Need(Text(V,"Build")=="auto" || Text(V,"Build")=="reuse","Invalid Build policy"); Need(Text(V,"Cook")=="auto" || Text(V,"Cook")=="reuse","Invalid Cook policy");
-            const auto Overlaps=[](const Path& A,const Path& B) {const auto X=A.lexically_relative(B); return !X.empty() && *X.begin()!="..";};
-            for(const auto& Input:{Project.parent_path(),Engine}) Need(!Overlaps(Output,Input) && !Overlaps(Input,Output),"Export output overlaps input");
+            for (const auto& Input:{Project.parent_path(),Engine})
+                Need(!CookPathsOverlap(Output,Input),"Export output overlaps input");
             Category="capability";
             const auto Metadata=Absolute(Text(V,"BackendMetadata")); auto Backend=Read(Metadata); const auto B=Backend.GetRootView();
             Need(B.GetView("Kind").GetString()!="prebuilt-stage" || B.GetView("Component").IsString(),"Prebuilt backend requires an export component");
@@ -119,9 +120,35 @@ namespace Durin
             }
             const auto Receipt=Resolve(Metadata,Text(Game,"TargetReceipt"));
             if(V.GetView("Receipt").IsValid()) Need(std::filesystem::equivalent(Absolute(Text(V,"Receipt")),Receipt),"Requested receipt conflicts with backend selection");
-            Path Cook=V.GetView("CookDirectory").GetString().empty()?(B.GetView("CookDirectory").IsString()?Resolve(Metadata,Text(B,"CookDirectory")):Resolve(Metadata,Text(Game,"ArtifactsRoot"))/"ExportCook"/ProjectName):Absolute(Text(V,"CookDirectory"));
-            Need(!Overlaps(Output,Cook) && !Overlaps(Cook,Output),"Export output overlaps Cook input");
-            for(const auto& K:{"ArtifactsRoot","DependenciesRoot"}) {const auto Input=Resolve(Metadata,Text(Game,K)); Need(!Overlaps(Output,Input) && !Overlaps(Input,Output),"Export output overlaps backend input");}
+            Path Cook;
+            if (!V.GetView("CookDirectory").GetString().empty())
+                Cook=Absolute(Text(V,"CookDirectory"));
+            else if (B.GetView("CookDirectory").IsString())
+                Cook=Resolve(Metadata,Text(B,"CookDirectory"));
+            else
+            {
+                Need(Text(B,"Kind")=="source-stage","Prebuilt export requires a committed Cook directory");
+                Cook=std::filesystem::weakly_canonical(Project.parent_path()/"Saved/Cooked"
+                    /GameCookTargetDirectory(Text(V,"Platform"),Configuration));
+            }
+            std::map<std::string, std::optional<std::string>> Environment;
+            if (B.GetView("Environment").IsObject())
+                B.GetView("Environment").ForEachObjectMember([&](std::string_view K,FJsonNodeView Value){Environment[std::string(K)]=Value.GetString();});
+            std::vector<Path> Protected{Cook};
+            if (Text(V,"Cook")=="auto")
+            {
+                const auto Paths=ResolveGameCookPaths(Project.parent_path(),Cook,Text(V,"Platform"),Configuration,Environment);
+                if (!Paths) throw std::runtime_error(Paths.error());
+                Protected.push_back(Paths->Cache);
+                Protected.push_back(Paths->Logs);
+            }
+            for (const auto& Suffix:{"",".evidence",".verify",".build.log",".cook.log",".archive.log",".verify.log"})
+            {
+                const auto Destination=std::filesystem::weakly_canonical(Path(Output.generic_string()+Suffix));
+                for (const auto& Input:Protected)
+                    Need(!CookPathsOverlap(Destination,Input),"Export destination overlaps Cook input or working data");
+            }
+            for(const auto& K:{"ArtifactsRoot","DependenciesRoot"}) {const auto Input=Resolve(Metadata,Text(Game,K)); Need(!CookPathsOverlap(Output,Input),"Export output overlaps backend input");}
             FExportTarget Target;
             Target.Engine=Engine; Target.Project=Project; Target.Cook=Cook; Target.Output=Export?Output/"Delivery":Output;
             Target.Receipt=Receipt; Target.Artifacts=Resolve(Metadata,Text(Game,"ArtifactsRoot")); Target.Dependencies=Resolve(Metadata,Text(Game,"DependenciesRoot"));
@@ -144,7 +171,7 @@ namespace Durin
                 std::ofstream Log(Path(Output.generic_string()+"."+std::string(Phase)+".log"),std::ios::binary|std::ios::app);
                 FProcessExecutionControl Control; Control.IsCancelled=Cancel; Control.OnOutput=[&](std::string_view S){Log.write(S.data(),static_cast<std::streamsize>(S.size()));};
                 FProcessLaunchOptions Options{Args,Cwd};
-                if(B.GetView("Environment").IsObject()) B.GetView("Environment").ForEachObjectMember([&](std::string_view K,FJsonNodeView Value){Options.EnvironmentOverrides[std::string(K)]=Value.GetString();});
+                Options.EnvironmentOverrides=Environment;
                 const auto Code=FPlatformProcess::ExecuteControlledProcess(Exe.generic_string(),Options,Control);
                 Check(); Need(Code.has_value(),Code?"":Code.error().ToString()); Need(*Code==0,std::string(Phase)+" child failed; see "+Output.generic_string()+"."+std::string(Phase)+".log");
             };
@@ -168,6 +195,10 @@ namespace Durin
             }
             Category="identity"; Need(std::filesystem::is_regular_file(Receipt),"Missing completed Game receipt; build compatible products");
             if(Text(V,"Cook")=="auto") {
+                const auto Identity=Read(Receipt);
+                const auto GameIdentity=Identity.GetRootView().GetView("Identity");
+                Need(Text(GameIdentity,"Configuration")==Configuration && Text(GameIdentity,"Platform")==Target.Platform
+                    && Text(GameIdentity,"Project")==ProjectName, "Receipt differs from the selected Game product");
                 Run("cook",Resolve(Metadata,Text(B,"AssetTool")),{"cook","--project="+Project.generic_string(),"--output="+Cook.generic_string(),Target.Platform=="MacOS"?"--target=macos":"--target=win64","--profile=game","--target-receipt="+Receipt.generic_string(),"--json"},Engine.parent_path());
             }
             Check(); Category="stage";

@@ -23,6 +23,7 @@
 #include "Engine/Engine.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/CookedMeshLoadManager.h"
+#include "Asset/CookedAsset.h"
 #include "Asset/StreamableHandle.h"
 #include "Shader/ShaderData.h"
 
@@ -141,10 +142,16 @@ namespace Durin
 		);
 		if (!FPaths::ProjectFile().empty()) DURIN_DEBUG(STR("Project file: {}"), FPaths::ProjectFile());
 		std::string MountError;
+		FAssetRuntimeConfiguration AssetConfiguration = FAssetRuntimeConfiguration::Authored();
 		std::filesystem::path CookedMountRoot;
 #if !DURIN_WITH_EDITOR
-		CookedMountRoot = RuntimePathBinding("Cook");
-		if (CookedMountRoot.empty()) CookedMountRoot = std::filesystem::path(FPaths::LaunchDir()).lexically_normal();
+		const auto* Paths = GetRuntimePathContext();
+		const auto Layout = Paths && Paths->bStaged ? ECookLayout::Delivery : ECookLayout::Workspace;
+		std::filesystem::path ManifestRoot = RuntimePathBinding(Layout == ECookLayout::Delivery ? "Cook" : "CookWorkspace");
+		if (ManifestRoot.empty()) ManifestRoot = std::filesystem::path(FPaths::LaunchDir()).lexically_normal();
+		if (const auto Result = FAssetRuntimeConfiguration::Cooked(ManifestRoot, AssetConfiguration, Layout); !Result)
+			ExitOnStartupFailure("Cooked asset configuration", Result.error().ToString().c_str());
+		CookedMountRoot = AssetConfiguration.GetCookContentRoot();
 #endif
 		if (!FMountPaths::InitDefaultMountPoints(&MountError, true, CookedMountRoot))
 		{
@@ -181,11 +188,6 @@ namespace Durin
 #endif
 		InitializeAssetCompilingManager();
 		// Configure the final package domain before reflected registration creates CDOs.
-		FAssetRuntimeConfiguration AssetConfiguration = FAssetRuntimeConfiguration::Authored();
-#if !DURIN_WITH_EDITOR
-		if (const auto Result = FAssetRuntimeConfiguration::Cooked(CookedMountRoot, AssetConfiguration); !Result)
-			ExitOnStartupFailure("Cooked asset configuration", Result.error().ToString().c_str());
-#endif
 		if (const auto Result = InitializeAssetRuntime(std::move(AssetConfiguration)); !Result)
 			ExitOnStartupFailure("Asset runtime", Result.error().ToString().c_str());
 		InitializeDObjectClasses();

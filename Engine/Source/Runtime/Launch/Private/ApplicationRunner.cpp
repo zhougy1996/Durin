@@ -5,6 +5,7 @@
 #include "Diagnostics/ProcessCrashContext.h"
 #include "EngineLoop.h"
 #include "Engine/Engine.h"
+#include "Asset/CookedAsset.h"
 #if DURIN_WITH_EDITOR
 	#include "Editor/EditorEngine.h"
 #else
@@ -165,7 +166,9 @@ namespace Durin
                     const auto Cook=FilePathFromUtf8(*Request.Host.CookRoot);
                     if (!Cook.is_absolute() || !std::filesystem::is_regular_file(Cook/"CookManifest.bin"))
                     { std::fprintf(stderr,"Durin: --cook-root requires an absolute committed Cook directory.\n"); return 2; }
-                    Context.Bindings["Cook"]=std::filesystem::canonical(Cook).generic_string()+"/";
+                    const auto Workspace=std::filesystem::canonical(Cook);
+                    Context.Bindings["CookWorkspace"]=Workspace.generic_string();
+                    Context.Bindings["Cook"]=CookLayout::ContentRoot(Workspace,ECookLayout::Workspace).generic_string()+"/";
                 }
                 if (!PublishRuntimePathContext(std::move(Context))) return 2;
             }

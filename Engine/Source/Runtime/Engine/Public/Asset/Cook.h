@@ -55,6 +55,7 @@ namespace Durin
 		ECookTargetPlatform TargetPlatform = ECookTargetPlatform::Invalid;
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Invalid;
 		std::vector<FCookManifestEntry> Entries;
+		ECookLayout Layout = ECookLayout::Workspace;
 	};
 
 	enum class ECookManifestError : uint8
@@ -663,14 +664,13 @@ namespace Durin
 	enum class ECookOutputRootError : uint8
 	{
 		None, AbsolutePath, CanonicalizeOutput, CanonicalizeInput, AuthoredOverlap,
-		InspectTree, EnumerateTree, InspectEntry, ResolveAlias, EntryLimit, AliasEscape
+		InspectTree, EnumerateTree, InspectEntry, EntryLimit, Redirect, IncompatibleManifest
 	};
 	struct FCookOutputRootResult
 	{
 		ECookOutputRootError Error = ECookOutputRootError::None;
 		std::filesystem::path OutputRoot;
 		std::filesystem::path RelatedPath;
-		std::filesystem::path ResolvedPath;
 		std::error_code SystemError;
 		uint64 Entries = 0;
 		uint64 MaximumEntries = 0;
@@ -680,6 +680,8 @@ namespace Durin
 
 	// Validates the write destination against mounted authored trees, resolving existing
 	// filesystem aliases. Performs no writes. Hosts call this before starting services.
+	ENGINE_API auto ValidateCookWriteRoot(const std::filesystem::path& OutputRoot) -> FCookOutputRootResult;
+	// Additionally validates workspace ownership and the committed layout.
 	ENGINE_API auto ValidateCookOutputRoot(const std::filesystem::path& OutputRoot) -> FCookOutputRootResult;
 
 	// Internal owner-thread orchestration. Production callers launch DurinAssetTool cook

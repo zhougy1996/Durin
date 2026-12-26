@@ -1,4 +1,5 @@
 #include "HAL/FileManager.h"
+#include "Misc/FilePathPolicy.h"
 #if defined(_WIN32)
 #include "Windows/WindowsPlatform.h"
 #endif
@@ -7,15 +8,18 @@ namespace Durin
 {
 	namespace
 	{
-		auto InspectEntry(const FFilePath& Path, bool& bIsDirectory, bool& bIsLink) -> bool
+		auto InspectEntry(const FFilePath& Path, bool& bIsDirectory, bool& bIsLink, std::error_code& Error) -> bool
 		{
 #if defined(_WIN32)
 			const DWORD Attributes = GetFileAttributesW(Path.c_str());
-			if (Attributes == INVALID_FILE_ATTRIBUTES) return false;
+			if (Attributes == INVALID_FILE_ATTRIBUTES)
+			{
+				Error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+				return false;
+			}
 			bIsDirectory = (Attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
 			bIsLink = (Attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
 #else
-			std::error_code Error;
 			const auto Status = std::filesystem::symlink_status(Path, Error);
 			if (Error || !std::filesystem::exists(Status)) return false;
 			bIsDirectory = std::filesystem::is_directory(Status);
@@ -60,7 +64,7 @@ namespace Durin
 				const auto Root = std::filesystem::absolute(Directory, Error).lexically_normal();
 				if (Error) return false;
 				bool bIsDirectory = false, bIsLink = false;
-				if (!InspectEntry(Root, bIsDirectory, bIsLink)) return false;
+				if (!InspectEntry(Root, bIsDirectory, bIsLink, Error)) return false;
 				if (bIsLink) return true;
 				if (!bIsDirectory) return false;
 				std::filesystem::directory_iterator Entry(Root, Error), End;
@@ -68,8 +72,9 @@ namespace Durin
 				while (Entry != End)
 				{
 					const auto Path = Entry->path();
+					std::error_code InspectionError;
 					if (Visitor.ShouldVisitLeafPathname(Path.filename().string())
-						&& InspectEntry(Path, bIsDirectory, bIsLink) && !bIsLink
+						&& InspectEntry(Path, bIsDirectory, bIsLink, InspectionError) && !bIsLink
 						&& !Visitor.Visit(Path, bIsDirectory)) return false;
 					Entry.increment(Error);
 					if (Error) break;
@@ -157,5 +162,14 @@ namespace Durin
 	{
 		FDirectoryVisitorFuncWrapper Wrapper(std::move(Visitor));
 		return IterateDirectoryRecursively(Directory, Wrapper);
+	}
+
+	auto IsFileSystemRedirect(const FFilePath& Path, std::error_code& Error) -> bool
+	{
+		Error.clear();
+		bool Directory = false, Link = false;
+		if (!InspectEntry(Path, Directory, Link, Error) && Error == std::errc::no_such_file_or_directory)
+			Error.clear();
+		return Link;
 	}
 }

@@ -185,7 +185,7 @@ TEST_F(FWorldPartitionCookTests, WholeSpatialActorsShareHomeCellAndPreserveNegat
 	auto Check = [&](const char* Package, const std::set<std::string>& Expected) {
 		FPackagePath Identity;
 		ASSERT_TRUE(FPackagePath::TryCreate("/Game/" + std::filesystem::path(Package).replace_extension().generic_string(), Identity));
-		const auto Inspected = ReadAssetPackageInventory((Root / "Cook/Game" / Package).generic_string(), Identity);
+		const auto Inspected = ReadAssetPackageInventory((Root / "Cook/Content/Game" / Package).generic_string(), Identity);
 		ASSERT_TRUE(Inspected) << Inspected.error().ToString();
 		ASSERT_EQ(Inspected->Header.TopLevelAssets.size(), 1u);
 		EXPECT_TRUE(EnumHasAnyFlags(Inspected->Header.PackageFlags, EPackageFlags::ContainsMap));
@@ -256,7 +256,7 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 	ASSERT_NO_FATAL_FAILURE(Capture({"L2_X0_Y0_Z0"}, true));
 	ASSERT_TRUE(UnloadPackage(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
 	Testing::FScopedAssetRuntimeForTests Runtime;
-	Testing::RegisterMountPointForTests("/Game/", (Cook / "Game").generic_string() + "/");
+	Testing::RegisterMountPointForTests("/Game/", (Cook / "Content/Game").generic_string() + "/");
 	ASSERT_TRUE(Runtime.RestartCooked(Cook));
 	auto* Source = LoadObject<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
 	ASSERT_TRUE(Source);
