@@ -102,10 +102,10 @@ namespace Durin::AssetForge::Builtins
 		ASSETFORGEBUILTINS_API auto GetSourceMeshes() const -> std::vector<FAssetImportSourceMesh>;
 		ASSETFORGEBUILTINS_API auto GetSourceScenes() const -> std::vector<FAssetImportSourceScene>;
 		ASSETFORGEBUILTINS_API auto SetOptions(FAssetImportOptions Options) -> bool;
-		// Resolves every selected output and material mapping from the captured source.
+		// Resolves every selected output and material mapping from the decoded document.
 		ASSETFORGEBUILTINS_API auto PreviewOutputs(const FPackagePath& Destination,
 			const FSceneMaterialImportOptions& Options = {}, std::string_view DestinationName = {}) -> FAssetImportPreview;
-		// Populates task inputs with this prepared snapshot for submission through AssetTools.
+		// Shares decoded scene data with the task. External textures are read during the build.
 		ASSETFORGEBUILTINS_API auto ConfigureTask(DAssetImportTask& Task, const FPackagePath& Destination,
 			FSceneMaterialImportOptions Options = {}) -> bool;
 	private:

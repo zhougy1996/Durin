@@ -36,7 +36,7 @@ namespace Durin
 		if (!ImGui::BeginPopupModal("Import glTF Assets", nullptr,
 			ImGuiWindowFlags_NoResize
 				| ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings)) return;
-		const bool bCompleted = Status && Status->GetProgress().Phase == EAssetImportPhase::Completed;
+		const bool bCompleted = Status && Status->IsDone();
 		if (std::exchange(Import.bCompletionPending, false))
 		{
 			const auto& Result = Status->GetReport();
@@ -70,7 +70,7 @@ namespace Durin
 		}
 		if (Status && !bCompleted && Status->GetProgress().Phase != EAssetImportPhase::Ready)
 		{
-			const auto Progress = AssetForge::Builtins::MakeAssetImportFeedback(Status->GetProgress(), SourcePathBuffer.data());
+			const auto Progress = AssetForge::Builtins::MakeAssetImportFeedback(*Status, SourcePathBuffer.data());
 			if (DrawSlowTaskProgress(Progress, true, false))
 			{
 				Status->Cancel();
@@ -131,7 +131,7 @@ namespace Durin
 		Import.DrawMaterials(DestinationValidation.DirectoryPath,
 			bAllowAssetMutation && DestinationValidation && bSupportedSource && bImportSettingsValid,
 			/*bAllowExisting=*/true, Callbacks);
-		if (Import.Session && Import.Session->GetProgress().Phase == EAssetImportPhase::Completed && ImGui::Button("Retry preparation"))
+		if (Import.Session && Import.Session->IsDone() && ImGui::Button("Retry preparation"))
 			Import.ResetSession();
 		if (!Import.bPreviewDirty && !Import.OutputPreview.Outputs.empty())
 		{

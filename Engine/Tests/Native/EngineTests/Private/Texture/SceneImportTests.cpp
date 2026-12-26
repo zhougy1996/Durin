@@ -201,7 +201,7 @@ TEST(FSceneImportTests, GltfImportExtensionDoesNotRequireLevelEditorWorkspace)
 	EXPECT_EQ(Extension->Mutation, Durin::ContentBrowser::EContentMutation::MutatesContent);
 }
 
-TEST(FSceneImportTests, OutputSelectionReplansCapturedDocumentWithoutReopeningSource)
+TEST(FSceneImportTests, OutputSelectionReplansDecodedDocument)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
@@ -212,13 +212,9 @@ TEST(FSceneImportTests, OutputSelectionReplansCapturedDocumentWithoutReopeningSo
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
 	ASSERT_EQ(Session.GetSourceMeshes().size(), 2u);
 	ASSERT_EQ(Session.GetSourceScenes().size(), 1u);
-	const auto OriginalPath = std::filesystem::path(Fixture.Source);
-	const auto BackupPath = OriginalPath.string() + ".backup";
-	std::filesystem::rename(OriginalPath, BackupPath);
 	ASSERT_TRUE(Session.SetOptions({.SelectedMeshes = {1}, .bCreateMaterials = false}));
 	EXPECT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
 	const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory);
-	std::filesystem::rename(BackupPath, OriginalPath);
 	ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
 	ASSERT_EQ(Preview.Outputs.size(), 1u);
 	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
@@ -543,7 +539,7 @@ TEST(FSceneImportTests, PreviewAndExecutionRejectDestinationChanges)
 	EXPECT_EQ(Report.Message, Collision->Message);
 }
 
-TEST(FSceneImportTests, CombinedPreviewRejectsOccupiedMeshOutputAndRebasesFromCapturedSource)
+TEST(FSceneImportTests, CombinedPreviewChecksOccupancyInSelectedDirectory)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge;
@@ -570,7 +566,6 @@ TEST(FSceneImportTests, CombinedPreviewRejectsOccupiedMeshOutputAndRebasesFromCa
 		return Diagnostic.Category == EImportDiagnosticCategory::Collision;
 	}));
 	EXPECT_FALSE(Session.BeginImport(Fixture.DestinationDirectory, {}));
-	std::filesystem::remove(Fixture.Source);
 	const auto Rebased = Session.PreviewOutputs(MakeAssetPath("/SceneImportTests/UnoccupiedCombinedPreview"));
 	ASSERT_TRUE(Rebased.bSucceeded) << Rebased.Message;
 	EXPECT_EQ(Rebased.Outputs.size(), Preview.Outputs.size());
@@ -735,10 +730,10 @@ TEST(FSceneImportTests, WaitingImportCanCancelOrResumeAfterPeerRetires)
 	EXPECT_FALSE(Retried.GetReport().ImportedPackages.empty());
 }
 
-TEST(FSceneImportTests, MissingSourceUsesCaptureDiagnosticAsSummary)
+TEST(FSceneImportTests, MissingSourceUsesParserDiagnosticAsSummary)
 {
 	using namespace Durin;
-	const auto Fixture = InitializeFixture("MissingCaptureSource");
+	const auto Fixture = InitializeFixture("MissingSceneSource");
 	FSceneTaskHarness Session(Fixture.Source + ".missing.gltf", Fixture.DestinationDirectory,
 		FStaticMeshImportSettings::MakeDurin());
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
@@ -749,31 +744,60 @@ TEST(FSceneImportTests, MissingSourceUsesCaptureDiagnosticAsSummary)
 	EXPECT_EQ(Error.Severity, EImportDiagnosticSeverity::Error);
 	EXPECT_EQ(Error.Category, EImportDiagnosticCategory::InvalidSource);
 	EXPECT_EQ(Error.SourceIdentity, "root");
-	EXPECT_EQ(Error.Phase, "source-capture");
+	EXPECT_EQ(Error.Phase, "scene-parse");
 	EXPECT_FALSE(Error.Message.empty());
 	EXPECT_EQ(Report.Message, Error.Message);
 }
 
-TEST(FSceneImportTests, AsyncSessionBuildsFromCapturedExternalDependency)
+TEST(FSceneImportTests, GltfIgnoresMetadataUrisAndRequiresReferencedBuffers)
+{
+	using namespace Durin;
+	const auto Fixture = InitializeFixture("MetadataUri", "StaticModelMaterials/PrimitiveProjection.gltf");
+	std::ifstream Input(Fixture.Source);
+	std::string Source((std::istreambuf_iterator<char>(Input)), {});
+	Input.close();
+	const auto Root = Source.find('{');
+	ASSERT_NE(Root, std::string::npos);
+	Source.insert(Root + 1, R"("extras":{"uri":"unrelated.bin"},)");
+	ASSERT_TRUE(std::ofstream(Fixture.Source, std::ios::trunc) << Source);
+
+	const auto Missing = ImportSceneForTest(Fixture.Source, Fixture.DestinationDirectory);
+	EXPECT_FALSE(Missing);
+	EXPECT_TRUE(Missing.Message.contains("Triangle.bin")) << Missing.Message;
+	EXPECT_TRUE(Missing.ImportedPackages.empty());
+	std::filesystem::copy_file(std::filesystem::path(DURIN_TEST_DATA_DIR) / "StaticModelMaterials/Triangle.bin",
+		std::filesystem::path(Fixture.Source).parent_path() / "Triangle.bin");
+	const auto Imported = ImportSceneForTest(Fixture.Source, Fixture.DestinationDirectory);
+	EXPECT_TRUE(Imported) << Imported.Message;
+}
+
+TEST(FSceneImportTests, MissingOrChangedExternalTextureFailsBeforePublication)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
-	const auto Fixture = InitializeFixture("AsyncSnapshot", "StaticModelMaterials/PrimitiveProjection.gltf");
-	const auto Buffer = std::filesystem::path(Fixture.Source).parent_path() / "Triangle.bin";
-	std::filesystem::copy_file(std::filesystem::path(DURIN_TEST_DATA_DIR) / "StaticModelMaterials/Triangle.bin", Buffer);
-	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory,
-		FStaticMeshImportSettings::MakeDurin(),
-		{.MeshMode = EAssetImportMeshMode::Combined});
-	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
-	std::filesystem::resize_file(Buffer, 0);
-	ASSERT_TRUE(Session.PreviewOutputs(Fixture.DestinationDirectory, {}).bSucceeded);
-	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
-	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
-	ASSERT_TRUE(Session.GetReport()) << Session.GetReport().Message;
-	EXPECT_FALSE(Session.GetReport().ImportedPackages.empty());
-	const auto Fresh = ImportSceneForTest(Fixture.Source, MakeAssetPath("/SceneImportTests/FreshSnapshot"));
-	EXPECT_FALSE(Fresh);
-	EXPECT_TRUE(Fresh.ImportedPackages.empty());
+	const auto Fixture = InitializeFixture("ExternalTexture", "StaticModelMaterials/DDS.fbx");
+	const auto Path = std::filesystem::path(Fixture.Source).parent_path() / "shared.dds";
+	for (bool bRemove : {true, false})
+	{
+		ASSERT_TRUE(Testing::WriteTextureDDS(Path, 28, 2, 2, 2, FByteBuffer(20, std::byte{255})));
+		FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin());
+		ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+		if (bRemove)
+		{
+			ASSERT_TRUE(std::filesystem::remove(Path));
+		}
+		else
+		{
+			ASSERT_TRUE(Testing::WriteTextureDDS(Path, 28, 2, 2, 2, FByteBuffer(20, std::byte{0})));
+		}
+		ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
+		ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
+		const auto& Report = Session.GetReport();
+		EXPECT_FALSE(Report);
+		EXPECT_TRUE(Report.Message.contains("shared.dds")) << Report.Message;
+		EXPECT_TRUE(Report.ImportedPackages.empty());
+		for (const auto& Output : Report.Outputs) EXPECT_EQ(FindResidentPackage(Output.AssetPath), nullptr);
+	}
 }
 
 TEST(FSceneImportTests, AsyncSessionCancelsBeforePublication)
@@ -793,6 +817,26 @@ TEST(FSceneImportTests, AsyncSessionCancelsBeforePublication)
 	EXPECT_TRUE(Session.GetReport().ImportedPackages.empty());
 	EXPECT_EQ(std::ranges::count(Session.GetReport().Diagnostics, EImportDiagnosticSeverity::Error,
 		&FImportDiagnostic::Severity), 1);
+}
+
+TEST(FSceneImportTests, CancelDuringCompilationReleasesCandidatesForRetry)
+{
+	using namespace Durin;
+	const auto Fixture = InitializeFixture("CancelDuringCompilation");
+	const auto Settings = FStaticMeshImportSettings::MakeDurin();
+	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory, Settings);
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Compiling));
+	Session.Cancel();
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
+	const auto& Report = Session.GetReport();
+	EXPECT_FALSE(Report);
+	EXPECT_TRUE(Report.ImportedPackages.empty());
+	EXPECT_EQ(std::ranges::count(Report.Diagnostics, EImportDiagnosticCategory::Canceled,
+		&FImportDiagnostic::Category), 1);
+	const auto Retry = ImportSceneForTest(Fixture.Source, Fixture.DestinationDirectory, Settings);
+	EXPECT_TRUE(Retry) << Retry.Message;
 }
 
 TEST(FSceneImportTests, AsyncSessionReportsImportAndSaveResultsSeparately)
@@ -1056,7 +1100,7 @@ TEST(FSceneImportTests, SavedGltfOutputsReloadWithoutSourcesAndRejectEveryReimpo
 	}
 }
 
-TEST(FSceneImportTests, FbxSharedAndEmbeddedDDSUseCapturedMipChains)
+TEST(FSceneImportTests, FbxSharedAndEmbeddedDDSPreserveMipChains)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
@@ -1901,7 +1945,7 @@ TEST(FSceneImportTests, CancellationRemainsVisibleAfterCleanupReplacesProgress)
 	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin(), {});
 	Session.Cancel();
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
-	EXPECT_TRUE(Session.GetProgress().bCancellationRequested);
+	EXPECT_TRUE(Session.IsCanceled());
 	EXPECT_FALSE(Session.GetReport());
 	EXPECT_TRUE(Session.GetReport().ImportedPackages.empty());
 }
@@ -2076,14 +2120,14 @@ TEST(FSceneImportTests, ConfiguredSelectionsOutlivePreviewAndHaveIndependentExec
 	});
 	AllStatus->Cancel();
 	EXPECT_TRUE(All->GetObjects().empty());
-	EXPECT_TRUE(AllStatus->GetProgress().bCancellationRequested);
+	EXPECT_TRUE(AllStatus->IsCanceled());
 	EXPECT_EQ(CanceledCalls, 1);
 	ASSERT_EQ(Mesh->GetObjects().size(), 1u) << MeshStatus->GetReport().Message;
 	EXPECT_TRUE(Cast<DStaticMesh>(Mesh->GetObjects().front()));
 	EXPECT_TRUE(MeshStatus->GetReport());
 }
 
-TEST(FSceneImportTests, SharedOptionsKeepTheSnapshotAndGiveEachTaskItsOwnResults)
+TEST(FSceneImportTests, SharedOptionsGiveEachTaskItsOwnResults)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
@@ -2097,7 +2141,6 @@ TEST(FSceneImportTests, SharedOptionsKeepTheSnapshotAndGiveEachTaskItsOwnResults
 	Second->Inputs = First->Inputs;
 	Second->Inputs.DestinationPath += "/Other";
 	First->Inputs.bAsync = Second->Inputs.bAsync = true;
-	ASSERT_TRUE(std::filesystem::remove(Fixture.Source));
 	IAssetTools::Get().ImportAssetTasks(std::array{First.Get(), Second.Get()});
 	const auto Canceled = First->GetImportResult();
 	auto Imported = Second->GetImportResult();
@@ -2110,7 +2153,7 @@ TEST(FSceneImportTests, SharedOptionsKeepTheSnapshotAndGiveEachTaskItsOwnResults
 		EXPECT_TRUE(Done.IsDone());
 		EXPECT_TRUE(First->IsAsyncImportComplete());
 		EXPECT_TRUE(Done.GetImportedObjects().empty());
-		EXPECT_TRUE(Done.GetProgress().bCancellationRequested);
+		EXPECT_TRUE(Done.IsCanceled());
 		++Callbacks;
 	});
 	Canceled->Cancel();
@@ -2249,7 +2292,7 @@ static auto CheckSceneImportProviderShutdown() -> void
 	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 	Task->Inputs.Filename = Fixture.Source; Task->Inputs.DestinationPath = Fixture.DestinationDirectory.ToString(); Task->Inputs.bAsync = true;
 	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
-	TickHost.Tick(); // Queue source capture through the owning editor lane before the provider safe point.
+	TickHost.Tick(); // Queue scene parsing through the owning editor lane before the provider safe point.
 	ASSERT_FALSE(Task->IsAsyncImportComplete());
 	ASSERT_TRUE(FModuleManager::Get().UnloadModule("AssetForgeBuiltins", true));
 	EXPECT_TRUE(Task->IsAsyncImportComplete()); EXPECT_TRUE(Task->GetObjects().empty());

@@ -15,6 +15,8 @@ namespace
 	using namespace Durin;
 
 
+	struct FTestImportStatus : FAssetImportStatus { using FAssetImportStatus::Progress; };
+
 	auto EmptyOccupancy(const FPackagePath&) -> FAssetDestinationOccupancy
 	{
 		return {};
@@ -185,29 +187,31 @@ TEST(FMeshCoordinateImportModelTests, InvalidReasonClearsAfterSettingsAreCorrect
 TEST(FAssetImportFeedbackTests, ProjectsPhaseCountsAndActivityWithoutOwningATask)
 {
 	using namespace Durin::AssetForge::Builtins;
-	FAssetImportProgress Progress{.Phase = EAssetImportPhase::Reading, .Activity = "Reading triangles"};
-	auto Snapshot = MakeAssetImportFeedback(Progress, "Triangle.fbx");
+	FTestImportStatus Status;
+	auto& Progress = Status.Progress;
+	Progress = {.Phase = EAssetImportPhase::Reading, .Activity = "Reading triangles"};
+	auto Snapshot = MakeAssetImportFeedback(Status, "Triangle.fbx");
 	EXPECT_FALSE(Snapshot.Fraction);
 	EXPECT_EQ(Snapshot.Title, "Importing Triangle.fbx");
 	EXPECT_NE(Snapshot.Details.find(Progress.Activity), std::string::npos);
 	Progress = {.Phase = EAssetImportPhase::Building, .Completed = 2, .Total = 4};
-	Snapshot = MakeAssetImportFeedback(Progress, "Triangle.fbx");
+	Snapshot = MakeAssetImportFeedback(Status, "Triangle.fbx");
 	ASSERT_TRUE(Snapshot.Fraction);
 	EXPECT_DOUBLE_EQ(*Snapshot.Fraction, 0.5);
 	EXPECT_EQ(Progress.Completed, 2u);
 	EXPECT_EQ(Progress.Total, 4u);
 	Progress = {.Phase = EAssetImportPhase::Compiling};
-	EXPECT_FALSE(MakeAssetImportFeedback(Progress, "Triangle.fbx").Fraction);
+	EXPECT_FALSE(MakeAssetImportFeedback(Status, "Triangle.fbx").Fraction);
 }
 
-TEST(FAssetImportFeedbackTests, CancellationIsProjectedDirectlyFromBusinessProgress)
+TEST(FAssetImportFeedbackTests, CancellationSurvivesPhaseChanges)
 {
 	using namespace Durin::AssetForge::Builtins;
-	FAssetImportProgress Progress{.Phase = EAssetImportPhase::Finishing, .bCancellationRequested = true};
-	const auto Canceled = MakeAssetImportFeedback(Progress, "Scene.gltf");
+	FTestImportStatus Status;
+	EXPECT_FALSE(MakeAssetImportFeedback(Status, "Scene.gltf").bCancelRequested);
+	Status.Cancel();
+	Status.Progress = {.Phase = EAssetImportPhase::Finishing};
+	const auto Canceled = MakeAssetImportFeedback(Status, "Scene.gltf");
 	EXPECT_TRUE(Canceled.bCanCancel);
 	EXPECT_TRUE(Canceled.bCancelRequested);
-	Progress.bCancellationRequested = false;
-	EXPECT_FALSE(MakeAssetImportFeedback(Progress, "Scene.gltf").bCancelRequested);
-	EXPECT_FALSE(Progress.bCancellationRequested);
 }

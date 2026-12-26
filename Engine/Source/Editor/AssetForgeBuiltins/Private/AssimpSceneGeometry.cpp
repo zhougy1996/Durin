@@ -31,18 +31,16 @@ namespace Durin::AssetForge::Builtins::Private
 		return std::isfinite(Value.x) && std::isfinite(Value.y) && std::isfinite(Value.z);
 	}
 
-	auto ImportMeshInstance(
+	auto ImportPrimitive(
 		const aiScene& Scene,
-		const aiNode& Node,
 		uint32 MeshIndex,
-		std::span<const uint32> SourceMaterialIndices,
 		const aiMatrix4x4& Transform,
-		FImportedSceneData& OutScene,
+		FImportedMeshData& OutMesh,
 		std::string& OutError) -> bool
 	{
-		if (MeshIndex >= Scene.mNumMeshes || Scene.mMeshes[MeshIndex] == nullptr)
+		if (!Scene.mMeshes[MeshIndex])
 		{
-			OutError = std::format("Scene node '{}' references invalid mesh index {}.", Node.mName.C_Str(), MeshIndex);
+			OutError = std::format("Missing Assimp mesh {}.", MeshIndex);
 			return false;
 		}
 
@@ -59,12 +57,9 @@ namespace Durin::AssetForge::Builtins::Private
 		NormalTransform.Inverse().Transpose();
 		const bool bMirrored = Determinant < 0.0f;
 
-		FImportedMeshData OutMesh;
-		OutMesh.Name = Mesh.mName.length > 0 ? Mesh.mName.C_Str() : Node.mName.C_Str();
+		OutMesh.Name = Mesh.mName.length > 0 ? Mesh.mName.C_Str() : Scene.mRootNode->mName.C_Str();
 		if (OutMesh.Name.empty()) OutMesh.Name = std::format("Mesh_{}", MeshIndex);
-		OutMesh.SourceMaterialIndex = SourceMaterialIndices.empty()
-			? Mesh.mMaterialIndex
-			: SourceMaterialIndices[MeshIndex];
+		OutMesh.SourceMaterialIndex = Mesh.mMaterialIndex;
 		if (Mesh.GetNumUVChannels() > MaxImportedUVChannels)
 		{
 			DURIN_WARN("Mesh '{}' has {} UV channels; only the first {} are imported.", OutMesh.Name, Mesh.GetNumUVChannels(), MaxImportedUVChannels);
@@ -164,53 +159,9 @@ namespace Durin::AssetForge::Builtins::Private
 			OutMesh.Indices.insert(OutMesh.Indices.end(), {I0, I1, I2});
 		}
 
-		OutScene.Meshes.emplace_back(std::move(OutMesh));
 		return true;
 	}
 
-	auto ImportNodeMeshes(
-		const aiScene& Scene,
-		const aiNode& Node,
-		std::span<const uint32> SourceMaterialIndices,
-		const aiMatrix4x4& ParentTransform,
-		FImportedSceneData& OutScene,
-		std::string& OutError) -> bool
-	{
-		if (Private::IsSceneImportCancellationRequested())
-		{
-			OutError = "Scene geometry decoding was canceled.";
-			return false;
-		}
-		const aiMatrix4x4 Transform = ParentTransform * Node.mTransformation;
-		for (unsigned int MeshReferenceIndex = 0; MeshReferenceIndex < Node.mNumMeshes; ++MeshReferenceIndex)
-		{
-			if (!ImportMeshInstance(Scene, Node, Node.mMeshes[MeshReferenceIndex],
-				SourceMaterialIndices, Transform, OutScene, OutError)) return false;
-		}
-		for (unsigned int ChildIndex = 0; ChildIndex < Node.mNumChildren; ++ChildIndex)
-		{
-			if (Node.mChildren[ChildIndex] == nullptr) continue;
-			if (!ImportNodeMeshes(Scene, *Node.mChildren[ChildIndex],
-				SourceMaterialIndices, Transform, OutScene, OutError)) return false;
-		}
-		return true;
-	}
-
-	auto ImportAssimpGeometry(
-		const aiScene& Scene,
-		const FMeshImportOptions& Options,
-		std::span<const uint32> SourceMaterialIndices,
-		FImportedSceneData& OutScene,
-		std::string& OutError) -> bool
-	{
-		return ImportNodeMeshes(
-			Scene,
-			*Scene.mRootNode,
-			SourceMaterialIndices,
-			ToAssimpMatrix(Options.SourceToEngine),
-			OutScene,
-			OutError);
-	}
 	auto ImportAssimpDocumentGeometry(const aiScene& Scene,
 		const FMeshImportOptions& Options, bool bGltf,
 		FImportedDocument& Document, std::string& OutError) -> bool
@@ -229,9 +180,8 @@ namespace Durin::AssetForge::Builtins::Private
 		else Document.Meshes.resize(Scene.mNumMeshes);
 		for (uint32 Index = 0; Index < Scene.mNumMeshes; ++Index)
 		{
-			FImportedSceneData Decoded;
-			if (!ImportMeshInstance(Scene, *Scene.mRootNode, Index, {}, Basis, Decoded, OutError)) return false;
-			auto Primitive = std::move(Decoded.Meshes.front());
+			FImportedMeshData Primitive;
+			if (!ImportPrimitive(Scene, Index, Basis, Primitive, OutError)) return false;
 			if (bGltf)
 			{
 				const auto Found = PrimitiveByToken.find(Primitive.Name);

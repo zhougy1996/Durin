@@ -5,7 +5,7 @@ namespace Durin::AssetForge::Builtins
 {
 	namespace
 	{
-		auto MakeMaterialSlots(const FImportedDocument& Document, FImportedSceneData& Geometry,
+		auto MakeMaterialSlots(const FImportedDocument& Document, FImportedGeometry& Geometry,
 			std::string& Error) -> bool
 		{
 			std::unordered_set<uint32> Used;
@@ -74,7 +74,7 @@ namespace Durin::AssetForge::Builtins
 	}
 
 	auto SelectImportedMeshResource(const FImportedDocument& Document, uint32 MeshIndex,
-		FImportedSceneData& OutGeometry, std::string& OutError) -> bool
+		FImportedGeometry& OutGeometry, std::string& OutError) -> bool
 	{
 		OutGeometry = {};
 		if (MeshIndex >= Document.Meshes.size())
@@ -82,18 +82,18 @@ namespace Durin::AssetForge::Builtins
 			OutError = "Requested mesh resource is outside the source table.";
 			return false;
 		}
-		FImportedSceneData Geometry;
+		FImportedGeometry Geometry;
 		Geometry.Meshes = Document.Meshes[MeshIndex].Primitives;
 		if (!MakeMaterialSlots(Document, Geometry, OutError)) return false;
 		OutGeometry = std::move(Geometry);
 		return true;
 	}
 
-	auto ExpandImportedDocument(const FImportedDocument& Document, FImportedSceneData& OutGeometry,
+	auto ExpandImportedDocument(const FImportedDocument& Document, FImportedGeometry& OutGeometry,
 		std::string& OutError, std::span<const uint32> SceneIndices, std::span<const uint32> MeshIndices) -> bool
 	{
 		OutGeometry = {};
-		FImportedSceneData Geometry;
+		FImportedGeometry Geometry;
 		if (SceneIndices.empty() && !Document.Scenes.empty())
 			SceneIndices = std::span{&Document.DefaultSceneIndex, size_t(1)};
 		std::vector<uint32> Pending;

@@ -42,6 +42,7 @@ namespace Durin::Testing
 		~FSceneTaskHarness() { Preview.reset(); ReleaseTask(); }
 		auto Tick() -> void { TickHost.Tick(); if (Preview) Preview->Tick(); }
 		auto Cancel() -> void { Status().Cancel(); }
+		auto IsCanceled() const -> bool { return Status().IsCanceled(); }
 		auto GetProgress() const -> const FAssetImportProgress& { return Status().GetProgress(); }
 		auto GetReport() const -> const FAssetImportReport& { return Status().GetReport(); }
 		auto GetSourceMeshes() const { return Preview->GetSourceMeshes(); }

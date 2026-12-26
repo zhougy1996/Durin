@@ -144,39 +144,13 @@ namespace Durin::AssetForge::Builtins
 		uint32 SourceMaterialIndex = 0;
 	};
 
-	struct FImportedSceneNode
+	// Mesh build input after resource selection or instance expansion.
+	struct FImportedGeometry
 	{
-		uint32 SourceNodeIndex = 0;
-		int32 ParentNodeIndex = -1;
-		std::string SourceName;
-		FMatrix4f LocalTransform{1.0f};
-		FMatrix4f GlobalTransform{1.0f};
-		std::optional<uint32> MeshIndex;
-	};
-
-	struct FImportedSceneData
-	{
-		std::vector<FImportedImage> Images;
-		std::vector<FImportedMaterial> Materials;
 		std::vector<FImportedMaterialSlot> MaterialSlots;
 		std::vector<FImportedMeshData> Meshes;
-		std::vector<FImportedSceneNode> Nodes;
-		std::vector<FImportedDependency> Dependencies;
-		std::vector<FSceneImportDiagnostic> Diagnostics;
 	};
 
 	ASSETFORGEBUILTINS_API auto IsSceneSurfaceImageEncodingSupported(
 		EImportedImageEncoding Encoding) -> bool;
-
-	ASSETFORGEBUILTINS_API auto ImportFromFile(
-		std::string_view FilePath,
-		FImportedSceneData& OutData,
-		const FMeshImportOptions& Options = {}) -> bool;
-	// Geometry-only single-asset import from an immutable captured source. The
-	// extension hint selects the Assimp decoder without reopening the source.
-	ASSETFORGEBUILTINS_API auto ImportGeometryFromMemory(
-		FByteView EncodedBytes,
-		std::string_view ExtensionHint,
-		FImportedSceneData& OutData,
-		const FMeshImportOptions& Options = {}) -> bool;
 }

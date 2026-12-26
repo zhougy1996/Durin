@@ -6,31 +6,8 @@
 namespace Durin::AssetForge::Builtins::Private
 {
 	using namespace Durin;
-	namespace
-	{
-		thread_local const std::function<bool()>* GSceneImportCancellation = nullptr;
-	}
-
-	FScopedSceneImportCancellation::FScopedSceneImportCancellation(
-		const std::function<bool()>& IsCancellationRequested) noexcept
-		: Previous(GSceneImportCancellation)
-	{
-		GSceneImportCancellation = IsCancellationRequested
-			? &IsCancellationRequested : nullptr;
-	}
-
-	FScopedSceneImportCancellation::~FScopedSceneImportCancellation() noexcept
-	{
-		GSceneImportCancellation = Previous;
-	}
-
-	auto IsSceneImportCancellationRequested() -> bool
-	{
-		return GSceneImportCancellation && (*GSceneImportCancellation)();
-	}
-
 	auto AddDiagnostic(
-		FImportedSceneData& Scene,
+		FImportedDocument& Scene,
 		EImportDiagnosticSeverity Severity,
 		ESceneImportDiagnosticCategory Category,
 		std::string SourceIdentity,
@@ -56,28 +33,23 @@ namespace Durin::AssetForge::Builtins::Private
 	}
 
 	auto FailImport(
-		FSceneDecodeResult& Result,
+		FImportedSceneContext& Context,
 		ESceneImportDiagnosticCategory Category,
 		std::string Subject,
 		std::string Message,
 		std::string SourceIdentity) -> bool
 	{
-		AddDiagnostic(Result.Scene, EImportDiagnosticSeverity::Error, Category,
-			std::move(SourceIdentity), std::move(Subject), Message);
-		Result.ErrorMessage = std::move(Message);
-		Result.Scene.Images.clear();
-		Result.Scene.Materials.clear();
-		Result.Scene.MaterialSlots.clear();
-		Result.Scene.Meshes.clear();
+		AddDiagnostic(Context.Document, EImportDiagnosticSeverity::Error, Category,
+			std::move(SourceIdentity), std::move(Subject), std::move(Message));
 		return false;
 	}
 
 	auto CheckSceneDecodeCancellation(
-		FSceneDecodeResult& Result,
+		FImportedSceneContext& Context,
 		std::string_view Subject) -> bool
 	{
 		if (!IsSceneImportCancellationRequested()) return false;
-		(void)FailImport(Result, ESceneImportDiagnosticCategory::InvalidValue,
+		(void)FailImport(Context, ESceneImportDiagnosticCategory::InvalidValue,
 			std::string(Subject), "Scene decoding was canceled.");
 		return true;
 	}
@@ -135,14 +107,19 @@ namespace Durin::AssetForge::Builtins::Private
 	}
 
 	auto AppendDependency(
-		FImportedSceneData& Scene,
+		FImportedSceneContext& Context,
 		EImportedDependencyRole Role,
 		std::string StableIdentity,
 		std::string SourcePath,
 		FByteView Bytes,
 		uint32* OutIndex) -> bool
 	{
-		if (Scene.Dependencies.size() >= MaxImportedDependencies) return false;
+		constexpr uint64 MaxDependencyBytes = 4ull * 1024ull * 1024ull * 1024ull;
+		auto& Scene = Context.Document;
+		if (Scene.Dependencies.size() >= MaxImportedDependencies || Bytes.size() > MaxDependencyBytes - Context.DependencyBytes)
+			return FailImport(Context, ESceneImportDiagnosticCategory::ResourceLimitExceeded,
+				"dependencies", "Scene dependencies exceed the count or byte limit.");
+		Context.DependencyBytes += Bytes.size();
 		if (OutIndex != nullptr) *OutIndex = static_cast<uint32>(Scene.Dependencies.size());
 		Scene.Dependencies.push_back({
 			Role,
@@ -182,7 +159,7 @@ namespace Durin::AssetForge::Builtins::Private
 	auto NormalizeRelativeUri(std::string Uri, std::string& OutNormalized) -> bool
 	{
 		std::ranges::replace(Uri, '\\', '/');
-		if (Uri.empty() || Uri.starts_with('/') || Uri.starts_with("//") || Uri.find("://") != std::string::npos)
+		if (Uri.empty() || Uri.starts_with('/') || Uri.starts_with("//") || Uri.find(':') != std::string::npos || Uri.find('\0') != std::string::npos)
 			return false;
 		const std::filesystem::path Path(Uri);
 		if (Path.has_root_name() || Path.is_absolute()) return false;

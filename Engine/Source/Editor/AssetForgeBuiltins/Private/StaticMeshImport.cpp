@@ -8,7 +8,7 @@
 
 #include "Asset/SourceHint.h"
 #include "Asset/Asset.h"
-#include "AssetForge/Builtins/ImportedScene.h"
+#include "ImportedSceneInternal.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/Package.h"
 #include "EncodedSourceSnapshot.h"
@@ -136,37 +136,6 @@ namespace Durin::AssetForge::Builtins
 				|| Lower == ".ply" || Lower == ".stl";
 		}
 
-		auto AxisVector(EStaticMeshImportAxis Axis) -> FVector3f
-		{
-			switch (Axis)
-			{
-			case EStaticMeshImportAxis::PositiveX: return {1.0f, 0.0f, 0.0f};
-			case EStaticMeshImportAxis::NegativeX: return {-1.0f, 0.0f, 0.0f};
-			case EStaticMeshImportAxis::PositiveY: return {0.0f, 1.0f, 0.0f};
-			case EStaticMeshImportAxis::NegativeY: return {0.0f, -1.0f, 0.0f};
-			case EStaticMeshImportAxis::PositiveZ: return {0.0f, 0.0f, 1.0f};
-			case EStaticMeshImportAxis::NegativeZ: return {0.0f, 0.0f, -1.0f};
-			}
-			return {};
-		}
-
-		auto MakeOptions(const FStaticMeshImportSettings& Settings,
-			std::string SourceFilename) -> FMeshImportOptions
-		{
-			const FVector3f Forward = AxisVector(Settings.ForwardAxis);
-			const FVector3f Right = AxisVector(Settings.RightAxis);
-			const FVector3f Up = AxisVector(Settings.UpAxis);
-			FMeshImportOptions Options;
-			for (uint32 Component = 0; Component < 3; ++Component)
-			{
-				Options.SourceToEngine[Component][0] = Forward[Component];
-				Options.SourceToEngine[Component][1] = Right[Component];
-				Options.SourceToEngine[Component][2] = Up[Component];
-			}
-			Options.RootSourcePath = std::move(SourceFilename);
-			return Options;
-		}
-
 		auto MakeImportDataState(std::string Filename,
 			ESourceHintBase HintBase,
 			const std::filesystem::path& PhysicalPath,
@@ -226,14 +195,11 @@ namespace Durin::AssetForge::Builtins
 			auto Captured = CaptureEncodedSource(Filename, PhysicalPath, MaximumStaticMeshEncodedBytes);
 			if (!Captured) return std::unexpected(FormatEncodedSourceError(Captured.error()));
 			auto Snapshot = std::move(*Captured);
-			FImportedSceneData Scene;
-			if (!ImportGeometryFromMemory(Snapshot.GetBytes(), PhysicalPath.extension().generic_string(), Scene, MakeOptions(Settings, {})))
-			{
-				std::string Diagnostic = "Failed to decode StaticMesh source: " + PhysicalPath.generic_string();
-				for (const auto& Entry : Scene.Diagnostics) Diagnostic += "\n" + Entry.Message;
-				return std::unexpected(std::move(Diagnostic));
-			}
-			auto Geometry = MakeMeshDescription(Scene);
+			const auto Options = MakeMeshImportOptions(Settings);
+			auto Decoded = Private::ImportGeometryFromMemory(Snapshot.GetBytes(), PhysicalPath.extension().generic_string(), Options);
+			if (!Decoded)
+				return std::unexpected("Failed to decode StaticMesh source: " + PhysicalPath.generic_string() + "\n" + Decoded.error());
+			auto Geometry = MakeMeshDescription(*Decoded);
 			auto State = MakeImportDataState(Filename, HintBase, PhysicalPath, Snapshot, Settings);
 			std::vector<FMeshDescription> LODs;
 			const auto* Previous = dynamic_cast<const DStaticMeshImportData*>(Mesh.GetAssetImportData());
@@ -278,10 +244,10 @@ namespace Durin::AssetForge::Builtins
 						if (!Path) return std::unexpected(FormatSourceHintError(Path.error()));
 						auto Input = CaptureEncodedSource(Found->Hint, *Path, MaximumStaticMeshEncodedBytes);
 						if (!Input) return std::unexpected(FormatEncodedSourceError(Input.error()));
-						FImportedSceneData LowerScene;
-						if (!ImportGeometryFromMemory(Input->GetBytes(), Path->extension().generic_string(), LowerScene, MakeOptions(Settings, {})))
-							return std::unexpected("Failed to decode StaticMesh LOD source: " + Path->generic_string());
-						LODs[LOD] = MakeMeshDescription(LowerScene);
+						auto Lower = Private::ImportGeometryFromMemory(Input->GetBytes(), Path->extension().generic_string(), Options);
+						if (!Lower)
+							return std::unexpected("Failed to decode StaticMesh LOD source: " + Path->generic_string() + "\n" + Lower.error());
+						LODs[LOD] = MakeMeshDescription(*Lower);
 						Found->ContentHashLow = Input->ContentHash.HashLow;
 						Found->ContentHashHigh = Input->ContentHash.HashHigh;
 						Found->ByteCount = Input->FileSize;

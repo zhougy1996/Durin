@@ -46,15 +46,15 @@ namespace Durin::AssetForge::Builtins
 		std::vector<FSceneImportDiagnostic> Diagnostics;
 	};
 
-	// Explicit compatibility projection for combined assets. Empty SceneIndices
+	// Expand instances for combined assets. Empty SceneIndices
 	// selects the default source scene; no scene means no instances to expand.
 	ASSETFORGEBUILTINS_API auto ExpandImportedDocument(const FImportedDocument& Document,
-		FImportedSceneData& OutGeometry, std::string& OutError,
+		FImportedGeometry& OutGeometry, std::string& OutError,
 		std::span<const uint32> SceneIndices = {},
 		std::span<const uint32> MeshIndices = {}) -> bool;
 
 	ASSETFORGEBUILTINS_API auto SelectImportedMeshResource(const FImportedDocument& Document,
-		uint32 MeshIndex, FImportedSceneData& OutGeometry, std::string& OutError) -> bool;
+		uint32 MeshIndex, FImportedGeometry& OutGeometry, std::string& OutError) -> bool;
 
 	ASSETFORGEBUILTINS_API auto ImportDocumentFromFile(std::string_view FilePath,
 		FImportedDocument& OutDocument, const FMeshImportOptions& Options = {}) -> bool;

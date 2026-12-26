@@ -33,7 +33,7 @@ namespace Durin::LevelEditor
 		if (!ImGui::BeginPopupModal("Import Scene Source", nullptr,
 			ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize
 				| ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings)) return;
-		const bool bCompleted = Status && Status->GetProgress().Phase == EAssetImportPhase::Completed;
+		const bool bCompleted = Status && Status->IsDone();
 		if (std::exchange(Import.bCompletionPending, false))
 		{
 			const auto& Result = Status->GetReport();
@@ -51,7 +51,7 @@ namespace Durin::LevelEditor
 		}
 		if (Status && !bCompleted && Status->GetProgress().Phase != EAssetImportPhase::Ready)
 		{
-			const auto Progress = AssetForge::Builtins::MakeAssetImportFeedback(Status->GetProgress(), SourcePathBuffer.data());
+			const auto Progress = AssetForge::Builtins::MakeAssetImportFeedback(*Status, SourcePathBuffer.data());
 			if (DrawSlowTaskProgress(Progress, true, false))
 			{
 				Status->Cancel();
@@ -113,7 +113,7 @@ namespace Durin::LevelEditor
 		Import.DrawMaterials(DestinationValidation.DirectoryPath,
 			bAllowAssetMutation && DestinationValidation && bSupportedSource && bImportSettingsValid,
 			/*bAllowExisting=*/false, Callbacks);
-		if ((Import.Execution || (Import.Session && Import.Session->GetProgress().Phase == EAssetImportPhase::Completed)) && ImGui::Button("Retry preparation"))
+		if ((Import.Execution || (Import.Session && Import.Session->IsDone())) && ImGui::Button("Retry preparation"))
 			Import.ResetSession();
 		if (DestinationValidation.bDirectoryPathValid
 			&& DestinationValidation.bMountedDestination && bSupportedSource)

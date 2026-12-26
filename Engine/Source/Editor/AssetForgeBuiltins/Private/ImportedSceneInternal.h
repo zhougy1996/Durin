@@ -6,62 +6,38 @@
 
 struct aiScene;
 
-namespace Durin::AssetForge::Builtins
-{
-	struct FSceneDecodeResult
-	{
-		bool bSucceeded = false;
-		FImportedSceneData Scene;
-		FImportedDocument Document;
-		std::string ErrorMessage;
-		std::optional<uint32> DefaultGltfMaterialIndex;
-	};
-}
-
 namespace Durin::AssetForge::Builtins::Private
 {
-	class FScopedSceneImportCancellation final
+	// Synchronous decoder calls borrow the current worker's flag, including nested imports.
+	inline thread_local const std::atomic<bool>* GSceneImportCancellation = nullptr;
+	inline auto IsSceneImportCancellationRequested() -> bool
 	{
-	public:
-		explicit FScopedSceneImportCancellation(
-			const std::function<bool()>& IsCancellationRequested) noexcept;
-		~FScopedSceneImportCancellation() noexcept;
-		FScopedSceneImportCancellation(const FScopedSceneImportCancellation&) = delete;
-		auto operator=(const FScopedSceneImportCancellation&)
-			-> FScopedSceneImportCancellation& = delete;
+		return GSceneImportCancellation && GSceneImportCancellation->load();
+	}
 
-	private:
-		const std::function<bool()>* Previous = nullptr;
-	};
-
-	auto IsSceneImportCancellationRequested() -> bool;
-
-	// Carries one authoritative source and result sink across a format adapter.
 	struct FImportedSceneContext
 	{
 		const std::filesystem::path& RootPath;
-		std::string_view RootSourcePath;
-		FByteView RootBytes;
 		const FMeshImportOptions& Options;
-		FSceneDecodeResult& Result;
-		bool bDocumentDecode = false;
+		FImportedDocument Document;
+		uint64 DependencyBytes = 0;
 	};
 
 	auto AddDiagnostic(
-		FImportedSceneData& Scene,
+		FImportedDocument& Scene,
 		EImportDiagnosticSeverity Severity,
 		ESceneImportDiagnosticCategory Category,
 		std::string SourceIdentity,
 		std::string Subject,
 		std::string Message) -> bool;
 	auto FailImport(
-		FSceneDecodeResult& Result,
+		FImportedSceneContext& Context,
 		ESceneImportDiagnosticCategory Category,
 		std::string Subject,
 		std::string Message,
 		std::string SourceIdentity = "root") -> bool;
 	auto CheckSceneDecodeCancellation(
-		FSceneDecodeResult& Result,
+		FImportedSceneContext& Context,
 		std::string_view Subject) -> bool;
 	auto ReadFileBytes(
 		const std::filesystem::path& Path,
@@ -69,7 +45,7 @@ namespace Durin::AssetForge::Builtins::Private
 		FByteBuffer& OutBytes,
 		std::string& OutError) -> bool;
 	auto AppendDependency(
-		FImportedSceneData& Scene,
+		FImportedSceneContext& Context,
 		EImportedDependencyRole Role,
 		std::string StableIdentity,
 		std::string SourcePath,
@@ -101,22 +77,13 @@ namespace Durin::AssetForge::Builtins::Private
 		uint32 Index,
 		std::unordered_map<std::string, uint32>& NameCounts) -> std::string;
 
-	auto ImportGltfFormat(
-		const FImportedSceneContext& Context,
-		bool bGlb,
-		std::vector<uint32>& OutSourcePrimitiveMaterialIndices,
-		FByteBuffer& OutAssimpProjection) -> bool;
-	auto ImportAssimpFormat(
-		const aiScene& Scene,
-		const FImportedSceneContext& Context) -> bool;
+	auto ImportGltfFormat(FImportedSceneContext& Context, FByteView RootBytes,
+		bool bGlb, FByteBuffer& OutAssimpProjection) -> bool;
+	auto ImportAssimpFormat(const aiScene& Scene, FImportedSceneContext& Context) -> bool;
 	auto ImportAssimpDocumentGeometry(const aiScene& Scene,
 		const FMeshImportOptions& Options, bool bGltf,
 		FImportedDocument& Document, std::string& OutError) -> bool;
 
-	auto ImportAssimpGeometry(
-		const aiScene& Scene,
-		const FMeshImportOptions& Options,
-		std::span<const uint32> SourceMaterialIndices,
-		FImportedSceneData& OutScene,
-		std::string& OutError) -> bool;
+	auto ImportGeometryFromMemory(FByteView EncodedBytes, std::string_view ExtensionHint,
+		const FMeshImportOptions& Options) -> std::expected<FImportedGeometry, std::string>;
 }

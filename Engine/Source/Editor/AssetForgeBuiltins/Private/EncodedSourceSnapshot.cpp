@@ -62,15 +62,4 @@ namespace Durin::AssetForge::Builtins
 		OutSnapshot.ContentHash = FXxHash128::HashBuffer(OutSnapshot.GetBytes());
 		return OutSnapshot;
 	}
-
-	auto UseCapturedSource(
-		const FSourceSnapshotEntry& Source,
-		FEncodedSourceSnapshot& OutSnapshot) -> void
-	{
-		OutSnapshot = {
-			.Filename = Source.Filename,
-			.Bytes = Source.Bytes,
-			.ContentHash = Source.ContentHash,
-			.FileSize = Source.ByteCount};
-	}
 }

@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "SceneSourceSnapshot.h"
+#include "Hash/XxHash.h"
 #include "AssetForgeBuiltinsAPI.h"
 #include "HAL/PlatformFile.h"
 
@@ -42,7 +42,4 @@ namespace Durin::AssetForge::Builtins
 		std::string Filename,
 		const FFilePath& PhysicalPath,
 		uint64 MaximumEncodedBytes = std::numeric_limits<uint64>::max()) -> std::expected<FEncodedSourceSnapshot, FEncodedSourceError>;
-	auto UseCapturedSource(
-		const FSourceSnapshotEntry& Source,
-		FEncodedSourceSnapshot& OutSnapshot) -> void;
 }

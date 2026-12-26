@@ -141,7 +141,6 @@ namespace Durin
 		auto& Run = *Task->ImportResult;
 		if (!IsValid(Task.Get())) Run.Cancel();
 		auto Completion = Active.Operation->Advance(Run.Progress, Run.bCanceled, bBlockingWait);
-		Run.Progress.bCancellationRequested = Run.IsCanceled();
 		if (!Completion) return;
 		Run.Result = std::move(Completion->Report);
 		Run.ImportedObjects = std::move(Completion->Objects);

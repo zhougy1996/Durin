@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 #include "StaticMesh/StaticMeshImportSettings.h"
 
-#include "SceneSourceSnapshot.h"
 #include "AssetForge/Builtins/AssetImport.h"
 #include "AssetForge/Builtins/ImportedSurfaceRecipe.h"
 #include "AssetForge/Builtins/ImportedScene.h"
@@ -13,8 +12,6 @@
 
 namespace Durin::AssetForge::Builtins
 {
-	namespace Private { auto DiscoverFbxImages(const FSourceSnapshotEntry& Root, FDependencyRequestSink& Sink) -> bool; }
-
 	enum class ESceneOutputKind : uint8
 	{
 		StaticMesh, Material, MaterialInstance, Texture2D
@@ -57,11 +54,24 @@ namespace Durin::AssetForge::Builtins
 	struct FAssetImportPlan
 	{
 		std::shared_ptr<const FImportedDocument> Document;
-		std::shared_ptr<const FImportedSceneData> Scene;
-		FStaticMeshImportSettings MeshSettings;
 		std::vector<uint32> SelectedMeshes;
 		std::vector<FSceneOutputData> Outputs;
+
+		// The decoder records the root before it visits any external references.
+		auto RootSource() const -> const FImportedDependency& { return Document->Dependencies.front(); }
 	};
+	struct FPreparedSceneImport
+	{
+		std::string SourceFile;
+		FStaticMeshImportSettings Settings;
+		FAssetImportOptions ImportOptions;
+		std::shared_ptr<const FImportedDocument> Document;
+		std::shared_ptr<const FImportedGeometry> CombinedGeometry;
+
+		auto Prepare(const FPackagePath& Destination, FAssetImportPlan& Data,
+			FAssetImportReport& Result, const std::atomic<bool>& bCanceled) -> bool;
+	};
+
 	struct FSceneTextureBuildProduct
 	{
 		FPreparedTexture2DImport Input;
@@ -85,29 +95,9 @@ namespace Durin::AssetForge::Builtins
 	auto MakeSceneSurfaceRoles(const FAssetImportPlan& Plan, const FSceneOutputData& Output)
 		-> std::array<FImportedSurfaceRole, 8>;
 
-	auto BuildScenePlan(
-		const FSourceSnapshot& Snapshot,
-		const FPackagePath& DestinationDirectory,
-		const FStaticMeshImportSettings& Settings,
-		FAssetImportPlan& OutPlan,
-		std::vector<FImportOutputSummary>& OutOutputs,
-		std::vector<FImportDiagnostic>& OutDiagnostics,
-		std::string& OutError,
-		const FAssetImportOptions& Options,
-		std::shared_ptr<const FImportedDocument> PreparedDocument = {}) -> bool;
-	auto DiscoverSceneImportDependencies(
-		std::span<const FSourceSnapshotEntry> Sources,
-		FDependencyRequestSink& Sink,
-		std::vector<FImportDiagnostic>& OutDiagnostics) -> bool;
-	auto DecodeSceneSnapshotForImport(
-		const FSourceSnapshot& Snapshot,
-		const FStaticMeshImportSettings& Settings,
-		FImportedSceneData& OutScene,
-		std::string& OutError) -> bool;
 	auto BuildSceneImportTextureProduct(
-		const FSourceSnapshot& Snapshot,
 		const FAssetImportPlan& Data,
 		const FSceneOutputData& Descriptor,
-		const std::function<bool()>& IsCancellationRequested)
+		const std::atomic<bool>& bCanceled)
 		-> std::expected<FSceneTextureBuildProduct, FImportDiagnostic>;
 }

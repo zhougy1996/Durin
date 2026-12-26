@@ -109,7 +109,7 @@ namespace Durin::AssetForge::Builtins
 			const auto& Summary = *std::ranges::find(Outputs, Output.StableIdentity, &FImportOutputSummary::StableIdentity);
 			auto& Row = Rows.emplace_back();
 			Row.StableIdentity = Output.StableIdentity;
-			Row.SourceName = std::ranges::find(Plan.Scene->Materials, Output.SourceIndex,
+			Row.SourceName = std::ranges::find(Plan.Document->Materials, Output.SourceIndex,
 				&FImportedMaterial::SourceMaterialIndex)->SourceName;
 			Row.Selection = SelectMaterial(Options, Output.StableIdentity);
 			Row.bPreserved = Output.bExistingMaterialMapping;

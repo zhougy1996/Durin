@@ -30,7 +30,6 @@ namespace Durin
 		std::string Activity;
 		size_t Completed = 0;
 		size_t Total = 0;
-		bool bCancellationRequested = false;
 	};
 
 	// Owner-thread progress and cancellation. An observer never drives the operation.
@@ -39,12 +38,8 @@ namespace Durin
 	public:
 		auto GetProgress() const -> const FAssetImportProgress& { return Progress; }
 		auto GetReport() const -> const FAssetImportReport& { return Result; }
-		auto Cancel() -> void
-		{
-			if (Progress.Phase == EAssetImportPhase::Completed) return;
-			bCanceled.store(true);
-			Progress.bCancellationRequested = true;
-		}
+		auto IsDone() const -> bool { return Progress.Phase == EAssetImportPhase::Completed; }
+		auto Cancel() -> void { if (!IsDone()) bCanceled.store(true); }
 		auto IsCanceled() const -> bool { return bCanceled.load(); }
 	protected:
 		std::atomic<bool> bCanceled = false;
@@ -60,7 +55,6 @@ namespace Durin
 	public:
 		DURINED_API auto WaitUntilDone() const -> void;
 		DURINED_API auto OnDone(std::function<void(const FImportResult&)> Callback) -> void;
-		auto IsDone() const -> bool { return Progress.Phase == EAssetImportPhase::Completed; }
 		// Owner-thread, nonblocking. Published as a batch before completion callbacks.
 		DURINED_API auto GetImportedObjects() const -> const std::vector<DObject*>&;
 	private:

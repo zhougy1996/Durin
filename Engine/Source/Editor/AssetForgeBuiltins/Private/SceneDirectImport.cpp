@@ -16,8 +16,8 @@
 #include "AssetForge/Builtins/SceneImportData.h"
 #include "Asset/SceneAssetImportData.h"
 #include "AssetForge/Builtins/StaticMeshImport.h"
-#include "Hash/XxHash.h"
 #include "Tasks/Task.h"
+#include "Templates/GuardValue.h"
 #include "Tasks/TaskScheduler.h"
 
 #include "Asset/Asset.h"
@@ -146,13 +146,8 @@ auto MakeStableOutputOrder(const FAssetImportPlan &Data, std::vector<size_t> &Ou
 	return true;
 }
 
-auto Abandon(std::vector<FPreparedSceneOutput> &Outputs) -> void
+auto Abandon(std::vector<FPreparedSceneOutput>& Outputs, std::span<DObject* const> Objects) -> void
 {
-	std::vector<DObject *> Objects;
-	for (const auto &Output : Outputs)
-		if (Output.Candidate && Output.Package->IsGraphPrivate())
-			Objects.push_back(Output.Candidate);
-	FAssetCompilingManager::Get().MarkCompilationAsCanceled(Objects);
 	for (auto* Object : Objects)
 		if (auto* Mesh = Cast<DStaticMesh>(Object))
 		{
@@ -276,48 +271,11 @@ auto MaterialWorkPending(std::span<DObject *const> Objects) -> bool
 }
 } // namespace
 
-struct FPreparedSceneImport
+struct FSceneImportState final : IAssetImportOperation
 {
-	std::string SourceFile;
-	std::string RootFilename;
-	FPackagePath DestinationDirectory;
-	FStaticMeshImportSettings Settings;
-	FAssetImportOptions ImportOptions;
-	std::shared_ptr<const FSourceSnapshot> Snapshot;
+	FPreparedSceneImport Input;
 	FAssetImportPlan Data;
-	std::vector<FImportOutputSummary> BaseOutputs;
-	std::vector<FImportDiagnostic> SourceDiagnostics;
-
-	FPreparedSceneImport(std::string Source, FPackagePath Destination, FStaticMeshImportSettings MeshSettings,
-		FAssetImportOptions Options)
-		: SourceFile(std::move(Source)), DestinationDirectory(std::move(Destination)),
-		  Settings(std::move(MeshSettings)), ImportOptions(std::move(Options)) {}
-	auto PrepareSource(FAssetImportReport& Result, const std::function<bool()>& IsCancellationRequested) -> bool;
-	auto ResolveOutputs(FAssetImportReport& Result,
-		const FSceneMaterialImportOptions& MaterialOptions, std::string_view DestinationName) -> bool;
-	auto Rebase(const FPackagePath &Destination) -> bool
-	{
-		const auto Prefix = DestinationDirectory.ToString();
-		auto Rebased = BaseOutputs;
-		for (auto &Output : Rebased)
-		{
-			FPackagePath NewPath;
-			if (!FPackagePath::TryCreate(
-			        Destination.ToString() + Output.AssetPath.ToString().substr(Prefix.size()), NewPath))
-				return false;
-			Output.AssetPath = std::move(NewPath);
-		}
-		BaseOutputs = std::move(Rebased);
-		DestinationDirectory = Destination;
-		return true;
-	}
-};
-
-struct FSceneImportState final : IAssetImportOperation, FPreparedSceneImport
-{
-	using FPreparedSceneImport::FPreparedSceneImport;
-	explicit FSceneImportState(const FPreparedSceneImport& PreparedSource) : FPreparedSceneImport(PreparedSource) {}
-	FPackagePath TaskDestination;
+	FPackagePath DestinationDirectory;
 	std::string DestinationName;
 	FSceneMaterialImportOptions MaterialOptions;
 	std::optional<FAssetPackageSaveArgs> SaveArgs;
@@ -325,12 +283,10 @@ struct FSceneImportState final : IAssetImportOperation, FPreparedSceneImport
 	Tasks::TTask<std::expected<bool, std::exception_ptr>> PreparationTask;
 	enum class EStage
 	{
-		StartPreparation, WaitForSource, StartBuild, WaitForBuild,
-		CreateCandidates, BindDependencies, StartCompilation, WaitForCompilation, Publish, WaitForPublication,
-		RetirePublication, Save, BeginCleanup, Finish
+		Source, Build, CreateCandidates, BindDependencies, Compile, Publish, Save, Cleanup, Finish
 	};
 	size_t OutputIndex = 0;
-	EStage Stage = EStage::StartPreparation;
+	EStage Stage = EStage::Source;
 	FAssetImportReport Report;
 	std::vector<DMaterialInterface*> Materials;
 	std::vector<FObjectReplacementPackagePair> Pairs;
@@ -369,19 +325,19 @@ struct FSceneImportState final : IAssetImportOperation, FPreparedSceneImport
 	auto UpdateOutputProgress(FAssetImportProgress& Progress) -> void;
 	auto StartCompilation(FAssetImportProgress& Progress) -> void;
 	auto ValidateCompiledMaterials() -> void;
-	auto Publish(FAssetImportProgress& Progress, bool bCanceled) -> void;
+	auto Publish(FAssetImportProgress& Progress) -> void;
 	auto AdvanceSave(FAssetImportProgress& Progress, bool bCanceled) -> void;
 	auto BeginCleanup(FAssetImportProgress& Progress) -> void;
 	auto Finish() -> FCompletion;
 	auto Fail(EImportDiagnosticCategory Category, std::string Phase, std::string Message,
 		std::string OutputIdentity = {}) -> void;
-	auto BuildProducts(FAssetImportReport& Result, const std::function<bool()>& IsCancellationRequested) -> bool;
+	auto BuildProducts(FAssetImportReport& Result, const std::atomic<bool>& bCanceled) -> bool;
 };
 
-auto FPreparedSceneImport::ResolveOutputs(FAssetImportReport& Result,
+static auto ResolveOutputs(FAssetImportPlan& Data, FAssetImportReport& Result,
+	const FPackagePath& DestinationDirectory, bool bIncludeUnusedResources,
 	const FSceneMaterialImportOptions& MaterialOptions, std::string_view DestinationName) -> bool
 {
-	Result.Outputs = BaseOutputs;
 	if (!DestinationName.empty())
 	{
 		const auto Mesh = std::ranges::find(Result.Outputs, "StaticMesh", &FImportOutputSummary::Role);
@@ -400,7 +356,7 @@ auto FPreparedSceneImport::ResolveOutputs(FAssetImportReport& Result,
 	const auto Directory = InspectContentDirectory(DestinationDirectory.ToString());
 	if (!Directory) { Result.Message = FormatContentDirectoryValidation(Directory); return false; }
 	if (!ConfigureSceneMaterials(Data, Result, DestinationDirectory, MaterialOptions)) return false;
-	if (!ImportOptions.bIncludeUnusedResources)
+	if (!bIncludeUnusedResources)
 	{
 		std::unordered_set<std::string> RequiredTextures;
 		for (const auto& Output : Data.Outputs)
@@ -434,56 +390,9 @@ auto FPreparedSceneImport::ResolveOutputs(FAssetImportReport& Result,
 	return bValid;
 }
 
-auto FPreparedSceneImport::PrepareSource(FAssetImportReport &Result, const std::function<bool()>& IsCancellationRequested) -> bool
+auto FSceneImportState::BuildProducts(FAssetImportReport& Result, const std::atomic<bool>& bCanceled) -> bool
 {
-	Private::FScopedSceneImportCancellation CancellationScope(IsCancellationRequested);
-	RootFilename = std::filesystem::absolute(SourceFile).lexically_normal().generic_string();
-	FSourceSnapshotBuilder SnapshotBuilder(IsCancellationRequested);
-	const auto ReportCaptureFailure = [&](size_t FirstDiagnostic, const char* Fallback)
-	{
-		const auto Added = std::span(Result.Diagnostics).subspan(FirstDiagnostic);
-		const auto Error = std::ranges::find(Added, EImportDiagnosticSeverity::Error, &FImportDiagnostic::Severity);
-		if (Error != Added.end()) Result.Message = Error->Message;
-		else AddError(Result, EImportDiagnosticCategory::InvalidSource, "scene-capture", Fallback);
-	};
-	const size_t BeforeCapture = Result.Diagnostics.size();
-	if (!SnapshotBuilder.CaptureRootFilename(RootFilename, Result.Diagnostics) ||
-	    !SnapshotBuilder.DiscoverSourceDependencies(
-	        [](std::span<const FSourceSnapshotEntry> Sources, FDependencyRequestSink &Sink,
-	           std::vector<FImportDiagnostic> &Diagnostics)
-	        { return DiscoverSceneImportDependencies(Sources, Sink, Diagnostics); },
-	        Result.Diagnostics))
-	{
-		ReportCaptureFailure(BeforeCapture, "Scene source closure could not be captured.");
-		return false;
-	}
-	const size_t BeforeFreeze = Result.Diagnostics.size();
-	Snapshot = SnapshotBuilder.Freeze(Result.Diagnostics);
-	if (!Snapshot)
-	{
-		ReportCaptureFailure(BeforeFreeze, "Scene source closure could not be finalized.");
-		return false;
-	}
-	if (IsCancellationRequested())
-	{
-		AddError(Result, EImportDiagnosticCategory::Canceled, "scene-translation",
-		         "Scene import was canceled before translation.");
-		return false;
-	}
-
-	if (!BuildScenePlan(*Snapshot, DestinationDirectory, Settings, Data, Result.Outputs, Result.Diagnostics,
-	                    Result.Message, ImportOptions))
-	{
-		if (Result.Message.empty() && !Result.Diagnostics.empty() && !Result.Diagnostics.back().Message.empty())
-			Result.Message = Result.Diagnostics.back().Message;
-		return false;
-	}
-	return true;
-}
-
-auto FSceneImportState::BuildProducts(FAssetImportReport& Result, const std::function<bool()>& IsCancellationRequested) -> bool
-{
-	Private::FScopedSceneImportCancellation CancellationScope(IsCancellationRequested);
+	const TGuardValue CancellationScope(Private::GSceneImportCancellation, &bCanceled);
 	std::vector<size_t> OutputOrder;
 	if (!MakeStableOutputOrder(Data, OutputOrder, Result.Message))
 	{
@@ -491,16 +400,9 @@ auto FSceneImportState::BuildProducts(FAssetImportReport& Result, const std::fun
 		return false;
 	}
 	Prepared.reserve(Data.Outputs.size());
-	const FSourceSnapshotEntry *Root = Snapshot->FindSource("root");
-	if (!Root)
-	{
-		AddError(Result, EImportDiagnosticCategory::InvalidSource, "scene-build",
-		         "Scene root source is unavailable.");
-		return false;
-	}
 	for (const size_t Index : OutputOrder)
 	{
-		if (IsCancellationRequested())
+		if (bCanceled)
 		{
 			AddError(Result, EImportDiagnosticCategory::Canceled, "scene-build",
 			         "Scene import was canceled during product construction.");
@@ -521,7 +423,7 @@ auto FSceneImportState::BuildProducts(FAssetImportReport& Result, const std::fun
 		std::string Error;
 		if (Descriptor.Kind == ESceneOutputKind::Texture2D)
 		{
-			auto Product = BuildSceneImportTextureProduct(*Snapshot, Data, Descriptor, IsCancellationRequested);
+			auto Product = BuildSceneImportTextureProduct(Data, Descriptor, bCanceled);
 			if (!Product)
 			{
 				AddError(Result, Product.error().Category, "scene-build",
@@ -532,13 +434,13 @@ auto FSceneImportState::BuildProducts(FAssetImportReport& Result, const std::fun
 		}
 		else if (Descriptor.Kind == ESceneOutputKind::StaticMesh)
 		{
-			FImportedSceneData Selected;
+			FImportedGeometry Selected;
 			if (!Descriptor.bCombinedMesh && !SelectImportedMeshResource(*Data.Document, Descriptor.SourceIndex, Selected, Error))
 			{
 				AddError(Result, EImportDiagnosticCategory::InvalidPlan, "asset-build", Error, Descriptor.StableIdentity);
 				return false;
 			}
-			auto Geometry = MakeMeshDescription(Descriptor.bCombinedMesh ? *Data.Scene : Selected);
+			auto Geometry = MakeMeshDescription(Descriptor.bCombinedMesh ? *Input.CombinedGeometry : Selected);
 			Output.StaticMeshMaterialSlots = ReconcileStaticMeshMaterialSlots({}, Geometry.PolygonGroups);
 			if (const auto Initialized =
 			        Output.StaticMeshSource.Initialize(std::move(Geometry));
@@ -550,14 +452,14 @@ auto FSceneImportState::BuildProducts(FAssetImportReport& Result, const std::fun
 			}
 			FStaticMeshBuildRequest Request{.Settings = MakeStaticMeshBuildSettings(Output.StaticMeshMaterialSlots),
 				.Source = Output.StaticMeshSource};
-			if (IsCancellationRequested())
+			if (bCanceled)
 			{
 				AddError(Result, EImportDiagnosticCategory::Canceled, "scene-build",
 				    "Scene mesh build was cancelled.", Descriptor.StableIdentity);
 				return false;
 			}
 			auto Outcome = BuildStaticMeshRenderData(std::move(Request));
-			if (IsCancellationRequested())
+			if (bCanceled)
 			{
 				AddError(Result, EImportDiagnosticCategory::Canceled, "scene-build",
 				         "Scene mesh build was cancelled.", Descriptor.StableIdentity);
@@ -578,19 +480,15 @@ auto FSceneImportState::BuildProducts(FAssetImportReport& Result, const std::fun
 
 auto FSceneImportState::StartBuild(FAssetImportProgress& Progress, const std::atomic<bool>& bCanceled) -> void
 {
-	if (!Rebase(TaskDestination))
-		return Fail(EImportDiagnosticCategory::InvalidRequest, "asset-preview",
-			"The scene outputs could not be mapped to the requested destination.");
-	if (!ResolveOutputs(Report, MaterialOptions, DestinationName))
+	if (!ResolveOutputs(Data, Report, DestinationDirectory, Input.ImportOptions.bIncludeUnusedResources,
+		MaterialOptions, DestinationName))
 	{
-		Stage = EStage::BeginCleanup;
+		Stage = EStage::Cleanup;
 		return;
 	}
 	Progress = {EAssetImportPhase::Building, "Building textures and mesh", 0, Data.Outputs.size()};
-	LaunchPreparation("Scene.BuildProducts", [this, &bCanceled] {
-		return BuildProducts(Report, [&bCanceled] { return bCanceled.load(); });
-	});
-	Stage = EStage::WaitForBuild;
+	LaunchPreparation("Scene.BuildProducts", [this, &bCanceled] { return BuildProducts(Report, bCanceled); });
+	Stage = EStage::Build;
 }
 
 auto FSceneImportState::UpdateOutputProgress(FAssetImportProgress& Progress) -> void
@@ -623,21 +521,21 @@ auto FSceneImportState::MaterializeOutput(FPreparedSceneOutput& Output) -> void
 			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-materialization",
 			            std::move(Message), Descriptor.StableIdentity);
 		};
-		auto& Input = Output.Texture.Input;
+		auto& TextureInput = Output.Texture.Input;
 		auto PackagePath = TexturePackageFilename(*Output.Package);
 		if (!PackagePath) return Failed(std::move(PackagePath.error()));
-		auto Hint = MakeSourceHint(Input.Filename, *PackagePath);
+		auto Hint = MakeSourceHint(TextureInput.Filename, *PackagePath);
 		if (!Hint) return Failed(FormatSourceHintError(Hint.error()));
 		if (!Output.Texture.PlatformData.IsValid()) return Failed("Texture platform data is invalid.");
 
 		auto* Texture = Cast<DTexture2D>(Output.Candidate);
 		auto* ImportData = NewObject<DSceneAssetImportData>(Texture, "AssetImportData");
 		if (!ImportData) return Failed("Scene texture import data could not be published.");
-		ImportData->SourceIdentity = RootFilename;
+		ImportData->SourceIdentity = Data.RootSource().SourcePath;
 		ImportData->OutputIdentity = Descriptor.StableIdentity;
 		Texture->SetAssetImportData(*ImportData);
-		auto State = MakeTexture2DImportState(Input, std::move(*Hint));
-		if (auto Applied = Texture->SetImportedSource(std::move(Input.Source), Output.Texture.Settings, std::move(State)); !Applied)
+		auto State = MakeTexture2DImportState(TextureInput, std::move(*Hint));
+		if (auto Applied = Texture->SetImportedSource(std::move(TextureInput.Source), Output.Texture.Settings, std::move(State)); !Applied)
 			return Failed(std::move(Applied.error()));
 
 		// The scene owns this private candidate and already built its platform data.
@@ -656,7 +554,7 @@ auto FSceneImportState::MaterializeOutput(FPreparedSceneOutput& Output) -> void
 			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-materialization",
 			    "Scene mesh import data could not be created.", Descriptor.StableIdentity);
 		}
-		ImportData->SourceIdentity = RootFilename;
+		ImportData->SourceIdentity = Data.RootSource().SourcePath;
 		ImportData->OutputIdentity = Descriptor.StableIdentity;
 		if (const auto Applied = CommitStaticMeshBuild(
 		        *Mesh, std::move(Output.StaticMesh), Output.StaticMeshSource, CaptureStaticMeshReconciliation(*Mesh), true,
@@ -683,7 +581,7 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 		return;
 	if (IsSceneMaterial(Descriptor.Kind))
 	{
-		const auto Imported = std::ranges::find(Data.Scene->Materials, Descriptor.SourceIndex,
+		const auto Imported = std::ranges::find(Data.Document->Materials, Descriptor.SourceIndex,
 		                                        &FImportedMaterial::SourceMaterialIndex);
 		const auto Roles = MakeSceneSurfaceRoles(Data, Descriptor);
 		auto* Parent = Descriptor.Parent.Get();
@@ -712,7 +610,7 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 				                   "Could not create the imported material graph.");
 			}
 		}
-		if (Imported == Data.Scene->Materials.end() || !Standard)
+		if (Imported == Data.Document->Materials.end() || !Standard)
 		{
 			return Fail(EImportDiagnosticCategory::MissingDependency, "scene-dependency-binding",
 			    Error.empty() ? "Scene material dependency is unavailable." : std::move(Error),
@@ -810,14 +708,13 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 				                   Descriptor.StableIdentity);
 			}
 		}
-		const auto* Source = Snapshot->FindSource("root");
-		check(Source);
+		const auto& Source = Data.RootSource();
 		FAssetImportDataState ImportState;
 		ImportState.SourceData.Sources.push_back({.Role = "source",
-			.DisplayLabel = std::filesystem::path(RootFilename).filename().generic_string(),
-			.Hint = RootFilename, .HintBase = ESourceHintBase::Absolute,
-			.ContentHashLow = Source->ContentHash.HashLow, .ContentHashHigh = Source->ContentHash.HashHigh,
-			.ByteCount = Source->ByteCount});
+			.DisplayLabel = std::filesystem::path(Source.SourcePath).filename().generic_string(),
+			.Hint = Source.SourcePath, .HintBase = ESourceHintBase::Absolute,
+			.ContentHashLow = Source.ContentHash.HashLow, .ContentHashHigh = Source.ContentHash.HashHigh,
+			.ByteCount = Source.ByteCount});
 		if (const auto Validation = ImportState.Validate(); !Validation)
 			return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
 				FormatAssetImportDataError(Validation.error()), Descriptor.StableIdentity);
@@ -827,7 +724,7 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 			return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
 			    "Scene material import data could not be attached.", Descriptor.StableIdentity);
 		}
-		ImportData->SourceIdentity = RootFilename;
+		ImportData->SourceIdentity = Source.SourcePath;
 		ImportData->OutputIdentity = Descriptor.StableIdentity;
 		ImportData->SetState(std::move(ImportState));
 	}
@@ -867,7 +764,7 @@ auto FSceneImportState::Fail(EImportDiagnosticCategory Category, std::string Pha
 	std::string OutputIdentity) -> void
 {
 	AddError(Report, Category, std::move(Phase), std::move(Message), std::move(OutputIdentity));
-	Stage = EStage::BeginCleanup;
+	Stage = EStage::Cleanup;
 }
 
 auto FSceneImportState::StartCompilation(FAssetImportProgress& Progress) -> void
@@ -889,7 +786,7 @@ auto FSceneImportState::StartCompilation(FAssetImportProgress& Progress) -> void
 	}
 	for (auto* Material : Materials)
 		if (Material->GetMaterialCompileStatus().HasScheduledEdits()) RequestMaterialRecompile(*Material);
-	Stage = EStage::WaitForCompilation;
+	Stage = EStage::Compile;
 }
 
 auto FSceneImportState::ValidateCompiledMaterials() -> void
@@ -915,10 +812,8 @@ auto FSceneImportState::ValidateCompiledMaterials() -> void
 	Stage = EStage::Publish;
 }
 
-auto FSceneImportState::Publish(FAssetImportProgress& Progress, bool bCanceled) -> void
+auto FSceneImportState::Publish(FAssetImportProgress& Progress) -> void
 {
-	if (bCanceled)
-		return Fail(EImportDiagnosticCategory::Canceled, "scene-publication", "Scene import was canceled before applying assets.");
 	for (const auto& Output : Prepared)
 	{
 		const auto& Descriptor = *Output.Descriptor;
@@ -936,29 +831,18 @@ auto FSceneImportState::Publish(FAssetImportProgress& Progress, bool bCanceled) 
 				std::format("{}: {}", Output.AssetPath.ToString(), FormatAssetDestinationValidation(Destination)),
 				Descriptor.StableIdentity);
 	}
-	if (Pairs.empty())
+	if (!Pairs.empty())
 	{
-		Report.bSucceeded = true;
-		Stage = EStage::Save;
-		return;
-	}
-	Progress = {EAssetImportPhase::Applying, "Applying imported assets"};
-	auto Transaction = std::make_unique<FObjectGraphReplacement>();
-	const std::array Participants{MakeMaterialReferenceReplacementParticipant()};
-	const auto Admission = Transaction->Prepare(Pairs, Participants);
-	if (!Admission)
-	{
-		if (Admission.error().Reason != EObjectReplacementReason::AlreadyActive)
+		Progress = {EAssetImportPhase::Applying, "Applying imported assets"};
+		auto Transaction = std::make_unique<FObjectGraphReplacement>();
+		const std::array Participants{MakeMaterialReferenceReplacementParticipant()};
+		if (const auto Admission = Transaction->Prepare(Pairs, Participants); !Admission)
 			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-apply", ToString(Admission.error()));
-		Progress.Activity = "Waiting for another asset publication";
-		Stage = EStage::WaitForPublication;
-		return;
+		if (const auto Applied = Transaction->TryCommit(); !Applied)
+			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-apply", ToString(Applied.error()));
+		Publication = std::move(Transaction);
 	}
-	if (const auto Applied = Transaction->TryCommit(); !Applied)
-		return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-apply", ToString(Applied.error()));
-
-	Publication = std::move(Transaction);
-	Stage = EStage::RetirePublication;
+	Stage = SaveArgs ? EStage::Save : EStage::Cleanup;
 	Report.bSucceeded = true;
 	for (const auto& Pair : Pairs)
 	{
@@ -971,17 +855,12 @@ auto FSceneImportState::Publish(FAssetImportProgress& Progress, bool bCanceled) 
 
 auto FSceneImportState::AdvanceSave(FAssetImportProgress& Progress, bool bCanceled) -> void
 {
-	if (!SaveArgs)
-	{
-		Stage = EStage::BeginCleanup;
-		return;
-	}
 	if (!Report.SaveResult) Report.SaveResult.emplace();
 	auto& Batch = *Report.SaveResult;
 	const size_t Index = Batch.SavedPackages.size();
 	if (Index == Pairs.size())
 	{
-		Stage = EStage::BeginCleanup;
+		Stage = EStage::Cleanup;
 		return;
 	}
 	auto* Package = Pairs[Index].Prepared;
@@ -1012,7 +891,7 @@ auto FSceneImportState::AdvanceSave(FAssetImportProgress& Progress, bool bCancel
 		Report.Diagnostics.push_back({.Severity = EImportDiagnosticSeverity::Error,
 			.Category = EImportDiagnosticCategory::PersistenceFailure, .Phase = "scene-save",
 			.Message = Report.Message});
-		Stage = EStage::BeginCleanup;
+		Stage = EStage::Cleanup;
 		return;
 	}
 	Batch.SavedPackages.push_back(Package->GetPackagePathIdentity());
@@ -1035,10 +914,10 @@ auto FSceneImportState::Finish() -> FCompletion
 		if (Output.Package && IsValid(Output.Candidate) && !Output.Package->IsGraphPrivate()
 			&& std::ranges::contains(Report.ImportedPackages, Output.AssetPath))
 			OutputOwners.emplace_back(Output.Candidate);
-	Abandon(Prepared);
+	Abandon(Prepared, CleanupObjects);
 	Prepared.clear();
 	Data = {};
-	Snapshot.reset();
+	Input = {};
 	if (!Report || (Report.SaveResult && !*Report.SaveResult))
 		FFeedbackContext::Get().Error(Report.Message);
 	return {std::move(Report), std::move(OutputOwners)};
@@ -1050,82 +929,74 @@ auto FSceneImportState::Advance(FAssetImportProgress& Progress, const std::atomi
 	FAssetCompilingManager::Get().ProcessAsyncTasks(false);
 	try
 	{
+		// A worker owns the report and candidates until joined, even after cancellation.
+		if (PreparationTask.IsValid())
+		{
+			if (Stage == EStage::Build) Progress.Completed = BuiltCount.load();
+			if (!PreparationTask.IsCompleted()) return std::nullopt;
+			if (!ReceivePreparation()) Stage = EStage::Cleanup;
+		}
+
 		while (Stage != EStage::Finish)
 		{
+			// Once published, cancellation applies only to the remaining saves.
+			if (bCanceled && Stage != EStage::Save && Stage != EStage::Cleanup)
+			{
+				const char* Phase = "scene-prepare";
+				if (Stage == EStage::Source) Phase = "scene-request";
+				else if (Stage == EStage::Build) Phase = "scene-build";
+				else if (Stage == EStage::Compile || Stage == EStage::Publish) Phase = "scene-publication";
+				Fail(EImportDiagnosticCategory::Canceled, Phase, "Scene import canceled.");
+			}
+			if (Publication)
+			{
+				if (!Publication->Retire()) return std::nullopt;
+				Publication.reset();
+			}
 			switch (Stage)
 			{
-			case EStage::StartPreparation:
-				if (bCanceled)
-					Fail(EImportDiagnosticCategory::Canceled, "scene-request", "Scene import canceled.");
-				else if (SourceFile.empty() || !DestinationDirectory.IsValid() || !Settings.Validate())
+			case EStage::Source:
+				if (Input.SourceFile.empty() || !Input.Settings.Validate())
 					Fail(EImportDiagnosticCategory::InvalidRequest, "scene-request", "Scene import request is invalid.");
-				else if (Snapshot)
+				else if (!Data.Document)
 				{
-					Report.Diagnostics = SourceDiagnostics;
-					Stage = EStage::StartBuild;
-				}
-				else
-				{
-					Progress = {EAssetImportPhase::Reading, "Reading scene and dependencies"};
+					Progress = Input.Document
+						? FAssetImportProgress{EAssetImportPhase::Building, "Planning scene outputs"}
+						: FAssetImportProgress{EAssetImportPhase::Reading, "Reading scene and dependencies"};
 					LaunchPreparation("Scene.PrepareSource", [this, &bCanceled] {
-						return PrepareSource(Report, [&bCanceled] { return bCanceled.load(); });
+						return Input.Prepare(DestinationDirectory, Data, Report, bCanceled);
 					});
-					Stage = EStage::WaitForSource;
 					return std::nullopt;
 				}
+				else StartBuild(Progress, bCanceled);
+				if (PreparationTask.IsValid()) return std::nullopt;
 				break;
-			case EStage::WaitForSource:
-				if (!PreparationTask.IsCompleted()) return std::nullopt;
-				if (ReceivePreparation())
-				{
-					BaseOutputs = Report.Outputs;
-					Stage = EStage::StartBuild;
-				}
-				else Stage = EStage::BeginCleanup;
-				break;
-			case EStage::StartBuild:
-				StartBuild(Progress, bCanceled);
-				if (Stage == EStage::WaitForBuild) return std::nullopt;
-				break;
-			case EStage::WaitForBuild:
-			{
-				Progress.Completed = BuiltCount.load();
-				if (!PreparationTask.IsCompleted()) return std::nullopt;
-				if (!ReceivePreparation()) Stage = EStage::BeginCleanup;
-				else if (bCanceled)
-					Fail(EImportDiagnosticCategory::Canceled, "scene-build", "Scene import canceled.");
-				else if (Prepared.empty()) Stage = EStage::StartCompilation;
-				else
-				{
-					Progress = {EAssetImportPhase::Preparing, "Preparing assets", 0, Prepared.size()};
-					Stage = EStage::CreateCandidates;
-					UpdateOutputProgress(Progress);
-					return std::nullopt;
-				}
-				break;
-			}
-			case EStage::CreateCandidates:
-			case EStage::BindDependencies:
-				if (bCanceled)
-				{
-					Fail(EImportDiagnosticCategory::Canceled, "scene-prepare", "Scene import canceled.");
-					break;
-				}
-				if (Stage == EStage::CreateCandidates) MaterializeOutput(Prepared[OutputIndex]);
-				else BindOutputDependencies(Prepared[OutputIndex]);
-				if (Stage == EStage::BeginCleanup) break;
-				if (++OutputIndex == Prepared.size())
-				{
-					OutputIndex = 0;
-					Stage = Stage == EStage::CreateCandidates ? EStage::BindDependencies : EStage::StartCompilation;
-				}
-				if (Stage == EStage::StartCompilation) break;
+			case EStage::Build:
+				// ResolveOutputs rejects an empty plan. BuildProducts prepares every output.
+				Progress = {EAssetImportPhase::Preparing, "Preparing assets", 0, Prepared.size()};
+				Stage = EStage::CreateCandidates;
 				UpdateOutputProgress(Progress);
 				return std::nullopt;
-			case EStage::StartCompilation:
-				StartCompilation(Progress);
+			case EStage::CreateCandidates:
+			case EStage::BindDependencies:
+				if (Stage == EStage::CreateCandidates) MaterializeOutput(Prepared[OutputIndex]);
+				else BindOutputDependencies(Prepared[OutputIndex]);
+				if (Stage == EStage::Cleanup) break;
+				++OutputIndex;
+				if (OutputIndex == Prepared.size() && Stage == EStage::BindDependencies)
+				{
+					StartCompilation(Progress);
+					if (Stage == EStage::Cleanup) break;
+					return std::nullopt;
+				}
+				if (OutputIndex == Prepared.size())
+				{
+					OutputIndex = 0;
+					Stage = EStage::BindDependencies;
+				}
+				UpdateOutputProgress(Progress);
 				return std::nullopt;
-			case EStage::WaitForCompilation:
+			case EStage::Compile:
 				Progress.Total = Materials.size();
 				Progress.Completed = std::ranges::count_if(Materials, [](const auto* Material) {
 					return !HasPendingMaterialCompilation(*Material);
@@ -1134,30 +1005,21 @@ auto FSceneImportState::Advance(FAssetImportProgress& Progress, const std::atomi
 				ValidateCompiledMaterials();
 				break;
 			case EStage::Publish:
-				Publish(Progress, bCanceled);
-				if (Stage == EStage::WaitForPublication) return std::nullopt;
-				break;
-			case EStage::WaitForPublication:
-				if (bCanceled)
-					Fail(EImportDiagnosticCategory::Canceled, "scene-publication", "Scene import was canceled while waiting for publication.");
-				else if (!FObjectGraphReplacement::IsActive()) Stage = EStage::Publish;
+				if (Pairs.empty() || !FObjectGraphReplacement::IsActive()) Publish(Progress);
 				else if (bBlockingWait)
 					Fail(EImportDiagnosticCategory::CandidateFailure, "scene-publication",
 						"A synchronous import cannot wait for another active asset publication. Retry after it completes.");
-				else return std::nullopt;
-				break;
-			case EStage::RetirePublication:
-				if (!Publication->Retire()) return std::nullopt;
-				Publication.reset();
-				Stage = EStage::Save;
+				else
+				{
+					Progress = {EAssetImportPhase::Applying, "Waiting for another asset publication"};
+					return std::nullopt;
+				}
 				break;
 			case EStage::Save:
 				AdvanceSave(Progress, bCanceled);
 				if (SaveTask.IsValid()) return std::nullopt;
 				break;
-			case EStage::BeginCleanup:
-				if (Publication && !Publication->Retire()) return std::nullopt;
-				Publication.reset();
+			case EStage::Cleanup:
 				BeginCleanup(Progress);
 				break;
 			case EStage::Finish:
@@ -1179,7 +1041,9 @@ auto FSceneImportState::Advance(FAssetImportProgress& Progress, const std::atomi
 
 struct FScenePreviewState
 {
-	std::shared_ptr<FPreparedSceneImport> Plan;
+	FPreparedSceneImport Input;
+	FPackagePath Destination;
+	FAssetImportPlan Data;
 	struct FPreparation
 	{
 		bool bPrepared = false;
@@ -1191,8 +1055,8 @@ struct FScenePreviewState
 FSceneImportPreview::FSceneImportPreview(std::string SourceFile, FPackagePath Destination,
 	FStaticMeshImportSettings Settings, FAssetImportOptions Options) : Impl(std::make_unique<FScenePreviewState>())
 {
-	Impl->Plan = std::make_shared<FPreparedSceneImport>(std::move(SourceFile), std::move(Destination),
-		std::move(Settings), std::move(Options));
+	Impl->Input = {.SourceFile = std::move(SourceFile), .Settings = std::move(Settings), .ImportOptions = std::move(Options)};
+	Impl->Destination = std::move(Destination);
 }
 
 FSceneImportPreview::~FSceneImportPreview()
@@ -1206,36 +1070,28 @@ FSceneImportPreview::~FSceneImportPreview()
 
 auto FSceneImportPreview::Tick() -> void
 {
-	if (Progress.Phase == EAssetImportPhase::Completed) return;
+	if (IsDone()) return;
 	if (IsCanceled() && (!Impl->Worker.IsValid() || Impl->Worker.IsCompleted()))
 	{
 		AddError(Result, EImportDiagnosticCategory::Canceled, "asset-preview", "Asset import preview canceled.");
 		Progress = {EAssetImportPhase::Completed, Result.Message};
-		Progress.bCancellationRequested = true;
 		return;
 	}
 	if (Progress.Phase != EAssetImportPhase::Reading) return;
 	if (!Impl->Worker.IsValid())
 	{
-		if (Impl->Plan->SourceFile.empty() || !Impl->Plan->DestinationDirectory.IsValid() || !Impl->Plan->Settings.Validate())
+		if (Impl->Input.SourceFile.empty() || !Impl->Destination.IsValid() || !Impl->Input.Settings.Validate())
 		{
 			AddError(Result, EImportDiagnosticCategory::InvalidRequest, "asset-preview", "Scene import request is invalid.");
 			Progress = {EAssetImportPhase::Completed, Result.Message};
 			return;
 		}
-		Impl->Worker = Tasks::Launch("Scene.ImportPreview", [this, Plan = Impl->Plan] {
+		Impl->Worker = Tasks::Launch("Scene.ImportPreview", [this] {
 			FScenePreviewState::FPreparation Preparation;
 			auto& Prepared = Preparation.Report;
-			const std::function<bool()> Canceled = [this] { return IsCanceled(); };
 			try
 			{
-				if (!Plan->Snapshot) Preparation.bPrepared = Plan->PrepareSource(Prepared, Canceled);
-				else
-				{
-					Private::FScopedSceneImportCancellation Scope(Canceled);
-					Preparation.bPrepared = BuildScenePlan(*Plan->Snapshot, Plan->DestinationDirectory, Plan->Settings, Plan->Data,
-						Prepared.Outputs, Prepared.Diagnostics, Prepared.Message, Plan->ImportOptions, Plan->Data.Document);
-				}
+				Preparation.bPrepared = Impl->Input.Prepare(Impl->Destination, Impl->Data, Prepared, bCanceled);
 			}
 			catch (const std::exception& Error) { Prepared.Message = Error.what(); }
 			catch (...) { Prepared.Message = "Scene preview preparation failed."; }
@@ -1248,23 +1104,18 @@ auto FSceneImportPreview::Tick() -> void
 	Impl->Worker = {};
 	if (!Preparation.bPrepared)
 		Progress = {EAssetImportPhase::Completed, Result.Message};
-	else
-	{
-		Impl->Plan->BaseOutputs = Result.Outputs;
-		Impl->Plan->SourceDiagnostics = Result.Diagnostics;
-		Progress = {EAssetImportPhase::Ready, "Configure asset outputs"};
-	}
+	else Progress = {EAssetImportPhase::Ready, "Configure asset outputs"};
 }
 
 auto FSceneImportPreview::GetSourceMeshes() const -> std::vector<FAssetImportSourceMesh>
 {
 	std::vector<FAssetImportSourceMesh> Result;
 	if (Progress.Phase == EAssetImportPhase::Ready)
-		for (uint32 Index = 0; Index < Impl->Plan->Data.Document->Meshes.size(); ++Index)
+		for (uint32 Index = 0; Index < Impl->Data.Document->Meshes.size(); ++Index)
 		{
-			const auto& Mesh = Impl->Plan->Data.Document->Meshes[Index];
+			const auto& Mesh = Impl->Data.Document->Meshes[Index];
 			Result.push_back({Index, Mesh.SourceName, static_cast<uint32>(Mesh.Primitives.size()),
-				std::ranges::contains(Impl->Plan->Data.SelectedMeshes, Index)});
+				std::ranges::contains(Impl->Data.SelectedMeshes, Index)});
 		}
 	return Result;
 }
@@ -1272,9 +1123,9 @@ auto FSceneImportPreview::GetSourceScenes() const -> std::vector<FAssetImportSou
 {
 	std::vector<FAssetImportSourceScene> Result;
 	if (Progress.Phase == EAssetImportPhase::Ready)
-		for (uint32 Index = 0; Index < Impl->Plan->Data.Document->Scenes.size(); ++Index)
-			Result.push_back({Index, Impl->Plan->Data.Document->Scenes[Index].SourceName,
-				Index == Impl->Plan->Data.Document->DefaultSceneIndex});
+		for (uint32 Index = 0; Index < Impl->Data.Document->Scenes.size(); ++Index)
+			Result.push_back({Index, Impl->Data.Document->Scenes[Index].SourceName,
+				Index == Impl->Data.Document->DefaultSceneIndex});
 	return Result;
 }
 auto FSceneImportPreview::IsReady() const -> bool
@@ -1285,12 +1136,8 @@ auto FSceneImportPreview::IsReady() const -> bool
 auto FSceneImportPreview::SetOptions(FAssetImportOptions Options) -> bool
 {
 	if (!IsReady()) return false;
-	auto Plan = std::make_shared<FPreparedSceneImport>(Impl->Plan->SourceFile, Impl->Plan->DestinationDirectory,
-		Impl->Plan->Settings, std::move(Options));
-	Plan->Snapshot = Impl->Plan->Snapshot;
-	Plan->RootFilename = Impl->Plan->RootFilename;
-	Plan->Data.Document = Impl->Plan->Data.Document;
-	Impl->Plan = std::move(Plan);
+	Impl->Input.ImportOptions = std::move(Options);
+	Impl->Input.CombinedGeometry.reset();
 	Progress = {EAssetImportPhase::Reading, "Resolving selected resources"};
 	return true;
 }
@@ -1300,17 +1147,25 @@ auto FSceneImportPreview::PreviewOutputs(const FPackagePath& Destination,
 {
 	if (!IsReady()) return {.Message = "Import preparation is not ready."};
 	if (!Destination.IsValid()) return {.Message = "Invalid import destination."};
-	auto Plan = *Impl->Plan;
-	if (!Plan.Rebase(Destination)) return {.Message = "Invalid import destination."};
+	auto Data = Impl->Data;
 	FAssetImportPreview Preview;
 	FAssetImportReport Report;
-	Report.Diagnostics = std::move(Plan.SourceDiagnostics);
+	Report.Diagnostics = Result.Diagnostics;
+	Report.Outputs = Result.Outputs;
+	if (Destination != Impl->Destination)
+	{
+		const auto Prefix = Impl->Destination.ToString().size();
+		for (auto& Output : Report.Outputs)
+			if (!FPackagePath::TryCreate(Destination.ToString() + Output.AssetPath.ToString().substr(Prefix), Output.AssetPath))
+				return {.Message = "Invalid import destination."};
+	}
 	const size_t FirstPlanningDiagnostic = Report.Diagnostics.size();
-	Preview.bSucceeded = Plan.ResolveOutputs(Report, Options, DestinationName);
+	Preview.bSucceeded = ResolveOutputs(Data, Report, Destination,
+		Impl->Input.ImportOptions.bIncludeUnusedResources, Options, DestinationName);
 	if (Preview.bSucceeded || std::ranges::contains(Report.Outputs, EImportOutputDisposition::Conflict, &FImportOutputSummary::Disposition))
 	{
 		const auto PlanningDiagnostics = std::span(Report.Diagnostics).subspan(FirstPlanningDiagnostic);
-		Preview.Materials = MakeSceneMaterialPreview(Plan.Data, Report.Outputs, PlanningDiagnostics, Options);
+		Preview.Materials = MakeSceneMaterialPreview(Data, Report.Outputs, PlanningDiagnostics, Options);
 	}
 	Preview.Outputs = std::move(Report.Outputs);
 	Preview.Diagnostics = std::move(Report.Diagnostics);
@@ -1323,9 +1178,9 @@ auto FSceneImportPreview::ConfigureTask(DAssetImportTask& Task, const FPackagePa
 {
 	if (!Task.IsAsyncImportComplete() || !IsReady() || !Destination.IsValid()) return false;
 	auto* SceneOptions = NewObject<DSceneImportOptions>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
-	SceneOptions->Prepared = Impl->Plan;
+	SceneOptions->Prepared = std::make_shared<const FPreparedSceneImport>(Impl->Input);
 	SceneOptions->Materials = std::move(Options);
-	Task.Inputs.Filename = Impl->Plan->SourceFile;
+	Task.Inputs.Filename = Impl->Input.SourceFile;
 	Task.Inputs.DestinationPath = Destination.ToString();
 	Task.Inputs.Options = SceneOptions;
 	return true;
@@ -1339,18 +1194,17 @@ auto FSceneImportState::Accept(const FAssetImportInputs& Inputs) -> std::expecte
 	auto* Options = Cast<DSceneImportOptions>(Inputs.Options.Get());
 	if (Inputs.Options && !Options)
 		return std::unexpected("Scene import requires scene import options.");
-	std::unique_ptr<FSceneImportState> State;
+	auto State = std::make_unique<FSceneImportState>();
 	if (Options && Options->Prepared)
 	{
-		const auto& Prepared = Options->Prepared;
-		if (Prepared->SourceFile != Inputs.Filename)
+		if (Options->Prepared->SourceFile != Inputs.Filename)
 			return std::unexpected("The prepared scene belongs to another source.");
-		State = std::make_unique<FSceneImportState>(*Prepared);
+		State->Input = *Options->Prepared;
 	}
-	else State = std::make_unique<FSceneImportState>(Inputs.Filename, Destination,
-		Options ? Options->MeshSettings : FStaticMeshImportSettings::MakeYUpNegativeZForward(),
-		Options ? Options->Assets : FAssetImportOptions{});
-	State->TaskDestination = std::move(Destination);
+	else State->Input = {.SourceFile = Inputs.Filename,
+		.Settings = Options ? Options->MeshSettings : FStaticMeshImportSettings::MakeYUpNegativeZForward(),
+		.ImportOptions = Options ? Options->Assets : FAssetImportOptions{}};
+	State->DestinationDirectory = std::move(Destination);
 	State->DestinationName = Inputs.DestinationName;
 	if (Options) State->MaterialOptions = Options->Materials;
 	if (Inputs.bSave) State->SaveArgs.emplace();

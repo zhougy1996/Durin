@@ -70,10 +70,9 @@ Display, load, inspection, thumbnail, build, DDC recovery, and Cook paths never
 resolve or probe a hint. Import and reimport never copy, move, rename, replace,
 or delete the source.
 
-One import attempt captures its complete required source closure into immutable
-owned bytes. Recognition, hashing, dependency discovery, decoding, and build
-preparation consume that capture. A later phase must not reopen the physical
-file and accidentally combine bytes from different source revisions.
+Standalone texture and static mesh importers use one owned buffer for hashing
+and decoding each encoded input. Scene imports use the format decoder to resolve
+references while reading the original scene file.
 The shared encoded-source capture returns a typed result with owned logical and
 physical file identity, size/limit context and file-system causes. Size inspection,
 limit rejection, timestamp inspection, read failure and capture-time mutation are
@@ -81,10 +80,12 @@ distinct cases. Capture returns an expected owned snapshot; failure has no value
 while success owns one byte buffer and its matching hash. Pending family string contracts explicitly format
 this result until their surrounding rebuild contracts migrate.
 
-Relative Scene dependencies resolve from the root source directory. Containment
-escapes, missing files, duplicate identities, unsupported encodings, and
-resource-limit excess fail before publication. Embedded glTF/GLB data remains
-part of the same immutable closure.
+Relative scene dependencies resolve inside the root source directory. The decoder
+records the path, hash and size of the root and each external dependency. It
+limits the list to 8,192 entries and 4 GiB of referenced file data in total.
+Embedded images belong to the decoded document. The build reads external
+texture files for selected outputs and checks their hashes against the document.
+A missing or changed external texture fails the build before publication.
 
 See [Source File Workflows](../../Guides/SourceFileWorkflows.md) for the editor
 interaction and portability rules.
@@ -214,6 +215,13 @@ completion. Each game-thread `Advance` receives writable progress, a read-only
 cancellation flag and the current wait mode. Workers can read the flag between
 steps and must finish before the operation ends.
 
+`FSceneImportPreview` and `FImportResult` share `FAssetImportStatus` so the
+dialog can observe and cancel either phase. Each instance owns one atomic flag.
+Feedback reads `IsCanceled()` directly. Replacing progress during cleanup
+preserves the cancellation request. Scene capture and construction borrow the
+flag by reference. Synchronous decoder calls read it through a thread-local
+pointer that the worker restores on scope exit.
+
 `Advance` returns `std::nullopt` while work remains. Success, failure and
 cancellation all return an `FCompletion` with the report and strong references
 to any published objects. DurinEd stores both on the run, releases the operation
@@ -336,8 +344,16 @@ rather than silently replaced by automatic scene dispatch. Extension-only ambigu
 rejects with feedback. Browser sync calls an optional host binding after successful
 outputs are available; headless hosts have no presentation work.
 
-`ImportFromFile` and `ImportGeometryFromMemory` are standalone flattened boundaries;
-reflected receipt names and existing output identities are unchanged.
+`ImportDocumentFromFile` translates a scene into one `FImportedDocument`.
+The document owns local mesh resources, transform nodes, scenes, materials,
+images, dependencies and diagnostics. Translation failure returns only diagnostics.
+`SelectImportedMeshResource` selects local primitives for split output.
+`ExpandImportedDocument` applies node transforms for combined output.
+Both produce `FImportedGeometry` containing only meshes and material slots.
+
+Standalone static mesh import decodes the supplied bytes in memory and uses the
+same resource conversion and instance expansion. Its private decoder reads only
+geometry and material names. The factory owns source provenance and LOD handling.
 
 ## Shared Asset Output Planning
 
@@ -368,14 +384,17 @@ resources were explicitly requested.
 `FSceneImportPreview::PreviewOutputs` is the single preview boundary for glTF,
 GLB and FBX. It resolves all selected output paths, create/preserve/conflict
 dispositions, material mappings and destination occupancy from the retained
-source snapshot without decoding again or publishing assets. It returns
+scene document without decoding again or publishing assets. It returns
 `FAssetImportPreview` with `Outputs`, `Materials`, `Diagnostics` and `Message`;
-material-only views read `Materials` from that same result. `ConfigureTask` attaches
-the prepared snapshot to task options; it does not execute an import. Contradictory
-mesh/selection settings on an attached snapshot reject and require refreshed
-preview configuration rather than silently ignoring the new settings. Each configured task retains its source selection independently of later preview edits or destruction. Submission captures its destination and material options. The registered
-adapter reads the snapshot and revalidates output policy before building.
-Product construction uses the captured bytes and hashes. Preparing a fresh preview captures later source edits. Publication rechecks destination occupancy.
+material-only views read `Materials` from that same result. `ConfigureTask` captures
+the mesh settings and selection with the decoded document and
+any expanded combined geometry. The direct-file mesh settings and selection on
+`DSceneImportOptions` apply only to tasks without a prepared input. Later preview
+edits and preview destruction leave configured tasks independent.
+Each submission builds its own output plan for the requested destination and
+applies the submitted material options. Preview reports and mutable output
+descriptors stay with the preview.
+Refresh the preview to pick up source edits. Publication rechecks destination occupancy.
 `UseExisting` accepts edits to the selected material while its mapped path still resolves to the same object. Existing standalone ownership,
 compilation and ordinary package save boundaries remain in force.
 
@@ -398,8 +417,7 @@ and is never persisted for replay.
 
 The importer:
 
-- captures the root and bounded external dependencies once;
-- decodes FBX or glTF/GLB into normalized scene values;
+- decodes FBX or glTF/GLB directly from the source location and resolves its dependencies;
 - derives a stable private topological order;
 - preflights every destination collision;
 - constructs and validates all peer candidates before publication;
@@ -485,8 +503,8 @@ tombstone, or repair action. Model outputs reject destination reuse. Unrelated
 collisions fail, including outputs carrying matching legacy source receipts.
 
 FBX remains static-only. Assimp discovers the selected base-color or diffuse
-reference in the captured document. External images must resolve inside the
-source directory and pass the per-image budget before capture. Compressed
+reference while decoding the document. External images must resolve inside the
+source directory and pass the per-image budget before reading. Compressed
 embedded images use their encoded bytes. Both accept single 2D DDS files
 through the [Texture2D source contract](../../../Runtime/Assets/Families/TextureSystem.md#source-capability-matrix).
 Scene roles select usage. DDS color honors typed transfer, and data is linear.

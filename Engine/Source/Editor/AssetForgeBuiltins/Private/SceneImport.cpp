@@ -5,18 +5,15 @@
 #include "AssetForge/Builtins/ImportedScene.h"
 #include "Asset/Asset.h"
 #include "Image/ImageDecoder.h"
-#include "HAL/PlatformProcess.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialTypes.h"
-#include "Misc/FileHelper.h"
-#include "Misc/Paths.h"
 #include "Misc/StringHelper.h"
 #include "SceneImportInternal.h"
+#include "Templates/GuardValue.h"
 #include "Texture2DPreparation.h"
 #include "EncodedSourceSnapshot.h"
 #include "StaticMeshImportAdapter.h"
-#include "StaticMesh/StaticMeshBuild.h"
 #include "Texture/Texture2D.h"
 #include "Texture/Texture2DBuild.h"
 
@@ -49,62 +46,6 @@ namespace Durin::AssetForge::Builtins
 				.Phase = std::string(Phase),
 				.SourceIdentity = std::string(SourceIdentity),
 				.Message = std::string(Message)});
-		}
-
-		class FSceneDiagnosticScope
-		{
-		public:
-			FSceneDiagnosticScope(
-				bool& InSucceeded,
-				std::string& InMessage,
-				std::vector<FImportDiagnostic>& InDiagnostics,
-				std::string_view InPhase)
-				: bSucceeded(InSucceeded), Message(InMessage), Diagnostics(InDiagnostics),
-				  Phase(InPhase) {}
-			~FSceneDiagnosticScope()
-			{
-				if (!bSucceeded && Diagnostics.empty() && !Message.empty())
-					AddDiagnostic(Diagnostics, EImportDiagnosticCategory::TranslationFailure,
-						Phase, Message, "root");
-				FinalizeImportDiagnostics(Diagnostics, Phase, "root", "request");
-			}
-		private:
-			bool& bSucceeded;
-			std::string& Message;
-			std::vector<FImportDiagnostic>& Diagnostics;
-			std::string Phase;
-		};
-
-		auto ImportAxisVector(EStaticMeshImportAxis Axis) -> FVector3f
-		{
-			switch (Axis)
-			{
-			case EStaticMeshImportAxis::PositiveX: return {1.0f, 0.0f, 0.0f};
-			case EStaticMeshImportAxis::NegativeX: return {-1.0f, 0.0f, 0.0f};
-			case EStaticMeshImportAxis::PositiveY: return {0.0f, 1.0f, 0.0f};
-			case EStaticMeshImportAxis::NegativeY: return {0.0f, -1.0f, 0.0f};
-			case EStaticMeshImportAxis::PositiveZ: return {0.0f, 0.0f, 1.0f};
-			case EStaticMeshImportAxis::NegativeZ: return {0.0f, 0.0f, -1.0f};
-			}
-			return {};
-		}
-
-		auto MakeMeshImportOptions(
-			const FStaticMeshImportSettings& Settings,
-			std::string RootSourcePath) -> FMeshImportOptions
-		{
-			const FVector3f Forward = ImportAxisVector(Settings.ForwardAxis);
-			const FVector3f Right = ImportAxisVector(Settings.RightAxis);
-			const FVector3f Up = ImportAxisVector(Settings.UpAxis);
-			FMeshImportOptions Options;
-			for (uint32 Component = 0; Component < 3; ++Component)
-			{
-				Options.SourceToEngine[Component][0] = Forward[Component];
-				Options.SourceToEngine[Component][1] = Right[Component];
-				Options.SourceToEngine[Component][2] = Up[Component];
-			}
-			Options.RootSourcePath = std::move(RootSourcePath);
-			return Options;
 		}
 
 		auto SanitizeAssetName(
@@ -162,135 +103,13 @@ namespace Durin::AssetForge::Builtins
 		{
 			return FXxHash128::HashBuffer(std::as_bytes(std::span(Value))).ToString();
 		}
-
-		template<typename FVisitor>
-		auto VisitGltfUris(
-			FByteView Bytes,
-			FVisitor&& Visitor) -> bool
-		{
-			const std::string Text(reinterpret_cast<const char*>(Bytes.data()), Bytes.size());
-			size_t Cursor = 0;
-			uint32 Index = 0;
-			while ((Cursor = Text.find("\"uri\"", Cursor)) != std::string::npos)
-			{
-				const size_t Colon = Text.find(':', Cursor + 5);
-				const size_t Quote = Colon == std::string::npos
-					? std::string::npos : Text.find('"', Colon + 1);
-				const size_t End = Quote == std::string::npos
-					? std::string::npos : Text.find('"', Quote + 1);
-				if (End == std::string::npos) return false;
-				std::string Uri = Text.substr(Quote + 1, End - Quote - 1);
-				Cursor = End + 1;
-				if (Uri.starts_with("data:")) continue;
-				if (Uri.find("\\u") != std::string::npos
-					|| Uri.find(':') != std::string::npos) return false;
-				for (size_t Slash = 0; (Slash = Uri.find("\\/", Slash)) != std::string::npos;)
-					Uri.replace(Slash, 2, "/");
-				if (!Visitor(Uri, Index++)) return false;
-			}
-			return true;
-		}
-
-		auto DiscoverGltfUris(
-			FByteView Bytes,
-			FDependencyRequestSink& Sink) -> bool
-		{
-			return VisitGltfUris(Bytes,
-				[&](std::string_view Uri, uint32 Index) {
-					return Sink.AddRelative("root",
-						std::format("scene-dependency:{}", Index), Uri);
-				});
-		}
-
-		class FTemporarySceneFiles
-		{
-		public:
-			~FTemporarySceneFiles()
-			{
-				if (Root.empty()) return;
-				std::error_code Error;
-				std::filesystem::remove_all(Root, Error);
-			}
-
-			auto Stage(const FSourceSnapshot& Snapshot, std::string& OutError) -> bool
-			{
-				const FSourceSnapshotEntry* RootSource = Snapshot.FindSource("root");
-				if (!RootSource || RootSource->Filename.empty())
-				{
-					OutError = "Scene snapshot has no logical root source.";
-					return false;
-				}
-				static std::atomic<uint64> Serial = 0;
-				Root = std::filesystem::temp_directory_path()
-					/ std::format("DurinSceneImport_{}_{}_{}",
-						RootSource->ContentHash.ToString(),
-						FPlatformProcess::CurrentProcessId(), ++Serial);
-				const std::filesystem::path SourceRoot(RootSource->Filename);
-				const std::filesystem::path SourceParent = SourceRoot.parent_path();
-				for (const FSourceSnapshotEntry& Source : Snapshot.GetSources())
-				{
-					if (Source.Filename.empty()) continue;
-					const std::filesystem::path SourcePath(Source.Filename);
-					std::filesystem::path Relative = SourcePath.lexically_relative(SourceParent);
-					if (Relative.empty() || Relative.is_absolute()
-						|| std::ranges::contains(Relative, std::filesystem::path("..")))
-					{
-						OutError = std::format(
-							"Scene source {} escapes its logical root.", Source.Filename);
-						return false;
-					}
-					const std::filesystem::path Target = Root / Relative;
-					auto Saved = FFileHelper::SaveArrayToFile(std::as_bytes(Source.GetBytes()), Target);
-					if (!Saved)
-					{
-						OutError = std::format("Failed to stage captured Scene source {}: {}",
-							Source.StableIdentity, Saved.error().GetMessage());
-						return false;
-					}
-					if (Source.StableIdentity == "root") PhysicalRoot = Target;
-				}
-				return !PhysicalRoot.empty();
-			}
-
-			auto GetRoot() const -> const std::filesystem::path& { return PhysicalRoot; }
-
-		private:
-			std::filesystem::path Root;
-			std::filesystem::path PhysicalRoot;
-		};
-
-		auto DecodeSceneSnapshot(
-			const FSourceSnapshot& Snapshot,
-			const FStaticMeshImportSettings& Settings,
-			FImportedSceneData& OutScene,
-			std::string& OutError, FImportedDocument* OutDocument = nullptr) -> bool
-		{
-			FTemporarySceneFiles Files;
-			if (!Files.Stage(Snapshot, OutError)) return false;
-			const FSourceSnapshotEntry* Root = Snapshot.FindSource("root");
-			FImportedDocument Document;
-			if (!Root || !ImportDocumentFromFile(Files.GetRoot().generic_string(), Document,
-				MakeMeshImportOptions(Settings, Root->Filename)))
-			{
-				OutScene.Diagnostics = std::move(Document.Diagnostics);
-				OutError = "Captured Scene sources could not be decoded.";
-				return false;
-			}
-			if (!OutDocument && !ExpandImportedDocument(Document, OutScene, OutError)) return false;
-			OutScene.Materials = Document.Materials;
-			OutScene.Images = Document.Images;
-			OutScene.Dependencies = Document.Dependencies;
-			OutScene.Diagnostics = Document.Diagnostics;
-			if (OutDocument) *OutDocument = std::move(Document);
-			return true;
-		}
 	}
 
 	auto MakeSceneSurfaceRoles(const FAssetImportPlan& Plan, const FSceneOutputData& Output)
 		-> std::array<FImportedSurfaceRole, 8>
 	{
-		const auto Source = std::ranges::find(Plan.Scene->Materials, Output.SourceIndex, &FImportedMaterial::SourceMaterialIndex);
-		require(Source != Plan.Scene->Materials.end());
+		const auto Source = std::ranges::find(Plan.Document->Materials, Output.SourceIndex, &FImportedMaterial::SourceMaterialIndex);
+		require(Source != Plan.Document->Materials.end());
 		std::array<FImportedSurfaceRole, 8> Roles;
 		const FMaterialAttributeValues Defaults;
 		for (uint32 I = 0; I < 8; ++I)
@@ -320,15 +139,14 @@ namespace Durin::AssetForge::Builtins
 		return Roles;
 	}
 
-	auto BuildScenePlan(
-		const FSourceSnapshot& Snapshot,
-		const FPackagePath& DestinationDirectory,
-		const FStaticMeshImportSettings& Settings,
-		FAssetImportPlan& OutPlan,
-		std::vector<FImportOutputSummary>& OutOutputs,
-		std::vector<FImportDiagnostic>& OutDiagnostics,
-		std::string& OutError, const FAssetImportOptions& Options, std::shared_ptr<const FImportedDocument> PreparedDocument) -> bool
+	auto FPreparedSceneImport::Prepare(const FPackagePath& DestinationDirectory, FAssetImportPlan& OutPlan,
+		FAssetImportReport& Result, const std::atomic<bool>& bCanceled) -> bool
 	{
+		const TGuardValue CancellationScope(Private::GSceneImportCancellation, &bCanceled);
+		auto& OutError = Result.Message;
+		auto& OutOutputs = Result.Outputs;
+		auto& OutDiagnostics = Result.Diagnostics;
+		const auto& Options = ImportOptions;
 		OutError = "Scene translation failed.";
 		auto CheckCanceled = [&]() -> bool {
 			if (!Private::IsSceneImportCancellationRequested())
@@ -349,147 +167,146 @@ namespace Durin::AssetForge::Builtins
 		}
 		OutPlan = {};
 		OutOutputs.clear();
-		OutPlan.MeshSettings = Settings;
-		auto ProjectedScene = std::make_shared<FImportedSceneData>();
-		OutPlan.Scene = ProjectedScene;
-		if (PreparedDocument)
+		bool bDecoded = true;
+		if (!Document)
 		{
-			OutPlan.Document = std::move(PreparedDocument);
-			ProjectedScene->Materials = OutPlan.Document->Materials;
-			ProjectedScene->Images = OutPlan.Document->Images;
-			ProjectedScene->Dependencies = OutPlan.Document->Dependencies;
-			ProjectedScene->Diagnostics = OutPlan.Document->Diagnostics;
-		}
-		else
-		{
-			auto Document = std::make_shared<FImportedDocument>();
-			if (!DecodeSceneSnapshot(Snapshot, Settings, *ProjectedScene, Error, Document.get()))
-			{
-				AddDiagnostic(OutDiagnostics, EImportDiagnosticCategory::TranslationFailure,
-					"scene-parse", Error, "root");
-				return false;
-			}
-			OutPlan.Document = std::move(Document);
+			const auto RootFilename = std::filesystem::absolute(SourceFile).lexically_normal().generic_string();
+			auto Decoded = std::make_shared<FImportedDocument>();
+			bDecoded = ImportDocumentFromFile(RootFilename, *Decoded, MakeMeshImportOptions(Settings, RootFilename));
+			Document = std::move(Decoded);
 		}
 		if (CheckCanceled()) return false;
-		const FSourceSnapshotEntry* RootSource = Snapshot.FindSource("root");
-		if (!RootSource)
+		for (const FSceneImportDiagnostic& Diagnostic : Document->Diagnostics)
 		{
-			AddDiagnostic(OutDiagnostics, EImportDiagnosticCategory::InvalidSource,
-				"scene-plan", "Scene snapshot has no root source.", "root");
-			return false;
+			EImportDiagnosticCategory Category = EImportDiagnosticCategory::TranslationFailure;
+			if (Diagnostic.Category == ESceneImportDiagnosticCategory::MissingDependency)
+				Category = Diagnostic.Subject == "root"
+					? EImportDiagnosticCategory::InvalidSource : EImportDiagnosticCategory::MissingDependency;
+			else if (Diagnostic.Category == ESceneImportDiagnosticCategory::UnsafeDependencyPath)
+				Category = EImportDiagnosticCategory::UnsafeDependency;
+			else if (Diagnostic.Category == ESceneImportDiagnosticCategory::ResourceLimitExceeded)
+				Category = EImportDiagnosticCategory::ResourceLimitExceeded;
+			if (Diagnostic.Severity == EImportDiagnosticSeverity::Error) OutError = Diagnostic.Message;
+			OutDiagnostics.push_back({
+				.Severity = Diagnostic.Severity,
+				.Category = Category,
+				.Phase = "scene-parse",
+				.SourceIdentity = Diagnostic.SourceIdentity.empty()
+					? "root" : Diagnostic.SourceIdentity,
+				.OutputIdentity = Diagnostic.Subject.empty()
+					? "scene" : Diagnostic.Subject,
+				.Message = Diagnostic.Message});
 		}
+		if (!bDecoded) return false;
+		OutPlan.Document = Document;
 		const std::string SceneName = SanitizeAssetName(
-			std::filesystem::path(RootSource->Filename)
-				.stem().generic_string(), "Scene");
+			std::filesystem::path(OutPlan.RootSource().SourcePath).stem().generic_string(), "Scene");
 		if (Options.MeshMode != EAssetImportMeshMode::Split && Options.MeshMode != EAssetImportMeshMode::Combined)
 		{
 			OutError = "Unknown mesh output mode.";
 			return false;
 		}
-		std::vector<uint32> SelectedMeshes = Options.SelectedMeshes;
+		auto& SelectedMeshes = OutPlan.SelectedMeshes;
+		SelectedMeshes = Options.SelectedMeshes;
 		std::vector<uint32> Scenes = Options.SelectedScenes;
-		if (Scenes.empty() && !OutPlan.Document->Scenes.empty()) Scenes.push_back(OutPlan.Document->DefaultSceneIndex);
+		if (Scenes.empty() && !Document->Scenes.empty()) Scenes.push_back(Document->DefaultSceneIndex);
 		std::unordered_set<uint32> SeenMeshes;
 		for (const auto Index : SelectedMeshes)
-			if (Index >= OutPlan.Document->Meshes.size() || !SeenMeshes.insert(Index).second)
+			if (Index >= Document->Meshes.size() || !SeenMeshes.insert(Index).second)
 			{
 				OutError = "Selected mesh indices are invalid or duplicated.";
 				return false;
 			}
 		std::unordered_set<uint32> SeenScenes;
 		for (const auto Index : Scenes)
-			if (Index >= OutPlan.Document->Scenes.size() || !SeenScenes.insert(Index).second)
+			if (Index >= Document->Scenes.size() || !SeenScenes.insert(Index).second)
 			{
 				OutError = "Selected scene indices are invalid or duplicated.";
 				return false;
 			}
 		if (SelectedMeshes.empty() && Options.bIncludeUnusedResources)
-			for (uint32 Index = 0; Index < OutPlan.Document->Meshes.size(); ++Index) SelectedMeshes.push_back(Index);
+			for (uint32 Index = 0; Index < Document->Meshes.size(); ++Index) SelectedMeshes.push_back(Index);
 		if (SelectedMeshes.empty())
 		{
 			std::vector<uint32> Pending;
 			for (const auto Index : Scenes)
 			{
-				if (Index >= OutPlan.Document->Scenes.size()) { OutError = "Selected scene index is invalid."; return false; }
-				const auto& Roots = OutPlan.Document->Scenes[Index].RootNodeIndices;
+				if (Index >= Document->Scenes.size()) { OutError = "Selected scene index is invalid."; return false; }
+				const auto& Roots = Document->Scenes[Index].RootNodeIndices;
 				Pending.insert(Pending.end(), Roots.begin(), Roots.end());
 			}
-			std::vector<std::vector<uint32>> Children(OutPlan.Document->Nodes.size());
-			for (uint32 Index = 0; Index < OutPlan.Document->Nodes.size(); ++Index)
-				if (const auto Parent = OutPlan.Document->Nodes[Index].ParentNodeIndex; Parent >= 0) Children[Parent].push_back(Index);
+			std::vector<std::vector<uint32>> Children(Document->Nodes.size());
+			for (uint32 Index = 0; Index < Document->Nodes.size(); ++Index)
+				if (const auto Parent = Document->Nodes[Index].ParentNodeIndex; Parent >= 0) Children[Parent].push_back(Index);
 			std::unordered_set<uint32> SeenNodes;
 			while (!Pending.empty())
 			{
 				const auto Index = Pending.back(); Pending.pop_back();
 				if (!SeenNodes.insert(Index).second) continue;
-				for (const auto Mesh : OutPlan.Document->Nodes[Index].MeshIndices)
+				for (const auto Mesh : Document->Nodes[Index].MeshIndices)
 					if (SeenMeshes.insert(Mesh).second) SelectedMeshes.push_back(Mesh);
 				Pending.insert(Pending.end(), Children[Index].begin(), Children[Index].end());
 			}
 		}
 		if (SelectedMeshes.empty()) { OutError = "The selection has no mesh resources."; return false; }
 		std::ranges::sort(SelectedMeshes);
-		OutPlan.SelectedMeshes = SelectedMeshes;
 		std::vector<std::string> Warnings;
 		if (!Options.bCreateTextures)
-			for (auto& Material : ProjectedScene->Materials)
-			{
+			for (const auto& Material : Document->Materials)
 				if (!Material.TextureBindings.empty()) Warnings.push_back("Texture outputs disabled; material factors use untextured fallbacks: " + Material.SourceName);
-				Material.TextureBindings.clear();
-			}
 		std::unordered_map<std::string, uint32> MeshNameCounts;
-		for (const auto& Mesh : OutPlan.Document->Meshes) ++MeshNameCounts[Mesh.SourceName];
+		for (const auto& Mesh : Document->Meshes) ++MeshNameCounts[Mesh.SourceName];
 		std::unordered_set<std::string> MeshNames;
 		const bool bCombined = Options.MeshMode == EAssetImportMeshMode::Combined;
-		FImportedSceneData SelectedGeometry;
-		if (bCombined && !ExpandImportedDocument(*OutPlan.Document, SelectedGeometry, Error, Scenes, SelectedMeshes))
+		if (bCombined && !CombinedGeometry)
 		{
-			OutError = Error;
-			return false;
+			auto Geometry = std::make_shared<FImportedGeometry>();
+			if (!ExpandImportedDocument(*Document, *Geometry, Error, Scenes, SelectedMeshes))
+			{
+				OutError = Error;
+				return false;
+			}
+			if (Geometry->Meshes.empty()) { OutError = "Selected scenes contain no selected mesh instances."; return false; }
+			CombinedGeometry = std::move(Geometry);
 		}
-		if (bCombined && SelectedGeometry.Meshes.empty()) { OutError = "Selected scenes contain no selected mesh instances."; return false; }
+		const auto MeshPrimitives = [&](uint32 Index) -> const auto& {
+			return bCombined ? CombinedGeometry->Meshes : Document->Meshes[Index].Primitives;
+		};
+		std::unordered_set<uint32> UsedMaterialIndices;
+		std::vector<uint32> MaterialIndices;
 		if (bCombined && Options.bIncludeUnusedResources)
 			Warnings.push_back("Combined geometry expands source scene instances; uninstanced mesh resources require split outputs.");
 		for (size_t Index = 0; Index < (bCombined ? size_t(1) : SelectedMeshes.size()); ++Index)
 		{
 			const auto MeshIndex = SelectedMeshes[Index];
-			const auto& Resource = OutPlan.Document->Meshes[MeshIndex];
-			FImportedSceneData Geometry;
-			if (bCombined) Geometry = SelectedGeometry;
-			else if (!SelectImportedMeshResource(*OutPlan.Document, MeshIndex, Geometry, Error)) { OutError = Error; return false; }
+			const auto& Resource = Document->Meshes[MeshIndex];
+			std::unordered_set<uint32> Used;
+			for (const auto& Primitive : MeshPrimitives(MeshIndex)) Used.insert(Primitive.SourceMaterialIndex);
+			for (const auto& Material : Document->Materials)
+				if (Used.erase(Material.SourceMaterialIndex) && UsedMaterialIndices.insert(Material.SourceMaterialIndex).second)
+					MaterialIndices.push_back(Material.SourceMaterialIndex);
+			if (!Used.empty()) { OutError = "Mesh resource references a missing source material."; return false; }
+			if (!Options.bCreateMeshes) continue;
 			const auto Identity = bCombined ? std::string("scene:mesh:combined")
 				: "asset:mesh:" + StableSuffix(!Resource.SourceName.empty() && MeshNameCounts[Resource.SourceName] == 1
 					? "name:" + Resource.SourceName : std::format("index:{}", MeshIndex));
 			FPackagePath MeshPath;
 			if (!MakeSceneOutputPath(DestinationDirectory, "Meshes", bCombined ? SceneName
 				: MakeUniqueName(Resource.SourceName, std::format("Mesh_{}", MeshIndex), MeshNames), MeshPath, Error)) return false;
-			if (Options.bCreateMeshes)
-			{
 			OutOutputs.push_back({.StableIdentity = Identity, .Role = "StaticMesh", .AssetPath = MeshPath,
 				.AssetClassName = "Durin::DStaticMesh"});
 			OutPlan.Outputs.push_back({.StableIdentity = Identity, .Kind = ESceneOutputKind::StaticMesh,
 				.SourceIndex = MeshIndex, .bCombinedMesh = bCombined});
-			}
-			ProjectedScene->Meshes.insert(ProjectedScene->Meshes.end(), Geometry.Meshes.begin(), Geometry.Meshes.end());
-			for (const auto& Slot : Geometry.MaterialSlots)
-				if (std::ranges::none_of(ProjectedScene->MaterialSlots, [&](const auto& Existing) {
-					return Existing.SourceMaterialIndex == Slot.SourceMaterialIndex; })) ProjectedScene->MaterialSlots.push_back(Slot);
 		}
 
-		std::unordered_set<uint32> UsedMaterialIndices;
-		std::vector<uint32> MaterialIndices;
-		for (const FImportedMaterialSlot& Slot : ProjectedScene->MaterialSlots)
-			if (UsedMaterialIndices.insert(Slot.SourceMaterialIndex).second)
-				MaterialIndices.push_back(Slot.SourceMaterialIndex);
 		if (Options.bIncludeUnusedResources)
-			for (const auto& Material : ProjectedScene->Materials)
+			for (const auto& Material : Document->Materials)
 				if (UsedMaterialIndices.insert(Material.SourceMaterialIndex).second) MaterialIndices.push_back(Material.SourceMaterialIndex);
 		if (!Options.bCreateMaterials)
 			Warnings.push_back("Material outputs disabled; mesh material slots use the unassigned default fallback.");
 
 		std::unordered_map<std::string, uint32> MaterialNameCounts;
-		for (const FImportedMaterial& Material : ProjectedScene->Materials)
+		for (const FImportedMaterial& Material : Document->Materials)
 			++MaterialNameCounts[StringUtils::FoldAscii(Material.SourceName)];
 		std::unordered_set<std::string> MaterialNames;
 		std::unordered_set<std::string> TextureNames;
@@ -498,9 +315,9 @@ namespace Durin::AssetForge::Builtins
 		{
 			if (CheckCanceled()) return false;
 			const auto Material = std::ranges::find(
-				ProjectedScene->Materials, MaterialIndex,
+				Document->Materials, MaterialIndex,
 				&FImportedMaterial::SourceMaterialIndex);
-			if (Material == ProjectedScene->Materials.end()) return false;
+			if (Material == Document->Materials.end()) return false;
 			const std::string MaterialKey = !Material->SourceName.empty()
 				&& MaterialNameCounts[StringUtils::FoldAscii(Material->SourceName)] == 1
 				? std::string("name:") + StringUtils::FoldAscii(Material->SourceName)
@@ -520,8 +337,8 @@ namespace Durin::AssetForge::Builtins
 				ESceneTextureDerivation Derivation = ESceneTextureDerivation::None,
 				float DerivationScale = 1.0f,
 				const FVector3f& DerivationColorScale = FVector3f(1.0f)) -> bool {
-				if (Binding.ImageIndex >= ProjectedScene->Images.size()) return false;
-				const FImportedImage& Image = ProjectedScene->Images[Binding.ImageIndex];
+				if (Binding.ImageIndex >= Document->Images.size()) return false;
+				const FImportedImage& Image = Document->Images[Binding.ImageIndex];
 				if (Image.Encoding == EImportedImageEncoding::DDS && Derivation != ESceneTextureDerivation::None)
 				{
 					OutError = "Derived scene textures are unsupported for DDS image " + Image.SuggestedName;
@@ -588,40 +405,43 @@ namespace Durin::AssetForge::Builtins
 					.Binding = Binding});
 				return true;
 			};
-			for (const FImportedTextureBinding& Binding : Material->TextureBindings)
+			if (Options.bCreateTextures)
 			{
-				switch (Binding.Semantic)
+				for (const auto& Binding : Material->TextureBindings)
 				{
-				case EImportedTextureSemantic::BaseColor:
-					if (!AddTexture(Binding, 0, "BaseColor", ETextureUsage::Color)) return false;
-					if (Material->AlphaMode == EImportedAlphaMode::Mask
-						|| Material->AlphaMode == EImportedAlphaMode::Blend)
-						if (!AddTexture(Binding,
-							Material->AlphaMode == EImportedAlphaMode::Mask ? 7u : 6u,
-							Material->AlphaMode == EImportedAlphaMode::Mask
-								? "OpacityMask" : "Opacity",
-							ETextureUsage::DataMask, ESceneTextureDerivation::Alpha)) return false;
-					break;
-				case EImportedTextureSemantic::MetallicRoughness:
-					if (!AddTexture(Binding, 2, "MetallicRoughness", ETextureUsage::DataMask)
-						|| !AddTexture(Binding, 3, "MetallicRoughness", ETextureUsage::DataMask)) return false;
-					break;
-				case EImportedTextureSemantic::Normal:
-					if (!AddTexture(Binding, 1, "Normal", ETextureUsage::Normal,
-						Binding.Strength == 1.0f ? ESceneTextureDerivation::None
-							: ESceneTextureDerivation::ScaledNormal,
-						Binding.Strength)) return false;
-					break;
-				case EImportedTextureSemantic::Occlusion:
-					if (!AddTexture(Binding, 4, "AmbientOcclusion", ETextureUsage::DataMask,
-						Binding.Strength == 1.0f ? ESceneTextureDerivation::None : ESceneTextureDerivation::ScaledOcclusion,
-						Binding.Strength)) return false;
-					break;
-				case EImportedTextureSemantic::Emissive:
-					if (!AddTexture(Binding, 5, "Emissive", ETextureUsage::Color,
-						ESceneTextureDerivation::ScaledColor, 1.0f,
-						Material->EmissiveFactor)) return false;
-					break;
+					switch (Binding.Semantic)
+					{
+					case EImportedTextureSemantic::BaseColor:
+						if (!AddTexture(Binding, 0, "BaseColor", ETextureUsage::Color)) return false;
+						if (Material->AlphaMode == EImportedAlphaMode::Mask
+							|| Material->AlphaMode == EImportedAlphaMode::Blend)
+							if (!AddTexture(Binding,
+								Material->AlphaMode == EImportedAlphaMode::Mask ? 7u : 6u,
+								Material->AlphaMode == EImportedAlphaMode::Mask
+									? "OpacityMask" : "Opacity",
+								ETextureUsage::DataMask, ESceneTextureDerivation::Alpha)) return false;
+						break;
+					case EImportedTextureSemantic::MetallicRoughness:
+						if (!AddTexture(Binding, 2, "MetallicRoughness", ETextureUsage::DataMask)
+							|| !AddTexture(Binding, 3, "MetallicRoughness", ETextureUsage::DataMask)) return false;
+						break;
+					case EImportedTextureSemantic::Normal:
+						if (!AddTexture(Binding, 1, "Normal", ETextureUsage::Normal,
+							Binding.Strength == 1.0f ? ESceneTextureDerivation::None
+								: ESceneTextureDerivation::ScaledNormal,
+							Binding.Strength)) return false;
+						break;
+					case EImportedTextureSemantic::Occlusion:
+						if (!AddTexture(Binding, 4, "AmbientOcclusion", ETextureUsage::DataMask,
+							Binding.Strength == 1.0f ? ESceneTextureDerivation::None : ESceneTextureDerivation::ScaledOcclusion,
+							Binding.Strength)) return false;
+						break;
+					case EImportedTextureSemantic::Emissive:
+						if (!AddTexture(Binding, 5, "Emissive", ETextureUsage::Color,
+							ESceneTextureDerivation::ScaledColor, 1.0f,
+							Material->EmissiveFactor)) return false;
+						break;
+					}
 				}
 			}
 			OutOutputs.push_back({
@@ -633,11 +453,11 @@ namespace Durin::AssetForge::Builtins
 		}
 
 		if (Options.bIncludeUnusedResources && Options.bCreateTextures)
-			for (uint32 Index = 0; Index < ProjectedScene->Images.size(); ++Index)
+			for (uint32 Index = 0; Index < Document->Images.size(); ++Index)
 			{
 				if (std::ranges::any_of(OutPlan.Outputs, [&](const auto& Output) {
 					return Output.Kind == ESceneOutputKind::Texture2D && Output.SourceIndex == Index; })) continue;
-				const auto& Image = ProjectedScene->Images[Index];
+				const auto& Image = Document->Images[Index];
 				const auto Key = std::format("{}:{}:{}:{}:{}:{}:{}", Image.StableIdentity,
 					static_cast<uint32>(ETextureUsage::Color), static_cast<uint32>(ESceneTextureDerivation::None),
 					std::bit_cast<uint32>(1.0f), std::bit_cast<uint32>(1.0f), std::bit_cast<uint32>(1.0f), std::bit_cast<uint32>(1.0f));
@@ -656,12 +476,10 @@ namespace Durin::AssetForge::Builtins
 				for (const auto& Binding : Output.TextureBindings) Output.Dependencies.push_back(Binding.TextureIdentity);
 			if (Output.Kind == ESceneOutputKind::StaticMesh)
 			{
-				FImportedSceneData Geometry;
-				if (Output.bCombinedMesh) Geometry = SelectedGeometry;
-				else if (!SelectImportedMeshResource(*OutPlan.Document, Output.SourceIndex, Geometry, Error)) return false;
+				const auto& Primitives = MeshPrimitives(Output.SourceIndex);
 				for (const auto& Material : OutPlan.Outputs)
-					if (IsSceneMaterial(Material.Kind) && std::ranges::any_of(Geometry.MaterialSlots, [&](const auto& Slot) {
-						return Slot.SourceMaterialIndex == Material.SourceIndex; })) Output.Dependencies.push_back(Material.StableIdentity);
+					if (IsSceneMaterial(Material.Kind) && std::ranges::contains(Primitives, Material.SourceIndex,
+						&FImportedMeshData::SourceMaterialIndex)) Output.Dependencies.push_back(Material.StableIdentity);
 			}
 			std::ranges::sort(Output.Dependencies);
 			Output.Dependencies.erase(std::unique(Output.Dependencies.begin(), Output.Dependencies.end()), Output.Dependencies.end());
@@ -671,26 +489,6 @@ namespace Durin::AssetForge::Builtins
 				.Category = EImportDiagnosticCategory::TranslationFailure, .Phase = "asset-plan",
 				.SourceIdentity = "root", .Message = Warning});
 
-		for (const FSceneImportDiagnostic& Diagnostic : ProjectedScene->Diagnostics)
-		{
-			if (Diagnostic.Severity != EImportDiagnosticSeverity::Warning) continue;
-			EImportDiagnosticCategory Category = EImportDiagnosticCategory::TranslationFailure;
-			if (Diagnostic.Category == ESceneImportDiagnosticCategory::MissingDependency)
-				Category = EImportDiagnosticCategory::MissingDependency;
-			else if (Diagnostic.Category == ESceneImportDiagnosticCategory::UnsafeDependencyPath)
-				Category = EImportDiagnosticCategory::UnsafeDependency;
-			else if (Diagnostic.Category == ESceneImportDiagnosticCategory::ResourceLimitExceeded)
-				Category = EImportDiagnosticCategory::ResourceLimitExceeded;
-			OutDiagnostics.push_back({
-				.Severity = EImportDiagnosticSeverity::Warning,
-				.Category = Category,
-				.Phase = "scene-parse",
-				.SourceIdentity = Diagnostic.SourceIdentity.empty()
-					? "root" : Diagnostic.SourceIdentity,
-				.OutputIdentity = Diagnostic.Subject.empty()
-					? "scene" : Diagnostic.Subject,
-				.Message = Diagnostic.Message});
-		}
 		if (CheckCanceled()) return false;
 		OutError.clear();
 		return true;
@@ -698,21 +496,6 @@ namespace Durin::AssetForge::Builtins
 
 	namespace
 	{
-		auto FindSnapshotImage(const FSourceSnapshot& Snapshot,
-			const std::shared_ptr<const FImportedSceneData>& Scene, const FImportedImage& Image) -> FEncodedSourceSnapshot
-		{
-			if (!Image.EmbeddedEncodedBytes.empty())
-				return {.Bytes = std::shared_ptr<const FByteBuffer>(Scene, &Image.EmbeddedEncodedBytes)};
-			if (!Image.ExternalDependencyIndex || *Image.ExternalDependencyIndex >= Scene->Dependencies.size())
-				return {};
-			const auto& Dependency = Scene->Dependencies[*Image.ExternalDependencyIndex].SourcePath;
-			const auto Sources = Snapshot.GetSources();
-			const auto Source = std::ranges::find(Sources, Dependency, &FSourceSnapshotEntry::Filename);
-			FEncodedSourceSnapshot Captured;
-			if (Source != Sources.end()) UseCapturedSource(*Source, Captured);
-			return Captured;
-		}
-
 		auto EmbeddedImageExtension(EImportedImageEncoding Encoding)
 			-> std::string_view
 		{
@@ -815,44 +598,10 @@ namespace Durin::AssetForge::Builtins
 		}
 	}
 
-	auto DiscoverSceneImportDependencies(
-		std::span<const FSourceSnapshotEntry> Sources,
-		FDependencyRequestSink& Sink,
-		std::vector<FImportDiagnostic>& OutDiagnostics) -> bool
-	{
-		const auto Root = std::ranges::find(
-			Sources, std::string_view("root"), &FSourceSnapshotEntry::StableIdentity);
-		if (Root == Sources.end()) return false;
-		const std::string Extension = StringUtils::FoldAscii(
-			std::filesystem::path(Root->Filename).extension().generic_string());
-		if (Extension == ".fbx")
-		{
-			if (Sources.size() > 1 || Private::DiscoverFbxImages(*Root, Sink)) return true;
-			AddDiagnostic(OutDiagnostics, EImportDiagnosticCategory::UnsafeDependency,
-				"dependency-discovery", "FBX contains an unsupported or unsafe texture reference.", "root");
-			return false;
-		}
-		if (Extension != ".gltf") return true;
-		if (DiscoverGltfUris(Root->GetBytes(), Sink)) return true;
-		AddDiagnostic(OutDiagnostics, EImportDiagnosticCategory::UnsafeDependency,
-			"dependency-discovery", "glTF contains an unsupported or unsafe URI.", "root");
-		return false;
-	}
-
-	auto DecodeSceneSnapshotForImport(
-		const FSourceSnapshot& Snapshot,
-		const FStaticMeshImportSettings& Settings,
-		FImportedSceneData& OutScene,
-		std::string& OutError) -> bool
-	{
-		return DecodeSceneSnapshot(Snapshot, Settings, OutScene, OutError);
-	}
-
 	auto BuildSceneImportTextureProduct(
-		const FSourceSnapshot& Snapshot,
 		const FAssetImportPlan& Data,
 		const FSceneOutputData& Descriptor,
-		const std::function<bool()>& IsCancellationRequested)
+		const std::atomic<bool>& bCanceled)
 		-> std::expected<FSceneTextureBuildProduct, FImportDiagnostic>
 	{
 		auto Failed = [](std::string Message) {
@@ -864,13 +613,28 @@ namespace Durin::AssetForge::Builtins
 				.Message = "Scene import was canceled during texture construction."});
 		};
 		if (Descriptor.Kind != ESceneOutputKind::Texture2D
-			|| Descriptor.SourceIndex >= Data.Scene->Images.size())
+			|| Descriptor.SourceIndex >= Data.Document->Images.size())
 			return Failed("Scene texture product mapping is invalid.");
-		const FImportedImage& Image = Data.Scene->Images[Descriptor.SourceIndex];
+		const FImportedImage& Image = Data.Document->Images[Descriptor.SourceIndex];
 		if (!IsSceneSurfaceImageEncodingSupported(Image.Encoding))
 			return Failed("Unsupported scene image encoding.");
-		auto Captured = FindSnapshotImage(Snapshot, Data.Scene, Image);
-		if (Captured.GetBytes().empty()) return Failed("Scene image snapshot mapping is invalid.");
+		const std::filesystem::path RootPath(Data.RootSource().SourcePath);
+		FEncodedSourceSnapshot Captured;
+		if (Image.ExternalDependencyIndex)
+		{
+			const auto& Source = Data.Document->Dependencies[*Image.ExternalDependencyIndex];
+			const auto Relative = std::filesystem::path(Source.SourcePath).lexically_relative(RootPath.parent_path());
+			std::filesystem::path Path;
+			std::string Uri;
+			if (!Private::ResolveDependencyPath(RootPath, Relative.generic_string(), Path, Uri))
+				return Failed("Scene texture path escapes the source directory.");
+			auto File = CaptureEncodedSource(Source.SourcePath, Path, MaxImportedImageEncodedBytes);
+			if (!File) return Failed(FormatEncodedSourceError(File.error()));
+			if (File->ContentHash != Source.ContentHash)
+				return Failed("Scene texture changed after parsing: " + Source.SourcePath);
+			Captured = std::move(*File);
+		}
+		else Captured.Bytes = std::shared_ptr<const FByteBuffer>(Data.Document, &Image.EmbeddedEncodedBytes);
 		const bool Derived = Descriptor.TextureDerivation != ESceneTextureDerivation::None;
 		if (Derived)
 		{
@@ -885,23 +649,20 @@ namespace Durin::AssetForge::Builtins
 		{
 			Captured.FileSize = Captured.GetBytes().size();
 			Captured.ContentHash = FXxHash128::HashBuffer(Captured.GetBytes());
-			const auto* Root = Snapshot.FindSource("root");
-			if (!Root) return Failed("Scene root source is unavailable.");
-			const std::filesystem::path Path(Root->Filename);
-			const auto Directory = Path.stem().generic_string() + (Derived ? "_Derived" : "_Embedded");
+			const auto Directory = RootPath.stem().generic_string() + (Derived ? "_Derived" : "_Embedded");
 			const auto Name = std::format("{}_{}{}", StableSuffix(Descriptor.StableIdentity),
 				Captured.ContentHash.ToString(), Derived ? ".tga" : EmbeddedImageExtension(Image.Encoding));
-			Captured.Filename = (Path.parent_path() / Directory / Name).generic_string();
+			Captured.Filename = (RootPath.parent_path() / Directory / Name).generic_string();
 		}
-		if (IsCancellationRequested()) return Canceled();
+		if (bCanceled) return Canceled();
 		auto Input = PrepareTexture2DSource(Captured, Image.Encoding == EImportedImageEncoding::DDS);
-		if (IsCancellationRequested()) return Canceled();
+		if (bCanceled) return Canceled();
 		if (!Input) return Failed(std::move(Input.error()));
 		const auto Settings = Input->ResolveSettings({.Usage = Descriptor.TextureUsage});
 		auto Request = MakeTexture2DBuildRequest(Input->Source, Settings);
 		if (!Request) return Failed(FormatTexture2DInputError(Request.error()));
 		auto BuildResult = BuildTexture2DDetached(*Request);
-		if (IsCancellationRequested()) return Canceled();
+		if (bCanceled) return Canceled();
 		if (!BuildResult)
 			return Failed(FormatTextureBuildOperationError(BuildResult.error()));
 		return FSceneTextureBuildProduct{std::move(*Input), Settings, std::move(*BuildResult)};

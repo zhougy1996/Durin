@@ -4,7 +4,7 @@ Summary: Explain how built-in importers select, persist, reimport, and diagnose 
 
 Modules: AssetTools, DurinEd, AssetForgeBuiltins
 
-Last reviewed: 2026-10-13
+Last reviewed: 2026-12-26
 
 Durin imports from ordinary files selected with the platform file chooser.
 Source files do not need to live beneath an Asset mount, and the editor does
@@ -72,7 +72,10 @@ machine. None of these hints is asset validity or build authority.
 ## Scene Sources
 
 Scene supports FBX and glTF/GLB creation. Relative external dependencies are
-resolved beside the root source and captured with it. Missing dependencies,
+resolved relative to the root source. Keep the source files in place until
+import finishes. Preview reuses decoded geometry and embedded images. Import
+reads external textures again and fails if their contents changed. Refresh the
+preview after editing source files. Missing dependencies,
 path escapes, collisions, unsupported data, and resource limits are reported
 before any peer output is published.
 

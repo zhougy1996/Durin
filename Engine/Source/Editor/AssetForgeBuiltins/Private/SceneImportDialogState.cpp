@@ -18,7 +18,7 @@ namespace Durin::AssetForge::Builtins
 	{
 		if (Execution && (!Execution->IsDone() || bCompletionPending)) return false;
 		if (Session && Session->GetProgress().Phase != EAssetImportPhase::Ready
-			&& Session->GetProgress().Phase != EAssetImportPhase::Completed) return false;
+			&& !Session->IsDone()) return false;
 		ResetSession();
 		MaterialOptions = {};
 		OutputPreview = {};
@@ -36,10 +36,10 @@ namespace Durin::AssetForge::Builtins
 
 	auto FSceneImportDialogState::Tick() -> FAssetImportStatus*
 	{
-		if (Session && Session->GetProgress().Phase != EAssetImportPhase::Completed)
+		if (Session && !Session->IsDone())
 		{
 			Session->Tick();
-			if (Session->GetProgress().Phase == EAssetImportPhase::Completed) bCompletionPending = true;
+			if (Session->IsDone()) bCompletionPending = true;
 		}
 		return Execution ? Execution.get() : static_cast<FAssetImportStatus*>(Session.get());
 	}

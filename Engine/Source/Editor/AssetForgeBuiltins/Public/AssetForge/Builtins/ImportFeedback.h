@@ -7,6 +7,6 @@
 namespace Durin::AssetForge::Builtins
 {
 	// Pure projection of an active import phase. The session owns execution and cancellation.
-	ASSETFORGEBUILTINS_API auto MakeAssetImportFeedback(const FAssetImportProgress& Progress,
+	ASSETFORGEBUILTINS_API auto MakeAssetImportFeedback(const FAssetImportStatus& Status,
 		std::string_view SourceFile) -> FSlowTaskSnapshot;
 }
