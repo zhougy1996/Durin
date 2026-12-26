@@ -75,7 +75,7 @@ namespace Durin
 
 	ENGINE_API auto IsPackageLoading(const FPackagePath& Path) -> bool;
 	ENGINE_API auto FindResidentPackage(const FPackagePath& Path) -> DPackage*;
-	// Close requests and retire the current package lifetime; safe before initialization.
+	// Drain requests and retire file resources. Hosts release object owners and run GC before restarting.
 	ENGINE_API auto ShutdownAssetRuntime() -> void;
 	// Host bootstrap: select the final domain before InitializeDObjectClasses constructs CDOs.
 	// Running initialization is idempotent only for the same configuration.

@@ -67,7 +67,7 @@ namespace
 			ASSERT_NO_FATAL_FAILURE(TTaskTest::SetUpTestSuite());
 			Durin::Testing::InitializeAssetSystemForTests();
 			Durin::ShutdownAssetRuntime();
-			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+			Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 			ASSERT_TRUE(Durin::InitializeAssetRuntime(Durin::FAssetRuntimeConfiguration::Authored()));
 			Durin::FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 			Durin::FModuleManager::Get().LoadModuleChecked("Renderer");
@@ -83,7 +83,7 @@ namespace
 			}
 			Durin::ShutdownAssetCompilingManager();
 			Durin::ShutdownAssetRuntime();
-			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+			Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 			TTaskTest::TearDownTestSuite();
 		}
 

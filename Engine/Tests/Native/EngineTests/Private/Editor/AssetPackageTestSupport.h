@@ -1,10 +1,9 @@
 #pragma once
 #include "CoreMinimal.h"
-#include "Asset/Load.h"
+#include "PackageTools.h"
 #include "Asset/PackageSerialization.h"
 #include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/Scan.h"
-#include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "NativeDObjectTestSupport.h"
 #include "Texture/Texture2D.h"
@@ -16,12 +15,15 @@ namespace Durin::Testing
 	// Release retained exports before reusing a virtual root with another test directory.
 	inline auto ResetMountedAssetRuntime(std::string_view VirtualRoot) -> void
 	{
-		ShutdownAssetRuntime();
+		std::vector<DPackage*> Packages;
 		for (auto* Package : GetLiveAssetPackages())
-			if (Package->GetPackagePath().starts_with(VirtualRoot))
-				for (auto* Asset : Package->GetTopLevelAssets()) Asset->ClearFlags(EObjectFlags::Standalone);
-		CollectGarbage(EObjectFlags::Standalone);
-		ASSERT_TRUE(InitializeAssetRuntime());
+			if (Package->GetPackagePath().starts_with(VirtualRoot)) Packages.push_back(Package);
+		if (!Packages.empty())
+		{
+			std::string Errors;
+			ASSERT_TRUE(DPackageTools::UnloadPackages(Packages, Errors, true)) << Errors;
+			ASSERT_TRUE(Errors.empty()) << Errors;
+		}
 		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	}
 

@@ -184,9 +184,15 @@ TEST(FAssetRuntimeLifecycleTests, ColdCookedBootAndReflectedDefaultsPreserveFina
 	ASSERT_FALSE(ClosedPackage);
 	ASSERT_TRUE(ClosedPackageError);
 	EXPECT_TRUE(ClosedPackageError->Is(AssetLoadErrors::ShuttingDown));
+	TStrongObjectPtr<DObject> AssetOwner(Default->Asset.Get());
 	ReleaseClassDefaultObjects();
 	ShutdownAssetRuntime();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
+	CollectGarbage(Durin::EObjectFlags::NoFlags);
+	ASSERT_TRUE(AssetOwner.Get());
+	EXPECT_FALSE(AssetOwner->IsGarbage());
+	EXPECT_FALSE(InitializeAssetRuntime());
+	AssetOwner.Reset();
+	CollectGarbage(Durin::EObjectFlags::NoFlags);
 	ASSERT_TRUE(InitializeAssetRuntime());
 	EXPECT_TRUE(GetAssetRuntimeConfiguration().IsAuthored());
 	ShutdownAssetRuntime();

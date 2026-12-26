@@ -41,11 +41,13 @@ guarded-load restrictions below; startup admission does not permit implicit
 loads from those protected callbacks.
 
 Running initialization is idempotent for identical configuration and rejects
-replacement. Closing request admission enters shutdown, not an uninitialized
-state: initialization stays rejected until shutdown has drained and retired the
-previous lifetime. Shutdown before initialization or after completed shutdown is
-safe. Configuration queries require successful initialization and retain the
-last configuration after shutdown. Standalone asset tools and Engine-backed test
+replacement. Shutdown closes admission, drains asynchronous work and retires
+file resources. Live references still keep packages alive. Restart returns
+`InUse` while packages from the previous runtime are live. Hosts own final
+collection as described in [Asset Residency](AssetResidency.md).
+Shutdown before initialization or after completed shutdown is safe.
+Configuration queries retain the last successful configuration after shutdown.
+Standalone asset tools and Engine-backed test
 hosts initialize explicitly; CoreDObject-only hosts remain Engine-independent.
 
 Package and asset path identity compares case-insensitively through FName;
@@ -232,7 +234,8 @@ implicit runtime cache pin. Editor Standalone retention is visible on each asset
 [`ReleaseHandle()`](AssetStreaming.md#observation-and-retention) and handle
 destruction drop that handle's strong references. Other handles,
 Worlds, reflected references and native strong owners continue to retain shared
-graphs. Package resources retire only when the actual graph retires.
+graphs. During normal operation the package garbage notification retires
+its loose resource. Runtime shutdown also drains outstanding file resources.
 
 Editor code uses `DPackageTools::UnloadPackages` from
 `PackageTools.h` for synchronous checked unloading.
@@ -740,12 +743,12 @@ ordinary save publishes them. There is no public prepared-save protocol or
 import-specific Registry rollback policy. Optional persistence uses `SavePackage`
 or `DPackage::SaveAsync`; a save failure retains the imported live graph for retry.
 
-Load checks the DAST summary, validates the main/bulk closure and
-obtains detached linker tables. It constructs package/export skeletons, follows
-hard dependencies, applies values through Archive and restores authored ledgers.
-A single in-flight record owns each candidate and its resource registration;
-strong pins retain objects even before restored fields reference them. The DFS
-completion stack supplies ordering, not a second residency map.
+Load checks the DAST summary, decodes the linker tables and validates the
+schema. The linker creates or reuses the package, validates and binds loose
+BulkData before constructing exports, follows hard dependencies and applies
+values through Archive. Each in-flight record owns a candidate until publication
+or rollback. Strong pins retain objects before restored fields reference them.
+The DFS completion stack supplies ordering.
 
 Only internal dependency bindings can return skeletons. `FindResidentPackage`
 and ordinary residency enumeration exclude in-flight records; public package and
@@ -765,10 +768,9 @@ remain valid. Explicit load scopes also record successful dependencies of a
 failed root and can release those exact generations normally. Failed candidates
 withdraw their exact package registration and become private before releasing
 pending-load ownership. Same-path retry does not depend on physical GC, which may
-remain deferred by an enclosing operation. Resource retirement remains owned by
-the failed load, and late destruction cannot remove a replacement generation's
-registration. Cleanup still requests collection to release dead storage at the
-next permitted safe point.
+remain deferred by an enclosing operation. Marking the published package as
+garbage retires its loose resource. Late destruction cannot remove a replacement
+generation's registration. The host schedules collection of the discarded objects.
 
 Constructors, serializers and graph validators must not publish candidate
 references or perform external mutations requiring compensation. Serializers
@@ -843,14 +845,12 @@ rechecks fences after disk validation and never clears a fence.
 The private transaction records only exact package generations admitted by its
 calls, including transitive dependencies. On failure the owning tool drops
 candidate graphs, then calls `Unload`; InUse retains the records for retry.
-Transaction destruction is not abort cleanup. Reload abort may pass
-exact weak target identities to ignore those targets' saved dependency edges, which
-may differ from their edited live references. Real live references and dirty/new
-state still protect owned packages. Other packages' saved edges retain their normal
-protection, and neither transaction ownership nor the exception follows a same-path
-replacement. Independent successful dependencies of a failed ordinary request
-remain resident with their resources until normal unload or private transaction
-cleanup. This rollback protocol is not exposed by public load handles.
+A dirty or newly created tracked package defers the entire batch. Otherwise
+the collector follows current object references, including candidate pins
+and unsaved live edges. The saved dependency graph affects loading only.
+A replacement at the same path is outside the transaction. Successful reload
+publishes the new graph and leaves its dependencies to ordinary GC.
+Destroying the transaction drops its weak records without forcing collection.
 
 The caller must explicitly admit each export class's construction, serialization,
 and graph-validation callbacks and hold path admission/edit/save leases. The result is `ValuesPrepared`:
@@ -915,8 +915,7 @@ formats them.
 The returned operation remains `Pending` only while the committed old graph waits
 for participant retirement. Callers keep it alive and use `Poll` or `Wait`; only a
 successful retirement reports `Succeeded`. Prior to commit, cancellation and all
-structured failures preserve the old graph. After commit, dependency-release
-diagnostics do not masquerade as rollback because the new graph is already the
+structured failures preserve the old graph. After commit the new graph is the
 registered generation.
 
 The public Reload request contains packages, participants, budgets and cancellation.

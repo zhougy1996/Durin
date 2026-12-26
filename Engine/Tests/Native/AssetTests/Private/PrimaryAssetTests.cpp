@@ -48,7 +48,7 @@ namespace
 		auto SetUp() -> void override
 		{
 			Testing::InitializeDObjectSystemForTests();
-			ShutdownAssetRuntime(); CollectGarbage(Durin::EObjectFlags::Standalone);
+			ShutdownAssetRuntime(); CollectGarbage(Durin::EObjectFlags::NoFlags);
 			Root = Testing::CreateTestFixtureDirectory("PrimaryAssets");
 			Testing::RegisterMountPointForTests("/Primary/", Root.generic_string() + "/");
 			ASSERT_TRUE(InitializeAssetRuntime());
@@ -59,7 +59,7 @@ namespace
 		{
 			if (Manager) Manager->Shutdown();
 			Manager.Reset();
-			ShutdownAssetRuntime(); CollectGarbage(Durin::EObjectFlags::Standalone);
+			ShutdownAssetRuntime(); CollectGarbage(Durin::EObjectFlags::NoFlags);
 		}
 		auto Write(std::string_view Name, FPrimaryAssetId Primary = {}, FAssetBundleData Bundles = {},
 			std::vector<FPackagePath> Dependencies = {}) -> void

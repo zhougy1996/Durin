@@ -45,7 +45,7 @@ namespace Durin
 			InvalidPackage, PackageBudget, InvalidIdentity, UnsavedPackage, MissingFile, ObserverException, Allocation,
 			CallbackException, TextureBudget, VolumeBudget, FunctionPreparation, TexturePreparation,
 			MaterialPreparation, UnsupportedClass, ResourceRead, GraphPreparation, Replacement,
-			ResourceRevalidation, DependencyRelease,
+			ResourceRevalidation,
 		};
 
 		using Reason = EReloadDiagnosticCode;
@@ -555,13 +555,14 @@ namespace Durin
 			Options.MaximumRetainedBytes = Request.Budget.MaximumRetainedCpuBytes;
 			Options.DependencyLoadScope = &DependencyScope;
 			Options.IsCancelled = Cancelled;
+			auto ReleaseCandidates = [&] {
+				Graphs.clear();
+				(void)DependencyScope.Unload();
+			};
 			const auto Prepared = AssetPrivate::PreparePackageGraphs(Sources, Options, Graphs);
 			if (!Prepared)
 			{
-				Graphs.clear();
-				std::vector<TWeakObjectPtr<DPackage>> Ignore;
-				for (DPackage* Package : Packages) Ignore.emplace_back(Package);
-				(void)DependencyScope.Unload(Ignore);
+				ReleaseCandidates();
 				const bool bCancelled = Prepared.Status == AssetPrivate::EPackageGraphPrepareStatus::Cancelled;
 				return Finish(MakeResult(bCancelled ? Status::Cancelled : Status::Failed,
 					bCancelled ? Failure::None : MapGraphFailure(Prepared.Status),
@@ -574,10 +575,7 @@ namespace Durin
 			FPackageReloadResult RuntimeResult;
 			if (!PrepareRuntimeProducts(Graphs, Request.Budget, ClosureBytes, RuntimeResult))
 			{
-				Graphs.clear();
-				std::vector<TWeakObjectPtr<DPackage>> Ignore;
-				for (DPackage* Package : Packages) Ignore.emplace_back(Package);
-				(void)DependencyScope.Unload(Ignore);
+				ReleaseCandidates();
 				return Finish(std::move(RuntimeResult));
 			}
 
@@ -593,10 +591,7 @@ namespace Durin
 			auto ReplaceResult = Replacement->Prepare(Pairs, Participants, ReplacementBudget);
 			if (!ReplaceResult)
 			{
-				Graphs.clear();
-				std::vector<TWeakObjectPtr<DPackage>> Ignore;
-				for (DPackage* Package : Packages) Ignore.emplace_back(Package);
-				(void)DependencyScope.Unload(Ignore);
+				ReleaseCandidates();
 				return Finish(MakeResult(Status::Failed, MapReplacementFailure(ReplaceResult.error().Code),
 					Stage::PrepareReferences, {}, Reason::Replacement, {.Message = ToString(ReplaceResult.error())}));
 			}
@@ -604,10 +599,8 @@ namespace Durin
 			{
 				if (auto Revalidate = Source.Storage.Revalidate(Cancelled); !Revalidate)
 				{
-					Replacement->Abort(); Graphs.clear();
-					std::vector<TWeakObjectPtr<DPackage>> Ignore;
-					for (DPackage* Package : Packages) Ignore.emplace_back(Package);
-					(void)DependencyScope.Unload(Ignore);
+					Replacement->Abort();
+					ReleaseCandidates();
 					const bool bCancelled = Revalidate.error().Code == EPreparedPackageResourceError::Cancelled;
 					return Finish(MakeResult(bCancelled ? Status::Cancelled : Status::Failed,
 						bCancelled ? Failure::None : Failure::Stale, Stage::Revalidate, {}, Reason::ResourceRevalidation, {.Message = FormatPreparedPackageResourceError(Revalidate.error())}));
@@ -616,10 +609,8 @@ namespace Durin
 			ReplaceResult = Replacement->TryCommit();
 			if (!ReplaceResult)
 			{
-				Replacement->Abort(); Graphs.clear();
-				std::vector<TWeakObjectPtr<DPackage>> Ignore;
-				for (DPackage* Package : Packages) Ignore.emplace_back(Package);
-				(void)DependencyScope.Unload(Ignore);
+				Replacement->Abort();
+				ReleaseCandidates();
 				return Finish(MakeResult(Status::Failed, MapReplacementFailure(ReplaceResult.error().Code),
 					Stage::Commit, {}, Reason::Replacement, {.Message = ToString(ReplaceResult.error())}));
 			}
@@ -638,17 +629,6 @@ namespace Durin
 			try
 			{
 				Graphs.clear();
-				std::vector<TWeakObjectPtr<DPackage>> Ignore;
-				Ignore.reserve(Packages.size());
-				for (DPackage* Package : Packages) Ignore.emplace_back(Package);
-				const auto ReleaseResult = DependencyScope.Unload(Ignore);
-				if (!ReleaseResult)
-				{
-					// Publication is already committed. Dependency retention is safe and
-					// cannot be represented as an ordinary rollback failure.
-					State->Result.Diagnostics.push_back({.Stage = Stage::Retire,
-						.Cause = ReleaseResult.error()});
-				}
 				RefreshExternalBindings(ExternalRenderConsumers, bTextures);
 #if DURIN_WITH_EDITOR
 				FEditorSupportDelegates::RedrawAllViewports.Broadcast();

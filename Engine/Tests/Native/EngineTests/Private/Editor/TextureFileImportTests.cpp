@@ -16,6 +16,7 @@
 #include "AssetRegistry/Catalog.h"
 #include "NativeDObjectTestSupport.h"
 #include "DObject/DObjectGlobals.h"
+#include "DObject/ObjectLifecycle.h"
 #include "DObject/PackagePersistence.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageWriter.h"
@@ -632,6 +633,7 @@ TEST_F(FTextureImportQueueTests, ShutdownDrainsRetryAfterWriteFailure)
 	EXPECT_FALSE(IsAssetRegistryProjectionFenced(Path));
 	EXPECT_FALSE(Package->IsDirty());
 	EXPECT_FALSE(DPackage::HasAsyncFileWrites());
+	CollectGarbage(EObjectFlags::NoFlags);
 	EXPECT_TRUE(InitializeAssetRuntime());
 }
 

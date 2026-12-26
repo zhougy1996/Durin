@@ -81,10 +81,11 @@ and `CollectPackageExports`. The latter rechecks owner-thread/load/GC admission,
 accepts weak package-instance identities, ignores stale/null/nonresident entries,
 deduplicates candidates and returns admission, actual collected count and
 referenced candidate paths. It applies no dirty-state or transaction policy.
-Only Engine owns flag mutation, GC, package-resource retirement and soft-cache
-invalidation. AssetTools and native test support require no Engine private
-include directory. Runtime release retains its saved-dependency policy and uses
-the same private collection algorithm.
+CoreDObject determines reachability. Engine listens for the live package to be
+marked as garbage and retires its loose resource at that point. The same
+notification handles ordinary GC, explicit unload and failed new packages.
+Collection reports the fate of each requested instance without looking up or
+retiring a replacement at the same path.
 
 Unloading temporarily clears Standalone on objects in the selected packages and
 runs one collection. After reachability analysis and before purge, each reachable
@@ -93,10 +94,18 @@ An externally owned export can survive even when its siblings are collected.
 The collection can also retire unrelated, unowned runtime assets.
 
 Private Cook and reload transactions keep weak references to each newly loaded
-package generation, including dependencies. Rollback checks saved dependencies
-and can be retried. If loading fails, the loader removes new registrations before
-collection so the path can be retried. A failed attempt to restore a partial
-package preserves its prior exports.
+package generation, including dependencies. If a tracked package has unsaved
+edits, rollback defers the batch before changing flags or starting collection.
+Otherwise the transaction uses the same collection path as editor unloading.
+Live references protect objects. Saved dependency records do not pin objects
+or require exceptions for edited packages. A surviving generation can be
+retried. A failed attempt to restore a partial package preserves prior exports.
+
+Shutdown drains asset work and retires file resources before I/O services stop.
+It leaves object destruction to GC. A host switching asset domains must release
+its owners and finish collecting the previous domain before restarting. A full
+teardown can use `CollectGarbage(EObjectFlags::NoFlags)` to drop editing
+retention while honoring live references.
 
 The object keep flags and editor batch interface follow the UE 5.8 contracts in
 `CoreUObject/Public/UObject/GarbageCollection.h` and

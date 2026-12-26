@@ -27,12 +27,8 @@ namespace Durin
 		[[nodiscard]] ENGINE_API auto LoadPackageDetailed(const FPackagePath& Path)
 			-> std::expected<DPackage*, Durin::UnifiedError::FError>;
 
-		// Rejects unsaved state and restores residency for live references, returning InUse.
-		// Reload abort may ignore saved dependency edges of the specified exact live
-		// packages after dropping candidate graphs. Actual references and unsaved state
-		// still protect owned packages; a later package at the same path is not exempt.
-		ENGINE_API auto Unload(
-			std::span<const TWeakObjectPtr<DPackage>> IgnoreSavedDependencies = {}) -> std::expected<void, Durin::UnifiedError::FError>;
+		// Defer the batch if it contains unsaved edits. Reachable packages can be retried.
+		ENGINE_API auto Unload() -> std::expected<void, Durin::UnifiedError::FError>;
 
 	private:
 		std::vector<TWeakObjectPtr<DPackage>> Packages;

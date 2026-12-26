@@ -147,8 +147,9 @@ segment bytes and creates no live resource.
 Registration revalidates disk content even when the manager already holds a
 resource for the logical package. A matching path, extent and digest let the
 loader reuse the active handle without interrupting surviving exports. Failed
-validation leaves the registration intact. Rollback retires only a resource
-created by the failed load. The live handle stores no copy of the segment.
+validation leaves the registration intact. The live package owns its registration
+across partial restores. If a new package fails to load, marking it as garbage
+retires its registration. The live handle stores no copy of the segment.
 For the lifetime of surviving exports see
 [Asset Residency](../Assets/Packages/AssetResidency.md).
 
@@ -165,9 +166,10 @@ rollback follow the optional dependency load policy described in
 A read is admitted only while the resource is Active and its checked range is
 inside the validated extent. Retirement enters Retiring, rejects new requests,
 requests cancellation for admitted work, waits for one terminal result per
-request, then becomes Retired. Package unload retires the resource before
-withdrawing object publication; Engine shutdown retires all resources before
-filesystem and task services stop.
+request, then becomes Retired. A package that survives unload keeps its resource.
+Engine shutdown drains all remaining registrations before filesystem and task
+services stop. Holding a package reference across shutdown preserves the object
+but cannot reopen a retired file resource.
 
 `RegisterLoosePackage` returns an expected `FPackageResourceHandle` or a registration
 error containing a stable domain code and owned diagnostic text. Generation validation

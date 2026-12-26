@@ -406,7 +406,7 @@ TEST(FStaticMeshStartupVulkanTests,
 		AuthoredPath,
 		Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
 	Durin::ShutdownAssetRuntime();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 
 	const std::array CookedMounts{
 		Durin::FMountPoint{
@@ -544,7 +544,7 @@ TEST(FStaticMeshStartupVulkanTests,
 	SceneOwner.Reset();
 	Rendering.reset();
 	Durin::ShutdownAssetRuntime();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 	Durin::Testing::RemoveTestWorkDirectory(Root);
 	ASSERT_TRUE(Durin::InitializeAssetRuntime());
 }

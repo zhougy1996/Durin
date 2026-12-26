@@ -12,7 +12,7 @@
 namespace Durin
 {
 	struct FAsyncPackageInput;
-	// Owns incomplete load components and coordinates completed package residency.
+	// Owns incomplete load components until publication or rollback.
 	class FAssetLoadService
 	{
 	public:
@@ -32,9 +32,6 @@ namespace Durin
 			DObject* Cached) -> DObject*;
 		auto FindResidentObject(const FObjectPathResolveResult& Resolution) const -> DObject*;
 		auto FindResidentPackage(const FPackagePath& Path) const -> DPackage*;
-		auto ReleasePackages(std::span<const TWeakObjectPtr<DPackage>> Packages,
-			std::span<const TWeakObjectPtr<DPackage>> IgnoreSavedDependencies = {}) -> std::expected<void, Durin::UnifiedError::FError>;
-
 		auto IsPackageLoading(const FPackagePath& Path) const -> bool
 		{
 			return PendingLoads.contains(Path);
@@ -43,13 +40,6 @@ namespace Durin
 		auto IsIdle() const -> bool
 		{
 			return LoadDepth == 0 && PendingLoads.empty();
-		}
-		auto Reset() -> void
-		{
-			PendingLoads.clear();
-			CompletionStack.clear();
-			NextLoadIndex = 0;
-			LoadDepth = 0;
 		}
 
 	private:
@@ -66,7 +56,6 @@ namespace Durin
 			ELoadPhase Phase = ELoadPhase::Constructing;
 			uint64 Index = 0;
 			uint64 LowLink = 0;
-			bool bOwnResource = false;
 			std::function<std::expected<void, Durin::UnifiedError::FError>()> Validate;
 			std::function<void()> PostLoad;
 		};

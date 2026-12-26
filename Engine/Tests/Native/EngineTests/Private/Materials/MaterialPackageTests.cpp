@@ -647,7 +647,7 @@ TEST(FMaterialPackageTests, AuthoredGraphVersionsLoadAfterRestartAndFunctionsDup
 	Material = nullptr;
 	Function = nullptr;
 	ShutdownAssetRuntime();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
+	CollectGarbage(Durin::EObjectFlags::NoFlags);
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	for (const auto& Path : {MaterialPath, FunctionPath})
@@ -732,7 +732,7 @@ TEST(FMaterialPackageTests, AuthoredGraphVersionsLoadAfterRestartAndFunctionsDup
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	}
 	ShutdownAssetRuntime();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
+	CollectGarbage(Durin::EObjectFlags::NoFlags);
 	ASSERT_TRUE(InitializeAssetRuntime());
 }
 

@@ -1508,7 +1508,7 @@ namespace
 		(void)Initialized;
 
 		Durin::ShutdownAssetRuntime();
-		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+		Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 		const std::filesystem::path Root =
 			Durin::Testing::GetTestWorkDirectory() / "Assets";
 		Durin::Testing::RemoveTestWorkDirectory(Root);
@@ -1532,8 +1532,8 @@ namespace
 	auto RestartAssetRuntimeForTests() -> void
 	{
 		Durin::ShutdownAssetRuntime();
-		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		Durin::InitializeAssetRuntime();
+		Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
+		ASSERT_TRUE(Durin::InitializeAssetRuntime());
 	}
 
 	auto WriteTestBytes(const std::filesystem::path& Path, Durin::FByteView Bytes) -> void
@@ -1723,7 +1723,7 @@ namespace
 			GPackageConstructorLoadProbe = {};
 			GAuthoredPostLoadProbe = {};
 			Durin::ShutdownAssetRuntime();
-			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+			Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 		}
 		auto SaveAsset(std::string_view Name) -> Durin::FPackagePath
 		{
@@ -4794,8 +4794,8 @@ TEST_F(FPackageAssetTests, PreparedGraphsLoadScopeRetainsOnlyAttemptDependencies
 		EXPECT_TRUE(Graphs.empty());
 		EXPECT_NE(FindResidentPackage(DependencyPath), nullptr);
 		EXPECT_NE(GetPackageResourceManager().FindPackage(BulkPath.ToString()), nullptr);
-		EXPECT_FALSE(Scope.Unload()); // saved root edges still protect the loaded closure
-		ASSERT_TRUE(Scope.Unload(Targets));
+		// The saved roots still name the dependency. Their edited objects no longer reference it.
+		ASSERT_TRUE(Scope.Unload());
 		EXPECT_EQ(FindResidentPackage(DependencyPath), nullptr);
 		EXPECT_EQ(FindResidentPackage(BulkPath), nullptr);
 		EXPECT_FALSE(GetPackageResourceManager().FindPackage(BulkPath.ToString()));
@@ -4808,17 +4808,17 @@ TEST_F(FPackageAssetTests, PreparedGraphsLoadScopeRetainsOnlyAttemptDependencies
 	Dependency = static_cast<DPackageAssetForTest*>(FindResidentPackage(DependencyPath)->GetTopLevelAssets()[0]);
 	const auto* Candidate = static_cast<DPackageAssetForTest*>(Graphs[0].GetPackage()->GetTopLevelAssets()[0]);
 	EXPECT_EQ(Candidate->ExternalReference.Get(), Dependency);
-	EXPECT_FALSE(Scope.Unload(Targets)); // candidate pins still own the dependency
+	EXPECT_FALSE(Scope.Unload()); // candidate pins still own the dependency
 	Graphs.clear();
 	Live[0]->ExternalReference = Dependency;
-	EXPECT_FALSE(Scope.Unload(Targets)); // real live edge always protects it
+	EXPECT_FALSE(Scope.Unload()); // real live edge always protects it
 	Live[0]->ExternalReference = nullptr;
 	TStrongObjectPtr<DObject> EditOwner(Dependency);
 	Dependency->GetPackage()->MarkDirty();
-	EXPECT_FALSE(Scope.Unload(Targets));
+	EXPECT_FALSE(Scope.Unload());
 	Dependency->GetPackage()->ClearDirty();
 	EditOwner.Reset();
-	ASSERT_TRUE(Scope.Unload(Targets));
+	ASSERT_TRUE(Scope.Unload());
 	EXPECT_EQ(FindResidentPackage(DependencyPath), nullptr);
 	EXPECT_EQ(FindResidentPackage(BulkPath), nullptr);
 	EXPECT_FALSE(GetPackageResourceManager().FindPackage(BulkPath.ToString()));
@@ -4925,59 +4925,6 @@ TEST_F(FPackageAssetTests, ExplicitLoadScopeNeverClaimsPublishedReplacementWhile
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_FALSE(WeakPrevious.IsValid());
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
-}
-
-TEST_F(FPackageAssetTests, ExplicitLoadScopeSavedDependencyExceptionDoesNotFollowReloadedOwner)
-{
-	using namespace Durin;
-	InitializeAssetTests();
-	FPackagePath OwnerPath, DependencyPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ScopeExceptionOwner", OwnerPath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ScopeExceptionDependency", DependencyPath));
-	DPackageAssetForTest* Owner = nullptr;
-	DObject* Dependency = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OwnerPath, Owner));
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(DependencyPath, Dependency));
-	Owner->ExternalReference = Dependency;
-	ASSERT_TRUE(SavePackage(Dependency->GetPackage()));
-	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OwnerPath));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(DependencyPath));
-	FPackageLoadTransaction Scope;
-	DPackage* Loaded = nullptr;
-	{
-		auto LoadedValue = Scope.LoadPackageDetailed(DependencyPath);
-		Loaded = LoadedValue.value_or(nullptr);
-		ASSERT_TRUE(LoadedValue);
-	}
-	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadPackage(OwnerPath, &LoadedValueError);
-		Loaded = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
-	TStrongObjectPtr<DPackage> DependencyOwner(FindResidentPackage(DependencyPath));
-	const TWeakObjectPtr<DPackage> PreviousOwner(Loaded);
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OwnerPath));
-	ASSERT_FALSE(PreviousOwner.IsValid());
-	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadPackage(OwnerPath, &LoadedValueError);
-		Loaded = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
-	Owner = static_cast<DPackageAssetForTest*>(Loaded->GetTopLevelAssets()[0]);
-	TStrongObjectPtr<DPackageAssetForTest> OwnerRoot(Owner);
-	Owner->ExternalReference = nullptr;
-	EXPECT_FALSE(Scope.Unload(std::span{&PreviousOwner, 1}));
-	EXPECT_NE(FindResidentPackage(DependencyPath), nullptr);
-	const TWeakObjectPtr<DPackage> CurrentOwner(Loaded);
-	DependencyOwner.Reset();
-	ASSERT_TRUE(Scope.Unload(std::span{&CurrentOwner, 1}));
-	EXPECT_EQ(FindResidentPackage(DependencyPath), nullptr);
-	OwnerRoot.Reset();
-	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(OwnerPath));
-	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(DependencyPath));
 }
 
 TEST_F(FPackageAssetTests, ScheduledResidencyReleasePreservesSharedDependencyUntilLastUserCloses)
@@ -5129,7 +5076,10 @@ TEST_F(FPackageAssetTests, ExplicitLoadScopeRetainsIndependentDependenciesUntilR
 		ASSERT_TRUE(LoadedValue);
 	}
 	ASSERT_NE(Retained, nullptr);
+	const auto Resource = GetPackageResourceManager().FindPackage(BulkPath.ToString());
+	ASSERT_TRUE(Resource);
 	EXPECT_TRUE(Scope.Unload());
+	EXPECT_TRUE(Resource->IsRetired());
 	EXPECT_EQ(FindResidentPackage(BulkPath), nullptr);
 	EXPECT_FALSE(GetPackageResourceManager().FindPackage(BulkPath.ToString()));
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(RootPath));
@@ -7859,73 +7809,49 @@ TEST_F(FPackageAssetTests, StorageInventoryMatchesInlineAndAlignedResourceBacked
 	EXPECT_EQ(End, Header->BulkSegmentExtent);
 }
 
-TEST_F(FPackageAssetTests, LoadBindsValidatedBulkBeforeConstructingObjects)
+TEST_F(FAsyncAssetLoadTests, FailedLoadsRetireBulkOnlyForTheFailedGeneration)
 {
 	using namespace Durin;
-	using namespace Durin::AssetPrivate;
-	InitializeAssetTests();
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LoadBulkBinding", Path));
 	DBulkPackageAssetForTest* Asset = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
-	struct FCleanup
-	{
-		DPackage* Package;
-		~FCleanup() { MarkObjectHierarchyAsGarbage(Package); CollectGarbage(Durin::EObjectFlags::Standalone); }
-	} Cleanup{Asset->GetPackage()};
-	for (const size_t Size : {size_t{EditorBulkDataExternalThreshold - 1}, size_t{EditorBulkDataExternalThreshold},
-		size_t{EditorBulkDataExternalThreshold + 1}})
-	{
-		const FByteBuffer Payload(Size, std::byte{0x6b});
-		ASSERT_TRUE(Asset->Payload.UpdatePayload(Payload));
-		FAssetPackageEncodedClosure Encoded;
-		const auto Written = EncodeTestPackage(Asset->GetPackage(), Encoded, Durin::EPackageSaveMode::Complete);
-		ASSERT_TRUE(Written) << Written.Message;
-		EXPECT_EQ(Encoded.BulkBytes.empty(), Size <= EditorBulkDataExternalThreshold);
-		FAssetPackageReadContext Context{.PackageBytes = Encoded.PackageBytes, .PackagePath = Path,
-			.PhysicalBulkBytes = Encoded.BulkBytes.size(), .bResourceBackedBulk = true};
-		ObjectPackage::FLinkerTables Tables;
-		ASSERT_TRUE(ObjectPackage::ReadPackageMetadata(Encoded.PackageBytes, Encoded.BulkBytes.size(), Path, Tables));
-		const auto* Tag = Testing::FindTestTag(Tables, "Payload");
-		ASSERT_NE(Tag, nullptr);
-		const auto Header = FAssetPackageHeader::FromMetadata(std::move(Tables.Metadata));
-		uint32 Bindings = 0;
-		Context.BindBulkResource = [&](const FPackageBulkSegmentSummary& Summary,
-			std::span<const FPackageBulkDataEntry> Entries,
-			FPackageResourceHandle& Resource) -> std::expected<void, Durin::UnifiedError::FError> {
-			++Bindings;
-			EXPECT_EQ(Summary.Extent, Header.BulkSegmentExtent);
-			EXPECT_EQ(Summary.Digest, Header.BulkSegmentDigest);
-			EXPECT_EQ(Entries.size(), 1u);
-			if (Entries.size() != 1) return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "Missing bulk entry."});
-			const auto& Entry = Entries.front();
-			EXPECT_EQ(Entry.FieldIndex, 1u);
-			EXPECT_EQ(Entry.Placement, Encoded.BulkBytes.empty()
-				? EPackageBulkDataPlacement::Inline : EPackageBulkDataPlacement::External);
-			EXPECT_EQ(Entry.LogicalSize, Payload.size());
-			EXPECT_EQ(Entry.StoredSize, Payload.size());
-			EXPECT_EQ(Entry.SegmentOffset, 0u);
-			EXPECT_EQ(Entry.Alignment, Tag->Value.BulkAlignment);
-			EXPECT_EQ(Entry.ContentId, FXxHash128::HashBuffer(Payload));
-			Resource = GetPackageResourceManager().FindPackage(Path.ToString());
-			if (Resource) return {};
-			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::StaleData, "Bulk resource is not registered."});
-		};
-		uint32 Skeletons = 0;
-		auto OnSkeleton = [&](DPackage*) -> std::expected<void, Durin::UnifiedError::FError> { ++Skeletons; return {}; };
-		DPackage* Loaded = nullptr;
-		const auto Result = TaggedPackage::Load(Context, Loaded, OnSkeleton, {});
-		ASSERT_FALSE(Result);
-		EXPECT_TRUE(Result.error().Is(AssetLoadErrors::StaleData));
-		EXPECT_EQ(Bindings, 1u);
-		EXPECT_EQ(Skeletons, 0u);
-		EXPECT_EQ(Loaded, nullptr);
-		// Corrupt package bytes must fail before exposing any entries to the binder.
-		Encoded.PackageBytes.back() ^= std::byte{1};
-		EXPECT_FALSE(TaggedPackage::Load(Context, Loaded, OnSkeleton, {}));
-		EXPECT_EQ(Bindings, 1u);
-		EXPECT_EQ(Skeletons, 0u);
-	}
+	ASSERT_TRUE(NewObject<DPackageAssetForTest>(Asset->GetPackage(), "Sibling", EObjectFlags::Public));
+	FByteBuffer Payload(EditorBulkDataExternalThreshold + 1, std::byte{0x6b});
+	ASSERT_TRUE(Asset->Payload.UpdatePayload(Payload));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+	std::filesystem::path File = FindPackageExact(Path)->PhysicalPath;
+	File.replace_extension(".dbulk");
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	Payload.back() ^= std::byte{1};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Payload, File));
+	std::optional<UnifiedError::FError> Failure;
+	EXPECT_EQ(LoadPackage(Path, &Failure), nullptr);
+	ASSERT_TRUE(Failure);
+	EXPECT_TRUE(Failure->Is(PackageReadErrors::CorruptFile));
+	EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
+	EXPECT_FALSE(GetPackageResourceManager().FindPackage(Path.ToString()));
+
+	Payload.back() ^= std::byte{1};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Payload, File));
+	FPackageResourceHandle FailedResource;
+	GPackagePostLoadProbe = [&] {
+		FailedResource = GetPackageResourceManager().FindPackage(Path.ToString());
+		throw std::runtime_error("PostLoad failure after bulk registration");
+	};
+	EXPECT_FALSE(LoadPackage(Path, &Failure));
+	GPackagePostLoadProbe = {};
+	ASSERT_TRUE(FailedResource);
+	EXPECT_TRUE(FailedResource->IsRetired());
+	EXPECT_FALSE(IsGarbageCollectionRequested());
+	EXPECT_FALSE(GetPackageResourceManager().FindPackage(Path.ToString()));
+	ASSERT_TRUE(LoadPackage(Path));
+	TStrongObjectPtr<DPackage> Replacement(FindResidentPackage(Path));
+	const auto Current = GetPackageResourceManager().FindPackage(Path.ToString());
+	ASSERT_TRUE(Current);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_FALSE(Current->IsRetired());
+	EXPECT_EQ(GetPackageResourceManager().FindPackage(Path.ToString()), Current);
 }
 
 TEST_F(FPackageAssetTests, HeaderReaderRejectsMalformedAndUnboundedDeclarations)
@@ -8363,7 +8289,7 @@ TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 		Durin::EPackageBulkStorageKind::External);
 
 	Durin::ShutdownAssetRuntime();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 	auto RuntimeMountDefinitions = MountDefinitions;
 	RuntimeMountDefinitions.front().Root = CookRoot / "Content/Game";
 	Durin::Testing::FScopedMountRegistryFixture RuntimeMounts(RuntimeMountDefinitions);
@@ -8394,7 +8320,7 @@ TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 	LoadedBytesLease->Reset();
 	EXPECT_EQ(Loaded->CookedBulk.GetState(), Durin::EBulkDataState::Resident);
 	Durin::ShutdownAssetRuntime();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 
 	Segment.front() ^= std::byte{1};
 	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(Segment, SegmentPath));
@@ -8420,7 +8346,7 @@ TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 	EXPECT_EQ(Loaded, nullptr);
 	EXPECT_EQ(Durin::GetPackageResourceManager().FindPackage(Path.ToString()), nullptr);
 	Durin::ShutdownAssetRuntime();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 	ASSERT_TRUE(Durin::InitializeAssetRuntime());
 }
 
@@ -8463,7 +8389,7 @@ TEST_F(FPackageAssetTests, CookedInlineOnlyProjectionLoadsWithoutBulkCompanion)
 	EXPECT_EQ(Manifest.Entries.back().Kind, Durin::ECookManifestEntryKind::CookedPackage);
 
 	Durin::ShutdownAssetRuntime();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 	auto RuntimeMountDefinitions = MountDefinitions;
 	RuntimeMountDefinitions.front().Root = CookRoot / "Content/Game";
 	Durin::Testing::FScopedMountRegistryFixture RuntimeMounts(RuntimeMountDefinitions);
@@ -8490,7 +8416,7 @@ TEST_F(FPackageAssetTests, CookedInlineOnlyProjectionLoadsWithoutBulkCompanion)
 	LoadedBytesLease->Reset();
 	EXPECT_EQ(Durin::GetPackageResourceManager().FindPackage(Path.ToString()), nullptr);
 	Durin::ShutdownAssetRuntime();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 	ASSERT_TRUE(Durin::InitializeAssetRuntime());
 }
 #endif
@@ -10204,6 +10130,8 @@ TEST_F(FPackageAssetTests, RenameRepairsLoadedAndUnloadedSoftAuthoredPaths)
 		ASSERT_EQ(Snapshot->Edges.size(), 4u);
 		for (const auto& Edge : Snapshot->Edges) EXPECT_EQ(Edge.TargetPath.GetPackagePath(), NewPath);
 	}
+	OwnerRoot.Reset();
+	TargetRoot.Reset();
 	RestartAssetRuntimeForTests();
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(UnloadedOwnerPath), (std::vector<Durin::FPackagePath>{NewPath}));

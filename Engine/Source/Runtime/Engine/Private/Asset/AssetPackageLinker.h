@@ -27,6 +27,7 @@ namespace Durin::AssetPrivate
 		bool bCooked = false;
 		FArchiveTarget Target;
 		FPackageResourceHandle BulkResource;
+		std::string_view LooseBulkPath;
 		std::optional<FAssetPackageDependencyLoadPolicy> DependencyLoadPolicy;
 		// Keep capture objects out of public package/object lookup. Requires a closed load policy.
 		bool bPrivateGraph = false;

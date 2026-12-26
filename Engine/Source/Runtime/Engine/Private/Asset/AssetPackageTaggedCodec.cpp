@@ -324,14 +324,6 @@ namespace Durin::AssetPrivate::TaggedPackage
 				return Result;
 			}
 		}
-		FPackageResourceHandle BulkResource = Context.BulkResource;
-		if (Context.BindBulkResource)
-		{
-			FScopedObjectLoadPhase BulkPhase(Context.PackagePath, EObjectLoadPhase::InspectBulk);
-			const auto Entries = CollectBulkEntries(Linker);
-			if (auto Result = Context.BindBulkResource(
-				{Linker.Metadata.Summary.BulkDataSize, Linker.Metadata.Summary.BulkDataHash}, Entries, BulkResource); !Result) return Result;
-		}
 		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.ApplyPackage");
 		FScopedObjectLoadPhase Phase(Context.PackagePath, EObjectLoadPhase::LinkerLoad);
 		return ApplyLivePackageLinker(std::move(Linker), Context.PackagePath, OutPackage,
@@ -343,7 +335,9 @@ namespace Durin::AssetPrivate::TaggedPackage
 				.Target = Context.bCooked
 					? CookedArchiveTarget(GetAssetRuntimeConfiguration())
 					: FArchiveTarget{},
-				.BulkResource = std::move(BulkResource),
+				.BulkResource = Context.BulkResource,
+				.LooseBulkPath = Context.bResourceBackedBulk && Context.PhysicalBulkBytes && !Context.BulkResource
+					&& !Context.bPrivateGraph ? Context.PhysicalPath : std::string_view{},
 				.DependencyLoadPolicy = Context.DependencyLoadPolicy,
 				.bPrivateGraph = Context.bPrivateGraph,
 				.ExistingPackage = Context.ExistingPackage,

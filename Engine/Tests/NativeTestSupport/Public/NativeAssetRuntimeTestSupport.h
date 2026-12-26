@@ -73,7 +73,7 @@ namespace Durin::Testing
 			std::string_view Mount = {}) -> ::testing::AssertionResult
 		{
 			ShutdownAssetRuntime();
-			CollectGarbage(Durin::EObjectFlags::Standalone);
+			CollectGarbage(Durin::EObjectFlags::NoFlags);
 			CookedMounts.reset();
 			if (!Mount.empty())
 			{

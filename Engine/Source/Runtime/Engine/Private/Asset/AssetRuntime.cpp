@@ -4,7 +4,6 @@
 #include "Asset/Load.h"
 #include "DObject/PackagePersistence.h"
 #include "PackageLoadTransaction.h"
-#include "Asset/PackageCollection.h"
 #include "DObject/SoftObjectPathServices.h"
 #include "Asset/RegistryOperations.h"
 #include "AssetRuntimeStateInternal.h"
@@ -30,7 +29,6 @@
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/ObjectLifecycle.h"
-#include "DObject/Internal/GarbageCollection.h"
 #include "DObject/Package.h"
 #include "Misc/FileHelper.h"
 
@@ -134,15 +132,6 @@ namespace Durin
 			}
 			return Error(Durin::PackageReadErrors::CorruptFile, "Object resolution returned an unknown state.");
 		}
-
-		auto GetResidentAssetPackages() -> std::vector<DPackage*>
-		{
-			std::vector<DPackage*> Packages;
-			for (auto* Package : GDObjectArray.GetObjectsOfClass<DPackage>(EObjectQueryScope::LiveOnly))
-				if (Package->IsAssetPackage() && Durin::FindResidentPackage(Package->GetPackagePathIdentity()) == Package)
-					Packages.push_back(Package);
-			return Packages;
-		}
 	}
 
 	auto FPackageLoadTransaction::LoadPackageDetailed(const FPackagePath& Path)
@@ -154,16 +143,6 @@ namespace Durin
 			return Error(AssetLoadErrors::InUse, "A load scope requires a top-level load invocation.");
 		TGuardValue Owner(GOwnedLoadPackages, &Packages);
 		return Loader.LoadPackageDetailed(Path);
-	}
-
-	auto FPackageLoadTransaction::Unload(
-		std::span<const TWeakObjectPtr<DPackage>> IgnoreSavedDependencies) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		CheckSoftObjectThread();
-		const auto Result = FAssetRuntimeState::Get().GetLoadService().ReleasePackages(
-			Packages, IgnoreSavedDependencies);
-		std::erase_if(Packages, [](const auto& Package) { return !Package.IsValid(); });
-		return Result;
 	}
 
 	FScopedAssetLoadAudit::FScopedAssetLoadAudit(FAssetLoadAudit& Output)
@@ -202,10 +181,10 @@ namespace Durin
 	FAssetRuntimeState::FAssetRuntimeState()
 		: Loader(RuntimeConfiguration)
 		, Mutations(Loader, RuntimeConfiguration)
-		, PackageRetirement([](DObject& Object) {
+		, PackageRetirement([this](DObject& Object) {
 			// Retirement follows actual graph teardown, not release of a user's references.
 			auto* Package = Cast<DPackage>(&Object);
-			if (!Package || !Package->IsGarbage() || !Package->IsAssetPackage()
+			if (State == EState::Stopped || !Package || !Package->IsGarbage() || !Package->IsAssetPackage()
 				|| Package->IsGraphPrivate() || FindPackage(Package->GetPackagePath()) != Package) return;
 			GetPackageResourceManager().RetirePackage(Package->GetPackagePath());
 			Durin::Private::InvalidateSoftObjectCaches();
@@ -319,11 +298,11 @@ namespace Durin
 		{
 			std::function<void()> Cleanup;
 			~FDiscardScope() { Cleanup(); }
-		} CandidateScope{[&] { if (!bCompleted) { DiscardIncomplete(Record->Index); PendingLoads.erase(Path); } }};
+		} CandidateScope{[&] { if (!bCompleted) DiscardIncomplete(Record->Index); }};
 		try
 		{
-			PendingLoads.emplace(Path, Record);
 			CompletionStack.push_back(Record);
+			PendingLoads.emplace(Path, Record);
 			if (auto Load = LoadPackageInternal(*Record, PhysicalPath); !Load)
 				return std::unexpected(std::move(Load.error()));
 			if (Record->LowLink == Record->Index)
@@ -445,7 +424,6 @@ namespace Durin
 		}
 		for (const auto& Member : Group)
 		{
-			Member->bOwnResource = false;
 			PendingLoads.erase(Member->Path);
 			CompletionStack.pop_back();
 		}
@@ -477,19 +455,9 @@ namespace Durin
 			}
 		while (!CompletionStack.empty() && CompletionStack.back()->Index >= FirstIndex)
 		{
-			auto Record = std::move(CompletionStack.back());
+			PendingLoads.erase(CompletionStack.back()->Path);
 			CompletionStack.pop_back();
-			PendingLoads.erase(Record->Path);
-			if (Record->bOwnResource)
-			{
-				Record->bOwnResource = false;
-				try { GetPackageResourceManager().RetirePackage(Record->Path.ToString()); }
-				catch (...) { /* Do not mask the original load failure. */ }
-			}
-			Record->Package.Reset();
 		}
-		try { RequestGarbageCollection(); }
-		catch (...) { /* Object retirement must not replace the original failure. */ }
 	}
 
 	auto FAssetLoadService::LoadPackageInternal(FPendingLoad& Record, std::string_view PhysicalPath)
@@ -553,28 +521,6 @@ namespace Durin
 		{
 			ReadContext.ExistingPackage = Record.bRestoring ? Record.Package.Get() : nullptr;
 			ReadContext.ExistingObjects = Record.bRestoring ? &Record.ExistingObjects : nullptr;
-			if (PhysicalBulkBytes != 0)
-			{
-				ReadContext.BindBulkResource = [&](const FPackageBulkSegmentSummary& Summary,
-					std::span<const FPackageBulkDataEntry> Entries,
-					FPackageResourceHandle& OutResource) -> std::expected<void, Durin::UnifiedError::FError> {
-					auto& Manager = GetPackageResourceManager();
-					const auto Id = Path.ToString();
-					const auto Existing = Record.bRestoring ? Manager.FindPackage(Id) : nullptr;
-					auto Registration = Manager.RegisterLoosePackage(Id, std::filesystem::path(PhysicalPath), Summary, Entries);
-					if (!Registration)
-					{
-						const auto& Failure = Registration.error();
-						if (Record.bRestoring && Failure.Code == EPackageResourceRegistrationError::InvalidGeneration)
-							return Error(AssetLoadErrors::StaleData, "Bulk companion changed. Reload the full package.");
-						return Error(Failure.Code == EPackageResourceRegistrationError::ShuttingDown
-							? AssetLoadErrors::ShuttingDown : PackageReadErrors::CorruptFile, FormatPackageResourceRegistrationError(Failure));
-					}
-					Record.bOwnResource = *Registration != Existing;
-					OutResource = std::move(*Registration);
-					return {};
-				};
-			}
 			ReadContext.DependencyLoadPolicy = AssetPrivate::FAssetPackageDependencyLoadPolicy{
 				.ResolvePackage = [this, &Record](const FPackagePath& Dependency, DPackage*& Out) {
 					return ResolveDependencyPackage(Record, Dependency, Out);
@@ -608,123 +554,6 @@ namespace Durin
 		DPackage* Package = FindPackage(Path.GetView());
 		return Package && !Package->IsGarbage() && Package->IsAssetPackage()
 			? Package : nullptr;
-	}
-
-	namespace
-	{
-		// Weak identities restore editing flags only on survivors of this collection.
-		auto GatherStandaloneObjects(DPackage* Package, std::vector<TWeakObjectPtr<DObject>>& Cleared) -> void
-		{
-			for (auto* Object : GDObjectArray.GetObjectHierarchy(Package, EObjectQueryScope::IncludeUnpublished))
-				if (Object->HasAnyObjectFlags(EObjectFlags::Standalone)) Cleared.emplace_back(Object);
-		}
-
-	}
-
-	static auto CollectPackageExportsByPath(const std::unordered_set<FPackagePath>& Candidates) -> size_t
-	{
-		if (Candidates.empty()) return 0;
-		std::vector<TWeakObjectPtr<DObject>> Cleared;
-		for (const auto& Path : Candidates) GatherStandaloneObjects(FindResidentPackage(Path), Cleared);
-		for (const auto& Weak : Cleared) Weak.Get()->ClearFlags(EObjectFlags::Standalone);
-		Durin::Private::CollectGarbageWithPostReachability(EObjectFlags::Standalone, true, [&] {
-			for (const auto& Weak : Cleared)
-				if (auto* Object = Weak.Get(); Object && Object->HasAnyInternalFlags(EObjectInternalFlags::Reachable))
-					Object->SetFlags(EObjectFlags::Standalone);
-		});
-		size_t Count = 0;
-		for (const auto& Path : Candidates)
-			if (!FindResidentPackage(Path))
-			{
-				GetPackageResourceManager().RetirePackage(Path.ToString());
-				++Count;
-			}
-		if (Count) Durin::Private::InvalidateSoftObjectCaches();
-		return Count;
-	}
-
-	auto CheckPackageCollectionAllowed() -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (!FAssetLiveLoadGuard::Check())
-			return std::unexpected(FAssetLiveLoadGuard::RejectionError("UnloadPackages"));
-		if (IsGarbageCollecting())
-			return Error(Durin::AssetLoadErrors::InUse, "Cannot unload packages during garbage collection.");
-		if (!FAssetRuntimeState::Get().GetLoadService().IsIdle())
-			return Error(Durin::AssetLoadErrors::InUse, "A package load is still in progress.");
-		return {};
-	}
-
-	auto CollectPackageExports(std::span<const TWeakObjectPtr<DPackage>> Packages) -> FPackageCollectionResult
-	{
-		FPackageCollectionResult Result;
-		Result.Admission = CheckPackageCollectionAllowed();
-		if (!Result.Admission) return Result;
-		std::unordered_set<FPackagePath> Candidates;
-		for (const auto& Weak : Packages)
-			if (auto* Package = Weak.Get(); Package && Package->IsAssetPackage()
-				&& FindResidentPackage(Package->GetPackagePathIdentity()) == Package)
-				Candidates.insert(Package->GetPackagePathIdentity());
-		Result.CollectedCount = CollectPackageExportsByPath(Candidates);
-		for (const auto& Path : Candidates)
-			if (FindResidentPackage(Path)) Result.ReferencedPackages.push_back(Path);
-		return Result;
-	}
-
-	auto FAssetLoadService::ReleasePackages(
-		std::span<const TWeakObjectPtr<DPackage>> Packages,
-		std::span<const TWeakObjectPtr<DPackage>> IgnoreSavedDependencies) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		if (auto Result = CheckPackageCollectionAllowed(); !Result) return Result;
-		std::unordered_set<FPackagePath> Candidates;
-		bool bInUse = false;
-		for (const auto& Handle : Packages)
-		{
-			DPackage* Package = Handle.Get();
-			if (!Package || FindResidentPackage(Package->GetPackagePathIdentity()) != Package) continue;
-			if (Package->IsNewlyCreated() || Package->IsDirty())
-			{
-				bInUse = true;
-				continue;
-			}
-			Candidates.insert(Package->GetPackagePathIdentity());
-		}
-		// Keep the disk dependency closure of every package outside the release set,
-		// including dirty/new packages. Internal cycles can be collected as one batch.
-		bool bChanged = true;
-		while (bChanged)
-		{
-			bChanged = false;
-			for (DPackage* Package : GetResidentAssetPackages())
-			{
-				const FPackagePath& Path = Package->GetPackagePathIdentity();
-				if (Candidates.contains(Path)) continue;
-				if (std::ranges::any_of(IgnoreSavedDependencies,
-					[&](const auto& Handle) { return Handle.Get() == Package; })) continue;
-				const FPackageCatalogEntry Data = FindPackageExact(Path);
-				if (!Data) continue;
-				for (const FPackagePath& Dependency : Data->Dependencies)
-				{
-					const FPackagePathResolveResult Resolution = Durin::ResolvePackagePathForOperation(Dependency);
-					if (Resolution && Candidates.erase(Resolution.FinalPath))
-					{
-						bChanged = true;
-						bInUse = true;
-					}
-				}
-			}
-		}
-		std::vector<TStrongObjectPtr<DObject>> Skipped;
-		for (const auto& Handle : Packages)
-		{
-			DPackage* Package = Handle.Get();
-			if (!Package || Candidates.contains(Package->GetPackagePathIdentity())) continue;
-			Skipped.emplace_back(Package);
-			for (DObject* Asset : Package->GetTopLevelAssets()) Skipped.emplace_back(Asset);
-		}
-		if (CollectPackageExportsByPath(Candidates) != Candidates.size()) bInUse = true;
-		if (bInUse) return Error(AssetLoadErrors::InUse, "Packages remain referenced or have unsaved state.");
-		return {};
 	}
 
 	auto FAssetRuntimeState::TrackCookedTextureLoad(const std::shared_ptr<FPackageResourceRequest>& Request,
@@ -761,13 +590,7 @@ namespace Durin
 		SetAssetQueryPublicationEnabled(false);
 		FlushAssetRegistryCaches();
 		GetPackageResourceManager().RetireAllPackages();
-		std::vector<DPackage*> Packages = GetResidentAssetPackages();
-		Loader.Reset();
 		CookedPackageIndex.Store(nullptr);
-		for (DPackage* Package : Packages)
-		{
-			MarkObjectHierarchyAsGarbage(Package);
-		}
 		State = EState::Stopped;
 		Durin::Private::InvalidateSoftObjectCaches();
 	}
@@ -804,7 +627,7 @@ namespace Durin
 		if (State == EState::Stopping)
 			return Error(AssetLoadErrors::InUse, "Asset shutdown must complete before initialization.");
 		// First initialization must not touch reflected types before InitializeDObjectClasses.
-		if (!Loader.IsIdle() || (State == EState::Stopped && !GetResidentAssetPackages().empty()))
+		if (!Loader.IsIdle() || (State == EState::Stopped && !GetLiveAssetPackages().empty()))
 			return Error(AssetLoadErrors::InUse, "Asset loading or resident package cleanup is incomplete.");
 		std::shared_ptr<const AssetPrivate::FCookedPackageIndex> PackageIndex;
 		if (Configuration.IsCooked())

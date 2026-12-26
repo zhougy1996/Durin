@@ -245,7 +245,9 @@ The public lifecycle operations are:
 
 `MarkAsGarbage()` sets the garbage state, updates the garbage count, withdraws visible exports and notifies invalidation observers. It does not invoke lifecycle callbacks, unregister the object, alter the Outer index, run a destructor, or release memory. The object therefore remains discoverable through registry APIs that explicitly include garbage, and `GDObjectArray.Resolve(Key)` can inspect the allocation until slot detachment. Detachment invalidates the slot generation so an old key cannot resolve to a later object that reuses the slot.
 
-There is no public immediate-destruction API. Systems that retire an independent object remove it from their own active data structures and call `MarkAsGarbage()`. Systems whose lifecycle contract owns a complete structural tree use `MarkObjectHierarchyAsGarbage()` instead of relying on sweep to infer descendants. Package failure rollback and deletion, transient World and Level retirement, PIE teardown, duplication rollback, and engine exit follow this rule. Ordinary Package unload is different: it temporarily clears the Package's `Standalone` residency and lets reachability decide whether the graph can be collected, restoring residency when a live strong reference prevents unload.
+There is no public immediate-destruction API. Systems that retire an independent object remove it from their own active data structures and call `MarkAsGarbage()`. Systems whose lifecycle contract owns a complete structural tree use `MarkObjectHierarchyAsGarbage()` instead of relying on sweep to infer descendants. Package failure rollback and deletion, transient World and Level retirement, PIE teardown, duplication rollback, and engine exit follow this rule. [Checked package unloading](../Assets/Packages/AssetResidency.md#checked-unloading)
+temporarily clears `Standalone` on selected objects. After reachability analysis
+it restores that flag on each survivor before purge.
 
 Hierarchy marking is an explicit system request, not a GC reachability rule or ownership edge. It marks the current Outer tree, including unpublished and already-garbage descendants, using the stable Outer index and sibling back-pointers without allocating temporary storage or recursing. This keeps candidate rollback usable after allocation failure. Invalidation observers must leave the Outer index stable. An object that must outlive a Package, World, PIE session, or other parent must be reparented before that hierarchy is marked; reparenting it afterward cannot reverse its garbage state.
 
@@ -527,17 +529,17 @@ The elapsed interval starts at `IntervalSeconds`. A collection with no sweep can
 `DEngine::ForceGarbageCollection(bForcePurge)` records a request. The Core-only
 extension is `RequestGarbageCollection(bForcePurge)`. Requests share one process-wide
 slot; full-purge intent is sticky until a full collection services it. Requests
-express explicit cleanup policy. Successful
-package loading and streamable-handle release, destruction or cancellation do
-not request GC; unowned objects remain eligible for a later policy-driven pass,
-as in UE 5.8's `StreamableManager.cpp`. Failed-graph rollback and explicit asset
-deletion may request collection after retiring their objects. Checked package
-unloading still establishes a synchronous collection boundary.
+express explicit cleanup policy. Package loads and streamable-handle release,
+destruction or cancellation leave scheduling to the host. Failed loads mark
+incomplete objects as garbage and withdraw failed package registrations.
+The scheduler accounts for that garbage through normal pending-kill pressure.
+Explicit asset deletion may request a collection. Checked package unloading
+runs collection synchronously.
 Requests never carry KeepFlags. Execution takes explicit `EObjectFlags KeepFlags` and
 `bool bPerformFullPurge = true`, matching the UE argument shape. Tools and tests
 choose their retention policy explicitly; the Engine uses Standalone in editor
-mode and NoFlags otherwise. Explicit asset-package residency is a native root
-independent of KeepFlags, and explicit garbage marking still overrides it.
+mode and NoFlags otherwise. Loading a package adds no permanent root.
+References retain their target exports, and each export retains its Outer.
 
 `TryCollectGarbage(KeepFlags, bPerformFullPurge)` returns false on collector reentry.
 It does not detect arbitrary business-stack safety. Both collection entries

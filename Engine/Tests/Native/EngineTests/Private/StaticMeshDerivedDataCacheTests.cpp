@@ -1394,7 +1394,7 @@ TEST(FStaticMeshSourceVersionTests, AuthoredSourceLoadsAfterRestart)
 	ASSERT_TRUE(UnloadPackage(Fixture.AssetPath));
 	Fixture.Mesh = nullptr;
 	ShutdownAssetRuntime();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
+	CollectGarbage(Durin::EObjectFlags::NoFlags);
 	ASSERT_TRUE(InitializeAssetRuntime());
 	const auto Scan = RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation);
 	ASSERT_TRUE(Scan) << (Scan.Errors.empty() ? "Incomplete registry" : Durin::FormatAssetRegistryError(Scan.Errors.front()));
@@ -1409,7 +1409,7 @@ TEST(FStaticMeshSourceVersionTests, AuthoredSourceLoadsAfterRestart)
 	ASSERT_TRUE(Mesh->GetSource().AcquireGeometry().value()) << Error;
 	ASSERT_TRUE(UnloadPackage(Fixture.AssetPath));
 	ShutdownAssetRuntime();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
+	CollectGarbage(Durin::EObjectFlags::NoFlags);
 	ASSERT_TRUE(InitializeAssetRuntime());
 }
 

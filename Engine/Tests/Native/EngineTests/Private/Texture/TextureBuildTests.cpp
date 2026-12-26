@@ -1934,7 +1934,7 @@ TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkDat
 	EXPECT_EQ(Texture->GetSource().GetCompression(), Durin::ETextureSourceCompression::Raw);
 	Texture = nullptr;
 	Durin::ShutdownAssetRuntime();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 	ASSERT_TRUE(Durin::InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(AssetPath));
 	EXPECT_FALSE(std::filesystem::exists(Companion));

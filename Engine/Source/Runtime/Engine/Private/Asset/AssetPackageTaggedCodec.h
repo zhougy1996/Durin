@@ -44,9 +44,6 @@ namespace Durin::AssetPrivate
 		const std::unordered_set<DObject*>* ExistingObjects = nullptr;
 		// Ordinary loading transfers candidate completion to its component owner.
 		std::function<void(std::function<std::expected<void, Durin::UnifiedError::FError>()>, std::function<void()>)> DeferCompletion;
-		// Bind validated bulk entries before object construction, using the load's decoded tables.
-		std::function<std::expected<void, Durin::UnifiedError::FError>(const FPackageBulkSegmentSummary&,
-			std::span<const FPackageBulkDataEntry>, FPackageResourceHandle&)> BindBulkResource;
 		std::optional<FXxHash128> MainDigest;
 		std::string_view PhysicalPath;
 

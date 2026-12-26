@@ -166,7 +166,7 @@ namespace
 		-> std::unique_ptr<Durin::Testing::FScopedMountRegistryFixture>
 	{
 		Durin::ShutdownAssetRuntime();
-		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+		Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 		EXPECT_TRUE(Durin::InitializeAssetRuntime());
 		Durin::FPaths::SetDerivedDataCacheDir(
 			(Scenario.Root / "DerivedDataCache").generic_string());
@@ -544,7 +544,7 @@ TEST(FProjectAssetReferencesTests, RetryFixupReopenAndCook)
 	}
 
 	ShutdownAssetRuntime();
-	CollectGarbage(EObjectFlags::Standalone);
+	CollectGarbage(EObjectFlags::NoFlags);
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	Testing::FScopedCookProject Reopened;

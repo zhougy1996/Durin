@@ -2,6 +2,7 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "AssetPackageLinker.h"
+#include "AssetPackageTaggedCodec.h"
 #include "AssetPackageLinkerSchema.h"
 #include "Engine/World.h"
 #include "DObject/OverridableManager.h"
@@ -997,7 +998,6 @@ namespace Durin::AssetPrivate
 				{
 					MarkObjectHierarchyAsGarbage(Package);
 					if (Package->IsAssetPackage()) Package->RetireGarbageRegistration();
-					RequestGarbageCollection();
 				}
 			});
 			Cleanup([&] {
@@ -1015,6 +1015,27 @@ namespace Durin::AssetPrivate
 				catch (...) { /* Preserve an in-flight callback exception during cleanup. */ }
 			}
 		} Scope{Rollback};
+
+		// Install loose resources only once a live package owns their retirement.
+		auto BulkResource = Options.BulkResource;
+		if (!Options.LooseBulkPath.empty())
+		{
+			FScopedObjectLoadPhase BulkPhase(PackagePath, EObjectLoadPhase::InspectBulk);
+			const auto& Summary = Application.Linker.Metadata.Summary;
+			const auto Entries = TaggedPackage::CollectBulkEntries(Application.Linker);
+			auto Registration = GetPackageResourceManager().RegisterLoosePackage(
+				PackagePath.ToString(), std::filesystem::path(Options.LooseBulkPath),
+				{Summary.BulkDataSize, Summary.BulkDataHash}, Entries);
+			if (!Registration)
+			{
+				const auto& Failure = Registration.error();
+				if (Options.ExistingPackage && Failure.Code == EPackageResourceRegistrationError::InvalidGeneration)
+					return LinkerApplyError(UnifiedError::FError{AssetLoadErrors::StaleData, "Bulk companion changed. Reload the full package."});
+				return LinkerApplyError(UnifiedError::FError{Failure.Code == EPackageResourceRegistrationError::ShuttingDown
+					? AssetLoadErrors::ShuttingDown : PackageReadErrors::CorruptFile, FormatPackageResourceRegistrationError(Failure)});
+			}
+			BulkResource = std::move(*Registration);
+		}
 
 		if (Options.ExistingPackage) Application.ExistingObjects = Options.ExistingObjects;
 		Application.Package = Package;
@@ -1036,7 +1057,7 @@ namespace Durin::AssetPrivate
 		if (LiveLoadGuard.WasRejected()) return std::unexpected(FAssetLiveLoadGuard::RejectionError());
 		// Choose sources once for this package; object archives only consume them.
 		const FPackageLoadBindings Bindings{
-			.BulkResource = Options.BulkResource,
+			.BulkResource = std::move(BulkResource),
 			.ResolveExternalObject = [Policy = Options.DependencyLoadPolicy](const FSoftObjectPath& Path, DObject*& Object)
 				-> std::expected<void, UnifiedError::FError> {
 				if (Policy) return Policy->ResolveObject(Path, Object);
