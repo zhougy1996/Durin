@@ -193,7 +193,7 @@ namespace Durin
 						|| Info.RenderTargetLayout.bHasDepthStencil)
 					&& bool(Info.DepthStencilRenderTarget)
 						== Info.RenderTargetLayout.bHasDepthStencil,
-					"Metal baseline supports up to four color attachments with optional depth.");
+					"Invalid Metal render pass attachment layout.");
 				const auto ValidateAttachment = [](FRHITexture* Target, const std::optional<FRHITextureSubresourceRange>& Selection,
 					ERHITextureViewUsage Usage) {
 					auto* Texture = dynamic_cast<FMetalTexture*>(Target);
@@ -202,8 +202,6 @@ namespace Durin
 					if (Selection) Desc.Range = *Selection;
 					require(IsTextureViewDescValid(Target, Desc));
 					require(Desc.Range.FirstMip == 0);
-					if (Usage == ERHITextureViewUsage::ColorAttachment)
-						require(Target->GetDimension() == ETextureDimension::Texture2D && Desc.Range.FirstArrayLayer == 0);
 					return Desc.Range;
 				};
 				const auto RenderExtent = Info.RenderTargetLayout.NumColorRenderTargets > 0
@@ -220,8 +218,6 @@ namespace Durin
 					requiref(Target
 						&& !AttachmentLayout.bHasResolveTarget
 						&& !Info.ColorResolveTargets[Index]
-						&& (Target->GetDimension() == ETextureDimension::Texture2D
-							|| Target->GetDimension() == ETextureDimension::Texture2DArray)
 						&& Target->GetNumSamples() == 1 && Layout.NumSamples == 1
 						&& Target->GetFormat() == Layout.Format
 						&& IsMetalColorRenderFormat(Layout.Format)

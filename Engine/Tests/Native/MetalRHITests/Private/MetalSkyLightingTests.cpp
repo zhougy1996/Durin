@@ -10,6 +10,13 @@
 #include "DObject/ObjectLifecycle.h"
 #include "Tasks/TaskScheduler.h"
 #include "SkyMeshTestSupport.h"
+#include "EngineTestEnvironment.h"
+#include "Asset/Load.h"
+#include "Materials/MaterialInstance.h"
+#include "Math/Color.h"
+#include "Renderers/DisplayMapping.h"
+#include "SceneView.h"
+#include <glm/gtc/matrix_transform.hpp>
 #include "Actors/SkyLightActor.h"
 #include "Asset/AssetCompilingManager.h"
 #include "AssetRegistry/Scan.h"
@@ -27,6 +34,7 @@
 #include "Texture/TextureCube.h"
 #include "Texture/TextureSource.h"
 #include <glm/gtc/packing.hpp>
+#include <cstdio>
 #include <gtest/gtest.h>
 
 namespace Durin::Testing
@@ -54,6 +62,8 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         ASSERT_TRUE(GDynamicRHI->RHIGetCapabilities()->bSupportsSkyLighting);
         EXPECT_TRUE(GDynamicRHI->RHIGetCapabilities()->bSupportsGPUTimestamps);
         auto& Renderer = Rendering.GetRenderer();
+        Testing::FEngineTestEnvironment Engine;
+        ASSERT_TRUE(Engine.InitForRendering(Renderer));
         auto* World = NewObject<DWorld>();
         AddToRoot(World);
         ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
@@ -66,10 +76,11 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         Light->SetRefreshPolicy(false, 0.25f);
         bool Ready = false;
         uint64 Request = 0;
-        const auto Pump = [&]() {
+        const auto Pump = [&](const std::function<void(FRHICommandListImmediate&)>& Draw = {}) {
             ProcessThreadUntilIdle();
             EnqueueRenderCommand("BeginMetalSkyFrame", [](FRHICommandListImmediate& Cmd) {
                 ++GRenderFrameCounterRenderThread;
+                Cmd.SwitchPipeline(ERHIPipeline::Graphics);
                 Cmd.GetExecutor().SubmitBeginFrame();
             });
             World->Tick({.DeltaSeconds = 0.02f});
@@ -77,6 +88,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
                 Renderer.BeginFrame_RenderThread(Cmd);
                 Ready = bool(Scene.SkyLighting->Published);
                 Request = Ready ? Scene.SkyLighting->Published->Request : 0;
+                if (Draw) Draw(Cmd);
                 Cmd.GetExecutor().SubmitEndFrame();
             });
             FlushRenderingCommands();
@@ -137,6 +149,8 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         EXPECT_NE(Request, FirstRequest);
         EXPECT_GT(Light->GetUpdateStatus()->CompletedUpdates.load(), 0u);
         EXPECT_GT(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
+        std::printf("Sky capture %s %s GPU %.3f ms\n", BackendName, Mode,
+            double(Light->GetUpdateStatus()->UpdateMilliseconds.load()));
         if (Ready) CheckEnergy({1,3,5}, true);
         Light->SetGPUTimeMeasurementEnabled(false);
         const auto BeforeUntimedCompletion = Light->GetUpdateStatus()->CompletedUpdates.load();
@@ -177,6 +191,43 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         });
         FlushRenderingCommands();
 
+        // Look straight up through the same material that produced the +Z capture face.
+        const auto CheckVisibleSky = [&](FVector3f Radiance) {
+            FByteBuffer Pixels;
+            FTextureRHIRef Target;
+            auto Result = ERenderViewResult::RendererResourcesPending;
+            const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+            do
+            {
+                Pump([&](FRHICommandListImmediate& Cmd) {
+                    if (!Target)
+                        Target = GDynamicRHI->RHICreateTexture(Cmd,
+                            FRHITextureCreateDesc::Create2D("VisibleSky", 17, 17, EPixelFormat::SRGBA8_UNORM)
+                                .SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource
+                                    | ETextureCreateFlags::CPUReadback));
+                    FSceneViewInitOptions View;
+                    View.UnconstrainedViewRect = {0, 0, 17, 17};
+                    View.ViewMatrix = FMatrix(1.0);
+                    View.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 1000.0, 0.1);
+                    FSceneViewFamily Family(&Scene, View, {});
+                    Result = Renderer.RenderViewFamily_RenderThread(Cmd, Family, Target).Result;
+                    if (Result == ERenderViewResult::Success)
+                        EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Target, 0, 0, Pixels));
+                });
+                if (Result != ERenderViewResult::RendererResourcesPending) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            } while (std::chrono::steady_clock::now() < Deadline);
+            ASSERT_EQ(Result, ERenderViewResult::Success);
+            ASSERT_EQ(Pixels.size(), 17u * 17u * 4u);
+            constexpr size_t Center = (8 * 17 + 8) * 4;
+            std::printf("Visible sky %s %s RGB %d %d %d\n", BackendName, Mode,
+                int(Pixels[Center]), int(Pixels[Center + 1]), int(Pixels[Center + 2]));
+            const auto Mapped = DisplayMapping::MapSceneLinearToDisplayLinear(Radiance, 0);
+            for (uint32 Channel = 0; Channel < 3; ++Channel)
+                EXPECT_NEAR(int(Pixels[Center + Channel]), ColorConvert::LinearToSRGB8(Mapped[Channel]), 4);
+        };
+        CheckVisibleSky({4, 2, 1});
+
         // An ordinary HDR asset uses RGBA32F source sampling through the same path.
         const std::array<float,4> Pixel{0.25f,0.5f,1.0f,1.0f};
         FByteBuffer Bytes(8*4*sizeof(Pixel));
@@ -207,6 +258,17 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         WaitForReady();
         if (Ready) CheckEnergy({0.25f,0.5f,1.0f}, false);
 
+        FSoftObjectPath MaterialPath;
+        ASSERT_TRUE(FSoftObjectPath::TryCreate("/Engine/Materials/DefaultCubeSky.DefaultCubeSky", MaterialPath));
+        auto* Parent = LoadObject<DMaterial>(MaterialPath);
+        ASSERT_NE(Parent, nullptr);
+        Parent->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
+        auto* CubeSky = DMaterialInstanceDynamic::Create(Parent);
+        ASSERT_NE(CubeSky, nullptr);
+        ASSERT_TRUE(CubeSky->SetParameterValueByInfo({.Name = FName("SkyTexture")}, FMaterialParameterValue::MakeTextureCube(Cube)));
+        ASSERT_TRUE(Sky.Actor->GetStaticMeshComponent()->SetMaterial(CubeSky));
+        CheckVisibleSky({0.25f, 0.5f, 1.0f});
+
         Light->SetEnabled(false);
         Pump();
         EXPECT_FALSE(Ready);
@@ -224,7 +286,8 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         World->CleanupWorld();
         RemoveFromRoot(World);
         MarkObjectHierarchyAsGarbage(World);
-        CollectGarbage(Durin::EObjectFlags::Standalone);
+        Engine.Reset();
+        CollectGarbage(Durin::EObjectFlags::NoFlags);
         FlushRenderingCommands();
 
     }

@@ -4,7 +4,7 @@ Summary: Scene-owned Sky Lights consume ordinary HDR cubes or capture visible sk
 
 Modules: Engine, Renderer, RenderCore, VulkanRHI, MetalRHI, TextureCompressor, DurinEd, Launch
 
-Last reviewed: 2026-12-18
+Last reviewed: 2026-12-26
 
 ## Authoring and source selection
 
@@ -165,13 +165,15 @@ completed. No legacy environment asset loader or bake program remains.
 `DevTool test MetalSkyLightingTests --report` validates
 scene-owned captured and specified HDR sources on Metal and Vulkan in inline
 and threaded execution, including all six faces and eight filtering mips,
-nonuniform cube orientation, manual refresh, and retirement. Both backends
+nonuniform cube orientation, manual refresh, and retirement. It also compares
+the displayed center pixel of the procedural and cubemap sky materials
+against their expected display-mapped radiance. Both backends
 report GPU timing diagnostics when timestamp sampling is available.
 
 `DevTool test SkyBoxVulkanIntegrationTests` exercises real GPU
-capture/filter readback alongside HDR cube face/mip and display sampling. On
-macOS, run the same headless fixture with `DURIN_RHI_BACKEND=metal` to select
-Metal explicitly and `DURIN_TEST_KEEP_WORK=1` to retain its SkyParity buffers.
+capture/filter readback alongside HDR cube face/mip and display sampling. This fixture
+selects Vulkan explicitly. Use `DURIN_TEST_KEEP_WORK=1` to retain its SkyParity
+buffers and run MetalSkyLightingTests for native Metal coverage.
 The former Launch runtime smoke and its per-frame timing hooks have been removed.
 
 Cooked Game establishes the cooked asset domain before asset loading and maps

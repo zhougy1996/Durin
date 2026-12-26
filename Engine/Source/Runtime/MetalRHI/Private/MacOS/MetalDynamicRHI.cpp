@@ -388,7 +388,7 @@ namespace Durin
 							|| Desc.Format == EPixelFormat::RGBA8_UNORM
 							|| Desc.Format == EPixelFormat::RGBA16_FLOAT)))
 					&& (!EnumHasAnyFlags(Desc.Flags, ETextureCreateFlags::RenderTargetable)
-						|| (b2D && Desc.NumMips == 1
+						|| ((b2D || bCube) && Desc.NumMips == 1
 						&& IsMetalColorRenderFormat(Desc.Format)))
 					&& (!EnumHasAnyFlags(Desc.Flags,
 						ETextureCreateFlags::DepthStencilTargetable)

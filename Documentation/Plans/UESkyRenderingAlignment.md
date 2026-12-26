@@ -3,8 +3,8 @@
 Summary: Move visible SkyBox and Procedural Sky to material-backed backgrounds while preserving scene-owned Sky Light capture and existing levels.
 
 Last reviewed: 2026-12-26
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-26
 
 ## Current Status
 
@@ -44,7 +44,7 @@ water composition, material compiler, source-free shader Cook, Vulkan thumbnail
 and volumetric cloud scene tests (166 cases in total). The
 Debug Sandbox export included both default sky materials and passed packaged
 startup verification under `Build/UESkyRenderingAlignment/Skydome/SandboxExport`.
-Metal GPU qualification remains open.
+The final macOS run below covers Metal.
 
 The legacy-type removal based on `c2eb99e4c` passed the eight `SkyBoxTests`
 cases and the `SkyBoxVulkanIntegrationTests` case on Win64 Debug DurinEditor.
@@ -99,13 +99,25 @@ A DurinGame content probe loaded DefaultCubeSky, DefaultProceduralSky and
 GrayboxStage15 with no ShaderBuild module. The staged Sandbox executable
 loaded the default level and exited normally after 12 ticks. The Cook, staged
 export and logs are under `Build/UESkyRenderingAlignment/MaterialSky`.
-On 2026-12-26 at `29b588c4b` with the fixture updates, MetalSkyLightingTests
-built and loaded the sphere through AssetForgeBuiltins on Apple M4, macOS
-27.0.1, MacOS-arm64-Debug-DurinEditor. With validation enabled outside the
-sandbox, inline Metal stopped at `Sky.MeshCapture`. Metal admits only 2D
-render targets and the renderer requests a renderable RGBA16_FLOAT cube.
-See `Build/MetalUpdated.xml`. Capture energy and visible sky pixels remain
-unverified on Metal.
+The last Stage 3 gate passed on 2026-12-26 at `4fc9c26a5` with the
+accompanying Metal changes. On Apple M4, macOS 27.0.1, outside the sandbox,
+MacOS-arm64-Debug-DurinEditor passed MetalRHIHeadlessTests (48/48) and
+MetalSkyLightingTests (1/1) with `DURIN_RHI_VALIDATION=on` and `off`.
+The original `Sky.MeshCapture` rejection is resolved. A separate clear test
+verified every pixel of six independently addressed RGBA8 faces. The sky test
+rendered RGBA16F faces, checked orientation, filtered energy across eight
+mips, recapture, specified HDR input and retirement.
+
+Metal and Vulkan, inline and threaded, produced identical 17 × 17 center
+RGB values in both validation modes. The procedural zenith gave (252, 245, 232)
+and the specified cube material gave (165, 206, 232), within four code values
+of the display transform. With validation off, single GPU update samples
+were 22.236/22.163 ms on Metal and 2.155/3.914 ms on Vulkan (inline/threaded).
+These Debug samples are diagnostic only. Raw output and JUnit reports are in
+`Build/SkyAcceptance/` (`on.log`, `off.cases.log`, `on.xml`, `off.xml`).
+The production change is confined to Metal texture admission and attachment
+encoding. It leaves the shared renderer, content, Cook and Windows inputs of
+the earlier acceptance runs unchanged.
 
 **Stage 0 consumer inventory.** LevelEditor placement creates or transactionally
 replaces a visible SkyBox and rejects ambiguous placement. The scene accepts
@@ -237,7 +249,7 @@ LUTs, aerial perspective and UE-style general scene capture are outside this pla
   when all consumers use the material-backed route. Keep reusable procedural
   evaluation and capture filtering. Update the owning rendering, material and
   editor contracts after behavior is established.
-- [ ] Run bounded workspace consumer builds where shared
+- [x] Run bounded workspace consumer builds where shared
   interfaces change. Use the SkyBox feature and Vulkan integration targets,
   affected material and shader tests, water rendering, thumbnail and cooked
   coverage. Verify the changed sky and capture paths on supported Vulkan and

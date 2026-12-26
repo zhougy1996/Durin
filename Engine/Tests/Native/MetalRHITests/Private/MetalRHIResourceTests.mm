@@ -1184,6 +1184,54 @@ TEST(FMetalRHITextureTests, RecordedColorClearIsReadableAfterGPUCompletion)
 	}
 }
 
+TEST(FMetalRHITextureTests, CubeColorAttachmentsPreserveAllSixFaces)
+{
+	using namespace Durin;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		auto& Commands = FRHICommandListImmediate::Get();
+		auto Desc = FRHITextureCreateDesc::CreateCube("Cube face clears").SetExtent(8)
+			.SetFormat(EPixelFormat::RGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback);
+		ASSERT_TRUE(GDynamicRHI->RHIIsTextureSupported(Desc));
+		auto Cube = GDynamicRHI->RHICreateTexture(Commands, Desc);
+		Desc.SetNumMips(2);
+		EXPECT_FALSE(GDynamicRHI->RHIIsTextureSupported(Desc));
+
+		FRHIRenderPassInfo Pass;
+		Pass.RenderTargetLayout.NumColorRenderTargets = 1;
+		Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = Cube->GetFormat();
+		Pass.ColorRenderTargets[0] = Cube;
+		Commands.SwitchPipeline(ERHIPipeline::Graphics);
+		Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+		Commands.Transition({FRHITransitionInfo::Whole(Cube, ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
+		for (uint32 Face = 0; Face < TextureCubeFaceCount; ++Face)
+		{
+			const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 0, 1, Face, 1};
+			Pass.ColorRenderTargetRanges[0] = Range;
+			Pass.ColorClearValues[0] = FClearValueBinding(float(Face & 1), float((Face >> 1) & 1), float(Face >> 2), 1.f);
+			Commands.BeginRenderPass(Pass, "ClearCubeFace");
+			Commands.EndRenderPass();
+		}
+		Commands.EndGPUSubmission();
+		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		for (uint32 Face = 0; Face < TextureCubeFaceCount; ++Face)
+		{
+			SCOPED_TRACE(Face);
+			FByteBuffer Pixels;
+			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Cube, 0, Face, Pixels));
+			ASSERT_EQ(Pixels.size(), 8u * 8u * 4u);
+			for (size_t Offset = 0; Offset < Pixels.size(); Offset += 4)
+			{
+				for (uint32 Channel = 0; Channel < 3; ++Channel)
+					EXPECT_EQ(int(Pixels[Offset + Channel]), (Face & (1u << Channel)) ? 255 : 0);
+				EXPECT_EQ(Pixels[Offset + 3], std::byte{255});
+			}
+		}
+	});
+}
+
 TEST(FMetalRHIViewportTests, FirstPresentUnblocksEditorOnlyAfterDrawableSubmission)
 {
 	@autoreleasepool

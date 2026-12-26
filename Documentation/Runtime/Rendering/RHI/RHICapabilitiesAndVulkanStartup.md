@@ -6,7 +6,7 @@ structural candidate rules.
 
 Modules: RHI, VulkanRHI, MetalRHI, ApplicationCore
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-26
 
 ## Public Capability Contract
 
@@ -203,7 +203,10 @@ recorded buffer/texture and texture/texture copies with padded row layouts,
 pitched 2D uploads, synchronous and asynchronous readback, and validated
 transfer views. RGBA8_UNORM and RGBA16_FLOAT cube textures, and RGBA8_UNORM 3D
 textures, support mip-aware transfer,
-including cube-face readback and pitched 3D uploads. RGBA8_UNORM 2D arrays and
+including cube-face readback and pitched 3D uploads. Single-mip, single-sample
+RGBA8_UNORM and RGBA16_FLOAT cubes also support color rendering. Each pass
+selects one face through the attachment range. Metal binds the cube directly
+and uses the face index as the native slice. RGBA8_UNORM 2D arrays and
 cube arrays support layer-wise copies, uploads, readback, and transfer views;
 cube-array layers are numbered by face across cubes. A 2D texture can copy into
 an array layer. RGBA32_FLOAT cube textures and BC1_UNORM/BC1_UNORM_SRGB cubes
