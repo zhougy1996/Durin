@@ -11,7 +11,7 @@ from durin_dev_tool import runtime_program
 from durin_dev_tool.build import build_context, models, runtime
 from durin_dev_tool.build.errors import BuildToolError
 from durin_dev_tool.build.output import BuildOutput
-from CrashTool import analysis, artifacts as crash
+from CrashTool import analysis, artifacts as crash, windows
 from CrashTool.__main__ import main
 
 
@@ -154,7 +154,7 @@ def test_fake_debugger_output_is_logged_bounded_and_mismatch_is_distinguished(tm
     cdb.write_bytes(b"fake")
     output = "EXCEPTION_CODE: c0000005\n" + "DurinEditor!Frame\n" * 100 + "PDB does not match image\n"
     completed = mock.Mock(returncode=0, stdout=output)
-    with mock.patch.object(analysis.subprocess, "run", return_value=completed) as debugger:
+    with mock.patch.object(windows.subprocess, "run", return_value=completed) as debugger:
         result = analysis.analyze_crash(artifact, tmp_path, cdb=cdb, log_directory=tmp_path / "logs",
                                         environment={"_NT_SYMBOL_PATH": "external", "_NT_ALT_SYMBOL_PATH": "external"})
     assert debugger.call_args.kwargs["env"] == {}
@@ -175,7 +175,7 @@ def test_summary_reports_thread_and_artifact_paths(tmp_path: Path) -> None:
 def test_context_only_reads_a_copied_directory_without_debugging(tmp_path, capsys):
     artifact = write_artifact(tmp_path, timestamp=datetime.now(timezone.utc))
     copied = artifact.directory.rename(tmp_path / "copied crash")
-    with mock.patch.object(analysis.subprocess, "run") as debugger:
+    with mock.patch.object(windows.subprocess, "run") as debugger:
         assert main([str(copied), "--context-only"]) == 0
     debugger.assert_not_called()
     report = capsys.readouterr().out
@@ -209,8 +209,8 @@ def test_run_only_reports_the_matching_artifacts(tmp_path, with_artifact):
                              log_path=tmp_path / "child.log", output_excerpt="last runtime line")
     with (mock.patch.object(runtime_program, "runtime_executable_path", return_value=executable),
           mock.patch.object(runtime_program, "run_command", side_effect=failure),
-          mock.patch.object(analysis, "discover_cdb") as discover,
-          mock.patch.object(analysis.subprocess, "run") as debugger,
+          mock.patch.object(windows, "discover_cdb") as discover,
+          mock.patch.object(windows.subprocess, "run") as debugger,
           pytest.raises(BuildToolError, match="EXCEPTION_ACCESS_VIOLATION") as raised):
         runtime.run_application(context, output)
     discover.assert_not_called()
@@ -227,3 +227,14 @@ def test_run_only_reports_the_matching_artifacts(tmp_path, with_artifact):
     assert "Faulting thread" not in result.output_excerpt
     assert "Analysis" not in result.output_excerpt
     assert "Tools/CrashTool" in result.recovery
+
+
+def test_apple_context_never_requires_a_minidump(tmp_path, capsys):
+    artifact = write_artifact(tmp_path, timestamp=datetime.now(timezone.utc))
+    context = artifact.context_path
+    context.write_text(context.read_text().replace("UnhandledSEH", "POSIXSignal")
+                       .replace(str(artifact.dump_path), "SystemDiagnosticReports"))
+    with mock.patch.object(windows, "discover_cdb", side_effect=AssertionError):
+        assert main([str(context), "--context-only"]) == 0
+        assert main([str(context)]) == 1
+    assert "incident report" in capsys.readouterr().out

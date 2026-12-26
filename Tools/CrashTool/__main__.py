@@ -16,7 +16,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="CrashTool", description=__doc__)
     parser.add_argument("path", type=Path, help="crash directory or CrashContext file")
     parser.add_argument("--symbols", type=Path, help="original runtime directory with matching binaries and PDBs")
-    parser.add_argument("--context-only", action="store_true", help="show context without launching CDB")
+    parser.add_argument("--context-only", action="store_true", help="show context without offline analysis")
     args = parser.parse_args(argv)
     path = args.path.resolve()
     if path.is_dir():
@@ -27,7 +27,8 @@ def main(argv=None) -> int:
     if not path.is_file() or not path.match("*-CrashContext-v*.txt"):
         parser.error(f"not a crash context: {path}")
     artifact = read_artifact(path)
-    if args.context_only or not artifact.values or artifact.dump_path is None:
+    apple = artifact.values.get("ReasonKind") == "POSIXSignal"
+    if args.context_only or not artifact.values or (not apple and artifact.dump_path is None):
         print(format_crash_summary(artifact))
         if not artifact.values:
             return 1
@@ -40,11 +41,13 @@ def main(argv=None) -> int:
     root = artifact.directory.parent
     if args.symbols:
         symbols = args.symbols.resolve()
+    elif apple:
+        symbols = TOOLS.parent / "Build" / "Symbols" / "MacOS"
     elif root.name == "Crashes":
         symbols = root.parent.parent if root.parent.name == "Saved" else root.parent
     else:
         parser.error("use --symbols to select the original runtime directory for a copied crash")
-    if not symbols.is_dir():
+    if not apple and not symbols.is_dir():
         parser.error(f"missing runtime directory: {symbols}")
     analysis = analyze_crash(artifact, symbols, log_directory=TOOLS.parent / "Build" / "CrashAnalysis")
     print(format_crash_summary(artifact, analysis))

@@ -2,7 +2,7 @@
 
 Summary: Connect Durin crash contexts to Apple incident reports and recover source stacks from archived symbols.
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 Status: Active
 Completed:
@@ -23,7 +23,9 @@ MacOSProcessCrashHandlerTests passed. Direct isolated disabled probes
 and same-UUID IPS files. Independent dsymutil and atos resolved both
 EXC_BAD_ACCESS top frames to MacOSProcessCrashHandlerTests.cpp:57 on the
 main queue and DurinFaultWorker respectively. Abort resolved to line 68
-and terminate to the handler. Receipts in `Build/CrashProbe`. Next: Stage 1.
+and terminate to the handler. Receipts in `Build/CrashProbe`. Stage 1 on `07098c91d` with the backend split passed 13 portable
+crash diagnostics tests, including CDB regression and a POSIX context
+without a dump. Next: Stage 2.
 
 ## Goal
 
@@ -49,7 +51,7 @@ under Build and record the revision, configuration and limitations here.
 
 ### Stage 1: Separate offline analysis backends
 
-- [ ] Dispatch by artifact, preserve context-only and Windows CDB behavior,
+- [x] Dispatch by artifact, preserve context-only and Windows CDB behavior,
   and test shared output and missing inputs without platform tools.
 
 ### Stage 2: Correlate Apple incident reports
