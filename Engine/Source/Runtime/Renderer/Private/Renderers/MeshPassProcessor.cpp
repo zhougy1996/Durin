@@ -64,59 +64,25 @@ namespace Durin::RendererPrivate
 		return Result;
 	}
 
-	auto FMeshDrawShaderBindings::SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State,
-		const FRHIUniformBufferRange* DrawUniform) const -> bool
+	auto FMeshDrawShaderBindings::SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State) const -> void
 	{
-		if (!State.Shader) return false;
-		State.Changed.clear();
-		for (const auto& Binding : LateBindings)
+		if (Parameters.empty()) return;
+		auto& Scratch = Commands.GetScratchShaderParameters();
+		size_t Index = 0;
+		for (const auto& P : Parameters)
 		{
-			if (const auto* Draw = std::get_if<FDrawUniform>(&Binding.Source))
+			if (P.Type == ERHIBindingType::UniformBuffer || P.Type == ERHIBindingType::UniformBufferDynamic)
 			{
-				if (!DrawUniform || !DrawUniform->Buffer || !DrawUniform->Size || DrawUniform->Size < Draw->MinimumSize) return false;
-				continue;
+				// Shader layout order gives dense indices even for sparse descriptor sets.
+				auto& Previous = Index < State.UniformBuffers.size() ? State.UniformBuffers[Index] : State.UniformBuffers.emplace_back();
+				++Index;
+				if (Previous == P) continue;
+				Previous = P;
 			}
-			const auto Slot = std::get<ERHIUniformBufferStaticSlot>(Binding.Source);
-			const auto& Uniform = Commands.GetStaticUniformBuffer(Slot).Uniform;
-			if (!Uniform) return false;
-			if ((Slot == ERHIUniformBufferStaticSlot::Scene || Slot == ERHIUniformBufferStaticSlot::SingleLayerWater)
-				&& Uniform->GetLayout().StaticSlot != Slot) return false;
+			Scratch.push_back(P);
 		}
-
-		auto Bind = [&](const FRHIShaderParameterResource& Parameter) {
-			const auto Found = std::ranges::find_if(State.Parameters, [&](const auto& Previous) {
-				return Previous.SetIndex == Parameter.SetIndex && Previous.BindingIndex == Parameter.BindingIndex
-					&& Previous.ArrayElement == Parameter.ArrayElement;
-			});
-			if (Found != State.Parameters.end() && Found->Resource == Parameter.Resource && Found->Type == Parameter.Type
-				&& Found->Offset == Parameter.Offset && Found->Size == Parameter.Size && Found->ResourceIndex == Parameter.ResourceIndex) return;
-			State.Changed.push_back(Parameter);
-			if (Found == State.Parameters.end()) State.Parameters.push_back(Parameter); else *Found = Parameter;
-		};
-		for (const auto& Parameter : Parameters) Bind(Parameter);
-		for (const auto& Binding : LateBindings)
-		{
-			const auto* Slot = std::get_if<ERHIUniformBufferStaticSlot>(&Binding.Source);
-			if (!Slot)
-			{
-				Bind({DrawUniform->Buffer, Binding.SetIndex, Binding.BindingIndex, 0, Binding.Type,
-					DrawUniform->Offset, DrawUniform->Size});
-				continue;
-			}
-			auto* Uniform = Commands.GetStaticUniformBuffer(*Slot).Uniform.GetReference();
-			Bind({Uniform, Binding.SetIndex, Binding.BindingIndex, 0, Binding.Type, 0,
-				Binding.ResourceIndex == INDEX_NONE_U32 ? Uniform->GetSize() : 0, Binding.ResourceIndex});
-		}
-		if (!State.Changed.empty()) Commands.SetShaderParameters(State.Shader, State.Changed);
-		return true;
-	}
-	auto FMeshDrawShaderBindings::operator==(const FMeshDrawShaderBindings& Other) const -> bool
-	{
-		return LateBindings == Other.LateBindings
-			&& std::ranges::equal(Parameters, Other.Parameters, [](const auto& A, const auto& B) {
-			return A.Resource == B.Resource && A.SetIndex == B.SetIndex && A.BindingIndex == B.BindingIndex
-				&& A.ArrayElement == B.ArrayElement && A.Type == B.Type && A.Offset == B.Offset && A.Size == B.Size && A.ResourceIndex == B.ResourceIndex;
-		});
+		State.UniformBuffers.resize(Index);
+		if (!Scratch.empty()) Commands.SetShaderParameters(State.Shader, Scratch);
 	}
 
 	auto FParallelMeshDrawCommandPass::GetPipelineStateId(const FGraphicsMinimalPipelineStateInitializer& Value) & -> FGraphicsMinimalPipelineStateId
@@ -212,7 +178,7 @@ namespace Durin::RendererPrivate
 			Cache.bDepthBiasEnabled = Initializer->RasterizerState->GetInitializer().bEnableDepthBias;
 			Cache.Vertex.Shader = Initializer->BoundShaders.VertexShader;
 			Cache.Fragment.Shader = Initializer->BoundShaders.FragmentShader;
-			Cache.Vertex.Parameters.clear(); Cache.Fragment.Parameters.clear();
+			Cache.Vertex.UniformBuffers.clear(); Cache.Fragment.UniformBuffers.clear();
 			Cache.DepthBias.reset();
 		}
 		if (!SceneArgs.VertexPushConstants.empty())
@@ -231,8 +197,8 @@ namespace Durin::RendererPrivate
 				return false;
 			Commands.SetUniformBufferDynamicOffset(ERHIUniformBufferStaticSlot::InstanceCulling, SceneArgs.InstanceIdByteOffset);
 		}
-		if (!VertexBindings.SetOnCommandList(Commands, Cache.Vertex)) return false;
-		if (!FragmentBindings.SetOnCommandList(Commands, Cache.Fragment, SceneArgs.DrawUniform)) return false;
+		VertexBindings.SetOnCommandList(Commands, Cache.Vertex);
+		FragmentBindings.SetOnCommandList(Commands, Cache.Fragment);
 		for (const auto& Stream : VertexStreams)
 		{
 			const auto Found = std::ranges::find(Cache.VertexStreams, Stream.StreamIndex, &FMeshDrawVertexStream::StreamIndex);
@@ -377,11 +343,11 @@ namespace Durin::RendererPrivate
 			Shared.DepthBias = {DirectionalShadowDepthBiasConstant, DirectionalShadowDepthBiasSlope, DirectionalShadowDepthBiasClamp};
 		const auto& VertexLayout = Vertex->GetMaterialBindingLayout();
 		if (auto* Counts = GetMeshWorkCounts()) Counts->RecordBinding(&VertexLayout);
-		if (!PrepareCompiledSurfaceMaterial(VertexLayout, Uniform, {}, {}, Collections,
-			Shared.VertexBindings, ESurfaceBindingMode::MeshDrawCommand)) return false;
+		if (!PrepareCompiledSurfaceMaterial(VertexLayout, Uniform, {}, Collections,
+			Shared.VertexBindings.Parameters)) return false;
 		const auto& FragmentLayout = Fragment->GetMaterialBindingLayout();
-		if (!FragmentLayout.GetEntries().empty() && !PrepareCompiledSurfaceMaterial(FragmentLayout, Uniform, {}, {}, Collections,
-			Shared.FragmentBindings, ESurfaceBindingMode::MeshDrawCommand)) return false;
+		if (!PrepareCompiledSurfaceMaterial(FragmentLayout, Uniform, {}, Collections,
+			Shared.FragmentBindings.Parameters)) return false;
 
 		// Validate the complete mask before either context allocates a command.
 		for (auto Mask = BatchElementMask; Mask; Mask &= Mask - 1)

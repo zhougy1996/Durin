@@ -367,9 +367,9 @@ versions canonical MIR, program identities, and shader pass contracts together.
 Bump it when a change in any of those contracts invalidates compiled material reuse.
 [`CurrentMaterialRenderLayoutVersion`](../../../../Engine/Source/Runtime/RenderCore/Public/Shader/MaterialShaderIdentity.h)
 versions the render layout independently.
-The packed render representation is transient. Program format 34 and
-cooked map schema 5 store material identity at map scope. Rebuild previous
-packages. The loader verifies the payload checksum, layout, required variants,
+The packed render representation is transient. Cooked shader maps store
+material identity at map scope. Rebuild packages when the
+[cooked map schema](MaterialShaderStages.md) changes. The loader verifies the payload checksum, layout, required variants,
 target, code and reflected bindings before publication.
 
 Cook builds a Game shader map for each supported feature level and quality of a

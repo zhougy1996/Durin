@@ -90,10 +90,14 @@ namespace Durin
                 else Schema.Fields.push_back(std::move(Field));
             }
         }
+        if (Description && Description->ResolveStaticUniform)
+            for (auto& Field : Schema.Fields)
+                if (!Description->ResolveStaticUniform(Field))
+                    return std::unexpected("Invalid static uniform member: " + Field.QualifiedName);
         return CanonicalizeShaderParameterSchema(std::move(Schema));
     }
 
-    static auto DescribeCanonicalMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema)
+    static auto DescribeCanonicalMaterialShaderBindings(auto& Reflection, const FShaderParameterSchema& Schema)
         -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
     {
         if (Reflection.ResourceBindings.size() > 256 || !Reflection.PushConstantRanges.empty())
@@ -101,7 +105,7 @@ namespace Durin
         std::vector<FMaterialShaderBinding> Result;
         std::set<std::pair<uint32, uint32>> Seen;
         std::set<std::string> Names;
-        for (const auto& Binding : Reflection.ResourceBindings)
+        for (auto& Binding : Reflection.ResourceBindings)
         {
             const auto Field = std::ranges::find(Schema.Fields, Binding.Name, &FShaderParameterField::ShaderName);
             if (Field == Schema.Fields.end() || Binding.Type != Field->Type || Binding.ArraySize != Field->ArraySize
@@ -109,6 +113,15 @@ namespace Durin
                 || (Field->ConstantBufferSize && (Binding.ConstantBufferSize != Field->ConstantBufferSize || Binding.ConstantMembers != Field->ConstantMembers))
                 || !Seen.emplace(Binding.SetIndex, Binding.BindingIndex).second || !Names.insert(Binding.Name).second)
                 return std::unexpected("Compiled parameter name, kind, array or allocation is incompatible with its schema");
+            if constexpr (!std::is_const_v<std::remove_reference_t<decltype(Reflection)>>)
+            {
+                if (Binding.StaticUniform.Slot == ERHIUniformBufferStaticSlot::InstanceCulling
+                    && Binding.StaticUniform != Field->StaticUniform)
+                    return std::unexpected("Incompatible instance culling parameter: " + Binding.Name);
+                Binding.StaticUniform = Field->StaticUniform;
+            }
+            else if (Binding.StaticUniform != Field->StaticUniform)
+                return std::unexpected("Compiled static uniform does not match its schema: " + Binding.Name);
             Result.push_back({Binding.Name, Field->QualifiedName, Field->OwnerName, Field->ProviderIndex, Binding.SetIndex,
                 Binding.BindingIndex, Binding.Type, Field->RuntimeType, Binding.ArraySize, Field->Scope,
                 Binding.ResourceShape, Binding.ConstantBufferSize});
@@ -135,31 +148,34 @@ namespace Durin
     {
         auto Schema = BuildMaterialParameterSchema(ShaderType, Layout, Collections);
         if (!Schema) return std::unexpected(Schema.error());
-        return ValidateMaterialShaderBindings(Reflection, *Schema, Frequency, Layout, Collections);
+        return ValidateMaterialShaderBindings(Reflection, *Schema, Frequency);
     }
 
-    auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
-        EShaderFrequency Frequency, const FMaterialRenderLayout& Layout,
-        std::span<const FMaterialParameterCollectionLayout> Collections)
+    static auto ProcessMaterialShaderBindings(auto& Reflection, const FShaderParameterSchema& Schema,
+        EShaderFrequency Frequency)
         -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
     {
         const auto Stage = Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment;
         if ((Frequency != EShaderFrequency::Vertex && Frequency != EShaderFrequency::Fragment)
             || std::ranges::any_of(Reflection.ResourceBindings, [&](const auto& B) { return B.StageFlags != Stage; }))
             return std::unexpected("Material parameter stage is incompatible");
-        auto Result = DescribeCanonicalMaterialShaderBindings(Reflection, Schema);
-        if (!Result) return Result;
-        for (auto& B : *Result)
-        {
-            for (const auto& F : Layout.Fields)
-                if (F.Storage == EMaterialRenderFieldStorage::Resource
-                    && (B.Name == GetMaterialTextureParameterName(F.CompactIndex) || B.Name == GetMaterialSamplerParameterName(F.CompactIndex)))
-                    B.ResourceIndex = F.CompactIndex;
-            for (uint32 I = 0; I < Collections.size(); ++I)
-                if (B.Name == GetMaterialCollectionParameterName(I)) B.ResourceIndex = I;
-        }
-        return Result;
+        return DescribeCanonicalMaterialShaderBindings(Reflection, Schema);
     }
+
+    auto CompileMaterialShaderBindings(FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
+        EShaderFrequency Frequency)
+        -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
+    {
+        return ProcessMaterialShaderBindings(Reflection, Schema, Frequency);
+    }
+
+    auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
+        EShaderFrequency Frequency)
+        -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
+    {
+        return ProcessMaterialShaderBindings(Reflection, Schema, Frequency);
+    }
+
     auto GetMaterialParameterMapIdentity(const FMaterialShaderEntryRequest& Entry, const FShaderCode& Code) -> FXxHash128
     {
         FXxHash128Builder Hash;

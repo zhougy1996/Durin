@@ -99,18 +99,18 @@ namespace Durin
 		GetShaderTypeRegistry().Unregister(this);
 	}
 
-	auto FShaderType::CreateShaderInstance(FShaderMapBase* ShaderMap, const FShaderReflectionData& Reflection,
+	auto FShaderType::CreateShaderInstance(FShaderMapBase* ShaderMap, std::shared_ptr<const FShaderReflectionData> Reflection,
 		uint32 ResourceIndex, uint32 PermutationId, const FVertexFactoryType* FactoryType, const FParameters* Parameters) const
 		-> std::expected<std::unique_ptr<FShader>, std::string>
 	{
 		const bool Material = Category == EShaderTypeCategory::Material || Category == EShaderTypeCategory::MeshMaterial;
-		if (Material != bool(Parameters) || (bool(FactoryType) != (Category == EShaderTypeCategory::MeshMaterial)))
+		if (!Reflection || Material != bool(Parameters) || (bool(FactoryType) != (Category == EShaderTypeCategory::MeshMaterial)))
 			return std::unexpected("Shader construction data does not match the registered category");
 		// A material schema includes generated fields beyond the registered C++ projection.
 		if (!Parameters && !ParameterSchemaError.empty()) return std::unexpected(ParameterSchemaError);
 		auto Map = !Parameters && ParameterSchema
-			? Private::BuildShaderParameterMapFromCanonicalSchema(*ParameterSchema, Frequency, Reflection)
-			: FShaderParameterMap::FromReflection(Reflection);
+			? Private::BuildShaderParameterMapFromCanonicalSchema(*ParameterSchema, Frequency, *Reflection)
+			: FShaderParameterMap::FromReflection(*Reflection);
 		if (!Map) return std::unexpected(Map.error());
 		FShaderParameterBindings Bound;
 		if (Parameters)
@@ -120,7 +120,7 @@ namespace Durin
 		}
 		else Bound.BindRegistered(ParameterHostBindings, *Map);
 
-		auto Shader = Factory({this, ShaderMap, Reflection, *Map, std::move(Bound),
+		auto Shader = Factory({this, ShaderMap, std::move(Reflection), *Map, std::move(Bound),
 			ResourceIndex, PermutationId, FactoryType, Parameters});
 		if (!Shader) return std::unexpected("Incomplete shader bindings or invalid construction parameters");
 		return Shader;
@@ -167,7 +167,7 @@ namespace Durin
 		: Type(Initializer.Type)
 		, ShaderMap(Initializer.ShaderMap)
 		, Bindings(std::move(Initializer.Bindings))
-		, Reflection(std::make_shared<const FShaderReflectionData>(Initializer.Reflection))
+		, Reflection(std::move(Initializer.Reflection))
 		, BindingLayout(Reflection, Bindings.GetResources(), ElementBindings)
 		, ResourceIndex(Initializer.ResourceIndex)
 	{

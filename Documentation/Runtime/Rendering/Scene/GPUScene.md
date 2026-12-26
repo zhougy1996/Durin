@@ -354,7 +354,7 @@ members to its reflected descriptor locations during preparation.
 Each `FVisibleMeshDrawCommand` records its own `PrimitiveIdBufferOffset`.
 Draws use the scene table declared by their pass. Instance culling and
 direct submission use the same pass resources, including fallback draws.
-HitProxy commands describe a late fragment slot. Recording supplies the ID.
+The HitProxy pass selects the request token through a static uniform slot.
 The skydome submits a self-contained command with projection push constants.
 Pass processors finalize commands through a draw-list context. Scene or
 pass ownership keeps borrowed resources alive through recording.
@@ -616,10 +616,11 @@ command contributes every represented source to the rejection count and
 leaves later commands eligible. Sorted translucency preserves setup order.
 Independent shadow workers record into separate command lists.
 
-Water depth and shading use the same entry point. Hit Proxy supplies a
-request-owned span of uniform ranges indexed by `FirstInstanceInput`.
-Each picking command must resolve exactly one source. The range stays
-outside the retained command. Overlay geometry records separately.
+Water depth and shading use the same entry point. Each picking command
+resolves one source. The HitProxy pass selects a request-owned uniform
+for its primitive before submitting the draw. Unmapped primitives write
+depth with token zero. Cached commands remain independent of the request.
+Overlay geometry records separately.
 
 Views of the same GPUScene in a family graph share one
 immutable scene uniform buffer through `SceneUniforms.GetBuffer(GraphBuilder)`.
@@ -634,8 +635,10 @@ uniform buffer on first use. Each table
 entry retains a buffer view with its declared byte offset and size. Shader
 reflection maps the table indices to descriptor slots independently for each
 stage. RDG installs the declared table in the command list's `Scene` static
-slot. Parallel recorders share the immutable table. The mesh state cache
-compares the uniform buffer and member index at each descriptor location.
+slot. Parallel recorders share the immutable table. The RHI applies the
+shader's static bindings on the first draw after a pipeline or slot change.
+Mesh recording compares only draw uniform bindings in stage order, including
+their byte ranges. It submits texture, sampler and view parameters directly.
 Each shadow cascade, HitProxy pass and environment capture declares its own
 pass resources. RDG installs a unique ID uniform in the command
 list's `InstanceCulling` static slot. A pass with an overflow binding

@@ -80,6 +80,16 @@ namespace Durin
 		auto operator==(const FShaderConstantMember&) const -> bool = default;
 	};
 
+	enum class ERHIUniformBufferStaticSlot : uint8 { InstanceCulling, View, Scene, BasePass, SingleLayerWater, HitProxy, Count };
+
+	// INDEX_NONE_U32 selects the uniform constants. Other indices address the resource table.
+	struct FShaderStaticUniformMember
+	{
+		ERHIUniformBufferStaticSlot Slot = ERHIUniformBufferStaticSlot::Count;
+		uint32 ResourceIndex = INDEX_NONE_U32;
+		auto operator==(const FShaderStaticUniformMember&) const -> bool = default;
+	};
+
 	// Describes one resource binding reflected from a compiled shader stage.
 	struct FShaderResourceBinding
 	{
@@ -93,16 +103,8 @@ namespace Durin
 		uint32 ConstantBufferSize = 0;
 		std::vector<FShaderConstantMember> ConstantMembers;
 
-		auto operator==(const FShaderResourceBinding& Other) const -> bool
-		{
-			return Name == Other.Name
-				&& StageFlags == Other.StageFlags
-				&& SetIndex == Other.SetIndex
-				&& BindingIndex == Other.BindingIndex
-				&& Type == Other.Type
-				&& ArraySize == Other.ArraySize && ResourceShape == Other.ResourceShape
-				&& ConstantBufferSize == Other.ConstantBufferSize && ConstantMembers == Other.ConstantMembers;
-		}
+		FShaderStaticUniformMember StaticUniform;
+		auto operator==(const FShaderResourceBinding&) const -> bool = default;
 	};
 
 	// Aggregates descriptor bindings and push-constant ranges for compiled shader code.

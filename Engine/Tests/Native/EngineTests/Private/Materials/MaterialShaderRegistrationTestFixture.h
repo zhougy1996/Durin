@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Shader/MaterialShader.h"
+#include "Renderers/SurfaceMaterial.h"
 
 namespace
 {
@@ -73,7 +74,7 @@ namespace
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
         END_SHADER_PARAMETERS();
-		DURIN_DECLARE_MESH_MATERIAL_SHADER(FM15TestVertexShader, nullptr,
+		DURIN_DECLARE_MESH_MATERIAL_SHADER(FM15TestVertexShader, RendererPrivate::ResolveSurfaceStaticUniform,
 			"/Engine/StaticMeshBasePass", Durin::EShaderFrequency::Vertex, "VertexMain");
 	};
 	DURIN_IMPLEMENT_MESH_MATERIAL_SHADER(FM15TestVertexShader);

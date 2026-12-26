@@ -2069,66 +2069,33 @@ namespace
             const auto Pass = Graph.AddPass("DrawParams", ERDGPassType::Graphics, P, [&](FRHICommandListImmediate& Parent, const FInstanceCullingDrawParams& Data) {
                 const auto Native = GetMeshDrawCommandOverrideArgs(Data);
                 using namespace RendererPrivate;
-                const auto StorageBinding = [](const char* Name, uint32 Set, uint32 Slot, const char* Owner = "Scene") {
-                    return FMaterialShaderBinding{.Name = Name, .OwnerName = Owner, .SetIndex = Set, .BindingIndex = Slot,
-                        .Type = ERHIBindingType::BufferSRV, .RuntimeType = ERHIBindingType::BufferSRV,
-                        .Scope = EShaderParameterBindingScope::Pass};
-                };
-                const std::array Reflected{StorageBinding("GPUSceneInstancePayloadData", 2, 1),
-                    StorageBinding("GPUScenePrimitiveSceneData", 1, 3), StorageBinding("GPUSceneInstanceSceneData", 2, 7),
-                    StorageBinding("GPUSceneInstanceIds", 1, 4, "InstanceCulling"),
-                    FMaterialShaderBinding{.Name = "InstanceCullingDrawOffset", .OwnerName = "InstanceCulling",
-                        .SetIndex = 1, .BindingIndex = 6, .Type = ERHIBindingType::UniformBuffer,
-                        .RuntimeType = ERHIBindingType::UniformBuffer, .Scope = EShaderParameterBindingScope::Pass}};
-                const FMaterialShaderBindingLayout Layout(Reflected, ResolveSurfaceBinding);
-                for (auto Frequency : {EShaderFrequency::Vertex, EShaderFrequency::Fragment})
                 {
-                    const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(Frequency, FXxHash128{}));
-                    FMeshDrawShaderBindings Bindings;
-                    ASSERT_TRUE(PrepareCompiledSurfaceMaterial(Layout, {}, {}, {}, {}, Bindings,
-                        ESurfaceBindingMode::MeshDrawCommand));
-                    EXPECT_TRUE(Bindings.Parameters.empty());
-                    ASSERT_EQ(Bindings.LateBindings.size(), 3u);
                     auto* Scene = Data.Scene.GetRHI();
                     ASSERT_NE(Scene, nullptr);
                     EXPECT_EQ(Scene->GetSize(), 0u);
                     EXPECT_EQ(UndeclaredScene.GetRHI(), nullptr);
                     EXPECT_EQ(UndeclaredView->GetRHI(), nullptr);
                     FMeshDrawCommandStateCache Batch;
-                    Batch.Vertex.Shader = Shader;
                     FRHICommandList Recorder;
                     Recorder.SwitchPipeline(ERHIPipeline::Graphics);
                     constexpr auto SceneSlot = ERHIUniformBufferStaticSlot::Scene;
                     EXPECT_EQ(Parent.GetStaticUniformBuffer(SceneSlot).Uniform.GetReference(), Scene);
                     Recorder.SetStaticUniformBuffer(SceneSlot, Scene);
-                    ASSERT_TRUE(Bindings.SetOnCommandList(Recorder, Batch.Vertex));
-                    auto Prepared = FRHIShaderParameterBatch::Create(Shader, Batch.Vertex.Parameters);
-                    ASSERT_TRUE(Prepared);
-                    const auto Bound = Prepared->GetParameters();
-                    ASSERT_EQ(Bound.size(), 3u);
                     const std::array DeclaredViews{Data.Scene->GPUSceneInstancePayloadData, Data.Scene->GPUScenePrimitiveSceneData, Data.Scene->GPUSceneInstanceSceneData};
                     const std::array<uint64, 3> Offsets{64, 32, 0}, Sizes{32, 48, 16};
-                    for (size_t I = 0; I < Bound.size(); ++I) {
-                        ASSERT_EQ(Bound[I].Resource->GetResourceType(), ERHIResourceType::ShaderResourceView);
-                        auto* View = static_cast<FRHIShaderResourceView*>(Bound[I].Resource);
+                    for (size_t I = 0; I < DeclaredViews.size(); ++I) {
+                        const auto* View = DeclaredViews[I]->GetRHI();
+                        ASSERT_TRUE(View);
                         EXPECT_EQ(View->GetBuffer(), Ids.GetReference());
-                        EXPECT_EQ(View, DeclaredViews[I]->GetRHI());
                         EXPECT_EQ(View->GetDesc().Buffer.Offset, Offsets[I]);
                         EXPECT_EQ(View->GetDesc().Buffer.Size, Sizes[I]);
-                        EXPECT_EQ(Bound[I].SetIndex, Reflected[I].SetIndex);
-                        EXPECT_EQ(Bound[I].BindingIndex, Reflected[I].BindingIndex);
                     }
                     constexpr auto Slot = ERHIUniformBufferStaticSlot::InstanceCulling;
                     const auto CheckOffset = [&](FRHICommandList& List, FMeshDrawCommandStateCache& DrawCache,
                         TRDGUniformBufferRef<FInstanceIdShaderParameters> Stream, uint64 ByteOffset, uint32 Expected) {
                         ASSERT_TRUE(DrawCache.SelectInstanceIdUniform(List, Stream));
                         List.SetUniformBufferDynamicOffset(Slot, ByteOffset);
-                        auto& Cache = DrawCache.Vertex;
-                        Cache.Shader = Shader;
                         EXPECT_EQ(List.GetStaticUniformBuffer(SceneSlot).Uniform.GetReference(), Scene);
-                        ASSERT_TRUE(Bindings.SetOnCommandList(List, Cache));
-                        ASSERT_TRUE(Bindings.SetOnCommandList(List, Cache));
-                        EXPECT_TRUE(Cache.Changed.empty());
                         FRHIAlignedBufferRange Range;
                         uint32 Offset = 0;
                         ASSERT_TRUE(List.GetStaticUniformBuffer(Slot).ResolveStorageView(0, sizeof(uint32), Range, Offset));
@@ -2150,7 +2117,6 @@ namespace
                     EXPECT_FALSE(Batch.SelectInstanceIdUniform(Recorder, Undeclared));
                     CheckOffset(Recorder, Batch, Data.InstanceIds[0], Native.InstanceIdByteOffset, 16);
                     Recorder.SetStaticUniformBuffer(SceneSlot, nullptr);
-                    EXPECT_FALSE(Bindings.SetOnCommandList(Recorder, Batch.Vertex));
                     EXPECT_EQ(Undeclared.GetRHI(), nullptr);
                     for (const uint64 Invalid : {2ull, 64ull, UINT64_MAX}) {
                         Recorder.SetUniformBufferDynamicOffset(Slot, Invalid);
@@ -2170,7 +2136,7 @@ namespace
                         Workers.NewParallelCommandList("RecordSceneUniform", [&, I](FRHISubCommandList& Child) {
                             FMeshDrawCommandStateCache ChildState;
                             EXPECT_EQ(Data.Scene.GetRHI(), Scene);
-                            EXPECT_EQ(DeclaredViews[0]->GetRHI(), Bound[0].Resource);
+                            EXPECT_EQ(DeclaredViews[0]->GetRHI()->GetDesc().Buffer.Offset, 64u);
                             EXPECT_EQ(UndeclaredView->GetRHI(), nullptr);
                             EXPECT_FALSE(Child.GetStaticUniformBuffer(Slot).Uniform);
                             CheckOffset(Child, ChildState, I ? Generated : Direct, I * 4, I ? 20 : 8);

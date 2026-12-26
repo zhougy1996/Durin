@@ -37,7 +37,7 @@ New effects default to After Tonemapping, signed priority zero and inherited
 alpha. Loading an output-version 7 effect selects Before Bloom. Version 8
 preserves the authored location. Location and priority affect scheduling
 only. Output Alpha changes shader identity and the required attributes.
-Cooked map schema 6 stores that choice. Rebuild previous cooked libraries.
+The [cooked shader map](MaterialShaderStages.md) stores that choice.
 
 Before Bloom chains run on HDR color. The first sorted Replacing Tonemapper
 entry receives combined bloom in Input2 (black when disabled). After

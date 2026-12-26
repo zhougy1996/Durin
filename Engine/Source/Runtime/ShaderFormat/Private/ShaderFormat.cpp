@@ -86,7 +86,7 @@ namespace Durin::ShaderFormat
 			UpdateCanonicalHashString(Names, Binding->Name);
 		}
 		FXxHash128Builder Hash;
-		UpdateCanonicalHashString(Hash, "Durin.Shader.Artifact.v2");
+		UpdateCanonicalHashString(Hash, "Durin.Shader.Artifact.v3");
 		UpdateCanonicalHash(Hash, Shader.Target.Platform);
 		UpdateCanonicalHash(Hash, Shader.Target.Backend);
 		UpdateCanonicalHash(Hash, Shader.Target.IntermediateFormat);
@@ -115,6 +115,8 @@ namespace Durin::ShaderFormat
 				const auto& Binding = *Bindings[Slot];
 				UpdateCanonicalHash(Hash, Binding.StageFlags); UpdateCanonicalHash(Hash, Binding.BindingIndex);
 				UpdateCanonicalHash(Hash, Binding.Type); UpdateCanonicalHash(Hash, Binding.ArraySize);
+				UpdateCanonicalHash(Hash, Binding.StaticUniform.Slot);
+				UpdateCanonicalHash(Hash, Binding.StaticUniform.ResourceIndex);
                 UpdateCanonicalHash(Hash, Binding.ResourceShape); UpdateCanonicalHash(Hash, Binding.ConstantBufferSize);
                 UpdateCanonicalHash(Hash, uint64(Binding.ConstantMembers.size()));
                 for (const auto& M : Binding.ConstantMembers) {
@@ -155,6 +157,16 @@ namespace Durin::ShaderFormat
 		for (const auto& Binding : Shader.Reflection.ResourceBindings) {
 			if (!IsValidReflectedShape(Binding.Type, uint32(Binding.ResourceShape)) || Binding.ConstantBufferSize > 16 * 1024 * 1024
 				|| Binding.ConstantMembers.size() > 2048) return false;
+			const auto [Slot, Index] = Binding.StaticUniform;
+			if (Slot > ERHIUniformBufferStaticSlot::Count) return false;
+			if (Slot == ERHIUniformBufferStaticSlot::Count)
+			{
+				if (Index != INDEX_NONE_U32) return false;
+			}
+			else if (Binding.ArraySize != 1 || (Binding.Type == ERHIBindingType::UniformBuffer) != (Index == INDEX_NONE_U32)
+				|| (Index != INDEX_NONE_U32 && Index >= 65536)
+				|| (Slot == ERHIUniformBufferStaticSlot::InstanceCulling && Index != INDEX_NONE_U32
+					&& (Binding.Type != ERHIBindingType::BufferSRV || Index != 0))) return false;
 			std::set<std::string_view> Names;
 			uint32 End = 0;
 			for (const auto& M : Binding.ConstantMembers) {

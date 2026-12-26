@@ -261,8 +261,13 @@ its own shader references through command recording and submission.
 A pass retains the selected content and merges the reflected layout of
 only its selected stages. Other permutations
 do not contribute bindings. Renderer uses the accepted physical locations.
-Surface providers resolve compiled C++ member offsets using generic typed binding.
-Uniform-kind policy comes from owner metadata.
+The renderer projects static uniform membership from RDG metadata into the
+material parameter schema. Stage finalization records only reflected members,
+using their indices in the complete uniform resource table. Cooked map schema 7
+preserves those annotations and checks them against the current schema before
+publication. Shader instances share the published stage reflection. Their
+material layouts retain direct material resources and fullscreen view constants.
+Mesh view constants and the editor HitProxy uniform use static slots.
 PostProcess consumes the accepted description directly for material and scene
 bindings. Mesh pass/material lifetime filtering follows provider semantics rather
 than descriptor set numbers; instance-selection replacement retains its accepted
@@ -355,7 +360,7 @@ table. Count the library once per Cook output. Material code bytes are
 a subset of that file. Measure package program records by logical bulk
 length, including zero for inherited records without a stored program.
 The runtime program inventory rejects material shader types. Library
-schema 10 invalidates earlier inventories. Rebuild cooked packages together.
+schema 12 invalidates earlier inventories. Rebuild cooked packages together.
 Reload replaces the publication as a unit. Retained selections keep their
 original map content alive through draw recording.
 

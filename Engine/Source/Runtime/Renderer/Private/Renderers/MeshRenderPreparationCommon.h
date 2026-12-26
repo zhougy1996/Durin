@@ -35,8 +35,7 @@ namespace Durin
 	struct FShaderBindingState
 	{
 		FRHIShader* Shader = nullptr;
-		std::vector<FRHIShaderParameterResource> Parameters;
-		std::vector<FRHIShaderParameterResource> Changed;
+		std::vector<FRHIShaderParameterResource> UniformBuffers;
 	};
 	struct FMeshDrawVertexStream
 	{

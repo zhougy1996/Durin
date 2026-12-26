@@ -86,6 +86,7 @@ namespace Durin
 		uint32 Size = 0;
 		// Index of a resource member in Resource (a logical Uniform Buffer), or direct binding.
 		uint32 ResourceIndex = INDEX_NONE_U32;
+		auto operator==(const FRHIShaderParameterResource&) const -> bool = default;
 	};
 
 	// Reflection maps resource-table indices to the descriptor slots used by one shader stage.

@@ -154,7 +154,7 @@ namespace Durin
 
 	auto FShaderMapResource::CreateRHIShader(uint32 Index) const -> FShaderRHIRef
 	{
-		const auto Desc = MakeShaderCreateDesc(Code.GetSharedShaderCode(Index));
+		auto Desc = MakeShaderCreateDesc(Code.GetSharedShaderCode(Index));
 		auto& State = ShaderDataState();
 		bool bCooked;
 		{

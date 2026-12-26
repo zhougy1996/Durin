@@ -247,7 +247,7 @@ namespace Durin::Tests
 		{
 			if (Parameters.PermutationId == 1) Options.Macros.emplace_back("QUALIFICATION_SHIFT_VERTEX", "1");
 		}
-		DURIN_DECLARE_MESH_MATERIAL_SHADER(FQualificationVertexShader, RendererPrivate::ResolveSurfaceBinding,
+		DURIN_DECLARE_MESH_MATERIAL_SHADER(FQualificationVertexShader, RendererPrivate::ResolveSurfaceStaticUniform,
 			"/Engine/Tests/QualificationMaterialEntry", EShaderFrequency::Vertex, "VertexMain");
 	};
 	class FForwardQualificationVertexShader final : public FQualificationVertexShader

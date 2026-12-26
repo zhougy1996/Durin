@@ -938,7 +938,7 @@ namespace Durin
 				if (Visible.DrawInfo.UsesGeneratedIds() && (!IsCullingDispatched() || !OverrideArgs.PassParameters)) return false;
 				if (!Visible.DrawInfo.UsesIndirectArgs())
 					return Visible.SubmitDraw(Commands, Pipelines, &Cache, {.InstanceIdByteOffset = OverrideArgs.InstanceIdByteOffset,
-						.PassParameters = OverrideArgs.PassParameters, .SourceUniforms = OverrideArgs.SourceUniforms});
+						.PassParameters = OverrideArgs.PassParameters});
 				const auto Index = Visible.DrawInfo.Offset;
 				if (Index >= IndirectArgs.size() || !OverrideArgs.IndirectArgsBuffer
 					|| !EnumHasAnyFlags(OverrideArgs.IndirectArgsBuffer->GetUsage(), EBufferUsageFlags::DrawIndirect)) return false;

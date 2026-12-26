@@ -32,7 +32,7 @@ namespace Durin
 		return {};
 	}
 
-	FMaterialShaderBindingLayout::FMaterialShaderBindingLayout(std::span<const FMaterialShaderBinding> Bindings, FResolve Resolve)
+	FMaterialShaderBindingLayout::FMaterialShaderBindingLayout(std::span<const FMaterialShaderBinding> Bindings)
 	{
 		std::set<std::pair<uint32, uint32>> Seen;
 		std::set<std::string> Names;
@@ -42,35 +42,38 @@ namespace Durin
 				|| !IsValidBindingType(B.Type) || !IsValidBindingType(B.RuntimeType)
 				|| (B.Type != B.RuntimeType && !(B.Type == ERHIBindingType::UniformBuffer && B.RuntimeType == ERHIBindingType::UniformBufferDynamic))
 				|| !Seen.emplace(B.SetIndex, B.BindingIndex).second || !Names.insert(B.Name).second) return;
-			// Scene texture inputs are supplied by the render graph.
-			if (B.OwnerName == "SceneTextures" || (B.OwnerName == "VertexFactory" && B.Scope == EShaderParameterBindingScope::Draw)) continue;
-			FEntry E; static_cast<FMaterialShaderBinding&>(E) = B;
-			if (B.QualifiedName.starts_with("Material.Texture.")) E.Storage = EStorage::Texture;
+			// The material supplies only its own resources and fullscreen view constants.
+			const bool DirectView = B.OwnerName == "View" && B.RuntimeType == ERHIBindingType::UniformBuffer;
+			if (B.OwnerName != "Material" && !DirectView) continue;
+			FEntry E;
+			static_cast<FMaterialShaderBinding&>(E) = B;
+			if (DirectView) E.Storage = EStorage::View;
+			else if (B.QualifiedName.starts_with("Material.Texture.")) E.Storage = EStorage::Texture;
 			else if (B.QualifiedName.starts_with("Material.Sampler.")) E.Storage = EStorage::Sampler;
 			else if (B.QualifiedName.starts_with("Material.Collection.")) E.Storage = EStorage::Collection;
-			if (Resolve && !Resolve(E)) return;
+			else if (B.Name != "Material") return;
 			Entries.push_back(std::move(E));
 		}
 		bValid = true;
 	}
 
-	FMaterialShader::FMaterialShader(CompiledShaderInitializerType&& Initializer, FMaterialShaderBindingLayout::FResolve Resolve,
+	FMaterialShader::FMaterialShader(CompiledShaderInitializerType&& Initializer,
 		std::span<const FShaderParameterBinding> ElementBindings)
 		: FShader(std::move(Initializer), ElementBindings)
 		, PermutationId(Initializer.PermutationId)
-		, MaterialBindings(static_cast<const FMaterialShaderParameters&>(*Initializer.Parameters).Bindings, Resolve)
+		, MaterialBindings(static_cast<const FMaterialShaderParameters&>(*Initializer.Parameters).Bindings)
 	{
 	}
 
-	FMeshMaterialShader::FMeshMaterialShader(CompiledShaderInitializerType&& Initializer, FMaterialShaderBindingLayout::FResolve Resolve)
-		: FMeshMaterialShader(std::move(Initializer), Resolve, Initializer.VertexFactoryType->CreateShaderParameters(
+	FMeshMaterialShader::FMeshMaterialShader(CompiledShaderInitializerType&& Initializer)
+		: FMeshMaterialShader(std::move(Initializer), Initializer.VertexFactoryType->CreateShaderParameters(
 			Initializer.Type->GetFrequency(), Initializer.ParameterMap))
 	{
 	}
 
-	FMeshMaterialShader::FMeshMaterialShader(CompiledShaderInitializerType&& Initializer, FMaterialShaderBindingLayout::FResolve Resolve,
+	FMeshMaterialShader::FMeshMaterialShader(CompiledShaderInitializerType&& Initializer,
 		std::optional<FVertexFactoryShaderParameters> InParameters)
-		: FMaterialShader(std::move(Initializer), Resolve, InParameters
+		: FMaterialShader(std::move(Initializer), InParameters
 			? std::span<const FShaderParameterBinding>(InParameters->Fields) : std::span<const FShaderParameterBinding>{})
 		, Factory(Initializer.VertexFactoryType)
 		, FactoryParameters(std::move(InParameters))

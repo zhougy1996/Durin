@@ -129,6 +129,7 @@ namespace Durin::ShaderCompiledOutput
                 if (!IsValidReflectedShape(Binding.Type, uint32(Binding.ResourceShape)) || Binding.ConstantBufferSize > 16 * 1024 * 1024
                     || Binding.ConstantMembers.size() > 2048) return std::unexpected("Invalid reflected resource shape or constant layout");
                 Writer.WriteU32(static_cast<uint32>(Binding.ResourceShape)); Writer.WriteU32(Binding.ConstantBufferSize);
+				Writer.WriteU32(uint32(Binding.StaticUniform.Slot)); Writer.WriteU32(Binding.StaticUniform.ResourceIndex);
                 Writer.WriteU32(static_cast<uint32>(Binding.ConstantMembers.size()));
                 for (const auto& M : Binding.ConstantMembers) {
                     if (M.Name.size() > 256 || M.Offset > Binding.ConstantBufferSize || M.Size > Binding.ConstantBufferSize - M.Offset)
@@ -256,11 +257,14 @@ namespace Durin::ShaderCompiledOutput
 					return std::unexpected(std::string("Shader payload resource reflection is invalid."));
 				Binding.StageFlags = static_cast<EShaderStageFlags>(Flags);
 				Binding.Type = static_cast<ERHIBindingType>(Type);
-                uint32 Shape = 0, Count = 0;
+                uint32 StaticSlot = 0, Shape = 0, Count = 0;
                 if (!Reader.ReadU32(Shape) || !IsValidReflectedShape(Binding.Type, Shape)
-                    || !Reader.ReadU32(Binding.ConstantBufferSize) || Binding.ConstantBufferSize > 16 * 1024 * 1024
+                    || !Reader.ReadU32(Binding.ConstantBufferSize)
+					|| !Reader.ReadU32(StaticSlot) || StaticSlot > uint32(ERHIUniformBufferStaticSlot::Count)
+					|| !Reader.ReadU32(Binding.StaticUniform.ResourceIndex) || Binding.ConstantBufferSize > 16 * 1024 * 1024
                     || !Reader.ReadU32(Count) || Count > 2048) return std::unexpected("Invalid reflected resource shape or constant layout");
-                Binding.ResourceShape = static_cast<EShaderResourceShape>(Shape);
+                Binding.StaticUniform.Slot = ERHIUniformBufferStaticSlot(StaticSlot);
+				Binding.ResourceShape = static_cast<EShaderResourceShape>(Shape);
                 for (uint32 I = 0; I < Count; ++I) {
                     FShaderConstantMember M;
                     if (!Reader.ReadString(M.Name, 256) || !Reader.ReadU32(M.Offset) || !Reader.ReadU32(M.Size)

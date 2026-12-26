@@ -30,6 +30,22 @@ namespace Durin
 	using namespace RendererPrivate;
 	namespace
 	{
+		struct FHitProxyUniform
+		{
+			std::array<uint32, 4> Id;
+			FVector4f ViewOrigin;
+		};
+
+		auto ResolveHitProxyStaticUniform(FShaderParameterField& Entry) -> bool
+		{
+			if (Entry.OwnerName != "HitProxy") return ResolveSurfaceStaticUniform(Entry);
+			Entry.StaticUniform.Slot = ERHIUniformBufferStaticSlot::HitProxy;
+			Entry.ConstantBufferSize = sizeof(FHitProxyUniform);
+			Entry.ConstantMembers = {{"Id", offsetof(FHitProxyUniform, Id), sizeof(FHitProxyUniform::Id)},
+				{"ViewOrigin", offsetof(FHitProxyUniform, ViewOrigin), sizeof(FHitProxyUniform::ViewOrigin)}};
+			return Entry.RuntimeType == ERHIBindingType::UniformBufferDynamic && Entry.ArraySize == 1;
+		}
+
 		class FHitProxyFragmentShader final : public FMeshMaterialShader
 		{
 		public:
@@ -43,7 +59,7 @@ namespace Durin
 #include "Material/GPUSceneParameters.inl"
 #include "Material/HitProxyParameters.inl"
 			END_SHADER_PARAMETERS();
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(FHitProxyFragmentShader, ResolveSurfaceBinding,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FHitProxyFragmentShader, ResolveHitProxyStaticUniform,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment, "HitProxyFragmentMain");
 		};
 		DURIN_IMPLEMENT_MESH_MATERIAL_SHADER(FHitProxyFragmentShader);
@@ -99,31 +115,33 @@ namespace Durin
 			struct FTarget
 			{
 				uint32 Token = 0;
-				FRHIUniformBufferRange Uniform;
+				TRefCountPtr<FRHIUniformBuffer> Uniform;
 			};
 			std::unordered_map<uint64, FTarget> Targets;
-			std::vector<FRHIUniformBufferRange> Ranges;
 			bool bFrameDependent = false;
 
-			bool Prepare(FRHICommandListImmediate& Commands, const FParallelMeshDrawCommandPass& Pass, const FSceneView& View)
+			bool DrawScene(FRHICommandList& Commands, const FParallelMeshDrawCommandPass& Pass,
+				const FSceneView& View, const FInstanceCullingDrawParams& Instances)
 			{
 				const auto Sources = Pass.GetInstances();
-				Ranges.resize(Sources.size());
-				for (const auto& Draw : Pass.GetMeshDrawCommands())
+				const auto Draws = Pass.GetMeshDrawCommands();
+				FMeshDrawCommandStateCache Cache;
+				for (uint32 Index = 0; Index < Draws.size(); ++Index)
 				{
+					const auto& Draw = Draws[Index];
 					if (Draw.NumSourceDraws != 1 || Draw.FirstInstanceInput >= Sources.size()) return false;
-					const auto& Source = Sources[Draw.FirstInstanceInput];
-					// An unmapped primitive still writes depth with the background token.
-					auto& Target = Targets[Source.PrimitiveId];
-					if (!Target.Uniform.Buffer)
+					// Tokens belong to this request. Unmapped primitives still write depth with token zero.
+					auto& Target = Targets[Sources[Draw.FirstInstanceInput].PrimitiveId];
+					if (!Target.Uniform)
 					{
-						// Mesh positions are camera-relative.
-						struct FIdUniform { std::array<uint32, 4> Id; FVector4f ViewOrigin; };
-						const FIdUniform Id{{Target.Token, 0, 0, 0}, FVector4f(0.f)};
-						Target.Uniform = Commands.CreateUniformBufferRange(&Id, sizeof(Id));
-						if (!Target.Uniform.Buffer) return false;
+						const FHitProxyUniform Id{{Target.Token, 0, 0, 0}, FVector4f(0.f)};
+						Target.Uniform = Commands.CreateUniformBuffer({.ConstantBufferSize = sizeof(Id),
+							.StaticSlot = ERHIUniformBufferStaticSlot::HitProxy}, ERHIBufferLifetimeUsage::SingleFrame,
+							std::as_bytes(std::span(&Id, 1)));
+						if (!Target.Uniform) return false;
 					}
-					Ranges[Draw.FirstInstanceInput] = Target.Uniform;
+					Commands.SetStaticUniformBuffer(ERHIUniformBufferStaticSlot::HitProxy, Target.Uniform);
+					if (!Pass.Draw(Commands, Index, 1, {.PassParameters = &Instances}, &Cache).bComplete) return false;
 					const auto& Mesh = *Draw.Command;
 					bFrameDependent = bFrameDependent || (View.MaterialTimeSeconds < 0 && Mesh.bUsesMaterialView)
 						|| UsesChangingTexture(Mesh.VertexBindings) || UsesChangingTexture(Mesh.FragmentBindings);
@@ -250,8 +268,7 @@ namespace Durin
 			// Keep native ranges but never merge sources with independently mapped tokens.
 			if (!SceneData.GPUSceneView.MatchesSubmission(DynamicContext)
 				|| !CommandPass.DispatchInstanceSetup(Graph, DynamicContext, false, Pass->InstanceCulling.Scene->GPUSceneNumAllocatedInstances)
-				|| !CommandPass.BuildRenderingCommands(Graph, Pass->InstanceCulling)
-				|| !Picking.Prepare(Commands, CommandPass, View))
+				|| !CommandPass.BuildRenderingCommands(Graph, Pass->InstanceCulling))
 			{
 				DynamicContext.RegisterGraphUse(Graph);
 				return {};
@@ -264,7 +281,7 @@ namespace Durin
 			[Params = &Pass.Get(), &View, &CommandPass, &Picking, &bReady, &OverlayPipelines, &OverlayOrder,
 			 &Request, &OverlayIds, &OverlayFragment](FRHICommandListImmediate& Cmd) {
 				Cmd.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), 0.f, float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), 1.f);
-				if (!CommandPass.Draw(Cmd, {.PassParameters = &Params->InstanceCulling, .SourceUniforms = Picking.Ranges}).bComplete)
+				if (!Picking.DrawScene(Cmd, CommandPass, View, Params->InstanceCulling))
 				{ bReady = false; return; }
 				if (Params->OverlayVertices.Binding.GetBuffer())
 				{

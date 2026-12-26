@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "RenderCoreAPI.h"
 #include "RHIShaderParameters.h"
+#include "RHIShaderBindingLayout.h"
 #include "Shader/ShaderParameterMap.h"
 
 namespace Durin
@@ -22,6 +23,7 @@ namespace Durin
 		ERHIBindingType RuntimeType = ERHIBindingType::UniformBuffer;
 		EShaderParameterBindingScope Scope = EShaderParameterBindingScope::Draw;
 		uint32 ProviderIndex = 0;
+		FShaderStaticUniformMember StaticUniform;
 		EShaderResourceShape ResourceShape = EShaderResourceShape::Unknown;
 		uint32 ConstantBufferSize = 0;
 		std::vector<FShaderConstantMember> ConstantMembers;

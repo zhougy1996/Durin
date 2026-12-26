@@ -77,8 +77,14 @@ namespace Durin
 		if (!Desc.CodeOwner) return;
 		ShaderIdentity = Desc.CodeOwner->ShaderIdentity;
 		for (const auto& Binding : Desc.CodeOwner->Reflection.ResourceBindings)
+		{
+			const auto [Slot, Index] = Binding.StaticUniform;
+			if (Slot != ERHIUniformBufferStaticSlot::Count && Slot != ERHIUniformBufferStaticSlot::InstanceCulling)
+				StaticBindings.push_back({Slot, Binding.SetIndex, Binding.BindingIndex,
+					Index == INDEX_NONE_U32 ? ERHIBindingType::UniformBufferDynamic : Binding.Type, Index});
 			if (IsBufferBinding(Binding.Type) || Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage)
 				ViewBindings.push_back({Binding.SetIndex, Binding.BindingIndex, Binding.ArraySize, Binding.Type, Binding.ResourceShape});
+		}
 #if ENABLE_RHI_VALIDATION
 		if (!RHIValidation::IsEnabled()) return;
 		ValidationEntryPoint = Desc.CodeOwner->SourceEntryPoint.empty() ? EntryPoint : Desc.CodeOwner->SourceEntryPoint;
@@ -89,6 +95,17 @@ namespace Durin
 					Binding.ArraySize, Binding.ConstantBufferSize});
 		}
 #endif
+	}
+
+	auto FRHIShaderStaticSlotLayout::GetInstanceCullingMember(std::string_view Name, ERHIBindingType Type)
+		-> FShaderStaticUniformMember
+	{
+#define INSTANCE_CULLING_ID_SRV(Field) if (Name == #Field && Type == ERHIBindingType::BufferSRV) return {ERHIUniformBufferStaticSlot::InstanceCulling, 0};
+#define INSTANCE_CULLING_DRAW_OFFSET(Field) if (Name == #Field && Type == ERHIBindingType::UniformBuffer) return {ERHIUniformBufferStaticSlot::InstanceCulling};
+#include "Material/InstanceCullingStaticSlot.inl"
+#undef INSTANCE_CULLING_ID_SRV
+#undef INSTANCE_CULLING_DRAW_OFFSET
+		return {};
 	}
 
 	auto FRHIShaderStaticSlotLayout::ExpectedIdForReflection(const FShaderReflectionData& Reflection) -> uint64
@@ -102,13 +119,10 @@ namespace Durin
 		FRHIShaderStaticSlotLayout Layout;
 		for (const auto& Binding : Reflection.ResourceBindings)
 		{
-			if (Binding.ArraySize != 1) continue;
+			if (Binding.StaticUniform.Slot != ERHIUniformBufferStaticSlot::InstanceCulling) continue;
 			const FLocation Location{Binding.SetIndex, Binding.BindingIndex};
-#define INSTANCE_CULLING_ID_SRV(Field) if (Binding.Name == #Field && Binding.Type == ERHIBindingType::BufferSRV) Layout.Storage = Location;
-#define INSTANCE_CULLING_DRAW_OFFSET(Field) if (Binding.Name == #Field && Binding.Type == ERHIBindingType::UniformBuffer) Layout.DrawOffset = Location;
-#include "Material/InstanceCullingStaticSlot.inl"
-#undef INSTANCE_CULLING_ID_SRV
-#undef INSTANCE_CULLING_DRAW_OFFSET
+			if (Binding.StaticUniform.ResourceIndex == INDEX_NONE_U32) Layout.DrawOffset = Location;
+			else Layout.Storage = Location;
 		}
 		if (Layout.DrawOffset) Layout.Slot = ERHIUniformBufferStaticSlot::InstanceCulling;
 		Layout.ExpectedLayoutId = Reflection.StaticSlotLayoutId;

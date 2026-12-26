@@ -111,10 +111,13 @@ namespace Durin::ShaderSharedOutput
 					|| !IsValidBindingType(Type) || !ValidFlags(Flags))
 					return std::unexpected(std::string("Shader payload resource reflection is invalid."));
 				Binding.StageFlags = EShaderStageFlags(Flags); Binding.Type = ERHIBindingType(Type);
-				uint32 Shape = 0, Members = 0;
+				uint32 StaticSlot = 0, Shape = 0, Members = 0;
 				if (!Reader.ReadU32(Shape) || Shape > uint32(EShaderResourceShape::Last)
-					|| !Reader.ReadU32(Binding.ConstantBufferSize) || !Reader.ReadU32(Members) || Members > 2048)
+					|| !Reader.ReadU32(Binding.ConstantBufferSize)
+					|| !Reader.ReadU32(StaticSlot) || StaticSlot > uint32(ERHIUniformBufferStaticSlot::Count)
+					|| !Reader.ReadU32(Binding.StaticUniform.ResourceIndex) || !Reader.ReadU32(Members) || Members > 2048)
 					return std::unexpected("Invalid shared shader constant layout");
+				Binding.StaticUniform.Slot = ERHIUniformBufferStaticSlot(StaticSlot);
 				Binding.ResourceShape = EShaderResourceShape(Shape);
 				for (uint32 M = 0; M < Members; ++M) {
 					FShaderConstantMember Member;
@@ -250,6 +253,7 @@ namespace Durin::ShaderSharedOutput
 				Descriptor.WriteU32(Binding.SetIndex); Descriptor.WriteU32(Binding.BindingIndex);
 				Descriptor.WriteU32(uint32(Binding.Type)); Descriptor.WriteU32(Binding.ArraySize);
 				Descriptor.WriteU32(uint32(Binding.ResourceShape)); Descriptor.WriteU32(Binding.ConstantBufferSize);
+				Descriptor.WriteU32(uint32(Binding.StaticUniform.Slot)); Descriptor.WriteU32(Binding.StaticUniform.ResourceIndex);
 				Descriptor.WriteU32(uint32(Binding.ConstantMembers.size()));
 				for (const auto& M : Binding.ConstantMembers) {
 					Descriptor.WriteString(M.Name); Descriptor.WriteU32(M.Offset); Descriptor.WriteU32(M.Size);

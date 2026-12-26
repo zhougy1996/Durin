@@ -70,11 +70,14 @@ namespace Durin
 		EMaterialDomain Domain) -> FMaterialShaderMapLayoutPtr;
 	auto ValidateMaterialStageSequence(std::span<const FMaterialCompiledShader> Stages, const FMaterialShaderEntrySet& OrderedEntries)
 		-> FMaterialLayoutValidationResult;
+	auto CompileMaterialShaderBindings(FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
+		EShaderFrequency Frequency)
+		-> std::expected<std::vector<FMaterialShaderBinding>, std::string>;
 	auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
-		EShaderFrequency Frequency, const FMaterialRenderLayout& Layout, std::span<const FMaterialParameterCollectionLayout> Collections)
+		EShaderFrequency Frequency)
 		-> std::expected<std::vector<FMaterialShaderBinding>, std::string>;
 	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output,
-		const FShaderTargetIdentity& Target, std::span<const FMaterialCompiledShader> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics, const FMaterialShaderMapLayout* Selected) -> bool;
+		const FShaderTargetIdentity& Target, std::span<FMaterialCompiledShader> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics, const FMaterialShaderMapLayout* Selected) -> bool;
 	auto BuildMaterialShaderMapId(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
 		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderMapLayoutPtr& Selection,
 		std::optional<FShaderTargetIdentity> CookTarget = {}, FXxHash128* GraphKey = nullptr) -> std::expected<FMaterialShaderMapId, std::string>;

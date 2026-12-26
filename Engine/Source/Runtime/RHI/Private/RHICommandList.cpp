@@ -464,6 +464,7 @@ namespace Durin
 	public:
 		using FRHICommandBase = FRHICommandListBase::FRHICommandBase;
 
+		std::vector<FRHIShaderParameterResource> ScratchShaderParameters;
 		bool bRequireIndependentGraphics = false;
 		FRHICommandListExecutor* ImmediateOwner = nullptr;
 		std::vector<Tasks::FTask> DispatchPrerequisites;
@@ -2499,6 +2500,7 @@ namespace Durin
 	auto FRHICommandListBase::MoveRecordingState(FRHICommandListBase& Other) noexcept -> void
 	{
 		GraphicsShaders = std::move(Other.GraphicsShaders);
+		DirtyGraphicsSlots = Other.DirtyGraphicsSlots;
 		StaticUniformBuffers = std::move(Other.StaticUniformBuffers);
 		ActivePipeline = Other.ActivePipeline;
 		bHasActiveGraphicsPipelineState = Other.bHasActiveGraphicsPipelineState;
@@ -3081,6 +3083,7 @@ namespace Durin
 		checkf(ActivePipeline == ERHIPipeline::Graphics,
 			"SetGraphicsPipelineState requires an active graphics pipeline while recording.");
 		GraphicsShaders = State.GetShaders();
+		DirtyGraphicsSlots = ~0u;
 		RecordIndependentGraphicsCommand<FCommands::FSetGraphicsPipelineStateCommand>(State);
 		bHasActiveGraphicsPipelineState = true;
 		ActiveGraphicsPipeline = {};
@@ -3133,6 +3136,7 @@ namespace Durin
 		bHasActiveGraphicsPipelineState = true;
 		ActiveGraphicsPipeline = Pipeline;
 		GraphicsShaders = Pipeline->GetShaders();
+		DirtyGraphicsSlots = ~0u;
 	}
 	auto FRHIComputeCommandList::SetComputePipelineState(const FComputePipelineStateRef& Pipeline) -> void
 	{
@@ -3552,10 +3556,20 @@ namespace Durin
 		return true;
 	}
 
+	auto FRHICommandList::GetScratchShaderParameters() -> std::vector<FRHIShaderParameterResource>&
+	{
+		Storage->ScratchShaderParameters.clear();
+		return Storage->ScratchShaderParameters;
+	}
+
 	auto FRHICommandList::UsesGraphicsStaticSlot(ERHIUniformBufferStaticSlot Slot) const -> bool
 	{
 		return bHasActiveGraphicsPipelineState && std::ranges::any_of(GraphicsShaders,
-			[Slot](const auto& Shader) { return Shader && Shader->GetStaticSlotLayout().Slot == Slot; });
+			[Slot](const auto& Shader) {
+				if (!Shader) return false;
+				if (Slot == ERHIUniformBufferStaticSlot::InstanceCulling) return Shader->GetStaticSlotLayout().DrawOffset.has_value();
+				return std::ranges::contains(Shader->GetStaticBindings(), Slot, &FRHIStaticUniformBinding::StaticSlot);
+			});
 	}
 
 	auto FRHICommandList::ApplyGraphicsStaticSlots() -> void
@@ -3564,6 +3578,21 @@ namespace Durin
 		for (const auto& Shader : GraphicsShaders)
 		{
 			if (!Shader) continue;
+			if (DirtyGraphicsSlots && !Shader->GetStaticBindings().empty())
+			{
+				auto& Parameters = GetScratchShaderParameters();
+				for (const auto& Entry : Shader->GetStaticBindings())
+				{
+					if (!(DirtyGraphicsSlots & (1u << static_cast<uint32>(Entry.StaticSlot)))) continue;
+					auto* Uniform = GetStaticUniformBuffer(Entry.StaticSlot).Uniform.GetReference();
+					require(Uniform && Uniform->GetLayout().StaticSlot == Entry.StaticSlot);
+					Parameters.push_back({Uniform, Entry.SetIndex, Entry.BindingIndex, 0, Entry.Type, 0,
+						Entry.ResourceIndex == INDEX_NONE_U32 ? Uniform->GetSize() : 0, Entry.ResourceIndex});
+				}
+				if (!Parameters.empty()) SetShaderParameters(Shader, Parameters);
+			}
+
+			// Instance IDs can change byte offset on every draw, even with the same uniform.
 			const auto& Layout = Shader->GetStaticSlotLayout();
 			if (Layout.Slot == ERHIUniformBufferStaticSlot::Count) continue;
 			const auto& Binding = GetStaticUniformBuffer(Layout.Slot);
@@ -3595,6 +3624,7 @@ namespace Durin
 				0, ERHIBindingType::UniformBuffer, Offset.Offset, Offset.Size};
 			SetShaderParameters(Shader, std::span(Parameters).first(Count));
 		}
+		DirtyGraphicsSlots = 0;
 	}
 
 	auto FRHIComputeCommandList::SetStaticUniformBufferNativeView(ERHIUniformBufferStaticSlot Slot, FRHIShaderResourceView* View) -> bool
@@ -3610,7 +3640,10 @@ namespace Durin
 	auto FRHIComputeCommandList::SetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot, FRHIUniformBuffer* Uniform) -> void
 	{
 		require(IsRecording() && Slot < ERHIUniformBufferStaticSlot::Count);
-		StaticUniformBuffers[static_cast<size_t>(Slot)] = {Uniform, 0};
+		auto& Binding = StaticUniformBuffers[static_cast<size_t>(Slot)];
+		if (Slot != ERHIUniformBufferStaticSlot::InstanceCulling && Binding.Uniform.GetReference() != Uniform)
+			DirtyGraphicsSlots |= 1u << static_cast<uint32>(Slot);
+		Binding = {Uniform, 0};
 	}
 	auto FRHIComputeCommandList::SetUniformBufferDynamicOffset(ERHIUniformBufferStaticSlot Slot, uint64 ByteOffset) -> void
 	{

@@ -5897,6 +5897,58 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Context.ObservedShaderParameters[0].Resource, B.GetReference());
 		EXPECT_EQ(Uniform->GetLayout(), Layout);
 	}
+	TEST(FRHICommandListTests, GraphicsDrawsResolveMultipleStaticUniformsAcrossSlotAndPipelineChanges)
+	{
+		struct FContext final : FRecordingCommandContext
+		{
+			std::array<FRHIResource*, 2> Bound{};
+			std::vector<std::array<FRHIResource*, 2>> Draws;
+			void RHISetShaderParameters(FRHIShader*, const std::span<const FRHIShaderParameterResource>& Parameters) override
+			{
+				for (const auto& P : Parameters)
+				{
+					ASSERT_EQ(P.SetIndex, 2u);
+					ASSERT_TRUE(P.BindingIndex == 3 || P.BindingIndex == 11);
+					Bound[P.BindingIndex == 3 ? 0 : 1] = P.Resource;
+				}
+			}
+			void RHIDraw(const FRHIDrawArguments&) override { Draws.push_back(Bound); }
+		} Context;
+		FRHICommandListExecutor Executor(Context);
+		auto& Commands = Executor.GetImmediateCommandList();
+		using ESlot = ERHIUniformBufferStaticSlot;
+		const auto MakePipeline = [](ESlot First, ESlot Second) {
+			auto Code = std::make_shared<FShaderCode>();
+			Code->Reflection.ResourceBindings = {
+				{.SetIndex = 2, .BindingIndex = 3, .StaticUniform = {First}},
+				{.SetIndex = 2, .BindingIndex = 11, .StaticUniform = {Second}}};
+			auto Desc = FRHIShaderCreateDesc::Create("StaticUniforms", EShaderFrequency::Vertex, {}, {});
+			Desc.CodeOwner = Code;
+			return MakeRefCount<FRHIGraphicsPipelineState>(MakeRefCount<FRHIShader>(Desc), nullptr);
+		};
+		const auto A = MakePipeline(ESlot::View, ESlot::BasePass);
+		const auto B = MakePipeline(ESlot::BasePass, ESlot::View);
+		const auto Uniform = [&](ESlot Slot) {
+			return Commands.CreateUniformBuffer({.ConstantBufferSize = 16, .StaticSlot = Slot},
+				ERHIBufferLifetimeUsage::SingleFrame, FByteBuffer(16));
+		};
+		const auto View = Uniform(ESlot::View), Pass = Uniform(ESlot::BasePass), Next = Uniform(ESlot::BasePass);
+		Commands.SwitchPipeline(ERHIPipeline::Graphics);
+		Commands.BeginRenderPass({}, "StaticUniforms");
+		Commands.SetStaticUniformBuffer(ESlot::View, View);
+		Commands.SetStaticUniformBuffer(ESlot::BasePass, Pass);
+		Commands.SetGraphicsPipelineState(*A);
+		Commands.Draw({.VertexCount = 3});
+		Commands.SetStaticUniformBuffer(ESlot::BasePass, Next);
+		Commands.Draw({.VertexCount = 3});
+		Commands.SetGraphicsPipelineState(*B);
+		Commands.Draw({.VertexCount = 3});
+		Commands.EndRenderPass();
+		Executor.Submit(ERHISubmitFlags::None);
+		const std::vector<std::array<FRHIResource*, 2>> Expected{{View, Pass}, {View, Next}, {Next, View}};
+		EXPECT_EQ(Context.Draws, Expected);
+	}
+
 	TEST(FRHICommandListTests, GraphicsDrawsApplyShaderOwnedStaticSlotsForEachRecordingList)
 	{
 		struct FObservation
@@ -5928,8 +5980,8 @@ namespace Durin::RHICommandListTest
 		auto& Commands = Executor.GetImmediateCommandList();
 		const auto MakeShader = [](EShaderFrequency Stage, uint32 Set, uint32 Id, uint32 Offset) {
 			auto Code = std::make_shared<FShaderCode>();
-			Code->Reflection.ResourceBindings = {{.Name = "GPUSceneInstanceIds", .SetIndex = Set, .BindingIndex = Id, .Type = ERHIBindingType::BufferSRV},
-				{.Name = "InstanceCullingDrawOffset", .SetIndex = Set, .BindingIndex = Offset, .Type = ERHIBindingType::UniformBuffer}};
+			Code->Reflection.ResourceBindings = {{.Name = "GPUSceneInstanceIds", .SetIndex = Set, .BindingIndex = Id, .Type = ERHIBindingType::BufferSRV, .StaticUniform = {ERHIUniformBufferStaticSlot::InstanceCulling, 0}},
+				{.Name = "InstanceCullingDrawOffset", .SetIndex = Set, .BindingIndex = Offset, .Type = ERHIBindingType::UniformBuffer, .StaticUniform = {ERHIUniformBufferStaticSlot::InstanceCulling}}};
 			Code->Reflection.StaticSlotLayoutId = FRHIShaderStaticSlotLayout::ExpectedIdForReflection(Code->Reflection);
 			auto Desc = FRHIShaderCreateDesc::Create("StaticSlot", Stage, {}, {});
 			Desc.CodeOwner = Code;

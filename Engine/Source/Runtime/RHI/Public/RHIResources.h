@@ -248,14 +248,20 @@ namespace Durin
 		static std::atomic<uint64> InvalidRecordingCount;
 	};
 
-	// Supplies the stable stage and content identity shared by shader instances.
-	enum class ERHIUniformBufferStaticSlot : uint8 { InstanceCulling, View, Scene, BasePass, SingleLayerWater, Count };
+	struct FRHIStaticUniformBinding
+	{
+		ERHIUniformBufferStaticSlot StaticSlot;
+		uint32 SetIndex, BindingIndex;
+		ERHIBindingType Type;
+		uint32 ResourceIndex = INDEX_NONE_U32;
+	};
 	struct FRHIShaderStaticSlotLayout
 	{
 		struct FLocation { uint32 SetIndex, BindingIndex; };
 		ERHIUniformBufferStaticSlot Slot = ERHIUniformBufferStaticSlot::Count;
 		std::optional<FLocation> Storage, DrawOffset;
 		uint64 ExpectedLayoutId = 0;
+		RHI_API static auto GetInstanceCullingMember(std::string_view Name, ERHIBindingType Type) -> FShaderStaticUniformMember;
 		RHI_API static auto ExpectedIdForReflection(const FShaderReflectionData& Reflection) -> uint64;
 		RHI_API static auto FromReflection(const FShaderReflectionData& Reflection) -> FRHIShaderStaticSlotLayout;
 	};
@@ -352,6 +358,7 @@ namespace Durin
 		auto GetShaderIdentity() const -> FXxHash128 { return ShaderIdentity; }
 		RHI_API auto MatchesViewBinding(uint32 Set, uint32 Slot, uint32 Element, ERHIBindingType Type,
 			EShaderResourceShape Shape) const -> bool;
+		auto GetStaticBindings() const -> std::span<const FRHIStaticUniformBinding> { return StaticBindings; }
 		auto GetStaticSlotLayout() const -> const FRHIShaderStaticSlotLayout& { return StaticSlotLayout; }
 		auto GetEntryPoint() const -> std::string_view { return EntryPoint; }
 
@@ -369,6 +376,7 @@ namespace Durin
 			: FRHIResource(ERHIResourceType::Shader), Frequency(Desc.Frequency), ComputeThreadGroupSize(Desc.ComputeThreadGroupSize),
 			  Hash(Desc.Hash), Target(Desc.Target), CodeFormat(Desc.CodeFormat), ShaderIdentity(Desc.ShaderIdentity), StaticSlotLayout(Layout) {}
 		const FRHIShaderStaticSlotLayout StaticSlotLayout;
+		std::vector<FRHIStaticUniformBinding> StaticBindings;
 		struct FViewBinding
 		{
 			uint32 Set, Slot, Count;

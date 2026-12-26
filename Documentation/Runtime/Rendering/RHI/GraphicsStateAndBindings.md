@@ -77,6 +77,14 @@ retains bound resources until replacement, unbind, frame reset or context
 destruction. Vertex and index streams survive PSO changes. Frame reset
 drops both pipelines and all binding state.
 
+At first use the RHI shader resolves descriptor locations from its compiled
+stage. Each reflected static binding identifies the uniform slot and either
+the constant data or a resource table index. The RHI shader owns the runtime
+mapping. Creation needs no material instance or auxiliary binding array. The recording list applies all mapped slots on the first draw after
+a graphics pipeline bind. A later uniform replacement updates only its slot.
+The instance ID stream uses a separate dynamic offset on every draw, even
+when its uniform stays bound.
+
 Each draw or dispatch requires a complete reflected descriptor snapshot
 and all declared push-constant words for their visible stages. Multiple
 aligned writes may cover one range. Once complete, coverage remains valid

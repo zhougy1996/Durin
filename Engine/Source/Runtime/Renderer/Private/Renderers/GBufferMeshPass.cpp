@@ -30,7 +30,7 @@ namespace Durin
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(FGBufferFragmentShader, RendererPrivate::ResolveSurfaceBinding,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FGBufferFragmentShader, RendererPrivate::ResolveSurfaceStaticUniform,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
 				"GeometryFragmentMain");
 		};

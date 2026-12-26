@@ -55,6 +55,8 @@ namespace Durin
 				Hash.UpdateValue(static_cast<uint8>(Field.RuntimeType));
 				Hash.UpdateValue(static_cast<uint8>(Field.Scope));
 				Hash.UpdateValue(Field.ProviderIndex);
+				Hash.UpdateValue(static_cast<uint8>(Field.StaticUniform.Slot));
+				Hash.UpdateValue(Field.StaticUniform.ResourceIndex);
 				Hash.UpdateValue(static_cast<uint8>(Field.ResourceShape)); Hash.UpdateValue(Field.ConstantBufferSize);
 				Hash.UpdateValue(static_cast<uint32>(Field.ConstantMembers.size()));
 				for (const auto& M : Field.ConstantMembers) {

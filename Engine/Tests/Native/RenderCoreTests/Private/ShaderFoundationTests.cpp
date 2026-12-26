@@ -47,18 +47,18 @@ namespace Durin
                 .Type = ERHIBindingType::Texture, .ResourceShape = EShaderResourceShape::Texture2D},
             {.Name = "Params", .StageFlags = EShaderStageFlags::Fragment, .SetIndex = 3, .BindingIndex = 4,
                 .Type = ERHIBindingType::UniformBuffer, .ConstantBufferSize = 16, .ConstantMembers = {Constants.begin(), Constants.end()}}};
-        auto Shader = Type.CreateShaderInstance(nullptr, Reflection);
+        auto Shader = Type.CreateShaderInstance(nullptr, std::make_shared<FShaderReflectionData>(Reflection));
         ASSERT_TRUE(Shader) << Shader.error();
         ASSERT_EQ((*Shader)->GetParameterBindings().size(), 2u);
         EXPECT_EQ((*Shader)->GetParameterBindings()[0].BindingIndex, 9u);
         auto Relocated = Reflection;
         Relocated.ResourceBindings[0].BindingIndex = 37;
-        auto Other = Type.CreateShaderInstance(nullptr, Relocated);
+        auto Other = Type.CreateShaderInstance(nullptr, std::make_shared<FShaderReflectionData>(Relocated));
         ASSERT_TRUE(Other) << Other.error();
         EXPECT_EQ((*Other)->GetParameterBindings()[0].BindingIndex, 37u);
         EXPECT_EQ((*Shader)->GetParameterBindings()[0].BindingIndex, 9u);
         const auto Reject = [&](FShaderReflectionData Invalid) {
-            EXPECT_FALSE(Type.CreateShaderInstance(nullptr, Invalid));
+            EXPECT_FALSE(Type.CreateShaderInstance(nullptr, std::make_shared<FShaderReflectionData>(Invalid)));
         };
         auto Invalid = Reflection;
         Invalid.ResourceBindings[0].ResourceShape = EShaderResourceShape::TextureCube;
@@ -200,7 +200,7 @@ namespace Durin
 			FShaderReflectionData Reflection;
 			Reflection.ResourceBindings.push_back({.Name = "Pass_Texture", .StageFlags = EShaderStageFlags::Fragment,
 				.SetIndex = 2, .BindingIndex = 37, .Type = ERHIBindingType::Texture});
-			auto Shader = Type.CreateShaderInstance(nullptr, Reflection);
+			auto Shader = Type.CreateShaderInstance(nullptr, std::make_shared<FShaderReflectionData>(Reflection));
 			ASSERT_TRUE(Shader) << Shader.error();
 			ASSERT_EQ((*Shader)->GetParameterBindings().size(), 1u);
 			EXPECT_EQ((*Shader)->GetParameterBindings()[0].Offset, 8u);

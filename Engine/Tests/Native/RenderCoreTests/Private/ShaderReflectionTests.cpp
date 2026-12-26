@@ -1029,7 +1029,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
         for (size_t Index : {1u, 2u}) {
             FShaderType ReplayType(std::format("ContactReplay{}", Index), "/Unit/Replay", Options.Frequencies[Index],
                 Options.EntryPoints[Index], {}, nullptr, nullptr, nullptr, &Metadata);
-            auto Shader = ReplayType.CreateShaderInstance(nullptr, Runtime.CompiledShaders[Index].Reflection);
+            auto Shader = ReplayType.CreateShaderInstance(nullptr, std::make_shared<FShaderReflectionData>(Runtime.CompiledShaders[Index].Reflection));
             ASSERT_TRUE(Shader) << Shader.error();
             const auto Bindings = (*Shader)->GetParameterBindings();
             const auto Params = std::ranges::find(Bindings, "Params", &FShaderParameterBinding::Name);

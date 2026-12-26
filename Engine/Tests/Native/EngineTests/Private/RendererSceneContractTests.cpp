@@ -1966,25 +1966,14 @@ TEST_F(FRendererSceneContractTests, CompiledSurfaceLayoutsRejectUnsupportedContr
 	Reflection.ResourceBindings = {
 		{.Name = "MaterialView", .SetIndex = 3, .BindingIndex = 9, .Type = ERHIBindingType::UniformBuffer},
 		{.Name = "Material", .SetIndex = 2, .BindingIndex = 11, .Type = ERHIBindingType::UniformBuffer},
-#if DURIN_WITH_EDITOR
-		{.Name = "HitProxy", .SetIndex = 0, .BindingIndex = 7, .Type = ERHIBindingType::UniformBuffer},
-#endif
 	};
-	auto Schema = BuildShaderParameterSchema(*FSurfaceParameterProviders::GetParametersMetadata());
+	auto Schema = BuildShaderParameterSchema(*FSurfaceFragmentShader::GetParametersMetadata());
     ASSERT_TRUE(Schema);
-    std::erase_if(Schema->Fields, [](const auto& F) { return F.ShaderName != "MaterialView" && F.ShaderName != "Material" && F.ShaderName != "HitProxy"; });
+    std::erase_if(Schema->Fields, [](const auto& F) { return F.ShaderName != "MaterialView" && F.ShaderName != "Material"; });
     Schema = CanonicalizeShaderParameterSchema(std::move(*Schema));
     ASSERT_TRUE(Schema);
     const auto Accepted = DescribeMaterialShaderBindings(Reflection, *Schema);
     ASSERT_TRUE(Accepted);
-    const FMaterialShaderBindingLayout Layout(*Accepted, ResolveSurfaceBinding);
-	ASSERT_TRUE(Layout.IsValid());
-	ASSERT_EQ(Layout.GetEntries().size(), Reflection.ResourceBindings.size());
-    const auto View = std::ranges::find(Layout.GetEntries(), std::string("MaterialView"), &FMaterialShaderBindingLayout::FEntry::Name);
-    const auto Material = std::ranges::find(Layout.GetEntries(), std::string("Material"), &FMaterialShaderBindingLayout::FEntry::Name);
-    ASSERT_NE(View, Layout.GetEntries().end()); ASSERT_NE(Material, Layout.GetEntries().end());
-    EXPECT_EQ(View->SetIndex, 3u); EXPECT_EQ(Material->BindingIndex, 11u);
-	EXPECT_EQ(View->StaticSlot, ERHIUniformBufferStaticSlot::View);
 	for (uint32 Mutation = 0; Mutation < 5; ++Mutation)
 	{
 		auto Invalid = Reflection;

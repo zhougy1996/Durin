@@ -3300,7 +3300,7 @@ TEST(FMaterialBindingContractTests, AdmissionRejectsInvalidReflectionAndBindingM
     auto BadLayout = std::make_shared<FMaterialShaderMap>(Map);
     BadLayout->CompilationOutput.UniformExpressionSet.Layout.Identity.Id = FGuid{};
     EXPECT_FALSE(ValidateMaterialShaderMap(*BadLayout));
-    for (uint32 Mutation = 0; Mutation < 17; ++Mutation)
+    for (uint32 Mutation = 0; Mutation < 18; ++Mutation)
     {
         SCOPED_TRACE(Mutation);
         auto Artifact = std::make_shared<FMaterialShaderMap>(Map);
@@ -3326,6 +3326,13 @@ TEST(FMaterialBindingContractTests, AdmissionRejectsInvalidReflectionAndBindingM
             ++Uniform->ConstantMembers.front().Offset;
         }
         if (Mutation == 16) ++Artifact->CompilationOutput.Entries[Slot].Bindings.front().BindingIndex;
+        if (Mutation == 17) {
+            auto Member = std::ranges::find_if(Reflected, [](const auto& B) {
+                return B.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count;
+            });
+            ASSERT_NE(Member, Reflected.end());
+            Member->StaticUniform = {};
+        }
         EXPECT_FALSE(ValidateMaterialShaderMap(*Artifact));
     }
     auto ReorderedMap = std::make_shared<FMaterialShaderMap>(Map);

@@ -326,6 +326,7 @@ namespace Durin
 
 		std::unique_ptr<FRHICommandStorage> Storage;
 		std::array<FShaderRHIRef, 2> GraphicsShaders;
+		uint32 DirtyGraphicsSlots = 0;
 		std::array<FRHIStaticUniformBufferBinding, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers;
 		ERecordingState RecordingState = ERecordingState::Recording;
 		ERHIPipeline ActivePipeline = ERHIPipeline::None;
@@ -435,6 +436,8 @@ namespace Durin
 		RHI_API auto SetScissor(float MinX, float MinY, float Width, float Height) -> void;
 		RHI_API auto SetDepthBias(float ConstantFactor, float Clamp,
 			float SlopeFactor) -> void;
+		// Borrow until the next request on this list. SetShaderParameters copies the submitted span.
+		RHI_API auto GetScratchShaderParameters() -> std::vector<FRHIShaderParameterResource>&;
 		RHI_API auto UsesGraphicsStaticSlot(ERHIUniformBufferStaticSlot Slot) const -> bool;
 
 		// An owner may be dropped before publication. Once finished, a nonempty

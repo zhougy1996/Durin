@@ -542,6 +542,9 @@ namespace Durin
 			}
 
 			AppendUsedPushConstantRanges(PushConstantRanges, SpirvWords, OutReflection);
+			for (auto& Binding : OutReflection.ResourceBindings)
+				if (Binding.ArraySize == 1)
+					Binding.StaticUniform = FRHIShaderStaticSlotLayout::GetInstanceCullingMember(Binding.Name, Binding.Type);
 			OutReflection.StaticSlotLayoutId = FRHIShaderStaticSlotLayout::ExpectedIdForReflection(OutReflection);
 
 			return {};

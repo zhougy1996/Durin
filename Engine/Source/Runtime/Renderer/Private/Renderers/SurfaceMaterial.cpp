@@ -69,28 +69,12 @@ namespace Durin::RendererPrivate
 		return FTextureResource::GetOrCreateSamplerState(FRHISamplerDesc::LinearRepeat());
 	}
 
-    auto ResolveSurfaceBinding(FMaterialShaderBindingLayout::FEntry& E) -> bool
+    auto ResolveSurfaceStaticUniform(FShaderParameterField& B) -> bool
     {
-        using EStorage = FMaterialShaderBindingLayout::EStorage;
-        const auto& B = E;
         if (B.OwnerName == "InstanceCulling") {
             if (B.Scope != EShaderParameterBindingScope::Pass || B.ArraySize != 1) return false;
-            struct FStaticField { std::string_view Name; ERHIBindingType Type; EStorage Storage; };
-            static constexpr FStaticField Fields[] = {
-#define INSTANCE_CULLING_DRAW_OFFSET(Name) {#Name, ERHIBindingType::UniformBuffer, EStorage::StaticOffset},
-#define INSTANCE_CULLING_ID_SRV(Name) {#Name, ERHIBindingType::BufferSRV, EStorage::StaticStorage},
-#include "Material/InstanceCullingStaticSlot.inl"
-#undef INSTANCE_CULLING_ID_SRV
-#undef INSTANCE_CULLING_DRAW_OFFSET
-            };
-            const auto Field = std::ranges::find(Fields, B.Name, &FStaticField::Name);
-            if (Field == std::end(Fields) || Field->Type != B.RuntimeType) return false;
-            E.Storage = Field->Storage;
-        } else if (E.Storage == EStorage::Structure) {
-            const auto* Metadata = FSurfaceParameterProviders::GetParametersMetadata();
-            const auto M = std::ranges::find_if(Metadata->Members, [&](const auto& V) { return V.Name && B.Name == V.Name; });
-            if (M != Metadata->Members.end()) E.StructureBinding = FShaderParameterBinding{
-                B.Name, M->Offset, B.SetIndex, B.BindingIndex, B.RuntimeType, B.ArraySize, false, B.OwnerName, B.Scope};
+            B.StaticUniform = FRHIShaderStaticSlotLayout::GetInstanceCullingMember(B.ShaderName, B.Type);
+            return B.StaticUniform.Slot == ERHIUniformBufferStaticSlot::InstanceCulling;
         }
         // Fullscreen materials bind the view constants directly as a non-dynamic uniform buffer.
         const bool bStaticView = B.OwnerName == "View" && B.RuntimeType != ERHIBindingType::UniformBuffer;
@@ -101,35 +85,28 @@ namespace Durin::RendererPrivate
             uint32 ResourceIndex = 0;
             for (const auto& Member : Uniform->Members) {
                 if (!Member.bShaderBinding) continue;
-                if (B.Name == Member.ShaderBindingName) {
+                if (B.ShaderName == Member.ShaderBindingName) {
                     if (B.RuntimeType != Member.ShaderBindingType || B.ArraySize != Member.ArraySize) return false;
-                    E.StaticSlot = Uniform->StaticSlot;
-                    if (Member.ShaderBindingType != ERHIBindingType::UniformBufferDynamic) E.StaticResourceIndex = ResourceIndex;
+                    B.StaticUniform.Slot = Uniform->StaticSlot;
+                    if (Member.ShaderBindingType != ERHIBindingType::UniformBufferDynamic) B.StaticUniform.ResourceIndex = ResourceIndex;
                     break;
                 }
                 if (Member.ShaderBindingType != ERHIBindingType::UniformBufferDynamic) ++ResourceIndex;
             }
-            if (B.OwnerName != "Scene" && (E.StaticSlot == ERHIUniformBufferStaticSlot::Count
-                || B.Scope != EShaderParameterBindingScope::Pass)) return false;
+            if (B.StaticUniform.Slot == ERHIUniformBufferStaticSlot::Count || B.ArraySize != 1 || B.Scope != EShaderParameterBindingScope::Pass) return false;
         }
         return true;
     }
 
     auto PrepareCompiledSurfaceMaterial(const FMaterialShaderBindingLayout& Layout,
         const FRHIUniformBufferRange& MaterialBuffer,
-        const FRHIUniformBufferRange& Lighting,
         const FRHIUniformBufferRange& View,
         std::span<const FRHIUniformBufferRange> Collections,
-        FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode) -> bool
+        std::vector<FRHIShaderParameterResource>& Resources) -> bool
     {
-        OutBindings = {};
         if (!Layout.IsValid()) return false;
-        FSurfaceParameterProviders::FParameters Values;
-        Values.Material = MaterialBuffer; Values.MaterialView = View;
-        Values.Lighting = Lighting;
         const auto* Uniform = MaterialBuffer.Buffer && MaterialBuffer.Buffer->GetResourceType() == ERHIResourceType::UniformBuffer
             ? static_cast<const FRHIUniformBuffer*>(MaterialBuffer.Buffer) : nullptr;
-        std::vector<FRHIShaderParameterResource> Resources;
         auto Member = [&](FRHIShaderParameterResource& Resource, uint32 Index) {
             if (!Uniform || Index >= Uniform->GetLayout().Resources.size()) return false;
             Resource.Resource = MaterialBuffer.Buffer; Resource.ResourceIndex = Index; return true;
@@ -145,47 +122,20 @@ namespace Durin::RendererPrivate
         {
             FRHIShaderParameterResource R;
             R.SetIndex = E.SetIndex; R.BindingIndex = E.BindingIndex; R.Type = E.RuntimeType;
-            if (Mode == ESurfaceBindingMode::MeshDrawCommand && E.Scope == EShaderParameterBindingScope::Pass) {
-                if (E.OwnerName == "InstanceCulling") continue;
-                if (E.ArraySize != 1 || E.StaticSlot == ERHIUniformBufferStaticSlot::Count) return false;
-                OutBindings.LateBindings.push_back({E.StaticSlot, E.SetIndex, E.BindingIndex, E.RuntimeType, E.StaticResourceIndex});
-                continue;
-            }
-#if DURIN_WITH_EDITOR
-            // Keep only the reflected slot and minimum size. The visible source supplies the range.
-            if (Mode == ESurfaceBindingMode::MeshDrawCommand && E.OwnerName == "HitProxy") {
-                if (E.ArraySize != 1 || R.Type != ERHIBindingType::UniformBufferDynamic) return false;
-                OutBindings.LateBindings.push_back({FMeshDrawShaderBindings::FDrawUniform{E.ConstantBufferSize},
-                    E.SetIndex, E.BindingIndex, E.RuntimeType});
-                continue;
-            }
-#endif
-            if (E.Storage == FMaterialShaderBindingLayout::EStorage::Structure) {
-                if (!E.StructureBinding) return false;
-                auto Resolved = ResolveShaderParameterResources(*FSurfaceParameterProviders::GetParametersMetadata(),
-                    std::span(&*E.StructureBinding, 1), &Values);
-                for (const auto& V : Resolved) {
-                    if (!V.Resource) return false;
-                    if ((V.Type == ERHIBindingType::UniformBuffer || V.Type == ERHIBindingType::UniformBufferDynamic)
-                        && !ValidUniformRange(V.Resource, V.Offset, V.Size, E.ConstantBufferSize)) return false;
-                    Resources.push_back(V);
-                }
+            using EStorage = FMaterialShaderBindingLayout::EStorage;
+            if (E.ArraySize != 1) return false;
+            const uint32 I = E.ResourceIndex;
+            if (E.Storage == EStorage::Texture || E.Storage == EStorage::Sampler) {
+                if (!Member(R, I * 2 + (E.Storage == EStorage::Sampler))) return false;
             } else {
-                const uint32 I = E.ResourceIndex;
-                if (E.ArraySize != 1) return false;
-                if (E.Storage == FMaterialShaderBindingLayout::EStorage::Collection) {
-                    if (I >= Collections.size()) return false;
-                    const auto& Range = Collections[I];
-                    if (!ValidUniformRange(Range.Buffer, Range.Offset, Range.Size, E.ConstantBufferSize)) return false;
-                    R.Resource = Range.Buffer; R.Offset = Range.Offset; R.Size = Range.Size;
-                } else if (E.Storage == FMaterialShaderBindingLayout::EStorage::Texture) {
-                    if (!Member(R, I * 2)) return false;
-                } else if (!Member(R, I * 2 + 1)) return false;
-                if (!R.Resource) return false;
-                Resources.push_back(R);
+                if (E.Storage == EStorage::Collection && I >= Collections.size()) return false;
+                const auto& Range = E.Storage == EStorage::Collection ? Collections[I]
+                    : E.Storage == EStorage::View ? View : MaterialBuffer;
+                if (!ValidUniformRange(Range.Buffer, Range.Offset, Range.Size, E.ConstantBufferSize)) return false;
+                R.Resource = Range.Buffer; R.Offset = Range.Offset; R.Size = Range.Size;
             }
+            Resources.push_back(R);
         }
-        OutBindings.Parameters = std::move(Resources);
         return true;
     }
 

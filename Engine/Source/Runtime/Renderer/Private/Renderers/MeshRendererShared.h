@@ -46,7 +46,7 @@ namespace Durin::RendererPrivate
 
 		DURIN_DECLARE_MESH_MATERIAL_SHADER(
 			FStaticMeshVertexShader,
-			ResolveSurfaceBinding,
+			ResolveSurfaceStaticUniform,
 			"/Engine/StaticMeshBasePass",
 			EShaderFrequency::Vertex,
 			"VertexMain"
@@ -69,7 +69,7 @@ namespace Durin::RendererPrivate
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
-		DURIN_DECLARE_MESH_MATERIAL_SHADER(FSplineMeshVertexShader, ResolveSurfaceBinding, "/Engine/StaticMeshBasePass", EShaderFrequency::Vertex, "SplineVertexMain");
+		DURIN_DECLARE_MESH_MATERIAL_SHADER(FSplineMeshVertexShader, ResolveSurfaceStaticUniform, "/Engine/StaticMeshBasePass", EShaderFrequency::Vertex, "SplineVertexMain");
 	};
 
 

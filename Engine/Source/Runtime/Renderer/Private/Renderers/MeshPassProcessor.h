@@ -41,7 +41,6 @@ namespace Durin::RendererPrivate
 		uint64 IndirectArgsByteOffset = 0;
 		uint64 IndirectArgsByteSize = 0;
 		const FInstanceCullingDrawParams* PassParameters = nullptr;
-		std::span<const FRHIUniformBufferRange> SourceUniforms;
 	};
 	struct FMeshDrawCommandSceneArgs
 	{
@@ -52,7 +51,6 @@ namespace Durin::RendererPrivate
 		uint32 NumInstances = 0; // Zero preserves the source count.
 		FByteView VertexPushConstants{};
 		TRDGUniformBufferRef<FInstanceIdShaderParameters> InstanceIdUniform;
-		const FRHIUniformBufferRange* DrawUniform = nullptr;
 	};
 	// A pass appends one instance input per selected element in submission order.
 	struct FMeshDrawInstance
@@ -94,7 +92,6 @@ namespace Durin::RendererPrivate
 			const FMeshDrawCommandOverrideArgs& Override = {}) const -> bool
 		{
 			if (!Command) return false;
-			if (!Override.SourceUniforms.empty() && (NumSourceDraws != 1 || FirstInstanceInput >= Override.SourceUniforms.size())) return false;
 			// GPU-generated IDs include direct unculled draws and indirect draws.
 			const bool bIndirect = DrawInfo.UsesIndirectArgs();
 			if (bIndirect != (Override.IndirectArgsBuffer != nullptr)) return false;
@@ -112,8 +109,7 @@ namespace Durin::RendererPrivate
 					.IndirectArgsByteOffset = Override.IndirectArgsByteOffset,
 					.NumInstances = bIndirect ? std::max(NumInstances, NumSourceDraws) : NumInstances,
 					.InstanceIdUniform = Override.PassParameters
-						? Override.PassParameters->GetInstanceIds(DrawInfo.UsesGeneratedIds()) : TRDGUniformBufferRef<FInstanceIdShaderParameters>{},
-					.DrawUniform = Override.SourceUniforms.empty() ? nullptr : &Override.SourceUniforms[FirstInstanceInput]});
+						? Override.PassParameters->GetInstanceIds(DrawInfo.UsesGeneratedIds()) : TRDGUniformBufferRef<FInstanceIdShaderParameters>{}});
 		}
 	};
 	static_assert(sizeof(FVisibleMeshDrawCommand) == 48);

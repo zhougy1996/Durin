@@ -87,7 +87,7 @@ namespace Durin
 			EShaderTypeCategory Category) const
 				-> FShaderOperationResult = 0;
 		};
-		RENDERCORE_API auto CreateShaderInstance(FShaderMapBase* ShaderMap, const FShaderReflectionData& Reflection,
+		RENDERCORE_API auto CreateShaderInstance(FShaderMapBase* ShaderMap, std::shared_ptr<const FShaderReflectionData> Reflection,
 			uint32 ResourceIndex = INDEX_NONE_U32, uint32 PermutationId = 0,
 			const FVertexFactoryType* FactoryType = nullptr, const FParameters* Parameters = nullptr) const
 			-> std::expected<std::unique_ptr<FShader>, std::string>;
@@ -123,7 +123,7 @@ namespace Durin
 	{
 		const FShaderType* Type = nullptr;
 		FShaderMapBase* ShaderMap = nullptr;
-		const FShaderReflectionData& Reflection;
+		std::shared_ptr<const FShaderReflectionData> Reflection;
 		const FShaderParameterMap& ParameterMap;
 		FShaderParameterBindings Bindings;
 		uint32 ResourceIndex = INDEX_NONE_U32;

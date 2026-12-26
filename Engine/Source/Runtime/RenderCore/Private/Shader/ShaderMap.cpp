@@ -245,12 +245,12 @@ namespace Durin
 
 		Resource = CacheKey.IsZero() ? std::make_shared<FShaderMapResource>(Output)
 			: GetShaderMapResourceCache().FindOrAdd(CacheKey, Output);
-
 		for (const auto& Entry : Entries)
 		{
 			const auto ShaderIndex = Entry.ResourceIndex;
 			const auto* ShaderType = Entry.Key.Type;
-			const FShaderCode& CompiledShader = Resource->GetCode().GetCompiledShader(ShaderIndex);
+			const auto Code = Resource->GetCode().GetSharedShaderCode(ShaderIndex);
+			const auto& CompiledShader = *Code;
 			if (CompiledShader.Frequency != ShaderType->GetFrequency())
 			{
 				Result = std::unexpected(std::format(
@@ -276,7 +276,7 @@ namespace Durin
 				Reset();
 				return std::unexpected(std::format("Duplicate shader key for '{}'.", ShaderType->GetName()));
 			}
-			auto Shader = ShaderType->CreateShaderInstance(this, CompiledShader.Reflection, ShaderIndex,
+			auto Shader = ShaderType->CreateShaderInstance(this, {Code, &CompiledShader.Reflection}, ShaderIndex,
 				Entry.Key.PermutationId, Entry.Key.Factory, Entry.Parameters);
 			if (!Shader)
 			{

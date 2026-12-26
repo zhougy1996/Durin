@@ -338,7 +338,7 @@ namespace Durin
 			for (const auto Id : Required.CollectionIDs)
 				if (std::ranges::find(Output.UniformExpressionSet.CollectionLayouts, Id, &FMaterialParameterCollectionLayout::CollectionId) == Output.UniformExpressionSet.CollectionLayouts.end()) return Rejected;
 			// Stage products occupy the same canonical full-key slots as their contracts.
-			const auto* Shader = &Stages[Index];
+			auto* Shader = &Stages[Index];
 			if (Shader->Target != Target) return Rejected;
 			if constexpr (requires { Shader->Variant; })
 				if (!Entry.MatchesVariant(Shader->Variant)) return Rejected;
@@ -373,13 +373,12 @@ namespace Durin
 	}
 
 	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output,
-		const FShaderTargetIdentity& Target, std::span<const FMaterialCompiledShader> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics, const FMaterialShaderMapLayout* Selected) -> bool
+		const FShaderTargetIdentity& Target, std::span<FMaterialCompiledShader> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics, const FMaterialShaderMapLayout* Selected) -> bool
 	{
 		std::string Diagnostic;
 		const auto Validation = CheckMaterialCompilationOutput(Output, Target, Stages,
-			[&](FMaterialShaderEntryRequest& Entry, const FShaderCode& Shader, const FShaderParameterSchema& Schema) {
-				auto Bindings = ValidateMaterialShaderBindings(Shader.Reflection, Schema,
-					Entry.Shader.Frequency, Output.UniformExpressionSet.Layout, Output.UniformExpressionSet.CollectionLayouts);
+			[&](FMaterialShaderEntryRequest& Entry, FShaderCode& Shader, const FShaderParameterSchema& Schema) {
+				auto Bindings = CompileMaterialShaderBindings(Shader.Reflection, Schema, Entry.Shader.Frequency);
 				if (!Bindings) {
 					Diagnostic = std::format("{}: {}", Entry.Shader.ShaderType, Bindings.error());
 					return false;
@@ -401,8 +400,7 @@ namespace Durin
 	{
 		return CheckMaterialCompilationOutput(Output, Target, Stages,
 			[&](const FMaterialShaderEntryRequest& Entry, const FShaderCode& Shader, const FShaderParameterSchema& Schema) {
-				const auto Bindings = ValidateMaterialShaderBindings(Shader.Reflection, Schema,
-					Entry.Shader.Frequency, Output.UniformExpressionSet.Layout, Output.UniformExpressionSet.CollectionLayouts);
+				const auto Bindings = ValidateMaterialShaderBindings(Shader.Reflection, Schema, Entry.Shader.Frequency);
 				return Bindings && *Bindings == Entry.Bindings
 					&& Entry.ParameterMapIdentity == GetMaterialParameterMapIdentity(Entry, Shader);
 			});

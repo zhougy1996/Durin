@@ -113,7 +113,7 @@ namespace Durin
 				MATERIAL_PARAMETER(View, MaterialView, ConstantBuffer<MaterialViewUniform>, UniformBuffer, UniformBuffer, true, Pass);
 #include "Material/SceneTexturesParameters.inl"
 			END_SHADER_PARAMETERS();
-			DURIN_DECLARE_MATERIAL_SHADER(FPostProcessMaterialShader, RendererPrivate::ResolveSurfaceBinding,
+			DURIN_DECLARE_MATERIAL_SHADER(FPostProcessMaterialShader, nullptr,
 				"/Engine/PostProcess", EShaderFrequency::Fragment, "PostProcessMaterialMain");
 		};
 		DURIN_IMPLEMENT_MATERIAL_SHADER(FPostProcessMaterialShader);
@@ -302,9 +302,7 @@ namespace Durin::PostProcess
 		MaterialDraw->Resources.emplace_back(ViewBuffer.Buffer);
 		std::vector<FRHIUniformBufferRange> Collections;
 		if (!FSurfaceMaterialResources::ResolveCollectionUniforms(Scene, *Program, Collections)) return {};
-		FMeshDrawShaderBindings Bindings;
-		if (!PrepareCompiledSurfaceMaterial(Layout, Uniform, {}, ViewBuffer, Collections, Bindings)) return {};
-		MaterialDraw->Bindings = std::move(Bindings.Parameters);
+		if (!PrepareCompiledSurfaceMaterial(Layout, Uniform, ViewBuffer, Collections, MaterialDraw->Bindings)) return {};
 		for (auto& Binding : MaterialDraw->Bindings)
 		{
 			if (Binding.Resource) MaterialDraw->Resources.emplace_back(Binding.Resource);

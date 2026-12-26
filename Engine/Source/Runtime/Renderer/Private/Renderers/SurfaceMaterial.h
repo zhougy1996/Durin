@@ -21,25 +21,7 @@ namespace Durin
 
 	namespace RendererPrivate
 	{
-		class FSurfaceParameterProviders
-		{
-		public:
-			BEGIN_SHADER_PARAMETERS(FSurfaceParameterProviders)
-                MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
-#include "Material/SurfaceParameters.inl"
-#include "Material/ViewParameters.inl"
-#include "Material/SplineParameters.inl"
-#if DURIN_WITH_EDITOR
-#include "Material/HitProxyParameters.inl"
-#endif
-#include "Material/SceneTexturesParameters.inl"
-#include "Material/SingleLayerWaterParameters.inl"
-			END_SHADER_PARAMETERS();
-            static auto GetParametersMetadata() -> const FShaderParametersMetadata*
-            { return GetShaderParametersMetadataOrNull<FSurfaceParameterProviders>(); }
-		};
-
-		RENDERER_API auto ResolveSurfaceBinding(FMaterialShaderBindingLayout::FEntry& Entry) -> bool;
+		RENDERER_API auto ResolveSurfaceStaticUniform(FShaderParameterField& Field) -> bool;
 
 		class FSurfaceFragmentShader final : public FMeshMaterialShader
 		{
@@ -55,7 +37,7 @@ namespace Durin
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
 
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceFragmentShader, ResolveSurfaceBinding,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceFragmentShader, ResolveSurfaceStaticUniform,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
 				"FragmentMain");
 		};
@@ -76,7 +58,7 @@ namespace Durin
 #include "Material/SingleLayerWaterParameters.inl"
 			END_SHADER_PARAMETERS();
 
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSingleLayerWaterFragmentShader, ResolveSurfaceBinding,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSingleLayerWaterFragmentShader, ResolveSurfaceStaticUniform,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment, "SingleLayerWaterFragmentMain");
 		};
 
@@ -94,7 +76,7 @@ namespace Durin
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
 
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSingleLayerWaterDepthFragmentShader, ResolveSurfaceBinding,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSingleLayerWaterDepthFragmentShader, ResolveSurfaceStaticUniform,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment, "SingleLayerWaterDepthFragmentMain");
 		};
 
@@ -105,7 +87,7 @@ namespace Durin
 			{ return {.Entry = EMaterialShaderEntry::Shadow,
 				.GetRequiredProperties = MaterialShaderInputs::OpacityMask, .GeometryUsage = 255, .PassUsage = 4, .BlendModes = 5}; }
 
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceOpaqueShadowFragmentShader, ResolveSurfaceBinding,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceOpaqueShadowFragmentShader, ResolveSurfaceStaticUniform,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
 				"ShadowFragmentMain");
 		};
@@ -123,43 +105,26 @@ namespace Durin
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
 
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceMaskedShadowFragmentShader, ResolveSurfaceBinding,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceMaskedShadowFragmentShader, ResolveSurfaceStaticUniform,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
 				"ShadowFragmentMain");
 		};
-
-		enum class ESurfaceBindingMode : uint8 { Direct, MeshDrawCommand };
 
 		// Non-owning shader bindings. Sources outlive recording; RHI commands copy their payload.
 		struct FMeshDrawShaderBindings
 		{
 			std::vector<FRHIShaderParameterResource> Parameters;
-			struct FDrawUniform
-			{
-				uint32 MinimumSize;
-				auto operator==(const FDrawUniform&) const -> bool = default;
-			};
-			struct FLateBinding
-			{
-				std::variant<ERHIUniformBufferStaticSlot, FDrawUniform> Source;
-				uint32 SetIndex, BindingIndex;
-				ERHIBindingType Type = ERHIBindingType::UniformBufferDynamic;
-				uint32 ResourceIndex = INDEX_NONE_U32;
-				auto operator==(const FLateBinding&) const -> bool = default;
-			};
-			std::vector<FLateBinding> LateBindings;
-			RENDERER_API auto SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State,
-				const FRHIUniformBufferRange* DrawUniform = nullptr) const -> bool;
-			RENDERER_API auto operator==(const FMeshDrawShaderBindings& Other) const -> bool;
+			auto SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State) const -> void;
+			auto operator==(const FMeshDrawShaderBindings&) const -> bool = default;
 		};
 
-		RENDERER_API auto PrepareCompiledSurfaceMaterial(
+		auto PrepareCompiledSurfaceMaterial(
 			const FMaterialShaderBindingLayout& Layout,
 			const FRHIUniformBufferRange& MaterialBuffer,
-			const FRHIUniformBufferRange& Lighting,
 			const FRHIUniformBufferRange& View,
 			std::span<const FRHIUniformBufferRange> Collections,
-			FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode = ESurfaceBindingMode::Direct) -> bool;
+			std::vector<FRHIShaderParameterResource>& Resources) -> bool;
+
 		class FSurfaceMaterialResources final
 		{
 		public:
