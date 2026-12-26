@@ -11,6 +11,7 @@
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
 #include "Docking/DockProjection.h"
+#include "EditorStyle.h"
 #include "Rendering/MonaSurface.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaWidgetRoot.h"
@@ -142,6 +143,11 @@ namespace Durin::MainFrame
 					[&](FEdit Request, FVector2d) { Edit = Request; });
 			};
 			auto Source = Project(Stack(Viewport)), Destination = Project(Stack(Outliner));
+			FEditorStyle Publisher;
+			FEditorTheme Theme;
+			ASSERT_TRUE(Publisher.Publish(Theme));
+			A.SetStyleSource(Publisher.GetSource());
+			B.SetStyleSource(Publisher.GetSource());
 			ASSERT_TRUE(Source->Mount(*Left) && Destination->Mount(*Right));
 			A.Update();
 			B.Update();
@@ -151,7 +157,10 @@ namespace Durin::MainFrame
 				ASSERT_TRUE(A.IsDragDropping());
 			};
 			Begin();
+			A.Dispatch({.Type = EMonaInput::Move, .Position = {200, 160}, .DesktopPosition = FVector2d{200, 160}});
+			EXPECT_EQ(A.Update()->back().Shape.OutlineColor, Theme.Warning);
 			A.CancelDragDrop();
+			EXPECT_NE(A.Update()->back().Shape.OutlineColor, Theme.Warning);
 			EXPECT_FALSE(Edit);
 			Begin();
 			A.Dispatch({.Type = EMonaInput::Up, .Position = {500, 120}, .DesktopPosition = FVector2d{500, 120}});
@@ -163,7 +172,12 @@ namespace Durin::MainFrame
 			Edit.reset();
 			Begin();
 			ASSERT_TRUE(A.TransferDragTo(B, {EMonaInput::Move}));
+			B.Dispatch({.Type = EMonaInput::Move, .Position = {18, 15}, .DesktopPosition = FVector2d{1018, 15}});
+			EXPECT_EQ(B.Update()->back().Color, Theme.Focus);
+			EXPECT_FLOAT_EQ(B.Update()->back().Bounds.Max.x - B.Update()->back().Bounds.Min.x, 3);
 			B.Dispatch({.Type = EMonaInput::Move, .Position = {948, 300}, .DesktopPosition = FVector2d{1948, 300}});
+			EXPECT_EQ(B.Update()->back().Shape.OutlineColor, Theme.Focus);
+			EXPECT_FLOAT_EQ(B.Update()->back().Bounds.Min.x, 320);
 			B.Dispatch({.Type = EMonaInput::Up, .Position = {948, 300}, .DesktopPosition = FVector2d{1948, 300}});
 			ASSERT_TRUE(Edit);
 			EXPECT_EQ(Edit->Action, EAction::Split);

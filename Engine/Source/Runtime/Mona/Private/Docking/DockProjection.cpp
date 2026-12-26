@@ -28,12 +28,32 @@ namespace Durin
 		class MDockTab final : public MPressable
 		{
 		public:
+			explicit MDockTab(bool Foreground) : bForeground(Foreground) { OnStyleChanged(); }
 			FKey Key;
+			std::weak_ptr<MWidget> Stack;
+			const bool bForeground;
 			FDockProjection::FRequest Request;
 			FDrop Drop;
 			std::function<bool()> Current;
 
 		private:
+			FMonaBrush Active;
+			auto OnStyleChanged() -> void override
+			{
+				const auto& Style = FMonaStyleSet::Resolve(GetStyleSet()).Dock;
+				ApplyFrame(bForeground ? Style.Foreground : Style.Tab);
+				if (Active != Style.Active)
+				{
+					Active = Style.Active;
+					Invalidate(EMonaDirty::Paint);
+				}
+			}
+			auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			{
+				MPressable::OnPaint(Out, Bounds, Clip);
+				if (auto Owner = Stack.lock(); bForeground && Owner && Owner->HasFocusWithin())
+					Active.PaintBottom(Out, Bounds, Clip);
+			}
 			auto Activate(EMonaInputSource) -> void override { Request({EAction::Focus, Key}); }
 			auto OnInput(const FMonaInput& Event) -> FMonaReply override
 			{
@@ -51,20 +71,62 @@ namespace Durin
 			}
 		};
 
+		class MDockClose final : public MPressable
+		{
+		public:
+			explicit MDockClose(std::function<void()> InClose) : Close(std::move(InClose)) { OnStyleChanged(); }
+		private:
+			FMonaBrush Icon;
+			std::function<void()> Close;
+			auto Activate(EMonaInputSource) -> void override { Close(); }
+			auto OnStyleChanged() -> void override
+			{
+				const auto& Style = FMonaStyleSet::Resolve(GetStyleSet());
+				ApplyFrame(Style.Tool.Frame);
+				if (Icon == Style.Dock.Close) return;
+				const bool Resize = Icon.Size != Style.Dock.Close.Size;
+				Icon = Style.Dock.Close;
+				Invalidate(Resize ? EMonaDirty::MeasureLeaf : EMonaDirty::Paint);
+			}
+			auto ComputeDesiredSize() const -> FVector2f override { return Icon.Size + FVector2f(6); }
+			auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			{
+				MPressable::OnPaint(Out, Bounds, Clip);
+				const auto Min = (Bounds.Min + Bounds.Max - Icon.Size) * .5f;
+				Icon.Paint(Out, {Min, Min + Icon.Size}, Clip, GetSurfaceScale());
+			}
+		};
+
 		// One drop path per stack. A tab half selects insertion order. Body edges
 		// split, the center stacks. Paint and commit use the same hit calculation.
-		class MDockStack final : public MCompoundWidget
+		class MDockStack final : public TMonaStyled<MCompoundWidget, &FMonaStyles::Dock>
 		{
 		public:
 			std::vector<std::shared_ptr<MDockTab>> Tabs;
+			std::shared_ptr<MHorizontalBox> Well;
 			FKey Selected;
 			FDrop Drop;
 			auto SetBody(const std::shared_ptr<MWidget>& Child) -> bool { return ReplaceContent(Child); }
 
 		private:
+			FMonaDockStyle Style;
+			enum class EFeedback { Invalid, Insert, Area } Feedback = EFeedback::Invalid;
 			FMonaRect Preview{};
+			auto ApplyStyle(const FMonaDockStyle& Next) -> void override
+			{
+				if (Style == Next) return;
+				Style = Next;
+				Invalidate(EMonaDirty::Paint);
+			}
+			auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			{
+				Style.Body.Paint(Out, Bounds, Clip);
+				Style.Well.Paint(Out, Well->GetArrangedGeometry().Bounds, Clip);
+			}
 			auto Resolve(const FMonaDragDropEvent& Event) -> std::optional<FEdit>
 			{
+				Feedback = EFeedback::Invalid;
+				Preview = Event.Pointer.Geometry.Bounds;
 				const auto Drag = std::dynamic_pointer_cast<FTabDrag>(Event.Operation);
 				if (!Drop || !Drag || !Drag->Current() || Drag->Key.Scope != Selected.Scope
 					|| !Event.Pointer.DesktopPosition || Event.Pointer.bPointerOccluded) return {};
@@ -80,12 +142,13 @@ namespace Durin
 					Edit.Target = Tab->Key;
 					Edit.bBefore = Point.x < (Rect.Min.x + Rect.Max.x) * .5f;
 					Preview = Rect;
-					if (Edit.bBefore) Preview.Max.x = Rect.Min.x + 4;
-					else Preview.Min.x = Rect.Max.x - 4;
+					Feedback = EFeedback::Insert;
+					if (Edit.bBefore) Preview.Max.x = Rect.Min.x + Style.Insertion.Size.x;
+					else Preview.Min.x = Rect.Max.x - Style.Insertion.Size.x;
 					return Edit;
 				}
 				if (Selected == Drag->Key) return {};
-				Preview = Geometry.Bounds;
+				Feedback = EFeedback::Area;
 				const auto Size = Geometry.GetLocalSize();
 				const auto UV = Geometry.SurfaceToLocal(Point) / Size;
 				const float X = std::min(UV.x, 1 - UV.x), Y = std::min(UV.y, 1 - UV.y);
@@ -100,7 +163,12 @@ namespace Durin
 				}
 				return Edit;
 			}
-			auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override { return Resolve(Event).has_value(); }
+			auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override
+			{
+				if (!Drop || !std::dynamic_pointer_cast<FTabDrag>(Event.Operation)) return false;
+				Resolve(Event);
+				return true;
+			}
 			auto OnDrop(const FMonaDragDropEvent& Event) -> bool override
 			{
 				auto Edit = Resolve(Event);
@@ -110,7 +178,9 @@ namespace Durin
 			}
 			auto OnPaintDragOver(FMonaPaintList& Out, FMonaRect, FMonaRect Clip) const -> void override
 			{
-				Out.push_back({Preview, Clip, 0x884faaff});
+				const auto& Brush = Feedback == EFeedback::Insert ? Style.Insertion
+					: Feedback == EFeedback::Area ? Style.Preview : Style.Invalid;
+				Brush.Paint(Out, Preview, Clip);
 			}
 		};
 	}
@@ -155,6 +225,7 @@ namespace Durin
 		auto Tabs = std::make_shared<MHorizontalBox>();
 		auto Slot = std::make_shared<MSizeBox>();
 		auto Stack = std::make_shared<MDockStack>();
+		Stack->Well = Tabs;
 		Stack->Selected = Node.Selected;
 		Stack->Drop = RequestDrop;
 		std::shared_ptr<MDockTab> Selected;
@@ -162,23 +233,23 @@ namespace Durin
 		{
 			auto Panel = std::ranges::find(Profile.Panels, Key.Panel, &FPanel::Id);
 			if (Panel == Profile.Panels.end() || Key.Scope != Profile.Scope || !Panel->Accepts(Key)) return {};
-			auto Tab = std::make_shared<MDockTab>();
+			auto Tab = std::make_shared<MDockTab>(Key == Node.Selected);
 			Tab->Key = Key;
+			Tab->Stack = Stack;
 			Tab->Request = Send;
 			Tab->Drop = RequestDrop;
 			Tab->Current = [Weak = weak_from_this()] { auto View = Weak.lock(); return View && View->bLive; };
-			Tab->SetContent(std::make_shared<MLabel>(Key.Panel), {.Padding = {5, 0, 5, 0}});
+			Tab->SetContent(std::make_shared<MLabel>(Key.Panel),
+				{.Padding = {7, 1, 7, 1}, .Vertical = EMonaAlign::Center});
 			Stack->Tabs.push_back(Tab);
-			if (Key == Node.Selected)
-			{
-				Selected = Tab;
-				auto Frame = FMonaFrameStyle{};
-				Frame.Background = Frame.Pressed;
-				Tab->SetFrameStyle(Frame);
-			}
-			Tabs->AddChild(Tab, {}, {.Padding = {2, 2, 0, 2}});
+			if (Tab->bForeground) Selected = Tab;
+			Tabs->AddChild(Tab, {}, {.Padding = {2, 0, 0, 0}});
 			if (!Panel->bRequired)
-				Tabs->AddChild(MButton::Create("x", [Send, Key] { Send({EAction::Hide, Key}); }), {}, {.Padding = {0, 2, 4, 2}});
+			{
+				auto Close = std::make_shared<MDockClose>([Send, Key] { Send({EAction::Hide, Key}); });
+				Close->SetName(FName(std::format("Close {}", Key.Panel)));
+				Tabs->AddChild(Close, {}, {.Padding = {0, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+			}
 		}
 		if (!Selected) return {};
 		auto Body = Resolve(Node.Selected);

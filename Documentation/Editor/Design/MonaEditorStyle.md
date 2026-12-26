@@ -1,0 +1,73 @@
+# Mona Editor Style
+
+Summary: Define the independent dark theme and publication lifetime for retained editor windows.
+
+Modules: EditorStyle, MainFrame, LevelEditor, Mona, MonaCore
+
+## Ownership
+
+[MainFrame](../../../Engine/Source/Editor/MainFrame/Private/EditorHostWindows.cpp) selects the theme during initialization, including when the primary uses ImGui. Retained companion panels can open in that mode. The primary, floating Level windows and [companions](../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaPanelWindow.cpp) bind to the same source. The immediate host uses its [own styling](UIStyle.md).
+
+[EditorStyle](../../../Engine/Source/Editor/EditorStyle/Private/EditorStyle.cpp) builds a complete typed set on the UI thread. Publish only at a UI boundary. An invalid metric or any fallback role rejects the candidate. Equal themes retain the same revision. Shutdown drops the publisher's source. An existing surface can finish with its last revision without joining a subsequent host session.
+
+## Roles
+
+[FEditorTheme](../../../Engine/Source/Editor/EditorStyle/Public/EditorStyle.h) stores packed linear AABBGGRR tints and logical dimensions. Panel supplies the opaque window clear and tree background. Raised marks controls, Input marks editable areas and Popup separates options from the underlying panel. Selection fills an active row. Its selector and keyboard focus use Focus. Preserve a visible mark when foreground colors are similar.
+
+Buttons and fields share CornerRadius. FocusWidth controls the inset ring. Editable fields have a one-unit separator outline. Popup options meet at square edges. A shared 17 × 17 alpha mask stretches across the popup with eight-unit margins. The mask is built during theme construction and retained by the style set and any outstanding snapshots.
+
+ControlHeight (26) and RowHeight (24) include the body line and symmetric padding for controls and popup rows respectively. Spacing applies to standalone labels. Use [typed role inheritance](../../Runtime/Application/MonaWidgets.md) for changing presentation. A local override pins the entire selected role until cleared.
+
+## Typography
+
+All distances are logical units measured from the top of the line. The editor requests installed Windows faces through DirectWrite. Segoe UI, Segoe UI Semibold, Consolas and Microsoft YaHei were available on the validation machine. DirectWrite handles mixed Chinese and Latin runs. No font files are redistributed.
+
+| Role | Family | Weight | Em | Line | Baseline |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Body | Segoe UI | 400 | 14 | 20 | 15 |
+| Heading | Segoe UI | 600 | 15 | 21 | 16 |
+| Caption | Segoe UI | 400 | 12 | 18 | 14 |
+| Numeric | Consolas | 400 | 14 | 20 | 15 |
+| Shortcut | Segoe UI | 400 | 13 | 18 | 14 |
+
+For visual comparisons, record the published theme source, embedded artwork revision, installed face files and display scale together. Compare the same actor selection, viewport and visible row count. Report density changes alongside [surface review counters](../../Runtime/Application/MonaWidgets.md#surface-review-counters). Review the keyboard focus mark, selection, disabled state and overlay input boundaries on the live host.
+
+## Control states
+
+Editor buttons center their captions. Fields and popup options align their text six units from the left. Vertical padding follows the line height. A control keeps the same hit rectangle across state changes. Runtime controls retain their own default alignment and uniform padding.
+
+| Surface | Accepted feedback |
+| --- | --- |
+| Button | Raised at rest, lighter on hover, darker blue while pressed inside. Leaving the hit area removes the pressed fill. Disabled captions use Disabled on Panel. |
+| Keyboard focus | Inset focus ring. Enter or Space activates a pressable once per fresh key press. |
+| Checkbox | Hollow square, tick or dash in one 16-unit slot. Mixed requests unchecked, matching UE 5.8 SCheckBox. The owner may reject the request. |
+| Combo | Disclosure changes direction. A left mark indicates the selected option and the fill follows navigation. Escape dismisses the popup. |
+| Text and numeric | Dark inset field, hover outline, read-only leading mark, selected text fill and visible caret. Invalid edits replace the ring with a warning underline. Numeric range uses a bottom strip. |
+| Table | Active and inactive selections have distinct fills. A leading stripe marks selector focus. Drop above and below use insertion lines. Drop onto outlines the row. |
+| Splitter and scrollbar | Neutral handle, brighter hover and accent during capture. Keep the separate nine-unit splitter hit width and twelve-unit scrollbar track. |
+
+Run `EditorGridVulkanTests FEditorGridVulkanTests.MonaEditorControlStatesAtFixedDensity` through DevTool test. Setting `DURIN_MONA_CONTROL_RGBA` to a local output filename captures a 1296 × 288 linear RGBA8 readback. Review with display transfer applied. Rows show button, checkbox, edit and selection states. The last two cells show drop below and drop onto. The 200% matrix uses 152 × 26 logical cells. The simulator uses the same input dispatch and paint path as the editor.
+
+Combo and tree disclosure are indicators within their named controls. Standalone command icons need a reachable command label and any bound shortcut in the workspace menu.
+
+## Level panels
+
+Outliner rows reserve a 26-unit visibility gutter even on folders and the level root. The depth-aware expander precedes the centered 16-unit class icon and body label. At 360 units of inner width the muted type column takes 148 units at the right edge. Narrower rows return that space to the name. Both labels use end ellipsis. A hidden Actor retains a selectable row and shows a crossed eye and dimmed text. See [visibility commands](../Architecture/LevelEditing/ViewportEditing.md#outliner-visibility).
+
+Details uses a raised category header with a disclosure arrow and a one-unit separator. Nested groups use a transparent tool button. Scalar rows reserve one third for the property name and two thirds for the value and reset action. Below 280 logical units the label moves above the value. Vector and rotation components share equal columns when each column has at least 116 logical units and fits the widest measured field, including padding, units and any reset action. Otherwise they stack in traversal order. Reflow waits for pointer capture to end. Collection actions occupy at most two columns. The reset arrow has a 26-unit target. See [Details ownership and history](../Architecture/LevelEditing/LevelEditorDetails.md#retained-component-pilot).
+
+The [Level viewport](../Architecture/Framework/WorkspaceFramework.md#level-surface-and-panel-lifetime) shares [editor strip and tool widgets](../../../Engine/Source/Editor/EditorStyle/Public/EditorToolbar.h) with MainFrame. Move, Rotate and Scale identify the active mode. Frame sits across a divider. Below 420 logical units the buttons retain their names and show only artwork. The status sits at the right edge. The camera preview uses a 24-unit title and a lower-right margin of 12. It retains the camera aspect ratio and hides if the image and title cannot fit. A two-unit outline uses Running during play and Warning during pause.
+
+## Workspace and docking
+
+The menu strip uses Input. The tool strip uses Popup, with dividers between save and history, play controls and the content drawer. A checked action can change caption and artwork while retaining its command identity. Checked menu entries have a separate mark column. The shortcut column follows the active binding. The compact icon row keeps command names on its controls and exposes the labeled actions in the menus.
+
+The tab well uses Input and the body uses Panel. A raised tab identifies the foreground body in every stack. The stack containing keyboard focus adds an accent underline. Keyboard focus on a tab or close control adds its own ring. Optional tabs use the original Close glyph and a panel-specific action name.
+
+A three-unit insertion line identifies the target tab edge. A translucent area with a focus outline shows the intended stack or split. A warning outline indicates an invalid target such as the source tab itself. The preview disappears on cancellation. Drop recomputes the proposal and the workspace rechecks the target before publication.
+
+## Icon authoring
+
+[EditorIcon](../../../Engine/Source/Editor/EditorStyle/Public/EditorIcons.h) shares one immutable resource per catalog entry. The 29 original SVGs have a 16-unit extent. The editor embeds white RGBA variants at 16, 20, 24 and 32 pixels. Paint supplies tint. The first eight SHA-256 bytes of the versioned SVG source identify each revision in the generated index and payload.
+
+For artwork changes only, install resvg-py 0.6.0 (MIT, resvg 0.51.0) and Pillow 11.3.0 (MIT-CMU) in an isolated Python environment. Run `python Engine/Source/Editor/EditorStyle/Art/Generate.py` and commit the SVGs, `Public/EditorIcons.inl` and `Private/Icons.rgba` together. Repeat with `--check` to verify byte equality. Normal builds embed the checked-in bytes without Python. The game has no dependency on this catalog.

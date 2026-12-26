@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Input/InputCoreTypes.h"
+#include "MonaCoreAPI.h"
 
 namespace Durin
 {
@@ -9,6 +10,7 @@ namespace Durin
 	{
 		EKey Key = EKey::None;
 		EKeyModFlags Mods = EKeyModFlags::None;
+		MONACORE_API auto ToString() const -> std::string;
 		auto operator==(const FMonaInputChord&) const -> bool = default;
 	};
 
@@ -27,6 +29,13 @@ namespace Durin
 		FMonaInputChord DefaultChord;
 		FMonaInputChord ActiveChord;
 		bool bRegistered = true;
+		std::string Label;
+		std::string CheckedLabel;
+		auto GetLabel(bool Checked = false) const -> const std::string&
+		{
+			if (Checked && !CheckedLabel.empty()) return CheckedLabel;
+			return Label.empty() ? Name : Label;
+		}
 	};
 	using FMonaUICommand = std::shared_ptr<const FMonaUICommandInfo>;
 
@@ -63,11 +72,14 @@ namespace Durin
 			return true;
 		}
 
-		auto RegisterCommand(std::string Context, std::string Name, FMonaInputChord Default = {}) -> FMonaUICommand
+		auto RegisterCommand(std::string Context, std::string Name, FMonaInputChord Default = {},
+			std::string Label = {}, std::string CheckedLabel = {}) -> FMonaUICommand
 		{
 			if (!FindContext(Context) || Name.empty() || FindCommand(Context, Name)
 				|| !Available(Context, Default, nullptr)) return {};
 			auto Command = std::make_shared<FMonaUICommandInfo>(std::move(Context), std::move(Name), Default, Default);
+			Command->Label = std::move(Label);
+			Command->CheckedLabel = std::move(CheckedLabel);
 			Commands.push_back(Command);
 			return Command;
 		}

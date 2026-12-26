@@ -1,0 +1,116 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "EditorToolbar.h"
+#include "Viewport/MLevelViewport.h"
+#include "Workspace/LevelEditorCommands.h"
+
+namespace Durin::LevelEditor
+{
+	// The scene owns its pixel space. Only the camera card covers a portion of that space.
+	class MLevelViewportPane final : public MVerticalBox
+	{
+	public:
+		auto Build(const std::shared_ptr<MLevelViewport>& Image, const std::shared_ptr<MViewport>& Camera,
+			const std::shared_ptr<const FLevelEditorCommands>& Commands, std::weak_ptr<const FMonaUICommandList> Gizmo) -> void
+		{
+			Scene = Image;
+			Preview = Camera;
+			auto Bar = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+			if (Commands)
+			{
+				auto Add = [&](FMonaUICommand Command, EEditorIcon Icon, std::weak_ptr<const FMonaUICommandList> List) {
+					const auto Weak = std::weak_ptr(Scene);
+					auto Tool = std::make_shared<MEditorTool>(FEditorToolAction{
+						[List, Command] {
+							auto Actions = List.lock();
+							const bool Checked = Actions && Actions->IsActionChecked(Command);
+							return FMonaMenuEntry{Command->GetLabel(Checked), {}, Actions && Actions->CanExecuteAction(Command), Checked};
+						},
+						[List, Command, Weak] {
+							auto View = Weak.lock();
+							auto Actions = List.lock();
+							if (!Actions || !View || !View->IsMounted()) return;
+							View->RequestFocus();
+							Actions->TryExecuteAction(Command);
+						}}, Icon, Icon);
+					Tool->Initialize();
+					Tools.push_back(Tool);
+					Bar->AddChild(Tool, {}, {.Padding = {2, 2, 0, 2}});
+				};
+				Add(Commands->Translate, EEditorIcon::Move, Gizmo);
+				Add(Commands->Rotate, EEditorIcon::Rotate, Gizmo);
+				Add(Commands->Scale, EEditorIcon::Scale, Gizmo);
+				Bar->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center});
+				Add(Commands->FocusSelection, EEditorIcon::Frame,
+					std::shared_ptr<const FMonaUICommandList>(Commands, &Commands->Viewport));
+			}
+			Bar->AddChild(Status, FMonaBoxSize::Fill(), {.Padding = {4, 0, 6, 0},
+				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
+			AddChild(Bar);
+
+			auto Stack = std::make_shared<MOverlay>();
+			Stack->AddChild(Scene);
+			auto Card = std::make_shared<MVerticalBox>();
+			auto Header = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+			Header->AddChild(std::make_shared<MImage>(EditorIcon(EEditorIcon::Camera)), {},
+				{.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center});
+			Header->AddChild(CameraName, FMonaBoxSize::Fill());
+			Card->AddChild(Header, {.Limits = {HeaderHeight, HeaderHeight}});
+			Card->AddChild(Preview);
+			CameraBox->SetContent(Card);
+			CameraBox->SetCollapsed(true);
+			Stack->AddChild(CameraBox, 1, {.Padding = {Margin, Margin, Margin, Margin},
+				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End});
+			AddChild(Stack, FMonaBoxSize::Fill());
+			Refresh(false, {});
+		}
+
+		auto Refresh(bool Editable, std::string Text) -> void
+		{
+			AllowExecution = Editable;
+			Status->SetText(std::move(Text));
+			for (auto& Tool : Tools) Tool->Refresh(Compact, AllowExecution);
+		}
+
+		auto SetCamera(std::string Name, float Aspect) -> void
+		{
+			if (Aspect > 0) CameraName->SetText(std::move(Name));
+			if (std::exchange(CameraAspect, Aspect) != Aspect) ArrangeCamera();
+		}
+
+	private:
+		auto ArrangeCamera() -> void
+		{
+			const auto Size = Scene->GetArrangedGeometry().GetLocalSize();
+			const float Width = std::clamp(Size.x * .28f, 220.f, 360.f);
+			const float Height = CameraAspect > 0 ? Width / CameraAspect : 0;
+			const bool Show = Size.x >= 300 && Size.y >= 180 && Height > 0
+				&& Height + HeaderHeight + 2 * Margin <= Size.y;
+			CameraBox->SetCollapsed(!Show);
+			if (!Show) return;
+			CameraBox->SetConstraints({.Override = Width}, {});
+			Preview->SetDesiredSize({Width, Height});
+		}
+
+		auto HasDynamicChildren() const -> bool override { return true; }
+		auto UpdateChildrenAfterLayout() -> void override
+		{
+			if (CameraAspect > 0) ArrangeCamera();
+			const bool Next = GetArrangedGeometry().GetLocalSize().x < 420;
+			if (Compact == Next) return;
+			Compact = Next;
+			for (auto& Tool : Tools) Tool->Refresh(Compact, AllowExecution);
+		}
+		static constexpr float Margin = 12, HeaderHeight = 24;
+		float CameraAspect = 0;
+		bool Compact = false;
+		bool AllowExecution = false;
+		std::shared_ptr<MLevelViewport> Scene;
+		std::shared_ptr<MViewport> Preview;
+		std::vector<std::shared_ptr<MEditorTool>> Tools;
+		std::shared_ptr<MEllipsisLabel> Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
+		std::shared_ptr<MEllipsisLabel> CameraName = std::make_shared<MEllipsisLabel>("Camera Preview", &FMonaStyles::Caption);
+		std::shared_ptr<MSizeBox> CameraBox = std::make_shared<MSizeBox>();
+	};
+}

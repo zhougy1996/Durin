@@ -2,6 +2,7 @@
 #include "Application/MonaApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "Panels/MonaDetails.h"
+#include "EditorStyle.h"
 #include "Viewport/TransformGizmoStateTarget.h"
 #include "Viewport/TransformProxy.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
@@ -771,9 +772,12 @@ TEST(FDetailsPanelTargetingTests, CommonRowsEditMixedValuesAndRejectStaleSelecti
 	Type("Enabled");
 	Details->Refresh();
 	ASSERT_TRUE(TabToField(Root));
-	ASSERT_TRUE(std::dynamic_pointer_cast<MCheckBox>(Root.GetFocus()));
+	auto MixedCheck = std::dynamic_pointer_cast<MCheckBox>(Root.GetFocus());
+	ASSERT_TRUE(MixedCheck);
+	EXPECT_TRUE(MixedCheck->IsUndetermined());
 	ASSERT_TRUE(Key(EKey::Space));
-	EXPECT_TRUE(A->bEnabled && B->bEnabled);
+	EXPECT_FALSE(A->bEnabled);
+	EXPECT_FALSE(B->bEnabled);
 	ASSERT_TRUE(History->Undo());
 	EXPECT_TRUE(A->bEnabled);
 	EXPECT_FALSE(B->bEnabled);
@@ -811,7 +815,9 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 240}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
-	Root.SetStyleSet(LevelEditor::FMonaDetails::CreateStyleSet());
+	FEditorStyle ThemePublisher;
+	ASSERT_TRUE(ThemePublisher.Publish({}));
+	Root.SetStyleSource(ThemePublisher.GetSource());
 	auto Body = Details->Content(*History.Get());
 	ASSERT_TRUE(Window->SetContent(Body));
 	Details->Refresh();
@@ -867,12 +873,15 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 		});
 		for (float Width : {200.f, 720.f, 380.f})
 		{
-			auto Theme = LevelEditor::FMonaDetails::CreateStyleSet()->Values;
+			auto Theme = ThemePublisher.GetSource()->Current->Values;
 			if (Width < 380) Theme.Caption.Padding += 2;
 			Root.SetStyleSet(FMonaStyleSet::Create(std::move(Theme)));
 			Root.SetSurface({Width, 240}, 1);
 			Root.Update();
 			EXPECT_EQ(Root.GetFocus(), Focused);
+			const auto Geometry = Focused->GetArrangedGeometry();
+			EXPECT_TRUE(Geometry.IsArranged());
+			EXPECT_EQ(Geometry.Bounds, Geometry.Clip);
 			EXPECT_EQ(History->GetQueueLength(), Count);
 			if (&Owner == Sky) EXPECT_TRUE(Combo->IsOpen());
 		}
@@ -1022,7 +1031,9 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 160}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
-	Root.SetStyleSet(LevelEditor::FMonaDetails::CreateStyleSet());
+	FEditorStyle ThemePublisher;
+	ASSERT_TRUE(ThemePublisher.Publish({}));
+	Root.SetStyleSource(ThemePublisher.GetSource());
 	Details->Attach(Window, *History.Get());
 	Details->Refresh();
 	auto Focus = [&](DSceneComponent& Owner, FName Name, std::string_view Group) -> std::shared_ptr<MNumericDrag> {
@@ -1043,15 +1054,16 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 		}
 		return {};
 	};
-	auto Drag = [&](const std::shared_ptr<MNumericDrag>& Control, float End) {
-		for (int Y = 0; Y < 160; ++Y)
-		{
-			if (PickNumber(Root, {40, float(Y)}) != Control) continue;
-			Root.Dispatch({EMonaInput::Down, {40, float(Y)}});
-			Root.Dispatch({EMonaInput::Move, {End, float(Y)}});
-			return Root.GetCapture() == Control;
-		}
-		return false;
+	FVector2f DragEnd;
+	auto Drag = [&](const std::shared_ptr<MNumericDrag>& Control, float Delta) {
+		Root.Update();
+		const auto Clip = Control->GetArrangedGeometry().Clip;
+		const auto Start = (Clip.Min + Clip.Max) * 0.5f;
+		if (PickNumber(Root, Start) != Control) return false;
+		Root.Dispatch({EMonaInput::Down, Start});
+		DragEnd = {Start.x + Delta, Start.y};
+		Root.Dispatch({EMonaInput::Move, DragEnd});
+		return Root.GetCapture() == Control;
 	};
 	Root.SetSurface({200, 160}, 1);
 	auto Weight = Focus(*Camera, "PostProcessBlendWeight", "Post Process");
@@ -1070,9 +1082,9 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	ASSERT_TRUE(History->Undo());
 	Details->Refresh();
 	EXPECT_EQ(Weight->GetNumber(), 1);
-	ASSERT_TRUE(Drag(Weight, 20));
+	ASSERT_TRUE(Drag(Weight, -20));
 	EXPECT_FLOAT_EQ(Camera->PostProcessBlendWeight, 0.75f);
-	auto Palette = LevelEditor::FMonaDetails::CreateStyleSet()->Values;
+	auto Palette = ThemePublisher.GetSource()->Current->Values;
 	Palette.Numeric.Field.Frame.Pressed = FMonaBrush::Solid(0xff456789);
 	const auto HistorySize = History->GetQueueLength();
 	int Changes = 0;
@@ -1091,15 +1103,15 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	Camera->PostProcessBlendWeight = 0.5f;
 	Details->Refresh();
 	EXPECT_EQ(Weight->GetNumber(), 0.5);
-	ASSERT_TRUE(Drag(Weight, 20));
+	ASSERT_TRUE(Drag(Weight, -20));
 	Selection.SelectComponent(Cloud);
 	Details->Refresh();
 	EXPECT_EQ(Camera->PostProcessBlendWeight, 0.5f);
 	EXPECT_FALSE(Root.GetCapture());
 	auto Priority = Focus(*Cloud, "Priority", "Activation");
 	ASSERT_TRUE(Priority);
-	ASSERT_TRUE(Drag(Priority, 20));
-	Root.Dispatch({EMonaInput::Up, {20, 20}});
+	ASSERT_TRUE(Drag(Priority, -20));
+	Root.Dispatch({EMonaInput::Up, DragEnd});
 	EXPECT_EQ(Cloud->GetPriority(), -5);
 	EXPECT_EQ(History->GetQueueLength(), 1u);
 	ASSERT_TRUE(History->Undo());
@@ -1110,11 +1122,11 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	EXPECT_EQ(Priority->GetNumber(), -5);
 	Cloud->SetPriority(999);
 	Details->Refresh();
-	ASSERT_TRUE(Drag(Priority, 60));
+	ASSERT_TRUE(Drag(Priority, 20));
 	EXPECT_EQ(Priority->GetNumber(), 1000);
 	Root.CancelInteraction();
 	EXPECT_EQ(Cloud->GetPriority(), 999);
-	ASSERT_TRUE(Drag(Priority, 20));
+	ASSERT_TRUE(Drag(Priority, -20));
 	Details->Close();
 	EXPECT_EQ(Cloud->GetPriority(), 999);
 	EXPECT_FALSE(Root.GetCapture());
@@ -1175,7 +1187,9 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
-	Root.SetStyleSet(LevelEditor::FMonaDetails::CreateStyleSet());
+	FEditorStyle ThemePublisher;
+	ASSERT_TRUE(ThemePublisher.Publish({}));
+	Root.SetStyleSource(ThemePublisher.GetSource());
 	Details->Attach(Window, *History.Get());
 	Details->Refresh();
 	Root.Update();
@@ -1187,6 +1201,35 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 		ASSERT_TRUE(TabToField(Root));
 		Axis = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 		ASSERT_TRUE(Axis);
+	}
+	for (float Width : {640.f, 200.f, 380.f})
+	{
+		ASSERT_TRUE(Root.SetSurface({Width, 600}, 1));
+		Root.Update();
+		ASSERT_EQ(Root.GetFocus(), Axes.back());
+		for (size_t I = 0; I < Axes.size(); ++I)
+		{
+			const auto Geometry = Axes[I]->GetArrangedGeometry();
+			EXPECT_EQ(Geometry.Clip, Geometry.Bounds);
+			EXPECT_GT(Geometry.GetLocalSize().x, 80);
+			EXPECT_EQ(PickNumber(Root, (Geometry.Bounds.Min + Geometry.Bounds.Max) * 0.5f), Axes[I]);
+			if (!I) continue;
+			const auto Previous = Axes[I - 1]->GetArrangedGeometry().Bounds;
+			if (Width == 200) EXPECT_GE(Geometry.Bounds.Min.y, Previous.Max.y);
+			else
+			{
+				EXPECT_EQ(Geometry.Bounds.Min.y, Previous.Min.y);
+				EXPECT_GE(Geometry.Bounds.Min.x, Previous.Max.x);
+			}
+		}
+	}
+	// A field can be fully hit-testable while its value is ellipsized between the caption and units.
+	for (int Axis = 0; Axis < 3; ++Axis)
+	{
+		ASSERT_TRUE(TabToField(Root));
+		auto Rotation = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+		ASSERT_TRUE(Rotation);
+		EXPECT_GE(Rotation->GetArrangedGeometry().GetLocalSize().x, Rotation->GetCachedDesiredSize().x);
 	}
 	auto CheckLocation = [&](FVector3 Expected) {
 		Details->Refresh();
@@ -1346,7 +1389,9 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
-	Root.SetStyleSet(LevelEditor::FMonaDetails::CreateStyleSet());
+	FEditorStyle ThemePublisher;
+	ASSERT_TRUE(ThemePublisher.Publish({}));
+	Root.SetStyleSource(ThemePublisher.GetSource());
 	Details->Attach(Window, *History.Get());
 	Details->Refresh();
 	auto Initial = Root.Update();

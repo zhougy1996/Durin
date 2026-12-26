@@ -11,6 +11,7 @@
 #include "Rendering/MonaRHIRenderer.h"
 #include "Rendering/MonaSurfaceRenderer.h"
 #include "Rendering/MonaReview.h"
+#include "Styling/MonaStyle.h"
 #include "Widgets/MWindow.h"
 
 #include "RenderingThread.h"
@@ -190,7 +191,7 @@ namespace Durin::Mona
 			else if (bHasTarget) Renderer->OnWindowDestroyed(Window);
 			return false;
 		}
-		Surface->Submit = [this, Window, Buffers = std::make_shared<FSurfaceBuffers>()](FSurfacePacket Packet) {
+		Surface->Submit = [this, Window, Buffers = CreateSurfaceBuffers()](FSurfacePacket Packet) {
 			if (auto Target = Renderer->PrepareViewportForDraw(*Window))
 				SubmitSurface(SurfaceResources, Buffers, Target, std::move(Packet));
 		};
@@ -239,6 +240,14 @@ namespace Durin::Mona
 		return true;
 	}
 
+	auto FMonaApplication::SetSurfaceStyleSource(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSource> Source) -> bool
+	{
+		const auto It = Surfaces.find(Window.get());
+		if (It == Surfaces.end()) return false;
+		It->second->Root.SetStyleSource(std::move(Source));
+		return true;
+	}
+
 	auto FMonaApplication::PrepareSurfaces() -> void
 	{
 		if (Surfaces.empty()) return;
@@ -262,6 +271,8 @@ namespace Durin::Mona
 			const auto* Previous = Review::CaptureSurfaces ? Surface->Root.GetSnapshot().get() : nullptr;
 			auto Paint = Surface->Root.Update();
 			Surface->Packet = PrepareSurfacePacket(*Paint, Surface->Logical, Pixels);
+			if (const auto* Style = Surface->Root.GetPublishedStyle())
+				Surface->Packet->WindowBackground = Style->Values.WindowBackground;
 			if (Review::CaptureSurfaces)
 			{
 				Surface->Packet->PrepareMilliseconds = Review::Now() - Start;

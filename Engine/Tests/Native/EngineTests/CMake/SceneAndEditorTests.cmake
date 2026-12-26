@@ -505,7 +505,7 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 		BACKENDS vulkan
 		TIMEOUT 900
 		SOURCES Private/EditorGridVulkanTests.cpp
-		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan Mona MonaCore
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan Mona MonaCore EditorStyle
 		INCLUDE_DIRECTORIES
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Mona/Private
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
@@ -587,6 +587,7 @@ durin_add_native_test(EditorShellTests
 	SOURCES
 		Private/EditorNotificationTests.cpp
 		Private/EditorWorkspaceTests.cpp
+		Private/EditorStyleTests.cpp
 		Private/DockProfileTests.cpp
 		Private/ViewportClosePolicyTests.cpp
 		Private/UIStyleTests.cpp
@@ -594,7 +595,7 @@ durin_add_native_test(EditorShellTests
 		${_durin_level_editor_private}/Customizations/ComponentElementSelection.cpp
 		${_durin_level_editor_private}/Workspace/LevelEditorContext.cpp
 		${_durin_level_editor_private}/Workspace/LevelEditorSelectionSet.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore MonaCore Mona MonaImGui DurinEd LevelEditor MainFrame
+	LIBRARIES Core CoreDObject Engine ApplicationCore MonaCore Mona MonaImGui EditorStyle DurinEd LevelEditor MainFrame
 	INCLUDE_DIRECTORIES
 		${_durin_level_editor_private}
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public

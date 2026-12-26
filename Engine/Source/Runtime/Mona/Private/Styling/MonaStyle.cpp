@@ -4,7 +4,8 @@ namespace Durin
 {
 	static auto ValidBrush(const FMonaBrush& Brush) -> bool
 	{
-		return Brush.IsValid() && (Brush.Draw == EMonaBrushDraw::None || Brush.Draw == EMonaBrushDraw::Solid || Brush.Image);
+		return Brush.IsValid() && (Brush.Draw == EMonaBrushDraw::None || Brush.Draw == EMonaBrushDraw::Solid
+			|| Brush.Image || Brush.IconSource);
 	}
 
 	// White, straight-alpha masks. Keep RGB white in transparent texels for linear filtering.
@@ -50,6 +51,16 @@ namespace Durin
 		return ValidBrush(Normal) && ValidBrush(Alternate);
 	}
 
+	auto FMonaCheckBoxStyle::IsValid() const -> bool
+	{
+		return Button.IsValid() && Indicator.IsValid() && ValidBrush(Undetermined);
+	}
+
+	auto FMonaComboStyle::IsValid() const -> bool
+	{
+		return Button.IsValid() && Option.IsValid() && Arrow.IsValid() && ValidBrush(PopupShadow);
+	}
+
 	auto FMonaOptionStyle::IsValid() const -> bool
 	{
 		return Label.IsValid() && Frame.IsValid() && ValidBrush(Highlight) && ValidBrush(Selected);
@@ -58,6 +69,19 @@ namespace Durin
 	auto FMonaEditableStyle::IsValid() const -> bool
 	{
 		return Label.IsValid() && Frame.IsValid()
+			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
+	}
+
+	auto FMonaDockStyle::DefaultClose() -> FMonaBrush
+	{
+		static const auto Cross = Icon({0, 0, 0, 0x1008, 0x0810, 0x0420, 0x0240, 0x0180,
+			0x0180, 0x0240, 0x0420, 0x0810, 0x1008});
+		return Cross;
+	}
+
+	auto FMonaDockStyle::IsValid() const -> bool
+	{
+		return Tab.IsValid() && Foreground.IsValid() && Active.Size.y > 0 && Insertion.Size.x > 0
 			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
 	}
 
@@ -105,9 +129,19 @@ namespace Durin
 		Validate(&FMonaStyles::Label, "Label");
 		Validate(&FMonaStyles::Heading, "Heading");
 		Validate(&FMonaStyles::Caption, "Caption");
+		Validate(&FMonaStyles::Shortcut, "Shortcut");
 		Validate(&FMonaStyles::Border, "Border");
 		Validate(&FMonaStyles::Button, "Button");
 		Validate(&FMonaStyles::Primary, "Primary");
+		Validate(&FMonaStyles::Tool, "Tool");
+		Validate(&FMonaStyles::CheckedTool, "CheckedTool");
+		Validate(&FMonaStyles::Menu, "Menu");
+		Validate(&FMonaStyles::MenuBar, "MenuBar");
+		Validate(&FMonaStyles::ToolBar, "ToolBar");
+		Validate(&FMonaStyles::Separator, "Separator");
+		Validate(&FMonaStyles::RunningOutline, "RunningOutline");
+		Validate(&FMonaStyles::PausedOutline, "PausedOutline");
+		Validate(&FMonaStyles::Dock, "Dock");
 		Validate(&FMonaStyles::CheckBox, "CheckBox");
 		Validate(&FMonaStyles::Combo, "Combo");
 		Validate(&FMonaStyles::Editable, "Editable");
@@ -122,22 +156,40 @@ namespace Durin
 	auto FMonaStyleSet::GetResources() const -> std::vector<std::shared_ptr<const FMonaImageData>>
 	{
 		std::vector<std::shared_ptr<const FMonaImageData>> Images;
+		auto AddImage = [&](const auto& Image) {
+			if (Image && std::ranges::find(Images, Image) == Images.end()) Images.push_back(Image);
+		};
 		auto Add = [&](const FMonaBrush& Brush) {
-			if (Brush.Image && std::ranges::find(Images, Brush.Image) == Images.end()) Images.push_back(Brush.Image);
+			AddImage(Brush.Image);
+			if (Brush.IconSource)
+				for (const auto& Image : Brush.IconSource->Levels) AddImage(Image);
 		};
 		for (const auto* Frame : {&Values.Border, &Values.Button.Frame, &Values.Primary.Frame, &Values.CheckBox.Button.Frame,
+			&Values.Dock.Tab, &Values.Dock.Foreground,
+			&Values.Tool.Frame, &Values.CheckedTool.Frame, &Values.Menu.Button.Frame, &Values.Menu.Option.Frame,
 			&Values.Combo.Button.Frame, &Values.Combo.Option.Frame, &Values.Editable.Frame, &Values.Numeric.Field.Frame})
 			for (const auto* Brush : Frame->Brushes()) Add(*Brush);
-		for (const auto* IconStyle : {&Values.CheckBox.Indicator, &Values.Combo.Arrow, &Values.TreeExpander})
+		for (const auto* IconStyle : {&Values.CheckBox.Indicator, &Values.Combo.Arrow, &Values.Menu.Arrow, &Values.TreeExpander})
 		{
 			Add(IconStyle->Normal);
 			Add(IconStyle->Alternate);
 		}
 		for (const auto* Edit : {&Values.Editable, &Values.Numeric.Field})
 			for (const auto* Brush : Edit->Brushes()) Add(*Brush);
-		Add(Values.Combo.Option.Highlight);
-		Add(Values.Combo.Option.Selected);
+		Add(Values.CheckBox.Undetermined);
+		for (const auto* Menu : {&Values.Combo, &Values.Menu})
+		{
+			Add(Menu->Option.Highlight);
+			Add(Menu->Option.Selected);
+			Add(Menu->PopupShadow);
+		}
 		Add(Values.Numeric.Range);
+		Add(Values.MenuBar);
+		Add(Values.ToolBar);
+		Add(Values.Separator);
+		Add(Values.RunningOutline);
+		Add(Values.PausedOutline);
+		for (const auto* Brush : Values.Dock.Brushes()) Add(*Brush);
 		for (const auto* Brush : Values.Splitter.Brushes()) Add(*Brush);
 		for (const auto* Brush : Values.TableRow.Brushes()) Add(*Brush);
 		for (const auto* Brush : Values.TableScrollBar.Brushes()) Add(*Brush);

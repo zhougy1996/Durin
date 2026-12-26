@@ -29,15 +29,26 @@ namespace Durin::Mona
 	auto PrepareSurfacePacket(const FMonaPaintList& Paint, FVector2f Logical, FVector2f Pixels) -> FSurfacePacket
 	{
 		FSurfacePacket Packet{Pixels};
+		Packet.PaintItems = Paint.size();
 		if (Logical.x <= 0 || Logical.y <= 0 || Pixels.x <= 0 || Pixels.y <= 0) return Packet;
 		const FVector2f Scale = Pixels / Logical;
 		auto Edge = [](float Value, float Limit) {
 			return static_cast<int32>(std::round(std::clamp(Value, 0.f, Limit)));
 		};
-		Packet.Vertices.reserve(Paint.size() * 6);
+		Packet.Quads.reserve(Paint.size());
 		for (const auto& Box : Paint)
 		{
 			if ((Box.Image && (Box.Text || Box.Artwork)) || (Box.Text && (!Box.Text->Mask || Box.Artwork))) continue;
+			const auto Half = (Box.Bounds.Max - Box.Bounds.Min) * 0.5f;
+			auto Shape = Box.Shape;
+			if (!Shape.IsPlain())
+			{
+				if (Box.Image || Box.Text || Box.Artwork || !Shape.IsValid()
+					|| !std::isfinite(Half.x) || !std::isfinite(Half.y) || Half.x <= 0 || Half.y <= 0) continue;
+				const float Limit = std::min(Half.x, Half.y);
+				Shape.Radius = std::min(Shape.Radius, Limit);
+				Shape.OutlineWidth = std::min(Shape.OutlineWidth, Limit);
+			}
 			const auto Min = Box.Clip.Min * Scale;
 			const auto Max = Box.Clip.Max * Scale;
 			const auto X = Edge(Min.x, Pixels.x), Y = Edge(Min.y, Pixels.y);
@@ -72,18 +83,13 @@ namespace Durin::Mona
 				|| Packet.Batches.back().Texture != Texture || Packet.Batches.back().Receipt != Receipt
 				|| Packet.Batches.back().Text != Text || Packet.Batches.back().Artwork != Box.Artwork)
 			{
-				Packet.Batches.push_back({static_cast<uint32>(Packet.Vertices.size()), 0, Clip, Texture, Receipt, Text, Box.Artwork});
+				Packet.Batches.push_back({static_cast<uint32>(Packet.Quads.size()), 0, Clip, Texture, Receipt, Text, Box.Artwork});
 			}
 			auto Emit = [&](FMonaRect Bounds, FMonaRect UV) {
-				Packet.Batches.back().Count += 6;
+				++Packet.Batches.back().Count;
 				const auto A = Bounds.Min / Logical * 2.f - 1.f;
 				const auto B = Bounds.Max / Logical * 2.f - 1.f;
-				const auto U = UV.Min, V = UV.Max;
-				const float IsText = Text ? 1.f : 0.f;
-				const FSurfaceVertex TL{A, U, Box.Color, IsText}, BR{B, V, Box.Color, IsText};
-				Packet.Vertices.insert(Packet.Vertices.end(), {
-					TL, {{B.x, A.y}, {V.x, U.y}, Box.Color, IsText}, BR,
-					TL, BR, {{A.x, B.y}, {U.x, V.y}, Box.Color, IsText}});
+				Packet.Quads.push_back({{A, B}, UV, Box.Color, Text ? 1.f : 0.f, Half, Shape});
 			};
 			if (Direct)
 			{

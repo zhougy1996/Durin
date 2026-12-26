@@ -72,6 +72,17 @@ TEST(FSoftObjectPropertyViewTests, ReferenceActionsUseExactAssetsWithoutLoadingA
 	Refresh();
 	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
 	ASSERT_EQ(Root.GetFocus()->GetName(), FName("ReferenceActions"));
+	const auto Actions = Root.GetFocus();
+	for (float Width : {170.f, 500.f})
+	{
+		ASSERT_TRUE(Root.SetSurface({Width, 300}, 1));
+		Root.Update();
+		ASSERT_EQ(Root.GetFocus(), Actions);
+		const auto Geometry = Actions->GetArrangedGeometry();
+		EXPECT_TRUE(Geometry.IsArranged());
+		EXPECT_EQ(Geometry.Bounds, Geometry.Clip);
+		EXPECT_GE(Geometry.GetLocalSize().x, 48);
+	}
 	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Enter));
 	Refresh();
 	ASSERT_EQ(Owner->SoftValues[0].ToSoftObjectPath(), Path) << Error;

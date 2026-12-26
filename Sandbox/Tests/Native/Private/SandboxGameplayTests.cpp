@@ -270,8 +270,8 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	for (float Scale : {1.f, 1.25f, 1.5f})
 	{
 		auto Packet = Mona::PrepareSurfacePacket(*Menu, Size, Size * Scale);
-		ASSERT_FALSE(Packet.Vertices.empty());
-		EXPECT_EQ(Packet.Vertices.front().Position, Hud->front().Bounds.Min / Size * 2.f - 1.f);
+		ASSERT_FALSE(Packet.Quads.empty());
+		EXPECT_EQ(Packet.Quads.front().Position.Min, Hud->front().Bounds.Min / Size * 2.f - 1.f);
 		EXPECT_EQ(Packet.Batches.front().Scissor[0], std::round(Hud->front().Clip.Min.x * Scale));
 	}
 	// Interrupt a press on Resume, then switch to keyboard without firing it.
@@ -485,7 +485,7 @@ TEST(FSandboxGameLayerTests, RebindingReleasesOldHudAndRequiresFreshMovementAfte
 		std::weak_ptr<const FMonaPaintList> Retired = Moving;
 		Host.Detach();
 		// An in-flight consumer can still read its own snapshot after detachment.
-		EXPECT_FALSE(Mona::PrepareSurfacePacket(*Moving, Size, Size).Vertices.empty());
+		EXPECT_FALSE(Mona::PrepareSurfacePacket(*Moving, Size, Size).Quads.empty());
 		Moving.reset();
 		EXPECT_TRUE(Retired.expired());
 		EXPECT_FALSE(Host.Paint(Size));

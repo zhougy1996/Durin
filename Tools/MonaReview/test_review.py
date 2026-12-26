@@ -16,6 +16,19 @@ def capture():
 
 
 class ReviewTests(unittest.TestCase):
+    def test_surface_costs_keep_frame_and_surface_counters_separate(self):
+        rows = list(capture())
+        for row in rows:
+            row.update(panel=0.25, paint_items=12, batches=8, glyph_bytes=512, artwork_bytes=64)
+        report = {key[0]: value for key, value in summarize(rows, "hud").items()}
+        self.assertEqual(report["frame"]["panel"], (0.25, 0.25, 0.25))
+        self.assertNotIn("batches", report["frame"])
+        self.assertNotIn("panel", report["overlay"])
+        self.assertEqual(report["overlay"]["artwork_bytes"], (64, 64, 64))
+        rows[-1]["glyph_bytes"] = -1
+        with self.assertRaisesRegex(ValueError, "negative counter"):
+            summarize(rows, "hud")
+
     def test_details_pairs_match_surfaces_and_count_only_measured_stalls(self):
         rows = []
         for offset in (0, 780):

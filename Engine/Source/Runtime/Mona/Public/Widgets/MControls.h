@@ -20,6 +20,9 @@ namespace Durin
 		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		MONA_API auto ApplyLabel(const FMonaLabelStyle& Value) -> void;
 		auto GetStyle() const -> const FMonaLabelStyle& { return Style; }
+		MONA_API auto PaintText(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip,
+			const std::shared_ptr<const FMonaTextLayout>& Run) const -> void;
+		auto GetTextLayout() const -> const std::shared_ptr<const FMonaTextLayout>& { return Layout; }
 
 	private:
 		std::string Text;
@@ -37,6 +40,37 @@ namespace Durin
 
 	private:
 		auto ApplyStyle(const FMonaLabelStyle& Value) -> void override { ApplyLabel(Value); }
+	};
+
+	// Single-line labels keep the full desired size and source text for search and rename.
+	class MEllipsisLabel final : public MLabel
+	{
+	public:
+		using MLabel::MLabel;
+
+	private:
+		auto FitText(float Available) const -> void;
+		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		mutable std::weak_ptr<const FMonaTextLayout> Source;
+		mutable std::shared_ptr<const FMonaTextLayout> Display;
+		mutable float Width = -1;
+	};
+
+	class MSeparator final : public TMonaStyled<MLeafWidget, &FMonaStyles::Separator>
+	{
+		FMonaBrush Brush;
+		auto ApplyStyle(const FMonaBrush& Next) -> void override
+		{
+			if (Brush == Next) return;
+			const bool Resize = Brush.Size != Next.Size;
+			Brush = Next;
+			Invalidate(Resize ? EMonaDirty::MeasureLeaf : EMonaDirty::Paint);
+		}
+		auto ComputeDesiredSize() const -> FVector2f override { return Brush.Size; }
+		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			Brush.Paint(Out, Bounds, Clip, GetSurfaceScale());
+		}
 	};
 
 	class MTableRow : public TMonaStyled<MTableRowBase, &FMonaStyles::TableRow>
@@ -140,41 +174,60 @@ namespace Durin
 	{
 	public:
 		using FChange = std::function<void(bool)>;
-		MONA_API static auto Create(std::string Caption, bool Initial, FChange Change, std::optional<FMonaCheckBoxStyle> Style = {})
+		MONA_API static auto Create(std::string Caption, std::optional<bool> Initial, FChange Change, std::optional<FMonaCheckBoxStyle> Style = {})
 			-> std::shared_ptr<MCheckBox>;
-		MONA_API static auto Create(std::shared_ptr<MWidget> Content, bool Initial, FChange Change, std::optional<FMonaCheckBoxStyle> Style = {})
+		MONA_API static auto Create(std::shared_ptr<MWidget> Content, std::optional<bool> Initial, FChange Change, std::optional<FMonaCheckBoxStyle> Style = {})
 			-> std::shared_ptr<MCheckBox>;
-		MONA_API auto SetChecked(bool Value) -> void;
-		auto IsChecked() const -> bool { return bChecked; }
+		MONA_API auto SetChecked(std::optional<bool> Value) -> void;
+		auto IsChecked() const -> bool { return Checked == true; }
+		auto IsUndetermined() const -> bool { return !Checked.has_value(); }
 
 	private:
 		using MBorder::SetContent;
-		MCheckBox(bool Initial, FChange Handler)
-			: Change(std::move(Handler)), bChecked(Initial) {}
-		auto Activate(EMonaInputSource) -> void override { if (Change) Change(!bChecked); }
+		MCheckBox(std::optional<bool> Initial, FChange Handler)
+			: Change(std::move(Handler)), Checked(Initial) {}
+		auto Activate(EMonaInputSource) -> void override { if (Change) Change(Checked == false); }
 		MONA_API auto ApplyStyle(const FMonaCheckBoxStyle& Style) -> void override;
 		std::shared_ptr<MHorizontalBox> Row;
 		std::shared_ptr<class MStateImage> Indicator;
 		std::shared_ptr<MLabel> CaptionLabel;
 		FChange Change;
-		bool bChecked;
+		std::optional<bool> Checked;
 	};
 
-	// The root hosts the options separately. Keyboard focus stays with the anchor.
-	class MComboBox final : public TMonaStyled<MPressable, &FMonaStyles::Combo>
+	struct FMonaMenuEntry
+	{
+		std::string Label, Shortcut;
+		bool bEnabled = true;
+		bool bChecked = false;
+		auto operator==(const FMonaMenuEntry&) const -> bool = default;
+	};
+
+	// Popup content belongs to the surface. The anchor retains keyboard focus.
+	class MMenuAnchor : public TMonaStyled<MPressable, &FMonaStyles::Combo>
 	{
 	public:
 		using FSelect = std::function<void(size_t)>;
-		MONA_API static auto Create(std::string Caption, std::vector<std::string> Options,
-			FSelect Select, std::optional<FMonaComboStyle> Style = {}) -> std::shared_ptr<MComboBox>;
-		MONA_API auto SetSelection(std::optional<size_t> Index, std::string_view Unknown = {}) -> void;
-		auto GetSelection() const -> std::optional<size_t> { return Selected; }
+		using FQuery = std::function<FMonaMenuEntry(size_t)>;
+		using FGuard = std::function<bool()>;
+		using FCapture = std::function<FGuard()>;
+		MONA_API static auto CreateMenu(std::string Caption, size_t Count, FQuery Query, FSelect Select, FCapture Capture = {})
+			-> std::shared_ptr<MMenuAnchor>;
+		MONA_API auto RefreshMenu() -> void;
 		auto IsOpen() const -> bool { return !Menu.expired(); }
 
-	private:
+	protected:
+		MMenuAnchor() = default;
 		using MBorder::SetContent;
 		using MWidget::DismissPopup;
-		MComboBox() = default;
+		std::vector<FMonaMenuEntry> Options;
+		FSelect Select;
+		std::optional<size_t> Selected;
+		std::shared_ptr<MLabel> Caption, ValueLabel;
+		std::shared_ptr<MHorizontalBox> Row;
+		std::shared_ptr<MStateImage> Arrow;
+
+	private:
 		auto SupportsKeyboardFocus() const -> bool override { return !Options.empty(); }
 		MONA_API auto Activate(EMonaInputSource Source) -> void override;
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
@@ -182,18 +235,28 @@ namespace Durin
 		class MMenu;
 		auto OpenMenu() -> void;
 		auto Choose(size_t Index) -> void;
+		auto Advance(int Direction) -> void;
 		MONA_API auto OnPopupDismissed() -> void override;
 		MONA_API auto ApplyStyle(const FMonaComboStyle& Value) -> void override;
 		FMonaComboStyle Style;
-		std::shared_ptr<MHorizontalBox> Row;
-		std::shared_ptr<MLabel> Caption, ValueLabel;
-		std::shared_ptr<MStateImage> Arrow;
-		std::string Unknown;
-		std::vector<std::string> Options;
-		FSelect Select;
-		std::optional<size_t> Selected;
+		FQuery Query;
+		FCapture Capture;
+		FGuard Current;
 		size_t Highlight = 0;
 		std::weak_ptr<MMenu> Menu;
+	};
+
+	class MComboBox final : public MMenuAnchor
+	{
+	public:
+		MONA_API static auto Create(std::string Caption, std::vector<std::string> Options,
+			FSelect Select, std::optional<FMonaComboStyle> Style = {}) -> std::shared_ptr<MComboBox>;
+		MONA_API auto SetSelection(std::optional<size_t> Index, std::string_view Unknown = {}) -> void;
+		auto GetSelection() const -> std::optional<size_t> { return Selected; }
+
+	private:
+		MComboBox() = default;
+		std::string Unknown;
 	};
 
 	enum class EMonaTextCommit { Enter, FocusTransfer, Accept };

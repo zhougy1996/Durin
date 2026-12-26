@@ -26,6 +26,7 @@
         "Launch": "Source/Runtime/Launch",
         "AssetTools": "Source/Editor/AssetTools",
         "DurinEd": "Source/Editor/DurinEd",
+        "EditorStyle": "Source/Editor/EditorStyle",
         "MainFrame": "Source/Editor/MainFrame",
         "ContentBrowser": "Source/Editor/ContentBrowser",
         "LevelEditor": "Source/Editor/LevelEditor",
@@ -56,6 +57,7 @@
             "Modules": [
                 "AssetTools",
                 "DurinEd",
+                "EditorStyle",
                 "MainFrame",
                 "ContentBrowserData",
                 "ContentBrowserAssetDataSource",

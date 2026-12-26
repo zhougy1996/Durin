@@ -200,28 +200,42 @@ namespace Durin::LevelEditor
 		});
 	}
 
+	auto FLevelEditorCommands::ToggleActorVisibility(FLevelEditorContext& Context, AActor& Actor) const -> void
+	{
+		ApplyVisibility(Context, EVisibilityAction::Toggle, &Actor);
+	}
+
+	auto FLevelEditorCommands::ApplyVisibility(FLevelEditorContext& Context, EVisibilityAction Action, AActor* Clicked) const -> void
+	{
+		auto* Level = Context.GetLevel();
+		if (!CanEditLevel(Context, Level)) return;
+		const bool All = Action == EVisibilityAction::ShowAll;
+		const bool Single = Clicked && !Context.IsActorSelected(Clicked);
+		std::vector<TObjectPtr<AActor>> Actors;
+		if (Single) Actors.emplace_back(Clicked);
+		else Actors = All ? Level->GetActors() : Context.GetSelectedActors();
+		const TObjectKey<AActor> Key(Clicked);
+		if (BeforeEdit && !BeforeEdit()) return;
+		if (Level != Context.GetLevel() || !CanEditLevel(Context, Level) || !Context.EditorHost->CanTransact()) return;
+		if (!Single && !All && Actors != Context.GetSelectedActors()) return;
+		if (Clicked && (Key.ResolveObjectPtr() != Clicked || !Level->ContainsActor(Clicked))) return;
+		// The clicked eye determines the direction even in a mixed selection.
+		const bool Hide = Clicked ? !Clicked->IsHidden() : !All && !IsSelectionHidden(Context);
+		std::erase_if(Actors, [Level, Hide](const auto& Actor) {
+			return !IsValid(Actor.Get()) || Actor->GetLevel() != Level || Actor->IsHidden() == Hide;
+		});
+		if (Actors.empty()) return;
+		FScopedTransaction Transaction(Hide ? "Hide actors" : "Show actors");
+		if (!Transaction.IsRecording()) return;
+		for (const auto& Actor : Actors)
+			if (Actor->Modify(false)) Actor->SetActorHiddenInGame(Hide);
+	}
+
 	auto FLevelEditorCommands::BindVisibility(FLevelEditorContext& Context) -> void
 	{
 		auto CanEdit = [&Context] { return CanEditLevel(Context, Context.GetLevel()); };
-		auto Apply = [&Context, BeforeEdit = BeforeEdit, CanEdit](bool All) {
-			auto* Level = Context.GetLevel();
-			auto Targets = All ? Level->GetActors() : Context.GetSelectedActors();
-			if (BeforeEdit && !BeforeEdit()) return;
-			// Settling a Details edit can change the active world or the selected objects.
-			if (Level != Context.GetLevel() || !CanEdit() || !Context.EditorHost->CanTransact()) return;
-			if (!All && Targets != Context.GetSelectedActors()) return;
-			const bool Hide = !All && !IsSelectionHidden(Context);
-			std::erase_if(Targets, [Level, Hide](const auto& Actor) {
-				return !IsValid(Actor.Get()) || Actor->GetLevel() != Level || Actor->IsHidden() == Hide;
-			});
-			if (Targets.empty()) return;
-			FScopedTransaction Transaction(Hide ? "Hide actors" : "Show actors");
-			if (!Transaction.IsRecording()) return;
-			for (const auto& Actor : Targets)
-				if (Actor->Modify(false)) Actor->SetActorHiddenInGame(Hide);
-		};
-		Outliner.MapAction(ToggleVisibility, {[Apply] { Apply(false); },
+		Outliner.MapAction(ToggleVisibility, {[this, &Context] { ApplyVisibility(Context, EVisibilityAction::Toggle); },
 			[&Context, CanEdit] { return CanEdit() && !Context.GetSelectedActors().empty(); }});
-		Outliner.MapAction(ShowAll, {[Apply] { Apply(true); }, CanEdit});
+		Outliner.MapAction(ShowAll, {[this, &Context] { ApplyVisibility(Context, EVisibilityAction::ShowAll); }, CanEdit});
 	}
 }

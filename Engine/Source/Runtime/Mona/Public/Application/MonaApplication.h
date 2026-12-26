@@ -79,6 +79,7 @@ namespace Durin::Mona
 		MONA_API auto ReleaseGameInputCapture(const std::shared_ptr<FGenericWindow>& Window) -> void;
 		MONA_API auto PrepareSurfaces() -> void;
 		MONA_API auto SetSurfaceStyleSet(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSet> Style) -> bool;
+		MONA_API auto SetSurfaceStyleSource(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSource> Source) -> bool;
 		MONA_API auto SubmitSurfaces() -> void;
 		MONA_API auto InitializeRenderer() -> void;
 		MONA_API auto ShutdownRenderer() -> void;

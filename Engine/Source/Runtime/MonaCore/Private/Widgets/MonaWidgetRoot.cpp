@@ -191,9 +191,9 @@ namespace Durin
 	{
 		do
 		{
-			if (Style != RequestedStyle)
+			if (Style != RequestedStyle())
 			{
-				Style = RequestedStyle;
+				Style = RequestedStyle();
 				if (Content) Content->RefreshStyle();
 				if (Popup) Popup->RefreshStyle();
 			}
@@ -226,7 +226,7 @@ namespace Durin
 			else ChangeHover(Target);
 			bDispatch = false;
 			FlushEdits();
-		} while (bLayout || !DirtyLeaves.empty() || bRefreshHover || Style != RequestedStyle);
+		} while (bLayout || !DirtyLeaves.empty() || bRefreshHover || Style != RequestedStyle());
 	}
 
 	auto FMonaWidgetRoot::RevealPath(const FWidgetPath& Path, size_t First, FMonaRect Target) -> bool
@@ -241,6 +241,20 @@ namespace Durin
 			Moved |= Delta != 0;
 		}
 		return Moved;
+	}
+
+	auto MWidget::RequestRevealFocus() -> void
+	{
+		if (HasFocusWithin()) Root->RequestRevealFocus(Root->FocusPath());
+	}
+
+	auto FMonaWidgetRoot::RequestRevealFocus(const FWidgetPath& Path) -> void
+	{
+		RevealVersion = FocusVersion;
+		RevealBudget = 2 * std::ranges::count_if(Path, [](const auto& Node) {
+			return Node.Widget->IsVerticalScrollOwner();
+		});
+		if (RevealBudget) RevealFocus(Path);
 	}
 
 	auto FMonaWidgetRoot::RevealFocus(const FWidgetPath& Path) -> void
@@ -303,7 +317,6 @@ namespace Durin
 			bLayout = false;
 			bTraversing = false;
 			if (auto Captor = GetCapture(); Captor && !Captor->IsCaptureGeometryValid()) LoseCapture();
-			if (Popup && !Popup->GetArrangedGeometry().IsArranged()) ClosePopup();
 
 			bFlushing = true;
 			// Updating one parent can detach other dynamic parents.
@@ -313,6 +326,8 @@ namespace Durin
 			bFlushing = false;
 			FlushEdits();
 			if (RevealBudget) RevealFocus(FocusPath());
+			// A reflow can temporarily clip the anchor while its scroll owner catches up.
+			if (!bLayout && Popup && !Popup->GetArrangedGeometry().IsArranged()) ClosePopup();
 		}
 	}
 
@@ -347,7 +362,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::Update(float DeltaSeconds) -> std::shared_ptr<const FMonaPaintList>
 	{
-		if (bTraversing || bDispatch || (!bPaint && Style == RequestedStyle && !IsDragDropping())) return Snapshot;
+		if (bTraversing || bDispatch || (!bPaint && Style == RequestedStyle() && !IsDragDropping())) return Snapshot;
 		RefreshLayout();
 		if (IsDragDropping()) UpdateDrag(DeltaSeconds);
 		if (!bPaint) return Snapshot;
@@ -589,14 +604,7 @@ namespace Durin
 			if (Path.empty()) ChangeFocus({}, EMonaFocusCause::Cancel);
 			else
 			{
-				if (Cause != EMonaFocusCause::Pointer)
-				{
-					RevealVersion = Version;
-					RevealBudget = 2 * std::ranges::count_if(Path, [](const auto& Node) {
-						return Node.Widget->IsVerticalScrollOwner();
-					});
-					if (RevealBudget) RevealFocus(Path);
-				}
+				if (Cause != EMonaFocusCause::Pointer) RequestRevealFocus(Path);
 				Path.front().Widget->OnInput({.Type = EMonaInput::FocusReceived, .FocusCause = Cause, .Source = Source, .Geometry = Path.front().Geometry});
 			}
 			bDispatch = false;

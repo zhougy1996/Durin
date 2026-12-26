@@ -34,7 +34,6 @@ namespace Durin::MainFrame
 
 	private:
 		auto Activate() const -> bool;
-		auto BuildShell(const Dock::FEnvironment& Env) -> std::shared_ptr<MWidget>;
 		auto Project(const Dock::FNode& Root) -> std::shared_ptr<FDockProjection>;
 		auto Reconcile(FVector2f Extent, const Dock::FEdit* Edit, const Dock::FEnvironment& Env) -> bool;
 		struct FAreaHost
@@ -43,10 +42,12 @@ namespace Durin::MainFrame
 			std::shared_ptr<MSizeBox> Slot;
 			std::shared_ptr<FDockProjection> View;
 			Dock::FNode Presented;
+			std::function<void()> RefreshBars;
 			FVector2d Origin{};
 			FVector2f Size{};
 			float Scale = 0;
 		};
+		auto BuildShell(const Dock::FEnvironment& Env, FAreaHost& Area) -> std::shared_ptr<MWidget>;
 		std::vector<FAreaHost> Areas;
 		auto Reserve(const Dock::FBounds& Bounds, const Dock::FEnvironment& Env) -> std::shared_ptr<MWindow>;
 		auto Retire(const std::shared_ptr<MWindow>& Window) -> void;
@@ -73,6 +74,5 @@ namespace Durin::MainFrame
 		std::shared_ptr<MWidget> PreviousContent;
 		std::shared_ptr<MButton> Tools;
 		std::optional<Dock::FEdit> Pending;
-		std::vector<std::function<void()>> RefreshActions;
 	};
 }

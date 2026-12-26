@@ -1,0 +1,307 @@
+#include <gtest/gtest.h>
+
+#include "EditorStyle.h"
+#include "EditorIcons.h"
+#include "Application/GenericApplication.h"
+#include "Application/MonaApplication.h"
+#include "ApplicationCoreGlobals.h"
+#include "CoreGlobals.h"
+#include "Rendering/MonaSurface.h"
+#include "Widgets/MControls.h"
+#include "Widgets/MWindow.h"
+
+namespace Durin
+{
+	TEST(FEditorStyleTests, MenuKeepsFocusSkipsDisabledAndRefreshesAnOpenPopup)
+	{
+		FEditorStyle Publisher;
+		ASSERT_TRUE(Publisher.Publish({}));
+		FMonaWidgetRoot Root;
+		Root.SetStyleSource(Publisher.GetSource());
+		Root.SetSurface({260, 144}, 1);
+		std::vector<FMonaMenuEntry> Items{{"Save", "Ctrl+S", false}, {"Play", "F5"}, {"Pause", "F6", false}, {"Step", "F7"}};
+		std::vector<size_t> Calls;
+		int DocumentVersion = 0;
+		auto Anchor = MMenuAnchor::CreateMenu("Commands", Items.size(), [&](size_t I) { return Items.at(I); },
+			[&](size_t I) { Calls.push_back(I); },
+			[&] { return [&, Version = DocumentVersion] { return Version == DocumentVersion; }; });
+		auto Bar = std::make_shared<MVerticalBox>();
+		Bar->AddChild(Anchor);
+		ASSERT_TRUE(Root.SetContent(Bar));
+		ASSERT_TRUE(Root.SetFocus(Anchor));
+		auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+		ASSERT_TRUE(Key(EKey::Enter));
+		const auto Before = Root.Update();
+		EXPECT_TRUE(Anchor->IsOpen());
+		EXPECT_EQ(Root.GetFocus(), Anchor);
+		Items[1] = {"Stop", "F8", true, true};
+		Anchor->RefreshMenu();
+		const auto After = Root.Update();
+		EXPECT_NE(After, Before);
+		Anchor->RefreshMenu();
+		EXPECT_EQ(Root.Update(), After);
+		ASSERT_TRUE(Key(EKey::Down) && Key(EKey::Enter));
+		EXPECT_EQ(Calls, std::vector<size_t>{3});
+		EXPECT_FALSE(Anchor->IsOpen());
+		ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Escape));
+		EXPECT_EQ(Root.GetFocus(), Anchor);
+		ASSERT_TRUE(Key(EKey::Enter));
+		Items[1].bEnabled = false;
+		ASSERT_TRUE(Key(EKey::Enter));
+		EXPECT_TRUE(Anchor->IsOpen());
+		EXPECT_EQ(Calls.size(), 1u);
+		Anchor->RefreshMenu();
+		ASSERT_TRUE(Key(EKey::Enter));
+		EXPECT_EQ(Calls, (std::vector<size_t>{3, 3}));
+		ASSERT_TRUE(Key(EKey::Enter));
+		++DocumentVersion;
+		ASSERT_TRUE(Key(EKey::Enter));
+		EXPECT_FALSE(Anchor->IsOpen());
+		EXPECT_EQ(Calls.size(), 2u);
+	}
+
+	TEST(FEditorStyleTests, PackagedIconsRetainIdentityAndSeparateTintFromCoverage)
+	{
+		for (size_t I = 0; I < size_t(EEditorIcon::Count); ++I)
+		{
+			auto Brush = EditorIcon(EEditorIcon(I));
+			auto Tinted = EditorIcon(EEditorIcon(I), 0xffabcdef);
+			ASSERT_TRUE(Brush.IsValid());
+			ASSERT_TRUE(Brush.IconSource);
+			EXPECT_EQ(Brush.IconSource, Tinted.IconSource);
+			EXPECT_NE(Brush.Tint, Tinted.Tint);
+			EXPECT_FALSE(Brush.IconSource->Label.empty());
+			for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
+			{
+				const auto& Image = Brush.IconSource->Resolve(Scale);
+				ASSERT_TRUE(Image);
+				EXPECT_EQ(Image->Width, uint32(16 * Scale));
+				EXPECT_EQ(Image->Height, Image->Width);
+			}
+		}
+	}
+
+#if defined(_WIN32)
+	class FNativeMenuTests : public testing::Test
+	{
+	protected:
+		std::shared_ptr<FGenericApplication> Previous;
+		bool Exit = false;
+		bool Initialized = false;
+		auto SetUp() -> void override
+		{
+			ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+			if (!InitializeApplicationCore()) GTEST_SKIP() << "Desktop required";
+			Initialized = true;
+			Previous = GApp;
+			Exit = GIsRequestingExit;
+			Mona::FMonaApplication::Create();
+		}
+		auto TearDown() -> void override
+		{
+			if (!Initialized) return;
+			Mona::FMonaApplication::Shutdown();
+			GApp = std::move(Previous);
+			GIsRequestingExit = Exit;
+			ShutdownApplicationCore();
+		}
+	};
+
+	TEST_F(FNativeMenuTests, CompactCommandPopupRoutesArrowsScrollAcceptAndEscape)
+	{
+		auto& App = Mona::FMonaApplication::Get();
+		auto Window = std::make_shared<MWindow>();
+		Window->SetTitle("Durin command menu test");
+		Window->ReshapeWindow({100, 100}, {360, 190});
+		std::vector<size_t> Calls;
+		auto Menu = MMenuAnchor::CreateMenu("Commands", 24, [](size_t I) {
+			return FMonaMenuEntry{std::format("Action {}", I), "F5", I != 1, I == 2};
+		}, [&](size_t I) { Calls.push_back(I); });
+		auto Box = std::make_shared<MVerticalBox>();
+		Box->AddChild(Menu);
+		ASSERT_TRUE(Window->SetContent(Box));
+		Mona::FSurfacePacket Last{};
+		ASSERT_TRUE(App.AddSurfaceWindow(Window, [&](Mona::FSurfacePacket Packet) { Last = std::move(Packet); }));
+		FEditorStyle Theme;
+		ASSERT_TRUE(Theme.Publish({}));
+		ASSERT_TRUE(App.SetSurfaceStyleSource(Window, Theme.GetSource()));
+		App.SetSurfaceDefaultFocus(Window, Menu);
+		Window->ShowWindow();
+		auto* Input = App.GetMessageHandler();
+		const auto Native = Window->GetNativeWindow();
+		Input->OnWindowFocus(Native, true);
+		App.PrepareSurfaces();
+		Menu->RequestFocus();
+		auto Key = [&](EKey Code) {
+			Input->OnKeyDown(Native, Code, EKeyModFlags::None, false);
+			Input->OnKeyUp(Native, Code, EKeyModFlags::None);
+			App.PrepareSurfaces();
+			App.SubmitSurfaces();
+		};
+		Key(EKey::Enter);
+		ASSERT_TRUE(Menu->IsOpen());
+		ASSERT_FALSE(Last.Batches.empty());
+		auto Highlight = [&]() -> std::optional<FMonaRect> {
+			auto Quad = std::ranges::find(Last.Quads, FEditorTheme{}.Selection, &Mona::FSurfaceQuad::Color);
+			if (Quad == Last.Quads.end()) return {};
+			return Quad->Position;
+		};
+		const auto First = Highlight();
+		ASSERT_TRUE(First);
+		Key(EKey::Down);
+		const auto Third = Highlight();
+		ASSERT_TRUE(Third);
+		EXPECT_GT(Third->Min.y, First->Min.y);
+		EXPECT_LE(Third->Max.y, 1.001f);
+		EXPECT_TRUE(std::ranges::any_of(Last.Batches, [](const auto& Batch) { return bool(Batch.Artwork); }));
+		Key(EKey::Enter);
+		EXPECT_EQ(Calls, std::vector<size_t>{2});
+		EXPECT_TRUE(Menu->HasFocus());
+		Key(EKey::Enter);
+		Key(EKey::Up);
+		const auto End = Highlight();
+		ASSERT_TRUE(End);
+		EXPECT_NEAR(End->Max.y, 1.f, .01f);
+		Key(EKey::Enter);
+		EXPECT_EQ(Calls, (std::vector<size_t>{2, 23}));
+		Key(EKey::Enter);
+		Key(EKey::Escape);
+		EXPECT_FALSE(Menu->IsOpen());
+		EXPECT_TRUE(Menu->HasFocus());
+		EXPECT_EQ(Calls.size(), 2u);
+		App.RequestDestroyWindow(Window);
+	}
+
+	TEST_F(FNativeMenuTests, NativeWindowReselectsArtworkAndGlyphsOnMonitorTransfer)
+	{
+		auto& App = Mona::FMonaApplication::Get();
+		const auto Displays = EnumerateMonitors();
+		const auto Other = std::ranges::find_if(Displays, [&](const auto& Display) {
+			return Display.DpiScale != Displays.front().DpiScale;
+		});
+		if (Other == Displays.end()) GTEST_SKIP() << "Two displays at different scales required";
+		const auto Brush = EditorIcon(EEditorIcon::Search);
+		auto Icon = std::make_shared<MImage>(Brush);
+		auto Label = std::make_shared<MLabel>("Search 搜索");
+		auto Content = std::make_shared<MHorizontalBox>();
+		Content->AddChild(Icon, {}, {.Vertical = EMonaAlign::Center});
+		Content->AddChild(Label);
+		auto Window = std::make_shared<MWindow>();
+		Window->SetTitle("Durin icon scale test");
+		Window->ReshapeWindow({100, 100}, {320, 160});
+		ASSERT_TRUE(Window->SetContent(Content));
+		Mona::FSurfacePacket Last{};
+		ASSERT_TRUE(App.AddSurfaceWindow(Window, [&](Mona::FSurfacePacket Packet) { Last = std::move(Packet); }));
+		FEditorStyle Theme;
+		ASSERT_TRUE(Theme.Publish({}));
+		ASSERT_TRUE(App.SetSurfaceStyleSource(Window, Theme.GetSource()));
+		Window->ShowWindow();
+		for (const auto* Display : {&Displays.front(), &*Other, &Displays.front(), &*Other, &Displays.front()})
+		{
+			const float Scale = Display->DpiScale;
+			SCOPED_TRACE(Scale);
+			const auto Pos = Display->WorkPosition;
+			Window->ReshapeWindow({float(Pos.x + 80), float(Pos.y + 100)}, FVector2f{240, 90} * Scale);
+			App.PollEvents();
+			Last = {};
+			App.PrepareSurfaces();
+			App.SubmitSurfaces();
+			EXPECT_FLOAT_EQ(Window->GetWindowGeometryInScreen().Scale, Scale);
+			EXPECT_EQ(Icon->GetCachedDesiredSize(), FVector2f(16.f));
+			ASSERT_EQ(Last.Batches.size(), 2u);
+			EXPECT_EQ(Last.Batches.front().Artwork, Brush.IconSource->Resolve(Scale));
+			const auto Mask = Last.Batches.back().Text;
+			ASSERT_TRUE(Mask);
+			const auto Revision = Mask->Revision;
+			App.PrepareSurfaces();
+			App.SubmitSurfaces();
+			ASSERT_EQ(Last.Batches.size(), 2u);
+			EXPECT_EQ(Last.Batches.back().Text, Mask);
+			EXPECT_EQ(Mask->Revision, Revision);
+		}
+		App.RequestDestroyWindow(Window);
+	}
+#endif
+
+	TEST(FEditorStyleTests, PublishesOneRevisionToPopupFocusedEditAndLateSurface)
+	{
+		FEditorStyle Publisher;
+		FEditorTheme Theme;
+		ASSERT_TRUE(Publisher.Publish(Theme));
+		FMonaWidgetRoot Primary, Floating;
+		Primary.SetSurface({360, 400}, 2);
+		Floating.SetSurface({320, 300}, 1.5f);
+		Primary.SetStyleSource(Publisher.GetSource());
+		Floating.SetStyleSource(Publisher.GetSource());
+		auto Combo = MComboBox::Create("Window", {"Viewport", "Details"}, [](size_t) { ADD_FAILURE(); });
+		auto Bar = std::make_shared<MVerticalBox>();
+		Bar->AddChild(Combo);
+		auto Edit = std::make_shared<MEditableText>("Draft", [](const std::string&, EMonaTextCommit) {
+			ADD_FAILURE();
+			return false;
+		});
+		ASSERT_TRUE(Primary.SetContent(Bar));
+		ASSERT_TRUE(Floating.SetContent(Edit));
+		ASSERT_TRUE(Primary.SetFocus(Combo));
+		ASSERT_TRUE(Primary.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+		ASSERT_TRUE(Floating.SetFocus(Edit));
+		auto Before = Primary.Update();
+		auto Draft = Floating.Update();
+		ASSERT_TRUE(Combo->IsOpen());
+		ASSERT_FALSE(Before->empty());
+		const auto& Shadow = Publisher.GetSource()->Current->Values.Combo.PopupShadow;
+		ASSERT_TRUE(Shadow.Image);
+		EXPECT_EQ(std::ranges::count(*Before, Shadow.Image, &FMonaBox::Artwork), 9);
+		EXPECT_TRUE(std::ranges::any_of(*Before, [&](const FMonaBox& Box) {
+			return !Box.Color && Box.Shape.OutlineColor == Theme.Focus && Box.Shape.OutlineWidth == Theme.FocusWidth;
+		}));
+		ASSERT_TRUE(Publisher.Publish(Theme));
+		EXPECT_EQ(Primary.Update(), Before);
+		EXPECT_EQ(Floating.Update(), Draft);
+		const auto Height = Combo->GetCachedDesiredSize().y;
+		Theme.Foreground = 0xff44ee99;
+		Theme.Panel = 0xff302010;
+		ASSERT_TRUE(Publisher.Publish(Theme));
+		auto Tinted = Primary.Update();
+		ASSERT_FALSE(Tinted->empty());
+		EXPECT_NE(Tinted, Before);
+		EXPECT_NE(Floating.Update(), Draft);
+		ASSERT_EQ(Floating.GetPublishedStyle(), Publisher.GetSource()->Current.get());
+		EXPECT_EQ(Primary.GetPublishedStyle(), Floating.GetPublishedStyle());
+		EXPECT_EQ(Primary.GetPublishedStyle()->Values.WindowBackground, Theme.Panel);
+		EXPECT_EQ(Tinted->back().Color, Theme.Foreground);
+		EXPECT_EQ(Tinted->back().Text, Before->back().Text);
+		EXPECT_EQ(Combo->GetCachedDesiredSize().y, Height);
+		auto Invalid = Theme;
+		Invalid.Body.Size = std::numeric_limits<float>::quiet_NaN();
+		EXPECT_FALSE(Publisher.Publish(Invalid));
+		EXPECT_EQ(Primary.Update(), Tinted);
+
+		Theme.ControlHeight += 8;
+		ASSERT_TRUE(Publisher.Publish(Theme));
+		Primary.Update();
+		Floating.Update();
+		EXPECT_GT(Combo->GetCachedDesiredSize().y, Height);
+		EXPECT_TRUE(Combo->IsOpen());
+		EXPECT_EQ(Floating.GetFocus(), Edit);
+		EXPECT_EQ(Edit->GetDraft(), "Draft");
+		FMonaWidgetRoot Late;
+		Late.SetSurface({160, 80}, 1);
+		Late.SetStyleSource(Publisher.GetSource());
+		auto Label = std::make_shared<MLabel>("Late");
+		ASSERT_TRUE(Late.SetContent(Label));
+		ASSERT_FALSE(Late.Update()->empty());
+		EXPECT_EQ(Late.GetSnapshot()->back().Color, Theme.Foreground);
+		Label->SetStyle(FMonaLabelStyle{.Text = {.Foreground = 0xffab1234}});
+		ASSERT_TRUE(Publisher.Publish({}));
+		EXPECT_EQ(Late.Update()->back().Color, 0xffab1234u);
+		Label->ClearStyle();
+		const auto Restored = Late.Update();
+		EXPECT_EQ(Restored->back().Color, FEditorTheme{}.Foreground);
+		Publisher.Shutdown();
+		EXPECT_FALSE(Publisher.GetSource());
+		ASSERT_TRUE(Publisher.Publish(Theme));
+		EXPECT_EQ(Late.Update(), Restored);
+		EXPECT_EQ(Tinted->back().Color, Theme.Foreground);
+	}
+}

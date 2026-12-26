@@ -4,8 +4,8 @@ Summary: Define editor visual tokens, spacing, typography, colors, icons, and in
 
 Modules: MonaImGui, DurinEd
 
-This document defines the implemented visual-style, design-token, layout, and
-theme conventions for the Durin editor UI.
+This document covers the immediate editor UI. The retained workspace uses
+[Mona Editor Style](MonaEditorStyle.md).
 
 The editor uses three layers of styling and persistence:
 

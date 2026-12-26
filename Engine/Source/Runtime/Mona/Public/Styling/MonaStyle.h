@@ -13,9 +13,18 @@ namespace Durin
 		float FontSize = 16;
 		uint32 Foreground = 0xfff6f3ed;
 		bool bUseGlyphAtlas = true;
+		uint16 Weight = 400;
+		float LineHeight = 0, Baseline = 0; // Zero pair preserves natural face metrics.
+		auto IsValid() const -> bool
+		{
+			return std::isfinite(FontSize) && FontSize > 0 && Weight >= 1 && Weight <= 999
+				&& std::isfinite(LineHeight) && std::isfinite(Baseline)
+				&& ((LineHeight == 0 && Baseline == 0) || (Baseline > 0 && Baseline <= LineHeight));
+		}
 		auto SameMetrics(const FMonaTextStyle& Other) const -> bool
 		{
-			return FontSize == Other.FontSize && Family == Other.Family && bUseGlyphAtlas == Other.bUseGlyphAtlas;
+			return FontSize == Other.FontSize && Family == Other.Family && Weight == Other.Weight
+				&& LineHeight == Other.LineHeight && Baseline == Other.Baseline && bUseGlyphAtlas == Other.bUseGlyphAtlas;
 		}
 		auto operator==(const FMonaTextStyle&) const -> bool = default;
 	};
@@ -27,6 +36,12 @@ namespace Durin
 		FMonaBrush Pressed = FMonaBrush::Solid(0xff786138);
 		FMonaBrush Hovered = FMonaBrush::Solid(0xff544330);
 		FMonaBrush Disabled = FMonaBrush::Solid(0xff302b29);
+		auto PaintFocus(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip, bool Bottom = false) const -> void
+		{
+			if (Focus.Shape.OutlineWidth > 0) Focus.Paint(Out, Bounds, Clip);
+			else if (Bottom) Focus.PaintBottom(Out, Bounds, Clip);
+			else Focus.PaintLeft(Out, Bounds, Clip);
+		}
 		auto Resolve(const MWidget& Widget, bool PressedInside = false) const -> const FMonaBrush&
 		{
 			if (!Widget.IsEffectivelyEnabled()) return Disabled;
@@ -46,9 +61,20 @@ namespace Durin
 		FMonaTextStyle Text;
 		float Padding = 8;
 		uint32 Disabled = 0xff999999;
+		std::optional<float> HorizontalPadding;
+		auto Insets() const -> FVector2f { return {HorizontalPadding.value_or(Padding), Padding}; }
+		// Compound controls apply label padding once around the entire content slot.
+		auto TakePadding() -> FMonaMargin
+		{
+			const auto Pad = Insets();
+			HorizontalPadding.reset();
+			Padding = 0;
+			return {Pad.x, Pad.y, Pad.x, Pad.y};
+		}
 		auto IsValid() const -> bool
 		{
-			return std::isfinite(Text.FontSize) && Text.FontSize > 0 && std::isfinite(Padding) && Padding >= 0;
+			return Text.IsValid() && std::isfinite(Padding) && Padding >= 0
+				&& (!HorizontalPadding || (std::isfinite(*HorizontalPadding) && *HorizontalPadding >= 0));
 		}
 		auto operator==(const FMonaLabelStyle&) const -> bool = default;
 	};
@@ -57,6 +83,7 @@ namespace Durin
 	{
 		FMonaLabelStyle Label;
 		FMonaFrameStyle Frame;
+		EMonaAlign CaptionAlignment = EMonaAlign::Fill;
 		auto IsValid() const -> bool { return Label.IsValid() && Frame.IsValid(); }
 		auto operator==(const FMonaButtonStyle&) const -> bool = default;
 	};
@@ -80,7 +107,8 @@ namespace Durin
 	{
 		FMonaButtonStyle Button;
 		FMonaIconStyle Indicator = FMonaIconStyle::Check();
-		auto IsValid() const -> bool { return Button.IsValid() && Indicator.IsValid(); }
+		FMonaBrush Undetermined = FMonaBrush::Solid(0xfff6f3ed, {10, 3});
+		MONA_API auto IsValid() const -> bool;
 		auto operator==(const FMonaCheckBoxStyle&) const -> bool = default;
 	};
 
@@ -99,10 +127,8 @@ namespace Durin
 		FMonaButtonStyle Button;
 		FMonaOptionStyle Option;
 		FMonaIconStyle Arrow = FMonaIconStyle::Arrow();
-		auto IsValid() const -> bool
-		{
-			return Button.IsValid() && Option.IsValid() && Arrow.IsValid();
-		}
+		FMonaBrush PopupShadow;
+		MONA_API auto IsValid() const -> bool;
 		auto operator==(const FMonaComboStyle&) const -> bool = default;
 	};
 
@@ -170,13 +196,37 @@ namespace Durin
 		auto operator==(const FMonaTableRowStyle&) const -> bool = default;
 	};
 
+	struct FMonaDockStyle
+	{
+		MONA_API static auto DefaultClose() -> FMonaBrush;
+		FMonaFrameStyle Tab;
+		FMonaFrameStyle Foreground{.Background = FMonaBrush::Solid(0xff504537)};
+		FMonaBrush Body, Well, Close = DefaultClose();
+		FMonaBrush Active = FMonaBrush::Solid(0xffedc36a, {0, 2});
+		FMonaBrush Insertion = FMonaBrush::Solid(0xffedc36a, {3, 0});
+		FMonaBrush Preview = FMonaBrush::Solid(0x884faaff);
+		FMonaBrush Invalid = FMonaBrush::Rounded(0, 2, 2, 0xff7777ff);
+		auto Brushes() const -> std::array<const FMonaBrush*, 7>
+		{
+			return {&Body, &Well, &Close, &Active, &Insertion, &Preview, &Invalid};
+		}
+		MONA_API auto IsValid() const -> bool;
+		auto operator==(const FMonaDockStyle&) const -> bool = default;
+	};
+
 	struct FMonaStyles
 	{
+		std::optional<uint32> WindowBackground;
 		FMonaLabelStyle Label;
-		FMonaLabelStyle Heading, Caption;
+		FMonaLabelStyle Heading, Caption, Shortcut;
 		FMonaFrameStyle Border;
 		FMonaButtonStyle Button;
 		FMonaButtonStyle Primary;
+		FMonaButtonStyle Tool, CheckedTool;
+		FMonaComboStyle Menu;
+		FMonaBrush MenuBar, ToolBar, Separator;
+		FMonaBrush RunningOutline, PausedOutline;
+		FMonaDockStyle Dock;
 		FMonaCheckBoxStyle CheckBox;
 		FMonaComboStyle Combo;
 		FMonaEditableStyle Editable;

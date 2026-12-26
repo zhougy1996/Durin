@@ -49,7 +49,7 @@ namespace Durin
 		if (!bBranch) return;
 		auto Brush = bExpanded ? Style.Alternate : Style.Normal;
 		if (!IsEffectivelyEnabled()) Brush.Tint = Style.DisabledTint;
-		Brush.Paint(Out, ArrowBounds(Bounds), Clip);
+		Brush.Paint(Out, ArrowBounds(Bounds), Clip, GetSurfaceScale());
 	}
 
 	auto MTreeExpander::OnInput(const FMonaInput& Event) -> FMonaReply

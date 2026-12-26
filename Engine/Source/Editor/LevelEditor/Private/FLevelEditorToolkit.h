@@ -155,7 +155,7 @@ namespace Durin::LevelEditor
 		auto FocusPanel(std::string_view Panel) -> void override;
 		auto UpdatePanels() -> void override;
 		auto OpenMonaDetails() -> void;
-		auto CommandItem(const char* Label, const char* Id) const -> void;
+		auto CommandItem(const char* Id) const -> void;
 		auto PanelActivation() -> std::function<bool()>;
 		auto SetError(std::string Message) -> void;
 		auto BuildDefaultLayout(uint32 DockSpaceId, float DockSpaceWidth, float DockSpaceHeight) -> void;

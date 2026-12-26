@@ -10,5 +10,6 @@ namespace Durin
 		std::string Id;
 		std::string Label;
 		bool bInitiallyCollapsed = false;
+		bool bInlineComponents = false;
 	};
 }

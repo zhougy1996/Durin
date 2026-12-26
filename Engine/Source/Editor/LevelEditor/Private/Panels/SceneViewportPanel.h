@@ -16,7 +16,6 @@ namespace Durin
 {
 	class MWindow;
 	class MViewport;
-	class MLabel;
 	class FSceneViewport;
 	struct FAssetData;
 	enum class EScenePresentationState : uint8;
@@ -35,6 +34,7 @@ namespace Durin::LevelEditor
 	struct FViewportToolbarLayout;
 	class FViewportToolbar;
 	class MLevelViewport;
+	class MLevelViewportPane;
 	struct FLevelEditorViewportInput;
 
 	// Owns the level viewport, camera clients, toolbar, and play embedding state.
@@ -102,8 +102,7 @@ namespace Durin::LevelEditor
 		TWeakObjectPtr<DEditorEngine> EditorOwner;
 		std::unique_ptr<FLevelEditorViewportClient> ViewportClient;
 		std::shared_ptr<MLevelViewport> ViewportWidget;
-		std::shared_ptr<MWidget> Retained;
-		std::shared_ptr<MLabel> Status;
+		std::shared_ptr<MLevelViewportPane> Retained;
 		std::weak_ptr<MWindow> DisplayWindow;
 		std::shared_ptr<FSceneViewport> SceneViewport;
 		std::unique_ptr<FCameraPreviewViewportClient> CameraPreviewViewportClient;

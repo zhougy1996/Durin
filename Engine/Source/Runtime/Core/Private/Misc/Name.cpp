@@ -778,7 +778,8 @@ namespace Durin
 
 		// Entry zero is the sentinel used by default-constructed FName values.
 		// Reserve it before any caller-provided name can enter the pool.
-		check(Store("None").IsNone());
+		const FNameEntryId None = Store("None");
+		require(None.IsNone());
 	}
 
 	auto FNamePool::Store(std::string_view Name) -> FNameEntryId

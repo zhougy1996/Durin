@@ -26,9 +26,9 @@ namespace Durin
 		explicit FPlayWorldBindings(FMonaInputBindingManager& Manager)
 		{
 			Manager.RegisterContext({"PlayWorld"});
-			Toggle = Manager.RegisterCommand("PlayWorld", "Toggle", {EKey::F5});
-			NewWindow = Manager.RegisterCommand("PlayWorld", "NewWindow", {EKey::F5, EKeyModFlags::Control});
-			Pause = Manager.RegisterCommand("PlayWorld", "Pause", {EKey::F6});
+			Toggle = Manager.RegisterCommand("PlayWorld", "Toggle", {EKey::F5}, "Play", "Stop");
+			NewWindow = Manager.RegisterCommand("PlayWorld", "NewWindow", {EKey::F5, EKeyModFlags::Control}, "Play in New Window", "Stop");
+			Pause = Manager.RegisterCommand("PlayWorld", "Pause", {EKey::F6}, "Pause", "Resume");
 			Step = Manager.RegisterCommand("PlayWorld", "Step", {EKey::F7});
 		}
 	};

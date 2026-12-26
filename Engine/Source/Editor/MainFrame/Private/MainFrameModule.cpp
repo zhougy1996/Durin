@@ -363,35 +363,35 @@ namespace Durin::MainFrame
 				: Application(Context->AssetEditors.Get()->GetApplicationCommands()), Host(Context)
 			{
 				Bindings.RegisterContext({"MainFrame"});
-				auto Add = [&](const char* Id, std::function<void()> Execute, FMonaInputChord Chord = {},
-					std::function<bool()> Enabled = {}) {
-					auto Command = Bindings.RegisterCommand("MainFrame", Id, Chord);
-					if (Application->MapAction(Command, {std::move(Execute), std::move(Enabled)}))
+				auto Add = [&](const char* Id, const char* Label, std::function<void()> Execute, FMonaInputChord Chord = {},
+					std::function<bool()> Enabled = {}, std::function<bool()> Checked = {}) {
+					auto Command = Bindings.RegisterCommand("MainFrame", Id, Chord, Label);
+					if (Application->MapAction(Command, {std::move(Execute), std::move(Enabled), false, std::move(Checked)}))
 						Mapped.push_back(Command);
 				};
 				if (Context->Windows.Tools != Context->Windows.Primary)
-					Add("SwitchWorkspace", [this] {
+					Add("SwitchWorkspace", "Use ImGui Workspace", [this] {
 						if (auto Owner = Host.lock()) Owner->bSwitchRequested = true;
 					}, {}, [this] {
 						auto Owner = Host.lock();
 						return Owner && Owner->LevelDock && !Owner->Transition.IsPending() && GEditor && !GEditor->IsPlaying();
 					});
-				Add("ContentDrawer", [this] { RequestedDrawer = EMainFrameDrawerTool::ContentBrowser; },
+				Add("ContentDrawer", "Content Drawer", [this] { RequestedDrawer = EMainFrameDrawerTool::ContentBrowser; },
 					{EKey::Space, EKeyModFlags::Control});
-				Add("ConsoleDrawer", [this] { RequestedDrawer = EMainFrameDrawerTool::Console; });
-				Add("Export", [this] { bExportOpen = !bExportOpen; });
-				Add("SaveAll", [] { DEditorLoadingAndSavingUtils::SaveDirtyPackagesWithDialog(true, true); }, {},
+				Add("ConsoleDrawer", "Console", [this] { RequestedDrawer = EMainFrameDrawerTool::Console; });
+				Add("Export", "Export Game...", [this] { bExportOpen = !bExportOpen; }, {}, {}, [this] { return bExportOpen; });
+				Add("SaveAll", "Save All Packages", [] { DEditorLoadingAndSavingUtils::SaveDirtyPackagesWithDialog(true, true); }, {},
 					[] { return GEditor && GEditor->GetCapabilities().bEditWorld && GEditor->CanTransact(); });
-				Add("Plugins", [this] { bPluginsOpen = !bPluginsOpen; });
-				Add("Preferences", [] { FEditorSettingsRegistry::Get().RequestOpen("editor.appearance"); });
-				Add("ProjectSettings", [] { FEditorSettingsRegistry::Get().RequestOpen(FGameMapsSettingsPage::PageId); });
-				Add("Upgrade", [this] { bAssetUpgradeOpen = true; });
-				Add("Browser", [this] { bContentBrowserOpen = !bContentBrowserOpen; });
-				Add("Console", [this] { bConsoleOpen = !bConsoleOpen; });
-				Add("Python", [this] { bPythonOpen = !bPythonOpen; });
-				Add("Activity", [this] { bActivityHistoryRequested = true; });
-				Add("ResetHost", [this] { bResetHostDock = bResetMainFrameLayoutRequested = true; });
-				Add("About", [this] { bAboutDialogOpen = true; });
+				Add("Plugins", "Plugins...", [this] { bPluginsOpen = !bPluginsOpen; }, {}, {}, [this] { return bPluginsOpen; });
+				Add("Preferences", "Editor Preferences...", [] { FEditorSettingsRegistry::Get().RequestOpen("editor.appearance"); });
+				Add("ProjectSettings", "Project Settings...", [] { FEditorSettingsRegistry::Get().RequestOpen(FGameMapsSettingsPage::PageId); });
+				Add("Upgrade", "Project Asset Upgrade...", [this] { bAssetUpgradeOpen = true; });
+				Add("Browser", "Content Browser", [this] { bContentBrowserOpen = !bContentBrowserOpen; }, {}, {}, [this] { return bContentBrowserOpen; });
+				Add("Console", "Console", [this] { bConsoleOpen = !bConsoleOpen; }, {}, {}, [this] { return bConsoleOpen; });
+				Add("Python", "Python Scripts", [this] { bPythonOpen = !bPythonOpen; }, {}, {}, [this] { return bPythonOpen; });
+				Add("Activity", "Activity History", [this] { bActivityHistoryRequested = true; });
+				Add("ResetHost", "Reset Editor Layout", [this] { bResetHostDock = bResetMainFrameLayoutRequested = true; });
+				Add("About", "About Durin...", [this] { bAboutDialogOpen = true; });
 			}
 
 			~FMainFrameViewState()
@@ -400,9 +400,11 @@ namespace Durin::MainFrame
 			}
 
 			auto Command(const char* Id) const -> FMonaUICommand { return Bindings.FindCommand("MainFrame", Id); }
-			auto Item(const char* Label, const char* Id, bool bChecked = false) const -> void
+			auto Item(const char* Id, const char* Override = nullptr) const -> void
 			{
-				MonaImGui::CommandMenuItem(Label, *Application, Command(Id), {}, bChecked);
+				const auto Action = Command(Id);
+				if (Action) MonaImGui::CommandMenuItem(Override ? Override : Action->GetLabel().c_str(), *Application,
+					Action, {}, Application->IsActionChecked(Action));
 			}
 
 			auto CaptureMenu(const std::shared_ptr<FAssetEditorToolkit>& Active) -> std::shared_ptr<FAssetEditorToolkit>
@@ -851,14 +853,14 @@ namespace Durin::MainFrame
 			if (ImGui::BeginMenu("File"))
 			{
 				const auto Owner = ViewState.CaptureMenu(ActiveWorkspace);
-				ViewState.Item("Export Game...", "Export", ViewState.bExportOpen);
+				ViewState.Item("Export");
 				if (Owner)
 				{
 					const auto& Commands = Owner->GetHistoryCommands();
 					MonaImGui::CommandMenuItem("Save Current", *Commands.Actions, Commands.Save, ViewState.MenuCurrent);
 				}
 				else ImGui::MenuItem("Save Current", nullptr, false, false);
-				ViewState.Item("Save All Packages", "SaveAll");
+				ViewState.Item("SaveAll");
 				ImGui::Separator();
 				if (Owner && ViewState.MenuCurrent()) Owner->DrawFileMenu();
 				if (ImGui::BeginMenu("Recent Assets"))
@@ -899,9 +901,9 @@ namespace Durin::MainFrame
 					ImGui::MenuItem("Redo", nullptr, false, false);
 				}
 				ImGui::Separator();
-				ViewState.Item("Plugins...", "Plugins", ViewState.bPluginsOpen);
-				ViewState.Item("Editor Preferences...", "Preferences");
-				ViewState.Item("Project Settings...", "ProjectSettings");
+				ViewState.Item("Plugins");
+				ViewState.Item("Preferences");
+				ViewState.Item("ProjectSettings");
 				if (Owner && ViewState.MenuCurrent()) Owner->DrawEditMenu();
 				ImGui::EndMenu();
 			}
@@ -909,14 +911,14 @@ namespace Durin::MainFrame
 			if (ImGui::BeginMenu("Window"))
 			{
 				if (auto Host = ViewState.Host.lock(); Host && Host->LevelDock)
-					ViewState.Item(Host->Shell ? "Use ImGui Workspace" : "Use Mona Workspace", "SwitchWorkspace");
+					ViewState.Item("SwitchWorkspace", Host->Shell ? nullptr : "Use Mona Workspace");
 				DrawOpenEditorsMenu(AssetEditors);
 				ImGui::Separator();
-				ViewState.Item("Content Browser", "Browser", ViewState.bContentBrowserOpen);
-				ViewState.Item("Content Drawer", "ContentDrawer");
-				ViewState.Item("Console", "Console", ViewState.bConsoleOpen);
-				ViewState.Item("Python Scripts", "Python", ViewState.bPythonOpen);
-				ViewState.Item("Activity History", "Activity");
+				ViewState.Item("Browser");
+				ViewState.Item("ContentDrawer");
+				ViewState.Item("Console");
+				ViewState.Item("Python");
+				ViewState.Item("Activity");
 				if (const auto Owner = ViewState.CaptureMenu(ActiveWorkspace))
 				{
 					ImGui::Separator();
@@ -929,12 +931,12 @@ namespace Durin::MainFrame
 					}
 				}
 				ImGui::Separator();
-				ViewState.Item("Reset Editor Layout", "ResetHost");
+				ViewState.Item("ResetHost");
 				ImGui::EndMenu();
 			}
 			if (ImGui::BeginMenu("Help"))
 			{
-				ViewState.Item("About Durin...", "About");
+				ViewState.Item("About");
 				ImGui::EndMenu();
 			}
 		}

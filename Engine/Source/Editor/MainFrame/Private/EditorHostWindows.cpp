@@ -4,7 +4,7 @@
 #include "Editor/EditorWindowPresentation.h"
 #include "MonaImGui.h"
 #include "Rendering/MonaRenderer.h"
-#include "Styling/MonaStyle.h"
+#include "EditorStyle.h"
 #include "Viewport/ViewportClosePolicy.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MWindow.h"
@@ -25,6 +25,7 @@ namespace Durin::MainFrame
 		bool bMaximize) -> bool
 	{
 		auto& App = Mona::FMonaApplication::Get();
+		if (!FEditorStyle::Get().Publish({})) return false;
 		Primary = std::move(Startup);
 		Tools = UseRetainedEditorRoot() ? std::make_shared<MWindow>() : Primary;
 		Tools->SetTitle(Tools == Primary ? Title : Title + " - Editor Tools");
@@ -44,15 +45,7 @@ namespace Durin::MainFrame
 			});
 			Content->AddChild(Open);
 			if (!Primary->SetContent(Content) || !App.AttachNativeSurface(Primary, PrepareEditorSurfaceShaders)) return false;
-			// Keep room for tree rows below both tab strips even at 640 x 360.
-			FMonaStyles Styles;
-			for (auto* Label : {&Styles.Label, &Styles.Heading, &Styles.Caption, &Styles.Button.Label,
-				&Styles.Combo.Button.Label, &Styles.Combo.Option.Label, &Styles.Editable.Label, &Styles.Numeric.Field.Label})
-				Label->Padding = 3;
-			Styles.Primary = Styles.Button;
-			Styles.Primary.Frame.Background = Styles.Button.Frame.Pressed;
-			WorkspaceStyle = FMonaStyleSet::Create(std::move(Styles));
-			App.SetSurfaceStyleSet(Primary, WorkspaceStyle);
+			App.SetSurfaceStyleSource(Primary, FEditorStyle::Get().GetSource());
 			StartupContent = Content;
 			App.SetSurfaceDefaultFocus(Primary, Open);
 		}
@@ -79,6 +72,7 @@ namespace Durin::MainFrame
 
 	auto FEditorHostWindows::ResetHandlers() const -> void
 	{
+		FEditorStyle::Get().Shutdown();
 		if (Primary)
 		{
 			Primary->SetCommandSource({});

@@ -194,12 +194,21 @@ namespace Durin::LevelEditor
 	auto FLevelEditorViewportClient::BindCommands(const std::shared_ptr<const FLevelEditorCommands>& InCommands) -> void
 	{
 		Commands = InCommands;
-		auto& Actions = GizmoActions.emplace();
+		GizmoActions.reset();
 		if (!InCommands) return;
+		GizmoActions = std::make_shared<FMonaUICommandList>();
+		const TWeakObjectPtr<DCombinedTransformGizmo> Target(TransformGizmo.Get());
 		auto Bind = [&](const FMonaUICommand& Command, ETransformGizmoMode Mode) {
-			Actions.MapAction(Command, {
-				[this, Mode] { GetTransformGizmo().SetMode(Mode); },
-				[this] { return !GUndo && !GetTransformGizmo().IsDragging(); }});
+			GizmoActions->MapAction(Command, {
+				.Execute = [Target, Mode] { if (auto* Gizmo = Target.Get()) Gizmo->SetMode(Mode); },
+				.CanExecute = [Target] {
+					auto* Gizmo = Target.Get();
+					return !GUndo && Gizmo && !Gizmo->IsDragging();
+				},
+				.IsChecked = [Target, Mode] {
+					auto* Gizmo = Target.Get();
+					return Gizmo && Gizmo->GetMode() == Mode;
+				}});
 		};
 		Bind(InCommands->Translate, ETransformGizmoMode::Translate);
 		Bind(InCommands->Rotate, ETransformGizmoMode::Rotate);

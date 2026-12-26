@@ -2,6 +2,7 @@
 #include "Workspace/LevelEditorCommands.h"
 
 #include "Application/MonaApplication.h"
+#include "EditorIcons.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Logging/LogMacros.h"
@@ -19,17 +20,71 @@ namespace Durin::LevelEditor
 {
 	namespace
 	{
-		auto ActorMark(AActor* Actor) -> const char*
+		auto ActorMark(AActor* Actor) -> EEditorIcon
 		{
 			switch (ClassifyWorldOutlinerActorIcon(Actor))
 			{
-			case EWorldOutlinerIcon::Camera: return "◉";
-			case EWorldOutlinerIcon::DirectionalLight: return "☀";
-			case EWorldOutlinerIcon::StaticMesh: return "◆";
-			case EWorldOutlinerIcon::PlayerStart: return "⚑";
-			default: return "●";
+			case EWorldOutlinerIcon::Camera: return EEditorIcon::Camera;
+			case EWorldOutlinerIcon::DirectionalLight: return EEditorIcon::Light;
+			case EWorldOutlinerIcon::StaticMesh: return EEditorIcon::Mesh;
+			case EWorldOutlinerIcon::PlayerStart: return EEditorIcon::PlayerStart;
+			default: return EEditorIcon::Actor;
 			}
 		}
+
+		// As in SceneOutliner, act on pointer down. No capture or focus survives row recycling.
+		class MVisibilityCell final : public TMonaStyled<MBorder, &FMonaStyles::Tool>
+		{
+		public:
+			std::function<void(FMonaListItemId)> Toggle;
+			std::optional<FMonaListItemId> Item;
+
+		private:
+			auto ApplyStyle(const FMonaButtonStyle& Style) -> void override { ApplyFrame(Style.Frame); }
+			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			{
+				if (!Item || Event.Type != EMonaInput::Down) return {};
+				Toggle(*Item);
+				return {true};
+			}
+		};
+
+		class MOutlinerColumns final : public MHorizontalBox
+		{
+		public:
+			std::shared_ptr<MVisibilityCell> Eye = std::make_shared<MVisibilityCell>();
+			std::shared_ptr<MTreeExpander> Expander = std::make_shared<MTreeExpander>();
+			std::shared_ptr<MImage> Mark = std::make_shared<MImage>();
+			std::shared_ptr<MEllipsisLabel> Name = std::make_shared<MEllipsisLabel>("");
+			std::shared_ptr<MEllipsisLabel> Type = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
+
+			auto Build() -> void
+			{
+				AddChild(Eye);
+				AddChild(Expander);
+				AddChild(Mark, {}, {.Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
+				AddChild(Name, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+				AddChild(Type, {}, {.Vertical = EMonaAlign::Center});
+			}
+
+		private:
+			auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override
+			{
+				auto Cell = [&](MWidget& Child, float Width) {
+					auto Slot = Bounds;
+					Slot.Max.x = std::min(Bounds.Max.x, Bounds.Min.x + Width);
+					Arrange(Child, Align(Child, Slot));
+					Bounds.Min.x = Slot.Max.x;
+				};
+				// Keep the type column aligned across depths. Yield it to names on narrow hosts.
+				const float TypeWidth = Bounds.Max.x - Bounds.Min.x >= 360 ? 148.f : 0.f;
+				Cell(*Eye, 26);
+				Cell(*Expander, Expander->GetCachedDesiredSize().x);
+				Cell(*Mark, 24);
+				Cell(*Name, std::max(0.f, Bounds.Max.x - Bounds.Min.x - TypeWidth));
+				if (TypeWidth) Cell(*Type, TypeWidth);
+			}
+		};
 
 		class MOutlinerRow final : public MTableRow
 		{
@@ -50,14 +105,12 @@ namespace Durin::LevelEditor
 				return MTableRow::OnCanAcceptDrop(Event, EMonaItemDropZone::OntoItem, Id);
 			}
 
-			auto Build() -> void
+			auto Build(std::function<void(FMonaListItemId)> Toggle) -> void
 			{
-				auto Content = std::make_shared<MHorizontalBox>();
-				Content->AddChild(std::make_shared<MTreeExpander>());
-				Content->AddChild(Mark, {.Limits = {24.f, 24.f}});
-				Content->AddChild(Name, FMonaBoxSize::Fill());
-				Content->AddChild(Type, {.Limits = {116.f, 116.f}});
-				SetContent(Content, {.Padding = {6, 0, 8, 0}});
+				Columns->Build();
+				Columns->Eye->Toggle = std::move(Toggle);
+				Columns->Eye->SetContent(Visibility, {.Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
+				SetContent(Columns, {.Padding = {4, 0, 4, 0}});
 			}
 
 			auto Bind(const FWorldOutlinerHierarchy& Source, FMonaListItemId Id, const std::string& LevelName) -> void
@@ -68,24 +121,30 @@ namespace Durin::LevelEditor
 				const auto Index = Folder ? Model.FindIndex(*Folder) : Model.FindIndex(Id.Value);
 				const bool IsLevel = Folder && !Folder->IsValid();
 				const auto* Node = Index == Model.InvalidNodeIndex ? nullptr : &Model.GetNodes()[Index];
-				Mark->SetText(IsLevel ? "▣" : Folder ? "▰" : ActorMark(Actor));
-				Name->SetText(IsLevel ? LevelName : Node ? Node->Name : "");
-				Type->SetText(IsLevel ? "Level" : Node ? Node->TypeLabel : "");
+				Columns->Mark->SetBrush(EditorIcon(IsLevel ? EEditorIcon::Level : Folder ? EEditorIcon::Folder : ActorMark(Actor)));
+				Columns->Name->SetText(IsLevel ? LevelName : Node ? Node->Name : "");
+				Columns->Type->SetText(IsLevel ? "Level" : Node ? Node->TypeLabel : "");
+				Columns->Eye->Item = Actor ? std::optional{Id} : std::nullopt;
+				Columns->Eye->SetCollapsed(!Actor);
 				UpdateVisibility(Actor);
 			}
 
 			auto UpdateVisibility(const AActor* Actor) -> void
 			{
-				Name->SetEnabled(!Actor || !Actor->IsHidden());
-				Mark->SetEnabled(Name->IsEnabled());
+				const bool Hidden = Actor && Actor->IsHidden();
+				Columns->Name->SetEnabled(!Hidden);
+				Columns->Type->SetEnabled(!Hidden);
+				if (Actor && WasHidden != Hidden)
+				{
+					Visibility->SetBrush(EditorIcon(Hidden ? EEditorIcon::Hidden : EEditorIcon::Visible));
+					WasHidden = Hidden;
+				}
 			}
 
 		private:
-			std::shared_ptr<MLabel> Mark = std::make_shared<MLabel>("",
-				FMonaLabelStyle{.Text = {.Foreground = 0xffe6c087}, .Padding = 3});
-			std::shared_ptr<MLabel> Name = std::make_shared<MLabel>("", FMonaLabelStyle{.Padding = 3});
-			std::shared_ptr<MLabel> Type = std::make_shared<MLabel>("",
-				FMonaLabelStyle{.Text = {.Foreground = 0xffb7afa7}, .Padding = 3});
+			std::shared_ptr<MOutlinerColumns> Columns = std::make_shared<MOutlinerColumns>();
+			std::shared_ptr<MImage> Visibility = std::make_shared<MImage>();
+			std::optional<bool> WasHidden;
 		};
 
 		// The draft belongs to the panel. Scrolling can recycle the target row.
@@ -142,7 +201,7 @@ namespace Durin::LevelEditor
 		std::shared_ptr<FWorldOutlinerTreeDragDrop> DragDrop;
 		std::shared_ptr<MTreeView> Tree;
 		std::shared_ptr<MEditableText> Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
-		std::shared_ptr<MLabel> Status = std::make_shared<MLabel>("", &FMonaStyles::Caption);
+		std::shared_ptr<MLabel> Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
 		std::shared_ptr<MButton> ToggleVisibility, ShowAll;
 		std::shared_ptr<MButton> Rename;
 		std::shared_ptr<MComboBox> Attach, Detach;
@@ -317,7 +376,13 @@ namespace Durin::LevelEditor
 				if (!Row)
 				{
 					Row = std::make_shared<MOutlinerRow>();
-					Row->Build();
+					Row->Build([Weak, &Owner](FMonaListItemId Item) {
+						auto View = Weak.lock();
+						auto Set = Owner.Commands.lock();
+						if (!View || !Set || !View->Selection->Current(*View->Tree, Owner.Context)) return;
+						if (auto* Actor = View->Hierarchy.Resolve(Item.Value))
+							Set->ToggleActorVisibility(Owner.Context, *Actor);
+					});
 					Row->OpenMenu = [Weak, &Owner](FMonaListItemId Item, FVector2f Point) {
 						if (auto View = Weak.lock()) View->OpenMenu(Owner, Item, Point);
 					};
@@ -373,7 +438,7 @@ namespace Durin::LevelEditor
 							|| Self->Selection->GetRowSelection().GetSelectedFolder().IsValid());
 				}});
 			auto Toolbar = std::make_shared<MHorizontalBox>();
-			Toolbar->AddChild(std::make_shared<MLabel>("World Outliner", &FMonaStyles::Heading), FMonaBoxSize::Fill());
+			Toolbar->AddChild(std::make_shared<MEllipsisLabel>("World Outliner", &FMonaStyles::Heading), FMonaBoxSize::Fill());
 			auto BeginRename = [Weak, &Owner] {
 				auto Self = Weak.lock();
 				if (!Self || !Self->Selection->Current(*Self->Tree, Owner.Context)) return;
@@ -400,12 +465,12 @@ namespace Durin::LevelEditor
 				}});
 				Toolbar->AddChild(Root->Button(Expand ? "Expand all" : "Collapse all", Command), {}, {.Padding = {4, 0, 0, 0}});
 			}
-			Root->AddChild(Toolbar, {}, {.Padding = {8, 8, 8, 4}});
+			Root->AddChild(Toolbar, {}, {.Padding = {8, 4, 8, 4}});
 			auto Filter = std::make_shared<MHorizontalBox>();
 			Filter->AddChild(std::make_shared<MLabel>("Search"));
 			Filter->AddChild(Search, FMonaBoxSize::Fill());
 			Filter->AddChild(Root->Button("Clear", Commands.ClearFilter), {}, {.Padding = {4, 0, 0, 0}});
-			Root->AddChild(Filter, {}, {.Padding = {8, 4, 8, 8}});
+			Root->AddChild(Filter, {}, {.Padding = {8, 0, 8, 6}});
 			auto Rules = std::make_shared<MHorizontalBox>();
 			Attach = MComboBox::Create("Attach", {"Keep World", "Keep Relative", "Snap to Target"}, [Weak](size_t Index) {
 				if (auto Self = Weak.lock())

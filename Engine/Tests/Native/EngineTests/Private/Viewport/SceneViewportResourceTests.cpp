@@ -16,6 +16,8 @@
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Viewport/MLevelViewport.h"
+#include "Viewport/MLevelViewportPane.h"
+#include "EditorStyle.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Rendering/MonaSurface.h"
@@ -261,6 +263,103 @@ namespace Durin
 				return true;
 			}
 		};
+	}
+
+	TEST_F(FSceneViewportResourceTests, RetainedPaneRoutesCommandsAndPicksOnlyTheDockedImage)
+	{
+		using namespace LevelEditor;
+		FLevelEditorContext Context;
+		auto Commands = std::make_shared<FLevelEditorCommands>(Context, nullptr);
+		FLevelEditorViewportClient Client;
+		Client.BindCommands(Commands);
+		ASSERT_TRUE(Commands->Bindings.SetActiveChord(Commands->Rotate, {}));
+		ASSERT_TRUE(Commands->Bindings.SetActiveChord(Commands->Scale, {EKey::R, EKeyModFlags::Control}));
+		int Frames = 0;
+		ASSERT_TRUE(Commands->Viewport.MapAction(Commands->FocusSelection, {[&] { ++Frames; }}));
+		auto Pane = std::make_shared<MLevelViewportPane>();
+		auto Scene = std::make_shared<MLevelViewport>();
+		auto Preview = std::make_shared<MViewport>();
+		Pane->Build(Scene, Preview, Commands, Client.GetGizmoActions());
+		FMonaWidgetRoot Root;
+		FEditorStyle Publisher;
+		FEditorTheme Theme;
+		ASSERT_TRUE(Publisher.Publish(Theme));
+		Root.SetStyleSource(Publisher.GetSource());
+		auto Click = [&](FVector2f Point) {
+			Root.Dispatch({EMonaInput::Down, Point});
+			Root.Dispatch({EMonaInput::Up, Point});
+		};
+		auto Tool = [&](FName Name, float Scale) {
+			const float Y = Scene->GetArrangedGeometry().Bounds.Min.y - 14;
+			for (float X = 1; X < 640; X += 4)
+				for (auto Hit = Root.Pick({X * Scale, Y * Scale}); Hit; Hit = Hit->GetParent())
+					if (Hit->GetName() == Name)
+					{
+						Click({X * Scale, Y * Scale});
+						const auto Input = Scene->Sample();
+						EXPECT_FALSE(Input.bLeftMousePressed);
+						EXPECT_TRUE(Input.PressedKeys.empty());
+						return;
+					}
+			FAIL() << Name.ToString();
+		};
+		for (const auto [Scale, Left] : {std::pair{2.f, 12.f}, std::pair{1.5f, 256.f}})
+		{
+			auto Host = std::make_shared<MSizeBox>();
+			ASSERT_TRUE(Root.SetContent(Host));
+			ASSERT_TRUE(Root.SetSurface({640, 360}, Scale));
+			ASSERT_TRUE(Host->SetContent(Pane, {.Padding = {Left, 22, 8, 8}}));
+			Pane->Refresh(true, "Ready");
+			Pane->SetCamera("Camera", 16.f / 9);
+			Root.Update();
+			Tool("Rotate", Scale);
+			EXPECT_EQ(Client.GetTransformGizmo().GetMode(), ETransformGizmoMode::Rotate);
+			Tool("Scale", Scale);
+			EXPECT_EQ(Client.GetTransformGizmo().GetMode(), ETransformGizmoMode::Scale);
+			Tool("Frame", Scale);
+			EXPECT_TRUE(Scene->HasFocus());
+			const auto Card = Preview->GetArrangedGeometry();
+			ASSERT_TRUE(Card.IsArranged());
+			EXPECT_NEAR(Card.GetLocalSize().x / Card.GetLocalSize().y, 16.f / 9, .001f);
+			const auto Center = (Card.Bounds.Min + Card.Bounds.Max) * .5f;
+			EXPECT_EQ(Root.Pick(Center * Scale), Preview);
+			Click(Center * Scale);
+			Click(FVector2f{Center.x, Card.Bounds.Min.y - 8} * Scale);
+			EXPECT_FALSE(Scene->Sample().bLeftMousePressed);
+			const auto Bounds = Scene->GetArrangedGeometry().Bounds;
+			EXPECT_EQ(Bounds.Min.x, Left);
+			const auto Point = Bounds.Min + FVector2f{40, 32};
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point * Scale}));
+			const auto Input = Scene->Sample();
+			EXPECT_TRUE(Input.bLeftMousePressed);
+			EXPECT_EQ(Input.MousePosition, FVector2f(40, 32) * Scale);
+			EXPECT_EQ(Input.ViewportSize, (Bounds.Max - Bounds.Min) * Scale);
+			Root.Dispatch({EMonaInput::Up, Point * Scale});
+			for (auto State : {MLevelViewport::EPlayState::Running, MLevelViewport::EPlayState::Paused})
+			{
+				Scene->SetPlayState(State);
+				const auto Paint = Root.Update();
+				const auto Tint = State == MLevelViewport::EPlayState::Running ? Theme.Running : Theme.Warning;
+				EXPECT_EQ(std::ranges::count_if(*Paint, [&](const FMonaBox& Box) {
+					return Box.Bounds == Bounds && Box.Shape.OutlineColor == Tint && Box.Shape.OutlineWidth == 2;
+				}), 1);
+				EXPECT_EQ(Root.Pick(Point * Scale), Scene);
+			}
+			Scene->SetPlayState(MLevelViewport::EPlayState::Editing);
+			Pane->SetCamera({}, 0);
+			Root.Update();
+			EXPECT_EQ(Root.Pick(Center * Scale), Scene);
+			Pane->Refresh(false, "Playing");
+			Root.Update();
+			const auto Mode = Client.GetTransformGizmo().GetMode();
+			Tool("Rotate", Scale);
+			EXPECT_EQ(Client.GetTransformGizmo().GetMode(), Mode);
+			Tool("Frame", Scale);
+			ASSERT_TRUE(Host->SetContent(nullptr));
+			Root.Update();
+			EXPECT_FALSE(Scene->IsMounted());
+		}
+		EXPECT_EQ(Frames, 2);
 	}
 
 	TEST_F(FSceneViewportResourceTests, RetainedViewportExcludesToolbarAndConvertsPointersToPixels)

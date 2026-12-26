@@ -2477,6 +2477,35 @@ TEST_F(FMonaRetainedTests, UnboundCommandsRequireExplicitInvocationAndCanUnmapTh
 	EXPECT_FALSE(List.TryExecuteAction(Close));
 }
 
+TEST_F(FMonaRetainedTests, MenuMetadataFollowsBindingAndTargetLifetime)
+{
+	using namespace Durin;
+	FMonaInputBindingManager Manager;
+	ASSERT_TRUE(Manager.RegisterContext({"Workspace"}));
+	auto Toggle = Manager.RegisterCommand("Workspace", "Toggle", {EKey::F5}, "Play", "Stop");
+	ASSERT_TRUE(Toggle);
+	bool Current = true;
+	auto Outer = std::make_shared<FMonaUICommandList>();
+	FMonaUICommandList List(Outer, [&] { return [&] { return Current; }; });
+	int Queries = 0;
+	ASSERT_TRUE(Outer->MapAction(Toggle, {[] { ADD_FAILURE(); }, [] { return false; }, false,
+		[&] { ++Queries; return true; }}));
+	EXPECT_EQ(Toggle->GetLabel(), "Play");
+	EXPECT_FALSE(List.CanExecuteAction(Toggle));
+	EXPECT_EQ(Toggle->GetLabel(List.IsActionChecked(Toggle)), "Stop");
+	EXPECT_EQ(Toggle->ActiveChord.ToString(), "F5");
+	ASSERT_TRUE(Manager.SetActiveChord(Toggle, {EKey::Space, EKeyModFlags::Control}));
+	EXPECT_EQ(Toggle->ActiveChord.ToString(), "Ctrl+Space");
+	ASSERT_TRUE(Manager.SetActiveChord(Toggle, {}));
+	EXPECT_TRUE(Toggle->ActiveChord.ToString().empty());
+	Current = false;
+	EXPECT_FALSE(List.IsActionChecked(Toggle));
+	Current = true;
+	ASSERT_TRUE(Manager.UnregisterContext("Workspace"));
+	EXPECT_FALSE(List.IsActionChecked(Toggle));
+	EXPECT_EQ(Queries, 1);
+}
+
 TEST_F(FMonaRetainedTests, BindingContextsRejectConflictsAndRetireOldHandles)
 {
 	using namespace Durin;

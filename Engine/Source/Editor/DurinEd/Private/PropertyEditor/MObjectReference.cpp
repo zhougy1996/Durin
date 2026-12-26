@@ -19,20 +19,21 @@ namespace Durin::PropertyEditor
 		Row->Actions = std::move(Actions);
 		Row->Assign = std::move(Assign);
 		Row->Error = std::move(Error);
-		Row->AddChild(std::make_shared<MLabel>(std::move(Label)));
+		if (!Label.empty()) Row->AddChild(std::make_shared<MEllipsisLabel>(std::move(Label)));
 		auto Line = std::make_shared<MHorizontalBox>();
 		const auto Weak = std::weak_ptr(Row);
-		Row->Value = MButton::Create("", [Weak] {
+		Row->Value = std::make_shared<MButton>([Weak] {
 			if (auto Self = Weak.lock()) Self->Toggle();
 		});
-		Line->AddChild(Row->Value, FMonaBoxSize::Fill());
+		Row->Value->SetContent(std::make_shared<MEllipsisLabel>(""));
+		Row->AddChild(Row->Value);
 		if (OnLoad && std::holds_alternative<FSoftObjectPath>(Initial.Value))
 		{
 			Row->Load = MButton::Create("Load", [Weak, OnLoad = std::move(OnLoad)] {
 				if (auto Self = Weak.lock(); Self && Self->Load->HasFocus()) Self->Value->RequestFocus();
 				OnLoad();
 			});
-			Line->AddChild(Row->Load);
+			Line->AddChild(Row->Load, FMonaBoxSize::Fill());
 		}
 		Row->Empty = std::visit([](const auto& Ref) -> FReferenceValue {
 			return std::decay_t<decltype(Ref)>{};
@@ -44,7 +45,7 @@ namespace Durin::PropertyEditor
 				if (Self->Assign(Self->Empty) && Self->Search) Self->Toggle();
 			}
 		});
-		Line->AddChild(Row->Clear);
+		Line->AddChild(Row->Clear, FMonaBoxSize::Fill());
 		std::vector<std::string> Options{"Use Selected", "Browse to Target", "Copy Reference", "Paste Reference"};
 		if (Row->Actions.LockDetails) Options.push_back("Lock Details");
 		Row->Menu = MComboBox::Create("", std::move(Options), [Weak](size_t Index) {
@@ -52,7 +53,7 @@ namespace Durin::PropertyEditor
 		});
 		Row->Menu->SetName("ReferenceActions");
 		Row->Menu->SetSelection({}, "...");
-		Line->AddChild(Row->Menu);
+		Line->AddChild(Row->Menu, FMonaBoxSize::Fill());
 		Row->AddChild(Line);
 		Row->Display(Initial);
 		return Row;

@@ -24,6 +24,7 @@
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
+#include "Styling/MonaBrush.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MTreeView.h"
@@ -455,6 +456,62 @@ namespace Durin::LevelEditor
 			Tick();
 			ASSERT_TRUE(FindLabel("Charlie"));
 			EXPECT_TRUE(Root.Pick(*FindLabel("Charlie"))->IsEnabled());
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, RowEyesRespectSelectionDirectionAndLongLabels)
+		{
+			const std::string LongName = "Charlie_" + std::string(80, 'W');
+			auto* A = Context.GetLevel()->SpawnActor<AActor>("Alpha");
+			auto* B = Context.GetLevel()->SpawnActor<AActor>("Bravo");
+			auto* C = Context.GetLevel()->SpawnActor<AActor>("Charlie");
+			ASSERT_TRUE(A && B && C);
+			ASSERT_TRUE(C->SetActorLabel(LongName));
+			B->SetActorHiddenInGame(true);
+			Context.GetMutableSelectionSet().SetSelectedActors({A, B}, A);
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			auto Eye = [&](std::string_view Name) {
+				auto Label = FindLabel(Name);
+				ASSERT_TRUE(Label);
+				for (float X = 1; X < Label->x; X += 2)
+				{
+					auto Image = std::dynamic_pointer_cast<MImage>(Root.Pick({X, Label->y + 6}));
+					if (!Image || (Image->GetAccessibleText() != "Hidden" && Image->GetAccessibleText() != "Visible")) continue;
+					Click({X, Label->y + 6});
+					Tick();
+					return;
+				}
+				FAIL() << Name;
+			};
+			Eye(LongName);
+			EXPECT_TRUE(C->IsHidden());
+			EXPECT_FALSE(A->IsHidden());
+			EXPECT_TRUE(B->IsHidden());
+			EXPECT_EQ(Context.GetPrimarySelectedActor(), A);
+			EXPECT_EQ(Context.GetSelectedActors().size(), 2u);
+			Eye("Bravo");
+			EXPECT_FALSE(A->IsHidden() || B->IsHidden());
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			EXPECT_TRUE(B->IsHidden());
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			EXPECT_FALSE(C->IsHidden());
+			Allow = false;
+			Tick();
+			Eye("Alpha");
+			EXPECT_FALSE(A->IsHidden());
+			Allow = true;
+			for (int Index = 0; Index < 40; ++Index)
+				ASSERT_TRUE(Context.GetLevel()->SpawnActor<AActor>(std::format("Row{:02}", Index)));
+			auto* Last = Context.GetLevel()->SpawnActor<AActor>("Zulu");
+			ASSERT_TRUE(Last);
+			Tick();
+			auto Tree = Panel->GetTree();
+			Tree->RequestRevealItem(Tree->GetItemsSource()->GetItems().back());
+			Tick();
+			Eye("Zulu");
+			EXPECT_TRUE(Last->IsHidden());
+			EXPECT_FALSE(A->IsHidden() || C->IsHidden());
+			EXPECT_EQ(Context.GetPrimarySelectedActor(), A);
 		}
 
 		TEST_F(FMonaWorldOutlinerTests, SettlingDetailsCannotRetargetVisibility)

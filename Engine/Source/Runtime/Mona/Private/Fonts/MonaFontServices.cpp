@@ -37,7 +37,34 @@ namespace Durin::Mona
 			ComPtr<ID2D1Factory> Draw;
 			FRasterTarget Scratch;
 			ComPtr<FWindowsGlyphAtlas> RegularAtlas, LargeAtlas;
-			ComPtr<IDWriteTextFormat> DefaultFormat;
+			ComPtr<IDWriteFontCollection> Families;
+			struct FFormat
+			{
+				std::string Family;
+				float Size;
+				uint16 Weight;
+				ComPtr<IDWriteTextFormat> Value;
+			};
+			std::vector<FFormat> Formats;
+
+			auto ResolveFormat(const FMonaTextStyle& Style) -> IDWriteTextFormat*
+			{
+				for (const auto& Entry : Formats)
+					if (Entry.Size == Style.FontSize && Entry.Weight == Style.Weight && Entry.Family == Style.Family)
+						return Entry.Value.Get();
+				const auto Family = StringUtils::Utf8ToWide(Style.Family);
+				UINT32 Index = 0;
+				BOOL Found = FALSE;
+				if (Families) Families->FindFamilyName(Family.c_str(), &Index, &Found);
+				ComPtr<IDWriteTextFormat> Format;
+				if (FAILED(Write->CreateTextFormat(Found ? Family.c_str() : L"Segoe UI", Families.Get(),
+					static_cast<DWRITE_FONT_WEIGHT>(Style.Weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+					Style.FontSize, L"zh-CN", &Format))
+					|| FAILED(Format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP))) return nullptr;
+				if (Formats.size() == 16) Formats.erase(Formats.begin());
+				Formats.push_back({Style.Family, Style.FontSize, Style.Weight, std::move(Format)});
+				return Formats.back().Value.Get();
+			}
 
 			auto CreateTarget(uint32 Width, uint32 Height) const -> FRasterTarget
 			{
@@ -58,6 +85,7 @@ namespace Durin::Mona
 				if (FAILED(Apartment.Result) && Apartment.Result != RPC_E_CHANGED_MODE) return;
 				if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
 					reinterpret_cast<IUnknown**>(Write.GetAddressOf())))) return;
+				if (FAILED(Write->GetSystemFontCollection(&Families))) return;
 				if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
 					IID_PPV_ARGS(&Imaging)))) return;
 				D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, Draw.GetAddressOf());
@@ -73,25 +101,18 @@ namespace Durin::Mona
 		auto FWindowsFontBackend::Shape(const std::string& Text, const FMonaTextStyle& Style, float Scale, std::vector<FCaretStop>* Stops)
 			-> std::shared_ptr<const FMonaTextLayout>
 		{
-			if (!Draw) return {};
-			const bool bDefault = Style.Family == "Segoe UI" && Style.FontSize == 16;
-			ComPtr<IDWriteTextFormat> TemporaryFormat;
-			auto& Format = bDefault ? DefaultFormat : TemporaryFormat;
-			if (!Format)
-			{
-				if (FAILED(Write->CreateTextFormat(StringUtils::Utf8ToWide(Style.Family).c_str(), nullptr,
-					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-					Style.FontSize, L"zh-CN", &Format))) return {};
-				if (FAILED(Format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)))
-				{
-					Format.Reset();
-					return {};
-				}
-			}
+			if (!Draw || !Style.IsValid()) return {};
+			auto* Format = ResolveFormat(Style);
+			if (!Format) return {};
 			ComPtr<IDWriteTextLayout> Layout;
 			const auto Content = StringUtils::Utf8ToWide(Text);
-			if (FAILED(Write->CreateTextLayout(Content.data(), static_cast<UINT32>(Content.size()), Format.Get(),
+			if (FAILED(Write->CreateTextLayout(Content.data(), static_cast<UINT32>(Content.size()), Format,
 				4096, 1024, &Layout))) return {};
+			auto SetLineMetrics = [&](float Factor) {
+				return Style.LineHeight == 0 || SUCCEEDED(Layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,
+					Style.LineHeight * Factor, Style.Baseline * Factor));
+			};
+			if (!SetLineMetrics(1)) return {};
 
 			DWRITE_TEXT_METRICS Metrics{};
 			DWRITE_OVERHANG_METRICS Ink{};
@@ -133,6 +154,7 @@ namespace Durin::Mona
 			if (Scale > 1 && Result->Size.x * Scale <= 4096 && Result->Size.y * Scale <= 1024)
 			{
 				RasterSize *= Scale;
+				if (!SetLineMetrics(Scale)) return {};
 				if (FAILED(Layout->SetFontSize(RasterSize, {0, static_cast<UINT32>(Content.size())}))) return {};
 				Result->PixelSize = {std::ceil(Result->Size.x * Scale), std::ceil(Result->Size.y * Scale)};
 				X *= Scale;

@@ -19,10 +19,14 @@ namespace Durin::Mona::Review
 		double Prepare = 0, Copy = 0, Record = 0;
 		uint64 Uploaded = 0, Resident = 0, Draws = 0;
 		bool Reused = false;
+		double PanelMilliseconds = 0;
+		uint64 PaintItems = 0, Batches = 0, GlyphBytes = 0, ArtworkBytes = 0;
 	};
 
 	MONA_API extern const bool CaptureFrames;
 	MONA_API extern const bool CaptureSurfaces;
+	// Game thread only. Accumulate panel updates until the frame sample is submitted.
+	MONA_API auto AddPanelTime(double Milliseconds) -> void;
 	MONA_API auto Append(FSample Sample) -> void;
 	MONA_API auto Save() -> void;
 

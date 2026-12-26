@@ -171,6 +171,7 @@ if(DURIN_WITH_EDITOR)
 		LIBRARIES
 			NativeShaderTestDependencies
 			LevelEditor
+			EditorStyle
 			Core
 			CoreDObject
 			RHI

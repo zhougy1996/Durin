@@ -1,0 +1,10 @@
+{
+    "ModuleName": "EditorStyle",
+    "LinkType": "Shared",
+    "PCH": "SharedPCH_Core",
+    "PublicDependencies": [
+        "Core",
+        "MonaCore",
+        "Mona"
+    ]
+}

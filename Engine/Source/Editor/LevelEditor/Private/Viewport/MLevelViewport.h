@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Viewport/LevelEditorViewportInput.h"
 #include "Widgets/MViewport.h"
+#include "Styling/MonaStyle.h"
 #include "Asset/MAssetDragDrop.h"
 
 namespace Durin::LevelEditor
@@ -27,9 +28,10 @@ namespace Durin::LevelEditor
 			return Pending;
 		}
 
-		auto SetPlayBorder(uint32 Color) -> void
+		enum class EPlayState { Editing, Running, Paused };
+		auto SetPlayState(EPlayState State) -> void
 		{
-			if (std::exchange(Border, Color) != Color) Invalidate(EMonaDirty::Paint);
+			if (std::exchange(PlayState, State) != State) Invalidate(EMonaDirty::Paint);
 		}
 
 		auto Sample() -> FLevelEditorViewportInput
@@ -50,8 +52,6 @@ namespace Durin::LevelEditor
 			Input.PressedKeys.clear();
 			return Result;
 		}
-
-		auto Queue(EKey Key) -> void { Input.PressedKeys.push_back(Key); }
 
 		auto Reset() -> void
 		{
@@ -83,15 +83,14 @@ namespace Durin::LevelEditor
 			return true;
 		}
 
+		auto OnStyleChanged() -> void override { Invalidate(EMonaDirty::Paint); }
 		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			MViewport::OnPaint(Out, Bounds, Clip);
-			if (!Border) return;
-			const auto A = Bounds.Min, B = Bounds.Max;
-			Out.push_back({{A, {B.x, A.y + 2}}, Clip, Border});
-			Out.push_back({{{A.x, B.y - 2}, B}, Clip, Border});
-			Out.push_back({{A, {A.x + 2, B.y}}, Clip, Border});
-			Out.push_back({{{B.x - 2, A.y}, B}, Clip, Border});
+			if (PlayState == EPlayState::Editing) return;
+			const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
+			const auto& Border = PlayState == EPlayState::Paused ? Styles.PausedOutline : Styles.RunningOutline;
+			Border.Paint(Out, Bounds, Clip, GetSurfaceScale());
 		}
 
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
@@ -133,7 +132,7 @@ namespace Durin::LevelEditor
 			case KeyUp:
 			{
 				const bool Held = Event.Type == KeyDown;
-				if (Held && !Event.bRepeat && Event.Key != EKey::Delete) Queue(Event.Key);
+				if (Held && !Event.bRepeat && Event.Key != EKey::Delete) Input.PressedKeys.push_back(Event.Key);
 				if (Event.Mods != EKeyModFlags::None && !Input.bRightMouseDown && Held) return {};
 				switch (Event.Key)
 				{
@@ -160,6 +159,6 @@ namespace Durin::LevelEditor
 		std::optional<FVector2f> Previous;
 		FVector2f Position{};
 		bool bOccluded = false;
-		uint32 Border = 0;
+		EPlayState PlayState = EPlayState::Editing;
 	};
 }

@@ -8,12 +8,15 @@
 
 namespace Durin::Mona
 {
-	struct FSurfaceVertex
+	// One instance per quad. The vertex shader chooses endpoints by vertex ID.
+	struct FSurfaceQuad
 	{
-		FVector2f Position;
-		FVector2f UV;
+		FMonaRect Position;
+		FMonaRect UV;
 		uint32 Color;
 		float IsText;
+		FVector2f HalfExtent;
+		FMonaBoxShape Shape;
 	};
 
 	struct FSurfaceBatch
@@ -31,18 +34,28 @@ namespace Durin::Mona
 	struct FSurfacePacket
 	{
 		FVector2f Pixels;
-		std::vector<FSurfaceVertex> Vertices;
+		std::vector<FSurfaceQuad> Quads;
 		std::vector<FSurfaceBatch> Batches;
+		std::optional<uint32> WindowBackground;
 		// Optional diagnostics copied with the packet across thread boundaries.
 		uint64 SurfaceId = 0, Generation = 0;
 		double PrepareMilliseconds = 0;
 		bool Reused = false;
+		uint64 PaintItems = 0;
 	};
 
 	// One cache per surface. An older packet can resolve again after eviction.
 	class FSurfaceImageCache
 	{
 	public:
+		auto GetPixelBytes() const -> uint64
+		{
+			uint64 Bytes = 0;
+			for (const auto& [Image, Entry] : Images)
+				if (Entry.Texture) Bytes += Image->Pixels.size();
+			return Bytes;
+		}
+
 		template<typename FUpload>
 		auto Resolve(FSurfacePacket& Packet, FUpload Upload) -> void
 		{

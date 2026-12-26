@@ -9,6 +9,7 @@ namespace Durin
 		std::function<void()> Execute;
 		std::function<bool()> CanExecute;
 		bool bRepeat = false;
+		std::function<bool()> IsChecked;
 	};
 
 	enum class EMonaCommandResult { Absent, Blocked, Executed };
@@ -51,6 +52,16 @@ namespace Durin
 		auto CanExecuteAction(const FMonaUICommand& Command, const FGuard& Current = {}) const -> bool
 		{
 			return Resolve(Command, false, Current).has_value();
+		}
+
+		// A disabled command can still be checked. Never run a stale target's query.
+		auto IsActionChecked(const FMonaUICommand& Command) const -> bool
+		{
+			const auto Guard = CaptureTarget();
+			if (Guard && !Guard()) return false;
+			auto Binding = Find(Command);
+			return Binding && Binding->Action.IsChecked && Binding->Action.IsChecked()
+				&& Binding->bMapped && Command->bRegistered && (!Guard || Guard());
 		}
 
 		auto CaptureTarget() const -> FGuard

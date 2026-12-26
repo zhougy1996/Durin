@@ -32,6 +32,7 @@
 #include "Widgets/MViewport.h"
 #include "Widgets/MControls.h"
 #include "Viewport/MLevelViewport.h"
+#include "Viewport/MLevelViewportPane.h"
 #include "Widgets/MWindow.h"
 #include "ContentBrowser/ContentBrowserContracts.h"
 #include "Subsystems/PlacementSubsystem.h"
@@ -338,35 +339,11 @@ namespace Durin::LevelEditor
 
 	auto FSceneViewportPanel::RetainedContent() -> std::shared_ptr<MWidget>
 	{
-		if (Retained) return Retained;
-		auto Column = std::make_shared<MVerticalBox>();
-		auto Bar = std::make_shared<MHorizontalBox>();
-		if (auto Commands = ViewportClient->GetCommands())
+		if (!Retained)
 		{
-			auto Tool = [&](const char* Name, FMonaUICommand Command) {
-				Bar->AddChild(MButton::Create(Name, [Weak = std::weak_ptr(ViewportWidget), Command] {
-					if (auto View = Weak.lock(); View && View->IsMounted())
-					{
-						View->RequestFocus();
-						View->Queue(Command->ActiveChord.Key);
-					}
-				}), {}, {.Padding = {0, 0, 4, 0}});
-			};
-			Tool("Move", Commands->Translate);
-			Tool("Rotate", Commands->Rotate);
-			Tool("Scale", Commands->Scale);
-			Tool("Frame", Commands->FocusSelection);
+			Retained = std::make_shared<MLevelViewportPane>();
+			Retained->Build(ViewportWidget, CameraPreviewViewportWidget, ViewportClient->GetCommands(), ViewportClient->GetGizmoActions());
 		}
-		Status = std::make_shared<MLabel>("");
-		Bar->AddChild(Status, FMonaBoxSize::Fill());
-		Column->AddChild(Bar, {}, {.Padding = {4, 0, 4, 4}});
-		auto Images = std::make_shared<MOverlay>();
-		Images->AddChild(ViewportWidget);
-		CameraPreviewViewportWidget->SetCollapsed(true);
-		Images->AddChild(CameraPreviewViewportWidget, 1, {.Padding = {12, 12, 12, 12},
-			.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End});
-		Column->AddChild(Images, FMonaBoxSize::Fill());
-		Retained = Column;
 		return Retained;
 	}
 
@@ -442,14 +419,18 @@ namespace Durin::LevelEditor
 		}
 		if (!Visible)
 		{
-			if (Status) Status->SetText(Context.GetLevel() ? "" : "Open a level to start editing");
+			if (Retained)
+			{
+				Retained->Refresh(false, Context.GetLevel() ? "" : "Open a level to start editing");
+				Retained->SetCamera({}, 0);
+			}
+			ViewportWidget->SetPlayState(MLevelViewport::EPlayState::Editing);
 			if (!DisplayWindow.expired()) CancelTransform();
 			DisplayWindow.reset();
 			bViewportFocused = bViewportHovered = false;
 			ViewportWidget->Reset();
 			ViewportClient->ResetNavigation();
 			CameraPreviewViewportClient->SetCamera(nullptr);
-			CameraPreviewViewportWidget->SetCollapsed(true);
 			if (!Editor->IsPlayingInNewWindow()) Editor->UpdateEmbeddedPlayMouseTarget(nullptr, false, false);
 			return;
 		}
@@ -473,17 +454,12 @@ namespace Durin::LevelEditor
 		const auto Size = ViewportWidget->GetArrangedGeometry().GetLocalSize();
 		UpdateCameraPreview(Context);
 		auto* Camera = CameraPreviewViewportClient->GetCamera();
-		bool Preview = Camera && Size.x >= 300 && Size.y >= 180;
-		if (Preview)
-		{
-			const float Width = std::clamp(Size.x * .28f, 220.f, 360.f);
-			const float Height = Width / Camera->ResolveAspectRatio(Size.x / Size.y);
-			Preview = Height + 24 < Size.y;
-			if (Preview) CameraPreviewViewportWidget->SetDesiredSize({Width, Height});
-		}
-		CameraPreviewViewportWidget->SetCollapsed(!Preview);
-		ViewportWidget->SetPlayBorder(!Editor->IsPlaying() ? 0 : Editor->IsPlaySessionPaused() ? 0xff52b9ef : 0xff80bf51);
-		Status->SetText(Editor->IsPlaying() ? (Editor->IsPlaySessionPaused() ? "Paused" :
+		const float Aspect = Camera && Size.y > 0 ? Camera->ResolveAspectRatio(Size.x / Size.y) : 0;
+		Retained->SetCamera(Camera && Camera->GetOwner() ? Camera->GetOwner()->GetActorLabel() : "Camera Preview", Aspect);
+		using EPlayState = MLevelViewport::EPlayState;
+		ViewportWidget->SetPlayState(!Editor->IsPlaying() ? EPlayState::Editing :
+			Editor->IsPlaySessionPaused() ? EPlayState::Paused : EPlayState::Running);
+		Retained->Refresh(!Context.IsReadOnly(), Editor->IsPlaying() ? (Editor->IsPlaySessionPaused() ? "Paused" :
 			Editor->IsPlayingInNewWindow() ? "Playing in new window" : "Playing") :
 			ViewportClient->IsFlyNavigating() ? std::format("Fly speed  {:.2f} units/s", ViewportClient->GetMovementSpeed()) :
 			!ViewportClient->GetPartitionLabel().empty() ? ViewportClient->GetPartitionLabel() :

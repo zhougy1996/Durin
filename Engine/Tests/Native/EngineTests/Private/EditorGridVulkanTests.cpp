@@ -22,6 +22,7 @@
 #include "ApplicationCoreGlobals.h"
 #if defined(_WIN32)
 #include "Rendering/MonaSurfaceRenderer.h"
+#include "EditorStyle.h"
 #include "Widgets/MControls.h"
 #endif
 #include "DynamicRHI.h"
@@ -359,6 +360,233 @@ namespace Durin
 	} // namespace
 
 #if defined(_WIN32)
+	TEST_F(FEditorGridVulkanTests, MonaRoundedBoxesMatchOverLoadedAndClearedTargets)
+	{
+		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
+			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
+		});
+		ASSERT_TRUE(Resources);
+		const FVector2f Logical{64, 48};
+		const FMonaRect Surface{{}, Logical};
+		FMonaPaintList Paint;
+		FMonaBrush::Rounded(0x800000ff, 10, 3, 0x8000ff00).Paint(Paint, {{4, 4}, {36, 36}}, Surface);
+		FMonaBrush::Rounded(0, 4, 2, 0xffff0000).Paint(Paint, {{40, 4}, {60, 20}}, Surface);
+		FMonaBrush::Rounded(0xff0000ff, 99, 99, 0xff00ff00).Paint(Paint, {{44, 24}, {48, 28}}, Surface);
+		const FMonaRect Strip{{0, 40}, {64, 48}};
+		FMonaBrush::Rounded(0x800000ff, 0).Paint(Paint, Strip, {{0, 40}, {31, 48}});
+		FMonaBrush::Solid(0x800000ff).Paint(Paint, Strip, {{31, 40}, {64, 48}});
+		FMonaBrush::Rounded(0x8000ff00, 2).Paint(Paint, {{40, 40}, {56, 48}}, Surface);
+		Mona::FSurfaceBuffers Native, Overlay;
+		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
+		{
+			SCOPED_TRACE(Scale);
+			const auto Size = Logical * Scale;
+			auto Packet = Mona::PrepareSurfacePacket(Paint, Logical, Size);
+			auto Render = [&](Mona::FSurfaceBuffers& Buffers, bool Load) {
+				FByteBuffer Bytes;
+				EnqueueRenderCommand("MonaShapeReadback", [&](FRHICommandListImmediate& Cmd) {
+					FValidationFrame Frame(Cmd);
+					auto Target = GDynamicRHI->RHICreateTexture(Cmd,
+						FRHITextureCreateDesc::Create2D("ShapeReadback", uint32(Size.x), uint32(Size.y), EPixelFormat::RGBA8_UNORM)
+							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback));
+					ASSERT_TRUE(Target);
+					FConsumedViewportOutputs Outputs;
+					if (Load)
+					{
+						Mona::FSurfacePacket Scene{Size};
+						Scene.WindowBackground = 0xff000000;
+						ASSERT_TRUE(Mona::DrawSurface(Cmd, Target, *Resources, Buffers, Scene, ERHIAccess::Discard, Outputs));
+					}
+					Packet.WindowBackground = Load ? 0xffffffff : 0xff000000;
+					ASSERT_TRUE(Mona::DrawSurface(Cmd, Target, *Resources, Buffers, Packet,
+						Load ? ERHIAccess::ColorAttachmentReadWrite : ERHIAccess::Discard, Outputs));
+					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Target, 0, 0, Bytes));
+				});
+				FlushRenderingCommands();
+				return Bytes;
+			};
+			const auto A = Render(Native, false);
+			const auto B = Render(Overlay, true);
+			ASSERT_EQ(A.size(), size_t(Size.x * Size.y) * 4);
+			EXPECT_EQ(A, B);
+			auto Channel = [&](int X, int Y, int C) {
+				return std::to_integer<int>(A[(Y * int(Size.x) + X) * 4 + C]);
+			};
+			EXPECT_EQ(Channel(int(4 * Scale), int(4 * Scale), 1), 0);
+			EXPECT_NEAR(Channel(int(20 * Scale), int(5 * Scale), 1), 128, 1);
+			EXPECT_NEAR(Channel(int(20 * Scale), int(20 * Scale), 0), 128, 1);
+			EXPECT_EQ(Channel(int(50 * Scale), int(12 * Scale), 2), 0);
+			EXPECT_EQ(Channel(int(50 * Scale), int(4 * Scale), 2), 255);
+			EXPECT_EQ(Channel(int(46 * Scale), int(26 * Scale), 1), 255);
+			// Equal-alpha stroke and fill must neither double blend nor leave a seam.
+			for (int Y = int(5 * Scale); Y < int(18 * Scale); ++Y)
+				EXPECT_NEAR(Channel(int(20 * Scale), Y, 0) + Channel(int(20 * Scale), Y, 1), 128, 1);
+			for (int X = int(28 * Scale); X < int(34 * Scale); ++X)
+				EXPECT_NEAR(Channel(X, int(44 * Scale), 0), 128, 1);
+			EXPECT_NEAR(Channel(int(48 * Scale), int(44 * Scale), 0), 64, 1);
+			EXPECT_NEAR(Channel(int(48 * Scale), int(44 * Scale), 1), 128, 1);
+			bool Smoothed = false;
+			for (int Y = int(4 * Scale); Y < int(12 * Scale); ++Y)
+				for (int X = int(4 * Scale); X < int(12 * Scale); ++X)
+				{
+					const int Sum = Channel(X, Y, 0) + Channel(X, Y, 1);
+					Smoothed |= Sum > 1 && Sum < 126;
+				}
+			EXPECT_TRUE(Smoothed);
+		}
+	}
+
+	TEST_F(FEditorGridVulkanTests, MonaEditorControlStatesAtFixedDensity)
+	{
+		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
+			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
+		});
+		ASSERT_TRUE(Resources);
+		FEditorStyle Publisher;
+		FEditorTheme Theme;
+		ASSERT_TRUE(Publisher.Publish(Theme));
+		Mona::FMonaApplication::Create();
+		const FVector2f Stride{160, 34};
+		const FVector2f Inset{8, 7};
+		const FVector2f Logical = Stride * 4.f + FVector2f{8, 8};
+		const FVector2f Cell{152, Theme.ControlHeight};
+		FMonaPaintList Matrix;
+		FMonaWidgetRoot Root;
+		Root.SetStyleSource(Publisher.GetSource());
+		Root.SetSurface(Cell, 2);
+		// Record real snapshots. Each row uses the same hit rectangle in every column.
+		int Index = 0;
+		auto Capture = [&](uint32 Expected) {
+			const auto Paint = Root.Update();
+			EXPECT_TRUE(std::ranges::any_of(*Paint, [&](const FMonaBox& Box) {
+				return Box.Color == Expected || Box.Shape.OutlineColor == Expected;
+			})) << Index;
+			const auto Offset = Inset + FVector2f{Index % 4, Index / 4} * Stride;
+			for (auto Box : *Paint)
+			{
+				Box.Bounds.Min += Offset;
+				Box.Bounds.Max += Offset;
+				Box.Clip.Min += Offset;
+				Box.Clip.Max += Offset;
+				Matrix.push_back(std::move(Box));
+			}
+			++Index;
+		};
+		auto Button = MButton::Create("Apply", [] { ADD_FAILURE(); });
+		Root.SetContent(Button);
+		Capture(Theme.Raised);
+		Root.Dispatch({EMonaInput::Move, {24, 24}});
+		Capture(Theme.Hover);
+		Root.Dispatch({EMonaInput::Down, {24, 24}});
+		Capture(Theme.Pressed);
+		Button->SetEnabled(false);
+		Capture(Theme.Disabled);
+		Root.Dispatch({EMonaInput::Up, {24, 24}});
+		Root.Dispatch({EMonaInput::Move, {400, 24}});
+
+		auto Check = MCheckBox::Create("Enabled", false, [](bool) { ADD_FAILURE(); });
+		Root.SetContent(Check);
+		Capture(Theme.Muted);
+		const auto Desired = Check->GetCachedDesiredSize();
+		Check->SetChecked(true);
+		Capture(Theme.Focus);
+		Check->SetChecked({});
+		Capture(Theme.Foreground);
+		EXPECT_EQ(Desired, Check->GetCachedDesiredSize());
+		Root.SetFocus(Check);
+		Capture(Theme.Focus);
+
+		auto Edit = std::make_shared<MEditableText>("Sample", [](const std::string&, EMonaTextCommit) { return false; });
+		Root.SetContent(Edit);
+		Capture(Theme.Input);
+		Edit->SetReadOnly(true);
+		Capture(Theme.Muted);
+		Edit->SetReadOnly(false);
+		Root.SetFocus(Edit);
+		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::A, 0, EKeyModFlags::Control});
+		Capture(Theme.Selection);
+		Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'x'});
+		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+		EXPECT_TRUE(Edit->HasValidationError());
+		Capture(Theme.Warning);
+		Theme.Foreground = 0xffccddee;
+		EXPECT_TRUE(Publisher.Publish(Theme));
+		Root.Update();
+		EXPECT_EQ(Edit->GetDraft(), "x");
+		EXPECT_TRUE(Edit->HasValidationError());
+
+		struct FDropRow final : MTableRow
+		{
+			auto OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation> override
+			{
+				return std::make_shared<FMonaDragDropOperation>();
+			}
+			auto OnCanAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone Zone, FMonaListItemId) const
+				-> std::optional<EMonaItemDropZone> override { return Zone; }
+		};
+		const FMonaListItemId Items[] = {{1}};
+		auto List = std::make_shared<MListView>(Cell.y, FMonaListItemsSource::Create(Items),
+			[](FMonaListItemId, std::shared_ptr<MWidget>) {
+				auto Row = std::make_shared<FDropRow>();
+				Row->SetContent(std::make_shared<MLabel>("Camera"));
+				return Row;
+			});
+		Root.SetContent(List);
+		List->SetSelectionMode(EMonaSelectionMode::Single);
+		List->SetSelection({1});
+		Capture(Theme.InactiveSelection);
+		Root.SetFocus(List);
+		Capture(Theme.Selection);
+		const auto Row = std::static_pointer_cast<FDropRow>(List->GetVisibleRow(0));
+		ASSERT_TRUE(Row);
+		Root.Dispatch({EMonaInput::Down, {12, 12}});
+		Root.Dispatch({EMonaInput::Move, {60, 48}});
+		EXPECT_EQ(Row->GetItemDropZone(), EMonaItemDropZone::BelowItem);
+		Capture(Theme.Focus);
+		Root.Dispatch({EMonaInput::Move, {60, 26}});
+		EXPECT_EQ(Row->GetItemDropZone(), EMonaItemDropZone::OntoItem);
+		Capture(Theme.Focus);
+		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape});
+		Mona::FMonaApplication::Shutdown();
+
+		const auto Size = Logical * 2.f;
+		auto Packet = Mona::PrepareSurfacePacket(Matrix, Logical, Size);
+		Packet.WindowBackground = Theme.Panel;
+		Mona::FSurfaceBuffers Buffers;
+		FByteBuffer Bytes;
+		EnqueueRenderCommand("MonaControlsReadback", [&](FRHICommandListImmediate& Cmd) {
+			FValidationFrame Frame(Cmd);
+			auto Target = GDynamicRHI->RHICreateTexture(Cmd,
+				FRHITextureCreateDesc::Create2D("Controls", uint32(Size.x), uint32(Size.y), EPixelFormat::RGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback));
+			ASSERT_TRUE(Target);
+			FConsumedViewportOutputs Outputs;
+			ASSERT_TRUE(Mona::DrawSurface(Cmd, Target, *Resources, Buffers, Packet, ERHIAccess::Discard, Outputs));
+			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Target, 0, 0, Bytes));
+		});
+		FlushRenderingCommands();
+		ASSERT_EQ(Bytes.size(), size_t(Size.x * Size.y) * 4);
+		if (const auto* Path = std::getenv("DURIN_MONA_CONTROL_RGBA"))
+			std::ofstream(Path, std::ios::binary).write(reinterpret_cast<const char*>(Bytes.data()), Bytes.size());
+		// No two states in a row may collapse to the same rendered result.
+		auto Scanline = [&](int X, int Y, int Line) {
+			const auto Origin = (Inset + FVector2f{X, Y} * Stride) * 2.f;
+			return Bytes.data() + (size_t(Origin.y + Line) * size_t(Size.x) + size_t(Origin.x)) * 4;
+		};
+		for (int Y = 0; Y < 4; ++Y)
+			for (int A = 0; A < 4; ++A)
+				for (int B = A + 1; B < 4; ++B)
+				{
+					bool Different = false;
+					for (int Line = 0; Line < Cell.y * 2 && !Different; ++Line)
+					{
+						const auto Start = Scanline(A, Y, Line);
+						Different = !std::equal(Start, Start + size_t(Cell.x * 2) * 4, Scanline(B, Y, Line));
+					}
+					EXPECT_TRUE(Different) << Y << " " << A << " " << B;
+				}
+	}
+
 	TEST_F(FEditorGridVulkanTests, MonaGlyphAtlasMatchesWholeLineAtDisplayScales)
 	{
 		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
@@ -403,11 +631,11 @@ namespace Durin
 						Cmd.UpdateTexture2D(Batch.Texture, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, Mask->Width, Mask->Height),
 							Mask->Width * 4, std::as_bytes(std::span(RGBA)));
 						Cmd.Transition({Batch.Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
-						for (uint32 I = Batch.First; I < Batch.First + Batch.Count; ++I) Packet.Vertices[I].IsText = 0;
+						for (uint32 I = Batch.First; I < Batch.First + Batch.Count; ++I) Packet.Quads[I].IsText = 0;
 					}
 				}
 				FConsumedViewportOutputs Outputs;
-				ASSERT_TRUE(Mona::DrawSurface(Cmd, Target, *Resources, Buffers, Packet, false, Outputs));
+				ASSERT_TRUE(Mona::DrawSurface(Cmd, Target, *Resources, Buffers, Packet, ERHIAccess::Discard, Outputs));
 				ASSERT_EQ(Buffers.Textures.size(), Paint.empty() || RGBAReference ? 0u : 1u);
 				if (!Buffers.Textures.empty())
 				{

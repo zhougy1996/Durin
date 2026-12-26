@@ -4,6 +4,7 @@
 #include "MonaImGui.h"
 #include "Viewport/ViewportClosePolicy.h"
 #include "Editor/EditorWindowPresentation.h"
+#include "EditorStyle.h"
 
 namespace Durin::LevelEditor
 {
@@ -15,6 +16,7 @@ namespace Durin::LevelEditor
 		Panel->SetTitle(Title);
 		Panel->ReshapeWindow({180, 140}, Size);
 		if (!Owner || !Mona::FMonaApplication::Get().AddNativeWindow(Panel, PrepareEditorSurfaceShaders)) return {};
+		Mona::FMonaApplication::Get().SetSurfaceStyleSource(Panel, FEditorStyle::Get().GetSource());
 		Owner->AddChildWindow(Panel);
 		return Panel;
 	}

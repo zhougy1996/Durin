@@ -6,6 +6,12 @@
 
 namespace Durin
 {
+	// Shared by roots in one UI domain. Only the publisher holds mutable access.
+	struct FMonaStyleSource
+	{
+		std::shared_ptr<const FMonaStyleSet> Current;
+	};
+
 	// Pinned for one route. Weak paths store only widget identity.
 	struct FMonaArrangedWidget
 	{
@@ -38,11 +44,16 @@ namespace Durin
 		MONACORE_API auto SetContent(std::shared_ptr<MWidget> Widget) -> bool;
 		MONACORE_API auto SetSurface(FVector2f LogicalExtent, float PixelScale) -> bool;
 		// Coalesce requests until the next layout or publication boundary.
-		auto SetStyleSet(std::shared_ptr<const FMonaStyleSet> Value) -> void { RequestedStyle = std::move(Value); }
+		auto SetStyleSet(std::shared_ptr<const FMonaStyleSet> Value) -> void
+		{
+			SetStyleSource(Value ? std::make_shared<FMonaStyleSource>(std::move(Value)) : nullptr);
+		}
+		auto SetStyleSource(std::shared_ptr<const FMonaStyleSource> Source) -> void { StyleSource = std::move(Source); }
 		MONACORE_API auto Update() -> std::shared_ptr<const FMonaPaintList>;
 		// Hosts with a frame clock can supply elapsed seconds explicitly.
 		MONACORE_API auto Update(float DeltaSeconds) -> std::shared_ptr<const FMonaPaintList>;
 		auto GetSnapshot() const -> std::shared_ptr<const FMonaPaintList> { return Snapshot; }
+		auto GetPublishedStyle() const -> const FMonaStyleSet* { return Style.get(); }
 		// Visible entries from the last arrangement, including the root and popup.
 		auto GetArrangedWidgetCount() const -> size_t { return Entries.size(); }
 		MONACORE_API auto Pick(FVector2f Pixels) -> std::shared_ptr<MWidget>;
@@ -98,6 +109,7 @@ namespace Durin
 		auto LoseOwnership(const MWidget* Subtree) -> void;
 		auto RefreshLayout() -> void;
 		auto ArrangeTree() -> void;
+		auto RequestRevealFocus(const FWidgetPath& Path) -> void;
 		auto RevealFocus(const FWidgetPath& Path) -> void;
 		auto RevealPath(const FWidgetPath& Path, size_t First, FMonaRect Target) -> bool;
 		auto FindVertical(const FWidgetPath& Path, MWidget& Scope, EMonaNavigation Direction, MWidget*& Found) -> bool;
@@ -121,7 +133,13 @@ namespace Durin
 		auto Hit(FVector2f Position) const -> std::shared_ptr<MWidget>;
 
 		std::shared_ptr<MWidget> Content;
-		std::shared_ptr<const FMonaStyleSet> Style, RequestedStyle;
+		std::shared_ptr<const FMonaStyleSet> Style;
+		std::shared_ptr<const FMonaStyleSource> StyleSource;
+		auto RequestedStyle() const -> const std::shared_ptr<const FMonaStyleSet>&
+		{
+			static const std::shared_ptr<const FMonaStyleSet> Empty;
+			return StyleSource ? StyleSource->Current : Empty;
+		}
 		std::shared_ptr<MWidget> Popup;
 		std::weak_ptr<MWidget> Anchor;
 		MWidget::FPlacement PlacePopup = nullptr;

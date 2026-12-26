@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-[M2](../Roadmaps/MonaRetainedEditorUI.md#milestones) entered planning on 2026-12-26 after the [Details acceptance](MonaDetailsMigration.md#stage-3-accept-the-details-pilot). Stage 1 passed on Win64. The [two-window host](../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization) is opt-in. ImGui hosts legacy tools. Stage 2 passed the Win64 model and recovery gate. Stage 3 passed the command routing and activation gate. Stage 4 passed the Win64 shell and panel gate. Stage 5 passed the Level viewport and mixed-DPI floating area gate. Stage 6 passed legacy access and live rollback. Stage 7 is next. Outliner and Details remain pilots.
+[M2](../Roadmaps/MonaRetainedEditorUI.md#milestones) entered planning on 2026-12-26 after the [Details acceptance](MonaDetailsMigration.md#stage-3-accept-the-details-pilot). Stage 1 passed on Win64. The [two-window host](../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization) is opt-in. ImGui hosts legacy tools. Stage 2 passed the Win64 model and recovery gate. Stage 3 passed the command routing and activation gate. Stage 4 passed the Win64 shell and panel gate. Stage 5 passed the Level viewport and mixed-DPI floating area gate. Stage 6 passed legacy access and live rollback. Stage 7 resumed after the owner accepted [M2.5 Editor Visual Foundation](MonaEditorVisualFoundation.md) on 2026-12-26. ImGui stays the default. Outliner and Details remain pilots.
 
 ## Goal
 
@@ -182,6 +182,8 @@ The local UE 5.8 references were MainFrame's `RestoreFrom`, Slate's `FTabManager
 - Release `all` built. EditorShellTests and ViewportTests passed 336 cases with five skips in Release. Debug added MonaViewportTests, ContentBrowserWorkflowTests, EditorAssetWorkflowTests, EditorPropertyTests, EditorHostToolTests and EditorOperationTests for 951 passes and seven skips. Transition tests cover both directions, stale generation, timeout, refusal, failure and late receipt.
 
 ### Stage 7: Measure and adopt the workspace
+
+**Ready after M2.5.** Use the [accepted visual handoff](MonaEditorVisualFoundation.md#stage-7-accept-the-visual-baseline) and its 3200 × 1900 client split for the matched comparison below. Include the first selection and repeated changes separately. M2.5 measured current Release costs without rebuilding the earlier visual revision. Its idle and surface preparation times cannot score adoption. Preserve the original budgets and the owner decision.
 
 - [ ] Compare matched foreground Release runs on the intended docked geometry using the [P2 measurement contract](Archive/2026-12/MonaEditorPanelAcceptance.md#measurement-contract). Use matched closed controls, separate first exposure and steady use, and preserve raw samples under Build. Score median and p95 for panel CPU, frame intervals, event to first correct present and incremental private bytes. Missing samples block adoption.
 - [ ] Repeat Outliner scroll and range selection under load. Measure Details idle, X drag and viewport gizmo separately. Include window lifetime, close residuals and the cost of the legacy host. Do not substitute companion timing for integrated results.

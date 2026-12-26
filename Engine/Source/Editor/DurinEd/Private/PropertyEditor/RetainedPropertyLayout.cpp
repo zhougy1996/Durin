@@ -261,10 +261,11 @@ namespace Durin::PropertyEditor
 					}
 					Path.pop_back();
 				}
-				else if (GetChildStruct(*Field))
+				else if (const auto* Type = GetChildStruct(*Field))
 				{
 					Path.push_back({"Member:" + Field->NamePrivate.ToString() + ":" + std::string(Name),
-						std::string(Name), Field->GetMetaData("DefaultCollapsed") == "true"});
+						std::string(Name), Field->GetMetaData("DefaultCollapsed") == "true",
+						IsVectorStruct(Type) || Type == FPropertyRotation::StaticStruct()});
 					VisitStructChildren(*Field, Remaining, [&](const FProperty& Child, std::string_view Query) {
 						Recurse(Recurse, Handle->GetChildHandle(Child.NamePrivate), MakeMemberLabel(Child), Query, Depth + 1);
 						return false;

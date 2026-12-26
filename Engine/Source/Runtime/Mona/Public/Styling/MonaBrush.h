@@ -8,6 +8,27 @@ namespace Durin
 {
 	enum class EMonaBrushDraw { None, Solid, Image, Box };
 
+	// Immutable CPU artwork. An absent or stale payload preserves label and extent.
+	class FMonaIconResource final
+	{
+	public:
+		using FLevels = std::array<std::shared_ptr<const FMonaImageData>, 4>;
+		MONA_API static auto Load(std::string_view Label, uint64 Revision, uint16 LogicalSize,
+			std::span<const uint8> Bytes) -> std::shared_ptr<const FMonaIconResource>;
+		auto Resolve(float Scale) const -> const std::shared_ptr<const FMonaImageData>&
+		{
+			return Levels[Scale <= 1 ? 0 : Scale <= 1.25f ? 1 : Scale <= 1.5f ? 2 : 3];
+		}
+		const std::string Label;
+		const uint64 Revision;
+		const uint16 LogicalSize;
+		const FLevels Levels;
+
+	private:
+		FMonaIconResource(std::string_view Text, uint64 Version, uint16 Side, FLevels Data)
+			: Label(Text), Revision(Version), LogicalSize(Side), Levels(std::move(Data)) {}
+	};
+
 	struct FMonaBrush
 	{
 		EMonaBrushDraw Draw = EMonaBrushDraw::None;
@@ -16,10 +37,23 @@ namespace Durin
 		FVector2f Size{}; // Logical extent of the selected region.
 		FMonaRect UV{{0, 0}, {1, 1}};
 		FMonaMargin Margin{};
+		FMonaBoxShape Shape{};
+		std::shared_ptr<const FMonaIconResource> IconSource;
+
+		static auto Icon(std::shared_ptr<const FMonaIconResource> Resource, uint32 Color) -> FMonaBrush
+		{
+			if (!Resource) return {};
+			const float Side = Resource->LogicalSize;
+			return {.Draw = EMonaBrushDraw::Image, .Tint = Color, .Size = {Side, Side}, .IconSource = std::move(Resource)};
+		}
 
 		static auto Solid(uint32 Color, FVector2f Size = {}) -> FMonaBrush
 		{
 			return {.Draw = EMonaBrushDraw::Solid, .Tint = Color, .Size = Size};
+		}
+		static auto Rounded(uint32 Fill, float Radius, float OutlineWidth = 0, uint32 OutlineColor = 0) -> FMonaBrush
+		{
+			return {.Draw = EMonaBrushDraw::Solid, .Tint = Fill, .Shape = {Radius, OutlineWidth, OutlineColor}};
 		}
 		auto PaintLeft(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 		{
@@ -33,7 +67,7 @@ namespace Durin
 		}
 		auto operator==(const FMonaBrush&) const -> bool = default;
 		MONA_API auto IsValid() const -> bool;
-		MONA_API auto Paint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void;
+		MONA_API auto Paint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip, float Scale = 1) const -> void;
 	};
 
 	class MImage final : public MLeafWidget
@@ -41,12 +75,16 @@ namespace Durin
 	public:
 		explicit MImage(FMonaBrush Value = {}) { SetBrush(std::move(Value)); }
 		MONA_API auto SetBrush(FMonaBrush Value) -> void;
+		auto GetAccessibleText() const -> std::string_view
+		{
+			return Brush.IconSource ? std::string_view(Brush.IconSource->Label) : std::string_view{};
+		}
 
 	protected:
 		auto ComputeDesiredSize() const -> FVector2f override { return Brush.Size; }
 		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
-			Brush.Paint(Out, Bounds, Clip);
+			Brush.Paint(Out, Bounds, Clip, GetSurfaceScale());
 		}
 
 	private:

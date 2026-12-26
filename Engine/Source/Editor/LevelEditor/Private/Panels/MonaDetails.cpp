@@ -5,6 +5,7 @@
 #include "DObject/Class.h"
 #include "DObject/Property.h"
 #include "Engine/Actor.h"
+#include "EditorIcons.h"
 #include "LevelEditorSelectionSet.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/PropertyChange.h"
@@ -19,15 +20,61 @@ namespace Durin::LevelEditor
 {
 	namespace
 	{
+		// Reflow existing controls in place so a width change preserves capture, drafts and focus.
+		struct FDetailColumns
+		{
+			std::shared_ptr<MGridPanel> Grid = std::make_shared<MGridPanel>();
+			std::shared_ptr<MWidget> Label;
+			std::vector<std::shared_ptr<MWidget>> Values;
+
+			auto Add(const std::shared_ptr<MWidget>& Control) -> void
+			{
+				Grid->AddChild(Control);
+				Values.push_back(Control);
+			}
+
+			auto Arrange(float Width) -> bool
+			{
+				constexpr float SidePadding = 2;
+				// Equal columns must fit the widest caption, formatted value, units and reset action.
+				const bool Stack = Label ? Width < 280 : std::ranges::any_of(Values, [Width, this](const auto& Value) {
+					return Width < Values.size() * std::max(116.f, Value->GetCachedDesiredSize().x + 2 * SidePadding);
+				});
+				if (Stacked == Stack) return false;
+				Stacked = Stack;
+				Grid->SetColumnFill(0, 1);
+				if (Label)
+				{
+					Grid->SetSlot(Label, {}, {.Padding = {6, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+					Grid->SetColumnFill(1, 2);
+				}
+				for (int32 I = 0; I < int32(Values.size()); ++I)
+				{
+					const int32 Index = I + (Label ? 1 : 0);
+					if (!Label) Grid->SetColumnFill(I, 1);
+					Grid->SetSlot(Values[I], Stack ? FMonaGridCell{0, Index} : FMonaGridCell{Index, 0},
+						{.Padding = {SidePadding, 1, SidePadding, 1}, .Vertical = EMonaAlign::Center});
+				}
+				return true;
+			}
+
+		private:
+			std::optional<bool> Stacked;
+		};
+
 		class MDetailsGroup final : public MVerticalBox
 		{
 		public:
-			auto Initialize(const FDetailGroup& Group, bool Expanded, std::function<void(bool)> Save) -> void
+			auto Initialize(const FDetailGroup& Group, size_t Depth, bool Expanded, std::function<void(bool)> Save) -> void
 			{
-				Label = Group.Label;
+				auto Header = std::make_shared<MHorizontalBox>();
+				Header->AddChild(Arrow, {}, {.Padding = {4 + 8.f * std::min<size_t>(Depth, 4), 0, 2, 0},
+					.Vertical = EMonaAlign::Center});
+				Header->AddChild(std::make_shared<MEllipsisLabel>(Group.Label, Depth ? &FMonaStyles::Label : &FMonaStyles::Heading),
+					FMonaBoxSize::Fill());
 				if (Save)
 				{
-					Button = MButton::Create("", [Weak = weak_from_this(), Save = std::move(Save)] {
+					auto Button = std::make_shared<MButton>([Weak = weak_from_this(), Save = std::move(Save)] {
 						if (auto Self = std::static_pointer_cast<MDetailsGroup>(Weak.lock()))
 						{
 							const bool Open = Self->Body->IsCollapsed();
@@ -36,27 +83,34 @@ namespace Durin::LevelEditor
 						}
 					});
 					Button->SetName("DetailsGroup");
-					AddChild(Button);
+					Button->SetContent(Header);
+					if (Depth) Button->SetStyleRole(&FMonaStyles::Tool);
+					AddChild(Button, {}, {.Padding = {0, 2, 0, 1}});
 					Expand(Expanded);
 				}
-				else AddChild(std::make_shared<MLabel>(Label, &FMonaStyles::Caption));
-				AddChild(Body, {}, {.Padding = {8, 0, 0, 0}});
+				else AddChild(Header);
+				if (!Depth) AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
+				AddChild(Body);
 			}
 			std::shared_ptr<MVerticalBox> Body = std::make_shared<MVerticalBox>();
+			std::shared_ptr<FDetailColumns> Components;
 
 		private:
 			auto Expand(bool Open) -> void
 			{
 				Body->SetCollapsed(!Open);
-				Button->SetText((Open ? "-  " : "+  ") + Label);
+				Arrow->SetBrush(EditorIcon(Open ? EEditorIcon::Collapse : EEditorIcon::Expand));
 			}
-			std::string Label;
-			std::shared_ptr<MButton> Button;
+			std::shared_ptr<MImage> Arrow = std::make_shared<MImage>();
 		};
 
 		class MDetailsRows final : public MScrollBox
 		{
 		public:
+			auto NewColumns() -> std::shared_ptr<FDetailColumns>
+			{
+				return Columns.emplace_back(std::make_shared<FDetailColumns>());
+			}
 			std::vector<std::shared_ptr<PropertyEditor::MObjectReference>> References;
 			std::vector<std::shared_ptr<MWidget>> Controls;
 			std::vector<std::function<bool()>> CustomRefresh;
@@ -65,6 +119,20 @@ namespace Durin::LevelEditor
 			{
 				return std::ranges::any_of(Controls, [](const auto& Row) { return Row->HasCapture(); });
 			}
+
+		private:
+			auto HasDynamicChildren() const -> bool override { return true; }
+			auto UpdateChildrenAfterLayout() -> void override
+			{
+				const float Width = GetArrangedGeometry().GetLocalSize().x;
+				if (Width <= 0 || HasCapturedRow()) return;
+				bool Reflow = Width != PreviousWidth;
+				PreviousWidth = Width;
+				for (const auto& Row : Columns) Reflow |= Row->Arrange(Width);
+				if (Reflow) RequestRevealFocus();
+			}
+			float PreviousWidth = 0;
+			std::vector<std::shared_ptr<FDetailColumns>> Columns;
 		};
 	}
 
@@ -87,16 +155,6 @@ namespace Durin::LevelEditor
 
 	FMonaDetails::~FMonaDetails() { Close(); }
 
-	auto FMonaDetails::CreateStyleSet() -> std::shared_ptr<const FMonaStyleSet>
-	{
-		FMonaStyles Styles;
-		Styles.Heading.Text.FontSize = 21;
-		Styles.Heading.Padding = 14;
-		Styles.Caption.Text.Foreground = 0xffe6c087;
-		Styles.Caption.Padding = 12;
-		return FMonaStyleSet::Create(std::move(Styles));
-	}
-
 	auto FMonaDetails::Open(DTransactor& History, std::function<bool()> Activate) -> void
 	{
 		if (auto Existing = Window.lock(); Existing && Existing->IsRetainedSurface())
@@ -112,7 +170,6 @@ namespace Durin::LevelEditor
 			Editor.ReportEditError("Could not create the Mona Details surface.");
 			return;
 		}
-		Mona::FMonaApplication::Get().SetSurfaceStyleSet(Panel, CreateStyleSet());
 		Attach(Panel, History);
 	}
 
@@ -367,19 +424,24 @@ namespace Durin::LevelEditor
 			if constexpr (std::is_same_v<T, FCollectionPropertyEdit>)
 			{
 				using Action = FCollectionPropertyEdit::EAction;
-				auto Line = std::make_shared<MHorizontalBox>();
+				auto Line = std::make_shared<MVerticalBox>();
 				const auto Index = Binding->GetIndex();
 				auto Caption = Row.Label;
 				if (!Index && Value)
 					Caption += Value->IsMixed() ? std::format(" ({}-{}, mixed)", Value->Minimum, Value->Maximum)
 						: std::format(" ({})", Value->Minimum);
-				Line->AddChild(std::make_shared<MLabel>(Caption), FMonaBoxSize::Fill());
+				Line->AddChild(std::make_shared<MEllipsisLabel>(Caption));
 				Rows.Add(Owner, Binding, Value, [](FCollectionSize) {});
 				if (!Value || Selection.bReadOnly || !Binding->IsEditable()) return Line;
+				auto Buttons = std::make_shared<MGridPanel>();
+				Line->AddChild(Buttons);
+				int32 Count = 0;
 				auto Button = [&](const char* Text, Action Operation) {
 					auto Control = MButton::Create(Text, [Submit, Binding, Operation] { Submit(Binding, Operation); });
 					Control->SetName(FName(std::string(Binding->IsMap() ? "Map" : "Array") + Text));
-					Line->AddChild(Control);
+					Buttons->SetColumnFill(Count % 2, 1);
+					Buttons->AddChild(Control, {Count % 2, Count / 2}, {.Padding = {2, 1, 2, 1}});
+					++Count;
 				};
 				if (!Index)
 				{
@@ -407,15 +469,16 @@ namespace Durin::LevelEditor
 				}
 				else if constexpr (requires { Binding->IsMixed(); }) Mixed = Binding->IsMixed();
 			}
+			const bool Component = !Row.Groups.empty() && Row.Groups.back().bInlineComponents;
+			const auto Caption = Component ? Row.Label : std::string{};
 			if ((!Value && !Mixed) || Selection.bReadOnly || !Binding->IsEditable())
 			{
-				auto Line = std::make_shared<MHorizontalBox>();
-				Line->AddChild(std::make_shared<MLabel>(Row.Label));
-				auto Label = std::make_shared<MLabel>(Mixed ? "Multiple Values (read only)" : "unavailable");
-				Line->AddChild(Label, FMonaBoxSize::Fill());
+				const std::string Prefix = Component ? Row.Label + "  " : "";
+				auto Label = std::make_shared<MEllipsisLabel>(Prefix + (Mixed ? "Multiple Values (read only)" : "unavailable"),
+					&FMonaStyles::Caption);
 				const bool Disabled = !Selection.bReadOnly && Binding->GetHandle()
 					&& Binding->GetHandle()->GetEditState() == EPropertyEditState::ConditionDisabled;
-				auto Display = [Label, Binding, Disabled](auto Current) {
+				auto Display = [Label, Binding, Disabled, Prefix](auto Current) {
 					std::string Text;
 					if constexpr (std::is_same_v<T, FNumericPropertyEdit>)
 					{
@@ -428,18 +491,21 @@ namespace Durin::LevelEditor
 					else if constexpr (std::is_same_v<T, FNamePropertyEdit>) Text = Current.ToString();
 					else if constexpr (std::is_same_v<T, FObjectPropertyEdit>) Text = Current.Label;
 					else if constexpr (std::is_same_v<T, FEnumPropertyEdit>) Text = Binding->Display(Current);
-					Label->SetText(Text + (Disabled ? " (condition not met)" : " (read only)"));
+					Label->SetText(Prefix + Text + (Disabled ? " (condition not met)" : " (read only)"));
 				};
 				if (Value) Display(*Value);
 				Rows.Add(Owner, Binding, Value, std::move(Display));
-				return Line;
+				return Label;
 			}
 			const auto Handle = Binding->GetHandle();
-			OutReset = MButton::Create("Reset", [PrepareWrite, Handle] {
+			OutReset = std::make_shared<MButton>([PrepareWrite, Handle] {
 				if (auto Self = PrepareWrite())
 					if (auto Result = Handle->ResetToDefault(); !Result) Self->Editor.ReportEditError(std::move(Result.error()));
 			});
 			OutReset->SetName("ResetToDefault");
+			OutReset->SetStyleRole(&FMonaStyles::Tool);
+			OutReset->SetContent(std::make_shared<MImage>(EditorIcon(EEditorIcon::Reset)),
+				{.Padding = {5, 5, 5, 5}, .Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
 			OutReset->SetCollapsed(!Handle->CanResetToDefault());
 			auto Track = [&](auto Display) {
 				Rows.Add(Owner, Binding, Value, [Handle, Reset = OutReset, Display = std::move(Display)](const auto& Current) {
@@ -449,7 +515,7 @@ namespace Durin::LevelEditor
 			};
 			if constexpr (std::is_same_v<T, FNumericPropertyEdit>)
 			{
-				auto Control = MNumericDrag::Create(Mixed ? *Sample : *Value, MakeMonaNumber(Row.Label, *Binding),
+				auto Control = MNumericDrag::Create(Mixed ? *Sample : *Value, MakeMonaNumber(Caption, *Binding),
 					[Weak, Version, Binding](EMonaEdit Phase, FNumericValue Next) -> std::optional<FNumericValue> {
 						if (auto Self = Weak.lock(); Self && Version == Self->Generation)
 							return Self->Edit(Binding, Phase, Next);
@@ -461,26 +527,26 @@ namespace Durin::LevelEditor
 			}
 			else if constexpr (std::is_same_v<T, FNamePropertyEdit> || std::is_same_v<T, FStringPropertyEdit>)
 			{
-				auto Line = std::make_shared<MHorizontalBox>();
-				Line->AddChild(std::make_shared<MLabel>(Row.Label));
 				auto Display = [](const auto& Current) -> std::string {
 					if constexpr (std::is_same_v<T, FNamePropertyEdit>) return Current.ToString();
 					else return Current;
 				};
-				if (Mixed) Line->AddChild(std::make_shared<MLabel>("Multiple Values"));
 				auto Control = std::make_shared<MEditableText>(Mixed ? std::string{} : Display(*Value),
 					[Submit, Binding](const std::string& Text, EMonaTextCommit) {
 						if constexpr (std::is_same_v<T, FNamePropertyEdit>)
 							return Text.size() < FName::MaxSize && Submit(Binding, FName(Text));
 						else return Submit(Binding, Text);
 					});
-				Line->AddChild(Control, FMonaBoxSize::Fill());
 				Track([Control, Display](const auto& Current) { Control->SetText(Display(Current)); });
+				if (!Mixed) return Control;
+				auto Line = std::make_shared<MVerticalBox>();
+				Line->AddChild(std::make_shared<MEllipsisLabel>("Multiple Values", &FMonaStyles::Caption));
+				Line->AddChild(Control);
 				return Line;
 			}
 			else if constexpr (std::is_same_v<T, FBoolPropertyEdit>)
 			{
-				auto Control = MCheckBox::Create(Mixed ? Row.Label + " (mixed)" : Row.Label, Value.value_or(false),
+				auto Control = MCheckBox::Create("", Value,
 					[Submit, Binding](bool Next) { Submit(Binding, Next); });
 				Track([Control](bool Current) { Control->SetChecked(Current); });
 				return Control;
@@ -499,7 +565,7 @@ namespace Durin::LevelEditor
 					Self->Locked = Self->Selection;
 					Self->bRebuild = true;
 				};
-				auto Control = MObjectReference::Create(Row.Label, Binding->GetLeaf()->GetReferencedClass(), *Value,
+				auto Control = MObjectReference::Create("", Binding->GetLeaf()->GetReferencedClass(), *Value,
 					[Submit, Binding](FReferenceValue Next) { return Submit(Binding, std::move(Next)); },
 					[Weak, Version, Binding] {
 						auto Self = Weak.lock();
@@ -520,7 +586,7 @@ namespace Durin::LevelEditor
 			{
 				std::vector<std::string> Labels;
 				for (const auto& Option : Binding->GetOptions()) Labels.push_back(Option.Label);
-				auto Control = MComboBox::Create(Row.Label, std::move(Labels),
+				auto Control = MComboBox::Create("", std::move(Labels),
 					[Submit, Binding](size_t Index) { Submit(Binding, Binding->GetOptions()[Index].Value); });
 				auto Display = [Control, Binding](FPropertyEnumValue Current) {
 					const auto Index = Binding->IndexOf(Current);
@@ -552,7 +618,7 @@ namespace Durin::LevelEditor
 
 		const auto Weak = weak_from_this();
 		ActorLabel = Selection.bMultiple ? std::format("{} actors selected", Selection.Actors.size()) : Actor->GetActorLabel();
-		Form->AddChild(std::make_shared<MLabel>(ActorLabel, &FMonaStyles::Heading));
+		Form->AddChild(std::make_shared<MEllipsisLabel>(ActorLabel, &FMonaStyles::Heading), {}, {.Padding = {6, 2, 6, 2}});
 		if (Locked)
 		{
 			auto Unlock = MButton::Create("Unlock Details", [Weak, Parent = std::weak_ptr(Form)] {
@@ -581,7 +647,7 @@ namespace Durin::LevelEditor
 				if (auto Self = Weak.lock(); Self && Self->Form && Parent.lock() == Self->Form) Self->ChooseComponent(Index);
 			});
 			Picker->SetSelection(SelectedIndex);
-			Form->AddChild(Picker);
+			Form->AddChild(Picker, {}, {.Padding = {6, 0, 6, 4}});
 		}
 		auto* Target = Selection.InspectedObject();
 		if (!Target) return;
@@ -606,7 +672,7 @@ namespace Durin::LevelEditor
 		auto Bar = std::make_shared<MHorizontalBox>();
 		Bar->AddChild(std::make_shared<MLabel>("Search"));
 		Bar->AddChild(Form->Search, FMonaBoxSize::Fill());
-		Form->AddChild(Bar);
+		Form->AddChild(Bar, {}, {.Padding = {6, 0, 6, 4}});
 		ShowRows();
 	}
 
@@ -671,29 +737,45 @@ namespace Durin::LevelEditor
 				if (Filter.empty())
 				{
 					const auto It = Expansion.find(Path);
-					Section->Initialize(Group, It == Expansion.end() ? !Group.bInitiallyCollapsed : It->second,
+					Section->Initialize(Group, Depth, It == Expansion.end() ? !Group.bInitiallyCollapsed : It->second,
 						[Weak, Version, Path](bool Open) {
 							if (auto Self = Weak.lock(); Self && Self->Generation == Version) Self->Expansion[Path] = Open;
 						});
 				}
-				else Section->Initialize(Group, true, {});
+				else Section->Initialize(Group, Depth, true, {});
+				if (Group.bInlineComponents)
+				{
+					Section->Components = Results->NewColumns();
+					Section->Body->AddChild(Section->Components->Grid);
+				}
 				Append(Section);
 				Branch.push_back(std::move(Section));
 			}
-			if (auto Reference = std::dynamic_pointer_cast<PropertyEditor::MObjectReference>(Control)) Results->References.push_back(Reference);
+			auto Reference = std::dynamic_pointer_cast<PropertyEditor::MObjectReference>(Control);
+			if (Reference) Results->References.push_back(Reference);
 			Results->Controls.push_back(Control);
 			if (Reset)
 			{
 				auto Line = std::make_shared<MHorizontalBox>();
 				Line->AddChild(Control, FMonaBoxSize::Fill());
-				Line->AddChild(Reset);
-				Append(Line);
+				Line->AddChild(Reset, {}, {.Vertical = EMonaAlign::Center});
+				Control = Line;
+			}
+			const auto* Property = std::get_if<PropertyEditor::FRetainedPropertyRow>(&Field);
+			if (!Branch.empty() && Branch.back()->Components) Branch.back()->Components->Add(Control);
+			else if (Property && !std::holds_alternative<std::shared_ptr<PropertyEditor::FCollectionPropertyEdit>>(Property->Binding))
+			{
+				auto Columns = Results->NewColumns();
+				Columns->Label = std::make_shared<MEllipsisLabel>(Property->Label);
+				Columns->Grid->AddChild(Columns->Label);
+				Columns->Add(Control);
+				Append(Columns->Grid);
 			}
 			else Append(Control);
 		}
 		if (Results->Controls.empty())
 			Results->AddChild(std::make_shared<MLabel>(Filter.empty() ? "No supported properties." : "No matching properties.", &FMonaStyles::Caption));
-		else if (!Selection.bReadOnly) Results->AddChild(std::make_shared<MLabel>("Click to type or drag   ·   Esc to cancel", &FMonaStyles::Caption));
+		else if (!Selection.bReadOnly) Results->AddChild(std::make_shared<MEllipsisLabel>("Click to type or drag   ·   Esc to cancel", &FMonaStyles::Caption));
 		if (!Selection.bReadOnly)
 		{
 			for (const auto& Command : {Commands.Undo, Commands.Redo})

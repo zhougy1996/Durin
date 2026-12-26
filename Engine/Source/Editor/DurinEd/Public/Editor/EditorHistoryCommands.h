@@ -22,7 +22,7 @@ namespace Durin
 			Actions->MapAction(Redo, std::move(InRedo));
 			if (InSave.Execute)
 			{
-				Save = Bindings.RegisterCommand("EditorHistory", "SaveCurrent", {EKey::S, EKeyModFlags::Control});
+				Save = Bindings.RegisterCommand("EditorHistory", "SaveCurrent", {EKey::S, EKeyModFlags::Control}, "Save Current");
 				Actions->MapAction(Save, std::move(InSave));
 			}
 		}

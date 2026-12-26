@@ -120,6 +120,8 @@ Check `IsCurrentLevel` at input time, including after Details settles an edit. A
 
 ### Outliner visibility
 
+The Mona eye cell applies the inverse of the clicked Actor's visibility on pointer down. Clicking a selected Actor applies that state to the entire selection, including filtered Actors. Clicking an unselected Actor affects only that Actor and preserves the current selection. The cell leaves keyboard focus with the tree and holds no capture across recycling. The command validates the Actor key and level membership after settling Details.
+
 The toolkit's [Outliner command list](../../../../Engine/Source/Editor/LevelEditor/Private/Workspace/LevelEditorCommands.cpp) owns ToggleVisibility and ShowAll for both panels. With tree focus, H hides a mixed or visible selection and shows an entirely hidden selection. Ctrl+H shows every Actor in the active level. The immediate context menus and Mona footer use the same commands. The footer returns focus to the tree. A filter limits presentation only.
 
 Resolve against the workspace selection or level, independent of mounted rows. Check current world and edit capability at execution. Settle pending Details edits before starting history and abandon the command if the level or selected targets change. Ignore unchanged Actors. Record one transaction per effective batch using Modify and SetActorHiddenInGame so component visibility, package state and undo follow the Actor. Keep selection and hierarchy order unchanged. Read-only worlds cannot execute either command.

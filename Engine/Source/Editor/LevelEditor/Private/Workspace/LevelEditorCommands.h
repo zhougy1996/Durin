@@ -70,6 +70,7 @@ namespace Durin::LevelEditor
 		static auto ActorTypes(std::string_view Filter) -> std::vector<FActorType>;
 		auto CreateActor(FLevelEditorContext& Context, TObjectKey<DLevel> Level, TObjectKey<DClass> Class) const -> void;
 		auto ConfirmDelete(FLevelEditorContext& Context, const FOutlinerActorTargets& Targets) const -> void;
+		auto ToggleActorVisibility(FLevelEditorContext& Context, AActor& Actor) const -> void;
 		static auto IsSelectionHidden(const FLevelEditorContext& Context) -> bool;
 		auto CreateFolder(FLevelEditorContext& Context, FWorldOutlinerHierarchy& Hierarchy, FWorldOutlinerRowSelection& Rows,
 			FOutlinerRowKey Source) const -> FGuid;
@@ -83,13 +84,13 @@ namespace Durin::LevelEditor
 			Bindings.RegisterContext({"LevelEditor", "PlayWorld"});
 			Bindings.RegisterContext({"Viewport", "LevelEditor"});
 			Bindings.RegisterContext({"ComponentVisualizer", "Viewport"});
-			Translate = Bindings.RegisterCommand("Viewport", "Translate", {EKey::W});
+			Translate = Bindings.RegisterCommand("Viewport", "Translate", {EKey::W}, "Move");
 			Rotate = Bindings.RegisterCommand("Viewport", "Rotate", {EKey::E});
 			Scale = Bindings.RegisterCommand("Viewport", "Scale", {EKey::R});
 			Cancel = Bindings.RegisterCommand("Viewport", "Cancel", {EKey::Escape});
 			InsertElement = Bindings.RegisterCommand("ComponentVisualizer", "Insert", {EKey::Insert});
 			Bindings.RegisterContext({"Outliner", "LevelEditor"});
-			FocusSelection = Bindings.RegisterCommand("LevelEditor", "FocusSelection", {EKey::F});
+			FocusSelection = Bindings.RegisterCommand("LevelEditor", "FocusSelection", {EKey::F}, "Frame");
 			constexpr auto Ctrl = EKeyModFlags::Control;
 			Copy = Bindings.RegisterCommand("LevelEditor", "Copy", {EKey::C, Ctrl});
 			Paste = Bindings.RegisterCommand("LevelEditor", "Paste", {EKey::V, Ctrl});
@@ -122,6 +123,8 @@ namespace Durin::LevelEditor
 	private:
 		std::function<std::string(std::string_view)> RenameLevel;
 		auto BindActorEdits(FLevelEditorContext& Context) -> void;
+		enum class EVisibilityAction { Toggle, ShowAll };
+		auto ApplyVisibility(FLevelEditorContext& Context, EVisibilityAction Action, AActor* Clicked = nullptr) const -> void;
 		auto BindVisibility(FLevelEditorContext& Context) -> void;
 	};
 }

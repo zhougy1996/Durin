@@ -111,6 +111,9 @@ namespace Durin
 						return Global->Actions.CanExecuteAction(Global->Bindings.*Member);
 					return Editor.GetCapabilities().bEditWorld
 						&& (Member == &FPlayWorldBindings::Toggle || Member == &FPlayWorldBindings::NewWindow);
+				}, false, [this, Member] {
+					if (Member == &FPlayWorldBindings::Pause) return Editor.IsPlaySessionPaused();
+					return Member == &FPlayWorldBindings::Toggle && Editor.IsPlaying();
 				}})) Mapped.push_back(Command);
 		}
 	}

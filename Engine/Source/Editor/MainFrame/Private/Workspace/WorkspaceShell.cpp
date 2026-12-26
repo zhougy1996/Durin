@@ -3,6 +3,7 @@
 #include "Application/MonaApplication.h"
 #include "Docking/DockProjection.h"
 #include "EditorHostWindows.h"
+#include "EditorStyle.h"
 #include "Editor/EditorWindowPresentation.h"
 #include "Workspace/LevelDockProfile.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -57,9 +58,10 @@ namespace Durin::MainFrame
 			}));
 		}
 
-		auto Shell = BuildShell(Env);
+		LevelSlot = std::make_shared<MSizeBox>();
 		if (!Level.SelectForStartup(Env, Preferred) || !Reconcile(Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize(), nullptr, Env))
 			return false;
+		auto Shell = BuildShell(Env, Areas.front());
 		HostView = FDockProjection::Create(Host.GetProfile(), Host.GetLayout().Areas.front().Root,
 			[&](const Dock::FKey& Key) { return Key.Panel == Profile.Scope ? Shell : nullptr; },
 			[Weak](Dock::FEdit) { if (auto Self = Weak.lock()) Self->Activate(); });
@@ -117,7 +119,7 @@ namespace Durin::MainFrame
 		auto& App = Mona::FMonaApplication::Get();
 		if (!App.AddNativeWindow(Window, PrepareEditorSurfaceShaders, false)) return {};
 		Window->ReshapeWindow(Point, Size * Scale);
-		App.SetSurfaceStyleSet(Window, Windows.WorkspaceStyle);
+		App.SetSurfaceStyleSource(Window, FEditorStyle::Get().GetSource());
 		const auto Weak = weak_from_this();
 		Window->SetActivationHandler([Weak] {
 			auto Self = Weak.lock();
@@ -280,7 +282,7 @@ namespace Durin::MainFrame
 				if (!Host.Window) return Abort();
 				Reserved.push_back(Host.Window);
 				Host.Slot = std::make_shared<MSizeBox>();
-				if (!Host.Window->SetContent(Host.Slot)) return Abort();
+				if (!Host.Window->SetContent(BuildShell(Env, Host))) return Abort();
 			}
 			auto Node = I == 0 ? LevelEditor::ArrangeDockRoot(Area.Root, Extent, Selection) : Area.Root;
 			if (!bRepairPreview && Host.View && Host.Presented == Node) continue;
@@ -362,97 +364,7 @@ namespace Durin::MainFrame
 		auto Session = Workspace.lock();
 		if (!Session) return;
 		Session->UpdatePanels();
-		for (auto& RefreshAction : RefreshActions) RefreshAction();
+		for (auto& Area : Areas) Area.RefreshBars();
 		if (std::exchange(bFocusAfterRefresh, false)) Focus(Preferred);
-	}
-
-	auto FWorkspaceShell::BuildShell(const Dock::FEnvironment& Env) -> std::shared_ptr<MWidget>
-	{
-		const auto Weak = weak_from_this();
-		auto Root = std::make_shared<MVerticalBox>();
-		auto Menus = std::make_shared<MHorizontalBox>();
-		auto Toolbar = std::make_shared<MHorizontalBox>();
-		auto Actions = Toolkit.lock()->GetHistoryCommands().Actions;
-		struct FItem
-		{
-			const char* Label;
-			const char* Context;
-			const char* Id;
-			bool bShowTools = false;
-		};
-		auto Invoke = [Weak](const FItem& Item) {
-			auto Self = Weak.lock();
-			if (!Self || !Self->Activate()) return;
-			auto Owner = Self->Toolkit.lock();
-			if (!Owner) return;
-			auto List = Owner->GetHistoryCommands().Actions;
-			if (List->TryExecuteAction(List->FindCommand(Item.Context, Item.Id)) && Item.bShowTools)
-				Self->Windows.RevealTools();
-		};
-		auto Menu = [&](const char* Title, std::vector<FItem> Items) {
-			std::vector<std::string> Labels;
-			for (const auto& Item : Items) Labels.emplace_back(Item.Label);
-			Menus->AddChild(MComboBox::Create(Title, std::move(Labels),
-				[Invoke, Items = std::move(Items)](size_t Index) { Invoke(Items.at(Index)); }));
-		};
-		Menu("File", {{"Save Current", "EditorHistory", "SaveCurrent", true},
-			{"Save Level As...", "LevelEditor", "SaveLevelAs", true},
-			{"Save All Packages", "MainFrame", "SaveAll", true}, {"Open Project...", "LevelEditor", "OpenProject", true}});
-		Menu("Edit", {{"Undo", "EditorHistory", "Undo"}, {"Redo", "EditorHistory", "Redo"},
-			{"Editor Preferences...", "MainFrame", "Preferences", true}, {"Project Settings...", "MainFrame", "ProjectSettings", true}});
-		Menu("Tools", {{"Content Drawer", "MainFrame", "ContentDrawer"},
-			{"Console", "MainFrame", "ConsoleDrawer"}, {"Activity History", "MainFrame", "Activity"},
-			{"Project Asset Upgrade...", "MainFrame", "Upgrade", true},
-			{"Python Scripts", "MainFrame", "Python", true}});
-		Menus->AddChild(MComboBox::Create("Window", {"Viewport", "Outliner", "Details", "Reset Level Layout", "Editor Tools", "Use ImGui Workspace"},
-			[Weak, Invoke](size_t Index) {
-				auto Self = Weak.lock();
-				if (!Self) return;
-				constexpr std::array Names{"Viewport", "Outliner", "Details"};
-				if (Index < Names.size()) Self->Open(Names[Index]);
-				else if (Index == Names.size()) Self->Request({Dock::EAction::Reset});
-				else if (Index == Names.size() + 1) Self->Windows.RevealTools();
-				else Invoke({"", "MainFrame", "SwitchWorkspace"});
-			}));
-		std::vector<std::string> Destinations;
-		std::vector<Dock::FEdit> Floats;
-		for (size_t I = 0; I < Env.Displays.size(); ++I)
-		{
-			const auto& Display = Env.Displays[I];
-			for (const auto& Panel : Level.GetProfile().Panels)
-			{
-				Destinations.push_back(std::format("{} on display {} ({:.0f}%)", Panel.Id, I + 1, Display.Scale * 100));
-				Floats.push_back({.Action = Dock::EAction::Float, .Key = {Level.GetScope(), Panel.Id},
-					.Bounds = {Display.Id, 64, 64}});
-			}
-		}
-		if (!Floats.empty())
-			Menus->AddChild(MComboBox::Create("Float", std::move(Destinations), [Weak, Floats = std::move(Floats)](size_t Index) {
-				if (auto Self = Weak.lock()) Self->Request(Floats.at(Index));
-			}));
-		Menu("Help", {{"About Durin...", "MainFrame", "About", true}});
-		Tools = MButton::Create("Show Editor Tools", [Weak] { if (auto Self = Weak.lock()) Self->Windows.RevealTools(); });
-		Menus->AddChild(Tools, {}, {.Padding = {16, 0, 0, 0}});
-
-		auto Button = [&](FItem Item) {
-			auto Control = MButton::Create(Item.Label, [Invoke, Item] { Invoke(Item); });
-			auto Command = Actions->FindCommand(Item.Context, Item.Id);
-			RefreshActions.push_back([Control, Actions, Command] {
-				Control->SetEnabled(Actions->CanExecuteAction(Command));
-			});
-			Toolbar->AddChild(Control, {}, {.Padding = {0, 0, 4, 0}});
-		};
-		Button({"Save", "EditorHistory", "SaveCurrent", true});
-		Button({"Undo", "EditorHistory", "Undo"});
-		Button({"Redo", "EditorHistory", "Redo"});
-		Button({"Play / Stop", "PlayWorld", "Toggle"});
-		Button({"Pause / Resume", "PlayWorld", "Pause"});
-		Button({"Step", "PlayWorld", "Step"});
-		Button({"Content Drawer", "MainFrame", "ContentDrawer"});
-		Root->AddChild(Menus, {}, {.Padding = {6, 4, 6, 2}});
-		Root->AddChild(Toolbar, {}, {.Padding = {6, 2, 6, 6}});
-		LevelSlot = std::make_shared<MSizeBox>();
-		Root->AddChild(LevelSlot, FMonaBoxSize::Fill());
-		return Root;
 	}
 }

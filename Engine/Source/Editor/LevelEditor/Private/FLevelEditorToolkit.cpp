@@ -35,6 +35,7 @@
 #include "Panels/MonaDetails.h"
 #include "Widgets/MTreeView.h"
 #include "Panels/MonaWorldOutliner.h"
+#include "Rendering/MonaReview.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Panels/LevelEditorPanel.h"
 #include "Panels/SceneViewportPanel.h"
@@ -315,30 +316,30 @@ namespace Durin::LevelEditor
 	{
 		FBaseAssetToolkit::PostInitAssetEditor();
 		Commands->WorkspaceCommands = GetHistoryCommands().Actions;
-		const auto Map = [this](const char* Id, FMonaUIAction Action) {
-			const auto Handle = Commands->Bindings.RegisterCommand("LevelEditor", Id);
+		const auto Map = [this](const char* Id, const char* Label, FMonaUIAction Action) {
+			const auto Handle = Commands->Bindings.RegisterCommand("LevelEditor", Id, {}, Label);
 			GetHistoryCommands().Actions->MapAction(Handle, std::move(Action));
 		};
-		Map("ShowViewport", {[this] {
+		Map("ShowViewport", "Scene Viewport", {[this] {
 			if (OpenPanel) return OpenPanel("Viewport");
 			SceneViewportPanel->SetOpen(true);
 			FocusEditorView();
 		}});
-		Map("OpenProject", {[this] { OpenProjectBrowser(); },
+		Map("OpenProject", "Open Project...", {[this] { OpenProjectBrowser(); },
 			[this] { return OpenProjectBrowser && !Context->EditorHost->IsPlaying(); }});
-		Map("SaveLevelAs", {[this] { RequestSaveAs(); },
+		Map("SaveLevelAs", "Save Level As...", {[this] { RequestSaveAs(); },
 			[this] { return CanEditCurrentLevel() && !PendingLevelRequest; }});
-		Map("CloseLevel", {[this] { RequestCloseLevel(); },
+		Map("CloseLevel", "Close Level", {[this] { RequestCloseLevel(); },
 			[this] { return !Context->EditorHost->IsPlaying() && GetEditorLevel(); }});
-		Map("EnableWorldPartition", {[this] {
+		Map("EnableWorldPartition", "Enable World Partition", {[this] {
 			if (!EnableWorldPartition()) SetError("Could not enable World Partition on the root map.");
 		}, [this] {
 			auto* World = GetCurrentLevelAsset();
 			return World && !World->GetWorldPartition() && CanEditCurrentLevel() && !PendingLevelRequest;
 		}});
 #if defined(_WIN32)
-		Map("MonaOutliner", {[this] { OpenMonaOutliner(); }});
-		Map("MonaDetails", {[this] { OpenMonaDetails(); }});
+		Map("MonaOutliner", "Mona World Outliner", {[this] { OpenMonaOutliner(); }});
+		Map("MonaDetails", "Mona Details", {[this] { OpenMonaDetails(); }});
 #endif
 		SceneViewportPanel->GetPlayCommands().Bind(GetHistoryCommands().Actions, [this] {
 			const auto* Gizmo = SceneViewportPanel->GetTransformGizmo();
@@ -589,17 +590,18 @@ namespace Durin::LevelEditor
 		return true;
 	}
 
-	auto FLevelEditorToolkit::CommandItem(const char* Label, const char* Id) const -> void
+	auto FLevelEditorToolkit::CommandItem(const char* Id) const -> void
 	{
 		auto& List = *GetHistoryCommands().Actions;
-		MonaImGui::CommandMenuItem(Label, List, List.FindCommand("LevelEditor", Id));
+		if (const auto Command = List.FindCommand("LevelEditor", Id))
+			MonaImGui::CommandMenuItem(Command->GetLabel().c_str(), List, Command);
 	}
 
 	auto FLevelEditorToolkit::DrawFileMenu() -> void
 	{
 		const bool bPlaying = Context->EditorHost && Context->EditorHost->IsPlaying();
 		if (bPlaying) ImGui::BeginDisabled();
-		CommandItem("Open Project...", "OpenProject");
+		CommandItem("OpenProject");
 		auto* Editor = EditorOwner.Get();
 		auto* World = Editor ? Editor->GetEditorWorld() : nullptr;
 		if (World && !World->GetStreamingLevels().empty() && ImGui::BeginMenu("Edit Level", CanEditCurrentLevel() && !PendingLevelRequest))
@@ -619,7 +621,7 @@ namespace Durin::LevelEditor
 			}
 			ImGui::EndMenu();
 		}
-		if (World && !World->GetWorldPartition()) CommandItem("Enable World Partition", "EnableWorldPartition");
+		if (World && !World->GetWorldPartition()) CommandItem("EnableWorldPartition");
 		if (GetCurrentLevelAsset() && ImGui::BeginMenu("Root Map Game Mode", CanEditCurrentLevel() && !PendingLevelRequest))
 		{
 			auto Select = [&](DClass* Mode) {
@@ -639,8 +641,8 @@ namespace Durin::LevelEditor
 			if (!bFound) ImGui::TextDisabled("Unavailable: %s", World->DefaultGameMode.ToString().c_str());
 			ImGui::EndMenu();
 		}
-		CommandItem("Save Level As...", "SaveLevelAs");
-		CommandItem("Close Level", "CloseLevel");
+		CommandItem("SaveLevelAs");
+		CommandItem("CloseLevel");
 		if (bPlaying) ImGui::EndDisabled();
 	}
 
@@ -675,7 +677,7 @@ namespace Durin::LevelEditor
 			{
 				if (OpenPanel && Panel.get() == SceneViewportPanel)
 				{
-					CommandItem("Scene Viewport", "ShowViewport");
+					CommandItem("ShowViewport");
 					continue;
 				}
 				bool bPanelOpen = Panel->IsOpen();
@@ -687,8 +689,8 @@ namespace Durin::LevelEditor
 				}
 			}
 #if defined(_WIN32)
-			CommandItem("Mona World Outliner", "MonaOutliner");
-			CommandItem("Mona Details", "MonaDetails");
+			CommandItem("MonaOutliner");
+			CommandItem("MonaDetails");
 #endif
 			ImGui::EndMenu();
 		}
@@ -759,6 +761,7 @@ namespace Durin::LevelEditor
 		if (bReleased || !Context) return;
 		if (std::exchange(bOpenMonaOutliner, false)) OpenMonaOutliner();
 		if (!OpenPanel && !MonaDetails && !MonaOutliner) return;
+		const double Start = Mona::Review::Now();
 		Context->SynchronizeActiveWorld();
 		if (bRetainedScene)
 		{
@@ -769,6 +772,7 @@ namespace Durin::LevelEditor
 		}
 		if (MonaOutliner) MonaOutliner->Refresh();
 		if (MonaDetails) MonaDetails->Refresh();
+		if (Mona::Review::CaptureSurfaces) Mona::Review::AddPanelTime(Mona::Review::Now() - Start);
 	}
 
 	auto FLevelEditorToolkit::SetError(std::string Message) -> void

@@ -31,7 +31,6 @@ namespace Durin::LevelEditor
 			PropertyEditor::FReferenceActions InActions = {})
 			: Editor(InEditor), Layout(InLayout), Prepare(std::move(InPrepare)), Commands(InCommands), Actions(std::move(InActions)) {}
 		~FMonaDetails();
-		static auto CreateStyleSet() -> std::shared_ptr<const FMonaStyleSet>;
 		auto IsOpen() const -> bool { return Body != nullptr; }
 		auto Content(DTransactor& History) -> std::shared_ptr<MWidget>;
 		auto Focus() -> void;

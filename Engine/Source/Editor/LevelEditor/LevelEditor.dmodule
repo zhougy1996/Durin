@@ -8,6 +8,7 @@
         "Projects"
     ],
     "PrivateDependencies": [
+        "EditorStyle",
         "AssetTools",
         "Core",
         "RHI",

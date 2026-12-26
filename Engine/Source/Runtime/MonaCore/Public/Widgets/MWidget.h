@@ -191,6 +191,19 @@ namespace Durin
 			: Width(W), Height(H), Pixels(Bytes.begin(), Bytes.end()) {}
 	};
 
+	struct FMonaBoxShape
+	{
+		float Radius = 0;
+		float OutlineWidth = 0;
+		uint32 OutlineColor = 0;
+		auto IsValid() const -> bool
+		{
+			return std::isfinite(Radius) && Radius >= 0 && std::isfinite(OutlineWidth) && OutlineWidth >= 0;
+		}
+		auto IsPlain() const -> bool { return Radius == 0 && OutlineWidth == 0; }
+		auto operator==(const FMonaBoxShape&) const -> bool = default;
+	};
+
 	struct FMonaBox
 	{
 		FMonaRect Bounds;
@@ -201,6 +214,7 @@ namespace Durin
 		FMonaRect UV{{0, 0}, {1, 1}};
 		std::shared_ptr<const FMonaTextLayout> Text{};
 		std::shared_ptr<const FMonaImageData> Artwork{};
+		FMonaBoxShape Shape{};
 	};
 
 	using FMonaPaintList = std::vector<FMonaBox>;
@@ -378,6 +392,8 @@ namespace Durin
 		// Query only. Escape continues to the parent, Stop and Wrap bound the search.
 		virtual auto OnNavigation(EMonaNavigation, EMonaInputSource) const -> FMonaNavigationReply { return {}; }
 		MONACORE_API auto RevealDelta(FMonaRect Target, float Padding = 0) const -> float;
+		// Responsive containers can re-reveal a focused descendant after changing slots.
+		MONACORE_API auto RequestRevealFocus() -> void;
 		virtual auto IsVerticalScrollOwner() const -> bool { return false; }
 		// Return the applied offset so outer owners can use the translated rectangle.
 		virtual auto RevealRect(FMonaRect) -> float { return 0; }
@@ -431,7 +447,7 @@ namespace Durin
 		virtual auto OnSlotsChanged() -> void {}
 		enum class EEdit { Append, Prepend, Replace, Remove, Configure };
 		MONACORE_API auto EditChild(EEdit Edit, std::shared_ptr<MWidget> Child, FMonaSlot Slot = {}, FPlacementData Data = {}) -> bool;
-		auto AlignIn(FMonaRect Bounds) const -> FMonaRect;
+		MONACORE_API auto AlignIn(FMonaRect Bounds) const -> FMonaRect;
 		auto SetRoot(FMonaWidgetRoot* Owner) -> void;
 		auto RefreshStyle() -> void;
 		auto Measure() -> void;

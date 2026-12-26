@@ -36,6 +36,7 @@ namespace Durin::LevelEditor
 		TWeakObjectPtr<DEditorEngine> EditorOwner;
 		auto BindCommands(const std::shared_ptr<const FLevelEditorCommands>& InCommands) -> void;
 		auto GetCommands() const { return Commands.lock(); }
+		auto GetGizmoActions() const -> std::weak_ptr<const FMonaUICommandList> { return GizmoActions; }
 		auto TryGizmoCommand(const FMonaUICommand& Command) -> bool;
 		static constexpr float DefaultNearClip = static_cast<float>(SceneViewProjection::DefaultPerspectiveNearClip);
 		static constexpr float DefaultFarClip = static_cast<float>(SceneViewProjection::DefaultPerspectiveFarClip);
@@ -105,7 +106,7 @@ namespace Durin::LevelEditor
 
 	private:
 		std::weak_ptr<const FLevelEditorCommands> Commands;
-		std::optional<FMonaUICommandList> GizmoActions;
+		std::shared_ptr<FMonaUICommandList> GizmoActions;
 		std::shared_ptr<FBufferVisualizationCapture> PendingCapture;
 		FIntPoint CaptureExtent{};
 		std::string CaptureStatus;
