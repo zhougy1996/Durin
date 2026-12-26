@@ -108,6 +108,7 @@ namespace Durin
 
 		Inputs = MakeEligible();
 		Inputs.bComputeTargetReady = false;
+		Inputs.bComputePayloadReady = false;
 		Decision = ContactShadow::SelectRoute(Inputs);
 		EXPECT_EQ(Decision.Route, ContactShadow::ERoute::Fragment);
 		EXPECT_EQ(Decision.Reason, ContactShadow::ERouteReason::ComputeTargetUnavailable);
@@ -159,6 +160,16 @@ namespace Durin
 		Decision = FRenderer::SelectRoute(Inputs);
 		EXPECT_EQ(Decision.Route, FRenderer::ERoute::Fragment);
 		EXPECT_EQ(Decision.Reason, FRenderer::ERouteReason::ComputePayloadUnavailable);
+
+		// A rejected target skips shader preparation, even on a cold cache.
+		Inputs.bComputeTargetReady = false;
+		Decision = FRenderer::SelectRoute(Inputs);
+		EXPECT_EQ(Decision.Route, FRenderer::ERoute::Fragment);
+		EXPECT_EQ(Decision.Reason, FRenderer::ERouteReason::ComputeTargetUnavailable);
+		Inputs.bFragmentTargetReady = Inputs.bFragmentPayloadReady = false;
+		Decision = FRenderer::SelectRoute(Inputs);
+		EXPECT_EQ(Decision.Route, FRenderer::ERoute::Disabled);
+		EXPECT_EQ(Decision.Reason, FRenderer::ERouteReason::FragmentTargetUnavailable);
 
 		Inputs = MakeEligible();
 		Inputs.MaxGroupCountX = 240;

@@ -9,7 +9,11 @@ Completed:
 
 ## Current Status
 
-Stage 0 is in progress. The [first baseline](#stage-0-evidence) covers C1,
+[Stage 1](#stage-1-evidence) is complete on Mac Metal. The
+[optional feature audit](#optional-features-and-transfers) covers descriptor
+fallback and transfer layouts. Stage 2 starts with texture views and
+typed bindings. The remaining Stage 0
+measurements and platform checks stay open. The [first baseline](#stage-0-evidence) covers C1,
 the C2 shadow and Water descriptors, and C9 map dependencies and shared scene
 checks. The [C3–C8 audit](#c3c8-baseline) covers current view, binding,
 attachment, queue and allocation boundaries. The [Water captures](#water-rendering-baseline)
@@ -104,7 +108,7 @@ and owning document. Recheck against the execution revision.
 | ID and owner | Current constraint and impact | Required disposition |
 | --- | --- | --- |
 | C1 RHI creation | [Capabilities](../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md#texture-validity-and-support) previously described null on unsupported creation. Both backends terminate and [creation Stage 5](RHICreationContractTightening.md#stage-5-align-ue-creation-semantics) requires ordinary allocations to succeed. Late discovery crashed Water. | S0 corrected the contract. S1 audit feature admission. Query optional paths before allocation. Distinguish descriptor errors, required allocation failure, alias eligibility before creation and accepted PSO compilation failure. |
-| C2 Device limits | `MetalDynamicRHI.cpp` publishes 2D and cube, 8192 2D and six layers, while exact admission allows some arrays, volumes and larger sizes. A dimension bit cannot specify filterability, blending or shader writes. | S1 define guaranteed limits versus exact combinations. Replace unrelated constants with device facts or justified conservative bounds. Keep ES3_1 independent of optional features. |
+| C2 Device limits | At Stage 0 the snapshot advertised 8192 for 2D and six layers despite broader exact admission. [Stage 1](#stage-1-evidence) aligns the limits. A dimension bit cannot specify filterability, blending or shader writes. | S1 define guaranteed limits versus exact combinations. Replace unrelated constants with device facts or justified conservative bounds. Keep ES3_1 independent of optional features. |
 | C3 Views and volumes | `RHI/Private/RHIResources.cpp` limits storage views to one color mip of 2D or 3D. Volume creation excludes render, resolve, depth and CPU readback. Metal admits selected 2D storage and RGBA16_FLOAT cube storage at creation and rejects cube-array shader views. Check view admission separately. | S2 implement legal volume and array paths first. Extend shared range, validation, hazard and reflection semantics together for array UAVs. Keep unsupported volume usages explicit until a named consumer and both backend tests justify changing them. |
 | C4 Typed buffers | [Resource views](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md) and `MetalTexture.h` exclude formatted bindings. Native view creation alone cannot bind a shader or follow buffer renaming. | S2 migrate reflection, binding plans, alignment checks, backing retention and cooked compatibility together. Preserve structured and raw semantics. |
 | C5 Depth and samples | `MetalPipeline.cpp` accepts D32, default multisampling, fill, unit lines and no stencil or depth clamp. `MetalCommandContext.cpp` and texture admission also constrain attachments. RHI already models D24S8, D32S8 and sample masks. | S3 enable complete paths behind actual support. Preserve exact D24S8 identity. Choose D32S8 at feature selection when appropriate. Never reinterpret bytes or silently downgrade samples. |
@@ -325,14 +329,14 @@ predicate before allocation. Both terminate on unsupported creation.
 feature selection belongs before RDG allocation. No production change was
 needed for the [creation rule](../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md#texture-validity-and-support).
 
-Metal publishes 2D 8192, cube 16384, six layers and one sample. Its current
-predicate allows up to 16384 for 2D, 2048 per volume axis and 2048 2D array
-layers for selected usages. These are code ceilings pending device probing.
+At Stage 0 Metal published 2D 8192, cube 16384, six layers and one sample.
+Its predicate allowed up to 16384 for 2D, 2048 per volume axis and 2048 2D array
+layers for selected usages. See the [revised limits](#stage-1-evidence).
 `DirectionalShadowRenderer.cpp` sizes the atlas from the snapshot.
 `SingleLayerWaterRendering.cpp` requests single-mip sampled color targets
 for RGBA16_FLOAT background, normal/roughness and F0, R8_UNORM coverage and
 R32_FLOAT device depth. `WaterSnapshotFragmentMain` writes depth to target 1.
-`SampleWaterBackground` uses explicit texel loads. Stage 1 must distinguish
+`SampleWaterBackground` uses explicit texel loads. Stage 1 separates
 that requirement from hardware filtering.
 
 **C9 fixtures.** The synthetic scene in `SceneRenderQualification.h` starts
@@ -978,21 +982,78 @@ inputs. The CPU tests used the default validation setting.
 
 Requires Stage 0 C1/C2. Outcome is consistent feature selection before allocation.
 
-- [ ] Split device probing and format policy out of `MetalDynamicRHI.cpp`.
-  Consolidate `ToMetalPixelFormat`, `IsMetalColorRenderFormat`, attachment
-  checks and descriptor creation around the profile. Include dimensions,
-  usage intersections, sample sets, filtering, blending, storage access, BC
-  support, view compatibility, row alignment and stage binding limits.
-- [ ] Keep structural validation in RHI. Derive conservative published masks
-  and exact query results from the same facts. Provide portable queries only
-  for decisions a caller cannot make through existing APIs. Check feature
-  fallbacks before RDG compilation. Report logical name, normalized descriptor,
-  rejected requirement and selected device on failure.
-- [ ] Exit on boundary tables covering valid, invalid and valid-but-unsupported
-  cases. Exercise each admitted representative on hardware. Verify no native
-  allocation on query, no silent format conversion, and expected behavior
-  under validation on and off. Include R32 float renderable versus filterable,
-  D32 arrays, RGBA16 float cubes and unsupported storage combinations.
+- [x] Split device probing and format policy out of `MetalDynamicRHI.cpp`.
+  Consolidate native format mapping, attachment checks and descriptor creation
+  around the profile. Cover dimensions, usage intersections, samples, filtering,
+  blending, storage, BC support, same-format views and binding limits.
+- [x] Keep structural validation in RHI. Share limits between the snapshot
+  and exact queries. Diagnose failed creation with the logical name, normalized
+  description, rejected requirement and device. Use the existing exact query
+  for the directional shadow atlas before allocation.
+- [x] Exercise valid, invalid and valid-but-unsupported cases with validation
+  on and off. Check query allocation and native formats for representative
+  resources, including the distinction between R32 float rendering and filtering.
+- [x] Audit optional feature fallback before RDG compilation. Existing
+  descriptor queries and capability fields cover the decisions below.
+- [x] Share row and image pitches between transfer validation and Metal
+  encoding. Keep linear buffer view alignment separate.
+
+#### Stage 1 evidence
+
+UE 5.8.4 Mac `MetalRHI.cpp` sets the 16384 texture limit and qualifies float
+filtering separately. `MetalTexture.cpp` translates texture usage into native
+creation parameters. Durin keeps device facts in `FMetalDeviceProfile` and
+resolves a value-only texture plan for both queries and creation. See the
+[admission contract](../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md#texture-validity-and-support).
+The 2048-layer cap now counts faces for cube arrays too. The last whole
+group is 341 cubes (2046 faces). The former check allowed 2048 cubes.
+The shadow atlas can use the larger 2D limit when its layout requires it.
+
+On M4 arm64 Release Editor, RHI initialization, Metal headless, binding,
+sky, scene, Water surface and Water zone passed 93 cases with validation on
+and the same 93 off. Boundary queries left Metal's allocated byte count
+unchanged. Small native D32 arrays, R8 volumes, RGBA16 float storage cubes
+and RGBA8 copy cube arrays preserved type, format, depth and layer units.
+RGBA8 storage cubes were rejected. Maximum extents were query-only.
+A synthetic profile without float filtering still admitted Water's sampled
+R32 float target. Threaded Release Game with validation on passed
+`CookedWaterBodiesDemoMetalTests` using the existing cooked content.
+This run did not measure performance or qualify native Win64 Vulkan.
+
+#### Optional features and transfers
+
+UE 5.8.4 checks platform, scene and material eligibility in
+`ShouldRenderVolumetricCloud` before cloud setup. Durin checks each
+optional target with the same descriptor factory used for allocation.
+Feature owners retain the fallback decision. A pool miss still requires
+successful creation.
+
+| Feature | Decision before allocation |
+| --- | --- |
+| Clouds | Try the compute target, then an allowed fragment target. Preserve the scene if both routes fail or the composite is unavailable. Missing history leaves the spatial result. |
+| Cloud and contact shadows | Try the allowed compute and fragment routes. Use visibility one if neither works. Explicit contact route preferences still apply. |
+| GTAO and directional shadows | Check native and resolved AO extents and the sampled depth atlas. Omit unavailable contributions. |
+| Sky lighting | Check filtering, the storage cube and any needed LUT. Mesh capture additionally requires both capture attachments. Report unsupported before starting a generation. |
+| Picking and inspection | Check ID and depth together. Reject unavailable post-process and PNG outputs. A missing float capture fails through capture completion without reducing precision or replacing the display. |
+| GPU culling, occlusion and transient resources | Existing indirect, storage and dispatch limits, queue topology and alias admission retain direct draws, serial execution or independent allocations as applicable. |
+| Scene color, Bloom and Water | The required RGBA16 float scene target covers smaller sampled Bloom color targets. Water snapshot formats remain required for the Water workload. |
+
+UE Metal texture updates use format blocks for row arithmetic and apply
+linear view alignment when creating buffer-backed textures. The
+[portable copy contract](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md#portable-copy-contract)
+now supplies Metal blit pitches in both directions. Tests cover a 28-byte
+RGBA8 row with a four-byte offset on hardware and tight and padded BC1
+array footprints in RHI. Direct BC buffer copies remain outside Metal
+admission. BC uploads and readbacks use the existing packed paths.
+
+On M4 arm64 Release Editor, RHI transfer validation, render contracts,
+Editor rendering, Metal headless, scene, sky and Water surface passed
+457 cases with validation on and 457 off. Cold-cache route tests cover
+a rejected target with no shader payload. The Metal profile test rejects
+RGBA32 float display targets while accepting RGBA16 float. The unsupported
+capture path was audited in code without an end-to-end capture request.
+Threaded Release Game passed the cooked Water test with validation on.
+Native Win64 Vulkan and performance sampling were outside this run.
 
 ### Stage 2: Complete texture views and typed bindings
 

@@ -9,21 +9,19 @@ if(APPLE)
 	target_include_directories(MetalRHI PRIVATE
 		"${METAL_CPP_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/Private/MacOS")
 	target_compile_options(MetalRHI PRIVATE -fblocks)
-	target_sources(MetalRHI PRIVATE
+	set(_metal_sources
 		Private/MetalCppDevice.cpp
+		Private/MacOS/MetalDeviceProfile.cpp
+		Private/MacOS/MetalGPUTiming.cpp
 		Private/MacOS/MetalResourceDescriptors.cpp
 		Private/MacOS/MetalResourceState.cpp
 		Private/MacOS/MetalPipeline.cpp
 		Private/MacOS/MetalSubmission.cpp
 		Private/MacOS/MetalCommandContext.cpp
 		Private/MacOS/MetalDynamicRHI.cpp)
+	target_sources(MetalRHI PRIVATE ${_metal_sources})
 	# Native headers and implementation macros compile independently of the Core PCH.
-	set_source_files_properties(
-		Private/MetalCppDevice.cpp Private/MacOS/MetalResourceDescriptors.cpp
-		Private/MacOS/MetalResourceState.cpp
-		Private/MacOS/MetalPipeline.cpp Private/MacOS/MetalSubmission.cpp
-		Private/MacOS/MetalCommandContext.cpp Private/MacOS/MetalDynamicRHI.cpp
-		PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+	set_source_files_properties(${_metal_sources} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 	find_library(METAL_FRAMEWORK Metal REQUIRED)
 	find_library(FOUNDATION_FRAMEWORK Foundation REQUIRED)
 	find_library(QUARTZCORE_FRAMEWORK QuartzCore REQUIRED)

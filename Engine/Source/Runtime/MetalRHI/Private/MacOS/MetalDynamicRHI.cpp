@@ -1,3 +1,4 @@
+#include "MetalShaderFormat.h"
 #include "Backend/RHICreation.h"
 #include "DynamicRHI.h"
 #include "Backend/RHIValidation.h"
@@ -8,6 +9,7 @@
 #include "MetalBuffer.h"
 #include "MetalCommandContext.h"
 #include "MetalCppDevice.h"
+#include "MetalDeviceProfile.h"
 #include "MetalPipeline.h"
 #include "MetalSubmission.h"
 #include "MetalSampler.h"
@@ -157,50 +159,14 @@ namespace Durin
 				// Both roles use the same queue and serial encoders.
 				QueueCapabilities.bExecutionTransitions = true;
 				CommandContext->Configure(State);
-				FRHICapabilities Supported;
-				Supported.SupportedTextureDimensions =
-					ERHITextureDimensionFlags::Texture2D | ERHITextureDimensionFlags::TextureCube;
-				Supported.MaxTextureDimension2D = 8192;
-				Supported.MaxTextureDimensionCube = 16384;
-				Supported.MaxTextureArrayLayers = TextureCubeFaceCount;
-				Supported.ColorSampleCounts = ERHISampleCountFlags::Samples1;
-				Supported.DepthSampleCounts = ERHISampleCountFlags::Samples1;
-				Supported.MaxColorAttachments = MaxSimultaneousRenderTargets;
-				Supported.MinStorageBufferOffsetAlignment = 16;
-				Supported.MaxStorageBufferRange = 1u << 27;
-				Supported.MaxFragmentSampledImages = 16;
-				Supported.MaxFragmentSamplers = 16;
-				Supported.MaxFragmentUniformBuffers = 16;
-				Supported.MaxFragmentResources = 31;
-				Supported.MaxUniformBufferRange = 65536;
-				Supported.MinUniformBufferOffsetAlignment = 16;
-				Supported.MaxComputeWorkGroupCount = {65535, 65535, 65535};
-				Supported.bSupportsIndirectDraw = true;
-				Supported.bSupportsIndirectDispatch = true;
-				Supported.bSupportsSkyLighting = Device->supports32BitFloatFiltering();
-				if (Device->supportsCounterSampling(MTL::CounterSamplingPointAtStageBoundary))
+				Profile = FMetalDeviceProfile::Probe(*Device.get());
+				auto Supported = Profile.Capabilities();
+				State->TimingPool = FMetalGPUTimingPool::Create(*Device.get());
+				if (State->TimingPool)
 				{
-					auto* Sets = Device->counterSets();
-					for (NS::UInteger Index = 0; Sets && Index < Sets->count(); ++Index)
-					{
-						auto* Set = Sets->object<MTL::CounterSet>(Index);
-						if (!Set->name()->isEqualToString(MTL::CommonCounterSetTimestamp)) continue;
-						auto Desc = NS::TransferPtr(MTL::CounterSampleBufferDescriptor::alloc()->init());
-						Desc->setCounterSet(Set);
-						Desc->setSampleCount(FMetalGPUTimingPool::Capacity * 2);
-						Desc->setStorageMode(MTL::StorageModeShared);
-						NS::Error* Error = nullptr;
-						auto Buffer = NS::TransferPtr(Device->newCounterSampleBuffer(Desc.get(), &Error));
-						auto Marker = NS::TransferPtr(Device->newBuffer(4, MTL::ResourceStorageModeShared));
-						if (!Buffer || !Marker) RHITerminateOnFailure("Metal timestamp pool", "native allocation failed");
-						State->TimingPool = std::make_shared<FMetalGPUTimingPool>();
-						State->TimingPool->Buffer = std::move(Buffer);
-						State->TimingPool->Marker = std::move(Marker);
-						Supported.bSupportsGPUTimestamps = true;
-						// Resolved Apple GPU counter timestamps are already in nanoseconds.
-						Supported.GPUTimestampNanosecondsPerTick = 1.0;
-						break;
-					}
+					Supported.bSupportsGPUTimestamps = true;
+					// Resolved Apple GPU counter timestamps are already in nanoseconds.
+					Supported.GPUTimestampNanosecondsPerTick = 1.0;
 				}
 				PublishCapabilities(std::move(Supported));
 				InitializePipelineStateCache(*RHIGetCapabilities(), CreatePipelineCompileBackend());
@@ -223,24 +189,8 @@ namespace Durin
 						}
 					if (!Pool->Next)
 					{
-						auto Next = std::make_shared<FMetalGPUTimingPool>();
-						auto* Sets = Device->counterSets();
-						for (NS::UInteger Index = 0; Sets && Index < Sets->count(); ++Index)
-						{
-							auto* Set = Sets->object<MTL::CounterSet>(Index);
-							if (!Set->name()->isEqualToString(MTL::CommonCounterSetTimestamp)) continue;
-							auto Desc = NS::TransferPtr(MTL::CounterSampleBufferDescriptor::alloc()->init());
-							Desc->setCounterSet(Set);
-							Desc->setSampleCount(FMetalGPUTimingPool::Capacity * 2);
-							Desc->setStorageMode(MTL::StorageModeShared);
-							NS::Error* Error = nullptr;
-							Next->Buffer = NS::TransferPtr(Device->newCounterSampleBuffer(Desc.get(), &Error));
-							break;
-						}
-						Next->Marker = NS::TransferPtr(Device->newBuffer(4, MTL::ResourceStorageModeShared));
-						if (!Next->Buffer || !Next->Marker)
-							RHITerminateOnFailure("Metal timestamp pool growth", "native allocation failed");
-						Pool->Next = std::move(Next);
+						Pool->Next = FMetalGPUTimingPool::Create(*Device.get());
+						if (!Pool->Next) RHITerminateOnFailure("Metal timestamp pool growth", "counter set unavailable");
 					}
 					auto Next = Pool->Next;
 					Lock.unlock();
@@ -352,7 +302,7 @@ namespace Durin
 										EPixelFormat::BGRA8_UNORM :
 										EPixelFormat::SBGRA8_UNORM;
 				auto Viewport = MakeRefCount<FMetalViewport>(
-					Device, std::move(Layer), Info.SizeX, Info.SizeY, Format, Info.PresentationPolicy
+					Device, Profile, std::move(Layer), Info.SizeX, Info.SizeY, Format, Info.PresentationPolicy
 				);
 				if (!Viewport->SnapshotBackBuffer()) return nullptr;
 				return Viewport;
@@ -395,8 +345,8 @@ namespace Durin
 						bTail = true;
 						continue;
 					}
-					if (bTail || Element.StreamIndex >= 16
-						|| Element.AttributeIndex >= 31
+					if (bTail || Element.StreamIndex >= ShaderFormat::FirstMetalVertexResourceBuffer
+						|| Element.AttributeIndex >= FMetalDeviceProfile::MaxVertexAttributes
 						|| ToMetalVertexFormat(Element.Type)
 							   == MTL::VertexFormatInvalid)
 						RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
@@ -405,82 +355,25 @@ namespace Durin
 			}
 			auto RHIIsTextureSupported(const FRHITextureCreateDesc& Desc) const -> bool override
 			{
-				const FMetalAutoreleasePool Pool;
-				constexpr ETextureCreateFlags SupportedFlags = ETextureCreateFlags::SourceCopy
-					| ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback
-					| ETextureCreateFlags::RenderTargetable
-					| ETextureCreateFlags::DepthStencilTargetable
-					| ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage;
-				const bool b2D = Desc.Dimension == ETextureDimension::Texture2D;
-				const bool b2DArray = Desc.Dimension == ETextureDimension::Texture2DArray;
-				const bool bCube = Desc.Dimension == ETextureDimension::TextureCube;
-				const bool bCubeArray = Desc.Dimension == ETextureDimension::TextureCubeArray;
-				const bool b3D = Desc.Dimension == ETextureDimension::Texture3D;
-				const bool bBC = Desc.Format == EPixelFormat::BC1_UNORM
-					|| Desc.Format == EPixelFormat::BC1_UNORM_SRGB
-					|| Desc.Format == EPixelFormat::BC3_UNORM
-					|| Desc.Format == EPixelFormat::BC3_UNORM_SRGB
-					|| Desc.Format == EPixelFormat::BC5_UNORM
-					|| Desc.Format == EPixelFormat::BC5_SNORM
-					|| Desc.Format == EPixelFormat::BC7_UNORM
-					|| Desc.Format == EPixelFormat::BC7_UNORM_SRGB;
-				return Device && ValidateTextureCreateDesc(Desc)
-					&& (b2D || b2DArray || bCube || bCubeArray || b3D)
-					&& ToMetalPixelFormat(Desc.Format) != MTL::PixelFormatInvalid
-					&& (!bBC || (Device->supportsBCTextureCompression()
-						&& (static_cast<uint64>(Desc.Flags)
-							& ~static_cast<uint64>(ETextureCreateFlags::ShaderResource
-								| ETextureCreateFlags::CPUReadback)) == 0))
-					&& (b2D || Desc.Format == EPixelFormat::RGBA8_UNORM
-						|| (b3D && Desc.Format == EPixelFormat::R8_UNORM)
-						|| (b2DArray && Desc.Format == EPixelFormat::D32)
-						|| (bCube && (Desc.Format == EPixelFormat::RGBA16_FLOAT
-						|| Desc.Format == EPixelFormat::RGBA32_FLOAT
-						|| bBC)))
-					&& Desc.NumSamples == 1
-					&& Desc.Extent.x <= (b3D ? 2048 : 16384)
-					&& Desc.Extent.y <= (b3D ? 2048 : 16384)
-					&& (!b3D || Desc.Depth <= 2048)
-					&& (!b2DArray || Desc.ArraySize <= 2048)
-					&& (!bCubeArray || Desc.ArraySize <= 2048 * TextureCubeFaceCount)
-					&& EnumHasAnyFlags(Desc.Flags, SupportedFlags)
-					&& (!EnumHasAnyFlags(Desc.Flags,
-						ETextureCreateFlags::ShaderResource)
-						|| b2D || bCube || b2DArray || b3D)
-					&& (!EnumHasAnyFlags(Desc.Flags, ETextureCreateFlags::Storage)
-						|| (bCube && Desc.Format == EPixelFormat::RGBA16_FLOAT)
-						|| (b2D && (Desc.Format == EPixelFormat::R8_UNORM
-							|| Desc.Format == EPixelFormat::RGBA8_UNORM
-							|| Desc.Format == EPixelFormat::RGBA16_FLOAT)))
-					&& (!EnumHasAnyFlags(Desc.Flags, ETextureCreateFlags::RenderTargetable)
-						|| ((b2D || bCube) && Desc.NumMips == 1
-						&& IsMetalColorRenderFormat(Desc.Format)))
-					&& (!EnumHasAnyFlags(Desc.Flags,
-						ETextureCreateFlags::DepthStencilTargetable)
-						|| ((b2D || b2DArray) && Desc.NumMips == 1
-							&& Desc.Format == EPixelFormat::D32))
-					&& (Desc.Format != EPixelFormat::D32
-						|| !EnumHasAnyFlags(Desc.Flags,
-							ETextureCreateFlags::RenderTargetable
-								| ETextureCreateFlags::Storage))
-					&& (static_cast<uint64>(Desc.Flags)
-						& ~static_cast<uint64>(SupportedFlags)) == 0;
+				return Device && Profile.ResolveTexture(Desc).has_value();
 			}
 			auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc& Desc) noexcept -> FTextureRHIRef override
 			{
 				const FMetalAutoreleasePool Pool;
-				if (!RHIIsTextureSupported(Desc))
-				{
-					DURIN_ERROR("Failed to create Metal texture '{}': unsupported description", Desc.DebugName ? Desc.DebugName : "<unnamed>");
+				const auto Fail = [&](std::string_view Reason) {
+					DURIN_ERROR("Metal texture '{}' rejected on {}: {} (format={}, dimension={}, size={}x{}x{}, layers={}, mips={}, samples={}, flags={:#x})",
+						Desc.DebugName ? Desc.DebugName : "<unnamed>", Device ? Device->name()->utf8String() : "<no device>",
+						Reason, GetPixelFormatInfo(Desc.Format).Name, static_cast<uint32>(Desc.Dimension),
+						Desc.Extent.x, Desc.Extent.y, Desc.Depth, Desc.ArraySize, Desc.NumMips, Desc.NumSamples, static_cast<uint64>(Desc.Flags));
 					RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-				}
-				auto Native = MakeMetalTextureDescriptor(Desc);
-				auto Texture = Native ? NS::TransferPtr(Device->newTexture(Native.get())) : NS::SharedPtr<MTL::Texture>{};
-				if (!Texture)
-				{
-					DURIN_ERROR("Failed to create Metal texture '{}': native allocation failed", Desc.DebugName ? Desc.DebugName : "<unnamed>");
-					RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-				}
+				};
+				if (!Device) Fail("device unavailable");
+				const auto Plan = Profile.ResolveTexture(Desc);
+				if (!Plan) Fail(Plan.error());
+				auto Native = MakeMetalTextureDescriptor(*Plan);
+				if (!Native) Fail("native descriptor allocation failed");
+				auto Texture = NS::TransferPtr(Device->newTexture(Native.get()));
+				if (!Texture) Fail("native texture allocation failed");
 				return FTextureRHIRef(new FMetalTexture(Desc, std::move(Texture)));
 			}
 			auto RHICreateSampler(const FRHISamplerDesc& Desc) noexcept -> TRefCountPtr<FRHISampler> override
@@ -548,6 +441,7 @@ namespace Durin
 				Device.reset();
 			}
 
+			FMetalDeviceProfile Profile;
 			NS::SharedPtr<MTL::Device> Device;
 			NS::SharedPtr<MTL::CommandQueue> Queue;
 			std::shared_ptr<FMetalSubmissionState> State;

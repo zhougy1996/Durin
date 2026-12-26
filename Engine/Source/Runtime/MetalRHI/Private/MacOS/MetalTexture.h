@@ -44,12 +44,8 @@ namespace Durin
 					RHITerminateOnFailure("Metal shader view", "formatted buffers are unsupported");
 				return;
 			}
-			if (Info.Texture.Range.Aspects == ERHITextureAspect::Stencil
-				|| Info.Texture.Dimension == ERHITextureViewDimension::TextureCubeArray
-				|| (!Info.IsSRV() && Info.Texture.Dimension != ERHITextureViewDimension::Texture2D))
-				RHITerminateOnFailure("Metal shader view", "unsupported plane or dimension");
 			View = MakeMetalTextureView(static_cast<FMetalTexture*>(this->GetTexture())->GetHandle(), Info.Texture);
-			if (!View) RHITerminateOnFailure("Metal shader view", "native creation failed");
+			if (!View) RHITerminateOnFailure("Metal shader view", "unsupported view or native creation failed");
 		}
 		~TMetalShaderView() override
 		{

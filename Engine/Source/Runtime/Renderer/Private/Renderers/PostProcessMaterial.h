@@ -10,6 +10,9 @@ namespace Durin
 	struct FSceneView;
 	class FFullscreenGeometryResources;
 
+	auto TryCreatePostProcessIntermediate(FRDGBuilder& Graph, const char* Name,
+		FIntPoint Extent, EPixelFormat Format) -> FRDGTextureRef;
+
 	using FPostProcessMaterialChain = std::vector<std::shared_ptr<const FPreparedPostProcessMaterial>>;
 	RENDERER_API auto GetPostProcessMaterialChain(const FSceneView& View, EBlendableLocation Location)
 		-> std::vector<FPostProcessMaterialPass>;

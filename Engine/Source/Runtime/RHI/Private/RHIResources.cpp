@@ -1498,38 +1498,6 @@ namespace Durin
 			return {};
 		}
 
-		auto GetBufferTextureFootprint(
-			const FRHITexture& Texture,
-			const FRHIBufferTextureCopyRegion& Region) -> std::expected<uint64, ERHICopyFootprintError>
-		{
-			const FPixelFormatInfo& Format = GetPixelFormatInfo(Texture.GetFormat());
-			if (Format.BlockSize == 0 || Format.BytesPerBlock == 0)
-				return std::unexpected(ERHICopyFootprintError::InvalidBlockLayout);
-			if (Region.TextureExtent.Width == 0 || Region.TextureExtent.Height == 0
-				|| (Texture.GetDimension() == ETextureDimension::Texture3D
-					? Region.TextureExtent.Depth == 0 : Region.TextureNumArrayLayers == 0))
-				return std::unexpected(ERHICopyFootprintError::EmptyFootprint);
-			const uint32 RowLength = Region.BufferRowLength != 0
-				? Region.BufferRowLength : Region.TextureExtent.Width;
-			const uint32 ImageHeight = Region.BufferImageHeight != 0
-				? Region.BufferImageHeight : Region.TextureExtent.Height;
-			if (RowLength < Region.TextureExtent.Width || ImageHeight < Region.TextureExtent.Height)
-				return std::unexpected(ERHICopyFootprintError::LayoutTooSmall);
-			if ((Region.BufferRowLength != 0 && (RowLength % Format.BlockSize) != 0)
-				|| (Region.BufferImageHeight != 0 && (ImageHeight % Format.BlockSize) != 0))
-				return std::unexpected(ERHICopyFootprintError::BlockAlignment);
-			if ((Region.BufferOffset % Format.BytesPerBlock) != 0)
-				return std::unexpected(ERHICopyFootprintError::OffsetAlignment);
-			const auto Slice = GetPixelFormatLayout(Texture.GetFormat(), RowLength, ImageHeight);
-			if (!Slice.DataSize)
-				return std::unexpected(ERHICopyFootprintError::ImagePitchOverflow);
-			const uint64 ImageCount = Texture.GetDimension() == ETextureDimension::Texture3D
-				? Region.TextureExtent.Depth : Region.TextureNumArrayLayers;
-			if (ImageCount > std::numeric_limits<uint64>::max() / Slice.DataSize)
-				return std::unexpected(ERHICopyFootprintError::FootprintOverflow);
-			return ImageCount * Slice.DataSize;
-		}
-
 		auto TextureBoxesOverlap(
 			uint32 FirstLayerA, uint32 NumLayersA, const FRHITextureOffset3D& OffsetA,
 			const FRHITextureExtent3D& ExtentA, uint32 FirstLayerB, uint32 NumLayersB,
@@ -1545,10 +1513,36 @@ namespace Durin
 		}
 	}
 
-	auto GetBufferTextureCopyFootprint(const FRHITexture& Texture,
-		const FRHIBufferTextureCopyRegion& Region) -> std::expected<uint64, ERHICopyFootprintError>
+	auto GetBufferTextureCopyFootprint(
+		const FRHITexture& Texture,
+		const FRHIBufferTextureCopyRegion& Region) -> std::expected<FRHIBufferTextureCopyFootprint, ERHICopyFootprintError>
 	{
-		return GetBufferTextureFootprint(Texture, Region);
+		const FPixelFormatInfo& Format = GetPixelFormatInfo(Texture.GetFormat());
+		if (Format.BlockSize == 0 || Format.BytesPerBlock == 0)
+			return std::unexpected(ERHICopyFootprintError::InvalidBlockLayout);
+		if (Region.TextureExtent.Width == 0 || Region.TextureExtent.Height == 0
+			|| (Texture.GetDimension() == ETextureDimension::Texture3D
+				? Region.TextureExtent.Depth == 0 : Region.TextureNumArrayLayers == 0))
+			return std::unexpected(ERHICopyFootprintError::EmptyFootprint);
+		const uint32 RowLength = Region.BufferRowLength != 0
+			? Region.BufferRowLength : Region.TextureExtent.Width;
+		const uint32 ImageHeight = Region.BufferImageHeight != 0
+			? Region.BufferImageHeight : Region.TextureExtent.Height;
+		if (RowLength < Region.TextureExtent.Width || ImageHeight < Region.TextureExtent.Height)
+			return std::unexpected(ERHICopyFootprintError::LayoutTooSmall);
+		if ((Region.BufferRowLength != 0 && (RowLength % Format.BlockSize) != 0)
+			|| (Region.BufferImageHeight != 0 && (ImageHeight % Format.BlockSize) != 0))
+			return std::unexpected(ERHICopyFootprintError::BlockAlignment);
+		if ((Region.BufferOffset % Format.BytesPerBlock) != 0)
+			return std::unexpected(ERHICopyFootprintError::OffsetAlignment);
+		const auto Slice = GetPixelFormatLayout(Texture.GetFormat(), RowLength, ImageHeight);
+		if (!Slice.DataSize)
+			return std::unexpected(ERHICopyFootprintError::ImagePitchOverflow);
+		const uint64 ImageCount = Texture.GetDimension() == ETextureDimension::Texture3D
+			? Region.TextureExtent.Depth : Region.TextureNumArrayLayers;
+		if (ImageCount > std::numeric_limits<uint64>::max() / Slice.DataSize)
+			return std::unexpected(ERHICopyFootprintError::FootprintOverflow);
+		return FRHIBufferTextureCopyFootprint{Slice.RowPitch, Slice.DataSize, ImageCount * Slice.DataSize};
 	}
 
 	auto ValidateBufferCopies(FRHIBuffer* Source, FRHIBuffer* Destination,
@@ -1617,17 +1611,17 @@ namespace Durin
 			{
 				return std::unexpected(FRHIBufferTextureCopyError{Validation.error(), static_cast<uint32>(Index)});
 			}
-			const auto Footprint = GetBufferTextureFootprint(*Texture, Region);
+			const auto Footprint = GetBufferTextureCopyFootprint(*Texture, Region);
 			if (!Footprint)
 			{
 				return std::unexpected(FRHIBufferTextureCopyError{Footprint.error(), static_cast<uint32>(Index)});
 			}
-			if (Region.BufferOffset > Buffer->GetSize() || *Footprint > Buffer->GetSize() - Region.BufferOffset)
+			if (Region.BufferOffset > Buffer->GetSize() || Footprint->Size > Buffer->GetSize() - Region.BufferOffset)
 				return std::unexpected(FRHIBufferTextureCopyError{ERHIBufferTextureCopyError::BufferOutOfBounds, static_cast<uint32>(Index)});
-			BufferRanges.emplace_back(Region.BufferOffset, *Footprint);
+			BufferRanges.emplace_back(Region.BufferOffset, Footprint->Size);
 			for (size_t Other = 0; Other < Index; ++Other)
 			{
-				if (!bBufferIsSource && RangesOverlap(Region.BufferOffset, *Footprint,
+				if (!bBufferIsSource && RangesOverlap(Region.BufferOffset, Footprint->Size,
 					BufferRanges[Other].first, BufferRanges[Other].second))
 					return std::unexpected(FRHIBufferTextureCopyError{ERHIBufferTextureCopyError::OverlappingBufferDestinations, static_cast<uint32>(Index)});
 				const auto& Previous = Regions[Other];

@@ -553,19 +553,19 @@ namespace Durin
 			for (uint32 Index = 0; Index < Regions.size(); ++Index)
 			{
 				const auto& Region = Regions[Index];
-				const auto Size = GetBufferTextureCopyFootprint(*Texture, Region);
-				require(Size);
+				const auto Footprint = GetBufferTextureCopyFootprint(*Texture, Region);
+				require(Footprint);
 				const FRHITextureSubresourceRange Range{Region.TextureAspect, Region.TextureMip, 1,
 					Region.TextureFirstArrayLayer, Region.TextureNumArrayLayers};
 				if (bUpload)
 				{
-					CopyUse({Buffer, Region.BufferOffset, *Size}, ERHIAccess::TransferRead, Index);
+					CopyUse({Buffer, Region.BufferOffset, Footprint->Size}, ERHIAccess::TransferRead, Index);
 					CopyUse({Texture, Range}, ERHIAccess::TransferWrite, Index);
 				}
 				else
 				{
 					CopyUse({Texture, Range}, ERHIAccess::TransferRead, Index);
-					CopyUse({Buffer, Region.BufferOffset, *Size}, ERHIAccess::TransferWrite, Index);
+					CopyUse({Buffer, Region.BufferOffset, Footprint->Size}, ERHIAccess::TransferWrite, Index);
 				}
 			}
 		}

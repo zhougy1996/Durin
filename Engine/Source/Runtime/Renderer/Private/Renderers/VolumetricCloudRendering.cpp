@@ -4,6 +4,7 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRenderer.h"
 
+#include "DynamicRHI.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "Resources/TextureSubresourceRange.h"
@@ -51,7 +52,9 @@ namespace Durin
 						.Height = FVolumetricCloudShadowRenderer::MapResolution}, true, bAllowCompute, nullptr);
 		}
 
-		if (!Cloud.Textures.BaseDensity || !Cloud.Textures.DetailDensity) return Prepared;
+		if (!Cloud.Textures.BaseDensity || !Cloud.Textures.DetailDensity || !Width || !Height
+			|| !GDynamicRHI || !GDynamicRHI->RHIIsTextureSupported(Renderer.DescribeCompositeTarget(Width, Height)))
+			return Prepared;
 		auto& Spatial = Prepared.Spatial.emplace();
 		const auto Quality = CanonicalizeVolumetricCloudQuality(View.Settings.VolumetricCloud.Quality);
 		const auto Policy = FVolumetricCloudSpatialRenderer::ResolveQualityPolicy(Quality);

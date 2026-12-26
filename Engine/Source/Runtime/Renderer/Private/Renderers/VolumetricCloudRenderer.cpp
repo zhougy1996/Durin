@@ -642,8 +642,12 @@ namespace Durin
 				{View->ViewRect.X, View->ViewRect.Y, View->ViewRect.Width, View->ViewRect.Height},
 				{OutputWidth, OutputHeight}, {Input.Width, Input.Height});
 		const bool bInputsValid = Input.Parameters.IsValid() && ScaledViewport.Width && ScaledViewport.Height;
-		if (Input.bRequested && bInputsValid && Input.Width != 0
-			&& Input.Height != 0 && bComputeTargetExpected)
+		if (!Input.bRequested || !bInputsValid || !Input.Width || !Input.Height)
+			return FSpatial::SelectRoute({.bRequested = Input.bRequested, .bRequiredInputsValid = bInputsValid,
+				.Width = Input.Width, .Height = Input.Height});
+		const bool bComputeTarget = bComputeTargetExpected && GDynamicRHI
+			&& GDynamicRHI->RHIIsTextureSupported(DescribeComputeTarget(Input.Width, Input.Height));
+		if (bComputeTarget)
 		{
 			if (EnsureComputeResources_RenderThread() && Initializers)
 				Initializers->emplace_back(State->ComputeResources->PipelineInitializer);
@@ -654,9 +658,9 @@ namespace Durin
 			.bRequested = Input.bRequested,
 			.bRequiredInputsValid = bInputsValid,
 			.bComputePayloadReady = State->ComputeResources.has_value(),
-			.bComputeTargetReady = bComputeTargetExpected,
+			.bComputeTargetReady = bComputeTarget,
 			.bFragmentPayloadReady = false,
-			.bFragmentTargetReady = bFragmentTargetExpected,
+			.bFragmentTargetReady = false,
 			.Width = Input.Width,
 			.Height = Input.Height,
 			.MaxGroupCountX = Capabilities
@@ -664,12 +668,13 @@ namespace Durin
 			.MaxGroupCountY = Capabilities
 				? Capabilities->MaxComputeWorkGroupCount[1] : 0};
 		FSpatial::FRouteDecision Decision = FSpatial::SelectRoute(Inputs);
-		if (Decision.Route != ERoute::Compute && Input.bRequested && bInputsValid
-			&& bFragmentTargetExpected)
-		{
-			if (EnsureFragmentResources_RenderThread(CommandList) && Initializers)
-				Initializers->emplace_back(State->FragmentResources->PipelineInitializer);
-		}
+		if (Decision.Route == ERoute::Compute || !bFragmentTargetExpected || !GDynamicRHI
+			|| !GDynamicRHI->RHIIsTextureSupported(DescribeFragmentTarget(Input.Width, Input.Height)))
+			return Decision;
+
+		if (EnsureFragmentResources_RenderThread(CommandList) && Initializers)
+			Initializers->emplace_back(State->FragmentResources->PipelineInitializer);
+		Inputs.bFragmentTargetReady = true;
 		Inputs.bFragmentPayloadReady =
 			State->FragmentResources.has_value()
 			&& FullscreenGeometry.GetVertexBuffer_RenderThread() != nullptr
@@ -680,9 +685,11 @@ namespace Durin
 	auto FVolumetricCloudRenderer::PrepareHistoryCandidate(const FTextureRHIRef& Spare, uint32 Width, uint32 Height) -> FTextureRHIRef
 	{
 		if (Spare && Spare->GetSizeX() == Width && Spare->GetSizeY() == Height) return Spare;
-		return RHICreateTexture(FRHITextureCreateDesc::Create2D("VolumetricCloudTemporalHistory", Width, Height, EPixelFormat::RGBA16_FLOAT)
+		const auto Desc = FRHITextureCreateDesc::Create2D("VolumetricCloudTemporalHistory", Width, Height, EPixelFormat::RGBA16_FLOAT)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource)
-			.SetClearValue(FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f)));
+			.SetClearValue(FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f));
+		if (!GDynamicRHI->RHIIsTextureSupported(Desc)) return {};
+		return RHICreateTexture(Desc);
 	}
 
 	auto FVolumetricCloudRenderer::PrepareTemporalDraw(FRHICommandListImmediate& CommandList,

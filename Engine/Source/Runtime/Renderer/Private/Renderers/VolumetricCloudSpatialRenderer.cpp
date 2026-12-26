@@ -199,16 +199,15 @@ namespace Durin
 		}
 
 		ERouteReason ComputeFailure = ERouteReason::ComputePayloadUnavailable;
-		if (Inputs.bComputePayloadReady && !Inputs.bComputeTargetReady)
+		if (!Inputs.bComputeTargetReady)
 			ComputeFailure = ERouteReason::ComputeTargetUnavailable;
-		else if (Inputs.bComputePayloadReady && Inputs.bComputeTargetReady
-				 && !bComputeExtentSupported)
+		else if (Inputs.bComputePayloadReady && !bComputeExtentSupported)
 			ComputeFailure = ERouteReason::ComputeExtentUnsupported;
 		if (Inputs.bFragmentPayloadReady && Inputs.bFragmentTargetReady)
 			return {ERoute::Fragment, ComputeFailure};
-		if (!Inputs.bFragmentPayloadReady)
-			return {ERoute::Disabled, ERouteReason::FragmentPayloadUnavailable};
-		return {ERoute::Disabled, ERouteReason::FragmentTargetUnavailable};
+		if (!Inputs.bFragmentTargetReady)
+			return {ERoute::Disabled, ERouteReason::FragmentTargetUnavailable};
+		return {ERoute::Disabled, ERouteReason::FragmentPayloadUnavailable};
 	}
 
 	auto FVolumetricCloudSpatialRenderer::MakeExecutionCounters(

@@ -3,19 +3,6 @@
 
 namespace Durin
 {
-	auto IsMetalColorRenderFormat(EPixelFormat Format) -> bool
-	{
-		return Format == EPixelFormat::R8_UNORM
-			|| Format == EPixelFormat::R32_FLOAT
-			|| Format == EPixelFormat::RGBA8_UNORM
-			|| Format == EPixelFormat::BGRA8_UNORM
-			|| Format == EPixelFormat::SRGBA8_UNORM
-			|| Format == EPixelFormat::SBGRA8_UNORM
-			|| Format == EPixelFormat::R11G11B10_FLOAT
-			|| Format == EPixelFormat::RGBA16_FLOAT
-			|| Format == EPixelFormat::RG32_UINT;
-	}
-
 	namespace
 	{
 		auto ToMetalAddressMode(ESamplerAddressMode Mode)
@@ -49,70 +36,22 @@ namespace Durin
 		}
 	}
 
-	auto ToMetalPixelFormat(EPixelFormat Format) -> MTL::PixelFormat
-	{
-		switch (Format)
-		{
-		case EPixelFormat::R8_UNORM: return MTL::PixelFormatR8Unorm;
-		case EPixelFormat::RG8_UNORM: return MTL::PixelFormatRG8Unorm;
-		case EPixelFormat::R16_FLOAT: return MTL::PixelFormatR16Float;
-		case EPixelFormat::R32_FLOAT: return MTL::PixelFormatR32Float;
-		case EPixelFormat::RGBA8_UNORM: return MTL::PixelFormatRGBA8Unorm;
-		case EPixelFormat::BGRA8_UNORM: return MTL::PixelFormatBGRA8Unorm;
-		case EPixelFormat::SRGBA8_UNORM: return MTL::PixelFormatRGBA8Unorm_sRGB;
-		case EPixelFormat::SBGRA8_UNORM: return MTL::PixelFormatBGRA8Unorm_sRGB;
-		case EPixelFormat::R11G11B10_FLOAT: return MTL::PixelFormatRG11B10Float;
-		case EPixelFormat::RGBA16_FLOAT: return MTL::PixelFormatRGBA16Float;
-		case EPixelFormat::RGBA32_FLOAT: return MTL::PixelFormatRGBA32Float;
-		case EPixelFormat::RG32_UINT: return MTL::PixelFormatRG32Uint;
-		case EPixelFormat::D32: return MTL::PixelFormatDepth32Float;
-		case EPixelFormat::R16_UNORM: return MTL::PixelFormatR16Unorm;
-		case EPixelFormat::BC3_UNORM: return MTL::PixelFormatBC3_RGBA;
-		case EPixelFormat::BC3_UNORM_SRGB: return MTL::PixelFormatBC3_RGBA_sRGB;
-		case EPixelFormat::BC1_UNORM: return MTL::PixelFormatBC1_RGBA;
-		case EPixelFormat::BC1_UNORM_SRGB: return MTL::PixelFormatBC1_RGBA_sRGB;
-		case EPixelFormat::BC5_UNORM: return MTL::PixelFormatBC5_RGUnorm;
-		case EPixelFormat::BC5_SNORM: return MTL::PixelFormatBC5_RGSnorm;
-		case EPixelFormat::BC7_UNORM: return MTL::PixelFormatBC7_RGBAUnorm;
-		case EPixelFormat::BC7_UNORM_SRGB: return MTL::PixelFormatBC7_RGBAUnorm_sRGB;
-		default: return MTL::PixelFormatInvalid;
-		}
-	}
-
-	auto MakeMetalTextureDescriptor(const FRHITextureCreateDesc& Desc)
+	auto MakeMetalTextureDescriptor(const FMetalTexturePlan& Plan)
 		-> NS::SharedPtr<MTL::TextureDescriptor>
 	{
 		const FMetalAutoreleasePool Pool;
-		auto Native = NS::RetainPtr(MTL::TextureDescriptor::texture2DDescriptor(
-			ToMetalPixelFormat(Desc.Format), Desc.Extent.x, Desc.Extent.y, false));
+		auto Native = NS::TransferPtr(MTL::TextureDescriptor::alloc()->init());
 		if (!Native) return {};
-		Native->setMipmapLevelCount(Desc.NumMips);
-		switch (Desc.Dimension)
-		{
-		case ETextureDimension::Texture2D: break;
-		case ETextureDimension::TextureCube:
-			Native->setTextureType(MTL::TextureTypeCube); break;
-		case ETextureDimension::TextureCubeArray:
-			Native->setTextureType(MTL::TextureTypeCubeArray);
-			Native->setArrayLength(Desc.ArraySize / TextureCubeFaceCount); break;
-		case ETextureDimension::Texture2DArray:
-			Native->setTextureType(MTL::TextureType2DArray);
-			Native->setArrayLength(Desc.ArraySize); break;
-		case ETextureDimension::Texture3D:
-			Native->setTextureType(MTL::TextureType3D);
-			Native->setDepth(Desc.Depth); break;
-		default: return {};
-		}
+		Native->setPixelFormat(Plan.Format);
+		Native->setTextureType(Plan.Type);
+		Native->setWidth(Plan.Width);
+		Native->setHeight(Plan.Height);
+		Native->setDepth(Plan.Depth);
+		Native->setArrayLength(Plan.ArrayLength);
+		Native->setMipmapLevelCount(Plan.Mips);
+		Native->setSampleCount(Plan.Samples);
 		Native->setStorageMode(MTL::StorageModePrivate);
-		MTL::TextureUsage Usage = MTL::TextureUsageUnknown;
-		if (EnumHasAnyFlags(Desc.Flags, ETextureCreateFlags::RenderTargetable
-			| ETextureCreateFlags::DepthStencilTargetable))
-			Usage |= MTL::TextureUsageRenderTarget;
-		if (EnumHasAnyFlags(Desc.Flags, ETextureCreateFlags::ShaderResource))
-			Usage |= MTL::TextureUsageShaderRead;
-		if (EnumHasAnyFlags(Desc.Flags, ETextureCreateFlags::Storage))
-			Usage |= MTL::TextureUsageShaderWrite;
-		Native->setUsage(Usage);
+		Native->setUsage(Plan.Usage);
 		return Native;
 	}
 
@@ -177,23 +116,27 @@ namespace Durin
 		-> NS::SharedPtr<MTL::Texture>
 	{
 		const FMetalAutoreleasePool Pool;
-		if (!Source) return {};
+		if (!Source || Desc.Range.Aspects == ERHITextureAspect::Stencil
+			|| Source->pixelFormat() != ToMetalPixelFormat(Desc.Format)) return {};
 		MTL::TextureType Type = MTL::TextureType2D;
 		if (Desc.Usage == ERHITextureViewUsage::Storage)
 		{
 			if (Desc.Dimension != ERHITextureViewDimension::Texture2D) return {};
 		}
-		else switch (Desc.Dimension)
+		else if (Desc.Usage == ERHITextureViewUsage::Sampled)
 		{
-		case ERHITextureViewDimension::Texture2D: break;
-		case ERHITextureViewDimension::Texture2DArray: Type = MTL::TextureType2DArray; break;
-		case ERHITextureViewDimension::TextureCube: Type = MTL::TextureTypeCube; break;
-		case ERHITextureViewDimension::TextureCubeArray: Type = MTL::TextureTypeCubeArray; break;
-		case ERHITextureViewDimension::Texture3D: Type = MTL::TextureType3D; break;
-		default: return {};
+			switch (Desc.Dimension)
+			{
+			case ERHITextureViewDimension::Texture2D: break;
+			case ERHITextureViewDimension::Texture2DArray: Type = MTL::TextureType2DArray; break;
+			case ERHITextureViewDimension::TextureCube: Type = MTL::TextureTypeCube; break;
+			case ERHITextureViewDimension::Texture3D: Type = MTL::TextureType3D; break;
+			default: return {};
+			}
 		}
+		else return {};
 		// Metal view slices and resolved RHI layers both count individual cube faces.
-		return NS::TransferPtr(Source->newTextureView(ToMetalPixelFormat(Desc.Format), Type,
+		return NS::TransferPtr(Source->newTextureView(Source->pixelFormat(), Type,
 			NS::Range::Make(Desc.Range.FirstMip, Desc.Range.NumMips),
 			NS::Range::Make(Desc.Range.FirstArrayLayer, Desc.Range.NumArrayLayers)));
 	}

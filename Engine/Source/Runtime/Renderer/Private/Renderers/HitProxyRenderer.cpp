@@ -173,6 +173,12 @@ namespace Durin
 		const uint64 Width = uint64(View.ViewRect.X) + View.ViewRect.Width;
 		const uint64 Height = uint64(View.ViewRect.Y) + View.ViewRect.Height;
 		if ((Request.bSceneGeometry && !Scene) || !View.ViewRect.Width || !View.ViewRect.Height || !FHitProxyMap::IsValidExtent(Width, Height) || Commands.IsInsideRenderPass()) { return {}; }
+		const auto ColorDesc = FRHITextureCreateDesc::Create2D("HitProxyIds", uint32(Width), uint32(Height), FHitProxyPixel::Format)
+			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::SourceCopy | ETextureCreateFlags::CPUReadback);
+		const auto DepthDesc = FRHITextureCreateDesc::Create2D("HitProxyDepth", uint32(Width), uint32(Height), EPixelFormat::D32)
+			.SetFlags(ETextureCreateFlags::DepthStencilTargetable);
+		if (!GDynamicRHI || !GDynamicRHI->RHIIsTextureSupported(ColorDesc)
+			|| !GDynamicRHI->RHIIsTextureSupported(DepthDesc)) return {};
 		FHitProxyDrawBindings Picking;
 		for (const auto& Entry : Request.Primitives)
 		{
@@ -238,10 +244,8 @@ namespace Durin
 				return Request.Overlays[A].Priority < Request.Overlays[B].Priority;
 			});
 		}
-		const auto Color = RHICreateTexture(FRHITextureCreateDesc::Create2D("HitProxyIds", uint32(Width), uint32(Height), FHitProxyPixel::Format)
-			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::SourceCopy | ETextureCreateFlags::CPUReadback));
-		const auto Depth = RHICreateTexture(FRHITextureCreateDesc::Create2D("HitProxyDepth", uint32(Width), uint32(Height), EPixelFormat::D32)
-			.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
+		const auto Color = RHICreateTexture(ColorDesc);
+		const auto Depth = RHICreateTexture(DepthDesc);
 		if (!Color || !Depth) { return {}; }
 		auto Pass = Graph.AllocParameters<FHitProxyPassParameters>();
 		Pass->View = CreateViewUniformBuffer(Graph, View, EMaterialViewMode::Unlit, Resources.GetWaterData(Graph, Scene));

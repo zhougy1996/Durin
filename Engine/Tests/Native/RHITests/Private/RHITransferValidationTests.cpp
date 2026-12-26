@@ -58,7 +58,30 @@ namespace Durin
 		Region.BufferOffset = 0;
 		Result = GetBufferTextureCopyFootprint(Texture, Region);
 		ASSERT_TRUE(Result);
-		EXPECT_EQ(*Result, 256u);
+		EXPECT_EQ(Result->Size, 256u);
+	}
+
+	TEST(FRHITransferValidationTests, BufferTexturePitchesCountBlocksAndPaddedImages)
+	{
+		FRHITexture Texture(FRHITextureCreateDesc::Create2DArray("BC").SetExtent(7, 5).SetArraySize(2).SetFormat(EPixelFormat::BC1_UNORM));
+		FRHIBufferTextureCopyRegion Region{.TextureNumArrayLayers = 2, .TextureExtent = {7, 5, 1}};
+		auto Layout = GetBufferTextureCopyFootprint(Texture, Region);
+		ASSERT_TRUE(Layout);
+		EXPECT_EQ(Layout->RowPitch, 16u);
+		EXPECT_EQ(Layout->ImagePitch, 32u);
+		EXPECT_EQ(Layout->Size, 64u);
+		Region.BufferRowLength = 12;
+		Region.BufferImageHeight = 12;
+		Layout = GetBufferTextureCopyFootprint(Texture, Region);
+		ASSERT_TRUE(Layout);
+		EXPECT_EQ(Layout->RowPitch, 24u);
+		EXPECT_EQ(Layout->ImagePitch, 72u);
+		EXPECT_EQ(Layout->Size, 144u);
+		Region.BufferImageHeight = 5;
+		EXPECT_EQ(GetBufferTextureCopyFootprint(Texture, Region), std::unexpected(ERHICopyFootprintError::BlockAlignment));
+		Region.BufferImageHeight = 0;
+		Region.BufferRowLength = 7;
+		EXPECT_EQ(GetBufferTextureCopyFootprint(Texture, Region), std::unexpected(ERHICopyFootprintError::BlockAlignment));
 	}
 
 	TEST(FRHITransferValidationTests, FootprintRejectsUndefinedArithmeticAndOverflow)

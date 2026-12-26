@@ -56,12 +56,13 @@ namespace Durin
 			Caps ? Caps->MaxTextureDimension2D : 0u);
 		const auto& Layout = Candidate.Layout;
 		if (!Layout.IsValidFor(View)) return {};
-		Candidate.Views = std::make_shared<FRHITextureViewCache>();
 		FRHITextureCreateDesc Desc = FRHITextureCreateDesc::Create2D(
 			"DirectionalShadowDepthAtlas", Layout.Width, Layout.Height, EPixelFormat::D32)
 			.SetFlags(ETextureCreateFlags::DepthStencilTargetable
 				| ETextureCreateFlags::ShaderResource)
 			.SetClearValue(FClearValueBinding(1.0f, 0u));
+		if (!GDynamicRHI->RHIIsTextureSupported(Desc)) return {};
+		Candidate.Views = std::make_shared<FRHITextureViewCache>();
 		Candidate.Depth = GDynamicRHI->RHICreateTexture(CommandList, Desc);
 		if (!Candidate.Depth) return {};
 		// Metal can reject a sampled view even when the texture was created.
@@ -104,7 +105,7 @@ namespace Durin
 		auto It = std::ranges::find_if(Slots, [&](const FSlot& Slot) { return Slot.Matches(LightIndex, Shadow.View); });
 		if (It == Slots.end())
 		{
-			// Cache a failed allocation until manual retry or eviction.
+			// Cache an unavailable atlas until manual retry or eviction.
 			auto& Slot = Slots.emplace_back(FSlot{LightIndex, Resolution, CascadeCount});
 			Slot.Target = CreateShadowTarget(CommandList, Shadow.View);
 			if (!Slot.Target) DURIN_ERROR("Failed to create directional shadow atlas (resolution={}, cascades={}).", Resolution, CascadeCount);

@@ -6,7 +6,7 @@ structural candidate rules.
 
 Modules: RHI, VulkanRHI, MetalRHI, ApplicationCore
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 ## Public Capability Contract
 
@@ -54,10 +54,20 @@ allocation is terminal. Invalid descriptions are programming errors. Optional
 [alias admission](RHIResourceViewsAndTransfers.md#experimental-transient-aliasing)
 has its own rejection rules.
 
-Metal publishes conservative 2D and cube limits. Its exact query also admits
-specific array and volume descriptions. Check the complete usage combination
-even for a published dimension. A sampled color target does not by itself
-establish linear filtering, blending or storage support.
+`ResolveTextureDimension` in `Backend/RHITextureLimits.h` applies the published
+shape, axis and physical layer limits for both backends. Metal publishes 2D,
+2D array, 3D, cube and cube array on its Apple family 9 baseline. The limits
+are 16384 for 2D and cube edges, 2048 per volume axis, 2048 physical layers
+and one sample. Each cube consumes six layers. Only the native Metal plan
+converts faces to cubes for the array length.
+
+A shape bit means some descriptions are supported. For example, Metal cube
+arrays currently admit RGBA8 copy uses only. `FMetalDeviceProfile` intersects
+shape and format usages with device support and resolves the same native
+plan for queries and creation. Queries never allocate a texture. Rendering
+to a sampled R32 float texture with explicit loads does not require float
+filtering. Sky lighting separately checks filtering and cube storage.
+Pipeline creation checks blend support independently of color attachment use.
 
 Vulkan maps the exact format, image type, optimal tiling, usage, flags, extent,
 mips, layers, and samples into `vkGetPhysicalDeviceImageFormatProperties`.

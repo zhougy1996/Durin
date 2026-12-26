@@ -477,8 +477,16 @@ namespace Durin
 		std::span<const FRHIBufferTextureCopyRegion> Regions) -> std::expected<void, FRHIBufferTextureCopyError>;
 	RHI_API auto ValidateTextureCopies(FRHITexture* Source, FRHITexture* Destination,
 		std::span<const FRHITextureCopyRegion> Regions) -> std::expected<void, FRHITextureCopyError>;
+	// Pitches and size in bytes. Size includes the padding of every image.
+	struct FRHIBufferTextureCopyFootprint
+	{
+		uint64 RowPitch;
+		uint64 ImagePitch;
+		uint64 Size;
+	};
+
 	RHI_API auto GetBufferTextureCopyFootprint(const FRHITexture& Texture,
-		const FRHIBufferTextureCopyRegion& Region) -> std::expected<uint64, ERHICopyFootprintError>;
+		const FRHIBufferTextureCopyRegion& Region) -> std::expected<FRHIBufferTextureCopyFootprint, ERHICopyFootprintError>;
 
 	RHI_API auto MatchesPipelineShaderIdentity(const FRHIShader& Shader,
 		const FGraphicsPipelineStateKey& Key) -> bool;

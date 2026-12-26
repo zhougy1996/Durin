@@ -32,10 +32,8 @@ namespace Durin
 			if (!PostProcess::ConfigureDisplay(Pass, FXAA, Format, ERHIRenderTargetLoadAction::Clear))
 				return {};
 			const auto Extent = Color.Texture->Desc.Extent;
-			const auto Output = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
-				"PostProcessIntermediate", Extent.x, Extent.y, Format)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)},
-				"Material.DisplayInput");
+			const auto Output = TryCreatePostProcessIntermediate(Graph, "Material.DisplayInput", Extent, Format);
+			if (!Output) return {};
 			constexpr FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 0, 1, 0, 1};
 			auto Params = Graph.AllocParameters<FPostProcessPassResources>();
 			Params->SceneColor = Graph.CreateSRV(Color.Texture, Range);

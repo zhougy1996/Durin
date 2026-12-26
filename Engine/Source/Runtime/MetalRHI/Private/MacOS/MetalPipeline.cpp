@@ -1,4 +1,5 @@
 #include "ShaderCore.h"
+#include "MetalDeviceProfile.h"
 #include "MetalShaderFormat.h"
 #include "MetalShaderStatistics.h"
 #include "MetalPipeline.h"
@@ -131,8 +132,8 @@ namespace Durin
 			|| (Initializer.RenderTargetLayout.NumColorRenderTargets == 0
 				&& !Initializer.RenderTargetLayout.bHasDepthStencil)
 			|| (Initializer.RenderTargetLayout.bHasDepthStencil
-				&& Initializer.RenderTargetLayout.DepthStencilAttachment.Format
-					   != EPixelFormat::D32)
+				&& !GetMetalFormatInfo(Initializer.RenderTargetLayout.DepthStencilAttachment.Format)
+					.Supports(ETextureCreateFlags::DepthStencilTargetable))
 			|| Initializer.MultisampleState != FRHIMultisampleState{}
 			|| Initializer.DepthStencilState->GetInitializer().bEnableStencil
 			|| (!Initializer.RenderTargetLayout.bHasDepthStencil
@@ -166,11 +167,12 @@ namespace Durin
 		{
 			const auto Format = Initializer.RenderTargetLayout.ColorAttachments[Index]
 									.RenderTarget.Format;
-			if (!IsMetalColorRenderFormat(Format))
-				RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-			Desc->colorAttachments()->object(Index)->setPixelFormat(ToMetalPixelFormat(Format));
+			const auto Info = GetMetalFormatInfo(Format);
 			const auto& Blend = Initializer.BlendState->GetInitializer()[Index];
+			if (!Info.Supports(ETextureCreateFlags::RenderTargetable) || (Blend.bEnable && !Info.bBlendable))
+				RHITerminateOnFailure("Metal color attachment", "unsupported format or blending");
 			auto* NativeBlend = Desc->colorAttachments()->object(Index);
+			NativeBlend->setPixelFormat(Info.Native);
 			NativeBlend->setBlendingEnabled(Blend.bEnable);
 			MTL::ColorWriteMask WriteMask = MTL::ColorWriteMaskNone;
 			if (EnumHasAnyFlags(Blend.ColorWriteMask, ERHIColorWriteMask::Red))
@@ -201,14 +203,15 @@ namespace Durin
 			}
 		}
 		if (Initializer.RenderTargetLayout.bHasDepthStencil)
-			Desc->setDepthAttachmentPixelFormat(MTL::PixelFormatDepth32Float);
+			Desc->setDepthAttachmentPixelFormat(ToMetalPixelFormat(Initializer.RenderTargetLayout.DepthStencilAttachment.Format));
 		auto VertexDesc = NS::RetainPtr(MTL::VertexDescriptor::vertexDescriptor());
 		for (const auto& Element : Initializer.VertexDeclaration->GetElements())
 		{
 			if (Element.Type == EVertexElementType::None) break;
 			const MTL::VertexFormat Format = ToMetalVertexFormat(Element.Type);
 			if (Format == MTL::VertexFormatInvalid
-				|| Element.StreamIndex >= 16 || Element.AttributeIndex >= 31)
+				|| Element.StreamIndex >= ShaderFormat::FirstMetalVertexResourceBuffer
+				|| Element.AttributeIndex >= FMetalDeviceProfile::MaxVertexAttributes)
 				RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 			auto* Attribute = VertexDesc->attributes()->object(Element.AttributeIndex);
 			Attribute->setFormat(Format);

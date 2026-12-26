@@ -13,9 +13,9 @@ namespace Durin
 	class FMetalViewport final : public FRHIViewport
 	{
 	public:
-		FMetalViewport(NS::SharedPtr<MTL::Device> InDevice, NS::SharedPtr<CA::MetalLayer> InLayer,
+		FMetalViewport(NS::SharedPtr<MTL::Device> InDevice, FMetalDeviceProfile InProfile, NS::SharedPtr<CA::MetalLayer> InLayer,
 			uint32 Width, uint32 Height, EPixelFormat InFormat, EViewportPresentationPolicy InPolicy)
-			: Device(std::move(InDevice)), Layer(std::move(InLayer)), Format(InFormat),
+			: Device(std::move(InDevice)), Profile(InProfile), Layer(std::move(InLayer)), Format(InFormat),
 			  RequestedPresentationPolicy(InPolicy)
 		{
 			Layer->setDevice(Device.get());
@@ -43,7 +43,9 @@ namespace Durin
 				| ETextureCreateFlags::ShaderResource
 				| ETextureCreateFlags::SourceCopy
 				| ETextureCreateFlags::CPUReadback);
-			auto Native = MakeMetalTextureDescriptor(Desc);
+			const auto Plan = Profile.ResolveTexture(Desc);
+			if (!Plan) return false;
+			auto Native = MakeMetalTextureDescriptor(*Plan);
 			if (!Native) return false;
 			auto Texture = NS::TransferPtr(Device->newTexture(Native.get()));
 			if (!Texture) return false;
@@ -88,6 +90,7 @@ namespace Durin
 		auto GetFormat() const -> EPixelFormat override { return Format; }
 	private:
 		NS::SharedPtr<MTL::Device> Device;
+		const FMetalDeviceProfile Profile;
 		NS::SharedPtr<CA::MetalLayer> Layer;
 		EPixelFormat Format;
 		mutable std::mutex Mutex;

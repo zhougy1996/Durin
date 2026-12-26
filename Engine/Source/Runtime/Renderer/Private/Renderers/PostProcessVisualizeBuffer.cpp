@@ -6,6 +6,7 @@
 #include "RDG/RDG.h"
 #include "CoreGlobals.h"
 #include "RDG/RDGTextureTransfer.h"
+#include "DynamicRHI.h"
 #include "RHICommandList.h"
 #include "BufferVisualizationLayout.h"
 #include "Renderers/ScreenPass.h"
@@ -152,9 +153,10 @@ namespace Durin
 		if (Capture->Request.Output == EBufferCaptureOutput::PNG)
 		{
 			if (!Context.Inputs) return Capture->Fail("Display shader unavailable.");
-			auto Output = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
-				"BufferPNG", Width, Height, EPixelFormat::SRGBA8_UNORM)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::SourceCopy)}, "Scene.BufferPNG");
+			const auto Desc = FRHITextureCreateDesc::Create2D("BufferPNG", Width, Height, EPixelFormat::SRGBA8_UNORM)
+				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::SourceCopy);
+			if (!GDynamicRHI->RHIIsTextureSupported(Desc)) return Capture->Fail("Unsupported PNG render target.");
+			auto Output = Graph.CreateTexture({.Texture = Desc}, "Scene.BufferPNG");
 			AddTilePass(Graph, Commands, *Context.Inputs, Source, Output, {0, 0, Width, Height},
 				"Scene.BufferPNG", Display);
 			Source = {Output, {0, 0}, Source.ViewSize};

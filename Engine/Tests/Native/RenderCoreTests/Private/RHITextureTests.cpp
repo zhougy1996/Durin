@@ -195,7 +195,7 @@ namespace Durin
 			.TextureExtent = {3, 3, 2}};
 		const auto BufferTextureCopyFootprintResult = GetBufferTextureCopyFootprint(*Texture, Region);
 		ASSERT_TRUE(BufferTextureCopyFootprintResult) << ToString(BufferTextureCopyFootprintResult.error());
-		EXPECT_EQ(*BufferTextureCopyFootprintResult, 56u);
+		EXPECT_EQ(BufferTextureCopyFootprintResult->Size, 56u);
 		TRefCountPtr<FRHIBuffer> Buffer = MakeRefCount<FRHIBuffer>(
 			FRHIBufferCreateDesc::Create("VolumeBuffer", 56, 1,
 				EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy));

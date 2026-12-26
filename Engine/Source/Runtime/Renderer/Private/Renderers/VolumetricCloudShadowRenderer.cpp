@@ -202,10 +202,9 @@ namespace Durin
 			&& Inputs.bComputeExtentSupported)
 			return {ERoute::Compute, ERouteReason::Compute};
 		ERouteReason Reason = ERouteReason::ComputePayloadUnavailable;
-		if (Inputs.bComputePayloadReady && !Inputs.bComputeTargetReady)
+		if (!Inputs.bComputeTargetReady)
 			Reason = ERouteReason::ComputeTargetUnavailable;
-		else if (Inputs.bComputePayloadReady && Inputs.bComputeTargetReady
-			&& !Inputs.bComputeExtentSupported)
+		else if (Inputs.bComputePayloadReady && !Inputs.bComputeExtentSupported)
 			Reason = ERouteReason::ComputeExtentUnsupported;
 		if (Inputs.bFragmentReady)
 			return {ERoute::Fragment, Reason};
@@ -275,7 +274,9 @@ namespace Durin
 			return {ERoute::FactorOne, ERouteReason::InvalidInputs};
 		if (Input.Width == 0 || Input.Height == 0)
 			return {ERoute::FactorOne, ERouteReason::InvalidExtent};
-		if (bComputeTargetExpected)
+		const bool bComputeTarget = bComputeTargetExpected && GDynamicRHI
+			&& GDynamicRHI->RHIIsTextureSupported(DescribeComputeTarget(Input.Width, Input.Height));
+		if (bComputeTarget)
 		{
 			if (EnsureComputeResources_RenderThread() && Initializers)
 				Initializers->emplace_back(State->ComputeResources->PipelineInitializer);
@@ -291,17 +292,17 @@ namespace Durin
 			.bRequested = true,
 			.bInputsValid = true,
 			.bComputePayloadReady = State->ComputeResources.has_value(),
-			.bComputeTargetReady = bComputeTargetExpected,
+			.bComputeTargetReady = bComputeTarget,
 			.bFragmentReady = false,
 			.bComputeExtentSupported = bComputeExtent};
 		FRouteDecision Decision = SelectRoute(Inputs);
-		if (Decision.Route != ERoute::Compute && bFragmentTargetExpected)
-		{
-			if (EnsureFragmentResources_RenderThread(CommandList) && Initializers)
-				Initializers->emplace_back(State->FragmentResources->PipelineInitializer);
-		}
-		Inputs.bFragmentReady = bFragmentTargetExpected
-			&& State->FragmentResources.has_value()
+		if (Decision.Route == ERoute::Compute || !bFragmentTargetExpected || !GDynamicRHI
+			|| !GDynamicRHI->RHIIsTextureSupported(DescribeFragmentTarget(Input.Width, Input.Height)))
+			return Decision;
+
+		if (EnsureFragmentResources_RenderThread(CommandList) && Initializers)
+			Initializers->emplace_back(State->FragmentResources->PipelineInitializer);
+		Inputs.bFragmentReady = State->FragmentResources.has_value()
 			&& FullscreenGeometry.GetVertexBuffer_RenderThread() != nullptr
 			&& FullscreenGeometry.GetIndexBuffer_RenderThread() != nullptr;
 		return SelectRoute(Inputs);

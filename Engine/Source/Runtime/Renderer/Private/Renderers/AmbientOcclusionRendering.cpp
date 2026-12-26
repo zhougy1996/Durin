@@ -13,6 +13,7 @@
 
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/RenderTargetLayouts.h"
+#include "DynamicRHI.h"
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "SceneView.h"
@@ -287,9 +288,17 @@ namespace Durin
 			Surface = Graph.CreateSRV(Inputs.GBuffer.Textures->Colors[2], GTAOColorRange);
 			Depth = Graph.CreateSRV(Inputs.GBuffer.Depth, GTAODepthRange);
 		}
+		const auto DescribeTarget = [](const char* Name, uint32 TargetWidth, uint32 TargetHeight, float Clear) -> FRHITextureCreateDesc {
+			return FRHITextureCreateDesc::Create2D(
+				Name, TargetWidth, TargetHeight, EPixelFormat::R8_UNORM)
+				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)
+				.SetClearValue(FClearValueBinding(Clear, Clear, Clear, Clear));
+		};
 		const bool bHasGBuffer = Normals && Surface && Depth;
 		const bool bGeometryReady = bHasGBuffer && Width && Height && FullRect.Width && FullRect.Height
-			&& Geometry.GetVertexDeclaration_RenderThread() && Geometry.GetRasterizerState_RenderThread();
+			&& Geometry.GetVertexDeclaration_RenderThread() && Geometry.GetRasterizerState_RenderThread()
+			&& GDynamicRHI && GDynamicRHI->RHIIsTextureSupported(DescribeTarget("Scene.AmbientOcclusion.Raw", NativeWidth, NativeHeight, 1.f))
+			&& (!bHalf || GDynamicRHI->RHIIsTextureSupported(DescribeTarget("Scene.AmbientOcclusion.Resolved", Width, Height, 1.f)));
 
 		FRHIUniformBufferRange ViewBuffer, HorizontalBuffer, VerticalBuffer, ResolveBuffer;
 		if (bGeometryReady)
@@ -350,10 +359,7 @@ namespace Durin
 		}
 
 		auto CreateTarget = [&](const char* Name, uint32 TargetWidth, uint32 TargetHeight, float Clear) {
-			return Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
-				Name, TargetWidth, TargetHeight, EPixelFormat::R8_UNORM)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)
-				.SetClearValue(FClearValueBinding(Clear, Clear, Clear, Clear)),
+			return Graph.CreateTexture({.Texture = DescribeTarget(Name, TargetWidth, TargetHeight, Clear),
 				.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GroundTruthAmbientOcclusion)}, Name);
 		};
 		const auto Raw = CreateTarget("Scene.AmbientOcclusion.Raw", NativeWidth, NativeHeight, 1.f);

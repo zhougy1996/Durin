@@ -11,6 +11,7 @@ namespace Durin
 	struct FMetalGPUTimingPool
 	{
 		static constexpr uint32 Capacity = 256;
+		static auto Create(MTL::Device& Device) -> std::shared_ptr<FMetalGPUTimingPool>;
 		NS::SharedPtr<MTL::CounterSampleBuffer> Buffer;
 		NS::SharedPtr<MTL::Buffer> Marker;
 		std::mutex Mutex;

@@ -113,15 +113,35 @@ namespace Durin
         END_RDG_PARAMETERS();
         DEFINE_RDG_PARAMETERS(FSkyMeshCaptureParameters)
 
+        constexpr uint32 SkySize = 128;
+        constexpr auto SkyFilterFlags = ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage
+            | ETextureCreateFlags::SourceCopy | ETextureCreateFlags::CPUReadback;
+
+        auto DescribeSkyCube(const char* Name) -> FRHITextureCreateDesc
+        {
+            return FRHITextureCreateDesc::CreateCube(Name).SetExtent(SkySize).SetNumMips(8)
+                .SetFormat(EPixelFormat::RGBA16_FLOAT).SetFlags(SkyFilterFlags);
+        }
+
+        auto DescribeSkyCapture() -> FRHITextureCreateDesc
+        {
+            return FRHITextureCreateDesc::CreateCube("Sky.MeshCapture").SetExtent(SkySize)
+                .SetFormat(EPixelFormat::RGBA16_FLOAT).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
+        }
+
+        auto DescribeSkyDepth() -> FRHITextureCreateDesc
+        {
+            return FRHITextureCreateDesc::Create2D("Sky.CaptureDepth", SkySize, SkySize, EPixelFormat::D32)
+                .SetFlags(ETextureCreateFlags::DepthStencilTargetable);
+        }
+
         auto CaptureSkyMeshes(FRHICommandListImmediate& Commands, FScene& Scene, FRendererResources& Resources, const FVector3& Origin, const FGPUTimingQueryRHIRef& Query) -> FTextureRHIRef
         {
             auto& Meshes = Resources.StaticMeshRenderer;
             auto& Allocator = Resources.RDGAllocator;
-            constexpr uint32 Size = 128;
-            const auto Cube = RHICreateTexture(FRHITextureCreateDesc::CreateCube("Sky.MeshCapture").SetExtent(Size)
-                .SetFormat(EPixelFormat::RGBA16_FLOAT).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
-            const auto Depth = RHICreateTexture(FRHITextureCreateDesc::Create2D("Sky.CaptureDepth", Size, Size, EPixelFormat::D32)
-                .SetFlags(ETextureCreateFlags::DepthStencilTargetable));
+            constexpr uint32 Size = SkySize;
+            const auto Cube = RHICreateTexture(DescribeSkyCapture());
+            const auto Depth = RHICreateTexture(DescribeSkyDepth());
             if (!Cube || !Depth) return {};
             auto Views = std::make_shared<FRHITextureViewCache>();
             FRDGBuilder Graph;
@@ -397,7 +417,13 @@ namespace Durin
             return;
         }
         const auto* Caps=GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
-        if (!Caps || !Caps->bSupportsSkyLighting)
+        const auto LutDesc = FRHITextureCreateDesc::Create2D("Sky.BrdfLut", SkySize, SkySize, EPixelFormat::RGBA16_FLOAT)
+            .SetFlags(SkyFilterFlags);
+        if (!Caps || !Caps->bSupportsSkyLighting
+            || !GDynamicRHI->RHIIsTextureSupported(DescribeSkyCube("Sky.Prefiltered"))
+            || (!State->Lut && !GDynamicRHI->RHIIsTextureSupported(LutDesc))
+            || (Captured && (!GDynamicRHI->RHIIsTextureSupported(DescribeSkyCapture())
+                || !GDynamicRHI->RHIIsTextureSupported(DescribeSkyDepth()))))
         {
             PreparationLight->UpdateStatus->State = ESkyLightUpdateState::Unsupported;
             S.bUpdatePending = false;
@@ -445,10 +471,8 @@ namespace Durin
         auto Input=Graph.RegisterExternalTexture(FTextureRHIRef(Source),"Sky.Source",
             ERHIAccess::GraphicsShaderRead,ERHIAccess::GraphicsShaderRead);
         auto LightingSource = Graph.CreateSRV(Input, {ERHITextureAspect::Color, 0, Source->GetNumMips(), 0, 6});
-        const auto CreateCube=[&](const char* Name,uint32 Dimension,uint32 Mips) {
-            return Graph.CreateTexture({.Texture=FRHITextureCreateDesc::CreateCube(Name).SetExtent(Dimension)
-                .SetNumMips(Mips).SetFormat(EPixelFormat::RGBA16_FLOAT)
-                .SetFlags(ETextureCreateFlags::ShaderResource|ETextureCreateFlags::Storage|ETextureCreateFlags::SourceCopy|ETextureCreateFlags::CPUReadback)},Name);
+        const auto CreateCube = [&](const char* Name) {
+            return Graph.CreateTexture({.Texture = DescribeSkyCube(Name)}, Name);
         };
         const auto AddFilterMip = [&](FRDGTextureSRVRef SourceView, FRDGTextureRef Output, uint32 Op,
             uint32 Mip, uint32 Dimension, uint32 Samples, float Roughness, uint32 Faces) {
@@ -473,14 +497,13 @@ namespace Durin
         FTextureRHIRef Lut;
         if (!State->Lut)
         {
-            const auto Output=Graph.CreateTexture({.Texture=FRHITextureCreateDesc::Create2D("Sky.BrdfLut",128,128,EPixelFormat::RGBA16_FLOAT)
-                .SetFlags(ETextureCreateFlags::ShaderResource|ETextureCreateFlags::Storage|ETextureCreateFlags::SourceCopy|ETextureCreateFlags::CPUReadback)},"Sky.BrdfLut");
+            const auto Output = Graph.CreateTexture({.Texture = LutDesc}, "Sky.BrdfLut");
             AddFilterMip(LightingSource,Output,3,0,128,1024,0,1);
             Graph.QueueTextureExtraction(Output,&Lut,ERHIAccess::GraphicsShaderRead);
         }
         if (Captured)
         {
-            const auto Radiance=CreateCube("Sky.Radiance",128,8);
+            const auto Radiance=CreateCube("Sky.Radiance");
             for (uint32 Mip=0;Mip<8;++Mip)
             {
                 // Mip zero copies the capture. Each subsequent pass integrates its
@@ -503,7 +526,7 @@ namespace Durin
             GetGlobalShaderMap().GetShader<FProjectSkySH>(), {1, 1, 1});
         Graph.QueueBufferExtraction(IrradianceSH, &Candidate->IrradianceSH, ERHIAccess::GraphicsShaderRead);
 
-        const auto Prefiltered=CreateCube("Sky.Prefiltered",128,8);
+        const auto Prefiltered=CreateCube("Sky.Prefiltered");
         for(uint32 Mip=0;Mip<8;++Mip)
             AddFilterMip(LightingSource,Prefiltered,2,Mip,std::max(128u>>Mip,1u),128,float(Mip)/7,6);
         Graph.QueueTextureExtraction(Prefiltered,&Candidate->Prefiltered,ERHIAccess::GraphicsShaderRead);

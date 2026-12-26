@@ -5,7 +5,7 @@ lowering, validated recorded copies and asynchronous GPU readback shared by RHI 
 
 Modules: RHI, RenderCore, VulkanRHI, MetalRHI
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 GPUScene is a client of ordinary structured `FRHIBuffer` storage and counted
 ranges. Dirty updates use ordered `WriteBuffer` patches; culling declares scene
@@ -257,8 +257,22 @@ The public copy matrix consists of:
 
 Regions name exact offsets, extents, aspects, mips, and layers. Buffer/texture
 regions also publish row length and image height when storage is not tightly
-packed. Shared footprint arithmetic accounts for compressed block geometry and
-is used by both validation and Vulkan state checks.
+packed. Both fields count texels. Zero selects the copied extent and rounds
+a partial last block up. Explicit lengths must cover the copied extent and
+be multiples of the format block dimension. The byte offset must be a
+multiple of the bytes per block.
+
+`GetBufferTextureCopyFootprint` returns byte pitches and the full padded
+size. Row pitch counts blocks across the row. Image pitch multiplies that
+by the number of block rows. Size includes every array layer or volume
+slice, including its trailing padding. Validation and Vulkan range tracking
+use that size. Metal blits use both pitches and advance by image pitch per
+array layer. Vulkan passes the original texel counts to the driver.
+
+CPU update source strides are byte counts. The upload packer skips source
+padding and uses the same pixel format block layout as tight readback.
+Alignment for a texture view backed by a linear buffer applies separately
+from blit row pitch. A transfer layout never grants format or usage support.
 
 Validation runs for the complete batch before a command is retained or a
 backend call is made. It rejects null resources, missing source/destination

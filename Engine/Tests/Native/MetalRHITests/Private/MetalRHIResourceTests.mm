@@ -16,6 +16,7 @@
 #include "Backend/RHIValidation.h"
 #include "RHIContext.h"
 #include "MetalCppDevice.h"
+#include "MetalDeviceProfile.h"
 #include "MetalPipeline.h"
 #include "MetalResourceDescriptors.h"
 #include "MetalAutoreleasePool.h"
@@ -2192,7 +2193,8 @@ TEST(FMetalRHITextureTests, BufferTextureCopiesRespectOffsetAndRowPitch)
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = Durin::FRHICommandListImmediate::Get();
-			constexpr uint32_t RowPitch = 8 * 4;
+			constexpr uint32_t RowLength = 7;
+			constexpr uint32_t RowPitch = RowLength * 4;
 			constexpr uint32_t BufferSize = 4 + RowPitch * 5;
 			uint8_t Input[BufferSize]{};
 			for (uint32_t Row = 0; Row < 3; ++Row)
@@ -2217,7 +2219,7 @@ TEST(FMetalRHITextureTests, BufferTextureCopiesRespectOffsetAndRowPitch)
 			auto Destination = std::move(DestinationResult);
 			auto Texture = std::move(TextureResult);
 			const Durin::FRHIBufferTextureCopyRegion Region{
-				.BufferOffset = 4, .BufferRowLength = 8, .BufferImageHeight = 5,
+				.BufferOffset = 4, .BufferRowLength = RowLength, .BufferImageHeight = 5,
 				.TextureExtent = {.Width = 5, .Height = 3, .Depth = 1}};
 			const auto Signal = Commands.BeginGPUSubmission(
 				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
@@ -2242,6 +2244,112 @@ TEST(FMetalRHITextureTests, BufferTextureCopiesRespectOffsetAndRowPitch)
 			Destination = nullptr;
 		});
 	}
+}
+
+TEST(FMetalRHITextureTests, DeviceProfileSeparatesFilteringFromTextureUsage)
+{
+	using namespace Durin;
+	using Usage = ETextureCreateFlags;
+	const FMetalDeviceProfile Limited{};
+	const auto Water = FRHITextureCreateDesc::Create2D("Water.DeviceZ", 8, 8, EPixelFormat::R32_FLOAT)
+		.SetFlags(Usage::RenderTargetable | Usage::ShaderResource);
+	EXPECT_FALSE(Limited.Capabilities().bSupportsSkyLighting);
+	EXPECT_FALSE(Limited.SupportsLinearFiltering(Water.Format));
+	const auto Plan = Limited.ResolveTexture(Water);
+	ASSERT_TRUE(Plan);
+	EXPECT_EQ(Plan->Format, MTL::PixelFormatR32Float);
+	EXPECT_EQ(Plan->Usage, MTL::TextureUsageShaderRead | MTL::TextureUsageRenderTarget);
+	EXPECT_FALSE(GetMetalFormatInfo(EPixelFormat::RG32_UINT).bBlendable);
+
+	const auto BC = FRHITextureCreateDesc::Create2D("BC", 8, 8, EPixelFormat::BC7_UNORM)
+		.SetFlags(Usage::ShaderResource);
+	EXPECT_FALSE(Limited.ResolveTexture(BC));
+	const FMetalDeviceProfile Full{.bBC = true, .bFloat32Filtering = true};
+	EXPECT_TRUE(Full.Capabilities().bSupportsSkyLighting);
+	EXPECT_TRUE(Full.SupportsLinearFiltering(Water.Format));
+	EXPECT_FALSE(Full.SupportsLinearFiltering(EPixelFormat::RG32_UINT));
+	EXPECT_TRUE(Full.ResolveTexture(BC));
+	const auto Capture = FRHITextureCreateDesc::Create2D("Material.DisplayInput", 8, 8, EPixelFormat::RGBA32_FLOAT)
+		.SetFlags(Usage::RenderTargetable | Usage::ShaderResource | Usage::SourceCopy);
+	EXPECT_TRUE(Full.SupportsLinearFiltering(Capture.Format));
+	EXPECT_FALSE(Full.ResolveTexture(Capture));
+	EXPECT_TRUE(Full.ResolveTexture(FRHITextureCreateDesc(Capture).SetFormat(EPixelFormat::RGBA16_FLOAT)));
+	auto Invalid = Water;
+	Invalid.SetExtent(0, 8);
+	ASSERT_FALSE(ValidateTextureCreateDesc(Invalid));
+	const auto Rejected = Full.ResolveTexture(Invalid);
+	ASSERT_FALSE(Rejected);
+	EXPECT_EQ(Rejected.error(), ToString(ERHITextureCreateError::EmptyExtent));
+}
+
+TEST(FMetalRHITextureTests, PublishedLimitsAndExactTextureAdmissionAgree)
+{
+	using namespace Durin;
+	using Usage = ETextureCreateFlags;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		const auto* Caps = GDynamicRHI->RHIGetCapabilities();
+		ASSERT_NE(Caps, nullptr);
+		EXPECT_EQ(Caps->MaxTextureDimension2D, 16384u);
+		EXPECT_EQ(Caps->MaxTextureDimensionCube, 16384u);
+		EXPECT_EQ(Caps->MaxTextureDimension3D, 2048u);
+		EXPECT_EQ(Caps->MaxTextureArrayLayers, 2048u);
+		EXPECT_EQ(Caps->ColorSampleCounts, ERHISampleCountFlags::Samples1);
+		EXPECT_EQ(Caps->DepthSampleCounts, ERHISampleCountFlags::Samples1);
+		auto Layers = FRHITextureCreateDesc::Create2DArray("Shadow layers").SetExtent(8)
+			.SetFormat(EPixelFormat::D32).SetFlags(Usage::DepthStencilTargetable | Usage::ShaderResource);
+		auto Volume = FRHITextureCreateDesc::Create3D("Cloud volume").SetExtent(8)
+			.SetFormat(EPixelFormat::R8_UNORM).SetFlags(Usage::ShaderResource);
+		auto Cube = FRHITextureCreateDesc::CreateCube("Sky cube").SetExtent(8)
+			.SetFormat(EPixelFormat::RGBA16_FLOAT).SetFlags(Usage::ShaderResource | Usage::Storage);
+		auto Cubes = FRHITextureCreateDesc::CreateCubeArray("Copy cubes").SetExtent(8)
+			.SetFormat(EPixelFormat::RGBA8_UNORM).SetFlags(Usage::SourceCopy | Usage::DestinationCopy);
+		auto CheckLimit = [](const FRHITextureCreateDesc& AtLimit, const FRHITextureCreateDesc& Above) {
+			ASSERT_TRUE(ValidateTextureCreateDesc(AtLimit));
+			ASSERT_TRUE(ValidateTextureCreateDesc(Above));
+			EXPECT_TRUE(GDynamicRHI->RHIIsTextureSupported(AtLimit));
+			EXPECT_FALSE(GDynamicRHI->RHIIsTextureSupported(Above));
+		};
+		const auto Faces = Caps->MaxTextureArrayLayers / TextureCubeFaceCount * TextureCubeFaceCount;
+		id<MTLDevice> Device = MTLCreateSystemDefaultDevice();
+		ASSERT_TRUE(Device);
+		const auto Before = Device.currentAllocatedSize;
+		CheckLimit(FRHITextureCreateDesc(Layers).SetArraySize(Caps->MaxTextureArrayLayers),
+			FRHITextureCreateDesc(Layers).SetArraySize(Caps->MaxTextureArrayLayers + 1));
+		CheckLimit(FRHITextureCreateDesc(Volume).SetDepth(Caps->MaxTextureDimension3D),
+			FRHITextureCreateDesc(Volume).SetDepth(Caps->MaxTextureDimension3D + 1));
+		CheckLimit(FRHITextureCreateDesc(Cube).SetExtent(Caps->MaxTextureDimensionCube),
+			FRHITextureCreateDesc(Cube).SetExtent(Caps->MaxTextureDimensionCube + 1));
+		CheckLimit(FRHITextureCreateDesc(Cubes).SetArraySize(Faces),
+			FRHITextureCreateDesc(Cubes).SetArraySize(Faces + TextureCubeFaceCount));
+		EXPECT_EQ(Device.currentAllocatedSize, Before);
+
+		auto& Commands = FRHICommandListImmediate::Get();
+		const auto CheckNative = [&](const FRHITextureCreateDesc& Desc, ERHITextureDimensionFlags Shape,
+			MTL::TextureType Type, MTL::PixelFormat Format, uint32 Length) {
+			EXPECT_TRUE(EnumHasAnyFlags(Caps->SupportedTextureDimensions, Shape));
+			ASSERT_TRUE(GDynamicRHI->RHIIsTextureSupported(Desc));
+			const auto Texture = GDynamicRHI->RHICreateTexture(Commands, Desc);
+			ASSERT_TRUE(Texture);
+			const auto* Native = static_cast<FMetalTexture*>(Texture.GetReference())->GetHandle();
+			EXPECT_EQ(Native->textureType(), Type);
+			EXPECT_EQ(Native->pixelFormat(), Format);
+			EXPECT_EQ(Native->arrayLength(), Length);
+			EXPECT_EQ(Native->depth(), Desc.Depth);
+		};
+		CheckNative(Layers.SetArraySize(2), ERHITextureDimensionFlags::Texture2DArray,
+			MTL::TextureType2DArray, MTL::PixelFormatDepth32Float, 2);
+		CheckNative(Volume.SetDepth(4), ERHITextureDimensionFlags::Texture3D,
+			MTL::TextureType3D, MTL::PixelFormatR8Unorm, 1);
+		CheckNative(Cube, ERHITextureDimensionFlags::TextureCube,
+			MTL::TextureTypeCube, MTL::PixelFormatRGBA16Float, 1);
+		CheckNative(Cubes.SetArraySize(12), ERHITextureDimensionFlags::TextureCubeArray,
+			MTL::TextureTypeCubeArray, MTL::PixelFormatRGBA8Unorm, 2);
+		Cube.SetFormat(EPixelFormat::RGBA8_UNORM);
+		ASSERT_TRUE(ValidateTextureCreateDesc(Cube));
+		EXPECT_FALSE(GDynamicRHI->RHIIsTextureSupported(Cube));
+	});
 }
 
 TEST(FMetalRHITextureTests, ShadowAtlasSupportCoversPublishedResolution)

@@ -2,6 +2,7 @@
 #include "Renderers/PostProcessPasses.h"
 #include "Materials/MaterialShaderMap.h"
 #include "RDG/RDGParameterStruct.h"
+#include "DynamicRHI.h"
 #include "RHICommandList.h"
 #include "SceneView.h"
 
@@ -89,6 +90,15 @@ namespace Durin
 		return Nodes;
 	}
 
+	auto TryCreatePostProcessIntermediate(FRDGBuilder& Graph, const char* Name,
+		FIntPoint Extent, EPixelFormat Format) -> FRDGTextureRef
+	{
+		const auto Desc = FRHITextureCreateDesc::Create2D(Name, Extent.x, Extent.y, Format)
+			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
+		if (!GDynamicRHI || !GDynamicRHI->RHIIsTextureSupported(Desc)) return {};
+		return Graph.CreateTexture({.Texture = Desc}, Name);
+	}
+
 	auto AddPostProcessMaterialChain(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		FFullscreenGeometryResources& Geometry, const FSceneView& View, FPostProcessMaterialInputs Inputs,
 		const FPostProcessMaterialChain& Chain) -> FScreenPassTexture
@@ -133,10 +143,8 @@ namespace Durin
 		{
 			const auto Extent = Color.Texture->Desc.Extent;
 			const auto Format = Inputs.OutputFormat == EPixelFormat::Unknown ? EPixelFormat::RGBA16_FLOAT : Inputs.OutputFormat;
-			Output.Texture = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
-				"PostProcessMaterialOutput", Extent.x, Extent.y, Format)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource
-					| ETextureCreateFlags::SourceCopy)}, "Material.PostProcessOutput");
+			Output.Texture = TryCreatePostProcessIntermediate(Graph, "Material.PostProcessOutput", Extent, Format);
+			if (!Output.Texture) return std::unexpected("Unsupported post-process material target");
 			Output.ViewMin = Color.ViewMin;
 			Output.ViewSize = Color.ViewSize;
 			Output.LoadAction = ERHIRenderTargetLoadAction::Clear;

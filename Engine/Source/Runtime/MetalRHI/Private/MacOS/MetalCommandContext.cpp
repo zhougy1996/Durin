@@ -1,3 +1,5 @@
+#include "MetalDeviceProfile.h"
+#include "MetalShaderFormat.h"
 #include "Backend/RHIShaderBufferBinding.h"
 #include "Backend/RHICreation.h"
 #include "Backend/RHITextureUpload.h"
@@ -39,9 +41,6 @@ namespace Durin
 
 	namespace
 	{
-		auto MetalBytesPerTexel(EPixelFormat Format) -> NS::UInteger
-		{ return GetPixelFormatInfo(Format).BytesPerBlock; }
-
 		using FBoundBufferAllocations = std::vector<std::shared_ptr<FMetalUniformAllocation>>;
 
 		auto CancelSubmissions(FMetalSubmissionState& State, std::span<const FMetalPendingSubmission> Submissions) -> void
@@ -217,7 +216,7 @@ namespace Durin
 						&& !Info.ColorResolveTargets[Index]
 						&& Target->GetNumSamples() == 1 && Layout.NumSamples == 1
 						&& Target->GetFormat() == Layout.Format
-						&& IsMetalColorRenderFormat(Layout.Format)
+						&& GetMetalFormatInfo(Layout.Format).Supports(ETextureCreateFlags::RenderTargetable)
 						&& GetAttachmentExtent(Target, Info.ColorRenderTargetRanges[Index]) == RenderExtent
 						&& EnumHasAnyFlags(Target->GetFlags(),
 							ETextureCreateFlags::RenderTargetable)
@@ -258,8 +257,8 @@ namespace Durin
 					requiref(Depth
 						&& (Depth->GetDimension() == ETextureDimension::Texture2D
 							|| Depth->GetDimension() == ETextureDimension::Texture2DArray)
-						&& Depth->GetFormat() == EPixelFormat::D32
-						&& DepthLayout.Format == EPixelFormat::D32
+						&& Depth->GetFormat() == DepthLayout.Format
+						&& GetMetalFormatInfo(DepthLayout.Format).Supports(ETextureCreateFlags::DepthStencilTargetable)
 						&& Depth->GetNumSamples() == 1
 						&& DepthLayout.NumSamples == 1
 						&& GetAttachmentExtent(Depth, Info.DepthStencilRange) == RenderExtent
@@ -471,7 +470,7 @@ namespace Durin
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
 				requiref(RenderEncoder, "Metal vertex binding requires a render pass.");
-				requiref(Stream < 16, "Metal vertex stream index exceeds 15.");
+				requiref(Stream < ShaderFormat::FirstMetalVertexResourceBuffer, "Metal vertex stream overlaps shader resource slots.");
 				if (!Resource)
 				{
 					RenderEncoder->setVertexBuffer(nullptr, 0, Stream);
@@ -551,13 +550,9 @@ namespace Durin
 				for (const auto& Region : Regions)
 				{
 					const bool bVolume = Destination->GetDimension() == ETextureDimension::Texture3D;
-					const NS::UInteger RowLength = Region.BufferRowLength
-						? Region.BufferRowLength : Region.TextureExtent.Width;
-					const NS::UInteger ImageHeight = Region.BufferImageHeight
-						? Region.BufferImageHeight : Region.TextureExtent.Height;
-					const NS::UInteger RowPitch = RowLength
-						* MetalBytesPerTexel(Destination->GetFormat());
-					const NS::UInteger ImagePitch = RowPitch * ImageHeight;
+					const auto Layout = GetBufferTextureCopyFootprint(*Texture, Region);
+					require(Layout);
+					const auto [RowPitch, ImagePitch, Size] = *Layout;
 					for (uint32 Layer = 0; Layer < Region.TextureNumArrayLayers; ++Layer)
 						Encoder->copyFromBuffer(Buffer->GetHandle(), Region.BufferOffset + Layer * ImagePitch, RowPitch, ImagePitch, MTL::Size::Make(Region.TextureExtent.Width,
 								Region.TextureExtent.Height,
@@ -583,13 +578,9 @@ namespace Durin
 				for (const auto& Region : Regions)
 				{
 					const bool bVolume = Source->GetDimension() == ETextureDimension::Texture3D;
-					const NS::UInteger RowLength = Region.BufferRowLength
-						? Region.BufferRowLength : Region.TextureExtent.Width;
-					const NS::UInteger ImageHeight = Region.BufferImageHeight
-						? Region.BufferImageHeight : Region.TextureExtent.Height;
-					const NS::UInteger RowPitch = RowLength
-						* MetalBytesPerTexel(Source->GetFormat());
-					const NS::UInteger ImagePitch = RowPitch * ImageHeight;
+					const auto Layout = GetBufferTextureCopyFootprint(*Texture, Region);
+					require(Layout);
+					const auto [RowPitch, ImagePitch, Size] = *Layout;
 					for (uint32 Layer = 0; Layer < Region.TextureNumArrayLayers; ++Layer)
 						Encoder->copyFromTexture(Texture->GetHandle(), bVolume ? 0 : Region.TextureFirstArrayLayer + Layer, Region.TextureMip, MTL::Origin::Make(Region.TextureOffset.X,
 								Region.TextureOffset.Y, bVolume ? Region.TextureOffset.Z : 0), MTL::Size::Make(Region.TextureExtent.Width,

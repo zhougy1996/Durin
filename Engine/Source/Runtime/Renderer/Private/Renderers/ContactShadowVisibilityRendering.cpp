@@ -173,10 +173,9 @@ namespace Durin
 			&& bComputeExtentSupported)
 			return {ERoute::Compute, ERouteReason::Compute};
 		ERouteReason FragmentReason = ERouteReason::ComputePayloadUnavailable;
-		if (Inputs.bComputePayloadReady && !Inputs.bComputeTargetReady)
+		if (!Inputs.bComputeTargetReady)
 			FragmentReason = ERouteReason::ComputeTargetUnavailable;
-		else if (Inputs.bComputePayloadReady && Inputs.bComputeTargetReady
-			&& !bComputeExtentSupported)
+		else if (Inputs.bComputePayloadReady && !bComputeExtentSupported)
 			FragmentReason = ERouteReason::ComputeExtentUnsupported;
 		if (Inputs.bFragmentReady)
 			return {ERoute::Fragment, FragmentReason};
@@ -255,14 +254,16 @@ namespace Durin
 			&& View.ViewRect.Height <= Height - View.ViewRect.Y;
 		const bool bInputsValid = View.ViewRect.Width != 0
 			&& View.ViewRect.Height != 0 && bViewFits;
-		auto Compute = bInputsValid ? PrepareContactComputeDraw() : std::nullopt;
+		const bool bComputeTarget = bInputsValid && Preference != EContactShadowRoutePreference::Fragment
+			&& GDynamicRHI && GDynamicRHI->RHIIsTextureSupported(DescribeComputeTarget(Width, Height));
+		auto Compute = bComputeTarget ? PrepareContactComputeDraw() : std::nullopt;
 		const FRHICapabilities* Capabilities =
 			GDynamicRHI != nullptr ? GDynamicRHI->RHIGetCapabilities() : nullptr;
 		ContactShadow::FRouteInputs Inputs{
 			.bRequested = true,
 			.bInputsValid = bInputsValid,
 			.bComputePayloadReady = Compute.has_value(),
-			.bComputeTargetReady = Preference != EContactShadowRoutePreference::Fragment,
+			.bComputeTargetReady = bComputeTarget,
 			.bFragmentReady = false,
 			.Width = Width,
 			.Height = Height,
@@ -274,7 +275,8 @@ namespace Durin
 		Prepared->Decision = ContactShadow::SelectRoute(Inputs);
 		if (Prepared->Decision.Route == ContactShadow::ERoute::Compute)
 			Prepared->Draw = std::move(*Compute);
-		else if (bInputsValid && Preference != EContactShadowRoutePreference::Compute)
+		else if (bInputsValid && Preference != EContactShadowRoutePreference::Compute
+			&& GDynamicRHI && GDynamicRHI->RHIIsTextureSupported(DescribeFragmentTarget(Width, Height)))
 		{
 			auto Fragment = PrepareContactFragmentDraw(CommandList, FullscreenGeometry);
 			Inputs.bFragmentReady = Fragment && FullscreenGeometry.GetVertexBuffer_RenderThread()

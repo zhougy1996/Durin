@@ -601,7 +601,7 @@ namespace Durin::VulkanRHI
 		{
 			const auto Footprint = GetBufferTextureCopyFootprint(*Destination, Region);
 			requiref(Footprint, "Invalid Vulkan copy footprint: {}", ToString(Footprint.error()));
-			UseBufferRange(Source, Region.BufferOffset, *Footprint);
+			UseBufferRange(Source, Region.BufferOffset, Footprint->Size);
 			const FRHITextureSubresourceRange Range{Region.TextureAspect, Region.TextureMip, 1,
 				Region.TextureFirstArrayLayer, Region.TextureNumArrayLayers};
 			UseTextureRange(Destination, Range);
@@ -643,7 +643,7 @@ namespace Durin::VulkanRHI
 			const FRHITextureSubresourceRange Range{Region.TextureAspect, Region.TextureMip, 1,
 				Region.TextureFirstArrayLayer, Region.TextureNumArrayLayers};
 			UseTextureRange(Source, Range);
-			UseBufferRange(Destination, Region.BufferOffset, *Footprint);
+			UseBufferRange(Destination, Region.BufferOffset, Footprint->Size);
 			NativeRegions.emplace_back(
 				uint64(Destination->GetBackingOffset()) + Region.BufferOffset, Region.BufferRowLength, Region.BufferImageHeight,
 				vk::ImageSubresourceLayers(ToVulkanAspectFlags(Region.TextureAspect),

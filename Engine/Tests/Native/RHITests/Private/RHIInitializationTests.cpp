@@ -5,6 +5,7 @@
 #include "RHITransition.h"
 
 #include "DynamicRHI.h"
+#include "Backend/RHITextureLimits.h"
 #include "RHIGlobals.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
@@ -354,6 +355,32 @@ namespace Durin
 		EXPECT_FALSE(ResolveRHIBackend(""));
 		EXPECT_FALSE(ResolveRHIBackend("Metal"));
 		EXPECT_FALSE(ResolveRHIBackend("unknown"));
+	}
+
+	TEST(FRHIInitializationTests, TextureLimitsSelectShapeAndCountCubeFaces)
+	{
+		using Shape = ERHITextureDimensionFlags;
+		FRHICapabilities Caps;
+		Caps.SupportedTextureDimensions = Shape::Texture2D | Shape::Texture3D | Shape::TextureCube;
+		Caps.MaxTextureDimension2D = 128;
+		Caps.MaxTextureDimensionCube = 64;
+		Caps.MaxTextureDimension3D = 16;
+		Caps.MaxTextureArrayLayers = 12;
+
+		auto Flat = FRHITextureCreateDesc::Create2D("Flat", 128, 128, EPixelFormat::RGBA8_UNORM);
+		EXPECT_TRUE(ResolveTextureDimension(Flat, Caps));
+		EXPECT_FALSE(ResolveTextureDimension(Flat.SetExtent(128, 129), Caps));
+		auto Volume = FRHITextureCreateDesc::Create3D("Volume").SetExtent(16).SetDepth(16);
+		EXPECT_TRUE(ResolveTextureDimension(Volume, Caps));
+		EXPECT_FALSE(ResolveTextureDimension(Volume.SetDepth(17), Caps));
+		auto Cube = FRHITextureCreateDesc::CreateCube("Cube").SetExtent(64);
+		EXPECT_TRUE(ResolveTextureDimension(Cube, Caps));
+		EXPECT_FALSE(ResolveTextureDimension(Cube.SetExtent(65), Caps));
+		auto Array = FRHITextureCreateDesc::CreateCubeArray("Array").SetExtent(64).SetArraySize(12);
+		EXPECT_FALSE(ResolveTextureDimension(Array, Caps));
+		Caps.SupportedTextureDimensions |= Shape::TextureCubeArray;
+		EXPECT_TRUE(ResolveTextureDimension(Array, Caps));
+		EXPECT_FALSE(ResolveTextureDimension(Array.SetArraySize(18), Caps));
 	}
 
 	TEST(FRHIInitializationTests, CapabilitySnapshotPublishesOnlyAfterSuccessfulInit)

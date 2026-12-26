@@ -2,6 +2,7 @@
 #include "RHITransition.h"
 #include "Backend/RHICreation.h"
 #include "Backend/RHIValidation.h"
+#include "Backend/RHITextureLimits.h"
 #include "Backend/RHICompletionBackend.h"
 #include "VulkanTexture.h"
 #include "VulkanSubmission.h"
@@ -341,36 +342,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanDynamicRHI::IsNormalizedTextureSupported(const FRHITextureCreateDesc& CreateDesc) const -> bool
 	{
 		const FRHICapabilities* Capabilities = RHIGetCapabilities();
-		if (Capabilities == nullptr) return false;
-		const bool bTexture2D = CreateDesc.Dimension == ETextureDimension::Texture2D;
-		const bool bTexture2DArray =
-			CreateDesc.Dimension == ETextureDimension::Texture2DArray;
-		const bool bTexture3D = CreateDesc.Dimension == ETextureDimension::Texture3D;
-		const bool bTextureCube = CreateDesc.Dimension == ETextureDimension::TextureCube;
-		if ((!bTexture2D && !bTexture2DArray && !bTexture3D && !bTextureCube)
-			|| (bTexture2D && !EnumHasAnyFlags(Capabilities->SupportedTextureDimensions,
-				ERHITextureDimensionFlags::Texture2D))
-			|| (bTexture2DArray && !EnumHasAnyFlags(
-				Capabilities->SupportedTextureDimensions,
-				ERHITextureDimensionFlags::Texture2DArray))
-			|| (bTexture3D && !EnumHasAnyFlags(Capabilities->SupportedTextureDimensions,
-				ERHITextureDimensionFlags::Texture3D))
-			|| (bTextureCube && !EnumHasAnyFlags(Capabilities->SupportedTextureDimensions,
-				ERHITextureDimensionFlags::TextureCube)))
-		{
-			return false;
-		}
-		const uint32 DimensionLimit = bTexture3D
-			? Capabilities->MaxTextureDimension3D
-			: (bTextureCube ? Capabilities->MaxTextureDimensionCube
-				: Capabilities->MaxTextureDimension2D);
-		if (static_cast<uint32>(CreateDesc.Extent.x) > DimensionLimit
-			|| static_cast<uint32>(CreateDesc.Extent.y) > DimensionLimit
-			|| (bTexture3D && CreateDesc.Depth > DimensionLimit)
-			|| (!bTexture3D && CreateDesc.ArraySize > Capabilities->MaxTextureArrayLayers))
-		{
-			return false;
-		}
+		if (!Capabilities || !ResolveTextureDimension(CreateDesc, *Capabilities)) return false;
 
 		const vk::ImageCreateInfo ImageInfo = BuildTextureImageCreateInfo(CreateDesc);
 		try
@@ -391,7 +363,7 @@ namespace Durin::VulkanRHI
 			{
 				const uint32 Width = std::max(1u, static_cast<uint32>(CreateDesc.Extent.x) >> MipIndex);
 				const uint32 Height = std::max(1u, static_cast<uint32>(CreateDesc.Extent.y) >> MipIndex);
-				const uint32 Depth = bTexture3D
+				const uint32 Depth = CreateDesc.Dimension == ETextureDimension::Texture3D
 					? std::max(1u, static_cast<uint32>(CreateDesc.Depth) >> MipIndex) : 1u;
 				const uint64 SliceSize = GetPixelFormatLayout(CreateDesc.Format, Width, Height).DataSize;
 				if (SliceSize > std::numeric_limits<uint64>::max() / Depth) return false;
