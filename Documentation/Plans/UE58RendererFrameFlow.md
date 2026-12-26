@@ -56,6 +56,12 @@ build and dispatch separate streams within the same mesh pass.
 [Wrapped dispatch](#stage-7-wrapped-dispatch) keeps compatible views
 together across the X group limit. The [large dispatch replay](#stage-7-large-dispatch-replay)
 verified both bins with 66,049 groups at production stride.
+[Segmented item uploads](#stage-7-segmented-item-uploads) remove the
+intermediate merged CPU item arrays.
+[Vulkan staging reuse](#stage-7-vulkan-staging-reuse) removes recurring
+large upload allocations in the warm replay.
+[RDG upload fill](#stage-7-rdg-upload-fill) generates UnCulled items
+from compact IDs directly in the backend mapping.
 Metal and exclusive-host performance acceptance remain open.
 
 ## Goal
@@ -628,6 +634,12 @@ After Stage 6, apply the [build](../Agents/BuildAndRun.md) and
   layer boundaries, including per-bin padding and merge limits.
 - [x] Run the [large dispatch replay](#stage-7-large-dispatch-replay) with
   both dominant bins and compare the X-only, wrapped and native paths.
+- [x] Transfer [load balancer item storage](#stage-7-segmented-item-uploads)
+  through RDG and compare both large-bin workloads.
+- [x] Check [Vulkan staging reuse](#stage-7-vulkan-staging-reuse) under
+  lease retention, memory pressure and repeated large uploads.
+- [x] Verify [RDG upload fill](#stage-7-rdg-upload-fill) across graph
+  retirement and view boundaries with the existing GPU layout.
 - [ ] Obtain quiet-lane timing with scheduler states and bounded application frames.
 - [x] Validate Win64 Engine and Sandbox consumers with the Editor all build
   and ordinary native suite. Verify cooked Game water and activation
@@ -3904,6 +3916,202 @@ CPU and graph time, profile 1 for kernel sums. Local evidence is in
 `20261226-114436-912603-31872-ctest.log`).
 Eight ordinary Win64 Release targets passed with threaded RHI
 (`20261226-114538-002271-50156-ctest.log`).
+
+#### Stage 7 segmented item uploads
+
+2026-12-26. Base `355aefd3d`. UE 5.8.2
+`InstanceCullingMergedContext.cpp:44,115–124` reserves the totals,
+records bin offsets and appends batches and items. The load balancer
+uses retained storage for no-copy uploads in
+`InstanceCullingLoadBalancer.h:174–196`. Durin keeps the ordering and
+packed ABI. It defers the item concatenation to the backend copy into
+mapped storage. This differs from UE's CPU array append. The
+[ownership contract](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts)
+requires no per-view upload command, extra setup join or persistent cache.
+
+The [large replay](#stage-7-large-dispatch-replay) uses 4,227,075 instance
+visits. For UnCulled dominance the two bins contain 4,226,945 singletons
+and 65 Generic items. Removing the intermediate item arrays avoids
+33,816,080 bytes of live CPU payload and one copy of those bytes.
+For Generic dominance the corresponding reduction is 528,912 bytes.
+These are logical item sizes calculated from the packed counts. Segment
+metadata, allocation slack and backend staging are separate. GPU upload
+volume and the number of item buffers are unchanged.
+
+**Diagnostic replay.** The control used the original Renderer merge from
+`355aefd3d` with the same updated RHI and retirement code as the segmented
+path. Order was segmented, control, control, segmented. Each path used
+the preceding replay protocol, with 72 samples per cell. Compilation logs
+confirmed a Renderer rebuild at every switch. A preliminary comparison
+with stale object files was discarded. The table shows median / p95 in
+microseconds for the 65,535 X limit with wrapping enabled. Recording ends
+after graph execution. The additional `completion_ns` interval starts at
+phase sealing and ends after the existing GPU idle and RHI flush, before
+query collection. It includes replay and waiting. No wait was added to
+production rendering.
+
+| Dominant bin | Interval | Merged CPU array | Segmented |
+|---|---|---:|---:|
+| Generic | Recording | 343 / 412 | 334 / 596 |
+| Generic | Through completion | 979 / 1258 | 1017 / 1839 |
+| Generic | GPU graph | 408 / 448 | 413 / 457 |
+| UnCulled | Recording | 8203 / 11348 | 509 / 873 |
+| UnCulled | Through completion | 17940 / 27036 | 10160 / 13715 |
+| UnCulled | GPU graph | 1982 / 9622 | 1887 / 3208 |
+
+UnCulled recording fell 93.8% and time through completion fell 43.4%.
+The native X limit showed the same direction (8,344 to 524 µs recording,
+17,528 to 10,107 µs through completion). Generic completion rose 3.9%.
+The shaders are unchanged. High host load and variable GPU timings
+preclude a kernel speedup claim or an exclusive-host performance gate.
+All runs checked visible IDs, indirect arguments, logical buffer sizes
+and dispatch counts. Local evidence is `Build/Stage7DispatchStreamA.csv`,
+`Build/Stage7DispatchLinearA.csv`, `Build/Stage7DispatchLinearB.csv`
+and `Build/Stage7DispatchStreamB.csv`, in that order. CTest logs are
+`20261226-123523-936767-2416-ctest.log`,
+`20261226-123611-454965-9152-ctest.log`,
+`20261226-123630-619356-41432-ctest.log` and
+`20261226-123705-432586-56436-ctest.log`.
+
+**Validation.** RHI tests cover capacity, cancellation and ordered writes.
+RDG tests verify a single resolved interval after setup and replay beyond
+graph retirement. A renderer test checks storage identity and retained
+counts. The full run exposed a mapped-write fixture copy and an inline
+Vulkan shutdown stall. The fixture now observes the mapped range directly.
+Temporary tracing identified an outstanding `Vulkan.EndOfPipe` task waiting
+for a marker only the inline owner could poll. [Inline retirement](../Runtime/Rendering/RHI/VulkanMemoryAndGPUCompletion.md#payload-resource-ownership)
+now runs on that owner. The tracing code was removed. Win64 Release Editor
+`build all` and all 139 ordinary native targets passed
+(`20261226-123732-109245-58116-cmake.log`,
+`20261226-123801-569880-58028-ctest.log`).
+Native Metal validation remains open.
+
+#### Stage 7 Vulkan staging reuse
+
+2026-12-26. Base `9c339244b`. UE 5.8.2 `VulkanBuffer.cpp:435` acquires
+mapped transfer storage. `VulkanMemory.cpp:1402–1415,4421–4455,4576–4614`
+gates flush by coherence, matches free buffers by size and memory flags
+and ages completed entries. Durin keeps [transfer arenas](../Runtime/Rendering/RHI/VulkanMemoryAndGPUCompletion.md#transfer-arenas)
+for small writes. Whole upload pages above 8 MiB now reuse the exact
+size and queue after lease release. The 96 MiB idle limit is local policy
+to bound replay without frame ends. Regular uploads try free space before
+polling. Single-region buffer copies use stack storage. The segmented
+writer still fills the mapped range directly and records the copy on
+the current command list.
+
+**Win64 Release inline replay.** Two control runs followed by two updated
+runs of the [65-view workload](#stage-7-large-dispatch-replay), 432 rows
+per file. Snapshots outside timing count graphics timeline increments
+(submit infos, not native API calls) and memory deltas. Every measured
+sample had one graphics submit info and zero arena waits. Both versions
+uploaded 34,355,652 bytes for UnCulled and 1,068,484 for Generic in six
+writes (twelve for split). All 432 updated UnCulled samples reused every
+range. Each control sample allocated one transfer buffer, 33,815,568
+bytes for wrapped/native or 33,029,136 for split. Generic allocated none.
+
+The table gives median / p95 microseconds, 72 samples per cell without
+kernel probes. Completion includes recording, replay, idle and flush.
+
+| Workload | Control recording | Reuse recording | Control completion | Reuse completion |
+|---|---:|---:|---:|---:|
+| Generic wrapped | 312 / 366 | 312 / 378 | 945 / 1136 | 923 / 1164 |
+| UnCulled split | 469 / 579 | 455 / 555 | 6711 / 8511 | 6437 / 8314 |
+| UnCulled wrapped | 445 / 579 | 453 / 578 | 8493 / 10342 | 6449 / 7718 |
+| UnCulled native | 451 / 589 | 442 / 509 | 8698 / 10457 | 6427 / 8034 |
+
+Wrapped UnCulled completion fell 24.1%. GPU graph median moved from
+1,633 to 1,642 µs. High CPU load and sequential run order limit timing
+to diagnostic evidence. No kernel or isolated transfer speedup is claimed.
+The updated arena reported 92,010,520 logical bytes during UnCulled replay,
+including setup and both dispatch sizes. The old 8 MiB counter excluded
+dedicated pages. This is not a comparable resident-memory delta.
+
+Evidence under `Build/` uses `Stage7DispatchStagingBase{A,B}.csv` and
+`Stage7DispatchStagingNew{A,B}.csv`. CTest logs in `.agent-state/logs/`
+are `20261226-131034-238120-42480-ctest.log`,
+`20261226-131051-981443-4248-ctest.log`,
+`20261226-131415-713952-29656-ctest.log` and
+`20261226-131432-040583-34788-ctest.log`.
+Release Vulkan RHI integration, material rendering, GPUScene and texture
+cook integration passed (`20261226-131454-319448-52996-ctest.log`). Coverage includes retained leases,
+mapping identity, size mismatch, budget eviction and idle expiry.
+
+#### Stage 7 RDG upload fill
+
+2026-12-26. Base `4b1a84983`. UE 5.8.2 `RenderGraphBuilder.cpp:2745,2814`
+invokes the data fill callback on locked storage. The ordinary data
+path still copies at lines 2769 and 2829. UE's load balancer passes
+packed arrays with `NoCopy` in `InstanceCullingLoadBalancer.h:183,196`.
+Durin adopts the fill contract and specializes the UnCulled producer.
+Its compact source representation is a local optimization.
+
+**Ownership.** [RDG resolution](../Runtime/Rendering/Pipeline/RenderGraphExecution.md)
+moves per-view ID vectors into the existing immutable upload command.
+The [callback](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md)
+only receives source and destination spans during backend replay. No
+view, graph allocation or mapped pointer is captured. Each segment
+restarts its prefix. Generic still uploads packed items. No additional
+join, submission, shader change or per-view upload is needed.
+
+**Cost.** For 4,226,945 singletons the retained logical input falls
+from 33,815,560 to 16,907,780 bytes. The count also replaces 66,049
+local four-byte batch headers. The merged headers remain. The full
+packed array copy disappears, but encoding still reads IDs and writes
+33,815,560 bytes to staging. Total UnCulled-dominant upload stays
+34,355,652 bytes. All measured inline samples reused staging with zero
+arena waits and one graphics submit info. GPU readback checked every
+visible ID and the indirect arguments during warmup.
+
+**Release replay.** Two runs each of packed, scalar and block fill
+on the [65-view workload](#stage-7-large-dispatch-replay). Scalar fill
+regressed wrapped completion to 20,092 µs median. The x64 implementation
+now interleaves four items per iteration with unaligned SSE2 stores.
+Short tails and other architectures retain the scalar implementation.
+Median / p95 in µs below use 72 samples per cell without kernel probes.
+Recording starts at sealing, after view setup. Completion includes replay
+and waiting. Host load was high and run order sequential.
+
+| Workload | Packed recording | Block recording | Packed completion | Block completion |
+|---|---:|---:|---:|---:|
+| Generic wrapped | 311 / 346 | 315 / 450 | 939 / 1093 | 950 / 1328 |
+| UnCulled split | 451 / 523 | 451 / 583 | 6456 / 8544 | 5621 / 7282 |
+| UnCulled wrapped | 444 / 533 | 452 / 541 | 6459 / 8099 | 5157 / 6563 |
+| UnCulled native | 445 / 544 | 443 / 513 | 6450 / 7844 | 5203 / 6947 |
+
+Wrapped UnCulled completion fell 20.1%. Recording rose 1.8%. Generic
+wrapped completion rose 1.1% with a higher tail. GPU graph median for
+wrapped UnCulled moved from 1,646 to 1,621 µs. These runs do not isolate
+CPU fill duration or demonstrate a kernel speedup. Quiet-host and native
+Metal results remain open.
+
+**Evidence.** Under `Build/`, `Stage7Dispatch{Packed,Fill,Block}{A,B}.csv`
+contain 432 rows each. CTest logs under `.agent-state/logs/` in run order
+are `20261226-131849-884092-62384-ctest.log`,
+`20261226-131904-816971-48580-ctest.log`,
+`20261226-132605-289156-48700-ctest.log`,
+`20261226-132620-133864-54188-ctest.log`,
+`20261226-133011-757249-47504-ctest.log` and
+`20261226-133023-544579-25612-ctest.log`.
+
+**Validation.** The first focused suite saw persistent GPUScene buffer
+references fall from four to two between snapshots. The direct-ID case
+passed in isolation. An RHI flush alone does not retire parallel RDG
+storage. The fixture now awaits async graph deletion before both counts.
+The generated upload test also waits for graph deletion before replay.
+Production code adds no waits. Win64 Release Editor `build all` and all 139
+ordinary native targets passed (`20261226-133052-720231-53260-cmake.log`,
+`20261226-133606-836738-53992-ctest.log`).
+
+Two threaded runs bracketing an additional inline check also passed
+readback and the same upload and allocation checks (432 rows each).
+Wrapped UnCulled completion medians varied from 18,473 to 6,128 to
+5,969 µs in that order. The first threaded run also took 2,497 µs for
+Generic versus 1,105 µs on repeat. These diagnostics are separate from
+the inline table. The timeline counter is unavailable in threaded
+mode. See `Stage7DispatchBlock{Threaded,Check,ThreadedB}.csv` and
+`20261226-133730-806540-62496-ctest.log`,
+`20261226-133804-788914-25308-ctest.log` and
+`20261226-133816-471337-31324-ctest.log`.
 
 #### Stage 7 workspace acceptance
 

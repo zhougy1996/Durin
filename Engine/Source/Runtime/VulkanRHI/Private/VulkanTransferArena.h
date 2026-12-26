@@ -25,6 +25,8 @@ namespace Durin::VulkanRHI
 		// Dynamic binding pools include normal and oversize pages in this hard cap.
 		uint64 MaxCapacity = 0;
 		EBufferUsageFlags BindingUsage = EBufferUsageFlags::None;
+		// Optional idle budget for exact-size transfer uploads, independent of in-flight bursts.
+		uint64 MaxCachedUploadBytes = 0;
 	};
 
 	// A mapped buffer interval reserved for one queue submission.
@@ -109,6 +111,7 @@ namespace Durin::VulkanRHI
 			uint64 Size = 0;
 			bool bOversize = false;
 			bool bHasServedAllocation = false;
+			uint64 FreeFrame = 0;
 			std::vector<FFreeRange> FreeRanges;
 			std::vector<FRetiredRange> RetiredRanges;
 
@@ -118,6 +121,7 @@ namespace Durin::VulkanRHI
 			}
 		};
 		auto ReclaimRanges() -> void;
+		auto TrimCachedUploads() -> void;
 		auto AllocateDedicatedRange(uint64 Size, uint64 Alignment,
 			const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferRange;
 		auto CreatePage(uint64 Size, bool bOversize, FRHIQueueId Queue) -> FPage*;
@@ -132,5 +136,9 @@ namespace Durin::VulkanRHI
 		FVulkanTransferArenaConfig Config;
 		std::vector<std::unique_ptr<FPage>> Pages;
 		std::vector<std::unique_ptr<FPage>> OversizePages;
+		// Oldest completion first. Only whole pages without outstanding leases enter this list.
+		std::vector<std::unique_ptr<FPage>> CachedUploads;
+		uint64 CachedUploadBytes = 0;
+		uint64 FrameNumber = 0;
 	};
 }

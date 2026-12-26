@@ -20,7 +20,13 @@ namespace Durin::RHICommandListTest
 			{ return static_cast<std::byte*>(Range->GetData()) + Offset; }
 			auto Commit(IRHICommandContext& Context, FRHIBuffer* Buffer, uint32 WriteOffset, uint32 Size) -> void override
 			{
-				Context.RHIWriteBuffer(Buffer, WriteOffset, FByteView(static_cast<std::byte*>(GetData()), Size));
+				// Like a native mapped commit, observe the existing range directly.
+				auto& Recorder = dynamic_cast<FRecordingCommandContext&>(Context.GetLowestLevelContext());
+				const auto* Source = static_cast<const std::byte*>(GetData());
+				Recorder.ObservedBuffer = Buffer;
+				Recorder.ObservedBufferOffset = WriteOffset;
+				Recorder.ObservedBufferDataAddress = reinterpret_cast<uintptr_t>(Source);
+				Recorder.ObservedBufferData.assign(Source, Source + Size);
 			}
 		private:
 			std::shared_ptr<FRHIDynamicBufferWriteRange> Range;
@@ -293,6 +299,34 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Buffer->Contents[1], std::byte{0});
 	}
 
+	TEST_F(FUploadReplayTests, SegmentedUploadRetainsTypedStorageAndReplaysOneOrderedWrite)
+	{
+		const auto Before = GetBufferUploadStats().LiveBytes;
+		auto Buffer = MakeRefCount<FTestBuffer>(FRHIBufferDesc{32, 4,
+			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy});
+		const std::array<uint32, 3> Expected{11, 22, 33};
+		FRHICommandList List;
+		{
+			std::vector<std::vector<uint32>> Parts{{11, 22}, {}, {33}};
+			Parts[0].reserve(128);
+			const auto Capacity = (Parts[0].capacity() + Parts[2].capacity()) * sizeof(uint32);
+			auto Upload = FRHIBufferUploadData::TakeSegments(std::move(Parts));
+			EXPECT_EQ(Upload->GetSize(), sizeof(Expected));
+			EXPECT_TRUE(Upload->GetContiguousData().empty());
+			List.WriteBuffer(Buffer, 4, Upload);
+			FRHICommandList Canceled;
+			Canceled.WriteBuffer(Buffer, 16, Upload);
+			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + Capacity);
+		}
+		EXPECT_EQ(List.WaitAndGetNumRecordedCommands(), 1u);
+		List.FinishRecording();
+		Immediate.QueueCommandList(std::move(List));
+		Executor.Submit(ERHISubmitFlags::None);
+		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before);
+		EXPECT_EQ(std::memcmp(Buffer->Contents.data() + 4, Expected.data(), sizeof(Expected)), 0);
+		EXPECT_EQ(Buffer->Contents[16], std::byte{});
+	}
+
 	TEST(FRHICommandListTests, SharedUploadDataChargesCapacityUntilLastCommandIsCanceled)
 	{
 		const auto Before = GetBufferUploadStats().LiveBytes;
@@ -326,7 +360,7 @@ namespace Durin::RHICommandListTest
 		{
 			std::shared_ptr<void> Current, Submitted;
 			void RHISetReplayStorageOwner(std::shared_ptr<void> Owner) override { Current = std::move(Owner); }
-			void RHIWriteBuffer(FRHIBuffer*, uint32, FByteView) override { Submitted = Current; }
+			void RHIWriteBuffer(FRHIBuffer*, uint32, const FRHIBufferUploadData&) override { Submitted = Current; }
 		};
 		FContext Context;
 		FRHICommandListExecutor Executor(Context);

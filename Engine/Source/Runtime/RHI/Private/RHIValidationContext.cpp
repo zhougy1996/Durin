@@ -645,9 +645,9 @@ namespace Durin
 			WrappedContext->RHICopyTexture(Source, Destination, Regions);
 		}
 
-		auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void override
+		auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, const FRHIBufferUploadData& Data) -> void override
 		{
-			RHI_VALIDATION_CHECK(Buffer && Offset <= Buffer->GetSize() && Data.size() <= Buffer->GetSize() - Offset);
+			RHI_VALIDATION_CHECK(Buffer && Offset <= Buffer->GetSize() && Data.GetSize() <= Buffer->GetSize() - Offset);
 			WrappedContext->RHIWriteBuffer(Buffer, Offset, Data);
 		}
 

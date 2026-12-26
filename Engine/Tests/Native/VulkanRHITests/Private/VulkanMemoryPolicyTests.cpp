@@ -2068,6 +2068,44 @@ namespace Durin::VulkanRHI
 				EXPECT_TRUE(Arena.Acquire(128, 16, SyncPoint));
 			}
 
+			{
+				FVulkanTransferArena Arena(*Device, {
+					.PageSize = 128, .MaxPageCount = 1, .DebugName = "CachedStaging",
+					.MaxCachedUploadBytes = 512});
+				auto First = Arena.Acquire(320, 16, SyncPoint);
+				ASSERT_TRUE(First);
+				auto Lease = First.GetAllocationOwner();
+				auto* Buffer = First.GetBuffer();
+				auto* Mapping = First.GetMappedPointer();
+				ASSERT_NE(Mapping, nullptr);
+				First.Retire();
+				auto Concurrent = Arena.Acquire(320, 16, SyncPoint);
+				ASSERT_TRUE(Concurrent);
+				EXPECT_NE(Concurrent.GetBuffer(), Buffer);
+				Concurrent = {};
+				Lease.reset();
+				Arena.ReclaimCompleted();
+				EXPECT_EQ(Arena.GetCapacity(), 320u);
+				auto Smaller = Arena.Acquire(256, 16, SyncPoint);
+				EXPECT_EQ(Arena.GetCapacity(), 576u);
+				auto Reused = Arena.Acquire(320, 64, SyncPoint);
+				ASSERT_TRUE(Reused);
+				EXPECT_EQ(Reused.GetBuffer(), Buffer);
+				EXPECT_EQ(Reused.GetMappedPointer(), Mapping);
+				Reused.GetMappedPointer()[0] = std::byte{0x42};
+				Reused.Flush();
+				Reused.Retire();
+				Arena.ReclaimCompleted();
+				Smaller.Retire();
+				Arena.ReclaimCompleted();
+				EXPECT_EQ(Arena.GetCapacity(), 256u);
+				Arena.ReclaimCompleted();
+				Arena.ReclaimCompleted();
+				EXPECT_EQ(Arena.GetCapacity(), 256u);
+				Arena.ReclaimCompleted();
+				EXPECT_EQ(Arena.GetCapacity(), 0u);
+			}
+
 			GDynamicRHI->RHIResetMemoryStatistics();
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			constexpr uint32 PageSize = 8 * 1024 * 1024;
@@ -2103,7 +2141,7 @@ namespace Durin::VulkanRHI
 				GDynamicRHI->RHIGetMemoryStatistics();
 			const auto& Upload = UploadStatistics.Classes[
 				static_cast<uint32>(ERHIMemoryAllocationClass::TransferUpload)];
-			EXPECT_EQ(Upload.ArenaCapacityBytes, 32ull * 1024 * 1024);
+			EXPECT_EQ(Upload.ArenaCapacityBytes, 4ull * PageSize + Bytes.size());
 			EXPECT_EQ(Upload.ArenaLiveBytes, 0u);
 			EXPECT_GE(Upload.ArenaHighWaterBytes, 40ull * 1024 * 1024);
 			EXPECT_GE(Upload.ArenaOverflowCount, 1u);

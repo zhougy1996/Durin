@@ -142,10 +142,10 @@ namespace Durin
 				Work.Generic.Add(Base + I, Generic, 0);
 				Work.Result.CandidateCount = Generic;
 				Work.Result.Arguments.push_back({.IndexCount = 3});
-				Work.UnCulled.ReserveStorage((Size - Generic + 63) / 64, Size - Generic);
+				Work.UnCulled.ReserveStorage(Size - Generic);
 				for (uint32 J = Generic; J < Size; ++J) Work.UnCulled.AddSingle(Base + I + J);
 				GenericGroups += static_cast<uint32>(Work.Generic.GetBatches().size());
-				SingleGroups += static_cast<uint32>(Work.UnCulled.GetBatches().size());
+				SingleGroups += Work.UnCulled.GetNumBatches();
 				ASSERT_LE(Context->GetCullingBufferBytes(), FInstanceCullingContext::MaximumGeneratedBytes);
 				FMeshDrawCommandPassTestAccess::Attach(Pass, std::move(Context));
 				ASSERT_TRUE(Manager.RegisterPass(Pass, Stats, false));
@@ -162,6 +162,13 @@ namespace Durin
 				+[](const FGPUTimingQueryRHIRef& Q) { Queries.push_back(Q); } : nullptr);
 			using Clock = std::chrono::steady_clock;
 			auto Query = GDynamicRHI->RHICreateGPUTimingQuery();
+			// The graphics timeline advances per submit info, including batched queue calls.
+			// Only inline replay owns the backend here. Zero marks unavailable threaded data.
+			const auto Submitted = [&]() -> uint64 {
+				return Commands.IsRHIThreadEnabled() ? 0 : GDynamicRHI->RHIGetDiagnosticSnapshot().Completion.LastSubmittedToken;
+			};
+			const auto FirstToken = Submitted();
+			const auto Before = GDynamicRHI->RHIGetMemoryStatistics();
 			const auto Start = Clock::now();
 			ASSERT_TRUE(Manager.SealPhase(PassType));
 			std::array<FOutput, 2> Outputs{};
@@ -184,6 +191,12 @@ namespace Durin
 			const auto Stop = Clock::now();
 			Commands.BlockUntilGPUIdle();
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			const auto Completed = Clock::now();
+			const auto After = GDynamicRHI->RHIGetMemoryStatistics();
+			const auto SubmitInfos = Submitted() - FirstToken;
+			constexpr auto Upload = static_cast<uint32>(ERHIMemoryAllocationClass::TransferUpload);
+			const auto& Initial = Before.Classes[Upload];
+			const auto& Final = After.Classes[Upload];
 			GDynamicRHI->RHICollectCompletedResources();
 			const auto Time = GDynamicRHI->RHIGetGPUTimingResult(Query);
 			ASSERT_EQ(Time.State, ERHIGPUTimingResultState::Ready);
@@ -219,7 +232,13 @@ namespace Durin
 			if (Sample >= 0)
 				CSV << Sample << ',' << Singles << ',' << static_cast<int>(Mode) << ',' << Stats.GPUCullingBufferBytes << ','
 					<< std::chrono::duration_cast<std::chrono::nanoseconds>(Stop - Start).count() << ','
-					<< Time.DurationNanoseconds << ',' << Batches * 2 << ',' << KernelNs << ',' << Limits[0] << ',' << Profile << '\n';
+					<< Time.DurationNanoseconds << ',' << Batches * 2 << ',' << KernelNs << ',' << Limits[0] << ',' << Profile << ','
+					<< std::chrono::duration_cast<std::chrono::nanoseconds>(Completed - Start).count() << ','
+					<< After.UploadOperationCount - Before.UploadOperationCount << ',' << After.UploadBytes - Before.UploadBytes << ','
+					<< Final.AllocationCount - Initial.AllocationCount << ',' << Final.AllocationBytes - Initial.AllocationBytes << ','
+					<< Final.ArenaCapacityBytes << ',' << Final.ArenaReuseCount - Initial.ArenaReuseCount << ','
+					<< Final.ArenaOversizeCount - Initial.ArenaOversizeCount << ',' << Final.ArenaWaitCount - Initial.ArenaWaitCount
+					<< ',' << SubmitInfos << '\n';
 		}
 	}
 }
@@ -233,7 +252,8 @@ TEST_F(FInstanceDispatchVulkanTests, WrappedDispatchAcrossViews)
 	if (!File) GTEST_SKIP() << "Set DURIN_WRAPPED_DISPATCH_CSV for the large Vulkan replay";
 	std::ofstream CSV(File);
 	ASSERT_TRUE(CSV);
-	CSV << "sample,single_dominant,mode,generated_bytes,cpu_ns,gpu_ns,dispatches,kernels_ns,native_max_x,profile\n";
+	CSV << "sample,single_dominant,mode,generated_bytes,cpu_ns,gpu_ns,dispatches,kernels_ns,native_max_x,profile,completion_ns,"
+		"uploads,upload_bytes,allocations,allocation_bytes,capacity,reuses,oversize,waits,inline_graphics_submit_infos\n";
 	(void)Rendering->GetRenderer();
 	FSceneTestOwner Owner;
 	EnqueueRenderCommand("WrappedDispatch", [&](FRHICommandListImmediate& Commands) {

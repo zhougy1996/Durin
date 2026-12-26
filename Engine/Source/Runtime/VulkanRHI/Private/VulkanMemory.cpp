@@ -251,6 +251,11 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanMemoryManager::Flush(const FVulkanAllocation& Allocation, vk::DeviceSize Offset, vk::DeviceSize Size) const -> void
 	{
+		if (GetMemoryType(Allocation).propertyFlags & vk::MemoryPropertyFlagBits::eHostCoherent)
+		{
+			require(Offset <= Allocation.GetSize());
+			return;
+		}
 		const FVulkanMappedRange Range = NormalizeVulkanMappedRange(
 			Offset, Size, Allocation.GetSize(),
 			Device->GetGpuProperties().limits.nonCoherentAtomSize);

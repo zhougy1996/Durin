@@ -4,7 +4,7 @@ Summary: Define how one declared render graph becomes an ordered, bounded submis
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-26
 
 ## Compilation and Ordering
 
@@ -192,8 +192,14 @@ adjustment, and it only drops the attachment barriers of the absorbed boundary.
 
 `FRDGBuilder::Execute` records each pre-pass batch, invokes the pass
 callback with a pass-scoped resource view, and then records final batches.
-`QueueBufferUpload` copies a byte span; `QueueBufferUploadOwned` moves a byte
-buffer. Each creates a Copy recording pass with an exact `TransferWrite` byte
+`QueueBufferUpload` copies a byte span. `QueueBufferUploadOwned` moves a byte
+buffer. `QueueBufferUploadPayload` resolves an immutable RHI payload after
+resource setup. It accepts disjoint CPU allocations in logical byte order
+and retains their ownership across graph retirement. For generated
+segments the resolver transfers source storage and declares the encoded
+size. The backend invokes the stateless encoder at replay with its mapping
+in scope. No graph pointer or mapped address crosses the recording boundary.
+Each creates a Copy recording pass with an exact `TransferWrite` byte
 use and an RHI `WriteBuffer` command. The destination must declare
 `DestinationCopy`. Upload sources allocate on demand and share observational
 CPU byte accounting with pending uniform data and native upload commands.

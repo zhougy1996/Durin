@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RendererAPI.h"
 
 namespace Durin
 {
@@ -53,17 +54,6 @@ namespace Durin
 			Items.reserve(NumItems);
 		}
 
-		// UnCulled maps one source to one lane, even for consecutive IDs.
-		auto AddSingle(uint32 Offset) -> void
-		{
-			check(Offset < OffsetLimit && Items.size() == TotalInstances);
-			const uint32 Prefix = TotalInstances & PrefixMask;
-			if (!Prefix) Batches.push_back({TotalInstances << CountBits});
-			Items.push_back({(Offset << CountBits) | 1u, Prefix});
-			++Batches.back().FirstAndCount;
-			++TotalInstances;
-		}
-
 		auto Add(uint32 Offset, uint32 Count, uint32 Payload) -> void
 		{
 			check(uint64(Offset) + Count <= OffsetLimit && Payload < (1u << (32 - PrefixBits)));
@@ -106,6 +96,13 @@ namespace Durin
 		}
 
 		auto GetTotalNumInstances() const -> uint32 { return TotalInstances; }
+		// Item spans are setup-only. RDG takes their storage at resource
+		// resolution, while the compact batch table still describes the work.
+		auto TakeItems() -> std::vector<FPackedItem> { return std::move(Items); }
+		auto GetNumItems() const -> uint32
+		{
+			return Batches.empty() ? 0 : Batches.back().GetFirstItem() + Batches.back().GetNumItems();
+		}
 		auto GetItems() const -> std::span<const FPackedItem> { return Items; }
 		auto GetBatches() const -> std::span<const FPackedBatch> { return Batches; }
 
@@ -113,6 +110,38 @@ namespace Durin
 		uint32 TotalInstances = 0;
 		std::vector<FPackedItem> Items;
 		std::vector<FPackedBatch> Batches;
+	};
+
+	// One lane per source. Batch boundaries and prefixes follow from the
+	// view-local index, so setup only has to retain the original scene IDs.
+	class FUnCulledInstanceLoadBalancer
+	{
+		using FBalancer = FInstanceCullingLoadBalancer;
+
+	public:
+		RENDERER_API static auto FillItems(std::span<const uint32> Source, std::span<std::byte> Destination) noexcept -> void;
+
+		auto Reset() -> void { Ids.clear(); Count = 0; }
+		auto ReserveStorage(size_t Size) -> void { Ids.reserve(Size); }
+		auto AddSingle(uint32 Id) -> void
+		{
+			check(Id < FBalancer::OffsetLimit && Count == Ids.size());
+			Ids.push_back(Id);
+			++Count;
+		}
+		auto GetTotalNumInstances() const -> uint32 { return Count; }
+		auto GetNumBatches() const -> uint32 { return (Count + FBalancer::ThreadGroupSize - 1) / FBalancer::ThreadGroupSize; }
+		auto GetBatch(uint32 Index) const -> FBalancer::FPackedBatch
+		{
+			check(Index < GetNumBatches());
+			const uint32 First = Index * FBalancer::ThreadGroupSize;
+			return {(First << FBalancer::CountBits) | std::min(Count - First, FBalancer::ThreadGroupSize)};
+		}
+		auto TakeIds() -> std::vector<uint32> { return std::move(Ids); }
+
+	private:
+		std::vector<uint32> Ids;
+		uint32 Count = 0;
 	};
 
 	static_assert(sizeof(FInstanceCullingLoadBalancer::FPackedItem) == 8);

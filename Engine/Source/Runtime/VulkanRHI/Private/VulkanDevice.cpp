@@ -385,7 +385,8 @@ namespace Durin::VulkanRHI
 			.AllocationClass = EVulkanAllocationClassCandidate::TransferUpload,
 			.PageSize = 8ull * 1024 * 1024,
 			.MaxPageCount = 4,
-			.DebugName = "VulkanUploadArena"});
+			.DebugName = "VulkanUploadArena",
+			.MaxCachedUploadBytes = 96ull * 1024 * 1024});
 		ReadbackArena = new FVulkanTransferArena(*this, {
 			.AllocationClass = EVulkanAllocationClassCandidate::TransferReadback,
 			.PageSize = 4ull * 1024 * 1024,

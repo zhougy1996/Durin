@@ -70,7 +70,7 @@ namespace Durin
 		}
 
 		auto GetGenericLoadBalancer() const -> const FInstanceCullingLoadBalancer& { require(GPU); return GPU->Work.Generic; }
-		auto GetUnCulledLoadBalancer() const -> const FInstanceCullingLoadBalancer& { require(GPU); return GPU->Work.UnCulled; }
+		auto GetUnCulledLoadBalancer() const -> const FUnCulledInstanceLoadBalancer& { require(GPU); return GPU->Work.UnCulled; }
 		auto GetCandidateCount() const -> uint32 { return GPU ? GPU->Work.Result.CandidateCount : 0; }
 		RENDERER_API auto GetCullingBufferBytes() const -> size_t;
 		auto GetGraphResult() const -> const FInstanceCullingResult& { require(GPU); return GPU->Work.Result; }
@@ -95,7 +95,7 @@ namespace Durin
 		{
 			const FInstanceCullingView* View;
 			FInstanceCullingLoadBalancer Generic;
-			FInstanceCullingLoadBalancer UnCulled;
+			FUnCulledInstanceLoadBalancer UnCulled;
 
 			auto NumInstances() const -> uint32 { return Generic.GetTotalNumInstances() + UnCulled.GetTotalNumInstances(); }
 

@@ -124,8 +124,15 @@ namespace Durin
 		require(!Data.empty());
 		auto Result = std::shared_ptr<FRHIBufferUploadData>(new FRHIBufferUploadData);
 		Result->Accounting = FRHIBufferUploadAccounting::Track(Data.capacity());
+		Result->Size = Data.size();
 		Result->Owned = std::move(Data);
 		return Result;
+	}
+
+	auto FRHIBufferUploadData::CopyTo(void* Destination) const -> void
+	{
+		if (Fill) Fill(SegmentOwner.get(), static_cast<std::byte*>(Destination));
+		else std::memcpy(Destination, GetData().data(), Size);
 	}
 
 	auto FRHICommandListBase::CreateUniformBufferRange(const void* Data, uint32 Size) -> FRHIUniformBufferRange

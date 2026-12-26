@@ -175,8 +175,8 @@ namespace
 			{ ADD_FAILURE() << "Unexpected backend operation: RHICopyTextureToBuffer"; }
 			auto RHICopyTexture(FRHITexture* Source, FRHITexture* Destination, std::span<const FRHITextureCopyRegion> Regions) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHICopyTexture"; }
-			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void override
-			{ auto& Bytes = static_cast<FSceneBuffer*>(Buffer)->Bytes; std::ranges::copy(Data, Bytes.begin() + Offset); WrittenBytes += Data.size(); }
+			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, const FRHIBufferUploadData& Data) -> void override
+			{ auto& Bytes = static_cast<FSceneBuffer*>(Buffer)->Bytes; Data.CopyTo(Bytes.data() + Offset); WrittenBytes += Data.GetSize(); }
 			auto RHIInitializeTexture(FRHITexture* Texture) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIInitializeTexture"; }
 			auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData) -> void override
@@ -999,10 +999,12 @@ namespace
 			std::vector<uint32> DirectIds(3, ReadData.InstanceId);
 			// Compare ownership after both submissions have released transient views.
 			auto& Commands = Executor.GetImmediateCommandList();
+			FRDGBuilder::WaitForAsyncDeleteTask();
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 			const auto Buffers = Context.GetGPUScene().GetResourceBuffers();
 			const std::array References{Buffers[0]->GetRefCount(), Buffers[1]->GetRefCount(), Buffers[2]->GetRefCount()};
 			const auto UploadedIds = UploadDirectIds(Context, DirectIds);
+			FRDGBuilder::WaitForAsyncDeleteTask();
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 			for (size_t Index = 0; Index < Buffers.size(); ++Index)
 				EXPECT_EQ(Buffers[Index]->GetRefCount(), References[Index]);

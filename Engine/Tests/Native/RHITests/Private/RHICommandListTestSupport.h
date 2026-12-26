@@ -261,15 +261,16 @@ namespace Durin::RHICommandListTest
 		auto RHIWriteBuffer(
 			FRHIBuffer* Buffer,
 			uint32 Offset,
-			FByteView Data) -> void override
+			const FRHIBufferUploadData& Data) -> void override
 		{
 			Operations.emplace_back("WriteBuffer");
-			ObservedBufferDataAddress = reinterpret_cast<uintptr_t>(Data.data());
+			ObservedBufferDataAddress = reinterpret_cast<uintptr_t>(Data.GetContiguousData().data());
 			ObservedBuffer = Buffer;
 			ObservedBufferOffset = Offset;
-			ObservedBufferData.assign(Data.begin(), Data.end());
+			ObservedBufferData.resize(Data.GetSize());
+			Data.CopyTo(ObservedBufferData.data());
 			if (auto* Test = dynamic_cast<FTestBuffer*>(Buffer); Test && !Test->Contents.empty())
-				std::memcpy(Test->Contents.data() + Offset, Data.data(), Data.size());
+				Data.CopyTo(Test->Contents.data() + Offset);
 		}
 		auto RHIInitializeTexture(FRHITexture*) -> void override
 		{

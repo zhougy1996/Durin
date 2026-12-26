@@ -111,7 +111,7 @@ namespace Durin::VulkanRHI
 		auto RHICopyTexture(FRHITexture* Source, FRHITexture* Destination,
 			std::span<const FRHITextureCopyRegion> Regions) -> void override;
 
-		auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void override;
+		auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, const FRHIBufferUploadData& Data) -> void override;
 
 		auto RHIInitializeTexture(FRHITexture* Texture) -> void override;
 

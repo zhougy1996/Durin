@@ -284,17 +284,17 @@ namespace Durin::VulkanRHI
 	auto FVulkanBuffer::Write(
 		FVulkanCommandListContext& Context,
 		uint32 Offset,
-		FByteView Data) -> void
+		const FRHIBufferUploadData& Data) -> void
 	{
 		CheckRHIExecutionThread();
-		check(!Data.empty() && Offset <= Desc.Size && Data.size() <= Desc.Size - Offset);
+		check(Data.GetSize() && Offset <= Desc.Size && Data.GetSize() <= Desc.Size - Offset);
 		require(!bUniformBacking);
 		// A patch can overlap a draw already recorded against the same slice.
 		// Order it on the GPU, including writes after a pool miss.
 		if (void* MappedData = GetMappedPointer(); MappedData && !bSupportsMappedWrites)
 		{
-			std::memcpy(static_cast<std::byte*>(MappedData) + Offset, Data.data(), Data.size());
-			FlushMappedMemory(Offset, static_cast<uint32>(Data.size()));
+			Data.CopyTo(static_cast<std::byte*>(MappedData) + Offset);
+			FlushMappedMemory(Offset, static_cast<uint32>(Data.GetSize()));
 			Context.RecordValidationAccess({this}, ERHIAccess::HostWrite);
 			const std::array Transition{FRHITransitionInfo{
 				this, ERHIAccess::HostWrite, ERHIAccess::TransferWrite}};
@@ -304,10 +304,10 @@ namespace Durin::VulkanRHI
 
 		const uint64 Alignment = std::max<uint64>(16,
 			Device.GetGpuProperties().limits.nonCoherentAtomSize);
-		FVulkanTransferRange Staging = Context.AcquireUploadRange(Data.size(), Alignment);
+		FVulkanTransferRange Staging = Context.AcquireUploadRange(Data.GetSize(), Alignment);
 		FVulkanBuffer* StagingBuffer = Staging.GetBuffer();
-		GVulkanMemoryBaselineTracker.RecordUpload(Data.size());
-		std::memcpy(Staging.GetMappedPointer(), Data.data(), Data.size());
+		GVulkanMemoryBaselineTracker.RecordUpload(Data.GetSize());
+		Data.CopyTo(Staging.GetMappedPointer());
 		Staging.Flush();
 		Context.RecordValidationAccess({StagingBuffer}, ERHIAccess::HostWrite);
 		const std::array StagingTransition{FRHITransitionInfo{
@@ -317,7 +317,7 @@ namespace Durin::VulkanRHI
 			this, ERHIAccess::Discard, ERHIAccess::TransferWrite}};
 		Context.GetHighestLevelContext().RHITransition(PreCopyTransition);
 		const std::array CopyRegions{FRHIBufferCopyRegion{
-			Staging.GetOffset(), Offset, Data.size()}};
+			Staging.GetOffset(), Offset, Data.GetSize()}};
 		Context.GetHighestLevelContext().RHICopyBuffer(StagingBuffer, this, CopyRegions);
 		Staging.Retire();
 	}

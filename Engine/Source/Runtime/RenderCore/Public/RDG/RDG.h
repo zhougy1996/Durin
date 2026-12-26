@@ -183,6 +183,10 @@ namespace Durin
 			uint32 Offset, FByteBuffer Data) -> FRDGPassHandle;
 		RENDERCORE_API auto QueueBufferUploadOwned(FRDGBufferRef Buffer,
 			uint32 Offset, TMoveOnlyFunction<FByteBuffer()> Data) -> FRDGPassHandle;
+		// Resolve once after resource setup. The command retains the immutable
+		// source independently of graph storage, including segmented uploads.
+		RENDERCORE_API auto QueueBufferUploadPayload(FRDGBufferRef Buffer, uint32 Offset,
+			TMoveOnlyFunction<std::shared_ptr<const FRHIBufferUploadData>()> Resolve) -> FRDGPassHandle;
 		// Snapshots source bytes and declares one mip/slice upload. Partial writes
 		// preserve existing contents; complete overwrites may discard them.
 		RENDERCORE_API auto QueueTextureUpload(FRDGTextureRef Texture,

@@ -93,6 +93,8 @@ namespace Durin::VulkanRHI
 		: Device(InDevice)
 		, Config(InConfig)
 	{
+		check(!Config.MaxCachedUploadBytes || (!Config.MaxCapacity
+			&& Config.AllocationClass == EVulkanAllocationClassCandidate::TransferUpload));
 		check(Config.PageSize > 0 && Config.MaxPageCount > 0
 			&& Config.PageSize <= std::numeric_limits<uint32>::max());
 		check(Config.AllocationClass
@@ -112,6 +114,7 @@ namespace Durin::VulkanRHI
 			DestroyPage(*Page);
 		}
 		OversizePages.clear();
+		for (auto& Page : CachedUploads) DestroyPage(*Page);
 		for (auto& Page : Pages)
 		{
 			DestroyPage(*Page);
@@ -130,6 +133,32 @@ namespace Durin::VulkanRHI
 		require(SyncPoint.GetState() == ERHIGPUSubmissionState::Pending
 			|| SyncPoint.GetState() == ERHIGPUSubmissionState::Submitted
 			|| SyncPoint.GetState() == ERHIGPUSubmissionState::Complete);
+		const auto TryReuse = [&]() -> FVulkanTransferRange {
+			if (Size <= Config.PageSize)
+			{
+				for (const auto& Page : Pages)
+					if (auto Range = TryAllocateFromPage(*Page, Size, Alignment, SyncPoint))
+						return Range;
+			}
+			else
+			{
+				for (auto It = CachedUploads.begin(); It != CachedUploads.end(); ++It)
+				{
+					if ((*It)->Size != Size || (*It)->Queue != FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue)
+						continue;
+					OversizePages.push_back(std::move(*It));
+					CachedUploads.erase(It);
+					CachedUploadBytes -= Size;
+					return TryAllocateFromPage(*OversizePages.back(), Size, Alignment, SyncPoint);
+				}
+			}
+			return {};
+		};
+		// Avoid polling all queues for every small write in an upload burst.
+		if (Config.AllocationClass == EVulkanAllocationClassCandidate::TransferUpload)
+		{
+			if (auto Range = TryReuse()) return Range;
+		}
 		ReclaimRanges();
 		if (Config.AllocationClass == EVulkanAllocationClassCandidate::DynamicUpload)
 		{
@@ -141,19 +170,13 @@ namespace Durin::VulkanRHI
 			GVulkanMemoryBaselineTracker.RecordArenaOverflow(Config.AllocationClass);
 			return {};
 		};
+		if (auto Range = TryReuse()) return Range;
 		if (Size > Config.PageSize)
 		{
 			if (Config.MaxCapacity && Size > Config.MaxCapacity - GetCapacity()) return Pressure();
 			return AllocateDedicatedRange(Size, Alignment, SyncPoint);
 		}
 
-		for (const auto& Page : Pages)
-		{
-			if (auto Range = TryAllocateFromPage(*Page, Size, Alignment, SyncPoint))
-			{
-				return Range;
-			}
-		}
 		if (Pages.size() >= Config.MaxPageCount && Config.AllocationClass != EVulkanAllocationClassCandidate::DynamicUpload)
 			std::erase_if(Pages, [&](const auto& Page) {
 				if (Page->Queue == FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue || !Page->IsFree()) return false;
@@ -211,6 +234,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanTransferArena::ReclaimCompleted() -> void
 	{
+		++FrameNumber;
 		ReclaimRanges();
 		// Trim at collection boundaries, leaving free pages available for reuse during a burst.
 		for (size_t I = Pages.size(); I && Pages.size() > Config.MaxPageCount;)
@@ -227,42 +251,50 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		Device.PollQueues();
-		for (auto& Page : Pages)
-		{
-			std::erase_if(Page->RetiredRanges,
-				[this, &Page](const FRetiredRange& Range) {
-					if (!Range.AllocationOwner.expired())
-					{
-						return false;
-					}
-					InsertFreeRange(*Page, {Range.Offset, Range.Size});
-					GVulkanMemoryBaselineTracker.RecordArenaRangeReclaimed(
-						Config.AllocationClass, Range.Size);
-					return true;
-				});
-		}
-		std::erase_if(OversizePages,
-			[this](const std::unique_ptr<FPage>& Page) {
-				if (Config.AllocationClass == EVulkanAllocationClassCandidate::DynamicUpload)
-				{
-					std::erase_if(Page->RetiredRanges, [&](const FRetiredRange& Range) {
-						if (!Range.AllocationOwner.expired()) return false;
-						InsertFreeRange(*Page, {Range.Offset, Range.Size});
-						GVulkanMemoryBaselineTracker.RecordArenaRangeReclaimed(Config.AllocationClass, Range.Size);
-						return true;
-					});
-					return false;
-				}
-				if (Page->RetiredRanges.empty()
-					|| !Page->RetiredRanges.front().AllocationOwner.expired())
-				{
-					return false;
-				}
-				GVulkanMemoryBaselineTracker.RecordArenaRangeReclaimed(
-					Config.AllocationClass, Page->RetiredRanges.front().Size);
-				DestroyPage(*Page);
+		const auto Reclaim = [&](FPage& Page) {
+			std::erase_if(Page.RetiredRanges, [&](const FRetiredRange& Range) {
+				if (!Range.AllocationOwner.expired()) return false;
+				InsertFreeRange(Page, {Range.Offset, Range.Size});
+				GVulkanMemoryBaselineTracker.RecordArenaRangeReclaimed(Config.AllocationClass, Range.Size);
 				return true;
 			});
+		};
+		for (auto& Page : Pages) Reclaim(*Page);
+		for (auto& Page : OversizePages)
+		{
+			Reclaim(*Page);
+			if (Config.AllocationClass == EVulkanAllocationClassCandidate::DynamicUpload || !Page->IsFree())
+				continue;
+			if (Page->Size <= Config.MaxCachedUploadBytes)
+			{
+				Page->FreeFrame = FrameNumber;
+				CachedUploadBytes += Page->Size;
+				CachedUploads.push_back(std::move(Page));
+			}
+			else
+			{
+				DestroyPage(*Page);
+				Page.reset();
+			}
+		}
+		std::erase(OversizePages, nullptr);
+		TrimCachedUploads();
+	}
+
+	auto FVulkanTransferArena::TrimCachedUploads() -> void
+	{
+		constexpr uint64 KeepFrames = 2;
+		auto FirstKept = CachedUploads.begin();
+		while (FirstKept != CachedUploads.end())
+		{
+			auto& Page = **FirstKept;
+			if (CachedUploadBytes <= Config.MaxCachedUploadBytes && FrameNumber - Page.FreeFrame <= KeepFrames)
+				break;
+			CachedUploadBytes -= Page.Size;
+			DestroyPage(Page);
+			++FirstKept;
+		}
+		CachedUploads.erase(CachedUploads.begin(), FirstKept);
 	}
 
 	auto FVulkanTransferArena::GetPageCount() const -> uint32
@@ -272,7 +304,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanTransferArena::GetCapacity() const -> uint64
 	{
-		uint64 Bytes = 0;
+		uint64 Bytes = CachedUploadBytes;
 		for (const auto& Page : Pages) Bytes += Page->Size;
 		for (const auto& Page : OversizePages) Bytes += Page->Size;
 		return Bytes;
@@ -304,18 +336,9 @@ namespace Durin::VulkanRHI
 			Config.DebugName, static_cast<uint32>(Size), 0, Usage));
 		Page->FreeRanges.push_back({0, Size});
 		FPage* Result = Page.get();
-		if (bOversize)
-		{
-			OversizePages.push_back(std::move(Page));
-			if (Config.AllocationClass == EVulkanAllocationClassCandidate::DynamicUpload)
-				GVulkanMemoryBaselineTracker.RecordArenaPageAllocated(Config.AllocationClass, Size);
-		}
-		else
-		{
-			Pages.push_back(std::move(Page));
-			GVulkanMemoryBaselineTracker.RecordArenaPageAllocated(
-				Config.AllocationClass, Size);
-		}
+		(bOversize ? OversizePages : Pages).push_back(std::move(Page));
+		if (!bOversize || Config.AllocationClass != EVulkanAllocationClassCandidate::TransferReadback)
+			GVulkanMemoryBaselineTracker.RecordArenaPageAllocated(Config.AllocationClass, Size);
 		return Result;
 	}
 
@@ -411,28 +434,37 @@ namespace Durin::VulkanRHI
 	auto FVulkanTransferArena::InsertFreeRange(FPage& Page, FFreeRange Range)
 		-> void
 	{
-		Page.FreeRanges.push_back(Range);
-		std::ranges::sort(Page.FreeRanges, {}, &FFreeRange::Offset);
-		std::vector<FFreeRange> Coalesced;
-		for (const FFreeRange& Candidate : Page.FreeRanges)
+		auto& Free = Page.FreeRanges;
+		auto Next = std::ranges::lower_bound(Free, Range.Offset, {}, &FFreeRange::Offset);
+		const uint64 End = Range.Offset + Range.Size;
+		check(End <= Page.Size && (Next == Free.end() || End <= Next->Offset));
+		if (Next != Free.begin())
 		{
-			if (!Coalesced.empty()
-				&& Coalesced.back().Offset + Coalesced.back().Size
-					== Candidate.Offset)
+			auto& Previous = *(Next - 1);
+			check(Previous.Offset + Previous.Size <= Range.Offset);
+			if (Previous.Offset + Previous.Size == Range.Offset)
 			{
-				Coalesced.back().Size += Candidate.Size;
-			}
-			else
-			{
-				Coalesced.push_back(Candidate);
+				Previous.Size += Range.Size;
+				if (Next != Free.end() && End == Next->Offset)
+				{
+					Previous.Size += Next->Size;
+					Free.erase(Next);
+				}
+				return;
 			}
 		}
-		Page.FreeRanges = std::move(Coalesced);
+		if (Next != Free.end() && End == Next->Offset)
+		{
+			Next->Offset = Range.Offset;
+			Next->Size += Range.Size;
+			return;
+		}
+		Free.insert(Next, Range);
 	}
 
 	auto FVulkanTransferArena::DestroyPage(FPage& Page) -> void
 	{
-		if (!Page.bOversize || Config.AllocationClass == EVulkanAllocationClassCandidate::DynamicUpload)
+		if (!Page.bOversize || Config.AllocationClass != EVulkanAllocationClassCandidate::TransferReadback)
 		{
 			GVulkanMemoryBaselineTracker.RecordArenaPageFreed(
 				Config.AllocationClass, Page.Size);

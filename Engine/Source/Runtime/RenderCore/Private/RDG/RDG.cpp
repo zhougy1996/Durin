@@ -653,10 +653,20 @@ namespace Durin
 		uint32 Offset, TMoveOnlyFunction<FByteBuffer()> Data) -> FRDGPassHandle
 	{
 		require(Data);
+		return QueueBufferUploadPayload(Buffer, Offset, [Resolve = std::move(Data)]() mutable {
+			return FRHIBufferUploadData::Take(Resolve());
+		});
+	}
+
+	auto FRDGBuilder::QueueBufferUploadPayload(FRDGBufferRef Buffer, uint32 Offset,
+		TMoveOnlyFunction<FUploadOwner()> Resolve) -> FRDGPassHandle
+	{
+		require(Resolve);
 		auto* Owner = AllocObject<FUploadOwner>();
-		const auto Binding = CreateBufferRange(Buffer, [Owner, Offset, Resolve = std::move(Data)]() mutable {
-			*Owner = FRHIBufferUploadData::Take(Resolve());
-			return FRDGBufferInterval{Offset, (*Owner)->GetData().size()};
+		const auto Binding = CreateBufferRange(Buffer, [Owner, Offset, Resolve = std::move(Resolve)]() mutable {
+			*Owner = Resolve();
+			require(*Owner);
+			return FRDGBufferInterval{Offset, (*Owner)->GetSize()};
 		});
 		return QueueBufferUploadData(Binding, Owner);
 	}

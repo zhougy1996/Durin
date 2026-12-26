@@ -1,3 +1,4 @@
+#include "RHIBufferUploadData.h"
 #include "RenderingThreadTest.h"
 #include "MeshDrawCommandTestSupport.h"
 #include "Materials/MaterialInterface.h"
@@ -329,7 +330,42 @@ TEST(InstanceCullingLoadBalancer, SplitsRangesAndRestoresPartialBatches)
         }
     }
     EXPECT_EQ(Candidate, 129u);
+    const auto OriginalItems = Balancer.GetItems();
+    const auto Items = Balancer.TakeItems();
+    EXPECT_EQ(Items.data(), OriginalItems.data());
+    EXPECT_EQ(Items.size(), OriginalItems.size());
+    EXPECT_EQ(Balancer.GetNumItems(), Items.size());
     EXPECT_EQ(Balancer.GetTotalNumInstances(), Candidate);
+}
+
+TEST_F(FRendererSceneContractTests, UnCulledFillRestartsPrefixesAndRetainsOnlySceneIds)
+{
+    using namespace Durin;
+    using FBalancer = FInstanceCullingLoadBalancer;
+    FUnCulledInstanceLoadBalancer Singles;
+    for (uint32 I = 0; I < 65; ++I) Singles.AddSingle(200 - 2 * I);
+    std::vector<std::vector<uint32>> Views;
+    Views.push_back(Singles.TakeIds());
+    ASSERT_EQ(Singles.GetNumBatches(), 2u);
+    EXPECT_EQ(Singles.GetBatch(0).GetNumItems(), 64u);
+    EXPECT_EQ(Singles.GetBatch(1).GetFirstItem(), 64u);
+    EXPECT_EQ(Singles.GetBatch(1).GetNumItems(), 1u);
+    Singles.Reset();
+    for (uint32 I = 0; I < 7; ++I) Singles.AddSingle(FBalancer::OffsetLimit - 1 - I);
+    Views.push_back(Singles.TakeIds());
+    const auto Capacity = (Views[0].capacity() + Views[1].capacity()) * sizeof(uint32);
+    auto Upload = FRHIBufferUploadData::TakeSegments<uint32, FBalancer::FPackedItem, FUnCulledInstanceLoadBalancer::FillItems>(std::move(Views));
+    EXPECT_EQ(Upload->GetOwnedPayloadBytes(), Capacity);
+    std::array<FBalancer::FPackedItem, 72> Items{};
+    ASSERT_EQ(Upload->GetSize(), sizeof(Items));
+    Upload->CopyTo(Items.data());
+    for (uint32 I = 0; I < Items.size(); ++I)
+    {
+        EXPECT_EQ(Items[I].GetInstanceDataOffset(), I < 65 ? 200 - 2 * I : FBalancer::OffsetLimit - 1 - (I - 65));
+        EXPECT_EQ(Items[I].GetBatchPrefix(), I < 65 ? I % 64 : I - 65);
+        EXPECT_EQ(Items[I].GetNumInstances(), 1u);
+        EXPECT_EQ(Items[I].GetPayload(), 0u);
+    }
 }
 
 TEST_F(FRendererSceneContractTests, MeshCommandMetadataSeparatesGeometryEligibilityFromSceneAddressing)
@@ -464,10 +500,9 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
         EXPECT_EQ(Pass.GetBasePassRange(EMeshBasePass::Opaque).NumCommands, bMerge ? 1u : 64u);
         EXPECT_TRUE(Context.GetGenericLoadBalancer().GetItems().empty());
         const auto& Singles = Context.GetUnCulledLoadBalancer();
-        ASSERT_EQ(Singles.GetItems().size(), 64u);
-        ASSERT_EQ(Singles.GetBatches().size(), 1u);
-        EXPECT_EQ(Singles.GetBatches()[0].GetNumItems(), 64u);
-        for (const auto Item : Singles.GetItems()) EXPECT_EQ(Item.GetNumInstances(), 1u);
+        ASSERT_EQ(Singles.GetTotalNumInstances(), 64u);
+        ASSERT_EQ(Singles.GetNumBatches(), 1u);
+        EXPECT_EQ(Singles.GetBatch(0).GetNumItems(), 64u);
         EXPECT_TRUE(Context.GetArguments().empty());
         if (bMerge)
         {
@@ -538,7 +573,7 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
             FInstanceCullingAdmissionDiagnostics Diagnostics;
             ASSERT_TRUE(Context->SetupDrawCommands(Draws, Mixed, &SceneData, &Diagnostics, true, Budget - 1));
             EXPECT_EQ(Diagnostics.OverflowCandidates, 1u);
-            EXPECT_TRUE(Context->GetUnCulledLoadBalancer().GetItems().empty());
+            EXPECT_EQ(Context->GetUnCulledLoadBalancer().GetTotalNumInstances(), 0u);
             EXPECT_EQ(Context->GetGenericLoadBalancer().GetTotalNumInstances(), 63u);
         }
         for (const int32 Bucket : {1, INDEX_NONE})

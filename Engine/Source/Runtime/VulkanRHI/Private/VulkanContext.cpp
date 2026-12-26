@@ -561,19 +561,22 @@ namespace Durin::VulkanRHI
 		auto* Destination = FVulkanBuffer::Cast(DestinationRHI);
 		RetainWriteRange(Source->GetWriteRange());
 		RetainWriteRange(Destination->GetWriteRange());
-		std::vector<vk::BufferCopy> NativeRegions;
-		NativeRegions.reserve(Regions.size());
+		vk::BufferCopy SingleRegion;
+		std::vector<vk::BufferCopy> MultipleRegions;
+		if (Regions.size() > 1) MultipleRegions.resize(Regions.size());
+		auto* NativeRegions = Regions.size() == 1 ? &SingleRegion : MultipleRegions.data();
+		size_t Index = 0;
 		for (const auto& Region : Regions)
 		{
 			UseBufferRange(Source, Region.SourceOffset, Region.Size);
 			UseBufferRange(Destination, Region.DestinationOffset, Region.Size);
-			NativeRegions.emplace_back(uint64(Source->GetBackingOffset()) + Region.SourceOffset,
+			NativeRegions[Index++] = vk::BufferCopy(uint64(Source->GetBackingOffset()) + Region.SourceOffset,
 				uint64(Destination->GetBackingOffset()) + Region.DestinationOffset, Region.Size);
 		}
 		auto* CommandBuffer = GetCommandBuffer();
 		CommandBuffer->BeginDiagnosticRegion("Durin.Transfer.BufferCopy");
 		CommandBuffer->GetHandle().copyBuffer(
-			Source->GetHandle(), Destination->GetHandle(), NativeRegions);
+			Source->GetHandle(), Destination->GetHandle(), static_cast<uint32>(Regions.size()), NativeRegions);
 		CommandBuffer->EndDiagnosticRegion();
 	}
 
@@ -1013,7 +1016,7 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanCommandListContext::RHIWriteBuffer(
-		FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void
+		FRHIBuffer* Buffer, uint32 Offset, const FRHIBufferUploadData& Data) -> void
 	{
 		CheckRHIExecutionThread();
 		check(Buffer);

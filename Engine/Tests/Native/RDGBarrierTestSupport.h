@@ -91,7 +91,7 @@ namespace Durin
 		{ ADD_FAILURE() << "Unexpected backend operation: RHICopyTextureToBuffer"; }
 		auto RHICopyTexture(FRHITexture* Source, FRHITexture* Destination, std::span<const FRHITextureCopyRegion> Regions) -> void override
 		{ ADD_FAILURE() << "Unexpected backend operation: RHICopyTexture"; }
-		auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void override
+		auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, const FRHIBufferUploadData& Data) -> void override
 		{ ADD_FAILURE() << "Unexpected backend operation: RHIWriteBuffer"; }
 		auto RHIInitializeTexture(FRHITexture* Texture) -> void override
 		{ ADD_FAILURE() << "Unexpected backend operation: RHIInitializeTexture"; }

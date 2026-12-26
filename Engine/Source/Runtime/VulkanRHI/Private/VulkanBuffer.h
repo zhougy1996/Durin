@@ -92,7 +92,7 @@ namespace Durin::VulkanRHI
 		VULKANRHI_API auto FlushMappedMemory(uint32 Offset = 0, uint32 Size = 0) -> void;
 		VULKANRHI_API auto InvalidateMappedMemory(uint32 Offset = 0, uint32 Size = 0) -> void;
 
-		auto Write(FVulkanCommandListContext& Context, uint32 Offset, FByteView Data) -> void;
+		auto Write(FVulkanCommandListContext& Context, uint32 Offset, const FRHIBufferUploadData& Data) -> void;
 
 #if ENABLE_RHI_VALIDATION
 		auto GetValidationBacking() const -> const FRHIBuffer* override { return GetBackingBuffer(); }

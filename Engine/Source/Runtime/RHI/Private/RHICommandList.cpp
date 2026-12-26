@@ -1375,7 +1375,7 @@ namespace Durin
 					ValidateBufferDiscard(Context, Buffer);
 					Buffer->PrepareDiscardWrite(Context);
 				}
-				Context.RHIWriteBuffer(ExecutingList.Retain(Buffer), Offset, Data->GetData());
+				Context.RHIWriteBuffer(ExecutingList.Retain(Buffer), Offset, *Data);
 			}
 			auto GetOwnedPayloadBytes() const -> size_t { return Data->GetOwnedPayloadBytes(); }
 		};
@@ -3446,8 +3446,7 @@ namespace Durin
 	{
 		require(IsRecording());
 		require(Buffer && Data);
-		const auto Bytes = Data->GetData();
-		require(!Bytes.empty() && Offset <= Buffer->GetSize() && Bytes.size() <= Buffer->GetSize() - Offset);
+		require(Data->GetSize() && Offset <= Buffer->GetSize() && Data->GetSize() <= Buffer->GetSize() - Offset);
 		RecordMutation<FCommands::FBufferWriteCommand>(TRefCountPtr<FRHIBuffer>(Buffer), Offset, std::move(Data));
 		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Write);
 	}

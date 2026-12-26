@@ -1,3 +1,4 @@
+#include "RHIBufferUploadData.h"
 #include "../../StubDynamicRHI.h"
 #include "NativeTaskEnvironment.h"
 #include "RDGParameterTestSupport.h"
@@ -323,10 +324,11 @@ namespace Durin
 			};
 			std::vector<FUpload> Uploads;
 			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset,
-				FByteView Data) -> void override
+				const FRHIBufferUploadData& Data) -> void override
 			{
-				Uploads.push_back({Buffer, Offset,
-					FByteBuffer(Data.begin(), Data.end())});
+				FByteBuffer Bytes(Data.GetSize());
+				Data.CopyTo(Bytes.data());
+				Uploads.push_back({Buffer, Offset, std::move(Bytes)});
 			}
 		};
 
@@ -2771,6 +2773,80 @@ namespace Durin
 				{0, 0, 0, 0, 2, 2}, Case == 1 ? 1 : 2, FByteBuffer(Case == 2 ? 3 : 4)),
 				Case == 4 ? "resource handle invalid" : Case == 3 ? "required access invalid" : "texture range invalid");
 		}
+	}
+
+	TEST_F(FRDGTests, SegmentedPayloadResolvesAfterSetupAndRecordsOneExactRange)
+	{
+		FUploadRecordingContext Context;
+		FRHICommandListExecutor Executor(Context);
+		FTestRDGAllocator Allocator;
+		uint32 Calls = 0;
+		{
+			FRDGBuilder Graph;
+			Graph.BeginCapture();
+			const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(16, 4,
+				EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy)}, "Segments");
+			auto& Parts = *Graph.AllocObject<std::vector<FByteBuffer>>();
+			Graph.AddSetupTask([&Parts] {
+				Parts.emplace_back(4, std::byte{3});
+				Parts.emplace_back(4, std::byte{5});
+			}, true, ERDGSetupTaskWaitPoint::Resources);
+			Graph.QueueBufferUploadPayload(Buffer, 4, [&] {
+				++Calls;
+				return FRHIBufferUploadData::TakeSegments(std::move(Parts));
+			});
+			EXPECT_EQ(Calls, 0u);
+			Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+			EXPECT_EQ(Calls, 1u);
+			const auto Capture = Graph.Capture();
+			const auto Fields = PresentFields(Capture);
+			ASSERT_EQ(Fields.size(), 1u);
+			EXPECT_EQ(Fields[0].BufferOffset, 4u);
+			EXPECT_EQ(Fields[0].BufferSize, 8u);
+		}
+		Executor.Submit(ERHISubmitFlags::None);
+		ASSERT_EQ(Context.Uploads.size(), 1u);
+		EXPECT_EQ(Context.Uploads.front().Offset, 4u);
+		FByteBuffer Expected(4, std::byte{3});
+		Expected.resize(8, std::byte{5});
+		EXPECT_EQ(Context.Uploads.front().Data, Expected);
+	}
+
+	TEST_F(FRDGTests, GeneratedUploadUsesOutputSizeAndFillsAfterGraphRetirement)
+	{
+		FUploadRecordingContext Context;
+		FRHICommandListExecutor Executor(Context);
+		FTestRDGAllocator Allocator;
+		{
+			FRDGBuilder Graph;
+			Graph.BeginCapture();
+			const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(20, 4,
+				EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy)}, "Generated");
+			auto& Parts = *Graph.AllocObject<std::vector<std::vector<uint16>>>();
+			Graph.AddSetupTask([&Parts] { Parts = {{5, 8}, {}, {2}}; }, true, ERDGSetupTaskWaitPoint::Resources);
+			Graph.QueueBufferUploadPayload(Buffer, 4, [&Parts] {
+				constexpr auto Fill = [](std::span<const uint16> Source, std::span<std::byte> Out) noexcept {
+					for (uint32 I = 0; I < Source.size(); ++I)
+					{
+						const uint32 Value = 10 * Source[I] + I;
+						std::memcpy(Out.data() + I * sizeof(Value), &Value, sizeof(Value));
+					}
+				};
+				return FRHIBufferUploadData::TakeSegments<uint16, uint32, Fill>(std::move(Parts));
+			});
+			Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+			const auto Capture = Graph.Capture();
+			const auto Fields = PresentFields(Capture);
+			ASSERT_EQ(Fields.size(), 1u);
+			EXPECT_EQ(Fields.front().BufferOffset, 4u);
+			EXPECT_EQ(Fields.front().BufferSize, 12u);
+		}
+		FRDGBuilder::WaitForAsyncDeleteTask();
+		Executor.Submit(ERHISubmitFlags::None);
+		ASSERT_EQ(Context.Uploads.size(), 1u);
+		const std::array<uint32, 3> Expected{50, 81, 20};
+		ASSERT_EQ(Context.Uploads.front().Data.size(), sizeof(Expected));
+		EXPECT_EQ(std::memcmp(Context.Uploads.front().Data.data(), Expected.data(), sizeof(Expected)), 0);
 	}
 
 	TEST_F(FRDGTests, DeferredAndFixedUploadsPreserveRangesAndWriteDependencies)

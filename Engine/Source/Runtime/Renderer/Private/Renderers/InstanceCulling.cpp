@@ -6,6 +6,7 @@
 #include "Math/Operations.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "RHICommandList.h"
+#include "RHIBufferUploadData.h"
 #include "DynamicRHI.h"
 #include "RHICapabilities.h"
 #include "Renderers/MeshRendererShared.h"
@@ -14,6 +15,10 @@
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "SceneView.h"
+
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace Durin::RendererPrivate
 {
@@ -215,7 +220,7 @@ namespace Durin
 				Size.Instances += Ranges.GetTotalNumInstances() + Singles;
 				Size.Arguments += NumArguments;
 				Size.Views += Ranges.GetTotalNumInstances() != 0;
-				Size.Generic.Add(Ranges.GetTotalNumInstances(), Ranges.GetItems().size());
+				Size.Generic.Add(Ranges.GetTotalNumInstances(), Ranges.GetNumItems());
 				Size.UnCulled.Add(Singles, Singles);
 				return Size;
 			}
@@ -428,7 +433,7 @@ namespace Durin
 			std::min({Slots, SparseRuns + Groups, InputBudget / sizeof(FBalancer::FPackedItem)}));
 		const size_t Singles = std::min({AdmittedSingles, MaximumCandidates, InputBudget / sizeof(FBalancer::FPackedItem),
 			size_t(GPU->MaxGroups) * InstancesPerCullingGroup});
-		UnCulled.ReserveStorage((Singles + InstancesPerCullingGroup - 1) / InstancesPerCullingGroup, Singles);
+		UnCulled.ReserveStorage(Singles);
 		const auto FitsBudget = [&](uint32 NumSingles, size_t NumArguments) {
 			const auto Size = FCullingBatchSize{}.With(Generic, NumSingles, NumArguments);
 			return Size.GetGeneratedBytes() <= Budget && Size.Fits(GPU->MaxStorageBytes, GPU->MaxGroups);
@@ -593,6 +598,35 @@ namespace Durin
 		Telemetry.GPUCullingAsyncComputeEligibleViews += bAsyncCompute ? 1u : 0u;
 	}
 
+	auto FUnCulledInstanceLoadBalancer::FillItems(std::span<const uint32> Source,
+		std::span<std::byte> Destination) noexcept -> void
+	{
+		check(Destination.size() == Source.size() * sizeof(FBalancer::FPackedItem));
+		auto* Out = Destination.data();
+		size_t I = 0;
+#if defined(_M_X64) || defined(__SSE2__)
+		// Interleave four offsets and their view-local prefixes. Keep writes
+		// sequential and unaligned: a preceding view can end on an odd item.
+		auto Prefix = _mm_setr_epi32(0, 1, 2, 3);
+		for (; I + 4 <= Source.size(); I += 4)
+		{
+			const auto Ids = _mm_loadu_si128(reinterpret_cast<const __m128i*>(Source.data() + I));
+			const auto Offsets = _mm_or_si128(_mm_slli_epi32(Ids, FBalancer::CountBits), _mm_set1_epi32(1));
+			_mm_storeu_si128(reinterpret_cast<__m128i*>(Out), _mm_unpacklo_epi32(Offsets, Prefix));
+			_mm_storeu_si128(reinterpret_cast<__m128i*>(Out + 16), _mm_unpackhi_epi32(Offsets, Prefix));
+			Prefix = _mm_and_si128(_mm_add_epi32(Prefix, _mm_set1_epi32(4)), _mm_set1_epi32(FBalancer::PrefixMask));
+			Out += 4 * sizeof(FBalancer::FPackedItem);
+		}
+#endif
+		for (; I < Source.size(); ++I)
+		{
+			const FBalancer::FPackedItem Item{(Source[I] << FBalancer::CountBits) | 1u,
+				static_cast<uint32>(I) & FBalancer::PrefixMask};
+			std::memcpy(Out, &Item, sizeof(Item));
+			Out += sizeof(Item);
+		}
+	}
+
 	// Each context keeps its local payloads. Only the table bases and dispatch
 	// dimensions are global to a merged submission.
 	struct FInstanceCullingMergedContext
@@ -614,24 +648,18 @@ namespace Durin
 		bool bObserveVisibility = false;
 		struct FBin
 		{
-			FByteBuffer Items, Groups;
+			FByteBuffer Groups;
+			uint32 ItemBase = 0;
 
 			auto Reserve(FBinSize Counts) -> void
 			{
-				Items.reserve(Counts.Items * sizeof(FBalancer::FPackedItem));
 				Groups.reserve(Counts.Groups * sizeof(FMergedBatch));
 			}
 
-			auto Append(const FBalancer& Input, uint32 ViewOrOutputBase, uint32 OutputStride) -> void
+			auto Append(FBalancer::FPackedBatch Batch, uint32 ViewOrOutputBase) -> void
 			{
-				const uint32 ItemBase = static_cast<uint32>(Items.size() / sizeof(FBalancer::FPackedItem));
-				for (const auto Batch : Input.GetBatches())
-				{
-					const FMergedBatch Header{{Batch.FirstAndCount + (ItemBase << FBalancer::CountBits)}, ViewOrOutputBase};
-					AppendBytes(Groups, std::span(&Header, 1));
-					ViewOrOutputBase += OutputStride;
-				}
-				AppendBytes(Items, Input.GetItems());
+				const FMergedBatch Header{{Batch.FirstAndCount + (ItemBase << FBalancer::CountBits)}, ViewOrOutputBase};
+				AppendBytes(Groups, std::span(&Header, 1));
 			}
 		};
 		FBin Generic, UnCulled;
@@ -642,6 +670,25 @@ namespace Durin
 		{
 			const auto Bytes = std::as_bytes(Values);
 			Out.insert(Out.end(), Bytes.begin(), Bytes.end());
+		}
+
+		// Each setup task has finished by the resource wait point. Move the
+		// item allocations in the same order used to rebase batch headers.
+		auto TakeItems(bool Single) -> std::shared_ptr<const FRHIBufferUploadData>
+		{
+			if (Single)
+			{
+				std::vector<std::vector<uint32>> Ids;
+				Ids.reserve(Batches.size());
+				for (auto& Batch : Batches)
+					if (Batch.Work.UnCulled.GetTotalNumInstances()) Ids.push_back(Batch.Work.UnCulled.TakeIds());
+				return FRHIBufferUploadData::TakeSegments<uint32, FBalancer::FPackedItem, FUnCulledInstanceLoadBalancer::FillItems>(std::move(Ids));
+			}
+			std::vector<std::vector<FBalancer::FPackedItem>> Items;
+			Items.reserve(Batches.size());
+			for (auto& Batch : Batches)
+				if (Batch.Work.Generic.GetTotalNumInstances()) Items.push_back(Batch.Work.Generic.TakeItems());
+			return FRHIBufferUploadData::TakeSegments(std::move(Items));
 		}
 
 		auto MergeBatches() -> void
@@ -664,17 +711,22 @@ namespace Durin
 					View.ViewOriginLow.w = static_cast<float>(Work.Result.CandidateCount);
 					Batch.FirstArgument = static_cast<uint32>(Arguments.size() / sizeof(FRHIDrawIndexedIndirectArguments));
 					View.FirstArgument = Batch.FirstArgument;
-					Generic.Append(Work.Generic, static_cast<uint32>(Views.size() / sizeof(FInstanceCullingView)), 0);
+					for (const auto Group : Work.Generic.GetBatches())
+						Generic.Append(Group, static_cast<uint32>(Views.size() / sizeof(FInstanceCullingView)));
+					Generic.ItemBase += Work.Generic.GetNumItems();
 					AppendBytes(Views, std::span(&std::as_const(View), 1));
 					AppendBytes(Arguments, std::span(Work.Result.Arguments));
 					NextInstance += Work.Generic.GetTotalNumInstances();
 				}
 				if (Work.UnCulled.GetTotalNumInstances())
 				{
-					UnCulled.Append(Work.UnCulled, NextInstance, InstancesPerCullingGroup);
+					for (uint32 I = 0; I < Work.UnCulled.GetNumBatches(); ++I)
+						UnCulled.Append(Work.UnCulled.GetBatch(I), NextInstance + I * InstancesPerCullingGroup);
+					UnCulled.ItemBase += Work.UnCulled.GetTotalNumInstances();
 					NextInstance += Work.UnCulled.GetTotalNumInstances();
 				}
 			}
+			check(Generic.ItemBase == Size.Generic.Items && UnCulled.ItemBase == Size.UnCulled.Items);
 			check(NextInstance == Size.Instances && Generic.Groups.size() == Size.Generic.Groups * sizeof(FMergedBatch)
 				&& UnCulled.Groups.size() == Size.UnCulled.Groups * sizeof(FMergedBatch));
 		}
@@ -759,9 +811,14 @@ namespace Durin
 			require(GroupCount.has_value());
 			Parameters->Dispatch = Graph.CreateUniformBuffer(FCullingDispatch{static_cast<uint32>(Size.Groups)});
 			const bool Single = std::is_same_v<T, FUnCulledInstanceShader>;
-			Parameters->ItemBuffer = Upload(Bin.Items, sizeof(FBalancer::FPackedItem),
-				Single ? "Scene.InstanceCulling.UnCulled.Items" : "Scene.InstanceCulling.Items",
-				static_cast<uint32>(ERDGAllocationObservation::GPUCullingCandidates));
+			constexpr uint32 ItemStride = sizeof(FBalancer::FPackedItem);
+			const auto Items = Graph.CreateBuffer({
+				.Buffer = FRHIBufferDesc(static_cast<uint32>(Size.Items * ItemStride), ItemStride,
+					EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy),
+				.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GPUCullingCandidates)},
+				Single ? "Scene.InstanceCulling.UnCulled.Items" : "Scene.InstanceCulling.Items");
+			Graph.QueueBufferUploadPayload(Items, 0, [&Merged, Single] { return Merged.TakeItems(Single); });
+			Parameters->ItemBuffer = Graph.CreateSRV(Items);
 			Parameters->BatchBuffer = Upload(Bin.Groups, sizeof(FMergedBatch),
 				Single ? "Scene.InstanceCulling.UnCulled.Batches" : "Scene.InstanceCulling.Batches");
 			Parameters->VisibleInstances = Graph.CreateUAV(Visible);

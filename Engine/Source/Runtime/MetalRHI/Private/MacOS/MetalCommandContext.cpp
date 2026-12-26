@@ -640,15 +640,14 @@ namespace Durin
 				Active->NativeResources.push_back(NS::RetainPtr(DestinationTexture->GetHandle()));
 			}
 			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset,
-			FByteView Data) -> void override
+			const FRHIBufferUploadData& Data) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
 				requiref(State && !RenderEncoder && Buffer
 					&& Offset <= Buffer->GetSize()
-					&& Data.size() <= Buffer->GetSize() - Offset,
+					&& Data.GetSize() <= Buffer->GetSize() - Offset,
 					"Metal buffer upload exceeds its target range.");
-				if (Data.empty()) return;
 				const bool bImplicitUpload = !Active;
 				if (bImplicitUpload)
 				{
@@ -660,13 +659,14 @@ namespace Durin
 					Active.emplace(std::move(Submission));
 				}
 				auto StagingOwner = NS::TransferPtr(State->Queue->device()->newBuffer(
-					Data.data(), Data.size(), MTL::ResourceStorageModeShared));
+					Data.GetSize(), MTL::ResourceStorageModeShared));
 				auto* Staging = StagingOwner.get();
 				if (!Staging) RHITerminateOnFailure("Metal native allocation", "Metal buffer upload staging allocation failed.");
+				Data.CopyTo(Staging->contents());
 				auto* Target = static_cast<FMetalBuffer*>(Buffer);
 				auto Encoder = NS::RetainPtr(Active->Command->blitCommandEncoder());
 				requiref(static_cast<bool>(Encoder), "Metal buffer upload encoder creation failed.");
-				Encoder->copyFromBuffer(Staging, 0, Target->GetHandle(), Offset, Data.size());
+				Encoder->copyFromBuffer(Staging, 0, Target->GetHandle(), Offset, Data.GetSize());
 				Encoder->endEncoding();
 				RecordValidationAccess({Target}, ERHIAccess::TransferWrite);
 				Active->NativeResources.push_back(NS::RetainPtr(Staging));

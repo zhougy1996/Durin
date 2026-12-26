@@ -456,7 +456,8 @@ and reports class, requested bytes, native result, and the current heap budget
 snapshot. VMA heap usage and budget are diagnostic pressure evidence, not a
 portable promise that a later allocation will succeed.
 
-Flush and invalidate use one mapped-range normalizer. It aligns the start down
+Host-coherent writes skip explicit flush. Other flushes and invalidations
+use one mapped-range normalizer. It aligns the start down
 and end up to `nonCoherentAtomSize`, clamps the tail to the allocation, and
 preserves the requested observable byte range. Readback always waits before
 invalidate and copies into caller-owned CPU storage before releasing its range.
@@ -471,7 +472,7 @@ The device owns two persistently mapped arenas:
 
 | Arena | Normal pages | Oversize rule |
 | --- | --- | --- |
-| Upload | 8 MiB each, four cached pages / 32 MiB after idle collection | A request larger than 8 MiB receives one tracked allocation. |
+| Upload | 8 MiB each, four cached pages / 32 MiB after idle collection | Reuse a whole mapped page of the same size on the same physical queue. Cache up to 96 MiB idle. |
 | Readback | 4 MiB each, at most two pages / 8 MiB | A request larger than 4 MiB receives one tracked allocation. |
 
 Suballocations align to at least 16 bytes, the noncoherent atom size, the
@@ -483,16 +484,25 @@ requires lease expiration, including after unsubmitted payload cancellation;
 failed submissions keep their leases in quarantine. Each page has physical-queue affinity;
 fully free pages may be replaced for another queue.
 
-Like UE 5.8's FStagingManager, Durin allocates more staging memory
-when reusable storage is unavailable. Durin suballocates mapped pages
-and trims by page count. UE caches individual buffers and ages them out.
+The upload arena tries available storage before polling queues. On a miss
+it polls, reclaims expired leases and retries before growing. Allocation
+never submits work or waits for a producer. Free intervals merge with
+adjacent neighbors in place. Each extra regular page increments the
+overflow counter. Collection trims free regular pages above four.
 
-When no interval fits, the upload arena can grow beyond four pages.
-Each extra regular page increments the overflow counter. Allocation
-does not submit work or wait for a producer. Frame end and explicit
-arena collection release fully free pages above the cache limit.
-Active CPU ranges and payload leases can keep capacity above 32 MiB
-until a later collection. Native destruction follows deferred deletion.
+Like UE 5.8's FStagingManager, the oversized upload path matches the
+exact size within one memory class and retains completed mappings for
+two more frames. The upload arena advances its age at frame-end collection.
+A cache hit starts a new lease. A later retirement gets a new age.
+Durin also evicts the oldest free mappings above the idle byte budget,
+even during frameless replay. Larger requests still work and release
+their pages on reclamation. Unleased cancellations release dedicated
+pages immediately. Active pages are outside idle limits. Native destruction
+follows deferred deletion.
+
+Upload arena capacity counts logical page sizes including in-flight and
+cached dedicated pages. Oversize counts requests, including hits. Use the
+transfer upload allocation count to distinguish new backing allocations.
 
 Dynamic bindings retain their own multiple-use tracking. Explicit byte
 budgets remain hard limits. Arena teardown drains submitted queues

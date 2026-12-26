@@ -853,8 +853,14 @@ batch index and reject padding before reading headers or entering barriers.
 Padding consumes no item, batch or visible storage. Dispatch constants are
 per pass and excluded from the per-context generated buffer budget.
 
-A graph-owned merged context packs items, batches, views and initial
-arguments once. Its view table supplies the exact visible-ID SRV and
+A graph-owned merged context packs batch headers, views and initial
+arguments once. Each bin rebases its headers using cumulative item counts.
+At resource resolution, RDG takes Generic packed items and UnCulled
+32-bit scene IDs in registration order. The [upload payload](../RHI/RHIResourceViewsAndTransfers.md) owns
+those allocations until replay or cancellation. The backend fills one
+contiguous GPU item table per populated bin without a merged CPU item
+array. Generic batch headers and the UnCulled source count survive transfer.
+The merged view table supplies the exact visible-ID SRV and
 indirect range for each consumer. Readback uses that same indirect range.
 Within each view, `Generic` uses the prefix for indirect draws and
 `UnCulled` writes directly into the remaining slots in draw order. Only
@@ -867,14 +873,17 @@ Each setup task owns two graph-resident load balancers. The Generic
 builder splits ranges at batch boundaries and coalesces adjacent rows
 with the same payload inside a batch. Rejecting an argument restores
 the preceding item and the open batch. An explicit run remains Generic
-even when it contains one row. UnCulled reserves one item per eligible
-direct source. Adjacent IDs still occupy separate lanes. Neither builder
+even when it contains one row. UnCulled retains one ID per eligible direct source and
+derives batch headers from the count. Adjacent IDs still occupy separate lanes. Neither builder
 reads another view's state.
 
 An item stores a 25-bit GPUScene offset, a seven-bit length, a 26-bit
 argument index and a six-bit lane prefix. A local batch packs the first
 item and item count into 25 and seven bits. Merge rebases the first item
-and copies the item arrays unchanged. A Generic batch records a view
+without modifying Generic items. UnCulled generates the length of one,
+zero argument and local lane prefix directly in mapped upload storage.
+Each view restarts its prefix even after a partial group.
+A Generic batch records a view
 index. The view supplies the first batch and output offsets. An UnCulled
 batch records its absolute output base so it needs no view lookup.
 No encoding task depends on another view. Offsets outside the packed
