@@ -15,7 +15,7 @@ from CrashTool.artifacts import read_artifact
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="CrashTool", description=__doc__)
     parser.add_argument("path", type=Path, help="crash directory or CrashContext file")
-    parser.add_argument("--symbols", type=Path, help="original runtime directory with matching binaries and PDBs")
+    parser.add_argument("--symbols", type=Path, help="original Windows runtime, Apple symbol archive or .dSYM")
     parser.add_argument("--context-only", action="store_true", help="show context without offline analysis")
     parser.add_argument("--report", type=Path, help="explicit Apple .ips incident")
     parser.add_argument("--wait", type=int, default=0, help="seconds to wait for an Apple report (0-60)")
@@ -32,6 +32,8 @@ def main(argv=None) -> int:
         parser.error(f"not a crash context: {path}")
     artifact = read_artifact(path)
     apple = artifact.values.get("ReasonKind") == "POSIXSignal"
+    if not apple and (args.report or args.wait):
+        parser.error("--report and --wait require a POSIX crash context")
     if args.context_only or not artifact.values or (not apple and artifact.dump_path is None):
         print(format_crash_summary(artifact))
         if not artifact.values:

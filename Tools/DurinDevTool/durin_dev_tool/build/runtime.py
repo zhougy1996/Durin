@@ -204,7 +204,9 @@ def run_application(context: BuildContext, output: BuildOutput) -> None:
             if artifact is not None:
                 excerpt = "\n".join(filter(None, (excerpt, artifact_paths(artifact))))
                 recovery = "Inspect the crash context reported above."
-                if windows and artifact.dump_path:
+                if artifact.values.get("ReasonKind") == "POSIXSignal":
+                    recovery = f'For offline analysis run python Tools/CrashTool "{artifact.directory}" --wait 10'
+                elif windows and artifact.dump_path:
                     recovery = f'For offline analysis run python Tools/CrashTool "{artifact.directory}"'
             raise BuildToolError(
                 f"Runtime terminated with {status}.",

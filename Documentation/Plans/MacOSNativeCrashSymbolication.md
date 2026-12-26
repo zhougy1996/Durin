@@ -39,7 +39,12 @@ Stage 4 on `fb086ed87` with the analyzer passed replay of all four Stage 0
 reports against their original renamed dSYM. Both memory faults resolved
 to line 57. A deliberate Debug bundle mismatch on Release PID 72514
 returned status 1, zero source lines and preserved offsets. The matching
-archive returned six source frames. Next: Stage 5.
+archive returned six source frames.
+
+Stage 5 on `19b02ed45` with DevTool recovery passed 122 portable
+diagnostics and GameExport tests, including both recovery commands.
+[macOS analysis](../Development/Build/MacOSCrashAnalysis.md) owns usage.
+Next: Stage 6.
 
 ## Goal
 
@@ -93,7 +98,7 @@ under Build and record the revision, configuration and limitations here.
 
 ### Stage 5: Integrate developer workflows
 
-- [ ] Point DevTool at explicit offline analysis, document copied crash and
+- [x] Point DevTool at explicit offline analysis, document copied crash and
   symbol archive workflows, and verify Windows recovery behavior.
 
 ### Stage 6: Qualify native crashes and regression coverage

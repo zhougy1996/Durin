@@ -584,6 +584,9 @@ defaults and project settings.
 
 ## Native crash analysis
 
+For Apple incidents, dSYM retention and exported Game diagnostics, see
+[macOS native crash analysis](MacOSCrashAnalysis.md).
+
 After an abnormal exit, `DevTool run` reports the exit status and locates
 crash artifacts by runtime variant, process ID and launch interval. It prints
 the matching directory, completion state, context and available dump path.

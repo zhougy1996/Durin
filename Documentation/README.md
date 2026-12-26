@@ -14,6 +14,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Setup, build, test, worktree, or runtime problem | [Troubleshooting](Development/Build/Troubleshooting.md) |
 | Configuring, building, running, or recovering for task validation | [Agent build and run workflow](Agents/BuildAndRun.md) |
 | Changing build/run workflows, output layout, setup, or recovery behavior | [Build and run](Development/Build/BuildAndRun.md) |
+| Analyze a macOS crash, IPS report or exported Game dSYM | [macOS native crash analysis](Development/Build/MacOSCrashAnalysis.md) |
 | AI-assisted local toolchain configuration or setup checks | [DevTool setup configuration](Development/Tooling/DevToolSetup.md) |
 | Reflected type identity, registration, class defaults, or enum metadata | [Reflection system](Runtime/ObjectSystem/ReflectionSystem.md) |
 | Runtime transaction capture, custom-change participants, or transaction object contracts | [Runtime transactions](Runtime/ObjectSystem/Transactions.md) |

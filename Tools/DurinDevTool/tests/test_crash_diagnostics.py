@@ -1,4 +1,5 @@
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -238,3 +239,24 @@ def test_apple_context_never_requires_a_minidump(tmp_path, capsys):
         assert main([str(context), "--context-only"]) == 0
         assert main([str(context)]) == 1
     assert "incident report" in capsys.readouterr().out
+
+
+def test_run_offers_delayed_apple_analysis_without_invoking_tools(tmp_path):
+    preset = fixtures.make_preset()
+    request = fixtures.command_request(models.Action.RUN, options=fixtures.RunActionOptions())
+    profile = replace(fixtures.make_profile(), host="macos")
+    context = build_context.BuildContext(request, models.LocalConfig(), profile, {"debug": preset}, preset, "macos")
+    output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
+    now = datetime.now(timezone.utc)
+    artifact = write_artifact(tmp_path / "Crashes", timestamp=now)
+    path = artifact.context_path
+    path.write_text(path.read_text().replace("UnhandledSEH", "POSIXSignal")
+                    .replace(str(artifact.dump_path), "SystemDiagnosticReports"))
+    (tmp_path / "DurinEditor").touch()
+    failure = BuildToolError("failed", command=[str(tmp_path / "DurinEditor")], exit_code=-10,
+                             process_id=42, started_at_utc=now, ended_at_utc=now)
+    with (mock.patch.object(runtime_program, "runtime_executable_path", return_value=tmp_path / "DurinEditor"),
+          mock.patch.object(runtime_program, "run_command", side_effect=failure),
+          pytest.raises(BuildToolError) as raised):
+        runtime.run_application(context, output)
+    assert f'"{artifact.directory}" --wait 10' in raised.value.recovery
