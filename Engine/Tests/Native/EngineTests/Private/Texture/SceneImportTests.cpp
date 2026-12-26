@@ -1217,25 +1217,28 @@ TEST(FSceneImportTests, SharedDDSColorAndMaskRolesKeepSeparateTransfersAndFetche
 	ASSERT_TRUE(Testing::WriteTextureDDS(Path, 29, 2, 2, 2, FByteBuffer(20, std::byte{255})));
 	const auto Prepared = PrepareTexture2DImport(Path.generic_string());
 	ASSERT_TRUE(Prepared);
-	std::array<FImportedSurfaceRole, 8> Roles;
-	for (uint32 I = 0; I < Roles.size(); ++I)
-		Roles[I].Value = GetMaterialSurfaceOutputDefault(FMaterialAttributeValues{}, MaterialParameters::PBRMaterialProperties.at(I));
-	for (uint32 I : {0u, 2u, 3u})
+	using P = EMaterialProperty;
+	FImportedSurface Surface;
+	auto* Texture = NewObject<DTexture2D>();
+	for (const auto Property : {P::MP_Roughness, P::MP_BaseColor, P::MP_Metallic})
 	{
-		const auto Usage = I == 0 ? ETextureUsage::Color : ETextureUsage::DataMask;
-		const auto Settings = Prepared->ResolveSettings({.Usage = Usage});
-		EXPECT_EQ(Settings.bSRGB, I == 0);
-		Roles[I].Sample = FImportedSurfaceSample{.ResourceIdentity = "external:roles.dds",
-			.Usage = Settings.Usage, .OutputIndex = static_cast<uint8>(I == 0 ? 1 : I == 2 ? 4 : 3)};
+		const bool IsColor = Property == P::MP_BaseColor;
+		const auto Settings = Prepared->ResolveSettings({.Usage = IsColor ? ETextureUsage::Color : ETextureUsage::DataMask});
+		EXPECT_EQ(Settings.bSRGB, IsColor);
+		Surface.Values.Get(Property).Literal = IsColor ? FMaterialProgramLiteral{1, 1, 1} : FMaterialProgramLiteral{1};
+		Surface.Samples[Property] = {.Texture = Texture, .Usage = Settings.Usage,
+			.OutputIndex = static_cast<uint8>(IsColor ? 1 : Property == P::MP_Metallic ? 4 : 3)};
 	}
-	const auto Recipe = MakeImportedSurfaceRecipe(Roles);
-	std::vector<FMaterialParameterInfo> Parameters;
-	for (const auto& Owner : Recipe.Owners)
-		if (Owner.Kind == MaterialParameters::EMaterialBuiltinParameterKind::Texture)
-			Parameters.push_back(Owner.ParameterInfo);
-	ASSERT_EQ(Parameters.size(), 3u);
-	EXPECT_NE(Parameters[0], Parameters[1]);
-	EXPECT_EQ(Parameters[1], Parameters[2]);
+	const auto Recipe = MakeImportedSurfaceRecipe(Surface);
+	const auto& Color = Recipe.Outputs.Get(EMaterialProperty::MP_BaseColor).Connection;
+	const auto& Metallic = Recipe.Outputs.Get(EMaterialProperty::MP_Metallic).Connection;
+	const auto& Roughness = Recipe.Outputs.Get(EMaterialProperty::MP_Roughness).Connection;
+	ASSERT_TRUE(Color.IsConnected());
+	ASSERT_TRUE(Metallic.IsConnected());
+	ASSERT_TRUE(Roughness.IsConnected());
+	EXPECT_NE(Color.GetExpressionId(), Metallic.GetExpressionId());
+	EXPECT_EQ(Metallic.GetExpressionId(), Roughness.GetExpressionId());
+	EXPECT_NE(Metallic.OutputIndex, Roughness.OutputIndex);
 }
 
 TEST(FSceneImportTests, GltfDoesNotAdmitFbxDDSEncoding)
@@ -1498,8 +1501,7 @@ TEST(FSceneImportTests, ExplicitParentsReuseAcrossDestinationsAndAcceptGraphEdit
 	const auto* Color = Parent->FindParameterDefinition(MaterialParameters::BaseColorName());
 	ASSERT_NE(Color, nullptr);
 	const auto ColorId = Color->Id;
-	EXPECT_NE(ColorId, GetMaterialSurfaceParameterId(EMaterialProperty::MP_BaseColor,
-		MaterialParameters::EMaterialBuiltinParameterKind::Value));
+	EXPECT_NE(ColorId, MaterialParameters::GetPBRParameterId("BaseColor"));
 	const bool bWasDirty = Parent->GetPackage()->IsDirty();
 	FSceneMaterialImportOptions Options;
 	Options.Default = {ESceneMaterialImportMode::CreateInstances, Parent->GetObjectPath()};
@@ -1835,6 +1837,9 @@ TEST(FSceneImportTests, StandardPBRParentMapsPackedChannelsUVsEmissiveAndOpacity
 		if (auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get());
 			Parameter && Parameter->Metadata.Name == FName("BaseColorUVScale"))
 			Parameter->Metadata.Id = UVScaleId;
+		else if (auto* Texture = Cast<DMaterialExpressionTextureSampleParameter2D>(Expression.Get());
+			Texture && Texture->Metadata.Name == MaterialParameters::BaseColorTextureName())
+			Texture->DefaultValue.TextureFallback = EMaterialTextureFallback::Black;
 	ASSERT_TRUE(StandardGraph.Apply(*Parent));
 	ASSERT_TRUE(Parent->CompileEdits());
 	FAssetCompilingManager::Get().FinishAllCompilation();
@@ -1848,7 +1853,6 @@ TEST(FSceneImportTests, StandardPBRParentMapsPackedChannelsUVsEmissiveAndOpacity
 	const auto Preview = PreviewSession.PreviewOutputs(Fixture.DestinationDirectory, Options);
 	ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
 	EXPECT_EQ(Preview.Materials[0].Message, "Create instance with matching parent parameters");
-	using Kind = MaterialParameters::EMaterialBuiltinParameterKind;
 	for (const bool bTranslucent : {false, true})
 	{
 		if (bTranslucent)
@@ -1877,8 +1881,10 @@ TEST(FSceneImportTests, StandardPBRParentMapsPackedChannelsUVsEmissiveAndOpacity
 		FResolvedMaterialParameter Value;
 		ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Instance->FindParameterDefinition(UVScaleId)->GetParameterInfo(), Value));
 		EXPECT_EQ(FVector2(Value.Value.GetVector4()), FVector2(2, 3));
-		ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Instance->FindParameterDefinition(GetMaterialSurfaceParameterId(EMaterialProperty::MP_EmissiveColor, Kind::Value))->GetParameterInfo(), Value));
+		ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = MaterialParameters::EmissiveName()}, Value));
 		EXPECT_EQ(FVector3(Value.Value.GetVector4()), FVector3(0));
+		ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = MaterialParameters::BaseColorTextureName()}, Value));
+		EXPECT_EQ(Value.Value.GetTexture().TextureFallback, EMaterialTextureFallback::Black);
 		DTexture* Metallic = nullptr;
 		DTexture* Roughness = nullptr;
 		ASSERT_TRUE(Instance->GetTextureParameterValue(MaterialParameters::MetallicTextureName(), Metallic));

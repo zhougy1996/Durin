@@ -1,4 +1,10 @@
 #include "SceneImportInternal.h"
+#include "SurfaceProperties.h"
+#include "Asset/AssetImportData.h"
+#include "Asset/SceneAssetImportData.h"
+#include "DObject/DObjectGlobals.h"
+#include "Materials/MaterialTypes.h"
+#include "Texture/Texture2D.h"
 #include "Materials/Material.h"
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
@@ -65,6 +71,40 @@ namespace Durin::AssetForge::Builtins
 				return "The selected parent is an output of this import. Select a parent outside the output set.";
 			return {};
 		}
+
+		auto ApplyInstanceParameters(DMaterialInstanceConstant& Instance, const FImportedSurface& Surface)
+			-> std::expected<void, std::string>
+		{
+			using V = FMaterialParameterValue;
+			const auto Reachability = Instance.GetParameterReachability();
+			const auto* Parent = Instance.GetParent();
+			std::expected<void, std::string> Result;
+			for (const auto& Entry : Private::SurfaceProperties)
+			{
+				const std::string Name = Entry.Name;
+				const auto It = Surface.Samples.find(Entry.Property);
+				const FImportedSurfaceSample Defaults;
+				const auto& Sample = It == Surface.Samples.end() ? Defaults : It->second;
+				const auto Set = [&](const char* Suffix, V Value) {
+					const FMaterialParameterInfo Info{.Name = FName(Name + Suffix)};
+					if (!Result || !Reachability->ParameterNames.contains(Info.Name)) return;
+					const auto* Definition = Parent->FindParameterDefinitionByInfo(Info);
+					if (!Definition || !Definition->Value.HasSameType(Value)) return;
+					if (Sample.Texture && Value.GetType() == EMaterialParameterType::Texture)
+						Value = V::MakeTexture(Sample.Texture, ESamplerSourceMode::FromTextureAsset,
+							Definition->Value.GetTexture().TextureFallback);
+					Result = Instance.SetParameterValueByInfo(Info, Value);
+				};
+				Set("", Entry.Factor(Surface.Values.Get(Entry.Property).Literal));
+				Set("Texture", V::MakeTexture(Sample.Texture, {}, Entry.Fallback));
+				Set("UVChannel", V::MakeScalar(Sample.UVChannel.X));
+				Set("UVScale", V::MakeVector4({Sample.UVScale.X, Sample.UVScale.Y, 0, 0}));
+				Set("UVOffset", V::MakeVector4({Sample.UVOffset.X, Sample.UVOffset.Y, 0, 0}));
+				Set("UVRotation", V::MakeScalar(Sample.UVRotation.X));
+				if (!Result) break;
+			}
+			return Result;
+		}
 	}
 
 	auto ConfigureSceneMaterials(FAssetImportPlan& Plan, FAssetImportReport& Report,
@@ -125,5 +165,77 @@ namespace Durin::AssetForge::Builtins
 			else Row.Message = "Create editable local material";
 		}
 		return Rows;
+	}
+
+	auto BuildSceneMaterial(const FAssetImportPlan& Plan, const FSceneOutputData& Output)
+		-> std::expected<void, FImportDiagnostic>
+	{
+		const auto& Imported = Plan.Document->Materials[Output.SourceIndex];
+		auto* Material = Cast<DMaterialInterface>(Output.Asset.Get());
+		using P = EMaterialProperty;
+		FImportedSurface Surface;
+		Surface.Values.Get(P::MP_BaseColor).Literal = {Imported.BaseColorFactor.r, Imported.BaseColorFactor.g, Imported.BaseColorFactor.b};
+		Surface.Values.Get(P::MP_Metallic).Literal = {Imported.MetallicFactor};
+		Surface.Values.Get(P::MP_Roughness).Literal = {Imported.RoughnessFactor};
+		Surface.Values.Get(P::MP_EmissiveColor).Literal = {Imported.EmissiveFactor.r, Imported.EmissiveFactor.g, Imported.EmissiveFactor.b};
+		if (Imported.AlphaMode != EImportedAlphaMode::Opaque)
+			Surface.Values.Get(Imported.AlphaMode == EImportedAlphaMode::Mask ? P::MP_OpacityMask : P::MP_Opacity).Literal = {Imported.BaseColorFactor.a};
+		for (const auto& Link : Output.TextureBindings)
+		{
+			auto& Sample = Surface.Samples[Link.Property];
+			Sample = Link.Sample;
+			Sample.Texture = Cast<DTexture2D>(Plan.Outputs[Link.TextureOutput].Asset.Get());
+		}
+		FMaterialStaticProperties Properties;
+		Properties.BlendMode = Imported.AlphaMode == EImportedAlphaMode::Mask ? EMaterialBlendMode::Masked
+			: Imported.AlphaMode == EImportedAlphaMode::Blend ? EMaterialBlendMode::Translucent : EMaterialBlendMode::Opaque;
+		Properties.bTwoSided = Imported.bDoubleSided;
+		Properties.OpacityMaskThreshold = Imported.AlphaCutoff;
+		const auto Failed = [](std::string Message) {
+			return std::unexpected(FImportDiagnostic{.Category = EImportDiagnosticCategory::ValidationFailure,
+				.Phase = "scene-material-parameters", .Message = std::move(Message)});
+		};
+		if (auto* Instance = Cast<DMaterialInstanceConstant>(Material))
+		{
+			// The parent adds emissive to its baked image and reads opacity from base-color alpha.
+			if (Surface.Samples.contains(P::MP_EmissiveColor)) Surface.Values.Get(P::MP_EmissiveColor).Literal = {};
+			if (Surface.Samples.contains(P::MP_Opacity)) Surface.Samples.at(P::MP_Opacity) = Surface.Samples.at(P::MP_BaseColor);
+			const FMaterialPropertyOverrides Overrides{.bOverrideBlendMode = true,
+				.bOverrideOpacityMaskThreshold = true, .bOverrideTwoSided = true, .Values = Properties};
+			if (!Output.Parent || !Instance->SetParentAndPropertyOverrides(Output.Parent.Get(), Overrides))
+				return std::unexpected(FImportDiagnostic{.Category = EImportDiagnosticCategory::MissingDependency,
+					.Phase = "scene-dependency-binding", .Message = "Scene material parent could not be applied."});
+			if (auto Applied = ApplyInstanceParameters(*Instance, Surface); !Applied)
+				return Failed(std::move(Applied.error()));
+		}
+		else
+		{
+			// Strength is baked into the image. Omit the identity multiply in the local graph.
+			if (Surface.Samples.contains(P::MP_EmissiveColor)) Surface.Values.Get(P::MP_EmissiveColor).Literal = {1, 1, 1};
+			auto* Local = Cast<DMaterial>(Material);
+			Local->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+			if (!MakeImportedSurfaceRecipe(Surface).Apply(*Local))
+				return std::unexpected(FImportDiagnostic{.Category = EImportDiagnosticCategory::ValidationFailure,
+					.Phase = "scene-material-graph", .Message = "Could not create the imported material graph."});
+			if (auto Applied = Local->SetStaticProperties(Properties); !Applied)
+				return Failed(std::move(Applied.error()));
+		}
+
+		const auto& Source = Plan.RootSource();
+		FAssetImportDataState ImportState;
+		ImportState.SourceData.Sources.push_back({.Role = "source",
+			.DisplayLabel = std::filesystem::path(Source.SourcePath).filename().generic_string(),
+			.Hint = Source.SourcePath, .HintBase = ESourceHintBase::Absolute,
+			.ContentHashLow = Source.ContentHash.HashLow, .ContentHashHigh = Source.ContentHash.HashHigh,
+			.ByteCount = Source.ByteCount});
+		if (const auto Validation = ImportState.Validate(); !Validation)
+			return Failed(FormatAssetImportDataError(Validation.error()));
+		auto* ImportData = NewObject<DSceneAssetImportData>(Material, "AssetImportData");
+		if (!ImportData || !Material->SetAssetImportData(*ImportData))
+			return Failed("Scene material import data could not be attached.");
+		ImportData->SourceIdentity = Source.SourcePath;
+		ImportData->OutputIdentity = Output.Summary.StableIdentity;
+		ImportData->SetState(std::move(ImportState));
+		return {};
 	}
 }

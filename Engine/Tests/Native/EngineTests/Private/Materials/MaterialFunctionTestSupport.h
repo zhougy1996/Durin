@@ -5,6 +5,8 @@
 
 #include "CoreMinimal.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialAttributeDefinitionMap.h"
+#include "AssetForge/Builtins/MaterialExpressionRecipe.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -31,6 +33,32 @@
 
 namespace
 {
+	void ExpectImportedGraph(const Durin::AssetForge::Builtins::FMaterialExpressionRecipe& Recipe,
+		const Durin::DMaterial& Material)
+	{
+		using namespace Durin;
+		const auto& Nodes = Material.GetExpressionCollection().Expressions;
+		ASSERT_EQ(Nodes.size(), Recipe.Expressions.size());
+		for (const auto& Source : Recipe.Expressions)
+		{
+			auto* Node = FindMaterialExpression(Nodes, Source->Id);
+			ASSERT_NE(Node, nullptr);
+			EXPECT_TRUE(HaveSameMaterialExpressionFields(*Source, *Node));
+		}
+		EXPECT_FALSE(Material.UsesMaterialAttributes());
+		EXPECT_FALSE(Material.GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->IsConnected());
+		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
+		{
+			const auto& Expected = Recipe.Outputs.Get(Field.Property);
+			const auto Actual = Material.GetNumericInputForProperty(Field.Property);
+			ASSERT_TRUE(Actual);
+			EXPECT_EQ(Actual->Connection.GetExpressionId(), Expected.Connection.GetExpressionId());
+			EXPECT_EQ(Actual->Connection.OutputIndex, Expected.Connection.OutputIndex);
+			EXPECT_EQ(Actual->UseConstant, Expected.UseConstant);
+			EXPECT_TRUE(std::ranges::equal(Actual->Constant, Expected.Constant));
+		}
+	}
+
 	template<class TOwner> auto GetFunctionCalls(const TOwner& Owner) -> std::vector<const Durin::DMaterialExpressionFunctionCall*>
 	{
 		std::vector<const Durin::DMaterialExpressionFunctionCall*> Calls;

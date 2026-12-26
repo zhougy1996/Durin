@@ -656,8 +656,7 @@ TEST(FMaterialInstanceTests, RenderLayerResolvesMixedOverridesAndRefreshesEachBu
 	ASSERT_TRUE(Parent->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), FVector3(.2, .4, .6)));
 	ASSERT_TRUE(Parent->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), .7f));
 	ASSERT_TRUE(Child->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), .3f));
-	const auto ColorId = Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(
-		Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole::BaseColor).Value;
+	const auto ColorId = Durin::AssetForge::Builtins::MaterialParameters::GetPBRParameterId("BaseColor");
 	// Simulate a stored override whose declaration changed type, plus an orphan.
 	auto* Property = Child->GetClass()->FindPropertyByName("ScalarParameterValues");
 	ASSERT_NE(Property, nullptr);
@@ -792,7 +791,11 @@ TEST(FMaterialInstanceTests, ParameterInfoFindsOverridesAcrossIndependentParents
 TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationAndClearAsOrphans)
 {
 	using namespace Durin;
-	auto* Parent = MakeCompiledPBRMaterialForTest();
+	// Reapply the same nodes so only the parameter identity changes.
+	auto Graph = AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
+	auto* Parent = NewObject<DMaterial>();
+	ASSERT_TRUE(Graph.Apply(*Parent));
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Parent));
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Parent);
 	ASSERT_TRUE(Dynamic);
 	const FMaterialParameterInfo Info{.Name = "Metallic"};
@@ -805,7 +808,6 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 	});
 
 	const auto BeforeMap = Parent->GetGameThreadShaderMap()->ShaderMapId;
-	auto Graph = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	const auto ReplacementId = FGuid::NewGuid();
 	DMaterialExpressionParameter* Metallic = nullptr;
 	for (const auto& Node : Graph.Expressions)

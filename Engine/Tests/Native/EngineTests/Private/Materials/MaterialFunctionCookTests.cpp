@@ -89,21 +89,16 @@ TEST(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicates)
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MaterialPath, Material));
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	std::array<FImportedSurfaceRole, 8> Roles;
-	const FMaterialAttributeValues Defaults;
-	for (uint32 I = 0; I < Roles.size(); ++I)
-		Roles[I].Value = GetMaterialSurfaceOutputDefault(Defaults,
-			AssetForge::Builtins::MaterialParameters::PBRMaterialProperties[I]);
-	Roles[1].Sample = FImportedSurfaceSample{.ResourceIdentity = "normal", .Usage = ETextureUsage::Normal,
-		.OutputIndex = 1};
-	const auto Recipe = MakeImportedSurfaceRecipe(Roles);
-	ASSERT_EQ(Recipe.Graph.Expressions.size(), 1u);
-	ASSERT_TRUE(Recipe.Graph.Apply(*Material));
+	FImportedSurface Surface;
+	Surface.Samples[EMaterialProperty::MP_Normal] = {.Usage = ETextureUsage::Normal};
+	const auto Recipe = MakeImportedSurfaceRecipe(Surface);
+	ASSERT_EQ(Recipe.Expressions.size(), 1u);
+	ASSERT_TRUE(Recipe.Apply(*Material));
 	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	auto* Duplicate = Cast<DMaterial>(DuplicateObject(Material, Durin::GetTransientPackage(), "CopiedNormalParent").value());
 	ASSERT_NE(Duplicate, nullptr);
-	EXPECT_TRUE(Recipe.Graph.MatchesGraph(*Duplicate));
+	ExpectImportedGraph(Recipe, *Duplicate);
 	MarkAsGarbage(Duplicate);
 	ASSERT_TRUE(UnloadPackage(MaterialPath));
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -112,7 +107,7 @@ TEST(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicates)
 		Material = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
-	EXPECT_TRUE(Recipe.Graph.MatchesGraph(*Material));
+	ExpectImportedGraph(Recipe, *Material);
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 
 }

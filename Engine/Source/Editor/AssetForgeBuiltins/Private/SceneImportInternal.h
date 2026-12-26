@@ -26,7 +26,8 @@ namespace Durin::AssetForge::Builtins
 	};
 	struct FSceneMaterialTextureBinding
 	{
-		uint32 MaterialRole = 0;
+		EMaterialProperty Property = EMaterialProperty::MP_BaseColor;
+		std::string TextureIdentity;
 		size_t TextureOutput = 0;
 		FImportedSurfaceSample Sample;
 	};
@@ -101,8 +102,8 @@ namespace Durin::AssetForge::Builtins
 	auto MakeSceneMaterialPreview(const FAssetImportPlan& Plan,
 		std::span<const FImportDiagnostic> PlanningDiagnostics,
 		const FSceneMaterialImportOptions& Options) -> std::vector<FSceneMaterialPreview>;
-	auto MakeSceneSurfaceRoles(const FImportedMaterial& Source, const FSceneOutputData& Output)
-		-> std::array<FImportedSurfaceRole, 8>;
+	auto BuildSceneMaterial(const FAssetImportPlan& Plan, const FSceneOutputData& Output)
+		-> std::expected<void, FImportDiagnostic>;
 
 	auto BuildSceneImportTextureProduct(
 		const FAssetImportPlan& Data,

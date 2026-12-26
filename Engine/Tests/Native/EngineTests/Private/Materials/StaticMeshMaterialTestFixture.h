@@ -35,12 +35,15 @@ namespace
 	auto SetBindingProgram(Durin::DMaterial& Material) -> bool
 	{
 		using namespace Durin;
-		using Role = Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole;
+		using AssetForge::Builtins::MaterialParameters::GetPBRParameterId;
+		const FMaterialParameterDefinition BaseColor{.Id = GetPBRParameterId("BaseColor"), .Name = "BaseColor",
+			.Type = EMaterialParameterType::Vector4, .Value = FMaterialParameterValue::MakeVector4({.5f, .5f, .5f, 0})};
+		const FMaterialParameterDefinition Alpha{.Id = GetPBRParameterId("Opacity"), .Name = "Opacity",
+			.Value = FMaterialParameterValue::MakeScalar(1)};
 		Testing::FTestMaterialExpressionGraph Graph;
-		auto& Color = Graph.Add(MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}},
-			EMaterialProgramValueType::Float3, {}, Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(Role::BaseColor).Value, {});
-		auto& Opacity = Graph.Add(MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}},
-			EMaterialProgramValueType::Float, {}, Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(Role::Opacity).Value, {});
+		const MIR::FInstruction Parameter{MIR::FParameter{MIR::EParameter::Parameter, {}}};
+		auto& Color = Graph.Add(Parameter, EMaterialProgramValueType::Float3, {}, BaseColor.Id, {}, std::span(&BaseColor, 1));
+		auto& Opacity = Graph.Add(Parameter, EMaterialProgramValueType::Float, {}, Alpha.Id, {}, std::span(&Alpha, 1));
 		Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Testing::MakeLink(Color);
 		Graph.Outputs.Get(EMaterialProperty::MP_Opacity) = Testing::MakeLink(Opacity);
 		return static_cast<bool>(Graph.Apply(Material));

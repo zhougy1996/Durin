@@ -6,11 +6,9 @@
 #include "AssetForge/Builtins/ImportedScene.h"
 #include "Asset/Asset.h"
 #include "Image/ImageDecoder.h"
-#include "Materials/Material.h"
-#include "Materials/MaterialInstance.h"
-#include "Materials/MaterialTypes.h"
 #include "Misc/StringHelper.h"
 #include "SceneImportInternal.h"
+#include "SurfaceProperties.h"
 #include "Templates/GuardValue.h"
 #include "Texture2DPreparation.h"
 #include "EncodedSourceSnapshot.h"
@@ -104,28 +102,6 @@ namespace Durin::AssetForge::Builtins
 		{
 			return FXxHash128::HashBuffer(std::as_bytes(std::span(Value))).ToString();
 		}
-	}
-
-	auto MakeSceneSurfaceRoles(const FImportedMaterial& Source, const FSceneOutputData& Output)
-		-> std::array<FImportedSurfaceRole, 8>
-	{
-		std::array<FImportedSurfaceRole, 8> Roles;
-		const FMaterialAttributeValues Defaults;
-		for (uint32 I = 0; I < 8; ++I)
-			Roles[I].Value = GetMaterialSurfaceOutputDefault(Defaults, MaterialParameters::PBRMaterialProperties.at(I));
-		Roles[0].Value = {Source.BaseColorFactor.r, Source.BaseColorFactor.g, Source.BaseColorFactor.b};
-		Roles[2].Value = {Source.MetallicFactor};
-		Roles[3].Value = {Source.RoughnessFactor};
-		Roles[5].Value = {Source.EmissiveFactor.r, Source.EmissiveFactor.g, Source.EmissiveFactor.b};
-		if (Source.AlphaMode != EImportedAlphaMode::Opaque)
-			Roles[Source.AlphaMode == EImportedAlphaMode::Mask ? 7 : 6].Value = {Source.BaseColorFactor.a};
-		for (const auto& Link : Output.TextureBindings)
-		{
-			Roles[Link.MaterialRole].Sample = Link.Sample;
-			// Emissive and normal strength are already baked into derived source images.
-			if (Link.MaterialRole == 5) Roles[5].Value = {1, 1, 1};
-		}
-		return Roles;
 	}
 
 	auto FPreparedSceneImport::Prepare(const FPackagePath& DestinationDirectory, FAssetImportPlan& OutPlan,
@@ -306,12 +282,19 @@ namespace Durin::AssetForge::Builtins
 					.AssetClassName = "Durin::DMaterialInstanceConstant"},
 				.Kind = ESceneOutputKind::MaterialInstance,
 				.SourceIndex = MaterialIndex};
+			using P = EMaterialProperty;
 			auto AddTexture = [&](const FImportedTextureBinding& Binding,
-				uint32 MaterialRole, std::string_view Role, ETextureUsage Usage,
+				EMaterialProperty Property,
 				ESceneTextureDerivation Derivation = ESceneTextureDerivation::None,
 				float DerivationScale = 1.0f,
 				const FVector3f& DerivationColorScale = FVector3f(1.0f)) -> bool {
 				if (Binding.ImageIndex >= Document->Images.size()) return false;
+				const auto Entry = std::ranges::find(Private::SurfaceProperties, Property,
+					&Private::FSurfaceProperty::Property);
+				require(Entry != Private::SurfaceProperties.end());
+				const auto Usage = Entry->Usage;
+				const std::string Role = Binding.Semantic == EImportedTextureSemantic::MetallicRoughness
+					? "MetallicRoughness" : Entry->Name;
 				const FImportedImage& Image = Document->Images[Binding.ImageIndex];
 				if (Image.Encoding == EImportedImageEncoding::DDS && Derivation != ESceneTextureDerivation::None)
 				{
@@ -355,10 +338,10 @@ namespace Durin::AssetForge::Builtins
 						std::string("scene:texture:") + StableSuffix(TextureKey);
 					FPackagePath TexturePath;
 					if (!MakeSceneOutputPath(DestinationDirectory, "Textures",
-						MakeUniqueName(Image.SuggestedName + "_" + std::string(Role),
-							"Image_" + std::string(Role), TextureNames), TexturePath, Error)) return false;
+						MakeUniqueName(Image.SuggestedName + "_" + Role,
+							"Image_" + Role, TextureNames), TexturePath, Error)) return false;
 					OutPlan.Outputs.push_back({
-						.Summary = {.StableIdentity = TextureIdentity, .Role = "Texture2D." + std::string(Role),
+						.Summary = {.StableIdentity = TextureIdentity, .Role = "Texture2D." + Role,
 							.AssetPath = std::move(TexturePath), .AssetClassName = "Durin::DTexture2D"},
 						.Kind = ESceneOutputKind::Texture2D,
 						.SourceIndex = Binding.ImageIndex,
@@ -369,15 +352,15 @@ namespace Durin::AssetForge::Builtins
 						.TextureDerivationColorScale = DerivationColorScale});
 					Texture = TextureByKey.emplace(TextureKey, TextureIdentity).first;
 				}
-				constexpr std::array<uint8, 8> Channels{1, 1, 4, 3, 2, 1, 2, 2};
 				MaterialOutput.TextureBindings.push_back({
-					.MaterialRole = MaterialRole,
-					.Sample = {.ResourceIdentity = Texture->second, .Usage = Usage,
+					.Property = Property,
+					.TextureIdentity = Texture->second,
+					.Sample = {.Usage = Usage,
 						.UVChannel = {static_cast<float>(Binding.UVChannel)},
 						.UVScale = {Binding.Scale.x, Binding.Scale.y},
 						.UVOffset = {Binding.Offset.x, Binding.Offset.y},
 						.UVRotation = {Binding.RotationRadians},
-						.OutputIndex = Channels[MaterialRole]}});
+						.OutputIndex = Derivation == ESceneTextureDerivation::Alpha ? uint8{2} : Entry->Channel}});
 				return true;
 			};
 			if (Options.bCreateTextures)
@@ -387,32 +370,30 @@ namespace Durin::AssetForge::Builtins
 					switch (Binding.Semantic)
 					{
 					case EImportedTextureSemantic::BaseColor:
-						if (!AddTexture(Binding, 0, "BaseColor", ETextureUsage::Color)) return false;
+						if (!AddTexture(Binding, P::MP_BaseColor)) return false;
 						if (Material.AlphaMode == EImportedAlphaMode::Mask
 							|| Material.AlphaMode == EImportedAlphaMode::Blend)
 							if (!AddTexture(Binding,
-								Material.AlphaMode == EImportedAlphaMode::Mask ? 7u : 6u,
-								Material.AlphaMode == EImportedAlphaMode::Mask
-									? "OpacityMask" : "Opacity",
-								ETextureUsage::DataMask, ESceneTextureDerivation::Alpha)) return false;
+								Material.AlphaMode == EImportedAlphaMode::Mask ? P::MP_OpacityMask : P::MP_Opacity,
+								ESceneTextureDerivation::Alpha)) return false;
 						break;
 					case EImportedTextureSemantic::MetallicRoughness:
-						if (!AddTexture(Binding, 2, "MetallicRoughness", ETextureUsage::DataMask)
-							|| !AddTexture(Binding, 3, "MetallicRoughness", ETextureUsage::DataMask)) return false;
+						if (!AddTexture(Binding, P::MP_Metallic)
+							|| !AddTexture(Binding, P::MP_Roughness)) return false;
 						break;
 					case EImportedTextureSemantic::Normal:
-						if (!AddTexture(Binding, 1, "Normal", ETextureUsage::Normal,
+						if (!AddTexture(Binding, P::MP_Normal,
 							Binding.Strength == 1.0f ? ESceneTextureDerivation::None
 								: ESceneTextureDerivation::ScaledNormal,
 							Binding.Strength)) return false;
 						break;
 					case EImportedTextureSemantic::Occlusion:
-						if (!AddTexture(Binding, 4, "AmbientOcclusion", ETextureUsage::DataMask,
+						if (!AddTexture(Binding, P::MP_AmbientOcclusion,
 							Binding.Strength == 1.0f ? ESceneTextureDerivation::None : ESceneTextureDerivation::ScaledOcclusion,
 							Binding.Strength)) return false;
 						break;
 					case EImportedTextureSemantic::Emissive:
-						if (!AddTexture(Binding, 5, "Emissive", ETextureUsage::Color,
+						if (!AddTexture(Binding, P::MP_EmissiveColor,
 							ESceneTextureDerivation::ScaledColor, 1.0f,
 							Material.EmissiveFactor)) return false;
 						break;

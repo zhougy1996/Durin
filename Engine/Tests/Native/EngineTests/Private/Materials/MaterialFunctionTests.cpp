@@ -25,6 +25,7 @@
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionVector.h"
+#include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialExpressionVector4Parameter.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
@@ -114,18 +115,15 @@ TEST(FMaterialFunctionTests, ExplicitMRTemplateRetainsIndependentInstanceParamet
 	auto Recipe = AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	ASSERT_TRUE(Recipe.Apply(*Material));
 	EXPECT_EQ(Material->GetParameterDefinitions().size(), 48u);
-	using Kind = Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterKind;
-	for (uint32 Index = 0; Index < 8; ++Index)
-	{
-		const auto Role = Durin::AssetForge::Builtins::MaterialParameters::PBRMaterialProperties.at(Index);
-		const auto Id = Durin::AssetForge::Builtins::GetMaterialSurfaceParameterId(Role, Kind::Texture);
-		const auto Sample = std::ranges::find_if(Recipe.Expressions, [&](const auto& Expression) {
-			const auto* Parameter = Cast<DMaterialExpressionTextureSampleParameter2D>(Expression.Get());
-			return Parameter && Parameter->Metadata.Id == Id;
-		});
-		ASSERT_NE(Sample, Recipe.Expressions.end());
-		EXPECT_TRUE(Cast<DMaterialExpressionTextureSampleParameter2D>(Sample->Get())->UV.Connection.IsConnected());
-	}
+	int32 Samples = 0;
+	for (const auto& Node : Recipe.Expressions)
+		if (const auto* Sample = Cast<DMaterialExpressionTextureSampleParameter2D>(Node.Get()))
+		{
+			EXPECT_TRUE(Sample->UV.Connection.IsConnected());
+			EXPECT_EQ(Sample->Metadata.Id, AssetForge::Builtins::MaterialParameters::GetPBRParameterId(Sample->Metadata.Name));
+			++Samples;
+		}
+	EXPECT_EQ(Samples, 8);
 	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->GetUniformExpressionSet().Layout.ResourceFieldCount, 6u);
@@ -157,57 +155,84 @@ TEST(FMaterialFunctionTests, ExplicitMRTemplateRetainsIndependentInstanceParamet
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Original);
 }
 
-TEST(FMaterialFunctionTests, StructuralImportRecipesExposeOnlyRequiredOwners)
+TEST(FMaterialFunctionTests, ImportedRecipesWriteDefaultsOnRequiredParameters)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	FScopedOfflinePreparation Offline;
-	std::array<FImportedSurfaceRole, 8> Roles;
-	const FMaterialAttributeValues Defaults;
-	for (uint32 I = 0; I < 8; ++I)
-		Roles[I].Value = GetMaterialSurfaceOutputDefault(Defaults, Durin::AssetForge::Builtins::MaterialParameters::PBRMaterialProperties.at(I));
-	const auto Empty = MakeImportedSurfaceRecipe(Roles);
-	EXPECT_TRUE(Empty.Graph.Expressions.empty());
-	EXPECT_TRUE(Empty.Owners.empty());
-	Roles[0].Sample = FImportedSurfaceSample{.ResourceIdentity = "first"};
-	Roles[0].Value = {1, 1, 1};
-	const auto Plain = MakeImportedSurfaceRecipe(Roles);
-	ASSERT_EQ(Plain.Graph.Expressions.size(), 1u);
-	EXPECT_EQ(Plain.Owners.size(), 1u);
-	Roles[0].Sample->ResourceIdentity = "second";
-	const auto Renamed = MakeImportedSurfaceRecipe(Roles);
-	EXPECT_TRUE(Plain.Graph.MatchesGraph(Renamed.Graph));
-	Roles[0].Value = {.2f, .3f, .4f};
-	Roles[0].Sample->UVOffset = {.25f, .5f};
-	const auto Transformed = MakeImportedSurfaceRecipe(Roles);
-	EXPECT_EQ(Transformed.Graph.Expressions.size(), 7u);
-	EXPECT_EQ(Transformed.Owners.size(), 3u);
-	Roles[0].Value = {.6f, .7f, .8f};
-	Roles[0].Sample->UVOffset = {.75f, .25f};
-	const auto OtherValues = MakeImportedSurfaceRecipe(Roles);
-	EXPECT_TRUE(Transformed.Graph.MatchesGraph(OtherValues.Graph));
+	using P = EMaterialProperty;
+	FImportedSurface Surface;
+	const auto Empty = MakeImportedSurfaceRecipe(Surface);
+	EXPECT_TRUE(Empty.Expressions.empty());
+	auto* ColorTexture = NewObject<DTexture2D>();
+	Surface.Samples[P::MP_BaseColor] = FImportedSurfaceSample{.Texture = ColorTexture};
+	Surface.Values.Get(P::MP_BaseColor).Literal = {1, 1, 1};
+	const auto Plain = MakeImportedSurfaceRecipe(Surface);
+	ASSERT_EQ(Plain.Expressions.size(), 1u);
+	const auto* Color = Cast<DMaterialExpressionTextureSampleParameter2D>(Plain.Expressions.front().Get());
+	ASSERT_NE(Color, nullptr);
+	const auto Rebuilt = MakeImportedSurfaceRecipe(Surface);
+	ASSERT_EQ(Rebuilt.Expressions.size(), 1u);
+	EXPECT_NE(Color->Id, Rebuilt.Expressions.front()->Id);
+	EXPECT_EQ(Color->DefaultValue.Texture.Get(), ColorTexture);
+	EXPECT_EQ(Color->DefaultValue.SamplerSource, ESamplerSourceMode::FromTextureAsset);
+	Surface.Values.Get(P::MP_BaseColor).Literal = {.2f, .3f, .4f};
+	Surface.Samples.at(P::MP_BaseColor).UVOffset = {.25f, .5f};
+	const auto Transformed = MakeImportedSurfaceRecipe(Surface);
+	EXPECT_EQ(Transformed.Expressions.size(), 7u);
+	int32 Parameters = 0;
+	for (const auto& Expression : Transformed.Expressions)
+		if (const auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()))
+		{
+			EXPECT_TRUE(Parameter->Metadata.Id.IsValid());
+			EXPECT_NE(Parameter->Metadata.Id, MaterialParameters::GetPBRParameterId(Parameter->Metadata.Name));
+			++Parameters;
+		}
+	EXPECT_EQ(Parameters, 3);
+	Surface.Values.Get(P::MP_BaseColor).Literal = {.6f, .7f, .8f};
+	Surface.Samples.at(P::MP_BaseColor).UVOffset = {.75f, .25f};
+	const auto OtherValues = MakeImportedSurfaceRecipe(Surface);
+	const auto FindVector = [](const FMaterialExpressionRecipe& Graph, FName Name) -> const DMaterialExpressionVector4Parameter* {
+		for (const auto& Expression : Graph.Expressions)
+			if (auto* Node = Cast<DMaterialExpressionVector4Parameter>(Expression.Get()); Node && Node->Metadata.Name == Name)
+				return Node;
+		return nullptr;
+	};
+	const auto* Factor = FindVector(Transformed, "BaseColor");
+	const auto* Offset = FindVector(Transformed, "BaseColorUVOffset");
+	const auto* OtherFactor = FindVector(OtherValues, "BaseColor");
+	ASSERT_TRUE(Factor && Offset && OtherFactor);
+	EXPECT_EQ(FVector3(Factor->DefaultValue), FVector3(.2f, .3f, .4f));
+	EXPECT_EQ(FVector2(Offset->DefaultValue), FVector2(.25f, .5f));
+	EXPECT_EQ(FVector3(OtherFactor->DefaultValue), FVector3(.6f, .7f, .8f));
+	EXPECT_NE(Factor->Metadata.Id, OtherFactor->Metadata.Id);
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(OtherValues.Graph.Apply(*Material));
-	Roles[2].Value = {1};
-	Roles[3].Value = {1};
-	Roles[2].Sample = FImportedSurfaceSample{.ResourceIdentity = "packed", .Usage = ETextureUsage::DataMask, .OutputIndex = 4};
-	Roles[3].Sample = FImportedSurfaceSample{.ResourceIdentity = "packed", .Usage = ETextureUsage::DataMask, .OutputIndex = 3};
-	const auto Packed = MakeImportedSurfaceRecipe(Roles);
-	EXPECT_EQ(Packed.Graph.Expressions.size(), 8u);
-	EXPECT_EQ(Packed.Graph.Outputs.Get(EMaterialProperty::MP_Metallic).Connection.GetExpressionId(), Packed.Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection.GetExpressionId());
-	ASSERT_TRUE(Packed.Graph.Apply(*Material));
-	Roles[3].Sample->UVChannel = {1};
-	const auto Split = MakeImportedSurfaceRecipe(Roles);
-	EXPECT_NE(Split.Graph.Outputs.Get(EMaterialProperty::MP_Metallic).Connection.GetExpressionId(), Split.Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection.GetExpressionId());
-	ASSERT_TRUE(Split.Graph.Apply(*Material));
-	Roles[1].Sample = FImportedSurfaceSample{.ResourceIdentity = "normal", .Usage = ETextureUsage::Normal,
+	ASSERT_TRUE(OtherValues.Apply(*Material));
+	Surface.Values.Get(P::MP_Metallic).Literal = {1};
+	Surface.Values.Get(P::MP_Roughness).Literal = {1};
+	auto* PackedTexture = NewObject<DTexture2D>();
+	Surface.Samples[P::MP_Metallic] = FImportedSurfaceSample{.Texture = PackedTexture, .Usage = ETextureUsage::DataMask, .OutputIndex = 4};
+	Surface.Samples[P::MP_Roughness] = FImportedSurfaceSample{.Texture = PackedTexture, .Usage = ETextureUsage::DataMask, .OutputIndex = 3};
+	const auto Packed = MakeImportedSurfaceRecipe(Surface);
+	EXPECT_EQ(Packed.Expressions.size(), 8u);
+	EXPECT_EQ(Packed.Outputs.Get(EMaterialProperty::MP_Metallic).Connection.GetExpressionId(), Packed.Outputs.Get(EMaterialProperty::MP_Roughness).Connection.GetExpressionId());
+	ASSERT_TRUE(Packed.Apply(*Material));
+	Surface.Samples.at(P::MP_Roughness).Texture = NewObject<DTexture2D>();
+	const auto Separate = MakeImportedSurfaceRecipe(Surface);
+	EXPECT_NE(Separate.Outputs.Get(EMaterialProperty::MP_Metallic).Connection.GetExpressionId(),
+		Separate.Outputs.Get(EMaterialProperty::MP_Roughness).Connection.GetExpressionId());
+	Surface.Samples.at(P::MP_Roughness).Texture = PackedTexture;
+	Surface.Samples.at(P::MP_Roughness).UVChannel = {1};
+	const auto Split = MakeImportedSurfaceRecipe(Surface);
+	EXPECT_NE(Split.Outputs.Get(EMaterialProperty::MP_Metallic).Connection.GetExpressionId(), Split.Outputs.Get(EMaterialProperty::MP_Roughness).Connection.GetExpressionId());
+	ASSERT_TRUE(Split.Apply(*Material));
+	Surface.Samples[P::MP_Normal] = FImportedSurfaceSample{.Usage = ETextureUsage::Normal,
 		.OutputIndex = 1};
-	const auto Normal = MakeImportedSurfaceRecipe(Roles);
-	EXPECT_EQ(Normal.Graph.Expressions.size(), Split.Graph.Expressions.size() + 1);
-	ASSERT_TRUE(Normal.Graph.Apply(*Material));
-	Roles[1].Sample.reset();
-	EXPECT_TRUE(MakeImportedSurfaceRecipe(Roles).Graph.MatchesGraph(Split.Graph));
+	const auto Normal = MakeImportedSurfaceRecipe(Surface);
+	EXPECT_EQ(Normal.Expressions.size(), Split.Expressions.size() + 1);
+	ASSERT_TRUE(Normal.Apply(*Material));
+	ExpectImportedGraph(Normal, *Material);
 }
 
 TEST(FMaterialFunctionTests, LiteralDefaultsMatchExplicitConstantsAndValidateTypes)
@@ -1177,13 +1202,16 @@ TEST(FMaterialFunctionTests, SurfaceOverridesSupportAllEightAttributesAndRejectI
 	auto* Base = NewObject<DMaterialExpressionMakeMaterialAttributes>();
 	auto* Set = NewObject<DMaterialExpressionSetMaterialAttributes>();
 	Base->Id = FGuid::NewGuid(); Set->Id = FGuid::NewGuid(); Set->Surface = {Base};
-	const std::array<FMaterialExpressionInput*, 8> Inputs{&Base->BaseColor, &Base->Normal,
-		&Base->Metallic, &Base->Roughness, &Base->AmbientOcclusion, &Base->EmissiveColor,
-		&Base->Opacity, &Base->OpacityMask};
+	using P = EMaterialProperty;
+	const std::pair<P, FMaterialExpressionInput*> Inputs[]{
+		{P::MP_BaseColor, &Base->BaseColor}, {P::MP_Normal, &Base->Normal},
+		{P::MP_Metallic, &Base->Metallic}, {P::MP_Roughness, &Base->Roughness},
+		{P::MP_AmbientOcclusion, &Base->AmbientOcclusion}, {P::MP_EmissiveColor, &Base->EmissiveColor},
+		{P::MP_Opacity, &Base->Opacity}, {P::MP_OpacityMask, &Base->OpacityMask}};
 	std::vector<DMaterialExpression*> Expressions{Base, Set};
-	for (uint8 Index = 0; Index < 8; ++Index)
+	for (const auto& [Attribute, Input] : Inputs)
 	{
-		const auto Attribute = Durin::AssetForge::Builtins::MaterialParameters::PBRMaterialProperties.at(Index);
+		const auto Index = Set->Attributes.size();
 		DMaterialExpression* Constant;
 		if (GetMaterialSurfaceOutputType(Attribute) == EMaterialProgramValueType::Float3)
 		{
@@ -1197,7 +1225,7 @@ TEST(FMaterialFunctionTests, SurfaceOverridesSupportAllEightAttributesAndRejectI
 			Scalar->Value = .125f * Index; Constant = Scalar;
 		}
 		Constant->Id = FGuid::NewGuid(); Expressions.push_back(Constant);
-		*Inputs[Index] = {Constant}; Set->Attributes.push_back({Attribute, *Inputs[Index]});
+		*Input = {Constant}; Set->Attributes.push_back({Attribute, *Input});
 	}
 	FMaterialRootInputs Outputs;
 	Outputs.Attributes = {Set}; Outputs.bUseMaterialAttributes = true;
@@ -1211,13 +1239,13 @@ TEST(FMaterialFunctionTests, SurfaceOverridesSupportAllEightAttributesAndRejectI
 	Set->Attributes.clear();
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Original);
-	Set->Attributes = {{EMaterialProperty::MP_Metallic, *Inputs[0]}};
+	Set->Attributes = {{EMaterialProperty::MP_Metallic, Base->BaseColor}};
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	Set->Attributes = {{EMaterialProperty::MP_BaseColor, *Inputs[1]}};
+	Set->Attributes = {{EMaterialProperty::MP_BaseColor, Base->Normal}};
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	Set->Attributes = {{EMaterialProperty::MP_Metallic, *Inputs[2]}, {EMaterialProperty::MP_Metallic, *Inputs[2]}};
+	Set->Attributes = {{EMaterialProperty::MP_Metallic, Base->Metallic}, {EMaterialProperty::MP_Metallic, Base->Metallic}};
 	EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, Outputs));
-	Set->Attributes = {{static_cast<EMaterialProperty>(255), *Inputs[2]}};
+	Set->Attributes = {{static_cast<EMaterialProperty>(255), Base->Metallic}};
 	EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, Outputs));
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	CollectGarbage(Durin::EObjectFlags::Standalone);

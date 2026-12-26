@@ -441,10 +441,28 @@ No new shared `Materials/ImportedParents` assets are generated.
 `FAssetImportPreview.Materials` lists resolved material paths, modes and parents,
 and reports compatibility per material. Both import forms consume `PreviewOutputs`;
 there is no independent material preview capture or execution path.
-CreateMaterials assigns fresh parameter IDs to each new material and can share
-texture fetches. CreateInstances writes the PBR factors, textures and UV values
-that the selected parent exposes as reachable parameters with matching names
-and types, including texture dimension. Partial and empty matches are valid.
+
+The scene driver creates private candidates and coordinates compilation and
+publication. `SceneMaterialImport.cpp` builds the surface, applies its properties
+and parameters, and attaches the source record. `FImportedSurface` uses
+`EMaterialProperty` for both material values and optional texture samples.
+Missing values use engine material defaults. Surface properties specify
+the naming, sampling and display conventions shared by the two graphs.
+
+CreateMaterials builds an authored graph with `MakeImportedSurfaceRecipe`.
+It writes factors, textures and UV transforms directly into the expressions
+it needs and assigns fresh parameter IDs. Properties using the same texture
+object, usage and UV transform share one fetch and select their own output
+channels. The standard PBR template builds its full graph separately and
+looks up persistent parameter IDs by name.
+
+Both paths assign fresh node GUIDs when creating expressions. Applying a
+recipe and saving or reloading its material preserve those GUIDs. Building
+another graph from the same inputs creates distinct nodes.
+
+CreateInstances writes factor, texture and UV overrides by name when the
+selected parent exposes a reachable parameter with the matching type and
+texture dimension. Partial and empty matches are valid.
 The parent controls sampling, channel selection and UV wiring. Instance inputs
 follow the full PBR convention: opacity uses base-color alpha and textured
 emissive uses a baked image with a zero additive factor. Selected parents are

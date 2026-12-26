@@ -5,7 +5,6 @@
 #include "Asset/Load.h"
 #include "Physics/BodySetup.h"
 #include "Physics/PhysicsMeshCompilation.h"
-#include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "StaticMesh/StaticMeshImportSettings.h"
 #include "AssetForge/Builtins/AssetImport.h"
 #include "AssetTools/AssetImportAdapter.h"
@@ -30,7 +29,6 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialInstance.h"
 #include "Misc/Paths.h"
 #include "SceneImportInternal.h"
@@ -246,7 +244,7 @@ static auto ResolveOutputs(FAssetImportPlan& Data, FAssetImportReport& Result,
 		std::unordered_set<std::string> RequiredTextures;
 		for (const auto& Output : Data.Outputs)
 			for (const auto& Binding : Output.TextureBindings)
-				RequiredTextures.insert(Binding.Sample.ResourceIdentity);
+				RequiredTextures.insert(Binding.TextureIdentity);
 		std::erase_if(Data.Outputs, [&](const auto& Output) {
 			return Output.Kind == ESceneOutputKind::Texture2D && !RequiredTextures.contains(Output.Summary.StableIdentity);
 		});
@@ -309,7 +307,7 @@ auto FSceneImportState::BuildProducts(const std::atomic<bool>& bCanceled) -> boo
 		else if (IsSceneMaterial(Output.Kind))
 		{
 			for (auto& Binding : Output.TextureBindings)
-				Binding.TextureOutput = TextureRows.at(Binding.Sample.ResourceIdentity);
+				Binding.TextureOutput = TextureRows.at(Binding.TextureIdentity);
 			MaterialRows.emplace(Data.Document->Materials[Output.SourceIndex].SourceMaterialIndex, Row);
 		}
 		else if (Output.Kind == ESceneOutputKind::StaticMesh)
@@ -452,153 +450,10 @@ auto FSceneImportState::MaterializeOutput(FSceneOutputData& Output) -> void
 			    Applied.error(), &Output);
 		}
 	}
-	else
+	else if (auto Applied = BuildSceneMaterial(Data, Output); !Applied)
 	{
-		const auto& Imported = Data.Document->Materials[Output.SourceIndex];
-		auto* Material = Cast<DMaterialInterface>(Output.Asset.Get());
-		const auto Roles = MakeSceneSurfaceRoles(Imported, Output);
-		auto* Parent = Output.Parent.Get();
-		const auto StandardDefinitions = GetPBRMaterialParameterDefinitions();
-		auto *Standard = Output.Kind == ESceneOutputKind::Material
-		                     ? Cast<DMaterial>(Output.Asset.Get())
-		                     : Parent;
-		std::vector<FImportedSurfaceOwner> Owners;
-		if (Output.Kind == ESceneOutputKind::Material && Standard)
-		{
-			auto Recipe = MakeImportedSurfaceRecipe(Roles);
-			Owners = std::move(Recipe.Owners);
-			std::unordered_map<FGuid, FGuid> ParameterIds;
-			for (const auto& Expression : Recipe.Graph.Expressions)
-				if (auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()))
-				{
-					auto [Binding, Inserted] = ParameterIds.try_emplace(Parameter->Metadata.Id);
-					if (Inserted) Binding->second = FGuid::NewGuid();
-					Parameter->Metadata.Id = Binding->second;
-				}
-			Standard->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-			if (!Recipe.Graph.Apply(*Standard))
-			{
-				return Fail(EImportDiagnosticCategory::ValidationFailure,
-				                   "scene-material-graph",
-				                   "Could not create the imported material graph.", &Output);
-			}
-		}
-		if (!Standard)
-		{
-			return Fail(EImportDiagnosticCategory::MissingDependency, "scene-dependency-binding",
-			    "Scene material dependency is unavailable.",
-			    &Output);
-		}
-		auto *Instance = Cast<DMaterialInstanceConstant>(Material);
-		FMaterialPropertyOverrides Overrides;
-		Overrides.bOverrideBlendMode = true;
-		Overrides.bOverrideOpacityMaskThreshold = true;
-		Overrides.bOverrideTwoSided = true;
-		auto &Properties = Overrides.Values;
-		Properties.BlendMode =
-		    Imported.AlphaMode == EImportedAlphaMode::Mask    ? EMaterialBlendMode::Masked
-		    : Imported.AlphaMode == EImportedAlphaMode::Blend ? EMaterialBlendMode::Translucent
-		                                                       : EMaterialBlendMode::Opaque;
-		Properties.bTwoSided = Imported.bDoubleSided;
-		Properties.OpacityMaskThreshold = Imported.AlphaCutoff;
-		if (!Material || !(Instance ? Instance->SetParentAndPropertyOverrides(Standard, Overrides)
-		                            : Material == Standard && static_cast<bool>(Standard->SetStaticProperties(Properties))))
-		{
-			return Fail(EImportDiagnosticCategory::MissingDependency, "scene-dependency-binding",
-			    "Scene material parent could not be applied.", &Output);
-		}
-		const auto Reachability = Instance ? Instance->GetParameterReachability() : nullptr;
-		const size_t ParameterCount = Instance ? StandardDefinitions.size() : Owners.size();
-		for (size_t Index = 0; Index < ParameterCount; ++Index)
-		{
-			using Kind = MaterialParameters::EMaterialBuiltinParameterKind;
-			FImportedSurfaceOwner Owner;
-			const FMaterialParameterDefinition* StandardDefinition;
-			if (Instance)
-			{
-				StandardDefinition = &StandardDefinitions[Index];
-				// The standard table groups all parameter kinds for each surface role.
-				constexpr auto KindsPerRole = MaterialParameters::BuiltinParameterKindCount;
-				Owner = {MaterialParameters::PBRMaterialProperties.at(Index / KindsPerRole),
-					static_cast<Kind>(Index % KindsPerRole), StandardDefinition->GetParameterInfo()};
-			}
-			else
-			{
-				Owner = Owners[Index];
-				const auto It = std::ranges::find(StandardDefinitions, Owner.ParameterInfo.Name, &FMaterialParameterDefinition::Name);
-				require(It != StandardDefinitions.end());
-				StandardDefinition = &*It;
-			}
-			const auto* Definition = Standard->FindParameterDefinitionByInfo(Owner.ParameterInfo);
-			if (Instance && (!Definition || !Definition->Value.HasSameType(StandardDefinition->Value) ||
-			    !Reachability->ParameterNames.contains(Definition->Name)))
-				continue;
-			if (!Definition || Definition->Type != StandardDefinition->Type)
-				return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
-				                   "The material no longer exposes the expected PBR parameter.", &Output);
-			const auto &Role = Roles[static_cast<uint32>(Owner.Role)];
-			auto SampleRole = static_cast<uint32>(Owner.Role);
-			// Instance opacity uses base-color alpha, while editable imports use
-			// the derived red-channel mask. Alpha is unaffected by the source's sRGB view.
-			if (Instance && Owner.Role == EMaterialProperty::MP_Opacity && Role.Sample) SampleRole = 0;
-			const auto& Sample = Roles[SampleRole].Sample;
-			FMaterialParameterValue Value;
-			if (Instance && Owner.Kind != Kind::Value && !Sample)
-				Value = StandardDefinition->Value;
-			else if (Owner.Kind == Kind::Texture)
-			{
-				const auto Link = std::ranges::find_last(Output.TextureBindings, SampleRole,
-					&FSceneMaterialTextureBinding::MaterialRole);
-				require(!Link.empty());
-				Value = FMaterialParameterValue::MakeTexture(
-				    Cast<DTexture2D>(Data.Outputs[Link.front().TextureOutput].Asset.Get()), ESamplerSourceMode::FromTextureAsset,
-				    Definition->Value.GetTexture().TextureFallback);
-			}
-			else
-			{
-				const auto Literal =
-				    Owner.Kind == Kind::Value
-				        ? (Instance &&
-				                   Owner.Role == EMaterialProperty::MP_EmissiveColor && Sample
-				               ? FMaterialProgramLiteral{}
-				               : Role.Value)
-				    : Owner.Kind == Kind::UVChannel ? Sample->UVChannel
-				    : Owner.Kind == Kind::UVScale   ? Sample->UVScale
-				    : Owner.Kind == Kind::UVOffset  ? Sample->UVOffset
-				                                    : Sample->UVRotation;
-				Value = Definition->Type == EMaterialParameterType::Vector4
-				            ? FMaterialParameterValue::MakeVector4(
-				                  {Literal.X, Literal.Y, Literal.Z, Literal.W})
-				            : FMaterialParameterValue::MakeScalar(Literal.X);
-			}
-			if (const auto Applied = Instance ? Instance->SetParameterValueByInfo(Definition->GetParameterInfo(), Value)
-			                                  : Standard->SetParameterValueByInfo(Definition->GetParameterInfo(), Value);
-			    !Applied)
-			{
-				return Fail(EImportDiagnosticCategory::ValidationFailure,
-				                   "scene-material-parameters", Applied.error(),
-				                   &Output);
-			}
-		}
-		const auto& Source = Data.RootSource();
-		FAssetImportDataState ImportState;
-		ImportState.SourceData.Sources.push_back({.Role = "source",
-			.DisplayLabel = std::filesystem::path(Source.SourcePath).filename().generic_string(),
-			.Hint = Source.SourcePath, .HintBase = ESourceHintBase::Absolute,
-			.ContentHashLow = Source.ContentHash.HashLow, .ContentHashHigh = Source.ContentHash.HashHigh,
-			.ByteCount = Source.ByteCount});
-		if (const auto Validation = ImportState.Validate(); !Validation)
-			return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
-				FormatAssetImportDataError(Validation.error()), &Output);
-		auto* ImportData = NewObject<DSceneAssetImportData>(Material, "AssetImportData");
-		if (!ImportData || !Material->SetAssetImportData(*ImportData))
-		{
-			return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
-			    "Scene material import data could not be attached.", &Output);
-		}
-		ImportData->SourceIdentity = Source.SourcePath;
-		ImportData->OutputIdentity = Output.Summary.StableIdentity;
-		ImportData->SetState(std::move(ImportState));
+		auto& Error = Applied.error();
+		return Fail(Error.Category, std::move(Error.Phase), std::move(Error.Message), &Output);
 	}
 	Output.Asset->MarkPackageDirty();
 	if (!ValidateCandidate(Output.Asset.Get()))

@@ -1,7 +1,6 @@
-#include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/MaterialExpressionIO.h"
+#include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionArithmetic.h"
-#include "Materials/MaterialExpressionTextureSample.h"
 #include "AssetForge/Builtins/ImportedSurfaceRecipe.h"
 #include "MaterialExpressionRecipeBuilder.h"
 
@@ -10,100 +9,65 @@ namespace Durin::AssetForge::Builtins
 	namespace
 	{
 		using Type = EMaterialProgramValueType;
-		using Kind = MaterialParameters::EMaterialBuiltinParameterKind;
 		using Link = FMaterialExpressionInput;
+		auto NewParameterId(FName) -> FGuid { return FGuid::NewGuid(); }
+
 		auto SameFetch(const FImportedSurfaceSample& A, const FImportedSurfaceSample& B) -> bool
 		{
-			return A.ResourceIdentity == B.ResourceIdentity && A.Usage == B.Usage &&
+			return A.Texture == B.Texture && A.Usage == B.Usage &&
 				A.UVChannel == B.UVChannel && A.UVScale == B.UVScale &&
 				A.UVOffset == B.UVOffset && A.UVRotation == B.UVRotation;
 		}
 	}
 
-	auto MakeImportedSurfaceRecipe(const std::array<FImportedSurfaceRole, 8>& Roles)
-		-> FImportedSurfaceRecipe
+	auto MakeImportedSurfaceRecipe(const FImportedSurface& Surface) -> FMaterialExpressionRecipe
 	{
-		FImportedSurfaceRecipe Result;
-
-		Result.Graph.OutputPosition = {1000, 0};
-		const auto Definitions = MakePBRMaterialParameterDefinitions();
-		std::vector<uint32> Groups;
-		std::vector<Link> Samples;
-		Private::FMaterialExpressionRecipeBuilder Builder{Result.Graph, 0x36b41f8e, 0x71984aca};
-		const auto PositionX = [&] { return static_cast<int32>((Result.Graph.Expressions.size() + 1) % 4) * 240; };
-		const auto DefinitionFor = [&](EMaterialProperty Role, Kind ParameterKind) -> const FMaterialParameterDefinition& {
-			const auto Id = GetMaterialSurfaceParameterId(Role, ParameterKind);
-			const auto It = std::ranges::find(Definitions, Id, &FMaterialParameterDefinition::Id);
-			require(It != Definitions.end());
-			return *It;
-		};
-		const auto Parameter = [&](uint32 Role, Kind ParameterKind) {
-			const auto SurfaceRole = MaterialParameters::PBRMaterialProperties.at(Role);
-			const auto& Definition = DefinitionFor(SurfaceRole, ParameterKind);
-			const auto Output = Builder.Parameter(Definition, Role, PositionX(), static_cast<int32>(Role) * 300, ParameterKind == Kind::UVScale || ParameterKind == Kind::UVOffset
-					? EMaterialProgramValueType::Float2 : ParameterKind == Kind::Value ? GetMaterialSurfaceOutputType(SurfaceRole) : EMaterialProgramValueType::Float4);
-			Result.Owners.push_back({SurfaceRole, ParameterKind, Definition.GetParameterInfo()});
-			return Output;
-		};
-		for (uint32 I = 0; I < Roles.size(); ++I)
+		FMaterialExpressionRecipe Result;
+		Result.OutputPosition = {1000, 0};
+		std::vector<std::pair<const FImportedSurfaceSample*, Link>> Fetches;
+		Private::FMaterialExpressionRecipeBuilder Builder{Result, NewParameterId};
+		const auto PositionX = [&] { return static_cast<int32>((Result.Expressions.size() + 1) % 4) * 240; };
+		int32 Row = 0;
+		for (const auto& Entry : Private::SurfaceProperties)
 		{
-			const auto Role = MaterialParameters::PBRMaterialProperties.at(I);
-			const auto ValueType = GetMaterialSurfaceOutputType(Role);
-			const auto& Input = Roles[I];
-			auto& Output = Result.Graph.Outputs.Get(Role).Connection;
-
-			if (!Input.Sample)
+			const auto Property = Entry.Property;
+			const auto& Attribute = *FMaterialAttributeDefinitionMap::Find(Property);
+			const auto Y = Row++ * 300;
+			const auto& Value = Surface.Values.Get(Property).Literal;
+			auto& Output = Result.Outputs.Get(Property).Connection;
+			const auto It = Surface.Samples.find(Property);
+			if (It == Surface.Samples.end())
 			{
-				const bool bDefault = Input.Value == GetMaterialSurfaceOutputDefault(FMaterialAttributeValues{}, Role);
-
-				if (!bDefault) Output = Parameter(I, Kind::Value);
+				if (Value != Attribute.DefaultValue) Output = Builder.Factor(Entry, PositionX(), Y, Value);
 				continue;
 			}
-			const auto& Sample = *Input.Sample;
-			const auto Found = std::ranges::find_if(Groups, [&](uint32 Other) { return SameFetch(Sample, *Roles[Other].Sample); });
-			const auto Group = static_cast<uint32>(Found - Groups.begin());
-			const std::array UVValues{Sample.UVChannel, Sample.UVScale, Sample.UVOffset, Sample.UVRotation};
-			const std::array UVDefaults{FMaterialProgramLiteral{}, FMaterialProgramLiteral{1, 1},
-				FMaterialProgramLiteral{}, FMaterialProgramLiteral{}};
-			constexpr std::array UVKinds{Kind::UVChannel, Kind::UVScale, Kind::UVOffset, Kind::UVRotation};
-			uint32 UVMask = 0;
-			for (uint32 U = 0; U < 4; ++U) if (UVValues[U] != UVDefaults[U]) UVMask |= 1u << U;
-			if (Found == Groups.end())
-			{
-				Link UV;
-				if (UVMask)
-				{
-					std::vector<Link> Inputs(4);
-					for (uint32 U = 0; U < 4; ++U)
-						if (UVMask & (1u << U)) Inputs[U] = Parameter(I, UVKinds[U]);
-					UV = Builder.TransformUV(I, PositionX() - 2240, static_cast<int32>(I) * 900,
-						Inputs[0], Inputs[1], Inputs[2], Inputs[3]);
-				}
-				auto Fetch = Parameter(I, Kind::Texture);
-				auto* Texture = Cast<DMaterialExpressionTextureSampleParameter2D>(Result.Graph.Expressions.back().Get());
-				Texture->TextureUsage = Sample.Usage; Texture->UV = UV;
-				Groups.push_back(I);
-				Samples.push_back(Fetch);
-			}
+			const auto& Sample = It->second;
+			const auto Found = std::ranges::find_if(Fetches, [&](const auto& Fetch) { return SameFetch(Sample, *Fetch.first); });
+			if (Found != Fetches.end()) Output = Found->second;
 			else
 			{
-				const auto OwnerRole = MaterialParameters::PBRMaterialProperties.at(Groups[Group]);
-				Result.Owners.push_back({Role, Kind::Texture, DefinitionFor(OwnerRole, Kind::Texture).GetParameterInfo()});
-				for (uint32 U = 0; U < 4; ++U)
-					if (UVMask & (1u << U)) Result.Owners.push_back({Role, UVKinds[U], DefinitionFor(OwnerRole, UVKinds[U]).GetParameterInfo()});
+				Link UV;
+				const FImportedSurfaceSample Defaults;
+				const auto Channel = Sample.UVChannel != Defaults.UVChannel ? Builder.UVChannel(Entry, PositionX(), Y, Sample.UVChannel.X) : Link{};
+				const auto Scale = Sample.UVScale != Defaults.UVScale ? Builder.UVScale(Entry, PositionX(), Y, Sample.UVScale) : Link{};
+				const auto Offset = Sample.UVOffset != Defaults.UVOffset ? Builder.UVOffset(Entry, PositionX(), Y, Sample.UVOffset) : Link{};
+				const auto Rotation = Sample.UVRotation != Defaults.UVRotation ? Builder.UVRotation(Entry, PositionX(), Y, Sample.UVRotation.X) : Link{};
+				if (Channel.IsConnected() || Scale.IsConnected() || Offset.IsConnected() || Rotation.IsConnected())
+					UV = Builder.TransformUV(PositionX() - 2240, Y * 3, Channel, Scale, Offset, Rotation);
+				Output = {Builder.Texture(Entry, PositionX(), Y, Sample.Texture, Sample.Usage, UV)};
+				Fetches.emplace_back(&Sample, Output);
 			}
-			Output = Samples[Group];
 			Output.OutputIndex = Sample.OutputIndex;
-			const FMaterialProgramLiteral Identity = ValueType == Type::Float3 ? FMaterialProgramLiteral{1, 1, 1} : FMaterialProgramLiteral{1};
-			const bool bFactor = I != 1 && Input.Value != Identity;
+			const FMaterialProgramLiteral Identity = Attribute.Semantics.Type == Type::Float3
+				? FMaterialProgramLiteral{1, 1, 1} : FMaterialProgramLiteral{1};
+			const bool bFactor = Property != EMaterialProperty::MP_Normal && Value != Identity;
 			if (bFactor)
 			{
-				const auto Factor = Parameter(I, Kind::Value);
-				auto* Product = Builder.Add<DMaterialExpressionMultiply>(I, PositionX(), static_cast<int32>(I) * 300);
+				const auto Factor = Builder.Factor(Entry, PositionX(), Y, Value);
+				auto* Product = Builder.Add<DMaterialExpressionMultiply>(PositionX(), Y);
 				Product->A = Output; Product->B = Factor;
 				Output = {Product};
 			}
-
 		}
 		return Result;
 	}

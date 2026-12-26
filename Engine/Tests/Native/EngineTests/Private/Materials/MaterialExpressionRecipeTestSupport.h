@@ -19,7 +19,6 @@
 #include "Materials/MaterialExpressionTransform.h"
 #include "Materials/MaterialExpressionVector4Parameter.h"
 #include "Materials/MaterialExpressionVertexInterpolator.h"
-#include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/Material.h"
 #include "DObject/Archive.h"
 #include "DObject/DObjectGlobals.h"
@@ -72,7 +71,7 @@ namespace Durin::Testing
 		}
 		auto Add(MIR::FInstruction Opcode, EMaterialProgramValueType Type,
 			std::vector<FMaterialExpressionInput> Inputs, FGuid ParameterId, FMaterialProgramLiteral Literal,
-			std::span<const FMaterialParameterDefinition> Definitions = Durin::AssetForge::Builtins::GetPBRMaterialParameterDefinitions()) -> DMaterialExpression&
+			std::span<const FMaterialParameterDefinition> Definitions = {}) -> DMaterialExpression&
 		{
 			DMaterialExpression* Expression = nullptr;
 			if (MIR::Matches(Opcode, MIR::EParameter::Parameter) || MIR::Matches(Opcode, MIR::EParameter::TextureParameter)

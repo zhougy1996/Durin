@@ -1,8 +1,9 @@
-#include "AssetForge/Builtins/PBRMaterialParameters.h"
+#include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionTextureSample.h"
+#include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "MaterialExpressionRecipeBuilder.h"
 
@@ -10,48 +11,40 @@ namespace Durin::AssetForge::Builtins
 {
 	auto MakePBRSurfaceMaterialMRExpressions() -> FMaterialExpressionRecipe
 	{
-		using Kind = MaterialParameters::EMaterialBuiltinParameterKind;
 		FMaterialExpressionRecipe Recipe;
 		Recipe.OutputPosition = {1600, 400};
-		Private::FMaterialExpressionRecipeBuilder B{Recipe, 0x7f53711b, 0x48249b21};
-		const auto Definitions = MakePBRMaterialParameterDefinitions();
-		constexpr std::array<uint8, 8> Channels{1, 1, 4, 3, 2, 1, 5, 2};
-		for (uint32 I = 0; I < Channels.size(); ++I)
+		Private::FMaterialExpressionRecipeBuilder B{Recipe, MaterialParameters::GetPBRParameterId};
+		int32 Row = 0;
+		for (const auto& Entry : Private::SurfaceProperties)
 		{
-			const auto Role = MaterialParameters::PBRMaterialProperties.at(I);
-			const int32 Row = static_cast<int32>(I) * 900;
-			const auto Parameter = [&](Kind ParameterKind, int32 X, int32 Y) {
-				const auto Id = GetMaterialSurfaceParameterId(Role, ParameterKind);
-				const auto Definition = std::ranges::find(Definitions, Id, &FMaterialParameterDefinition::Id);
-				require(Definition != Definitions.end());
-				return B.Parameter(*Definition, I, X, Row + Y, ParameterKind == Kind::UVScale || ParameterKind == Kind::UVOffset
-					? EMaterialProgramValueType::Float2 : ParameterKind == Kind::Value ? GetMaterialSurfaceOutputType(Role) : EMaterialProgramValueType::Float4);
-			};
-			const FMaterialExpressionInput Factor{Parameter(Kind::Value, 640, 0)};
-			const FMaterialExpressionInput Channel{Parameter(Kind::UVChannel, -2920, 0)};
-			const FMaterialExpressionInput Scale{Parameter(Kind::UVScale, -2920, 130)};
-			const FMaterialExpressionInput Offset{Parameter(Kind::UVOffset, -2920, 260)};
-			const FMaterialExpressionInput Rotation{Parameter(Kind::UVRotation, -2920, 390)};
-			const auto UV = B.TransformUV(I, -2600, Row, Channel, Scale, Offset, Rotation);
-			auto* Texture = Cast<DMaterialExpressionTextureSampleParameter2D>(Parameter(Kind::Texture, 0, 0).Expression.Get());
-			Texture->UV = UV;
-			const FMaterialExpressionInput Sample{Texture, Channels[I]};
+			const auto Role = Entry.Property;
+			const auto Default = Role == EMaterialProperty::MP_BaseColor ? FMaterialProgramLiteral{.5f, .5f, .5f}
+				: FMaterialAttributeDefinitionMap::Find(Role)->DefaultValue;
+			const auto Factor = B.Factor(Entry, 640, Row, Default);
+			const auto Channel = B.UVChannel(Entry, -2920, Row, 0);
+			const auto Scale = B.UVScale(Entry, -2920, Row + 130, {1, 1});
+			const auto Offset = B.UVOffset(Entry, -2920, Row + 260, {});
+			const auto Rotation = B.UVRotation(Entry, -2920, Row + 390, 0);
+			const auto UV = B.TransformUV(-2600, Row, Channel, Scale, Offset, Rotation);
+			auto* Texture = B.Texture(Entry, 0, Row, nullptr, Entry.Usage, UV);
+			const FMaterialExpressionInput Sample{Texture, Entry.Channel};
 			auto& Output = Recipe.Outputs.Get(Role).Connection;
-			if (I == 1)
+			if (Role == EMaterialProperty::MP_Normal)
 			{
-				auto* N = B.Add<DMaterialExpressionBlendNormalsRNM>(I, 960, Row);
+				auto* N = B.Add<DMaterialExpressionBlendNormalsRNM>(960, Row);
 				N->Base = Factor; N->Detail = Sample; Output = {N};
 			}
-			else if (I == 5)
+			else if (Role == EMaterialProperty::MP_EmissiveColor)
 			{
-				auto* N = B.Add<DMaterialExpressionAdd>(I, 960, Row);
+				auto* N = B.Add<DMaterialExpressionAdd>(960, Row);
 				N->A = Factor; N->B = Sample; Output = {N};
 			}
 			else
 			{
-				auto* N = B.Add<DMaterialExpressionMultiply>(I, 960, Row);
+				auto* N = B.Add<DMaterialExpressionMultiply>(960, Row);
 				N->A = Factor; N->B = Sample; Output = {N};
 			}
+			Row += 900;
 		}
 		return Recipe;
 	}

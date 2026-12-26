@@ -1342,7 +1342,7 @@ int main(int ArgC, char** ArgV)
 			if (!Texture) { std::cerr << "Required rust sample texture is missing: " << TexturePath.ToString() << '\n'; return 1; }
 			auto* Sample = NewObject<DMaterialExpressionTextureSampleParameter2D>();
 			Sample->Id = {0x53544735, 0x52555354, 0, I+1};
-			Sample->Metadata = {.Id = GetMaterialSurfaceParameterId(Properties[I], MaterialParameters::EMaterialBuiltinParameterKind::Texture), .Name = Names[I]};
+			Sample->Metadata = {.Id = MaterialParameters::GetPBRParameterId(Names[I]), .Name = Names[I]};
 			Sample->DefaultValue = FMaterialParameterValue::MakeTexture(Texture, {}, I == 1 ? EMaterialTextureFallback::FlatRGNormal : EMaterialTextureFallback::White).GetTexture();
 			Sample->TextureUsage = I == 0 ? ETextureUsage::Color : I == 1 ? ETextureUsage::Normal : ETextureUsage::DataMask;
 			Nodes.emplace_back(Sample);

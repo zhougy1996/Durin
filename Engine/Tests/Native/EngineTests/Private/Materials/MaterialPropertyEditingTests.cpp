@@ -249,62 +249,20 @@ TEST(FMaterialPropertyEditingTests, BuiltinRecipeHasStableIdentityOrderAndMetada
 	Durin::DMaterial* Material = MakeExpandedMaterial("SchemaMaterial");
 	const std::span Definitions = Material->GetParameterDefinitions();
 	ASSERT_EQ(Definitions.size(), 48u);
-	using Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterKind;
-	using Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole;
-	const std::array SurfaceOutputs{
-		Durin::EMaterialProperty::MP_BaseColor,
-		Durin::EMaterialProperty::MP_Normal,
-		Durin::EMaterialProperty::MP_Metallic,
-		Durin::EMaterialProperty::MP_Roughness,
-		Durin::EMaterialProperty::MP_AmbientOcclusion,
-		Durin::EMaterialProperty::MP_EmissiveColor,
-		Durin::EMaterialProperty::MP_Opacity,
-		Durin::EMaterialProperty::MP_OpacityMask,
-	};
-	std::vector<Durin::FGuid> ExpectedIds;
-	for (size_t RoleIndex = 0;
-		RoleIndex < Durin::AssetForge::Builtins::MaterialParameters::BuiltinParameterRoleCount;
-		++RoleIndex)
-	{
-		const auto Role = static_cast<EMaterialBuiltinParameterRole>(RoleIndex);
-		for (size_t KindIndex = 0;
-			KindIndex < Durin::AssetForge::Builtins::MaterialParameters::BuiltinParameterKindCount;
-			++KindIndex)
-		{
-			const auto Kind = static_cast<EMaterialBuiltinParameterKind>(KindIndex);
-			const Durin::FGuid Id =
-				Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterId(Role, Kind);
-			ExpectedIds.push_back(Id);
-			EXPECT_EQ(Durin::AssetForge::Builtins::GetMaterialSurfaceParameterId(
-				SurfaceOutputs[RoleIndex], Kind), Id);
-		}
-	}
-	EXPECT_FALSE(Durin::AssetForge::Builtins::GetMaterialSurfaceParameterId(
-		static_cast<Durin::EMaterialProperty>(255),
-		EMaterialBuiltinParameterKind::Value).IsValid());
-	EXPECT_FALSE(Durin::AssetForge::Builtins::GetMaterialSurfaceParameterId(
-		Durin::EMaterialProperty::MP_BaseColor,
-		EMaterialBuiltinParameterKind::Count).IsValid());
-	EXPECT_FALSE(Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterId(
-		static_cast<EMaterialBuiltinParameterRole>(255),
-		EMaterialBuiltinParameterKind::Value).IsValid());
-	std::ranges::sort(ExpectedIds);
+	using Durin::AssetForge::Builtins::MaterialParameters::GetPBRParameterId;
+	EXPECT_FALSE(GetPBRParameterId("Custom").IsValid());
+	EXPECT_TRUE(std::ranges::is_sorted(Definitions, {}, &Durin::FMaterialParameterDefinition::Id));
 	std::unordered_set<Durin::FGuid> Ids;
 	std::unordered_set<Durin::FName> Names;
-	for (size_t Index = 0; Index < Definitions.size(); ++Index)
+	for (const auto& Definition : Definitions)
 	{
-		const Durin::FMaterialParameterDefinition& Definition = Definitions[Index];
-		EXPECT_EQ(Definition.Id, ExpectedIds[Index]);
+		EXPECT_EQ(Definition.Id, GetPBRParameterId(Definition.Name));
 		EXPECT_TRUE(Ids.insert(Definition.Id).second);
 		EXPECT_TRUE(Names.insert(Definition.Name).second);
 		EXPECT_FALSE(Definition.Name.IsNone());
 		EXPECT_FALSE(Definition.DisplayName.empty());
-		const auto& Recipe = Durin::AssetForge::Builtins::GetPBRMaterialParameterDefinitions();
-		const auto Expected = std::ranges::find(Recipe, Definition.Id, &Durin::FMaterialParameterDefinition::Id);
-		ASSERT_NE(Expected, Recipe.end());
-		EXPECT_EQ(Definition, *Expected);
-		if (Durin::AssetForge::Builtins::MaterialParameters::IsBuiltinParameter(Definition.Id, EMaterialBuiltinParameterKind::UVScale)
-			|| Durin::AssetForge::Builtins::MaterialParameters::IsBuiltinParameter(Definition.Id, EMaterialBuiltinParameterKind::UVOffset))
+		const auto Name = Definition.Name.ToString();
+		if (Name.ends_with("UVScale") || Name.ends_with("UVOffset"))
 		{
 			EXPECT_EQ(Definition.Type, Durin::EMaterialParameterType::Vector4);
 		}
@@ -321,12 +279,8 @@ TEST(FMaterialPropertyEditingTests, BuiltinRecipeHasStableIdentityOrderAndMetada
 		case Durin::EMaterialParameterPresentation::Integer:
 			EXPECT_EQ(Definition.Type, Durin::EMaterialParameterType::Scalar);
 			EXPECT_FLOAT_EQ(Definition.MinimumValue, 0.0f);
-			EXPECT_FLOAT_EQ(
-				Definition.MaximumValue,
-				Durin::AssetForge::Builtins::MaterialParameters::IsBuiltinParameter(
-					Definition.Id,
-					Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterKind::UVChannel)
-					? 3.0f : 255.0f);
+			EXPECT_TRUE(Name.ends_with("UVChannel"));
+			EXPECT_FLOAT_EQ(Definition.MaximumValue, 3.0f);
 			break;
 		case Durin::EMaterialParameterPresentation::Color:
 			EXPECT_EQ(Definition.Type, Durin::EMaterialParameterType::Vector4);
@@ -338,8 +292,7 @@ TEST(FMaterialPropertyEditingTests, BuiltinRecipeHasStableIdentityOrderAndMetada
 		}
 	}
 	const auto* Opacity = Material->FindParameterDefinition(
-		Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(
-			Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole::Opacity).Value);
+		Durin::AssetForge::Builtins::MaterialParameters::GetPBRParameterId("Opacity"));
 	EXPECT_NE(Opacity, nullptr);
 	EXPECT_EQ(Material->FindParameterDefinition(Durin::FName("oPaCiTy")), Opacity);
 	EXPECT_FALSE(Material->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), 0.5f));
@@ -559,7 +512,7 @@ TEST(FMaterialPropertyEditingTests, ReflectedConstantValueEditPreservesExpressio
 TEST(FMaterialPropertyEditingTests, ReflectedParameterEditCoalescesAndInvalidatesRenderDataAcrossUndoRedo)
 {
 	Durin::DMaterial* Material = MakeExpandedMaterial("TransactionalMaterial");
-	const auto Target = MakeMaterialValueTarget(Material, Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole::Opacity).Value, Durin::FName("ScalarValue"));
+	const auto Target = MakeMaterialValueTarget(Material, Durin::AssetForge::Builtins::MaterialParameters::GetPBRParameterId("Opacity"), Durin::FName("ScalarValue"));
 	ASSERT_TRUE(Target.has_value());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	Durin::FPropertyView PropertyView;
@@ -595,7 +548,7 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksPresentedOwnerSep
 {
 	Durin::DMaterialInstance* Owner = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::DMaterial* Material = MakeExpandedMaterial("PropertyViewTarget");
-	const auto Target = MakeMaterialValueTarget(Material, Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole::Opacity).Value, Durin::FName("ScalarValue"));
+	const auto Target = MakeMaterialValueTarget(Material, Durin::AssetForge::Builtins::MaterialParameters::GetPBRParameterId("Opacity"), Durin::FName("ScalarValue"));
 	ASSERT_TRUE(Target.has_value());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	Durin::FPropertyView PropertyView;
