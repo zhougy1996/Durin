@@ -333,15 +333,12 @@ namespace Durin::MIR
 		Node.LegalStages = *Stages;
 		if (Matches(Node.Instruction, EOperator::Normalize) && Node.ResultType == EMaterialProgramValueType::Float)
 			return Constant(1.f);
-		if (!Builder.ValidationMode)
+		if (const auto Folded = TryFoldOperator(Node, Result.IR.Nodes))
 		{
-			if (const auto Folded = TryFoldOperator(Node, Result.IR.Nodes))
-			{
-				if (!std::isfinite(Folded->X) || !std::isfinite(Folded->Y) || !std::isfinite(Folded->Z) || !std::isfinite(Folded->W))
-					return Builder.Fail("Expression constant folding encountered an invalid domain or non-finite result.");
-				Node = {.Instruction = FConstant{*Folded}, .ResultType = Node.ResultType};
-				Depth = 1;
-			}
+			if (!std::isfinite(Folded->X) || !std::isfinite(Folded->Y) || !std::isfinite(Folded->Z) || !std::isfinite(Folded->W))
+				return Builder.Fail("Expression constant folding encountered an invalid domain or non-finite result.");
+			Node = {.Instruction = FConstant{*Folded}, .ResultType = Node.ResultType};
+			Depth = 1;
 		}
 		const auto Index = static_cast<uint32>(Result.IR.Nodes.size());
 		Builder.Shared->LinkCount += static_cast<uint32>(Node.Inputs.size());
@@ -462,34 +459,22 @@ namespace Durin::MIR
 		if (const auto Found = std::ranges::find(Builder.Shared->Environment.StaticBools,
 			StaticBool->DeclarationId, &FMaterialStaticBoolValue::DeclarationId);
 			Found != Builder.Shared->Environment.StaticBools.end()) bSelected = Found->Value;
-		if (!Builder.ValidationMode) return ResolveSwitchInput(bSelected ? TrueValue : FalseValue);
-		const auto False = ResolveSwitchInput(FalseValue);
-		const auto True = ResolveSwitchInput(TrueValue);
-		return bSelected ? True : False;
+		return ResolveSwitchInput(bSelected ? TrueValue : FalseValue);
 	}
 
 	auto FEmitter::QualitySwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
 		const FMaterialExpressionInput& High) -> uint32
 	{
 		const bool bLow = Builder.Shared->Environment.Quality == EMaterialQualityLevel::Low;
-		if (!Builder.ValidationMode) return ResolveSwitchInput(DefaultValue, bLow ? Low : High);
-		ResolveSwitchInput(DefaultValue);
-		const auto LowValue = ResolveSwitchInput(DefaultValue, Low);
-		const auto HighValue = ResolveSwitchInput(DefaultValue, High);
-		return bLow ? LowValue : HighValue;
+		return ResolveSwitchInput(DefaultValue, bLow ? Low : High);
 	}
 
 	auto FEmitter::FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
 		const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> uint32
 	{
 		const auto Level = Builder.Shared->Environment.FeatureLevel;
-		if (!Builder.ValidationMode)
-			return ResolveSwitchInput(DefaultValue, Level == ERHIFeatureLevel::ES3_1 ? ES3_1 : Level == ERHIFeatureLevel::SM5 ? SM5 : SM6);
-		ResolveSwitchInput(DefaultValue);
-		const auto Mobile = ResolveSwitchInput(DefaultValue, ES3_1);
-		const auto Model5 = ResolveSwitchInput(DefaultValue, SM5);
-		const auto Model6 = ResolveSwitchInput(DefaultValue, SM6);
-		return Level == ERHIFeatureLevel::ES3_1 ? Mobile : Level == ERHIFeatureLevel::SM5 ? Model5 : Model6;
+		const auto& Selected = Level == ERHIFeatureLevel::ES3_1 ? ES3_1 : Level == ERHIFeatureLevel::SM5 ? SM5 : SM6;
+		return ResolveSwitchInput(DefaultValue, Selected);
 	}
 
 	auto FEmitter::IsNormalTexture(uint32 Index) const -> bool

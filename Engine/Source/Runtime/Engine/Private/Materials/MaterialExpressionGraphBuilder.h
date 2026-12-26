@@ -7,7 +7,6 @@
 #include "Materials/MaterialExpressionIO.h"
 
 #include "Materials/MaterialExpressionBuild.h"
-#include "Materials/MaterialFunctionValidation.h"
 
 namespace Durin { class DMaterialFunction; struct FMaterialGraphRoots; }
 
@@ -22,12 +21,6 @@ namespace Durin::MIR
 			FBuildEnvironment Environment = {}, bool bCompileReachableOnly = false);
 		FGraphBuilderImpl(const FGraphBuilderImpl&) = delete;
 		auto operator=(const FGraphBuilderImpl&) -> FGraphBuilderImpl& = delete;
-		// Local authoring validation checks typed links without requiring available callee bodies.
-		template<typename RootOwner>
-		static auto ValidateSurface(std::span<DMaterialExpression* const> Expressions,
-			const RootOwner& Outputs, FXxHash128* OutCodeFingerprint = nullptr) -> FMaterialProgramValidationResult;
-		auto ValidateFunction(const FMaterialFunctionSignature& Declared,
-			EMaterialFunctionValidationMode Mode = EMaterialFunctionValidationMode::Editing) -> FMaterialProgramValidationResult;
 		auto Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult;
 		auto TakeFunctionOwners(const DMaterialFunction* Preview) -> std::vector<FMaterialFunctionOwnerStamp>;
 		auto FinishFunctionPreview(const DMaterialFunction& Function, FGuid OutputId,
@@ -67,16 +60,10 @@ namespace Durin::MIR
 #endif
 		auto Admit(std::span<const TObjectPtr<DMaterialExpression>> InExpressions) -> void;
 		bool bCompileReachableOnly = false;
-		std::optional<EMaterialFunctionValidationMode> ValidationMode;
 		bool bFunctionPreview = false;
-		std::map<std::pair<EMaterialProgramValueType, EMaterialEvaluationStage>, FValue> ValidationInputs;
-		auto ValidationInput(EMaterialProgramValueType Type, EMaterialEvaluationStage Stages) -> FValue;
 #if DURIN_WITH_EDITORONLY_DATA
 		auto CheckFunctionSignature(const DMaterialFunction& Function) -> void;
-		auto BindFunctionCall(const DMaterialExpressionFunctionCall& Call,
-			const DMaterialFunction* Function, FGraphBuilderImpl* Child) -> void;
 #endif
-		auto BuildAllExpressions() -> void;
 		std::shared_ptr<FSharedState> Shared = std::make_shared<FSharedState>();
 		FBuildResult& Result = Shared->Result;
 		bool bFunction = false;
@@ -86,7 +73,7 @@ namespace Durin::MIR
 		FEmitter Emitter{*this};
 		FGuid DiagnosticPort{};
 		std::map<FGuid, FValue> BoundInputs;
-		// Traverse in authored order. GUIDs identify members, not the order of emitted instructions.
+		// GUIDs identify members. Output dependencies determine emission order.
 		std::span<const TObjectPtr<DMaterialExpression>> Expressions;
 		std::unordered_map<FGuid, uint32>& ExpressionIndices = Shared->RootExpressionIndices;
 		std::map<std::pair<FGuid, int32>, FValue> Values;

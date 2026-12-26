@@ -30,11 +30,6 @@ namespace Durin::MIR
 		return Impl->Finish(Roots);
 	}
 
-	auto FGraphBuilder::ValidateFunction(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult
-	{
-		return FGraphBuilderImpl(Expressions).ValidateFunction(DeriveMaterialFunctionSignature(Expressions));
-	}
-
 	FGraphBuilderImpl::FGraphBuilderImpl(std::span<DMaterialExpression* const> InExpressions, FBuildEnvironment InEnvironment)
 	{
 		// Public builders may outlive the caller's pointer array.
@@ -220,7 +215,7 @@ namespace Durin::MIR
 	{
 		check(IsInGameThread());
 		if (!Result.Diagnostics.empty()) return InvalidIndex;
-		const FGuid SourceId = Input.GetExpressionId();
+		const auto SourceId = Input.GetExpressionId();
 		const auto Found = ExpressionIndices.find(SourceId);
 		if (Found == ExpressionIndices.end() || Expressions[Found->second].Get() != Input.Expression.Get())
 			return Fail("Expression input is disconnected or refers to a missing expression.");
@@ -230,15 +225,6 @@ namespace Durin::MIR
 		const TGuardValue Source(CurrentExpressionId, SourceId);
 		ReportMissingOutput(*Input.Expression, Input);
 		return InvalidIndex;
-	}
-
-	auto FGraphBuilderImpl::BuildAllExpressions() -> void
-	{
-		for (DMaterialExpression* Expression : Expressions)
-		{
-			if (!Result.Diagnostics.empty()) return;
-			BuildExpression(*Expression);
-		}
 	}
 
 	auto FGraphBuilderImpl::Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult

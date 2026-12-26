@@ -179,11 +179,6 @@ namespace Durin
 			return RejectLoadedObjectGraph(GetObjectPath(), "Material graph has an invalid parameter schema.");
 		const auto OwnershipError = Private::ValidateExpressionOwnership(*this, GetEditorOnlyData()->ExpressionCollection);
 		if (!OwnershipError) return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = OwnershipError.error()}});
-		auto Validation = ValidateExpressionGraph();
-		if (!Validation)
-		{
-			return RejectMaterialObjectGraph(GetObjectPath(), std::move(Validation.Diagnostics));
-		}
 		return {};
 #else
 		return RejectLoadedObjectGraph(GetObjectPath(),
@@ -225,37 +220,26 @@ namespace Durin
 		std::vector<FMaterialParameterDefinition> Schema;
 		Result = DeriveExpressionParameterSchema(Candidate, Schema);
 		if (!Result) return Result;
-		FXxHash128 Code;
 		if (GetMaterialDomainInputProperties(Configuration.Domain).empty()) return {.Diagnostics = {{.Message = "Unsupported material domain."}}};
-		Result = ValidateExpressionGraph(Candidate, Outputs, &Code);
-		if (!Result) return Result;
+		if (Outputs.FindInvalidConstantWidth()) return {.Diagnostics = {{.Message = "Material root has an invalid constant width."}}};
 		Result = Private::ReplaceOwnedExpressions(*this, GetEditorOnlyData()->ExpressionCollection, Expressions, &Outputs);
 		if (!Result) return Result;
-		const bool bDomainChanged = Domain != Configuration.Domain;
-		const bool bConfigurationChanged = bDomainChanged || StaticProperties != Configuration.Properties;
-		const bool bShaderChanged = Code != ObservedExpressionCode || bDomainChanged
-			|| CanonicalizeMaterialShaderProperties(StaticProperties) != CanonicalizeMaterialShaderProperties(Configuration.Properties);
 		// Commit every authored field before package, parameter, graph, or property listeners can run.
 		ApplyRootInputs(std::move(Outputs));
 		Domain = Configuration.Domain;
 		StaticProperties = Configuration.Properties;
-		if (bConfigurationChanged) PublishedConfiguration = Configuration;
+		PublishedConfiguration = Configuration;
 		std::tie(EditorX, EditorY) = RootPosition;
 		FMaterialUpdateContext Updates;
 		FObjectCacheContext Context(Updates);
-		ObservedExpressionCode = Code;
 		auto Advance = [](uint64& Revision) { Revision = Revision == std::numeric_limits<uint64>::max() ? 1 : Revision + 1; };
 		ParameterSchema = std::move(Schema);
 		CachedExpressionData.reset();
 		Advance(MaterialProgramRevision);
-		if (bShaderChanged)
-		{
-			AdvanceAuthoredRevision(&Context);
-			ScheduleMaterialEdit(&Context);
-		}
+		AdvanceAuthoredRevision(&Context);
+		ScheduleMaterialEdit(&Context);
 		MarkPackageDirty();
-		if (bShaderChanged || bConfigurationChanged) Updates.CommitEdit(Context, *this, true);
-		else RebindMaterialParameters(Context);
+		Updates.CommitEdit(Context, *this, true);
 		GraphChanges.Publish(*this);
 		NotifyObjectPropertyChanged(*this, {});
 		return Result;

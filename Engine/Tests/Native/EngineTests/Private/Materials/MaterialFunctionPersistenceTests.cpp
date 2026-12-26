@@ -356,7 +356,7 @@ TEST_F(FMaterialFunctionDocumentTests, OpeningWorkingCopyPreservesMissingNestedC
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 }
 
-TEST_F(FMaterialFunctionDocumentTests, LayoutOnlyApplyAllowsAnUnboundInputInADependency)
+TEST_F(FMaterialFunctionDocumentTests, ApplyAllowsAnUnboundInputOnADisconnectedCall)
 {
 	TStrongObjectPtr<DMaterialFunction> Dependency(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Nested(NewObject<DMaterialFunction>());
@@ -384,10 +384,9 @@ TEST_F(FMaterialFunctionDocumentTests, LayoutOnlyApplyAllowsAnUnboundInputInADep
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 
 	ASSERT_TRUE(Rename(*Session.Function(), "Semantic change"));
-	EXPECT_FALSE(Session.Publish(Error));
-	EXPECT_NE(Error.find("non-recursive function dependencies"), std::string::npos);
-	EXPECT_EQ(Source->GetFunctionSignature().Outputs.front().Name, InitialName);
-	EXPECT_TRUE(Session.HasUnappliedChanges());
+	ASSERT_TRUE(Session.Publish(Error)) << Error;
+	EXPECT_NE(Source->GetFunctionSignature().Outputs.front().Name, InitialName);
+	EXPECT_FALSE(Session.HasUnappliedChanges());
 }
 
 TEST_F(FMaterialFunctionDocumentTests, WorkingEditsAndHistoryStayIsolatedUntilApply)

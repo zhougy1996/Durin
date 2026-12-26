@@ -141,9 +141,8 @@ Compilation folds finite constant-only math and geometry subgraphs before
 normalization. A domain error, zero `Fmod` divisor, overflow, or non-finite folded
 component is a source-located compiler error; it never publishes partial IR.
 Zero-length `Length` and a zero normal in `Reflect` remain finite and deterministic.
-Authoring validation still retains disconnected and domain-invalid literal state
-so the editor can present and repair it; compiler snapshot construction owns the
-fold diagnostic.
+Authored graphs can retain domain-invalid literal values for repair. Folding runs
+when a preview or compiler build reaches the expression.
 
 Static selection is resolved by the graph builder before normalized IR and
 resource discovery. `DMaterialExpressionStaticBool` names one root declaration
@@ -158,11 +157,11 @@ The canvas shows the base declaration defaults at High quality and SM5. Other
 compile environments can select branches of different widths. Static bool values never become MIR nodes, uniform fields, or dynamic
 instance values.
 
-Local authoring validation checks selector payloads and the structure of every
-authored input, including inactive branches. Compiler traversal starts from the
-active Surface roots and follows only the selected branch, so inactive or
-disconnected expressions do not contribute expanded-node limits, parameters,
-resources, function dependencies, canonical bytes, or generated code. The
+Saving or replacing a graph checks storage and declarations without building MIR.
+A build follows the selected switch input or its fallback. An unused connection,
+constant, or cycle can remain in a draft until an output needs it. Compilation
+restricts material roots to the requested shader entries.
+Only expressions reached by the build contribute MIR nodes. The
 quality, feature level, and sorted effective static-bool set are explicit
 snapshot inputs; equivalent selected normalized programs may reuse the same
 compiled result.
@@ -205,7 +204,7 @@ fields through `GetNumericInputForProperty`. Make exposes its connection-only
 fields through `GetExpressionInputForProperty`. The same accessor on the material
 accepts both numeric properties and `MP_MaterialAttributes`. Compiler capture
 selects live inputs using the domain, effective instance properties and root mode
-before resolving dependencies. Both domains use the stored packed flag. Asset validation checks retained links in both modes.
+before resolving dependencies. Both domains use the stored packed flag. Retained roots must still reference their own graph.
 Whole-graph replacement and cross-owner duplication use owned `FMaterialRootInputs`.
 Root commands stage only touched numeric fields, the packed link or the mode bit.
 The read-only input description carries the connection, type, name and optional
@@ -303,11 +302,10 @@ Set starts from the incoming aggregate, or from the same defaults as Make when
 its prototype is disconnected. Only connected assignments replace attributes.
 Sampling UVs inherit mesh UV0. Inputs without a fallback remain required.
 
-Retained constants are validated even behind connections or while disabled.
+A visited numeric input validates its retained constant even behind a connection or while disabled.
 Adaptive inputs retain their component widths and scalar broadcasting rules.
 Canonical inactive storage is finite zero with an appropriate input width; it
-does not define the fallback. Authored fingerprints include the flag and retained
-components. Editing the retained constant of a connected material root changes
+does not define the fallback. Editing the retained constant of a connected material root changes
 the asset state ID and its shader map ID. The connection still supplies the
 value in normalized MIR. Disconnecting the root makes its enabled constant
 effective. See the [material shader map identity contract](MaterialSystem.md).
@@ -317,8 +315,8 @@ See [material package versions](../../ObjectSystem/Versioning.md#material-packag
 
 ## Traversal and invocation state
 
-`MIR::FGraphBuilder` exposes only build-session lifecycle and local
-validation. Its private implementation owns graph admission, bounded depth-first
+`MIR::FGraphBuilder` manages a build session. Its private implementation owns
+graph admission, bounded depth-first
 traversal, function expansion, diagnostics and publication of detached results.
 `FEmitter` implements value operations, including input conversions, parameter
 reads, switches, attributes and constant folding. It emits typed instructions
@@ -349,9 +347,10 @@ invocation reads the function's expression collection and cached signature
 directly. The public builder retains its own copy of the caller's pointer array
 because that array may be temporary.
 
-Every authored expression is checked for locally valid storage, including
-disconnected nodes and unused function calls. Compilation semantics and expanded
-bounds are evaluated only for the root-reachable, selector-chosen closure.
+Admission checks expression identities, declaration limits and parameter
+metadata across the collection. Ownership and signature checks are independent
+of MIR construction. Resolving an input checks its selected output, type and
+stage, and enforces traversal and expansion bounds.
 Surface finalization consumes the owning material閳ユ獨 named inputs and mode. Builds run on the owning thread and must finish
 before a graph edit or asynchronous dispatch.
 
@@ -391,23 +390,16 @@ Several authored nodes or function invocations may map to one normalized index.
 The translation keeps every reachable source ordinal and rebinds its node, pin
 and call path for each requesting graph, including cache hits.
 
-Local `ValidateSurface` and `ValidateFunction` share call binding checks with
-function expansion. Calls remain editable when the callee is missing.
-Compilation dependency checks match saved ports by ID and type and check
-required inputs during the same traversal that validates each function body.
-Expansion validates the signature once per referenced function. Uncommitted
-edits and load validation derive the signature from the expressions under test.
-Dependency validation checks for references to the prospective owner during
-traversal and returns diagnostics without publishing an owner list.
-Full dependency validation records each completed subtree's height so a shared
-callee still counts against the depth limit on longer paths. Direct MIR builds
-guard their active calls independently because they can run without that pass.
-The compiler checks the actual size of diagnostic source records.
+Function assets derive their signatures from the stored terminals. Graph edits
+can retain incomplete wiring and unresolved calls. Dependency checks follow
+asset references, reject references to the prospective owner and record subtree
+heights to enforce depth limits even when callees are shared.
 
-Local validation models call outputs as typed inputs shared by value type and
-evaluation stage. Only expansion establishes which inputs feed each output.
-Edit fingerprints retain call bindings and forwarded attribute connections because local values
-can alias. These values and fingerprints stay out of compiler snapshots.
+Preview and compilation expand real calls. Expansion checks each referenced
+signature once, matches saved ports by ID and type, and checks required inputs.
+It guards active calls independently because builds can run without a dependency
+check. Only a standalone function preview supplies preview values for required
+inputs. The compiler checks the actual size of diagnostic source records.
 
 `Finish` and `FinishSurface` publish detached results and consume the build session.
 They set an explicit completed success flag, including for a valid empty build.
@@ -455,7 +447,6 @@ Workers consume that detached data. Owner references stay on the owning thread.
 A resident shader map can be installed without capturing the graph. Diagnostic
 navigation recaptures source locations on demand.
 
-Asset validation traverses every stored connection in both root modes.
 Authoring parameter reachability uses the owner's stored mode independently of
 shader entry selection and verifies function stamps before reusing its cache.
 Collection capture stores only detached asset path, collection GUID, schema,

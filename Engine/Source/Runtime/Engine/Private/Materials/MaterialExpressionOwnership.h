@@ -9,6 +9,7 @@
 namespace Durin::Private
 {
 #if DURIN_WITH_EDITORONLY_DATA
+	auto ValidateFunctionStorage(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult;
 	auto CollectExpressionLayout(const FMaterialExpressionCollection& Collection) -> FMaterialGraphPresentation;
 	auto ApplyExpressionLayout(const FMaterialExpressionCollection& Collection, const FMaterialGraphPresentation& Presentation) -> bool;
 #endif
@@ -17,7 +18,7 @@ namespace Durin::Private
 	auto ValidateExpressionOwnership(const DObject& Owner,
 		const FMaterialExpressionCollection& Collection) -> std::expected<void, std::string>;
 
-	// GameThread only. The caller validates graph semantics before applying.
+	// GameThread only. The caller validates declarations before applying.
 	// Duplicates every candidate before changing ownership; failure leaves the
 	// current collection intact. Revision and notification policy stays with the caller.
 	auto ReplaceOwnedExpressions(DObject& Owner, FMaterialExpressionCollection& Collection,

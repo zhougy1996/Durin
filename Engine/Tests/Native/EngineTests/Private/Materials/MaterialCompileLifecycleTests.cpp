@@ -147,8 +147,6 @@ auto QualifyEditScheduling() -> void
 	ASSERT_TRUE(Root->SetMaterialExpressions(Expressions, Root->CaptureRootInputs()));
 	const auto Revision = Root->GetMaterialContentRevision();
 	ASSERT_TRUE(Root->SetScalarParameterValue(Extra.Name, 0.25f));
-	Root->PostEditChangeProperty({
-		.MemberProperty = Root->GetEditorOnlyData()->GetClass()->FindPropertyByName("ExpressionCollection")});
 	EXPECT_EQ(Root->GetMaterialContentRevision(), Revision);
 	auto Invalid = Root->CaptureRootInputs();
 	Invalid.Get(EMaterialProperty::MP_Roughness).Connection.Expression = NewObject<DMaterialExpressionScalarConstant>();

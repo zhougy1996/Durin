@@ -14,6 +14,7 @@
 #include "MaterialGraphPinTestSupport.h"
 #include "DObject/Package.h"
 #include "MaterialGraph.h"
+#include "Materials/MaterialExpressionBuild.h"
 #include "Graph/MaterialGraphCommands.h"
 #include "AssetDeleteModel.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
@@ -257,7 +258,7 @@ TEST(FMaterialFunctionTests, LiteralDefaultsMatchExplicitConstantsAndValidateTyp
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Baseline);
 	Product->B = {}; Product->ConstB = std::numeric_limits<float>::infinity();
-	EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, Outputs));
+	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -296,9 +297,9 @@ TEST(FMaterialFunctionTests, SamplingDefaultsToMeshUV0AndAcceptsSharedFloat2)
 	Owner->UV = Sample->UV = {Constant};
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	Owner->UV = {WrongType};
-	EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, Outputs));
+	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
 	Owner->UV = {Constant}; Sample->UV = {WrongType};
-	EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, Outputs));
+	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -332,7 +333,7 @@ TEST(FMaterialFunctionTests, SamplingTracksUVParameterReachability)
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Baseline->MaterialIdentity);
 	Outputs.Get(EMaterialProperty::MP_Metallic).Connection.OutputIndex = 7;
-	EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, Outputs));
+	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -360,7 +361,7 @@ TEST(FMaterialFunctionTests, NormalSamplingMatchesSeparateTextureAndRejectsRetir
 	for (const uint8 Index : {6, 7, 8, 9})
 	{
 		Outputs.Get(EMaterialProperty::MP_Normal) = {Separate, Index};
-		EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, Outputs));
+		EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
 	}
 	Expressions.pop_back(); MarkAsGarbage(Separate);
 	Outputs.Get(EMaterialProperty::MP_Roughness) = {Sample, 3};
@@ -371,7 +372,7 @@ TEST(FMaterialFunctionTests, NormalSamplingMatchesSeparateTextureAndRejectsRetir
 	for (const uint8 Index : {6, 8, 9})
 	{
 		Outputs.Get(EMaterialProperty::MP_Normal) = {Sample, Index};
-		EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, Outputs));
+		EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
 	}
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -493,7 +494,7 @@ TEST(FMaterialFunctionTests, DefaultsAreTypedAndInputReferencesRemainStable)
 	EXPECT_FALSE(ValidateMaterialFunctionSignature(Signature));
 }
 
-TEST(FMaterialFunctionTests, GraphValidationRejectsCyclesParametersAndInvalidTerminals)
+TEST(FMaterialFunctionTests, FunctionStorageRejectsDuplicateNodesParametersAndInvalidPorts)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
@@ -508,35 +509,33 @@ TEST(FMaterialFunctionTests, GraphValidationRejectsCyclesParametersAndInvalidTer
 	Output->Port.Id = {};
 	EXPECT_FALSE(Function->SetFunctionExpressions(Body));
 	Output->Port = Function->GetFunctionSignature().Outputs.front();
-	Output->Source.OutputIndex = 1;
-	EXPECT_FALSE(Function->SetFunctionExpressions(Body));
-	Output->Source = {Input.Get()};
 	std::array<DMaterialExpression*, 3> Invalid{Input.Get(), Output.Get(), Output.Get()};
 	EXPECT_FALSE(Function->SetFunctionExpressions(Invalid));
 	auto Parameter = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
 	Parameter->Metadata.Id = FGuid::NewGuid(); Parameter->Metadata.Name = "ForbiddenRootParameter";
 	Invalid.back() = Parameter.Get();
 	EXPECT_FALSE(Function->SetFunctionExpressions(Invalid));
-	auto Cycle = Testing::MakeGraphExpression<DMaterialExpressionAdd>({9, 8, 7, 6});
-	Cycle->A = {Cycle.Get()}; Cycle->B = {Cycle.Get()};
-	Invalid.back() = Cycle.Get();
-	EXPECT_FALSE(Function->SetFunctionExpressions(Invalid));
 	EXPECT_EQ(Function->GetStateId(), Accepted);
 }
 
-TEST(FMaterialFunctionTests, DependencyValidationDiagnosesStaleBindingsAtTheCall)
+TEST(FMaterialFunctionTests, ExpansionDiagnosesStaleBindingsAtTheCall)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Caller(NewObject<DMaterialFunction>());
 	const auto CallId = FGuid::NewGuid();
 	ASSERT_TRUE(Testing::SetSurfaceCall(*Caller, Function.Get(), CallId));
-	const std::array<DMaterialFunctionInterface*, 1> Roots{Caller.Get()};
-	ASSERT_TRUE(ValidateMaterialFunctionDependencies(Roots));
+	auto Root = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
+	ASSERT_TRUE(Root->SetMaterialFunction(Caller.Get()));
+	const std::array<DMaterialExpression*, 1> Expressions{Root.Get()};
+	FMaterialRootInputs Outputs;
+	Outputs.bUseMaterialAttributes = true;
+	Outputs.Attributes = {Root.Get()};
+	ASSERT_TRUE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
 	auto* Call = Cast<DMaterialExpressionFunctionCall>(FindMaterialExpression(Caller->GetExpressionCollection().Expressions, CallId));
 	ASSERT_TRUE(Call);
 	const auto Reject = [&](FGuid Port) {
-		const auto Result = ValidateMaterialFunctionDependencies(Roots);
+		const auto Result = MIR::FGraphBuilder(Expressions).FinishSurface(Outputs);
 		ASSERT_FALSE(Result);
 		ASSERT_FALSE(Result.Diagnostics.empty());
 		EXPECT_EQ(Result.Diagnostics.front().NodeId, Call->Id);
@@ -675,7 +674,7 @@ TEST(FMaterialFunctionTests, DependenciesRejectProspectiveOwnersRecursionAndMiss
 	ASSERT_TRUE(Testing::SetSurfaceCall(*Caller, Callee));
 	const std::array<DMaterialFunctionInterface*, 1> Roots{Caller};
 	ASSERT_TRUE(ValidateMaterialFunctionDependencies(Roots));
-	EXPECT_FALSE(ValidateMaterialFunctionDependencies(Roots, EMaterialFunctionValidationMode::Editing, Callee->GetObjectPath()));
+	EXPECT_FALSE(ValidateMaterialFunctionDependencies(Roots, Callee->GetObjectPath()));
 	ASSERT_TRUE(Testing::SetSurfaceCall(*Callee, Caller));
 	const auto Recursive = ValidateMaterialFunctionDependencies(Roots);
 	EXPECT_FALSE(Recursive);
@@ -1154,7 +1153,9 @@ TEST(FMaterialFunctionTests, TypedFieldsRoundtripAndRejectInvalidCoordinateDefau
 	Invalid->Metadata.Name = "InvalidUV";
 	Invalid->UV.Connection.OutputIndex = 1;
 	const std::array<DMaterialExpression*, 1> InvalidExpressions{Invalid.Get()};
-	const auto Rejected = Material->SetMaterialExpressions(InvalidExpressions, {});
+	FMaterialRootInputs InvalidRoots;
+	InvalidRoots.Get(EMaterialProperty::MP_BaseColor) = {Invalid.Get()};
+	const auto Rejected = MIR::FGraphBuilder(InvalidExpressions).FinishSurface(InvalidRoots);
 	EXPECT_FALSE(Rejected);
 	ASSERT_FALSE(Rejected.Diagnostics.empty());
 	EXPECT_EQ(Rejected.Diagnostics.front().NodeId, Invalid->Id);
@@ -1200,7 +1201,7 @@ TEST(FMaterialFunctionTests, NestedSurfaceOverridesAndSelectedOutputsPreserveAtt
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	EXPECT_NE(Material->GetGameThreadShaderMap()->MaterialIdentity, Original);
 	Get->AttributeIDs = {FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Normal)};
-	EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, Outputs));
+	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
 	MarkAsGarbage(Call); MarkAsGarbage(Get);
 	MarkAsGarbage(Wrapper);
 	MarkAsGarbage(Leaf);
@@ -1255,9 +1256,9 @@ TEST(FMaterialFunctionTests, SurfaceOverridesSupportAllEightAttributesAndRejectI
 	Set->Attributes = {{EMaterialProperty::MP_BaseColor, Base->Normal}};
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	Set->Attributes = {{EMaterialProperty::MP_Metallic, Base->Metallic}, {EMaterialProperty::MP_Metallic, Base->Metallic}};
-	EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, Outputs));
+	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
 	Set->Attributes = {{static_cast<EMaterialProperty>(255), Base->Metallic}};
-	EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, Outputs));
+	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -1389,7 +1390,10 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	EXPECT_EQ(Second->GetAcceptedExpressionSources()[0].CallPath[0], SecondCall);
 	const auto ReplacementCall = FGuid::NewGuid();
 	ASSERT_TRUE(PublishRootFunction(*First, *Wrapper, ReplacementCall));
-	EXPECT_EQ(First->GetGameThreadShaderMap(), Accepted);
+	EXPECT_TRUE(First->GetMaterialCompileStatus().HasUnsubmittedEdits());
+	ASSERT_TRUE(First->CompileEdits());
+	ASSERT_TRUE(First->GetGameThreadShaderMap());
+	EXPECT_EQ(First->GetGameThreadShaderMap()->MaterialIdentity, Accepted->MaterialIdentity);
 	const auto Sources = First->GetAcceptedExpressionSources();
 	ASSERT_FALSE(Sources.empty());
 	ASSERT_FALSE(Sources[0].CallPath.empty());

@@ -59,7 +59,6 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		const auto Purpose = GetConstructionPurpose();
 		if (Purpose == EObjectConstructionPurpose::AssetLoad || Purpose == EObjectConstructionPurpose::Duplication) return;
-		if (GetEditorOnlyData()) ValidateExpressionGraph(&ObservedExpressionCode);
 #endif
 		if (!IsMaterialCompilationAcceptingRequests())
 			RequestMaterialRecompile(*this);
@@ -198,8 +197,9 @@ namespace Durin
 		return {.bSucceeded = true};
 	}
 
-	auto DMaterial::PublishMaterialEdit(const FMaterialConfiguration& Previous, bool bGraphChanged, bool bGraphCodeChanged) -> void
+	auto DMaterial::PublishMaterialEdit(const FMaterialConfiguration& Previous, bool bGraphChanged, bool bRebindOnly) -> void
 	{
+		const bool bGraphCodeChanged = bGraphChanged && !bRebindOnly;
 		const bool bDomainChanged = Previous.Domain != Domain;
 		const bool bConfigurationChanged = bDomainChanged || Previous.Properties != StaticProperties;
 		const bool bShaderChanged = bGraphCodeChanged || bDomainChanged
@@ -508,17 +508,6 @@ namespace Durin
 			NotifyParameterChanges();
 			return;
 		}
-		const FMaterialProgramValidationResult ProgramValidation =
-			ValidateExpressionGraph(&ObservedExpressionCode);
-		if (!ProgramValidation)
-		{
-			const auto Message = ProgramValidation.Diagnostics.empty()
-				? "Material program validation failed."
-				: ProgramValidation.Diagnostics.front().Message;
-			DURIN_ERROR("PostLoad '{}': {}", GetObjectPath(), Message);
-			NotifyParameterChanges();
-			return;
-		}
 		CachedExpressionData.reset();
 		AdvanceRevision(MaterialProgramRevision);
 		// The editor submits the first preview after the working graph and compile mode are ready.
@@ -536,7 +525,8 @@ namespace Durin
 	{
 #if DURIN_WITH_EDITORONLY_DATA
 		const auto Name = Event.MemberProperty ? Event.MemberProperty->NamePrivate : NAME_None;
-		const bool bGraphChanged = Name == FName("ExpressionCollection");
+		const bool bParameterDefault = Name == FName("DefaultValue");
+		const bool bGraphChanged = bParameterDefault || Name == FName("ExpressionCollection");
 		const bool bConfigurationChanged = Name == FName("Domain") || Name == FName("StaticProperties");
 		if (!bGraphChanged && !bConfigurationChanged)
 		{
@@ -551,7 +541,6 @@ namespace Durin
 		const bool bInteractive = (Event.ChangeType & EPropertyChangeType::Interactive) != 0;
 		if (bInteractive && bConfigurationChanged) return;
 		const auto Previous = PublishedConfiguration;
-		bool bGraphCodeChanged = false;
 		if (bGraphChanged)
 		{
 			CachedExpressionData.reset();
@@ -559,20 +548,12 @@ namespace Durin
 			if (DeriveExpressionParameterSchema(GetEditorOnlyData()->ExpressionCollection, Schema))
 			{
 				ParameterSchema = std::move(Schema);
-				if (!bInteractive)
-				{
-					FXxHash128 Code;
-					// Invalidate failed drafts too, so a previous preview cannot hide the error.
-					const bool bCompilable = static_cast<bool>(ValidateExpressionGraph(&Code));
-					bGraphCodeChanged = !bCompilable || Code != ObservedExpressionCode;
-					ObservedExpressionCode = Code;
-					if (bGraphCodeChanged) AdvanceRevision(MaterialProgramRevision);
-				}
+				if (!bInteractive && !bParameterDefault) AdvanceRevision(MaterialProgramRevision);
 			}
 			else if (Previous.Domain == Domain && Previous.Properties == StaticProperties) return;
 		}
 		const auto Revision = GetMaterialContentRevision();
-		PublishMaterialEdit(Previous, bGraphChanged, bGraphCodeChanged);
+		PublishMaterialEdit(Previous, bGraphChanged, bInteractive || bParameterDefault);
 		// Graph commands publish their own preview after the surrounding transaction.
 		if (!Event.Path.empty() && GetMaterialContentRevision() != Revision)
 			UpdatePreviewMaterial();

@@ -1,4 +1,3 @@
-#include "MaterialExpressionGraphBuilder.h"
 #include "Materials/MaterialFunctionValidation.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -152,7 +151,7 @@ namespace Durin
 		if (NewFunction && (Cast<DMaterialFunction>(GetOuter()) || Cast<DMaterial>(GetOuter())))
 		{
 			const std::array<DMaterialFunctionInterface*, 1> Roots{NewFunction};
-			if (!ValidateMaterialFunctionDependencies(Roots, EMaterialFunctionValidationMode::Editing, GetOuter()->GetObjectPath()))
+			if (!ValidateMaterialFunctionDependencies(Roots, GetOuter()->GetObjectPath()))
 				return false;
 		}
 		const auto* Previous = Function && NewFunction != Function.Get() ? &Function->GetFunctionSignature() : nullptr;
@@ -162,7 +161,7 @@ namespace Durin
 #endif
 
 	auto ValidateMaterialFunctionDependencies(std::span<DMaterialFunctionInterface* const> Roots,
-		EMaterialFunctionValidationMode Mode, std::string_view OwnerPath) -> FMaterialProgramValidationResult
+		std::string_view OwnerPath) -> FMaterialProgramValidationResult
 	{
 #if !DURIN_WITH_EDITORONLY_DATA
 		return {.Diagnostics = {{.Message = "Function has no typed expression body."}}};
@@ -195,9 +194,7 @@ namespace Durin
 			if (!Concrete) return Fail("Function has no typed expression body.", Path);
 			const auto Revision = Function->GetFunctionRevision();
 			const auto& Expressions = Concrete->GetExpressionCollection().Expressions;
-			auto Validation = Mode == EMaterialFunctionValidationMode::Editing
-				? FMaterialExpressionEditing::ValidateStorage(*Function)
-				: MIR::FGraphBuilderImpl(Concrete->GetExpressionCollection()).ValidateFunction(Concrete->GetFunctionSignature(), Mode);
+			auto Validation = FMaterialExpressionEditing::ValidateStorage(*Function);
 			if (!Validation)
 			{
 				for (auto& Diagnostic : Validation.Diagnostics)

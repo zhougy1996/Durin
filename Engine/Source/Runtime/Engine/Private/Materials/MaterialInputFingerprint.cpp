@@ -92,13 +92,6 @@ namespace Durin::MaterialBuildPrivate
 		};
 	}
 
-	auto AppendMaterialIRFingerprint(FXxHash128Builder& Hash, const MIR::FModule& IR) -> bool
-	{
-		FInputFingerprint Fingerprint{Hash};
-		Fingerprint.IR(IR);
-		return Fingerprint.Good;
-	}
-
 	auto HashMaterialInput(const MIR::FGraphSnapshot& Captured, const FMaterialCompilerEnvironment& Environment, const FMaterialShaderEntrySet& Selected) -> FXxHash128
 	{
 		auto Parameters = Captured.Parameters;

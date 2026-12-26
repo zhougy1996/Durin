@@ -364,7 +364,7 @@ namespace Durin::MaterialEditor
 		if (Cast<DMaterial>(Owner.Get()))
 		{
 			const std::array<DMaterialFunctionInterface*, 1> Roots{&Function};
-			if (!ValidateMaterialFunctionDependencies(Roots, EMaterialFunctionValidationMode::Editing)) return nullptr;
+			if (!ValidateMaterialFunctionDependencies(Roots)) return nullptr;
 		}
 		const FGuid Id = FGuid::NewGuid();
 		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewRegisteredMaterialExpression<DMaterialExpressionFunctionCall>());

@@ -121,7 +121,7 @@ namespace Durin::MaterialEditor::GraphEditInternals
 			std::vector<DMaterialFunctionInterface*> Roots;
 			for (const auto& Node : Collection.Expressions)
 				if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Node.Get())) Roots.push_back(Call->Function.Get());
-			const auto Dependencies = ValidateMaterialFunctionDependencies(Roots, EMaterialFunctionValidationMode::Editing, Owner.GetObjectPath());
+			const auto Dependencies = ValidateMaterialFunctionDependencies(Roots, Owner.GetObjectPath());
 			if (!Dependencies) return RejectCommand("The function dependencies are invalid.", Dependencies.Diagnostics);
 		}
 		return {};

@@ -458,6 +458,15 @@ namespace Durin
 				return;
 			}
 #endif
+			if (auto* Material = Cast<DMaterial>(Owner); Material && Event.MemberProperty && Event.MemberProperty->NamePrivate == "DefaultValue")
+			{
+				if (const auto* Parameter = Cast<DMaterialExpressionParameter>(this))
+				{
+					const auto* Current = Material->FindParameterDefinition(Parameter->Metadata.Id);
+					if (Current && Current->Value.HasSameType(Parameter->GetParameterDefinition().Value))
+						return Material->PostEditChangeProperty(Event);
+				}
+			}
 			auto OwnerEvent = Event;
 			OwnerEvent.MemberProperty = (Cast<DMaterial>(Owner) ? DMaterialEditorOnlyData::StaticClass() : DMaterialFunctionEditorOnlyData::StaticClass())->FindPropertyByName("ExpressionCollection");
 			Owner->PostEditChangeProperty(OwnerEvent);

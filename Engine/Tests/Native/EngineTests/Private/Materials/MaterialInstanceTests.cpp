@@ -806,14 +806,12 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 		EXPECT_FALSE(Id.IsValid());
 	});
 
-	const auto BeforeMap = Parent->GetGameThreadShaderMap()->ShaderMapId;
 	const auto State = Parent->GetStateId();
 	auto Rebuilt = AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	ASSERT_NE(Graph.Expressions.front()->Id, Rebuilt.Expressions.front()->Id);
 	ASSERT_TRUE(Rebuilt.Apply(*Parent));
-	EXPECT_EQ(Parent->GetStateId(), State);
+	EXPECT_NE(Parent->GetStateId(), State);
 	ASSERT_TRUE(Parent->GetGameThreadShaderMap());
-	EXPECT_EQ(Parent->GetGameThreadShaderMap()->ShaderMapId, BeforeMap);
 	const auto ReplacementId = FGuid::NewGuid();
 	DMaterialExpressionParameter* Metallic = nullptr;
 	for (const auto& Node : Rebuilt.Expressions)
@@ -823,7 +821,6 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 	Metallic->Metadata.Id = ReplacementId;
 	ASSERT_TRUE(Rebuilt.Apply(*Parent));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Parent));
-	EXPECT_EQ(Parent->GetGameThreadShaderMap()->ShaderMapId, BeforeMap);
 	FMaterialParameterValue Actual;
 	EXPECT_TRUE(Dynamic->GetLocalParameterValueByInfo(Info, Actual));
 	ASSERT_TRUE(Dynamic->GetMaterialRenderParameters().GetParameterValue(Dynamic->GetGameThreadShaderMap()->FindParameterField(Info).value(), Actual));

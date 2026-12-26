@@ -14,7 +14,6 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionSwitch.h"
-#include "Materials/MaterialExpressionTextureParameter.h"
 #include "Materials/MaterialExpressionCustomOutput.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Asset/Asset.h"
@@ -60,15 +59,6 @@ namespace Durin
 		Result.IR.Domain = Domain;
 		const auto& Attributes = *Outputs.GetExpressionInputDescription(EMaterialProperty::MP_MaterialAttributes)->Connection;
 		const bool UseAttributes = Outputs.UsesMaterialAttributes();
-		if (ValidationMode)
-		{
-			BuildAllExpressions();
-			// Retained wiring must stay structurally valid even when its mode is inactive.
-			if (!UseAttributes && Attributes.IsConnected()) Emitter.ResolveAttributes(Attributes);
-			if (UseAttributes)
-				for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
-					if (const auto& Link = *Outputs.GetExpressionInputForProperty(Field.Property); Link.IsConnected()) Emitter.ResolveIndex(Link);
-		}
 		if ((!Demanded || UseAttributes) && !Attributes.IsConnected() && Attributes.OutputIndex != 0)
 		{ Fail("Disconnected material attributes input has an output selector."); return Finish({}); }
 		const FAttributes* Aggregate = nullptr;
@@ -207,140 +197,10 @@ namespace Durin
 	}
 #endif
 
-	template<typename RootOwner>
-	auto MIR::FGraphBuilderImpl::ValidateSurface(std::span<DMaterialExpression* const> Expressions,
-		const RootOwner& Outputs, FXxHash128* OutCodeFingerprint) -> FMaterialProgramValidationResult
-	{
-		MIR::FGraphBuilderImpl Context(Expressions);
-		Context.ValidationMode = EMaterialFunctionValidationMode::Editing;
-		auto Built = Context.FinishSurface(Outputs);
-		if (Built && OutCodeFingerprint)
-		{
-			FXxHash128Builder Hash;
-			if (!MaterialBuildPrivate::AppendMaterialIRFingerprint(Hash, Built.IR))
-				return {.Diagnostics = {{.Message = "Material validation IR exceeds fingerprint bounds."}}};
-
-			// Local validation stops at function boundaries, so retain both ends of call links.
-			// Inactive roots and forwarded values lose their endpoints during lowering.
-			const auto SwitchKind = [](const DMaterialExpression* Node) -> std::optional<EAuthoring> {
-				if (Cast<DMaterialExpressionStaticSwitch>(Node)) return EAuthoring::StaticSwitch;
-				if (Cast<DMaterialExpressionQualitySwitch>(Node)) return EAuthoring::QualitySwitch;
-				if (Cast<DMaterialExpressionFeatureLevelSwitch>(Node)) return EAuthoring::FeatureLevelSwitch;
-				return {};
-			};
-			const auto Link = [&](const FMaterialExpressionInput& Input, uint32 Owner, uint32 Slot, bool RetainEndpoint) {
-				const auto* Source = Input.Expression.Get();
-				if (!Input.IsConnected() || (!RetainEndpoint && !SwitchKind(Source) && !Input.GetOutputId().IsValid())) return;
-				const auto Found = Context.ExpressionIndices.find(Source->Id);
-				if (Found == Context.ExpressionIndices.end()) return;
-				Hash.UpdateValue(Owner);
-				Hash.UpdateValue(Slot);
-				Hash.UpdateValue(Found->second);
-				Hash.UpdateValue(Input.OutputIndex);
-			};
-			for (uint32 Index = 0; Index < Expressions.size(); ++Index)
-			{
-				auto* Node = Expressions[Index];
-				const auto Switch = SwitchKind(Node);
-				const auto* Call = Cast<DMaterialExpressionFunctionCall>(Node);
-				if (Switch) Hash.UpdateValue(*Switch);
-				// Composite wiring is absent from detached MIR, including at local function boundaries.
-				const auto Output = Context.Values.find({Node->Id, 0});
-				const bool Forwarded = Switch || Call || (Output != Context.Values.end() && Output->second.GetAttributes());
-				Node->VisitStoredInputs([&](uint32 Slot, FMaterialExpressionInput& Input) {
-					Link(Input, Index, Slot, Forwarded);
-					if (const auto Default = Node->GetNumericInputDefault(static_cast<int32>(Slot)))
-					{
-						Hash.UpdateValue(Default->UseConstant);
-						Hash.UpdateValue(static_cast<uint32>(Default->Constant.size()));
-						for (float V : Default->Constant) Hash.UpdateValue(V);
-					}
-				});
-				if (const auto* Bool = Cast<DMaterialExpressionStaticBool>(Node))
-				{
-					Hash.UpdateValue(Bool->DeclarationId);
-					Hash.Update(Bool->Name.ToString());
-					Hash.UpdateValue(Bool->DefaultValue);
-				}
-				if (const auto* Texture = Cast<DMaterialExpressionTextureParameter>(Node))
-					Hash.UpdateValue(Texture->TextureUsage);
-#if DURIN_WITH_EDITORONLY_DATA
-				if (Call)
-				{
-					Hash.UpdateValue(FObjectKey(Call->Function.Get()).GetHash());
-					Hash.UpdateValue(static_cast<uint32>(Call->FunctionInputs.size()));
-					for (const auto& Binding : Call->FunctionInputs)
-					{
-						Hash.UpdateValue(Binding.InputId);
-						Hash.UpdateValue(Binding.ExpectedType);
-						Hash.UpdateValue(static_cast<uint32>(Binding.InputDefault.size()));
-						for (float V : Binding.InputDefault) Hash.UpdateValue(V);
-					}
-					Hash.UpdateValue(static_cast<uint32>(Call->FunctionOutputs.size()));
-					for (const auto& Output : Call->FunctionOutputs)
-					{
-						Hash.UpdateValue(Output.OutputId);
-						Hash.UpdateValue(Output.ExpectedType);
-					}
-				}
-#endif
-			}
-			const bool UseAttributes = Outputs.UsesMaterialAttributes();
-			Hash.UpdateValue(UseAttributes);
-			Link(*Outputs.GetExpressionInputDescription(EMaterialProperty::MP_MaterialAttributes)->Connection,
-				InvalidIndex, uint32(EMaterialProperty::MP_MaterialAttributes), true);
-			for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
-			{
-				const auto Stored = *Outputs.GetExpressionInputDescription(Field.Property)->Numeric;
-				Link(Stored.Connection, InvalidIndex, uint32(Field.Property), UseAttributes);
-				Hash.UpdateValue(Stored.UseConstant);
-				for (float V : Stored.Constant) Hash.UpdateValue(V);
-			}
-			*OutCodeFingerprint = Hash.Finalize();
-		}
-		return {.bSucceeded = static_cast<bool>(Built), .Diagnostics = std::move(Built.Diagnostics)};
-	}
-
 	auto MIR::FGraphBuilder::FinishSurface(const FMaterialRootInputs& Outputs) -> MIR::FBuildResult
 	{
 		return Impl->FinishSurface(Outputs);
 	}
-
-	auto MIR::FGraphBuilder::ValidateSurface(std::span<DMaterialExpression* const> Expressions,
-		const FMaterialRootInputs& Outputs, FXxHash128* OutCodeFingerprint) -> FMaterialProgramValidationResult
-	{
-		return FGraphBuilderImpl::ValidateSurface(Expressions, Outputs, OutCodeFingerprint);
-	}
-
-#if DURIN_WITH_EDITORONLY_DATA
-	static auto ValidateOwnedExpressionGraph(const FMaterialExpressionCollection& Collection,
-		const auto& Outputs, FXxHash128* OutCodeFingerprint) -> FMaterialProgramValidationResult
-	{
-		std::vector<DMaterialExpression*> Expressions;
-		for (const auto& Expression : Collection.Expressions) Expressions.push_back(Expression.Get());
-		const std::unordered_set<DMaterialExpression*> Members(Expressions.begin(), Expressions.end());
-		const auto InBody = [&](const FMaterialExpressionInput& Link) {
-			return Link.OutputIndex >= 0 && (!Link.Expression || Members.contains(Link.Expression.Get()));
-		};
-		if (!InBody(*Outputs.GetExpressionInputDescription(EMaterialProperty::MP_MaterialAttributes)->Connection))
-			return {.Diagnostics = {{.Message = "Material Attributes refers outside the material body or has a negative selector."}}};
-		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
-			if (!InBody(*Outputs.GetExpressionInputForProperty(Field.Property)))
-				return {.Diagnostics = {{.Message = "Property input refers outside the material body or has a negative selector.", .AttributeID = Field.AttributeID}}};
-		return MIR::FGraphBuilderImpl::ValidateSurface(Expressions, Outputs, OutCodeFingerprint);
-	}
-
-	auto DMaterial::ValidateExpressionGraph(FXxHash128* Fingerprint) const -> FMaterialProgramValidationResult
-	{
-		return ValidateOwnedExpressionGraph(GetExpressionCollection(), *this, Fingerprint);
-	}
-
-	auto DMaterial::ValidateExpressionGraph(const FMaterialExpressionCollection& Collection,
-		const FMaterialRootInputs& Outputs, FXxHash128* Fingerprint) -> FMaterialProgramValidationResult
-	{
-		return ValidateOwnedExpressionGraph(Collection, Outputs, Fingerprint);
-	}
-#endif
 
 #if DURIN_WITH_EDITORONLY_DATA
 	static auto FindExpressionOwner(const DMaterialInterface& Material) -> const DMaterial*

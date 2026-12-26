@@ -8,8 +8,8 @@
 #include "Asset/Load.h"
 
 #include "DObject/Property.h"
-#include "Materials/MaterialExpressionBuild.h"
-#include "MaterialExpressionGraphBuilder.h"
+#include "Materials/MaterialExpressionEditing.h"
+#include "Materials/MaterialExpressionParameter.h"
 #include "DObject/Archive.h"
 #include "DObject/Package.h"
 #include "Threading/RunnableThread.h"
@@ -106,8 +106,7 @@ namespace Durin
 			return RejectLoadedObjectGraph(GetObjectPath(), "Material function requires DMaterialFunctionInterface::EditorOnlyData to reference an editor-data object owned by the function.");
 		const auto OwnershipError = Private::ValidateExpressionOwnership(*this, GetExpressionCollection());
 		if (!OwnershipError) return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = OwnershipError.error()}});
-		const auto& Collection = GetExpressionCollection();
-		auto Validation = MIR::FGraphBuilderImpl(Collection).ValidateFunction(DeriveSignature(Collection.Expressions));
+		auto Validation = FMaterialExpressionEditing::ValidateStorage(*this, GetExpressionCollection());
 		if (!Validation)
 		{
 			return RejectMaterialObjectGraph(GetObjectPath(), std::move(Validation.Diagnostics));
@@ -120,12 +119,27 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
+	auto Private::ValidateFunctionStorage(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult
+	{
+		if (Expressions.size() > MaterialProgramMaxNodeCount)
+			return {.Diagnostics = {{.Message = "Function graph exceeds the node limit."}}};
+		std::unordered_set<FGuid> Ids;
+		for (auto* Expression : Expressions)
+		{
+			if (!IsValid(Expression) || !Expression->Id.IsValid() || !Ids.insert(Expression->Id).second)
+				return {.Diagnostics = {{.Message = "Expression identities must be valid and unique."}}};
+			if (Cast<DMaterialExpressionParameter>(Expression))
+				return {.Diagnostics = {{.Message = "Functions cannot own root parameters."}}};
+		}
+		return ValidateMaterialFunctionSignature(DeriveSignature(Expressions));
+	}
+
 	auto DMaterialFunction::SetFunctionExpressions(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult
 	{
 		check(IsInGameThread());
 		auto* Data = GetEditorOnlyData();
 		if (!Data) return {.Diagnostics = {{.Message = "Material function editor data is unavailable."}}};
-		auto Result = MIR::FGraphBuilder::ValidateFunction(Expressions);
+		auto Result = Private::ValidateFunctionStorage(Expressions);
 		if (!Result) return Result;
 		Result = Private::ReplaceOwnedExpressions(*this, Data->ExpressionCollection, Expressions);
 		if (!Result) return Result;

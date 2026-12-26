@@ -150,6 +150,8 @@ namespace Durin
 		const auto& Properties = Event.Change.ChangedProperties;
 		if (Properties.size() == 1 && Properties.front() == FName("EditorLayout"))
 			GetMaterialGraphChangeSource(*Owner).PublishPresentation(*Owner);
+		else if (Properties.size() == 1 && Properties.front() == "DefaultValue" && Cast<DMaterialExpressionParameter>(this))
+			PostEditChangeProperty({.MemberProperty = GetClass()->FindPropertyByName("DefaultValue")});
 		else
 			FMaterialExpressionEditing::Publish(*Owner, Event.OperationId);
 	}
@@ -209,33 +211,19 @@ namespace Durin
 		const FMaterialParameterDefinition* SharedParameter) -> FMaterialProgramValidationResult
 	{
 		const auto& Expressions = Collection.Expressions;
-		const auto Fail = [](std::string Message) -> FMaterialProgramValidationResult {
-			return {.Diagnostics = {{.Message = std::move(Message)}}};
-		};
-		if (Expressions.size() > MaterialProgramMaxNodeCount) return Fail("Material graph exceeds the node limit.");
-		std::unordered_set<FGuid> Ids;
 		for (const auto& E : Expressions)
-		{
-			if (!IsValid(E.Get()) || !E->Id.IsValid() || !Ids.insert(E->Id).second)
-				return Fail("Expression identities must be valid and unique.");
-			if (E->GetOuter() && E->GetOuter() != &Owner
+			if (IsValid(E.Get()) && E->GetOuter() && E->GetOuter() != &Owner
 				&& (Cast<DMaterial>(E->GetOuter()) || Cast<DMaterialFunction>(E->GetOuter())))
-				return Fail("Expression children cannot be shared between graph owners.");
-		}
+				return {.Diagnostics = {{.Message = "Expression children cannot be shared between graph owners."}}};
 		if (auto* Material = Cast<DMaterial>(&Owner))
 		{
-			if (GetMaterialDomainInputProperties(Material->Domain).empty()) return Fail("Unsupported material domain.");
+			if (GetMaterialDomainInputProperties(Material->Domain).empty()) return {.Diagnostics = {{.Message = "Unsupported material domain."}}};
 			std::vector<FMaterialParameterDefinition> Schema;
 			return DMaterial::DeriveExpressionParameterSchema(Collection, Schema, SharedParameter);
 		}
 		std::vector<DMaterialExpression*> Nodes;
-		for (const auto& E : Expressions)
-		{
-			if (Cast<DMaterialExpressionParameter>(E.Get()))
-				return Fail("Functions cannot own root parameters.");
-			Nodes.push_back(E.Get());
-		}
-		return ValidateMaterialFunctionSignature(DeriveMaterialFunctionSignature(Nodes));
+		for (const auto& E : Expressions) Nodes.push_back(E.Get());
+		return Private::ValidateFunctionStorage(Nodes);
 	}
 
 	auto FMaterialExpressionEditing::AdoptNewExpressions(DObject& Owner) -> void
@@ -283,15 +271,21 @@ namespace Durin::Private
 			{
 				return std::unexpected("Expression collection contains a missing, shared, or wrongly owned child.");
 			}
-		for (const auto& Node : Collection.Expressions)
+		bool Valid = true;
+		const auto Check = [&](const FMaterialExpressionInput& Input) {
+			if (Input.OutputIndex < 0 || (Input.Expression ? !Owned.contains(Input.Expression.Get()) : Input.OutputIndex != 0))
+				Valid = false;
+		};
+		for (const auto& Node : Collection.Expressions) VisitStoredMaterialInputs(*Node, Check);
+#if DURIN_WITH_EDITORONLY_DATA
+		if (const auto* Material = Cast<DMaterial>(&Owner))
 		{
-			bool Valid = true;
-			VisitStoredMaterialInputs(*Node, [&](const FMaterialExpressionInput& Input) {
-				if (Input.OutputIndex < 0 || (Input.Expression && !Owned.contains(Input.Expression.Get())))
-					Valid = false;
-			});
-			if (!Valid) return std::unexpected("Expression input has a negative output index or refers outside its graph.");
+			Check(*Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes));
+			for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
+				Check(*Material->GetExpressionInputForProperty(Field.Property));
 		}
+#endif
+		if (!Valid) return std::unexpected("Invalid output selector or reference outside the graph.");
 		for (const DObject* Child : GDObjectArray.GetObjectsWithOuter(&Owner, EObjectQueryScope::LiveOnly))
 			if (Child->IsA(DMaterialExpression::StaticClass()) && !Owned.contains(Child))
 			{
@@ -329,6 +323,7 @@ namespace Durin::Private
 		for (size_t Index = 0; Index < Expressions.size(); ++Index) Remap.emplace(Expressions[Index], Copies.Expressions[Index].Get());
 		bool Valid = true;
 		const auto RemapInput = [&](FMaterialExpressionInput& Input) {
+			if (Input.OutputIndex < 0 || (!Input.Expression && Input.OutputIndex != 0)) Valid = false;
 			if (!Input.Expression) return;
 			const auto Source = Remap.find(Input.Expression.Get());
 			if (Source == Remap.end()) Valid = false;
@@ -341,7 +336,7 @@ namespace Durin::Private
 			for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 				RemapInput(Root->Get(Field.Property).Connection);
 		}
-		if (!Valid) return {.Diagnostics = {{.Message = "Connection refers outside the candidate graph."}}};
+		if (!Valid) return {.Diagnostics = {{.Message = "Invalid output selector or reference outside the candidate graph."}}};
 		// Retire the old identities for history and remove them from the package
 		// hierarchy before a prepared graph can be published.
 		for (auto& Expression : Collection.Expressions)

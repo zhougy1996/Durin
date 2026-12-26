@@ -939,9 +939,6 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	FMaterialConfiguration Effect{.Domain = EMaterialDomain::PostProcess};
 	Effect.Properties.ShadingModel = EMaterialShadingModel::Unlit;
 	ASSERT_TRUE(Material->SetMaterialConfiguration(Effect));
-	auto Invalid = Roots;
-	Invalid.Get(Roughness).Connection.OutputIndex = 1;
-	EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, Invalid));
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	Call->Function = nullptr;

@@ -134,9 +134,6 @@ namespace Durin::MaterialBuildPrivate
 			{
 				switch (Value)
 				{
-				case MIR::EAuthoring::FunctionInput: return 35;
-				case MIR::EAuthoring::FunctionOutput: return 36;
-				case MIR::EAuthoring::FunctionCall: return 37;
 				case MIR::EAuthoring::TextureSampleParameter2D: return 40;
 				case MIR::EAuthoring::TextureSampleParameterCube: return 81;
 				case MIR::EAuthoring::TextureCoordinates: return 41;

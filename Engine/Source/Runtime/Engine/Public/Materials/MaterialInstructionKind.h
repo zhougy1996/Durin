@@ -103,10 +103,7 @@ namespace Durin
 
 		enum class EAuthoring : uint8
 		{
-			FunctionInput,
-			FunctionOutput,
-			FunctionCall,
-			TextureSampleParameter2D,
+			TextureSampleParameter2D = 3,
 			TextureSampleParameterCube,
 			TextureCoordinates,
 			AppendVector,

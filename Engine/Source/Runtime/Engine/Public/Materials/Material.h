@@ -194,7 +194,7 @@ namespace Durin
 		// The last published configuration survives reflected transaction loads.
 		FMaterialConfiguration PublishedConfiguration;
 #endif
-		auto PublishMaterialEdit(const FMaterialConfiguration& Previous, bool bGraphChanged = false, bool bGraphCodeChanged = false) -> void;
+		auto PublishMaterialEdit(const FMaterialConfiguration& Previous, bool bGraphChanged = false, bool bRebindOnly = false) -> void;
 		auto AdvanceAuthoredRevision(FObjectCacheContext* Context = nullptr) -> void;
 #if DURIN_WITH_EDITORONLY_DATA
 		EMaterialEditCompileMode EditCompileMode = EMaterialEditCompileMode::Immediate;
@@ -225,14 +225,8 @@ namespace Durin
 		EMaterialDomain Domain = EMaterialDomain::Surface;
 
 
-		auto ValidateExpressionGraph(FXxHash128* OutCodeFingerprint = nullptr) const -> FMaterialProgramValidationResult;
-		static auto ValidateExpressionGraph(const FMaterialExpressionCollection& Collection,
-			const FMaterialRootInputs& Outputs, FXxHash128* OutCodeFingerprint = nullptr) -> FMaterialProgramValidationResult;
 		static auto DeriveExpressionParameterSchema(const FMaterialExpressionCollection& Collection,
 			std::vector<FMaterialParameterDefinition>& OutDefinitions, const FMaterialParameterDefinition* SharedParameter = nullptr) -> FMaterialProgramValidationResult;
-
-		// Detached code checkpoint classifies reflected default/metadata edits without retaining resources.
-		FXxHash128 ObservedExpressionCode;
 
 		// Transient revision validates program-dependent caches and snapshots.
 		uint64 MaterialProgramRevision = 1;

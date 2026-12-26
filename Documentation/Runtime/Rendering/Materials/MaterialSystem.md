@@ -159,7 +159,7 @@ the scene map. Persistent mesh commands borrow the buffers from their owners.
 | Change | Effect |
 | --- | --- |
 | Selected expression behavior, function dependency, effective static switch, domain, blend, shading model, two-sidedness, or masked threshold | Invalidate affected resources and prepare a new shader map through the compile lifecycle |
-| Parameter default, compatible instance override, sampler, or texture value | Refresh values against the accepted layout and publish through the stable proxy |
+| Direct parameter value edit, compatible instance override, sampler, or texture value | Refresh values against the accepted layout and publish through the stable proxy |
 | Depth-write policy | Update effective pipeline properties while retaining a compatible shader map |
 | Collection schema or collection values | Recompile for a changed schema, or refresh world bindings for value-only changes |
 | Node positions, labels, or canvas state | Update editor presentation outside the compiler input |
@@ -171,16 +171,14 @@ survive changes in activation. Static, quality, and feature-level switches
 select branches before normalization, so only selected reachable expressions
 contribute requirements.
 
-Rebuilding a material with fresh expression GUIDs can reuse its shader map.
-Edit validation and compiler input capture share the MIR encoding for
-instructions, operands and output roots. Validation also records retained
-defaults, texture usage, static declarations and function bindings. It keeps
-local endpoints for switch branches, forwarded outputs and inactive roots
-whose connections can disappear during lowering.
-Reordering the expression collection can still change the fingerprint.
-Node GUIDs locate editor diagnostics. Replacing the graph refreshes those
-locations even when the shader map stays current. Function ports, static
-declarations and collection parameters retain their binding identities.
+Replacing the expression graph or committing an expression edit advances the
+material state ID and invalidates dependent shader maps. This also covers edits
+to branches used by other quality levels, feature levels, or static overrides.
+An equivalent replacement can trigger a refresh. Direct parameter value changes
+and presentation edits have separate notification paths. The compiler still
+hashes its detached input and computes the normalized program identity.
+Node GUIDs locate editor diagnostics. Function ports, static declarations and
+collection parameters retain their binding identities.
 
 Engine follows canonical parent and function dependencies for invalidation.
 Loaded dependent discovery and notification reentrancy follow the

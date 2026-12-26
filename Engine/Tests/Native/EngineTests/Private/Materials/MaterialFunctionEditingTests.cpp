@@ -128,15 +128,15 @@ TEST(FMaterialFunctionEditingTests, UnfinishedCallsRemainEditableAndCompileAfter
 	ASSERT_FALSE(Pasted.empty());
 	ASSERT_TRUE(NestedAuthoringGraph->RemoveNodes(Pasted, false));
 	const std::array<DMaterialFunctionInterface*, 1> Roots{Wrapper.Get()};
-	EXPECT_TRUE(ValidateMaterialFunctionDependencies(Roots, EMaterialFunctionValidationMode::Editing));
-	EXPECT_FALSE(ValidateMaterialFunctionDependencies(Roots));
+	EXPECT_TRUE(ValidateMaterialFunctionDependencies(Roots));
 	ASSERT_TRUE(Testing::WriteConnection(Function.Get(), Testing::ExpressionInput(OutputNode.value(), 0), FMaterialProgramLink{InputNode.value()}, false, false).DidChange());
 	const auto Constant = Testing::CreateGraphConstant(*NestedAuthoringGraph, 0.6f);
 	ASSERT_TRUE(Constant);
 	ASSERT_TRUE(Testing::WriteConnection(Wrapper.Get(), Testing::ExpressionInput(Call.value(), 0, Input.Id), FMaterialProgramLink{Constant.value()}, false, true).DidChange());
 	EXPECT_TRUE(ValidateMaterialFunctionDependencies(Roots));
 	ASSERT_TRUE(Testing::WriteConnection(Wrapper.Get(), Testing::ExpressionInput(Call.value(), 0, Input.Id), FMaterialProgramLink{}, true, true).DidChange());
-	EXPECT_FALSE(ValidateMaterialFunctionDependencies(Roots));
+	// The wrapper's disconnected call is not required by any output.
+	EXPECT_TRUE(ValidateMaterialFunctionDependencies(Roots));
 	ASSERT_TRUE(Transactions.Get()->Undo());
 	EXPECT_TRUE(ValidateMaterialFunctionDependencies(Roots));
 	const auto RootCall = Testing::CreatedNodeId(RootAuthoringGraph->InsertFunctionCall(*Function, 100, 200, false));

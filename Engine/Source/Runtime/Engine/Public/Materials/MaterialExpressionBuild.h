@@ -146,7 +146,7 @@ namespace Durin
 			friend class FGraphBuilderImpl;
 			explicit FEmitter(FGraphBuilderImpl& InBuilder) : Builder(InBuilder) {}
 			auto AttributeDefaults(const FMaterialAttributeValues& Defaults) -> FValue;
-			auto FunctionValue(FValue Value, EMaterialProgramValueType Type, const FMaterialFunctionPort* Port) -> FValue;
+			auto FunctionValue(FValue Value, const FMaterialFunctionPort& Port) -> FValue;
 			auto ResolveSwitchInput(const FMaterialNumericInput& DefaultValue,
 				const FMaterialExpressionInput& Override = {}) -> uint32;
 			FGraphBuilderImpl& Builder;
@@ -164,10 +164,6 @@ namespace Durin
 			auto operator=(const FGraphBuilder&) -> FGraphBuilder& = delete;
 			ENGINE_API auto Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult;
 			ENGINE_API auto FinishSurface(const FMaterialRootInputs& Outputs) -> FBuildResult;
-			// Local validation permits unavailable function bodies; opaque values never reach snapshots.
-			ENGINE_API static auto ValidateSurface(std::span<DMaterialExpression* const> Expressions,
-				const FMaterialRootInputs& Outputs, FXxHash128* OutCodeFingerprint = nullptr) -> FMaterialProgramValidationResult;
-			ENGINE_API static auto ValidateFunction(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult;
 		private:
 			std::unique_ptr<FGraphBuilderImpl> Impl;
 		};

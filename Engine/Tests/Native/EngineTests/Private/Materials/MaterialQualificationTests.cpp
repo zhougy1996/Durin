@@ -394,7 +394,6 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 		Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = Testing::MakeLink(Result);
 		std::vector<DMaterialExpression*> Expressions;
 		for (const auto& Expression : Graph.Expressions) Expressions.push_back(Expression.Get());
-		ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Graph.Outputs));
 		FMaterialCompilerEnvironment BaseEnvironment;
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(BaseEnvironment));
 		std::vector<std::shared_ptr<const FMaterialShaderMap>> Programs;

@@ -467,7 +467,7 @@ namespace
 	}
 }
 
-TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWithRuntimeValidation)
+TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodes)
 {
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -478,32 +478,6 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWith
 		&FMaterialGraphCatalogEntry::ExpressionClass));
 	ASSERT_TRUE(std::ranges::contains(Catalog, DMaterialExpressionSingleLayerWaterOutput::StaticClass(),
 		&FMaterialGraphCatalogEntry::ExpressionClass));
-	auto Scalar = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
-	auto Pair = Testing::MakeGraphExpression<DMaterialExpressionVector2Constant>();
-	auto Triple = Testing::MakeGraphExpression<DMaterialExpressionVector3Constant>();
-	Triple->Value = {1, 0, 0}; // Cube sampling requires a nonzero direction.
-	auto Quad = Testing::MakeGraphExpression<DMaterialExpressionVector4Constant>();
-	auto Texture = Testing::MakeGraphExpression<DMaterialExpressionTextureParameter>();
-	Texture->Metadata = {FGuid::NewGuid(), "SignatureTexture"};
-	auto Cube = Testing::MakeGraphExpression<DMaterialExpressionTextureParameter>();
-	Cube->Metadata = {FGuid::NewGuid(), "SignatureCube"};
-	Cube->DefaultValue = FMaterialParameterValue::MakeTextureCube(nullptr).GetTexture();
-	auto Attributes = Testing::MakeGraphExpression<DMaterialExpressionMakeMaterialAttributes>();
-	auto Normal = Testing::MakeGraphExpression<DMaterialExpressionVector3Constant>();
-	Normal->Value = {0, 0, 1};
-	Normal->bTangentSpaceNormal = true;
-	const std::unordered_map<Type, DMaterialExpression*> Sources{
-		{Type::Float, Scalar.Get()}, {Type::Float2, Pair.Get()}, {Type::Float3, Triple.Get()}, {Type::Float4, Quad.Get()},
-		{Type::Texture2D, Texture.Get()}, {Type::TextureCube, Cube.Get()}, {Type::MaterialAttributes, Attributes.Get()}};
-	std::vector<DMaterialExpression*> Expressions{Normal.Get()};
-	for (const auto& [SourceType, Source] : Sources)
-	{
-		ASSERT_EQ(Source->GetOutputValueType(0), SourceType);
-		Expressions.push_back(Source);
-	}
-
-	TStrongObjectPtr<DMaterial> Candidate(NewObject<DMaterial>());
-	Candidate->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	for (const auto& Entry : Catalog)
 	{
 		SCOPED_TRACE(Entry.OperationName);
@@ -559,51 +533,6 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWith
 			for (const auto& Input : Node->GetView().Inputs | std::views::drop(1))
 				EXPECT_FALSE(Input.Link.SourceNodeId.IsValid());
 		}
-		if (InputCount == 0) continue;
-		// Static selectors have an authoring-only condition or optional exact
-		// branches with Default fallback; their semantic matrix is covered by
-		// dedicated selector tests rather than this all-pins-required shape test.
-		if ((Entry.ExpressionClass == DMaterialExpressionStaticSwitch::StaticClass())
-			|| (Entry.ExpressionClass == DMaterialExpressionQualitySwitch::StaticClass())
-			|| (Entry.ExpressionClass == DMaterialExpressionFeatureLevelSwitch::StaticClass())) continue;
-		ASSERT_EQ(Original->GetAuthoredInputCount(), InputCount);
-		TStrongObjectPtr<DMaterialExpression> Target(DuplicateObject(Original, Durin::GetTransientPackage(), NAME_None).value());
-		Expressions.push_back(Target.Get());
-		for (uint32 Pin = 0; Pin < InputCount; ++Pin)
-			for (const auto& [SourceType, Source] : Sources)
-			{
-				SCOPED_TRACE(std::format("{} pin {} source {}", Entry.OperationName, Pin, static_cast<uint8>(SourceType)));
-				VisitMaterialExpressionInputs(*Target, [&](uint32 Index, FMaterialExpressionInput& Input) {
-					if ((Entry.ExpressionClass == DMaterialExpressionAppendVector::StaticClass()) && Index == 1 && Pin == 0 && SourceType == Type::Float4)
-					{
-						Input = {};
-						return;
-					}
-					// Reflect requires a matching vector on the other operand.
-					const bool MatchReflect = Entry.ExpressionClass == DMaterialExpressionReflect::StaticClass()
-						&& SourceType >= Type::Float2 && SourceType <= Type::Float4;
-					const auto InputType = Index == Pin || MatchReflect ? SourceType : TypesForInput(Index).front();
-					const bool bNormalInput = (Entry.ExpressionClass == DMaterialExpressionBlendNormalsRNM::StaticClass())
-						|| ((Entry.ExpressionClass == DMaterialExpressionMakeMaterialAttributes::StaticClass())
-							&& Index == static_cast<uint32>(EMaterialProperty::MP_Normal));
-					Input = {bNormalInput && InputType == Type::Float3 ? Normal.Get() : Sources.at(InputType)};
-				});
-				const auto ActivateSampleOperand = [&](auto* Sample, uint32 FirstOptional) {
-					if (Sample) Sample->ReadMode = Pin < FirstOptional ? EMaterialTextureReadMode::Implicit
-						: Pin == FirstOptional ? EMaterialTextureReadMode::Level : EMaterialTextureReadMode::Grad;
-				};
-				ActivateSampleOperand(Cast<DMaterialExpressionTextureSampleCube>(Target.Get()), 2);
-				ActivateSampleOperand(Cast<DMaterialExpressionTextureSampleParameterCube>(Target.Get()), 1);
-				ActivateSampleOperand(Cast<DMaterialExpressionTextureSample2D>(Target.Get()), 2);
-				ActivateSampleOperand(Cast<DMaterialExpressionTextureSampleParameter2D>(Target.Get()), 1);
-				const auto& Accepted = TypesForInput(Pin);
-				const bool bAccepted = std::ranges::contains(Accepted, SourceType);
-				const auto Validation = Candidate->SetMaterialExpressions(Expressions, {});
-				EXPECT_EQ(static_cast<bool>(Validation), bAccepted)
-					<< (Validation.Diagnostics.empty() ? std::string{}
-						: Validation.Diagnostics.front().Message);
-			}
-		Expressions.pop_back();
 	}
 }
 
