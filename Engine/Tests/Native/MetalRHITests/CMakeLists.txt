@@ -64,10 +64,10 @@ durin_add_native_test(MetalSceneQualificationTests
 durin_add_native_test(MetalSkyLightingTests
     KIND qualification
     DOMAINS renderer sky-box
-    MODULES renderer engine static-mesh-build texture-compressor
+    MODULES renderer engine static-mesh-build texture-compressor asset-forge-builtins
     BACKENDS metal vulkan
     SOURCES Private/MetalSkyLightingTests.cpp
-    LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine MeshBuilder RenderCore Renderer TextureCompressor AssetTools MetalRHI VulkanRHI
+    LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine MeshBuilder RenderCore Renderer TextureCompressor AssetTools AssetForgeBuiltins MetalRHI VulkanRHI
     INCLUDE_DIRECTORIES
         "${CMAKE_SOURCE_DIR}/Engine/Tests/Native/EngineTests/Private"
         "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private"

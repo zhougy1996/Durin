@@ -2,7 +2,7 @@
 
 Summary: Move visible SkyBox and Procedural Sky to material-backed backgrounds while preserving scene-owned Sky Light capture and existing levels.
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-26
 Status: Active
 Completed:
 
@@ -99,8 +99,13 @@ A DurinGame content probe loaded DefaultCubeSky, DefaultProceduralSky and
 GrayboxStage15 with no ShaderBuild module. The staged Sandbox executable
 loaded the default level and exited normally after 12 ticks. The Cook, staged
 export and logs are under `Build/UESkyRenderingAlignment/MaterialSky`.
-Metal visible-background and capture qualification still require a macOS GPU
-runner. The plan remains active for this acceptance gate.
+On 2026-12-26 at `29b588c4b` with the fixture updates, MetalSkyLightingTests
+built and loaded the sphere through AssetForgeBuiltins on Apple M4, macOS
+27.0.1, MacOS-arm64-Debug-DurinEditor. With validation enabled outside the
+sandbox, inline Metal stopped at `Sky.MeshCapture`. Metal admits only 2D
+render targets and the renderer requests a renderable RGBA16_FLOAT cube.
+See `Build/MetalUpdated.xml`. Capture energy and visible sky pixels remain
+unverified on Metal.
 
 **Stage 0 consumer inventory.** LevelEditor placement creates or transactionally
 replaces a visible SkyBox and rejects ambiguous placement. The scene accepts

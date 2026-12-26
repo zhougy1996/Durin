@@ -1,3 +1,4 @@
+#include "AssetForgeBuiltinsEnvironment.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeAssetEnvironment.h"
@@ -30,7 +31,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FDerivedDataCacheEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment, FAssetForgeBuiltinsEnvironment> Environments;
 }
 
 TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackends)
@@ -216,7 +217,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         FlushRenderingCommands();
         Pump();
         EnqueueRenderCommand("CheckMetalSkyRetired", [&](FRHICommandListImmediate&) {
-            EXPECT_TRUE(Scene.SkyLighting->Retiring.empty());
+            EXPECT_FALSE(Scene.SkyLighting->Published);
             EXPECT_FALSE(Scene.SkyLighting->Job);
         });
         FlushRenderingCommands();
