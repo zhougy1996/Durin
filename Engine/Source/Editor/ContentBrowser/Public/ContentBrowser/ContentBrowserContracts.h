@@ -237,6 +237,9 @@ namespace Durin::ContentBrowser
 		std::function<bool(std::span<const FTopLevelAssetPath>)> FixUpRedirectors;
 		std::function<bool(std::string_view)> FixUpRedirectorsInFolder;
 		std::function<bool()> FixUpAllRedirectors;
+		std::function<void()> RevealTools;
+		// Returns a physical directory. The controller resolves it again after the dialog.
+		std::function<std::optional<std::string>(std::string_view)> ChooseMoveDirectory;
 		operator FContentBrowserOperationContext() const
 		{
 			return {.OpenAsset = OpenAsset,

@@ -13,6 +13,21 @@ namespace Durin
 
 namespace Durin::Mona::Review
 {
+	// Scope to one application-thread operation. Glyph insertion is part of total shaping time.
+	struct FTextProbe
+	{
+		MONA_API FTextProbe();
+		MONA_API ~FTextProbe();
+		FTextProbe(const FTextProbe&) = delete;
+		FTextProbe& operator=(const FTextProbe&) = delete;
+
+		uint64 Shapes = 0, GlyphMisses = 0;
+		double ShapeSeconds = 0, GlyphSeconds = 0;
+
+	private:
+		FTextProbe* Previous;
+	};
+
 	// Counts boundaries between logical batches after resource resolution.
 	// Receipt changes overlap either axis, including neither (receipt alone).
 	struct FBatchStats

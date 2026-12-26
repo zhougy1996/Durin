@@ -16,6 +16,13 @@
 
 namespace Durin::Mona
 {
+	namespace Review
+	{
+		thread_local FTextProbe* TextProbe = nullptr;
+		FTextProbe::FTextProbe() : Previous(std::exchange(TextProbe, this)) {}
+		FTextProbe::~FTextProbe() { TextProbe = Previous; }
+	}
+
 #if defined(_WIN32)
 	namespace
 	{
@@ -228,10 +235,19 @@ namespace Durin::Mona
 	auto FMonaFontServices::Shape(const std::string& Text, const FMonaTextStyle& Style, float Scale, std::vector<FCaretStop>* Stops)
 		-> std::shared_ptr<const FMonaTextLayout>
 	{
+		if (Stops) Stops->clear();
 #if defined(_WIN32)
-		if (Backend) return Backend->Shape(Text, Style, Scale, Stops);
+		auto* Probe = Review::TextProbe;
+		const double Start = Probe ? FTime::Seconds() : 0;
 		// Standalone widget roots can measure before application creation.
-		return FWindowsFontBackend{}.Shape(Text, Style, Scale, Stops);
+		auto Result = Backend ? Backend->Shape(Text, Style, Scale, Stops)
+			: FWindowsFontBackend{}.Shape(Text, Style, Scale, Stops);
+		if (Probe)
+		{
+			++Probe->Shapes;
+			Probe->ShapeSeconds += FTime::Seconds() - Start;
+		}
+		return Result;
 #else
 		return {};
 #endif

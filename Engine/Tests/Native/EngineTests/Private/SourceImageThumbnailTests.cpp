@@ -138,6 +138,54 @@ namespace Durin::ContentBrowser::Private
 			EAssetThumbnailState::None);
 	}
 
+	TEST(FSourceImageThumbnailTests, SameStampReimportInvalidatesAllAliasesAndKeepsUnrelatedRequests)
+	{
+		FSourceImageThumbnailCache Cache;
+		Cache.BeginFrame();
+		const FSourceImageThumbnailRequest Request{.Identity = "first", .PhysicalPath = "C:/Project/Images/a.png", .FileSize = 42};
+		Cache.Request(Request);
+		Cache.Request({.Identity = "alias", .PhysicalPath = Request.PhysicalPath, .FileSize = 42});
+		Cache.Request({.Identity = "other", .PhysicalPath = "C:/Project/Images/b.png"});
+		Cache.ApplyContentChanges({.Changes = {{EContentChangeKind::Modified, {}, std::string(Request.PhysicalPath)}}});
+		EXPECT_EQ(Cache.Find("first").State, EAssetThumbnailState::None);
+		EXPECT_EQ(Cache.Find("alias").State, EAssetThumbnailState::None);
+		EXPECT_EQ(Cache.Find("other").State, EAssetThumbnailState::Pending);
+		Cache.Request(Request);
+		EXPECT_EQ(Cache.Find("first").State, EAssetThumbnailState::Pending);
+		Cache.ApplyContentChanges({.bFullRefresh = true});
+		EXPECT_EQ(Cache.Find("first").State, EAssetThumbnailState::None);
+		EXPECT_EQ(Cache.Find("other").State, EAssetThumbnailState::None);
+	}
+
+	TEST(FSourceImageThumbnailTests, ScrollAndReopenRejectObsoleteDecodeGenerations)
+	{
+		FSourceImageThumbnailCache Cache;
+		const std::array<uint8, 4> Corrupt{0, 1, 2, 3};
+		const auto Path = WriteBinaryFixture("Superseded.png", std::as_bytes(std::span{Corrupt})).generic_string();
+		const FSourceImageThumbnailRequest Request{.Identity = Path, .PhysicalPath = Path};
+		for (int Pass = 0; Pass < 8; ++Pass)
+		{
+			Cache.BeginFrame();
+			Cache.Request(Request);
+			EXPECT_EQ(Cache.Find(Path).State, EAssetThumbnailState::Pending);
+			Cache.EndFrame();
+			if (Pass % 2) Cache.Clear();
+			else
+			{
+				Cache.BeginFrame();
+				Cache.EndFrame();
+			}
+			EXPECT_EQ(Cache.Find(Path).State, EAssetThumbnailState::None);
+		}
+		Cache.BeginFrame();
+		Cache.Request(Request);
+		Cache.EndFrame();
+		Cache.CancelPendingRequests();
+		Cache.BeginFrame();
+		EXPECT_EQ(Cache.Find(Path).State, EAssetThumbnailState::None);
+		Cache.Shutdown();
+	}
+
 	TEST(FSourceImageThumbnailTests, FailedDecodesFreeCapacityForQueuedRequests)
 	{
 		const std::array<uint8, 4> CorruptPng{0, 1, 2, 3};

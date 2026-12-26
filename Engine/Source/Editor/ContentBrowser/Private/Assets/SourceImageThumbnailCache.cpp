@@ -1,5 +1,6 @@
 #include "Assets/SourceImageThumbnailCache.h"
 #include "RHITransition.h"
+#include "AssetRegistry/ContentChangeScopes.h"
 
 #include "Assets/SourceImageThumbnailDecoder.h"
 #include "Assets/SourceImageThumbnailDiskCache.h"
@@ -52,6 +53,7 @@ namespace Durin::ContentBrowser::Private
 			std::vector<FUploadResult> UploadedResults;
 			std::shared_ptr<FSourceImageThumbnailDiskCache> DiskCache = std::make_shared<FSourceImageThumbnailDiskCache>();
 			bool bAcceptingResults = true;
+			uint64 FirstAcceptedSerial = 1;
 		};
 	} // namespace
 
@@ -64,7 +66,7 @@ namespace Durin::ContentBrowser::Private
 			ESourceImageThumbnailState State = ESourceImageThumbnailState::NotRequested;
 			uintmax_t FileSize = 0;
 			std::filesystem::file_time_type LastWriteTime{};
-			uint64 Serial = 1;
+			uint64 Serial = 0;
 			uint64 LastUsedFrame = 0;
 			uint64 RequestedFrame = 0;
 			FTextureRHIRef Texture;
@@ -90,6 +92,8 @@ namespace Durin::ContentBrowser::Private
 		std::vector<Tasks::TTask<FDecodeResult>> Decodes;
 		std::unordered_set<std::string> BypassDiskSources;
 		uint64 FrameNumber = 0;
+		// Never reuse a generation after Clear, eviction, or rapid close/reopen.
+		uint64 NextSerial = 1;
 		bool bShuttingDown = false;
 
 		auto UnregisterTexture(FEntry& Entry) -> void
@@ -105,7 +109,8 @@ namespace Durin::ContentBrowser::Private
 			Entry.State = ESourceImageThumbnailState::NotRequested;
 			Entry.FileSize = FileSize;
 			Entry.LastWriteTime = LastWriteTime;
-			++Entry.Serial;
+			Entry.Serial = NextSerial++;
+			Entry.RequestedFrame = 0;
 			Entry.Width = 0;
 			Entry.Height = 0;
 			Entry.bHasTransparency = false;
@@ -193,7 +198,7 @@ namespace Durin::ContentBrowser::Private
 					if (const std::shared_ptr<FAsyncThumbnailState> State = WeakState.lock())
 					{
 						std::lock_guard Lock(State->Mutex);
-						if (!State->bAcceptingResults) return;
+						if (!State->bAcceptingResults || Serial < State->FirstAcceptedSerial) return;
 						State->UploadedResults.push_back({PhysicalPath, Serial, std::move(Texture), Width, Height, bHasTransparency});
 					}
 				});
@@ -277,7 +282,6 @@ namespace Durin::ContentBrowser::Private
 		for (auto& [Path, Entry] : Impl->Entries) Entry.bVisible = false;
 		Impl->DrainUploadResults();
 		Impl->DrainDecodeResults();
-		Impl->SubmitUploads();
 	}
 
 	auto FSourceImageThumbnailCache::Request(const FSourceImageThumbnailRequest& Request) -> void
@@ -294,12 +298,7 @@ namespace Durin::ContentBrowser::Private
 
 		auto [It, bInserted] = Impl->Entries.try_emplace(Key);
 		FImpl::FEntry& Entry = It->second;
-		if (bInserted)
-		{
-			Entry.FileSize = Request.FileSize;
-			Entry.LastWriteTime = Request.LastWriteTime;
-		}
-		else if (Entry.FileSize != Request.FileSize || Entry.LastWriteTime != Request.LastWriteTime)
+		if (bInserted || Entry.FileSize != Request.FileSize || Entry.LastWriteTime != Request.LastWriteTime)
 			Impl->ResetEntry(Entry, Request.FileSize, Request.LastWriteTime);
 		const bool bVisible = Request.Priority == EAssetThumbnailPriority::Visible;
 		Entry.bVisible |= bVisible;
@@ -356,20 +355,46 @@ namespace Durin::ContentBrowser::Private
 	auto FSourceImageThumbnailCache::EndFrame() -> void
 	{
 		if (Impl->bShuttingDown) return;
+		// Only the current demand window may launch work. In-flight decodes
+		// finish independently and their generation is checked at publication.
+		std::erase_if(Impl->Entries, [&](const auto& Pair) {
+			return Pair.second.RequestedFrame != Impl->FrameNumber && !Pair.second.Texture;
+		});
+		std::erase_if(Impl->PendingUploads, [&](const auto& Result) {
+			auto It = Impl->Entries.find(Result.PhysicalPath);
+			return It == Impl->Entries.end() || It->second.Serial != Result.Serial;
+		});
+		Impl->SubmitUploads();
 		Impl->LaunchPendingDecodes();
 		Impl->EvictToBudget();
+		std::erase_if(Impl->IdentityToSource, [&](const auto& Pair) { return !Impl->Entries.contains(Pair.second); });
 	}
 
 	auto FSourceImageThumbnailCache::CancelPendingRequests() -> void
 	{
 		Impl->PendingRequests.clear();
 		Impl->PendingUploads.clear();
-		for (auto& [Path, Entry] : Impl->Entries)
-			if (Entry.State == ESourceImageThumbnailState::Queued || Entry.State == ESourceImageThumbnailState::Loading || Entry.State == ESourceImageThumbnailState::Uploading)
-			{
-				Entry.State = ESourceImageThumbnailState::NotRequested;
-				++Entry.Serial;
-			}
+		if (Impl->AsyncState)
+		{
+			std::lock_guard Lock(Impl->AsyncState->Mutex);
+			Impl->AsyncState->FirstAcceptedSerial = Impl->NextSerial;
+			Impl->AsyncState->UploadedResults.clear();
+		}
+		std::erase_if(Impl->Entries, [](const auto& Pair) { return !Pair.second.Texture; });
+		std::erase_if(Impl->IdentityToSource, [&](const auto& Pair) { return !Impl->Entries.contains(Pair.second); });
+	}
+
+	auto FSourceImageThumbnailCache::ApplyContentChanges(const FContentChangeBatch& Changes) -> void
+	{
+		// Cached textures can outlive visible rows, even when reimport preserves size and timestamp.
+		std::vector<std::string> Affected;
+		for (const auto& [Identity, Path] : Impl->IdentityToSource)
+			if (Changes.bFullRefresh || std::ranges::any_of(Changes.Changes, [&](const FContentChange& Change) {
+				return ContentChangeScopes::SamePath(Path, Change.OldPhysicalPath)
+					|| ContentChangeScopes::SamePath(Path, Change.NewPhysicalPath)
+					|| (Change.bDirectory && ContentChangeScopes::Within(Path, Change.OldPhysicalPath));
+			})) Affected.push_back(Identity);
+		for (const auto& Identity : Affected) Invalidate(Identity);
 	}
 
 	auto FSourceImageThumbnailCache::Invalidate(std::string_view Identity) -> void
@@ -381,7 +406,6 @@ namespace Durin::ContentBrowser::Private
 		if (It != Impl->Entries.end())
 		{
 			Impl->ResetEntry(It->second, It->second.FileSize, It->second.LastWriteTime);
-			It->second.RequestedFrame = 0;
 		}
 		// Explicit changes can preserve timestamps. Do not resurrect an old disk result.
 		Impl->BypassDiskSources.insert(Path);

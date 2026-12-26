@@ -4,12 +4,12 @@ Summary: Adopt a retained Level workspace with recoverable docking, one command 
 
 Last reviewed: 2026-12-26
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-26
 
 ## Current Status
 
-[M2](../Roadmaps/MonaRetainedEditorUI.md#milestones) entered planning on 2026-12-26 after the [Details acceptance](MonaDetailsMigration.md#stage-3-accept-the-details-pilot). Stage 1 passed on Win64. The [two-window host](../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization) is the Windows project default. ImGui hosts legacy tools. Stage 2 passed the Win64 model and recovery gate. Stage 3 passed the command routing and activation gate. Stage 4 passed the Win64 shell and panel gate. Stage 5 passed the Level viewport and mixed-DPI floating area gate. Stage 6 passed legacy access and live rollback. Stage 7 resumed after the owner accepted [M2.5 Editor Visual Foundation](MonaEditorVisualFoundation.md) on 2026-12-26. On 2026-12-26 the owner chose to make Mona the Windows project default before the matched comparison, to gather daily-use feedback. Keep the ImGui fallback and all performance checks. M2 remains open until those checks and the panel retirement inventory are recorded.
+The Windows Level workspace shipped as the project default with live and startup rollback. On 2026-12-26 the owner deferred integrated Release qualification and authorized [M3 Content Browser](MonaContentBrowser.md). Functional scope closed on the [Stage 7 evidence](#stage-7-measure-and-adopt-the-workspace) and [panel inventory](#panel-handoff). The [roadmap](../Roadmaps/MonaRetainedEditorUI.md#p2-window-acceptance) tracks the outstanding comparison. Keep ImGui available until retirement checks pass.
 
 ## Goal
 
@@ -185,14 +185,27 @@ The local UE 5.8 references were MainFrame's `RestoreFrom`, Slate's `FTabManager
 
 **Default rollout after M2.5.** The owner moved the default switch ahead of performance qualification. Use the [accepted visual handoff](MonaEditorVisualFoundation.md#stage-7-accept-the-visual-baseline) and its 3200 × 1900 client split for the matched comparison below. Include the first selection and repeated changes separately. M2.5 measured current Release costs without rebuilding the earlier visual revision. Its idle and surface preparation times cannot score adoption. Preserve the original budgets and the owner decision.
 
-- [ ] Compare matched foreground Release runs on the intended docked geometry using the [P2 measurement contract](Archive/2026-12/MonaEditorPanelAcceptance.md#measurement-contract). Use matched closed controls, separate first exposure and steady use, and preserve raw samples under Build. Score median and p95 for panel CPU, frame intervals, event to first correct present and incremental private bytes. Missing samples block adoption.
-- [ ] Repeat Outliner scroll and range selection under load. Measure Details idle, X drag and viewport gizmo separately. Include window lifetime, close residuals and the cost of the legacy host. Do not substitute companion timing for integrated results.
+- **Deferred.** Compare matched foreground Release runs on the intended docked geometry using the [P2 measurement contract](Archive/2026-12/MonaEditorPanelAcceptance.md#measurement-contract). Use matched closed controls, separate first exposure and steady use, and preserve raw samples under Build. Score median and p95 for panel CPU, frame intervals, event to first correct present and incremental private bytes. Missing samples prevent performance qualification.
+- **Deferred.** Repeat Outliner scroll and range selection under load. Measure Details idle, X drag and viewport gizmo separately. Include window lifetime, close residuals and the cost of the legacy host. Do not substitute companion timing for integrated results.
 - [x] Obtain the owner decision, switch Windows projects to Mona by default and verify clean Level layout startup, upgrade, restart, live rollback and forced fallback.
-- [ ] Publish parity, failure, rollback and measurement evidence for the shell, Outliner, Details and viewport. Record remaining legacy users and retirement checks per panel under the [roadmap lifecycle](../Roadmaps/MonaRetainedEditorUI.md#panel-adoption-and-retirement).
-- [ ] Update [workspace ownership](../Editor/Architecture/Framework/WorkspaceFramework.md), [Mona](../Runtime/Application/MonaWidgets.md) and [runtime lifecycle](../Runtime/Application/RuntimeLifecycle.md) contracts as implementations land. Close M2 only after the default and rollback both pass. Hand Content Browser conversion to M3.
+- [x] Record functional evidence, remaining legacy users and retirement checks for each panel. Transfer the two deferred measurements to the roadmap.
+- [x] Confirm [workspace ownership](../Editor/Architecture/Framework/WorkspaceFramework.md#live-level-workspace-switch), [Mona docking](../Runtime/Application/MonaWidgets.md#dock-layout-values) and [runtime startup](../Runtime/Application/RuntimeLifecycle.md#startup-responsibilities). Hand the Content Drawer and browser to [M3](MonaContentBrowser.md).
 
 **Windows default (2026-12-26).** Over `4e5121bdd`, [DurinEd](../../Engine/Source/Editor/DurinEd/Private/Editor/EditorWindowPresentation.cpp) selects Mona for projects when the workspace variable is absent. The project browser stays single-window. MainFrame yields the loading window after Level mounts, using the same close vetoes as an explicit hide. The primary now supplies the maximized state. Use [Window to switch sessions or force ImGui at startup](../Editor/Architecture/Framework/WorkspaceFramework.md#live-level-workspace-switch). A hidden tools host can skip its immediate submission. Record host visibility separately in performance captures.
 
 Release Sandbox reached readiness without a Level profile or environment override. In `Build/M25/host-default`, upgrade and restart each retained the original two floating areas on the 150% display with three native submissions per frame for 101 frames. Forced ImGui with an explicit Mona request and the legacy zero override each yielded 102 immediate-only frames. All four runs released their buffers. The 640 × 360 logical run in `Build/M25/default-live` committed both menu switches. Settings and dock hashes matched the originals. Debug EditorShellTests, ViewportTests and LaunchStartupCharacterizationTests passed 350 cases with five skips, including browser, empty-level and startup failure coverage.
 
 **FPS parity after rollout.** The [viewport readout](../Editor/Architecture/LevelEditing/ViewportRenderingDiagnostics.md#statistics-and-inspection) shares a half-second engine frame sample with the legacy badge even when Editor Tools is hidden. The expanded diagnostics remain on the ImGui path. Debug ViewportTests passed 268 cases with five skips, including changed rates, disabled controls and unchanged image bounds at 200% and 150%. Release Sandbox at 640 × 360 logical showed changing four-digit rates beside Playing and Paused. See local `Build/M25/fps-live/`. With a temporary 60 FPS limit the display also showed 35 FPS under load. The raw intervals in `Build/M25/fps60/review.csv` include foreground stretches near both 35 and 60 FPS. The original settings and dock profile were restored.
+
+#### Panel handoff
+
+The following records cover the Windows default. [Stage 6](#stage-6-verify-legacy-access-and-rollback) lists the reachable tools and switch failures. The [rendering follow-up](MonaSurfaceRenderingPerformance.md#stage-4-evidence) covers later submission changes. Its diagnostic runs do not establish frame parity. No legacy panel is retired.
+
+| Surface | Shared behavior and evidence | Remaining dependency and retirement check |
+| --- | --- | --- |
+| Level shell | MainFrame routes application commands and LevelEditor owns the docked session. Stages 2–3 covered recovery and routing. Stage 7 verified startup, restart and both fallback paths. | Editor Tools supplies drawers, dialogs and toolkit tabs. Migrate their callers in M3–M5, then verify dirty close, invalid profiles and restart without the immediate shell. |
+| Outliner | LevelEditor selection and history survive switching. Stage 4 covered remount and selection. Stage 6 undid a legacy visibility edit in Mona. | The ImGui Level workspace needs its hierarchy. Repeat loaded scrolling and range selection, then verify hierarchy edits and focus after removing the fallback dependency. |
+| Details | Shared property edits and transactions cover mixed values, stale targets and cancellation in Stage 4. Stage 6 checked asset reveal. | Immediate Level properties and editor-specific customizations still use legacy controls. Verify picker callers, drag cancellation, undo and reveal on the retained path before removing the old view. |
+| Scene viewport | Both views share the viewport client and world. Stage 5 covered picking and PIE handoff. Stage 7 verified the live FPS display. | The immediate viewport supplies fallback and expanded diagnostics. Preserve diagnostic access and verify placement, capture, PIE and resize without that viewport before retirement. |
+
+M3 inherits the physical Ctrl+Space and cross-screen drag checks from Stage 6. Keep the menu route available during migration.

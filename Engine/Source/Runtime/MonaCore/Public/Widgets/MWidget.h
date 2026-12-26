@@ -711,6 +711,11 @@ namespace Durin
 		enum class EPressResult { Reject, Handle, Defer };
 		using FSelectionIntent = std::function<EPressResult(ESelectionIntent, FMonaListItemId, EKeyModFlags)>;
 		MONACORE_API auto SetOnSelectionIntent(FSelectionIntent Callback) -> void;
+		// Hosts may reserve Ctrl+Space for an enclosing command scope.
+		auto SetControlSpaceSelectionEnabled(bool Enabled) -> void
+		{
+			if (CanChange()) bControlSpaceSelection = Enabled;
+		}
 		auto SetSelectAllCommand(std::shared_ptr<const FMonaUICommandInfo> Command) -> void
 		{
 			if (CanChange()) SelectAllCommand = std::move(Command);
@@ -777,6 +782,7 @@ namespace Durin
 		std::optional<FMonaListItemId> ScrollTarget;
 		int32 Count = 0;
 		int32 First = 0;
+		bool bControlSpaceSelection = true;
 	};
 
 	class MLeafWidget : public MWidget {};

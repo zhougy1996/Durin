@@ -251,6 +251,29 @@ TEST(FMonaControls, ScrollingReleasesSupersededPagesAndPreservesInFlightGlyphs)
 	for (const auto& Page : Retired) EXPECT_TRUE(Page.expired());
 }
 
+TEST(FMonaControls, EllipsisReusesMeasuredClustersWhenWidthChanges)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	const FMonaLabelStyle Style{.Text = {.FontSize = 14}, .Padding = 0};
+	auto Label = std::make_shared<MEllipsisLabel>("位置位置位置位置", Style);
+	ASSERT_TRUE(Root.SetSurface({256, 32}, 1));
+	ASSERT_TRUE(Root.SetContent(Label));
+	Mona::Review::FTextProbe Full;
+	ASSERT_EQ(Root.Update()->size(), 1u);
+	EXPECT_EQ(Full.Shapes, 1u);
+	{
+		Mona::Review::FTextProbe Fit;
+		ASSERT_TRUE(Root.SetSurface({48, 32}, 1));
+		ASSERT_EQ(Root.Update()->size(), 1u);
+		// Shape the marker and the fitted prefix, without reshaping the source.
+		EXPECT_EQ(Fit.Shapes, 2u);
+	}
+	ASSERT_TRUE(Root.SetSurface({256, 32}, 1));
+	ASSERT_EQ(Root.Update()->size(), 1u);
+	EXPECT_EQ(Full.Shapes, 1u);
+}
+
 TEST(FMonaControls, EllipsisUsesAllocatedWidthAndReplacesEqualWidthText)
 {
 	using namespace Durin;
@@ -2133,6 +2156,7 @@ TEST(FMonaControls, SplitterKeepsTheHandleAboveButtonsAndCommitsOnlyOnRelease)
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {99, 10}}));
 	auto Handle = Root.GetCapture();
 	ASSERT_TRUE(Handle);
+	EXPECT_FALSE(Split->SetShare(0, .4f));
 	for (float X : {120.f, 104.f, 124.f})
 	{
 		Root.Dispatch({EMonaInput::Move, {X, 10}});
@@ -2158,6 +2182,11 @@ TEST(FMonaControls, SplitterKeepsTheHandleAboveButtonsAndCommitsOnlyOnRelease)
 		Root.Dispatch({EMonaInput::Up, {End, 10}});
 		EXPECT_FLOAT_EQ(Root.Update()->back().Bounds.Min.x, End > 0 ? 170.f : 20.f);
 	}
+	EXPECT_EQ(Finished, 3);
+	EXPECT_FALSE(Split->SetShare(2, 1));
+	EXPECT_FALSE(Split->SetShare(0, -1));
+	ASSERT_TRUE(Split->SetShare(0, .4f) && Split->SetShare(1, .6f));
+	EXPECT_FLOAT_EQ(Root.Update()->back().Bounds.Min.x, 80.f);
 	EXPECT_EQ(Finished, 3);
 	EXPECT_EQ(Clicks, 0);
 	Root.Dispatch({EMonaInput::Down, {10, 10}});

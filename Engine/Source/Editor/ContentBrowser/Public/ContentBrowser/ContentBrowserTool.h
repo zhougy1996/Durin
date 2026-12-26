@@ -5,6 +5,8 @@
 #include "ContentBrowser/ContentBrowserContracts.h"
 #include "ContentBrowserAPI.h"
 
+namespace Durin { class MWidget; }
+
 namespace Durin::ContentBrowser
 {
 	// Carries browser-owned presentation state across construction boundaries.
@@ -31,10 +33,23 @@ namespace Durin::ContentBrowser
 	using FSavePresentationSettings =
 		std::function<bool(const FPresentationSettings&)>;
 
-	// Owns the browser body while the temporary Level adapter owns its window.
+	// The host owns placement. Update replaces the immediate body tick for a mounted frame.
+	class IRetainedBrowser
+	{
+	public:
+		virtual ~IRetainedBrowser() = default;
+		virtual auto Content() const -> std::shared_ptr<MWidget> = 0;
+		virtual auto HasActiveDrag() const -> bool = 0;
+		virtual auto Update(bool FocusSearch) -> void = 0;
+	};
+
+
 	class IContentBrowserTool : public IContentBrowser
 	{
 	public:
+		// A presenter change must not discard an edit or a deferred user command.
+		virtual auto CanChangePresenter() const -> bool = 0;
+		virtual auto CreateRetainedBrowser() -> std::shared_ptr<IRetainedBrowser> = 0;
 		virtual auto TickWhenHidden() -> void = 0;
 		virtual auto DrawContents(bool bAllowAssetMutation) -> void = 0;
 		virtual auto DrawHostPresenters(bool bAllowAssetMutation) -> void = 0;

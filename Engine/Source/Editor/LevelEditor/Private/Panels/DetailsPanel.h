@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/AssetPath.h"
 
 #include "DObject/ObjectPtr.h"
 #include "PropertyEditor/DetailPanel.h"
@@ -23,7 +24,7 @@ namespace Durin::LevelEditor
 
 	struct FDetailsAssetActions
 	{
-		std::function<bool(const FPackagePath&, std::string&)> RevealAsset;
+		std::function<bool(const FTopLevelAssetPath&, std::string&)> RevealAsset;
 		std::function<bool(const FPackagePath&, std::string&)> OpenAsset;
 	};
 

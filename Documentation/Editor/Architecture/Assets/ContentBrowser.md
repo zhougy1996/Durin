@@ -90,6 +90,66 @@ and Ctrl-wheel resize locking. The browser view-options popup links to that page
 and keeps contextual type/redirector filters. Grid/list switching, selection
 details, and unlocked Ctrl-wheel thumbnail resizing remain local browser controls.
 
+## Panel and presenter lifetime
+
+MainFrame submits one visible body or one hidden tick per tool per frame.
+The [panel controller](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserPanel.h)
+owns the query, model, selection anchor, pending reveal, preferences and thumbnail
+references. The [ImGui presenter](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserPanelView.h)
+borrows that state. It owns hover, popup, drag and traversal queues. Hiding
+releases the presenter once the active drag ends. Reopening preserves history
+and query state. A reveal is consumed once after the target projection settles.
+Removing the active mount clears both published ranges and the selection.
+
+Windows project sessions in the two-window Mona workspace use the
+[retained view](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowser.cpp)
+by default. Leave `DURIN_MONA_CONTENT_BROWSER` unset or set it to `1`. Set it to
+`0` before launch for the ImGui browser in Editor Tools while keeping Mona Level.
+Other explicit values also select ImGui. The immediate workspace always uses ImGui.
+Use Ctrl+Space or **Tools > Content Drawer**. **Dock in Layout** moves the same
+body to a split below Level. **Window > Content Browser** toggles the split.
+Close the docked tab and reopen the drawer to return. The retained host stores the
+split in `MonaWorkspace/HostBrowser.dock`. The fallback `Host.dock` and Level
+layout are independent. Use **Grid / Details** to switch views and the size
+buttons or Ctrl+wheel to resize unlocked tiles.
+
+Right-click a tree folder, item or background, or choose **Actions** for
+the current selection. **Info** shows browser and extension details.
+Ctrl+Shift+N starts a temporary folder. Use F2 to rename, Enter to confirm
+and Escape to cancel. **Move To...** uses a MainFrame folder picker and
+checks the destination and selected sources again after the picker returns.
+Feature-owned creation and import dialogs open in Editor Tools. Keep that
+window available even when browsing in the primary window. Drag from the
+grid or list to a folder, a retained reference field or the Level image.
+See [reference controls](../PropertyEditing/PropertyDetailsViews.md#reference-controls)
+for picker assignment and undo.
+
+The controller admits one presenter at a time. Both paths save the same tree
+width ratio. A failed save restores the last accepted split. Pending commands,
+rename, folder creation, active drag and retained modals delay handoff.
+Temporary detach keeps the grid rows for the same published order, withdraws
+thumbnail requests and releases card images. Remount reuses the column count
+until arrangement supplies a width. Retiring the view releases the grid.
+
+MainFrame processes retained requests before the Editor Tools visibility check.
+A failed transfer restores the previous projection. Search takes keyboard focus
+on explicit open. A pending reveal waits for publication and list geometry.
+Directory revisions invalidate the tree after asynchronous publication.
+The controller owns source-aware selection across list refreshes. Row IDs
+are local to one published order. A stale input cannot select a replacement
+item through an index from the previous order.
+
+Both views consume [controller actions](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserActions.cpp).
+Menu entries retain one published order and selection snapshot per menu.
+Retained widgets defer dispatch to the browser update after input routing.
+A changed directory, order or selection invalidates the queued operation.
+Menu and keyboard actions share controller capability checks. At dispatch,
+resolve an explicit row by its source-aware key against the current projection.
+Queue extension identity and context, then check registration serial, host
+lifetime and mutation permission again. Clipboard text goes through
+ApplicationCore. Tests inject in-memory storage. Failed preference writes
+preserve the last accepted view options without reversing navigation.
+
 ## Content Model
 
 `ContentBrowserItem.h` publishes the value-owned `FContentBrowserItem` snapshot
@@ -330,6 +390,22 @@ workspace, which also supports grouped inspection.
 
 ## Thumbnail Requests And Refresh
 
+The [retained grid](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowserGrid.cpp)
+uses fixed-height virtual rows. The available logical width determines the
+column count. Preview size snaps to physical pixels at the current scale.
+A view switch or reflow resolves the active item in the new order before
+requesting its row. The [request service](../../../../Engine/Source/Editor/ContentBrowser/Private/Assets/ContentBrowserThumbnailReferences.cpp)
+assigns visible priority to realized rows and prefetch priority to at most
+two rows on each side for both presenters. MainFrame advances the shared
+pool once per retained frame even when Editor Tools is hidden.
+
+Cards publish weak display sources. Each source retains one texture and never
+changes identity. Rebinding or closing releases the card's reference, so an
+old paint list cannot display a replacement image. The source-image cache
+checks generations across eviction and reopen. It withdraws unused pending
+requests before upload and invalidates cached paths on committed changes,
+including same-stamp replacements outside the current view.
+
 ContentBrowser owns item presentation, ordinary-file image decode/cache, and
 request admission. Cards pass an item and visible/prefetch priority to
 `FContentBrowserThumbnailReferences`. This service checks live renderer
@@ -386,13 +462,19 @@ The error names the final destination and directs the user to Fix Up or remove
 the alias closure rather than treating the path as vacant.
 
 Content-item drag and drop supports ordinary files, folders, and mixed selections.
-Dragging an already selected item preserves the selection. A single real asset
-keeps the shared asset payload used by other editors; other selections carry
-owned physical paths and execute after view traversal. Both payloads submit
-items and a destination directory through `MoveItems`; the browser no longer
-exposes a package-mapping move entrypoint. Registered packages in physical-path
-payloads recover their asset identity from the current catalog. Asset, file, and
-folder rename build a new destination name and use the same internal move commit
+Pressing a selected group member defers selection collapse until release.
+Both presenters build a [drag snapshot](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserDrag.h)
+of provider items. The browser resolves tree, grid and list folder targets,
+checks write access and move capabilities and dispatches `MoveItems` after
+input routing. The data subsystem resolves source contributions again.
+
+Mona targets receive only top-level asset paths. A mixed group with one asset
+still uses the collection operation and cannot assign a single property.
+A detached source, replaced item order or withdrawn provider invalidates the
+retained drag. The Level image records placement separately from file moves.
+The immediate adapter retains its serial and legacy asset payloads.
+
+Asset, file, and folder rename build a new destination name and use the same internal move commit
 path. Asset object names survive package rename; ordinary file rename retains the
 existing extension when none is supplied. Selected descendants are collapsed
 under selected folders; empty directories are preserved.

@@ -258,10 +258,10 @@ namespace Durin::LevelEditor
 				FPropertyView& PropertyView, const FPropertyViewContext& Context) -> bool
 			{
 				bool bChanged = false;
-				FPackagePath MaterialPath;
+				FTopLevelAssetPath MaterialPath;
 				const bool bHasMaterialAsset = Entry.Material && Entry.Material->GetPackage()
-					&& FPackagePath::TryCreate(Entry.Material->GetPackage()->GetPackagePath(), MaterialPath)
-					&& FindPackageExact(MaterialPath);
+					&& FTopLevelAssetPath::TryCreate(Entry.Material->GetObjectPath(), MaterialPath)
+					&& FindAssetExact(MaterialPath);
 				const std::array<FAssetPickerAction, 2> AssetActions{{
 					{
 						.Icon = Icons::Crosshairs,

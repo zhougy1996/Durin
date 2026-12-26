@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Misc/ContentChanges.h"
 
 #include "Assets/ContentBrowserThumbnailView.h"
 
@@ -32,6 +33,7 @@ namespace Durin::ContentBrowser::Private
 		auto EndFrame() -> void;
 		auto CancelPendingRequests() -> void;
 		auto Clear() -> void;
+		auto ApplyContentChanges(const FContentChangeBatch& Changes) -> void;
 		auto Invalidate(std::string_view Identity) -> void;
 		auto Shutdown() -> void;
 		auto IsShuttingDown() const -> bool;

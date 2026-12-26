@@ -240,7 +240,7 @@ namespace Durin
 		}
 		if (Event.Has(EKeyModFlags::Alt | EKeyModFlags::Super)) return {};
 		const auto Selector = Selection.GetSelectorItem();
-		if (Event.GetAction() == EMonaAction::Accept || (KeyDown && Event.Key == EKey::Space && Control))
+		if (Event.GetAction() == EMonaAction::Accept || (bControlSpaceSelection && KeyDown && Event.Key == EKey::Space && Control))
 		{
 			if (!Selector) return {};
 			if (!Event.bRepeat)

@@ -705,10 +705,10 @@ namespace Durin
 			const bool IsBlendable = Property->GetOwnerVariant().ToDObject() == FWeightedBlendable::StaticStruct();
 			const auto AcceptsMaterial = [Property](DObject* Value) { return AcceptsObjectReference(*Property, Value); };
 			DObject* SelectedObject = Current;
-			FPackagePath CurrentAssetPath;
+			FTopLevelAssetPath CurrentAssetPath;
 			const bool bHasCurrentAsset = Current && Current->GetPackage()
-				&& FPackagePath::TryCreate(Current->GetPackage()->GetPackagePath(), CurrentAssetPath)
-				&& FindPackageExact(CurrentAssetPath);
+				&& FTopLevelAssetPath::TryCreate(Current->GetObjectPath(), CurrentAssetPath)
+				&& FindAssetExact(CurrentAssetPath);
 			const FAssetPickerAction RevealAction{
 				.Icon = Icons::Crosshairs,
 				.ButtonId = "RevealObject",
@@ -788,7 +788,7 @@ namespace Durin
 					.bEnabled = bCanReveal,
 					.Execute = [&Context, &ViewState](std::string& Error) {
 						return Context.RevealAsset
-							&& Context.RevealAsset(ViewState.Path.GetPackagePath(), Error);
+							&& Context.RevealAsset(ViewState.Path.GetAssetPath(), Error);
 					},
 				},
 			}};

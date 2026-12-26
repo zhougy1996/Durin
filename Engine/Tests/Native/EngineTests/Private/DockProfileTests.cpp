@@ -213,6 +213,18 @@ namespace Durin::MainFrame
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Space, 0, EKeyModFlags::Control}));
 			Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Space, 0, EKeyModFlags::Control, true});
 			EXPECT_EQ(Requests, 1);
+			auto List = std::make_shared<MListView>(24.f, FMonaListItemsSource::Create(std::array{FMonaListItemId{1}}),
+				[](FMonaListItemId, std::shared_ptr<MWidget>) { return std::make_shared<MBox>(FVector2f{24, 24}, 0xffffffff); });
+			ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Multi));
+			ASSERT_TRUE(Window->SetContent(List));
+			Root.Update();
+			ASSERT_TRUE(Root.SetFocus(List));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Down}));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Space, 0, EKeyModFlags::Control}));
+			EXPECT_EQ(Requests, 1);
+			List->SetControlSpaceSelectionEnabled(false);
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Space, 0, EKeyModFlags::Control}));
+			EXPECT_EQ(Requests, 2);
 		}
 
 		TEST(WorkspaceTransition, OnlyCurrentPresentationCanCommitEitherDirection)
@@ -400,9 +412,77 @@ namespace Durin::MainFrame
 			EXPECT_EQ(Read(), Saved);
 		}
 
+		TEST_F(FDockProfileTests, BrowserDefaultsToMonaAndKeepsExplicitFallbackIsolated)
+		{
+			auto Check = [&](const char* Override, bool Retained) {
+				const FHostDockPolicy Policy(Override);
+				EXPECT_EQ(Policy.UsesRetainedBrowser(), Retained);
+				EXPECT_STREQ(Policy.FileName(), Retained ? "HostBrowser.dock" : "Host.dock");
+				const auto Profile = Policy.MakeProfile();
+				FDockSettings Host(Directory / Policy.FileName(), Profile, Env);
+				const FEdit Show{EAction::Split, {"Host", "Content Browser"}, Profile.DefaultRoot.Selected, false, EKind::Vertical, .4};
+				EXPECT_EQ(Host.Preview(Env, Show).has_value(), Retained);
+			};
+			Check(nullptr, true);
+			Check("1", true);
+			Check("0", false);
+			Check("", false);
+			Check("invalid", false);
+		}
+
+		TEST_F(FDockProfileTests, BrowserSplitPublishesOnceAndRestoresIndependently)
+		{
+			const auto Profile = FHostDockPolicy{}.MakeProfile();
+			const FKey Browser{"Host", "Content Browser"};
+			const FEdit DockBrowser{EAction::Split, Browser, Profile.DefaultRoot.Selected, false, EKind::Vertical, .4};
+			FDockSettings Host(File, Profile, Env);
+			const auto Preview = Host.Preview(Env, DockBrowser);
+			ASSERT_TRUE(Preview);
+			EXPECT_EQ(Host.GetLayout().Areas.front().Root, Profile.DefaultRoot);
+			EXPECT_FALSE(std::filesystem::exists(File));
+			ASSERT_TRUE(Host.Commit(Env, DockBrowser));
+			FDockSettings Restart(File, Profile, Env);
+			EXPECT_EQ(Restart.GetLayout(), *Preview);
+			ASSERT_EQ(Restart.GetLayout().Areas.front().Root.Kind, EKind::Vertical);
+			EXPECT_TRUE(Restart.Commit(Env, {EAction::Hide, Browser}));
+			EXPECT_EQ(Restart.GetLayout().Areas.front().Root, Profile.DefaultRoot);
+			EXPECT_TRUE(Restart.Commit(Env, DockBrowser));
+			EXPECT_EQ(Restart.GetLayout(), *Preview);
+			FDockSettings Legacy(Directory / "Legacy.dock", FHostDockPolicy{"0"}.MakeProfile(), Env);
+			EXPECT_FALSE(Legacy.Commit(Env, DockBrowser));
+		}
+
+		TEST_F(FDockProfileTests, BrowserProfileRecoveryRequiresResetAndPreservesLegacyLayout)
+		{
+			const auto LegacyFile = Directory / "Host.dock";
+			FDockSettings Legacy(LegacyFile, FHostDockPolicy{"0"}.MakeProfile(), Env);
+			ASSERT_TRUE(Legacy.Commit(Env, {EAction::Reset}));
+			const auto Original = FFileHelper::LoadFileToString(LegacyFile).value();
+			const auto Profile = FHostDockPolicy{}.MakeProfile();
+			File = Directory / "HostBrowser.dock";
+			const FKey Browser{"Host", "Content Browser"};
+			const FEdit Show{EAction::Split, Browser, Profile.DefaultRoot.Selected, false, EKind::Vertical, .4};
+			const std::string Broken = "MonaDock 1 Host 1\n0\n1\nVertical 0.6\n";
+			Write(Broken);
+			FDockSettings Safe(File, Profile, Env);
+			ASSERT_TRUE(Safe.IsProtected());
+			EXPECT_EQ(Safe.GetLayout().Areas.front().Root, Profile.DefaultRoot);
+			EXPECT_FALSE(Safe.Preview(Env, Show));
+			EXPECT_FALSE(Safe.Commit(Env, Show));
+			EXPECT_EQ(Read(), Broken);
+			ASSERT_TRUE(Safe.Commit(Env, {EAction::Reset}));
+			EXPECT_FALSE(Safe.IsProtected());
+			EXPECT_EQ(FFileHelper::LoadFileToString(Directory / "HostBrowser.dock.rejected").value(), Broken);
+			ASSERT_TRUE(Safe.Commit(Env, Show));
+			FDockSettings Restart(File, Profile, Env);
+			EXPECT_FALSE(Restart.IsProtected());
+			EXPECT_EQ(Restart.GetLayout(), Safe.GetLayout());
+			EXPECT_EQ(FFileHelper::LoadFileToString(LegacyFile).value(), Original);
+		}
+
 		TEST_F(FDockProfileTests, IndependentResetAndInterruptedPublication)
 		{
-			auto Host = MakeHostDockProfile();
+			auto Host = FHostDockPolicy{"0"}.MakeProfile();
 			Host.Panels.push_back({"Optional"});
 			const auto HostFile = Directory / "Host.dock";
 			FDockSettings Root(HostFile, Host, Env);

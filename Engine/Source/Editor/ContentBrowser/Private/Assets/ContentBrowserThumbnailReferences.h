@@ -11,7 +11,7 @@
 namespace Durin::ContentBrowser::Private
 {
 	class FSourceImageThumbnailCache;
-
+	class FContentBrowserItemRange;
 
 	// Keeps ordinary-file previews private while asset entries are represented by
 	// lightweight FAssetThumbnail references into the manager-owned shared pool.
@@ -25,6 +25,8 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserThumbnailReferences& operator=(const FContentBrowserThumbnailReferences&) = delete;
 
 		auto BeginFrame() -> void;
+		// Half-open visible row interval. Both presenters use the same prefetch policy.
+		auto RequestRows(const FContentBrowserItemRange& Items, size_t Columns, size_t First, size_t End) -> void;
 		auto Request(const FContentBrowserItem& Item, EAssetThumbnailPriority Priority) -> void;
 		auto Find(const FContentBrowserItemKey& Identity) const -> FContentBrowserThumbnailView;
 		auto EndFrame() -> void;

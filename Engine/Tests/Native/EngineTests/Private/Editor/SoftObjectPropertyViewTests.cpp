@@ -114,6 +114,14 @@ TEST(FSoftObjectPropertyViewTests, ReferenceActionsUseExactAssetsWithoutLoadingA
 		EXPECT_FALSE(FindResidentPackage(Package));
 	};
 	ASSERT_NO_FATAL_FAILURE(Start());
+	Root.CancelDragDrop();
+	EXPECT_TRUE(Owner->SoftValues[0].IsNull());
+	ASSERT_TRUE(Root.BeginExternalDrag(std::make_shared<FAssetCollectionDragDropOp>(
+		std::vector{Path.GetAssetPath()}, [] { return true; })));
+	Root.Dispatch({EMonaInput::Move, {10, 10}});
+	Root.Dispatch({EMonaInput::Up, {10, 10}});
+	EXPECT_TRUE(Owner->SoftValues[0].IsNull());
+	ASSERT_NO_FATAL_FAILURE(Start());
 	Live = false;
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {10, 10}}));
 	EXPECT_TRUE(Owner->SoftValues[0].IsNull());
@@ -168,6 +176,12 @@ TEST(FSoftObjectPropertyViewTests, RetainedPickerCommitsPathBeforeExplicitLoad)
 	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
 	Refresh();
 	const auto ValueButton = Root.GetFocus();
+	ASSERT_TRUE(Key(EKey::Escape));
+	Refresh();
+	EXPECT_FALSE(History->CanUndo());
+	EXPECT_TRUE(Owner->SoftValues[0].IsNull());
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
 	ASSERT_TRUE(Key(EKey::Tab));
 	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 	for (char Ch : std::string_view("RetainedPickerAsset"))
@@ -240,7 +254,12 @@ TEST(FSoftObjectPropertyViewTests, WeakPickerChecksCurrentRowBeforeLoadingAndCom
 	EXPECT_FALSE(Owner->WeakValues[0].Get());
 	EXPECT_EQ(Root.GetFocus(), Value);
 	EXPECT_EQ(History->GetQueueLength(), 1u);
+	Current = false;
 	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	EXPECT_TRUE(Owner->WeakValues[1].Get());
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	Current = true;
+	ASSERT_TRUE(Key(EKey::Enter));
 	Refresh();
 	EXPECT_FALSE(Owner->WeakValues[1].Get());
 	ASSERT_TRUE(History->Undo());

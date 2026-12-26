@@ -196,6 +196,7 @@ durin_add_native_test(ContentBrowserWorkflowTests
 		Private/ContentBrowserWorkflowTests/TestEnvironment.cpp
 		Private/Editor/ContentBrowserExtensionRegistryTests.cpp
 		Private/Editor/ContentBrowserPanelExtensionTests.cpp
+		Private/Editor/ContentBrowserQualification.cpp
 		Private/Editor/ContentBrowserItemViewTests.cpp
 		Private/Editor/ContentBrowserModelTests.cpp
 	PRIVATE_SOURCES
@@ -205,6 +206,9 @@ durin_add_native_test(ContentBrowserWorkflowTests
 		${_durin_content_browser_private}/Panels/ContentBrowserItemView.cpp
 		${_durin_content_browser_private}/Panels/ContentBrowserExtensionPresentation.cpp
 		${_durin_content_browser_private}/Panels/ContentBrowserPanel.cpp
+		${_durin_content_browser_private}/Panels/ContentBrowserActions.cpp
+		${_durin_content_browser_private}/Panels/RetainedBrowser.cpp
+		${_durin_content_browser_private}/Panels/RetainedBrowserGrid.cpp
 		${_durin_content_browser_private}/Panels/ContentBrowserPreferences.cpp
 		${_durin_content_browser_private}/Panels/ContentBrowserPanelView.cpp
 		${_durin_content_browser_private}/Assets/ContentBrowserThumbnailReferences.cpp

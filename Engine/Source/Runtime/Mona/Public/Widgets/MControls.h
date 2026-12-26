@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "MonaAPI.h"
+#include "Fonts/MonaTextMetrics.h"
 #include "Math/NumericValue.h"
 #include "Styling/MonaStyle.h"
 #include "Widgets/MWidget.h"
@@ -27,6 +28,8 @@ namespace Durin
 		auto GetTextLayout() const -> const std::shared_ptr<const FMonaTextLayout>& { return Layout; }
 
 	private:
+		// Only labels that fit a prefix need cluster boundaries alongside the layout.
+		virtual auto ClusterStops() const -> std::vector<Mona::FCaretStop>* { return nullptr; }
 		std::string Text;
 		FMonaLabelStyle Style;
 		mutable std::shared_ptr<const FMonaTextLayout> Layout;
@@ -51,8 +54,10 @@ namespace Durin
 		using MLabel::MLabel;
 
 	private:
+		auto ClusterStops() const -> std::vector<Mona::FCaretStop>* override { return &Stops; }
 		auto FitText(float Available) const -> void;
 		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		mutable std::vector<Mona::FCaretStop> Stops;
 		mutable std::weak_ptr<const FMonaTextLayout> Source;
 		mutable std::shared_ptr<const FMonaTextLayout> Display;
 		mutable float Width = -1;

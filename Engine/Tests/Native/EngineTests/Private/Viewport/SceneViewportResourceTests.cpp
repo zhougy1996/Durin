@@ -432,6 +432,7 @@ namespace Durin
 		Offer(false, {60, 30});
 		EXPECT_FALSE(Image->TakePlacement(7));
 		Offer(false, {60, 120});
+		Offer(true, {60, 120});
 		auto Single = Image->TakePlacement(7);
 		ASSERT_TRUE(Single);
 		EXPECT_EQ(Single->Position, FVector2f(45, 60));
@@ -444,6 +445,14 @@ namespace Durin
 		EXPECT_EQ(Batch->Paths, (std::vector{Box, Sphere}));
 		Offer(true, {60, 120});
 		EXPECT_FALSE(Image->TakePlacement(8));
+		Image->SetPlayState(LevelEditor::MLevelViewport::EPlayState::Running);
+		Offer(false, {60, 120});
+		Image->SetPlayState(LevelEditor::MLevelViewport::EPlayState::Editing);
+		EXPECT_FALSE(Image->TakePlacement(8));
+		Offer(false, {60, 120});
+		Image->SetPlayState(LevelEditor::MLevelViewport::EPlayState::Paused);
+		EXPECT_FALSE(Image->TakePlacement(8));
+		Image->SetPlayState(LevelEditor::MLevelViewport::EPlayState::Editing);
 		Live = false;
 		Offer(false, {60, 120});
 		EXPECT_FALSE(Image->TakePlacement(8));

@@ -7,7 +7,21 @@
 
 namespace Durin::MainFrame
 {
-	MAINFRAME_API auto MakeHostDockProfile() -> Dock::FProfile;
+	// Selects the profile for the two-window workspace. A profile and its file
+	// must always describe the same set of available panels.
+	class FHostDockPolicy
+	{
+	public:
+		explicit FHostDockPolicy(const char* BrowserOverride = nullptr)
+			: Retained(!BrowserOverride || std::string_view(BrowserOverride) == "1") {}
+
+		auto UsesRetainedBrowser() const -> bool { return Retained; }
+		auto FileName() const -> const char* { return Retained ? "HostBrowser.dock" : "Host.dock"; }
+		MAINFRAME_API auto MakeProfile() const -> Dock::FProfile;
+
+	private:
+		bool Retained;
+	};
 
 	// One independent file per profile. Failed reads block automatic replacement.
 	class FDockSettings
@@ -20,6 +34,8 @@ namespace Durin::MainFrame
 		auto IsProtected() const -> bool { return bProtected; }
 		// Startup admission may need a foreground tab before the first scene receipt.
 		MAINFRAME_API auto SelectForStartup(const Dock::FEnvironment& Env, const Dock::FKey& Key) -> bool;
+		// Preview and publish a new split without persisting an intermediate tab.
+		MAINFRAME_API auto Preview(const Dock::FEnvironment& Env, const Dock::FEdit& Edit) const -> std::optional<Dock::FLayout>;
 		MAINFRAME_API auto Commit(const Dock::FEnvironment& Env, const Dock::FEdit& Edit) -> bool;
 
 	private:

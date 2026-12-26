@@ -29,7 +29,6 @@ namespace Durin
 				return DesiredSize(Edit);
 			Metrics = Style.Text;
 			MeasuredScale = Scale;
-			Stops.clear();
 			Layout = Mona::FMonaFontServices::Shape(Current.Text, Style.Text, Scale, &Stops);
 			if (Stops.empty())
 			{

@@ -201,7 +201,7 @@ namespace Durin::LevelEditor
 		Panels.emplace_back(std::move(RenderingDiagnostics));
 		Panels.emplace_back(std::make_unique<FWorldOutlinerPanel>(*Context, Commands, std::move(FocusActor)));
 		FDetailsAssetActions AssetActions;
-		AssetActions.RevealAsset = [this](const FPackagePath& Path, std::string& Error) {
+		AssetActions.RevealAsset = [this](const FTopLevelAssetPath& Path, std::string& Error) {
 			if (ContentBrowserCallbacks.RevealAsset
 				&& ContentBrowserCallbacks.RevealAsset(Path.ToString()))
 				return true;

@@ -346,8 +346,14 @@ TEST_F(FContentBrowserModelTests, RoutesStaticMeshAssetsToThumbnails)
 	const std::string ExactAssetPath =
 		Testing::MakePackageLeafTopLevelAssetPathForTests(AssetPath).ToString();
 	EXPECT_EQ(It->GetVirtualPath(), ExactAssetPath);
+	auto& Pool = GetDefaultThumbnailManager().GetSharedPool();
+	const auto Before = Pool.GetStats().Referencers;
 	FContentBrowserThumbnailReferences References;
+	References.BeginFrame();
+	References.Request(*It, EAssetThumbnailPriority::Prefetch);
 	References.Request(*It, EAssetThumbnailPriority::Visible);
+	References.EndFrame();
+	EXPECT_EQ(Pool.GetStats().Referencers, Before + 1);
 	EXPECT_EQ(References.Find(It->GetItemKey()).State, EAssetThumbnailState::Pending);
 	// A visible item can still display its saved image after its renderer is removed.
 	ThumbnailRegistration = {};
@@ -356,6 +362,7 @@ TEST_F(FContentBrowserModelTests, RoutesStaticMeshAssetsToThumbnails)
 	References.BeginFrame();
 	References.EndFrame();
 	EXPECT_EQ(References.Find(It->GetItemKey()).State, EAssetThumbnailState::None);
+	EXPECT_EQ(Pool.GetStats().Referencers, Before);
 
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(AssetPath));
 }

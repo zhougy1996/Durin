@@ -72,8 +72,18 @@ namespace Durin::ContentBrowser::Private
 	{
 		bActiveTreePublishable = false;
 		TreeCancellation->Cancel();
+		++DirectoryRevision;
 		DirectoryChildrenCache.clear();
 		RequestedDirectoryChildrenSnapshots.clear();
+	}
+
+	auto FContentBrowserModel::ClearPublishedItems() -> void
+	{
+		PublishedSnapshot = std::make_shared<const FContentBrowserItemRecords>();
+		Items = {};
+		AllItems = {};
+		ItemIndices.clear();
+		ItemFilter.reset();
 	}
 
 	auto FContentBrowserModel::CancelPendingSnapshots() -> void
@@ -96,11 +106,7 @@ namespace Durin::ContentBrowser::Private
 		if (!DataQuery.IsAcceptingRequests())
 		{
 			CancelPendingSnapshots();
-			PublishedSnapshot = std::make_shared<const FContentBrowserItemRecords>();
-			Items = {};
-			AllItems = {};
-			ItemIndices.clear();
-			ItemFilter.reset();
+			ClearPublishedItems();
 		}
 		if (PendingChanges.bFullRefresh || !PendingChanges.Changes.empty())
 		{
@@ -166,6 +172,7 @@ namespace Durin::ContentBrowser::Private
 				else
 				{
 					ReportTaskFailure("Directory scan did not complete: " + Result.error());
+					++DirectoryRevision;
 					DirectoryChildrenCache.emplace(Directory,
 						std::make_shared<const FContentBrowserDirectorySnapshot>());
 				}
@@ -209,8 +216,8 @@ namespace Durin::ContentBrowser::Private
 		{
 			Session.CurrentPhysicalPath.clear();
 			Session.CurrentVirtualPath.clear();
-			PublishedSnapshot = std::make_shared<const FContentBrowserItemRecords>();
-			Items = {};
+			++Session.NavigationRevision;
+			ClearPublishedItems();
 		}
 		else if (!Session.CurrentPhysicalPath.empty())
 			RefreshItemsSnapshot(false);
@@ -428,8 +435,7 @@ namespace Durin::ContentBrowser::Private
 			++Session.NavigationRevision;
 			Session.CurrentPhysicalPath.clear();
 			Session.CurrentVirtualPath.clear();
-			PublishedSnapshot = std::make_shared<const FContentBrowserItemRecords>();
-			RebuildItems();
+			ClearPublishedItems();
 			return true;
 		}
 		if (!ContentChangeScopes::SamePath(Available, Session.CurrentPhysicalPath))
@@ -458,11 +464,7 @@ namespace Durin::ContentBrowser::Private
 		EnumerationDiagnostics.clear();
 		if (!bPreserveItems)
 		{
-			PublishedSnapshot = std::make_shared<const FContentBrowserItemRecords>();
-			Items = {};
-			AllItems = {};
-			ItemIndices.clear();
-			ItemFilter.reset();
+			ClearPublishedItems();
 		}
 		ItemsRequest = std::make_shared<FItemsRequest>(FItemsRequest{
 			Session.CurrentVirtualPath, !Session.Query.Search.empty()});
@@ -713,6 +715,7 @@ namespace Durin::ContentBrowser::Private
 		{
 			if (EnumerationDiagnostics.size() < 8) EnumerationDiagnostics.push_back(Diagnostic);
 		}
+		++DirectoryRevision;
 		DirectoryChildrenCache[Physical] =
 			std::make_shared<const FContentBrowserDirectorySnapshot>(std::move(Snapshot));
 	}

@@ -119,9 +119,11 @@ namespace Durin::MainFrame
 		};
 	}
 
-	auto MakeHostDockProfile() -> Dock::FProfile
+	auto FHostDockPolicy::MakeProfile() const -> Dock::FProfile
 	{
-		return {"Host", 1, {{LevelEditor::LevelRootKey, true}}, Dock::Stack({"Host", LevelEditor::LevelRootKey})};
+		Dock::FProfile Profile{"Host", 1, {{LevelEditor::LevelRootKey, true}}, Dock::Stack({"Host", LevelEditor::LevelRootKey})};
+		if (Retained) Profile.Panels.push_back({"Content Browser"});
+		return Profile;
 	}
 
 	FDockSettings::FDockSettings(FFilePath InFile, Dock::FProfile InProfile, const Dock::FEnvironment& Env)
@@ -154,10 +156,22 @@ namespace Durin::MainFrame
 		return true;
 	}
 
+	auto FDockSettings::Preview(const FEnvironment& Env, const FEdit& Edit) const -> std::optional<FLayout>
+	{
+		if (bProtected && Edit.Action != EAction::Reset) return {};
+		if (Profile.Scope == "Host" && Edit.Action == EAction::Split && !std::ranges::any_of(Layout.Areas,
+			[&](const FArea& Area) { return Contains(Area.Root, Edit.Key); }))
+		{
+			auto Opened = Propose(Profile, Env, Layout, {EAction::Open, Edit.Key, Edit.Target});
+			if (!Opened) return {};
+			return Propose(Profile, Env, *Opened, Edit);
+		}
+		return Propose(Profile, Env, Layout, Edit);
+	}
+
 	auto FDockSettings::Commit(const Dock::FEnvironment& Env, const Dock::FEdit& Edit) -> bool
 	{
-		if (bProtected && Edit.Action != EAction::Reset) return false;
-		auto Candidate = Propose(Profile, Env, Layout, Edit);
+		auto Candidate = Preview(Env, Edit);
 		if (!Candidate) return false;
 		const auto Text = Encode(Profile, *Candidate);
 		if (Text.empty() || Text.size() > MaxBytes) return false;

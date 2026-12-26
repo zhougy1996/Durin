@@ -64,7 +64,7 @@ Level Editor browser keys.
 
 ## Retained dock profiles
 
-In two-window project mode, MainFrame opens [dock settings](../../../../Engine/Source/Editor/MainFrame/Private/Settings/DockSettings.cpp) under the launch configuration directory. The immediate-only path skips these files. Each file carries a schema version, scope and profile version. `MonaWorkspace/Host.dock` contains workspace roots. `MonaWorkspace/Level.dock` contains the [Level profile](../../../../Engine/Source/Editor/LevelEditor/Private/Workspace/LevelDockProfile.cpp). Its viewport occupies the left side. Outliner takes the top 35% of the 24% right column, above Details.
+In two-window project mode, MainFrame opens [dock settings](../../../../Engine/Source/Editor/MainFrame/Private/Settings/DockSettings.cpp) under the launch configuration directory. The immediate-only path skips these files. Each file carries a schema version, scope and profile version. The [host policy](../../../../Engine/Source/Editor/MainFrame/Public/Workspace/DockSettings.h) pairs the workspace roots with the selected browser. `MonaWorkspace/Level.dock` contains the [Level profile](../../../../Engine/Source/Editor/LevelEditor/Private/Workspace/LevelDockProfile.cpp). Its viewport occupies the left side. Outliner takes the top 35% of the 24% right column, above Details.
 
 The [dock model](../../../Runtime/Application/MonaWidgets.md#dock-layout-values) uses scope, panel and optional document instance keys. Declare available panels before restore. Bind live factories separately through [FDockSpawners](../../../../Engine/Source/Editor/DurinEd/Public/Framework/DockSpawners.h). Keep the registration token for the provider lifetime. The projection holds live widgets. Releasing a token invalidates that factory and its weak instance cache, even during creation.
 
@@ -92,7 +92,14 @@ MainFrame queues the application command and checks the Level session at the nex
 
 With a world open, LevelEditor waits for a fresh receipt from the destination composition window. Failure, a generation change, lost admission or three seconds without presentation restores the previous host. An empty Level workspace has no scene receipt to await. The switch never resets saved profiles. After an initial mount failure, Editor Tools remains available for retry.
 
-**Tools** opens Content Drawer, Console and Activity History in Editor Tools. The application owns drawer commands across both families. Reveal the host before consuming a pending request and allow reappearing tabs to acquire focus first. A Content Browser drag carries asset identities across windows. The Level image validates the source and records the drop in image pixels. At refresh the panel checks the scene generation and editability before calling the same placement service used by ImGui.
+The default Windows Mona workspace uses `MonaWorkspace/HostBrowser.dock`
+independently of `Host.dock`. A corrupt browser profile stays protected until explicit reset,
+which saves the rejected file as `HostBrowser.dock.rejected`. Set
+`DURIN_MONA_CONTENT_BROWSER=0` before launch to use the fallback profile and
+ImGui browser. MainFrame checks browser handoff readiness before switching
+workspaces and ticks the immediate controller when Tools is hidden.
+
+**Tools > Content Drawer** opens the [default browser](../Assets/ContentBrowser.md#panel-and-presenter-lifetime) on the primary surface. The ImGui browser opens in Editor Tools. If the required retained view cannot mount, startup falls back to Editor Tools and a live switch keeps the existing workspace. Console and Activity History stay in Editor Tools. MainFrame reveals Editor Tools for feature-owned browser dialogs and checks edit and transaction permissions while presenting them. The application owns drawer commands across both families. Reveal the host before consuming a pending request and allow reappearing tabs to acquire focus first. The drawer defers automatic focus-loss dismissal during its own drag. Explicit dismissal still detaches the source. A Content Browser drag carries asset identities across windows. The Level image validates the source and records the drop in image pixels. At refresh the panel checks the scene generation, editability and catalog entries before calling the same placement service used by ImGui. A pending placement is consumed once.
 
 ## Settings Window
 
@@ -233,7 +240,7 @@ Reset Active Editor Layout affects only that workspace's internal panels.
 
 MainFrame owns the singleton Content Browser and Console surfaces, Activity
 History, notification toasts, the global status bar, and the selected bottom
-Drawer tool. The drawer is anchored below the host dock space, retains the
+Drawer tool. The ImGui drawer is anchored below the host dock space, retains the
 existing focus-loss and drag-leave dismissal behavior, and submits each tool
 body at most once per frame. Dock in Layout opens the selected tool as an
 ordinary host-dockable window. Selecting a docked tool focuses it; selecting
@@ -386,11 +393,10 @@ The Level workspace composition root constructs panels and level lifecycle servi
 dependency order, while panel and dialog presenters remain module-private
 implementation details.
 
-Class-filtered asset selection uses the `DurinEd` asset picker. The shared
-editor asset payload carries canonical path and reflected class identity from
-asset views to picker targets. Compatible drops use the picker's normal
-assignment callback: hard references load and assign the object, while soft
-references retain the canonical path without forcing a load. Incompatible,
+Class-filtered asset selection uses the `DurinEd` asset picker. Mona carries
+canonical asset paths. ImGui also carries a class hint. Both validate against
+the live catalog before assignment. Hard references load and assign the
+object. Soft references retain the canonical path without forcing a load. Incompatible,
 malformed, disabled, or out-of-prefix drops do not mutate the property. Its
 optional path prefix limits candidate enumeration without retaining a loaded
 current selection.

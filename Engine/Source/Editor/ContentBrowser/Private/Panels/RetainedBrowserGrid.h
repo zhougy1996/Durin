@@ -1,0 +1,65 @@
+#pragma once
+
+#include "Panels/ContentBrowserQuery.h"
+#include "Assets/ContentBrowserThumbnailView.h"
+#include "Widgets/MControls.h"
+
+namespace Durin::ContentBrowser::Private
+{
+	class FContentBrowserThumbnailReferences;
+
+	// Each published paint list holds only weak image sources. Rebinding retires
+	// the previous source instead of changing the image seen by an old paint list.
+	class MBrowserCard final : public TMonaStyled<MCompoundWidget, &FMonaStyles::TableRow>
+	{
+	public:
+		MBrowserCard() { InitializeStyle({}); }
+		auto Bind(const FContentBrowserItem* Item) -> void;
+		auto ReleaseImage() -> void { Present({}, bSelected, bActive); }
+		auto Present(const FContentBrowserThumbnailView& View, bool Selected, bool Active) -> void;
+
+	private:
+		auto ApplyStyle(const FMonaTableRowStyle& Value) -> void override
+		{
+			Style = Value;
+			Invalidate(EMonaDirty::Paint);
+		}
+		FMonaTableRowStyle Style;
+		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		auto OnHoverChanged(bool) -> void override { Invalidate(EMonaDirty::Paint); }
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
+		std::shared_ptr<MEllipsisLabel> Label;
+		std::shared_ptr<IViewportDisplaySource> Image;
+		FVector2f Dimensions{};
+		EAssetThumbnailState State = EAssetThumbnailState::None;
+		bool bBound = false, bFolder = false, bAsset = false, bSelected = false, bActive = false;
+	};
+
+	// The list virtualizes rows. Only the browser interprets individual card IDs.
+	class MBrowserGrid final : public MListView
+	{
+	public:
+		using FId = FMonaListItemId;
+		MBrowserGrid(float Extent, FSelectionIntent Intent, std::function<void(float)> Zoom);
+		auto Reflow(const FContentBrowserItemRange& Range, float Width) -> bool;
+		auto ReleaseImages() -> void;
+		std::function<std::shared_ptr<FMonaDragDropOperation>(FId)> BeginDrag;
+		auto Hit(FVector2f Point) const -> FId;
+		auto Reveal(FId Item) -> void;
+		std::function<bool(const FContentBrowserItemKey&)> IsSelected;
+		auto Present(FContentBrowserThumbnailReferences& References, FId Cursor) -> void;
+		auto GetColumns() const -> size_t { return Columns; }
+		const float IconSize;
+
+	private:
+		auto GenerateCards(FId Row, std::shared_ptr<MWidget> Recycled) -> std::shared_ptr<MWidget>;
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		FSelectionIntent Select;
+		std::function<void(float)> Resize;
+		FContentBrowserItemRange Items;
+		size_t Columns = 1;
+		FId Active, Pressed;
+		bool Deferred = false;
+	};
+}

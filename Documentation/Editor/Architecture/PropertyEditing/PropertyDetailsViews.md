@@ -171,7 +171,12 @@ See the
 
 ImGui and Mona share [AssetPicker](../../../../Engine/Source/Editor/DurinEd/Public/Asset/AssetPicker.h)
 search sessions. An open picker filters catalog paths by class and text and
-tracks catalog changes. Confirming a catalog entry rechecks its eligibility.
+tracks catalog changes. `AssetPicker::Commit` rechecks catalog membership,
+exact or derived class, path prefix and optional host predicate on confirmation
+or drop. An explicit clear respects the binding policy. Cancellation skips
+the owner callback. Soft references retain the top-level asset path without
+loading. Property and material-slot reveal callbacks preserve the export name
+even when a package contains multiple assets.
 Mona loads a hard or weak selection, checks its class and pins it only for
 the property handle write. Undo history can independently retain a replay
 target. The weak field itself provides no GC ownership or guaranteed import

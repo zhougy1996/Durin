@@ -26,6 +26,8 @@ namespace Durin
 
 		MONA_API static auto Create(EMonaOrientation Orientation, std::vector<FPane> Panes, FFinished Finished = {})
 			-> std::shared_ptr<MSplitter>;
+		// Restore owner state without committing a user gesture or replacing pane content.
+		MONA_API auto SetShare(size_t Index, float Share) -> bool;
 		auto GetShare(size_t Index) const -> std::optional<float> { return Sizes.at(Index).Share; }
 
 	private:

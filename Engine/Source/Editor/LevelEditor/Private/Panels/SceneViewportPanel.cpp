@@ -7,6 +7,7 @@
 
 #include "Components/CameraComponent.h"
 #include "Asset/AssetDragDrop.h"
+#include "AssetRegistry/Catalog.h"
 #include "Editor/EditorEngine.h"
 #include "Transactions/Transaction.h"
 #include "Framework/TabLayout.h"
@@ -413,8 +414,18 @@ namespace Durin::LevelEditor
 		if (auto Drop = ViewportWidget->TakePlacement(Visible && !Context.IsReadOnly() ? Editor->GetSceneGeneration() : 0))
 		{
 			std::vector<FAssetData> Assets;
+			// A source can disappear after pointer release but before the scene refresh.
 			for (const auto& Path : Drop->Paths)
-				if (auto Asset = GetDraggedAssetData(Path.ToString(), {})) Assets.push_back(std::move(*Asset));
+			{
+				auto Entry = FindAssetExact(Path);
+				if (!Entry || Entry.Asset->IsRedirector())
+				{
+					Context.SetError("A dragged asset is no longer available for placement.");
+					Assets.clear();
+					break;
+				}
+				Assets.push_back(std::move(*Entry.Asset));
+			}
 			PlaceAssets(Context, std::move(Assets), Drop->Size, Drop->Position);
 		}
 		if (!Visible)

@@ -26,7 +26,7 @@ namespace Durin
 	{
 		const float Scale = GetSurfaceScale();
 		if (!Text.empty() && (!Layout || Layout->Scale != Scale))
-			Layout = Mona::FMonaFontServices::Shape(Text, Style.Text, Scale);
+			Layout = Mona::FMonaFontServices::Shape(Text, Style.Text, Scale, ClusterStops());
 		return Style.Insets() * 2.f + (Layout ? Layout->Size : FVector2f{});
 	}
 
@@ -60,8 +60,6 @@ namespace Durin
 			Display.reset();
 			return;
 		}
-		std::vector<Mona::FCaretStop> Stops;
-		Mona::FMonaFontServices::Shape(GetText(), Style, Full->Scale, &Stops);
 		// Keep combining sequences intact. Recheck ink bounds after shaping the new ending.
 		for (auto It = Stops.rbegin(); It != Stops.rend(); ++It)
 		{

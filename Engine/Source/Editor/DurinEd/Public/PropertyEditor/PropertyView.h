@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/AssetPath.h"
 
 #include "PropertyEditor/PropertyReference.h"
 #include "PropertyEditor/PropertyEditSession.h"
@@ -27,7 +28,7 @@ namespace Durin
 		std::function<void(std::string)> ReportError;
 		// Overrides the default non-modal property edit feedback.
 		std::function<void(std::string)> ReportPropertyError;
-		std::function<bool(const FPackagePath&, std::string&)> RevealAsset;
+		std::function<bool(const FTopLevelAssetPath&, std::string&)> RevealAsset;
 		std::function<bool(const FPackagePath&, std::string&)> OpenAsset;
 		bool bReadOnly = false;
 	};

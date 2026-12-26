@@ -1,18 +1,11 @@
 #include "ContentBrowserItemAttributeHelpers.h"
-#include "Asset/RegistryOperations.h"
 
 #include "Profiling/Profiling.h"
-#include "Panels/ContentBrowserExtensionPresentation.h"
-#include "Panels/ContentBrowserPanel.h"
+#include "Panels/ContentBrowserPanelView.h"
 #include "Misc/ContentFilesystem.h"
 
-#include "DObject/Package.h"
-#include "Asset/Load.h"
 #include "Panels/ContentBrowserItemView.h"
 
-#include "Asset/PackageSerialization.h"
-#include "Asset/Asset.h"
-#include "AssetRegistry/References.h"
 #include "Assets/ContentBrowserThumbnailReferences.h"
 #include "Asset/AssetDragDrop.h"
 #include "Asset/MAssetDragDrop.h"
@@ -59,30 +52,6 @@ namespace Durin::ContentBrowser::Private
 			return EToolbarLayout::Narrow;
 		}
 
-		auto ResolveStateLabel(EAssetPathResolveState State)
-			-> std::string_view
-		{
-			switch (State)
-			{
-			case EAssetPathResolveState::Resolved: return "Resolved";
-			case EAssetPathResolveState::ProjectionPending:
-				return "Pending synchronization";
-			case EAssetPathResolveState::NotFound: return "Not found";
-			case EAssetPathResolveState::MissingRedirectTarget:
-				return "Missing target";
-			case EAssetPathResolveState::RedirectCycle: return "Cycle";
-			case EAssetPathResolveState::RedirectDepthExceeded:
-				return "Depth exceeded";
-			case EAssetPathResolveState::UnknownTargetClass:
-				return "Unknown target class";
-			case EAssetPathResolveState::RedirectTypeMismatch:
-				return "Type mismatch";
-			case EAssetPathResolveState::CorruptRedirector:
-				return "Corrupt redirector";
-			}
-			return "Unknown";
-		}
-
 		constexpr ImGuiTableFlags DetailsTableFlags = ImGuiTableFlags_Resizable | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Sortable | ImGuiTableFlags_SortMulti | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_PadOuterX | ImGuiTableFlags_NoSavedSettings;
 		constexpr float FullToolbarWidth = 900.0f;
 		constexpr float CompactToolbarWidth = 620.0f;
@@ -95,16 +64,25 @@ namespace Durin::ContentBrowser::Private
 	{
 		if (AdmissionState != EAdmissionState::Accepting)
 			return;
-		PrepareForDraw();
+		// Drag payloads may stay live after the drawer dismisses.
+		if (Immediate && !Immediate->HasActiveDrag())
+		{
+			Immediate.reset();
+			ThumbnailReferences->CancelPendingRequests();
+		}
+		Tick();
 	}
 
 	auto FContentBrowserPanel::DrawContents(bool bInAllowAssetMutation) -> void
 	{
-		if (AdmissionState != EAdmissionState::Accepting)
+		if (AdmissionState != EAdmissionState::Accepting || !Retained.expired())
 			return;
 		bAllowAssetMutation = bInAllowAssetMutation;
-		PrepareForDraw();
-		DrawBrowserContents();
+		if (Immediate && !Immediate->HasActiveDrag()) Immediate->ResetDrag();
+		Tick();
+		if (AdmissionState != EAdmissionState::Accepting) return;
+		ImmediateView().DrawBrowserContents();
+		SaveViewSettings();
 	}
 
 	auto FContentBrowserPanel::DrawHostPresenters(
@@ -113,44 +91,45 @@ namespace Durin::ContentBrowser::Private
 		DURIN_PROFILE_CPU_ZONE_NAMED("ContentBrowser.HostPresenters");
 		if (AdmissionState != EAdmissionState::Accepting)
 			return;
+		bAllowAssetMutation = bInAllowAssetMutation;
 		const auto Presenters = CaptureHostPresenters();
 		for (const auto& Extension : *Presenters)
 			(void)DrawHostPresentation(
 				Extension, bInAllowAssetMutation, {.Lifetime = ExtensionLifetime, .bHasLifetime = true, .AssetEditors = HostContext.AssetEditors});
 	}
 
-	auto FContentBrowserPanel::PrepareForDraw() -> void
+	auto FContentBrowserPanel::ImmediateView() -> FContentBrowserImGuiView&
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("ContentBrowser.PrepareForDraw");
-		// The host browser is constructed after workspace modules register their
-		// thumbnail renderers. Rebuild the restored directory snapshot once
-		// those registrations have completed and the panel is first submitted.
-		if (bRefreshItemsOnFirstDraw)
-		{
-			RefreshItemsSnapshot();
-			bRefreshItemsOnFirstDraw = false;
-		}
-		if (!ImGui::GetCurrentContext() || !ImGui::GetDragDropPayload()) DragSnapshot.reset();
-		RefreshMountSnapshot();
-		if (Model.PumpPendingSnapshots() || bSelectionRepairDeferred) RepairSelection();
-		CompletePendingItemAction();
+		if (!Immediate) Immediate = std::make_unique<FContentBrowserImGuiView>(*this);
+		return *Immediate;
 	}
 
-	auto FContentBrowserPanel::QueueTreeAction(std::function<void()> Action) -> void
+	auto FContentBrowserImGuiView::HasActiveDrag() const -> bool
+	{
+		return DragSnapshot && ImGui::GetCurrentContext() && ImGui::GetDragDropPayload();
+	}
+
+	auto FContentBrowserImGuiView::SelectItem(size_t Index) -> void
+	{
+		const auto& IO = ImGui::GetIO();
+		Browser.SelectItem(Index, IO.KeyShift, IO.KeyCtrl);
+	}
+
+	auto FContentBrowserImGuiView::QueueTreeAction(std::function<void()> Action) -> void
 	{
 		check(!DeferredTreeAction);
 		if (DeferredTreeAction) return;
 		DeferredTreeAction = std::move(Action);
 	}
 
-	auto FContentBrowserPanel::QueueContentAction(std::function<void()> Action) -> void
+	auto FContentBrowserImGuiView::QueueContentAction(std::function<void()> Action) -> void
 	{
 		check(!DeferredContentAction);
 		if (DeferredContentAction) return;
 		DeferredContentAction = std::move(Action);
 	}
 
-	auto FContentBrowserPanel::ExecuteTreeAction() -> void
+	auto FContentBrowserImGuiView::ExecuteTreeAction() -> void
 	{
 		if (!DeferredTreeAction) return;
 		auto Action = std::move(DeferredTreeAction);
@@ -158,7 +137,7 @@ namespace Durin::ContentBrowser::Private
 		Action();
 	}
 
-	auto FContentBrowserPanel::ExecuteContentAction() -> void
+	auto FContentBrowserImGuiView::ExecuteContentAction() -> void
 	{
 		if (!DeferredContentAction) return;
 		auto Action = std::move(DeferredContentAction);
@@ -166,13 +145,8 @@ namespace Durin::ContentBrowser::Private
 		Action();
 	}
 
-	auto FContentBrowserPanel::DrawBrowserContents() -> void
+	auto FContentBrowserImGuiView::DrawBrowserContents() -> void
 	{
-		if (const uint64 Revision = GetPresentationRevision(); Revision != PresentationRevision)
-		{
-			PresentationRevision = Revision;
-			RebuildItems();
-		}
 		DrawToolbar();
 
 		const float AvailableWidth = ImGui::GetContentRegionAvail().x;
@@ -180,13 +154,15 @@ namespace Durin::ContentBrowser::Private
 		const float SplitterWidth = Metrics.SplitterThickness;
 		const float ScaledMinimumTreeWidth = MonaImGui::ScaleUI(MinimumTreeWidth);
 		const float ScaledMinimumContentWidth = MonaImGui::ScaleUI(MinimumContentWidth);
-		const float TreeWidth = std::clamp(AvailableWidth * DirectoryTreeWidth, ScaledMinimumTreeWidth, std::max(ScaledMinimumTreeWidth, AvailableWidth - ScaledMinimumContentWidth));
+		const float TreeWidth = std::clamp(AvailableWidth * Browser.DirectoryTreeWidth, ScaledMinimumTreeWidth, std::max(ScaledMinimumTreeWidth, AvailableWidth - ScaledMinimumContentWidth));
 		const float ContentHeight = std::max(MonaImGui::ScaleUI(MinimumContentHeight), ImGui::GetContentRegionAvail().y);
 		if (ImGui::BeginChild("ContentBrowserTree", ImVec2(TreeWidth, ContentHeight), ImGuiChildFlags_Borders)) DrawDirectoryTree();
 		ImGui::EndChild();
 		ExecuteTreeAction();
 		ImGui::SameLine();
-		MonaImGui::DrawSplitter("ContentBrowserSplitter", MonaImGui::EUISplitterAxis::X, ContentHeight, AvailableWidth, ScaledMinimumTreeWidth, ScaledMinimumContentWidth, DirectoryTreeWidth);
+		MonaImGui::DrawSplitter("ContentBrowserSplitter", MonaImGui::EUISplitterAxis::X, ContentHeight, AvailableWidth, ScaledMinimumTreeWidth, ScaledMinimumContentWidth, Browser.DirectoryTreeWidth);
+		Browser.DirectoryTreeWidth = std::clamp(Browser.DirectoryTreeWidth,
+			FPresentationSettings::MinimumTreeRatio, FPresentationSettings::MaximumTreeRatio);
 		ImGui::SameLine();
 		if (ImGui::BeginChild("ContentBrowserItems", ImVec2(0.0f, ContentHeight), ImGuiChildFlags_Borders)) DrawContentArea();
 		ImGui::EndChild();
@@ -194,53 +170,41 @@ namespace Durin::ContentBrowser::Private
 		// have finished traversing their current frame snapshots.
 		ExecuteContentAction();
 		DrawDialogs();
-
-		FPresentationSettings NextSettings =
-			PresentationSettings;
-		NextSettings.ViewMode = static_cast<uint8>(ViewMode);
-		NextSettings.IconSize = IconSize;
-		NextSettings.bIconSizeLocked = bIconSizeLocked;
-		NextSettings.TreeWidth = DirectoryTreeWidth;
-		NextSettings.bShowHiddenFiles = Model.IsShowingHiddenFiles();
-		NextSettings.LastDirectory = Model.GetCurrentPhysicalPath().empty() ? Model.GetCurrentVirtualPath() : Model.GetCurrentPhysicalPath();
-		if (NextSettings != PresentationSettings)
-		{
-			PresentationSettings = std::move(NextSettings);
-			if (SavePresentationSettings && !SavePresentationSettings(PresentationSettings))
-				SetError("Could not save Content Browser settings.");
-		}
 	}
 
-	auto FContentBrowserPanel::DrawToolbar() -> void
+	auto FContentBrowserImGuiView::DrawToolbar() -> void
 	{
+		std::array<char, 256> SearchBuffer{};
+		const auto& Search = Browser.GetModel().GetSearch();
+		std::memcpy(SearchBuffer.data(), Search.data(), std::min(Search.size(), SearchBuffer.size() - 1));
 		auto FocusSearch = [this] {
-			if (!bFocusSearch) return;
+			if (!Browser.bFocusSearch) return;
 			ImGui::SetKeyboardFocusHere();
-			bFocusSearch = false;
+			Browser.bFocusSearch = false;
 		};
-		int32 TypeFilter = static_cast<int32>(Model.GetTypeFilter());
+		const int32 TypeFilter = static_cast<int32>(Browser.GetModel().GetTypeFilter());
 		const float ToolbarWidth = ImGui::GetContentRegionAvail().x;
 		const EToolbarLayout LayoutMode = ResolveToolbarLayout(ToolbarWidth, MonaImGui::ScaleUI(CompactToolbarWidth), MonaImGui::ScaleUI(FullToolbarWidth));
 		const bool bFullLayout = LayoutMode == EToolbarLayout::Full;
 		const bool bCompactLayout = LayoutMode != EToolbarLayout::Narrow;
 
-		ImGui::BeginDisabled(Model.GetHistoryIndex() <= 0);
-		if (DrawToolbarIconButton(Icons::ArrowLeft, "ContentBrowserBack")) NavigateHistory(-1);
+		ImGui::BeginDisabled(Browser.GetModel().GetHistoryIndex() <= 0);
+		if (DrawToolbarIconButton(Icons::ArrowLeft, "ContentBrowserBack")) Browser.NavigateHistory(-1);
 		ImGui::EndDisabled();
 		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Back");
 		ImGui::SameLine();
-		ImGui::BeginDisabled(Model.GetHistoryIndex() < 0 || static_cast<size_t>(Model.GetHistoryIndex() + 1) >= Model.GetHistory().size());
-		if (DrawToolbarIconButton(Icons::ArrowRight, "ContentBrowserForward")) NavigateHistory(1);
+		ImGui::BeginDisabled(Browser.GetModel().GetHistoryIndex() < 0 || static_cast<size_t>(Browser.GetModel().GetHistoryIndex() + 1) >= Browser.GetModel().GetHistory().size());
+		if (DrawToolbarIconButton(Icons::ArrowRight, "ContentBrowserForward")) Browser.NavigateHistory(1);
 		ImGui::EndDisabled();
 		ImGui::SameLine();
-		auto CurrentVirtual=Model.GetCurrentVirtualPath();
+		auto CurrentVirtual=Browser.GetModel().GetCurrentVirtualPath();
 		while(CurrentVirtual.size()>1 && CurrentVirtual.back()=='/') CurrentVirtual.pop_back();
 		const std::filesystem::path Parent = std::filesystem::path(CurrentVirtual).parent_path();
 		ImGui::BeginDisabled(Parent.empty() || Parent=="/");
-		if (DrawToolbarIconButton(Icons::ArrowUp, "ContentBrowserUp")) NavigateToPhysical(Parent.generic_string());
+		if (DrawToolbarIconButton(Icons::ArrowUp, "ContentBrowserUp")) Browser.NavigateToPhysical(Parent.generic_string());
 		ImGui::EndDisabled();
 		ImGui::SameLine();
-		if (DrawToolbarIconButton(Icons::Refresh, "ContentBrowserRefresh")) Refresh();
+		if (DrawToolbarIconButton(Icons::Refresh, "ContentBrowserRefresh")) Browser.Execute(EBrowserCommand::Refresh);
 		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Rescan mounted content");
 
 		auto DrawBreadcrumb = [&](float Width) {
@@ -260,7 +224,7 @@ namespace Durin::ContentBrowser::Private
 					const ImVec2 Max = ImGui::GetItemRectMax();
 					ImGui::GetWindowDrawList()->AddLine(ImVec2(Min.x, Max.y), Max, ImGui::GetColorU32(ImGuiCol_TextDisabled));
 				}
-				if (ImGui::IsItemClicked()) NavigateToPhysical(PhysicalPath);
+				if (ImGui::IsItemClicked()) Browser.NavigateToPhysical(PhysicalPath);
 				ImGui::PopID();
 			};
 			bool bFirst = true;
@@ -283,30 +247,30 @@ namespace Durin::ContentBrowser::Private
 			return Result;
 		};
 		auto DrawTypeFilter = [&](const char* Id) {
-			const auto& SelectedPath = Model.GetCategoryPath();
+			const auto& SelectedPath = Browser.GetModel().GetCategoryPath();
 			const std::string Preview = SelectedPath.empty() ? Filters[TypeFilter] : CategoryLabel(SelectedPath);
 			if (ImGui::BeginCombo(Id, Preview.c_str()))
 			{
 				for (const auto Filter : {EContentBrowserTypeFilter::All, EContentBrowserTypeFilter::Assets,
 					EContentBrowserTypeFilter::Files, EContentBrowserTypeFilter::Redirectors})
-					if (ImGui::Selectable(Filters[static_cast<size_t>(Filter)], SelectedPath.empty() && Model.GetTypeFilter() == Filter))
-					{ Model.SetTypeFilter(Filter); TypeFilter = static_cast<int>(Filter); }
+					if (ImGui::Selectable(Filters[static_cast<size_t>(Filter)], SelectedPath.empty() && Browser.GetModel().GetTypeFilter() == Filter))
+					{ Browser.SetFilter(Filter); }
 				ImGui::Separator();
 				for (const auto& Path : CaptureAssetCategoryPaths())
 					if (ImGui::Selectable(CategoryLabel(Path).c_str(), SelectedPath == Path))
-					{ Model.SetCategoryPath(Path); TypeFilter = static_cast<int>(EContentBrowserTypeFilter::Assets); }
+					{ Browser.SetFilter(EContentBrowserTypeFilter::Assets, Path); }
 				ImGui::EndCombo();
 			}
 		};
 		const float Spacing = ImGui::GetStyle().ItemSpacing.x;
 
 		auto DrawViewControls = [&]() {
-			const bool bGridView = ViewMode == EContentBrowserViewMode::Grid;
+			const bool bGridView = Browser.ViewMode == EContentBrowserViewMode::Grid;
 			const bool bToggleView = DrawToolbarIconButton(bGridView ? Icons::List : Icons::TableCells, "ContentBrowserView");
-			if (bToggleView) ViewMode = bGridView ? EContentBrowserViewMode::Details : EContentBrowserViewMode::Grid;
+			if (bToggleView) Browser.ViewMode = bGridView ? EContentBrowserViewMode::Details : EContentBrowserViewMode::Grid;
 			if (ImGui::IsItemHovered()) ImGui::SetTooltip(bGridView ? "Switch to list view" : "Switch to icon view");
 			ImGui::SameLine();
-			if (DrawToolbarIconButton(Icons::Info, "ContentBrowserDetails")) bShowSelectionDetails = !bShowSelectionDetails;
+			if (DrawToolbarIconButton(Icons::Info, "ContentBrowserDetails")) Browser.bShowSelectionDetails = !Browser.bShowSelectionDetails;
 			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle selection details");
 			ImGui::SameLine();
 			if (DrawToolbarIconButton(Icons::Gear, "ContentBrowserSettings")) ImGui::OpenPopup("ContentBrowserSettingsPopup");
@@ -320,9 +284,9 @@ namespace Durin::ContentBrowser::Private
 					DrawTypeFilter("##CompactContentTypeFilter");
 					ImGui::Separator();
 				}
-				bool bShowRedirectors = Model.IsShowingRedirectors();
+				bool bShowRedirectors = Browser.GetModel().IsShowingRedirectors();
 				if (ImGui::Checkbox("Show redirectors", &bShowRedirectors))
-					Model.SetShowRedirectors(bShowRedirectors);
+					Browser.SetShowRedirectors(bShowRedirectors);
 				ImGui::Separator();
 				if (ImGui::MenuItem("Browser Preferences..."))
 					FEditorSettingsRegistry::Get().RequestOpen("editor.content-browser");
@@ -346,7 +310,7 @@ namespace Durin::ContentBrowser::Private
 			ImGui::SameLine();
 			ImGui::SetNextItemWidth(SearchWidth);
 			FocusSearch();
-			if (ImGui::InputTextWithHint("##ContentSearch", "Search current folder...", SearchBuffer.data(), SearchBuffer.size())) RebuildItems();
+			if (ImGui::InputTextWithHint("##ContentSearch", "Search current folder...", SearchBuffer.data(), SearchBuffer.size())) Browser.SetSearch(SearchBuffer.data());
 		}
 		else if (bCompactLayout)
 		{
@@ -355,7 +319,7 @@ namespace Durin::ContentBrowser::Private
 			ImGui::SameLine();
 			ImGui::SetNextItemWidth(-FLT_MIN);
 			FocusSearch();
-			if (ImGui::InputTextWithHint("##ContentSearch", "Search current folder...", SearchBuffer.data(), SearchBuffer.size())) RebuildItems();
+			if (ImGui::InputTextWithHint("##ContentSearch", "Search current folder...", SearchBuffer.data(), SearchBuffer.size())) Browser.SetSearch(SearchBuffer.data());
 		}
 
 		if (!bCompactLayout)
@@ -365,58 +329,55 @@ namespace Durin::ContentBrowser::Private
 			ImGui::NewLine();
 			ImGui::SetNextItemWidth(-FLT_MIN);
 			FocusSearch();
-			if (ImGui::InputTextWithHint("##ContentSearchNarrow", "Search current folder...", SearchBuffer.data(), SearchBuffer.size())) RebuildItems();
+			if (ImGui::InputTextWithHint("##ContentSearchNarrow", "Search current folder...", SearchBuffer.data(), SearchBuffer.size())) Browser.SetSearch(SearchBuffer.data());
 		}
 	}
 
-	auto FContentBrowserPanel::DrawDirectoryTree() -> void
+	auto FContentBrowserImGuiView::DrawDirectoryTree() -> void
 	{
-		if (const auto Roots=Model.GetDirectorySnapshot("/"))
+		if (const auto Roots=Browser.GetModel().GetDirectorySnapshot("/"))
 			for (const auto& Root : Roots->Children)
 			{
-				auto Label=Model.PhysicalToVirtualDirectory(Root.generic_string());
+				auto Label=Browser.PhysicalToVirtualDirectory(Root.generic_string());
 				if (Label.empty()) Label=Root.generic_string();
 				if (Label.starts_with('/')) Label.erase(Label.begin());
 				if (Label.ends_with('/')) Label.pop_back();
 				DrawDirectoryNode(Root, Label, true);
 			}
-		else Model.RequestDirectoryChildrenSnapshot("/");
+		else Browser.Model.RequestDirectoryChildrenSnapshot("/");
 		if (ImGui::BeginPopupContextWindow("ContentBrowserTreeBackground", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
 		{
-			const bool bCurrentIsMountRoot = std::ranges::any_of(Model.GetMounts(), [&](const FContentBrowserModel::FMountSnapshot& Mount) {
-				return Mount.PhysicalRoot == Model.GetCurrentPhysicalPath();
-			});
-			DrawDirectoryContextMenu(Model.GetCurrentPhysicalPath(), bCurrentIsMountRoot);
+			DrawActions(Browser.BuildMenu(nullptr, Browser.GetModel().GetCurrentPhysicalPath()));
 			ImGui::EndPopup();
 		}
 	}
 
-	auto FContentBrowserPanel::DrawDirectoryNode(const std::filesystem::path& Path, std::string_view Label, bool bMountRoot) -> void
+	auto FContentBrowserImGuiView::DrawDirectoryNode(const std::filesystem::path& Path, std::string_view Label, bool bMountRoot) -> void
 	{
 		const std::string Physical = Path.lexically_normal().generic_string();
-		const auto ChildrenSnapshot = Model.GetDirectorySnapshot(Physical);
+		const auto ChildrenSnapshot = Browser.GetModel().GetDirectorySnapshot(Physical);
 		if (!ChildrenSnapshot)
-			Model.RequestDirectoryChildrenSnapshot(Physical);
+			Browser.Model.RequestDirectoryChildrenSnapshot(Physical);
 		const std::span<const std::filesystem::path> Children = ChildrenSnapshot
 			? std::span<const std::filesystem::path>(ChildrenSnapshot->Children)
 			: std::span<const std::filesystem::path>{};
 		const bool bHasChildren = !ChildrenSnapshot
-			|| std::ranges::any_of(Children, [&](const std::filesystem::path& Child) { return Model.IsShowingHiddenFiles() || !Child.filename().generic_string().starts_with('.'); });
+			|| std::ranges::any_of(Children, [&](const std::filesystem::path& Child) { return Browser.GetModel().IsShowingHiddenFiles() || !Child.filename().generic_string().starts_with('.'); });
 		ImGuiTreeNodeFlags Flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
 		if (!bHasChildren) Flags |= ImGuiTreeNodeFlags_Leaf;
-		auto CurrentVirtual=Model.GetCurrentVirtualPath();
+		auto CurrentVirtual=Browser.GetModel().GetCurrentVirtualPath();
 		while(CurrentVirtual.size()>1 && CurrentVirtual.back()=='/') CurrentVirtual.pop_back();
-		const bool Selected=Model.GetCurrentPhysicalPath()==Physical || (Model.GetCurrentPhysicalPath().empty() && CurrentVirtual==Physical);
+		const bool Selected=Browser.GetModel().GetCurrentPhysicalPath()==Physical || (Browser.GetModel().GetCurrentPhysicalPath().empty() && CurrentVirtual==Physical);
 		if (Selected) Flags |= ImGuiTreeNodeFlags_Selected;
 		if (bMountRoot) Flags |= ImGuiTreeNodeFlags_DefaultOpen;
 		const std::string NodeLabel = std::format("{} {}###{}", Selected ? Icons::FolderOpen : Icons::Folder, Label, Physical);
 		const bool bOpen = ImGui::TreeNodeEx(NodeLabel.c_str(), Flags);
 		if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
-			QueueTreeAction([this, Physical] { NavigateToPhysical(Physical); });
+			QueueTreeAction([this, Physical] { Browser.NavigateToPhysical(Physical); });
 		AcceptAssetDrop(Physical, true);
 		if (ImGui::BeginPopupContextItem())
 		{
-			DrawDirectoryContextMenu(Physical, bMountRoot);
+			DrawActions(Browser.BuildMenu(nullptr, Physical));
 			ImGui::EndPopup();
 		}
 		if (bOpen)
@@ -424,233 +385,117 @@ namespace Durin::ContentBrowser::Private
 			for (const std::filesystem::path& Child : Children)
 			{
 				const std::string Name = Child.filename().generic_string();
-				if (!Model.IsShowingHiddenFiles() && Name.starts_with('.')) continue;
+				if (!Browser.GetModel().IsShowingHiddenFiles() && Name.starts_with('.')) continue;
 				DrawDirectoryNode(Child, Name, false);
 			}
 			ImGui::TreePop();
 		}
 	}
 
-	auto FContentBrowserPanel::DrawContentArea() -> void
+	auto FContentBrowserImGuiView::DrawContentArea() -> void
 	{
-		ThumbnailReferences->BeginFrame();
+		Browser.ThumbnailReferences->BeginFrame();
 		const ImGuiIO& IO = ImGui::GetIO();
-		if (ViewMode == EContentBrowserViewMode::Grid && !bIconSizeLocked && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && IO.KeyCtrl && IO.MouseWheel != 0.0f)
-			IconSize = std::clamp(IconSize + IO.MouseWheel * MonaImGui::ScaleUI(8.0f),
+		if (Browser.ViewMode == EContentBrowserViewMode::Grid && !Browser.bIconSizeLocked && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && IO.KeyCtrl && IO.MouseWheel != 0.0f)
+			Browser.IconSize = std::clamp(Browser.IconSize + IO.MouseWheel * MonaImGui::ScaleUI(8.0f),
 				FPresentationSettings::MinimumIconSize,
 				FPresentationSettings::MaximumIconSize);
-		const bool bReserveDetails = bShowSelectionDetails && !SelectionState.Selected.empty();
+		const bool bReserveDetails = Browser.bShowSelectionDetails && !Browser.GetSelection().Selected.empty();
 		if (bReserveDetails) ImGui::BeginChild("ContentBrowserMainView", ImVec2(0.0f, -132.0f));
-		if (bResetContentScroll) ImGui::SetScrollY(0.0f);
+		if (Browser.bResetContentScroll) ImGui::SetScrollY(0.0f);
 		bContentItemHovered = false;
 		bRenameEditorHovered = false;
-		if (PendingFolder)
+		if (Browser.PendingFolder)
 		{
-			const FContentBrowserItem Item{.InternalItems = {PendingFolder->Context.GetItemData()}};
+			const FContentBrowserItem Item{.InternalItems = {Browser.PendingFolder->Context.GetItemData()}};
 			ImGui::PushID("TemporaryFolder");
 			ImGui::TextUnformatted(Icons::Folder);
 			ImGui::SameLine();
 			DrawRenameEditor(Item);
 			ImGui::PopID();
 		}
-		if (ViewMode == EContentBrowserViewMode::Grid)
+		if (Browser.ViewMode == EContentBrowserViewMode::Grid)
 			DrawGrid();
 		else
 			DrawDetails();
-		bResetContentScroll = false;
-		ThumbnailReferences->EndFrame();
+		Browser.bResetContentScroll = false;
+		Browser.ThumbnailReferences->EndFrame();
 		// Resolve outside clicks after every item has been drawn so the result does not depend on whether
 		// the clicked item appears before or after the active rename editor in ImGui's submission order.
-		if ((RenameTarget.IsValid() || PendingFolder.has_value()) && !bFocusRename && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !bRenameEditorHovered)
-			CancelRename();
-		if (Model.IsLoading())
+		if ((Browser.RenameTarget.IsValid() || Browser.PendingFolder.has_value()) && !Browser.bFocusRename && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !bRenameEditorHovered)
+			Browser.CancelRename();
+		if (Browser.GetModel().IsLoading())
 			ImGui::TextDisabled("Loading content...");
-		else if (!Model.GetEnumerationDiagnostics().empty())
-			ImGui::TextWrapped("%s", Model.GetEnumerationDiagnostics().front().Message.c_str());
-		else if (Model.GetItems().empty() && !PendingFolder)
+		else if (!Browser.GetModel().GetEnumerationDiagnostics().empty())
+			ImGui::TextWrapped("%s", Browser.GetModel().GetEnumerationDiagnostics().front().Message.c_str());
+		else if (Browser.GetModel().GetItems().empty() && !Browser.PendingFolder)
 		{
 			ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 24.0f);
-			ImGui::TextDisabled(SearchBuffer[0] ? "No matching assets or folders." : "This folder is empty.");
+			ImGui::TextDisabled(!Browser.GetModel().GetSearch().empty() ? "No matching assets or folders." : "This folder is empty.");
 		}
 		if (bReserveDetails)
 		{
 			ImGui::EndChild();
-			PrepareSelectionDetails();
 			ImGui::SeparatorText("Selection Details");
 			DrawSelectionDetails();
 		}
 		if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput)
 		{
-			if (bAllowAssetMutation && ImGui::GetIO().KeyCtrl
-				&& ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_N))
-				CreateFolder(Model.GetCurrentPhysicalPath());
-			if (ImGui::IsKeyPressed(ImGuiKey_F5)) Refresh();
-			if (ImGui::IsKeyPressed(ImGuiKey_Enter) && SelectionState.Selected.size() == 1)
-				if (auto It = std::ranges::find_if(Model.GetItems(), [&](const FContentBrowserItem& Item) { return SelectionState.Selected.contains(Item.GetItemKey()); }); It != Model.GetItems().end()) OpenItem(*It);
-			if (bAllowAssetMutation && ImGui::IsKeyPressed(ImGuiKey_F2)
-				&& SelectionState.Selected.size() == 1)
-				if (auto It = std::ranges::find_if(
-						Model.GetItems(),
-						[&](const FContentBrowserItem& Item) {
-							return SelectionState.Selected.contains(Item.GetItemKey());
-						}
-					);
-					It != Model.GetItems().end()
-					&& It->CanRename())
-					BeginRename(*It);
-			if (bAllowAssetMutation && ImGui::GetIO().KeyCtrl
-				&& ImGui::IsKeyPressed(ImGuiKey_D, false)
-				&& SelectionState.Selected.size() == 1)
-				if (auto It = std::ranges::find_if(
-						Model.GetItems(),
-						[&](const FContentBrowserItem& Item) {
-							return SelectionState.Selected.contains(Item.GetItemKey());
-						}
-					);
-					It != Model.GetItems().end()
-					&& It->CanDuplicate())
-					QueueContentAction([this, Item = *It] { DuplicateItem(Item); });
-			if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false))
-				CopyContentSelection();
-			if (bAllowAssetMutation && ImGui::GetIO().KeyCtrl
-				&& ImGui::IsKeyPressed(ImGuiKey_V, false)
-				&& HasContentClipboard())
-				QueueContentAction([this] { PasteContent(); });
-			if (bAllowAssetMutation && ImGui::IsKeyPressed(ImGuiKey_Delete)
-				&& !SelectionState.Selected.empty()) RequestDeleteSelection();
-		}
-	}
-
-	auto FContentBrowserPanel::PrepareSelectionDetails() -> void
-	{
-		SelectionDetails = CaptureSelectionDetails(MakeExtensionContext());
-	}
-
-	auto FContentBrowserPanel::DrawSelectionDetails() -> void
-	{
-		auto It = std::ranges::find_if(Model.GetItems(), [&](const FContentBrowserItem& Item) { return SelectionState.Selected.contains(Item.GetItemKey()); });
-		if (It == Model.GetItems().end()) return;
-		const FContentBrowserItem& Item = *It;
-		if (ImGui::BeginTable("ContentBrowserSelectionDetails", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg))
-		{
-			ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthFixed, 92.0f);
-			ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-			auto Row = [](const char* Label, std::string_view Value) {
-				ImGui::TableNextRow();
-				ImGui::TableNextColumn();
-				ImGui::TextDisabled("%s", Label);
-				ImGui::TableNextColumn();
-				const std::string DisplayValue(Value);
-				ImGui::TextUnformatted(DisplayValue.c_str());
-				if (ImGui::IsItemHovered() && ImGui::CalcTextSize(DisplayValue.c_str()).x > ImGui::GetContentRegionAvail().x)
-					ImGui::SetTooltip("%s", DisplayValue.c_str());
+			const auto& IO = ImGui::GetIO();
+			auto Shortcut = [this](EBrowserCommand Command) {
+				if (!DeferredContentAction)
+					QueueContentAction([this, Command] { Browser.Execute(Command); });
 			};
-			if (SelectionState.Selected.size() > 1)
-				Row("Selected", std::format("{} items", SelectionState.Selected.size()));
-			else
-			{
-				Row("Type", ContentBrowserItemView::TypeLabel(Item));
-				Row("Virtual", Item.GetVirtualPath().empty() ? "-" : Item.GetVirtualPath());
-				Row("Physical", ItemAttributes::PhysicalPath(Item));
-				if ((Item.IsAsset() && !Item.IsRedirector())
-					|| Item.IsRedirector())
-				{
-					const FPackagePath& Path = ItemAttributes::PackagePath(Item);
-					if (Path.IsValid())
-					{
-						if (const FPackageCatalogEntry Data =
-							FindPackageExact(Path))
-						{
-							Row("Hard dependencies", std::format("{}", Data->Dependencies.size()));
-							Row("Soft dependencies", std::format("{}", Data->SoftDependencies.size()));
-							const FAssetReferenceIndex ReferenceIndex =
-								CaptureAssetReferenceIndex();
-							size_t HardReferencers = 0;
-							size_t SoftReferencers = 0;
-							size_t RedirectReferencers = 0;
-							for (const FAssetPackageReferenceEdge& Edge :
-								 ReferenceIndex.FindReferencers(Path))
-								switch (Edge.Kind)
-								{
-								case EAssetReferenceKind::HardObject:
-									++HardReferencers; break;
-								case EAssetReferenceKind::SoftObject:
-									++SoftReferencers; break;
-								case EAssetReferenceKind::Redirect:
-									++RedirectReferencers; break;
-								}
-							Row("Hard refs", std::format("{}", HardReferencers));
-							Row("Soft refs", std::format("{}", SoftReferencers));
-							Row("Redirect refs", std::format("{}", RedirectReferencers));
-							Row("Reference index", ReferenceIndex.IsComplete()
-								? "Complete"
-								: std::format(
-									"Incomplete ({} error{})",
-									ReferenceIndex.GetErrors().size(),
-									ReferenceIndex.GetErrors().size() == 1 ? "" : "s"));
-							if (Item.IsRedirector())
-							{
-								Row("Destination", ItemAttributes::RedirectDestination(Item).ToString());
-								FSoftObjectPath ObjectPath;
-								FSoftObjectPath::TryCreate(Item.GetVirtualPath(), ObjectPath);
-								const FObjectPathResolveResult Resolution =
-									ResolveAssetObjectPathForOperation(ObjectPath);
-								Row("State", ResolveStateLabel(Resolution.State));
-								Row("Final", Resolution.FinalPath.IsValid()
-									? Resolution.FinalPath.ToString()
-									: "-");
-								Row("Chain", std::format("{}", Resolution.RedirectChain.size()));
-							}
-						}
-					}
-				}
-			}
-			for (const auto& Detail : SelectionDetails) Row(Detail.Label.c_str(), Detail.Value);
-			ImGui::EndTable();
+			if (IO.KeyCtrl && IO.KeyShift && ImGui::IsKeyPressed(ImGuiKey_N, false)) Shortcut(EBrowserCommand::NewFolder);
+			else if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) Shortcut(EBrowserCommand::Refresh);
+			else if (ImGui::IsKeyPressed(ImGuiKey_Enter, false)) Shortcut(EBrowserCommand::Open);
+			else if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) Shortcut(EBrowserCommand::Rename);
+			else if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false)) Shortcut(EBrowserCommand::Duplicate);
+			else if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false)) Shortcut(EBrowserCommand::Copy);
+			else if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false)) Shortcut(EBrowserCommand::Paste);
+			else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) Shortcut(EBrowserCommand::Delete);
 		}
 	}
 
-	auto FContentBrowserPanel::TakeRevealIndex() -> std::optional<int32>
+	auto FContentBrowserImGuiView::DrawSelectionDetails() -> void
 	{
-		if (!PendingReveal.IsValid() || Model.IsLoading()) return {};
-		const auto Key = std::exchange(PendingReveal, FContentBrowserItemKey{});
-		if (!SelectionState.Selected.contains(Key)) return {};
-		const auto& Items = Model.GetItems();
-		const auto It = std::ranges::find_if(Items, [&](const auto& Item) { return Item.GetItemKey() == Key; });
-		if (It == Items.end()) return {};
-		return static_cast<int32>(std::distance(Items.begin(), It));
+		const auto Rows = Browser.SelectionDetails();
+		if (Rows.empty() || !ImGui::BeginTable("ContentBrowserSelectionDetails", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg)) return;
+		ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthFixed, 92.0f);
+		ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+		for (const auto& Row : Rows)
+		{
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn();
+			ImGui::TextDisabled("%s", Row.Label.c_str());
+			ImGui::TableNextColumn();
+			ImGui::TextUnformatted(Row.Value.c_str());
+			if (ImGui::IsItemHovered() && ImGui::CalcTextSize(Row.Value.c_str()).x > ImGui::GetContentRegionAvail().x)
+				ImGui::SetTooltip("%s", Row.Value.c_str());
+		}
+		ImGui::EndTable();
 	}
 
-	auto FContentBrowserPanel::DrawGrid() -> void
+	auto FContentBrowserImGuiView::DrawGrid() -> void
 	{
 		const FGridMetrics Metrics =
-			FGridMetrics::FromPreviewExtent(IconSize);
+			FGridMetrics::FromPreviewExtent(Browser.IconSize);
 		const float LayoutSentinelHeight = 1.0f;
 		const int32 Columns = std::max(
 			1,
 			static_cast<int32>(ImGui::GetContentRegionAvail().x / Metrics.CellWidth));
-		const int32 RowCount = static_cast<int32>((Model.GetItems().size() + static_cast<size_t>(Columns) - 1) / static_cast<size_t>(Columns));
-		if (bResetContentScroll)
+		const int32 RowCount = static_cast<int32>((Browser.GetModel().GetItems().size() + static_cast<size_t>(Columns) - 1) / static_cast<size_t>(Columns));
+		if (Browser.bResetContentScroll)
 			ImGui::SetNextWindowScroll(ImVec2(0.0f, 0.0f));
 		if (!ImGui::BeginTable("ContentBrowserGrid", Columns, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_ScrollY)) return;
 
 		ImGuiListClipper Clipper;
 		Clipper.Begin(RowCount, Metrics.RowHeight);
-		const auto Reveal = TakeRevealIndex();
+		const auto Reveal = Browser.TakeRevealIndex();
 		if (Reveal) Clipper.IncludeItemByIndex(*Reveal / Columns);
 		while (Clipper.Step())
 		{
-			const int32 PrefetchStart = std::max(0, Clipper.DisplayStart - 2);
-			const int32 PrefetchEnd = std::min(RowCount, Clipper.DisplayEnd + 2);
-			for (int32 Row = PrefetchStart; Row < PrefetchEnd; ++Row)
-				for (int32 Column = 0; Column < Columns; ++Column)
-				{
-					const size_t Index = static_cast<size_t>(Row) * Columns + Column;
-					if (Index >= Model.GetItems().size()) break;
-					const FContentBrowserItem& Item = Model.GetItems()[Index];
-					ThumbnailReferences->Request(Item, Row >= Clipper.DisplayStart && Row < Clipper.DisplayEnd
-						? EAssetThumbnailPriority::Visible : EAssetThumbnailPriority::Prefetch);
-				}
+			Browser.ThumbnailReferences->RequestRows(Browser.GetModel().GetItems(), Columns, Clipper.DisplayStart, Clipper.DisplayEnd);
 
 			for (int32 Row = Clipper.DisplayStart; Row < Clipper.DisplayEnd; ++Row)
 			{
@@ -658,14 +503,14 @@ namespace Durin::ContentBrowser::Private
 				for (int32 Column = 0; Column < Columns; ++Column)
 				{
 					const size_t Index = static_cast<size_t>(Row) * Columns + Column;
-					if (Index >= Model.GetItems().size()) break;
-					const FContentBrowserItem& Item = Model.GetItems()[Index];
+					if (Index >= Browser.GetModel().GetItems().size()) break;
+					const FContentBrowserItem& Item = Browser.GetModel().GetItems()[Index];
 					ImGui::TableSetColumnIndex(Column);
 					ImGui::PushID(static_cast<int>(Item.GetItemKey().GetHash()));
 					const ImVec2 TileSize(
 						ImGui::GetContentRegionAvail().x,
 						Metrics.TileHeight);
-					const bool bSelected = SelectionState.Selected.contains(Item.GetItemKey());
+					const bool bSelected = Browser.GetSelection().Selected.contains(Item.GetItemKey());
 					const ImVec2 TileStart = ImGui::GetCursorScreenPos();
 					const ImVec2 PreviewMin = Metrics.PreviewMin(TileStart, TileSize);
 					const ImVec2 PreviewMax = Metrics.PreviewMax(TileStart, TileSize);
@@ -681,15 +526,14 @@ namespace Durin::ContentBrowser::Private
 					if (bHovered && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && DragDelta.x == 0 && DragDelta.y == 0
 						&& !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift) SelectItem(Index);
 					if (bHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-						QueueContentAction([this, Item] { OpenItem(Item); });
+						QueueContentAction([this, Item] { Browser.Execute(EBrowserCommand::Open, &Item); });
 					BeginAssetDragDrop(Item);
 					if (Item.IsFolder()) AcceptAssetDrop(Item.GetVirtualPath());
 					if (bHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
 					{
 						if (!bSelected)
 						{
-							SelectionState.Selected.clear();
-							SelectionState.Selected.insert(Item.GetItemKey());
+							Browser.SelectItem(Index, false, false);
 						}
 						ImGui::OpenPopup("ItemContext");
 					}
@@ -715,7 +559,7 @@ namespace Durin::ContentBrowser::Private
 								MonaImGui::ScaleUI(1.0f));
 					}
 
-					const auto Thumbnail = ThumbnailReferences->Find(Item.GetItemKey());
+					const auto Thumbnail = Browser.ThumbnailReferences->Find(Item.GetItemKey());
 					const ContentBrowserItemView::EThumbnailPresentation ThumbnailPresentation =
 						ContentBrowserItemView::ResolveThumbnailPresentation(Thumbnail);
 					const bool bDrewThumbnail = ContentBrowserItemView::DrawThumbnail(
@@ -733,7 +577,7 @@ namespace Durin::ContentBrowser::Private
 							PreviewMin,
 							PreviewMax);
 
-					if (RenameTarget == Item.GetItemKey())
+					if (Browser.RenameTarget == Item.GetItemKey())
 					{
 						ImGui::SetCursorScreenPos(NameMin);
 						ImGui::SetNextItemWidth(
@@ -743,7 +587,7 @@ namespace Durin::ContentBrowser::Private
 					else
 						ContentBrowserItemView::DrawLabel(
 							Item, Metrics, NameMin, NameMax);
-					if (bHovered && RenameTarget != Item.GetItemKey() && !ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+					if (bHovered && Browser.RenameTarget != Item.GetItemKey() && !ImGui::IsMouseDragging(ImGuiMouseButton_Left))
 					{
 						ImGui::BeginTooltip();
 						ImGui::TextUnformatted(Item.GetItemName().c_str());
@@ -785,7 +629,7 @@ namespace Durin::ContentBrowser::Private
 					}
 					if (ImGui::BeginPopup("ItemContext"))
 					{
-						DrawItemContextMenu(Item);
+						DrawActions(Browser.BuildMenu(&Item));
 						ImGui::EndPopup();
 					}
 					ImGui::SetCursorScreenPos(CursorAfterTile);
@@ -800,11 +644,11 @@ namespace Durin::ContentBrowser::Private
 		ImGui::EndTable();
 	}
 
-	auto FContentBrowserPanel::DrawDetails() -> void
+	auto FContentBrowserImGuiView::DrawDetails() -> void
 	{
 		const ImVec2 CellPadding(MonaImGui::ScaleUI(10.0f), ImGui::GetStyle().CellPadding.y);
 		ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, CellPadding);
-		if (bResetContentScroll)
+		if (Browser.bResetContentScroll)
 			ImGui::SetNextWindowScroll(ImVec2(0.0f, 0.0f));
 		if (!ImGui::BeginTable("ContentBrowserDetails", 4, DetailsTableFlags))
 		{
@@ -819,50 +663,49 @@ namespace Durin::ContentBrowser::Private
 		ImGui::TableHeadersRow();
 		if (ImGuiTableSortSpecs* Specs = ImGui::TableGetSortSpecs(); Specs && Specs->SpecsDirty && Specs->SpecsCount > 0)
 		{
-			Model.SetSort(
+			Browser.SetSort(
 				static_cast<EContentBrowserSortColumn>(Specs->Specs[0].ColumnUserID),
 				Specs->Specs[0].SortDirection != ImGuiSortDirection_Descending);
 			Specs->SpecsDirty = false;
 		}
 		ImGuiListClipper Clipper;
-		Clipper.Begin(static_cast<int32>(Model.GetItems().size()));
-		const auto Reveal = TakeRevealIndex();
+		Clipper.Begin(static_cast<int32>(Browser.GetModel().GetItems().size()));
+		const auto Reveal = Browser.TakeRevealIndex();
 		if (Reveal) Clipper.IncludeItemByIndex(*Reveal);
 		while (Clipper.Step())
 		{
 			for (int32 Index = Clipper.DisplayStart; Index < Clipper.DisplayEnd; ++Index)
 			{
-				const FContentBrowserItem& Item = Model.GetItems()[static_cast<size_t>(Index)];
+				const FContentBrowserItem& Item = Browser.GetModel().GetItems()[static_cast<size_t>(Index)];
 				ImGui::PushID(static_cast<int>(Item.GetItemKey().GetHash()));
 				ImGui::TableNextRow();
 				ImGui::TableNextColumn();
-				if (RenameTarget == Item.GetItemKey())
+				if (Browser.RenameTarget == Item.GetItemKey())
 					DrawRenameEditor(Item);
 				else
 				{
 					const std::string Label = std::format(
 						"{} {}", ContentBrowserItemView::Icon(Item), Item.GetItemName());
-					ImGui::Selectable(Label.c_str(), SelectionState.Selected.contains(Item.GetItemKey()), ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick);
+					ImGui::Selectable(Label.c_str(), Browser.GetSelection().Selected.contains(Item.GetItemKey()), ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick);
 					if (Reveal && Index == *Reveal) ImGui::SetScrollHereY();
 					bContentItemHovered |= ImGui::IsItemHovered();
-					if (ImGui::IsItemClicked() && (!SelectionState.Selected.contains(Item.GetItemKey())
+					if (ImGui::IsItemClicked() && (!Browser.GetSelection().Selected.contains(Item.GetItemKey())
 						|| ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyShift)) SelectItem(static_cast<size_t>(Index));
 					const ImVec2 DragDelta = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
 					if (ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && DragDelta.x == 0 && DragDelta.y == 0
 						&& !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift) SelectItem(static_cast<size_t>(Index));
 					if (ImGui::IsItemHovered()
 						&& ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-						QueueContentAction([this, Item] { OpenItem(Item); });
+						QueueContentAction([this, Item] { Browser.Execute(EBrowserCommand::Open, &Item); });
 					BeginAssetDragDrop(Item);
 					if (Item.IsFolder()) AcceptAssetDrop(Item.GetVirtualPath());
 					if (ImGui::BeginPopupContextItem("ItemContext"))
 					{
-						if (!SelectionState.Selected.contains(Item.GetItemKey()))
+						if (!Browser.GetSelection().Selected.contains(Item.GetItemKey()))
 						{
-							SelectionState.Selected.clear();
-							SelectionState.Selected.insert(Item.GetItemKey());
+							Browser.SelectItem(Index, false, false);
 						}
-						DrawItemContextMenu(Item);
+						DrawActions(Browser.BuildMenu(&Item));
 						ImGui::EndPopup();
 					}
 				}
@@ -882,278 +725,33 @@ namespace Durin::ContentBrowser::Private
 		ImGui::PopStyleVar();
 	}
 
-	auto FContentBrowserPanel::DrawItemContextMenu(const FContentBrowserItem& Item) -> void
+	auto FContentBrowserImGuiView::DrawActions(std::vector<FBrowserAction> Actions) -> void
 	{
-		DrawExtensionMenu(EExtensionCategory::ContextMenu, MakeExtensionContext(&Item));
-		if (ImGui::MenuItem(Item.IsFolder() ? "Open Folder" : Item.IsRedirector() ? "Open Destination" :
-																																			  "Open",
-							nullptr, false, Item.IsFolder() || Item.CanEdit()))
-			QueueContentAction([this, Item] { OpenItem(Item); });
-		const auto SaveFlags = EContentBrowserItemSaveFlags::SaveOnlyIfDirty | EContentBrowserItemSaveFlags::SaveOnlyIfLoaded;
-		const bool CanSave = Item.CanSave(SaveFlags), CanResave = Item.CanSave(EContentBrowserItemSaveFlags::None);
-		if (CanSave || CanResave || ItemAttributes::PackagePath(Item).IsValid())
+		auto Draw = [&](FBrowserAction& Action) {
+			ImGui::PushID(static_cast<int>(&Action - Actions.data()));
+			if (ImGui::MenuItem(Action.Label.c_str(), Action.Shortcut.c_str(), false, Action.Enabled))
+				QueueContentAction(std::move(Action.Run));
+			ImGui::PopID();
+		};
+		std::set<std::string> Groups;
+		for (auto& Action : Actions)
 		{
-			auto* Loaded = ItemAttributes::PackagePath(Item).IsValid() ? FindResidentPackage(ItemAttributes::PackagePath(Item)) : nullptr;
-			ImGui::BeginDisabled(!bAllowAssetMutation);
-			if (ImGui::MenuItem(ItemAttributes::PackagePath(Item).IsValid() ? "Save Package" : "Save", nullptr, false, CanSave)) QueueContentAction([this, Item] { SaveItem(Item); });
-			if (ImGui::MenuItem(Loaded && Loaded->IsCanonicalResaveRecommended() ? "Resave Package (recommended)" : "Resave", nullptr, false, CanResave)) QueueContentAction([this, Item] { ResaveItems({Item}); });
-			if (SelectionState.Selected.size() > 1 && ImGui::MenuItem("Resave Selected"))
+			if (Action.Group.empty()) Draw(Action);
+			else if (Groups.insert(Action.Group).second && ImGui::BeginMenu(Action.Group.c_str()))
 			{
-				std::vector<FContentBrowserItem> Items;
-				for (const auto& Selected : Model.GetItems())
-					if (SelectionState.Selected.contains(Selected.GetItemKey()) && Selected.CanSave(EContentBrowserItemSaveFlags::None)) Items.push_back(Selected);
-				QueueContentAction([this, Items = std::move(Items)]() mutable { ResaveItems(std::move(Items)); });
-			}
-			ImGui::EndDisabled();
-			ImGui::Separator();
-		}
-		if ((Item.IsAsset() && !Item.IsRedirector()))
-		{
-			const auto Availability = HostContext.QueryReimport
-				? HostContext.QueryReimport(ItemAttributes::String(Item, ContentBrowserItemAttributes::Class))
-				: FReimportAvailability{};
-			if (Availability.bCanReimport || Availability.bCanReimportFromFile)
-			{
-				if (Availability.bCanReimport)
-				{
-					ImGui::BeginDisabled(!bAllowAssetMutation);
-					if (ImGui::MenuItem("Reimport (source unverified)"))
-						QueueContentAction([this, Path = Item.GetVirtualPath()] {
-							if (HostContext.Reimport)
-								HostContext.Reimport(false, Path, [this](std::string Message) {
-										SetError(std::move(Message));
-									});
-						});
-					ImGui::EndDisabled();
-				}
-				if (Availability.bCanReimportFromFile)
-				{
-					ImGui::BeginDisabled(!bAllowAssetMutation);
-					if (ImGui::MenuItem("Reimport From File..."))
-						QueueContentAction([this, Path = Item.GetVirtualPath()] {
-							if (HostContext.Reimport)
-								HostContext.Reimport(true, Path, [this](std::string Message) {
-									SetError(std::move(Message));
-								});
-						});
-					ImGui::EndDisabled();
-				}
-			}
-			ImGui::Separator();
-		}
-		if (Item.IsFolder())
-		{
-			if (ImGui::BeginMenu("Create"))
-			{
-				DrawCreateMenu(ItemAttributes::PhysicalPath(Item), Item.GetVirtualPath());
+				for (auto& Child : Actions) if (Child.Group == Action.Group) Draw(Child);
 				ImGui::EndMenu();
 			}
-			if (ImGui::BeginMenu("Import"))
-			{
-				DrawImportMenu(ItemAttributes::PhysicalPath(Item), Item.GetVirtualPath());
-				ImGui::EndMenu();
-			}
-			ImGui::Separator();
 		}
-		if ((Item.IsAsset() && !Item.IsRedirector())
-			|| Item.IsRedirector())
-		{
-			const FPackagePath& Path = ItemAttributes::PackagePath(Item);
-			if (Path.IsValid())
-			{
-				std::vector<FPackagePath> Referencers;
-				for (const FAssetPackageReferenceEdge& Edge :
-					 CaptureAssetReferenceIndex().FindReferencers(Path))
-					if (!std::ranges::contains(Referencers, Edge.SourcePackage))
-						Referencers.push_back(Edge.SourcePackage);
-				std::ranges::sort(
-					Referencers,
-					[](const FPackagePath& A, const FPackagePath& B) {
-						return A.GetView() < B.GetView();
-					});
-				if (ImGui::BeginMenu("Reveal Referencer", !Referencers.empty()))
-				{
-					for (const FPackagePath& Referencer : Referencers)
-						if (ImGui::MenuItem(Referencer.ToString().c_str()))
-							QueueContentAction(
-								[this, Referencer] {
-									RevealAsset(Referencer.ToString());
-								});
-					ImGui::EndMenu();
-				}
-			}
-		}
-		if (Item.IsRedirector())
-		{
-			if (ImGui::MenuItem("Reveal Destination"))
-				QueueContentAction([this, Destination = ItemAttributes::RedirectDestination(Item)] {
-					RevealAsset(Destination.ToString());
-				});
-			ImGui::BeginDisabled(!bAllowAssetMutation);
-			if (ImGui::MenuItem(
-				SelectionState.Selected.size() > 1
-					? "Fix Up Selected Redirectors"
-					: "Fix Up Redirector"))
-				QueueContentAction([this, Item] { FixUpRedirector(Item); });
-			ImGui::EndDisabled();
-			ImGui::Separator();
-		}
-		ImGui::BeginDisabled(!bAllowAssetMutation);
-		if (ImGui::MenuItem(
-				"Duplicate", "Ctrl+D", false,
-				SelectionState.Selected.size() == 1 && Item.CanDuplicate()
-			))
-			QueueContentAction([this, Item] { DuplicateItem(Item); });
-		ImGui::EndDisabled();
-		if (ImGui::MenuItem(
-				"Copy", "Ctrl+C", false,
-				!SelectionState.Selected.empty() && !Item.InternalItems.empty()
-			))
-			CopyContentSelection();
-		ImGui::BeginDisabled(!bAllowAssetMutation);
-		if (ImGui::MenuItem(
-			Item.IsFolder()
-				? "Paste Into Folder"
-				: "Paste",
-			"Ctrl+V", false, HasContentClipboard()))
-			QueueContentAction([this, Item] {
-				PasteContent(Item.IsFolder()
-					? std::string_view(Item.GetVirtualPath())
-					: std::string_view{});
-			});
-		if (ImGui::MenuItem(
-				"Rename", "F2", false,
-				SelectionState.Selected.size() == 1 && Item.CanRename()
-			))
-			BeginRename(Item);
-		if (ImGui::MenuItem("Delete", "Delete", false, CanDeleteSelection())) RequestDeleteSelection();
-		ImGui::EndDisabled();
-		ImGui::Separator();
-		if (ImGui::BeginMenu("Copy Details"))
-		{
-			if (ImGui::MenuItem("Name")) CopyToClipboard(Item.GetItemName());
-			if (!Item.GetVirtualPath().empty() && ImGui::MenuItem("Virtual Path"))
-				CopyToClipboard(ItemAttributes::PackagePath(Item).IsValid() ? ItemAttributes::PackagePath(Item).ToString() : Item.GetVirtualPath());
-			if (ItemAttributes::PackagePath(Item).IsValid() && ImGui::MenuItem("Object Path")) CopyToClipboard(Item.GetVirtualPath());
-			if (ImGui::MenuItem("Physical Path")) CopyToClipboard(ItemAttributes::PhysicalPath(Item));
-			ImGui::EndMenu();
-		}
-		if (ImGui::MenuItem("Show in Explorer")) ShowInExplorer(ItemAttributes::PhysicalPath(Item));
 	}
 
-	auto FContentBrowserPanel::MakeExtensionContext(const FContentBrowserItem* PrimaryItem,
-		std::string_view TargetPhysicalDirectory, std::string_view TargetVirtualDirectory) const
-		-> FExtensionContext
-	{
-		auto Context = BuildExtensionContext(ContentBrowserQuery::CopySelection(Model.GetItems(), SelectionState.Selected), SelectionState.Selected,
-			Model.GetCurrentPhysicalPath(), Model.GetCurrentVirtualPath(), PrimaryItem,
-			TargetPhysicalDirectory, TargetVirtualDirectory);
-		Context.CatalogRevision = GetAssetCatalogRevision();
-		return Context;
-	}
-
-	auto FContentBrowserPanel::DrawExtensionMenu(EExtensionCategory Category,
-		const FExtensionContext& Context) -> void
-	{
-		PresentExtensionMenu(Category, Context, bAllowAssetMutation,
-			[](const FExtensionDescriptor& Extension, bool bEnabled) {
-				ImGui::PushID(Extension.Id.c_str());
-				const bool bClicked = ImGui::MenuItem(Extension.Label.c_str(), nullptr, false, bEnabled);
-				ImGui::PopID();
-				return bClicked;
-			},
-			[this](const FExtensionDescriptor& Extension, const FExtensionContext& Context) {
-				// Keep only identity and owned context in the queue, not unloadable provider callbacks.
-				QueueContentAction([this, Id = Extension.Id, Serial = Extension.RegistrationSerial, Category = Extension.Category, Context] {
-					if (AdmissionState != EAdmissionState::Accepting) return;
-					const auto Entries = CaptureExtensions(Category);
-					const auto Entry = std::ranges::find(Entries, Id, &FExtensionDescriptor::Id);
-					if (Entry == Entries.end() || Entry->RegistrationSerial != Serial) return;
-					const std::weak_ptr<void> Lifetime = ExtensionLifetime;
-					InvokeExtension(*Entry, {
-						.Context = Context,
-						.bAllowAssetMutation = bAllowAssetMutation,
-						.RevealAsset = [this, Lifetime](std::string_view Path) { return !Lifetime.expired() && RevealAsset(Path); },
-						.RevealDirectory = [this, Lifetime](std::string_view Path) { return !Lifetime.expired() && RevealDirectory(Path); },
-						.OpenAsset = [this, Lifetime](std::string_view Path, std::string_view Class) {
-							return !Lifetime.expired() && HostContext.OpenAsset && HostContext.OpenAsset(std::string(Path), std::string(Class));
-						},
-						.ReportError = [this, Lifetime](std::string Message) { if (!Lifetime.expired()) SetError(std::move(Message)); },
-						.Host = {.Lifetime = Lifetime, .bHasLifetime = true, .AssetEditors = HostContext.AssetEditors},
-					});
-				});
-			});
-	}
-
-	auto FContentBrowserPanel::DrawCreateMenu(std::string_view PhysicalDirectory, std::string_view VirtualDirectory) -> void
-	{
-		ImGui::BeginDisabled(!bAllowAssetMutation);
-		if (ImGui::MenuItem("New Folder", "Ctrl+Shift+N"))
-			QueueContentAction([this, Directory = std::string(PhysicalDirectory)] { CreateFolder(Directory); });
-		ImGui::EndDisabled();
-		ImGui::SeparatorText("Assets");
-		DrawExtensionMenu(EExtensionCategory::Create, MakeExtensionContext(nullptr, PhysicalDirectory, VirtualDirectory));
-	}
-
-	auto FContentBrowserPanel::DrawImportMenu(std::string_view PhysicalDirectory, std::string_view VirtualDirectory) -> void
-	{
-		DrawExtensionMenu(EExtensionCategory::Import, MakeExtensionContext(nullptr, PhysicalDirectory, VirtualDirectory));
-	}
-
-	auto FContentBrowserPanel::DrawDirectoryContextMenu(std::string_view PhysicalDirectory, bool bMountRoot) -> void
-	{
-		const std::string VirtualDirectory = PhysicalToVirtualDirectory(PhysicalDirectory);
-		DrawExtensionMenu(EExtensionCategory::ContextMenu,
-			MakeExtensionContext(nullptr, PhysicalDirectory, VirtualDirectory));
-		const bool bIsCurrent = NormalizePath(PhysicalDirectory) == Model.GetCurrentPhysicalPath();
-		if (ImGui::MenuItem("Open Folder", nullptr, false, !bIsCurrent))
-			QueueTreeAction([this, Directory = std::string(PhysicalDirectory)] {
-				NavigateToPhysical(Directory);
-			});
-		if (ImGui::BeginMenu("Create", !VirtualDirectory.empty()))
-		{
-			DrawCreateMenu(PhysicalDirectory, VirtualDirectory);
-			ImGui::EndMenu();
-		}
-		if (ImGui::BeginMenu("Import", !VirtualDirectory.empty()))
-		{
-			DrawImportMenu(PhysicalDirectory, VirtualDirectory);
-			ImGui::EndMenu();
-		}
-		ImGui::Separator();
-		ImGui::BeginDisabled(!bAllowAssetMutation);
-		ImGui::BeginDisabled(bMountRoot);
-		if (ImGui::MenuItem("Rename", "F2"))
-			QueueTreeAction([this, Directory = std::string(PhysicalDirectory)] {
-				FocusFolderInParent(Directory, false);
-			});
-		if (ImGui::MenuItem("Delete", "Delete", false, !SelectionState.Selected.empty() && GetDataSubsystem()))
-			QueueTreeAction([this, Directory = std::string(PhysicalDirectory)] {
-				FocusFolderInParent(Directory, true);
-			});
-		ImGui::EndDisabled();
-		ImGui::EndDisabled();
-		ImGui::Separator();
-		if (!VirtualDirectory.empty() && ImGui::MenuItem("Copy Virtual Path")) CopyToClipboard(VirtualDirectory);
-		ImGui::BeginDisabled(!bAllowAssetMutation);
-		if (!VirtualDirectory.empty() && ImGui::MenuItem("Fix Up Redirectors in Folder"))
-			QueueContentAction([this, VirtualDirectory] {
-				FixUpFolder(VirtualDirectory);
-			});
-		ImGui::EndDisabled();
-		if (ImGui::MenuItem("Copy Physical Path")) CopyToClipboard(PhysicalDirectory);
-		if (ImGui::MenuItem("Show in Explorer")) ShowInExplorer(PhysicalDirectory);
-		if (ImGui::MenuItem("Refresh", "F5"))
-			QueueTreeAction([this] { Refresh(); });
-	}
-
-	auto FContentBrowserPanel::BeginAssetDragDrop(const FContentBrowserItem& Item) -> void
+	auto FContentBrowserImGuiView::BeginAssetDragDrop(const FContentBrowserItem& Item) -> void
 	{
 		if (Item.IsRedirector() || !ImGui::BeginDragDropSource()) return;
 		std::vector<FContentBrowserItem> Items;
-		if (SelectionState.Selected.contains(Item.GetItemKey()))
-			for (const auto& Selected : Model.GetItems())
-				if (SelectionState.Selected.contains(Selected.GetItemKey())) Items.push_back(Selected);
+		if (Browser.GetSelection().Selected.contains(Item.GetItemKey()))
+			for (const auto& Selected : Browser.GetModel().GetItems())
+				if (Browser.GetSelection().Selected.contains(Selected.GetItemKey())) Items.push_back(Selected);
 		if (Items.empty()) Items.push_back(Item);
 		const auto* ActivePayload = ImGui::GetDragDropPayload();
 		const bool Starting = !DragSnapshot || !ActivePayload || ActivePayload->DataFrameCount == -1;
@@ -1170,29 +768,18 @@ namespace Durin::ContentBrowser::Private
 				BrowserDragParent = ActivePayload->SourceParentId;
 			}
 		}
+		if (Starting && Mona::FMonaApplication::IsInitialized())
+			if (auto Operation = DragSnapshot->MakeAssetOperation([Source = std::weak_ptr(DragSnapshot)] { return !Source.expired(); }))
+				Mona::FMonaApplication::Get().OfferExternalDrag(std::move(Operation));
 		const auto ResourcePath = ItemAttributes::String(Item, ContentBrowserItemAttributes::AssetPath);
 		if (Items.size() != 1 || (!Items.front().IsAsset() || Items.front().IsRedirector()) || ResourcePath.empty())
 		{
-			if (Starting && Items.size() > 1 && Mona::FMonaApplication::IsInitialized())
-			{
-				std::vector<FTopLevelAssetPath> Paths;
-				for (const auto& Asset : GetDraggedAssets(DragSnapshot->Serial)) Paths.push_back(Asset.AssetPath);
-				if (!Paths.empty())
-					Mona::FMonaApplication::Get().OfferExternalDrag(std::make_shared<FAssetCollectionDragDropOp>(
-						std::move(Paths), [Source = std::weak_ptr(DragSnapshot)] { return !Source.expired(); }));
-			}
 			ImGui::SetDragDropPayload(ContentItemsDragPayloadType, &DragSnapshot->Serial, sizeof(uint64), ImGuiCond_Once);
 			ImGui::Text("%zu content items", DragSnapshot->Items.size());
 			ImGui::EndDragDropSource();
 			return;
 		}
 
-		FTopLevelAssetPath Path;
-		if (Starting && Mona::FMonaApplication::IsInitialized() && FTopLevelAssetPath::TryCreate(ResourcePath, Path))
-		{
-			Mona::FMonaApplication::Get().OfferExternalDrag(std::make_shared<FAssetDragDropOp>(std::move(Path),
-				[Source = std::weak_ptr(DragSnapshot)] { return !Source.expired(); }));
-		}
 		FAssetDragDropPayload Payload;
 		std::memcpy(Payload.AssetPath.data(), ResourcePath.data(), std::min(ResourcePath.size(), Payload.AssetPath.size() - 1));
 		const auto ClassName = ItemAttributes::String(Item, ContentBrowserItemAttributes::Class);
@@ -1207,24 +794,24 @@ namespace Durin::ContentBrowser::Private
 		ImGui::EndDragDropSource();
 	}
 
-	auto FContentBrowserPanel::AcceptAssetDrop(std::string_view DestinationDirectory, bool bPhysicalDirectory) -> void
+	auto FContentBrowserImGuiView::AcceptAssetDrop(std::string_view DestinationDirectory, bool bPhysicalDirectory) -> void
 	{
-		if (!bAllowAssetMutation) return;
+		if (!Browser.bAllowAssetMutation) return;
 		if (!ImGui::BeginDragDropTarget()) return;
 		if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(ContentItemsDragPayloadType); Payload && Payload->IsDelivery())
 		{
 			auto Snapshot = ActiveDragSnapshot.lock();
-			const auto Destination = bPhysicalDirectory ? Model.PhysicalToVirtualDirectory(DestinationDirectory) : std::string(DestinationDirectory);
+			const auto Destination = bPhysicalDirectory ? Browser.PhysicalToVirtualDirectory(DestinationDirectory) : std::string(DestinationDirectory);
 			if (Snapshot && Payload->DataSize == sizeof(uint64) && *static_cast<const uint64*>(Payload->Data) == Snapshot->Serial)
-				QueueContentAction([this, Items = Snapshot->Items, Destination] { MoveItems(Items, Destination); });
+				QueueContentAction([this, Items = Snapshot->Items, Destination] { Browser.MoveItems(Items, Destination); });
 		}
 		if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(AssetDragDropPayloadType); Payload && Payload->IsDelivery() && Payload->DataSize == sizeof(FAssetDragDropPayload))
 		{
-			const auto Destination = bPhysicalDirectory ? Model.PhysicalToVirtualDirectory(DestinationDirectory) : std::string(DestinationDirectory);
+			const auto Destination = bPhysicalDirectory ? Browser.PhysicalToVirtualDirectory(DestinationDirectory) : std::string(DestinationDirectory);
 			if (Payload->SourceId == BrowserDragSource && Payload->SourceParentId == BrowserDragParent)
 			{
 				auto Snapshot = ActiveDragSnapshot.lock();
-				if (Snapshot) QueueContentAction([this, Items = Snapshot->Items, Destination] { MoveItems(Items, Destination); });
+				if (Snapshot) QueueContentAction([this, Items = Snapshot->Items, Destination] { Browser.MoveItems(Items, Destination); });
 			}
 			else
 			{
@@ -1232,21 +819,20 @@ namespace Durin::ContentBrowser::Private
 				FSoftObjectPath Path;
 				if (FSoftObjectPath::TryCreate(AssetPayload->AssetPath.data(), Path))
 				{
-					auto Item = FindItemAtPath(Path.ToString());
-					if (!Item.InternalItems.empty()) QueueContentAction([this, Item, Destination] { MoveItems({Item}, Destination); });
+					auto Item = Browser.FindItemAtPath(Path.ToString());
+					if (!Item.InternalItems.empty()) QueueContentAction([this, Item, Destination] { Browser.MoveItems({Item}, Destination); });
 				}
 			}
 		}
 		ImGui::EndDragDropTarget();
 	}
 
-	auto FContentBrowserPanel::DrawBackgroundContextMenu() -> void
+	auto FContentBrowserImGuiView::DrawBackgroundContextMenu() -> void
 	{
 		const bool bBackgroundHovered = !bContentItemHovered && !bRenameEditorHovered && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup);
 		if (bBackgroundHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 		{
-			SelectionState.Selected.clear();
-			SelectionState.Anchor = {};
+			Browser.ClearSelection();
 		}
 		if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
 		{
@@ -1255,8 +841,7 @@ namespace Durin::ContentBrowser::Private
 			bBackgroundContextPending = bBackgroundHovered;
 			if (bBackgroundContextPending)
 			{
-				SelectionState.Selected.clear();
-				SelectionState.Anchor = {};
+				Browser.ClearSelection();
 			}
 		}
 		if (ImGui::IsMouseReleased(ImGuiMouseButton_Right))
@@ -1266,69 +851,41 @@ namespace Durin::ContentBrowser::Private
 		}
 		if (ImGui::BeginPopup("ContentBrowserBackground"))
 		{
-			DrawExtensionMenu(EExtensionCategory::ContextMenu, MakeExtensionContext());
-			if (ImGui::BeginMenu("Create"))
-			{
-				DrawCreateMenu(Model.GetCurrentPhysicalPath(), Model.GetCurrentVirtualPath());
-				ImGui::EndMenu();
-			}
-			if (ImGui::BeginMenu("Import"))
-			{
-				DrawImportMenu(Model.GetCurrentPhysicalPath(), Model.GetCurrentVirtualPath());
-				ImGui::EndMenu();
-			}
-			ImGui::BeginDisabled(!bAllowAssetMutation);
-			ImGui::Separator();
-			if (ImGui::MenuItem(
-				"Paste", "Ctrl+V", false, HasContentClipboard()))
-				QueueContentAction([this] { PasteContent(); });
-			ImGui::Separator();
-			if (!Model.GetCurrentVirtualPath().empty()
-				&& ImGui::MenuItem("Fix Up Redirectors in Folder"))
-				QueueContentAction([this,
-					Directory = Model.GetCurrentVirtualPath()] {
-					FixUpFolder(Directory);
-				});
-			if (ImGui::MenuItem("Fix Up All Redirectors"))
-				QueueContentAction([this] { FixUpProject(); });
-			ImGui::EndDisabled();
-			ImGui::Separator();
-			if (ImGui::MenuItem("Refresh", "F5")) Refresh();
-			if (ImGui::MenuItem("Show in Explorer")) ShowInExplorer(Model.GetCurrentPhysicalPath());
+			DrawActions(Browser.BuildMenu());
 			ImGui::EndPopup();
 		}
 	}
 
-	auto FContentBrowserPanel::DrawRenameEditor(const FContentBrowserItem& Item) -> void
+	auto FContentBrowserImGuiView::DrawRenameEditor(const FContentBrowserItem& Item) -> void
 	{
-		if (!bAllowAssetMutation)
+		if (!Browser.bAllowAssetMutation)
 		{
-			CancelRename();
+			Browser.CancelRename();
 			return;
 		}
-		if (bFocusRename)
+		if (Browser.bFocusRename)
 		{
 			ImGui::SetKeyboardFocusHere();
-			bFocusRename = false;
+			Browser.bFocusRename = false;
 		}
-		const std::string PreviousName = RenameBuffer.data();
-		const bool bSubmit = ImGui::InputText("##Rename", RenameBuffer.data(), RenameBuffer.size(), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+		const std::string PreviousName = Browser.RenameBuffer.data();
+		const bool bSubmit = ImGui::InputText("##Rename", Browser.RenameBuffer.data(), Browser.RenameBuffer.size(), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
 		bRenameEditorHovered = ImGui::IsItemHovered();
-		if (PendingFolder && PreviousName != RenameBuffer.data())
-			PendingFolder->Context.ValidateItem(RenameBuffer.data(), &PendingFolder->ValidationError);
-		if (PendingFolder && !PendingFolder->ValidationError.empty())
-			ImGui::TextDisabled("%s", PendingFolder->ValidationError.c_str());
+		if (Browser.PendingFolder && PreviousName != Browser.RenameBuffer.data())
+			Browser.PendingFolder->Context.ValidateItem(Browser.RenameBuffer.data(), &Browser.PendingFolder->ValidationError);
+		if (Browser.PendingFolder && !Browser.PendingFolder->ValidationError.empty())
+			ImGui::TextDisabled("%s", Browser.PendingFolder->ValidationError.c_str());
 		if (bSubmit)
-			CommitRename(Item);
+			Browser.CommitRename(Item);
 		else if (ImGui::IsKeyPressed(ImGuiKey_Escape))
-			CancelRename();
+			Browser.CancelRename();
 	}
 
-	auto FContentBrowserPanel::DrawDialogs() -> void
+	auto FContentBrowserImGuiView::DrawDialogs() -> void
 	{
 
-		MonaImGui::ErrorDialog("Content Browser Error", ErrorMessage);
-		MonaImGui::ErrorDialog("Content Browser Warning", WarningMessage);
+		MonaImGui::ErrorDialog("Content Browser Error", Browser.ErrorMessage);
+		MonaImGui::ErrorDialog("Content Browser Warning", Browser.WarningMessage);
 	}
 
 } // namespace Durin::ContentBrowser::Private

@@ -296,15 +296,35 @@ namespace Durin::AssetPicker
 		return std::make_unique<FPickerSearch>();
 	}
 
-	auto LoadSelection(const FTopLevelAssetPath& Path, const FAssetPickerConfig& Config, std::string& Error) -> DObject*
+	auto Commit(const FAssetPickerConfig& Config, const FTopLevelAssetPath* Path, std::string& Error) -> bool
 	{
-		std::optional<Durin::UnifiedError::FError> Failure;
-		auto* Object = LoadObject<DObject>(Path, nullptr, &Failure);
-		if (!Object) Error = Failure ? Failure->ToString() : "The selected asset could not be loaded.";
-		else if (!MatchesClass(Object->GetClass(), Config.RequiredClass, Config.ClassPolicy))
-			Error = "The loaded asset does not match the required class.";
-		else return Object;
-		return nullptr;
+		Error.clear();
+		const bool Soft = Config.AssignmentMode == EAssetAssignmentMode::AssetPath;
+		if (!Config.RequiredClass || (Soft ? !Config.AssignPathSelection : !Config.AssignSelection))
+			Error = "The asset picker configuration is incomplete.";
+		else if (!Path && !Config.bAllowNone) Error = "This reference cannot be cleared.";
+		else if (Path && !IsSelectable(*Path, Config)) Error = "The selected asset is no longer available or compatible.";
+		else if (Soft)
+		{
+			if (Config.AssignPathSelection(Path ? Path->ToString() : std::string{}, Error)) return true;
+			if (Error.empty()) Error = "The selected asset path was rejected.";
+		}
+		else
+		{
+			DObject* Object = nullptr;
+			if (Path)
+			{
+				std::optional<Durin::UnifiedError::FError> Failure;
+				Object = LoadObject<DObject>(*Path, nullptr, &Failure);
+				if (!Object) Error = Failure ? Failure->ToString() : "The selected asset could not be loaded.";
+				else if (!MatchesClass(Object->GetClass(), Config.RequiredClass, Config.ClassPolicy))
+					Error = "The loaded asset does not match the required class.";
+				if (!Error.empty()) return false;
+			}
+			if (Config.AssignSelection(Object, Error)) return true;
+			if (Error.empty()) Error = "The selected asset was rejected.";
+		}
+		return false;
 	}
 
 	auto Draw(const FAssetPickerConfig& Config) -> FAssetPickerResult
@@ -340,24 +360,9 @@ namespace Durin::AssetPicker
 		else ImGui::SetNextItemWidth(-FLT_MIN);
 
 		const ImGuiID PickerId = ImGui::GetID(Config.ComboId);
-		const auto AssignObject = [&](DObject* Selection) {
-			std::string Error;
-			if (!Config.AssignSelection(Selection, Error))
-			{
-				PickerResult.Error = Error.empty() ? "The selected asset was rejected." : std::move(Error);
-				return;
-			}
-			const std::string SelectedPath = GetAssetPathOrNone(Selection, {});
-			PickerResult.bSelectionChanged = SelectedPath != CurrentPath;
-		};
-		const auto AssignPath = [&](std::string_view SelectionPath) {
-			std::string Error;
-			if (!Config.AssignPathSelection(SelectionPath, Error))
-			{
-				PickerResult.Error = Error.empty() ? "The selected asset path was rejected." : std::move(Error);
-				return;
-			}
-			PickerResult.bSelectionChanged = SelectionPath != CurrentPath;
+		const auto Assign = [&](const FTopLevelAssetPath* Path) {
+			const auto Next = Path ? Path->ToString() : std::string{};
+			if (Commit(Config, Path, PickerResult.Error)) PickerResult.bSelectionChanged = Next != CurrentPath;
 		};
 		const bool bComboOpen = ImGui::BeginCombo(Config.ComboId, Preview.c_str(), ImGuiComboFlags_HeightLarge);
 		const bool bPickerDisabled = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
@@ -383,8 +388,7 @@ namespace Durin::AssetPicker
 
 			if (Config.bAllowNone && ImGui::Selectable(NoneLabel.data(), CurrentPath.empty()))
 			{
-				if (bPathAssignment) AssignPath({});
-				else AssignObject(nullptr);
+				Assign(nullptr);
 			}
 
 			auto& Search = GetOpenPicker();
@@ -421,18 +425,7 @@ namespace Durin::AssetPicker
 						DrawList->PopClipRect();
 						if (bHovered) DrawAssetTooltip(PathString, Entry, Thumbnail);
 					}
-					if (!bChosen) continue;
-					if (!Search.IsSelectable(Path))
-					{
-						PickerResult.Error = "The selected asset is no longer available or compatible.";
-						continue;
-					}
-					if (bPathAssignment)
-					{
-						AssignPath(PathString);
-						continue;
-					}
-					if (auto* Loaded = LoadSelection(Path, Config, PickerResult.Error)) AssignObject(Loaded);
+					if (bChosen) Assign(&Path);
 				}
 			}
 			if (Search.MatchingPaths.empty()) ImGui::TextDisabled("No matching assets.");
@@ -472,6 +465,8 @@ namespace Durin::AssetPicker
 						DropError = "The dragged asset is outside the allowed path.";
 					else if (!MatchesClass(CandidateClass, Config.RequiredClass, Config.ClassPolicy))
 						DropError = "The dragged asset does not match the required class.";
+					else if (!IsSelectable(DroppedPath, Config))
+						DropError = "The dragged asset is unavailable or incompatible.";
 					else bCompatible = true;
 				}
 
@@ -485,10 +480,7 @@ namespace Durin::AssetPicker
 					ImGui::SetTooltip("%s", DropError.c_str());
 
 				if (bCompatible && Payload->IsDelivery())
-				{
-					if (bPathAssignment) AssignPath(DroppedPath.ToString());
-					else if (auto* Loaded = LoadSelection(DroppedPath, Config, PickerResult.Error)) AssignObject(Loaded);
-				}
+					Assign(&DroppedPath);
 			}
 			ImGui::EndDragDropTarget();
 		}

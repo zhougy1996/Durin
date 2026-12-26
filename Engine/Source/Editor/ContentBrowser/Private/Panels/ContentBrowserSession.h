@@ -7,7 +7,7 @@
 namespace Durin::ContentBrowser::Private
 {
 	// Navigation and query choices outlive individual captures and projections.
-	// Panel selection and widget presentation remain owned by the panel.
+	// The panel controller keeps selection across replaceable presenters.
 	struct FContentBrowserSession
 	{
 		std::string CurrentPhysicalPath;

@@ -8,7 +8,9 @@
 #include "Assets/ContentBrowserThumbnailReferences.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
-#include "Panels/ContentBrowserItemView.h"
+#include "Panels/ContentBrowserPanelView.h"
+#include "Panels/ContentBrowserExtensionPresentation.h"
+#include "Profiling/Profiling.h"
 
 #ifdef _WIN32
 	#include <shellapi.h>
@@ -23,19 +25,104 @@ namespace Durin::ContentBrowser::Private
 		std::vector<FContentBrowserItem> CopiedContent;
 		std::string CopiedContentToken;
 		uint64 CopySerial = 0;
-		auto HasCopiedContent() -> bool
-		{
-			const char* Text = ImGui::GetClipboardText();
-			return Text && !CopiedContent.empty() && CopiedContentToken == Text;
-		}
+	}
 
-		auto ReadAssetClipboard(FTopLevelAssetPath& OutPath) -> bool
+	auto FContentBrowserPanel::MakeExtensionAction(const FExtensionDescriptor& Extension, FExtensionContext Context)
+		-> std::function<void()>
+	{
+		// Reacquire by serial at dispatch. Never keep feature callbacks across unload.
+		return [this, Lifetime = std::weak_ptr<void>(ExtensionLifetime), Id = Extension.Id,
+			Serial = Extension.RegistrationSerial, Category = Extension.Category, Context = std::move(Context)] {
+			if (Lifetime.expired() || AdmissionState != EAdmissionState::Accepting) return;
+			const auto Entries = CaptureExtensions(Category);
+			const auto Entry = std::ranges::find(Entries, Id, &FExtensionDescriptor::Id);
+			if (Entry == Entries.end() || Entry->RegistrationSerial != Serial) return;
+			const bool Destination = Category == EExtensionCategory::Create || Category == EExtensionCategory::Import;
+			if (Destination && !CanWriteDirectory(Context.PhysicalDirectory, Context.VirtualDirectory)) return;
+			const bool Dialog = bool(Entry->DrawHostPresentation);
+			const bool Invoked = InvokeExtension(*Entry, {
+				.Context = Context,
+				.bAllowAssetMutation = CanMutateContent(),
+				.RevealAsset = [this, Lifetime](std::string_view Path) { return !Lifetime.expired() && RevealAsset(Path); },
+				.RevealDirectory = [this, Lifetime](std::string_view Path) { return !Lifetime.expired() && RevealDirectory(Path); },
+				.OpenAsset = [this, Lifetime](std::string_view Path, std::string_view Class) {
+					return !Lifetime.expired() && HostContext.OpenAsset && HostContext.OpenAsset(std::string(Path), std::string(Class));
+				},
+				.ReportError = [this, Lifetime](std::string Message) { if (!Lifetime.expired()) SetError(std::move(Message)); },
+				.Host = {.Lifetime = Lifetime, .bHasLifetime = true, .AssetEditors = HostContext.AssetEditors},
+			});
+			if (Invoked && Dialog && !Lifetime.expired() && HostContext.RevealTools) HostContext.RevealTools();
+		};
+	}
+
+	auto FContentBrowserPanel::SelectedItem() const -> const FContentBrowserItem*
+	{
+		if (SelectionState.Selected.size() != 1) return nullptr;
+		for (const auto& Item : Model.GetItems())
+			if (SelectionState.Selected.contains(Item.GetItemKey())) return &Item;
+		return nullptr;
+	}
+
+	auto FContentBrowserPanel::CanExecute(EBrowserCommand Command, const FContentBrowserItem* Target) const -> bool
+	{
+		if (!GetDataSubsystem()) return false;
+		switch (Command)
 		{
-			OutPath = {};
-			const char* Clipboard = ImGui::GetClipboardText();
-			if (!Clipboard) return false;
-			return FTopLevelAssetPath::TryCreate(Clipboard, OutPath);
+		case EBrowserCommand::Refresh: return true;
+		case EBrowserCommand::Copy: return !SelectionState.Selected.empty() && (!Target || !Target->InternalItems.empty());
+		case EBrowserCommand::Paste:
+			return CanMutateContent() && HasContentClipboard(Target && Target->IsFolder() ? Target->GetVirtualPath() : Model.GetCurrentVirtualPath());
+		case EBrowserCommand::Delete: return CanMutateContent() && CanDeleteSelection();
+		case EBrowserCommand::NewFolder: return CanMutateContent() && !Model.GetCurrentPhysicalPath().empty();
+		case EBrowserCommand::Open:
+			if (!Target) Target = SelectedItem();
+			return Target && (Target->IsFolder() || Target->CanEdit());
+		case EBrowserCommand::Rename:
+		case EBrowserCommand::Duplicate:
+			if (!CanMutateContent()) return false;
+			if (!Target) Target = SelectedItem();
+			if (!Target || SelectionState.Selected.size() != 1 || !SelectionState.Selected.contains(Target->GetItemKey())) return false;
+			return Command == EBrowserCommand::Rename ? Target->CanRename() : Target->CanDuplicate();
+		default: return false;
 		}
+	}
+
+	auto FContentBrowserPanel::Execute(EBrowserCommand Command, const FContentBrowserItem* Target) -> void
+	{
+		// Hold the published range through provider dispatch. A deferred click may outlive its row.
+		const auto Items = Model.GetItems();
+		if (Target)
+		{
+			const auto Key = Target->GetItemKey();
+			const auto Current = std::ranges::find_if(Items, [&](const auto& Item) { return Item.GetItemKey() == Key; });
+			if (Current == Items.end()) return;
+			Target = &*Current;
+		}
+		else if (Command == EBrowserCommand::Open || Command == EBrowserCommand::Rename || Command == EBrowserCommand::Duplicate)
+		{
+			Target = SelectedItem();
+			if (!Target) return;
+		}
+		if (!CanExecute(Command, Target)) return;
+		switch (Command)
+		{
+		case EBrowserCommand::Open: OpenItem(*Target); break;
+		case EBrowserCommand::Rename: BeginRename(*Target); break;
+		case EBrowserCommand::Duplicate: DuplicateItem(*Target); break;
+		case EBrowserCommand::Copy: CopyContentSelection(); break;
+		case EBrowserCommand::Paste: PasteContent(Target && Target->IsFolder() ? Target->GetVirtualPath() : std::string_view{}); break;
+		case EBrowserCommand::Delete: DeleteSelection(); break;
+		case EBrowserCommand::NewFolder: CreateFolder(Model.GetCurrentPhysicalPath()); break;
+		case EBrowserCommand::Refresh: Refresh(); break;
+		}
+	}
+
+	auto FContentBrowserPanel::Reimport(std::string_view Path, bool FromFile) -> void
+	{
+		if (!CanMutateContent() || !HostContext.Reimport) return;
+		HostContext.Reimport(FromFile, std::string(Path), [this, Lifetime = std::weak_ptr<void>(ExtensionLifetime)](std::string Message) {
+			if (!Lifetime.expired()) SetError(std::move(Message));
+		});
 	}
 
 	auto FContentBrowserPanel::CanDeleteSelection() const -> bool
@@ -49,7 +136,7 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserPanel::CanMutateContent() const -> bool
 	{
-		return GetDataSubsystem() && bAllowAssetMutation && (!HostContext.CanMutateContent || HostContext.CanMutateContent());
+		return GetDataSubsystem() && HostContext.CanMutateContent();
 	}
 	auto FContentBrowserPanel::ResolveOperationItems(std::span<const FContentBrowserItem> Items, const FContentBrowserOperationContext& Context) const -> std::vector<FContentBrowserItem>
 	{
@@ -118,7 +205,6 @@ namespace Durin::ContentBrowser::Private
 		return Result;
 	}
 
-
 	auto FContentBrowserPanel::SaveItem(const FContentBrowserItem& Item) -> void
 	{
 		if (!CanMutateContent()) return;
@@ -140,14 +226,14 @@ namespace Durin::ContentBrowser::Private
 		if (auto* Data = GetDataSubsystem()) ApplySaveResult(Data->BulkSaveItems(CollectItemData(Items), EContentBrowserItemSaveFlags::None));
 	}
 
-	FContentBrowserPanel::FContentBrowserPanel(FPresentationSettings InSettings, FSavePresentationSettings InSaveSettings, FContentBrowserHostContext InHost)
-		: PresentationSettings(std::move(InSettings))
+	FContentBrowserPanel::FContentBrowserPanel(FPresentationSettings InSettings,
+		FSavePresentationSettings InSaveSettings, FContentBrowserHostContext InHost, FBrowserClipboard InClipboard)
+		: ClipboardAccess(std::move(InClipboard))
+		, PresentationSettings(std::move(InSettings))
 		, SavePresentationSettings(std::move(InSaveSettings))
 		, HostContext(MakeRequestHost(std::move(InHost)))
 		, DataQuery(HostContext.DataSubsystem, HostContext)
 		, Model(DataQuery)
-		, IconSize(PresentationSettings.IconSize)
-		, DirectoryTreeWidth(PresentationSettings.TreeWidth)
 		, ThumbnailReferences(std::make_unique<FContentBrowserThumbnailReferences>())
 	{
 		if (auto* Data = GetDataSubsystem())
@@ -162,11 +248,7 @@ namespace Durin::ContentBrowser::Private
 		}
 
 		Model.RefreshMountSnapshot();
-		ViewMode = static_cast<EContentBrowserViewMode>(
-			PresentationSettings.ViewMode);
-		bIconSizeLocked = PresentationSettings.bIconSizeLocked;
-		Model.SetShowHiddenFiles(
-			PresentationSettings.bShowHiddenFiles);
+		RestoreViewSettings(PresentationSettings);
 		if (!PresentationSettings.LastDirectory.empty())
 			NavigateToPhysical(
 				PresentationSettings.LastDirectory);
@@ -192,6 +274,52 @@ namespace Durin::ContentBrowser::Private
 		SettingsPage = {};
 	}
 
+	auto FContentBrowserPanel::Tick() -> void
+	{
+		if (AdmissionState != EAdmissionState::Accepting) return;
+		DURIN_PROFILE_CPU_ZONE_NAMED("ContentBrowser.PrepareForDraw");
+		// The host browser is constructed after workspace modules register their
+		// thumbnail renderers. Rebuild the restored directory snapshot once
+		// those registrations have completed and the panel is first submitted.
+		if (bRefreshItemsOnFirstTick)
+		{
+			RefreshItemsSnapshot();
+			bRefreshItemsOnFirstTick = false;
+		}
+
+		RefreshMountSnapshot();
+		if (Model.PumpPendingSnapshots() || bSelectionRepairDeferred) RepairSelection();
+		CompletePendingItemAction();
+		if (const uint64 Revision = GetPresentationRevision(); Revision != PresentationRevision)
+		{
+			PresentationRevision = Revision;
+			Model.RebuildItems();
+			RepairSelection();
+		}
+	}
+
+	auto FContentBrowserPanel::TakeRevealIndex() -> std::optional<int32>
+	{
+		if (AdmissionState != EAdmissionState::Accepting || !PendingReveal.IsValid() || Model.IsLoading()) return {};
+		const auto Key = std::exchange(PendingReveal, FContentBrowserItemKey{});
+		if (!SelectionState.Selected.contains(Key)) return {};
+		const auto& Items = Model.GetItems();
+		const auto It = std::ranges::find_if(Items, [&](const auto& Item) { return Item.GetItemKey() == Key; });
+		if (It == Items.end()) return {};
+		return static_cast<int32>(std::distance(Items.begin(), It));
+	}
+
+	auto FContentBrowserPanel::MakeExtensionContext(const FContentBrowserItem* PrimaryItem,
+		std::string_view TargetPhysicalDirectory, std::string_view TargetVirtualDirectory) const
+		-> FExtensionContext
+	{
+		auto Context = BuildExtensionContext(ContentBrowserQuery::CopySelection(Model.GetItems(), SelectionState.Selected), SelectionState.Selected,
+			Model.GetCurrentPhysicalPath(), Model.GetCurrentVirtualPath(), PrimaryItem,
+			TargetPhysicalDirectory, TargetVirtualDirectory);
+		Context.CatalogRevision = GetAssetCatalogRevision();
+		return Context;
+	}
+
 	auto FContentBrowserPanel::RevealDirectory(
 		std::string_view DirectoryPath) -> bool
 	{
@@ -215,7 +343,9 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserPanel::RefreshMountSnapshot() -> void
 	{
+		const bool HadDirectory = !Model.GetCurrentPhysicalPath().empty();
 		Model.RefreshMountSnapshot();
+		if (HadDirectory && Model.GetCurrentPhysicalPath().empty()) OnNavigated();
 	}
 
 	auto FContentBrowserPanel::PhysicalToVirtualDirectory(
@@ -228,31 +358,27 @@ namespace Durin::ContentBrowser::Private
 		std::string_view PhysicalPath,
 		bool bAddHistory) -> bool
 	{
+		if (AdmissionState != EAdmissionState::Accepting) return false;
 		const auto PreviousNavigation = Model.GetNavigationRevision();
 		if (!Model.NavigateToPhysical(PhysicalPath, bAddHistory) && !Model.NavigateToVirtual(PhysicalPath, bAddHistory)) return false;
-		if (Model.GetNavigationRevision() == PreviousNavigation) return true;
-		CancelRename();
-		ThumbnailReferences->CancelPendingRequests();
-		SelectionState.Selected.clear();
-		SelectionState.Anchor = {};
-		bResetContentScroll = true;
-		RepairSelection();
+		if (Model.GetNavigationRevision() != PreviousNavigation) OnNavigated();
 		return true;
 	}
 
 	auto FContentBrowserPanel::NavigateHistory(int32 Delta) -> void
 	{
+		if (AdmissionState != EAdmissionState::Accepting) return;
 		const auto PreviousNavigation = Model.GetNavigationRevision();
-		if (Model.NavigateHistory(Delta))
-		{
-			if (Model.GetNavigationRevision() == PreviousNavigation) return;
-			CancelRename();
-			ThumbnailReferences->CancelPendingRequests();
-			SelectionState.Selected.clear();
-			SelectionState.Anchor = {};
-			bResetContentScroll = true;
-			RepairSelection();
-		}
+		if (Model.NavigateHistory(Delta) && Model.GetNavigationRevision() != PreviousNavigation) OnNavigated();
+	}
+
+	auto FContentBrowserPanel::OnNavigated() -> void
+	{
+		CancelRename();
+		ClearSelection();
+		PendingItemAction.reset();
+		ThumbnailReferences->CancelPendingRequests();
+		bResetContentScroll = true;
 	}
 
 	auto FContentBrowserPanel::Refresh() -> void
@@ -297,6 +423,7 @@ namespace Durin::ContentBrowser::Private
 		{
 			SelectionState.Apply(Update, Model.GetItemsSnapshot());
 			FContentBrowserSelection::Migrate(RenameTarget, Update);
+			FContentBrowserSelection::Migrate(PendingReveal, Update);
 			if (PendingItemAction) FContentBrowserSelection::Migrate(PendingItemAction->ItemKey, Update);
 
 			const auto& Item = Update.GetItemData();
@@ -330,10 +457,37 @@ namespace Durin::ContentBrowser::Private
 		RepairSelection();
 	}
 
-	auto FContentBrowserPanel::RebuildItems() -> void
+	auto FContentBrowserPanel::SetSearch(std::string_view Text) -> void
 	{
-		Model.SetSearch(SearchBuffer.data());
+		if (AdmissionState != EAdmissionState::Accepting) return;
+		Model.SetSearch(Text);
 		RepairSelection();
+	}
+
+	auto FContentBrowserPanel::SetFilter(EContentBrowserTypeFilter Filter, std::vector<std::string> Category) -> void
+	{
+		if (AdmissionState != EAdmissionState::Accepting) return;
+		if (Category.empty()) Model.SetTypeFilter(Filter);
+		else Model.SetCategoryPath(std::move(Category));
+		RepairSelection();
+	}
+
+	auto FContentBrowserPanel::SetShowRedirectors(bool Show) -> void
+	{
+		if (AdmissionState != EAdmissionState::Accepting) return;
+		Model.SetShowRedirectors(Show);
+		RepairSelection();
+	}
+
+	auto FContentBrowserPanel::SetSort(EContentBrowserSortColumn Column, bool Ascending) -> void
+	{
+		if (AdmissionState == EAdmissionState::Accepting) Model.SetSort(Column, Ascending);
+	}
+
+	auto FContentBrowserPanel::ClearSelection() -> void
+	{
+		SelectionState = {};
+		PendingReveal = {};
 	}
 
 	auto FContentBrowserPanel::RepairSelection() -> void
@@ -345,10 +499,10 @@ namespace Durin::ContentBrowser::Private
 		if (!Model.IsLoading()) SelectionState.Repair(Model.GetItems());
 	}
 
-	auto FContentBrowserPanel::SelectItem(size_t Index) -> void
+	auto FContentBrowserPanel::SelectItem(size_t Index, bool Extend, bool Toggle) -> void
 	{
-		const ImGuiIO& IO = ImGui::GetIO();
-		SelectionState.Select(Model.GetItems(), Index, IO.KeyShift, IO.KeyCtrl);
+		if (AdmissionState != EAdmissionState::Accepting) return;
+		SelectionState.Select(Model.GetItems(), Index, Extend, Toggle);
 	}
 
 	auto FContentBrowserPanel::OpenItem(const FContentBrowserItem& Item) -> void
@@ -413,10 +567,10 @@ namespace Durin::ContentBrowser::Private
 				return false;
 			}
 			CancelRename();
-			SearchBuffer.fill(0);
 			if (!SyncToItem(FContentBrowserItem{.InternalItems = {std::move(Created)}})) SetError("The folder was created, but it could not be shown in the content browser.");
 			return true;
 		}
+		if (Item.GetItemKey() != RenameTarget || !SelectionState.Selected.contains(RenameTarget)) return false;
 		const auto CurrentName = ItemAttributes::RenameName(Item);
 		if (NewName == CurrentName)
 		{
@@ -446,10 +600,9 @@ namespace Durin::ContentBrowser::Private
 			Path.pop_back();
 		const auto Parent = std::filesystem::path(Path).parent_path().generic_string();
 		if (!NavigateToPhysical(Parent)) return false;
-		SearchBuffer.fill(0);
 		Model.SetSearch("");
 		Model.SetTypeFilter(EContentBrowserTypeFilter::All);
-		SelectionState.Selected.clear();
+		ClearSelection();
 		SelectionState.Selected.insert(Item.GetItemKey());
 		return true;
 	}
@@ -474,18 +627,11 @@ namespace Durin::ContentBrowser::Private
 				Items.push_back(Item);
 			}
 		if (Items.empty()) return;
-		CopiedContent.clear();
-		CopiedContentToken.clear();
-		if (Items.size() == 1 && (Items.front().IsAsset() && !Items.front().IsRedirector()))
-		{
-			CopiedContentToken = Items.front().GetVirtualPath();
-			CopiedContent = std::move(Items);
-			CopyToClipboard(CopiedContentToken);
-			return;
-		}
+		const auto Token = Items.size() == 1 && Items.front().IsAsset() && !Items.front().IsRedirector()
+			? Items.front().GetVirtualPath() : "Durin Content Selection " + std::to_string(++CopySerial);
+		if (!CopyToClipboard(Token)) return;
+		CopiedContentToken = Token;
 		CopiedContent = std::move(Items);
-		CopiedContentToken = "Durin Content Selection " + std::to_string(++CopySerial);
-		CopyToClipboard(CopiedContentToken);
 	}
 
 	auto FContentBrowserPanel::PasteContent(
@@ -493,8 +639,10 @@ namespace Durin::ContentBrowser::Private
 	{
 		if (!CanMutateContent()) return;
 		FTopLevelAssetPath SourcePath;
-		const bool bContent = HasCopiedContent();
-		if (!bContent && !ReadAssetClipboard(SourcePath)) return;
+		const auto Text = ClipboardAccess.Read();
+		if (!Text) return;
+		const bool bContent = !CopiedContent.empty() && CopiedContentToken == *Text;
+		if (!bContent && !FTopLevelAssetPath::TryCreate(*Text, SourcePath)) return;
 		const std::string Directory(DestinationDirectory.empty() ? Model.GetCurrentVirtualPath() : DestinationDirectory);
 		FContentBrowserOperationContext Context = HostContext;
 		auto AddedAssets = std::make_shared<std::set<std::string>>();
@@ -520,12 +668,15 @@ namespace Durin::ContentBrowser::Private
 		if (Copied && bContent) NavigateToPhysical(Directory);
 	}
 
-	auto FContentBrowserPanel::HasContentClipboard() const -> bool
+	auto FContentBrowserPanel::HasContentClipboard(std::string_view Destination) const -> bool
 	{
 		if (!GetDataSubsystem()) return false;
-		if (HasCopiedContent()) return std::ranges::all_of(CopiedContent, [&](const auto& Item) { return Item.CanCopy(Model.GetCurrentVirtualPath()); });
+		if (Destination.empty()) Destination = Model.GetCurrentVirtualPath();
+		const auto Text = ClipboardAccess.Read();
+		if (!Text) return false;
+		if (!CopiedContent.empty() && CopiedContentToken == *Text) return std::ranges::all_of(CopiedContent, [&](const auto& Item) { return Item.CanCopy(Destination); });
 		FTopLevelAssetPath SourcePath;
-		return ReadAssetClipboard(SourcePath) && FindItemAtPath(SourcePath.ToString()).CanCopy(Model.GetCurrentVirtualPath());
+		return FTopLevelAssetPath::TryCreate(*Text, SourcePath) && FindItemAtPath(SourcePath.ToString()).CanCopy(Destination);
 	}
 
 	auto FContentBrowserPanel::CreateFolder(std::string_view PhysicalDirectory) -> void
@@ -547,7 +698,11 @@ namespace Durin::ContentBrowser::Private
 				break;
 			}
 		}
-		if (!Prepared || !NavigateToPhysical(Directory)) return;
+		if (!Prepared || !NavigateToPhysical(Directory))
+		{
+			SetError("Cannot create a folder here. Check the destination and write permissions.");
+			return;
+		}
 		CancelRename();
 		PendingItemAction.reset();
 		SelectionState.Selected.clear();
@@ -598,7 +753,6 @@ namespace Durin::ContentBrowser::Private
 		std::string_view PhysicalDirectory, bool bDelete) -> void
 	{
 		const auto Key = Model.RevealPhysicalItem(PhysicalDirectory);
-		SearchBuffer.fill('\0');
 		if (!Key.IsValid())
 		{
 			SetError("The folder could not be shown in its mounted parent directory.");
@@ -629,11 +783,11 @@ namespace Durin::ContentBrowser::Private
 			SetError("The folder could not be found after refreshing its parent directory.");
 			return;
 		}
-		SelectionState.Selected.clear();
+		ClearSelection();
 		SelectionState.Selected.insert(It->GetItemKey());
 		SelectionState.Anchor = It->GetItemKey();
 		if (Action.bDelete) RequestDeleteSelection();
-		else BeginRename(*It);
+		else Execute(EBrowserCommand::Rename, &*It);
 	}
 
 	auto FContentBrowserPanel::RequestDeleteSelection() -> void { DeleteSelection(); }
@@ -669,15 +823,9 @@ namespace Durin::ContentBrowser::Private
 		CancelRename();
 		const auto Key = Model.RevealAsset(AssetPath);
 		if (!Key.IsValid()) return false;
-		SearchBuffer.fill('\0');
-		if (Model.GetNavigationRevision() != PreviousNavigation)
-		{
-			ThumbnailReferences->CancelPendingRequests();
-			bResetContentScroll = true;
-		}
-		SelectionState.Selected.clear();
+		if (Model.GetNavigationRevision() != PreviousNavigation) OnNavigated();
+		ClearSelection();
 		SelectionState.Selected.insert(Key);
-		SelectionState.Anchor = {};
 		PendingReveal = Key;
 		return true;
 	}
@@ -692,7 +840,7 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserPanel::StopRequestAdmission() -> void
 	{
-		if (AdmissionState == EAdmissionState::Stopped)
+		if (AdmissionState != EAdmissionState::Accepting)
 			return;
 		AdmissionState = EAdmissionState::Stopping;
 		if (auto* Data = HostContext.DataSubsystem.Get())
@@ -706,10 +854,9 @@ namespace Durin::ContentBrowser::Private
 		ExtensionLifetime.reset();
 		StopHostPresentations(Lifetime);
 		DataQuery.StopRequestAdmission();
-		DragSnapshot.reset();
+		if (Immediate) Immediate->ResetDrag();
+		ClearSelection();
 		Model.CancelPendingSnapshots();
-		DeferredTreeAction = {};
-		DeferredContentAction = {};
 		PendingItemAction.reset();
 		CancelRename();
 		if (ThumbnailReferences) ThumbnailReferences->CancelPendingRequests();
@@ -740,10 +887,11 @@ namespace Durin::ContentBrowser::Private
 #endif
 	}
 
-	auto FContentBrowserPanel::CopyToClipboard(std::string_view Text) const
-		-> void
+	auto FContentBrowserPanel::CopyToClipboard(std::string_view Text) -> bool
 	{
-		ImGui::SetClipboardText(std::string(Text).c_str());
+		if (ClipboardAccess.Write(std::string(Text))) return true;
+		SetError("Could not write to the clipboard.");
+		return false;
 	}
 
 	auto FContentBrowserPanel::SetError(std::string Message) -> void

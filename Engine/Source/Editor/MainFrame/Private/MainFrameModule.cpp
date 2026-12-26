@@ -176,6 +176,7 @@ namespace Durin::MainFrame
 		std::shared_ptr<FMainFrameSettings> MainFrameSettings;
 		std::unique_ptr<FGameMapsSettingsPage> GameMapsSettings;
 		FEditorHostWindows Windows;
+		FHostDockPolicy HostPolicy;
 		std::optional<FDockSettings> HostDock;
 		std::optional<FDockSettings> LevelDock;
 		std::shared_ptr<FWorkspaceShell> Shell;
@@ -304,6 +305,11 @@ namespace Durin::MainFrame
 			return true;
 		}
 
+		auto CanEditContent() -> bool
+		{
+			return GEditor && GEditor->GetCapabilities().bEditWorld && GEditor->CanTransact();
+		}
+
 		auto ExecuteReimport(bool bFromFile, std::string AssetPath,
 			std::function<void(std::string)> ReportError) -> void
 		{
@@ -329,6 +335,7 @@ namespace Durin::MainFrame
 			};
 			if (!bFromFile)
 			{
+				if (!CanEditContent()) return;
 				FReimportManager::Reimport(*Object, {}, std::move(Completion));
 				return;
 			}
@@ -338,6 +345,7 @@ namespace Durin::MainFrame
 				if (!Error.empty() && ReportError) ReportError(std::move(Error));
 				return;
 			}
+			if (!CanEditContent()) return;
 			FReimportManager::ReimportFromFiles(
 				*Object, Files, {}, std::move(Completion));
 		}
@@ -386,7 +394,10 @@ namespace Durin::MainFrame
 				Add("Preferences", "Editor Preferences...", [] { FEditorSettingsRegistry::Get().RequestOpen("editor.appearance"); });
 				Add("ProjectSettings", "Project Settings...", [] { FEditorSettingsRegistry::Get().RequestOpen(FGameMapsSettingsPage::PageId); });
 				Add("Upgrade", "Project Asset Upgrade...", [this] { bAssetUpgradeOpen = true; });
-				Add("Browser", "Content Browser", [this] { bContentBrowserOpen = !bContentBrowserOpen; }, {}, {}, [this] { return bContentBrowserOpen; });
+				Add("Browser", "Content Browser", [this] {
+					if (bRetainedBrowser) bToggleDock = true;
+					else bContentBrowserOpen = !bContentBrowserOpen;
+				}, {}, {}, [this] { return bRetainedBrowser ? bRetainedBrowserDocked : bContentBrowserOpen; });
 				Add("Console", "Console", [this] { bConsoleOpen = !bConsoleOpen; }, {}, {}, [this] { return bConsoleOpen; });
 				Add("Python", "Python Scripts", [this] { bPythonOpen = !bPythonOpen; }, {}, {}, [this] { return bPythonOpen; });
 				Add("Activity", "Activity History", [this] { bActivityHistoryRequested = true; });
@@ -422,6 +433,10 @@ namespace Durin::MainFrame
 			bool bAssetUpgradeOpen = false;
             bool bPluginsOpen = false;
 			bool bContentBrowserOpen = false;
+			bool bRetainedBrowser = false;
+			bool bRetainedBrowserVisible = false;
+			bool bRetainedBrowserDocked = false;
+			bool bToggleDock = false;
 			bool bFocusContentBrowser = false;
 			bool bConsoleOpen = false;
 			bool bPythonOpen = false;
@@ -474,7 +489,14 @@ namespace Durin::MainFrame
 
 			auto Mount = [&] {
 				auto Shell = std::make_shared<FWorkspaceShell>(Context.Windows, *Context.LevelDock);
-				if (!Shell->Mount(*Context.HostDock, Owner, DockEnvironment(*Context.Windows.Primary))) return false;
+				std::shared_ptr<ContentBrowser::IRetainedBrowser> Browser;
+				if (Context.HostPolicy.UsesRetainedBrowser())
+				{
+					if (!Context.ContentBrowserTool) return false;
+					Browser = Context.ContentBrowserTool->CreateRetainedBrowser();
+					if (!Browser) return false;
+				}
+				if (!Shell->Mount(*Context.HostDock, std::move(Browser), Owner, DockEnvironment(*Context.Windows.Primary))) return false;
 				Context.Shell = std::move(Shell);
 				DURIN_INFO("Mounted Mona Level workspace.");
 				return true;
@@ -497,6 +519,8 @@ namespace Durin::MainFrame
 			auto Safe = [&] {
 				auto& App = Mona::FMonaApplication::Get();
 				return !Context.bExitRequested && !Context.bProjectBrowserOpen && !Editors->GetNextCloseToolkit()
+					&& (!Context.HostPolicy.UsesRetainedBrowser() ||
+						(Context.ContentBrowserTool && Context.ContentBrowserTool->CanChangePresenter()))
 					&& !GEditor->IsPlaying() && !App.IsDragDropping() && !App.GetPointerCaptureWindow()
 					&& !ImGui::GetDragDropPayload() && !ImGui::GetTopMostPopupModal() && Owner->IsEditorOpen();
 			};
@@ -584,7 +608,8 @@ namespace Durin::MainFrame
 				{
 					const auto Env = DockEnvironment(*Context.Windows.Primary);
 					const FFilePath Directory = FPaths::LaunchConfigsDir() + "MonaWorkspace";
-					Context.HostDock.emplace(Directory / "Host.dock", MakeHostDockProfile(), Env);
+					Context.HostPolicy = FHostDockPolicy(std::getenv("DURIN_MONA_CONTENT_BROWSER"));
+					Context.HostDock.emplace(Directory / Context.HostPolicy.FileName(), Context.HostPolicy.MakeProfile(), Env);
 					Context.LevelDock.emplace(Directory / "Level.dock", LevelEditor::MakeDockProfile(), Env);
 					for (auto* Settings : {&*Context.HostDock, &*Context.LevelDock})
 						if (Settings->IsProtected())
@@ -599,7 +624,7 @@ namespace Durin::MainFrame
 						if (!FSoftObjectPath::TryCreate(Path, ObjectPath)) return false;
 						return AssetEditors->OpenAssets({.AssetEditors = AssetEditors, .Assets = {{ObjectPath, AssetClassName}}});
 					},
-					.CanMutateContent = [] { return GEditor && GEditor->GetCapabilities().bEditWorld; },
+					.CanMutateContent = CanEditContent,
 					.QueryReimport = [](std::string_view AssetClassName) {
 						const auto Actions = FReimportManager::QueryReimportActions(AssetClassName);
 						return ContentBrowser::FReimportAvailability{
@@ -617,6 +642,14 @@ namespace Durin::MainFrame
 					BrowserSettings, &BrowserSettingsWarning)
 					&& !BrowserSettingsWarning.empty())
 					DURIN_WARN("{}", BrowserSettingsWarning);
+				Services.RevealTools = [&Context] { Context.Windows.RevealTools(); };
+				Services.ChooseMoveDirectory = [](std::string_view Initial) -> std::optional<std::string> {
+					if (!CanEditContent()) return {};
+					const auto Result = OpenFolderDialog({.Title = "Move Content", .InitialDirectory = std::string(Initial),
+						.bAllowUserInteraction = GEditor->GetCapabilities().bPresentWorkspace});
+					if (Result.Status != EFileDialogStatus::Selected) return {};
+					return Result.FilePath;
+				};
 				Services.AssetEditors = Context.AssetEditors;
 				auto* BrowserData = GEditor->GetEditorSubsystem<DContentBrowserDataSubsystem>();
 				if (!BrowserData || !BrowserData->GetActiveDataSource(FName("Asset"))
@@ -1225,8 +1258,8 @@ namespace Durin::MainFrame
 				ContentBrowserTool.RequestFocus();
 				ImGui::SetNextWindowFocus();
 			}
-			const bool bAllowAssetMutation = !GEditor || (GEditor->GetCapabilities().bEditWorld && GEditor->CanTransact());
-			if (ViewState.bContentBrowserOpen)
+			const bool bAllowAssetMutation = CanEditContent();
+			if (!ViewState.bRetainedBrowser && ViewState.bContentBrowserOpen)
 			{
 				const bool bVisible = ImGui::Begin(
 					"Content Browser###Durin.EditorHost.ContentBrowser",
@@ -1254,7 +1287,8 @@ namespace Durin::MainFrame
 			if (GEditor)
 			{
 				EEditorStatusBarAction Selected = EEditorStatusBarAction::None;
-				if (ViewState.Drawer.IsOpen())
+				if (ViewState.bRetainedBrowserVisible && !ViewState.bRetainedBrowserDocked) Selected = EEditorStatusBarAction::ContentBrowser;
+				else if (ViewState.Drawer.IsOpen())
 					Selected = ViewState.DrawerTool == EMainFrameDrawerTool::Console
 						? EEditorStatusBarAction::Console
 						: EEditorStatusBarAction::ContentBrowser;
@@ -1299,7 +1333,8 @@ namespace Durin::MainFrame
 				}
 				// Reappearing toolkit windows take focus later in this frame. Let them
 				// restore their tabs before opening a drawer that dismisses on focus loss.
-				if (!ImGui::IsWindowAppearing())
+				if (!ImGui::IsWindowAppearing() &&
+					(!ViewState.bRetainedBrowser || ViewState.RequestedDrawer != EMainFrameDrawerTool::ContentBrowser))
 					if (auto Tool = std::exchange(ViewState.RequestedDrawer, std::nullopt)) ToggleDrawer(*Tool);
 			}
 
@@ -1365,7 +1400,7 @@ namespace Durin::MainFrame
 					}
 				}
 			}
-			if (!bBrowserSubmitted) ContentBrowserTool.TickWhenHidden();
+			if (!bBrowserSubmitted && !ViewState.bRetainedBrowser) ContentBrowserTool.TickWhenHidden();
 			ContentBrowserTool.DrawHostPresenters(bAllowAssetMutation);
 
 			for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(&AssetEditors))
@@ -1544,9 +1579,12 @@ namespace Durin
 				WeakContext.lock();
 			if (!Context) return;
 			auto* Editors = Context->AssetEditors.Get();
-			if (std::exchange(ViewState.bResetHostDock, false) && Context->HostDock
-				&& !Context->HostDock->Commit(DockEnvironment(*Context->Windows.Primary), {Dock::EAction::Reset}))
-				DURIN_WARN("Could not reset the host dock layout.");
+			if (std::exchange(ViewState.bResetHostDock, false) && Context->HostDock)
+			{
+				if (Context->Shell && Context->Shell->HasBrowser()) Context->Shell->ResetHost();
+				else if (!Context->HostDock->Commit(DockEnvironment(*Context->Windows.Primary), {Dock::EAction::Reset}))
+					DURIN_WARN("Could not reset the host dock layout.");
+			}
 			if (const auto Scope = std::exchange(ViewState.ResetDockScope, std::string{});
 				Context->LevelDock && Scope == Context->LevelDock->GetScope())
 			{
@@ -1565,8 +1603,42 @@ namespace Durin
 					Context->Windows.Primary->GetNativeWindow()->Focus();
 				}
 			}
+			// Service the shared controller even when Editor Tools will skip its ImGui frame.
+			const bool HadRetainedBrowser = ViewState.bRetainedBrowser;
+			ViewState.bRetainedBrowser = Context->Shell && Context->Shell->HasBrowser();
+			if (ViewState.bRetainedBrowser)
+			{
+				using ERequest = FWorkspaceShell::EBrowserRequest;
+				auto Request = ERequest::None;
+				if (ViewState.RequestedDrawer == EMainFrameDrawerTool::ContentBrowser)
+				{
+					ViewState.RequestedDrawer.reset();
+					Request = ERequest::ToggleDrawer;
+				}
+				else if (ViewState.RequestedDrawer) Request = ERequest::Dismiss;
+				if (std::exchange(ViewState.bToggleDock, false)) Request = ERequest::ToggleDock;
+				if (std::exchange(ViewState.bContentBrowserOpen, false) || (!HadRetainedBrowser &&
+					ViewState.Drawer.IsOpen() && ViewState.DrawerTool == EMainFrameDrawerTool::ContentBrowser))
+					Request = ERequest::Reveal;
+				if (std::exchange(Context->bRevealContentBrowser, false)) Request = ERequest::Reveal;
+				if ((Request != ERequest::None && Request != ERequest::Dismiss) ||
+					(!HadRetainedBrowser && ViewState.DrawerTool == EMainFrameDrawerTool::ContentBrowser)) ViewState.Drawer.Reset();
+				Context->Shell->UpdateBrowser(Request, [&] { return DockEnvironment(*Context->Windows.Primary); });
+				ViewState.bRetainedBrowserVisible = Context->Shell->IsBrowsing();
+				ViewState.bRetainedBrowserDocked = Context->Shell->IsDocked();
+				if (!ViewState.bRetainedBrowserVisible) Context->ContentBrowserTool->TickWhenHidden();
+				GetDefaultThumbnailManager().GetSharedPool().Tick(Editor->GetCapabilities().bRunTools);
+			}
+			else if (HadRetainedBrowser)
+			{
+				if (ViewState.bRetainedBrowserVisible != std::exchange(ViewState.bToggleDock, false)) Context->bRevealContentBrowser = true;
+				ViewState.bRetainedBrowserVisible = ViewState.bRetainedBrowserDocked = false;
+			}
 			const auto& Tools = Context->Windows.Tools;
 			const bool Hidden = !Tools->GetNativeWindow()->IsVisible() || Tools->IsMinimized();
+			auto TickHiddenBrowser = [&] {
+				if (!ViewState.bRetainedBrowser && Context->ContentBrowserTool) Context->ContentBrowserTool->TickWhenHidden();
+			};
 			if (ViewState.RequestedDrawer || Context->bRevealContentBrowser || ViewState.bActivityHistoryRequested
 				|| (Hidden && Editors->GetNextCloseToolkit()))
 			{
@@ -1576,10 +1648,15 @@ namespace Durin
 				if (Hidden && Tools != Context->Windows.Primary)
 				{
 					if (ViewState.RequestedDrawer) ViewState.Drawer.Reset();
+					TickHiddenBrowser();
 					return;
 				}
 			}
-			if (!Tools->GetNativeWindow()->IsVisible()) return;
+			if (!Tools->GetNativeWindow()->IsVisible())
+			{
+				TickHiddenBrowser();
+				return;
+			}
 			const bool bReadyWorkspace = Editor->GetCapabilities().bPresentWorkspace
 				&& Context->bHasProject && Context->LevelEditorModule
 				&& Context->ContentBrowserTool;
@@ -1596,7 +1673,6 @@ namespace Durin
 			if (bReadyWorkspace && !Context->bProjectBrowserOpen)
 			{
 				ViewState.bFocusContentBrowser = std::exchange(Context->bRevealContentBrowser, false);
-				auto& ThumbnailPool = GetDefaultThumbnailManager().GetSharedPool();
 				DrawMainFrame(
 					*Context->AssetEditors.Get(),
 					*Context->MainFrameSettings,
@@ -1607,7 +1683,7 @@ namespace Durin
 					*Context->Console,
 					*Context->PythonScripts,
 					*Context->Activity);
-				ThumbnailPool.Tick(Editor->GetCapabilities().bRunTools);
+				if (!ViewState.bRetainedBrowser) GetDefaultThumbnailManager().GetSharedPool().Tick(Editor->GetCapabilities().bRunTools);
 				Context->SlowTaskDialogs.Draw(FFeedbackContext::Get());
                     Context->ExportWindow.Draw(ViewState.bExportOpen,Context->AssetEditors.Get());
                     Context->PluginWindow.Draw(ViewState.bPluginsOpen, [&] {

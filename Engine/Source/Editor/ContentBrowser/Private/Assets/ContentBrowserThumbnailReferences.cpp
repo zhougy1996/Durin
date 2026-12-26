@@ -1,5 +1,5 @@
 #include "Assets/ContentBrowserThumbnailReferences.h"
-#include "AssetRegistry/ContentChangeScopes.h"
+#include "Panels/ContentBrowserQuery.h"
 #include "Panels/ContentBrowserDataTypes.h"
 #include "Assets/SourceImageThumbnailDecoder.h"
 
@@ -36,6 +36,18 @@ namespace Durin::ContentBrowser::Private
 		RequestedItems.clear();
 		FlushAssetQueryChanges();
 		SourceImages->BeginFrame();
+	}
+
+	auto FContentBrowserThumbnailReferences::RequestRows(const FContentBrowserItemRange& Items,
+		size_t Columns, size_t First, size_t End) -> void
+	{
+		if (!Columns || First >= End) return;
+		constexpr size_t PrefetchRows = 2;
+		const auto Begin = First > PrefetchRows ? First - PrefetchRows : 0;
+		const auto Limit = std::min(Items.size(), (End + PrefetchRows) * Columns);
+		for (size_t I = Begin * Columns; I < Limit; ++I)
+			Request(Items[I], I >= First * Columns && I < End * Columns
+				? EAssetThumbnailPriority::Visible : EAssetThumbnailPriority::Prefetch);
 	}
 
 	auto FContentBrowserThumbnailReferences::Request(
@@ -126,15 +138,7 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserThumbnailReferences::ApplyContentChanges(const FContentChangeBatch& Changes) -> void
 	{
-		std::erase_if(SourcePaths, [&](const auto& Entry) {
-			const bool Affected = Changes.bFullRefresh || std::ranges::any_of(Changes.Changes, [&](const auto& Change) {
-				return ContentChangeScopes::SamePath(Entry.second, Change.OldPhysicalPath)
-					|| ContentChangeScopes::SamePath(Entry.second, Change.NewPhysicalPath)
-					|| (Change.bDirectory && ContentChangeScopes::Within(Entry.second, Change.OldPhysicalPath));
-			});
-			if (Affected) SourceImages->Invalidate(Entry.second);
-			return Affected;
-		});
+		SourceImages->ApplyContentChanges(Changes);
 		if (!AssetThumbnails.empty())
 			GetDefaultThumbnailManager().GetSharedPool().ApplyContentChanges(Changes);
 	}

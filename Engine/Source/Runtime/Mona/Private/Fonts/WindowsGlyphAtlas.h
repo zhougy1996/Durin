@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Fonts/MonaFontServices.h"
+#include "Rendering/MonaReview.h"
 
 #include <Windows.h>
 #include <d2d1.h>
@@ -186,7 +187,15 @@ namespace Durin::Mona
 				{
 					const DWRITE_GLYPH_RUN Glyph{Run->fontFace, Run->fontEmSize, 1, Run->glyphIndices + I,
 						Run->glyphAdvances + I, nullptr, FALSE, 0};
-					if (!Store(Glyph, Phase, Slot))
+					auto* Probe = Review::TextProbe;
+					const double Start = Probe ? FTime::Seconds() : 0;
+					const bool Stored = Store(Glyph, Phase, Slot);
+					if (Probe)
+					{
+						++Probe->GlyphMisses;
+						Probe->GlyphSeconds += FTime::Seconds() - Start;
+					}
+					if (!Stored)
 					{
 						Slots.erase(It);
 						return Reject();

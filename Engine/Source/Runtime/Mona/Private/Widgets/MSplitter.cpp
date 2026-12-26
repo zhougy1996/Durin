@@ -53,6 +53,18 @@ namespace Durin
 		return Result;
 	}
 
+	auto MSplitter::SetShare(size_t Index, float Share) -> bool
+	{
+		if (!CanChange() || Drag || Index >= Sizes.size() || !Sizes[Index].Share || !std::isfinite(Share) || Share < 0)
+			return false;
+		if (Sizes[Index].Share != Share)
+		{
+			Sizes[Index].Share = Share;
+			Invalidate(EMonaDirty::Arrange);
+		}
+		return true;
+	}
+
 	auto MSplitter::ApplyStyle(const FMonaSplitterStyle& Value) -> void
 	{
 		if (Style == Value) return;

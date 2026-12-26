@@ -7,17 +7,13 @@
 #include "ContentBrowser/ContentBrowserTool.h"
 #include "Panels/ContentBrowserModel.h"
 #include "ContentBrowserDataSubsystem.h"
-#include "Panels/ContentBrowserItemView.h"
+#include "Misc/Clipboard.h"
 #include "Settings/EditorSettings.h"
 
 namespace Durin::ContentBrowser::Private
 {
 	class FContentBrowserThumbnailReferences;
-	struct FDragSnapshot
-	{
-		uint64 Serial = 0;
-		std::vector<FContentBrowserItem> Items;
-	};
+	class FContentBrowserImGuiView;
 
 	// Selects grid or list presentation for content-browser items.
 	enum class EContentBrowserViewMode : uint8
@@ -26,16 +22,36 @@ namespace Durin::ContentBrowser::Private
 		Details
 	};
 
-	// Coordinates content-browser model, operation, thumbnail, and immediate UI state.
+	enum class EBrowserCommand : uint8
+	{
+		Open, Rename, Duplicate, Copy, Paste, Delete, NewFolder, Refresh
+	};
+
+	struct FBrowserAction
+	{
+		std::string Group, Label, Shortcut;
+		bool Enabled;
+		std::function<void()> Run;
+	};
+
+	struct FBrowserClipboard
+	{
+		std::function<std::optional<std::string>()> Read = Clipboard::Paste;
+		std::function<bool(const std::string&)> Write = Clipboard::Copy;
+	};
+
+	// One durable controller per tool. Presenters borrow it without owning discovery or selection.
 	class FContentBrowserPanel final
 		: public IContentBrowserTool
 	{
 	public:
 		FContentBrowserPanel(FPresentationSettings InSettings,
-			FSavePresentationSettings InSaveSettings, FContentBrowserHostContext InHost);
+			FSavePresentationSettings InSaveSettings, FContentBrowserHostContext InHost,
+			FBrowserClipboard InClipboard = {});
 		~FContentBrowserPanel() override;
 
-
+		auto CanChangePresenter() const -> bool override;
+		auto CreateRetainedBrowser() -> std::shared_ptr<IRetainedBrowser> override;
 		auto TickWhenHidden() -> void override;
 		auto DrawContents(bool bAllowAssetMutation) -> void override;
 		auto DrawHostPresenters(bool bAllowAssetMutation) -> void override;
@@ -50,9 +66,34 @@ namespace Durin::ContentBrowser::Private
 			return AdmissionState;
 		}
 
+		auto Tick() -> void;
+		auto CanExecute(EBrowserCommand Command, const FContentBrowserItem* Target = nullptr) const -> bool;
+		auto Execute(EBrowserCommand Command, const FContentBrowserItem* Target = nullptr) -> void;
+		auto BuildMenu(const FContentBrowserItem* Primary = nullptr, std::string TreePath = {}) -> std::vector<FBrowserAction>;
+		auto SelectionDetails() const -> std::vector<FDetailRow>;
+		auto MakeExtensionAction(const FExtensionDescriptor& Entry, FExtensionContext Context) -> std::function<void()>;
+		auto TakeRevealIndex() -> std::optional<int32>;
+		auto NavigateToPhysical(std::string_view PhysicalPath, bool bAddHistory = true) -> bool;
+		auto NavigateHistory(int32 Delta) -> void;
+		auto SelectItem(size_t Index, bool Extend, bool Toggle) -> void;
+		auto ClearSelection() -> void;
+		auto SetSearch(std::string_view Text) -> void;
+		auto SetFilter(EContentBrowserTypeFilter Filter, std::vector<std::string> Category = {}) -> void;
+		auto SetShowRedirectors(bool Show) -> void;
+		auto SetSort(EContentBrowserSortColumn Column, bool Ascending) -> void;
+		auto CurrentSettings() const -> FPresentationSettings;
+		auto ApplyPreferences(const FPresentationSettings& Next) -> bool;
+		auto GetModel() const -> const FContentBrowserModel& { return Model; }
+		auto GetSelection() const -> const FContentBrowserSelection& { return SelectionState; }
+
 	private:
+		friend class FContentBrowserImGuiView;
+		friend class FRetainedBrowser;
 		friend struct FContentBrowserPanelTestAccess;
-		std::shared_ptr<const FDragSnapshot> DragSnapshot;
+		auto CanWriteDirectory(std::string_view Physical, std::string_view Virtual) const -> bool;
+		auto ActionGuard() -> std::function<bool()>;
+		auto CanManageFolder(std::string_view Physical, std::string_view Virtual) const -> bool;
+		auto MoveSelection() -> void;
 		auto CanMutateContent() const -> bool;
 		auto CanDeleteSelection() const -> bool;
 		auto ResolveOperationItems(std::span<const FContentBrowserItem>, const FContentBrowserOperationContext&) const -> std::vector<FContentBrowserItem>;
@@ -62,56 +103,36 @@ namespace Durin::ContentBrowser::Private
 		auto FindItemAtPath(std::string_view VirtualPath) const -> FContentBrowserItem;
 		static auto CollectItemData(std::span<const FContentBrowserItem>) -> std::vector<FContentBrowserItemData>;
 		auto MoveItems(std::vector<FContentBrowserItem>, std::string Destination) -> bool;
-		auto PrepareForDraw() -> void;
-		auto DrawBrowserContents() -> void;
+		auto OnNavigated() -> void;
+		auto RestoreViewSettings(const FPresentationSettings& Next) -> void;
+		auto SaveViewSettings() -> void;
+		auto Reimport(std::string_view Path, bool FromFile) -> void;
+		auto SelectedItem() const -> const FContentBrowserItem*;
+		auto ImmediateView() -> FContentBrowserImGuiView&;
+		std::unique_ptr<FContentBrowserImGuiView> Immediate;
+		std::weak_ptr<class FRetainedBrowser> Retained;
+		FBrowserClipboard ClipboardAccess;
 		auto Refresh() -> void;
 		auto ApplyItemDataUpdates(std::span<const FContentBrowserItemDataUpdate>) -> void;
 		FDelegateHandle ItemDataUpdatedHandle;
 		FDelegateHandle ItemDataRefreshedHandle;
 		auto RefreshItemsSnapshot() -> void;
-		auto RebuildItems() -> void;
-		auto NavigateToPhysical(std::string_view PhysicalPath, bool bAddHistory = true) -> bool;
-		auto NavigateHistory(int32 Delta) -> void;
 		auto RefreshMountSnapshot() -> void;
 		auto PhysicalToVirtualDirectory(std::string_view PhysicalPath) const -> std::string;
-		auto QueueTreeAction(std::function<void()> Action) -> void;
-		auto QueueContentAction(std::function<void()> Action) -> void;
-		auto ExecuteTreeAction() -> void;
-		auto ExecuteContentAction() -> void;
 
-		auto DrawToolbar() -> void;
-		auto DrawDirectoryTree() -> void;
-		auto DrawDirectoryNode(const std::filesystem::path& Path, std::string_view Label, bool bMountRoot) -> void;
-		auto DrawContentArea() -> void;
-		auto DrawGrid() -> void;
-		auto TakeRevealIndex() -> std::optional<int32>;
-		auto DrawDetails() -> void;
-		auto DrawItemContextMenu(const FContentBrowserItem& Item) -> void;
 		auto MakeExtensionContext(const FContentBrowserItem* PrimaryItem = nullptr,
 			std::string_view TargetPhysicalDirectory = {}, std::string_view TargetVirtualDirectory = {}) const
 			-> FExtensionContext;
-		auto DrawExtensionMenu(EExtensionCategory Category, const FExtensionContext& Context) -> void;
-		auto DrawCreateMenu(std::string_view PhysicalDirectory, std::string_view VirtualDirectory) -> void;
-		auto DrawImportMenu(std::string_view PhysicalDirectory, std::string_view VirtualDirectory) -> void;
-		auto DrawDirectoryContextMenu(std::string_view PhysicalDirectory, bool bMountRoot) -> void;
-		auto DrawBackgroundContextMenu() -> void;
-		auto PrepareSelectionDetails() -> void;
-		auto DrawSelectionDetails() -> void;
-		auto DrawDialogs() -> void;
-		auto BeginAssetDragDrop(const FContentBrowserItem& Item) -> void;
-		auto AcceptAssetDrop(std::string_view DestinationDirectory, bool bPhysicalDirectory = false) -> void;
 
-		auto SelectItem(size_t Index) -> void;
 		auto OpenItem(const FContentBrowserItem& Item) -> void;
 		auto BeginRename(const FContentBrowserItem& Item) -> void;
-		auto DrawRenameEditor(const FContentBrowserItem& Item) -> void;
 		auto CancelRename() -> void;
 		auto CommitRename(const FContentBrowserItem& Item) -> bool;
 		auto SyncToItem(const FContentBrowserItem& Item) -> bool;
 		auto DuplicateItem(const FContentBrowserItem& Item) -> void;
 		auto CopyContentSelection() -> void;
 		auto PasteContent(std::string_view DestinationDirectory = {}) -> void;
-		auto HasContentClipboard() const -> bool;
+		auto HasContentClipboard(std::string_view Destination = {}) const -> bool;
 		auto CreateFolder(std::string_view PhysicalDirectory) -> void;
 		auto SaveItem(const FContentBrowserItem& Item) -> void;
 		auto ApplySaveResult(bool Success) -> void;
@@ -133,7 +154,7 @@ namespace Durin::ContentBrowser::Private
 		auto RequestDeleteSelection() -> void;
 		auto DeleteSelection() -> void;
 		auto ShowInExplorer(std::string_view PhysicalPath) const -> void;
-		auto CopyToClipboard(std::string_view Text) const -> void;
+		auto CopyToClipboard(std::string_view Text) -> bool;
 
 		auto SetError(std::string Message) -> void;
 		auto SetWarning(std::string Message) -> void;
@@ -141,22 +162,19 @@ namespace Durin::ContentBrowser::Private
 
 		auto DrawPreferences(std::string& OutError) -> void;
 		auto ResetPreferences() -> bool;
-		auto ApplyPreferences(const FPresentationSettings& Next) -> bool;
 		FEditorSettingsPageRegistration SettingsPage;
 		FPresentationSettings PresentationSettings;
+		std::optional<FPresentationSettings> FailedSave;
 		FSavePresentationSettings SavePresentationSettings;
 		std::shared_ptr<void> ExtensionLifetime = std::make_shared<uint8>(0);
 		FContentBrowserHostContext HostContext;
 		FContentBrowserDataQuery DataQuery;
 		FContentBrowserModel Model;
 		FContentBrowserSelection SelectionState;
-		std::array<char, 256> SearchBuffer{};
 		bool bFocusSearch = false;
 		EContentBrowserViewMode ViewMode = EContentBrowserViewMode::Grid;
 		bool bShowSelectionDetails = false;
 		bool bIconSizeLocked = false;
-		bool bContentItemHovered = false;
-		bool bBackgroundContextPending = false;
 		float IconSize;
 		float DirectoryTreeWidth;
 		struct FPendingFolder
@@ -170,16 +188,12 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserItemKey PendingReveal;
 		std::array<char, 256> RenameBuffer{};
 		bool bFocusRename = false;
-		bool bRenameEditorHovered = false;
-		bool bRefreshItemsOnFirstDraw = true;
+		bool bRefreshItemsOnFirstTick = true;
 		bool bSelectionRepairDeferred = false;
 		bool bResetContentScroll = false;
-		std::function<void()> DeferredTreeAction;
-		std::function<void()> DeferredContentAction;
 		std::string ErrorMessage;
 		std::string WarningMessage;
 		std::unique_ptr<FContentBrowserThumbnailReferences> ThumbnailReferences;
-		std::vector<FDetailRow> SelectionDetails;
 		uint64 PresentationRevision = 0;
 		EAdmissionState AdmissionState =
 			EAdmissionState::Accepting;

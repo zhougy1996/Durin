@@ -95,15 +95,26 @@ namespace Durin::PropertyEditor
 
 	auto FReferencePicker::SelectAsset(const FTopLevelAssetPath& Path, FReferenceAssignment* Request) const -> bool
 	{
-		if (bActors || !AssetPicker::IsSelectable(Path, Config))
-		{
-			if (Request) Request->Error = "The selected asset is no longer available or compatible.";
-			return false;
-		}
-		if (!Request) return true;
-		if (Config.AssignmentMode == EAssetAssignmentMode::AssetPath) return Request->Assign(FSoftObjectPath(Path));
-		auto* Object = AssetPicker::LoadSelection(Path, Config, Request->Error);
-		return Object && AssignObject(Object, *Request);
+		if (bActors) return false;
+		if (!Request) return AssetPicker::IsSelectable(Path, Config);
+		return CommitAsset(&Path, *Request);
+	}
+
+	auto FReferencePicker::CommitAsset(const FTopLevelAssetPath* Path, FReferenceAssignment& Request) const -> bool
+	{
+		auto Binding = Config;
+		Binding.AssignPathSelection = [&](std::string_view, std::string&) {
+			return Request.Assign(Path ? FSoftObjectPath(*Path) : FSoftObjectPath{});
+		};
+		Binding.AssignSelection = [&](DObject* Object, std::string&) { return AssignObject(Object, Request); };
+		return AssetPicker::Commit(Binding, Path, Request.Error);
+	}
+
+	auto FReferencePicker::Clear(FReferenceAssignment& Request) const -> bool
+	{
+		if (!bActors) return CommitAsset(nullptr, Request);
+		if (Config.AssignmentMode == EAssetAssignmentMode::AssetPath) return Request.Assign(FSoftObjectPath{});
+		return AssignObject(nullptr, Request);
 	}
 
 	auto FReferencePicker::AssignObject(DObject* Object, FReferenceAssignment& Request) const -> bool
@@ -159,8 +170,7 @@ namespace Durin::PropertyEditor
 		if (Action == EReferenceAction::Paste)
 		{
 			const auto Text = Host.Paste ? Host.Paste() : std::nullopt;
-			if (Text && *Text == "None")
-				return std::visit([&](const auto& Value) { return Request.Assign(std::decay_t<decltype(Value)>{}); }, Current);
+			if (Text && *Text == "None") return Clear(Request);
 			if (Text && bActors) return SelectActor(FindActor(*Text), &Request);
 			FTopLevelAssetPath Path;
 			if (Text && FTopLevelAssetPath::TryCreate(*Text, Path)) return SelectAsset(Path, &Request);

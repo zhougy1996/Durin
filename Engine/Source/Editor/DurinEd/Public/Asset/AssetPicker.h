@@ -103,8 +103,8 @@ namespace Durin
 		};
 		DURINED_API auto CreateSearch() -> std::unique_ptr<ISearch>;
 		DURINED_API auto IsSelectable(const FTopLevelAssetPath& Path, const FAssetPickerConfig& Config) -> bool;
-		DURINED_API auto LoadSelection(const FTopLevelAssetPath& Path, const FAssetPickerConfig& Config,
-			std::string& Error) -> DObject*;
+		// Commit is synchronous. Null explicitly clears the binding. Cancellation never calls Commit.
+		DURINED_API auto Commit(const FAssetPickerConfig& Config, const FTopLevelAssetPath* Path, std::string& Error) -> bool;
 		// Returns whether an asset path passes an optional literal path-prefix filter.
 		DURINED_API auto MatchesPathPrefix(std::string_view AssetPath, std::string_view PathPrefix) -> bool;
 		DURINED_API auto MatchesClass(

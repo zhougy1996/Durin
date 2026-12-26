@@ -25,6 +25,7 @@ namespace Durin::ContentBrowser::Private
 		// completed and the panel may repair its selection against current rows.
 		auto PumpPendingSnapshots() -> bool;
 		auto IsLoading() const -> bool { return ItemsRequest && ItemsRequest->State != EItemsRequestState::Completed; }
+		auto GetDirectoryRevision() const -> uint64 { return DirectoryRevision; }
 		auto GetNavigationRevision() const -> uint64 { return Session.NavigationRevision; }
 		// Invalidates publication and requests cooperative cancellation without waiting.
 		auto CancelPendingSnapshots() -> void;
@@ -69,6 +70,8 @@ namespace Durin::ContentBrowser::Private
 		auto GetHistory() const -> std::span<const std::string> { return Session.NavigationHistory; }
 		auto GetHistoryIndex() const -> int32 { return Session.HistoryIndex; }
 		auto GetSearch() const -> const std::string& { return Session.Query.Search; }
+		auto GetSortColumn() const -> EContentBrowserSortColumn { return Session.Query.SortColumn; }
+		auto IsSortAscending() const -> bool { return Session.Query.bSortAscending; }
 		auto GetTypeFilter() const -> EContentBrowserTypeFilter { return Session.Query.TypeFilter; }
 		auto IsShowingHiddenFiles() const -> bool { return Session.Query.bShowHiddenFiles; }
 		auto IsShowingRedirectors() const -> bool { return Session.Query.bShowRedirectors; }
@@ -83,6 +86,7 @@ namespace Durin::ContentBrowser::Private
 		// Queues tree-node I/O for the frame pump.
 		auto RequestDirectoryChildrenSnapshot(std::string_view PhysicalDirectory)
 			-> void;
+		auto IsDirectoryAvailable(const std::filesystem::path& Path) const -> bool;
 		auto FindNearestAvailableDirectory(std::string_view PhysicalPath) const
 			-> std::string;
 
@@ -90,6 +94,7 @@ namespace Durin::ContentBrowser::Private
 		auto ApplyItemUpdates(std::span<const FContentBrowserItemDataUpdate> Updates,
 			std::shared_ptr<const FContentBrowserItemRecords> Baseline = {},
 			std::shared_ptr<const FContentBrowserDataCompiledFilter> BaselineFilter = {}) -> bool;
+		auto ClearPublishedItems() -> void;
 		auto ReindexItems() -> void;
 		auto RequestItemsSnapshot(bool bPreserveItems) -> void;
 		auto PublishItems(FContentBrowserItemsCapture Capture, const std::vector<FContentBrowserItemDataUpdate>& Updates) -> void;
@@ -97,9 +102,9 @@ namespace Durin::ContentBrowser::Private
 			FContentBrowserDirectorySnapshot Snapshot) -> void;
 		auto InvalidateDirectoryTree() -> void;
 		auto ReportTaskFailure(std::string Message) -> void;
-		auto IsDirectoryAvailable(const std::filesystem::path& Path) const -> bool;
 
 		FContentBrowserSession Session;
+		uint64 DirectoryRevision = 0;
 		std::vector<FMountSnapshot> MountSnapshot;
 		std::unordered_map<std::string, std::shared_ptr<const FContentBrowserDirectorySnapshot>> DirectoryChildrenCache;
 		std::unordered_set<std::string> RequestedDirectoryChildrenSnapshots;

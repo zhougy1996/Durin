@@ -2,6 +2,7 @@
 
 #include "Application/MonaApplication.h"
 #include "Docking/DockProjection.h"
+#include "ContentBrowser/ContentBrowserTool.h"
 #include "EditorHostWindows.h"
 #include "EditorStyle.h"
 #include "Editor/EditorWindowPresentation.h"
@@ -38,7 +39,7 @@ namespace Durin::MainFrame
 		return Editors && Editors->ActivateAssetToolkit(*Owner);
 	}
 
-	auto FWorkspaceShell::Mount(const FDockSettings& Host, const std::shared_ptr<FAssetEditorToolkit>& Owner, const Dock::FEnvironment& Env) -> bool
+	auto FWorkspaceShell::Mount(FDockSettings& Host, std::shared_ptr<ContentBrowser::IRetainedBrowser> InBrowser, const std::shared_ptr<FAssetEditorToolkit>& Owner, const Dock::FEnvironment& Env) -> bool
 	{
 		auto Session = std::dynamic_pointer_cast<IRetainedWorkspace>(Owner);
 		if (!Session || !Owner->IsEditorOpen() || HostView) return false;
@@ -61,12 +62,33 @@ namespace Durin::MainFrame
 		LevelSlot = std::make_shared<MSizeBox>();
 		if (!Level.SelectForStartup(Env, Preferred) || !Reconcile(Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize(), nullptr, Env))
 			return false;
-		auto Shell = BuildShell(Env, Areas.front());
-		HostView = FDockProjection::Create(Host.GetProfile(), Host.GetLayout().Areas.front().Root,
-			[&](const Dock::FKey& Key) { return Key.Panel == Profile.Scope ? Shell : nullptr; },
-			[Weak](Dock::FEdit) { if (auto Self = Weak.lock()) Self->Activate(); });
-		auto Root = std::make_shared<MSizeBox>();
-		if (!HostView || !HostView->Mount(*Root)) return false;
+		HostSettings = &Host;
+		Browser = std::move(InBrowser);
+		LevelBody = BuildShell(Env, Areas.front());
+		HostSlot = std::make_shared<MSizeBox>();
+		std::shared_ptr<MWidget> Root = HostSlot;
+		if (Browser)
+		{
+			auto Body = std::make_shared<MVerticalBox>();
+			DockButton = MButton::Create("Dock in Layout", [Weak] {
+				if (auto Self = Weak.lock()) Self->PendingBrowser = EBrowserRequest::ToggleDock;
+			});
+			Body->AddChild(DockButton);
+			if (!Body->AddChild(Browser->Content(), FMonaBoxSize::Fill())) return false;
+			BrowserBody = Body;
+			DrawerSlot = std::make_shared<MSizeBox>();
+			DrawerSlot->SetCollapsed(true);
+			auto Overlay = std::make_shared<MOverlay>();
+			Overlay->AddChild(HostSlot);
+			auto Background = std::make_shared<MBorder>(FMonaFrameStyle{});
+			Background->SetContent(DrawerSlot);
+			Overlay->AddChild(Background, 1, {.Vertical = EMonaAlign::End});
+			Root = Overlay;
+			DockButton->SetCollapsed(true);
+		}
+		// A busy legacy operation can defer pilot admission. Leave its saved split untouched.
+		HostView = ProjectHost(Browser ? Host.GetLayout().Areas.front().Root : Host.GetProfile().DefaultRoot);
+		if (!HostView || !HostView->Mount(*HostSlot)) return false;
 		auto Primary = Windows.Primary;
 		auto Previous = Windows.StartupContent;
 		if (!Primary->SetContent(Root)) return false;
@@ -81,6 +103,114 @@ namespace Durin::MainFrame
 		});
 		Mona::FMonaApplication::Get().SetSurfaceDefaultFocus(Primary, Tools);
 		return true;
+	}
+
+	namespace
+	{
+		const Dock::FKey BrowserKey{"Host", "Content Browser"};
+	}
+
+	auto FWorkspaceShell::IsDocked() const -> bool
+	{
+		return HostView && HostView->IsVisible(BrowserKey);
+	}
+
+	auto FWorkspaceShell::ProjectHost(const Dock::FNode& Root, bool Drawer) -> std::shared_ptr<FDockProjection>
+	{
+		return FDockProjection::Create(HostSettings->GetProfile(), Root,
+			[this](const Dock::FKey& Key) { return Key == BrowserKey ? BrowserBody : LevelBody; },
+			[Weak = weak_from_this(), Drawer](Dock::FEdit Edit) {
+				auto Self = Weak.lock();
+				if (!Self) return;
+				if (Edit.Action == Dock::EAction::Focus)
+				{
+					if (Edit.Key == BrowserKey) Self->PendingBrowser = EBrowserRequest::Reveal;
+					else Self->Activate();
+				}
+				else if (Drawer) Self->PendingBrowser = EBrowserRequest::Dismiss;
+				else Self->HostEdit = std::move(Edit);
+			});
+	}
+
+	auto FWorkspaceShell::EditHost(const Dock::FEnvironment& Env, const Dock::FEdit& Edit) -> bool
+	{
+		auto Candidate = HostSettings->Preview(Env, Edit);
+		if (!Candidate) return false;
+		auto Next = ProjectHost(Candidate->Areas.front().Root);
+		if (!Next) return false;
+		const FDockProjection::FTransfer Changes[] = {
+			{HostSlot.get(), HostView.get(), Next.get()}, {DrawerSlot.get(), DrawerView.get(), nullptr}
+		};
+		if (!FDockProjection::Transfer({Changes, DrawerView ? 2u : 1u},
+			[&] { return HostSettings->Commit(Env, Edit); })) return false;
+		HostView = std::move(Next);
+		DrawerView.reset();
+		DrawerSlot->SetCollapsed(true);
+		DockButton->SetCollapsed(true);
+		return true;
+	}
+
+	auto FWorkspaceShell::UpdateBrowser(EBrowserRequest Request, const std::function<Dock::FEnvironment()>& Environment) -> void
+	{
+		using enum EBrowserRequest;
+		const auto PendingAction = std::exchange(PendingBrowser, None);
+		if (Request == None) Request = PendingAction;
+		auto Edit = std::exchange(HostEdit, {});
+		const auto Native = Windows.Primary->GetNativeWindow();
+		bool FocusSearch = false;
+		if (Request == ToggleDock)
+		{
+			if (IsDocked()) Edit = Dock::FEdit{Dock::EAction::Hide, BrowserKey};
+			else Edit = Dock::FEdit{Dock::EAction::Split, BrowserKey, {"Host", LevelEditor::LevelRootKey},
+				false, Dock::EKind::Vertical, 0.4};
+		}
+		if (Edit)
+		{
+			if (!EditHost(Environment(), *Edit))
+			{
+				DURIN_WARN("Could not publish browser layout. Keeping previous presentation.");
+				FocusSearch = DrawerView != nullptr;
+			}
+			else if (!IsDocked()) Focus(Preferred);
+			else FocusSearch = Edit->Action != Dock::EAction::Resize;
+		}
+		else if (DrawerView && (Request == ToggleDrawer || Request == Dismiss ||
+			(Request == None && !Browser->HasActiveDrag() && (!Native->IsFocused() || !DrawerSlot->HasFocusWithin()))))
+		{
+			const FDockProjection::FTransfer Close{DrawerSlot.get(), DrawerView.get(), nullptr};
+			if (FDockProjection::Transfer({&Close, 1}, {}))
+			{
+				DrawerView.reset();
+				DrawerSlot->SetCollapsed(true);
+				if (Request != None)
+				{
+					auto Previous = PreviousWindow.lock();
+					if (Previous && Previous != Native && Previous->IsVisible()) Previous->Focus();
+					else Focus(Preferred);
+				}
+				PreviousWindow.reset();
+			}
+		}
+		else if (Request == ToggleDrawer || Request == Reveal)
+		{
+			if (!IsBrowsing())
+			{
+				auto Next = ProjectHost(Dock::Stack(BrowserKey), true);
+				if (Next && Next->Mount(*DrawerSlot))
+				{
+					PreviousWindow = Mona::FMonaApplication::Get().GetFocusedWindow();
+					DrawerView = std::move(Next);
+					DockButton->SetCollapsed(false);
+					DrawerSlot->SetCollapsed(false);
+				}
+			}
+			FocusSearch = IsBrowsing();
+		}
+		if (DrawerView) DrawerSlot->SetConstraints({}, {.Override = std::min(Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize().y * .55f, 440.f)});
+		if (FocusSearch && Windows.Primary->IsMinimized()) Windows.Primary->RestoreWindow();
+		if (FocusSearch && !Native->IsFocused()) Native->Focus();
+		// Detached updates release cached preview bindings before the hidden controller tick.
+		Browser->Update(FocusSearch);
 	}
 
 	auto FWorkspaceShell::Project(const Dock::FNode& Root) -> std::shared_ptr<FDockProjection>

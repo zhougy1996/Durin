@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Fonts/MonaTextMetrics.h"
 #include "Widgets/MWidget.h"
 
 namespace Durin
@@ -11,11 +12,12 @@ namespace Durin
 
 namespace Durin::Mona
 {
-	struct FCaretStop
+	namespace Review
 	{
-		size_t Byte;
-		float X;
-	};
+		struct FTextProbe;
+		extern thread_local FTextProbe* TextProbe;
+	}
+
 	// Application-thread font resources. Only the resulting coverage crosses threads.
 	class FMonaFontServices
 	{

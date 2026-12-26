@@ -29,6 +29,7 @@ namespace Durin::PropertyEditor
 		auto Labels() const -> std::vector<std::string>;
 		auto IsActorPicker() const -> bool { return bActors; }
 		auto IsTruncated() const -> bool { return Assets ? Assets->IsTruncated() : bTruncated; }
+		auto Clear(FReferenceAssignment& Request) const -> bool;
 		auto Choose(size_t Index, FReferenceAssignment& Request) const -> bool;
 		auto Execute(EReferenceAction Action, const FReferenceActions& Host, const FReferenceValue& Current,
 			FReferenceAssignment& Request) const -> bool;
@@ -44,6 +45,7 @@ namespace Durin::PropertyEditor
 		auto ResolveActor(AActor* Actor, DWorld* World, FSoftObjectPtr& Soft) const -> bool;
 		auto FindActor(std::string_view Path) const -> AActor*;
 		auto SelectActor(AActor* Actor, FReferenceAssignment* Request) const -> bool;
+		auto CommitAsset(const FTopLevelAssetPath* Path, FReferenceAssignment& Request) const -> bool;
 		auto SelectAsset(const FTopLevelAssetPath& Path, FReferenceAssignment* Request) const -> bool;
 		auto AssignObject(DObject* Object, FReferenceAssignment& Request) const -> bool;
 		FAssetPickerConfig Config;

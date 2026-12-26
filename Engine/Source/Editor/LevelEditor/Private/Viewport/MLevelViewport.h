@@ -24,7 +24,7 @@ namespace Durin::LevelEditor
 		{
 			PlacementGeneration = Generation;
 			auto Pending = std::exchange(Placement, {});
-			if (!Generation || !Pending || Pending->Generation != Generation) return {};
+			if (PlayState != EPlayState::Editing || !Generation || !Pending || Pending->Generation != Generation) return {};
 			return Pending;
 		}
 
@@ -63,7 +63,7 @@ namespace Durin::LevelEditor
 	protected:
 		auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override
 		{
-			if (!PlacementGeneration || Event.Pointer.bPointerOccluded) return false;
+			if (Placement || PlayState != EPlayState::Editing || !PlacementGeneration || Event.Pointer.bPointerOccluded) return false;
 			if (auto Asset = Event.GetOperationAs<FAssetDragDropOp>()) return Asset->IsCurrent();
 			auto Assets = Event.GetOperationAs<FAssetCollectionDragDropOp>();
 			return Assets && Assets->IsCurrent() && !Assets->Paths.empty();

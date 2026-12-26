@@ -41,8 +41,12 @@ namespace Durin::PropertyEditor
 		Row->Clear = MButton::Create("Clear", [Weak] {
 			if (auto Self = Weak.lock())
 			{
+				if (Self->IsCurrent && !Self->IsCurrent()) return;
 				if (Self->Clear->HasFocus()) Self->Value->RequestFocus();
-				if (Self->Assign(Self->Empty) && Self->Search) Self->Toggle();
+				FReferenceAssignment Request{Self->Assign};
+				FReferencePicker Picker(Self->Required, Self->Empty, Self->ContextActor);
+				if (Picker.Clear(Request) && Self->Search) Self->Toggle();
+				if (!Request.Error.empty()) Self->Error(std::move(Request.Error));
 			}
 		});
 		Line->AddChild(Row->Clear, FMonaBoxSize::Fill());

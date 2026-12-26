@@ -19,6 +19,7 @@
 #include "DObject/PackageFormat.h"
 #include "DObject/Property.h"
 #include "Asset/AssetPicker.h"
+#include "Asset/Load.h"
 #include "Editor/EditorEngine.h"
 #include "PropertyEditor/PropertyEditing.h"
 #include "Transactions/Transaction.h"
@@ -484,6 +485,52 @@ TEST(FAssetPickerTests, KeepsLoadedAssetsInTheSamePackageDistinct)
 	EXPECT_EQ(AssetPicker::GetAssetPathOrNone(nullptr), "None");
 	MarkObjectHierarchyAsGarbage(Package);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FAssetPickerTests, CommitRechecksCatalogPolicyAndExactExportBeforeCallingOwner)
+{
+	using namespace Durin;
+	Testing::InitializeAssetSystemForTests();
+	Testing::FScopedMountRegistryFixture MountFixture;
+	Testing::RegisterMountPointForTests("/CommitPicker/", Testing::GetTestWorkDirectory().generic_string() + "/");
+	FPackagePath Package;
+	FTopLevelAssetPath First, Second;
+	ASSERT_TRUE(FPackagePath::TryCreate("/CommitPicker/Shared", Package));
+	ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Package, "First", First));
+	ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Package, "Second", Second));
+	auto Original = CaptureAssetRegistryPublication();
+	auto Publication = Original;
+	Publication.Assets.emplace(Package, FPackageData{
+		.PackagePath = Package,
+		.TopLevelAssets = {{.AssetPath = First, .AssetClassName = "Durin::DMaterial"},
+			{.AssetPath = Second, .AssetClassName = "Durin::DMaterial"}},
+		.FormatVersion = ObjectPackage::DastFormatVersion, .ObjectCount = 2});
+	Publication.ReferenceFingerprints.emplace(Package, FAssetPackageFingerprint{.ReaderVersion = ObjectPackage::DastFormatVersion});
+	ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
+	std::vector<std::string> Writes;
+	std::string Error;
+	FAssetPickerConfig Binding{
+		.RequiredClass = DObject::StaticClass(), .ClassPolicy = EAssetClassPolicy::Exact,
+		.AssignmentMode = EAssetAssignmentMode::AssetPath, .bAllowNone = false,
+		.AssignPathSelection = [&](std::string_view Path, std::string&) { Writes.emplace_back(Path); return true; }};
+	EXPECT_FALSE(AssetPicker::Commit(Binding, &First, Error));
+	Binding.ClassPolicy = EAssetClassPolicy::Derived;
+	Binding.PathPrefixFilter = "/Other/";
+	EXPECT_FALSE(AssetPicker::Commit(Binding, &First, Error));
+	Binding.PathPrefixFilter = "/CommitPicker/";
+	Binding.AcceptsAsset = [](const FAssetData& Data) { return Data.AssetPath.ToString().ends_with(".Second"); };
+	EXPECT_FALSE(AssetPicker::Commit(Binding, &First, Error));
+	EXPECT_FALSE(AssetPicker::Commit(Binding, nullptr, Error));
+	EXPECT_TRUE(Writes.empty());
+	EXPECT_TRUE(AssetPicker::Commit(Binding, &Second, Error)) << Error;
+	EXPECT_EQ(Writes, std::vector<std::string>{Second.ToString()});
+	EXPECT_FALSE(FindResidentPackage(Package));
+	Binding.bAllowNone = true;
+	EXPECT_TRUE(AssetPicker::Commit(Binding, nullptr, Error));
+	Original.ExpectedRevision = GetAssetCatalogRevision();
+	ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Original)));
+	EXPECT_FALSE(AssetPicker::Commit(Binding, &Second, Error));
+	EXPECT_EQ(Writes, (std::vector<std::string>{Second.ToString(), ""}));
 }
 
 TEST(FAssetPickerTests, OpeningMaterialCandidatesCompletesPopupLayout)

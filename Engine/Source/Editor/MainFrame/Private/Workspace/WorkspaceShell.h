@@ -7,6 +7,8 @@
 
 namespace Durin
 {
+	namespace ContentBrowser { class IRetainedBrowser; }
+	class FGenericWindow;
 	class FAssetEditorToolkit;
 	class FDockProjection;
 	class MButton;
@@ -25,7 +27,13 @@ namespace Durin::MainFrame
 		FWorkspaceShell(FEditorHostWindows& InWindows, FDockSettings& InLevel)
 			: Windows(InWindows), Level(InLevel) {}
 		~FWorkspaceShell();
-		auto Mount(const FDockSettings& Host, const std::shared_ptr<FAssetEditorToolkit>& Owner, const Dock::FEnvironment& Env) -> bool;
+		enum class EBrowserRequest { None, ToggleDrawer, ToggleDock, Reveal, Dismiss };
+		auto UpdateBrowser(EBrowserRequest Request, const std::function<Dock::FEnvironment()>& Environment) -> void;
+		auto ResetHost() -> void { HostEdit = Dock::FEdit{Dock::EAction::Reset}; }
+		auto HasBrowser() const -> bool { return Browser != nullptr; }
+		auto IsDocked() const -> bool;
+		auto IsBrowsing() const -> bool { return DrawerView || IsDocked(); }
+		auto Mount(FDockSettings& Host, std::shared_ptr<ContentBrowser::IRetainedBrowser> InBrowser, const std::shared_ptr<FAssetEditorToolkit>& Owner, const Dock::FEnvironment& Env) -> bool;
 		auto Owns(const std::shared_ptr<FAssetEditorToolkit>& Owner) const -> bool { return Toolkit.lock() == Owner; }
 		auto Request(Dock::FEdit Edit) -> void;
 		auto BeginFrame(const std::function<Dock::FEnvironment()>& Environment) -> void;
@@ -69,7 +77,17 @@ namespace Durin::MainFrame
 		std::weak_ptr<IRetainedWorkspace> Workspace;
 		FDockSpawners Spawners;
 		std::vector<std::shared_ptr<FDockSpawners::FRegistration>> Providers;
-		std::shared_ptr<FDockProjection> HostView;
+		auto ProjectHost(const Dock::FNode& Root, bool Drawer = false) -> std::shared_ptr<FDockProjection>;
+		auto EditHost(const Dock::FEnvironment& Env, const Dock::FEdit& Edit) -> bool;
+		FDockSettings* HostSettings = nullptr;
+		std::shared_ptr<ContentBrowser::IRetainedBrowser> Browser;
+		std::weak_ptr<FGenericWindow> PreviousWindow;
+		std::shared_ptr<MWidget> LevelBody, BrowserBody;
+		std::shared_ptr<MButton> DockButton;
+		std::shared_ptr<MSizeBox> HostSlot, DrawerSlot;
+		std::shared_ptr<FDockProjection> HostView, DrawerView;
+		std::optional<Dock::FEdit> HostEdit;
+		EBrowserRequest PendingBrowser = EBrowserRequest::None;
 		std::shared_ptr<MSizeBox> LevelSlot;
 		std::shared_ptr<MWidget> PreviousContent;
 		std::shared_ptr<MButton> Tools;
