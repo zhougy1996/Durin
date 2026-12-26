@@ -46,7 +46,10 @@ into threads. Each frame's module index identifies an entry in modules.
 Raw offsets remain available when symbols are missing. A nonzero analysis
 status indicates failure to recover any source location on the crashed
 thread or failure to obtain a report. Optimized code can lose or merge
-frames. Names supplied by Apple can appear without verified line numbers.
+frames. On arm64, a caller with line zero may resolve at the preceding
+call instruction within the same function. The text flags this explicitly
+and JSON preserves both offset and callSiteOffset. A leaf PC is never
+adjusted. Names supplied by Apple can appear without verified line numbers.
 
 ## Keep symbols with a release
 
@@ -62,3 +65,39 @@ bundles, including renamed Game executables. Stage uses the equivalent
 Prebuilt backends require their original provider's archive. Only distribute
 the delivery directory or Game.zip. Treat symbols, contexts and reports as
 private because they may identify local paths and source details.
+
+## Run opt-in acceptance
+
+Build the named test through [DevTool](../../Agents/Testing.md) in the
+corresponding Editor preset. The disabled fault case runs only in a child
+launched by the qualification script. Each case uses a distinct copy of
+the same binary to separate system incident histories. Ordinary tests do not intentionally
+crash. Expect Apple diagnostic reports and possible system notifications.
+
+```sh
+./DevTool test MacOSProcessCrashHandlerTests --preset MacOS-arm64-Debug-DurinEditor
+python Tools/CrashTool/qualify_macos.py Debug
+./DevTool test MacOSProcessCrashHandlerTests --preset MacOS-arm64-Release-DurinEditor
+python Tools/CrashTool/qualify_macos.py Release
+```
+
+The driver checks protected and unmapped memory on the main and worker
+threads, a fault inside a test-only dylib, abort and terminate. It validates
+the real report, thread and source location. Retain the printed
+`Build/CrashQualification-*` directories for diagnosis.
+
+For product acceptance first build DurinLauncher in the Editor preset and
+SandboxGameReceipt in the Game preset. Supply a fresh Sandbox export from
+`DevTool export --archive` with the same configuration. Replace Debug with
+Release for optimized coverage.
+
+```sh
+python Tools/CrashTool/qualify_macos.py Debug --products --export "<SandboxExportDirectory>"
+```
+
+This starts disposable children with `--wait-for-process`, sends SIGABRT
+before the application loop and leaves early startup contexts in the
+executable's Crashes directory. The export case copies Delivery to a fresh
+location and uses only the export's private symbol archive. Failures before
+the wait, missing system reports, unresolved expected frames and timeouts
+are failures of this gate. No crash switch is compiled into the product.

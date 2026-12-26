@@ -79,7 +79,7 @@ def test_atos_uses_image_slide_and_preserves_offset(context, tmp_path):
     assert run.call_args.args[0][-3:] == ["-l", "0x1000", "0x1008"]
     assert result.exit_code == 0 and result.faulting_thread == 17
     data = json.loads(result.log_path.with_suffix(".json").read_text())
-    assert data["threads"][0]["frames"][0] == dict(function="Fault()", module=0, offset=8,
+    assert data["threads"][0]["frames"][0] == dict(index=0, function="Fault()", module=0, offset=8,
                                                   file="My File.cpp", line=47)
 
 
@@ -112,3 +112,26 @@ def test_missing_tools_keep_thread_and_module(context, tmp_path):
         result = analyze_crash(context, tmp_path, report=report, log_directory=tmp_path)
     assert result.exit_code != 0
     assert "xcrun" in result.log_path.read_text() and result.faulting_thread == 17
+
+
+@pytest.mark.parametrize("function, expected", [("Caller", 209), ("Other", None)])
+def test_arm64_line_zero_only_recovers_same_function_caller(context, tmp_path, function, expected):
+    from CrashTool.analysis import analyze_crash
+
+    dwarf = tmp_path / "Game.dSYM/Contents/Resources/DWARF/Game"
+    dwarf.parent.mkdir(parents=True)
+    dwarf.touch()
+    report = tmp_path / "input.ips"
+    frames = [dict(imageIndex=0, imageOffset=offset) for offset in (8, 32)]
+    report.write_bytes(sample(threads=[dict(id=17, frames=frames)]))
+    with patch("CrashTool.macos.identities", return_value={(IDENTITY, "arm64")}), \
+            patch("CrashTool.macos.subprocess.run") as run:
+        run.return_value.stdout = ("Leaf (in Game) (Test.cpp:0)\nCaller (in Game) (Game.cpp:0)\n"
+                                   f"{function} (in Game) (Game.cpp:209)\n")
+        result = analyze_crash(context, tmp_path, report=report, log_directory=tmp_path)
+    assert run.call_args.args[0][-3:] == ["0x1008", "0x1020", "0x101c"]
+    leaf, caller = json.loads(result.log_path.with_suffix(".json").read_text())["threads"][0]["frames"]
+    assert "file" not in leaf and "callSiteOffset" not in leaf
+    assert caller.get("line") == expected and caller["offset"] == 32
+    assert caller.get("callSiteOffset") == (28 if expected else None)
+    assert result.exit_code == (0 if expected else 1)

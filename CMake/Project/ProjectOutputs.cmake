@@ -11,7 +11,7 @@ function(durin_archive_macos_symbols target)
 	get_target_property(_type ${target} TYPE)
 	if(_type MATCHES "^(EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)$")
 		add_custom_command(TARGET ${target} POST_BUILD
-			COMMAND "${Python_EXECUTABLE}" "${DURIN_WORKSPACE_DIR}/Tools/CrashTool/symbols.py"
+			COMMAND "${Python_EXECUTABLE}" "${DURIN_WORKSPACE_DIR}/Engine/Scripts/Build/archive_macos_symbols.py"
 				"$<TARGET_FILE:${target}>" "${DURIN_WORKSPACE_DIR}/Build/Symbols/MacOS"
 			VERBATIM)
 	endif()

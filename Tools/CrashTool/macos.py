@@ -38,17 +38,31 @@ def _resolve(image: dict, frames: list[dict], root: Path, timeout: int) -> str:
             for start in range(0, len(frames), 256):
                 group = frames[start:start + 256]
                 command = ["xcrun", "atos", "-arch", arch, "-o", str(dwarf), "-l", hex(base)]
+                # Non-leaf arm64 PCs are return addresses. Ask for the preceding
+                # call as well, but use it only for a line-zero result in the same function.
+                callers = [frame for frame in group if arch in ("arm64", "arm64e")
+                           and frame["index"] and frame["offset"] >= 4]
                 command.extend(hex(base + frame["offset"]) for frame in group)
+                command.extend(hex(base + frame["offset"] - 4) for frame in callers)
                 result = subprocess.run(command, check=True, text=True, capture_output=True, timeout=timeout)
                 lines = result.stdout.splitlines()
-                if len(lines) != len(group):
+                if len(lines) != len(group) + len(callers):
                     return "unexpected atos frame count"
+                pattern = re.compile(r"(.+?) \(in .+?\)(?: \((.+):(\d+)\))?")
+                sites = {frame["offset"]: pattern.fullmatch(line)
+                         for frame, line in zip(callers, lines[len(group):])}
                 for frame, line in zip(group, lines):
-                    match = re.fullmatch(r"(.+?) \(in .+?\)(?: \((.+):(\d+)\))?", line)
-                    if match:
-                        frame["function"] = match[1]
-                        if match[2]:
-                            frame.update(file=match[2], line=int(match[3]))
+                    match = pattern.fullmatch(line)
+                    if not match:
+                        continue
+                    frame["function"] = match[1]
+                    if match[3] == "0" and frame["index"]:
+                        site = sites.get(frame["offset"])
+                        if site and site[1] == match[1] and site[3] and int(site[3]) > 0:
+                            match = site
+                            frame["callSiteOffset"] = frame["offset"] - 4
+                    if match[3] and int(match[3]) > 0:
+                        frame.update(file=match[2], line=int(match[3]))
             return "matched"
         return status
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -66,7 +80,7 @@ def analyze_incident(artifact: CrashArtifact, incident: dict, symbols: Path,
         frames = []
         for raw in thread.get("frames", []):
             module = raw["imageIndex"]
-            frame = dict(module=module, offset=raw["imageOffset"], function=raw.get("symbol"))
+            frame = dict(index=len(frames), module=module, offset=raw["imageOffset"], function=raw.get("symbol"))
             frames.append(frame)
             grouped[module].append(frame)
         threads.append(dict(id=thread.get("id"), name=thread.get("name") or thread.get("queue"),
@@ -87,6 +101,8 @@ def analyze_incident(artifact: CrashArtifact, incident: dict, symbols: Path,
         for number, frame in enumerate(thread["frames"]):
             image = images[frame["module"]]
             location = f" {frame['file']}:{frame['line']}" if "file" in frame else ""
+            if "callSiteOffset" in frame:
+                location += f" (call site +{frame['callSiteOffset']:#x})"
             lines.append(f"  #{number:02} {image['name']}+{frame['offset']:#x} {frame['function'] or '?'}{location}")
     lines.append("Modules")
     for image in images:

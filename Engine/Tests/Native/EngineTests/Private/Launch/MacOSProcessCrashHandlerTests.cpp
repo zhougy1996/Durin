@@ -1,5 +1,8 @@
 #include "Runtime/Launch/Private/MacOS/MacOSProcessCrashHandler.h"
 
+#include "Diagnostics/ProcessCrashContext.h"
+#include "Misc/Build.h"
+#include "Misc/Version.h"
 #include "NativeTestSupport.h"
 
 #include <csignal>
@@ -49,6 +52,8 @@ TEST(FMacOSProcessCrashHandlerTests, RootPublicationRequiresInstallAndAbsoluteSa
 	Durin::UninstallMacOSProcessCrashHandler();
 }
 
+extern "C" void FaultInTestLibrary(volatile char* Page);
+
 // Started only by the external crash qualification driver in a disposable process.
 namespace
 {
@@ -64,6 +69,7 @@ TEST(FMacOSProcessCrashHandlerTests, DISABLED_NativeFault)
 	const char* Mode = std::getenv("DURIN_PROBE_MODE");
 	ASSERT_NE(Root, nullptr);
 	ASSERT_NE(Mode, nullptr);
+	Durin::InitializeProcessCrashContext(DURIN_RUNTIME_VARIANT, DURIN_BUILD_TYPE_STRING, Durin::GetEngineVersionString());
 	ASSERT_TRUE(Durin::InstallMacOSProcessCrashHandler());
 	ASSERT_TRUE(Durin::PublishMacOSProcessCrashRoot(Root));
 	const std::string_view Kind(Mode);
@@ -71,8 +77,15 @@ TEST(FMacOSProcessCrashHandlerTests, DISABLED_NativeFault)
 	if (Kind == "terminate") std::terminate();
 	void* Page = mmap(nullptr, 1, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
 	ASSERT_NE(Page, MAP_FAILED);
-	auto Fault = [Page] { FaultAtProtectedPage(static_cast<volatile char*>(Page)); };
-	if (Kind == "worker")
+	if (Kind == "module") FaultInTestLibrary(static_cast<volatile char*>(Page));
+	auto Fault = [Page, Kind] {
+		if (Kind == "unmapped" || Kind == "worker-unmapped")
+		{
+			ASSERT_EQ(munmap(Page, 1), 0);
+		}
+		FaultAtProtectedPage(static_cast<volatile char*>(Page));
+	};
+	if (Kind == "worker" || Kind == "worker-unmapped")
 	{
 		std::thread([Fault] {
 			pthread_setname_np("DurinFaultWorker");
@@ -81,7 +94,7 @@ TEST(FMacOSProcessCrashHandlerTests, DISABLED_NativeFault)
 	}
 	else
 	{
-		ASSERT_EQ(Kind, "main");
+		ASSERT_TRUE(Kind == "main" || Kind == "unmapped");
 		Fault();
 	}
 	FAIL() << "Protected page write returned";

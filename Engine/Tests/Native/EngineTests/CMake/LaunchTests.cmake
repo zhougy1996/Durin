@@ -121,6 +121,9 @@ else()
 endif()
 
 if(APPLE)
+	add_library(MacOSFaultFixture SHARED EXCLUDE_FROM_ALL
+		"${CMAKE_SOURCE_DIR}/Engine/Tests/Fixtures/Crash/MacOSFault.cpp")
+	durin_archive_macos_symbols(MacOSFaultFixture)
 	durin_add_native_test(MacOSProcessCrashHandlerTests
 		DOMAINS launch
 		MODULES launch
@@ -130,8 +133,10 @@ if(APPLE)
 			Private/Launch/MacOSProcessCrashHandlerTests.cpp
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Launch/Private/MacOS/MacOSProcessCrashHandler.cpp
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source
-		LIBRARIES Core
+		LIBRARIES Core MacOSFaultFixture
 	)
+
+	durin_archive_macos_symbols(MacOSProcessCrashHandlerTests)
 
 	if(DURIN_ENABLE_APPLICATION_TESTS)
 		durin_add_native_test(MacOSWindowLifecycleTests
