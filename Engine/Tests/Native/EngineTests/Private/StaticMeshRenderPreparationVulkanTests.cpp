@@ -51,7 +51,7 @@
 #include "Renderers/InstanceCulling.h"
 #include "MeshReadbackTestSupport.h"
 #include "Renderers/RendererRDGAllocator.h"
-#include "Renderers/MaterialPSOPrecacheCollector.h"
+#include "PSOPrecacheMaterial.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -1049,22 +1049,22 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 			const auto* Surface = Opaque->GetMaterialNoFallback(Opaque->GetFeatureLevel());
 			ASSERT_TRUE(Surface);
 			const auto& Binding = *Geometries[1].Binding;
-			const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
+			const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
 			for (size_t Index = 0; Index < PSOs.size(); ++Index)
 			{
 				const FQualificationFactory Factory(false, static_cast<uint32>(Index));
 				const FMeshPassProcessorBatch Batch{Surface->GetRenderingThreadProperties(), Factory, {}, EGeometryTopology::TriangleList, {}, true};
 				FMeshPassShaders Shaders;
-				const auto Result = Processor.PrepareShaders(Batch.Material, Batch.Factory, Authored, Shaders);
+				const auto Result = Processor->PrepareShaders(Batch.Material, Batch.Factory, Authored, Shaders);
 				ASSERT_TRUE(Result) << Result.error();
 				const FQualificationFactory Other(false, static_cast<uint32>(1 - Index));
 				const FMeshPassProcessorBatch OtherBatch{Batch.Material, Other, {}, Batch.Topology, {}};
 				FMeshPassShaderBindings Rejected;
-				EXPECT_FALSE(Processor.PreparePipeline(OtherBatch, Shaders, Binding.Declaration, Rejected));
+				EXPECT_FALSE(Processor->PreparePipeline(OtherBatch, Shaders, Binding.Declaration, Rejected));
 				EXPECT_FALSE(Rejected);
 				auto& Pipeline = PreparedPipelines[Index];
-				ASSERT_TRUE(Processor.PreparePipeline(Batch, Shaders, Binding.Declaration, Pipeline));
-				ASSERT_TRUE(Processor.BuildPSOInitializer(Batch, Shaders, Binding.Declaration, Initializers[Index]));
+				ASSERT_TRUE(Processor->PreparePipeline(Batch, Shaders, Binding.Declaration, Pipeline));
+				ASSERT_TRUE(Processor->BuildPSOInitializer(Batch, Shaders, Binding.Declaration, Initializers[Index]));
 				PSOs[Index] = PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, Initializers[Index]);
 				ASSERT_TRUE(PSOs[Index]);
 			}
@@ -3045,31 +3045,22 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 	const auto Factory = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey()); ASSERT_TRUE(Factory);
 	const std::array Factories{FPSOPrecacheVertexFactoryData(&Factory->GetType())};
 	std::vector<FMaterialPSOPrecacheRequestID> Repeated;
-	Material->PrecachePSOs(Renderer, ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, Repeated);
+	Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, Repeated);
 	ASSERT_EQ(Repeated.size(), 1u);
 	ASSERT_EQ(LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().size(), 1u);
 	EXPECT_EQ(Repeated[0], LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests()[0]);
 	{
-		std::vector<FMaterialPSOPrecacheRequestID> ViaHost;
-		Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, ViaHost);
-		ASSERT_EQ(ViaHost.size(), 1u);
-		EXPECT_EQ(ViaHost[0], Repeated[0]);
 		if (HighScene->GetFeatureLevel() != ERHIFeatureLevel::ES3_1)
 		{
 			const auto HighRequests = HighComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests();
 			ASSERT_EQ(HighRequests.size(), 1u);
-			EXPECT_NE(ViaHost[0], HighRequests[0]);
+			EXPECT_NE(Repeated[0], HighRequests[0]);
 		}
 		// Skipped inputs leave earlier observations intact.
+		EXPECT_TRUE(Material->PrecachePSOs(static_cast<ERHIFeatureLevel>(255), Factories, {}, EPSOPrecachePriority::Medium, Repeated).empty());
 		Testing::FEngineTestEnvironment NoHost(nullptr);
-		Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, ViaHost);
-		ASSERT_EQ(ViaHost.size(), 1u);
-		EXPECT_EQ(ViaHost[0], Repeated[0]);
-		EXPECT_NE(FMaterialPSORequestManager::Get().GetState(ViaHost[0]), EMaterialPSOPrecacheState::Stale);
-		Material->PrecachePSOs(Renderer, static_cast<ERHIFeatureLevel>(255), Factories, {}, EPSOPrecachePriority::Medium, ViaHost);
-		ASSERT_EQ(ViaHost.size(), 1u);
-		EXPECT_EQ(ViaHost[0], Repeated[0]);
-		EXPECT_NE(FMaterialPSORequestManager::Get().GetState(ViaHost[0]), EMaterialPSOPrecacheState::Stale);
+		EXPECT_TRUE(Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, Repeated).empty());
+		ASSERT_EQ(Repeated.size(), 1u);
 	}
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 		for (auto* Scene : {HighScene, LowScene}) {
@@ -3113,8 +3104,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 	} DirectCleanup{DirectCollector, DirectInitializers, ExpectedCommandPipeline};
 	DirectCollector = RendererPrivate::FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, RendererPrivate::EMeshPipelinePass::Forward);
 	ASSERT_TRUE(DirectCollector);
-	const auto Collected = DirectCollector->CollectPSOInitializers(DirectParams, DirectInitializers);
-	ASSERT_TRUE(Collected) << Collected.error();
+	DirectCollector->CollectPSOInitializers(DirectParams, DirectInitializers);
 	ASSERT_GT(DirectInitializers.size(), 1u);
 	bool CommandReady = false, BindingContextsValidated = false;
 	const auto DirectDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -3179,8 +3169,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 				EXPECT_FALSE(WrongMaterial.GetMaterialShaders());
 				Identity.BlendMode = Properties.BlendMode;
 				FMeshPassShaders WrongStages;
-				const auto& Sky = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Sky);
-				ASSERT_TRUE(Sky.PrepareShaders(Identity, *Factory, LowProgram, WrongStages));
+				const auto Sky = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Sky);
+				ASSERT_TRUE(Sky->PrepareShaders(Identity, *Factory, LowProgram, WrongStages));
 				EXPECT_EQ(DirectCollector->BuildPSOInitializer(Batch, WrongStages, Initializer.VertexDeclaration, Rejected).Status,
 					EShaderBuildStatus::Error);
                 const auto PublishedPipeline = Command;
@@ -3234,7 +3224,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					FGraphicsPipelineStateInitializer ValidationInitializer;
 					ASSERT_TRUE(PassProcessor.BuildPSOInitializer(ShadowBatch, ShadowShaders, Pipeline.GetInitializer().VertexDeclaration, ValidationInitializer));
 					FPSOPrecacheData ValidationData(ValidationInitializer);
-					ValidationData.PSOCollectorIndex = FPSOCollectorCreateManager::GetIndex(EShadingPath::Deferred, "ShadowDepth");
+					ValidationData.PSOCollectorIndex = PassProcessor.PSOCollectorIndex;
 					ValidationData.VertexFactoryType = &Factory->GetType();
 					const auto ShadowRequest = PrecachePSO(ValidationData);
 					ASSERT_EQ(ShadowRequest.Wait(), ERHIPipelineState::Ready);
@@ -3539,32 +3529,29 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 			FlushRenderingCommands();
 		}
 	} ConfigUpdateDrain{ConfigUpdateBlocker, Renderer, InitialConfig.Settings};
-	// This frame is queued before the policy update but sees the future admission.
+	// Run an old frame before the queued policy updates retire outdated requests.
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 		FGeometryQualificationFrame Frame(Commands);
 		Renderer.BeginFrame_RenderThread(Commands);
-		ASSERT_EQ(UpdatedRequests.size(), 1u);
-		EXPECT_NE(FMaterialPSORequestManager::Get().GetState(UpdatedRequests[0]), EMaterialPSOPrecacheState::Stale);
 	});
 	auto Settings = InitialConfig.Settings;
 	Settings.bHybrid = false;
 	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
 	Settings.bHitProxy = false;
 	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
-	EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Repeated[0]), EMaterialPSOPrecacheState::Stale);
-	EXPECT_NE(FMaterialPSORequestManager::Get().GetState(Repeated[0]), EMaterialPSOPrecacheState::Completed);
 	const auto Updated = Renderer.GetSceneRenderPreparationConfig(LowScene->GetFeatureLevel());
 	EXPECT_GT(Updated.Version, InitialConfig.Version);
 	// Admit before the queued render-thread update: it must survive old-work retirement.
-	Material->PrecachePSOs(Renderer, LowScene->GetFeatureLevel(), Factories, {}, EPSOPrecachePriority::Medium, UpdatedRequests);
+	const auto UpdatedEvents = Material->PrecachePSOs(LowScene->GetFeatureLevel(), Factories, {}, EPSOPrecachePriority::Medium, UpdatedRequests);
 	ASSERT_EQ(UpdatedRequests.size(), 1u);
 	EXPECT_NE(UpdatedRequests[0], Repeated[0]);
 	// Collection and cache submission finish even while the old RT config is installed.
 	ConfigUpdateBlocker.Release();
 	FlushRenderingCommands();
-	EXPECT_NE(FMaterialPSORequestManager::Get().GetState(UpdatedRequests[0]), EMaterialPSOPrecacheState::Stale);
-	ASSERT_TRUE(Tasks::Wait(FMaterialPSORequestManager::Get().GetCompletionTasks(UpdatedRequests), 30.0));
-	ASSERT_EQ(FMaterialPSORequestManager::Get().GetState(UpdatedRequests[0]), EMaterialPSOPrecacheState::Completed);
+	ASSERT_TRUE(Tasks::Wait(UpdatedEvents, 30.0));
+	std::vector<FMaterialPSOPrecacheRequestID> Reused;
+	EXPECT_TRUE(Material->PrecachePSOs(LowScene->GetFeatureLevel(), Factories, {}, EPSOPrecachePriority::Medium, Reused).empty());
+	EXPECT_EQ(Reused, UpdatedRequests);
 	Settings.bForward = false;
 	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {

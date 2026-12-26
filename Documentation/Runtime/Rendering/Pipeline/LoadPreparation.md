@@ -89,9 +89,20 @@ device cache across policy changes.
 ### Material requests
 
 Engine owns one `FMaterialPSORequestManager`. Renderer opens it with its
-initial configuration, supplies collectors and closes it before RHI shutdown. Admission is closed without Renderer.
-`DMaterialInterface::PrecachePSOs` keeps the accepted resource alive through
-collection and submission. Append unique nonzero IDs to the caller's array.
+initial nonzero configuration version and closes it before RHI shutdown.
+`DMaterialInterface::PrecachePSOs` reads the host Renderer's preparation
+configuration once per material submission and calls the Engine manager
+directly for each Vertex Factory. On a cache miss the manager calls
+`FMaterialShaderMap::CollectPSOPrecacheData` on the accepted game-thread map.
+Callers select the feature level and material quality.
+Without a host Renderer or a supported configuration the call returns no
+events and leaves existing request IDs intact.
+
+The material keeps the accepted resource alive through
+collection and submission. It appends unique nonzero IDs and returns the
+compile events collected during submission. A shared pending request
+contributes its outstanding RHI compile events. Skipped inputs and settled cache hits
+contribute no event. IDs and events need not have matching indices.
 Skip unavailable programs, unsupported factories and unavailable backends
 independently. Earlier contributions remain valid.
 Include `PSOPrecache.h` for initializer and parameter values and
@@ -104,15 +115,14 @@ skipped. Equal keys share a numeric `FMaterialPSOPrecacheRequestID`, priority
 and completion state. Dropping component IDs
 preserves pending compilation and completed coverage. Each material registers
 only IDs. The manager indexes live entries by key and ID. IDs increase
-across clears. A reentrant collector must still find its original ID before
-publishing. A missing ID, changed shader generation or obsolete configuration
-reads as stale. Native
-compilation owns its RHI inputs and never pins the material.
+across clears. A missing ID, changed shader generation or obsolete configuration
+invalidates the request. Native compilation owns its RHI inputs and never
+pins the material.
 
 Clearing or replacing the accepted program, detaching its resource or changing
 effective depth or sky policy unlinks that resource's requests. Retirement
-releases acquisitions immediately. Accepted tasks keep their original
-dependencies until publication. The material update
+releases acquisitions immediately. Components already waiting on RHI tasks keep
+those dependencies until publication. The material update
 batch refreshes affected component bindings, including withheld proxies.
 Numeric edits and unchanged publication preserve the requests.
 The previous parent's requests remain available to other users.
@@ -124,19 +134,44 @@ Collection needs no Scene, live vertex buffer or draw submission.
 [Mesh pass selection](../Materials/MaterialShaderStages.md#atomic-admission)
 is shared with drawing.
 
-Each registered collector appends owned `FPSOPrecacheData` descriptions in
-one call. An inapplicable pass appends nothing. A collection error leaves earlier
-descriptions available for submission. Registration uses shading path and stable collector index
-at module startup. Removal requires quiescent users. Local/Spline fixed
-vertex-fetch layouts share the drawing layout provider. Each graphics
-description retains its RHI shaders and vertex declaration through submission.
-Custom vertex layouts must supply the same elements as the draw. A cooked
+The shader map enumerates registered `IPSOCollector` factories. Each pass
+appends owned `FPSOPrecacheData` descriptions through a void interface.
+An inapplicable pass or unavailable shader contributes nothing. A mesh pass
+logs declaration or pipeline layout failures locally. Other passes continue
+and previously appended descriptions remain valid. The shader map calls
+each available collector once and returns the array as appended.
+
+Renderer registers collectors once at module startup. Each shading path has
+64 slots assigned in order. During collection the registry is read-only and
+readers take no locks. Registration
+and removal must be serialized with each other and with all readers. Stop
+using factories and their instances before module removal. Unregistration
+clears the slot without reusing its index or shrinking the enumeration range.
+Tests use the same static registration lifetime.
+
+Renderer uses one `TRegisterMeshPassProcessor` declaration per mesh pass.
+It registers the Engine collector first, then stores the allocated index
+in the Renderer pass entry. Draw and precache requests create independent
+processors through that entry and share its index regardless of validation
+settings. The collector factory takes no arguments. Feature level comes
+from the material request during collection. Standalone collectors can
+register with Engine without a mesh pass.
+
+`FPSOPrecacheVertexFactoryData` resolves and validates the default vertex
+elements once at construction. Mesh material slots, the request key and
+mesh passes use the same canonical CPU layout. A missing layout skips the
+request. Manual vertex fetch can use an explicit empty layout. Reduced
+streams come from the factory on demand, even with a custom default layout.
+Local/Spline fixed layouts share the drawing layout provider. Custom layouts
+must match the draw. Each graphics description retains its RHI shaders and
+vertex declaration through submission. A cooked
 map that excludes editor passes contributes no HitProxy descriptions even
 when picking is enabled in the renderer configuration.
 
-Collectors run outside the manager lock with locally owned inputs. Cache
-admission rechecks material, shader and configuration validity and serializes
-with renderer invalidation. A late collector cannot restore retired work.
+Collectors run outside the manager lock. Before submission the manager
+looks up the original request ID and checks shader generation and configuration
+under the lock shared with Renderer invalidation. A late result cannot
+restore retired work.
 Shader reload advances the shader generation. Renderer shutdown closes
 admission and retires all remaining requests.
 
@@ -145,12 +180,12 @@ in two passes, required first. Validation uses original description indices.
 Each required admission uses the higher of description and caller priority.
 Optional work always uses Low and contributes no wait. Skip invalid
 descriptions. A failed native attempt ends only its own wait. Empty required
-coverage completes inline. The manager publishes a shared `Tasks::FTaskEvent`
-before collection so reentrant requests see the same completion. Each pending
-required admission contributes its RHI publication task. Collection triggers
-the event outside the manager lock on every exit, including retirement.
-Completion follows the last dependency. A priority increase during collection
-sets the priority used for submission. Later increases promote shared work.
+coverage completes inline. Synchronous collection creates no task. Each
+distinct pending required compile contributes its RHI publication task
+directly. Callers use those tasks for readiness.
+Repeated acquisitions of the same task still count separately for retention.
+The manager drops settled results when revisiting a request. Later priority
+increases promote only pending work.
 
 Descriptions default to `Uncached`. Only required material descriptions
 honor `EPSOPrecacheInMemoryMode::Cached`. Optional work and
@@ -189,8 +224,11 @@ Shipping. Overrides must be consistent across the target. Precache collection
 and pipeline binding remain available in every configuration.
 
 `MESH_DRAW_COMMAND_DEBUG_DATA` adds the collector index and vertex factory type
-to mesh commands. `PSO_PRECACHING_VALIDATE` compiles the optional validation
-observer. Without command debug data, validation records uses with `INDEX_NONE`
+to mesh commands. With `PSO_PRECACHING_VALIDATE`, each collector can record
+its index and vertex factory type on the descriptions it produces. Unknown
+sources retain `INDEX_NONE` or a null factory. Both fields are compiled out
+of `FPSOPrecacheData` when validation is disabled.
+Without command debug data, validation records uses with `INDEX_NONE`
 and a null factory. Covered identities still use their collection metadata.
 Uncovered draws without a collector are counted as untracked.
 
@@ -225,20 +263,23 @@ GPU-culling PSOs remain outside component coverage.
 
 Default `DelayUntilPSOPrecached` delays creation only for outstanding
 required work. `AlwaysCreate` never waits. A skipped input, a failed attempt
-or an already retired ID adds no new dependency. Retirement does not detach
-prerequisites from an accepted task.
-`FPSOPrecacheComponentData` stores the current IDs. Collection never starts
+or an already retired ID adds no new dependency.
+`FPSOPrecacheComponentData` keeps IDs for priority boosts. It compares
+the current and completed job sets locally. `IsPSOPrecaching` describes
+the component wait, so unregistered and AlwaysCreate components report
+false even when shared compilation continues. Collection never starts
 shader compilation or retries missing inputs on idle ticks. Binding changes and
 material publication can update affected primitives.
 
 Only registered components delaying a proxy launch a GameThread task with
-the pending material tasks as prerequisites. Empty, settled and AlwaysCreate
+the pending RHI compile events as prerequisites. Empty, settled and AlwaysCreate
 sets need no callback. The task captures a weak component and the local job
 set. Reset, unregister or replacement invalidates old callbacks without
 canceling shared work. The ordinary [task executor](../../Core/TaskSystem.md)
 delivers completion independently of Renderer frames and World updates.
 
-On the GameThread, skip exit, stale sets, dead scenes and existing proxies.
+On the GameThread, skip exit and stale sets. Mark the current set complete
+before attempting proxy creation. Skip dead scenes and existing proxies.
 A queued structural update owns replacement. Otherwise `CreateRenderState`
 resumes the withheld proxy using its current requests. Shutdown lets RHI
 publication settle dependencies before task system drain.
@@ -248,8 +289,9 @@ enumerating components, recollecting their sets or rebuilding published
 proxies. A subsequent draw may compile a cold pipeline. Renderer draw-cache
 invalidation remains independent of automatic warming.
 
-`CheckPSOPrecachingAndBoostPriority` promotes shared work monotonically. Visible
-components use Highest, hidden components High; optional warming uses Low priority. The native queue selects the most urgent queued task with
+`CheckPSOPrecachingAndBoostPriority` submits the current IDs in one batch
+only when the component is waiting and its priority increases. Visible
+components use Highest, hidden components High and optional warming Low. The native queue selects the most urgent queued task with
 FIFO order within each ready priority queue. Promoted work joins the
 destination tail. An executing driver call is never preempted.
 

@@ -12,7 +12,7 @@
 #include "InstanceCullingCapture.h"
 #include "RHIResources.h"
 #include "RHIFeatureLevel.h"
-#include "PSOPrecacheMaterial.h"
+#include "SceneRenderPreparationConfig.h"
 
 namespace Durin
 {
@@ -94,8 +94,6 @@ namespace Durin
 		// GameThread. Renderer owns policy, capability capture and version publication.
 		virtual auto GetSceneRenderPreparationConfig(ERHIFeatureLevel) const -> FSceneRenderPreparationConfig { return {}; }
 		virtual auto SetPreparationSettings(const FRendererPreparationSettings&) -> bool { return false; }
-		virtual auto PrecacheMaterialPSOs(FMaterialPSOPrecacheParams) -> FMaterialPSOPrecacheRequestID
-		{ return 0; }
 		virtual auto RenderHitProxies(FRHICommandListImmediate&, FSceneInterface*, const FHitProxyRenderRequest&) -> std::shared_ptr<const FHitProxyMap> { return {}; }
 		virtual auto CreateScene() -> FScenePtr = 0;
 		virtual auto CreateScene(ERHIFeatureLevel FeatureLevel) -> FScenePtr { return {}; }

@@ -1,11 +1,9 @@
 #include "Components/PrimitiveComponent.h"
 
 #include "CoreGlobals.h"
-#include "DynamicRHI.h"
 #include "Engine/Engine.h"
 #include "Engine/Actor.h"
 #include "Engine/World.h"
-#include "IRendererModule.h"
 #include "Materials/MaterialInterface.h"
 #include "Rendering/SceneInterface.h"
 #include "RenderingThread.h"
@@ -19,11 +17,6 @@ namespace Durin
 		return GEngine ? GEngine->GetInitialWorldType() == EWorldType::Game : !DURIN_WITH_EDITOR;
 	}
 
-	auto DPrimitiveComponent::GetPSOPrecacheRenderer() const -> IRendererModule*
-	{
-		if (auto* Scene = GetRenderScene()) if (auto* Renderer = Scene->GetRendererModule()) return Renderer;
-		return GEngine ? GEngine->GetRendererModule() : nullptr;
-	}
 	auto DPrimitiveComponent::PostLoad() -> void
 	{
 		Super::PostLoad();
@@ -46,15 +39,17 @@ namespace Durin
 		SetupPrecachePSOParams(PrecacheParams);
 		CollectPSOPrecacheData(PrecacheParams, Params);
 		std::vector<FMaterialPSOPrecacheRequestID> Requests;
-		auto* Renderer = GetPSOPrecacheRenderer();
-		if (Renderer && GDynamicRHI && GDynamicRHI->RHIGetCapabilities())
-			for (const auto& Param : Params)
-				if (Param.MaterialInterface)
-					Param.MaterialInterface->PrecachePSOs(*Renderer, FeatureLevel, Param.VertexFactoryDataList,
-						Param.PSOPrecacheParams, Param.Priority, Requests, Quality);
+		std::vector<Tasks::FTask> CompileEvents;
+		for (const auto& Param : Params)
+			if (Param.MaterialInterface)
+			{
+				auto Events = Param.MaterialInterface->PrecachePSOs(FeatureLevel, Param.VertexFactoryDataList,
+					Param.PSOPrecacheParams, Param.Priority, Requests, Quality);
+				CompileEvents.append_range(std::move(Events) | std::views::as_rvalue);
+			}
 		// Registration recollects PostLoad work for the actual scene.
 		const bool Wait = IsRegistered() && PSOPrecacheProxyCreationStrategy == EPSOPrecacheProxyCreationStrategy::DelayUntilPSOPrecached;
-		PSOPrecacheComponentData.SetRequests(std::move(Requests), Wait ? this : nullptr);
+		PSOPrecacheComponentData.SetRequests(std::move(Requests), CompileEvents, Wait ? this : nullptr);
 	}
 
 	auto DPrimitiveComponent::CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority Priority) -> bool

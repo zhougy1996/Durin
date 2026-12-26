@@ -7,7 +7,7 @@
 namespace Durin::Testing
 {
 #if DURIN_WITH_EDITOR
-	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FGameThreadTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
 #else
 	static TTestEnvironments<FTaskEnvironment> Environments;
 #endif

@@ -24,6 +24,8 @@ namespace Durin
 	class FVertexFactoryType;
 	class FShaderCompilingManager;
 	struct FMaterial;
+	struct FMaterialPSOPrecacheParams;
+	struct FPSOPrecacheData;
 	struct FMaterialCompilerEnvironment;
 	struct FMaterialShaderMapLayout;
 	struct FMaterialTranslatedProgram;
@@ -204,6 +206,7 @@ namespace Durin
 		auto MaterialModifiesMeshPosition() const -> bool { return bModifiesMeshPosition; }
 		ENGINE_API auto IsCompleteDefaultSurface() const -> bool;
 		ENGINE_API auto IsComplete(const FMaterialShaderEntrySet& Required) const -> bool;
+		ENGINE_API auto CollectPSOPrecacheData(const FMaterialPSOPrecacheParams& Params) const -> std::vector<FPSOPrecacheData>;
 		ENGINE_API auto FindParameterField(const FMaterialParameterInfo& Info) const -> std::optional<uint32>;
 		ENGINE_API auto GetShaderMapId() const -> FMaterialShaderMapId;
 		// Looks up a resident map. An invalid or evicted ID returns null.

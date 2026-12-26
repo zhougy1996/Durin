@@ -104,7 +104,8 @@ namespace Durin::RendererPrivate
 		{
 		public:
 			using FMeshPassProcessor::FMeshPassProcessor;
-			auto GetPass() const -> EMeshPipelinePass override { return EMeshPipelinePass::ShadowDepth; }
+			static constexpr EMeshPipelinePass PassType = EMeshPipelinePass::ShadowDepth;
+			auto GetPass() const -> EMeshPipelinePass override { return PassType; }
 			auto AddMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
 				uint64 BatchElementMask, int32 StaticMeshId) -> void override
 			{
@@ -132,12 +133,7 @@ namespace Durin::RendererPrivate
 					.Rasterizer = Shadow.Rasterizer, .Depth = Shadow.Depth};
 			}
 		};
-		auto CreateShadowMeshPassProcessor(int32 PSOCollectorIndex) -> std::unique_ptr<FMeshPassProcessor>
-		{ return std::make_unique<FShadowDepthPassMeshProcessor>(PSOCollectorIndex); }
-		auto CreateShadowDepthPSOCollector(ERHIFeatureLevel) -> std::unique_ptr<IPSOCollector>
-		{ return CreateShadowMeshPassProcessor(FPSOCollectorCreateManager::GetIndex(EShadingPath::Deferred, "ShadowDepth")); }
-		const FRegisterPSOCollectorCreateFunction RegisterShadowDepthPSO(&CreateShadowDepthPSOCollector, EShadingPath::Deferred, "ShadowDepth");
-		const FRegisterPassProcessorCreateFunction RegisterShadowMeshPass(&CreateShadowMeshPassProcessor, EShadingPath::Deferred, EMeshPipelinePass::ShadowDepth, EMeshPassFlags::CachedMeshCommands, RegisterShadowDepthPSO.GetIndex());
+		const TRegisterMeshPassProcessor<FShadowDepthPassMeshProcessor> RegisterShadowDepth;
 
 	}
 }

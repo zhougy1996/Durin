@@ -526,26 +526,26 @@ namespace
 		EnqueueRenderCommand("MeshPassLazyDeviceShaders", [&](FRHICommandListImmediate&) {
 			const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
 			ASSERT_TRUE(Factory);
-			const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
+			const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
 			const auto& Material = Compiled->GetCompilationOutput().StaticProperties;
 			const FMeshPassProcessorBatch Batch{Material, *Factory, {}, EGeometryTopology::TriangleList, {}};
 			FMeshPassShaders Shaders;
-			ASSERT_TRUE(Processor.PrepareShaders(Batch.Material, Batch.Factory, Compiled, Shaders));
+			ASSERT_TRUE(Processor->PrepareShaders(Batch.Material, Batch.Factory, Compiled, Shaders));
 			EXPECT_EQ(RHI.ShaderCreationCount, 0u);
 			const auto Declaration = MakeRefCount<FDeclaration>();
 			FMeshPassShaderBindings Pipeline;
 			const auto BeforePrepare = RHI.FixedStateRequests.load();
-			ASSERT_TRUE(Processor.PreparePipeline(Batch, Shaders, Declaration, Pipeline));
+			ASSERT_TRUE(Processor->PreparePipeline(Batch, Shaders, Declaration, Pipeline));
 			EXPECT_EQ(RHI.ShaderCreationCount, 2u);
 			EXPECT_EQ(RHI.FixedStateRequests.load(), BeforePrepare);
 			const auto Layout = Pipeline.GetInitializer().PipelineLayout;
 			ASSERT_TRUE(Layout);
 			FGraphicsPipelineStateInitializer Initializer;
-			ASSERT_TRUE(Processor.BuildPSOInitializer(Batch, Shaders, Declaration, Initializer));
+			ASSERT_TRUE(Processor->BuildPSOInitializer(Batch, Shaders, Declaration, Initializer));
 			EXPECT_EQ(Initializer.PipelineLayout, *Layout);
 			const auto AfterPrecache = RHI.FixedStateRequests.load();
-			ASSERT_TRUE(Processor.PrepareShaders(Batch.Material, Batch.Factory, Compiled, Shaders));
-			ASSERT_TRUE(Processor.PreparePipeline(Batch, Shaders, Declaration, Pipeline));
+			ASSERT_TRUE(Processor->PrepareShaders(Batch.Material, Batch.Factory, Compiled, Shaders));
+			ASSERT_TRUE(Processor->PreparePipeline(Batch, Shaders, Declaration, Pipeline));
 			EXPECT_EQ(Pipeline.GetInitializer().PipelineLayout, Layout);
 			EXPECT_EQ(RHI.FixedStateRequests.load(), AfterPrecache);
 
@@ -638,7 +638,7 @@ namespace
 			AddTestMeshDrawCommand(Later, {}, Pipeline.GetInitializer(), 0);
 			EXPECT_EQ(Later.GetMeshDrawCommands().front().Command->CachedPipelineId, OtherId);
 
-			const auto Invalid = Processor.PrepareShaders(Batch.Material, Batch.Factory, nullptr, Shaders);
+			const auto Invalid = Processor->PrepareShaders(Batch.Material, Batch.Factory, nullptr, Shaders);
 			ASSERT_FALSE(Invalid);
 			EXPECT_FALSE(Shaders.GetMaterialShaders());
 			EXPECT_EQ(Invalid.error(), "Mesh pass requires a material shader map.");

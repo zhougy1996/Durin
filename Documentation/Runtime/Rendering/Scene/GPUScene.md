@@ -547,9 +547,11 @@ cannot block GBuffer ID upload. Standalone sky capture prepares all six
 face streams before opening the shared GPU timing query. This keeps
 transfer lists outside the measured raster work.
 
-`FMeshPassProcessor` binds a draw-list context through CreateMeshPassProcessor
-or SetDrawListContext. The caller keeps that context alive during processor use.
-Shared prototypes serve read-only selection and PSO preparation.
+`FPassProcessorManager::CreateMeshPassProcessor` returns a processor owned by
+the caller. Bind a draw-list context at creation or with `SetDrawListContext`
+and keep it alive while building commands. Shader selection and PSO preparation
+can use a local processor without a draw-list context. The registry stores
+only factories, flags and collector indices.
 
 For cached draws the render thread prepares material, primitive and vertex
 factory resources and captures retained batches. Each dirty range has a private

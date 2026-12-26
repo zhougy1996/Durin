@@ -1,6 +1,7 @@
 #include "PSOPrecacheMaterial.h"
 #include "PSOPrecacheSubmission.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialShaderMap.h"
 #include "PSOPrecache.h"
 #include "PipelineStateCache.h"
 #include "CoreGlobals.h"
@@ -29,10 +30,10 @@ namespace Durin
 	{
 		auto operator()(const FMaterialPSOKey& Key) const -> size_t
 		{
-			size_t Hash = FVertexDeclarationElementListHasher{}(*Key.VertexFactoryData.CustomDefaultVertexElements);
+			size_t Hash = FVertexDeclarationElementListHasher{}(*Key.VertexFactoryData.GetDefaultVertexElements());
 			const auto Combine = [&](size_t Value) { Hash ^= Value + 0x9e3779b9u + (Hash << 6) + (Hash >> 2); };
 			Combine(std::hash<const FMaterial*>{}(Key.Material));
-			Combine(std::hash<const FVertexFactoryType*>{}(Key.VertexFactoryData.VertexFactoryType));
+			Combine(std::hash<const FVertexFactoryType*>{}(Key.VertexFactoryData.GetVertexFactoryType()));
 			Combine(Key.ShaderGeneration);
 			Combine(Key.PreparationConfig.Version);
 			const auto& Options = Key.Options;
@@ -48,11 +49,22 @@ namespace Durin
 		const FMaterialPSOKey* Key;
 		size_t MaterialIndex;
 		EPSOPrecachePriority Priority;
-		Tasks::FTask Completion;
+		std::vector<FPSOPrecacheRequestResult> Active;
+		std::vector<FPSOPrecacheRequestID> Cached;
+
+		auto Pending() -> std::span<const FPSOPrecacheRequestResult>
+		{
+			std::erase_if(Active, [](const auto& Request) { return Request.AsyncCompileEvent.IsCompleted(); });
+			return Active;
+		}
+		void AppendCompileEvents(std::vector<Tasks::FTask>& Out)
+		{
+			for (const auto& Request : Pending()) Out.push_back(Request.AsyncCompileEvent);
+		}
+
 		bool IsPreparationConfigCurrent() const
 		{
-			const auto Version = PreparationConfigVersion;
-			return !Version || Version == Key->PreparationConfig.Version;
+			return PreparationConfigVersion == Key->PreparationConfig.Version;
 		}
 		bool IsCurrent() const
 		{
@@ -60,14 +72,11 @@ namespace Durin
 		}
 		void Boost(EPSOPrecachePriority Value)
 		{
-			if (Completion.IsCompleted() || Value <= Priority
-				|| Value >= EPSOPrecachePriority::Num || !IsCurrent()) return;
+			if (Value <= Priority || Value >= EPSOPrecachePriority::Num) return;
 			Priority = Value;
-			for (const auto ID : RequiredIDs)
-				PipelineStateCache::BoostPrecachePriority(ID, Priority);
+			for (const auto& Request : Pending())
+				PipelineStateCache::BoostPrecachePriority(Request.RequestID, Priority);
 		}
-		std::vector<FPSOPrecacheRequestID> RequiredIDs;
-		std::vector<FPSOPrecacheRequestID> Cached;
 
 		void ReleaseCached()
 		{
@@ -134,43 +143,12 @@ namespace Durin
 		FMaterialPSORequestManager::Get().ReleaseMaterial(*this);
 	}
 
-	auto FMaterialPSORequestManager::GetState(FMaterialPSOPrecacheRequestID Id) const -> EMaterialPSOPrecacheState
+	auto FMaterialPSORequestManager::BoostPriority(std::span<const FMaterialPSOPrecacheRequestID> IDs,
+		EPSOPrecachePriority Priority) -> void
 	{
-		std::lock_guard Lock(State->Mutex);
-		auto* Entry = State->Lookup(Id);
-		if (!Entry) return EMaterialPSOPrecacheState::Stale;
-		return Entry->Completion.IsCompleted() ? EMaterialPSOPrecacheState::Completed : EMaterialPSOPrecacheState::Pending;
-	}
-
-	auto FMaterialPSORequestManager::BoostPriority(FMaterialPSOPrecacheRequestID Id, EPSOPrecachePriority Priority) -> void
-	{
-		std::lock_guard Lock(State->Mutex);
-		if (auto* Entry = State->Lookup(Id)) Entry->Boost(Priority);
-	}
-
-	auto FMaterialPSORequestManager::CheckRequests(std::span<const FMaterialPSOPrecacheRequestID> IDs,
-		EPSOPrecachePriority Priority) -> bool
-	{
-		std::lock_guard Lock(State->Mutex);
-		bool Pending = false;
-		for (const auto Id : IDs)
-			if (auto* Entry = State->Lookup(Id); Entry && !Entry->Completion.IsCompleted())
-			{
-				Entry->Boost(Priority);
-				Pending = true;
-			}
-		return Pending;
-	}
-
-	auto FMaterialPSORequestManager::GetCompletionTasks(std::span<const FMaterialPSOPrecacheRequestID> IDs) const
-		-> std::vector<Tasks::FTask>
-	{
-		std::vector<Tasks::FTask> Tasks;
 		std::lock_guard Lock(State->Mutex);
 		for (const auto Id : IDs)
-			if (auto* Entry = State->Lookup(Id); Entry && !Entry->Completion.IsCompleted())
-				Tasks.push_back(Entry->Completion);
-		return Tasks;
+			if (auto* Entry = State->Lookup(Id)) Entry->Boost(Priority);
 	}
 
 	FMaterialPSORequestManager::FMaterialPSORequestManager() : State(std::make_unique<FState>()) {}
@@ -183,67 +161,50 @@ namespace Durin
 	auto FMaterialPSORequestManager::Open(uint64 ConfigVersion) -> void
 	{
 		std::lock_guard Lock(State->Mutex);
-		require(State->Closed && State->Entries.empty());
+		require(ConfigVersion && State->Closed && State->Entries.empty());
 		PreparationConfigVersion = ConfigVersion;
 		State->Closed = false;
 	}
 
-	// Publish the event before invoking the collector. A reentrant peer may
-	// already depend on it when collection throws or the entry is retired.
-	struct FMaterialPSOCollection
-	{
-		Tasks::FTaskEvent Completion{"MaterialPSO.Collection"};
-		~FMaterialPSOCollection() { Completion.Trigger(); }
-	};
-
-	auto FMaterialPSORequestManager::PrecachePSOs(FMaterialPSOPrecacheParams Params,
-		const FMaterialPSOCollector& Collect) -> FMaterialPSOPrecacheRequestID
+	auto FMaterialPSORequestManager::PrecachePSOs(const FMaterialPSOPrecacheParams& Params,
+		std::vector<Tasks::FTask>& OutCompileEvents) -> FMaterialPSOPrecacheRequestID
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		const auto Elements = Params.VertexFactoryData.GetVertexElements();
 		const auto& Options = Params.PrecachePSOParams;
-		if (!Elements || Params.FeatureLevel > ERHIFeatureLevel::SM6 || Params.Priority >= EPSOPrecachePriority::Num
-			|| (Params.PreparationConfig.Version && Params.PreparationConfig.FeatureLevel != Params.FeatureLevel)
+		if (!Params.VertexFactoryData.GetDefaultVertexElements() || Params.FeatureLevel > ERHIFeatureLevel::SM6 || Params.Priority >= EPSOPrecachePriority::Num
+			|| Params.PreparationConfig.FeatureLevel != Params.FeatureLevel
 			|| Options.Topology >= FGraphicsPipelineStateInitializer::EPrimitiveTopology::Count)
 			return 0;
-		if (!Params.Material || Params.Material->Configuration.FeatureLevel != Params.FeatureLevel
-			|| !Params.Material->GetGameThreadShaderMap())
-			return 0;
+		if (!Params.Material || Params.Material->Configuration.FeatureLevel != Params.FeatureLevel) return 0;
+		const auto ShaderMap = Params.Material->GetGameThreadShaderMap();
+		if (!ShaderMap) return 0;
 		const auto* Owner = Params.Material->GetMaterialInterface();
 		if (!Owner || Owner->IsPendingKill()
 			|| Owner->GetMaterialResource(Params.FeatureLevel, Params.Material->Configuration.Quality) != Params.Material.get())
 			return 0;
 		const auto Generation = GetShaderReloadGeneration();
-		// Freeze the factory layout once. Priority is a property of the shared work.
-		Params.VertexFactoryData.CustomDefaultVertexElements = *Elements;
 		FMaterialPSOKey Key{Params.Material.get(), Generation, Params.FeatureLevel, Params.PreparationConfig,
 			Params.VertexFactoryData, Options};
-		FPSOPrecacheDataArray Initializers;
 		std::unique_lock Lock(State->Mutex);
-		if (State->Closed) return 0;
-		if (const auto Version = PreparationConfigVersion; Version && Version != Params.PreparationConfig.Version)
-			return 0;
+		if (State->Closed || PreparationConfigVersion != Params.PreparationConfig.Version) return 0;
 		if (auto It = State->Keys.find(Key); It != State->Keys.end())
 		{
-			State->Entries.at(It->second).Boost(Params.Priority);
+			auto& Entry = State->Entries.at(It->second);
+			Entry.Boost(Params.Priority);
+			Entry.AppendCompileEvents(OutCompileEvents);
 			return It->second;
 		}
 		require(State->NextId != 0);
 		const auto Id = State->NextId++;
 		auto& IDs = Params.Material->PrecachedPSORequestIDs;
 		const auto Inserted = State->Keys.emplace(std::move(Key), Id).first;
-		FMaterialPSOCollection Collection;
-		State->Entries.emplace(Id, FMaterialPSOEntry{&Inserted->first, IDs.size(), Params.Priority, Collection.Completion});
+		State->Entries.emplace(Id, FMaterialPSOEntry{&Inserted->first, IDs.size(), Params.Priority});
 		IDs.push_back(Id);
 		Lock.unlock();
 
-		// Collection can reenter and remove this entry. Look it up again under the lock.
-		FPSOCollectorResult Collected;
-		try { Collected = Collect(Params, Initializers); }
-		catch (const std::exception& Error) { Collected = std::unexpected(Error.what()); }
+		const auto Initializers = ShaderMap->CollectPSOPrecacheData(Params);
 
-		if (!Collected) DURIN_WARN("Material PSO collection incomplete: {}", Collected.error());
-
+		// Renderer invalidation can retire the request while the game thread collects.
 		std::lock_guard SubmitLock(State->Mutex);
 		auto It = State->Entries.find(Id);
 		if (It == State->Entries.end()) return 0;
@@ -253,7 +214,8 @@ namespace Durin
 			State->Retire(Id);
 			return 0;
 		}
-		SubmitMaterialPSOs(Initializers, Entry.Priority, Collection.Completion, Entry.RequiredIDs, Entry.Cached);
+		SubmitMaterialPSOs(Initializers, Entry.Priority, Entry.Active, Entry.Cached);
+		Entry.AppendCompileEvents(OutCompileEvents);
 		return Id;
 	}
 

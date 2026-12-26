@@ -1405,7 +1405,7 @@ namespace Durin
 		auto Resolve = [&](const FVariant& Draw) {
 			using namespace RendererPrivate;
 			const auto Factory = FindMeshVertexFactory(Draw.FactoryKey);
-			const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
+			const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
 			FMeshPipelineState State;
 			State.Depth.bEnableTest = State.Depth.bEnableWrite = true;
 			State.Depth.CompareOp = ERHIDepthCompareOp::Greater;
@@ -1413,8 +1413,8 @@ namespace Durin
 				State, EGeometryTopology::TriangleList, {}, true};
 			FMeshPassShaders Shaders;
 			FMeshPassShaderBindings Pipeline;
-			if (Processor.PrepareShaders(Batch.Material, Batch.Factory, Draw.Material->GetRenderingThreadShaderMap(), Shaders))
-				Processor.PreparePipeline(Batch, Shaders, Draw.VertexDeclaration, Pipeline);
+			if (Processor->PrepareShaders(Batch.Material, Batch.Factory, Draw.Material->GetRenderingThreadShaderMap(), Shaders))
+				Processor->PreparePipeline(Batch, Shaders, Draw.VertexDeclaration, Pipeline);
 			return Pipeline;
 		};
 		auto PreparePipeline = [&](size_t Index, std::optional<ERendererResourceInvalidationCause> Cause = {}) {

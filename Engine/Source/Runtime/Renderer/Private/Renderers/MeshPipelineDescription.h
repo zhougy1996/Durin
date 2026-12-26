@@ -79,8 +79,4 @@ namespace Durin::RendererPrivate
 		const FMeshPipelineRasterOptions& Options) -> FMeshPipelineState;
 	// Normalizes dynamic shadow-bias magnitudes out of pipeline identity.
 	RENDERER_API auto MakeShadowMeshPipelineState(const FMeshPipelineState& Source) -> FMeshPipelineState;
-	RENDERER_API auto DescribeMeshPipeline(EMeshPipelinePass Pass, const FMeshPipelineState& State,
-		FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-		EMaterialBlendMode BlendMode = EMaterialBlendMode::Opaque)
-		-> FMeshPipelineDescription;
 }

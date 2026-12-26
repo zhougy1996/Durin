@@ -49,7 +49,8 @@ namespace Durin::RendererPrivate
 		{
 		public:
 			using FMeshPassProcessor::FMeshPassProcessor;
-			auto GetPass() const -> EMeshPipelinePass override { return EMeshPipelinePass::GBuffer; }
+			static constexpr EMeshPipelinePass PassType = EMeshPipelinePass::GBuffer;
+			auto GetPass() const -> EMeshPipelinePass override { return PassType; }
 			auto IsMaterialRelevant(const FMaterialStaticProperties& Material, bool bSupportsGBuffer) const -> bool override
 			{
 				return bSupportsGBuffer && Material.BlendMode != EMaterialBlendMode::Translucent
@@ -74,12 +75,7 @@ namespace Durin::RendererPrivate
 				return {.RenderTargets = RenderTargetLayouts::MakeGBufferTargets(), .Topology = Topology, .Rasterizer = State.Rasterizer, .Depth = Depth};
 			}
 		};
-		auto CreateGBufferMeshPassProcessor(int32 PSOCollectorIndex) -> std::unique_ptr<FMeshPassProcessor>
-		{ return std::make_unique<FGBufferPassMeshProcessor>(PSOCollectorIndex); }
-		auto CreateGBufferPSOCollector(ERHIFeatureLevel) -> std::unique_ptr<IPSOCollector>
-		{ return CreateGBufferMeshPassProcessor(FPSOCollectorCreateManager::GetIndex(EShadingPath::Deferred, "GBuffer")); }
-		const FRegisterPSOCollectorCreateFunction RegisterGBufferPSO(&CreateGBufferPSOCollector, EShadingPath::Deferred, "GBuffer");
-		const FRegisterPassProcessorCreateFunction RegisterGBufferMeshPass(&CreateGBufferMeshPassProcessor, EShadingPath::Deferred, EMeshPipelinePass::GBuffer, EMeshPassFlags::CachedMeshCommands, RegisterGBufferPSO.GetIndex());
+		const TRegisterMeshPassProcessor<FGBufferPassMeshProcessor> RegisterGBuffer;
 
 	}
 }

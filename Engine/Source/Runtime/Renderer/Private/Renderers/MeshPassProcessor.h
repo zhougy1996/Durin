@@ -340,7 +340,7 @@ namespace Durin::RendererPrivate
 			const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> = 0;
 
 		RENDERER_API auto CollectPSOInitializers(const FMaterialPSOPrecacheParams& Params,
-			FPSOPrecacheDataArray& Out) -> FPSOCollectorResult override;
+			FPSOPrecacheDataArray& Out) -> void override;
 
 	protected:
 		auto ProcessStaticMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
@@ -382,10 +382,7 @@ namespace Durin::RendererPrivate
 		static auto GetCachedPassMask(EShadingPath ShadingPath) -> uint16;
 		RENDERER_API static auto GetPassFlags(EShadingPath ShadingPath, EMeshPipelinePass Pass) -> EMeshPassFlags;
 		RENDERER_API static auto GetPSOCollectorIndex(EShadingPath ShadingPath, EMeshPipelinePass Pass) -> int32;
-		RENDERER_API static auto IsRegistered(EShadingPath ShadingPath, EMeshPipelinePass Pass) -> bool;
-		RENDERER_API static auto GetRegisteredPasses(EShadingPath ShadingPath) -> std::vector<EMeshPipelinePass>;
-		RENDERER_API static auto GetMeshPassProcessor(EShadingPath ShadingPath, EMeshPipelinePass Pass) -> const FMeshPassProcessor&;
-		// Each collection request owns a fresh instance and its asynchronous state.
+		// The caller owns the processor and any draw-list context it borrows.
 		RENDERER_API static auto CreateMeshPassProcessor(EShadingPath ShadingPath, EMeshPipelinePass Pass, FMeshPassDrawListContext* Context = nullptr)
 			-> std::unique_ptr<FMeshPassProcessor>;
 	};
@@ -398,11 +395,32 @@ namespace Durin::RendererPrivate
 		RENDERER_API ~FRegisterPassProcessorCreateFunction();
 		FRegisterPassProcessorCreateFunction(const FRegisterPassProcessorCreateFunction&) = delete;
 		auto operator=(const FRegisterPassProcessorCreateFunction&) -> FRegisterPassProcessorCreateFunction& = delete;
-		auto IsRegistered() const -> bool { return bRegistered; }
 	private:
-		PassProcessorCreateFunction CreateFunction;
 		EShadingPath ShadingPath;
 		EMeshPipelinePass Pass;
-		bool bRegistered = false;
+	};
+
+	// The collector gets its slot first. Both creation paths then use the same pass entry.
+	template<class Processor, EShadingPath Path = EShadingPath::Deferred>
+	class TRegisterMeshPassProcessor
+	{
+	public:
+		explicit TRegisterMeshPassProcessor(EMeshPassFlags Flags = EMeshPassFlags::CachedMeshCommands)
+			: Collector(&CreateCollector, Path)
+			, Pass(&CreateProcessor, Path, Processor::PassType, Flags, Collector.GetIndex()) {}
+
+	private:
+		static auto CreateProcessor(int32 Index) -> std::unique_ptr<FMeshPassProcessor>
+		{
+			return std::make_unique<Processor>(Index);
+		}
+
+		static auto CreateCollector() -> std::unique_ptr<IPSOCollector>
+		{
+			return FPassProcessorManager::CreateMeshPassProcessor(Path, Processor::PassType);
+		}
+
+		FRegisterPSOCollectorCreateFunction Collector;
+		FRegisterPassProcessorCreateFunction Pass;
 	};
 }

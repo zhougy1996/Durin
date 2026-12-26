@@ -9,36 +9,44 @@ namespace Durin
 {
 	auto FPSOPrecacheComponentData::Reset() -> void
 	{
-		++JobSet;
+		CompletedJobSet = ++JobSet;
+		Priority = EPSOPrecachePriority::Low;
 		Requests.clear();
 		Called = false;
 	}
 
-	auto FPSOPrecacheComponentData::SetRequests(std::vector<FMaterialPSOPrecacheRequestID> IDs, DPrimitiveComponent* WaitingComponent) -> void
+	auto FPSOPrecacheComponentData::SetRequests(std::vector<FMaterialPSOPrecacheRequestID> IDs,
+		std::span<const Tasks::FTask> CompileEvents, DPrimitiveComponent* WaitingComponent) -> void
 	{
-		Reset();
 		Called = true;
 		Requests = std::move(IDs);
-		if (!WaitingComponent || Requests.empty()) return;
-		const auto Dependencies = FMaterialPSORequestManager::Get().GetCompletionTasks(Requests);
-		if (Dependencies.empty()) return;
+		Priority = EPSOPrecachePriority::Low;
+		++JobSet;
+		if (!WaitingComponent || std::ranges::all_of(CompileEvents, &Tasks::FTask::IsCompleted))
+		{
+			CompletedJobSet = JobSet;
+			return;
+		}
 		Tasks::Launch("MaterialPSO.ComponentReady",
 			[Weak = TWeakObjectPtr<DPrimitiveComponent>(WaitingComponent), Set = JobSet] {
 				if (IsEngineExitRequested()) return;
 				auto* Component = Weak.Get();
-				if (Component && Component->GetPSOPrecacheComponentData().JobSet == Set)
-					Component->OnPSOPrecacheFinished();
-			}, Dependencies, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
+				if (!Component) return;
+				auto& Data = Component->GetPSOPrecacheComponentData();
+				if (Data.JobSet != Set) return;
+				Data.CompletedJobSet = Set;
+				Component->OnPSOPrecacheFinished();
+			}, CompileEvents, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 	}
 
-	auto FPSOPrecacheComponentData::IsPSOPrecaching() const -> bool
+	auto FPSOPrecacheComponentData::CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority NewPriority) -> bool
 	{
-		return !Requests.empty() && FMaterialPSORequestManager::Get().CheckRequests(Requests);
-	}
-
-	auto FPSOPrecacheComponentData::CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority Priority) -> bool
-	{
-		return !Requests.empty()
-			&& FMaterialPSORequestManager::Get().CheckRequests(Requests, Priority);
+		if (!IsPSOPrecaching()) return false;
+		if (NewPriority > Priority && NewPriority < EPSOPrecachePriority::Num)
+		{
+			FMaterialPSORequestManager::Get().BoostPriority(Requests, NewPriority);
+			Priority = NewPriority;
+		}
+		return true;
 	}
 }

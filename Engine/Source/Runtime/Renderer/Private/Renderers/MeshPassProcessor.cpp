@@ -1,4 +1,5 @@
 #include "Renderers/MeshPassProcessor.h"
+#include "Logging/LogMacros.h"
 #include "Math/Operations.h"
 #include "Rendering/MeshBatch.h"
 #include "RDG/RDG.h"
@@ -511,132 +512,63 @@ namespace Durin::RendererPrivate
 			int32 PSOCollectorIndex = -1;
 			EMeshPassFlags Flags = EMeshPassFlags::None;
 			PassProcessorCreateFunction Create = nullptr;
-			std::unique_ptr<FMeshPassProcessor> Prototype;
 		};
-		struct FPassProcessorRegistry
+
+		constinit FPassProcessorEntry Passes[static_cast<size_t>(EShadingPath::Num)][MeshPassSlotCount]{};
+
+		auto PassEntry(EShadingPath Path, EMeshPipelinePass Pass) -> FPassProcessorEntry&
 		{
-			std::mutex Mutex;
-			std::array<std::array<FPassProcessorEntry, MeshPassSlotCount>, static_cast<size_t>(EShadingPath::Num)> Entries;
-		};
-		auto PassProcessorRegistry() -> FPassProcessorRegistry&
-		{
-			static FPassProcessorRegistry Registry;
-			return Registry;
+			require(Path < EShadingPath::Num && Pass < EMeshPipelinePass::Num);
+			return Passes[static_cast<size_t>(Path)][static_cast<size_t>(Pass)];
 		}
-		auto IsValidMeshPass(EShadingPath ShadingPath, EMeshPipelinePass Pass) -> bool
-		{ return ShadingPath < EShadingPath::Num && static_cast<size_t>(Pass) < MeshPassSlotCount; }
 	}
 
 	FRegisterPassProcessorCreateFunction::FRegisterPassProcessorCreateFunction(
-		PassProcessorCreateFunction InCreateFunction, EShadingPath InShadingPath, EMeshPipelinePass InPass, EMeshPassFlags Flags, int32 PSOCollectorIndex)
-		: CreateFunction(InCreateFunction), ShadingPath(InShadingPath), Pass(InPass)
+		PassProcessorCreateFunction Create, EShadingPath InShadingPath, EMeshPipelinePass InPass, EMeshPassFlags Flags, int32 PSOCollectorIndex)
+		: ShadingPath(InShadingPath), Pass(InPass)
 	{
-		if (!CreateFunction || !IsValidMeshPass(ShadingPath, Pass)) return;
-		auto& Registry = PassProcessorRegistry();
-		std::lock_guard Lock(Registry.Mutex);
-		auto& Entry = Registry.Entries[static_cast<size_t>(ShadingPath)][static_cast<size_t>(Pass)];
-		if (Entry.Create) return;
-		Entry.Flags = Flags;
-		Entry.PSOCollectorIndex = PSOCollectorIndex;
-		Entry.Create = CreateFunction;
-		bRegistered = true;
+		auto& Entry = PassEntry(ShadingPath, Pass);
+		require(Create && !Entry.Create);
+		Entry = {PSOCollectorIndex, Flags, Create};
 	}
+
 	FRegisterPassProcessorCreateFunction::~FRegisterPassProcessorCreateFunction()
 	{
-		if (!bRegistered) return;
-		std::unique_ptr<FMeshPassProcessor> Retired;
-		{
-			auto& Registry = PassProcessorRegistry();
-			std::lock_guard Lock(Registry.Mutex);
-			auto& Entry = Registry.Entries[static_cast<size_t>(ShadingPath)][static_cast<size_t>(Pass)];
-			if (Entry.Create != CreateFunction) return;
-			Retired = std::move(Entry.Prototype);
-			Entry.Create = nullptr;
-			Entry.Flags = EMeshPassFlags::None;
-			Entry.PSOCollectorIndex = -1;
-		}
+		PassEntry(ShadingPath, Pass) = {};
 	}
+
 	auto FPassProcessorManager::GetCachedPassMask(EShadingPath ShadingPath) -> uint16
 	{
-		auto& Registry = PassProcessorRegistry();
-		std::lock_guard Lock(Registry.Mutex);
+		static_assert(MeshPassSlotCount <= 16);
 		uint16 Mask = 0;
 		for (size_t Index = 0; Index < MeshPassSlotCount; ++Index)
-			if (EnumHasAnyFlags(Registry.Entries[static_cast<size_t>(ShadingPath)][Index].Flags, EMeshPassFlags::CachedMeshCommands))
-				Mask |= MeshPassMask(static_cast<EMeshPipelinePass>(Index));
+		{
+			const auto Pass = static_cast<EMeshPipelinePass>(Index);
+			if (EnumHasAnyFlags(GetPassFlags(ShadingPath, Pass), EMeshPassFlags::CachedMeshCommands))
+				Mask |= MeshPassMask(Pass);
+		}
 		return Mask;
 	}
+
 	auto FPassProcessorManager::GetPassFlags(EShadingPath ShadingPath, EMeshPipelinePass Pass) -> EMeshPassFlags
 	{
-		if (!IsValidMeshPass(ShadingPath, Pass)) return EMeshPassFlags::None;
-		auto& Registry = PassProcessorRegistry();
-		std::lock_guard Lock(Registry.Mutex);
-		return Registry.Entries[static_cast<size_t>(ShadingPath)][static_cast<size_t>(Pass)].Flags;
+		return PassEntry(ShadingPath, Pass).Flags;
 	}
+
 	auto FPassProcessorManager::GetPSOCollectorIndex(EShadingPath ShadingPath, EMeshPipelinePass Pass) -> int32
 	{
-		if (!IsValidMeshPass(ShadingPath, Pass)) return -1;
-		auto& Registry = PassProcessorRegistry();
-		std::lock_guard Lock(Registry.Mutex);
-		return Registry.Entries[static_cast<size_t>(ShadingPath)][static_cast<size_t>(Pass)].PSOCollectorIndex;
+		return PassEntry(ShadingPath, Pass).PSOCollectorIndex;
 	}
-	auto FPassProcessorManager::IsRegistered(EShadingPath ShadingPath, EMeshPipelinePass Pass) -> bool
-	{
-		if (!IsValidMeshPass(ShadingPath, Pass)) return false;
-		auto& Registry = PassProcessorRegistry();
-		std::lock_guard Lock(Registry.Mutex);
-		return Registry.Entries[static_cast<size_t>(ShadingPath)][static_cast<size_t>(Pass)].Create != nullptr;
-	}
-	auto FPassProcessorManager::GetRegisteredPasses(EShadingPath ShadingPath) -> std::vector<EMeshPipelinePass>
-	{
-		auto& Registry = PassProcessorRegistry();
-		std::lock_guard Lock(Registry.Mutex);
-		std::vector<EMeshPipelinePass> Passes;
-		if (ShadingPath >= EShadingPath::Num) return Passes;
-		for (size_t Index = 0; Index < MeshPassSlotCount; ++Index)
-			if (Registry.Entries[static_cast<size_t>(ShadingPath)][Index].Create) Passes.push_back(static_cast<EMeshPipelinePass>(Index));
-		return Passes;
-	}
+
 	auto FPassProcessorManager::CreateMeshPassProcessor(EShadingPath ShadingPath, EMeshPipelinePass Pass, FMeshPassDrawListContext* Context)
 		-> std::unique_ptr<FMeshPassProcessor>
 	{
-		if (!IsValidMeshPass(ShadingPath, Pass)) return {};
-		PassProcessorCreateFunction Create = nullptr;
-		int32 PSOCollectorIndex = -1;
-		{
-			auto& Registry = PassProcessorRegistry();
-			std::lock_guard Lock(Registry.Mutex);
-			const auto& Entry = Registry.Entries[static_cast<size_t>(ShadingPath)][static_cast<size_t>(Pass)];
-			Create = Entry.Create;
-			PSOCollectorIndex = Entry.PSOCollectorIndex;
-		}
-		// Factories can query other passes; never invoke them under the registry lock.
-		auto Processor = Create ? Create(PSOCollectorIndex) : nullptr;
-		if (Processor && Processor->GetPass() != Pass) return {};
-		if (Processor) Processor->SetDrawListContext(Context);
+		const auto& Entry = PassEntry(ShadingPath, Pass);
+		requiref(Entry.Create, "Unregistered mesh pass processor.");
+		auto Processor = Entry.Create(Entry.PSOCollectorIndex);
+		requiref(Processor && Processor->GetPass() == Pass, "Mesh pass factory returned an incompatible processor.");
+		Processor->SetDrawListContext(Context);
 		return Processor;
-	}
-	auto FPassProcessorManager::GetMeshPassProcessor(EShadingPath ShadingPath, EMeshPipelinePass Pass) -> const FMeshPassProcessor&
-	{
-		requiref(IsValidMeshPass(ShadingPath, Pass), "Invalid mesh pass processor index.");
-		auto& Registry = PassProcessorRegistry();
-		PassProcessorCreateFunction Create = nullptr;
-		int32 PSOCollectorIndex = -1;
-		{
-			std::lock_guard Lock(Registry.Mutex);
-			const auto& Entry = Registry.Entries[static_cast<size_t>(ShadingPath)][static_cast<size_t>(Pass)];
-			if (Entry.Prototype) return *Entry.Prototype;
-			Create = Entry.Create;
-			PSOCollectorIndex = Entry.PSOCollectorIndex;
-		}
-		requiref(Create != nullptr, "Unregistered mesh pass processor.");
-		auto Prototype = Create(PSOCollectorIndex);
-		requiref(Prototype && Prototype->GetPass() == Pass, "Mesh pass factory returned an incompatible processor.");
-		std::lock_guard Lock(Registry.Mutex);
-		auto& Entry = Registry.Entries[static_cast<size_t>(ShadingPath)][static_cast<size_t>(Pass)];
-		requiref(Entry.Create == Create, "Mesh pass registration changed during lookup.");
-		if (!Entry.Prototype) Entry.Prototype = std::move(Prototype);
-		return *Entry.Prototype;
 	}
 
 	auto FMeshPassProcessor::RasterVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params,
@@ -669,21 +601,23 @@ namespace Durin::RendererPrivate
 		return Factory.GetShaderType(GetVertexFactoryPass()) != nullptr;
 	}
 	auto FMeshPassProcessor::CollectPSOInitializers(const FMaterialPSOPrecacheParams& Input,
-		FPSOPrecacheDataArray& Out) -> FPSOCollectorResult
+		FPSOPrecacheDataArray& Out) -> void
 	{
 		CheckGameThread();
 		const auto& Config = Input.PreparationConfig;
 		if (!Input.Material || Input.Material->Configuration.FeatureLevel != Input.FeatureLevel || Config.FeatureLevel != Input.FeatureLevel)
-			return std::unexpected("Mesh PSO collection requires a matching resource.");
+			return;
 		const auto& Params = Input.PrecachePSOParams;
 		const auto& VertexFactoryData = Input.VertexFactoryData;
-		const auto* Type = VertexFactoryData.VertexFactoryType;
+		const auto& Elements = VertexFactoryData.GetDefaultVertexElements();
+		if (!Elements || !GDynamicRHI || !IsTaskSchedulerRunning()) return;
+		const auto* Type = VertexFactoryData.GetVertexFactoryType();
 		const auto Factory = Type ? FindMeshVertexFactory(Type->GetStableKey()) : nullptr;
 		if (!Factory || &Factory->GetType() != Type || !IsEnabled(Config)
-			|| !ShouldDrawBatch(Input.Material->GetEffectiveProperties(), *Factory, Params.Participation, true)) return {};
-		if (!AllowsMeshPass(GetPass(), Input.Material->GetGameThreadShaderMap().get())) return {};
+			|| !ShouldDrawBatch(Input.Material->GetEffectiveProperties(), *Factory, Params.Participation, true)) return;
+		if (!AllowsMeshPass(GetPass(), Input.Material->GetGameThreadShaderMap().get())) return;
 		const auto Variants = GetPSOPrecacheVariants(Config, Params);
-		if (Variants.empty()) return {};
+		if (Variants.empty()) return;
 
 		const auto& Material = *Input.Material;
 		const auto* Asset = DMaterial::GetDefaultMaterial();
@@ -697,29 +631,34 @@ namespace Durin::RendererPrivate
 			? std::optional{Accepted(*Default)} : std::nullopt;
 		FMeshPassShaders Shaders;
 		const auto* Selected = SelectPassMaterial(Requested, Fallback ? &*Fallback : nullptr, *Factory, Input.FeatureLevel, true, Shaders);
-		if (!Selected) return std::unexpected("No compatible material shaders for the requested mesh pass.");
+		if (!Selected) return;
 		const auto& Properties = Selected->Properties;
 		const auto& Raster = GetPass() == EMeshPipelinePass::ShadowDepth ? Requested.Properties : Properties;
-		if (!GDynamicRHI || !IsTaskSchedulerRunning())
-			return std::unexpected("Mesh PSO collection requires RHI and the task scheduler.");
-		const auto Elements = VertexFactoryData.GetVertexElements();
-		if (!Elements) return std::unexpected("Invalid precache vertex elements.");
 		FVertexDeclarationRHIRef Declaration = PipelineStateCache::GetOrCreateVertexDeclaration(*Elements);
-		if (!Declaration) return std::unexpected("Precache vertex declaration creation failed.");
+		if (!Declaration)
+		{
+			DURIN_WARN("Mesh pass {} could not create a vertex declaration.", static_cast<int32>(GetPass()));
+			return;
+		}
 		// Raster variants share the pass selection, shader objects and binding layout.
 		FMeshPassProcessorBatch Batch{Properties, *Factory, {}, Params.Topology, Params.Participation, true};
 		FBoundShaders Bound;
 		auto Layout = ResolvePipelineShaders(Batch, Shaders, Declaration, Bound);
-		if (!Layout) return std::unexpected(std::move(Layout.error()));
+		if (!Layout)
+		{
+			DURIN_WARN("Mesh pass {} could not resolve pipeline shaders: {}", static_cast<int32>(GetPass()), Layout.error());
+			return;
+		}
 		for (const auto& Variant : Variants)
 		{
 			const auto State = MakeMeshPipelineState(Raster, Variant.Raster);
 			Out.emplace_back(DescribeMeshDraw(State, Params.Topology, Properties.BlendMode)
 				.MakeInitializer(Bound.VertexShader, Bound.FragmentShader, Declaration, **Layout), Variant.bRequired);
+#if PSO_PRECACHING_VALIDATE
 			Out.back().PSOCollectorIndex = PSOCollectorIndex;
-			Out.back().VertexFactoryType = VertexFactoryData.VertexFactoryType;
+			Out.back().VertexFactoryType = Type;
+#endif
 		}
-		return {};
 	}
 
 }

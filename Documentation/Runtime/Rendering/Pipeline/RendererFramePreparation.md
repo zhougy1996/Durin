@@ -249,9 +249,13 @@ publication dependency to all six faces and checks their draw results.
   scene drains newly registered and dirty ordinary static meshes. It traverses each primitive's submitted
   static batches, including those of hidden primitives, and caches solid
   commands for enabled passes registered with `EMeshPassFlags::CachedMeshCommands`.
-  The shading path and mesh pass identify the registration, including its factory,
-  flags and PSO collector index. Desktop Forward and Hybrid use the Deferred
-  shading path at all supported feature levels.
+  Renderer registers each factory, its flags and its PSO collector index at
+  module startup in a fixed table keyed by shading path and mesh pass.
+  Readers access the table without locks. All users must stop before module
+  removal clears the entries. Desktop Forward and Hybrid use the Deferred
+  shading path at all supported feature levels. Cache workers iterate the
+  pass slots and check the flags before creating a processor. Empty slots,
+  including HitProxy in Game, have no flags and are skipped.
   RenderThread freezes batches, material data, uniforms and material map
   references once per update. Each range (one primitive in Editor, up to 12 in
   Game) runs enabled pass processors and builds private commands. Each published

@@ -13,7 +13,7 @@
 #include "PSOPrecache.h"
 #include "Tasks/Task.h"
 #include "RendererModule.h"
-#include "Renderers/MaterialPSOPrecacheCollector.h"
+#include "PSOPrecacheMaterial.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Rendering/SceneInterface.h"
 #include "Rendering/StaticMeshBatchBinding.h"
@@ -91,7 +91,7 @@ namespace Durin::Testing
 			Elements[1].Stride += uint16(4 * (Counter / 128));
 			Elements[2].Stride = Elements[1].Stride;
 			auto& Input = Inputs[Index];
-			Input.VertexFactoryData = {Base.VertexFactoryData.VertexFactoryType, Elements};
+			Input.VertexFactoryData = {Base.VertexFactoryData.GetVertexFactoryType(), Elements};
 			Input.PrecachePSOParams.bWireframe = (Index & 1) && Base.PreparationConfig.bSupportsWireframe;
 			Input.PrecachePSOParams.Participation.bCastShadow = (Index & 2) != 0;
 		}
@@ -100,22 +100,9 @@ namespace Durin::Testing
 		std::vector<FMaterialPSOPrecacheRequestID> Requests, Repeats;
 		Requests.reserve(Size);
 		Repeats.reserve(Size);
-		uint32 Collections = 0, Descriptions = 0;
-		// Measure optional warmups separately without joining them to material readiness.
-		FPSOPrecacheDataArray Optional;
-		std::vector<Tasks::FTask> Warmups;
-		const FMaterialPSOCollector Collect = [&](const auto& Input, auto& Items) {
-			FPSOPrecacheDataArray Collected;
-			auto Result = RendererPrivate::CollectPSOPrecacheData(Input, Collected);
-			++Collections;
-			Descriptions += uint32(Collected.size());
-			for (auto& Item : Collected)
-				(Item.bRequired ? Items : Optional).push_back(std::move(Item));
-			return Result;
-		};
-
+		std::vector<Tasks::FTask> RequiredEvents;
+		const auto Initial = GDynamicRHI->RHIGetPipelineCreationStatistics();
 		const auto Before = GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines;
-		ASSERT_EQ(GDynamicRHI->RHIGetPipelineCreationStatistics().UnfinishedRequests, 0u);
 #ifdef _WIN32
 		const auto CPUStart = FSystemTimes::Read();
 #endif
@@ -123,43 +110,34 @@ namespace Durin::Testing
 		const auto Start = FClock::now();
 		const auto Elapsed = [Start] { return std::chrono::duration<double, std::milli>(FClock::now() - Start).count(); };
 		for (const auto& Input : Inputs)
-		{
-			Requests.push_back(Manager.PrecachePSOs(Input, Collect));
-			for (const auto& Item : Optional)
-			{
-				auto Result = PrecachePSO(Item);
-				ASSERT_TRUE(Result);
-				if (!Result.AsyncCompileEvent.IsCompleted()) Warmups.push_back(std::move(Result.AsyncCompileEvent));
-			}
-			Optional.clear();
-		}
+			Requests.push_back(Manager.PrecachePSOs(Input, RequiredEvents));
 		const double Admission = Elapsed();
-		const auto Backlog = GDynamicRHI->RHIGetPipelineCreationStatistics().UnfinishedRequests;
-		ASSERT_TRUE(Tasks::Wait(Manager.GetCompletionTasks(Requests), 120.0));
+		const auto Submitted = GDynamicRHI->RHIGetPipelineCreationStatistics();
+		ASSERT_TRUE(Tasks::Wait(RequiredEvents, 120.0));
 		const double Required = Elapsed();
-		ASSERT_TRUE(Tasks::Wait(Warmups, 120.0));
-		const double Total = Elapsed();
+		RequiredEvents.clear();
 		const double RepeatStart = Elapsed();
-		for (const auto& Input : Inputs) Repeats.push_back(Manager.PrecachePSOs(Input, Collect));
+		for (const auto& Input : Inputs) Repeats.push_back(Manager.PrecachePSOs(Input, RequiredEvents));
 		const double Repeat = Elapsed() - RepeatStart;
 		double CPU = -1;
 #ifdef _WIN32
 		CPU = FSystemTimes::Read().UsageSince(CPUStart);
 #endif
 		const auto After = GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines;
-		EXPECT_GT(Descriptions, 0u);
+		EXPECT_TRUE(RequiredEvents.empty());
+		EXPECT_GT(Submitted.GraphicsPrecacheRecords, Initial.GraphicsPrecacheRecords);
+		const std::unordered_set<FMaterialPSOPrecacheRequestID> Unique(Requests.begin(), Requests.end());
 		EXPECT_EQ(After.FailedCandidates, Before.FailedCandidates);
-		std::printf("[ChainScale] round=%u size=%u descriptions=%u collections=%u admission=%.3f required=%.3f total=%.3f repeat=%.3f backlog=%u hits=%llu misses=%llu creations=%llu evictions=%llu cpu=%.2f\n",
-			Round, Size, Descriptions, Collections, Admission, Required, Total, Repeat, Backlog,
+		std::printf("[ChainScale] round=%u size=%u unique=%zu admission=%.3f required=%.3f repeat=%.3f initialBacklog=%u backlog=%u hits=%llu misses=%llu creations=%llu evictions=%llu cpu=%.2f\n",
+			Round, Size, Unique.size(), Admission, Required, Repeat, Initial.UnfinishedRequests, Submitted.UnfinishedRequests,
 			After.Hits - Before.Hits, After.Misses - Before.Misses, After.NativeCreations - Before.NativeCreations,
 			After.Evictions - Before.Evictions, CPU);
 		std::fflush(stdout);
-		EXPECT_EQ(Collections, Base.PreparationConfig.bSupportsWireframe ? Size : Size / 2);
+		EXPECT_EQ(Unique.size(), Base.PreparationConfig.bSupportsWireframe ? Size : Size / 2);
 		for (uint32 Index = 0; Index < Size; ++Index)
 		{
 			EXPECT_TRUE(Requests[Index] != 0);
 			EXPECT_EQ(Requests[Index], Repeats[Index]);
-			EXPECT_EQ(Manager.GetState(Requests[Index]), EMaterialPSOPrecacheState::Completed);
 		}
 		EnqueueRenderCommand("InvalidateChainScale", [&](FRHICommandListImmediate&) { Manager.Invalidate(); });
 		FlushRenderingCommands();
@@ -180,7 +158,7 @@ namespace Durin::Testing
 		const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
 		ASSERT_TRUE(Factory);
 		Base->VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory->GetType());
-		const auto Layout = Base->VertexFactoryData.GetVertexElements();
+		const auto Layout = Base->VertexFactoryData.GetDefaultVertexElements();
 		ASSERT_TRUE(Layout && Layout->size() >= 3);
 		GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
 			const auto Diagnostics = GDynamicRHI->RHIGetDiagnosticSnapshot().Availability;

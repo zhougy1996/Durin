@@ -101,6 +101,11 @@ The runtime does not replace the device or restart the RHI. Owners release
 device resources and discard device-local IDs before RHI shutdown. A later
 initialization in a test process may reuse the same ID values.
 
+A test RHI that substitutes for an initialized device must publish its
+capabilities before exposing itself through `GDynamicRHI`. Initializing the
+pipeline cache alone leaves `RHIGetCapabilities()` null. Material edits read
+the active feature level even in manual compile mode.
+
 Every physical device is evaluated locally before ranking. Hard requirements
 are Vulkan 1.1, `VK_KHR_swapchain`, `fillModeNonSolid`,
 nonzero 2D/3D/cube limits, at least six array layers,

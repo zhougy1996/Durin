@@ -424,13 +424,19 @@ a subsystem twice when its production module already owns the registration.
   or start one for the device lifetime. For custom workers, declare a task
   scope before the device or rendering environment.
 - Material PSO tests using a Renderer share its Engine request manager.
-  Leave opening and closing to Renderer. Isolated manager tests without a
-  Renderer open the Engine service explicitly and close it before their
-  RHI double goes away. For lifecycle coverage, detach the asset while a
+  Bind the test engine to that Renderer for material submissions and leave
+  opening and closing to Renderer. Isolated manager tests open the service
+  with a nonzero version matching their preparation configuration and close
+  it before their RHI double goes away. Use scoped pass registration and a
+  dedicated vertex factory for test-only pipelines. Run submission benchmarks
+  through the ordinary shader map and report the starting backlog because
+  optional compiles may overlap batches. For lifecycle coverage, detach the asset while a
   resource reference survives and verify retirement before final deletion.
   Check skipped inputs alongside valid requests. Verify native failure at the
   RHI and check that remaining required work still delays proxy creation.
-  Wait for `GetCompletionTasks` in deterministic request tests. Hosts that
+  Verify that material submissions return the pending RHI tasks directly.
+  Use controlled task events to test component delivery order independently
+  of synchronous collection. Native completion can precede GameThread delivery. Hosts that
   delay proxies install `FGameThreadTaskEnvironment` or enable
   `bGameThreadExecutor` and service the ordinary GameThread queue. Use World
   updates for structural changes. Verify retirement releases acquisitions

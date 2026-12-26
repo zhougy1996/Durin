@@ -8,7 +8,6 @@
 #include "CoreGlobals.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/GraphicsMinimalPipelineState.h"
-#include "Renderers/MaterialPSOPrecacheCollector.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RHICapabilities.h"
@@ -76,14 +75,6 @@ namespace Durin
 		FEditorSupportDelegates::RedrawAllViewports.Broadcast();
 #endif
 		return true;
-	}
-
-	auto FRendererModule::PrecacheMaterialPSOs(FMaterialPSOPrecacheParams Params) -> FMaterialPSOPrecacheRequestID
-	{
-		CheckGameThread();
-		Params.PreparationConfig = GetSceneRenderPreparationConfig(Params.FeatureLevel);
-		if (!Params.PreparationConfig.Version) return 0;
-		return FMaterialPSORequestManager::Get().PrecachePSOs(std::move(Params), RendererPrivate::CollectPSOPrecacheData);
 	}
 
 	auto FRendererModule::BeginFrame_RenderThread(FRHICommandListImmediate& Commands) -> void

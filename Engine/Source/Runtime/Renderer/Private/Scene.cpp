@@ -76,8 +76,6 @@ namespace Durin
 		GAllocatedSceneCount.fetch_add(1, std::memory_order_relaxed);
 	}
 
-	auto FScene::GetRendererModule() const -> IRendererModule* { return Renderer; }
-
 	auto FScene::GetRendererResources() const -> FRendererResources&
 	{
 		check(Renderer && Renderer->State);

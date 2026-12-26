@@ -29,8 +29,10 @@ namespace Durin
 	struct FPSOPrecacheData
 	{
 		enum class EType : uint8 { Graphics, Compute };
+#if PSO_PRECACHING_VALIDATE
 		int32 PSOCollectorIndex = -1;
 		const FVertexFactoryType* VertexFactoryType = nullptr;
+#endif
 		bool bRequired = true;
 		EPSOPrecacheInMemoryMode InMemoryMode = EPSOPrecacheInMemoryMode::Uncached;
 		EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium;
@@ -106,31 +108,22 @@ namespace Durin
 	}
 #endif
 
-	enum class EPSOPrecacheVertexFactoryError : uint8
-	{
-		UnsupportedVertexFactory,
-		UnsupportedStream,
-		MissingVertexElements,
-		InvalidVertexElements,
-	};
-
-	// CPU-only snapshot. Custom elements override Default; reduced streams always
-	// come from the type, matching the UE precache contract. Type registrations
-	// must outlive these values. No native declaration or vertex buffer is retained.
+	// CPU-only snapshot. The type registration must outlive the snapshot.
+	// An empty manual-fetch layout is valid. A missing layout cannot be precached.
 	struct FPSOPrecacheVertexFactoryData
 	{
-		const FVertexFactoryType* VertexFactoryType = nullptr;
-		std::optional<FVertexDeclarationElementList> CustomDefaultVertexElements;
-
 		FPSOPrecacheVertexFactoryData() = default;
-		explicit FPSOPrecacheVertexFactoryData(const FVertexFactoryType* Type) : VertexFactoryType(Type) {}
-		FPSOPrecacheVertexFactoryData(const FVertexFactoryType* Type, const FVertexDeclarationElementList& Elements)
-			: VertexFactoryType(Type), CustomDefaultVertexElements(Elements) {}
+		ENGINE_API explicit FPSOPrecacheVertexFactoryData(const FVertexFactoryType* Type);
+		ENGINE_API FPSOPrecacheVertexFactoryData(const FVertexFactoryType* Type, const FVertexDeclarationElementList& Elements);
 
-		ENGINE_API auto GetVertexElements(EVertexInputStreamType StreamType = EVertexInputStreamType::Default) const
-			-> std::expected<FVertexDeclarationElementList, EPSOPrecacheVertexFactoryError>;
-		ENGINE_API auto MatchesVertexElements(const FVertexDeclarationElementList& Elements,
-			EVertexInputStreamType StreamType = EVertexInputStreamType::Default) const -> bool;
+		auto GetVertexFactoryType() const -> const FVertexFactoryType* { return VertexFactoryType; }
+		auto GetDefaultVertexElements() const -> const std::optional<FVertexDeclarationElementList>& { return DefaultVertexElements; }
+		// Custom layouts only override Default. Reduced streams come from the type on demand.
+		ENGINE_API auto GetVertexElements(EVertexInputStreamType StreamType) const -> std::optional<FVertexDeclarationElementList>;
 		auto operator==(const FPSOPrecacheVertexFactoryData&) const -> bool = default;
+
+	private:
+		const FVertexFactoryType* VertexFactoryType = nullptr;
+		std::optional<FVertexDeclarationElementList> DefaultVertexElements;
 	};
 }

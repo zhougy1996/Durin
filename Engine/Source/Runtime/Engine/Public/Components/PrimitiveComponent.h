@@ -16,7 +16,6 @@ namespace Durin
 {
 	class DWorld;
 	class DMaterialInterface;
-	class IRendererModule;
 	enum class EPSOPrecacheProxyCreationStrategy : uint8 { AlwaysCreate, DelayUntilPSOPrecached };
 	// Selects when a registered primitive may create and publish its physics body.
 	enum class EPhysicsStateCreationPolicy : uint8
@@ -131,7 +130,6 @@ namespace Durin
 	private:
 		friend class FPSOPrecacheComponentData;
 		auto OnPSOPrecacheFinished() -> void;
-		auto GetPSOPrecacheRenderer() const -> IRendererModule*;
 		auto CreateRenderState() -> void;
 		ENGINE_API auto EnsurePrimitiveComponentId() -> FPrimitiveComponentId;
 		auto CanGenerateOverlaps() const -> bool;

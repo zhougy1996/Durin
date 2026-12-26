@@ -44,7 +44,6 @@ namespace Durin
 	class FScene : public FSceneInterface
 	{
 	public:
-		RENDERER_API auto GetRendererModule() const -> IRendererModule* override;
 		RENDERER_API auto AddPrimitive(DPrimitiveComponent* Primitive) -> void override;
 		RENDERER_API auto RemovePrimitive(DPrimitiveComponent* Primitive) -> void override;
 		RENDERER_API auto AddLight(DLightComponent* Light) -> void override;

@@ -16,7 +16,6 @@ namespace Durin
 	class FWaterSceneData;
 	class DWorld;
 	class DLightComponent;
-	class IRendererModule;
 	class DPrimitiveComponent;
 	class DSkyLightComponent;
 	class DVolumetricCloudComponent;
@@ -38,7 +37,6 @@ namespace Durin
 		ENGINE_API auto GetMaterialQuality() const -> EMaterialQualityLevel;
 		ENGINE_API static auto GetDefaultFeatureLevel() -> ERHIFeatureLevel;
 		ENGINE_API virtual ~FSceneInterface() = default;
-		virtual auto GetRendererModule() const -> IRendererModule* { return nullptr; }
 
 		virtual auto AddPrimitive(DPrimitiveComponent* Primitive) -> void = 0;
 		virtual auto RemovePrimitive(DPrimitiveComponent* Primitive) -> void = 0;

@@ -27,14 +27,17 @@ namespace Durin
 		FPSOPrecacheComponentData() = default;
 		FPSOPrecacheComponentData(const FPSOPrecacheComponentData&) = delete;
 		auto operator=(const FPSOPrecacheComponentData&) -> FPSOPrecacheComponentData& = delete;
-		ENGINE_API auto SetRequests(std::vector<FMaterialPSOPrecacheRequestID> IDs, DPrimitiveComponent* WaitingComponent = nullptr) -> void;
+		ENGINE_API auto SetRequests(std::vector<FMaterialPSOPrecacheRequestID> IDs,
+			std::span<const Tasks::FTask> CompileEvents = {}, DPrimitiveComponent* WaitingComponent = nullptr) -> void;
 		ENGINE_API auto Reset() -> void;
 		ENGINE_API auto CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority Priority) -> bool;
-		ENGINE_API auto IsPSOPrecaching() const -> bool;
+		auto IsPSOPrecaching() const -> bool { return JobSet != CompletedJobSet; }
 		auto IsPSOPrecacheCalled() const -> bool { return Called; }
 		auto GetMaterialPSOPrecacheRequests() const -> std::span<const FMaterialPSOPrecacheRequestID> { return Requests; }
 	private:
 		uint64 JobSet = 0;
+		uint64 CompletedJobSet = 0;
+		EPSOPrecachePriority Priority = EPSOPrecachePriority::Low;
 		std::vector<FMaterialPSOPrecacheRequestID> Requests;
 		bool Called = false;
 	};

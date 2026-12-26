@@ -1,8 +1,6 @@
 #include "Renderers/MeshPipelineDescription.h"
 #include "Materials/MaterialCompiledLayout.h"
 
-#include "Renderers/MeshPassProcessor.h"
-
 namespace Durin::RendererPrivate
 {
 	auto MakeMeshPipelineState(const FMaterialStaticProperties& Material,
@@ -34,13 +32,6 @@ namespace Durin::RendererPrivate
 		Result.Depth.CompareOp = ERHIDepthCompareOp::Less;
 		Result.ColorBlend = {};
 		return Result;
-	}
-
-	auto DescribeMeshPipeline(EMeshPipelinePass Pass, const FMeshPipelineState& State,
-		FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-		EMaterialBlendMode BlendMode) -> FMeshPipelineDescription
-	{
-		return FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass).DescribeMeshDraw(State, Topology, BlendMode);
 	}
 
 	auto FMeshPipelineDescription::MakeMinimalInitializer(FRHIShader* Vertex, FRHIShader* Fragment,

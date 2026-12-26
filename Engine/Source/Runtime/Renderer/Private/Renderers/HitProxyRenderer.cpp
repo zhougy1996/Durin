@@ -299,7 +299,8 @@ namespace Durin::RendererPrivate
 		{
 		public:
 			using FMeshPassProcessor::FMeshPassProcessor;
-			auto GetPass() const -> EMeshPipelinePass override { return EMeshPipelinePass::HitProxy; }
+			static constexpr EMeshPipelinePass PassType = EMeshPipelinePass::HitProxy;
+			auto GetPass() const -> EMeshPipelinePass override { return PassType; }
 			auto IsEnabled(const FSceneRenderPreparationConfig& Config) const -> bool override { return Config.Settings.bHitProxy; }
 			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassForward; }
 			auto GetFragmentShader(EMaterialBlendMode) const -> FMeshPassFragmentShader override
@@ -318,12 +319,7 @@ namespace Durin::RendererPrivate
 				return Result;
 			}
 		};
-		auto CreatePickingMeshPassProcessor(int32 PSOCollectorIndex) -> std::unique_ptr<FMeshPassProcessor>
-		{ return std::make_unique<FHitProxyPassMeshProcessor>(PSOCollectorIndex); }
-		auto CreateHitProxyPSOCollector(ERHIFeatureLevel) -> std::unique_ptr<IPSOCollector>
-		{ return CreatePickingMeshPassProcessor(FPSOCollectorCreateManager::GetIndex(EShadingPath::Deferred, "HitProxy")); }
-		const FRegisterPSOCollectorCreateFunction RegisterHitProxyPSO(&CreateHitProxyPSOCollector, EShadingPath::Deferred, "HitProxy");
-		const FRegisterPassProcessorCreateFunction RegisterPickingMeshPass(&CreatePickingMeshPassProcessor, EShadingPath::Deferred, EMeshPipelinePass::HitProxy, EMeshPassFlags::CachedMeshCommands, RegisterHitProxyPSO.GetIndex());
+		const TRegisterMeshPassProcessor<FHitProxyPassMeshProcessor> RegisterHitProxy;
 
 	}
 }

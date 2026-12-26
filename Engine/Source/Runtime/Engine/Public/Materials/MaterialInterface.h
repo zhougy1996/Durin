@@ -19,6 +19,7 @@
 #include "Delegates/Delegate.h"
 #include "RHIFeatureLevel.h"
 #include "RHIGlobals.h"
+#include "Tasks/Task.h"
 
 #include "MaterialInterface.gen.h"
 
@@ -39,7 +40,6 @@ namespace Durin
 	struct FPSOPrecacheVertexFactoryData;
 	enum class EPSOPrecachePriority : uint8;
 	struct FMaterialShaderMapLayout;
-	class IRendererModule;
 	class FObjectCacheContext;
 	class FMaterialUpdateContext;
 	template<typename T> class TObjectCacheIterator;
@@ -332,7 +332,8 @@ namespace Durin
 		ENGINE_API auto IsDependent(const DMaterialInterface* TestDependency) const -> bool;
 		ENGINE_API auto PrecachePSOs(ERHIFeatureLevel FeatureLevel,
 			std::span<const FPSOPrecacheVertexFactoryData> VertexFactoryDataList, const FPSOPrecacheParams& PrecacheParams,
-			EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequests) -> void;
+			EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequests,
+			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) -> std::vector<Tasks::FTask>;
 		// The static permutation owner can have scheduled edits before it has a resource.
 		// The optional drawing owner can differ when only pipeline state changes.
 		ENGINE_API auto ResolveShaderResourceOwner(const DMaterialInterface** DrawingOwner = nullptr) const -> const DMaterialInterface*;
@@ -359,10 +360,6 @@ namespace Durin
 		ENGINE_API auto GetRenderProxyForScene(const FSceneInterface& Scene) -> FMaterialRenderProxy*;
 		ENGINE_API auto GetRenderProxy(ERHIFeatureLevel FeatureLevel,
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> FMaterialRenderProxy*;
-		ENGINE_API auto PrecachePSOs(IRendererModule& Renderer, ERHIFeatureLevel FeatureLevel,
-			std::span<const FPSOPrecacheVertexFactoryData> VertexFactoryDataList, const FPSOPrecacheParams& PrecacheParams,
-			EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequests,
-			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) -> void;
 		ENGINE_API auto GetRenderProxy() const
 			-> FMaterialRenderProxy*;
 		// Refreshes native texture bindings after a referenced texture package was

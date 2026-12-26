@@ -188,6 +188,8 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	ASSERT_TRUE(Static);
 	auto* Base = Static->GetParent();
 	ASSERT_TRUE(Base);
+	Testing::FRenderTestEngine Host(Renderer, EWorldType::Game);
+	Testing::FEngineTestEnvironment HostScope(&Host);
 	constexpr auto Level = ERHIFeatureLevel::ES3_1;
 	const auto Local = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
 	ASSERT_TRUE(Local);
@@ -197,7 +199,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		Leaf->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
 		EXPECT_FALSE(Leaf->GetGameThreadShaderMap(Level));
 		std::vector<FMaterialPSOPrecacheRequestID> Rejected;
-		Leaf->PrecachePSOs(Renderer, Level, Factories, {}, EPSOPrecachePriority::High, Rejected);
+		Leaf->PrecachePSOs(Level, Factories, {}, EPSOPrecachePriority::High, Rejected);
 		EXPECT_TRUE(Rejected.empty());
 		EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
 		EXPECT_EQ(Leaf->GetMaterialCompileStatus(Level).State, EMaterialCompileState::Failed);
@@ -246,9 +248,10 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	struct FValidationScope { ~FValidationScope() { PSOPrecacheValidation::SetEnabled(false); } } ValidationScope;
 #endif
 	std::vector<FMaterialPSOPrecacheRequestID> Requests;
+	std::vector<Tasks::FTask> CompileEvents;
 	const auto Precache = [&](DMaterialInterface& Material, EMaterialQualityLevel Quality) {
 		std::vector<FMaterialPSOPrecacheRequestID> Submitted;
-		Material.PrecachePSOs(Renderer, Level, Factories, {}, EPSOPrecachePriority::High, Submitted, Quality);
+		CompileEvents.append_range(Material.PrecachePSOs(Level, Factories, {}, EPSOPrecachePriority::High, Submitted, Quality));
 		ASSERT_EQ(Submitted.size(), 1u);
 		Requests.push_back(Submitted.front());
 	};
@@ -318,8 +321,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	if (Variant == ECookedInstanceVariant::Inherited) ASSERT_NO_FATAL_FAILURE(Precache(*Leaf, Low));
 	EXPECT_EQ(Requests[Parent] != Requests[Middle], bMiddleOwnsResource);
 	EXPECT_EQ(Requests[Middle] != Requests[TextureOverride], bLeafOwnsProgram);
-	ASSERT_TRUE(Tasks::Wait(FMaterialPSORequestManager::Get().GetCompletionTasks(Requests), 30.0));
-	for (const auto& Request : Requests) ASSERT_EQ(FMaterialPSORequestManager::Get().GetState(Request), EMaterialPSOPrecacheState::Completed);
+	ASSERT_TRUE(Tasks::Wait(CompileEvents, 30.0));
 	ASSERT_EQ(Maps[Parent] != Maps[Middle], bMiddleOwnsProgram);
 	ASSERT_EQ(Maps[Parent]->ShaderMapId != Maps[Middle]->ShaderMapId, bMiddleOwnsProgram);
 	ASSERT_EQ(Maps[Middle] != Maps[TextureOverride], bLeafOwnsProgram);

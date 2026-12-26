@@ -27,25 +27,18 @@ namespace Durin
 			-> std::optional<FMaterialPSOPrecacheParams>;
 	};
 
-	enum class EMaterialPSOPrecacheState : uint8 { Pending, Completed, Stale };
-
-	using FPSOCollectorResult = std::expected<void, std::string>;
-	using FMaterialPSOCollector = std::function<FPSOCollectorResult(
-		const FMaterialPSOPrecacheParams&, FPSOPrecacheDataArray&)>;
-
 	class FMaterialPSORequestManager
 	{
 	public:
 		ENGINE_API static auto Get() -> FMaterialPSORequestManager&;
-		// Renderer opens once at startup. Standalone tests without Renderer use version zero.
+		// Renderer opens once with its initial preparation configuration.
 		ENGINE_API auto Open(uint64 ConfigVersion) -> void;
 		FMaterialPSORequestManager(const FMaterialPSORequestManager&) = delete;
 		auto operator=(const FMaterialPSORequestManager&) -> FMaterialPSORequestManager& = delete;
 		// Collect once on the game thread.
-		ENGINE_API auto PrecachePSOs(FMaterialPSOPrecacheParams Params, const FMaterialPSOCollector& Collect) -> FMaterialPSOPrecacheRequestID;
-		ENGINE_API auto GetState(FMaterialPSOPrecacheRequestID Id) const -> EMaterialPSOPrecacheState;
-		ENGINE_API auto BoostPriority(FMaterialPSOPrecacheRequestID Id, EPSOPrecachePriority Priority) -> void;
-		ENGINE_API auto GetCompletionTasks(std::span<const FMaterialPSOPrecacheRequestID> IDs) const -> std::vector<Tasks::FTask>;
+		ENGINE_API auto PrecachePSOs(const FMaterialPSOPrecacheParams& Params,
+			std::vector<Tasks::FTask>& OutCompileEvents) -> FMaterialPSOPrecacheRequestID;
+		ENGINE_API auto BoostPriority(std::span<const FMaterialPSOPrecacheRequestID> IDs, EPSOPrecachePriority Priority) -> void;
 		ENGINE_API auto Invalidate() -> void;
 		// Publish currentness on the GameThread; retire resources later on the render thread.
 		ENGINE_API auto SetPreparationConfigVersion(uint64 Version) -> void;
@@ -53,13 +46,10 @@ namespace Durin
 		// Close before backend/module shutdown, on the resource-owning thread.
 		ENGINE_API auto Close() -> void;
 	private:
-		friend class FPSOPrecacheComponentData;
 		friend struct FMaterial;
 		FMaterialPSORequestManager();
 		~FMaterialPSORequestManager();
 		auto ReleaseMaterial(FMaterial& Material) -> void;
-		auto CheckRequests(std::span<const FMaterialPSOPrecacheRequestID> IDs,
-			EPSOPrecachePriority Priority = EPSOPrecachePriority::NotSet) -> bool;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};
@@ -71,33 +61,30 @@ namespace Durin
 		explicit IPSOCollector(int32 InPSOCollectorIndex = -1) : PSOCollectorIndex(InPSOCollectorIndex) {}
 		virtual ~IPSOCollector() = default;
 		int32 PSOCollectorIndex;
-		// Append every applicable initializer; an inapplicable pass contributes no entries.
+		// Append applicable initializers and supply their validation metadata when known.
 		virtual auto CollectPSOInitializers(const FMaterialPSOPrecacheParams& Params,
-			FPSOPrecacheDataArray& Out) -> FPSOCollectorResult = 0;
+			FPSOPrecacheDataArray& Out) -> void = 0;
 	};
-	using PSOCollectorCreateFunction = std::unique_ptr<IPSOCollector> (*)(ERHIFeatureLevel);
+	using PSOCollectorCreateFunction = std::unique_ptr<IPSOCollector> (*)();
 	class FPSOCollectorCreateManager
 	{
 	public:
 		static constexpr int32 MaxPSOCollectorCount = 64;
 		ENGINE_API static auto GetCreateFunction(EShadingPath ShadingPath, int32 Index) -> PSOCollectorCreateFunction;
-		ENGINE_API static auto GetIndex(EShadingPath ShadingPath, std::string_view Name) -> int32;
-		// Borrowed names and copied create functions require quiescent users at module removal.
-		ENGINE_API static auto GetName(EShadingPath ShadingPath, int32 Index) -> std::string_view;
 		ENGINE_API static auto GetPSOCollectorCount(EShadingPath ShadingPath) -> int32;
 	};
+	// Register once at module startup. Stop all readers before
+	// module removal. Cleared slots stay reserved for the life of the process.
 	class FRegisterPSOCollectorCreateFunction
 	{
 	public:
-		ENGINE_API FRegisterPSOCollectorCreateFunction(PSOCollectorCreateFunction Create, EShadingPath ShadingPath, std::string_view Name);
+		ENGINE_API FRegisterPSOCollectorCreateFunction(PSOCollectorCreateFunction Create, EShadingPath ShadingPath);
 		ENGINE_API ~FRegisterPSOCollectorCreateFunction();
 		FRegisterPSOCollectorCreateFunction(const FRegisterPSOCollectorCreateFunction&) = delete;
 		auto operator=(const FRegisterPSOCollectorCreateFunction&) -> FRegisterPSOCollectorCreateFunction& = delete;
-		auto IsRegistered() const -> bool { return Index >= 0; }
 		auto GetIndex() const -> int32 { return Index; }
 	private:
-		PSOCollectorCreateFunction Create;
 		EShadingPath ShadingPath;
-		int32 Index = -1;
+		int32 Index;
 	};
 }

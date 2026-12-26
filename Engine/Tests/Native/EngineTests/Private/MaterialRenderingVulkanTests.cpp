@@ -56,7 +56,6 @@
 #include "MeshReadbackTestSupport.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Resources/RendererResourceCoordinator.h"
-#include "Renderers/MaterialPSOPrecacheCollector.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -2004,9 +2003,9 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			ASSERT_TRUE(Factory);
 			const auto& Properties = Selected->GetCompilationOutput().StaticProperties;
 			EnqueueRenderCommand("CheckMissingMaterialStage", [&](FRHICommandListImmediate&) {
-				const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass);
+				const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass);
 				FMeshPassShaders Rejected;
-				const auto Result = Processor.PrepareShaders(Properties, *Factory, Selected, Rejected);
+				const auto Result = Processor->PrepareShaders(Properties, *Factory, Selected, Rejected);
 				EXPECT_FALSE(Result);
 				EXPECT_FALSE(Rejected.GetMaterialShaders());
 			});

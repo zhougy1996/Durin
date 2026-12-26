@@ -204,8 +204,9 @@ namespace Durin
 			const auto& Settings = Context->Inputs->Config.Settings;
 			const size_t CommonVariants = size_t(Settings.bForward) + size_t(Settings.bHybrid) + 1;
 			Context->Entries.reserve(MeshCount * CommonVariants);
-			for (const auto Pass : FPassProcessorManager::GetRegisteredPasses(EShadingPath::Deferred))
+			for (size_t PassIndex = 0; PassIndex < MeshPassSlotCount; ++PassIndex)
 			{
+				const auto Pass = static_cast<EMeshPipelinePass>(PassIndex);
 				if (!EnumHasAnyFlags(FPassProcessorManager::GetPassFlags(EShadingPath::Deferred, Pass), EMeshPassFlags::CachedMeshCommands)) continue;
 				auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass, this);
 				if (!Processor->IsEnabled(Context->Inputs->Config)) continue;

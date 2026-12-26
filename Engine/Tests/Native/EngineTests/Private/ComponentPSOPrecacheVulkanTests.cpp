@@ -16,7 +16,6 @@
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialRenderProxy.h"
-#include "Renderers/MaterialPSOPrecacheCollector.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Modules/ModuleManager.h"
@@ -63,7 +62,6 @@ TEST_F(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndR
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	auto& Renderer = Rendering->GetRenderer();
-	std::vector<FMaterialPSOPrecacheRequestID> SurvivingRequests;
 	{
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 		TStrongObjectPtr<DMaterialExpressionScalarParameter> Parameter(NewObject<DMaterialExpressionScalarParameter>());
@@ -84,80 +82,73 @@ TEST_F(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndR
 		const std::array Factories{FPSOPrecacheVertexFactoryData(&Local->GetType()), FPSOPrecacheVertexFactoryData(&Spline->GetType())};
 		FPSOPrecacheParams Options;
 		std::vector<FMaterialPSOPrecacheRequestID> Root, Dynamic, Duplicate;
+		Testing::FRenderTestEngine Host(Renderer, EWorldType::Game);
+		Testing::FEngineTestEnvironment Environment(&Host);
 		auto Mismatched = FMaterialPSOPrecacheParams::FromMaterial(*Material, FSceneInterface::GetDefaultFeatureLevel());
 		ASSERT_TRUE(Mismatched);
 		Mismatched->VertexFactoryData = Factories.front();
 		Mismatched->FeatureLevel = Mismatched->FeatureLevel == ERHIFeatureLevel::SM5 ? ERHIFeatureLevel::ES3_1 : ERHIFeatureLevel::SM5;
-		EXPECT_FALSE(Renderer.PrecacheMaterialPSOs(*Mismatched));
-		Material->PrecachePSOs(Renderer, FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, Root);
-		Instance->PrecachePSOs(Renderer, FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, Dynamic);
-		Material->PrecachePSOs(Renderer, FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, Duplicate);
+		std::vector<Tasks::FTask> Events;
+		Mismatched->PreparationConfig = Renderer.GetSceneRenderPreparationConfig(Mismatched->FeatureLevel);
+		EXPECT_FALSE(FMaterialPSORequestManager::Get().PrecachePSOs(*Mismatched, Events));
+		EXPECT_TRUE(Events.empty());
+		Material->PrecachePSOs(FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, Root);
+		const auto DynamicEvents = Instance->PrecachePSOs(FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, Dynamic);
+		Material->PrecachePSOs(FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, Duplicate);
 		ASSERT_EQ(Root.size(), 2u); ASSERT_EQ(Dynamic.size(), 2u);
 		EXPECT_EQ(Root[0], Dynamic[0]); EXPECT_EQ(Root[0], Duplicate[0]);
 		Duplicate.clear();
 		const std::array Mixed{FPSOPrecacheVertexFactoryData{}, Factories.front(), Factories.front()};
-		Material->PrecachePSOs(Renderer, FSceneInterface::GetDefaultFeatureLevel(),
+		Material->PrecachePSOs(FSceneInterface::GetDefaultFeatureLevel(),
 			Mixed, Options, EPSOPrecachePriority::Medium, Duplicate);
 		ASSERT_EQ(Duplicate.size(), 1u);
 		EXPECT_EQ(Duplicate.front(), Root.front());
 		Duplicate.clear();
 		ASSERT_TRUE(Instance->SetScalarParameterValue("PSOScalar", 0.2f));
-		EXPECT_NE(FMaterialPSORequestManager::Get().GetState(Dynamic[0]), EMaterialPSOPrecacheState::Stale);
-		auto WaitForRequests = [&](const auto& Requests) {
-			ASSERT_TRUE(Tasks::Wait(FMaterialPSORequestManager::Get().GetCompletionTasks(Requests), 30.0));
-			for (const auto& Id : Requests)
-			{
-				EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Id), EMaterialPSOPrecacheState::Completed);
-			}
-		};
-		WaitForRequests(Dynamic);
-		EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Root[0]), EMaterialPSOPrecacheState::Completed);
-		// Completion releases the resource and native observations without
-		// changing the deduplication key for another owner of the same resource.
-		Material->PrecachePSOs(Renderer, FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, Duplicate);
-		EXPECT_EQ(Duplicate[0], Root[0]);
-		EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Duplicate[0]), EMaterialPSOPrecacheState::Completed);
-		Testing::FRenderTestEngine Host(Renderer, EWorldType::Game);
-		Testing::FEngineTestEnvironment Environment(&Host);
+		ASSERT_TRUE(Tasks::Wait(DynamicEvents, 30.0));
+		// A settled hit reuses the material ID without adding a dependency.
+		const auto Settled = Material->PrecachePSOs(FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, Duplicate);
+		EXPECT_TRUE(Settled.empty());
+		EXPECT_EQ(Duplicate, Root);
 		TStrongObjectPtr<DStaticMeshComponent> Component(NewObject<DStaticMeshComponent>());
 		Component->GetPSOPrecacheComponentData().SetRequests(Dynamic);
 		EXPECT_FALSE(Component->IsPSOPrecaching());
 		Component->MarkRenderStateDirty();
 		EXPECT_TRUE(Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled());
 		EXPECT_TRUE(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().empty());
-		EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Root[0]), EMaterialPSOPrecacheState::Completed);
 		// Invalidate collected coverage even if the resource and its shader map stay the same.
 		auto Pending = FMaterialPSOPrecacheParams::FromMaterial(*Material, FSceneInterface::GetDefaultFeatureLevel());
 		ASSERT_TRUE(Pending);
 		Pending->VertexFactoryData = Factories.front();
 		Pending->PrecachePSOParams.bOrientationChanging = !Options.bOrientationChanging;
-		const auto Old = Renderer.PrecacheMaterialPSOs(*Pending);
+		Pending->PreparationConfig = Renderer.GetSceneRenderPreparationConfig(Pending->FeatureLevel);
+		const auto Old = FMaterialPSORequestManager::Get().PrecachePSOs(*Pending, Events);
 		ASSERT_NE(Old, 0u);
 		const auto Map = Pending->Material->GetGameThreadShaderMap();
 		Properties.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
 		ASSERT_TRUE(Material->SetStaticProperties(Properties));
 		ASSERT_EQ(Material->GetMaterialResource(Pending->FeatureLevel), Pending->Material.get());
 		ASSERT_EQ(Pending->Material->GetGameThreadShaderMap(), Map);
-		EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Old), EMaterialPSOPrecacheState::Stale);
-		EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Root[0]), EMaterialPSOPrecacheState::Stale);
-		const auto Current = Renderer.PrecacheMaterialPSOs(*Pending);
+		Events.clear();
+		const auto Current = FMaterialPSORequestManager::Get().PrecachePSOs(*Pending, Events);
 		ASSERT_NE(Current, 0u);
 		EXPECT_NE(Current, Old);
 		Root.clear();
-		Material->PrecachePSOs(Renderer, FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, Root);
-		WaitForRequests(Root);
-		WaitForRequests(std::array{Current});
+		const auto RootEvents = Material->PrecachePSOs(FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, Root);
+		ASSERT_EQ(Root.size(), Dynamic.size());
+		EXPECT_NE(Root.front(), Dynamic.front());
+		ASSERT_TRUE(Tasks::Wait(RootEvents, 30.0));
+		ASSERT_TRUE(Tasks::Wait(Events, 30.0));
 		Properties.bTwoSided = true; ASSERT_TRUE(Material->SetStaticProperties(Properties));
-		EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Root[0]), EMaterialPSOPrecacheState::Stale);
-		EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Dynamic[0]), EMaterialPSOPrecacheState::Stale);
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
-		Material->PrecachePSOs(Renderer, FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, SurvivingRequests);
+		std::vector<FMaterialPSOPrecacheRequestID> SurvivingRequests;
+		const auto SurvivingEvents = Material->PrecachePSOs(FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, SurvivingRequests);
+		ASSERT_EQ(SurvivingRequests.size(), Root.size());
 		EXPECT_NE(SurvivingRequests[0], Root[0]);
-		WaitForRequests(SurvivingRequests);
+		ASSERT_TRUE(Tasks::Wait(SurvivingEvents, 30.0));
 	}
 	Rendering->ReleaseRenderer();
-	for (const auto& Request : SurvivingRequests) EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Request), EMaterialPSOPrecacheState::Stale);
 }
 
 TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateCurrentProxyBatch)
@@ -234,18 +225,10 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			} while (std::chrono::steady_clock::now() < Deadline);
 			EXPECT_EQ(Count(), Expected);
-			for (const auto& Request : Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests())
-				EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Request), EMaterialPSOPrecacheState::Completed);
+			EXPECT_FALSE(Component->IsPSOPrecaching());
 		};
 		ExpectSceneSize(1);
-		// Hold two material IDs in collection so their completion order is deterministic.
-		// A queued task for the old set must leave its replacement alone.
-		auto& Manager = FMaterialPSORequestManager::Get();
-		auto Input = FMaterialPSOPrecacheParams::FromMaterial(*Material, Scene.GetFeatureLevel());
-		ASSERT_TRUE(Input);
-		Input->PreparationConfig = Renderer.GetSceneRenderPreparationConfig(Input->FeatureLevel);
-		Input->VertexFactoryData = Collected.front().VertexFactoryDataList.front();
-		Input->PrecachePSOParams.bWireframe = true;
+		// Control delivery independently of the driver and the synchronous collector.
 		auto* Peer = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(DStaticMeshComponent::StaticClass()));
 		ASSERT_TRUE(Peer);
 		Peer->SetStaticMesh(Mesh);
@@ -254,31 +237,26 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		Component->DestroyRenderState();
 		TStrongObjectPtr<DStaticMeshComponent> Immediate(NewObject<DStaticMeshComponent>());
 		Immediate->SetPSOPrecacheProxyCreationStrategy(EPSOPrecacheProxyCreationStrategy::AlwaysCreate);
-		auto Empty = [](const auto&, auto&) -> FPSOCollectorResult { return {}; };
-		bool Registered = false;
-		const auto Outer = Manager.PrecachePSOs(*Input, [&](const auto& A, auto&) -> FPSOCollectorResult {
-			const auto First = Manager.PrecachePSOs(A, Empty);
-			Immediate->GetPSOPrecacheComponentData().SetRequests({First});
-			EXPECT_TRUE(Immediate->IsPSOPrecaching());
-			EXPECT_TRUE(Immediate->IsPSOPrecacheReadyForProxyCreation());
-			auto B = A;
-			B.PrecachePSOParams.bOrientationChanging = true;
-			const auto Inner = Manager.PrecachePSOs(B, [&](const auto& Params, auto&) -> FPSOCollectorResult {
-				const auto Second = Manager.PrecachePSOs(Params, Empty);
-				Component->GetPSOPrecacheComponentData().SetRequests({First, Second, First}, Component);
-				EXPECT_FALSE(Component->IsPSOPrecacheReadyForProxyCreation());
-				Peer->GetPSOPrecacheComponentData().SetRequests({Second}, Peer);
-				Registered = true;
-				return {};
-			});
-			EXPECT_TRUE(Inner);
-			Peer->GetPSOPrecacheComponentData().SetRequests({Inner}, Peer);
-			ProcessThreadUntilIdle();
-			EXPECT_EQ(Count(), 0u);
-			return {};
-		});
-		ASSERT_TRUE(Outer && Registered);
+		Tasks::FTaskEvent First("Test.FirstCompile"), Second("Test.SecondCompile");
+		const std::array<Tasks::FTask, 2> Events{First, Second};
+		Immediate->GetPSOPrecacheComponentData().SetRequests(OldRequests, Events);
+		EXPECT_FALSE(Immediate->IsPSOPrecaching());
+		EXPECT_TRUE(Immediate->IsPSOPrecacheReadyForProxyCreation());
+		Component->GetPSOPrecacheComponentData().SetRequests(OldRequests, Events, Component);
+		EXPECT_FALSE(Component->IsPSOPrecacheReadyForProxyCreation());
+		Peer->GetPSOPrecacheComponentData().SetRequests(OldRequests, std::span(Events).last(1), Peer);
+		Second.Trigger();
+		// Replace the peer's set before its queued notification runs.
+		Peer->GetPSOPrecacheComponentData().SetRequests(OldRequests);
+		EXPECT_FALSE(Peer->IsPSOPrecaching());
 		ProcessThreadUntilIdle();
+		EXPECT_TRUE(Component->IsPSOPrecaching());
+		EXPECT_EQ(Count(), 0u);
+		First.Trigger();
+		EXPECT_TRUE(Component->IsPSOPrecaching());
+		EXPECT_FALSE(Component->HasSceneProxy());
+		ProcessThreadUntilIdle();
+		EXPECT_FALSE(Component->IsPSOPrecaching());
 		EXPECT_TRUE(Component->HasSceneProxy());
 		EXPECT_FALSE(Peer->HasSceneProxy());
 		EXPECT_EQ(Count(), 1u);
@@ -305,7 +283,7 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		ASSERT_EQ(Rebound.size(), 2u);
 		EXPECT_NE(Rebound.front(), Rebound.back());
 		EXPECT_EQ(Count(), !Component->IsPSOPrecaching() ? 1u : 0u);
-		EXPECT_NE(FMaterialPSORequestManager::Get().GetState(OldRequests.front()), EMaterialPSOPrecacheState::Stale);
+		EXPECT_TRUE(std::ranges::contains(Rebound, OldRequests.front()));
 		ASSERT_TRUE(Child->SetParentEditorOnly(Material.Get()));
 		ExpectSceneSize(1);
 		// Changing only the child's draw policy must refresh the component even
@@ -316,7 +294,7 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		ASSERT_TRUE(Child->SetPropertyOverrides(Depth));
 		ExpectSceneSize(1);
 		EXPECT_EQ(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().size(), 2u);
-		EXPECT_EQ(Manager.GetState(OldRequests.front()), EMaterialPSOPrecacheState::Completed);
+		EXPECT_TRUE(std::ranges::contains(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests(), OldRequests.front()));
 		ASSERT_TRUE(Child->SetPropertyOverrides({}));
 		ExpectSceneSize(1);
 		EXPECT_EQ(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().size(), 1u);
@@ -382,8 +360,7 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		});
 		FlushRenderingCommands();
 		ASSERT_TRUE(Membership.IsSceneBound());
-		// Hold a shared request in collection while invalidation retires it.
-		// Retirement leaves the accepted task dependent on the collector.
+		// Invalidating a material ID cannot cancel an already accepted compile dependency.
 		{
 			TStrongObjectPtr<DStaticMeshComponent> Loaded(NewObject<DStaticMeshComponent>());
 			Loaded->SetStaticMesh(Mesh);
@@ -393,35 +370,29 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 			const auto LoadedId = Loaded->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().front();
 			Peer->RegisterComponent();
 			Peer->DestroyRenderState();
-			Input->PrecachePSOParams.Participation.bCastShadow = false;
-			FMaterialPSOPrecacheRequestID Retired = 0;
-			const auto Result = Manager.PrecachePSOs(*Input, [&](const auto& Params, auto&) -> FPSOCollectorResult {
-				Retired = Manager.PrecachePSOs(Params, Empty);
-				Peer->GetPSOPrecacheComponentData().SetRequests({Retired, Retired}, Peer);
-				EXPECT_TRUE(Peer->IsPSOPrecaching());
-				EXPECT_TRUE(Renderer.RequestResourceInvalidation(ERendererResourceInvalidationCause::ManualRetry).bSuccess);
-				FlushRenderingCommands();
-				ProcessThreadUntilIdle();
-				EXPECT_FALSE(Peer->HasSceneProxy());
-				return {};
-			});
-			EXPECT_EQ(Result, 0u);
-			ASSERT_NE(Retired, 0u);
-			EXPECT_EQ(Manager.GetState(Retired), EMaterialPSOPrecacheState::Stale);
+			Tasks::FTaskEvent Pending("Test.RetiredCompile");
+			const std::array<Tasks::FTask, 1> RetiredEvents{Pending};
+			Peer->GetPSOPrecacheComponentData().SetRequests({LoadedId}, RetiredEvents, Peer);
+			EXPECT_TRUE(Peer->IsPSOPrecaching());
+			EXPECT_TRUE(Renderer.RequestResourceInvalidation(ERendererResourceInvalidationCause::ManualRetry).bSuccess);
+			FlushRenderingCommands();
 			ProcessThreadUntilIdle();
+			EXPECT_FALSE(Peer->HasSceneProxy());
+			Loaded->PrecachePSOs();
+			const auto Reloaded = Loaded->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests();
+			EXPECT_TRUE(Reloaded.size() == 1 && Reloaded.front() != LoadedId);
+			Pending.Trigger();
+			EXPECT_TRUE(Peer->IsPSOPrecaching());
+			ProcessThreadUntilIdle();
+			EXPECT_FALSE(Peer->IsPSOPrecaching());
 			EXPECT_TRUE(Peer->HasSceneProxy());
 			EXPECT_EQ(Count(), 2u);
 			EXPECT_FALSE(Loaded->HasSceneProxy());
-			EXPECT_EQ(Manager.GetState(LoadedId), EMaterialPSOPrecacheState::Stale);
-			const auto LoadedRequests = Loaded->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests();
-			ASSERT_EQ(LoadedRequests.size(), 1u);
-			EXPECT_EQ(LoadedRequests.front(), LoadedId);
 			const auto Requests = Peer->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests();
-			ASSERT_EQ(Requests.size(), 2u);
-			EXPECT_EQ(Requests.front(), Retired);
+			ASSERT_EQ(Requests.size(), 1u);
+			EXPECT_EQ(Requests.front(), LoadedId);
 			Peer->UnregisterComponent();
 		}
-		EXPECT_EQ(Manager.GetState(PublishedId), EMaterialPSOPrecacheState::Stale);
 		for (int Frame = 0; Frame < 4; ++Frame) World->SendAllEndOfFrameUpdates();
 		EXPECT_EQ(Count(), 1u);
 		EXPECT_EQ(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().front(), PublishedId);
@@ -432,7 +403,6 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		FlushRenderingCommands();
 		Properties.bTwoSided = true; ASSERT_TRUE(Material->SetStaticProperties(Properties));
 		World->SendAllEndOfFrameUpdates();
-		EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(OldRequests[0]), EMaterialPSOPrecacheState::Stale);
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
 		ExpectSceneSize(1);
@@ -448,9 +418,8 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		auto* Spline = Cast<DSplineMeshComponent>(Actor->AddInstanceComponent(DSplineMeshComponent::StaticClass()));
 		ASSERT_NE(Spline, nullptr); Spline->SetStaticMesh(Mesh);
 		ASSERT_EQ(Spline->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().size(), 1u);
-		const auto PendingSpline = Manager.GetCompletionTasks(Spline->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests());
 		Spline->UnregisterComponent();
-		ASSERT_TRUE(Tasks::Wait(PendingSpline, 30.0));
+		EXPECT_FALSE(Spline->IsPSOPrecaching());
 		ProcessThreadUntilIdle();
 		EXPECT_EQ(Count(), 1u);
 		Spline->RegisterComponent(); ExpectSceneSize(2);
@@ -504,7 +473,6 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		FlushRenderingCommands();
 		World->SendAllEndOfFrameUpdates();
 		EXPECT_EQ(Count(), 2u);
-		EXPECT_EQ(Manager.GetState(BeforeSettings), EMaterialPSOPrecacheState::Stale);
 		EXPECT_EQ(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().front(), BeforeSettings);
 		Properties.bTwoSided = false;
 		ASSERT_TRUE(Material->SetStaticProperties(Properties));

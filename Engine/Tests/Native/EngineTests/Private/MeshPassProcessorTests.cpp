@@ -7,6 +7,7 @@
 #include "Materials/MaterialShaderMap.h"
 #include "Tasks/TaskScheduler.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
+#include "PSOPrecacheMaterial.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/GBufferRendering.h"
@@ -44,36 +45,51 @@ using FRendererSceneContractTests = Durin::Testing::FRenderingThreadTest;
 TEST_F(FRendererSceneContractTests, MeshPassProcessorsSelectPassShaders)
 {
 	using namespace Durin; using namespace RendererPrivate;
-	std::unordered_set<uint8> Registered;
-	for (const auto Pass : FPassProcessorManager::GetRegisteredPasses(EShadingPath::Deferred))
-	{
-		const auto* Processor = &FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass);
-		EXPECT_TRUE(EnumHasAnyFlags(FPassProcessorManager::GetPassFlags(EShadingPath::Deferred, Pass), EMeshPassFlags::CachedMeshCommands));
-		EXPECT_TRUE(Registered.insert(static_cast<uint8>(Processor->GetPass())).second);
-		EXPECT_EQ(&FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Processor->GetPass()), Processor);
-		EXPECT_NE(Processor->GetFragmentShader(EMaterialBlendMode::Opaque).Type, nullptr);
-	}
-	const auto& Shadow = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::ShadowDepth);
-	EXPECT_EQ(Shadow.GetVertexFactoryPass(), MaterialMeshPassShadow);
-	EXPECT_NE(Shadow.GetFragmentShader(EMaterialBlendMode::Opaque).Type, Shadow.GetFragmentShader(EMaterialBlendMode::Masked).Type);
-	EXPECT_NE(Shadow.GetFragmentShader(EMaterialBlendMode::Masked).Type,
-		FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward).GetFragmentShader(EMaterialBlendMode::Masked).Type);
-	EXPECT_EQ(FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer).GetVertexFactoryPass(), MaterialMeshPassGBuffer);
+	constexpr auto Path = EShadingPath::Deferred;
 	FMaterialStaticProperties SkyMaterial;
 	SkyMaterial.ShadingModel = EMaterialShadingModel::Unlit;
 	SkyMaterial.bIsSky = true;
-	for (const auto Pass : FPassProcessorManager::GetRegisteredPasses(EShadingPath::Deferred))
+	for (size_t Index = 0; Index < MeshPassSlotCount; ++Index)
 	{
-		const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass);
-		EXPECT_EQ(Processor.IsMeshRelevant(SkyMaterial),
+		const auto Pass = static_cast<EMeshPipelinePass>(Index);
+		const auto Flags = FPassProcessorManager::GetPassFlags(Path, Pass);
+#if !DURIN_WITH_EDITOR
+		if (Pass == EMeshPipelinePass::HitProxy)
+		{
+			EXPECT_EQ(Flags, EMeshPassFlags::None);
+			EXPECT_EQ(FPassProcessorManager::GetPSOCollectorIndex(Path, Pass), INDEX_NONE);
+			continue;
+		}
+#endif
+		ASSERT_TRUE(EnumHasAnyFlags(Flags, EMeshPassFlags::CachedMeshCommands));
+		const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(Path, Pass);
+		EXPECT_EQ(Processor->GetPass(), Pass);
+		const auto CollectorIndex = FPassProcessorManager::GetPSOCollectorIndex(Path, Pass);
+		ASSERT_GE(CollectorIndex, 0);
+		ASSERT_LT(CollectorIndex, FPSOCollectorCreateManager::GetPSOCollectorCount(Path));
+		EXPECT_EQ(Processor->PSOCollectorIndex, CollectorIndex);
+		const auto Create = FPSOCollectorCreateManager::GetCreateFunction(Path, CollectorIndex);
+		ASSERT_TRUE(Create);
+		const auto Collector = Create();
+		ASSERT_TRUE(Collector);
+		EXPECT_EQ(Collector->PSOCollectorIndex, CollectorIndex);
+		EXPECT_NE(Processor->GetFragmentShader(EMaterialBlendMode::Opaque).Type, nullptr);
+		EXPECT_EQ(Processor->IsMeshRelevant(SkyMaterial),
 			Pass == EMeshPipelinePass::Sky || Pass == EMeshPipelinePass::HybridSky || Pass == EMeshPipelinePass::HitProxy);
 	}
-	const auto& Water = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::SingleLayerWater);
-	EXPECT_FALSE(Water.IsMeshRelevant({}));
+	const auto Shadow = FPassProcessorManager::CreateMeshPassProcessor(Path, EMeshPipelinePass::ShadowDepth);
+	const auto Forward = FPassProcessorManager::CreateMeshPassProcessor(Path, EMeshPipelinePass::Forward);
+	const auto GBuffer = FPassProcessorManager::CreateMeshPassProcessor(Path, EMeshPipelinePass::GBuffer);
+	EXPECT_EQ(Shadow->GetVertexFactoryPass(), MaterialMeshPassShadow);
+	EXPECT_NE(Shadow->GetFragmentShader(EMaterialBlendMode::Opaque).Type, Shadow->GetFragmentShader(EMaterialBlendMode::Masked).Type);
+	EXPECT_NE(Shadow->GetFragmentShader(EMaterialBlendMode::Masked).Type, Forward->GetFragmentShader(EMaterialBlendMode::Masked).Type);
+	EXPECT_EQ(GBuffer->GetVertexFactoryPass(), MaterialMeshPassGBuffer);
+	const auto Water = FPassProcessorManager::CreateMeshPassProcessor(Path, EMeshPipelinePass::SingleLayerWater);
+	EXPECT_FALSE(Water->IsMeshRelevant({}));
 	FMaterialStaticProperties WaterMaterial;
 	WaterMaterial.ShadingModel = EMaterialShadingModel::SingleLayerWater;
-	EXPECT_TRUE(Water.IsMeshRelevant(WaterMaterial));
-	const auto Pipeline = Water.DescribeMeshDraw(MakeMeshPipelineState(WaterMaterial, {}),
+	EXPECT_TRUE(Water->IsMeshRelevant(WaterMaterial));
+	const auto Pipeline = Water->DescribeMeshDraw(MakeMeshPipelineState(WaterMaterial, {}),
 		FGraphicsPipelineStateInitializer::EPrimitiveTopology::TriangleList, EMaterialBlendMode::Opaque);
 	EXPECT_EQ(Pipeline.RenderTargets.NumColorRenderTargets, 3u);
 	EXPECT_EQ(Pipeline.Depth.CompareOp, ERHIDepthCompareOp::Equal);
@@ -85,11 +101,14 @@ TEST_F(FRendererSceneContractTests, MeshPassCollectorsCoverEffectiveDrawRasterSt
 {
 	using namespace Durin; using namespace RendererPrivate;
 	FSceneRenderPreparationConfig Config;
-	for (const auto Blend : {EMaterialBlendMode::Opaque, EMaterialBlendMode::Masked, EMaterialBlendMode::Translucent})
-		for (const auto Pass : FPassProcessorManager::GetRegisteredPasses(EShadingPath::Deferred))
+	for (size_t Index = 0; Index < MeshPassSlotCount; ++Index)
+	{
+		const auto Pass = static_cast<EMeshPipelinePass>(Index);
+		if (FPassProcessorManager::GetPassFlags(EShadingPath::Deferred, Pass) == EMeshPassFlags::None) continue;
+		const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass);
+		for (const auto Blend : {EMaterialBlendMode::Opaque, EMaterialBlendMode::Masked, EMaterialBlendMode::Translucent})
 			for (uint8 Bits = 0; Bits < 8; ++Bits)
 			{
-				const auto* Processor = &FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass);
 				FMaterialStaticProperties Material;
 				Material.BlendMode = Blend;
 				FPSOPrecacheParams Params;
@@ -105,65 +124,7 @@ TEST_F(FRendererSceneContractTests, MeshPassCollectorsCoverEffectiveDrawRasterSt
 						&& Draw.Depth == Collected.Depth && Draw.ColorBlends == Collected.ColorBlends;
 				}));
 			}
-}
-
-TEST_F(FRendererSceneContractTests, PassProcessorRegistrationRejectsInvalidFactoriesWithoutReplacingLivePasses)
-{
-	using namespace Durin; using namespace RendererPrivate;
-	const auto Pass = EMeshPipelinePass::Forward;
-	const auto* Original = &FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass);
-	const auto UnexpectedCreate = +[](int32) -> std::unique_ptr<FMeshPassProcessor> {
-		ADD_FAILURE() << "A duplicate factory must not be invoked.";
-		return {};
-	};
-	{
-		FRegisterPassProcessorCreateFunction Duplicate(UnexpectedCreate, EShadingPath::Deferred, Pass, EMeshPassFlags::None);
-		EXPECT_FALSE(Duplicate.IsRegistered());
-		EXPECT_EQ(&FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass), Original);
 	}
-	EXPECT_TRUE(FPassProcessorManager::IsRegistered(EShadingPath::Deferred, Pass));
-	EXPECT_EQ(&FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass), Original);
-	const auto First = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass);
-	const auto Second = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass);
-	ASSERT_TRUE(First && Second);
-	EXPECT_NE(First.get(), Second.get());
-	EXPECT_EQ(First->GetPass(), Pass);
-	EXPECT_EQ(Second->GetPass(), Pass);
-
-	FRegisterPassProcessorCreateFunction Null(nullptr, EShadingPath::Deferred, EMeshPipelinePass::Forward, EMeshPassFlags::None);
-	EXPECT_FALSE(Null.IsRegistered());
-	const auto Invalid = static_cast<EMeshPipelinePass>(255);
-	const auto Create = +[](int32) -> std::unique_ptr<FMeshPassProcessor> { return {}; };
-	FRegisterPassProcessorCreateFunction Registration(Create, EShadingPath::Deferred, Invalid, EMeshPassFlags::None);
-	EXPECT_FALSE(Registration.IsRegistered());
-	EXPECT_FALSE(FPassProcessorManager::IsRegistered(EShadingPath::Deferred, Invalid));
-	EXPECT_FALSE(FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Invalid));
-}
-
-TEST_F(FRendererSceneContractTests, MeshPassRegistrationsAreScopedToShadingPath)
-{
-	using namespace Durin; using namespace RendererPrivate;
-	constexpr auto Pass = EMeshPipelinePass::Forward;
-	const auto DesktopIndex = FPassProcessorManager::GetPSOCollectorIndex(EShadingPath::Deferred, Pass);
-	ASSERT_GE(DesktopIndex, 0);
-	const auto Create = +[](int32 Index) {
-		EXPECT_EQ(Index, 17);
-		return FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass);
-	};
-	{
-		FRegisterPassProcessorCreateFunction Mobile(Create, EShadingPath::Mobile, Pass, EMeshPassFlags::None, 17);
-		ASSERT_TRUE(Mobile.IsRegistered());
-		EXPECT_EQ(FPassProcessorManager::GetPassFlags(EShadingPath::Mobile, Pass), EMeshPassFlags::None);
-		EXPECT_EQ(FPassProcessorManager::GetPassFlags(EShadingPath::Deferred, Pass), EMeshPassFlags::CachedMeshCommands);
-		EXPECT_EQ(FPassProcessorManager::GetPSOCollectorIndex(EShadingPath::Mobile, Pass), 17);
-		EXPECT_TRUE(FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Mobile, Pass));
-		EXPECT_NE(&FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Mobile, Pass),
-			&FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass));
-	}
-	EXPECT_FALSE(FPassProcessorManager::IsRegistered(EShadingPath::Mobile, Pass));
-	EXPECT_EQ(FPassProcessorManager::GetPassFlags(EShadingPath::Mobile, Pass), EMeshPassFlags::None);
-	EXPECT_EQ(FPassProcessorManager::GetPSOCollectorIndex(EShadingPath::Mobile, Pass), -1);
-	EXPECT_EQ(FPassProcessorManager::GetPSOCollectorIndex(EShadingPath::Deferred, Pass), DesktopIndex);
 }
 
 TEST_F(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrCommands)
@@ -178,7 +139,9 @@ TEST_F(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrCo
         for (bool Shadow : {false, true})
         for (bool GBuffer : {false, true})
         for (bool DisableDepthWrites : {false, true})
-        for (const auto Pass : FPassProcessorManager::GetRegisteredPasses(EShadingPath::Deferred)) {
+        for (size_t Index = 0; Index < MeshPassSlotCount; ++Index) {
+            const auto Pass = static_cast<EMeshPipelinePass>(Index);
+            if (FPassProcessorManager::GetPassFlags(EShadingPath::Deferred, Pass) == EMeshPassFlags::None) continue;
             FMaterialStaticProperties Material;
             Material.BlendMode = Blend; Material.ShadingModel = Shading;
             const bool Translucent = Blend == EMaterialBlendMode::Translucent;
@@ -242,8 +205,6 @@ TEST_F(FRendererSceneContractTests, CachedAndDynamicMeshContextsRejectUnprepared
         }
         Processor.SetDrawListContext(nullptr);
         EXPECT_NE(Processor.BuildMeshDrawCommands(Batch, Input).Error.find("local draw-list context"), std::string::npos);
-        const auto& Prototype = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
-        EXPECT_NE(Prototype.BuildMeshDrawCommands(Batch, Input).Error.find("local draw-list context"), std::string::npos);
     });
     FlushRenderingCommands();
 }

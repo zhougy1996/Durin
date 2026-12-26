@@ -211,7 +211,8 @@ namespace Durin::RendererPrivate
 		{
 		public:
 			using FMeshPassProcessor::FMeshPassProcessor;
-			auto GetPass() const -> EMeshPipelinePass override { return Pass; }
+			static constexpr EMeshPipelinePass PassType = Pass;
+			auto GetPass() const -> EMeshPipelinePass override { return PassType; }
 			auto IsMaterialRelevant(const FMaterialStaticProperties& Material, bool bSupportsGBuffer) const -> bool override
 			{
 				const bool bTranslucent = Material.BlendMode == EMaterialBlendMode::Translucent;
@@ -267,28 +268,14 @@ namespace Durin::RendererPrivate
 				return Result;
 			}
 		};
-		template<EMeshPipelinePass Pass> auto CreateBasePassMeshProcessor(int32 PSOCollectorIndex) -> std::unique_ptr<FMeshPassProcessor>
-		{ return std::make_unique<TBasePassMeshProcessor<Pass>>(PSOCollectorIndex); }
-		template<EMeshPipelinePass Pass> auto CreateBasePSOCollector(ERHIFeatureLevel) -> std::unique_ptr<IPSOCollector>
-		{
-			constexpr auto Name = Pass == EMeshPipelinePass::Sky ? "Sky"
-				: Pass == EMeshPipelinePass::HybridSky ? "HybridSky"
-				: Pass == EMeshPipelinePass::Forward ? "Forward"
-				: Pass == EMeshPipelinePass::SingleLayerWater ? "SingleLayerWater"
-				: Pass == EMeshPipelinePass::SingleLayerWaterDepth ? "SingleLayerWaterDepth" : "SortedTranslucency";
-			return CreateBasePassMeshProcessor<Pass>(FPSOCollectorCreateManager::GetIndex(EShadingPath::Deferred, Name));
-		}
-		const FRegisterPSOCollectorCreateFunction RegisterSkyPSO(&CreateBasePSOCollector<EMeshPipelinePass::Sky>, EShadingPath::Deferred, "Sky");
-		const FRegisterPSOCollectorCreateFunction RegisterHybridSkyPSO(&CreateBasePSOCollector<EMeshPipelinePass::HybridSky>, EShadingPath::Deferred, "HybridSky");
-		const FRegisterPSOCollectorCreateFunction RegisterForwardPSO(&CreateBasePSOCollector<EMeshPipelinePass::Forward>, EShadingPath::Deferred, "Forward");
-		const FRegisterPSOCollectorCreateFunction RegisterSortedPSO(&CreateBasePSOCollector<EMeshPipelinePass::SortedTranslucency>, EShadingPath::Deferred, "SortedTranslucency");
-		const FRegisterPSOCollectorCreateFunction RegisterWaterPSO(&CreateBasePSOCollector<EMeshPipelinePass::SingleLayerWater>, EShadingPath::Deferred, "SingleLayerWater");
-		const FRegisterPSOCollectorCreateFunction RegisterWaterDepthPSO(&CreateBasePSOCollector<EMeshPipelinePass::SingleLayerWaterDepth>, EShadingPath::Deferred, "SingleLayerWaterDepth");
-		const FRegisterPassProcessorCreateFunction RegisterSky(&CreateBasePassMeshProcessor<EMeshPipelinePass::Sky>, EShadingPath::Deferred, EMeshPipelinePass::Sky, EMeshPassFlags::CachedMeshCommands, RegisterSkyPSO.GetIndex());
-		const FRegisterPassProcessorCreateFunction RegisterHybridSky(&CreateBasePassMeshProcessor<EMeshPipelinePass::HybridSky>, EShadingPath::Deferred, EMeshPipelinePass::HybridSky, EMeshPassFlags::CachedMeshCommands, RegisterHybridSkyPSO.GetIndex());
-		const FRegisterPassProcessorCreateFunction RegisterForwardBasePass(&CreateBasePassMeshProcessor<EMeshPipelinePass::Forward>, EShadingPath::Deferred, EMeshPipelinePass::Forward, EMeshPassFlags::CachedMeshCommands, RegisterForwardPSO.GetIndex());
-		const FRegisterPassProcessorCreateFunction RegisterSortedTranslucency(&CreateBasePassMeshProcessor<EMeshPipelinePass::SortedTranslucency>, EShadingPath::Deferred, EMeshPipelinePass::SortedTranslucency, EMeshPassFlags::CachedMeshCommands, RegisterSortedPSO.GetIndex());
-		const FRegisterPassProcessorCreateFunction RegisterWater(&CreateBasePassMeshProcessor<EMeshPipelinePass::SingleLayerWater>, EShadingPath::Deferred, EMeshPipelinePass::SingleLayerWater, EMeshPassFlags::CachedMeshCommands, RegisterWaterPSO.GetIndex());
-		const FRegisterPassProcessorCreateFunction RegisterWaterDepth(&CreateBasePassMeshProcessor<EMeshPipelinePass::SingleLayerWaterDepth>, EShadingPath::Deferred, EMeshPipelinePass::SingleLayerWaterDepth, EMeshPassFlags::CachedMeshCommands, RegisterWaterDepthPSO.GetIndex());
+		template<EMeshPipelinePass Pass>
+		using TRegisterBasePass = TRegisterMeshPassProcessor<TBasePassMeshProcessor<Pass>>;
+
+		const TRegisterBasePass<EMeshPipelinePass::Sky> RegisterSky;
+		const TRegisterBasePass<EMeshPipelinePass::HybridSky> RegisterHybridSky;
+		const TRegisterBasePass<EMeshPipelinePass::Forward> RegisterForward;
+		const TRegisterBasePass<EMeshPipelinePass::SortedTranslucency> RegisterSortedTranslucency;
+		const TRegisterBasePass<EMeshPipelinePass::SingleLayerWater> RegisterSingleLayerWater;
+		const TRegisterBasePass<EMeshPipelinePass::SingleLayerWaterDepth> RegisterSingleLayerWaterDepth;
 	}
 }

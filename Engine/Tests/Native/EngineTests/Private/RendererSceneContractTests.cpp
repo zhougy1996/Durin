@@ -12,6 +12,7 @@
 #include "RDG/RDGParameterStruct.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Renderers/MeshPipelineDescription.h"
+#include "Renderers/MeshPassProcessor.h"
 #include "HitProxy.h"
 #include "Materials/MaterialCompiledLayout.h"
 #include "Materials/MaterialBindingSchema.h"
@@ -164,7 +165,8 @@ TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsCollectAllMaterialPa
 			})
 			{
 				SCOPED_TRACE(std::format("blend={},policy={},pass={}", uint8(Blend), uint8(Policy), uint8(Pass)));
-				const auto Description = DescribeMeshPipeline(Pass, State, Topology, Blend);
+				const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass);
+				const auto Description = Processor->DescribeMeshDraw(State, Topology, Blend);
 				const auto Initializer = Description.MakeInitializer(nullptr, nullptr, nullptr, {});
 				EXPECT_EQ(Initializer.BoundShaders.VertexShader, nullptr);
 				EXPECT_EQ(Initializer.VertexDeclaration, nullptr);
@@ -217,7 +219,8 @@ TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsNormalizeShadowIdent
 	Source.Rasterizer.DepthBiasSlopeFactor = 3.f;
 	Source.Rasterizer.DepthBiasClamp = 2.f;
 	const auto Key = MakeShadowMeshPipelineState({Source.Rasterizer, Source.Depth, Source.ColorBlend});
-	const auto Description = DescribeMeshPipeline(EMeshPipelinePass::ShadowDepth,
+	const auto Shadow = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::ShadowDepth);
+	const auto Description = Shadow->DescribeMeshDraw(
 		{Source.Rasterizer, Source.Depth, Source.ColorBlend}, EGeometryTopology::TriangleList);
 	EXPECT_EQ(Description.Rasterizer, Key.Rasterizer);
 	EXPECT_EQ(Description.Depth, Key.Depth);
@@ -226,7 +229,8 @@ TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsNormalizeShadowIdent
 	EXPECT_EQ(Description.Rasterizer.DepthBiasSlopeFactor, 0.f);
 	EXPECT_EQ(Description.Rasterizer.DepthBiasClamp, 0.f);
 #if DURIN_WITH_EDITOR
-	const auto HitProxy = DescribeMeshPipeline(EMeshPipelinePass::HitProxy, {}, EGeometryTopology::TriangleList);
+	const auto Picking = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::HitProxy);
+	const auto HitProxy = Picking->DescribeMeshDraw({}, EGeometryTopology::TriangleList);
 	EXPECT_EQ(HitProxy.Depth.CompareOp, ERHIDepthCompareOp::GreaterOrEqual);
 #endif
 }
