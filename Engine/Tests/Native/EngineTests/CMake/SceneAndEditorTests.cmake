@@ -582,18 +582,19 @@ durin_add_native_test(AssetPackageReloadTests
 
 durin_add_native_test(EditorShellTests
 	DOMAINS editor-shell
-	MODULES durin-ed level-editor
+	MODULES durin-ed level-editor main-frame
 	PRIVATE_SOURCE_OWNER LevelEditor
 	SOURCES
 		Private/EditorNotificationTests.cpp
 		Private/EditorWorkspaceTests.cpp
+		Private/DockProfileTests.cpp
 		Private/ViewportClosePolicyTests.cpp
 		Private/UIStyleTests.cpp
 	PRIVATE_SOURCES
 		${_durin_level_editor_private}/Customizations/ComponentElementSelection.cpp
 		${_durin_level_editor_private}/Workspace/LevelEditorContext.cpp
 		${_durin_level_editor_private}/Workspace/LevelEditorSelectionSet.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore MonaCore Mona MonaImGui DurinEd LevelEditor
+	LIBRARIES Core CoreDObject Engine ApplicationCore MonaCore Mona MonaImGui DurinEd LevelEditor MainFrame
 	INCLUDE_DIRECTORIES
 		${_durin_level_editor_private}
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public

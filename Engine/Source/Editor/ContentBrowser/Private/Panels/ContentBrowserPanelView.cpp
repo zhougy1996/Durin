@@ -1173,6 +1173,14 @@ namespace Durin::ContentBrowser::Private
 		const auto ResourcePath = ItemAttributes::String(Item, ContentBrowserItemAttributes::AssetPath);
 		if (Items.size() != 1 || (!Items.front().IsAsset() || Items.front().IsRedirector()) || ResourcePath.empty())
 		{
+			if (Starting && Items.size() > 1 && Mona::FMonaApplication::IsInitialized())
+			{
+				std::vector<FTopLevelAssetPath> Paths;
+				for (const auto& Asset : GetDraggedAssets(DragSnapshot->Serial)) Paths.push_back(Asset.AssetPath);
+				if (!Paths.empty())
+					Mona::FMonaApplication::Get().OfferExternalDrag(std::make_shared<FAssetCollectionDragDropOp>(
+						std::move(Paths), [Source = std::weak_ptr(DragSnapshot)] { return !Source.expired(); }));
+			}
 			ImGui::SetDragDropPayload(ContentItemsDragPayloadType, &DragSnapshot->Serial, sizeof(uint64), ImGuiCond_Once);
 			ImGui::Text("%zu content items", DragSnapshot->Items.size());
 			ImGui::EndDragDropSource();

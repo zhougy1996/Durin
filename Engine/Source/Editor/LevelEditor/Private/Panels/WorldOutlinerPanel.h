@@ -35,15 +35,15 @@ namespace Durin::LevelEditor
 		auto IsNodeVisible(uint32 NodeIndex) const -> bool;
 		auto BeginRename(FLevelEditorContext& Context, FOutlinerRowKey Item) -> void;
 		auto RecordExpansionToggle(const FWorldOutlinerHierarchyModel::FKey& Key, bool bExpanded) -> void;
-		auto DrawHierarchyNode(FLevelEditorContext& Context, uint32 NodeIndex, bool& bRequestDelete) -> void;
+		auto DrawHierarchyNode(FLevelEditorContext& Context, uint32 NodeIndex) -> void;
 		auto DrawFolderNode(FLevelEditorContext& Context, const FWorldOutlinerHierarchyModel::FNode& Node,
-			FGuid FolderId, bool& bRequestDelete) -> void;
+			FGuid FolderId) -> void;
 		auto CreateFolder(FLevelEditorContext& Context, FOutlinerRowKey Source) -> void;
-		auto DrawActorContextMenu(FLevelEditorContext& Context, AActor* Actor, bool& bRequestDelete) -> void;
+		auto DrawActorContextMenu(FLevelEditorContext& Context, AActor* Actor) -> void;
 		auto DrawActorDragDrop(FLevelEditorContext& Context, AActor* Actor) -> void;
-		auto DrawLevelNode(FLevelEditorContext& Context, std::string_view LevelName, bool& bRequestDelete) -> void;
+		auto DrawLevelNode(FLevelEditorContext& Context, std::string_view LevelName) -> void;
 		auto DrawFolderDropTarget(FLevelEditorContext& Context, FGuid FolderId) -> void;
-		auto DrawShortcuts(FLevelEditorContext& Context, bool& bRequestDelete) -> void;
+		auto DrawShortcuts() -> void;
 		auto DrawRenameDialog(FLevelEditorContext& Context) -> void;
 		auto DrawDeletePopup(FLevelEditorContext& Context) -> void;
 		auto DrawAttachmentRuleMenu() -> void;
@@ -58,6 +58,8 @@ namespace Durin::LevelEditor
 		FWorldOutlinerRangeSelection RangeSelection;
 		FWorldOutlinerRowSelection RowSelection;
 		std::shared_ptr<const FLevelEditorCommands> Commands;
+		FMonaUICommandList LocalActions;
+		bool bRequestDelete = false;
 		// The context menu targets the clicked row even when another actor is primary.
 		std::function<void(const AActor*)> FocusActor;
 		EAttachmentTransformRule AttachmentRule = EAttachmentTransformRule::KeepWorld;

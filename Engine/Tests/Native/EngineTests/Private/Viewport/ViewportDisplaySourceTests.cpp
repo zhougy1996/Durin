@@ -4158,6 +4158,53 @@ TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)
 	EXPECT_EQ(Left->Drops, 0);
 }
 
+TEST(FMonaSurfaceTests, HiddenStartupAttachmentRejectsOwnedTargetsAndRollsBackViewportFailure)
+{
+	using namespace Durin;
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	struct FRestore
+	{
+		bool PreviousExit = GIsRequestingExit;
+		~FRestore() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+	} Restore;
+	Mona::FMonaApplication::Create();
+	auto& App = Mona::FMonaApplication::Get();
+	App.InitializeRenderer();
+	auto& Renderer = static_cast<Mona::FMonaRHIRenderer&>(*App.GetRenderer());
+	struct FStartupWindow final : FTestClientAreaWindow
+	{
+		bool bVisible = false;
+		mutable int TargetRequests = 0;
+		auto GetPresentationTarget() const -> std::shared_ptr<const FNativePresentationTarget> override
+		{
+			++TargetRequests;
+			return {};
+		}
+		auto IsVisible() const -> bool override { return bVisible; }
+	};
+	auto Native = std::make_shared<FStartupWindow>();
+	auto Window = std::make_shared<MWindow>();
+	Window->SetNativeWindow(Native);
+	EXPECT_FALSE(App.AttachNativeSurface(Window, nullptr));
+	App.AddWindow(Window, false);
+	Native->bVisible = true;
+	EXPECT_FALSE(App.AttachNativeSurface(Window, nullptr));
+	Native->bVisible = false;
+	ASSERT_TRUE(Window->SetImmediateDrawCallback([] {}));
+	EXPECT_FALSE(App.AttachNativeSurface(Window, nullptr));
+	ASSERT_TRUE(Window->SetImmediateDrawCallback({}));
+	Renderer.WindowToViewportInfoMap.emplace(Window.get(), new Mona::FMonaViewportInfo());
+	EXPECT_FALSE(App.AttachNativeSurface(Window, nullptr));
+	Renderer.OnWindowDestroyed(Window);
+	EXPECT_EQ(Native->TargetRequests, 0);
+	EXPECT_FALSE(App.AttachNativeSurface(Window, nullptr));
+	EXPECT_EQ(Native->TargetRequests, 1);
+	EXPECT_FALSE(Window->IsRetainedSurface());
+	EXPECT_FALSE(Renderer.HasViewport(*Window));
+	EXPECT_EQ(App.FindWindowByPlatformWindow(Native), Window);
+	EXPECT_TRUE(Window->SetImmediateDrawCallback([] {}));
+}
+
 TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 {
 	using namespace Durin;

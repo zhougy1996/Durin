@@ -60,7 +60,10 @@ namespace Durin::Mona
 
 		MONA_API auto AddWindow(std::shared_ptr<MWindow> InMonaWindow, bool bShowImmediately) -> std::shared_ptr<MWindow>;
 
-		MONA_API auto AddNativeWindow(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool;
+		MONA_API auto AddNativeWindow(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare, bool bShow = true) -> bool;
+		// Mount an already registered hidden window before it acquires a presentation target.
+		// The caller owns showing the window and retains its registration on failure.
+		MONA_API auto AttachNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool;
 		// A host can consume surface packets directly without a Mona-managed swapchain.
 		MONA_API auto AddSurfaceWindow(const std::shared_ptr<MWindow>& Window,
 			std::function<void(FSurfacePacket)> Submit) -> bool;
@@ -118,6 +121,7 @@ namespace Durin::Mona
 		MONA_API auto GetInputCapture(const std::shared_ptr<FGenericWindow>& Window) const -> FMonaInputCapture;
 
 		// Native leaf for the desktop keyboard user. The active top-level may be its ancestor.
+		auto GetFocusVersion() const -> uint64 { return User.FocusVersion; }
 		MONA_API auto GetFocusedWindow() const -> std::shared_ptr<FGenericWindow>;
 		MONA_API auto LocateWindowUnderMouse(FVector2d DesktopPosition) -> FMonaPointerHit;
 		auto IsDragDropping() const -> bool { return User.Drag.IsActive(); }
@@ -169,6 +173,7 @@ namespace Durin::Mona
 		struct FMonaUser
 		{
 			std::weak_ptr<FGenericWindow> Focus;
+			std::weak_ptr<FGenericWindow> LastFocus;
 			std::weak_ptr<FNativeSurface> PointerSurface;
 			FMonaDragDropSession Drag;
 			std::shared_ptr<FMonaDragDropOperation> ExternalDrag;
@@ -193,6 +198,7 @@ namespace Durin::Mona
 		std::unordered_map<MWindow*, std::shared_ptr<FNativeSurface>> Surfaces;
 		std::shared_ptr<FSurfaceResources> SurfaceResources;
 		auto FindSurface(const std::shared_ptr<FGenericWindow>& Platform) const -> std::shared_ptr<FNativeSurface>;
+		auto MountNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool;
 
 		struct FGameWindowInput
 		{

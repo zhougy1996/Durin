@@ -1,4 +1,5 @@
 #include "Subsystems/AssetEditorSubsystem.h"
+#include "Templates/GuardValue.h"
 #include "Subsystems/AssetEditorOpenSupport.h"
 #include "Threading/RunnableThread.h"
 #include "CoreGlobals.h"
@@ -96,8 +97,13 @@ namespace Durin
 
 	auto DAssetEditorSubsystem::DeactivateAssetEditors() -> bool
 	{
-		if (const auto Toolkit = GetActiveAssetToolkit(); Toolkit && !Toolkit->RequestDeactivate()) return false;
+		if (bChangingToolkit) return false;
+		const auto Toolkit = GetActiveAssetToolkit();
+		TGuardValue Guard(bChangingToolkit, true);
+		const bool bAccepted = !Toolkit || Toolkit->RequestDeactivate();
+		if (!bAccepted) return false;
 		ActiveToolkit.reset();
+		++ActivationVersion;
 		return true;
 	}
 
@@ -122,6 +128,7 @@ namespace Durin
 			}
 		}
 		ActiveToolkit.reset();
+		++ActivationVersion;
 		FallbackHosts.clear();
 	}
 

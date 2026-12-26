@@ -1,0 +1,165 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Viewport/LevelEditorViewportInput.h"
+#include "Widgets/MViewport.h"
+#include "Asset/MAssetDragDrop.h"
+
+namespace Durin::LevelEditor
+{
+	// Events belong to the arranged image, not the enclosing tab or its toolbar.
+	// Convert logical coordinates exactly once, into the pixels used by PrepareDisplay.
+	class MLevelViewport final : public MViewport
+	{
+	public:
+		struct FPlacement
+		{
+			std::vector<FTopLevelAssetPath> Paths;
+			FVector2f Size;
+			FVector2f Position;
+			uint64 Generation;
+		};
+		auto TakePlacement(uint64 Generation) -> std::optional<FPlacement>
+		{
+			PlacementGeneration = Generation;
+			auto Pending = std::exchange(Placement, {});
+			if (!Generation || !Pending || Pending->Generation != Generation) return {};
+			return Pending;
+		}
+
+		auto SetPlayBorder(uint32 Color) -> void
+		{
+			if (std::exchange(Border, Color) != Color) Invalidate(EMonaDirty::Paint);
+		}
+
+		auto Sample() -> FLevelEditorViewportInput
+		{
+			const auto Now = std::chrono::steady_clock::now();
+			const auto Geometry = GetArrangedGeometry();
+			Input.DeltaSeconds = std::min(.1f, std::chrono::duration<float>(Now - LastFrame).count());
+			LastFrame = Now;
+			Input.bFocused = HasFocus();
+			Input.bHovered = IsHovered() && !bOccluded;
+			Input.ViewportSize = Geometry.SurfaceToPixels(Geometry.Bounds.Max - Geometry.Bounds.Min);
+			Input.MousePosition = Geometry.SurfaceToPixels(Geometry.SurfaceToLocal(Position));
+			auto Result = Input;
+			Input.MouseDelta = {};
+			Input.MouseWheel = 0;
+			Input.bLeftMousePressed = Input.bMiddleMousePressed = Input.bRightMousePressed = false;
+			Input.bCancel = false;
+			Input.PressedKeys.clear();
+			return Result;
+		}
+
+		auto Queue(EKey Key) -> void { Input.PressedKeys.push_back(Key); }
+
+		auto Reset() -> void
+		{
+			Input = {};
+			Input.bCancel = true;
+			Previous.reset();
+		}
+
+	protected:
+		auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override
+		{
+			if (!PlacementGeneration || Event.Pointer.bPointerOccluded) return false;
+			if (auto Asset = Event.GetOperationAs<FAssetDragDropOp>()) return Asset->IsCurrent();
+			auto Assets = Event.GetOperationAs<FAssetCollectionDragDropOp>();
+			return Assets && Assets->IsCurrent() && !Assets->Paths.empty();
+		}
+
+		auto OnDrop(const FMonaDragDropEvent& Event) -> bool override
+		{
+			if (!OnDragOver(Event)) return false;
+			const auto& Geometry = Event.Pointer.Geometry;
+			FPlacement Drop;
+			if (auto Asset = Event.GetOperationAs<FAssetDragDropOp>()) Drop.Paths.push_back(Asset->Path);
+			else Drop.Paths = Event.GetOperationAs<FAssetCollectionDragDropOp>()->Paths;
+			Drop.Position = Geometry.SurfaceToPixels(Geometry.SurfaceToLocal(Event.Pointer.Position));
+			Drop.Size = Geometry.SurfaceToPixels(Geometry.GetLocalSize());
+			Drop.Generation = PlacementGeneration;
+			Placement = std::move(Drop);
+			return true;
+		}
+
+		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			MViewport::OnPaint(Out, Bounds, Clip);
+			if (!Border) return;
+			const auto A = Bounds.Min, B = Bounds.Max;
+			Out.push_back({{A, {B.x, A.y + 2}}, Clip, Border});
+			Out.push_back({{{A.x, B.y - 2}, B}, Clip, Border});
+			Out.push_back({{A, {A.x + 2, B.y}}, Clip, Border});
+			Out.push_back({{{B.x - 2, A.y}, B}, Clip, Border});
+		}
+
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			using enum EMonaInput;
+			if (Event.Type == CaptureLost || Event.Type == FocusLost)
+			{
+				Reset();
+				return {};
+			}
+			if (Event.Type == Down || Event.Type == ContextMenu || Event.Type == MiddleDown
+				|| Event.Type == KeyDown || Event.Type == KeyUp)
+			{
+				Input.bCtrl = Event.Has(EKeyModFlags::Control);
+				Input.bShift = Event.Has(EKeyModFlags::Shift);
+				Input.bAlt = Event.Has(EKeyModFlags::Alt);
+				Input.bSuper = Event.Has(EKeyModFlags::Super);
+			}
+			if (FMonaInput::DefaultSource(Event.Type) == EMonaInputSource::Pointer)
+			{
+				Position = Event.Position;
+				bOccluded = Event.bPointerOccluded;
+				if (Event.Type == Move && Previous && HasCapture())
+					Input.MouseDelta += Event.Geometry.SurfaceToPixels(Position - *Previous);
+				Previous = Position;
+			}
+			switch (Event.Type)
+			{
+			case Down: Input.bLeftMousePressed = Input.bLeftMouseDown = true; break;
+			case ContextMenu: Input.bRightMousePressed = Input.bRightMouseDown = true; break;
+			case MiddleDown: Input.bMiddleMousePressed = Input.bMiddleMouseDown = true; break;
+			case Up: Input.bLeftMouseDown = false; return {.bHandled = true, .bRelease = true};
+			case RightUp: Input.bRightMouseDown = false; return {.bHandled = true, .bRelease = true};
+			case MiddleUp: Input.bMiddleMouseDown = false; return {.bHandled = true, .bRelease = true};
+			case Wheel: Input.MouseWheel += Event.WheelDelta; return {.bHandled = true};
+			case Move: return {.bHandled = true};
+			case KeyDown:
+			case KeyUp:
+			{
+				const bool Held = Event.Type == KeyDown;
+				if (Held && !Event.bRepeat && Event.Key != EKey::Delete) Queue(Event.Key);
+				if (Event.Mods != EKeyModFlags::None && !Input.bRightMouseDown && Held) return {};
+				switch (Event.Key)
+				{
+				case EKey::W: Input.bMoveForward = Held; break;
+				case EKey::S: Input.bMoveBackward = Held; break;
+				case EKey::A: Input.bMoveLeft = Held; break;
+				case EKey::D: Input.bMoveRight = Held; break;
+				case EKey::Q: Input.bMoveDown = Held; break;
+				case EKey::E: Input.bMoveUp = Held; break;
+				default: return {};
+				}
+				return {.bHandled = true};
+			}
+			default: return {};
+			}
+			return {.bHandled = true, .bFocus = true, .bCapture = true};
+		}
+
+	private:
+		uint64 PlacementGeneration = 0;
+		std::optional<FPlacement> Placement;
+		FLevelEditorViewportInput Input;
+		std::chrono::steady_clock::time_point LastFrame = std::chrono::steady_clock::now();
+		std::optional<FVector2f> Previous;
+		FVector2f Position{};
+		bool bOccluded = false;
+		uint32 Border = 0;
+	};
+}

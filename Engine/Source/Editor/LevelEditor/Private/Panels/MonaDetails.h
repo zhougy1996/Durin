@@ -32,8 +32,10 @@ namespace Durin::LevelEditor
 			: Editor(InEditor), Layout(InLayout), Prepare(std::move(InPrepare)), Commands(InCommands), Actions(std::move(InActions)) {}
 		~FMonaDetails();
 		static auto CreateStyleSet() -> std::shared_ptr<const FMonaStyleSet>;
-		auto IsOpen() const -> bool { return !Window.expired(); }
-		auto Open(DTransactor& History) -> void;
+		auto IsOpen() const -> bool { return Body != nullptr; }
+		auto Content(DTransactor& History) -> std::shared_ptr<MWidget>;
+		auto Focus() -> void;
+		auto Open(DTransactor& History, std::function<bool()> Activate) -> void;
 		auto Attach(const std::shared_ptr<MWindow>& Panel, DTransactor& History) -> void;
 		auto Refresh() -> void;
 		auto Settle(bool bCommit) -> bool;
@@ -58,6 +60,7 @@ namespace Durin::LevelEditor
 		std::optional<FLevelDetailLayoutBuilder> DetailsLayout;
 		std::vector<std::unique_ptr<FLevelDetailLayoutBuilder>> OtherLayouts;
 		std::shared_ptr<MDetailsForm> Form;
+		std::shared_ptr<MSizeBox> Body;
 		std::string Filter;
 		std::map<std::vector<std::string>, bool> Expansion;
 		std::function<bool()> Prepare;

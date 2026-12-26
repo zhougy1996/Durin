@@ -9,5 +9,5 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
-	auto CreateMonaPanelWindow(const std::string& Title, FVector2f Size) -> std::shared_ptr<MWindow>;
+	auto CreateMonaPanelWindow(const std::string& Title, FVector2f Size, std::function<bool()> Activate) -> std::shared_ptr<MWindow>;
 }

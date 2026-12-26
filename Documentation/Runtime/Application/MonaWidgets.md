@@ -4,13 +4,27 @@ Summary: MonaCore retains widget geometry and logical paint output per surface a
 
 Modules: MonaCore, Mona
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 
 ## Ownership and window modes
 
 An application-thread [FMonaWidgetRoot](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) holds one shared content widget. Panels own ordered children and compound widgets own one slot. Each [MWidget](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidget.h) tracks its parent weakly and its root separately. Detach before moving a subtree between roots. Internal child links survive detachment. A native window can be the root content but cannot occupy a child slot.
 
 [MWindow](../../../Engine/Source/Runtime/Mona/Private/Widgets/MWindow.cpp) accepts either a retained tree or a persistent immediate callback. Clear the current mode before switching. Immediate dispatch keeps the same closure alive through self-removal. The editor uses this path and `MViewport::DrawImmediate` for live previews. A root produces logical boxes and image references without starting an application, backend or GPU.
+
+## Dock layout values
+
+[DockLayout](../../../Engine/Source/Runtime/MonaCore/Public/Docking/DockLayout.h) represents intent without widget pointers, platform handles or file access. Area zero uses the host's client size. Other areas store logical rectangles relative to a display work origin. A binary split stores the first child's share and derives the remainder. A stack holds ordered open keys and one selection. Hidden keys remain in the profile outside the visible tree. Closing forgets the key.
+
+Use `Dock::Propose` with a committed layout. A move names a surviving destination tab and an insertion side, including within one stack. Opening an existing key selects it. New tabs use the target stack or the first primary stack. Removing a tab collapses empty branches and retires empty floating areas. A resize identifies the split by one surviving key on each side and the split axis. Discarding a proposal leaves the source intact. The caller owns live content transfer and publication.
+
+[FDockProjection](../../../Engine/Source/Runtime/Mona/Public/Docking/DockProjection.h) builds splitters and tab strips from a validated node. It resolves only selected bodies and queues requests through the host. Mount outside widget traversal. Use `FDockProjection::Transfer` across areas. Release all old slots before attaching shared bodies to their destinations. A failed publication restores the previous trees. Retired tab callbacks cannot enqueue more edits. Use `Dock::FitRoot` with presentation minima to temporarily combine stacks without saving a window resize.
+
+Tab drags keep capture on the source while the root under the pointer resolves insertion or an edge split. Only a desktop release can request a new floating area. Escape, a close request on the receiving surface or its destruction cancels the drag before a later release can publish a drop. Hosts recheck the destination window and geometry before committing.
+
+`Dock::Placement` converts desktop pixels to logical bounds relative to a display work area. `Place` updates floating bounds without rebuilding the panel tree. `Redock` returns a floating area's panels to the primary.
+
+`Dock::Restore` validates the saved shape and keys before pruning unavailable optional panels. It repairs selection, maps absent displays to the first work area and clamps placement. When a split cannot fit, restore combines its area's tabs in traversal order. A single primary stack may shrink below the normal panel minimum. An edit that creates an undersized split or floating stack fails. The editor chooses the profile default when restore fails.
 
 ## Layout and publication
 
@@ -149,6 +163,14 @@ A published box can reference one viewport, text layout or static image. No sour
 ## Native surfaces
 
 [FMonaApplication](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) creates dedicated retained windows with `AddNativeWindow`. An external host can use `AddSurfaceWindow` with its own packet consumer. The application owns the surface and its root mounts the window. An existing immediate or direct scene target cannot be adopted. Registration precedes swapchain creation. Close cancels input and drops unsubmitted data before viewport retirement.
+
+`AttachNativeSurface` mounts an already registered hidden top-level window before
+its first viewport. The application rejects a visible, retiring, foreign,
+game-bound or already presented window and an immediate callback prevents
+mounting. Failed target or shader preparation unmounts the tree and releases
+any newly created target. The caller retains the hidden registration and
+decides when to show it. ImGui resolves its explicitly bound main viewport
+independently of window registration and focus order.
 
 On Windows, pass the initial client size of a retained window in logical units. Position stays in desktop coordinates. [GLFW](../../../Engine/Source/Runtime/ApplicationCore/Private/Window/GlfwWindow.cpp) scales the initial size and follows monitor DPI changes. The Windows bridge scales the current client size before adding the destination frame. Existing host windows keep their platform sizing policy. After creation, window size queries and explicit native resizes still use platform client units.
 
@@ -299,7 +321,11 @@ Register command definitions once per workspace with [FMonaInputBindingManager](
 
 Map registered handles to actions on [FMonaUICommandList](../../../Engine/Source/Runtime/MonaCore/Public/Application/MonaUICommandList.h). `MapAction` rejects missing or retired commands, duplicate local mappings, duplicate active chords and missing executors. Keep `CanExecute` queries side-effect free. Buttons and menus use `CanExecuteAction` and `TryExecuteAction` with the same handle. An [ImGui host](../../../Engine/Source/Runtime/MonaImGui/Public/MonaImGuiCommands.h) reads `IsCommandPressed` and `GetCommandShortcut` from the active binding. A list can use `SetSelectAllCommand` to override its default Ctrl+A while retaining selection intent handling.
 
-Pass unhandled key downs to `ProcessCommandBindings` after the focused control has had its turn. Chords match every modifier exactly. Repeat requires explicit opt-in. The first matching binding wins, even if disabled or rejecting repeat. These cases return false without trying the enclosing list. A list has one weak parent fixed at construction. Keep the parent alive in its owning scope. Removing a binding during dispatch leaves the current invocation intact.
+Pass unhandled chords to `DispatchChord` or invoke a live handle with `Dispatch`. Both return `EMonaCommandResult`. Only `Absent` permits further editor lookup. A disabled match, prohibited repeat, stale target or removal during eligibility returns `Blocked`. `Executed` means the callback ran. An operation can still decline a save or a play request. `ProcessCommandBindings` and `TryExecuteAction` report only execution. Use `FindCommand(Context, Name)` on a list to retrieve its currently mapped handle.
+
+Provide one weak parent at construction. A scope can capture a validity check for its initiating target. The resolver pins the binding, checks the target again after eligibility and rejects a retired or rebound chord. Removing an action from its own executor leaves that invocation intact. A later registration with the same name has a distinct handle.
+
+The widget root snapshots the nearest `GetCommandList()` on the focus path. The focused widget and navigation get first refusal. A popup, pointer capture or focus redirect prevents fallback. A native window can supply the outer command source and a vetoable activation handler. The immediate adapter checks focus generation and exact modifiers, skips text entry, active items, drags and popups, and locks each matched key for that frame. Use `MonaImGui::CommandMenuItem` to share the shortcut label, eligibility query and invocation.
 
 ### Drag and drop
 

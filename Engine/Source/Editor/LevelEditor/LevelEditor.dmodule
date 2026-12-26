@@ -3,6 +3,7 @@
     "LinkType": "Shared",
     "PCH": "SharedPCH_DurinEd",
     "PublicDependencies": [
+        "MonaCore",
         "DurinEd",
         "Projects"
     ],
@@ -13,7 +14,6 @@
         "RenderCore",
         "Engine",
         "ApplicationCore",
-        "MonaCore",
         "Mona",
         "MonaImGui",
         "AssetForgeBuiltins",

@@ -15,7 +15,28 @@ namespace Durin
 {
 	struct FToolkitUIState
 	{
-		struct FEntry { uint64 Generation; FToolkitUIExtension Extension; };
+		struct FEntry
+		{
+			uint64 Generation;
+			FToolkitUIExtension Extension;
+			std::vector<FMonaUICommand> Handles;
+		};
+		FMonaInputBindingManager Bindings;
+		FMonaUICommandList Actions;
+
+		auto FindCommand(std::string_view Id) const -> FMonaUICommand
+		{
+			for (const auto& Entry : Entries)
+				for (const auto& Command : Entry.Handles)
+					if (Command->Name == Id) return Command;
+			return {};
+		}
+
+		auto Release(const FEntry& Entry) -> void
+		{
+			for (const auto& Handle : Entry.Handles) Actions.UnmapAction(Handle);
+			if (!Entry.Handles.empty()) Bindings.UnregisterContext(Entry.Handles.front()->Context);
+		}
 		std::vector<FEntry> Entries;
 		std::unordered_map<std::string, bool> Visibility;
 		std::string FilePath;
@@ -117,9 +138,28 @@ namespace Durin
 			for (const auto& Panel : Extension.Panels)
 				UI->Visibility.try_emplace(Panel.Id, SavedPanels.GetView(Panel.Id).GetBool(Panel.bInitiallyOpen));
 		}
-		UI->Entries.push_back({Generation, std::move(Extension)});
+		auto& Entry = UI->Entries.emplace_back(Generation, std::move(Extension));
+		if (!Entry.Extension.Commands.empty())
+		{
+			const auto Scope = std::format("ToolkitExtension.{}", Generation);
+			UI->Bindings.RegisterContext({Scope});
+			for (auto& Command : Entry.Extension.Commands)
+			{
+				auto Handle = UI->Bindings.RegisterCommand(Scope, Command.Id);
+				UI->Actions.MapAction(Handle, {std::move(Command.Execute),
+					[this, Mutating = Command.bMutating, Predicate = std::move(Command.CanExecute)] {
+						return (!Mutating || !IsReadOnly()) && (!Predicate || Predicate());
+					}});
+				Entry.Handles.push_back(std::move(Handle));
+			}
+		}
 		Result.Release = [Weak = std::weak_ptr(UI), Generation] {
-			if (const auto State = Weak.lock()) std::erase_if(State->Entries, [&](const auto& Entry) { return Entry.Generation == Generation; });
+			if (const auto State = Weak.lock())
+				std::erase_if(State->Entries, [&](const auto& Entry) {
+					if (Entry.Generation != Generation) return false;
+					State->Release(Entry);
+					return true;
+				});
 		};
 		return Result;
 	}
@@ -127,16 +167,7 @@ namespace Durin
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		if (UI->bClosed || !IsEditorOpen()) return false;
-		const auto* AssetEditorSubsystem = GetAssetEditorSubsystem();
-		if (!AssetEditorSubsystem || AssetEditorSubsystem->GetActiveAssetToolkit().get() != this) return false;
-		for (const auto& Entry : UI->Entries)
-			for (const auto& Command : Entry.Extension.Commands)
-				if (Command.Id == Id)
-				{
-					const auto Predicate = Command.CanExecute;
-					return (!Command.bMutating || !IsReadOnly()) && (!Predicate || Predicate());
-				}
-		return false;
+		return UI->Actions.CanExecuteAction(UI->FindCommand(Id), CaptureCommandTarget());
 	}
 	auto FBaseAssetToolkit::InvokeCommand(std::string_view Id) -> bool
 	{
@@ -147,11 +178,8 @@ namespace Durin
 		bool Executed = false;
 		if (auto* AssetEditorSubsystem = GetAssetEditorSubsystem())
 			AssetEditorSubsystem->DispatchEditorCallback([&] {
-				if (!CanInvokeCommand(Id) || UI->bClosed || !IsEditorOpen()
-					|| AssetEditorSubsystem->GetActiveAssetToolkit().get() != this) return;
-				for (const auto& Entry : UI->Entries)
-					for (const auto& Command : Entry.Extension.Commands)
-						if (Command.Id == Id) { const auto Execute = Command.Execute; Execute(); Executed = true; return; }
+				Executed = UI->Actions.Dispatch(UI->FindCommand(Id), CaptureCommandTarget())
+					== EMonaCommandResult::Executed;
 			});
 		return Executed;
 	}
@@ -214,7 +242,7 @@ namespace Durin
 				if (StillAttached(Entry.Generation) && Command.bToolbar)
 				{
 					ImGui::BeginDisabled(!CanInvokeCommand(Command.Id));
-					if (ImGui::Button(Command.Label.c_str())) InvokeCommand(Command.Id);
+					if (ImGui::Button(Command.Label.c_str()) && StillAttached(Entry.Generation)) InvokeCommand(Command.Id);
 					ImGui::EndDisabled(); ImGui::SameLine();
 				}
 		ImGui::NewLine();
@@ -301,7 +329,9 @@ namespace Durin
 	}
 	auto FBaseAssetToolkit::OnClose() -> void
 	{
-		UI->bClosed = true; UI->Entries.clear();
+		UI->bClosed = true;
+		for (const auto& Entry : UI->Entries) UI->Release(Entry);
+		UI->Entries.clear();
 		if (ImGui::GetCurrentContext()) for (auto Id : UI->RuntimeDockSpaces) ImGui::DockBuilderRemoveNode(Id);
 		UI->RuntimeDockSpaces.clear();
 	}

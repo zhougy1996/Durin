@@ -20,6 +20,7 @@ namespace Durin::Mona
 		virtual ~FMonaRenderer() = default;
 
 		MONA_API virtual auto CreateViewport(const std::shared_ptr<MWindow>& Window) -> bool = 0;
+		virtual auto HasViewport(const MWindow& Window) const -> bool = 0;
 
 		MONA_API virtual auto RequestResize(const std::shared_ptr<MWindow>& Window, uint32 Width, uint32 Height) -> void = 0;
 

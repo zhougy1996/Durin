@@ -611,6 +611,14 @@ namespace Durin
 
 			FMonitorInfo& MonitorInfo = Monitors.emplace_back();
 			MonitorInfo.NativeHandle = GlfwMonitor;
+#if defined(_WIN32)
+			if (const char* Device = glfwGetWin32Monitor(GlfwMonitor)) MonitorInfo.DisplayId = Device;
+#endif
+			if (MonitorInfo.DisplayId.empty())
+			{
+				const char* Name = glfwGetMonitorName(GlfwMonitor);
+				MonitorInfo.DisplayId = std::format("{}#{}", Name ? Name : "Display", MonitorIndex);
+			}
 
 			int32 PositionX = 0;
 			int32 PositionY = 0;

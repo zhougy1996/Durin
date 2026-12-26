@@ -115,6 +115,8 @@ namespace Durin
 		DURINED_API auto Tick(float DeltaSeconds, bool bIdleMode) -> void override;
 		auto GetStartupState() const -> EHostStartupState override { return StartupState; }
 		DURINED_API auto QueryAutomationStartup(std::string& OutError) const -> EHostStartupState;
+		// The presenter reports the window containing the current offscreen scene image.
+		auto SetSceneCompositionWindow(const std::shared_ptr<MWindow>& Window) -> void { SceneCompositionWindow = Window; }
 		DURINED_API auto GetCapabilities() const -> FEditorCapabilities;
 		auto GetStartupError() const -> const std::string& override { return StartupError; }
 		DURINED_API auto PreExit() -> void override;
@@ -274,6 +276,7 @@ namespace Durin
 		std::vector<uint64> ConsoleCommandHandles;
 		IMainFrameModule* MainFrameModule = nullptr;
 		std::weak_ptr<MWindow> StartupWindow;
+		std::weak_ptr<MWindow> SceneCompositionWindow;
 
 		friend DURINED_API auto GLevelEditorModeTools(DEditorEngine&) -> LevelEditor::FEditorModeTools&;
 		std::unique_ptr<LevelEditor::FEditorModeTools> LevelEditorModeTools;

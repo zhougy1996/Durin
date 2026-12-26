@@ -1099,6 +1099,25 @@ namespace
 		EXPECT_FALSE(Executed);
 	}
 
+	TEST_F(FAssetEditorLifecycleTests, ReplacementDuringEligibilityRequiresANewInvocation)
+	{
+		auto* EditorInstance = Open({Asset("ReplacedTool")});
+		ASSERT_TRUE(EditorInstance);
+		auto Toolkit = std::dynamic_pointer_cast<FBaseAssetToolkit>(EditorInstance->GetToolkit());
+		FToolkitUIRegistration Registration;
+		int Calls = 0;
+		Registration = Toolkit->RegisterUIExtension({.Commands = {{"Replace", "Original", [&] { ++Calls; }, [&] {
+			Registration.Reset();
+			Registration = Toolkit->RegisterUIExtension({.Commands = {{"Replace", "Next", [&] { ++Calls; }}}});
+			return true;
+		}}}});
+		ASSERT_TRUE(Registration);
+		EXPECT_FALSE(Toolkit->InvokeCommand("Replace"));
+		EXPECT_EQ(Calls, 0);
+		EXPECT_TRUE(Toolkit->InvokeCommand("Replace"));
+		EXPECT_EQ(Calls, 1);
+	}
+
 	TEST_F(FAssetEditorLifecycleTests, HostFactoryIsEditorLocalAndFailedPresentationDoesNotPublish)
 	{
 		int Created = 0;
@@ -1410,6 +1429,45 @@ namespace
 		ASSERT_TRUE(Toolkit->RequestCloseAsset(*Object));
 		EXPECT_TRUE(EditorInstance->IsClosed());
 		EXPECT_TRUE(Durin::Testing::GetReflectedEditors(AssetEditorSubsystem).empty());
+	}
+
+	TEST_F(FAssetEditorLifecycleTests, CommandTargetSurvivesVetoButExpiresAcrossReactivation)
+	{
+		auto* First = Open({Asset("CommandA")});
+		auto* Second = Open({Asset("CommandB")});
+		ASSERT_TRUE(First && Second);
+		const auto A = std::dynamic_pointer_cast<FLifecycleTestToolkit>(First->GetToolkit());
+		const auto B = std::dynamic_pointer_cast<FLifecycleTestToolkit>(Second->GetToolkit());
+		ASSERT_TRUE(A && B);
+		ASSERT_EQ(AssetEditorSubsystem->GetActiveAssetToolkit(), B);
+		const auto& Keys = B->GetHistoryCommands();
+		const auto Menu = B->CaptureCommandTarget();
+		B->bDirty = true;
+		B->bCanDeactivate = false;
+		EXPECT_FALSE(AssetEditorSubsystem->ActivateAssetToolkit(*A));
+		EXPECT_TRUE(Menu());
+		EXPECT_FALSE(A->GetHistoryCommands().Actions->CanExecuteAction(A->GetHistoryCommands().Save));
+		EXPECT_TRUE(Keys.Actions->CanExecuteAction(Keys.Save, Menu));
+		EXPECT_EQ(Keys.Actions->Dispatch(Keys.Save, Menu), EMonaCommandResult::Executed);
+		EXPECT_EQ(B->Saves, 1);
+		EXPECT_EQ(Keys.Actions->DispatchChord(Keys.Save->ActiveChord, true), EMonaCommandResult::Blocked);
+		EXPECT_EQ(B->Saves, 1);
+		EXPECT_EQ(Keys.Actions->DispatchChord(Keys.Undo->ActiveChord, false), EMonaCommandResult::Executed);
+		EXPECT_EQ(B->Undos, 1);
+		B->Deactivate = [&] {
+			EXPECT_FALSE(AssetEditorSubsystem->ActivateAssetToolkit(*A));
+			return true;
+		};
+		ASSERT_TRUE(AssetEditorSubsystem->ActivateAssetToolkit(*A));
+		B->Deactivate = {};
+		B->bCanDeactivate = true;
+		ASSERT_TRUE(AssetEditorSubsystem->ActivateAssetToolkit(*B));
+		EXPECT_FALSE(Menu());
+		EXPECT_EQ(Keys.Actions->Dispatch(Keys.Undo, Menu), EMonaCommandResult::Blocked);
+		EXPECT_EQ(B->Undos, 1);
+		EXPECT_EQ(A->Undos, 0);
+		EXPECT_TRUE(Keys.Actions->TryExecuteAction(Keys.Undo));
+		EXPECT_EQ(B->Undos, 2);
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, ExitSaveTraversesGroupedAssetsWithoutClosingTheToolkit)

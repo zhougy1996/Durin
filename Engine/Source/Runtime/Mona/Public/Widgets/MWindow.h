@@ -58,6 +58,19 @@ namespace Durin
 
 		MONA_API auto GetChildWindows() const -> const std::vector<std::shared_ptr<MWindow>>&;
 
+		using FCommandSource = std::function<std::shared_ptr<const FMonaUICommandList>()>;
+		auto SetCommandSource(FCommandSource Source) -> void { CommandSource = std::move(Source); }
+		auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> override
+		{
+			return CommandSource ? CommandSource() : nullptr;
+		}
+
+		auto SetActivationHandler(std::function<bool()> Handler) -> void { ActivationHandler = std::move(Handler); }
+		auto RequestActivation() const -> bool
+		{
+			const auto Activate = ActivationHandler;
+			return !Activate || Activate();
+		}
 		// User close requests may be deferred by the owner; destruction bypasses this policy.
 		auto SetCloseRequestHandler(std::function<void()> Handler) -> void { CloseRequestHandler = std::move(Handler); }
 		MONA_API auto RequestCloseWindow() -> void;
@@ -127,6 +140,8 @@ namespace Durin
 	protected:
 		auto CanMount() const -> bool override { return !ImmediateDraw; }
 
+		FCommandSource CommandSource;
+		std::function<bool()> ActivationHandler;
 		std::function<void()> CloseRequestHandler;
 
 		std::string Title;

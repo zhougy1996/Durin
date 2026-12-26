@@ -212,6 +212,29 @@ TEST(FGenericWindowTitleBarTests, PrioritizesResizeCaptionButtonsDragAndClientRe
 	EXPECT_EQ(Hit({780, 2}, false), EWindowTitleBarHitTest::Close);
 }
 
+TEST(FGenericWindowTitleBarTests, ScaledDragAndCaptionRegionsStayDistinctFromMenus)
+{
+	using namespace Durin;
+	for (const float Scale : {1.f, 1.25f, 1.5f, 2.f})
+	{
+		const auto Px = [Scale](int32 Logical) { return static_cast<int32>(Logical * Scale); };
+		const FWindowTitleBarLayout Layout{
+			.Generation = 1, .bValid = true, .Height = Px(36), .MinimumWindowWidth = Px(640),
+			.DragRegions = {{Px(240), 0, Px(650), Px(36)}},
+			.MinimizeRegion = {Px(662), 0, Px(708), Px(36)},
+			.MaximizeRegion = {Px(708), 0, Px(754), Px(36)},
+			.CloseRegion = {Px(754), 0, Px(800), Px(36)}};
+		auto Hit = [&](int32 X) {
+			return HitTestWindowTitleBar(Layout, {Px(X), Px(20)}, {Px(800), Px(600)}, Px(8), Px(8), true);
+		};
+		EXPECT_EQ(Hit(100), EWindowTitleBarHitTest::Client);
+		EXPECT_EQ(Hit(400), EWindowTitleBarHitTest::Caption);
+		EXPECT_EQ(Hit(680), EWindowTitleBarHitTest::Minimize);
+		EXPECT_EQ(Hit(730), EWindowTitleBarHitTest::Maximize);
+		EXPECT_EQ(Hit(780), EWindowTitleBarHitTest::Close);
+	}
+}
+
 TEST(FGenericWindowTitleBarTests, FallsThroughWhenThePublishedLayoutIsInvalid)
 {
 	Durin::FWindowTitleBarLayout Layout;
@@ -361,6 +384,8 @@ TEST(FMonaImGuiInputTests, FindsDockDestinationWhenDragEventsStillBelongToSource
 	{
 	public:
 		bool bHovered = false;
+		bool bVisible = true;
+		auto IsVisible() const -> bool override { return bVisible; }
 		mutable int HoverQueries = 0;
 		auto IsHovered() const -> bool override { ++HoverQueries; return bHovered; }
 	};
@@ -406,6 +431,9 @@ TEST(FMonaImGuiInputTests, FindsDockDestinationWhenDragEventsStillBelongToSource
 	// Ordinary hovering retains the event-only fast path.
 	const int Queries = Destination->HoverQueries;
 	EXPECT_EQ(UpdateHover(false), DestinationViewport->ID);
+	Destination->bVisible = false;
+	EXPECT_EQ(UpdateHover(false), 0u);
+	Destination->bVisible = true;
 	Handler->OnMouseMove(Source, {64, 48});
 	EXPECT_EQ(UpdateHover(false), 0u);
 	EXPECT_EQ(Destination->HoverQueries, Queries);

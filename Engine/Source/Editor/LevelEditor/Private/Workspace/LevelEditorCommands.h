@@ -40,6 +40,11 @@ namespace Durin::LevelEditor
 		FMonaInputBindingManager Bindings;
 		FPlayWorldBindings Play{Bindings};
 		std::weak_ptr<const FMonaUICommandList> WorkspaceCommands;
+		auto CaptureTarget() const -> FMonaUICommandList::FGuard
+		{
+			if (auto Workspace = WorkspaceCommands.lock()) return Workspace->CaptureTarget();
+			return {};
+		}
 		FMonaUICommandList Viewport;
 		FMonaUICommandList Outliner;
 		FMonaUICommand Translate, Rotate, Scale, Cancel, InsertElement;

@@ -12,7 +12,6 @@
         "RenderCore",
         "Engine",
         "ApplicationCore",
-        "MonaCore",
         "Mona",
         "MonaImGui",
         "MeshBuilder",
@@ -29,6 +28,7 @@
         "ContentBrowserFileDataSource"
     ],
     "PublicDependencies": [
+        "MonaCore",
         "Projects"
     ]
 }

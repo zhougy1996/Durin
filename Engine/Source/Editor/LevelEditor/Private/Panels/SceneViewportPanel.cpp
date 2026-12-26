@@ -23,12 +23,15 @@
 #include "Client/SceneViewport.h"
 #include "Application/MonaApplication.h"
 #include "MonaImGui.h"
+#include "Viewport/ViewportClosePolicy.h"
 #include "SceneViewProjection.h"
 #include "Viewport/LevelEditorViewportClient.h"
 #include "Viewport/CameraPreviewViewportClient.h"
 #include "Viewport/ViewportCameraTransform.h"
 #include "Viewport/ViewportPresentation.h"
 #include "Widgets/MViewport.h"
+#include "Widgets/MControls.h"
+#include "Viewport/MLevelViewport.h"
 #include "Widgets/MWindow.h"
 #include "ContentBrowser/ContentBrowserContracts.h"
 #include "Subsystems/PlacementSubsystem.h"
@@ -62,7 +65,7 @@ namespace Durin::LevelEditor
 		ViewportClient->BindCommands(InCommands);
 		ViewportClient->SetEditorOwner(Context.EditorHost);
 		ViewportToolbar = std::make_unique<FViewportToolbar>();
-		ViewportWidget = std::make_shared<MViewport>();
+		ViewportWidget = std::make_shared<MLevelViewport>();
 		SceneViewport = FSceneViewport::CreateOffscreen(ViewportClient.get());
 		ViewportWidget->SetDisplaySource(SceneViewport);
 		if (EditorOwner.Get() != nullptr)
@@ -267,7 +270,7 @@ namespace Durin::LevelEditor
 
 	auto FSceneViewportPanel::FinalizeViewportFrame(FLevelEditorContext& Context) -> void
 	{
-		if (!IsOpen() || ViewportClient == nullptr || ViewportWidget == nullptr || SceneViewport == nullptr || Context.GetLevel() == nullptr || Context.IsReadOnly()) return;
+		if (!ViewportWidget || (!IsOpen() && !ViewportWidget->IsMounted()) || ViewportClient == nullptr || SceneViewport == nullptr || Context.GetLevel() == nullptr || Context.IsReadOnly()) return;
 		if (ViewportClient->GetCurrentLevel() != Context.GetLevel())
 		{
 			SceneViewport->RequestHistoryReset();
@@ -333,6 +336,182 @@ namespace Durin::LevelEditor
 			SceneViewport->RequestHistoryReset();
 	}
 
+	auto FSceneViewportPanel::RetainedContent() -> std::shared_ptr<MWidget>
+	{
+		if (Retained) return Retained;
+		auto Column = std::make_shared<MVerticalBox>();
+		auto Bar = std::make_shared<MHorizontalBox>();
+		if (auto Commands = ViewportClient->GetCommands())
+		{
+			auto Tool = [&](const char* Name, FMonaUICommand Command) {
+				Bar->AddChild(MButton::Create(Name, [Weak = std::weak_ptr(ViewportWidget), Command] {
+					if (auto View = Weak.lock(); View && View->IsMounted())
+					{
+						View->RequestFocus();
+						View->Queue(Command->ActiveChord.Key);
+					}
+				}), {}, {.Padding = {0, 0, 4, 0}});
+			};
+			Tool("Move", Commands->Translate);
+			Tool("Rotate", Commands->Rotate);
+			Tool("Scale", Commands->Scale);
+			Tool("Frame", Commands->FocusSelection);
+		}
+		Status = std::make_shared<MLabel>("");
+		Bar->AddChild(Status, FMonaBoxSize::Fill());
+		Column->AddChild(Bar, {}, {.Padding = {4, 0, 4, 4}});
+		auto Images = std::make_shared<MOverlay>();
+		Images->AddChild(ViewportWidget);
+		CameraPreviewViewportWidget->SetCollapsed(true);
+		Images->AddChild(CameraPreviewViewportWidget, 1, {.Padding = {12, 12, 12, 12},
+			.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End});
+		Column->AddChild(Images, FMonaBoxSize::Fill());
+		Retained = Column;
+		return Retained;
+	}
+
+	auto FSceneViewportPanel::PlaceAssets(FLevelEditorContext& Context, std::vector<FAssetData> Assets,
+		FVector2f Size, FVector2f Position) -> void
+	{
+		if (Assets.empty() || !Context.GetLevel() || Context.IsReadOnly()) return;
+		auto* Placement = Context.EditorHost ? Context.EditorHost->GetEditorSubsystem<DPlacementSubsystem>() : nullptr;
+		if (!Placement) return Context.SetError("The placement subsystem is unavailable.");
+		FTransform Transform;
+		FSceneView View;
+		uint32 Width = 0, Height = 0;
+		FVector3 Origin, Direction;
+		if (FLevelEditorViewportClient::ResolveViewportExtent(Size, Width, Height)
+			&& ViewportClient->BuildViewMatrices(Width, Height, View)
+			&& SceneViewProjection::BuildViewportRay(View, Position, Origin, Direction))
+			Transform.Translation = Origin + Direction * 5.0;
+		std::vector<FAssetPlacementInfo> Infos;
+		for (auto& Asset : Assets) Infos.push_back({std::move(Asset), Context.GetLevel(), {Context.IsReadOnly()}, Transform});
+		std::string Error;
+		std::vector<AActor*> Selection;
+		for (const auto& Placed : Placement->PlaceAssets(Infos, &Error))
+			if (auto* Actor = Placed.Get()) Selection.push_back(Actor);
+		if (!Selection.empty()) Context.GetMutableSelectionSet().SetSelectedActors(Selection);
+		if (!Error.empty()) Context.SetError(std::move(Error));
+	}
+
+	auto FSceneViewportPanel::ChangeHost(bool Retain) -> void
+	{
+		ViewportWidget->TakePlacement(0);
+		if (Retained) Retained->SetCollapsed(!Retain);
+		ViewportWidget->Reset();
+		ViewportClient->ResetNavigation();
+		DisplayWindow.reset();
+		if (!Retain)
+		{
+			InvalidatePresentation();
+			RequestInitialPresentation();
+		}
+	}
+
+	auto FSceneViewportPanel::InvalidatePresentation() -> void
+	{
+		for (const auto& View : {SceneViewport, CameraPreviewSceneViewport})
+			View->SetSceneGeneration(View->GetSceneGeneration());
+	}
+
+	auto FSceneViewportPanel::QueryHostPresentation(uint64 Generation) const -> EScenePresentationState
+	{
+		const auto Window = DisplayWindow.lock();
+		return Window ? SceneViewport->QueryPresentation(Generation, Window.get()) : EScenePresentationState::Pending;
+	}
+
+	auto FSceneViewportPanel::FocusRetained() -> void
+	{
+		if (ViewportWidget->IsMounted()) ViewportWidget->RequestFocus();
+	}
+
+	auto FSceneViewportPanel::UpdateRetained(FLevelEditorContext& Context) -> void
+	{
+		auto* Editor = Context.EditorHost;
+		if (!Editor) return;
+		std::shared_ptr<MWidget> Parent = ViewportWidget;
+		while (Parent && !Parent->IsWindow()) Parent = Parent->GetParent();
+		auto Window = std::dynamic_pointer_cast<MWindow>(Parent);
+		const bool Visible = Window && ViewportWidget->IsMounted() && !Window->IsMinimized() && Context.GetLevel();
+		if (auto Drop = ViewportWidget->TakePlacement(Visible && !Context.IsReadOnly() ? Editor->GetSceneGeneration() : 0))
+		{
+			std::vector<FAssetData> Assets;
+			for (const auto& Path : Drop->Paths)
+				if (auto Asset = GetDraggedAssetData(Path.ToString(), {})) Assets.push_back(std::move(*Asset));
+			PlaceAssets(Context, std::move(Assets), Drop->Size, Drop->Position);
+		}
+		if (!Visible)
+		{
+			if (Status) Status->SetText(Context.GetLevel() ? "" : "Open a level to start editing");
+			if (!DisplayWindow.expired()) CancelTransform();
+			DisplayWindow.reset();
+			bViewportFocused = bViewportHovered = false;
+			ViewportWidget->Reset();
+			ViewportClient->ResetNavigation();
+			CameraPreviewViewportClient->SetCamera(nullptr);
+			CameraPreviewViewportWidget->SetCollapsed(true);
+			if (!Editor->IsPlayingInNewWindow()) Editor->UpdateEmbeddedPlayMouseTarget(nullptr, false, false);
+			return;
+		}
+		bInitialPresentationRequested = false;
+		if (DisplayWindow.lock() != Window)
+		{
+			// A late present from the previous host must not admit this placement,
+			// even if the user drags back before a new frame has been published.
+			DisplayWindow = Window;
+			InvalidatePresentation();
+			ViewportClient->ResetNavigation();
+			CancelTransform();
+			DURIN_INFO("Level display mounted at scale {}.", Window->GetWindowGeometryInScreen().Scale);
+		}
+		if (!Editor->IsPlayingInNewWindow()) Editor->SetSceneCompositionWindow(Window);
+		FinalizeViewportFrame(Context);
+		auto Input = ViewportWidget->Sample();
+		bViewportFocused = Input.bFocused && Window->GetNativeWindow()->IsFocused();
+		bViewportHovered = Input.bHovered;
+		Input.bFocused = bViewportFocused;
+		const auto Size = ViewportWidget->GetArrangedGeometry().GetLocalSize();
+		UpdateCameraPreview(Context);
+		auto* Camera = CameraPreviewViewportClient->GetCamera();
+		bool Preview = Camera && Size.x >= 300 && Size.y >= 180;
+		if (Preview)
+		{
+			const float Width = std::clamp(Size.x * .28f, 220.f, 360.f);
+			const float Height = Width / Camera->ResolveAspectRatio(Size.x / Size.y);
+			Preview = Height + 24 < Size.y;
+			if (Preview) CameraPreviewViewportWidget->SetDesiredSize({Width, Height});
+		}
+		CameraPreviewViewportWidget->SetCollapsed(!Preview);
+		ViewportWidget->SetPlayBorder(!Editor->IsPlaying() ? 0 : Editor->IsPlaySessionPaused() ? 0xff52b9ef : 0xff80bf51);
+		Status->SetText(Editor->IsPlaying() ? (Editor->IsPlaySessionPaused() ? "Paused" :
+			Editor->IsPlayingInNewWindow() ? "Playing in new window" : "Playing") :
+			ViewportClient->IsFlyNavigating() ? std::format("Fly speed  {:.2f} units/s", ViewportClient->GetMovementSpeed()) :
+			!ViewportClient->GetPartitionLabel().empty() ? ViewportClient->GetPartitionLabel() :
+			std::format("{} x {}", int(Input.ViewportSize.x), int(Input.ViewportSize.y)));
+		if (Context.IsReadOnly())
+		{
+			if (!Editor->IsPlayingInNewWindow())
+				Editor->UpdateEmbeddedPlayMouseTarget(Window->GetNativeWindow(), bViewportFocused,
+					bViewportHovered && Input.bLeftMousePressed);
+			ViewportClient->ResetNavigation();
+			ViewportClient->SetSelectedActors({}, nullptr);
+			return;
+		}
+		if (Input.ViewportSize.x <= 0 || Input.ViewportSize.y <= 0) return;
+		if (auto Commands = ViewportClient->GetCommands())
+		{
+			auto Pressed = [&](const FMonaUICommand& Command) {
+				return Command->ActiveChord.Mods == Input.GetKeyModifiers()
+					&& std::ranges::contains(Input.PressedKeys, Command->ActiveChord.Key);
+			};
+			Input.bCancel |= Pressed(Commands->Cancel);
+			if (Input.bFocused && !Input.bRightMouseDown && !Input.bMiddleMouseDown && !GUndo)
+				Input.bFocusSelection = Pressed(Commands->FocusSelection);
+			else Input.PressedKeys.clear();
+		}
+		ApplyInput(Context, std::move(Input), false, false, {});
+	}
+
 	auto FSceneViewportPanel::Draw(FLevelEditorContext& Context) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.SceneViewport");
@@ -382,6 +561,12 @@ namespace Durin::LevelEditor
 			ViewportWidget->DrawImmediate();
 			if (ViewportWidget->WasTextureDrawn())
 			{
+				if (Context.EditorHost && !bPlayingInNewWindow)
+				{
+					const auto Window = MonaImGui::GetWindowForViewport(ImGui::GetWindowViewport()->ID);
+					DisplayWindow = Window;
+					Context.EditorHost->SetSceneCompositionWindow(Window);
+				}
 				const ImVec2 VpMin = ImGui::GetItemRectMin();
 				const ImVec2 VpMax = ImGui::GetItemRectMax();
 				const bool bViewportImageHovered = ImGui::IsItemHovered();
@@ -407,32 +592,8 @@ namespace Durin::LevelEditor
 							Assets.push_back(std::move(*Data));
 						else Context.SetError("Dropped asset path is invalid.");
 					}
-					if (!Assets.empty())
-					{
-						auto* Placement = Context.EditorHost ? Context.EditorHost->GetEditorSubsystem<DPlacementSubsystem>() : nullptr;
-						if (!Placement) Context.SetError("The placement subsystem is unavailable.");
-						else
-						{
-							FTransform Transform;
-							FSceneView View;
-							uint32 Width = 0;
-							uint32 Height = 0;
-							FLevelEditorViewportClient::ResolveViewportExtent({VpMax.x - VpMin.x, VpMax.y - VpMin.y}, Width, Height);
-							const ImVec2 Mouse = ImGui::GetMousePos();
-							FVector3 Origin, Direction;
-							if (ViewportClient->BuildViewMatrices(Width, Height, View)
-								&& SceneViewProjection::BuildViewportRay(View, {Mouse.x - VpMin.x, Mouse.y - VpMin.y}, Origin, Direction))
-								Transform.Translation = Origin + Direction * 5.0;
-							std::vector<FAssetPlacementInfo> Infos;
-							for (auto& Asset : Assets) Infos.push_back({std::move(Asset), Context.GetLevel(), {Context.IsReadOnly()}, Transform});
-							std::string Error;
-							std::vector<AActor*> Selection;
-							for (const auto& Placed : Placement->PlaceAssets(Infos, &Error))
-								if (auto* Actor = Placed.Get()) Selection.push_back(Actor);
-							if (!Selection.empty()) Context.GetMutableSelectionSet().SetSelectedActors(Selection);
-							if (!Error.empty()) Context.SetError(std::move(Error));
-						}
-					}
+					const auto Mouse = ImGui::GetMousePos();
+					PlaceAssets(Context, std::move(Assets), {VpMax.x - VpMin.x, VpMax.y - VpMin.y}, {Mouse.x - VpMin.x, Mouse.y - VpMin.y});
 					ImGui::EndDragDropTarget();
 				}
 				EditModeManager.Synchronize(LevelEditor);
@@ -684,6 +845,12 @@ namespace Durin::LevelEditor
 		const bool bToolbarHovered = ImGui::IsMouseHoveringRect(ToolbarLayout.BackgroundMin, ToolbarLayout.BackgroundMax)
 			|| ImGui::IsMouseHoveringRect(ToolbarLayout.PlayBackgroundMin, ToolbarLayout.PlayBackgroundMax);
 		if (bToolbarHovered || bPopupOpen) Input.bLeftMousePressed = false;
+		ApplyInput(Context, std::move(Input), true, bToolbarHovered || bPopupOpen, {ViewportMin.x, ViewportMin.y});
+	}
+
+	auto FSceneViewportPanel::ApplyInput(FLevelEditorContext& Context, FLevelEditorViewportInput Input,
+		bool bImmediate, bool bBlocked, FVector2f Origin) -> void
+	{
 		DTransactor* Transactions = Context.EditorHost != nullptr ? Context.EditorHost->GetTransactor() : nullptr;
 		// Let the handle claim an Alt press before camera navigation starts orbiting.
 		const bool bOverview = ViewportClient->IsBufferVisualizationModeSelected({});
@@ -715,7 +882,7 @@ namespace Durin::LevelEditor
 				{
 					if (Slots[I].IsNone()) continue;
 					const auto Tile = GetBufferVisualizationTileRect({0, 0, ViewWidth, ViewHeight}, I);
-					const auto Label = uint32(std::ceil((ImGui::GetFontSize() + 6.f) * ViewHeight / Input.ViewportSize.y));
+					const auto Label = uint32(std::ceil(((bImmediate ? ImGui::GetFontSize() : 0.f) + 6.f) * ViewHeight / Input.ViewportSize.y));
 					if (auto Pixel = GetBufferVisualizationPixel(Tile, SceneView.ViewRect, Mouse, 2, Label <= Tile.Height ? Label : 0))
 						ViewportClient->InspectBuffer(Slots[I], *Pixel);
 				}
@@ -725,8 +892,9 @@ namespace Durin::LevelEditor
 		}
 		if (bOverview)
 		{
+			if (!bImmediate) return;
 			const auto Hovered = DrawBufferOverview(*ViewportClient, {0, 0, ViewWidth, ViewHeight},
-				ViewportMin, {Input.ViewportSize.x, Input.ViewportSize.y}, Input.bHovered && !bToolbarHovered && !bPopupOpen);
+				{Origin.x, Origin.y}, {Input.ViewportSize.x, Input.ViewportSize.y}, Input.bHovered && !bBlocked);
 			if (!Hovered.IsNone() && Input.bLeftMouseDoubleClicked && !Input.bAlt && !Input.bWantTextInput)
 				ViewportClient->ChangeBufferVisualizationMode(Hovered);
 			return;
@@ -735,8 +903,8 @@ namespace Durin::LevelEditor
 			ViewportClient->UpdateHoveredVisualizationWithView(Context.GetLevel(), SceneView, Input.MousePosition);
 		else if (!Input.bHovered)
 			ViewportClient->UpdateHoveredVisualization(nullptr, {}, {});
-		Input.bRequestSelection = Input.bHovered && Input.bLeftMousePressed && !Input.bAlt && !Input.bWantTextInput && !bToolbarHovered && !bPopupOpen;
-		if (Input.bRequestSelection) ImGui::SetWindowFocus();
+		Input.bRequestSelection = Input.bHovered && Input.bLeftMousePressed && !Input.bAlt && !Input.bWantTextInput && !bBlocked;
+		if (Input.bRequestSelection && bImmediate) ImGui::SetWindowFocus();
 		EditModeManager.Tick(LevelEditor, *ViewportClient, SceneView, Input, Transactions);
 		if (bRouteAltPress) ViewportClient->Update(Context.GetLevel(), nullptr, Input);
 		if (ViewportClient->GetTransformGizmo().IsDragging())

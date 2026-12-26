@@ -5,10 +5,10 @@
     "PrivateDependencies": [
         "Core",
         "RHI",
-        "ApplicationCore",
-        "MonaCore"
+        "ApplicationCore"
     ],
     "PublicDependencies": [
+        "MonaCore",
         "AssetRegistry",
         "Engine",
         "RenderCore",

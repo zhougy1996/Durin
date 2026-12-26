@@ -3,8 +3,6 @@
 #include "Editor/EditorEngine.h"
 #include "Editor/GlobalPlayWorldActions.h"
 #include "Engine/World.h"
-#include "MonaImGui.h"
-#include "MonaImGuiCommands.h"
 
 namespace Durin
 {
@@ -85,20 +83,35 @@ namespace Durin
 		return Editor.GlobalPlayWorldActions ? Editor.GlobalPlayWorldActions->Bindings : Bindings;
 	}
 
-	auto FPlayWorldCommands::ProcessShortcuts() -> bool
+	FPlayWorldCommands::~FPlayWorldCommands()
 	{
-		if (ImGui::GetIO().WantTextInput || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
-			return false;
-		if (auto Global = Editor.GlobalPlayWorldActions)
+		for (const auto& Command : Mapped) Actions->UnmapAction(Command);
+	}
+
+	auto FPlayWorldCommands::Bind(const std::shared_ptr<FMonaUICommandList>& Workspace,
+		std::function<bool()> CanRoute) -> void
+	{
+		if (Actions || !Workspace) return;
+		Actions = Workspace;
+		for (auto Member : {&FPlayWorldBindings::Toggle, &FPlayWorldBindings::NewWindow,
+			&FPlayWorldBindings::Pause, &FPlayWorldBindings::Step})
 		{
-			const auto& Keys = Global->Bindings;
-			for (const auto* Command : {&Keys.Toggle, &Keys.NewWindow, &Keys.Pause, &Keys.Step})
-				if (MonaImGui::IsCommandPressed(*Command)) return Global->Actions.TryExecuteAction(*Command);
-			return false;
+			const auto Command = Bindings.*Member;
+			if (Actions->MapAction(Command, {
+				[this, Member] {
+					if (auto Global = Editor.GlobalPlayWorldActions)
+						Global->Actions.TryExecuteAction(Global->Bindings.*Member);
+					else if (Member == &FPlayWorldBindings::Toggle) Start();
+					else if (Member == &FPlayWorldBindings::NewWindow)
+						Start({EPlayStartLocation::LevelStart, EPlayDestination::NewWindow, Options.bSimulatePhysics});
+				},
+				[this, Member, CanRoute] {
+					if (CanRoute && !CanRoute()) return false;
+					if (auto Global = Editor.GlobalPlayWorldActions)
+						return Global->Actions.CanExecuteAction(Global->Bindings.*Member);
+					return Editor.GetCapabilities().bEditWorld
+						&& (Member == &FPlayWorldBindings::Toggle || Member == &FPlayWorldBindings::NewWindow);
+				}})) Mapped.push_back(Command);
 		}
-		if (MonaImGui::IsCommandPressed(Bindings.Toggle)) return Start();
-		if (MonaImGui::IsCommandPressed(Bindings.NewWindow))
-			return Start({EPlayStartLocation::LevelStart, EPlayDestination::NewWindow, Options.bSimulatePhysics});
-		return false;
 	}
 }

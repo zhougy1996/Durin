@@ -11,12 +11,21 @@ namespace Durin
 		bool bRepeat = false;
 	};
 
-	// One enclosing scope, fixed at construction. A local match shadows it even when disabled.
+	enum class EMonaCommandResult { Absent, Blocked, Executed };
+
+	// Each list has one fixed enclosing scope. Only absence continues to the parent.
 	class FMonaUICommandList final
 	{
 	public:
-		explicit FMonaUICommandList(std::weak_ptr<const FMonaUICommandList> InParent = {})
-			: Parent(std::move(InParent)) {}
+		using FGuard = std::function<bool()>;
+		using FCapture = std::function<FGuard()>;
+
+		explicit FMonaUICommandList(std::weak_ptr<const FMonaUICommandList> InParent = {}, FCapture InCapture = {})
+			: Parent(std::move(InParent)), Capture(std::move(InCapture)) {}
+		~FMonaUICommandList()
+		{
+			for (auto& Binding : Bindings) Binding->bMapped = false;
+		}
 		FMonaUICommandList(const FMonaUICommandList&) = delete;
 		auto operator=(const FMonaUICommandList&) -> FMonaUICommandList& = delete;
 
@@ -24,64 +33,116 @@ namespace Durin
 		{
 			if (!Command || !Command->bRegistered || !Action.Execute) return false;
 			for (const auto& Binding : Bindings)
-				if (Binding.Command == Command
-					|| (Command->ActiveChord.Key != EKey::None && Binding.Command->bRegistered && Binding.Command->ActiveChord == Command->ActiveChord)) return false;
-			Bindings.push_back({std::move(Command), std::make_shared<FMonaUIAction>(std::move(Action))});
+				if (Binding->Command == Command || (Command->ActiveChord.Key != EKey::None
+					&& Binding->Command->bRegistered && Binding->Command->ActiveChord == Command->ActiveChord)) return false;
+			Bindings.push_back(std::make_shared<FBinding>(std::move(Command), std::move(Action)));
 			return true;
 		}
 
 		auto UnmapAction(const FMonaUICommand& Command) -> bool
 		{
-			return std::erase_if(Bindings, [&](const auto& Binding) { return Binding.Command == Command; }) != 0;
+			return std::erase_if(Bindings, [&](const auto& Binding) {
+				if (Binding->Command != Command) return false;
+				Binding->bMapped = false;
+				return true;
+			}) != 0;
 		}
 
-		auto CanExecuteAction(const FMonaUICommand& Command) const -> bool
+		auto CanExecuteAction(const FMonaUICommand& Command, const FGuard& Current = {}) const -> bool
 		{
-			const auto Action = Find(Command);
-			return Action && (!Action->CanExecute || Action->CanExecute());
+			return Resolve(Command, false, Current).has_value();
+		}
+
+		auto CaptureTarget() const -> FGuard
+		{
+			if (Capture) return Capture();
+			auto Outer = Parent.lock();
+			return Outer ? Outer->CaptureTarget() : FGuard{};
+		}
+
+		auto FindCommand(std::string_view Context, std::string_view Name) const -> FMonaUICommand
+		{
+			for (const auto& Binding : Bindings)
+				if (Binding->Command->bRegistered && Binding->Command->Context == Context && Binding->Command->Name == Name)
+					return Binding->Command;
+			auto Outer = Parent.lock();
+			return Outer ? Outer->FindCommand(Context, Name) : nullptr;
+		}
+
+		auto Dispatch(const FMonaUICommand& Command, const FGuard& Current = {}) const -> EMonaCommandResult
+		{
+			return Invoke(Resolve(Command, false, Current));
+		}
+
+		auto DispatchChord(FMonaInputChord Chord, bool bRepeat, const FGuard& Current = {}) const -> EMonaCommandResult
+		{
+			if (Chord.Key == EKey::None) return EMonaCommandResult::Absent;
+			return Invoke(Resolve(Chord, bRepeat, Current));
 		}
 
 		auto TryExecuteAction(const FMonaUICommand& Command) const -> bool
 		{
-			return Invoke(Find(Command), false);
+			return Dispatch(Command) == EMonaCommandResult::Executed;
 		}
 
 		auto ProcessCommandBindings(FMonaInputChord Chord, bool bRepeat) const -> bool
 		{
-			return Chord.Key != EKey::None && Invoke(Find(Chord), bRepeat);
+			return DispatchChord(Chord, bRepeat) == EMonaCommandResult::Executed;
 		}
 
 	private:
 		struct FBinding
 		{
 			FMonaUICommand Command;
-			std::shared_ptr<const FMonaUIAction> Action;
+			FMonaUIAction Action;
+			bool bMapped = true;
 		};
 		std::weak_ptr<const FMonaUICommandList> Parent;
-		std::vector<FBinding> Bindings;
+		FCapture Capture;
+		std::vector<std::shared_ptr<FBinding>> Bindings;
 
-		// Pin the action through dispatch. Its callback may remove the binding or close the view.
+		using FResolved = std::expected<std::shared_ptr<const FBinding>, EMonaCommandResult>;
+
+		static auto Invoke(const FResolved& Result) -> EMonaCommandResult
+		{
+			if (!Result) return Result.error();
+			(*Result)->Action.Execute();
+			return EMonaCommandResult::Executed;
+		}
+
 		template<typename T>
-		auto Find(const T& Key) const -> std::shared_ptr<const FMonaUIAction>
+		auto Find(const T& Key) const -> std::shared_ptr<const FBinding>
 		{
 			for (const auto& Binding : Bindings)
 			{
-				if (!Binding.Command->bRegistered) continue;
+				if (!Binding->Command->bRegistered) continue;
 				if constexpr (std::is_same_v<T, FMonaInputChord>)
 				{
-					if (Binding.Command->ActiveChord == Key) return Binding.Action;
+					if (Binding->Command->ActiveChord == Key) return Binding;
 				}
-				else if (Binding.Command == Key) return Binding.Action;
+				else if (Binding->Command == Key) return Binding;
 			}
 			auto Outer = Parent.lock();
 			return Outer ? Outer->Find(Key) : nullptr;
 		}
 
-		static auto Invoke(const std::shared_ptr<const FMonaUIAction>& Action, bool bRepeat) -> bool
+		template<typename T>
+		auto Resolve(T Key, bool bRepeat, const FGuard& Current) const -> FResolved
 		{
-			if (!Action || (bRepeat && !Action->bRepeat) || (Action->CanExecute && !Action->CanExecute())) return false;
-			Action->Execute();
-			return true;
+			using enum EMonaCommandResult;
+			const auto Guard = CaptureTarget();
+			const auto Valid = [&] { return (!Current || Current()) && (!Guard || Guard()); };
+			if (!Valid()) return std::unexpected(Blocked);
+			auto Binding = Find(Key);
+			if (!Binding) return std::unexpected(Absent);
+
+			// Pin callbacks, but never execute a removed binding or a stale target.
+			const auto& Action = Binding->Action;
+			if ((bRepeat && !Action.bRepeat) || (Action.CanExecute && !Action.CanExecute())
+				|| !Binding->Command->bRegistered || !Binding->bMapped || !Valid()) return std::unexpected(Blocked);
+			if constexpr (std::is_same_v<T, FMonaInputChord>)
+				if (Binding->Command->ActiveChord != Key) return std::unexpected(Blocked);
+			return Binding;
 		}
 	};
 }

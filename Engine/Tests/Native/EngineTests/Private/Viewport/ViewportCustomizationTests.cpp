@@ -227,6 +227,7 @@ TEST(FActorComponentDetailsTests, RetainedActorUsesSharedGroupsSearchAndComponen
 	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
@@ -369,6 +370,7 @@ TEST(FActorComponentDetailsTests, CustomRowsShareSearchOrderHostAdmissionAndHist
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
@@ -443,6 +445,7 @@ TEST(FActorComponentDetailsTests, RegisteredSplineAndMaterialDrawersRejectStaleC
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	auto Focus = [&](FName Name) {
@@ -574,6 +577,7 @@ TEST(FActorComponentDetailsTests, CommonMaterialDrawerClearsExternalComponentsIn
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	auto FocusClear = [&] {
@@ -637,6 +641,7 @@ TEST(FActorComponentDetailsTests, MultiSelectionArrayRowsFollowAllOwnersAndRetir
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	auto Focus = [&](FName Name) {
@@ -707,6 +712,7 @@ TEST(FActorComponentDetailsTests, ArrayButtonsRebuildTheFilteredFormAndUseWorksp
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	auto Focus = [&](FName Name) {

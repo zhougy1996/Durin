@@ -241,7 +241,7 @@ namespace Durin
 		if (GetWorld())
 		{
 			if (!MainSceneViewport) return EHostStartupState::Pending;
-			const auto Window = StartupWindow.lock();
+			const auto Window = SceneCompositionWindow.lock();
 			const auto Presentation = MainSceneViewport->QueryPresentation(GetSceneGeneration(), Window.get());
 			if (Presentation == EScenePresentationState::Failed)
 			{
@@ -250,7 +250,7 @@ namespace Durin
 			}
 			if (Presentation != EScenePresentationState::Presented) return EHostStartupState::Pending;
 		}
-		else if (const auto Window = StartupWindow.lock())
+		if (const auto Window = StartupWindow.lock())
 		{
 			const auto* Renderer = Mona::FMonaApplication::IsInitialized()
 				? Mona::FMonaApplication::Get().GetRenderer() : nullptr;

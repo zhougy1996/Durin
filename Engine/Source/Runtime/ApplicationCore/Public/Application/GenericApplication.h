@@ -12,6 +12,8 @@ namespace Durin
 	// Captures monitor geometry and DPI data in platform screen coordinates.
 	struct FMonitorInfo
 	{
+		// Best-effort display identity for restoring monitor-relative placement.
+		std::string DisplayId;
 		// Main bounds include system-reserved areas; work bounds exclude them.
 		FIntPoint MainPosition = {0, 0};
 		FIntPoint MainSize = {0, 0};

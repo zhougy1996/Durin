@@ -107,7 +107,10 @@ Engine/World, and records only textures consumed by actual unclipped draw comman
 `EndDrawingViewportWithReceipts` observes the native presentation serial during
 RHI command replay, on either side of Present. Recording EndDrawingViewport on
 the render thread is not presentation success. A startup gate matches both the
-operation generation and the current primary RHI viewport identity.
+operation generation and the current RHI viewport presenting that output.
+For an offscreen editor scene this is the composition window. The
+[editor automation gate](../../Application/RuntimeLifecycle.md#startup-responsibilities)
+also verifies presentation of the primary shell when it is separate.
 
 `FSceneViewport` is held by the engine through `DEngine::MainSceneViewport`. This keeps the scene viewport alive independently of transient widget references.
 

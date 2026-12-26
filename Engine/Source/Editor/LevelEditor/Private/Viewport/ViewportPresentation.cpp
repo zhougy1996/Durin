@@ -809,8 +809,9 @@ namespace Durin::LevelEditor
 		}
 
 		auto DrawRuntimeControlGroup(const ImVec2& Position, float ControlWidth, float OptionsWidth, float Height,
-			bool bPaused, const FPlayWorldBindings& Play) -> FRuntimeControlResult
+			bool bPaused, const FPlayWorldCommands& Controls) -> FRuntimeControlResult
 		{
+			const auto Play = Controls.GetBindings();
 			const ImGuiStyle& Style = ImGui::GetStyle();
 			ImDrawList* DrawList = ImGui::GetWindowDrawList();
 			const float GroupWidth = ControlWidth * 3.0f + OptionsWidth;
@@ -842,12 +843,15 @@ namespace Durin::LevelEditor
 
 			FRuntimeControlResult Result;
 			Result.bStopPressed = DrawSegment("##ViewportStop", 0.0f, ControlWidth, EViewportToolbarIcon::Stop,
-				MonaImGui::GetThemeColorU32(MonaImGui::EUIThemeColor::Error), WithShortcut("Stop play", Play.Toggle).c_str(), true, ImDrawFlags_RoundCornersLeft);
+				MonaImGui::GetThemeColorU32(MonaImGui::EUIThemeColor::Error), WithShortcut("Stop play", Play.Toggle).c_str(),
+				Controls.CanInvoke(&FPlayWorldBindings::Toggle), ImDrawFlags_RoundCornersLeft);
 			Result.bPausePressed = DrawSegment("##ViewportPause", ControlWidth, ControlWidth, bPaused ? EViewportToolbarIcon::Play : EViewportToolbarIcon::Pause,
 				MonaImGui::GetThemeColorU32(bPaused ? MonaImGui::EUIThemeColor::Success : MonaImGui::EUIThemeColor::Warning),
-				WithShortcut(bPaused ? "Resume play" : "Pause play", Play.Pause).c_str(), true, ImDrawFlags_RoundCornersNone);
+				WithShortcut(bPaused ? "Resume play" : "Pause play", Play.Pause).c_str(),
+				Controls.CanInvoke(&FPlayWorldBindings::Pause), ImDrawFlags_RoundCornersNone);
 			Result.bStepPressed = DrawSegment("##ViewportStep", ControlWidth * 2.0f, ControlWidth, EViewportToolbarIcon::Step,
-				MonaImGui::GetThemeColorU32(MonaImGui::EUIThemeColor::Info), WithShortcut("Advance one frame while paused", Play.Step).c_str(), bPaused, ImDrawFlags_RoundCornersNone);
+				MonaImGui::GetThemeColorU32(MonaImGui::EUIThemeColor::Info), WithShortcut("Advance one frame while paused", Play.Step).c_str(),
+				Controls.CanInvoke(&FPlayWorldBindings::Step), ImDrawFlags_RoundCornersNone);
 			Result.bOptionsPressed = DrawSegment("##ViewportRuntimeOptions", ControlWidth * 3.0f, OptionsWidth, EViewportToolbarIcon::ChevronDown,
 				ImGui::GetColorU32(ImGuiCol_Text), "Runtime options", true, ImDrawFlags_RoundCornersRight);
 
@@ -1333,8 +1337,10 @@ namespace Durin::LevelEditor
 			const char* StartLabel = Options.StartLocation == EPlayStartLocation::EditorCamera ? "Editor Camera" : "Level Start";
 			const char* DestinationLabel = Options.Destination == EPlayDestination::NewWindow ? "New Window" : "Viewport";
 			const auto PlayTooltip = WithShortcut(std::format("Play from {} in {}", StartLabel, DestinationLabel), PlayCommands.GetBindings().Toggle);
+			ImGui::BeginDisabled(!PlayCommands.CanInvoke(&FPlayWorldBindings::Toggle));
 			const FSplitButtonResult PlayResult = DrawPlaySplitButton(ImVec2(PlayX, PlayY), Layout.PlayButtonWidth, Layout.DropDownWidth, Layout.Height, "Play", PlayTooltip.c_str());
-			if (PlayResult.bPrimaryPressed) PlayCommands.Start();
+			ImGui::EndDisabled();
+			if (PlayResult.bPrimaryPressed) PlayCommands.Invoke(&FPlayWorldBindings::Toggle);
 			if (PlayResult.bSecondaryPressed)
 				ImGui::OpenPopup("ViewportPlayOptionsPopup");
 			SetNextToolbarPopupPosition(ImVec2(PlayX, PlayY), ImVec2(Layout.PlayButtonWidth + Layout.DropDownWidth, Layout.Height));
@@ -1350,23 +1356,25 @@ namespace Durin::LevelEditor
 				ImGui::Separator();
 				ImGui::Checkbox("Simulate Physics", &Options.bSimulatePhysics);
 				ImGui::Spacing();
+				ImGui::BeginDisabled(!PlayCommands.CanInvoke(&FPlayWorldBindings::Toggle));
 				if (ImGui::Button("Play Now", ImVec2(ImGui::GetContentRegionAvail().x, 0.0f)))
 				{
 					ImGui::CloseCurrentPopup();
-					PlayCommands.Start();
+					PlayCommands.Invoke(&FPlayWorldBindings::Toggle);
 				}
+				ImGui::EndDisabled();
 				ImGui::EndPopup();
 			}
 		}
 		else
 		{
 			const FRuntimeControlResult RuntimeResult = DrawRuntimeControlGroup(
-				ImVec2(PlayX, PlayY), Layout.RuntimeButtonWidth, Layout.DropDownWidth, Layout.Height, bPaused, PlayCommands.GetBindings());
-			if (RuntimeResult.bStopPressed) PlayCommands.Stop();
+				ImVec2(PlayX, PlayY), Layout.RuntimeButtonWidth, Layout.DropDownWidth, Layout.Height, bPaused, PlayCommands);
+			if (RuntimeResult.bStopPressed) PlayCommands.Invoke(&FPlayWorldBindings::Toggle);
 			else
 			{
-				if (RuntimeResult.bPausePressed) PlayCommands.TogglePause();
-				if (RuntimeResult.bStepPressed) PlayCommands.Step();
+				if (RuntimeResult.bPausePressed) PlayCommands.Invoke(&FPlayWorldBindings::Pause);
+				if (RuntimeResult.bStepPressed) PlayCommands.Invoke(&FPlayWorldBindings::Step);
 				if (RuntimeResult.bOptionsPressed) ImGui::OpenPopup("ViewportRuntimeOptionsPopup");
 			}
 			SetNextToolbarPopupPosition(ImVec2(PlayX, PlayY), ImVec2(Layout.RuntimeButtonWidth * 3.0f + Layout.DropDownWidth, Layout.Height));

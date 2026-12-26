@@ -13,6 +13,12 @@
 #include "DObject/WeakObjectPtr.h"
 #include "MonaTestFixtures.h"
 #include "Widgets/MViewport.h"
+#include "Widgets/MWindow.h"
+#include "Widgets/MonaWidgetRoot.h"
+#include "Viewport/MLevelViewport.h"
+#include "Misc/Paths.h"
+#include "Misc/MountPathTestSupport.h"
+#include "Rendering/MonaSurface.h"
 #include "Viewport/LevelEditorViewportClient.h"
 #include "Application/MonaApplication.h"
 #include "ApplicationCoreGlobals.h"
@@ -255,6 +261,138 @@ namespace Durin
 				return true;
 			}
 		};
+	}
+
+	TEST_F(FSceneViewportResourceTests, RetainedViewportExcludesToolbarAndConvertsPointersToPixels)
+	{
+		FMonaWidgetRoot Root;
+		auto Host = std::make_shared<MSizeBox>();
+		auto Image = std::make_shared<LevelEditor::MLevelViewport>();
+		ASSERT_TRUE(Host->SetContent(Image, {.Padding = {10, 40, 10, 0}}));
+		ASSERT_TRUE(Root.SetSurface({640, 360}, 1.5f) && Root.SetContent(Host));
+		Root.Update();
+		Root.Dispatch({EMonaInput::Down, {60, 30}});
+		EXPECT_FALSE(Image->Sample().bLeftMousePressed);
+		Root.Dispatch({EMonaInput::Up, {60, 30}});
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {60, 120}}));
+		auto Press = Image->Sample();
+		EXPECT_TRUE(Press.bLeftMousePressed && Press.bFocused && Press.bHovered);
+		EXPECT_EQ(Press.MousePosition, FVector2f(45, 60));
+		EXPECT_EQ(Press.ViewportSize, FVector2f(930, 480));
+		EXPECT_EQ(Root.GetCapture(), Image);
+		Root.Dispatch({EMonaInput::Move, {90, 135}});
+		auto Move = Image->Sample();
+		EXPECT_EQ(Move.MouseDelta, FVector2f(30, 15));
+		EXPECT_FALSE(Move.bLeftMousePressed);
+		Root.LoseCapture();
+		EXPECT_TRUE(Image->Sample().bCancel);
+		Root.Dispatch({EMonaInput::ContextMenu, {60, 120}});
+		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::W});
+		auto Navigation = Image->Sample();
+		EXPECT_TRUE(Navigation.bRightMouseDown && Navigation.bMoveForward);
+		Root.Dispatch({EMonaInput::RightUp, {60, 120}});
+		EXPECT_FALSE(Root.GetCapture());
+		Root.CancelInteraction();
+		EXPECT_FALSE(Image->Sample().bMoveForward);
+	}
+
+	TEST_F(FSceneViewportResourceTests, AssetDropIsScopedToTheImageSourceAndScene)
+	{
+		FMonaWidgetRoot Root;
+		auto Image = std::make_shared<LevelEditor::MLevelViewport>();
+		auto Host = std::make_shared<MSizeBox>();
+		ASSERT_TRUE(Host->SetContent(Image, {.Padding = {10, 40, 10, 0}}));
+		ASSERT_TRUE(Root.SetSurface({640, 360}, 1.5f) && Root.SetContent(Host));
+		Root.Update();
+		Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir());
+		FTopLevelAssetPath Box, Sphere;
+		ASSERT_TRUE(FTopLevelAssetPath::TryCreate("/Engine/Models/Box.Box", Box));
+		ASSERT_TRUE(FTopLevelAssetPath::TryCreate("/Engine/Models/Sphere.Sphere", Sphere));
+		bool Live = true;
+		auto Offer = [&](bool Multiple, FVector2f Point) {
+			auto Current = [&] { return Live; };
+			std::shared_ptr<FMonaDragDropOperation> Drag;
+			if (Multiple) Drag = std::make_shared<FAssetCollectionDragDropOp>(std::vector{Box, Sphere}, Current);
+			else Drag = std::make_shared<FAssetDragDropOp>(Box, Current);
+			ASSERT_TRUE(Root.BeginExternalDrag(Drag));
+			Root.Dispatch({EMonaInput::Move, Point});
+			Root.Dispatch({EMonaInput::Up, Point});
+		};
+		Image->TakePlacement(7);
+		Offer(false, {60, 30});
+		EXPECT_FALSE(Image->TakePlacement(7));
+		Offer(false, {60, 120});
+		auto Single = Image->TakePlacement(7);
+		ASSERT_TRUE(Single);
+		EXPECT_EQ(Single->Position, FVector2f(45, 60));
+		EXPECT_EQ(Single->Size, FVector2f(930, 480));
+		EXPECT_EQ(Single->Paths, std::vector{Box});
+		EXPECT_FALSE(Image->TakePlacement(7));
+		Offer(true, {60, 120});
+		auto Batch = Image->TakePlacement(7);
+		ASSERT_TRUE(Batch);
+		EXPECT_EQ(Batch->Paths, (std::vector{Box, Sphere}));
+		Offer(true, {60, 120});
+		EXPECT_FALSE(Image->TakePlacement(8));
+		Live = false;
+		Offer(false, {60, 120});
+		EXPECT_FALSE(Image->TakePlacement(8));
+	}
+
+	TEST_F(FSceneViewportResourceTests, RetainedEmbeddedCaptureRoutesGameplayAndReturnsAfterPause)
+	{
+		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		struct FRestoreApplication
+		{
+			std::shared_ptr<FGenericApplication> Previous = GApp;
+			bool Exit = GIsRequestingExit;
+			~FRestoreApplication() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); GIsRequestingExit = Exit; }
+		} Restore;
+		class FHost final : public FGenericWindow
+		{
+		public:
+			auto IsFocused() const -> bool override { return true; }
+			auto IsVisible() const -> bool override { return true; }
+			auto GetWindowSize() const -> FIntPoint override { return {640, 360}; }
+			auto GetViewportSize() const -> FIntPoint override { return {640, 360}; }
+		};
+		Mona::FMonaApplication::Create();
+		auto& App = Mona::FMonaApplication::Get();
+		Tests::FActorEditorFixture Fixture;
+		auto* Editor = Fixture.GetEditor();
+		auto Window = std::make_shared<MWindow>();
+		auto Native = std::make_shared<FHost>();
+		Window->SetNativeWindow(Native);
+		auto View = std::make_shared<LevelEditor::MLevelViewport>();
+		ASSERT_TRUE(Window->SetContent(View));
+		ASSERT_TRUE(App.AddSurfaceWindow(Window, [](Mona::FSurfacePacket) {}));
+		auto* Input = App.GetMessageHandler();
+		Input->OnWindowFocus(Native, true);
+		ASSERT_TRUE(Editor->StartPlaySession({.SourceLevel = Fixture.GetWorld()->GetPersistentLevel(), .GameMode = nullptr}));
+		auto Game = std::make_unique<FInputRecorder>();
+		auto* Recorder = Game.get();
+		App.SetGameEventHandler(std::move(Game));
+		Editor->UpdateEmbeddedPlayMouseTarget(Native, true, true);
+		ASSERT_TRUE(Editor->IsPlayMouseCaptured());
+		EXPECT_FALSE(App.GetInputCapture(Native).bKeyboard);
+		Input->OnKeyDown(Native, EKey::W, {}, false);
+		Input->OnKeyUp(Native, EKey::W, {});
+		Input->OnMouseWheel(Native, 0, 1);
+		EXPECT_EQ(Recorder->Down, (std::vector{EKey::W}));
+		EXPECT_EQ(Recorder->Up, Recorder->Down);
+		EXPECT_EQ(Recorder->Wheels, 1);
+		Input->OnKeyDown(Native, EKey::F6, {}, false);
+		Input->OnKeyUp(Native, EKey::F6, {});
+		EXPECT_TRUE(Editor->IsPlaySessionPaused());
+		EXPECT_TRUE(App.GetInputCapture(Native).bKeyboard);
+		EXPECT_EQ(Recorder->Up.size(), 1u);
+		Editor->RequestStopPlaySession();
+		Editor->Tick(.01f, false);
+		EXPECT_FALSE(Editor->IsPlaying());
+		View->RequestFocus();
+		Input->OnKeyDown(Native, EKey::W, {}, false);
+		EXPECT_TRUE(View->Sample().bMoveForward);
+		EXPECT_EQ(Recorder->Down.size(), 1u);
 	}
 
 	TEST_F(FSceneViewportResourceTests, EmbeddedCaptureHandsBackOnlyFreshPressesToEditor)

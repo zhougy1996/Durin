@@ -60,6 +60,7 @@ namespace Durin::LevelEditor
 			std::vector<std::shared_ptr<PropertyEditor::MObjectReference>> References;
 			std::vector<std::shared_ptr<MWidget>> Controls;
 			std::vector<std::function<bool()>> CustomRefresh;
+			std::vector<std::pair<std::shared_ptr<MButton>, FMonaUICommand>> HistoryButtons;
 			auto HasCapturedRow() const -> bool
 			{
 				return std::ranges::any_of(Controls, [](const auto& Row) { return Row->HasCapture(); });
@@ -76,12 +77,9 @@ namespace Durin::LevelEditor
 		std::shared_ptr<MDetailsRows> Results;
 
 	private:
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> override
 		{
-			// Text entries handle their own history first. Never replay over a captured slider.
-			if (Event.Type != EMonaInput::KeyDown || (Results && Results->HasCapturedRow())) return {};
-			auto List = History.lock();
-			return {List && List->ProcessCommandBindings({Event.Key, Event.Mods}, Event.bRepeat)};
+			return Results && Results->HasCapturedRow() ? nullptr : History.lock();
 		}
 
 		std::weak_ptr<const FMonaUICommandList> History;
@@ -99,7 +97,7 @@ namespace Durin::LevelEditor
 		return FMonaStyleSet::Create(std::move(Styles));
 	}
 
-	auto FMonaDetails::Open(DTransactor& History) -> void
+	auto FMonaDetails::Open(DTransactor& History, std::function<bool()> Activate) -> void
 	{
 		if (auto Existing = Window.lock(); Existing && Existing->IsRetainedSurface())
 		{
@@ -108,7 +106,7 @@ namespace Durin::LevelEditor
 			return;
 		}
 		Close();
-		auto Panel = CreateMonaPanelWindow("Mona Details", {380, 480});
+		auto Panel = CreateMonaPanelWindow("Mona Details", {380, 480}, std::move(Activate));
 		if (!Panel)
 		{
 			Editor.ReportEditError("Could not create the Mona Details surface.");
@@ -120,11 +118,25 @@ namespace Durin::LevelEditor
 
 	auto FMonaDetails::Attach(const std::shared_ptr<MWindow>& Panel, DTransactor& History) -> void
 	{
+		if (!Panel || Body || !Panel->IsRetainedSurface()) return;
+		if (!Panel->SetContent(Content(History))) return Close();
 		Window = Panel;
 		const auto Weak = weak_from_this();
 		Panel->SetCloseRequestHandler([Weak] {
 			if (auto Self = Weak.lock(); Self && Self->Settle(false)) Self->Close();
 		});
+	}
+
+	auto FMonaDetails::Focus() -> void
+	{
+		if (Form && Form->Search) Form->Search->RequestFocus();
+	}
+
+	auto FMonaDetails::Content(DTransactor& History) -> std::shared_ptr<MWidget>
+	{
+		if (Body) return Body;
+		Body = std::make_shared<MSizeBox>();
+		const auto Weak = weak_from_this();
 		PropertyChanged = OnObjectPropertyChanged().AddLambda([Weak](DObject& Object, const auto& Event) {
 			if (auto Self = Weak.lock()) Self->Rows.Invalidate(Object, Event);
 		});
@@ -134,7 +146,7 @@ namespace Durin::LevelEditor
 		};
 		Undo = History.OnUndo().AddLambda(Changed);
 		Redo = History.OnRedo().AddLambda(Changed);
-		Refresh();
+		return Body;
 	}
 
 	auto FMonaDetails::Close() -> void
@@ -155,6 +167,7 @@ namespace Durin::LevelEditor
 			else Panel->SetContent(nullptr);
 		}
 		Window.reset();
+		Body.reset();
 		Selection = {};
 		Locked.reset();
 		OtherLayouts.clear();
@@ -209,7 +222,7 @@ namespace Durin::LevelEditor
 
 	auto FMonaDetails::IsCurrent() const -> bool
 	{
-		return DetailsLayout && Selection == Selected() && DetailsLayout->AreCustomizationsCurrent() && DetailsLayout->IsCacheValid()
+		return Body && Body->IsMounted() && DetailsLayout && Selection == Selected() && DetailsLayout->AreCustomizationsCurrent() && DetailsLayout->IsCacheValid()
 			&& std::ranges::all_of(OtherLayouts, [](const auto& Other) { return Other->AreCustomizationsCurrent() && Other->IsCacheValid(); });
 	}
 
@@ -227,8 +240,10 @@ namespace Durin::LevelEditor
 
 	auto FMonaDetails::Refresh() -> void
 	{
-		auto Panel = Window.lock();
-		if (!Panel || !Panel->IsRetainedSurface()) return;
+		if (!Body || !Body->IsMounted()) return;
+		if (Form && Form->Results)
+			for (const auto& [Button, Command] : Form->Results->HistoryButtons)
+				Button->SetEnabled(Commands.Actions->CanExecuteAction(Command));
 		if (Locked && Selected().Actor.IsNull()) Locked.reset();
 		// A key preview retires its value row. Rebuild after the gesture releases capture.
 		const bool EditingKey = Active && Active->GetHandle() && Active->GetHandle()->IsMapKey();
@@ -240,7 +255,7 @@ namespace Durin::LevelEditor
 			Selection = Selected();
 			bRebuild = false;
 			Build();
-			Panel->SetContent(Form);
+			Body->SetContent(Form);
 		}
 		else if (const auto& Search = Form->Search)
 		{
@@ -682,10 +697,15 @@ namespace Durin::LevelEditor
 		if (!Selection.bReadOnly)
 		{
 			for (const auto& Command : {Commands.Undo, Commands.Redo})
-				Results->AddChild(MButton::Create(Command->Name, [Weak, Version, Command] {
+			{
+				auto Button = MButton::Create(Command->Name, [Weak, Version, Command] {
 					if (auto Self = Weak.lock(); Self && Version == Self->Generation && Self->IsCurrent())
 						Self->Commands.Actions->TryExecuteAction(Command);
-				}));
+				});
+				Button->SetEnabled(Commands.Actions->CanExecuteAction(Command));
+				Results->HistoryButtons.emplace_back(Button, Command);
+				Results->AddChild(Button);
+			}
 		}
 		if (Form->Results) Form->RemoveChild(Form->Results);
 		Form->Results = Results;

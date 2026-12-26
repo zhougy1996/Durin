@@ -158,6 +158,7 @@ TEST_F(FNativeWindowModalLoopTests, ScaledClientFollowsMonitorWithoutChangingOth
 	CheckSize();
 	auto Monitors = EnumerateMonitors();
 	ASSERT_FALSE(Monitors.empty());
+	for (const auto& Monitor : Monitors) EXPECT_FALSE(Monitor.DisplayId.empty());
 	Monitors.push_back(Monitors.front());
 	for (const auto& Monitor : Monitors)
 	{

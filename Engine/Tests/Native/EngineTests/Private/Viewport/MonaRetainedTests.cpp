@@ -2378,6 +2378,56 @@ TEST_F(FMonaRetainedTests, HostCancellationDuringDownInvalidatesPendingReply)
 	EXPECT_EQ(Box->Trace, (std::vector{EEditEvent::Begin, EEditEvent::Cancel}));
 }
 
+TEST_F(FMonaRetainedTests, CommandsWaitForStableUnhandledFocusAndNoCapture)
+{
+	using namespace Durin;
+	struct FField final : MBox
+	{
+		FField() : MBox({40, 40}, 1) {}
+		std::function<void()> Redirect;
+		bool bConsume = false;
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bFocus = true, .bCapture = true};
+			if (Event.Type != EMonaInput::KeyDown) return {};
+			if (Redirect) Redirect();
+			return {bConsume};
+		}
+		auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> override { return Actions; }
+		std::shared_ptr<FMonaUICommandList> Actions = std::make_shared<FMonaUICommandList>();
+	};
+	FMonaWidgetRoot Root;
+	auto Box = std::make_shared<MVerticalBox>();
+	auto A = std::make_shared<FField>();
+	auto B = std::make_shared<FField>();
+	Box->AddChild(A);
+	Box->AddChild(B);
+	ASSERT_TRUE(Root.SetSurface({120, 120}, 1));
+	ASSERT_TRUE(Root.SetContent(Box));
+	ASSERT_TRUE(Root.SetFocus(A));
+	FMonaInputBindingManager Registry;
+	Registry.RegisterContext({"Editor"});
+	auto Command = Registry.RegisterCommand("Editor", "Delete", {EKey::Delete});
+	int Count = 0;
+	A->Actions->MapAction(Command, {[&] { ++Count; }});
+	auto Press = [&] { return Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Delete}); };
+	A->bConsume = true;
+	EXPECT_TRUE(Press());
+	A->bConsume = false;
+	A->Redirect = [&] { B->RequestFocus(); };
+	Press();
+	ASSERT_EQ(Root.GetFocus(), B);
+	A->Redirect = {};
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {5, 5}}));
+	ASSERT_EQ(Root.GetCapture(), A);
+	Press();
+	EXPECT_EQ(Count, 0);
+	Root.Dispatch({EMonaInput::Up, {5, 5}});
+	EXPECT_TRUE(Press());
+	EXPECT_EQ(Count, 1);
+}
+
 TEST_F(FMonaRetainedTests, CommandScopesShadowDisabledBindingsAndRespectExactChords)
 {
 	using namespace Durin;

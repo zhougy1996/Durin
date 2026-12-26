@@ -43,6 +43,7 @@
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "MonaImGui.h"
+#include "MonaImGuiCommands.h"
 #include "Workspace/LevelEditorContext.h"
 #include "DObject/DObjectGlobals.h"
 
@@ -223,6 +224,7 @@ TEST(FDetailsPanelTargetingTests, RetainedPickerRevalidatesOwnershipAndHandoffWi
 	ASSERT_TRUE(Root.SetSurface({380, 480}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	auto Inspect = [&] { return DetailsPanelTargeting::ResolveTarget(&Selection, false).InspectedObject(); };
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
@@ -515,6 +517,7 @@ TEST(FDetailsPanelTargetingTests, ObjectReferenceUsesTypedHandleAndClearRespects
 	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
@@ -640,6 +643,7 @@ TEST(FDetailsPanelTargetingTests, ResetButtonRestoresOnlyTheSelectedComponentAxi
 	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	Root.Update();
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab) && TabToField(Root));
@@ -740,6 +744,7 @@ TEST(FDetailsPanelTargetingTests, CommonRowsEditMixedValuesAndRejectStaleSelecti
 	ASSERT_TRUE(Root.SetSurface({420, 480}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	auto Type = [&](std::string_view Text) {
 		for (char Ch : Text) ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
@@ -761,6 +766,7 @@ TEST(FDetailsPanelTargetingTests, CommonRowsEditMixedValuesAndRejectStaleSelecti
 	EXPECT_EQ(B->BlendWeight, 1.f);
 	Details->Close();
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	ASSERT_TRUE(Key(EKey::Tab));
 	Type("Enabled");
 	Details->Refresh();
@@ -806,7 +812,14 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	ASSERT_TRUE(Root.SetSurface({380, 240}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
 	Root.SetStyleSet(LevelEditor::FMonaDetails::CreateStyleSet());
-	Details->Attach(Window, *History.Get());
+	auto Body = Details->Content(*History.Get());
+	ASSERT_TRUE(Window->SetContent(Body));
+	Details->Refresh();
+	ASSERT_TRUE(Window->SetContent(nullptr));
+	Details->Refresh();
+	EXPECT_EQ(Body, Details->Content(*History.Get()));
+	ASSERT_TRUE(Window->SetContent(Body));
+	Details->Refresh();
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	const auto Fields = BuildComponentPropertyRows(*Sky);
 	auto Enable = MakePropertyHandle(*Sky, "bEnabled");
@@ -1011,6 +1024,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	ASSERT_TRUE(Root.SetContent(Window));
 	Root.SetStyleSet(LevelEditor::FMonaDetails::CreateStyleSet());
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	auto Focus = [&](DSceneComponent& Owner, FName Name, std::string_view Group) -> std::shared_ptr<MNumericDrag> {
 		Root.Update();
 		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
@@ -1119,6 +1133,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	};
 	Details = std::make_shared<LevelEditor::FMonaDetails>(Host, LockedLayout, [] { return true; }, Commands);
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	Root.Update();
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
@@ -1162,6 +1177,7 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	ASSERT_TRUE(Root.SetContent(Window));
 	Root.SetStyleSet(LevelEditor::FMonaDetails::CreateStyleSet());
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	Root.Update();
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
@@ -1268,6 +1284,7 @@ TEST(FDetailsPanelTargetingTests, SearchTemporarilyExpandsNestedGroups)
 	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
 	ASSERT_TRUE(Root.SetContent(Window));
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
@@ -1331,6 +1348,7 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	ASSERT_TRUE(Root.SetContent(Window));
 	Root.SetStyleSet(LevelEditor::FMonaDetails::CreateStyleSet());
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	auto Initial = Root.Update();
 	Details->Refresh();
 	EXPECT_EQ(Root.Update(), Initial);
@@ -1466,6 +1484,7 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 0.1);
 	EXPECT_EQ(History.Get()->GetQueueLength(), 2u);
 	Details->Attach(Window, *History.Get());
+	Details->Refresh();
 	ASSERT_TRUE(Tab() && Tab() && Tab());
 	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X && StartDrag());
@@ -2981,6 +3000,8 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 		Request.CameraTarget = {0.0, 0.0, 0.0};
 		return bAllowStart;
 	}, [](std::string Error) { ADD_FAILURE() << Error; });
+	const auto Workspace = std::make_shared<FMonaUICommandList>();
+	Commands.Bind(Workspace);
 	Commands.GetOptions().StartLocation = EPlayStartLocation::EditorCamera;
 	Commands.GetOptions().bSimulatePhysics = false;
 
@@ -2996,7 +3017,7 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 		IO.AddKeyEvent(Key, true);
 		ImGui::NewFrame();
 		IO.WantTextInput = bEditing;
-		Commands.ProcessShortcuts();
+		MonaImGui::RouteCommands(*Workspace);
 		ImGui::EndFrame();
 		IO.AddKeyEvent(Key, false);
 		IO.AddKeyEvent(ImGuiMod_Ctrl, false);
@@ -3005,6 +3026,8 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 	};
 
 	EXPECT_FALSE(Commands.Start());
+	EXPECT_TRUE(Commands.CanInvoke(&FPlayWorldBindings::Toggle));
+	EXPECT_FALSE(Commands.CanInvoke(&FPlayWorldBindings::Step));
 	ASSERT_TRUE(Registry.SetActiveChord(Play.Toggle, {EKey::F8}));
 	Press(ImGuiKey_F5);
 	EXPECT_EQ(PrepareCalls, 1);
@@ -3034,6 +3057,12 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 	Press(ImGuiKey_F5);
 	ASSERT_TRUE(EditorHost.IsPlaying());
 	EXPECT_EQ(PrepareCalls, 5);
+	EXPECT_FALSE(Commands.Invoke(&FPlayWorldBindings::Step));
+	EXPECT_TRUE(Commands.Invoke(&FPlayWorldBindings::Pause));
+	EXPECT_TRUE(EditorHost.IsPlaySessionPaused());
+	EXPECT_TRUE(Commands.CanInvoke(&FPlayWorldBindings::Step));
+	EXPECT_TRUE(Commands.Invoke(&FPlayWorldBindings::Pause));
+	EXPECT_FALSE(EditorHost.IsPlaySessionPaused());
 	EXPECT_EQ(LastRequest.StartLocation, EPlayStartLocation::EditorCamera);
 	EXPECT_EQ(LastRequest.Destination, EPlayDestination::EmbeddedViewport);
 	EXPECT_FALSE(Commands.IsRuntimePhysicsEnabled());

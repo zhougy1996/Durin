@@ -114,11 +114,12 @@ namespace Durin::LevelEditor
 		{
 		public:
 			explicit MOutlinerRoot(std::weak_ptr<const FMonaUICommandList> Workspace)
-				: PanelCommands(std::make_shared<FMonaUICommandList>(std::move(Workspace))) {}
+				: PanelCommands(std::make_shared<FMonaUICommandList>(std::move(Workspace))),
+				  TreeCommands(std::make_shared<FMonaUICommandList>(PanelCommands)) {}
 
 			std::weak_ptr<MTreeView> Tree;
 			std::shared_ptr<FMonaUICommandList> PanelCommands;
-			FMonaUICommandList TreeCommands{PanelCommands};
+			std::shared_ptr<FMonaUICommandList> TreeCommands;
 
 			auto Button(const char* Label, const FMonaUICommand& Command) -> std::shared_ptr<MButton>
 			{
@@ -126,12 +127,10 @@ namespace Durin::LevelEditor
 			}
 
 		private:
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> override
 			{
-				if (Event.Type != EMonaInput::KeyDown) return {};
 				auto Target = Tree.lock();
-				const auto& List = Target && Target->HasFocus() ? TreeCommands : *PanelCommands;
-				return {List.ProcessCommandBindings({Event.Key, Event.Mods}, Event.bRepeat)};
+				return Target && Target->HasFocus() ? TreeCommands : PanelCommands;
 			}
 		};
 	}
@@ -225,10 +224,10 @@ namespace Durin::LevelEditor
 					if (!Self) return;
 					auto Commands = Owner.Commands.lock();
 					if (!Commands || !Self->Targets.Matches(Owner.Context)) return Self->Menu->Close();
-					if (Command == Commands->DeleteSelection) return Self->AskDelete(Owner);
-					Self->Menu->Close();
-					Commands->Outliner.TryExecuteAction(Command);
+					if (Command != Commands->DeleteSelection) Self->Menu->Close();
+					Self->Root->TreeCommands->TryExecuteAction(Command);
 				});
+				Button->SetEnabled(Root->TreeCommands->CanExecuteAction(Command));
 				Box->AddChild(Button);
 				return Button;
 			};
@@ -338,7 +337,7 @@ namespace Durin::LevelEditor
 				if (auto Self = Weak.lock()) Self->Search->SetText("");
 			}});
 			// Import only tree commands. Text editing retains its own shortcuts.
-			Root->TreeCommands.MapAction(Commands.FocusSelection, {
+			Root->TreeCommands->MapAction(Commands.FocusSelection, {
 				[Weak, &Owner] {
 					auto Self = Weak.lock();
 					auto List = Owner.Commands.lock();
@@ -354,7 +353,7 @@ namespace Durin::LevelEditor
 						&& Self->Hierarchy.FindId(Owner.Context.GetPrimarySelectedActor());
 				}});
 			for (const auto& Command : {Commands.Copy, Commands.Paste, Commands.Duplicate, Commands.DeleteSelection})
-				Root->TreeCommands.MapAction(Command, {[Weak, &Owner, Command] {
+				Root->TreeCommands->MapAction(Command, {[Weak, &Owner, Command] {
 					auto Self = Weak.lock();
 					if (!Self || !Self->Selection->Current(*Self->Tree, Owner.Context)) return;
 					auto Set = Owner.Commands.lock();
@@ -364,6 +363,14 @@ namespace Durin::LevelEditor
 					else if (const auto Id = Rows.GetSelectedFolder(); Id.IsValid())
 						Set->DeleteFolder(Owner.Context, Self->Hierarchy.GetLevelKey(), Rows, Id);
 					else Self->AskDelete(Owner);
+				}, [Weak, &Owner, Command] {
+					auto Self = Weak.lock();
+					auto Set = Owner.Commands.lock();
+					if (!Self || !Set || !Self->Selection->Current(*Self->Tree, Owner.Context)) return false;
+					if (Command != Set->DeleteSelection) return Set->Outliner.CanExecuteAction(Command);
+					return Set->CanEditLevel(Owner.Context, Owner.Context.GetLevel())
+						&& (!Owner.Context.GetSelectedActors().empty()
+							|| Self->Selection->GetRowSelection().GetSelectedFolder().IsValid());
 				}});
 			auto Toolbar = std::make_shared<MHorizontalBox>();
 			Toolbar->AddChild(std::make_shared<MLabel>("World Outliner", &FMonaStyles::Heading), FMonaBoxSize::Fill());
@@ -372,7 +379,7 @@ namespace Durin::LevelEditor
 				if (!Self || !Self->Selection->Current(*Self->Tree, Owner.Context)) return;
 				Self->StartRename(Owner.Context, FOutlinerRenameTarget::Selected(Owner.Context, Self->Selection->GetRowSelection()));
 			};
-			Root->TreeCommands.MapAction(Commands.Rename, {BeginRename});
+			Root->TreeCommands->MapAction(Commands.Rename, {BeginRename});
 			Rename = MButton::Create("Rename", BeginRename);
 			Toolbar->AddChild(Rename, {}, {.Padding = {4, 0, 0, 0}});
 			Entry->Commit = [Weak, &Owner](const std::string& Name) {
@@ -436,7 +443,7 @@ namespace Durin::LevelEditor
 					if (!Self || !Self->Selection->Current(*Self->Tree, Owner.Context)) return;
 					if (auto Set = Owner.Commands.lock()) Set->Outliner.TryExecuteAction(Command);
 				};
-				Root->TreeCommands.MapAction(Command, {Execute});
+				Root->TreeCommands->MapAction(Command, {Execute});
 				auto Button = MButton::Create(Label, [Weak, Execute] {
 					Execute();
 					if (auto Self = Weak.lock()) Self->Tree->RequestFocus();
@@ -516,7 +523,7 @@ namespace Durin::LevelEditor
 
 	FMonaWorldOutliner::~FMonaWorldOutliner() { Close(); }
 
-	auto FMonaWorldOutliner::Open() -> void
+	auto FMonaWorldOutliner::Open(std::function<bool()> Activate) -> void
 	{
 		if (auto Panel = Window.lock(); Panel && Panel->IsRetainedSurface())
 		{
@@ -525,7 +532,7 @@ namespace Durin::LevelEditor
 			return;
 		}
 		Close();
-		auto Panel = CreateMonaPanelWindow("Mona World Outliner", {480, 720});
+		auto Panel = CreateMonaPanelWindow("Mona World Outliner", {480, 720}, std::move(Activate));
 		if (!Panel || !Attach(Panel))
 		{
 			if (Panel) Panel->RequestDestroyWindow();
@@ -535,21 +542,31 @@ namespace Durin::LevelEditor
 		DURIN_INFO("Mona World Outliner opened with {} actors", Context.GetLevel() ? Context.GetLevel()->GetActors().size() : 0);
 	}
 
+	auto FMonaWorldOutliner::Content() -> std::shared_ptr<MWidget>
+	{
+		if (Body) return Body;
+		auto Set = Commands.lock();
+		if (!Set) return {};
+		View = std::make_shared<FView>();
+		Body = View->Build(*this, *Set);
+		return Body;
+	}
+
 	auto FMonaWorldOutliner::Attach(const std::shared_ptr<MWindow>& Panel) -> bool
 	{
-		auto Set = Commands.lock();
-		if (!Set || !Panel || !Panel->IsRetainedSurface() || View) return false;
-		auto Next = std::make_shared<FView>();
-		if (!Panel->SetContent(Next->Build(*this, *Set))) return false;
+		if (!Panel || !Panel->IsRetainedSurface() || View || !Content()) return false;
+		if (!Panel->SetContent(Body))
+		{
+			Close();
+			return false;
+		}
 		Window = Panel;
-		View = std::move(Next);
 		if (Panel->GetNativeWindow())
 			Mona::FMonaApplication::Get().SetSurfaceDefaultFocus(Panel, View->Tree);
 		else View->Tree->RequestFocus();
 		Panel->SetCloseRequestHandler([Weak = weak_from_this()] {
 			if (auto Owner = Weak.lock()) Owner->Close();
 		});
-		Refresh();
 		return true;
 	}
 
@@ -558,15 +575,16 @@ namespace Durin::LevelEditor
 	auto FMonaWorldOutliner::Refresh() -> void
 	{
 		if (!View) return;
-		auto Panel = Window.lock();
 		auto Set = Commands.lock();
-		if (!Panel || !Panel->IsRetainedSurface() || !Set) return Close();
+		if (!Set) return Close();
+		if (!Body->IsMounted()) return;
 		View->Refresh(Context, *Set);
 	}
 
 	auto FMonaWorldOutliner::Close() -> void
 	{
 		View.reset();
+		Body.reset();
 		auto Panel = Window.lock();
 		Window.reset();
 		if (!Panel) return;

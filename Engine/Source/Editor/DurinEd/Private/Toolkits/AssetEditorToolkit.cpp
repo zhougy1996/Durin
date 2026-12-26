@@ -1,4 +1,5 @@
 #include "Toolkits/AssetEditorToolkit.h"
+#include "Application/MonaApplication.h"
 #include "Threading/RunnableThread.h"
 #include "CoreGlobals.h"
 
@@ -15,10 +16,22 @@
 
 namespace Durin
 {
-	FAssetEditorToolkit::FAssetEditorToolkit()
-		: HistoryCommands({[this] { Undo(); }, [this] { return CanUndo(); }},
-			{[this] { Redo(); }, [this] { return CanRedo(); }})
+	FAssetEditorToolkit::FAssetEditorToolkit() = default;
+
+	auto FAssetEditorToolkit::CaptureCommandTarget() const -> FMonaUICommandList::FGuard
 	{
+		using Mona::FMonaApplication;
+		auto* Editors = GetAssetEditorSubsystem();
+		if (!Editors) return [] { return false; };
+		const auto Version = Editors->GetActivationVersion();
+		const auto Focus = FMonaApplication::IsInitialized() ? FMonaApplication::Get().GetFocusVersion() : 0;
+		return [Weak = weak_from_this(), Version, Focus, Document = ActiveAsset] {
+			auto Self = Weak.lock();
+			auto* Owner = Self ? Self->GetAssetEditorSubsystem() : nullptr;
+			return Owner && Owner->GetActivationVersion() == Version && Owner->GetActiveAssetToolkit() == Self
+				&& Self->ActiveAsset == Document && Self->IsEditorOpen()
+				&& (!FMonaApplication::IsInitialized() || FMonaApplication::Get().GetFocusVersion() == Focus);
+		};
 	}
 
 	FAssetEditorToolkit::~FAssetEditorToolkit() = default;
@@ -467,6 +480,14 @@ namespace Durin
 		bInitialized = true;
 		OwningAssetEditor.Reset(Editor);
 		AssetEditors = Args.OpenArgs.AssetEditors;
+		HistoryCommands.emplace(
+			FMonaUIAction{[this] { Undo(); }, [this] { return CanUndo(); }},
+			FMonaUIAction{[this] { Redo(); }, [this] { return CanRedo(); }},
+			FMonaUIAction{[this] { SaveCurrent(); }, [this] { return CanSaveCurrent(); }},
+			AssetEditors.Get()->GetApplicationCommands(), [Weak = weak_from_this()]() -> FMonaUICommandList::FGuard {
+				if (auto Toolkit = Weak.lock()) return Toolkit->CaptureCommandTarget();
+				return [] { return false; };
+			});
 		const auto InitialHost = AssetEditors.Get()->CreateToolkitHost(Args.OpenArgs);
 		Host = InitialHost;
 		ToolkitMode = Args.OpenArgs.ToolkitMode;

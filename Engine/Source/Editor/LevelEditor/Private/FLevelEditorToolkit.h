@@ -12,6 +12,7 @@
 #include "LevelEditorContentBrowserCallbacks.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Framework/TabManager.h"
+#include "Framework/RetainedWorkspace.h"
 #include "Lifecycle/LevelSaveDialogs.h"
 #include "Settings/EditorSettings.h"
 
@@ -41,7 +42,7 @@ namespace Durin::LevelEditor
 	struct FLevelEditorContext;
 
 	// Hosts the active level, panels, play controls, and project settings.
-	class FLevelEditorToolkit final : public FBaseAssetToolkit, public ILevelEditor
+	class FLevelEditorToolkit final : public FBaseAssetToolkit, public ILevelEditor, public IRetainedWorkspace
 	{
 	public:
 		FLevelEditorToolkit(std::shared_ptr<FLevelEditorWorkspaceSettings> InWorkspaceSettings,
@@ -144,6 +145,18 @@ namespace Durin::LevelEditor
 		auto CancelStaleRequest() -> void;
 		auto CompletePendingTransition() -> bool;
 		auto OpenMonaOutliner() -> void;
+		auto EnsureOutliner() -> FMonaWorldOutliner&;
+		auto EnsureDetails() -> FMonaDetails&;
+		auto PrepareHostChange() -> bool override;
+		auto PresentRetained(bool Enabled) -> void override;
+		auto QueryHostPresentation() const -> EScenePresentationState override;
+		auto SetPanelOpener(FOpenPanel Open) -> void override { OpenPanel = std::move(Open); }
+		auto PanelContent(const Dock::FKey& Key) -> std::shared_ptr<MWidget> override;
+		auto FocusPanel(std::string_view Panel) -> void override;
+		auto UpdatePanels() -> void override;
+		auto OpenMonaDetails() -> void;
+		auto CommandItem(const char* Label, const char* Id) const -> void;
+		auto PanelActivation() -> std::function<bool()>;
 		auto SetError(std::string Message) -> void;
 		auto BuildDefaultLayout(uint32 DockSpaceId, float DockSpaceWidth, float DockSpaceHeight) -> void;
 
@@ -169,6 +182,9 @@ namespace Durin::LevelEditor
 		std::shared_ptr<FMonaDetails> MonaDetails;
 		std::shared_ptr<FMonaWorldOutliner> MonaOutliner;
 		bool bOpenMonaOutliner = false;
+		bool bEmbeddedPlay = false;
+		bool bRetainedScene = false;
+		FOpenPanel OpenPanel;
 		FEditorTabWindow RootWindow;
 		bool bResetLayoutRequested = false;
 		FEditorSettingsPageRegistration ViewportSettingsPage;

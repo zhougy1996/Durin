@@ -10,6 +10,7 @@
 namespace Durin
 {
 	struct FMonaUICommandInfo;
+	class FMonaUICommandList;
 	class FMonaWidgetRoot;
 	class MWidget;
 	class FMonaStyleSet;
@@ -204,7 +205,7 @@ namespace Durin
 
 	using FMonaPaintList = std::vector<FMonaBox>;
 
-	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, PointerLeave, CaptureLost, FocusLost, FocusReceived, Action, DragDetected, ContextMenu };
+	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, PointerLeave, CaptureLost, FocusLost, FocusReceived, Action, DragDetected, ContextMenu, MiddleDown, MiddleUp, RightUp };
 	enum class EMonaInputSource { Direct, Keyboard, Pointer, Gamepad };
 	enum class EMonaFocusCause { Direct, Pointer, Navigation, Cancel };
 	enum class EMonaNavigation { None, Next, Previous, Left, Right, Up, Down };
@@ -253,6 +254,9 @@ namespace Durin
 			case EMonaInput::KeyDown:
 			case EMonaInput::KeyUp:
 			case EMonaInput::Character: return EMonaInputSource::Keyboard;
+			case EMonaInput::MiddleDown:
+			case EMonaInput::MiddleUp:
+			case EMonaInput::RightUp:
 			case EMonaInput::ContextMenu:
 			case EMonaInput::DragDetected:
 			case EMonaInput::Down:
@@ -349,6 +353,7 @@ namespace Durin
 		MONACORE_API auto ContainsWidget(std::shared_ptr<MWidget> Target) const -> bool;
 		// Empty when detached or absent from the current arrangement.
 		MONACORE_API auto GetArrangedGeometry() const -> FMonaGeometry;
+		auto IsMounted() const -> bool { return Root != nullptr; }
 		auto IsCollapsed() const -> bool { return bCollapsed; }
 		MONACORE_API auto SetCollapsed(bool Value) -> bool;
 
@@ -393,7 +398,6 @@ namespace Durin
 		auto GetArrangedClip() const -> FMonaRect { return GetArrangedGeometry().Clip; }
 		auto GetArrangedBounds() const -> FMonaRect { return GetArrangedGeometry().Bounds; }
 		virtual auto CanMount() const -> bool { return true; }
-		auto IsMounted() const -> bool { return Root != nullptr; }
 		MONACORE_API auto CanChange() const -> bool;
 		auto GetChildren() const -> const std::vector<std::shared_ptr<MWidget>>& { return Children; }
 		MONACORE_API auto Invalidate(EMonaDirty Reason) -> void;
@@ -406,6 +410,7 @@ namespace Durin
 		virtual auto UpdateChildrenAfterLayout() -> void {}
 		virtual auto OnPaint(FMonaPaintList&, FMonaRect, FMonaRect) const -> void {}
 		virtual auto OnInput(const FMonaInput&) -> FMonaReply { return {}; }
+		virtual auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> { return {}; }
 		virtual auto OnDragEnter(const FMonaDragDropEvent&) -> void {}
 		virtual auto OnDragLeave(const FMonaDragDropEvent&) -> void {}
 		virtual auto OnDragOver(const FMonaDragDropEvent&) -> bool { return false; }

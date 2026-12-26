@@ -14,8 +14,12 @@ struct ImVec2;
 
 namespace Durin
 {
+	class MWindow;
 	class MViewport;
+	class MLabel;
 	class FSceneViewport;
+	struct FAssetData;
+	enum class EScenePresentationState : uint8;
 	class AActor;
 	class DLevel;
 	struct FSceneViewportStatisticsSnapshot;
@@ -30,6 +34,8 @@ namespace Durin::LevelEditor
 	struct FLevelViewportCameraState;
 	struct FViewportToolbarLayout;
 	class FViewportToolbar;
+	class MLevelViewport;
+	struct FLevelEditorViewportInput;
 
 	// Owns the level viewport, camera clients, toolbar, and play embedding state.
 	class FSceneViewportPanel final : public ILevelEditorPanel
@@ -45,6 +51,11 @@ namespace Durin::LevelEditor
 
 		auto GetWindowName() const -> const char* override { return "Scene Viewport"; }
 		auto Draw(FLevelEditorContext& Context) -> void override;
+		auto RetainedContent() -> std::shared_ptr<MWidget>;
+		auto UpdateRetained(FLevelEditorContext& Context) -> void;
+		auto ChangeHost(bool Retain) -> void;
+		auto QueryHostPresentation(uint64 Generation) const -> EScenePresentationState;
+		auto FocusRetained() -> void;
 
 		auto IsViewportHovered() const -> bool { return bViewportHovered; }
 		auto IsViewportFocused() const -> bool { return bViewportFocused; }
@@ -76,17 +87,24 @@ namespace Durin::LevelEditor
 		auto FocusActor(const AActor* Actor) -> void;
 
 	private:
+		auto InvalidatePresentation() -> void;
+		auto PlaceAssets(FLevelEditorContext& Context, std::vector<FAssetData> Assets, FVector2f Size, FVector2f Position) -> void;
 		auto PreparePlayRequest(FLevelEditorContext& Context, const std::function<bool()>& FinishEdits, FPlayRequest& Request) const -> bool;
 		auto DrawCameraPreview(const ImVec2& ViewportMin, const ImVec2& ViewportMax) -> void;
 		auto UpdateCameraPreview(FLevelEditorContext& Context) -> void;
 		auto UpdateViewportSize() -> void;
 		auto UpdateViewportInput(FLevelEditorContext& Context, const FViewportToolbarLayout& ToolbarLayout) -> void;
+		auto ApplyInput(FLevelEditorContext& Context, FLevelEditorViewportInput Input,
+			bool bImmediate, bool bBlocked, FVector2f Origin) -> void;
 		auto RegisterViewportConsoleCommands() -> void;
 
 		ILevelEditor& LevelEditor;
 		TWeakObjectPtr<DEditorEngine> EditorOwner;
 		std::unique_ptr<FLevelEditorViewportClient> ViewportClient;
-		std::shared_ptr<MViewport> ViewportWidget;
+		std::shared_ptr<MLevelViewport> ViewportWidget;
+		std::shared_ptr<MWidget> Retained;
+		std::shared_ptr<MLabel> Status;
+		std::weak_ptr<MWindow> DisplayWindow;
 		std::shared_ptr<FSceneViewport> SceneViewport;
 		std::unique_ptr<FCameraPreviewViewportClient> CameraPreviewViewportClient;
 		std::shared_ptr<MViewport> CameraPreviewViewportWidget;

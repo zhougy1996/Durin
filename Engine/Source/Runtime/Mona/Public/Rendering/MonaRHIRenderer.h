@@ -48,6 +48,7 @@ namespace Durin::Mona
 		MONA_API ~FMonaRHIRenderer() override;
 
 		MONA_API auto CreateViewport(const std::shared_ptr<MWindow>& Window) -> bool override;
+		auto HasViewport(const MWindow& Window) const -> bool override { return WindowToViewportInfoMap.contains(&Window); }
 		MONA_API auto RequestResize(const std::shared_ptr<MWindow>& Window, uint32 Width, uint32 Height) -> void override;
 		MONA_API auto OnWindowDestroyed(const std::shared_ptr<MWindow>& Window) -> void override;
 

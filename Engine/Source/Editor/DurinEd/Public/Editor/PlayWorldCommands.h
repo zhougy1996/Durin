@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Application/MonaInputBindingManager.h"
+#include "Application/MonaUICommandList.h"
 #include "DurinEdAPI.h"
 
 namespace Durin
@@ -51,7 +51,14 @@ namespace Durin
 		DURINED_API auto IsRuntimePhysicsEnabled() const -> bool;
 		DURINED_API auto SetRuntimePhysicsEnabled(bool bEnabled) -> void;
 		DURINED_API auto GetBindings() const -> FPlayWorldBindings;
-		DURINED_API auto ProcessShortcuts() -> bool;
+		DURINED_API auto Bind(const std::shared_ptr<FMonaUICommandList>& Workspace,
+			std::function<bool()> CanRoute = {}) -> void;
+		DURINED_API ~FPlayWorldCommands();
+		FPlayWorldCommands(const FPlayWorldCommands&) = delete;
+		auto operator=(const FPlayWorldCommands&) -> FPlayWorldCommands& = delete;
+		using FControl = FMonaUICommand FPlayWorldBindings::*;
+		auto CanInvoke(FControl Control) const -> bool { return Actions && Actions->CanExecuteAction(Bindings.*Control); }
+		auto Invoke(FControl Control) const -> bool { return Actions && Actions->TryExecuteAction(Bindings.*Control); }
 
 	private:
 		auto Start(const FPlayWorldOptions& StartOptions) -> bool;
@@ -61,5 +68,7 @@ namespace Durin
 		FReportError ReportError;
 		FPlayWorldOptions Options;
 		FPlayWorldBindings Bindings;
+		std::shared_ptr<FMonaUICommandList> Actions;
+		std::vector<FMonaUICommand> Mapped;
 	};
 }

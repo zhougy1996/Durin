@@ -1,5 +1,6 @@
 #include "Widgets/MonaWidgetRoot.h"
 #include "MonaEventRouter.h"
+#include "Application/MonaUICommandList.h"
 
 namespace Durin
 {
@@ -653,6 +654,15 @@ namespace Durin
 			return true;
 		}
 
+		// Snapshot the initiating scope before a focused control can redirect activation.
+		std::shared_ptr<const FMonaUICommandList> Commands;
+		if (Event.Type == EMonaInput::KeyDown && !OldCapture && !Popup)
+		{
+			for (const auto& Entry : Path)
+				if ((Commands = Entry.Widget->GetCommandList())) break;
+			if (Path.empty() && Content) Commands = Content->GetCommandList();
+		}
+		const auto Current = Commands ? Commands->CaptureTarget() : FMonaUICommandList::FGuard{};
 		bDispatch = true;
 		FMonaReply Reply;
 		auto Target = FMonaEventRouter::Bubble(Path, Event, [&](MWidget& Node, const FMonaInput& Routed) {
@@ -704,6 +714,11 @@ namespace Durin
 		{
 			const auto Direction = Reply.bHandled ? Reply.Navigation : Event.GetNavigation();
 			if (Direction != EMonaNavigation::None) return Navigate(Direction, Event.Source) || Reply.bHandled;
+			if (!Reply.bHandled && Commands && !GetCapture() && !Popup)
+				return Commands->DispatchChord({Event.Key, Event.Mods}, Event.bRepeat, [this, SourceVersion, &Current] {
+					return FocusVersion == SourceVersion && !GetCapture() && !Popup && !IsDragDropping()
+						&& (!Current || Current());
+				}) != EMonaCommandResult::Absent;
 		}
 		return Reply.bHandled;
 	}

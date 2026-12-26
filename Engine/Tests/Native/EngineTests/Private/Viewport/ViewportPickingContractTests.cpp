@@ -461,6 +461,7 @@ TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsS
 	ASSERT_TRUE(DetailsRoot.SetSurface({380, 480}, 1));
 	ASSERT_TRUE(DetailsRoot.SetContent(DetailsWindow));
 	Details->Attach(DetailsWindow, *Fixture.Editor.GetTransactions());
+	Details->Refresh();
 	auto Key = [&](EKey Code) { return DetailsRoot.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	EXPECT_FALSE(Key(EKey::Tab));
 	Root.Update();

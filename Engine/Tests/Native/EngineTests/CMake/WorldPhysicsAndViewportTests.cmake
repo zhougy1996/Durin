@@ -84,6 +84,7 @@ durin_add_native_test(MonaCoreBoundaryTests
 	DOMAINS viewport
 	MODULES mona-core
 	SOURCES Private/Viewport/MonaCoreBoundaryTests.cpp Private/Viewport/MonaRetainedTests.cpp
+		Private/Viewport/DockLayoutTests.cpp
 	LIBRARIES MonaCore
 )
 

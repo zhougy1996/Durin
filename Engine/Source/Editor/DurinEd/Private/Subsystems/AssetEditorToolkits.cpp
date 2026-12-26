@@ -1,4 +1,5 @@
 #include "Subsystems/AssetEditorSubsystem.h"
+#include "Templates/GuardValue.h"
 #include "Subsystems/AssetEditorOpenSupport.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/AssetEditor.h"
@@ -20,11 +21,17 @@ namespace Durin
 	}
 	auto DAssetEditorSubsystem::ActivateAssetToolkit(FAssetEditorToolkit& Toolkit) -> bool
 	{
-		if (!OwnsToolkit(Toolkit) || Toolkit.IsClosed()) return false;
-		if (const auto Previous = GetActiveAssetToolkit(); Previous && Previous.get() != &Toolkit && !Previous->RequestDeactivate()) return false;
-		if (!OwnsToolkit(Toolkit) || Toolkit.IsClosed()) return false;
-		if (ActiveToolkit.lock().get() != &Toolkit) Toolkit.LastActivationTime = FTime::Seconds();
-		ActiveToolkit = Toolkit.shared_from_this();
+		if (!OwnsToolkit(Toolkit) || Toolkit.IsClosed() || bChangingToolkit) return false;
+		const auto Target = Toolkit.shared_from_this();
+		const auto Previous = GetActiveAssetToolkit();
+		if (Previous == Target) return true;
+		const auto Version = ActivationVersion;
+		TGuardValue Guard(bChangingToolkit, true);
+		const bool bAccepted = !Previous || Previous->RequestDeactivate();
+		if (!bAccepted || Version != ActivationVersion || !OwnsToolkit(Toolkit) || Toolkit.IsClosed()) return false;
+		Toolkit.LastActivationTime = FTime::Seconds();
+		ActiveToolkit = Target;
+		++ActivationVersion;
 		return true;
 	}
 	auto DAssetEditorSubsystem::InitializeDirectToolkit(std::shared_ptr<FAssetEditorToolkit> Toolkit,
@@ -104,7 +111,11 @@ namespace Durin
 		const FAssetEditorEvent Event{.Type = EAssetEditorEvent::Closed, .Editor = FObjectKey(Editor),
 			.Method = Toolkit.GetOpenMethod(), .InstanceId = std::string(Toolkit.GetInstanceId())};
 		NotifyEditorClosed(Instance);
-		if (ActiveToolkit.lock().get() == &Toolkit) ActiveToolkit.reset();
+		if (ActiveToolkit.lock().get() == &Toolkit)
+		{
+			ActiveToolkit.reset();
+			++ActivationVersion;
+		}
 		if (Editor) Editor->OnToolkitClosed();
 		PublishEvent(Event);
 	}

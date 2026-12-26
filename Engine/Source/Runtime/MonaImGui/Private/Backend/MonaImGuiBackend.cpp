@@ -7,12 +7,15 @@
 #include "RHI.h"
 #include "RenderingThread.h"
 #include "Profiling/Profiling.h"
+#include "Widgets/MWindow.h"
 
 namespace Durin::MonaImGui
 {
 	static auto ShouldRenderMainViewportWithImGui() -> bool
 	{
-		return true;
+		const auto Host = ImGuiMonaImpl_GetViewportWindow(ImGui::GetMainViewport());
+		const auto Native = Host ? Host->GetNativeWindow() : nullptr;
+		return Native && Native->IsVisible() && !Native->IsMinimized();
 	}
 
 	auto FMonaImGuiBackend::Initialize() -> void

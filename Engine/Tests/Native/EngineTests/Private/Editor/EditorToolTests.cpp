@@ -337,6 +337,7 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
 	FEditorEngineTestAccess::SetEditorWorld(*Editor, World);
 	const auto Receipt = SceneViewport->GetOutputReceipt();
+	Editor->SetSceneCompositionWindow(Window);
 	FMapChangeTestAccess::SetSceneGeneration(*Editor, 17);
 	Receipt->RecordProduced(17);
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
@@ -356,7 +357,21 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	FMapChangeTestAccess::SetSceneGeneration(*Editor, 0);
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	FMapChangeTestAccess::SetSceneGeneration(*Editor, 17);
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
+	Replacement->RecordSuccessfulPresentation();
 	EXPECT_EQ(EHostStartupState::Ready, Editor->QueryAutomationStartup(Error));
+	// The primary shell stays visible while the scene moves to another presenter.
+	auto Tools = std::make_shared<MWindow>();
+	auto* ToolsInfo = new Mona::FMonaViewportInfo();
+	ToolsInfo->ViewportRHI = Auxiliary;
+	Renderer.WindowToViewportInfoMap.emplace(Tools.get(), ToolsInfo);
+	Editor->SetSceneCompositionWindow(Tools);
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
+	Receipt->RecordPresented(17, Auxiliary);
+	EXPECT_EQ(EHostStartupState::Ready, Editor->QueryAutomationStartup(Error));
+	Editor->SetSceneCompositionWindow({});
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
+	Renderer.OnWindowDestroyed(Tools);
 	EXPECT_EQ(EHostStartupState::Ready, Editor->GetStartupState());
 	EXPECT_EQ(1, MainFrame.WorkspaceCalls);
 	EXPECT_TRUE(Error.empty());
