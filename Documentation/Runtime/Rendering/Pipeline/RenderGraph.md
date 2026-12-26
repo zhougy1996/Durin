@@ -4,7 +4,7 @@ Summary: Define how callers declare, parameterize and submit one frame-local ren
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-27
 
 ## Reading and Calling the Graph
 
@@ -370,8 +370,8 @@ and visits unbound wrappers whose storage exists. `EnumerateUniformBuffers`
 visits bound resource uniform paths. Explicit capture enumerates the layout
 and resolves each element against the same immutable block during compilation.
 
-`SetupPassResources` lowers each present field in declaration order and
-updates the matching entry in `FRDGPass::TextureStates` or `FRDGPass::BufferStates`.
+`SetupPassResources` lowers each present field to one or two accesses in
+declaration order. Each access updates the matching entry in `FRDGPass::TextureStates` or `FRDGPass::BufferStates`.
 The pass also holds its texture views, buffer views and resource uniform buffers.
 Each texture and buffer state counts references and tracks direct access
 separately from access through declared views. A resource's `PassStateIndex`
@@ -420,9 +420,24 @@ with its normalized use.
 `FRDGColorAttachmentBinding` and `FRDGDepthStencilAttachmentBinding` carry exact
 texture ranges, runtime load/store actions, and conservative attachment access.
 `NormalizeRDGAttachment` is the common policy for submission and native layout
-construction. Writable attachments with `Load` read and write existing contents, `Clear` and `DontCare` write
-a discarded new version, and store `DontCare` invalidates that range. Depth
-bindings with `DepthStencilRead` or `SampledDepthRead` require `Load` and `Store`, declare a read dependency, and use a read-only depth attachment layout. `SampledDepthRead` includes graphics shader reads of the same subresource. Depth bindings admit the depth aspect only; independent stencil intent is rejected.
+construction. Writable attachments with `Load` read and write existing contents.
+`Clear` and `DontCare` write a new version without reading the old contents.
+Store `DontCare` invalidates that range.
+
+Select `Depth` alone or `Depth | Stencil` on a combined format. The latter uses
+`StencilLoadAction` and `StencilStoreAction` for the stencil plane. Both default
+to `DontCare`. Depth and stencil share one access mode. Each selected plane
+tracks its own producer, discard and store policy, so a depth clear can read
+previously stored stencil. `DepthStencilRead` and `SampledDepthRead` require
+`Load` and `Store` on each selected plane, declare a read dependency and use a
+read-only attachment layout. `SampledDepthRead` also includes graphics shader
+reads of the same subresource.
+
+Set `Output[i].Resolve` to a texture and exact color range to resolve an MSAA
+source. The destination must be single-sampled and match the source format and
+selected mip extent. It produces a stored write even if the source store is
+`DontCare`. Captures append `.Resolve` or `.Stencil` to the field path for the
+additional access. Both accesses belong to one reflected attachment slot.
 Native attachments require one mip and one array layer. Neither binding carries
 a managed result state or supports shader decoration.
 
@@ -431,7 +446,8 @@ range, access and load/store actions against the submitted render target paramet
 A copy of a declared binding yields the same attachment. Empty bindings yield an
 empty view. Transitions, graph-owned raster boundaries and diagnostics resolve
 the same parameter block. `MakeRDGNativeAttachmentBinding` owns
-the texture and a range value until `BeginRenderPass` records both.
+the source and optional resolve texture with their ranges until `BeginRenderPass`
+records them. Use `GetColorLayout()` for the complete color slot.
 Binding it verifies the complete declared layout against the supplied native
 pass, including load/store, format, samples, and access. Unsupported view ranges
 and mismatched layouts fail explicitly. The render-target layout describes
@@ -453,7 +469,9 @@ Choose whether to add a raster pass during graph construction so downstream pass
 Recording retains attachment textures and copies their subresource ranges. Consecutive
 compatible passes merge within one submission only: exact attachment identities,
 ranges and accesses must agree, intermediate stores must preserve contents and
-subsequent loads must be `Load`. A texture transition for a first graphics shader read can move
+subsequent loads must be `Load` on every selected plane. A pass declaring
+a resolve keeps its own native boundary so the destination is available at
+the end of that pass. A texture transition for a first graphics shader read can move
 to the first pass of the group if no earlier group member used the affected subresources.
 Compilation fixes the first and last pass of each merged interval before emitting native
 barriers and their handoffs. The group acquires resources at its first pass and releases

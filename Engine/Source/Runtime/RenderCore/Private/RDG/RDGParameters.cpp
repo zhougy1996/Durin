@@ -371,15 +371,17 @@ namespace Durin
 		return Base;
 	}
 
-	auto FRDGParameterStruct::GetAccess(const FRDGParameterLayoutElement& Element, FLoweredParameter& Use) const -> bool
+	auto FRDGParameterStruct::GetAccess(const FRDGParameterLayoutElement& Element, FParameterAccesses& Uses) const -> bool
 	{
 		const auto& Leaf = Layout.Leaves[Element.LeafIndex];
 		const auto* Base = Leaf.GetBase(Contents, &Graph);
-		return Base && LowerParameter({Element, *Leaf.Metadata, Base + Element.Offset}, Use);
+		return Base && LowerParameter({Element, *Leaf.Metadata, Base + Element.Offset}, Uses);
 	}
 
-	auto FRDGParameterStruct::LowerParameter(const FRDGParameter& Input, FLoweredParameter& Use) const -> bool
+	auto FRDGParameterStruct::LowerParameter(const FRDGParameter& Input, FParameterAccesses& Uses) const -> bool
 	{
+		auto& [Use, Secondary] = Uses;
+		Secondary.Element = nullptr;
 		const auto GetResourceIndex = [&](const auto& Handle) {
 			return Handle && Handle->Owner == Owner ? Handle->Index : UINT32_MAX;
 		};
@@ -393,19 +395,19 @@ namespace Durin
 			return true;
 		};
 
-		auto ReadAttachment = [&](const auto& Value, ERHIAccess Access) {
-			Use.ResourceIndex = GetResourceIndex(Value.Texture);
-			Use.TextureRange = Value.Range;
-			Use.bGraphAttachment = true;
-			Use.LoadAction = Value.LoadAction;
-			if (Member.Kind == ERDGParameterMemberKind::DepthStencilAttachmentBinding
-				&& Access == ERHIAccess::ColorAttachmentReadWrite) return;
-			if (const auto Policy = NormalizeRDGAttachment(Access, Value.LoadAction, Value.StoreAction))
+		auto ReadAttachment = [&](FLoweredParameter& Out, FRDGTextureRef Texture, FRHITextureSubresourceRange Range,
+			ERHIAccess Access, ERHIRenderTargetLoadAction Load, ERHIRenderTargetStoreAction Store) {
+			Out = MakeParameterUse(Member, Element);
+			Out.ResourceIndex = GetResourceIndex(Texture);
+			Out.TextureRange = Range;
+			Out.bGraphAttachment = true;
+			Out.LoadAction = Load;
+			if (const auto Policy = NormalizeRDGAttachment(Access, Load, Store))
 			{
-				Use.Use = Policy->Use;
-				Use.Access = Policy->Access;
-				Use.bDiscard = Policy->bDiscard;
-				Use.bStore = Policy->bStore;
+				Out.Use = Policy->Use;
+				Out.Access = Policy->Access;
+				Out.bDiscard = Policy->bDiscard;
+				Out.bStore = Policy->bStore;
 			}
 		};
 		auto ReadBufferView = [&](const auto* View) {
@@ -423,14 +425,41 @@ namespace Durin
 		switch (Member.Kind)
 		{
 		case ERDGParameterMemberKind::ColorAttachmentBinding:
-			return Visit.template operator()<FRDGColorAttachmentBinding>([&](const auto& Value) {
-				ReadAttachment(Value, ERHIAccess::ColorAttachmentReadWrite);
-				Use.ColorSlot = Element.ArrayElementIndex;
-			});
+		{
+			const auto& Value = *static_cast<const FRDGColorAttachmentBinding*>(ElementData);
+			requiref(Value.Texture || !Value.Resolve.Texture, "Resolve target requires a color source");
+			if (!Value.Texture) return false;
+			constexpr auto Access = ERHIAccess::ColorAttachmentReadWrite;
+			ReadAttachment(Use, Value.Texture, Value.Range, Access, Value.LoadAction, Value.StoreAction);
+			Use.ColorSlot = Element.ArrayElementIndex;
+			if (Value.Resolve.Texture)
+			{
+				ReadAttachment(Secondary, Value.Resolve.Texture, Value.Resolve.Range, Access,
+					ERHIRenderTargetLoadAction::DontCare, ERHIRenderTargetStoreAction::Store);
+				Secondary.ColorSlot = Use.ColorSlot;
+			}
+			return true;
+		}
 		case ERDGParameterMemberKind::DepthStencilAttachmentBinding:
-			return Visit.template operator()<FRDGDepthStencilAttachmentBinding>([&](const auto& Value) {
-				ReadAttachment(Value, Value.Access);
-			});
+		{
+			const auto& Value = *static_cast<const FRDGDepthStencilAttachmentBinding*>(ElementData);
+			if (!Value.Texture) return false;
+			requiref(Value.Access != ERHIAccess::ColorAttachmentReadWrite, "required access invalid");
+			const auto Both = ERHITextureAspect::Depth | ERHITextureAspect::Stencil;
+			requiref(Value.Range.Aspects == ERHITextureAspect::Depth || Value.Range.Aspects == Both,
+				"texture range invalid: depth attachment requires the depth plane");
+			requiref(Value.Range.Aspects == Both || (Value.StencilLoadAction == ERHIRenderTargetLoadAction::DontCare
+				&& Value.StencilStoreAction == ERHIRenderTargetStoreAction::DontCare), "Stencil actions require the stencil plane");
+			auto Range = Value.Range;
+			Range.Aspects = ERHITextureAspect::Depth;
+			ReadAttachment(Use, Value.Texture, Range, Value.Access, Value.LoadAction, Value.StoreAction);
+			if (Value.Range.Aspects == Both)
+			{
+				Range.Aspects = ERHITextureAspect::Stencil;
+				ReadAttachment(Secondary, Value.Texture, Range, Value.Access, Value.StencilLoadAction, Value.StencilStoreAction);
+			}
+			return true;
+		}
 		case ERDGParameterMemberKind::TextureAccess:
 			return Visit.template operator()<FRDGTextureAccess>(
 				[&](const auto& Value) {
@@ -530,19 +559,44 @@ namespace Durin
 		Desc.Range = Attachment.Range;
 		requiref(IsTextureViewDescValid(Attachment.Texture, Desc),
 			"Graph attachment has an unrepresentable exact native view.");
-		return {Attachment.Texture, Desc.Range, MakeRDGAttachmentLayout(Attachment.Texture->GetFormat(),
-			Attachment.Access, Attachment.LoadAction, Attachment.StoreAction, Attachment.Texture->GetNumSamples()), Attachment.Access};
+		FRDGNativeAttachmentBinding Result;
+		Result.Texture = Attachment.Texture;
+		Result.Range = Desc.Range;
+		Result.Access = Attachment.Access;
+		Result.Layout = MakeRDGAttachmentLayout(Attachment.Texture->GetFormat(), Attachment.Access,
+			Attachment.LoadAction, Attachment.StoreAction, Attachment.Texture->GetNumSamples());
+		Result.Layout.StencilLoadAction = Attachment.StencilLoadAction;
+		Result.Layout.StencilStoreAction = Attachment.StencilStoreAction;
+		Result.ResolveTexture = Attachment.ResolveTexture;
+		Result.ResolveRange = Attachment.ResolveRange;
+		return Result;
+	}
+
+	auto FRDGNativeAttachmentBinding::GetColorLayout() const -> FRHIColorAttachmentLayout
+	{
+		require(Access == ERHIAccess::ColorAttachmentReadWrite);
+		FRHIColorAttachmentLayout Color;
+		Color.RenderTarget = Layout;
+		if (ResolveTexture)
+		{
+			Color.bHasResolveTarget = true;
+			Color.ResolveTarget = MakeRDGAttachmentLayout(ResolveTexture->GetFormat(), Access,
+				ERHIRenderTargetLoadAction::DontCare, ERHIRenderTargetStoreAction::Store, ResolveTexture->GetNumSamples());
+		}
+		return Color;
 	}
 
 	auto FRDGNativeAttachmentBinding::BindColor(FRHIRenderPassInfo& Pass, uint32 Index) const -> void
 	{
 		requiref(Texture && Index < Pass.RenderTargetLayout.NumColorRenderTargets
 			&& Access == ERHIAccess::ColorAttachmentReadWrite
-			&& !Pass.RenderTargetLayout.ColorAttachments[Index].bHasResolveTarget
-			&& Pass.RenderTargetLayout.ColorAttachments[Index].RenderTarget == Layout,
+			&& Pass.RenderTargetLayout.ColorAttachments[Index] == GetColorLayout(),
 			"Native color attachment does not match its declared graph layout.");
 		Pass.ColorRenderTargets[Index] = Texture.GetReference();
 		Pass.ColorRenderTargetRanges[Index] = Range;
+		Pass.ColorResolveTargets[Index] = ResolveTexture.GetReference();
+		if (ResolveTexture) Pass.ColorResolveTargetRanges[Index] = ResolveRange;
+		else Pass.ColorResolveTargetRanges[Index].reset();
 	}
 
 	auto FRDGNativeAttachmentBinding::BindDepthStencil(FRHIRenderPassInfo& Pass) const -> void
@@ -902,18 +956,33 @@ namespace Durin
 		return Parameters.GetLayout();
 	}
 
+	template<class T>
+	static void CheckDeclaredAttachment(const FRDGParameterStruct& Parameters, const T& Binding, ERDGParameterMemberKind Kind)
+	{
+		bool Declared = false;
+		Parameters.EnumerateRenderTargets([&](const FRDGParameter& Parameter) {
+			if (Parameter.Member.Kind == Kind && *static_cast<const T*>(Parameter.Data) == Binding)
+				Declared = true;
+		});
+		requiref(Declared, "Render graph pass '{}' accessed an undeclared attachment range or action.", GExecutingPass->GetPassName());
+	}
+
 	auto FRDGColorAttachmentBinding::GetAttachmentView() const -> FRDGAttachmentView
 	{
 		if (!Texture) return {};
 		require(GExecutingPass);
-		return GExecutingPass->Resources.GetDeclaredAttachment(Texture, Range, ERHIAccess::ColorAttachmentReadWrite, LoadAction, StoreAction);
+		CheckDeclaredAttachment(GExecutingPass->Parameters, *this, ERDGParameterMemberKind::ColorAttachmentBinding);
+		return {Texture->GetRHI(), Range, LoadAction, StoreAction, ERHIAccess::ColorAttachmentReadWrite,
+			Resolve.Texture ? Resolve.Texture->GetRHI() : nullptr, Resolve.Range};
 	}
 
 	auto FRDGDepthStencilAttachmentBinding::GetAttachmentView() const -> FRDGAttachmentView
 	{
 		if (!Texture) return {};
 		require(GExecutingPass);
-		return GExecutingPass->Resources.GetDeclaredAttachment(Texture, Range, Access, LoadAction, StoreAction);
+		CheckDeclaredAttachment(GExecutingPass->Parameters, *this, ERDGParameterMemberKind::DepthStencilAttachmentBinding);
+		return {.Texture = Texture->GetRHI(), .Range = Range, .LoadAction = LoadAction, .StoreAction = StoreAction,
+			.Access = Access, .StencilLoadAction = StencilLoadAction, .StencilStoreAction = StencilStoreAction};
 	}
 
 }

@@ -1,3 +1,4 @@
+#include "Backend/RHIRenderPass.h"
 #include "MetalDeviceProfile.h"
 #include "MetalShaderFormat.h"
 #include "Backend/RHIShaderBufferBinding.h"
@@ -41,6 +42,24 @@ namespace Durin
 
 	namespace
 	{
+		auto MetalLoad(ERHIRenderTargetLoadAction Action) -> MTL::LoadAction
+		{
+			switch (Action)
+			{
+			case ERHIRenderTargetLoadAction::Load: return MTL::LoadActionLoad;
+			case ERHIRenderTargetLoadAction::Clear: return MTL::LoadActionClear;
+			case ERHIRenderTargetLoadAction::DontCare: return MTL::LoadActionDontCare;
+			}
+			RHITerminateOnFailure("Metal render pass", "invalid load action");
+		}
+
+		auto MetalStore(ERHIRenderTargetStoreAction Action, bool Resolve = false) -> MTL::StoreAction
+		{
+			if (Resolve) return Action == ERHIRenderTargetStoreAction::Store
+				? MTL::StoreActionStoreAndMultisampleResolve : MTL::StoreActionMultisampleResolve;
+			return Action == ERHIRenderTargetStoreAction::Store ? MTL::StoreActionStore : MTL::StoreActionDontCare;
+		}
+
 		using FBoundBufferAllocations = std::vector<std::shared_ptr<FMetalUniformAllocation>>;
 
 		auto CancelSubmissions(FMetalSubmissionState& State, std::span<const FMetalPendingSubmission> Submissions) -> void
@@ -183,116 +202,69 @@ namespace Durin
 					Active.emplace(std::move(Submission));
 					bImplicitRenderSubmission = true;
 				}
-				requiref(Active && !RenderEncoder && Info.RenderTargetLayout.IsValid()
-					&& Info.RenderTargetLayout.NumColorRenderTargets <= MaxSimultaneousRenderTargets
-					&& (Info.RenderTargetLayout.NumColorRenderTargets > 0
-						|| Info.RenderTargetLayout.bHasDepthStencil)
-					&& bool(Info.DepthStencilRenderTarget)
-						== Info.RenderTargetLayout.bHasDepthStencil,
-					"Invalid Metal render pass attachment layout.");
-				const auto ValidateAttachment = [](FRHITexture* Target, const std::optional<FRHITextureSubresourceRange>& Selection,
-					ERHITextureViewUsage Usage) {
-					auto* Texture = dynamic_cast<FMetalTexture*>(Target);
-					require(Texture);
-					auto Desc = MakeDefaultTextureViewDesc(*Target, Usage);
-					if (Selection) Desc.Range = *Selection;
-					require(IsTextureViewDescValid(Target, Desc));
-					require(Desc.Range.FirstMip == 0);
-					return Desc.Range;
-				};
-				const auto RenderExtent = Info.RenderTargetLayout.NumColorRenderTargets > 0
-					? GetAttachmentExtent(Info.ColorRenderTargets[0], Info.ColorRenderTargetRanges[0])
-					: GetAttachmentExtent(Info.DepthStencilRenderTarget, Info.DepthStencilRange);
+				require(Active && !RenderEncoder);
+				const auto Pass = ResolveRenderPassAttachments(Info);
+				requiref(Pass, "Invalid Metal render pass: {}", Pass.error());
+				bHasStencilPlane = false;
 				auto Desc = NS::RetainPtr(MTL::RenderPassDescriptor::renderPassDescriptor());
-				for (uint32 Index = 0;
-					Index < Info.RenderTargetLayout.NumColorRenderTargets; ++Index)
+				for (const auto& View : Pass->Views())
 				{
-					FRHITexture* Target = Info.ColorRenderTargets[Index];
-					const auto& AttachmentLayout =
-						Info.RenderTargetLayout.ColorAttachments[Index];
-					const auto& Layout = AttachmentLayout.RenderTarget;
-					requiref(Target
-						&& !AttachmentLayout.bHasResolveTarget
-						&& !Info.ColorResolveTargets[Index]
-						&& Target->GetNumSamples() == 1 && Layout.NumSamples == 1
-						&& Target->GetFormat() == Layout.Format
-						&& GetMetalFormatInfo(Layout.Format).Supports(ETextureCreateFlags::RenderTargetable)
-						&& GetAttachmentExtent(Target, Info.ColorRenderTargetRanges[Index]) == RenderExtent
-						&& EnumHasAnyFlags(Target->GetFlags(),
-							ETextureCreateFlags::RenderTargetable)
-						&& Info.ColorClearValues[Index].Binding == EClearBinding::Color,
-						"Metal color attachment does not match its render pass layout.");
-					auto* Texture = static_cast<FMetalTexture*>(Target)->GetHandle();
-					auto* Attachment = Desc->colorAttachments()->object(Index);
+					auto* Target = dynamic_cast<FMetalTexture*>(View.Texture);
+					require(Target);
+					auto* Texture = Target->GetHandle();
+					Active->NativeResources.push_back(NS::RetainPtr(Texture));
+					const auto& Range = View.Range;
+					if (View.Role == ERHIAttachmentRole::DepthStencil)
+					{
+						const auto& Layout = Info.RenderTargetLayout.DepthStencilAttachment;
+						auto* Depth = Desc->depthAttachment();
+						Depth->setTexture(Texture);
+						Depth->setLevel(Range.FirstMip);
+						Depth->setSlice(Range.FirstArrayLayer);
+						Depth->setLoadAction(MetalLoad(Layout.LoadAction));
+						Depth->setStoreAction(MetalStore(Layout.StoreAction));
+						if (Layout.LoadAction == ERHIRenderTargetLoadAction::Clear)
+							Depth->setClearDepth(Info.DepthStencilClearValue.ClearValue.DSValue.Depth);
+						bHasStencilPlane = EnumHasAnyFlags(Range.Aspects, ERHITextureAspect::Stencil);
+						// A packed PSO requires both native attachments. Preserve an unselected stencil plane.
+						if (Layout.Format == EPixelFormat::D32S8)
+						{
+							auto* Stencil = Desc->stencilAttachment();
+							Stencil->setTexture(Texture);
+							Stencil->setLevel(Range.FirstMip);
+							Stencil->setSlice(Range.FirstArrayLayer);
+							Stencil->setLoadAction(bHasStencilPlane ? MetalLoad(Layout.StencilLoadAction) : MTL::LoadActionLoad);
+							Stencil->setStoreAction(bHasStencilPlane ? MetalStore(Layout.StencilStoreAction) : MTL::StoreActionStore);
+							if (Layout.StencilLoadAction == ERHIRenderTargetLoadAction::Clear)
+								Stencil->setClearStencil(Info.DepthStencilClearValue.ClearValue.DSValue.Stencil);
+						}
+						continue;
+					}
+					auto* Attachment = Desc->colorAttachments()->object(View.Index);
+					if (View.Role == ERHIAttachmentRole::Resolve)
+					{
+						Attachment->setResolveTexture(Texture);
+						Attachment->setResolveLevel(Range.FirstMip);
+						Attachment->setResolveSlice(Range.FirstArrayLayer);
+						continue;
+					}
+					const auto& Color = Info.RenderTargetLayout.ColorAttachments[View.Index];
 					Attachment->setTexture(Texture);
-					const auto Range = ValidateAttachment(Info.ColorRenderTargets[Index], Info.ColorRenderTargetRanges[Index],
-						ERHITextureViewUsage::ColorAttachment);
 					Attachment->setLevel(Range.FirstMip);
 					Attachment->setSlice(Range.FirstArrayLayer);
-					switch (Layout.LoadAction)
+					Attachment->setLoadAction(MetalLoad(Color.RenderTarget.LoadAction));
+					Attachment->setStoreAction(MetalStore(Color.RenderTarget.StoreAction, Color.bHasResolveTarget));
+					if (Color.RenderTarget.LoadAction == ERHIRenderTargetLoadAction::Clear)
 					{
-					case ERHIRenderTargetLoadAction::Clear:
-						Attachment->setLoadAction(MTL::LoadActionClear);
-						Attachment->setClearColor(MTL::ClearColor::Make(
-							Info.ColorClearValues[Index].ClearValue.Color[0],
-							Info.ColorClearValues[Index].ClearValue.Color[1],
-							Info.ColorClearValues[Index].ClearValue.Color[2],
-							Info.ColorClearValues[Index].ClearValue.Color[3]));
-						break;
-					case ERHIRenderTargetLoadAction::Load:
-						Attachment->setLoadAction(MTL::LoadActionLoad); break;
-					case ERHIRenderTargetLoadAction::DontCare:
-						Attachment->setLoadAction(MTL::LoadActionDontCare); break;
+						const auto& Clear = Info.ColorClearValues[View.Index].ClearValue.Color;
+						Attachment->setClearColor(MTL::ClearColor::Make(Clear[0], Clear[1], Clear[2], Clear[3]));
 					}
-					Attachment->setStoreAction(Layout.StoreAction
-						== ERHIRenderTargetStoreAction::Store
-						? MTL::StoreActionStore : MTL::StoreActionDontCare);
-					Active->NativeResources.push_back(NS::RetainPtr(Texture));
-				}
-				MTL::Texture* DepthTexture = nullptr;
-				if (Info.RenderTargetLayout.bHasDepthStencil)
-				{
-					FRHITexture* Depth = Info.DepthStencilRenderTarget;
-					const auto& DepthLayout = Info.RenderTargetLayout.DepthStencilAttachment;
-					requiref(Depth
-						&& (Depth->GetDimension() == ETextureDimension::Texture2D
-							|| Depth->GetDimension() == ETextureDimension::Texture2DArray)
-						&& Depth->GetFormat() == DepthLayout.Format
-						&& GetMetalFormatInfo(DepthLayout.Format).Supports(ETextureCreateFlags::DepthStencilTargetable)
-						&& Depth->GetNumSamples() == 1
-						&& DepthLayout.NumSamples == 1
-						&& GetAttachmentExtent(Depth, Info.DepthStencilRange) == RenderExtent
-						&& EnumHasAnyFlags(Depth->GetFlags(),
-							ETextureCreateFlags::DepthStencilTargetable)
-						&& Info.DepthStencilClearValue.Binding
-							== EClearBinding::DepthStencil,
-						"Metal depth attachment does not match its render pass layout.");
-					DepthTexture = static_cast<FMetalTexture*>(Depth)->GetHandle();
-					Desc->depthAttachment()->setTexture(DepthTexture);
-					const auto Range = ValidateAttachment(Info.DepthStencilRenderTarget, Info.DepthStencilRange,
-						ERHITextureViewUsage::DepthStencilAttachment);
-					Desc->depthAttachment()->setLevel(Range.FirstMip);
-					Desc->depthAttachment()->setSlice(Range.FirstArrayLayer);
-					switch (DepthLayout.LoadAction)
-					{
-					case ERHIRenderTargetLoadAction::Clear:
-						Desc->depthAttachment()->setLoadAction(MTL::LoadActionClear);
-						Desc->depthAttachment()->setClearDepth(Info.DepthStencilClearValue.ClearValue.DSValue.Depth);
-						break;
-					case ERHIRenderTargetLoadAction::Load:
-						Desc->depthAttachment()->setLoadAction(MTL::LoadActionLoad); break;
-					case ERHIRenderTargetLoadAction::DontCare:
-						Desc->depthAttachment()->setLoadAction(MTL::LoadActionDontCare); break;
-					}
-					Desc->depthAttachment()->setStoreAction(DepthLayout.StoreAction == ERHIRenderTargetStoreAction::Store
-							? MTL::StoreActionStore : MTL::StoreActionDontCare);
 				}
 				RenderEncoder = NS::RetainPtr(Active->Command->renderCommandEncoder(Desc.get()));
 				requiref(static_cast<bool>(RenderEncoder), "Metal render encoder creation failed.");
 				CurrentRenderTargetLayout = Info.RenderTargetLayout;
-				RenderWidth = RenderExtent.x;
-				RenderHeight = RenderExtent.y;
-				if (DepthTexture) Active->NativeResources.push_back(NS::RetainPtr(DepthTexture));
+				RenderWidth = Pass->Extent.x;
+				RenderHeight = Pass->Extent.y;
 			}
 			auto RHIEndRenderPass() -> void override
 			{
@@ -436,7 +408,8 @@ namespace Durin
 				const FMetalAutoreleasePool Pool;
 				auto* Pipeline = dynamic_cast<FMetalGraphicsPipelineState*>(&State);
 				requiref(RenderEncoder && Pipeline
-					&& Pipeline->MatchesRenderTargets(CurrentRenderTargetLayout),
+					&& Pipeline->MatchesRenderTargets(CurrentRenderTargetLayout)
+					&& (bHasStencilPlane || !Pipeline->UsesStencil()),
 					"Metal graphics pipeline does not match the active render pass.");
 				GraphicsPipeline = Pipeline;
 				GraphicsParameters.Reset(Pipeline->GetBindingPlan());
@@ -445,6 +418,10 @@ namespace Durin
 				RenderEncoder->setDepthStencilState(Pipeline->GetDepthStencil());
 				RenderEncoder->setBlendColor(0.0f, 0.0f, 0.0f, 0.0f);
 				const auto& Raster = Pipeline->GetRasterizer();
+				RenderEncoder->setStencilReferenceValue(Pipeline->GetStencilReference());
+				RenderEncoder->setTriangleFillMode(Raster.PolygonMode == ERHIPolygonMode::Line
+					? MTL::TriangleFillModeLines : MTL::TriangleFillModeFill);
+				RenderEncoder->setDepthClipMode(Raster.bEnableDepthClamp ? MTL::DepthClipModeClamp : MTL::DepthClipModeClip);
 				RenderEncoder->setCullMode(Raster.CullMode == ERHICullMode::None
 					? MTL::CullModeNone : Raster.CullMode == ERHICullMode::Front
 						? MTL::CullModeFront : MTL::CullModeBack);
@@ -1361,6 +1338,7 @@ namespace Durin
 			bool bFrameOpen = false;
 			NS::SharedPtr<MTL::RenderCommandEncoder> RenderEncoder;
 			FRHIRenderTargetLayout CurrentRenderTargetLayout;
+			bool bHasStencilPlane = false;
 			uint32 RenderWidth = 0;
 			uint32 RenderHeight = 0;
 			TRefCountPtr<FMetalGraphicsPipelineState> GraphicsPipeline;

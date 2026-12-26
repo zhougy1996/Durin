@@ -19,31 +19,36 @@ namespace Durin
 			const auto& Parameters = State->Passes[Index]->GetParameters();
 			Parameters.EnumerateLayout([&](const auto& Element, const auto& Leaf) {
 				const auto& Member = *Leaf.Metadata;
-				FLoweredParameter Use;
-				const bool bPresent = Parameters.GetAccess(Element, Use);
-				if (!bPresent) Use = MakeParameterUse(Member, Element);
-				const auto Range = bPresent && Use.Kind == ERDGResourceKind::Buffer
-					? Use.BufferBinding.GetRange() : FRDGBufferInterval{};
-				Result->Parameters.push_back({
-					.PassDeclarationIndex = Index,
-					.FieldPath = Element.FieldPath,
-					.Kind = Member.Kind,
-					.ResourceKind = Member.ResourceKind,
-					.bPresent = bPresent,
-					.ResourceId = bPresent ? Use.ResourceIndex : std::numeric_limits<uint32>::max(),
-					.Use = Use.Use,
-					.Access = Use.Access,
-					.TextureRange = Use.TextureRange,
-					.BufferOffset = Range.Offset,
-					.BufferSize = Range.Size,
-					.bDiscard = Use.bDiscard,
-					.bStore = Use.bStore,
-					.bPassManagedTransition = Use.bPassManagedTransition,
-					.ResultAccess = Use.ResultAccess,
-					.ShaderBindingName = Member.bShaderBinding ? Member.ShaderBindingName : "",
-					.ShaderBindingType = Member.bShaderBinding ? std::optional(Member.ShaderBindingType) : std::nullopt,
-					.LoadAction = Use.LoadAction,
-					.StoreAction = Use.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare});
+				FParameterAccesses Uses;
+				const bool bPresent = Parameters.GetAccess(Element, Uses);
+				if (!bPresent) Uses.Primary = MakeParameterUse(Member, Element);
+				const auto Capture = [&](const FLoweredParameter& Use, std::string Path) {
+					const auto Range = bPresent && Use.Kind == ERDGResourceKind::Buffer
+						? Use.BufferBinding.GetRange() : FRDGBufferInterval{};
+					Result->Parameters.push_back({
+						.PassDeclarationIndex = Index,
+						.FieldPath = std::move(Path),
+						.Kind = Member.Kind,
+						.ResourceKind = Member.ResourceKind,
+						.bPresent = bPresent,
+						.ResourceId = bPresent ? Use.ResourceIndex : std::numeric_limits<uint32>::max(),
+						.Use = Use.Use,
+						.Access = Use.Access,
+						.TextureRange = Use.TextureRange,
+						.BufferOffset = Range.Offset,
+						.BufferSize = Range.Size,
+						.bDiscard = Use.bDiscard,
+						.bStore = Use.bStore,
+						.bPassManagedTransition = Use.bPassManagedTransition,
+						.ResultAccess = Use.ResultAccess,
+						.ShaderBindingName = Member.bShaderBinding ? Member.ShaderBindingName : "",
+						.ShaderBindingType = Member.bShaderBinding ? std::optional(Member.ShaderBindingType) : std::nullopt,
+						.LoadAction = Use.LoadAction,
+						.StoreAction = Use.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare});
+				};
+				Capture(Uses.Primary, Element.FieldPath);
+				if (Uses.Secondary.Element)
+					Capture(Uses.Secondary, Element.FieldPath + (Uses.Secondary.ColorSlot == UINT32_MAX ? ".Stencil" : ".Resolve"));
 			});
 		}
 		for (uint32 Index = 0; Index < State->Compiled->Resources.size(); ++Index)

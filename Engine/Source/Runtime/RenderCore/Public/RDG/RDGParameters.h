@@ -13,6 +13,7 @@ namespace Durin
 	// Carries a graph-local texture handle and its exact runtime subresource range.
 	struct FRDGTextureParameter final
 	{
+		auto operator==(const FRDGTextureParameter&) const -> bool = default;
 		FRDGTextureRef Texture = nullptr;
 		FRHITextureSubresourceRange Range{};
 	};
@@ -90,6 +91,9 @@ namespace Durin
 		FRHITextureSubresourceRange Range{};
 		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Load;
 		ERHIRenderTargetStoreAction StoreAction = ERHIRenderTargetStoreAction::Store;
+		// A resolve is an independent stored write even when the multisample source is discarded.
+		FRDGTextureParameter Resolve{};
+		auto operator==(const FRDGColorAttachmentBinding&) const -> bool = default;
 		RENDERCORE_API auto GetAttachmentView() const -> FRDGAttachmentView;
 	};
 
@@ -100,6 +104,9 @@ namespace Durin
 		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Load;
 		ERHIRenderTargetStoreAction StoreAction = ERHIRenderTargetStoreAction::Store;
 		ERHIAccess Access = ERHIAccess::DepthStencilReadWrite;
+		ERHIRenderTargetLoadAction StencilLoadAction = ERHIRenderTargetLoadAction::DontCare;
+		ERHIRenderTargetStoreAction StencilStoreAction = ERHIRenderTargetStoreAction::DontCare;
+		auto operator==(const FRDGDepthStencilAttachmentBinding&) const -> bool = default;
 		RENDERCORE_API auto GetAttachmentView() const -> FRDGAttachmentView;
 	};
 
@@ -253,7 +260,7 @@ namespace Durin
 		const void* Data;
 	};
 
-	namespace RDGPrivate { struct FLoweredParameter; }
+	namespace RDGPrivate { struct FParameterAccesses; }
 
 	// Non-owning view of an immutable layout and one graph's parameter values.
 	class FRDGParameterStruct final
@@ -270,8 +277,8 @@ namespace Durin
 		auto HasRenderTargets() const -> bool { return !Layout.AttachmentElements.empty(); }
 
 		// Resolve against the submitted parameter block, including nested uniform paths.
-		auto LowerParameter(const FRDGParameter& Input, RDGPrivate::FLoweredParameter& Use) const -> bool;
-		auto GetAccess(const FRDGParameterLayoutElement& Element, RDGPrivate::FLoweredParameter& Use) const -> bool;
+		auto LowerParameter(const FRDGParameter& Input, RDGPrivate::FParameterAccesses& Uses) const -> bool;
+		auto GetAccess(const FRDGParameterLayoutElement& Element, RDGPrivate::FParameterAccesses& Uses) const -> bool;
 
 		template<typename F>
 		void EnumerateLayout(F&& Visit) const
@@ -734,17 +741,24 @@ namespace Durin
 		ERHIRenderTargetStoreAction StoreAction =
 			ERHIRenderTargetStoreAction::Store;
 		ERHIAccess Access = ERHIAccess::None;
+		FRHITexture* ResolveTexture = nullptr;
+		FRHITextureSubresourceRange ResolveRange{};
+		ERHIRenderTargetLoadAction StencilLoadAction = ERHIRenderTargetLoadAction::DontCare;
+		ERHIRenderTargetStoreAction StencilStoreAction = ERHIRenderTargetStoreAction::DontCare;
 
 		explicit operator bool() const { return Texture != nullptr; }
 	};
 
-	// Retain the parent until BeginRenderPass records the texture and range.
+	// Retain both parents until BeginRenderPass records the selected ranges.
 	struct FRDGNativeAttachmentBinding final
 	{
 		FTextureRHIRef Texture;
 		FRHITextureSubresourceRange Range;
 		FRHIAttachmentLayout Layout;
 		ERHIAccess Access;
+		FTextureRHIRef ResolveTexture;
+		FRHITextureSubresourceRange ResolveRange{};
+		RENDERCORE_API auto GetColorLayout() const -> FRHIColorAttachmentLayout;
 		RENDERCORE_API auto BindColor(FRHIRenderPassInfo& Pass, uint32 Index) const -> void;
 		RENDERCORE_API auto BindDepthStencil(FRHIRenderPassInfo& Pass) const -> void;
 	};

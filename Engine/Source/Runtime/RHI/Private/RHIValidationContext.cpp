@@ -1,3 +1,4 @@
+#include "Backend/RHIRenderPass.h"
 #include "Backend/RHIValidation.h"
 #include "DynamicRHI.h"
 #include "Templates/GuardValue.h"
@@ -289,39 +290,11 @@ namespace Durin
 		{
 			const auto& Layout = Info.RenderTargetLayout;
 			if (!Layout.NumColorRenderTargets && !Layout.bHasDepthStencil) return;
-			RHI_VALIDATION_CHECK(Layout.IsValid());
-			std::optional<FIntPoint> Extent;
-			std::vector<FRHIResourceRange> Used;
-			auto Add = [&](const FRHIAttachmentLayout& Attachment, FRHITexture* Texture, const std::optional<FRHITextureSubresourceRange>& Selection, ERHIAccess Access) {
-				RHI_VALIDATION_CHECKF(Texture
-					&& Texture->GetFormat() == Attachment.Format && Texture->GetNumSamples() == Attachment.NumSamples,
-					"Invalid attachment pass={}", Diagnostic.Pass.ToString());
-				const auto Size = GetAttachmentExtent(Texture, Selection);
-				RHI_VALIDATION_CHECK(!Extent || *Extent == Size);
-				Extent = Size;
-				const auto Usage = Access == ERHIAccess::ColorAttachmentReadWrite
-					? ERHITextureViewUsage::ColorAttachment : ERHITextureViewUsage::DepthStencilAttachment;
-				auto Desc = MakeDefaultTextureViewDesc(*Texture, Usage);
-				if (Selection) Desc.Range = *Selection;
-				RHI_VALIDATION_CHECK(IsTextureViewDescValid(Texture, Desc));
-				const FRHIResourceRange Range(Texture, Desc.Range);
-				for (const auto& Prior : Used)
-					RHI_VALIDATION_CHECKF(!Range.Overlaps(Prior), "Overlapping attachments pass={}", Diagnostic.Pass.ToString());
-				Used.push_back(Range);
-				AssertAccess({Texture, Desc.Range}, Access,
-					Access == ERHIAccess::DepthStencilRead ? RHIValidation::EAccessCheck::Binding : RHIValidation::EAccessCheck::Exact);
-			};
-			for (uint32 Index = 0; Index < Layout.NumColorRenderTargets; ++Index)
-			{
-				const auto& Color = Layout.ColorAttachments[Index];
-				Add(Color.RenderTarget, Info.ColorRenderTargets[Index], Info.ColorRenderTargetRanges[Index], ERHIAccess::ColorAttachmentReadWrite);
-				if (Color.bHasResolveTarget)
-					Add(Color.ResolveTarget, Info.ColorResolveTargets[Index], Info.ColorResolveTargetRanges[Index], ERHIAccess::ColorAttachmentReadWrite);
-				else RHI_VALIDATION_CHECK(!Info.ColorResolveTargets[Index] && !Info.ColorResolveTargetRanges[Index]);
-			}
-			if (Layout.bHasDepthStencil)
-				Add(Layout.DepthStencilAttachment, Info.DepthStencilRenderTarget, Info.DepthStencilRange, Layout.DepthStencilAccess);
-			else RHI_VALIDATION_CHECK(!Info.DepthStencilRenderTarget && !Info.DepthStencilRange);
+			const auto Pass = ResolveRenderPassAttachments(Info);
+			RHI_VALIDATION_CHECKF(Pass, "{} pass={}", Pass.error(), Diagnostic.Pass.ToString());
+			for (const auto& View : Pass->Views())
+				AssertAccess({View.Texture, View.Range}, View.Access, View.Access == ERHIAccess::DepthStencilRead
+					? RHIValidation::EAccessCheck::Binding : RHIValidation::EAccessCheck::Exact);
 		}
 
 		void ValidateUniform(const FRHIShader& Shader, const FRHIShaderParameterResource& Parameter) const

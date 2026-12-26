@@ -6,6 +6,16 @@
 
 namespace Durin
 {
+	// Load/store and clear values belong to the encoder. Only valid layouts can match.
+	inline auto IsGraphicsPipelineCompatibleWithPass(const FGraphicsPipelineStateKey& Key,
+		const FRHIRenderTargetLayout& Layout) -> bool
+	{
+		if (!Layout.IsValid()) return false;
+		const auto Samples = Layout.NumColorRenderTargets
+			? Layout.ColorAttachments[0].RenderTarget.NumSamples : Layout.DepthStencilAttachment.NumSamples;
+		return Key.MultisampleState.RasterSamples == Samples && Key.RenderTargets == FGraphicsPipelineRenderTargets(Layout);
+	}
+
 	class FRHIPipelineStateCache;
 	// Monotonic shared-work priority; an executing native compile is not preempted.
 	enum class EPSOPrecachePriority : uint8 { Low, Medium, High, Highest, Num, NotSet = Num };

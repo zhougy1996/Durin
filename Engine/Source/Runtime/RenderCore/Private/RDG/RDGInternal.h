@@ -149,14 +149,32 @@ namespace Durin::RDGPrivate
 	};
 	using FPassPtr = std::unique_ptr<FRDGPass, FDestroyPass>;
 
+	// One reflected slot may declare two independently tracked resource accesses.
+	struct FParameterAccesses
+	{
+		FLoweredParameter Primary;
+		FLoweredParameter Secondary;
+	};
+
+	template<class F>
+	void EnumerateAccesses(const FRDGParameterStruct& Parameters, F&& Visit)
+	{
+		Parameters.Enumerate([&](const FRDGParameter& Parameter) {
+			FParameterAccesses Uses;
+			if (!Parameters.LowerParameter(Parameter, Uses)) return;
+			Visit(Parameter, Uses.Primary, false);
+			if (Uses.Secondary.Element) Visit(Parameter, Uses.Secondary, true);
+		});
+	}
+
 	inline auto GetRasterAttachments(const FRDGPass& Pass)
 	{
 		return std::span(Pass.RasterAttachmentIndices).first(Pass.RasterAttachmentCount) | std::views::transform(
 			[&Pass](uint32 Index) {
 				const auto& Parameters = Pass.GetParameters();
-				FLoweredParameter Use;
-				require(Parameters.GetAccess(Parameters.GetLayout().Elements[Index], Use));
-				return Use;
+				FParameterAccesses Uses;
+				require(Parameters.GetAccess(Parameters.GetLayout().Elements[Index], Uses));
+				return Uses;
 			});
 	}
 

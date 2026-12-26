@@ -378,17 +378,34 @@ namespace Durin
 		auto& Layout = Info.RenderTargetLayout;
 		std::ranges::copy(Declaration.Raster->ColorClearValues, Info.ColorClearValues);
 		Info.DepthStencilClearValue = Declaration.Raster->DepthStencilClearValue;
-		for (const auto& Attachment : GetRasterAttachments(Declaration))
+		for (const auto& [Attachment, Extra] : GetRasterAttachments(Declaration))
 		{
-			const auto& Backing = Execution.Backings[Attachment.ResourceIndex];
-			const auto Binding = MakeRDGNativeAttachmentBinding({
-				.Texture = Backing.Texture.GetReference(), .Range = Attachment.TextureRange,
-				.LoadAction = Attachment.LoadAction, .StoreAction = Attachment.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare,
-				.Access = Attachment.Access});
+			const auto Store = [](const FLoweredParameter& Use) {
+				return Use.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare;
+			};
+			FRDGAttachmentView View{
+				.Texture = Execution.Backings[Attachment.ResourceIndex].Texture.GetReference(),
+				.Range = Attachment.TextureRange, .LoadAction = Attachment.LoadAction,
+				.StoreAction = Store(Attachment), .Access = Attachment.Access};
+			if (Extra.Element)
+			{
+				if (Extra.Access == ERHIAccess::ColorAttachmentReadWrite)
+				{
+					View.ResolveTexture = Execution.Backings[Extra.ResourceIndex].Texture.GetReference();
+					View.ResolveRange = Extra.TextureRange;
+				}
+				else
+				{
+					View.Range.Aspects |= ERHITextureAspect::Stencil;
+					View.StencilLoadAction = Extra.LoadAction;
+					View.StencilStoreAction = Store(Extra);
+				}
+			}
+			const auto Binding = MakeRDGNativeAttachmentBinding(View);
 			if (Attachment.Access == ERHIAccess::ColorAttachmentReadWrite)
 			{
 				Layout.NumColorRenderTargets = Attachment.ColorSlot + 1;
-				Layout.ColorAttachments[Attachment.ColorSlot].RenderTarget = Binding.Layout;
+				Layout.ColorAttachments[Attachment.ColorSlot] = Binding.GetColorLayout();
 				Binding.BindColor(Info, Attachment.ColorSlot);
 			}
 			else
@@ -866,8 +883,9 @@ namespace Durin
 		bool bDeclared = false;
 		const auto& Parameters = Pass.GetParameters();
 		Parameters.EnumerateBuffers([&](const FRDGParameter& Parameter) {
-			FLoweredParameter Use;
-			if (!Parameters.LowerParameter(Parameter, Use)) return;
+			FParameterAccesses Uses;
+			if (!Parameters.LowerParameter(Parameter, Uses)) return;
+			const auto& Use = Uses.Primary;
 			const auto Range = Use.BufferBinding.GetRange();
 			bDeclared |= Use.ResourceIndex == Source.Binding.GetBuffer()->Index && Use.Access == ERHIAccess::TransferRead
 				&& Use.Use == ERDGUse::Read && SourceRange.Offset >= Range.Offset && SourceRange.Size <= Range.Size
@@ -920,25 +938,6 @@ namespace Durin
 		for (const auto* Uniform : Graph.Compiled->RuntimePasses[PassIndex].Declaration.UniformBuffers)
 			if (Uniform->Parameters == Data) return Uniform->Native.GetReference();
 		return nullptr;
-	}
-
-	auto FRDGPassResources::GetDeclaredAttachment(FRDGTextureRef Texture, const FRHITextureSubresourceRange& Range,
-		ERHIAccess Access, ERHIRenderTargetLoadAction Load, ERHIRenderTargetStoreAction Store) const -> FRDGAttachmentView
-	{
-		const auto& Pass = Graph.Compiled->RuntimePasses[PassIndex].Declaration;
-		require(Texture->Owner == Graph.Owner);
-		const auto& Parameters = Pass.GetParameters();
-		bool bDeclared = false;
-		Parameters.EnumerateRenderTargets([&](const FRDGParameter& Parameter) {
-			FLoweredParameter Use;
-			if (Parameters.LowerParameter(Parameter, Use))
-				bDeclared |= Use.bGraphAttachment && Use.ResourceIndex == Texture->Index && Use.TextureRange == Range
-					&& Use.Access == Access && Use.LoadAction == Load && Use.bStore == (Store == ERHIRenderTargetStoreAction::Store);
-		});
-		requiref(bDeclared, "Render graph pass '{}' accessed an undeclared attachment range or action.", Pass.Name);
-		const auto& Backing = Graph.Execution.Backings[Texture->Index];
-		require(Backing.Texture);
-		return {Backing.Texture.GetReference(), Range, Load, Store, Access};
 	}
 
 	auto FRDGPassResources::GetTextureViewCache(FRDGTextureRef Handle) const -> FRHITextureViewCache&

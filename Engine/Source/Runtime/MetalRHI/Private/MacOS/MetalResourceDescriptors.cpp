@@ -127,8 +127,7 @@ namespace Durin
 		-> NS::SharedPtr<MTL::Texture>
 	{
 		const FMetalAutoreleasePool Pool;
-		if (!Source || Desc.Range.Aspects == ERHITextureAspect::Stencil
-			|| Source->pixelFormat() != ToMetalPixelFormat(Desc.Format)) return {};
+		if (!Source || Source->pixelFormat() != ToMetalPixelFormat(Desc.Format)) return {};
 		// Shared view validation has already qualified access, dimensions and subresources.
 		MTL::TextureType Type;
 		switch (Desc.Dimension)
@@ -141,7 +140,10 @@ namespace Durin
 		default: return {};
 		}
 		// Metal view slices and resolved RHI layers both count individual cube faces.
-		return NS::TransferPtr(Source->newTextureView(Source->pixelFormat(), Type,
+		if (Source->sampleCount() > 1) Type = MTL::TextureType2DMultisample;
+		const auto Format = Desc.Range.Aspects == ERHITextureAspect::Stencil
+			? MTL::PixelFormatX32_Stencil8 : Source->pixelFormat();
+		return NS::TransferPtr(Source->newTextureView(Format, Type,
 			NS::Range::Make(Desc.Range.FirstMip, Desc.Range.NumMips),
 			NS::Range::Make(Desc.Range.FirstArrayLayer, Desc.Range.NumArrayLayers)));
 	}

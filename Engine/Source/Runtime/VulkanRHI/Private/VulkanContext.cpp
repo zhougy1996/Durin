@@ -1,3 +1,4 @@
+#include "Backend/RHIRenderPass.h"
 #include "VulkanContext.h"
 
 #include "Backend/RHIValidation.h"
@@ -76,63 +77,6 @@ namespace Durin::VulkanRHI
 			PrepareImageBarriers(Batch.Infos,
 				[&](const FVulkanImageBarrier& Input) { Result.Images.push_back(Input.EncodeSync2()); });
 			return Result;
-		}
-	}
-	namespace
-	{
-		auto ValidateAttachment(FVulkanCommandListContext& Context, const FRHIAttachmentLayout& Layout, FRHITexture* Texture, const std::optional<FRHITextureSubresourceRange>& Selection, FIntPoint Extent, const char* Label,
-			ERHIAccess Expected = ERHIAccess::ColorAttachmentReadWrite) -> void
-		{
-			checkf(Texture != nullptr, "{} attachment texture is null.", Label);
-			checkf(Texture->GetFormat() == Layout.Format, "{} attachment format does not match the render target layout.", Label);
-			checkf(Texture->GetNumSamples() == Layout.NumSamples, "{} attachment sample count does not match the render target layout.", Label);
-			checkf(GetAttachmentExtent(Texture, Selection) == Extent, "{} attachment extent does not match the render pass extent.", Label);
-			const auto Usage = Expected == ERHIAccess::ColorAttachmentReadWrite
-				? ERHITextureViewUsage::ColorAttachment : ERHITextureViewUsage::DepthStencilAttachment;
-			auto Desc = MakeDefaultTextureViewDesc(*Texture, Usage);
-			if (Selection) Desc.Range = *Selection;
-			check(IsTextureViewDescValid(Texture, Desc));
-			Context.UseTextureRange(static_cast<FVulkanTexture*>(Texture), Desc.Range);
-		}
-
-		auto ValidateRenderPassInfo(FVulkanCommandListContext& Context, const FRHIRenderPassInfo& Info) -> void
-		{
-			const auto& Layout = Info.RenderTargetLayout;
-			checkf(Layout.IsValid(), "Render target layout is invalid.");
-			checkf(Layout.NumColorRenderTargets <= MaxSimultaneousRenderTargets, "Render pass color attachment count exceeds the RHI limit.");
-			checkf(Layout.NumColorRenderTargets > 0 || Layout.bHasDepthStencil, "Render pass must contain at least one attachment.");
-			const auto Extent = Layout.NumColorRenderTargets > 0
-				? GetAttachmentExtent(Info.ColorRenderTargets[0], Info.ColorRenderTargetRanges[0])
-				: GetAttachmentExtent(Info.DepthStencilRenderTarget, Info.DepthStencilRange);
-			uint8 RasterSamples = 0;
-			for (uint32 Index = 0; Index < Layout.NumColorRenderTargets; ++Index)
-			{
-				const auto& Color = Layout.ColorAttachments[Index];
-				ValidateAttachment(Context, Color.RenderTarget, Info.ColorRenderTargets[Index], Info.ColorRenderTargetRanges[Index], Extent, "Color");
-				RasterSamples = RasterSamples == 0 ? Color.RenderTarget.NumSamples : RasterSamples;
-				checkf(RasterSamples == Color.RenderTarget.NumSamples, "All primary render attachments must use the same sample count.");
-				if (Color.bHasResolveTarget)
-				{
-					ValidateAttachment(Context, Color.ResolveTarget, Info.ColorResolveTargets[Index], Info.ColorResolveTargetRanges[Index], Extent, "Resolve");
-					checkf(Color.RenderTarget.NumSamples > 1, "Resolve attachments require a multisampled color attachment.");
-					checkf(Color.ResolveTarget.NumSamples == 1, "Resolve attachments must be single-sampled.");
-					checkf(Color.ResolveTarget.Format == Color.RenderTarget.Format, "Resolve and color attachment formats must match.");
-				}
-				else
-				{
-					checkf(Info.ColorResolveTargets[Index] == nullptr, "A resolve texture was bound without a resolve attachment layout.");
-				}
-			}
-			if (Layout.bHasDepthStencil)
-			{
-				ValidateAttachment(Context, Layout.DepthStencilAttachment, Info.DepthStencilRenderTarget, Info.DepthStencilRange, Extent, "Depth/stencil", Layout.DepthStencilAccess);
-				RasterSamples = RasterSamples == 0 ? Layout.DepthStencilAttachment.NumSamples : RasterSamples;
-				checkf(RasterSamples == Layout.DepthStencilAttachment.NumSamples, "Depth and color attachments must use the same sample count.");
-			}
-			else
-			{
-				checkf(Info.DepthStencilRenderTarget == nullptr, "A depth/stencil texture was bound without a depth/stencil layout.");
-			}
 		}
 	}
 	struct FVulkanParallelRenderPassState final : FRHIParallelRenderPassState
@@ -477,7 +421,10 @@ namespace Durin::VulkanRHI
 		FVulkanParallelRenderPassState* Parallel) -> void
 	{
 		CheckRecordingThread();
-		ValidateRenderPassInfo(*this, RenderPassInfo);
+		const auto Attachments = ResolveRenderPassAttachments(RenderPassInfo);
+		requiref(Attachments, "Invalid Vulkan render pass: {}", Attachments.error());
+		for (const auto& View : Attachments->Views())
+			UseTextureRange(static_cast<FVulkanTexture*>(View.Texture), View.Range);
 		// Pass names are deliberately excluded from render-pass identity and only annotate GPU work.
 		FVulkanRenderPassManager& RenderPassManager = Device.GetRenderPassManager();
 		FVulkanRenderPass* RenderPass = RenderPassManager.GetOrCreateRenderPass(RenderPassInfo.RenderTargetLayout);

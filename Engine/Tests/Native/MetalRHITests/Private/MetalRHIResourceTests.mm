@@ -532,16 +532,12 @@ TEST(FMetalRHIViewTests, RejectsUnsupportedShaderViews)
 		Unsupported(FRHITextureCreateDesc::Create2DArray("Storage layers")
 			.SetExtent(8).SetArraySize(4).SetFormat(EPixelFormat::RG8_UNORM)
 			.SetFlags(ETextureCreateFlags::Storage));
-		for (const auto Format : {EPixelFormat::D24S8, EPixelFormat::D32S8})
-		{
-			SCOPED_TRACE(static_cast<uint32>(Format));
-			Unsupported(FRHITextureCreateDesc::Create2D("Stencil", 8, 8, Format)
-				.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
-		}
+		Unsupported(FRHITextureCreateDesc::Create2D("Stencil", 8, 8, EPixelFormat::D24S8)
+			.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
 		for (const auto Samples : {2u, 4u})
 		{
 			SCOPED_TRACE(Samples);
-			Unsupported(FRHITextureCreateDesc::Create2D("MSAA", 8, 8, EPixelFormat::RGBA8_UNORM)
+			Unsupported(FRHITextureCreateDesc::Create2D("MSAA", 8, 8, EPixelFormat::RG32_UINT)
 				.SetNumSamples(Samples).SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::RenderTargetable));
 		}
 	});
@@ -1162,7 +1158,7 @@ TEST(FMetalRHITextureTests, RecordedBufferTextureRoundTripCompletesOnGPU)
 					| Durin::ETextureCreateFlags::CPUReadback);
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIIsTextureSupported(TextureDesc));
 				auto UnsupportedDesc = TextureDesc;
-				UnsupportedDesc.AddFlags(Durin::ETextureCreateFlags::ResolveTargetable);
+				UnsupportedDesc.AddFlags(Durin::ETextureCreateFlags::DepthStencilTargetable);
 				EXPECT_FALSE(Durin::GDynamicRHI->RHIIsTextureSupported(UnsupportedDesc));
 				EXPECT_DEATH((void)Durin::GDynamicRHI->RHICreateTexture(Commands, UnsupportedDesc), "RHI terminal failure");
 				auto FirstTextureResult = Durin::GDynamicRHI->RHICreateTexture(Commands, TextureDesc);
@@ -2313,8 +2309,11 @@ TEST(FMetalRHITextureTests, PublishedLimitsAndExactTextureAdmissionAgree)
 		EXPECT_EQ(Caps->MaxTextureDimensionCube, 16384u);
 		EXPECT_EQ(Caps->MaxTextureDimension3D, 2048u);
 		EXPECT_EQ(Caps->MaxTextureArrayLayers, 2048u);
-		EXPECT_EQ(Caps->ColorSampleCounts, ERHISampleCountFlags::Samples1);
-		EXPECT_EQ(Caps->DepthSampleCounts, ERHISampleCountFlags::Samples1);
+		EXPECT_TRUE(EnumHasAllFlags(Caps->ColorSampleCounts, ERHISampleCountFlags::Samples1));
+		EXPECT_EQ(Caps->DepthSampleCounts, Caps->ColorSampleCounts);
+		EXPECT_TRUE(Caps->bSupportsNonSolidFill);
+		EXPECT_TRUE(Caps->bSupportsDepthClamp);
+		EXPECT_FALSE(Caps->bSupportsWideLines);
 		auto Layers = FRHITextureCreateDesc::Create2DArray("Shadow layers").SetExtent(8)
 			.SetFormat(EPixelFormat::D32).SetFlags(Usage::DepthStencilTargetable | Usage::ShaderResource);
 		auto Volume = FRHITextureCreateDesc::Create3D("Cloud volume").SetExtent(8)

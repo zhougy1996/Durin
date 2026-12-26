@@ -2047,6 +2047,133 @@ namespace Durin
 		}
 	}
 
+	TEST_F(FRDGTests, ResolveProducesOnlySelectedDestinationAfterSourceDiscard)
+	{
+		for (uint32 Case = 0; Case < 3; ++Case)
+		{
+			SCOPED_TRACE(Case);
+			FRDGBuilder Graph;
+			Graph.Configure({.bEnablePassCulling = true});
+			Graph.BeginCapture();
+			const auto MS = CreateTestTexture(Graph, "MS", MakeRefCount<FRHITexture>(
+				FRHITextureCreateDesc::Create2D("MS", 32, 32, EPixelFormat::RGBA8_UNORM)
+					.SetNumSamples(4).SetFlags(ETextureCreateFlags::RenderTargetable)));
+			const auto Target = CreateTestTexture(Graph, "Target", MakeGraphTexture("Target", 2));
+			const FRHITextureSubresourceRange Selected{ERHITextureAspect::Color, 1, 1, 0, 1};
+			auto First = Graph.AllocParameters<FRenderTargetBindingSlots>();
+			First->Output[0] = {MS, WholeColor(), ERHIRenderTargetLoadAction::Clear,
+				ERHIRenderTargetStoreAction::DontCare, {Target, Selected}};
+			Graph.AddRasterPass("Resolve", First, [](FRHICommandListImmediate&) {});
+			auto Next = Graph.AllocParameters<FRenderTargetBindingSlots>();
+			Next->Output[0] = {Case == 1 ? MS : Target, Case == 0 ? Selected : WholeColor()};
+			Graph.MarkPassRoot(Graph.AddRasterPass("Load", Next, [](FRHICommandListImmediate&) {}), "result");
+			const auto Result = FRDGBuilderTestAccessor::Compile(Graph);
+			if (Case != 0)
+			{
+				ASSERT_FALSE(Result.has_value());
+				EXPECT_TRUE(Result.error().contains("resource producer missing"));
+				continue;
+			}
+			ASSERT_TRUE(Result.has_value()) << Result.error();
+			ASSERT_EQ(Graph.GetPasses().size(), 2u);
+			EXPECT_TRUE(Graph.Capture().Passes[1].bRasterBegin);
+			EXPECT_EQ(std::ranges::count_if(Graph.Capture().Parameters, [&](const auto& Use) {
+				return Use.FieldPath.ends_with(".Resolve") && Use.TextureRange == Selected
+					&& Use.Use == ERDGUse::Write && Use.bDiscard && Use.bStore;
+			}), 1);
+		}
+	}
+
+	TEST_F(FRDGTests, ResolveRetainsNativeBoundaryAndExactDestination)
+	{
+		FRDGBuilder Graph;
+		auto MS = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("MS", 32, 32, EPixelFormat::RGBA8_UNORM)
+			.SetNumSamples(4).SetFlags(ETextureCreateFlags::RenderTargetable));
+		auto Output = MakeGraphTexture("Output", 2);
+		const auto Source = Graph.RegisterExternalTexture(MS, "MS", ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite);
+		const auto Target = Graph.RegisterExternalTexture(Output, "Output", ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
+		const FRHITextureSubresourceRange Selected{ERHITextureAspect::Color, 1, 1, 0, 1};
+		auto First = Graph.AllocParameters<FRenderTargetBindingSlots>();
+		First->Output[0] = {Source, WholeColor(), ERHIRenderTargetLoadAction::Clear,
+			ERHIRenderTargetStoreAction::Store, {Target, Selected}};
+		Graph.AddRasterPass("Resolve", First, [&](FRHICommandListImmediate&, const FRenderTargetBindingSlots& Values) {
+			auto Copy = Values.Output[0];
+			const auto Native = MakeRDGNativeAttachmentBinding(Copy.GetAttachmentView());
+			FRHIRenderPassInfo Pass;
+			Pass.RenderTargetLayout.NumColorRenderTargets = 1;
+			Pass.RenderTargetLayout.ColorAttachments[0] = Native.GetColorLayout();
+			Native.BindColor(Pass, 0);
+			EXPECT_EQ(Pass.ColorResolveTargets[0], Output.GetReference());
+			EXPECT_EQ(Pass.ColorResolveTargetRanges[0], Selected);
+			Copy.Resolve.Range.FirstMip = 0;
+			EXPECT_DEATH(Copy.GetAttachmentView(), "undeclared attachment");
+		});
+		auto Next = Graph.AllocParameters<FRenderTargetBindingSlots>();
+		Next->Output[0] = {Source, WholeColor(), ERHIRenderTargetLoadAction::Load};
+		Graph.AddRasterPass("ContinueMS", Next, [](FRHICommandListImmediate&) {});
+		Graph.Execute(GetCommandList());
+		ASSERT_EQ(Graph.GetPasses().size(), 2u);
+		EXPECT_TRUE(Graph.GetPasses()[0].bRasterEnd);
+		EXPECT_TRUE(Graph.GetPasses()[1].bRasterBegin);
+	}
+
+	TEST_F(FRDGTests, ResolveRejectsInvalidPairsBeforeCulling)
+	{
+		for (uint32 Case = 0; Case < 5; ++Case)
+		{
+			SCOPED_TRACE(Case);
+			FRDGBuilder Graph;
+			Graph.Configure({.bEnablePassCulling = true});
+			auto Params = Graph.AllocParameters<FRenderTargetBindingSlots>();
+			auto& Color = Params->Output[0];
+			if (Case != 0)
+				Color = {CreateTestTexture(Graph, "MS", MakeRefCount<FRHITexture>(
+					FRHITextureCreateDesc::Create2D("MS", 64, 64, EPixelFormat::RGBA8_UNORM)
+						.SetNumSamples(Case == 1 ? 1 : 4).SetFlags(ETextureCreateFlags::RenderTargetable))),
+					WholeColor(), ERHIRenderTargetLoadAction::Clear};
+			Color.Resolve = {CreateTestTexture(Graph, "Target", MakeRefCount<FRHITexture>(
+				FRHITextureCreateDesc::Create2D("Target", Case == 2 ? 32 : 64, 64,
+					Case == 3 ? EPixelFormat::R32_FLOAT : EPixelFormat::RGBA8_UNORM)
+					.SetNumSamples(Case == 4 ? 4 : 1).SetFlags(ETextureCreateFlags::RenderTargetable))), WholeColor()};
+			EXPECT_DEATH(Graph.AddRasterPass("Dead", Params, [](FRHICommandListImmediate&) {}),
+				Case == 0 ? "requires a color source" : "invalid color resolve target");
+		}
+	}
+
+	TEST_F(FRDGTests, StencilLoadRetainsOnlyStoredStencilAcrossDepthClear)
+	{
+		using Load = ERHIRenderTargetLoadAction;
+		using Store = ERHIRenderTargetStoreAction;
+		for (auto StencilStore : {Store::Store, Store::DontCare})
+		{
+			FRDGBuilder Graph;
+			Graph.Configure({.bEnablePassCulling = true});
+			const auto Planes = CreateTestTexture(Graph, "Planes", MakeRefCount<FRHITexture>(
+				FRHITextureCreateDesc::Create2D("Planes", 64, 64, EPixelFormat::D32S8)
+					.SetFlags(ETextureCreateFlags::DepthStencilTargetable)));
+			const FRHITextureSubresourceRange Both{ERHITextureAspect::Depth | ERHITextureAspect::Stencil, 0, 1, 0, 1};
+			auto First = Graph.AllocParameters<FRenderTargetBindingSlots>();
+			First->DepthStencil = {Planes, Both, Load::Clear, Store::DontCare,
+				ERHIAccess::DepthStencilReadWrite, Load::Clear, StencilStore};
+			Graph.AddRasterPass("Stencil", First, [](FRHICommandListImmediate&) {});
+			auto Next = Graph.AllocParameters<FRenderTargetBindingSlots>();
+			Next->DepthStencil = {Planes, Both, Load::Clear, Store::Store,
+				ERHIAccess::DepthStencilReadWrite, Load::Load, Store::DontCare};
+			Graph.MarkPassRoot(Graph.AddRasterPass("Depth", Next, [](FRHICommandListImmediate&) {}), "result");
+			const auto Result = FRDGBuilderTestAccessor::Compile(Graph);
+			if (StencilStore == Store::Store)
+			{
+				ASSERT_TRUE(Result.has_value()) << Result.error();
+				EXPECT_EQ(Graph.GetPasses().size(), 2u);
+			}
+			else
+			{
+				ASSERT_FALSE(Result.has_value());
+				EXPECT_TRUE(Result.error().contains("resource producer missing"));
+			}
+		}
+	}
+
 	TEST_F(FRDGTests, RuntimeAttachmentRejectsUnrepresentableRangesAndPoliciesBeforeCulling)
 	{
 		for (uint32 Case = 0; Case < 4; ++Case)
@@ -2067,7 +2194,7 @@ namespace Durin
 			ERHIRenderTargetLoadAction::Load, ERHIRenderTargetStoreAction::Store));
 	}
 
-	TEST_F(FRDGTests, RuntimeDepthAttachmentPreservesConservativeAccessAndRejectsStencilIntent)
+	TEST_F(FRDGTests, RuntimeDepthAttachmentPreservesDepthAndCombinedRanges)
 	{
 		for (const auto Aspect : {ERHITextureAspect::Depth, ERHITextureAspect::Stencil,
 			ERHITextureAspect::Depth | ERHITextureAspect::Stencil})
@@ -2090,14 +2217,14 @@ namespace Durin
 						Pass.RenderTargetLayout.bHasDepthStencil = true;
 						Pass.RenderTargetLayout.DepthStencilAttachment = Native.Layout;
 						Native.BindDepthStencil(Pass);
-						EXPECT_EQ(Pass.DepthStencilRange->Aspects, ERHITextureAspect::Depth);
+						EXPECT_EQ(Pass.DepthStencilRange->Aspects, Values.DepthStencil.Range.Aspects);
 						auto Copy = Values.DepthStencil;
 						EXPECT_EQ(Copy.GetAttachmentView().Texture, Attachment.Texture);
 						Copy.LoadAction = ERHIRenderTargetLoadAction::Clear;
 						EXPECT_DEATH(Copy.GetAttachmentView(), "undeclared attachment");
 					});
 			};
-			if (Aspect != ERHITextureAspect::Depth)
+			if (Aspect == ERHITextureAspect::Stencil)
 			{
 				EXPECT_DEATH(Add(), "texture range");
 				continue;

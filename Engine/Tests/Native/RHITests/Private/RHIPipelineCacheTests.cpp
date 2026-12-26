@@ -1,4 +1,5 @@
 #include "../../TestShaderCode.h"
+#include "RHIPipelineCreation.h"
 #include "TestComputePipeline.h"
 #include "Templates/GuardValue.h"
 #include "RHICommandListTestSupport.h"
@@ -706,6 +707,61 @@ namespace Durin::RHICommandListTest
 		RHIExit();
 		GetRHIReleaseResourcesDelegate().Remove(Handle);
 		EXPECT_TRUE(ShutdownObserved);
+	}
+
+	TEST_F(FRHIPipelineCacheTests, LoadAndClearReusePipelineButFormatChangesDoNot)
+	{
+		FScopedPipelineCacheRHI RHI;
+		FTestGraphicsPipeline Draw;
+		auto& Color = Draw.Initializer.RenderTargetLayout.ColorAttachments[0].RenderTarget;
+		Color.Format = EPixelFormat::RGBA8_UNORM;
+		Color.LoadAction = ERHIRenderTargetLoadAction::Clear;
+		auto Clear = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Draw.Initializer);
+		Color.LoadAction = ERHIRenderTargetLoadAction::Load;
+		auto Load = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Draw.Initializer);
+		Color.Format = EPixelFormat::BGRA8_UNORM;
+		auto Changed = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Draw.Initializer);
+		ASSERT_TRUE(Clear && Load && Changed);
+		ASSERT_EQ(Clear->Wait(), ERHIPipelineState::Ready);
+		ASSERT_EQ(Load->Wait(), ERHIPipelineState::Ready);
+		ASSERT_EQ(Changed->Wait(), ERHIPipelineState::Ready);
+		EXPECT_EQ(Clear->GetRHIPipeline(), Load->GetRHIPipeline());
+		EXPECT_NE(Clear->GetRHIPipeline(), Changed->GetRHIPipeline());
+		EXPECT_EQ(RHI.GraphicsCreations, 2u);
+	}
+
+	TEST(FRHICommandListTests, PassCompatibilitySeparatesPipelineIdentityFromAttachmentActions)
+	{
+		FRHIRenderTargetLayout Layout;
+		Layout.NumColorRenderTargets = 1;
+		auto& Color = Layout.ColorAttachments[0];
+		Color.RenderTarget.Format = Color.ResolveTarget.Format = EPixelFormat::RGBA8_UNORM;
+		Color.RenderTarget.NumSamples = 4;
+		Color.bHasResolveTarget = true;
+		Layout.bHasDepthStencil = true;
+		Layout.DepthStencilAttachment.Format = EPixelFormat::D32S8;
+		Layout.DepthStencilAttachment.NumSamples = 4;
+		FGraphicsPipelineStateKey Key;
+		Key.RenderTargets = FGraphicsPipelineRenderTargets(Layout);
+		Key.MultisampleState.RasterSamples = 4;
+		EXPECT_TRUE(IsGraphicsPipelineCompatibleWithPass(Key, Layout));
+		Color.RenderTarget.LoadAction = Layout.DepthStencilAttachment.LoadAction = ERHIRenderTargetLoadAction::Load;
+		Color.RenderTarget.StoreAction = ERHIRenderTargetStoreAction::DontCare;
+		EXPECT_TRUE(IsGraphicsPipelineCompatibleWithPass(Key, Layout));
+		auto Changed = Layout;
+		Changed.DepthStencilAccess = ERHIAccess::DepthStencilRead;
+		EXPECT_FALSE(IsGraphicsPipelineCompatibleWithPass(Key, Changed));
+		Changed = Layout;
+		Changed.ColorAttachments[0].bHasResolveTarget = false;
+		EXPECT_FALSE(IsGraphicsPipelineCompatibleWithPass(Key, Changed));
+		Changed = Layout;
+		Changed.DepthStencilAttachment.Format = EPixelFormat::D32;
+		EXPECT_FALSE(IsGraphicsPipelineCompatibleWithPass(Key, Changed));
+		Changed = Layout;
+		Changed.ColorAttachments[0].ResolveTarget.Format = EPixelFormat::RGBA16_FLOAT;
+		EXPECT_FALSE(IsGraphicsPipelineCompatibleWithPass(Key, Changed));
+		Color.RenderTarget.NumSamples = Layout.DepthStencilAttachment.NumSamples = 2;
+		EXPECT_FALSE(IsGraphicsPipelineCompatibleWithPass(Key, Layout));
 	}
 
 	TEST(FRHICommandListTests, GraphicsInitializersCompareImmutableFixedStateIdentities)

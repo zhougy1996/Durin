@@ -58,7 +58,7 @@ has its own rejection rules.
 shape, axis and physical layer limits for both backends. Metal publishes 2D,
 2D array, 3D, cube and cube array on its Apple family 9 baseline. The limits
 are 16384 for 2D and cube edges, 2048 per volume axis, 2048 physical layers
-and one sample. Each cube consumes six layers. Only the native Metal plan
+and one sample by default. Each cube consumes six layers. Only the native Metal plan
 converts faces to cubes for the array length.
 
 A shape bit means some descriptions are supported. For example, Metal cube
@@ -69,6 +69,17 @@ plan for queries and creation. Queries never allocate a texture. Rendering
 to a sampled R32 float texture with explicit loads does not require float
 filtering. Sky lighting separately checks filtering and cube storage.
 Pipeline creation checks blend support independently of color attachment use.
+
+On Metal, 2× and 4× require a successful device sample-count query.
+Multisample sources must be 2D attachments with one mip. RGBA8_UNORM and
+RGBA16_FLOAT support color resolve. D32 and D32S8 support multisample
+depth testing. Depth resolve is unavailable. Query each texture separately
+even when the device reports its sample count. Storage, direct copies and
+CPU readback are excluded on multisample sources. Resolve to a single-sample
+2D texture or array slice before ordinary sampling or readback.
+D24S8 remains unsupported. A D32S8 shader view selects depth or stencil,
+and direct packed readback is unavailable. Metal supports line fill and
+depth clamp on this device baseline. Line width must be one.
 
 Vulkan maps the exact format, image type, optimal tiling, usage, flags, extent,
 mips, layers, and samples into `vkGetPhysicalDeviceImageFormatProperties`.
@@ -220,7 +231,8 @@ through GPU completion. Immutable Metal samplers can be created for normalized
 coordinates, with supported filtering, addressing, comparison, border,
 anisotropy, and LOD state. Unsupported sampler creation is terminal.
 Validated uniform, structured, and byte-address buffer views retain their
-parent allocation; formatted buffer views are unsupported. Single-sample 2D
+parent allocation. [Formatted views](RHIResourceViewsAndTransfers.md) also
+require device-specific alignment. Single-sample 2D
 textures in R8_UNORM, RG8_UNORM, R16_FLOAT, R32_FLOAT, RGBA8_UNORM,
 BGRA8_UNORM, SRGBA8_UNORM, SBGRA8_UNORM, R11G11B10_FLOAT, RGBA16_FLOAT,
 RGBA32_FLOAT, and RG32_UINT support transfer and CPU readback flags,

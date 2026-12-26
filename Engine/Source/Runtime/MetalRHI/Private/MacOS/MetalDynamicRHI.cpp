@@ -319,7 +319,7 @@ namespace Durin
 			}
 			auto RHICreateGraphicsPipelineState(FName, const FGraphicsPipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState> override
 			{
-				return CreateMetalGraphicsPipeline(Device.get(), Initializer);
+				return CreateMetalGraphicsPipeline(Device.get(), *RHIGetCapabilities(), Initializer);
 			}
 			auto RHICreateComputePipelineState(FName, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState> override
 			{

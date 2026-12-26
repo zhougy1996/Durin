@@ -845,9 +845,8 @@ namespace Durin
 	{
 		TGuardValue<bool> Guard(State->bInCapturePass, true);
 		const auto& Parameters = Pass.GetParameters();
-		Parameters.Enumerate([&](const FRDGParameter& Parameter) {
-			FLoweredParameter Use;
-			if (!Parameters.LowerParameter(Parameter, Use) || Use.Kind != ERDGResourceKind::Texture
+		EnumerateAccesses(Parameters, [&](const FRDGParameter&, const FLoweredParameter& Use, bool) {
+			if (Use.Kind != ERDGResourceKind::Texture
 				|| !IsWriteUse(Use.Use) || !Use.bStore) return;
 
 			// A capture can append resources and passes. Only graph object pointers survive vector growth.
@@ -888,8 +887,9 @@ namespace Durin
 		std::optional<uint32> DepthIndex;
 		const auto& Parameters = Declaration.GetParameters();
 		Parameters.Enumerate([&](const FRDGParameter& Parameter) {
-			FLoweredParameter Use;
-			if (!Parameters.LowerParameter(Parameter, Use)) return;
+			FParameterAccesses Uses;
+			if (!Parameters.LowerParameter(Parameter, Uses)) return;
+			const auto& Use = Uses.Primary;
 			const uint32 UseIndex = static_cast<uint32>(Use.Element - Parameters.GetLayout().Elements.data());
 			requiref(!Use.bPassManagedTransition, "raster binding unsupported: {} use {}", Declaration.Name, UseIndex);
 			if (!Use.bGraphAttachment) return;

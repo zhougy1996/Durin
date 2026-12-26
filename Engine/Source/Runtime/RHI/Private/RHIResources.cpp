@@ -1,3 +1,4 @@
+#include "Backend/RHIRenderPass.h"
 #include "RHIResources.h"
 #include "PixelFormat.h"
 #include "RHITransition.h"
@@ -1227,6 +1228,71 @@ namespace Durin
 			return *Info;
 		}())
 	{
+	}
+
+	auto ResolveRenderPassAttachments(const FRHIRenderPassInfo& Info)
+		-> std::expected<FRHIResolvedRenderPass, std::string_view>
+	{
+		const auto& Layout = Info.RenderTargetLayout;
+		if (!Layout.IsValid()) return std::unexpected("Invalid render target layout");
+		FRHIResolvedRenderPass Result;
+		using Role = ERHIAttachmentRole;
+		const auto Add = [&](Role Kind, uint32 Index, const FRHIAttachmentLayout& Attachment,
+			FRHITexture* Texture, const std::optional<FRHITextureSubresourceRange>& Selection) -> std::string_view {
+			if (!Texture || Texture->GetFormat() != Attachment.Format || Texture->GetNumSamples() != Attachment.NumSamples)
+				return "Invalid attachment";
+			const bool Depth = Kind == Role::DepthStencil;
+			auto View = MakeDefaultTextureViewDesc(*Texture, Depth
+				? ERHITextureViewUsage::DepthStencilAttachment : ERHITextureViewUsage::ColorAttachment);
+			if (Selection) View.Range = *Selection;
+			if (!IsTextureViewDescValid(Texture, View)) return "Invalid attachment range";
+			if (Depth)
+			{
+				if (!EnumHasAnyFlags(View.Range.Aspects, ERHITextureAspect::Depth)) return "Missing depth plane";
+				if (!EnumHasAnyFlags(View.Range.Aspects, ERHITextureAspect::Stencil)
+					&& (Attachment.StencilLoadAction != ERHIRenderTargetLoadAction::DontCare
+						|| Attachment.StencilStoreAction != ERHIRenderTargetStoreAction::DontCare))
+					return "Missing stencil plane";
+			}
+			const auto Extent = GetAttachmentExtent(Texture, Selection);
+			if (Result.Count && Result.Extent != Extent) return "Mismatched attachment extent";
+			const FRHIResourceRange Range(Texture, View.Range);
+			for (const auto& Prior : Result.Views())
+				if (Range.Overlaps({Prior.Texture, Prior.Range})) return "Overlapping attachments";
+			Result.Extent = Extent;
+			Result.Attachments[Result.Count++] = {Texture, View.Range,
+				Depth ? Layout.DepthStencilAccess : ERHIAccess::ColorAttachmentReadWrite, Kind, Index};
+			return {};
+		};
+
+		for (uint32 i = 0; i < Layout.NumColorRenderTargets; ++i)
+		{
+			const auto& Color = Layout.ColorAttachments[i];
+			if (Color.RenderTarget.LoadAction == ERHIRenderTargetLoadAction::Clear
+				&& Info.ColorClearValues[i].Binding != EClearBinding::Color)
+				return std::unexpected("Missing color clear value");
+			if (auto Error = Add(Role::Color, i, Color.RenderTarget, Info.ColorRenderTargets[i],
+				Info.ColorRenderTargetRanges[i]); !Error.empty()) return std::unexpected(Error);
+			if (Color.bHasResolveTarget)
+			{
+				if (auto Error = Add(Role::Resolve, i, Color.ResolveTarget, Info.ColorResolveTargets[i],
+					Info.ColorResolveTargetRanges[i]); !Error.empty()) return std::unexpected(Error);
+			}
+			else if (Info.ColorResolveTargets[i] || Info.ColorResolveTargetRanges[i])
+				return std::unexpected("Unexpected resolve target");
+		}
+		if (Layout.bHasDepthStencil)
+		{
+			const auto& Depth = Layout.DepthStencilAttachment;
+			if ((Depth.LoadAction == ERHIRenderTargetLoadAction::Clear || Depth.StencilLoadAction == ERHIRenderTargetLoadAction::Clear)
+				&& Info.DepthStencilClearValue.Binding != EClearBinding::DepthStencil)
+				return std::unexpected("Missing depth/stencil clear value");
+			if (auto Error = Add(Role::DepthStencil, 0, Depth, Info.DepthStencilRenderTarget,
+				Info.DepthStencilRange); !Error.empty()) return std::unexpected(Error);
+		}
+		else if (Info.DepthStencilRenderTarget || Info.DepthStencilRange)
+			return std::unexpected("Unexpected depth/stencil target");
+		return Result;
 	}
 
 	auto MakeDefaultTextureViewDesc(

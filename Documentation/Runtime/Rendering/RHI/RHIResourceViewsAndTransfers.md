@@ -249,13 +249,32 @@ bind time and excludes it from descriptor identity. An ordinary texture uses its
 view selects its own mip, layer and aspect range. The selected range must be in
 the access state required by the shader binding.
 
-A bare render-pass attachment selects mip zero and layer zero. RDG passes
-explicit ranges to `FRHIRenderPassInfo` in `ColorRenderTargetRanges`,
-`ColorResolveTargetRanges` or `DepthStencilRange`. Vulkan caches native
-attachment views on each texture and retires them with it. Metal sets
+## Render Pass Attachments
+
+A bare render-pass attachment selects mip zero and layer zero.
+`ResolveRenderPassAttachments` validates active targets, selected mip
+extents, sample counts, aspect ranges and overlaps before native encoding.
+RHI validation and both backends consume the same selections. The direct
+pass fields are `ColorRenderTargetRanges`, `ColorResolveTargetRanges` and
+`DepthStencilRange`. [RDG attachment bindings](../Pipeline/RenderGraph.md#runtime-attachment-boundaries)
+carry the same selections. The graph tracks the resolve write and selected
+stencil plane independently before assembling the native pass.
+Vulkan caches native attachment views on each texture and retires them
+with it. Metal sets
 the encoder level and slice directly. Vulkan selects the acquired
 swapchain image's attachment view on replay and matches framebuffers by their
 native attachments.
+
+`IsGraphicsPipelineCompatibleWithPass` checks the active formats, sample
+count, resolve slots and read-only depth access. Load, clear and store
+actions belong to the pass. For a Metal color slot with a resolve target,
+`Store` keeps the multisample source as well as resolving it. `DontCare`
+resolves and discards the source. The destination selects one single-sample
+mip and layer. A packed depth/stencil attachment supports independent load and store
+actions. A depth-only range requires inactive stencil actions. Metal
+preserves the unselected plane. Sample each plane through a separate
+view. Binding a pipeline reapplies fill mode, clip mode, winding, culling,
+stencil reference and the depth bias baseline.
 
 ## Portable Copy Contract
 

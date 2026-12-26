@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "MetalAutoreleasePool.h"
 #include "RHIResources.h"
+#include "RHIPipelineCreation.h"
 #include "Backend/RHIValidation.h"
 #include "MetalShaderFormat.h"
 #include "MetalBindingPlan.h"
@@ -103,10 +104,10 @@ namespace Durin
 #endif
 		auto MatchesRenderTargets(const FRHIRenderTargetLayout& Targets) const -> bool
 		{
-			const auto Samples = Targets.NumColorRenderTargets
-				? Targets.ColorAttachments[0].RenderTarget.NumSamples : Targets.DepthStencilAttachment.NumSamples;
-			return Key.MultisampleState.RasterSamples == Samples && Key.RenderTargets == FGraphicsPipelineRenderTargets(Targets);
+			return IsGraphicsPipelineCompatibleWithPass(Key, Targets);
 		}
+		auto UsesStencil() const -> bool { return Key.DepthStencilState.bEnableStencil; }
+		auto GetStencilReference() const -> uint32 { return Key.DepthStencilState.StencilReference; }
 		auto GetRasterizer() const -> const FRasterizerStateInitializerRHI&
 			{ return Key.RasterizerState; }
 		auto GetPrimitiveType() const -> MTL::PrimitiveType { return PrimitiveType; }
@@ -135,7 +136,8 @@ namespace Durin
 	};
 
 	auto ToMetalVertexFormat(EVertexElementType Type) -> MTL::VertexFormat;
-	auto CreateMetalGraphicsPipeline(MTL::Device* Device, const FGraphicsPipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState>;
+	auto CreateMetalGraphicsPipeline(MTL::Device* Device, const FRHICapabilities& Caps,
+		const FGraphicsPipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState>;
 	auto CreateMetalComputePipeline(MTL::Device* Device, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState>;
 	auto CreateMetalShader(MTL::Device* Device, const FRHIShaderCreateDesc& Desc) noexcept -> TRefCountPtr<FRHIShader>;
 }

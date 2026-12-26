@@ -1,11 +1,45 @@
 #include "RHICommandList.h"
 #include "RHIResources.h"
 #include "Backend/RHIValidation.h"
+#include "Backend/RHIRenderPass.h"
 
 #include <gtest/gtest.h>
 
 namespace Durin
 {
+	TEST(FRHIResourceViewValidationTests, ResolveChecksTheSelectedDestinationAndRejectsOverlaps)
+	{
+		auto Source = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Source", 8, 8,
+			EPixelFormat::RGBA8_UNORM).SetNumSamples(4).SetFlags(ETextureCreateFlags::RenderTargetable));
+		auto Destination = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2DArray("Destination")
+			.SetExtent(16).SetArraySize(2).SetNumMips(2).SetFormat(EPixelFormat::RGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::ResolveTargetable));
+		FRHIRenderPassInfo Info;
+		auto& Layout = Info.RenderTargetLayout;
+		Layout.NumColorRenderTargets = 1;
+		auto& Color = Layout.ColorAttachments[0];
+		Color.RenderTarget.Format = Color.ResolveTarget.Format = Source->GetFormat();
+		Color.RenderTarget.NumSamples = 4;
+		Color.bHasResolveTarget = true;
+		Info.ColorRenderTargets[0] = Source;
+		EXPECT_FALSE(ResolveRenderPassAttachments(Info));
+		Info.ColorResolveTargets[0] = Destination;
+		EXPECT_FALSE(ResolveRenderPassAttachments(Info));
+		Info.ColorResolveTargetRanges[0] = FRHITextureSubresourceRange{ERHITextureAspect::Color, 1, 1, 1, 1};
+		auto Pass = ResolveRenderPassAttachments(Info);
+		ASSERT_TRUE(Pass);
+		ASSERT_EQ(Pass->Count, 2u);
+		EXPECT_EQ(Pass->Views()[1].Role, ERHIAttachmentRole::Resolve);
+		EXPECT_EQ(Pass->Views()[1].Range, *Info.ColorResolveTargetRanges[0]);
+		Info.ColorResolveTargetRanges[0]->FirstArrayLayer = 2;
+		EXPECT_FALSE(ResolveRenderPassAttachments(Info));
+		Info.ColorResolveTargetRanges[0]->FirstArrayLayer = 1;
+		Layout.NumColorRenderTargets = 2;
+		Layout.ColorAttachments[1].RenderTarget = Color.RenderTarget;
+		Info.ColorRenderTargets[1] = Source;
+		EXPECT_FALSE(ResolveRenderPassAttachments(Info));
+	}
+
 	TEST(FRHIResourceViewValidationTests, TypedBufferViewsShareParentAndRejectInvalidRequests)
 	{
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Shared", 64, 8,

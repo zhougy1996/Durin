@@ -90,10 +90,7 @@ namespace Durin::VulkanRHI
 		}
 		auto IsCompatibleWithPass(const FRHIRenderTargetLayout& Targets) const -> bool override
 		{
-			const auto Samples = Targets.NumColorRenderTargets
-				? Targets.ColorAttachments[0].RenderTarget.NumSamples : Targets.DepthStencilAttachment.NumSamples;
-			return Key.RenderTargets == FGraphicsPipelineRenderTargets(Targets)
-				&& Key.MultisampleState.RasterSamples == Samples;
+			return IsGraphicsPipelineCompatibleWithPass(Key, Targets);
 		}
 #endif
 

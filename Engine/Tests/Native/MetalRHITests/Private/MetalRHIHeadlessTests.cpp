@@ -12,6 +12,8 @@
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
 #if DURIN_WITH_EDITOR
+#include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
 #include "Shader/Shader.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Shader/ShaderData.h"
@@ -24,6 +26,42 @@
 namespace
 {
 	using Durin::Testing::FScopedEnvironmentVariable;
+	using namespace Durin;
+
+	auto AttachmentShader(const char* Entry, EShaderFrequency Stage, uint32 Textures = 0)
+	{
+		constexpr std::string_view Source = R"(
+			#include <metal_stdlib>
+			using namespace metal;
+			float4 point(uint i, float z, float edge) {
+				float2 p[3] = {float2(-1,-1), float2(edge,-1), float2(-1,edge)};
+				return float4(p[i], z, 1);
+			}
+			vertex float4 full(uint i [[vertex_id]]) { return point(i, 0.25, 3); }
+			vertex float4 farDepth(uint i [[vertex_id]]) { return point(i, 0.75, 3); }
+			vertex float4 wireTriangle(uint i [[vertex_id]]) { return point(i, 0.25, 1); }
+			vertex float4 outside(uint i [[vertex_id]]) { return point(i, 1.5, 3); }
+			vertex float4 halfScreen(uint i [[vertex_id]]) {
+				// The vertical edge bisects column 3 even for a diagonal two-sample pattern.
+				float2 p[3] = {float2(-1,-1), float2(-0.125,-1), float2(-0.125,3)};
+				return float4(p[i], 0.25, 1);
+			}
+			fragment float4 white() { return 1.0; }
+			fragment float4 planes(float4 p [[position]], depth2d<float, access::read> d [[texture(0)]],
+				texture2d<uint, access::read> s [[texture(1)]]) {
+				return float4(d.read(uint2(p.xy)), float(s.read(uint2(p.xy)).x)/255.0, 0, 1);
+			}
+			fragment float4 copyColor(float4 p [[position]], texture2d<float, access::read> c [[texture(0)]]) {
+				return c.read(uint2(p.xy));
+			})";
+		auto Desc = FMetalShaderFixture::Create(Entry, Stage, std::as_bytes(std::span(Source)), FXxHash128::HashBuffer(Source));
+		Desc.Target = MetalShaderTarget;
+		Desc.CodeFormat = EShaderCodeFormat::MslSource;
+		Desc.SetEntryPoint(Entry);
+		for (uint32 i = 0; i < Textures; ++i) Desc.Bindings.push_back({0, i, ERHIBindingType::Texture, i, 1});
+		Desc.RemapIdentity = ComputeMetalBindingRemapIdentity(Stage, Desc.Bindings);
+		return GDynamicRHI->RHICreateShader(FinalizeMetalFixture(Desc));
+	}
 }
 
 #if DURIN_WITH_EDITOR
@@ -1806,4 +1844,383 @@ TEST(FMetalRHIHeadlessTests, UnsetBackendDefaultsToMetal)
 	});
 	DeviceScope.reset();
 	EXPECT_FALSE(GetActiveRHIBackend());
+}
+
+namespace
+{
+	using namespace Durin;
+
+	auto AttachmentPass(FRHITexture* Color, FRHITexture* Depth = nullptr) -> FRHIRenderPassInfo
+	{
+		FRHIRenderPassInfo Pass;
+		Pass.ColorRenderTargets[0] = Color;
+		Pass.ColorClearValues[0] = FClearValueBinding(0, 0, 0, 1);
+		auto& Layout = Pass.RenderTargetLayout;
+		Layout.NumColorRenderTargets = 1;
+		Layout.ColorAttachments[0].RenderTarget.Format = Color->GetFormat();
+		Layout.ColorAttachments[0].RenderTarget.NumSamples = Color->GetNumSamples();
+		if (Depth)
+		{
+			Pass.DepthStencilRenderTarget = Depth;
+			Layout.bHasDepthStencil = true;
+			Layout.DepthStencilAttachment.Format = Depth->GetFormat();
+			Layout.DepthStencilAttachment.NumSamples = Depth->GetNumSamples();
+		}
+		return Pass;
+	}
+
+	auto AttachmentPipeline(const FRHIRenderPassInfo& Pass, const char* VertexName, FRHIShader* Fragment,
+		FDepthStencilStateInitializerRHI Depth = {}, FRasterizerStateInitializerRHI Raster = {.CullMode = ERHICullMode::None})
+	{
+		auto Vertex = AttachmentShader(VertexName, EShaderFrequency::Vertex);
+		auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
+		FGraphicsPipelineStateInitializer Init;
+		Init.VertexDeclaration = Declaration;
+		Init.BoundShaders = {Vertex.GetReference(), Fragment};
+		Init.RenderTargetLayout = Pass.RenderTargetLayout;
+		Init.MultisampleState.RasterSamples = Pass.ColorRenderTargets[0]->GetNumSamples();
+		Init.DepthStencilState = RHICreateDepthStencilState(Depth);
+		Init.RasterizerState = RHICreateRasterizerState(Raster);
+		return GDynamicRHI->RHICreateGraphicsPipelineState("Metal attachment", Init);
+	}
+
+	auto InspectAttachment(FRHICommandListImmediate& Commands, FRHITexture* Target, const char* Entry,
+		std::initializer_list<FRHIShaderResourceView*> Views) -> void
+	{
+		auto Pass = AttachmentPass(Target);
+		auto Shader = AttachmentShader(Entry, EShaderFrequency::Fragment, Views.size());
+		auto Pipeline = AttachmentPipeline(Pass, "full", Shader);
+		Commands.Transition({Target, ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
+		Commands.BeginRenderPass(Pass, "Inspect attachment");
+		Commands.SetGraphicsPipelineState(*Pipeline);
+		std::vector<FRHIShaderParameterResource> Bindings;
+		for (auto* View : Views)
+			Bindings.push_back({.Resource = View, .BindingIndex = uint32(Bindings.size()), .Type = ERHIBindingType::Texture});
+		Commands.SetShaderParameters(Shader, Bindings);
+		Commands.Draw({.VertexCount = 3});
+		Commands.EndRenderPass();
+	}
+
+	auto AttachmentOutput(FRHICommandListImmediate& Commands)
+	{
+		return GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("Inspection", 8, 8,
+			EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback));
+	}
+
+	auto FinishAttachmentPass(FRHICommandListImmediate& Commands, const FRHIGPUSyncPointRef& Signal) -> void
+	{
+		Commands.EndGPUSubmission();
+		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+		ASSERT_EQ(GDynamicRHI->RHIWaitForCompletion(Signal, 5'000'000'000), ERHIGPUWaitResult::Complete);
+	}
+
+	template<class F>
+	auto QualifyAttachments(F CheckPass) -> void
+	{
+		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+		for (const char* Mode : {"inline", "threaded"})
+		{
+			SCOPED_TRACE(Mode);
+			FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
+			Testing::FScopedRHIEnvironment Device(ERHIInitializationMode::Headless);
+			Testing::RunOnRHIRenderingThreadForTests([&] { CheckPass(FRHICommandListImmediate::Get()); });
+		}
+	}
+}
+
+#if DURIN_WITH_EDITOR
+TEST(FMetalRHIHeadlessTests, GraphResolvesStencilTestAfterIndependentDepthClear)
+{
+	using namespace Durin;
+	QualifyAttachments([](FRHICommandListImmediate& Commands) {
+		const auto Counts = GDynamicRHI->RHIGetCapabilities()->ColorSampleCounts;
+		const uint8 Samples = EnumHasAnyFlags(Counts, ERHISampleCountFlags::Samples4) ? 4 : 2;
+		auto MS = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("MS", 8, 8,
+			EPixelFormat::RGBA8_UNORM).SetNumSamples(Samples).SetFlags(ETextureCreateFlags::RenderTargetable));
+		auto Depth = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("Planes", 8, 8,
+			EPixelFormat::D32S8).SetNumSamples(Samples).SetFlags(ETextureCreateFlags::DepthStencilTargetable));
+		auto Output = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("Resolved", 8, 8,
+			EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::ResolveTargetable
+				| ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+		FRDGBuilder Graph;
+		auto Source = Graph.RegisterExternalTexture(MS, "MS", ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite);
+		auto Planes = Graph.RegisterExternalTexture(Depth, "Planes", ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite);
+		auto Target = Graph.RegisterExternalTexture(Output, "Resolved", ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
+		using Load = ERHIRenderTargetLoadAction;
+		using Store = ERHIRenderTargetStoreAction;
+		auto First = Graph.AllocParameters<FRenderTargetBindingSlots>();
+		First->DepthStencil = {Planes, {ERHITextureAspect::Depth | ERHITextureAspect::Stencil, 0, 1, 0, 1},
+			Load::Clear, Store::DontCare, ERHIAccess::DepthStencilReadWrite, Load::Clear, Store::Store};
+		auto Next = Graph.AllocParameters<FRenderTargetBindingSlots>();
+		Next->DepthStencil = First->DepthStencil;
+		Graph.AddRasterPass("WriteStencil", First, [](FRHICommandListImmediate&) {},
+			{.DepthStencilClearValue = FClearValueBinding(0.f, 0xa5u)});
+		Next->DepthStencil.StencilLoadAction = Load::Load;
+		Next->DepthStencil.StoreAction = Store::Store;
+		const FRHITextureSubresourceRange Color{ERHITextureAspect::Color, 0, 1, 0, 1};
+		Next->Output[0] = {Source, Color, Load::Clear, Store::DontCare, {Target, Color}};
+		auto Pass = AttachmentPass(MS, Depth);
+		auto& Slot = Pass.RenderTargetLayout.ColorAttachments[0];
+		Slot.bHasResolveTarget = true;
+		Slot.ResolveTarget.Format = Output->GetFormat();
+		FDepthStencilStateInitializerRHI State;
+		State.bEnableStencil = true;
+		State.StencilReference = 0xa5;
+		State.StencilWriteMask = 0;
+		State.FrontFace.CompareOp = State.BackFace.CompareOp = ERHIDepthCompareOp::Equal;
+		auto White = AttachmentShader("white", EShaderFrequency::Fragment);
+		auto Pipeline = AttachmentPipeline(Pass, "full", White, State);
+		Graph.AddRasterPass("ResolveStencilMask", Next, [Pipeline](FRHICommandListImmediate& List) {
+			List.SetGraphicsPipelineState(*Pipeline);
+			List.Draw({.VertexCount = 3});
+		});
+		Graph.Execute(Commands);
+		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+		FByteBuffer Mask;
+		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Mask));
+		ASSERT_EQ(Mask.size(), 256u);
+		for (auto Byte : Mask) ASSERT_EQ(Byte, std::byte{255});
+	});
+}
+#endif
+
+TEST(FMetalRHIHeadlessTests, ColorResolvePreservesSelectedMipLayerAndCoverage)
+{
+	using namespace Durin;
+	QualifyAttachments([](FRHICommandListImmediate& Commands) {
+		const auto Counts = GDynamicRHI->RHIGetCapabilities()->ColorSampleCounts;
+		auto White = AttachmentShader("white", EShaderFrequency::Fragment);
+		ASSERT_TRUE(EnumHasAnyFlags(Counts, ERHISampleCountFlags::Samples2 | ERHISampleCountFlags::Samples4));
+		for (uint8 Count : {2, 4})
+		{
+			SCOPED_TRACE(uint32(Count));
+			auto Desc = FRHITextureCreateDesc::Create2D("MSAA", 8, 8, EPixelFormat::RGBA8_UNORM)
+				.SetNumSamples(Count).SetFlags(ETextureCreateFlags::RenderTargetable);
+			const bool Supported = EnumHasAnyFlags(Counts, static_cast<ERHISampleCountFlags>(Count));
+			ASSERT_EQ(GDynamicRHI->RHIIsTextureSupported(Desc), Supported);
+			if (!Supported) continue;
+			auto MS = GDynamicRHI->RHICreateTexture(Commands, Desc);
+			auto Depth = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("MS depth", 8, 8,
+				EPixelFormat::D32).SetNumSamples(Count).SetFlags(ETextureCreateFlags::DepthStencilTargetable));
+			auto Destination = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2DArray("Resolve")
+				.SetExtent(16).SetArraySize(2).SetNumMips(2).SetFormat(EPixelFormat::RGBA8_UNORM)
+				.SetFlags(ETextureCreateFlags::ResolveTargetable | ETextureCreateFlags::ShaderResource
+					| ETextureCreateFlags::CPUReadback | ETextureCreateFlags::DestinationCopy));
+			auto View = Commands.CreateShaderResourceView(Destination, FRHIViewDesc::CreateTextureSRV()
+				.SetDimension(ERHITextureViewDimension::Texture2D).SetMipRange(1, 1).SetArrayRange(1, 1));
+			auto Output = AttachmentOutput(Commands);
+			auto Pass = AttachmentPass(MS, Depth);
+			auto& Color = Pass.RenderTargetLayout.ColorAttachments[0];
+			Color.bHasResolveTarget = true;
+			Color.ResolveTarget.Format = EPixelFormat::RGBA8_UNORM;
+			Pass.ColorResolveTargets[0] = Destination;
+			const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 1, 1, 1, 1};
+			Pass.ColorResolveTargetRanges[0] = Range;
+			auto Pipeline = AttachmentPipeline(Pass, "halfScreen", White);
+			const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			const std::array Marker{std::byte{71}, std::byte{81}, std::byte{91}, std::byte{101}};
+			Commands.UpdateTexture2D(Destination, 1, 0, {0, 0, 0, 0, 1, 1}, 4, std::span(Marker));
+			constexpr auto Write = ERHIAccess::ColorAttachmentReadWrite;
+			Commands.Transition({MS.GetReference(), ERHIAccess::Discard, Write});
+			Commands.Transition({Depth.GetReference(), ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite});
+			Commands.TransitionInternal({Destination.GetReference(), Range, ERHIAccess::Discard, Write});
+			Commands.BeginRenderPass(Pass, "Store and resolve");
+			Commands.SetGraphicsPipelineState(*Pipeline);
+			Commands.Draw({.VertexCount = 3});
+			Commands.EndRenderPass();
+			Color.RenderTarget.LoadAction = ERHIRenderTargetLoadAction::Load;
+			Color.RenderTarget.StoreAction = ERHIRenderTargetStoreAction::DontCare;
+			Commands.BeginRenderPass(Pass, "Load and resolve");
+			Commands.SetGraphicsPipelineState(*Pipeline);
+			Commands.EndRenderPass();
+			Commands.TransitionInternal({Destination.GetReference(), Range, Write, ERHIAccess::GraphicsShaderRead});
+			InspectAttachment(Commands, Output, "copyColor", {View});
+			ASSERT_NO_FATAL_FAILURE(FinishAttachmentPass(Commands, Signal));
+			FByteBuffer Pixels, Neighbor;
+			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Pixels));
+			ASSERT_EQ(Pixels.size(), 256u);
+			uint32 Full = 0, Partial = 0, Empty = 0;
+			for (uint32 i = 0; i < 256; i += 4)
+			{
+				const auto Value = std::to_integer<uint32>(Pixels[i]);
+				if (Value == 255) ++Full;
+				else if (!Value) ++Empty;
+				else ++Partial;
+			}
+			EXPECT_GT(Full, 0u);
+			EXPECT_GT(Empty, 0u);
+			EXPECT_GT(Partial, 0u);
+			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Destination, 1, 0, Neighbor));
+			ASSERT_GE(Neighbor.size(), Marker.size());
+			EXPECT_TRUE(std::ranges::equal(std::span(Neighbor).first(4), Marker));
+		}
+	});
+}
+
+TEST(FMetalRHIHeadlessTests, StencilPlanesPreserveMaskedFacesAcrossDepthClearAndReadOnlyPass)
+{
+	using namespace Durin;
+	QualifyAttachments([](FRHICommandListImmediate& Commands) {
+		auto Color = AttachmentOutput(Commands);
+		auto Output = AttachmentOutput(Commands);
+		auto Depth = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("Depth stencil", 8, 8,
+			EPixelFormat::D32S8).SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource));
+		auto Z = Commands.CreateShaderResourceView(Depth, FRHIViewDesc::CreateTextureSRV().SetPlane(ERHITextureAspect::Depth));
+		auto S = Commands.CreateShaderResourceView(Depth, FRHIViewDesc::CreateTextureSRV().SetPlane(ERHITextureAspect::Stencil));
+		auto Pass = AttachmentPass(Color, Depth);
+		auto& Layout = Pass.RenderTargetLayout;
+		auto& DS = Layout.DepthStencilAttachment;
+		DS.StencilLoadAction = ERHIRenderTargetLoadAction::Clear;
+		DS.StencilStoreAction = ERHIRenderTargetStoreAction::Store;
+		Pass.DepthStencilClearValue = FClearValueBinding(1.f, 0xa2u);
+		auto White = AttachmentShader("white", EShaderFrequency::Fragment);
+		FDepthStencilStateInitializerRHI State;
+		State.bEnableTest = State.bEnableWrite = State.bEnableStencil = true;
+		State.FrontFace.CompareOp = State.BackFace.CompareOp = ERHIDepthCompareOp::Always;
+		State.FrontFace.PassOp = ERHIStencilOp::Replace;
+		State.BackFace.PassOp = ERHIStencilOp::IncrementClamp;
+		State.StencilWriteMask = 0xf;
+		State.StencilReference = 0x15;
+		// The full-screen triangle is counterclockwise in clip space.
+		auto Front = AttachmentPipeline(Pass, "full", White, State,
+			{.CullMode = ERHICullMode::None, .FrontFace = ERHIFrontFace::CounterClockwise});
+		auto Back = AttachmentPipeline(Pass, "full", White, State,
+			{.CullMode = ERHICullMode::None, .FrontFace = ERHIFrontFace::Clockwise});
+		const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+		Commands.SwitchPipeline(ERHIPipeline::Graphics);
+		Commands.Transition({Color.GetReference(), ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
+		Commands.Transition({Depth.GetReference(), ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite});
+		Commands.BeginRenderPass(Pass, "Stencil faces");
+		Commands.SetGraphicsPipelineState(*Front);
+		Commands.SetViewport(0, 0, 0, 4, 8, 1);
+		Commands.Draw({.VertexCount = 3});
+		Commands.SetGraphicsPipelineState(*Back);
+		Commands.SetViewport(4, 0, 0, 8, 8, 1);
+		Commands.Draw({.VertexCount = 3});
+		Commands.EndRenderPass();
+		Pass.DepthStencilClearValue = FClearValueBinding(0.5f, 0u);
+		Pass.DepthStencilRange = FRHITextureSubresourceRange{ERHITextureAspect::Depth, 0, 1, 0, 1};
+		DS.StencilLoadAction = ERHIRenderTargetLoadAction::DontCare;
+		DS.StencilStoreAction = ERHIRenderTargetStoreAction::DontCare;
+		Commands.BeginRenderPass(Pass, "Clear depth only");
+		Commands.EndRenderPass();
+		Pass.DepthStencilRange.reset();
+		DS.StencilLoadAction = ERHIRenderTargetLoadAction::Load;
+		DS.StencilStoreAction = ERHIRenderTargetStoreAction::Store;
+		DS.LoadAction = ERHIRenderTargetLoadAction::Load;
+		Layout.DepthStencilAccess = ERHIAccess::DepthStencilRead;
+		State.bEnableWrite = false;
+		State.StencilWriteMask = 0;
+		State.StencilCompareMask = 0xf;
+		State.FrontFace.CompareOp = State.BackFace.CompareOp = ERHIDepthCompareOp::Equal;
+		State.FrontFace.PassOp = State.BackFace.PassOp = ERHIStencilOp::Keep;
+		auto ReadOnly = AttachmentPipeline(Pass, "full", White, State);
+		Commands.Transition({Depth.GetReference(), ERHIAccess::DepthStencilReadWrite, ERHIAccess::DepthStencilRead});
+		Commands.BeginRenderPass(Pass, "Read-only stencil");
+		Commands.SetGraphicsPipelineState(*ReadOnly);
+		Commands.Draw({.VertexCount = 3});
+		Commands.EndRenderPass();
+		Commands.Transition({Depth.GetReference(), ERHIAccess::DepthStencilRead, ERHIAccess::GraphicsShaderRead});
+		InspectAttachment(Commands, Output, "planes", {Z, S});
+		ASSERT_NO_FATAL_FAILURE(FinishAttachmentPass(Commands, Signal));
+		FByteBuffer Planes, Mask;
+		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Planes));
+		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Color, 0, 0, Mask));
+		ASSERT_EQ(Planes.size(), 256u);
+		ASSERT_EQ(Mask.size(), 256u);
+		for (uint32 i = 0; i < 64; ++i)
+		{
+			EXPECT_EQ(Planes[4*i], std::byte{128});
+			EXPECT_EQ(Planes[4*i+1], std::byte(i % 8 < 4 ? 0xa5 : 0xa3));
+			EXPECT_EQ(Mask[4*i], std::byte(i % 8 < 4 ? 255 : 0));
+		}
+	});
+}
+
+TEST(FMetalRHIHeadlessTests, DepthAtlasLoadsPreserveEarlierCascadeAndRejectFarFragments)
+{
+	using namespace Durin;
+	QualifyAttachments([](FRHICommandListImmediate& Commands) {
+		auto Color = AttachmentOutput(Commands);
+		auto Depth = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("Cascade atlas", 8, 8,
+			EPixelFormat::D32).SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::CPUReadback));
+		auto Pass = AttachmentPass(Color, Depth);
+		auto White = AttachmentShader("white", EShaderFrequency::Fragment);
+		FDepthStencilStateInitializerRHI State;
+		State.bEnableTest = State.bEnableWrite = true;
+		auto Near = AttachmentPipeline(Pass, "full", White, State);
+		auto Far = AttachmentPipeline(Pass, "farDepth", White, State);
+		const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+		Commands.SwitchPipeline(ERHIPipeline::Graphics);
+		Commands.Transition({Color.GetReference(), ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
+		Commands.Transition({Depth.GetReference(), ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite});
+		Commands.BeginRenderPass(Pass, "First cascade");
+		Commands.SetGraphicsPipelineState(*Near);
+		Commands.SetScissor(0, 0, 4, 8);
+		Commands.Draw({.VertexCount = 3});
+		Commands.EndRenderPass();
+		Pass.RenderTargetLayout.DepthStencilAttachment.LoadAction = ERHIRenderTargetLoadAction::Load;
+		Commands.BeginRenderPass(Pass, "Second cascade and overlap");
+		Commands.SetGraphicsPipelineState(*Far);
+		Commands.SetScissor(2, 0, 5, 8);
+		Commands.Draw({.VertexCount = 3});
+		Commands.EndRenderPass();
+		ASSERT_NO_FATAL_FAILURE(FinishAttachmentPass(Commands, Signal));
+		FByteBuffer Pixels;
+		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Depth, 0, 0, Pixels));
+		ASSERT_EQ(Pixels.size(), 64 * sizeof(float));
+		for (uint32 i = 0; i < 64; ++i)
+		{
+			float Value;
+			std::memcpy(&Value, Pixels.data() + i * sizeof(float), sizeof(float));
+			EXPECT_EQ(Value, i % 8 < 4 ? 0.25f : i % 8 < 7 ? 0.75f : 1.f);
+		}
+	});
+}
+
+TEST(FMetalRHIHeadlessTests, RasterModesResetBetweenPipelinesAndEncoders)
+{
+	using namespace Durin;
+	QualifyAttachments([](FRHICommandListImmediate& Commands) {
+		auto Color = AttachmentOutput(Commands);
+		auto Pass = AttachmentPass(Color);
+		auto White = AttachmentShader("white", EShaderFrequency::Fragment);
+		auto Wire = AttachmentPipeline(Pass, "wireTriangle", White, {},
+			{.PolygonMode = ERHIPolygonMode::Line, .CullMode = ERHICullMode::None});
+		auto Fill = AttachmentPipeline(Pass, "full", White);
+		auto Clamp = AttachmentPipeline(Pass, "outside", White, {}, {.CullMode = ERHICullMode::None, .bEnableDepthClamp = true});
+		auto Clip = AttachmentPipeline(Pass, "outside", White);
+		const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+		Commands.SwitchPipeline(ERHIPipeline::Graphics);
+		Commands.Transition({Color.GetReference(), ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
+		const auto Draw = [&](FRHIGraphicsPipelineState& Pipeline, uint32 X, uint32 Y) {
+			Commands.SetGraphicsPipelineState(Pipeline);
+			Commands.SetViewport(X, Y, 0, X + 4, Y + 4, 1);
+			Commands.Draw({.VertexCount = 3});
+		};
+		Commands.BeginRenderPass(Pass, "Wireframe then fill");
+		Draw(*Wire, 0, 0);
+		Draw(*Fill, 4, 0);
+		Draw(*Clamp, 0, 4);
+		Commands.EndRenderPass();
+		Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.LoadAction = ERHIRenderTargetLoadAction::Load;
+		Commands.BeginRenderPass(Pass, "Restore depth clipping");
+		Draw(*Clip, 4, 4);
+		Commands.EndRenderPass();
+		ASSERT_NO_FATAL_FAILURE(FinishAttachmentPass(Commands, Signal));
+		FByteBuffer Pixels;
+		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Color, 0, 0, Pixels));
+		ASSERT_EQ(Pixels.size(), 256u);
+		std::array<uint32, 4> Lit{};
+		for (uint32 i = 0; i < 64; ++i)
+			if (Pixels[4*i] == std::byte{255}) ++Lit[(i / 32) * 2 + (i % 8) / 4];
+		// A fill would cover this interior pixel, away from all three edges.
+		EXPECT_EQ(Pixels[4 * (2 * 8 + 1)], std::byte{0});
+		EXPECT_GT(Lit[0], 0u);
+		EXPECT_LT(Lit[0], 16u);
+		EXPECT_EQ(Lit[1], 16u);
+		EXPECT_EQ(Lit[2], 16u);
+		EXPECT_EQ(Lit[3], 0u);
+	});
 }

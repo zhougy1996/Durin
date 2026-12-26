@@ -224,11 +224,19 @@ namespace Durin::RDGPrivate
 
 	auto CanMergeAttachmentsBefore(const FRDGPass& Before, const FRDGPass& Next) -> bool
 	{
+		const auto Continues = [](const FLoweredParameter& Prior, const FLoweredParameter& Later) {
+			return Prior.ColorSlot == Later.ColorSlot && Prior.ResourceIndex == Later.ResourceIndex
+				&& Prior.TextureRange == Later.TextureRange && Prior.Access == Later.Access
+				&& Prior.bStore && Later.bStore && Later.LoadAction == ERHIRenderTargetLoadAction::Load;
+		};
 		return std::ranges::equal(GetRasterAttachments(Before), GetRasterAttachments(Next),
-			[](const FLoweredParameter& Prior, const FLoweredParameter& Later) {
-				return Prior.ColorSlot == Later.ColorSlot && Prior.ResourceIndex == Later.ResourceIndex
-					&& Prior.TextureRange == Later.TextureRange && Prior.Access == Later.Access
-					&& Prior.bStore && Later.bStore && Later.LoadAction == ERHIRenderTargetLoadAction::Load;
+			[&](const FParameterAccesses& Prior, const FParameterAccesses& Later) {
+				if (!Continues(Prior.Primary, Later.Primary)) return false;
+				if (!Prior.Secondary.Element && !Later.Secondary.Element) return true;
+				// Resolve materializes at encoder end. Never move it past the pass that declares it.
+				return Prior.Secondary.Element && Later.Secondary.Element
+					&& Prior.Secondary.TextureRange.Aspects == ERHITextureAspect::Stencil
+					&& Continues(Prior.Secondary, Later.Secondary);
 			});
 	}
 
@@ -457,7 +465,7 @@ namespace Durin
 		};
 		struct FValidationState
 		{
-			struct FDeclaration { const FRDGParameterLayoutElement* Element; uint32 Order; };
+			struct FDeclaration { const FRDGParameterLayoutElement* Element; uint32 Order; bool bSecondary; };
 			TInlineArray<FDeclaration, 2> Declarations;
 			ERHIAccess ReadAccess = ERHIAccess::None;
 			bool bCompatibleReads = true;
@@ -481,9 +489,7 @@ namespace Durin
 		};
 
 		// Register unique resources in declaration order. Exact ranges stay in the parameters.
-		Parameters.Enumerate([&](const FRDGParameter& Parameter) {
-			FLoweredParameter Use;
-			if (!Parameters.LowerParameter(Parameter, Use)) return;
+		EnumerateAccesses(Parameters, [&](const FRDGParameter& Parameter, const FLoweredParameter& Use, bool bSecondary) {
 			const uint32 UseIndex = Pass.AccessCount;
 			requiref(Use.ResourceIndex < Resources.size() && Resources[Use.ResourceIndex].Kind == Use.Kind,
 				"{}", DescribeUseError("resource handle invalid", Pass, Use, nullptr, UseIndex));
@@ -499,7 +505,8 @@ namespace Durin
 				const auto Aspects = Use.TextureRange.Aspects;
 				Require(Use.TextureRange.NumMips == 1 && Use.TextureRange.NumArrayLayers == 1
 					&& (Use.Access != ERHIAccess::ColorAttachmentReadWrite || Aspects == ERHITextureAspect::Color)
-					&& (!EnumHasAnyFlags(Use.Access, ERHIAccess::DepthStencilReadWrite | ERHIAccess::DepthStencilRead) || Aspects == ERHITextureAspect::Depth),
+					&& (!EnumHasAnyFlags(Use.Access, ERHIAccess::DepthStencilReadWrite | ERHIAccess::DepthStencilRead)
+							|| Aspects == (bSecondary ? ERHITextureAspect::Stencil : ERHITextureAspect::Depth)),
 					"texture range invalid");
 			}
 			Require(Use.Access != ERHIAccess::None
@@ -561,6 +568,29 @@ namespace Durin
 					&& Range.NumArrayLayers > 0 && Range.FirstArrayLayer < Desc.ArraySize
 					&& Range.NumArrayLayers <= Desc.ArraySize - Range.FirstArrayLayer, "texture range invalid");
 			}
+			if (bSecondary && Use.Access == ERHIAccess::ColorAttachmentReadWrite)
+			{
+				const auto& Source = *static_cast<const FRDGColorAttachmentBinding*>(Parameter.Data);
+				const auto& From = Source.Texture->Desc;
+				const auto& To = Resource.GraphTexture->Desc;
+				const auto Extent = [](const FRHITextureDesc& Desc, uint32 Mip) {
+					const auto Shift = std::min(Mip, 31u);
+					return FIntPoint(std::max(1, Desc.Extent.x >> Shift), std::max(1, Desc.Extent.y >> Shift));
+				};
+				FRHIRenderTargetLayout Layout;
+				Layout.NumColorRenderTargets = 1;
+				auto& Slot = Layout.ColorAttachments[0];
+				Slot.RenderTarget.Format = From.Format;
+				Slot.RenderTarget.NumSamples = From.NumSamples;
+				Slot.bHasResolveTarget = true;
+				Slot.ResolveTarget.Format = To.Format;
+				Slot.ResolveTarget.NumSamples = To.NumSamples;
+				Require(Layout.IsValid()
+					&& EnumHasAnyFlags(From.Flags, ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ResolveTargetable)
+					&& EnumHasAnyFlags(To.Flags, ETextureCreateFlags::ResolveTargetable | ETextureCreateFlags::RenderTargetable)
+					&& Extent(From, Source.Range.FirstMip) == Extent(To, Use.TextureRange.FirstMip),
+					"invalid color resolve target");
+			}
 			[[maybe_unused]] const uint32 StateIndex = Pass.AddAccess(PassIndex, Use, Resource);
 #if DO_CHECK
 			auto& ValidationStates = Use.Kind == ERDGResourceKind::Texture ? TextureChecks
@@ -578,15 +608,16 @@ namespace Durin
 			{
 				for (const auto& Other : State.Declarations.View())
 				{
-					FLoweredParameter Earlier;
-					const bool bPresent = Parameters.GetAccess(*Other.Element, Earlier);
-					check(bPresent);
+					FParameterAccesses Prior;
+					const bool bPresent = Parameters.GetAccess(*Other.Element, Prior);
+					const auto& Earlier = Other.bSecondary ? Prior.Secondary : Prior.Primary;
+					check(bPresent && Earlier.Element);
 					if (Use.Kind == ERDGResourceKind::Buffer
 						&& (!Use.BufferBinding.IsResolved() || !Earlier.BufferBinding.IsResolved())) continue;
 					CheckPair(Use, Earlier, Resource, UseIndex, Other.Order);
 				}
 			}
-			State.Declarations.Push({Use.Element, UseIndex});
+			State.Declarations.Push({Use.Element, UseIndex, bSecondary});
 			State.bCompatibleReads = bCompatibleReads;
 			State.ReadAccess |= Use.Access;
 #endif
@@ -600,8 +631,9 @@ namespace Durin
 #endif
 				uint32 Index = 0;
 				Parameters.EnumerateBuffers([&](const FRDGParameter& Parameter) {
-					FLoweredParameter Use;
-					if (!Parameters.LowerParameter(Parameter, Use)) return;
+					FParameterAccesses Uses;
+					if (!Parameters.LowerParameter(Parameter, Uses)) return;
+					const auto& Use = Uses.Primary;
 					const auto& Resource = Resources[Use.ResourceIndex];
 					ValidateRange(Use, Resource, Index);
 #if DO_CHECK
@@ -914,10 +946,13 @@ namespace Durin
 						if (bUsedInGroup)
 							return false;
 					}
-					else if (!std::ranges::any_of(GetRasterAttachments(Before), [&](const FLoweredParameter& Use) {
-						return Use.ResourceIndex == Barrier.ResourceId && Use.TextureRange == Barrier.TextureRange
-							&& Barrier.Before == Use.Access && Barrier.After == Use.Access
-							&& !Barrier.bDiscardTextureContents;
+					else if (!std::ranges::any_of(GetRasterAttachments(Before), [&](const FParameterAccesses& Slot) {
+						const auto Matches = [&](const FLoweredParameter& Use) {
+							return Use.Element && Use.ResourceIndex == Barrier.ResourceId && Use.TextureRange == Barrier.TextureRange
+								&& Barrier.Before == Use.Access && Barrier.After == Use.Access
+								&& !Barrier.bDiscardTextureContents;
+						};
+						return Matches(Slot.Primary) || Matches(Slot.Secondary);
 					})) return false;
 				}
 				return true;

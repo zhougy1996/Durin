@@ -24,6 +24,7 @@ namespace Durin
 		}
 	};
 
+	auto SupportsMetalMultisampling(EPixelFormat Format) -> bool;
 	auto GetMetalFormatInfo(EPixelFormat Format) -> FMetalFormatInfo;
 	inline auto ToMetalPixelFormat(EPixelFormat Format) -> MTL::PixelFormat
 	{
@@ -58,6 +59,7 @@ namespace Durin
 	struct FMetalDeviceProfile
 	{
 		static constexpr uint32 MaxVertexAttributes = 31;
+		ERHISampleCountFlags Samples = ERHISampleCountFlags::Samples1;
 		bool bBC = false;
 		bool bFloat32Filtering = false;
 		std::array<uint32, size_t(EPixelFormat::Count)> TypedBufferAlignments{};

@@ -46,6 +46,12 @@ namespace Durin
 		}
 	}
 
+	auto SupportsMetalMultisampling(EPixelFormat Format) -> bool
+	{
+		return Format == EPixelFormat::RGBA8_UNORM || Format == EPixelFormat::RGBA16_FLOAT
+			|| Format == EPixelFormat::D32 || Format == EPixelFormat::D32S8;
+	}
+
 	auto GetMetalFormatInfo(EPixelFormat Format) -> FMetalFormatInfo
 	{
 		switch (Format)
@@ -63,6 +69,7 @@ namespace Durin
 		case EPixelFormat::RGBA16_FLOAT: return {MTL::PixelFormatRGBA16Float, Shapes, Color, true, Shapes};
 		case EPixelFormat::RGBA32_FLOAT: return {MTL::PixelFormatRGBA32Float, Cube, Sampled};
 		case EPixelFormat::RG32_UINT: return {MTL::PixelFormatRG32Uint, Flat, Color};
+		case EPixelFormat::D32S8: return {MTL::PixelFormatDepth32Float_Stencil8, Array, Usage::ShaderResource | Usage::DepthStencilTargetable};
 		case EPixelFormat::D32: return {MTL::PixelFormatDepth32Float, Array, Sampled | Usage::DepthStencilTargetable};
 		case EPixelFormat::BC1_UNORM: return {MTL::PixelFormatBC1_RGBA, Cube, Compressed};
 		case EPixelFormat::BC1_UNORM_SRGB: return {MTL::PixelFormatBC1_RGBA_sRGB, Cube, Compressed};
@@ -107,6 +114,8 @@ namespace Durin
 	auto FMetalDeviceProfile::Probe(MTL::Device& Device) -> FMetalDeviceProfile
 	{
 		FMetalDeviceProfile Profile{.bBC = Device.supportsBCTextureCompression(), .bFloat32Filtering = Device.supports32BitFloatFiltering()};
+		if (Device.supportsTextureSampleCount(2)) Profile.Samples |= ERHISampleCountFlags::Samples2;
+		if (Device.supportsTextureSampleCount(4)) Profile.Samples |= ERHISampleCountFlags::Samples4;
 		for (auto Format : {EPixelFormat::R32_UINT, EPixelFormat::R32_SINT, EPixelFormat::R32_FLOAT,
 			EPixelFormat::RGBA8_UNORM, EPixelFormat::RGBA16_FLOAT, EPixelFormat::RGBA32_FLOAT})
 			Profile.TypedBufferAlignments[size_t(Format)] = Device.minimumTextureBufferAlignmentForPixelFormat(TypedFormat(Format));
@@ -121,8 +130,6 @@ namespace Durin
 		Caps.MaxTextureDimensionCube = Max2D;
 		Caps.MaxTextureDimension3D = MaxVolume;
 		Caps.MaxTextureArrayLayers = MaxLayers;
-		Caps.ColorSampleCounts = ERHISampleCountFlags::Samples1;
-		Caps.DepthSampleCounts = ERHISampleCountFlags::Samples1;
 		Caps.MaxColorAttachments = MaxSimultaneousRenderTargets;
 		// Conservative limits for the existing binding layout and single-queue encoders.
 		Caps.MinStorageBufferOffsetAlignment = 16;
@@ -153,6 +160,9 @@ namespace Durin
 	auto FMetalDeviceProfile::Capabilities() const -> FRHICapabilities
 	{
 		auto Caps = BaseCapabilities();
+		Caps.ColorSampleCounts = Caps.DepthSampleCounts = Samples;
+		Caps.bSupportsNonSolidFill = true;
+		Caps.bSupportsDepthClamp = true;
 		Caps.bSupportsSkyLighting = SupportsLinearFiltering(EPixelFormat::RGBA32_FLOAT)
 			&& SupportsLinearFiltering(EPixelFormat::RGBA16_FLOAT)
 			&& EnumHasAllFlags(GetMetalFormatInfo(EPixelFormat::RGBA16_FLOAT).StorageDimensions, Cube);
@@ -172,22 +182,34 @@ namespace Durin
 		if (!Dimension) return std::unexpected(Dimension.error());
 		if (!EnumHasAnyFlags(Format.Dimensions, *Dimension)) return std::unexpected("format does not support dimension");
 		const auto Shape = GetShape(*Dimension);
-		if (Desc.NumSamples != 1) return std::unexpected("only single-sample textures are implemented");
+		const bool Multisampled = Desc.NumSamples > 1;
+		if (Multisampled && (*Dimension != Flat || !SupportsMetalMultisampling(Desc.Format)
+			|| !EnumHasAnyFlags(Samples, static_cast<ERHISampleCountFlags>(Desc.NumSamples))
+			|| !EnumHasAnyFlags(Desc.Flags, Usage::RenderTargetable | Usage::DepthStencilTargetable)
+			|| EnumHasAnyFlags(Desc.Flags, Copy)))
+			return std::unexpected("unsupported multisample attachment");
+		const bool Resolve = EnumHasAnyFlags(Desc.Flags, Usage::ResolveTargetable);
+		if (Resolve && (!EnumHasAnyFlags(*Dimension, Array) || !SupportsMetalMultisampling(Desc.Format)
+			|| !Format.Supports(Usage::RenderTargetable)))
+			return std::unexpected("unsupported color resolve destination");
+		const auto Usages = Desc.Flags & ~Usage::ResolveTargetable;
 		if (Desc.Flags == Usage::None) return std::unexpected("missing texture usage");
-		if (!Format.Supports(Desc.Flags, *Dimension)) return std::unexpected("unsupported format usage for dimension");
-		if (!EnumHasAllFlags(Shape.Usages, Desc.Flags)) return std::unexpected("unsupported dimension usage");
+		if (!Format.Supports(Usages, *Dimension)) return std::unexpected("unsupported format usage for dimension");
+		if (!EnumHasAllFlags(Shape.Usages, Usages)) return std::unexpected("unsupported dimension usage");
 
 		MTL::TextureUsage NativeUsage = MTL::TextureUsageUnknown;
-		if (EnumHasAnyFlags(Desc.Flags, Usage::RenderTargetable | Usage::DepthStencilTargetable))
+		if (Resolve || EnumHasAnyFlags(Desc.Flags, Usage::RenderTargetable | Usage::DepthStencilTargetable))
 		{
-			if (Desc.NumMips != 1) return std::unexpected("attachments require one mip");
+			if (!Resolve && Desc.NumMips != 1) return std::unexpected("attachments require one mip");
 			NativeUsage |= MTL::TextureUsageRenderTarget;
 		}
 		if (EnumHasAnyFlags(Desc.Flags, Usage::ShaderResource)) NativeUsage |= MTL::TextureUsageShaderRead;
 		if (EnumHasAnyFlags(Desc.Flags, Usage::Storage)) NativeUsage |= MTL::TextureUsageShaderWrite;
+		if (Desc.Format == EPixelFormat::D32S8 && EnumHasAnyFlags(Desc.Flags, Usage::ShaderResource))
+			NativeUsage |= MTL::TextureUsagePixelFormatView;
 		const uint32 Layers = EnumHasAnyFlags(*Dimension, DimensionMask::TextureCube | DimensionMask::TextureCubeArray)
 			? Desc.ArraySize / TextureCubeFaceCount : Desc.ArraySize;
-		return FMetalTexturePlan{Format.Native, Shape.Type, NativeUsage, Layers,
+		return FMetalTexturePlan{Format.Native, Multisampled ? MTL::TextureType2DMultisample : Shape.Type, NativeUsage, Layers,
 			uint32(Desc.Extent.x), uint32(Desc.Extent.y), Desc.Depth, Desc.NumMips, Desc.NumSamples};
 	}
 }

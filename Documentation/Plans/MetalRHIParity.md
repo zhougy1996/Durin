@@ -13,7 +13,8 @@ Completed:
 [optional feature audit](#optional-features-and-transfers) covers descriptor
 fallback and transfer layouts. [Stage 2](#stage-2-evidence) passed on Mac
 Metal, including [cooked graphics and lifetime checks](#typed-graphics-and-lifetime).
-Stage 3 starts with attachments and graphics state. Remaining Stage 0
+[Stage 3](#stage-3-evidence) covers direct and graph-owned attachments and
+graphics state on Mac Metal. Remaining Stage 0
 measurements and platform checks stay open. The [first baseline](#stage-0-evidence) covers C1,
 the C2 shadow and Water descriptors, and C9 map dependencies and shared scene
 checks. The [C3–C8 audit](#c3c8-baseline) covers current view, binding,
@@ -112,8 +113,8 @@ and owning document. Recheck against the execution revision.
 | C2 Device limits | At Stage 0 the snapshot advertised 8192 for 2D and six layers despite broader exact admission. [Stage 1](#stage-1-evidence) aligns the limits. A dimension bit cannot specify filterability, blending or shader writes. | S1 define guaranteed limits versus exact combinations. Replace unrelated constants with device facts or justified conservative bounds. Keep ES3_1 independent of optional features. |
 | C3 Views and volumes | [Stage 2](#stage-2-evidence) admits single-mip layered color writes and resolves cube faces as physical array layers. Metal supports RGBA8_UNORM and RGBA16_FLOAT sampled and storage arrays and volumes. | Keep attachment and volume usage restrictions separate from shader view support. |
 | C4 Typed buffers | [Resource views](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md) share logical validation. Metal binds native texture buffers and Vulkan checks texel-buffer features. | See [typed graphics and lifetime](#typed-graphics-and-lifetime) for Metal replay and MoltenVK renaming. |
-| C5 Depth and samples | `MetalPipeline.cpp` accepts D32, default multisampling, fill, unit lines and no stencil or depth clamp. `MetalCommandContext.cpp` and texture admission also constrain attachments. RHI already models D24S8, D32S8 and sample masks. | S3 enable complete paths behind actual support. Preserve exact D24S8 identity. Choose D32S8 at feature selection when appropriate. Never reinterpret bytes or silently downgrade samples. |
-| C6 PSO identity | Vulkan and Metal separately compare canonical targets and sample counts. Full layout equality previously confused cascade Load with Clear. | S3 centralize the portable comparison in RHI. Retain format, active targets, resolve presence, read-only depth and sample compatibility. Keep load/store operations in the pass. |
+| C5 Depth and samples | [Stage 3](#stage-3-evidence) admits D32S8, device-qualified 2×/4× attachments, color resolve, line fill and depth clamp. | Preserve exact D24S8 identity. Query the full descriptor. Depth resolve and non-unit line width remain unsupported. |
+| C6 PSO identity | RHI compares active targets, resolve presence, depth access and raster samples. | Keep load/store actions and clear values in the pass. Both backend checks and Metal binding use the same comparison. |
 | C7 Execution | [Compute](../Runtime/Rendering/RHI/SynchronousComputePipelines.md) requires an independent queue for physical AsyncCompute. Metal maps roles to queue zero. Vulkan synchronization2 is API-specific. | S5 preserve logical-to-physical mapping and explicit memory dependencies. S7 gate independent scheduling on actual queues. Never report Vulkan features to enable portable code. |
 | C8 Memory | [Experimental aliasing](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md#experimental-transient-aliasing) assumes distinct resources sharing a retained backing. Metal uses shared buffers and private textures. RDG must choose independent storage before calling a required-success alias factory. Early release can invalidate recorded users. | S6 separate CPU-visible storage and private heaps. Require a compatible placement and lifetime proof or revise the experimental interface with both backends before enabling aliasing. |
 | C9 Qualification | Win32-specific Water tests and backend-named fixtures couple workloads to Vulkan setup. Plugin eligibility and successful launch alone cannot establish visual correctness. | S0/S4 extract shared inputs and oracles, keep platform setup local and check actual map, pass execution and readbacks. Preserve the original Vulkan gates. |
@@ -235,8 +236,8 @@ selection service remains open. See the separate [source Game check](#standalone
 unsupported optional descriptors before RDG allocation. Ordinary creation
 is terminal on failure. Use the exact query and negative tests in
 [Stage 0 evidence](#stage-0-evidence). For C5–C6 all required targets here
-are single-sample. Metal rejects multiple-mip D32, D24S8, D32S8 and the
-tested multisample targets. [Stage 2](#stage-2-evidence) extends the
+are single-sample. Metal rejects multiple-mip D32 and D24S8. See
+[Stage 3](#stage-3-evidence) for D32S8 and multisample support. [Stage 2](#stage-2-evidence) extends the
 original single-layer storage contract. A PSO mismatch on format, depth access, resolve or
 sample count must fail compatibility. Clear versus Load must remain legal.
 The [C3–C8 tests](#c3c8-baseline) also isolate these boundaries independently
@@ -951,8 +952,8 @@ above. Queue and memory policies have no separate shader permutation.
 | Owner and classification | First boundary and acceptance |
 | --- | --- |
 | C5 MetalRHI, required D32 and picking | `D32DepthRejectsFarDraw` preserved green and depth 0.25 at all 8×8 pixels. `AuthoredHitProxyIdsMatchVulkanThroughProductionRHI` matched RG32_UINT bytes across both Mac backends and replay modes, including zero outside the 2×2 scissor. |
-| C5 MetalRHI, unsupported | `RejectsUnsupportedShaderViews` verifies structurally valid D24S8, D32S8 and 2×/4× RGBA8 targets fail exact admission. Vulkan maps distinct depth formats. Metal pass encoding rejects resolves. `MetalPipeline.cpp` rejects stencil, non-default multisampling, non-fill modes, depth clamp and non-unit lines. Raster alternatives remain unverified on hardware. |
-| C6 RHI, required | `PipelineTargetsIgnorePassActionsButKeepDepthAccessAndResolve` and `GraphicsPipelineKeyCanonicalizesInactiveState` verify equal keys across pass actions and separation by depth access, resolve, format and sample count. `DepthArrayLayersDrawIndependently` binds a Load pipeline in Clear passes and reads 0.125 on all three layers. Validation calls `IsCompatibleWithPass`. Vulkan and Metal still duplicate the canonical target plus raster sample comparison, also used at Metal bind. |
+| C5 MetalRHI, Stage 0 only | Before [Stage 3](#stage-3-evidence), `RejectsUnsupportedShaderViews` verified structurally valid D24S8, D32S8 and 2×/4× RGBA8 targets fail exact admission. Vulkan maps distinct depth formats. Metal pass encoding rejects resolves. `MetalPipeline.cpp` rejects stencil, non-default multisampling, non-fill modes, depth clamp and non-unit lines. Raster alternatives remain unverified on hardware. |
+| C6 RHI, required | `PipelineTargetsIgnorePassActionsButKeepDepthAccessAndResolve` and `GraphicsPipelineKeyCanonicalizesInactiveState` verify equal keys across pass actions and separation by depth access, resolve, format and sample count. `DepthArrayLayersDrawIndependently` binds a Load pipeline in Clear passes and reads 0.125 on all three layers. Validation calls `IsCompatibleWithPass`. The comparison was duplicated until [Stage 3](#stage-3-evidence). |
 | C7 RenderCore and RHI, required serial fallback | `RDGCompile.cpp` requires independent compute, transitions, handoffs and applicable allocator support. Validation follows the physical queue. `DeviceAndSingleQueueInitializeInBothExecutionModes` confirms Metal maps both roles to queue zero, advertises no Vulkan synchronization2 and keeps both submissions pending through CPU flush. After GPU submit, waiting on the second completes both. Native async overlap remains conditional. |
 | C8 Renderer and RHI, required independent fallback | Metal inherits false from `RHISupportsTransientAliasing`. `GraphAliasingSharesOnePoolEntryAcrossExecutions` preserves two planned handoffs with support disabled, runs all three callbacks and records no alias source or extra alias creation. `PhysicalAliasingRecordsAcquireBeforeFirstUseAndPreservesIndependentFallback` checks zero native alias barriers on fallback. The earlier scene receipt covers equal pixels at widths 96 and 112. No heap benefit measured. |
 
@@ -1145,21 +1146,83 @@ Cook integration, library decoding and Metal headless regression tests.
 Requires Stage 1. Can proceed alongside Stage 2 for existing views. Outcome is
 correct pass reuse and equivalent raster output.
 
-- [ ] Move C6 comparison into one tested RHI operation used by both backend
+- [x] Move C6 comparison into one tested RHI operation used by both backend
   checks and Metal command binding. Distinguish pipeline identity from encoder
   state. Test Clear then Load reuse and deliberate format, access, resolve and
   sample mismatches.
-- [ ] Implement selectable D32S8, independent depth and stencil actions, plane
+- [x] Implement selectable D32S8, independent depth and stencil actions, plane
   views, front/back operations, masks, references, clear and readback. Cover
   read-only transitions. Exercise supported 2x/4x and other advertised MSAA
   counts across texture creation, pipeline compilation, render pass resolve,
   store policy and sampling. Gate depth resolve separately from color resolve.
-- [ ] Encode wireframe and depth clamp where supported. Verify reset after
+- [x] Encode wireframe and depth clamp where supported. Verify reset after
   pipeline and encoder switches. Keep unsupported widths explicit. Reject
   unsupported combinations before native pipeline creation.
-- [ ] Exit on depth occlusion, stencil masks, edge coverage, preserved cascade
+- [x] Exit on depth occlusion, stencil masks, edge coverage, preserved cascade
   regions, resolve destination ranges and picking IDs in both replay modes.
   Verify cache reuse for compatible passes and separation for incompatible ones.
+- [x] Extend RDG attachment declarations and dependency tracking to express
+  color resolve destinations and independent stencil actions before exposing
+  them to graph-owned rendering features.
+
+#### Stage 3 evidence
+
+2026-12-27, Apple M4, Mac arm64 Release. UE 5.8.4 MetalRHI
+`MetalPipeline.cpp`, `MetalStateCache.cpp` and `MetalCommandEncoder.cpp`
+separate attachment identity, resolve storage and encoder raster state.
+Durin now uses [one attachment resolver](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md#render-pass-attachments)
+for validation, Metal and Vulkan. `IsGraphicsPipelineCompatibleWithPass`
+checks pass compatibility. The cache tests reuse a pipeline across Clear
+and Load, distinguish formats and reject depth access, resolve and sample
+mismatches. Invalid resolve extents, missing targets, overlaps and
+out-of-bounds layers fail before encoding.
+
+Release Editor passed 679 cases with validation on and 679 off across
+RHICommandListTests, RHIPipelineCreationTests, RHIResourceViewValidationTests,
+RenderContractTests, MetalRHIHeadlessTests, MetalSceneQualificationTests,
+MetalSkyLightingTests and MetalTypedGraphicsTests.
+Release Game passed CookedWaterBodiesDemoMetalTests against the existing
+Stage 2 Water Cook and MetalTypedGraphicsTests against the freshly generated
+library with validation on.
+
+- `ColorResolvePreservesSelectedMipLayerAndCoverage` stores and resolves
+  2× and 4× RGBA8 targets, then loads and resolves them again with source
+  discard. A shader reads mip 1 of layer 1. The edge includes fractional
+  coverage and layer 0 retains its marker. Color resolve has an explicit
+  destination. The current pass descriptor has no depth resolve operation.
+- `StencilPlanesPreserveMaskedFacesAcrossDepthClearAndReadOnlyPass` reads
+  depth 0.5 and stencil 0xa5/0xa3 through separate D32S8 views. A masked
+  read-only test accepts only the first half. The existing RDG D24S8
+  depth-only range exposed an overly strict combined-plane check. Depth-only
+  selection now excludes active stencil actions and Metal preserves stencil.
+- `DepthAtlasLoadsPreserveEarlierCascadeAndRejectFarFragments` reads
+  0.25, 0.75 and untouched 1.0 across overlapping scissor regions.
+  `RasterModesResetBetweenPipelinesAndEncoders` checks line fill, solid fill,
+  clamp and clipping. The hit-proxy test compares exact picking bytes with
+  MoltenVK. These GPU tests cover inline and threaded execution.
+
+UE 5.8.4 `RenderGraphBuilder.cpp` and `RenderGraphPass.cpp` enumerate resolve
+destinations and the depth and stencil planes separately. Durin follows that
+model in [RDG attachment declarations](../Runtime/Rendering/Pipeline/RenderGraph.md#runtime-attachment-boundaries).
+The resolve destination uses the existing RHI color attachment access. Its
+selected range remains produced when the multisample source is discarded.
+Resolve passes retain their encoder boundary. Depth and stencil share access
+and have independent load and store actions.
+
+`GraphResolvesStencilTestAfterIndependentDepthClear` clears D32S8 stencil
+to 0xa5, clears depth in the next pass and draws through an equal stencil
+test. All 64 resolved pixels read back white in inline and threaded Metal.
+Graph tests verify culling, missing producers for discarded planes and
+unwritten mips, invalid resolve pairs, capture paths and the native boundary
+before a subsequent multisample load.
+
+Both Release Editor and Game built all targets. RenderContractTests,
+MetalRHIHeadlessTests, MetalSceneQualificationTests and MetalSkyLightingTests
+passed 379 distinct cases per validation mode. The validation-on run included
+a separate follow-up for the resolve boundary. CookedWaterBodiesDemoMetalTests
+and MetalTypedGraphicsTests passed on threaded Metal with validation enabled
+using the existing cooked assets. Native Win64 Vulkan and performance sampling
+were outside this run.
 
 ### Stage 4: Qualify shared scenes and cooked content
 

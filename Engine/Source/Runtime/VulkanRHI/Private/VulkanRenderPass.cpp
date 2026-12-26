@@ -216,19 +216,20 @@ namespace Durin::VulkanRHI
 		uint32 AttachmentIndex = 0;
 		for (uint32 Index = 0; Index < RPInfo.RenderTargetLayout.NumColorRenderTargets; ++Index)
 		{
-			const auto& Clear = RPInfo.ColorClearValues[Index];
-			check(Clear.Binding == EClearBinding::Color);
-			ClearValues[AttachmentIndex++].setColor({Clear.ClearValue.Color[0], Clear.ClearValue.Color[1], Clear.ClearValue.Color[2], Clear.ClearValue.Color[3]});
-			if (RPInfo.RenderTargetLayout.ColorAttachments[Index].bHasResolveTarget)
+			const auto& Color = RPInfo.RenderTargetLayout.ColorAttachments[Index];
+			if (Color.RenderTarget.LoadAction == ERHIRenderTargetLoadAction::Clear)
 			{
-				++AttachmentIndex;
+				const auto& Clear = RPInfo.ColorClearValues[Index].ClearValue.Color;
+				ClearValues[AttachmentIndex].setColor({Clear[0], Clear[1], Clear[2], Clear[3]});
 			}
+			AttachmentIndex += Color.bHasResolveTarget ? 2 : 1;
 		}
-		if (RPInfo.RenderTargetLayout.bHasDepthStencil)
+		const auto& Depth = RPInfo.RenderTargetLayout.DepthStencilAttachment;
+		if (RPInfo.RenderTargetLayout.bHasDepthStencil && (Depth.LoadAction == ERHIRenderTargetLoadAction::Clear
+			|| Depth.StencilLoadAction == ERHIRenderTargetLoadAction::Clear))
 		{
-			const auto& Clear = RPInfo.DepthStencilClearValue;
-			check(Clear.Binding == EClearBinding::DepthStencil);
-			ClearValues[AttachmentIndex].setDepthStencil({Clear.ClearValue.DSValue.Depth, Clear.ClearValue.DSValue.Stencil});
+			const auto& Clear = RPInfo.DepthStencilClearValue.ClearValue.DSValue;
+			ClearValues[AttachmentIndex].setDepthStencil({Clear.Depth, Clear.Stencil});
 		}
 		Context.GetCommandBuffer()->BeginRenderPass(RenderPass, Framebuffer, ClearValues, DebugName, Contents);
 	}

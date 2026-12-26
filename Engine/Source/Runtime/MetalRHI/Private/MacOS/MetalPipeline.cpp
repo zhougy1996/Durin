@@ -119,31 +119,36 @@ namespace Durin
 		const char* Text = Description ? Description->utf8String() : nullptr;
 		return Text ? Text : "unknown error";
 	}
-	auto CreateMetalGraphicsPipeline(MTL::Device* Device, const FGraphicsPipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState>
+	static auto ToMetalStencilOp(ERHIStencilOp Op) -> MTL::StencilOperation
+	{
+		switch (Op)
+		{
+		case ERHIStencilOp::Keep: return MTL::StencilOperationKeep;
+		case ERHIStencilOp::Zero: return MTL::StencilOperationZero;
+		case ERHIStencilOp::Replace: return MTL::StencilOperationReplace;
+		case ERHIStencilOp::IncrementClamp: return MTL::StencilOperationIncrementClamp;
+		case ERHIStencilOp::DecrementClamp: return MTL::StencilOperationDecrementClamp;
+		case ERHIStencilOp::Invert: return MTL::StencilOperationInvert;
+		case ERHIStencilOp::IncrementWrap: return MTL::StencilOperationIncrementWrap;
+		case ERHIStencilOp::DecrementWrap: return MTL::StencilOperationDecrementWrap;
+		default: RHITerminateOnFailure("Metal stencil", "invalid stencil operation");
+		}
+	}
+
+	auto CreateMetalGraphicsPipeline(MTL::Device* Device, const FRHICapabilities& Caps,
+		const FGraphicsPipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState>
 	{
 		const FMetalAutoreleasePool Pool;
-		if (!Device || !Initializer.BoundShaders.VertexShader
-			|| !Initializer.BoundShaders.FragmentShader
-			|| !Initializer.VertexDeclaration
-			|| !Initializer.RasterizerState || !Initializer.DepthStencilState || !Initializer.BlendState
+		auto Key = BuildGraphicsPipelineStateKey(Initializer, &Caps);
+		if (!Device || !Key || !IsMetalShaderTarget(Key->Target)
 			|| (Initializer.PrimitiveTopology != FGraphicsPipelineStateInitializer::EPrimitiveTopology::TriangleList
-				&& Initializer.PrimitiveTopology != FGraphicsPipelineStateInitializer::EPrimitiveTopology::LineList)
-			|| Initializer.RenderTargetLayout.NumColorRenderTargets > MaxSimultaneousRenderTargets
-			|| (Initializer.RenderTargetLayout.NumColorRenderTargets == 0
-				&& !Initializer.RenderTargetLayout.bHasDepthStencil)
-			|| (Initializer.RenderTargetLayout.bHasDepthStencil
-				&& !GetMetalFormatInfo(Initializer.RenderTargetLayout.DepthStencilAttachment.Format)
-					.Supports(ETextureCreateFlags::DepthStencilTargetable))
-			|| Initializer.MultisampleState != FRHIMultisampleState{}
-			|| Initializer.DepthStencilState->GetInitializer().bEnableStencil
-			|| (!Initializer.RenderTargetLayout.bHasDepthStencil
-				&& Initializer.DepthStencilState->GetInitializer() != FDepthStencilStateInitializerRHI{})
-			|| Initializer.RasterizerState->GetInitializer().PolygonMode != ERHIPolygonMode::Fill
-			|| Initializer.RasterizerState->GetInitializer().bEnableDepthClamp
-			|| Initializer.RasterizerState->GetInitializer().LineWidth != 1.0f)
-			RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-		auto Key = BuildGraphicsPipelineStateKey(Initializer, nullptr);
-		if (!Key || !IsMetalShaderTarget(Key->Target)) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
+				&& Initializer.PrimitiveTopology != FGraphicsPipelineStateInitializer::EPrimitiveTopology::LineList))
+			RHITerminateOnFailure("Metal graphics pipeline", "invalid layout or unsupported graphics state");
+		const auto Samples = Key->MultisampleState.RasterSamples;
+		const auto DepthFormat = Key->RenderTargets.DepthStencilFormat;
+		if (Initializer.RenderTargetLayout.bHasDepthStencil
+			&& !GetMetalFormatInfo(DepthFormat).Supports(ETextureCreateFlags::DepthStencilTargetable))
+			RHITerminateOnFailure("Metal depth attachment", "unsupported depth format");
 		auto* Vertex = dynamic_cast<FMetalShader*>(
 			Initializer.BoundShaders.VertexShader
 		);
@@ -158,7 +163,8 @@ namespace Durin
 		auto Desc = NS::TransferPtr(MTL::RenderPipelineDescriptor::alloc()->init());
 		Desc->setVertexFunction(Vertex->GetFunction());
 		Desc->setFragmentFunction(Fragment->GetFunction());
-		Desc->setSampleCount(1);
+		Desc->setRasterSampleCount(Samples);
+		Desc->setAlphaToCoverageEnabled(Key->MultisampleState.bEnableAlphaToCoverage);
 		const bool bLineList = Initializer.PrimitiveTopology
 							   == FGraphicsPipelineStateInitializer::EPrimitiveTopology::LineList;
 		Desc->setInputPrimitiveTopology(bLineList ? MTL::PrimitiveTopologyClassLine : MTL::PrimitiveTopologyClassTriangle);
@@ -169,7 +175,8 @@ namespace Durin
 									.RenderTarget.Format;
 			const auto Info = GetMetalFormatInfo(Format);
 			const auto& Blend = Initializer.BlendState->GetInitializer()[Index];
-			if (!Info.Supports(ETextureCreateFlags::RenderTargetable) || (Blend.bEnable && !Info.bBlendable))
+			if (!Info.Supports(ETextureCreateFlags::RenderTargetable)
+				|| (Samples > 1 && !SupportsMetalMultisampling(Format)) || (Blend.bEnable && !Info.bBlendable))
 				RHITerminateOnFailure("Metal color attachment", "unsupported format or blending");
 			auto* NativeBlend = Desc->colorAttachments()->object(Index);
 			NativeBlend->setPixelFormat(Info.Native);
@@ -203,7 +210,9 @@ namespace Durin
 			}
 		}
 		if (Initializer.RenderTargetLayout.bHasDepthStencil)
-			Desc->setDepthAttachmentPixelFormat(ToMetalPixelFormat(Initializer.RenderTargetLayout.DepthStencilAttachment.Format));
+			Desc->setDepthAttachmentPixelFormat(ToMetalPixelFormat(DepthFormat));
+		if (DepthFormat == EPixelFormat::D32S8)
+			Desc->setStencilAttachmentPixelFormat(ToMetalPixelFormat(DepthFormat));
 		auto VertexDesc = NS::RetainPtr(MTL::VertexDescriptor::vertexDescriptor());
 		for (const auto& Element : Initializer.VertexDeclaration->GetElements())
 		{
@@ -230,12 +239,26 @@ namespace Durin
 			if (IsMetalPipelineCompilationFailure(Error)) return nullptr;
 			RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		}
-		const auto Compare = ToMetalDepthCompare(Initializer.DepthStencilState->GetInitializer().CompareOp);
-		if (!Compare) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
+		const auto& State = Key->DepthStencilState;
 		auto DepthDesc = NS::TransferPtr(MTL::DepthStencilDescriptor::alloc()->init());
 		// Metal validation requires an explicit disabled state for color-only passes.
-		DepthDesc->setDepthCompareFunction(Initializer.RenderTargetLayout.bHasDepthStencil && Initializer.DepthStencilState->GetInitializer().bEnableTest ? *Compare : MTL::CompareFunctionAlways);
-		DepthDesc->setDepthWriteEnabled(Initializer.RenderTargetLayout.bHasDepthStencil && Initializer.DepthStencilState->GetInitializer().bEnableWrite);
+		DepthDesc->setDepthCompareFunction(State.bEnableTest ? *ToMetalDepthCompare(State.CompareOp) : MTL::CompareFunctionAlways);
+		DepthDesc->setDepthWriteEnabled(State.bEnableWrite);
+		if (State.bEnableStencil)
+		{
+			const auto MakeFace = [&](const FRHIStencilFaceState& Face) {
+				auto Native = NS::TransferPtr(MTL::StencilDescriptor::alloc()->init());
+				Native->setStencilCompareFunction(*ToMetalDepthCompare(Face.CompareOp));
+				Native->setStencilFailureOperation(ToMetalStencilOp(Face.FailOp));
+				Native->setDepthFailureOperation(ToMetalStencilOp(Face.DepthFailOp));
+				Native->setDepthStencilPassOperation(ToMetalStencilOp(Face.PassOp));
+				Native->setReadMask(State.StencilCompareMask);
+				Native->setWriteMask(State.StencilWriteMask);
+				return Native;
+			};
+			DepthDesc->setFrontFaceStencil(MakeFace(State.FrontFace).get());
+			DepthDesc->setBackFaceStencil(MakeFace(State.BackFace).get());
+		}
 		auto DepthStencil = NS::TransferPtr(Device->newDepthStencilState(DepthDesc.get()));
 		if (!DepthStencil) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		GraphicsPipelinesCreated.fetch_add(1, std::memory_order_relaxed);

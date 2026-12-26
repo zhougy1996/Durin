@@ -40,8 +40,6 @@ namespace Durin
 		auto DeclaresTextureView(const FRDGTextureView* View) const -> bool;
 		auto ApplyStaticUniformBuffers(FRHIComputeCommandList& Target) const -> void;
 		auto GetDeclaredUniformBuffer(const void* Data) const -> FRHIUniformBuffer*;
-		auto GetDeclaredAttachment(FRDGTextureRef Texture, const FRHITextureSubresourceRange& Range,
-			ERHIAccess Access, ERHIRenderTargetLoadAction Load, ERHIRenderTargetStoreAction Store) const -> FRDGAttachmentView;
 
 		const FRDGBuilder::FState& Graph;
 		uint32 PassIndex = 0;
