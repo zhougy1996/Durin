@@ -9,7 +9,7 @@ Completed: 2026-12-26
 
 ## Current Status
 
-On 2026-12-26 the owner accepted the [Stage 4 evidence](#stage-4-evidence) and waived the remaining Stage 5 acceptance work because this machine could not provide stable comparison conditions. The same 118 items took 11 draws and 8 parameter sets, down from 90 and 88. Atlas, submission, residency and game HUD checks passed. The [surface contract](../../../Runtime/Application/MonaWidgets.md#native-surfaces) applies to the renderer handed to [M2 Stage 7](MonaEditorWorkspace.md#stage-7-measure-and-adopt-the-workspace). Integrated Release adoption remains a separate decision.
+On 2026-12-26 the owner accepted the [Stage 4 evidence](#stage-4-evidence) and waived the remaining Stage 5 acceptance work because this machine could not provide stable comparison conditions. The same 118 items took 11 draws and 8 parameter sets, down from 90 and 88. Atlas, submission, residency and game HUD checks passed. The [surface contract](../../../Runtime/Application/MonaWidgets.md#native-surfaces) applies to the renderer handed to [M2 Stage 7](MonaEditorWorkspace.md#stage-7-measure-and-adopt-the-workspace). Integrated Release adoption remains a separate decision. See the [supplementary Debug measurements](#stage-5-evidence) for the tested revision.
 
 ## Goal
 
@@ -127,7 +127,27 @@ On 2026-12-26, Win64 Debug at `05173592a` plus the Stage 4 diff passed. Local UE
 
 ### Stage 5: Verify Debug performance and rendering parity
 
-The owner waived the matched Debug comparison and full rendering and input parity sweep. Frame p95, the gap to ImGui and pixel parity across window sizes and DPI settings remain unverified. The criteria below record the original measurement protocol. Stage 4 captures remain diagnostic.
+The owner waived the matched Debug comparison and full rendering and input parity sweep. The original criteria below remain unscored. The owner requested a current-version check only. The supplementary measurements cover selected configurations and do not change the waiver or qualify Release performance.
+
+#### Stage 5 evidence
+
+Win64 Debug at `400a47e75` used Sandbox GrayboxStage15, RTX 3090, threaded Vulkan, normal validation, uncapped frames and VSync off. Raw CSV, settings and logs are under `Build/MonaPerformance/400a47e75/<case>/`. Each idle case used one focused client at 200%, no selection and the same 2911 × 1731 scene. The Mona client was 3840 × 2019 and forced ImGui was 3709 × 1929. Take frames 180–779 after 180 warm-up frames and report the median of three run statistics. Times are milliseconds.
+
+| Current idle measurement | Mona | ImGui |
+| --- | ---: | ---: |
+| Frame median / p95 | 4.376 / 5.498 | 4.618 / 5.789 |
+| FPS from mean interval | 222.5 | 210.9 |
+| Game thread UI build median | 0.710 | 1.395 |
+| Frame sync median | 3.071 | 2.650 |
+| Render thread recording mean with probes | 0.121 | 0.159 |
+| RHI thread UI replay mean with probes | 0.286 | 0.287 |
+| Recorded draws / parameter sets | 11 / 8 | 13 / 6 |
+
+- Ordinary pairs were `monaD` through `monaF` and `imgD` through `imgF`. Control medians spanned 4.566–4.654. Reject `mona1` for changed paint content and ordinary A–C for control drift above 5%. Background video decoding was observed during the initial series. Treat times as diagnostic without confirmed GPU exclusivity. Sync overlaps work and cannot be charged to UI replay.
+- Probe pairs were `monaPassA` through `monaPassC` and `imgPassA` through `imgPassC`. All six passed presentation and command checks. Mona retained 118 items with no skips and 0.190 median preparation. Stages 1 → 2 → 3 → final used 112 → 90 → 90 → 11 draws and 113 → 91 → 88 → 8 parameter sets, reductions of 90.2% and 92.9%. One 144 KiB artwork page adds 80 KiB per copy, within the 288 KiB cap. Estimated residency rose from 722,200 to 886,040 bytes. Shutdown reported zero live surface buffers.
+- In `scroll2` through `scroll4`, select Graybox_Floor in the docked 3200 × 1900 client and alternate 125 wheel steps 40 ms apart over Outliner. The first selected frames (376, 391, 373) took 58.196–62.370. Median UI build was 57.072, including 49.616 in root update and packet preparation. Recording took 0.270–0.326. After 180 frames from selection, the next 600 focused frames had median / p95 intervals of 5.325 / 6.706 and preparation of 0.295 / 1.590. These intervals do not measure input latency. Split root update from packet preparation if the first-use spike persists in Release. The evidence does not justify generic RHI changes.
+- `compact3` at 640 × 360 logical verified scroll limits, floor selection, Window popup dismissal, Details and viewport tabs. In `drag`, X changed from 0 to 1.100 and Escape restored 0 before live rollback to ImGui. `split2` and `split3` showed three columns. Across launches and within `split3`, all changed pixels were inside the live FPS digits. `max2` covered the maximized layout. `float2` paired a 200% primary with 150% Outliner and viewport windows and a 1440 × 786 scene. Discard earlier incomplete or DPI-virtualized captures.
+- DevTool passed MonaViewportTests, EditorGridVulkanTests, EditorShellTests, ViewportTests and SandboxGameplayTests together. These cover camera preview, viewport remount, clipping, icon sampling and text. The 100% and 125% checks used fixtures only. Rechecked the [Stage 4](#stage-4-evidence) game HUD CSV with the review tool for the same renderer implementation. The 1280 × 720 overlay used one draw for five items. No new cooked game run or Release adoption score.
 
 ## Debug measurement and exit criteria
 
