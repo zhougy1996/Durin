@@ -104,10 +104,16 @@ namespace Durin
 
 			std::shared_ptr<const FInputs> Inputs;
 			std::vector<FPrimitive> Primitives;
-			FPrimitive* Current = nullptr;
 			std::vector<FEntry> Entries;
 			bool bBuilt = false;
 
+		};
+
+		struct FStaticMeshCommandBuildRequest
+		{
+			const FStaticMeshCommandBuildContext::FInputs& Inputs;
+			FStaticMeshCommandBuildContext::FPrimitive& Primitive;
+			uint32 MeshIndex;
 		};
 
 		FCachedPassMeshDrawListContextDeferred::FCachedPassMeshDrawListContextDeferred()
@@ -213,28 +219,38 @@ namespace Durin
 				for (auto& Primitive : Context->Primitives)
 				{
 					if (!(Primitive.Passes & MeshPassMask(Pass))) continue;
-					Context->Current = &Primitive;
-					require(Primitive.Meshes.size() <= INT32_MAX);
-					for (int32 Index = 0; Index < static_cast<int32>(Primitive.Meshes.size()); ++Index)
-						if (Primitive.Relevances[Index].CanCache(Primitive.List->Meshes[Index]))
-							Processor->AddMeshBatch(*Context, Primitive.Meshes[Index], ~uint64(0), Index);
+					require(Primitive.Meshes.size() <= UINT32_MAX);
+					for (uint32 Index = 0; Index < Primitive.Meshes.size(); ++Index)
+					{
+						auto& Relevance = Primitive.Relevances[Index];
+						if (!Relevance.CanCache(Primitive.List->Meshes[Index])) continue;
+						const auto Before = Context->Entries.size();
+						Processor->AddMeshBatch({*Context->Inputs, Primitive, Index}, Primitive.Meshes[Index]);
+						if (Context->Entries.size() == Before) continue;
+						// Cacheable meshes emit at most one command for each pass.
+						auto& Entry = Context->Entries.back();
+						require(Context->Entries.size() == Before + 1 && Entry.Command.bFinalized && Entry.Selection.Pass == Pass);
+						Entry.Primitive = &Primitive;
+						Entry.MeshIndex = Index;
+						Relevance.CommandInfosMask |= MeshPassMask(Pass);
+					}
 				}
 			}
-			Context->Current = nullptr;
 			Context->bBuilt = true;
 			return Context->Entries.size();
 		}
 
-		void FCachedPassMeshDrawListContextDeferred::FinalizeCommand(const FMeshDrawCommandBuildInput& Input, FMeshDrawCommand& Command)
+		auto FCachedPassMeshDrawListContextDeferred::AddCommand(FMeshDrawCommand& Initializer,
+			const FGraphicsMinimalPipelineStateInitializer& State, const FMeshDrawSelection& Selection) -> FMeshDrawCommand&
 		{
-			require(Context->Current && !Command.bFinalized && Command.bCached && !Command.CachedPipelineId);
+			return Context->Entries.emplace_back(nullptr, INDEX_NONE_U32, Selection, State, std::move(Initializer)).Command;
+		}
+
+		void FCachedPassMeshDrawListContextDeferred::FinalizeCommand(FMeshDrawCommand& Command, const FMeshDrawInstance*, uint64)
+		{
+			require(!Command.bFinalized && !Command.CachedPipelineId);
+			Command.bCached = true;
 			Command.bFinalized = true;
-			auto& Mask = Context->Current->Relevances[Input.StaticMeshIndex].CommandInfosMask;
-			const auto Bit = MeshPassMask(Input.ShaderBindings.GetSelection().Pass);
-			require(!(Mask & Bit));
-			Mask |= Bit;
-			Context->Entries.emplace_back(Context->Current, Input.StaticMeshIndex, Input.ShaderBindings.GetSelection(),
-				Input.ShaderBindings.GetInitializer(), std::move(Command));
 		}
 
 		void FCachedPassMeshDrawListContextDeferred::DeferredFinalizeMeshDrawCommands(FContexts& Contexts, FScene& Scene)
@@ -290,11 +306,10 @@ namespace Durin
 		return CacheMeshDrawCommandsTask;
 	}
 
-	auto FMeshPassProcessor::AddMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
-		uint64 BatchElementMask, int32 StaticMeshId) -> void
+	auto FMeshPassProcessor::AddMeshBatch(const FStaticMeshCommandBuildRequest& Request, const FMeshBatch& MeshBatch) -> void
 	{
 		if (MeshBatch.bUseForMaterial)
-			ProcessStaticMeshBatch(Context, MeshBatch, BatchElementMask, StaticMeshId, EMeshCollectionPurpose::Receiver);
+			ProcessStaticMeshBatch(Request, MeshBatch, EMeshCollectionPurpose::Receiver);
 	}
 
 	static auto MeshRasterOptions(const FMeshBatch& Mesh, bool Wireframe = false) -> FMeshPipelineRasterOptions
@@ -304,17 +319,15 @@ namespace Durin
 			.bOrientationChanging = Mesh.DeformationRaster.bOrientationChanging};
 	}
 
-	auto FMeshPassProcessor::ProcessStaticMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
-		uint64 BatchElementMask, int32 StaticMeshId, EMeshCollectionPurpose Purpose) const -> void
+	auto FMeshPassProcessor::ProcessStaticMeshBatch(const FStaticMeshCommandBuildRequest& Request, const FMeshBatch& MeshBatch, EMeshCollectionPurpose Purpose) const -> void
 	{
-		auto& Source = *Context.Current;
-		const auto& Inputs = *Context.Inputs;
+		auto& Source = Request.Primitive;
+		const auto& Inputs = Request.Inputs;
 		const auto& Batch = MeshBatch;
 		const bool bGBuffer = GetVertexFactoryPass() == MaterialMeshPassGBuffer;
-		if (!(BatchElementMask & 1)) return;
 		if (FMeshBatchCollector(Purpose).Validate(Batch) != EGeometrySubmissionOutcome::Submitted) return;
 		const auto Element = Batch.GetElement(0);
-		auto& Support = Source.Support[StaticMeshId];
+		auto& Support = Source.Support[Request.MeshIndex];
 		const auto& Binding = Support.Binding;
 		const auto& Factory = Support.Factory;
 		if (!Binding || !Binding->Declaration || Binding->Streams.empty() || !Factory || Factory->GetLayoutKey() != Batch.LayoutKey) return;
@@ -327,7 +340,7 @@ namespace Durin
 		const bool bSupportsGBuffer = bGBuffer || (Purpose == EMeshCollectionPurpose::Receiver && Supports(MaterialMeshPassGBuffer));
 		const auto& Requested = Batch.StaticInputs->Material;
 		if (!Requested) return;
-		if (!IsMeshRelevant(Requested->GetRenderingThreadProperties(), Source.Participation, bSupportsGBuffer)) return;
+		if (!ShouldDrawBatch(Requested->GetRenderingThreadProperties(), *Factory, Source.Participation, bSupportsGBuffer)) return;
 		const auto* Proxy = Element.MaterialRenderProxy;
 		FMeshPassShaders Shaders;
 		const auto* Selected = SelectMaterial(*Requested, Proxy, Inputs.Default.get(), Inputs.DefaultProxy,
@@ -341,12 +354,9 @@ namespace Durin
 		const auto& RasterMaterial = GetPass() == EMeshPipelinePass::ShadowDepth ? *Requested : Material;
 		const auto State = MakeMeshPipelineState(RasterMaterial.GetRenderingThreadProperties(), MeshRasterOptions(Batch));
 		const FMeshPassProcessorBatch PassBatch{Material.GetRenderingThreadProperties(), *Factory, State,
-			Element.Draw.Topology, Source.Participation, bSupportsGBuffer};
-		FMeshPassShaderBindings Pipeline;
-		if (!PreparePipeline(PassBatch, Shaders, Binding->Declaration, Pipeline)) return;
-		const FMeshDrawCommandBuildInput Input{.Binding = Binding.get(), .Mesh = Batch, .ShaderMap = Material.GetRenderingThreadShaderMap().get(),
-			.ShaderBindings = Pipeline, .Material = Uniforms, .StaticMeshIndex = static_cast<uint32>(StaticMeshId)};
-		if (const auto Result = BuildMeshDrawCommands(PassBatch, Input); !Result)
+			Element.Draw.Topology};
+		if (const auto Result = BuildMeshDrawCommands(PassBatch, Batch, *Binding,
+			Material.GetRenderingThreadShaderMap().get(), Shaders, Uniforms); !Result)
 			DURIN_ERROR("Static mesh command build failed: pass={}, error={}", static_cast<uint8>(GetPass()), Result.Error);
 	}
 
@@ -401,32 +411,19 @@ namespace Durin
 		delete Work;
 	}
 
-	auto FMeshPassProcessor::AddMeshBatch(const FDynamicMeshCommandBuildRequest& Request, std::optional<std::array<float, 3>> Bias) const -> bool
+	auto FMeshPassProcessor::AddMeshBatch(const FDynamicMeshCommandBuildRequest& Request) const -> bool
 	{
 		const auto& Mesh = Request.Mesh;
 		const auto& Binding = Request.Binding;
-		const auto& Instance = Request.Instance;
 		const auto Index = Request.Index;
-		auto Mask = Request.Mask;
 		const auto Element = Mesh.GetElement(Index);
 		const auto& Program = Request.Material.GetRenderingThreadShaderMap();
 		const auto& Raster = GetPass() == EMeshPipelinePass::ShadowDepth ? Request.Requested : Request.Material;
 		const auto State = MakeMeshPipelineState(Raster.GetRenderingThreadProperties(), MeshRasterOptions(Mesh, Request.bWireframe));
 		const FMeshPassProcessorBatch Batch{Request.Material.GetRenderingThreadProperties(), *Request.Factory, State,
-			Element.Draw.Topology, {}, Instance.Metadata.bSupportsGBuffer};
-		FMeshPassShaderBindings Pipeline;
-		if (!PreparePipeline(Batch, Request.Shaders, Binding.Declaration, Pipeline)) return false;
-		const FMeshDrawCommandBuildInput Input{.Binding = &Binding, .Mesh = Mesh, .ShaderMap = Program.get(),
-			.ShaderBindings = Pipeline, .Material = Request.Uniforms,
-			.FirstInstanceInput = static_cast<uint32>(DrawListContext->GetDynamicPass()->Instances.size()),
-			.ElementIndex = Index, .RasterBias = Bias};
-		if (!BuildMeshDrawCommands(Batch, Input, Mask)) return false;
-		auto Source = Instance;
-		for (; Mask; Mask &= Mask - 1)
-		{
-			Source.SectionId = Mesh.GetElement(Index + std::countr_zero(Mask)).ElementId;
-			DrawListContext->GetDynamicPass()->AddInstance(Source);
-		}
+			Element.Draw.Topology};
+		if (!BuildMeshDrawCommands(Batch, Mesh, Binding, Program.get(), Request.Shaders, Request.Uniforms,
+			&Request.Instance, Index, Request.Mask)) return false;
 		if (auto* Counts = GetMeshWorkCounts())
 			++Counts->DynamicBuilds;
 		return true;
@@ -506,7 +503,7 @@ namespace Durin
 					if (!Factory->Supports(Processor.GetVertexFactoryPass(), Element.Draw)
 						|| !Processor.ShouldDrawBatch(Props, *Factory, Info->GetProxy().GetRenderParticipation(), GBuffer)) continue;
 					FMeshDrawInstance Instance{.SceneData = Data, .Metadata = Metadata,
-						.PrimitiveId = Info->GetId().Value, .SectionId = Element.ElementId};
+						.PrimitiveId = Info->GetId().Value};
 					if (!Shadow && Translucent && !Instance.SetTranslucentSortDepth(View, Mesh.WorldBounds.GetCenter(),
 						LocalToWorld, Element.LocalBounds.bIsValid ? std::optional{Element.LocalBounds.GetCenter()} : std::nullopt))
 						continue;
@@ -633,14 +630,14 @@ namespace Durin
 			auto Generate = [&Pass, &Work, Processor = std::move(Processors[Slot]), Inputs = std::move(PassRequests[Slot]),
 				Bias] {
 				DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.GenerateDynamicMeshDrawCommands");
-				FDynamicPassMeshDrawListContext List(Pass);
+				FDynamicPassMeshDrawListContext List(Pass, Bias);
 				Processor->SetDrawListContext(&List);
 				for (const auto& Input : Inputs)
 				{
 					auto& Result = Work.Sources[Input.Source];
 					auto& Built = Processor->GetPass() == EMeshPipelinePass::SingleLayerWaterDepth
 						? Result.bDepthBuilt : Result.bBuilt;
-					Built = Processor->AddMeshBatch(Input, Bias);
+					Built = Processor->AddMeshBatch(Input);
 				}
 			};
 			Pass.DispatchPassSetup(NumElements[Slot], std::move(Generate), NumInstances[Slot]);

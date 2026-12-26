@@ -359,12 +359,11 @@ The skydome submits a self-contained command with projection push constants.
 Pass processors finalize commands through a draw-list context. Scene or
 pass ownership keeps borrowed resources alive through recording.
 
-`FMeshPassShaderBindings` retains selected stages, selection metadata and
-one minimal pipeline initializer. Preparation assigns no ID. Reuse these
-inputs across compatible destinations. After validating the entire element
-mask, dynamic command construction queries the destination pass once.
-Local commands and copies stay within that pass's recording lifetime.
-A later pass builds its own commands from the retained inputs.
+The processor builds minimal pipeline state from the selected stages and
+the geometry binding inside the draw build. Static ranges retain the state
+for ordered publication. The cache loop associates each emitted command with
+its primitive and mesh slot. Dynamic commands share one local pipeline ID
+per batch and remain valid through recording in their destination pass.
 
 Each direct entry or shared state bucket stores an `FMeshDrawCommand`.
 Direct entries retain no selection. A bucket stores only the factory and
@@ -556,8 +555,8 @@ only factories, flags and collector indices.
 For cached draws the render thread prepares material, primitive and vertex
 factory resources and captures retained batches. Each dirty range has a private
 `FCachedPassMeshDrawListContextDeferred` and pass processors. AddMeshBatch
-selects eligible elements. AddCommand reuses the initializer and FinalizeCommand
-seals the result in that range. After the parallel loop, the same cache task
+selects eligible elements. AddCommand moves the initializer into the range and
+FinalizeCommand seals the result. After the parallel loop, the same cache task
 runs DeferredFinalizeMeshDrawCommands in capture order. This single writer
 checks persistent slot and generation, owner identity,
 retained mesh list, revision and factory binding before updating command
@@ -576,8 +575,10 @@ binding the full pipeline.
 A mask selects original elements in a window of up to 64 entries. Compatible
 published elements can share a shader binding initializer. Picking uses one
 ID range per element. Translucent elements use individual sort centers.
-`AddCommand` starts an unfinished command and `SetDrawParameters` copies the
-checked draw arguments. Only the same context may finalize it, once.
+The processor validates all selected elements before publishing any of them.
+The dynamic context interns the pipeline once per batch in the shared command
+initializer. For each selected element it appends an instance with the original
+element ID and publishes the visible command with the returned instance index.
 Invalid resources withhold that selection. Earlier commands and independent
 passes remain valid. Water depth and shading remain independently eligible.
 The view records one rejection when neither water pass can build.

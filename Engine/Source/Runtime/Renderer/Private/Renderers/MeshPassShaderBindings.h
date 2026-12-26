@@ -30,22 +30,4 @@ namespace Durin::RendererPrivate
 		EMaterialBlendMode BlendMode{};
 		EMaterialShadingModel ShadingModel{};
 	};
-
-	// Reusable across compatible destinations. Only the destination assigns an ID.
-	struct FMeshPassShaderBindings final
-	{
-		FMeshPassShaderBindings() = default;
-		auto GetMaterialShaders() const -> const FMaterialShaders& { return MaterialShaders; }
-		auto GetSelection() const -> const FMeshDrawSelection& { return Selection; }
-		auto GetInitializer() const -> const FGraphicsMinimalPipelineStateInitializer& { return Initializer; }
-		explicit operator bool() const { return Initializer.IsBound(); }
-	private:
-		friend class FMeshPassProcessor;
-		FMeshPassShaderBindings(const FMeshPassShaders& Shaders, FGraphicsMinimalPipelineStateInitializer&& Value)
-			: MaterialShaders(Shaders.GetMaterialShaders()), Selection(Shaders.GetSelection()), Initializer(std::move(Value)) {}
-
-		FMaterialShaders MaterialShaders;
-		FMeshDrawSelection Selection;
-		FGraphicsMinimalPipelineStateInitializer Initializer;
-	};
 }

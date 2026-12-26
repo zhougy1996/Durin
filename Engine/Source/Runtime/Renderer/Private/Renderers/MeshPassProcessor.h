@@ -36,6 +36,7 @@ namespace Durin::RendererPrivate
 {
 	struct FDynamicMeshCommandBuildRequest;
 	struct FStaticMeshCommandBuildContext;
+	struct FStaticMeshCommandBuildRequest;
 	class FMeshVertexFactoryImplementation;
 	struct FMeshPassFragmentShader
 	{
@@ -49,9 +50,6 @@ namespace Durin::RendererPrivate
 		const FMeshVertexFactoryImplementation& Factory;
 		FMeshPipelineState PipelineState;
 		FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology;
-		FPrimitiveRenderParticipation Participation;
-		bool bSupportsGBuffer = true;
-
 	};
 	// Submission-scoped resources, never inserted into a retained command.
 	struct FMeshDrawCommandOverrideArgs
@@ -149,7 +147,6 @@ namespace Durin::RendererPrivate
 	// Append-only frame storage. Each consuming pass retains the allocation once.
 	// Appending must preserve pointers already stored in visible commands.
 	using FDynamicMeshDrawCommandStorage = std::deque<FMeshDrawCommand>;
-	struct FMeshDrawCommandBuildInput;
 	// The submission keeps GPUScene ranges alive through recording of this pass.
 	struct FParallelMeshDrawCommandPass
 	{
@@ -213,7 +210,6 @@ namespace Durin::RendererPrivate
 		auto RecordRanges(FParallelCommandListSet& Set, uint32 StartIndex, uint32 NumMeshDrawCommands, uint32 NumTasks,
 			const FMeshDrawCommandOverrideArgs& OverrideArgs, FMeshDrawCommandPassStats* Statistics) const;
 		friend class FDynamicPassMeshDrawListContext;
-		friend class FMeshPassProcessor;
 		FGraphicsMinimalPipelineStateSet MinimalPipelineStatePassSet;
 		friend struct FMeshDrawCommandPassTestAccess;
 		Tasks::FTask SetupTask;
@@ -232,19 +228,6 @@ namespace Durin::RendererPrivate
 		FInstanceCullingContext InstanceCullingContext;
 	};
 
-	struct FMeshDrawCommandBuildInput
-	{
-		const FVertexFactoryInputBinding* Binding;
-		const FMeshBatch& Mesh;
-		const FMaterialShaderMap* ShaderMap;
-		const FMeshPassShaderBindings& ShaderBindings;
-		const FMeshMaterialUniforms& Material;
-		uint32 FirstInstanceInput = 0;
-		uint32 StaticMeshIndex = INDEX_NONE_U32;
-		// First element in the current mask window.
-		uint32 ElementIndex = 0;
-		std::optional<std::array<float, 3>> RasterBias;
-	};
 	// Contexts own build-scope destinations and remain alive across processor use.
 	class FMeshPassDrawListContext
 	{
@@ -254,9 +237,9 @@ namespace Durin::RendererPrivate
 		FMeshPassDrawListContext(const FMeshPassDrawListContext&) = delete;
 		auto operator=(const FMeshPassDrawListContext&) -> FMeshPassDrawListContext& = delete;
 		// Finalize seals a local command. Only the owner merges sealed cache entries.
-		virtual auto AddCommand(FMeshDrawCommand& Initializer) -> FMeshDrawCommand& = 0;
-		virtual auto FinalizeCommand(const FMeshDrawCommandBuildInput& Input, FMeshDrawCommand& Command) -> void = 0;
-		virtual auto GetDynamicPass() const -> FParallelMeshDrawCommandPass* { return nullptr; }
+		virtual auto AddCommand(FMeshDrawCommand& Initializer,
+			const FGraphicsMinimalPipelineStateInitializer& State, const FMeshDrawSelection& Selection) -> FMeshDrawCommand& = 0;
+		virtual auto FinalizeCommand(FMeshDrawCommand& Command, const FMeshDrawInstance* Instance, uint64 SectionId) -> void = 0;
 	};
 	// Each primitive range owns its inputs and private commands until ordered publication.
 	class FCachedPassMeshDrawListContextDeferred final : public FMeshPassDrawListContext
@@ -270,8 +253,9 @@ namespace Durin::RendererPrivate
 		RENDERER_API auto Build() -> size_t;
 		RENDERER_API static void DeferredFinalizeMeshDrawCommands(FContexts& Contexts, FScene& Scene);
 
-		auto AddCommand(FMeshDrawCommand& Initializer) -> FMeshDrawCommand& override { Initializer.bFinalized = false; return Initializer; }
-		RENDERER_API void FinalizeCommand(const FMeshDrawCommandBuildInput& Input, FMeshDrawCommand& Command) override;
+		RENDERER_API auto AddCommand(FMeshDrawCommand& Initializer,
+			const FGraphicsMinimalPipelineStateInitializer& State, const FMeshDrawSelection& Selection) -> FMeshDrawCommand& override;
+		RENDERER_API void FinalizeCommand(FMeshDrawCommand& Command, const FMeshDrawInstance* Instance, uint64 SectionId) override;
 	private:
 		friend struct FCachedCommandTestAccess;
 		RENDERER_API static auto StoreCommand(FPrimitiveSceneInfo& Owner, uint32 MeshIndex,
@@ -279,16 +263,18 @@ namespace Durin::RendererPrivate
 			FMeshDrawCommand Command) -> FCachedMeshDrawCommandInfo;
 		std::unique_ptr<FStaticMeshCommandBuildContext> Context;
 	};
-	class FDynamicPassMeshDrawListContext : public FMeshPassDrawListContext
+	class FDynamicPassMeshDrawListContext final : public FMeshPassDrawListContext
 	{
 	public:
-		explicit FDynamicPassMeshDrawListContext(FParallelMeshDrawCommandPass& InPass)
-			: Pass(InPass) {}
-		RENDERER_API auto AddCommand(FMeshDrawCommand& Initializer) -> FMeshDrawCommand& override;
-		RENDERER_API auto FinalizeCommand(const FMeshDrawCommandBuildInput& Input, FMeshDrawCommand& Command) -> void override;
-		auto GetDynamicPass() const -> FParallelMeshDrawCommandPass* override { return &Pass; }
+		explicit FDynamicPassMeshDrawListContext(FParallelMeshDrawCommandPass& InPass,
+			std::optional<std::array<float, 3>> InBias = {})
+			: Pass(InPass), RasterBias(InBias) {}
+		RENDERER_API auto AddCommand(FMeshDrawCommand& Initializer,
+			const FGraphicsMinimalPipelineStateInitializer& State, const FMeshDrawSelection& Selection) -> FMeshDrawCommand& override;
+		RENDERER_API auto FinalizeCommand(FMeshDrawCommand& Command, const FMeshDrawInstance* Instance, uint64 SectionId) -> void override;
 	private:
 		FParallelMeshDrawCommandPass& Pass;
+		std::optional<std::array<float, 3>> RasterBias;
 	};
 
 
@@ -302,11 +288,12 @@ namespace Durin::RendererPrivate
 		// The caller owns the destination for the lifetime of the command build.
 		auto SetDrawListContext(FMeshPassDrawListContext* Context) -> void { DrawListContext = Context; }
 		virtual auto GetPass() const -> EMeshPipelinePass = 0;
-		auto AddMeshBatch(const FDynamicMeshCommandBuildRequest& Request, std::optional<std::array<float, 3>> Bias) const -> bool;
-		RENDERER_API virtual auto AddMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
-			uint64 BatchElementMask, int32 StaticMeshId) -> void;
-		RENDERER_API auto BuildMeshDrawCommands(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
-			uint64 BatchElementMask = 1) const -> FShaderCompletion;
+		auto AddMeshBatch(const FDynamicMeshCommandBuildRequest& Request) const -> bool;
+		RENDERER_API virtual auto AddMeshBatch(const FStaticMeshCommandBuildRequest& Request, const FMeshBatch& MeshBatch) -> void;
+		RENDERER_API auto BuildMeshDrawCommands(const FMeshPassProcessorBatch& Batch, const FMeshBatch& Mesh,
+			const FVertexFactoryInputBinding& Binding, const FMaterialShaderMap* ShaderMap, const FMeshPassShaders& Shaders,
+			const FMeshMaterialUniforms& Uniforms, const FMeshDrawInstance* Instance = nullptr,
+			uint32 ElementIndex = 0, uint64 BatchElementMask = 1) const -> FShaderCompletion;
 		auto SelectMaterial(const FMaterial& Requested, const FMaterialRenderProxy*& InOutProxy,
 			const FMaterial* Fallback, const FMaterialRenderProxy* FallbackProxy,
 			const FMeshVertexFactoryImplementation& Factory, ERHIFeatureLevel FeatureLevel,
@@ -314,15 +301,9 @@ namespace Durin::RendererPrivate
 		// Filter prospective batches before requesting shader or pipeline resources.
 		RENDERER_API auto ShouldDrawBatch(const FMaterialStaticProperties& Material, const FMeshVertexFactoryImplementation& Factory,
 			const FPrimitiveRenderParticipation& Participation, bool bSupportsGBuffer) const -> bool;
-		auto ShouldDrawBatch(const FMeshPassProcessorBatch& Batch) const -> bool
-		{
-			return ShouldDrawBatch(Batch.Material, Batch.Factory, Batch.Participation, Batch.bSupportsGBuffer);
-		}
 		RENDERER_API auto PrepareShaders(const FMaterialStaticProperties& Material,
 			const FMeshVertexFactoryImplementation& Factory,
 			const std::shared_ptr<const FMaterialShaderMap>& Program, FMeshPassShaders& Out) const -> FShaderOperationResult;
-		RENDERER_API auto PreparePipeline(const FMeshPassProcessorBatch& Batch,
-			const FMeshPassShaders& Shaders, FRHIVertexDeclaration* Declaration, FMeshPassShaderBindings& Out) const -> FShaderCompletion;
 		RENDERER_API auto BuildPSOInitializer(const FMeshPassProcessorBatch& Batch, const FMeshPassShaders& Shaders,
 			FRHIVertexDeclaration* Declaration, FGraphicsPipelineStateInitializer& Out) const -> FShaderCompletion;
 
@@ -343,8 +324,7 @@ namespace Durin::RendererPrivate
 			FPSOPrecacheDataArray& Out) -> void override;
 
 	protected:
-		auto ProcessStaticMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
-			uint64 BatchElementMask, int32 StaticMeshId, EMeshCollectionPurpose Purpose) const -> void;
+		auto ProcessStaticMeshBatch(const FStaticMeshCommandBuildRequest& Request, const FMeshBatch& MeshBatch, EMeshCollectionPurpose Purpose) const -> void;
 		RENDERER_API static auto RasterVariants(const FSceneRenderPreparationConfig& Config,
 			const FPSOPrecacheParams& Params, uint8 Count, bool bShadow = false, bool bPicking = false)
 			-> std::vector<FMeshPSOPrecacheVariant>;

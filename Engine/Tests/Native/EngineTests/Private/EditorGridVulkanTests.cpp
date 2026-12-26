@@ -1402,7 +1402,7 @@ namespace Durin
 			}
 		});
 		FlushRenderingCommands();
-		auto Resolve = [&](const FVariant& Draw) {
+		auto Resolve = [&](const FVariant& Draw) -> std::optional<FGraphicsPipelineStateInitializer> {
 			using namespace RendererPrivate;
 			const auto Factory = FindMeshVertexFactory(Draw.FactoryKey);
 			const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
@@ -1410,14 +1410,14 @@ namespace Durin
 			State.Depth.bEnableTest = State.Depth.bEnableWrite = true;
 			State.Depth.CompareOp = ERHIDepthCompareOp::Greater;
 			const FMeshPassProcessorBatch Batch{Draw.Material->GetRenderingThreadProperties(), *Factory,
-				State, EGeometryTopology::TriangleList, {}, true};
+				State, EGeometryTopology::TriangleList};
 			FMeshPassShaders Shaders;
-			FMeshPassShaderBindings Pipeline;
-			if (Processor->PrepareShaders(Batch.Material, Batch.Factory, Draw.Material->GetRenderingThreadShaderMap(), Shaders))
-				Processor->PreparePipeline(Batch, Shaders, Draw.VertexDeclaration, Pipeline);
+			FGraphicsPipelineStateInitializer Pipeline;
+			if (!Processor->PrepareShaders(Batch.Material, Batch.Factory, Draw.Material->GetRenderingThreadShaderMap(), Shaders)
+				|| !Processor->BuildPSOInitializer(Batch, Shaders, Draw.VertexDeclaration, Pipeline)) return {};
 			return Pipeline;
 		};
-		auto PreparePipeline = [&](size_t Index, std::optional<ERendererResourceInvalidationCause> Cause = {}) {
+		auto WaitForVariant = [&](size_t Index, std::optional<ERendererResourceInvalidationCause> Cause = {}) {
 			EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
 				if (Cause)
 				{
@@ -1432,32 +1432,24 @@ namespace Durin
 			EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
 				const auto Prepared = Resolve(Draws[0]);
 				if (!Prepared) return false;
-				RendererPrivate::FParallelMeshDrawCommandPass Pass(RendererPrivate::EMeshPipelinePass::GBuffer);
-				auto Initializer = Pass.GetPipelineStateId(Prepared.GetInitializer()).Resolve(&Pass.GetPipelineStateSet())->AsGraphicsPipelineStateInitializer();
-				Initializer.SetRenderTargets(RenderTargetLayouts::MakeGBufferTargets());
-				auto PSO = PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, Initializer);
+				auto PSO = PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, *Prepared);
 				if (!PSO || PSO->Wait() != ERHIPipelineState::Ready) return false;
 				Native = PSO->GetRHIPipeline();
 				return true;
 			}));
 			return Native;
 		};
-		PreparePipeline(0);
-		RendererPrivate::FMeshPassShaderBindings Retained;
+		WaitForVariant(0);
 		EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
-			Retained = Resolve(Draws[0]);
-			return bool(Retained);
-		}));
-		EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
-			if (!Retained) return false;
+			const auto Original = Resolve(Draws[0]);
 			auto Equivalent = Draws[0];
 			Equivalent.VertexDeclaration = MakeGBufferVertexDeclaration(Equivalent.FactoryKey);
 			const auto SameLayout = Resolve(Equivalent);
-			RendererPrivate::FParallelMeshDrawCommandPass Pass(RendererPrivate::EMeshPipelinePass::GBuffer);
-			EXPECT_TRUE(SameLayout && Pass.GetPipelineStateId(SameLayout.GetInitializer()) == Pass.GetPipelineStateId(Retained.GetInitializer()));
-			if (SameLayout)
-				EXPECT_EQ(SameLayout.GetMaterialShaders().GetShader(EShaderFrequency::Fragment),
-					Retained.GetMaterialShaders().GetShader(EShaderFrequency::Fragment));
+			if (!Original || !SameLayout) return false;
+			const auto& Caps = GDynamicRHI->RHIGetCapabilities();
+			const auto Key = BuildGraphicsPipelineStateKey(*Original, Caps);
+			EXPECT_TRUE(Key);
+			EXPECT_EQ(BuildGraphicsPipelineStateKey(*SameLayout, Caps), Key);
 			auto ClearCoat = Equivalent;
 			auto Properties = Equivalent.Material->GetRenderingThreadProperties();
 			Properties.ShadingModel = EMaterialShadingModel::ClearCoat;
@@ -1467,18 +1459,17 @@ namespace Durin
 			// A DefaultLit shader map cannot serve a ClearCoat material even with the same MRT layout.
 			EXPECT_FALSE(Resolve(ClearCoat));
 			EXPECT_EQ(RenderTargetLayouts::MakeGBufferTargets().NumColorRenderTargets, 5u);
-			Retained = {};
 			return true;
 		}));
 		auto WarmPipeline = CaptureNative();
 		EXPECT_TRUE(WarmPipeline);
 		const auto WarmCreations = GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations;
-		PreparePipeline(0, ERendererResourceInvalidationCause::ManualRetry);
+		WaitForVariant(0, ERendererResourceInvalidationCause::ManualRetry);
 		EXPECT_EQ(CaptureNative(), WarmPipeline);
 		EXPECT_EQ(GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations, WarmCreations);
 		WarmPipeline = nullptr;
-		PreparePipeline(1);
-		PreparePipeline(0, ERendererResourceInvalidationCause::ShaderChanged);
+		WaitForVariant(1);
+		WaitForVariant(0, ERendererResourceInvalidationCause::ShaderChanged);
 		EnqueueRenderCommand("ReleaseGBufferDraws", [&Draws](FRHICommandListImmediate&) {
 			Draws = {};
 		});

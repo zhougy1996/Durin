@@ -127,7 +127,7 @@ TEST_F(FRendererSceneContractTests, MeshPassCollectorsCoverEffectiveDrawRasterSt
 	}
 }
 
-TEST_F(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrCommands)
+TEST_F(FRendererSceneContractTests, MeshPassEligibilityMatchesMaterialAndParticipation)
 {
     using namespace Durin; using namespace RendererPrivate;
     EnqueueRenderCommand("AddMeshBatchFiltering", [](FRHICommandListImmediate& Commands) {
@@ -154,57 +154,9 @@ TEST_F(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrCo
             else if (Pass == EMeshPipelinePass::GBuffer) Relevant = Main && Deferred;
             else if (Pass == EMeshPipelinePass::SortedTranslucency) Relevant = Main && Translucent;
             else if (Pass == EMeshPipelinePass::SingleLayerWater || Pass == EMeshPipelinePass::SingleLayerWaterDepth) Relevant = Main && !Translucent && Water;
-            const FMeshPassProcessorBatch Batch{Material, *Factory, {}, EGeometryTopology::TriangleList, {Shadow, Main}, GBuffer};
-            FMeshPassShaders Empty;
-            FGraphicsPipelineStateInitializer Initializer;
-            auto ProcessorInstance = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass); auto& Processor = *ProcessorInstance;
-            ASSERT_EQ(Processor.ShouldDrawBatch(Batch), Relevant);
-            if (Relevant) {
-                const auto Preparation = Processor.BuildPSOInitializer(Batch, Empty, nullptr, Initializer);
-                EXPECT_EQ(Preparation.Status, EShaderBuildStatus::Error);
-                EXPECT_EQ(Preparation.Error, "Mesh pipeline preparation does not match the selected pass shaders.");
-            }
-            FMeshMaterialUniforms Uniform;
-            const FMeshDrawCommandBuildInput Input{nullptr, {}, nullptr, {}, Uniform};
-            FParallelMeshDrawCommandPass Published(Pass);
-            FDynamicPassMeshDrawListContext Context(Published);
-            Processor.SetDrawListContext(&Context);
-            const auto Result = Processor.BuildMeshDrawCommands(Batch, Input);
-            EXPECT_EQ(Result.Status, Relevant ? EShaderBuildStatus::Error : EShaderBuildStatus::Ok);
-            EXPECT_EQ(Result.Error.empty(), !Relevant);
-            EXPECT_EQ(Initializer.BoundShaders.VertexShader, nullptr); EXPECT_TRUE(Published.GetMeshDrawCommands().empty());
+            const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass);
+            EXPECT_EQ(Processor->ShouldDrawBatch(Material, *Factory, {Shadow, Main}, GBuffer), Relevant);
         }
-    });
-    FlushRenderingCommands();
-}
-
-TEST_F(FRendererSceneContractTests, CachedAndDynamicMeshContextsRejectUnpreparedPassesWithoutPublishing)
-{
-    using namespace Durin; using namespace RendererPrivate;
-    EnqueueRenderCommand("PerPassMeshCommandContexts", [](FRHICommandListImmediate& Commands) {
-        auto Binding = std::make_shared<FStaticMeshBatchBinding>();
-        const auto Factory = FindMeshVertexFactory(Binding->GetFactoryKey()); ASSERT_TRUE(Factory);
-        FMeshBatch Mesh;
-        FMeshPassShaderBindings Pipeline;
-        FMeshMaterialUniforms Material;
-        FMeshDrawCommandBuildInput Input{Binding.get(), Mesh, nullptr, Pipeline, Material};
-        const FMeshPassProcessorBatch Batch{FMaterialStaticProperties{}, *Factory,
-            {}, EGeometryTopology::TriangleList, {}};
-        auto ProcessorInstance = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward); auto& Processor = *ProcessorInstance;
-        FCachedPassMeshDrawListContextDeferred Cached;
-        Processor.SetDrawListContext(&Cached);
-        const auto CachedResult = Processor.BuildMeshDrawCommands(Batch, Input);
-        EXPECT_EQ(CachedResult.Status, EShaderBuildStatus::Error);
-        FParallelMeshDrawCommandPass Pass(EMeshPipelinePass::Forward);
-        FDynamicPassMeshDrawListContext Dynamic(Pass);
-        Processor.SetDrawListContext(&Dynamic);
-        // Reuse one destination across failed batches; neither failure publishes a command.
-        for (uint32 Index = 0; Index < 2; ++Index) {
-            EXPECT_EQ(Processor.BuildMeshDrawCommands(Batch, Input).Status, EShaderBuildStatus::Error);
-            EXPECT_TRUE(Pass.GetMeshDrawCommands().empty());
-        }
-        Processor.SetDrawListContext(nullptr);
-        EXPECT_NE(Processor.BuildMeshDrawCommands(Batch, Input).Error.find("local draw-list context"), std::string::npos);
     });
     FlushRenderingCommands();
 }
@@ -882,40 +834,26 @@ TEST_F(FRendererSceneContractTests, StaticCommandMaskRanksOnlyPublishedPasses)
 
 
 
-TEST_F(FRendererSceneContractTests, DynamicDrawListContextBuildsInStableStorageBeforePublication)
+TEST_F(FRendererSceneContractTests, PublishedDynamicCommandsSurviveStorageGrowthAndViewMove)
 {
     using namespace Durin; using namespace RendererPrivate;
     constexpr auto PassType = EMeshPipelinePass::Forward;
-    FMeshPassShaderBindings Pipeline;
-    FMeshMaterialUniforms Material;
-    FMeshDrawCommandBuildInput Input{nullptr, {}, nullptr, Pipeline, Material};
-    FMeshDrawCommand Initializer;
-    Input.FirstInstanceInput = 7;
     FMeshDrawCommandPassSet View;
     auto& Pass = View.Get(PassType);
-    const FMeshDrawCommand* Stored = nullptr;
-    {
-        FDynamicPassMeshDrawListContext Context(Pass);
-        Initializer.CachedPipelineId = Pass.GetPipelineStateId({});
-        auto& Command = Context.AddCommand(Initializer);
-        EXPECT_NE(&Command, &Initializer);
-        EXPECT_TRUE(Pass.GetMeshDrawCommands().empty());
-        // Later allocations and an abandoned build cannot move or publish this command.
-        for (uint32 Index = 0; Index < 2048; ++Index) Context.AddCommand(Initializer);
-        EXPECT_FALSE(Command.bFinalized); Command.DepthBias = {1.f, 2.f, 3.f};
-        Context.FinalizeCommand(Input, Command);
-        EXPECT_TRUE(Command.bFinalized);
-        ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 1u);
-        Stored = &Command;
-        EXPECT_EQ(Pass.GetMeshDrawCommands().front().Command, Stored);
-        EXPECT_EQ(Pass.GetMeshDrawCommands().front().FirstInstanceInput, 7u);
-        EXPECT_FALSE(Initializer.bFinalized);
-    }
-    // Moving the view preserves the pass and its commands after the build context expires.
+    FMeshDrawCommand Initializer;
+    Initializer.DepthBias = {1.f, 2.f, 3.f};
+    AddTestMeshDrawCommand(Pass, Initializer, {}, {.PrimitiveId = 42});
+    ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 1u);
+    const auto* Stored = Pass.GetMeshDrawCommands().front().Command;
+    for (uint32 Index = 0; Index < 2048; ++Index)
+        AddTestMeshDrawCommand(Pass, {}, {}, {});
     const auto Moved = std::move(View);
     ASSERT_EQ(&Moved.Get(PassType), &Pass);
-    ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 1u);
-    EXPECT_EQ(Pass.GetMeshDrawCommands().front().Command, Stored);
+    ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 2049u);
+    ASSERT_EQ(Pass.GetInstances().size(), 2049u);
+    ASSERT_EQ(Pass.GetMeshDrawCommands().front().Command, Stored);
+    ASSERT_TRUE(Stored && Stored->bFinalized);
+    EXPECT_EQ(Pass.GetInstances().front().PrimitiveId, 42u);
     const auto& Visible = Pass.GetMeshDrawCommands().front();
     EXPECT_EQ(Visible.DrawInfo.Offset, INDEX_NONE_U32);
     EXPECT_EQ(Stored->DepthBias, (std::array<float, 3>{1.f, 2.f, 3.f}));
@@ -1015,9 +953,9 @@ TEST_F(FRendererSceneContractTests, TranslucentPassSortsBackToFrontAndBreaksDept
 		for (uint32 Id : {3u, 2u, 1u})
 		{
 			FMeshDrawCommand Command;
-			AddTestMeshDrawCommand(Pass, std::move(Command), {}, Pass.AddInstance({
+			AddTestMeshDrawCommand(Pass, std::move(Command), {}, {
 				.SceneData = {Id}, .Metadata = {.BasePass = EMeshBasePass::Translucent},
-				.SortDepth = Id == 3 ? 10.0 : 20.0, .PrimitiveId = Id}));
+				.SortDepth = Id == 3 ? 10.0 : 20.0, .PrimitiveId = Id});
 		}
 		FRDGBuilder Graph;
 		ASSERT_TRUE(SetupMeshDrawCommands(Graph, Passes, Submission, false, 4));

@@ -66,15 +66,13 @@ namespace Durin::RendererPrivate
     }
 
     inline auto AddTestMeshDrawCommand(FParallelMeshDrawCommandPass& Pass,
-        FMeshDrawCommand Initializer, const FGraphicsMinimalPipelineStateInitializer& State, uint32 FirstInstanceInput) -> void
+        FMeshDrawCommand Initializer, const FGraphicsMinimalPipelineStateInitializer& State, FMeshDrawInstance Instance) -> void
     {
-        FMeshMaterialUniforms Material;
-        Initializer.CachedPipelineId = Pass.GetPipelineStateId(State);
-        const FMeshPassShaderBindings Bindings;
-        FMeshDrawCommandBuildInput Input{nullptr, {}, nullptr, Bindings, Material, FirstInstanceInput};
+        Initializer.CachedPipelineId = {};
+        Initializer.bCached = Initializer.bFinalized = false;
         FDynamicPassMeshDrawListContext Context(Pass);
-        auto& Command = Context.AddCommand(Initializer);
-        Context.FinalizeCommand(Input, Command);
+        auto& Command = Context.AddCommand(Initializer, State, {.Pass = Pass.GetPass()});
+        Context.FinalizeCommand(Command, &Instance, Instance.SectionId);
     }
 }
 
