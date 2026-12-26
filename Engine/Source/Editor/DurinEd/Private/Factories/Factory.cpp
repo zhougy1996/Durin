@@ -1,5 +1,4 @@
 #include "Factories/Factory.h"
-#include "AssetImportTask.h"
 #include "HAL/PlatformFile.h"
 
 #include "DObject/Class.h"
@@ -10,21 +9,6 @@
 
 namespace Durin
 {
-	auto DFactory::ConfigureImportTask(const DAssetImportTask& Task, const DObject* Existing, FFeedbackContext* Warn, std::function<void()>& Restore) -> bool
-	{
-		if (Task.Options)
-		{
-			(Warn ? *Warn : FFeedbackContext::Get()).Error("The selected factory does not support these import options.");
-			return false;
-		}
-		if (Existing && !Task.bReplaceExistingSettings)
-		{
-			(Warn ? *Warn : FFeedbackContext::Get()).Error("The selected factory cannot retain existing import settings.");
-			return false;
-		}
-		return true;
-	}
-
 	namespace
 	{
 		struct FFactoryCache
@@ -265,15 +249,15 @@ namespace Durin
 	}
 
 	auto DFactory::FactoryCreateNew(
-		DClass*, DObject*, FName, EObjectFlags, DObject*, FFeedbackContext*, FName)
+		DClass*, DObject*, FName, EObjectFlags, DObject*, FFeedbackContext*, FName) const
 		-> DObject*
 	{
 		return nullptr;
 	}
 
 	auto DFactory::FactoryCreateFile(
-		DClass*, DObject*, FName, EObjectFlags, std::string_view, std::string_view,
-		FFeedbackContext*, bool& bOutOperationCanceled) -> DObject*
+		DClass*, DObject*, FName, EObjectFlags, const FAssetImportInputs&, const DObject*,
+		FFeedbackContext*, bool& bOutOperationCanceled) const -> DObject*
 	{
 		bOutOperationCanceled = false;
 		return nullptr;

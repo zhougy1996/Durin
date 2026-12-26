@@ -1912,8 +1912,8 @@ TEST(FSceneImportTests, AsyncTasksPollWithoutAdvancingAndGetObjectsWaitsForMulti
 	using namespace Durin::AssetForge::Builtins;
 	const auto Fixture = InitializeFixture("TaskAsyncManaged");
 	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
-	Task->Filename = Fixture.Source; Task->DestinationPath = Fixture.DestinationDirectory.ToString(); Task->bAsync = true;
-	Task->Options = NewObject<DSceneImportOptions>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
+	Task->Inputs.Filename = Fixture.Source; Task->Inputs.DestinationPath = Fixture.DestinationDirectory.ToString(); Task->Inputs.bAsync = true;
+	Task->Inputs.Options = NewObject<DSceneImportOptions>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
 	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 	for (int Index = 0; Index < 100; ++Index) EXPECT_FALSE(Task->IsAsyncImportComplete());
 	const auto& Objects = Task->GetObjects();
@@ -1936,7 +1936,7 @@ TEST(FSceneImportTests, FileListSceneAdapterReturnsAllOutputsAndSupportsExplicit
 	ASSERT_GT(Objects.size(), 1u);
 	for (auto* Object : Objects) EXPECT_TRUE(IsValid(Object));
 	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
-	Task->Filename = Fixture.Source; Task->DestinationPath = "/SceneImportTests/NamedTask"; Task->DestinationName = "ExplicitMesh";
+	Task->Inputs.Filename = Fixture.Source; Task->Inputs.DestinationPath = "/SceneImportTests/NamedTask"; Task->Inputs.DestinationName = "ExplicitMesh";
 	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 	ASSERT_GT(Task->GetObjects().size(), 1u);
 	EXPECT_TRUE(std::ranges::any_of(Task->GetObjects(), [](DObject* Object) { return Cast<DStaticMesh>(Object) && Object->GetFName() == FName("ExplicitMesh"); }));
@@ -1953,8 +1953,8 @@ TEST(FSceneImportTests, ExplicitMeshNameResolvesTheSameOutputAndConflictInPrevie
 		{.MeshMode = EAssetImportMeshMode::Combined, .bCreateMaterials = false, .bCreateTextures = false});
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
 	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-	Task->DestinationName = "CustomMesh";
-	const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory, {}, Task->DestinationName);
+	Task->Inputs.DestinationName = "CustomMesh";
+	const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory, {}, Task->Inputs.DestinationName);
 	ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
 	ASSERT_EQ(Preview.Outputs.size(), 1u);
 	EXPECT_EQ(Preview.Outputs.front().AssetPath.ToString(), Fixture.DestinationDirectory.ToString() + "/Meshes/CustomMesh");
@@ -1967,7 +1967,7 @@ TEST(FSceneImportTests, ExplicitMeshNameResolvesTheSameOutputAndConflictInPrevie
 	ASSERT_EQ((*Imported)->GetReport().ImportedPackages.size(), 1u);
 	EXPECT_EQ((*Imported)->GetReport().ImportedPackages.front(), Preview.Outputs.front().AssetPath);
 
-	const auto Conflict = Session.PreviewOutputs(Fixture.DestinationDirectory, {}, Task->DestinationName);
+	const auto Conflict = Session.PreviewOutputs(Fixture.DestinationDirectory, {}, Task->Inputs.DestinationName);
 	ASSERT_FALSE(Conflict.bSucceeded);
 	ASSERT_EQ(Conflict.Outputs.size(), 1u);
 	EXPECT_EQ(Conflict.Outputs.front().Disposition, EImportOutputDisposition::Conflict);
@@ -1982,7 +1982,7 @@ TEST(FSceneImportTests, ExplicitMeshNameResolvesTheSameOutputAndConflictInPrevie
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
 	const auto Split = Session.PreviewOutputs(Fixture.DestinationDirectory);
 	ASSERT_GT(std::ranges::count(Split.Outputs, "StaticMesh", &FImportOutputSummary::Role), 1);
-	const auto Ambiguous = Session.PreviewOutputs(Fixture.DestinationDirectory, {}, Task->DestinationName);
+	const auto Ambiguous = Session.PreviewOutputs(Fixture.DestinationDirectory, {}, Task->Inputs.DestinationName);
 	ASSERT_FALSE(Ambiguous.bSucceeded);
 	EXPECT_TRUE(Ambiguous.Message.contains("requires one mesh"));
 	ASSERT_TRUE(Session.ConfigureTask(*Task, Fixture.DestinationDirectory));
@@ -2005,11 +2005,11 @@ TEST(FSceneImportTests, PreparedTaskUsesCapturedCoordinatesAndResourceSelection)
 	ASSERT_TRUE(Preview.ConfigureTask(*Task, Fixture.DestinationDirectory));
 	for (int Index = 0; Index < 3; ++Index) Preview.Tick();
 	EXPECT_EQ(Preview.GetProgress().Phase, EAssetImportPhase::Ready);
-	auto* Options = Cast<DSceneImportOptions>(Task->Options.Get()); ASSERT_NE(Options, nullptr);
+	auto* Options = Cast<DSceneImportOptions>(Task->Inputs.Options.Get()); ASSERT_NE(Options, nullptr);
 	// A file import would reject these axes and omit meshes with this selection.
 	Options->MeshSettings.UpAxis = Options->MeshSettings.ForwardAxis;
 	Options->Assets.bCreateMeshes = false;
-	Task->Filename = Fixture.Source + ".other.gltf";
+	Task->Inputs.Filename = Fixture.Source + ".other.gltf";
 	std::string Error;
 	FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) { if (Level >= ELogLevel::Error) Error += Message; });
 	FScopedFeedbackContext Scope(Feedback);
@@ -2019,7 +2019,7 @@ TEST(FSceneImportTests, PreparedTaskUsesCapturedCoordinatesAndResourceSelection)
 	const auto Rejected = IAssetTools::Get().ImportAssetAsync(*Task);
 	ASSERT_FALSE(Rejected);
 	EXPECT_TRUE(Rejected.error().contains("another source"));
-	Task->Filename = Fixture.Source;
+	Task->Inputs.Filename = Fixture.Source;
 	const auto Accepted = IAssetTools::Get().ImportAssetAsync(*Task);
 	ASSERT_TRUE(Accepted) << Accepted.error();
 	EXPECT_FALSE(Task->IsAsyncImportComplete());
@@ -2062,7 +2062,7 @@ TEST(FSceneImportTests, ConfiguredSelectionsOutlivePreviewAndHaveIndependentExec
 		ASSERT_TRUE(AdvanceSceneSession(Preview, EAssetImportPhase::Ready));
 		ASSERT_TRUE(Preview.ConfigureTask(*All, Other));
 	}
-	Mesh->bAsync = All->bAsync = true;
+	Mesh->Inputs.bAsync = All->Inputs.bAsync = true;
 	IAssetTools::Get().ImportAssetTasks(std::array{Mesh.Get(), All.Get()});
 	auto MeshStatus = Mesh->GetImportResult();
 	auto AllStatus = All->GetImportResult();
@@ -2094,10 +2094,9 @@ TEST(FSceneImportTests, SharedOptionsKeepTheSnapshotAndGiveEachTaskItsOwnResults
 	TStrongObjectPtr<DAssetImportTask> First(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 	TStrongObjectPtr<DAssetImportTask> Second(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 	ASSERT_TRUE(Preview.ConfigureTask(*First, Fixture.DestinationDirectory));
-	Second->Filename = First->Filename;
-	Second->DestinationPath = First->DestinationPath + "/Other";
-	Second->Options = First->Options;
-	First->bAsync = Second->bAsync = true;
+	Second->Inputs = First->Inputs;
+	Second->Inputs.DestinationPath += "/Other";
+	First->Inputs.bAsync = Second->Inputs.bAsync = true;
 	ASSERT_TRUE(std::filesystem::remove(Fixture.Source));
 	IAssetTools::Get().ImportAssetTasks(std::array{First.Get(), Second.Get()});
 	const auto Canceled = First->GetImportResult();
@@ -2137,7 +2136,7 @@ TEST(FSceneImportTests, SharedOptionsKeepTheSnapshotAndGiveEachTaskItsOwnResults
 	EXPECT_EQ(Callbacks, 3);
 	auto* Original = Imported->GetImportedObjects().front();
 
-	Second->DestinationPath += "/Retry";
+	Second->Inputs.DestinationPath += "/Retry";
 	const auto Resubmitted = IAssetTools::Get().ImportAssetAsync(*Second);
 	ASSERT_TRUE(Resubmitted) << Resubmitted.error();
 	const auto Retry = *Resubmitted;
@@ -2221,7 +2220,7 @@ TEST(FSceneImportTests, EditorTickFinishesImportAfterTheHostReleasesAllHandles)
 		MeshPath = Outputs.Outputs.front().AssetPath;
 		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 		ASSERT_TRUE(Preview.ConfigureTask(*Task, Fixture.DestinationDirectory));
-		Task->bAsync = true;
+		Task->Inputs.bAsync = true;
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 		const auto Run = Task->GetImportResult();
 		ASSERT_TRUE(Run);
@@ -2248,7 +2247,7 @@ static auto CheckSceneImportProviderShutdown() -> void
 	const auto Fixture = InitializeFixture("TaskProviderShutdown");
 	Testing::FSceneImportTickHost TickHost;
 	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
-	Task->Filename = Fixture.Source; Task->DestinationPath = Fixture.DestinationDirectory.ToString(); Task->bAsync = true;
+	Task->Inputs.Filename = Fixture.Source; Task->Inputs.DestinationPath = Fixture.DestinationDirectory.ToString(); Task->Inputs.bAsync = true;
 	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 	TickHost.Tick(); // Queue source capture through the owning editor lane before the provider safe point.
 	ASSERT_FALSE(Task->IsAsyncImportComplete());

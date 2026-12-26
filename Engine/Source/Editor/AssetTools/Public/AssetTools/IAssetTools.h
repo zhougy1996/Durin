@@ -28,7 +28,7 @@ namespace Durin
 
 		// Creates a live Dirty asset. PackagePath is its directory; replacement preserves the old graph on rejection.
 		virtual auto CreateAsset(std::string_view AssetName, std::string_view PackagePath,
-			DClass* AssetClass, DFactory* Factory, FName CallingContext = {}, bool bOverwriteExisting = false) -> DObject* = 0;
+			DClass* AssetClass, const DFactory* Factory, FName CallingContext = {}, bool bOverwriteExisting = false) -> DObject* = 0;
 		// Explicit target identity. Naming and saving are separate caller decisions.
 		virtual auto DuplicateAsset(std::string_view AssetName, std::string_view PackagePath, DObject* OriginalObject) -> DObject* = 0;
 		virtual auto CreateUniqueAssetName(std::string_view BasePackageName, std::string_view Suffix,

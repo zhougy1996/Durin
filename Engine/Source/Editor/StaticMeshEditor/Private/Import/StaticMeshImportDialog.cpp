@@ -253,12 +253,9 @@ namespace Durin::StaticMeshEditor
 			}
 		});
 		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-		Task->Filename = SourcePathBuffer.data();
 		const auto PackageName = AssetPath.ToString();
-		Task->DestinationPath = PackageName.substr(0, PackageName.find_last_of('/'));
-		Task->DestinationName = TopLevelAssetPath.GetAssetName();
-		Task->Factory = Factory;
-		Task->bAutomated = true;
+		Task->Inputs = {.Filename = SourcePathBuffer.data(), .DestinationPath = PackageName.substr(0, PackageName.find_last_of('/')),
+			.DestinationName = std::string(TopLevelAssetPath.GetAssetName()), .Factory = Factory};
 		FScopedFeedbackContext Scope(ResultFeedback);
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 		const auto& Objects = Task->GetObjects();

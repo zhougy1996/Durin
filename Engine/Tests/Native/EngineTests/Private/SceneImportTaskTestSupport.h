@@ -55,7 +55,7 @@ namespace Durin::Testing
 			if (ValidatePreview && !bLastPreviewValid && !PreviewOutputs(Path, Options).bSucceeded) return false;
 			Task.Reset(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 			if (!Preview->ConfigureTask(*Task, Path, std::move(Options))) return false;
-			Task->bAsync = true; Task->bSave = Save.has_value(); Task->bAutomated = true;
+			Task->Inputs.bAsync = true; Task->Inputs.bSave = Save.has_value();
 			IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 			Execution = Task->GetImportResult();
 			if (Execution) Preview.reset();

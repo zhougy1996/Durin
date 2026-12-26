@@ -348,39 +348,24 @@ namespace Durin::AssetForge::Builtins
 		Formats = {"obj", "fbx", "gltf", "glb", "dae", "3ds", "ply", "stl"};
 	}
 
-	auto DStaticMeshFactory::ConfigureImportTask(const DAssetImportTask& Task, const DObject* Existing,
-		FFeedbackContext* Warn, std::function<void()>& Restore) -> bool
-	{
-		if (!Super::ConfigureImportTask(Task, nullptr, Warn, Restore)) return false;
-		if (Existing && !Task.bReplaceExistingSettings)
-		{
-			Restore = [this, Settings = Settings] { this->Settings = Settings; };
-			const auto* Mesh = Cast<DStaticMesh>(Existing);
-			const auto* Data = dynamic_cast<const DStaticMeshImportData*>(Mesh->GetAssetImportData());
-			if (!Data) { (Warn ? *Warn : FFeedbackContext::Get()).Error("The existing mesh has no import settings to retain."); return false; }
-			Settings = Data->GetImportSettings();
-		}
-		return true;
-	}
-
 	auto DStaticMeshFactory::FactoryCreateFile(
 		DClass* InClass,
 		DObject* InParent,
 		FName InName,
 		EObjectFlags Flags,
-		std::string_view Filename,
-		std::string_view Parms,
-			FFeedbackContext* Warn, bool& bOutOperationCanceled) -> DObject*
+		const FAssetImportInputs& Inputs,
+		const DObject* Existing,
+		FFeedbackContext* Warn, bool& bOutOperationCanceled) const -> DObject*
 	{
-		FFactoryDiagnostics DiagnosticStorage(Warn);
-		auto* Diagnostics = &DiagnosticStorage;
+		const auto& Filename = Inputs.Filename;
+		FFactoryDiagnostics Diagnostics(Warn);
 		bOutOperationCanceled = false;
 		auto Reject = [&](EFactoryError Code) -> DObject* {
-			if (Diagnostics) Diagnostics->ReportFailure({
+			Diagnostics.ReportFailure({
 				.Code = Code,
 				.ExpectedClass = DStaticMesh::StaticClass()->GetName(),
 				.RequestedClass = InClass ? InClass->GetName() : std::string{},
-				.Filename = std::string(Filename)});
+				.Filename = Filename});
 			return nullptr;
 		};
 		if (InClass != DStaticMesh::StaticClass())
@@ -394,19 +379,27 @@ namespace Durin::AssetForge::Builtins
 			return Reject(EFactoryError::SourceMissing);
 		if (!IsSupportedExtension(Input.extension().generic_string()))
 			return Reject(EFactoryError::SourceFormat);
-		if (const auto Validation = Settings.Validate(); !Validation)
+		const auto* Retained = Inputs.bReplaceExistingSettings ? nullptr : Cast<DStaticMesh>(Existing);
+		const auto* Data = Retained ? dynamic_cast<const DStaticMeshImportData*>(Retained->GetAssetImportData()) : nullptr;
+		if (Retained && !Data)
 		{
-			if (Diagnostics) Diagnostics->ReportFailure({
-				.Code = EFactoryError::StaticMeshSettings, .Filename = std::string(Filename),
+			Diagnostics.Report("The existing mesh has no import settings to retain.");
+			return nullptr;
+		}
+		const auto& Selected = Data ? Data->GetImportSettings() : Settings;
+		if (const auto Validation = Selected.Validate(); !Validation)
+		{
+			Diagnostics.ReportFailure({
+				.Code = EFactoryError::StaticMeshSettings, .Filename = Filename,
 				.StaticMeshSettingsCause = std::make_shared<FStaticMeshImportSettingsError>(Validation.error())});
 			return nullptr;
 		}
 		auto* Mesh = NewObject<DStaticMesh>(InClass, Package, InName, Flags);
 		if (!Mesh) return Reject(EFactoryError::ObjectCreation);
 		if (const auto Rebuilt = ImportFromFilename(
-			*Mesh, Input.generic_string(), ESourceHintBase::AssetRelative, Settings, Input); !Rebuilt)
+			*Mesh, Input.generic_string(), ESourceHintBase::AssetRelative, Selected, Input); !Rebuilt)
 		{
-			if (Diagnostics) Diagnostics->ReportDomainFailure(std::make_shared<FStaticMeshFactoryError>(Rebuilt.error()));
+			Diagnostics.ReportDomainFailure(std::make_shared<FStaticMeshFactoryError>(Rebuilt.error()));
 			return nullptr;
 		}
 		return Mesh;

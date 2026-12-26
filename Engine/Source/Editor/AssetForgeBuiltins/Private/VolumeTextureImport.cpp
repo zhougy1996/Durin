@@ -381,37 +381,16 @@ namespace Durin::AssetForge::Builtins
 		return MatchesDDSHeader(Header, Image::EDDSDimension::Volume);
 	}
 
-	auto DVolumeTextureFactory::ConfigureImportTask(const DAssetImportTask& Task, const DObject* Existing,
-		FFeedbackContext* Warn, std::function<void()>& Restore) -> bool
-	{
-		if (!Super::ConfigureImportTask(Task, nullptr, Warn, Restore)) return false;
-		if (Existing && !Task.bReplaceExistingSettings)
-		{
-			const auto* Texture = Cast<DVolumeTexture>(Existing);
-			const bool DDS = IsDDSFile(Task.Filename);
-			if (!Texture || DDS != (GetSlicedDDSSource(*Texture) != nullptr))
-			{
-				(Warn ? *Warn : FFeedbackContext::Get()).Error("Retaining volume import settings requires the same source layout.");
-				return false;
-			}
-			if (DDS) return true;
-			const auto* Data = dynamic_cast<const DVolumeTextureImportData*>(Texture->GetAssetImportData());
-			if (!Data) { (Warn ? *Warn : FFeedbackContext::Get()).Error("The existing volume has no import settings to retain."); return false; }
-			Restore = [this, Settings = Settings] { this->Settings = Settings; };
-			Settings = MakeImportSettings(Data->GetVolumeTextureState());
-		}
-		return true;
-	}
-
 	auto DVolumeTextureFactory::FactoryCreateFile(
 		DClass* InClass,
 		DObject* InParent,
 		FName InName,
 		EObjectFlags Flags,
-		std::string_view Filename,
-		std::string_view Parms,
-		FFeedbackContext* Warn, bool& bOutOperationCanceled) -> DObject*
+		const FAssetImportInputs& Inputs,
+		const DObject* Existing,
+		FFeedbackContext* Warn, bool& bOutOperationCanceled) const -> DObject*
 	{
+		const auto& Filename = Inputs.Filename;
 		FFactoryDiagnostics Diagnostics(Warn);
 		bOutOperationCanceled = false;
 		auto Failed = [&](std::string Diagnostic) -> DObject* {
@@ -423,7 +402,7 @@ namespace Durin::AssetForge::Builtins
 				.Code = Code,
 				.ExpectedClass = DVolumeTexture::StaticClass()->GetName(),
 				.RequestedClass = InClass ? InClass->GetName() : std::string{},
-				.Filename = std::string(Filename)});
+				.Filename = Filename});
 			return nullptr;
 		};
 		if (InClass != DVolumeTexture::StaticClass())
@@ -431,7 +410,11 @@ namespace Durin::AssetForge::Builtins
 		auto* Package = Cast<DPackage>(InParent);
 		if (!Package || !Package->IsAssetPackage())
 			return Reject(EFactoryError::AssetPackageParent);
-		if (IsDDSFile(Filename))
+		const bool DDS = IsDDSFile(Filename);
+		const auto* Retained = Inputs.bReplaceExistingSettings ? nullptr : Cast<DVolumeTexture>(Existing);
+		if (Retained && DDS != (GetSlicedDDSSource(*Retained) != nullptr))
+			return Failed("Retaining volume import settings requires the same source layout.");
+		if (DDS)
 		{
 			auto Imported = ImportSlicedDDS(InClass, *Package, InName, Flags, Filename,
 				Warn ? *Warn : FFeedbackContext::Get(), bOutOperationCanceled);
@@ -443,17 +426,26 @@ namespace Durin::AssetForge::Builtins
 			return Reject(EFactoryError::SourceMissing);
 		if (StringUtils::FoldAscii(Input.extension().generic_string()) != ".png")
 			return Reject(EFactoryError::SourceFormat);
-		if (const auto Validation = Settings.Validate(); !Validation)
-			return Failed(FormatVolumeTextureImportSettingsError(Validation.error()));
+		FVolumeTextureImportDataState State;
+		if (Retained)
+		{
+			const auto* Data = dynamic_cast<const DVolumeTextureImportData*>(Retained->GetAssetImportData());
+			if (!Data) return Failed("The existing volume has no import settings to retain.");
+			State = Data->GetVolumeTextureState();
+		}
+		else
+		{
+			if (const auto Validation = Settings.Validate(); !Validation)
+				return Failed(FormatVolumeTextureImportSettingsError(Validation.error()));
+			State.Channels = Settings.Channels;
+			State.SliceWidth = Settings.SliceWidth;
+			State.SliceHeight = Settings.SliceHeight;
+			State.Depth = Settings.Depth;
+			State.TilesX = Settings.TilesX;
+			State.TilesY = Settings.TilesY;
+		}
 		FScopedSlowTask Task(0, "Import volume atlas", Warn ? *Warn : FFeedbackContext::Get());
 		if (Task.ShouldCancel()) { bOutOperationCanceled = true; return nullptr; }
-		FVolumeTextureImportDataState State;
-		State.Channels = Settings.Channels;
-		State.SliceWidth = Settings.SliceWidth;
-		State.SliceHeight = Settings.SliceHeight;
-		State.Depth = Settings.Depth;
-		State.TilesX = Settings.TilesX;
-		State.TilesY = Settings.TilesY;
 		auto Request = PrepareAtlas(*Package, Filename, State);
 		if (Task.ShouldCancel()) { bOutOperationCanceled = true; return nullptr; }
 		if (!Request) return Failed(std::move(Request.error()));

@@ -14,14 +14,11 @@ namespace Durin
 	class FObjectReferencePurgeRegistration;
 	struct FAssetImportTaskAccess;
 
-	// Owner-thread inputs and managed outputs for one source file. Ordinary factories
-	// complete synchronously even when bAsync is requested.
-	DCLASS()
-	class DAssetImportTask : public DObject
+	// Factories and adapters consume only the inputs of the accepted submission.
+	DSTRUCT()
+	struct FAssetImportInputs
 	{
 		GENERATED_BODY()
-	public:
-		DURINED_API explicit DAssetImportTask(const FObjectInitializer& Initializer);
 		DPROPERTY(Transient)
 		std::string Filename;
 		DPROPERTY(Transient)
@@ -33,8 +30,6 @@ namespace Durin
 		DPROPERTY(Transient)
 		bool bReplaceExistingSettings = false;
 		DPROPERTY(Transient)
-		bool bAutomated = false;
-		DPROPERTY(Transient)
 		bool bSave = false;
 		DPROPERTY(Transient)
 		bool bAsync = false;
@@ -42,6 +37,18 @@ namespace Durin
 		TObjectPtr<DFactory> Factory;
 		DPROPERTY(Transient)
 		TObjectPtr<DObject> Options;
+	};
+
+	// Owner-thread inputs and managed outputs for one source file. Ordinary factories
+	// complete synchronously even when bAsync is requested.
+	DCLASS()
+	class DAssetImportTask : public DObject
+	{
+		GENERATED_BODY()
+	public:
+		DURINED_API explicit DAssetImportTask(const FObjectInitializer& Initializer);
+		DPROPERTY(Transient)
+		FAssetImportInputs Inputs;
 		DPROPERTY(Transient)
 		std::vector<std::string> ImportedObjectPaths;
 
@@ -52,6 +59,10 @@ namespace Durin
 	private:
 		friend struct FAssetImportTaskAccess;
 		auto TrackResultOwnership() -> void;
+		// Keep the running submission's object references visible to GC even if
+		// callbacks edit Inputs for the next submission.
+		DPROPERTY(Transient)
+		FAssetImportInputs ActiveInputs;
 		bool bRunning = false;
 		bool bAdvancing = false;
 		std::function<void()> RetireSubmission;

@@ -11,7 +11,7 @@
 
 namespace Durin
 {
-	class DAssetImportTask;
+	struct FAssetImportInputs;
 	struct FStaticMeshImportSettingsError;
 	struct FSourceHintError;
 
@@ -80,15 +80,12 @@ namespace Durin
 		GENERATED_BODY()
 
 	public:
-		// Called before file creation. Implementations consume typed Options and may
-		// retain authored settings from Existing; false rejects before publication.
-		DURINED_API virtual auto ConfigureImportTask(const DAssetImportTask& Task,
-			const DObject* Existing, FFeedbackContext* Warn, std::function<void()>& Restore) -> bool;
+		virtual auto SupportsImportOptions(const DObject& Options) const -> bool { return false; }
 		auto GetSupportedClass() const -> DClass* { return SupportedClass; }
 		auto GetFormats() const -> const std::vector<std::string>& { return Formats; }
 
-		// Discovery returns immutable class-default objects. Per-operation settings
-		// belong on a transient factory instance supplied explicitly by the caller.
+		// Discovery returns class defaults that can execute directly. Supply a
+		// configured instance for non-default settings. Keep execution state local.
 		DURINED_API static auto GetAvailableFactories()
 			-> std::vector<const DFactory*>;
 		DURINED_API static auto FindFactory(const DClass* SupportedClass)
@@ -116,16 +113,18 @@ namespace Durin
 			FName InName,
 			EObjectFlags Flags,
 			DObject* Context,
-			FFeedbackContext* Warn, FName CallingContext = {}) -> DObject*;
+			FFeedbackContext* Warn, FName CallingContext = {}) const -> DObject*;
 
+		// Existing is the same-class asset at the destination, or null on first import.
+		// Read task inputs for this call only. Keep retained settings local to the call.
 		DURINED_API virtual auto FactoryCreateFile(
 			DClass* InClass,
 			DObject* InParent,
 			FName InName,
 			EObjectFlags Flags,
-			std::string_view Filename,
-			std::string_view Parms,
-			FFeedbackContext* Warn, bool& bOutOperationCanceled) -> DObject*;
+			const FAssetImportInputs& Inputs,
+			const DObject* Existing,
+			FFeedbackContext* Warn, bool& bOutOperationCanceled) const -> DObject*;
 
 	protected:
 		virtual auto MatchesSourceHeader(std::string_view Extension, FByteView Header) const -> std::expected<bool, std::string> { return true; }

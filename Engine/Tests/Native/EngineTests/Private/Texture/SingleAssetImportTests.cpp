@@ -22,6 +22,8 @@
 #include "StaticMesh/StaticMeshFactoryTestSupport.h"
 #include "AssetForge/Builtins/StaticMeshImportData.h"
 #include "AssetForge/Builtins/VolumeTextureImportData.h"
+#include "AssetForge/Builtins/VolumeTextureFactory.h"
+#include "Texture/VolumeTexture.h"
 #include "StaticMesh/StaticMesh.h"
 #include "Texture/Texture2D.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
@@ -318,12 +320,12 @@ TEST(FSingleAssetImportTests, TextureTasksBuildOnlyOverwritesBeforePublication)
 	const auto File = Root / "Overwrite.png";
 	WriteTextureFixture(File);
 	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-	Task->Factory = NewObject<DTexture2DFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
-	Task->DestinationPath = "/SingleAssetStage2";
-	Task->DestinationName = "Overwrite";
-	Task->Filename = File.generic_string();
-	Task->bAutomated = true;
-	Task->bReplaceExisting = true;
+	auto* Factory = NewObject<DTexture2DFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+	Task->Inputs.Factory = Factory;
+	Task->Inputs.DestinationPath = "/SingleAssetStage2";
+	Task->Inputs.DestinationName = "Overwrite";
+	Task->Inputs.Filename = File.generic_string();
+	Task->Inputs.bReplaceExisting = true;
 	auto Import = [&]() {
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 		return Task->GetObjects().empty() ? nullptr : Cast<DTexture2D>(Task->GetObjects().front());
@@ -332,22 +334,58 @@ TEST(FSingleAssetImportTests, TextureTasksBuildOnlyOverwritesBeforePublication)
 	ASSERT_TRUE(First);
 	EXPECT_FALSE(First->IsAsyncCacheComplete());
 	ASSERT_TRUE(First->FinishCachePlatformData(10.0));
+	ASSERT_EQ(First->GetUsage(), ETextureUsage::Color);
+	Factory->SetImportSettings({.Usage = ETextureUsage::DataMask});
+	Task->Inputs.Filename = (Root / "MissingOverwrite.png").generic_string();
+	EXPECT_FALSE(Import());
+	Task->Inputs.Filename = File.generic_string();
 	for (bool ReplaceSettings : {false, true})
 	{
-		Task->bReplaceExistingSettings = ReplaceSettings;
+		Task->Inputs.bReplaceExistingSettings = ReplaceSettings;
 		if (ReplaceSettings) WriteTextureFixture(File);
 		else WriteNpotTextureFixture(File);
 		auto* Replacement = Import();
 		ASSERT_TRUE(Replacement);
 		ASSERT_TRUE(Replacement->IsAsyncCacheComplete());
 		ASSERT_TRUE(Replacement->HasPlatformData());
+		EXPECT_EQ(Replacement->GetUsage(), ReplaceSettings ? ETextureUsage::DataMask : ETextureUsage::Color);
 		EXPECT_EQ(Replacement->GetSource().GetWidth(), ReplaceSettings ? 2u : 5u);
 	}
-	Task->DestinationName = "AfterOverwrite";
+	Task->Inputs.DestinationName = "AfterOverwrite";
 	auto* Next = Import();
 	ASSERT_TRUE(Next);
+	EXPECT_EQ(Next->GetUsage(), ETextureUsage::DataMask);
 	EXPECT_FALSE(Next->IsAsyncCacheComplete());
 	ASSERT_TRUE(Next->FinishCachePlatformData(10.0));
+}
+
+TEST(FSingleAssetImportTests, VolumeOverwriteRetainsAtlasLayoutOnlyForTheRequestedTask)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto File = InitializeSingleAssetImportTests() / "Atlas.png";
+	WriteTextureFixture(File);
+	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
+	auto* Factory = NewObject<DVolumeTextureFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+	Task->Inputs.Factory = Factory;
+	Task->Inputs.DestinationPath = "/SingleAssetStage2";
+	Task->Inputs.DestinationName = "Atlas";
+	Task->Inputs.Filename = File.generic_string();
+	Task->Inputs.bReplaceExisting = true;
+	Factory->SetImportSettings({.SliceWidth = 1, .SliceHeight = 1, .Depth = 2, .TilesX = 2, .TilesY = 1});
+	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
+	ASSERT_EQ(Task->GetObjects().size(), 1u);
+	Factory->SetImportSettings({.SliceWidth = 2, .SliceHeight = 1, .Depth = 1, .TilesX = 1, .TilesY = 1});
+	for (bool ReplaceSettings : {false, true})
+	{
+		Task->Inputs.bReplaceExistingSettings = ReplaceSettings;
+		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
+		ASSERT_EQ(Task->GetObjects().size(), 1u);
+		const auto* Volume = Cast<DVolumeTexture>(Task->GetObjects().front());
+		ASSERT_TRUE(Volume);
+		EXPECT_EQ(Volume->GetSource().GetDepth(), ReplaceSettings ? 1u : 2u);
+		EXPECT_EQ(Factory->GetImportSettings().Depth, 1u);
+	}
 }
 
 TEST(FSingleAssetImportTests, TasksPreserveOrReplaceAuthoredSettingsWithoutMutatingConfiguredFactory)
@@ -361,9 +399,9 @@ TEST(FSingleAssetImportTests, TasksPreserveOrReplaceAuthoredSettingsWithoutMutat
 	const auto OriginalSettings = FStaticMeshImportSettings::MakeDurin();
 	const auto IncomingSettings = FStaticMeshImportSettings::MakeYUpNegativeZForward();
 	Factory->SetImportSettings(OriginalSettings);
-	Task->Factory = Factory;
-	Task->Filename = (std::filesystem::path(DURIN_TEST_DATA_DIR) / "Triangle.obj").generic_string();
-	Task->DestinationPath = "/SingleAssetStage2"; Task->DestinationName = "TaskSettings"; Task->bAutomated = true;
+	Task->Inputs.Factory = Factory;
+	Task->Inputs.Filename = (std::filesystem::path(DURIN_TEST_DATA_DIR) / "Triangle.obj").generic_string();
+	Task->Inputs.DestinationPath = "/SingleAssetStage2"; Task->Inputs.DestinationName = "TaskSettings";
 	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 	ASSERT_EQ(Task->GetObjects().size(), 1u);
 	auto* Mesh = Cast<DStaticMesh>(Task->GetObjects().front());
@@ -373,17 +411,17 @@ TEST(FSingleAssetImportTests, TasksPreserveOrReplaceAuthoredSettingsWithoutMutat
 	Factory->SetImportSettings(IncomingSettings);
 	for (const bool ReplaceSettings : {false, true})
 	{
-		Task->bReplaceExistingSettings = ReplaceSettings;
+		Task->Inputs.bReplaceExistingSettings = ReplaceSettings;
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 		EXPECT_TRUE(Task->GetObjects().empty());
 		EXPECT_EQ(OriginalKey.ResolveObjectPtr(), Mesh);
 		const auto* Data = dynamic_cast<const DStaticMeshImportData*>(Mesh->GetAssetImportData());
 		ASSERT_NE(Data, nullptr); EXPECT_EQ(Data->GetImportSettings(), OriginalSettings);
 	}
-	Task->bReplaceExisting = true;
+	Task->Inputs.bReplaceExisting = true;
 	for (const bool ReplaceSettings : {false, true})
 	{
-		Task->bReplaceExistingSettings = ReplaceSettings;
+		Task->Inputs.bReplaceExistingSettings = ReplaceSettings;
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 		ASSERT_EQ(Task->GetObjects().size(), 1u);
 		Mesh = Cast<DStaticMesh>(Task->GetObjects().front()); ASSERT_NE(Mesh, nullptr);

@@ -84,15 +84,17 @@ namespace Durin
 		}
 	}
 
-	auto FAssetImportTaskAccess::Begin(DAssetImportTask& Task) -> bool
+	auto FAssetImportTaskAccess::Begin(DAssetImportTask& Task, bool ForceAsync) -> const FAssetImportInputs*
 	{
 		check(IsInGameThread());
-		if (Task.bRunning || Task.bAdvancing) return false;
+		if (Task.bRunning || Task.bAdvancing) return nullptr;
 		Task.ImportResult.reset();
 		Task.TaskRetirement.reset();
 		Task.Results.clear(); Task.ObjectView.clear(); Task.ImportedObjectPaths.clear();
+		Task.ActiveInputs = Task.Inputs;
+		if (ForceAsync) Task.ActiveInputs.bAsync = true;
 		Task.bRunning = true;
-		return true;
+		return &Task.ActiveInputs;
 	}
 	auto FAssetImportTaskAccess::Attach(DAssetImportTask& Task, std::shared_ptr<IAsyncAssetImportResult> AsyncResult,
 		std::function<void(const FImportResult&)> WaitForCompletion, std::function<void()> RetireSubmission) -> void
@@ -118,6 +120,7 @@ namespace Durin
 		}
 		Task.bRunning = false;
 		Task.AsyncResult.reset();
+		Task.ActiveInputs = {};
 		const auto RetireSubmission = std::exchange(Task.RetireSubmission, {});
 		if (RetireSubmission) RetireSubmission();
 		TGuardValue Notifying(Task.bAdvancing, true);

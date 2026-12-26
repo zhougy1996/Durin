@@ -149,41 +149,16 @@ namespace Durin::AssetForge::Builtins
 		return MatchesDDSHeader(Header, Image::EDDSDimension::Cube);
 	}
 
-	auto DTextureCubeFactory::ConfigureImportTask(const DAssetImportTask& Task, const DObject* Existing,
-		FFeedbackContext* Warn, std::function<void()>& Restore) -> bool
-	{
-		if (!Super::ConfigureImportTask(Task, nullptr, Warn, Restore)) return false;
-		if (Existing && !Task.bReplaceExistingSettings)
-		{
-			const auto* Texture = Cast<DTextureCube>(Existing);
-			const bool DDS = IsDDSFile(Task.Filename);
-			const auto Requested = CubeRoles(SourceLayout, DDS);
-			if (!Texture || Requested.empty() || !std::ranges::equal(Requested, CubeRoles(*Texture)))
-			{
-				(Warn ? *Warn : FFeedbackContext::Get()).Error("Retaining cube import settings requires the same source layout.");
-				return false;
-			}
-			Restore = [this, Faces = FaceSettings, Panorama = PanoramaSettings, Override = DDSOverride] {
-				FaceSettings = Faces;
-				PanoramaSettings = Panorama;
-				DDSOverride = Override;
-			};
-			if (DDS) DDSOverride = Texture->IsSRGB();
-			FaceSettings.bSRGB = Texture->IsSRGB();
-			PanoramaSettings = PanoramaSettingsFor(*Texture);
-		}
-		return true;
-	}
-
 	auto DTextureCubeFactory::FactoryCreateFile(
 		DClass* InClass,
 		DObject* InParent,
 		FName InName,
 		EObjectFlags Flags,
-		std::string_view Filename,
-		std::string_view Parms,
-		FFeedbackContext* Warn, bool& bOutOperationCanceled) -> DObject*
+		const FAssetImportInputs& Inputs,
+		const DObject* Existing,
+		FFeedbackContext* Warn, bool& bOutOperationCanceled) const -> DObject*
 	{
+		const auto& Filename = Inputs.Filename;
 		FFactoryDiagnostics Diagnostics(Warn);
 		bOutOperationCanceled = false;
 		auto Failed = [&](std::string Message) -> DObject* {
@@ -195,7 +170,7 @@ namespace Durin::AssetForge::Builtins
 				.Code = Code,
 				.ExpectedClass = DTextureCube::StaticClass()->GetName(),
 				.RequestedClass = InClass ? InClass->GetName() : std::string{},
-				.Filename = std::string(Filename), .SourceRole = std::string(SourceRole),
+				.Filename = Filename, .SourceRole = std::string(SourceRole),
 				.SourceLayout = static_cast<uint32>(SourceLayout)});
 			return nullptr;
 		};
@@ -204,16 +179,19 @@ namespace Durin::AssetForge::Builtins
 		auto* Package = Cast<DPackage>(InParent);
 		if (!Package || !Package->IsAssetPackage())
 			return Reject(EFactoryError::AssetPackageParent);
-		if (IsDDSFile(Filename))
+		const bool DDS = IsDDSFile(Filename);
+		const auto* Retained = Inputs.bReplaceExistingSettings ? nullptr : Cast<DTextureCube>(Existing);
+		if (Retained && !std::ranges::equal(CubeRoles(SourceLayout, DDS), CubeRoles(*Retained)))
+			return Failed("Retaining cube import settings requires the same source layout.");
+		if (DDS)
 		{
 			auto Imported = ImportSlicedDDS(InClass, *Package, InName, Flags, Filename,
-				Warn ? *Warn : FFeedbackContext::Get(), bOutOperationCanceled, DDSOverride);
+				Warn ? *Warn : FFeedbackContext::Get(), bOutOperationCanceled, Retained ? Retained->IsSRGB() : DDSOverride);
 			return Imported ? *Imported : Failed(std::move(Imported.error()));
 		}
 		auto* Texture = NewObject<DTextureCube>(InClass, Package, InName, Flags);
 		if (!Texture) return Reject(EFactoryError::ObjectCreation);
 
-		const std::string PanoramaFile(Filename);
 		std::span<const std::string> Files;
 		if (SourceLayout == ETextureCubeSourceLayout::SixFaces)
 		{
@@ -224,13 +202,15 @@ namespace Durin::AssetForge::Builtins
 		}
 		else if (SourceLayout == ETextureCubeSourceLayout::EquirectangularPanorama)
 		{
-			if (!std::filesystem::is_regular_file(PanoramaFile)) return Reject(EFactoryError::SourceMissing);
+			if (!std::filesystem::is_regular_file(Filename)) return Reject(EFactoryError::SourceMissing);
 			if (!IsTextureCubePanoramaSourceExtension(std::filesystem::path(Filename).extension().generic_string()))
 				return Reject(EFactoryError::SourceFormat);
-			Files = std::span(&PanoramaFile, 1);
+			Files = std::span(&Filename, 1);
 		}
 		else return Reject(EFactoryError::SourceLayout);
-		auto Imported = ImportImages(*Texture, SourceLayout, Files, FaceSettings, PanoramaSettings);
+		auto Imported = ImportImages(*Texture, SourceLayout, Files,
+			Retained ? FTextureCubeImportSettings{Retained->IsSRGB()} : FaceSettings,
+			Retained ? PanoramaSettingsFor(*Retained) : PanoramaSettings);
 		return Imported ? Texture : Failed(std::move(Imported.error()));
 	}
 

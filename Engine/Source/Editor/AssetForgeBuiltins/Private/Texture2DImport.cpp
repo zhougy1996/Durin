@@ -91,35 +91,16 @@ namespace Durin::AssetForge::Builtins
 		return MatchesDDSHeader(Header, Image::EDDSDimension::Texture2D);
 	}
 
-	auto DTexture2DFactory::ConfigureImportTask(const DAssetImportTask& Task, const DObject* Existing,
-		FFeedbackContext* Warn, std::function<void()>& Restore) -> bool
-	{
-		if (!Super::ConfigureImportTask(Task, nullptr, Warn, Restore)) return false;
-		if (Existing)
-		{
-			Restore = [this, Previous = Settings, Preserve = bPreserveBlocks] {
-				bReplacing = false;
-				Settings = Previous;
-				bPreserveBlocks = Preserve;
-			};
-			bReplacing = true;
-			if (Task.bReplaceExistingSettings) return true;
-			const auto* Texture = Cast<DTexture2D>(Existing);
-			Settings = Texture->GetBuildSettings();
-			bPreserveBlocks = Texture->GetSource().GetRetainedDDSSize() != 0;
-		}
-		return true;
-	}
-
 	auto DTexture2DFactory::FactoryCreateFile(
 		DClass* InClass,
 		DObject* InParent,
 		FName InName,
 		EObjectFlags Flags,
-		std::string_view Filename,
-		std::string_view Parms,
-		FFeedbackContext* Warn, bool& bOutOperationCanceled) -> DObject*
+		const FAssetImportInputs& Inputs,
+		const DObject* Existing,
+		FFeedbackContext* Warn, bool& bOutOperationCanceled) const -> DObject*
 	{
+		const auto& Filename = Inputs.Filename;
 		FFactoryDiagnostics Diagnostics(Warn);
 		auto RejectImport = [&](std::string Message) -> DObject* {
 			Diagnostics.ReportDomainFailure(std::make_shared<FTexture2DFactoryError>(std::move(Message)));
@@ -131,7 +112,7 @@ namespace Durin::AssetForge::Builtins
 				.Code = Code,
 				.ExpectedClass = DTexture2D::StaticClass()->GetName(),
 				.RequestedClass = InClass ? InClass->GetName() : std::string{},
-				.Filename = std::string(Filename), .PreparedFilename = std::string(PreparedFilename)});
+				.Filename = Filename, .PreparedFilename = std::string(PreparedFilename)});
 			return nullptr;
 		};
 
@@ -140,6 +121,7 @@ namespace Durin::AssetForge::Builtins
 		auto* Package = Cast<DPackage>(InParent);
 		if (!Package || !Package->IsAssetPackage())
 			return Reject(EFactoryError::AssetPackageParent);
+		const auto* Retained = Inputs.bReplaceExistingSettings ? nullptr : Cast<DTexture2D>(Existing);
 		FPreparedTexture2DImport Captured;
 		FScopedSlowTask Task(0, "Prepare Texture2D", Warn ? *Warn : FFeedbackContext::Get());
 		auto Canceled = [&] {
@@ -149,7 +131,8 @@ namespace Durin::AssetForge::Builtins
 		if (Canceled()) return nullptr;
 		if (!Prepared)
 		{
-			auto Preparation = PrepareTexture2DImport(Filename, bPreserveBlocks);
+			const bool PreserveBlocks = Retained ? Retained->GetSource().GetRetainedDDSSize() != 0 : bPreserveBlocks;
+			auto Preparation = PrepareTexture2DImport(Filename, PreserveBlocks);
 			if (Canceled()) return nullptr;
 			if (!Preparation) return RejectImport(std::move(Preparation.error()));
 			Captured = std::move(*Preparation);
@@ -165,16 +148,18 @@ namespace Durin::AssetForge::Builtins
 		if (!Hint)
 		{
 			Diagnostics.ReportFailure({
-				.Code = EFactoryError::SourceHint, .Filename = std::string(Filename),
+				.Code = EFactoryError::SourceHint, .Filename = Filename,
 				.SourceHintCause = std::make_shared<FSourceHintError>(Hint.error())});
 			return nullptr;
 		}
 		auto* Texture = NewObject<DTexture2D>(InClass, Package, InName, Flags);
 		if (!Texture) return Reject(EFactoryError::ObjectCreation);
-		auto Selected = Settings.value_or(FTexture2DImportSettings{});
-		if (!Settings && IsDDSFile(Filename)) Selected.Usage = InputData.InferUsage();
+		FTexture2DImportSettings Selected;
+		if (Retained) Selected = Retained->GetBuildSettings();
+		else if (Settings) Selected = *Settings;
+		else if (IsDDSFile(Filename)) Selected.Usage = InputData.InferUsage();
 		auto Imported = CommitTexture2DImport(*Texture, InputData, InputData.ResolveSettings(Selected),
-			std::move(*Hint), bReplacing);
+			std::move(*Hint), Existing != nullptr);
 		if (Imported.Status == ETextureCompilationStatus::Canceled)
 		{
 			bOutOperationCanceled = true;

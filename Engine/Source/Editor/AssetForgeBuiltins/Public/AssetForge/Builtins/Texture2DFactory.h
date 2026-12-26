@@ -35,17 +35,14 @@ namespace Durin::AssetForge::Builtins
 
 		auto SetImportSettings(const FTexture2DImportSettings& InSettings) -> void { Settings = InSettings; }
 
-		ASSETFORGEBUILTINS_API auto ConfigureImportTask(const DAssetImportTask& Task,
-			const DObject* Existing, FFeedbackContext* Warn, std::function<void()>& Restore) -> bool override;
-
 		ASSETFORGEBUILTINS_API auto FactoryCreateFile(
 			DClass* InClass,
 			DObject* InParent,
 			FName InName,
 			EObjectFlags Flags,
-			std::string_view Filename,
-			std::string_view Parms,
-			FFeedbackContext* Warn, bool& bOutOperationCanceled) -> DObject* override;
+			const FAssetImportInputs& Inputs,
+			const DObject* Existing,
+			FFeedbackContext* Warn, bool& bOutOperationCanceled) const -> DObject* override;
 		ASSETFORGEBUILTINS_API auto QueryReimportActions(std::string_view AssetClassName) const
 			-> FReimportActions override;
 		ASSETFORGEBUILTINS_API auto GetSourceFileDialogs(const DObject& Object) const
@@ -65,8 +62,6 @@ namespace Durin::AssetForge::Builtins
 		ASSETFORGEBUILTINS_API explicit DTexture2DFactory(
 			const FObjectInitializer& ObjectInitializer);
 
-		// An overwrite builds a fresh candidate in a private package.
-		bool bReplacing = false;
 		bool bPreserveBlocks = false;
 		// Unconfigured factories infer DDS usage and keep legacy raster defaults.
 		std::optional<FTexture2DImportSettings> Settings;

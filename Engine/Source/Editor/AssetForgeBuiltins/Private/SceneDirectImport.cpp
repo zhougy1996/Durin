@@ -341,7 +341,7 @@ struct FSceneImportState final : IAsyncAssetImportResult, FPreparedSceneImport
 	std::vector<DObject*> CleanupObjects;
 	std::atomic<size_t> BuiltCount = 0;
 
-	static auto Accept(const DAssetImportTask& Inputs) -> std::expected<std::shared_ptr<IAsyncAssetImportResult>, std::string>;
+	static auto Accept(const FAssetImportInputs& Inputs) -> std::expected<std::shared_ptr<IAsyncAssetImportResult>, std::string>;
 	auto Advance(const FOnComplete& OnComplete) -> void override;
 	~FSceneImportState() override
 	{
@@ -1319,16 +1319,16 @@ auto FSceneImportPreview::ConfigureTask(DAssetImportTask& Task, const FPackagePa
 	FSceneMaterialImportOptions Options) -> bool
 {
 	if (!Task.IsAsyncImportComplete() || !IsReady() || !Destination.IsValid()) return false;
-	auto* Inputs = NewObject<DSceneImportOptions>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
-	Inputs->Prepared = Impl->Plan;
-	Inputs->Materials = std::move(Options);
-	Task.Filename = Impl->Plan->SourceFile;
-	Task.DestinationPath = Destination.ToString();
-	Task.Options = Inputs;
+	auto* SceneOptions = NewObject<DSceneImportOptions>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+	SceneOptions->Prepared = Impl->Plan;
+	SceneOptions->Materials = std::move(Options);
+	Task.Inputs.Filename = Impl->Plan->SourceFile;
+	Task.Inputs.DestinationPath = Destination.ToString();
+	Task.Inputs.Options = SceneOptions;
 	return true;
 }
 
-auto FSceneImportState::Accept(const DAssetImportTask& Inputs) -> std::expected<std::shared_ptr<IAsyncAssetImportResult>, std::string>
+auto FSceneImportState::Accept(const FAssetImportInputs& Inputs) -> std::expected<std::shared_ptr<IAsyncAssetImportResult>, std::string>
 {
 	FPackagePath Destination;
 	if (!FPackagePath::TryCreate(Inputs.DestinationPath, Destination))
@@ -1357,9 +1357,9 @@ auto FSceneImportState::Accept(const DAssetImportTask& Inputs) -> std::expected<
 auto MakeSceneImportAdapter() -> std::unique_ptr<FAssetImportAdapterRegistration>
 {
 	return std::make_unique<FAssetImportAdapterRegistration>(
-		[](const DAssetImportTask& Task, bool Scene) {
-			return !Task.Factory && IsOneTimeModelSource(Task.Filename)
-				&& (Scene || !Task.Options || Cast<DSceneImportOptions>(Task.Options.Get()));
+		[](const FAssetImportInputs& Inputs, bool Scene) {
+			return !Inputs.Factory && IsOneTimeModelSource(Inputs.Filename)
+				&& (Scene || !Inputs.Options || Cast<DSceneImportOptions>(Inputs.Options.Get()));
 		},
 		FSceneImportState::Accept);
 }

@@ -61,11 +61,8 @@ namespace Durin::TextureEditor
 		Factory->SetImportSettings({.Usage = Prepared.Usage});
 		Factory->SetPreparedImport(Prepared.Data);
 		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-		Task->Filename = Filename;
-		Task->DestinationPath = PackageName.substr(0, PackageName.find_last_of('/'));
-		Task->DestinationName = AssetName;
-		Task->Factory = Factory;
-		Task->bAutomated = true;
+		Task->Inputs = {.Filename = Filename, .DestinationPath = PackageName.substr(0, PackageName.find_last_of('/')),
+			.DestinationName = AssetName, .Factory = Factory};
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 		const auto& Objects = Task->GetObjects();
 		TStrongObjectPtr<DTexture2D> Imported(Objects.empty() ? nullptr : Cast<DTexture2D>(Objects.front()));

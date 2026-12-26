@@ -18,14 +18,14 @@ namespace Durin::Testing
 	{
 		FScopedFeedbackContext Scope(Warn ? *Warn : FFeedbackContext::Get());
 		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
-		Task->Filename = Filename; Task->DestinationName = Path.GetPackageName();
-		const auto Package = Path.ToString(); Task->DestinationPath = Package.substr(0, Package.find_last_of('/'));
+		Task->Inputs.Filename = Filename; Task->Inputs.DestinationName = Path.GetPackageName();
+		const auto Package = Path.ToString(); Task->Inputs.DestinationPath = Package.substr(0, Package.find_last_of('/'));
 		if (!Factory)
 		{
 			const auto Candidates = DFactory::FindFactories(Class, std::filesystem::path(Filename).extension().generic_string());
 			if (Candidates.size() == 1) Factory = Cast<DFactory>(NewObject(Candidates.front()->GetClass(), Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 		}
-		Task->Factory = Factory;
+		Task->Inputs.Factory = Factory;
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 		const auto& Objects = Task->GetObjects();
 		auto* Object = Objects.empty() ? nullptr : Objects.front();

@@ -673,10 +673,11 @@ TEST(FTexture2DTests, CanceledDDSTaskDiscardsPreparedSnapshotBeforePublication)
 	const auto Snapshot = Scope.GetSnapshot();
 	ASSERT_TRUE(Snapshot);
 	ASSERT_TRUE(Feedback.RequestCancel(Snapshot->Id));
+	const FAssetImportInputs Inputs{.Filename = File.generic_string()};
 	auto CheckCanceled = [&] {
 		bool Canceled = false;
 		EXPECT_EQ(Factory->FactoryCreateFile(DTexture2D::StaticClass(), Existing->GetPackage(), FName("Candidate"),
-			EObjectFlags::NoFlags, File.generic_string(), {}, &Feedback, Canceled), nullptr);
+			EObjectFlags::NoFlags, Inputs, nullptr, &Feedback, Canceled), nullptr);
 		EXPECT_TRUE(Canceled);
 	};
 	CheckCanceled();
@@ -753,11 +754,12 @@ TEST(FTextureDDSTests, RejectsInvalidSlicedInputsBeforeObjectCreation)
 	const auto File = Testing::GetTestWorkDirectory() / "InvalidSliced.dds";
 	auto* Cube = NewObject<DTextureCubeFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
 	auto* Volume = NewObject<DVolumeTextureFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+	const FAssetImportInputs Inputs{.Filename = File.generic_string()};
 	auto Reject = [&](DFactory* Factory) {
 		const auto Before = GDObjectArray.GetObjectsWithOuter(Package, EObjectQueryScope::LiveOnly);
 		bool Canceled = false;
 		EXPECT_EQ(Factory->FactoryCreateFile(Factory->GetSupportedClass(), Package, FName("Candidate"),
-			EObjectFlags::NoFlags, File.generic_string(), {}, nullptr, Canceled), nullptr);
+			EObjectFlags::NoFlags, Inputs, nullptr, nullptr, Canceled), nullptr);
 		EXPECT_FALSE(Canceled);
 		EXPECT_EQ(GDObjectArray.GetObjectsWithOuter(Package, EObjectQueryScope::LiveOnly), Before);
 	};
@@ -871,12 +873,14 @@ TEST(FTextureDDSTests, HeaderSelectionKeeps2DAndDistinguishesCubeTailAlpha)
 	EXPECT_EQ(Cube->GetPixelFormat(), EPixelFormat::BC3_UNORM_SRGB);
 	ASSERT_TRUE(ReadTextureCubeFaces(Cube->GetSource()).IsValid());
 	auto* Factory = NewObject<DTextureCubeFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
-	auto* Task = NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
-	Task->Filename = "PositiveX.png";
+	const FAssetImportInputs Inputs{.Filename = "PositiveX.png"};
 	Factory->ConfigureFaces({});
-	std::function<void()> Restore;
-	FFeedbackContext Feedback;
-	EXPECT_FALSE(Factory->ConfigureImportTask(*Task, Cube, &Feedback, Restore));
+	std::string Error;
+	FFeedbackContext Feedback({}, [&](ELogLevel, std::string_view Message) { Error += Message; });
+	bool Canceled = false;
+	EXPECT_FALSE(Factory->FactoryCreateFile(DTextureCube::StaticClass(), Cube->GetPackage(), FName("Candidate"),
+		EObjectFlags::NoFlags, Inputs, Cube, &Feedback, Canceled));
+	EXPECT_NE(Error.find("same source layout"), std::string::npos);
 
 	FReimportResult Result;
 	int Completions = 0;

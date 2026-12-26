@@ -4,7 +4,7 @@ Summary: Define editor creation, duplication, rename/reference handling, package
 
 Modules: AssetTools, DurinEd, AssetMaintenance, MainFrame, Core, CoreDObject, ApplicationCore
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-26
 
 ## Ownership
 
@@ -39,10 +39,12 @@ when eventually destroyed; a reopened editor's work belongs to that new session.
 
 `CreateAsset(AssetName, PackagePath, AssetClass, Factory, CallingContext,
 bOverwriteExisting)` takes an asset name and logical destination directory.
-It constructs Public, Standalone, Transactional assets in a prepared package,
-validates the factory product and publishes the graph before returning it Dirty.
-AssetClass may be inferred from an explicit factory. CallingContext is an FName
-passed to FactoryCreateNew; it is not an arbitrary DObject context or flags tail.
+New assets and standalone file imports share the import manager's
+`CreateWithFactory` path. It checks the destination, constructs Public,
+Standalone, Transactional assets in a prepared package, validates the factory
+product and publishes the graph before returning it Dirty. An explicit
+factory can supply the asset class. `FactoryCreateNew` receives the caller's
+`FName` calling context.
 
 Creation rejects occupied destinations unless overwrite is explicitly requested.
 Same-class replacement prepares a separate graph, preserves sibling assets and
@@ -51,12 +53,17 @@ stale identities, incompatible classes and unclaimed native strong owners leave
 the original graph intact. Replacement does not force destruction of an active
 document or discard the old graph to make space. Creation performs no saving.
 
-Factory discovery returns immutable class-default metadata. Mutable execution
-uses a transient invocation instance, or the caller's explicitly configured
-instance retained for that operation. FactoryCreateNew receives feedback and
-CallingContext; FactoryCreateFile receives filename, parameters, feedback and a
-cancellation output. Factory code keeps domain diagnostics locally and reports
-them through feedback; callers never execute or const-cast discovered defaults.
+AssetTools calls `FactoryCreateNew` and `FactoryCreateFile` through a const
+factory reference on the game thread. Discovery returns a class default
+object that executes directly. Callers can supply a configured instance.
+AssetTools pins the selected factory during execution and rejects recursive
+use of the same configured instance. Independent tasks can share a class
+default. Both entry points keep diagnostics and working state local.
+
+`FactoryCreateNew` receives feedback and a calling context. `FactoryCreateFile`
+receives the read-only `FAssetImportInputs` value, an optional existing asset,
+feedback and a cancellation output. The existing asset belongs to the old package. The
+factory creates its replacement in the prepared package.
 
 `DuplicateAsset(AssetName, PackagePath, OriginalObject)` duplicates a live exact
 top-level asset into an explicit new identity. It does not choose another target

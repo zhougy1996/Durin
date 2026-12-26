@@ -43,17 +43,14 @@ namespace Durin::AssetForge::Builtins
 			return SourceLayout;
 		}
 
-		ASSETFORGEBUILTINS_API auto ConfigureImportTask(const DAssetImportTask& Task,
-			const DObject* Existing, FFeedbackContext* Warn, std::function<void()>& Restore) -> bool override;
-
 		ASSETFORGEBUILTINS_API auto FactoryCreateFile(
 			DClass* InClass,
 			DObject* InParent,
 			FName InName,
 			EObjectFlags Flags,
-			std::string_view Filename,
-			std::string_view Parms,
-			FFeedbackContext* Warn, bool& bOutOperationCanceled) -> DObject* override;
+			const FAssetImportInputs& Inputs,
+			const DObject* Existing,
+			FFeedbackContext* Warn, bool& bOutOperationCanceled) const -> DObject* override;
 		ASSETFORGEBUILTINS_API auto QueryReimportActions(std::string_view AssetClassName) const
 			-> FReimportActions override;
 		ASSETFORGEBUILTINS_API auto GetSourceFileDialogs(const DObject& Object) const

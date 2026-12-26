@@ -118,9 +118,10 @@ A standalone first import follows this boundary:
    supplies the host publication callback; AssetTools publishes one structured
    completion only after Engine persistence succeeds.
 
-Factories are discovered from reflected immutable CDO descriptors. A dialog
-with non-default settings creates a transient factory instance and configures
-typed fields. `SupportedClass` is authoritative; extension lookup only narrows
+Automatic file import calls the discovered class default object's const
+`FactoryCreateFile` directly. For non-default settings a dialog configures
+a transient factory and supplies it on the task. The factory keeps operation
+state local. `SupportedClass` is authoritative. Extension lookup narrows
 candidates. Extension-only PNG lookup is intentionally ambiguous, while a
 requested Texture2D, TextureCube, VolumeTexture, or StaticMesh class
 selects its concrete factory deterministically.
@@ -152,17 +153,33 @@ PostLoad policy rather than import `Recover` semantics.
 
 ## Import Tasks
 
-`DAssetImportTask` belongs to DurinEd alongside `DFactory`. The five policy
-booleans default to false; factory/options, destination/source strings and output
-paths start empty. The task's reflected factory, options and output references
-participate in managed collection. `IAssetTools::ImportAssetTasks` retains the
+DurinEd owns `DAssetImportTask` and its reflected `FAssetImportInputs` value.
+Callers populate `Task.Inputs` with the filename, destination, optional factory
+and options, and flags for replacement, settings replacement, saving and
+asynchronous execution. These flags default to false. Factory execution
+never prompts. The task owns output objects and paths separately.
+
+Before callbacks, the task copies `Inputs` into `ActiveInputs` once. Factories
+and adapters receive a const reference to this value. The task retains
+the captured factory and options through garbage collection and clears
+the active value at completion, including rejection and cancellation.
+Editing `Inputs` affects the next submission. The snapshot preserves object
+references without cloning the objects they point to.
+
+`IAssetTools::ImportAssetTasks` retains the
 selected tasks through callbacks, skips null tasks and rejects submission of a
 task already executing. Completed resubmission clears that run's old outputs.
 
-Standalone factory execution is synchronous, including when `bAsync` is true;
-completion describes authored object publication, independently of family DDC
-compilation. Registered scene adapters may defer capture, build, publication and
-optional saving. `IsAsyncImportComplete` only reads completion; it neither waits
+The import manager checks registered adapters first and rejects a second
+live match. Selection skips adapters retired by earlier callbacks and
+ignores new registrations until the next submission. `ImportAssetAsync`
+requires an adapter and rejects an unsupported source without invoking a
+factory. Ordinary task and file-list submissions can call the factory
+directly, even when `bAsync` is true. Scene submissions without an adapter
+require an explicit factory. Synchronous factory completion describes
+authored object publication. Initial DDC compilation may still be pending.
+Registered scene adapters may defer capture, build, publication and optional
+saving. `IsAsyncImportComplete` only reads completion; it neither waits
 nor advances work. Editor ticks advance accepted tasks. A pending `GetObjects` delegates to the import manager, which advances that submission alone on the owner thread until its outputs are ready.
 Reading results from the same task's execution callback is a reentrant wait error.
 A completed task retains successful live objects and their exact object paths,
@@ -170,20 +187,24 @@ including outputs surviving partial save failure. `bSave` selects ordinary savin
 after publication, using the editor facade for factories and dependency-ordered
 native package tasks for scenes. Saving failure never clears imported outputs.
 
-`DFactory::ConfigureImportTask` is the lower-layer extension point for consuming
-typed `Options` and retaining existing authored settings. The default rejects
-unsupported non-null options and unsupported settings retention rather than
-silently ignoring them. A configuration hook can return a lexical restoration
-callback, which runs on every success/failure path before the factory owner is
-released; retained settings never replace the caller's configured settings for
-a later invocation. Built-in texture/mesh factories retain their family
-settings on same-class replacement unless `bReplaceExistingSettings` is true.
-Cube settings retention requires a matching source layout. Occupied destinations
+`DFactory::FactoryCreateFile` receives the read-only task input snapshot and
+the same-class asset being replaced, or null for a new destination. AssetTools
+rejects non-null options unless the factory accepts their type through
+`SupportsImportOptions`. File factories read typed options directly from the
+snapshot. They select settings locally without modifying the caller's factory.
+Built-in texture and mesh factories retain authored settings on replacement
+unless `bReplaceExistingSettings` is true. Cube and volume retention require
+matching source layouts. Texture2D waits for a successful replacement build
+whenever an existing asset is present, including when settings are replaced.
+Occupied destinations
 require `bReplaceExisting`; headless execution never prompts. Package graph
 replacement preserves siblings and revalidates the destination after callbacks.
 AssetTools owns adapter registration, owner-thread ticks and active task retention.
-Provider retirement removes admission, cancels and drains its tasks, then releases
-provider callbacks. The execution bridge `FAssetImportTaskAccess` is private to
+Each accepted adapter submission has its own entry. Completion removes that entry
+before notifying observers. A tick or cancellation pass visits only submissions
+still active from the start of the pass, even if callbacks reuse a task.
+Provider retirement stops admission and drains its tasks. Module shutdown waits
+for follow-up work accepted during cancellation. The execution bridge `FAssetImportTaskAccess` is private to
 DurinEd and AssetTools. DurinEd alone clears per-run results and publishes both
 synchronous factory outputs and deferred adapter outputs; AssetTools does not
 write task result or completion fields directly. An async provider returns an `IAsyncAssetImportResult`. The task driver calls `Advance()` on the game thread. On its final step the adapter calls the supplied completion callback once with the report and strong references to its published objects. DurinEd notifies observers after the adapter returns, when both values are available on the per-run handle. Scene callers use `GetImportResult()` for progress, cancellation, objects and the final report.
@@ -194,10 +215,7 @@ Those tasks no longer act as live referencers while awaiting GC, so they do not
 block later unload or deletion. A user-held task retains its results until reuse or retirement. An external run handle independently retains its imported objects until released. A departing scene host releases its observation. AssetTools retains a running task through completion. There is no public
 result-release method or separate scoped task type.
 Task completion storage and managed references belong to
-DurinEd, which has no dependency on AssetTools or AssetForgeBuiltins. A task's
-inputs are snapshotted before callbacks; completed resubmission captures fresh
-source/settings. No separate import request, positional batch result or public
-scene execution API remains.
+DurinEd, which has no dependency on AssetTools or AssetForgeBuiltins.
 
 ## Factory Admission And Reimport
 
