@@ -1,4 +1,5 @@
 #include "PSOPrecache.h"
+#include "Tasks/Task.h"
 #include "PSOPrecacheSubmission.h"
 
 namespace Durin
@@ -54,13 +55,12 @@ namespace Durin
 	}
 
 	auto SubmitMaterialPSOs(std::span<const FPSOPrecacheData> Initializers, EPSOPrecachePriority Priority,
-		std::vector<FPSOPrecacheRequestResult>& Active, std::vector<FPSOPrecacheRequestID>& Cached) -> void
+		Tasks::FTaskEvent& Completion, std::vector<FPSOPrecacheRequestID>& RequiredIDs, std::vector<FPSOPrecacheRequestID>& Cached) -> void
 	{
 #if PSO_PRECACHING_VALIDATE
 		FPSOValidationBatch Validation;
 		Validation.Track(Initializers);
 #endif
-		std::unordered_map<size_t, size_t> WaitIndices;
 		Cached.reserve(std::ranges::count_if(Initializers, [](const auto& Data) {
 			return Data.bRequired && Data.InMemoryMode == EPSOPrecacheInMemoryMode::Cached;
 		}));
@@ -82,12 +82,9 @@ namespace Durin
 #if PSO_PRECACHING_VALIDATE
 			Validation.Admit(Index, Pipeline);
 #endif
-			if (!Required) continue;
-			// Graphics and compute share the cache's index space. A cached upgrade
-			// can start a new attempt at the same index.
-			auto [It, First] = WaitIndices.try_emplace(Pipeline.RequestID.Index, Active.size());
-			if (First) Active.push_back(std::move(Pipeline));
-			else Active[It->second] = std::move(Pipeline);
+			if (!Required || Pipeline.AsyncCompileEvent.IsCompleted()) continue;
+			Completion.AddPrerequisites(Pipeline.AsyncCompileEvent);
+			RequiredIDs.push_back(Pipeline.RequestID);
 		}
 	}
 

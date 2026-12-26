@@ -87,9 +87,9 @@ recreation regardless of sweep order. The normal publication boundary
 then rebuilds surviving components from current overrides and mesh defaults.
 This split keeps proxy creation outside GC and named reconstruction.
 
-Creation checks PSO readiness against the final slots. The owner tick leaves
-pending recreation to the World. A withheld proxy can still be created when
-its requests complete. Mesh source changes and render data replacement use
+Creation checks PSO readiness against the final slots. GameThread tasks
+resume withheld proxies after required compilation. A queued structural update
+takes precedence and rebuilds from current bindings. Mesh source changes and render data replacement use
 explicit lifecycle calls so old proxies cannot outlive borrowed geometry.
 Transform and visibility updates retain their independent commands.
 

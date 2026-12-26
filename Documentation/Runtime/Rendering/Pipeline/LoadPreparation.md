@@ -89,8 +89,7 @@ device cache across policy changes.
 ### Material requests
 
 Engine owns one `FMaterialPSORequestManager`. Renderer opens it with its
-initial configuration, supplies collectors, pumps it on the render thread
-and closes it before RHI shutdown. Admission is closed without Renderer.
+initial configuration, supplies collectors and closes it before RHI shutdown. Admission is closed without Renderer.
 `DMaterialInterface::PrecachePSOs` keeps the accepted resource alive through
 collection and submission. Append unique nonzero IDs to the caller's array.
 Skip unavailable programs, unsupported factories and unavailable backends
@@ -112,7 +111,8 @@ compilation owns its RHI inputs and never pins the material.
 
 Clearing or replacing the accepted program, detaching its resource or changing
 effective depth or sky policy unlinks that resource's requests. Retirement
-only releases acquisitions and wakes pending waiters. The material update
+releases acquisitions immediately. Accepted tasks keep their original
+dependencies until publication. The material update
 batch refreshes affected component bindings, including withheld proxies.
 Numeric edits and unchanged publication preserve the requests.
 The previous parent's requests remain available to other users.
@@ -145,10 +145,12 @@ in two passes, required first. Validation uses original description indices.
 Each required admission uses the higher of description and caller priority.
 Optional work always uses Low and contributes no wait. Skip invalid
 descriptions. A failed native attempt ends only its own wait. Empty required
-coverage completes inline. The render-thread pump observes
-one completion per unique required native attempt and never collects or
-retries. Only a priority increase promotes active waits. Promotion during
-collection sets the priority used for submission.
+coverage completes inline. The manager publishes a shared `Tasks::FTaskEvent`
+before collection so reentrant requests see the same completion. Each pending
+required admission contributes its RHI publication task. Collection triggers
+the event outside the manager lock on every exit, including retirement.
+Completion follows the last dependency. A priority increase during collection
+sets the priority used for submission. Later increases promote shared work.
 
 Descriptions default to `Uncached`. Only required material descriptions
 honor `EPSOPrecacheInMemoryMode::Cached`. Optional work and
@@ -157,7 +159,7 @@ receive an observation or an empty result on rejection.
 
 The manager records every acquired reference, including duplicate IDs, under
 the [RHI retention rules](RendererResourceRecovery.md#pipeline-cache-and-binding).
-Only waits are unique. A required cached upgrade can replace an earlier
+A required cached upgrade can replace an earlier
 observation under the same ID. Rejoining a material request adds no references.
 Keep every acquired reference until material replacement, destruction,
 invalidation or manager close, including references to failed attempts.
@@ -165,7 +167,7 @@ Native outcomes and validation retain failure evidence. A draw may join
 work in flight or acquire a fresh pipeline after failed warming. Required
 draw failures still follow the RHI execution contract.
 
-The manager lock serializes submission, polling, retirement and changes to
+The manager lock serializes submission, retirement and changes to
 the material's ID list. The game thread retires requests before giving up
 the asset's resource reference, so render-thread invalidation can remove
 registrations under that same lock. RHI release only updates counts and
@@ -175,7 +177,7 @@ thread. The destructor checks that the registration list is empty.
 
 Material request IDs and pipeline cache identities have no
 artificial admission quotas. The device queue retains ordinary backpressure
-and serialized native compilation. Terminal work drops its wait observations.
+and serialized native compilation. Readiness comes from the shared task.
 A successful precache records preparation without guaranteeing permanent
 native residency. Drawing acquires a separate
 [runtime state](RendererResourceRecovery.md#pipeline-cache-and-binding) and records
@@ -205,12 +207,13 @@ precache execution path.
 
 ## Automatic component collection and proxy publication
 
-`DPrimitiveComponent` owns automatic requests, controlled by
-`IsComponentPSOPrecachingEnabled`. Registration/PostLoad and structural
-mesh/material/participation changes collect a fresh set. Disabling automatic
-requests drains those owners without disabling explicit material requests or
-normal drawing preparation. Custom scenes without a PSO Renderer keep their
-existing publication contract.
+`IsComponentPSOPrecachingEnabled` follows the host. Game hosts warm
+automatically. Editor hosts, including PIE and previews, skip automatic
+warming. Before Engine initialization the build default applies. Explicit
+material requests and scene demand remain independent of this policy.
+`DPrimitiveComponent` can warm on PostLoad without subscribing. Registration
+selects the actual scene settings. Structural mesh, material or participation
+edits collect a fresh set.
 
 Components snapshot their Scene's FeatureLevel and material/Vertex Factory facts.
 Renderer owns Forward/Hybrid/shadow/GBuffer/translucency/HitProxy eligibility and
@@ -222,23 +225,28 @@ GPU-culling PSOs remain outside component coverage.
 
 Default `DelayUntilPSOPrecached` delays creation only for outstanding
 required work. `AlwaysCreate` never waits. A skipped input, a failed attempt
-or a retired ID contributes no delay and cannot settle another pending ID.
+or an already retired ID adds no new dependency. Retirement does not detach
+prerequisites from an accepted task.
 `FPSOPrecacheComponentData` stores the current IDs. Collection never starts
-shader compilation or retries missing inputs on idle ticks. A new binding,
-configuration or material publication can trigger another collection.
+shader compilation or retries missing inputs on idle ticks. Binding changes and
+material publication can update affected primitives.
 
-The manager registers a weak component key once per unique pending ID
-under the same lock that publishes terminal state. Empty and settled sets
-resolve inline. AlwaysCreate skips registration. The last dependency queues
-one key for game-thread processing. Reset removes pending and queued interest
-before replacement, unregister or destruction. The game thread resolves the
-key and checks the current set before creating a withheld proxy. Shared
-compilation continues for peers. No completed entry retains a listener.
+Only registered components delaying a proxy launch a GameThread task with
+the pending material tasks as prerequisites. Empty, settled and AlwaysCreate
+sets need no callback. The task captures a weak component and the local job
+set. Reset, unregister or replacement invalidates old callbacks without
+canceling shared work. The ordinary [task executor](../../Core/TaskSystem.md)
+delivers completion independently of Renderer frames and World updates.
 
-World and host ticks process completion and policy changes, including
-paused and preview worlds. Global Renderer invalidation and settings changes
-wake automatic owners once. Per-material changes use affected bindings.
-Manager shutdown discards completions before device release.
+On the GameThread, skip exit, stale sets, dead scenes and existing proxies.
+A queued structural update owns replacement. Otherwise `CreateRenderState`
+resumes the withheld proxy using its current requests. Shutdown lets RHI
+publication settle dependencies before task system drain.
+
+Renderer invalidation and settings changes retire obsolete requests without
+enumerating components, recollecting their sets or rebuilding published
+proxies. A subsequent draw may compile a cold pipeline. Renderer draw-cache
+invalidation remains independent of automatic warming.
 
 `CheckPSOPrecachingAndBoostPriority` promotes shared work monotonically. Visible
 components use Highest, hidden components High; optional warming uses Low priority. The native queue selects the most urgent queued task with

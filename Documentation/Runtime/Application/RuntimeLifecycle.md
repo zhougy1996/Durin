@@ -355,8 +355,8 @@ MapChange does not traverse products, retain program requests, impose resource
 budgets or wait for resource/PSO readiness. Components own delayed proxy creation.
 
 Travel completion requires no offscreen render, render receipt or retries.
-Components with pending required PSOs appear after their normal owner notification
-creates the proxy. Failed precache attempts end their waits. Material fallback
+Components waiting on required PSOs resume proxy creation through a
+GameThread task after compilation. Failed precache attempts end their waits. Material fallback
 and required draw acquisition apply independently. View-dependent renderer preparation runs
 through the committed viewport. Only automation waits for a presentation receipt.
 

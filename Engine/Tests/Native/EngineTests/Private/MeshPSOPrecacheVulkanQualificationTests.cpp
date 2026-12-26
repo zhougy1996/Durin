@@ -10,6 +10,8 @@
 #include "RHICommandList.h"
 #include "RHIGlobals.h"
 #include "RHIPipelineCreation.h"
+#include "PSOPrecache.h"
+#include "Tasks/Task.h"
 #include "RendererModule.h"
 #include "Renderers/MaterialPSOPrecacheCollector.h"
 #include "Renderers/MeshVertexFactory.h"
@@ -99,10 +101,16 @@ namespace Durin::Testing
 		Requests.reserve(Size);
 		Repeats.reserve(Size);
 		uint32 Collections = 0, Descriptions = 0;
+		// Measure optional warmups separately without joining them to material readiness.
+		FPSOPrecacheDataArray Optional;
+		std::vector<Tasks::FTask> Warmups;
 		const FMaterialPSOCollector Collect = [&](const auto& Input, auto& Items) {
-			auto Result = RendererPrivate::CollectPSOPrecacheData(Input, Items);
+			FPSOPrecacheDataArray Collected;
+			auto Result = RendererPrivate::CollectPSOPrecacheData(Input, Collected);
 			++Collections;
-			Descriptions += uint32(Items.size());
+			Descriptions += uint32(Collected.size());
+			for (auto& Item : Collected)
+				(Item.bRequired ? Items : Optional).push_back(std::move(Item));
 			return Result;
 		};
 
@@ -114,18 +122,22 @@ namespace Durin::Testing
 		using FClock = std::chrono::steady_clock;
 		const auto Start = FClock::now();
 		const auto Elapsed = [Start] { return std::chrono::duration<double, std::milli>(FClock::now() - Start).count(); };
-		for (const auto& Input : Inputs) Requests.push_back(Manager.PrecachePSOs(Input, Collect));
+		for (const auto& Input : Inputs)
+		{
+			Requests.push_back(Manager.PrecachePSOs(Input, Collect));
+			for (const auto& Item : Optional)
+			{
+				auto Result = PrecachePSO(Item);
+				ASSERT_TRUE(Result);
+				if (!Result.AsyncCompileEvent.IsCompleted()) Warmups.push_back(std::move(Result.AsyncCompileEvent));
+			}
+			Optional.clear();
+		}
 		const double Admission = Elapsed();
 		const auto Backlog = GDynamicRHI->RHIGetPipelineCreationStatistics().UnfinishedRequests;
-		while (Manager.GetPendingRequestCount())
-		{
-			EnqueueRenderCommand("PumpChainScale", [&](FRHICommandListImmediate&) { Manager.Pump(); });
-			FlushRenderingCommands();
-			if (Manager.GetPendingRequestCount()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		}
+		ASSERT_TRUE(Tasks::Wait(Manager.GetCompletionTasks(Requests), 120.0));
 		const double Required = Elapsed();
-		while (GDynamicRHI->RHIGetPipelineCreationStatistics().UnfinishedRequests)
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		ASSERT_TRUE(Tasks::Wait(Warmups, 120.0));
 		const double Total = Elapsed();
 		const double RepeatStart = Elapsed();
 		for (const auto& Input : Inputs) Repeats.push_back(Manager.PrecachePSOs(Input, Collect));

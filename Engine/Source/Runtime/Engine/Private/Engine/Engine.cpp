@@ -27,7 +27,6 @@
 #include "Client/SceneViewport.h"
 #include "Modules/ModuleManager.h"
 #include "Interfaces/IProjectManager.h"
-#include "Components/PrimitiveComponent.h"
 #include "Profiling/Profiling.h"
 #include "Application/MonaApplication.h"
 #include "Application/MonaEventHandler.h"
@@ -301,7 +300,6 @@ namespace Durin
 
 		(void)bIdleMode;
 		PumpCookedMeshLoadManager();
-		DPrimitiveComponent::ProcessPSOPrecacheRequests();
 		if (GameInputWindow.expired() && GameInputState.IsEnabled()) ClearGameInputWindow();
 		if (const auto Window = GameInputWindow.lock(); Window && Mona::FMonaApplication::IsInitialized())
 		{

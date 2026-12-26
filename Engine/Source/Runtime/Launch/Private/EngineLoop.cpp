@@ -24,7 +24,6 @@
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/CookedMeshLoadManager.h"
 #include "Asset/StreamableHandle.h"
-#include "Components/PrimitiveComponent.h"
 #include "Shader/ShaderData.h"
 
 #include "RenderingThread.h"
@@ -355,7 +354,6 @@ namespace Durin
 		else
 		{
 			PumpCookedMeshLoadManager();
-			DPrimitiveComponent::ProcessPSOPrecacheRequests();
 		}
 		const float EngineTickMilliseconds = static_cast<float>(
 			(FTime::Seconds() - EngineTickStarted) * 1000.0);

@@ -21,7 +21,6 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/ShapeComponent.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "ComponentPSOPrecacheTestSupport.h"
 #include "Engine/MapChange.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Actors/Controller.h"
@@ -1984,7 +1983,6 @@ TEST(FWorldTests, ResourceQueriesDoNotStartPreparationAndTextureFailureStaysOnOw
 TEST(FWorldTests, AutomaticComponentPSOPolicyUsesHostInsteadOfWorldOrBuildCapabilities)
 {
 	using namespace Durin;
-	Tests::FScopedComponentPSOPrecacheMode Mode(EComponentPSOPrecacheMode::Automatic);
 	FPreviewLifecycleRenderer Renderer;
 	FPreviewLifecycleEngine GameHost(Renderer);
 	class FEditorHost final : public FPreviewLifecycleEngine
@@ -2010,27 +2008,9 @@ TEST(FWorldTests, AutomaticComponentPSOPolicyUsesHostInsteadOfWorldOrBuildCapabi
 		EXPECT_TRUE(Component->IsPSOPrecacheReadyForProxyCreation());
 		EXPECT_FALSE(Component->IsPSOPrecaching());
 		EXPECT_FALSE(Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled());
-		SetComponentPSOPrecacheMode(EComponentPSOPrecacheMode::Enabled);
-		EXPECT_TRUE(IsComponentPSOPrecachingEnabled());
-		SetComponentPSOPrecacheMode(EComponentPSOPrecacheMode::Automatic);
 		EditorHost.SetWorld(nullptr);
 		MarkObjectHierarchyAsGarbage(World); CollectGarbage(Durin::EObjectFlags::Standalone);
 	}
-	EngineEnv.SetEngine(&GameHost);
-	SetComponentPSOPrecacheMode(EComponentPSOPrecacheMode::Disabled);
-	EXPECT_FALSE(IsComponentPSOPrecachingEnabled());
-}
-
-TEST(FWorldTests, DisabledComponentPSOPolicyDropsRequests)
-{
-	using namespace Durin;
-	Tests::FScopedComponentPSOPrecacheMode Mode(EComponentPSOPrecacheMode::Disabled);
-	TStrongObjectPtr<DStaticMeshComponent> Component(NewObject<DStaticMeshComponent>());
-	Component->GetPSOPrecacheComponentData().SetRequests({1});
-	EXPECT_TRUE(Component->IsPSOPrecacheReadyForProxyCreation());
-	EXPECT_TRUE(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().empty());
-	EXPECT_FALSE(Component->CheckPSOPrecachingAndBoostPriority());
-	auto* Retired = Component.Get(); Component.Reset(); MarkObjectHierarchyAsGarbage(Retired); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FWorldStreamingTests, PartitionSourcesUseEyesUnlessCameraIsRequested)

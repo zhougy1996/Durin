@@ -28,6 +28,7 @@
 #include "RendererModule.h"
 #include "PSOPrecache.h"
 #include "PSOPrecacheMaterial.h"
+#include "Tasks/Task.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Rendering/StaticMeshBatchBinding.h"
@@ -317,18 +318,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	if (Variant == ECookedInstanceVariant::Inherited) ASSERT_NO_FATAL_FAILURE(Precache(*Leaf, Low));
 	EXPECT_EQ(Requests[Parent] != Requests[Middle], bMiddleOwnsResource);
 	EXPECT_EQ(Requests[Middle] != Requests[TextureOverride], bLeafOwnsProgram);
-	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-	while (std::ranges::any_of(Requests, [](const auto& Request) {
-		return FMaterialPSORequestManager::Get().GetState(Request) == EMaterialPSOPrecacheState::Pending;
-	}) && std::chrono::steady_clock::now() < Deadline)
-	{
-		EnqueueRenderCommand("PumpCookedMaterialPSOs", [&](FRHICommandListImmediate& Commands) {
-			Water::FGeometryQualificationFrame Frame(Commands);
-			Renderer.BeginFrame_RenderThread(Commands);
-		});
-		FlushRenderingCommands();
-		std::this_thread::yield();
-	}
+	ASSERT_TRUE(Tasks::Wait(FMaterialPSORequestManager::Get().GetCompletionTasks(Requests), 30.0));
 	for (const auto& Request : Requests) ASSERT_EQ(FMaterialPSORequestManager::Get().GetState(Request), EMaterialPSOPrecacheState::Completed);
 	ASSERT_EQ(Maps[Parent] != Maps[Middle], bMiddleOwnsProgram);
 	ASSERT_EQ(Maps[Parent]->ShaderMapId != Maps[Middle]->ShaderMapId, bMiddleOwnsProgram);

@@ -262,7 +262,11 @@ the validated compute key. Distinct wrappers can join the same pending job.
 
 `Precache*PipelineState` returns an empty result on invalid or unavailable
 admission. An accepted `FPSOPrecacheRequestResult` contains a request ID
-(kind and index) and a CPU-only observation. Use the ID only with the
+(kind and index), a CPU-only observation and `AsyncCompileEvent`. The task
+shares dispatch publication and can be empty for a terminal result. RHI
+signals outside its locks after publishing Ready, Failed or Canceled.
+Holding the task does not retain the native pipeline. A native wait can
+observe the outcome before dependent tasks run. Use the ID only with the
 issuing cache during its [device lifetime](../RHI/RHICapabilitiesAndVulkanStartup.md#device-and-queue-publication).
 Query, boost and release reject a closed cache, an out-of-range index or a
 kind mismatch. Copies of the observation can report completion after shutdown.

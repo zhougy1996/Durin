@@ -548,7 +548,6 @@ namespace Durin
 
 	auto DPrimitiveComponent::DestroyRenderState() -> void
 	{
-		UntrackPSOPrecache();
 		PSOPrecacheComponentData.Reset();
 		if (!IsRegistered()) return;
 		if (FSceneInterface* Scene = GetRenderScene())
@@ -594,7 +593,6 @@ namespace Durin
 
 	auto DPrimitiveComponent::OnComponentPendingKill() -> void
 	{
-		UntrackPSOPrecache();
 		PSOPrecacheComponentData.Reset();
 		Super::OnComponentPendingKill();
 	}

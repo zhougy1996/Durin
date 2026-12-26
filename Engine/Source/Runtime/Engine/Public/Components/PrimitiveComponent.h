@@ -59,8 +59,6 @@ namespace Durin
 		ENGINE_API auto IsPSOPrecacheReadyForProxyCreation() -> bool;
 		ENGINE_API auto SetPSOPrecacheProxyCreationStrategy(EPSOPrecacheProxyCreationStrategy Strategy) -> void;
 		auto GetPSOPrecacheProxyCreationStrategy() const -> EPSOPrecacheProxyCreationStrategy { return PSOPrecacheProxyCreationStrategy; }
-		ENGINE_API static auto ProcessPSOPrecacheRequests(DWorld* World = nullptr) -> void;
-		ENGINE_API static auto GetPendingPSOPrecacheComponentCount() -> size_t;
 		ENGINE_API auto OnUnregister() -> void override;
 		ENGINE_API auto OnOwnerVisibilityChanged() -> void override;
 		ENGINE_API auto PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError> override;
@@ -131,8 +129,8 @@ namespace Durin
 		auto DestroyPhysicsState() -> void;
 
 	private:
-		auto ResetPSOPrecacheIfDisabled() -> bool;
-		auto UntrackPSOPrecache() -> void;
+		friend class FPSOPrecacheComponentData;
+		auto OnPSOPrecacheFinished() -> void;
 		auto GetPSOPrecacheRenderer() const -> IRendererModule*;
 		auto CreateRenderState() -> void;
 		ENGINE_API auto EnsurePrimitiveComponentId() -> FPrimitiveComponentId;

@@ -603,8 +603,6 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 			Pool.SetForceLOD0(bForceLOD0);
 			EXPECT_TRUE(Pool.SetMaterial(
 				Mesh, Material, Durin::FTransform()));
-			// A real host advances both renderer PSO work and component publication
-			// before capturing the preview. A render flush alone does neither.
 			auto* PreviewWorld = Pool.GetPreviewScene().GetWorld();
 			auto* PreviewActor = Pool.GetPreviewActor();
 			auto* PreviewComponent = PreviewActor
@@ -614,18 +612,9 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 				ADD_FAILURE() << "The imported mesh preview component is unavailable.";
 				return Pixels;
 			}
-			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-			do
-			{
-				Durin::EnqueueRenderCommand("PrepareSceneImportPreview",
-					[&](Durin::FRHICommandListImmediate& Commands) { Renderer.BeginFrame_RenderThread(Commands); });
-				Durin::FlushRenderingCommands();
-				Durin::ProcessThreadUntilIdle();
-				Durin::DPrimitiveComponent::ProcessPSOPrecacheRequests(PreviewWorld);
-				if (PreviewComponent->IsPSOPrecacheReadyForProxyCreation()) break;
-				std::this_thread::yield();
-			} while (std::chrono::steady_clock::now() < Deadline);
-			EXPECT_TRUE(PreviewComponent->IsPSOPrecacheReadyForProxyCreation());
+			// Editor hosts publish after structural updates without automatic warming.
+			PreviewWorld->SendAllEndOfFrameUpdates();
+			EXPECT_FALSE(PreviewComponent->GetPSOPrecacheComponentData().IsPSOPrecacheCalled());
 			EXPECT_TRUE(Pool.BeginCapture(false));
 			Durin::FlushRenderingCommands();
 			EXPECT_EQ(

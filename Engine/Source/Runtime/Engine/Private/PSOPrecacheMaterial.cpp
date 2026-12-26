@@ -48,7 +48,7 @@ namespace Durin
 		const FMaterialPSOKey* Key;
 		size_t MaterialIndex;
 		EPSOPrecachePriority Priority;
-		EMaterialPSOPrecacheState Status = EMaterialPSOPrecacheState::Pending;
+		Tasks::FTask Completion;
 		bool IsPreparationConfigCurrent() const
 		{
 			const auto Version = PreparationConfigVersion;
@@ -60,16 +60,15 @@ namespace Durin
 		}
 		void Boost(EPSOPrecachePriority Value)
 		{
-			if (Status != EMaterialPSOPrecacheState::Pending || Value <= Priority
+			if (Completion.IsCompleted() || Value <= Priority
 				|| Value >= EPSOPrecachePriority::Num || !IsCurrent()) return;
 			Priority = Value;
-			for (const auto& Pipeline : Active)
-				PipelineStateCache::BoostPrecachePriority(Pipeline.RequestID, Priority);
+			for (const auto ID : RequiredIDs)
+				PipelineStateCache::BoostPrecachePriority(ID, Priority);
 		}
-		std::vector<FPSOPrecacheRequestResult> Active;
+		std::vector<FPSOPrecacheRequestID> RequiredIDs;
 		std::vector<FPSOPrecacheRequestID> Cached;
 
-		void Poll();
 		void ReleaseCached()
 		{
 			// RHI only decrements and queues cleanup. It never calls back into Engine.
@@ -84,38 +83,18 @@ namespace Durin
 		// Map nodes survive rehash. All indexes and material ID lists share Mutex.
 		std::unordered_map<FMaterialPSOKey, FMaterialPSOPrecacheRequestID, FMaterialPSOKeyHash> Keys;
 		std::unordered_map<FMaterialPSOPrecacheRequestID, FMaterialPSOEntry> Entries;
-		std::unordered_set<FMaterialPSOPrecacheRequestID> Pending;
 		FMaterialPSOPrecacheRequestID NextId = 1;
 		bool Closed = true;
-
-		// Only one pending job set per weak owner. GT reset removes the old set
-		// (including queued completion) before that key can be reused.
-		std::unordered_map<FMaterialPSOPrecacheRequestID, std::unordered_set<FObjectKey>> Waiters;
-		std::unordered_map<FObjectKey, size_t> Remaining;
-		std::unordered_set<FObjectKey> Completed;
-		bool RefreshOwners = false;
 
 		auto Lookup(FMaterialPSOPrecacheRequestID Id) -> FMaterialPSOEntry*
 		{
 			auto It = Entries.find(Id);
 			return It != Entries.end() && It->second.IsCurrent() ? &It->second : nullptr;
 		}
-		void Signal(FMaterialPSOPrecacheRequestID Id)
-		{
-			auto Node = Waiters.extract(Id);
-			if (Node.empty()) return;
-			for (const auto& Owner : Node.mapped())
-			{
-				if (--Remaining.at(Owner)) continue;
-				Remaining.erase(Owner);
-				Completed.insert(Owner);
-			}
-		}
 		void Retire(FMaterialPSOPrecacheRequestID Id)
 		{
 			auto Node = Entries.extract(Id);
 			auto& Entry = Node.mapped();
-			Pending.erase(Id);
 			// Swap-remove so a full clear stays linear for materials with many variants.
 			auto& IDs = Entry.Key->Material->PrecachedPSORequestIDs;
 			if (IDs.back() != Id)
@@ -126,7 +105,6 @@ namespace Durin
 			IDs.pop_back();
 			Keys.erase(*Entry.Key);
 			Entry.ReleaseCached();
-			Signal(Id);
 		}
 
 		void Invalidate(bool OnlyOutdated)
@@ -160,7 +138,8 @@ namespace Durin
 	{
 		std::lock_guard Lock(State->Mutex);
 		auto* Entry = State->Lookup(Id);
-		return Entry ? Entry->Status : EMaterialPSOPrecacheState::Stale;
+		if (!Entry) return EMaterialPSOPrecacheState::Stale;
+		return Entry->Completion.IsCompleted() ? EMaterialPSOPrecacheState::Completed : EMaterialPSOPrecacheState::Pending;
 	}
 
 	auto FMaterialPSORequestManager::BoostPriority(FMaterialPSOPrecacheRequestID Id, EPSOPrecachePriority Priority) -> void
@@ -175,7 +154,7 @@ namespace Durin
 		std::lock_guard Lock(State->Mutex);
 		bool Pending = false;
 		for (const auto Id : IDs)
-			if (auto* Entry = State->Lookup(Id); Entry && Entry->Status == EMaterialPSOPrecacheState::Pending)
+			if (auto* Entry = State->Lookup(Id); Entry && !Entry->Completion.IsCompleted())
 			{
 				Entry->Boost(Priority);
 				Pending = true;
@@ -183,35 +162,15 @@ namespace Durin
 		return Pending;
 	}
 
-	auto FMaterialPSORequestManager::WaitForRequests(FObjectKey Owner,
-		std::span<const FMaterialPSOPrecacheRequestID> IDs) -> void
+	auto FMaterialPSORequestManager::GetCompletionTasks(std::span<const FMaterialPSOPrecacheRequestID> IDs) const
+		-> std::vector<Tasks::FTask>
 	{
+		std::vector<Tasks::FTask> Tasks;
 		std::lock_guard Lock(State->Mutex);
 		for (const auto Id : IDs)
-			if (auto* Entry = State->Lookup(Id); Entry && Entry->Status == EMaterialPSOPrecacheState::Pending)
-				if (State->Waiters[Id].insert(Owner).second) ++State->Remaining[Owner];
-	}
-
-	auto FMaterialPSORequestManager::StopWaiting(FObjectKey Owner,
-		std::span<const FMaterialPSOPrecacheRequestID> IDs) -> void
-	{
-		std::lock_guard Lock(State->Mutex);
-		State->Completed.erase(Owner);
-		if (!State->Remaining.erase(Owner)) return;
-		for (const auto Id : IDs)
-		{
-			auto It = State->Waiters.find(Id);
-			if (It != State->Waiters.end() && It->second.erase(Owner) && It->second.empty())
-				State->Waiters.erase(It);
-		}
-	}
-
-	auto FMaterialPSORequestManager::TakeCompletions(std::unordered_set<FObjectKey>& Owners) -> bool
-	{
-		std::lock_guard Lock(State->Mutex);
-		Owners.merge(State->Completed);
-		State->Completed.clear();
-		return std::exchange(State->RefreshOwners, false);
+			if (auto* Entry = State->Lookup(Id); Entry && !Entry->Completion.IsCompleted())
+				Tasks.push_back(Entry->Completion);
+		return Tasks;
 	}
 
 	FMaterialPSORequestManager::FMaterialPSORequestManager() : State(std::make_unique<FState>()) {}
@@ -229,15 +188,13 @@ namespace Durin
 		State->Closed = false;
 	}
 
-	void FMaterialPSOEntry::Poll()
+	// Publish the event before invoking the collector. A reentrant peer may
+	// already depend on it when collection throws or the entry is retired.
+	struct FMaterialPSOCollection
 	{
-		std::erase_if(Active, [](const auto& Pipeline) { return Pipeline.GetState() != ERHIPipelineState::Pending; });
-		if (Active.empty())
-		{
-			std::vector<FPSOPrecacheRequestResult>().swap(Active);
-			Status = EMaterialPSOPrecacheState::Completed;
-		}
-	}
+		Tasks::FTaskEvent Completion{"MaterialPSO.Collection"};
+		~FMaterialPSOCollection() { Completion.Trigger(); }
+	};
 
 	auto FMaterialPSORequestManager::PrecachePSOs(FMaterialPSOPrecacheParams Params,
 		const FMaterialPSOCollector& Collect) -> FMaterialPSOPrecacheRequestID
@@ -275,7 +232,8 @@ namespace Durin
 		const auto Id = State->NextId++;
 		auto& IDs = Params.Material->PrecachedPSORequestIDs;
 		const auto Inserted = State->Keys.emplace(std::move(Key), Id).first;
-		State->Entries.emplace(Id, FMaterialPSOEntry{&Inserted->first, IDs.size(), Params.Priority});
+		FMaterialPSOCollection Collection;
+		State->Entries.emplace(Id, FMaterialPSOEntry{&Inserted->first, IDs.size(), Params.Priority, Collection.Completion});
 		IDs.push_back(Id);
 		Lock.unlock();
 
@@ -286,7 +244,7 @@ namespace Durin
 
 		if (!Collected) DURIN_WARN("Material PSO collection incomplete: {}", Collected.error());
 
-		Lock.lock();
+		std::lock_guard SubmitLock(State->Mutex);
 		auto It = State->Entries.find(Id);
 		if (It == State->Entries.end()) return 0;
 		auto& Entry = It->second;
@@ -295,40 +253,14 @@ namespace Durin
 			State->Retire(Id);
 			return 0;
 		}
-		SubmitMaterialPSOs(Initializers, Entry.Priority, Entry.Active, Entry.Cached);
-		Entry.Poll();
-		if (Entry.Status == EMaterialPSOPrecacheState::Pending) State->Pending.insert(Id);
-		else State->Signal(Id);
+		SubmitMaterialPSOs(Initializers, Entry.Priority, Collection.Completion, Entry.RequiredIDs, Entry.Cached);
 		return Id;
 	}
 
-	auto FMaterialPSORequestManager::Pump() -> void
-	{
-		std::lock_guard Lock(State->Mutex);
-		for (auto It = State->Pending.begin(); It != State->Pending.end();)
-		{
-			const auto Id = *It++;
-			auto& Entry = State->Entries.at(Id);
-			if (!Entry.IsCurrent()) State->Retire(Id);
-			else
-			{
-				Entry.Poll();
-				if (Entry.Status == EMaterialPSOPrecacheState::Pending) continue;
-				State->Pending.erase(Id);
-				State->Signal(Id);
-			}
-		}
-	}
-	auto FMaterialPSORequestManager::GetPendingRequestCount() const -> size_t
-	{
-		std::lock_guard Lock(State->Mutex);
-		return State->Pending.size();
-	}
 	auto FMaterialPSORequestManager::Invalidate() -> void
 	{
 		std::lock_guard Lock(State->Mutex);
 		State->Invalidate(false);
-		State->RefreshOwners = !State->Closed;
 	}
 	auto FMaterialPSORequestManager::SetPreparationConfigVersion(uint64 Version) -> void
 	{
@@ -336,7 +268,6 @@ namespace Durin
 		std::lock_guard Lock(State->Mutex);
 		require(Version && Version >= PreparationConfigVersion);
 		PreparationConfigVersion = Version;
-		State->RefreshOwners = true;
 	}
 	auto FMaterialPSORequestManager::InvalidateOutdatedPreparationConfigs() -> void
 	{
@@ -349,8 +280,5 @@ namespace Durin
 		std::lock_guard Lock(State->Mutex);
 		State->Closed = true;
 		State->Invalidate(false);
-		check(State->Waiters.empty() && State->Remaining.empty());
-		State->RefreshOwners = false;
-		State->Completed.clear();
 	}
 }

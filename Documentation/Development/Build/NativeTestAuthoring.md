@@ -430,9 +430,12 @@ a subsystem twice when its production module already owns the registration.
   resource reference survives and verify retirement before final deletion.
   Check skipped inputs alongside valid requests. Verify native failure at the
   RHI and check that remaining required work still delays proxy creation.
-  Pump completion and World end-of-frame updates before observing scene
-  bindings. Check retained acquisitions through RHI counts. Exercise material
-  fallback and recovery with automatic precaching enabled and disabled.
+  Wait for `GetCompletionTasks` in deterministic request tests. Hosts that
+  delay proxies install `FGameThreadTaskEnvironment` or enable
+  `bGameThreadExecutor` and service the ordinary GameThread queue. Use World
+  updates for structural changes. Verify retirement releases acquisitions
+  without forcing dependencies to finish or replacing published proxies.
+  Exercise fallback and recovery in separate Game and Editor host fixtures.
 - Sequential RHI environments simulate separate application runs. Each
   fixture must release device resources and discard device-local IDs before
   teardown. Never pass a previous environment's IDs to a new one or require
@@ -461,7 +464,8 @@ a subsystem twice when its production module already owns the registration.
   Once engine content is mounted, use `ASSERT_TRUE(EngineEnv.InitForRendering(Renderer))`
   to bind a test engine and prepare default materials. The host follows the
   build's automatic component PSO policy. Pass an explicit world type when
-  testing a different host.
+  testing a different host. Select it before creating components and keep
+  it fixed until teardown.
 - For a custom host, pass its pointer to the environment constructor.
   Pass `nullptr` to temporarily clear `GEngine`. Call `InitDefaultMaterials()`
   separately only when needed. Scope exit restores the previous engine and

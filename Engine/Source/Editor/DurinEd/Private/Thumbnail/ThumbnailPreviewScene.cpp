@@ -115,7 +115,7 @@ namespace Durin
 	{
 		// Publish the bound material before checking component readiness.
 		if (auto* World = GetWorld()) World->SendAllEndOfFrameUpdates();
-		DPrimitiveComponent::ProcessPSOPrecacheRequests(GetWorld());
+
 		if (!Primitive.HasSceneProxy()) return false;
 		if (!Impl->SkyStatus) return std::unexpected(GetDiagnostic());
 		switch (Impl->SkyStatus->State.load())

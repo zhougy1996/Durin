@@ -408,7 +408,6 @@ TEST_F(FMeshPSOPrecacheVulkanTests, RendererCloseDrainsCachedGraphicsBeforeDevic
     // No pump or wait before Renderer closes. The fixture still owns the device.
     Rendering->ReleaseRenderer();
     EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Request), EMaterialPSOPrecacheState::Stale);
-    EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
     EXPECT_EQ(PipelineStateCache::GetPrecacheStatus(Probe.RequestID)->RetainCount, 0u);
     EXPECT_EQ(Probe.Wait(), ERHIPipelineState::Ready);
 }

@@ -45,7 +45,6 @@
 #include "StaticMeshTestAccess.h"
 #include "PSOPrecache.h"
 #include "PSOPrecacheComponent.h"
-#include "ComponentPSOPrecacheTestSupport.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Renderers/MeshPassProcessor.h"
@@ -187,6 +186,8 @@ namespace Durin::Tests
 	class FGeometryQualificationEnvironment final : public FGeometryDepthEnvironment
 	{
 	public:
+		FGeometryQualificationEnvironment() : FGeometryDepthEnvironment({.bGameThreadExecutor = true}) {}
+
 		auto SetUp() -> void override
 		{
 			ASSERT_TRUE(RendererPrivate::RegisterMeshVertexFactory(std::make_shared<FQualificationFactory>()));
@@ -2404,7 +2405,6 @@ static void VerifyCasterUpdates(Durin::FStaticMeshRenderData& Data, Durin::FMate
 TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODsBeforeVisibility)
 {
 	using namespace Durin;
-	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Disabled);
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
@@ -2961,7 +2961,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ColdShaderPublicationSurvivesMap
 
 TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentMaterialAndPSOSelection)
 {
-	Durin::Tests::FScopedComponentPSOPrecacheMode PrecacheMode(Durin::EComponentPSOPrecacheMode::Enabled);
 	using namespace Durin; using namespace Durin::Tests;
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
@@ -3012,26 +3011,20 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 		Component->SetStaticMesh(Mesh);
 		return Component;
 	};
+	Testing::FRenderTestEngine GameHost(Renderer, EWorldType::Game);
+	Testing::FEngineTestEnvironment GameEnvironment(&GameHost);
 	auto* HighComponent = AddComponent(*HighWorld);
-	// A scene's first use of a different feature level must prepare its program
-	// even with automatic PSO warming disabled.
-	SetComponentPSOPrecacheMode(EComponentPSOPrecacheMode::Disabled);
 	auto* LowComponent = AddComponent(*LowWorld);
 	ASSERT_TRUE(HighComponent && LowComponent);
-	ASSERT_TRUE(LowComponent->HasSceneProxy());
-	ASSERT_FALSE(LowComponent->GetPSOPrecacheComponentData().IsPSOPrecacheCalled());
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	ASSERT_TRUE(Material->GetGameThreadShaderMap(LowScene->GetFeatureLevel()));
-	SetComponentPSOPrecacheMode(EComponentPSOPrecacheMode::Enabled);
-	LowComponent->RecreateRenderState();
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 	bool Ready = false;
 	while (!Ready && std::chrono::steady_clock::now() < Deadline) {
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
-		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
-			++GRenderFrameCounterRenderThread; Renderer.BeginFrame_RenderThread(Commands);
-		});
-		FlushRenderingCommands(); DPrimitiveComponent::ProcessPSOPrecacheRequests(HighWorld.Get()); DPrimitiveComponent::ProcessPSOPrecacheRequests(LowWorld.Get());
+		ProcessThreadUntilIdle();
+		HighWorld->SendAllEndOfFrameUpdates();
+		LowWorld->SendAllEndOfFrameUpdates();
 		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) {
 			HighScene->UpdateAllPrimitiveSceneInfos();
 			LowScene->UpdateAllPrimitiveSceneInfos();
@@ -3057,8 +3050,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 	ASSERT_EQ(LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().size(), 1u);
 	EXPECT_EQ(Repeated[0], LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests()[0]);
 	{
-		Testing::FRenderTestEngine Host(Renderer, EWorldType::Game);
-		Testing::FEngineTestEnvironment EngineEnv(&Host);
 		std::vector<FMaterialPSOPrecacheRequestID> ViaHost;
 		Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, ViaHost);
 		ASSERT_EQ(ViaHost.size(), 1u);
@@ -3070,7 +3061,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 			EXPECT_NE(ViaHost[0], HighRequests[0]);
 		}
 		// Skipped inputs leave earlier observations intact.
-		EngineEnv.SetEngine(nullptr);
+		Testing::FEngineTestEnvironment NoHost(nullptr);
 		Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, ViaHost);
 		ASSERT_EQ(ViaHost.size(), 1u);
 		EXPECT_EQ(ViaHost[0], Repeated[0]);
@@ -3572,17 +3563,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 	ConfigUpdateBlocker.Release();
 	FlushRenderingCommands();
 	EXPECT_NE(FMaterialPSORequestManager::Get().GetState(UpdatedRequests[0]), EMaterialPSOPrecacheState::Stale);
-	const auto UpdatedDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-	while (FMaterialPSORequestManager::Get().GetState(UpdatedRequests[0]) == EMaterialPSOPrecacheState::Pending && std::chrono::steady_clock::now() < UpdatedDeadline) {
-		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
-			FGeometryQualificationFrame Frame(Commands);
-			Renderer.BeginFrame_RenderThread(Commands);
-		});
-		FlushRenderingCommands();
-		DPrimitiveComponent::ProcessPSOPrecacheRequests(LowWorld.Get());
-		DPrimitiveComponent::ProcessPSOPrecacheRequests(HighWorld.Get());
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	}
+	ASSERT_TRUE(Tasks::Wait(FMaterialPSORequestManager::Get().GetCompletionTasks(UpdatedRequests), 30.0));
 	ASSERT_EQ(FMaterialPSORequestManager::Get().GetState(UpdatedRequests[0]), EMaterialPSOPrecacheState::Completed);
 	Settings.bForward = false;
 	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));

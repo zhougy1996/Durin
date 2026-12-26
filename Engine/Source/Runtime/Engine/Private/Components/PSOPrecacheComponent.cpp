@@ -1,24 +1,34 @@
 #include "PSOPrecacheComponent.h"
 
+#include "Components/PrimitiveComponent.h"
+#include "CoreGlobals.h"
+#include "DObject/WeakObjectPtr.h"
+#include "Tasks/Task.h"
+
 namespace Durin
 {
-	FPSOPrecacheComponentData::~FPSOPrecacheComponentData() { Reset(); }
-
 	auto FPSOPrecacheComponentData::Reset() -> void
 	{
-		if (!Owner.IsNull()) FMaterialPSORequestManager::Get().StopWaiting(Owner, Requests);
-		Owner = {};
+		++JobSet;
 		Requests.clear();
 		Called = false;
 	}
 
-	auto FPSOPrecacheComponentData::SetRequests(std::vector<FMaterialPSOPrecacheRequestID> IDs, FObjectKey WaitingOwner) -> void
+	auto FPSOPrecacheComponentData::SetRequests(std::vector<FMaterialPSOPrecacheRequestID> IDs, DPrimitiveComponent* WaitingComponent) -> void
 	{
 		Reset();
 		Called = true;
 		Requests = std::move(IDs);
-		Owner = WaitingOwner;
-		if (!Owner.IsNull()) FMaterialPSORequestManager::Get().WaitForRequests(Owner, Requests);
+		if (!WaitingComponent || Requests.empty()) return;
+		const auto Dependencies = FMaterialPSORequestManager::Get().GetCompletionTasks(Requests);
+		if (Dependencies.empty()) return;
+		Tasks::Launch("MaterialPSO.ComponentReady",
+			[Weak = TWeakObjectPtr<DPrimitiveComponent>(WaitingComponent), Set = JobSet] {
+				if (IsEngineExitRequested()) return;
+				auto* Component = Weak.Get();
+				if (Component && Component->GetPSOPrecacheComponentData().JobSet == Set)
+					Component->OnPSOPrecacheFinished();
+			}, Dependencies, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 	}
 
 	auto FPSOPrecacheComponentData::IsPSOPrecaching() const -> bool

@@ -77,7 +77,7 @@ TEST_F(FMaterialSceneVulkanTests, DefaultProxyFollowsQualityWithoutRetargetingPi
 TEST_F(FMaterialSceneVulkanTests, SceneBindingRequestsTheInheritedPermutation)
 {
 	using namespace Durin;
-	FRenderSceneHarness Harness;
+	FRenderSceneHarness Harness(EWorldType::Editor);
 	const auto Level = Harness.Scene->GetFeatureLevel();
 	const auto Quality = GetMaterialQualityLevel() == EMaterialQualityLevel::High
 		? EMaterialQualityLevel::Low : EMaterialQualityLevel::High;
@@ -100,6 +100,7 @@ TEST_F(FMaterialSceneVulkanTests, SceneBindingRequestsTheInheritedPermutation)
 	Component->RegisterComponent();
 	Harness.World->SendAllEndOfFrameUpdates();
 	WaitForRenderingThread();
+	EXPECT_FALSE(Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled());
 	ASSERT_TRUE(Parent->GetMaterialResource(Level, Quality));
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	const auto Map = Parent->GetGameThreadShaderMap(Level, Quality);
@@ -571,7 +572,7 @@ TEST_F(FMaterialSceneVulkanTests, DuplicateRetiresProxyAfterQueuedDrawPreparatio
 TEST_F(FMaterialSceneVulkanTests, RemovingAndRestoringParentRetiresAndRecoversThePublishedMaterial)
 {
 	using namespace Durin;
-	FRenderSceneHarness Harness;
+	FRenderSceneHarness Harness(EWorldType::Editor);
 	Testing::FNestedSurfaceFixture Fixture;
 	ASSERT_NO_FATAL_FAILURE(Fixture.Initialize());
 	auto* Root = Fixture.LoadMaterial();

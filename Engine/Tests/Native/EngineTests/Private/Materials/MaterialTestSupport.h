@@ -195,11 +195,12 @@ namespace
 	class FMaterialTestEngine final : public Durin::DEngine
 	{
 	public:
-		FMaterialTestEngine()
-			: DEngine(Durin::FObjectInitializer::Get())
-		{
-		}
+		explicit FMaterialTestEngine(Durin::EWorldType Host = Durin::EWorldType::Game)
+			: DEngine(Durin::FObjectInitializer::Get()), HostType(Host) {}
 
+		auto GetInitialWorldType() const -> Durin::EWorldType override { return HostType; }
+	private:
+		const Durin::EWorldType HostType;
 	};
 
 	auto WaitForRenderingThread() -> void
@@ -239,7 +240,7 @@ namespace
 	class FRenderSceneHarness
 	{
 	public:
-		FRenderSceneHarness()
+		explicit FRenderSceneHarness(EWorldType Host = EWorldType::Game) : Engine(Host)
 		{
 			EXPECT_TRUE(EngineEnv.InitForMaterialTests());
 			EngineEnv.SetEngine(&Engine);

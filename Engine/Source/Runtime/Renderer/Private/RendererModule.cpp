@@ -93,7 +93,6 @@ namespace Durin
 		auto& Resources = State->Resources;
 		(void)GetGlobalShaderMap().ProcessCompilationResults_RenderThread();
 		Resources.Retirement.Collect();
-		FMaterialPSORequestManager::Get().Pump();
 		// A sky update may requeue itself while dependencies are pending.
 		for (auto* Scene : std::exchange(Resources.PendingSkyScenes, {}))
 		{

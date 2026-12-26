@@ -25,7 +25,6 @@
 #include "Engine/StreamableManager.h"
 #include "Asset/Load.h"
 #include "Thumbnail/ThumbnailManager.h"
-#include "ComponentPSOPrecacheTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "RenderResource.h"
 #include "Components/PrimitiveComponent.h"
@@ -191,6 +190,7 @@ namespace
 	class FThumbnailVulkanTests : public Durin::Testing::FVulkanRenderingTest
 	{
 	protected:
+		virtual auto HostType() const -> Durin::EWorldType { return Durin::EWorldType::Game; }
 		auto SetUp() -> void override
 		{
 			Durin::FMountPaths::InitDefaultMountPoints();
@@ -210,7 +210,7 @@ namespace
 				if (!Durin::FindResidentPackage(Path.GetPackagePath()))
 					PreviewPackages.push_back(Path.GetPackagePath());
 			}
-			ASSERT_TRUE(EngineEnv.InitForRendering(Rendering->GetRenderer(), Durin::EWorldType::Game));
+			ASSERT_TRUE(EngineEnv.InitForRendering(Rendering->GetRenderer(), HostType()));
 			Durin::EnqueueRenderCommand("BeginThumbnailFrame", [](Durin::FRHICommandListImmediate& List) {
 				List.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 				List.GetExecutor().SubmitBeginFrame();
@@ -312,6 +312,11 @@ namespace
 		bool bFrameStarted = false;
 		Durin::FThumbnailVisualContract Contract;
 		std::string Error;
+	};
+
+	class FEditorThumbnailVulkanTests : public FThumbnailVulkanTests
+	{
+		auto HostType() const -> Durin::EWorldType override { return Durin::EWorldType::Editor; }
 	};
 } // namespace
 
@@ -631,7 +636,6 @@ TEST_F(FThumbnailVulkanTests, MaterialThumbnailSizesRefreshAndReleaseIndependent
 TEST_F(FThumbnailVulkanTests, MaterialSphereRetainsReadyPSOsAndIsolatesConsecutiveDraws)
 {
 	using namespace Durin;
-	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Enabled);
 	DMaterial* Red = nullptr;
 	DMaterial* Green = nullptr;
 	auto MakeMaterial = [&](const char* Name, FVector3 Color, DMaterial*& Material) {
@@ -813,7 +817,6 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
-	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Enabled);
 	ASSERT_EQ(Extension.PrepareDraw(Mesh, *Context), false);
 	std::expected<bool, std::string> Ready = false;
 	ASSERT_TRUE(WaitForResourcePublication([&] {
@@ -1806,10 +1809,9 @@ TEST_F(FThumbnailVulkanTests, TexturePreviewPreservesRawChannelsSrgbAndAspectRat
 	}
 }
 
-TEST_F(FThumbnailVulkanTests, CaptureSucceedsWithComponentPSOPrecachingDisabled)
+TEST_F(FEditorThumbnailVulkanTests, CaptureSucceedsWithComponentPSOPrecachingDisabled)
 {
 	using namespace Durin;
-	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Disabled);
 	FThumbnailPreviewScene Scene(Contract);
 	FThumbnailRenderTarget Pool(Contract.Output);
 	ASSERT_TRUE(Pool.IsAvailable()) << Pool.GetDiagnostic();
@@ -2029,7 +2031,7 @@ TEST_F(FThumbnailVulkanTests, SceneCaptureRequiresEverySelectedMeshSection)
 	EXPECT_EQ(Failed.GetStats().Generation.CacheWrites, 0u);
 }
 
-TEST_F(FThumbnailVulkanTests, IndependentPoolsSubmitDistinctMeshesBeforeFirstReadback)
+TEST_F(FEditorThumbnailVulkanTests, IndependentPoolsSubmitDistinctMeshesBeforeFirstReadback)
 {
 	using namespace Durin;
 	const auto PackagePath = Package("SM_IndependentPools");
@@ -2107,7 +2109,6 @@ TEST_F(FThumbnailVulkanTests, IndependentPoolsSubmitDistinctMeshesBeforeFirstRea
 	ASSERT_NO_FATAL_FAILURE(ReadReference(Root / "Second", ExpectedB));
 	ASSERT_NE(ExpectedA, ExpectedB);
 	// Queue both families back-to-back, before either output is polled.
-	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Disabled);
 	auto* Renderer = Manager.Find(Fingerprint.AssetClassName);
 	ASSERT_NE(Renderer, nullptr);
 	FThumbnailRenderTarget SharedTarget;

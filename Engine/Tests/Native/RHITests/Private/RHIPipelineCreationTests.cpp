@@ -981,6 +981,7 @@ namespace Durin
 			EXPECT_EQ(EnteredFuture.wait_for(std::chrono::seconds(5)), std::future_status::ready);
 			Compute.Initializer.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, 4});
 			auto Queued = Owner.GetCompute(Compute.Initializer, "never started");
+			const auto Warm = Owner.PrecacheCompute(Compute.Initializer, "queued peer");
 			std::array<FComputePipelineStateRef, 3> Others;
 			constexpr std::array Priorities{EPSOPrecachePriority::Low, EPSOPrecachePriority::High,
 				EPSOPrecachePriority::Highest};
@@ -990,14 +991,15 @@ namespace Durin
 				Others[Index] = Owner.GetCompute(Compute.Initializer, "also queued", Priorities[Index]);
 			}
 			const auto QueuedGate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(*Queued);
+			EXPECT_TRUE(Warm.AsyncCompileEvent.IsValid());
+			EXPECT_EQ(Warm.AsyncCompileEvent.GetTaskId(), QueuedGate.GetTaskId());
 			const auto ActiveGate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(*Request);
 			auto QueuedWait = std::async(std::launch::async, [&] {
 				return Queued->Wait();
 			});
 			auto ConcurrentStop = std::async(std::launch::async, [&] { Owner.Shutdown(); });
-			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-			while (Queued->GetState() == ERHIPipelineState::Pending
-				&& std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
+			EXPECT_TRUE(Warm.AsyncCompileEvent.Wait(5.0));
+			EXPECT_EQ(Warm.GetState(), ERHIPipelineState::Canceled);
 			EXPECT_FALSE(Owner.GetCompute(Compute.Initializer, "closing"));
 			EXPECT_EQ(Request->GetState(), ERHIPipelineState::Pending);
 			EXPECT_FALSE(Exited.load());

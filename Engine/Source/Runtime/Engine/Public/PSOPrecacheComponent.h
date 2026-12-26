@@ -6,17 +6,11 @@
 
 namespace Durin
 {
-	// GameThread policy for automatic component requests only. Explicit material
-	// requests and draw-time resource preparation remain independent.
-	// Automatic is off for editor hosts (including PIE), on for game hosts.
-	enum class EComponentPSOPrecacheMode : uint8 { Automatic, Enabled, Disabled };
-	ENGINE_API auto GetComponentPSOPrecacheMode() -> EComponentPSOPrecacheMode;
-	// Wakes existing automatic owners; enabling takes effect on normal requests
-	// rather than withdrawing already published proxies merely for warming.
-	ENGINE_API auto SetComponentPSOPrecacheMode(EComponentPSOPrecacheMode Mode) -> void;
+	// The host selects automatic warming. Explicit requests remain independent.
 	ENGINE_API auto IsComponentPSOPrecachingEnabled() -> bool;
 
 	class DMaterialInterface;
+	class DPrimitiveComponent;
 	struct FComponentPSOPrecacheParams
 	{
 		// Borrowed only during synchronous GameThread collection/submission.
@@ -31,17 +25,16 @@ namespace Durin
 	{
 	public:
 		FPSOPrecacheComponentData() = default;
-		ENGINE_API ~FPSOPrecacheComponentData();
 		FPSOPrecacheComponentData(const FPSOPrecacheComponentData&) = delete;
 		auto operator=(const FPSOPrecacheComponentData&) -> FPSOPrecacheComponentData& = delete;
-		ENGINE_API auto SetRequests(std::vector<FMaterialPSOPrecacheRequestID> IDs, FObjectKey WaitingOwner = {}) -> void;
+		ENGINE_API auto SetRequests(std::vector<FMaterialPSOPrecacheRequestID> IDs, DPrimitiveComponent* WaitingComponent = nullptr) -> void;
 		ENGINE_API auto Reset() -> void;
 		ENGINE_API auto CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority Priority) -> bool;
 		ENGINE_API auto IsPSOPrecaching() const -> bool;
 		auto IsPSOPrecacheCalled() const -> bool { return Called; }
 		auto GetMaterialPSOPrecacheRequests() const -> std::span<const FMaterialPSOPrecacheRequestID> { return Requests; }
 	private:
-		FObjectKey Owner;
+		uint64 JobSet = 0;
 		std::vector<FMaterialPSOPrecacheRequestID> Requests;
 		bool Called = false;
 	};

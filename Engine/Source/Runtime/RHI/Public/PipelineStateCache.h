@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RHIPipelineCreation.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {
@@ -86,11 +87,16 @@ namespace Durin
 	{
 		FPSOPrecacheRequestID RequestID;
 		FRHIPipelineStateObservation Observation;
+		// Shared with dispatch. Empty if already terminal at admission.
+		Tasks::FTask AsyncCompileEvent;
 		explicit operator bool() const { return bool(Observation); }
 		auto RequiresRelease() const -> bool { return bRetained; }
 		auto GetState() const -> ERHIPipelineState { return Observation.GetState(); }
 		auto Wait() const -> ERHIPipelineState { return Observation.Wait(); }
-		auto operator==(const FPSOPrecacheRequestResult&) const -> bool = default;
+		auto operator==(const FPSOPrecacheRequestResult& Other) const -> bool
+		{
+			return RequestID == Other.RequestID && Observation == Other.Observation && bRetained == Other.bRetained;
+		}
 	private:
 		bool bRetained = false;
 		friend class FRHIPipelineStateCache;

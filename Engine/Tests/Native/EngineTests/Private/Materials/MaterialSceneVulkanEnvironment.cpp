@@ -5,5 +5,5 @@
 
 namespace Durin::Testing
 {
-	static TAssetBuildTestEnvironments<FTaskEnvironment, FAuthoredShaderEnvironment, FAssetForgeBuiltinsEnvironment> Environments;
+	static TAssetBuildTestEnvironments<FGameThreadTaskEnvironment, FAuthoredShaderEnvironment, FAssetForgeBuiltinsEnvironment> Environments;
 }

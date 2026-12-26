@@ -295,7 +295,7 @@ namespace Durin::Tests
 		{
 			if (auto* Primitive = Actor ? Actor->FindComponentByClass<DStaticMeshComponent>() : nullptr)
 			{
-				DPrimitiveComponent::ProcessPSOPrecacheRequests(Scene.GetWorld());
+				Scene.GetWorld()->SendAllEndOfFrameUpdates();
 				bWaitingForPrimitive = !Primitive->HasSceneProxy();
 				if (bWaitingForPrimitive) return {};
 			}

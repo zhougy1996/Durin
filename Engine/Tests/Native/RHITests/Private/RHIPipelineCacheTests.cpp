@@ -218,6 +218,7 @@ namespace Durin::RHICommandListTest
 			EPSOPrecachePriority::Medium, EPSOPrecacheInMemoryMode::Cached);
 		ASSERT_TRUE(Warm);
 		EXPECT_EQ(Warm.Wait(), ERHIPipelineState::Failed);
+		EXPECT_TRUE(Warm.AsyncCompileEvent.Wait(5.0));
 		auto Runtime = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Draw.Initializer, "draw");
 		ASSERT_TRUE(Runtime);
 		EXPECT_EQ(Runtime->Wait(), ERHIPipelineState::Ready);
@@ -242,6 +243,9 @@ namespace Durin::RHICommandListTest
 		auto Equivalent = PipelineStateCache::PrecacheGraphicsPipelineState(Variant, "same native declaration");
 		EXPECT_TRUE(Equivalent);
 		EXPECT_EQ(Equivalent.RequestID, Precached.RequestID);
+		const auto Completion = Precached.AsyncCompileEvent;
+		EXPECT_FALSE(Completion.IsCompleted());
+		EXPECT_EQ(Completion.GetTaskId(), Equivalent.AsyncCompileEvent.GetTaskId());
 		Variant = DrawPipeline.Initializer;
 		{
 			auto StateDesc = Variant.RasterizerState->GetInitializer();
@@ -273,6 +277,7 @@ namespace Durin::RHICommandListTest
 		Commands.Dispatch(1, 1, 1);
 		EXPECT_TRUE(Context.Operations.empty());
 		Release.Trigger();
+		EXPECT_TRUE(Completion.Wait(5.0));
 		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "PipelineState", "Draw3", "EndRenderPass", "ComputePipelineState", "Dispatch"}));
 		EXPECT_EQ(RHI.GraphicsCreations, 1u);

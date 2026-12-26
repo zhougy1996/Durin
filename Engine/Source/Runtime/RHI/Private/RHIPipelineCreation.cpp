@@ -99,13 +99,16 @@ namespace Durin
 	{ return State ? State->Priority.load() : EPSOPrecachePriority::NotSet; }
 	auto FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(const FPipelineState& Pipeline) -> Tasks::FTask
 	{
-		const auto& Request = *Pipeline.Compilation;
-		auto& State = *Request.State;
-		std::lock_guard Lock(State.Mutex);
-		if (Request.GetState() != ERHIPipelineState::Pending) return {};
-		if (!State.Publication.IsValid())
-			State.Publication = Private::FTaskRuntimeAccess::CreateTaskEvent("RHI.PipelinePublication");
-		return State.Publication;
+		return Pipeline.Compilation->GetCompletionTask();
+	}
+	auto FPipelineCompilation::GetCompletionTask() const -> Tasks::FTask
+	{
+		if (!State) return {};
+		std::lock_guard Lock(State->Mutex);
+		if (GetState() != ERHIPipelineState::Pending) return {};
+		if (!State->Publication.IsValid())
+			State->Publication = Private::FTaskRuntimeAccess::CreateTaskEvent("RHI.PipelinePublication");
+		return State->Publication;
 	}
 
 	auto FPipelineCompilation::Wait() const -> ERHIPipelineState

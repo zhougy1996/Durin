@@ -11,7 +11,6 @@
 #include "Actors/GameMode.h"
 #include "Actors/PlayerController.h"
 #include "Components/ActorComponent.h"
-#include "Components/PrimitiveComponent.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/Actor.h"
 #include "Engine/ActorIterator.h"
@@ -180,7 +179,6 @@ namespace Durin
 		}
 		FTickableGameObject::TickObjects(this, IsGameWorld() ? LEVELTICK_All : LEVELTICK_ViewportsOnly, bPausedThisFrame, GameplayDelta);
 		if (IsLive() && RenderScene) RenderScene->UpdateSkyLighting();
-		if (IsLive()) DPrimitiveComponent::ProcessPSOPrecacheRequests(this);
 	}
 
 	auto DWorld::EndPlay(EEndPlayReason Reason) -> void

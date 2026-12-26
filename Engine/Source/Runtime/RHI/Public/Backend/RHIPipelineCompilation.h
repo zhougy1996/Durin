@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "RHIPipelineCreation.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {
@@ -25,6 +26,7 @@ namespace Durin
 		// Returns Pending when the current execution context cannot safely wait.
 		RHI_API auto Wait() const -> ERHIPipelineState;
 	private:
+		auto GetCompletionTask() const -> Tasks::FTask;
 		RHI_API auto GetGraphicsPipeline() const -> FGraphicsPipelineStateRHIRef;
 		RHI_API auto GetComputePipeline() const -> FComputePipelineStateRHIRef;
 		friend class FRHIPipelineStateCache;

@@ -134,8 +134,8 @@ pending dispatch prerequisite. Optional rendering paths can poll
 `TryGetOrCreate*PipelineState` and skip unavailable work. Required runtime
 failure is fatal before dependent commands execute.
 
-`Precache*PipelineState` returns a request ID local to the issuing cache and a
-read-only outcome observation. Invalid admission returns an empty result.
+`Precache*PipelineState` returns a cache-local request ID, a read-only outcome
+observation and an optional `AsyncCompileEvent` task for dependencies. Invalid admission returns an empty result.
 A request cannot be bound. The default `Uncached` mode requires no release.
 For `Cached` requests, release once by typed request ID when
 `RequiresRelease()` is true. Copying a result does not acquire another reference.

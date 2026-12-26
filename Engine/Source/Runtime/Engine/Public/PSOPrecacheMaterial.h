@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "EngineAPI.h"
-#include "DObject/ObjectKey.h"
+#include "Tasks/Task.h"
 #include "Materials/MaterialTypes.h"
 #include "PSOPrecache.h"
 #include "RHIFeatureLevel.h"
@@ -41,25 +41,20 @@ namespace Durin
 		ENGINE_API auto Open(uint64 ConfigVersion) -> void;
 		FMaterialPSORequestManager(const FMaterialPSORequestManager&) = delete;
 		auto operator=(const FMaterialPSORequestManager&) -> FMaterialPSORequestManager& = delete;
-		// Collect once on the game thread. Pump observes outstanding native work on the render thread.
+		// Collect once on the game thread.
 		ENGINE_API auto PrecachePSOs(FMaterialPSOPrecacheParams Params, const FMaterialPSOCollector& Collect) -> FMaterialPSOPrecacheRequestID;
 		ENGINE_API auto GetState(FMaterialPSOPrecacheRequestID Id) const -> EMaterialPSOPrecacheState;
 		ENGINE_API auto BoostPriority(FMaterialPSOPrecacheRequestID Id, EPSOPrecachePriority Priority) -> void;
-		ENGINE_API auto Pump() -> void;
+		ENGINE_API auto GetCompletionTasks(std::span<const FMaterialPSOPrecacheRequestID> IDs) const -> std::vector<Tasks::FTask>;
 		ENGINE_API auto Invalidate() -> void;
 		// Publish currentness on the GameThread; retire resources later on the render thread.
 		ENGINE_API auto SetPreparationConfigVersion(uint64 Version) -> void;
 		ENGINE_API auto InvalidateOutdatedPreparationConfigs() -> void;
 		// Close before backend/module shutdown, on the resource-owning thread.
 		ENGINE_API auto Close() -> void;
-		ENGINE_API auto GetPendingRequestCount() const -> size_t;
 	private:
 		friend class FPSOPrecacheComponentData;
 		friend struct FMaterial;
-		friend class DPrimitiveComponent;
-		auto WaitForRequests(FObjectKey Owner, std::span<const FMaterialPSOPrecacheRequestID> IDs) -> void;
-		auto StopWaiting(FObjectKey Owner, std::span<const FMaterialPSOPrecacheRequestID> IDs) -> void;
-		auto TakeCompletions(std::unordered_set<FObjectKey>& Owners) -> bool;
 		FMaterialPSORequestManager();
 		~FMaterialPSORequestManager();
 		auto ReleaseMaterial(FMaterial& Material) -> void;

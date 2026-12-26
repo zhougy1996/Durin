@@ -180,6 +180,7 @@ namespace Durin
 			FPSOPrecacheRequestResult Result;
 			Result.RequestID = Record.ID;
 			Result.Observation = Record.Outcome;
+			Result.AsyncCompileEvent = Admission.Compilation.GetCompletionTask();
 			if (Retain && Admission.Compilation && Result.GetState() != ERHIPipelineState::Failed)
 			{
 				Record.Retained = Admission.Compilation;
