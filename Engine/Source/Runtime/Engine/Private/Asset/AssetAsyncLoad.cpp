@@ -2,12 +2,11 @@
 #include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
-#include "AssetAsyncLoadInternal.h"
 #include "AssetObjectLoadTiming.h"
 #include "AssetRuntimeStateInternal.h"
 #include "AssetLiveLoadGuard.h"
-#include "Asset/RegistryOperations.h"
-#include "StreamableAsyncLoader.h"
+#include "PackageRead.h"
+#include "AssetRegistry/Catalog.h"
 #include "CoreGlobals.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
@@ -24,7 +23,7 @@ namespace Durin
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 		}
 
-		constexpr size_t MaximumConcurrentReads = 2;
+		constexpr size_t MaximumBackgroundRoots = 2;
 
 		auto FindResidentTarget(const FSoftObjectPath& Path) -> DObject*
 		{
@@ -382,7 +381,7 @@ namespace Durin
 
 	class FAssetLoadRequestService
 	{
-		using FLoadResult = std::expected<DObject*, UnifiedError::FError>;
+		using FLoadResult = FAssetLoadService::FLoadResult;
 
 		struct FRequest
 		{
@@ -390,6 +389,7 @@ namespace Durin
 			size_t Slot = 0;
 			const DClass* ExpectedClass = nullptr;
 			int32 Priority = 0;
+			FSoftObjectPath FinalPath;
 
 			auto GetPath() const -> const FSoftObjectPath& { return Handle->Targets[Slot]; }
 		};
@@ -397,7 +397,7 @@ namespace Durin
 		struct FJob
 		{
 			FPackagePath Path;
-			FStreamableAsyncLoader::FPackageRead Read;
+			FPackageLoadInputs Inputs;
 			std::vector<FRequest> Requests;
 		};
 		std::vector<FRequest> Pending;
@@ -456,13 +456,6 @@ namespace Durin
 			else RefreshParents(State.Parents);
 		}
 
-		auto FailRequest(const FRequest& Request, UnifiedError::FError Error) -> void
-		{
-			const auto& Path = Request.GetPath();
-			Error.PushContext(Path.IsPackage() ? "requested package" : "requested object", Path.ToString());
-			CompleteRequest(Request, std::unexpected(std::move(Error)));
-		}
-
 		auto RefreshAggregate(const std::shared_ptr<FStreamableHandle>& Handle) -> void
 		{
 			if (Handle->IsComplete())
@@ -484,15 +477,75 @@ namespace Durin
 			Complete(Handle);
 		}
 
-		auto Apply(const FRequest& Request, const FAsyncPackageInputs* Inputs = nullptr) -> void
+		static auto WithContext(const FSoftObjectPath& Path, const FSoftObjectPath& FinalPath,
+			FLoadResult Result) -> FLoadResult
 		{
-			const auto& Handle = Request.Handle;
-			if (Handle->IsComplete()) return;
-			const auto& Path = Request.GetPath();
-			AssetPrivate::FObjectLoadTimingSession TimingSession(Path.GetPackagePath());
-			AssetPrivate::FScopedObjectLoadPhase ApplyTiming(Path.GetPackagePath(), AssetPrivate::EObjectLoadPhase::ObjectApplication);
+			if (!Result)
+			{
+				if (FinalPath.IsValid() && FinalPath != Path)
+					Result.error().PushContext("resolved object", FinalPath.ToString());
+				Result.error().PushContext(Path.IsPackage() ? "requested package" : "requested object", Path.ToString());
+			}
+			return Result;
+		}
+
+		auto FinishJob(std::unique_ptr<FJob> Job, bool bFlush) -> FAssetLoadService::FPackageResult
+		{
+			// Detach before entering user code. PostLoad may synchronously request another root.
 			auto& Loader = FAssetRuntimeState::Get().GetLoadService();
-			CompleteRequest(Request, Loader.LoadWithInputs(Path, Request.ExpectedClass, Inputs));
+			AssetPrivate::FObjectLoadTimingSession TimingSession(Job->Path);
+			AssetPrivate::FScopedObjectLoadPhase ApplyTiming(Job->Path, AssetPrivate::EObjectLoadPhase::ObjectApplication);
+			if (bFlush) Job->Inputs.Wait();
+			Job->Inputs.bBlocking = bFlush;
+			auto Package = Job->Inputs.CatalogRevision == GetAssetCatalogRevision()
+				? Loader.ApplyPackage(Job->Path, Job->Inputs)
+				: FAssetLoadService::FPackageResult(std::unexpected(UnifiedError::FError{
+					AssetLoadErrors::StaleData, "Asset catalog changed during loading. Retry the request."}));
+			for (const auto& Request : Job->Requests)
+			{
+				if (Request.Handle->IsComplete()) continue;
+				const auto& Path = Request.GetPath();
+				CompleteRequest(Request, WithContext(Path, Request.FinalPath,
+					Loader.FinishTarget(Request.FinalPath, Request.ExpectedClass, Package)));
+			}
+			return Package;
+		}
+
+		// Only streamable requests can defer. A blocking caller flushes just its root,
+		// without advancing the frame, pumping unrelated work or running public delegates.
+		auto Dispatch(const FSoftObjectPath& Path, const DClass* ExpectedClass, FRequest* Deferred = nullptr)
+			-> std::optional<FLoadResult>
+		{
+			auto& Loader = FAssetRuntimeState::Get().GetLoadService();
+			FSoftObjectPath FinalPath;
+			auto Immediate = Loader.ResolveTarget(Path, ExpectedClass, FinalPath);
+			if (!Immediate || *Immediate) return WithContext(Path, FinalPath, std::move(Immediate));
+			const auto& Root = FinalPath.GetPackagePath();
+			auto It = std::ranges::find_if(Jobs, [&](const auto& Job) {
+				return Job->Path == Root && !Job->Requests.empty();
+			});
+			if (It == Jobs.end())
+			{
+				if (Deferred && Jobs.size() >= MaximumBackgroundRoots)
+				{
+					Pending.push_back(std::move(*Deferred));
+					return std::nullopt;
+				}
+				auto Job = std::make_unique<FJob>(Root);
+				if (Deferred) Job->Inputs.Prefetch(Root);
+				Jobs.push_back(std::move(Job));
+				It = std::prev(Jobs.end());
+			}
+			if (Deferred)
+			{
+				Deferred->FinalPath = std::move(FinalPath);
+				(*It)->Requests.push_back(std::move(*Deferred));
+				return std::nullopt;
+			}
+			auto Job = std::move(*It);
+			Jobs.erase(It);
+			auto Package = FinishJob(std::move(Job), true);
+			return WithContext(Path, FinalPath, Loader.FinishTarget(FinalPath, ExpectedClass, Package));
 		}
 
 		auto CheckAdmission(std::string_view Operation, const FPackagePath& Path = {}) const
@@ -506,6 +559,22 @@ namespace Durin
 		}
 
 	public:
+		auto FindRead(const FPackagePath& Path, uint64 Revision) const -> std::shared_ptr<FPackageRead>
+		{
+			for (const auto& Job : Jobs)
+			{
+				if (Job->Requests.empty() || Job->Inputs.CatalogRevision != Revision) continue;
+				const auto It = Job->Inputs.Reads.find(Path);
+				if (It != Job->Inputs.Reads.end() && It->second) return It->second;
+			}
+			return {};
+		}
+
+		auto LoadSync(const FSoftObjectPath& Path, const DClass* ExpectedClass) -> FLoadResult
+		{
+			return *Dispatch(Path, ExpectedClass);
+		}
+
 		enum class EMode { Async, Sync };
 
 		auto Request(const std::shared_ptr<FStreamableManagerState>& Owner,
@@ -524,7 +593,8 @@ namespace Durin
 			auto Admission = CheckAdmission(Mode == EMode::Async ? "async load" : "sync load", FirstPackage);
 			if (!Admission)
 			{
-				if (State.RequestedCount == 1) FailRequest({Handle}, std::move(Admission.error()));
+				if (State.RequestedCount == 1)
+					CompleteRequest({Handle}, WithContext(State.Targets.front(), {}, std::unexpected(std::move(Admission.error()))));
 				else
 				{
 					State.RecordFailure(Admission.error());
@@ -541,9 +611,7 @@ namespace Durin
 			{
 				FRequest Request{Handle, Slot, Params.ExpectedClass, Params.Priority};
 				if (Mode == EMode::Async) Pending.push_back(std::move(Request));
-				else if (!Request.GetPath().IsValid())
-					FailRequest(Request, UnifiedError::FError{AssetLoadErrors::InvalidPath, "A load request requires a valid package or object path."});
-				else Apply(Request);
+				else CompleteRequest(Request, LoadSync(Request.GetPath(), Request.ExpectedClass));
 			}
 			return Handle;
 		}
@@ -598,7 +666,6 @@ namespace Durin
 			DelayedDelegates.AdvanceFrame(HostFrame);
 			const auto Start = std::chrono::steady_clock::now();
 			uint32 Completed = 0;
-			const FAsyncPackageInputs EmptyInputs;
 			auto HasBudget = [&] {
 				return Completed < MaximumCompletions && (Completed == 0 ||
 					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Start).count() < Milliseconds);
@@ -621,18 +688,12 @@ namespace Durin
 			{
 				auto& Job = *Jobs[Index];
 				std::erase_if(Job.Requests, [](const FRequest& Request) { return Request.Handle->IsComplete(); });
-				if (Job.Requests.empty()) Job.Read.Cancel();
-				if (!Job.Read.IsReady()) { ++Index; continue; }
+				if (Job.Requests.empty()) Job.Inputs.Cancel();
+				if (!Job.Inputs.IsReady()) { ++Index; continue; }
 				auto Finished = std::move(Jobs[Index]);
 				Jobs.erase(Jobs.begin() + Index);
 				++Completed;
-				if (Finished->Read.IsCanceled()) continue;
-				const auto Inputs = Finished->Read.TakeInputs();
-				for (const auto& Request : Finished->Requests)
-				{
-					if (Inputs) Apply(Request, &*Inputs);
-					else FailRequest(Request, Inputs.error());
-				}
+				if (!Finished->Requests.empty()) FinishJob(std::move(Finished), false);
 			}
 			RefreshQueuedAggregates();
 
@@ -647,51 +708,11 @@ namespace Durin
 				if (Handle->IsComplete()) continue;
 				if (!HasBudget()) { Pending.push_back(std::move(Request)); continue; }
 				if (Handle->RequestedCount == 0) { Complete(Handle); ++Completed; continue; }
-				if (!FAssetRuntimeState::Get().IsAcceptingRequests())
+				if (auto Result = Dispatch(Request.GetPath(), Request.ExpectedClass, &Request))
 				{
-					FailRequest(Request, UnifiedError::FError{AssetLoadErrors::ShuttingDown, "Asset loading is closed."});
-					++Completed; continue;
+					CompleteRequest(Request, *Result);
+					++Completed;
 				}
-				const auto& Path = Request.GetPath();
-				FPackagePath Root = Path.GetPackagePath();
-				if (!Path.IsPackage())
-				{
-					const auto Resolution = ResolveAssetObjectPathForOperation(Path,
-						{.ExpectedClass = Request.ExpectedClass});
-					auto* Object = FAssetRuntimeState::Get().GetLoadService().FindResidentObject(Resolution);
-					if (Object && (!Request.ExpectedClass || Object->IsA(Request.ExpectedClass)))
-					{
-						CompleteRequest(Request, Object);
-						++Completed;
-						continue;
-					}
-					// Let the loader produce the same diagnostic as a synchronous request.
-					if (!Resolution || Object) { Apply(Request, &EmptyInputs); ++Completed; continue; }
-					Root = Resolution.FinalPath.GetPackagePath();
-				}
-				if (!Root.IsValid())
-				{
-					FailRequest(Request, UnifiedError::FError{AssetLoadErrors::InvalidPath, "Async load requires a valid package path."});
-					++Completed; continue;
-				}
-				if (auto* Resident = FindResidentPackage(Root); Resident && Resident->IsFullyLoaded())
-				{ Apply(Request, &EmptyInputs); ++Completed; continue; }
-				const auto Existing = std::ranges::find_if(Jobs, [&](const auto& Job) { return Job->Path == Root; });
-				if (Existing != Jobs.end() && !(*Existing)->Read.IsCanceled())
-				{
-					(*Existing)->Requests.push_back(std::move(Request));
-					continue;
-				}
-				if (Jobs.size() >= MaximumConcurrentReads) { Pending.push_back(std::move(Request)); continue; }
-				auto Read = FStreamableAsyncLoader::StartPackageRead(Root);
-				if (!Read)
-				{
-					FailRequest(Request, std::move(Read.error()));
-					++Completed; continue;
-				}
-				auto Job = std::make_unique<FJob>(std::move(Root), std::move(*Read));
-				Job->Requests.push_back(std::move(Request));
-				Jobs.push_back(std::move(Job));
 			}
 			RefreshQueuedAggregates();
 
@@ -724,14 +745,40 @@ namespace Durin
 			for (auto& Job : Reads)
 			{
 				for (const auto& Request : Job->Requests) Request.Handle->CancelHandle();
-				Job->Read.Cancel();
-				Job->Read.Wait();
+				Job->Inputs.Cancel();
+				Job->Inputs.Wait();
 			}
 			AggregateRefreshes->clear();
 		}
 	};
 
-	namespace { auto AsyncLoader() -> FAssetLoadRequestService& { static FAssetLoadRequestService Loader; return Loader; } }
+	namespace { auto LoadRequests() -> FAssetLoadRequestService& { static FAssetLoadRequestService Loader; return Loader; } }
+
+	auto FPackageLoadInputs::FindOrStart(const FPackagePath& Path, const std::string& PhysicalPath, uint64 MaximumBytes)
+		-> std::shared_ptr<FPackageRead>
+	{
+		if (auto Read = LoadRequests().FindRead(Path, CatalogRevision)) return Read;
+		return std::make_shared<FPackageRead>(Path, PhysicalPath, MaximumBytes, bBlocking);
+	}
+
+	auto FAssetLoadService::LoadPackageDetailed(const FPackagePath& Path) -> FPackageResult
+	{
+		if (!Path.IsValid())
+			return std::unexpected(UnifiedError::FError{AssetLoadErrors::InvalidPath, "A package load requires a valid package path."}
+				.PushContext("requested package", Path.ToString()));
+		auto Result = LoadRequests().LoadSync(FSoftObjectPath(Path), nullptr);
+		if (!Result) return std::unexpected(std::move(Result.error()));
+		return static_cast<DPackage*>(*Result);
+	}
+
+	auto FAssetLoadService::LoadObjectDetailed(const FSoftObjectPath& Path, const DClass* ExpectedClass) -> FLoadResult
+	{
+		if (Path.IsPackage())
+			return std::unexpected(UnifiedError::FError{AssetLoadErrors::InvalidPath, "An object load requires an exact object path."}
+				.PushContext("requested object", Path.ToString()));
+		return LoadRequests().LoadSync(Path, ExpectedClass);
+	}
+
 	auto FStreamableManager::CreateErrorHandle(UnifiedError::FError Error, FStreamableAsyncLoadParams Params) -> std::shared_ptr<FStreamableHandle>
 	{
 		CheckAsyncLoadThread();
@@ -750,7 +797,7 @@ namespace Durin
 	{
 		CheckAsyncLoadThread();
 		State->Owner = this;
-		State->AggregateRefreshes = AsyncLoader().GetAggregateRefreshQueue();
+		State->AggregateRefreshes = LoadRequests().GetAggregateRefreshQueue();
 		std::erase_if(ManagerStates(), [](const auto& Owner) { return Owner.expired(); });
 		ManagerStates().push_back(State);
 	}
@@ -787,7 +834,7 @@ namespace Durin
 	auto FStreamableManager::RequestAsyncLoad(FStreamableAsyncLoadParams Params) -> std::shared_ptr<FStreamableHandle>
 	{
 		const bool bManaged = Params.bManageActiveHandle;
-		return Track(AsyncLoader().Request(State, std::move(Params)), bManaged);
+		return Track(LoadRequests().Request(State, std::move(Params)), bManaged);
 	}
 	auto FStreamableManager::RequestAsyncLoad(const FSoftObjectPath& Path, FStreamableDelegate Callback,
 		const DClass* ExpectedClass, int32 Priority) -> std::shared_ptr<FStreamableHandle>
@@ -796,28 +843,28 @@ namespace Durin
 	}
 	auto FStreamableManager::RequestSyncLoad(std::span<const FSoftObjectPath> Targets, bool bManaged) -> std::shared_ptr<FStreamableHandle>
 	{
-		return Track(AsyncLoader().Request(State, {.TargetsToStream = {Targets.begin(), Targets.end()}},
+		return Track(LoadRequests().Request(State, {.TargetsToStream = {Targets.begin(), Targets.end()}},
 			FAssetLoadRequestService::EMode::Sync), bManaged);
 	}
 	auto FStreamableManager::RequestSyncLoad(const FSoftObjectPath& Path, const DClass* ExpectedClass) -> std::shared_ptr<FStreamableHandle>
 	{
-		return Track(AsyncLoader().Request(State, {.TargetsToStream = {Path}, .ExpectedClass = ExpectedClass},
+		return Track(LoadRequests().Request(State, {.TargetsToStream = {Path}, .ExpectedClass = ExpectedClass},
 			FAssetLoadRequestService::EMode::Sync));
 	}
 	auto FStreamableManager::CreateCombinedHandle(std::span<const std::shared_ptr<FStreamableHandle>> Children,
 		FStreamableDelegate Callback, std::string DebugName, bool bManaged, FStreamableDelegate OnCancel) -> std::shared_ptr<FStreamableHandle>
 	{
-		auto Handle = AsyncLoader().Combine(State, Children, std::move(Callback));
+		auto Handle = LoadRequests().Combine(State, Children, std::move(Callback));
 		if (!Handle->IsComplete()) Handle->CancelCallback = std::move(OnCancel);
 		Handle->DebugName = std::move(DebugName);
 		return Track(std::move(Handle), bManaged);
 	}
 	auto GetStreamableManager() -> FStreamableManager& { static FStreamableManager Manager; return Manager; }
 
-	auto ProcessAsyncLoading(double Milliseconds, uint32 MaximumCompletions) -> void { AsyncLoader().Process(Milliseconds, MaximumCompletions); }
+	auto ProcessAsyncLoading(double Milliseconds, uint32 MaximumCompletions) -> void { LoadRequests().Process(Milliseconds, MaximumCompletions); }
 	auto ProcessAsyncLoadingForFrame(uint64 FrameNumber, double Milliseconds, uint32 MaximumCompletions) -> void
 	{
-		AsyncLoader().Process(Milliseconds, MaximumCompletions, FrameNumber);
+		LoadRequests().Process(Milliseconds, MaximumCompletions, FrameNumber);
 	}
-	auto CancelAsyncLoading() -> void { AsyncLoader().Shutdown(); }
+	auto CancelAsyncLoading() -> void { LoadRequests().Shutdown(); }
 }

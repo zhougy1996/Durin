@@ -7,7 +7,6 @@
 #include "DObject/SoftObjectPathServices.h"
 #include "Asset/RegistryOperations.h"
 #include "AssetRuntimeStateInternal.h"
-#include "AssetAsyncLoadInternal.h"
 #include "AssetObjectLoadTiming.h"
 #include "Asset/StreamableHandle.h"
 #include "AssetLiveLoadGuard.h"
@@ -16,7 +15,6 @@
 #include "AssetRegistry/Publication.h"
 #include "Asset/PackageResource.h"
 #include "AssetPackageTaggedCodec.h"
-#include "AssetPackageFileRead.h"
 #include "CookedAssetRegistry.h"
 #include "Asset/Redirector.h"
 #include "AssetPackageArchive.h"
@@ -98,6 +96,15 @@ namespace Durin
 		auto ProjectionPendingError(const FPackagePath& Path) -> std::unexpected<UnifiedError::FError>
 		{
 			return Error(AssetLoadErrors::ProjectionPending, std::format("Registry projection for package {} is pending synchronization.", Path.ToString()));
+		}
+
+		auto CheckObject(DObject* Object, const DClass* ExpectedClass) -> FAssetLoadService::FLoadResult
+		{
+			if (!Object) return Error(AssetLoadErrors::NotFound, "The object is not present in its loaded package.");
+			if (ExpectedClass && !Object->IsA(ExpectedClass))
+				return Error(AssetLoadErrors::TypeMismatch, std::format(
+					"The loaded object does not match expected class {}.", ExpectedClass->GetQualifiedName()));
+			return Object;
 		}
 
 		auto ObjectPathResolutionError(
@@ -192,28 +199,23 @@ namespace Durin
 	{
 	}
 
-	auto FAssetLoadService::LoadPackageDetailed(const FPackagePath& Path)
-		-> std::expected<DPackage*, UnifiedError::FError>
+	auto FAssetLoadService::CheckPackage(const FPackagePath& Path, FPendingLoad* Owner) const -> FPackageResult
 	{
-		auto Result = [&]() -> std::expected<DPackage*, UnifiedError::FError>
+		if (IsAssetRegistryProjectionFenced(Path)) return ProjectionPendingError(Path);
+		if (const auto It = PendingLoads.find(Path); It != PendingLoads.end())
 		{
-			if (!Path.IsValid())
-				return Error(AssetLoadErrors::InvalidPath, "A package load requires a valid package path.");
-			if (!FAssetLiveLoadGuard::Check())
-				return std::unexpected(FAssetLiveLoadGuard::RejectionError("package load", Path.ToString()));
-			if (auto Admission = FAssetRuntimeState::Get().CheckRequestAdmission(); !Admission)
-				return std::unexpected(std::move(Admission.error()));
-			if (IsAssetRegistryProjectionFenced(Path)) return ProjectionPendingError(Path);
-			if (IsPackageLoading(Path))
-				return std::unexpected(UnifiedError::FError{AssetLoadErrors::InUse, "The package is not ready for public loading."});
-			if (DPackage* Resident = FindResidentPackage(Path); Resident && Resident->IsFullyLoaded()) return Resident;
-			const FPackageCatalogEntry Entry = Durin::FindPackageExact(Path);
-			if (!Entry)
-				return std::unexpected(UnifiedError::FError{AssetLoadErrors::NotFound, "The package is not present in the registry."});
-			return LoadPackageFromPhysicalPath(Path, Entry->PhysicalPath);
-		}();
-		if (!Result) Result.error().PushContext("requested package", Path.ToString());
-		return Result;
+			// Only an import edge can join an unpublished component.
+			const auto& Target = *It->second;
+			if (!Owner || !Target.Package || Target.Phase == ELoadPhase::PostLoading || Target.Phase == ELoadPhase::Failed)
+				return Error(AssetLoadErrors::InUse, "The package is not ready for loading.");
+			Owner->LowLink = std::min(Owner->LowLink, Target.Index);
+			return Target.Package.Get();
+		}
+		if (DPackage* Resident = FindResidentPackage(Path); Resident && Resident->IsFullyLoaded()) return Resident;
+		if (!Durin::FindPackageExact(Path))
+			return Error(Owner ? AssetLoadErrors::MissingDependency : AssetLoadErrors::NotFound,
+				"The package is not present in the registry.");
+		return nullptr;
 	}
 
 	auto FAssetLoadService::FindResidentObject(const FObjectPathResolveResult& Resolution) const -> DObject*
@@ -225,61 +227,55 @@ namespace Durin
 		return IsValid(Object) && !Object->IsA<DAssetRedirector>() ? Object : nullptr;
 	}
 
-	auto FAssetLoadService::LoadObjectDetailed(const FSoftObjectPath& Path, const DClass* ExpectedClass)
-		-> std::expected<DObject*, UnifiedError::FError>
+	auto FAssetLoadService::ResolveTarget(const FSoftObjectPath& Path, const DClass* ExpectedClass,
+		FSoftObjectPath& FinalPath) -> FLoadResult
 	{
-		auto Finish = [&](std::expected<DObject*, UnifiedError::FError> Result,
-			const FSoftObjectPath* Resolved = nullptr)
-		{
-			if (!Result)
-			{
-				if (Resolved && *Resolved != Path)
-					Result.error().PushContext("resolved object", Resolved->ToString());
-				Result.error().PushContext("requested object", Path.ToString());
-			}
-			return Result;
-		};
+		FinalPath = Path;
 		if (!FAssetLiveLoadGuard::Check())
-			return Finish(std::unexpected(FAssetLiveLoadGuard::RejectionError("object load", Path.ToString())));
-		if (!Path.IsValid() || Path.IsPackage())
-			return Finish(Error(AssetLoadErrors::InvalidPath, "An object load requires an exact object path."));
+			return std::unexpected(FAssetLiveLoadGuard::RejectionError(Path.IsPackage() ? "package load" : "object load", Path.ToString()));
+		if (!Path.IsValid()) return Error(AssetLoadErrors::InvalidPath, "A load requires a valid package or object path.");
 		if (auto Admission = FAssetRuntimeState::Get().CheckRequestAdmission(); !Admission)
-			return Finish(std::unexpected(std::move(Admission.error())));
-		if (ExpectedClass && !ExpectedClass->IsChildOf(DObject::StaticClass()))
-			return Finish(Error(AssetLoadErrors::TypeMismatch, "An object load requires a DObject class."));
-
-		const auto Resolution = ResolveAssetObjectPathForOperation(Path, {.ExpectedClass = ExpectedClass});
-		const auto& Target = Resolution.FinalPath;
-		DObject* Object = FindResidentObject(Resolution);
-		if (!Object)
+			return std::unexpected(std::move(Admission.error()));
+		if (Path.IsPackage())
 		{
-			if (!Resolution) return Finish(ObjectPathResolutionError(Resolution));
-			auto Package = LoadPackageDetailed(Target.GetPackagePath());
-			if (!Package) return Finish(std::unexpected(std::move(Package.error())), &Target);
-			Object = Private::FindPackageObject(*Package, Target);
-			if (!Object)
-				return Finish(Error(AssetLoadErrors::NotFound, "The object is not present in its loaded package."), &Target);
+			if (ExpectedClass && !DPackage::StaticClass()->IsChildOf(ExpectedClass))
+				return Error(AssetLoadErrors::TypeMismatch, "The expected class cannot accept a package.");
+			return CheckPackage(Path.GetPackagePath());
 		}
-		if (ExpectedClass && !Object->IsA(ExpectedClass))
-			return Finish(Error(AssetLoadErrors::TypeMismatch, std::format(
-				"The loaded object does not match expected class {}.", ExpectedClass->GetQualifiedName())), &Target);
-		return Object;
+		if (ExpectedClass && !ExpectedClass->IsChildOf(DObject::StaticClass()))
+			return Error(AssetLoadErrors::TypeMismatch, "An object load requires a DObject class.");
+		const auto Resolution = ResolveAssetObjectPathForOperation(Path, {.ExpectedClass = ExpectedClass});
+		auto* Object = FindResidentObject(Resolution);
+		if (!Object && !Resolution) return ObjectPathResolutionError(Resolution);
+		FinalPath = Resolution.FinalPath;
+		if (Object) return CheckObject(Object, ExpectedClass);
+		auto Package = CheckPackage(FinalPath.GetPackagePath());
+		if (!Package || *Package) return FinishTarget(FinalPath, ExpectedClass, Package);
+		return nullptr;
 	}
 
-	auto FAssetLoadService::LoadWithInputs(const FSoftObjectPath& Path,
-		const DClass* ExpectedClass, const FAsyncPackageInputs* Inputs) -> std::expected<DObject*, UnifiedError::FError>
+	auto FAssetLoadService::FinishTarget(const FSoftObjectPath& FinalPath,
+		const DClass* ExpectedClass, const FPackageResult& Package) -> FLoadResult
 	{
-		// Apply through the usual load graph. An async load can only read captured package inputs.
-		TGuardValue InputScope(AsyncInputs, Inputs);
-		if (!Path.IsPackage()) return LoadObjectDetailed(Path, ExpectedClass);
-		if (ExpectedClass && !DPackage::StaticClass()->IsChildOf(ExpectedClass))
-			return std::unexpected(UnifiedError::FError{AssetLoadErrors::TypeMismatch, "The expected class cannot accept a package."});
-		return LoadPackageDetailed(Path.GetPackagePath());
+		if (FinalPath.IsPackage()) return Package;
+		if (!Package)
+		{
+			auto Failure = Package.error();
+			Failure.PushContext("requested package", FinalPath.GetPackagePath().ToString());
+			return std::unexpected(std::move(Failure));
+		}
+		return CheckObject(Private::FindPackageObject(*Package, FinalPath), ExpectedClass);
 	}
 
-	auto FAssetLoadService::LoadPackageFromPhysicalPath(const FPackagePath& Path, std::string_view PhysicalPath)
-		-> std::expected<DPackage*, UnifiedError::FError>
+	auto FAssetLoadService::ApplyPackage(const FPackagePath& Path, FPackageLoadInputs& Inputs,
+		FPendingLoad* Owner) -> FPackageResult
 	{
+		// An earlier root may have published this package, or PostLoad may have closed admission.
+		if (auto Admission = FAssetRuntimeState::Get().CheckRequestAdmission(); !Admission)
+			return std::unexpected(std::move(Admission.error()));
+		auto Existing = CheckPackage(Path, Owner);
+		if (!Existing || *Existing) return Existing;
+
 		AssetPrivate::FScopedObjectLoadPhase LoadPhase(Path, AssetPrivate::EObjectLoadPhase::LoadPackage);
 		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.Load");
 		TGuardValue Depth(LoadDepth, LoadDepth + 1);
@@ -303,11 +299,15 @@ namespace Durin
 		{
 			CompletionStack.push_back(Record);
 			PendingLoads.emplace(Path, Record);
-			if (auto Load = LoadPackageInternal(*Record, PhysicalPath); !Load)
+			if (auto Load = LoadPackageInternal(*Record, Inputs); !Load)
 				return std::unexpected(std::move(Load.error()));
 			if (Record->LowLink == Record->Index)
+			{
 				if (auto Complete = CompleteComponent(*Record); !Complete)
 					return std::unexpected(std::move(Complete.error()));
+			}
+			else if (Owner)
+				Owner->LowLink = std::min(Owner->LowLink, Record->LowLink);
 			bCompleted = true;
 			return Record->Package.Get();
 		}
@@ -321,44 +321,20 @@ namespace Durin
 		}
 	}
 
-	auto FAssetLoadService::ResolveDependencyPackage(FPendingLoad& Owner,
+	auto FAssetLoadService::ResolveDependencyPackage(FPendingLoad& Owner, FPackageLoadInputs& Inputs,
 		const FPackagePath& Path, DPackage*& OutPackage) -> std::expected<void, Durin::UnifiedError::FError>
 	{
-		auto Resolve = [&]() -> std::expected<void, Durin::UnifiedError::FError>
+		auto Result = ApplyPackage(Path, Inputs, &Owner);
+		OutPackage = Result.value_or(nullptr);
+		if (!Result)
 		{
-			OutPackage = nullptr;
-			if (IsAssetRegistryProjectionFenced(Path)) return ProjectionPendingError(Path);
-			if (const auto It = PendingLoads.find(Path); It != PendingLoads.end())
-			{
-				const auto& Target = *It->second;
-				if (!Target.Package || Target.Phase == ELoadPhase::PostLoading || Target.Phase == ELoadPhase::Failed)
-					return Error(Durin::AssetLoadErrors::InUse, std::format("Dependency '{}' cannot join this load component.", Path.ToString()));
-				Owner.LowLink = std::min(Owner.LowLink, Target.Index);
-				OutPackage = Target.Package.Get();
-				return {};
-			}
-			if (DPackage* Resident = FindResidentPackage(Path); Resident && Resident->IsFullyLoaded())
-			{
-				OutPackage = Resident;
-				return {};
-			}
-			// A previous dependency's PostLoad may have closed admission.
-			if (auto Admission = FAssetRuntimeState::Get().CheckRequestAdmission(); !Admission) return Admission;
-			const auto Entry = Durin::FindPackageExact(Path);
-			if (!Entry) return Error(Durin::AssetLoadErrors::MissingDependency, std::format("Dependency '{}' is not present in the registry.", Path.ToString()));
-			auto Result = LoadPackageFromPhysicalPath(Path, Entry->PhysicalPath);
-			if (!Result) return std::unexpected(std::move(Result.error()));
-			OutPackage = *Result;
-			if (const auto It = PendingLoads.find(Path); It != PendingLoads.end())
-				Owner.LowLink = std::min(Owner.LowLink, It->second->LowLink);
-			return {};
-		};
-		auto Result = Resolve();
-		if (!Result) Result.error().PushContext("dependency package", Path.ToString());
-		return Result;
+			Result.error().PushContext("dependency package", Path.ToString());
+			return std::unexpected(std::move(Result.error()));
+		}
+		return {};
 	}
 
-	auto FAssetLoadService::ResolveDependencyObject(FPendingLoad& Owner,
+	auto FAssetLoadService::ResolveDependencyObject(FPendingLoad& Owner, FPackageLoadInputs& Inputs,
 		const FSoftObjectPath& Path, DObject*& OutObject) -> std::expected<void, Durin::UnifiedError::FError>
 	{
 		OutObject = nullptr;
@@ -371,7 +347,7 @@ namespace Durin
 				&& (IsPackageLoading(Path.GetPackagePath()) || FindResidentPackage(Path.GetPackagePath())))
 			{
 				DPackage* Resident = nullptr;
-				if (auto Result = ResolveDependencyPackage(Owner, Path.GetPackagePath(), Resident); !Result)
+				if (auto Result = ResolveDependencyPackage(Owner, Inputs, Path.GetPackagePath(), Resident); !Result)
 					return Result;
 				if (DObject* Object = Private::FindPackageObject(Resident, Path))
 				{
@@ -384,7 +360,7 @@ namespace Durin
 			return Result;
 		}
 		DPackage* Package = nullptr;
-		if (auto Result = ResolveDependencyPackage(Owner, Resolution.FinalPath.GetPackagePath(), Package); !Result)
+		if (auto Result = ResolveDependencyPackage(Owner, Inputs, Resolution.FinalPath.GetPackagePath(), Package); !Result)
 			return Result;
 		OutObject = Private::FindPackageObject(Package, Resolution.FinalPath);
 		if (!OutObject) return Error(AssetLoadErrors::MissingDependency,
@@ -460,41 +436,23 @@ namespace Durin
 		}
 	}
 
-	auto FAssetLoadService::LoadPackageInternal(FPendingLoad& Record, std::string_view PhysicalPath)
+	auto FAssetLoadService::LoadPackageInternal(FPendingLoad& Record, FPackageLoadInputs& Inputs)
 		-> std::expected<void, UnifiedError::FError>
 	{
 		const auto& Path = Record.Path;
 		AssetPrivate::FScopedObjectLoadPhase LoadPhase(Path, AssetPrivate::EObjectLoadPhase::ReadPackage);
 		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.LoadPackage");
-		auto ReadAccess = FPackageFileAccess::TryReadPackage(std::filesystem::path(PhysicalPath));
-		if (!ReadAccess) return Error(Durin::AssetLoadErrors::InUse, "Package output is being written.");
-		FByteBuffer FileBytes;
-		FByteView Bytes;
-		uint64 PhysicalBulkBytes = 0;
-		if (PhysicalPath.empty()) return Error(Durin::AssetLoadErrors::InvalidPath, "Asset path cannot be resolved in the selected package mode.");
-		if (AsyncInputs)
+		auto Read = Inputs.Get(Path);
+		if (!Read) return std::unexpected(std::move(Read.error()));
+		const auto& Input = **Read;
+		if (!Input.Result)
 		{
-			const auto It = AsyncInputs->find(Path);
-			if (It == AsyncInputs->end() || It->second.PhysicalPath != PhysicalPath)
-				return Error(Durin::AssetLoadErrors::StaleData, "Async load dependency is outside the captured package closure.");
-			if (!It->second.Result) return It->second.Result;
-			Bytes = It->second.Bytes;
-			PhysicalBulkBytes = It->second.BulkBytes;
+			if (Record.bRestoring && Input.Result.error().Is(AssetLoadErrors::NotFound))
+				return Error(AssetLoadErrors::StaleData, "Package image is missing. Reload the full package.");
+			return Input.Result;
 		}
-		else
-		{
-			auto Loaded = FFileHelper::LoadFileToArray(PhysicalPath);
-			if (!Loaded && Record.bRestoring && Loaded.error().NativeError == std::errc::no_such_file_or_directory)
-				return Error(Durin::AssetLoadErrors::StaleData, "Package image is missing. Reload the full package.");
-			if (!Loaded)
-				return std::unexpected(AssetPrivate::MakePackageFileReadError(Path, std::string(PhysicalPath),
-					Loaded.error().NativeError, Loaded.error().GetMessage()));
-			FileBytes = std::move(*Loaded);
-			Bytes = FileBytes;
-			auto BulkSize = AssetPrivate::ReadPackageBulkSize(Path, PhysicalPath);
-			if (!BulkSize) return std::unexpected(std::move(BulkSize.error()));
-			PhysicalBulkBytes = *BulkSize;
-		}
+		const auto& PhysicalPath = Input.PhysicalPath;
+		const FByteView Bytes = Input.Bytes;
 		const auto MainDigest = FXxHash128::HashBuffer(Bytes);
 		if (RuntimeConfiguration.IsCooked())
 		{
@@ -505,16 +463,13 @@ namespace Durin
 			const auto Expected = Record.Package->GetDiskImageDigest();
 			if (MainDigest != Expected)
 				return Error(Durin::AssetLoadErrors::StaleData, "Package image changed. Reload the full package.");
-			if (AsyncInputs)
-			{
-				auto Current = FFileHelper::HashFileXx128(PhysicalPath);
-				if (!Current || *Current != Expected)
-					return Error(Durin::AssetLoadErrors::StaleData, "Captured package image is stale. Reload the full package.");
-			}
+			auto Current = FFileHelper::HashFileXx128(PhysicalPath);
+			if (!Current || *Current != Expected)
+				return Error(AssetLoadErrors::StaleData, "Captured package image is stale. Reload the full package.");
 		}
 		AssetPrivate::FAssetPackageReadContext ReadContext{
 			.PackageBytes = Bytes, .PackagePath = Path,
-			.PhysicalBulkBytes = PhysicalBulkBytes,
+			.PhysicalBulkBytes = Input.BulkBytes,
 			.bResourceBackedBulk = true,
 			.bCooked = RuntimeConfiguration.IsCooked(),
 			.MainDigest = MainDigest, .PhysicalPath = PhysicalPath};
@@ -522,11 +477,11 @@ namespace Durin
 			ReadContext.ExistingPackage = Record.bRestoring ? Record.Package.Get() : nullptr;
 			ReadContext.ExistingObjects = Record.bRestoring ? &Record.ExistingObjects : nullptr;
 			ReadContext.DependencyLoadPolicy = AssetPrivate::FAssetPackageDependencyLoadPolicy{
-				.ResolvePackage = [this, &Record](const FPackagePath& Dependency, DPackage*& Out) {
-					return ResolveDependencyPackage(Record, Dependency, Out);
+				.ResolvePackage = [this, &Record, &Inputs](const FPackagePath& Dependency, DPackage*& Out) {
+					return ResolveDependencyPackage(Record, Inputs, Dependency, Out);
 				},
-				.ResolveObject = [this, &Record](const FSoftObjectPath& Object, DObject*& Out) {
-					return ResolveDependencyObject(Record, Object, Out);
+				.ResolveObject = [this, &Record, &Inputs](const FSoftObjectPath& Object, DObject*& Out) {
+					return ResolveDependencyObject(Record, Inputs, Object, Out);
 				},
 			};
 			ReadContext.DeferCompletion = [&Record](std::function<std::expected<void, Durin::UnifiedError::FError>()> Validate, std::function<void()> Notify) {

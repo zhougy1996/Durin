@@ -164,19 +164,38 @@ EngineLoop passes the host frame to `ProcessAsyncLoadingForFrame`. Repeated
 pumps for the same frame share one delay tick. Standalone tools and tests can
 use `ProcessAsyncLoading`, which advances one delegate frame per pump.
 Public completion delegates become eligible on the next frame, after the
-completion pump releases its read leases. This follows the UE default.
-Object requests check [resident targets](AssetResidency.md#runtime-ownership)
-before scheduling package reads. An asynchronous hit still defers the public
-completion delegate. Requests for the same root package share active reads across managers. Higher
-priority pending requests start first. Requests with equal priority keep their
-queue order. The loading service keeps execution paths, expected class and priority
-with each pending or in-flight request. The backend limits detached reads to two
-closures of at most 256 MiB of main-package bytes each. Each closure submits
-one asynchronous file range at a time and retains its shared result until application.
-Cancellation stops further submissions after the current file. File leases are released
-before callback delivery. A changed catalog revision fails with StaleData;
-callers may retry. Main-file dependencies outside the captured closure fail
-rather than falling back to synchronous reads.
+job releases its read leases. This follows the UE default.
+All entry points check [resident targets](AssetResidency.md#runtime-ownership)
+and resolve redirects before scheduling reads. An asynchronous hit still
+defers the public delegate. Higher priority pending requests start first.
+Requests with equal priority keep their queue order.
+
+Requests for the same resolved root share one application job across
+managers and bare loads. A blocking request can complete the handles attached
+to that root before returning. It does not pump pending requests, apply
+unrelated jobs, advance the delegate frame or deliver public callbacks.
+Requests still in the priority queue resolve normally on a later pump.
+
+Within a catalog revision, pending roots share each package's physical read,
+including a package requested both directly and through imports. The read
+owns the file lease, main bytes, bulk size and any I/O error. Each importer
+adds its own error context. Cancellation drops that root's interest and
+skips queued work that has no remaining consumer. Another root may still
+hold the lease when a completion delegate runs. The last root releases the
+read even if a handle keeps a loaded object alive. A retry then reads afresh.
+
+The Core file I/O pool runs independently of the CPU task scheduler during
+startup. Up to two background roots prefetch hard dependencies, reserving
+at most 256 MiB of catalog main-file sizes per root. A shared file counts
+against both roots' budgets and occupies one buffer. Fully resident
+dependencies and their exports stay pinned through application. Excess
+imports fail with `InUse` only if the linker needs them. A changed catalog
+revision fails with `StaleData` before application. Background application
+never falls back to blocking I/O for uncaptured main files.
+
+A fresh synchronous load skips prefetch and joins or submits each demanded
+read at import time. A targeted flush of an existing background root drains
+its submitted work and can read required packages beyond the prefetch limit.
 
 Codec decoding, object construction/restoration, resource registration and
 validation/PostLoad still execute atomically on GameThread. The pump budget

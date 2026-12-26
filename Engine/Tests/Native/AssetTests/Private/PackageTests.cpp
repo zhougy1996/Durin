@@ -3762,22 +3762,77 @@ TEST_F(FAsyncAssetLoadTests, CatalogChangeRejectsStaleReadBeforePublication)
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 }
 
-TEST_F(FAssetLoadWithoutSchedulerTests, AsyncFailureWithoutSchedulerIdentifiesRequestedObject)
+TEST_F(FAsyncAssetLoadTests, AsyncPostLoadCanLoadAnIndependentColdPackage)
 {
 	using namespace Durin;
-	const auto Path = SaveAsset("AsyncWithoutScheduler");
-	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
-	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
-	ASSERT_FALSE(IsTaskSchedulerRunning());
+	const auto Root = SaveAsset("AsyncPostLoadRoot");
+	const auto Nested = SaveAsset("IndependentPostLoadTarget");
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Root));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Nested));
+	GAuthoredPostLoadProbe = [&](DObject& Object) {
+		if (Object.GetPackage()->GetPackagePathIdentity() != Root) return;
+		EXPECT_NE(LoadPackage(Nested), nullptr);
+		EXPECT_EQ(FindResidentPackage(Root), nullptr);
+	};
+	auto Handle = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Root));
+	ASSERT_TRUE(PumpUntil([&] { return Handle->IsComplete(); }));
+	EXPECT_FALSE(Handle->HasError());
+	EXPECT_NE(FindResidentPackage(Nested), nullptr);
+}
 
-	auto Handle = GetStreamableManager().RequestAsyncLoad(ObjectPath);
+TEST_F(FAsyncAssetLoadTests, SyncObjectRequestSharesStalePackageFailureAndCanRetry)
+{
+	using namespace Durin;
+	const auto Path = SaveAsset("JoinedStaleRead");
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	auto Pending = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Path));
 	ProcessAsyncLoading();
-	ASSERT_TRUE(Handle->GetError());
-	EXPECT_TRUE(Handle->GetError()->Is(AssetLoadErrors::InUse));
-	const auto Contexts = Handle->GetError()->GetContexts();
-	ASSERT_EQ(Contexts.size(), 1u);
-	EXPECT_EQ(Contexts.front().Key, "requested object");
-	EXPECT_EQ(Contexts.front().Value, ObjectPath.ToString());
+	SaveAsset("JoinedCatalogChange");
+
+	FStreamableManager Manager;
+	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
+	auto Sync = Manager.RequestSyncLoad(ObjectPath);
+	ASSERT_TRUE(Pending->IsComplete());
+	ASSERT_TRUE(Pending->GetError());
+	ASSERT_TRUE(Sync->GetError());
+	EXPECT_TRUE(Pending->GetError()->Is(AssetLoadErrors::StaleData));
+	EXPECT_TRUE(Sync->GetError()->Is(AssetLoadErrors::StaleData));
+	ASSERT_FALSE(Pending->GetError()->GetContexts().empty());
+	ASSERT_FALSE(Sync->GetError()->GetContexts().empty());
+	EXPECT_EQ(Pending->GetError()->GetContexts().back().Value, Path.ToString());
+	EXPECT_EQ(Sync->GetError()->GetContexts().back().Value, ObjectPath.ToString());
+	EXPECT_EQ(FindResidentPackage(Path), nullptr);
+	EXPECT_NE(LoadObject<DPackageAssetForTest>(ObjectPath), nullptr);
+}
+
+TEST_F(FAssetLoadWithoutSchedulerTests, BlockingLoadFlushesOnlyTheRequestedPackageOnTheFilePool)
+{
+	using namespace Durin;
+	const auto Path = SaveAsset("SharedPackageRead");
+	const auto Other = SaveAsset("UnrelatedRead");
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Other));
+	ASSERT_FALSE(IsTaskSchedulerRunning());
+	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
+	auto& Manager = GetStreamableManager();
+	uint32 Callbacks = 0;
+	auto Handle = Manager.RequestAsyncLoad(ObjectPath, [&](const auto&) { ++Callbacks; });
+	auto Unrelated = Manager.RequestAsyncLoad(FSoftObjectPath(Other));
+	ProcessAsyncLoading();
+	ASSERT_FALSE(Handle->IsComplete());
+	const auto Before = GPackageAssetPostLoadCount;
+	auto* Package = LoadPackage(Path);
+	ASSERT_NE(Package, nullptr);
+	ASSERT_TRUE(Handle->IsComplete());
+	ASSERT_NE(Handle->GetLoadedAsset(), nullptr);
+	EXPECT_EQ(Handle->GetLoadedAsset()->GetPackage(), Package);
+	EXPECT_EQ(GPackageAssetPostLoadCount, Before + 1);
+	EXPECT_FALSE(Unrelated->IsComplete());
+	EXPECT_EQ(FindResidentPackage(Other), nullptr);
+	EXPECT_EQ(Callbacks, 0u);
+	ASSERT_TRUE(PumpUntil([&] { return Unrelated->IsComplete() && Callbacks == 1; }));
+	EXPECT_FALSE(Unrelated->HasError());
+	EXPECT_TRUE(SavePackage(Package));
 }
 
 TEST_F(FAsyncAssetLoadTests, ShutdownCancelsPendingAndRejectsNewAdmissions)
@@ -3798,6 +3853,75 @@ TEST_F(FAsyncAssetLoadTests, ShutdownCancelsPendingAndRejectsNewAdmissions)
 	auto Retry = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Path));
 	ASSERT_TRUE(PumpUntil([&] { return Retry->IsComplete(); }));
 	EXPECT_FALSE(Retry->HasError()) << (Retry->GetError() ? Retry->GetError()->ToString() : std::string{});
+}
+
+TEST_F(FAsyncAssetLoadTests, ActiveRootsShareDependencyReadAndReleaseItsFailureAfterCompletion)
+{
+	using namespace Durin;
+	const auto First = SaveAsset("SharedReadFirst");
+	const auto Second = SaveAsset("SharedReadSecond");
+	const auto Leaf = SaveAsset("SharedReadLeaf");
+	auto* Dependency = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Leaf));
+	ASSERT_NE(Dependency, nullptr);
+	for (const auto& Root : {First, Second})
+	{
+		auto* Object = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Root));
+		ASSERT_NE(Object, nullptr);
+		Object->ExternalReference = Dependency;
+		ASSERT_TRUE(SavePackage(Object->GetPackage()));
+	}
+	for (const auto& Path : {First, Second, Leaf}) ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+
+	const auto Entry = FindPackageExact(Leaf);
+	ASSERT_TRUE(Entry);
+	const std::array Files{std::filesystem::path(Entry->PhysicalPath)};
+	auto Write = FPackageFileAccess::TryAcquire(Files, true);
+	ASSERT_TRUE(Write);
+	auto FirstHandle = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(First));
+	ProcessAsyncLoading();
+	// Join the pending import while the writer owns the file. This settles its read
+	// without pumping or applying the first root.
+	std::optional<UnifiedError::FError> Error;
+	EXPECT_EQ(LoadPackage(Leaf, &Error), nullptr);
+	ASSERT_TRUE(Error);
+	EXPECT_TRUE(Error->Is(AssetLoadErrors::InUse));
+	Write.reset();
+	ASSERT_FALSE(FirstHandle->IsComplete());
+
+	// An independent read would now succeed. Both importers must see the original result.
+	EXPECT_EQ(LoadPackage(Second, &Error), nullptr);
+	ASSERT_TRUE(Error);
+	EXPECT_TRUE(Error->Is(AssetLoadErrors::InUse));
+	EXPECT_EQ(FindResidentPackage(Second), nullptr);
+	ASSERT_TRUE(PumpUntil([&] { return FirstHandle->IsComplete(); }));
+	ASSERT_TRUE(FirstHandle->GetError());
+	EXPECT_TRUE(FirstHandle->GetError()->Is(AssetLoadErrors::InUse));
+	EXPECT_NE(LoadPackage(Second), nullptr);
+	EXPECT_NE(FindResidentPackage(Leaf), nullptr);
+}
+
+TEST_F(FAsyncAssetLoadTests, CancelingImporterDoesNotCancelIndependentDependencyRequest)
+{
+	using namespace Durin;
+	const auto Root = SaveAsset("CanceledImporter");
+	const auto Leaf = SaveAsset("SurvivingImport");
+	const auto LeafPath = Testing::MakePackageLeafAssetObjectPathForTests(Leaf);
+	auto* Object = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Root));
+	ASSERT_NE(Object, nullptr);
+	Object->ExternalReference = LoadObject<DPackageAssetForTest>(LeafPath);
+	ASSERT_NE(Object->ExternalReference, nullptr);
+	ASSERT_TRUE(SavePackage(Object->GetPackage()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Root));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Leaf));
+	FStreamableManager Manager;
+	auto Importer = Manager.RequestAsyncLoad(FSoftObjectPath(Root));
+	auto Target = Manager.RequestAsyncLoad(LeafPath);
+	ProcessAsyncLoading();
+	Importer->CancelHandle();
+	ASSERT_TRUE(PumpUntil([&] { return Target->IsComplete(); }));
+	ASSERT_NE(Target->GetLoadedAsset(), nullptr);
+	EXPECT_EQ(FindResidentPackage(Root), nullptr);
+	EXPECT_TRUE(SavePackage(Target->GetLoadedAsset()->GetPackage()));
 }
 
 TEST_F(FAsyncAssetLoadTests, ColdReadRetainsResidentDependencyUntilApplication)
@@ -4324,6 +4448,21 @@ TEST_F(FPackageAssetTests, RemovedAuthoredFieldsDoNotLoadDependenciesOrRewriteSo
 	auto BeforeRead = FFileHelper::LoadFileToArray(SourceFile);
 	ASSERT_TRUE(BeforeRead) << BeforeRead.error().GetMessage();
 	Before = std::move(*BeforeRead);
+	RestartAssetRuntimeForTests();
+	// The catalog still lists the obsolete import. A blocking load must leave its
+	// files available even while the source package is completing PostLoad.
+	ASSERT_TRUE(FindPackageExact(TargetPath));
+	ASSERT_TRUE(std::ranges::contains(FindPackageExact(Path)->Dependencies, TargetPath));
+	bool bTargetAvailable = false;
+	GAuthoredPostLoadProbe = [&](DObject& Object) {
+		if (Object.GetPackage()->GetPackagePathIdentity() != Path) return;
+		const std::array Files{std::filesystem::path(TargetFile)};
+		bTargetAvailable = bool(FPackageFileAccess::TryAcquire(Files, true));
+	};
+	auto* WithTargetOnDisk = LoadPackage(Path);
+	GAuthoredPostLoadProbe = {};
+	ASSERT_NE(WithTargetOnDisk, nullptr);
+	EXPECT_TRUE(bTargetAvailable);
 	RestartAssetRuntimeForTests();
 	ASSERT_TRUE(std::filesystem::remove(TargetFile));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));

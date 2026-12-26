@@ -202,7 +202,25 @@ Launch chooses the host retention policy before CDO construction, independently
 of the Authored/Cooked payload domain. Private preparation and preview graphs
 retain their actual operation/session owners.
 
-`LoadPackage(FPackagePath)` owns closure admission and residency.
+`LoadPackage(FPackagePath)`, `LoadObject` and streamable handles use the same
+package request service. On a cold miss, a synchronous caller starts or joins
+the resolved root's read and waits only for that job. This follows UE's
+`LoadPackage`, `LoadPackageAsync` and targeted `FlushAsyncLoading` sequence.
+Durin keeps the job private. No manager or handle is required for a bare load.
+See [pump and backend limits](AssetStreaming.md#pump-and-backend-limits).
+
+The linker decides which dependencies to apply. A fresh blocking load reads
+only the packages reached through live imports. This avoids reading a whole
+catalog graph for properties discarded during authored load. Background
+requests prefetch hard dependencies so application can run on GameThread
+without waiting for missing main files. Catalog validation already requires
+external redirect destinations to appear among those dependencies.
+
+As in UE AsyncLoading2, a direct request and an import can join the same
+in-flight package read. Each root still owns its diagnostics and publication.
+Only import edges can use cyclic skeletons before component completion.
+A nested public load from `PostLoad` has its own request.
+
 `LoadObject(FSoftObjectPath)` resolves an exact top-level asset or descendant,
 follows asset-level redirects and reuses the exact live object when available.
 Only a missing target needs the owning package to load or restore its exports.

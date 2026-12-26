@@ -5,16 +5,18 @@
 #include "Asset/LoadErrors.h"
 
 #include "AssetSubsystemFwd.h"
+#include "PackageRead.h"
 #include "Asset/Load.h"
 #include "AssetRegistryOperationsInternal.h"
 #include "DObject/StrongObjectPtr.h"
 
 namespace Durin
 {
-	struct FAsyncPackageInput;
 	// Owns incomplete load components until publication or rollback.
 	class FAssetLoadService
 	{
+		struct FPendingLoad;
+
 	public:
 		explicit FAssetLoadService(FAssetRuntimeConfiguration& InRuntimeConfiguration)
 			: RuntimeConfiguration(InRuntimeConfiguration)
@@ -26,11 +28,17 @@ namespace Durin
 		auto LoadObjectDetailed(
 			const FSoftObjectPath& Path,
 			const DClass* ExpectedClass) -> std::expected<DObject*, Durin::UnifiedError::FError>;
-		auto LoadWithInputs(const FSoftObjectPath& Path, const DClass* ExpectedClass,
-			const std::unordered_map<FPackagePath, FAsyncPackageInput>* Inputs) -> std::expected<DObject*, UnifiedError::FError>;
+		using FPackageResult = std::expected<DPackage*, UnifiedError::FError>;
+		using FLoadResult = std::expected<DObject*, UnifiedError::FError>;
+		// A null success needs a package read. FinalPath is retained by the waiting request.
+		auto ResolveTarget(const FSoftObjectPath& Path, const DClass* ExpectedClass,
+			FSoftObjectPath& FinalPath) -> FLoadResult;
+		auto FinishTarget(const FSoftObjectPath& FinalPath,
+			const DClass* ExpectedClass, const FPackageResult& Package) -> FLoadResult;
+		auto ApplyPackage(const FPackagePath& Path, FPackageLoadInputs& Inputs,
+			FPendingLoad* Owner = nullptr) -> FPackageResult;
 		auto FindLoadedObject(const FSoftObjectPath& Path, const DClass* ExpectedClass,
 			DObject* Cached) -> DObject*;
-		auto FindResidentObject(const FObjectPathResolveResult& Resolution) const -> DObject*;
 		auto FindResidentPackage(const FPackagePath& Path) const -> DPackage*;
 		auto IsPackageLoading(const FPackagePath& Path) const -> bool
 		{
@@ -43,6 +51,8 @@ namespace Durin
 		}
 
 	private:
+		auto FindResidentObject(const FObjectPathResolveResult& Resolution) const -> DObject*;
+		auto CheckPackage(const FPackagePath& Path, FPendingLoad* Owner = nullptr) const -> FPackageResult;
 		enum class ELoadPhase : uint8
 		{
 			Constructing, Skeleton, ValuesRestored, PostLoading, Failed
@@ -59,15 +69,13 @@ namespace Durin
 			std::function<std::expected<void, Durin::UnifiedError::FError>()> Validate;
 			std::function<void()> PostLoad;
 		};
-		auto ResolveDependencyPackage(FPendingLoad& Owner, const FPackagePath& Path,
-			DPackage*& OutPackage) -> std::expected<void, Durin::UnifiedError::FError>;
-		auto ResolveDependencyObject(FPendingLoad& Owner, const FSoftObjectPath& Path,
-			DObject*& OutObject) -> std::expected<void, Durin::UnifiedError::FError>;
+		auto ResolveDependencyPackage(FPendingLoad& Owner, FPackageLoadInputs& Inputs,
+			const FPackagePath& Path, DPackage*& OutPackage) -> std::expected<void, Durin::UnifiedError::FError>;
+		auto ResolveDependencyObject(FPendingLoad& Owner, FPackageLoadInputs& Inputs,
+			const FSoftObjectPath& Path, DObject*& OutObject) -> std::expected<void, Durin::UnifiedError::FError>;
 		auto CompleteComponent(FPendingLoad& Root) -> std::expected<void, Durin::UnifiedError::FError>;
 		auto DiscardIncomplete(uint64 FirstIndex) noexcept -> void;
-		auto LoadPackageFromPhysicalPath(const FPackagePath& Path, std::string_view PhysicalPath)
-			-> std::expected<DPackage*, UnifiedError::FError>;
-		auto LoadPackageInternal(FPendingLoad& Record, std::string_view PhysicalPath)
+		auto LoadPackageInternal(FPendingLoad& Record, FPackageLoadInputs& Inputs)
 			-> std::expected<void, UnifiedError::FError>;
 
 		FAssetRuntimeConfiguration& RuntimeConfiguration;
@@ -75,7 +83,6 @@ namespace Durin
 		std::vector<std::shared_ptr<FPendingLoad>> CompletionStack;
 		uint64 NextLoadIndex = 0;
 		uint32 LoadDepth = 0;
-		const std::unordered_map<FPackagePath, FAsyncPackageInput>* AsyncInputs = nullptr;
 
 		friend class FAssetMutationCoordinator;
 	};
