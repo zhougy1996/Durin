@@ -67,7 +67,7 @@ namespace Durin
 				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
-				RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform, ERHIBindingType::UniformBufferDynamic)
+				RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform)
 				RENDER_TARGET_BINDING_SLOTS()
 			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FContactVisibilityFragmentShader, FGlobalShader,
@@ -84,7 +84,7 @@ namespace Durin
 				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
-				RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform, ERHIBindingType::UniformBuffer)
+				RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform)
 				RDG_SHADER_TEXTURE_UAV(ContactVisibilityOutput, "RWTexture2D", ERDGUse::Write, true)
 			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FContactVisibilityComputeShader, FGlobalShader,
@@ -213,7 +213,6 @@ namespace Durin
 			return std::nullopt;
 		FComputePipelineStateInitializer Initializer;
 		Initializer.ComputeShader = ComputeRHI;
-		Initializer.PipelineLayout = Candidate.ComputeShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
 		return Candidate;
 	}
@@ -239,7 +238,6 @@ namespace Durin
 		Initializer.VertexDeclaration =
 			Candidate.PipelineVertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
 		Initializer.RasterizerState = FullscreenGeometry.GetRasterizerState_RenderThread();
-		Initializer.PipelineLayout = Candidate.FragmentShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
 		return Candidate;
 	}

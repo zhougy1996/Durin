@@ -9,29 +9,22 @@ namespace Durin::RendererPrivate
 	{
 		if (!Declaration || !Vertex || !Fragment) return false;
 		check(Vertex->GetShaderMap() == Fragment->GetShaderMap());
-		auto Layout = Fragment->GetBindingLayout().GetGraphicsPipelineLayout(Vertex->GetBindingLayout());
-		if (!Layout)
-		{
-			DURIN_ERROR("Mesh pipeline layout merge failed: {}", Layout.error());
-			return false;
-		}
 		ShaderResource = Vertex->GetShaderMap()->GetResourceRef();
 		VertexIndex = Vertex->GetResourceIndex();
 		FragmentIndex = Fragment->GetResourceIndex();
 		VertexDeclaration = Declaration;
-		PipelineLayout = std::move(*Layout);
 		return true;
 	}
 
 	auto FGraphicsMinimalPipelineStateInitializer::AsGraphicsPipelineStateInitializer() const
 		-> std::optional<FGraphicsPipelineStateInitializer>
 	{
-		if (!ShaderResource || !PipelineLayout || !VertexDeclaration) return {};
+		if (!ShaderResource || !VertexDeclaration) return {};
 		auto* Vertex = ShaderResource->GetShader(VertexIndex, false);
 		auto* Fragment = ShaderResource->GetShader(FragmentIndex, false);
 		if (!Vertex || !Fragment) return {};
 		return FGraphicsPipelineStateInitializer{.BoundShaders = {Vertex, Fragment}, .VertexDeclaration = VertexDeclaration,
-			.PipelineLayout = *PipelineLayout, .RasterizerState = RenderState.RasterizerState,
+			.RasterizerState = RenderState.RasterizerState,
 			.DepthStencilState = RenderState.DepthStencilState, .BlendState = RenderState.BlendState, .PrimitiveTopology = PrimitiveTopology};
 	}
 
@@ -39,8 +32,6 @@ namespace Durin::RendererPrivate
 	{
 		return ShaderResource == Other.ShaderResource && VertexIndex == Other.VertexIndex && FragmentIndex == Other.FragmentIndex
 			&& PrimitiveTopology == Other.PrimitiveTopology && RenderState == Other.RenderState
-			&& (PipelineLayout == Other.PipelineLayout
-				|| (PipelineLayout && Other.PipelineLayout && *PipelineLayout == *Other.PipelineLayout))
 			&& (VertexDeclaration == Other.VertexDeclaration || (VertexDeclaration && Other.VertexDeclaration
 				&& VertexDeclaration->GetElements() == Other.VertexDeclaration->GetElements()));
 	}

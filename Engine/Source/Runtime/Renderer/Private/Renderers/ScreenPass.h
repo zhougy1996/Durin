@@ -33,7 +33,6 @@ namespace Durin::RendererPrivate
 		FRHIShader* VertexShader,
 		FRHIShader* FragmentShader,
 		const FVertexDeclarationRHIRef& VertexDeclaration,
-		const FPipelineLayoutDesc& PipelineLayout,
 		const FRHIRenderTargetLayout& RenderTargetLayout)
 		-> FGraphicsPipelineStateInitializer
 	{
@@ -43,7 +42,6 @@ namespace Durin::RendererPrivate
 		Initializer.BoundShaders.FragmentShader = FragmentShader;
 		Initializer.VertexDeclaration = VertexDeclaration;
 		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-		Initializer.PipelineLayout = PipelineLayout;
 		return Initializer;
 	}
 

@@ -10,8 +10,8 @@ Last reviewed: 2026-12-26
 
 `FGraphicsPipelineStateInitializer` is the complete portable graphics state.
 The graphics PSO cache looks up the initializer directly, using shader, vertex
-declaration and immutable fixed-state identities together with the pipeline
-layout, topology, multisampling and render-target compatibility. A hit reuses
+declaration and immutable fixed-state identities together with
+topology, multisampling and render-target compatibility. A hit reuses
 the existing pipeline. On a miss, RHI validates and builds the backend
 compilation key. Drawing and precaching share the cached compilation state.
 See [pipeline cache and binding](../Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding)
@@ -32,7 +32,7 @@ operations and masks, and the stencil reference. Each of the eight possible
 color attachments has independent color/alpha blending and RGBA write masks.
 
 Validation rejects invalid enums, attachment/sample mismatches, unsupported
-device features, inconsistent vertex streams, and shader/layout mismatches
+device features, inconsistent vertex streams, and conflicting shader declarations
 before a Vulkan pipeline is created. Consumers publish a complete pipeline
 only after successful creation and own any fallback policy.
 
@@ -68,7 +68,7 @@ serial context may reuse a PSO across passes. Binding inside a pass checks
 compatibility immediately. An inherited graphics PSO must match at draw,
 so the caller can replace it after beginning a different pass.
 
-A PSO change clears descriptor values and push coverage for that bind
+A PSO change clears descriptor values for that bind
 point. Rebinding the same PSO preserves validation state. A partial update
 replaces just the specified set, binding and array element. Static slots
 resolve into shader parameters on the recording list before draw. The
@@ -85,9 +85,8 @@ a graphics pipeline bind. A later uniform replacement updates only its slot.
 The instance ID stream uses a separate dynamic offset on every draw, even
 when its uniform stays bound.
 
-Each draw or dispatch requires a complete reflected descriptor snapshot
-and all declared push-constant words for their visible stages. Multiple
-aligned writes may cover one range. Once complete, coverage remains valid
+Each draw or dispatch requires a complete reflected descriptor snapshot.
+Once complete, coverage remains valid
 until a reset or insertion. Every replacement still validates its slot,
 role and range. Validation records the effective
 accesses in command order even on a native descriptor cache hit. Direct
@@ -107,10 +106,10 @@ not restore [UAV write permission](RHIResourceTransitions.md#uav-write-decay).
 
 Descriptor set/binding numbers at the RHI boundary are resolved compiler output.
 Ordinary providers use their own shader's cached accepted records; the RHI does
-not assign stable numbers to resource roles. Vulkan constructs set layouts from
-the final merged reflection and writes those exact logical addresses. Metal
-compacts the same addresses into native resource namespaces using ShaderFormat's
-compiler-agreed map. Native slots do not become portable descriptor coordinates.
+not assign stable numbers to resource roles. Vulkan checks the highest set against
+the device limit before filling gaps and uses the compiled addresses directly.
+Metal compacts those addresses into native resource namespaces using ShaderFormat's
+compiler-agreed map. Native slots stay private to the backend.
 Arrays, stage visibility, uniform ranges and resource kinds remain validated
 regardless of the numbers selected by the compiler. Explicit low-level fixtures
 are bounded by the [fixed-layout contract](../Shaders/ShaderParameters.md#fixed-layout-boundaries).
@@ -124,29 +123,24 @@ checks as RHI validation, so a separately loaded copy of the same shader
 can bind a pipeline prepared earlier. Cache counters are available through
 `RHIGetPipelineCacheStatistics`.
 
-Metal pipelines prepare immutable binding operations from the merged logical
-layout and each admitted shader's compiler-agreed map before publication. The
+Metal pipelines merge the sorted compiler-agreed stage maps into immutable
+binding operations before publication. The
 operations contain dense parameter indices, stage visibility, native slots, and
 resource categories; sparse logical addresses do not size parameter storage.
 Updates use a sorted address index and replace only the affected retained owner
-and uniform-allocation snapshot. Pipeline selection resets parameter and push
+and uniform-allocation snapshot. Pipeline selection resets parameter
 coverage state. Draw and indirect draw traverse prepared operations directly,
 including their first use, and re-emit native bindings for each encoder.
-Push destinations/extents and required byte coverage are prepared in advance;
-missing bindings or partial push writes fail before submission. Resource
-retention and native push-buffer uploads remain submission work.
+Missing bindings fail before submission.
 
 Vulkan command contexts preserve binding state across native command-buffer
 boundaries caused by submission. A new command buffer
-rebinds active graphics/compute pipelines, vertex streams and the index buffer,
-then restores recorded push-constant words with their original stage masks and
-latest-write order. Constant storage is bounded by device limits and stage masks;
-incompatible pipeline layouts or deletion of the current pipeline clear it.
+rebinds active graphics and compute pipelines, vertex streams and the index buffer.
 Bound vertex/index buffers have context-owned references until replaced or
 unbound. Descriptor sets and dynamic draw state continue to be applied before
 draw/dispatch by their existing authorities.
 
-Merged shader reflection is authoritative for every graphics PSO layout.
+Each shader owns its reflected addresses and resource declarations.
 Typed C++ parameter metadata supports scalars and fixed `std::array` resource
 members. RenderCore flattens arrays into deterministic
 `FRHIShaderParameterResource` records containing set, binding, and exact array
@@ -163,6 +157,9 @@ uniform alignment. The backend prepares dense slots in
 canonical set, binding and array order. A parameter update locates the
 binding within its set, indexes the array and replaces only that slot's
 owner and uniform allocation. No draw or dispatch sorts bindings.
+Vulkan chooses dynamic uniform descriptors during native layout creation.
+Each binding consumes its entire array size from the device dynamic uniform
+budget or uses regular uniform descriptors with the effective buffer offset.
 Dynamic offsets retain set, binding and array order. Buffer checks include
 the resolved range and dynamic offset. Images use the exact view range.
 Reflection distinguishes `BufferSRV` and `BufferUAV` even when Vulkan
@@ -176,15 +173,10 @@ roles fail during parameter preparation. The role and pipeline select
 allocation can serve an SRV after the appropriate transition. Vulkan checks
 ownership for both roles and includes the logical type in descriptor reuse.
 
-Unchanged Vulkan bindings skip the native structural layout walk. Set
-`DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION=on` before RHI initialization to repeat
-the complete structural walk on every draw and dispatch for diagnosis.
-Access and range checks remain enabled in either mode. Each writer captures
-the setting at initialization.
-Missing, null, mismatched, duplicate, and trailing records therefore retain a
-deterministic rejection point without a per-element snapshot search. Dynamic
-offsets are ordered submission data and do not
-participate in immutable descriptor identity. Binding a different PSO selects
+RHI validation checks completeness against the retained stages on first use
+and checks access and ranges on each draw or dispatch. Vulkan writers track
+missing elements as updates arrive. Dynamic offsets are ordered submission
+data excluded from immutable descriptor identity. Binding a different PSO selects
 state for that complete PSO identity, so an incompatible layout cannot inherit
 stale values.
 

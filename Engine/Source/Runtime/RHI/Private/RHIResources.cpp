@@ -7,7 +7,6 @@
 #include "PipelineStateCache.h"
 #include "Backend/RHICreation.h"
 #include "Backend/RHIValidation.h"
-#include "Backend/RHIShaderParameterValidationInternal.h"
 
 #include "RHI.h"
 #include "RHICapabilities.h"
@@ -71,17 +70,23 @@ namespace Durin
 	}
 
 	FRHIShader::FRHIShader(const FRHIShaderCreateDesc& Desc)
-		: FRHIShader(Desc, Desc.CodeOwner ? FRHIShaderStaticSlotLayout::FromReflection(Desc.CodeOwner->Reflection) : FRHIShaderStaticSlotLayout{})
+		: FRHIResource(ERHIResourceType::Shader)
+		, Frequency(Desc.CodeOwner->Frequency)
+		, ComputeThreadGroupSize(Desc.CodeOwner->ComputeThreadGroupSize)
+		, Hash(Desc.CodeOwner->CodeHash)
+		, Target(Desc.CodeOwner->Target)
+		, CodeFormat(Desc.CodeOwner->CodeFormat)
+		, ShaderIdentity(Desc.CodeOwner->ShaderIdentity)
+		, EntryPoint(Desc.CodeOwner->BinaryEntryPoint)
+		, StaticSlotLayout(FRHIShaderStaticSlotLayout::FromReflection(Desc.CodeOwner->Reflection))
+		, Reflection(Desc.CodeOwner, &Desc.CodeOwner->Reflection)
 	{
-		EntryPoint = Desc.EntryPoint ? Desc.EntryPoint : "";
-		if (!Desc.CodeOwner) return;
-		ShaderIdentity = Desc.CodeOwner->ShaderIdentity;
 		for (const auto& Binding : Desc.CodeOwner->Reflection.ResourceBindings)
 		{
 			const auto [Slot, Index] = Binding.StaticUniform;
 			if (Slot != ERHIUniformBufferStaticSlot::Count && Slot != ERHIUniformBufferStaticSlot::InstanceCulling)
 				StaticBindings.push_back({Slot, Binding.SetIndex, Binding.BindingIndex,
-					Index == INDEX_NONE_U32 ? ERHIBindingType::UniformBufferDynamic : Binding.Type, Index});
+					Binding.Type, Index});
 			if (IsBufferBinding(Binding.Type) || Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage)
 				ViewBindings.push_back({Binding.SetIndex, Binding.BindingIndex, Binding.ArraySize, Binding.Type, Binding.ResourceShape});
 		}
@@ -90,7 +95,7 @@ namespace Durin
 		ValidationEntryPoint = Desc.CodeOwner->SourceEntryPoint.empty() ? EntryPoint : Desc.CodeOwner->SourceEntryPoint;
 		for (const auto& Binding : Desc.CodeOwner->Reflection.ResourceBindings)
 		{
-			if (Binding.Type == ERHIBindingType::UniformBuffer || Binding.Type == ERHIBindingType::UniformBufferDynamic)
+			if (Binding.Type == ERHIBindingType::UniformBuffer)
 				UniformRequirements.push_back({Binding.Name, Binding.SetIndex, Binding.BindingIndex,
 					Binding.ArraySize, Binding.ConstantBufferSize});
 		}
@@ -444,59 +449,22 @@ namespace Durin
 			&& Shader.GetComputeThreadGroupSize() == Key.ComputeThreadGroupSize;
 	}
 
-	auto ValidateShaderParameterUpdate(const FPipelineLayoutDesc& Layout,
-		EShaderStageFlags ShaderStage,
-		std::span<const FRHIShaderParameterResource> Resources) -> std::expected<void, FRHIShaderBindingError>
+	auto FBoundShaders::HasCompatibleBindings() const -> bool
 	{
-		if (ShaderStage != EShaderStageFlags::Vertex
-			&& ShaderStage != EShaderStageFlags::Fragment
-			&& ShaderStage != EShaderStageFlags::Compute)
-			return std::unexpected(FRHIShaderBindingError{ERHIShaderBindingError::InvalidStage});
-		for (uint32 Index = 0; Index < Resources.size(); ++Index)
+		if (!VertexShader || !FragmentShader) return false;
+		const auto& Vertex = VertexShader->GetReflection().ResourceBindings;
+		const auto& Fragment = FragmentShader->GetReflection().ResourceBindings;
+		for (const auto& A : Vertex)
 		{
-			const auto& Resource = Resources[Index];
-			auto Fail = [&](ERHIShaderBindingError Code) {
-				FRHIShaderBindingError Error{Code, Index};
-				Error.SetIndex = Resource.SetIndex;
-				Error.BindingIndex = Resource.BindingIndex;
-				Error.ArrayElement = Resource.ArrayElement;
-				return std::unexpected(std::move(Error));
-			};
-			if (Resource.SetIndex >= Layout.BindingLayouts.size())
-				return Fail(ERHIShaderBindingError::SetOutOfRange);
-			const FBindingLayout& Set = Layout.BindingLayouts[Resource.SetIndex];
-			const auto BindingIt = std::ranges::find(Set.BindingLayouts,
-				Resource.BindingIndex, &FBindingLayoutItem::Slot);
-			if (BindingIt == Set.BindingLayouts.end()) return Fail(ERHIShaderBindingError::UnexpectedBinding);
-			if (BindingIt->Type != Resource.Type)
-			{
-				auto Result = Fail(ERHIShaderBindingError::TypeMismatch);
-				Result.error().ExpectedBindingType = BindingIt->Type;
-				Result.error().ActualBindingType = Resource.Type;
-				return Result;
-			}
-			if (Resource.ArrayElement >= BindingIt->ArraySize) return Fail(ERHIShaderBindingError::ArrayElementOutOfRange);
-			if (!EnumHasAnyFlags(BindingIt->StageFlags, ShaderStage)) return Fail(ERHIShaderBindingError::StageMismatch);
-		}
-		return {};
-	}
-
-	auto ValidateShaderBindingCompleteness(const FPipelineLayoutDesc& Layout,
-		std::span<const FRHIShaderParameterResource> Resources) -> std::expected<void, FRHIShaderBindingError>
-	{
-		return RHIShaderParameterValidationInternal::ValidateOrderedBindings(Layout, Resources);
-	}
-
-	static auto HasUniqueBindingSlots(const FBindingLayout& Set) -> bool
-	{
-		const auto& Items = Set.BindingLayouts;
-		for (size_t Index = 1; Index < Items.size(); ++Index)
-		{
-			if (Items[Index - 1].Slot < Items[Index].Slot) continue;
-			std::unordered_set<uint32> Slots;
-			for (const auto& Item : Items)
-				if (!Slots.insert(Item.Slot).second) return false;
-			break;
+			const auto It = std::ranges::find_if(Fragment, [&](const auto& B) {
+				return A.SetIndex == B.SetIndex && A.BindingIndex == B.BindingIndex;
+			});
+			if (It == Fragment.end()) continue;
+			if (A.Type != It->Type || A.ArraySize != It->ArraySize) return false;
+			if (A.ResourceShape != EShaderResourceShape::Unknown && It->ResourceShape != EShaderResourceShape::Unknown
+				&& A.ResourceShape != It->ResourceShape) return false;
+			if (A.ConstantBufferSize && It->ConstantBufferSize
+				&& (A.ConstantBufferSize != It->ConstantBufferSize || A.ConstantMembers != It->ConstantMembers)) return false;
 		}
 		return true;
 	}
@@ -558,30 +526,6 @@ namespace Durin
 			|| Initializer.BoundShaders.VertexShader->GetCodeFormat()
 				!= Initializer.BoundShaders.VertexShader->GetTarget().OutputFormat)
 			return std::unexpected(ERHIGraphicsPipelineError::ShaderTargetMismatch);
-		for (const FBindingLayout& Set : Initializer.PipelineLayout.BindingLayouts)
-		{
-			if (!HasUniqueBindingSlots(Set))
-				return std::unexpected(ERHIGraphicsPipelineError::InvalidReflectedLayout);
-			for (const FBindingLayoutItem& Binding : Set.BindingLayouts)
-			{
-				const auto KnownStages = EShaderStageFlags::Vertex | EShaderStageFlags::Fragment;
-				if (Binding.StageFlags == EShaderStageFlags::None
-					|| (static_cast<uint32>(Binding.StageFlags)
-						& ~static_cast<uint32>(KnownStages)) != 0
-					|| !IsValidBindingType(Binding.Type)
-					|| Binding.ArraySize == 0)
-					return std::unexpected(ERHIGraphicsPipelineError::InvalidReflectedLayout);
-			}
-		}
-		for (const FPushConstantRange& Range : Initializer.PipelineLayout.PushConstantRanges)
-		{
-			const auto KnownStages = EShaderStageFlags::Vertex | EShaderStageFlags::Fragment;
-			if (Range.StageFlags == EShaderStageFlags::None || Range.Size == 0
-				|| (Range.Offset % 4) != 0 || (Range.Size % 4) != 0
-				|| (static_cast<uint32>(Range.StageFlags)
-					& ~static_cast<uint32>(KnownStages)) != 0)
-				return std::unexpected(ERHIGraphicsPipelineError::InvalidPushConstants);
-		}
 
 		if (!Initializer.RenderTargetLayout.IsValid())
 			return std::unexpected(ERHIGraphicsPipelineError::InvalidRenderTargets);
@@ -685,28 +629,6 @@ namespace Durin
 			}
 			HashValue(Builder, Value.size());
 		}
-		auto HashPipelineLayout(FXxHash64Builder& Builder, const FPipelineLayoutDesc& Value) -> void
-		{
-			HashValue(Builder, Value.BindingLayouts.size());
-			for (const FBindingLayout& Set : Value.BindingLayouts)
-			{
-				HashValue(Builder, Set.BindingLayouts.size());
-				for (const FBindingLayoutItem& Binding : Set.BindingLayouts)
-				{
-					HashValue(Builder, Binding.StageFlags);
-					HashValue(Builder, Binding.Slot);
-					HashValue(Builder, Binding.Type);
-					HashValue(Builder, Binding.ArraySize);
-				}
-			}
-			HashValue(Builder, Value.PushConstantRanges.size());
-			for (const FPushConstantRange& Range : Value.PushConstantRanges)
-			{
-				HashValue(Builder, Range.StageFlags);
-				HashValue(Builder, Range.Offset);
-				HashValue(Builder, Range.Size);
-			}
-		}
 		auto HashColorBlendStates(FXxHash64Builder& Builder,
 			const std::vector<FRHIColorBlendState>& Value) -> void
 		{
@@ -723,31 +645,6 @@ namespace Durin
 			}
 		}
 
-		auto SharePipelineLayout(const FPipelineLayoutDesc& Input) -> std::shared_ptr<const FPipelineLayoutDesc>
-		{
-			const auto RangeLess = [](const auto& A, const auto& B) {
-				return std::tie(A.Offset, A.Size, A.StageFlags) < std::tie(B.Offset, B.Size, B.StageFlags);
-			};
-			std::optional<FPipelineLayoutDesc> Sorted;
-			if (!std::ranges::is_sorted(Input.PushConstantRanges, RangeLess)
-				|| std::ranges::any_of(Input.BindingLayouts, [](const FBindingLayout& Set) {
-					return !std::ranges::is_sorted(Set.BindingLayouts, {}, &FBindingLayoutItem::Slot);
-				}))
-			{
-				Sorted.emplace(Input);
-				for (auto& Set : Sorted->BindingLayouts)
-					std::ranges::sort(Set.BindingLayouts, {}, &FBindingLayoutItem::Slot);
-				std::ranges::sort(Sorted->PushConstantRanges, RangeLess);
-			}
-			const auto& Value = Sorted ? *Sorted : Input;
-			uint64 Bytes = Value.BindingLayouts.size() * sizeof(FBindingLayout)
-				+ Value.PushConstantRanges.size() * sizeof(FPushConstantRange);
-			for (const auto& Set : Value.BindingLayouts)
-				Bytes += Set.BindingLayouts.size() * sizeof(FBindingLayoutItem);
-			FXxHash64Builder Builder;
-			HashPipelineLayout(Builder, Value);
-			return SharePipelineDescription(Value, Bytes, Builder.Finalize().HashValue);
-		}
 	}
 
 	auto FVertexDeclarationElementListHasher::operator()(const FVertexDeclarationElementList& Elements) const -> size_t
@@ -794,8 +691,8 @@ namespace Durin
 	{
 		try
 		{
-			if (auto Validation = ValidateGraphicsPipelineInitializer(Initializer, Capabilities); !Validation)
-				return std::unexpected(Validation.error());
+			auto Valid = ValidateGraphicsPipelineInitializer(Initializer, Capabilities);
+			if (!Valid) return std::unexpected(Valid.error());
 			const auto CanonicalizeNumericFloat = [](float Value) {
 				// Accepted key floats use numeric equality. Collapse both signed-zero
 				// representations so their byte-wise hash has the same identity.
@@ -823,7 +720,6 @@ namespace Durin
 			HashVertexElements(VertexHash, VertexElements);
 			const auto VertexBytes = VertexElements.size() * sizeof(FRHIVertexElementIdentity);
 			Key.VertexElements = SharePipelineDescription(VertexElements, VertexBytes, VertexHash.Finalize().HashValue);
-			Key.PipelineLayout = SharePipelineLayout(Initializer.PipelineLayout);
 			Key.RasterizerState = Initializer.RasterizerState->GetInitializer();
 			// Depth-bias values are dynamic draw state. Only whether the pipeline
 			// enables depth bias remains structural pipeline identity.
@@ -891,7 +787,6 @@ namespace Durin
 		HashValue(Builder, Key.RenderTargets.DepthStencilFormat);
 		HashValue(Builder, Key.RenderTargets.bReadOnlyDepth);
 		if (Key.VertexElements) HashVertexElements(Builder, *Key.VertexElements);
-		if (Key.PipelineLayout) HashPipelineLayout(Builder, *Key.PipelineLayout);
 		HashValue(Builder, Key.RasterizerState.PolygonMode);
 		HashValue(Builder, Key.RasterizerState.CullMode);
 		HashValue(Builder, Key.RasterizerState.FrontFace);
@@ -934,36 +829,6 @@ namespace Durin
 		if (Initializer.ComputeShader->GetCodeFormat()
 			!= Initializer.ComputeShader->GetTarget().OutputFormat)
 			return std::unexpected(ERHIComputePipelineError::ShaderTargetMismatch);
-		for (const FBindingLayout& Set : Initializer.PipelineLayout.BindingLayouts)
-		{
-			if (!HasUniqueBindingSlots(Set))
-				return std::unexpected(ERHIComputePipelineError::InvalidReflectedLayout);
-			for (const FBindingLayoutItem& Binding : Set.BindingLayouts)
-			{
-				if (Binding.StageFlags != EShaderStageFlags::Compute
-					|| !IsValidBindingType(Binding.Type)
-					|| Binding.ArraySize == 0)
-					return std::unexpected(ERHIComputePipelineError::InvalidReflectedLayout);
-			}
-		}
-		for (size_t Index = 0;
-			Index < Initializer.PipelineLayout.PushConstantRanges.size(); ++Index)
-		{
-			const FPushConstantRange& Range =
-				Initializer.PipelineLayout.PushConstantRanges[Index];
-			if (Range.StageFlags != EShaderStageFlags::Compute || Range.Size == 0
-				|| (Range.Offset % 4) != 0 || (Range.Size % 4) != 0)
-				return std::unexpected(ERHIComputePipelineError::InvalidPushConstants);
-			for (size_t OtherIndex = Index + 1;
-				OtherIndex < Initializer.PipelineLayout.PushConstantRanges.size();
-				++OtherIndex)
-			{
-				const FPushConstantRange& Other =
-					Initializer.PipelineLayout.PushConstantRanges[OtherIndex];
-				if (RangesOverlap(Range.Offset, Range.Size, Other.Offset, Other.Size))
-					return std::unexpected(ERHIComputePipelineError::OverlappingPushConstants);
-			}
-		}
 		if (Capabilities && std::ranges::any_of(
 			Capabilities->MaxComputeWorkGroupCount,
 			[](uint32 Limit) { return Limit == 0; }))
@@ -983,8 +848,8 @@ namespace Durin
 	{
 		try
 		{
-			if (auto Validation = ValidateComputePipelineInitializer(Initializer, Capabilities); !Validation)
-				return std::unexpected(Validation.error());
+			auto Valid = ValidateComputePipelineInitializer(Initializer, Capabilities);
+			if (!Valid) return std::unexpected(Valid.error());
 
 			FComputePipelineStateKey Key;
 			Key.Target = Initializer.ComputeShader->GetTarget();
@@ -993,7 +858,6 @@ namespace Durin
 			Key.ComputeThreadGroupSize = Initializer.ComputeShader->GetComputeThreadGroupSize();
 			Key.ShaderIdentity = Initializer.ComputeShader->GetShaderIdentity();
 			Key.EntryPoint = Initializer.ComputeShader->GetEntryPoint();
-			Key.PipelineLayout = SharePipelineLayout(Initializer.PipelineLayout);
 			return Key;
 		}
 		catch (const std::bad_alloc&)
@@ -1012,7 +876,6 @@ namespace Durin
 		for (uint32 Axis : Key.ComputeThreadGroupSize) HashValue(Builder, Axis);
 		HashValue(Builder, Key.ShaderIdentity);
 		HashEntryPoint(Builder, Key.EntryPoint);
-		if (Key.PipelineLayout) HashPipelineLayout(Builder, *Key.PipelineLayout);
 		return static_cast<size_t>(Builder.Finalize().HashValue);
 	}
 

@@ -74,33 +74,35 @@ namespace Durin::VulkanRHI
 		Parameter.Resource = View.GetReference();
 	}
 
-	void FVulkanDescriptorSetWriter::Initialize(const FPipelineLayoutDesc& Layout)
+	void FVulkanDescriptorSetWriter::Initialize(const FVulkanDescriptorSetsLayoutInfo& Layout)
 	{
-		const char* Mode = std::getenv("DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION");
-		FullValidation = Mode && std::string_view(Mode) == "on";
 		Resources.clear();
 		Slots.clear();
 		Ranges.clear();
 		Writes.clear();
-		for (const auto& Set : Layout.BindingLayouts)
+		for (const auto& Set : Layout.GetLayouts())
 		{
 			const auto First = Resources.size();
-			for (const auto& Binding : Set.BindingLayouts)
+			for (const auto& Binding : Set.LayoutBindings)
+			{
 				for (uint32 Element = 0; Element < Binding.ArraySize; ++Element)
+				{
 					Resources.push_back({.SetIndex = static_cast<uint32>(Ranges.size()),
 						.BindingIndex = Binding.Slot, .ArrayElement = Element, .Type = Binding.Type});
+					Writes.emplace_back().setDescriptorType(Binding.DescriptorType);
+				}
+			}
 			Ranges.push_back({First, Resources.size() - First});
 		}
 		Missing = Resources.size();
 		Slots.resize(Missing);
-		Writes.resize(Missing);
 		for (size_t Index = 0; Index < Missing; ++Index)
 		{
 			const auto& Resource = Resources[Index];
 			auto& Slot = Slots[Index];
 			auto& Write = Writes[Index];
 			Write.setDstBinding(Resource.BindingIndex).setDstArrayElement(Resource.ArrayElement)
-				.setDescriptorType(ToVulkan_RHIBindingType(Resource.Type)).setDescriptorCount(1);
+				.setDescriptorCount(1);
 			if (IsTexelBufferBinding(Resource.Type)) Write.setPTexelBufferView(&Slot.Texel);
 			else if (Resource.Type == ERHIBindingType::Sampler || Resource.Type == ERHIBindingType::Texture
 				|| Resource.Type == ERHIBindingType::StorageImage) Write.setImageInfo(Slot.Image);
@@ -133,15 +135,10 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	void FVulkanDescriptorSetWriter::Prepare(FVulkanCommandListContext& Context, FVulkanDevice& Device,
-		const FPipelineLayoutDesc& Layout)
+	void FVulkanDescriptorSetWriter::Prepare(FVulkanCommandListContext& Context, FVulkanDevice& Device)
 	{
 		FVulkanDescriptorTimer Timer(FVulkanDescriptorTimings::Prepare);
-		if (Missing || FullValidation)
-		{
-			const auto Result = ValidateShaderBindingCompleteness(Layout, Resources);
-			requiref(Result, "Invalid shader binding snapshot: {}", ToString(Result.error()));
-		}
+		requiref(!Missing, "Missing {} Vulkan shader bindings", Missing);
 		DynamicOffsets.clear();
 		for (size_t Index = 0; Index < Resources.size(); ++Index)
 		{
@@ -178,16 +175,16 @@ namespace Durin::VulkanRHI
 			}
 			const auto [Backing, Range] = ResolveShaderBufferBinding(Resource);
 			auto* Buffer = FVulkanBuffer::Cast(Backing);
-			uint64 Offset = Range.Offset;
-			if (Resource.Type == ERHIBindingType::UniformBufferDynamic)
+			uint64 DescriptorOffset = Range.Offset;
+			if (Writes[Index].descriptorType == vk::DescriptorType::eUniformBufferDynamic)
 			{
 				const auto Alignment = Device.GetGpuProperties().limits.minUniformBufferOffsetAlignment;
 				checkf(!Alignment || Resource.Offset % Alignment == 0, "Dynamic uniform offset is not device-aligned.");
-				Offset += Resource.Offset;
+				DescriptorOffset -= Resource.Offset;
 				DynamicOffsets.push_back(Resource.Offset);
 			}
 			Context.RetainWriteRange(Buffer->GetWriteRange());
-			Context.UseBufferRange(Buffer, Offset, Range.Size);
+			Context.UseBufferRange(Buffer, Range.Offset, Range.Size);
 			if (!Changed && !Buffer->CanRename()) continue;
 			if (IsBufferBinding(Resource.Type))
 			{
@@ -207,7 +204,7 @@ namespace Durin::VulkanRHI
 			{
 				Assign(Slot.Id, Buffer->GetHandleId());
 				Assign(Slot.Buffer, vk::DescriptorBufferInfo(Buffer->GetHandle(),
-					Buffer->GetBackingOffset() + Range.Offset, Range.Size));
+					Buffer->GetBackingOffset() + DescriptorOffset, Range.Size));
 			}
 		}
 	}
@@ -236,7 +233,7 @@ namespace Durin::VulkanRHI
 	{
 		if (CurrentPipelineState != &InPipelineState)
 		{
-			Writer.Initialize(*InPipelineState.GetKey().PipelineLayout);
+			Writer.Initialize(InPipelineState.GetDescriptorSetsLayout().GetInfo());
 			Sets.resize(InPipelineState.GetDescriptorSetsLayout().GetLayoutHandles().size());
 		}
 		CurrentPipelineState = &InPipelineState;
@@ -253,33 +250,13 @@ namespace Durin::VulkanRHI
 		Writer.SetParameters(InResourceParameters);
 	}
 
-	auto FVulkanPendingComputeState::PushConstants(
-		FVulkanCommandListContext& InContext, EShaderStageFlags StageFlags,
-		uint32 Offset, uint32 Size, const void* Data) -> void
-	{
-		check(CurrentPipelineState);
-		checkf(StageFlags == EShaderStageFlags::Compute,
-			"Compute push constants require compute stage visibility.");
-		checkf(Data && Size > 0 && Offset <= std::numeric_limits<uint32>::max() - Size,
-			"Compute push constants require one nonempty valid byte range.");
-		const auto& Ranges = CurrentPipelineState->GetKey()
-			.PipelineLayout->PushConstantRanges;
-		checkf(std::ranges::any_of(Ranges,
-			[&](const FPushConstantRange& Range) {
-				return Range.StageFlags == EShaderStageFlags::Compute
-					&& Offset >= Range.Offset
-					&& Offset + Size <= Range.Offset + Range.Size;
-			}), "Compute push constants are outside the active pipeline layout.");
-		CurrentPipelineState->PushConstants(InContext, StageFlags, Offset, Size, Data);
-	}
-
 	auto FVulkanPendingComputeState::NotifyDeletedPipeline(
 		FVulkanComputePipelineState* PipelineState) -> void
 	{
 		if (CurrentPipelineState == PipelineState)
 		{
 			CurrentPipelineState = nullptr;
-			Writer.Initialize({});
+			Writer = {};
 		}
 	}
 
@@ -287,13 +264,13 @@ namespace Durin::VulkanRHI
 		FVulkanCommandListContext& InContext) -> void
 	{
 		check(CurrentPipelineState);
-		Writer.Prepare(InContext, Device, *CurrentPipelineState->GetKey().PipelineLayout);
+		Writer.Prepare(InContext, Device);
 		const auto& Layout = CurrentPipelineState->GetDescriptorSetsLayout();
 		const auto& Handles = Layout.GetLayoutHandles();
 		if (Handles.empty()) return;
 
 		// Desktop Vulkan writes fresh sets for every dispatch, including indirect dispatches.
-		InContext.AllocateDescriptorSets(Layout.GetInfo().GetUsage(), Handles, Sets);
+		InContext.AllocateDescriptorSets(Layout.GetUsage(), Handles, Sets);
 		Writer.Write(Device, Sets);
 		Device.RecordComputeSets(Sets.size());
 		auto* CmdBuffer = InContext.GetCommandBuffer();
@@ -329,7 +306,7 @@ namespace Durin::VulkanRHI
 		{
 			InvalidateDescriptorSets();
 			const auto [It, Inserted] = PipelineStates.try_emplace(&InPipelineState);
-			if (Inserted) It->second.Initialize(*InPipelineState.GetKey().PipelineLayout);
+			if (Inserted) It->second.Initialize(InPipelineState.GetDescriptorSetsLayout().GetInfo());
 			CurrentWriter = &It->second;
 			CurrentPipelineState = &InPipelineState;
 		}
@@ -386,7 +363,7 @@ namespace Durin::VulkanRHI
 		const auto& Handles = Layout.GetLayoutHandles();
 		if (Handles.empty()) return;
 
-		CurrentWriter->Prepare(InContext, Device, *CurrentPipelineState->GetKey().PipelineLayout);
+		CurrentWriter->Prepare(InContext, Device);
 		const bool Fresh = ResolvedDescriptorSets.empty();
 		if (Fresh) ResolvedDescriptorSets.resize(Handles.size());
 		uint32 Allocated = 0;
@@ -398,7 +375,7 @@ namespace Durin::VulkanRHI
 				continue;
 			}
 			auto Set = std::span(ResolvedDescriptorSets).subspan(Index, 1);
-			InContext.AllocateDescriptorSets(Layout.GetInfo().GetLayouts()[Index].Usage,
+			InContext.AllocateDescriptorSets(Layout.GetSetUsage(Index),
 				std::span(Handles).subspan(Index, 1), Set);
 			CurrentWriter->Write(Device, Set, Index);
 			++Allocated;

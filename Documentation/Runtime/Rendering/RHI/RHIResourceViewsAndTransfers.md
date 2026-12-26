@@ -233,8 +233,8 @@ and capture retirement.
 
 Recording retains each bound buffer, texture, sampler or explicit view through
 replay. Ordinary buffer descriptors use the backing buffer and byte range.
-Dynamic uniform offsets are applied at bind time and excluded from descriptor
-identity. An ordinary texture uses its default shader view. An explicit texture
+When Vulkan selects a dynamic uniform descriptor, it applies the offset at
+bind time and excludes it from descriptor identity. An ordinary texture uses its default shader view. An explicit texture
 view selects its own mip, layer and aspect range. The selected range must be in
 the access state required by the shader binding.
 

@@ -1,3 +1,4 @@
+#include "Shader/Shader.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "RHITransition.h"
@@ -395,8 +396,7 @@ namespace Durin::VulkanRHI
 				const auto BufferViewDesc = FRHIViewDesc::CreateBufferSRV().SetType(FRHIViewDesc::EBufferType::Typed).SetFormat(EPixelFormat::R32_UINT);
 				const auto TextureViewDesc = FRHIViewDesc::CreateTextureSRV();
 				const auto& Shader = Compiled.CompiledShaders[0];
-				auto ShaderDesc = FRHIShaderCreateDesc::Create("IndependentShader", Shader.Frequency, Shader.Code, Shader.CodeHash);
-				ShaderDesc.SetEntryPoint(Shader.BinaryEntryPoint.c_str());
+				auto ShaderDesc = MakeShaderCreateDesc(Shader);
 				const std::array<std::function<TRefCountPtr<FRHIResource>()>, 6> Factories{
 					[&] { return GDynamicRHI->RHICreateShader(ShaderDesc); },
 					[&] { return GDynamicRHI->RHICreateSampler({}); },
@@ -620,8 +620,11 @@ namespace Durin::VulkanRHI
 		const auto TextureViewDesc = FRHIViewDesc::CreateTextureSRV();
 		FShaderResourceViewRHIRef TextureView = RHICmdList.CreateShaderResourceView(Texture, TextureViewDesc);
 		ASSERT_TRUE(TextureView);
+		const std::array<uint8, 64> Pixels{};
+		RHICmdList.UpdateTexture2D(Texture, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 4, 4), 16,
+			std::as_bytes(std::span(Pixels)));
 		RHICmdList.Transition({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1},
-			ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead});
+			ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 		RHICmdList.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 			ERHISubmitFlags::SubmitToGPU);
 
@@ -656,25 +659,9 @@ namespace Durin::VulkanRHI
 		ASSERT_TRUE(CompileOutput) << FormatShaderCompilerErrors(CompileOutput.Errors);
 		ASSERT_EQ(CompileOutput.CompiledShaders.size(), 3u);
 
-		auto MakeCreateDesc = [](const FShaderCode& CompiledShader) {
-			FRHIShaderCreateDesc Desc = FRHIShaderCreateDesc::Create(
-				CompiledShader.DebugName.c_str(), CompiledShader.Frequency,
-				CompiledShader.Code, CompiledShader.CodeHash);
-			Desc.SetEntryPoint(CompiledShader.BinaryEntryPoint.c_str());
-			return Desc;
-		};
-		const FRHIShaderCreateDesc VertexShaderDesc =
-			MakeCreateDesc(CompileOutput.CompiledShaders[0]);
-		const FRHIShaderCreateDesc FragmentShaderDesc =
-			MakeCreateDesc(CompileOutput.CompiledShaders[1]);
-		const FRHIShaderCreateDesc MrtFragmentShaderDesc =
-			MakeCreateDesc(CompileOutput.CompiledShaders[2]);
-		FShaderRHIRef VertexShader =
-			GDynamicRHI->RHICreateShader(VertexShaderDesc);
-		FShaderRHIRef FragmentShader =
-			GDynamicRHI->RHICreateShader(FragmentShaderDesc);
-		FShaderRHIRef MrtFragmentShader =
-			GDynamicRHI->RHICreateShader(MrtFragmentShaderDesc);
+		auto VertexShader = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(CompileOutput.CompiledShaders[0]));
+		auto FragmentShader = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(CompileOutput.CompiledShaders[1]));
+		auto MrtFragmentShader = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(CompileOutput.CompiledShaders[2]));
 		ASSERT_TRUE(VertexShader);
 		ASSERT_TRUE(FragmentShader);
 		ASSERT_TRUE(MrtFragmentShader);
@@ -691,13 +678,6 @@ namespace Durin::VulkanRHI
 		Initializer.BoundShaders.VertexShader = VertexShader;
 		Initializer.BoundShaders.FragmentShader = FragmentShader;
 		Initializer.VertexDeclaration = VertexDeclaration;
-		auto& PipelineBindings =
-			Initializer.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts;
-		PipelineBindings.emplace_back(
-			EShaderStageFlags::Vertex, 0, ERHIBindingType::Texture);
-		PipelineBindings.emplace_back(
-			EShaderStageFlags::Fragment, 1, ERHIBindingType::Sampler, 2);
-
 		const FName PipelineName("RecoverableGraphicsPipeline");
 		const FRHIPipelineCacheStatistics CacheStatsBefore =
 			GDynamicRHI->RHIGetPipelineCacheStatistics();
@@ -841,15 +821,6 @@ namespace Durin::VulkanRHI
 		ASSERT_TRUE(MrtStencilPipeline);
 		StatePipelines.push_back(MrtStencilPipeline);
 
-		FGraphicsPipelineStateInitializer TwoSetInitializer = Initializer;
-		TwoSetInitializer.PipelineLayout.BindingLayouts.emplace_back()
-			.BindingLayouts.emplace_back(
-				EShaderStageFlags::Fragment, 1, ERHIBindingType::Sampler);
-		FGraphicsPipelineStateRHIRef TwoSetPipeline =
-			GDynamicRHI->RHICreateGraphicsPipelineState(
-				"RecoveredDependentDescriptor", TwoSetInitializer);
-		ASSERT_TRUE(TwoSetPipeline);
-
 		FGraphicsPipelineStateInitializer InvalidInitializer = Initializer;
 		{
 			auto StateDesc = InvalidInitializer.RasterizerState->GetInitializer();
@@ -862,9 +833,9 @@ namespace Durin::VulkanRHI
 		EXPECT_GE(CacheStatsAfterCreation.GraphicsPipelines.Hits,
 			CacheStatsBefore.GraphicsPipelines.Hits + 1);
 		EXPECT_EQ(CacheStatsAfterCreation.GraphicsPipelines.NativeCreations,
-			CacheStatsBefore.GraphicsPipelines.NativeCreations + 9);
+			CacheStatsBefore.GraphicsPipelines.NativeCreations + 8);
 		EXPECT_EQ(CacheStatsAfterCreation.GraphicsPipelines.Occupancy,
-			CacheStatsBefore.GraphicsPipelines.Occupancy + 9);
+			CacheStatsBefore.GraphicsPipelines.Occupancy + 8);
 
 		FRHITextureCreateDesc RenderTargetDesc = FRHITextureCreateDesc::Create2D(
 			"RecoverableFramebufferTexture", 8, 8, EPixelFormat::RGBA8_UNORM);
@@ -909,7 +880,7 @@ namespace Durin::VulkanRHI
 					FRHIShaderParameterResource{.Resource = TransientTextureView.GetReference(),
 						.SetIndex = 0, .BindingIndex = 0, .ArrayElement = 0,
 						.Type = ERHIBindingType::Texture}};
-				Context->RHISetShaderParameters(VertexShader, TextureParameters);
+				Context->RHISetShaderParameters(FragmentShader, TextureParameters);
 				TransientTextureView = nullptr;
 				std::array<FRHIShaderParameterResource, 2> SamplerParameters{
 					FRHIShaderParameterResource{.Resource = Sampler.GetReference(),
@@ -978,20 +949,6 @@ namespace Durin::VulkanRHI
 			Context->RHIBeginRenderPass(MrtPassInfo, "MrtStencilDraw");
 			Context->RHISetViewport(0.0f, 0.0f, 0.0f, 8.0f, 8.0f, 1.0f);
 			Context->RHISetGraphicsPipelineState(*MrtStencilPipeline);
-			std::array<FRHIShaderParameterResource, 3> Parameters{
-				FRHIShaderParameterResource{.Resource = TextureView.GetReference(),
-					.SetIndex = 0, .BindingIndex = 0, .ArrayElement = 0,
-					.Type = ERHIBindingType::Texture},
-				FRHIShaderParameterResource{.Resource = Sampler.GetReference(),
-					.SetIndex = 0, .BindingIndex = 1, .ArrayElement = 0,
-					.Type = ERHIBindingType::Sampler},
-				FRHIShaderParameterResource{.Resource = Sampler.GetReference(),
-					.SetIndex = 0, .BindingIndex = 1, .ArrayElement = 1,
-					.Type = ERHIBindingType::Sampler}};
-			Context->RHISetShaderParameters(VertexShader,
-				std::span(Parameters).first(1));
-			Context->RHISetShaderParameters(MrtFragmentShader,
-				std::span(Parameters).subspan(1));
 			Context->RHIDraw({.VertexCount = 3});
 			Context->RHIEndRenderPass();
 		});
@@ -1002,7 +959,6 @@ namespace Durin::VulkanRHI
 		StatePipelines.clear();
 		PositiveZeroPipeline = nullptr;
 		NegativeZeroPipeline = nullptr;
-		TwoSetPipeline = nullptr;
 		ChangedSameNamePipeline = nullptr;
 		SameNamePipeline = nullptr;
 		Pipeline = nullptr;

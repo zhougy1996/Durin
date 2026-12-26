@@ -146,7 +146,6 @@ namespace Durin::VulkanRHI
 			ASSERT_TRUE(Shader);
 			FComputePipelineStateInitializer Initializer;
 			Initializer.ComputeShader = Shader;
-			ASSERT_TRUE(BuildPipelineLayoutFromShaders(Code.CompiledShaders, Initializer.PipelineLayout));
 			auto Pipeline = GDynamicRHI->RHICreateComputePipelineState("QueueQualification", Initializer);
 			ASSERT_TRUE(Pipeline);
 			auto& Commands = FRHICommandListImmediate::Get();

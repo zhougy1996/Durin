@@ -26,7 +26,6 @@ namespace Durin
 		}
 
 		auto GetMetalBindings() const -> std::span<const FMetalShaderBinding> { return Bindings.Bindings; }
-		auto GetMetalPushConstantBufferSlot() const -> uint32 { return Bindings.PushConstantBufferSlot; }
 		auto GetFunction() const -> MTL::Function* { return Function.get(); }
 
 	private:
@@ -39,13 +38,12 @@ namespace Durin
 	{
 	public:
 #if ENABLE_RHI_VALIDATION
-		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Key.PipelineLayout; }
 		bool MatchesValidationShader(const FRHIShader& InShader) const override { return MatchesShader(InShader); }
 #endif
 		FMetalComputePipelineState(FRHIShader* InShader,
 			FComputePipelineStateKey InKey, NS::SharedPtr<MTL::ComputePipelineState> InPipeline,
 			std::shared_ptr<const FMetalBindingPlan> InBindings)
-			: Shader(InShader), Key(std::move(InKey)), Pipeline(std::move(InPipeline)), Bindings(std::move(InBindings)) {}
+			: FRHIComputePipelineState(InShader), Key(std::move(InKey)), Pipeline(std::move(InPipeline)), Bindings(std::move(InBindings)) {}
 
 		~FMetalComputePipelineState() override
 		{
@@ -56,11 +54,8 @@ namespace Durin
 		auto GetPipeline() const -> MTL::ComputePipelineState* { return Pipeline.get(); }
 		auto MatchesShader(const FRHIShader& InShader) const -> bool { return MatchesPipelineShaderIdentity(InShader, Key); }
 		auto GetBindingPlan() const -> const std::shared_ptr<const FMetalBindingPlan>& { return Bindings; }
-		auto GetLayout() const -> const FPipelineLayoutDesc& { return *Key.PipelineLayout; }
-		auto GetShader() const -> FMetalShader* { return static_cast<FMetalShader*>(Shader.GetReference()); }
 
 	private:
-		FShaderRHIRef Shader;
 		FComputePipelineStateKey Key;
 		NS::SharedPtr<MTL::ComputePipelineState> Pipeline;
 		std::shared_ptr<const FMetalBindingPlan> Bindings;
@@ -98,7 +93,6 @@ namespace Durin
 
 		auto GetPipeline() const -> MTL::RenderPipelineState* { return Pipeline.get(); }
 #if ENABLE_RHI_VALIDATION
-		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Key.PipelineLayout; }
 		bool MatchesValidationShader(const FRHIShader& InShader) const override
 		{ return MatchesShader(InShader); }
 		auto GetValidationVertexElements() const -> FVertexDeclarationElementList override { return GetVertexElements(); }
@@ -118,7 +112,6 @@ namespace Durin
 		auto GetPrimitiveType() const -> MTL::PrimitiveType { return PrimitiveType; }
 		auto MatchesShader(const FRHIShader& InShader) const -> bool { return MatchesPipelineShaderIdentity(InShader, Key); }
 		auto GetBindingPlan() const -> const std::shared_ptr<const FMetalBindingPlan>& { return Bindings; }
-		auto GetLayout() const -> const FPipelineLayoutDesc& { return *Key.PipelineLayout; }
 		auto GetDepthStencil() const -> MTL::DepthStencilState*
 			{ return DepthStencil.get(); }
 		auto GetVertexElements() const -> const FVertexDeclarationElementList& { return Declaration->GetElements(); }

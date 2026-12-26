@@ -20,7 +20,6 @@ namespace Durin
 		bool bOptional = false;
 		std::string ShaderType;
 		std::string OwnerName;
-		ERHIBindingType RuntimeType = ERHIBindingType::UniformBuffer;
 		EShaderParameterBindingScope Scope = EShaderParameterBindingScope::Draw;
 		uint32 ProviderIndex = 0;
 		FShaderStaticUniformMember StaticUniform;

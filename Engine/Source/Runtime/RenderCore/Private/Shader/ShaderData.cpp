@@ -161,7 +161,7 @@ namespace Durin
 			std::lock_guard Lock(State.Mutex);
 			bCooked = State.Configuration && State.Configuration->Domain == EShaderDataDomain::Cooked;
 			if (bCooked)
-				if (auto Found = State.StageShaders.find(Desc.ShaderIdentity); Found != State.StageShaders.end())
+				if (auto Found = State.StageShaders.find(Desc.CodeOwner->ShaderIdentity); Found != State.StageShaders.end())
 					return Found->second;
 		}
 
@@ -169,7 +169,7 @@ namespace Durin
 		if (!bCooked || !Shader) return Shader;
 		// Cooked maps share a device shader by its complete published stage identity.
 		std::lock_guard Lock(State.Mutex);
-		return State.StageShaders.try_emplace(Desc.ShaderIdentity, Shader).first->second;
+		return State.StageShaders.try_emplace(Desc.CodeOwner->ShaderIdentity, Shader).first->second;
 	}
 
 	auto LoadCookedMaterialShaderCode(FXxHash128 Hash, std::string& OutError) -> FSharedByteBuffer

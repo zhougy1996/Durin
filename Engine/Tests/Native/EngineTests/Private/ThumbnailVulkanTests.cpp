@@ -1,3 +1,4 @@
+#include "../../TestShaderCode.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "EngineTestEnvironment.h"
 #include "NativeDObjectTestSupport.h"
@@ -436,7 +437,7 @@ TEST_F(FThumbnailVulkanTests, SharedImageTargetReturnsIndependentReadbacksWhileN
 		},
 	});
 	struct FReleaseOnExit { FThreadEvent& Event; ~FReleaseOnExit() { Event.Trigger(); } } Unlock{Release};
-	auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
+	auto Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Compute, {}));
 	FComputePipelineStateInitializer Initializer; Initializer.ComputeShader = Shader;
 	auto Pending = Cache.GetCompute(Initializer, "thumbnail observation");
 	ASSERT_TRUE(Pending);

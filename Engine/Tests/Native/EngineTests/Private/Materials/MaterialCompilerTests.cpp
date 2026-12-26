@@ -260,9 +260,10 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
     ASSERT_TRUE(Accepted);
     const auto* Runtime = TMaterialShaderRef<FM15TestVertexShader>(Accepted).GetShader();
     ASSERT_NE(Runtime, nullptr);
-    const auto Offset = std::ranges::find(Runtime->GetVertexFactoryParameters(), std::string("M15Offset"), &FShaderParameterBinding::Name);
-    ASSERT_NE(Offset, Runtime->GetVertexFactoryParameters().end());
-    EXPECT_FALSE(std::ranges::contains(Runtime->GetVertexFactoryParameters(), std::string("M15Unused"), &FShaderParameterBinding::Name));
+    const auto& Bindings = Runtime->GetReflection().ResourceBindings;
+    const auto Offset = std::ranges::find(Bindings, "M15Offset", &FShaderResourceBinding::Name);
+    ASSERT_NE(Offset, Bindings.end());
+    EXPECT_FALSE(std::ranges::contains(Bindings, "M15Unused", &FShaderResourceBinding::Name));
     auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("VFExtension", 64, 16, EBufferUsageFlags::UniformBuffer));
     EXPECT_FALSE(std::ranges::contains(Runtime->GetParameterBindings(), std::string("M15Offset"), &FShaderParameterBinding::Name));
     FM15Binding Element;

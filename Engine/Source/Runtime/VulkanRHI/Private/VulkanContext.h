@@ -135,7 +135,6 @@ namespace Durin::VulkanRHI
 
 		auto RHIBlockUntilGPUIdle() -> void override;
 
-		auto RHIPushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void override;
 
 		auto RHISetShaderParameters(FRHIShader* InShader, const std::span<const FRHIShaderParameterResource>& InResourceParameters) -> void override;
 
@@ -227,14 +226,6 @@ namespace Durin::VulkanRHI
 		FVulkanDescriptorPoolSetContainer* CurrentDescriptorPoolSetContainer = nullptr;
 		std::unique_ptr<FVulkanPendingGraphicsState> PendingGfxState;
 		std::unique_ptr<FVulkanPendingComputeState> PendingComputeState;
-		struct FPushConstantWord
-		{
-			EShaderStageFlags Stages;
-			uint32 Offset;
-			std::array<std::byte, 4> Data;
-		};
-		std::vector<FPushConstantWord> GraphicsPushConstants;
-		std::vector<FPushConstantWord> ComputePushConstants;
 
 		struct FBoundVertexBuffer
 		{

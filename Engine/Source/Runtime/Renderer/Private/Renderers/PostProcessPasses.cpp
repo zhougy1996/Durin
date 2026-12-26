@@ -37,7 +37,7 @@ namespace Durin
 			SHADER_PARAMETER_TEXTURE_VIEW(SceneColor);
 			SHADER_PARAMETER_TEXTURE_VIEW(Bloom);
 			SHADER_PARAMETER_SAMPLER(SceneColorSampler);
-			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(View);
+			SHADER_PARAMETER_UNIFORM_BUFFER(View);
 		END_SHADER_PARAMETERS();
 	};
 
@@ -76,7 +76,7 @@ namespace Durin
 			RDG_SHADER_TEXTURE_SRV(BloomSource, "Texture2D")
 			RDG_SHADER_TEXTURE_SRV(BloomDetail, "Texture2D")
 			RDG_SHADER_SAMPLER(SceneColorSampler)
-			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(BloomPass)
+			RDG_SHADER_UNIFORM_BUFFER(BloomPass)
 			RENDER_TARGET_BINDING_SLOTS()
 		END_RDG_SHADER_PARAMETER_STRUCT()
 		DURIN_DECLARE_GLOBAL_SHADER(FBloomFragmentShader, FGlobalShader,
@@ -92,7 +92,7 @@ namespace Durin
 	{
 	public:
 		BEGIN_SHADER_PARAMETERS(FSceneRectClearShader)
-			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(RectClear);
+			SHADER_PARAMETER_UNIFORM_BUFFER(RectClear);
 		END_SHADER_PARAMETERS();
 		DURIN_DECLARE_GLOBAL_SHADER(FSceneRectClearShader, FGlobalShader, "/Engine/PostProcess",
 			EShaderFrequency::Fragment, "ClearSceneRect");
@@ -109,8 +109,8 @@ namespace Durin
 				.GetRequiredProperties = MaterialShaderInputs::PostProcess, .Domain = EMaterialDomain::PostProcess,
 				.PassSource = "Material/PostProcessPass"}; }
 			BEGIN_SHADER_PARAMETERS(FPostProcessMaterialShader)
-				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBuffer, true, Draw);
-				MATERIAL_PARAMETER(View, MaterialView, ConstantBuffer<MaterialViewUniform>, UniformBuffer, UniformBuffer, true, Pass);
+				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, true, Draw);
+				MATERIAL_PARAMETER(View, MaterialView, ConstantBuffer<MaterialViewUniform>, UniformBuffer, true, Pass);
 #include "Material/SceneTexturesParameters.inl"
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_MATERIAL_SHADER(FPostProcessMaterialShader, nullptr,
@@ -198,7 +198,7 @@ namespace Durin::PostProcess
 			Fragment = GetGlobalShaderMap().GetShader<FSceneRectClearShader>();
 			if (!Vertex.GetRHIShader(false) || !Fragment.GetRHIShader(false)) return false;
 			Pipeline = RendererPrivate::CreateScreenPassPipeline(Vertex.GetRHIShader(false), Fragment.GetRHIShader(false),
-				FullscreenGeometry.GetVertexDeclaration_RenderThread(), Fragment.GetPipelineLayout(), RenderTargetLayouts::MakeSceneTargets());
+				FullscreenGeometry.GetVertexDeclaration_RenderThread(), RenderTargetLayouts::MakeSceneTargets());
 			Pipeline.DepthStencilState = RHICreateDepthStencilState({.bEnableTest = true, .bEnableWrite = true,
 				.CompareOp = ERHIDepthCompareOp::Always});
 		}
@@ -243,7 +243,7 @@ namespace Durin::PostProcess
 			EPixelFormat::RGBA16_FLOAT, ERHIAccess::ColorAttachmentReadWrite,
 			ERHIRenderTargetLoadAction::Clear);
 		auto Pipeline = RendererPrivate::CreateScreenPassPipeline(Draw.VertexShader.GetRHIShader(false), Fragment,
-			Draw.VertexDeclaration, Shader.GetPipelineLayout(), Targets);
+			Draw.VertexDeclaration, Targets);
 		Draw.Bloom = std::make_shared<FPreparedBloom>(FPreparedBloom{
 			{Draw.VertexShader, std::move(Shader), Draw.VertexDeclaration, std::move(Pipeline)}, Draw.SceneColorSampler});
 	}
@@ -275,10 +275,6 @@ namespace Durin::PostProcess
 		TMaterialShaderRef<FPostProcessMaterialShader> Pixel;
 		if (!Shaders.TryGetShader(EShaderFrequency::Fragment, Pixel)) return {};
 		const auto Vertex = GetGlobalShaderMap().GetShader<FPostProcessVertexShader>();
-		if (!Vertex.GetRHIShader(false)) return {};
-		const auto& VertexLayout = Vertex.GetShader()->GetBindingLayout();
-		const auto PipelineLayout = Pixel.GetShader()->GetBindingLayout().GetGraphicsPipelineLayout(VertexLayout);
-		if (!PipelineLayout) return {};
 		auto MaterialDraw = std::make_shared<FPreparedPostProcessMaterial>();
 		MaterialDraw->ShaderMap = Program;
 		MaterialDraw->Vertex = Vertex.GetRHIShader(false);
@@ -290,7 +286,7 @@ namespace Durin::PostProcess
 		Targets.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(EPixelFormat::RGBA16_FLOAT,
 			ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Clear);
 		MaterialDraw->PipelineInitializer = CreateScreenPassPipeline(MaterialDraw->Vertex, MaterialDraw->Fragment,
-			MaterialDraw->PipelineVertexDeclaration, **PipelineLayout, Targets);
+			MaterialDraw->PipelineVertexDeclaration, Targets);
 		const auto& Cache = Proxy->GetUniformExpressionCache();
 		if (!Cache.IsUpToDate(Program.get())) return {};
 		const auto Uniform = Cache.GetRetainedUniformRange();
@@ -327,7 +323,7 @@ namespace Durin::PostProcess
 		Draw.FXAAFragmentShader = std::move(FXAA);
 		Draw.CopyFragmentShader = std::move(Copy);
 		Draw.PipelineInitializer = RendererPrivate::CreateScreenPassPipeline(Vertex, Fragment, Draw.VertexDeclaration,
-			bEnableFXAA ? Draw.FXAAFragmentShader.GetPipelineLayout() : Draw.CopyFragmentShader.GetPipelineLayout(), Targets);
+			Targets);
 		return true;
 	}
 

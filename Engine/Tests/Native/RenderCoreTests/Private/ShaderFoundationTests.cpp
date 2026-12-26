@@ -1,3 +1,4 @@
+#include "../../TestShaderCode.h"
 #include "Materials/MaterialShaderMap.h"
 #include <gtest/gtest.h>
 #include "NativeTestEnvironmentVariable.h"
@@ -518,9 +519,9 @@ namespace Durin
 			const std::string Source = "#include <metal_stdlib>\nusing namespace metal;\nvoid " + Shader.BinaryEntryPoint + "() {}\n";
 			Shader.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Source)));
 			Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);
-			const auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, ShaderFormat::BuildLogicalBindings(Shader.Reflection), !Shader.Reflection.PushConstantRanges.empty()).value();
+			const auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Reflection.ResourceBindings).value();
 			Shader.PlatformData = ShaderFormat::EncodeMetalMetadata(Shader.Frequency,
-				{Map.Bindings, Map.PushConstantBufferSlot, Map.Identity}).value();
+				{Map.Bindings, Map.Identity}).value();
 		}
 
 		auto ExpectShaderEqual(const FShaderCode& Actual, const FShaderCode& Expected) -> void
@@ -538,13 +539,6 @@ namespace Durin
 			for (size_t Index = 0; Index < Actual.Reflection.ResourceBindings.size(); ++Index)
 			{
 				EXPECT_EQ(Actual.Reflection.ResourceBindings[Index], Expected.Reflection.ResourceBindings[Index]);
-			}
-			ASSERT_EQ(Actual.Reflection.PushConstantRanges.size(), Expected.Reflection.PushConstantRanges.size());
-			for (size_t Index = 0; Index < Actual.Reflection.PushConstantRanges.size(); ++Index)
-			{
-				EXPECT_EQ(Actual.Reflection.PushConstantRanges[Index].StageFlags, Expected.Reflection.PushConstantRanges[Index].StageFlags);
-				EXPECT_EQ(Actual.Reflection.PushConstantRanges[Index].Offset, Expected.Reflection.PushConstantRanges[Index].Offset);
-				EXPECT_EQ(Actual.Reflection.PushConstantRanges[Index].Size, Expected.Reflection.PushConstantRanges[Index].Size);
 			}
 		}
 
@@ -640,20 +634,17 @@ namespace Durin
 		Accepted->CompiledShaders = {
 			{MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "MaterialVertex", 51), std::string(VertexType.GetName())},
 			{MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "MaterialFragment", 52), std::string(FragmentType.GetName())}};
-		// Permutation 8 overlaps this range. Selection must still succeed before pipeline validation.
-		Accepted->CompiledShaders[0].Reflection.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 8});
 		Accepted->CompilationOutput.Entries[0].Mesh = FMaterialMeshPermutation{std::string(VertexFactoryType.GetName())};
 		Accepted->CompiledShaders[0].Variant.VertexFactoryType = VertexFactoryType.GetName();
 		Accepted->CompilationOutput.Entries[0].Shader.PermutationId = 3;
 		Accepted->CompiledShaders[0].Variant.PermutationId = 3;
 		Accepted->CompilationOutput.Entries[1].Shader.PermutationId = 7;
 		Accepted->CompiledShaders[1].Variant.PermutationId = 7;
-		// Publish both permutations together. Their reflection distinguishes the selected code.
+		// Publish both permutations together.
 		auto Alternate = Accepted->CompilationOutput.Entries[1];
 		Alternate.Shader.PermutationId = 8;
 		Accepted->CompilationOutput.Entries.push_back(Alternate);
 		auto Code = MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "AlternateFragment", 53);
-		Code.Reflection.PushConstantRanges.push_back({EShaderStageFlags::Fragment, 0, 4});
 		Accepted->CompiledShaders.push_back({std::move(Code), std::string(FragmentType.GetName())});
 		Accepted->CompiledShaders.back().Variant.PermutationId = 8;
 		ASSERT_TRUE(Accepted->FinalizeContent());
@@ -705,16 +696,6 @@ namespace Durin
 		Accepted.reset();
 		ASSERT_TRUE(Fragment);
 		ASSERT_TRUE(Other);
-		EXPECT_TRUE(Fragment.GetReflection().PushConstantRanges.empty());
-		ASSERT_EQ(Other.GetReflection().PushConstantRanges.size(), 1u);
-		EXPECT_EQ(Other.GetReflection().PushConstantRanges.front().Size, 4u);
-		const auto& VertexLayout = Vertex.GetShader()->GetBindingLayout();
-		const auto& FragmentLayout = Fragment.GetShader()->GetBindingLayout();
-		const auto First = FragmentLayout.GetGraphicsPipelineLayout(VertexLayout);
-		ASSERT_TRUE(First);
-		ASSERT_EQ((*First)->PushConstantRanges.size(), 1u);
-		EXPECT_FALSE(Other.GetShader()->GetBindingLayout().GetGraphicsPipelineLayout(VertexLayout));
-		EXPECT_EQ(FragmentLayout.GetGraphicsPipelineLayout(VertexLayout), First);
 		EXPECT_EQ(Fragment.GetShader()->GetType(), &FragmentType);
 	}
 
@@ -867,8 +848,6 @@ namespace Durin
 		EXPECT_EQ(ShaderMapA.GetCacheKey(), ShaderMapB.GetCacheKey());
 		EXPECT_EQ(ShaderMapA.GetCode(), ShaderMapB.GetCode());
 		EXPECT_EQ(ShaderMapA.GetResource(), ShaderMapB.GetResource());
-		ASSERT_EQ(ShaderMapA.GetMergedPipelineLayout().BindingLayouts.size(), ShaderMapB.GetMergedPipelineLayout().BindingLayouts.size());
-		ASSERT_EQ(ShaderMapA.GetMergedPipelineLayout().PushConstantRanges.size(), ShaderMapB.GetMergedPipelineLayout().PushConstantRanges.size());
 	}
 
 	TEST_F(FShaderFoundationTests, ShaderMapResourceCacheReleasesExpiredEntries)
@@ -987,17 +966,11 @@ namespace Durin
 	{
 		auto CompiledShader = MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "UnitFragmentShader", 7);
 		CompiledShader.Reflection.ResourceBindings.push_back({"Texture", EShaderStageFlags::Fragment, 0, 2, ERHIBindingType::Texture, 1});
-		CompiledShader.Reflection.PushConstantRanges.push_back({EShaderStageFlags::Fragment, 0, 4});
 		MakeMetalFixtureArtifact(CompiledShader);
 		const FRHIShaderCreateDesc CreateDesc = MakeShaderCreateDesc(CompiledShader);
 
-		EXPECT_EQ(CreateDesc.Frequency, EShaderFrequency::Fragment);
-		EXPECT_EQ(CreateDesc.Hash, CompiledShader.CodeHash);
-		EXPECT_EQ(CreateDesc.Target, MetalShaderTarget);
-		EXPECT_EQ(CreateDesc.CodeFormat, EShaderCodeFormat::Msl20Source);
 		const auto Map = ShaderFormat::DecodeMetalMetadata(CompiledShader.Frequency, CompiledShader.PlatformData.GetBytes());
 		ASSERT_TRUE(Map);
-		EXPECT_EQ(CreateDesc.ShaderIdentity, CreateDesc.CodeOwner->ShaderIdentity);
 		EXPECT_TRUE(std::ranges::equal(CreateDesc.CodeOwner->PlatformData, CompiledShader.PlatformData));
 		ASSERT_TRUE(CreateDesc.CodeOwner);
 		const auto Retained = CreateDesc.CodeOwner;
@@ -1006,13 +979,10 @@ namespace Durin
 		const auto RenamedArtifact = ShareShaderCode(RenamedInterface);
 		ASSERT_TRUE(RenamedArtifact);
 		EXPECT_NE(Retained->ShaderIdentity, RenamedArtifact->ShaderIdentity);
-		EXPECT_STREQ(CreateDesc.EntryPoint, "main");
-		EXPECT_STREQ(CreateDesc.DebugName, "UnitFragmentShader");
-		ASSERT_EQ(CreateDesc.Code.size(), CompiledShader.Code.size());
-		EXPECT_EQ(std::memcmp(CreateDesc.Code.data(), CompiledShader.Code.data(), CreateDesc.Code.size_bytes()), 0);
+		EXPECT_TRUE(Retained->Code.SharesStorageWith(CompiledShader.Code));
 		CompiledShader = {};
-		EXPECT_STREQ(CreateDesc.EntryPoint, "main");
-		EXPECT_STREQ(CreateDesc.DebugName, "UnitFragmentShader");
+		EXPECT_EQ(Retained->BinaryEntryPoint, "main");
+		EXPECT_EQ(Retained->DebugName, "UnitFragmentShader");
 		EXPECT_FALSE(Retained->PlatformData.IsEmpty());
 	}
 
@@ -1035,10 +1005,8 @@ namespace Durin
 		EXPECT_EQ(&Resource.GetCompiledShader(Index), Owner.get());
 		EXPECT_EQ(First.CodeOwner, Owner);
 		EXPECT_EQ(Second.CodeOwner, Owner);
+		EXPECT_EQ(Owner->ShaderIdentity, Identity);
 		EXPECT_TRUE(Owner->Code.SharesStorageWith(Source.Code));
-		EXPECT_EQ(First.Code.data(), Source.Code.data());
-		EXPECT_EQ(First.EntryPoint, Second.EntryPoint);
-		EXPECT_EQ(First.ShaderIdentity, Identity);
 		Source.Reflection.ResourceBindings.front().Name = "ChangedAfterPublication";
 		Source.Code = {};
 		EXPECT_EQ(Owner->Reflection.ResourceBindings.front().Name, "Texture");
@@ -1073,110 +1041,6 @@ namespace Durin
 		ASSERT_TRUE((Error = MetalMap.Initialize(Types, MetalOutput, MetalOptions)))
 			<< std::string(Error.error());
 		EXPECT_NE(VulkanMap.GetCacheKey(), MetalMap.GetCacheKey());
-	}
-
-	TEST_F(FShaderFoundationTests, BuildPipelineLayoutFromShadersMergesBindingsAndPushConstants)
-	{
-		FShaderReflectionData VertexReflection;
-		VertexReflection.ResourceBindings.push_back({
-			.Name = "SceneUniform",
-			.StageFlags = EShaderStageFlags::Vertex,
-			.SetIndex = 0,
-			.BindingIndex = 0,
-			.Type = ERHIBindingType::UniformBuffer,
-			.ArraySize = 1
-		});
-		VertexReflection.PushConstantRanges.push_back({
-			.StageFlags = EShaderStageFlags::Vertex,
-			.Offset = 0,
-			.Size = 16
-		});
-
-		FShaderReflectionData FragmentReflection;
-		FragmentReflection.ResourceBindings.push_back({
-			.Name = "SceneUniform",
-			.StageFlags = EShaderStageFlags::Fragment,
-			.SetIndex = 0,
-			.BindingIndex = 0,
-			.Type = ERHIBindingType::UniformBuffer,
-			.ArraySize = 1
-		});
-		FragmentReflection.ResourceBindings.push_back({
-			.Name = "FontTexture",
-			.StageFlags = EShaderStageFlags::Fragment,
-			.SetIndex = 0,
-			.BindingIndex = 1,
-			.Type = ERHIBindingType::Texture,
-			.ArraySize = 1
-		});
-		FragmentReflection.ResourceBindings.push_back({
-			.Name = "FontSampler",
-			.StageFlags = EShaderStageFlags::Fragment,
-			.SetIndex = 0,
-			.BindingIndex = 2,
-			.Type = ERHIBindingType::Sampler,
-			.ArraySize = 1
-		});
-
-		std::vector<FShaderCode> CompiledShaders = {
-			MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "UnitVertexShader", 3, VertexReflection),
-			MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "UnitFragmentShader", 4, FragmentReflection)
-		};
-
-		FPipelineLayoutDesc PipelineLayout;
-		FShaderOperationResult ErrorMessage;
-		ASSERT_TRUE((ErrorMessage = BuildPipelineLayoutFromShaders(CompiledShaders, PipelineLayout))) << std::string(ErrorMessage.error());
-		ASSERT_EQ(PipelineLayout.BindingLayouts.size(), 1u);
-		ASSERT_EQ(PipelineLayout.BindingLayouts[0].BindingLayouts.size(), 3u);
-
-		EXPECT_EQ(PipelineLayout.BindingLayouts[0].BindingLayouts[0].Slot, 0u);
-		EXPECT_EQ(PipelineLayout.BindingLayouts[0].BindingLayouts[0].Type, ERHIBindingType::UniformBuffer);
-		EXPECT_EQ(PipelineLayout.BindingLayouts[0].BindingLayouts[0].StageFlags, EShaderStageFlags::Vertex | EShaderStageFlags::Fragment);
-
-		EXPECT_EQ(PipelineLayout.BindingLayouts[0].BindingLayouts[1].Slot, 1u);
-		EXPECT_EQ(PipelineLayout.BindingLayouts[0].BindingLayouts[1].Type, ERHIBindingType::Texture);
-		EXPECT_EQ(PipelineLayout.BindingLayouts[0].BindingLayouts[1].StageFlags, EShaderStageFlags::Fragment);
-
-		EXPECT_EQ(PipelineLayout.BindingLayouts[0].BindingLayouts[2].Slot, 2u);
-		EXPECT_EQ(PipelineLayout.BindingLayouts[0].BindingLayouts[2].Type, ERHIBindingType::Sampler);
-		EXPECT_EQ(PipelineLayout.BindingLayouts[0].BindingLayouts[2].StageFlags, EShaderStageFlags::Fragment);
-
-		ASSERT_EQ(PipelineLayout.PushConstantRanges.size(), 1u);
-		EXPECT_EQ(PipelineLayout.PushConstantRanges[0].Offset, 0u);
-		EXPECT_EQ(PipelineLayout.PushConstantRanges[0].Size, 16u);
-		EXPECT_EQ(PipelineLayout.PushConstantRanges[0].StageFlags, EShaderStageFlags::Vertex);
-	}
-
-	TEST_F(FShaderFoundationTests, BuildPipelineLayoutFromShadersRejectsConflictingBindings)
-	{
-		FShaderReflectionData VertexReflection;
-		VertexReflection.ResourceBindings.push_back({
-			.Name = "ResourceA",
-			.StageFlags = EShaderStageFlags::Vertex,
-			.SetIndex = 0,
-			.BindingIndex = 0,
-			.Type = ERHIBindingType::UniformBuffer,
-			.ArraySize = 1
-		});
-
-		FShaderReflectionData FragmentReflection;
-		FragmentReflection.ResourceBindings.push_back({
-			.Name = "ResourceA",
-			.StageFlags = EShaderStageFlags::Fragment,
-			.SetIndex = 0,
-			.BindingIndex = 0,
-			.Type = ERHIBindingType::Texture,
-			.ArraySize = 1
-		});
-
-		std::vector<FShaderCode> CompiledShaders = {
-			MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "UnitVertexShader", 8, VertexReflection),
-			MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "UnitFragmentShader", 9, FragmentReflection)
-		};
-
-		FPipelineLayoutDesc PipelineLayout;
-		FShaderOperationResult ErrorMessage;
-		EXPECT_FALSE((ErrorMessage = BuildPipelineLayoutFromShaders(CompiledShaders, PipelineLayout)));
 	}
 
 	TEST_F(FShaderFoundationTests, BuildShaderParameterBindingsResolvesReflectionSlots)
@@ -1297,37 +1161,6 @@ namespace Durin
 		EXPECT_EQ(Bindings[1].BindingIndex, 3u);
 	}
 
-	TEST_F(FShaderFoundationTests, BuildShaderParameterBindingsAllowsDynamicUniformMetadataForConstantBufferReflection)
-	{
-		struct FParameters
-		{
-			FRHIUniformBufferRange SceneUniform;
-		};
-
-		const std::array Metadata = {
-			MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBufferDynamic, decltype(FParameters::SceneUniform)>("SceneUniform", static_cast<uint32>(offsetof(FParameters, SceneUniform)))
-		};
-
-		FShaderReflectionData Reflection;
-		Reflection.ResourceBindings.push_back({
-			.Name = "SceneUniform",
-			.StageFlags = EShaderStageFlags::Vertex,
-			.SetIndex = 1,
-			.BindingIndex = 2,
-			.Type = ERHIBindingType::UniformBuffer,
-			.ArraySize = 1
-		});
-
-		std::vector<FShaderParameterBinding> Bindings;
-		FShaderOperationResult ErrorMessage;
-		const FShaderParametersMetadata ParametersMetadata = MakeTestParametersMetadata<FParameters>(Metadata);
-		ASSERT_TRUE((ErrorMessage = BuildShaderParameterBindings(&ParametersMetadata, Reflection, Bindings))) << std::string(ErrorMessage.error());
-		ASSERT_EQ(Bindings.size(), 1u);
-		EXPECT_EQ(Bindings[0].Type, ERHIBindingType::UniformBufferDynamic);
-		EXPECT_EQ(Bindings[0].SetIndex, 1u);
-		EXPECT_EQ(Bindings[0].BindingIndex, 2u);
-		EXPECT_EQ(Bindings[0].Offset, offsetof(FParameters, SceneUniform));
-	}
 
 	TEST_F(FShaderFoundationTests, PreparedBufferRangesRetainTheirResourcesAndOffsets)
 	{
@@ -1337,7 +1170,7 @@ namespace Durin
 			std::array<FRHIShaderResourceView*, 2> Storage;
 		};
 		const std::array Metadata{
-			MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBufferDynamic, decltype(FParameters::Uniform)>(
+			MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBuffer, decltype(FParameters::Uniform)>(
 				"Uniform", static_cast<uint32>(offsetof(FParameters, Uniform))),
 			MakeShaderParameterMemberMetadata<ERHIBindingType::BufferSRV, decltype(FParameters::Storage)>(
 				"Storage", static_cast<uint32>(offsetof(FParameters, Storage)))};
@@ -1359,7 +1192,7 @@ namespace Durin
 		auto First = MakeRefCount<FRHIShaderResourceView>(Storage, FRHIViewDesc::CreateBufferSRV().SetNumElements(4));
 		auto Second = MakeRefCount<FRHIShaderResourceView>(Storage, FRHIViewDesc::CreateBufferSRV().SetOffsetInBytes(16).SetNumElements(4));
 		FParameters Parameters{{Uniform.GetReference(), 16, 16}, {First.GetReference(), Second.GetReference()}};
-		const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
+		const auto Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Vertex, FXxHash128{}));
 		const auto Batch = PrepareShaderParametersImpl(Shader, ParametersMetadata, Bindings, &Parameters);
 		ASSERT_TRUE(Batch);
 		Parameters = {};
@@ -1385,11 +1218,11 @@ namespace Durin
 		EXPECT_FALSE(PrepareShaderParametersImpl(Shader, ParametersMetadata, Bindings, &Parameters));
 	}
 
-	TEST_F(FShaderFoundationTests, PreparedTypedParametersSnapshotDynamicUniformArrays)
+	TEST_F(FShaderFoundationTests, PreparedTypedParametersSnapshotUniformArrays)
 	{
 		struct FParameters { std::array<FRHIUniformBufferRange, 2> Transforms; };
 		const std::array Metadata = {
-			MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBufferDynamic, decltype(FParameters::Transforms)>(
+			MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBuffer, decltype(FParameters::Transforms)>(
 				"Transforms", static_cast<uint32>(offsetof(FParameters, Transforms)))};
 		const auto ParametersMetadata = MakeTestParametersMetadata<FParameters>(Metadata);
 		FShaderReflectionData Reflection;
@@ -1400,7 +1233,7 @@ namespace Durin
 		ASSERT_TRUE(BuildShaderParameterBindings(&ParametersMetadata, Reflection, Bindings));
 		const auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"PreparedTransforms", 128, 16, EBufferUsageFlags::UniformBuffer));
-		const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
+		const auto Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Vertex, FXxHash128{}));
 		FParameters Parameters{{FRHIUniformBufferRange{Buffer.GetReference(), 16, 32},
 			FRHIUniformBufferRange{Buffer.GetReference(), 64, 32}}};
 		const auto Batch = PrepareShaderParametersImpl(Shader.GetReference(), ParametersMetadata, Bindings, &Parameters);
@@ -1420,54 +1253,6 @@ namespace Durin
 		EXPECT_FALSE(PrepareShaderParametersImpl(Shader.GetReference(), ParametersMetadata, Bindings, &Parameters));
 	}
 
-	TEST_F(FShaderFoundationTests, ShaderMapInitializeUsesDynamicUniformMetadataInPipelineLayout)
-	{
-		struct FNested { FRHIUniformBufferRange SceneUniform; };
-		struct FParameters { FNested Pass; };
-
-		const std::array Metadata = {
-			MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBufferDynamic, decltype(FNested::SceneUniform)>("SceneUniform", static_cast<uint32>(offsetof(FNested, SceneUniform)))
-		};
-		const auto Nested = MakeTestParametersMetadata<FNested>(Metadata);
-		const std::array RootMembers{FShaderParameterMemberMetadata{.Name = "Pass", .Offset = offsetof(FParameters, Pass),
-			.Size = sizeof(FNested), .Kind = EShaderParameterMemberKind::Struct, .StructMetadata = &Nested}};
-		const auto ParametersMetadata = MakeTestParametersMetadata<FParameters>(RootMembers);
-		FShaderType VertexShaderType(
-			"UnitDynamicUniformVertexShader",
-			"/Unit/TestShader",
-			EShaderFrequency::Vertex,
-			"vertexMain",
-			{},
-			nullptr,
-			nullptr,
-			nullptr,
-			&ParametersMetadata
-		);
-		std::array<const FShaderType*, 1> ShaderTypes = {&VertexShaderType};
-
-		FShaderReflectionData Reflection;
-		Reflection.ResourceBindings.push_back({
-			.Name = "Pass_SceneUniform",
-			.StageFlags = EShaderStageFlags::Vertex,
-			.SetIndex = 0,
-			.BindingIndex = 0,
-			.Type = ERHIBindingType::UniformBuffer,
-			.ArraySize = 1
-		});
-
-		FShaderCompilerOutput Output;
-		Output.Status = EShaderBuildStatus::Ok;
-		Output.CompiledShaders = {
-			MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "UnitDynamicUniformVertexShader", 14, Reflection)
-		};
-
-		FShaderMapBase ShaderMap;
-		FShaderOperationResult ErrorMessage;
-		ASSERT_TRUE((ErrorMessage = ShaderMap.Initialize(ShaderTypes, Output))) << std::string(ErrorMessage.error());
-		ASSERT_EQ(ShaderMap.GetMergedPipelineLayout().BindingLayouts.size(), 1u);
-		ASSERT_EQ(ShaderMap.GetMergedPipelineLayout().BindingLayouts[0].BindingLayouts.size(), 1u);
-		EXPECT_EQ(ShaderMap.GetMergedPipelineLayout().BindingLayouts[0].BindingLayouts[0].Type, ERHIBindingType::UniformBufferDynamic);
-	}
 
 	TEST_F(FShaderFoundationTests, BuildShaderParameterBindingsRejectsMissingReflectionBinding)
 	{
@@ -1497,7 +1282,7 @@ namespace Durin
 		};
 
 		const std::array Metadata = {
-			MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBufferDynamic,
+			MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBuffer,
 				decltype(FParameters::Material)>("Material",
 				static_cast<uint32>(offsetof(FParameters, Material))),
 			MakeShaderParameterMemberMetadata<ERHIBindingType::Texture,
@@ -2253,7 +2038,7 @@ namespace Durin
 			ASSERT_TRUE(Original);
 			const auto Fragment = Map.GetShader<FGlobalFixtureFragmentShader>();
 			ASSERT_TRUE(Fragment);
-			EXPECT_FALSE(Fragment.GetPipelineLayout().BindingLayouts.empty());
+			const auto* OriginalReflection = &Fragment.GetShader()->GetReflection();
 			Backend.Stub->DeferMounted = true;
 			CompileGlobalShaderMap();
 			Map.ProcessCompilationResults_RenderThread();
@@ -2289,7 +2074,7 @@ namespace Durin
 			Map.Shutdown_RenderThread();
 			EXPECT_FALSE(Map.HasShader(Type));
 			EXPECT_FALSE(Map.GetShader<FGlobalFixtureFragmentShader>());
-			EXPECT_FALSE(Fragment.GetPipelineLayout().BindingLayouts.empty());
+			EXPECT_EQ(&Fragment.GetShader()->GetReflection(), OriginalReflection);
 		};
 		std::unique_ptr<FRunnableThread> Thread(FRunnableThread::Create(&Invocation, "GlobalShaderReload", 0,
 			EThreadPriority::Normal, EThreadRole::RenderingThread));
@@ -2477,67 +2262,6 @@ namespace Durin
 		EXPECT_TRUE(MetaPath.starts_with(FPaths::DerivedDataCacheDir() + "Shaders/SPIR-V/"));
 		EXPECT_EQ(MetaPath.find("ShaderCache"), std::string::npos);
 		EXPECT_NE(std::filesystem::path(MetaPath).parent_path().parent_path(), std::filesystem::path(OtherMetaPath).parent_path().parent_path());
-	}
-
-
-	TEST_F(FShaderFoundationTests, PipelineLayoutsUseEffectiveBindingsAndRetainNoVertexOwner)
-	{
-		auto Raw = std::make_shared<FShaderReflectionData>();
-		Raw->ResourceBindings.push_back({.StageFlags = EShaderStageFlags::Vertex, .Type = ERHIBindingType::UniformBuffer});
-		auto Pixel = std::make_shared<FShaderReflectionData>();
-		Pixel->ResourceBindings.push_back({.StageFlags = EShaderStageFlags::Fragment, .Type = ERHIBindingType::UniformBufferDynamic});
-		FRHIShaderBindingLayout Fragment(Pixel, {});
-		EXPECT_FALSE(Fragment.GetGraphicsPipelineLayout(FRHIShaderBindingLayout(Raw, {})));
-
-		std::weak_ptr<const FShaderReflectionData> Lifetime;
-		std::shared_ptr<const FPipelineLayoutDesc> Retained;
-		{
-			const FShaderParameterBinding Override{.Type = ERHIBindingType::UniformBufferDynamic};
-			const FRHIShaderBindingLayout Vertex(Raw, std::span(&Override, 1));
-			EXPECT_EQ(Raw->ResourceBindings[0].Type, ERHIBindingType::UniformBuffer);
-			const auto Resolve = [&] { return Fragment.GetGraphicsPipelineLayout(Vertex); };
-			auto Worker = std::async(std::launch::async, Resolve);
-			const auto First = Resolve();
-			ASSERT_TRUE(First);
-			EXPECT_EQ(Worker.get(), First);
-			Retained = *First;
-			ASSERT_EQ(Retained->BindingLayouts.size(), 1u);
-			ASSERT_EQ(Retained->BindingLayouts[0].BindingLayouts.size(), 1u);
-			const auto& Binding = Retained->BindingLayouts[0].BindingLayouts.front();
-			EXPECT_EQ(Binding.Type, ERHIBindingType::UniformBufferDynamic);
-			EXPECT_EQ(Binding.StageFlags, EShaderStageFlags::Vertex | EShaderStageFlags::Fragment);
-		}
-		auto Replacement = std::make_shared<FShaderReflectionData>();
-		Replacement->PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 8});
-		Lifetime = Replacement;
-		const auto Updated = Fragment.GetGraphicsPipelineLayout(FRHIShaderBindingLayout(Replacement, {}));
-		ASSERT_TRUE(Updated);
-		Replacement.reset();
-		EXPECT_TRUE(Lifetime.expired());
-		EXPECT_EQ((*Updated)->PushConstantRanges.size(), 1u);
-		EXPECT_TRUE(Retained->PushConstantRanges.empty());
-	}
-
-	TEST_F(FShaderFoundationTests, ShaderLayoutValidationRejectsConflictingBindingsAndRanges)
-	{
-		std::array<FShaderReflectionData, 2> Reflections;
-		Reflections[0].ResourceBindings.push_back({
-			.Name = "Textures", .SetIndex = 2, .BindingIndex = 7,
-			.Type = ERHIBindingType::Texture, .ArraySize = 3});
-		Reflections[1] = Reflections[0];
-		Reflections[1].ResourceBindings[0].ArraySize = 5;
-		FPipelineLayoutDesc Layout;
-		Layout.BindingLayouts.resize(1);
-		const auto BindingResult = BuildPipelineLayoutFromReflection(Reflections, Layout);
-		ASSERT_FALSE(BindingResult);
-		EXPECT_TRUE(Layout.BindingLayouts.empty());
-
-		for (auto& Reflection : Reflections) Reflection.ResourceBindings.clear();
-		Reflections[0].PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 16});
-		Reflections[1].PushConstantRanges.push_back({EShaderStageFlags::Fragment, 8, 16});
-		const auto RangeResult = BuildPipelineLayoutFromReflection(Reflections, Layout);
-		ASSERT_FALSE(RangeResult);
-		EXPECT_TRUE(Layout.PushConstantRanges.empty());
 	}
 
 	TEST_F(FShaderFoundationTests, CompilerOutputPreservesMultipleDiagnosticsAndWarningsOnSuccess)

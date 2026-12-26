@@ -72,7 +72,7 @@ namespace Durin
 		{
 			EStorage Storage = EStorage::Material;
 		};
-		explicit FMaterialShaderBindingLayout(std::span<const FMaterialShaderBinding> Bindings);
+		explicit FMaterialShaderBindingLayout(std::span<const FMaterialShaderBinding> Bindings, EShaderTypeCategory Category);
 		auto IsValid() const -> bool { return bValid; }
 		auto GetEntries() const -> std::span<const FEntry> { return Entries; }
 	private:
@@ -83,8 +83,7 @@ namespace Durin
 	class FMaterialShader : public FShader
 	{
 	public:
-		ENGINE_API FMaterialShader(CompiledShaderInitializerType&& Initializer,
-			std::span<const FShaderParameterBinding> ElementBindings = {});
+		ENGINE_API FMaterialShader(CompiledShaderInitializerType&& Initializer);
 		auto GetMaterialBindingLayout() const -> const FMaterialShaderBindingLayout& { return MaterialBindings; }
 		auto GetPermutationId() const -> uint32 { return PermutationId; }
 		auto HasCompleteBindings() const -> bool { return MaterialBindings.IsValid(); }
@@ -137,12 +136,9 @@ namespace Durin
 		ENGINE_API FMeshMaterialShader(CompiledShaderInitializerType&& Initializer);
 		auto HasCompleteBindings() const -> bool { return FMaterialShader::HasCompleteBindings() && FactoryParameters.has_value(); }
 		auto GetVertexFactoryType() const -> const FVertexFactoryType* { return Factory; }
-		auto GetVertexFactoryParameters() const -> std::span<const FShaderParameterBinding> { return FactoryParameters->Fields; }
 		ENGINE_API auto GetElementShaderBindings(const FVertexFactoryBinding& Binding,
 			std::vector<FRHIShaderParameterResource>& Out) const -> bool;
 	private:
-		FMeshMaterialShader(CompiledShaderInitializerType&& Initializer,
-			std::optional<FVertexFactoryShaderParameters> Parameters);
 		const FVertexFactoryType* Factory;
 		std::optional<FVertexFactoryShaderParameters> FactoryParameters;
 	};

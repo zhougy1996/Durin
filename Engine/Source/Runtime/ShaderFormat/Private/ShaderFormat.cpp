@@ -13,36 +13,24 @@ namespace Durin::ShaderFormat
 		{ return uint32(Frequency) < uint32(EShaderFrequency::Count); }
 
 		auto ValidateLogicalInterface(EShaderFrequency Frequency,
-			std::span<const FLogicalBinding> Bindings, std::span<const FPushConstantRange> PushRanges) -> bool
+			std::span<const FShaderResourceBinding> Bindings) -> bool
 		{
-			if (!IsValidFrequency(Frequency) || Bindings.size() > 65536 || PushRanges.size() > 65536) return false;
+			if (!IsValidFrequency(Frequency) || Bindings.size() > 65536) return false;
 			const auto Stage = Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex
 				: Frequency == EShaderFrequency::Fragment ? EShaderStageFlags::Fragment
 				: Frequency == EShaderFrequency::Compute ? EShaderStageFlags::Compute : EShaderStageFlags::None;
 			// Current logical visibility has no ray-stage vocabulary.
-			if (Stage == EShaderStageFlags::None) return Bindings.empty() && PushRanges.empty();
+			if (Stage == EShaderStageFlags::None) return Bindings.empty();
 			std::vector<uint64> Addresses;
 			Addresses.reserve(Bindings.size());
 			for (const auto& Binding : Bindings)
 			{
-				const auto& Item = Binding.Declaration;
-				if (Binding.SetIndex > 65535 || Item.Slot > 65535 || Item.ArraySize == 0 || Item.ArraySize > 65536
-					|| !IsValidBindingType(Item.Type) || Item.StageFlags != Stage) return false;
-				Addresses.push_back((uint64(Binding.SetIndex) << 32) | Item.Slot);
+				if (Binding.SetIndex > 65535 || Binding.BindingIndex > 65535 || Binding.ArraySize == 0 || Binding.ArraySize > 65536
+					|| !IsValidBindingType(Binding.Type) || Binding.StageFlags != Stage) return false;
+				Addresses.push_back((uint64(Binding.SetIndex) << 32) | Binding.BindingIndex);
 			}
 			std::ranges::sort(Addresses);
-			if (std::ranges::adjacent_find(Addresses) != Addresses.end()) return false;
-			std::vector<FPushConstantRange> Ranges(PushRanges.begin(), PushRanges.end());
-			std::ranges::sort(Ranges, {}, &FPushConstantRange::Offset);
-			uint32 PreviousEnd = 0;
-			for (const auto& Range : Ranges)
-			{
-				if (Range.StageFlags != Stage || Range.Size == 0 || Range.Size > 65536
-					|| Range.Offset % 4 || Range.Size % 4 || Range.Offset > 65536 - Range.Size
-					|| Range.Offset < PreviousEnd) return false;
-				PreviousEnd = Range.Offset + Range.Size;
-			}
-			return true;
+			return std::ranges::adjacent_find(Addresses) == Addresses.end();
 		}
 	}
 
@@ -64,7 +52,7 @@ namespace Durin::ShaderFormat
 
 	auto ComputeShaderIdentity(const FShaderCode& Shader) -> FXxHash128
 	{
-		if (Shader.Reflection.ResourceBindings.size() > 65536 || Shader.Reflection.PushConstantRanges.size() > 65536)
+		if (Shader.Reflection.ResourceBindings.size() > 65536)
 			return {};
 		// Canonical identity includes the compiler's resource and constant layout.
 		std::vector<const FShaderResourceBinding*> Bindings;
@@ -86,7 +74,7 @@ namespace Durin::ShaderFormat
 			UpdateCanonicalHashString(Names, Binding->Name);
 		}
 		FXxHash128Builder Hash;
-		UpdateCanonicalHashString(Hash, "Durin.Shader.Artifact.v3");
+		UpdateCanonicalHashString(Hash, "Durin.Shader.Artifact.v5");
 		UpdateCanonicalHash(Hash, Shader.Target.Platform);
 		UpdateCanonicalHash(Hash, Shader.Target.Backend);
 		UpdateCanonicalHash(Hash, Shader.Target.IntermediateFormat);
@@ -101,46 +89,27 @@ namespace Durin::ShaderFormat
 		UpdateCanonicalHash(Hash, Names.Finalize());
 		UpdateCanonicalHash(Hash, Shader.Code.GetSize()); Hash.Update(Shader.Code.GetBytes());
 		UpdateCanonicalHash(Hash, Shader.PlatformData.GetSize()); Hash.Update(Shader.PlatformData.GetBytes());
-		UpdateCanonicalHash(Hash, true);
-		const uint64 SetCount = Bindings.empty() ? 0 : uint64(Bindings.back()->SetIndex) + 1;
-		UpdateCanonicalHash(Hash, SetCount);
-		size_t Index = 0;
-		for (uint64 Set = 0; Set < SetCount; ++Set)
+		UpdateCanonicalHash(Hash, uint64(Bindings.size()));
+		for (const auto* Binding : Bindings)
 		{
-			const size_t Begin = Index;
-			while (Index < Bindings.size() && Bindings[Index]->SetIndex == Set) ++Index;
-			UpdateCanonicalHash(Hash, uint64(Index - Begin));
-			for (size_t Slot = Begin; Slot < Index; ++Slot)
+			UpdateCanonicalHash(Hash, Binding->SetIndex);
+			UpdateCanonicalHash(Hash, Binding->BindingIndex);
+			UpdateCanonicalHash(Hash, Binding->StageFlags);
+			UpdateCanonicalHash(Hash, Binding->Type);
+			UpdateCanonicalHash(Hash, Binding->ArraySize);
+			UpdateCanonicalHash(Hash, Binding->StaticUniform.Slot);
+			UpdateCanonicalHash(Hash, Binding->StaticUniform.ResourceIndex);
+			UpdateCanonicalHash(Hash, Binding->ResourceShape);
+			UpdateCanonicalHash(Hash, Binding->ConstantBufferSize);
+			UpdateCanonicalHash(Hash, uint64(Binding->ConstantMembers.size()));
+			for (const auto& Member : Binding->ConstantMembers)
 			{
-				const auto& Binding = *Bindings[Slot];
-				UpdateCanonicalHash(Hash, Binding.StageFlags); UpdateCanonicalHash(Hash, Binding.BindingIndex);
-				UpdateCanonicalHash(Hash, Binding.Type); UpdateCanonicalHash(Hash, Binding.ArraySize);
-				UpdateCanonicalHash(Hash, Binding.StaticUniform.Slot);
-				UpdateCanonicalHash(Hash, Binding.StaticUniform.ResourceIndex);
-                UpdateCanonicalHash(Hash, Binding.ResourceShape); UpdateCanonicalHash(Hash, Binding.ConstantBufferSize);
-                UpdateCanonicalHash(Hash, uint64(Binding.ConstantMembers.size()));
-                for (const auto& M : Binding.ConstantMembers) {
-                    UpdateCanonicalHashString(Hash, M.Name); UpdateCanonicalHash(Hash, M.Offset); UpdateCanonicalHash(Hash, M.Size);
-                }
+				UpdateCanonicalHashString(Hash, Member.Name);
+				UpdateCanonicalHash(Hash, Member.Offset);
+				UpdateCanonicalHash(Hash, Member.Size);
 			}
 		}
-		auto Ranges = Shader.Reflection.PushConstantRanges;
-		std::ranges::sort(Ranges, [](const auto& A, const auto& B) { return std::tie(A.Offset, A.Size) < std::tie(B.Offset, B.Size); });
-		UpdateCanonicalHash(Hash, uint64(Ranges.size()));
-		for (const auto& Range : Ranges)
-		{
-			UpdateCanonicalHash(Hash, Range.StageFlags); UpdateCanonicalHash(Hash, Range.Offset); UpdateCanonicalHash(Hash, Range.Size);
-		}
 		return Hash.Finalize();
-	}
-
-	auto BuildLogicalBindings(const FShaderReflectionData& Reflection) -> std::vector<FLogicalBinding>
-	{
-		std::vector<FLogicalBinding> Bindings;
-		Bindings.reserve(Reflection.ResourceBindings.size());
-		for (const auto& Binding : Reflection.ResourceBindings)
-			Bindings.push_back({Binding.SetIndex, {Binding.StageFlags, Binding.BindingIndex, Binding.Type, Binding.ArraySize}});
-		return Bindings;
 	}
 
 	auto ValidateCodeHash(FByteView Code, FXxHash128 Hash) -> bool
@@ -153,7 +122,7 @@ namespace Durin::ShaderFormat
 		if (Shader.Reflection.StaticSlotLayoutId != FRHIShaderStaticSlotLayout::ExpectedIdForReflection(Shader.Reflection)) return false;
 		if (!ValidateExecutionMetadata(Shader.Target, Shader.Frequency, Shader.ComputeThreadGroupSize)
 			|| !ValidateCodeHash(Shader.Code, Shader.CodeHash)
-			|| Shader.Reflection.ResourceBindings.size() > 65536 || Shader.Reflection.PushConstantRanges.size() > 65536) return false;
+			|| Shader.Reflection.ResourceBindings.size() > 65536) return false;
 		for (const auto& Binding : Shader.Reflection.ResourceBindings) {
 			if (!IsValidReflectedShape(Binding.Type, uint32(Binding.ResourceShape)) || Binding.ConstantBufferSize > 16 * 1024 * 1024
 				|| Binding.ConstantMembers.size() > 2048) return false;
@@ -175,34 +144,23 @@ namespace Durin::ShaderFormat
 				End = M.Offset + M.Size;
 			}
 		}
-		const auto Bindings = BuildLogicalBindings(Shader.Reflection);
 		return ValidateShaderCodeParts(Shader.Target, Shader.CodeFormat, Shader.PlatformDataVersion, Shader.Frequency,
-			Shader.Code.GetBytes(), Shader.BinaryEntryPoint, Shader.PlatformData.GetBytes(), Bindings, Shader.Reflection.PushConstantRanges);
+			Shader.Code.GetBytes(), Shader.BinaryEntryPoint, Shader.PlatformData.GetBytes(), Shader.Reflection.ResourceBindings);
 	}
 
 	auto ValidateShaderCreateDesc(const FRHIShaderCreateDesc& Desc) -> bool
 	{
-		if (!Desc.EntryPoint || !*Desc.EntryPoint) return false;
-		if (!Desc.CodeOwner)
-			return Desc.ShaderIdentity.IsZero()
-				&& ValidateExecutionMetadata(Desc.Target, Desc.Frequency, Desc.ComputeThreadGroupSize)
-				&& ValidateCode(Desc.Target, Desc.CodeFormat, Desc.Code) && ValidateCodeHash(Desc.Code, Desc.Hash);
 		const auto& Shader = *Desc.CodeOwner;
-		return Desc.Target == Shader.Target && Desc.CodeFormat == Shader.CodeFormat
-			&& Desc.Frequency == Shader.Frequency && Desc.ComputeThreadGroupSize == Shader.ComputeThreadGroupSize
-			&& std::string_view(Desc.EntryPoint) == Shader.BinaryEntryPoint
-			&& Desc.Hash == Shader.CodeHash && std::ranges::equal(Desc.Code, Shader.Code.GetBytes())
-			&& (Desc.ShaderIdentity.IsZero() || Desc.ShaderIdentity == Shader.ShaderIdentity)
-			&& ValidateShaderCode(Shader) && Shader.ShaderIdentity == ComputeShaderIdentity(Shader);
+		return ValidateShaderCode(Shader) && Shader.ShaderIdentity == ComputeShaderIdentity(Shader);
 	}
 
 	auto ValidateShaderCodeParts(const FShaderTargetIdentity& Target, EShaderCodeFormat Format,
 		uint32 Version, EShaderFrequency Frequency, FByteView Code, std::string_view EntryPoint,
-		FByteView Metadata, std::span<const FLogicalBinding> Bindings, std::span<const FPushConstantRange> PushRanges) -> bool
+		FByteView Metadata, std::span<const FShaderResourceBinding> Bindings) -> bool
 	{
 		if (Version != ShaderMetadataVersion || !ValidateCode(Target, Format, Code)
 			|| EntryPoint.empty() || EntryPoint.find('\0') != std::string_view::npos || Metadata.size() > MaximumMetadataBytes
-			|| !ValidateLogicalInterface(Frequency, Bindings, PushRanges)) return false;
+			|| !ValidateLogicalInterface(Frequency, Bindings)) return false;
 		if (Target == VulkanShaderTarget)
 			return Metadata.empty();
 		if (Format == EShaderCodeFormat::Msl20Source)
@@ -211,8 +169,8 @@ namespace Durin::ShaderFormat
 			if (!Source.contains(EntryPoint)) return false;
 		}
 		const auto Map = DecodeMetalMetadata(Frequency, Metadata);
-		const auto Expected = BuildMetalBindingMap(Frequency, Bindings, !PushRanges.empty());
+		const auto Expected = BuildMetalBindingMap(Frequency, Bindings);
 		return Map && Expected && Map->Bindings == Expected->Bindings
-			&& Map->PushConstantBufferSlot == Expected->PushConstantBufferSlot && Map->Identity == Expected->Identity;
+			&& Map->Identity == Expected->Identity;
 	}
 }

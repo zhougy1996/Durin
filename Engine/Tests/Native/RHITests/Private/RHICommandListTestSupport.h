@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../TestShaderCode.h"
 #include "CoreMinimal.h"
 #include "../../StubDynamicRHI.h"
 #include "NativeTaskEnvironment.h"
@@ -54,13 +55,7 @@ namespace Durin::RHICommandListTest
 		explicit FTestShader(const FRHIShaderCreateDesc& Desc) : FRHIShader(Desc) {}
 		FTestShader(EShaderFrequency Frequency, uint64 Hash,
 			FShaderTargetIdentity Target = VulkanShaderTarget)
-			: FRHIShader([&] {
-				FRHIShaderDesc Desc(Frequency, FXxHash128{Hash, 0});
-				Desc.Target = Target;
-				Desc.CodeFormat = Target.OutputFormat;
-				if (Frequency == EShaderFrequency::Compute) Desc.ComputeThreadGroupSize = {1, 1, 1};
-				return Desc;
-			}())
+			: FRHIShader(Testing::MakeTestShaderCode(Frequency, {Hash, 0}, Target))
 		{
 		}
 	};
@@ -309,12 +304,6 @@ namespace Durin::RHICommandListTest
 			Operations.emplace_back("BlockUntilGPUIdle");
 			OperationThreadRoles.emplace_back(IsInRHIThread());
 		}
-		auto RHIPushConstants(EShaderStageFlags, uint32, uint32 Size, const void* Data) -> void override
-		{
-			Operations.emplace_back("PushConstants");
-			const auto* Bytes = static_cast<const std::byte*>(Data);
-			ObservedPushConstants.assign(Bytes, Bytes + Size);
-		}
 		auto RHISetShaderParameters(
 			FRHIShader* InShader,
 			const std::span<const FRHIShaderParameterResource>& InParameters) -> void override
@@ -369,7 +358,6 @@ namespace Durin::RHICommandListTest
 		FRHITexture* ObservedColorTarget = nullptr;
 		bool bHadExplicitColorView = false;
 		std::array<float, 4> ObservedClearValue{};
-		FByteBuffer ObservedPushConstants;
 		FRHIShader* ObservedShader = nullptr;
 		std::vector<FRHIShaderParameterResource> ObservedShaderParameters;
 		std::optional<FRHIDrawArguments> ObservedDrawArguments;

@@ -37,7 +37,7 @@ namespace Durin
 		{
 		public:
 			BEGIN_SHADER_PARAMETERS(FLightVolumeVS)
-				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Volume);
+				SHADER_PARAMETER_UNIFORM_BUFFER(Volume);
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FLightVolumeVS, FGlobalShader, "/Engine/DeferredLocalLight", EShaderFrequency::Vertex, "VolumeVS");
 		};
@@ -46,7 +46,7 @@ namespace Durin
 		public:
 			BEGIN_SHADER_PARAMETERS(FLightVolumePS)
 				SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer);
-				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Volume);
+				SHADER_PARAMETER_UNIFORM_BUFFER(Volume);
 				SHADER_PARAMETER_RDG_UNIFORM_BUFFER(FViewUniformShaderParameters, View);
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FLightVolumePS, FGlobalShader, "/Engine/DeferredLocalLight", EShaderFrequency::Fragment, "VolumePS");
@@ -100,7 +100,6 @@ namespace Durin::DeferredLighting
 		Pipeline.VertexDeclaration = Declaration;
 		Pipeline.RasterizerState = Rasterizer;
 		if (bAdditive) Pipeline.BlendState = Resources.AdditiveBlend;
-		Pipeline.PipelineLayout = Pixel.GetPipelineLayout();
 		return true;
 	}
 

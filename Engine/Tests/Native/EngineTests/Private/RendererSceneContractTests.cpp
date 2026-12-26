@@ -1,3 +1,4 @@
+#include "ShaderCore.h"
 #include "RenderingThreadTest.h"
 #include "BufferVisualizationData.h"
 #include "Backend/RHICreation.h"
@@ -288,6 +289,15 @@ TEST_F(FRendererSceneContractTests, DeferredFullscreenBindingsAddressTheExecutin
 	}
 }
 
+static auto MakeLocalLightsShader()
+{
+	using namespace Durin;
+	auto Code = std::make_shared<FShaderCode>();
+	Code->Frequency = EShaderFrequency::Fragment;
+	Code->Reflection.ResourceBindings.push_back({"LocalLights", EShaderStageFlags::Fragment, 0, 19, ERHIBindingType::BufferSRV});
+	return MakeRefCount<FRHIShader>(FRHIShaderCreateDesc{Code});
+}
+
 TEST_F(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecordRange)
 {
 	using namespace Durin;
@@ -311,7 +321,7 @@ TEST_F(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecord
 			ASSERT_TRUE(Map.AddParameterAllocation("LocalLights", {0, 19, 1, ERHIBindingType::BufferSRV}));
 			FShaderParameterBindings Bindings;
 			ASSERT_TRUE(Bindings.Bind(GetShaderParametersMetadataOrNull<FDeferredLocalLightParameters>(), Map));
-			const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
+			const auto Shader = MakeLocalLightsShader();
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(nullptr, Shader.GetReference()));
 			SetRDGShaderParametersImpl(Commands, Shader.GetReference(), "DeferredLights", EShaderFrequency::Fragment,
@@ -373,7 +383,7 @@ TEST_F(FRendererSceneContractTests, OrdinaryDrawResourceWinsOverSameNamedPassSRV
 			ASSERT_TRUE(Map.AddParameterAllocation("LocalLights", {0, 19, 1, ERHIBindingType::BufferSRV}));
 			FShaderParameterBindings Bindings;
 			ASSERT_TRUE(Bindings.Bind(Metadata, Map));
-			const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
+			const auto Shader = MakeLocalLightsShader();
 			auto View = MakeRefCount<FRHIShaderResourceView>(DrawBuffer, FRHIViewDesc::CreateBufferSRV().SetOffsetInBytes(64).SetNumElements(2));
 			const FDrawLocalLightsFixture::FParameters Draw{.LocalLights = View.GetReference()};
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);

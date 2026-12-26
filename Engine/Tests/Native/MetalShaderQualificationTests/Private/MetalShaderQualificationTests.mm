@@ -201,16 +201,6 @@ namespace
 				BindingResult = spvc_compiler_msl_add_resource_binding_2(Compiler, &Binding);
 				if (BindingResult != SPVC_SUCCESS) break;
 			}
-			if (BindingResult == SPVC_SUCCESS && Stage == SpvExecutionModelGLCompute)
-			{
-				spvc_msl_resource_binding_2 PushBinding;
-				spvc_msl_resource_binding_init_2(&PushBinding);
-				PushBinding.stage = Stage;
-				PushBinding.desc_set = SPVC_MSL_PUSH_CONSTANT_DESC_SET;
-				PushBinding.binding = SPVC_MSL_PUSH_CONSTANT_BINDING;
-				PushBinding.msl_buffer = ComputeBufferCount;
-				BindingResult = spvc_compiler_msl_add_resource_binding_2(Compiler, &PushBinding);
-			}
 		}
 		const auto CompileResult = BindingResult == SPVC_SUCCESS
 			? spvc_compiler_compile(Compiler, &Source) : BindingResult;
@@ -961,7 +951,7 @@ namespace
 		}
 	}
 
-	TEST(FMetalShaderQualificationTests, PushConstantAndStorageTextureProduceCheckedReadback)
+	TEST(FMetalShaderQualificationTests, UniformAndStorageTextureProduceCheckedReadback)
 	{
 		@autoreleasepool
 		{
@@ -982,13 +972,13 @@ namespace
 			ASSERT_NE(Pipeline, nil) << [[Error description] UTF8String];
 
 			const uint32_t InitialOutput = 0;
-			const uint32_t Increment = 5;
+			const uint32_t Increment[4] = {5};
 			id<MTLBuffer> OutputBuffer = [Device newBufferWithBytes:&InitialOutput
 				length:sizeof(InitialOutput) options:MTLResourceStorageModeShared];
-			id<MTLBuffer> PushConstantBuffer = [Device newBufferWithBytes:&Increment
+			id<MTLBuffer> UniformBuffer = [Device newBufferWithBytes:Increment
 				length:sizeof(Increment) options:MTLResourceStorageModeShared];
 			ASSERT_NE(OutputBuffer, nil);
-			ASSERT_NE(PushConstantBuffer, nil);
+			ASSERT_NE(UniformBuffer, nil);
 			MTLTextureDescriptor* TextureDesc = [MTLTextureDescriptor
 				texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
 				width:1 height:1 mipmapped:NO];
@@ -1004,7 +994,7 @@ namespace
 			ASSERT_NE(Encoder, nil);
 			[Encoder setComputePipelineState:Pipeline];
 			[Encoder setBuffer:OutputBuffer offset:0 atIndex:0];
-			[Encoder setBuffer:PushConstantBuffer offset:0 atIndex:1];
+			[Encoder setBuffer:UniformBuffer offset:0 atIndex:1];
 			[Encoder setTexture:OutputTexture atIndex:0];
 			[Encoder dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
 			[Encoder endEncoding];
@@ -1052,13 +1042,13 @@ namespace
 			{
 				SCOPED_TRACE(static_cast<unsigned>(Format));
 				const uint32_t InitialOutput = 0;
-				const uint32_t Increment = 5;
+				const uint32_t Increment[4] = {5};
 				id<MTLBuffer> OutputBuffer = [Device newBufferWithBytes:&InitialOutput
 					length:sizeof(InitialOutput) options:MTLResourceStorageModeShared];
-				id<MTLBuffer> PushConstantBuffer = [Device newBufferWithBytes:&Increment
+				id<MTLBuffer> UniformBuffer = [Device newBufferWithBytes:Increment
 					length:sizeof(Increment) options:MTLResourceStorageModeShared];
 				ASSERT_NE(OutputBuffer, nil);
-				ASSERT_NE(PushConstantBuffer, nil);
+				ASSERT_NE(UniformBuffer, nil);
 				MTLTextureDescriptor* Desc = [MTLTextureDescriptor
 					texture2DDescriptorWithPixelFormat:Format
 					width:1 height:1 mipmapped:NO];
@@ -1071,7 +1061,7 @@ namespace
 				ASSERT_NE(Encoder, nil);
 				[Encoder setComputePipelineState:Pipeline];
 				[Encoder setBuffer:OutputBuffer offset:0 atIndex:0];
-				[Encoder setBuffer:PushConstantBuffer offset:0 atIndex:4];
+				[Encoder setBuffer:UniformBuffer offset:0 atIndex:2];
 				[Encoder setTexture:OutputTexture atIndex:0];
 				[Encoder dispatchThreads:MTLSizeMake(1, 1, 1)
 					threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];

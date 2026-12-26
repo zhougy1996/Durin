@@ -164,8 +164,7 @@ namespace Durin
 					if (Member.bOptional || Member.bGraphResource) continue;
 					return std::unexpected(std::format("Shader parameter '{}' was not found in compiler allocations", Name));
 				}
-				if ((Allocation->Type != Member.Type && !(Allocation->Type == ERHIBindingType::UniformBuffer
-					&& Member.Type == ERHIBindingType::UniformBufferDynamic)) || Allocation->Size != Member.ArraySize)
+				if (Allocation->Type != Member.Type || Allocation->Size != Member.ArraySize)
 					return std::unexpected(std::format("Shader parameter '{}' kind or array does not match compiler allocation", Name));
 				Candidate.push_back({Name, Offset + Member.Offset, Allocation->SetIndex, Allocation->BaseIndex,
 					Member.Type, Allocation->Size, Member.bGraphResource, Member.OwnerName ? Member.OwnerName : "", Member.Scope});

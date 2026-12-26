@@ -1,3 +1,4 @@
+#include "../../TestShaderCode.h"
 #include "TestComputePipeline.h"
 #include "Templates/GuardValue.h"
 #include "RHICommandListTestSupport.h"
@@ -128,7 +129,27 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(GDynamicRHI->RHIGetPipelineStateCache()->GetStatistics().NativeRequests, 0u);
 	}
 
-	TEST_F(FRHIPipelineCacheTests, GraphicsBucketCollisionSeparatesLayoutsWhileEquivalentDeclarationsShareCompilation)
+	TEST_F(FRHIPipelineCacheTests, GraphicsStagesMustAgreeOnSharedArraySize)
+	{
+		FTestGraphicsPipeline Draw;
+		const auto Stage = [](EShaderFrequency Frequency, uint32 Count) {
+			auto Code = std::make_shared<FShaderCode>();
+			Code->Frequency = Frequency;
+			const auto Visibility = Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment;
+			Code->Reflection.ResourceBindings.push_back({.Name = "Textures", .StageFlags = Visibility,
+				.SetIndex = 2, .BindingIndex = 7, .Type = ERHIBindingType::Texture, .ArraySize = Count});
+			return MakeRefCount<FTestShader>(FRHIShaderCreateDesc{Code});
+		};
+		Draw.Vertex = Stage(EShaderFrequency::Vertex, 3);
+		Draw.Fragment = Stage(EShaderFrequency::Fragment, 3);
+		Draw.Initializer.BoundShaders = {Draw.Vertex, Draw.Fragment};
+		EXPECT_TRUE(Draw.Initializer.BoundShaders.HasCompatibleBindings());
+		Draw.Fragment = Stage(EShaderFrequency::Fragment, 5);
+		Draw.Initializer.BoundShaders.FragmentShader = Draw.Fragment;
+		EXPECT_FALSE(Draw.Initializer.BoundShaders.HasCompatibleBindings());
+	}
+
+	TEST_F(FRHIPipelineCacheTests, DistinctRasterStatesSeparatePipelinesWhileEquivalentDeclarationsShareCompilation)
 	{
 		FThreadEvent Entered, Release;
 		FScopedPipelineCacheRHI RHI;
@@ -138,10 +159,9 @@ namespace Durin::RHICommandListTest
 		FTestGraphicsPipeline Draw;
 		auto First = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Draw.Initializer, "original");
 		EXPECT_TRUE(Entered.WaitFor(5.0));
-		// FGraphicsHash omits the layout. Force the same bucket with different executable inputs.
 		auto Variant = Draw.Initializer;
-		Variant.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 4});
-		auto Other = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Variant, "push range");
+		Variant.RasterizerState = Durin::RHICreateRasterizerState({.bEnableDepthBias = true});
+		auto Other = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Variant, "depth bias");
 		auto Declaration = MakeRefCount<FTestVertexDeclaration>();
 		Variant.VertexDeclaration = Declaration;
 		auto Equivalent = PipelineStateCache::TryGetOrCreateGraphicsPipelineState(Variant, "equal elements");
@@ -233,7 +253,7 @@ namespace Durin::RHICommandListTest
 		FThreadEvent Entered, Release;
 		RHI.BeforeCreate = [&] { Entered.Trigger(); Release.Wait(); };
 		FTestGraphicsPipeline DrawPipeline;
-		FTestComputePipeline Compute{MakeRefCount<FTestShader>(EShaderFrequency::Compute, 3)};
+		FTestComputePipeline Compute(3);
 		auto Precached = PipelineStateCache::PrecacheGraphicsPipelineState(DrawPipeline.Initializer, "prewarm");
 		EXPECT_TRUE(Precached);
 		EXPECT_TRUE(Entered.WaitFor(5.0));
@@ -350,7 +370,7 @@ namespace Durin::RHICommandListTest
 						List.SwitchPipeline(ERHIPipeline::Graphics);
 						for (uint32 Index = 0; Index < 320 / ListCount; ++Index)
 						{
-							FTestComputePipeline Compute{MakeRefCount<FTestShader>(EShaderFrequency::Compute, 1 + ListIndex * 320 + Index)};
+							FTestComputePipeline Compute(1 + ListIndex * 320 + Index);
 							auto Pipeline = PipelineStateCache::TryGetOrCreateComputePipelineState(Compute.Initializer);
 							if (!Pending) EXPECT_EQ(Pipeline->Wait(), ERHIPipelineState::Ready);
 							List.SetComputePipelineState(PipelineStateCache::GetAndOrCreateComputePipelineState(List, Compute.Initializer));
@@ -381,7 +401,7 @@ namespace Durin::RHICommandListTest
 			FThreadEvent Entered, Release, PrefixReplayed, LaterReplayed;
 			FScopedPipelineCacheRHI RHI;
 			RHI.BeforeCreate = [&] { Entered.Trigger(); Release.Wait(); };
-			FTestComputePipeline Compute{MakeRefCount<FTestShader>(EShaderFrequency::Compute, 1)};
+			FTestComputePipeline Compute(1);
 			auto Cached = RHI.RHIGetPipelineStateCache()->GetCompute(Compute.Initializer, "prefix-dependency");
 			ASSERT_TRUE(Cached);
 			EXPECT_TRUE(Entered.WaitFor(5.0));
@@ -620,7 +640,7 @@ namespace Durin::RHICommandListTest
 	TEST_F(FRHIPipelineCacheTests, RecordedReadyPipelineReplaysAfterCacheShutdown)
 	{
 		FScopedPipelineCacheRHI RHI;
-		FTestComputePipeline Compute{MakeRefCount<FTestShader>(EShaderFrequency::Compute, 1)};
+		FTestComputePipeline Compute(1);
 		auto Ready = PipelineStateCache::TryGetOrCreateComputePipelineState(Compute.Initializer);
 		ASSERT_TRUE(Ready);
 		ASSERT_EQ(Ready->Wait(), ERHIPipelineState::Ready);
@@ -686,52 +706,6 @@ namespace Durin::RHICommandListTest
 		RHIExit();
 		GetRHIReleaseResourcesDelegate().Remove(Handle);
 		EXPECT_TRUE(ShutdownObserved);
-	}
-
-	TEST(FRHICommandListTests, ComputePipelineKeysUseCanonicalLayoutIdentity)
-	{
-		FShaderRHIRef ComputeShader = MakeRefCount<FRHIShader>(FRHIShaderDesc(
-			EShaderFrequency::Compute, FXxHash128{31, 7}));
-		FComputePipelineStateInitializer First;
-		First.ComputeShader = ComputeShader;
-		First.PipelineLayout.BindingLayouts.resize(1);
-		First.PipelineLayout.BindingLayouts[0].BindingLayouts = {
-			{EShaderStageFlags::Compute, 3, ERHIBindingType::StorageImage},
-			{EShaderStageFlags::Compute, 1, ERHIBindingType::BufferSRV}};
-		FComputePipelineStateInitializer Second = First;
-		std::ranges::reverse(
-			Second.PipelineLayout.BindingLayouts[0].BindingLayouts);
-		std::expected<FComputePipelineStateKey, ERHIComputePipelineError> FirstKey;
-		std::expected<FComputePipelineStateKey, ERHIComputePipelineError> SecondKey;
-		ASSERT_TRUE((FirstKey = BuildComputePipelineStateKey(First, nullptr)))
-			<< ToString(FirstKey.error());
-		ASSERT_TRUE((SecondKey = BuildComputePipelineStateKey(Second, nullptr)))
-			<< ToString(SecondKey.error());
-		EXPECT_TRUE(First.IsValid());
-		EXPECT_TRUE(Second.IsValid());
-		EXPECT_EQ(First.PipelineLayout.BindingLayouts[0].BindingLayouts[0].Slot, 3u);
-		EXPECT_EQ(*FirstKey, *SecondKey);
-		EXPECT_EQ(FComputePipelineStateKeyHasher{}(*FirstKey),
-			FComputePipelineStateKeyHasher{}(*SecondKey));
-
-		FComputePipelineStateInitializer Invalid = First;
-		Invalid.ComputeShader = nullptr;
-		ASSERT_FALSE((FirstKey = BuildComputePipelineStateKey(
-			Invalid, nullptr)));
-		EXPECT_FALSE(Invalid.IsValid());
-		Invalid = First;
-		Invalid.PipelineLayout.BindingLayouts[0].BindingLayouts[0].StageFlags =
-			EShaderStageFlags::Fragment;
-		ASSERT_FALSE((FirstKey = BuildComputePipelineStateKey(
-			Invalid, nullptr)));
-		EXPECT_FALSE(Invalid.IsValid());
-		Invalid = First;
-		Invalid.PipelineLayout.PushConstantRanges = {
-			{EShaderStageFlags::Compute, 0, 8},
-			{EShaderStageFlags::Compute, 4, 8}};
-		ASSERT_FALSE((FirstKey = BuildComputePipelineStateKey(
-			Invalid, nullptr)));
-		EXPECT_FALSE(Invalid.IsValid());
 	}
 
 	TEST(FRHICommandListTests, GraphicsInitializersCompareImmutableFixedStateIdentities)
@@ -820,7 +794,6 @@ namespace Durin::RHICommandListTest
 		{
 			ASSERT_TRUE(Key);
 			EXPECT_EQ(*Key, *First);
-			EXPECT_EQ(Key->PipelineLayout, First->PipelineLayout);
 			EXPECT_EQ(Key->VertexElements, First->VertexElements);
 			EXPECT_EQ(Key->ColorBlendStates, First->ColorBlendStates);
 		}
@@ -828,7 +801,6 @@ namespace Durin::RHICommandListTest
 		auto DifferentState = BuildGraphicsPipelineStateKey(Initializer, nullptr);
 		ASSERT_TRUE(DifferentState);
 		EXPECT_NE(*DifferentState, *First);
-		EXPECT_EQ(DifferentState->PipelineLayout, First->PipelineLayout);
 		EXPECT_EQ(DifferentState->VertexElements, First->VertexElements);
 		EXPECT_EQ(DifferentState->ColorBlendStates, First->ColorBlendStates);
 		{
@@ -840,26 +812,6 @@ namespace Durin::RHICommandListTest
 		ASSERT_TRUE(DifferentBlend);
 		EXPECT_NE(DifferentBlend->ColorBlendStates, First->ColorBlendStates);
 		EXPECT_EQ(First->ColorBlendStates->front().ColorWriteMask, ERHIColorWriteMask::All);
-	}
-
-	TEST(FRHICommandListTests, SharedPipelineDescriptionsExpireAfterTheirLastOwner)
-	{
-		FTestShader ComputeShader(EShaderFrequency::Compute, 17);
-		FComputePipelineStateInitializer Initializer;
-		Initializer.ComputeShader = &ComputeShader;
-		FRHICapabilities Capabilities;
-		Capabilities.MaxComputeWorkGroupCount = {65535, 65535, 65535};
-		std::weak_ptr<const FPipelineLayoutDesc> Observer;
-		{
-			auto Key = BuildComputePipelineStateKey(Initializer, &Capabilities);
-			ASSERT_TRUE(Key);
-			Observer = Key->PipelineLayout;
-			auto Copy = *Key;
-			Key = std::unexpected(ERHIComputePipelineError::MissingShader);
-			EXPECT_FALSE(Observer.expired());
-			EXPECT_TRUE(Copy.PipelineLayout->BindingLayouts.empty());
-		}
-		EXPECT_TRUE(Observer.expired());
 	}
 
 	TEST(FRHICommandListTests, GraphicsPipelineKeyCanonicalizesInactiveState)
@@ -952,12 +904,15 @@ namespace Durin::RHICommandListTest
 	{
 		for (const auto Frequency : {EShaderFrequency::Vertex, EShaderFrequency::Fragment})
 		{
-			auto Desc = FRHIShaderCreateDesc::Create("Identity", Frequency, {}, FXxHash128{50, 1});
-			Desc.ShaderIdentity = {10, 20}; Desc.SetEntryPoint("mainA");
-			FTestShader Shader(Desc);
+			auto Code = std::make_shared<FShaderCode>();
+			Code->Frequency = Frequency;
+			Code->CodeHash = {50, 1};
+			Code->ShaderIdentity = {10, 20};
+			Code->BinaryEntryPoint = "mainA";
+			FTestShader Shader(FRHIShaderCreateDesc{Code});
 			FGraphicsPipelineStateKey Key;
-			Key.VertexShaderHash = Key.FragmentShaderHash = Desc.Hash;
-			Key.VertexShaderIdentity = Key.FragmentShaderIdentity = Desc.ShaderIdentity;
+			Key.VertexShaderHash = Key.FragmentShaderHash = Code->CodeHash;
+			Key.VertexShaderIdentity = Key.FragmentShaderIdentity = Code->ShaderIdentity;
 			Key.VertexEntryPoint = Key.FragmentEntryPoint = "mainA";
 			ASSERT_TRUE(MatchesPipelineShaderIdentity(Shader, Key));
 			auto Changed = Key;
@@ -970,12 +925,16 @@ namespace Durin::RHICommandListTest
 			Changed = Key; Changed.CodeFormat = EShaderCodeFormat::Msl20Source;
 			EXPECT_FALSE(MatchesPipelineShaderIdentity(Shader, Changed));
 		}
-		auto Desc = FRHIShaderCreateDesc::Create("ComputeIdentity", EShaderFrequency::Compute, {}, FXxHash128{50, 1});
-		Desc.ShaderIdentity = {10, 20}; Desc.SetEntryPoint("mainA"); Desc.ComputeThreadGroupSize = {8, 1, 1};
-		FTestShader Shader(Desc);
+		auto Code = std::make_shared<FShaderCode>();
+		Code->Frequency = EShaderFrequency::Compute;
+		Code->CodeHash = {50, 1};
+		Code->ShaderIdentity = {10, 20};
+		Code->BinaryEntryPoint = "mainA";
+		Code->ComputeThreadGroupSize = {8, 1, 1};
+		FTestShader Shader(FRHIShaderCreateDesc{Code});
 		FComputePipelineStateKey Key;
-		Key.ComputeShaderHash = Desc.Hash; Key.ShaderIdentity = Desc.ShaderIdentity;
-		Key.EntryPoint = "mainA"; Key.ComputeThreadGroupSize = Desc.ComputeThreadGroupSize;
+		Key.ComputeShaderHash = Code->CodeHash; Key.ShaderIdentity = Code->ShaderIdentity;
+		Key.EntryPoint = "mainA"; Key.ComputeThreadGroupSize = Code->ComputeThreadGroupSize;
 		ASSERT_TRUE(MatchesPipelineShaderIdentity(Shader, Key));
 		auto Changed = Key; Changed.ShaderIdentity.HashHigh ^= 1;
 		EXPECT_FALSE(MatchesPipelineShaderIdentity(Shader, Changed));

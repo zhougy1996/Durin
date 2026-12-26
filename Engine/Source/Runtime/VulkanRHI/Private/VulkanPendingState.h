@@ -23,9 +23,9 @@ namespace Durin::VulkanRHI
 	class FVulkanDescriptorSetWriter
 	{
 	public:
-		void Initialize(const FPipelineLayoutDesc& Layout);
+		void Initialize(const FVulkanDescriptorSetsLayoutInfo& Layout);
 		void SetParameters(std::span<const FRHIShaderParameterResource> Parameters);
-		void Prepare(FVulkanCommandListContext& Context, FVulkanDevice& Device, const FPipelineLayoutDesc& Layout);
+		void Prepare(FVulkanCommandListContext& Context, FVulkanDevice& Device);
 		void Write(FVulkanDevice& Device, std::span<const vk::DescriptorSet> Sets, uint32 FirstSet = 0);
 		bool IsDirty(uint32 Set) const { return Ranges[Set].Dirty; }
 		size_t Count() const { return Resources.size(); }
@@ -52,7 +52,6 @@ namespace Durin::VulkanRHI
 		std::vector<FRHIShaderParameterResource> Resources;
 		std::vector<vk::WriteDescriptorSet> Writes;
 		size_t Missing = 0;
-		bool FullValidation = false;
 	};
 
 	class FVulkanPendingComputeState
@@ -65,9 +64,6 @@ namespace Durin::VulkanRHI
 			FVulkanCommandBuffer& InCmdBuffer) -> void;
 		auto SetShaderParameters(FRHIShader* InShader,
 			std::span<const FRHIShaderParameterResource> InResourceParameters) -> void;
-		auto PushConstants(FVulkanCommandListContext& InContext,
-			EShaderStageFlags StageFlags, uint32 Offset, uint32 Size,
-			const void* Data) -> void;
 		auto Dispatch(FVulkanCommandListContext& InContext,
 			uint32 GroupCountX, uint32 GroupCountY, uint32 GroupCountZ) -> void;
 		auto DispatchIndirect(FVulkanCommandListContext& InContext,

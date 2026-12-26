@@ -920,15 +920,11 @@ namespace Durin
 		VulkanRHI::RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			const auto& Source = Compiled.CompiledShaders[0];
-			auto ShaderDesc = FRHIShaderCreateDesc::Create(Source.DebugName.c_str(),
-				Source.Frequency, Source.Code, Source.CodeHash);
-			ShaderDesc.SetEntryPoint(Source.BinaryEntryPoint.c_str());
+			auto ShaderDesc = MakeShaderCreateDesc(Source);
 			FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(ShaderDesc);
 			ASSERT_TRUE(Shader);
 			FComputePipelineStateInitializer Initializer;
 			Initializer.ComputeShader = Shader;
-			ASSERT_TRUE(BuildPipelineLayoutFromReflection(
-				std::array{Source.Reflection}, Initializer.PipelineLayout));
 			FComputePipelineStateRHIRef Pipeline = GDynamicRHI->RHICreateComputePipelineState(
 				"ComputePartialRebind", Initializer);
 			ASSERT_TRUE(Pipeline);
@@ -974,23 +970,15 @@ namespace Durin
 			(std::filesystem::path(DURIN_TEST_DATA_DIR) / "DeferredBufferVersions.slang").string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 3u);
-		auto CheckBinding = [&](bool bCompute, bool bDynamic, bool bIndirect) {
+		auto CheckBinding = [&](bool bCompute, bool bIndirect) {
 			auto& Commands = FRHICommandListImmediate::Get();
 			std::array<FShaderRHIRef, 3> Shaders;
 			for (uint32 Index = 0; Index < Shaders.size(); ++Index)
 			{
 				const auto& Source = Compiled.CompiledShaders[Index];
-				auto Desc = FRHIShaderCreateDesc::Create(Source.DebugName.c_str(), Source.Frequency, Source.Code, Source.CodeHash);
-				Desc.SetEntryPoint(Source.BinaryEntryPoint.c_str());
-				Shaders[Index] = GDynamicRHI->RHICreateShader(Desc);
+				Shaders[Index] = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Source));
 				ASSERT_TRUE(Shaders[Index]);
 			}
-			FPipelineLayoutDesc Layout;
-			std::vector<FShaderReflectionData> Reflections;
-			if (bCompute) Reflections.push_back(Compiled.CompiledShaders[0].Reflection);
-			else Reflections = {Compiled.CompiledShaders[1].Reflection, Compiled.CompiledShaders[2].Reflection};
-			ASSERT_TRUE(BuildPipelineLayoutFromReflection(Reflections, Layout));
-			if (bDynamic) Layout.BindingLayouts[0].BindingLayouts[0].Type = ERHIBindingType::UniformBufferDynamic;
 			const auto Output = GDynamicRHI->RHICreateTexture(Commands,
 				FRHITextureCreateDesc::Create2D("DeferredOutput", 4, 1, EPixelFormat::RGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::CPUReadback | ETextureCreateFlags::ShaderResource
@@ -1008,7 +996,7 @@ namespace Durin
 			if (bCompute)
 			{
 				FComputePipelineStateInitializer Init;
-				Init.ComputeShader = Shaders[0]; Init.PipelineLayout = Layout;
+				Init.ComputeShader = Shaders[0];
 				Compute = GDynamicRHI->RHICreateComputePipelineState("DeferredCompute", Init);
 				ASSERT_TRUE(Compute);
 			}
@@ -1016,7 +1004,7 @@ namespace Durin
 			{
 				Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
 				FGraphicsPipelineStateInitializer Init;
-				Init.BoundShaders = {Shaders[1], Shaders[2]}; Init.PipelineLayout = Layout;
+				Init.BoundShaders = {Shaders[1], Shaders[2]};
 				Init.VertexDeclaration = Declaration; Init.RenderTargetLayout = TargetLayout;
 				Graphics = GDynamicRHI->RHICreateGraphicsPipelineState("DeferredGraphics", Init);
 				ASSERT_TRUE(Graphics);
@@ -1045,7 +1033,7 @@ namespace Durin
 			EXPECT_TRUE(Commands.CreateShaderResourceView(Storage, FRHIViewDesc::CreateBufferSRV()));
 			const std::array Parameters{
 				FRHIShaderParameterResource{.Resource = Uniform.GetReference(), .BindingIndex = 0,
-					.Type = bDynamic ? ERHIBindingType::UniformBufferDynamic : ERHIBindingType::UniformBuffer, .Size = 16},
+					.Type = ERHIBindingType::UniformBuffer, .Size = 16},
 				FRHIShaderParameterResource{.Resource = StorageView.GetReference(), .BindingIndex = 1,
 					.Type = ERHIBindingType::BufferSRV}};
 			FBufferRHIRef Indirect;
@@ -1105,7 +1093,11 @@ namespace Durin
 				{
 					if (Pixel) Commands.Transition({Output,
 						ERHIAccess::ComputeShaderReadWrite, ERHIAccess::ComputeShaderReadWrite});
-					Commands.PushConstants(EShaderStageFlags::Compute, 0, sizeof(Pixel), &Pixel);
+					const std::array<uint32, 4> DispatchData{Pixel};
+					const auto Position = Commands.CreateUniformBufferRange(DispatchData.data(), sizeof(DispatchData));
+					Commands.SetShaderParameters(Shaders[0], std::array{FRHIShaderParameterResource{
+						.Resource = Position.Buffer, .BindingIndex = 3, .Type = ERHIBindingType::UniformBuffer,
+						.Offset = Position.Offset, .Size = Position.Size}});
 					if (bIndirect) Commands.DispatchIndirect(Indirect, 0);
 					else Commands.Dispatch(1, 1, 1);
 				}
@@ -1130,11 +1122,10 @@ namespace Durin
 			SCOPED_TRACE(Mode);
 			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
 			for (const bool bCompute : {false, true})
-			for (const bool bDynamic : {false, true})
 			for (const bool bIndirect : {false, true})
 			{
-				SCOPED_TRACE(std::format("compute={} dynamic={} indirect={}", bCompute, bDynamic, bIndirect));
-				VulkanRHI::RunVulkanTestFrame([&] { CheckBinding(bCompute, bDynamic, bIndirect); });
+				SCOPED_TRACE(std::format("compute={} indirect={}", bCompute, bIndirect));
+				VulkanRHI::RunVulkanTestFrame([&] { CheckBinding(bCompute, bIndirect); });
 				ASSERT_FALSE(HasFatalFailure());
 			}
 		}
@@ -1152,11 +1143,12 @@ namespace Durin
 			RWBuffer<uint> Result;
 			Buffer<uint> ReadResult;
 			RWTexture2D<float4> Pixels;
-			struct FPush { uint Index; };
-			[[vk::push_constant]] ConstantBuffer<FPush> Push;
 			[numthreads(1,1,1)]
 			void Produce() {
-				Result[Push.Index] = uint(round(Color[0].x * 255)) | (Green[0] << 8) | (Blue.Load(0) << 16);
+				uint r = uint(round(Color[0].x * 255)), g = Green[0], b = Blue.Load(0);
+				// Each discard increments one channel. Keep every descriptor bound across dispatches.
+				uint version = uint(r == 11) + uint(g == 21) + uint(b == 31);
+				Result[version] = r | (g << 8) | (b << 16);
 			}
 			[numthreads(1,1,1)]
 			void Consume(uint3 id : SV_DispatchThreadID) {
@@ -1179,19 +1171,10 @@ namespace Durin
 			for (uint32 I = 0; I < 2; ++I)
 			{
 				const auto& Source = Compiled.CompiledShaders[I];
-				auto Desc = FRHIShaderCreateDesc::Create(Source.DebugName.c_str(), Source.Frequency, Source.Code, Source.CodeHash);
-				Desc.SetEntryPoint(Source.BinaryEntryPoint.c_str());
+				auto Desc = MakeShaderCreateDesc(Source);
 				Shaders[I] = GDynamicRHI->RHICreateShader(Desc);
 				FComputePipelineStateInitializer Init;
 				Init.ComputeShader = Shaders[I];
-				ASSERT_TRUE(BuildPipelineLayoutFromReflection(std::array{Source.Reflection}, Init.PipelineLayout));
-				if (I == 1)
-				{
-					// Extend the shader layout with an empty set and a sparse array in set 2.
-					Init.PipelineLayout.BindingLayouts.resize(3);
-					Init.PipelineLayout.BindingLayouts[2].BindingLayouts.emplace_back(
-						EShaderStageFlags::Compute, 7, ERHIBindingType::BufferSRV, 2);
-				}
 				Pipelines[I] = GDynamicRHI->RHICreateComputePipelineState("Rename", Init);
 				ASSERT_TRUE(Pipelines[I]);
 			}
@@ -1254,7 +1237,6 @@ namespace Durin
 			Discard(Color, 10);
 			Discard(Green, 20);
 			Discard(Blue, 30);
-			const auto CreationsBefore = GDynamicRHI->RHIGetPipelineCacheStatistics().DescriptorSnapshots.NativeCreations;
 			Cmd.SetComputePipelineState(*Pipelines[0]);
 			Cmd.SetShaderParameters(Shaders[0], std::array{
 				FRHIShaderParameterResource{.Resource = ColorView, .BindingIndex = Slot(0, "Color"), .Type = ERHIBindingType::TexelBufferSRV},
@@ -1268,7 +1250,6 @@ namespace Durin
 				if (I == 2) Discard(Green, 21);
 				if (I == 3) Discard(Blue, 31);
 				if (I) Cmd.Transition({Result, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::ComputeShaderReadWrite});
-				Cmd.PushConstants(EShaderStageFlags::Compute, 0, sizeof(I), &I);
 				if (I == 3) Cmd.DispatchIndirect(Arguments, Offset);
 				else Cmd.Dispatch(1, 1, 1);
 			}
@@ -1279,10 +1260,6 @@ namespace Durin
 				FRHITransitionInfo::Whole(Output, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite)});
 			Cmd.SetComputePipelineState(*Pipelines[1]);
 			Cmd.SetShaderParameters(Shaders[1], std::array{
-				FRHIShaderParameterResource{.Resource = GreenView, .SetIndex = 2, .BindingIndex = 7,
-					.ArrayElement = 1, .Type = ERHIBindingType::BufferSRV},
-				FRHIShaderParameterResource{.Resource = BlueView, .SetIndex = 2, .BindingIndex = 7,
-					.ArrayElement = 0, .Type = ERHIBindingType::BufferSRV},
 				FRHIShaderParameterResource{.Resource = Read, .BindingIndex = Slot(1, "ReadResult"), .Type = ERHIBindingType::TexelBufferSRV},
 				FRHIShaderParameterResource{.Resource = Cmd.CreateUnorderedAccessView(Output, FRHIViewDesc::CreateTextureUAV()),
 					.BindingIndex = Slot(1, "Pixels"), .Type = ERHIBindingType::StorageImage}});
@@ -1300,7 +1277,6 @@ namespace Durin
 				EXPECT_EQ(Pixels[I * 4 + 2], std::byte(30 + (I >= 3)));
 			}
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				EXPECT_EQ(GDynamicRHI->RHIGetPipelineCacheStatistics().DescriptorSnapshots.NativeCreations - CreationsBefore, 4u + 2u * 3u);
 				EXPECT_NE(NativeSRV(ColorView).ViewId, InitialColorId);
 				EXPECT_NE(NativeWrite.ViewId, InitialWriteId);
 				EXPECT_NE(NativeWrite.ViewId, NativeSRV(Read).ViewId);
@@ -1344,8 +1320,7 @@ namespace Durin
 			const auto& VS = Compiled.CompiledShaders[0];
 			const auto& PS = Compiled.CompiledShaders[1];
 			auto MakeShader = [](const auto& Source) {
-				auto Desc = FRHIShaderCreateDesc::Create(Source.DebugName.c_str(), Source.Frequency, Source.Code, Source.CodeHash);
-				Desc.SetEntryPoint(Source.BinaryEntryPoint.c_str());
+				auto Desc = MakeShaderCreateDesc(Source);
 				return GDynamicRHI->RHICreateShader(Desc);
 			};
 			auto Vertex = MakeShader(VS);
@@ -1356,7 +1331,6 @@ namespace Durin
 			Init.VertexDeclaration = Declaration;
 			Init.RenderTargetLayout.NumColorRenderTargets = 1;
 			Init.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = EPixelFormat::RGBA8_UNORM;
-			ASSERT_TRUE(BuildPipelineLayoutFromReflection(std::array{VS.Reflection, PS.Reflection}, Init.PipelineLayout));
 			auto Pipeline = GDynamicRHI->RHICreateGraphicsPipelineState("RenameGraphics", Init);
 			ASSERT_TRUE(Pipeline);
 			auto Buffer = GDynamicRHI->RHICreateBuffer(Cmd, FRHIBufferCreateDesc::Create("Colors", 4, 0,
@@ -1721,11 +1695,6 @@ namespace Durin
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 2u);
 		const FShaderCode& CompiledShader = Compiled.CompiledShaders[0];
-		FPipelineLayoutDesc ReflectedLayout;
-		FShaderOperationResult ReflectionError;
-		ASSERT_TRUE((ReflectionError = BuildPipelineLayoutFromReflection(std::span(&CompiledShader.Reflection, 1), ReflectedLayout))) << std::string(ReflectionError.error());
-		FPipelineLayoutDesc SecondReflectedLayout;
-		ASSERT_TRUE((ReflectionError = BuildPipelineLayoutFromReflection(std::span(&Compiled.CompiledShaders[1].Reflection, 1), SecondReflectedLayout))) << std::string(ReflectionError.error());
 		FShaderCompileOptions InteropOptions(VulkanShaderTarget);
 		InteropOptions.EntryPoints = {"VertexMain", "FragmentMain"};
 		InteropOptions.Frequencies = {
@@ -1736,11 +1705,6 @@ namespace Durin
 					/ "ComputeGraphicsInterop.slang").string(), InteropOptions);
 		ASSERT_TRUE(InteropCompiled) << FormatShaderCompilerErrors(InteropCompiled.Errors);
 		ASSERT_EQ(InteropCompiled.CompiledShaders.size(), 2u);
-		FPipelineLayoutDesc InteropLayout;
-		const std::array InteropReflections{
-			InteropCompiled.CompiledShaders[0].Reflection,
-			InteropCompiled.CompiledShaders[1].Reflection};
-		ASSERT_TRUE((ReflectionError = BuildPipelineLayoutFromReflection(InteropReflections, InteropLayout))) << std::string(ReflectionError.error());
 
 		// Compare executors on the default queue. Exercise each override once.
 		struct FVariant { const char* Mode; const char* QueuePolicy; };
@@ -1753,24 +1717,15 @@ namespace Durin
 			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
-				FRHIShaderCreateDesc ShaderDesc = FRHIShaderCreateDesc::Create(
-					CompiledShader.DebugName.c_str(), CompiledShader.Frequency,
-					CompiledShader.Code, CompiledShader.CodeHash);
-				ShaderDesc.SetEntryPoint(CompiledShader.BinaryEntryPoint.c_str());
+				FRHIShaderCreateDesc ShaderDesc = MakeShaderCreateDesc(CompiledShader);
 				FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(ShaderDesc);
 				const FShaderCode& SecondCompiledShader = Compiled.CompiledShaders[1];
-				FRHIShaderCreateDesc SecondShaderDesc = FRHIShaderCreateDesc::Create(
-					SecondCompiledShader.DebugName.c_str(), SecondCompiledShader.Frequency,
-					SecondCompiledShader.Code, SecondCompiledShader.CodeHash);
-				SecondShaderDesc.SetEntryPoint(
-					SecondCompiledShader.BinaryEntryPoint.c_str());
+				FRHIShaderCreateDesc SecondShaderDesc = MakeShaderCreateDesc(SecondCompiledShader);
 				FShaderRHIRef SecondShader =
 					GDynamicRHI->RHICreateShader(SecondShaderDesc);
 				auto MakeInteropShader = [&](uint32 Index) {
 					const FShaderCode& Source = InteropCompiled.CompiledShaders[Index];
-					FRHIShaderCreateDesc Desc = FRHIShaderCreateDesc::Create(
-						Source.DebugName.c_str(), Source.Frequency, Source.Code, Source.CodeHash);
-					Desc.SetEntryPoint(Source.BinaryEntryPoint.c_str());
+					FRHIShaderCreateDesc Desc = MakeShaderCreateDesc(Source);
 					return GDynamicRHI->RHICreateShader(Desc);
 				};
 				FShaderRHIRef InteropVertex = MakeInteropShader(0);
@@ -1779,13 +1734,11 @@ namespace Durin
 					GDynamicRHI->RHICreateVertexDeclaration({});
 				FComputePipelineStateInitializer PipelineInitializer;
 				PipelineInitializer.ComputeShader = Shader;
-				PipelineInitializer.PipelineLayout = ReflectedLayout;
 				FComputePipelineStateRHIRef Pipeline =
 					GDynamicRHI->RHICreateComputePipelineState(
 						"PublicComputePipeline", PipelineInitializer);
 				FComputePipelineStateInitializer SecondPipelineInitializer;
 				SecondPipelineInitializer.ComputeShader = SecondShader;
-				SecondPipelineInitializer.PipelineLayout = SecondReflectedLayout;
 				FComputePipelineStateRHIRef SecondPipeline =
 					GDynamicRHI->RHICreateComputePipelineState(
 						"PublicComputeSecondPipeline", SecondPipelineInitializer);
@@ -1796,15 +1749,6 @@ namespace Durin
 					GDynamicRHI->RHICreateComputePipelineState(
 						"DifferentDiagnosticName", PipelineInitializer);
 				ASSERT_EQ(EqualPipeline.GetReference(), Pipeline.GetReference());
-				FComputePipelineStateInitializer DifferentInitializer =
-					PipelineInitializer;
-				DifferentInitializer.PipelineLayout.BindingLayouts.emplace_back();
-				FComputePipelineStateRHIRef DifferentPipeline =
-					GDynamicRHI->RHICreateComputePipelineState(
-						"PublicComputePipeline", DifferentInitializer);
-				ASSERT_TRUE(DifferentPipeline);
-				EXPECT_NE(DifferentPipeline.GetReference(), Pipeline.GetReference());
-
 				FBufferRHIRef OutputBuffer = GDynamicRHI->RHICreateBuffer(Commands,
 					FRHIBufferCreateDesc::Create("ComputeOutputBuffer", 16, 4,
 						EBufferUsageFlags::StructuredBuffer
@@ -1831,7 +1775,6 @@ namespace Durin
 				FGraphicsPipelineStateInitializer GraphicsInitializer;
 				GraphicsInitializer.BoundShaders = {InteropVertex, InteropFragment};
 				GraphicsInitializer.VertexDeclaration = VertexDeclaration;
-				GraphicsInitializer.PipelineLayout = InteropLayout;
 				GraphicsInitializer.RenderTargetLayout = RenderTargetLayout;
 				FGraphicsPipelineStateRHIRef GraphicsPipeline =
 					GDynamicRHI->RHICreateGraphicsPipelineState(
@@ -1868,12 +1811,14 @@ namespace Durin
 							ERDGPassType::Compute, Params, [Pipeline, SecondPipeline, Shader, SecondShader, Index](FRHICommandListImmediate& List,
 								const auto& P) {
 								List.SetComputePipelineState(Index == 0 ? *Pipeline : *SecondPipeline);
-								const uint32 Increment = Index == 0 ? 0 : 1;
-								List.PushConstants(EShaderStageFlags::Compute, 0, sizeof(Increment), &Increment);
+								const std::array<uint32, 4> Increment{Index == 0 ? 0u : 1u};
+								const auto ParamsRange = List.CreateUniformBufferRange(Increment.data(), sizeof(Increment));
 								const auto Range = P.Buffer.Binding.GetRange();
 								const auto BufferUAV = CreateShaderBufferView(List, P.Buffer.Binding.GetBuffer()->GetRHI(),
 									ERHIBindingType::BufferUAV, Range.Offset, Range.Size);
 								std::array Parameters{
+									FRHIShaderParameterResource{.Resource = ParamsRange.Buffer, .BindingIndex = 2,
+										.Type = ERHIBindingType::UniformBuffer, .Offset = ParamsRange.Offset, .Size = ParamsRange.Size},
 									FRHIShaderParameterResource{.Resource = BufferUAV,
 										.SetIndex = 0, .BindingIndex = 0, .Type = ERHIBindingType::BufferUAV},
 									FRHIShaderParameterResource{.Resource = P.Texture->GetRHI(),
@@ -1904,10 +1849,10 @@ namespace Durin
 					Commands.Transition({OutputImage, WholeColor, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite});
 					Commands.SwitchPipeline(ERHIPipeline::Graphics);
 					Commands.SetComputePipelineState(*Pipeline);
-					const uint32 NoIncrement = 0;
-					Commands.PushConstants(EShaderStageFlags::Compute, 0,
-						sizeof(NoIncrement), &NoIncrement);
+					std::array<uint32, 4> Values{};
+					auto Uniform = Commands.CreateUniformBuffer({16}, ERHIBufferLifetimeUsage::MultiFrame, std::as_bytes(std::span{Values}));
 					std::array Parameters{
+						FRHIShaderParameterResource{.Resource = Uniform, .BindingIndex = 2, .Type = ERHIBindingType::UniformBuffer, .Size = 16},
 						FRHIShaderParameterResource{.Resource = BufferView.GetReference(),
 							.SetIndex = 0, .BindingIndex = 0,
 							.Type = ERHIBindingType::BufferUAV},
@@ -1915,7 +1860,7 @@ namespace Durin
 							.SetIndex = 0, .BindingIndex = 1,
 							.Type = ERHIBindingType::StorageImage}};
 					Commands.SetShaderParameters(Shader, Parameters);
-					// A native boundary must preserve pipeline, descriptors and constants.
+					// A native boundary must preserve the pipeline and descriptors.
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 					Commands.Dispatch(4, 1, 1);
 					Commands.Transition({OutputBuffer, ERHIAccess::ComputeShaderReadWrite,
@@ -1924,9 +1869,8 @@ namespace Durin
 						ERHIAccess::ComputeShaderReadWrite});
 					Commands.SwitchPipeline(ERHIPipeline::Graphics);
 					Commands.SetComputePipelineState(*SecondPipeline);
-					const uint32 Increment = 1;
-					Commands.PushConstants(EShaderStageFlags::Compute, 0,
-						sizeof(Increment), &Increment);
+					Values[0] = 1;
+					Commands.UpdateUniformBuffer(Uniform, std::as_bytes(std::span{Values}));
 					Commands.SetShaderParameters(SecondShader, Parameters);
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 					Commands.Dispatch(4, 1, 1);
@@ -1936,11 +1880,9 @@ namespace Durin
 						ERHIAccess::ComputeShaderReadWrite});
 					Commands.SwitchPipeline(ERHIPipeline::Graphics);
 					Commands.SetComputePipelineState(*SecondPipeline);
-					Commands.PushConstants(EShaderStageFlags::Compute, 0,
-						sizeof(Increment), &Increment);
 					Commands.SetShaderParameters(SecondShader, Parameters);
 					// Repeat the same bindings after pool retirement without relying on
-					// BeginFrame. Constants and pending bindings must survive.
+					// BeginFrame. Pending bindings must survive.
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 					GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
 						VulkanRHI::SubmitImmediateContextForTesting();
@@ -2017,24 +1959,13 @@ namespace Durin
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 1u);
 		const FShaderCode& CompiledShader = Compiled.CompiledShaders[0];
-		FPipelineLayoutDesc Layout;
-		FShaderOperationResult Error;
-		ASSERT_TRUE((Error = BuildPipelineLayoutFromReflection(std::span(&CompiledShader.Reflection, 1), Layout))) << std::string(Error.error());
-		ASSERT_EQ(Layout.BindingLayouts.size(), 1u);
-		ASSERT_EQ(Layout.BindingLayouts[0].BindingLayouts.size(), 4u);
-		EXPECT_EQ(Layout.BindingLayouts[0].BindingLayouts[0].Type, ERHIBindingType::Texture);
-		EXPECT_EQ(Layout.BindingLayouts[0].BindingLayouts[2].Type, ERHIBindingType::StorageImage);
 
 		VulkanRHI::RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
-			FRHIShaderCreateDesc ShaderDesc = FRHIShaderCreateDesc::Create(
-				CompiledShader.DebugName.c_str(), CompiledShader.Frequency,
-				CompiledShader.Code, CompiledShader.CodeHash);
-			ShaderDesc.SetEntryPoint(CompiledShader.BinaryEntryPoint.c_str());
+			FRHIShaderCreateDesc ShaderDesc = MakeShaderCreateDesc(CompiledShader);
 			FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(ShaderDesc);
 			FComputePipelineStateInitializer Initializer;
 			Initializer.ComputeShader = Shader;
-			Initializer.PipelineLayout = Layout;
 			FComputePipelineStateRHIRef Pipeline =
 				GDynamicRHI->RHICreateComputePipelineState("VolumeTextureCompute", Initializer);
 			ASSERT_TRUE(Shader && Pipeline);
@@ -2134,20 +2065,13 @@ namespace Durin
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 1u);
 		const FShaderCode& CompiledShader = Compiled.CompiledShaders[0];
-		FPipelineLayoutDesc Layout;
-		FShaderOperationResult Error;
-		ASSERT_TRUE((Error = BuildPipelineLayoutFromReflection(std::span(&CompiledShader.Reflection, 1), Layout))) << std::string(Error.error());
 
 		VulkanRHI::RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
-			FRHIShaderCreateDesc ShaderDesc = FRHIShaderCreateDesc::Create(
-				CompiledShader.DebugName.c_str(), CompiledShader.Frequency,
-				CompiledShader.Code, CompiledShader.CodeHash);
-			ShaderDesc.SetEntryPoint(CompiledShader.BinaryEntryPoint.c_str());
+			FRHIShaderCreateDesc ShaderDesc = MakeShaderCreateDesc(CompiledShader);
 			FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(ShaderDesc);
 			FComputePipelineStateInitializer Initializer;
 			Initializer.ComputeShader = Shader;
-			Initializer.PipelineLayout = Layout;
 			FComputePipelineStateRHIRef Pipeline =
 				GDynamicRHI->RHICreateComputePipelineState(
 					"VolumetricCloudFixture", Initializer);
@@ -2308,9 +2232,7 @@ namespace Durin
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			auto MakeShader = [&](uint32 Index) {
 				const FShaderCode& Shader = Compiled.CompiledShaders[Index];
-				FRHIShaderCreateDesc Desc = FRHIShaderCreateDesc::Create(
-					Shader.DebugName.c_str(), Shader.Frequency, Shader.Code, Shader.CodeHash);
-				Desc.SetEntryPoint(Shader.BinaryEntryPoint.c_str());
+				FRHIShaderCreateDesc Desc = MakeShaderCreateDesc(Shader);
 				return GDynamicRHI->RHICreateShader(Desc);
 			};
 			FShaderRHIRef Vertex = MakeShader(0);
@@ -2326,25 +2248,19 @@ namespace Durin
 			Attachment.Format = EPixelFormat::RGBA8_UNORM;
 			Attachment.LoadAction = ERHIRenderTargetLoadAction::Clear;
 			Attachment.StoreAction = ERHIRenderTargetStoreAction::Store;
-			auto MakePipeline = [&](FRHIShader* Fragment, ERHIBindingType Type,
+			auto MakePipeline = [&](FRHIShader* Fragment,
 				const char* Name, ERHIColorWriteMask Mask = ERHIColorWriteMask::All) {
 				FGraphicsPipelineStateInitializer Initializer;
 				Initializer.RenderTargetLayout = Layout;
 				Initializer.BlendState = RHICreateBlendState({FRHIColorBlendState{.ColorWriteMask = Mask}});
 				Initializer.BoundShaders = {Vertex, Fragment};
 				Initializer.VertexDeclaration = VertexDeclaration;
-				auto& Bindings = Initializer.PipelineLayout.BindingLayouts
-					.emplace_back().BindingLayouts;
-				Bindings.emplace_back(EShaderStageFlags::Fragment, 0, Type);
-				if (Type == ERHIBindingType::Texture)
-					Bindings.emplace_back(EShaderStageFlags::Fragment, 1,
-						ERHIBindingType::Sampler);
 				return GDynamicRHI->RHICreateGraphicsPipelineState(Name, Initializer);
 			};
 			FGraphicsPipelineStateRHIRef StoragePipeline = MakePipeline(
-				StorageFragment, ERHIBindingType::StorageImage, "DualUseStoragePipeline");
+				StorageFragment, "DualUseStoragePipeline");
 			FGraphicsPipelineStateRHIRef SamplePipeline = MakePipeline(
-				SampleFragment, ERHIBindingType::Texture, "DualUseSamplePipeline");
+				SampleFragment, "DualUseSamplePipeline");
 			ASSERT_TRUE(StoragePipeline && SamplePipeline);
 
 			FTextureRHIRef DualUse = RHICreateTexture(
@@ -2376,7 +2292,7 @@ namespace Durin
 				Commands.SetViewport(float(Left), 0, 0, 4, 4, 1);
 				Commands.SetScissor(float(Left), 0, float(4 - Left), 4);
 				std::array Image{FRHIShaderParameterResource{
-					.Resource = View, .SetIndex = 0, .BindingIndex = 0,
+					.Resource = View, .SetIndex = 0, .BindingIndex = Type == ERHIBindingType::Texture ? 0u : 2u,
 					.ArrayElement = 0, .Type = Type}};
 				Commands.SetShaderParameters(Shader, Image);
 				if (Type == ERHIBindingType::Texture)
@@ -2428,9 +2344,9 @@ namespace Durin
 			Commands.Transition({StorageTarget0.GetReference(),
 				ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::GraphicsShaderRead});
 			const auto SeedView = Commands.CreateShaderResourceView(StorageTarget0, FRHIViewDesc::CreateTextureSRV());
-			const auto FirstSample = MakePipeline(SampleFragment, ERHIBindingType::Texture, "FirstSample", ERHIColorWriteMask::Red);
-			const auto FirstStore = MakePipeline(StorageFragment, ERHIBindingType::StorageImage, "FirstStore", ERHIColorWriteMask::Red);
-			const auto SecondSample = MakePipeline(SampleFragment, ERHIBindingType::Texture, "SecondSample");
+			const auto FirstSample = MakePipeline(SampleFragment, "FirstSample", ERHIColorWriteMask::Red);
+			const auto FirstStore = MakePipeline(StorageFragment, "FirstStore", ERHIColorWriteMask::Red);
+			const auto SecondSample = MakePipeline(SampleFragment, "SecondSample");
 			ASSERT_TRUE(SeedView && FirstSample && FirstStore && SecondSample);
 			for (bool bWriteInput : {false, true})
 			{
@@ -2489,8 +2405,8 @@ namespace Durin
 			const auto StoreWord = MakeShader(3);
 			const auto ReadWord = MakeShader(4);
 			ASSERT_TRUE(StoreWord && ReadWord);
-			const auto StorePSO = MakePipeline(StoreWord, ERHIBindingType::BufferUAV, "StoreWord");
-			const auto ReadPSO = MakePipeline(ReadWord, ERHIBindingType::BufferSRV, "ReadWord");
+			const auto StorePSO = MakePipeline(StoreWord, "StoreWord");
+			const auto ReadPSO = MakePipeline(ReadWord, "ReadWord");
 			ASSERT_TRUE(StorePSO && ReadPSO);
 			for (bool bOverlap : {false, true})
 			{
@@ -2520,7 +2436,7 @@ namespace Durin
 						const auto Range = Params.Words.Binding.GetRange();
 						const auto View = CreateShaderBufferView(List, Params.Words.Binding.GetBuffer()->GetRHI(), Type, Range.Offset, Range.Size);
 						List.SetShaderParameters(bStore ? StoreWord : ReadWord, std::array{FRHIShaderParameterResource{
-							.Resource = View, .SetIndex = 0, .BindingIndex = 0, .Type = Type}});
+							.Resource = View, .SetIndex = 0, .BindingIndex = bStore ? 3u : 4u, .Type = Type}});
 						List.Draw({.VertexCount = 3});
 					});
 				};

@@ -14,28 +14,21 @@ namespace Durin
 		};
 		struct FFixture
 		{
-			FPipelineLayoutDesc Layout;
 			std::array<ShaderFormat::FMetalBindingMap, 2> Maps;
 			std::shared_ptr<const FMetalBindingPlan> Plan;
 			FFixture()
 			{
-				const auto Both = EShaderStageFlags::Vertex | EShaderStageFlags::Fragment;
-				Layout.BindingLayouts.resize(8);
-				Layout.BindingLayouts[7].BindingLayouts = {{Both, 65000, ERHIBindingType::UniformBufferDynamic, 2},
-					{EShaderStageFlags::Fragment, 65535, ERHIBindingType::Sampler, 1}};
-				Layout.PushConstantRanges = {{Both, 4, 4}, {Both, 12, 8}};
-				const std::vector<ShaderFormat::FLogicalBinding> Logical{{7, Layout.BindingLayouts[7].BindingLayouts[0]},
-					{7, Layout.BindingLayouts[7].BindingLayouts[1]}};
-				Maps[0] = *ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Vertex, std::span(Logical).first(1), true);
-				Maps[1] = *ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Fragment, Logical, true);
+				const std::array Logical{
+					FShaderResourceBinding{"", EShaderStageFlags::Vertex | EShaderStageFlags::Fragment, 7, 65000, ERHIBindingType::UniformBuffer, 2},
+					FShaderResourceBinding{"", EShaderStageFlags::Fragment, 7, 65535, ERHIBindingType::Sampler}};
+				Maps[0] = *ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Vertex, std::span(Logical).first(1));
+				Maps[1] = *ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Fragment, Logical);
 				Plan = Prepare();
 			}
 			auto Prepare() const -> std::shared_ptr<const FMetalBindingPlan>
 			{
-				const std::array Stages{
-					FMetalStageBindings{EShaderFrequency::Vertex, Maps[0].Bindings, Maps[0].PushConstantBufferSlot},
-					FMetalStageBindings{EShaderFrequency::Fragment, Maps[1].Bindings, Maps[1].PushConstantBufferSlot}};
-				return PrepareMetalBindings(Layout, Stages);
+				return PrepareMetalBindings({EShaderStageFlags::Vertex, Maps[0].Bindings},
+					{EShaderStageFlags::Fragment, Maps[1].Bindings});
 			}
 		};
 	}
@@ -51,29 +44,7 @@ namespace Durin
 		EXPECT_EQ(Fixture.Plan->Operations[2].ParameterIndex, 0u);
 		EXPECT_EQ(Fixture.Plan->Operations[2].NativeSlot, 0u);
 		EXPECT_EQ(Fixture.Plan->Operations[4].NativeSlot, 0u);
-		EXPECT_EQ(Fixture.Plan->Push[0].NativeSlot, 18u);
-		EXPECT_EQ(Fixture.Plan->Push[1].NativeSlot, 2u);
-		EXPECT_EQ(Fixture.Plan->Push[0].Extent, 20u);
 		EXPECT_LT(Fixture.Plan->RetainedBytes(), 4096u);
-	}
-
-	TEST(FMetalBindingPlanTests, FailedPreparationNeverPublishesPartialOperations)
-	{
-		FFixture Fixture;
-		Fixture.Maps[0].Bindings[0].Count = 1;
-		EXPECT_FALSE(Fixture.Prepare());
-		Fixture.Maps[0].Bindings[0].Count = 2;
-		Fixture.Maps[0].Bindings[0].Slot = 0;
-		EXPECT_FALSE(Fixture.Prepare());
-		Fixture.Maps[0].Bindings[0].Slot = 16;
-		Fixture.Maps[0].PushConstantBufferSlot = UINT32_MAX;
-		EXPECT_FALSE(Fixture.Prepare());
-		Fixture.Maps[0].PushConstantBufferSlot = 18;
-		Fixture.Layout.BindingLayouts[7].BindingLayouts[0].ArraySize = 65537;
-		EXPECT_FALSE(Fixture.Prepare());
-		Fixture.Layout.BindingLayouts[7].BindingLayouts[0].ArraySize = 2;
-		Fixture.Layout.PushConstantRanges[0].Size = 65536;
-		EXPECT_FALSE(Fixture.Prepare());
 	}
 
 	TEST(FMetalBindingPlanTests, DenseUpdatesRetainOwnersAndResetOnPipelineReplacement)
@@ -85,7 +56,7 @@ namespace Durin
 		EXPECT_FALSE(State.IsComplete());
 		auto Resource = MakeRefCount<FBindingTestResource>();
 		auto Other = MakeRefCount<FBindingTestResource>();
-		FRHIShaderParameterResource Parameter{Resource.GetReference(), 7, 65000, 0, ERHIBindingType::UniformBufferDynamic, 256, 64};
+		FRHIShaderParameterResource Parameter{Resource.GetReference(), 7, 65000, 0, ERHIBindingType::UniformBuffer, 256, 64};
 		const auto Index = State.Find(Parameter, EShaderStageFlags::Vertex);
 		ASSERT_TRUE(Index);
 		State.Write(*Index, Parameter);
@@ -107,28 +78,6 @@ namespace Durin
 		EXPECT_FALSE(State.IsComplete());
 		EXPECT_EQ(Other->GetRefCount(), 1u);
 		State.Reset();
-		EXPECT_FALSE(State.IsComplete());
-	}
-
-	TEST(FMetalBindingPlanTests, PushCoverageRejectsHolesAndTracksPartialWritesWithoutSearchingAtSubmit)
-	{
-		FFixture Fixture;
-		FMetalPushState State;
-		ASSERT_TRUE(Fixture.Plan);
-		State.Reset(&Fixture.Plan->Push[0]);
-		EXPECT_FALSE(State.IsComplete());
-		const std::array<uint32, 3> Data{1, 2, 3};
-		EXPECT_FALSE(State.Write(0, 4, Data.data()));
-		EXPECT_FALSE(State.Write(4, 12, Data.data()));
-		EXPECT_FALSE(State.Write(UINT32_MAX, 4, Data.data()));
-		EXPECT_TRUE(State.Write(4, 4, Data.data()));
-		EXPECT_TRUE(State.Write(12, 4, Data.data() + 1));
-		EXPECT_FALSE(State.IsComplete());
-		EXPECT_TRUE(State.Write(16, 4, Data.data() + 2));
-		EXPECT_TRUE(State.IsComplete());
-		EXPECT_TRUE(State.Write(16, 4, Data.data()));
-		EXPECT_TRUE(State.IsComplete());
-		State.Reset(&Fixture.Plan->Push[0]);
 		EXPECT_FALSE(State.IsComplete());
 	}
 
@@ -175,14 +124,10 @@ namespace Durin
 
 	TEST(FMetalBindingPlanTests, ComputeStorageArraysUseDenseStateAcrossEncoderReemission)
 	{
-		FPipelineLayoutDesc Layout;
-		Layout.BindingLayouts.resize(2);
-		Layout.BindingLayouts[1].BindingLayouts = {{EShaderStageFlags::Compute, 65535, ERHIBindingType::StorageImage, 2}};
-		const std::array Logical{ShaderFormat::FLogicalBinding{1, Layout.BindingLayouts[1].BindingLayouts[0]}};
-		const auto Map = ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Logical, false);
+		const std::array Logical{FShaderResourceBinding{"", EShaderStageFlags::Compute, 1, 65535, ERHIBindingType::StorageImage, 2}};
+		const auto Map = ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Logical);
 		ASSERT_TRUE(Map);
-		const std::array Stages{FMetalStageBindings{EShaderFrequency::Compute, Map->Bindings, Map->PushConstantBufferSlot}};
-		const auto Plan = PrepareMetalBindings(Layout, Stages);
+		const auto Plan = PrepareMetalBindings({EShaderStageFlags::Compute, Map->Bindings});
 		ASSERT_TRUE(Plan);
 		ASSERT_EQ(Plan->Operations.size(), 2u);
 		FMetalParameterState State;
@@ -217,7 +162,7 @@ namespace Durin
 		auto Fixture = FMetalShaderFixture::Create("Fixture", EShaderFrequency::Compute, Code, FXxHash128::HashBuffer(Code));
 		Fixture.Target = MetalShaderTarget; Fixture.CodeFormat = EShaderCodeFormat::Msl20Source;
 		Fixture.ComputeThreadGroupSize = {1, 1, 1}; Fixture.SetEntryPoint("mainA");
-		Fixture.RemapIdentity = ComputeMetalBindingRemapIdentity(Fixture.Frequency, {}, UINT32_MAX);
+		Fixture.RemapIdentity = ComputeMetalBindingRemapIdentity(Fixture.Frequency, {});
 		auto Desc = FinalizeMetalFixture(Fixture);
 		EXPECT_TRUE(ShaderFormat::ValidateShaderCreateDesc(Desc));
 		Fixture.RemapIdentity.HashLow ^= 1;

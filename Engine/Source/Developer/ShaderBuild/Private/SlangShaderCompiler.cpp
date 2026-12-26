@@ -12,6 +12,42 @@ namespace Durin
 {
 	namespace
 	{
+		auto ApplyGraphicsStageParameterSpaces(FShaderCode& Shader) -> std::expected<void, std::string>
+		{
+			if (Shader.Frequency != EShaderFrequency::Vertex && Shader.Frequency != EShaderFrequency::Fragment)
+				return std::unexpected("Graphics parameter spaces require a graphics stage");
+			if (Shader.CodeFormat != EShaderCodeFormat::Spirv15 || Shader.Code.size() < 20 || Shader.Code.size() % 4)
+				return std::unexpected("Graphics parameter spaces require SPIR-V intermediate code");
+			if (Shader.Frequency == EShaderFrequency::Vertex) return {};
+			constexpr uint32 Space = 1;
+			std::vector<uint32> Words(Shader.Code.size() / 4);
+			std::memcpy(Words.data(), Shader.Code.data(), Shader.Code.size());
+			if (Words[0] != 0x07230203) return std::unexpected("Invalid SPIR-V header");
+			for (size_t I = 5; I < Words.size();)
+			{
+				const uint32 Count = Words[I] >> 16;
+				const uint32 Op = Words[I] & 0xffff;
+				if (!Count || Count > Words.size() - I) return std::unexpected("Invalid SPIR-V instruction");
+				// OpDecorate DescriptorSet. All default-space variables move together.
+				if (Op == 71 && Count == 4 && Words[I + 2] == 34 && Words[I + 3] == 0) Words[I + 3] = Space;
+				I += Count;
+			}
+			auto& Reflection = Shader.Reflection;
+			std::set<std::pair<uint32, uint32>> Locations;
+			for (auto& B : Reflection.ResourceBindings)
+			{
+				if (B.SetIndex == 0) B.SetIndex = Space;
+				if (!Locations.emplace(B.SetIndex, B.BindingIndex).second)
+					return std::unexpected("Explicit descriptor space conflicts with the graphics stage root layout");
+			}
+			FByteBuffer Bytes(Shader.Code.size());
+			std::memcpy(Bytes.data(), Words.data(), Bytes.size());
+			Shader.Code = FSharedByteBuffer::Take(std::move(Bytes));
+			Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);
+			Shader.ShaderIdentity = {};
+			return {};
+		}
+
 		auto ToStageFlags(EShaderFrequency Frequency) -> EShaderStageFlags
 		{
 			switch (Frequency)
@@ -24,78 +60,6 @@ namespace Durin
 				return EShaderStageFlags::Compute;
 			default:
 				return EShaderStageFlags::None;
-			}
-		}
-
-		auto ResolvePushConstantByteSize(slang::TypeLayoutReflection* TypeLayout) -> uint32
-		{
-			if (!TypeLayout)
-			{
-				return 0;
-			}
-
-			slang::TypeLayoutReflection* SizeLayout = TypeLayout;
-			const slang::TypeReflection::Kind TypeKind = TypeLayout->getKind();
-			if (TypeKind == slang::TypeReflection::Kind::ConstantBuffer || TypeKind == slang::TypeReflection::Kind::ParameterBlock)
-			{
-				if (slang::TypeLayoutReflection* ElementTypeLayout = TypeLayout->getElementTypeLayout())
-				{
-					SizeLayout = ElementTypeLayout;
-				}
-			}
-
-			const size_t UniformSize = SizeLayout->getSize(slang::ParameterCategory::Uniform);
-			if (UniformSize != SLANG_UNKNOWN_SIZE && UniformSize != SLANG_UNBOUNDED_SIZE)
-			{
-				return static_cast<uint32>(UniformSize);
-			}
-
-			const size_t PushConstantSize = SizeLayout->getSize(slang::ParameterCategory::PushConstantBuffer);
-			if (PushConstantSize != SLANG_UNKNOWN_SIZE && PushConstantSize != SLANG_UNBOUNDED_SIZE)
-			{
-				return static_cast<uint32>(PushConstantSize);
-			}
-
-			return 0;
-		}
-
-		auto CollectPushConstantOffsets(
-			slang::VariableLayoutReflection* VariableLayout,
-			EShaderStageFlags StageFlags,
-			std::unordered_map<std::string, FPushConstantRange>& OutPushConstantRanges
-		) -> void
-		{
-			if (!VariableLayout)
-			{
-				return;
-			}
-
-			slang::TypeLayoutReflection* TypeLayout = VariableLayout->getTypeLayout();
-			if (!TypeLayout)
-			{
-				return;
-			}
-
-			if (VariableLayout->getCategory() == slang::ParameterCategory::PushConstantBuffer)
-			{
-				const size_t Offset = VariableLayout->getOffset(slang::ParameterCategory::PushConstantBuffer);
-				const uint32 Size = ResolvePushConstantByteSize(TypeLayout);
-				if (Offset != SLANG_UNKNOWN_SIZE
-					&& Offset != SLANG_UNBOUNDED_SIZE
-					&& Size > 0)
-				{
-					const std::string Name = VariableLayout->getName() ? VariableLayout->getName() : "";
-					OutPushConstantRanges[Name] = FPushConstantRange{
-						StageFlags,
-						static_cast<uint32>(Offset),
-						Size
-					};
-				}
-			}
-
-			for (unsigned FieldIndex = 0; FieldIndex < TypeLayout->getFieldCount(); ++FieldIndex)
-			{
-				CollectPushConstantOffsets(TypeLayout->getFieldByIndex(FieldIndex), StageFlags, OutPushConstantRanges);
 			}
 		}
 
@@ -117,125 +81,6 @@ namespace Durin
 			if (FoundIt->Name.empty())
 			{
 				FoundIt->Name = std::move(Binding.Name);
-			}
-		}
-
-		auto AppendPushConstantRange(FShaderReflectionData& OutReflection, FPushConstantRange Range) -> void
-		{
-			const auto FoundIt = std::ranges::find_if(OutReflection.PushConstantRanges, [&Range](const FPushConstantRange& ExistingRange) {
-				return ExistingRange.Offset == Range.Offset && ExistingRange.Size == Range.Size;
-			});
-			if (FoundIt == OutReflection.PushConstantRanges.end())
-			{
-				OutReflection.PushConstantRanges.push_back(Range);
-				return;
-			}
-
-			FoundIt->StageFlags |= Range.StageFlags;
-		}
-
-		auto CollectUsedPushConstantVariableNamesFromSpirv(std::span<const uint32> SpirvWords, std::unordered_set<std::string>& OutNames) -> bool
-		{
-			OutNames.clear();
-			if (SpirvWords.size() < 5)
-			{
-				return false;
-			}
-
-			constexpr uint32 SpvMagicNumber = 0x07230203u;
-			constexpr uint16 OpName = 5u;
-			constexpr uint16 OpVariable = 59u;
-			constexpr uint32 StorageClassPushConstant = 9u;
-
-			std::unordered_map<uint32, std::string> DebugNames;
-			std::unordered_set<uint32> PushConstantVariableIds;
-
-			for (size_t WordIndex = 5; WordIndex < SpirvWords.size();)
-			{
-				const uint32 InstructionWord = SpirvWords[WordIndex];
-				const uint16 WordCount = static_cast<uint16>(InstructionWord >> 16);
-				const uint16 Opcode = static_cast<uint16>(InstructionWord & 0xffffu);
-				if (WordCount == 0 || WordIndex + WordCount > SpirvWords.size())
-				{
-					return false;
-				}
-
-				switch (Opcode)
-				{
-				case OpName:
-				{
-					if (WordCount >= 3)
-					{
-						const uint32 TargetId = SpirvWords[WordIndex + 1];
-						const char* NameChars = reinterpret_cast<const char*>(SpirvWords.data() + WordIndex + 2);
-						DebugNames[TargetId] = NameChars ? std::string(NameChars) : std::string();
-					}
-					break;
-				}
-				case OpVariable:
-				{
-					if (WordCount >= 4)
-					{
-						const uint32 ResultId = SpirvWords[WordIndex + 2];
-						const uint32 StorageClass = SpirvWords[WordIndex + 3];
-						if (StorageClass == StorageClassPushConstant)
-						{
-							PushConstantVariableIds.insert(ResultId);
-						}
-					}
-					break;
-				}
-				default:
-					break;
-				}
-
-				WordIndex += WordCount;
-			}
-
-			if (SpirvWords[0] != SpvMagicNumber)
-			{
-				return false;
-			}
-
-			for (const uint32 VariableId : PushConstantVariableIds)
-			{
-				if (const auto FoundIt = DebugNames.find(VariableId); FoundIt != DebugNames.end())
-				{
-					OutNames.insert(FoundIt->second);
-				}
-			}
-
-			return !PushConstantVariableIds.empty();
-		}
-
-		auto AppendUsedPushConstantRanges(
-			const std::unordered_map<std::string, FPushConstantRange>& PushConstantRanges,
-			std::span<const uint32> SpirvWords,
-			FShaderReflectionData& OutReflection
-		) -> void
-		{
-			std::unordered_set<std::string> UsedVariableNames;
-			const bool bHasPushConstantVariables = CollectUsedPushConstantVariableNamesFromSpirv(SpirvWords, UsedVariableNames);
-			if (!bHasPushConstantVariables)
-			{
-				return;
-			}
-
-			if (UsedVariableNames.empty())
-			{
-				for (const auto& [Name, Range] : PushConstantRanges)
-				{
-					AppendPushConstantRange(OutReflection, Range);
-				}
-				return;
-			}
-
-			for (const std::string& UsedName : UsedVariableNames)
-			{
-				if (const auto FoundIt = PushConstantRanges.find(UsedName); FoundIt != PushConstantRanges.end())
-				{
-					AppendPushConstantRange(OutReflection, FoundIt->second);
-				}
 			}
 		}
 
@@ -302,7 +147,6 @@ namespace Durin
 			}
 			case slang::BindingType::VaryingInput:
 			case slang::BindingType::VaryingOutput:
-			case slang::BindingType::PushConstant:
 				bOutUsed = false;
 				return {};
 			default:
@@ -335,7 +179,6 @@ namespace Durin
 		auto ExtractBindingsFromTypeLayout(
 			slang::TypeLayoutReflection* TypeLayout,
 			EShaderStageFlags StageFlags,
-			const std::unordered_map<std::string, FPushConstantRange>& PushConstantRanges,
 			slang::IMetadata* Metadata,
 			FShaderReflectionData& OutReflection) -> FShaderOperationResult
 		{
@@ -460,11 +303,14 @@ namespace Durin
                         }
                     }
                     if (Binding.Type == ERHIBindingType::UniformBuffer && Leaf) {
-                        Binding.ConstantBufferSize = ResolvePushConstantByteSize(Leaf);
                         auto* Data = Leaf;
                         if (Leaf->getKind() == slang::TypeReflection::Kind::ConstantBuffer || Leaf->getKind() == slang::TypeReflection::Kind::ParameterBlock)
                             Data = Leaf->getElementTypeLayout();
                         if (!Data || Data->getFieldCount() > 2048) return std::unexpected("Unsupported constant-buffer layout");
+                        const size_t SizeInBytes = Data->getSize(slang::ParameterCategory::Uniform);
+                        if (SizeInBytes == SLANG_UNKNOWN_SIZE || SizeInBytes == SLANG_UNBOUNDED_SIZE || SizeInBytes > UINT32_MAX)
+                            return std::unexpected("Unsupported constant-buffer size");
+                        Binding.ConstantBufferSize = static_cast<uint32>(SizeInBytes);
                         for (uint32 I = 0; I < Data->getFieldCount(); ++I) {
                             auto* Field = Data->getFieldByIndex(I);
                             const auto Offset = Field->getOffset(slang::ParameterCategory::Uniform);
@@ -476,28 +322,6 @@ namespace Durin
                         }
                     }
 					AppendResourceBinding(OutReflection, std::move(Binding));
-					break;
-				}
-				case slang::BindingType::PushConstant:
-				{
-					slang::TypeLayoutReflection* LeafTypeLayout = TypeLayout->getBindingRangeLeafTypeLayout(BindingRangeIndex);
-					const uint32 Size = ResolvePushConstantByteSize(LeafTypeLayout);
-					if (Size == 0)
-					{
-						return std::unexpected(std::format("Shader parameter '{}' has an unsupported push constant size.", (std::string(BindingName))));
-					}
-
-					FPushConstantRange Range{
-						StageFlags,
-						0,
-						Size
-					};
-					if (const auto FoundIt = PushConstantRanges.find(BindingName); FoundIt != PushConstantRanges.end())
-					{
-						Range.Offset = FoundIt->second.Offset;
-						Range.Size = FoundIt->second.Size;
-					}
-					AppendPushConstantRange(OutReflection, Range);
 					break;
 				}
 				case slang::BindingType::VaryingInput:
@@ -514,7 +338,6 @@ namespace Durin
 		auto BuildReflectionData(
 			slang::ProgramLayout* ProgramLayout,
 			slang::IMetadata* Metadata,
-			std::span<const uint32> SpirvWords,
 			uint32 EntryPointIndex,
 			EShaderFrequency Frequency,
 			FShaderReflectionData& OutReflection) -> FShaderOperationResult
@@ -528,20 +351,15 @@ namespace Durin
 			}
 
 			const EShaderStageFlags StageFlags = ToStageFlags(Frequency);
-			std::unordered_map<std::string, FPushConstantRange> PushConstantRanges;
-			CollectPushConstantOffsets(ProgramLayout->getGlobalParamsVarLayout(), StageFlags, PushConstantRanges);
-			CollectPushConstantOffsets(EntryPointReflection->getVarLayout(), StageFlags, PushConstantRanges);
-
-			if (auto Result = ExtractBindingsFromTypeLayout(ProgramLayout->getGlobalParamsTypeLayout(), StageFlags, PushConstantRanges, Metadata, OutReflection); !Result)
+			if (auto Result = ExtractBindingsFromTypeLayout(ProgramLayout->getGlobalParamsTypeLayout(), StageFlags, Metadata, OutReflection); !Result)
 			{
 				return Result;
 			}
-			if (auto Result = ExtractBindingsFromTypeLayout(EntryPointReflection->getTypeLayout(), StageFlags, PushConstantRanges, Metadata, OutReflection); !Result)
+			if (auto Result = ExtractBindingsFromTypeLayout(EntryPointReflection->getTypeLayout(), StageFlags, Metadata, OutReflection); !Result)
 			{
 				return Result;
 			}
 
-			AppendUsedPushConstantRanges(PushConstantRanges, SpirvWords, OutReflection);
 			for (auto& Binding : OutReflection.ResourceBindings)
 				if (Binding.ArraySize == 1)
 					Binding.StaticUniform = FRHIShaderStaticSlotLayout::GetInstanceCullingMember(Binding.Name, Binding.Type);
@@ -674,10 +492,7 @@ namespace Durin
 		OutCompiledShader.Code = FSharedByteBuffer::Take(std::move(Code));
 		OutCompiledShader.CodeHash = FXxHash128::HashBuffer(OutCompiledShader.Code);
 
-		std::vector<uint32> SpirvWords(OutCompiledShader.Code.size() / sizeof(uint32));
-		std::memcpy(SpirvWords.data(), OutCompiledShader.Code.data(), OutCompiledShader.Code.size());
-
-		if (auto Result = BuildReflectionData(ProgramLayout, Metadata.get(), SpirvWords, 0, OutCompiledShader.Frequency, OutCompiledShader.Reflection); !Result)
+		if (auto Result = BuildReflectionData(ProgramLayout, Metadata.get(), 0, OutCompiledShader.Frequency, OutCompiledShader.Reflection); !Result)
 		{
 			Result.error() = std::format("Shader entry point '{}': {}", OutCompiledShader.SourceEntryPoint, Result.error());
 			return Result;
@@ -744,7 +559,7 @@ namespace Durin
 			if ((Options.Frequencies[Index] == EShaderFrequency::Vertex || Options.Frequencies[Index] == EShaderFrequency::Fragment)
 				&& std::ranges::any_of(Options.Macros, [](const auto& M) { return M.Name == "DURIN_STAGE_PARAMETER_SPACES" && M.Value == "1"; }))
 			{
-				if (auto Result = ShaderFormat::ApplyGraphicsStageParameterSpaces(Output.CompiledShaders[Index]); !Result)
+				if (auto Result = ApplyGraphicsStageParameterSpaces(Output.CompiledShaders[Index]); !Result)
 				{ Output.AddError(Result.error()); return Output; }
 			}
 			if (Options.Target == MetalShaderTarget)

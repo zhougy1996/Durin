@@ -36,8 +36,7 @@ namespace Durin
 				if (!Reference) continue;
 				if (IsUniformBufferResource(Reference))
 				{
-					if (Layout.Resources.empty() || (Layout.Resources[Index].Type != ERHIBindingType::UniformBuffer
-						&& Layout.Resources[Index].Type != ERHIBindingType::UniformBufferDynamic)) return false;
+					if (Layout.Resources.empty() || (Layout.Resources[Index].Type != ERHIBindingType::UniformBuffer)) return false;
 					// Validate the actual ownership chain only on updates; no dependency registry.
 					std::vector<const FRHIUniformBuffer*> Pending{static_cast<const FRHIUniformBuffer*>(Reference)};
 					std::unordered_set<const FRHIUniformBuffer*> Visited;

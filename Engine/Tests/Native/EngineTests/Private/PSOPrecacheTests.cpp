@@ -1,3 +1,4 @@
+#include "../../TestShaderCode.h"
 #include "Materials/MaterialInterface.h"
 #if DURIN_WITH_EDITOR
 #include "DObject/DObjectGlobals.h"
@@ -80,7 +81,7 @@ namespace
 	private:
 		FDynamicRHI* Previous;
 	public:
-		FShaderRHIRef Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
+		FShaderRHIRef Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Compute, {}));
 	};
 
 #if DURIN_WITH_EDITOR
@@ -93,7 +94,6 @@ namespace
 			if (!RHI) return;
 			FComputePipelineStateInitializer Input;
 			Input.ComputeShader = RHI->Shader;
-			Input.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, 8u});
 			Out.emplace_back(Input).InMemoryMode = EPSOPrecacheInMemoryMode::Cached;
 		}
 	};
@@ -122,7 +122,7 @@ namespace
 			};
 			Owner = std::make_unique<TOwner>(Caps, std::move(Backend));
 			if constexpr (std::is_same_v<TOwner, FMaterialPSOTestRHI>) Shader = Owner->Shader;
-			else Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
+			else Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Compute, {}));
 		}
 		~TTestPipelines()
 		{
@@ -144,8 +144,7 @@ namespace
 		{
 			using namespace Durin;
 			FComputePipelineStateInitializer Input;
-			Input.ComputeShader = Shader;
-			Input.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, Gated ? 8u : 4u});
+			Input.ComputeShader = Gated ? Shader.GetReference() : ReadyShader.GetReference();
 			const auto Result = Cache().PrecacheCompute(Input, Gated ? "gated" : "ready");
 			require(Result);
 			Descriptions.insert_or_assign(Result.RequestID.Index, FPSOPrecacheData(Input));
@@ -155,12 +154,10 @@ namespace
 		{
 			return Descriptions.at(Pipeline.RequestID.Index);
 		}
-		auto DescribeSlot(uint32 Slot) const -> FPSOPrecacheData
+		auto DescribeShader(uint32 Id) const -> FPSOPrecacheData
 		{
-			FComputePipelineStateInitializer Input;
-			Input.ComputeShader = Shader;
-			Input.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-				EShaderStageFlags::Compute, Slot, ERHIBindingType::UniformBuffer);
+			auto Other = MakeRefCount<FRHIShader>(Testing::MakeTestShaderCode(EShaderFrequency::Compute, {Id, 0}));
+			FComputePipelineStateInitializer Input{.ComputeShader = Other};
 			return FPSOPrecacheData(Input);
 		}
 
@@ -177,6 +174,8 @@ namespace
 		bool GateReleased = false;
 		std::unique_ptr<TOwner> Owner;
 		Durin::FShaderRHIRef Shader;
+		Durin::FShaderRHIRef ReadyShader = MakeRefCount<FRHIShader>(
+			Durin::Testing::MakeTestShaderCode(Durin::EShaderFrequency::Compute, {1, 0}));
 	};
 
 	using FMaterialPSOTestPipelines = TTestPipelines<FMaterialPSOTestRHI>;
@@ -295,10 +294,9 @@ TEST(FPSOPrecacheTests, PSOPrecacheDataValidatesSelectedInitializerAndPriority)
 {
     using namespace Durin;
     ASSERT_EQ(GDynamicRHI, nullptr);
-    auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
+    auto Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Compute, {}));
     FComputePipelineStateInitializer Input;
     Input.ComputeShader = Shader;
-    Input.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, 4});
     FPSOPrecacheData Data(Input);
     Data.bRequired = false;
     EXPECT_EQ(Data.GetType(), FPSOPrecacheData::EType::Compute);
@@ -348,11 +346,11 @@ TEST(FPSOPrecacheTests, FullPSOValidationDistinguishesMissLateHitAndFailureWithP
     EXPECT_EQ(GDynamicRHI, nullptr);
     Observe(Canceled, Retired.CancelQueuedRequest());
     EXPECT_EQ(Check(Data.GetComputeInitializer(), 3).Result, EResult::Hit);
-    EXPECT_EQ(Check(Pipelines.DescribeSlot(7).GetComputeInitializer(), 3).Result, EResult::Missed);
+    EXPECT_EQ(Check(Pipelines.DescribeShader(7).GetComputeInitializer(), 3).Result, EResult::Missed);
     EXPECT_EQ(GetStatistics().Hit, 0u); // Lookup and preparation are not draw/dispatch usage.
     RecordUse(Data.GetComputeInitializer(), 3); RecordUse(Data.GetComputeInitializer(), 3);
-    RecordUse(Pipelines.DescribeSlot(7).GetComputeInitializer(), 3);
-    RecordUse(Pipelines.DescribeSlot(8).GetComputeInitializer(), -1);
+    RecordUse(Pipelines.DescribeShader(7).GetComputeInitializer(), 3);
+    RecordUse(Pipelines.DescribeShader(8).GetComputeInitializer(), -1);
     auto Stats = GetStatistics();
     EXPECT_EQ(Stats.Untracked, 1u); EXPECT_EQ(Stats.Missed, 1u);
     EXPECT_EQ(Stats.TooLate, 0u); EXPECT_EQ(Stats.Failed, 0u); EXPECT_EQ(Stats.Hit, 1u);
@@ -373,7 +371,7 @@ TEST(FPSOPrecacheTests, InitializerCopiesRetainNativeInputsWithoutACollectorOwne
         std::atomic<uint32>& Destroyed;
     public:
         explicit FObservedShader(std::atomic<uint32>& InDestroyed)
-            : FRHIShader(FRHIShaderDesc(EShaderFrequency::Compute, {})), Destroyed(InDestroyed) {}
+            : FRHIShader(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Compute, {})), Destroyed(InDestroyed) {}
         ~FObservedShader() override { ++Destroyed; }
     };
     auto Shader = MakeRefCount<FObservedShader>(Destroyed);
@@ -395,7 +393,7 @@ TEST(FPSOPrecacheTests, InitializerSettersCaptureAndReplaceOwnershipBeforeLocalO
         std::atomic<uint32>& Destroyed;
     public:
         explicit FObservedShader(std::atomic<uint32>& Counter)
-            : FRHIShader(FRHIShaderDesc(EShaderFrequency::Compute, {})), Destroyed(Counter) {}
+            : FRHIShader(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Compute, {})), Destroyed(Counter) {}
         ~FObservedShader() override { ++Destroyed; }
     };
     FPSOPrecacheData Data;

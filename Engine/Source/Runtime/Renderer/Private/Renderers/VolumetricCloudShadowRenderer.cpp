@@ -50,7 +50,7 @@ namespace Durin
 			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudShadowFragmentShader,
 				"FCloudShadowFragmentParameters", ERDGPassType::Graphics)
 				DURIN_CLOUD_SHADOW_INPUTS
-				RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Params)
+				RDG_SHADER_UNIFORM_BUFFER(Params)
 				RENDER_TARGET_BINDING_SLOTS()
 			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudShadowFragmentShader, FGlobalShader,
@@ -225,7 +225,6 @@ namespace Durin
 			return false;
 		FComputePipelineStateInitializer Initializer;
 		Initializer.ComputeShader = RHIShader;
-		Initializer.PipelineLayout = Candidate.ComputeShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
 		State->ComputeResources.emplace(std::move(Candidate));
 		return true;
@@ -254,7 +253,6 @@ namespace Durin
 		Initializer.VertexDeclaration =
 			Candidate.PipelineVertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
 		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-		Initializer.PipelineLayout = Candidate.FragmentShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
 		State->FragmentResources.emplace(std::move(Candidate));
 		return true;

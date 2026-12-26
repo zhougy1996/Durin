@@ -83,11 +83,11 @@ namespace Durin
 					Transfer.String(Binding.Name, 256); Transfer.String(Binding.QualifiedName, 1024);
 					Transfer.String(Binding.OwnerName, 128); Transfer.Value(Binding.ResourceIndex);
 					Transfer.Value(Binding.SetIndex); Transfer.Value(Binding.BindingIndex);
-					Transfer.Value(Binding.Type); Transfer.Value(Binding.RuntimeType); Transfer.Value(Binding.ArraySize);
+					Transfer.Value(Binding.Type); Transfer.Value(Binding.ArraySize);
 					Transfer.Value(Binding.Scope);
 					Transfer.Value(Binding.ResourceShape); Transfer.Value(Binding.ConstantBufferSize);
 					Transfer.Check(!Binding.Name.empty() && !Binding.QualifiedName.empty() && !Binding.OwnerName.empty());
-					Transfer.Check(IsValidBindingType(Binding.Type) && IsValidBindingType(Binding.RuntimeType)
+					Transfer.Check(IsValidBindingType(Binding.Type)
 						&& Binding.Scope <= EShaderParameterBindingScope::Pass && Binding.ArraySize > 0 && Binding.ArraySize <= 1024);
 					Transfer.Check(Binding.ResourceShape <= EShaderResourceShape::Last && Binding.ConstantBufferSize <= 16 * 1024 * 1024);
 				});
@@ -114,7 +114,6 @@ namespace Durin
 		constexpr uint32 MaterialCookedProgramMagic = 0x4d534d44; // DMSM
 		constexpr uint64 MaterialCookedProgramMaxStringBytes = 4096;
 		constexpr uint64 MaterialCookedProgramMaxBindingsPerStage = 128;
-		constexpr uint64 MaterialCookedProgramMaxPushRangesPerStage = 16;
 
 		auto SerializeHash(FArchive& Ar, FXxHash128& Hash) -> void
 		{
@@ -155,11 +154,6 @@ namespace Durin
             });
 		}
 
-		auto SerializePushRange(FArchive& Ar, FPushConstantRange& Range) -> void
-		{
-			Ar << Range.StageFlags << Range.Offset << Range.Size;
-		}
-
 		auto SerializeShader(FArchive& Ar, FShaderCode& Shader) -> void
 		{
 			Ar << Shader.Target.Platform << Shader.Target.Backend
@@ -180,12 +174,6 @@ namespace Durin
 				MaterialCookedProgramMaxBindingsPerStage,
 				[](FArchive& Inner, FShaderResourceBinding& Binding) {
 					SerializeBinding(Inner, Binding);
-				});
-			SerializeBoundedSequence(
-				Ar, Shader.Reflection.PushConstantRanges,
-				MaterialCookedProgramMaxPushRangesPerStage,
-				[](FArchive& Inner, FPushConstantRange& Range) {
-					SerializePushRange(Inner, Range);
 				});
 			Ar << Shader.Reflection.StaticSlotLayoutId << Shader.PlatformDataVersion;
 			FByteBuffer Metadata = Ar.IsSaving() ? FByteBuffer(Shader.PlatformData.begin(), Shader.PlatformData.end()) : FByteBuffer{};

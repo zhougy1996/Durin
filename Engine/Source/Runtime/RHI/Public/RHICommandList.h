@@ -365,7 +365,6 @@ namespace Durin
 			uint32 GroupCountZ) -> void;
 		RHI_API auto DispatchIndirect(FRHIBuffer* ArgumentBuffer, uint64 Offset)
 			-> void;
-		RHI_API auto PushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void;
 		RHI_API auto SetShaderParameters(FRHIShader* InShader, std::span<const FRHIShaderParameterResource> InResourceParameters) -> void;
 		RHI_API auto SetStaticUniformBufferNativeView(ERHIUniformBufferStaticSlot Slot, FRHIShaderResourceView* View) -> bool;
 		RHI_API auto SetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot, FRHIUniformBuffer* Uniform) -> void;

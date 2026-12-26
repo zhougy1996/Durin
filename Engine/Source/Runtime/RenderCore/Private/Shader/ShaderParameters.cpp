@@ -74,7 +74,6 @@ namespace Durin
 			switch (Binding.Type)
 			{
 			case ERHIBindingType::UniformBuffer:
-			case ERHIBindingType::UniformBufferDynamic:
 				requiref(!Binding.bGraphResource, "RDG uniform buffer '{}' requires pass parameters", Binding.Name);
 				AppendBindingElements<FRHIUniformBufferRange>(Binding, Bytes, Resources);
 				break;

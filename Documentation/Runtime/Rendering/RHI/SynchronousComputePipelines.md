@@ -11,12 +11,11 @@ PSO does not request another queue or introduce a synchronization dependency.
 
 ## Pipeline Creation
 
-`FComputePipelineStateInitializer` contains one compute shader and one complete
-`FPipelineLayoutDesc`. `BuildComputePipelineStateKey` rejects null or non-compute
-shaders, non-compute descriptor visibility, duplicate bindings, malformed
-arrays, and invalid or overlapping push-constant ranges. It sorts reflected
-bindings and push-constant ranges before producing a key from the shader content
-hash, complete shader identity, and complete layout.
+`FComputePipelineStateInitializer` selects a compute shader.
+Shader creation validates resource declarations.
+`BuildComputePipelineStateKey` checks the stage, target and dispatch support,
+then keys the pipeline by compiled shader identity. The compute PSO retains
+the shader for parameter validation and backend binding.
 
 `RHICreateComputePipelineState` returns one complete `FRHIComputePipelineState`
 or null. Debug names label native objects but do not participate in identity.
@@ -38,13 +37,13 @@ compute work using the following sequence.
 
 1. `SwitchPipeline(ERHIPipeline::Graphics)` if graphics is not already active
 2. `SetComputePipelineState(...)`
-3. compute-stage `SetShaderParameters(...)` and optional compute push constants
+3. compute-stage `SetShaderParameters(...)`
 4. `Dispatch(GroupCountX, GroupCountY, GroupCountZ)` or one validated
    `DispatchIndirect` argument record
 
 Direct group counts must be nonzero and no greater than the corresponding
 `FRHICapabilities::MaxComputeWorkGroupCount` value. The recorder retains the
-PSO, shader, views, their parent resources, and push bytes until replay
+PSO, shader, views and their parent resources until replay
 completes. Indirect dispatch retains its exact `DrawIndirect` buffer range and
 Vulkan consumes the three 32-bit group counts without CPU readback.
 
@@ -67,16 +66,16 @@ execution dependencies and resource handoffs.
 
 ## Binding and State
 
-Metal prepares immutable native operations and push destinations at pipeline
+Metal prepares immutable native operations at pipeline
 creation using the admitted shader map. Parameter updates resolve logical
 addresses into bounded dense state, retaining each owner and the uniform
 allocation captured at replay. Direct and indirect dispatch execute the same
 prepared operations without decoding, allocating native slots, or searching
-maps/layouts. Missing-resource and push-byte counts provide completeness checks.
+maps/layouts. A missing-resource count tracks completeness.
 Selecting a compute pipeline resets the state; a new encoder always re-emits
 bindings. Native upload allocations and resource retention remain permitted.
 
-RenderCore reflection is the source of the pipeline layout. Typed compute shader
+Backends derive compute bindings from the compiled shader. Typed compute shader
 parameters may include storage buffers, storage images, sampled textures,
 samplers, and uniform ranges. Vulkan keeps compute pending state separate from
 graphics dynamic and draw state, binds descriptors with the compute bind point,
@@ -92,11 +91,10 @@ sampled resources require compute-readable tracked access; storage resources
 require `ComputeShaderReadWrite`. Image layout and Vulkan stage/access masks are
 derived exclusively from the shared RHI resource-state mapping.
 
-Compute push constants require compute-only visibility and must fit one
-reflected range owned by the active PSO. The
+The
 [validation context](GraphicsStateAndBindings.md#validation-at-draw-and-dispatch)
-checks descriptor and push coverage before direct and indirect dispatches.
-Changing the compute PSO invalidates both without changing graphics bindings.
+checks descriptor coverage before direct and indirect dispatches.
+Changing the compute PSO invalidates compute bindings while preserving graphics bindings.
 
 ## Synchronization and Consumers
 

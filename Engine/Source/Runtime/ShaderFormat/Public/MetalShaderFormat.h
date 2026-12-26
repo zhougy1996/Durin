@@ -16,10 +16,10 @@ namespace Durin
 		auto operator==(const FMetalShaderBinding&) const -> bool = default;
 	};
 	SHADERFORMAT_API auto ComputeMetalBindingRemapIdentity(EShaderFrequency Frequency,
-		std::span<const FMetalShaderBinding> Bindings, uint32 PushConstantBufferSlot)
+		std::span<const FMetalShaderBinding> Bindings)
 		-> FXxHash128;
 	SHADERFORMAT_API auto ValidateMetalBindingRemap(EShaderFrequency Frequency,
-		std::span<const FMetalShaderBinding> Bindings, uint32 PushConstantBufferSlot,
+		std::span<const FMetalShaderBinding> Bindings,
 		FXxHash128 Identity) -> bool;
 
 }
@@ -44,7 +44,6 @@ namespace Durin::ShaderFormat
 	struct FMetalCompileSettings
 	{
 		uint32 MslLanguageVersion = 200;
-		uint32 BindingRemapSchema = 1;
 		// Binary profile 1 is macOS-only and requires macOS 14 or later.
 		uint32 MinimumMacOSVersion = 0;
 	};
@@ -53,16 +52,15 @@ namespace Durin::ShaderFormat
 	SHADERFORMAT_API auto ValidateMetalCode(FByteView Code) -> bool;
 	SHADERFORMAT_API auto ValidateMetalLibrary(FByteView Code) -> bool;
 
-	// Decoded schema-1 compiler-agreed slots. Native function/device checks belong to MetalRHI.
+	// Decoded compiler-agreed slots. Native function/device checks belong to MetalRHI.
 	struct FMetalBindingMap
 	{
 		std::vector<FMetalShaderBinding> Bindings;
-		uint32 PushConstantBufferSlot = UINT32_MAX;
 		FXxHash128 Identity{};
 	};
 
 	SHADERFORMAT_API auto BuildMetalBindingMap(EShaderFrequency Frequency,
-		std::span<const FLogicalBinding> Bindings, bool bHasPushConstants)
+		std::span<const FShaderResourceBinding> Bindings)
 		-> std::optional<FMetalBindingMap>;
 	SHADERFORMAT_API auto EncodeMetalMetadata(EShaderFrequency Frequency,
 		const FMetalBindingMap& Map) -> std::optional<FSharedByteBuffer>;

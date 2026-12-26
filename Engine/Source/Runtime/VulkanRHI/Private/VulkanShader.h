@@ -33,7 +33,6 @@ namespace Durin::VulkanRHI
 	protected:
 		FVulkanDevice& Device;
 
-		std::string EntryPoint;
 		bool bHasReflectedVertexInputs = false;
 		std::unordered_set<uint32> VertexInputLocations;
 

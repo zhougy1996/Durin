@@ -33,11 +33,10 @@ namespace Durin::VulkanRHI
 	class FVulkanComputePipelineState : public FRHIComputePipelineState
 	{
 		FVulkanComputePipelineState(FVulkanDevice& InDevice,
-			FComputePipelineStateKey InKey,
+			FRHIShader* Shader, FComputePipelineStateKey InKey,
 			const FVulkanLayout& InLayout, vk::Pipeline InPipeline);
 	public:
 #if ENABLE_RHI_VALIDATION
-		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Key.PipelineLayout; }
 		bool MatchesValidationShader(const FRHIShader& Shader) const override { return MatchesPipelineShaderIdentity(Shader, Key); }
 #endif
 		~FVulkanComputePipelineState() override;
@@ -46,9 +45,6 @@ namespace Durin::VulkanRHI
 		auto GetPipelineLayout() const -> vk::PipelineLayout { return Layout.GetPipelineLayout(); }
 		auto GetDescriptorSetsLayout() const -> const FVulkanDescriptorSetsLayout&;
 		auto GetKey() const -> const FComputePipelineStateKey& { return Key; }
-		auto PushConstants(FVulkanCommandListContext& InContext,
-			EShaderStageFlags StageFlags, uint32 Offset, uint32 Size,
-			const void* Values) const -> void;
 
 	private:
 		FVulkanDevice& Device;
@@ -80,7 +76,6 @@ namespace Durin::VulkanRHI
 		auto GetDescriptorSetsLayout() const -> const FVulkanDescriptorSetsLayout&;
 		auto GetKey() const -> const FGraphicsPipelineStateKey& { return Key; }
 #if ENABLE_RHI_VALIDATION
-		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Key.PipelineLayout; }
 		bool MatchesValidationShader(const FRHIShader& Shader) const override { return MatchesPipelineShaderIdentity(Shader, Key); }
 		auto GetValidationVertexElements() const -> FVertexDeclarationElementList override
 		{
@@ -101,7 +96,6 @@ namespace Durin::VulkanRHI
 				&& Key.MultisampleState.RasterSamples == Samples;
 		}
 #endif
-		auto PushConstants(FVulkanCommandListContext& InContext, EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* pValues) const -> void;
 
 	private:
 		FVulkanDevice& Device;
@@ -145,7 +139,7 @@ namespace Durin::VulkanRHI
 			-> vk::ResultValue<vk::Pipeline>;
 		auto CompileComputePipeline(const FVulkanComputePipelineInputs& Inputs, vk::PipelineLayout Layout)
 			-> vk::ResultValue<vk::Pipeline>;
-		auto FindOrAddLayout(const std::shared_ptr<const FPipelineLayoutDesc>& Key) -> const FVulkanLayout&;
+		auto FindOrAddLayout(std::initializer_list<const FRHIShader*> Shaders) -> const FVulkanLayout&;
 		template<typename TKey, typename TInitializer>
 		auto GetOrCreatePipeline(const TKey& Key, std::string_view DebugName, const TInitializer& Initializer,
 			EGraphicsPipelinePurpose Purpose = EGraphicsPipelinePurpose::Runtime, FVulkanCommandBuffer* Recording = nullptr);
@@ -160,9 +154,8 @@ namespace Durin::VulkanRHI
 
 		FVulkanDevice& Device;
 
-		// Canonical RHI descriptions identify layouts. Map values remain at
-		// stable addresses across rehash and are never erased during device use.
-		std::unordered_map<std::shared_ptr<const FPipelineLayoutDesc>, FVulkanLayout> LayoutMap;
+		// Layouts borrow their map key, which stays at a stable address until device teardown.
+		std::unordered_map<FVulkanDescriptorSetsLayoutInfo, std::optional<FVulkanLayout>, FVulkanDescriptorSetsLayoutInfo::FHasher> LayoutMap;
 		std::shared_ptr<FVulkanGraphicsIndex> GraphicsIndex;
 		FGraphicsLRU LRU;
 		// Non-owning. The statistics lock serializes acquisition, replacement and destructor removal.

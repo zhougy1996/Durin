@@ -28,7 +28,7 @@ namespace Durin
 	{
 		if (!ArraySize || !IsValidBindingType(Type))
 			return std::unexpected("Invalid data-driven resource shape");
-		const bool Uniform = Type == ERHIBindingType::UniformBuffer || Type == ERHIBindingType::UniformBufferDynamic;
+		const bool Uniform = Type == ERHIBindingType::UniformBuffer;
 		const uint32 ElementSize = Uniform ? sizeof(FRHIUniformBufferRange) : sizeof(FRHIResource*);
 		const uint32 Alignment = Uniform ? alignof(FRHIUniformBufferRange) : alignof(FRHIResource*);
 		if (ArraySize > std::numeric_limits<uint32>::max() / ElementSize)

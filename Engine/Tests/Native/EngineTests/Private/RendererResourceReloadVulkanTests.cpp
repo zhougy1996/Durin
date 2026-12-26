@@ -315,9 +315,6 @@ float4 FragmentMain() : SV_Target
 					Initializer.VertexDeclaration =
 						Candidate.VertexDeclaration;
 					Initializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-					Initializer.PipelineLayout =
-						Candidate.ShaderMap
-							->GetMergedPipelineLayout();
 					Candidate.PipelineState =
 						GDynamicRHI
 							->RHICreateGraphicsPipelineState(
@@ -413,12 +410,7 @@ float4 FragmentMain() : SV_Target
 							17.0f,
 							17.0f);
 						if constexpr (std::same_as<decltype(PipelineState), FGraphicsPipelineStateInitializer>)
-						{
 							SetGraphicsPipelineState(CommandList, PipelineState);
-							// The prewarm variant declares one extra vertex word to distinguish its cache key.
-							const uint32 Word = 0;
-							CommandList.PushConstants(EShaderStageFlags::Vertex, 0, sizeof(Word), &Word);
-						}
 						else CommandList.SetGraphicsPipelineState(*PipelineState);
 						CommandList.BindVertexBuffer(0, InstanceBuffer, 0);
 						CommandList.BindIndexBuffer(
@@ -526,8 +518,9 @@ float4 FragmentMain() : SV_Target
 			PreparedPipeline.RenderTargetLayout = MakeReloadRenderTargetLayout();
 			PreparedPipeline.BoundShaders = {Payload->VertexShader.GetRHIShader(), Payload->FragmentShader.GetRHIShader()};
 			PreparedPipeline.VertexDeclaration = Payload->VertexDeclaration;
-			PreparedPipeline.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-			PreparedPipeline.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 4});
+			// Use a distinct PSO without changing which faces are drawn.
+			PreparedPipeline.RasterizerState = Durin::RHICreateRasterizerState(
+				{.CullMode = ERHICullMode::None, .FrontFace = ERHIFrontFace::CounterClockwise});
 			PrewarmRequest = PrecachePSO(FPSOPrecacheData(PreparedPipeline));
 			ASSERT_TRUE(PrewarmRequest);
 		});

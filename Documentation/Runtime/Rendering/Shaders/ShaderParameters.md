@@ -19,7 +19,7 @@ RHI receives resolved resources and retains their views/ranges through replay.
 Ordinary shader declarations and generated emitters omit `vk::binding` and HLSL
 resource `register(t/s/u/bN)` coordinates. Do not add resource-role slot tables
 or share an allocation merely because names/source modules match. Storage image
-formats, vertex/output locations and push constants are separate constraints.
+formats and vertex/output locations are separate constraints.
 
 `FShaderSourcePolicyTests.FixedLocationsRequireExactBoundaryExceptions` in
 `ShaderReflectionTests.cpp` scans the Shaders/Source/Tests/Plugins trees of every
@@ -61,7 +61,7 @@ return an error before insertion. Registration keeps no instance allocations.
 `FShaderCompiledShaderInitializerType` carries the map, reflection, typed
 bindings, resource index, type, permutation, optional VF and domain parameters.
 The map and domain inputs are borrowed through construction only. The shader
-owns its reflection, bindings and RHI binding layout on return. The resource
+shares the immutable stage reflection and owns its parameter bindings. The resource
 index permits lazy device creation. Constructors never submit RHI work.
 
 The registered `EShaderTypeCategory` determines which construction inputs
@@ -70,14 +70,13 @@ mesh material types require validated material parameters. Every mesh material i
 factory, including fragments with no factory draw fields. All other categories
 reject the factory input. Logical instances may share one resource index.
 Factory draw fields live in the registered frequency's parameter class.
-Their host offsets belong to that class. The effective RHI layout incorporates
-their runtime types before publication, including dynamic uniform buffers.
+Their host offsets belong to that class.
 
 `FShaderParameterMap` owns compiler locations. Admission rejects unknown/duplicate
 resources or locations, missing required fields, incompatible kind/shape/array/
 stage, and declared constant-layout mismatches. Optional fields may be optimized
-out. Dynamic-uniform metadata accepts uniform-buffer reflection while retaining
-its submission policy. Failure clears bindings; complete maps publish atomically.
+out. Uniform ranges use the reflected uniform buffer type. Failure clears
+bindings. Complete maps publish atomically.
 
 Detached `FShaderParameterSchema` excludes C++ offsets and device resources.
 `BuildShaderParameterAllocationMap` adds exact target/type/VF/permutation/stage/
@@ -144,10 +143,10 @@ and samplers from the same pass object.
 For a shader with separate pass and draw parameters, declare a graph uniform
 with `SHADER_PARAMETER_RDG_UNIFORM_BUFFER(UniformType, View)`. The pass declares
 a `TRDGUniformBufferRef<UniformType>` using `MakeRDGUniformBufferMetadata`
-annotated with `WithRDGShaderBinding` for `UniformBufferDynamic`. The shader
+annotated with `WithRDGShaderBinding` for `UniformBuffer`. The shader
 binding resolves the declared native uniform during pass recording. Its
 nested resources still contribute their usual graph uses. Per-draw uniform
-ranges continue to use `SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC`.
+ranges continue to use `SHADER_PARAMETER_UNIFORM_BUFFER`.
 
 Cloud composite binds one reflected `CloudTexture` SRV. Graph setup selects the
 prepared reconstruction target or the current spatial texture. The temporal
@@ -192,9 +191,8 @@ rejection and source-free loading belong to [Shader Cache](ShaderCache.md).
 
 ## Limits and Validation
 
-Typed parameter structs currently describe resources. Inline values, root-constant
-blocks, bindless and partially-bound arrays are unsupported; push constants use
-a separate path. These are capability limits, not reasons to invent fixed slots.
+Use uniform buffers for scalar values and structures. Typed parameters describe
+resources. Inline values, bindless and partially bound arrays are unsupported.
 
 Use `RenderShaderContractTests` for schema/binding/relocation/source-policy
 coverage, cache/library/Cook targets for transport, and the affected feature GPU

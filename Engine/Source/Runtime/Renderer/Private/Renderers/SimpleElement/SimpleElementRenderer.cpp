@@ -24,7 +24,7 @@ namespace Durin
 	{
 	public:
 		BEGIN_SHADER_PARAMETERS(FSimpleLineFragmentShader)
-			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Style);
+			SHADER_PARAMETER_UNIFORM_BUFFER(Style);
 		END_SHADER_PARAMETERS();
 
 		DURIN_DECLARE_GLOBAL_SHADER(FSimpleLineFragmentShader, FGlobalShader,
@@ -44,7 +44,7 @@ namespace Durin
 		BEGIN_SHADER_PARAMETERS(FSimpleSpriteFragmentShader)
 			SHADER_PARAMETER_TEXTURE(Atlas);
 			SHADER_PARAMETER_SAMPLER(AtlasSampler);
-			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(IconStyle);
+			SHADER_PARAMETER_UNIFORM_BUFFER(IconStyle);
 		END_SHADER_PARAMETERS();
 
 		DURIN_DECLARE_GLOBAL_SHADER(FSimpleSpriteFragmentShader, FGlobalShader,
@@ -290,7 +290,6 @@ namespace Durin
 				Initializer.DepthStencilState = RHICreateDepthStencilState({
 					.bEnableTest = Key.DepthPriorityGroup == ESceneDepthPriorityGroup::World,
 					.CompareOp = ERHIDepthCompareOp::DepthNearOrEqual});
-				Initializer.PipelineLayout = bTextured ? SpriteFragmentShader.GetPipelineLayout() : LineFragmentShader.GetPipelineLayout();
 
 				Prepared.Pipelines.push_back({Key, Initializer.VertexDeclaration, std::move(Initializer)});
 			}

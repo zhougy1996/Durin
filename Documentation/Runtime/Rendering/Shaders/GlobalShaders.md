@@ -50,13 +50,13 @@ section that owns the shader, including its parameter bindings and code.
 Pass owners retain the references used during submission.
 
 The cook registry supplies each eligible program's exact entry points. A
-graphics pipeline takes the merged layout from its fragment shader's section,
-so programs sharing a fullscreen vertex shader can have different layouts.
-Compute pipelines use the compute shader's section. EditorGrid, Gizmo and
+graphics pipeline uses both stages, so programs sharing a fullscreen vertex
+shader can have different bindings. Compute uses its own shader.
+EditorGrid, Gizmo and
 SimpleElement programs are eligible only in editor profiles. In Authored mode
 set construction asks ShaderBuild for a complete output. In Cooked mode the
 same typed construction consumes the exact `DSHD` output from the qualified
-`DSLB` library. Parameter binding, merged layouts, lazy RHI creation,
+`DSLB` library. Parameter binding, lazy RHI creation,
 and atomic publication are shared after that data selection.
 
 Registered direct, prepared and Cook requests apply the same
@@ -68,10 +68,10 @@ remain excluded from Game inventory; cooked initialization performs the same
 admission and layout construction without source compilation.
 
 Compiled stages retain immutable code and opaque, versioned target metadata.
-ShaderFormat owns target validation, the Metal metadata codec, and the shared
-`BuildLogicalBindings` conversion from reflection into logical declarations.
-RenderCore has no separate conversion adapter and allocates no native slots.
-DSHD v10, shared compiler output v11, and DSLB v12 preserve those bytes and validate
+ShaderFormat validates reflected bindings directly and owns the Metal metadata
+codec. ShaderBuild assigns stage spaces during compilation. RenderCore
+allocates no native slots.
+DSHD v12, shared compiler output v13, and DSLB v14 preserve those bytes and validate
 the complete shader identity before publication. The identity covers target
 settings, format version, stage/group size, binary entry point, code, logical
 reflection (including static uniform slots, resource indices, shapes and
@@ -80,8 +80,8 @@ checked code-only hash. Obsolete cache values miss; incompatible cooked librarie
 require recooking. Material cooked payload/family schema v28 uses the same opaque
 metadata and shader validation rather than serializing Metal fields itself.
 Compiler, cache and cooked stages use this same `FShaderCode` representation.
-Reflection is the only stored declaration list; merged pipeline layouts and
-native binding operations are prepared at pipeline creation. Identity-only
+Backends prepare descriptor sets or native binding operations from compiled
+stages at pipeline creation. Identity-only
 cache and serialization paths do not construct code owners or layouts.
 
 ## Publication and Failure Recovery
@@ -89,7 +89,7 @@ cache and serialization paths do not construct code owners or layouts.
 Shader reload prepares a replacement for the published map. Render-frame processing
 installs it once all sections succeed. Pending, failed, and canceled replacements
 leave the published sections available to typed lookups. Passes supply their RHI
-shaders, pipeline layout, and render state to the graphics or compute PSO cache.
+shaders and render state to the graphics or compute PSO cache.
 An unchanged initializer reuses its pipeline across frames and map publications.
 Compilation errors are reported once by the producer with the program name
 and compiler diagnostic.

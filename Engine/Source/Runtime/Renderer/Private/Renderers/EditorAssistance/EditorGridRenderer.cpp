@@ -29,7 +29,7 @@ namespace Durin
 	{
 	public:
 		BEGIN_SHADER_PARAMETERS(FEditorGridFragmentShader)
-			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Grid);
+			SHADER_PARAMETER_UNIFORM_BUFFER(Grid);
 		END_SHADER_PARAMETERS();
 
 		DURIN_DECLARE_GLOBAL_SHADER(
@@ -90,8 +90,6 @@ namespace Durin
 		Initializer.DepthStencilState = RHICreateDepthStencilState({
 			.bEnableTest = true,
 			.CompareOp = ERHIDepthCompareOp::DepthNearOrEqual});
-		Initializer.PipelineLayout =
-			FragmentShader.GetPipelineLayout();
 
 		Prepared.Grid = FPreparedGrid{
 			.Uniform = Uniform,

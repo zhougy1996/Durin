@@ -53,7 +53,7 @@ namespace Durin
 		using P = FViewUniformShaderParameters;
 		static const std::array Members{
 			WithRDGShaderBinding(MakeRDGOpaqueMemberMetadata<P, RendererPrivate::FMaterialViewUniform>("MaterialView", offsetof(P, MaterialView)),
-				ERHIBindingType::UniformBufferDynamic),
+				ERHIBindingType::UniformBuffer),
 			MakeMeshShaderBufferReadMetadata<P, FRDGBufferSRVRef>("WaterData", offsetof(P, WaterData))};
 		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FViewUniformShaderParameters", Members,
 			true, ERHIUniformBufferStaticSlot::View);

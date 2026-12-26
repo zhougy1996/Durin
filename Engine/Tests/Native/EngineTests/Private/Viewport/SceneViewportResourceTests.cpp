@@ -145,7 +145,6 @@ namespace Durin
 			auto RHIReadTexture2D(FRHITexture*, uint32, uint32, FByteBuffer&) -> bool override { return false; }
 
 			auto RHIBlockUntilGPUIdle() -> void override { ++GPUIdleCount; }
-			auto RHIPushConstants(EShaderStageFlags, uint32, uint32, const void*) -> void override {}
 			auto RHISetShaderParameters(FRHIShader*, const std::span<const FRHIShaderParameterResource>&) -> void override {}
 			auto RHIDraw(const FRHIDrawArguments&) -> void override {}
 			auto RHIDrawIndexed(const FRHIDrawIndexedArguments&) -> void override {}

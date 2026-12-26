@@ -181,7 +181,7 @@ import SceneData;
 			OutSource += std::format("    float4 Value{};\n", Index);
 		OutSource += "};\n";
 		OutSource += Declaration("Material");
-		OutSource += std::string("#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;\n#include \"Material/ViewParameters.inl\"\n#undef MATERIAL_PARAMETER\n");
+		OutSource += std::string("#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage) Type Name;\n#include \"Material/ViewParameters.inl\"\n#undef MATERIAL_PARAMETER\n");
 		for (const auto& Field : Layout.Fields)
 		{
 			if (Field.Storage != EMaterialRenderFieldStorage::Resource) continue;
@@ -790,7 +790,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			if constexpr (requires { Stage.Variant; })
 				if (Stage.Variant != OrderedEntries[Index]) return Rejected;
 			if (Stage.Code.IsEmpty() || Stage.SourceEntryPoint != Entry.Name
-				|| Stage.Frequency != Entry.Frequency || !Stage.Reflection.PushConstantRanges.empty())
+				|| Stage.Frequency != Entry.Frequency)
 				return {.Error = EMaterialLayoutError::InvalidReflection, .FieldIndex = static_cast<uint32>(Index)};
 		}
 		return {};

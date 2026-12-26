@@ -290,7 +290,7 @@ namespace Durin
 		auto* RHIShader = Shader.GetRHIShader(false);
 		if (!RHIShader) return;
 		FComputePipelineStateInitializer Init;
-		Init.ComputeShader = RHIShader; Init.PipelineLayout = Shader.GetPipelineLayout();
+		Init.ComputeShader = RHIShader;
 		auto& Pipeline = Feedback->ReducePipeline;
 		Pipeline = PipelineStateCache::TryGetOrCreateComputePipelineState(Init, "SceneOcclusion");
 		if (!Pipeline || Pipeline->GetState() != ERHIPipelineState::Ready) return;
@@ -298,7 +298,6 @@ namespace Durin
 		FComputePipelineStateInitializer TestInit;
 		TestInit.ComputeShader = TestShader.GetRHIShader(false);
 		if (!TestInit.ComputeShader) return;
-		TestInit.PipelineLayout = TestShader.GetPipelineLayout();
 		auto& TestPipeline = Feedback->TestPipeline;
 		TestPipeline = PipelineStateCache::TryGetOrCreateComputePipelineState(TestInit, "SceneOcclusion.TestBounds");
 		if (!TestPipeline || TestPipeline->GetState() != ERHIPipelineState::Ready) return;

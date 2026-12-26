@@ -1,19 +1,17 @@
 #include "NativeRHIEnvironment.h"
 #include "NativeTaskEnvironment.h"
-#include "PipelineStateCache.h"
 #include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
 #include "VulkanDeviceTestSupport.h"
 #include <gtest/gtest.h>
-#include <barrier>
 #include "CoreGlobals.h"
-#include "HAL/PlatformLTS.h"
 
 #include "PCH.VulkanRHI.h"
 #include "NativeTestSupport.h"
 #include "Misc/FileHelper.h"
 #include "RHIGlobals.h"
 #include "RHICommandList.h"
+#include "RHICapabilities.h"
 #include "SlangShaderCompiler.h"
 #include "VulkanCreationQualificationSupport.h"
 #include "VulkanDynamicRHI.h"
@@ -46,111 +44,10 @@ namespace Durin::VulkanRHI
 			Validation.reset();
 		}
 
-		struct FScenario
-		{
-			std::string_view Name;
-			uint32 Count;
-			uint32 Keys;
-			bool Concurrent = false;
-			bool Warm = false;
-
-			void Run(auto&& Request) const
-			{
-				if (!Concurrent)
-				{
-					for (uint32 Index = 0; Index < Count; ++Index) Request(Index);
-					return;
-				}
-				std::barrier Start(Count);
-				std::vector<std::thread> Producers;
-				for (uint32 Index = 0; Index < Count; ++Index)
-					Producers.emplace_back([&, Index] {
-						Start.arrive_and_wait();
-						Request(Index);
-					});
-				for (auto& Producer : Producers) Producer.join();
-			}
-		};
-
-		static void RunPipelineRounds(const std::filesystem::path& Output, std::ostream& Hardware, auto&& Measure)
-		{
-			FShaderCompileOptions Options(VulkanShaderTarget);
-			Options.EntryPoints = {"VertexMain", "FragmentMain", "ComputeMain"};
-			Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Compute};
-			FSlangShaderCompiler Compiler;
-			const auto Compiled = Compiler.Compile((std::filesystem::path(DURIN_TEST_DATA_DIR)
-				/ "CreationQualification.slang").string(), Options);
-			ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
-			ASSERT_EQ(Compiled.CompiledShaders.size(), 3u);
-			WriteCreationHost(Hardware);
-			Hardware << GetVulkanDeviceDescriptionForTiming()
-				<< "device_lifetime=suite\napplication_cache=fresh keys per round\ndriver_private_cache=uncontrolled\n";
-			std::array<FShaderRHIRef, 3> Shaders;
-			for (size_t Index = 0; Index < Shaders.size(); ++Index)
-			{
-				const auto& Shader = Compiled.CompiledShaders[Index];
-				ASSERT_TRUE(FFileHelper::SaveArrayToFile(Shader.Code, Output / std::format("Shader{}.spv", Index)));
-				Hardware << "shader=" << Shader.DebugName << " bytes=" << Shader.Code.size() << '\n';
-				auto Desc = FRHIShaderCreateDesc::Create(Shader.DebugName.c_str(), Shader.Frequency,
-					Shader.Code, Shader.CodeHash);
-				Desc.SetEntryPoint(Shader.BinaryEntryPoint.c_str());
-				Shaders[Index] = GDynamicRHI->RHICreateShader(Desc);
-				ASSERT_TRUE(Shaders[Index]);
-			}
-			const auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
-			ASSERT_TRUE(Declaration);
-			FGraphicsPipelineStateInitializer Graphics;
-			Graphics.BoundShaders = {Shaders[0], Shaders[1]};
-			Graphics.VertexDeclaration = Declaration;
-			Graphics.RenderTargetLayout.NumColorRenderTargets = 1;
-			Graphics.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = EPixelFormat::RGBA8_UNORM;
-			FComputePipelineStateInitializer Compute;
-			Compute.ComputeShader = Shaders[2];
-
-			ASSERT_NO_FATAL_FAILURE(RunScenarios(Graphics, EShaderStageFlags::Vertex, Measure));
-			RunScenarios(Compute, EShaderStageFlags::Compute, Measure);
-		}
-
-	private:
-		static void RunScenarios(const auto& Base, EShaderStageFlags Stage, auto& Measure)
-		{
-			constexpr FScenario Scenarios[] = {
-				{"cold", 1, 1},
-				{"hot", 100, 1, false, true},
-				{"duplicate16", 16, 1, true},
-				{"distinct16", 16, 16, true},
-				{"batch64", 64, 64},
-			};
-			for (const auto& Scenario : Scenarios)
-			for (uint32 Round = 0; Round < 30; ++Round)
-			{
-				SCOPED_TRACE(std::format("compute={} scenario={} round={}", Stage == EShaderStageFlags::Compute, Scenario.Name, Round));
-				const uint32 First = Session->NextKey;
-				Session->NextKey += Scenario.Keys;
-				// Two unused slots encode a fresh layout without sparse, ever-growing
-				// binding numbers. Names and shader bytes do not determine the variant.
-				auto Make = [&](uint32 Index) {
-					const uint32 Key = First + Index % Scenario.Keys;
-					auto Init = Base;
-					auto& Bindings = Init.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts;
-					Bindings.emplace_back(Stage, Key % 128, ERHIBindingType::Texture);
-					Bindings.emplace_back(Stage, 128 + Key / 128, ERHIBindingType::Texture);
-					return Init;
-				};
-				ASSERT_NO_FATAL_FAILURE(Measure(Scenario, Round, Make));
-				// Results are out of scope. Allow normal frame cache trimming and
-				// close the async replay marker outside the measured interval.
-				GCommandListExecutor.SubmitBeginFrame();
-				GCommandListExecutor.SubmitEndFrame();
-				FRHICommandListImmediate::Get().ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-			}
-		}
-
 		struct FSession
 		{
 			Testing::FScopedTaskEnvironment Workers{Testing::FTaskEnvironmentOptions{.Workers = 1}};
 			Testing::FScopedRHIEnvironment Device{ERHIBackend::Vulkan, ERHIExecutionMode::Threaded};
-			uint32 NextKey = 0;
 		};
 		inline static std::optional<FScopedVulkanValidationTestConfig> Validation;
 		inline static std::optional<FSession> Session;
@@ -204,8 +101,7 @@ namespace Durin::VulkanRHI
 		for (uint32 Index = 0; Index < Shaders.size(); ++Index)
 		{
 			const auto& Source = Compiled.CompiledShaders[Index];
-			auto Desc = FRHIShaderCreateDesc::Create(Source.DebugName.c_str(), Source.Frequency, Source.Code, Source.CodeHash);
-			Desc.SetEntryPoint(Source.BinaryEntryPoint.c_str());
+			auto Desc = MakeShaderCreateDesc(Source);
 			Shaders[Index] = GDynamicRHI->RHICreateShader(Desc);
 			ASSERT_TRUE(Shaders[Index]);
 		}
@@ -219,6 +115,15 @@ namespace Durin::VulkanRHI
 			Uniforms[Index] = GDynamicRHI->RHICreateBuffer(Commands, Desc);
 			ASSERT_TRUE(Uniforms[Index]);
 		}
+		const uint32 PositionStride = std::max(16u, GDynamicRHI->RHIGetCapabilities()->MinUniformBufferOffsetAlignment);
+		std::vector<uint32> Positions(DrawCount * PositionStride / sizeof(uint32));
+		for (uint32 Pixel = 0; Pixel < DrawCount; ++Pixel)
+			Positions[Pixel * PositionStride / sizeof(uint32)] = Pixel;
+		auto PositionDesc = FRHIBufferCreateDesc::Create("BindingTimingPositions", DrawCount * PositionStride, 0,
+			EBufferUsageFlags::UniformBuffer | EBufferUsageFlags::Static);
+		PositionDesc.InitialData = {Positions.data(), DrawCount * PositionStride};
+		auto PositionBuffer = GDynamicRHI->RHICreateBuffer(Commands, PositionDesc);
+		ASSERT_TRUE(PositionBuffer);
 		const std::array<uint32, 4> Values{0, 30, 50, 0};
 		auto StorageDesc = FRHIBufferCreateDesc::Create("BindingTimingStorage", 16, 16,
 			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::ShaderResource);
@@ -236,13 +141,10 @@ namespace Durin::VulkanRHI
 		Color.StoreAction = ERHIRenderTargetStoreAction::Store;
 		FComputePipelineStateInitializer ComputeInit;
 		ComputeInit.ComputeShader = Shaders[0];
-		ASSERT_TRUE(BuildPipelineLayoutFromReflection(std::array{Compiled.CompiledShaders[0].Reflection}, ComputeInit.PipelineLayout));
 		FGraphicsPipelineStateInitializer GraphicsInit;
 		GraphicsInit.BoundShaders = {Shaders[1], Shaders[2]};
 		GraphicsInit.VertexDeclaration = Declaration;
 		GraphicsInit.RenderTargetLayout = TargetLayout;
-		ASSERT_TRUE(BuildPipelineLayoutFromReflection(std::array{Compiled.CompiledShaders[1].Reflection,
-			Compiled.CompiledShaders[2].Reflection}, GraphicsInit.PipelineLayout));
 		const auto PreparationStart = VulkanCreationTimestamp();
 		auto Compute = GDynamicRHI->RHICreateComputePipelineState("BindingTimingCompute", ComputeInit);
 		auto Graphics = GDynamicRHI->RHICreateGraphicsPipelineState("BindingTimingGraphics", GraphicsInit);
@@ -256,6 +158,7 @@ namespace Durin::VulkanRHI
 				Commands.Transition(std::array{
 					FRHITransitionInfo{Uniforms[0], ERHIAccess::GraphicsUniformRead, ERHIAccess::ComputeUniformRead},
 					FRHITransitionInfo{Uniforms[1], ERHIAccess::GraphicsUniformRead, ERHIAccess::ComputeUniformRead},
+					FRHITransitionInfo{PositionBuffer, ERHIAccess::GraphicsUniformRead, ERHIAccess::ComputeUniformRead},
 					FRHITransitionInfo{Storage, ERHIAccess::GraphicsShaderRead, Access}});
 			const std::array<uint32, 4> Arguments = bCompute
 				? std::array<uint32, 4>{1, 1, 1, 0} : std::array<uint32, 4>{3, 1, 0, 0};
@@ -322,7 +225,9 @@ namespace Durin::VulkanRHI
 						const auto Updated = VulkanCreationTimestamp();
 						if (bCompute)
 						{
-							Commands.PushConstants(EShaderStageFlags::Compute, 0, sizeof(Pixel), &Pixel);
+							Commands.SetShaderParameters(Shaders[0], std::array{FRHIShaderParameterResource{
+								.Resource = PositionBuffer, .BindingIndex = 3, .Type = ERHIBindingType::UniformBuffer,
+								.Offset = Pixel * PositionStride, .Size = 16}});
 							if (bIndirect) Commands.DispatchIndirect(Indirect, 0);
 							else Commands.Dispatch(1, 1, 1);
 						}
@@ -397,57 +302,6 @@ namespace Durin::VulkanRHI
 		std::cout << "Binding timing output: " << OutputRoot << std::endl;
 	}
 
-	TEST_F(FVulkanCreationQualificationTests, ColdHotAndConcurrentRequests)
-	{
-		const auto Output = Testing::CreateTestFixtureDirectory("CreationTiming");
-		std::ofstream Rounds(Output / "rounds.csv");
-		Rounds << "round,scenario,compute,total_ns,synchronous_operations,submission_serials,graphics_native,compute_native,queue_entries_peak,queue_payload_peak"
-			<< CreationMemoryColumns << '\n';
-		std::ofstream Hardware(Output / "device.txt");
-		RunPipelineRounds(Output, Hardware, [&](const FScenario& Scenario, uint32 Round, auto Make) {
-			constexpr bool IsCompute = std::same_as<decltype(Make(0)), FComputePipelineStateInitializer>;
-			auto Create = [&](uint32 Index) {
-				const FName Name(std::format("MeasuredPipeline{}", Index));
-				if constexpr (IsCompute) return GDynamicRHI->RHICreateComputePipelineState(Name, Make(Index));
-				else return GDynamicRHI->RHICreateGraphicsPipelineState(Name, Make(Index));
-			};
-			using FResult = decltype(Create(0));
-			std::vector<FResult> Results(Scenario.Count);
-			const auto Warm = Scenario.Warm ? Create(0) : FResult{};
-			FCreationMemorySampler MemorySampler;
-			const auto Before = GCommandListExecutor.GetStats();
-			const auto Cache = GDynamicRHI->RHIGetPipelineCacheStatistics();
-			const auto Started = VulkanCreationTimestamp();
-			Scenario.Run([&](uint32 Index) { Results[Index] = Create(Index); });
-			const auto Duration = VulkanCreationTimestamp() - Started;
-			const auto Memory = MemorySampler.Stop();
-#ifdef _WIN32
-			EXPECT_TRUE(Memory.bAvailable);
-#endif
-			const auto After = GDynamicRHI->RHIGetPipelineCacheStatistics();
-			const auto Stats = GCommandListExecutor.GetStats();
-			const auto GraphicsCount = After.GraphicsPipelines.NativeCreations - Cache.GraphicsPipelines.NativeCreations;
-			const auto ComputeCount = After.ComputePipelines.NativeCreations - Cache.ComputePipelines.NativeCreations;
-			Rounds << Round << ',' << Scenario.Name << ',' << IsCompute << ',' << Duration << ','
-				<< Stats.SynchronousOperationCount - Before.SynchronousOperationCount << ','
-				<< Stats.LastSubmittedSerial - Before.LastSubmittedSerial << ','
-				<< GraphicsCount << ',' << ComputeCount << ','
-				<< Stats.PeakQueueEntryCount << ',' << Stats.PeakQueuePayloadBytes;
-			WriteCreationMemorySample(Rounds, Memory);
-			Rounds << '\n';
-			EXPECT_EQ(GraphicsCount, IsCompute || Scenario.Warm ? 0u : Scenario.Keys);
-			EXPECT_EQ(ComputeCount, !IsCompute || Scenario.Warm ? 0u : Scenario.Keys);
-			for (const auto& Result : Results)
-			{
-				ASSERT_TRUE(Result);
-				if (Scenario.Keys == 1) EXPECT_EQ(Result, Scenario.Warm ? Warm : Results.front());
-			}
-		});
-
-		ASSERT_TRUE(Rounds.good());
-		ASSERT_TRUE(Hardware.good());
-		std::cout << "Creation timing output: " << Output << std::endl;
-	}
 	TEST_F(FVulkanCreationQualificationTests, ResourceBatches)
 	{
 		FShaderCompileOptions Options(VulkanShaderTarget);
@@ -483,9 +337,7 @@ namespace Durin::VulkanRHI
 			FCreationMemorySampler MemorySampler;
 			const auto Start = VulkanCreationTimestamp();
 			const auto& Shader = Compiled.CompiledShaders[0];
-			auto ShaderDesc = FRHIShaderCreateDesc::Create("ResourceBatchShader", Shader.Frequency,
-				Shader.Code, Shader.CodeHash);
-			ShaderDesc.SetEntryPoint(Shader.BinaryEntryPoint.c_str());
+			auto ShaderDesc = MakeShaderCreateDesc(Shader);
 			for (auto& Result : Shaders) Result = GDynamicRHI->RHICreateShader(ShaderDesc);
 			for (auto& Result : Samplers) Result = GDynamicRHI->RHICreateSampler({});
 			auto BufferDesc = FRHIBufferCreateDesc::Create("ResourceBatchBuffer", 1024, 4,
@@ -540,101 +392,6 @@ namespace Durin::VulkanRHI
 		std::cout << "Resource creation timing output: " << Output << std::endl;
 	}
 
-
-	TEST_F(FVulkanCreationQualificationTests, AsyncRequestsOnSerialCreator)
-	{
-		const auto Output = Testing::CreateTestFixtureDirectory("AsyncCreationTiming");
-		std::ofstream Observers(Output / "observers.csv"), Rounds(Output / "rounds.csv"), Hardware(Output / "device.txt");
-		Observers << "round,scenario,compute,index,key,entry_ns,request_returned_ns,ready_observed_ns,consumer_wait_ns\n";
-		Rounds << "round,scenario,compute,observers,admission_ns,consumer_wait_ns,total_ns,native_creations,synchronous_operations,replay_serials,replay_marker_ns,metadata_bytes" << CreationMemoryColumns << '\n';
-		Hardware << "core_workers=1\nnative_creators=1\n";
-		RunPipelineRounds(Output, Hardware, [&](const FScenario& Scenario, uint32 Round, auto Make) {
-			constexpr bool IsCompute = std::same_as<decltype(Make(0)), FComputePipelineStateInitializer>;
-			const auto Count = Scenario.Count;
-			struct FObservation { FPSOPrecacheRequestResult Request; uint64 Key = 0, Entry = 0, Returned = 0, Ready = 0, Wait = 0; };
-			std::vector<FObservation> Records(Count);
-			auto Request = [&](uint32 Index) {
-				const auto Init = Make(Index);
-				auto& Record = Records[Index];
-				if constexpr (IsCompute)
-				{
-					auto Key = BuildComputePipelineStateKey(Init, GDynamicRHI->RHIGetCapabilities());
-					ASSERT_TRUE(Key) << ToString(Key.error());
-					Record.Key = FComputePipelineStateKeyHasher{}(*Key);
-				}
-				else
-				{
-					auto Key = BuildGraphicsPipelineStateKey(Init, GDynamicRHI->RHIGetCapabilities());
-					ASSERT_TRUE(Key) << ToString(Key.error());
-					Record.Key = FGraphicsPipelineStateKeyHasher{}(*Key);
-				}
-				Record.Entry = VulkanCreationTimestamp();
-				if constexpr (IsCompute) Record.Request = PipelineStateCache::PrecacheComputePipelineState(Init, "AsyncMeasured");
-				else Record.Request = PipelineStateCache::PrecacheGraphicsPipelineState(Init, "AsyncMeasured");
-				Record.Returned = VulkanCreationTimestamp();
-				EXPECT_TRUE(Record.Request);
-			};
-			if (Scenario.Warm)
-			{
-				Request(0);
-				ASSERT_TRUE(Records[0].Request);
-				ASSERT_EQ(Records[0].Request.Wait(), ERHIPipelineState::Ready);
-			}
-			const auto Warm = Records[0].Request.RequestID;
-			FCreationMemorySampler Memory;
-			const auto Before = GCommandListExecutor.GetStats();
-			const auto BeforeCache = GDynamicRHI->RHIGetPipelineCacheStatistics();
-			const auto Begin = VulkanCreationTimestamp();
-			Scenario.Run(Request);
-			const auto Admitted = VulkanCreationTimestamp();
-			std::promise<uint64> Marker;
-			auto MarkerFuture = Marker.get_future();
-			FRHICommandListImmediate::Get().EnqueueLambda([Marker = std::move(Marker)]() mutable {
-				Marker.set_value(VulkanCreationTimestamp());
-			}, 0); // The future shares the promise state.
-			GCommandListExecutor.Submit(ERHISubmitFlags::None);
-			const auto WaitBegin = VulkanCreationTimestamp();
-			for (auto& Record : Records)
-			{
-				ASSERT_TRUE(Record.Request);
-				const auto Start = VulkanCreationTimestamp();
-				EXPECT_EQ(Record.Request.Wait(), ERHIPipelineState::Ready);
-				Record.Ready = VulkanCreationTimestamp();
-				Record.Wait = Record.Ready - Start;
-			}
-			const auto Ready = VulkanCreationTimestamp();
-			ASSERT_EQ(MarkerFuture.wait_for(std::chrono::seconds(5)), std::future_status::ready);
-			const auto MarkerTime = MarkerFuture.get();
-			const auto MemorySample = Memory.Stop();
-			const auto AfterCache = GDynamicRHI->RHIGetPipelineCacheStatistics();
-			const uint64 NativeCount = IsCompute
-				? AfterCache.ComputePipelines.NativeCreations - BeforeCache.ComputePipelines.NativeCreations
-				: AfterCache.GraphicsPipelines.NativeCreations - BeforeCache.GraphicsPipelines.NativeCreations;
-			EXPECT_EQ(NativeCount, Scenario.Warm ? 0u : Scenario.Keys);
-			if (Scenario.Keys == 1)
-				for (const auto& Record : Records)
-					EXPECT_EQ(Record.Request.RequestID, Scenario.Warm ? Warm : Records.front().Request.RequestID);
-			const auto After = GCommandListExecutor.GetStats();
-			EXPECT_EQ(After.SynchronousOperationCount, Before.SynchronousOperationCount);
-			// Submit(None) dispatches the marker without closing the open submission.
-			EXPECT_EQ(After.LastSubmittedSerial, Before.LastSubmittedSerial);
-			Rounds << Round << ',' << Scenario.Name << ',' << IsCompute << ',' << Count << ','
-				<< Admitted - Begin << ',' << Ready - WaitBegin << ',' << Ready - Begin << ',' << NativeCount << ','
-				<< After.SynchronousOperationCount - Before.SynchronousOperationCount << ','
-				<< After.LastSubmittedSerial - Before.LastSubmittedSerial << ',' << MarkerTime - Admitted << ','
-				<< GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetCacheMetadataBytes();
-			WriteCreationMemorySample(Rounds, MemorySample);
-			Rounds << '\n';
-			for (uint32 Index = 0; Index < Count; ++Index)
-			{
-				const auto& R = Records[Index];
-				Observers << Round << ',' << Scenario.Name << ',' << IsCompute << ',' << Index << ','
-					<< R.Key << ',' << R.Entry << ',' << R.Returned << ',' << R.Ready << ',' << R.Wait << '\n';
-			}
-		});
-		ASSERT_TRUE(Observers.good() && Rounds.good() && Hardware.good());
-		std::cout << "Async creation timing output: " << Output << std::endl;
-	}
 
 
 }

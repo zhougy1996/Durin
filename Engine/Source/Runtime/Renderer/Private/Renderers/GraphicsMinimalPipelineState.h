@@ -30,7 +30,6 @@ namespace Durin::RendererPrivate
 		uint32 VertexIndex = INDEX_NONE_U32;
 		uint32 FragmentIndex = INDEX_NONE_U32;
 		FVertexDeclarationRHIRef VertexDeclaration;
-		std::shared_ptr<const FPipelineLayoutDesc> PipelineLayout;
 		FGraphicsPipelineStateInitializer::EPrimitiveTopology PrimitiveTopology{};
 		FMeshPassProcessorRenderState RenderState;
 

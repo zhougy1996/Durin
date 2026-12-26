@@ -96,7 +96,7 @@ namespace Durin
 			else if (Member.Kind == ERDGParameterMemberKind::Opaque)
 			{
 				// One inline constant block shares the uniform buffer with its resource table.
-				require(Member.ShaderBindingType == ERHIBindingType::UniformBufferDynamic && Constants.empty());
+				require(Member.ShaderBindingType == ERHIBindingType::UniformBuffer && Constants.empty());
 				UniformLayout.ConstantBufferSize = Member.ElementSize;
 				Constants = FByteView(Address, Member.ElementSize);
 				continue;

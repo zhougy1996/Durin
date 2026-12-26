@@ -27,7 +27,7 @@ namespace Durin
 					|| Field.QualifiedName.back() == '.' || Field.QualifiedName.find("..") != std::string::npos
 					|| Field.ShaderName.empty() || !Field.ArraySize
 					|| !IsValidBindingType(Field.Type)
-					|| !IsValidBindingType(Field.RuntimeType) || Field.Scope > EShaderParameterBindingScope::Pass
+					|| Field.Scope > EShaderParameterBindingScope::Pass
 					|| Field.ResourceShape > EShaderResourceShape::Last || Field.ConstantMembers.size() > 2048
 					|| Field.ConstantBufferSize > 16 * 1024 * 1024
 					|| (Field.Kind != EShaderParameterMemberKind::Resource && Field.Kind != EShaderParameterMemberKind::Value))
@@ -52,7 +52,6 @@ namespace Durin
 				Hash.UpdateValue(Field.ArraySize);
 				Hash.UpdateValue(Field.ValueSize);
 				Hash.UpdateValue(static_cast<uint8>(Field.bOptional));
-				Hash.UpdateValue(static_cast<uint8>(Field.RuntimeType));
 				Hash.UpdateValue(static_cast<uint8>(Field.Scope));
 				Hash.UpdateValue(Field.ProviderIndex);
 				Hash.UpdateValue(static_cast<uint8>(Field.StaticUniform.Slot));
@@ -109,9 +108,9 @@ namespace Durin
 						&& Member.Kind != EShaderParameterMemberKind::Value))
 						return std::unexpected("Invalid shader parameter member kind");
 					Schema.Fields.push_back({Path, ShaderName, Member.Kind,
-						Member.Type == ERHIBindingType::UniformBufferDynamic ? ERHIBindingType::UniformBuffer : Member.Type,
+						Member.Type,
 						Member.ArraySize, Member.Kind == EShaderParameterMemberKind::Value ? Member.Size : 0, Member.bOptional || Member.bGraphResource,
-						Member.ShaderType ? Member.ShaderType : "", Member.OwnerName ? Member.OwnerName : "", Member.Type, Member.Scope});
+						Member.ShaderType ? Member.ShaderType : "", Member.OwnerName ? Member.OwnerName : "", Member.Scope});
 					if (HostBindings && Member.Kind == EShaderParameterMemberKind::Resource)
 						HostBindings->push_back({Schema.Fields.back().ShaderName, Offset + Member.Offset,
 							0, 0, Member.Type, Member.ArraySize, Member.bGraphResource,
@@ -192,9 +191,9 @@ namespace Durin
 		EShaderFrequency Frequency, const FShaderReflectionData& Reflection)
 		-> std::expected<FShaderParameterMap, std::string>
 	{
-		if ((Frequency != EShaderFrequency::Vertex && Frequency != EShaderFrequency::Fragment
-			&& Frequency != EShaderFrequency::Compute) || !Reflection.PushConstantRanges.empty())
-			return std::unexpected("Invalid shader frequency or unsupported push constants");
+		if (Frequency != EShaderFrequency::Vertex && Frequency != EShaderFrequency::Fragment
+			&& Frequency != EShaderFrequency::Compute)
+			return std::unexpected("Invalid shader frequency");
 		FShaderParameterMap Map;
 		std::set<std::pair<uint32, uint32>> Locations;
 		std::set<std::string> Names;
@@ -205,8 +204,7 @@ namespace Durin
 				: Frequency == EShaderFrequency::Fragment ? EShaderStageFlags::Fragment
 				: EShaderStageFlags::Compute;
 			if (Field == Schema.Fields.end() || Field->Kind != EShaderParameterMemberKind::Resource
-				|| (Binding.Type != Field->Type && !(Binding.Type == ERHIBindingType::UniformBuffer
-					&& Field->Type == ERHIBindingType::UniformBufferDynamic)) || Binding.ArraySize != Field->ArraySize
+				|| Binding.Type != Field->Type || Binding.ArraySize != Field->ArraySize
 				|| (Field->ResourceShape != EShaderResourceShape::Unknown && Binding.ResourceShape != Field->ResourceShape)
                 || (Field->ConstantBufferSize && (Binding.ConstantBufferSize != Field->ConstantBufferSize || Binding.ConstantMembers != Field->ConstantMembers))
                 || Binding.StageFlags != Stage || !Names.insert(Binding.Name).second

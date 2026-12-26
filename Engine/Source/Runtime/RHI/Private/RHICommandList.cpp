@@ -99,8 +99,7 @@ namespace Durin
 					if (Index >= Table.size() || Index >= Uniform->GetLayout().Resources.size())
 						return Fail("Uniform resource member is outside its layout.");
 					const auto& Member = Uniform->GetLayout().Resources[Index];
-					const auto IsUniform = [](ERHIBindingType Type) { return Type == ERHIBindingType::UniformBuffer || Type == ERHIBindingType::UniformBufferDynamic; };
-					if (Member.Type != Parameter.Type && !(IsUniform(Member.Type) && IsUniform(Parameter.Type)))
+					if (Member.Type != Parameter.Type)
 						return Fail("Uniform resource member type does not match its shader binding.");
 					Parameter.Resource = Table[Index].GetReference();
 					Parameter.ResourceIndex = INDEX_NONE_U32;
@@ -145,8 +144,7 @@ namespace Durin
 					continue;
 				}
 
-				if (Parameter.Type == ERHIBindingType::UniformBuffer
-					|| Parameter.Type == ERHIBindingType::UniformBufferDynamic)
+				if (Parameter.Type == ERHIBindingType::UniformBuffer)
 				{
 					if (Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBuffer)
 					{
@@ -165,13 +163,8 @@ namespace Durin
 					if (!bView && !IsBufferResource(Parameter.Resource))
 						return Fail("Shader buffer binding requires a buffer or buffer view.");
 					const auto [Buffer, Range] = ResolveShaderBufferBinding(Parameter);
-					const bool bDynamic = Parameter.Type == ERHIBindingType::UniformBufferDynamic;
-					const uint64 DynamicOffset = bDynamic ? Parameter.Offset : 0;
 					if (Range.Type != ERHIBufferViewType::Uniform || !ValidateBufferViewDesc(Buffer, Range))
 						return Fail("Shader buffer range is incompatible with its binding.");
-					if (DynamicOffset > Buffer->GetSize() - Range.Offset
-						|| Range.Size > Buffer->GetSize() - Range.Offset - DynamicOffset)
-						return Fail("Dynamic uniform range exceeds its parent buffer.");
 					continue;
 				}
 				return Fail("Unsupported shader parameter binding type.");
@@ -557,8 +550,7 @@ namespace Durin
 			static_assert(std::is_trivially_copyable_v<T> && alignof(T) <= alignof(std::max_align_t));
 			if (Source.empty()) return {};
 			if (Source.size() > std::numeric_limits<size_t>::max() / sizeof(T)) FatalPayloadSizeOverflow();
-			// Keep byte payloads word-aligned for native push constants.
-			void* Data = AllocateBytes(Source.size_bytes(), std::max(alignof(T), alignof(uint32)));
+			void* Data = AllocateBytes(Source.size_bytes(), alignof(T));
 			return {static_cast<T*>(std::memcpy(Data, Source.data(), Source.size_bytes())), Source.size()};
 		}
 
@@ -1332,26 +1324,6 @@ namespace Durin
 			}
 
 			float ConstantFactor, Clamp, SlopeFactor;
-		};
-
-		struct FPushConstantsCommand
-		{
-			auto Execute(FRHICommandListBase& ExecutingList) -> void
-			{
-				ExecutingList
-					.GetComputeContext()
-					.RHIPushConstants(
-						StageFlags, Offset, static_cast<uint32>(Data.size()), Data.data());
-			}
-
-			auto GetOwnedPayloadBytes() const -> size_t
-			{
-				return Data.size_bytes();
-			}
-
-			EShaderStageFlags StageFlags;
-			uint32 Offset;
-			std::span<const std::byte> Data;
 		};
 
 		// Both discard paths must capture the outgoing backing before it changes.
@@ -3143,7 +3115,6 @@ namespace Durin
 		check(Pipeline);
 		const auto& Request = *Pipeline->Compilation;
 		check(IsSingleRHIPipeline(ActivePipeline) && !ActiveRenderPass && Request.IsCompute());
-		check(Request.GetPipelineLayout());
 		RequirePipeline(Pipeline);
 		RecordCommand<FCommands::FSetCachedPipelineStateCommand>(Request, Pipeline);
 		ActiveComputePipelineState = nullptr;
@@ -3501,19 +3472,6 @@ namespace Durin
 			Data->GetRegion3D(), Data->GetLayout().RowPitch, Data->GetLayout().DepthPitch).has_value());
 		RecordMutation<FCommands::FUpdateTextureCommand>(TRefCountPtr<FRHITexture>(Texture), std::move(Data), false);
 		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Upload);
-	}
-
-	auto FRHIComputeCommandList::PushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void
-	{
-		require(IsRecording());
-		checkf(IsSingleRHIPipeline(ActivePipeline),
-			"PushConstants requires an active pipeline while recording.");
-		checkf(ActivePipeline != ERHIPipeline::AsyncCompute
-			|| StageFlags == EShaderStageFlags::Compute,
-			"Compute push constants require compute-only stage visibility.");
-		check(Size == 0 || Data);
-		const auto Bytes = std::span(static_cast<const std::byte*>(Data), Size);
-		RecordIndependentGraphicsCommand<FCommands::FPushConstantsCommand>(StageFlags, Offset, Storage->CopyArray(Bytes));
 	}
 
 	auto FRHIComputeCommandList::SetShaderParameters(FRHIShader* InShader, std::span<const FRHIShaderParameterResource> InResourceParameters) -> void

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Hash/XxHash.h"
 #include "VulkanRHIAPI.h"
 
 #include "VulkanPlatform.h"
@@ -90,34 +91,41 @@ namespace Durin::VulkanRHI
 	class FVulkanDescriptorSetsLayoutInfo
 	{
 	public:
-		FVulkanDescriptorSetsLayoutInfo() = default;
-		FVulkanDescriptorSetsLayoutInfo(const std::vector<FBindingLayout>& InBindingLayouts);
+		FVulkanDescriptorSetsLayoutInfo(FVulkanDevice& Device, std::initializer_list<const FRHIShader*> Shaders);
 
-		// Describes bindings and allocation requirements for one descriptor-set index.
+		struct FBinding
+		{
+			uint32 Slot;
+			uint32 ArraySize;
+			ERHIBindingType Type;
+			vk::DescriptorType DescriptorType;
+			EShaderStageFlags Stages;
+			auto operator==(const FBinding&) const -> bool = default;
+		};
+
+		// Structural key for one set index.
 		struct FSetLayout
 		{
-			std::vector<vk::DescriptorSetLayoutBinding> LayoutBindings;
-			FVulkanDescriptorPoolUsage Usage;
+			std::vector<FBinding> LayoutBindings;
 			FXxHash64 Hash;
 
 			auto GenerateHash() -> void
 			{
-				Hash = FXxHash64::HashBuffer(LayoutBindings.data(), LayoutBindings.size() * sizeof(vk::DescriptorSetLayoutBinding));
+				FXxHash64Builder Builder;
+				for (const auto& Binding : LayoutBindings)
+				{
+					Builder.UpdateValue(Binding.Slot);
+					Builder.UpdateValue(Binding.ArraySize);
+					Builder.UpdateValue(Binding.Type);
+					Builder.UpdateValue(Binding.DescriptorType);
+					Builder.UpdateValue(Binding.Stages);
+				}
+				Hash = Builder.Finalize();
 			}
 
 			auto operator==(const FSetLayout& Other) const -> bool
 			{
-				if (Hash != Other.Hash || LayoutBindings.size() != Other.LayoutBindings.size())
-				{
-					return false;
-				}
-
-				if (!LayoutBindings.empty() && std::memcmp(LayoutBindings.data(), Other.LayoutBindings.data(), LayoutBindings.size() * sizeof(vk::DescriptorSetLayoutBinding)) != 0)
-				{
-					return false;
-				}
-
-				return true;
+				return Hash == Other.Hash && LayoutBindings == Other.LayoutBindings;
 			}
 		};
 
@@ -130,14 +138,18 @@ namespace Durin::VulkanRHI
 			}
 		};
 
+		struct FHasher
+		{
+			auto operator()(const FVulkanDescriptorSetsLayoutInfo& Info) const -> size_t
+			{
+				FXxHash64Builder Builder;
+				for (const auto& Set : Info.SetLayouts) Builder.UpdateValue(Set.Hash.HashValue);
+				return Builder.Finalize().HashValue;
+			}
+		};
+		auto operator==(const FVulkanDescriptorSetsLayoutInfo& Other) const -> bool { return SetLayouts == Other.SetLayouts; }
 		auto GetLayouts() const -> const std::vector<FSetLayout>& { return SetLayouts; }
-
-		auto GetUsage() const -> const FVulkanDescriptorPoolUsage& { return Usage; }
-
 	private:
-		// The number of descriptors of each type in the layout, used for descriptor pool creation
-		FVulkanDescriptorPoolUsage Usage;
-
 		std::vector<FSetLayout> SetLayouts;
 	};
 
@@ -174,15 +186,17 @@ namespace Durin::VulkanRHI
 	class FVulkanDescriptorSetsLayout
 	{
 	public:
-		explicit FVulkanDescriptorSetsLayout(FVulkanDevice& InDevice, FVulkanDescriptorSetsLayoutInfo InInfo);
+		explicit FVulkanDescriptorSetsLayout(FVulkanDevice& InDevice, const FVulkanDescriptorSetsLayoutInfo& InInfo);
 
 		auto GetInfo() const -> const FVulkanDescriptorSetsLayoutInfo& { return Info; }
 
 		auto GetLayoutHandles() const -> const std::vector<vk::DescriptorSetLayout>& { return LayoutHandles; }
-
+		auto GetUsage() const -> const FVulkanDescriptorPoolUsage& { return Usage; }
+		auto GetSetUsage(size_t Index) const -> const FVulkanDescriptorPoolUsage& { return SetUsages[Index]; }
 	private:
-		FVulkanDescriptorSetsLayoutInfo Info;
-
+		const FVulkanDescriptorSetsLayoutInfo& Info;
+		FVulkanDescriptorPoolUsage Usage;
+		std::vector<FVulkanDescriptorPoolUsage> SetUsages;
 		std::vector<vk::DescriptorSetLayout> LayoutHandles;
 	};
 
@@ -190,7 +204,7 @@ namespace Durin::VulkanRHI
 	class FVulkanLayout
 	{
 	public:
-		FVulkanLayout(FVulkanDevice& InDevice, const FPipelineLayoutDesc& Desc);
+		FVulkanLayout(FVulkanDevice& InDevice, const FVulkanDescriptorSetsLayoutInfo& Info);
 		~FVulkanLayout();
 		FVulkanLayout(const FVulkanLayout&) = delete;
 		auto operator=(const FVulkanLayout&) -> FVulkanLayout& = delete;

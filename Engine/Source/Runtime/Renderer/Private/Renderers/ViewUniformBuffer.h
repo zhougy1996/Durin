@@ -40,7 +40,7 @@ namespace Durin
 	{
 		static_assert(std::is_same_v<T, FViewUniformBufferRef>);
 		return WithRDGShaderBinding(MakeRDGUniformBufferMetadata<FViewUniformShaderParameters>(Name, Offset),
-			ERHIBindingType::UniformBufferDynamic);
+			ERHIBindingType::UniformBuffer);
 	}
 
 	enum class EMaterialViewMode : uint8 { Scene, Unlit, ShadowDepth };

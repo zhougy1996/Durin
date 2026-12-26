@@ -2,7 +2,6 @@
 #include "DynamicRHI.h"
 #include "Templates/GuardValue.h"
 #include "Backend/RHIShaderBufferBinding.h"
-#include "Backend/RHIShaderParameterValidationInternal.h"
 #include "Backend/RHITextureUpload.h"
 
 namespace Durin
@@ -71,17 +70,13 @@ namespace Durin
 			explicit FBinding(const FRHIShaderParameterResource& P) : Parameter(P), Owner(P.Resource) {}
 		};
 
-		std::shared_ptr<const FPipelineLayoutDesc> Layout;
 		std::vector<FBinding> Bindings;
-		std::vector<EShaderStageFlags> Written;
 		bool bComplete = false;
 
-		void Reset(std::shared_ptr<const FPipelineLayoutDesc> NewLayout)
+		void Reset()
 		{
 			Bindings.clear();
-			Written.clear();
 			bComplete = false;
-			Layout = std::move(NewLayout);
 		}
 
 		auto Resources() const { return Bindings | std::views::transform(&FBinding::Parameter); }
@@ -96,40 +91,27 @@ namespace Durin
 				auto It = std::ranges::lower_bound(Bindings, Slot(P), {}, [&](const FBinding& B) { return Slot(B.Parameter); });
 				if (It == Bindings.end() || Slot(It->Parameter) != Slot(P))
 				{
-					bComplete = false;
 					Bindings.emplace(It, P);
 				}
 				else *It = FBinding(P);
 			}
 		}
 
-		void Push(EShaderStageFlags Stages, uint32 Offset, uint32 Size)
+		void CheckComplete(const FRHIShader& Shader, FName PassName) const
 		{
-			const uint64 End = uint64(Offset) + Size;
-			RHI_VALIDATION_CHECKF(Stages != EShaderStageFlags::None && Size && !(Offset % 4) && !(Size % 4)
-				&& End <= UINT32_MAX, "Invalid push constant range offset={} size={}", Offset, Size);
-			auto Visible = EShaderStageFlags::None;
-			for (const auto& Range : Layout->PushConstantRanges)
-				if (Offset >= Range.Offset && End <= uint64(Range.Offset) + Range.Size)
-					Visible |= Range.StageFlags;
-			RHI_VALIDATION_CHECKF(EnumHasAllFlags(Visible, Stages),
-				"Push constants outside pipeline layout offset={} size={}", Offset, Size);
-			if (Written.size() < End / 4) Written.resize(End / 4);
-			for (auto Word = Offset / 4; Word < End / 4; ++Word) Written[Word] |= Stages;
-		}
-
-		void CheckComplete(FName PassName)
-		{
-			// Slot membership and push coverage only grow until Reset. Replacements
-			// already pass ValidateShaderParameterUpdate and cannot remove a slot.
-			if (bComplete) return;
-			const auto Valid = RHIShaderParameterValidationInternal::ValidateOrderedBindings(*Layout, Resources());
-			RHI_VALIDATION_CHECKF(Valid, "Invalid shader binding snapshot: {} pass={}", ToString(Valid.error()), PassName.ToString());
-			for (const auto& Range : Layout->PushConstantRanges)
-				for (uint64 Byte = Range.Offset; Byte < uint64(Range.Offset) + Range.Size; Byte += 4)
-					RHI_VALIDATION_CHECKF(Byte / 4 < Written.size() && EnumHasAllFlags(Written[Byte / 4], Range.StageFlags),
-						"Missing push constants at offset={} pass={}", Byte, PassName.ToString());
-			bComplete = true;
+			for (const auto& Binding : Shader.GetReflection().ResourceBindings)
+			{
+				const auto Address = std::pair{Binding.SetIndex, Binding.BindingIndex};
+				const auto First = std::ranges::lower_bound(Bindings, Address, {}, [](const FBinding& B) {
+					return std::pair{B.Parameter.SetIndex, B.Parameter.BindingIndex};
+				});
+				// Updates reject out-of-range indices and replace duplicates, so only the count matters.
+				RHI_VALIDATION_CHECKF(Binding.ArraySize && Bindings.end() - First >= Binding.ArraySize
+					&& First[Binding.ArraySize - 1].Parameter.SetIndex == Binding.SetIndex
+					&& First[Binding.ArraySize - 1].Parameter.BindingIndex == Binding.BindingIndex,
+					"Invalid shader binding snapshot: missing set={} binding={} pass={}",
+					Binding.SetIndex, Binding.BindingIndex, PassName.ToString());
+			}
 		}
 	};
 
@@ -204,7 +186,7 @@ namespace Durin
 					RHIValidation::EAccessCheck::Binding);
 				return;
 			}
-			const bool Uniform = P.Type == ERHIBindingType::UniformBuffer || P.Type == ERHIBindingType::UniformBufferDynamic;
+			const bool Uniform = P.Type == ERHIBindingType::UniformBuffer;
 			if (Type == ERHIResourceType::UniformBuffer)
 			{
 				const auto Capacity = static_cast<FRHIUniformBuffer*>(P.Resource)->GetSize();
@@ -214,7 +196,7 @@ namespace Durin
 			RHI_VALIDATION_CHECK(Uniform ? IsBufferResource(P.Resource) || Type == ERHIResourceType::UniformBufferView
 				: MatchesShaderView(P.Resource, P.Type));
 			const auto [Buffer, Range] = ResolveShaderBufferBinding(P);
-			const uint64 Offset = Range.Offset + (P.Type == ERHIBindingType::UniformBufferDynamic ? uint64(P.Offset) : 0);
+			const uint64 Offset = Range.Offset;
 			RHI_VALIDATION_CHECKF(Uniform == (Range.Type == ERHIBufferViewType::Uniform)
 				&& Range.Size && Offset <= Buffer->GetSize() && Range.Size <= Buffer->GetSize() - Offset,
 				"Invalid shader buffer range set={} binding={} offset={} size={} capacity={}",
@@ -239,8 +221,19 @@ namespace Durin
 
 		void ValidateBindings(FValidationBindings& Bindings, bool IsCompute)
 		{
-			if (!Bindings.Layout) return;
-			Bindings.CheckComplete(PassName);
+			if (!Bindings.bComplete)
+			{
+				if (IsCompute)
+				{
+					if (auto* Shader = ComputePSO->GetShader()) Bindings.CheckComplete(*Shader, PassName);
+				}
+				else
+				{
+					for (const auto& Shader : GraphicsPSO->GetShaders())
+						if (Shader) Bindings.CheckComplete(*Shader, PassName);
+				}
+				Bindings.bComplete = true;
+			}
 			RHIValidation::FUAVWrites Writes{IsCompute ? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::GraphicsShaderReadWrite,
 				GetPipeline(), Diagnostic};
 			for (const auto& P : Bindings.Resources()) CheckParameter(P, IsCompute, &Writes);
@@ -333,7 +326,7 @@ namespace Durin
 
 		void ValidateUniform(const FRHIShader& Shader, const FRHIShaderParameterResource& Parameter) const
 		{
-			if (Parameter.Type != ERHIBindingType::UniformBuffer && Parameter.Type != ERHIBindingType::UniformBufferDynamic)
+			if (Parameter.Type != ERHIBindingType::UniformBuffer)
 				return;
 			const auto& Slots = Shader.UniformRequirements;
 			const auto Slot = std::ranges::find_if(Slots, [&](const auto& Item)
@@ -356,7 +349,6 @@ namespace Durin
 				const auto [Buffer, Range] = ResolveShaderBufferBinding(Parameter);
 				Capacity = Buffer->GetSize();
 				Offset = Range.Offset;
-				if (Parameter.Type == ERHIBindingType::UniformBufferDynamic) Offset += Parameter.Offset;
 				Size = Range.Size;
 			}
 			RHI_VALIDATION_CHECKF((!Slot->ArraySize || Parameter.ArrayElement < Slot->ArraySize)
@@ -399,8 +391,8 @@ namespace Durin
 		{
 			GraphicsPSO = nullptr;
 			ComputePSO = nullptr;
-			Graphics.Reset({});
-			Compute.Reset({});
+			Graphics.Reset();
+			Compute.Reset();
 			Streams.clear();
 			IndexStream = {};
 			PassLayout.reset();
@@ -413,7 +405,7 @@ namespace Durin
 			if (ComputePSO.GetReference() != &State)
 			{
 				ComputePSO = &State;
-				Compute.Reset(State.GetValidationLayout());
+				Compute.Reset();
 			}
 			WrappedContext->RHISetComputePipelineState(State);
 		}
@@ -433,16 +425,6 @@ namespace Durin
 			WrappedContext->RHIDispatchIndirect(Buffer, Offset);
 		}
 
-		auto RHIPushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void override
-		{
-			const bool IsCompute = StageFlags == EShaderStageFlags::Compute;
-			RHI_VALIDATION_CHECKF(Data && (IsCompute ? ComputePSO != nullptr : GraphicsPSO != nullptr),
-				"Push constants require data and a bound PSO pass={}", PassName.ToString());
-			auto& Bindings = IsCompute ? Compute : Graphics;
-			if (Bindings.Layout) Bindings.Push(StageFlags, Offset, Size);
-			WrappedContext->RHIPushConstants(StageFlags, Offset, Size, Data);
-		}
-
 		auto RHISetShaderParameters(FRHIShader* InShader,
 			const std::span<const FRHIShaderParameterResource>& InResourceParameters) -> void override
 		{
@@ -452,29 +434,25 @@ namespace Durin
 			RHI_VALIDATION_CHECKF(IsCompute ? ComputePSO != nullptr : GraphicsPSO != nullptr,
 				"Shader parameters require a bound PSO pass={}", PassName.ToString());
 			auto& Bindings = IsCompute ? Compute : Graphics;
-			const auto& Layout = Bindings.Layout;
-			if (Layout)
-			{
-				const auto Stage = IsCompute ? EShaderStageFlags::Compute
-					: Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex
-					: Frequency == EShaderFrequency::Fragment ? EShaderStageFlags::Fragment
-					: EShaderStageFlags::None;
-				const auto Result = ValidateShaderParameterUpdate(*Layout, Stage, InResourceParameters);
-				RHI_VALIDATION_CHECKF(Result, "Invalid shader parameter update: {} pass={} shader={}",
-					ToString(Result.error()), PassName.ToString(), InShader->GetEntryPoint());
-				RHI_VALIDATION_CHECKF(IsCompute ? ComputePSO->MatchesValidationShader(*InShader) : GraphicsPSO->MatchesValidationShader(*InShader),
-					"Shader parameter update does not belong to active pipeline pass={} shader={}", PassName.ToString(), InShader->GetEntryPoint());
-			}
+			RHI_VALIDATION_CHECKF(IsCompute ? ComputePSO->MatchesValidationShader(*InShader) : GraphicsPSO->MatchesValidationShader(*InShader),
+				"Shader parameter update does not belong to active pipeline pass={} shader={}", PassName.ToString(), InShader->GetEntryPoint());
 			for (const auto& Parameter : InResourceParameters)
 			{
+				const auto& Declarations = InShader->GetReflection().ResourceBindings;
+				const auto Match = std::ranges::find_if(Declarations, [&](const auto& Binding) {
+					return Binding.SetIndex == Parameter.SetIndex && Binding.BindingIndex == Parameter.BindingIndex;
+				});
+				RHI_VALIDATION_CHECKF(Match != Declarations.end() && Parameter.Type == Match->Type && Parameter.ArrayElement < Match->ArraySize,
+					"Invalid shader parameter update: set={} binding={} element={} pass={} shader={}",
+					Parameter.SetIndex, Parameter.BindingIndex, Parameter.ArrayElement, PassName.ToString(), InShader->GetEntryPoint());
 				ValidateUniform(*InShader, Parameter);
 				// A merged graphics slot must cover every stage that consumes it.
 				if (!IsCompute)
 					for (const auto& Shader : GraphicsPSO->GetShaders())
 						if (Shader && Shader.GetReference() != InShader) ValidateUniform(*Shader, Parameter);
-				if (Layout) CheckParameter(Parameter, IsCompute);
+				CheckParameter(Parameter, IsCompute);
 			}
-			if (Layout) Bindings.Update(InResourceParameters);
+			Bindings.Update(InResourceParameters);
 			WrappedContext->RHISetShaderParameters(InShader, InResourceParameters);
 		}
 
@@ -832,7 +810,7 @@ namespace Durin
 			if (GraphicsPSO.GetReference() != &InGraphicsPipelineState)
 			{
 				GraphicsPSO = &InGraphicsPipelineState;
-				Graphics.Reset(InGraphicsPipelineState.GetValidationLayout());
+				Graphics.Reset();
 				Elements = InGraphicsPipelineState.GetValidationVertexElements();
 			}
 			WrappedContext->RHISetGraphicsPipelineState(InGraphicsPipelineState);

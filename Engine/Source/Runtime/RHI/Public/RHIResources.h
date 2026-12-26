@@ -266,86 +266,20 @@ namespace Durin
 		RHI_API static auto FromReflection(const FShaderReflectionData& Reflection) -> FRHIShaderStaticSlotLayout;
 	};
 
-	struct FRHIShaderDesc
+	struct FRHIShaderCreateDesc
 	{
-		explicit FRHIShaderDesc(EShaderFrequency InFrequency, FXxHash128 InHash)
-			: Hash(InHash)
-			, Frequency(InFrequency)
+		explicit FRHIShaderCreateDesc(std::shared_ptr<const FShaderCode> Code) : CodeOwner(std::move(Code))
 		{
+			require(CodeOwner);
 		}
 
-		auto operator==(const FRHIShaderDesc& Other) const -> bool
-		{
-			return Frequency == Other.Frequency && Hash == Other.Hash
-				&& ComputeThreadGroupSize == Other.ComputeThreadGroupSize
-				&& Target == Other.Target && CodeFormat == Other.CodeFormat
-				&& ShaderIdentity == Other.ShaderIdentity;
-		}
-
-		auto operator!=(const FRHIShaderDesc& Other) const -> bool
-		{
-			return !(*this == Other);
-		}
-
-		FXxHash128 Hash;
-
-		EShaderFrequency Frequency = EShaderFrequency::Vertex;
-		std::array<uint32, 3> ComputeThreadGroupSize{};
-		FShaderTargetIdentity Target;
-		EShaderCodeFormat CodeFormat = EShaderCodeFormat::Spirv15;
-		FXxHash128 ShaderIdentity{};
-	};
-
-	// Extends shader identity with non-owning compiled-code input used during creation.
-	struct FRHIShaderCreateDesc : public FRHIShaderDesc
-	{
-		using FCodeView = FByteView;
-
-		static auto Create(const char* InDebugName, EShaderFrequency InFrequency, FCodeView InCode, FXxHash128 InHash) -> FRHIShaderCreateDesc
-		{
-			auto Desc = FRHIShaderCreateDesc(InDebugName, InFrequency, InCode, InHash);
-			return Desc;
-		}
-
-		static auto CreateVertex(const char* InDebugName, FCodeView InCode, FXxHash128 InHash) -> FRHIShaderCreateDesc
-		{
-			auto Desc = FRHIShaderCreateDesc(InDebugName, EShaderFrequency::Vertex, InCode, InHash);
-			return Desc;
-		}
-
-		static auto CreateFragment(const char* InDebugName, FCodeView InCode, FXxHash128 InHash) -> FRHIShaderCreateDesc
-		{
-			auto Desc = FRHIShaderCreateDesc(InDebugName, EShaderFrequency::Fragment, InCode, InHash);
-			return Desc;
-		}
-
-		FRHIShaderCreateDesc(const char* InDebugName, EShaderFrequency InFrequency, FCodeView InCode, FXxHash128 InHash)
-			: FRHIShaderDesc(InFrequency, InHash)
-			, Code(InCode)
-			, DebugName(InDebugName)
-		{
-		}
-
-		auto SetEntryPoint(const char* InEntryPoint) -> void
-		{
-			EntryPoint = InEntryPoint;
-		}
-
-		FCodeView Code{};
-		std::shared_ptr<const FShaderCode> CodeOwner;
-
-		const char* EntryPoint = "main";
-
-		const char* DebugName = nullptr;
+		const std::shared_ptr<const FShaderCode> CodeOwner;
 	};
 
 	// Represents backend shader code together with its stage and stable content hash.
 	class FRHIShader : public FRHIResource
 	{
 	public:
-		FRHIShader() = delete;
-		explicit FRHIShader(const FRHIShaderDesc& Desc)
-			: FRHIShader(Desc, {}) {}
 		RHI_API explicit FRHIShader(const FRHIShaderCreateDesc& Desc);
 
 		auto GetFrequency() const -> EShaderFrequency { return Frequency; }
@@ -358,6 +292,7 @@ namespace Durin
 		auto GetShaderIdentity() const -> FXxHash128 { return ShaderIdentity; }
 		RHI_API auto MatchesViewBinding(uint32 Set, uint32 Slot, uint32 Element, ERHIBindingType Type,
 			EShaderResourceShape Shape) const -> bool;
+		auto GetReflection() const -> const FShaderReflectionData& { return *Reflection; }
 		auto GetStaticBindings() const -> std::span<const FRHIStaticUniformBinding> { return StaticBindings; }
 		auto GetStaticSlotLayout() const -> const FRHIShaderStaticSlotLayout& { return StaticSlotLayout; }
 		auto GetEntryPoint() const -> std::string_view { return EntryPoint; }
@@ -372,10 +307,8 @@ namespace Durin
 		FXxHash128 ShaderIdentity{};
 		std::string EntryPoint = "main";
 	private:
-		FRHIShader(const FRHIShaderDesc& Desc, FRHIShaderStaticSlotLayout Layout)
-			: FRHIResource(ERHIResourceType::Shader), Frequency(Desc.Frequency), ComputeThreadGroupSize(Desc.ComputeThreadGroupSize),
-			  Hash(Desc.Hash), Target(Desc.Target), CodeFormat(Desc.CodeFormat), ShaderIdentity(Desc.ShaderIdentity), StaticSlotLayout(Layout) {}
 		const FRHIShaderStaticSlotLayout StaticSlotLayout;
+		std::shared_ptr<const FShaderReflectionData> Reflection;
 		std::vector<FRHIStaticUniformBinding> StaticBindings;
 		struct FViewBinding
 		{
@@ -959,6 +892,7 @@ namespace Durin
 	{
 		FRHIShader* VertexShader = nullptr;
 		FRHIShader* FragmentShader = nullptr;
+		RHI_API auto HasCompatibleBindings() const -> bool;
 		auto operator==(const FBoundShaders&) const -> bool = default;
 	};
 
@@ -1342,8 +1276,6 @@ namespace Durin
 
 		FRHIVertexDeclaration* VertexDeclaration = nullptr;
 
-		FPipelineLayoutDesc PipelineLayout;
-
 		FRasterizerStateRHIRef RasterizerState = RHICreateRasterizerState();
 
 		FRHIMultisampleState MultisampleState;
@@ -1374,12 +1306,10 @@ namespace Durin
 		RHI_API auto IsValid() const -> bool;
 	};
 
-	// Collects the shader and reflected layout required to create a compute pipeline.
 	class FComputePipelineStateInitializer
 	{
 	public:
 		FRHIShader* ComputeShader = nullptr;
-		FPipelineLayoutDesc PipelineLayout;
 
 		RHI_API auto IsValid() const -> bool;
 	};
@@ -1493,7 +1423,6 @@ namespace Durin
 		std::string FragmentEntryPoint;
 		FGraphicsPipelineRenderTargets RenderTargets;
 		std::shared_ptr<const std::vector<FRHIVertexElementIdentity>> VertexElements;
-		std::shared_ptr<const FPipelineLayoutDesc> PipelineLayout;
 		FRasterizerStateInitializerRHI RasterizerState;
 		FRHIMultisampleState MultisampleState;
 		FDepthStencilStateInitializerRHI DepthStencilState;
@@ -1516,8 +1445,6 @@ namespace Durin
 		MissingShaders,
 		ShaderStageMismatch,
 		ShaderTargetMismatch,
-		InvalidReflectedLayout,
-		InvalidPushConstants,
 		InvalidRenderTargets,
 		SampleCountMismatch,
 		MissingDepthAttachment,
@@ -1554,7 +1481,6 @@ namespace Durin
 		std::array<uint32, 3> ComputeThreadGroupSize{};
 		FXxHash128 ShaderIdentity{};
 		std::string EntryPoint;
-		std::shared_ptr<const FPipelineLayoutDesc> PipelineLayout;
 
 		auto operator==(const FComputePipelineStateKey&) const -> bool = default;
 	};
@@ -1574,9 +1500,6 @@ namespace Durin
 		MissingShader,
 		ShaderStageMismatch,
 		ShaderTargetMismatch,
-		InvalidReflectedLayout,
-		InvalidPushConstants,
-		OverlappingPushConstants,
 		MissingDispatchLimits,
 	};
 
@@ -2080,7 +2003,6 @@ namespace Durin
 		}
 		auto GetShaders() const -> const auto& { return Shaders; }
 #if ENABLE_RHI_VALIDATION
-		virtual auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> { return {}; }
 		virtual bool MatchesValidationShader(const FRHIShader&) const { return true; }
 		virtual auto GetValidationVertexElements() const -> FVertexDeclarationElementList { return {}; }
 		virtual auto IsCompatibleWithPass(const FRHIRenderTargetLayout&) const -> bool { return true; }
@@ -2089,18 +2011,19 @@ namespace Durin
 		const std::array<TRefCountPtr<FRHIShader>, 2> Shaders;
 	};
 
-	// Represents a backend compute pipeline with one reflected layout.
 	class FRHIComputePipelineState : public FRHIResource
 	{
 	public:
 #if ENABLE_RHI_VALIDATION
-		virtual auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> { return {}; }
 		virtual bool MatchesValidationShader(const FRHIShader&) const { return true; }
 #endif
-		FRHIComputePipelineState()
-			: FRHIResource(ERHIResourceType::PipelineState)
+		explicit FRHIComputePipelineState(FRHIShader* InShader = nullptr)
+			: FRHIResource(ERHIResourceType::PipelineState), Shader(InShader)
 		{
 		}
+		auto GetShader() const -> FRHIShader* { return Shader.GetReference(); }
+	private:
+		const TRefCountPtr<FRHIShader> Shader;
 	};
 
 	using FVertexDeclarationRHIRef = TRefCountPtr<FRHIVertexDeclaration>;

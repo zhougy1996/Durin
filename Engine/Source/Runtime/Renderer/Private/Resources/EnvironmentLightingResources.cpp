@@ -297,7 +297,6 @@ namespace Durin
         State->Shader = Shader;
         FComputePipelineStateInitializer Initializer;
         Initializer.ComputeShader = ComputeShader;
-        Initializer.PipelineLayout = Shader.GetPipelineLayout();
         State->PipelineInitializer = Initializer;
         if (!State->Sampler) State->Sampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());
         return bool(State->Sampler);

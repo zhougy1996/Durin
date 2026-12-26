@@ -76,8 +76,7 @@ namespace Durin::RendererPrivate
             B.StaticUniform = FRHIShaderStaticSlotLayout::GetInstanceCullingMember(B.ShaderName, B.Type);
             return B.StaticUniform.Slot == ERHIUniformBufferStaticSlot::InstanceCulling;
         }
-        // Fullscreen materials bind the view constants directly as a non-dynamic uniform buffer.
-        const bool bStaticView = B.OwnerName == "View" && B.RuntimeType != ERHIBindingType::UniformBuffer;
+        const bool bStaticView = B.OwnerName == "View";
         if (B.OwnerName == "Scene" || bStaticView || B.OwnerName == "WaterScene" || B.OwnerName == "Pass") {
             const auto* Uniform = B.OwnerName == "Scene" ? FGPUSceneResourceParameters::GetRDGParametersMetadata()
                 : bStaticView ? FViewUniformShaderParameters::GetRDGParametersMetadata()
@@ -86,12 +85,12 @@ namespace Durin::RendererPrivate
             for (const auto& Member : Uniform->Members) {
                 if (!Member.bShaderBinding) continue;
                 if (B.ShaderName == Member.ShaderBindingName) {
-                    if (B.RuntimeType != Member.ShaderBindingType || B.ArraySize != Member.ArraySize) return false;
+                    if (B.Type != Member.ShaderBindingType || B.ArraySize != Member.ArraySize) return false;
                     B.StaticUniform.Slot = Uniform->StaticSlot;
-                    if (Member.ShaderBindingType != ERHIBindingType::UniformBufferDynamic) B.StaticUniform.ResourceIndex = ResourceIndex;
+                    if (Member.ShaderBindingType != ERHIBindingType::UniformBuffer) B.StaticUniform.ResourceIndex = ResourceIndex;
                     break;
                 }
-                if (Member.ShaderBindingType != ERHIBindingType::UniformBufferDynamic) ++ResourceIndex;
+                if (Member.ShaderBindingType != ERHIBindingType::UniformBuffer) ++ResourceIndex;
             }
             if (B.StaticUniform.Slot == ERHIUniformBufferStaticSlot::Count || B.ArraySize != 1 || B.Scope != EShaderParameterBindingScope::Pass) return false;
         }
@@ -121,7 +120,7 @@ namespace Durin::RendererPrivate
         for (const auto& E : Layout.GetEntries())
         {
             FRHIShaderParameterResource R;
-            R.SetIndex = E.SetIndex; R.BindingIndex = E.BindingIndex; R.Type = E.RuntimeType;
+            R.SetIndex = E.SetIndex; R.BindingIndex = E.BindingIndex; R.Type = E.Type;
             using EStorage = FMaterialShaderBindingLayout::EStorage;
             if (E.ArraySize != 1) return false;
             const uint32 I = E.ResourceIndex;

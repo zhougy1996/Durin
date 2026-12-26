@@ -28,22 +28,6 @@ namespace Durin
 
 		using FKey = std::variant<FGraphicsPipelineStateKey, FComputePipelineStateKey>;
 
-		template<typename T>
-		auto DescriptionBytes(const T& Initializer, std::string_view Name) -> uint64
-		{
-			uint64 Bytes = sizeof(T);
-			const auto Add = [&](uint64 Count, uint64 Stride) {
-				if (Count > (std::numeric_limits<uint64>::max() - Bytes) / Stride)
-					RHITerminateOnOutOfMemory("RHI pipeline description size overflow");
-				else Bytes += Count * Stride;
-			};
-			Add(Name.size(), 1);
-			Add(Initializer.PipelineLayout.BindingLayouts.size(), sizeof(FBindingLayout));
-			Add(Initializer.PipelineLayout.PushConstantRanges.size(), sizeof(FPushConstantRange));
-			for (const auto& Layout : Initializer.PipelineLayout.BindingLayouts)
-				Add(Layout.BindingLayouts.size(), sizeof(FBindingLayoutItem));
-			return Bytes;
-		}
 	}
 
 	struct FPipelineCompilation::FState
@@ -89,11 +73,6 @@ namespace Durin
 	auto FPipelineCompilation::IsCompute() const -> bool
 	{
 		return State && std::holds_alternative<FComputePipelineStateKey>(State->Identity);
-	}
-	auto FPipelineCompilation::GetPipelineLayout() const -> std::shared_ptr<const FPipelineLayoutDesc>
-	{
-		if (!State) return {};
-		return std::visit([](const auto& Key) { return Key.PipelineLayout; }, State->Identity);
 	}
 	auto FPipelineCompilation::GetPriority() const -> EPSOPrecachePriority
 	{ return State ? State->Priority.load() : EPSOPrecachePriority::NotSet; }
@@ -277,7 +256,7 @@ namespace Durin
 			}();
 			if (!Resident && !Closed)
 			{
-				const auto Bytes = DescriptionBytes(Initializer, Name);
+				const uint64 Bytes = sizeof(Initializer) + Name.size();
 				Job.Metadata = Reserve(Bytes);
 				if constexpr (Graphics) Job.Inputs = std::make_unique<const FRHIGraphicsPipelineCreationInputs>(Initializer, Name, Purpose);
 				else Job.Inputs = std::make_unique<const FRHIComputePipelineCreationInputs>(Initializer, Name);

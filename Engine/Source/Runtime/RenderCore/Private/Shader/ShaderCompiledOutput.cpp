@@ -12,7 +12,6 @@ namespace Durin::ShaderCompiledOutput
 		constexpr uint64 GMaximumCodeBytes = 64ull * 1024ull * 1024ull;
 		constexpr uint32 GMaximumReflectionEntries = 65536;
 		constexpr uint32 GMaximumDescriptorIndex = 65535;
-		constexpr uint32 GMaximumPushConstantBytes = 65536;
 		constexpr uint64 GMaximumStringBytes = 32768;
 		auto IsValidFrequency(uint32 Value) -> bool
 		{
@@ -92,7 +91,6 @@ namespace Durin::ShaderCompiledOutput
 				|| !ShaderFormat::ValidateCode(Options.Target, Options.Target.OutputFormat, Shader.Code)
 				|| !ShaderFormat::ValidateCodeHash(Shader.Code, Shader.CodeHash)
 				|| Shader.Reflection.ResourceBindings.size() > GMaximumReflectionEntries
-				|| Shader.Reflection.PushConstantRanges.size() > GMaximumReflectionEntries
 				|| !ShaderFormat::ValidateExecutionMetadata(Options.Target, EShaderFrequency(Shader.Frequency), Shader.ComputeThreadGroupSize))
 				return std::unexpected(std::string("Shader payload contains invalid compiled output."));
 
@@ -136,22 +134,6 @@ namespace Durin::ShaderCompiledOutput
                         return std::unexpected("Invalid reflected constant member");
                     Writer.WriteString(M.Name); Writer.WriteU32(M.Offset); Writer.WriteU32(M.Size);
                 }
-			}
-			Writer.WriteU32(static_cast<uint32>(
-				Shader.Reflection.PushConstantRanges.size()));
-			for (const FPushConstantRange& Range
-				: Shader.Reflection.PushConstantRanges)
-			{
-				const uint32 Flags = static_cast<uint32>(Range.StageFlags);
-				if (!IsValidStageFlags(Flags) || Range.Size == 0
-					|| Range.Offset > GMaximumPushConstantBytes
-					|| Range.Size > GMaximumPushConstantBytes
-					|| Range.Offset > GMaximumPushConstantBytes - Range.Size)
-					return std::unexpected(std::string("Shader payload push constants are invalid."));
-				Writer.WriteU32(Flags);
-				Writer.WriteU32(Range.Offset);
-				Writer.WriteU32(Range.Size);
-				Writer.WriteU32(0);
 			}
 			if (!ShaderFormat::ValidateShaderCode(Shader))
 				return std::unexpected(std::string("Shader payload resource reflection is invalid."));
@@ -275,26 +257,6 @@ namespace Durin::ShaderCompiledOutput
 				Shader.Reflection.ResourceBindings.push_back(std::move(Binding));
 			}
 
-			uint32 RangeCount = 0;
-			if (!Reader.ReadU32(RangeCount)
-				|| RangeCount > GMaximumReflectionEntries)
-				return std::unexpected(std::string("Shader payload push-constant count is invalid."));
-			Shader.Reflection.PushConstantRanges.reserve(RangeCount);
-			for (uint32 RangeIndex = 0; RangeIndex < RangeCount; ++RangeIndex)
-			{
-				FPushConstantRange Range{};
-				uint32 Flags = 0;
-				if (!Reader.ReadU32(Flags) || !Reader.ReadU32(Range.Offset)
-					|| !Reader.ReadU32(Range.Size)
-					|| !Reader.ReadU32(Reserved) || Reserved != 0
-					|| !IsValidStageFlags(Flags) || Range.Size == 0
-					|| Range.Offset > GMaximumPushConstantBytes
-					|| Range.Size > GMaximumPushConstantBytes
-					|| Range.Offset > GMaximumPushConstantBytes - Range.Size)
-					return std::unexpected(std::string("Shader payload push constants are invalid."));
-				Range.StageFlags = static_cast<EShaderStageFlags>(Flags);
-				Shader.Reflection.PushConstantRanges.push_back(Range);
-			}
 			uint64 MetadataSize = 0; FByteBuffer Metadata; FXxHash128 ShaderIdentity{};
 			if (!Reader.ReadU64(Shader.Reflection.StaticSlotLayoutId) || !Reader.ReadU32(Shader.PlatformDataVersion) || !Reader.ReadU64(MetadataSize)
 				|| !Reader.ReadBytes(Metadata, MetadataSize, ShaderFormat::MaximumMetadataBytes)

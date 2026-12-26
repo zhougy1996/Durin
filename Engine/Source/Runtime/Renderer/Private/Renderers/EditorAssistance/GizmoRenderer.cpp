@@ -18,7 +18,7 @@ namespace Durin
 	{
 	public:
 		BEGIN_SHADER_PARAMETERS(FGizmoVertexShader)
-			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Transform);
+			SHADER_PARAMETER_UNIFORM_BUFFER(Transform);
 		END_SHADER_PARAMETERS();
 
 		DURIN_DECLARE_GLOBAL_SHADER(
@@ -345,8 +345,6 @@ namespace Durin
 			Initializer.DepthStencilState = RHICreateDepthStencilState({
 				.bEnableTest = DepthMode == EDepthMode::Visible,
 				.CompareOp = ERHIDepthCompareOp::DepthNearOrEqual});
-			Initializer.PipelineLayout =
-				FragmentShader.GetPipelineLayout();
 			Prepared.GizmoPipelines[static_cast<size_t>(DepthMode)] = FPreparedGizmoPipeline{
 				.PipelineVertexDeclaration = Initializer.VertexDeclaration,
 				.PipelineInitializer = Initializer,

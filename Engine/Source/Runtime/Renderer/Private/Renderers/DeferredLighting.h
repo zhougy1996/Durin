@@ -78,7 +78,7 @@ namespace Durin
 	struct FDeferredCompositionShaderParameters
 	{
 		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredCompositionShaderParameters, "FDeferredCompositionInputs", ERDGPassType::Graphics)
-			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Lighting)
+			RDG_SHADER_UNIFORM_BUFFER(Lighting)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredLocalLightParameters, LocalLighting)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
 			RDG_SHADER_TEXTURE_SRV(GroundTruthAmbientOcclusionResolved, "Texture2D<float>")
@@ -100,8 +100,8 @@ namespace Durin
 	public:
 		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredDirectionalLightPS, "FDeferredDirectionalLightParameters", ERDGPassType::Graphics)
 			RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
-			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Directional)
-			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Lighting)
+			RDG_SHADER_UNIFORM_BUFFER(Directional)
+			RDG_SHADER_UNIFORM_BUFFER(Lighting)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredShadowShaderParameters, Shadow)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredVisibilityShaderParameters, Visibility)
@@ -116,7 +116,7 @@ namespace Durin
 	public:
 		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredProductionFragmentShader, "FProductionDeferredPassParameters", ERDGPassType::Graphics)
 			RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
-			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Deferred)
+			RDG_SHADER_UNIFORM_BUFFER(Deferred)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredCompositionShaderParameters, Inputs)
 			RENDER_TARGET_BINDING_SLOTS()
 		END_RDG_SHADER_PARAMETER_STRUCT()

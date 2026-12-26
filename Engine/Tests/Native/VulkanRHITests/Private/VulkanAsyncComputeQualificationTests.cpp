@@ -408,7 +408,6 @@ namespace Durin::VulkanRHI
 			FGraphicsPipelineStateInitializer Raster;
 			Raster.BoundShaders = {Vertex, Fragment};
 			Raster.VertexDeclaration = Declaration;
-			ASSERT_TRUE(BuildPipelineLayoutFromShaders(Graphics.CompiledShaders, Raster.PipelineLayout));
 			Raster.RenderTargetLayout.NumColorRenderTargets = 1;
 			auto& Color = Raster.RenderTargetLayout.ColorAttachments[0].RenderTarget;
 			Color.Format = Format;
@@ -416,7 +415,6 @@ namespace Durin::VulkanRHI
 			Color.StoreAction = ERHIRenderTargetStoreAction::Store;
 			FComputePipelineStateInitializer Dispatch;
 			Dispatch.ComputeShader = Shader;
-			ASSERT_TRUE(BuildPipelineLayoutFromShaders(Compute.CompiledShaders, Dispatch.PipelineLayout));
 			const FReaders Readers{GDynamicRHI->RHICreateGraphicsPipelineState("AsyncRaster", Raster),
 				GDynamicRHI->RHICreateComputePipelineState("AsyncCompute", Dispatch), Fragment, Shader};
 			ASSERT_TRUE(Readers.Raster && Readers.Compute);

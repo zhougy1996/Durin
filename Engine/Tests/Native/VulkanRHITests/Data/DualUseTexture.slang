@@ -1,4 +1,4 @@
-[[vk::binding(0, 0)]] RWTexture2D<float4> StorageImage;
+[[vk::binding(2, 0)]] RWTexture2D<float4> StorageImage;
 [[vk::binding(0, 0)]] Texture2D<float4> SampledImage;
 [[vk::binding(1, 0)]] SamplerState SampledImageSampler;
 
@@ -24,8 +24,8 @@ float4 SampleMain(float4 Position : SV_Position) : SV_Target
 	return SampledImage.SampleLevel(SampledImageSampler, float2(0.5, 0.5), 0.0);
 }
 
-[[vk::binding(0, 0)]] RWStructuredBuffer<uint> StoreWords;
-[[vk::binding(0, 0)]] StructuredBuffer<uint> ReadWords;
+[[vk::binding(3, 0)]] RWStructuredBuffer<uint> StoreWords;
+[[vk::binding(4, 0)]] StructuredBuffer<uint> ReadWords;
 
 [shader("fragment")]
 float4 StoreWordMain(float4 Position : SV_Position) : SV_Target

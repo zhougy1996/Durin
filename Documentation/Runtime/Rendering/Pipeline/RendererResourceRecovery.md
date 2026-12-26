@@ -32,11 +32,11 @@ creator lock. Ready lookup, reference acquisition, LRU and publication use the
 cache/statistics lock. Driver calls run outside that lock. Synchronous misses
 use the native manager directly. Ready hits require no replay submission.
 
-The structural cache uses the same interned layout identity as both RHI key
-builders. It covers ordered descriptor sets, canonical bindings and push constant
-ranges including stage masks, offsets and sizes. Each immutable `FVulkanLayout`
-owns one native pipeline layout and retains the descriptor layout information
-used for binding. Under the creator lock, `FindOrAddLayout` constructs the
+Vulkan derives its structural cache key from the compiled stages. The key
+covers ordered sets, binding types, native descriptor types, stage masks
+and array sizes. Each immutable `FVulkanLayout` owns a native pipeline layout
+and borrows its stable map key for binding. Under the creator lock,
+`FindOrAddLayout` constructs the
 layout in the manager's `LayoutMap` before PSO compilation. A rejected shader
 leaves the layout available for retry. References remain stable across map
 growth. Graphics reconstruction reuses the object's reference directly.
@@ -172,7 +172,7 @@ After pipeline producers stop, RHI exit closes the cache. Cache shutdown
 cancels queued compilation and joins active creators and backend lookups.
 Concurrent shutdown callers share one join. Owners release their PSO
 references and accepted command lists drain before the backend destroys the
-device. CPU outcome observations and immutable layout metadata can outlive RHI
+device. CPU outcome observations and immutable key descriptions can outlive RHI
 exit. Completed compilation outcomes remain stable. A replacement device starts
 with a fresh cache and capability snapshot.
 
@@ -220,7 +220,7 @@ Ready records successful compilation. A graphics object may have no
 resident handle until bind. Unavailable precache acquisition returns empty.
 Required acquisition or required compilation failure is fatal.
 
-RHI interns canonical pipeline-layout, vertex-input, and blend descriptions in
+RHI interns canonical vertex-input and blend descriptions in
 weak CPU-only indexes without a live-description cap. Shared metadata accounting
 charges dynamic container capacities once, plus conservative object/node overhead.
 Keys retain immutable shared descriptions; the last strong
@@ -307,8 +307,8 @@ rotation. The same boundary drops released precache ownership once terminal.
 Release occurs outside the cache lock. Recorded commands and external
 runtime references keep their own states alive. The immediate recorder
 keeps the active graphics and compute bindings across flushes and frame
-rotation until replacement, a pipeline switch or teardown. Only typed runtime states
-expose immutable layout metadata and nullable native pipelines.
+rotation until replacement, a pipeline switch or teardown. Typed runtime states expose nullable
+native pipelines. Native PSOs retain their shaders for binding.
 Dropping an observer or state never cancels shared work. See
 [internal pipeline compilation](#internal-pipeline-compilation) for shutdown.
 
@@ -343,7 +343,7 @@ waits before replaying the commands that consume it. See
 [load preparation](LoadPreparation.md#scene-resource-readiness).
 
 Recorded command lists retain typed cache identities and their internal creation
-dependencies. Pending identities expose immutable layout metadata, never
+dependencies. Pending identities expose shader identities and state, never
 unfinished native handles.
 [RHI dispatch](../RHI/RHICommandExecution.md#submission-and-completion)
 gates the dependent immediate segment or finite list on publication. Earlier

@@ -31,7 +31,6 @@ namespace Durin
 		auto operator=(const FPipelineState&) -> FPipelineState& = delete;
 		auto GetState() const -> ERHIPipelineState;
 		auto GetStateObservation() const -> FRHIPipelineStateObservation;
-		auto GetPipelineLayout() const -> std::shared_ptr<const FPipelineLayoutDesc>;
 		auto Wait() const -> ERHIPipelineState;
 		auto BoostPriority(EPSOPrecachePriority Priority) const -> void;
 		auto GetPriority() const -> EPSOPrecachePriority;

@@ -71,7 +71,6 @@ float FragmentMain(float4 p : SV_Position) : SV_Target0 {
 		const auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
 		Initializer.VertexDeclaration = Declaration;
 		Initializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-		Initializer.PipelineLayout = Map.GetMergedPipelineLayout();
 		const auto Pipeline = GDynamicRHI->RHICreateGraphicsPipelineState("GeometryDepthCapture", Initializer);
 		FRHIRenderPassInfo Pass;
 		Pass.RenderTargetLayout = Initializer.RenderTargetLayout;

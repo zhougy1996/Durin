@@ -19,33 +19,44 @@ namespace Durin::VulkanRHI
 		TypesUsageID = IDs.try_emplace(Requirements, static_cast<uint32>(IDs.size() + 1)).first->second;
 	}
 
-	FVulkanDescriptorSetsLayoutInfo::FVulkanDescriptorSetsLayoutInfo(const std::vector<FBindingLayout>& InBindingLayouts)
+	FVulkanDescriptorSetsLayoutInfo::FVulkanDescriptorSetsLayoutInfo(FVulkanDevice& Device,
+		std::initializer_list<const FRHIShader*> Shaders)
 	{
-		FVulkanDescriptorRequirements Total;
-		for (const auto& InBindingLayout : InBindingLayouts)
+		const auto& Limits = Device.GetGpuProperties().limits;
+		for (const auto* Shader : Shaders)
+		for (const auto& Resource : Shader->GetReflection().ResourceBindings)
 		{
-			FSetLayout SetLayout;
-			FVulkanDescriptorRequirements Requirements{.MaxSets = 1};
-			for (const auto& InBinding : InBindingLayout.BindingLayouts)
-			{
-				vk::DescriptorSetLayoutBinding LayoutBinding{};
-				LayoutBinding.binding = InBinding.Slot;
-				LayoutBinding.descriptorType = ToVulkan_RHIBindingType(InBinding.Type);
-				LayoutBinding.descriptorCount = InBinding.ArraySize;
-				LayoutBinding.stageFlags = ToVulkan_ShaderStageFlags(InBinding.StageFlags);
-
-				SetLayout.LayoutBindings.push_back(LayoutBinding);
-				Requirements[LayoutBinding.descriptorType] += InBinding.ArraySize;
-			}
-			std::ranges::sort(SetLayout.LayoutBindings, [](const vk::DescriptorSetLayoutBinding& A, const vk::DescriptorSetLayoutBinding& B) {
-				return A.binding < B.binding;
-			});
-			SetLayout.GenerateHash();
-			SetLayout.Usage = FVulkanDescriptorPoolUsage(Requirements);
-			Total.Add(Requirements);
-			SetLayouts.push_back(std::move(SetLayout));
+			requiref(Resource.SetIndex < Limits.maxBoundDescriptorSets,
+				"Descriptor set {} exceeds maxBoundDescriptorSets {}", Resource.SetIndex, Limits.maxBoundDescriptorSets);
+			if (Resource.SetIndex >= SetLayouts.size()) SetLayouts.resize(Resource.SetIndex + 1);
+			SetLayouts[Resource.SetIndex].LayoutBindings.push_back({Resource.BindingIndex, Resource.ArraySize, Resource.Type,
+				ToVulkan_RHIBindingType(Resource.Type), Resource.StageFlags});
 		}
-		if (Total.MaxSets) Usage = SetLayouts.size() == 1 ? SetLayouts.front().Usage : FVulkanDescriptorPoolUsage(Total);
+
+		uint32 DynamicUniformBudget = Limits.maxDescriptorSetUniformBuffersDynamic;
+		for (auto& SetLayout : SetLayouts)
+		{
+			auto& Bindings = SetLayout.LayoutBindings;
+			std::ranges::sort(Bindings, {}, &FBinding::Slot);
+			// Shared stage addresses have already passed interface compatibility checks.
+			size_t Count = 0;
+			for (const auto& Binding : Bindings)
+			{
+				if (Count && Bindings[Count - 1].Slot == Binding.Slot)
+					Bindings[Count - 1].Stages |= Binding.Stages;
+				else Bindings[Count++] = Binding;
+			}
+			Bindings.resize(Count);
+			for (auto& Binding : Bindings)
+			{
+				if (Binding.Type == ERHIBindingType::UniformBuffer && Binding.ArraySize <= DynamicUniformBudget)
+				{
+					Binding.DescriptorType = vk::DescriptorType::eUniformBufferDynamic;
+					DynamicUniformBudget -= Binding.ArraySize;
+				}
+			}
+			SetLayout.GenerateHash();
+		}
 	}
 
 	FVulkanDescriptorSetLayoutCache::~FVulkanDescriptorSetLayoutCache()
@@ -67,10 +78,14 @@ namespace Durin::VulkanRHI
 		}
 		// Resident entries remain valid until all creation tasks have joined.
 		vk::DescriptorSetLayoutCreateInfo CreateInfo{};
-		CreateInfo.setBindings(Layout.LayoutBindings);
+		std::vector<vk::DescriptorSetLayoutBinding> Native;
+		Native.reserve(Layout.LayoutBindings.size());
+		for (const auto& Binding : Layout.LayoutBindings)
+			Native.emplace_back(Binding.Slot, Binding.DescriptorType, Binding.ArraySize, ToVulkan_ShaderStageFlags(Binding.Stages));
+		CreateInfo.setBindings(Native);
 
 		FVulkanDescriptorSetLayoutEntry NewEntry;
-		NewEntry.MetadataReservation = Device.ReserveNativeMetadata(512 + Layout.LayoutBindings.capacity() * sizeof(vk::DescriptorSetLayoutBinding));
+		NewEntry.MetadataReservation = Device.ReserveNativeMetadata(512 + Layout.LayoutBindings.capacity() * sizeof(FVulkanDescriptorSetsLayoutInfo::FBinding));
 		const auto Result = Device.GetHandle().createDescriptorSetLayout(&CreateInfo, nullptr, &NewEntry.Handle);
 		if (Result != vk::Result::eSuccess)
 			TerminateVulkanFailure(Result, "Vulkan descriptor set layout creation");
@@ -82,34 +97,36 @@ namespace Durin::VulkanRHI
 		return NewEntry.Handle;
 	}
 
-	FVulkanDescriptorSetsLayout::FVulkanDescriptorSetsLayout(FVulkanDevice& InDevice, FVulkanDescriptorSetsLayoutInfo InInfo)
-		: Info(std::move(InInfo))
+	FVulkanDescriptorSetsLayout::FVulkanDescriptorSetsLayout(FVulkanDevice& InDevice, const FVulkanDescriptorSetsLayoutInfo& InInfo)
+		: Info(InInfo)
 	{
+		FVulkanDescriptorRequirements Total;
+		SetUsages.reserve(Info.GetLayouts().size());
+		LayoutHandles.reserve(Info.GetLayouts().size());
 		for (const auto& SetLayout : Info.GetLayouts())
 		{
 			LayoutHandles.push_back(InDevice.GetDescriptorSetLayoutCache().GetOrCreateDescriptorSetLayout(SetLayout));
+			FVulkanDescriptorRequirements Requirements{.MaxSets = 1};
+			for (const auto& Binding : SetLayout.LayoutBindings)
+				Requirements[Binding.DescriptorType] += Binding.ArraySize;
+			SetUsages.emplace_back(Requirements);
+			Total.Add(Requirements);
 		}
+		if (Total.MaxSets) Usage = SetUsages.size() == 1 ? SetUsages.front() : FVulkanDescriptorPoolUsage(Total);
 	}
 
-	FVulkanLayout::FVulkanLayout(FVulkanDevice& InDevice, const FPipelineLayoutDesc& Desc)
-		: Device(InDevice), DSetsLayout(InDevice, Desc.BindingLayouts)
+	FVulkanLayout::FVulkanLayout(FVulkanDevice& InDevice, const FVulkanDescriptorSetsLayoutInfo& Desc)
+		: Device(InDevice), DSetsLayout(InDevice, Desc)
 	{
 		const auto& Sets = DSetsLayout.GetInfo().GetLayouts();
 		uint64 Bytes = 2048 + Sets.capacity() * sizeof(FVulkanDescriptorSetsLayoutInfo::FSetLayout)
-			+ DSetsLayout.GetLayoutHandles().capacity() * sizeof(vk::DescriptorSetLayout);
-		for (const auto& Set : Sets) Bytes += Set.LayoutBindings.capacity() * sizeof(vk::DescriptorSetLayoutBinding);
+			+ DSetsLayout.GetLayoutHandles().capacity() * sizeof(vk::DescriptorSetLayout)
+			+ Sets.size() * sizeof(FVulkanDescriptorPoolUsage);
+		for (const auto& Set : Sets) Bytes += Set.LayoutBindings.capacity() * sizeof(FVulkanDescriptorSetsLayoutInfo::FBinding);
 		MetadataReservation = Device.ReserveNativeMetadata(Bytes);
 
-		std::vector<vk::PushConstantRange> Ranges;
-		Ranges.reserve(Desc.PushConstantRanges.size());
-		for (const auto& Range : Desc.PushConstantRanges)
-		{
-			checkf(uint64(Range.Offset) + Range.Size <= Device.GetGpuProperties().limits.maxPushConstantsSize,
-				"Push-constant range exceeds the device limit.");
-			Ranges.emplace_back(ToVulkan_ShaderStageFlags(Range.StageFlags), Range.Offset, Range.Size);
-		}
 		vk::PipelineLayoutCreateInfo Info;
-		Info.setSetLayouts(DSetsLayout.GetLayoutHandles()).setPushConstantRanges(Ranges);
+		Info.setSetLayouts(DSetsLayout.GetLayoutHandles());
 		const auto Result = Device.GetHandle().createPipelineLayout(&Info, nullptr, &PipelineLayout);
 		if (Result != vk::Result::eSuccess)
 			TerminateVulkanFailure(Result, "Vulkan pipeline layout creation");

@@ -26,24 +26,23 @@ namespace Durin
 					return std::unexpected("Vertex factory field on a non-mesh shader");
 				continue;
 			}
-			if (Field->OwnerName != Binding.OwnerName || Field->Scope != Binding.Scope || Field->Type != Binding.RuntimeType)
+			if (Field->OwnerName != Binding.OwnerName || Field->Scope != Binding.Scope || Field->Type != Binding.Type)
 				return std::unexpected(std::format("Invalid material parameter ownership for '{}'", Binding.Name));
 		}
 		return {};
 	}
 
-	FMaterialShaderBindingLayout::FMaterialShaderBindingLayout(std::span<const FMaterialShaderBinding> Bindings)
+	FMaterialShaderBindingLayout::FMaterialShaderBindingLayout(std::span<const FMaterialShaderBinding> Bindings, EShaderTypeCategory Category)
 	{
 		std::set<std::pair<uint32, uint32>> Seen;
 		std::set<std::string> Names;
 		for (const auto& B : Bindings)
 		{
 			if (B.Name.empty() || B.OwnerName.empty() || !B.ArraySize || B.ArraySize > 1024
-				|| !IsValidBindingType(B.Type) || !IsValidBindingType(B.RuntimeType)
-				|| (B.Type != B.RuntimeType && !(B.Type == ERHIBindingType::UniformBuffer && B.RuntimeType == ERHIBindingType::UniformBufferDynamic))
+				|| !IsValidBindingType(B.Type)
 				|| !Seen.emplace(B.SetIndex, B.BindingIndex).second || !Names.insert(B.Name).second) return;
 			// The material supplies only its own resources and fullscreen view constants.
-			const bool DirectView = B.OwnerName == "View" && B.RuntimeType == ERHIBindingType::UniformBuffer;
+			const bool DirectView = B.OwnerName == "View" && Category == EShaderTypeCategory::Material;
 			if (B.OwnerName != "Material" && !DirectView) continue;
 			FEntry E;
 			static_cast<FMaterialShaderBinding&>(E) = B;
@@ -57,26 +56,17 @@ namespace Durin
 		bValid = true;
 	}
 
-	FMaterialShader::FMaterialShader(CompiledShaderInitializerType&& Initializer,
-		std::span<const FShaderParameterBinding> ElementBindings)
-		: FShader(std::move(Initializer), ElementBindings)
+	FMaterialShader::FMaterialShader(CompiledShaderInitializerType&& Initializer)
+		: FShader(std::move(Initializer))
 		, PermutationId(Initializer.PermutationId)
-		, MaterialBindings(static_cast<const FMaterialShaderParameters&>(*Initializer.Parameters).Bindings)
+		, MaterialBindings(static_cast<const FMaterialShaderParameters&>(*Initializer.Parameters).Bindings, Initializer.Type->GetCategory())
 	{
 	}
 
 	FMeshMaterialShader::FMeshMaterialShader(CompiledShaderInitializerType&& Initializer)
-		: FMeshMaterialShader(std::move(Initializer), Initializer.VertexFactoryType->CreateShaderParameters(
-			Initializer.Type->GetFrequency(), Initializer.ParameterMap))
-	{
-	}
-
-	FMeshMaterialShader::FMeshMaterialShader(CompiledShaderInitializerType&& Initializer,
-		std::optional<FVertexFactoryShaderParameters> InParameters)
-		: FMaterialShader(std::move(Initializer), InParameters
-			? std::span<const FShaderParameterBinding>(InParameters->Fields) : std::span<const FShaderParameterBinding>{})
+		: FMaterialShader(std::move(Initializer))
 		, Factory(Initializer.VertexFactoryType)
-		, FactoryParameters(std::move(InParameters))
+		, FactoryParameters(Factory->CreateShaderParameters(Initializer.Type->GetFrequency(), Initializer.ParameterMap))
 	{
 		if (!FactoryParameters) return;
 		const auto& Fields = FactoryParameters->Fields;
@@ -86,7 +76,7 @@ namespace Durin
 		{
 			if (B.OwnerName != "VertexFactory" || B.Scope != EShaderParameterBindingScope::Draw) continue;
 			const auto Field = std::ranges::find(Fields, B.Name, &FShaderParameterBinding::Name);
-			if (Field == Fields.end() || Field->Type != B.RuntimeType)
+			if (Field == Fields.end() || Field->Type != B.Type)
 			{
 				FactoryParameters.reset();
 				return;

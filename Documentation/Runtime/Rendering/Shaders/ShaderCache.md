@@ -104,7 +104,7 @@ bytes without changing the package format.
 ShaderBuild also provides the private `Shader.Output` representation.
 Bounded metadata describes ordered source/binary entries, frequencies and hashes;
 `Entry/<n>/Code` retains code storage and `Entry/<n>/Reflection` holds canonical
-binding and push-constant descriptors, including resource dimensions and bounded
+binding descriptors, including resource dimensions and bounded
 constant-buffer member layouts. Validation checks the representation
 without creating a compiler product or copying bytecode. Assembly reconstructs
 debug names and reflection while retaining code blocks, including raw/compressed
@@ -129,7 +129,7 @@ memory-cache identities include the composed build identity.
 
 The session carries a named 64-bit `BuilderVersion` constant and verifies it
 against the compiler service before decoding recipe options. Adapter function
-version 7, constants schema 4 and `Shader.Output` schema 11 have independent
+version 8, constants schema 4 and `Shader.Output` schema 13 have independent
 ownership. `GetCompileAdapterVersion()` exposes those contracts to authored
 Material fingerprints separately from the build identity. One descriptor supplies
 registration and test action construction.
@@ -164,20 +164,20 @@ base compiler-environment closure.
 
 ## Package compiled-output payload
 
-The separate `DSHD` schema-10 little-endian package codec contains the complete
+The separate `DSHD` schema-12 little-endian package codec contains the complete
 ordered `FShaderCompilerOutput`. The header contains magic, schema,
 endianness marker, a zero reserved field, target/profile, and entry count.
 Each `FShaderCode` entry stores source/binary entry points, stage/format/group
-metadata, debug name, code-only hash and bytes, canonical named reflection and
-push ranges, static slots and resource indices, resource dimensions,
+metadata, debug name, code-only hash and bytes, canonical named reflection,
+static slots and resource indices, resource dimensions,
 constant-buffer sizes/member offsets, versioned
 opaque platform bytes, and complete shader identity.
 There is no separately serialized logical interface or name digest; see the
 [compiled-stage contract](GlobalShaders.md#global-shader-map-publication).
 
 The request supports 1–32 stages. A stage permits at most 64 MiB code, 65,536
-resource bindings, 65,536 push-constant ranges, 32 KiB per string, descriptor
-indices through 65,535, and push-constant extents within 65,536 bytes. The whole
+resource bindings, 32 KiB per string and descriptor
+indices through 65,535. The whole
 compiled output permits at most 256 MiB. Decode validates header versions, request
 identity and ordering, enum masks, all counts and length arithmetic, reserved
 fields, target code shape, recomputed code hashes, reflection bounds, opaque
@@ -317,8 +317,8 @@ The ShaderBuild output LRU retains up to 128 entries and 256 MiB of output data.
 `MaximumOutputBytes` applies to the complete build product on both DDC and LRU
 paths through the same output-limit validation, including metadata/reflection.
 The LRU retains the immutable build output alongside the typed result and charges
-serialized data, typed reflection, push constants and Metal binding allocations;
-shader code buffers remain shared.
+serialized data, typed reflection and Metal binding allocations.
+Shader code buffers remain shared.
 Material scheduling coalesces consumers before launching work. Success and failure completion wake waiters and remove the record, allowing
 retries. Unexpected recipe exceptions become generic failure completions; source-preparation
 exceptions also deliver terminal failures through the subscriber.
@@ -392,7 +392,7 @@ ShaderBuild to resolve each exact request through the ordinary memory/DDC/
 compiler path. It publishes `Shaders/ShaderLibrary.dslb` in the same Cook
 transaction as packages, with one bytecode record per distinct material stage code hash, and records it in `CookManifest.bin`.
 
-`DSLB` schema 12 is exact for one target/profile. Its sorted directory maps a
+`DSLB` schema 14 is exact for one target/profile. Its sorted directory maps a
 source-independent runtime request identity to one complete embedded `DSHD`
 value or a material stage code hash to its bytecode. Request records retain production identity and payload digests. RenderCore preflights
 the full header, directory, bounds, alignment, target/profile, inventory closure
@@ -422,8 +422,8 @@ Runtime request identity has its own hash version, independent of the DSLB file
 schema. Changing the container layout does not change request membership keys.
 Request identity version 6 includes each registered member's semantic parameter
 schema identity. Registered compile requests also include the schema identity in
-their macro keys. DSLB v12 rejects libraries without static uniform metadata, those libraries require recooking even when shader type and
-entry names are unchanged. The compile algorithm revision is 8.
+their macro keys. DSLB v14 embeds DSHD v12. Rebuild earlier libraries even
+when shader types and entry names are unchanged. The compile algorithm revision is 8.
 
 DSHD and DSLB omit the producer version word. DSLB uses a 108-byte
 header; older payloads and libraries require recook. Algorithm or compiler upgrades invalidate

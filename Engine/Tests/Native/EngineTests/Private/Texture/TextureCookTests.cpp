@@ -267,13 +267,10 @@ namespace
 	auto CheckSlicedSamples(FRHICommandListImmediate& Commands, FTextureRHIRef Cube, FTextureRHIRef Volume,
 		const FShaderCode& Code) -> void
 	{
-		FPipelineLayoutDesc Layout;
-		ASSERT_TRUE(BuildPipelineLayoutFromShaders(std::span(&Code, 1), Layout));
 		auto Shader = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Code));
 		ASSERT_TRUE(Shader);
 		FComputePipelineStateInitializer Initializer;
 		Initializer.ComputeShader = Shader;
-		Initializer.PipelineLayout = Layout;
 		auto Pipeline = GDynamicRHI->RHICreateComputePipelineState("SampleCookedDDS", Initializer);
 		ASSERT_TRUE(Pipeline);
 		auto Output = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(

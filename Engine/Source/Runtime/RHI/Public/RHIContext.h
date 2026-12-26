@@ -84,7 +84,6 @@ namespace Durin
 		}
 		virtual auto RHIDispatchIndirect(FRHIBuffer*, uint64) -> void
 		{ checkf(false, "This RHI context does not support indirect dispatch."); }
-		virtual auto RHIPushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void = 0;
 		virtual auto RHISetShaderParameters(FRHIShader* InShader, const std::span<const FRHIShaderParameterResource>& InResourceParameters) -> void = 0;
 		virtual auto RHIBeginDiagnosticRegion(std::string_view Name) -> void = 0;
 		virtual auto RHIEndDiagnosticRegion() -> void = 0;

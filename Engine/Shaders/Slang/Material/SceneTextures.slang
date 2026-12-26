@@ -21,7 +21,7 @@ struct FMaterialSceneTextureUniform
     float4 ProjectionRow2;
     float4 ProjectionRow3;
 };
-#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage) Type Name;
 #include "SceneTexturesParameters.inl"
 #undef MATERIAL_PARAMETER
 

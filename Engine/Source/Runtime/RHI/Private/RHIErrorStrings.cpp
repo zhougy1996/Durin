@@ -17,23 +17,6 @@ namespace Durin
 		return {};
 	}
 
-	auto ToString(ERHIShaderBindingError Code) -> std::string_view
-	{
-		switch (Code)
-		{
-		case ERHIShaderBindingError::InvalidStage: return "Shader parameter update stage is invalid.";
-		case ERHIShaderBindingError::SetOutOfRange: return "Shader parameter set is outside the active pipeline layout.";
-		case ERHIShaderBindingError::IncompatibleBinding: return "Shader parameter location, element, type, or stage is incompatible with the active pipeline layout.";
-		case ERHIShaderBindingError::MissingBinding: return "Shader binding validation failed: MissingBinding.";
-		case ERHIShaderBindingError::UnexpectedBinding: return "Shader binding validation failed: UnexpectedBinding.";
-		case ERHIShaderBindingError::NullResource: return "Shader binding validation failed: NullResource.";
-		case ERHIShaderBindingError::TypeMismatch: return "Shader binding validation failed: TypeMismatch.";
-		case ERHIShaderBindingError::ArrayElementOutOfRange: return "Shader binding validation failed: ArrayElementOutOfRange.";
-		case ERHIShaderBindingError::StageMismatch: return "Shader binding validation failed: StageMismatch.";
-		}
-		return {};
-	}
-
 	auto ToString(ERHIGraphicsPipelineError Code) -> std::string_view
 	{
 		switch (Code)
@@ -43,8 +26,6 @@ namespace Durin
 		case ERHIGraphicsPipelineError::MissingShaders: return "Graphics pipeline requires vertex and fragment shaders.";
 		case ERHIGraphicsPipelineError::ShaderStageMismatch: return "Graphics pipeline shader stages do not match their slots.";
 		case ERHIGraphicsPipelineError::ShaderTargetMismatch: return "Graphics pipeline shaders have incompatible backend targets or code formats.";
-		case ERHIGraphicsPipelineError::InvalidReflectedLayout: return "Graphics pipeline reflected layout is structurally invalid.";
-		case ERHIGraphicsPipelineError::InvalidPushConstants: return "Graphics pipeline push-constant layout is structurally invalid.";
 		case ERHIGraphicsPipelineError::InvalidRenderTargets: return "Graphics pipeline render-target layout is invalid.";
 		case ERHIGraphicsPipelineError::SampleCountMismatch: return "Graphics pipeline raster samples do not match the render-target layout.";
 		case ERHIGraphicsPipelineError::MissingDepthAttachment: return "Graphics pipeline depth/stencil state requires a depth attachment.";
@@ -69,9 +50,6 @@ namespace Durin
 		case ERHIComputePipelineError::MissingShader: return "Compute pipeline requires a compute shader.";
 		case ERHIComputePipelineError::ShaderStageMismatch: return "Compute pipeline shader stage does not match its slot.";
 		case ERHIComputePipelineError::ShaderTargetMismatch: return "Compute pipeline shader target and code format are incompatible.";
-		case ERHIComputePipelineError::InvalidReflectedLayout: return "Compute pipeline reflected layout is structurally invalid.";
-		case ERHIComputePipelineError::InvalidPushConstants: return "Compute pipeline push-constant layout is structurally invalid.";
-		case ERHIComputePipelineError::OverlappingPushConstants: return "Compute pipeline push-constant ranges overlap.";
 		case ERHIComputePipelineError::MissingDispatchLimits: return "Compute dispatch limits are unavailable.";
 		}
 		return {};
@@ -320,18 +298,6 @@ namespace Durin
 		case ERHIVolumeUploadError::FootprintOverflow: return "Texture3D upload source depth footprint overflows.";
 		}
 		return {};
-	}
-
-	auto ToString(const FRHIShaderBindingError& Error) -> std::string
-	{
-		std::string Text(ToString(Error.Code));
-		if (Error.Index) Text += std::format(" index={}", *Error.Index);
-		if (Error.SetIndex) Text += std::format(" set={}", *Error.SetIndex);
-		if (Error.BindingIndex) Text += std::format(" binding={}", *Error.BindingIndex);
-		if (Error.ArrayElement) Text += std::format(" element={}", *Error.ArrayElement);
-		if (Error.ExpectedBindingType) Text += std::format(" expected-type={}", static_cast<uint32>(*Error.ExpectedBindingType));
-		if (Error.ActualBindingType) Text += std::format(" actual-type={}", static_cast<uint32>(*Error.ActualBindingType));
-		return Text;
 	}
 
 	auto ToString(const FRHIBufferTransitionError& Error) -> std::string

@@ -1,3 +1,4 @@
+#include "ShaderCore.h"
 #include "MetalShaderFormat.h"
 #include "MetalShaderStatistics.h"
 #include "MetalPipeline.h"
@@ -148,13 +149,10 @@ namespace Durin
 		auto* Fragment = dynamic_cast<FMetalShader*>(
 			Initializer.BoundShaders.FragmentShader
 		);
-		if (!Vertex || !Fragment)
+		if (!Vertex || !Fragment || !Initializer.BoundShaders.HasCompatibleBindings())
 			RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-		const std::array StageBindings{
-			FMetalStageBindings{EShaderFrequency::Vertex, Vertex->GetMetalBindings(), Vertex->GetMetalPushConstantBufferSlot()},
-			FMetalStageBindings{EShaderFrequency::Fragment, Fragment->GetMetalBindings(), Fragment->GetMetalPushConstantBufferSlot()}
-		};
-		auto Bindings = PrepareMetalBindings(*Key->PipelineLayout, StageBindings);
+		auto Bindings = PrepareMetalBindings({EShaderStageFlags::Vertex, Vertex->GetMetalBindings()},
+			{EShaderStageFlags::Fragment, Fragment->GetMetalBindings()});
 		if (!Bindings) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		auto Desc = NS::TransferPtr(MTL::RenderPipelineDescriptor::alloc()->init());
 		Desc->setVertexFunction(Vertex->GetFunction());
@@ -253,8 +251,7 @@ namespace Durin
 		if (!Key) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		auto* Shader = dynamic_cast<FMetalShader*>(Initializer.ComputeShader);
 		if (!Shader) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-		const std::array StageBindings{FMetalStageBindings{EShaderFrequency::Compute, Shader->GetMetalBindings(), Shader->GetMetalPushConstantBufferSlot()}};
-		auto Bindings = PrepareMetalBindings(*Key->PipelineLayout, StageBindings);
+		auto Bindings = PrepareMetalBindings({EShaderStageFlags::Compute, Shader->GetMetalBindings()});
 		if (!Bindings) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		NS::Error* Error = nullptr;
 		auto Pipeline = NS::TransferPtr(Device->newComputePipelineState(Shader->GetFunction(), &Error));
@@ -273,10 +270,10 @@ namespace Durin
 
 	auto CreateMetalShader(MTL::Device* Device, const FRHIShaderCreateDesc& InDesc) noexcept -> TRefCountPtr<FRHIShader>
 	{
-		const auto& Desc = InDesc;
-		if (!Device || !IsMetalShaderTarget(Desc.Target) || !Desc.CodeOwner
-			|| !ShaderFormat::ValidateShaderCreateDesc(Desc)) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-		auto Map = ShaderFormat::DecodeMetalMetadata(Desc.Frequency, Desc.CodeOwner->PlatformData.GetBytes());
+		const auto& Desc = *InDesc.CodeOwner;
+		if (!Device || !IsMetalShaderTarget(Desc.Target) || !ShaderFormat::ValidateShaderCreateDesc(InDesc))
+			RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
+		auto Map = ShaderFormat::DecodeMetalMetadata(Desc.Frequency, Desc.PlatformData.GetBytes());
 		if (!Map) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		const FMetalAutoreleasePool Pool;
 		NS::Error* Error = nullptr;
@@ -309,7 +306,7 @@ namespace Durin
 			DURIN_ERROR("Metal shader library creation failed (format {}): {}", uint32(Desc.CodeFormat), CopyMetalError(Error));
 			RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		}
-		auto Entry = NS::RetainPtr(NS::String::string(Desc.EntryPoint, NS::UTF8StringEncoding));
+		auto Entry = NS::RetainPtr(NS::String::string(Desc.BinaryEntryPoint.c_str(), NS::UTF8StringEncoding));
 		if (!Entry) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		auto Function = NS::TransferPtr(Library->newFunction(Entry.get()));
 		if (!Function) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
@@ -317,6 +314,6 @@ namespace Durin
 																																								 MTL::FunctionTypeKernel;
 		if (Function->functionType() != Expected) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		FunctionsCreated.fetch_add(1, std::memory_order_relaxed);
-		return new FMetalShader(Desc, std::move(*Map), std::move(Library), std::move(Function));
+		return new FMetalShader(InDesc, std::move(*Map), std::move(Library), std::move(Function));
 	}
 }

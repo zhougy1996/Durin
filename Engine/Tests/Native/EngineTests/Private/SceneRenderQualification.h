@@ -1557,7 +1557,6 @@ namespace Durin
 				ASSERT_NE(GCullingDepthShader, nullptr);
 				FComputePipelineStateInitializer Initializer;
 				Initializer.ComputeShader = GCullingDepthShader;
-				ASSERT_TRUE(BuildPipelineLayoutFromShaders(DepthCode.CompiledShaders, Initializer.PipelineLayout));
 				GCullingDepthPipeline = GDynamicRHI->RHICreateComputePipelineState("CullingDepthObservation", Initializer);
 				ASSERT_NE(GCullingDepthPipeline, nullptr);
 			});

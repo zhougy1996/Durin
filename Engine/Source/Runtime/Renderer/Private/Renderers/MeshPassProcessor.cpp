@@ -71,7 +71,7 @@ namespace Durin::RendererPrivate
 		size_t Index = 0;
 		for (const auto& P : Parameters)
 		{
-			if (P.Type == ERHIBindingType::UniformBuffer || P.Type == ERHIBindingType::UniformBufferDynamic)
+			if (P.Type == ERHIBindingType::UniformBuffer)
 			{
 				// Shader layout order gives dense indices even for sparse descriptor sets.
 				auto& Previous = Index < State.UniformBuffers.size() ? State.UniformBuffers[Index] : State.UniformBuffers.emplace_back();
@@ -181,8 +181,6 @@ namespace Durin::RendererPrivate
 			Cache.Vertex.UniformBuffers.clear(); Cache.Fragment.UniformBuffers.clear();
 			Cache.DepthBias.reset();
 		}
-		if (!SceneArgs.VertexPushConstants.empty())
-			Commands.PushConstants(EShaderStageFlags::Vertex, 0, static_cast<uint32>(SceneArgs.VertexPushConstants.size()), SceneArgs.VertexPushConstants.data());
 		constexpr auto Slot = ERHIUniformBufferStaticSlot::InstanceCulling;
 		const bool bStaticSlot = Commands.UsesGraphicsStaticSlot(Slot);
 		if (bStaticSlot)

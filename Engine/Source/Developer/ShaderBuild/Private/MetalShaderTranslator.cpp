@@ -31,7 +31,7 @@ namespace Durin
 		auto RemapBindings(FShaderCode& Shader, spvc_compiler Compiler,
 			SpvExecutionModel Stage) -> FShaderOperationResult
 		{
-			auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, ShaderFormat::BuildLogicalBindings(Shader.Reflection), !Shader.Reflection.PushConstantRanges.empty());
+			auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Reflection.ResourceBindings);
 			if (!Map) return std::unexpected(std::string("Metal shader binding remap exceeds or conflicts with native slots"));
 			for (const auto& Binding : Map->Bindings)
 			{
@@ -44,7 +44,6 @@ namespace Durin
 				switch (Binding.Type)
 				{
 				case ERHIBindingType::UniformBuffer:
-				case ERHIBindingType::UniformBufferDynamic:
 				case ERHIBindingType::BufferSRV:
 				case ERHIBindingType::BufferUAV:
 					NativeBinding.msl_buffer = Binding.Slot; break;
@@ -59,19 +58,8 @@ namespace Durin
 				if (spvc_compiler_msl_add_resource_binding_2(Compiler, &NativeBinding) != SPVC_SUCCESS)
 					return std::unexpected(std::string("Failed to translate SPIR-V to Metal shading language"));
 			}
-			if (Map->PushConstantBufferSlot != UINT32_MAX)
-			{
-				spvc_msl_resource_binding_2 PushBinding;
-				spvc_msl_resource_binding_init_2(&PushBinding);
-				PushBinding.stage = Stage;
-				PushBinding.desc_set = SPVC_MSL_PUSH_CONSTANT_DESC_SET;
-				PushBinding.binding = SPVC_MSL_PUSH_CONSTANT_BINDING;
-				PushBinding.msl_buffer = Map->PushConstantBufferSlot;
-				if (spvc_compiler_msl_add_resource_binding_2(Compiler, &PushBinding) != SPVC_SUCCESS)
-					return std::unexpected(std::string("Failed to translate SPIR-V to Metal shading language"));
-			}
 			const auto Metadata = ShaderFormat::EncodeMetalMetadata(Shader.Frequency,
-				{std::move(Map->Bindings), Map->PushConstantBufferSlot, Map->Identity});
+				*Map);
 			if (!Metadata) return std::unexpected(std::string("Metal shader binding remap exceeds or conflicts with native slots"));
 			Shader.PlatformData = *Metadata;
 			return {};

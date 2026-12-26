@@ -12,7 +12,6 @@ namespace Durin
 	FPipelineState::~FPipelineState() = default;
 	auto FPipelineState::GetState() const -> ERHIPipelineState { return Compilation->GetState(); }
 	auto FPipelineState::GetStateObservation() const -> FRHIPipelineStateObservation { return Compilation->GetStateObservation(); }
-	auto FPipelineState::GetPipelineLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> { return Compilation->GetPipelineLayout(); }
 	auto FPipelineState::Wait() const -> ERHIPipelineState { return Compilation->Wait(); }
 	auto FPipelineState::BoostPriority(EPSOPrecachePriority Priority) const -> void { Compilation->BoostPriority(Priority); }
 	auto FPipelineState::GetPriority() const -> EPSOPrecachePriority { return Compilation->GetPriority(); }
@@ -52,7 +51,7 @@ namespace Durin
 				if (A.BoundShaders != B.BoundShaders || A.VertexDeclaration != B.VertexDeclaration
 					|| A.PrimitiveTopology != B.PrimitiveTopology || A.RasterizerState != B.RasterizerState
 					|| A.DepthStencilState != B.DepthStencilState || A.BlendState != B.BlendState
-					|| A.MultisampleState != B.MultisampleState || A.PipelineLayout != B.PipelineLayout) return false;
+					|| A.MultisampleState != B.MultisampleState) return false;
 				if (A.RenderTargetLayout == B.RenderTargetLayout) return true;
 				// This lookup precedes validation. A malformed layout must never hit a valid PSO.
 				const auto Valid = [](const FGraphicsPipelineStateInitializer& Init) {
@@ -227,14 +226,7 @@ namespace Durin
 			if (!Admission.Compilation) Admission = Compilations.Admit(*Key, Priority);
 			if (!Admission.Compilation) return TResult{};
 			uint64 Bytes = sizeof(TPipeline) + 256;
-			if constexpr (Graphics)
-			{
-				Bytes += sizeof(FGraphicsMap::value_type)
-					+ Initializer.PipelineLayout.BindingLayouts.size() * sizeof(FBindingLayout)
-					+ Initializer.PipelineLayout.PushConstantRanges.size() * sizeof(FPushConstantRange);
-				for (const auto& Set : Initializer.PipelineLayout.BindingLayouts)
-					Bytes += Set.BindingLayouts.size() * sizeof(FBindingLayoutItem);
-			}
+			if constexpr (Graphics) Bytes += sizeof(FGraphicsMap::value_type);
 			else Bytes += sizeof(FComputeEntry) + GetPipelineKeyOwnedBytes(*Key);
 			auto Pipeline = std::shared_ptr<TPipeline>(new TPipeline(std::move(Admission.Compilation), Compilations.ReserveCacheMetadata(Bytes)));
 			if constexpr (Graphics)

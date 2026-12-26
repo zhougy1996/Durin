@@ -19,7 +19,6 @@ namespace Durin
 		RHI_API auto GetStateObservation() const -> FRHIPipelineStateObservation;
 		RHI_API auto IsCompute() const -> bool;
 		// Immutable recording metadata is available before the native pipeline.
-		RHI_API auto GetPipelineLayout() const -> std::shared_ptr<const FPipelineLayoutDesc>;
 		RHI_API auto BoostPriority(EPSOPrecachePriority Priority) const -> void;
 		RHI_API auto GetPriority() const -> EPSOPrecachePriority;
 		// Public waits reject replay and Core workers. Dispatch uses a publication event.

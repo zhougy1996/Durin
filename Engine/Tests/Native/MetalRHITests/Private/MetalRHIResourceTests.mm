@@ -63,6 +63,14 @@ namespace
 {
 	using Durin::Testing::FScopedEnvironmentVariable;
 
+	void BindComputeValue(Durin::FRHICommandList& Commands, Durin::FRHIShader* Shader, uint32_t Set, uint32_t Value)
+	{
+		const std::array<uint32_t, 4> Data{Value};
+		auto Uniform = Commands.CreateUniformBuffer({16}, Durin::ERHIBufferLifetimeUsage::MultiFrame, std::as_bytes(std::span{Data}));
+		Commands.SetShaderParameters(Shader, std::array{Durin::FRHIShaderParameterResource{
+			.Resource = Uniform.GetReference(), .SetIndex = Set, .BindingIndex = 1, .Type = Durin::ERHIBindingType::UniformBuffer, .Size = 16}});
+	}
+
 	void PrepareCopyDestination(Durin::FRHICommandList& Commands, Durin::FRHIBuffer* Buffer)
 	{
 		Commands.TransitionInternal({Buffer, Durin::ERHIAccess::Discard, Durin::ERHIAccess::TransferWrite});
@@ -267,17 +275,11 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 					{0, 0, Durin::ERHIBindingType::UniformBuffer, 0, 1},
 					{0, 1, Durin::ERHIBindingType::BufferUAV, 1, 1}};
 				ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
-					Durin::EShaderFrequency::Compute, ShaderDesc.Bindings,
-					ShaderDesc.PushSlot);
+					Durin::EShaderFrequency::Compute, ShaderDesc.Bindings);
 				auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc));
 				ASSERT_TRUE(Shader);
 				Durin::FComputePipelineStateInitializer PipelineDesc;
 				PipelineDesc.ComputeShader = Shader.GetReference();
-				PipelineDesc.PipelineLayout.BindingLayouts.resize(1);
-				PipelineDesc.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-					Durin::EShaderStageFlags::Compute, 0, Durin::ERHIBindingType::UniformBuffer);
-				PipelineDesc.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-					Durin::EShaderStageFlags::Compute, 1, Durin::ERHIBindingType::BufferUAV);
 				auto Pipeline = Durin::GDynamicRHI->RHICreateComputePipelineState(
 					"MetalDeferredUniform", PipelineDesc);
 				ASSERT_TRUE(Pipeline);
@@ -484,20 +486,13 @@ TEST(FMetalRHIComputeTests, RecordedDispatchWritesStructuredBufferInBothExecutio
 				ShaderDesc.SetEntryPoint("computeMain");
 				ShaderDesc.Bindings.push_back({0, 0,
 					Durin::ERHIBindingType::BufferUAV, 0, 1});
-				ShaderDesc.PushSlot = 1;
+				ShaderDesc.Bindings.push_back({0, 1, Durin::ERHIBindingType::UniformBuffer, 1, 1});
 				ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
-					Durin::EShaderFrequency::Compute, ShaderDesc.Bindings,
-					ShaderDesc.PushSlot);
+					Durin::EShaderFrequency::Compute, ShaderDesc.Bindings);
 				auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc));
 				ASSERT_TRUE(Shader);
 				Durin::FComputePipelineStateInitializer Initializer;
 				Initializer.ComputeShader = Shader.GetReference();
-				Initializer.PipelineLayout.BindingLayouts.resize(1);
-				Initializer.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-					Durin::EShaderStageFlags::Compute, 0,
-					Durin::ERHIBindingType::BufferUAV);
-				Initializer.PipelineLayout.PushConstantRanges.push_back(
-					{Durin::EShaderStageFlags::Compute, 0, 4});
 				auto Pipeline = Durin::GDynamicRHI->RHICreateComputePipelineState(
 					"MetalComputeDispatch", Initializer);
 				ASSERT_TRUE(Pipeline);
@@ -524,8 +519,7 @@ TEST(FMetalRHIComputeTests, RecordedDispatchWritesStructuredBufferInBothExecutio
 				Commands.SetShaderParameters(Shader.GetReference(),
 					std::span(&Parameter, 1));
 				const uint32_t Scale = 7;
-				Commands.PushConstants(Durin::EShaderStageFlags::Compute,
-					0, sizeof(Scale), &Scale);
+				BindComputeValue(Commands, Shader.GetReference(), 0, Scale);
 				Commands.Dispatch(2, 1, 1);
 				Commands.EndGPUSubmission();
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
@@ -557,8 +551,7 @@ TEST(FMetalRHIComputeTests, RecordedDispatchWritesStructuredBufferInBothExecutio
 				const uint32_t IndirectScale = 9;
 				Commands.TransitionInternal({Buffer.GetReference(),
 					Durin::ERHIAccess::ComputeShaderReadWrite, Durin::ERHIAccess::ComputeShaderReadWrite});
-				Commands.PushConstants(Durin::EShaderStageFlags::Compute,
-					0, sizeof(IndirectScale), &IndirectScale);
+				BindComputeValue(Commands, Shader.GetReference(), 0, IndirectScale);
 				Commands.DispatchIndirect(ArgsBuffer.GetReference(), 0);
 				Commands.EndGPUSubmission();
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
@@ -599,10 +592,10 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 				Desc.SetEntryPoint(Entry);
 				Desc.Bindings = {
 					{7, 65000, Durin::ERHIBindingType::UniformBuffer, 0, 2},
-					{7, 65535, Durin::ERHIBindingType::BufferUAV, 2, 1}};
-				Desc.PushSlot = 3;
+					{7, 65535, Durin::ERHIBindingType::BufferUAV, 2, 1},
+					{8, 1, Durin::ERHIBindingType::UniformBuffer, 3, 1}};
 				Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
-					Durin::EShaderFrequency::Compute, Desc.Bindings, Desc.PushSlot);
+					Durin::EShaderFrequency::Compute, Desc.Bindings);
 				return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc));
 			};
 			auto First = MakeShader("first");
@@ -610,11 +603,6 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 			ASSERT_TRUE(First);
 			ASSERT_TRUE(Second);
 			Durin::FComputePipelineStateInitializer Initializer;
-			Initializer.PipelineLayout.BindingLayouts.resize(8);
-			Initializer.PipelineLayout.BindingLayouts[7].BindingLayouts = {
-				{Durin::EShaderStageFlags::Compute, 65000, Durin::ERHIBindingType::UniformBufferDynamic, 2},
-				{Durin::EShaderStageFlags::Compute, 65535, Durin::ERHIBindingType::BufferUAV, 1}};
-			Initializer.PipelineLayout.PushConstantRanges = {{Durin::EShaderStageFlags::Compute, 0, 4}};
 			Initializer.ComputeShader = First.GetReference();
 			auto FirstPipeline = Durin::GDynamicRHI->RHICreateComputePipelineState("SparseFirst", Initializer);
 			Initializer.ComputeShader = Second.GetReference();
@@ -645,9 +633,9 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 			ASSERT_TRUE(OutputView);
 			std::array<Durin::FRHIShaderParameterResource, 3> Parameters{{
 				{.Resource = UniformView.GetReference(), .SetIndex = 7, .BindingIndex = 65000,
-					.ArrayElement = 0, .Type = Durin::ERHIBindingType::UniformBufferDynamic, .Offset = 256, .Size = 16},
+					.ArrayElement = 0, .Type = Durin::ERHIBindingType::UniformBuffer, .Offset = 256, .Size = 16},
 				{.Resource = UniformView.GetReference(), .SetIndex = 7, .BindingIndex = 65000,
-					.ArrayElement = 1, .Type = Durin::ERHIBindingType::UniformBufferDynamic, .Offset = 512, .Size = 16},
+					.ArrayElement = 1, .Type = Durin::ERHIBindingType::UniformBuffer, .Offset = 512, .Size = 16},
 				{.Resource = OutputView.GetReference(), .SetIndex = 7, .BindingIndex = 65535,
 					.Type = Durin::ERHIBindingType::BufferUAV}}};
 			const Durin::FRHIDispatchIndirectArguments Args{1, 1, 1};
@@ -667,30 +655,26 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 			Commands.SetShaderParameters(First.GetReference(), Parameters);
 			const Durin::FRHITransitionInfo WriteBarrier{Output.GetReference(),
 				Durin::ERHIAccess::ComputeShaderReadWrite, Durin::ERHIAccess::ComputeShaderReadWrite};
-			uint32_t Index = 0;
-			Commands.PushConstants(Durin::EShaderStageFlags::Compute, 0, sizeof(Index), &Index);
+			BindComputeValue(Commands, First.GetReference(), 8, 0);
 			Commands.Dispatch(1, 1, 1);
 			// Each dispatch creates a fresh native encoder. Only one dense element changes.
 			Commands.TransitionInternal(WriteBarrier);
 			Parameters[1].Offset = 768;
 			Commands.SetShaderParameters(First.GetReference(), std::span(Parameters).subspan(1, 1));
-			Index = 1;
-			Commands.PushConstants(Durin::EShaderStageFlags::Compute, 0, sizeof(Index), &Index);
+			BindComputeValue(Commands, First.GetReference(), 8, 1);
 			Commands.DispatchIndirect(Arguments.GetReference(), 0);
 			Commands.TransitionInternal(WriteBarrier);
 			Commands.SetComputePipelineState(*SecondPipeline);
 			Commands.SetShaderParameters(Second.GetReference(), Parameters);
-			Index = 2;
-			Commands.PushConstants(Durin::EShaderStageFlags::Compute, 0, sizeof(Index), &Index);
+			BindComputeValue(Commands, Second.GetReference(), 8, 2);
 			Commands.Dispatch(1, 1, 1);
-			// Even rebinding the same PSO resets state; republish every resource and push byte.
+			// Rebinding the same PSO resets state. Republish every resource.
 			Commands.TransitionInternal(WriteBarrier);
 			Commands.SetComputePipelineState(*SecondPipeline);
 			Parameters[0].Offset = 512;
 			Parameters[1].Offset = 256;
 			Commands.SetShaderParameters(Second.GetReference(), Parameters);
-			Index = 3;
-			Commands.PushConstants(Durin::EShaderStageFlags::Compute, 0, sizeof(Index), &Index);
+			BindComputeValue(Commands, Second.GetReference(), 8, 3);
 			Commands.DispatchIndirect(Arguments.GetReference(), 0);
 			Commands.EndGPUSubmission();
 			Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread, Durin::ERHISubmitFlags::SubmitToGPU);
@@ -764,8 +748,7 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 				Desc.SetEntryPoint(Entry);
 				Desc.Bindings = std::move(Bindings);
 				Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
-					Durin::EShaderFrequency::Compute, Desc.Bindings,
-					Desc.PushSlot);
+					Durin::EShaderFrequency::Compute, Desc.Bindings);
 				return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc));
 			};
 			auto WriteShader = MakeShader("writeMain",
@@ -778,23 +761,14 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 				{1, 1, 1});
 			ASSERT_TRUE(WriteShader);
 			ASSERT_TRUE(SampleShader);
-			auto MakePipeline = [&](Durin::FRHIShader* Shader,
-				std::initializer_list<std::pair<uint32_t, Durin::ERHIBindingType>> Bindings) {
+			auto MakePipeline = [](Durin::FRHIShader* Shader) {
 				Durin::FComputePipelineStateInitializer Initializer;
 				Initializer.ComputeShader = Shader;
-				Initializer.PipelineLayout.BindingLayouts.resize(1);
-				for (const auto [Slot, Type] : Bindings)
-					Initializer.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-						Durin::EShaderStageFlags::Compute, Slot, Type);
 				return Durin::GDynamicRHI->RHICreateComputePipelineState(
 					"MetalImageCompute", Initializer);
 			};
-			auto WritePipeline = MakePipeline(WriteShader.GetReference(),
-				{{0, Durin::ERHIBindingType::StorageImage}});
-			auto SamplePipeline = MakePipeline(SampleShader.GetReference(),
-				{{0, Durin::ERHIBindingType::Texture},
-					{1, Durin::ERHIBindingType::Sampler},
-					{2, Durin::ERHIBindingType::BufferUAV}});
+			auto WritePipeline = MakePipeline(WriteShader.GetReference());
+			auto SamplePipeline = MakePipeline(SampleShader.GetReference());
 			ASSERT_TRUE(WritePipeline);
 			ASSERT_TRUE(SamplePipeline);
 			const Durin::FRHIShaderParameterResource WriteParameter{
@@ -857,34 +831,30 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 				"fragment float4 fragmentMain(VertexOut input [[stage_in]], "
 				"texture2d<float, access::sample> image [[texture(0)]], "
 				"sampler pointSampler [[sampler(0)]], "
-				"constant float& factor [[buffer(0)]], "
-				"constant float& extra [[buffer(1)]]) "
-				"{ return float4(image.sample(pointSampler, input.uv).rgb * factor * extra, 1); }\n";
+				"constant float4& factors [[buffer(0)]]) "
+				"{ return float4(image.sample(pointSampler, input.uv).rgb * factors.x * factors.y, 1); }\n";
 			Durin::FByteBuffer DrawCode;
 			for (char Character : DrawSource) DrawCode.push_back(std::byte(Character));
 			auto MakeDrawShader = [&](const char* Entry,
 				Durin::EShaderFrequency Frequency,
-				std::vector<Durin::FMetalShaderBinding> Bindings,
-				uint32_t PushSlot) {
+				std::vector<Durin::FMetalShaderBinding> Bindings) {
 				auto Desc = Durin::FMetalShaderFixture::Create(Entry,
 					Frequency, DrawCode, Durin::FXxHash128::HashBuffer(DrawCode));
 				Desc.Target = Durin::MetalShaderTarget;
 				Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
 				Desc.SetEntryPoint(Entry);
 				Desc.Bindings = std::move(Bindings);
-				Desc.PushSlot = PushSlot;
 				Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
-					Frequency, Desc.Bindings,
-					Desc.PushSlot);
+					Frequency, Desc.Bindings);
 				return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc));
 			};
 			auto DrawVertex = MakeDrawShader("vertexMain",
-				Durin::EShaderFrequency::Vertex, {}, UINT32_MAX);
+				Durin::EShaderFrequency::Vertex, {});
 			auto DrawFragment = MakeDrawShader("fragmentMain",
 				Durin::EShaderFrequency::Fragment,
 				{{0, 0, Durin::ERHIBindingType::Texture, 0, 1},
 					{0, 1, Durin::ERHIBindingType::Sampler, 0, 1},
-					{0, 2, Durin::ERHIBindingType::UniformBuffer, 0, 1}}, 1);
+					{0, 2, Durin::ERHIBindingType::UniformBuffer, 0, 1}});
 			ASSERT_TRUE(DrawVertex);
 			ASSERT_TRUE(DrawFragment);
 			auto Declaration = Durin::GDynamicRHI->RHICreateVertexDeclaration({});
@@ -909,22 +879,10 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 			DrawInitializer.VertexDeclaration = Declaration.GetReference();
 			DrawInitializer.RenderTargetLayout = Pass.RenderTargetLayout;
 			DrawInitializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = Durin::ERHICullMode::None});
-			DrawInitializer.PipelineLayout.BindingLayouts.resize(1);
-			DrawInitializer.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-				Durin::EShaderStageFlags::Fragment, 0,
-				Durin::ERHIBindingType::Texture);
-			DrawInitializer.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-				Durin::EShaderStageFlags::Fragment, 1,
-				Durin::ERHIBindingType::Sampler);
-			DrawInitializer.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-				Durin::EShaderStageFlags::Fragment, 2,
-				Durin::ERHIBindingType::UniformBuffer);
-			DrawInitializer.PipelineLayout.PushConstantRanges.push_back(
-				{Durin::EShaderStageFlags::Fragment, 0, 4});
 			auto DrawPipeline = Durin::GDynamicRHI->RHICreateGraphicsPipelineState(
 				"MetalSampledDraw", DrawInitializer);
 			ASSERT_TRUE(DrawPipeline);
-			const float Factor[4] = {0.5f, 0, 0, 0};
+			const float Factor[4] = {0.5f, 0.5f, 0, 0};
 			auto UniformDesc = Durin::FRHIBufferCreateDesc::Create(
 				"Metal fragment uniform", sizeof(Factor), sizeof(Factor),
 				Durin::EBufferUsageFlags::UniformBuffer);
@@ -958,9 +916,6 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 			Commands.BeginRenderPass(Pass, "MetalSampledDraw");
 			Commands.SetGraphicsPipelineState(*DrawPipeline);
 			Commands.SetShaderParameters(DrawFragment.GetReference(), DrawParameters);
-			const float Extra = 0.5f;
-			Commands.PushConstants(Durin::EShaderStageFlags::Fragment,
-				0, sizeof(Extra), &Extra);
 			Commands.Draw({.VertexCount = 3});
 			Commands.EndRenderPass();
 			Commands.EndGPUSubmission();
@@ -1595,18 +1550,11 @@ TEST(FMetalRHITextureTests, ProductionFallbackDescriptorsAdmitShaderOnlyUsage)
 				{0, 0, Durin::ERHIBindingType::Texture, 0, 1},
 				{0, 1, Durin::ERHIBindingType::BufferUAV, 0, 1}};
 			ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
-				Durin::EShaderFrequency::Compute, ShaderDesc.Bindings,
-				ShaderDesc.PushSlot);
+				Durin::EShaderFrequency::Compute, ShaderDesc.Bindings);
 			auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc));
 			ASSERT_TRUE(Shader);
 			Durin::FComputePipelineStateInitializer PipelineDesc;
 			PipelineDesc.ComputeShader = Shader.GetReference();
-			PipelineDesc.PipelineLayout.BindingLayouts.resize(1);
-			PipelineDesc.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-				Durin::EShaderStageFlags::Compute, 0, Durin::ERHIBindingType::Texture);
-			PipelineDesc.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-				Durin::EShaderStageFlags::Compute, 1,
-				Durin::ERHIBindingType::BufferUAV);
 			auto Pipeline = Durin::GDynamicRHI->RHICreateComputePipelineState(
 				"MetalCubeSample", PipelineDesc);
 			ASSERT_TRUE(Pipeline);
@@ -1674,16 +1622,11 @@ TEST(FMetalRHITextureTests, ProductionFallbackDescriptorsAdmitShaderOnlyUsage)
 			WriteDesc.Bindings = {
 				{0, 0, Durin::ERHIBindingType::StorageImage, 0, 1}};
 			WriteDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
-				Durin::EShaderFrequency::Compute, WriteDesc.Bindings,
-				WriteDesc.PushSlot);
+				Durin::EShaderFrequency::Compute, WriteDesc.Bindings);
 			auto WriteShader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(WriteDesc));
 			ASSERT_TRUE(WriteShader);
 			Durin::FComputePipelineStateInitializer WritePipelineDesc;
 			WritePipelineDesc.ComputeShader = WriteShader.GetReference();
-			WritePipelineDesc.PipelineLayout.BindingLayouts.resize(1);
-			WritePipelineDesc.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-				Durin::EShaderStageFlags::Compute, 0,
-				Durin::ERHIBindingType::StorageImage);
 			auto WritePipeline = Durin::GDynamicRHI->RHICreateComputePipelineState(
 				"MetalCubeFaceWrite", WritePipelineDesc);
 			ASSERT_TRUE(WritePipeline);
@@ -1801,17 +1744,11 @@ TEST(FMetalRHITextureTests, BC1SrgbCubeUploadsAndReadsBlockRowsAndMipTail)
 				{0, 0, Durin::ERHIBindingType::Texture, 0, 1},
 				{0, 1, Durin::ERHIBindingType::BufferUAV, 0, 1}};
 			ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
-				Durin::EShaderFrequency::Compute, ShaderDesc.Bindings,
-				ShaderDesc.PushSlot);
+				Durin::EShaderFrequency::Compute, ShaderDesc.Bindings);
 			auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc));
 			ASSERT_TRUE(Shader);
 			Durin::FComputePipelineStateInitializer PipelineDesc;
 			PipelineDesc.ComputeShader = Shader.GetReference();
-			PipelineDesc.PipelineLayout.BindingLayouts.resize(1);
-			PipelineDesc.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-				Durin::EShaderStageFlags::Compute, 0, Durin::ERHIBindingType::Texture);
-			PipelineDesc.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-				Durin::EShaderStageFlags::Compute, 1, Durin::ERHIBindingType::BufferUAV);
 			auto Pipeline = Durin::GDynamicRHI->RHICreateComputePipelineState(
 				"MetalBC1CubeSample", PipelineDesc);
 			ASSERT_TRUE(Pipeline);
@@ -2007,8 +1944,7 @@ TEST(FMetalRHITextureTests, DepthArrayLayersDrawIndependently)
 				ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
 				ShaderDesc.SetEntryPoint(Entry);
 				ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
-					Frequency, ShaderDesc.Bindings,
-					ShaderDesc.PushSlot);
+					Frequency, ShaderDesc.Bindings);
 				return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc));
 			};
 			auto Vertex = MakeShader("depthMain", Durin::EShaderFrequency::Vertex);
@@ -2657,18 +2593,11 @@ TEST(FMetalRHITextureTests, VolumeMipCopiesPreserveDepthSlices)
 				{0, 0, Durin::ERHIBindingType::Texture, 0, 1},
 				{0, 1, Durin::ERHIBindingType::BufferUAV, 0, 1}};
 			ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
-				Durin::EShaderFrequency::Compute, ShaderDesc.Bindings,
-				ShaderDesc.PushSlot);
+				Durin::EShaderFrequency::Compute, ShaderDesc.Bindings);
 			auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc));
 			ASSERT_TRUE(Shader);
 			Durin::FComputePipelineStateInitializer PipelineDesc;
 			PipelineDesc.ComputeShader = Shader.GetReference();
-			PipelineDesc.PipelineLayout.BindingLayouts.resize(1);
-			PipelineDesc.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-				Durin::EShaderStageFlags::Compute, 0, Durin::ERHIBindingType::Texture);
-			PipelineDesc.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-				Durin::EShaderStageFlags::Compute, 1,
-				Durin::ERHIBindingType::BufferUAV);
 			auto Pipeline = Durin::GDynamicRHI->RHICreateComputePipelineState(
 				"MetalVolumeSample", PipelineDesc);
 			ASSERT_TRUE(Pipeline);
@@ -2831,7 +2760,7 @@ TEST(FMetalRHIPipelineTests, CppPipelineOwnersSurvivePoolsAndAsyncCacheTeardown)
 				Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
 				Desc.ComputeThreadGroupSize = {1, 1, 1};
 				Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
-					Desc.Frequency, Desc.Bindings, Desc.PushSlot);
+					Desc.Frequency, Desc.Bindings);
 				Desc.SetEntryPoint("mainA");
 				auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc));
 				ASSERT_TRUE(Shader);
@@ -2935,15 +2864,11 @@ TEST(FMetalRHISubmissionTests, DelayedGPUCompletionRetainsPayloadAndShutdownDrai
 				ShaderDesc.SetEntryPoint("delayed");
 				ShaderDesc.Bindings = {{0, 0, Durin::ERHIBindingType::BufferUAV, 0, 1}};
 				ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
-					ShaderDesc.Frequency, ShaderDesc.Bindings, ShaderDesc.PushSlot);
+					ShaderDesc.Frequency, ShaderDesc.Bindings);
 				auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc));
 				ASSERT_TRUE(Shader);
 				Durin::FComputePipelineStateInitializer Initializer;
 				Initializer.ComputeShader = Shader.GetReference();
-				Initializer.PipelineLayout.BindingLayouts.resize(1);
-				for (uint32_t Slot = 0; Slot < 1; ++Slot)
-					Initializer.PipelineLayout.BindingLayouts[0].BindingLayouts.emplace_back(
-						Durin::EShaderStageFlags::Compute, Slot, Durin::ERHIBindingType::BufferUAV);
 				auto Pipeline = Durin::GDynamicRHI->RHICreateComputePipelineState("delayed", Initializer);
 				ASSERT_TRUE(Pipeline);
 				WeakPipeline = (__bridge id<MTLComputePipelineState>)static_cast<void*>(

@@ -355,7 +355,6 @@ Each `FVisibleMeshDrawCommand` records its own `PrimitiveIdBufferOffset`.
 Draws use the scene table declared by their pass. Instance culling and
 direct submission use the same pass resources, including fallback draws.
 The HitProxy pass selects the request token through a static uniform slot.
-The skydome submits a self-contained command with projection push constants.
 Pass processors finalize commands through a draw-list context. Scene or
 pass ownership keeps borrowed resources alive through recording.
 
@@ -422,7 +421,7 @@ growth and retirement after resolution. Source or pass teardown must still
 join the final recording reader.
 
 Minimal equality covers the shader map resource and both stage indices,
-vertex declaration elements, pipeline layout, canonical fixed-state references
+vertex declaration elements, canonical fixed-state references
 and topology. The minimal state retains the resource so a shader map replacement
 cannot invalidate a recorded selection. Shader bindings hold parameters only.
 A stage with no parameters still participates in the pipeline. The consuming
@@ -918,7 +917,7 @@ dispatch while it fits X. Above that limit, groups wrap into rows of 128.
 If those rows exceed Y, each layer contains 128 rows. The manager snapshots
 all three device limits and passes the derived group capacity to setup.
 At recording each populated bin derives its wrapped dimensions from the
-final group count and binds that count in a 16-byte dynamic uniform.
+final group count and binds that count in a 16-byte uniform.
 The [ordinary payload](../Shaders/ShaderParameters.md) leaves the registered
 graph parameters unchanged. Both kernels recover the linear
 batch index and reject padding before reading headers or entering barriers.

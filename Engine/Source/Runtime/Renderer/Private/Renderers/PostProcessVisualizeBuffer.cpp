@@ -43,7 +43,7 @@ namespace Durin
 		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FVisualizeBufferPS, "FVisualizeBufferParameters", ERDGPassType::Graphics)
 			RDG_SHADER_TEXTURE_SRV(TileInput, "Texture2D")
 			RDG_SHADER_SAMPLER(TileSampler)
-			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Tile)
+			RDG_SHADER_UNIFORM_BUFFER(Tile)
 			RENDER_TARGET_BINDING_SLOTS()
 		END_RDG_SHADER_PARAMETER_STRUCT()
 		DURIN_DECLARE_GLOBAL_SHADER(FVisualizeBufferPS, FGlobalShader,
@@ -75,7 +75,7 @@ namespace Durin
 		RendererPrivate::TPreparedFullscreenPass<FVisualizeBufferPS> TileDraw{
 			Draw.VertexShader, PS, Draw.VertexDeclaration,
 			RendererPrivate::CreateScreenPassPipeline(Draw.VertexShader.GetRHIShader(false), Fragment,
-				Draw.VertexDeclaration, PS.GetPipelineLayout(), {})};
+				Draw.VertexDeclaration, {})};
 		Context.Inputs = Graph.AllocObject<FVisualizeBufferInputs>(
 			Inputs.FullscreenGeometry, Draw.SceneColorSampler, Inputs.Output, std::move(TileDraw));
 	}

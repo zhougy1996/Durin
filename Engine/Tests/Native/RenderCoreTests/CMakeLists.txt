@@ -145,6 +145,10 @@ else()
 	)
 endif()
 
+if(MSVC)
+	set_property(SOURCE Private/RDGTests.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+endif()
+
 durin_add_native_test(RenderContractTests
 	DOMAINS renderer
 	MODULES engine rendercore rhi

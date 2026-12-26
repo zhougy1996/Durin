@@ -12,8 +12,7 @@ namespace Durin
 		UniformBuffer = 0,
 		Texture = 1,
 		Sampler = 2,
-		UniformBufferDynamic = 3,
-		// 4 was the ambiguous storage buffer wire value.
+		// Wire values 3 (dynamic uniform) and 4 (ambiguous storage) are retired.
 		StorageImage = 5,
 		BufferSRV = 6,
 		BufferUAV = 7,
@@ -38,23 +37,13 @@ namespace Durin
 
 	constexpr auto IsValidBindingType(uint32 Value) -> bool
 	{
-		return Value <= uint32(ERHIBindingType::TexelBufferUAV) && Value != 4;
+		return Value <= uint32(ERHIBindingType::TexelBufferUAV) && Value != 3 && Value != 4;
 	}
 
 	constexpr auto IsValidBindingType(ERHIBindingType Type) -> bool
 	{
 		return IsValidBindingType(uint32(Type));
 	}
-
-	// Defines a byte range of push constants visible to selected shader stages.
-	struct FPushConstantRange
-	{
-		EShaderStageFlags StageFlags;
-		uint32 Offset;
-		uint32 Size;
-
-		auto operator==(const FPushConstantRange&) const -> bool = default;
-	};
 
 	enum class EShaderResourceShape : uint8
 	{
@@ -107,47 +96,9 @@ namespace Durin
 		auto operator==(const FShaderResourceBinding&) const -> bool = default;
 	};
 
-	// Aggregates descriptor bindings and push-constant ranges for compiled shader code.
 	struct FShaderReflectionData
 	{
 		std::vector<FShaderResourceBinding> ResourceBindings;
-		std::vector<FPushConstantRange> PushConstantRanges;
 		uint64 StaticSlotLayoutId = 0;
-	};
-
-	// Describes one resource slot within a descriptor-set layout.
-	struct FBindingLayoutItem
-	{
-		EShaderStageFlags StageFlags;
-		uint32 Slot = 0;
-		ERHIBindingType Type = ERHIBindingType::UniformBuffer;
-		uint32 ArraySize = 1;
-
-		FBindingLayoutItem(EShaderStageFlags InStageFlags, uint32 InSlot, ERHIBindingType InType, uint32 InArraySize = 1)
-			: StageFlags(InStageFlags)
-			, Slot(InSlot)
-			, Type(InType)
-			, ArraySize(InArraySize)
-		{
-		}
-
-		auto operator==(const FBindingLayoutItem&) const -> bool = default;
-	};
-
-	// Defines all resource bindings belonging to one descriptor set.
-	struct FBindingLayout
-	{
-		std::vector<FBindingLayoutItem> BindingLayouts;
-
-		auto operator==(const FBindingLayout&) const -> bool = default;
-	};
-
-	// Describes descriptor sets and push constants shared by a graphics pipeline.
-	struct FPipelineLayoutDesc
-	{
-		std::vector<FBindingLayout> BindingLayouts;
-		std::vector<FPushConstantRange> PushConstantRanges;
-
-		auto operator==(const FPipelineLayoutDesc&) const -> bool = default;
 	};
 }

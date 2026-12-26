@@ -27,7 +27,6 @@ namespace Durin
 		for (const auto& Shader : Output.CompiledShaders)
 		{
 			Bytes += Shader.Reflection.ResourceBindings.capacity() * sizeof(FShaderResourceBinding)
-				+ Shader.Reflection.PushConstantRanges.capacity() * sizeof(FPushConstantRange)
 				+ Shader.PlatformData.GetRetainedCapacityBytes()
 				+ Shader.SourceEntryPoint.capacity() + Shader.BinaryEntryPoint.capacity() + Shader.DebugName.capacity();
 			for (const auto& Binding : Shader.Reflection.ResourceBindings) {

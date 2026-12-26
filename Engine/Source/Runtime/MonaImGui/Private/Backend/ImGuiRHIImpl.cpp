@@ -37,7 +37,7 @@ namespace Durin::MonaImGui
 	{
 	public:
 		BEGIN_SHADER_PARAMETERS(FImGuiVertexShader)
-			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Projection);
+			SHADER_PARAMETER_UNIFORM_BUFFER(Projection);
 		END_SHADER_PARAMETERS();
 
 		DURIN_DECLARE_SHADER(FImGuiVertexShader, FShader, "/Engine/ImGui", EShaderFrequency::Vertex, "VertexMain");
@@ -291,8 +291,6 @@ namespace Durin::MonaImGui
 		Initializer.VertexDeclaration = GBackendState.VertexDeclaration;
 		Initializer.BlendState = RHICreateBlendState({FRHIColorBlendState::StraightAlpha()});
 		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-		Initializer.PipelineLayout =
-			GBackendState.ShaderMap->GetMergedPipelineLayout();
 		const std::string PipelineName = std::format(
 			"ImGuiMainPipeline_{}", GetPixelFormatInfo(TargetFormat).Name);
 		FGraphicsPipelineStateRHIRef Pipeline =

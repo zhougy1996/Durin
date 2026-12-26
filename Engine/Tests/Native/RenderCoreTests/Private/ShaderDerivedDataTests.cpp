@@ -98,9 +98,6 @@ namespace Durin
 				.BindingIndex = Bound,
 				.Type = ERHIBindingType::UniformBuffer,
 				.ArraySize = 1});
-			Shader.Reflection.PushConstantRanges.push_back({
-				.StageFlags = Shader.Reflection.ResourceBindings.front().StageFlags,
-				.Offset = 0, .Size = 16});
 			return Shader;
 		}
 
@@ -126,10 +123,10 @@ namespace Durin
 				const std::string Source = "#include <metal_stdlib>\nusing namespace metal;\nvoid main0() {}\n";
 				Shader.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Source)));
 				Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);
-				auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, ShaderFormat::BuildLogicalBindings(Shader.Reflection), !Shader.Reflection.PushConstantRanges.empty());
+				auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Reflection.ResourceBindings);
 				if (!Map) return FShaderCompilerOutput::Failure("Metal shader binding remap exceeds or conflicts with native slots");
 				Shader.PlatformData = ShaderFormat::EncodeMetalMetadata(Shader.Frequency,
-					{std::move(Map->Bindings), Map->PushConstantBufferSlot, Map->Identity}).value();
+					{std::move(Map->Bindings), Map->Identity}).value();
 			}
 			return Output;
 		}
@@ -231,8 +228,6 @@ namespace Durin
 			EXPECT_TRUE(std::ranges::equal(Actual.Code.GetBytes(), Wanted.Code.GetBytes()));
 			EXPECT_EQ(Actual.Reflection.ResourceBindings,
 				Wanted.Reflection.ResourceBindings);
-			EXPECT_EQ(Actual.Reflection.PushConstantRanges,
-				Wanted.Reflection.PushConstantRanges);
 		}
 	}
 
@@ -340,7 +335,7 @@ namespace Durin
 		FShaderOperationResult Error;
 		ASSERT_TRUE((Error = ShaderCompiledOutput::Encode(Options, Output, Bytes))) << std::string(Error.error());
 		EXPECT_EQ(ToHex(Bytes),
-			"445348440a00000004030201000000000100000001000000010000000100000000000000000000000000000000000000010000000a000000000000005665727465784d61696e04000000000000006d61696e00000000010000000000000000000000000000000f000000000000005665727465784d61696e4465627567cf9a2d3c094317863728ab64520b8eeb140000000000000003022307000501000000000001000000000000000100000005000000000000005363656e650100000000000000010000000000000001000000000000000000000006000000ffffffff0000000001000000010000000000000010000000000000000000000000000000010000000000000000000000c0af71c30920d304545d20b4fe122643");
+			"445348440c00000004030201000000000100000001000000010000000100000000000000000000000000000000000000010000000a000000000000005665727465784d61696e04000000000000006d61696e00000000010000000000000000000000000000000f000000000000005665727465784d61696e4465627567cf9a2d3c094317863728ab64520b8eeb140000000000000003022307000501000000000001000000000000000100000005000000000000005363656e650100000000000000010000000000000001000000000000000000000006000000ffffffff000000000000000000000000010000000000000000000000bdeda9d9ce28b7a23bece5fb3f6af563");
 	}
 
 	TEST_F(FShaderDerivedDataTests, ShaderViewRolesSurviveBothPayloadsAndRejectLegacyStorage)
@@ -450,10 +445,10 @@ namespace Durin
 			"kernel void main0(uint3 tid [[thread_position_in_grid]]) {}\n";
 		Shader.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Source)));
 		Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);
-		auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, ShaderFormat::BuildLogicalBindings(Shader.Reflection), !Shader.Reflection.PushConstantRanges.empty());
+		auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Reflection.ResourceBindings);
 		ASSERT_TRUE(Map);
 		Shader.PlatformData = ShaderFormat::EncodeMetalMetadata(Shader.Frequency,
-			{std::move(Map->Bindings), Map->PushConstantBufferSlot, Map->Identity}).value();
+			{std::move(Map->Bindings), Map->Identity}).value();
 		FShaderCompilerOutput Product;
 		Product.Status = EShaderBuildStatus::Ok;
 		Product.CompiledShaders.push_back(std::move(Shader));
@@ -795,7 +790,6 @@ namespace Durin
 			EXPECT_EQ(Actual.BinaryEntryPoint, "main0");
 			EXPECT_EQ(Actual.CodeHash, Expected.CodeHash);
 			EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Actual.Frequency, Actual.PlatformData.GetBytes())->Bindings, ShaderFormat::DecodeMetalMetadata(Expected.Frequency, Expected.PlatformData.GetBytes())->Bindings);
-			EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Actual.Frequency, Actual.PlatformData.GetBytes())->PushConstantBufferSlot, ShaderFormat::DecodeMetalMetadata(Expected.Frequency, Expected.PlatformData.GetBytes())->PushConstantBufferSlot);
 			EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Actual.Frequency, Actual.PlatformData.GetBytes())->Identity, ShaderFormat::DecodeMetalMetadata(Expected.Frequency, Expected.PlatformData.GetBytes())->Identity);
 		}
 		auto VulkanOptions = MakeOptions();
@@ -892,7 +886,6 @@ namespace Durin
 		};
 		auto Product = MakeOutput();
 		Product.AddDiagnostics("warning before cancellation");
-		// The first entry has one resource binding and one push constant range.
 		for (const uint32 CancelAt : {1u, 5u}) {
 			SCOPED_TRACE(CancelAt);
 			FCancelOwner Owner(CancelAt);
@@ -940,13 +933,11 @@ namespace Durin
 		ASSERT_FALSE(Cancelled); EXPECT_EQ(Cancelled.Status, EShaderBuildStatus::Canceled); EXPECT_TRUE(Cancelled.Error.empty());
 		const auto CanceledAssembly = ShaderSharedOutput::Assemble(Options, Output, [] { return true; });
 		EXPECT_EQ(CanceledAssembly.Status, EShaderBuildStatus::Canceled); EXPECT_TRUE(CanceledAssembly.CompiledShaders.empty()); EXPECT_TRUE(CanceledAssembly.Errors.empty());
-		for (uint32 Fault = 0; Fault < 4; ++Fault)
+		for (uint32 Fault = 0; Fault < 2; ++Fault)
 		{
 			auto Product = MakeOutput();
 			if (Fault == 0) Product.CompiledShaders[0].Reflection.ResourceBindings[0].SetIndex = 65536;
 			if (Fault == 1) Product.CompiledShaders[0].Reflection.ResourceBindings[0].ArraySize = 0;
-			if (Fault == 2) Product.CompiledShaders[0].Reflection.PushConstantRanges[0].Size = 65537;
-			if (Fault == 3) Product.CompiledShaders[0].Reflection.PushConstantRanges[0].Offset = 65535;
 			EXPECT_FALSE(ShaderSharedOutput::ReadErrors(Testing::WriteShaderOutput(Options, Product)).empty());
 		}
 	}

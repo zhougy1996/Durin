@@ -71,7 +71,6 @@ namespace Durin
 			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData) -> bool override { return false; }
 
 			auto RHIBlockUntilGPUIdle() -> void override {}
-			auto RHIPushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void override {}
 			auto RHISetShaderParameters(FRHIShader* InShader, const std::span<const FRHIShaderParameterResource>& InResourceParameters) -> void override {}
 			auto RHIDraw(const FRHIDrawArguments& Arguments) -> void override {}
 			auto RHIDrawIndexed(const FRHIDrawIndexedArguments& Arguments) -> void override {}

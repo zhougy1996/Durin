@@ -168,7 +168,7 @@ namespace Durin
 				Size += sizeof(Binding) + Binding.Name.capacity() + Binding.ConstantMembers.capacity() * sizeof(FShaderConstantMember);
 				for (const auto& M : Binding.ConstantMembers) Size += M.Name.capacity();
 			}
-			Size += Shader.Reflection.PushConstantRanges.capacity() * sizeof(FPushConstantRange) + Shader.PlatformData.GetRetainedCapacityBytes();
+			Size += Shader.PlatformData.GetRetainedCapacityBytes();
 		}
 		return Size;
 	}

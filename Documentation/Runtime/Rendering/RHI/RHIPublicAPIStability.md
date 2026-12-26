@@ -53,26 +53,16 @@ through Lock/Unlock; texture clients retain TakePixels.
 incomplete types and `RHIResources.h` for concrete resource definitions.
 `RHITextureReference.h` defines the counted texture indirection.
 
-`RHIShaderBindingLayout.h` defines reflected bindings and pipeline layout
-values. RHI owns `ShaderCore.h` so ShaderFormat, RenderCore and native backends
+`RHIShaderBindingLayout.h` defines reflected bindings. RHI owns
+`ShaderCore.h` so ShaderFormat, RenderCore and native backends
 can share `FShaderCode` without depending on a higher-level module.
 `FRHIShaderCreateDesc` retains the immutable owner by pointer. Code that reads
 the owner includes `ShaderCore.h` directly.
 
-`RHIPipelineLayout.h` owns reflection merging and the immutable effective
-bindings of each published shader. Parameter metadata can override the
-descriptor type at a reflected set and slot. Common and element fields
-contribute to that single effective layout during shader construction.
-The original compiler reflection remains unchanged. Graphics pipeline preparation
-asks the fragment binding layout for a descriptor paired with the vertex
-binding layout. Concurrent requests for the same live pair share a result.
-The fragment holds a weak reference to the vertex binding data and retains
-successful descriptors. A failed merge publishes no layout. Shader reload
-changes the owning stages without mutating older results.
-
-These descriptors contain CPU values only. Device handles stay within
-the existing backend and pipeline cache lifetimes. Releasing device resources
-does not require reconstructing shader binding data.
+Graphics and compute initializers select shaders. Each shader supplies its
+binding declarations, which may be empty. Pipeline keys identify compiled
+stages. Native PSOs retain the selected shaders. Backends check shared
+graphics declarations at creation and own descriptor storage and slot mapping.
 
 ## Frozen Meaning
 
@@ -102,28 +92,14 @@ There is no separate artifact or duplicated per-stage pipeline layout.
 RenderCore publishes a shared immutable code owner in ShaderMap;
 `MakeShaderCreateDesc` reuses it through `FRHIShaderCreateDesc::CodeOwner`.
 Code, reflection and metadata survive the source compiler output's lifetime.
-Native admission validates the owner against all generic creation arguments
-before publication. Common shader descriptions and pipeline keys carry the
-complete `ShaderIdentity`; they contain no Metal mapping fields or accessors.
-Metal requires a code owner and stores its
-decoded map only in `FMetalShader`. Vulkan also supports raw SPIR-V creation
-descriptors through its existing backend admission path. Backend, platform, and
-code-format discriminants remain public for target selection and compatibility;
-they do not expose target metadata schemas or native slot policy.
-
-Raw creation validates the target/code format, bounded code shape, code hash,
-stage, entry point, and execution metadata. A nonzero shader identity requires
-an attached code owner. Owned code additionally validates resource types,
-per-stage visibility, unique logical addresses, array bounds, and aligned,
-bounded, non-overlapping push ranges, even if the caller recomputes the hash.
-An explicitly supplied descriptor identity must match the code owner.
-Owned creation compares the descriptor's fields, code hash and byte view with
-the owner before validating that code once. Raw creation still validates its
-inputs independently. Format, digest and stage checks share ShaderFormat helpers;
-archive readers retain bounded parsing and their own precise error classification.
+Shader creation takes the shared compiled stage as its only input. ShaderFormat
+validates the code, target, entry point, execution metadata, resource declarations,
+and complete shader identity before native creation. Vulkan reads
+SPIR-V from the stage. Metal decodes its binding map into the native shader.
+The RHI shader retains the stage reflection through the same immutable owner.
 
 Pipeline-key description fields retain shared immutable RHI-owned CPU data.
-The validating key builders canonicalize and intern layouts, vertex input, and
+The validating key builders canonicalize and intern vertex input and
 blend descriptions; consumers retain the shared references instead of copying
 or mutating description arrays. Content equality and hashing remain the owning
 [graphics contract](GraphicsStateAndBindings.md#graphics-pipeline-contract).
@@ -167,7 +143,7 @@ contracts, including:
 - exact buffer and texture transitions, copies, uploads, and readbacks;
 - single-command indirect draw, indexed draw, and dispatch argument records,
   validation, recording, replay, and conservative capability fields;
-- reflected shader parameters, descriptor arrays, and push constants;
+- reflected shader parameters and descriptor arrays,
 - viewport presentation, initialization, capabilities, diagnostics, and
   typed pipeline-cache identities, descriptor-based binding helpers, and explicit
   pipeline-creation requests for preparation and backend qualification; and

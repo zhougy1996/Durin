@@ -98,13 +98,11 @@ namespace Durin
 				ComputePipeline = nullptr;
 				ComputeParameters.Reset();
 				ComputeBufferAllocations.clear();
-				ComputePush.Reset();
 				GraphicsPipeline = nullptr;
 				BoundVertexStreams = 0;
 				IndexBuffer = nullptr;
 				GraphicsParameters.Reset();
 				GraphicsBufferAllocations.clear();
-				for (auto& Push : GraphicsPush) Push.Reset();
 			}
 			auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef& Signal) -> void override
 			{
@@ -310,7 +308,6 @@ namespace Durin
 				IndexBuffer = nullptr;
 				GraphicsParameters.Reset();
 				GraphicsBufferAllocations.clear();
-				for (auto& Push : GraphicsPush) Push.Reset();
 				if (bImplicitRenderSubmission)
 				{
 					std::lock_guard Lock(State->Mutex);
@@ -447,7 +444,6 @@ namespace Durin
 				GraphicsPipeline = Pipeline;
 				GraphicsParameters.Reset(Pipeline->GetBindingPlan());
 				GraphicsBufferAllocations.assign(Pipeline->GetBindingPlan()->Parameters.size(), {});
-				for (uint32 Stage = 0; Stage < 2; ++Stage) GraphicsPush[Stage].Reset(&Pipeline->GetBindingPlan()->Push[Stage]);
 				RenderEncoder->setRenderPipelineState(Pipeline->GetPipeline());
 				RenderEncoder->setDepthStencilState(Pipeline->GetDepthStencil());
 				RenderEncoder->setBlendColor(0.0f, 0.0f, 0.0f, 0.0f);
@@ -470,7 +466,6 @@ namespace Durin
 				ComputePipeline = Pipeline;
 				ComputeParameters.Reset(Pipeline->GetBindingPlan());
 				ComputeBufferAllocations.assign(Pipeline->GetBindingPlan()->Parameters.size(), {});
-				ComputePush.Reset(&Pipeline->GetBindingPlan()->Push[2]);
 			}
 			auto RHIBindVertexBuffer(uint32 Stream, FRHIBuffer* Resource,
 				uint32 Offset) -> void override
@@ -996,36 +991,6 @@ namespace Durin
 				State->Completion.wait(Lock,
 					[this] { return State->PendingCallbacks == 0; });
 			}
-			auto RHIPushConstants(EShaderStageFlags Stages, uint32 Offset,
-			uint32 Size, const void* Data) -> void override
-			{
-				CheckRHIExecutionThread();
-				if (RenderEncoder)
-				{
-					requiref(GraphicsPipeline && Data && Size
-						&& Offset % 4 == 0 && Size % 4 == 0
-						&& uint64(Offset) + Size <= 65536
-						&& Stages != EShaderStageFlags::None
-						&& (static_cast<uint32>(Stages)
-							& ~static_cast<uint32>(EShaderStageFlags::Vertex
-								| EShaderStageFlags::Fragment)) == 0,
-						"Invalid Metal graphics push constant update.");
-					for (uint32 StageIndex = 0; StageIndex < 2; ++StageIndex)
-					{
-						const auto Stage = StageIndex == 0 ? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment;
-						if (EnumHasAnyFlags(Stages, Stage))
-							requiref(GraphicsPush[StageIndex].Write(Offset, Size, Data), "Metal graphics push constant update exceeds its layout.");
-					}
-					return;
-				}
-				auto* Pipeline = static_cast<FMetalComputePipelineState*>(
-					ComputePipeline.GetReference());
-				requiref(Active && Pipeline && Stages == EShaderStageFlags::Compute
-					&& Data && Size && Offset % 4 == 0 && Size % 4 == 0
-					&& uint64(Offset) + Size <= 65536,
-					"Invalid Metal compute push constant update.");
-				requiref(ComputePush.Write(Offset, Size, Data), "Metal compute push constant update exceeds its layout.");
-			}
 			auto RHISetShaderParameters(FRHIShader* Shader,
 			const std::span<const FRHIShaderParameterResource>& Parameters) -> void override
 			{
@@ -1088,24 +1053,12 @@ namespace Durin
 				auto Encoder = NS::RetainPtr(Active->Command->computeCommandEncoder());
 				requiref(static_cast<bool>(Encoder), "Metal compute encoder creation failed.");
 				Encoder->setComputePipelineState(Pipeline->GetPipeline());
-				const auto& Push = Pipeline->GetBindingPlan()->Push[2];
-				requiref(ComputePush.IsComplete(), "Metal compute push constants are incomplete.");
-				if (Push.Extent)
-				{
-					auto ConstantsOwner = NS::TransferPtr(State->Queue->device()->newBuffer(
-						ComputePush.GetBytes().data(), Push.Extent, MTL::ResourceStorageModeShared));
-					auto* Constants = ConstantsOwner.get();
-					if (!Constants) RHITerminateOnFailure("Metal native allocation", "Metal compute push constant allocation failed.");
-					Encoder->setBuffer(Constants, 0, Push.NativeSlot);
-					Active->NativeResources.push_back(NS::RetainPtr(Constants));
-				}
 				for (const auto& Operation : ComputeParameters.OperationsForSubmission())
 				{
 					const auto& Parameter = ComputeParameters.Get(Operation.ParameterIndex);
 					const uint32 Slot = Operation.NativeSlot;
 					if (IsBufferBinding(Parameter.Type)
-						|| Parameter.Type == ERHIBindingType::UniformBuffer
-						|| Parameter.Type == ERHIBindingType::UniformBufferDynamic)
+						|| Parameter.Type == ERHIBindingType::UniformBuffer)
 					{
 						if (Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBuffer)
 						{
@@ -1300,14 +1253,11 @@ namespace Durin
 			auto ResolveBufferBinding(const FRHIShaderParameterResource& Parameter) -> FBufferBinding
 			{
 				const auto [Backing, Range] = ResolveShaderBufferBinding(Parameter);
-				const bool bDynamic = Parameter.Type == ERHIBindingType::UniformBufferDynamic;
-				requiref(bDynamic || Parameter.Resource->GetResourceType() != ERHIResourceType::UniformBufferView || Parameter.Offset == 0,
-					"A static Metal buffer view already supplies its offset.");
 				requiref(IsBufferBinding(Parameter.Type)
 						? Range.Type == ERHIBufferViewType::StructuredStorage || Range.Type == ERHIBufferViewType::ByteAddressStorage
 						: Range.Type == ERHIBufferViewType::Uniform,
 					"Metal buffer range is incompatible with its binding type.");
-				const uint64 Offset = Range.Offset + (bDynamic ? Parameter.Offset : 0);
+				const uint64 Offset = Range.Offset;
 				requiref(Offset <= Backing->GetSize() && Range.Size <= Backing->GetSize() - Offset,
 					"Metal buffer binding exceeds its allocation.");
 				auto* Buffer = dynamic_cast<FMetalBuffer*>(Backing);
@@ -1320,19 +1270,6 @@ namespace Durin
 			auto BindGraphicsParameters() -> void
 			{
 				requiref(GraphicsParameters.IsComplete(), "Metal graphics shader bindings are incomplete.");
-				for (uint32 StageIndex = 0; StageIndex < 2; ++StageIndex)
-				{
-					const auto& Push = GraphicsPipeline->GetBindingPlan()->Push[StageIndex];
-					requiref(GraphicsPush[StageIndex].IsComplete(), "Metal graphics push constants are incomplete.");
-					if (!Push.Extent) continue;
-					auto ConstantsOwner = NS::TransferPtr(State->Queue->device()->newBuffer(
-						GraphicsPush[StageIndex].GetBytes().data(), Push.Extent, MTL::ResourceStorageModeShared));
-					auto* Constants = ConstantsOwner.get();
-					if (!Constants) RHITerminateOnFailure("Metal native allocation", "Metal graphics push constant allocation failed.");
-					if (StageIndex == 0) RenderEncoder->setVertexBuffer(Constants, 0, Push.NativeSlot);
-					else RenderEncoder->setFragmentBuffer(Constants, 0, Push.NativeSlot);
-					Active->NativeResources.push_back(NS::RetainPtr(Constants));
-				}
 				for (const auto& Operation : GraphicsParameters.OperationsForSubmission())
 				{
 					const auto& Parameter = GraphicsParameters.Get(Operation.ParameterIndex);
@@ -1361,7 +1298,6 @@ namespace Durin
 						else RenderEncoder->setFragmentSamplerState(Sampler->GetHandle(), Slot);
 					}
 					else if (Parameter.Type == ERHIBindingType::UniformBuffer
-						|| Parameter.Type == ERHIBindingType::UniformBufferDynamic
 						|| IsBufferBinding(Parameter.Type))
 					{
 						if (Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBuffer)
@@ -1406,13 +1342,11 @@ namespace Durin
 				ComputePipeline = nullptr;
 				ComputeParameters.Reset();
 				ComputeBufferAllocations.clear();
-				ComputePush.Reset();
 				GraphicsPipeline = nullptr;
 				BoundVertexStreams = 0;
 				IndexBuffer = nullptr;
 				GraphicsParameters.Reset();
 				GraphicsBufferAllocations.clear();
-				for (auto& Push : GraphicsPush) Push.Reset();
 				StorageOwner.reset();
 				bFrameOpen = false;
 			}
@@ -1436,11 +1370,9 @@ namespace Durin
 			uint32 IndexBufferOffset = 0;
 			FMetalParameterState GraphicsParameters;
 			FBoundBufferAllocations GraphicsBufferAllocations;
-			std::array<FMetalPushState, 2> GraphicsPush;
 			TRefCountPtr<FRHIComputePipelineState> ComputePipeline;
 			FMetalParameterState ComputeParameters;
 			FBoundBufferAllocations ComputeBufferAllocations;
-			FMetalPushState ComputePush;
 			std::vector<FMetalPendingSubmission> Pending;
 			std::vector<TRefCountPtr<FMetalGPUTimingQuery>> OpenTimingQueries;
 		};

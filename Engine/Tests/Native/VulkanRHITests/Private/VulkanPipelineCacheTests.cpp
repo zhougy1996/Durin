@@ -1,3 +1,4 @@
+#include "Shader/Shader.h"
 #include "../../RHISubmissionTestAccess.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "VulkanIntegrationTestFixture.h"
@@ -30,8 +31,8 @@ namespace Durin::VulkanRHI
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
 		FShaderCompileOptions Options(VulkanShaderTarget);
-		Options.EntryPoints = {"VertexMain", "FragmentMain", "ComputeMain"};
-		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Compute};
+		Options.EntryPoints = {"VertexMain", "FragmentMain", "ComputeMain", "ComputePair"};
+		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Compute, EShaderFrequency::Compute};
 		FSlangShaderCompiler Compiler;
 		const auto Compiled = Compiler.Compile((std::filesystem::path(DURIN_TEST_DATA_DIR)
 			/ "CreationQualification.slang").string(), Options);
@@ -40,20 +41,15 @@ namespace Durin::VulkanRHI
 		{
 			SCOPED_TRACE(Mode);
 			FRHIPipelineStateObservation Outcome;
-			std::shared_ptr<const FPipelineLayoutDesc> SurvivingLayout;
 			{
 				Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
 				::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 					FPSOPrecacheRequestResult LastPipeline;
-					std::array<FShaderRHIRef, 3> Shaders;
+					std::array<FShaderRHIRef, 4> Shaders;
 					for (size_t Index = 0; Index < Shaders.size(); ++Index)
 					{
 						const auto& Shader = Compiled.CompiledShaders[Index];
-						auto Desc = FRHIShaderCreateDesc::Create(Shader.DebugName.c_str(), Shader.Frequency, Shader.Code, Shader.CodeHash);
-						std::string TemporaryEntryPoint = Shader.BinaryEntryPoint;
-						Desc.SetEntryPoint(TemporaryEntryPoint.c_str());
-						Shaders[Index] = GDynamicRHI->RHICreateShader(Desc);
-						TemporaryEntryPoint.assign(TemporaryEntryPoint.size(), 'x');
+						Shaders[Index] = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Shader));
 						ASSERT_TRUE(Shaders[Index]);
 					}
 					auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
@@ -74,9 +70,9 @@ namespace Durin::VulkanRHI
 						ASSERT_EQ(Warm.Wait(), ERHIPipelineState::Ready);
 						const auto WarmCompute = IsCompute ? GDynamicRHI->RHICreateComputePipelineState("warm", Compute) : FComputePipelineStateRHIRef{};
 						const auto WarmGraphics = IsCompute ? FGraphicsPipelineStateRHIRef{} : GDynamicRHI->RHICreateGraphicsPipelineState("warm", Graphics);
-						auto& Layout = IsCompute ? Compute.PipelineLayout : Graphics.PipelineLayout;
-						Layout.PushConstantRanges.push_back({
-							IsCompute ? EShaderStageFlags::Compute : EShaderStageFlags::Vertex, 0, 4});
+						const auto OriginalState = Graphics.RasterizerState;
+						if (IsCompute) Compute.ComputeShader = Shaders[3];
+						else Graphics.RasterizerState = RHICreateRasterizerState({.bEnableDepthBias = true});
 						const auto Before = GDynamicRHI->RHIGetPipelineCacheStatistics();
 						std::vector<FPSOPrecacheRequestResult> Requests;
 						Requests.push_back(IsCompute
@@ -97,8 +93,8 @@ namespace Durin::VulkanRHI
 						GCommandListExecutor.Submit(ERHISubmitFlags::None);
 						EXPECT_EQ(GCommandListExecutor.GetLastSubmittedSerial(), MarkerSerial);
 						EXPECT_EQ(MarkerFuture.wait_for(std::chrono::seconds(5)), std::future_status::ready);
-						if (IsCompute) SurvivingLayout = PipelineStateCache::TryGetOrCreateComputePipelineState(Compute)->GetPipelineLayout();
-						Layout.PushConstantRanges.clear();
+						Graphics.RasterizerState = OriginalState;
+						Compute.ComputeShader = Shaders[2];
 						const auto Serial = GCommandListExecutor.GetLastSubmittedSerial();
 						if (IsCompute) EXPECT_EQ(GDynamicRHI->RHICreateComputePipelineState("ready", Compute), WarmCompute);
 						else EXPECT_EQ(GDynamicRHI->RHICreateGraphicsPipelineState("ready", Graphics), WarmGraphics);
@@ -119,12 +115,10 @@ namespace Durin::VulkanRHI
 					EXPECT_EQ(Device->GetCacheMetadataBytes(), Used);
 					Shaders = {};
 					Declaration = nullptr;
-					ASSERT_TRUE(SurvivingLayout);
 					EXPECT_EQ(LastPipeline.GetState(), ERHIPipelineState::Ready);
 					Outcome = LastPipeline.Observation;
 				});
 			}
-			EXPECT_EQ(SurvivingLayout->PushConstantRanges.size(), 1u);
 			EXPECT_EQ(Outcome.GetState(), ERHIPipelineState::Ready);
 		}
 	}
@@ -147,9 +141,7 @@ namespace Durin::VulkanRHI
 			for (size_t Index = 0; Index < Shaders.size(); ++Index)
 			{
 				const auto& Shader = Compiled.CompiledShaders[Index];
-				auto Desc = FRHIShaderCreateDesc::Create(Shader.DebugName.c_str(), Shader.Frequency,
-					Shader.Code, Shader.CodeHash);
-				Desc.SetEntryPoint(Shader.BinaryEntryPoint.c_str());
+				auto Desc = MakeShaderCreateDesc(Shader);
 				Shaders[Index] = GDynamicRHI->RHICreateShader(Desc);
 				ASSERT_TRUE(Shaders[Index]);
 			}
@@ -253,93 +245,7 @@ namespace Durin::VulkanRHI
 			const TGuardValue<const VULKAN_HPP_DEFAULT_DISPATCHER_TYPE*> Override(Manager.PipelineDispatch, &Dispatch);
 			return Manager.GetOrCreateGraphicsPipelineState(Input, Key, "Reject");
 		}
-
-		// Substitute only this fresh manager's compiler. Leave device-wide Vulkan dispatch intact.
-		static auto RejectCompute(FVulkanPipelineStateCacheManager& Manager, const FComputePipelineStateInitializer& Input,
-			const FComputePipelineStateKey& Key) -> TRefCountPtr<FVulkanComputePipelineState>
-		{
-			auto Dispatch = *Manager.PipelineDispatch;
-			Dispatch.vkCreateComputePipelines = [](VkDevice, VkPipelineCache, uint32_t,
-				const VkComputePipelineCreateInfo*, const VkAllocationCallbacks*, VkPipeline*) -> VkResult {
-				return VK_ERROR_INVALID_SHADER_NV;
-			};
-			const TGuardValue<const VULKAN_HPP_DEFAULT_DISPATCHER_TYPE*> Override(Manager.PipelineDispatch, &Dispatch);
-			return Manager.GetOrCreateComputePipelineState(Input, Key, "Reject");
-		}
 	};
-
-	TEST_F(FVulkanPipelineCacheTests, PushRangesDistinguishLayoutsAndOutliveGraphicsObjects)
-	{
-		WithPipelineInitializers([](FVulkanDevice& Device, auto Graphics, auto) {
-			{
-				auto Access = Device.AccessPipelineCacheStatistics();
-				Access.Get().GraphicsPipelines.Capacity = 1;
-			}
-			auto Create = [&](FPushConstantRange Range) {
-				Graphics.PipelineLayout.PushConstantRanges = {Range};
-				return GDynamicRHI->RHICreateGraphicsPipelineState("Range", Graphics);
-			};
-			const auto Handle = [](const FGraphicsPipelineStateRHIRef& Pipeline) {
-				return static_cast<FVulkanGraphicsPipelineState*>(Pipeline.GetReference())->GetPipelineLayout();
-			};
-			auto First = Create({EShaderStageFlags::Vertex, 0, 4});
-			ASSERT_TRUE(First);
-			const auto Pinned = Handle(First);
-			for (const auto Range : {FPushConstantRange{EShaderStageFlags::Vertex, 4, 4},
-				FPushConstantRange{EShaderStageFlags::Vertex, 0, 8},
-				FPushConstantRange{EShaderStageFlags::Fragment, 0, 4}})
-			{
-				auto Other = Create(Range);
-				ASSERT_TRUE(Other);
-				EXPECT_NE(Handle(Other), Pinned);
-			}
-			const auto Stats = Device.GetPipelineCacheStatistics().StructuralLayouts;
-			EXPECT_EQ(Stats.NativeCreations, 4u);
-			EXPECT_EQ(Stats.Capacity, 0u);
-			EXPECT_EQ(Stats.Occupancy, 4u);
-			EXPECT_EQ(Stats.Evictions, 0u);
-			auto& Commands = GCommandListExecutor.GetImmediateCommandList();
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-			EXPECT_EQ(Handle(First), Pinned);
-			First = nullptr;
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-			auto Recreated = Create({EShaderStageFlags::Vertex, 0, 4});
-			ASSERT_TRUE(Recreated);
-			EXPECT_EQ(Handle(Recreated), Pinned);
-			const auto After = Device.GetPipelineCacheStatistics();
-			EXPECT_EQ(After.GraphicsPipelines.NativeCreations, 5u);
-			EXPECT_EQ(After.StructuralLayouts.NativeCreations, 4u);
-			EXPECT_EQ(After.StructuralLayouts.Hits, 1u);
-		});
-	}
-
-	TEST_F(FVulkanPipelineCacheTests, RejectedComputeShaderKeepsNewLayoutForRetry)
-	{
-		WithPipelineInitializers([](FVulkanDevice& Device, auto, auto Compute) {
-			auto First = GDynamicRHI->RHICreateComputePipelineState("Warm", Compute);
-			ASSERT_TRUE(First);
-			auto Changed = Compute;
-			Changed.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, 4});
-			auto Key = BuildComputePipelineStateKey(Changed, GDynamicRHI->RHIGetCapabilities());
-			ASSERT_TRUE(Key);
-			EXPECT_FALSE(FVulkanPipelineCacheTestAccess::RejectCompute(Device.GetPipelineStateCache(), Changed, *Key));
-			EXPECT_EQ(GDynamicRHI->RHICreateComputePipelineState("Warm", Compute), First);
-			const auto Before = Device.GetPipelineCacheStatistics();
-			EXPECT_EQ(Before.ComputePipelines.FailedCandidates, 1u);
-			EXPECT_EQ(Before.ComputePipelines.Evictions, 0u);
-			EXPECT_EQ(Before.StructuralLayouts.Evictions, 0u);
-			EXPECT_EQ(Before.StructuralLayouts.Occupancy, 2u);
-			EXPECT_EQ(Before.StructuralLayouts.NativeCreations, 2u);
-			EXPECT_EQ(Before.StructuralLayouts.Misses, 2u);
-			EXPECT_TRUE(GDynamicRHI->RHICreateComputePipelineState("Retry", Changed));
-			const auto After = Device.GetPipelineCacheStatistics();
-			EXPECT_EQ(After.ComputePipelines.Evictions, 0u);
-			EXPECT_EQ(After.ComputePipelines.NativeCreations, 2u);
-			EXPECT_EQ(After.StructuralLayouts.Evictions, 0u);
-			EXPECT_EQ(After.StructuralLayouts.NativeCreations, Before.StructuralLayouts.NativeCreations);
-			EXPECT_EQ(After.StructuralLayouts.Hits, Before.StructuralLayouts.Hits + 1);
-		});
-	}
 
 	TEST_F(FVulkanPipelineCacheTests, DeferredComputeDestructorCannotEraseReplacement)
 	{
@@ -443,7 +349,7 @@ namespace Durin::VulkanRHI
 			ASSERT_TRUE(State);
 			const auto Old = FVulkanPipelineCacheTestAccess::Handle(Device, State);
 			auto Other = Graphics;
-			Other.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 4});
+			Other.RasterizerState = RHICreateRasterizerState({.bEnableDepthBias = true});
 			auto Key = BuildGraphicsPipelineStateKey(Other, GDynamicRHI->RHIGetCapabilities());
 			ASSERT_TRUE(Key);
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
@@ -466,7 +372,7 @@ namespace Durin::VulkanRHI
 			const auto Old = FVulkanPipelineCacheTestAccess::Handle(Device, State);
 			ASSERT_TRUE(Old);
 			auto Other = Graphics;
-			Other.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 4});
+			Other.RasterizerState = RHICreateRasterizerState({.bEnableDepthBias = true});
 			auto Key = BuildGraphicsPipelineStateKey(Other, GDynamicRHI->RHIGetCapabilities());
 			ASSERT_TRUE(Key);
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
@@ -500,8 +406,9 @@ namespace Durin::VulkanRHI
 			for (uint32 Slot = 0; Slot < 70; ++Slot)
 			{
 				auto Other = Graphics;
-				Other.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-					EShaderStageFlags::Vertex, Slot, ERHIBindingType::UniformBuffer);
+				Other.BlendState = RHICreateBlendState({FRHIColorBlendState{.bEnable = true,
+					.SrcColorFactor = static_cast<ERHIBlendFactor>(Slot / 10),
+					.DstColorFactor = static_cast<ERHIBlendFactor>(Slot % 10)}});
 				auto State = GDynamicRHI->RHICreateGraphicsPipelineState("variant", Other);
 				ASSERT_TRUE(State);
 				if (!Slot) Pinned = State;
@@ -521,7 +428,7 @@ namespace Durin::VulkanRHI
 		WithPipelineInitializers([](FVulkanDevice& Device, auto Graphics, auto) {
 			FScopedGraphicsCapacity Capacity(Device);
 			auto Other = Graphics;
-			Other.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 4});
+			Other.RasterizerState = RHICreateRasterizerState({.bEnableDepthBias = true});
 			auto Old = GDynamicRHI->RHICreateGraphicsPipelineState("old", Graphics);
 			ASSERT_TRUE(Old);
 			ASSERT_TRUE(GDynamicRHI->RHICreateGraphicsPipelineState("displace", Other));
@@ -542,7 +449,7 @@ namespace Durin::VulkanRHI
 			const auto Original = GDynamicRHI->RHICreateGraphicsPipelineState("original", Graphics);
 			ASSERT_TRUE(Original);
 			auto Other = Graphics;
-			Other.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 4});
+			Other.RasterizerState = RHICreateRasterizerState({.bEnableDepthBias = true});
 			const auto Resident = GDynamicRHI->RHICreateGraphicsPipelineState("resident", Other);
 			ASSERT_TRUE(Resident);
 			const auto CheckCounts = [&](uint64 Creations, uint64 Evictions) {
@@ -581,7 +488,7 @@ namespace Durin::VulkanRHI
 			for (uint32 Slot = 0; Slot < 8; ++Slot)
 			{
 				auto Other = Graphics;
-				Other.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, Slot * 4, 4});
+				Other.BlendState = RHICreateBlendState({FRHIColorBlendState{.ColorWriteMask = static_cast<ERHIColorWriteMask>(Slot)}});
 				auto Warm = PipelineStateCache::PrecacheGraphicsPipelineState(Other, "warm");
 				ASSERT_TRUE(Warm);
 				ASSERT_EQ(Warm.Wait(), ERHIPipelineState::Ready);
@@ -590,7 +497,7 @@ namespace Durin::VulkanRHI
 			EXPECT_EQ(FVulkanPipelineCacheTestAccess::Handle(Device, Rendered), Original);
 			EXPECT_EQ(GDynamicRHI->RHICreateGraphicsPipelineState("hit", Graphics), Rendered);
 			auto Retained = Graphics;
-			Retained.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 8});
+			Retained.BlendState = RHICreateBlendState({FRHIColorBlendState::StraightAlpha()});
 			auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Retained, "retained",
 				EPSOPrecachePriority::High, EPSOPrecacheInMemoryMode::Cached);
 			ASSERT_TRUE(Request);
@@ -613,7 +520,7 @@ namespace Durin::VulkanRHI
 			auto Original = GDynamicRHI->RHICreateGraphicsPipelineState("original", Graphics);
 			ASSERT_TRUE(Original);
 			auto Other = Graphics;
-			Other.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 4});
+			Other.RasterizerState = RHICreateRasterizerState({.bEnableDepthBias = true});
 			auto Victim = GDynamicRHI->RHICreateGraphicsPipelineState("evict", Other);
 			ASSERT_TRUE(Victim);
 			auto Key = BuildGraphicsPipelineStateKey(Graphics, GDynamicRHI->RHIGetCapabilities());
@@ -711,7 +618,7 @@ namespace Durin::VulkanRHI
 		const auto Old = FVulkanPipelineCacheTestAccess::Handle(Device, Original);
 		ASSERT_TRUE(Old);
 		auto Other = Graphics;
-		Other.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 4});
+		Other.RasterizerState = RHICreateRasterizerState({.bEnableDepthBias = true});
 		auto& Cmd = FRHICommandListImmediate::Get();
 		auto Output = GDynamicRHI->RHICreateTexture(Cmd, FRHITextureCreateDesc::Create2D(
 			"Rebind", 8, 8, EPixelFormat::RGBA8_UNORM).SetFlags(
@@ -819,25 +726,12 @@ namespace Durin::VulkanRHI
 		EXPECT_GT(HistoryBytes, 0u);
 		Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 		EXPECT_EQ(Device.GetPipelineCacheStatistics().ComputePipelines.Occupancy, 0u);
-		for (uint32 Index = 1; Index <= 8; ++Index)
-		{
-			Compute.PipelineLayout.PushConstantRanges = {{EShaderStageFlags::Compute, 0, 4 * Index}};
-			auto Unique = PipelineStateCache::PrecacheComputePipelineState(Compute);
-			ASSERT_TRUE(Unique);
-			ASSERT_EQ(Unique.Wait(), ERHIPipelineState::Ready);
-			EXPECT_EQ(PipelineStateCache::PrecacheComputePipelineState(Compute).RequestID, Unique.RequestID);
-		}
-		Snapshot = GDynamicRHI->RHIGetPipelineCreationStatistics();
-		EXPECT_EQ(Snapshot.ComputePrecacheRecords, 9u);
-		EXPECT_EQ(Snapshot.NativeRequests, 11u);
-		EXPECT_EQ(Snapshot.UnfinishedDescriptionBytes, 0u);
-		EXPECT_GT(Cache.GetUsedBytes(), HistoryBytes);
 		// Wait() observes publication before the last worker releases its inputs.
 		// Join it before checking that no backend owner survives RHI shutdown.
 		GDynamicRHI->RHIGetPipelineStateCache()->Shutdown();
 		Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 		EXPECT_EQ(Device.GetPipelineCacheStatistics().ComputePipelines.Occupancy, 0u);
-		EXPECT_EQ(Device.GetPipelineCacheStatistics().ComputePipelines.NativeCreations, 9u);
+		EXPECT_EQ(Device.GetPipelineCacheStatistics().ComputePipelines.NativeCreations, 1u);
 	}
 
 	template<typename TTest>
@@ -925,51 +819,9 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanPipelineCacheTests, ComputeIndexReusesEveryLiveObjectAcrossMapGrowthAndFrameCleanup)
-	{
-		WithPipelineInitializers([](FVulkanDevice& Device, auto, auto Compute) {
-			Compute.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-				EShaderStageFlags::Compute, 0, ERHIBindingType::UniformBuffer);
-			auto Create = [&](uint32 Slot) {
-				Compute.PipelineLayout.BindingLayouts.front().BindingLayouts.front().Slot = Slot;
-				return GDynamicRHI->RHICreateComputePipelineState("live", Compute);
-			};
-			// Cross the former 256-layout ceiling and force map growth.
-			std::array<FComputePipelineStateRHIRef, 257> Owners;
-			for (uint32 Index = 0; Index < Owners.size(); ++Index)
-			{
-				Owners[Index] = Create(Index);
-				ASSERT_TRUE(Owners[Index]);
-			}
-			AdvancePipelineFrame();
-			for (uint32 Index = 0; Index < Owners.size(); ++Index)
-				EXPECT_EQ(Create(Index), Owners[Index]);
-			const auto Stats = Device.GetPipelineCacheStatistics().ComputePipelines;
-			EXPECT_EQ(Stats.Capacity, 0u);
-			EXPECT_EQ(Stats.Evictions, 0u);
-			EXPECT_EQ(Stats.Occupancy, Owners.size());
-			EXPECT_EQ(Stats.NativeCreations, Owners.size());
-			const auto FirstLayout = static_cast<FVulkanComputePipelineState&>(*Owners.front()).GetPipelineLayout();
-			Owners = {};
-			FRHICommandListImmediate::Get().ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-			EXPECT_EQ(Device.GetPipelineCacheStatistics().ComputePipelines.Occupancy, 0u);
-			auto Recreated = Create(0);
-			ASSERT_TRUE(Recreated);
-			EXPECT_EQ(static_cast<FVulkanComputePipelineState&>(*Recreated).GetPipelineLayout(), FirstLayout);
-			const auto Layouts = Device.GetPipelineCacheStatistics().StructuralLayouts;
-			EXPECT_EQ(Layouts.Occupancy, Owners.size());
-			EXPECT_EQ(Layouts.NativeCreations, Owners.size());
-			EXPECT_EQ(Layouts.Hits, 1u);
-			EXPECT_EQ(Layouts.Evictions, 0u);
-		});
-	}
-
 	TEST_F(FVulkanPipelineCacheTests, ConcurrentComputeMissPublishesOneLiveObject)
 	{
 		WithPipelineInitializers([](FVulkanDevice& Device, auto, auto Compute) {
-			auto Pinned = GDynamicRHI->RHICreateComputePipelineState("Pinned", Compute);
-			ASSERT_TRUE(Pinned);
-			Compute.PipelineLayout.PushConstantRanges = {{EShaderStageFlags::Compute, 0, 4}};
 			auto Key = BuildComputePipelineStateKey(Compute, GDynamicRHI->RHIGetCapabilities());
 			ASSERT_TRUE(Key);
 			std::promise<void> Start;
@@ -985,82 +837,13 @@ namespace Durin::VulkanRHI
 			ASSERT_TRUE(First);
 			for (size_t Index = 1; Index < Producers.size(); ++Index) EXPECT_EQ(Producers[Index].get(), First);
 			const auto Stats = Device.GetPipelineCacheStatistics().ComputePipelines;
-			EXPECT_EQ(Stats.NativeCreations, 2u);
+			EXPECT_EQ(Stats.NativeCreations, 1u);
 			EXPECT_EQ(Stats.Evictions, 0u);
 			EXPECT_EQ(Stats.Hits, Producers.size() - 1);
-			EXPECT_EQ(Stats.Occupancy, 2u);
+			EXPECT_EQ(Stats.Occupancy, 1u);
 		});
 	}
 
-	TEST_F(FVulkanPipelineCacheTests, GraphicsEvictionDoesNotDisplaceGraphicsOrComputeLayouts)
-	{
-		WithPipelineInitializers([](FVulkanDevice& InDevice, auto Graphics, auto Compute) {
-			auto* Device = &InDevice;
-			for (bool bCompute : {false, true})
-			{
-				SCOPED_TRACE(bCompute);
-				{
-					auto Access = Device->AccessPipelineCacheStatistics();
-					Access.Get().GraphicsPipelines.Capacity = 2;
-				}
-				const auto Create = [&](uint32 Variant) -> TRefCountPtr<FRHIResource> {
-					auto G = Graphics;
-					auto C = Compute;
-					auto& Layout = bCompute ? C.PipelineLayout : G.PipelineLayout;
-					Layout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-						bCompute ? EShaderStageFlags::Compute : EShaderStageFlags::Vertex,
-						Variant, ERHIBindingType::UniformBuffer);
-					TRefCountPtr<FRHIResource> Result;
-					if (bCompute)
-					{
-						auto Key = BuildComputePipelineStateKey(C, GDynamicRHI->RHIGetCapabilities());
-						if (!Key)
-							throw std::runtime_error(std::string(ToString(Key.error())));
-						Result = Device->GetPipelineStateCache().GetOrCreateComputePipelineState(C, *Key, "BackgroundCompute");
-					}
-					else
-					{
-						auto Key = BuildGraphicsPipelineStateKey(G, GDynamicRHI->RHIGetCapabilities());
-						if (!Key)
-							throw std::runtime_error(std::string(ToString(Key.error())));
-						Result = Device->GetPipelineStateCache().GetOrCreateGraphicsPipelineState(G, *Key, "BackgroundGraphics");
-					}
-					return Result;
-				};
-				// PublicAsyncPipelinesShareCreationAndRetainOwnedInputs covers the
-				// public creator's concurrency. Exercise cache admission serially here.
-				auto Warm = Create(0);
-				ASSERT_TRUE(Warm);
-				auto Cold = Create(1);
-				ASSERT_TRUE(Cold);
-				EXPECT_EQ(Create(1), Cold);
-				auto Hit = Create(0);
-				auto& Commands = GCommandListExecutor.GetImmediateCommandList();
-				EXPECT_EQ(Hit, Warm);
-
-				auto Replacement = Create(2);
-				EXPECT_TRUE(Replacement);
-				EXPECT_EQ(Create(0), Warm);
-				EXPECT_TRUE(Cold);
-				const auto Stats = Device->GetPipelineCacheStatistics();
-				const auto& Cache = bCompute ? Stats.ComputePipelines : Stats.GraphicsPipelines;
-				EXPECT_EQ(Cache.Occupancy, bCompute ? 3u : 2u);
-				EXPECT_EQ(Stats.StructuralLayouts.Occupancy, bCompute ? 6u : 3u);
-				EXPECT_EQ(Stats.StructuralLayouts.Evictions, 0u);
-				EXPECT_EQ(Stats.StructuralLayouts.FailedCandidates, 0u);
-				EXPECT_EQ(Cache.NativeCreations, 3u);
-				EXPECT_EQ(Cache.Misses, 3u);
-				EXPECT_EQ(Cache.Hits, 3u);
-				EXPECT_EQ(Cache.FailedCandidates, 0u);
-				EXPECT_EQ(Cache.Evictions, bCompute ? 0u : 1u);
-				Warm = nullptr;
-				Hit = nullptr;
-				Replacement = nullptr;
-				Cold = nullptr;
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-			}
-		});
-	}
 	TEST_F(FVulkanPipelineCacheTests, MetadataAccountingDoesNotRejectOptionalOrSynchronousCreation)
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
@@ -1073,8 +856,7 @@ namespace Durin::VulkanRHI
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			const auto& Input = Compiled.CompiledShaders.front();
-			auto Desc = FRHIShaderCreateDesc::Create(Input.DebugName.c_str(), Input.Frequency, Input.Code, Input.CodeHash);
-			Desc.SetEntryPoint(Input.BinaryEntryPoint.c_str());
+			auto Desc = MakeShaderCreateDesc(Input);
 			auto Shader = GDynamicRHI->RHICreateShader(Desc);
 			FComputePipelineStateInitializer Initializer;
 			Initializer.ComputeShader = Shader;

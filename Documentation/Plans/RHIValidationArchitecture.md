@@ -282,7 +282,7 @@ and [exact transition descriptors](../Runtime/Rendering/RHI/RHIResourceTransitio
 ### Stage 5: Centralize graphics, compute and transfer validation
 
 - [x] Track pass scope, compatible PSO reuse, shader requirements, static
-  slots, push constants, vertex and index streams and effective resource
+  slots, vertex and index streams and effective resource
   bindings. Define invalidation on rebind, pass inheritance and frame reset.
 - [x] Validate updates at bind time and complete effective bindings at draw
   or dispatch. Record actual read and write ranges including dynamic offsets,

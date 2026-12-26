@@ -7,8 +7,8 @@ namespace Durin::ShaderBuildPrivate
 {
 	// Output-affecting revisions belong to the producer, not the runtime codecs.
 	inline constexpr uint32 CompileAlgorithmRevision = 8;
-	inline constexpr uint32 ReflectionAlgorithmRevision = 6;
-	inline constexpr uint32 MetalTranslationAlgorithmRevision = 5;
+	inline constexpr uint32 ReflectionAlgorithmRevision = 8;
+	inline constexpr uint32 MetalTranslationAlgorithmRevision = 6;
 	inline constexpr uint32 LibraryProductionRevision = 2;
 
 	SHADERBUILD_API auto BuildVersion(std::string_view CompilerEnvironment) -> uint64;

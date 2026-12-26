@@ -70,7 +70,6 @@ namespace Durin::Mona
 			Init.VertexDeclaration = Declaration;
 			Init.BlendState = RHICreateBlendState({FRHIColorBlendState::StraightAlpha()});
 			Init.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-			Init.PipelineLayout = Map.GetMergedPipelineLayout();
 			State = GDynamicRHI->RHICreateGraphicsPipelineState(FName("MonaSurface"), Init);
 			return State;
 		}

@@ -22,7 +22,7 @@ namespace Durin
 		return Compute ? ERHIAccess::ComputeUniformRead : ERHIAccess::GraphicsUniformRead;
 	}
 
-	// Dynamic offsets are supplied at bind time and are excluded from descriptor identity.
+	// Resolve the effective byte range independently of native descriptor policy.
 	inline auto ResolveShaderBufferBinding(const FRHIShaderParameterResource& Parameter) -> FRHIShaderBufferBinding
 	{
 		if (IsBufferBinding(Parameter.Type))
@@ -34,12 +34,14 @@ namespace Durin
 		if (Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBufferView)
 		{
 			const auto* View = static_cast<const FRHIUniformBufferView*>(Parameter.Resource);
-			return {View->GetBuffer(), View->GetDesc()};
+			auto Range = View->GetDesc();
+			Range.Offset += Parameter.Offset;
+			return {View->GetBuffer(), Range};
 		}
 		check(IsBufferResource(Parameter.Resource));
 		auto* Buffer = static_cast<FRHIBuffer*>(Parameter.Resource);
 		const uint64 Size = Parameter.Size ? Parameter.Size : Buffer->GetSize() - Parameter.Offset;
-		return {Buffer, {Parameter.Type == ERHIBindingType::UniformBufferDynamic ? 0u : Parameter.Offset,
+		return {Buffer, {Parameter.Offset,
 			Size, ERHIBufferViewType::Uniform}};
 	}
 }

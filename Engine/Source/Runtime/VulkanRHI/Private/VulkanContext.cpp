@@ -739,9 +739,6 @@ namespace Durin::VulkanRHI
 	{
 		CheckRecordingThread();
 		auto& Pipeline = static_cast<FVulkanGraphicsPipelineState&>(GraphicsPipelineState);
-		const auto* Previous = PendingGfxState->GetPipelineState();
-		if (!Previous || Previous->GetKey().PipelineLayout != Pipeline.GetKey().PipelineLayout)
-			GraphicsPushConstants.clear();
 		auto& Commands = *GetCommandBuffer();
 		PendingGfxState->SetGraphicsPipelineState(Pipeline);
 		Pipeline.Bind(Commands);
@@ -751,9 +748,6 @@ namespace Durin::VulkanRHI
 		FRHIComputePipelineState& ComputePipelineState) -> void
 	{
 		CheckRHIExecutionThread();
-		const auto* Previous = PendingComputeState->GetPipelineState();
-		if (!Previous || Previous->GetKey().PipelineLayout != static_cast<FVulkanComputePipelineState&>(ComputePipelineState).GetKey().PipelineLayout)
-			ComputePushConstants.clear();
 		PendingComputeState->SetComputePipelineState(
 			static_cast<FVulkanComputePipelineState&>(ComputePipelineState),
 			*GetCommandBuffer());
@@ -1211,50 +1205,11 @@ namespace Durin::VulkanRHI
 		Device.WaitUntilIdle();
 	}
 
-	auto FVulkanCommandListContext::RHIPushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void
-	{
-		CheckRecordingThread();
-		require(Data && Size && Offset % 4 == 0 && Size % 4 == 0
-			&& uint64(Offset) + Size <= Device.GetGpuProperties().limits.maxPushConstantsSize);
-		auto& Words = StageFlags == EShaderStageFlags::Compute ? ComputePushConstants : GraphicsPushConstants;
-		// One latest value per stage mask and aligned word bounds retained state even
-		// when callers repeatedly overwrite overlapping constant ranges.
-		for (uint32 Byte = 0; Byte < Size; Byte += 4)
-		{
-			std::erase_if(Words, [&](const auto& Word) {
-				return Word.Stages == StageFlags && Word.Offset == Offset + Byte;
-			});
-			auto& Word = Words.emplace_back(StageFlags, Offset + Byte);
-			std::memcpy(Word.Data.data(), static_cast<const std::byte*>(Data) + Byte, 4);
-		}
-		if (StageFlags == EShaderStageFlags::Compute)
-		{
-			PendingComputeState->PushConstants(*this, StageFlags, Offset, Size, Data);
-			return;
-		}
-		FVulkanGraphicsPipelineState* PipelineState = PendingGfxState->GetPipelineState();
-		check(PipelineState);
-		PipelineState->PushConstants(*this, StageFlags, Offset, Size, Data);
-	}
-
 	auto FVulkanCommandListContext::RHISetShaderParameters(FRHIShader* InShader, const std::span<const FRHIShaderParameterResource>& InResourceParameters) -> void
 	{
 		CheckRecordingThread();
-		const bool bCompute = InShader && InShader->GetFrequency() == EShaderFrequency::Compute;
-#if DO_CHECK
-		if (!HasValidationContext())
-		{
-			check(InShader);
-			check(bCompute ? PendingComputeState->GetPipelineState() != nullptr : PendingGfxState->GetPipelineState() != nullptr);
-			const auto& Layout = bCompute ? PendingComputeState->GetPipelineState()->GetKey().PipelineLayout
-				: PendingGfxState->GetPipelineState()->GetKey().PipelineLayout;
-			const auto Stage = bCompute ? EShaderStageFlags::Compute
-				: InShader->GetFrequency() == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment;
-			const auto Result = ValidateShaderParameterUpdate(*Layout, Stage, InResourceParameters);
-			checkf(Result, "Invalid shader parameter update: {}", ToString(Result.error()));
-		}
-#endif
-		if (bCompute)
+		check(InShader);
+		if (InShader->GetFrequency() == EShaderFrequency::Compute)
 			PendingComputeState->SetShaderParameters(InShader, InResourceParameters);
 		else
 			PendingGfxState->SetShaderParameters(InShader, InResourceParameters);
@@ -1489,7 +1444,6 @@ namespace Durin::VulkanRHI
 		FVulkanGraphicsPipelineState* PipelineState) -> void
 	{
 		CheckRHIExecutionThread();
-		if (PendingGfxState->GetPipelineState() == PipelineState) GraphicsPushConstants.clear();
 		PendingGfxState->NotifyDeletedPipeline(PipelineState);
 	}
 
@@ -1497,7 +1451,6 @@ namespace Durin::VulkanRHI
 		FVulkanComputePipelineState* PipelineState) -> void
 	{
 		CheckRHIExecutionThread();
-		if (PendingComputeState->GetPipelineState() == PipelineState) ComputePushConstants.clear();
 		PendingComputeState->NotifyDeletedPipeline(PipelineState);
 	}
 
@@ -1603,15 +1556,8 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::RestoreCommandBufferState(FVulkanCommandBuffer& CommandBuffer, FVulkanPayload& InPayload) -> void
 	{
 		const auto Commands = CommandBuffer.GetHandle();
-		auto RestorePipeline = [&](auto* Pipeline, const auto& Words) {
-			if (!Pipeline) return;
-			Pipeline->Bind(CommandBuffer);
-			for (const auto& Word : Words)
-				Commands.pushConstants(Pipeline->GetPipelineLayout(),
-					ToVulkan_ShaderStageFlags(Word.Stages), Word.Offset, 4, Word.Data.data());
-		};
-		RestorePipeline(PendingGfxState->GetPipelineState(), GraphicsPushConstants);
-		RestorePipeline(PendingComputeState->GetPipelineState(), ComputePushConstants);
+		if (auto* Graphics = PendingGfxState->GetPipelineState()) Graphics->Bind(CommandBuffer);
+		if (auto* Compute = PendingComputeState->GetPipelineState()) Compute->Bind(CommandBuffer);
 		for (const auto& [Stream, Binding] : BoundVertexBuffers)
 		{
 			if (Binding.WriteRange)

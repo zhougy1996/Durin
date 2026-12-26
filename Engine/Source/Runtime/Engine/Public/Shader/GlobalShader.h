@@ -129,7 +129,6 @@ namespace Durin
 	public:
 		TShaderMapRef() = default;
 		explicit TShaderMapRef(const FGlobalShaderMap& Map);
-		auto GetPipelineLayout() const -> const FPipelineLayoutDesc& { return Section->GetMergedPipelineLayout(); }
 
 	private:
 		explicit TShaderMapRef(std::shared_ptr<FShaderMapBase> InSection)

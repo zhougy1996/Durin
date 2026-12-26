@@ -402,9 +402,8 @@ per-triangle ordering guarantee.
 A vertex factory registers parameter classes by shader frequency through
 `TVertexFactoryParameterTraits`. During construction `FMeshMaterialShader`
 asks the factory to bind its own draw fields from the parsed parameter map.
-The common shader fields and factory fields both supply runtime descriptor
-types to the pipeline layout. The shader keeps each set of offsets relative
-to its own host structure.
+Common shader fields and factory fields use the same stage reflection.
+Each set of offsets is relative to its own host structure.
 
 For each batch element, `GetElementShaderBindings` dispatches through the
 selected factory and frequency. Spline supplies its deformation buffer.

@@ -1,3 +1,4 @@
+#include "../../TestShaderCode.h"
 #include "RHIBufferUploadData.h"
 #include "../../StubDynamicRHI.h"
 #include "NativeTaskEnvironment.h"
@@ -2431,7 +2432,7 @@ namespace Durin
 		Builder.AddPass("Sampled", ERDGPassType::Graphics, Parameters,
 			[&](FRHICommandListImmediate& Commands, const FInstanceShaderAccessParameters& Values) {
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
-				auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
+				auto Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Fragment, FXxHash128{}));
 				const std::array Bindings{FShaderParameterBinding{
 					.Name = "Texture", .Type = ERHIBindingType::Texture, .bGraphResource = true},
 					FShaderParameterBinding{.Name = "Buffer", .BindingIndex = 1,
@@ -3347,7 +3348,7 @@ namespace Durin
 					FRHICommandList Other;
 					FRHIComputeCommandList& List = bUseOtherList ? Other : Commands;
 					const auto Copy = *Declared;
-					auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
+					auto Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Fragment, FXxHash128{}));
 					const std::array Bindings{FShaderParameterBinding{
 						.Name = "Textures", .Type = ERHIBindingType::Texture, .ArraySize = 2, .bGraphResource = true}};
 					SetRDGShaderParametersImpl(List, Shader.GetReference(), "Fixture", EShaderFrequency::Fragment,
@@ -3378,7 +3379,7 @@ namespace Durin
 			[](FRHICommandListImmediate& Commands,
 				const FComposedTextureArrayParameters& Values) {
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
-				auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(
+				auto Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(
 					EShaderFrequency::Fragment, FXxHash128{}));
 				const std::array Bindings{FShaderParameterBinding{
 					.Name = "Textures", .Type = ERHIBindingType::Texture,
@@ -3488,7 +3489,7 @@ namespace Durin
 			[](FRHICommandListImmediate& Commands,
 				const FComposedTextureArrayParameters& Values) {
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
-				auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(
+				auto Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(
 					EShaderFrequency::Fragment, FXxHash128{}));
 				const std::array Bindings{FShaderParameterBinding{
 					.Name = "Textures", .Type = ERHIBindingType::Texture,
@@ -3514,7 +3515,7 @@ namespace Durin
 				[bWrongDomain](FRHICommandListImmediate& Commands,
 					const FComposedTextureArrayParameters& Values) {
 					Commands.SwitchPipeline(ERHIPipeline::Graphics);
-					auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(
+					auto Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(
 						bWrongDomain ? EShaderFrequency::Compute
 							: EShaderFrequency::Fragment, FXxHash128{}));
 					const std::array Bindings{FShaderParameterBinding{
@@ -4137,7 +4138,7 @@ namespace Durin
 			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
 			{
 				static const std::array Members{WithRDGShaderBinding(
-					MakeRDGUniformBufferMetadata<FUniform>("View", offsetof(FPass, View)), ERHIBindingType::UniformBufferDynamic)};
+					MakeRDGUniformBufferMetadata<FUniform>("View", offsetof(FPass, View)), ERHIBindingType::UniformBuffer)};
 				static const auto Metadata = MakeInlineRDGParametersMetadata<FPass>("FPass", Members);
 				return &Metadata;
 			}
@@ -4147,7 +4148,7 @@ namespace Durin
 		ASSERT_EQ(Layout->ResourceUniformPaths.size(), 1u);
 		ASSERT_EQ(Layout->Elements.size(), 1u);
 		EXPECT_EQ(Layout->TextureElements.size(), 1u);
-		std::array Resources{FShaderParameterBinding{.Name = "View", .Type = ERHIBindingType::UniformBufferDynamic,
+		std::array Resources{FShaderParameterBinding{.Name = "View", .Type = ERHIBindingType::UniformBuffer,
 			.ArraySize = 1, .bGraphResource = true}};
 		const auto Join = MakeTestShaderBindings(Resources).GetRDGLayoutBindings(*Layout);
 		ASSERT_TRUE(Join);

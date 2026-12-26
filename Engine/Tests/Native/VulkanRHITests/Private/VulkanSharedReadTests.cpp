@@ -32,8 +32,7 @@ namespace Durin
 
 		auto CreateShader(const FShaderCode& Code) -> FShaderRHIRef
 		{
-			auto Desc = FRHIShaderCreateDesc::Create(Code.DebugName.c_str(), Code.Frequency, Code.Code, Code.CodeHash);
-			Desc.SetEntryPoint(Code.BinaryEntryPoint.c_str());
+			auto Desc = MakeShaderCreateDesc(Code);
 			return GDynamicRHI->RHICreateShader(Desc);
 		}
 
@@ -278,8 +277,6 @@ namespace Durin
 					FGraphicsPipelineStateInitializer Raster;
 					Raster.BoundShaders = {Vertex, Fragment};
 					Raster.VertexDeclaration = Declaration;
-					const std::array Reflections{VS.Reflection, PS.Reflection};
-					ASSERT_TRUE(BuildPipelineLayoutFromReflection(Reflections, Raster.PipelineLayout));
 					Raster.RenderTargetLayout.NumColorRenderTargets = 1;
 					auto& Color = Raster.RenderTargetLayout.ColorAttachments[0].RenderTarget;
 					Color.Format = Format;
@@ -287,7 +284,6 @@ namespace Durin
 					Color.StoreAction = ERHIRenderTargetStoreAction::Store;
 					FComputePipelineStateInitializer Dispatch;
 					Dispatch.ComputeShader = Shader;
-					ASSERT_TRUE(BuildPipelineLayoutFromReflection(std::span(&CS.Reflection, 1), Dispatch.PipelineLayout));
 					const FReaderPipelines Pipelines{
 						GDynamicRHI->RHICreateGraphicsPipelineState("SharedRaster", Raster),
 						GDynamicRHI->RHICreateComputePipelineState("SharedCompute", Dispatch), Fragment, Shader};

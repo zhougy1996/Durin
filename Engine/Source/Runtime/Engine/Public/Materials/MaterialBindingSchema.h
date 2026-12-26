@@ -21,14 +21,13 @@ namespace Durin
         uint32 SetIndex = 0;
         uint32 BindingIndex = 0;
         ERHIBindingType Type = ERHIBindingType::UniformBuffer;
-        ERHIBindingType RuntimeType = ERHIBindingType::UniformBuffer;
         uint32 ArraySize = 1;
         EShaderParameterBindingScope Scope = EShaderParameterBindingScope::Draw;
         EShaderResourceShape ResourceShape = EShaderResourceShape::Unknown;
         uint32 ConstantBufferSize = 0;
         auto operator==(const FMaterialShaderBinding&) const -> bool = default;
     };
-    inline constexpr uint32 MaterialBindingSchemaVersion = 6;
+    inline constexpr uint32 MaterialBindingSchemaVersion = 7;
     ENGINE_API auto BuildMaterialBaseParameterSchema(const FMaterialRenderLayout& Layout,
         std::span<const FMaterialParameterCollectionLayout> Collections) -> std::expected<FShaderParameterSchema, std::string>;
     ENGINE_API auto BuildMaterialParameterSchema(std::string_view ShaderType, const FMaterialRenderLayout& Layout,

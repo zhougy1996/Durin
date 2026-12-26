@@ -265,16 +265,16 @@ namespace Durin
 			{"Engine/Shaders/Slang/Qualification/SlicedDDS.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0"}, "Direct RHI sliced DDS cube and volume sampling ABI"},
 			{"Engine/Shaders/Slang/Qualification/AsyncReaders.slang", "", {"v:0,0", "v:1,0"}, "Direct graphics and async compute shared-read bindings"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/SharedReadCompute.slang", "", {"v:0,0", "v:1,0"}, "Direct RHI shared texture read and storage output bindings"},
-			{"Engine/Tests/Native/VulkanRHITests/Data/RecoverableResourceFactories.slang", "", {"v:5,2", "v:3,0", "v:7,2"}, "Sparse sets, dynamic offsets and compatible pipeline transitions"},
-			{"Engine/Tests/Native/VulkanRHITests/Data/DualUseTexture.slang", "", {"v:0,0", "v:0,0", "v:0,0", "v:0,0", "v:1,0"}, "Entry-specific texture and buffer descriptors at binding zero"},
-			{"Engine/Tests/Native/VulkanRHITests/Data/DeferredBufferVersions.slang", "", {"v:0,0", "v:1,0", "v:2,0"}, "Direct RHI versioned-resource replay ABI"},
+			{"Engine/Tests/Native/VulkanRHITests/Data/RecoverableResourceFactories.slang", "", {"v:0,0", "v:1,0", "v:5,2", "v:3,0", "v:7,2"}, "Sparse sets, dynamic offsets and compatible pipeline transitions"},
+			{"Engine/Tests/Native/VulkanRHITests/Data/DualUseTexture.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0", "v:4,0"}, "Distinct texture and buffer bindings across entry points"},
+			{"Engine/Tests/Native/VulkanRHITests/Data/DeferredBufferVersions.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0"}, "Direct RHI versioned-resource replay ABI"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/VulkanTextureSampling.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0", "v:4,0", "v:5,0", "v:6,0", "v:7,0", "v:8,0", "v:9,0", "v:10,0", "v:11,0", "v:12,0"}, "Direct RHI texture/view/sampler ABI"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/VolumeTextureCompute.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0"}, "Independent 3D sampling and storage oracle"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/VolumetricCloudFixture.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0", "v:4,0"}, "Independent low-level density sampling oracle"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/ComputeGraphicsInterop.slang", "", {"v:0,0"}, "Direct compute-to-graphics queue/barrier ABI"},
-			{"Engine/Tests/Data/MetalShaderQualification/PublicComputePipeline.slang", "", {"v:0,0", "v:1,0"}, "Direct native compute and push-constant qualification"},
+			{"Engine/Tests/Data/MetalShaderQualification/PublicComputePipeline.slang", "", {"v:0,0", "v:1,0", "v:2,0"}, "Direct native compute qualification"},
 			{"Engine/Tests/Data/MetalShaderQualification/ResourceArray.slang", "", {"v:0,0", "v:1,0", "v:2,0"}, "Logical-to-native array expansion"},
-			{"Engine/Tests/Native/RenderCoreTests/Private/ShaderReflectionTests.cpp", "FShaderReflectionTests.MetalComputeReservesArrayAndPushConstantSlots", {"v:0,0", "v:1,0", "v:2,0"}, "Compact Metal array slots and push-buffer reservation"},
+			{"Engine/Tests/Native/RenderCoreTests/Private/ShaderReflectionTests.cpp", "FShaderReflectionTests.MetalComputeReservesArraySlots", {"v:0,0", "v:1,0", "v:2,0"}, "Compact Metal array slots"},
 			{"Engine/Tests/Native/RenderCoreTests/Private/ShaderReflectionTests.cpp", "FShaderReflectionTests.ContactVisibilityUsesCompilerAllocationsAcrossStagesAndCookReplay", {"v:11,2"}, "Controlled graphics/compute relocation through DDC and Cook"},
 			{"Engine/Tests/Native/EngineTests/Private/Materials/MaterialCompilerTests.cpp", "FMaterialBindingContractTests.AdmissionPreservesCompilerAssignedLocations", {"v:11,2"}, "Controlled accepted-material allocation relocation"},
 			{"Engine/Tests/Native/MetalShaderQualificationTests/Private/MetalShaderQualificationTests.mm", "FMetalShaderQualificationTests.R8StorageTextureWriteProducesCheckedReadback", {"m:texture:0"}, "Direct native MSL R8StorageTextureWriteProducesCheckedReadback ABI"},
@@ -285,7 +285,7 @@ namespace Durin
 			{"Engine/Tests/Native/MetalRHITests/Private/MetalRHIResourceTests.mm", "FMetalRHIBufferTests.DeferredUniformVersionsReachSeparateDispatches", {"m:buffer:0", "m:buffer:1"}, "Direct native MSL DeferredUniformVersionsReachSeparateDispatches ABI"},
 			{"Engine/Tests/Native/MetalRHITests/Private/MetalRHIResourceTests.mm", "FMetalRHIComputeTests.RecordedDispatchWritesStructuredBufferInBothExecutionModes", {"m:buffer:0", "m:buffer:1"}, "Direct native MSL RecordedDispatchWritesStructuredBufferInBothExecutionModes ABI"},
 			{"Engine/Tests/Native/MetalRHITests/Private/MetalRHIResourceTests.mm", "FMetalRHIComputeTests.SparseDynamicArraysSurviveEncoderRestartAndPipelineReplacement", {"m:buffer:0", "m:buffer:1", "m:buffer:2", "m:buffer:3", "m:buffer:0", "m:buffer:1", "m:buffer:2", "m:buffer:3"}, "Direct native MSL SparseDynamicArraysSurviveEncoderRestartAndPipelineReplacement ABI"},
-			{"Engine/Tests/Native/MetalRHITests/Private/MetalRHIResourceTests.mm", "FMetalRHIComputeTests.StorageWriteThenSampleUsesNativeTextureAndSamplerViews", {"m:texture:0", "m:texture:0", "m:sampler:0", "m:buffer:0", "m:texture:0", "m:sampler:0", "m:buffer:0", "m:buffer:1"}, "Direct native MSL StorageWriteThenSampleUsesNativeTextureAndSamplerViews ABI"},
+			{"Engine/Tests/Native/MetalRHITests/Private/MetalRHIResourceTests.mm", "FMetalRHIComputeTests.StorageWriteThenSampleUsesNativeTextureAndSamplerViews", {"m:texture:0", "m:texture:0", "m:sampler:0", "m:buffer:0", "m:texture:0", "m:sampler:0", "m:buffer:0"}, "Direct native MSL StorageWriteThenSampleUsesNativeTextureAndSamplerViews ABI"},
 			{"Engine/Tests/Native/MetalRHITests/Private/MetalRHIResourceTests.mm", "FMetalRHITextureTests.ProductionFallbackDescriptorsAdmitShaderOnlyUsage", {"m:texture:0", "m:buffer:0", "m:texture:0"}, "Direct native MSL ProductionFallbackDescriptorsAdmitShaderOnlyUsage ABI"},
 			{"Engine/Tests/Native/MetalRHITests/Private/MetalRHIResourceTests.mm", "FMetalRHITextureTests.BC1SrgbCubeUploadsAndReadsBlockRowsAndMipTail", {"m:texture:0", "m:buffer:0"}, "Direct native MSL BC1SrgbCubeUploadsAndReadsBlockRowsAndMipTail ABI"},
 			{"Engine/Tests/Native/MetalRHITests/Private/MetalRHIResourceTests.mm", "FMetalRHITextureTests.VolumeMipCopiesPreserveDepthSlices", {"m:texture:0", "m:buffer:0"}, "Direct native MSL VolumeMipCopiesPreserveDepthSlices ABI"},
@@ -644,22 +644,19 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
             EXPECT_EQ(Match->Type, Resource.Type);
             EXPECT_EQ(Match->Count, Resource.ArraySize);
         }
-		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Fragment.Frequency, Fragment.PlatformData.GetBytes())->PushConstantBufferSlot, UINT32_MAX);
 	}
 
-	TEST_F(FShaderReflectionTests, MetalComputeReservesArrayAndPushConstantSlots)
+	TEST_F(FShaderReflectionTests, MetalComputeReservesArraySlots)
 	{
 		constexpr std::string_view Source = R"(
 [[vk::binding(0, 0)]] Texture2D<float4> Inputs[2];
 [[vk::binding(1, 0)]] SamplerState InputSamplers[2];
 [[vk::binding(2, 0)]] RWStructuredBuffer<uint> Output;
-struct FPush { uint Offset; };
-[[vk::push_constant]] ConstantBuffer<FPush> Push;
 [shader("compute")]
 [numthreads(2, 1, 1)]
 void ComputeMain(uint3 id : SV_DispatchThreadID)
 {
-    Output[id.x] = uint(Inputs[id.x].SampleLevel(InputSamplers[id.x], float2(0.5, 0.5), 0).r * 255) + Push.Offset;
+    Output[id.x] = uint(Inputs[id.x].SampleLevel(InputSamplers[id.x], float2(0.5, 0.5), 0).r * 255);
 }
 )";
 		FShaderCompileOptions Options(MetalShaderTarget);
@@ -677,7 +674,6 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->Bindings[0], (FMetalShaderBinding{0, 0, ERHIBindingType::Texture, 0, 2}));
 		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->Bindings[1], (FMetalShaderBinding{0, 1, ERHIBindingType::Sampler, 0, 2}));
 		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->Bindings[2], (FMetalShaderBinding{0, 2, ERHIBindingType::BufferUAV, 0, 1}));
-		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->PushConstantBufferSlot, 1u);
 	}
 #endif
 
@@ -818,13 +814,6 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		EXPECT_EQ(Shader.Frequency, EShaderFrequency::Fragment);
 		EXPECT_FALSE(Shader.Code.IsEmpty());
 		EXPECT_TRUE(Shader.Reflection.ResourceBindings.empty());
-		EXPECT_TRUE(Shader.Reflection.PushConstantRanges.empty());
-
-		FPipelineLayoutDesc PipelineLayout;
-		FShaderOperationResult ErrorMessage;
-		ASSERT_TRUE((ErrorMessage = BuildPipelineLayoutFromShaders(Output.CompiledShaders, PipelineLayout))) << std::string(ErrorMessage.error());
-		EXPECT_TRUE(PipelineLayout.BindingLayouts.empty());
-		EXPECT_TRUE(PipelineLayout.PushConstantRanges.empty());
 	}
 
 	TEST_F(FShaderReflectionTests, MeshVertexShaderPreservesVertexAbi)
@@ -864,19 +853,6 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			EXPECT_EQ(Binding->ArraySize, 1u);
 			EXPECT_EQ(Binding->StageFlags, EShaderStageFlags::Vertex);
 		}
-		FPipelineLayoutDesc PipelineLayout;
-		FShaderOperationResult ErrorMessage;
-		ASSERT_TRUE((ErrorMessage = BuildPipelineLayoutFromShaders(Output.CompiledShaders, PipelineLayout))) << std::string(ErrorMessage.error());
-		ASSERT_EQ(PipelineLayout.BindingLayouts.size(), 1u);
-		const auto& ViewLayout = PipelineLayout.BindingLayouts[0].BindingLayouts;
-		ASSERT_EQ(ViewLayout.size(), 6u);
-		for (const auto& Binding : VertexShader.Reflection.ResourceBindings)
-		{
-			const auto Slot = std::ranges::find(ViewLayout, Binding.BindingIndex, &FBindingLayoutItem::Slot);
-			ASSERT_NE(Slot, ViewLayout.end());
-			EXPECT_EQ(Slot->Type, Binding.Type);
-			EXPECT_EQ(Slot->StageFlags, Binding.StageFlags);
-		}
 	}
 
     TEST_F(FShaderReflectionTests, RegisteredGraphicsIsolatesIndependentStageAllocations)
@@ -903,9 +879,6 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
         EXPECT_EQ(V.ResourceBindings[0].BindingIndex, F.ResourceBindings[0].BindingIndex);
         EXPECT_EQ(V.ResourceBindings[0].SetIndex, 0u);
         EXPECT_EQ(F.ResourceBindings[0].SetIndex, 1u);
-        const std::array Reflections{V, F};
-        FPipelineLayoutDesc Layout;
-        EXPECT_TRUE(BuildPipelineLayoutFromReflection(Reflections, Layout));
     }
 
 	TEST_F(FShaderReflectionTests, ContactVisibilityUsesCompilerAllocationsAcrossStagesAndCookReplay)
@@ -995,17 +968,10 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
         for (size_t Index = 0; Index < 3; ++Index)
             EXPECT_EQ(Runtime.CompiledShaders[Index].Reflection.ResourceBindings, Relocated.CompiledShaders[Index].Reflection.ResourceBindings);
         for (const auto& Product : Runtime.CompiledShaders) {
-            FPipelineLayoutDesc Layout;
-            ASSERT_TRUE(BuildPipelineLayoutFromReflection(std::span(&Product.Reflection, 1), Layout));
             const auto Native = ShaderFormat::BuildMetalBindingMap(Product.Frequency,
-                ShaderFormat::BuildLogicalBindings(Product.Reflection), false);
+                Product.Reflection.ResourceBindings);
             ASSERT_TRUE(Native);
             for (const auto& Resource : Product.Reflection.ResourceBindings) {
-                ASSERT_LT(Resource.SetIndex, Layout.BindingLayouts.size());
-                const auto& Set = Layout.BindingLayouts[Resource.SetIndex].BindingLayouts;
-                const auto Logical = std::ranges::find(Set, Resource.BindingIndex, &FBindingLayoutItem::Slot);
-                ASSERT_NE(Logical, Set.end());
-                EXPECT_EQ(Logical->Type, Resource.Type);
                 const auto Mapped = std::ranges::find_if(Native->Bindings, [&](const auto& B) {
                     return B.SetIndex == Resource.SetIndex && B.BindingIndex == Resource.BindingIndex;
                 });

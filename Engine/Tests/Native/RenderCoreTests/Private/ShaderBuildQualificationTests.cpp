@@ -65,7 +65,7 @@ namespace Durin
 		constexpr std::string_view Source = "#include <metal_stdlib>\nusing namespace metal;\nvertex float4 VertexMain(uint id [[vertex_id]]) { return float4(float(id), 0, 0, 1); }\n";
 		Shader.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Source)));
 		Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);
-		const auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, {}, false);
+		const auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, {});
 		ASSERT_TRUE(Map);
 		const auto Metadata = ShaderFormat::EncodeMetalMetadata(Shader.Frequency, *Map);
 		ASSERT_TRUE(Metadata);

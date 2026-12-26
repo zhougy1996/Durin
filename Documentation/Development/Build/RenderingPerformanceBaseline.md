@@ -35,7 +35,7 @@ Run the following measurement targets separately from those checks.
 | --- | --- | --- |
 | `RDGQualificationTests` | Backend-free synthetic and production-shaped graph compilation; diagnostic on every host | declaration/compile median and p95, dependency and transition counts, per-name culling decisions |
 | `VulkanAsyncComputeQualificationTests` | Headless Vulkan RDG fork and join with identical raster and compute readers | Device frame span, reader windows, intersection and uncovered time, graph transitions and batches |
-| `VulkanCreationQualificationTests` | Real Vulkan cold/hot/concurrent creation and checked binding submission | shader/PSO/resource creation time, instrumentation overhead, allocation and request pressure; binding producer and queue/replay CPU samples |
+| `VulkanCreationQualificationTests` | Vulkan resource batches and checked binding submission | shader and resource creation time, instrumentation overhead, allocation pressure; binding producer and queue/replay CPU samples |
 | `MaterialCreationQualificationTests` | Fixed production material frames | producer/render/GPU completion spans, synchronous operations, queue and native creation counts |
 | `MaterialQualificationTests` | Backend-free material publication/resolve and compiler/editor workloads | parameter-scale proxy publication/resolve median/p95, cached resolve cost, compiler/layout costs |
 | `StaticMeshRenderPreparationQualificationTests` | Disjoint and mixed static and dynamic views | visible primitives, command hits, misses and dynamic builds. The retired geometry preparation container has no timing or capacity metric |
@@ -337,22 +337,9 @@ replace those measurements.
 ### Vulkan creation and binding
 
 `VulkanCreationQualificationTests` shares one threaded headless device
-across the suite. Each synchronous and asynchronous PSO scenario runs 30
-rounds for graphics and 30 for compute. Unused descriptor slots give
-each round fresh layout keys on the same device. Shader bytes stay fixed.
-Cold creation measures an engine cache miss. Driver caches remain
-uncontrolled. Warm-up, frame boundaries and cache trimming stay outside
-the timed request interval.
-
-| Scenario | Requests | Expected native creations per round |
-| --- | ---: | ---: |
-| cold | 1 | 1 |
-| hot | 100 after one warm-up | 0 |
-| duplicate16 | 16 concurrent, same key | 1 |
-| distinct16 | 16 concurrent, different keys | 16 |
-| batch64 | 64 sequential, different keys | 64 |
-
-Warm and duplicate requests must return the same object. Resource batches
+across the suite. The binding workload uses layouts derived from its compiled
+shaders. The former synthetic PSO rounds added unused bindings to vary cache
+keys and have been retired. Resource batches
 reuse the device and release each batch before the next round. Queue peaks
 and cache metadata reflect the shared lifetime. Compare measurements only
 with the same selection and order of cases. Earlier per-device rounds used
@@ -371,7 +358,10 @@ The compute loop orders consecutive writes to the same image with a
 [UAV barrier](../../Runtime/Rendering/RHI/RHIResourceTransitions.md#uav-write-decay),
 including across frames. The barrier is outside the per-command producer
 timers and contributes to combined and replay time. Compare compute timings
-only with runs using the same barriers.
+only with runs using the same barriers and pixel addressing. Each dispatch
+selects its output pixel through an aligned offset in a prebuilt uniform
+buffer. The producer submission interval includes this binding update.
+Collect a new baseline when comparing results from earlier fixtures.
 
 For each scenario, six runs provide three reference A/A pairs, with 30 warm-up
 and 120 measured samples per run. `BindingTiming/samples.csv` records producer

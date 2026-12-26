@@ -950,7 +950,7 @@ Invalid inputs and native uniform allocation failures are terminal. See
 
 Graphics-pipeline initialization owns complete portable rasterizer,
 multisample, depth/stencil, per-active-attachment blend/write-mask, structural
-vertex-input, topology, shader, reflected-layout, and render-target state.
+vertex-input, topology, shader, and render-target state.
 `BuildGraphicsPipelineStateKey` validates and canonicalizes every field before
 required-success backend creation, so normal return yields a compatible complete
 PSO. Non-indexed and indexed command records carry exact instance,

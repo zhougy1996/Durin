@@ -37,7 +37,6 @@ namespace Durin::RendererPrivate
 	{
 		FComputePipelineStateInitializer Init;
 		Init.ComputeShader = Shader.GetRHIShader(bRequired);
-		if (Init.ComputeShader) Init.PipelineLayout = Shader.GetPipelineLayout();
 		return Init;
 	}
 

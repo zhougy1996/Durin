@@ -415,16 +415,10 @@ namespace Durin::VulkanRHI
 		return Layout.GetDescriptorSetsLayout();
 	}
 
-	auto FVulkanGraphicsPipelineState::PushConstants(FVulkanCommandListContext& InContext, EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* pValues) const -> void
-	{
-		FVulkanCommandBuffer* CmdBuffer = InContext.GetCommandBuffer();
-		CmdBuffer->GetHandle().pushConstants(GetPipelineLayout(), ToVulkan_ShaderStageFlags(StageFlags), Offset, Size, pValues);
-	}
-
 	FVulkanComputePipelineState::FVulkanComputePipelineState(
 		FVulkanDevice& InDevice,
-		FComputePipelineStateKey InKey, const FVulkanLayout& InLayout, vk::Pipeline InPipeline)
-		: Device(InDevice), Layout(InLayout), Pipeline(InPipeline), Key(std::move(InKey))
+		FRHIShader* Shader, FComputePipelineStateKey InKey, const FVulkanLayout& InLayout, vk::Pipeline InPipeline)
+		: FRHIComputePipelineState(Shader), Device(InDevice), Layout(InLayout), Pipeline(InPipeline), Key(std::move(InKey))
 	{
 	}
 
@@ -462,14 +456,6 @@ namespace Durin::VulkanRHI
 		-> const FVulkanDescriptorSetsLayout&
 	{
 		return Layout.GetDescriptorSetsLayout();
-	}
-
-	auto FVulkanComputePipelineState::PushConstants(
-		FVulkanCommandListContext& InContext, EShaderStageFlags StageFlags,
-		uint32 Offset, uint32 Size, const void* Values) const -> void
-	{
-		InContext.GetCommandBuffer()->GetHandle().pushConstants(GetPipelineLayout(),
-			ToVulkan_ShaderStageFlags(StageFlags), Offset, Size, Values);
 	}
 
 	FVulkanPipelineStateCacheManager::FVulkanPipelineStateCacheManager(FVulkanDevice& InDevice)
@@ -534,12 +520,13 @@ namespace Durin::VulkanRHI
 		Access.Get().ComputePipelines.Occupancy = ComputePipelineEntries.size();
 	}
 
-	auto FVulkanPipelineStateCacheManager::FindOrAddLayout(const std::shared_ptr<const FPipelineLayoutDesc>& Key)
+	auto FVulkanPipelineStateCacheManager::FindOrAddLayout(std::initializer_list<const FRHIShader*> Shaders)
 		-> const FVulkanLayout&
 	{
 		// CreationMutex serializes lookup and construction. Publish a valid
 		// layout even if the subsequent PSO compilation fails.
-		const auto [It, Inserted] = LayoutMap.try_emplace(Key, Device, *Key);
+		const auto [It, Inserted] = LayoutMap.try_emplace(FVulkanDescriptorSetsLayoutInfo(Device, Shaders));
+		if (Inserted) It->second.emplace(Device, It->first);
 		auto Access = Device.AccessPipelineCacheStatistics();
 		auto& Stats = Access.Get().StructuralLayouts;
 		if (Inserted)
@@ -549,7 +536,7 @@ namespace Durin::VulkanRHI
 			Stats.Occupancy = LayoutMap.size();
 		}
 		else ++Stats.Hits;
-		return It->second;
+		return *It->second;
 	}
 
 	template<typename TKey, typename TInitializer>
@@ -613,7 +600,16 @@ namespace Durin::VulkanRHI
 		++Stats.Misses;
 		StatsAccess.unlock();
 
-		const auto& Layout = Candidate ? Candidate->Layout : FindOrAddLayout(Key.PipelineLayout);
+		const auto& Layout = [&]() -> const FVulkanLayout& {
+			if (Candidate) return Candidate->Layout;
+			if constexpr (Graphics)
+			{
+				const auto& Shaders = Initializer.BoundShaders;
+				requiref(Shaders.HasCompatibleBindings(), "Incompatible vertex and fragment resources in {}", DebugName);
+				return FindOrAddLayout({Shaders.VertexShader, Shaders.FragmentShader});
+			}
+			else return FindOrAddLayout({Initializer.ComputeShader});
+		}();
 		const FInputs Inputs(Initializer, DebugName);
 		const auto Creation = [&] {
 			if constexpr (Graphics) return CompileGraphicsPipeline(Inputs, Layout.GetPipelineLayout());
@@ -641,18 +637,14 @@ namespace Durin::VulkanRHI
 			if (!Candidate)
 			{
 				Candidate = new FState(Device, Inputs, Key, Layout, GraphicsIndex);
-				const auto& Desc = Candidate->Inputs.Initializer.PipelineLayout;
-				uint64 Bytes = PipelineMetadataBytes(Key) + Candidate->Inputs.DebugName.capacity()
-					+ Desc.BindingLayouts.capacity() * sizeof(FBindingLayout)
-					+ Desc.PushConstantRanges.capacity() * sizeof(FPushConstantRange);
-				for (const auto& Set : Desc.BindingLayouts) Bytes += Set.BindingLayouts.capacity() * sizeof(FBindingLayoutItem);
+				const uint64 Bytes = PipelineMetadataBytes(Key) + Candidate->Inputs.DebugName.capacity();
 				Candidate->MetadataReservation = Device.ReserveNativeMetadata(Bytes);
 			}
 			if (Purpose == EGraphicsPipelinePurpose::Precache) Native.reset();
 		}
 		else
 		{
-			Candidate = new FState(Device, Key, Layout, *Native);
+			Candidate = new FState(Device, Initializer.ComputeShader, Key, Layout, *Native);
 			Native.release();
 			Candidate->MetadataReservation = Device.ReserveNativeMetadata(PipelineMetadataBytes(Key));
 		}

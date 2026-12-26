@@ -104,8 +104,6 @@ namespace Durin
 
 		auto RHIBlockUntilGPUIdle() -> void override
 		{ ADD_FAILURE() << "Unexpected backend operation: RHIBlockUntilGPUIdle"; }
-		auto RHIPushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void override
-		{ ADD_FAILURE() << "Unexpected backend operation: RHIPushConstants"; }
 		auto RHISetShaderParameters(FRHIShader* InShader, const std::span<const FRHIShaderParameterResource>& InResourceParameters) -> void override
 		{ ADD_FAILURE() << "Unexpected backend operation: RHISetShaderParameters"; }
 		auto RHIDraw(const FRHIDrawArguments& Arguments) -> void override

@@ -2,13 +2,13 @@ struct FUniform { uint4 Value; };
 [[vk::binding(0, 0)]] ConstantBuffer<FUniform> Uniform;
 [[vk::binding(1, 0)]] StructuredBuffer<uint4> Values;
 [[vk::binding(2, 0)]] RWTexture2D<float4> Output;
-struct FPush { uint Pixel; };
-[[vk::push_constant]] ConstantBuffer<FPush> Push;
+struct FDispatch { uint Pixel; };
+[[vk::binding(3, 0)]] ConstantBuffer<FDispatch> DispatchParams;
 
 float4 Color() { return float4(Uniform.Value.x, Values[0].y, Values[0].z, 255) / 255.0; }
 
 [numthreads(1, 1, 1)]
-void ComputeMain() { Output[int2(Push.Pixel, 0)] = Color(); }
+void ComputeMain() { Output[int2(DispatchParams.Pixel, 0)] = Color(); }
 
 [shader("vertex")]
 float4 VertexMain(uint index : SV_VertexID) : SV_Position

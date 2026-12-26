@@ -335,7 +335,7 @@ namespace Durin
 	};
 	ENUM_CLASS_FLAGS(EBufferUsageFlags);
 
-	// Identifies the shader stages that can access a binding or push-constant range.
+	// Identifies the shader stages that can access a binding.
 	enum class EShaderStageFlags
 	{
 		None = 0,

@@ -72,10 +72,10 @@ namespace Durin
 				Library[16] = std::byte{88};
 				Shader.Code = FSharedByteBuffer::Take(std::move(Library));
 				Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);
-				auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, ShaderFormat::BuildLogicalBindings(Shader.Reflection), !Shader.Reflection.PushConstantRanges.empty());
+				auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Reflection.ResourceBindings);
 				if (!Map) return FShaderCompilerOutput::Failure("Metal shader binding remap exceeds or conflicts with native slots");
 				Shader.PlatformData = ShaderFormat::EncodeMetalMetadata(Shader.Frequency,
-					{std::move(Map->Bindings), Map->PushConstantBufferSlot, Map->Identity}).value();
+					{std::move(Map->Bindings), Map->Identity}).value();
 			}
 			return Output;
 		}

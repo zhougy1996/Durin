@@ -8,7 +8,6 @@
 
 #include "RenderCoreAPI.h"
 #include "RHIResources.h"
-#include "RHIPipelineLayout.h"
 #include "RHIShaderParameters.h"
 #include "RDG/RDGParameterTraits.h"
 
@@ -137,15 +136,13 @@ namespace Durin
 	{
 	public:
 		using CompiledShaderInitializerType = FShaderCompiledShaderInitializerType;
-		RENDERCORE_API explicit FShader(CompiledShaderInitializerType&& Initializer,
-			std::span<const FShaderParameterBinding> ElementBindings = {});
+		RENDERCORE_API explicit FShader(CompiledShaderInitializerType&& Initializer);
 		virtual ~FShader() = default;
 
 		auto GetType() const -> const FShaderType* { return Type; }
 		auto GetShaderMap() const -> FShaderMapBase* { return ShaderMap; }
 		auto GetResourceIndex() const -> uint32 { return ResourceIndex; }
 		auto GetReflection() const -> const FShaderReflectionData& { return *Reflection; }
-		auto GetBindingLayout() const -> const FRHIShaderBindingLayout& { return BindingLayout; }
 		auto GetBindings() const -> const FShaderParameterBindings& { return Bindings; }
 		auto GetParameterBindings() const -> std::span<const FShaderParameterBinding> { return Bindings.GetResources(); }
 
@@ -157,7 +154,6 @@ namespace Durin
 		FShaderMapBase* ShaderMap;
 		FShaderParameterBindings Bindings;
 		std::shared_ptr<const FShaderReflectionData> Reflection;
-		FRHIShaderBindingLayout BindingLayout;
 		uint32 ResourceIndex;
 	};
 
@@ -229,12 +225,6 @@ namespace Durin
 
 	template<>
 	struct TShaderParameterCppType<ERHIBindingType::UniformBuffer>
-	{
-		using Type = FRHIUniformBufferRange;
-	};
-
-	template<>
-	struct TShaderParameterCppType<ERHIBindingType::UniformBufferDynamic>
 	{
 		using Type = FRHIUniformBufferRange;
 	};
@@ -394,11 +384,11 @@ namespace Durin
 			); \
 		}
 
-	#define MATERIAL_PARAMETER(Owner, MemberName, SlangType, Reflected, Runtime, Optional, Usage) \
-		typename TShaderParameterCppType<ERHIBindingType::Runtime>::Type MemberName{}; \
+	#define MATERIAL_PARAMETER(Owner, MemberName, SlangType, BindingType, Optional, Usage) \
+		typename TShaderParameterCppType<ERHIBindingType::BindingType>::Type MemberName{}; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
-			auto Member = MakeShaderParameterMemberMetadata<ERHIBindingType::Runtime, decltype(FParameters::MemberName), Optional>( \
+			auto Member = MakeShaderParameterMemberMetadata<ERHIBindingType::BindingType, decltype(FParameters::MemberName), Optional>( \
 				#MemberName, static_cast<uint32>(offsetof(FParameters, MemberName))); \
 			Member.ShaderType = #SlangType; Member.OwnerName = #Owner; \
 			Member.Scope = EShaderParameterBindingScope::Usage; return Member; \
@@ -490,29 +480,6 @@ namespace Durin
 
 	#define SHADER_PARAMETER_UNIFORM_BUFFER_ARRAY(MemberName, ArrayCount) \
 		PRIVATE_SHADER_PARAMETER_ARRAY(FRHIUniformBufferRange, MemberName, ArrayCount, ERHIBindingType::UniformBuffer, false)
-
-	#define SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(MemberName) \
-		FRHIUniformBufferRange MemberName; \
-		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
-		{ \
-			return MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBufferDynamic, decltype(FParameters::MemberName)>( \
-				#MemberName, \
-				static_cast<uint32>(offsetof(FParameters, MemberName)) \
-			); \
-		}
-
-	#define SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC_OPTIONAL(MemberName) \
-		FRHIUniformBufferRange MemberName; \
-		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
-		{ \
-			return MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBufferDynamic, decltype(FParameters::MemberName), true>( \
-				#MemberName, \
-				static_cast<uint32>(offsetof(FParameters, MemberName)) \
-			); \
-		}
-
-	#define SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC_ARRAY(MemberName, ArrayCount) \
-		PRIVATE_SHADER_PARAMETER_ARRAY(FRHIUniformBufferRange, MemberName, ArrayCount, ERHIBindingType::UniformBufferDynamic, false)
 
 	#define SHADER_PARAMETER_BUFFER_SRV(MemberName) \
 		PRIVATE_SHADER_PARAMETER(FRHIShaderResourceView*, MemberName, ERHIBindingType::BufferSRV, false)
@@ -631,9 +598,6 @@ namespace Durin
 
 	RENDERCORE_API auto MakeShaderCreateDesc(const FShaderCode& CompiledShader) -> FRHIShaderCreateDesc;
 	RENDERCORE_API auto MakeShaderCreateDesc(std::shared_ptr<const FShaderCode> Code) -> FRHIShaderCreateDesc;
-	RENDERCORE_API auto BuildPipelineLayoutFromShaders(
-		std::span<const FShaderCode> CompiledShaders,
-		FPipelineLayoutDesc& OutPipelineLayout) -> FShaderOperationResult;
 	// Reports cache occupancy for compiled shader-map resource code.
 	struct FShaderMapResourceCacheStats
 	{
@@ -732,7 +696,6 @@ namespace Durin
 		auto GetResource() const -> FShaderMapResource* { return Resource.get(); }
 		auto GetResourceRef() const -> std::shared_ptr<const FShaderMapResource> { return Resource; }
 		auto GetCode() const -> const FShaderMapResourceCode* { return Resource ? &Resource->GetCode() : nullptr; }
-		auto GetMergedPipelineLayout() const -> const FPipelineLayoutDesc& { return MergedPipelineLayout; }
 		auto GetCacheKey() const -> FXxHash128 { return CacheKey; }
 
 		RENDERCORE_API auto Initialize(
@@ -760,7 +723,6 @@ namespace Durin
 		std::shared_ptr<FShaderMapResource> Resource;
 		FShaderMapContent Content;
 		std::map<const FVertexFactoryType*, FShaderMapContent> MeshShaderMaps;
-		FPipelineLayoutDesc MergedPipelineLayout;
 		FXxHash128 CacheKey{};
 	};
 

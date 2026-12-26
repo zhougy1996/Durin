@@ -47,7 +47,7 @@ namespace Durin
 			BEGIN_SHADER_PARAMETERS(FTexturePreviewFragmentShader)
 				SHADER_PARAMETER_TEXTURE(PreviewTexture);
 				SHADER_PARAMETER_SAMPLER(PreviewSampler);
-				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(PreviewSettings);
+				SHADER_PARAMETER_UNIFORM_BUFFER(PreviewSettings);
 			END_SHADER_PARAMETERS();
 
 			DURIN_DECLARE_GLOBAL_SHADER(
@@ -73,7 +73,7 @@ namespace Durin
 			BEGIN_SHADER_PARAMETERS(FCubePreviewFragmentShader)
 				SHADER_PARAMETER_TEXTURE(PreviewCube);
 				SHADER_PARAMETER_SAMPLER(PreviewSampler);
-				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(CubeView);
+				SHADER_PARAMETER_UNIFORM_BUFFER(CubeView);
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCubePreviewFragmentShader, FGlobalShader, "/Engine/TexturePreview",
 				EShaderFrequency::Fragment, "CubeFragmentMain");
@@ -93,7 +93,7 @@ namespace Durin
 				SHADER_PARAMETER_TEXTURE(SceneColor);
 				SHADER_PARAMETER_TEXTURE(Bloom);
 				SHADER_PARAMETER_SAMPLER(SceneColorSampler);
-				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(View);
+				SHADER_PARAMETER_UNIFORM_BUFFER(View);
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCubePreviewDisplayShader, FGlobalShader, "/Engine/PostProcess",
 				EShaderFrequency::Fragment, "FXAAFragmentMain");
@@ -246,8 +246,6 @@ namespace Durin
 			PipelineInitializer.VertexDeclaration =
 				Candidate.VertexDeclaration;
 			PipelineInitializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-			PipelineInitializer.PipelineLayout =
-				Candidate.ShaderMap->GetMergedPipelineLayout();
 			Candidate.PipelineInitializer = PipelineInitializer;
 			if (!State.LastError.empty()) DURIN_INFO("Recovered Texture Editor preview resources.");
 			State.LastError.clear();

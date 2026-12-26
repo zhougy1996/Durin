@@ -145,7 +145,7 @@ namespace Durin
 				RDG_SHADER_STORAGE_BUFFER(InstanceSceneData, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(CullingViews, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(BatchBuffer, ERDGUse::Read)
-				RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Dispatch)
+				RDG_SHADER_UNIFORM_BUFFER(Dispatch)
 			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FInstanceCullingComputeShader, FGlobalShader, "/Engine/InstanceCulling",
 				EShaderFrequency::Compute, "CullMain");
@@ -158,7 +158,7 @@ namespace Durin
 				RDG_SHADER_STORAGE_BUFFER(ItemBuffer, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(VisibleInstances, ERDGUse::Write)
 				RDG_SHADER_STORAGE_BUFFER(BatchBuffer, ERDGUse::Read)
-				RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Dispatch)
+				RDG_SHADER_UNIFORM_BUFFER(Dispatch)
 			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FUnCulledInstanceShader, FGlobalShader, "/Engine/InstanceCullingUnCulled",
 				EShaderFrequency::Compute, "UnCulledMain");

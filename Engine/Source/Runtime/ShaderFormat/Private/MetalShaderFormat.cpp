@@ -5,11 +5,11 @@
 namespace Durin
 {
 	auto ComputeMetalBindingRemapIdentity(EShaderFrequency Frequency,
-		std::span<const FMetalShaderBinding> Bindings, uint32 PushConstantBufferSlot)
+		std::span<const FMetalShaderBinding> Bindings)
 		-> FXxHash128
 	{
 		FXxHash128Builder Identity;
-		UpdateCanonicalHashString(Identity, "Durin.Metal.BindingRemap.v1");
+		UpdateCanonicalHashString(Identity, "Durin.Metal.BindingRemap.v2");
 		UpdateCanonicalHash(Identity, uint32(Frequency));
 		UpdateCanonicalHash(Identity, uint64(Bindings.size()));
 		for (const auto& Binding : Bindings)
@@ -20,12 +20,11 @@ namespace Durin
 			UpdateCanonicalHash(Identity, Binding.Slot);
 			UpdateCanonicalHash(Identity, Binding.Count);
 		}
-		UpdateCanonicalHash(Identity, PushConstantBufferSlot);
 		return Identity.Finalize();
 	}
 
 	auto ValidateMetalBindingRemap(EShaderFrequency Frequency,
-		std::span<const FMetalShaderBinding> Bindings, uint32 PushConstantBufferSlot,
+		std::span<const FMetalShaderBinding> Bindings,
 		FXxHash128 Identity) -> bool
 	{
 		if (Frequency != EShaderFrequency::Vertex
@@ -51,7 +50,6 @@ namespace Durin
 			switch (Binding.Type)
 			{
 			case ERHIBindingType::UniformBuffer:
-			case ERHIBindingType::UniformBufferDynamic:
 			case ERHIBindingType::BufferSRV:
 			case ERHIBindingType::BufferUAV:
 				Next = &NextBuffer; Limit = ShaderFormat::MaximumMetalBuffers; break;
@@ -67,11 +65,8 @@ namespace Durin
 				return false;
 			*Next += Binding.Count;
 		}
-		if (PushConstantBufferSlot != UINT32_MAX
-			&& (PushConstantBufferSlot != NextBuffer || NextBuffer >= ShaderFormat::MaximumMetalBuffers))
-			return false;
 		return Identity == ComputeMetalBindingRemapIdentity(
-			Frequency, Bindings, PushConstantBufferSlot);
+			Frequency, Bindings);
 	}
 
 }
@@ -112,7 +107,7 @@ namespace Durin::ShaderFormat
 
 
 	auto BuildMetalBindingMap(EShaderFrequency Frequency,
-		std::span<const FLogicalBinding> Bindings, bool bHasPushConstants)
+		std::span<const FShaderResourceBinding> Bindings)
 		-> std::optional<FMetalBindingMap>
 	{
 		++GetMetalFormatWorkCounters().MapBuilds;
@@ -120,11 +115,11 @@ namespace Durin::ShaderFormat
 			&& Frequency != EShaderFrequency::Fragment
 			&& Frequency != EShaderFrequency::Compute)
 			return std::nullopt;
-		std::vector<FLogicalBinding> Reflected(Bindings.begin(), Bindings.end());
-		std::ranges::sort(Reflected, [](const auto& Left, const auto& Right)
-		{
-			return std::tie(Left.SetIndex, Left.Declaration.Slot, Left.Declaration.Type)
-				< std::tie(Right.SetIndex, Right.Declaration.Slot, Right.Declaration.Type);
+		std::vector<const FShaderResourceBinding*> Reflected;
+		Reflected.reserve(Bindings.size());
+		for (const auto& Binding : Bindings) Reflected.push_back(&Binding);
+		std::ranges::sort(Reflected, {}, [](const auto* Binding) {
+			return std::pair{Binding->SetIndex, Binding->BindingIndex};
 		});
 		FMetalBindingMap Result;
 		Result.Bindings.reserve(Reflected.size());
@@ -132,24 +127,24 @@ namespace Durin::ShaderFormat
 			? FirstMetalVertexResourceBuffer : 0;
 		uint32 NextTexture = 0;
 		uint32 NextSampler = 0;
-		for (const auto& Binding : Reflected)
+		for (const auto* Source : Reflected)
 		{
-			if (Binding.Declaration.ArraySize == 0 || Binding.SetIndex > 65535
-				|| Binding.Declaration.Slot > 65535)
+			const auto& Binding = *Source;
+			if (Binding.ArraySize == 0 || Binding.SetIndex > 65535
+				|| Binding.BindingIndex > 65535)
 				return std::nullopt;
 			if (!Result.Bindings.empty())
 			{
 				const auto& Previous = Result.Bindings.back();
 				if (Previous.SetIndex == Binding.SetIndex
-					&& Previous.BindingIndex == Binding.Declaration.Slot)
+					&& Previous.BindingIndex == Binding.BindingIndex)
 					return std::nullopt;
 			}
 			uint32* Next = nullptr;
 			uint32 Limit = 0;
-			switch (Binding.Declaration.Type)
+			switch (Binding.Type)
 			{
 			case ERHIBindingType::UniformBuffer:
-			case ERHIBindingType::UniformBufferDynamic:
 			case ERHIBindingType::BufferSRV:
 			case ERHIBindingType::BufferUAV:
 				Next = &NextBuffer; Limit = MaximumMetalBuffers; break;
@@ -161,22 +156,15 @@ namespace Durin::ShaderFormat
 			default:
 				return std::nullopt;
 			}
-			if (*Next > Limit || Binding.Declaration.ArraySize > Limit - *Next)
+			if (*Next > Limit || Binding.ArraySize > Limit - *Next)
 				return std::nullopt;
-			Result.Bindings.push_back({Binding.SetIndex, Binding.Declaration.Slot,
-				Binding.Declaration.Type == ERHIBindingType::UniformBufferDynamic
-					? ERHIBindingType::UniformBuffer : Binding.Declaration.Type,
-				*Next, Binding.Declaration.ArraySize});
-			*Next += Binding.Declaration.ArraySize;
-		}
-		if (bHasPushConstants)
-		{
-			if (NextBuffer >= MaximumMetalBuffers)
-				return std::nullopt;
-			Result.PushConstantBufferSlot = NextBuffer;
+			Result.Bindings.push_back({Binding.SetIndex, Binding.BindingIndex,
+				Binding.Type,
+				*Next, Binding.ArraySize});
+			*Next += Binding.ArraySize;
 		}
 		Result.Identity = ComputeMetalBindingRemapIdentity(Frequency,
-			Result.Bindings, Result.PushConstantBufferSlot);
+			Result.Bindings);
 		return Result;
 	}
 }

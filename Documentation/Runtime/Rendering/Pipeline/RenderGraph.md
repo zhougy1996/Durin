@@ -87,7 +87,7 @@ of resource fields so a constant-only buffer can supply a static slot without
 adding a resource transition. RDG prepares the declared views before building
 the resource table. Shader-visible SRVs and samplers consume table indices in
 declaration order. An opaque sampler pointer contributes a resource reference
-without a graph transition. A single opaque member marked as a dynamic uniform
+without a graph transition. A single opaque member marked as a uniform buffer
 binding supplies the constant bytes. Unbound opaque fields remain CPU-only.
 
 Compiled passes and the final epilogue own `FRDGBarrierBatch` records.

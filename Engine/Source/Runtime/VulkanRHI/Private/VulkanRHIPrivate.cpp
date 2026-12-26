@@ -202,7 +202,6 @@ namespace Durin::VulkanRHI
 		switch (InType)
 		{
 		case ERHIBindingType::UniformBuffer: return vk::DescriptorType::eUniformBuffer;
-		case ERHIBindingType::UniformBufferDynamic: return vk::DescriptorType::eUniformBufferDynamic;
 		case ERHIBindingType::Texture: return vk::DescriptorType::eSampledImage;
 		case ERHIBindingType::Sampler: return vk::DescriptorType::eSampler;
 		case ERHIBindingType::TexelBufferSRV: return vk::DescriptorType::eUniformTexelBuffer;

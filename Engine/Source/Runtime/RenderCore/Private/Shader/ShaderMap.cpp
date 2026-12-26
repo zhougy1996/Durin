@@ -203,14 +203,7 @@ namespace Durin
 		std::vector<FShaderMapEntry> Entries;
 		Entries.reserve(ShaderTypes.size());
 		for (auto* Type : ShaderTypes) Entries.push_back({{Type}, static_cast<uint32>(Entries.size())});
-		auto Result = InitializeContent(Entries, Output, CompileOptions, bAllowMixedSources);
-		if (!Result) return Result;
-		std::vector<FShaderReflectionData> Stages;
-		Stages.reserve(ShaderTypes.size());
-		for (auto* Type : ShaderTypes) Stages.push_back(GetShader(Type)->GetBindingLayout().GetReflection());
-		Result = BuildPipelineLayoutFromReflection(Stages, MergedPipelineLayout);
-		if (!Result) Reset();
-		return Result;
+		return InitializeContent(Entries, Output, CompileOptions, bAllowMixedSources);
 	}
 
 	auto FShaderMapBase::InitializeContent(std::span<const FShaderMapEntry> Entries,
@@ -292,7 +285,6 @@ namespace Durin
 	{
 		Content.Shaders.clear();
 		MeshShaderMaps.clear();
-		MergedPipelineLayout = {};
 		CacheKey = {};
 		Resource.reset();
 	}

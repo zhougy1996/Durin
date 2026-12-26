@@ -1,3 +1,4 @@
+#include "Shader/Shader.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeRenderingEnvironment.h"
@@ -74,7 +75,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 	FShaderMapBase VertexMap;
 	const std::array<const FShaderType*,1> VertexTypes{&FMaterialSceneInputVertexShader::StaticType()};
 	ASSERT_TRUE(InitializeShaderMapFromTypesSync(VertexMap, VertexTypes, FShaderCompileOptions(VulkanShaderTarget)));
-	const auto VertexCode = VertexMap.GetCode()->GetCompiledShader(VertexMap.GetShader(VertexTypes[0])->GetResourceIndex());
+	const auto& VertexCode = VertexMap.GetCode()->GetCompiledShader(VertexMap.GetShader(VertexTypes[0])->GetResourceIndex());
 	constexpr uint32 Raw = 6, Linear = 7;
 	using IdType = EMaterialSceneTextureId;
 	constexpr std::array Channels{IdType::BaseColor, IdType::MaterialAO, IdType::Metallic, IdType::Specular,
@@ -213,14 +214,13 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			if (Depth) EXPECT_EQ(Parameters->Scene.SceneDepth->Texture, DepthHandle);
 			const auto OutputHandle = Parameters->RenderTargets[0].Texture;
 			const FShaderCode& PixelCode = Program.CompiledShaders[0];
-			const auto MakeShader = [&](const FShaderCode& Code) { auto Desc=FRHIShaderCreateDesc::Create("SceneInputShader",Code.Frequency,Code.Code,Code.CodeHash); Desc.SetEntryPoint(Code.BinaryEntryPoint.c_str()); return GDynamicRHI->RHICreateShader(Desc); };
+			const auto MakeShader = [](const FShaderCode& Code) { return GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Code)); };
 			const auto Vertex=MakeShader(VertexCode), Fragment=MakeShader(PixelCode); ASSERT_TRUE(Vertex); ASSERT_TRUE(Fragment);
 			FGraphicsPipelineStateInitializer Init; Init.BoundShaders={Vertex,Fragment};
 			Init.VertexDeclaration=Geometry.GetVertexDeclaration_RenderThread();
 			Init.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 			Init.RenderTargetLayout.NumColorRenderTargets=1;
 			Init.RenderTargetLayout.ColorAttachments[0].RenderTarget=MakeRDGAttachmentLayout(EPixelFormat::RGBA16_FLOAT,ERHIAccess::ColorAttachmentReadWrite,ERHIRenderTargetLoadAction::DontCare);
-			const std::array Codes{VertexCode,PixelCode}; ASSERT_TRUE(BuildPipelineLayoutFromShaders(Codes,Init.PipelineLayout));
 			const auto Pipeline=GDynamicRHI->RHICreateGraphicsPipelineState("MaterialSceneInput",Init); ASSERT_TRUE(Pipeline);
 			const auto& Accepted = Entry.Bindings;
 			FTextureRHIRef Independent, FloatOutput, Passthrough;
@@ -251,7 +251,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				const auto Binding = std::ranges::find(Accepted, std::string("MaterialView"), &FMaterialShaderBinding::Name);
 				ASSERT_NE(Binding, Accepted.end());
 				Prepared->Bindings.push_back({.Resource=Buffer.Buffer,.SetIndex=Binding->SetIndex,.BindingIndex=Binding->BindingIndex,
-					.Type=Binding->RuntimeType,.Offset=Buffer.Offset,.Size=Buffer.Size});
+					.Type=Binding->Type,.Offset=Buffer.Offset,.Size=Buffer.Size});
 				Prepared->Resources.emplace_back(Buffer.Buffer);
 				View.ViewRect = {2,1,4,4};
 				EXPECT_FALSE(AddPostProcessMaterialPass(Graph, Commands, Geometry, View, Request, {}));
@@ -293,7 +293,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				ResolveMaterialSceneTextureViews(*SceneBindings, P.Scene, Bindings);
 				const auto ViewBinding = std::ranges::find(Accepted, std::string("MaterialView"), &FMaterialShaderBinding::Name);
 				if (ViewBinding != Accepted.end())
-					Bindings.push_back({.Resource=ViewBuffer.Buffer,.SetIndex=ViewBinding->SetIndex,.BindingIndex=ViewBinding->BindingIndex,.Type=ViewBinding->RuntimeType,.Offset=ViewBuffer.Offset,.Size=ViewBuffer.Size});
+					Bindings.push_back({.Resource=ViewBuffer.Buffer,.SetIndex=ViewBinding->SetIndex,.BindingIndex=ViewBinding->BindingIndex,.Type=ViewBinding->Type,.Offset=ViewBuffer.Offset,.Size=ViewBuffer.Size});
 				Cmd.SetGraphicsPipelineState(*Pipeline); Cmd.SetViewport(0,0,0,4,4,1); Cmd.SetScissor(0,0,4,4); Cmd.SetShaderParameters(Fragment,Bindings); Cmd.BindVertexBuffer(0,Geometry.GetVertexBuffer_RenderThread(),0); Cmd.BindIndexBuffer(Geometry.GetIndexBuffer_RenderThread(),0); Cmd.DrawIndexed(3,0,0);
 			}); Graph.MarkPassRoot(Pass,"pixel-proof");
 			FTextureRHIRef Output; Graph.QueueTextureExtraction(OutputHandle,&Output,ERHIAccess::TransferRead);

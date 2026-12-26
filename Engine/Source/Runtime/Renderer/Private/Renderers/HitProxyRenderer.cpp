@@ -43,7 +43,7 @@ namespace Durin
 			Entry.ConstantBufferSize = sizeof(FHitProxyUniform);
 			Entry.ConstantMembers = {{"Id", offsetof(FHitProxyUniform, Id), sizeof(FHitProxyUniform::Id)},
 				{"ViewOrigin", offsetof(FHitProxyUniform, ViewOrigin), sizeof(FHitProxyUniform::ViewOrigin)}};
-			return Entry.RuntimeType == ERHIBindingType::UniformBufferDynamic && Entry.ArraySize == 1;
+			return Entry.Type == ERHIBindingType::UniformBuffer && Entry.ArraySize == 1;
 		}
 
 		class FHitProxyFragmentShader final : public FMeshMaterialShader
@@ -54,7 +54,7 @@ namespace Durin
 				.GetRequiredProperties = MaterialShaderInputs::OpacityMask, .GeometryUsage = 255, .PassUsage = 8, .bEditorOnly = true}; }
 
 			BEGIN_SHADER_PARAMETERS(FHitProxyFragmentShader)
-				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
+				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, true, Draw);
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 #include "Material/HitProxyParameters.inl"
@@ -74,7 +74,7 @@ namespace Durin
 		{
 		public:
 			BEGIN_SHADER_PARAMETERS(FHitProxyOverlayFragmentShader)
-				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Id);
+				SHADER_PARAMETER_UNIFORM_BUFFER(Id);
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FHitProxyOverlayFragmentShader, FGlobalShader,
 				"/Engine/HitProxyOverlay", EShaderFrequency::Fragment, "FragmentMain");
@@ -220,7 +220,6 @@ namespace Durin
 					.bEnableTest = !Foreground,
 					.bEnableWrite = !Foreground,
 					.CompareOp = ERHIDepthCompareOp::DepthNearOrEqual});
-				Pipeline.PipelineLayout = OverlayFragment.GetPipelineLayout();
 				OverlayPipelines[Foreground] = Pipeline;
 
 			}

@@ -163,12 +163,11 @@ namespace Durin
 		return GetShaderTypeRegistry().GetTypeList();
 	}
 
-	FShader::FShader(CompiledShaderInitializerType&& Initializer, std::span<const FShaderParameterBinding> ElementBindings)
+	FShader::FShader(CompiledShaderInitializerType&& Initializer)
 		: Type(Initializer.Type)
 		, ShaderMap(Initializer.ShaderMap)
 		, Bindings(std::move(Initializer.Bindings))
 		, Reflection(std::move(Initializer.Reflection))
-		, BindingLayout(Reflection, Bindings.GetResources(), ElementBindings)
 		, ResourceIndex(Initializer.ResourceIndex)
 	{
 	}

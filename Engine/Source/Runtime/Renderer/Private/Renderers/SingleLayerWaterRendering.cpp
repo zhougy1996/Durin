@@ -45,8 +45,8 @@ namespace Durin
 			RDG_SHADER_TEXTURE_SRV(WaterReflectionEnvironment, "TextureCube")
 			RDG_SHADER_TEXTURE_SRV(WaterReflectionBrdfLut, "Texture2D")
 			RDG_SHADER_SAMPLER(WaterReflectionSampler)
-			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(WaterReflectionView)
-			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(WaterReflectionLighting)
+			RDG_SHADER_UNIFORM_BUFFER(WaterReflectionView)
+			RDG_SHADER_UNIFORM_BUFFER(WaterReflectionLighting)
 			RENDER_TARGET_BINDING_SLOTS()
 		END_RDG_SHADER_PARAMETER_STRUCT()
 		DURIN_DECLARE_GLOBAL_SHADER(FWaterReflectionFragmentShader, FGlobalShader, "/Engine/PostProcess",
@@ -82,7 +82,7 @@ namespace Durin
 				ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::DontCare);
 			Out.VertexDeclaration = Geometry.GetVertexDeclaration_RenderThread();
 			Out.Pipeline = CreateScreenPassPipeline(Vertex, Fragment, Out.VertexDeclaration,
-				Out.FragmentShader.GetPipelineLayout(), Targets);
+				Targets);
 			return true;
 		}
 
@@ -97,7 +97,7 @@ namespace Durin
 			if (!Vertex || !Fragment) return {};
 			Out.VertexDeclaration = Geometry.GetVertexDeclaration_RenderThread();
 			Out.Pipeline = CreateScreenPassPipeline(Vertex, Fragment, Out.VertexDeclaration,
-				Out.FragmentShader.GetPipelineLayout(), RenderTargetLayouts::MakeGraphHybridDeferredOutput());
+				RenderTargetLayouts::MakeGraphHybridDeferredOutput());
 			Out.Pipeline.BlendState = RHICreateBlendState({FRHIColorBlendState{
 				.bEnable = true, .SrcColorFactor = ERHIBlendFactor::One, .DstColorFactor = ERHIBlendFactor::One,
 				.ColorWriteMask = ERHIColorWriteMask::Red | ERHIColorWriteMask::Green | ERHIColorWriteMask::Blue}});
@@ -168,7 +168,7 @@ namespace Durin
 			WaterTextureSRV<P, FRDGTextureSRVRef>("WaterBackgroundDepth", offsetof(P, WaterBackgroundDepth)),
 			WaterTextureSRV<P, FRDGTextureSRVRef>("WaterCoverage", offsetof(P, WaterCoverage)),
 			WithRDGShaderBinding(MakeRDGOpaqueMemberMetadata<P, P::FWaterViewUniform>("WaterView", offsetof(P, WaterView)),
-				ERHIBindingType::UniformBufferDynamic)};
+				ERHIBindingType::UniformBuffer)};
 		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FSingleLayerWaterPassUniformParameters",
 			Members, true, ERHIUniformBufferStaticSlot::SingleLayerWater);
 		return &Metadata;

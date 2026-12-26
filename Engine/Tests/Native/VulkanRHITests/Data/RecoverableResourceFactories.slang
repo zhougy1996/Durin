@@ -12,10 +12,14 @@ struct FragmentOutput
 	float4 Color1 : SV_Target1;
 };
 
+[[vk::binding(0, 0)]] Texture2D<float4> Source;
+[[vk::binding(1, 0)]] SamplerState Filters[2];
+
 [shader("fragment")]
 float4 FragmentMain() : SV_Target
 {
-	return float4(0.25, 0.5, 0.75, 1.0);
+	return 0.5 * (Source.SampleLevel(Filters[0], float2(0.25, 0.25), 0.0)
+		+ Source.SampleLevel(Filters[1], float2(0.75, 0.75), 0.0));
 }
 
 [shader("fragment")]

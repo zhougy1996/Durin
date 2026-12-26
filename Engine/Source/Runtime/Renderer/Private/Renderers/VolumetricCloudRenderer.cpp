@@ -43,7 +43,7 @@ namespace Durin
 				SHADER_PARAMETER_GRAPH_TEXTURE(WeatherTexture);
 				SHADER_PARAMETER_GRAPH_TEXTURE(SceneDepth);
 				SHADER_PARAMETER_SAMPLER(DensitySampler);
-				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Params);
+				SHADER_PARAMETER_UNIFORM_BUFFER(Params);
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudFragmentShader, FGlobalShader, "/Engine/VolumetricCloud", EShaderFrequency::Fragment, "CloudFragmentMain");
 		};
@@ -82,7 +82,7 @@ namespace Durin
 				SHADER_PARAMETER_GRAPH_TEXTURE(CurrentCloud);
 				SHADER_PARAMETER_GRAPH_TEXTURE(PreviousCloud);
 				SHADER_PARAMETER_SAMPLER(HistorySampler);
-				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Params);
+				SHADER_PARAMETER_UNIFORM_BUFFER(Params);
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudTemporalFragmentShader, FGlobalShader, "/Engine/VolumetricCloudTemporal", EShaderFrequency::Fragment, "FragmentMain");
 		};
@@ -95,7 +95,7 @@ namespace Durin
 				SHADER_PARAMETER_GRAPH_TEXTURE(CloudTexture);
 				SHADER_PARAMETER_GRAPH_TEXTURE(SceneDepthTexture);
 				SHADER_PARAMETER_GRAPH_TEXTURE(DebugTexture);
-				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Params);
+				SHADER_PARAMETER_UNIFORM_BUFFER(Params);
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudCompositeFragmentShader, FGlobalShader, "/Engine/VolumetricCloudComposite", EShaderFrequency::Fragment, "FragmentMain");
 		};
@@ -237,8 +237,6 @@ namespace Durin
 		Initializer.VertexDeclaration =
 			CandidatePayload.PipelineVertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
 		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-		Initializer.PipelineLayout =
-			CandidatePayload.FragmentShader.GetPipelineLayout();
 		CandidatePayload.PipelineInitializer = Initializer;
 		State->TemporalResources.emplace(std::move(CandidatePayload));
 		return true;
@@ -263,7 +261,6 @@ namespace Durin
 		Initializer.BoundShaders.FragmentShader = FragmentRHI;
 		Initializer.VertexDeclaration = Candidate.PipelineVertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
 		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-		Initializer.PipelineLayout = Candidate.FragmentShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
 		State->CompositeResources.emplace(std::move(Candidate));
 		return true;
@@ -333,7 +330,6 @@ namespace Durin
 			return false;
 		FComputePipelineStateInitializer Initializer;
 		Initializer.ComputeShader = RHIShader;
-		Initializer.PipelineLayout = Candidate.ComputeShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
 		State->ComputeResources.emplace(std::move(Candidate));
 		return true;
@@ -363,7 +359,6 @@ namespace Durin
 		Initializer.VertexDeclaration =
 			Candidate.PipelineVertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
 		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-		Initializer.PipelineLayout = Candidate.FragmentShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
 		State->FragmentResources.emplace(std::move(Candidate));
 		return true;

@@ -49,7 +49,6 @@ namespace Durin::RendererPrivate
 		uint64 InstanceIdByteOffset = 0;
 		uint64 IndirectArgsByteOffset = 0;
 		uint32 NumInstances = 0; // Zero preserves the source count.
-		FByteView VertexPushConstants{};
 		TRDGUniformBufferRef<FInstanceIdShaderParameters> InstanceIdUniform;
 	};
 	// A pass appends one instance input per selected element in submission order.

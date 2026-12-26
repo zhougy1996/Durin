@@ -18,7 +18,6 @@ namespace Durin::VulkanRHI
 
 		auto TearDown() -> void override { RHI.reset(); }
 
-		Testing::FScopedEnvironmentVariable DescriptorValidation{"DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION", "off"};
 		FScopedVulkanValidationTestConfig ValidationConfig;
 		std::optional<Testing::FScopedRHIEnvironment> RHI;
 	};

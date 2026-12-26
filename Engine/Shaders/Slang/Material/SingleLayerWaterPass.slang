@@ -1,7 +1,7 @@
 import Material.SingleLayerWaterLighting;
 
 #if !DURIN_GENERATED_MATERIAL
-#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage)
+#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage)
 #include "SingleLayerWaterParameters.inl"
 #undef MATERIAL_PARAMETER
 #endif
@@ -14,7 +14,7 @@ struct SingleLayerWaterMaterialOutput
     float4 specularF0 : SV_Target2;
 };
 
-#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage) Type Name;
 #include "SingleLayerWaterParameters.inl"
 #undef MATERIAL_PARAMETER
 

@@ -1051,8 +1051,6 @@ namespace Durin
 				Initializer.RenderTargetLayout = Pass.RenderTargetLayout;
 				Initializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 				Initializer.BlendState = Durin::RHICreateBlendState({FRHIColorBlendState::StraightAlpha()});
-				ASSERT_TRUE(BuildPipelineLayoutFromShaders(
-					Compiled.CompiledShaders, Initializer.PipelineLayout));
 				auto Pipeline = GDynamicRHI->RHICreateGraphicsPipelineState(
 					"AuthoredImGui", Initializer);
 				ASSERT_TRUE(Pipeline);

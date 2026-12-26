@@ -45,7 +45,7 @@ namespace Durin
 		};
 		static const std::array Members{
 			WithRDGShaderBinding(MakeRDGOpaqueMemberMetadata<P, FViewLightingUniform>("Lighting", offsetof(P, Lighting)),
-				ERHIBindingType::UniformBufferDynamic),
+				ERHIBindingType::UniformBuffer),
 			MakeMeshShaderBufferReadMetadata<P, FRDGBufferSRVRef>("LocalLights", offsetof(P, LocalLights)),
 			MakeMeshShaderBufferReadMetadata<P, FRDGBufferSRVRef>("SkyIrradianceSH", offsetof(P, SkyIrradianceSH)),
 			Texture("EnvironmentPrefiltered", offsetof(P, EnvironmentPrefiltered)),

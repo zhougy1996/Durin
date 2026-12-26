@@ -103,7 +103,7 @@ namespace Durin::RDGPrivate
 						&& (Member.ReadUniform || Member.ElementSize == Member.NestedParameters->StructSize),
 						"nested metadata invalid: {}.{}", Metadata->StructName, Member.Name);
 					requiref(!Member.bShaderBinding || (Member.ReadUniform && Member.NestedParameters->bResourceUniformBuffer
-						&& Member.ShaderBindingType == ERHIBindingType::UniformBufferDynamic),
+						&& Member.ShaderBindingType == ERHIBindingType::UniformBuffer),
 						"uniform buffer shader binding invalid: {}.{}", Metadata->StructName, Member.Name);
 					ValidateParameterMetadata(Member.NestedParameters,
 						Member.NestedParameters->StructSize,

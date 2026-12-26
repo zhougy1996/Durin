@@ -31,7 +31,7 @@ namespace Durin
 				.GetRequiredProperties = MaterialShaderInputs::LitSurface, .GeometryUsage = 255, .PassUsage = 1}; }
 
 			BEGIN_SHADER_PARAMETERS(FSurfaceFragmentShader)
-				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
+				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, true, Draw);
 #include "Material/SurfaceParameters.inl"
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
@@ -51,7 +51,7 @@ namespace Durin
 				.PassSource = "Material/SingleLayerWaterPass"}; }
 
 			BEGIN_SHADER_PARAMETERS(FSingleLayerWaterFragmentShader)
-				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
+				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, true, Draw);
 #include "Material/SurfaceParameters.inl"
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
@@ -71,7 +71,7 @@ namespace Durin
 				.PassSource = "Material/SingleLayerWaterDepthPass"}; }
 
 			BEGIN_SHADER_PARAMETERS(FSingleLayerWaterDepthFragmentShader)
-				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
+				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, true, Draw);
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
@@ -100,7 +100,7 @@ namespace Durin
 				.GetRequiredProperties = MaterialShaderInputs::OpacityMask, .GeometryUsage = 255, .PassUsage = 4, .BlendModes = 2}; }
 
 			BEGIN_SHADER_PARAMETERS(FSurfaceMaskedShadowFragmentShader)
-				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
+				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, true, Draw);
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();

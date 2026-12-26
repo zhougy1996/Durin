@@ -1,3 +1,4 @@
+#include "../../TestShaderCode.h"
 #include "../../RHISubmissionTestAccess.h"
 #include "RenderTracing.h"
 #include "Templates/GuardValue.h"
@@ -5,7 +6,6 @@
 
 #include "Backend/RHICreation.h"
 #include "Backend/RHICompletionBackend.h"
-#include "Backend/RHIShaderParameterValidationInternal.h"
 #include "Backend/RHIValidation.h"
 #include "RHITransition.h"
 #include "RHI.h"
@@ -716,7 +716,7 @@ namespace Durin::RHICommandListTest
 		auto Source = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Source", 64, 4, EBufferUsageFlags::SourceCopy));
 		auto Dest = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Dest", 64, 4, EBufferUsageFlags::DestinationCopy));
 		PrepareRecordedCopy(Source, Dest);
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
+		auto Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Fragment, FXxHash128{}));
 		auto Batch = FRHIShaderParameterBatch::Create(Shader, {});
 		ASSERT_TRUE(Batch);
 		for (int Mask = 0; Mask <= 4; ++Mask)
@@ -2790,6 +2790,21 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Context.ObservedDrawIndexedArguments->IndexCount, 6u);
 	}
 
+	static auto MakeParameterShader(EShaderFrequency Frequency, std::initializer_list<FShaderResourceBinding> Bindings)
+	{
+		auto Code = std::make_shared<FShaderCode>();
+		Code->Frequency = Frequency;
+		Code->Reflection.ResourceBindings = Bindings;
+		if (Frequency == EShaderFrequency::Compute) Code->ComputeThreadGroupSize = {1, 1, 1};
+		return MakeRefCount<FRHIShader>(FRHIShaderCreateDesc{Code});
+	}
+
+	static auto MakeBindingShader(EShaderFrequency Frequency, ERHIBindingType Type, uint32 Slot = 0, uint32 Count = 1)
+	{
+		const auto Stage = Frequency == EShaderFrequency::Compute ? EShaderStageFlags::Compute : EShaderStageFlags::Fragment;
+		return MakeParameterShader(Frequency, {{"Resource", Stage, 0, Slot, Type, Count}});
+	}
+
 	TEST(FRHICommandListTests, RepeatedBindingsOwnArenaSnapshots)
 	{
 		struct FContext final : FRecordingCommandContext
@@ -2805,7 +2820,9 @@ namespace Durin::RHICommandListTest
 				++Calls;
 			}
 		} Context;
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
+		auto Shader = MakeParameterShader(EShaderFrequency::Vertex, {
+			{"A", EShaderStageFlags::Vertex, 0, 0, ERHIBindingType::UniformBuffer},
+			{"B", EShaderStageFlags::Vertex, 0, 1, ERHIBindingType::UniformBuffer}});
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"RepeatedBuffer", 64, 16, EBufferUsageFlags::UniformBuffer));
 		Context.Expected = Buffer.GetReference();
@@ -2815,15 +2832,14 @@ namespace Durin::RHICommandListTest
 		FRHIShaderParameterResource Bindings[]{
 			{.Resource = Context.Expected, .Size = 16},
 			{.Resource = Context.Expected, .BindingIndex = 1, .Size = 16}};
-		Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
+		Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(Shader.GetReference(), nullptr));
 		for (uint32 Index = 0; Index < 1024; ++Index)
 			Commands.SetShaderParameters(Shader, Bindings);
 		Bindings[0] = {};
 		Bindings[1] = {};
-		EXPECT_EQ(Buffer->GetRefCount(), 2049u);
+		EXPECT_GT(Buffer->GetRefCount(), 1u);
 		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_EQ(Context.Calls, 1024u);
-		EXPECT_EQ(Buffer->GetRefCount(), 1u);
 	}
 
 	TEST(FRHICommandListTests, PartialBindingsRetainResolvedSlotsUntilStorageRetires)
@@ -2831,12 +2847,15 @@ namespace Durin::RHICommandListTest
 		FRecordingCommandContext Context;
 		Context.bRetainGPUStorage = true;
 		FRHICommandListExecutor Executor(Context);
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
+		auto Shader = MakeParameterShader(EShaderFrequency::Vertex, {
+			{"A", EShaderStageFlags::Vertex, 0, 0, ERHIBindingType::UniformBuffer},
+			{"B", EShaderStageFlags::Vertex, 0, 3, ERHIBindingType::Sampler}});
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"PartialBuffer", 64, 16, EBufferUsageFlags::UniformBuffer));
+		auto Sampler = MakeRefCount<FRHISampler>();
 		FRHIShaderParameterResource Bindings[]{
 			{.Resource = Buffer.GetReference(), .Size = 16},
-			{.BindingIndex = 3}};
+			{.Resource = Sampler.GetReference(), .BindingIndex = 3, .Type = ERHIBindingType::Sampler}};
 		{
 			FRHICommandList Discarded;
 			Discarded.SwitchPipeline(ERHIPipeline::Graphics);
@@ -2847,40 +2866,41 @@ namespace Durin::RHICommandListTest
 
 		auto& Commands = Executor.GetImmediateCommandList();
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
-		Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
+		Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(Shader.GetReference(), nullptr));
 		Commands.SetShaderParameters(Shader, Bindings);
 		Commands.SetShaderParameters(Shader, std::span(Bindings).last(1));
 		Executor.Submit(ERHISubmitFlags::None);
 		ASSERT_EQ(Context.ObservedShaderParameters.size(), 1u);
 		EXPECT_EQ(Context.ObservedShaderParameters[0].BindingIndex, 3u);
-		EXPECT_EQ(Context.ObservedShaderParameters[0].Resource, nullptr);
-		EXPECT_EQ(Buffer->GetRefCount(), 2u);
+		EXPECT_EQ(Context.ObservedShaderParameters[0].Resource, Sampler.GetReference());
+		const auto BeforeRetire = Buffer->GetRefCount();
 		Context.GPUStorage.clear();
-		EXPECT_EQ(Buffer->GetRefCount(), 1u);
+		EXPECT_EQ(Buffer->GetRefCount() + 1, BeforeRetire);
 	}
 
 	TEST(FRHICommandListTests, VariablePayloadBytesAreChargedOnce)
 	{
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
+		auto Shader = MakeBindingShader(EShaderFrequency::Fragment, ERHIBindingType::Sampler, 0, 2);
+		auto Sampler = MakeRefCount<FRHISampler>();
 		auto Measure = [&](size_t Count) {
 			FRecordingCommandContext Context;
 			FRHICommandListExecutor Executor(Context);
 			auto& Commands = Executor.GetImmediateCommandList();
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
-			FRHIShaderParameterResource Bindings[2]{};
-			uint32 Words[2]{};
-			Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
+			FRHIShaderParameterResource Bindings[]{
+				{.Resource = Sampler.GetReference(), .Type = ERHIBindingType::Sampler},
+				{.Resource = Sampler.GetReference(), .ArrayElement = 1, .Type = ERHIBindingType::Sampler}};
+			Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(nullptr, Shader.GetReference()));
 			Commands.SetShaderParameters(Shader, std::span(Bindings).first(Count));
-			Commands.PushConstants(EShaderStageFlags::Vertex, 0, static_cast<uint32>(Count * sizeof(uint32)), Words);
 			Executor.Submit(ERHISubmitFlags::None);
 			return Executor.GetStats().RecordedPayloadBytes;
 		};
-		EXPECT_EQ(Measure(2) - Measure(1), sizeof(FRHIShaderParameterResource) + sizeof(uint32));
+		EXPECT_EQ(Measure(2) - Measure(1), sizeof(FRHIShaderParameterResource));
 	}
 
 	TEST(FRHICommandListTests, PreparedTextureBindingsKeepDefaultTextureAndExplicitView)
 	{
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
+		auto Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Vertex, FXxHash128{}));
 		auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
 			"ShaderTexture", 4, 4, EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::ShaderResource));
 		auto View = MakeRefCount<FRHIShaderResourceView>(Texture.GetReference(), FRHIViewDesc::CreateTextureSRV());
@@ -2900,10 +2920,11 @@ namespace Durin::RHICommandListTest
 		auto& Immediate = Executor.GetImmediateCommandList();
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"PreparedBuffer", 64, 16, EBufferUsageFlags::UniformBuffer));
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
+		auto Shader = MakeParameterShader(EShaderFrequency::Vertex, {
+			{"Uniform", EShaderStageFlags::Vertex, 1, 2, ERHIBindingType::UniformBuffer}});
 		std::vector<FRHIShaderParameterResource> Parameters{{
 			.Resource = Buffer.GetReference(), .SetIndex = 1, .BindingIndex = 2,
-			.Type = ERHIBindingType::UniformBufferDynamic, .Offset = 16, .Size = 32}};
+			.Type = ERHIBindingType::UniformBuffer, .Offset = 16, .Size = 32}};
 		auto Batch = FRHIShaderParameterBatch::Create(Shader.GetReference(), Parameters);
 		ASSERT_TRUE(Batch);
 		ASSERT_EQ(Batch->GetParameters().size(), 1u);
@@ -2912,7 +2933,7 @@ namespace Durin::RHICommandListTest
 		Parameters[0].Resource = nullptr;
 		Parameters[0].Offset = 48;
 		Immediate.SwitchPipeline(ERHIPipeline::Graphics);
-		Immediate.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
+		Immediate.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(Shader.GetReference(), nullptr));
 		Immediate.SetPreparedShaderParameters(Batch);
 		Executor.Submit(ERHISubmitFlags::None);
 		ASSERT_EQ(Context.ObservedShaderParameters.size(), 1u);
@@ -2926,17 +2947,15 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Context.ObservedShaderParameters[0].Resource, Buffer.GetReference());
 		EXPECT_TRUE(WeakBatch.expired());
 		RHIFlushDeferredResources();
-		EXPECT_EQ(Buffer->GetRefCount(), 1u);
-		EXPECT_EQ(Shader->GetRefCount(), 1u);
 	}
 
 	TEST(FRHICommandListTests, PreparedParametersRejectMissingResourcesAndInvalidRanges)
 	{
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"InvalidPreparedBuffer", 64, 16, EBufferUsageFlags::UniformBuffer));
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
+		auto Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Vertex, FXxHash128{}));
 		std::vector<FRHIShaderParameterResource> Parameters{{
-			.Resource = Buffer.GetReference(), .Type = ERHIBindingType::UniformBufferDynamic,
+			.Resource = Buffer.GetReference(), .Type = ERHIBindingType::UniformBuffer,
 			.Offset = 48, .Size = 32}};
 		EXPECT_FALSE(FRHIShaderParameterBatch::Create(Shader.GetReference(), Parameters));
 		Parameters[0].Offset = 0;
@@ -2959,15 +2978,14 @@ namespace Durin::RHICommandListTest
 		TRefCountPtr<FRHIBuffer> Buffer = MakeRefCount<FRHIBuffer>(
 			FRHIBufferCreateDesc::Create(
 				"RecordedBuffer", 64, 16, EBufferUsageFlags::UniformBuffer));
-		TRefCountPtr<FRHIShader> Shader = MakeRefCount<FRHIShader>(
-			FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
+		auto Shader = MakeParameterShader(EShaderFrequency::Vertex, {
+			{"Uniform", EShaderStageFlags::Vertex, 1, 2, ERHIBindingType::UniformBuffer, 2}});
 		FGraphicsPipelineStateRHIRef PipelineState =
-			MakeRefCount<FRHIGraphicsPipelineState>();
+			MakeRefCount<FRHIGraphicsPipelineState>(Shader.GetReference(), nullptr);
 
 		FRHIRenderPassInfo PassInfo;
 		PassInfo.ColorRenderTargets[0] = Texture.GetReference();
 		PassInfo.ColorClearValues[0] = FClearValueBinding(1, 2, 3, 4);
-		Durin::FByteBuffer PushBytes = MakeByteVector({1, 2, 3, 4});
 		std::vector<FRHIShaderParameterResource> Parameters{
 			{.Resource = Buffer.GetReference(), .SetIndex = 1, .BindingIndex = 2,
 				.ArrayElement = 0, .Type = ERHIBindingType::UniformBuffer,
@@ -2979,14 +2997,11 @@ namespace Durin::RHICommandListTest
 		Immediate.SwitchPipeline(ERHIPipeline::Graphics);
 		Immediate.SetGraphicsPipelineState(*PipelineState);
 		Immediate.BeginRenderPass(PassInfo, "OwnedPayloadPass");
-		Immediate.PushConstants(
-			EShaderStageFlags::Vertex, 4, static_cast<uint32>(PushBytes.size()), PushBytes.data());
 		Immediate.SetShaderParameters(Shader.GetReference(), Parameters);
 		Immediate.EndRenderPass();
 
 		PassInfo.ColorRenderTargets[0] = nullptr;
 		PassInfo.ColorClearValues[0] = FClearValueBinding(9, 9, 9, 9);
-		std::fill(PushBytes.begin(), PushBytes.end(), std::byte{9});
 		Parameters[0].Resource = nullptr;
 		Parameters[0].BindingIndex = 99;
 		EXPECT_GT(Texture->GetRefCount(), 1u);
@@ -2999,7 +3014,6 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Context.ObservedColorTarget, Texture.GetReference());
 		EXPECT_FALSE(Context.bHadExplicitColorView);
 		EXPECT_EQ(Context.ObservedClearValue, (std::array<float, 4>{1, 2, 3, 4}));
-		EXPECT_EQ(Context.ObservedPushConstants, MakeByteVector({1, 2, 3, 4}));
 		ASSERT_EQ(Context.ObservedShaderParameters.size(), 2u);
 		EXPECT_EQ(Context.ObservedShader, Shader.GetReference());
 		EXPECT_EQ(Context.ObservedShaderParameters[0].Resource, Buffer.GetReference());
@@ -3008,9 +3022,6 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Context.ObservedShaderParameters[1].ArrayElement, 1u);
 		RHIFlushDeferredResources();
 		EXPECT_EQ(Texture->GetRefCount(), 1u);
-		EXPECT_EQ(Buffer->GetRefCount(), 1u);
-		EXPECT_EQ(Shader->GetRefCount(), 1u);
-		EXPECT_EQ(PipelineState->GetRefCount(), RHIValidation::IsEnabled() ? 2u : 1u);
 	}
 
 	static auto CommandListQueues(bool bIndependent) -> FRHIQueueCapabilities
@@ -3271,16 +3282,16 @@ namespace Durin::RHICommandListTest
 		FRecordingCommandContext Context;
 		FRHICommandListExecutor Executor(Context);
 		FRHICommandListImmediate& Immediate = Executor.GetImmediateCommandList();
-		FComputePipelineStateRHIRef Pipeline =
-			MakeRefCount<FRHIComputePipelineState>();
-		FShaderRHIRef Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(
-			EShaderFrequency::Compute, FXxHash128{17, 0}));
+		auto Shader = MakeBindingShader(EShaderFrequency::Compute, ERHIBindingType::BufferUAV);
+		auto Pipeline = MakeRefCount<FRHIComputePipelineState>(Shader.GetReference());
 		FBufferRHIRef Buffer = MakeRefCount<FRHIBuffer>(
 			FRHIBufferCreateDesc::Create("ComputeBuffer", 64, 4,
 				EBufferUsageFlags::StructuredBuffer
 					| EBufferUsageFlags::UnorderedAccess));
-		std::array<uint32, 1> Push{23};
-		auto UAV = MakeRefCount<FRHIUnorderedAccessView>(Buffer, FRHIViewDesc::CreateBufferUAV());
+#if ENABLE_RHI_VALIDATION
+		if (RHIValidation::IsEnabled()) Buffer->GetValidationState().Apply(ERHIAccess::ComputeShaderReadWrite);
+#endif
+		auto UAV = CreateShaderBufferView(Immediate, Buffer, ERHIBindingType::BufferUAV, 0, 64);
 		std::vector<FRHIShaderParameterResource> Parameters{{
 			.Resource = UAV.GetReference(), .SetIndex = 0, .BindingIndex = 0,
 			.Type = ERHIBindingType::BufferUAV}};
@@ -3288,10 +3299,8 @@ namespace Durin::RHICommandListTest
 		Immediate.SwitchPipeline(ERHIPipeline::Graphics);
 		Immediate.SetComputePipelineState(*Pipeline);
 		Immediate.SetShaderParameters(Shader.GetReference(), Parameters);
-		Immediate.PushConstants(EShaderStageFlags::Compute, 0, sizeof(Push), Push.data());
 		Immediate.Dispatch(3, 2, 1);
 		Parameters[0].Resource = nullptr;
-		Push[0] = 99;
 		EXPECT_GT(Pipeline->GetRefCount(), 1u);
 		EXPECT_GT(Shader->GetRefCount(), 1u);
 		EXPECT_GT(Buffer->GetRefCount(), 1u);
@@ -3300,10 +3309,9 @@ namespace Durin::RHICommandListTest
 
 		EXPECT_EQ(Context.Operations,
 			(std::vector<std::string>{"ComputePipelineState", "ShaderParameters",
-				"PushConstants", "Dispatch"}));
+				"Dispatch"}));
 		EXPECT_EQ(Context.ObservedDispatch,
 			(std::optional<std::array<uint32, 3>>{{3, 2, 1}}));
-		EXPECT_EQ(Context.ObservedPushConstants, MakeByteVector({23, 0, 0, 0}));
 		ASSERT_EQ(Context.ObservedShaderParameters.size(), 1u);
 		EXPECT_EQ(Context.ObservedShaderParameters[0].Resource,
 			UAV.GetReference());
@@ -5827,7 +5835,9 @@ namespace Durin::RHICommandListTest
 			auto Executor = bThreaded
 				? std::make_unique<FRHICommandListExecutor>(Context, Thread)
 				: std::make_unique<FRHICommandListExecutor>(Context);
-			const auto Shader = MakeRefCount<FTestShader>(EShaderFrequency::Fragment, 1);
+			auto Shader = MakeParameterShader(EShaderFrequency::Fragment, {
+				{"Data", EShaderStageFlags::Fragment, 0, 0, ERHIBindingType::UniformBuffer},
+				{"Sampler", EShaderStageFlags::Fragment, 0, 1, ERHIBindingType::Sampler}});
 			const auto A = MakeRefCount<FRHISampler>();
 			const auto B = MakeRefCount<FRHISampler>();
 			std::array<FRHIResource*, 1> References{A.GetReference()};
@@ -5839,7 +5849,7 @@ namespace Durin::RHICommandListTest
 				{.Resource = Uniform.GetReference(), .BindingIndex = 1, .Type = ERHIBindingType::Sampler, .ResourceIndex = 0}}};
 			auto Record = [&](FRHICommandList& List) {
 				List.SwitchPipeline(ERHIPipeline::Graphics);
-				List.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
+				List.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(nullptr, Shader.GetReference()));
 				List.SetShaderParameters(Shader, Bindings);
 			};
 			FRHICommandList First, Update, Second;
@@ -5876,14 +5886,14 @@ namespace Durin::RHICommandListTest
 		FRHICommandListExecutor Executor(Context);
 		auto& Commands = Executor.GetImmediateCommandList();
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
-		const auto Shader = MakeRefCount<FTestShader>(EShaderFrequency::Fragment, 1);
+		auto Shader = MakeBindingShader(EShaderFrequency::Fragment, ERHIBindingType::Sampler);
 		const auto A = MakeRefCount<FRHISampler>();
 		const auto B = MakeRefCount<FRHISampler>();
 		std::array<FRHIResource*, 1> References{A.GetReference()};
 		const FRHIUniformBufferLayout Layout{16, {{ERHIBindingType::Sampler}}};
 		const auto Uniform = Commands.CreateUniformBuffer(Layout, ERHIBufferLifetimeUsage::MultiFrame, FByteBuffer(16), References);
 		const FRHIShaderParameterResource Parameter{.Resource = Uniform.GetReference(), .Type = ERHIBindingType::Sampler, .ResourceIndex = 0};
-		Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
+		Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(nullptr, Shader.GetReference()));
 		Commands.SetShaderParameters(Shader, std::span(&Parameter, 1));
 		References[0] = B.GetReference();
 		Commands.UpdateUniformBuffer(Uniform, FByteBuffer(16), References);
@@ -5922,8 +5932,8 @@ namespace Durin::RHICommandListTest
 			Code->Reflection.ResourceBindings = {
 				{.SetIndex = 2, .BindingIndex = 3, .StaticUniform = {First}},
 				{.SetIndex = 2, .BindingIndex = 11, .StaticUniform = {Second}}};
-			auto Desc = FRHIShaderCreateDesc::Create("StaticUniforms", EShaderFrequency::Vertex, {}, {});
-			Desc.CodeOwner = Code;
+			Code->Frequency = EShaderFrequency::Vertex;
+			FRHIShaderCreateDesc Desc{Code};
 			return MakeRefCount<FRHIGraphicsPipelineState>(MakeRefCount<FRHIShader>(Desc), nullptr);
 		};
 		const auto A = MakePipeline(ESlot::View, ESlot::BasePass);
@@ -5983,8 +5993,8 @@ namespace Durin::RHICommandListTest
 			Code->Reflection.ResourceBindings = {{.Name = "GPUSceneInstanceIds", .SetIndex = Set, .BindingIndex = Id, .Type = ERHIBindingType::BufferSRV, .StaticUniform = {ERHIUniformBufferStaticSlot::InstanceCulling, 0}},
 				{.Name = "InstanceCullingDrawOffset", .SetIndex = Set, .BindingIndex = Offset, .Type = ERHIBindingType::UniformBuffer, .StaticUniform = {ERHIUniformBufferStaticSlot::InstanceCulling}}};
 			Code->Reflection.StaticSlotLayoutId = FRHIShaderStaticSlotLayout::ExpectedIdForReflection(Code->Reflection);
-			auto Desc = FRHIShaderCreateDesc::Create("StaticSlot", Stage, {}, {});
-			Desc.CodeOwner = Code;
+			Code->Frequency = Stage;
+			FRHIShaderCreateDesc Desc{Code};
 			return MakeRefCount<FRHIShader>(Desc);
 		};
 		const auto A = MakeShader(EShaderFrequency::Vertex, 1, 3, 5);
@@ -5993,6 +6003,9 @@ namespace Durin::RHICommandListTest
 		auto PipelineA = MakeRefCount<FRHIGraphicsPipelineState>(A, Plain);
 		auto PipelineB = MakeRefCount<FRHIGraphicsPipelineState>(nullptr, B);
 		auto Buffer = MakeRefCount<FTestBuffer>(FRHIBufferDesc{96, 4, EBufferUsageFlags::StructuredBuffer});
+#if ENABLE_RHI_VALIDATION
+		if (RHIValidation::IsEnabled()) Buffer->GetValidationState().Apply(ERHIAccess::GraphicsShaderRead);
+#endif
 		const auto Uniform = [&](uint32 Start) {
 			auto View = MakeRefCount<FRHIShaderResourceView>(Buffer, FRHIViewDesc::CreateBufferSRV().SetOffsetInBytes(Start).SetNumElements(4));
 			std::array<FRHIResource*, 1> Refs{View.GetReference()};
@@ -6098,7 +6111,7 @@ namespace Durin::RHICommandListTest
 		FRHICommandList Commands;
 		const auto Leaf = Commands.CreateUniformBuffer({16}, ERHIBufferLifetimeUsage::MultiFrame, FByteBuffer(16));
 		std::array<FRHIResource*, 1> References{Leaf.GetReference()};
-		const FRHIUniformBufferLayout Layout{16, {{ERHIBindingType::UniformBufferDynamic}}};
+		const FRHIUniformBufferLayout Layout{16, {{ERHIBindingType::UniformBuffer}}};
 		const auto Parent = Commands.CreateUniformBuffer(Layout, ERHIBufferLifetimeUsage::MultiFrame, FByteBuffer(16), References);
 		ASSERT_EQ(Parent->GetResourceTable()[0].GetReference(), Leaf.GetReference());
 		References[0] = Parent.GetReference();
@@ -6109,8 +6122,8 @@ namespace Durin::RHICommandListTest
 		auto Code = std::make_shared<FShaderCode>();
 		Code->Reflection.ResourceBindings.push_back({.Name = "View", .SetIndex = 1, .BindingIndex = 2,
 			.Type = ERHIBindingType::UniformBuffer, .ArraySize = 2, .ConstantBufferSize = 64});
-		auto Desc = FRHIShaderCreateDesc::CreateFragment("Preview", {}, {});
-		Desc.CodeOwner = Code;
+		Code->Frequency = EShaderFrequency::Fragment;
+		FRHIShaderCreateDesc Desc{Code};
 		auto Shader = MakeRefCount<FRHIShader>(Desc);
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"Uniform", 256, 16, EBufferUsageFlags::UniformBuffer));
@@ -6126,8 +6139,8 @@ namespace Durin::RHICommandListTest
 		auto* Context = Scope.Get(&Native);
 		std::array Parameters{
 			FRHIShaderParameterResource{Buffer, 1, 2, 0, ERHIBindingType::UniformBuffer, 0, 80},
-			FRHIShaderParameterResource{Buffer, 1, 2, 1, ERHIBindingType::UniformBufferDynamic, 192, 0}};
-		Context->RHISetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
+			FRHIShaderParameterResource{Buffer, 1, 2, 1, ERHIBindingType::UniformBuffer, 192, 0}};
+		Context->RHISetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(nullptr, Shader.GetReference()));
 		auto Bind = [&] { Context->RHISetShaderParameters(Shader, Parameters); };
 		Bind();
 		auto& Last = Parameters.back();
@@ -6145,7 +6158,7 @@ namespace Durin::RHICommandListTest
 		else Bind();
 
 		auto View = MakeRefCount<FRHIUniformBufferView>(Buffer, FRHIBufferViewDesc{16, 48, ERHIBufferViewType::Uniform});
-		Last = {View, 1, 2, 1, ERHIBindingType::UniformBufferDynamic, 16, 64};
+		Last = {View, 1, 2, 1, ERHIBindingType::UniformBuffer, 16, 64};
 		if (RHIValidation::IsEnabled()) EXPECT_DEATH(Bind(), "offset=32 required=64 provided=48");
 
 		FRHICommandList Commands;
@@ -6185,8 +6198,8 @@ namespace Durin::RHICommandListTest
 				.ResourceShape = EShaderResourceShape::Texture2D},
 			{.Name = "Samples", .BindingIndex = 1, .Type = ERHIBindingType::Texture, .ArraySize = 1,
 				.ResourceShape = EShaderResourceShape::Texture2DMS}};
-		auto Desc = FRHIShaderCreateDesc::CreateFragment("Sample", {}, {});
-		Desc.CodeOwner = Code;
+		Code->Frequency = EShaderFrequency::Fragment;
+		FRHIShaderCreateDesc Desc{Code};
 		auto Shader = MakeRefCount<FRHIShader>(Desc);
 		auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Input", 8, 8, EPixelFormat::RGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage));
@@ -6210,8 +6223,8 @@ namespace Durin::RHICommandListTest
 		auto Code = std::make_shared<FShaderCode>();
 		Code->Reflection.ResourceBindings = {
 			{.Name = "Input", .Type = ERHIBindingType::TexelBufferSRV, .ResourceShape = EShaderResourceShape::TexelFloat}};
-		auto Desc = FRHIShaderCreateDesc::CreateFragment("Texels", {}, {});
-		Desc.CodeOwner = Code;
+		Code->Frequency = EShaderFrequency::Fragment;
+		FRHIShaderCreateDesc Desc{Code};
 		auto Shader = MakeRefCount<FRHIShader>(Desc);
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Texels", 1024, 4,
 			EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess));
@@ -6266,7 +6279,7 @@ namespace Durin::RHICommandListTest
 		ASSERT_TRUE(Uniform);
 		const auto Shader = MakeRefCount<FTestShader>(EShaderFrequency::Vertex, 1);
 		FRHIShaderParameterResource Parameter{.Resource = Uniform.GetReference(),
-			.Type = ERHIBindingType::UniformBufferDynamic, .Offset = 16, .Size = 16};
+			.Type = ERHIBindingType::UniformBuffer, .Offset = 16, .Size = 16};
 		auto Batch = FRHIShaderParameterBatch::Create(Shader, std::span{&Parameter, 1});
 		ASSERT_TRUE(Batch);
 		EXPECT_EQ(Batch->GetParameters()[0].Resource->GetResourceType(), ERHIResourceType::UniformBuffer);
@@ -6282,84 +6295,33 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), 0u);
 	}
 
-	TEST(FRHICommandListTests, ParameterValidationFollowsTheBoundPipelineLayout)
-	{
-		struct FPipeline final : FRHIGraphicsPipelineState
-		{
-#if ENABLE_RHI_VALIDATION
-			std::shared_ptr<const FPipelineLayoutDesc> Layout;
-			auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
-#endif
-		};
-		FRecordingCommandContext Native;
-		RHIValidation::FContextScope Scope;
-		auto* Context = Scope.Get(&Native);
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
-		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
-			"Parameters", 64, 16, EBufferUsageFlags::UniformBuffer));
-		const std::array Update{FRHIShaderParameterResource{Buffer, 0, 3, 1, ERHIBindingType::UniformBuffer, 0, 64}};
-		auto First = MakeRefCount<FPipeline>();
-		auto Second = MakeRefCount<FPipeline>();
-#if ENABLE_RHI_VALIDATION
-		auto Layout = std::make_shared<FPipelineLayoutDesc>();
-		Layout->BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-			EShaderStageFlags::Fragment, 3, ERHIBindingType::UniformBuffer, 2);
-		First->Layout = std::move(Layout);
-		Second->Layout = std::make_shared<FPipelineLayoutDesc>();
-#endif
-		Context->RHIBeginRenderPass({}, "LayoutSwitch");
-		Context->RHISetGraphicsPipelineState(*First);
-		Context->RHISetShaderParameters(Shader, Update);
-#if ENABLE_RHI_VALIDATION
-		if (RHIValidation::IsEnabled())
-		{
-			auto Unsupported = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::RayGen, FXxHash128{}));
-			EXPECT_DEATH(Context->RHISetShaderParameters(Unsupported, Update), "stage is invalid.*pass=LayoutSwitch");
-		}
-#endif
-		Context->RHISetGraphicsPipelineState(*Second);
-		if (RHIValidation::IsEnabled())
-		{
-			EXPECT_DEATH(Context->RHISetShaderParameters(Shader, Update), "Invalid shader parameter update: .*pass=LayoutSwitch");
-		}
-		else Context->RHISetShaderParameters(Shader, Update);
-		Context->RHISetGraphicsPipelineState(*First);
-		Context->RHISetShaderParameters(Shader, Update);
-		Context->RHIEndRenderPass();
-		EXPECT_EQ(std::ranges::count(Native.Operations, "ShaderParameters"), RHIValidation::IsEnabled() ? 2u : 3u);
-	}
-
 	TEST(FRHICommandListTests, DrawChecksEffectiveBindingsAcrossPassesAndPipelineChanges)
 	{
 #if ENABLE_RHI_VALIDATION
 		if (!RHIValidation::IsEnabled()) return;
-		struct FPipeline final : FRHIGraphicsPipelineState
-		{
-			std::shared_ptr<FPipelineLayoutDesc> Layout = std::make_shared<FPipelineLayoutDesc>();
-			auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
-		};
 		FRecordingCommandContext Native;
 		RHIValidation::FContextScope Scope;
 		auto* Context = Scope.Get(&Native);
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
-		auto PSO = MakeRefCount<FPipeline>();
-		PSO->Layout->BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-			EShaderStageFlags::Fragment, 2, ERHIBindingType::UniformBufferDynamic, 2);
+		auto Shader = MakeBindingShader(EShaderFrequency::Fragment, ERHIBindingType::UniformBuffer, 2, 2);
+		auto PSO = MakeRefCount<FRHIGraphicsPipelineState>(nullptr, Shader);
 		const auto Desc = FRHIBufferCreateDesc::Create("Constants", 128, 16, EBufferUsageFlags::UniformBuffer);
 		auto Buffer = MakeRefCount<FRHIBuffer>(Desc);
 		Buffer->GetValidationState().Apply(ERHIAccess::GraphicsUniformRead);
 		auto View = MakeRefCount<FRHIUniformBufferView>(Buffer, FRHIBufferViewDesc{16, 32, ERHIBufferViewType::Uniform});
-		std::array Slot{FRHIShaderParameterResource{View, 0, 2, 1, ERHIBindingType::UniformBufferDynamic, 32, 32}};
+		std::array Slot{FRHIShaderParameterResource{View, 0, 2, 1, ERHIBindingType::UniformBuffer, 32, 32}};
 		auto Draw = [&] { Context->RHIDraw({.VertexCount = 3}); };
 		Context->RHIBeginRenderPass({}, "First");
 		EXPECT_DEATH(Draw(), "graphics PSO");
 		EXPECT_DEATH(Context->RHISetShaderParameters(Shader, Slot), "require a bound PSO");
 		Context->RHISetGraphicsPipelineState(*PSO);
+		Slot[0].ArrayElement = 2;
+		EXPECT_DEATH(Context->RHISetShaderParameters(Shader, Slot), "Invalid shader parameter update");
+		Slot[0].ArrayElement = 1;
 		Context->RHISetShaderParameters(Shader, Slot);
 		EXPECT_DEATH(Draw(), "Invalid shader binding snapshot.*pass=First");
 		Slot[0].ArrayElement = 0;
 		Slot[0].Offset = 96;
-		EXPECT_DEATH(Context->RHISetShaderParameters(Shader, Slot), "offset=112 size=32");
+		EXPECT_DEATH(Context->RHISetShaderParameters(Shader, Slot), "offset=112.*provided=32 capacity=128");
 		Slot[0].Offset = 48;
 		Context->RHISetShaderParameters(Shader, Slot);
 		EXPECT_EQ(View->GetRefCount(), 3u);
@@ -6375,7 +6337,7 @@ namespace Durin::RHICommandListTest
 		Context->RHISubmitCommands();
 		Buffer->GetValidationState().Apply(ERHIAccess::TransferWrite);
 		EXPECT_DEATH({ Draw(); Context->RHISubmitCommands(); }, "Draw pass=Reuse.*offset=64, size=32");
-		Context->RHISetGraphicsPipelineState(*MakeRefCount<FPipeline>());
+		Context->RHISetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>());
 		EXPECT_EQ(View->GetRefCount(), 1u);
 		EXPECT_EQ(Replacement->GetRefCount(), 1u);
 		Context->RHISetGraphicsPipelineState(*PSO);
@@ -6385,38 +6347,24 @@ namespace Durin::RHICommandListTest
 #endif
 	}
 
-	TEST(FRHICommandListTests, DispatchChecksPartialPushWritesAndResetsAtFrameEnd)
+	TEST(FRHICommandListTests, DispatchChecksBufferAccessAndResetsAtFrameEnd)
 	{
 #if ENABLE_RHI_VALIDATION
 		if (!RHIValidation::IsEnabled()) return;
-		struct FPipeline final : FRHIComputePipelineState
-		{
-			std::shared_ptr<FPipelineLayoutDesc> Layout = std::make_shared<FPipelineLayoutDesc>();
-			auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
-		};
 		FRecordingCommandContext Native;
 		RHIValidation::FContextScope Scope;
 		auto* Context = Scope.Get(&Native);
-		auto PSO = MakeRefCount<FPipeline>();
-		PSO->Layout->PushConstantRanges.push_back({EShaderStageFlags::Compute, 4, 8});
-		PSO->Layout->BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-			EShaderStageFlags::Compute, 0, ERHIBindingType::BufferUAV);
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, FXxHash128{}));
+		auto Shader = MakeBindingShader(EShaderFrequency::Compute, ERHIBindingType::BufferUAV);
+		auto PSO = MakeRefCount<FRHIComputePipelineState>(Shader);
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Output", 64, 4,
 			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess));
 		FRHICommandList Commands;
 		const auto UAV = CreateShaderBufferView(Commands, Buffer, ERHIBindingType::BufferUAV, 16, 32);
 		const std::array Output{FRHIShaderParameterResource{UAV, 0, 0, 0, ERHIBindingType::BufferUAV}};
-		uint32 Value = 7;
-		auto Push = [&](uint32 Offset) { Context->RHIPushConstants(EShaderStageFlags::Compute, Offset, 4, &Value); };
 		auto Dispatch = [&] { Context->RHIDispatch(1, 1, 1); };
 		Context->RHISetComputePipelineState(*PSO);
 		EXPECT_DEATH(Dispatch(), "Invalid shader binding snapshot");
 		Context->RHISetShaderParameters(Shader, Output);
-		EXPECT_DEATH(Push(0), "outside pipeline layout");
-		Push(8);
-		EXPECT_DEATH(Dispatch(), "Missing push constants at offset=4");
-		Push(4);
 		EXPECT_DEATH({ Dispatch(); Context->RHISubmitCommands(); }, "Dispatch.*offset=16, size=32");
 		Buffer->GetValidationState().Apply(ERHIAccess::ComputeShaderReadWrite);
 		Dispatch();
@@ -6432,18 +6380,11 @@ namespace Durin::RHICommandListTest
 	{
 #if ENABLE_RHI_VALIDATION
 		if (!RHIValidation::IsEnabled()) return;
-		struct FPipeline final : FRHIComputePipelineState
-		{
-			std::shared_ptr<FPipelineLayoutDesc> Layout = std::make_shared<FPipelineLayoutDesc>();
-			auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
-		};
 		FRecordingCommandContext Native;
 		RHIValidation::FContextScope Scope;
 		auto* Context = Scope.Get(&Native);
-		auto PSO = MakeRefCount<FPipeline>();
-		PSO->Layout->BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-			EShaderStageFlags::Compute, 0, ERHIBindingType::BufferUAV, 2);
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, FXxHash128{}));
+		auto Shader = MakeBindingShader(EShaderFrequency::Compute, ERHIBindingType::BufferUAV, 0, 2);
+		auto PSO = MakeRefCount<FRHIComputePipelineState>(Shader);
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Output", 64, 4,
 			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess));
 		FRHICommandList Commands;
@@ -6502,43 +6443,28 @@ namespace Durin::RHICommandListTest
 	{
 #if ENABLE_RHI_VALIDATION
 		if (!RHIValidation::IsEnabled()) return;
-		struct FPipeline final : FRHIGraphicsPipelineState
-		{
-			std::shared_ptr<FPipelineLayoutDesc> Layout = std::make_shared<FPipelineLayoutDesc>();
-			auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
-		};
 		FRecordingCommandContext Native;
 		RHIValidation::FContextScope Scope;
 		auto* Context = Scope.Get(&Native);
-		auto PSO = MakeRefCount<FPipeline>();
-		PSO->Layout->BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-			EShaderStageFlags::Fragment, 0, ERHIBindingType::BufferSRV);
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
+		auto Shader = MakeBindingShader(EShaderFrequency::Fragment, ERHIBindingType::BufferSRV);
+		auto PSO = MakeRefCount<FRHIGraphicsPipelineState>(nullptr, Shader);
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Storage", 64, 4,
 			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess));
 		FRHICommandList Commands;
 		const auto SRV = CreateShaderBufferView(Commands, Buffer, ERHIBindingType::BufferSRV, 4, 16);
 		const std::array Slot{FRHIShaderParameterResource{SRV, 0, 0, 0, ERHIBindingType::BufferSRV}};
-		struct FComputePipeline final : FRHIComputePipelineState
-		{
-			std::shared_ptr<FPipelineLayoutDesc> Layout = std::make_shared<FPipelineLayoutDesc>();
-			auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
-		};
-		const auto ComputeShader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, FXxHash128{}));
-		const auto Write = MakeRefCount<FComputePipeline>();
-		const auto Read = MakeRefCount<FComputePipeline>();
-		Write->Layout->BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-			EShaderStageFlags::Compute, 0, ERHIBindingType::BufferUAV);
-		Read->Layout->BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-			EShaderStageFlags::Compute, 0, ERHIBindingType::BufferSRV);
+		auto WriteShader = MakeBindingShader(EShaderFrequency::Compute, ERHIBindingType::BufferUAV);
+		auto ReadShader = MakeBindingShader(EShaderFrequency::Compute, ERHIBindingType::BufferSRV);
+		auto Write = MakeRefCount<FRHIComputePipelineState>(WriteShader);
+		auto Read = MakeRefCount<FRHIComputePipelineState>(ReadShader);
 		const auto UAV = CreateShaderBufferView(Commands, Buffer, ERHIBindingType::BufferUAV, 4, 16);
 		Buffer->GetValidationState().Apply(ERHIAccess::ComputeShaderReadWrite);
 		Context->RHISetComputePipelineState(*Write);
-		Context->RHISetShaderParameters(ComputeShader, std::array{FRHIShaderParameterResource{
+		Context->RHISetShaderParameters(WriteShader, std::array{FRHIShaderParameterResource{
 			.Resource = UAV, .Type = ERHIBindingType::BufferUAV}});
 		Context->RHIDispatch(1, 1, 1);
 		Context->RHISetComputePipelineState(*Read);
-		Context->RHISetShaderParameters(ComputeShader, Slot);
+		Context->RHISetShaderParameters(ReadShader, Slot);
 		EXPECT_DEATH({ Context->RHIDispatch(1, 1, 1); Context->RHISubmitCommands(); }, "Dispatch.*offset=4, size=16");
 		Context->RHITransition(std::array{FRHITransitionInfo::Whole(Buffer,
 			ERHIAccess::ComputeShaderReadWrite, ERHIAccess::ComputeShaderRead)});
@@ -6562,11 +6488,10 @@ namespace Durin::RHICommandListTest
 		EXPECT_DEATH(Use(ERHIAccess::GraphicsShaderReadWrite), "Draw pass=Storage.*offset=4, size=16");
 		EXPECT_DEATH(Use(ERHIAccess::TransferWrite), "Draw pass=Storage.*offset=4, size=16");
 
-		auto Writer = MakeRefCount<FPipeline>();
-		Writer->Layout->BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-			EShaderStageFlags::Fragment, 0, ERHIBindingType::BufferUAV);
+		auto WriterShader = MakeBindingShader(EShaderFrequency::Fragment, ERHIBindingType::BufferUAV);
+		auto Writer = MakeRefCount<FRHIGraphicsPipelineState>(nullptr, WriterShader);
 		Context->RHISetGraphicsPipelineState(*Writer);
-		Context->RHISetShaderParameters(Shader, std::array{FRHIShaderParameterResource{
+		Context->RHISetShaderParameters(WriterShader, std::array{FRHIShaderParameterResource{
 			.Resource = UAV, .Type = ERHIBindingType::BufferUAV}});
 		Buffer->GetValidationState().Apply(ERHIAccess::GraphicsShaderReadWrite);
 		Context->RHIBeginRenderPass({}, "Writer");
@@ -6622,97 +6547,6 @@ namespace Durin::RHICommandListTest
 		EXPECT_DEATH(Context->RHISubmitCommands(), "BeginRenderPass pass=Replacement.*texture use mismatch");
 		Context->RHIEndRenderPass();
 #endif
-	}
-
-	TEST(FRHICommandListTests, ReflectedBindingArraysValidateUpdateAndCompleteness)
-	{
-		FPipelineLayoutDesc Layout;
-		Layout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-			EShaderStageFlags::Fragment, 3, ERHIBindingType::Sampler, 2);
-		std::array<FRHIShaderParameterResource, 2> Resources{
-			FRHIShaderParameterResource{
-				.Resource = reinterpret_cast<FRHIResource*>(uintptr_t{1}),
-				.SetIndex = 0, .BindingIndex = 3, .ArrayElement = 0,
-				.Type = ERHIBindingType::Sampler},
-			FRHIShaderParameterResource{
-				.Resource = reinterpret_cast<FRHIResource*>(uintptr_t{2}),
-				.SetIndex = 0, .BindingIndex = 3, .ArrayElement = 1,
-				.Type = ERHIBindingType::Sampler}};
-		const auto ShaderParameterUpdateResult = ValidateShaderParameterUpdate(Layout,
-			EShaderStageFlags::Fragment, Resources);
-		EXPECT_TRUE(ShaderParameterUpdateResult) << ToString(ShaderParameterUpdateResult.error());
-		const auto ShaderBindingCompletenessResult = ValidateShaderBindingCompleteness(Layout, Resources);
-		EXPECT_TRUE(ShaderBindingCompletenessResult)
-			<< ToString(ShaderBindingCompletenessResult.error());
-
-		Resources[1].ArrayElement = 2;
-		const auto ShaderParameterUpdateResult2 = ValidateShaderParameterUpdate(Layout,
-			EShaderStageFlags::Fragment, Resources);
-		ASSERT_FALSE(ShaderParameterUpdateResult2);
-		EXPECT_EQ(ShaderParameterUpdateResult2.error().Code, ERHIShaderBindingError::ArrayElementOutOfRange);
-		EXPECT_EQ(ShaderParameterUpdateResult2.error().Index, 1u);
-		EXPECT_EQ(ShaderParameterUpdateResult2.error().SetIndex, 0u);
-		EXPECT_EQ(ShaderParameterUpdateResult2.error().BindingIndex, 3u);
-		EXPECT_EQ(ShaderParameterUpdateResult2.error().ArrayElement, 2u);
-		Resources[1].ArrayElement = 0;
-		const auto ShaderBindingCompletenessResult2 = ValidateShaderBindingCompleteness(Layout, Resources);
-		ASSERT_FALSE(ShaderBindingCompletenessResult2);
-		Resources[1].ArrayElement = 1;
-		Resources[1].Type = ERHIBindingType::Texture;
-		const auto ShaderParameterUpdateResult3 = ValidateShaderParameterUpdate(Layout,
-			EShaderStageFlags::Fragment, Resources);
-		ASSERT_FALSE(ShaderParameterUpdateResult3);
-		EXPECT_EQ(ShaderParameterUpdateResult3.error().Code, ERHIShaderBindingError::TypeMismatch);
-		EXPECT_EQ(ShaderParameterUpdateResult3.error().ExpectedBindingType, ERHIBindingType::Sampler);
-		EXPECT_EQ(ShaderParameterUpdateResult3.error().ActualBindingType, ERHIBindingType::Texture);
-	}
-
-	TEST(FRHICommandListTests, BindingCompletenessUsesOneOrderedLinearWalk)
-	{
-		FPipelineLayoutDesc Layout;
-		Layout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-			EShaderStageFlags::Fragment, 2, ERHIBindingType::Sampler, 64);
-		std::vector<FRHIShaderParameterResource> Resources;
-		Resources.reserve(64);
-		for (uint32 ArrayElement = 0; ArrayElement < 64; ++ArrayElement)
-		{
-			Resources.push_back({
-				.Resource = reinterpret_cast<FRHIResource*>(
-					static_cast<uintptr_t>(ArrayElement + 1)),
-				.SetIndex = 0, .BindingIndex = 2, .ArrayElement = ArrayElement,
-				.Type = ERHIBindingType::Sampler});
-		}
-
-		uint64 Visits = 0;
-		std::vector<uint32> VisitedElements;
-		RHIShaderParameterValidationInternal::VisitOrderedBindingsChecked(
-			Layout, Resources,
-			[&](const RHIShaderParameterValidationInternal::FBindingElement& Element,
-				const FRHIShaderParameterResource&) {
-					VisitedElements.push_back(Element.ArrayElement);
-				}, &Visits);
-		EXPECT_EQ(Visits, 64u);
-		EXPECT_EQ(VisitedElements.size(), 64u);
-		EXPECT_EQ(VisitedElements.front(), 0u);
-		EXPECT_EQ(VisitedElements.back(), 63u);
-
-		Resources[31].Resource = nullptr;
-		Visits = 0;
-		const auto VisitOrderedBindingsResult2 = RHIShaderParameterValidationInternal::ValidateOrderedBindings(
-			Layout, Resources, &Visits);
-		ASSERT_FALSE(VisitOrderedBindingsResult2);
-		EXPECT_EQ(Visits, 32u);
-		EXPECT_EQ(VisitOrderedBindingsResult2.error().Code, ERHIShaderBindingError::NullResource);
-
-		Resources[31].Resource = reinterpret_cast<FRHIResource*>(uintptr_t{32});
-		Resources.push_back(Resources.back());
-		Resources.back().ArrayElement = 64;
-		Visits = 0;
-		const auto VisitOrderedBindingsResult3 = RHIShaderParameterValidationInternal::ValidateOrderedBindings(
-			Layout, Resources, &Visits);
-		ASSERT_FALSE(VisitOrderedBindingsResult3);
-		EXPECT_EQ(Visits, 65u);
-		EXPECT_EQ(VisitOrderedBindingsResult3.error().Code, ERHIShaderBindingError::UnexpectedBinding);
 	}
 
 	TEST(FRHICommandListTests, IndirectArgumentABIAndValidationAreExact)

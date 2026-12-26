@@ -212,7 +212,7 @@ schema before compilation. Extensions add owner metadata and source declarations
 without changing a global resource enum or material selection switch.
 
 ShaderBuild reflects compiler allocation, resource dimensions and top-level
-constant member offsets/sizes. ShaderFormat owns the named graphics root-layout
+constant member offsets/sizes. ShaderBuild owns the named graphics root-layout
 exception: default-space graphics descriptors occupy set 0 for vertex products
 and set 1 for fragment products, keeping independently optimized stages disjoint.
 It rewrites SPIR-V and reflection together, rejects collisions and preserves
@@ -258,12 +258,11 @@ and releases unused candidates through RHI deferred deletion. Cooked maps
 also share a stage by shader identity across materials. Pipeline state holds
 its own shader references through command recording and submission.
 
-A pass retains the selected content and merges the reflected layout of
-only its selected stages. Other permutations
-do not contribute bindings. Renderer uses the accepted physical locations.
+A pass retains the selected content. RHI merges only the selected stage
+reflections when building the pipeline key. Renderer uses the accepted physical locations.
 The renderer projects static uniform membership from RDG metadata into the
 material parameter schema. Stage finalization records only reflected members,
-using their indices in the complete uniform resource table. Cooked map schema 7
+using their indices in the complete uniform resource table. Cooked map schema 10
 preserves those annotations and checks them against the current schema before
 publication. Shader instances share the published stage reflection. Their
 material layouts retain direct material resources and fullscreen view constants.
@@ -320,8 +319,7 @@ both paths, retaining the requested material's raster settings.
 `FMaterial::TryGetShaders` queries the current installation. The shader map
 resolves types and permutations in the requested vertex factory partition.
 `FMaterialShaders` retains the selected content. `SetupBoundShaderState`
-merges the pipeline layout and stores the declaration, shader map resource
-and stage indices. A layout merge failure stops preparation.
+stores the declaration, shader map resource and stage indices.
 
 `BuildMeshDrawCommands` prepares parameters and reuses one minimal pipeline
 ID across the selected elements of a batch. Recording resolves device shaders
@@ -360,7 +358,7 @@ table. Count the library once per Cook output. Material code bytes are
 a subset of that file. Measure package program records by logical bulk
 length, including zero for inherited records without a stored program.
 The runtime program inventory rejects material shader types. Library
-schema 12 invalidates earlier inventories. Rebuild cooked packages together.
+schema 14 invalidates earlier inventories. Rebuild cooked packages together.
 Reload replaces the publication as a unit. Retained selections keep their
 original map content alive through draw recording.
 
@@ -368,10 +366,9 @@ Mesh draw and PSO precache preparation resolve the same vertex and fragment
 pair before creating RHI shaders. Post processing pairs each effect or copy
 fragment with the actual full-screen vertex shader. They use the
 [RHI binding layout contract](../RHI/RHIPublicAPIStability.md#resource-header-dependencies).
-The minimal mesh pipeline retains the shared descriptor and compares
-layouts by value when references differ. The complete initializer includes
-the descriptor value in its PSO identity. Reload publishes new stages while
-existing commands can finish with their original owners and descriptor.
+The minimal pipeline identifies the stages by resource and index. The RHI
+pipeline key identifies the compiled stages. Reload publishes new stages while
+existing commands can finish with their original owners.
 
 Compatible dynamic instances share the accepted shader map and allocation
 records; numeric updates replace parameter payloads without compiling another

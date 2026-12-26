@@ -607,65 +607,6 @@ TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArgumen
 
 }
 
-TEST_F(FRendererSceneContractTests, VertexLayoutSeparatesFactorySlotsAndReusesMaterialMetadata)
-{
-	using namespace Durin;
-	using namespace Durin::RendererPrivate;
-	const FShaderParameterBinding Spline{.Name = "SplineMesh", .SetIndex = 1, .BindingIndex = 3,
-		.Type = ERHIBindingType::UniformBufferDynamic, .OwnerName = "VertexFactory"};
-	const FMaterialShaderBinding Material{.Name = "Material", .OwnerName = "Material", .SetIndex = 2,
-		.BindingIndex = 3, .RuntimeType = ERHIBindingType::UniformBufferDynamic};
-	FMaterialShaderBinding Accepted[] = {
-		{.Name = "SplineMesh", .OwnerName = "VertexFactory", .SetIndex = 1, .BindingIndex = 3,
-			.RuntimeType = ERHIBindingType::UniformBufferDynamic}, Material,
-		{.Name = "MaterialView", .OwnerName = "View", .SetIndex = 0, .BindingIndex = 3,
-			.RuntimeType = ERHIBindingType::UniformBufferDynamic, .Scope = EShaderParameterBindingScope::Pass}};
-	const auto Factory = FSplineMeshBatchBinding::StaticType();
-	ASSERT_TRUE(Factory);
-	const auto* Type = Factory->GetVertexShader();
-	ASSERT_TRUE(Type);
-	FShaderReflectionData Reflection;
-	for (const auto& Binding : Accepted)
-		Reflection.ResourceBindings.push_back({.Name = Binding.Name, .StageFlags = EShaderStageFlags::Vertex,
-			.SetIndex = Binding.SetIndex, .BindingIndex = Binding.BindingIndex, .Type = Binding.Type});
-	const FMaterialShaderParameters Parameters(Accepted);
-	const auto Create = [&] {
-		return Type->CreateShaderInstance(nullptr, std::make_shared<FShaderReflectionData>(Reflection), INDEX_NONE_U32, 0, Factory, &Parameters);
-	};
-	EXPECT_FALSE(Type->CreateShaderInstance(nullptr, std::make_shared<FShaderReflectionData>(Reflection), INDEX_NONE_U32, 0, nullptr, &Parameters));
-	auto Created = Create();
-	ASSERT_TRUE(Created) << Created.error();
-	const auto* Vertex = dynamic_cast<const FMeshMaterialShader*>(Created->get());
-	ASSERT_TRUE(Vertex);
-	const auto Fields = Vertex->GetVertexFactoryParameters();
-	ASSERT_EQ(Fields.size(), 1u);
-	EXPECT_EQ(Fields.front().Name, Spline.Name);
-	EXPECT_EQ(Fields.front().SetIndex, Spline.SetIndex);
-	EXPECT_EQ(Fields.front().BindingIndex, Spline.BindingIndex);
-	EXPECT_EQ(Vertex->GetReflection().ResourceBindings.front().Type, ERHIBindingType::UniformBuffer);
-	EXPECT_EQ(Vertex->GetBindingLayout().GetReflection().ResourceBindings.front().Type, ERHIBindingType::UniformBufferDynamic);
-	EXPECT_FALSE(std::ranges::contains(Vertex->GetParameterBindings(), Spline.Name, &FShaderParameterBinding::Name));
-	const auto& Layout = Vertex->GetMaterialBindingLayout();
-	ASSERT_TRUE(Layout.IsValid());
-	ASSERT_EQ(Layout.GetEntries().size(), 1u);
-	EXPECT_EQ(Layout.GetEntries().front().SetIndex, Material.SetIndex);
-	Accepted[0].OwnerName = "Material";
-	EXPECT_FALSE(Create());
-	EXPECT_EQ(Vertex->GetVertexFactoryParameters().front().OwnerName, "VertexFactory");
-	EXPECT_EQ(&Layout, &Vertex->GetMaterialBindingLayout());
-	Accepted[0].OwnerName = "VertexFactory";
-	Reflection.ResourceBindings[0].BindingIndex = 8;
-	EXPECT_FALSE(Create());
-	Accepted[0].BindingIndex = 8;
-	auto Replacement = Create();
-	ASSERT_TRUE(Replacement) << Replacement.error();
-	const auto* Rebound = dynamic_cast<const FMeshMaterialShader*>(Replacement->get());
-	ASSERT_TRUE(Rebound);
-	ASSERT_EQ(Rebound->GetVertexFactoryParameters().size(), 1u);
-	EXPECT_EQ(Rebound->GetVertexFactoryParameters().front().BindingIndex, 8u);
-	EXPECT_EQ(Fields.front().BindingIndex, 3u);
-}
-
 TEST_F(FRendererSceneContractTests, StaticCommandMaskRanksOnlyPublishedPasses)
 {
     using namespace Durin; using namespace RendererPrivate;

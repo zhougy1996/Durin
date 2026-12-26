@@ -191,7 +191,7 @@ namespace Durin::Tests
 	{
 	public:
 		BEGIN_SHADER_PARAMETERS(FQualificationVertexFactoryShaderParameters)
-			MATERIAL_PARAMETER(VertexFactory, Deformation, ConstantBuffer<DeformationData>, UniformBuffer, UniformBufferDynamic, false, Draw);
+			MATERIAL_PARAMETER(VertexFactory, Deformation, ConstantBuffer<DeformationData>, UniformBuffer, false, Draw);
 		END_SHADER_PARAMETERS();
 		static auto GetParametersMetadata() -> const FShaderParametersMetadata*
 		{ return GetShaderParametersMetadataOrNull<FQualificationVertexFactoryShaderParameters>(); }
@@ -239,7 +239,7 @@ namespace Durin::Tests
 				.GeometryUsage = 1, .PassUsage = 15, .VertexFactory = GetQualificationType(), .AdditionalPermutationIds = {1}};
 		}
 		BEGIN_SHADER_PARAMETERS(FQualificationVertexShader)
-			MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
+			MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, true, Draw);
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 		END_SHADER_PARAMETERS();

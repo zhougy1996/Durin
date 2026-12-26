@@ -18,12 +18,12 @@ namespace Durin::RDGPrivate
 		const FShaderParametersMetadata* (*GetShaderStruct)() = nullptr;
 	};
 
-	template<typename Parameters, ERHIBindingType BindingType, typename Payload>
+	template<typename Parameters, typename Payload>
 	consteval auto DescribeUniformBuffer(const char* Name, uint32 Offset) -> FRDGShaderField
 	{
 		FRDGShaderField Field{
 			MakeRDGOpaqueMemberMetadata<Parameters, FRHIUniformBufferRange>(Name, Offset),
-			MakeShaderParameterMemberMetadata<BindingType, FRHIUniformBufferRange>(Name, Offset)};
+			MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBuffer, FRHIUniformBufferRange>(Name, Offset)};
 		if constexpr (!std::is_void_v<Payload>)
 		{
 			Field.Shader.ConstantBufferSize = sizeof(Payload);
@@ -85,7 +85,7 @@ namespace Durin::RDGPrivate
 	static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 	{ \
 		return {.Name = #MemberName, .Offset = offsetof(FParameters, MemberName), .Size = sizeof(decltype(MemberName)), \
-			.ArraySize = 1, .Type = ERHIBindingType::UniformBufferDynamic, .bGraphResource = true}; \
+			.ArraySize = 1, .Type = ERHIBindingType::UniformBuffer, .bGraphResource = true}; \
 	}
 
 // These declarations live inside a shader class. Each field contributes one
@@ -117,9 +117,9 @@ public: \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
 		return {.Shader = {.Name = #MemberName, .Offset = offsetof(FParameters, MemberName), .Size = sizeof(decltype(MemberName)), \
-				.Type = ERHIBindingType::UniformBufferDynamic, .bGraphResource = true}, \
+				.Type = ERHIBindingType::UniformBuffer, .bGraphResource = true}, \
 			.GetGraphMember = [] { return WithRDGShaderBinding(MakeRDGUniformBufferMetadata<UniformType>( \
-				#MemberName, offsetof(FParameters, MemberName)), ERHIBindingType::UniformBufferDynamic); }}; \
+				#MemberName, offsetof(FParameters, MemberName)), ERHIBindingType::UniformBuffer); }}; \
 	}
 
 #define RDG_SHADER_CPU_FIELD(FieldType, MemberName) \
@@ -189,21 +189,15 @@ public: \
 				.Type = ERHIBindingType::StorageImage, .bGraphResource = true, .ShaderType = SlangType}}; \
 	}
 
-#define PRIVATE_RDG_SHADER_UNIFORM_BUFFER(Name, Payload, BindingType) \
+#define RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Name, Payload) \
 	FRHIUniformBufferRange Name{}; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
-		return RDGPrivate::DescribeUniformBuffer<FParameters, BindingType, Payload>(#Name, offsetof(FParameters, Name)); \
+		return RDGPrivate::DescribeUniformBuffer<FParameters, Payload>(#Name, offsetof(FParameters, Name)); \
 	}
 
-#define RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Name, Payload, BindingType) \
-	PRIVATE_RDG_SHADER_UNIFORM_BUFFER(Name, Payload, BindingType)
-
 #define RDG_SHADER_UNIFORM_BUFFER(Name) \
-	PRIVATE_RDG_SHADER_UNIFORM_BUFFER(Name, void, ERHIBindingType::UniformBuffer)
-
-#define RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Name) \
-	PRIVATE_RDG_SHADER_UNIFORM_BUFFER(Name, void, ERHIBindingType::UniformBufferDynamic)
+	RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Name, void)
 
 #define RDG_SHADER_SAMPLER(Name) \
 	FRHISampler* Name = nullptr; \

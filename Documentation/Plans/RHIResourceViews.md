@@ -638,7 +638,7 @@ release the lease before reset.
 Durin keeps sparse multi-set compute layouts, 64-bit allocation and view
 identities, uniform backing captured at bind, and linked view refresh after
 rename. This work covers conventional descriptors only. RHI validation
-caches complete slot and push coverage until insertion or reset and checks
+caches complete slot coverage until insertion or reset and checks
 immutable texture descriptors at binding. Access checks still run per use.
 
 The growth fixture allocates 97 times across the first two pool boundaries.

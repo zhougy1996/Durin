@@ -85,7 +85,7 @@ namespace Durin
                         || Existing->OwnerName != Field.OwnerName || Existing->ResourceShape != Field.ResourceShape
                         || Existing->ShaderType != Field.ShaderType)
                         return std::unexpected("Composed shader parameter declarations conflict");
-                    Existing->RuntimeType = Field.RuntimeType; Existing->bOptional = Field.bOptional; Existing->Scope = Field.Scope;
+                    Existing->bOptional = Field.bOptional; Existing->Scope = Field.Scope;
                 }
                 else Schema.Fields.push_back(std::move(Field));
             }
@@ -100,7 +100,7 @@ namespace Durin
     static auto DescribeCanonicalMaterialShaderBindings(auto& Reflection, const FShaderParameterSchema& Schema)
         -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
     {
-        if (Reflection.ResourceBindings.size() > 256 || !Reflection.PushConstantRanges.empty())
+        if (Reflection.ResourceBindings.size() > 256)
             return std::unexpected("Unsupported material parameter layout");
         std::vector<FMaterialShaderBinding> Result;
         std::set<std::pair<uint32, uint32>> Seen;
@@ -123,7 +123,7 @@ namespace Durin
             else if (Binding.StaticUniform != Field->StaticUniform)
                 return std::unexpected("Compiled static uniform does not match its schema: " + Binding.Name);
             Result.push_back({Binding.Name, Field->QualifiedName, Field->OwnerName, Field->ProviderIndex, Binding.SetIndex,
-                Binding.BindingIndex, Binding.Type, Field->RuntimeType, Binding.ArraySize, Field->Scope,
+                Binding.BindingIndex, Binding.Type, Binding.ArraySize, Field->Scope,
                 Binding.ResourceShape, Binding.ConstantBufferSize});
         }
         for (const auto& Field : Schema.Fields)
@@ -189,7 +189,7 @@ namespace Durin
         for (const auto& B : Entry.Bindings) {
             Text(B.Name); Text(B.QualifiedName); Text(B.OwnerName);
             Hash.UpdateValue(B.ResourceIndex); Hash.UpdateValue(B.SetIndex); Hash.UpdateValue(B.BindingIndex);
-            Hash.UpdateValue(static_cast<uint8>(B.Type)); Hash.UpdateValue(static_cast<uint8>(B.RuntimeType));
+            Hash.UpdateValue(static_cast<uint8>(B.Type));
             Hash.UpdateValue(B.ArraySize); Hash.UpdateValue(static_cast<uint8>(B.Scope));
             Hash.UpdateValue(static_cast<uint8>(B.ResourceShape)); Hash.UpdateValue(B.ConstantBufferSize);
             const auto Reflected = std::ranges::find(Code.Reflection.ResourceBindings, B.Name, &FShaderResourceBinding::Name);
