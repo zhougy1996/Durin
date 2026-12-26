@@ -19,7 +19,6 @@ namespace Durin::MaterialBuildPrivate
 			if constexpr (std::same_as<T, MIR::FSwizzle>) return 21;
 			if constexpr (std::same_as<T, MIR::FCollectionParameter>) return 45;
 			if constexpr (std::same_as<T, MIR::FVertexInterpolator>) return 76;
-			if constexpr (std::same_as<T, MIR::FMakeMaterialAttributes>) return 34;
 			if constexpr (std::same_as<T, MIR::FParameter>)
 			{
 				switch (Value.Op)
@@ -138,8 +137,6 @@ namespace Durin::MaterialBuildPrivate
 				case MIR::EAuthoring::FunctionInput: return 35;
 				case MIR::EAuthoring::FunctionOutput: return 36;
 				case MIR::EAuthoring::FunctionCall: return 37;
-				case MIR::EAuthoring::GetMaterialAttributes: return 38;
-				case MIR::EAuthoring::SetMaterialAttributes: return 39;
 				case MIR::EAuthoring::TextureSampleParameter2D: return 40;
 				case MIR::EAuthoring::TextureSampleParameterCube: return 81;
 				case MIR::EAuthoring::TextureCoordinates: return 41;
@@ -148,7 +145,6 @@ namespace Durin::MaterialBuildPrivate
 				case MIR::EAuthoring::StaticSwitch: return 73;
 				case MIR::EAuthoring::QualitySwitch: return 74;
 				case MIR::EAuthoring::FeatureLevelSwitch: return 75;
-				case MIR::EAuthoring::BlendMaterialAttributes: return 79;
 				}
 			}
 			return InvalidInstructionNumber;

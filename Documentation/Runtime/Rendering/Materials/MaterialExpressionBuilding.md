@@ -24,7 +24,8 @@ The material intermediate layer lives in `Durin::MIR`. Each `FNode` holds
 a typed `FInstruction` and its result and operand links. For example, an
 `FOperator` carries an `EOperator`, a `FTextureRead` carries its sampling
 mode, and an `FTransform` carries its coordinate spaces. `FValue` represents
-an emitted index or a function texture default. `FEmitter` and `FGraphBuilder`
+an emitted index, texture default, static boolean reference or collection of
+property indices. `FEmitter` and `FGraphBuilder`
 construct the module. `FCompilerInput` carries it to `MIR::Validate`,
 `MIR::Normalize`, and `MIR::EncodeCanonical`.
 `MIR::Normalize` returns the normalized value graph, roots and remapped source
@@ -39,11 +40,12 @@ read sampling modes and coordinate spaces from the instruction. Shader generatio
 dispatches on the concrete instruction type and its family-specific enum.
 Reflected expression descriptions supply the editor with creation and pin shapes.
 
-Source generation accepts property-root MIR after aggregate lowering by
-`MIR::Normalize`. Make/Get/Set Attributes remain authoring constructs; an
-aggregate root or residual Make Attributes node is rejected with an actionable
-diagnostic and no partial generated source. There is no separate fixed-eight
-aggregate evaluator in the source generator.
+The build session owns immutable property index collections shared by parent
+and child invocations. Values borrow these collections until the session ends.
+Creation validates property types and stages once. Functions and Get reuse the
+same collection. Set forwards its prototype when no override is connected. Surface finalization publishes the
+selected property roots. Normalization and source generation consume the same
+root representation for both material output modes.
 
 `DMaterialExpression::Build(MIR::FEmitter&) const` builds a node and registers
 each output with `Output(int32, Value)`. While deriving its signature, the
@@ -202,9 +204,10 @@ before resolving dependencies. Both domains use the stored packed flag. Asset va
 Whole-graph replacement and cross-owner duplication use owned `FMaterialRootInputs`.
 Root commands stage only touched numeric fields, the packed link or the mode bit.
 The read-only input description carries the connection, type, name and optional
-numeric view for both live and detached root validation. MIR constructs aggregates
-and selects properties through the graph builder. Make, Set, Get and Blend use
-the emitter interface, which owns the dense representation and default literals.
+numeric view for both live and detached root validation. Make, Set and Blend collect property indices
+in definition order. Set alone resolves
+the optional prototype and reuses inherited input indices. Get reads the
+selected inputs directly from the constructed surface.
 Blend Material Attributes uses a scalar Alpha with a fallback of zero when the
 input is disconnected and has no enabled constant. It linearly interpolates the
 Normal attribute, leaving normalization to final surface evaluation.
@@ -360,7 +363,7 @@ checks. Validation measures the encoded size without writing a buffer.
 Encoding allocates its output only after these checks succeed.
 
 Normalized `MIR::Validate` rejects authored-only function, coordinate, sample
-parameter, Surface accessor/override, AppendVector, and static-selection
+parameter, AppendVector, and static-selection
 operations before source generation, even when those nodes are unreachable.
 Build must expand or prune them before detached input publication. UVChannel and
 DecodeNormalRG remain legal internal operations with no authoring class.
@@ -394,7 +397,7 @@ The compiler checks the actual size of diagnostic source records.
 
 Local validation models call outputs as typed inputs shared by value type and
 evaluation stage. Only expansion establishes which inputs feed each output.
-Edit fingerprints retain call bindings and connections because local values
+Edit fingerprints retain call bindings and forwarded attribute connections because local values
 can alias. These values and fingerprints stay out of compiler snapshots.
 
 `Finish` and `FinishSurface` publish detached results and consume the build session.

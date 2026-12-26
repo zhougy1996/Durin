@@ -51,6 +51,8 @@ namespace Durin::MIR
 		struct FSharedState
 		{
 			FBuildResult Result;
+			// Appending a surface must preserve earlier references, even after a child builder exits.
+			std::deque<FAttributes> Attributes;
 			std::vector<uint32> Depths;
 			uint32 LinkCount = 0;
 			std::vector<const DMaterialFunction*> ActiveFunctions;
@@ -67,8 +69,8 @@ namespace Durin::MIR
 		bool bCompileReachableOnly = false;
 		std::optional<EMaterialFunctionValidationMode> ValidationMode;
 		bool bFunctionPreview = false;
-		std::map<std::pair<EMaterialProgramValueType, EMaterialEvaluationStage>, uint32> ValidationInputs;
-		auto ValidationInput(EMaterialProgramValueType Type, EMaterialEvaluationStage Stages) -> uint32;
+		std::map<std::pair<EMaterialProgramValueType, EMaterialEvaluationStage>, FValue> ValidationInputs;
+		auto ValidationInput(EMaterialProgramValueType Type, EMaterialEvaluationStage Stages) -> FValue;
 #if DURIN_WITH_EDITORONLY_DATA
 		auto CheckFunctionSignature(const DMaterialFunction& Function) -> void;
 		auto BindFunctionCall(const DMaterialExpressionFunctionCall& Call,

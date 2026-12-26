@@ -64,20 +64,16 @@ namespace Durin
 		{
 			BuildAllExpressions();
 			// Retained wiring must stay structurally valid even when its mode is inactive.
-			if (!UseAttributes && Attributes.IsConnected()) Emitter.ResolveIndex(Attributes);
+			if (!UseAttributes && Attributes.IsConnected()) Emitter.ResolveAttributes(Attributes);
 			if (UseAttributes)
 				for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 					if (const auto& Link = *Outputs.GetExpressionInputForProperty(Field.Property); Link.IsConnected()) Emitter.ResolveIndex(Link);
 		}
 		if ((!Demanded || UseAttributes) && !Attributes.IsConnected() && Attributes.OutputIndex != 0)
 		{ Fail("Disconnected material attributes input has an output selector."); return Finish({}); }
-		uint32 Aggregate = UseAttributes ? PreviewOutput.value_or(MIR::InvalidIndex) : MIR::InvalidIndex;
+		const FAttributes* Aggregate = nullptr;
 		if (UseAttributes && Attributes.IsConnected() && (!Demanded || !Demanded->Attributes.empty()))
-		{
-			Aggregate = Emitter.ResolveIndex(Attributes);
-			if (Aggregate != MIR::InvalidIndex && Emitter.GetNode(Aggregate).ResultType != EMaterialProgramValueType::MaterialAttributes)
-				Fail("Aggregate material output requires a Surface expression.");
-		}
+			Aggregate = Emitter.ResolveAttributes(Attributes).GetAttributes();
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions())
 		{
 			if (Demanded && !Demanded->Attributes.contains(Definition.AttributeID)) continue;
@@ -99,7 +95,7 @@ namespace Durin
 					if (Link.IsConnected()) Index = Emitter.ResolveIndex(Link);
 				}
 			}
-			if (Aggregate != MIR::InvalidIndex) Index = Emitter.Attribute(Aggregate, Definition.Property);
+			if (Aggregate) Index = (*Aggregate)[uint32(Definition.Property)];
 			if (!UseAttributes && PreviewOutput && Definition.Property == EMaterialProperty::MP_EmissiveColor)
 				Index = *PreviewOutput;
 			if (!UseAttributes && Index != MIR::InvalidIndex && MaterialAttributeAllowsImplicitCast(Definition.Property))
@@ -132,7 +128,7 @@ namespace Durin
 		if (Type == T::Texture2D || Type == T::TextureCube)
 			return FTextureDefault{.Dimension = Type == T::TextureCube ? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D};
 		if (Type == T::MaterialAttributes)
-			return Emitter.Aggregate(InvalidIndex, [](EMaterialProperty) -> std::optional<uint32> { return {}; });
+			return Emitter.AttributeDefaults({});
 		return Fail("The preview input type is unsupported.");
 	}
 
@@ -201,8 +197,9 @@ namespace Durin
 		Shared->ActiveFunctions.pop_back();
 		FMaterialRootInputs Roots;
 		Roots.bUseMaterialAttributes = Output.Type == EMaterialProgramValueType::MaterialAttributes;
-		const auto Value = Roots.bUseMaterialAttributes ? OutputValue.GetIndex() : nullptr;
-		const auto PreviewValue = Value ? *Value : FunctionPreviewColor(OutputValue, Output.Type);
+		std::optional<uint32> PreviewValue;
+		if (Roots.bUseMaterialAttributes) Roots.Attributes = {Terminal};
+		else PreviewValue = FunctionPreviewColor(OutputValue, Output.Type);
 		if (!Result.Diagnostics.empty()) return Finish({});
 		return FinishSurface(Roots, EMaterialDomain::Surface, Demanded, PreviewValue);
 	}
@@ -245,8 +242,11 @@ namespace Durin
 				const auto Switch = SwitchKind(Node);
 				const auto* Call = Cast<DMaterialExpressionFunctionCall>(Node);
 				if (Switch) Hash.UpdateValue(*Switch);
+				// Composite wiring is absent from detached MIR, including at local function boundaries.
+				const auto Output = Context.Values.find({Node->Id, 0});
+				const bool Forwarded = Switch || Call || (Output != Context.Values.end() && Output->second.GetAttributes());
 				Node->VisitStoredInputs([&](uint32 Slot, FMaterialExpressionInput& Input) {
-					Link(Input, Index, Slot, Switch || Call);
+					Link(Input, Index, Slot, Forwarded);
 					if (const auto Default = Node->GetNumericInputDefault(static_cast<int32>(Slot)))
 					{
 						Hash.UpdateValue(Default->UseConstant);
@@ -783,7 +783,6 @@ namespace Durin
 		if (!Capture) return Result;
 		const auto& Snapshot = Capture.Snapshot->Input;
 		std::vector<uint32> Pending;
-		if (Snapshot.IR.bAggregateAttributes) Pending.push_back(Snapshot.IR.AggregateAttributesIndex);
 		for (const auto& Input : Snapshot.IR.GetRoots())
 			if (Input.bExpression) Pending.push_back(Input.ExpressionIndex);
 		std::vector<bool> Visited(Snapshot.IR.Nodes.size());

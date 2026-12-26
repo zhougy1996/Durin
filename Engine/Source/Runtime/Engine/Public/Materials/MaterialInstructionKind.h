@@ -106,8 +106,6 @@ namespace Durin
 			FunctionInput,
 			FunctionOutput,
 			FunctionCall,
-			GetMaterialAttributes,
-			SetMaterialAttributes,
 			TextureSampleParameter2D,
 			TextureSampleParameterCube,
 			TextureCoordinates,
@@ -116,7 +114,6 @@ namespace Durin
 			StaticSwitch,
 			QualitySwitch,
 			FeatureLevelSwitch,
-			BlendMaterialAttributes,
 		};
 
 	}

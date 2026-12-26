@@ -1,5 +1,4 @@
 #include "MaterialExpressionGraphBuilder.h"
-#include "Materials/MaterialExpressionPins.h"
 #include "MaterialIRValidation.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialParameterCollection.h"
@@ -48,7 +47,7 @@ namespace Durin::MIR
 		if (Index < 0) return Fail("Expression Build registered a negative output index.");
 		if (const auto* Node = Value.GetIndex(); Node && *Node >= Builder.Result.IR.Nodes.size())
 			return Fail("Expression Build registered an invalid IR index.");
-		if (!Builder.Values.try_emplace({Builder.CurrentExpressionId, Index}, Value).second)
+		if (!Builder.Values.try_emplace({Builder.CurrentExpressionId, Index}, std::move(Value)).second)
 			Fail("Expression Build registered an output more than once.");
 	}
 
@@ -184,6 +183,7 @@ namespace Durin::MIR
 	auto FEmitter::ResolveIndex(const FMaterialExpressionInput& Input) -> uint32
 	{
 		const auto Value = Resolve(Input);
+		if (Value.GetAttributes()) return Builder.Fail("Material attributes require a surface input or a property selection.");
 		return Value.GetIndex() ? *Value.GetIndex() : Builder.Fail("A texture default may only be consumed by sampling or a function texture port.");
 	}
 
@@ -191,6 +191,7 @@ namespace Durin::MIR
 	{
 		if (const auto* Texture = Value.GetTexture()) return Type == (Texture->Dimension == EMaterialTextureDimension::TextureCube
 			? EMaterialProgramValueType::TextureCube : EMaterialProgramValueType::Texture2D);
+		if (Value.GetAttributes()) return Type == EMaterialProgramValueType::MaterialAttributes;
 		if (Value.GetStaticBool()) return Type == EMaterialProgramValueType::StaticBool;
 		return Value.GetIndex() && *Value.GetIndex() < Builder.Result.IR.Nodes.size()
 			&& Builder.Result.IR.Nodes[*Value.GetIndex()].ResultType == Type;
@@ -219,41 +220,39 @@ namespace Durin::MIR
 		return Value;
 	}
 
-	auto FEmitter::Attribute(uint32 Aggregate, EMaterialProperty Property) -> uint32
+	auto FEmitter::MakeAttributes(FAttributes Values) -> FValue
 	{
-		if (Aggregate == InvalidIndex) return InvalidIndex;
-		const auto& Node = GetNode(Aggregate);
-		const auto Slot = uint32(Property);
-		if (!MIR::Matches(Node.GetInstruction(), MIR::FMakeMaterialAttributes{})
-			|| Node.Inputs.size() != FMaterialAttributeDefinitionMap::GetDefinitions().size() || Slot >= Node.Inputs.size())
-			return Builder.Fail("Material attribute selection requires a constructed surface and a numeric property.");
-		return Node.Inputs[Slot];
+		if (!Builder.Result.Diagnostics.empty()) return InvalidIndex;
+		const auto Fields = FMaterialAttributeDefinitionMap::GetDefinitions();
+		if (Values.size() != Fields.size()) return Builder.Fail("Incomplete material attributes.");
+		for (const auto& Field : Fields)
+		{
+			const auto Input = Values[uint32(Field.Property)];
+			if (Input >= Builder.Result.IR.Nodes.size() || GetNode(Input).ResultType != Field.Semantics.Type)
+				return Builder.Fail("Expression input has an incompatible type.");
+			if (!MaterialStagesContain(GetNode(Input).LegalStages, Field.Semantics.Stages))
+				return Builder.Fail("Material attribute has an incompatible evaluation stage.");
+		}
+		return FValue(Builder.Shared->Attributes.emplace_back(std::move(Values)));
 	}
 
-	auto FEmitter::AttributeLiteral(EMaterialProperty Property, const FMaterialProgramLiteral& Value) -> uint32
+	auto FEmitter::ResolveAttributes(const FMaterialExpressionInput& Input) -> FValue
 	{
-		const std::array Components{Value.X, Value.Y, Value.Z, Value.W};
-		return Literal(std::span(Components).first(uint32(GetMaterialSurfaceOutputType(Property)) + 1));
+		const auto Value = Resolve(Input);
+		if (!Value.GetAttributes()) return Builder.Fail("Aggregate material output requires a Surface expression.");
+		return Value;
 	}
 
-	auto FEmitter::Aggregate(uint32 Prototype, const FAttributeAssignment& Assignment) -> uint32
+	auto FEmitter::AttributeDefaults(const FMaterialAttributeValues& Defaults) -> FValue
 	{
-		FNode Node{.Instruction = MIR::FMakeMaterialAttributes{}, .ResultType = EMaterialProgramValueType::MaterialAttributes};
+		FAttributes Attributes;
 		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 		{
-			uint32 Value = InvalidIndex;
-			if (Prototype != InvalidIndex)
-			{
-				Value = Attribute(Prototype, Field.Property);
-				if (Value == InvalidIndex) return InvalidIndex;
-			}
-			if (const auto Assigned = Assignment(Field.Property))
-				Value = MaterialAttributeAllowsImplicitCast(Field.Property) ? ValidCast(*Assigned, Field.Semantics.Type) : *Assigned;
-			else if (Prototype == InvalidIndex) Value = AttributeLiteral(Field.Property, Field.DefaultValue);
-			if (Value == InvalidIndex) return InvalidIndex;
-			Node.Inputs.push_back(Value);
+			const auto& Value = GetMaterialSurfaceOutputDefault(Defaults, Field.Property);
+			const std::array Components{Value.X, Value.Y, Value.Z, Value.W};
+			Attributes.push_back(Literal(std::span(Components).first(uint32(Field.Semantics.Type) + 1)));
 		}
-		return Emit(std::move(Node));
+		return MakeAttributes(std::move(Attributes));
 	}
 
 	static auto TryFoldOperator(const FNode& Node, std::span<const FNode> Nodes) -> std::optional<FMaterialProgramLiteral>
@@ -529,9 +528,9 @@ namespace Durin::MIR
 	auto FEmitter::IsNormalTexture(FValue Value) const -> bool
 	{
 		if (const auto* Default = Value.GetTexture()) return Default->Fallback == EMaterialTextureFallback::FlatRGNormal;
-		const auto Index = *Value.GetIndex();
-		if (Index >= Builder.Result.IR.Nodes.size()) return false;
-		const auto& Node = GetNode(Index);
+		const auto* Index = Value.GetIndex();
+		if (!Index || *Index >= Builder.Result.IR.Nodes.size()) return false;
+		const auto& Node = GetNode(*Index);
 		if (!MIR::Matches(Node.GetInstruction(), MIR::EParameter::TextureParameter)) return false;
 		const auto Usage = Builder.Shared->TextureUsages.find(FName(std::get<FParameter>(Node.Instruction).Name));
 		return Usage != Builder.Shared->TextureUsages.end() && Usage->second == ETextureUsage::Normal;

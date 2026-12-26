@@ -28,6 +28,7 @@
 #include "Materials/MaterialObjectValidation.h"
 #include "Materials/MaterialExpressionInputs.h"
 #include "MaterialTestSupport.h"
+#include "SurfaceFunctionTestSupport.h"
 #include "Materials/MaterialExpressionDescription.h"
 #include "Materials/MaterialExpressionBuild.h"
 #include "Materials/MaterialExpressionEditing.h"
@@ -129,6 +130,74 @@ TEST(FMaterialAttributeAuthoringTests, AggregateWorldOffsetRetainsTheExactFloat3
 	EXPECT_TRUE(Valid.FinishSurface(Root));
 }
 
+TEST(FMaterialAttributeAuthoringTests, SetInheritsDisconnectedFieldsAndRejectsInvalidOverrides)
+{
+	using namespace Durin;
+	auto* Base = NewObject<DMaterialExpressionMakeMaterialAttributes>();
+	auto* Set = NewObject<DMaterialExpressionSetMaterialAttributes>();
+	auto* Scalar = NewObject<DMaterialExpressionScalarConstant>();
+	const std::array<DMaterialExpression*, 3> Expressions{Base, Set, Scalar};
+	for (auto* Node : Expressions) Node->Id = FGuid::NewGuid();
+	Base->Roughness = {Scalar};
+	Set->Surface = {Base};
+	Set->Attributes.emplace_back(EMaterialProperty::MP_Roughness, FMaterialExpressionInput{});
+	Set->Attributes.emplace_back(EMaterialProperty::MP_BaseColor, FMaterialExpressionInput{Scalar});
+	FMaterialRootInputs Roots;
+	Roots.bUseMaterialAttributes = true;
+	Roots.Attributes = {Set};
+	const auto Build = [&] { return MIR::FGraphBuilder(Expressions).FinishSurface(Roots); };
+	Scalar->Value = .75f;
+	const auto Built = Build();
+	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
+	const auto Roughness = Built.IR.GetAttribute(EMaterialProperty::MP_Roughness).ExpressionIndex;
+	const auto Color = Built.IR.GetAttribute(EMaterialProperty::MP_BaseColor).ExpressionIndex;
+	EXPECT_FLOAT_EQ(Built.IR.Nodes[Roughness].GetLiteral().X, .75f);
+	ASSERT_TRUE(MIR::Matches(Built.IR.Nodes[Color].Instruction, MIR::EComposite::Splat3));
+	EXPECT_EQ(Built.IR.Nodes[Color].Inputs.front(), Roughness);
+	Set->Attributes.front().Input.OutputIndex = 1;
+	EXPECT_FALSE(Build());
+	Set->Attributes.front().Input.OutputIndex = 0;
+	Set->Attributes.front().AttributeID = Set->Attributes.back().AttributeID;
+	EXPECT_FALSE(Build());
+	Set->Attributes.front().AttributeID = {};
+	EXPECT_FALSE(Build());
+}
+
+TEST(FMaterialAttributeAuthoringTests, NestedFunctionSurfaceSurvivesOverridesOnAnotherBranch)
+{
+	using namespace Durin;
+	auto* Leaf = NewObject<DMaterialFunction>();
+	auto* Wrapper = NewObject<DMaterialFunction>();
+	auto Port = Leaf->GetFunctionSignature().Inputs.front();
+	constexpr auto Property = EMaterialProperty::MP_Roughness;
+	Port.Default.Surface.Get(Property).Literal.X = .25f;
+	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Leaf, Port));
+	ASSERT_TRUE(Testing::SetSurfaceCall(*Wrapper, Leaf));
+
+	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
+	auto* Original = NewObject<DMaterialExpressionGetMaterialAttributes>();
+	auto* Set = NewObject<DMaterialExpressionSetMaterialAttributes>();
+	auto* Changed = NewObject<DMaterialExpressionGetMaterialAttributes>();
+	auto* Scalar = NewObject<DMaterialExpressionScalarConstant>();
+	const std::array<DMaterialExpression*, 5> Expressions{Call, Original, Set, Changed, Scalar};
+	for (auto* Node : Expressions) Node->Id = FGuid::NewGuid();
+	ASSERT_TRUE(Call->SetMaterialFunction(Wrapper));
+	Original->Surface = Set->Surface = {Call};
+	Changed->Surface = {Set};
+	Original->AttributeIDs = Changed->AttributeIDs = {FMaterialAttributeDefinitionMap::GetID(Property)};
+	Scalar->Value = .75f;
+	Set->Attributes.emplace_back(Property, FMaterialExpressionInput{Scalar});
+	const std::array Roots{FMaterialExpressionInput{Changed, int32(Property)}, FMaterialExpressionInput{Original, int32(Property)}};
+	const auto Built = MIR::BuildGraph(Expressions, Roots);
+	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
+	EXPECT_FLOAT_EQ(Built.IR.Nodes[Built.Roots[0]].GetLiteral().X, .75f);
+	EXPECT_FLOAT_EQ(Built.IR.Nodes[Built.Roots[1]].GetLiteral().X, .25f);
+	Set->Attributes.front().Input = {};
+	const auto Forwarded = MIR::BuildGraph(Expressions, Roots);
+	ASSERT_TRUE(Forwarded);
+	EXPECT_EQ(Forwarded.Roots[0], Forwarded.Roots[1]);
+}
+
 TEST(FMaterialAttributeAuthoringTests, SetWithoutPrototypeUsesTheSameDefaultsAndAssignmentsAsMake)
 {
 	using namespace Durin;
@@ -159,6 +228,29 @@ TEST(FMaterialAttributeAuthoringTests, SetWithoutPrototypeUsesTheSameDefaultsAnd
 	EXPECT_NE(Before, After);
 	Set->Surface.OutputIndex = 1;
 	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Root));
+}
+
+TEST(FMaterialAttributeAuthoringTests, InactiveSurfaceRetainsPropertyWiringInTheEditFingerprint)
+{
+	using namespace Durin;
+	auto* A = NewObject<DMaterialExpressionScalarConstant>();
+	auto* B = NewObject<DMaterialExpressionScalarConstant>();
+	auto* Make = NewObject<DMaterialExpressionMakeMaterialAttributes>();
+	const std::array<DMaterialExpression*, 3> Expressions{A, B, Make};
+	for (auto* Node : Expressions) Node->Id = FGuid::NewGuid();
+	B->Value = .75f;
+	FMaterialRootInputs Roots;
+	Roots.Attributes = {Make};
+	FXxHash128 Before, After;
+	Make->Roughness = {A};
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Roots, &Before));
+	Make->Roughness = {B};
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Roots, &After));
+	EXPECT_NE(Before, After);
+	Roots.bUseMaterialAttributes = true;
+	const auto Active = MIR::FGraphBuilder(Expressions).FinishSurface(Roots);
+	ASSERT_TRUE(Active);
+	EXPECT_FLOAT_EQ(Active.IR.Nodes[Active.IR.GetAttribute(EMaterialProperty::MP_Roughness).ExpressionIndex].GetLiteral().X, .75f);
 }
 
 TEST(FMaterialExpressionSemanticTests, SourcesAndConstantsCarryExplicitDetachedSemantics)
@@ -931,8 +1023,8 @@ TEST(FMaterialExpressionTests, BuildFunctionDefaultsPreserveAliasUVAndSurfaceSem
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
 	Call->Id = FGuid::NewGuid();
 	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
-	const std::array<FMaterialExpressionInput, 3> Roots{{
-		{Call.Get(), 0, Alias}, {Call.Get(), 0, Coordinates}, {Call.Get(), 0, SurfaceId}}};
+	const std::array<FMaterialExpressionInput, 2> Roots{{
+		{Call.Get(), 0, Alias}, {Call.Get(), 0, Coordinates}}};
 	const std::array<DMaterialExpression*, 1> Graph{Call.Get()};
 	const auto Built = MIR::BuildGraph(Graph, Roots);
 	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
@@ -940,9 +1032,13 @@ TEST(FMaterialExpressionTests, BuildFunctionDefaultsPreserveAliasUVAndSurfaceSem
 	const auto& UV = Built.IR.Nodes[Built.Roots[1]];
 	EXPECT_TRUE(MIR::Matches(UV.GetInstruction(), MIR::FInstruction{MIR::EExternal::UVChannel}));
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[UV.Inputs[0]].GetLiteral().X, 0.f);
-	const auto& Surface = Built.IR.Nodes[Built.Roots[2]];
-	EXPECT_TRUE(MIR::Matches(Surface.GetInstruction(), MIR::FInstruction{MIR::FMakeMaterialAttributes{}}));
-	EXPECT_EQ(Built.IR.Nodes[Surface.Inputs[0]].GetLiteral(), (FMaterialProgramLiteral{.2f, .3f, .4f}));
+	FMaterialRootInputs Outputs;
+	Outputs.bUseMaterialAttributes = true;
+	Outputs.Attributes = {Call.Get(), 0, SurfaceId};
+	const auto Surface = MIR::FGraphBuilder(Graph).FinishSurface(Outputs);
+	ASSERT_TRUE(Surface);
+	const auto Color = Surface.IR.GetAttribute(EMaterialProperty::MP_BaseColor).ExpressionIndex;
+	EXPECT_EQ(Surface.IR.Nodes[Color].GetLiteral(), (FMaterialProgramLiteral{.2f, .3f, .4f}));
 	Scalar->Port.Default = {.Kind = EMaterialFunctionDefaultKind::Input, .InputId = AliasId};
 	const auto Cyclic = Function->SetFunctionExpressions(Body);
 	EXPECT_FALSE(Cyclic);
@@ -1319,16 +1415,20 @@ TEST(FMaterialExpressionTests, BuildSamplesAndSurfaceAttributesWithoutProgramNod
 	Surface->Normal = {Sample.Get(), 1};
 	Get->Id = {1, 2, 3, 3}; Get->Surface = {Surface.Get()};
 	const std::array<DMaterialExpression*, 3> Expressions{Sample.Get(), Surface.Get(), Get.Get()};
-	const std::array Roots{FMaterialExpressionInput{Surface.Get()}, FMaterialExpressionInput{Get.Get(), 0}, FMaterialExpressionInput{Sample.Get(), 7}};
-	auto Built = MIR::BuildGraph(Expressions, Roots);
+	const std::array Roots{FMaterialExpressionInput{Get.Get(), 0}, FMaterialExpressionInput{Sample.Get(), 7}};
+	const auto Selected = MIR::BuildGraph(Expressions, Roots);
+	ASSERT_TRUE(Selected);
+	EXPECT_EQ(Selected.IR.Nodes[Selected.Roots[0]].ResultType, EMaterialProgramValueType::Float3);
+	EXPECT_EQ(Selected.IR.Nodes[Selected.Roots[1]].ResultType, EMaterialProgramValueType::Texture2D);
+	FMaterialRootInputs Outputs;
+	Outputs.bUseMaterialAttributes = true;
+	Outputs.Attributes = {Surface.Get()};
+	auto Built = MIR::FGraphBuilder(Expressions).FinishSurface(Outputs);
 	ASSERT_TRUE(Built);
 	EXPECT_EQ(std::ranges::count_if(Built.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D); }), 1);
-	EXPECT_EQ(Built.IR.Nodes[Built.Roots[1]].ResultType, EMaterialProgramValueType::Float3);
-	EXPECT_EQ(Built.IR.Nodes[Built.Roots[2]].ResultType, EMaterialProgramValueType::Texture2D);
+	EXPECT_FALSE(std::ranges::contains(Built.IR.Nodes, EMaterialProgramValueType::MaterialAttributes, &MIR::FNode::ResultType));
 	ASSERT_EQ(Built.Parameters.size(), 1u);
 	EXPECT_EQ(Built.Parameters[0].Id, Sample->Metadata.Name.ToString());
-	Built.IR.bAggregateAttributes = true;
-	Built.IR.AggregateAttributesIndex = Built.Roots[0];
 	MIR::FCompilerInput CompilerInput{{.IR = Built.IR, .Parameters = Built.Parameters, .Sources = Built.Sources}};
 
 	const auto CompilerEnvironmentResult = BuildDefaultMaterialCompilerEnvironment(CompilerInput.Environment);
@@ -1564,87 +1664,85 @@ TEST(FMaterialExpressionTests, EveryMappedConcreteClassExposesApplicableInputs)
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-	struct FEntry { DClass* Class; MIR::FInstruction Instruction; EMaterialProgramValueType Type; };
-	const std::array Entries{
-		FEntry{DMaterialExpressionScalarConstant::StaticClass(), MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionScalarParameter::StaticClass(), MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionVector2Constant::StaticClass(), MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float2},
-
-		FEntry{DMaterialExpressionVector3Constant::StaticClass(), MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float3},
-
-		FEntry{DMaterialExpressionVector4Constant::StaticClass(), MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float4},
-		FEntry{DMaterialExpressionVector4Parameter::StaticClass(), MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, EMaterialProgramValueType::Float4},
-		FEntry{DMaterialExpressionTextureParameter::StaticClass(), MIR::FInstruction{MIR::FParameter{MIR::EParameter::TextureParameter, {}}}, EMaterialProgramValueType::Texture2D},
-		FEntry{DMaterialExpressionAdd::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionSubtract::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Subtract}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionMultiply::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionDivide::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Divide}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionMinimum::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Minimum}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionMaximum::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Maximum}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionNegate::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Negate}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionOneMinus::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::OneMinus}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionAbsolute::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Absolute}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionSaturate::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Saturate}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionClamp::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Clamp}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionLerp::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Lerp}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionSine::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sine}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionCosine::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cosine}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionDot::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Dot}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionCross::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cross}}, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionLength::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Length}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionDistance::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Distance}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionPow::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Pow}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionSqrt::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sqrt}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionExp::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Exp}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionLog::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Log}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionFloor::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Floor}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionCeil::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Ceil}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionRound::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Round}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionFrac::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Frac}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionFmod::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Fmod}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionStep::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Step}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionSmoothStep::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::SmoothStep}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionSign::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sign}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionReflect::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Reflect}}, EMaterialProgramValueType::Float2},
-		FEntry{DMaterialExpressionNormalize::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Normalize}}, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionMakeVector2::StaticClass(), MIR::FInstruction{MIR::EComposite::MakeFloat2}, EMaterialProgramValueType::Float2},
-		FEntry{DMaterialExpressionSplat2::StaticClass(), MIR::FInstruction{MIR::EComposite::Splat2}, EMaterialProgramValueType::Float2},
-		FEntry{DMaterialExpressionMakeVector3::StaticClass(), MIR::FInstruction{MIR::EComposite::MakeFloat3}, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionSplat3::StaticClass(), MIR::FInstruction{MIR::EComposite::Splat3}, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionMakeVector4::StaticClass(), MIR::FInstruction{MIR::EComposite::MakeFloat4}, EMaterialProgramValueType::Float4},
-		FEntry{DMaterialExpressionSplat4::StaticClass(), MIR::FInstruction{MIR::EComposite::Splat4}, EMaterialProgramValueType::Float4},
-		FEntry{DMaterialExpressionBlendNormalsRNM::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::BlendNormalsRNM}}, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionComponentMask::StaticClass(), MIR::FInstruction{MIR::FSwizzle{}}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionTextureSample2D::StaticClass(), MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}}, EMaterialProgramValueType::Float4},
-		FEntry{DMaterialExpressionTextureSampleParameter2D::StaticClass(), MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D}, EMaterialProgramValueType::Float4},
-		FEntry{DMaterialExpressionWorldPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::WorldPosition}, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionTime::StaticClass(), MIR::FInstruction{MIR::EExternal::Time}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionCameraPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::CameraPosition}, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionCameraVector::StaticClass(), MIR::FInstruction{MIR::EExternal::CameraVector}, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionObjectPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::ObjectPosition}, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionVertexNormal::StaticClass(), MIR::FInstruction{MIR::EExternal::VertexNormal}, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionScreenPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::ScreenPosition}, EMaterialProgramValueType::Float2},
-		FEntry{DMaterialExpressionViewSize::StaticClass(), MIR::FInstruction{MIR::EExternal::ViewSize}, EMaterialProgramValueType::Float2},
-		FEntry{DMaterialExpressionStaticBool::StaticClass(), MIR::FInstruction{MIR::EAuthoring::StaticBool}, EMaterialProgramValueType::StaticBool},
-		FEntry{DMaterialExpressionStaticSwitch::StaticClass(), MIR::FInstruction{MIR::EAuthoring::StaticSwitch}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionQualitySwitch::StaticClass(), MIR::FInstruction{MIR::EAuthoring::QualitySwitch}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionFeatureLevelSwitch::StaticClass(), MIR::FInstruction{MIR::EAuthoring::FeatureLevelSwitch}, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionTransformPosition::StaticClass(), MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformPosition, {}}}, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionTransformDirection::StaticClass(), MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformDirection, {}}}, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionTransformNormal::StaticClass(), MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformNormal, {}}}, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionTextureCoordinates::StaticClass(), MIR::FInstruction{MIR::EAuthoring::TextureCoordinates}, EMaterialProgramValueType::Float2},
-		FEntry{DMaterialExpressionMakeMaterialAttributes::StaticClass(), MIR::FInstruction{MIR::FMakeMaterialAttributes{}}, EMaterialProgramValueType::MaterialAttributes},
-		FEntry{DMaterialExpressionGetMaterialAttributes::StaticClass(), MIR::FInstruction{MIR::EAuthoring::GetMaterialAttributes}, EMaterialProgramValueType::MaterialAttributes},
-		FEntry{DMaterialExpressionSetMaterialAttributes::StaticClass(), MIR::FInstruction{MIR::EAuthoring::SetMaterialAttributes}, EMaterialProgramValueType::MaterialAttributes},
-		FEntry{DMaterialExpressionFunctionInput::StaticClass(), MIR::FInstruction{MIR::EAuthoring::FunctionInput}, EMaterialProgramValueType::MaterialAttributes},
-		FEntry{DMaterialExpressionFunctionOutput::StaticClass(), MIR::FInstruction{MIR::EAuthoring::FunctionOutput}, EMaterialProgramValueType::MaterialAttributes},
-		FEntry{DMaterialExpressionFunctionCall::StaticClass(), MIR::FInstruction{MIR::EAuthoring::FunctionCall}, EMaterialProgramValueType::MaterialAttributes}};
+	const std::array Classes{
+		DMaterialExpressionScalarConstant::StaticClass(),
+		DMaterialExpressionScalarParameter::StaticClass(),
+		DMaterialExpressionVector2Constant::StaticClass(),
+		DMaterialExpressionVector3Constant::StaticClass(),
+		DMaterialExpressionVector4Constant::StaticClass(),
+		DMaterialExpressionVector4Parameter::StaticClass(),
+		DMaterialExpressionTextureParameter::StaticClass(),
+		DMaterialExpressionAdd::StaticClass(),
+		DMaterialExpressionSubtract::StaticClass(),
+		DMaterialExpressionMultiply::StaticClass(),
+		DMaterialExpressionDivide::StaticClass(),
+		DMaterialExpressionMinimum::StaticClass(),
+		DMaterialExpressionMaximum::StaticClass(),
+		DMaterialExpressionNegate::StaticClass(),
+		DMaterialExpressionOneMinus::StaticClass(),
+		DMaterialExpressionAbsolute::StaticClass(),
+		DMaterialExpressionSaturate::StaticClass(),
+		DMaterialExpressionClamp::StaticClass(),
+		DMaterialExpressionLerp::StaticClass(),
+		DMaterialExpressionSine::StaticClass(),
+		DMaterialExpressionCosine::StaticClass(),
+		DMaterialExpressionDot::StaticClass(),
+		DMaterialExpressionCross::StaticClass(),
+		DMaterialExpressionLength::StaticClass(),
+		DMaterialExpressionDistance::StaticClass(),
+		DMaterialExpressionPow::StaticClass(),
+		DMaterialExpressionSqrt::StaticClass(),
+		DMaterialExpressionExp::StaticClass(),
+		DMaterialExpressionLog::StaticClass(),
+		DMaterialExpressionFloor::StaticClass(),
+		DMaterialExpressionCeil::StaticClass(),
+		DMaterialExpressionRound::StaticClass(),
+		DMaterialExpressionFrac::StaticClass(),
+		DMaterialExpressionFmod::StaticClass(),
+		DMaterialExpressionStep::StaticClass(),
+		DMaterialExpressionSmoothStep::StaticClass(),
+		DMaterialExpressionSign::StaticClass(),
+		DMaterialExpressionReflect::StaticClass(),
+		DMaterialExpressionNormalize::StaticClass(),
+		DMaterialExpressionMakeVector2::StaticClass(),
+		DMaterialExpressionSplat2::StaticClass(),
+		DMaterialExpressionMakeVector3::StaticClass(),
+		DMaterialExpressionSplat3::StaticClass(),
+		DMaterialExpressionMakeVector4::StaticClass(),
+		DMaterialExpressionSplat4::StaticClass(),
+		DMaterialExpressionBlendNormalsRNM::StaticClass(),
+		DMaterialExpressionComponentMask::StaticClass(),
+		DMaterialExpressionTextureSample2D::StaticClass(),
+		DMaterialExpressionTextureSampleParameter2D::StaticClass(),
+		DMaterialExpressionWorldPosition::StaticClass(),
+		DMaterialExpressionTime::StaticClass(),
+		DMaterialExpressionCameraPosition::StaticClass(),
+		DMaterialExpressionCameraVector::StaticClass(),
+		DMaterialExpressionObjectPosition::StaticClass(),
+		DMaterialExpressionVertexNormal::StaticClass(),
+		DMaterialExpressionScreenPosition::StaticClass(),
+		DMaterialExpressionViewSize::StaticClass(),
+		DMaterialExpressionStaticBool::StaticClass(),
+		DMaterialExpressionStaticSwitch::StaticClass(),
+		DMaterialExpressionQualitySwitch::StaticClass(),
+		DMaterialExpressionFeatureLevelSwitch::StaticClass(),
+		DMaterialExpressionTransformPosition::StaticClass(),
+		DMaterialExpressionTransformDirection::StaticClass(),
+		DMaterialExpressionTransformNormal::StaticClass(),
+		DMaterialExpressionTextureCoordinates::StaticClass(),
+		DMaterialExpressionMakeMaterialAttributes::StaticClass(),
+		DMaterialExpressionGetMaterialAttributes::StaticClass(),
+		DMaterialExpressionSetMaterialAttributes::StaticClass(),
+		DMaterialExpressionFunctionInput::StaticClass(),
+		DMaterialExpressionFunctionOutput::StaticClass(),
+		DMaterialExpressionFunctionCall::StaticClass(),
+	};
 	uint32 Index = 0;
 
-	for (const auto& Entry : Entries)
+	for (auto* Class : Classes)
 	{
 		TStrongObjectPtr<DMaterialExpression> Expression(Cast<DMaterialExpression>(
-			NewObject(Entry.Class, Durin::GetTransientPackage(), FName("CatalogExpression" + std::to_string(++Index)))));
+			NewObject(Class, Durin::GetTransientPackage(), FName("CatalogExpression" + std::to_string(++Index)))));
 		ASSERT_NE(Expression.Get(), nullptr);
 		Expression->Id = {1, 2, 3, Index};
 		if (auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()))
@@ -1670,7 +1768,7 @@ TEST(FMaterialExpressionTests, EveryMappedConcreteClassExposesApplicableInputs)
 			EXPECT_EQ(Expression->GetInput(static_cast<int32>(Pin)), &Input);
 			EXPECT_EQ(Input.GetExpressionId(), (FGuid{11, 12, Index, Pin + 1}));
 		});
-		EXPECT_EQ(Expression->GetClass(), Entry.Class);
+		EXPECT_EQ(Expression->GetClass(), Class);
 	}
 }
 

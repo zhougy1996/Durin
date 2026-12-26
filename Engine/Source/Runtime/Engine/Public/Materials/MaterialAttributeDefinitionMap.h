@@ -7,7 +7,6 @@
 
 namespace Durin
 {
-	enum class EMaterialAttributeBlend : uint8 { Linear, NormalizedNormal };
 	struct FMaterialAttributeDefinition
 	{
 		FGuid AttributeID;
@@ -15,7 +14,6 @@ namespace Durin
 		std::string_view Name;
 		FMaterialValueSemantics Semantics;
 		FMaterialProgramLiteral DefaultValue;
-		EMaterialAttributeBlend Blend = EMaterialAttributeBlend::Linear;
 	};
 	class FMaterialAttributeDefinitionMap
 	{

@@ -1,7 +1,6 @@
 #include "Materials/MaterialIR.h"
 #include "MaterialIRValidation.h"
 #include "Hash/CanonicalHash.h"
-#include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionPins.h"
 
 namespace Durin
@@ -191,28 +190,6 @@ namespace Durin
 				if (ReadMode == EMaterialTextureReadMode::Grad) Signature.Inputs[2] = Signature.Inputs[0];
 			}
 		}
-		else if (MIR::Matches(Instruction, MIR::EAuthoring::BlendMaterialAttributes))
-		{
-			if (ResultType != Type::MaterialAttributes) return std::nullopt;
-			Signature.InputCount = 3;
-			Signature.Inputs[0] = One(Type::MaterialAttributes);
-			Signature.Inputs[1] = One(Type::MaterialAttributes);
-			Signature.Inputs[2] = One(Type::Float);
-			return Signature;
-		}
-		else if (MIR::Matches(Instruction, MIR::FMakeMaterialAttributes{}))
-		{
-			if (ResultType != Type::MaterialAttributes) return std::nullopt;
-			Signature.InputCount = uint8(FMaterialAttributeDefinitionMap::GetDefinitions().size());
-			for (uint8 Index = 0; Index < Signature.InputCount; ++Index)
-				Signature.Inputs[Index] = One(GetMaterialSurfaceOutputType(
-					FMaterialAttributeDefinitionMap::GetDefinitions()[Index].Property));
-		}
-		else if (MIR::MatchesAny(Instruction, MIR::EAuthoring::GetMaterialAttributes, MIR::EAuthoring::SetMaterialAttributes))
-		{
-			if (ResultType != Type::MaterialAttributes) return std::nullopt;
-			Same(1, Type::MaterialAttributes);
-		}
 		else if (MIR::MatchesAny(Instruction, MIR::ETexture::TextureSampleCube, MIR::ETexture::TextureSample2D))
 		{
 			if (ResultType != Type::Float4) return std::nullopt;
@@ -359,14 +336,6 @@ namespace Durin
 			if (!MaterialStagesContain(Inputs.front().Stages, Stage::Vertex)) return std::nullopt;
 			return FMaterialValueSemantics{ResultType, Stage::Pixel};
 		}
-		if (MIR::Matches(Instruction, MIR::FMakeMaterialAttributes{}))
-		{
-			const auto Fields = FMaterialAttributeDefinitionMap::GetDefinitions();
-			for (size_t Index = 0; Index < Inputs.size(); ++Index)
-				if (!MaterialStagesContain(Inputs[Index].Stages, Fields[Index].Semantics.Stages))
-					return std::nullopt;
-			return Result;
-		}
 		if (const auto* Transform = std::get_if<MIR::FTransform>(&Instruction))
 		{
 			using Space = EMaterialCoordinateSpace;
@@ -380,14 +349,14 @@ namespace Durin
 		}
 		if (MIR::MatchesAny(Instruction, MIR::EOperator::Dot, MIR::EOperator::Distance)
 			&& Inputs[0].Type != Inputs[1].Type) return std::nullopt;
-		if (MIR::MatchesAny(Instruction, MIR::EAuthoring::BlendMaterialAttributes, MIR::EAuthoring::StaticBool,
+		if (MIR::MatchesAny(Instruction, MIR::EAuthoring::StaticBool,
 			MIR::EAuthoring::StaticSwitch, MIR::EAuthoring::QualitySwitch, MIR::EAuthoring::FeatureLevelSwitch))
 			return std::nullopt;
 		if (MIR::Matches(Instruction, MIR::EExternal::VertexNormal))
 			return WithStages(Result, Inputs, Stage::Vertex);
 		if (MIR::MatchesAny(Instruction, MIR::EExternal::CameraVector, MIR::EExternal::ScreenPosition,
 			MIR::ESceneTexture::SceneTexture, MIR::ESceneTexture::SceneDepth, MIR::EOperator::DecodeNormalRG,
-			MIR::EOperator::BlendNormalsRNM, MIR::EAuthoring::GetMaterialAttributes, MIR::EAuthoring::SetMaterialAttributes)
+			MIR::EOperator::BlendNormalsRNM)
 			|| (IsMaterialSamplingNode(Instruction) && MIR::GetTextureReadMode(Instruction) != EMaterialTextureReadMode::Level))
 			return WithStages(Result, Inputs, Stage::Pixel);
 		return WithStages(Result, Inputs);

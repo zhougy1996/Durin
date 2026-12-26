@@ -214,14 +214,6 @@ namespace Durin
 		}
 
 		template <typename TSink>
-		auto AppendIRDomain(TSink& Bytes, const MIR::FModule& IR) -> void
-		{
-			AppendLittleEndian(Bytes, IR.Domain);
-			AppendLittleEndian(Bytes, static_cast<uint8>(IR.bAggregateAttributes));
-			AppendLittleEndian(Bytes, IR.AggregateAttributesIndex);
-		}
-
-		template <typename TSink>
 		auto AppendIRRoot(TSink& Bytes, const MIR::FModule::FAttributeRoot& Root) -> void
 		{
 			AppendGuid(Bytes, Root.AttributeID);
@@ -589,8 +581,6 @@ namespace Durin
 				else IR.CustomOutputRoots.push_back({.AttributeID = Slot.Id, .Type = Slot.Semantics.Type,
 					.LegalStages = Slot.Semantics.Stages, .Literal = Slot.DefaultValue});
 			}
-		IR.bAggregateAttributes = Input.IR.bAggregateAttributes;
-		IR.AggregateAttributesIndex = Input.IR.AggregateAttributesIndex;
 		const auto HashKey = [](const FByteBuffer& Key) { return FXxHash64::HashBuffer(Key).HashValue; };
 		std::unordered_map<FByteBuffer, uint32, decltype(HashKey)> PureValues;
 		std::function<uint32(uint32)> Emit = [&](uint32 Index) -> uint32 {
@@ -613,42 +603,25 @@ namespace Durin
 			Indices[Index] = NewIndex;
 			return NewIndex;
 		};
-		if (IR.bAggregateAttributes)
-		{
-			// Surface construction is lowered before normalization. Both authoring
-			// modes share final-property filtering and reachability from this point.
-			const auto& Surface = Nodes[IR.AggregateAttributesIndex];
-			for (size_t Index = 0; Index < FMaterialAttributeDefinitionMap::GetDefinitions().size(); ++Index)
+		for (auto& Root : IR.AttributeRoots)
+			if (const auto* Definition = FMaterialAttributeDefinitionMap::Find(Root.AttributeID);
+				Definition && !Roots.Attributes.contains(Root.AttributeID))
 			{
-				auto& Root = IR.GetAttribute(FMaterialAttributeDefinitionMap::GetDefinitions()[Index].Property);
-				Root.bExpression = true;
-				Root.ExpressionIndex = Index < Surface.Inputs.size() ? Surface.Inputs[Index] : 0;
-				Root.bExpression = Index < Surface.Inputs.size();
+				Root.bExpression = false;
+				Root.Literal = Definition->DefaultValue;
 			}
-			IR.bAggregateAttributes = false;
-		}
-		{
-			for (auto& Root : IR.AttributeRoots)
-				if (const auto* Definition = FMaterialAttributeDefinitionMap::Find(Root.AttributeID);
-					Definition && !Roots.Attributes.contains(Root.AttributeID))
-				{
-					Root.bExpression = false;
-					Root.Literal = Definition->DefaultValue;
-				}
 
-			IR.AggregateAttributesIndex = 0;
-			for (auto* RootGroup : {&IR.AttributeRoots, &IR.CustomOutputRoots})
+		for (auto* RootGroup : {&IR.AttributeRoots, &IR.CustomOutputRoots})
+		{
+			std::ranges::sort(*RootGroup, {}, &MIR::FModule::FAttributeRoot::AttributeID);
+			for (auto& Root : *RootGroup)
 			{
-				std::ranges::sort(*RootGroup, {}, &MIR::FModule::FAttributeRoot::AttributeID);
-				for (auto& Root : *RootGroup)
+				if (Root.bExpression) { Root.ExpressionIndex = Emit(Root.ExpressionIndex); Root.Literal = {}; }
+				else
 				{
-					if (Root.bExpression) { Root.ExpressionIndex = Emit(Root.ExpressionIndex); Root.Literal = {}; }
-					else
-					{
-						Root.ExpressionIndex = 0;
-						const std::array Components{&Root.Literal.X, &Root.Literal.Y, &Root.Literal.Z, &Root.Literal.W};
-						for (uint32 Index = static_cast<uint32>(Root.Type) + 1; Index < 4; ++Index) *Components[Index] = 0.f;
-					}
+					Root.ExpressionIndex = 0;
+					const std::array Components{&Root.Literal.X, &Root.Literal.Y, &Root.Literal.Z, &Root.Literal.W};
+					for (uint32 Index = static_cast<uint32>(Root.Type) + 1; Index < 4; ++Index) *Components[Index] = 0.f;
 				}
 			}
 		}
@@ -805,12 +778,7 @@ namespace Durin
 
 		if (IR.Domain > EMaterialDomain::PostProcess)
 			return std::unexpected("Unsupported material domain.");
-		AppendIRDomain(Size, IR);
-		if (IR.bAggregateAttributes
-			&& (IR.AggregateAttributesIndex >= IR.Nodes.size()
-				|| IR.Nodes[IR.AggregateAttributesIndex].ResultType != EMaterialProgramValueType::MaterialAttributes
-				|| !MaterialStagesContain(IR.Nodes[IR.AggregateAttributesIndex].LegalStages, EMaterialEvaluationStage::Pixel)))
-			return std::unexpected("Material IR aggregate Surface Root expression is invalid.");
+		AppendLittleEndian(Size, IR.Domain);
 		if (IR.AttributeRoots.size() != FMaterialAttributeDefinitionMap::GetDefinitions().size())
 			return std::unexpected("Material IR attribute schema is incomplete.");
 
@@ -848,7 +816,7 @@ namespace Durin
 		OutBytes.reserve(*Size);
 		AppendIRHeader(OutBytes, IR);
 		for (const auto& Node : IR.Nodes) AppendIRNode(OutBytes, Node);
-		AppendIRDomain(OutBytes, IR);
+		AppendLittleEndian(OutBytes, IR.Domain);
 		for (const auto* Group : {&IR.AttributeRoots, &IR.CustomOutputRoots})
 		{
 			auto Roots = *Group;

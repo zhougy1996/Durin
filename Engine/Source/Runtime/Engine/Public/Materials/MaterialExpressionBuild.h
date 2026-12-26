@@ -30,17 +30,26 @@ namespace Durin
 			bool DefaultValue = false;
 		};
 
-		// Function texture defaults are values, not fake resource nodes or IR indices.
+		// Attribute storage lives in the build session shared by all function invocations.
+		using FAttributes = std::vector<uint32>;
 		struct FValue
 		{
-			std::variant<uint32, FTextureDefault, FStaticBoolReference> Value = InvalidIndex;
 			FValue() = default;
 			FValue(uint32 Index) : Value(Index) {}
 			FValue(FTextureDefault Texture) : Value(std::move(Texture)) {}
 			FValue(FStaticBoolReference StaticBool) : Value(std::move(StaticBool)) {}
+			auto GetAttributes() const -> const FAttributes*
+			{
+				const auto* Fields = std::get_if<const FAttributes*>(&Value);
+				return Fields ? *Fields : nullptr;
+			}
 			auto GetIndex() const -> const uint32* { return std::get_if<uint32>(&Value); }
 			auto GetTexture() const -> const FTextureDefault* { return std::get_if<FTextureDefault>(&Value); }
 			auto GetStaticBool() const -> const FStaticBoolReference* { return std::get_if<FStaticBoolReference>(&Value); }
+		private:
+			friend class FEmitter;
+			explicit FValue(const FAttributes& Attributes) : Value(&Attributes) {}
+			std::variant<uint32, FTextureDefault, FStaticBoolReference, const FAttributes*> Value = InvalidIndex;
 		};
 
 		struct FBuildEnvironment
@@ -102,10 +111,8 @@ namespace Durin
 			ENGINE_API auto FunctionInput(const FMaterialFunctionPort& Port) -> FValue;
 			ENGINE_API auto FunctionOutput(const DMaterialExpressionFunctionOutput& Terminal) -> void;
 			ENGINE_API auto FunctionCall(const DMaterialExpressionFunctionCall& Call) -> void;
-			// Called in property order. An empty assignment inherits the prototype or definition default.
-			using FAttributeAssignment = std::function<std::optional<uint32>(EMaterialProperty)>;
-			ENGINE_API auto Aggregate(uint32 Prototype, const FAttributeAssignment& Assignment) -> uint32;
-			ENGINE_API auto Attribute(uint32 Aggregate, EMaterialProperty Property) -> uint32;
+			ENGINE_API auto MakeAttributes(FAttributes Values) -> FValue;
+			ENGINE_API auto ResolveAttributes(const FMaterialExpressionInput& Input) -> FValue;
 			// Operands must already match the instruction signature.
 			ENGINE_API auto Emit(FNode Node) -> uint32;
 			ENGINE_API auto CallShaderFunctionFile(std::string_view Source, FShaderFunction Signature,
@@ -129,7 +136,7 @@ namespace Durin
 		private:
 			friend class FGraphBuilderImpl;
 			explicit FEmitter(FGraphBuilderImpl& InBuilder) : Builder(InBuilder) {}
-			auto AttributeLiteral(EMaterialProperty Property, const FMaterialProgramLiteral& Value) -> uint32;
+			auto AttributeDefaults(const FMaterialAttributeValues& Defaults) -> FValue;
 			auto MatchesType(const FValue& Value, EMaterialProgramValueType Type) const -> bool;
 			auto TryValidCast(FValue Value, EMaterialProgramValueType DestType) -> FValue;
 			auto ResolveNumericLink(const FMaterialExpressionInput& Input) -> uint32;

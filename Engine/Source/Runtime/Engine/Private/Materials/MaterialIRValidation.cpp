@@ -64,7 +64,7 @@ namespace Durin
 		};
 		std::vector<uint32> Depth(IR.Nodes.size(), 1);
 		uint32 LinkCount = static_cast<uint32>(std::ranges::count(IR.CustomOutputRoots, true, &MIR::FModule::FAttributeRoot::bExpression));
-		LinkCount += IR.bAggregateAttributes ? 1u : static_cast<uint32>(
+		LinkCount += static_cast<uint32>(
 			std::ranges::count(IR.AttributeRoots, true, &MIR::FModule::FAttributeRoot::bExpression));
 		for (uint32 Index = 0; Index < IR.Nodes.size(); ++Index)
 		{
@@ -114,7 +114,6 @@ namespace Durin
 		for (const auto& Input : IR.GetRoots())
 		{
 			const auto* Definition = FMaterialAttributeDefinitionMap::Find(Input.AttributeID);
-			if (Definition && IR.bAggregateAttributes) continue;
 			if (Input.bExpression && !MaterialStagesContain(IR.Nodes[Input.ExpressionIndex].LegalStages, Input.LegalStages))
 			{
 				Fail("Material IR root requires a value of the declared type and shader stage.");

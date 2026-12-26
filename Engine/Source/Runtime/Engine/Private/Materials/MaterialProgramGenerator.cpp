@@ -32,7 +32,7 @@ namespace Durin
 			case EMaterialProgramValueType::Texture2D:
 				return "Texture2D<float4>";
 			case EMaterialProgramValueType::TextureCube: return "TextureCube<float4>";
-			case EMaterialProgramValueType::MaterialAttributes: return "FMaterialSurface";
+			case EMaterialProgramValueType::MaterialAttributes:
 			case EMaterialProgramValueType::StaticBool: return {};
 			}
 			return {};
@@ -101,12 +101,7 @@ namespace Durin
 		const auto* Entry = Resolved ? Resolved->Descriptor : nullptr;
 		OutSource.clear();
 		if (!Resolved)
-		{
-			if (IR.bAggregateAttributes || std::ranges::any_of(IR.Nodes, [](const auto& Node) {
-				return MIR::Matches(Node.GetInstruction(), MIR::FMakeMaterialAttributes{});
-			})) return std::unexpected("Material source generation requires lowered property roots; normalize aggregate attributes first.");
 			if (const auto Domain = ValidateMaterialEvaluationDomain(IR); !Domain) return Domain;
-		}
 		if (IR.Version != MaterialProgramFormatVersion
 			|| IR.Nodes.size() > MaterialFunctionMaxExpandedNodes)
 		{

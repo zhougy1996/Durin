@@ -309,10 +309,6 @@ namespace Durin::Testing
 				{
 					Expression = NewObject<DMaterialExpressionSubtract>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::FMakeMaterialAttributes{}))
-				{
-					Expression = NewObject<DMaterialExpressionMakeMaterialAttributes>(); break;
-				}
 				else if (MIR::Matches(Opcode, MIR::FSwizzle{}))
 				{
 					{
@@ -333,10 +329,6 @@ namespace Durin::Testing
 				else if (MIR::Matches(Opcode, MIR::EOperator::BlendNormalsRNM))
 				{
 					Expression = NewObject<DMaterialExpressionBlendNormalsRNM>(); break;
-				}
-				else if (MIR::Matches(Opcode, MIR::EAuthoring::BlendMaterialAttributes))
-				{
-					Expression = NewObject<DMaterialExpressionBlendMaterialAttributes>(); break;
 				}
 				else
 				{

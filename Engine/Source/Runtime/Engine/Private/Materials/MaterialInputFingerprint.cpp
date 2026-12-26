@@ -72,7 +72,6 @@ namespace Durin::MaterialBuildPrivate
 			auto IR(const MIR::FModule& IR) -> void
 			{
 				Value(IR.Version); Value(IR.Domain); Sequence(IR.Nodes, MaterialFunctionMaxExpandedNodes, [&](auto& V) { Node(V); });
-				Value(IR.bAggregateAttributes); Value(IR.AggregateAttributesIndex);
 				Sequence(IR.AttributeRoots, 64, [&](auto& Input) { Surface(Input); });
 				Sequence(IR.CustomOutputRoots, 64, [&](auto& Input) { Surface(Input); });
 			}

@@ -1,4 +1,5 @@
 #include "Materials/MaterialExpressionBuild.h"
+#include "Materials/MaterialExpressionPins.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Math/Constants.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
@@ -396,38 +397,41 @@ namespace Durin
 			.Inputs = {Emitter.ResolveNumericInput(Base, 3), Emitter.ResolveNumericInput(Detail, 3)}}));
 	}
 
-	static auto AttributeAssignment(MIR::FEmitter& Emitter, const FMaterialExpressionInput* Input) -> std::optional<uint32>
+	static auto ResolveAttribute(MIR::FEmitter& Emitter, const FMaterialAttributeDefinition& Field,
+		const FMaterialExpressionInput* Input) -> uint32
 	{
-		if (!Input) return {};
-		if (Input->IsConnected()) return Emitter.ResolveIndex(*Input);
-		if (Input->OutputIndex == 0) return {};
-		Emitter.Fail("Disconnected attribute input has an output selector.");
-		return MIR::InvalidIndex;
+		if (Input && Input->IsConnected())
+		{
+			const auto Value = Emitter.ResolveIndex(*Input);
+			return MaterialAttributeAllowsImplicitCast(Field.Property) ? Emitter.ValidCast(Value, Field.Semantics.Type) : Value;
+		}
+		if (Input && Input->OutputIndex != 0) Emitter.Fail("Disconnected attribute input has an output selector.");
+		return Emitter.Emit({.Instruction = MIR::FConstant{Field.DefaultValue}, .ResultType = Field.Semantics.Type});
 	}
 
 	auto DMaterialExpressionMakeMaterialAttributes::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		Emitter.Output(0, Emitter.Aggregate(MIR::InvalidIndex, [&](EMaterialProperty Property) {
-			return AttributeAssignment(Emitter, GetExpressionInputForProperty(Property));
-		}));
+		MIR::FAttributes Values;
+		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
+			Values.push_back(ResolveAttribute(Emitter, Field, GetExpressionInputForProperty(Field.Property)));
+		Emitter.Output(0, Emitter.MakeAttributes(std::move(Values)));
 	}
 
 	auto DMaterialExpressionBlendMaterialAttributes::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		const auto Left = Emitter.ResolveIndex(A), Right = Emitter.ResolveIndex(B);
-		if (Left == MIR::InvalidIndex || Right == MIR::InvalidIndex) return;
+		const auto* Left = Emitter.ResolveAttributes(A).GetAttributes();
+		const auto* Right = Emitter.ResolveAttributes(B).GetAttributes();
+		if (!Left || !Right) return;
 		const auto Weight = ResolveScalar(Emitter, Alpha);
 		if (Weight == MIR::InvalidIndex) return;
-		Emitter.Output(0, Emitter.Aggregate(MIR::InvalidIndex, [&](EMaterialProperty Property) -> std::optional<uint32> {
-			const auto* Field = FMaterialAttributeDefinitionMap::Find(Property);
-			const auto AValue = Emitter.Attribute(Left, Property);
-			const auto BValue = Emitter.Attribute(Right, Property);
-			if (AValue == MIR::InvalidIndex || BValue == MIR::InvalidIndex) return MIR::InvalidIndex;
-			auto Value = Emitter.TernaryArithmetic(MIR::EOperator::Lerp, AValue, BValue, Weight);
-			if (Field->Blend == EMaterialAttributeBlend::NormalizedNormal && Value != MIR::InvalidIndex)
-				Value = Emitter.Emit({.Instruction = MIR::FOperator{MIR::EOperator::Normalize}, .ResultType = Field->Semantics.Type, .Inputs = {Value}});
-			return Value;
-		}));
+		MIR::FAttributes Values;
+		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
+		{
+			const auto Slot = uint32(Field.Property);
+			Values.push_back(Emitter.TernaryArithmetic(MIR::EOperator::Lerp,
+				(*Left)[Slot], (*Right)[Slot], Weight));
+		}
+		Emitter.Output(0, Emitter.MakeAttributes(std::move(Values)));
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
@@ -884,8 +888,8 @@ namespace Durin
 			Sample = EmitTextureRead(Emitter, *this, MIR::InvalidIndex, Coordinates, Default->Fallback == EMaterialTextureFallback::White ? White
 				: Default->Fallback == EMaterialTextureFallback::FlatRGNormal ? Normal : Black);
 		}
-		else
-			Sample = EmitTextureRead(Emitter, *this, *ResourceValue.GetIndex(), Coordinates);
+		else if (const auto* Index = ResourceValue.GetIndex()) Sample = EmitTextureRead(Emitter, *this, *Index, Coordinates);
+		else return Emitter.Fail("Texture2D sample requires a 2D resource.");
 		EmitSampleOutputs(Emitter, Sample, Emitter.IsNormalTexture(ResourceValue));
 	}
 
@@ -912,7 +916,8 @@ namespace Durin
 			const std::array White{1.f,1.f,1.f,1.f}, Black{0.f,0.f,0.f,1.f};
 			Sample = EmitTextureRead(Emitter, *this, MIR::InvalidIndex, Coordinates, Default->Fallback == EMaterialTextureFallback::White ? White : Black);
 		}
-		else Sample = EmitTextureRead(Emitter, *this, *Resource.GetIndex(), Coordinates);
+		else if (const auto* Index = Resource.GetIndex()) Sample = EmitTextureRead(Emitter, *this, *Index, Coordinates);
+		else return Emitter.Fail("Cube sample requires a Cube resource.");
 		EmitSampleOutputs(Emitter, Sample, false);
 	}
 
@@ -932,27 +937,39 @@ namespace Durin
 		for (const auto ID : AttributeIDs)
 			if (!FMaterialAttributeDefinitionMap::Find(ID) || !Seen.insert(ID).second)
 				return Emitter.Fail("Surface attribute output identity is unknown or duplicated.");
-		const auto Index = Emitter.ResolveIndex(Surface);
-		if (Index == MIR::InvalidIndex) return;
+		const auto* Values = Emitter.ResolveAttributes(Surface).GetAttributes();
+		if (!Values) return;
 		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 			if (IsSelected(Field.Property))
-				Emitter.Output(uint32(Field.Property), Emitter.Attribute(Index, Field.Property));
+				Emitter.Output(uint32(Field.Property), (*Values)[uint32(Field.Property)]);
 	}
 
 	auto DMaterialExpressionSetMaterialAttributes::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		std::map<EMaterialProperty, const FMaterialExpressionInput*> Assignments;
+		std::array<const FMaterialExpressionInput*, MaterialProgramMaxNodeInputCount> Assignments{};
+		bool HasOverrides = false;
 		for (const auto& Attribute : Attributes)
 		{
-			const auto Property = Attribute.GetProperty();
-			if (!FMaterialAttributeDefinitionMap::Find(Property) || !Assignments.emplace(Property, &Attribute.Input).second)
+			const auto* Field = FMaterialAttributeDefinitionMap::Find(Attribute.AttributeID);
+			if (!Field || Assignments[uint32(Field->Property)])
 				return Emitter.Fail("Surface override contains an invalid or duplicate attribute.");
+			if (!Attribute.Input.IsConnected() && Attribute.Input.OutputIndex != 0)
+				return Emitter.Fail("Disconnected attribute input has an output selector.");
+			HasOverrides |= Attribute.Input.IsConnected();
+			Assignments[uint32(Field->Property)] = &Attribute.Input;
 		}
-		const auto Prototype = AttributeAssignment(Emitter, &Surface);
-		if (Prototype == MIR::InvalidIndex) return;
-		Emitter.Output(0, Emitter.Aggregate(Prototype.value_or(MIR::InvalidIndex), [&](EMaterialProperty Property) {
-			const auto It = Assignments.find(Property);
-			return AttributeAssignment(Emitter, It == Assignments.end() ? nullptr : It->second);
-		}));
+		if (!Surface.IsConnected() && Surface.OutputIndex != 0)
+			return Emitter.Fail("Disconnected attribute input has an output selector.");
+		const auto Prototype = Surface.IsConnected() ? Emitter.ResolveAttributes(Surface) : MIR::FValue{};
+		const auto* Base = Prototype.GetAttributes();
+		if (Base && !HasOverrides) return Emitter.Output(0, Prototype);
+		MIR::FAttributes Values;
+		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
+		{
+			const auto Slot = uint32(Field.Property);
+			const auto* Input = Assignments[Slot];
+			Values.push_back(Base && (!Input || !Input->IsConnected()) ? (*Base)[Slot] : ResolveAttribute(Emitter, Field, Input));
+		}
+		Emitter.Output(0, Emitter.MakeAttributes(std::move(Values)));
 	}
 }

@@ -26,18 +26,18 @@ namespace Durin
 	}
 
 	// Local validation sees a function boundary as a typed input. No callee body is required.
-	auto MIR::FGraphBuilderImpl::ValidationInput(EMaterialProgramValueType Type, EMaterialEvaluationStage Stages) -> uint32
+	auto MIR::FGraphBuilderImpl::ValidationInput(EMaterialProgramValueType Type, EMaterialEvaluationStage Stages) -> FValue
 	{
 		check(ValidationMode);
 		if (!Result.Diagnostics.empty()) return InvalidIndex;
-		auto [It, Inserted] = ValidationInputs.try_emplace(std::pair{Type, Stages}, InvalidIndex);
+		auto [It, Inserted] = ValidationInputs.try_emplace(std::pair{Type, Stages});
 		if (!Inserted) return It->second;
 		if (Type == EMaterialProgramValueType::MaterialAttributes)
 		{
-			It->second = Emitter.Aggregate(InvalidIndex, [&](EMaterialProperty Output) -> std::optional<uint32> {
-				const auto Field = GetMaterialSurfaceOutputSemantics(Output);
-				return ValidationInput(Field.Type, Field.Stages);
-			});
+			FAttributes Attributes;
+			for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
+				Attributes.push_back(*ValidationInput(Field.Semantics.Type, Field.Semantics.Stages).GetIndex());
+			It->second = Emitter.MakeAttributes(std::move(Attributes));
 			return It->second;
 		}
 		if (Result.IR.Nodes.size() >= MaterialFunctionMaxExpandedNodes)
@@ -109,12 +109,8 @@ namespace Durin
 			Value = UVChannel(0);
 			break;
 		case EMaterialFunctionDefaultKind::MaterialAttributes:
-		{
-			Value = Aggregate(InvalidIndex, [&](EMaterialProperty Property) -> std::optional<uint32> {
-				return AttributeLiteral(Property, GetMaterialSurfaceOutputDefault(Default.Surface, Property));
-			});
+			Value = AttributeDefaults(Default.Surface);
 			break;
-		}
 		default: return Builder.Fail("Function input has no usable binding or default.");
 		}
 		if (!MatchesType(Value, Port.Type)) return Builder.Fail("Function default type does not match its input declaration.");

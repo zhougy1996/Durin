@@ -67,11 +67,6 @@ namespace Durin::MIR
 	{
 		auto operator==(const FVertexInterpolator&) const -> bool = default;
 	};
-	struct FMakeMaterialAttributes
-	{
-		auto operator==(const FMakeMaterialAttributes&) const -> bool = default;
-	};
-
 	// Native, pure numeric Slang functions only. The body uses arg0, arg1, ... and
 	// can read declared pass resources. Project packed results with swizzles.
 	struct FShaderFunction
@@ -98,7 +93,7 @@ namespace Durin::MIR
 	using FInstruction = std::variant<std::monostate, FConstant, FParameter,
 		FCollectionParameter, FOperator, EComposite, FSwizzle, FTextureRead,
 		FSceneTextureRead, FTransform, FCustomDataRead, EExternal,
-		FVertexInterpolator, FMakeMaterialAttributes, EAuthoring, FShaderFunctionCall>;
+		FVertexInterpolator, EAuthoring, FShaderFunctionCall>;
 
 
 	inline auto GetTextureReadMode(const FInstruction& Instruction) -> EMaterialTextureReadMode
@@ -263,8 +258,6 @@ namespace Durin::MIR
 			}
 			auto operator==(const FAttributeRoot&) const -> bool = default;
 		};
-		bool bAggregateAttributes = false;
-		uint32 AggregateAttributesIndex = 0;
 		std::vector<FAttributeRoot> AttributeRoots;
 		std::vector<FAttributeRoot> CustomOutputRoots;
 		auto GetRoots() const
