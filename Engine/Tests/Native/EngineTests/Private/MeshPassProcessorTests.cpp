@@ -143,7 +143,7 @@ TEST_F(FRendererSceneContractTests, PassProcessorRegistrationRejectsInvalidFacto
 TEST_F(FRendererSceneContractTests, MeshPassRegistrationsAreScopedToShadingPath)
 {
 	using namespace Durin; using namespace RendererPrivate;
-	constexpr auto Pass = EMeshPipelinePass::HitProxy;
+	constexpr auto Pass = EMeshPipelinePass::Forward;
 	const auto DesktopIndex = FPassProcessorManager::GetPSOCollectorIndex(EShadingPath::Deferred, Pass);
 	ASSERT_GE(DesktopIndex, 0);
 	const auto Create = +[](int32 Index) {

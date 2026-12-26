@@ -157,7 +157,11 @@ TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsCollectAllMaterialPa
 			EXPECT_EQ(State.Depth.bEnableWrite, Policy == EMaterialDepthWritePolicy::Enabled
 				|| (Policy == EMaterialDepthWritePolicy::Automatic && Blend != EMaterialBlendMode::Translucent));
 			for (const auto Pass : {EMeshPipelinePass::Forward,
-				EMeshPipelinePass::SortedTranslucency, EMeshPipelinePass::ShadowDepth, EMeshPipelinePass::GBuffer, EMeshPipelinePass::HitProxy})
+				EMeshPipelinePass::SortedTranslucency, EMeshPipelinePass::ShadowDepth, EMeshPipelinePass::GBuffer,
+#if DURIN_WITH_EDITOR
+				EMeshPipelinePass::HitProxy,
+#endif
+			})
 			{
 				SCOPED_TRACE(std::format("blend={},policy={},pass={}", uint8(Blend), uint8(Policy), uint8(Pass)));
 				const auto Description = DescribeMeshPipeline(Pass, State, Topology, Blend);
@@ -221,8 +225,10 @@ TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsNormalizeShadowIdent
 	EXPECT_EQ(Description.Rasterizer.DepthBiasConstantFactor, 0.f);
 	EXPECT_EQ(Description.Rasterizer.DepthBiasSlopeFactor, 0.f);
 	EXPECT_EQ(Description.Rasterizer.DepthBiasClamp, 0.f);
+#if DURIN_WITH_EDITOR
 	const auto HitProxy = DescribeMeshPipeline(EMeshPipelinePass::HitProxy, {}, EGeometryTopology::TriangleList);
 	EXPECT_EQ(HitProxy.Depth.CompareOp, ERHIDepthCompareOp::GreaterOrEqual);
+#endif
 }
 
 
@@ -2060,7 +2066,10 @@ TEST_F(FRendererSceneContractTests, CompiledSurfaceLayoutsRejectUnsupportedContr
 	Reflection.ResourceBindings = {
 		{.Name = "MaterialView", .SetIndex = 3, .BindingIndex = 9, .Type = ERHIBindingType::UniformBuffer},
 		{.Name = "Material", .SetIndex = 2, .BindingIndex = 11, .Type = ERHIBindingType::UniformBuffer},
-		{.Name = "HitProxy", .SetIndex = 0, .BindingIndex = 7, .Type = ERHIBindingType::UniformBuffer}};
+#if DURIN_WITH_EDITOR
+		{.Name = "HitProxy", .SetIndex = 0, .BindingIndex = 7, .Type = ERHIBindingType::UniformBuffer},
+#endif
+	};
 	auto Schema = BuildShaderParameterSchema(*FSurfaceParameterProviders::GetParametersMetadata());
     ASSERT_TRUE(Schema);
     std::erase_if(Schema->Fields, [](const auto& F) { return F.ShaderName != "MaterialView" && F.ShaderName != "Material" && F.ShaderName != "HitProxy"; });
@@ -2070,7 +2079,7 @@ TEST_F(FRendererSceneContractTests, CompiledSurfaceLayoutsRejectUnsupportedContr
     ASSERT_TRUE(Accepted);
     const FMaterialShaderBindingLayout Layout(*Accepted, ResolveSurfaceBinding);
 	ASSERT_TRUE(Layout.IsValid());
-	ASSERT_EQ(Layout.GetEntries().size(), 3u);
+	ASSERT_EQ(Layout.GetEntries().size(), Reflection.ResourceBindings.size());
     const auto View = std::ranges::find(Layout.GetEntries(), std::string("MaterialView"), &FMaterialShaderBindingLayout::FEntry::Name);
     const auto Material = std::ranges::find(Layout.GetEntries(), std::string("Material"), &FMaterialShaderBindingLayout::FEntry::Name);
     ASSERT_NE(View, Layout.GetEntries().end()); ASSERT_NE(Material, Layout.GetEntries().end());
