@@ -2,7 +2,7 @@
 
 Summary: Build all eligible source plugins independently of project enablement; select plugins at startup and deploy only the enabled closure.
 
-Last reviewed: 2026-11-13
+Last reviewed: 2026-12-26
 
 Status: Active
 Completed:
@@ -21,9 +21,27 @@ implementation, automated qualification and user-reported manual acceptance
 pass. Stage 6 (cooked plugin deployment) is complete for Win64 Debug: the existing
 Cook transaction freezes Game selection/defaults, and Stage publishes one
 complete source-independent Game. Stage 7's Win64 integration, source toggle,
-final builds and documentation qualification pass. Native macOS build/staging/
-execution and privileged link/junction execution remain unqualified; Stage 7 and
-the overall plan remain open. Native staging currently rejects non-Win64 targets.
+final builds and documentation qualification pass. Stage 7 remains open for macOS
+application startup and relocated cooked Game execution.
+
+Stage 7 macOS source qualification (2026-12-26):
+
+- Tested `80ab00afc` on macOS arm64 Debug with AppleClang 21.0.0. Windows
+  was skipped as requested. Earlier Win64 results retain their original scope.
+- All 21 `PluginResolutionTests` passed under `MacOS-arm64-Debug-DurinEditor`,
+  including startup edits, dependency selection, inventory drift, mounts and
+  layered defaults. Detached inventory tests use synthetic Win64 metadata.
+- Incremental `all` builds passed for `MacOS-arm64-Debug-DurinEditor` and
+  `MacOS-arm64-Debug-DurinGame`. For Engine and Sandbox, checked each version 2
+  inventory's platform, architecture, configuration, variant and library paths.
+  Both Editor inventories contained Water and WaterEditor despite only Sandbox
+  explicitly enabling Water. Both Game inventories contained only Water.
+  In a fresh Python process per inventory, `ctypes.CDLL` loaded every plugin
+  library and resolved `InitializeModule`. Module phases were not invoked.
+- Native export rejects non-Win64 requests in `ExportPipeline.cpp` and requires
+  Win64 x64 receipts in `NativeDeployment.cpp`. A macOS source Game build cannot
+  supply a relocated cooked Game receipt. Privileged Windows junction tests
+  remain outside this run.
 
 Stage 6 acceptance and Stage 7 Win64 qualification (2026-11-13):
 
@@ -1277,7 +1295,7 @@ Acceptance gate:
 
 Dependencies: Stages 1-6, including Stage 3.1 and the management UI.
 
-Status: In progress; Win64 qualification completed on 2026-11-13, native macOS pending.
+Status: In progress. Win64 qualified on 2026-11-13. See Current Status for macOS coverage.
 
 Modules/tools: All owners above; all workspace consumers;
 documentation and applicable CI jobs.
@@ -1292,9 +1310,11 @@ Outcome: Restart-based plugins are a supported source-engine workflow.
   across every project in Durin.dworkspace, so bounded module builds alone
   cannot qualify this build-graph change. Reuse earlier passing results when
   relevant inputs/environment are unchanged; do not repeat per documentation edit.
-- [ ] Qualify Win64 native startup and relocated cooked Game execution. Run
-  available macOS build/native acceptance through its owner or CI; record any
-  unavailable platform gate explicitly rather than claiming full coverage.
+- [x] Qualify Win64 native startup and relocated cooked Game execution.
+- [x] Build both macOS variants, run native plugin resolution tests and verify
+  the Editor and Game plugin inventories and dynamic library loading.
+- [ ] Verify macOS host startup with the selected plugins and run a relocated
+  cooked Game after GameExport supports macOS staging.
 - [x] Add focused regression coverage to existing metadata, module/startup,
   package, shader, and cook suites; avoid redundant implementation-mirroring tests.
 - [x] Publish lasting descriptor/build contracts under Workspace/Development,
@@ -1320,10 +1340,10 @@ Acceptance gate:
 Implement 1 -> 1.1 -> 2 -> 3 -> 3.1 -> 4, then UI (5) and cook (6), then
 qualification (7). Stages 3.1 and 4 completed on 2026-11-12 with the acceptance
 above. Stage 5 completed on 2026-11-12 after user-reported manual acceptance;
-Stage 6 is complete for Win64 Debug; Stage 7's remaining gate is native macOS
-staging support and build/execution qualification through an available owner or CI lane.
-Preserve earlier receipts as
-historical evidence and apply the replacement rules recorded by Stage 3.1.
+Stage 6 is complete for Win64 Debug. For Stage 7, use a macOS application
+host to verify plugin phase execution and restart. Relocated execution also
+requires macOS support in the Game export pipeline.
+Preserve earlier receipts as historical evidence and apply the replacement rules recorded by Stage 3.1.
 Stage 1.1 completed on 2026-11-12 with the final acceptance above. Earlier
 checkpoint receipts remain historical; use final-input evidence for continuation.
 Stages 5 and 6 are logically independent after Stage 4; this is not authorization

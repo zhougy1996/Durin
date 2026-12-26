@@ -4,7 +4,7 @@ Summary: Define plugin descriptors, project dependencies, startup choices, sourc
 
 Modules: Projects, Core, Engine, ShaderBuild, MainFrame
 
-Last reviewed: 2026-11-14
+Last reviewed: 2026-12-26
 
 ## Implemented Boundary
 
@@ -23,9 +23,10 @@ build dependency on Projects so the module belongs to both runtime variants;
 Launch admits the frozen native selection before mount and renderer setup;
 the host executes its module phases before their consumers. Content mounts,
 early authored shader roots, and layered defaults are integrated.
-MainFrame provides restart-required plugin management. Win64 cooked Games use
-the detached deployment inventories described below; native macOS staging remains
-unqualified in the [implementation plan](../Plans/RestartBasedPluginSystem.md).
+MainFrame provides restart-required plugin management. macOS source builds publish
+Runtime plugin libraries for Game and both Runtime and Editor libraries for
+Editor. Cooked Game staging is limited to Win64 by the
+[Game export pipeline](../Runtime/Application/GameDeployment.md).
 
 Core no longer parses project fields. Projects supplies validated mount values
 through Core's mount mechanism. Ordinary project admission, status/history
