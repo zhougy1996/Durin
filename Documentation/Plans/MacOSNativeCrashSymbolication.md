@@ -25,7 +25,15 @@ EXC_BAD_ACCESS top frames to MacOSProcessCrashHandlerTests.cpp:57 on the
 main queue and DurinFaultWorker respectively. Abort resolved to line 68
 and terminate to the handler. Receipts in `Build/CrashProbe`. Stage 1 on `07098c91d` with the backend split passed 13 portable
 crash diagnostics tests, including CDB regression and a POSIX context
-without a dump. Stage 2 on `33a276c9c` plus incident changes passed 22 portable tests and matched all four retained Stage 0 PIDs using the standalone CLI. Next: Stage 3.
+without a dump. Stage 2 on `33a276c9c` plus incident changes passed 22 portable tests and matched all four retained Stage 0 PIDs using the standalone CLI.
+
+Stage 3 on `5b3f07e8f` plus build/export changes passed Debug
+SandboxGameReceipt, ExportComponent, DurinLauncher and GameExportContractTests.
+Rebuilding the Game receipt after changing GameExport aligned Cook fingerprints.
+DebugDelivery under `Build/CrashProbe` contains 20 UUID/arm64-verified private
+bundles for 22 images. External Tracy and Vulkan were absent as expected.
+Neither the delivery nor its zip contains dSYMs. Optimized probe PIDs 72469
+and 72514 retained source lines. Next: Stage 4.
 
 ## Goal
 
@@ -64,10 +72,10 @@ under Build and record the revision, configuration and limitations here.
 
 ### Stage 3: Preserve build and export symbols
 
-- [ ] Keep Release optimization with debug information. Generate dSYMs while
+- [x] Keep Release optimization with debug information. Generate dSYMs while
   object files exist, verify each owned Mach-O UUID and architecture, and
   archive independently of rebuilt outputs. Avoid unchanged Debug work.
-- [ ] Verify final export identities, preserve a separate manifest with
+- [x] Verify final export identities, preserve a separate manifest with
   symbols and exclude private symbols from the distributed Game.
 
 ### Stage 4: Symbolicate and report threads

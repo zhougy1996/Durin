@@ -118,3 +118,8 @@ if(MSVC)
 	add_compile_options(/Zc:preprocessor)
 	add_compile_options(/FS)
 endif()
+
+if(APPLE)
+	# Preserve optimized line tables and debug maps until post-link dSYM generation.
+	add_compile_options("$<$<CONFIG:Release>:-g>")
+endif()

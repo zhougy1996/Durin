@@ -4,6 +4,7 @@
 #include "Misc/TargetIdentity.h"
 #if defined(__APPLE__)
 #include <mach-o/loader.h>
+#include <uuid/uuid.h>
 #endif
 #include "Json/Json.h"
 #include "Misc/FileHelper.h"
@@ -45,7 +46,7 @@ namespace Durin
             Require(Stream.good(),"Cannot write: "+File.generic_string());
         }
 #if defined(__APPLE__)
-        auto MachImports(const Path& File, FJsonNodeView Policy) -> std::vector<std::string>
+        auto MachImports(const Path& File, FJsonNodeView Policy, std::string& ImageUuid) -> std::vector<std::string>
         {
             Require(Text(Policy,"SystemPolicy")=="macos-system-v1","Expected macOS prerequisite policy");
             const auto Roots=Policy.GetView("SystemLibraryRoots");
@@ -71,6 +72,15 @@ namespace Durin
                     Require(Stop && Stop!=Name,"Invalid Mach-O string");
                     return std::string(Name,Stop);
                 };
+                if(Command.cmd==LC_UUID)
+                {
+                    uuid_command Uuid{};
+                    Require(Command.cmdsize>=sizeof(Uuid) && ImageUuid.empty(),"Invalid Mach-O UUID command");
+                    std::memcpy(&Uuid,Cursor,sizeof(Uuid));
+                    uuid_string_t Value{};
+                    uuid_unparse_lower(Uuid.uuid,Value);
+                    ImageUuid=Value;
+                }
                 if(Command.cmd==LC_RPATH)
                 {
                     rpath_command RPath{};
@@ -107,12 +117,12 @@ namespace Durin
             return Result;
         }
 #endif
-        auto Imports(const Path& File, FJsonNodeView Policy, bool Mac) -> std::vector<std::string>
+        auto Imports(const Path& File, FJsonNodeView Policy, bool Mac, std::string& ImageUuid) -> std::vector<std::string>
         {
 #if defined(__APPLE__)
-            if (Mac) return MachImports(File,Policy);
+            if (Mac) return MachImports(File,Policy,ImageUuid);
 #else
-            (void)Policy; (void)Mac;
+            (void)Policy; (void)Mac; (void)ImageUuid;
 #endif
             const auto Bytes=FFileHelper::LoadFileToArray(File); Require(Bytes.has_value(),"Cannot inspect PE: "+File.generic_string());
             const auto& B=*Bytes;
@@ -159,9 +169,36 @@ namespace Durin
             std::set<std::string> NativeFiles,NativeBinaries,NativeLibraries,RequiredFiles;
             std::map<std::string,std::string> Destinations;
             std::map<std::string,Path> Files;
-            std::map<std::string,std::string> Hashes;
+            std::map<std::string,std::string> Hashes,ImageUuids;
             std::string SelectedReceiptJson,AvailabilityReceiptJson,Executable;
         };
+        // Delivery may rename DurinGame. Select symbols by the validated input UUID
+        // and original file name. The copy loop checks the delivered bytes by hash.
+        auto PublishSymbols(const FStagingPlan& Plan,const Path& Archive,const Path& Evidence) -> void
+        {
+            FJsonDocument Manifest;
+            auto Images=Manifest.GetMutableRoot();
+            Images.EnsureArray();
+            for(const auto& [Relative,Uuid]:Plan.ImageUuids)
+            {
+                const auto Bundle=Plan.Files.at(Relative).filename().string()+".dSYM";
+                const auto Source=Archive/Uuid/Bundle;
+                const bool Present=!Uuid.empty() && std::filesystem::is_directory(Source);
+                auto Entry=Images.AppendObject();
+                Entry.SetChildValue("Image",Relative);
+                Entry.SetChildValue("Uuid",Uuid);
+                Entry.SetChildValue("Architecture","arm64");
+                Entry.SetChildValue("Available",Present);
+                if(Present)
+                {
+                    const auto Destination=Evidence/Uuid;
+                    std::filesystem::create_directories(Destination);
+                    std::filesystem::copy(Source,Destination/Bundle,
+                        std::filesystem::copy_options::recursive | std::filesystem::copy_options::skip_symlinks);
+                }
+            }
+            Save(Evidence/"Symbols.json",Manifest.ToString());
+        }
         auto MakePlan(const FExportTarget& Target,const std::function<bool()>& Cancel,std::string& Category) -> FStagingPlan
         {
             FStagingPlan P;
@@ -238,7 +275,7 @@ namespace Durin
             { const auto Name=StringUtils::FoldAscii(Path(Relative).filename().generic_string()); Require(NativeNames.emplace(Name,Relative).second,"Duplicate native loader identity: "+Name); Queue.push_back(Relative); }
             for (size_t I=0;I<Queue.size();++I)
             {
-                Check(); for (const auto& Name:Imports(P.Files.at(Queue[I]),System.GetRootView(),Target.Platform=="MacOS"))
+                Check(); for (const auto& Name:Imports(P.Files.at(Queue[I]),System.GetRootView(),Target.Platform=="MacOS",P.ImageUuids[Queue[I]]))
                 {
                     if (Target.Platform=="MacOS")
                     {
@@ -322,6 +359,8 @@ namespace Durin
         // Full source/backend/native provenance is an external immutable generation.
         const auto Evidence=Path(Target.Output.generic_string()+".evidence");
         Require(std::filesystem::create_directory(Evidence),"Stage evidence directory already exists");
+        if(Mac && !Target.Prebuilt)
+            PublishSymbols(Plan,Target.Artifacts.parent_path()/"Symbols"/"MacOS",Evidence/"Symbols");
         Save(Evidence/"TargetReceipt.json",Plan.SelectedReceiptJson); M.SetChildValue("NativeReceiptSha256",FileSha256(Evidence/"TargetReceipt.json"));
         Save(Evidence/"AvailabilityReceipt.json",Plan.AvailabilityReceiptJson);
         Save(Evidence/"ExportEvidence.json",Plan.Snapshot.ToString()); Save(Evidence/"Backend.json",Target.BackendJson);

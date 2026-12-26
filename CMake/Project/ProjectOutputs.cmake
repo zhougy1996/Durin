@@ -4,7 +4,21 @@ include_guard(GLOBAL)
 
 include("${CMAKE_CURRENT_LIST_DIR}/TargetDependencyClosure.cmake")
 
+function(durin_archive_macos_symbols target)
+	if(NOT APPLE)
+		return()
+	endif()
+	get_target_property(_type ${target} TYPE)
+	if(_type MATCHES "^(EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)$")
+		add_custom_command(TARGET ${target} POST_BUILD
+			COMMAND "${Python_EXECUTABLE}" "${DURIN_WORKSPACE_DIR}/Tools/CrashTool/symbols.py"
+				"$<TARGET_FILE:${target}>" "${DURIN_WORKSPACE_DIR}/Build/Symbols/MacOS"
+			VERBATIM)
+	endif()
+endfunction()
+
 function(durin_target_set_runtime_outputs target)
+	durin_archive_macos_symbols(${target})
 	if(APPLE AND DURIN_RUNTIME_VARIANT STREQUAL "DurinGame")
 		# Source and staged Game images must not fall back to a checkout or SDK.
 		set_target_properties(${target} PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE
