@@ -81,14 +81,14 @@ namespace Durin
 		FMetalGraphicsPipelineState(FRHIShader* InVertex,
 			FRHIShader* InFragment, FRHIVertexDeclaration* InDeclaration,
 			NS::SharedPtr<MTL::RenderPipelineState> InPipeline,
-			FRHIRenderTargetLayout InRenderTargets,
+			FGraphicsPipelineRenderTargets InRenderTargets, uint8 InRasterSamples,
 			FRasterizerStateInitializerRHI InRasterizer,
 			MTL::PrimitiveType InPrimitiveType,
 			std::shared_ptr<const FPipelineLayoutDesc> InLayout,
 			NS::SharedPtr<MTL::DepthStencilState> InDepthStencil,
 			std::shared_ptr<const FMetalBindingPlan> InBindings)
 			: FRHIGraphicsPipelineState(InVertex, InFragment), Vertex(InVertex), Fragment(InFragment), Declaration(InDeclaration),
-				Pipeline(std::move(InPipeline)), RenderTargets(std::move(InRenderTargets)),
+				Pipeline(std::move(InPipeline)), RenderTargets(InRenderTargets), RasterSamples(InRasterSamples),
 				Rasterizer(InRasterizer), PrimitiveType(InPrimitiveType),
 				Layout(std::move(InLayout)),
 				DepthStencil(std::move(InDepthStencil)), Bindings(std::move(InBindings)) {}
@@ -107,11 +107,15 @@ namespace Durin
 		auto GetValidationVertexElements() const -> FVertexDeclarationElementList override { return GetVertexElements(); }
 		auto IsCompatibleWithPass(const FRHIRenderTargetLayout& Targets) const -> bool override
 		{
-			return RenderTargets == Targets;
+			return MatchesRenderTargets(Targets);
 		}
 #endif
-		auto GetRenderTargets() const -> const FRHIRenderTargetLayout&
-			{ return RenderTargets; }
+		auto MatchesRenderTargets(const FRHIRenderTargetLayout& Targets) const -> bool
+		{
+			const auto Samples = Targets.NumColorRenderTargets
+				? Targets.ColorAttachments[0].RenderTarget.NumSamples : Targets.DepthStencilAttachment.NumSamples;
+			return RasterSamples == Samples && RenderTargets == FGraphicsPipelineRenderTargets(Targets);
+		}
 		auto GetRasterizer() const -> const FRasterizerStateInitializerRHI&
 			{ return Rasterizer; }
 		auto GetPrimitiveType() const -> MTL::PrimitiveType { return PrimitiveType; }
@@ -137,7 +141,8 @@ namespace Durin
 		FShaderRHIRef Fragment;
 		FVertexDeclarationRHIRef Declaration;
 		NS::SharedPtr<MTL::RenderPipelineState> Pipeline;
-		FRHIRenderTargetLayout RenderTargets;
+		FGraphicsPipelineRenderTargets RenderTargets;
+		uint8 RasterSamples;
 		FRasterizerStateInitializerRHI Rasterizer;
 		MTL::PrimitiveType PrimitiveType;
 		std::shared_ptr<const FPipelineLayoutDesc> Layout;

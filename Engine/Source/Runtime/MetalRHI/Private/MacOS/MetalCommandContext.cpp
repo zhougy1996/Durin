@@ -446,7 +446,7 @@ namespace Durin
 				const FMetalAutoreleasePool Pool;
 				auto* Pipeline = dynamic_cast<FMetalGraphicsPipelineState*>(&State);
 				requiref(RenderEncoder && Pipeline
-					&& Pipeline->GetRenderTargets() == CurrentRenderTargetLayout,
+					&& Pipeline->MatchesRenderTargets(CurrentRenderTargetLayout),
 					"Metal graphics pipeline does not match the active render pass.");
 				GraphicsPipeline = Pipeline;
 				GraphicsParameters.Reset(Pipeline->GetBindingPlan());

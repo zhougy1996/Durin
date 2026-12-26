@@ -1885,6 +1885,8 @@ TEST(FMetalRHITextureTests, DepthArrayLayersDrawIndependently)
 				Durin::FGraphicsPipelineStateInitializer Initializer;
 				Initializer.VertexDeclaration = Declaration.GetReference();
 				Initializer.RenderTargetLayout = Pass.RenderTargetLayout;
+				// A cached depth pipeline may have been created for a different cascade load action.
+				Initializer.RenderTargetLayout.DepthStencilAttachment.LoadAction = Durin::ERHIRenderTargetLoadAction::Load;
 				{
 					auto StateDesc = Initializer.RasterizerState->GetInitializer();
 					StateDesc.CullMode = Durin::ERHICullMode::None;

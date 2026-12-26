@@ -238,7 +238,8 @@ namespace Durin
 		auto DepthStencil = NS::TransferPtr(Device->newDepthStencilState(DepthDesc.get()));
 		if (!DepthStencil) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		GraphicsPipelinesCreated.fetch_add(1, std::memory_order_relaxed);
-		return new FMetalGraphicsPipelineState(Vertex, Fragment, Initializer.VertexDeclaration, std::move(Pipeline), Initializer.RenderTargetLayout, Initializer.RasterizerState->GetInitializer(), bLineList ? MTL::PrimitiveTypeLine : MTL::PrimitiveTypeTriangle, std::move(Key->PipelineLayout), std::move(DepthStencil), std::move(Bindings));
+		return new FMetalGraphicsPipelineState(Vertex, Fragment, Initializer.VertexDeclaration, std::move(Pipeline),
+			Key->RenderTargets, Key->MultisampleState.RasterSamples, Initializer.RasterizerState->GetInitializer(), bLineList ? MTL::PrimitiveTypeLine : MTL::PrimitiveTypeTriangle, std::move(Key->PipelineLayout), std::move(DepthStencil), std::move(Bindings));
 	}
 
 	auto CreateMetalComputePipeline(MTL::Device* Device, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState>
