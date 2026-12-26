@@ -430,6 +430,9 @@ namespace Durin
 		InSceneViewport->InitializeViewState(RendererModule);
 		if (!std::ranges::contains(AuxiliarySceneViewports, InSceneViewport))
 		{
+			// A late registration missed PublishWorld. Zero denotes an unproduced output,
+			// even for an independent preview scene before the first world publication.
+			InSceneViewport->SetSceneGeneration(std::max<uint64>(1, SceneGeneration));
 			AuxiliarySceneViewports.push_back(InSceneViewport);
 		}
 	}

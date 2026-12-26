@@ -40,11 +40,16 @@ TEST(FAssetDetailCustomizationTests, PreservesTextureControlsAndCollectionDeclar
 	const auto TextureLayout = Durin::CreateDetailLayoutBuilder();
 	TextureLayout->ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails());
 	EXPECT_EQ(TextureLayout->GetVisibleRowCount(), TextureRowCount);
+	const auto Projected = Durin::PropertyEditor::BuildVisiblePropertyRows(*TextureLayout);
+	ASSERT_EQ(Projected.size(), TextureControls.size());
 	for (const char* Name : TextureControls)
 	{
 		auto* Property = Texture->GetClass()->FindPropertyByName(Name);
 		ASSERT_NE(Property, nullptr);
 		EXPECT_TRUE(TextureLayout->IsDefaultPropertySuppressed(Texture, *Property, 0));
+		EXPECT_TRUE(std::ranges::any_of(Projected, [Property](const auto& Row) {
+			return Row.GetMemberProperty() == Property && Row.GetHandle()->IsEditable();
+		})) << Name;
 	}
 	const auto Search = Durin::CreateDetailLayoutBuilder("Alpha Mip Mode");
 	Search->ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails());

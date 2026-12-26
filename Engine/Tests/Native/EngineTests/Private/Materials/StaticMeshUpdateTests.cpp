@@ -1,3 +1,4 @@
+#include "Widgets/MonaWidgetRoot.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "EngineTestEnvironment.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
@@ -533,6 +534,24 @@ TEST_F(FStaticMeshSceneVulkanTests, PreviewTogglesWireframeAndReleasesItsWorld)
 		const auto Worlds = Harness.GetPreviewWorlds();
 		ASSERT_EQ(Worlds.size(), 1u);
 		World = Durin::FObjectKey(Worlds.front());
+		using namespace Durin;
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({640, 480}, 1));
+		const auto Viewport = Preview.GetViewportWidget();
+		ASSERT_TRUE(Viewport);
+		ASSERT_TRUE(Root.SetContent(Viewport));
+		Root.Update();
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {20, 30}}));
+		EXPECT_EQ(Root.GetCapture(), Viewport);
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::Move, {40, 50}}));
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::Up, {40, 50}}));
+		EXPECT_FALSE(Root.GetCapture());
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::MiddleDown, {20, 30}}));
+		EXPECT_EQ(Root.GetCapture(), Viewport);
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::Move, {60, 70}}));
+		Root.LoseCapture();
+		EXPECT_FALSE(Root.GetCapture());
+		EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::Wheel, .Position = {20, 30}, .WheelDelta = 1}));
 		EXPECT_FALSE(Preview.IsWireframe());
 		Preview.SetWireframe(true);
 		EXPECT_TRUE(Preview.IsWireframe());

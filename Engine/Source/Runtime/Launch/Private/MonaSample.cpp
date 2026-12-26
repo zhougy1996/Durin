@@ -135,8 +135,6 @@ namespace Durin::MonaSample
 				if (Mode == ESample::Scene)
 				{
 					Sample->Scene = FSceneViewport::CreateOffscreen(&Sample->Client);
-					auto Main = GEngine->GetMainSceneViewport();
-					Sample->Scene->SetSceneGeneration(Main ? std::max<uint64>(1, Main->GetSceneGeneration()) : 1);
 					GEngine->RegisterAuxiliarySceneViewport(Sample->Scene);
 					auto View = std::make_shared<MViewport>();
 					View->SetDesiredSize({480, 240});

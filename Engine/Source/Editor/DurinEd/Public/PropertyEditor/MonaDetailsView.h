@@ -12,32 +12,40 @@ namespace Durin
 	class DTransactor;
 	class IDetailHostContext;
 
-	// Borrowed objects are consumed synchronously when constructing the property maps.
-	struct FDetailsViewObjects
+	using FDetailsProjection = std::vector<PropertyEditor::FRetainedDetailRow> (*)(const IDetailLayoutBuilder&);
+
+	struct FDetailsViewHeader
 	{
-		std::vector<DObject*> Objects;
-		bool bReadOnly = false;
 		TObjectKey<AActor> ContextActor;
 		PropertyEditor::FReferenceActions ReferenceActions;
 	};
 
-	class IMonaDetailsHost
+	struct FDetailsViewArgs
 	{
-	public:
-		virtual ~IMonaDetailsHost() = default;
-		virtual auto IsSelectionCurrent() const -> bool = 0;
-		virtual auto IsHeaderCurrent() -> bool = 0;
-		virtual auto BuildHeader(const std::shared_ptr<MVerticalBox>& Header) -> FDetailsViewObjects = 0;
-		virtual auto CreateHostContext() -> std::shared_ptr<IDetailHostContext> = 0;
-		virtual auto PrepareWrite() -> bool = 0;
-		virtual auto ReportError(std::string Error) -> void = 0;
+		bool bIncludeTransient = true;
+		bool bShowFunctions = true;
+		// View-specific additions follow class customizations and precede default rows.
+		std::function<void(IDetailLayoutBuilder&)> CustomizeLayout;
+		FDetailsProjection Project = PropertyEditor::BuildVisibleDetailRows;
+		std::function<bool()> IsReadOnly;
+		std::function<bool()> IsCurrent;
+		std::function<bool()> PrepareWrite;
+		std::function<void(std::string)> ReportError;
+		std::function<FDetailsViewHeader(const std::shared_ptr<MVerticalBox>&)> BuildHeader;
+		std::function<std::shared_ptr<IDetailHostContext>()> CreateHostContext;
+		// Optional workspace services. Commands must outlive the open view.
+		DTransactor* History = nullptr;
+		const FEditorHistoryCommands* Commands = nullptr;
 	};
 
 	class IMonaDetailsView
 	{
 	public:
 		virtual ~IMonaDetailsView() = default;
-		virtual auto InvalidateLayoutCache() -> void = 0;
+		virtual auto SetObject(DObject* Object, bool bForceRefresh = false) -> void = 0;
+		virtual auto SetObjects(std::span<DObject* const> Objects, bool bForceRefresh = false) -> void = 0;
+		// Retire callbacks immediately and replace widgets on the next tick.
+		virtual auto ForceRefresh() -> void = 0;
 		virtual auto EnqueueDeferredAction(std::function<void()> Action) -> void = 0;
 		virtual auto AsWidget() -> std::shared_ptr<MWidget> = 0;
 		virtual auto FocusSearch() -> void = 0;
@@ -46,9 +54,6 @@ namespace Durin
 		virtual auto Close() -> void = 0;
 	};
 
-	using FDetailsProjection = std::vector<PropertyEditor::FRetainedDetailRow> (*)(const IDetailLayoutBuilder&);
-	DURINED_API auto CreateDetailView(std::weak_ptr<IMonaDetailsHost> Host, DTransactor& History,
-		const FEditorHistoryCommands& Commands, FDetailsProjection Project = PropertyEditor::BuildVisibleDetailRows)
-		-> std::shared_ptr<IMonaDetailsView>;
+	DURINED_API auto CreateDetailView(FDetailsViewArgs Args) -> std::shared_ptr<IMonaDetailsView>;
 	DURINED_API auto MakeMonaNumber(std::string_view Label, const PropertyEditor::FNumericPropertyEdit& Binding) -> FMonaNumber;
 }

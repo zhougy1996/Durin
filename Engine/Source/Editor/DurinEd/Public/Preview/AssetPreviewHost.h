@@ -9,6 +9,7 @@
 namespace Durin
 {
 	enum class EMaterialQualityLevel : uint8;
+	class MWidget;
 	class AActor;
 	class DDirectionalLightComponent;
 }
@@ -71,6 +72,9 @@ namespace Durin
 		DURINED_API auto GetFeatureLevel() const -> ERHIFeatureLevel;
 		DURINED_API auto SetVisible(bool bVisible) -> void;
 		DURINED_API auto Tick(float DeltaSeconds) -> void;
+		// The retained view observes the scene. The host disconnects its input before scene teardown.
+		DURINED_API auto GetViewportWidget(std::function<void(const FAssetPreviewViewportInput&)> OnInput)
+			-> std::shared_ptr<MWidget>;
 		DURINED_API auto DrawViewport(float Width, float Height,
 			FAssetPreviewViewportInput* OutInput = nullptr) -> bool;
 

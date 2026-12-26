@@ -468,7 +468,7 @@ namespace Durin
 	auto FTexturePreview::RefreshDisplayTexture() -> void
 	{
 		UnregisterDisplayTexture();
-		if (!UploadedTexture || !Mona::GetActiveUIBackend()) return;
+		if (!UploadedTexture || (Presentation == EPresentation::Immediate && !Mona::GetActiveUIBackend())) return;
 		FTextureRHIRef Output;
 		const auto Input = UploadedTexture;
 		const auto Options = DisplayOptions;
@@ -480,7 +480,7 @@ namespace Durin
 			});
 		FlushRenderingCommands();
 		DisplayTexture = std::move(Output);
-		if (DisplayTexture)
+		if (DisplayTexture && Presentation == EPresentation::Immediate && Mona::GetActiveUIBackend())
 		{
 			RegisteredBackend = Mona::GetActiveUIBackend();
 			RegisteredBackend->RegisterTexture(DisplayTexture);

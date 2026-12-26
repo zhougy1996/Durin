@@ -40,6 +40,8 @@
 
 #include "Components/ActorComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/PointLightComponent.h"
+#include "DObject/Property.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/Actor.h"
@@ -1497,29 +1499,96 @@ TEST(FDetailsPanelTargetingTests, SearchTemporarilyExpandsNestedGroups)
 	EXPECT_FALSE(History->CanUndo());
 }
 
+TEST(FDetailsPanelTargetingTests, RetainedProjectionHonorsLayoutTransientPolicy)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DSkyLightComponent> Light(NewObject<DSkyLightComponent>());
+	const auto* Field = Light->GetClass()->FindPropertyByName("bMeasureGPUTime");
+	ASSERT_NE(Field, nullptr);
+	auto HasDiagnostic = [&](bool IncludeTransient) {
+		auto Layout = CreateDetailLayoutBuilder();
+		Layout->AddDefaultProperties(Light.Get(), IncludeTransient);
+		return std::ranges::any_of(PropertyEditor::BuildVisiblePropertyRows(*Layout),
+			[Field](const auto& Row) { return Row.GetMemberProperty() == Field; });
+	};
+	EXPECT_TRUE(HasDiagnostic(true));
+	EXPECT_FALSE(HasDiagnostic(false));
+}
+
+TEST(FDetailsPanelTargetingTests, StandaloneDetailsEditsColorAndInvokesCommonFunctions)
+{
+	using namespace Durin;
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DPointLightComponent> A(NewObject<DPointLightComponent>());
+	TStrongObjectPtr<DPointLightComponent> B(NewObject<DPointLightComponent>());
+	A->SetFlags(EObjectFlags::Transactional);
+	B->SetFlags(EObjectFlags::Transactional);
+	auto* Color = A->GetClass()->FindPropertyByName("Color")->ContainerPtrToValuePtr<FLinearColor>(A.Get());
+	Color->A = 0.375f;
+	const auto View = CreateDetailView({});
+	View->SetObject(A.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({600, 1200}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	FEditorStyle Theme;
+	ASSERT_TRUE(Theme.Publish({}));
+	Root.SetStyleSource(Theme.GetSource());
+	auto Activate = [&](FName Name) {
+		for (int Index = 0; Index < 150; ++Index)
+		{
+			if (!Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab})) return false;
+			if (const auto Focus = Root.GetFocus(); Focus && Focus->GetName() == Name)
+			{
+				const bool Handled = Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+				Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
+				return Handled;
+			}
+		}
+		return false;
+	};
+	View->Tick();
+	Root.Update();
+	ASSERT_TRUE(Activate("DetailsColor"));
+	Root.Update();
+	ASSERT_TRUE(Activate("#FF0000"));
+	EXPECT_EQ(*Color, FLinearColor(1, 0, 0, 0.375f));
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(*Color, FLinearColor(1, 1, 1, 0.375f));
+	auto* Intensity = A->GetClass()->FindPropertyByName("Intensity");
+	auto& First = *Intensity->ContainerPtrToValuePtr<float>(A.Get());
+	auto& Second = *Intensity->ContainerPtrToValuePtr<float>(B.Get());
+	First = -2;
+	Second = -4;
+	DObject* Objects[]{A.Get(), B.Get(), A.Get()};
+	View->SetObjects(Objects);
+	View->Tick();
+	Root.Update();
+	ASSERT_TRUE(Activate("NormalizeSettings"));
+	EXPECT_EQ(First, 0);
+	EXPECT_EQ(Second, 0);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(First, -2);
+	EXPECT_EQ(Second, -4);
+	View->Close();
+}
+
 TEST(FDetailsPanelTargetingTests, DeferredActionsPrecedeViewValidationAndStopAtClose)
 {
 	using namespace Durin;
-	struct FHost final : IMonaDetailsHost
-	{
-		int Builds = 0;
-		bool ReadOnly = false;
-		TStrongObjectPtr<DSceneComponent> Component{NewObject<DSceneComponent>()};
-		auto IsSelectionCurrent() const -> bool override { return true; }
-		auto IsHeaderCurrent() -> bool override { return true; }
-		auto BuildHeader(const std::shared_ptr<MVerticalBox>&) -> FDetailsViewObjects override
-		{
-			++Builds;
-			return {{Component.Get()}, ReadOnly};
-		}
-		auto CreateHostContext() -> std::shared_ptr<IDetailHostContext> override { return {}; }
-		auto PrepareWrite() -> bool override { return true; }
-		auto ReportError(std::string Error) -> void override { ADD_FAILURE() << Error; }
-	};
 	Tests::FTestEditorTransactorOwner History;
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
-	const auto Host = std::make_shared<FHost>();
-	const auto View = CreateDetailView(Host, *History.Get(), Commands);
+	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>());
+	int Builds = 0;
+	bool ReadOnly = false;
+	const auto View = CreateDetailView({
+		.bIncludeTransient = false,
+		.IsReadOnly = [&] { return ReadOnly; },
+		.ReportError = [](std::string Error) { ADD_FAILURE() << Error; },
+		.BuildHeader = [&](const auto&) { ++Builds; return FDetailsViewHeader{}; },
+		.History = History.Get(),
+		.Commands = &Commands
+	});
+	View->SetObject(Component.Get());
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
 	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
@@ -1527,7 +1596,7 @@ TEST(FDetailsPanelTargetingTests, DeferredActionsPrecedeViewValidationAndStopAtC
 	ASSERT_TRUE(Theme.Publish({}));
 	Root.SetStyleSource(Theme.GetSource());
 	View->Tick();
-	ASSERT_EQ(Host->Builds, 1);
+	ASSERT_EQ(Builds, 1);
 	Root.Update();
 	std::shared_ptr<MNumericDrag> Number;
 	for (int Index = 0; Index < 12 && !Number; ++Index)
@@ -1544,27 +1613,27 @@ TEST(FDetailsPanelTargetingTests, DeferredActionsPrecedeViewValidationAndStopAtC
 	Point.x += 40;
 	Root.Dispatch({EMonaInput::Move, Point});
 	ASSERT_EQ(Root.GetCapture(), Number);
-	ASSERT_NE(Host->Component->GetRelativeLocation(), FVector3(0));
+	ASSERT_NE(Component->GetRelativeLocation(), FVector3(0));
 	int Actions = 0;
 	View->EnqueueDeferredAction([&] {
 		++Actions;
-		View->InvalidateLayoutCache();
+		View->ForceRefresh();
 		View->Tick();
 		View->EnqueueDeferredAction([&] {
-			EXPECT_EQ(Host->Builds, 1);
+			EXPECT_EQ(Builds, 1);
 			++Actions;
-			Host->ReadOnly = true;
+			ReadOnly = true;
 		});
 	});
 	View->Tick();
 	EXPECT_EQ(Actions, 2);
-	EXPECT_EQ(Host->Builds, 2);
+	EXPECT_EQ(Builds, 2);
 	EXPECT_FALSE(Root.GetCapture());
-	EXPECT_EQ(Host->Component->GetRelativeLocation(), FVector3(0));
+	EXPECT_EQ(Component->GetRelativeLocation(), FVector3(0));
 	Root.Dispatch({EMonaInput::Up, Point});
 	EXPECT_EQ(History->GetQueueLength(), 0u);
 	View->Tick();
-	EXPECT_EQ(Host->Builds, 2);
+	EXPECT_EQ(Builds, 2);
 	View->EnqueueDeferredAction([&] { View->Close(); });
 	View->EnqueueDeferredAction([&] { ++Actions; });
 	View->Tick();

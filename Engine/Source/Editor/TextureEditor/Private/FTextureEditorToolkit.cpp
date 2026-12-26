@@ -7,18 +7,10 @@
 #include "DObject/Class.h"
 #include "DObject/Package.h"
 #include "Dialogs/FileDialog.h"
-#include "Diagnostics/TexturePayloadInspection.h"
 #include "Editor/EditorEngine.h"
 #include "Toolkits/AssetEditor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
-#include "Framework/TabLayout.h"
-#include "MonaImGui.h"
-#include "Widgets/MonaImGuiPropertyTable.h"
-#include "Widgets/MonaImGuiWidgets.h"
-#include "MonaCoreGlobals.h"
-#include "MonaUIBackend.h"
-#include "Misc/StringHelper.h"
-#include "PixelFormat.h"
+#include "Workspace/TextureWorkspace.h"
 #include "Texture/Texture2D.h"
 #include "Texture/VolumeTexture.h"
 #include "Workspace/VolumeTextureEditorWorkspace.h"
@@ -29,98 +21,6 @@
 
 namespace Durin::TextureEditor
 {
-	namespace
-	{
-		constexpr float DefaultPreviewPaneRatio = 0.70f;
-		constexpr float WideLayoutMinimumWidth = 820.0f;
-		constexpr float MinimumPreviewWidth = 440.0f;
-		constexpr float MinimumDetailsWidth = 340.0f;
-		constexpr float NarrowPreviewHeight = 430.0f;
-
-		auto FormatDimensions(uint32 Width, uint32 Height) -> std::string
-		{
-			return std::format("{} x {}", Width, Height);
-		}
-
-		auto PayloadStageName(ETexturePayloadStage Stage) -> const char*
-		{
-			switch (Stage)
-			{
-			case ETexturePayloadStage::Source: return "Source";
-			case ETexturePayloadStage::DerivedData: return "Derived";
-			case ETexturePayloadStage::Cooked: return "Cooked";
-			case ETexturePayloadStage::Decoded: return "Decoded";
-			case ETexturePayloadStage::RuntimeResource: return "GPU";
-			}
-			return "Unknown";
-		}
-
-		auto PayloadStateName(ETexturePayloadState State) -> const char*
-		{
-			switch (State)
-			{
-			case ETexturePayloadState::Unknown: return "Unknown";
-			case ETexturePayloadState::NotPresent: return "Not present";
-			case ETexturePayloadState::Available: return "Available";
-			case ETexturePayloadState::Missing: return "Missing";
-			case ETexturePayloadState::Stale: return "Stale";
-			case ETexturePayloadState::Corrupt: return "Corrupt";
-			case ETexturePayloadState::Unsupported: return "Unsupported";
-			case ETexturePayloadState::Failed: return "Failed";
-			}
-			return "Unknown";
-		}
-
-		auto PayloadRepairName(ETexturePayloadRepairAction Repair) -> const char*
-		{
-			switch (Repair)
-			{
-			case ETexturePayloadRepairAction::None: return "None";
-			case ETexturePayloadRepairAction::ReimportSource: return "Reimport source";
-			case ETexturePayloadRepairAction::RebuildDerivedData: return "Rebuild derived data";
-			case ETexturePayloadRepairAction::RestoreEditorCompanion: return "Restore editor companion";
-			case ETexturePayloadRepairAction::Recook: return "Recook";
-			}
-			return "None";
-		}
-
-		auto DrawInfoRow(const char* Label, std::string_view Value) -> void
-		{
-			MonaImGui::PropertyEdit::BeginRow(Label, true);
-			ImGui::TextUnformatted(Value.data(), Value.data() + Value.size());
-			MonaImGui::PropertyEdit::EndRow(true);
-		}
-
-		auto GetEnumValueDisplayName(const char* QualifiedEnumName, uint64 Value) -> std::string
-		{
-			if (const DEnum* Enum = FindEnumByQualifiedName(QualifiedEnumName))
-			{
-				if (const FEnumValue* Record = Enum->FindValueRecordByValue(Value)) return Record->DisplayName;
-			}
-			return std::format("Unknown ({})", Value);
-		}
-
-		auto DrawTransparencyGrid(ImDrawList& DrawList, const ImVec2& Min, const ImVec2& Size) -> void
-		{
-			const float CheckerSize = MonaImGui::ScaleUI(12.0f);
-			const ImVec2 Max(Min.x + Size.x, Min.y + Size.y);
-			DrawList.PushClipRect(Min, Max, true);
-			for (float Y = 0.0f; Y < Size.y; Y += CheckerSize)
-				for (float X = 0.0f; X < Size.x; X += CheckerSize)
-				{
-					const bool bLight =
-						(static_cast<int32>(X / CheckerSize) + static_cast<int32>(Y / CheckerSize)) % 2 == 0;
-					DrawList.AddRectFilled(
-						ImVec2(Min.x + X, Min.y + Y),
-						ImVec2(Min.x + std::min(X + CheckerSize, Size.x), Min.y + std::min(Y + CheckerSize, Size.y)),
-						ImGui::GetColorU32(bLight
-							? ImVec4(0.30f, 0.30f, 0.30f, 1.0f)
-							: ImVec4(0.20f, 0.20f, 0.20f, 1.0f)));
-				}
-			DrawList.PopClipRect();
-		}
-	}
-
 	FTextureEditorToolkit::FTextureEditorToolkit(ETextureEditorMode InMode) : Mode(InMode)
 	{
 	}
@@ -129,18 +29,20 @@ namespace Durin::TextureEditor
 
 	auto FTextureEditorToolkit::PostInitAssetEditor() -> void
 	{
-		FBaseAssetToolkit::PostInitAssetEditor();
+		FMonaAssetEditorToolkit::PostInitAssetEditor();
 		Session.BindEditor(GetAssetEditorSubsystem()->GetEditor());
+		const auto Weak = std::weak_ptr(std::static_pointer_cast<FTextureEditorToolkit>(shared_from_this()));
+		WorkspaceView = std::make_shared<FTextureEditorWorkspace>(Weak);
 	}
 
 	auto FTextureEditorToolkit::OnClose() -> void
 	{
-		FinishActivePropertyEdit(true);
+		FMonaAssetEditorToolkit::OnClose();
+		WorkspaceView.reset();
 		for (auto& [ResourceId, State] : VolumePreviewStates) State.Preview->Release();
 		for (auto& [ResourceId, State] : PreviewStates) State.Preview->Release();
 		PreviewStates.clear();
 		VolumePreviewStates.clear();
-		FBaseAssetToolkit::OnClose();
 	}
 
 	auto FTextureEditorToolkit::GetToolkitId() const -> const FAssetEditorToolkitId&
@@ -164,16 +66,6 @@ namespace Durin::TextureEditor
 		return true;
 	}
 
-	auto FTextureEditorToolkit::OnActivateAsset(DObject& Object) -> void
-	{
-		if (!IsReadOnly()) Session.Activate(&Object);
-	}
-
-	auto FTextureEditorToolkit::RequestDeactivate() -> bool
-	{
-		return FinishActivePropertyEdit(true);
-	}
-
 	auto FTextureEditorToolkit::OnCloseAsset(DObject& Object) -> void
 	{
 		CancelUnobservedCompilation(Cast<DTexture>(&Object));
@@ -185,7 +77,7 @@ namespace Durin::TextureEditor
 	auto FTextureEditorToolkit::OnSaveAsset(DObject& Object) -> bool
 	{
 		auto* Texture = Cast<DTexture>(&Object);
-		return Session.Save(Texture, [this, Texture] {
+		return FinishActivePropertyEdit(true) && Session.Save(Texture, [this, Texture] {
 			if (Texture->IsAsyncCacheComplete()) return true;
 			SetError(
 				"This texture is still building. Save when the build finishes, "
@@ -197,31 +89,26 @@ namespace Durin::TextureEditor
 	auto FTextureEditorToolkit::OnDiscardAsset(DObject& Object) -> bool
 	{
 		auto* Texture = Cast<DTexture>(&Object);
-		return Session.Discard(Texture, [Texture] {
+		return FinishActivePropertyEdit(false) && Session.Discard(Texture, [Texture] {
 			FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Texture);
 		}, [this](std::string Message) { SetError(std::move(Message)); });
 	}
 
-	auto FTextureEditorToolkit::OnPackageReloaded(DPackage*, DPackage* Replacement) -> void
+	auto FTextureEditorToolkit::OnAssetReloaded(DObject& Asset) -> void
 	{
-		for (auto* Texture : GetEditingObjects())
-			if (Texture->GetPackage() == Replacement)
-			{
-				const auto Resource = Texture->GetObjectPath();
-				if (auto It = VolumePreviewStates.find(Resource); It != VolumePreviewStates.end())
-				{
-					It->second.Preview = std::make_unique<FTexturePreview>();
-					It->second.PlatformInput.reset();
-					It->second.SelectionKey = std::numeric_limits<uint64>::max();
-				}
-				if (auto It = PreviewStates.find(Resource); It != PreviewStates.end())
-				{
-					It->second.Preview = std::make_unique<FTexturePreview>();
-					It->second.PlatformInput.reset();
-					It->second.LastUploadedMipIndex = UINT32_MAX;
-				}
-				if (Texture == GetActiveAsset()) OnActivateAsset(*Texture);
-			}
+		const auto Resource = Asset.GetObjectPath();
+		if (auto It = VolumePreviewStates.find(Resource); It != VolumePreviewStates.end())
+		{
+			It->second.Preview->Release();
+			It->second.PlatformInput.reset();
+			It->second.SelectionKey = std::numeric_limits<uint64>::max();
+		}
+		if (auto It = PreviewStates.find(Resource); It != PreviewStates.end())
+		{
+			It->second.Preview->Release();
+			It->second.PlatformInput.reset();
+			It->second.LastUploadedMipIndex = UINT32_MAX;
+		}
 	}
 
 	auto FTextureEditorToolkit::OnResourceIdRemapped(std::string_view Source, std::string_view Destination) -> void
@@ -266,22 +153,22 @@ namespace Durin::TextureEditor
 
 	auto FTextureEditorToolkit::OnUndo() -> bool
 	{
-		return FinishActivePropertyEdit(false) && Session.Undo();
+		return FinishActivePropertyEdit(true) && Session.Undo();
 	}
 
 	auto FTextureEditorToolkit::OnRedo() -> bool
 	{
-		return FinishActivePropertyEdit(false) && Session.Redo();
+		return FinishActivePropertyEdit(true) && Session.Redo();
 	}
 
-	auto FTextureEditorToolkit::OnDrawToolkit(bool bActive) -> bool
+	auto FTextureEditorToolkit::CreatePanels() -> FAssetEditorPanels
 	{
-		if (!bActive) FinishActivePropertyEdit(true);
-		const auto RootKey = Mode == ETextureEditorMode::Volume ? VolumeWorkspace::RootKey : Workspace::RootKey;
-		return DrawAssetTabs(RootKey, [this](DObject& Object) {
-			if (auto* Volume = Cast<DVolumeTexture>(&Object)) DrawVolumeTextureView(Volume);
-			else if (auto* Texture = Cast<DTexture2D>(&Object)) DrawTexture2DView(Texture);
-		});
+		return WorkspaceView->BuildContent(*this);
+	}
+
+	auto FTextureEditorToolkit::UpdatePanels(DObject& Asset) -> void
+	{
+		WorkspaceView->Refresh(*this, Cast<DTexture>(&Asset));
 	}
 
 	auto FTextureEditorToolkit::ResetLayout() -> void
@@ -291,13 +178,16 @@ namespace Durin::TextureEditor
 			State.Axis = EVolumeTexturePreviewAxis::XY; State.Channel = ETexturePreviewChannel::RGBA;
 			State.Mip = 0; State.Slice = 0; State.Zoom = 0.0f;
 		}
-		PreviewPaneRatio = DefaultPreviewPaneRatio;
+		FMonaAssetEditorToolkit::ResetLayout();
+		if (WorkspaceView) WorkspaceView->ResetPan();
 		for (auto& [ResourceId, State] : PreviewStates)
 		{
 			State.SelectedMipIndex = 0;
 			State.Zoom = 0.0f;
 			State.bShowCheckerboard = true;
 			State.bPreviewSource = false;
+			State.SelectedChannel = ETexturePreviewChannel::RGBA;
+			State.Interpretation = ETexturePreviewInterpretation::Auto;
 		}
 	}
 
@@ -319,410 +209,6 @@ namespace Durin::TextureEditor
 				for (auto* Instance : Observers) if (Instance != Owner) return;
 		}
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Texture);
-	}
-
-	auto FTextureEditorToolkit::DrawTexture2DView(DTexture2D* Texture) -> void
-	{
-
-		DrawToolbar(Texture);
-		ImGui::Spacing();
-
-		if (ImGui::GetContentRegionAvail().x >= MonaImGui::ScaleUI(WideLayoutMinimumWidth))
-			DrawWideLayout(Texture->GetObjectPath(), Texture);
-		else
-			DrawNarrowLayout(Texture->GetObjectPath(), Texture);
-
-		if (GetActiveAsset() != Texture) return;
-		MonaImGui::ErrorDialog("Texture Editor Error", ErrorMessage);
-	}
-
-	auto FTextureEditorToolkit::DrawToolbar(DTexture2D* Texture) -> void
-	{
-		const bool bPending = !Texture->IsAsyncCacheComplete();
-		ImGui::BeginDisabled(IsReadOnly());
-		if (bPending) ImGui::BeginDisabled();
-		if (ImGui::Button("Save")) SaveAsset(*Texture);
-		if (bPending) ImGui::EndDisabled();
-		ImGui::SameLine();
-		if (ImGui::Button("Refresh"))
-		{
-			Texture->PostLoad();
-		}
-		if (bPending)
-		{
-			ImGui::SameLine();
-			if (ImGui::Button("Cancel Build"))
-				FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Texture);
-		}
-		ImGui::EndDisabled();
-		ImGui::SameLine();
-		ImGui::TextDisabled("|");
-		ImGui::SameLine();
-		ImGui::TextUnformatted(Texture->GetObjectPath().c_str());
-
-		const bool bReady = Texture->HasPlatformData();
-		const std::string StatusName = bPending ? "Building" : bReady ? "CPU Ready" : "Not Built";
-		const ImVec4 StatusColor = bReady ? ImVec4(0.40f, 0.85f, 0.52f, 1.0f)
-			: ImVec4(0.75f, 0.75f, 0.75f, 1.0f);
-		const float StatusWidth = ImGui::CalcTextSize(StatusName.c_str()).x;
-		const float RightX = ImGui::GetWindowContentRegionMax().x - StatusWidth;
-		if (ImGui::GetCursorPosX() < RightX)
-		{
-			ImGui::SameLine();
-			ImGui::SetCursorPosX(RightX);
-			ImGui::TextColored(StatusColor, "%s", StatusName.c_str());
-		}
-	}
-
-	auto FTextureEditorToolkit::DrawWideLayout(const std::string& ResourceId, DTexture2D* Texture) -> void
-	{
-		const MonaImGui::FUIStyleMetrics Metrics = MonaImGui::GetUIStyleMetrics();
-		const ImVec2 Available = ImGui::GetContentRegionAvail();
-		const float MinimumPreview = MonaImGui::ScaleUI(MinimumPreviewWidth);
-		const float MinimumDetails = MonaImGui::ScaleUI(MinimumDetailsWidth);
-		const float PreviewWidth = std::clamp(
-			Available.x * PreviewPaneRatio,
-			MinimumPreview,
-			std::max(MinimumPreview, Available.x - Metrics.SplitterThickness - MinimumDetails));
-
-		DrawPreviewPanel(ResourceId, Texture, PreviewWidth, Available.y);
-		ImGui::SameLine();
-		MonaImGui::DrawSplitter(
-			"TextureEditorDetailsSplitter",
-			MonaImGui::EUISplitterAxis::X,
-			Available.y,
-			Available.x,
-			MinimumPreview,
-			MinimumDetails,
-			PreviewPaneRatio);
-		ImGui::SameLine();
-		DrawDetailsPanel(Texture, Available.y);
-	}
-
-	auto FTextureEditorToolkit::DrawNarrowLayout(const std::string& ResourceId, DTexture2D* Texture) -> void
-	{
-		DrawPreviewPanel(ResourceId, Texture, 0.0f, MonaImGui::ScaleUI(NarrowPreviewHeight));
-		ImGui::Spacing();
-		DrawDetailsPanel(Texture, 0.0f);
-	}
-
-	auto FTextureEditorToolkit::DrawDetailsPanel(DTexture2D* Texture, float Height) -> void
-	{
-		if (ImGui::BeginChild("TextureDetails", ImVec2(0.0f, Height), ImGuiChildFlags_Borders))
-		{
-			ImGui::TextDisabled("TEXTURE DETAILS");
-			ImGui::Separator();
-			DrawFailureState(Texture);
-			if (ImGui::CollapsingHeader("Payload Lifecycle", ImGuiTreeNodeFlags_DefaultOpen))
-				DrawPayloadLifecycle(Texture);
-			if (ImGui::CollapsingHeader("Build Settings", ImGuiTreeNodeFlags_DefaultOpen))
-				DrawBuildSettings(Texture);
-			if (ImGui::CollapsingHeader("Source Information", ImGuiTreeNodeFlags_DefaultOpen))
-				DrawSourceData(Texture);
-		}
-		ImGui::EndChild();
-	}
-
-	auto FTextureEditorToolkit::DrawPayloadLifecycle(DTexture2D* Texture) -> void
-	{
-		if (!Texture || !MonaImGui::PropertyEdit::BeginTable("TexturePayloadLifecycle"))
-			return;
-		const FTexturePayloadInspection Inspection = InspectTexturePayloads(*Texture);
-		for (const FTexturePayloadInspectionEntry& Entry : Inspection.Entries)
-		{
-			DrawInfoRow(PayloadStageName(Entry.Stage), std::format(
-				"{} | {} | {} | repair: {}",
-				PayloadStateName(Entry.State), Entry.Placement,
-				StringUtils::FormatByteSize(Entry.LogicalByteCount), PayloadRepairName(Entry.Repair)));
-			if (!Entry.Diagnostic.empty()) DrawInfoRow("Diagnostic", Entry.Diagnostic);
-		}
-		MonaImGui::PropertyEdit::EndTable();
-	}
-
-	auto FTextureEditorToolkit::DrawFailureState(DTexture2D* Texture) -> void
-	{
-		const bool bPending = !Texture->IsAsyncCacheComplete();
-		if (bPending || Texture->HasPlatformData() || !Texture->GetSource().IsValid()) return;
-		const char* Title = "Platform Data Unavailable";
-		ImVec4 TitleColor(1.0f, 0.5f, 0.3f, 1.0f); // Amber default
-		const char* Message = "The platform texture data is not available. Rebuild the texture; see the log if it fails.";
-
-		ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.18f, 0.08f, 0.08f, 0.5f));
-		ImGui::BeginChild("TextureFailureState", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders);
-		ImGui::TextColored(TitleColor, "%s", Title);
-		ImGui::Spacing();
-		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.9f, 0.85f, 1.0f));
-		ImGui::TextWrapped("%s", Message);
-		ImGui::PopStyleColor();
-
-		ImGui::Spacing();
-		ImGui::BeginDisabled(IsReadOnly());
-		if (ImGui::Button("Retry Build"))
-		{
-			Texture->PostLoad();
-		}
-		ImGui::EndDisabled();
-
-		ImGui::EndChild();
-		ImGui::PopStyleColor();
-		ImGui::Spacing();
-	}
-
-	auto FTextureEditorToolkit::DrawPreviewPanel(
-		const std::string& ResourceId,
-		DTexture2D* Texture,
-		float Width,
-		float Height
-	) -> void
-	{
-		FTexturePreviewState& PreviewState = PreviewStates.try_emplace(ResourceId).first->second;
-		FTexturePreview& Preview = *PreviewState.Preview;
-
-		const FTexturePlatformData* Platform = Texture->GetPlatformData();
-		const auto Format = Texture->GetSource().GetFormat();
-		const bool bSourceAvailable = Texture->GetSource().IsValid() && (Format == ETextureSourceFormat::RGBA8
-			|| Format == ETextureSourceFormat::R8_UNORM || Format == ETextureSourceFormat::G16_UNORM);
-		const bool bPlatformAvailable = Platform && Platform->IsValid();
-		if (PreviewState.bPreviewSource && !bSourceAvailable) PreviewState.bPreviewSource = false;
-
-		const bool bRevisionChanged = PreviewState.PlatformInput.lock() != Texture->GetPlatformDataShared() || PreviewState.SourceIdentity != Texture->GetSource().GetIdentity();
-		if (bRevisionChanged) PreviewState.SelectedMipIndex = 0;
-
-		if (ImGui::BeginChild("TexturePreviewPanel", ImVec2(Width, Height), ImGuiChildFlags_Borders))
-		{
-			ImGui::TextDisabled("PREVIEW");
-			ImGui::SameLine();
-			if (!bPlatformAvailable) ImGui::BeginDisabled();
-			if (ImGui::RadioButton("Built", !PreviewState.bPreviewSource))
-				PreviewState.bPreviewSource = false;
-			if (!bPlatformAvailable) ImGui::EndDisabled();
-			ImGui::SameLine();
-			if (!bSourceAvailable) ImGui::BeginDisabled();
-			if (ImGui::RadioButton("Source", PreviewState.bPreviewSource))
-				PreviewState.bPreviewSource = true;
-			if (!bSourceAvailable) ImGui::EndDisabled();
-			if (!bSourceAvailable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-				ImGui::SetTooltip("Source preview is unavailable.");
-
-			ImGui::SameLine();
-			ImGui::TextDisabled("|");
-			ImGui::SameLine();
-			if (ImGui::Button("Fit")) PreviewState.Zoom = 0.0f;
-			ImGui::SameLine();
-			if (ImGui::Button("1:1")) PreviewState.Zoom = 1.0f;
-			ImGui::SameLine();
-			ImGui::Checkbox("Checkerboard", &PreviewState.bShowCheckerboard);
-
-			ImGui::Spacing();
-			ImGui::TextDisabled("Channel");
-			constexpr std::array ChannelLabels = {"RGBA", "R", "G", "B", "A"};
-			constexpr std::array ChannelValues = {
-				ETexturePreviewChannel::RGBA,
-				ETexturePreviewChannel::Red,
-				ETexturePreviewChannel::Green,
-				ETexturePreviewChannel::Blue,
-				ETexturePreviewChannel::Alpha,
-			};
-			for (size_t ChannelIndex = 0; ChannelIndex < ChannelLabels.size(); ++ChannelIndex)
-			{
-				ImGui::SameLine();
-				if (ImGui::RadioButton(
-						ChannelLabels[ChannelIndex],
-						PreviewState.SelectedChannel == ChannelValues[ChannelIndex]))
-				{
-					PreviewState.SelectedChannel = ChannelValues[ChannelIndex];
-				}
-			}
-
-			ImGui::TextDisabled("Display");
-			constexpr std::array ModeLabels = {"Auto", "Raw", "Normal"};
-			for (uint32 Index = 0; Index < ModeLabels.size(); ++Index)
-			{
-				ImGui::SameLine();
-				const auto Mode = static_cast<ETexturePreviewInterpretation>(Index);
-				if (ImGui::RadioButton(ModeLabels[Index], PreviewState.Interpretation == Mode))
-					PreviewState.Interpretation = Mode;
-			}
-			const FTexturePreviewOptions Options{
-				.Usage = Texture->GetUsage(), .Interpretation = PreviewState.Interpretation,
-				.Channel = PreviewState.SelectedChannel};
-
-			const uint32 MipCount = PreviewState.bPreviewSource
-				? (bSourceAvailable ? 1u : 0u)
-				: (bPlatformAvailable ? static_cast<uint32>(Platform->Mips.size()) : 0u);
-			if (MipCount == 0)
-			{
-				Preview.Release();
-				PreviewState.LastUploadedMipIndex = UINT32_MAX;
-				PreviewState.PlatformInput = Texture->GetPlatformDataShared();
-				PreviewState.SourceIdentity = Texture->GetSource().GetIdentity();
-				ImGui::Separator();
-				ImGui::TextDisabled("No preview data is available.");
-				ImGui::EndChild();
-				return;
-			}
-
-			if (PreviewState.SelectedMipIndex >= MipCount) PreviewState.SelectedMipIndex = MipCount - 1;
-			if (MipCount > 1)
-			{
-				ImGui::SameLine();
-				ImGui::SetNextItemWidth(MonaImGui::ScaleUI(150.0f));
-				int MipIndex = static_cast<int>(PreviewState.SelectedMipIndex);
-				if (ImGui::SliderInt("Mip", &MipIndex, 0, static_cast<int>(MipCount - 1), "%d", ImGuiSliderFlags_AlwaysClamp))
-					PreviewState.SelectedMipIndex = static_cast<uint32>(MipIndex);
-			}
-
-			const bool bMipChanged = PreviewState.SelectedMipIndex != PreviewState.LastUploadedMipIndex;
-			const bool bPreviewModeChanged = PreviewState.bPreviewSource != PreviewState.bLastUploadWasSource;
-			const bool bChannelChanged = Options != PreviewState.LastAppliedOptions;
-			if (bRevisionChanged || bMipChanged || bPreviewModeChanged || !Preview.IsValid())
-			{
-				if (PreviewState.bPreviewSource)
-				{
-					const auto Mips = Texture->GetSource().GetMipData();
-					const auto View = Mips.IsValid() ? Mips.GetMipImage(0, 0, 0) : Image::FImageView{};
-					Preview.Release();
-					Preview.UploadSource(View, Options);
-				}
-				else
-					Preview.Upload(*Platform, PreviewState.SelectedMipIndex, Options);
-				PreviewState.LastUploadedMipIndex = PreviewState.SelectedMipIndex;
-				PreviewState.PlatformInput = Texture->GetPlatformDataShared();
-				PreviewState.SourceIdentity = Texture->GetSource().GetIdentity();
-				PreviewState.bLastUploadWasSource = PreviewState.bPreviewSource;
-				PreviewState.LastAppliedOptions = Options;
-			}
-			else if (bChannelChanged)
-			{
-				Preview.SetOptions(Options);
-				PreviewState.LastAppliedOptions = Options;
-			}
-
-			ImGui::Separator();
-			if (ImGui::BeginChild(
-				"TexturePreviewCanvas",
-				ImVec2(0.0f, 0.0f),
-				ImGuiChildFlags_None,
-				ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
-			{
-				const ImVec2 CanvasSize = ImGui::GetContentRegionAvail();
-				const float Padding = MonaImGui::ScaleUI(24.0f);
-				const float FitScale = std::clamp(
-					std::min(
-						(CanvasSize.x - Padding * 2.0f) / static_cast<float>(Preview.GetWidth()),
-						(CanvasSize.y - Padding * 2.0f) / static_cast<float>(Preview.GetHeight())),
-					0.01f,
-					16.0f);
-				if (ImGui::IsWindowHovered() && ImGui::GetIO().KeyCtrl && ImGui::GetIO().MouseWheel != 0.0f)
-				{
-					const float CurrentZoom = PreviewState.Zoom > 0.0f ? PreviewState.Zoom : FitScale;
-					PreviewState.Zoom = std::clamp(
-						CurrentZoom * std::pow(1.25f, ImGui::GetIO().MouseWheel),
-						0.05f,
-						16.0f);
-				}
-				if (ImGui::IsWindowHovered() && ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
-				{
-					ImGui::SetScrollX(ImGui::GetScrollX() - ImGui::GetIO().MouseDelta.x);
-					ImGui::SetScrollY(ImGui::GetScrollY() - ImGui::GetIO().MouseDelta.y);
-				}
-
-				const float Scale = PreviewState.Zoom > 0.0f ? PreviewState.Zoom : FitScale;
-				const ImVec2 ImageSize(
-					std::max(static_cast<float>(Preview.GetWidth()) * Scale, 1.0f),
-					std::max(static_cast<float>(Preview.GetHeight()) * Scale, 1.0f));
-				const ImVec2 Start = ImGui::GetCursorPos();
-				ImGui::SetCursorPos(ImVec2(
-					Start.x + std::max((CanvasSize.x - ImageSize.x) * 0.5f, Padding),
-					Start.y + std::max((CanvasSize.y - ImageSize.y) * 0.5f, Padding)));
-				const ImVec2 ImageMin = ImGui::GetCursorScreenPos();
-				if (PreviewState.bShowCheckerboard)
-					DrawTransparencyGrid(*ImGui::GetWindowDrawList(), ImageMin, ImageSize);
-				bool bDrewPreview = false;
-				ImGui::PushID("TexturePreviewImage");
-				if (Mona::GetActiveUIBackend())
-					bDrewPreview = Mona::GetActiveUIBackend()->DrawImage(
-						Preview.GetTexture(), FVector2f(ImageSize.x, ImageSize.y));
-				ImGui::PopID();
-				if (!bDrewPreview) ImGui::Dummy(ImageSize);
-
-				const std::string Overlay = std::format(
-					"{}  |  {}%",
-					FormatDimensions(Preview.GetWidth(), Preview.GetHeight()),
-					static_cast<int>(std::round(Scale * 100.0f)));
-				const ImVec2 OverlaySize = ImGui::CalcTextSize(Overlay.c_str());
-				const ImVec2 OverlayMin(
-					ImGui::GetWindowPos().x + Padding,
-					ImGui::GetWindowPos().y + ImGui::GetWindowSize().y - OverlaySize.y - Padding);
-				ImGui::GetWindowDrawList()->AddRectFilled(
-					ImVec2(OverlayMin.x - 7.0f, OverlayMin.y - 4.0f),
-					ImVec2(OverlayMin.x + OverlaySize.x + 7.0f, OverlayMin.y + OverlaySize.y + 4.0f),
-					IM_COL32(12, 14, 18, 205),
-					4.0f);
-				ImGui::GetWindowDrawList()->AddText(OverlayMin, ImGui::GetColorU32(ImGuiCol_Text), Overlay.c_str());
-				if (ImGui::IsWindowHovered())
-					ImGui::SetTooltip("Ctrl + mouse wheel to zoom\nMiddle-drag to pan");
-			}
-			ImGui::EndChild();
-		}
-		ImGui::EndChild();
-	}
-
-	auto FTextureEditorToolkit::DrawSourceData(DTexture2D* Texture) -> void
-	{
-		SourceReferenceIndex.RequestRefresh();
-		const DAssetImportData* ImportData = Texture->GetAssetImportData();
-		const FSourceFile* ImportedSource = ImportData
-			? ImportData->GetSourceData().FindByRole("source") : nullptr;
-		const std::string_view SourceHint = ImportedSource
-			? std::string_view(ImportedSource->Hint) : std::string_view{};
-		if (!MonaImGui::PropertyEdit::BeginTable("TextureSourceData")) return;
-		DrawInfoRow("Asset Destination",
-			Texture->GetPackage() ? Texture->GetPackage()->GetPackagePath() : "");
-		DrawInfoRow("Reimport Hint", SourceHint.empty() ? "Not retained" : SourceHint);
-		if (!SourceHint.empty())
-		{
-			if (SourceReferenceIndex.IsCurrent())
-			{
-				const auto References = SourceReferenceIndex.FindReferences(SourceHint);
-				DrawInfoRow("Shared References", std::format("{} asset(s)", References.size()));
-				if (!SourceReferenceIndex.GetWarning().empty())
-					DrawInfoRow("Source Index", SourceReferenceIndex.GetWarning());
-			}
-			else
-			{
-				DrawInfoRow("Shared References", "Building source reference index...");
-			}
-		}
-		const FTextureSource& Source = Texture->GetSource();
-		if (Source.IsValid())
-		{
-			DrawInfoRow("Dimensions", FormatDimensions(Source.GetWidth(), Source.GetHeight()));
-			DrawInfoRow("Source Channels", std::format("{}", Source.GetSourceChannelCount()));
-			DrawInfoRow("Transparency", Source.HasTransparency() ? "Present" : "Opaque");
-			DrawInfoRow("Decoded Format", GetEnumValueDisplayName("Durin::ETextureSourceFormat", static_cast<uint64>(Source.GetFormat())));
-		}
-		else
-		{
-			DrawInfoRow("Status", "Source data unavailable");
-		}
-		MonaImGui::PropertyEdit::EndTable();
-		const bool bCanReimport = !SourceHint.empty();
-		ImGui::BeginDisabled(IsReadOnly());
-		constexpr const char* ReimportLabel = "Reimport";
-		if (!bCanReimport) ImGui::BeginDisabled();
-		if (ImGui::Button(ReimportLabel))
-			ReimportSource(Texture);
-		if (!bCanReimport) ImGui::EndDisabled();
-		if (ImGui::IsItemHovered())
-			ImGui::SetTooltip("%s", bCanReimport
-				? "Captures and reimports the retained optional source hint."
-				: "Reimport is unavailable because no source hint is retained.");
-		ImGui::SameLine();
-		if (ImGui::Button("Reimport From File...")) ReimportFromFile(Texture);
-		if (ImGui::IsItemHovered())
-			ImGui::SetTooltip("Captures a selected file and commits it only after decode and Build succeed.");
-		ImGui::EndDisabled();
 	}
 
 	auto FTextureEditorToolkit::ReimportSource(DTexture2D* Texture) -> void
@@ -748,7 +234,7 @@ namespace Durin::TextureEditor
 	{
 		if (!Texture || !Texture->GetPackage() || IsReadOnly()) return;
 		FFileDialogRequest Request;
-		Request.ParentWindowHandle = ImGui::GetMainViewport()->PlatformHandleRaw;
+		Request.ParentWindowHandle = GetNativeHandle();
 		Request.Title = "Reimport Texture From File";
 		Request.Filters = {
 			{"All Supported Images", "*.png;*.jpg;*.jpeg;*.bmp;*.tga"},
@@ -761,6 +247,7 @@ namespace Durin::TextureEditor
 			SetError(Result.ErrorMessage);
 			return;
 		}
+		if (!IsEditorOpen() || GetActiveTexture() != Texture || IsReadOnly()) return;
 		const std::array Files{Result.FilePath};
 		FReimportManager::ReimportFromFiles(*Texture, Files, {},
 			[Weak = weak_from_this()](FReimportResult Reimported) {
@@ -778,26 +265,6 @@ namespace Durin::TextureEditor
 						Self->SetError("Reimport succeeded; save failed: " + (Reimported.SaveResult->Error ? Reimported.SaveResult->Error->ToString() : std::string{}));
 				}
 			});
-	}
-
-	auto FTextureEditorToolkit::DrawBuildSettings(DTexture2D* Texture) -> void
-	{
-		DetailsView->SetObject(Texture);
-		DetailsView->Draw(MakePropertyViewContext(), {
-			.PropertyTableId = "TextureBuildSettings", .bShowEmptyMessage = false});
-	}
-
-	auto FTextureEditorToolkit::FinishActivePropertyEdit(bool bCancel) -> bool
-	{
-		return DetailsView->FinishActiveEdit(MakePropertyViewContext(), bCancel);
-	}
-
-	auto FTextureEditorToolkit::MakePropertyViewContext() -> FPropertyViewContext
-	{
-		return {
-			.ReportError = [this](std::string Error) { SetError(std::move(Error)); },
-			.bReadOnly = IsReadOnly(),
-		};
 	}
 
 	auto FTextureEditorToolkit::SetError(std::string Message) -> void

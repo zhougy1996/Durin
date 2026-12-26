@@ -10,11 +10,12 @@ namespace Durin
 	class MDetailsViewBase : public MCompoundWidget, public IDetailsViewPrivate
 	{
 	public:
-		MDetailsViewBase(std::weak_ptr<IMonaDetailsHost> InHost, const FEditorHistoryCommands& InCommands,
-			FDetailsProjection InProject)
-			: Host(std::move(InHost)), Commands(InCommands), Project(InProject) {}
+		explicit MDetailsViewBase(FDetailsViewArgs InArgs) : Args(std::move(InArgs)) {}
+		auto SetObject(DObject* Object, bool bForceRefresh) -> void override;
+		auto SetObjects(std::span<DObject* const> Objects, bool bForceRefresh) -> void override;
+		auto ForceRefresh() -> void override;
 		~MDetailsViewBase() override;
-		auto Construct(DTransactor& History) -> void;
+		auto Construct() -> void;
 		auto AsWidget() -> std::shared_ptr<MWidget> override { return shared_from_this(); }
 		auto Tick() -> void override;
 		auto FocusSearch() -> void override;
@@ -22,7 +23,8 @@ namespace Durin
 		auto Close() -> void override;
 
 	protected:
-		virtual auto UpdatePropertyMaps(IMonaDetailsHost& Owner, std::span<DObject* const> Objects) -> void = 0;
+		virtual auto UpdatePropertyMaps(std::span<DObject* const> Objects) -> void = 0;
+		FDetailsViewArgs Args;
 		std::vector<std::shared_ptr<IDetailLayoutBuilder>> DetailLayouts;
 
 	private:
@@ -31,7 +33,7 @@ namespace Durin
 		auto IsCurrent() const -> bool;
 		auto Prepare() -> bool;
 		auto ReportError(std::string Error) -> void;
-		auto Build(IMonaDetailsHost& Owner) -> void;
+		auto Build() -> void;
 		auto ShowRows() -> void;
 		class MDetailsForm;
 		using FBinding = PropertyEditor::FNumericPropertyEdit;
@@ -40,9 +42,7 @@ namespace Durin
 			std::shared_ptr<MButton>& OutReset) -> std::shared_ptr<MWidget>;
 		auto Edit(const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, FNumericValue Value) -> std::optional<FNumericValue>;
 
-		std::weak_ptr<IMonaDetailsHost> Host;
-		const FEditorHistoryCommands& Commands;
-		FDetailsProjection Project;
+		std::vector<TWeakObjectPtr<DObject>> SelectedObjects;
 		std::shared_ptr<MDetailsForm> Form;
 		bool bReadOnly = false;
 		bool bClosed = false;

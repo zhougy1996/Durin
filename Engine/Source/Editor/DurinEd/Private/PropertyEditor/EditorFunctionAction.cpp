@@ -50,8 +50,16 @@ namespace Durin
 		return EEditorFunctionError::None;
 	}
 
-	auto ExecuteEditorFunction(FPropertyView& View, const FPropertyViewContext& Context,
+	auto ExecuteEditorFunction(FPropertyEditController& View, const FPropertyViewContext& Context,
 		const FEditorFunctionRequest& Request) -> FEditorFunctionResult
+	{
+		return ExecuteEditorFunctions(Context, {&Request, 1}, [&] {
+			return View.FinishActiveEdit(&Context, PropertyEditor::EEditEndReason::Commit);
+		});
+	}
+
+	auto ExecuteEditorFunctions(const FPropertyViewContext& Context,
+		std::span<const FEditorFunctionRequest> Requests, const std::function<bool()>& Prepare) -> FEditorFunctionResult
 	{
 		FEditorFunctionResult Result;
 		auto Report = [&](std::string_view Detail = {}) {
@@ -66,16 +74,22 @@ namespace Durin
 		// Do not touch an edit session from another thread or a recursive invocation.
 		if (!IsInGameThread()) { Result.Error = EEditorFunctionError::WrongThread; return Report(); }
 		if (bExecutingFunction) { Result.Error = EEditorFunctionError::Reentrant; return Report(); }
-		if (!View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Commit))
+		if (!Prepare || !Prepare())
 		{ Result.Error = EEditorFunctionError::ActiveEdit; return Report(); }
-		Result.Error = CanExecuteEditorFunction(Context, Request);
-		if (Result.Error != EEditorFunctionError::None) return Report();
-		TStrongObjectPtr<DObject> Target(Request.Target.ResolveObjectPtr());
-		const auto* Function = Target->GetClass()->FindFunctionByName(Request.FunctionName);
-		if (ValidateFunctionInvocation(Target.Get(), Function, {}) != EFunctionInvokeError::None)
+		if (Requests.empty()) { Result.Error = EEditorFunctionError::InvalidTarget; return Report(); }
+		std::vector<TStrongObjectPtr<DObject>> Targets;
+		for (const auto& Request : Requests)
 		{
-			Result.Error = EEditorFunctionError::Invocation;
-			return Report();
+			Result.Error = CanExecuteEditorFunction(Context, Request);
+			if (Result.Error != EEditorFunctionError::None) return Report();
+			auto* Object = Request.Target.ResolveObjectPtr();
+			if (ValidateFunctionInvocation(Object, Object->GetClass()->FindFunctionByName(Request.FunctionName), {})
+				!= EFunctionInvokeError::None)
+			{
+				Result.Error = EEditorFunctionError::Invocation;
+				return Report();
+			}
+			Targets.emplace_back(Object);
 		}
 		struct FExecutionGuard
 		{
@@ -83,22 +97,31 @@ namespace Durin
 			~FExecutionGuard() { bExecutingFunction = false; }
 		} Guard;
 		{
-			FScopedTransaction Transaction(Request.DeclaringOwner.ToString() + "::" + Request.FunctionName.ToString(),
-				Function->GetDisplayName(), Target.Get());
+			const auto& First = Requests.front();
+			const auto* Action = Targets.front()->GetClass()->FindFunctionByName(First.FunctionName);
+			FScopedTransaction Transaction(First.DeclaringOwner.ToString() + "::" + First.FunctionName.ToString(),
+				Action->GetDisplayName(), Targets.front().Get());
 			if (!Transaction.IsOutstanding())
 			{
 				Result.Error = EEditorFunctionError::History;
 				return Report();
 			}
-			Target->Modify();
-			if (ValidateFunctionInvocation(Target.Get(), Function, {}) != EFunctionInvokeError::None)
+			for (size_t I = 0; I < Targets.size(); ++I)
 			{
-				Result.Error = EEditorFunctionError::Invocation;
-				return Report();
+				auto* Target = Targets[I].Get();
+				if (!IsValid(Target)) { Result.Error = EEditorFunctionError::InvalidTarget; return Report(); }
+				Target->Modify();
+				const auto* Function = Target->GetClass()->FindFunctionByName(Requests[I].FunctionName);
+				if (!Function || Function->GetOuterDClass()->GetQualifiedName() != Requests[I].DeclaringOwner
+					|| ValidateFunctionInvocation(Target, Function, {}) != EFunctionInvokeError::None)
+				{
+					Result.Error = EEditorFunctionError::Invocation;
+					return Report();
+				}
+				Target->ProcessEvent(Function, nullptr);
+				Result.bInvoked = true;
+				Target->PostEditChange();
 			}
-			Target->ProcessEvent(Function, nullptr);
-			Result.bInvoked = true;
-			Target->PostEditChange();
 		}
 		return Report();
 	}

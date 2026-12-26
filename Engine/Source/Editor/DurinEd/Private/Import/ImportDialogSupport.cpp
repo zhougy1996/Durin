@@ -92,10 +92,10 @@ namespace Durin
 	auto FImportDialogDestinationModel::Browse(std::string_view Title,
 		std::string_view DefaultFileName, std::string_view TooLongMessage,
 		std::string_view OutsideMountMessage,
-		const FImportDialogCallbacks& Callbacks) -> bool
+		const FImportDialogCallbacks& Callbacks, void* ParentWindowHandle) -> bool
 	{
 		FFileDialogRequest Request;
-		Request.ParentWindowHandle = ImGui::GetMainViewport()->PlatformHandleRaw;
+		Request.ParentWindowHandle = ParentWindowHandle;
 		Request.Title = Title;
 		Request.Filters = {{"Durin Asset", "*.dasset"}};
 		Request.DefaultFileName = DefaultFileName;

@@ -4,7 +4,7 @@
 #include "DObject/AssetPath.h"
 
 #include "PropertyEditor/PropertyReference.h"
-#include "PropertyEditor/PropertyEditSession.h"
+#include "PropertyEditor/PropertyEditController.h"
 #include "PropertyEditor/PropertyControlFrame.h"
 #include "PropertyEditor/PropertyEditing.h"
 #include "Widgets/MonaImGuiPropertyTable.h"
@@ -20,19 +20,6 @@ namespace Durin
 
 namespace Durin
 {
-	// Supplies transaction, error, and read-only policy to a property view.
-	struct FPropertyViewContext
-	{
-		bool bShouldTransact = true;
-		// Reports editor actions and host operations.
-		std::function<void(std::string)> ReportError;
-		// Overrides the default non-modal property edit feedback.
-		std::function<void(std::string)> ReportPropertyError;
-		std::function<bool(const FTopLevelAssetPath&, std::string&)> RevealAsset;
-		std::function<bool(const FPackagePath&, std::string&)> OpenAsset;
-		bool bReadOnly = false;
-	};
-
 	struct FFloatDragOptions
 	{
 		float Speed;
@@ -52,7 +39,7 @@ namespace Durin
 
 	// An embeddable immediate-mode property view. It owns only transient widget/edit
 	// state; committed history remains owned by the transactor supplied by its host.
-	class FPropertyView
+	class FPropertyView : public FPropertyEditController
 	{
 	public:
 		DURINED_API auto EditProperty(
@@ -66,13 +53,6 @@ namespace Durin
 		DURINED_API auto EditProperty(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
 			const FPropertyViewOptions& Options = {}) -> bool;
 
-		// Explicit commands are synchronous. A continuous command uses the target path as its identity.
-		DURINED_API auto SubmitPropertyValueEdit(
-			const FPropertyViewContext& Context,
-			const FPropertyEditTarget& Target,
-			const std::function<void(FProperty*, void*, uint32)>& AssignValue,
-			bool bContinuous
-		) -> bool;
 		// Call after drawing the item, including frames with no value change.
 		DURINED_API auto EditItem(const FPropertyViewContext& Context, const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle,
 			bool bChanged, int32 Value) -> bool;
@@ -88,19 +68,16 @@ namespace Durin
 		) -> bool;
 		DURINED_API auto EndInteractionFrame(const FPropertyViewContext& Context, bool* OutChanged = nullptr) -> bool;
 
-		DURINED_API auto ReportEditError(const FPropertyViewContext& Context, std::string Error) -> void;
+		DURINED_API auto ReportEditError(const FPropertyViewContext& Context, std::string Error) -> void override;
 
 		// Returns false on failure or a finish deferred by an active callback.
-		DURINED_API auto FinishActiveEdit(const FPropertyViewContext* Context, PropertyEditor::EEditEndReason Reason) -> bool;
+		DURINED_API auto FinishActiveEdit(const FPropertyViewContext* Context, PropertyEditor::EEditEndReason Reason) -> bool override;
 		DURINED_API auto HandleOwnerContext(const FPropertyViewContext& Context, DObject* Object) -> bool;
-		auto IsEditing() const -> bool { return Session.IsActive(); }
-		auto IsEditingObject(const DObject* Object) const -> bool
-		{ return Session.IsEditingObject(Object); }
-		auto IsEditingTarget(const FPropertyEditTarget& Target) const -> bool
-		{ return Session.MatchesTarget(Target); }
 
 	private:
-		using FWidgetAssignment = std::function<void(FProperty*, void*, uint32)>;
+		auto HasWidgetInput() const -> bool override { return Controls.HasObservations() || Controls.IsActive(); }
+		auto IsSettling() const -> bool override { return Controls.IsSettling(); }
+		DURINED_API auto ApplyContinuous(const FPropertyViewContext& Context, const FWidgetAssignment& AssignValue) -> bool override;
 
 		// Captures widget output without exposing a live reflected target to UI code.
 		struct FPropertyWidgetEditResult
@@ -157,16 +134,6 @@ namespace Durin
 		auto EditMapProperty(const FPropertyViewContext& Context, DObject* Object, FMapProperty* Property,
 			void* Container, uint32 ArrayIndex, const std::string& Label, bool bReadOnly,
 			const FPropertyEditTarget& EditTarget) -> bool;
-		auto FinishSession(const FPropertyViewContext* Context, PropertyEditor::EEditEndReason Reason, bool* OutChanged = nullptr) -> bool;
-		auto PreparePropertyWrite(const FPropertyViewContext& Context) -> bool;
-		auto BeginEdit(const FPropertyViewContext& Context, const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle, bool bPreview = false) -> bool;
-		auto WritePropertyValue(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
-			const std::function<void(FProperty*, void*, uint32)>& AssignValue, bool bContinuous, bool* OutChanged) -> bool;
-		template<typename TWrite>
-		auto ApplyPropertyDraft(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
-			bool bContinuous, bool* OutChanged, TWrite&& Write) -> bool;
-		auto ApplyPropertyValueEdit(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
-			const FWidgetAssignment& AssignValue, bool* OutChanged = nullptr) -> bool;
 		template<typename T>
 		auto ObserveValue(const FPropertyViewContext& Context, const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle,
 			const MonaImGui::PropertyEdit::FPropertyInteractionState& Interaction, bool bChanged, const T& Value) -> bool;
@@ -180,7 +147,6 @@ namespace Durin
 		FMapInsertDraft MapInsertDraft;
 		std::string LastTransientError;
 		double LastTransientErrorTime = 0.0;
-		PropertyEditor::FPropertyEditSession Session;
 		struct FWidgetTarget
 		{
 			std::shared_ptr<PropertyEditor::IPropertyHandle> Handle;

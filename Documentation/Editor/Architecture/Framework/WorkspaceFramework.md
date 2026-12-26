@@ -274,9 +274,32 @@ weak browser contexts reject callbacks after their host stops.
 
 The Toolkit owns the edited asset or group of assets. The asset editor
 subsystem indexes the current associations and owns pending close requests.
-`FEditorTabWindow` handles root-window presentation. `FTabManager` draws
-internal asset tabs for grouped editors from their Toolkit's current asset
-collection. Feature Toolkits own previews, panels, and layout state.
+Immediate workspaces use `FEditorTabWindow` and `FTabManager`.
+[FMonaAssetEditorToolkit](../../../../Engine/Source/Editor/DurinEd/Public/Toolkits/MonaAssetEditorToolkit.h)
+owns a native Mona window, document tabs, a preview and Details splitter,
+and a persistent `IMonaDetailsView` for each texture or static mesh toolkit.
+Both presentations derive tabs from the toolkit's current collection and route
+selection, close requests and history through the same editor services.
+The Mona toolkit binds the active asset on activation and package replacement.
+Each editor supplies its own toolbar, preview and Details customization.
+
+The [static mesh editor](../../../../Engine/Source/Editor/StaticMeshEditor/Private/FStaticMeshEditor.cpp)
+is read-only. Its `FAssetPreviewHost` presents an offscreen scene through
+`MViewport`. Left drag orbits, middle drag pans and the wheel zooms. Each
+document retains its camera and wireframe setting. Switching tabs or minimizing
+suspends the previous preview. The LOD selector changes the statistics shown
+in Details without forcing a render LOD.
+
+The [texture workspace](../../../../Engine/Source/Editor/TextureEditor/Private/Workspace/TextureWorkspace.cpp)
+uses the class customization for build settings and resource status. It adds
+source, volume and payload diagnostics only to its own view. View mode allows
+preview changes and disables asset writes.
+
+The viewport presents the retained `FTexturePreview` output through
+`IViewportDisplaySource`. The preview owns upload and display conversion.
+The viewport owns clipping, pan and physical-pixel 1:1 mapping. Ctrl + wheel
+zooms and middle drag pans. Fit clears the pan offset. Material graph previews
+still use immediate backend registration.
 
 `FAssetEditorSession` provides package save/discard and requesting-editor
 transaction commands for editable property-based Toolkits. The Texture Editor

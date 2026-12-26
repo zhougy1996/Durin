@@ -151,6 +151,7 @@ namespace Durin::PropertyEditor
 		std::string Label;
 		std::string ToolTip;
 		FBinding Binding;
+		std::shared_ptr<IPropertyHandle> ColorHandle;
 		TWeakObjectPtr<DObject> Owner;
 	};
 

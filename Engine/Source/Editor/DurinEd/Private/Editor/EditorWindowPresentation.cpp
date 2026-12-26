@@ -1,11 +1,26 @@
 #include "Editor/EditorWindowPresentation.h"
 
+#include "Application/MonaApplication.h"
+#include "EditorStyle.h"
+#include "Widgets/MWindow.h"
 #include "Project/Project.h"
 #include "Shader/ShaderData.h"
 #include "Shader/ShaderMapPreparation.h"
 
 namespace Durin
 {
+	auto MountEditorWindow(const std::shared_ptr<MWindow>& Panel,
+		const std::shared_ptr<MWidget>& Content) -> bool
+	{
+		if (!Mona::FMonaApplication::IsInitialized()) return false;
+		auto& App = Mona::FMonaApplication::Get();
+		if (!App.AddNativeWindow(Panel, PrepareEditorSurfaceShaders, false)) return false;
+		if (App.SetSurfaceStyleSource(Panel, FEditorStyle::Get().GetSource()) && Panel->SetContent(Content))
+			return true;
+		Panel->RequestDestroyWindow();
+		return false;
+	}
+
 	auto UseRetainedEditorRoot() -> bool
 	{
 #if defined(_WIN32)

@@ -1764,12 +1764,21 @@ TEST_F(FThumbnailVulkanTests, TexturePreviewPreservesRawChannelsSrgbAndAspectRat
 		FTexturePreview Preview;
 		Preview.SetTexture(Input, 64, 64);
 		ASSERT_FALSE(Preview.IsValid());
+		FTexturePreview Retained(FTexturePreview::EPresentation::Retained);
+		ASSERT_TRUE(WaitForResourcePublication([&] {
+			Retained.SetTexture(Input, 64, 64);
+			return Retained.IsValid();
+		}));
+		ASSERT_NE(Retained.GetDisplayTexture(), nullptr);
 		Tests::FThumbnailTestUIBackend Backend;
 		Tests::FScopedActiveUIBackend BackendScope(Backend);
 		ASSERT_TRUE(WaitForResourcePublication([&] {
 			Preview.SetTexture(Input, 64, 64);
 			return Preview.IsValid();
 		}));
+		EXPECT_EQ(Backend.NumRegistered(), 1u);
+		Retained.SetOptions({.Channel = ETexturePreviewChannel::Blue});
+		EXPECT_TRUE(Retained.IsValid());
 		EXPECT_EQ(Backend.NumRegistered(), 1u);
 		Preview.Release();
 		EXPECT_EQ(Backend.NumRegistered(), 0u);

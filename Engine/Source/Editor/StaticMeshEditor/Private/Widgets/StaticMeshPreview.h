@@ -4,7 +4,7 @@
 
 #include "StaticMeshEditorAPI.h"
 
-namespace Durin { class DStaticMesh; }
+namespace Durin { class DStaticMesh; class MWidget; }
 
 namespace Durin::StaticMeshEditor
 {
@@ -16,7 +16,8 @@ namespace Durin::StaticMeshEditor
 		~FStaticMeshPreview();
 
 		auto SetVisible(bool bVisible) -> void;
-		auto Draw(DStaticMesh* Mesh, uint64 Revision, float PanelHeight = 0.0f) -> void;
+		auto GetViewportWidget() -> std::shared_ptr<MWidget>;
+		auto Update(DStaticMesh& Mesh) -> std::string;
 		auto ResetView() -> void;
 		auto SetWireframe(bool bWireframe) -> void;
 		auto IsWireframe() const -> bool;

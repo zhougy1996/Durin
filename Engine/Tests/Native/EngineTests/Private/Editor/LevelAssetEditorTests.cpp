@@ -463,8 +463,11 @@ namespace
 		const auto Generation = Host->GetSceneGeneration();
 		const auto EditorReceipt = Main->GetOutputReceipt();
 		const auto Explicit = FSceneViewport::CreateOffscreen(nullptr, Scene);
+		Host->RegisterAuxiliarySceneViewport(Explicit);
+		EXPECT_NE(0u, Explicit->GetSceneGeneration());
 		const auto ExplicitReceipt = Explicit->GetOutputReceipt();
 		Host->RegisterAuxiliarySceneViewport(Explicit);
+		EXPECT_EQ(ExplicitReceipt, Explicit->GetOutputReceipt());
 		Main->ConsumeHistoryReset();
 		ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}));
 		EXPECT_TRUE(Main->ConsumeHistoryReset());
@@ -1330,6 +1333,10 @@ namespace
 		ASSERT_TRUE(NewViewport);
 		EXPECT_EQ(NewViewport->GetSceneGeneration(), Host->GetSceneGeneration());
 		EXPECT_NE(NewViewport->GetOutputReceipt(), PreviousReceipt);
+		const auto LatePreview = FSceneViewport::CreateOffscreen(nullptr);
+		Host->RegisterAuxiliarySceneViewport(LatePreview);
+		EXPECT_EQ(LatePreview->GetSceneGeneration(), Host->GetSceneGeneration());
+		Host->UnregisterAuxiliarySceneViewport(LatePreview.get());
 		EXPECT_EQ(NewViewport->GetOutputReceipt()->GetPresentation().first, 0u);
 		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
 		EXPECT_FALSE(Departing.IsValid());

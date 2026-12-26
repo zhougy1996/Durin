@@ -871,37 +871,6 @@ namespace Durin
 		return Edit.AssignValue && ApplyPropertyValueEdit(Context, EditTarget, Edit.AssignValue, &bChanged) && bChanged;
 	}
 
-	template<typename TWrite>
-	auto FPropertyView::ApplyPropertyDraft(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
-		bool bContinuous, bool* OutChanged, TWrite&& Write) -> bool
-	{
-		const auto Reject = [&](std::string Error) {
-			ReportEditError(Context, std::move(Error));
-			return false;
-		};
-		FPropertyValueDraft Draft(Target);
-		FPropertyValueSnapshot References;
-		if (auto Result = Draft.Prepare(Target, References, Write); !Result) return Reject(Result.error());
-
-		if (!bContinuous)
-		{
-			const auto Handle = PropertyEditor::MakePropertyHandle(Target);
-			const auto Result = Handle->SetValueFromDraft(Draft, Context.bShouldTransact
-				? PropertyEditor::EPropertyValueSetFlags::DefaultFlags : PropertyEditor::EPropertyValueSetFlags::NotTransactable);
-			if (OutChanged) *OutChanged = Result.value_or(false);
-			return Result.has_value() || Reject(Handle->GetLastError());
-		}
-		if (OutChanged) *OutChanged = false;
-		std::string Error;
-		const bool bWritten = Session.UpdateDraft(Draft, OutChanged, &Error);
-		if (!bWritten || !Error.empty())
-		{
-			ReportEditError(Context, std::move(Error));
-			return false;
-		}
-		return true;
-	}
-
 	auto FPropertyView::EditArrayProperty(
 		const FPropertyViewContext& Context,
 		DObject* Object,
@@ -1226,80 +1195,6 @@ namespace Durin
 		return bChanged;
 	}
 
-	auto FPropertyView::PreparePropertyWrite(const FPropertyViewContext& Context) -> bool
-	{
-		if (Context.bReadOnly || Controls.IsSettling()) return false;
-		if ((Session.IsActive() || Controls.HasObservations()) && !FinishActiveEdit(&Context, EEditEndReason::Handoff)) return false;
-		if (PropertyEditor::FPropertyEditSession::CanBegin()) return true;
-		ReportEditError(Context, "The edit cannot join the active transaction.");
-		return false;
-	}
-
-	auto FPropertyView::BeginEdit(const FPropertyViewContext& Context, const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle, bool bPreview) -> bool
-	{
-		std::string Error;
-		if (!Session.Begin(Handle, Context.bShouldTransact, bPreview, &Error))
-		{
-			ReportEditError(Context, std::move(Error));
-			return false;
-		}
-		return true;
-	}
-
-	auto FPropertyView::SubmitPropertyValueEdit(
-		const FPropertyViewContext& Context,
-		const FPropertyEditTarget& Target,
-		const std::function<void(FProperty*, void*, uint32)>& AssignValue,
-		bool bContinuous
-	) -> bool
-	{
-		if (!bContinuous) return ApplyPropertyValueEdit(Context, Target, AssignValue);
-		if (Context.bReadOnly || Controls.IsSettling() || !AssignValue) return false;
-
-		if (Controls.HasObservations() || Controls.IsActive() || !Session.MatchesTarget(Target))
-		{
-			const auto Handle = PropertyEditor::MakePropertyHandle(Target);
-			if (!PreparePropertyWrite(Context) || !BeginEdit(Context, Handle)) return false;
-		}
-		return Controls.Apply([&] {
-			return WritePropertyValue(Context, Session.ResolveTarget(), AssignValue, true, nullptr);
-		}, [&](EEditEndReason End) { return FinishSession(&Context, End); });
-	}
-
-	auto FPropertyView::ApplyPropertyValueEdit(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
-		const FWidgetAssignment& AssignValue, bool* OutChanged) -> bool
-	{
-		if (!AssignValue)
-		{
-			ReportEditError(Context, "The reflected property assignment is unavailable.");
-			return false;
-		}
-		const auto Handle = PropertyEditor::MakePropertyHandle(Target);
-		if (!PreparePropertyWrite(Context)) return false;
-		return WritePropertyValue(Context, Handle->ResolveTarget(), AssignValue, false, OutChanged);
-	}
-
-	auto FPropertyView::WritePropertyValue(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
-		const std::function<void(FProperty*, void*, uint32)>& AssignValue, bool bContinuous, bool* OutChanged) -> bool
-	{
-		if (!Target.Object)
-		{
-			ReportEditError(Context, "The property edit target is unavailable.");
-			return false;
-		}
-		bool bDuplicate = false;
-		const bool bWritten = ApplyPropertyDraft(Context, Target, bContinuous, OutChanged,
-			[&](const FResolvedPropertyValue& Leaf, FPropertyValueDraft& Draft) {
-				auto Assign = [&](const FResolvedPropertyValue& Destination) {
-					AssignValue(const_cast<FProperty*>(Destination.Property), Destination.Container, Destination.ArrayIndex);
-					return std::expected<void, std::string>{};
-				};
-				return Draft.AssignLeaf(Target, Leaf, Assign, &bDuplicate);
-			});
-		// A duplicate rejects this keystroke but leaves the drag open for correction.
-		return bWritten || (bContinuous && bDuplicate);
-	}
-
 	template<typename T>
 	auto FPropertyView::ObserveValue(const FPropertyViewContext& Context, const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle,
 		const MonaImGui::PropertyEdit::FPropertyInteractionState& Interaction, bool bChanged, const T& Value) -> bool
@@ -1361,6 +1256,13 @@ namespace Durin
 		return true;
 	}
 
+	auto FPropertyView::ApplyContinuous(const FPropertyViewContext& Context, const FWidgetAssignment& AssignValue) -> bool
+	{
+		return Controls.Apply([&] {
+			return WritePropertyValue(Context, Session.ResolveTarget(), AssignValue, true, nullptr);
+		}, [&](EEditEndReason End) { return FinishSession(&Context, End); });
+	}
+
 	auto FPropertyView::FinishActiveEdit(const FPropertyViewContext* Context, EEditEndReason Reason) -> bool
 	{
 		const bool bFlush = Context && (Reason == EEditEndReason::Commit || Reason == EEditEndReason::Handoff)
@@ -1369,22 +1271,6 @@ namespace Durin
 			&& Controls.Finish(Reason, [&](EEditEndReason End) { return FinishSession(Context, End); });
 		if (bFlush && !bFinished) bFailedBeforeFrameEnd = true;
 		return bFinished;
-	}
-
-	auto FPropertyView::FinishSession(const FPropertyViewContext* Context, EEditEndReason Reason, bool* OutChanged) -> bool
-	{
-		std::string Error;
-		using EResult = PropertyEditor::FPropertyEditSession::EFinishResult;
-		const auto Result = Session.Finish(ShouldRestorePreview(Reason), &Error, OutChanged);
-		if (!Error.empty())
-		{
-			if (Context) ReportEditError(*Context, std::move(Error));
-			else DURIN_ERROR("Could not finish the property edit: {}", Error);
-		}
-		// A published drag can lose editability before a synchronous handoff.
-		// Its final notification was skipped, but the next independent command may proceed.
-		return !Session.IsActive() && (Result == EResult::Closed
-			|| (Reason == EEditEndReason::Handoff && Result == EResult::NoLongerEditable));
 	}
 
 	auto FPropertyView::HandleOwnerContext(const FPropertyViewContext& Context, DObject* Object) -> bool

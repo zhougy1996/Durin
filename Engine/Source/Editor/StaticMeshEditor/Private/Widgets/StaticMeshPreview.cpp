@@ -2,7 +2,6 @@
 
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Actor.h"
-#include "MonaImGui.h"
 #include "Preview/AssetPreviewHost.h"
 #include "Preview/OrbitAssetPreview.h"
 #include "StaticMesh/StaticMesh.h"
@@ -65,49 +64,37 @@ namespace Durin::StaticMeshEditor
 			if (ViewportClient != nullptr) ViewportClient->GetController().Reset();
 		}
 
-		auto Draw(DStaticMesh* Mesh, uint64 Revision, float PanelHeight) -> void
+		auto GetViewportWidget() -> std::shared_ptr<MWidget>
 		{
-			if (!ImGui::BeginChild("StaticMeshPreview", ImVec2(0.0f, PanelHeight), ImGuiChildFlags_Borders))
-			{
-				ImGui::EndChild();
-				return;
-			}
-			if (!Error.empty())
-			{
-				ImGui::TextWrapped("StaticMesh preview unavailable: %s", Error.c_str());
-				ImGui::EndChild();
-				return;
-			}
+			return Host->GetViewportWidget([Client = ViewportClient](const FAssetPreviewViewportInput& Input) {
+				Client->GetController().ApplyInput(Input);
+			});
+		}
 
-			if (Mesh) (void)Mesh->RequestRenderDataAndResources();
-			FStaticMeshRenderResourceStatus Status = Mesh ? Mesh->GetRenderResourceStatus() : FStaticMeshRenderResourceStatus{};
-			const std::optional<FBox> Bounds = Mesh ? Mesh->GetLOD0LocalBounds() : std::nullopt;
-			if (!Mesh || !Status.IsReady() || !Bounds)
+		auto Update(DStaticMesh& Mesh) -> std::string
+		{
+			if (!Error.empty()) return Error;
+			(void)Mesh.RequestRenderDataAndResources();
+			const auto Status = Mesh.GetRenderResourceStatus();
+			const auto Bounds = Mesh.GetLOD0LocalBounds();
+			if (!Status.IsReady() || !Bounds)
 			{
-				if (PreviewMesh != nullptr && CurrentMesh != nullptr) PreviewMesh->SetStaticMesh(nullptr);
+				if (CurrentMesh) PreviewMesh->SetStaticMesh(nullptr);
 				CurrentMesh = nullptr;
-				CurrentRevision = 0;
 				SetVisible(false);
-				const char* State = Status.Readiness == EStaticMeshRenderResourceReadiness::Queued ? "resources are still loading" : Status.Readiness == EStaticMeshRenderResourceReadiness::InvalidData ? "invalid CPU geometry" :
-																																																		   "render data is unavailable";
-				ImGui::TextWrapped("Preview unavailable: %s.", State);
-				ImGui::EndChild();
-				return;
+				if (Status.Readiness == EStaticMeshRenderResourceReadiness::Queued) return "Loading render resources...";
+				if (Status.Readiness == EStaticMeshRenderResourceReadiness::InvalidData) return "Invalid CPU geometry";
+				return "Render data unavailable";
 			}
-
-			if (CurrentMesh != Mesh || CurrentRevision != Revision)
+			if (CurrentMesh != &Mesh || CurrentRevision != Status.Revision)
 			{
-				PreviewMesh->SetStaticMesh(Mesh);
+				PreviewMesh->SetStaticMesh(&Mesh);
 				ViewportClient->GetController().FrameBounds(*Bounds);
-				CurrentMesh = Mesh;
-				CurrentRevision = Revision;
+				CurrentMesh = &Mesh;
+				CurrentRevision = Status.Revision;
 			}
 			SetVisible(true);
-			const ImVec2 Available = ImGui::GetContentRegionAvail();
-			FAssetPreviewViewportInput Input;
-			if (Host->DrawViewport(Available.x, Available.y, &Input))
-				ViewportClient->GetController().ApplyInput(Input);
-			ImGui::EndChild();
+			return {};
 		}
 
 	private:
@@ -126,7 +113,8 @@ namespace Durin::StaticMeshEditor
 
 	FStaticMeshPreview::~FStaticMeshPreview() = default;
 	auto FStaticMeshPreview::SetVisible(bool bVisible) -> void { Impl->SetVisible(bVisible); }
-	auto FStaticMeshPreview::Draw(DStaticMesh* Mesh, uint64 Revision, float PanelHeight) -> void { Impl->Draw(Mesh, Revision, PanelHeight); }
+	auto FStaticMeshPreview::GetViewportWidget() -> std::shared_ptr<MWidget> { return Impl->GetViewportWidget(); }
+	auto FStaticMeshPreview::Update(DStaticMesh& Mesh) -> std::string { return Impl->Update(Mesh); }
 	auto FStaticMeshPreview::ResetView() -> void { Impl->ResetView(); }
 	auto FStaticMeshPreview::SetWireframe(bool bWireframe) -> void { Impl->SetWireframe(bWireframe); }
 	auto FStaticMeshPreview::IsWireframe() const -> bool { return Impl->IsWireframe(); }

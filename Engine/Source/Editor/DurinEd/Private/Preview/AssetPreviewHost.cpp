@@ -19,6 +19,47 @@ namespace Durin
 {
 	namespace
 	{
+		class MAssetPreviewViewport final : public MViewport
+		{
+		public:
+			std::function<void(const FAssetPreviewViewportInput&)> Input;
+
+		private:
+			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			{
+				if (Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost) Drag.reset();
+				if (!Input || !GetDisplaySource()) return {};
+				if (Event.Type == EMonaInput::Down || Event.Type == EMonaInput::MiddleDown)
+				{
+					Drag = Event.Type;
+					Last = Event.Position;
+					return {.bHandled = true, .bCapture = true};
+				}
+				if (Drag && (Event.Type == EMonaInput::Up || Event.Type == EMonaInput::MiddleUp))
+				{
+					Drag.reset();
+					return {.bHandled = true, .bRelease = true};
+				}
+				if (Event.Type == EMonaInput::Move && Drag)
+				{
+					const auto Delta = Event.Position - Last;
+					Last = Event.Position;
+					Input({.MouseDeltaX = Delta.x, .MouseDeltaY = Delta.y, .bHovered = IsHovered(),
+						.bLeftDragging = *Drag == EMonaInput::Down, .bMiddleDragging = *Drag == EMonaInput::MiddleDown});
+					return {.bHandled = true};
+				}
+				if (Event.Type == EMonaInput::Wheel)
+				{
+					Input({.MouseWheel = Event.WheelDelta, .bHovered = true});
+					return {.bHandled = true};
+				}
+				return {};
+			}
+
+			std::optional<EMonaInput> Drag;
+			FVector2f Last{};
+		};
+
 		constexpr double RotationTolerance = 1.0e-8;
 
 		auto RotationFromForward(const FVector3& Direction) -> FQuat
@@ -70,7 +111,7 @@ namespace Durin
 			}
 			Light->SetWorldRotation(RotationFromForward(FVector3(-2.6, 2.6, -2.4)));
 
-			ViewportWidget = std::make_shared<MViewport>();
+			ViewportWidget = std::make_shared<MAssetPreviewViewport>();
 			SceneViewport = FSceneViewport::CreateOffscreen(
 				ViewportClient.get(), PreviewScene->GetRenderScene());
 			if (!SceneViewport)
@@ -94,6 +135,7 @@ namespace Durin
 			if (bPlayBegun && PreviewScene) PreviewScene->EndPlay();
 			if (bViewportRegistered && GEngine)
 				GEngine->UnregisterAuxiliarySceneViewport(SceneViewport.get());
+			if (ViewportWidget) ViewportWidget->Input = {};
 			SceneViewport.reset();
 			ViewportWidget.reset();
 			ViewportClient.reset();
@@ -103,7 +145,7 @@ namespace Durin
 		FAssetPreviewHostConfig Config;
 		std::unique_ptr<FPreviewScene> PreviewScene;
 		std::unique_ptr<FAssetPreviewViewportClient> ViewportClient;
-		std::shared_ptr<MViewport> ViewportWidget;
+		std::shared_ptr<MAssetPreviewViewport> ViewportWidget;
 		std::shared_ptr<FSceneViewport> SceneViewport;
 		TObjectPtr<AActor> ContentActor;
 		TObjectPtr<DDirectionalLightComponent> Light;
@@ -171,6 +213,14 @@ namespace Durin
 	{
 		if (Impl->PreviewScene) Impl->PreviewScene->Tick(std::max(0.0f, DeltaSeconds));
 	}
+	auto FAssetPreviewHost::GetViewportWidget(std::function<void(const FAssetPreviewViewportInput&)> OnInput)
+		-> std::shared_ptr<MWidget>
+	{
+		if (!IsAvailable()) return {};
+		Impl->ViewportWidget->Input = std::move(OnInput);
+		return Impl->ViewportWidget;
+	}
+
 	auto FAssetPreviewHost::DrawViewport(float Width, float Height,
 		FAssetPreviewViewportInput* OutInput) -> bool
 	{

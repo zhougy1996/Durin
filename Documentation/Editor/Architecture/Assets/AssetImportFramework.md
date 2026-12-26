@@ -127,6 +127,13 @@ candidates. Extension-only PNG lookup is intentionally ambiguous, while a
 requested Texture2D, TextureCube, VolumeTexture, or StaticMesh class
 selects its concrete factory deterministically.
 
+The [static mesh import window](../../../../Engine/Source/Editor/StaticMeshEditor/Private/Import/StaticMeshImportDialog.cpp)
+is a single non-modal Mona window owned by the invoking Content Browser host.
+File pickers use that window as their parent. The host processes queued actions,
+checks mutation permission again before import and save, and retires the window
+when the host closes. The form stays locked until mesh and collision compilation
+finish. A successful save triggers the host's asset-created callback.
+
 First-import failure before authored commit discards the disposable package,
 including a formal object created before candidate validation. Texture2D DDC
 failure after commit is a compiler failure and retains the imported asset. Reimport has a different safety

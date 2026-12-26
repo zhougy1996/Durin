@@ -70,6 +70,7 @@ namespace Durin
 	auto FDetailItemNode::GetWidgetRow() const -> const FDetailWidgetRow*
 	{
 		if (const auto* Custom = std::get_if<FCustomRow>(&Content)) return &Custom->Widget;
+		if (const auto* Group = std::get_if<FFunctionGroup>(&Content)) return &Group->Widget;
 		return nullptr;
 	}
 
@@ -78,6 +79,7 @@ namespace Durin
 		if (const auto* Field = std::get_if<FDetailPropertyRow>(&Content)) return Field->Object;
 		if (const auto* Custom = std::get_if<FCustomRow>(&Content)) return Custom->Owner;
 		if (const auto* Child = std::get_if<FChildLayoutRow>(&Content)) return Child->Layout->GetObject();
+		if (const auto* Group = std::get_if<FFunctionGroup>(&Content)) return Group->Buttons->front().Request.Target.ResolveObjectPtr();
 		return nullptr;
 	}
 
@@ -426,9 +428,9 @@ namespace Durin
 		auto& Group = std::get<FFunctionGroup>(Row.Content);
 		const FEditorFunctionRequest Request{FObjectKey(InspectedObject), FunctionName,
 			Function.GetOuterDClass()->GetQualifiedName()};
-		Group.Buttons.push_back({Request,
+		Group.Add(*InspectedObject, {Request,
 			std::format("{}::{}:{}", Request.DeclaringOwner, Request.FunctionName, Request.Target.GetHash()),
-			Function.GetDisplayName() + "###FunctionAction", Function.GetToolTip()});
+			Function.GetDisplayName(), Function.GetToolTip()});
 		if (!Row.SearchText.empty()) Row.SearchText += '\n';
 		Row.SearchText += std::format("{} {} {} {} {}", FunctionName, Function.GetOuterDClass()->GetQualifiedName(),
 			Function.GetDisplayName(), Function.GetCategory(), Function.GetToolTip());
@@ -443,10 +445,10 @@ namespace Durin
 		ImGui::TableSetColumnIndex(1);
 		const float Right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
 		const auto& Style = ImGui::GetStyle();
-		for (const auto& Button : Group.Buttons)
+		for (const auto& Button : *Group.Buttons)
 		{
 			const float Width = ImGui::CalcTextSize(Button.Label.c_str(), nullptr, true).x + Style.FramePadding.x * 2.0f;
-			if (&Button != &Group.Buttons.front() && ImGui::GetItemRectMax().x + Style.ItemSpacing.x + Width <= Right)
+			if (&Button != &Group.Buttons->front() && ImGui::GetItemRectMax().x + Style.ItemSpacing.x + Width <= Right)
 				ImGui::SameLine();
 			auto Error = CanExecuteEditorFunction(Context, Button.Request);
 			if (Error == EEditorFunctionError::BusyTransactor && View.IsEditing()) Error = EEditorFunctionError::None;

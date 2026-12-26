@@ -13,6 +13,12 @@ stable member-to-leaf target, validate a detached draft, publish the canonical
 value, notify the object, and finalize one logical edit. Runtime assignments
 still use their own setters; `DObject` does not own editor history.
 
+`FPropertyEditController` owns explicit assignments, detached drafts and the
+continuous edit session. Use it for commands that have no ImGui frame.
+`FPropertyView` extends the controller with ImGui item observation, handoff
+and feedback. Retained controls can submit typed values directly through
+property handles.
+
 | Concern | Owner |
 | --- | --- |
 | Widgets, shared layouts, custom controls, and host view lifetime | [Property Details views](PropertyDetailsViews.md) |

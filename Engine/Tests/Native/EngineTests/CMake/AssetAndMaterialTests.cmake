@@ -829,7 +829,7 @@ durin_add_native_test(StaticMeshTests
 		Private/StaticMeshPayloadCodecTests.cpp
 		Private/StaticMeshCollisionRoutineTests.cpp
 		Private/StaticMeshEditorTests.cpp
-	LIBRARIES ${_static_mesh_test_libraries}
+	LIBRARIES ${_static_mesh_test_libraries} MonaCore Mona
 	INCLUDE_DIRECTORIES ${_static_mesh_test_includes}
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport
 	EDITOR_ONLY

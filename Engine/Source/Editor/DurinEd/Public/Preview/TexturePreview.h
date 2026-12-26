@@ -57,7 +57,9 @@ namespace Durin
 	class DURINED_API FTexturePreview
 	{
 	public:
+		enum class EPresentation { Immediate, Retained };
 		FTexturePreview() = default;
+		explicit FTexturePreview(EPresentation InPresentation) : Presentation(InPresentation) {}
 		~FTexturePreview();
 
 		FTexturePreview(const FTexturePreview&) = delete;
@@ -94,6 +96,7 @@ namespace Durin
 		// Release the shared channel-filter pipeline before the render thread stops.
 		static auto ReleaseSharedResources() -> void;
 
+		auto GetDisplayTexture() const -> const FTextureRHIRef& { return DisplayTexture; }
 		auto GetTexture() const -> FRHITexture* { return DisplayTexture.GetReference(); }
 		auto GetWidth() const  -> uint32 { return PreviewWidth; }
 		auto GetHeight() const -> uint32 { return PreviewHeight; }
@@ -105,6 +108,7 @@ namespace Durin
 		auto RefreshDisplayTexture() -> void;
 		auto UnregisterDisplayTexture() -> void;
 
+		EPresentation Presentation = EPresentation::Immediate;
 		Mona::IMonaUIBackend* RegisteredBackend = nullptr;
 		FTextureRHIRef UploadedTexture;
 		FTextureRHIRef DisplayTexture;

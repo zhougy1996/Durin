@@ -13,11 +13,8 @@ namespace Durin::PropertyEditor
 	{
 		auto SupportsScalar(const FProperty& Property) -> bool
 		{
-			using DurinCodeGen::EPropertyGenFlags;
-			return (Property.HasValueAccessors() ? IsVectorAxis(Property) : IsVisibleField(Property)
-					|| (Property.GetOwnerProperty() && (Property.GetOwnerProperty()->GetKind() == EPropertyGenFlags::Array
-						|| Property.GetOwnerProperty()->GetKind() == EPropertyGenFlags::Map)))
-				&& DurinCodeGen::IsNumericKind(Property.GetKind());
+			return DurinCodeGen::IsNumericKind(Property.GetKind())
+				&& (!Property.HasValueAccessors() || IsVectorAxis(Property));
 		}
 
 		auto VisitNumber(DurinCodeGen::EPropertyGenFlags Kind, auto Visit) -> decltype(Visit(int32{}))

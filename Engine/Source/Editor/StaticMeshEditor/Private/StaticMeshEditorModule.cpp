@@ -15,7 +15,7 @@ namespace Durin
 	struct FStaticMeshEditorModule::FIntegrationState
 	{
 		ContentBrowser::FScopedExtensionRegistration ImportExtension;
-		std::unique_ptr<StaticMeshEditor::FStaticMeshImportDialog> ImportDialog;
+		std::shared_ptr<StaticMeshEditor::FStaticMeshImportDialog> ImportDialog;
 		ContentBrowser::FScopedHostPresentation Presentation;
 	};
 
@@ -54,19 +54,22 @@ namespace Durin
 			.Category = ContentBrowser::EExtensionCategory::Import,
 			.Order = 400,
 			.Mutation = ContentBrowser::EContentMutation::MutatesContent,
-			.IsApplicable = [](const auto& Context) {
-				return !Context.VirtualDirectory.empty();
+			.IsApplicable = [this](const auto& Context) {
+				return !Integration->ImportDialog && !Context.VirtualDirectory.empty();
 			},
 			.Invoke = [this](const auto& Invocation) {
+				if (Integration->ImportDialog) return;
 				Integration->Presentation.Bind(Invocation.Host);
-				Integration->ImportDialog = std::make_unique<FStaticMeshImportDialog>(
+				Integration->ImportDialog = std::make_shared<FStaticMeshImportDialog>(
 					ContentBrowser::MakeImportDialogCallbacks(Invocation, {}));
-				if (Integration->ImportDialog)
-					Integration->ImportDialog->Open(
-						Invocation.Context.VirtualDirectory);
+				Integration->ImportDialog->Open(Invocation.Context.VirtualDirectory);
 			},
 			.DrawHostPresentation = [this](const ContentBrowser::FExtensionHost& Host, bool bAllowAssetMutation) {
-				Integration->Presentation.Draw(Host, [&] { if (Integration->ImportDialog) Integration->ImportDialog->Draw(bAllowAssetMutation); },
+				Integration->Presentation.Draw(Host, [&] {
+					auto Dialog = Integration->ImportDialog;
+					if (Dialog && !Dialog->Tick(bAllowAssetMutation) && Integration->ImportDialog == Dialog)
+						Integration->ImportDialog.reset();
+				},
 					[&] { Integration->ImportDialog.reset(); });
 			},
 			.StopHostPresentation = [this](const std::weak_ptr<void>& Lifetime) {

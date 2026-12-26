@@ -33,12 +33,6 @@ namespace Durin
 
 	auto FMeshCoordinateImportModel::Draw() -> void
 	{
-		static constexpr const char* PresetNames[] = {
-			"Durin (+X Forward, +Y Right, +Z Up)",
-			"Y-Up / -Z Forward (+X Right)",
-			"Custom"};
-		static constexpr const char* AxisNames[] = {
-			"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
 		int PresetIndex = static_cast<int>(Preset);
 		if (ImGui::Combo("Preset", &PresetIndex, PresetNames, std::size(PresetNames)))
 		{

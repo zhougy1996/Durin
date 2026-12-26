@@ -8,23 +8,24 @@ namespace Durin
 		using MDetailsViewBase::MDetailsViewBase;
 
 	private:
-		auto UpdatePropertyMaps(IMonaDetailsHost& Owner, std::span<DObject* const> Objects) -> void override
+		auto UpdatePropertyMaps(std::span<DObject* const> Objects) -> void override
 		{
 			for (auto* Object : Objects)
 			{
-				auto Layout = CreateDetailLayoutBuilder({}, Owner.CreateHostContext());
+				auto Layout = CreateDetailLayoutBuilder({}, Args.CreateHostContext ? Args.CreateHostContext() : nullptr);
 				Layout->ApplyRegisteredCustomizations(Object);
-				Layout->AddDefaultProperties(Object, false);
+				if (Args.CustomizeLayout) Args.CustomizeLayout(*Layout);
+				Layout->AddDefaultProperties(Object, Args.bIncludeTransient);
+				if (Args.bShowFunctions) Layout->AddDefaultFunctions();
 				DetailLayouts.push_back(std::move(Layout));
 			}
 		}
 	};
 
-	auto CreateDetailView(std::weak_ptr<IMonaDetailsHost> Host, DTransactor& History,
-		const FEditorHistoryCommands& Commands, FDetailsProjection Project) -> std::shared_ptr<IMonaDetailsView>
+	auto CreateDetailView(FDetailsViewArgs Args) -> std::shared_ptr<IMonaDetailsView>
 	{
-		auto View = std::make_shared<MDetailsView>(std::move(Host), Commands, Project);
-		View->Construct(History);
+		auto View = std::make_shared<MDetailsView>(std::move(Args));
+		View->Construct();
 		return View;
 	}
 }

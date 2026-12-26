@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "Toolkits/AssetEditorToolkit.h"
+#include "Toolkits/MonaAssetEditorToolkit.h"
 #include "StaticMeshEditorAPI.h"
 #include "Widgets/StaticMeshPreview.h"
 
@@ -11,7 +11,7 @@ namespace Durin { class DStaticMesh; }
 namespace Durin::StaticMeshEditor
 {
 	// Hosts read-only StaticMesh inspection and previews.
-	class FStaticMeshEditor final : public FBaseAssetToolkit
+	class FStaticMeshEditor final : public FMonaAssetEditorToolkit
 	{
 	public:
 		auto OnResourceIdRemapped(std::string_view Source, std::string_view Destination) -> void override;
@@ -21,7 +21,10 @@ namespace Durin::StaticMeshEditor
 		STATICMESHEDITOR_API auto GetToolkitId() const -> const FAssetEditorToolkitId& override;
 		STATICMESHEDITOR_API auto OnOpenAsset(DObject& Object) -> bool override;
 		STATICMESHEDITOR_API auto OnCloseAsset(DObject& Object) -> void override;
-		STATICMESHEDITOR_API auto OnDrawToolkit(bool bActive) -> bool override;
+		auto CreatePanels() -> FAssetEditorPanels override;
+		auto UpdatePanels(DObject& Asset) -> void override;
+		auto SuspendPreview() -> void override;
+		auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override;
 		STATICMESHEDITOR_API auto ResetLayout() -> void override;
 	protected:
 		auto CanEditAssets() const -> bool override { return false; }
@@ -34,14 +37,13 @@ namespace Durin::StaticMeshEditor
 			uint64 PreviewId = 0;
 		};
 
-		auto FindState(std::string_view ResourceId) -> FMeshPreviewState*;
-		auto FindState(std::string_view ResourceId) const -> const FMeshPreviewState*;
-		auto DrawMesh(DStaticMesh& Mesh, FMeshPreviewState& State) -> void;
-		auto DrawDetails(DStaticMesh& Asset, std::string_view Resource, FMeshPreviewState& State, float Height) -> void;
-		auto DrawPreview(DStaticMesh& Mesh, FMeshPreviewState& State, float Height) -> void;
-
+		auto CurrentState() -> FMeshPreviewState*;
 		std::unordered_map<std::string, FMeshPreviewState> MeshPreviews;
-		std::string ErrorMessage;
-		float PreviewPaneRatio = 0.70f;
+		std::weak_ptr<FStaticMeshPreview> VisiblePreview;
+		std::shared_ptr<MBorder> Canvas, LODPicker;
+		std::shared_ptr<MLabel> Message, Path;
+		std::shared_ptr<MCheckBox> Wireframe;
+		std::shared_ptr<MComboBox> LOD;
+		uint32 LODCount = 0;
 	};
 }

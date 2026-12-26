@@ -48,13 +48,53 @@ namespace Durin::LevelEditor
 
 	auto FMonaDetails::Content(DTransactor& History) -> std::shared_ptr<MWidget>
 	{
-		if (!View) View = CreateDetailView(weak_from_this(), History, Commands, Layout);
+		if (!View)
+		{
+			const auto Weak = weak_from_this();
+			View = CreateDetailView({
+				.bIncludeTransient = false,
+				.Project = Layout,
+				.IsReadOnly = [Weak] { auto Self = Weak.lock(); return !Self || Self->Selection.bReadOnly; },
+				.IsCurrent = [Weak] { auto Self = Weak.lock(); return Self && Self->IsSelectionCurrent(); },
+				.PrepareWrite = [Weak] { auto Self = Weak.lock(); return Self && Self->Prepare(); },
+				.ReportError = [Weak](std::string Error) {
+					if (auto Self = Weak.lock()) Self->Editor.ReportEditError(std::move(Error));
+				},
+				.BuildHeader = [Weak](const auto& Header) {
+					auto Self = Weak.lock();
+					return Self ? Self->BuildHeader(Header) : FDetailsViewHeader{};
+				},
+				.CreateHostContext = [Weak]() -> std::shared_ptr<IDetailHostContext> {
+					auto Self = Weak.lock();
+					return Self ? std::make_shared<FLevelDetailHostContext>(Self->Editor) : nullptr;
+				},
+				.History = &History,
+				.Commands = &Commands
+			});
+		}
 		return View->AsWidget();
 	}
 
 	auto FMonaDetails::Refresh() -> void
 	{
-		if (auto Current = View) Current->Tick();
+		auto Current = View;
+		if (!Current) return;
+		auto Next = Selected();
+		if (Locked && Next.Actor.IsNull())
+		{
+			Locked.reset();
+			Next = Selected();
+		}
+		if (Next != Selection || !IsHeaderCurrent())
+		{
+			Selection = std::move(Next);
+			std::vector<DObject*> Objects;
+			if (auto* Target = Selection.InspectedObject()) Objects.push_back(Target);
+			for (const auto& Key : Selection.Actors)
+				if (Key != Selection.Actor) Objects.push_back(Key.ResolveObjectPtr());
+			Current->SetObjects(Objects, true);
+		}
+		Current->Tick();
 	}
 
 	auto FMonaDetails::Settle(bool bCommit) -> bool
@@ -77,16 +117,6 @@ namespace Durin::LevelEditor
 		Selection = {};
 		Locked.reset();
 		Components.clear();
-	}
-
-	auto FMonaDetails::CreateHostContext() -> std::shared_ptr<IDetailHostContext>
-	{
-		return std::make_shared<FLevelDetailHostContext>(Editor);
-	}
-
-	auto FMonaDetails::ReportError(std::string Error) -> void
-	{
-		Editor.ReportEditError(std::move(Error));
 	}
 
 	auto FMonaDetails::Selected() const -> DetailsPanelTargeting::FTarget
@@ -132,15 +162,9 @@ namespace Durin::LevelEditor
 		else if (auto* Set = Editor.GetMutableSelectionSet()) Set->SelectComponent(Component);
 	}
 
-	auto FMonaDetails::BuildHeader(const std::shared_ptr<MVerticalBox>& Header) -> FDetailsViewObjects
+	auto FMonaDetails::BuildHeader(const std::shared_ptr<MVerticalBox>& Header) -> FDetailsViewHeader
 	{
 		CurrentHeader = Header;
-		Selection = Selected();
-		if (Locked && Selection.Actor.IsNull())
-		{
-			Locked.reset();
-			Selection = Selected();
-		}
 		Components.clear();
 		auto* Actor = Selection.Actor.ResolveObjectPtr();
 		if (!Actor)
@@ -158,7 +182,7 @@ namespace Durin::LevelEditor
 				auto Self = Weak.lock();
 				if (!Self || !Self->View || Parent.lock() != Self->CurrentHeader.lock() || !Self->Settle(false)) return;
 				Self->Locked.reset();
-				Self->View->InvalidateLayoutCache();
+				Self->View->ForceRefresh();
 			});
 			Unlock->SetName("UnlockDetails");
 			Header->AddChild(Unlock);
@@ -183,11 +207,7 @@ namespace Durin::LevelEditor
 			Picker->SetSelection(SelectedIndex);
 			Header->AddChild(Picker, {}, {.Padding = {6, 0, 6, 4}});
 		}
-		auto* Target = Selection.InspectedObject();
-		if (!Target) return {};
-		FDetailsViewObjects Result{{Target}, Selection.bReadOnly, Selection.Actor, Actions};
-		for (const auto& Key : Selection.Actors)
-			if (Key != Selection.Actor) Result.Objects.push_back(Key.ResolveObjectPtr());
+		FDetailsViewHeader Result{Selection.Actor, Actions};
 		Result.ReferenceActions.SelectedActor = [Weak]() -> AActor* {
 			auto Self = Weak.lock();
 			auto* Set = Self ? Self->Editor.GetSelectionSet() : nullptr;
@@ -198,7 +218,7 @@ namespace Durin::LevelEditor
 			if (!Self || !Self->View || Parent.lock() != Self->CurrentHeader.lock()
 				|| !Self->Settle(false) || !Self->IsSelectionCurrent()) return;
 			Self->Locked = Self->Selection;
-			Self->View->InvalidateLayoutCache();
+			Self->View->ForceRefresh();
 		};
 		return Result;
 	}

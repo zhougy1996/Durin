@@ -19,12 +19,12 @@ namespace Durin
 	auto FOrbitAssetPreviewController::FrameBounds(const FBox& Bounds) -> void
 	{
 		const FVector3 Extent = Bounds.GetExtent();
-		const double MaxExtent = std::max({Extent.x, Extent.y, Extent.z});
-		if (!Bounds.bIsValid || !std::isfinite(MaxExtent) || MaxExtent <= 0.0) return;
+		const double Radius = std::hypot(Extent.x, Extent.y, Extent.z);
+		if (!Bounds.bIsValid || !std::isfinite(Radius) || Radius <= 0.0) return;
 		FramedBounds = Bounds;
 		Target = Bounds.GetCenter();
-		Distance = std::clamp(MaxExtent * 1.35
-			/ std::tan(Math::DegreesToRadians(FieldOfViewDegrees * 0.5)),
+		Distance = std::clamp(Radius * 1.08
+			/ std::sin(Math::DegreesToRadians(FieldOfViewDegrees * 0.5)),
 			MinimumDistance, MaximumDistance);
 		YawDegrees = -45.0;
 		PitchDegrees = 25.0;
@@ -67,12 +67,17 @@ namespace Durin
 		uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool
 	{
 		if (!IsPreviewEnabled() || Width == 0 || Height == 0) return false;
+		// Keep the bounding sphere inside the narrower field of view after a splitter drag.
+		const double Aspect = static_cast<double>(Width) / Height;
+		const double HalfFov = Math::DegreesToRadians(FieldOfViewDegrees * 0.5);
+		const double Distance = Aspect >= 1.0 ? Controller.GetDistance()
+			: Controller.GetDistance() * std::sin(HalfFov) / std::sin(std::atan(Aspect * std::tan(HalfFov)));
 		const double Yaw = Math::DegreesToRadians(Controller.GetYawDegrees());
 		const double Pitch = Math::DegreesToRadians(Controller.GetPitchDegrees());
 		const double CosPitch = std::cos(Pitch);
 		const FVector3 Eye = Controller.GetTarget() + FVector3(
 			CosPitch * std::cos(Yaw), CosPitch * std::sin(Yaw), std::sin(Pitch))
-			* Controller.GetDistance();
+			* Distance;
 		const FVector3 Forward = Math::Normalize(Controller.GetTarget() - Eye);
 		const FVector3 Right = Math::Normalize(Math::Cross(FVectorConstants::Up, Forward));
 		const FVector3 Up = Math::Normalize(Math::Cross(Forward, Right));
@@ -91,10 +96,10 @@ namespace Durin
 		OutView.ViewMatrix[2][2] = Up.z;
 		OutView.ViewMatrix[3][2] = -Math::Dot(Up, Eye);
 
-		const float NearClip = static_cast<float>(std::max(0.001, Controller.GetDistance() * 0.001));
-		const float FarClip = static_cast<float>(std::max(100.0, Controller.GetDistance() * 20.0));
+		const float NearClip = static_cast<float>(std::max(0.001, Distance * 0.001));
+		const float FarClip = static_cast<float>(std::max(100.0, Distance * 20.0));
 		if (!SceneViewProjection::BuildPerspectiveProjection(FieldOfViewDegrees,
-			static_cast<double>(Width) / Height, NearClip, FarClip,
+			Aspect, NearClip, FarClip,
 			OutView.ProjectionMatrix)) return false;
 		OutView.NearClipDistance = NearClip;
 		OutView.FarClipDistance = FarClip;

@@ -1,5 +1,6 @@
 #include "PropertyEditor/MDetailsViewBase.h"
 #include "PropertyEditor/MObjectReference.h"
+#include "PropertyEditor/MPropertyEditorColor.h"
 #include "PropertyEditor/PropertyHandleImpl.h"
 #include "DObject/Class.h"
 #include "DObject/Property.h"
@@ -8,6 +9,7 @@
 #include "Engine/Actor.h"
 #include "EditorIcons.h"
 #include "Editor/EditorHistoryCommands.h"
+#include "Editor/EditorEngine.h"
 #include "Transactions/Transactor.h"
 #include "Mona.h"
 
@@ -134,7 +136,7 @@ namespace Durin
 	class MDetailsViewBase::MDetailsForm final : public MVerticalBox
 	{
 	public:
-		explicit MDetailsForm(const FEditorHistoryCommands& Commands) : History(Commands.Actions) {}
+		explicit MDetailsForm(const FEditorHistoryCommands* Commands) { if (Commands) History = Commands->Actions; }
 		auto DisableHistory() -> void { History.reset(); }
 		std::shared_ptr<MEditableText> Search;
 		std::shared_ptr<MDetailsRows> Results;
@@ -155,13 +157,45 @@ namespace Durin
 		if (Form && Form->Search) Form->Search->RequestFocus();
 	}
 
-	auto MDetailsViewBase::Construct(DTransactor& History) -> void
+	auto MDetailsViewBase::SetObject(DObject* Object, bool bForceRefresh) -> void
+	{
+		SetObjects({&Object, Object ? 1u : 0u}, bForceRefresh);
+	}
+
+	auto MDetailsViewBase::SetObjects(std::span<DObject* const> Objects, bool bForceRefresh) -> void
+	{
+		if (bClosed) return;
+		std::vector<TWeakObjectPtr<DObject>> Next;
+		std::unordered_set<DObject*> Seen;
+		for (auto* Object : Objects)
+			if (IsValid(Object) && Seen.insert(Object).second)
+				Next.emplace_back(Object);
+		if (!bForceRefresh && std::ranges::equal(Next, SelectedObjects, [](const auto& A, const auto& B) {
+			return A.Get() == B.Get();
+		})) return;
+		SelectedObjects = std::move(Next);
+		ForceRefresh();
+	}
+
+	auto MDetailsViewBase::ForceRefresh() -> void
+	{
+		if (bClosed) return;
+		++RowGeneration;
+		RequestRefresh();
+	}
+
+	auto MDetailsViewBase::Construct() -> void
 	{
 		const auto Weak = WeakView();
 		PropertyChanged = OnObjectPropertyChanged().AddLambda([Weak](DObject& Object, const auto& Event) {
 			if (auto Self = Weak.lock()) Self->Rows.Invalidate(Object, Event);
 		});
+		if (!Args.History)
+			if (auto* Editor = GetTransactionEditor()) Args.History = Editor->GetTransactor();
+		if (!Args.History) return;
+		auto& History = *Args.History;
 		Transactions = &History;
+		Args.History = nullptr;
 		auto Changed = [Weak](const FTransactionContext&, bool Success) {
 			if (auto Self = Weak.lock(); Self && Success) Self->Rows.InvalidateAll();
 		};
@@ -187,25 +221,25 @@ namespace Durin
 		Rows.Clear();
 		Form.reset();
 		DetailLayouts.clear();
-		Host.reset();
+		SelectedObjects.clear();
 	}
 
 	auto MDetailsViewBase::IsCurrent() const -> bool
 	{
-		auto Owner = Host.lock();
-		return !bClosed && IsMounted() && Owner && Owner->IsSelectionCurrent() && !DetailLayouts.empty()
+		return !bClosed && IsMounted() && !DetailLayouts.empty() && (!Args.IsCurrent || Args.IsCurrent())
+			&& bReadOnly == (Args.IsReadOnly && Args.IsReadOnly())
+			&& std::ranges::all_of(SelectedObjects, [](const auto& Target) { return Target.IsValid(); })
 			&& std::ranges::all_of(DetailLayouts, [](const auto& Layout) { return IsLayoutCurrent(*Layout); });
 	}
 
 	auto MDetailsViewBase::Prepare() -> bool
 	{
-		auto Owner = Host.lock();
-		return Owner && Owner->PrepareWrite();
+		return !Args.PrepareWrite || Args.PrepareWrite();
 	}
 
 	auto MDetailsViewBase::ReportError(std::string Error) -> void
 	{
-		if (auto Owner = Host.lock()) Owner->ReportError(std::move(Error));
+		if (Args.ReportError) Args.ReportError(std::move(Error));
 	}
 
 	auto MDetailsViewBase::FinishActiveEdit(bool bCommit) -> bool
@@ -213,7 +247,7 @@ namespace Durin
 		if (!Active) return true;
 		auto Binding = std::exchange(Active, {});
 		++RowGeneration;
-		InvalidateLayoutCache();
+		RequestRefresh();
 		std::string Error;
 		if (Binding->Finish(bCommit && IsCurrent(), Error)) return true;
 		ReportError(std::move(Error));
@@ -226,18 +260,16 @@ namespace Durin
 		bUpdating = true;
 		struct FReset { bool& Flag; ~FReset() { Flag = false; } } Reset{bUpdating};
 		RunDeferredActions();
-		auto Owner = Host.lock();
-		if (!Owner) return Close();
 		if (bClosed || !IsMounted()) return;
 		if (Form && Form->Results)
 			for (const auto& [Button, Command] : Form->Results->HistoryButtons)
-				Button->SetEnabled(Commands.Actions->CanExecuteAction(Command));
+				Button->SetEnabled(Args.Commands->Actions->CanExecuteAction(Command));
 
 		// A map-key preview retires its value row. Keep capture until the gesture finishes.
 		const bool EditingKey = Active && Active->GetHandle() && Active->GetHandle()->IsMapKey();
 		using EValidation = PropertyEditor::EPropertyDataValidationResult;
 		auto Validation = EValidation::DataValid;
-		bool Rebuild = ConsumeRefreshRequest() || !Owner->IsSelectionCurrent() || !Owner->IsHeaderCurrent();
+		bool Rebuild = ConsumeRefreshRequest() || bReadOnly != (Args.IsReadOnly && Args.IsReadOnly());
 		if (!Rebuild)
 		{
 			PropertyEditor::FPropertyReadScope Scope;
@@ -257,7 +289,7 @@ namespace Durin
 		{
 			if (!FinishActiveEdit(false) || bClosed) return;
 			ConsumeRefreshRequest();
-			Build(*Owner);
+			Build();
 			return;
 		}
 		if (!Form || !Form->Search) return;
@@ -337,6 +369,7 @@ namespace Durin
 		};
 		return {
 			.bReadOnly = bReadOnly,
+			.bShowFunctions = Args.bShowFunctions,
 			.IsCurrent = Current,
 			.PrepareWrite = [Weak, Current] {
 				auto Self = Weak.lock();
@@ -347,7 +380,8 @@ namespace Durin
 				if (auto Self = Weak.lock()) Self->ReportError(std::move(Error));
 			},
 			.ReferenceActions = Actions,
-			.IsRowCurrent = RowCurrent
+			.IsRowCurrent = RowCurrent,
+			.RequestRefresh = [Weak] { if (auto Self = Weak.lock()) Self->ForceRefresh(); }
 		};
 	}
 
@@ -545,19 +579,22 @@ namespace Durin
 		}, Row.Binding);
 	}
 
-	auto MDetailsViewBase::Build(IMonaDetailsHost& Owner) -> void
+	auto MDetailsViewBase::Build() -> void
 	{
 		++RowGeneration;
 		Rows.Clear();
 		DetailLayouts.clear();
-		Form = std::make_shared<MDetailsForm>(Commands);
-		auto Targets = Owner.BuildHeader(Form);
-		bReadOnly = Targets.bReadOnly;
-		ContextActor = Targets.ContextActor;
-		Actions = std::move(Targets.ReferenceActions);
-		if (!Targets.Objects.empty())
+		Form = std::make_shared<MDetailsForm>(Args.Commands);
+		bReadOnly = Args.IsReadOnly && Args.IsReadOnly();
+		auto Header = Args.BuildHeader ? Args.BuildHeader(Form) : FDetailsViewHeader{};
+		ContextActor = Header.ContextActor;
+		Actions = std::move(Header.ReferenceActions);
+		std::vector<DObject*> Objects;
+		std::erase_if(SelectedObjects, [](const auto& Target) { return !Target.IsValid(); });
+		for (const auto& Target : SelectedObjects) Objects.push_back(Target.Get());
+		if (!Objects.empty())
 		{
-			UpdatePropertyMaps(Owner, Targets.Objects);
+			UpdatePropertyMaps(Objects);
 			if (bReadOnly)
 			{
 				Form->DisableHistory();
@@ -586,7 +623,7 @@ namespace Durin
 			Layout->RefreshSearchData();
 			Layouts.push_back(Layout.get());
 		}
-		const auto Fields = Layouts.size() > 1 ? PropertyEditor::BuildCommonDetailRows(Layouts) : Project(*Layouts.front());
+		const auto Fields = Layouts.size() > 1 ? PropertyEditor::BuildCommonDetailRows(Layouts) : Args.Project(*Layouts.front());
 		std::vector<std::string> Path{Layouts.front()->GetObject()->GetClass()->GetQualifiedName().ToString()};
 		std::vector<std::shared_ptr<MDetailsGroup>> Branch;
 		for (const auto& Field : Fields)
@@ -657,6 +694,8 @@ namespace Durin
 				Control = Line;
 			}
 			const auto* Property = std::get_if<PropertyEditor::FRetainedPropertyRow>(&Field);
+			if (Property && Property->ColorHandle)
+				Append(PropertyEditor::MakeColorEditor(*Owner, Property->ColorHandle, WidgetContext(*Owner), Rows));
 			if (!Branch.empty() && Branch.back()->Components) Branch.back()->Components->Add(Control);
 			else if (Property && !std::holds_alternative<std::shared_ptr<PropertyEditor::FCollectionPropertyEdit>>(Property->Binding))
 			{
@@ -671,15 +710,15 @@ namespace Durin
 		if (Results->Controls.empty())
 			Results->AddChild(std::make_shared<MLabel>(Filter.empty() ? "No supported properties." : "No matching properties.", &FMonaStyles::Caption));
 		else if (!bReadOnly) Results->AddChild(std::make_shared<MEllipsisLabel>("Click to type or drag   ·   Esc to cancel", &FMonaStyles::Caption));
-		if (!bReadOnly)
+		if (!bReadOnly && Args.Commands)
 		{
-			for (const auto& Command : {Commands.Undo, Commands.Redo})
+			for (const auto& Command : {Args.Commands->Undo, Args.Commands->Redo})
 			{
 				auto Button = MButton::Create(Command->Name, [Weak, Version, Command] {
 					if (auto Self = Weak.lock(); Self && Version == Self->RowGeneration && Self->IsCurrent())
-						Self->Commands.Actions->TryExecuteAction(Command);
+						Self->Args.Commands->Actions->TryExecuteAction(Command);
 				});
-				Button->SetEnabled(Commands.Actions->CanExecuteAction(Command));
+				Button->SetEnabled(Args.Commands->Actions->CanExecuteAction(Command));
 				Results->HistoryButtons.emplace_back(Button, Command);
 				Results->AddChild(Button);
 			}

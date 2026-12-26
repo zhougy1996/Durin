@@ -50,7 +50,7 @@ namespace Durin::MaterialEditor
 		}
 
 		auto SubmitRootArrayEdit(
-			FPropertyView& PropertyView,
+			FPropertyEditController& PropertyView,
 			const FPropertyViewContext& Context,
 			DObject* Object,
 			FArrayProperty* Property,
@@ -209,7 +209,7 @@ namespace Durin::MaterialEditor
 	}
 
 	auto FMaterialParameterPanelModel::SubmitValueEdit(
-		FPropertyView& PropertyView,
+		FPropertyEditController& PropertyView,
 		const FPropertyViewContext& Context,
 		const FMaterialParameterPanelEntry& Entry,
 		const FMaterialParameterValue& Value,
@@ -271,7 +271,7 @@ namespace Durin::MaterialEditor
 	}
 
 	auto FMaterialParameterPanelModel::SetOverrideEnabled(
-		FPropertyView& PropertyView,
+		FPropertyEditController& PropertyView,
 		const FPropertyViewContext& Context,
 		const FMaterialParameterPanelEntry& Entry,
 		bool bEnabled
@@ -301,7 +301,7 @@ namespace Durin::MaterialEditor
 	}
 
 	auto FMaterialParameterPanelModel::RemoveOrphan(
-		FPropertyView& PropertyView,
+		FPropertyEditController& PropertyView,
 		const FPropertyViewContext& Context,
 		const FMaterialParameterPanelEntry& Entry
 	) const -> bool

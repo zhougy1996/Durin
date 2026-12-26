@@ -11,7 +11,7 @@
 #include "PropertyEditor/PropertyEditing.h"
 #include "Transactions/Transaction.h"
 
-namespace Durin { class DEnum; class FPropertyView; class FPropertyValueDraft; }
+namespace Durin { class DEnum; class FPropertyView; class FPropertyEditController; class FPropertyValueDraft; }
 
 namespace Durin::PropertyEditor
 {
@@ -166,6 +166,7 @@ namespace Durin::PropertyEditor
 		friend class FFixedArrayHandle;
 		template<typename, typename> friend class FPropertyHandleContainer;
 		friend class ::Durin::FPropertyView;
+		friend class ::Durin::FPropertyEditController;
 		virtual auto SetValueFromDraft(FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags)
 			-> std::expected<bool, EPropertyWriteFailure> = 0;
 		virtual auto FinishInteractiveChange() -> void = 0;

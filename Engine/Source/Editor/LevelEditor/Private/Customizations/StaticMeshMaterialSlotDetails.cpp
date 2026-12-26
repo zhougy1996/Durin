@@ -166,7 +166,7 @@ namespace Durin::LevelEditor
 				auto Current = [Valid = Context.IsCurrent, MatchesSlots] { return Valid() && MatchesSlots(); };
 				auto Submit = [Weak, Current, Prepare = Context.PrepareWrite, Error = Context.ReportError](auto Edit) {
 					if (!Current() || !Prepare() || !Current()) return false;
-					FPropertyView View;
+					FPropertyEditController View;
 					FPropertyViewContext Policy{.ReportPropertyError = Error};
 					const FStaticMeshMaterialSlotDetailsModel Live(Weak.Get(), false);
 					return Edit(Live, View, Policy);
@@ -353,7 +353,7 @@ namespace Durin::LevelEditor
 		return "Unknown";
 	}
 
-	auto FStaticMeshMaterialSlotDetailsModel::SubmitOverrideEdit(FPropertyView& PropertyView,
+	auto FStaticMeshMaterialSlotDetailsModel::SubmitOverrideEdit(FPropertyEditController& PropertyView,
 		const FPropertyViewContext& Context, uint32 SlotIndex, DMaterialInterface* Material,
 		EPropertyChangeType::Type ChangeType, bool bContinuous) const -> bool
 	{
@@ -379,7 +379,7 @@ namespace Durin::LevelEditor
 			}, bContinuous);
 	}
 
-	auto FStaticMeshMaterialSlotDetailsModel::AssignMaterial(FPropertyView& PropertyView,
+	auto FStaticMeshMaterialSlotDetailsModel::AssignMaterial(FPropertyEditController& PropertyView,
 		const FPropertyViewContext& Context, const FStaticMeshMaterialSlotDetailsEntry& Entry,
 		DMaterialInterface* Material, bool bContinuous) const -> bool
 	{
@@ -388,14 +388,14 @@ namespace Durin::LevelEditor
 			Entry.bHasOverride ? EPropertyChangeType::ValueSet : EPropertyChangeType::ArrayAdd, bContinuous);
 	}
 
-	auto FStaticMeshMaterialSlotDetailsModel::ResetOverride(FPropertyView& PropertyView,
+	auto FStaticMeshMaterialSlotDetailsModel::ResetOverride(FPropertyEditController& PropertyView,
 		const FPropertyViewContext& Context, const FStaticMeshMaterialSlotDetailsEntry& Entry) const -> bool
 	{
 		if (!Entry.bHasOverride) return false;
 		return SubmitOverrideEdit(PropertyView, Context, Entry.SlotIndex, nullptr, EPropertyChangeType::ArrayRemove);
 	}
 
-	auto FStaticMeshMaterialSlotDetailsModel::ClearOverrides(FPropertyView& PropertyView,
+	auto FStaticMeshMaterialSlotDetailsModel::ClearOverrides(FPropertyEditController& PropertyView,
 		const FPropertyViewContext& Context) const -> bool
 	{
 		FArrayProperty* Property = FindOverridesProperty(Component);

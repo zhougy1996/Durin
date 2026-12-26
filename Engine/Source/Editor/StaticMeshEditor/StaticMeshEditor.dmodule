@@ -13,7 +13,7 @@
         "Engine",
         "AssetForgeBuiltins",
         "Mona",
-        "MonaImGui",
+        "MonaCore",
         "ContentBrowser"
     ],
     "PublicDependencies": [

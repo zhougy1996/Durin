@@ -3,20 +3,11 @@
 #include "CoreMinimal.h"
 
 #include "Templates/GuardValue.h"
+#include "PropertyEditor/PropertyEditEndReason.h"
 #include "Widgets/MonaImGuiPropertyTable.h"
 
 namespace Durin::PropertyEditor
 {
-	enum class EEditEndReason
-	{
-		Commit, Handoff, Escape, Cancel, Missing, ReadOnly, OwnerChanged, WriteFailed
-	};
-
-	constexpr auto ShouldRestorePreview(EEditEndReason Reason) -> bool
-	{
-		return Reason != EEditEndReason::Commit && Reason != EEditEndReason::Handoff && Reason != EEditEndReason::Escape;
-	}
-
 	// Collects control observations and settles the old edit before starting the next.
 	// The caller owns the edit session and supplies its domain operations.
 	template<typename TId, typename TTarget, typename TValue>

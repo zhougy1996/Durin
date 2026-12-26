@@ -203,8 +203,8 @@ namespace Durin::PropertyEditor
 			const std::shared_ptr<IPropertyHandle>& Root, std::string_view Label, std::span<const FDetailGroup> Groups, std::string_view Filter = {},
 			std::optional<uint32> LayoutIndex = {}) -> void
 		{
-			if (Property.HasValueAccessors()
-				|| !IDetailLayoutBuilder::IsDefaultProperty(Property, false)) return;
+			// The layout already selected this row. Explicit customizations can expose non-default fields.
+			if (Property.HasValueAccessors()) return;
 			if (!Root || Root->GetProperty() != &Property) return;
 			std::vector<FDetailGroup> Path(Groups.begin(), Groups.end());
 			auto Append = [&](std::string_view Name, FRetainedPropertyRow::FBinding Binding) {
@@ -289,10 +289,13 @@ namespace Durin::PropertyEditor
 					Path.push_back({"Member:" + Field->NamePrivate.ToString() + ":" + std::string(Name),
 						std::string(Name), Field->GetMetaData("DefaultCollapsed") == "true",
 						IsVectorStruct(Type) || Type == FPropertyRotation::StaticStruct()});
+					const auto FirstChannel = Rows.size();
 					VisitStructChildren(*Field, Remaining, [&](const FProperty& Child, std::string_view Query) {
 						Recurse(Recurse, Handle->GetChildHandle(Child.NamePrivate), MakeMemberLabel(Child), Query, Depth + 1);
 						return false;
 					});
+					if (Type == Z_Construct_DStruct_FLinearColor() && FirstChannel < Rows.size())
+						Rows[FirstChannel].ColorHandle = Handle;
 					Path.pop_back();
 				}
 				else if (auto Binding = BindScalar(Handle)) Append(Name, std::move(*Binding));
@@ -419,6 +422,7 @@ namespace Durin::PropertyEditor
 		std::vector<FGroup> Groups;
 		auto Root = std::make_shared<FObjectPropertyNode>(&Owner);
 		Owner.GetClass()->ForEachProperty([&](FProperty* Property) {
+			if (!IDetailLayoutBuilder::IsDefaultProperty(*Property, false)) return;
 			if (std::ranges::any_of(Custom, [&](const auto& Row) { return Row.GetMemberProperty() == Property; })) return;
 			const auto& Meta = Property->GetTypedMetadata();
 			const std::string_view Path = Meta.Category.empty() ? std::string_view("General") : Meta.Category;

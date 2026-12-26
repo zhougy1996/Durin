@@ -64,7 +64,7 @@ namespace Durin::MaterialEditor
 
 		static auto SelectControl(const FMaterialParameterDefinition& Definition) -> EMaterialParameterControlKind;
 		auto SubmitValueEdit(
-			FPropertyView& PropertyView,
+			FPropertyEditController& PropertyView,
 			const FPropertyViewContext& Context,
 			const FMaterialParameterPanelEntry& Entry,
 			const FMaterialParameterValue& Value,
@@ -74,13 +74,13 @@ namespace Durin::MaterialEditor
 			const FMaterialParameterPanelEntry& Entry, const MonaImGui::PropertyEdit::FPropertyInteractionState& Interaction,
 			const FMaterialParameterValue* ProposedValue = nullptr) const -> bool;
 		auto SetOverrideEnabled(
-			FPropertyView& PropertyView,
+			FPropertyEditController& PropertyView,
 			const FPropertyViewContext& Context,
 			const FMaterialParameterPanelEntry& Entry,
 			bool bEnabled
 		) const -> bool;
 		auto RemoveOrphan(
-			FPropertyView& PropertyView,
+			FPropertyEditController& PropertyView,
 			const FPropertyViewContext& Context,
 			const FMaterialParameterPanelEntry& Entry
 		) const -> bool;

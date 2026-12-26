@@ -14,6 +14,9 @@
 #include "Modules/ModuleTestSupport.h"
 #include "NativeTestSupport.h"
 #include "Preview/OrbitAssetPreview.h"
+#include "Import/StaticMeshImportDialog.h"
+#include "Widgets/MonaWidgetRoot.h"
+#include "Asset/AssetCompilingManager.h"
 #include "StaticMesh/StaticMesh.h"
 #include "AssetForge/Builtins/StaticMeshImport.h"
 #include "StaticMesh/StaticMeshFactoryTestSupport.h"
@@ -138,4 +141,62 @@ TEST(FStaticMeshEditorTests, ReusesOneDocumentPerMeshAndSupportsCloseReopen)
 	EXPECT_TRUE(Durin::FToolkitManager::Get().GetToolkits(AssetEditorSubsystem).empty());
 	TestHost.Shutdown();
 	ModuleHarness.Shutdown();
+}
+
+namespace Durin::StaticMeshEditor
+{
+	struct FStaticMeshImportDialogTestAccess
+	{
+		static auto ExerciseImport() -> void
+		{
+			using Dialog = FStaticMeshImportDialog;
+			const auto Root = Testing::GetTestWorkDirectory() / "MonaMeshImport";
+			Testing::RemoveTestWorkDirectory(Root);
+			std::filesystem::create_directories(Root / "Content");
+			Testing::RegisterMountPointForTests("/MonaMeshImport/", (Root / "Content").generic_string() + "/");
+			std::string Created;
+			auto Form = std::make_shared<Dialog>(FImportDialogCallbacks{
+				.ReportError = [](std::string Error) { ADD_FAILURE() << Error; },
+				.AssetCreated = [&](std::string Path) { Created = std::move(Path); }});
+			Form->Open("/MonaMeshImport/Models");
+			FMonaWidgetRoot Surface;
+			ASSERT_TRUE(Surface.SetSurface({680, 390}, 1));
+			ASSERT_TRUE(Surface.SetContent(Form->CreateContent()));
+			ASSERT_TRUE(Form->RefreshForm(true));
+			Surface.Update();
+			EXPECT_FALSE(Form->Submit->IsEnabled());
+			Form->SelectSource((std::filesystem::path(DURIN_TEST_DATA_DIR) / "AsymmetricAxes.obj").generic_string());
+			ASSERT_TRUE(Form->RefreshForm(true));
+			ASSERT_TRUE(Form->Submit->IsEnabled()) << Form->Status->GetText();
+			EXPECT_TRUE(Form->Axes->IsCollapsed());
+			EXPECT_EQ(Form->Coordinates.GetPreset(), FMeshCoordinateImportModel::EPreset::YUpNegativeZForward);
+			Form->Coordinates.SetPreset(FMeshCoordinateImportModel::EPreset::Custom);
+			auto& Settings = Form->Coordinates.GetSettings();
+			Settings.ForwardAxis = Settings.RightAxis;
+			ASSERT_TRUE(Form->RefreshForm(true));
+			EXPECT_FALSE(Form->Axes->IsCollapsed());
+			EXPECT_FALSE(Form->Submit->IsEnabled());
+			Form->Coordinates.Reset();
+			Form->Request = Dialog::ERequest::Import;
+			ASSERT_TRUE(Form->RefreshForm(false));
+			EXPECT_FALSE(Form->Submit->IsEnabled());
+			ASSERT_TRUE(Form->RefreshForm(true));
+			ASSERT_FALSE(Form->Operation);
+			Form->Request = Dialog::ERequest::Import;
+			ASSERT_TRUE(Form->RefreshForm(true));
+			ASSERT_TRUE(Form->Operation);
+			EXPECT_FALSE(Form->Cancel->IsEnabled());
+			FAssetCompilingManager::Get().FinishAllCompilation();
+			EXPECT_TRUE(Form->RefreshForm(false));
+			EXPECT_TRUE(Created.empty());
+			EXPECT_FALSE(Form->RefreshForm(true));
+			EXPECT_EQ(Created, "/MonaMeshImport/Models/AsymmetricAxes");
+			EXPECT_TRUE(std::filesystem::exists(Root / "Content/Models/AsymmetricAxes.dasset"));
+		}
+	};
+}
+
+TEST(FStaticMeshEditorTests, MonaImportRechecksPlayBeforeImportAndSave)
+{
+	Durin::StaticMeshEditor::FStaticMeshImportDialogTestAccess::ExerciseImport();
 }

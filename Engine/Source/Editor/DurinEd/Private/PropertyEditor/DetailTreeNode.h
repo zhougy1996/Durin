@@ -61,7 +61,9 @@ namespace Durin
 
 	struct FFunctionGroup
 	{
-		std::vector<FFunctionButton> Buttons;
+		std::shared_ptr<std::vector<FFunctionButton>> Buttons = std::make_shared<std::vector<FFunctionButton>>();
+		FDetailWidgetRow Widget;
+		auto Add(DObject& Owner, FFunctionButton Button) -> void;
 	};
 
 	struct FDetailPropertyRow final : IDetailPropertyRow

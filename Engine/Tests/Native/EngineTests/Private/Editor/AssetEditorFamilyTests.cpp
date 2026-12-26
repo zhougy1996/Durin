@@ -4,6 +4,8 @@
 #include "NativeAuthoredShaderEnvironment.h"
 #include "ObjectTools.h"
 #include "Texture/Texture2D.h"
+#include "Texture/TextureSource.h"
+#include "Image/Image.h"
 #include "PackageTools.h"
 #include "Transactions/Transactor.h"
 #include "Thumbnail/AssetThumbnailTestFixtures.h"
@@ -18,8 +20,12 @@
 #include "AssetDefinition/AssetDefinitionRegistry.h"
 #include "MaterialEditorModule.h"
 #include "StaticMeshEditorModule.h"
+#include "Toolkits/MonaAssetEditorToolkit.h"
 #include "TextureEditorModule.h"
 #include "FTextureEditorToolkit.h"
+#include "Workspace/TextureWorkspace.h"
+#include "Workspace/MTextureEditorViewport.h"
+#include "Widgets/MonaWidgetRoot.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Texture/VolumeTexture.h"
@@ -41,6 +47,40 @@ namespace Durin::TextureEditor
 {
 	struct FTextureEditorToolkitTestAccess
 	{
+		static auto Mount(FAssetEditorToolkit& Base, FMonaWidgetRoot& Root) -> void
+		{
+			auto& Toolkit = static_cast<FTextureEditorToolkit&>(Base);
+			ASSERT_TRUE(Root.SetSurface({1280, 820}, 1));
+			ASSERT_TRUE(Root.SetContent(Toolkit.GetWorkspaceContent()));
+		}
+		static auto Check(FAssetEditorToolkit& Base, FMonaWidgetRoot& Root, DObject& Object) -> void
+		{
+			auto& Toolkit = static_cast<FTextureEditorToolkit&>(Base);
+			auto& Workspace = *Toolkit.WorkspaceView;
+			Toolkit.RefreshWorkspace();
+			Root.Update();
+			EXPECT_EQ(&Object, Workspace.Target.ResolveObjectPtr());
+			EXPECT_TRUE(Workspace.Viewport->IsMounted());
+			EXPECT_TRUE(Toolkit.GetDetailsView()->AsWidget()->IsMounted());
+			EXPECT_EQ(Workspace.Save->IsEnabled(), !Toolkit.IsReadOnly() && Cast<DTexture>(&Object)->IsAsyncCacheComplete());
+			EXPECT_EQ(bool(Workspace.Axis), bool(Cast<DVolumeTexture>(&Object)));
+			EXPECT_EQ(bool(Workspace.Source), bool(Cast<DTexture2D>(&Object)));
+			EXPECT_NE(Workspace.Status->GetText().find(Object.GetObjectPath()), std::string::npos);
+		}
+		static auto ToggleSRGB(FAssetEditorToolkit& Base, FMonaWidgetRoot& Root) -> void
+		{
+			auto& Toolkit = static_cast<FTextureEditorToolkit&>(Base);
+			Toolkit.GetDetailsView()->FocusSearch();
+			for (int Step = 0; Step < 20; ++Step)
+			{
+				ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+				if (!std::dynamic_pointer_cast<MCheckBox>(Root.GetFocus())) continue;
+				ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+				Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
+				return;
+			}
+			FAIL() << "Missing sRGB setting";
+		}
 		static auto SelectVolume(FAssetEditorToolkit& Toolkit, const std::string& Resource) -> void
 		{
 			auto& State = static_cast<FTextureEditorToolkit&>(Toolkit).VolumePreviewStates.at(Resource);
@@ -396,6 +436,101 @@ namespace
 			EXPECT_EQ(Profile, Restored->GetToolkit()->GetLayoutProfileKey());
 			EXPECT_TRUE(ToolkitType(*FunctionToolkit) == ToolkitType(*Restored->GetToolkit()));
 		}
+	}
+
+	TEST_F(FAssetEditorFamilyTests, MonaMeshWorkspaceKeepsWireframePerDocument)
+	{
+		auto* First = Duplicate(*Fixtures.StaticMesh);
+		auto* Second = Duplicate(*Fixtures.StaticMesh);
+		ASSERT_TRUE(First && Second);
+		std::vector<FAssetOpenTarget> Targets;
+		for (auto* Asset : {First, Second})
+		{
+			FSoftObjectPath Path;
+			ASSERT_TRUE(FSoftObjectPath::TryCreate(Asset->GetObjectPath(), Path));
+			Targets.push_back({Path, Asset->GetClass()->GetQualifiedName().ToString()});
+		}
+		ASSERT_TRUE(AssetEditorSubsystem->OpenAssets({.AssetEditors = AssetEditorSubsystem, .Assets = Targets,
+			.bCreateSingleEditor = true}));
+		auto Toolkit = std::dynamic_pointer_cast<FMonaAssetEditorToolkit>(AssetEditorSubsystem->GetActiveAssetToolkit());
+		ASSERT_TRUE(Toolkit && Toolkit->IsReadOnly());
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({1280, 820}, 1));
+		ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
+		auto Activate = [&](DObject* Object) {
+			ASSERT_TRUE(Toolkit->ActivateAsset(*Object));
+			Toolkit->RefreshWorkspace();
+			Root.Update();
+			EXPECT_TRUE(Toolkit->GetDetailsView()->AsWidget()->IsMounted());
+		};
+		Activate(First);
+		for (int Step = 0; Step < 12; ++Step)
+		{
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+			if (Root.GetFocus() && Root.GetFocus()->GetName() == FName("MeshWireframe")) break;
+		}
+		auto Toggle = std::dynamic_pointer_cast<MCheckBox>(Root.GetFocus());
+		ASSERT_TRUE(Toggle);
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+		Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
+		Activate(Second);
+		EXPECT_FALSE(Toggle->IsChecked());
+		Activate(First);
+		EXPECT_TRUE(Toggle->IsChecked());
+		ASSERT_TRUE(Toolkit->RequestCloseAsset(*First));
+		Activate(Second);
+		EXPECT_FALSE(Toggle->IsChecked());
+	}
+
+	TEST_F(FAssetEditorFamilyTests, MonaTextureWorkspaceFollowsActiveAssetAndViewPolicy)
+	{
+		using Access = TextureEditor::FTextureEditorToolkitTestAccess;
+		auto* First = Create<DTexture2D>("FirstTexture");
+		auto* Second = Create<DTexture2D>("SecondTexture");
+		ASSERT_TRUE(First && Second);
+		auto Image = Durin::Image::FImage::TryCreate({.Width = 2, .Height = 2,
+			.Format = Durin::Image::ERawImageFormat::RGBA8}, FByteBuffer(16, std::byte{42}));
+		ASSERT_TRUE(Image);
+		FTextureSource Source;
+		ASSERT_TRUE(Source.Init2D(Image->GetView(), 4, 0, ETextureSourceCompression::Raw));
+		Second->SetSource(std::move(Source));
+		std::vector<FAssetOpenTarget> Targets;
+		for (auto* Asset : {First, Second})
+		{
+			FSoftObjectPath Path;
+			ASSERT_TRUE(FSoftObjectPath::TryCreate(Asset->GetObjectPath(), Path));
+			Targets.push_back({Path, Asset->GetClass()->GetQualifiedName().ToString()});
+		}
+		ASSERT_TRUE(AssetEditorSubsystem->OpenAssets({.AssetEditors = AssetEditorSubsystem, .Assets = Targets,
+			.bCreateSingleEditor = true}));
+		const auto Toolkit = AssetEditorSubsystem->GetActiveAssetToolkit();
+		ASSERT_TRUE(Toolkit);
+		ASSERT_EQ(Toolkit->GetEditingObjects().size(), 2u);
+		FMonaWidgetRoot Root;
+		Access::Mount(*Toolkit, Root);
+		for (auto* Asset : {First, Second, First})
+		{
+			ASSERT_TRUE(Toolkit->ActivateAsset(*Asset));
+			Access::Check(*Toolkit, Root, *Asset);
+		}
+		const bool Original = Second->IsSRGB();
+		ASSERT_TRUE(Toolkit->ActivateAsset(*Second));
+		Access::Check(*Toolkit, Root, *Second);
+		Access::ToggleSRGB(*Toolkit, Root);
+		ASSERT_NE(Second->IsSRGB(), Original) << Toolkit->GetLastOperationError();
+		EXPECT_EQ(First->IsSRGB(), Original);
+		ASSERT_TRUE(Toolkit->Undo());
+		EXPECT_EQ(Second->IsSRGB(), Original);
+		ASSERT_TRUE(Toolkit->RequestCloseAsset(*First));
+		Access::Check(*Toolkit, Root, *Second);
+
+		auto* Volume = Create<DVolumeTexture>("ReadonlyVolume");
+		ASSERT_TRUE(Volume && Open(*Volume, EAssetOpenMethod::View));
+		const auto ReadOnly = AssetEditorSubsystem->GetActiveAssetToolkit();
+		ASSERT_TRUE(ReadOnly && ReadOnly->IsReadOnly());
+		FMonaWidgetRoot Other;
+		Access::Mount(*ReadOnly, Other);
+		Access::Check(*ReadOnly, Other, *Volume);
 	}
 
 	TEST_F(FAssetEditorFamilyTests, SharedTextureControllerKeepsVolumeAnd2DFamiliesIndependent)

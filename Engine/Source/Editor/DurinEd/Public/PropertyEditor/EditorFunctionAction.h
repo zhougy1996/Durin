@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "DurinEdAPI.h"
 #include "DObject/ObjectKey.h"
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/PropertyEditController.h"
 #include "Transactions/Transactor.h"
 
 namespace Durin
@@ -29,7 +29,9 @@ namespace Durin
 
 	DURINED_API auto CanExecuteEditorFunction(const FPropertyViewContext& Context,
 		const FEditorFunctionRequest& Request) -> EEditorFunctionError;
-	DURINED_API auto ExecuteEditorFunction(FPropertyView& View, const FPropertyViewContext& Context,
+	DURINED_API auto ExecuteEditorFunctions(const FPropertyViewContext& Context,
+		std::span<const FEditorFunctionRequest> Requests, const std::function<bool()>& Prepare) -> FEditorFunctionResult;
+	DURINED_API auto ExecuteEditorFunction(FPropertyEditController& View, const FPropertyViewContext& Context,
 		const FEditorFunctionRequest& Request) -> FEditorFunctionResult;
 	DURINED_API auto DescribeEditorFunctionError(EEditorFunctionError Error) -> std::string_view;
 }

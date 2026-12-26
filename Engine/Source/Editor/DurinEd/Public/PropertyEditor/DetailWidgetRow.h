@@ -14,6 +14,7 @@ namespace Durin
 	struct FDetailWidgetContext
 	{
 		bool bReadOnly = false;
+		bool bShowFunctions = true;
 		std::function<bool()> IsCurrent;
 		std::function<bool()> PrepareWrite;
 		std::function<void(std::string)> ReportError;
@@ -22,6 +23,7 @@ namespace Durin
 		std::vector<TWeakObjectPtr<DObject>> Objects;
 		// Passive refresh only. Actions must always call IsCurrent.
 		std::function<bool()> IsRowCurrent;
+		std::function<void()> RequestRefresh;
 	};
 
 	struct FDetailWidgetContent

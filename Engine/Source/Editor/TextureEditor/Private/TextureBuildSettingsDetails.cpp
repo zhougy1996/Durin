@@ -5,30 +5,12 @@
 #include "PixelFormat.h"
 #include "Texture/Texture2D.h"
 #include "Texture/Texture2DCompilation.h"
-#include "MonaImGui.h"
-#include "Widgets/MonaImGuiPropertyTable.h"
+#include "PropertyEditor/DetailTextRows.h"
 
 namespace Durin::TextureEditor
 {
 	namespace
 	{
-		auto DrawInfoRow(const char* Label, std::string_view Value) -> void
-		{
-			MonaImGui::PropertyEdit::BeginRow(Label, true);
-			ImGui::TextUnformatted(Value.data(), Value.data() + Value.size());
-			MonaImGui::PropertyEdit::EndRow(true);
-		}
-
-		auto GetEnumValueDisplayName(const char* QualifiedEnumName, uint64 Value) -> std::string
-		{
-			if (const DEnum* Enum = FindEnumByQualifiedName(QualifiedEnumName))
-			{
-				if (const FEnumValue* Record = Enum->FindValueRecordByValue(Value)) return Record->DisplayName;
-			}
-			return std::format("Unknown ({})", Value);
-		}
-
-
 		auto FormatDimensions(uint32 Width, uint32 Height) -> std::string
 		{ return std::format("{} x {}", Width, Height); }
 
@@ -38,8 +20,8 @@ namespace Durin::TextureEditor
 		public:
 			auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override
 			{
-				auto* Texture = Cast<DTexture2D>(Builder.GetObject());
-				if (!Texture) return;
+				auto* Owner = Cast<DTexture2D>(Builder.GetObject());
+				if (!Owner) return;
 				Builder.ReplaceDefaultProperties();
 				auto& Settings = Builder.EditCategory("BuildSettings", "Build Settings");
 				Settings.SetSortOrder(-10);
@@ -52,13 +34,13 @@ namespace Durin::TextureEditor
 					std::pair{"AlphaCoverageThreshold", "Alpha Coverage Threshold"}})
 				{
 					if (!Settings.AddProperty(Builder.GetProperty(Name), {.Label = Label}))
-						Settings.AddCustomRow(Label, [Label](auto&, const auto&) {
-							DrawInfoRow(Label, "Reflection metadata unavailable"); return false;
-						}).ValueContent(Label, [](const FDetailWidgetContext&) {
-							return FDetailWidgetContent::Text([] { return "Reflection metadata unavailable"; });
+						AddDetailTextRows(Settings, Label, [Label](const FDetailTextSink& Emit) {
+							Emit(Label, "Reflection metadata unavailable");
 						});
 				}
-				auto VisitStatus = [Texture](auto Emit) {
+				auto VisitStatus = [Weak = TWeakObjectPtr<DTexture2D>(Owner)](const FDetailTextSink& Emit) {
+					auto* Texture = Weak.Get();
+					if (!Texture) return;
 					const FTexturePlatformData* Platform = Texture->GetPlatformData();
 					if (Platform && Platform->IsValid())
 					{
@@ -85,21 +67,9 @@ namespace Durin::TextureEditor
 					Emit("GPU Initialization", bPending
 						? "Pending" : Resource ? "Complete" : "Not initialized");
 				};
-				Builder.EditCategory("ResourceStatus", "Resource Status").AddCustomRow(
+				AddDetailTextRows(Builder.EditCategory("ResourceStatus", "Resource Status"),
 					"CPU Status Pixel Format Mip Count Mip Range Platform Bytes Residency GPU Availability Resource Update",
-					[VisitStatus](auto&, const auto&) {
-						VisitStatus(DrawInfoRow);
-						return false;
-					}).WholeRowContent([VisitStatus](const FDetailWidgetContext&) {
-						return FDetailWidgetContent::Text([VisitStatus] {
-							std::string Text;
-							VisitStatus([&](std::string_view Label, std::string_view Value) {
-								if (!Text.empty()) Text += '\n';
-								Text += std::format("{}  {}", Label, Value);
-							});
-							return Text;
-						});
-					});
+					VisitStatus);
 			}
 		};
 	}

@@ -57,7 +57,7 @@ namespace Durin
 			-> FAssetDestinationValidation;
 		DURINED_API auto Browse(std::string_view Title, std::string_view DefaultFileName,
 			std::string_view TooLongMessage, std::string_view OutsideMountMessage,
-			const FImportDialogCallbacks& Callbacks) -> bool;
+			const FImportDialogCallbacks& Callbacks, void* ParentWindowHandle) -> bool;
 	};
 
 	// Adds directory validation and folder browsing for multi-output imports.

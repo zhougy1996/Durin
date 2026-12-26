@@ -17,7 +17,9 @@
 #include "Project/Project.h"
 #include "Misc/StringConvert.h"
 #include "Misc/StringHelper.h"
-#include "MonaImGui.h"
+#include "Editor/EditorWindowPresentation.h"
+#include "Widgets/MWindow.h"
+#include "Window/GenericWindow.h"
 #include "AssetForge/Builtins/StaticMeshImport.h"
 #include "AssetForge/Builtins/StaticMeshFactory.h"
 #include "DObject/Package.h"
@@ -50,6 +52,11 @@ namespace Durin::StaticMeshEditor
 
 	FStaticMeshImportDialog::~FStaticMeshImportDialog()
 	{
+		if (Window)
+		{
+			Window->SetCloseRequestHandler({});
+			Window->RequestDestroyWindow();
+		}
 		if (Operation)
 			if (auto* Mesh = Cast<DStaticMesh>(Operation->Owner.ResolveObjectPtr()))
 			{
@@ -60,112 +67,140 @@ namespace Durin::StaticMeshEditor
 
 	auto FStaticMeshImportDialog::Open(std::string_view DestinationDirectory) -> void
 	{
-		if (Operation) return;
-		SourcePathBuffer.fill(0);
-		Coordinates.Reset();
 		Destination.Reset(DestinationDirectory);
-		ModalState.RequestOpen();
 	}
 
-	auto FStaticMeshImportDialog::Draw(bool bAllowAssetMutation) -> void
+	auto FStaticMeshImportDialog::CreateContent() -> std::shared_ptr<MWidget>
 	{
-		ModalState.OpenPopupIfRequested("Import Static Mesh");
+		const auto Weak = weak_from_this();
+		auto Root = std::make_shared<MVerticalBox>();
+		auto Fields = std::make_shared<MVerticalBox>();
+		Form = Fields;
+		Root->AddChild(Fields, {}, {.Padding = {16, 12, 16, 6}});
+		Fields->AddChild(std::make_shared<MLabel>("Source model    /    Geometry only"));
+		Fields->AddChild(std::make_shared<MLabel>("Use Scene Source to import a scene with materials and textures."));
+		auto SourceRow = std::make_shared<MHorizontalBox>();
+		SourceRow->AddChild(Source = std::make_shared<MEllipsisLabel>(""), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+		SourceRow->AddChild(MButton::Create("Browse...", [Weak] {
+			if (auto Self = Weak.lock()) Self->Request = ERequest::BrowseSource;
+		}));
+		Fields->AddChild(SourceRow, {}, {.Padding = {0, 6, 0, 12}});
 
-		const MonaImGui::FUIStyleMetrics Metrics = MonaImGui::GetUIStyleMetrics();
-		ImGui::SetNextWindowSize(ImVec2(Metrics.WidePopupWidth, 0.0f), ImGuiCond_Appearing);
-		if (!ImGui::BeginPopupModal("Import Static Mesh", nullptr,
-			ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize
-				| ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings))
-			return;
+		using Model = FMeshCoordinateImportModel;
+		Fields->AddChild(std::make_shared<MLabel>("Coordinate system"));
+		Preset = MComboBox::Create("Preset", {std::begin(Model::PresetNames), std::end(Model::PresetNames)},
+			[Weak](size_t Index) {
+				if (auto Self = Weak.lock()) Self->Coordinates.SetPreset(static_cast<Model::EPreset>(Index));
+			});
+		Fields->AddChild(Preset, {}, {.Padding = {0, 4, 0, 4}});
+		auto Row = std::make_shared<MHorizontalBox>();
+		Axes = Row;
+		auto AddAxis = [&](size_t Index, const char* Label, EStaticMeshImportAxis FStaticMeshImportSettings::* Member) {
+			Row->AddChild(std::make_shared<MLabel>(Label), {}, {.Vertical = EMonaAlign::Center});
+			AxisPickers[Index] = MComboBox::Create(Label, {std::begin(Model::AxisNames), std::end(Model::AxisNames)},
+				[Weak, Member](size_t Value) {
+					if (auto Self = Weak.lock()) Self->Coordinates.GetSettings().*Member = static_cast<EStaticMeshImportAxis>(Value);
+				});
+			Row->AddChild(AxisPickers[Index], FMonaBoxSize::Fill(), {.Padding = {6, 0, 12, 0}});
+		};
+		AddAxis(0, "Forward", &FStaticMeshImportSettings::ForwardAxis);
+		AddAxis(1, "Right", &FStaticMeshImportSettings::RightAxis);
+		AddAxis(2, "Up", &FStaticMeshImportSettings::UpAxis);
+		Fields->AddChild(Row);
+		Fields->AddChild(std::make_shared<MLabel>("Destination asset path (.dasset)"), {}, {.Padding = {0, 12, 0, 4}});
+		auto DestinationRow = std::make_shared<MHorizontalBox>();
+		Path = std::make_shared<MEditableText>("", [Weak](const std::string& Text, EMonaTextCommit) {
+			auto Self = Weak.lock();
+			return Self && Self->Destination.SetPath(Text);
+		});
+		DestinationRow->AddChild(Path, FMonaBoxSize::Fill(), {.Padding = {0, 0, 8, 0}});
+		DestinationRow->AddChild(MButton::Create("Choose...", [Weak] {
+			if (auto Self = Weak.lock()) Self->Request = ERequest::BrowseDestination;
+		}));
+		Fields->AddChild(DestinationRow);
+		Root->AddChild(Status = std::make_shared<MEllipsisLabel>(""), {}, {.Padding = {16, 6, 16, 12}});
+		auto Actions = std::make_shared<MHorizontalBox>();
+		Actions->AddChild(Submit = MButton::Create("Import Static Mesh", [Weak] {
+			if (auto Self = Weak.lock()) Self->Request = ERequest::Import;
+		}));
+		Actions->AddChild(Cancel = MButton::Create("Cancel", [Weak] {
+			if (auto Self = Weak.lock()) Self->bCloseRequested = !Self->Operation;
+		}), {}, {.Padding = {8, 0, 0, 0}});
+		Root->AddChild(Actions, {}, {.Padding = {16, 0, 16, 12}});
+		return Root;
+	}
 
-		if (bAllowAssetMutation && Operation && FinishImport())
+	auto FStaticMeshImportDialog::Tick(bool bAllowAssetMutation) -> bool
+	{
+		if (bCloseRequested) return false;
+		if (!Window)
 		{
-			ImGui::CloseCurrentPopup();
-			ImGui::EndPopup();
-			return;
+			auto Panel = std::make_shared<MWindow>();
+			Panel->SetTitle("Import Static Mesh");
+			Panel->ReshapeWindow({180, 150}, {680, 390});
+			Panel->SetCloseRequestHandler([Weak = weak_from_this()] {
+				if (auto Self = Weak.lock()) Self->bCloseRequested = !Self->Operation;
+			});
+			if (!MountEditorWindow(Panel, CreateContent()))
+			{
+				SetError("Could not open the static mesh import window.");
+				return false;
+			}
+			Window = Panel;
+			Panel->ShowWindow();
 		}
-		const auto* PendingMesh = Operation ? Cast<DStaticMesh>(Operation->Owner.ResolveObjectPtr()) : nullptr;
-		const bool bBusy = PendingMesh && PendingMesh->IsCompiling();
-		if (bBusy) ImGui::TextDisabled("Building mesh...");
-		ImGui::BeginDisabled(Operation != nullptr);
-		ImGui::TextUnformatted("Create one geometry-only StaticMesh from a model file.");
-		ImGui::TextDisabled("Materials and textures are not created; use Scene Source for a complete FBX or glTF scene.");
-		ImGui::Spacing();
-		ImGui::SeparatorText("Source model");
-		ImGui::TextDisabled(
-			"The selected model remains in place and is retained as a source filename.");
-		const float BrowseButtonWidth = Metrics.StandardButtonWidth;
-		ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x
-			- BrowseButtonWidth - ImGui::GetStyle().ItemSpacing.x);
-		ImGui::InputTextWithHint("##StaticMeshImportSource",
-			"Choose an OBJ or another supported model...", SourcePathBuffer.data(),
-			SourcePathBuffer.size(), ImGuiInputTextFlags_ReadOnly);
-		ImGui::SameLine();
-		if (ImGui::Button("Browse...", ImVec2(BrowseButtonWidth, 0.0f))) BrowseSource();
+		return RefreshForm(bAllowAssetMutation);
+	}
 
-		const std::filesystem::path SourcePath(SourcePathBuffer.data());
-		const bool bHasSource = SourcePathBuffer[0] != '\0';
-		const bool bSourceExists = bHasSource && std::filesystem::is_regular_file(SourcePath);
-		const bool bSupportedSource = bHasSource
-			&& IsSupportedModelExtension(SourcePath.extension().generic_string());
-		if (bHasSource) ImGui::TextDisabled("%s", SourcePath.filename().generic_string().c_str());
+	auto FStaticMeshImportDialog::RefreshForm(bool bAllowAssetMutation) -> bool
+	{
+		// Only the host tick may open a system picker or mutate assets.
+		const auto Action = std::exchange(Request, ERequest::None);
+		if (Action != ERequest::None) LastError.clear();
+		if (Operation && bAllowAssetMutation && FinishImport()) return false;
+		if (!Operation && Action == ERequest::BrowseSource) BrowseSource();
+		if (!Operation && Action == ERequest::BrowseDestination) BrowseDestination();
+		Source->SetText(SourcePath.empty() ? "Choose a model file..." : SourcePath);
+		Preset->SetSelection(size_t(Coordinates.GetPreset()));
+		Axes->SetCollapsed(Coordinates.GetPreset() != FMeshCoordinateImportModel::EPreset::Custom);
+		const auto& Settings = Coordinates.GetSettings();
+		AxisPickers[0]->SetSelection(size_t(Settings.ForwardAxis));
+		AxisPickers[1]->SetSelection(size_t(Settings.RightAxis));
+		AxisPickers[2]->SetSelection(size_t(Settings.UpAxis));
+		if (!Path->IsEditingText()) Path->SetText(std::string(Destination.GetPath()));
 
-		ImGui::Spacing();
-		ImGui::SeparatorText("Coordinate system");
-		Coordinates.Draw();
+		const auto Validation = Path->IsEditingText()
+			? InspectAssetDestination(Path->GetDraft()) : Destination.Inspect();
+		std::optional<std::string> Reason;
+		std::string Warning;
+		std::error_code Error;
+		if (!bAllowAssetMutation) Warning = "Asset imports are unavailable during Play.";
+		else if (Operation) Warning = "Building mesh...";
+		else if (SourcePath.empty()) Warning = "Select a source model to continue.";
+		else if (!std::filesystem::is_regular_file(SourcePath, Error)) Warning = "The source file is unavailable.";
+		else if (!IsSupportedModelExtension(std::filesystem::path(SourcePath).extension().generic_string()))
+			Warning = "Supported model formats are OBJ, FBX, COLLADA, 3DS, PLY and STL.";
+		else if (!Coordinates.IsSettingsAreValid(Reason)) Warning = *Reason;
+		else if (Path->IsEditingText() && Path->GetDraft().size() >= Destination.PathCapacity)
+			Warning = "The destination path is too long.";
+		else if (!Validation) Warning = FormatAssetDestinationValidation(Validation);
 
-		ImGui::Spacing();
-		ImGui::SeparatorText("Destination");
-		if (Destination.DrawRow("Asset path (one .dasset)", "##StaticMeshImportAssetPath",
-			"/Project/StaticMeshes/AssetName", "Choose...", BrowseButtonWidth))
-			BrowseDestination();
-		const FAssetDestinationValidation DestinationValidation = Destination.Inspect();
-		std::optional<std::string> ImportSettingsError;
-		const bool bImportSettingsValid = Coordinates.IsSettingsAreValid(ImportSettingsError);
-
-		if (DestinationValidation.bAssetPathValid
-			&& DestinationValidation.bMountedDestination && bSourceExists
-			&& bSupportedSource)
-		{
-			ImGui::BeginChild("StaticMeshImportOutputPreview",
-				ImVec2(0.0f, MonaImGui::ScaleUI(112.0f)), ImGuiChildFlags_Borders);
-			ImGui::TextDisabled("Asset identity");
-			ImGui::TextUnformatted(DestinationValidation.AssetPath.ToString().c_str());
-			ImGui::TextDisabled("Source filename");
-			ImGui::TextUnformatted(SourcePath.generic_string().c_str());
-			ImGui::EndChild();
-		}
-
-		std::string ValidationMessage;
-		if (!bHasSource) ValidationMessage = "Select a source model to continue.";
-		else if (!bSourceExists) ValidationMessage = "The selected source file no longer exists.";
-		else if (!bSupportedSource)
-			ValidationMessage = "Supported model formats are OBJ, FBX, glTF, COLLADA, 3DS, PLY, and STL.";
-		else if (!bImportSettingsValid) ValidationMessage = *ImportSettingsError;
-		else if (!DestinationValidation) ValidationMessage = FormatAssetDestinationValidation(DestinationValidation);
-
-		DrawImportDialogWarning(ValidationMessage);
-		if (!bAllowAssetMutation)
-			DrawImportDialogWarning("Asset imports are unavailable during Play.");
-		ImGui::Spacing();
-		ImGui::Separator();
-		ImGui::BeginDisabled(!bAllowAssetMutation || !ValidationMessage.empty());
-		if (ImGui::Button("Import Static Mesh",
-			ImVec2(MonaImGui::ScaleUI(150.0f), 0.0f)) && Import())
-			ImGui::CloseCurrentPopup();
-		ImGui::EndDisabled();
-		ImGui::SameLine();
-		ImGui::EndDisabled();
-		ImGui::BeginDisabled(bBusy);
-		if (MonaImGui::DialogButton("Cancel", true)) { Operation.reset(); ImGui::CloseCurrentPopup(); }
-		ImGui::EndDisabled();
-		ImGui::EndPopup();
+		if (Action == ERequest::Import && Warning.empty()
+			&& (!Path->IsEditingText() || Path->GetDraft() == Destination.GetPath()))
+			Import(Validation.AssetPath);
+		if (Operation && bAllowAssetMutation) Warning = "Building mesh...";
+		Form->SetEnabled(!Operation);
+		Submit->SetEnabled(Warning.empty());
+		Cancel->SetEnabled(!Operation);
+		if (!LastError.empty() && bAllowAssetMutation) Status->SetText(LastError);
+		else Status->SetText(Warning.empty() ? "Asset: " + Validation.AssetPath.ToString() : Warning);
+		return true;
 	}
 
 	auto FStaticMeshImportDialog::BrowseSource() -> void
 	{
 		FFileDialogRequest Request;
-		Request.ParentWindowHandle = ImGui::GetMainViewport()->PlatformHandleRaw;
+		Request.ParentWindowHandle = Window->GetNativeWindow()->GetOSNativeWindowHandle();
 		Request.Title = "Select a Static Mesh Source File";
 		Request.Filters = {
 			{"All Supported Models", "*.obj;*.fbx;*.dae;*.3ds;*.ply;*.stl"},
@@ -175,8 +210,8 @@ namespace Durin::StaticMeshEditor
 		};
 		if (const FProjectInfo* Project = GetCurrentProject())
 			Request.InitialDirectory = Project->ProjectDir;
-		if (SourcePathBuffer[0] != '\0')
-			Request.InitialDirectory = std::filesystem::path(SourcePathBuffer.data())
+		if (!SourcePath.empty())
+			Request.InitialDirectory = std::filesystem::path(SourcePath)
 				.parent_path().generic_string();
 		const FFileDialogResult Result = OpenFileDialog(Request);
 		if (Result.Status == EFileDialogStatus::Cancelled) return;
@@ -185,15 +220,13 @@ namespace Durin::StaticMeshEditor
 			SetError(Result.ErrorMessage);
 			return;
 		}
-		if (Result.FilePath.size() >= SourcePathBuffer.size())
-		{
-			SetError("The selected file path is too long for the import form.");
-			return;
-		}
+		SelectSource(Result.FilePath);
+	}
 
-		SourcePathBuffer.fill(0);
-		std::memcpy(SourcePathBuffer.data(), Result.FilePath.data(), Result.FilePath.size());
-		if (StringUtils::FoldAscii(std::filesystem::path(Result.FilePath).extension().generic_string()) == ".obj")
+	auto FStaticMeshImportDialog::SelectSource(std::string Filename) -> void
+	{
+		SourcePath = std::move(Filename);
+		if (StringUtils::FoldAscii(std::filesystem::path(SourcePath).extension().generic_string()) == ".obj")
 		{
 			Coordinates.SetPreset(
 				FMeshCoordinateImportModel::EPreset::YUpNegativeZForward);
@@ -203,7 +236,7 @@ namespace Durin::StaticMeshEditor
 			Coordinates.SetPreset(FMeshCoordinateImportModel::EPreset::Durin);
 		}
 		const std::string AssetName = StringUtils::SanitizeFileName(
-			std::filesystem::path(Result.FilePath).stem().generic_string(), "StaticMesh");
+			std::filesystem::path(SourcePath).stem().generic_string(), "StaticMesh");
 		const FProjectInfo* Project = GetCurrentProject();
 		Destination.SuggestPath(Destination.MakeSuggestedPath(AssetName,
 			(Project ? Project->MountRoot : "/") + std::string("StaticMeshes/")));
@@ -211,33 +244,26 @@ namespace Durin::StaticMeshEditor
 
 	auto FStaticMeshImportDialog::BrowseDestination() -> void
 	{
-		const std::string DefaultFileName = SourcePathBuffer[0] != '\0'
+		const std::string DefaultFileName = !SourcePath.empty()
 			? StringUtils::SanitizeFileName(
-				std::filesystem::path(SourcePathBuffer.data()).stem().generic_string(),
+				std::filesystem::path(SourcePath).stem().generic_string(),
 				"StaticMesh") + ".dasset"
 			: "StaticMesh.dasset";
 		Destination.Browse("Choose a Static Mesh Asset Path", DefaultFileName,
 			"The selected asset path is too long for the import form.",
-			"Static mesh assets must be saved inside a package-enabled mount.", Callbacks);
+			"Static mesh assets must be saved inside a package-enabled mount.", Callbacks,
+			Window->GetNativeWindow()->GetOSNativeWindowHandle());
 	}
 
-	auto FStaticMeshImportDialog::Import() -> bool
+	auto FStaticMeshImportDialog::Import(const FPackagePath& AssetPath) -> void
 	{
 		Callbacks.Clear();
-		const FAssetDestinationValidation DestinationValidation =
-			Destination.Inspect();
-		if (!DestinationValidation)
-		{
-			SetError(FormatAssetDestinationValidation(DestinationValidation));
-			return false;
-		}
-		const FPackagePath& AssetPath = DestinationValidation.AssetPath;
 		FTopLevelAssetPath TopLevelAssetPath;
 		if (!FTopLevelAssetPath::TryCreate(
 			AssetPath, AssetPath.GetPackageName(), TopLevelAssetPath))
 		{
 			SetError("The static-mesh top-level asset path is invalid.");
-			return false;
+			return;
 		}
 		auto* Factory = NewObject<AssetForge::Builtins::DStaticMeshFactory>(
 			GetTransientPackage(), NAME_None, EObjectFlags::Transient);
@@ -254,7 +280,7 @@ namespace Durin::StaticMeshEditor
 		});
 		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 		const auto PackageName = AssetPath.ToString();
-		Task->Inputs = {.Filename = SourcePathBuffer.data(), .DestinationPath = PackageName.substr(0, PackageName.find_last_of('/')),
+		Task->Inputs = {.Filename = SourcePath, .DestinationPath = PackageName.substr(0, PackageName.find_last_of('/')),
 			.DestinationName = std::string(TopLevelAssetPath.GetAssetName()), .Factory = Factory};
 		FScopedFeedbackContext Scope(ResultFeedback);
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
@@ -267,10 +293,9 @@ namespace Durin::StaticMeshEditor
 			Operation.reset();
 			SetError(ResultError.empty()
 				? "StaticMesh import failed." : ResultError);
-			return false;
+			return;
 		}
 		Operation->Owner = FObjectKey(Result);
-		return false; // Keep the modal open until completion and save.
 	}
 
 	auto FStaticMeshImportDialog::FinishImport() -> bool
@@ -296,8 +321,9 @@ namespace Durin::StaticMeshEditor
 		return true;
 	}
 
-	auto FStaticMeshImportDialog::SetError(std::string Message) const -> void
+	auto FStaticMeshImportDialog::SetError(std::string Message) -> void
 	{
+		LastError = Message;
 		Callbacks.Report(std::move(Message));
 	}
 } // namespace Durin::StaticMeshEditor

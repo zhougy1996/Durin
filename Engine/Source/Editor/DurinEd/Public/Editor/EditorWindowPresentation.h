@@ -5,7 +5,12 @@
 
 namespace Durin
 {
+	class MWindow;
+	class MWidget;
 	class FShaderMapBase;
+
+	DURINED_API auto MountEditorWindow(const std::shared_ptr<MWindow>& Panel,
+		const std::shared_ptr<MWidget>& Content) -> bool;
 	class FShaderType;
 
 	// Fixed before the startup window is created, shared by Launch and MainFrame.

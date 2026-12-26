@@ -9,8 +9,8 @@
         "ApplicationCore",
         "RenderCore",
         "AssetForgeBuiltins",
-        "MonaImGui",
         "MonaCore",
+        "Mona",
         "ContentBrowser"
     ],
     "PublicDependencies": [

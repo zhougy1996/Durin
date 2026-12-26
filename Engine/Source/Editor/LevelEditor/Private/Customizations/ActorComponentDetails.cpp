@@ -309,6 +309,7 @@ namespace Durin::LevelEditor
 				for (const char* Name : {"RelativeLocation", "RelativeRotation", "RelativeScale3D"})
 					ComponentBuilder->HideProperty(Component->GetClass()->FindPropertyByName(Name));
 			ComponentBuilder->AddDefaultProperties(Component, false);
+			ComponentBuilder->AddDefaultFunctions();
 			Builder.AddChildLayout(std::move(ComponentBuilder), Label + " " + TypeName,
 				bShowComponentGroup ? std::string_view(Label) : std::string_view{});
 		}

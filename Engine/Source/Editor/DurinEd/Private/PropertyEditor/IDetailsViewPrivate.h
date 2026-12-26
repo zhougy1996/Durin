@@ -10,7 +10,6 @@ namespace Durin
 	class IDetailsViewPrivate : public IMonaDetailsView
 	{
 	public:
-		auto InvalidateLayoutCache() -> void final { bRefreshRequested = true; }
 		auto EnqueueDeferredAction(std::function<void()> Action) -> void final
 		{
 			if (Action) DeferredActions.push_back(std::move(Action));
@@ -27,6 +26,7 @@ namespace Durin
 			}
 		}
 		auto ClearDeferredActions() -> void { DeferredActions.clear(); }
+		auto RequestRefresh() -> void { bRefreshRequested = true; }
 		auto ConsumeRefreshRequest() -> bool { return std::exchange(bRefreshRequested, false); }
 		static auto IsLayoutCurrent(const IDetailLayoutBuilder& Layout) -> bool
 		{

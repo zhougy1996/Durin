@@ -10,11 +10,24 @@ Last reviewed: 2026-12-26
 
 ### Mona view
 
-Use the `CreateDetailView` overload taking a weak `IMonaDetailsHost`, transaction
-history, workspace commands and an optional row projection. Mount `AsWidget()`
-and drive `Tick()` while the panel is open. The host supplies the object list,
-header, reference actions, write handoff and a context for each layout.
-Keep workspace commands alive until the view closes. `MDetailsView` builds the
+Create a standalone view with `CreateDetailView({})`, call `SetObject` or
+`SetObjects`, mount `AsWidget()` and drive `Tick()` while the panel is open.
+The view retains weak targets in selection order and ignores duplicates.
+A selection change or `ForceRefresh()` retires callbacks immediately and
+rebuilds on the next tick. Use `FDetailsViewArgs` to supply an optional header,
+reference actions, selection checks, write handoff or layout context.
+`CustomizeLayout` can add local rows after registered class customizations.
+The layout selects default fields. An explicit `AddProperty` placement can
+expose a field without the default `Edit` flag. Numeric bindings check type
+support and leave field visibility to the layout. Edit conditions and
+read-only checks still apply. Use `AddDetailTextRows` for a searchable group
+of read-only facts shared by both presentations.
+
+Default rows include transient properties and editor actions. Level Editor
+filters transient properties. The view observes the editor transactor when
+available. Keep any supplied workspace commands alive until close.
+
+`MDetailsView` builds the
 property maps. `MDetailsViewBase` owns the widget tree, search, expansion,
 subscriptions, row bindings and active numeric gesture. DurinEd uses EditorStyle
 privately for group arrows and reset icons.
@@ -170,7 +183,14 @@ filter change. Expansion belongs to the host and leaves property nodes intact.
 the retained projection. ImGui can skip a collapsed subtree. Mona collects
 group identifiers, captions and initial collapse state along the path, and
 uses `IDetailTreeNode::GetRow` or `GetWidgetRow` for each placement. Immediate-only
-callbacks and function buttons stay outside the retained projection.
+callbacks stay outside the retained projection. Reflected `CallInEditor`
+buttons use shared action validation and one transaction across common targets.
+Only compatible action groups appear in a multi-selection.
+
+For `FLinearColor`, Mona shows an sRGB swatch, palette and hex field alongside
+the linear channels. RGB choices preserve alpha. Eight-digit RGBA input is
+available only when alpha is visible. Edit individual channels for HDR values
+or mixed colors.
 
 ## Typed Metadata Presentation
 

@@ -17,6 +17,13 @@ namespace Durin
 			Custom
 		};
 
+		static constexpr const char* PresetNames[] = {
+			"Durin (+X Forward, +Y Right, +Z Up)",
+			"Y-Up / -Z Forward (+X Right)",
+			"Custom"};
+		static constexpr const char* AxisNames[] = {
+			"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+		auto GetPreset() const -> EPreset { return Preset; }
 		DURINED_API auto Reset() -> void;
 		DURINED_API auto SetPreset(EPreset InPreset) -> void;
 		DURINED_API auto Draw() -> void;
