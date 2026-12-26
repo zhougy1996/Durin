@@ -69,7 +69,8 @@ namespace Durin
 			return IsCullingDispatched() && HasIndirectArgs(Draw) ? GPU->ArgumentIndices[Draw] : InvalidArgument;
 		}
 
-		auto GetLoadBalancer() const -> const FInstanceCullingLoadBalancer& { require(GPU); return GPU->Work.LoadBalancer; }
+		auto GetGenericLoadBalancer() const -> const FInstanceCullingLoadBalancer& { require(GPU); return GPU->Work.Generic; }
+		auto GetUnCulledLoadBalancer() const -> const FInstanceCullingLoadBalancer& { require(GPU); return GPU->Work.UnCulled; }
 		auto GetCandidateCount() const -> uint32 { return GPU ? GPU->Work.Result.CandidateCount : 0; }
 		RENDERER_API auto GetCullingBufferBytes() const -> size_t;
 		auto GetGraphResult() const -> const FInstanceCullingResult& { require(GPU); return GPU->Work.Result; }
@@ -93,7 +94,11 @@ namespace Durin
 		struct FGraphWork
 		{
 			const FInstanceCullingView* View;
-			FInstanceCullingLoadBalancer LoadBalancer;
+			FInstanceCullingLoadBalancer Generic;
+			FInstanceCullingLoadBalancer UnCulled;
+
+			auto NumInstances() const -> uint32 { return Generic.GetTotalNumInstances() + UnCulled.GetTotalNumInstances(); }
+
 			FInstanceCullingResult Result;
 			// Phase sealing publishes handles. RDG resolves their intervals after packing.
 			FRDGBufferParameter VisibleRange;

@@ -4,7 +4,7 @@ Summary: Define the qualified opaque/masked geometry transport consumed by defer
 
 Modules: RenderCore, Renderer, RHI
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 
 ## Scope and Ownership
 
@@ -80,8 +80,9 @@ after the generic output interval, without bounds tests or atomic increments.
 
 Candidates carry Instance ID and argument index. Compute reads persistent and
 dynamic instance bounds and high/low origins from their shared GPUScene.
-One compute dispatch declares the shared instance-buffer read and writes visibility
-and arguments. No per-view bounds or
+Each nonempty bin has its own compute dispatch. Generic declares the shared
+instance-buffer read and writes visibility and arguments. UnCulled reads
+only single-instance items and batch headers. No per-view bounds or
 transform array is generated or uploaded. The aggregate CPU broad phase remains;
 compute tests admitted instances against the same six camera-relative planes and
 world-scale contact margin, with an additional FP32 roundoff allowance. A disabled

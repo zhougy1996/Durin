@@ -1673,10 +1673,29 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                             FByteBuffer ExpandedPixels;
                             ReadGeometryTexture(Commands, Target, ExpandedPixels);
                             EXPECT_EQ(FamilyPixels, ExpandedPixels);
-                            Family.Options.bEnableInstanceRanges = true;
                             Family.Options.bEnableDynamicInstancing = true;
                             Family.Options.bEnableGPUCulling = false;
                             Family.bCaptureGraph = true;
+                            SeenViews = 0;
+                            const auto Singles = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+                            ASSERT_EQ(Singles.Result, ERenderViewResult::Success);
+                            ASSERT_TRUE(Singles.GraphCapture);
+                            ASSERT_EQ(SeenViews, 2u);
+                            EXPECT_EQ(IndirectDraws, (std::array<uint64, 2>{0, 0}));
+                            uint64 SingleBytes = 0;
+                            for (const auto& Resource : Singles.GraphCapture->Resources)
+                            {
+                                EXPECT_FALSE(Resource.Name.ends_with("Scene.InstanceCulling.IndirectArguments"));
+                                EXPECT_FALSE(Resource.Name.ends_with("Scene.InstanceCulling.Views"));
+                                EXPECT_FALSE(Resource.Name.ends_with("Scene.InstanceCulling.Items"));
+                                if (Resource.Name.ends_with("Scene.InstanceCulling.UnCulled.Items"))
+                                    SingleBytes += Resource.BufferSize;
+                            }
+                            EXPECT_EQ(SingleBytes, 2u * ExpectedSources * sizeof(FInstanceCullingLoadBalancer::FPackedItem));
+                            FByteBuffer SinglePixels;
+                            ReadGeometryTexture(Commands, Target, SinglePixels);
+                            EXPECT_EQ(FamilyPixels, SinglePixels);
+                            Family.Options.bEnableInstanceRanges = true;
                             SeenViews = 0;
                             const auto Direct = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
                             ASSERT_EQ(Direct.Result, ERenderViewResult::Success);
@@ -1824,10 +1843,19 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                     EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdUploadBytes, Before);
                     ASSERT_TRUE(Mixed.GraphCapture);
                     const auto& Resources = Mixed.GraphCapture->Resources;
-                    uint64 VisibleBytes = 0;
-                    for (const auto& Resource : Resources)
-                        if (Resource.Name.ends_with("Scene.InstanceCulling.VisibleInstances")) VisibleBytes += Resource.BufferSize;
-                    EXPECT_EQ(VisibleBytes, 2u * 11u * sizeof(uint32));
+                    const auto BufferBytes = [&](std::string_view Name) {
+                        uint64 Bytes = 0;
+                        for (const auto& Resource : Resources)
+                            if (Resource.Name.ends_with(Name)) Bytes += Resource.BufferSize;
+                        return Bytes;
+                    };
+                    // Each view has a partial Generic batch and a separate one-lane UnCulled batch.
+                    constexpr size_t ItemSize = sizeof(FInstanceCullingLoadBalancer::FPackedItem);
+                    EXPECT_EQ(BufferBytes("Scene.InstanceCulling.VisibleInstances"), 2u * 11u * sizeof(uint32));
+                    EXPECT_EQ(BufferBytes("Scene.InstanceCulling.Items"), 2u * 10u * ItemSize);
+                    EXPECT_EQ(BufferBytes("Scene.InstanceCulling.Batches"), 2u * 8u);
+                    EXPECT_EQ(BufferBytes("Scene.InstanceCulling.UnCulled.Items"), 2u * ItemSize);
+                    EXPECT_EQ(BufferBytes("Scene.InstanceCulling.UnCulled.Batches"), 2u * 8u);
                     Family.bCaptureGraph = false;
                     FByteBuffer GroupedPixels;
                     ReadGeometryTexture(Commands, Target, GroupedPixels);

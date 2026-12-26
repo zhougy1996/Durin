@@ -53,6 +53,17 @@ namespace Durin
 			Items.reserve(NumItems);
 		}
 
+		// UnCulled maps one source to one lane, even for consecutive IDs.
+		auto AddSingle(uint32 Offset) -> void
+		{
+			check(Offset < OffsetLimit && Items.size() == TotalInstances);
+			const uint32 Prefix = TotalInstances & PrefixMask;
+			if (!Prefix) Batches.push_back({TotalInstances << CountBits});
+			Items.push_back({(Offset << CountBits) | 1u, Prefix});
+			++Batches.back().FirstAndCount;
+			++TotalInstances;
+		}
+
 		auto Add(uint32 Offset, uint32 Count, uint32 Payload) -> void
 		{
 			check(uint64(Offset) + Count <= OffsetLimit && Payload < (1u << (32 - PrefixBits)));

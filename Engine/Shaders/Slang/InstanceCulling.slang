@@ -8,7 +8,7 @@ struct CullingUniform
 {
     float4 planes[6];
     float4 worldOriginAndRelativeTolerance;
-    float4 viewOriginLow; // xyz origin, w first unculled output slot
+    float4 viewOriginLow; // xyz origin, w visibility-tested instance count
     uint4 counts; // first batch, planes, first argument, first visible instance
 };
 

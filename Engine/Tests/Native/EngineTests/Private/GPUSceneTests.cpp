@@ -1469,7 +1469,7 @@ namespace
 			EXPECT_EQ(Args.VertexOffset, Geometry.VertexOffset);
 			EXPECT_EQ(Args.IndexCount, Geometry.IndexCount);
 			std::vector<uint32> IndirectIds;
-			for (const auto& Item : IndirectDepth.GetInstanceCullingContext().GetLoadBalancer().GetItems())
+			for (const auto& Item : IndirectDepth.GetInstanceCullingContext().GetGenericLoadBalancer().GetItems())
 				for (uint32 I = 0; I < Item.GetNumInstances(); ++I)
 					IndirectIds.push_back(Item.GetInstanceDataOffset() + I);
 			std::array<FBufferRHIRef, 2> ShadowExtracted;
@@ -3251,12 +3251,12 @@ namespace
                 EXPECT_EQ(InstanceBuffer->GetRefCount(), References);
                 EXPECT_EQ(Persistent.use_count(), SubmissionReferences);
                 EXPECT_EQ(Context->GetCandidateCount(), 128u);
-                EXPECT_EQ(Context->GetLoadBalancer().GetItems().size(), 2u);
-                if (Context->GetLoadBalancer().GetItems().size() == 2)
+                EXPECT_EQ(Context->GetGenericLoadBalancer().GetItems().size(), 2u);
+                if (Context->GetGenericLoadBalancer().GetItems().size() == 2)
                 {
-                    EXPECT_EQ(Context->GetLoadBalancer().GetItems()[0].GetInstanceDataOffset(), 0u);
-                    EXPECT_EQ(Context->GetLoadBalancer().GetItems()[1].GetInstanceDataOffset(), 64u);
-                    EXPECT_EQ(Context->GetLoadBalancer().GetItems()[1].GetBatchPrefix(), 0u);
+                    EXPECT_EQ(Context->GetGenericLoadBalancer().GetItems()[0].GetInstanceDataOffset(), 0u);
+                    EXPECT_EQ(Context->GetGenericLoadBalancer().GetItems()[1].GetInstanceDataOffset(), 64u);
+                    EXPECT_EQ(Context->GetGenericLoadBalancer().GetItems()[1].GetBatchPrefix(), 0u);
                 }
                 // Retire the entire pass, manager and scene wrapper before compile or execution.
                 EXPECT_EQ(Context->ObservesVisibility(), Observe);

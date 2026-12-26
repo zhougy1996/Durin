@@ -2,7 +2,7 @@
 
 Summary: Replace per-view mesh preparation with scene-owned static commands, pass-local dynamic builds and dependency-driven frame execution across all Renderer consumers.
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 
 Status: Active
 Completed:
@@ -51,6 +51,8 @@ unchanged regions across fragmented snapshots.
 inclusive endpoints and published counts across views and cascades.
 The [instance culling load balancer](#stage-7-instance-culling-load-balancer)
 now assigns workgroups independently during each view's setup.
+[Generic and UnCulled bins](#stage-7-generic-and-unculled-bins)
+build and dispatch separate streams within the same mesh pass.
 Metal and exclusive-host performance acceptance remain open.
 
 ## Goal
@@ -617,6 +619,8 @@ After Stage 6, apply the [build](../Agents/BuildAndRun.md) and
   across two receivers and six directional cascades.
 - [x] Build [64-lane batches](#stage-7-instance-culling-load-balancer)
   during setup and verify mixed items, partial batches and merged views.
+- [x] Verify [separate processing bins](#stage-7-generic-and-unculled-bins),
+  mixed budget fallback and single-instance output across views.
 - [ ] Obtain quiet-lane timing with scheduler states and bounded application frames.
 - [x] Validate Win64 Engine and Sandbox consumers with the Editor all build
   and ordinary native suite. Verify cooked Game water and activation
@@ -3759,6 +3763,50 @@ removing instrumentation (`20261225-042524-649188-4528-ctest.log`).
 Coverage includes checkpoint recovery, packed offsets, dense and mixed
 ranges, argument budgets, graph capture and Vulkan readbacks. Tracy
 was restored to AUTO. Metal and exclusive-host qualification remain open.
+
+#### Stage 7 Generic and UnCulled bins
+
+2026-12-26. Base `359ffa741`. UE 5.8.2
+`InstanceCullingContext.cpp:315–336,393–405,875–890,1204–1248` routes
+eligible singletons to their processing mode, forces explicit runs
+through Generic and dispatches populated bins independently.
+Durin retains the [mesh pass ownership model](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts).
+One setup task fills two graph-owned load balancers. No extra view
+join, cache or CPU task is needed. Native ranges retain their indirect
+arguments even when visibility tests are disabled. Each UnCulled source
+has one item and one output lane.
+
+**Shader binding.** A shared Slang module exposed unwanted bindings to
+the single-instance kernel. Separate modules and global shader sets
+give each entry its own resource layout. Both use the same packed ABI.
+UnCulled reads two buffers and writes the shared visible ID buffer.
+Its batch header holds the absolute output base. A pure UnCulled
+submission needs no scene read, view table or dummy indirect argument
+for compute. Existing graphics bindings remain unchanged.
+
+**Tradeoff.** Singletons no longer coalesce consecutive IDs. For 64
+consecutive singletons the item array grows from 8 to 512 bytes.
+The single-instance shader avoids group-shared storage and barriers.
+A mixed submission dispatches twice and rounds each bin separately.
+Both bins share one visible output allocation and a combined budget.
+A view contributes once to dispatch telemetry. These checks establish
+the resource layout and correctness. They do not establish a speedup.
+
+**Validation.** Win64 Release Editor Vulkan, threaded RHI, eight targets
+passed (`20261226-110118-478379-34932-ctest.log`). Contract tests cover
+separate partial batches and direct fallback one byte below budget.
+The two-view sparse replay checks ten Generic items and one UnCulled
+item per view, two headers per view, 88 visible bytes in total and
+equal rendered pixels with visibility testing enabled and disabled.
+
+Inline RHI passed the material family case with
+`DURIN_GPUSCENE_FAMILY_1024=1` (`20261226-110059-628891-8832-ctest.log`).
+Expanding 1,024 rows per view with visibility disabled produced 16 KiB
+of singleton items across two views, no Generic inputs or indirect
+arguments and identical pixels to the dense path. Local
+`Build/Stage7DualBins.csv` records 120 dense-path samples. The additional
+bin checks run on the verification frame. Metal and exclusive-host
+timing remain open.
 
 #### Stage 7 workspace acceptance
 
