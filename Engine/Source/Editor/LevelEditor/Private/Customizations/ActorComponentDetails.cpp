@@ -176,11 +176,10 @@ namespace Durin::LevelEditor
 						[Component, Eligibility](FPropertyView& View, const FPropertyViewContext& Context) {
 							Component->RefreshEligibilityDiagnostic();
 							return View.EditProperty(Context, Component, Eligibility);
-						}).ValueContent("Eligibility Status", [Component](const FDetailWidgetContext&) {
-							return FDetailWidgetContent::Text([Component] {
-								Component->RefreshEligibilityDiagnostic();
-								return Component->GetEligibilityStatus();
-							});
+						}).ObjectText("SkyLight.Eligibility", *Component, "Eligibility Status", [](DObject& Object) {
+							auto& Light = static_cast<DSkyLightComponent&>(Object);
+							Light.RefreshEligibilityDiagnostic();
+							return Light.GetEligibilityStatus();
 						});
 				}
 				Builder.EditCategory("Capture").AddCustomRow("Recapture Sky Light", [Component](auto&, const auto& Context) {

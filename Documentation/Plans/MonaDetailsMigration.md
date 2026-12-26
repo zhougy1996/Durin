@@ -2,14 +2,14 @@
 
 Summary: Migrate the existing Details workflow to Mona, starting with camera component editing and shared workspace history.
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-26
 
 ## Current Status
 
-[M1](../Roadmaps/MonaRetainedEditorUI.md#milestones) is active after the [Outliner pilot](Archive/2026-12/MonaEditorPanelAcceptance.md#stage-4-decide-and-publish). Stages 0 and 1 passed focused correctness checks. Stage 2 reopened on 2026-12-25 for dynamic array, Map and custom drawer multi-selection. Stage 3 live acceptance remains deferred. Multi-selection edits common reflected fields and dynamic arrays in one transaction. Map and custom drawer multi-selection remain open. Mona uses the shared Actor layout, collapsible groups and search. Registered drawers can supply whole rows or labeled value widgets. Reflected structs now expand into typed child rows, including relative location, rotation, scale and camera settings. Fixed arrays expose typed slots and preserve named indices through search. Dynamic arrays expose indexed children, add, insert, remove and move actions. Maps expose typed key and value rows, checked key renames, insertion and removal. Numeric rows preserve all reflected integer widths and apply typed metadata to scalars and vector axes. Supported rows offer per-field reset and evaluate boolean, enum and numeric edit conditions. Read-only inspection retains search. Supported hard, soft and weak reference rows can select compatible assets or Actors in the inspected world. Reference actions include selection, navigation, copy and paste, and single-item drag and drop. On 2026-12-25 the owner deferred live editor checks to Stage 3 because the development machine is busy. Use focused correctness tests for Stages 1 and 2 without launching the editor. Investigate obvious bottlenecks as they arise. Keep both ImGui defaults, the feature freeze and the Windows opt-in companion.
+The owner accepted [M1](../Roadmaps/MonaRetainedEditorUI.md) as a Windows opt-in pilot on 2026-12-26 after the Stage 3 Release checks. Keep ImGui Details and World Outliner as docked defaults and fallbacks. M2 owns workspace integration, the matched performance comparison and the decision to switch defaults.
 
 ## Goal
 
@@ -59,8 +59,8 @@ On 2026-12-25, 16 Release ViewportTests passed on the Stage 1 changes over `48e4
 - [x] Project custom drawers from the registered layout in category order. Cover search, disabled and stale commands, diagnostics, material overrides and spline history.
 - [x] Edit common fields from customized layouts through multi-object handles. Check mixed values, per-owner validation and cancellation, selection changes, reset and grouped history.
 - [x] Edit dynamic arrays through shared multi-object handles and collection rows. Support common indices, mixed lengths, append, insert, remove, move and clear. Check stale rows, cancellation, validation and grouped history.
-- [ ] Edit Maps across selected owners by common key. Check different iteration orders, mixed values, batch add, remove and rename, duplicate rejection and grouped history.
-- [ ] Supply multi-object context to registered custom drawers. Let each customization opt into compatible operations and test diagnostics, command admission and history. Keep single-owner actions unavailable for ambiguous selections.
+- [x] Edit Maps across selected owners by common key. Check different iteration orders, mixed values, batch add, remove and rename, duplicate rejection and grouped history.
+- [x] Supply multi-object context to registered custom drawers. Let each customization opt into compatible operations and test diagnostics, command admission and history. Keep single-owner actions unavailable for ambiguous selections.
 
 On 2026-12-25 the Stage 2 changes over `f5e8f1ab5` passed 277 Release EditorObjectTests and 249 Release ViewportTests. The [Actor tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportCustomizationTests.cpp) cover curated mesh categories, two camera owners, generated exclusions, search focus and cancellation, direct setters, undo/redo and stale input. No editor session ran.
 
@@ -94,14 +94,37 @@ On 2026-12-25 the [multi-selection slice](../Editor/Architecture/PropertyEditing
 
 On 2026-12-25 the [dynamic array multi-selection slice](../Editor/Architecture/PropertyEditing/ReflectedPropertyEditing.md#container-edits) over `e4a906eaa` passed the Win64 Debug `all` build. EditorPropertyTests, ViewportTests, EditorObjectTests, MonaCoreBoundaryTests, MonaViewportTests, EditorShellTests, AssetDetailCustomizationTests, MaterialGraphEditingTests, MaterialEditingPersistenceTests, MaterialEditorInteractionTests, PythonReflectionIntegrationTests, TextureTests, WorldTests, StaticMeshMaterialTests and SplineTests passed 1,603 cases with five skipped. Headless checks covered equal and mixed lengths, per-owner append and clear, indexed edits, nested numeric validation and cancellation, structural notifications, secondary-owner changes, stale input and grouped undo/redo. The editor stayed closed.
 
+On 2026-12-25 the final Stage 2 changes over `f36798ddc` passed 708 Win64 Debug cases across EditorPropertyTests, ViewportTests, EditorObjectTests, EditorShellTests, AssetDetailCustomizationTests, StaticMeshMaterialTests and MaterialEditorInteractionTests. Five opt-in viewport comparisons were skipped. [Map tests](../../Engine/Tests/Native/EngineTests/Private/Editor/ReflectedPropertyContainerTests.cpp) cover key intersections, rehash, mixed values, collision rejection, preview cancellation, stale actions and grouped history. [Drawer tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportCustomizationTests.cpp) cover per-owner diagnostics, ambiguous placements, secondary permissions, selection handoff and undo of external component overrides. No editor session ran.
+
+The local reference was UE 5.8.2 CL 56702186. Under `Editor/PropertyEditor`, compare `Private/PropertyHandleImpl.cpp` and `Private/ItemPropertyNode.cpp` with `Public/DetailLayoutBuilder.h`. Durin resolves common keys across every owner instead of relying on matching traversal indices or the primary map's default key check. As with UE's `GetObjectsBeingCustomized`, drawer targets can differ from the selected Actors.
+
 ### Stage 3: Accept the Details pilot
 
-- [ ] In Sandbox open **Window → Panels → Mona Details**. With ImGui Details closed, select an authored camera component in Mona, then reopen ImGui Details and verify the component stays selected. Compare both panels during viewport motion, cancel a second drag, then undo and redo the first without reselecting. Check field of view text, selection handoff and closing during an edit.
-- [ ] Verify selection with ImGui Details closed, then reopen it to check fallback. Compare external changes, PIE and close/reopen behavior.
-- [ ] Check idle and continuous X control drag for visible stalls, lag or memory growth. Keep gizmo motion separate. Use the paired capture below to investigate suspected bottlenecks. M1 has no absolute timing target.
-- [ ] Publish the owner decision and carry workspace integration into M2.
+- [x] In Sandbox open **Window → Panels → Mona Details**. With ImGui Details closed, select an authored camera component in Mona, then reopen ImGui Details and verify the component stays selected. Compare both panels during viewport motion, cancel a second drag, then undo and redo the first without reselecting. Check field of view text, selection handoff and closing during an edit.
+- [x] Verify selection with ImGui Details closed, then reopen it to check fallback. Compare external changes, PIE and close/reopen behavior.
+- [x] Check idle and continuous X control drag for visible stalls, lag or memory growth. Keep gizmo motion separate. Use the paired capture below to investigate suspected bottlenecks. M1 has no absolute timing target.
+- [x] Publish the owner decision and carry workspace integration into M2.
+
+#### Acceptance evidence
+
+Win64 Release Sandbox over `6bfb5583b` with the Stage 3 fixes passed on 2026-12-26. The final build used the original Sandbox configuration and no probes. On GrayboxStage15, desktop clicks opened **Window → Panels → Mona Details** twice with a title-bar close in between. The first window disappeared and one new window opened. Both showed Graybox_Floor at (0, 0, −0.250), matching docked Details.
+
+The camera checks used temporary in-process input and observation probes in Release Sandbox. On WaterBodiesDemo, Mona selected the camera component with ImGui Details closed. Reopening ImGui kept the component. Both panels tracked the viewport X drag from −9 to −9.146627, cancellation of a second drag at −9.287488, undo and redo without reselection. A separate X control drag committed at −7.9. Selection changes and closing during preview restored −9 without adding history. FOV text changed 60 to 73, undo restored 60 and an external change to 56 refreshed the row. Both panels followed the PIE copy. Mona exposed no numeric controls in read-only PIE and restored 17 after stopping and reselecting.
+
+Two failures changed the implementation. Exiting during a drag retired history before the toolkit could restore its preview. [Editor shutdown](../Editor/Architecture/Framework/EditorSubsystems.md#host-contract) now offers deactivation while recording is still available. Repeated drag runs exited normally, including mid-gesture. Preparing native packets before viewport input delayed the retained update by a frame. [Frame construction](../Runtime/Application/RuntimeLifecycle.md#frame-lifecycle) now prepares them after immediate callbacks.
+
+The Release `all` build passed. Win64 Debug EditorOperationTests, ViewportTests, EditorObjectTests, EditorShellTests, MonaViewportTests and EditorPropertyTests passed 998 cases with seven skipped. The passing cases include a new [preview shutdown regression](../../Engine/Tests/Native/EngineTests/Private/Editor/AssetEditorLifecycleTests.cpp).
 
 #### Live capture
+
+On GPUInstanceCulling64, the local `Build/M1Stage3/perf5.csv` capture used a 3840×2064 host, 2916×1866 viewport and 760×960 companion. Both foreground intervals used 180 warmup frames and 600 measured frames. All 810 injected X moves retained capture and matched the property value.
+
+| Interval | First frame | Median ms | p95 ms | Max ms | Frames over 16.67 ms | Native snapshot reuse |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | 339 | 2.1380 | 3.0091 | 6.6422 | 0 | 100% |
+| Continuous X drag | 1249 | 2.1043 | 2.9803 | 5.4144 | 0 | 0% |
+
+For all 600 measured changes the row matched the edited value, the same frame produced a fresh native packet and the successful present serial advanced. Input to RHI present receipt measured 6.28 ms median, 7.81 ms p95 and 9.67 ms maximum. This excludes physical scanout. Later background frames are outside both intervals. Private bytes rose during warmup and repeated edits, then moved from 1,184,481,280 to 1,186,586,624 between ticks 11,400 and 15,000. An earlier 19,800-tick run held at 1,179,230,208 from ticks 13,200 to 18,600. These bounded samples do not establish long-term memory behavior.
 
 On 2026-12-25, Release Sandbox at `ac6f5adf2` exited normally with `--exit-after-ticks=1000`. The [review tool](../../Tools/MonaReview/review.py) accepted `editor --start 360` on `Build/MonaDetailsStartup-ac6f5adf2.csv` (1,002 foreground frames and 1,002 ImGui samples). This verifies capture and shutdown only. Desktop automation timed out before panel interaction.
 

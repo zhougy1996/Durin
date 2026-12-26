@@ -628,6 +628,7 @@ namespace Durin
 			Pending->Before = std::move(LiveValue);
 			Pending->Normalized = std::move(Normalized);
 			Pending->PreserveOmitted = Proposal.bPreserveOmittedFields;
+			Pending->RenamedKey = Draft.GetRenamedKey();
 			Pending->Changed = true;
 			return true;
 		}
@@ -648,13 +649,16 @@ namespace Durin
 			return true;
 		}
 		auto Changed = ApplyNormalized(WriteTarget, Normalized, Proposal.bPreserveOmittedFields, LiveValue);
-		if (Changed.value_or(false) && PathTarget && Draft.GetRenamedKey() && IsMapKeyTarget(WriteTarget))
-		{
-			auto& Segment = PathTarget->Path[PathTarget->Path.size() - 2];
-			Segment.MapKey = Draft.GetRenamedKey()->GetPayload();
-			Segment.MapKeyData = SerializeMapPathKey(*Draft.GetRenamedKey());
-		}
+		if (Changed.value_or(false) && Draft.GetRenamedKey()) FollowRename(*Draft.GetRenamedKey());
 		return Changed;
+	}
+
+	auto PropertyEditor::FPropertyHandleBase::FollowRename(const FPropertyValueSnapshot& Key) -> void
+	{
+		if (!PathTarget || !IsMapKeyTarget(*PathTarget)) return;
+		auto& Segment = PathTarget->Path[PathTarget->Path.size() - 2];
+		Segment.MapKey = Key.GetPayload();
+		Segment.MapKeyData = SerializeMapPathKey(Key);
 	}
 
 	auto PropertyEditor::FPropertyHandleBase::ApplyNormalized(const FPropertyEditTarget& WriteTarget,
@@ -760,7 +764,10 @@ namespace Durin
 		for (size_t I = 0; I < Writes.size(); ++I)
 		{
 			auto& H = static_cast<FPropertyHandleBase&>(*PerObject[I]);
-			if (const auto Field = H.ResolveTarget(); Field.Object) H.NotifyValueSet(Field, Flags, Writes[I].Changed);
+			const auto Field = H.ResolveTarget();
+			if (!Field.Object) continue;
+			if (Writes[I].Changed && Writes[I].RenamedKey) H.FollowRename(*Writes[I].RenamedKey);
+			H.NotifyValueSet(Field, Flags, Writes[I].Changed);
 		}
 		return Changed;
 	}

@@ -7,6 +7,7 @@
 #include "Components/CameraComponent.h"
 #include "DObject/ObjectDelegates.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
+#include "PropertyEditor/DetailLayoutBuilder.h"
 #include "Engine/Actor.h"
 
 TEST(FReflectedPropertyEditSessionTests, MultiArrayLengthsControlIndexedAccessAndBatchHistory)
@@ -587,6 +588,159 @@ TEST(FReflectedPropertyEditSessionTests, MapEditsPreserveStableKeyPathsAndStruct
 	ASSERT_TRUE(RenameSession.Commit());
 	EXPECT_TRUE(Container.Values.contains("Final"));
 	EXPECT_FALSE(Container.Values.contains("Renamed"));
+}
+
+TEST(FReflectedPropertyEditSessionTests, CommonMapIndicesSurviveRehashButRetireOnPeerChanges)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	using Tests::ObjectState::DTransactionRecordParticipant;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DTransactionRecordParticipant> A(NewObject<DTransactionRecordParticipant>());
+	TStrongObjectPtr<DTransactionRecordParticipant> B(NewObject<DTransactionRecordParticipant>());
+	A->Values = {{"One", 1}, {"Two", 2}, {"Left", 3}};
+	B->Values = {{"Two", 2}, {"One", 1}, {"Right", 4}};
+	DObject* Objects[]{A.Get(), B.Get()};
+	auto Root = MakePropertyHandle(Objects, "Values");
+	auto Map = Root->AsMap();
+	ASSERT_TRUE(Map);
+	ASSERT_EQ(Map->GetNumElements(), 2u);
+	auto Value = Map->GetElement(0);
+	ASSERT_TRUE(Value);
+	std::string Key;
+	ASSERT_EQ(Value->GetKeyHandle()->GetValue(Key), FPropertyAccess::Success);
+	A->Values.rehash(101);
+	B->Values.rehash(211);
+	int32 Number = 0;
+	EXPECT_EQ(Value->GetValue(Number), FPropertyAccess::Success);
+	EXPECT_EQ(Number, A->Values.at(Key));
+	ASSERT_TRUE(Map->DeleteItem(0).value_or(false));
+	EXPECT_FALSE(A->Values.contains(Key));
+	EXPECT_FALSE(B->Values.contains(Key));
+	EXPECT_EQ(A->Values.at("Left"), 3);
+	EXPECT_EQ(B->Values.at("Right"), 4);
+	ASSERT_TRUE(History->Undo());
+	ASSERT_EQ(Map->GetNumElements(), 2u);
+	FCollectionPropertyEdit Entry(Root, Map, *Map->GetSize(), 0);
+	Value = Map->GetElement(0);
+	ASSERT_TRUE(Value);
+	ASSERT_EQ(Value->GetKeyHandle()->GetValue(Key), FPropertyAccess::Success);
+	B->Values.erase(Key);
+	B->Values.emplace("Left", 3);
+	B->Values.emplace("Extra", 5);
+	std::string Error;
+	EXPECT_FALSE(Entry.Submit(FCollectionPropertyEdit::EAction::Remove, Error));
+	EXPECT_EQ(Map->GetNumElements(), 2u);
+	EXPECT_EQ(Value->SetValue(9), FPropertyAccess::Fail);
+	EXPECT_TRUE(A->Values.contains(Key));
+	EXPECT_EQ(B->Values.at("Left"), 3);
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+}
+
+TEST(FReflectedPropertyEditSessionTests, CommonMapKeysKeepOwnerValuesAndRejectPartialChanges)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	using Tests::ObjectState::DTransactionRecordParticipant;
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DTransactionRecordParticipant> A(NewObject<DTransactionRecordParticipant>());
+	TStrongObjectPtr<DTransactionRecordParticipant> B(NewObject<DTransactionRecordParticipant>());
+	A->Values = {{"Shared", 1}, {"Left", 3}};
+	B->Values = {{"Right", 4}, {"Extra", 5}, {"Shared", 2}};
+	DObject* Objects[]{A.Get(), B.Get()};
+	auto Map = MakePropertyHandle(Objects, "Values")->AsMap();
+	ASSERT_TRUE(Map);
+	ASSERT_EQ(Map->GetNumElements(), 1u);
+	EXPECT_FALSE(Map->GetElement(1));
+	auto Value = Map->GetElement(0);
+	ASSERT_TRUE(Value);
+	int32 Number = 99;
+	EXPECT_EQ(Value->GetValue(Number), FPropertyAccess::MultipleValues);
+	EXPECT_EQ(Number, 99);
+	auto Key = Value->GetKeyHandle();
+	ASSERT_TRUE(Key);
+	ASSERT_EQ(Key->GetNumPerObjectValues(), 2u);
+	std::string Name;
+	ASSERT_EQ(Key->GetValue(Name), FPropertyAccess::Success);
+	EXPECT_EQ(Name, "Shared");
+	EXPECT_EQ(Key->SetValue(std::string("Right")), FPropertyAccess::Fail);
+	EXPECT_EQ(Key->GetLastError(), "Map keys must be unique.");
+	EXPECT_EQ(A->Values.at("Shared"), 1);
+	EXPECT_EQ(B->Values.at("Right"), 4);
+	B->bRejectNewEdits = true;
+	EXPECT_FALSE(Map->DeleteItem(0));
+	EXPECT_FALSE(Map->AddItem());
+	B->bRejectNewEdits = false;
+	EXPECT_FALSE(A->Values.contains(""));
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+
+	FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Key, true, true));
+	ASSERT_TRUE(Session.Update(std::string("Preview")));
+	ASSERT_TRUE(Session.Cancel());
+	EXPECT_EQ(A->Values.at("Shared"), 1);
+	EXPECT_EQ(B->Values.at("Shared"), 2);
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	ASSERT_TRUE(Session.Begin(Key, true, true));
+	ASSERT_TRUE(Session.Update(std::string("Intermediate")));
+	ASSERT_TRUE(Session.Update(std::string("Final")));
+	ASSERT_TRUE(Session.Commit());
+	ASSERT_EQ(Key->GetValue(Name), FPropertyAccess::Success);
+	EXPECT_EQ(Name, "Final");
+	EXPECT_EQ(Value->SetValue(42), FPropertyAccess::Fail);
+	EXPECT_EQ(A->Values.at("Final"), 1);
+	EXPECT_EQ(B->Values.at("Final"), 2);
+	EXPECT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(A->Values.at("Shared"), 1);
+	EXPECT_EQ(B->Values.at("Shared"), 2);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(Key->GetValue(Name), FPropertyAccess::Fail);
+
+	FDetailLayoutBuilder First, Second;
+	First.ApplyRegisteredCustomizations(A.Get());
+	Second.ApplyRegisteredCustomizations(B.Get());
+	First.AddDefaultProperties(A.Get(), false);
+	Second.AddDefaultProperties(B.Get(), false);
+	const FDetailLayoutBuilder* Layouts[]{&First, &Second};
+	std::shared_ptr<FCollectionPropertyEdit> Entry;
+	std::shared_ptr<FNumericPropertyEdit> NumberEdit;
+	for (const auto& Field : BuildCommonDetailRows(Layouts))
+	{
+		const auto* Row = std::get_if<FRetainedPropertyRow>(&Field);
+		if (!Row || Row->GetMemberProperty()->NamePrivate != "Values") continue;
+		if (auto* Item = std::get_if<std::shared_ptr<FCollectionPropertyEdit>>(&Row->Binding); Item && (*Item)->GetIndex())
+			Entry = *Item;
+		if (auto* Item = std::get_if<std::shared_ptr<FNumericPropertyEdit>>(&Row->Binding)) NumberEdit = *Item;
+	}
+	ASSERT_TRUE(Entry && NumberEdit);
+	std::string Error;
+	ASSERT_TRUE(NumberEdit->Begin(Error)) << Error;
+	ASSERT_TRUE(NumberEdit->Preview(7, Error)) << Error;
+	ASSERT_TRUE(NumberEdit->Finish(true, Error)) << Error;
+	EXPECT_EQ(A->Values.at("Final"), 7);
+	EXPECT_EQ(B->Values.at("Final"), 7);
+	ASSERT_TRUE(Entry->Submit(FCollectionPropertyEdit::EAction::Remove, Error)) << Error;
+	EXPECT_FALSE(Entry->Submit(FCollectionPropertyEdit::EAction::Remove, Error));
+	EXPECT_FALSE(A->Values.contains("Final"));
+	EXPECT_FALSE(B->Values.contains("Final"));
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(A->Values.at("Final"), 7);
+	EXPECT_EQ(B->Values.at("Final"), 7);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(A->Values.at("Final"), 1);
+	EXPECT_EQ(B->Values.at("Final"), 2);
+	ASSERT_TRUE(Map->AddItem().value_or(false));
+	EXPECT_EQ(Map->GetNumElements(), 2u);
+	EXPECT_EQ(A->Values.at(""), 0);
+	EXPECT_EQ(B->Values.at(""), 0);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_FALSE(A->Values.contains(""));
+	EXPECT_FALSE(B->Values.contains(""));
+	ASSERT_TRUE(MakePropertyHandle(*B.Get(), "Values")->AsMap()->AddItem().value_or(false));
+	EXPECT_FALSE(Map->AddItem());
+	EXPECT_FALSE(A->Values.contains(""));
+	EXPECT_EQ(Map->GetNumElements(), 1u);
 }
 
 TEST(FReflectedPropertyEditSessionTests, MapHandlesRejectCollisionsAndReplayStructuralEdits)

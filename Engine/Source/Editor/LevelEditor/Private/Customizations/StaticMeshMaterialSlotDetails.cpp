@@ -88,10 +88,48 @@ namespace Durin::LevelEditor
 					: Builder.EditCategory(Category, "Static Mesh").AddCustomRow({}, std::move(Drawer), std::move(SearchKeywords));
 				Row.WholeRowContent([Weak = TWeakObjectPtr<DStaticMeshComponent>(Component)](const FDetailWidgetContext& Context) {
 					return BuildMaterials(Weak, Context);
-				});
+				}).MultiObjectContent("StaticMesh.Materials", *Component, BuildCommonMaterials);
 			}
 
 		private:
+			// Clearing authored overrides is independent of slot ordering. Slot pickers remain
+			// single-component controls until an unambiguous correspondence exists.
+			static auto BuildCommonMaterials(const FDetailWidgetContext& Context) -> FDetailWidgetContent
+			{
+				std::vector<DObject*> Components;
+				std::vector<FObjectKey> Meshes;
+				for (const auto& Weak : Context.Objects)
+				{
+					auto* Component = Cast<DStaticMeshComponent>(Weak.Get());
+					if (!Component) return {};
+					Components.push_back(Component);
+					Meshes.emplace_back(Component->GetStaticMesh());
+				}
+				auto Handle = PropertyEditor::MakePropertyHandle(Components, "OverrideMaterials");
+				auto Array = Handle ? Handle->AsArray() : nullptr;
+				if (!Array) return {};
+				const auto Size = Array->GetSize();
+				if (!Size) return {};
+				auto Current = [Objects = Context.Objects, Meshes = std::move(Meshes), Array, Size,
+					Revision = Array->GetRevision(), Valid = Context.IsCurrent] {
+					if (!Valid() || Revision != Array->GetRevision() || Size != Array->GetSize()) return false;
+					for (size_t I = 0; I < Objects.size(); ++I)
+						if (Meshes[I] != FObjectKey(static_cast<DStaticMeshComponent*>(Objects[I].Get())->GetStaticMesh())) return false;
+					return true;
+				};
+				if (!Size->Maximum) return {std::make_shared<MLabel>("No material overrides"), Current};
+				auto Guarded = Context;
+				Guarded.bReadOnly |= !Handle->IsEditable();
+				Guarded.PrepareWrite = [Current, Prepare = Context.PrepareWrite] {
+					return Current() && Prepare() && Current();
+				};
+				auto Content = FDetailWidgetContent::Button(Guarded, "Clear All Overrides", [Array, Error = Context.ReportError] {
+					if (auto Result = Array->EmptyArray(); !Result && Error) Error(Result.error());
+				});
+				Content.Refresh = std::move(Current);
+				return Content;
+			}
+
 			static auto BuildMaterials(TWeakObjectPtr<DStaticMeshComponent> Weak, const FDetailWidgetContext& Context)
 				-> FDetailWidgetContent
 			{

@@ -84,10 +84,12 @@ namespace Durin::PropertyEditor
 		struct FPendingWrite
 		{
 			FPropertyValueSnapshotPayload Before, Normalized;
+			std::optional<FPropertyValueSnapshot> RenamedKey;
 			bool PreserveOmitted = false;
 			bool Changed = false;
 		};
 		FPendingWrite* Pending = nullptr;
+		auto FollowRename(const FPropertyValueSnapshot& Key) -> void;
 		auto WriteSelection(EPropertyValueSetFlags::Type Flags,
 			const std::function<std::expected<bool, std::string>(IPropertyHandle&)>& Prepare) -> std::expected<bool, std::string>;
 		auto ApplyNormalized(const FPropertyEditTarget& Target, const FPropertyValueSnapshotPayload& Normalized,

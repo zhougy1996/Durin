@@ -456,6 +456,13 @@ argument boundary rather than compared as arbitrary strings by the loop. These
 components do not change
 `FEngineLoop::Exit()` ownership of explicit process shutdown ordering.
 
+During rendering, [Launch](../../../Engine/Source/Runtime/Launch/Private/EngineFrame.cpp)
+runs immediate window callbacks before preparing retained surfaces. This lets
+viewport input and model refresh reach the same frame's retained snapshot.
+Both steps precede scene submission. Retained packets are submitted after
+the immediate backend renders. A host without an immediate backend still
+prepares and submits its retained surfaces.
+
 MonaCore owns the [retained widget tree](MonaWidgets.md), event, backend, and display-source
 contracts. Mona owns the concrete application, native windows, window renderer,
 and higher-level viewport widgets. Engine exposes MonaCore display-source

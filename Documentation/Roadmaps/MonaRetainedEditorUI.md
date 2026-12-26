@@ -2,7 +2,7 @@
 
 Summary: Migrate existing editor workflows to Mona one panel at a time, make the retained workspace the default and retire each superseded ImGui implementation.
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 
 Status: Active
 Completed:
@@ -11,9 +11,9 @@ Completed:
 
 The [virtualized widget lifecycle handoff](../Plans/Archive/2026-12/MonaVirtualizedWidgetLifecycle.md#stage-4-evidence) is complete. Keep bounded row reuse. Defer binding and layout changes. The split Release replay flags small-scene first-use scroll and range-selection p95, plus one steady scroll p95 miss.
 
-M0 World Outliner closed as an opt-in pilot on 2026-12-25. The owner accepted the physical retest and the available [Release window evidence](../Plans/Archive/2026-12/MonaEditorPanelAcceptance.md#stage-2-capture-paired-browse-workloads). M1 Details has reopened [Stage 2](../Plans/MonaDetailsMigration.md#stage-2-migrate-existing-property-workflows) for collection and custom drawer multi-selection. Keep ImGui as the docked default and fallback. M2 owns the final comparison in the integrated workspace before any default switch.
+M0 World Outliner closed as an opt-in pilot on 2026-12-25. The owner accepted the physical retest and the available [Release window evidence](../Plans/Archive/2026-12/MonaEditorPanelAcceptance.md#stage-2-capture-paired-browse-workloads). The owner accepted [M1 Details](../Plans/MonaDetailsMigration.md#stage-3-accept-the-details-pilot) as an opt-in pilot on 2026-12-26. M2 Editor Workspace is next. Keep ImGui as the docked default and fallback. M2 owns the final comparison in the integrated workspace before any default switch.
 
-The [first roadmap](Archive/2026-12/MonaRetainedUI.md) closed with adoption on hold. The [deferred acceptance checks](../Plans/Archive/2026-12/MonaPilotAcceptance.md#deferred-acceptance) still govern Details and the game HUD. Migration is the long-term editor goal. A hold keeps the affected surface opt-in and blocks dependent rollout until the owning plan records the fix and passing evidence.
+The [first roadmap](Archive/2026-12/MonaRetainedUI.md) closed with adoption on hold. The [deferred acceptance checks](../Plans/Archive/2026-12/MonaPilotAcceptance.md#deferred-acceptance) still govern default adoption for Details and the game HUD. Migration is the long-term editor goal. A hold keeps the affected surface opt-in and blocks dependent rollout until the owning plan records the fix and passing evidence.
 
 ## Outcome
 
@@ -47,8 +47,8 @@ Before switching defaults, M2 must validate the [comparison budgets](../Plans/Ar
 
 ### M1–M6 — Editor migration order
 
-- [ ] M1 — Details and Property Editor. The [Mona Details Migration plan](../Plans/MonaDetailsMigration.md) uses focused correctness tests during development and defers live camera checks to pilot acceptance. Make Actor and component targeting work with immediate Details closed. Reuse [property handles and retained bindings](../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/RetainedPropertyLayout.h) for scalar rows before expanding to existing references, collections, customizations and multi-selection. Exit with matching edits, cancellation, external refresh, undo/redo and verified fallback. M2 owns docking and default adoption.
-- [ ] M2 — Editor Workspace. After M1, integrate Outliner, Details and the scene viewport with menus, toolbars, tabs, docking and floating windows. Prove cross-window drag, focus, command routing, PIE, mixed DPI, layout restore and safe recovery from invalid layouts. Complete the [Outliner adoption checks](#p2-window-acceptance). Exit with docked Outliner, Details and viewport adopted as the default level workspace, tested rollback and a reachable path to every remaining legacy tool in separately owned windows.
+- [x] M1 — Details and Property Editor. The [Mona Details Migration plan](../Plans/MonaDetailsMigration.md) closed on 2026-12-26. Release Sandbox verified the menu, independent component selection, matching edits, cancellation, external refresh, undo/redo, PIE and ImGui fallback.
+- [ ] M2 — Editor Workspace. After M1, integrate Outliner, Details and the scene viewport with menus, toolbars, tabs, docking and floating windows. Prove cross-window drag, focus, command routing, PIE, mixed DPI, layout restore and safe recovery from invalid layouts. Compare Details in the integrated workspace and complete the [Outliner adoption checks](#p2-window-acceptance). Exit with docked Outliner, Details and viewport adopted as the default level workspace, tested rollback and a reachable path to every remaining legacy tool in separately owned windows.
 - [ ] M3 — Content Browser. After M2, establish a measured asset browsing baseline and reuse the tree and table controls for folder navigation, search, filtering, asset selection and management. Verify virtualized results, thumbnail lifetime, asynchronous refresh and drag to other panels under measured workloads. Exit with the browser and existing picker workflows adopted in the workspace.
 - [ ] M4 — Shared tools and asset editors. After M3, migrate console and utility panels, Texture Editor, Static Mesh Editor, settings and remaining simple tools in that order. Inventory MainFrame, LevelEditor, DurinEd and other editor contributors against actual menu and toolkit entry points. Exit when each in-scope tool opens, performs its existing workflow and reopens on Mona by default.
 - [ ] M5 — Material Editor and complex tools. After M4, build graph controls against existing material editing needs. Verify node and connection editing, navigation, selection, history, previews, property changes and save/reopen. Exit when complex workflows are adopted and every production editor entry point has a retained destination.

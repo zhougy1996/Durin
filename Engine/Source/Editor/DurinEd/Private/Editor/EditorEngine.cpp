@@ -726,6 +726,19 @@ namespace Durin
 	auto DEditorEngine::PreExit() -> void
 	{
 		requiref(!EditorSubsystems.IsPopulating(), "PreExit cannot run from subsystem lifecycle callbacks.");
+		// Process exit can bypass the shell close prompt. Let the recording owner restore
+		// its preview before shutdown blocks writes and cancels the remaining history.
+		if (CanTransact() && Trans->IsActive())
+		{
+			if (auto* Editors = GetEditorSubsystem<DAssetEditorSubsystem>())
+			{
+				for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(Editors))
+				{
+					if (!Trans->IsActive() || !CanTransact()) break;
+					if (!Toolkit->IsClosed()) Toolkit->RequestDeactivate();
+				}
+			}
+		}
 		Super::PreExit();
 		if (bShutdownComplete && GEditor == this) GEditor = nullptr;
 	}

@@ -64,10 +64,11 @@ namespace Durin
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.UIFrameBuild");
 				Mona::NewFrame();
-				if (Mona::FMonaApplication::IsInitialized()) Mona::FMonaApplication::Get().PrepareSurfaces();
-				// UI construction determines viewport sizes and visibility before scene submission.
+				// Immediate windows process viewport input and refresh retained models.
+				// Snapshot those edits in the same frame, still before scene submission.
 				if (Mona::GetActiveUIBackend() != nullptr)
 					Mona::FMonaApplication::Get().DrawWindows();
+				if (Mona::FMonaApplication::IsInitialized()) Mona::FMonaApplication::Get().PrepareSurfaces();
 			}
 			const double SceneSubmissionStarted = FTime::Seconds();
 			{

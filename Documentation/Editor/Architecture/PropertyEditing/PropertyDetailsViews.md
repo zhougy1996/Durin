@@ -103,6 +103,15 @@ selection and form generation across handoff. A refresh callback updates
 passive values in place and returns false to request new controls. Recheck
 domain identities such as slot indices before writing.
 
+Use `MultiObjectContent` to register a separate factory for a selection.
+Give it a stable operation identifier and the actual target of the row.
+A counterpart must appear exactly once per visible layout in the same group
+and owner role. Targets must be distinct, live and of the same class.
+The primary factory receives their weak references in `Context.Objects`.
+Every target's enable predicate participates in command admission, including
+after handoff. Bind a shared handle for a batch edit. Use `ObjectText` for
+a per-object diagnostic. Single-object factories never run for a selection.
+
 ## Layout Cache And Search
 
 Stable hosts opt in with `FDetailPanelOptions::bCacheLayout`. The retained host checks
@@ -147,7 +156,9 @@ Remove operate on that index. Search retains matching element fields and
 their enclosing groups. Structural changes rebuild the rows on refresh.
 Both views submit array and map mutations through shared collection handles.
 
-Mona shows the map count and Add action even for an empty map. Each entry
+Mona shows the map count and Add action even for an empty map.
+For a selection, **Common keys** counts the intersection. A key used by
+even one target blocks insertion or a conflicting rename. Each entry
 has a Remove action and separate typed key and value rows for supported
 fields. A numeric key gesture defers row refresh until settlement. ImGui
 drafts the key and value together until insertion is confirmed. Its key

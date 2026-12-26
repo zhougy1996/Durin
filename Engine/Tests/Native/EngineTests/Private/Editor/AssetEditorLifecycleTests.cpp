@@ -23,6 +23,8 @@
 #include "AssetDefinition/AssetDefinitionRegistry.h"
 #include "Toolkits/AssetEditorSession.h"
 #include "Transactions/Transactor.h"
+#include "Components/CameraComponent.h"
+#include "PropertyEditor/PropertyEditSession.h"
 #include "Yaml/Yaml.h"
 #include <gtest/gtest.h>
 
@@ -342,6 +344,35 @@ namespace
 		EXPECT_EQ(Toolkit->GetToolkitMode(), EToolkitMode::WorldCentric);
 		EXPECT_EQ(Events, (std::vector<std::string>{"close", "finished", "detach", "destroy"}));
 		Toolkit->Closing = {};
+	}
+
+	TEST_F(FAssetEditorLifecycleTests, PreExitLetsToolkitRestoreLivePropertyPreviewBeforeRetiringHistory)
+	{
+		auto* Editor = Open({Asset("PreviewAtExit")});
+		ASSERT_TRUE(Editor);
+		auto Toolkit = std::dynamic_pointer_cast<FLifecycleTestToolkit>(Editor->GetToolkit());
+		ASSERT_TRUE(Toolkit);
+		TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+		const auto Original = Camera->GetRelativeLocation();
+		auto Handle = PropertyEditor::MakePropertyHandle(*Camera.Get(), "RelativeLocation");
+		ASSERT_TRUE(Handle);
+		PropertyEditor::FPropertyEditSession Session;
+		ASSERT_TRUE(Session.Begin(Handle, true, true));
+		ASSERT_TRUE(Session.Update(Original + FVector3(1, 0, 0)));
+		ASSERT_TRUE(Host->GetTransactor()->IsActive());
+		Toolkit->Deactivate = [&] {
+			if (Session.IsActive())
+			{
+				EXPECT_FALSE(Host->IsShutdownRequested());
+				EXPECT_TRUE(Session.Cancel());
+			}
+			return true;
+		};
+		Host->PreExit();
+		EXPECT_TRUE(Toolkit->IsClosed());
+		EXPECT_FALSE(Session.IsActive());
+		EXPECT_EQ(Camera->GetRelativeLocation(), Original);
+		EXPECT_FALSE(Host->GetTransactor()->IsActive());
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, PreExitClosesRetainedToolkitBeforeReleasingEditorOwnership)

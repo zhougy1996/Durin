@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DurinEdAPI.h"
+#include "DObject/WeakObjectPtr.h"
 #include "PropertyEditor/ReferenceActions.h"
 
 namespace Durin
@@ -17,6 +18,8 @@ namespace Durin
 		std::function<bool()> PrepareWrite;
 		std::function<void(std::string)> ReportError;
 		PropertyEditor::FReferenceActions ReferenceActions;
+		// Actual customization targets, which can be external components of selected Actors.
+		std::vector<TWeakObjectPtr<DObject>> Objects;
 	};
 
 	struct FDetailWidgetContent
@@ -26,6 +29,8 @@ namespace Durin
 		std::function<bool()> Refresh;
 
 		DURINED_API static auto Text(std::function<std::string()> Read) -> FDetailWidgetContent;
+		DURINED_API static auto ObjectText(const FDetailWidgetContext& Context,
+			std::function<std::string(DObject&)> Read) -> FDetailWidgetContent;
 		DURINED_API static auto Button(const FDetailWidgetContext& Context, std::string Label,
 			std::function<void()> Execute) -> FDetailWidgetContent;
 	};
@@ -46,13 +51,34 @@ namespace Durin
 			Enabled = std::move(Predicate);
 			return *this;
 		}
+		// Only explicitly paired rows participate. The multi-object factory owns operation policy.
+		auto MultiObjectContent(std::string_view Id, DObject& Target, FFactory Factory) -> FDetailWidgetRow&
+		{
+			MultiId = Id;
+			Objects = {&Target};
+			MultiBuild = std::move(Factory);
+			return *this;
+		}
+		auto ObjectText(std::string_view Id, DObject& Target, std::string_view Name,
+			std::function<std::string(DObject&)> Read) -> FDetailWidgetRow&
+		{
+			FFactory Factory = [Read = std::move(Read)](const FDetailWidgetContext& Context) {
+				return FDetailWidgetContent::ObjectText(Context, Read);
+			};
+			ValueContent(Name, Factory);
+			return MultiObjectContent(Id, Target, std::move(Factory));
+		}
+		auto GetMultiObjectId() const -> std::string_view { return MultiId; }
+		static auto Combine(std::span<const FDetailWidgetRow* const> Rows) -> FDetailWidgetRow;
 		auto CanEdit() const -> bool { return !Enabled || Enabled(); }
 		auto HasContent() const -> bool { return bool(Build); }
 		DURINED_API auto Create(const FDetailWidgetContext& Context) const -> FDetailWidgetContent;
 
 	private:
 		std::string Label;
-		FFactory Build;
+		FFactory Build, MultiBuild;
+		std::string MultiId;
+		std::vector<TWeakObjectPtr<DObject>> Objects;
 		std::function<bool()> Enabled;
 	};
 }

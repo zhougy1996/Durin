@@ -246,7 +246,8 @@ namespace Durin::PropertyEditor
 					if (!Size) return;
 					Path.push_back({(IsMap ? "Map:" : "Array:") + Field->NamePrivate.ToString(), std::string(Name),
 						Field->GetMetaData("DefaultCollapsed") == "true"});
-					Append("Elements", std::make_shared<FCollectionPropertyEdit>(Handle, Collection, *Size));
+					Append(IsMap && Handle->GetNumPerObjectValues() > 1 ? "Common keys" : "Elements",
+						std::make_shared<FCollectionPropertyEdit>(Handle, Collection, *Size));
 					const uint64 CommonCount = Size->IsMixed() ? 0 : Size->Minimum;
 					for (uint64 Index = 0; Index < CommonCount; ++Index)
 					{
@@ -278,49 +279,76 @@ namespace Durin::PropertyEditor
 
 	auto BuildVisibleDetailRows(const FDetailLayoutBuilder& Layout) -> std::vector<FRetainedDetailRow>
 	{
-		std::vector<FRetainedDetailRow> Rows;
-		std::vector<FRetainedPropertyRow> Properties;
-		auto Flush = [&] {
-			for (auto& Row : Properties) Rows.emplace_back(std::move(Row));
-			Properties.clear();
-		};
-		Layout.VisitVisibleRows([&](const FDetailLayoutBuilder::FVisibleProperty& Field) {
-			AppendPropertyRows(Properties, Field.Owner, Field.Property, Field.Options.Label, Field.Groups, Field.ChildFilter, Field.ArrayIndex);
-		}, [&](DObject& Owner, const FDetailWidgetRow& Content, std::span<const FDetailGroup> Groups) {
-			Flush();
-			Rows.emplace_back(FRetainedCustomRow{&Owner, {Groups.begin(), Groups.end()}, Content});
-		});
-		Flush();
-		return Rows;
+		const FDetailLayoutBuilder* Layouts[]{&Layout};
+		return BuildCommonDetailRows(Layouts);
 	}
 
 	auto BuildCommonDetailRows(std::span<const FDetailLayoutBuilder* const> Layouts) -> std::vector<FRetainedDetailRow>
 	{
 		if (Layouts.empty() || std::ranges::find(Layouts, nullptr) != Layouts.end()) return {};
-		if (Layouts.size() == 1) return BuildVisibleDetailRows(*Layouts.front());
+		const bool Multiple = Layouts.size() > 1;
 		using FField = FDetailLayoutBuilder::FVisibleProperty;
-		using FKey = std::tuple<const FProperty*, uint32, bool, std::vector<std::string>>;
-		auto Key = [](const FDetailLayoutBuilder& Layout, const FField& Field) {
+		using FKey = std::tuple<const FProperty*, uint32, std::string_view, bool, std::vector<std::string>>;
+		auto Key = [](const FDetailLayoutBuilder& Layout, DObject& Owner, std::span<const FDetailGroup> Groups,
+			const FProperty* Property, uint32 Index, std::string_view Id) {
 			std::vector<std::string> Path;
-			for (const auto& Group : Field.Groups) Path.push_back(Group.Id);
-			return FKey{&Field.Property, Field.ArrayIndex, Layout.GetObject() == &Field.Owner, std::move(Path)};
+			for (const auto& Group : Groups) Path.push_back(Group.Id);
+			return FKey{Property, Index, Id, Layout.GetObject() == &Owner, std::move(Path)};
 		};
-		// Ambiguous external placements cannot identify a counterpart safely.
-		std::map<FKey, std::vector<DObject*>> Matches;
-		for (size_t I = 0; I < Layouts.size(); ++I)
-			Layouts[I]->VisitVisibleRows([&](const FField& Field) {
-				auto& Owners = Matches[Key(*Layouts[I], Field)];
-				if (Owners.size() == I) Owners.push_back(&Field.Owner);
-				else if (Owners.size() > I) Owners[I] = nullptr;
+		auto FieldKey = [&](const FDetailLayoutBuilder& Layout, const FField& Field) {
+			return Key(Layout, Field.Owner, Field.Groups, &Field.Property, Field.ArrayIndex, {});
+		};
+
+		// Each placement must have exactly one counterpart in every layout.
+		std::map<FKey, std::vector<DObject*>> Properties;
+		std::map<FKey, std::vector<const FDetailWidgetRow*>> Drawers;
+		for (size_t I = 0; Multiple && I < Layouts.size(); ++I)
+		{
+			const auto& Layout = *Layouts[I];
+			auto Record = [I](auto& Matches, auto* Value) {
+				if (Matches.size() == I) Matches.push_back(Value);
+				else if (Matches.size() > I) Matches[I] = nullptr;
+			};
+			Layout.VisitVisibleRows([&](const FField& Field) {
+				Record(Properties[FieldKey(Layout, Field)], &Field.Owner);
+			}, [&](DObject& Owner, const FDetailWidgetRow& Row, std::span<const FDetailGroup> Groups) {
+				if (auto Id = Row.GetMultiObjectId(); !Id.empty())
+					Record(Drawers[Key(Layout, Owner, Groups, nullptr, 0, Id)], &Row);
 			});
-		std::vector<FRetainedPropertyRow> Properties;
-		Layouts.front()->VisitVisibleRows([&](const FField& Field) {
-			const auto& Owners = Matches.at(Key(*Layouts.front(), Field));
-			if (Owners.size() != Layouts.size() || std::ranges::find(Owners, nullptr) != Owners.end()) return;
-			AppendPropertyRows(Properties, Field.Owner, Field.Property, Field.Options.Label, Field.Groups,
+		}
+
+		std::vector<FRetainedDetailRow> Rows;
+		std::vector<FRetainedPropertyRow> Pending;
+		auto Flush = [&] {
+			for (auto& Row : Pending) Rows.emplace_back(std::move(Row));
+			Pending.clear();
+		};
+		const auto& First = *Layouts.front();
+		First.VisitVisibleRows([&](const FField& Field) {
+			std::span<DObject* const> Owners;
+			if (Multiple)
+			{
+				Owners = Properties.at(FieldKey(First, Field));
+				if (Owners.size() != Layouts.size() || std::ranges::find(Owners, nullptr) != Owners.end()) return;
+			}
+			AppendPropertyRows(Pending, Field.Owner, Field.Property, Field.Options.Label, Field.Groups,
 				Field.ChildFilter, Field.ArrayIndex, Owners);
+		}, [&](DObject& Owner, const FDetailWidgetRow& Row, std::span<const FDetailGroup> Groups) {
+			auto Content = Row;
+			if (Multiple)
+			{
+				const auto Id = Row.GetMultiObjectId();
+				if (Id.empty()) return;
+				const auto& Matches = Drawers.at(Key(First, Owner, Groups, nullptr, 0, Id));
+				if (Matches.size() != Layouts.size()) return;
+				Content = FDetailWidgetRow::Combine(Matches);
+				if (!Content.HasContent()) return;
+			}
+			Flush();
+			Rows.emplace_back(FRetainedCustomRow{&Owner, {Groups.begin(), Groups.end()}, std::move(Content)});
 		});
-		return {std::make_move_iterator(Properties.begin()), std::make_move_iterator(Properties.end())};
+		Flush();
+		return Rows;
 	}
 
 	auto BuildVisiblePropertyRows(const FDetailLayoutBuilder& Layout) -> std::vector<FRetainedPropertyRow>

@@ -65,6 +65,12 @@ in StartupModule, independently of workspace instances. Module and workspace
 operations report business failures through their own startup results. Unexpected
 subsystem callback exceptions propagate after collection cleanup.
 
+Process exit can bypass the shell close prompt. When a transaction is still
+recording and writes are allowed, `DEditorEngine::PreExit()` first asks open
+toolkits belonging to this editor to deactivate until recording ends. This lets
+the owner restore an active property preview before the host cancels any
+remaining transaction and tears down the World.
+
 The host records retirement and stops tool and notification admission once. These
 early-stop hooks are private host integration; the public subsystem lifecycle
 remains `Initialize` and `Deinitialize`. Each frame stops after the admitted tool,

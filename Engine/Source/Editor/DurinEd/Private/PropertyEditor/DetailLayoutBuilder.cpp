@@ -46,6 +46,27 @@ namespace Durin
 		}};
 	}
 
+	auto FDetailWidgetContent::ObjectText(const FDetailWidgetContext& Context,
+		std::function<std::string(DObject&)> Read) -> FDetailWidgetContent
+	{
+		return Text([Objects = Context.Objects, Read = std::move(Read)] {
+			std::string Output;
+			for (const auto& Weak : Objects)
+			{
+				auto* Object = Weak.Get();
+				if (!Object) continue;
+				if (!Output.empty()) Output += '\n';
+				if (Objects.size() > 1)
+				{
+					if (auto* Outer = Object->GetOuter()) Output += Outer->GetName() + ".";
+					Output += Object->GetName() + "  ";
+				}
+				Output += Read(*Object);
+			}
+			return Output;
+		});
+	}
+
 	auto FDetailWidgetContent::Button(const FDetailWidgetContext& Context, std::string Label,
 		std::function<void()> Execute) -> FDetailWidgetContent
 	{
@@ -57,20 +78,52 @@ namespace Durin
 		return {Button};
 	}
 
+	auto FDetailWidgetRow::Combine(std::span<const FDetailWidgetRow* const> Rows) -> FDetailWidgetRow
+	{
+		if (Rows.empty()) return {};
+		FDetailWidgetRow Result;
+		std::vector<std::function<bool()>> Checks;
+		std::unordered_set<DObject*> Seen;
+		for (const auto* Row : Rows)
+		{
+			if (!Row || !Row->MultiBuild || Row->Objects.size() != 1) return {};
+			auto* Object = Row->Objects.front().Get();
+			if (!Object || !Seen.insert(Object).second) return {};
+			if (!Result.Objects.empty() && Object->GetClass() != Result.Objects.front().Get()->GetClass()) return {};
+			Result.Objects.emplace_back(Object);
+			if (Row->Enabled) Checks.push_back(Row->Enabled);
+		}
+		if (!Checks.empty())
+			Result.Enabled = [Checks = std::move(Checks)] {
+				return std::ranges::all_of(Checks, [](const auto& Check) { return Check(); });
+			};
+		Result.Label = Rows.front()->Label;
+		Result.Build = Rows.front()->MultiBuild;
+		return Result;
+	}
+
 	auto FDetailWidgetRow::Create(const FDetailWidgetContext& Context) const -> FDetailWidgetContent
 	{
 		if (!Build || !Context.IsCurrent || !Context.IsCurrent()) return {};
 		auto Scoped = Context;
+		if (!Objects.empty())
+		{
+			Scoped.Objects = Objects;
+			Scoped.IsCurrent = [Current = Context.IsCurrent, Targets = Objects] {
+				return Current() && std::ranges::all_of(Targets, [](const auto& Target) { return Target.IsValid(); });
+			};
+			if (!Scoped.IsCurrent()) return {};
+		}
 		Scoped.bReadOnly |= !CanEdit();
 		if (Enabled && !Context.bReadOnly)
-			Scoped.IsCurrent = [Current = Context.IsCurrent, Check = Enabled, Editable = !Scoped.bReadOnly] {
+			Scoped.IsCurrent = [Current = Scoped.IsCurrent, Check = Enabled, Editable = !Scoped.bReadOnly] {
 				return Current() && Check() == Editable;
 			};
 		Scoped.PrepareWrite = [Current = Scoped.IsCurrent, Prepare = Context.PrepareWrite, Locked = Scoped.bReadOnly] {
 			return !Locked && Prepare && Current() && Prepare() && Current();
 		};
 		auto Content = Build(Scoped);
-		if (Content.Refresh || Enabled)
+		if (Content.Refresh || Enabled || !Objects.empty())
 			Content.Refresh = [Current = Scoped.IsCurrent, Refresh = std::move(Content.Refresh)] {
 				return Current() && (!Refresh || Refresh());
 			};

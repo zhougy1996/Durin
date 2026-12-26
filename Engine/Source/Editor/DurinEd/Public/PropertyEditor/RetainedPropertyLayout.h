@@ -108,7 +108,7 @@ namespace Durin::PropertyEditor
 		auto IsEditable() const -> bool { return EditableCollection() != nullptr; }
 		auto Read() const -> std::optional<FCollectionSize>
 		{
-			if (Revision != Collection->GetRevision() || Collection->GetSize() != Size) return {};
+			if (Collection->GetSize() != Size || Revision != Collection->GetRevision()) return {};
 			return Size;
 		}
 		auto IsMap() const -> bool { return dynamic_cast<IPropertyHandleMap*>(Collection.get()) != nullptr; }

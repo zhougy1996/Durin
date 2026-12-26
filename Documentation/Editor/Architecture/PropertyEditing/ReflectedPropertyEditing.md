@@ -177,8 +177,8 @@ through the same batch and checks them before discarding the recording.
 `BuildCommonDetailRows` intersects the filtered, customized layouts in primary
 order by field, static index, owner role and group identifiers. Ambiguous
 placements are omitted. [Dynamic arrays](#container-edits) expose shared indices when lengths agree.
-Single-owner drawers, maps and
-whole-root snapshot assignment remain single-object operations.
+Maps expose their common keys. [Custom rows](PropertyDetailsViews.md#object-view-customization)
+require explicit opt-in. Whole-root snapshot assignment remains a single-object operation.
 
 ## Edit Session Lifecycle
 
@@ -381,7 +381,14 @@ lookup. A rehash cannot redirect an indexed action. Structural changes and
 history replay retire old rows. The writing key handle follows its own
 successful rename during a gesture. Reacquire the mapped value after a rename.
 
-`AddItem()` uses the default key or the first unused declared enum value.
+For a selection, the map count and indices describe keys present in every
+owner, in primary traversal order. Resolve each key against each owner's
+own storage. Each bound entry checks its owner's structural revision and
+size. A successful rename updates the writing handles only after the batch
+publishes. Notifications still describe the original key. Replaying history
+or changing a peer's structure invalidates the combined row.
+
+`AddItem()` uses the default key or the first declared enum value unused by every owner.
 The overload taking snapshots publishes an explicit key and value together.
 `DeleteItem(index)` and `DeleteEntry(key)` remove by captured key. Both
 views publish detached drafts through the same transaction and validation

@@ -680,6 +680,7 @@ namespace Durin::PropertyEditor
 
 	auto FPropertyHandleBase::ResolveTarget() const -> FPropertyEditTarget
 	{
+		if (!PerObject.empty()) return PerObject.front()->ResolveTarget();
 		if (PathTarget)
 		{
 			auto Target = *PathTarget;

@@ -434,6 +434,11 @@ namespace Durin::LevelEditor
 							Elements->Select(Spline, SplineElement(EEditorSubElementKind::Point, 0));
 					}
 				};
+				auto OutputText = [](DObject& Target) {
+					auto& Path = static_cast<ASplineMeshActor&>(Target);
+					return std::format("Path Output  {} generated segment(s) {}", Path.FindComponentsByClass<DSplineMeshComponent>().size(),
+						Path.GetConstructionError());
+				};
 				Builder.EditCategory("Diagnostics").AddCustomRow("Spline Path Generated Segments Diagnostics Edit",
 					[Actor = TWeakObjectPtr<ASplineMeshActor>(Actor), EditSpline](
 						FPropertyView&, const FPropertyViewContext& ViewContext) {
@@ -448,16 +453,15 @@ namespace Durin::LevelEditor
 						if (ImGui::Button("Edit Spline") && !ViewContext.bReadOnly) EditSpline();
 						MonaImGui::PropertyEdit::EndRow(ViewContext.bReadOnly);
 						return false;
-					}).WholeRowContent([Actor, EditSpline](const FDetailWidgetContext& Context) {
-						auto Output = FDetailWidgetContent::Text([Actor] {
-							return std::format("Path Output  {} generated segment(s) {}", Actor->FindComponentsByClass<DSplineMeshComponent>().size(),
-								Actor->GetConstructionError());
-						});
+					}).WholeRowContent([OutputText, EditSpline](const FDetailWidgetContext& Context) {
+						auto Output = FDetailWidgetContent::ObjectText(Context, OutputText);
 						auto Box = std::make_shared<MVerticalBox>();
 						Box->AddChild(Output.Widget);
 						Box->AddChild(FDetailWidgetContent::Button(Context, "Edit Spline", EditSpline).Widget);
 						Output.Widget = Box;
 						return Output;
+					}).MultiObjectContent("SplineMesh.Output", *Actor, [OutputText](const FDetailWidgetContext& Context) {
+						return FDetailWidgetContent::ObjectText(Context, OutputText);
 					});
 			}
 		};

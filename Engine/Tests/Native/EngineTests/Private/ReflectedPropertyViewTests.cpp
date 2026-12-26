@@ -804,6 +804,28 @@ TEST(FReflectedPropertyViewTests, RetainedReferencesPreserveAuthoredPathsAndWeak
 	EXPECT_FALSE(Weak->Read()->bCanClear);
 }
 
+TEST(FReflectedPropertyViewTests, MultiMapEnumAdditionSkipsKeysUsedOnlyBySecondaryOwners)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	FPropertyViewTestTransactorOwner History;
+	TStrongObjectPtr<DLayoutTestObject> A(NewObject<DLayoutTestObject>());
+	TStrongObjectPtr<DLayoutTestObject> B(NewObject<DLayoutTestObject>());
+	B->Choices[-7] = {};
+	DObject* Objects[]{A.Get(), B.Get()};
+	auto Map = MakePropertyHandle(Objects, "Choices")->AsMap();
+	ASSERT_TRUE(Map);
+	EXPECT_EQ(Map->GetNumElements(), 0u);
+	ASSERT_TRUE(Map->AddItem().value_or(false));
+	EXPECT_EQ(Map->GetNumElements(), 1u);
+	EXPECT_TRUE(A->Choices.contains((1ll << 54) + 1));
+	EXPECT_TRUE(B->Choices.contains((1ll << 54) + 1));
+	EXPECT_FALSE(Map->AddItem());
+	ASSERT_TRUE(History->Undo());
+	EXPECT_TRUE(A->Choices.empty());
+	EXPECT_EQ(B->Choices.size(), 1u);
+}
+
 TEST(FReflectedPropertyViewTests, EnumMapAddsUnusedDeclaredKeysAndRejectsExhaustion)
 {
 	using namespace Durin;

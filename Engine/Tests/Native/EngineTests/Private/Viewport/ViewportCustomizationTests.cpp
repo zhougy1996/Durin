@@ -479,6 +479,126 @@ TEST(FActorComponentDetailsTests, RegisteredSplineAndMaterialDrawersRejectStaleC
 	Details->Close();
 }
 
+TEST(FActorComponentDetailsTests, CommonDrawersRequireUniqueOptInAndValidateEveryOwner)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	using namespace Durin::PropertyEditor;
+	FLevelEditorContext Context;
+	Tests::FLevelEditorModeTestHost Host(Context);
+	auto* A = NewObject<ASplineMeshActor>(GetTransientPackage(), "FirstPath");
+	auto* B = NewObject<ASplineMeshActor>(GetTransientPackage(), "SecondPath");
+	FLevelDetailLayoutBuilder Left(Host), Right(Host);
+	const FDetailLayoutBuilder* Layouts[]{&Left, &Right};
+	auto Spline = CreateSplineMeshActorDetailsCustomization();
+	Left.ApplyCustomization(A, *Spline);
+	Right.ApplyCustomization(B, *Spline);
+	Left.SetSearchText("Generated");
+	Right.SetSearchText("Generated");
+	auto Rows = BuildCommonDetailRows(Layouts);
+	ASSERT_EQ(Rows.size(), 1u);
+	auto Output = std::get<FRetainedCustomRow>(Rows.front()).Content.Create({.IsCurrent = [] { return true; }});
+	auto Text = std::dynamic_pointer_cast<MLabel>(Output.Widget);
+	ASSERT_TRUE(Text); // The single-owner Edit Spline button is absent.
+	EXPECT_NE(Text->GetText().find("FirstPath"), std::string::npos);
+	EXPECT_NE(Text->GetText().find("SecondPath"), std::string::npos);
+	ASSERT_TRUE(Output.Refresh && Output.Refresh());
+
+	bool Enabled = true;
+	std::function<bool()> Write;
+	auto Add = [&](FDetailLayoutBuilder& Layout, DObject& Target, bool Primary) {
+		Layout.AddCustomRow("Batch").WholeRowContent([](const auto&) {
+			ADD_FAILURE();
+			return FDetailWidgetContent{};
+		}).MultiObjectContent("Test.Batch", Target, [&](const FDetailWidgetContext& Widget) {
+			EXPECT_EQ(Widget.Objects.size(), 2u);
+			Write = Widget.PrepareWrite;
+			return FDetailWidgetContent::Button(Widget, "Batch", [] {});
+		}).IsEnabled([&, Primary] { return Primary || Enabled; });
+	};
+	Left.SetSearchText("Batch");
+	Right.SetSearchText("Batch");
+	Add(Left, *A, true);
+	EXPECT_TRUE(BuildCommonDetailRows(Layouts).empty());
+	Add(Right, *B, false);
+	Rows = BuildCommonDetailRows(Layouts);
+	ASSERT_EQ(Rows.size(), 1u);
+	auto& Row = std::get<FRetainedCustomRow>(Rows.front()).Content;
+	auto Widget = Row.Create({.IsCurrent = [] { return true; }, .PrepareWrite = [&] { Enabled = false; return true; }});
+	ASSERT_TRUE(Widget.Widget && Write);
+	EXPECT_FALSE(Write());
+	EXPECT_FALSE(Widget.Refresh());
+	Widget = Row.Create({.IsCurrent = [] { return true; }, .PrepareWrite = [] { return true; }});
+	EXPECT_TRUE(std::dynamic_pointer_cast<MLabel>(Widget.Widget));
+	EXPECT_FALSE(Write());
+	Add(Right, *B, false);
+	EXPECT_TRUE(BuildCommonDetailRows(Layouts).empty());
+}
+
+TEST(FActorComponentDetailsTests, CommonMaterialDrawerClearsExternalComponentsInOneTransaction)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	using namespace Durin::PropertyEditor;
+	auto& Registry = FDetailCustomizationRegistry::Get();
+	FDetailCustomizationGuard ActorGuard{Registry.RegisterDetailCustomization(AActor::StaticClass(), CreateActorDetailsCustomization())};
+	FDetailCustomizationGuard MeshGuard{Registry.RegisterDetailCustomization(AStaticMeshActor::StaticClass(), CreateStaticMeshActorDetailsCustomization())};
+	ASSERT_TRUE(ActorGuard.Handle && MeshGuard.Handle);
+	Tests::FTestEditorTransactorOwner History;
+	auto* World = NewObject<DWorld>();
+	ASSERT_TRUE(World->InitWorld());
+	auto* A = World->SpawnActor<AStaticMeshActor>();
+	auto* B = World->SpawnActor<AStaticMeshActor>();
+	auto* Left = A->GetStaticMeshComponent();
+	auto* Right = B->GetStaticMeshComponent();
+	Left->SetStaticMesh(DStaticMesh::CreateDebugTriangle());
+	Right->SetStaticMesh(DStaticMesh::CreateDebugTriangle());
+	auto* First = NewObject<DMaterial>();
+	auto* Second = NewObject<DMaterial>();
+	ASSERT_TRUE(Left->SetMaterial(0, First));
+	ASSERT_TRUE(Right->SetMaterial(0, Second));
+	FLevelEditorContext Context;
+	Context.SynchronizeWorld(World);
+	auto& Selection = Context.GetMutableSelectionSet();
+	Selection.SetSelectedActors({A, B}, A);
+	Tests::FLevelEditorModeTestHost Host(Context);
+	FEditorHistoryCommands Commands({[&] { History->Undo(); }, [&] { return History->CanUndo(); }},
+		{[&] { History->Redo(); }, [&] { return History->CanRedo(); }});
+	bool Switch = false;
+	auto Details = std::make_shared<FMonaDetails>(Host, BuildVisibleDetailRows, [&] {
+		if (Switch) Selection.SelectActor(B);
+		return true;
+	}, Commands);
+	auto Window = std::make_shared<MWindow>();
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
+	ASSERT_TRUE(Root.SetContent(Window));
+	Details->Attach(Window, *History.Get());
+	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	auto FocusClear = [&] {
+		for (int Step = 0; Step < 100 && Key(EKey::Tab); ++Step)
+			if (Root.GetFocus() && Root.GetFocus()->GetName() == FName("Clear All Overrides")) return true;
+		return false;
+	};
+	Refresh();
+	ASSERT_TRUE(FocusClear());
+	ASSERT_TRUE(Key(EKey::Enter));
+	EXPECT_FALSE(Left->GetMaterialOverride(0));
+	EXPECT_FALSE(Right->GetMaterialOverride(0));
+	Refresh();
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Left->GetMaterialOverride(0), First);
+	EXPECT_EQ(Right->GetMaterialOverride(0), Second);
+	Refresh();
+	ASSERT_TRUE(FocusClear());
+	Switch = true;
+	Key(EKey::Enter);
+	EXPECT_EQ(Left->GetMaterialOverride(0), First);
+	EXPECT_EQ(Right->GetMaterialOverride(0), Second);
+	Details->Close();
+}
+
 TEST(FActorComponentDetailsTests, MultiSelectionArrayRowsFollowAllOwnersAndRetireOldActions)
 {
 	using namespace Durin;
