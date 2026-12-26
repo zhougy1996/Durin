@@ -67,7 +67,12 @@ mode on Apple M4, MacOS-arm64-Debug-DurinEditor, at `29b588c4b` with the
 headless test updates. RecordedTriangleDrawFillsColorTargetInBothExecutionModes
 verified all 8 × 8 pixels of the fifth attachment and the other four outputs
 with validation on and off (`Build/MetalHeadless-{on,off}.xml`).
-Scene recording and exclusive-host performance acceptance remain open.
+On 2026-12-26 the rebased Metal changes at `985af0911` with the cooked
+replay test adjustment passed all 16 scene recording cases on Apple M4
+in MacOS-arm64-Debug-DurinEditor. Metal and Vulkan ran inline and threaded
+with RHI validation on and off. The six selected targets passed 74 tests
+per mode (`Build/MetalRegression-on.xml`, `Build/MetalRegression-off.xml`).
+Exclusive-host performance acceptance remains open.
 
 ## Goal
 
@@ -651,9 +656,10 @@ After Stage 6, apply the [build](../Agents/BuildAndRun.md) and
   separately, threaded and inline Vulkan output, translucent continuation,
   capture scopes, indirect fallback, queue pressure and frame-depth fences.
 - [x] Verify Metal MRT creation, encoding and fifth-target readback in both modes.
-- [ ] Verify affected native scene recording paths on macOS. MetalSceneQualificationTests
-  failed on the inline pre-display HDR readback (0 of 49,152 bytes at 96 × 64,
-  `Build/MetalSceneBinding.xml`).
+- [x] Verify affected native scene recording paths on macOS. MetalSceneQualificationTests
+  passed after completing HDR readbacks before inspection and matching shadow
+  shaders by compiled identity. The replay includes culling, aliasing, temporal
+  history and first-draw pipeline reuse.
 - [x] Record tested revisions, selections, evidence locations and gaps here.
   Update [static rendering](../Runtime/Rendering/Scene/StaticMeshRendering.md),
   [resource lifecycle](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md)

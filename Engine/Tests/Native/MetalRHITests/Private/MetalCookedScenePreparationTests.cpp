@@ -169,8 +169,14 @@ namespace Durin
 				FByteBuffer PreparedPixels, DemandPixels;
 				GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, PreparedPixels);
 				Commands.PollTextureReadbacks(); Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				Commands.GetExecutor().SubmitBeginFrame();
+				// Leave one frame idle so both shared runtime generations rotate
+				// before the next draw requests the resident Metal pipelines.
 				++GRenderFrameCounterRenderThread;
+				Commands.GetExecutor().SubmitBeginFrame();
+				Commands.GetExecutor().SubmitEndFrame();
+				++GRenderFrameCounterRenderThread;
+				Commands.GetExecutor().SubmitBeginFrame();
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				Renderer.BeginFrame_RenderThread(Commands);
 				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene.get(), View), Output).Result, ERenderViewResult::Success);
 				Commands.GetExecutor().SubmitEndFrame();

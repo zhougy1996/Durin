@@ -2,7 +2,7 @@
 
 Summary: Cook Metal shader libraries and prepare retained Shader and PSO resources during loading through the same identities and creation paths used by rendering.
 
-Last reviewed: 2026-10-18
+Last reviewed: 2026-12-26
 
 Status: Active
 Completed:
@@ -174,8 +174,15 @@ quiet-lane performance/retention qualification remain outstanding.
   receipt: `Build/.agent-state/logs/20261018-205952-870716-23603-ctest.log`.
 - `MetalSceneQualificationTests` independently exercises normal authored scene
   routes with preparation before covered frames; the first inline Metal case
-  passed zero additional native creation checks. The final replay selection is
-  still being validated.
+  passed zero additional native creation checks.
+- On 2026-12-26, Apple M4 MacOS-arm64-Debug-DurinEditor at `985af0911`
+  with the idle-frame replay adjustment passed all 16 authored scene cases
+  and the threaded cooked scene test with validation on and off. The cooked
+  fixture compiles ES3_1 material libraries for Metal, unloads ShaderBuild,
+  warms the scene by rendering, and verifies pixel equality after an idle
+  frame rotates both shared cache generations. Graphics and compute native
+  cache hits increase without further pipeline creation. MetalShaderCookIntegrationTests
+  also passed. See `Build/MetalRegression-on.xml` and `Build/MetalRegression-off.xml`.
 - Explicit `NativeProducerIdentity` and `bNativeCacheOnly` request options now
   permit native cache replay without SDK discovery/local native execution. The
   producer qualification passed warm replay, explicit-provenance miss, forced
