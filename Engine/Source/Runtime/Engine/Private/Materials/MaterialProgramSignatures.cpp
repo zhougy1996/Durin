@@ -1,4 +1,5 @@
 #include "Materials/MaterialIR.h"
+#include "MaterialIRValidation.h"
 #include "Hash/CanonicalHash.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionPins.h"
@@ -344,21 +345,11 @@ namespace Durin
 		}
 	}
 
-	auto ResolveMaterialProgramNodeSemantics(const MIR::FInstruction& Instruction,
+	static auto ResolveStages(const MIR::FInstruction& Instruction,
 		EMaterialProgramValueType ResultType,
 		std::span<const FMaterialValueSemantics> Inputs)
 		-> std::optional<FMaterialValueSemantics>
 	{
-		const auto Signature = GetMaterialProgramNodeSignature(Instruction, ResultType);
-		if (!Signature || Inputs.size() != Signature->InputCount) return std::nullopt;
-		for (size_t Index = 0; Index < Inputs.size(); ++Index)
-			if (!IsValidMaterialValueSemantics(Inputs[Index])
-				|| (!std::ranges::contains(Signature->Inputs[Index], Inputs[Index].Type)
-					&& !(MaterialNumericInputAllowsScalarBroadcast(Instruction, static_cast<uint32>(Index))
-						&& Inputs[Index].Type == EMaterialProgramValueType::Float
-						)))
-				return std::nullopt;
-
 		using Stage = EMaterialEvaluationStage;
 		const FMaterialValueSemantics Result{ResultType};
 		if (const auto* Call = std::get_if<MIR::FShaderFunctionCall>(&Instruction))
@@ -400,5 +391,69 @@ namespace Durin
 			|| (IsMaterialSamplingNode(Instruction) && MIR::GetTextureReadMode(Instruction) != EMaterialTextureReadMode::Level))
 			return WithStages(Result, Inputs, Stage::Pixel);
 		return WithStages(Result, Inputs);
+	}
+
+	auto ResolveMaterialProgramNodeSemantics(const MIR::FInstruction& Instruction,
+		EMaterialProgramValueType ResultType,
+		std::span<const FMaterialValueSemantics> Inputs)
+		-> std::optional<FMaterialValueSemantics>
+	{
+		const auto Signature = GetMaterialProgramNodeSignature(Instruction, ResultType);
+		if (!Signature || Inputs.size() != Signature->InputCount) return std::nullopt;
+		for (size_t Index = 0; Index < Inputs.size(); ++Index)
+			if (!IsValidMaterialValueSemantics(Inputs[Index])
+				|| !std::ranges::contains(Signature->Inputs[Index], Inputs[Index].Type))
+				return std::nullopt;
+		return ResolveStages(Instruction, ResultType, Inputs);
+	}
+
+	auto MaterialBuildPrivate::GetInstructionSignature(const MIR::FNode& Node) -> std::optional<FMaterialProgramNodeSignature>
+	{
+		auto Signature = GetMaterialProgramNodeSignature(Node.Instruction, Node.ResultType);
+		if (!Signature || Signature->InputCount != Node.Inputs.size()) return std::nullopt;
+		return Signature;
+	}
+
+	auto MaterialBuildPrivate::ValidateInstruction(const MIR::FNode& Node, const FMaterialProgramNodeSignature& Signature,
+		std::span<const MIR::FNode> Nodes, std::span<const uint32> PreviousDepths, uint32& Depth)
+		-> std::expected<EMaterialEvaluationStage, std::string>
+	{
+		std::array<FMaterialValueSemantics, MaterialProgramMaxNodeInputCount> Inputs;
+		Depth = 1;
+		for (uint32 Slot = 0; Slot < Node.Inputs.size(); ++Slot)
+		{
+			const auto Index = Node.Inputs[Slot];
+			if (Index >= PreviousDepths.size()) return std::unexpected("Material IR inputs must refer to an earlier expression.");
+			const auto& Input = Nodes[Index];
+			if (!std::ranges::contains(Signature.Inputs[Slot], Input.ResultType))
+				return std::unexpected("Expression input has an incompatible type.");
+			Depth = std::max(Depth, PreviousDepths[Index] + 1);
+			Inputs[Slot] = Input.GetSemantics();
+		}
+		if (Depth > MaterialProgramMaxDepth) return std::unexpected("Expression Build exceeds the IR depth bound.");
+		if (const auto* Constant = std::get_if<MIR::FConstant>(&Node.Instruction))
+		{
+			const auto& V = Constant->Literal;
+			const std::array Values{V.X, V.Y, V.Z, V.W};
+			for (uint32 Lane = 0; Lane <= static_cast<uint32>(Node.ResultType); ++Lane)
+				if (!std::isfinite(Values[Lane])) return std::unexpected("Expression constant must be finite.");
+		}
+		else if (MIR::Matches(Node.Instruction, MIR::ETexture::TextureSampleCube))
+		{
+			if (const auto* Direction = std::get_if<MIR::FConstant>(&Nodes[Node.Inputs[1]].Instruction);
+				Direction && Direction->Literal.X == 0 && Direction->Literal.Y == 0 && Direction->Literal.Z == 0)
+				return std::unexpected("TextureCube direction must be nonzero.");
+		}
+		else if (const auto* Mask = std::get_if<MIR::FSwizzle>(&Node.Instruction))
+		{
+			if (Mask->Length != static_cast<uint32>(Node.ResultType) + 1)
+				return std::unexpected("Swizzle selection does not match its result width.");
+			for (uint8 Lane = 0; Lane < Mask->Length; ++Lane)
+				if (Mask->Components[Lane] > static_cast<uint32>(Nodes[Node.Inputs[0]].ResultType))
+					return std::unexpected("Swizzle selection exceeds the source width.");
+		}
+		const auto Semantics = ResolveStages(Node.Instruction, Node.ResultType, std::span(Inputs).first(Node.Inputs.size()));
+		if (!Semantics) return std::unexpected("Expression input has an incompatible value type or evaluation stage.");
+		return Semantics->Stages;
 	}
 }

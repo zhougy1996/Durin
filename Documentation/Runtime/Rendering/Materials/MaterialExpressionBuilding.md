@@ -53,7 +53,7 @@ use it to resolve terminals. Expansion checks each saved output type against
 the resolved terminal's port and registers its value at the caller's binding
 index. The terminal uses its own port for casts and stage constraints.
 The virtual interface has no default arguments or output-selection
-state. An emitter belongs to one Build invocation and must not escape it.
+state. Expressions may use the emitter only during their Build call.
 
 Native expressions can pass an immutable `MIR::FShaderFunctionCall` to
 `FEmitter::CallShaderFunction`. Define a pure Slang body in the owning module
@@ -284,8 +284,7 @@ threshold (2.980233e-8) produce zero. Fmod requires both connections. Step evalu
 The graph editor stores uniform literals on these inputs as a scalar and connects a vector
 constant node for distinct components. Inlining a vector requires equal components
 and preserves the result width.
-`GetMaterialNumericInputFallback`
-owns numeric node fallbacks. Material and Make read standard property defaults
+Each expression supplies its own fallback values. Material and Make read standard property defaults
 from `FMaterialAttributeDefinitionMap`. An open individual Normal root always
 uses the tangent-space default (0, 0, 1). Make emits the same Float3 for its disconnected Normal input.
 Set starts from the incoming aggregate, or from the same defaults as Make when
@@ -308,15 +307,18 @@ See [material package versions](../../ObjectSystem/Versioning.md#material-packag
 
 `MIR::FGraphBuilder` exposes only build-session lifecycle and local
 validation. Its private implementation owns graph admission, bounded depth-first
-traversal, function resolution, diagnostics, and IR construction. The emitter
-exposes input resolution and emission operations to expression implementations,
-without exposing result publication or mutable traversal state.
+traversal, function expansion, diagnostics and publication of detached results.
+`FEmitter` implements value operations, including input conversions, parameter
+reads, switches, attributes and constant folding. It emits typed instructions
+into the build's shared IR. Expressions use `Resolve`, `FunctionCall` and `Fail`
+to request graph traversal, subgraph expansion and diagnostics from the builder.
 
 An expression builds once per graph invocation. Output lookup happens after the
 node completes; partially registered outputs cannot satisfy a recursive request.
 Active-expression tracking rejects cycles across different outputs of one node.
-Each recursive Build receives its own emitter, preserving the output owner while
-resolving upstream dependencies.
+Each graph builder reuses one emitter. Output registration, diagnostics and IR
+source records read the builder's current expression ID. Recursive builds restore
+the caller's ID before it registers further outputs.
 
 Input terminals read their own port declarations. Caller values are checked for
 stage compatibility when bound. A default referencing another input resolves
@@ -343,6 +345,16 @@ before a graph edit or asynchronous dispatch.
 
 ## Validation and publication
 
+Expression builders convert their operands before calling `FEmitter::Emit`.
+Emission checks the supplied operand types without inserting casts. Scalar
+expansion uses the same Splat2, Splat3 or Splat4 instruction as an explicit
+splat. Both forms produce identical MIR and fingerprints. Emission and
+detached validation share operand order and type checks,
+depth accounting, literal and swizzle checks, and stage inference. The emitter
+records the inferred stages and folds eligible constant operators. Detached
+validation requires explicit casts and checks the recorded stages against the
+inferred stages, including on unreachable instructions.
+
 Validation and canonical encoding share the format's structural and byte-size
 checks. Validation measures the encoded size without writing a buffer.
 Encoding allocates its output only after these checks succeed.
@@ -356,7 +368,7 @@ DecodeNormalRG remain legal internal operations with no authoring class.
 
 During normalization, reachable numeric literals, numeric material parameter
 references, arithmetic operators, pure native shader calls, vector constructors and swizzles share a MIR
-index when their canonical payload, result semantics, broadcast mask and ordered
+index when their canonical payload, result semantics and ordered
 operand indices match. Numeric parameter names use the binding layout's
 case-insensitive key. Commutative operands use the existing canonical order.
 Texture samples and explicit interpolators retain their individual indices, so

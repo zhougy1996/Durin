@@ -174,7 +174,6 @@ namespace Durin
 			AppendLittleEndian(Bytes, MaterialBuildPrivate::EncodeInstruction(Node.Instruction));
 			AppendLittleEndian(Bytes, Node.ResultType);
 			AppendLittleEndian(Bytes, Node.LegalStages);
-			AppendLittleEndian(Bytes, Node.ScalarBroadcastMask);
 			AppendLittleEndian(Bytes, static_cast<uint32>(Inputs.size()));
 			AppendIRInputs(Bytes, Inputs);
 			AppendLiteral(Bytes, Node.GetLiteral());
@@ -568,12 +567,7 @@ namespace Durin
 			auto& Node = Nodes[Index];
 			if (IsCommutative(Node.GetInstruction()) && Node.Inputs.size() == 2
 				&& Compare(Node.Inputs[1], Node.Inputs[0]) < 0)
-			{
 				std::swap(Node.Inputs[0], Node.Inputs[1]);
-				// Operand metadata must follow the canonical operand permutation.
-				const auto Mask = Node.ScalarBroadcastMask;
-				Node.ScalarBroadcastMask = ((Mask & 1u) << 1) | ((Mask & 2u) >> 1);
-			}
 			auto& Header = KeyHeaders[Index];
 			// Child indices follow the header once their values have been canonicalized.
 			FCanonicalIRSize HeaderSize;
@@ -610,8 +604,6 @@ namespace Durin
 				|| std::holds_alternative<MIR::FOperator>(Node.Instruction)
 				|| std::holds_alternative<MIR::EComposite>(Node.Instruction))
 			{
-				// The header includes canonical immediates, result semantics and the
-				// permuted broadcast mask. Operands now refer to canonical values.
 				auto Key = std::move(KeyHeaders[Index]);
 				AppendIRInputs(Key, Node.Inputs);
 				const auto [Existing, Inserted] = PureValues.emplace(std::move(Key), NewIndex);

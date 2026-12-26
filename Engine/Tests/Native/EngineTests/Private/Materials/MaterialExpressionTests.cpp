@@ -182,12 +182,46 @@ TEST(FMaterialExpressionSemanticTests, SourcesAndConstantsCarryExplicitDetachedS
 		(FMaterialValueSemantics{EMaterialProgramValueType::Float3, EMaterialEvaluationStage::Both}));
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[2]].GetSemantics(),
 		Built.IR.Nodes[Built.Roots[0]].GetSemantics());
-	EXPECT_EQ(Built.IR.Nodes[Built.Roots[2]].ScalarBroadcastMask, 2);
+
+	auto* Splat = NewObject<DMaterialExpressionSplat3>();
+	Splat->Id = FGuid::NewGuid();
+	Splat->Input.Connection = {Scale.Get()};
+	Product->B = {Splat};
+	const auto Explicit = MIR::BuildGraph(std::array<DMaterialExpression*, 5>{
+		Position.Get(), Constant.Get(), Scale.Get(), Splat, Product.Get()}, Roots);
+	ASSERT_TRUE(Explicit);
+	EXPECT_EQ(Explicit.IR, Built.IR);
+
 	Product->B = {};
 	Product->ConstB = Scale->Value;
 	const auto Inline = MIR::BuildGraph(Expressions, Roots);
 	ASSERT_TRUE(Inline);
 	EXPECT_EQ(Inline.IR, Built.IR);
+}
+
+TEST(FMaterialExpressionSemanticTests, ScalarPinsSelectTheFirstLaneButNormalInputsRequireFloat3)
+{
+	using namespace Durin;
+	auto* Vector = NewObject<DMaterialExpressionVector4Constant>();
+	auto* Splat = NewObject<DMaterialExpressionSplat3>();
+	auto* Blend = NewObject<DMaterialExpressionBlendNormalsRNM>();
+	const std::array<DMaterialExpression*, 3> Expressions{Vector, Splat, Blend};
+	for (auto* Node : Expressions) Node->Id = FGuid::NewGuid();
+	Splat->Input.Connection = {Vector};
+	Blend->Base.Connection = {Splat};
+	const std::array Roots{FMaterialExpressionInput{Blend}};
+	const auto Built = MIR::BuildGraph(Expressions, Roots);
+	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
+	const auto& Expanded = Built.IR.Nodes[Built.IR.Nodes[Built.Roots.front()].Inputs[0]];
+	ASSERT_TRUE(MIR::Matches(Expanded.Instruction, MIR::EComposite::Splat3));
+	const auto& Scalar = Built.IR.Nodes[Expanded.Inputs[0]];
+	ASSERT_TRUE(std::holds_alternative<MIR::FSwizzle>(Scalar.Instruction));
+	EXPECT_EQ(Scalar.GetSwizzle().Components[0], 0);
+	Splat->Input.Constant = {1, 2};
+	EXPECT_FALSE(MIR::BuildGraph(Expressions, Roots));
+	Splat->Input.Constant = {0};
+	Blend->Base.Connection = {Vector};
+	EXPECT_FALSE(MIR::BuildGraph(Expressions, Roots));
 }
 
 TEST(FMaterialExpressionSemanticTests, NormalCompositionAcceptsPlainFloat3Constants)
@@ -1083,8 +1117,6 @@ TEST(FMaterialExpressionTests, BinaryArithmeticDerivesWidthFromInputsAndPadsOnly
 		ASSERT_TRUE(Broadcast);
 		const auto& OperatorNode = Broadcast.IR.Nodes[Broadcast.Roots.front()];
 		EXPECT_TRUE(MIR::Matches(OperatorNode.GetInstruction(), Op));
-		const bool TracksBroadcast = Op == MIR::EOperator::Multiply || Op == MIR::EOperator::Divide;
-		EXPECT_EQ(OperatorNode.ScalarBroadcastMask, TracksBroadcast ? 1 : 0);
 		const auto& Scalar = Broadcast.IR.Nodes[Broadcast.IR.Nodes[Broadcast.Roots.front()].Inputs[0]];
 		EXPECT_TRUE(MIR::Matches(Scalar.GetInstruction(), MIR::EComposite::Splat3));
 		Expression->A = {Pair};
@@ -1098,7 +1130,8 @@ TEST(FMaterialExpressionTests, BinaryArithmeticDerivesWidthFromInputsAndPadsOnly
 		Expression->B = {};
 		const auto RightBroadcast = Check(Type::Float2);
 		ASSERT_TRUE(RightBroadcast);
-		EXPECT_EQ(RightBroadcast.IR.Nodes[RightBroadcast.Roots.front()].ScalarBroadcastMask, TracksBroadcast ? 2 : 0);
+		const auto& Right = RightBroadcast.IR.Nodes[RightBroadcast.Roots.front()];
+		EXPECT_TRUE(MIR::Matches(RightBroadcast.IR.Nodes[Right.Inputs[1]].Instruction, MIR::EComposite::Splat2));
 		Expression->A = {};
 		Check(Type::Float);
 	};
@@ -1229,6 +1262,18 @@ TEST(FMaterialExpressionTests, MultiOutputEmissionSharesSampleAndResourceAcrossC
 	EXPECT_TRUE(MIR::Matches(Normal.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::DecodeNormalRG}}));
 	EXPECT_EQ(Built.IR.Nodes[Normal.Inputs.front()].Inputs.front(), SampleIndex);
 	EXPECT_TRUE(std::ranges::all_of(Built.Sources, [&](const auto& Source) { return Source.NodeId == Sample->Id; }));
+
+	// The sample registers outputs both before and after recursively building its UV input.
+	auto* UV = NewObject<DMaterialExpressionTextureCoordinates>();
+	UV->Id = FGuid::NewGuid();
+	Sample->UV = {UV};
+	const auto Nested = MIR::BuildGraph(std::array<DMaterialExpression*, 2>{Sample.Get(), UV}, Roots);
+	ASSERT_TRUE(Nested);
+	EXPECT_TRUE(std::ranges::any_of(Nested.Sources, [&](const auto& Source) { return Source.NodeId == UV->Id; }));
+	for (const auto Root : Nested.Roots)
+		EXPECT_TRUE(std::ranges::any_of(Nested.Sources, [&](const auto& Source) {
+			return Source.ExpressionIndex == Root && Source.NodeId == Sample->Id;
+		}));
 
 	// A previously registered resource output must not hide a cycle through another output.
 	Sample->UV = {Sample.Get(), 1};

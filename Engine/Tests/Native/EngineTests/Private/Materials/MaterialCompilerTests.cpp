@@ -49,7 +49,7 @@ namespace
 }
 
 
-TEST(FMaterialCompilerTests, TypedInstructionsUseVersion36CanonicalNodeBytes)
+TEST(FMaterialCompilerTests, TypedInstructionsUseVersion37CanonicalNodeBytes)
 {
 	using namespace Durin;
 	MIR::FModule Module;
@@ -67,14 +67,14 @@ TEST(FMaterialCompilerTests, TypedInstructionsUseVersion36CanonicalNodeBytes)
 	};
 	// The header and node records precede the material domain and roots.
 	static constexpr std::string_view ExpectedPrefix =
-		"447572696e4d6174657269616c50726f6772616d4952002400000007000000"
-		"00000300000000000000803e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-		"0100030000000000000000000000000000000000000000000400000054696e7400000000000000000000000000000000000000000000000000000000000000000000000000000000"
-		"05000300020000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-		"150003000100000002000000000000000000000000000000000000000000000001020000000000000000000000000000000000000000000000000000000000000000000000000000"
-		"5003030003000000010000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"
-		"4d0203000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000009000000"
-		"5302030001000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200";
+		"447572696e4d6174657269616c50726f6772616d4952002500000007000000"
+		"000003000000000000803e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+		"01000300000000000000000000000000000000000000000400000054696e7400000000000000000000000000000000000000000000000000000000000000000000000000000000"
+		"050003020000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+		"1500030100000002000000000000000000000000000000000000000000000001020000000000000000000000000000000000000000000000000000000000000000000000000000"
+		"50030303000000010000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"
+		"4d02030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000009000000"
+		"53020301000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200";
 	FByteBuffer Bytes;
 	ASSERT_TRUE(MIR::EncodeCanonical(Module, Bytes));
 	ASSERT_GE(Bytes.size(), ExpectedPrefix.size() / 2);
@@ -775,12 +775,7 @@ namespace
 	auto ResolveNodeSemantics(Durin::MIR::FModule& IR, Durin::MIR::FNode& Node) -> void
 	{
 		std::vector<Durin::FMaterialValueSemantics> Inputs;
-		for (size_t Slot = 0; Slot < Node.Inputs.size(); ++Slot)
-		{
-			auto Value = IR.Nodes.at(Node.Inputs[Slot]).GetSemantics();
-			if (Node.ScalarBroadcastMask & (1u << Slot)) Value.Type = Durin::EMaterialProgramValueType::Float;
-			Inputs.push_back(Value);
-		}
+		for (const auto Index : Node.Inputs) Inputs.push_back(IR.Nodes.at(Index).GetSemantics());
 		const auto Result = Durin::ResolveMaterialProgramNodeSemantics(
 			Node.GetInstruction(), Node.ResultType, Inputs);
 		if (!Result) return;
@@ -1187,7 +1182,7 @@ TEST(FMaterialVertexEvaluationTests, VertexResourcesAndPixelInterpolationCompile
 	const auto Scale3 = Add({.Instruction = MIR::EComposite::Splat3, .ResultType = Type::Float3, .Inputs = {Scale}});
 	const auto Normal = Add({.Instruction = MIR::EExternal::VertexNormal, .ResultType = Type::Float3});
 	const auto Offset = Add({.Instruction = MIR::FOperator{MIR::EOperator::Multiply}, .ResultType = Type::Float3,
-		.ScalarBroadcastMask = 2, .Inputs = {Normal, Scale3}});
+		.Inputs = {Normal, Scale3}});
 	const auto Time = Add({.Instruction = MIR::EExternal::Time, .ResultType = Type::Float});
 	const auto Interpolator = Add({.Instruction = MIR::FVertexInterpolator{}, .ResultType = Type::Float, .Inputs = {Time}});
 	const auto Color = Add({.Instruction = MIR::EComposite::Splat3, .ResultType = Type::Float3, .Inputs = {Interpolator}});
@@ -1467,6 +1462,9 @@ TEST(FMaterialProgramSemanticTests, GeometricOperationsCheckWidthAndEvaluationSt
 	using Stage = EMaterialEvaluationStage;
 	const FMaterialValueSemantics Axis{Type::Float3, Stage::Both};
 	const FMaterialValueSemantics VertexNormal{Type::Float3, Stage::Vertex};
+	const MIR::FInstruction Multiply = MIR::FOperator{MIR::EOperator::Multiply};
+	EXPECT_FALSE(ResolveMaterialProgramNodeSemantics(Multiply, Type::Float3,
+		std::array{VertexNormal, FMaterialValueSemantics{Type::Float}}));
 	const MIR::FInstruction Dot = MIR::FOperator{MIR::EOperator::Dot};
 	const auto Result = ResolveMaterialProgramNodeSemantics(Dot, Type::Float, std::array{VertexNormal, Axis});
 	ASSERT_TRUE(Result);
@@ -2118,7 +2116,7 @@ TEST(FMaterialProgramNormalizationTests, SharedAndDuplicatedProductsHaveOneIdent
 		const auto Strength = Add({.Instruction = MIR::FParameter{MIR::EParameter::Parameter, "strength"}});
 		const auto Splat = Add({.Instruction = MIR::EComposite::Splat3, .ResultType = Type::Float3, .Inputs = {Strength}});
 		return Add({.Instruction = MIR::FOperator{MIR::EOperator::Multiply}, .ResultType = Type::Float3,
-			.ScalarBroadcastMask = uint8(Reverse ? 1 : 2), .Inputs = {Reverse ? Splat : Tint, Reverse ? Tint : Splat}});
+			.Inputs = {Reverse ? Splat : Tint, Reverse ? Tint : Splat}});
 	};
 	auto& Color = Input.IR.GetAttribute(P::MP_BaseColor);
 	auto& Emissive = Input.IR.GetAttribute(P::MP_EmissiveColor);
@@ -2518,6 +2516,14 @@ TEST(FMaterialProgramCompilerTests, DetachedIRRejectsMalformedInputsWithoutAutho
 	IR.Nodes[0].ResultType = EMaterialProgramValueType::Float2; Reject();
 	IR.Nodes[0].Instruction = MIR::FConstant{FMaterialProgramLiteral{std::numeric_limits<float>::infinity()}}; Reject();
 	IR.Nodes[0].Instruction = MIR::FParameter{MIR::EParameter::Parameter, std::string("invalid")}; Reject();
+	IR.Nodes[1].LegalStages = EMaterialEvaluationStage::Pixel; Reject();
+	// A detached multiply requires an explicit splat.
+	IR.Nodes.push_back({.Instruction = MIR::EComposite::Splat3, .ResultType = EMaterialProgramValueType::Float3, .Inputs = {0}});
+	IR.Nodes.push_back({.Instruction = MIR::FOperator{MIR::EOperator::Multiply}, .ResultType = EMaterialProgramValueType::Float3,
+		.Inputs = {2, 2}});
+	ASSERT_TRUE(MIR::Validate(IR, Layout.Layout));
+	IR.Nodes.back().Inputs[1] = 0;
+	Reject();
 	IR.Nodes[1].Instruction = MIR::FSwizzle{1, {1}}; Reject();
 	for (uint32 Index = 2; Index <= MaterialProgramMaxDepth; ++Index)
 		IR.Nodes.push_back({.Instruction = MIR::FOperator{MIR::EOperator::Saturate},

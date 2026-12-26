@@ -1,4 +1,8 @@
 #include "MaterialExpressionGraphBuilder.h"
+#include "Materials/MaterialExpressionPins.h"
+#include "MaterialIRValidation.h"
+#include "Materials/MaterialAttributeDefinitionMap.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialCustomOutput.h"
 #include "MaterialShaderReload.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -44,7 +48,7 @@ namespace Durin::MIR
 		if (Index < 0) return Fail("Expression Build registered a negative output index.");
 		if (const auto* Node = Value.GetIndex(); Node && *Node >= Builder.Result.IR.Nodes.size())
 			return Fail("Expression Build registered an invalid IR index.");
-		if (!Builder.Values.emplace(FGraphBuilderImpl::FOutputKey{ExpressionId, Index}, Value).second)
+		if (!Builder.Values.try_emplace({Builder.CurrentExpressionId, Index}, Value).second)
 			Fail("Expression Build registered an output more than once.");
 	}
 
@@ -59,16 +63,6 @@ namespace Durin::MIR
 		if (Input.IsConnected()) return ResolveIndex(Input);
 		if (Input.OutputIndex != 0) return Builder.Fail("Disconnected numeric input has an output selector.");
 		return Literal(std::span(&Default, 1));
-	}
-
-	auto FEmitter::ResolveIndex(const FMaterialExpressionInput& Input) -> uint32
-	{
-		return Builder.ResolveIndex(Input);
-	}
-
-	auto FEmitter::ValidCast(uint32 Code, EMaterialProgramValueType DestType) -> uint32
-	{
-		return Builder.ValidCast(Code, DestType);
 	}
 
 	// UE's numeric constructor pads wider vectors with zero and replicates scalars.
@@ -152,13 +146,7 @@ namespace Durin::MIR
 			return Emit({.Instruction = FOperator{Operation}, .ResultType = Cross ? Type::Float3 : Type::Float,
 				.Inputs = {Left, CastNumericOperand(Right, LeftType)}});
 		}
-		uint8 BroadcastMask = 0;
-		if ((Operation == EOperator::Multiply || Operation == EOperator::Divide) && Width != Type::Float)
-		{
-			if (LeftType == Type::Float) BroadcastMask |= 1;
-			if (RightType == Type::Float) BroadcastMask |= 2;
-		}
-		return Emit({.Instruction = FOperator{Operation}, .ResultType = Width, .ScalarBroadcastMask = BroadcastMask,
+		return Emit({.Instruction = FOperator{Operation}, .ResultType = Width,
 			.Inputs = {CastNumericOperand(Left, Width), CastNumericOperand(Right, Width)}});
 	}
 
@@ -168,28 +156,13 @@ namespace Durin::MIR
 		const auto ThirdType = GetNode(C).ResultType;
 		const auto Width = std::max({GetNode(A).ResultType, GetNode(B).ResultType, ThirdType});
 		if (Width > EMaterialProgramValueType::Float4) return Builder.Fail("Ternary arithmetic requires three numeric operands.");
-		return Builder.Emit({.Instruction = FOperator{Operation}, .ResultType = Width,
+		return Emit({.Instruction = FOperator{Operation}, .ResultType = Width,
 			.Inputs = {CastNumericOperand(A, Width), CastNumericOperand(B, Width), CastNumericOperand(C, Width)}});
-	}
-
-	auto FEmitter::FunctionInput(const FMaterialFunctionPort& Port) -> FValue
-	{
-		return Builder.FunctionInput(Port);
 	}
 
 	auto FEmitter::FunctionCall(const DMaterialExpressionFunctionCall& Call) -> void
 	{
-		Builder.FunctionCall(Call, *this);
-	}
-
-	auto FEmitter::Aggregate(uint32 Prototype, const FAttributeAssignment& Assignment) -> uint32
-	{
-		return Builder.Aggregate(Prototype, Assignment);
-	}
-
-	auto FEmitter::Attribute(uint32 Aggregate, EMaterialProperty Property) -> uint32
-	{
-		return Builder.Attribute(Aggregate, Property);
+		Builder.FunctionCall(Call);
 	}
 
 	auto FEmitter::CallShaderFunctionFile(std::string_view Source, FShaderFunction Signature,
@@ -208,72 +181,349 @@ namespace Durin::MIR
 			.Inputs = std::vector<uint32>(Arguments.begin(), Arguments.end())});
 	}
 
+	auto FEmitter::ResolveIndex(const FMaterialExpressionInput& Input) -> uint32
+	{
+		const auto Value = Resolve(Input);
+		return Value.GetIndex() ? *Value.GetIndex() : Builder.Fail("A texture default may only be consumed by sampling or a function texture port.");
+	}
+
+	auto FEmitter::MatchesType(const FValue& Value, EMaterialProgramValueType Type) const -> bool
+	{
+		if (const auto* Texture = Value.GetTexture()) return Type == (Texture->Dimension == EMaterialTextureDimension::TextureCube
+			? EMaterialProgramValueType::TextureCube : EMaterialProgramValueType::Texture2D);
+		if (Value.GetStaticBool()) return Type == EMaterialProgramValueType::StaticBool;
+		return Value.GetIndex() && *Value.GetIndex() < Builder.Result.IR.Nodes.size()
+			&& Builder.Result.IR.Nodes[*Value.GetIndex()].ResultType == Type;
+	}
+
+	auto FEmitter::ValidCast(uint32 Code, EMaterialProgramValueType DestType) -> uint32
+	{
+		if (!Builder.Result.Diagnostics.empty()) return InvalidIndex;
+		if (Code >= Builder.Result.IR.Nodes.size()) return Builder.Fail("ValidCast requires an emitted value.");
+		const auto SourceType = GetNode(Code).ResultType;
+		if (SourceType == DestType) return Code;
+		if (!CanValidCast(SourceType, DestType)) return Builder.Fail("Expression input has an incompatible type.");
+		if (SourceType == EMaterialProgramValueType::Float)
+			return Emit({.Instruction = static_cast<EComposite>(static_cast<uint8>(EComposite::Splat2) + static_cast<uint8>(DestType) - 1), .ResultType = DestType, .Inputs = {Code}});
+		FSwizzle Mask{.Length = static_cast<uint8>(static_cast<uint8>(DestType) + 1)};
+		for (uint8 Lane = 0; Lane < Mask.Length; ++Lane) Mask.Components[Lane] = Lane;
+		return Emit({.Instruction = Mask, .ResultType = DestType,
+			.Inputs = {Code}});
+	}
+
+	auto FEmitter::TryValidCast(FValue Value, EMaterialProgramValueType DestType) -> FValue
+	{
+		if (const auto* Code = Value.GetIndex(); Code && *Code < Builder.Result.IR.Nodes.size()
+			&& CanValidCast(GetNode(*Code).ResultType, DestType))
+			return ValidCast(*Code, DestType);
+		return Value;
+	}
+
+	auto FEmitter::Attribute(uint32 Aggregate, EMaterialProperty Property) -> uint32
+	{
+		if (Aggregate == InvalidIndex) return InvalidIndex;
+		const auto& Node = GetNode(Aggregate);
+		const auto Slot = uint32(Property);
+		if (!MIR::Matches(Node.GetInstruction(), MIR::FMakeMaterialAttributes{})
+			|| Node.Inputs.size() != FMaterialAttributeDefinitionMap::GetDefinitions().size() || Slot >= Node.Inputs.size())
+			return Builder.Fail("Material attribute selection requires a constructed surface and a numeric property.");
+		return Node.Inputs[Slot];
+	}
+
+	auto FEmitter::AttributeLiteral(EMaterialProperty Property, const FMaterialProgramLiteral& Value) -> uint32
+	{
+		const std::array Components{Value.X, Value.Y, Value.Z, Value.W};
+		return Literal(std::span(Components).first(uint32(GetMaterialSurfaceOutputType(Property)) + 1));
+	}
+
+	auto FEmitter::Aggregate(uint32 Prototype, const FAttributeAssignment& Assignment) -> uint32
+	{
+		FNode Node{.Instruction = MIR::FMakeMaterialAttributes{}, .ResultType = EMaterialProgramValueType::MaterialAttributes};
+		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
+		{
+			uint32 Value = InvalidIndex;
+			if (Prototype != InvalidIndex)
+			{
+				Value = Attribute(Prototype, Field.Property);
+				if (Value == InvalidIndex) return InvalidIndex;
+			}
+			if (const auto Assigned = Assignment(Field.Property))
+				Value = MaterialAttributeAllowsImplicitCast(Field.Property) ? ValidCast(*Assigned, Field.Semantics.Type) : *Assigned;
+			else if (Prototype == InvalidIndex) Value = AttributeLiteral(Field.Property, Field.DefaultValue);
+			if (Value == InvalidIndex) return InvalidIndex;
+			Node.Inputs.push_back(Value);
+		}
+		return Emit(std::move(Node));
+	}
+
+	static auto TryFoldOperator(const FNode& Node, std::span<const FNode> Nodes) -> std::optional<FMaterialProgramLiteral>
+	{
+		const auto* Operator = std::get_if<FOperator>(&Node.Instruction);
+		std::array<std::array<float, 4>, 3> Values{};
+		if (!Operator || Node.Inputs.empty() || Node.Inputs.size() > Values.size()) return {};
+		for (size_t Slot = 0; Slot < Node.Inputs.size(); ++Slot)
+		{
+			const auto& Input = Nodes[Node.Inputs[Slot]];
+			const bool Splat = InRange(Input.Instruction, EComposite::Splat2, EComposite::Splat4);
+			const auto& Source = Splat ? Nodes[Input.Inputs.front()] : Input;
+			const auto* Constant = std::get_if<FConstant>(&Source.Instruction);
+			if (!Constant) return {};
+			const auto& V = Constant->Literal;
+			if (Splat) Values[Slot].fill(V.X);
+			else Values[Slot] = {V.X, V.Y, V.Z, V.W};
+		}
+		const auto& [X, Y, Z] = Values;
+		const auto Width = static_cast<uint32>(Node.ResultType) + 1;
+		const auto InputWidth = static_cast<uint32>(Nodes[Node.Inputs.front()].ResultType) + 1;
+		const auto Dot = [&](const auto& Left, const auto& Right) {
+			float Sum = 0.f;
+			for (uint32 Lane = 0; Lane < InputWidth; ++Lane) Sum += Left[Lane] * Right[Lane];
+			return Sum;
+		};
+		std::array<float, 4> Out{};
+		switch (Operator->Op)
+		{
+		case EOperator::Dot: Out[0] = Dot(X, Y); break;
+		case EOperator::Length: Out[0] = InputWidth == 1 ? std::abs(X[0]) : std::sqrt(Dot(X, X)); break;
+		case EOperator::Distance:
+		{
+			auto Delta = X;
+			for (uint32 Lane = 0; Lane < InputWidth; ++Lane) Delta[Lane] -= Y[Lane];
+			Out[0] = InputWidth == 1 ? std::abs(Delta[0]) : std::sqrt(Dot(Delta, Delta));
+			break;
+		}
+		case EOperator::Cross:
+			Out = {X[1] * Y[2] - X[2] * Y[1], X[2] * Y[0] - X[0] * Y[2], X[0] * Y[1] - X[1] * Y[0]};
+			break;
+		case EOperator::Reflect:
+		{
+			const float Scale = 2.f * Dot(Y, X);
+			for (uint32 Lane = 0; Lane < Width; ++Lane) Out[Lane] = X[Lane] - Scale * Y[Lane];
+			break;
+		}
+		default:
+			for (uint32 Lane = 0; Lane < Width; ++Lane)
+			{
+				const float A = X[Lane], B = Y[Lane], C = Z[Lane];
+				switch (Operator->Op)
+				{
+				case EOperator::Pow: Out[Lane] = A <= 2.980233e-8f ? 0.f : std::pow(A, B); break;
+				case EOperator::Sqrt: Out[Lane] = std::sqrt(A); break;
+				case EOperator::Exp: Out[Lane] = std::exp(A); break;
+				case EOperator::Log: Out[Lane] = std::log(A); break;
+				case EOperator::Floor: Out[Lane] = std::floor(A); break;
+				case EOperator::Ceil: Out[Lane] = std::ceil(A); break;
+				case EOperator::Round: Out[Lane] = std::floor(A + .5f); break;
+				case EOperator::Frac: Out[Lane] = A - std::floor(A); break;
+				case EOperator::Fmod: Out[Lane] = std::fmod(A, B); break;
+				case EOperator::Step: Out[Lane] = A <= B ? 1.f : 0.f; break;
+				case EOperator::SmoothStep:
+				{
+					const float T = std::clamp((C - A) / (B - A), 0.f, 1.f);
+					Out[Lane] = T * T * (3.f - 2.f * T);
+					break;
+				}
+				case EOperator::Sign: Out[Lane] = A > 0.f ? 1.f : A < 0.f ? -1.f : 0.f; break;
+				default: return {};
+				}
+			}
+		}
+		return FMaterialProgramLiteral{Out[0], Out[1], Out[2], Out[3]};
+	}
+
 	auto FEmitter::Emit(FNode Node) -> uint32
 	{
-		return Builder.Emit(std::move(Node));
+		auto& Result = Builder.Result;
+		if (!Result.Diagnostics.empty()) return InvalidIndex;
+		const auto Signature = MaterialBuildPrivate::GetInstructionSignature(Node);
+		if (!Node.HasValidInstruction() || !Signature)
+			return Builder.Fail("Expression opcode, result width, or input count is invalid.");
+
+		if (Result.IR.Nodes.size() >= MaterialFunctionMaxExpandedNodes
+			|| Builder.Shared->LinkCount + Node.Inputs.size() > MaterialFunctionMaxExpandedLinks)
+			return Builder.Fail("Expression Build exceeds the expanded IR node or link bound.");
+		uint32 Depth;
+		const auto Stages = MaterialBuildPrivate::ValidateInstruction(Node, *Signature, Result.IR.Nodes, Builder.Shared->Depths, Depth);
+		if (!Stages) return Builder.Fail(Stages.error());
+		Node.LegalStages = *Stages;
+		if (Matches(Node.Instruction, EOperator::Normalize) && Node.ResultType == EMaterialProgramValueType::Float)
+			return Constant(1.f);
+		if (!Builder.ValidationMode)
+		{
+			if (const auto Folded = TryFoldOperator(Node, Result.IR.Nodes))
+			{
+				if (!std::isfinite(Folded->X) || !std::isfinite(Folded->Y) || !std::isfinite(Folded->Z) || !std::isfinite(Folded->W))
+					return Builder.Fail("Expression constant folding encountered an invalid domain or non-finite result.");
+				Node = {.Instruction = FConstant{*Folded}, .ResultType = Node.ResultType};
+				Depth = 1;
+			}
+		}
+		const auto Index = static_cast<uint32>(Result.IR.Nodes.size());
+		Builder.Shared->LinkCount += static_cast<uint32>(Node.Inputs.size());
+		Result.IR.Nodes.push_back(std::move(Node));
+		Builder.Shared->Depths.push_back(Depth);
+		Result.Sources.push_back({.ExpressionIndex = Index, .NodeId = Builder.CurrentExpressionId,
+			.PortId = Builder.DiagnosticPort, .FunctionAssetPath = Builder.FunctionPath, .CallPath = Builder.CallPath});
+		return Index;
 	}
 
 	auto FEmitter::Literal(std::span<const float> Components) -> uint32
 	{
-		return Builder.Literal(Components);
+		if (Components.empty() || Components.size() > 4) return Builder.Fail("Numeric input requires a default of one to four components.");
+		FMaterialProgramLiteral Literal;
+		const std::array Targets{&Literal.X, &Literal.Y, &Literal.Z, &Literal.W};
+		for (size_t Index = 0; Index < Components.size(); ++Index) *Targets[Index] = Components[Index];
+		return Emit({.Instruction = FConstant{Literal},
+			.ResultType = static_cast<EMaterialProgramValueType>(Components.size() - 1)});
 	}
 
 	auto FEmitter::Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension) -> uint32
 	{
-		return Builder.Parameter(Name, Type, Dimension);
+		auto& Result = Builder.Result;
+		if (Name.IsNone()) return Builder.Fail("Parameter expression requires a name.");
+		const auto Id = StringUtils::FoldAscii(Name.ToString());
+		if (Dimension > EMaterialTextureDimension::TextureCube) return Builder.Fail("Texture parameter dimension is unsupported.");
+		EMaterialProgramValueType ValueType;
+		switch (Type)
+		{
+		case EMaterialParameterType::Scalar: ValueType = EMaterialProgramValueType::Float; break;
+		case EMaterialParameterType::Vector2: ValueType = EMaterialProgramValueType::Float2; break;
+		case EMaterialParameterType::Vector: ValueType = EMaterialProgramValueType::Float3; break;
+		case EMaterialParameterType::Vector4: ValueType = EMaterialProgramValueType::Float4; break;
+		case EMaterialParameterType::Texture: ValueType = Dimension == EMaterialTextureDimension::TextureCube ? EMaterialProgramValueType::TextureCube : EMaterialProgramValueType::Texture2D; break;
+		default: return Builder.Fail("Parameter expression has an unsupported type.");
+		}
+		const auto Existing = std::ranges::find(Result.Parameters, Id, &FMaterialCompilerParameterDeclaration::Id);
+		if (Existing != Result.Parameters.end() && (Existing->Type != Type || Existing->TextureDimension != Dimension)) return Builder.Fail("Parameter name has conflicting types.");
+		if (Existing == Result.Parameters.end()) Result.Parameters.push_back({Id, Type, Dimension});
+		if (Result.Parameters.size() > MaterialProgramMaxReferencedParameterCount) return Builder.Fail("Expression parameter count exceeds the bound.");
+		return Emit({.Instruction = FParameter{Type == EMaterialParameterType::Texture ? EParameter::TextureParameter : EParameter::Parameter, Id},
+			.ResultType = ValueType});
 	}
 
 	auto FEmitter::CollectionParameter(
 		const DMaterialParameterCollection& Collection, FGuid ParameterId) -> uint32
 	{
-		return Builder.CollectionParameter(Collection, ParameterId);
+		auto& Result = Builder.Result;
+		if (!ParameterId.IsValid())
+			return Builder.Fail("Collection parameter expression refers to a missing declaration.");
+		const auto* Declaration = Collection.FindDeclaration(ParameterId);
+		if (!Declaration)
+			return Builder.Fail("Collection parameter expression refers to a missing declaration.");
+		auto Layout = Collection.BuildLayout();
+		if (!Layout)
+			return Builder.Fail("Collection parameter expression refers to an invalid collection schema.");
+		const auto Existing = std::ranges::find(Result.Collections,
+			Layout->CollectionId, &FMaterialParameterCollectionLayout::CollectionId);
+		if (Existing != Result.Collections.end() && !Existing->HasCompatibleSchema(*Layout))
+			return Builder.Fail("Collection parameter expression refers to an invalid collection schema.");
+		if (Existing == Result.Collections.end())
+		{
+			if (Result.Collections.size() >= MaterialParameterCollectionMaxPerMaterial)
+				return Builder.Fail("A material closure may reference at most four parameter collections.");
+			Result.Collections.push_back(std::move(*Layout));
+		}
+		EMaterialProgramValueType ValueType;
+		switch (Declaration->Type)
+		{
+		case EMaterialParameterType::Scalar: ValueType = EMaterialProgramValueType::Float; break;
+		case EMaterialParameterType::Vector2: ValueType = EMaterialProgramValueType::Float2; break;
+		case EMaterialParameterType::Vector: ValueType = EMaterialProgramValueType::Float3; break;
+		case EMaterialParameterType::Vector4: ValueType = EMaterialProgramValueType::Float4; break;
+		default: return Builder.Fail("Collection parameter expression refers to an invalid collection schema.");
+		}
+		return Emit({.Instruction = FCollectionParameter{Collection.GetCollectionId(), ParameterId},
+			.ResultType = ValueType});
 	}
 
-	auto FEmitter::Numeric(FInstruction Instruction, EMaterialProgramValueType Type,
-		std::initializer_list<FMaterialNumericInputView> Inputs) -> uint32
+	auto FEmitter::ResolveNumericInput(const FMaterialNumericInput& Stored, uint32 DefaultWidth) -> uint32
 	{
-		return Builder.Numeric(std::move(Instruction), Type, Inputs);
+		if (Stored.Constant.empty() || Stored.Constant.size() > 4
+			|| (DefaultWidth && Stored.Constant.size() != DefaultWidth)
+			|| !std::ranges::all_of(Stored.Constant,
+				[](float Value) { return std::isfinite(Value); }))
+			return Builder.Fail("Retained numeric default has an invalid width or non-finite component.");
+		if (!Stored.Connection.IsConnected()
+			&& Stored.Connection.OutputIndex != 0)
+			return Builder.Fail("Disconnected numeric input has an output selector.");
+		if (Stored.Connection.IsConnected()) return ResolveNumericLink(Stored.Connection);
+		constexpr std::array<float, 4> Zero{};
+		return Literal(Stored.UseConstant ? std::span<const float>(Stored.Constant) : std::span(Zero).first(DefaultWidth ? DefaultWidth : 1));
 	}
 
-	auto FEmitter::Transform(ETransform Operation,
-		const FMaterialNumericInput& Input, EMaterialCoordinateSpace Source,
-		EMaterialCoordinateSpace Destination) -> uint32
+	auto FEmitter::ResolveOptionalChoice(const FMaterialExpressionInput& Input,
+		const FMaterialNumericInput& DefaultValue) -> FValue
 	{
-		return Builder.Transform(Operation, Input, Source, Destination);
+		if (!Input.IsConnected())
+		{
+			if (Input.OutputIndex != 0)
+				return Builder.Fail("Disconnected numeric input has an output selector.");
+			return ResolveNumericInput(DefaultValue);
+		}
+		return ResolveNumericLink(Input);
+	}
+
+	auto FEmitter::ResolveNumericLink(const FMaterialExpressionInput& Input) -> uint32
+	{
+		const auto Value = ResolveIndex(Input);
+		if (Value == InvalidIndex || GetNode(Value).ResultType > EMaterialProgramValueType::Float4) return Builder.Fail("Expression input has an incompatible type.");
+		return Value;
 	}
 
 	auto FEmitter::StaticBool(FGuid DeclarationId, bool DefaultValue) -> FValue
 	{
-		return Builder.StaticBool(DeclarationId, DefaultValue);
-	}
-
-	auto FEmitter::ResolveNumericInput(const FMaterialNumericInput& Input) -> uint32
-	{
-		return Builder.ResolveNumericInput(Input);
+		if (!DeclarationId.IsValid()) return Builder.Fail("Parameter expression requires a valid parameter GUID.");
+		return FStaticBoolReference{DeclarationId, DefaultValue};
 	}
 
 	auto FEmitter::StaticSwitch(const FMaterialExpressionInput& Condition,
 		const FMaterialNumericInput& FalseValue,
 		const FMaterialNumericInput& TrueValue) -> FValue
 	{
-		return Builder.StaticSwitch(Condition, FalseValue, TrueValue);
+		const auto Selector = Resolve(Condition);
+		const auto* StaticBool = Selector.GetStaticBool();
+		if (!StaticBool) return Builder.Fail("Expression input has an incompatible type.");
+		bool bSelected = StaticBool->DefaultValue;
+		if (const auto Found = std::ranges::find(Builder.Shared->Environment.StaticBools,
+			StaticBool->DeclarationId, &FMaterialStaticBoolValue::DeclarationId);
+			Found != Builder.Shared->Environment.StaticBools.end()) bSelected = Found->Value;
+		if (Builder.ValidationMode)
+		{
+			const auto False = ResolveNumericInput(FalseValue);
+			const auto True = ResolveNumericInput(TrueValue);
+			return bSelected ? True : False;
+		}
+		return ResolveNumericInput(bSelected ? TrueValue : FalseValue);
 	}
 
 	auto FEmitter::QualitySwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
 		const FMaterialExpressionInput& High) -> FValue
 	{
-		return Builder.QualitySwitch(DefaultValue, Low, High);
+		if (Builder.ValidationMode)
+		{
+			(void)ResolveNumericInput(DefaultValue);
+			(void)ResolveOptionalChoice(Low, DefaultValue);
+			(void)ResolveOptionalChoice(High, DefaultValue);
+			if (!Builder.Result.Diagnostics.empty()) return InvalidIndex;
+		}
+		return ResolveOptionalChoice(Builder.Shared->Environment.Quality == EMaterialQualityLevel::Low ? Low : High,
+			DefaultValue);
 	}
 
 	auto FEmitter::FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
 		const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> FValue
 	{
-		return Builder.FeatureLevelSwitch(DefaultValue, ES3_1, SM5, SM6);
-	}
-
-	auto FEmitter::Coordinates() -> uint32
-	{
-		return Builder.Coordinates();
+		if (Builder.ValidationMode)
+		{
+			(void)ResolveNumericInput(DefaultValue);
+			(void)ResolveOptionalChoice(ES3_1, DefaultValue);
+			(void)ResolveOptionalChoice(SM5, DefaultValue);
+			(void)ResolveOptionalChoice(SM6, DefaultValue);
+			if (!Builder.Result.Diagnostics.empty()) return InvalidIndex;
+		}
+		const auto& Selected = Builder.Shared->Environment.FeatureLevel == ERHIFeatureLevel::ES3_1 ? ES3_1
+			: Builder.Shared->Environment.FeatureLevel == ERHIFeatureLevel::SM5 ? SM5 : SM6;
+		return ResolveOptionalChoice(Selected, DefaultValue);
 	}
 
 	auto FEmitter::IsNormalTexture(FValue Value) const -> bool
@@ -294,7 +544,7 @@ namespace Durin::MIR
 
 	auto FEmitter::GetNode(uint32 Index) const -> const FNode&
 	{
-		return Builder.GetNode(Index);
+		return Builder.Result.IR.Nodes.at(Index);
 	}
 
 }

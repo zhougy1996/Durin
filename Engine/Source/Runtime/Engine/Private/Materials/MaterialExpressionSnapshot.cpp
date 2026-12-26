@@ -2,6 +2,7 @@
 #include "MaterialShaderReload.h"
 #include "Serialization/BinaryFormat.h"
 #include "MaterialExpressionGraphBuilder.h"
+#include "Materials/MaterialExpressionPins.h"
 #include "MaterialCompileTypes.h"
 #include "MaterialTranslatedProgram.h"
 #include "MaterialInputFingerprint.h"
@@ -63,18 +64,18 @@ namespace Durin
 		{
 			BuildAllExpressions();
 			// Retained wiring must stay structurally valid even when its mode is inactive.
-			if (!UseAttributes && Attributes.IsConnected()) ResolveIndex(Attributes);
+			if (!UseAttributes && Attributes.IsConnected()) Emitter.ResolveIndex(Attributes);
 			if (UseAttributes)
 				for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
-					if (const auto& Link = *Outputs.GetExpressionInputForProperty(Field.Property); Link.IsConnected()) ResolveIndex(Link);
+					if (const auto& Link = *Outputs.GetExpressionInputForProperty(Field.Property); Link.IsConnected()) Emitter.ResolveIndex(Link);
 		}
 		if ((!Demanded || UseAttributes) && !Attributes.IsConnected() && Attributes.OutputIndex != 0)
 		{ Fail("Disconnected material attributes input has an output selector."); return Finish({}); }
 		uint32 Aggregate = UseAttributes ? PreviewOutput.value_or(MIR::InvalidIndex) : MIR::InvalidIndex;
 		if (UseAttributes && Attributes.IsConnected() && (!Demanded || !Demanded->Attributes.empty()))
 		{
-			Aggregate = ResolveIndex(Attributes);
-			if (Aggregate != MIR::InvalidIndex && GetNode(Aggregate).ResultType != EMaterialProgramValueType::MaterialAttributes)
+			Aggregate = Emitter.ResolveIndex(Attributes);
+			if (Aggregate != MIR::InvalidIndex && Emitter.GetNode(Aggregate).ResultType != EMaterialProgramValueType::MaterialAttributes)
 				Fail("Aggregate material output requires a Surface expression.");
 		}
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions())
@@ -95,17 +96,16 @@ namespace Durin
 				{
 					if (SupportsMaterialRootConstant(Definition.Property) && Stored.UseConstant) Root.Literal = {Stored.Constant[0], Width > 1 ? Stored.Constant[1] : 0.f,
 						Width > 2 ? Stored.Constant[2] : 0.f, Width > 3 ? Stored.Constant[3] : 0.f};
-					if (Link.IsConnected()) Index = ResolveIndex(Link);
+					if (Link.IsConnected()) Index = Emitter.ResolveIndex(Link);
 				}
 			}
-			if (Aggregate != MIR::InvalidIndex) Index = Attribute(Aggregate, Definition.Property);
+			if (Aggregate != MIR::InvalidIndex) Index = Emitter.Attribute(Aggregate, Definition.Property);
 			if (!UseAttributes && PreviewOutput && Definition.Property == EMaterialProperty::MP_EmissiveColor)
 				Index = *PreviewOutput;
-			if (Index != MIR::InvalidIndex && MaterialInputAllowsValidCast(
-				MIR::FInstruction{MIR::FMakeMaterialAttributes{}}, uint32(Definition.Property)))
-				Index = *TryValidCast(Index, Root.Type).GetIndex();
+			if (!UseAttributes && Index != MIR::InvalidIndex && MaterialAttributeAllowsImplicitCast(Definition.Property))
+				Index = *Emitter.TryValidCast(Index, Root.Type).GetIndex();
 			if (Index == MIR::InvalidIndex || !Result.Diagnostics.empty()) continue;
-			const auto Actual = GetNode(Index).GetSemantics();
+			const auto Actual = Emitter.GetNode(Index).GetSemantics();
 			const bool Compatible = Actual.Type == Definition.Semantics.Type && MaterialStagesContain(Actual.Stages, Definition.Semantics.Stages);
 			if (!Compatible)
 			{
@@ -128,11 +128,11 @@ namespace Durin
 	{
 		using T = EMaterialProgramValueType;
 		constexpr std::array<float, 4> Zero{};
-		if (Type <= T::Float4) return Literal(std::span(Zero).first(static_cast<size_t>(Type) + 1));
+		if (Type <= T::Float4) return Emitter.Literal(std::span(Zero).first(static_cast<size_t>(Type) + 1));
 		if (Type == T::Texture2D || Type == T::TextureCube)
 			return FTextureDefault{.Dimension = Type == T::TextureCube ? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D};
 		if (Type == T::MaterialAttributes)
-			return Aggregate(InvalidIndex, [](EMaterialProperty) -> std::optional<uint32> { return {}; });
+			return Emitter.Aggregate(InvalidIndex, [](EMaterialProperty) -> std::optional<uint32> { return {}; });
 		return Fail("The preview input type is unsupported.");
 	}
 
@@ -145,31 +145,30 @@ namespace Durin
 		{
 			if (Texture->Fallback == EMaterialTextureFallback::FlatRGNormal)
 			{
-				const auto RG = Literal(std::array{.5f, .5f});
-				return Emit({.Instruction = FOperator{EOperator::DecodeNormalRG}, .ResultType = T::Float3, .Inputs = {RG}});
+				const auto RG = Emitter.Literal(std::array{.5f, .5f});
+				return Emitter.Emit({.Instruction = FOperator{EOperator::DecodeNormalRG}, .ResultType = T::Float3, .Inputs = {RG}});
 			}
 			constexpr std::array White{1.f, 1.f, 1.f}, Black{0.f, 0.f, 0.f};
-			return Literal(Texture->Fallback == EMaterialTextureFallback::White ? White : Black);
+			return Emitter.Literal(Texture->Fallback == EMaterialTextureFallback::White ? White : Black);
 		}
 		const auto* Index = Value.GetIndex();
 		if (!Index || *Index == InvalidIndex) return Fail("The preview output has no renderable value.");
 		if (Type == T::Float2)
 		{
-			const auto X = Emit({.Instruction = FSwizzle{1, {0}}, .ResultType = T::Float, .Inputs = {*Index}});
-			const auto Y = Emit({.Instruction = FSwizzle{1, {1}}, .ResultType = T::Float, .Inputs = {*Index}});
-			const auto Z = Literal(std::array{0.f});
-			return Emit({.Instruction = EComposite::MakeFloat3, .ResultType = T::Float3, .Inputs = {X, Y, Z}});
+			const auto X = Emitter.Channel(*Index, 0);
+			const auto Y = Emitter.Channel(*Index, 1);
+			return Emitter.Vector3(X, Y, Emitter.Constant(0.f));
 		}
 		if (Type == T::Texture2D || Type == T::TextureCube)
 		{
 			const bool bCube = Type == T::TextureCube;
-			const auto Coordinate = bCube ? Literal(std::array{1.f, 0.f, 0.f}) : Coordinates();
-			const auto Sample = Emit({.Instruction = FTextureRead{EMaterialTextureReadMode::Implicit,
+			const auto Coordinate = bCube ? Emitter.Literal(std::array{1.f, 0.f, 0.f}) : Emitter.UVChannel(0);
+			const auto Sample = Emitter.Emit({.Instruction = FTextureRead{EMaterialTextureReadMode::Implicit,
 				bCube ? ETexture::TextureSampleCube : ETexture::TextureSample2D},
 				.ResultType = T::Float4, .Inputs = {*Index, Coordinate}});
-			return ValidCast(Sample, T::Float3);
+			return Emitter.ValidCast(Sample, T::Float3);
 		}
-		return ValidCast(*Index, T::Float3);
+		return Emitter.ValidCast(*Index, T::Float3);
 	}
 
 	auto MIR::FGraphBuilderImpl::TakeFunctionOwners(const DMaterialFunction* Preview) -> std::vector<FMaterialFunctionOwnerStamp>

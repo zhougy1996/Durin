@@ -34,7 +34,7 @@ namespace Durin
 		if (!Inserted) return It->second;
 		if (Type == EMaterialProgramValueType::MaterialAttributes)
 		{
-			It->second = Aggregate(InvalidIndex, [&](EMaterialProperty Output) -> std::optional<uint32> {
+			It->second = Emitter.Aggregate(InvalidIndex, [&](EMaterialProperty Output) -> std::optional<uint32> {
 				const auto Field = GetMaterialSurfaceOutputSemantics(Output);
 				return ValidationInput(Field.Type, Field.Stages);
 			});
@@ -44,7 +44,7 @@ namespace Durin
 			return Fail("Function input exceeds the expanded IR node bound.");
 		It->second = static_cast<uint32>(Result.IR.Nodes.size());
 		Result.IR.Nodes.push_back({.Instruction = EAuthoring::FunctionInput, .ResultType = Type, .LegalStages = Stages});
-		Depths.push_back(1);
+		Shared->Depths.push_back(1);
 		return It->second;
 	}
 
@@ -63,24 +63,24 @@ namespace Durin
 		return {.bSucceeded = static_cast<bool>(Built), .Diagnostics = std::move(Built.Diagnostics)};
 	}
 
-	auto MIR::FGraphBuilderImpl::FunctionInput(const FMaterialFunctionPort& Port) -> MIR::FValue
+	auto MIR::FEmitter::FunctionInput(const FMaterialFunctionPort& Port) -> MIR::FValue
 	{
-		if (!bFunction) return Fail("Function input terminal has no owning invocation.");
-		if (ValidationMode)
+		if (!Builder.bFunction) return Builder.Fail("Function input terminal has no owning invocation.");
+		if (Builder.ValidationMode)
 		{
 			if ((Port.Type == EMaterialProgramValueType::Texture2D || Port.Type == EMaterialProgramValueType::TextureCube)
 				&& Port.Default.Kind == EMaterialFunctionDefaultKind::Texture)
 				return MIR::FTextureDefault{Port.Default.TextureFallback, Port.Type == EMaterialProgramValueType::TextureCube ? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D};
-			return ValidationInput(Port.Type, Port.Constraint.Stages);
+			return Builder.ValidationInput(Port.Type, Port.Constraint.Stages);
 		}
-		const auto [Entry, Inserted] = BoundInputs.try_emplace(Port.Id);
+		const auto [Entry, Inserted] = Builder.BoundInputs.try_emplace(Port.Id);
 		auto& Value = Entry->second;
 		if (!Inserted) return Value;
-		const TGuardValue InputPort(DiagnosticPort, Port.Id);
+		const TGuardValue InputPort(Builder.DiagnosticPort, Port.Id);
 		if (Port.bRequired)
 		{
-			if (!bFunctionPreview) return Fail("Required function input has no binding.");
-			Value = FunctionPreviewInput(Port.Type);
+			if (!Builder.bFunctionPreview) return Builder.Fail("Required function input has no binding.");
+			Value = Builder.FunctionPreviewInput(Port.Type);
 			return Value;
 		}
 		const auto& Default = Port.Default;
@@ -89,7 +89,7 @@ namespace Durin
 		case EMaterialFunctionDefaultKind::Numeric:
 		{
 			const std::array Components{Default.Numeric.X, Default.Numeric.Y, Default.Numeric.Z, Default.Numeric.W};
-			if (Port.Type > EMaterialProgramValueType::Float4) return Fail("Numeric function default has a non-numeric type.");
+			if (Port.Type > EMaterialProgramValueType::Float4) return Builder.Fail("Numeric function default has a non-numeric type.");
 			Value = Literal(std::span(Components).first(static_cast<size_t>(Port.Type) + 1));
 			break;
 		}
@@ -99,20 +99,15 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		case EMaterialFunctionDefaultKind::Input:
 		{
-			const auto* Referenced = Shared->ActiveFunctions.back()->FindInputPort(Default.InputId);
-			if (!Referenced) return Fail("Function default refers to a missing input.");
+			const auto* Referenced = Builder.Shared->ActiveFunctions.back()->FindInputPort(Default.InputId);
+			if (!Referenced) return Builder.Fail("Function default refers to a missing input.");
 			Value = FunctionInput(*Referenced);
 			break;
 		}
 #endif
 		case EMaterialFunctionDefaultKind::UV0:
-		{
-			const std::array Zero{0.f};
-			const auto Channel = Literal(Zero);
-			Value = Emit({.Instruction = MIR::EExternal::UVChannel,
-				.ResultType = EMaterialProgramValueType::Float2, .Inputs = {Channel}});
+			Value = UVChannel(0);
 			break;
-		}
 		case EMaterialFunctionDefaultKind::MaterialAttributes:
 		{
 			Value = Aggregate(InvalidIndex, [&](EMaterialProperty Property) -> std::optional<uint32> {
@@ -120,12 +115,12 @@ namespace Durin
 			});
 			break;
 		}
-		default: return Fail("Function input has no usable binding or default.");
+		default: return Builder.Fail("Function input has no usable binding or default.");
 		}
-		if (!MatchesType(Value, Port.Type)) return Fail("Function default type does not match its input declaration.");
+		if (!MatchesType(Value, Port.Type)) return Builder.Fail("Function default type does not match its input declaration.");
 		if (const auto Index = Value.GetIndex(); Index
 			&& !MatchesMaterialFunctionValueConstraint(GetNode(*Index).GetSemantics(), Port.Constraint))
-			return Fail("Function default does not satisfy its evaluation stage constraint.");
+			return Builder.Fail("Function default does not satisfy its evaluation stage constraint.");
 		return Value;
 	}
 
@@ -133,8 +128,8 @@ namespace Durin
 	{
 		if (!Builder.bFunction) return Fail("Function output terminal has no owning invocation.");
 		const auto& Port = Terminal.Port;
-		const auto Value = Builder.TryValidCast(Resolve(Terminal.Source), Port.Type);
-		if (!Builder.MatchesType(Value, Port.Type)) return Fail("Function output source does not match its declared type.", Port.Id);
+		const auto Value = TryValidCast(Resolve(Terminal.Source), Port.Type);
+		if (!MatchesType(Value, Port.Type)) return Fail("Function output source does not match its declared type.", Port.Id);
 		if (const auto Index = Value.GetIndex(); Index
 			&& !MatchesMaterialFunctionValueConstraint(GetNode(*Index).GetSemantics(), Port.Constraint))
 			return Fail("Function output does not satisfy its evaluation stage constraint.", Port.Id);
@@ -156,7 +151,7 @@ namespace Durin
 	}
 
 	auto MIR::FGraphBuilderImpl::BindFunctionCall(const DMaterialExpressionFunctionCall& Call,
-		FEmitter& Emitter, const DMaterialFunction* Function, FGraphBuilderImpl* Child) -> void
+		const DMaterialFunction* Function, FGraphBuilderImpl* Child) -> void
 	{
 		if (Call.FunctionInputs.size() > MaterialFunctionMaxInputs || Call.FunctionOutputs.empty() || Call.FunctionOutputs.size() > MaterialFunctionMaxOutputs)
 			return Emitter.Fail("Function call port bindings exceed their bounds.");
@@ -185,10 +180,10 @@ namespace Durin
 				if (!Child || Default.empty()) continue;
 			}
 			const auto Value = Binding.Input.IsConnected()
-				? TryValidCast(Resolve(Binding.Input), Type) : MIR::FValue(Literal(Default));
-			if (!MatchesType(Value, Type)) return Emitter.Fail("Function binding value does not match its declared type.");
+				? Emitter.TryValidCast(Resolve(Binding.Input), Type) : MIR::FValue(Emitter.Literal(Default));
+			if (!Emitter.MatchesType(Value, Type)) return Emitter.Fail("Function binding value does not match its declared type.");
 			if (const auto Index = Value.GetIndex(); Child && Index
-				&& !MatchesMaterialFunctionValueConstraint(GetNode(*Index).GetSemantics(), Port->Constraint))
+				&& !MatchesMaterialFunctionValueConstraint(Emitter.GetNode(*Index).GetSemantics(), Port->Constraint))
 				return Emitter.Fail("Function binding does not satisfy its evaluation stage constraint.");
 			if (Child) Child->BoundInputs.emplace(Binding.InputId, Value);
 		}
@@ -222,7 +217,7 @@ namespace Durin
 	}
 #endif
 
-	auto MIR::FGraphBuilderImpl::FunctionCall(const DMaterialExpressionFunctionCall& Call, MIR::FEmitter& Emitter) -> void
+	auto MIR::FGraphBuilderImpl::FunctionCall(const DMaterialExpressionFunctionCall& Call) -> void
 	{
 #if !DURIN_WITH_EDITORONLY_DATA
 		return Emitter.Fail("Function call has no available expression body.");
@@ -234,7 +229,7 @@ namespace Durin
 			if (ValidationMode == EMaterialFunctionValidationMode::Compilation && !Function)
 				return Emitter.Fail("Function dependency is missing.");
 			if (!Call.Function && Call.FunctionInputs.empty() && Call.FunctionOutputs.empty()) return;
-			return BindFunctionCall(Call, Emitter, Function, nullptr);
+			return BindFunctionCall(Call, Function, nullptr);
 		}
 		if (!Function) return Emitter.Fail("Function call has no available expression body.");
 		if (Shared->ActiveFunctions.size() >= MaterialFunctionMaxCallDepth
@@ -252,7 +247,7 @@ namespace Durin
 		MIR::FGraphBuilderImpl Child(*this, *Function, Entry->second, Call.Id);
 		if (Inserted) Child.CheckFunctionSignature(*Function);
 		if (!Result.Diagnostics.empty()) return;
-		BindFunctionCall(Call, Emitter, Function, &Child);
+		BindFunctionCall(Call, Function, &Child);
 #endif
 	}
 }

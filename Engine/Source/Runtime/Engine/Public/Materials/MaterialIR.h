@@ -173,7 +173,6 @@ namespace Durin::MIR
 		FInstruction Instruction;
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		EMaterialEvaluationStage LegalStages = EMaterialEvaluationStage::Both;
-		uint8 ScalarBroadcastMask = 0;
 		std::vector<uint32> Inputs;
 
 		auto GetInstruction() const -> const FInstruction& { return Instruction; }
@@ -285,48 +284,6 @@ namespace Durin::MIR
 
 namespace Durin
 {
-	// Numeric authoring nodes infer their width from their operands in the editor.
-	inline auto IsMaterialAdaptiveNumeric(const MIR::FInstruction& Opcode) -> bool
-	{
-		return (MIR::InRange(Opcode, MIR::EOperator::Add, MIR::EOperator::Lerp))
-			|| MIR::Matches(Opcode, MIR::EOperator::Sine) || MIR::Matches(Opcode, MIR::EOperator::Cosine)
-			|| (MIR::InRange(Opcode, MIR::EOperator::Pow, MIR::EOperator::Sign))
-			|| MIR::Matches(Opcode, MIR::EOperator::Reflect)
-			|| MIR::Matches(Opcode, MIR::FVertexInterpolator{});
-	}
-
-
-	inline auto MaterialNumericInputAllowsScalarBroadcast(
-		const MIR::FInstruction& Opcode, uint32 Slot) -> bool
-	{
-		if (std::holds_alternative<MIR::FShaderFunctionCall>(Opcode)
-			|| MIR::Matches(Opcode, MIR::ESceneTexture::SceneTexture) || MIR::Matches(Opcode, MIR::ESceneTexture::SceneDepth)
-			|| MIR::Matches(Opcode, MIR::ETexture::TextureSample2D)
-			|| MIR::Matches(Opcode, MIR::ETexture::TextureSampleCube)
-			|| MIR::Matches(Opcode, MIR::EAuthoring::TextureSampleParameterCube)
-			|| MIR::Matches(Opcode, MIR::EAuthoring::TextureSampleParameter2D)
-			|| MIR::Matches(Opcode, MIR::EOperator::Normalize)
-			|| MIR::Matches(Opcode, MIR::EOperator::BlendNormalsRNM)
-			|| MIR::Matches(Opcode, MIR::EOperator::DecodeNormalRG)
-			|| MIR::Matches(Opcode, MIR::ETransform::TransformPosition)
-			|| MIR::Matches(Opcode, MIR::ETransform::TransformDirection)
-			|| MIR::Matches(Opcode, MIR::ETransform::TransformNormal)
-			|| (MIR::InRange(Opcode, MIR::EOperator::Dot, MIR::EOperator::Distance))
-			|| MIR::Matches(Opcode, MIR::EOperator::Reflect)
-			|| (MIR::Matches(Opcode, MIR::EOperator::Lerp) && Slot == 2)
-			|| (MIR::Matches(Opcode, MIR::FMakeMaterialAttributes{})
-				&& (Slot == static_cast<uint32>(EMaterialProperty::MP_Normal)
-					|| Slot == static_cast<uint32>(EMaterialProperty::MP_WorldPositionOffset))))
-			return false;
-		return true;
-	}
-
-	// Implicit width casts use the same fixed-input policy as scalar broadcast.
-	inline auto MaterialInputAllowsValidCast(const MIR::FInstruction& Opcode, uint32 Slot) -> bool
-	{
-		return MaterialNumericInputAllowsScalarBroadcast(Opcode, Slot);
-	}
-
 	// Describes base pin types only; literal, parameter, and swizzle payloads need validation.
 	struct FMaterialProgramNodeSignature
 	{
@@ -339,8 +296,7 @@ namespace Durin
 		const MIR::FInstruction& Opcode, EMaterialProgramValueType ResultType)
 		-> std::optional<FMaterialProgramNodeSignature>;
 
-	// Resolves one concrete semantic result and validates every operand. The
-	// returned error is deterministic and independent from editor presentation.
+	// Operands must include any casts inserted during authoring.
 	ENGINE_API auto ResolveMaterialProgramNodeSemantics(
 		const MIR::FInstruction& Opcode,
 		EMaterialProgramValueType ResultType,
@@ -352,7 +308,5 @@ namespace Durin
 		-> std::span<const FMaterialSampleOutputDefinition>;
 	ENGINE_API auto FindMaterialSampleOutput(const MIR::FInstruction& Opcode, int32 OutputIndex)
 		-> const FMaterialSampleOutputDefinition*;
-	ENGINE_API auto GetMaterialNumericInputFallback(MIR::FInstruction Opcode,
-		EMaterialProgramValueType Type, uint32 Slot) -> std::vector<float>;
 
 }

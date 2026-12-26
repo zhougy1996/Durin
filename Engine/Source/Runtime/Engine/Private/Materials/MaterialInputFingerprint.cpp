@@ -61,7 +61,7 @@ namespace Durin::MaterialBuildPrivate
 			auto Node(const MIR::FNode& Node) -> void
 			{
 				Value(EncodeInstruction(Node.Instruction));
-				Value(Node.ResultType); Value(Node.LegalStages); Value(Node.ScalarBroadcastMask);
+				Value(Node.ResultType); Value(Node.LegalStages);
 				Sequence(Node.Inputs, MaterialProgramMaxNodeInputCount, [&](auto V) { Value(V); });
 				const auto Data = EncodeMaterialInstructionPayload(Node.Instruction);
 				Value(static_cast<uint32>(Data.index()));

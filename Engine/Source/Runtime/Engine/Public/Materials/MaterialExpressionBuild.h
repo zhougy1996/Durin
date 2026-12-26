@@ -65,7 +65,7 @@ namespace Durin
 
 		class FGraphBuilderImpl;
 
-		// A call-local emission interface. The builder owns traversal and invocation state.
+		// The graph builder owns this interface and the current expression identity.
 		// Register every output during Build; never retain the emitter beyond that call.
 		class FEmitter
 		{
@@ -78,7 +78,8 @@ namespace Durin
 			ENGINE_API auto Output(int32 Index, FValue Value) -> void;
 			ENGINE_API auto Resolve(const FMaterialExpressionInput& Input) -> FValue;
 			ENGINE_API auto InputDefaultFloat(const FMaterialExpressionInput& Input, float Default) -> uint32;
-			ENGINE_API auto ResolveNumericInput(const FMaterialNumericInput& Input) -> uint32;
+			// DefaultWidth constrains retained constants only. Zero allows any numeric width and defaults to scalar zero.
+			ENGINE_API auto ResolveNumericInput(const FMaterialNumericInput& Input, uint32 DefaultWidth = 0) -> uint32;
 			ENGINE_API auto ResolveIndex(const FMaterialExpressionInput& Input) -> uint32;
 			// Casts an emitted value or reports an error. Numeric casts can truncate
 			// trailing lanes or replicate a scalar to the requested vector width.
@@ -105,6 +106,7 @@ namespace Durin
 			using FAttributeAssignment = std::function<std::optional<uint32>(EMaterialProperty)>;
 			ENGINE_API auto Aggregate(uint32 Prototype, const FAttributeAssignment& Assignment) -> uint32;
 			ENGINE_API auto Attribute(uint32 Aggregate, EMaterialProperty Property) -> uint32;
+			// Operands must already match the instruction signature.
 			ENGINE_API auto Emit(FNode Node) -> uint32;
 			ENGINE_API auto CallShaderFunctionFile(std::string_view Source, FShaderFunction Signature,
 				std::span<const uint32> Arguments) -> uint32;
@@ -113,11 +115,6 @@ namespace Durin
 			ENGINE_API auto Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension = EMaterialTextureDimension::Texture2D) -> uint32;
 			ENGINE_API auto CollectionParameter(
 				const DMaterialParameterCollection& Collection, FGuid ParameterId) -> uint32;
-			ENGINE_API auto Numeric(FInstruction Instruction, EMaterialProgramValueType Type,
-				std::initializer_list<FMaterialNumericInputView> Inputs) -> uint32;
-			ENGINE_API auto Transform(ETransform Operation,
-				const FMaterialNumericInput& Input, EMaterialCoordinateSpace Source,
-				EMaterialCoordinateSpace Destination) -> uint32;
 			ENGINE_API auto StaticBool(FGuid DeclarationId, bool DefaultValue) -> FValue;
 			ENGINE_API auto StaticSwitch(const FMaterialExpressionInput& Condition,
 				const FMaterialNumericInput& FalseValue,
@@ -126,16 +123,19 @@ namespace Durin
 				const FMaterialExpressionInput& High) -> FValue;
 			ENGINE_API auto FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
 				const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> FValue;
-			ENGINE_API auto Coordinates() -> uint32;
 			ENGINE_API auto IsNormalTexture(FValue Value) const -> bool;
 			ENGINE_API auto Fail(std::string Message, FGuid PortId = {}) -> void;
 			ENGINE_API auto GetNode(uint32 Index) const -> const FNode&;
 		private:
 			friend class FGraphBuilderImpl;
-			FEmitter(FGraphBuilderImpl& InBuilder, FGuid InExpressionId)
-				: Builder(InBuilder), ExpressionId(InExpressionId) {}
+			explicit FEmitter(FGraphBuilderImpl& InBuilder) : Builder(InBuilder) {}
+			auto AttributeLiteral(EMaterialProperty Property, const FMaterialProgramLiteral& Value) -> uint32;
+			auto MatchesType(const FValue& Value, EMaterialProgramValueType Type) const -> bool;
+			auto TryValidCast(FValue Value, EMaterialProgramValueType DestType) -> FValue;
+			auto ResolveNumericLink(const FMaterialExpressionInput& Input) -> uint32;
+			auto ResolveOptionalChoice(const FMaterialExpressionInput& Input,
+				const FMaterialNumericInput& DefaultValue) -> FValue;
 			FGraphBuilderImpl& Builder;
-			const FGuid ExpressionId;
 		};
 
 		// Owning-thread, single-use build session. Finish publishes detached results.
