@@ -11,16 +11,30 @@ Modules: Sandbox
 mode `Durin::Sandbox::ADefaultGameMode`. The game mode selects
 `ADefaultPlayerController` and `APlayerPawn`. It spawns the pawn at the
 first authored `APlayerStart` in stable Actor
-order. `ThirdPersonTest` contains one intentional start at world location
-`(-14, 0, 0)`.
+order. The default level is `/Game/Levels/GrayboxStage15`.
 
-The pawn owns exactly one `DSimpleGroundMovementComponent`, one independent
-`DCapsuleComponent`, one collision-free `DStaticMeshComponent`, and one
-`DCameraComponent`. To respawn after pawn destruction, call
+`APlayerPawn` inherits its capsule root and movement component from
+[Engine Character](CharacterMovement.md). Sandbox adds a collision-free
+`DStaticMeshComponent` and a `DCameraComponent`. To respawn after pawn destruction, call
 `World->GetGameMode()->RestartPlayer(Controller)` on the active game mode.
 The new pawn begins play before possession. A controller that still possesses
 a pawn keeps it. Stop ends play for all actors. The host retires the entire
 play World and creates a fresh one for the next session.
+
+## Riding the graybox platforms
+
+From the default spawn, face forward and use the following routes. Each deck
+is an authored mesh actor with a [moving platform component](CharacterMovement.md#moving-platforms-and-movement-bases).
+
+| Route | Platform | What to try |
+| --- | --- | --- |
+| W + A | Lift | Approach as it descends. Step on at the bottom and ride 2.4 units up and back. |
+| W | Turntable | Stop off-center. The deck carries the pawn and turns its view 36 degrees per second. |
+| W + D | Shuttle | Intercept the deck near the middle of its route. Ride 5.4 units between endpoints. |
+
+The lift and shuttle reverse every three seconds. Release movement keys to
+ride, then press Space with a movement key to jump clear. The floor surrounds
+all three platforms so the player can walk back for another attempt.
 
 ## Controls
 
@@ -54,7 +68,7 @@ stop, or closing the gameplay window also releases the cursor and clears held
 gameplay input.
 
 Opposing digital inputs cancel. Digital movement scale is `1.0`; mouse delta
-uses `0.1` intent units per pixel and is admitted through the Engine's bounded
+uses `0.015` intent units per pixel and is admitted through the Engine's bounded
 one-sample control seam. Focus loss, pause, single-step, restart, and stop use
 the shared Engine action cancellation and one-use semantics. Interrupted held
 actions require release and a fresh press before resuming. Sandbox keeps no
@@ -95,7 +109,7 @@ finish using it. The detached host accepts no further menu input.
 
 ## Movement and camera tuning
 
-The fixed first-slice tune is:
+Sandbox supplies these settings.
 
 | Setting | Value |
 | --- | ---: |
@@ -108,7 +122,7 @@ The fixed first-slice tune is:
 | Maximum simulated delta | `0.05 s` |
 | Maximum step height | `0.45 units` |
 | Walkable floor normal Z | `0.7` |
-| Look scale | `4°` per intent unit |
+| Look scale | `8°` per intent unit |
 | Camera pitch range | `-80°` to `80°` |
 | Camera offset | `(-6, 0, 3)` |
 
@@ -121,31 +135,26 @@ surface sliding, floor snapping, and step-up/move/step-down attempts.
 Non-finite, zero, or negative delta does not advance the solver, and positive
 delta is capped at the documented maximum.
 
-The pawn applies yaw to its root and pitch to its camera. Level Start therefore
+Sandbox reads actual root yaw after platform transport, applies camera
+pitch and requests any additional root yaw from Engine movement. Level Start therefore
 uses the possessed pawn's discoverable camera through the generic controller
 view target. Play From Camera remains an explicit host override and does not
 change Sandbox camera ownership.
 
 ## Visual and limitations
 
-The default `ThirdPersonTest` level is an open-air, UE-style graybox arena built
-entirely from `/Engine/Models/Box`. A floor and four perimeter walls enclose the
-play space without a ceiling. Its interior contains a broad raised platform, a
-rotated-box ramp, return stairs, shoulder-height cover, a slalom lane, low cover,
-and four tall corner landmarks for movement and camera checks.
-
-The pawn loads Sandbox-owned `/Game/Models/GrayboxPawn`. Its persisted unit-box
-geometry is scaled to `(0.5, 0.5, 1.0)` and offset to `(0, 0, 1)` so its base
-rests on the ground plane. If the asset cannot load, the pawn logs the exact
+The pawn resolves its mesh through the configured `DefaultData` asset.
+It scales the mesh to the capsule diameter and height relative to the
+normalized mesh size and offsets the visual by one half height. If the asset cannot load, the pawn logs the exact
 path and asset error; possession, Capsule movement, and camera operation remain
 valid.
 
-`DSimpleGroundMovementComponent` collides only against supported simple World
-bodies. The current Box-authored arena therefore supplies its floor, walls,
-platform, rotated ramp, and stairs through `/Engine/Models/Box` collision.
+`DCharacterMovementComponent` collides only against supported simple World
+bodies. Use simple collision for floors, walls, ramps and steps.
 Without collidable floor geometry the pawn falls; there is no global `Z = 0`
-fallback. Moving platforms, dynamic rigid bodies, arbitrary triangle meshes,
-and a production rigid-body backend remain unsupported. `DPhysicsComponent`
+fallback. The player inherits [moving platform support](CharacterMovement.md#moving-platforms-and-movement-bases)
+from Character. Fully simulated rigid-body interaction remains outside the
+capsule solver. `DPhysicsComponent`
 is intentionally absent so the pawn has one velocity and transform authority.
 
 See [Runtime Collision](../Physics/Collision.md) for body, query, filtering,

@@ -45,11 +45,11 @@ namespace Durin
 
 	auto APawn::Tick(float DeltaSeconds) -> void
 	{
-		if (bHasPendingControlIntent)
+		if (bHasPendingControlIntent || ShouldMoveWithoutIntent())
 		{
 			const FPawnControlIntent Intent = PendingControlIntent;
 			ClearPendingControlIntent();
-			if (MovementComponent && MovementComponent->GetPawnOwner() == this)
+			if (MovementComponent && !MovementComponent->IsBeingDestroyed() && MovementComponent->GetPawnOwner() == this)
 			{
 				MovementComponent->PerformMovement(Intent, DeltaSeconds);
 			}

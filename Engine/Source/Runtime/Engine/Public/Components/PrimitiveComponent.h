@@ -118,7 +118,7 @@ namespace Durin
 		bool bSelectable = true;
 
 		ENGINE_API auto MoveComponentImpl(const FVector3& Delta, const FQuat& NewRotation,
-			bool bSweep, FHitResult* OutHit) -> bool override;
+			bool bSweep, FHitResult* OutHit, const DPrimitiveComponent* IgnoredComponent) -> bool override;
 		ENGINE_API auto OnComponentPendingKill() -> void override;
 		ENGINE_API virtual auto PopulateCollisionGeometry(FPhysicsBodyDesc& Desc) const -> bool;
 		ENGINE_API auto OnUpdateTransform() -> void override;

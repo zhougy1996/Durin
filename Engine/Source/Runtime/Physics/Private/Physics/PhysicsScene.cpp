@@ -31,18 +31,24 @@ namespace Durin
 				|| (Body.ComponentID && std::ranges::contains(Filter.IgnoredComponentIDs, Body.ComponentID));
 		}
 
-		auto ResolveResponse(const FPhysicsFilterData& Body, const FPhysicsQueryFilter& Query)
+		auto ResolveResponse(const FPhysicsFilterData& Body, uint8 QueryChannel,
+			const std::array<EPhysicsQueryResponse, MaximumPhysicsChannels>& Responses)
 			-> EPhysicsQueryResponse
 		{
-			if (Query.QueryChannel >= MaximumPhysicsChannels || Body.ObjectChannel >= MaximumPhysicsChannels)
+			if (QueryChannel >= MaximumPhysicsChannels || Body.ObjectChannel >= MaximumPhysicsChannels)
 				return EPhysicsQueryResponse::Ignore;
-			const EPhysicsQueryResponse BodyResponse = Body.Responses[Query.QueryChannel];
-			const EPhysicsQueryResponse QueryResponse = Query.Responses[Body.ObjectChannel];
+			const EPhysicsQueryResponse BodyResponse = Body.Responses[QueryChannel];
+			const EPhysicsQueryResponse QueryResponse = Responses[Body.ObjectChannel];
 			if (BodyResponse == EPhysicsQueryResponse::Ignore || QueryResponse == EPhysicsQueryResponse::Ignore)
 				return EPhysicsQueryResponse::Ignore;
 			if (BodyResponse == EPhysicsQueryResponse::Overlap || QueryResponse == EPhysicsQueryResponse::Overlap)
 				return EPhysicsQueryResponse::Overlap;
 			return EPhysicsQueryResponse::Block;
+		}
+
+		auto ResolveResponse(const FPhysicsFilterData& Body, const FPhysicsQueryFilter& Query) -> EPhysicsQueryResponse
+		{
+			return ResolveResponse(Body, Query.QueryChannel, Query.Responses);
 		}
 
 		auto IsCloser(const FPhysicsQueryHit& Candidate, const FPhysicsQueryHit& Current) -> bool
@@ -508,8 +514,19 @@ namespace Durin
 		return true;
 	}
 
+	auto FPhysicsScene::GetBodyPairResponse(FPhysicsActorHandle First, FPhysicsActorHandle Second) const
+		-> EPhysicsQueryResponse
+	{
+		if (!IsOwningThread()) return EPhysicsQueryResponse::Ignore;
+		const auto* A = FindBody(First);
+		const auto* B = FindBody(Second);
+		if (!A || !B || A == B) return EPhysicsQueryResponse::Ignore;
+		return ResolveResponse(A->Desc.Filter, B->Desc.Filter.ObjectChannel, B->Desc.Filter.Responses);
+	}
+
 	auto FPhysicsScene::SweepBody(FPhysicsActorHandle Handle, const FVector3& Delta, uint64 IgnoredOwnerID,
-		std::vector<FPhysicsQueryHit>* Touches, FPhysicsQueryHit& Block, const FVector3& StartOffset) const -> bool
+		std::vector<FPhysicsQueryHit>* Touches, FPhysicsQueryHit& Block, const FVector3& StartOffset,
+		FPhysicsActorHandle IgnoredBody) const -> bool
 	{
 		if (Touches) Touches->clear();
 		Block = {};
@@ -521,14 +538,13 @@ namespace Durin
 			EPhysicsQueryComplexity::Simple, Start);
 		if (!Moving || Moving.GetKind() == ECollisionGeometryKind::TriangleMesh) return true;
 		Start.Translation += StartOffset;
-		FPhysicsQueryFilter Filter;
-		Filter.QueryChannel = Source->Desc.Filter.ObjectChannel;
-		Filter.Responses = Source->Desc.Filter.Responses;
+		const auto& Filter = Source->Desc.Filter;
+		const auto* Ignored = FindBody(IgnoredBody);
 		const double Length = Math::Length(Delta);
 		auto Visit = [&](const FBodyRecord& Body) {
-			if (&Body == Source || (Body.Desc.OwnerID && (Body.Desc.OwnerID == IgnoredOwnerID
+			if (&Body == Source || &Body == Ignored || (Body.Desc.OwnerID && (Body.Desc.OwnerID == IgnoredOwnerID
 				|| Body.Desc.OwnerID == Source->Desc.OwnerID))) return;
-			const auto Response = ResolveResponse(Body.Desc.Filter, Filter);
+			const auto Response = ResolveResponse(Body.Desc.Filter, Filter.ObjectChannel, Filter.Responses);
 			if (Response == EPhysicsQueryResponse::Ignore || (Response == EPhysicsQueryResponse::Overlap
 				&& (!Touches || !Source->Desc.bGenerateOverlapEvents || !Body.Desc.bGenerateOverlapEvents))) return;
 			FTransform Pose;
@@ -580,12 +596,10 @@ namespace Durin
 		const auto& SourceGeometry = SelectQueryGeometry(Source->Desc, Source->SimpleQueryMask,
 			Source->ComplexQueryMask, EPhysicsQueryComplexity::Simple, SourceTransform);
 		if (!SourceGeometry) return ComponentIDs;
-		FPhysicsQueryFilter Filter;
-		Filter.QueryChannel = Source->Desc.Filter.ObjectChannel;
-		Filter.Responses = Source->Desc.Filter.Responses;
+		const auto& Filter = Source->Desc.Filter;
 		auto Visit = [&](const FBodyRecord& Other) {
 			if (&Other == Source || !Other.Desc.bGenerateOverlapEvents || !Other.Desc.ComponentID
-				|| ResolveResponse(Other.Desc.Filter, Filter) != EPhysicsQueryResponse::Overlap) return;
+				|| ResolveResponse(Other.Desc.Filter, Filter.ObjectChannel, Filter.Responses) != EPhysicsQueryResponse::Overlap) return;
 			FTransform Transform;
 			const auto& Geometry = SelectQueryGeometry(Other.Desc, Other.SimpleQueryMask,
 				Other.ComplexQueryMask, EPhysicsQueryComplexity::Simple, Transform);

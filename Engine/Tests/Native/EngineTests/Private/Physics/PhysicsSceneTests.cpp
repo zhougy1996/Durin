@@ -2828,3 +2828,28 @@ TEST(FPhysicsSimpleComplexTests, MaskOnlyUpdatesReuseSpatialBoundsAndRejectEmpty
 	ASSERT_TRUE(Scene.RemoveBody(Handle));
 	EXPECT_EQ(Scene.CaptureQueryDiagnostics().Mutations.UniqueGeometryResources, 0u);
 }
+
+TEST(FPhysicsSceneTests, MovementExcludesOnlyTheSelectedBodyGeneration)
+{
+	using namespace Durin;
+	FPhysicsScene Scene;
+	auto Source = MakeBoxBody({}, FVector3(0.25));
+	Source.OwnerID = 1;
+	auto Obstacle = MakeBoxBody({1, 0, 0}, FVector3(0.25));
+	Obstacle.OwnerID = 2;
+	const auto Mover = Scene.AddBody(Source);
+	const auto Deck = Scene.AddBody(Obstacle);
+	Obstacle.SimpleTransform.Translation.x = 2;
+	const auto Rail = Scene.AddBody(Obstacle);
+	FPhysicsQueryHit Hit;
+	ASSERT_TRUE(Scene.SweepBody(Mover, {3, 0, 0}, 1, nullptr, Hit, {}, Deck));
+	EXPECT_EQ(Hit.ActorHandle, Rail);
+	ASSERT_TRUE(Scene.SweepBody(Mover, {3, 0, 0}, 1, nullptr, Hit));
+	EXPECT_EQ(Hit.ActorHandle, Deck);
+	ASSERT_TRUE(Scene.RemoveBody(Deck));
+	Obstacle.SimpleTransform.Translation.x = 1;
+	const auto Replacement = Scene.AddBody(Obstacle);
+	ASSERT_NE(Deck, Replacement);
+	ASSERT_TRUE(Scene.SweepBody(Mover, {3, 0, 0}, 1, nullptr, Hit, {}, Deck));
+	EXPECT_EQ(Hit.ActorHandle, Replacement);
+}

@@ -4,16 +4,61 @@ Summary: Move Sandbox capsule locomotion into a reusable Engine Character, prese
 
 Last reviewed: 2026-12-27
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-27
 
 ## Current Status
 
-Planning only at `eb2c17adb`. Source inspection found that `APawn::Tick`
-dispatches movement only for pending intent. Sandbox owns the capsule,
-integrator, floor queries and camera. Its solver casts to `APlayerPawn` and
-uses a friend declaration to update look. Existing tests are the starting
-specification. No implementation or baseline run is claimed.
+Stages 0–5 passed on macOS arm64 with the changes in this commit on
+base `dcc508e0e`. Compared against the local UE 5.8.4 release in `UESource`, including
+`SetMovementMode`, `StartNewPhysics`, `ProcessLanded`, `IsValidLandingSpot`,
+`StepUp`, `TwoWallAdjust`, `PhysFlying` and `PhysCustom`.
+See the [runtime contract](../Runtime/Gameplay/CharacterMovement.md).
+
+### Evidence
+
+- Both projects were searched for the old type, component names, public
+  accessors and serialized references. Only Sandbox C++ needed migration.
+  Construction creates the capsule before attachments. Possession clears
+  stale samples on detach. Pawn tick consumes one sample. Accepted primitive
+  moves queue overlap transitions for World delivery. Destruction detaches
+  controllers and retires components.
+- Baseline on `MacOS-arm64-Debug-DurinEditor` passed full
+  `SandboxGameplayTests`, `WorldTests`, `PhysicsSceneTests` and
+  `InputActionTests`. Additional legacy cases for invalid delta, ledge
+  departure and steep geometry passed. Raw receipts and temporary trace
+  captures are under ignored `Build/Character/`.
+- Before and after migration, holding W for two seconds at 30, 60 and
+  120 Hz ended at X 11.250000625849, Y 0 and Z 0.001. Reference,
+  Production and Compare agreed at 60 Hz within 1e-8 per axis. W plus
+  Space and a first-frame mouse delta of (1000, -1000) at 60 Hz reached
+  Z 1.6 on frame 24, landed on frame 48 and retained yaw and pitch of 8°.
+  At frame 121 velocity was (5.94161, 0.835039, 0). Two intermediate
+  horizontal samples differed in the last printed digit. The thin trigger
+  sequence remained `+A-a`.
+- Step-down now requires walkable support. A capsule contact on a rounded
+  lip can use a verified tread on the same component inside its footprint.
+  This avoids a second lift through the overhead trigger at height 0.44.
+  All three query policies passed the focused traversal matrix.
+
+- Final `MacOS-arm64-Debug-DurinEditor` run passed the same four complete
+  targets, including 36 Character cases (15 individual and seven across
+  three policies). See `Build/Character/final.xml`. Input and collision
+  assertions were retained. The airborne jump, apex, landing and camera
+  checks now include fixed-frame assertions.
+- Built `SandboxGameReceipt` and `SandboxPluginBuild` on
+  `MacOS-arm64-Debug-DurinGame`. Refreshed the stale Editor plugin inventory
+  and cooked 11 packages to `Build/Character/Cook`. The standalone Metal
+  smoke used the default GrayboxStage15 level. An initial synthetic input
+  on the first application sample missed jump and look while the pawn was
+  above the floor. Repeated after 30 neutral 60 Hz ticks with support
+  confirmed at Z 0.001. W, Space and mouse delta (100, -100) over 90 ticks
+  produced apex 1.601, yaw/pitch 8° and a grounded end at
+  (8.169712, 1.148178, 0.001). Destruction and restart restored possession
+  and camera on a new pawn. The temporary automated command used synthetic
+  game input, so physical device capture was outside this check. Removed
+  the command, rebuilt Game and confirmed five ticks and clean shutdown
+  (`Build/Character/scripted2.log`, `Build/Character/finalStandalone.log`).
 
 ## Goal
 
@@ -72,15 +117,15 @@ The remaining references are in `Private/Components/CharacterMovementComponent.c
 
 ### Stage 0: Establish the Sandbox movement baseline
 
-- [ ] Trace construction, possession, tick, overlap and teardown through
+- [x] Trace construction, possession, tick, overlap and teardown through
   Engine and Sandbox. Search both projects in `Durin.dworkspace` for public
   types, default component names, reflected references and serialized uses
   before changing inheritance or retiring the Sandbox component.
-- [ ] Run `SandboxGameplayTests` and the affected native gameplay and
+- [x] Run `SandboxGameplayTests` and the affected native gameplay and
   collision suites on macOS. Record revision, preset, cases and outcomes.
   Keep raw traces under ignored `Build/`. Capture position, velocity, jump
   apex, landing time, camera angles and trigger order for scripted inputs.
-- [ ] Pin the two-second 30/60/120 Hz forward test (adjacent X differences
+- [x] Pin the two-second 30/60/120 Hz forward test (adjacent X differences
   at most `1e-4`) and 60 Hz Reference/Production/Compare position differences
   at most `1e-8` per axis. Record existing failures separately. Add missing
   characterization for invalid delta, ledge departure and steep step tops.
@@ -93,16 +138,16 @@ cases until a focused test documents the selected rule.
 
 Depends on Stage 0. Keep the existing Sandbox pawn playable during this stage.
 
-- [ ] Construct a reflected Character with one Pawn-profile capsule root and
+- [x] Construct a reflected Character with one Pawn-profile capsule root and
   one registered movement component. Preserve the foot origin by offsetting
   the local capsule center by half height. Verify spawn, duplicate, restart,
   possession transfer and teardown without a mesh or camera.
-- [ ] Retain the Pawn tick as the only movement dispatch. Allow Character to
+- [x] Retain the Pawn tick as the only movement dispatch. Allow Character to
   opt into neutral intent on an advancing tick with no submission. Keep
   ordinary Pawns intent-driven. Verify unpossessed dispatch advances,
   pause suppresses updates, single-step advances once and transferred input
   never replays. No second component tick.
-- [ ] Define a character hook that converts admitted intent into world-space
+- [x] Define a character hook that converts admitted intent into world-space
   movement and desired facing once per update. The solver commits root yaw.
   Consume jump edges once across all slices. Ignore non-finite or nonpositive
   delta before invoking look or movement. Cap simulated time at 0.05 seconds.
@@ -115,18 +160,18 @@ Pawn control case and rejection of a foreign or destroyed movement target.
 Depends on Stage 1. Extract the existing analytic acceleration and gravity
 integration into Engine. Retain the old solver only until Sandbox migration.
 
-- [ ] Implement Disabled, Walking and Falling with a single mode transition
+- [x] Implement Disabled, Walking and Falling with a single mode transition
   path. Disabled clears movement. Probe initial support without a spurious
   landing. Track hit, distance and walkability together. Refresh support
   after displacement, teleport and geometry changes.
-- [ ] Preserve Sandbox speed 6, acceleration 24, braking 32, gravity -20
+- [x] Preserve Sandbox speed 6, acceleration 24, braking 32, gravity -20
   and jump speed 8 in Durin units. Make air control configurable with the
   existing horizontal response as the Sandbox baseline. Reject airborne
   presses, clear upward velocity on ceilings and verify unpossessed falling.
-- [ ] Consume only elapsed time on impact. Pass remaining time into the
+- [x] Consume only elapsed time on impact. Pass remaining time into the
   next mode without restarting the frame budget. Bound zero-time retries,
   sweeps and transitions. Test a large delta and several contacts in one tick.
-- [ ] Deliver one landing callback per valid airborne landing, then change
+- [x] Deliver one landing callback per valid airborne landing, then change
   to Walking if still applicable. Notify actual mode changes once. Revalidate
   handles after callbacks and overlap dispatch. Test destruction, disabling
   movement and a callback-selected mode without overwriting that decision.
@@ -138,14 +183,14 @@ including no second jump or duplicate landing during a split frame.
 
 Depends on Stage 2. Use Engine fixtures without project assets.
 
-- [ ] Cover bounded initial penetration recovery, glancing slide, inside
+- [x] Cover bounded initial penetration recovery, glancing slide, inside
   corners, ramp ascent and descent, floor snap and steep-slope rejection.
   Exercise both sides of the normal-Z threshold 0.7 and step limit 0.45.
-- [ ] Replace the current step-down positive-Z test with validated support.
+- [x] Replace the current step-down positive-Z test with validated support.
   Probe up, forward and down before committing. Reject blocked headroom,
   excessive rise, unsupported edges and unwalkable tops. Stop if the actual
   committed path diverges or a callback invalidates the mover.
-- [ ] Assert rejected probes produce no touch events. Check accepted
+- [x] Assert rejected probes produce no touch events. Check accepted
   segments and thin triggers for ordered begin/end events with no duplicate
   publication. Run the same cases across supported scene query policies.
 
@@ -156,14 +201,14 @@ through blocking geometry. Record any deliberate change from Stage 0.
 
 Depends on Stage 3. Keep `APlayerPawn` as the project-facing type.
 
-- [ ] Derive it from `ACharacter`. Preserve capsule radius 0.4, half height
+- [x] Derive it from `ACharacter`. Preserve capsule radius 0.4, half height
   1.0, attachments, yaw-relative movement, camera limits and project tuning.
   Remove the friend dependency and project-specific cast from movement.
-- [ ] Migrate consumers and reflected component references together. Remove
+- [x] Migrate consumers and reflected component references together. Remove
   `DSimpleGroundMovementComponent`, redundant storage and duplicate helpers.
   Verify the existing GameMode, player defaults and restart path without
   changing asset data. Resolve any persisted type dependency before removal.
-- [ ] Compare Stage 0 traces and run affected Engine and Sandbox suites.
+- [x] Compare Stage 0 traces and run affected Engine and Sandbox suites.
   Exercise a second Engine-only character with different dimensions and
   speed to prove the solver has no project-specific constants.
 
@@ -174,16 +219,16 @@ existing Sandbox movement and collision assertions passing without relaxation.
 
 Depends on Stage 4. Keep these capabilities independent of Sandbox bindings.
 
-- [ ] Support a three-axis native movement request for Flying with bounded
+- [x] Support a three-axis native movement request for Flying with bounded
   acceleration, braking and collision. Verify no gravity or floor snap and
   correct support selection when returning to ground movement.
-- [ ] Dispatch Custom by a project-defined identifier through a native hook.
+- [x] Dispatch Custom by a project-defined identifier through a native hook.
   Require the same capsule authority and time budget. Test a short dash,
   missing handler, zero progress, blocked exit and transition back to Falling.
-- [ ] Run the final affected Engine and Sandbox tests on macOS arm64. Smoke
+- [x] Run the final affected Engine and Sandbox tests on macOS arm64. Smoke
   test standalone Sandbox movement, jumping, camera and respawn. Record
   revision, preset, input conditions, results and remaining limitations.
-- [ ] Publish the reusable contract in Runtime/Gameplay, update the World
+- [x] Publish the reusable contract in Runtime/Gameplay, update the World
   and Sandbox ownership descriptions, and validate the completed plan.
 
 Exit when all supported modes have executable coverage and the game project

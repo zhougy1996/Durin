@@ -26,6 +26,7 @@ set(_durin_world_test_sources
 	Private/World/WorldActorTests.cpp
 	Private/World/WorldComponentTests.cpp
 	Private/World/WorldLifetimeTests.cpp
+	Private/World/CharacterMovementTests.cpp
 	Private/World/NativeGameplayCoreTests.cpp
 )
 durin_add_native_test(WorldPartitionQualificationTests

@@ -65,7 +65,7 @@ namespace Durin
 	protected:
 		virtual auto CanExecute(const DLevel& Level) const -> bool = 0;
 		virtual auto ExecuteTick(float DeltaSeconds) -> void = 0;
-		virtual auto GetPrerequisite() const -> FTickFunction* { return nullptr; }
+		virtual auto GatherPrerequisites(std::vector<FTickFunction*>& Out) const -> void {}
 
 	private:
 		FTickRegistry* Registry = nullptr;
@@ -98,6 +98,7 @@ namespace Durin
 	protected:
 		auto CanExecute(const DLevel& Level) const -> bool override;
 		auto ExecuteTick(float DeltaSeconds) -> void override;
+		auto GatherPrerequisites(std::vector<FTickFunction*>& Out) const -> void override;
 
 	private:
 		AActor* Target = nullptr;
@@ -132,7 +133,7 @@ namespace Durin
 	protected:
 		auto CanExecute(const DLevel& Level) const -> bool override;
 		auto ExecuteTick(float DeltaSeconds) -> void override;
-		auto GetPrerequisite() const -> FTickFunction* override;
+		auto GatherPrerequisites(std::vector<FTickFunction*>& Out) const -> void override;
 
 	private:
 		ETickingGroup ComponentTickGroup = ETickingGroup::PrePhysics;
@@ -152,7 +153,7 @@ namespace Durin
 		// Seals the frame baseline and admits currently eligible registered nodes.
 		ENGINE_API auto StartFrame(float InDeltaSeconds) -> void;
 		// Executes one later serial group and returns false when World admission is lost.
-		ENGINE_API auto RunTickGroup(ETickingGroup Group) -> bool;
+		ENGINE_API static auto RunTickGroup(std::span<DLevel* const> Levels, ETickingGroup Group) -> bool;
 		ENGINE_API auto EndFrame() -> void;
 		// Detaches every non-owning node before the Level leaves its World.
 		ENGINE_API auto Reset() -> void;
@@ -171,6 +172,7 @@ namespace Durin
 
 		DLevel* Level = nullptr;
 		std::vector<FTickFunction*> RegisteredTicks;
+		std::vector<FTickFunction*> PrerequisiteStack;
 		std::array<std::vector<FTickFunction*>, static_cast<size_t>(ETickingGroup::PostPhysics) + 1> GroupQueues;
 		uint64 NextRegistrationOrder = 1;
 		uint64 Frame = 0;

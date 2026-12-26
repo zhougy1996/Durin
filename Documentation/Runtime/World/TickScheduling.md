@@ -84,8 +84,16 @@ Component's queue slot is encountered first. An Actor in an earlier group is
 already ordered by the barrier. A prerequisite in a later group is invalid and
 cancels the dependent Tick with a diagnostic.
 
-General user-authored prerequisites, priorities, batching, Tick intervals, and
-parallel dispatch are not part of this contract.
+A [based Character](../Gameplay/CharacterMovement.md#moving-platforms-and-movement-bases)
+also gathers the enabled Tick functions of its movable support actor and
+components through its own group. Later support ticks do not promote the
+Character into another group. Physics-driven transport can run separately
+in PostPhysics. Each group closes admission across all active levels before
+any of its callbacks run. A same-World prerequisite executes through its
+own Level registry and frame stamp. Cycles cancel the dependent callback.
+
+General user-authored priorities, batching, Tick intervals and parallel
+dispatch are outside this contract.
 
 ## Same-Frame Mutation
 
@@ -135,7 +143,7 @@ may still reference it.
 
 Frame admission performs one ordered pass over registered Tick functions.
 Each admitted function is appended to one retained group vector and is
-executed at most once; the engine-owned owner prerequisite adds at most one
-edge visit per Component. Group vectors retain capacity across frames, and no
-ownership-container snapshot or per-callback allocation is required by the
-scheduler.
+executed at most once. Each Component adds at most one owner edge.
+Each based Character inspects its support actor's components. The registry
+snapshots prerequisite pointers before recursive dispatch and retains stack
+and queue capacity across frames.

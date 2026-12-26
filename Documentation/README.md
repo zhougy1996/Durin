@@ -89,6 +89,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Asset definitions, editor opening, instance ownership, View policy, or Toolkit lifetime | [Asset definitions and editor lifetimes](Editor/Architecture/Framework/AssetEditors.md) |
 | World subsystem registration, per-World services, or subsystem retirement | [World subsystems](Runtime/World/WorldSubsystems.md) |
 | Level ownership, World play state, gameplay session, lifecycle mutation, or Actor iteration | [Level system](Runtime/World/LevelSystem.md) |
+| Character movement, moving platforms, movement bases, or locomotion callbacks | [Character movement](Runtime/Gameplay/CharacterMovement.md) |
 | Sandbox gameplay controls, tuning, camera, or ground-plane limits | [Sandbox gameplay](Runtime/Gameplay/SandboxGameplay.md) |
 | Logical input actions, binding overrides, context priority, UI capture, or cancellation | [Input actions](Runtime/Gameplay/InputActions.md) |
 | Core math aliases, operation semantics, or the GLM boundary | [Core math](Runtime/Core/Math.md) |

@@ -770,8 +770,10 @@ pawn or itself. Resolving the fallback replaces the old selection.
 `FPawnControlIntent` per advancing tick. It consumes that value exactly once
 before delegating to its single pawn-owned `DPawnMovementComponent` authority.
 The abstract base movement component exposes velocity and semantic movement
-dispatch only; gravity, collision, grounding, and jump policy belong to a
-concrete game module.
+dispatch. Ordinary Pawns require pending intent. [Character movement](../Gameplay/CharacterMovement.md)
+opts into neutral updates on advancing ticks so gravity and braking continue
+without a controller. The Character component owns grounding, jump and collision
+policy. Games supply tuning and convert input to world-space requests.
 
 ## Lifecycle Mutation
 

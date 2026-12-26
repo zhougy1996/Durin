@@ -163,8 +163,7 @@ namespace Durin
 			}
 			for (const ETickingGroup Group : {ETickingGroup::PrePhysics, ETickingGroup::Physics, ETickingGroup::PostPhysics})
 			{
-				for (auto* Level : Frame.Started.View())
-					if (!Level->TickRegistry.RunTickGroup(Group)) return;
+				if (!FTickRegistry::RunTickGroup(Frame.Started.View(), Group)) return;
 				if (Group == ETickingGroup::Physics)
 				{
 					DispatchOverlapNotifications();

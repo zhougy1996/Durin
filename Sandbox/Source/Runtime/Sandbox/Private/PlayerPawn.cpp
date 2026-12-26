@@ -8,7 +8,6 @@
 #include "Logging/LogMacros.h"
 #include "Math/Operations.h"
 #include "SandboxGameplayTuning.h"
-#include "SimpleGroundMovementComponent.h"
 #include "StaticMesh/StaticMesh.h"
 #include "PlayerPawnDefaults.h"
 #include "Engine/ProjectGameSettings.h"
@@ -16,27 +15,27 @@
 namespace Durin::Sandbox
 {
 	APlayerPawn::APlayerPawn(const FObjectInitializer& ObjectInitializer)
-		: Super(ObjectInitializer, /*bCreateDefaultRoot=*/false)
+		: Super(ObjectInitializer, GameplayTuning::CapsuleRadius, GameplayTuning::CapsuleHalfHeight)
 	{
-		GroundMovementComponent = CreateDefaultComponent<DSimpleGroundMovementComponent>("GroundMovement");
-		verify(SetMovementComponent(GroundMovementComponent.Get()));
-
-		CapsuleComponent = CreateDefaultComponent<DCapsuleComponent>("CollisionCapsule");
-		verify(SetRootComponent(CapsuleComponent.Get()));
-		verify(CapsuleComponent->SetCapsuleSize(
-			GameplayTuning::CapsuleRadius, GameplayTuning::CapsuleHalfHeight));
-		FTransform CapsulePose;
-		CapsulePose.Translation.z = GameplayTuning::CapsuleHalfHeight;
-		verify(CapsuleComponent->SetCapsuleLocalPose(CapsulePose));
-		verify(CapsuleComponent->SetCollisionProfileName(CollisionProfile::Pawn));
+		GetCharacterMovement()->Settings = {
+			.MaxSpeed = GameplayTuning::MaximumHorizontalSpeed,
+			.Acceleration = GameplayTuning::HorizontalAcceleration,
+			.Braking = GameplayTuning::HorizontalDeceleration,
+			.Gravity = GameplayTuning::Gravity,
+			.JumpSpeed = GameplayTuning::JumpImpulse,
+			.AirControl = 1.0,
+			.MaxStepHeight = GameplayTuning::MaximumStepHeight,
+			.WalkableFloorZ = GameplayTuning::WalkableFloorZ,
+			.FloorProbeDistance = GameplayTuning::FloorProbeDistance,
+			.SkinWidth = GameplayTuning::CollisionSkinWidth};
 
 		VisualComponent = CreateDefaultComponent<DStaticMeshComponent>("GrayboxVisual");
 		verify(VisualComponent->SetCollisionProfileName(CollisionProfile::NoCollision));
-		verify(VisualComponent->SetupAttachment(CapsuleComponent.Get()));
-		VisualComponent->SetRelativeTransform(CapsulePose);
+		verify(VisualComponent->SetupAttachment(GetCapsuleComponent()));
+		VisualComponent->SetRelativeLocation({0, 0, GameplayTuning::CapsuleHalfHeight});
 
 		CameraComponent = CreateDefaultComponent<DCameraComponent>("GameplayCamera");
-		verify(CameraComponent->SetupAttachment(CapsuleComponent.Get()));
+		verify(CameraComponent->SetupAttachment(GetCapsuleComponent()));
 		CameraComponent->SetRelativeLocation(GameplayTuning::CameraOffset);
 	}
 
@@ -49,8 +48,8 @@ namespace Durin::Sandbox
         {
             auto* Mesh = Defaults->Mesh.Get();
             const double BoxSide = Mesh->GetNormalizedSize();
-            const double Diameter = 2.0 * CapsuleComponent->GetCapsuleRadius();
-            const double Height = 2.0 * CapsuleComponent->GetCapsuleHalfHeight();
+            const double Diameter = 2.0 * GetCapsuleComponent()->GetCapsuleRadius();
+            const double Height = 2.0 * GetCapsuleComponent()->GetCapsuleHalfHeight();
             VisualComponent->SetRelativeScale3D(FVector3(Diameter, Diameter, Height) / BoxSide);
             VisualComponent->SetStaticMesh(Mesh);
         }
@@ -60,12 +59,16 @@ namespace Durin::Sandbox
 		Super::BeginPlay();
 	}
 
-	auto APlayerPawn::ConsumeLookIntent(const FVector2& Look) -> bool
+	auto APlayerPawn::GetYawDegrees() const -> double
 	{
-		if (Look.x == 0.0 && Look.y == 0.0) return false;
-		const double PreviousYawDegrees = YawDegrees;
+		return Math::QuaternionToEulerDegrees(GetActorTransform().Rotation).z;
+	}
+
+	auto APlayerPawn::BuildMovementRequest(const FPawnControlIntent& Intent) -> FCharacterMovementRequest
+	{
+		const auto& Look = Intent.Look;
+		const double YawDegrees = GetYawDegrees() + Look.x * GameplayTuning::LookDegreesPerIntent;
 		const double PreviousPitchDegrees = PitchDegrees;
-		YawDegrees += Look.x * GameplayTuning::LookDegreesPerIntent;
 		PitchDegrees = std::clamp(
 			PitchDegrees + Look.y * GameplayTuning::LookDegreesPerIntent,
 			GameplayTuning::MinimumPitchDegrees,
@@ -75,6 +78,12 @@ namespace Durin::Sandbox
 			CameraComponent->SetRelativeRotation(Math::MakeQuaternionFromAxisAngleDegrees(
 				-PitchDegrees, FVectorConstants::Right));
 		}
-		return YawDegrees != PreviousYawDegrees;
+		const double Yaw = Math::DegreesToRadians(YawDegrees);
+		const FVector3 Forward(std::cos(Yaw), std::sin(Yaw), 0);
+		const FVector3 Right(-Forward.y, Forward.x, 0);
+		FCharacterMovementRequest Request;
+		Request.Direction = Forward * Intent.Move.y + Right * Intent.Move.x;
+		if (Look.x != 0.0) Request.YawDegrees = YawDegrees;
+		return Request;
 	}
 }

@@ -11,6 +11,7 @@
 namespace Durin
 {
 	struct FHitResult;
+	class DPrimitiveComponent;
 	class DLevel;
 	class FSceneInterface;
 
@@ -73,7 +74,7 @@ namespace Durin
 
 		// Delta and NewRotation are in world space. Only the moved primitive sweeps its translation.
 		ENGINE_API auto MoveComponent(const FVector3& Delta, const FQuat& NewRotation,
-			bool bSweep, FHitResult* OutHit = nullptr) -> bool;
+			bool bSweep, FHitResult* OutHit = nullptr, const DPrimitiveComponent* IgnoredComponent = nullptr) -> bool;
 		ENGINE_API auto GetWorldLocation() const -> const FVector3&;
 		ENGINE_API auto SetWorldLocation(const FVector3& InLocation, bool bSweep = false, FHitResult* OutHit = nullptr) -> void;
 		ENGINE_API auto AddWorldOffset(const FVector3& Delta, bool bSweep = false, FHitResult* OutHit = nullptr) -> void;
@@ -97,7 +98,7 @@ namespace Durin
 
 protected:
 		ENGINE_API virtual auto MoveComponentImpl(const FVector3& Delta, const FQuat& NewRotation,
-			bool bSweep, FHitResult* OutHit) -> bool;
+			bool bSweep, FHitResult* OutHit, const DPrimitiveComponent* IgnoredComponent) -> bool;
 		ENGINE_API virtual auto OnUpdateTransform() -> void;
 		auto GetRenderScene() const -> FSceneInterface* { return RenderScene; }
 

@@ -230,17 +230,19 @@ namespace Durin
 		SetRelativeTransform(Transform);
 	}
 
-	auto DSceneComponent::MoveComponent(const FVector3& Delta, const FQuat& NewRotation, bool bSweep, FHitResult* OutHit) -> bool
+	auto DSceneComponent::MoveComponent(const FVector3& Delta, const FQuat& NewRotation, bool bSweep,
+		FHitResult* OutHit, const DPrimitiveComponent* IgnoredComponent) -> bool
 	{
 		if (OutHit) OutHit->Reset();
 		FQuat Rotation;
 		if (IsPendingKill() || IsBeingDestroyed() || !Math::IsFinite(GetWorldLocation() + Delta)
 			|| !Math::TryNormalize(NewRotation, Rotation)) return false;
 		if (Delta == FVector3(0.0) && Rotation == GetWorldRotation()) return true;
-		return MoveComponentImpl(Delta, Rotation, bSweep, OutHit);
+		return MoveComponentImpl(Delta, Rotation, bSweep, OutHit, IgnoredComponent);
 	}
 
-	auto DSceneComponent::MoveComponentImpl(const FVector3& Delta, const FQuat& NewRotation, bool, FHitResult*) -> bool
+	auto DSceneComponent::MoveComponentImpl(const FVector3& Delta, const FQuat& NewRotation, bool,
+		FHitResult*, const DPrimitiveComponent*) -> bool
 	{
 		FTransform End = GetWorldTransform();
 		End.Rotation = NewRotation;

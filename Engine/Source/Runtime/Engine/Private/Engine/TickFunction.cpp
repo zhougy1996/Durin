@@ -121,10 +121,15 @@ namespace Durin
 		if (Target) Target->TickComponent(DeltaSeconds);
 	}
 
-	auto FActorComponentTickFunction::GetPrerequisite() const -> FTickFunction*
+	auto FActorTickFunction::GatherPrerequisites(std::vector<FTickFunction*>& Out) const -> void
+	{
+		if (Target) Target->GatherTickPrerequisites(Out);
+	}
+
+	auto FActorComponentTickFunction::GatherPrerequisites(std::vector<FTickFunction*>& Out) const -> void
 	{
 		AActor* Owner = Target ? Target->GetOwner() : nullptr;
-		return Owner ? &Owner->PrimaryActorTick : nullptr;
+		if (Owner) Out.push_back(&Owner->PrimaryActorTick);
 	}
 
 	FTickRegistry::FTickRegistry(DLevel* InLevel)
@@ -153,18 +158,23 @@ namespace Durin
 		}
 	}
 
-	auto FTickRegistry::RunTickGroup(ETickingGroup Group) -> bool
+	auto FTickRegistry::RunTickGroup(std::span<DLevel* const> Levels, ETickingGroup Group) -> bool
 	{
-		CheckGameThreadContract();
-		if (!bTicking || !Level || Group > ETickingGroup::PostPhysics) return false;
+		// Seal the group across all active levels before following cross-level edges.
 		const int32 GroupIndex = static_cast<int32>(Group);
-		if (GroupIndex <= CurrentGroup) return false;
-		CurrentGroup = GroupIndex;
-		auto& Queue = GroupQueues[TickGroupIndex(Group)];
-		for (size_t Index = 0; Index < Queue.size(); ++Index)
+		for (auto* Level : Levels)
 		{
-			FTickFunction* TickFunction = Queue[Index];
-			if (TickFunction && !ExecuteQueued(*TickFunction)) return false;
+			auto& Registry = Level->TickRegistry;
+			Registry.CheckGameThreadContract();
+			if (!Registry.bTicking || Group > ETickingGroup::PostPhysics || GroupIndex <= Registry.CurrentGroup)
+				return false;
+			Registry.CurrentGroup = GroupIndex;
+		}
+		for (auto* Level : Levels)
+		{
+			auto& Registry = Level->TickRegistry;
+			for (auto* Tick : Registry.GroupQueues[TickGroupIndex(Group)])
+				if (Tick && !Registry.ExecuteQueued(*Tick)) return false;
 		}
 		return true;
 	}
@@ -271,33 +281,35 @@ namespace Durin
 			return true;
 		}
 
-		if (FTickFunction* Prerequisite = TickFunction.GetPrerequisite(); Prerequisite
-			&& Prerequisite->Registry == this
-			&& Prerequisite->bEnabled)
+		// Snapshot edges before any prerequisite can mutate the owner's components.
+		// Recursive calls can grow the shared stack, so retain indices only.
+		const size_t First = PrerequisiteStack.size();
+		TickFunction.GatherPrerequisites(PrerequisiteStack);
+		const size_t End = PrerequisiteStack.size();
+		TickFunction.bVisiting = true;
+		for (size_t Index = First; Index < End && !TickFunction.bCancelled; ++Index)
 		{
-			const int32 PrerequisiteGroup = static_cast<int32>(Prerequisite->TickGroup);
-			if (PrerequisiteGroup > CurrentGroup)
+			auto* Prerequisite = PrerequisiteStack[Index];
+			auto* Registry = Prerequisite->Registry;
+			if (!Registry || !Prerequisite->bEnabled || !Registry->bTicking
+				|| Registry->Level->GetWorld() != World || Registry->CurrentGroup != CurrentGroup) continue;
+			const int32 Group = static_cast<int32>(Prerequisite->TickGroup);
+			if (Group > CurrentGroup || Prerequisite->bVisiting)
 			{
-				DURIN_ERROR("Tick prerequisite belongs to a later group; dependent Tick was cancelled.");
+				DURIN_ERROR("Invalid later group or cycle in Tick prerequisites. Dependent Tick cancelled.");
 				TickFunction.bCancelled = true;
-				return true;
+				break;
 			}
-			if (PrerequisiteGroup == CurrentGroup
-				&& Prerequisite->QueuedFrame == Frame
-				&& Prerequisite->ExecutedFrame != Frame)
+			if (Group == CurrentGroup && Prerequisite->QueuedFrame == Registry->Frame
+				&& Prerequisite->ExecutedFrame != Registry->Frame && !Registry->ExecuteQueued(*Prerequisite))
 			{
-				if (TickFunction.bVisiting)
-				{
-					DURIN_ERROR("Tick prerequisite cycle detected; dependent Tick was cancelled.");
-					TickFunction.bCancelled = true;
-					return true;
-				}
-				TickFunction.bVisiting = true;
-				const bool bContinue = ExecuteQueued(*Prerequisite);
+				PrerequisiteStack.resize(First);
 				TickFunction.bVisiting = false;
-				if (!bContinue) return false;
+				return false;
 			}
 		}
+		PrerequisiteStack.resize(First);
+		TickFunction.bVisiting = false;
 
 		if (TickFunction.Registry != this
 			|| TickFunction.bCancelled

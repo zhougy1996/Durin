@@ -217,14 +217,17 @@ namespace Durin
 	}
 
 	auto DPrimitiveComponent::MoveComponentImpl(const FVector3& Delta, const FQuat& NewRotation,
-		bool bSweep, FHitResult* OutHit) -> bool
+		bool bSweep, FHitResult* OutHit, const DPrimitiveComponent* IgnoredComponent) -> bool
 	{
 		auto* World = GetPhysicsWorld();
 		if (!bSweep || !World || !GetPhysicsActorHandle().IsValid() || Delta == FVector3(0.0))
-			return Super::MoveComponentImpl(Delta, NewRotation, false, nullptr);
+			return Super::MoveComponentImpl(Delta, NewRotation, false, nullptr, nullptr);
 		std::vector<FPhysicsQueryHit> Touches;
 		FPhysicsQueryHit Block;
-		if (!World->GetPhysicsScene().SweepBody(GetPhysicsActorHandle(), Delta, PhysicsPrivate::MakeObjectID(GetOwner()), &Touches, Block))
+		const auto IgnoredBody = IgnoredComponent && IgnoredComponent->GetPhysicsWorld() == World
+			? IgnoredComponent->GetPhysicsActorHandle() : FPhysicsActorHandle{};
+		if (!World->GetPhysicsScene().SweepBody(GetPhysicsActorHandle(), Delta,
+			PhysicsPrivate::MakeObjectID(GetOwner()), &Touches, Block, {}, IgnoredBody))
 			return false;
 		if (Block.IsHit() && OutHit) OutHit->SetFromPhysicsHit(Block);
 		if (World->IsActorPlayActive() && CanGenerateOverlaps())
@@ -237,7 +240,7 @@ namespace Durin
 			}
 		}
 		// Publishing the final pose reconciles all pending touches against actual end overlaps.
-		const bool bMoved = Super::MoveComponentImpl(Delta * Block.Time, NewRotation, false, nullptr);
+		const bool bMoved = Super::MoveComponentImpl(Delta * Block.Time, NewRotation, false, nullptr, nullptr);
 		if (!bMoved && !Touches.empty()) RefreshOverlaps();
 		return bMoved;
 	}

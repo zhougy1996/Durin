@@ -25,7 +25,7 @@
 #include "PlayerPawn.h"
 #include "Physics/PhysicsScene.h"
 #include "SandboxGameplayTuning.h"
-#include "SimpleGroundMovementComponent.h"
+#include "Components/CharacterMovementComponent.h"
 
 #include <gtest/gtest.h>
 
@@ -523,8 +523,9 @@ TEST(FSandboxGameplayReflectionTests, ResolvesExactConcreteRolesAcrossTheProject
 		"Durin::Sandbox::ADefaultPlayerController");
 	EXPECT_EQ(Durin::Sandbox::APlayerPawn::StaticClass()->GetQualifiedName().ToString(),
 		"Durin::Sandbox::APlayerPawn");
-	EXPECT_EQ(Durin::Sandbox::DSimpleGroundMovementComponent::StaticClass()->GetQualifiedName().ToString(),
-		"Durin::Sandbox::DSimpleGroundMovementComponent");
+	EXPECT_TRUE(Durin::Sandbox::APlayerPawn::StaticClass()->IsChildOf(Durin::ACharacter::StaticClass()));
+	EXPECT_EQ(Durin::DCharacterMovementComponent::StaticClass()->GetQualifiedName().ToString(),
+		"Durin::DCharacterMovementComponent");
 	EXPECT_TRUE(GameModeClass->IsChildOf(Durin::AGameMode::StaticClass()));
 }
 
@@ -631,7 +632,7 @@ TEST(FSandboxGameplayBootstrapTests, SelectsOwnsRestartsAndTearsDownConcreteRole
 		Durin::Sandbox::ADefaultPlayerController::StaticClass());
 	EXPECT_EQ(World->GetLocalPlayerController()->GetPawn(), Pawn);
 	EXPECT_EQ(World->GetLocalPlayerController()->GetViewTarget(), Pawn);
-	EXPECT_EQ(Pawn->GetMovementComponent(), Pawn->GetGroundMovementComponent());
+	EXPECT_EQ(Pawn->GetMovementComponent(), Pawn->GetCharacterMovement());
 	EXPECT_NE(Pawn->GetVisualComponent(), nullptr);
 	EXPECT_NE(Pawn->GetCapsuleComponent(), nullptr);
 	EXPECT_EQ(Pawn->GetVisualComponent()->GetCollisionEnabled(), Durin::ECollisionEnabled::NoCollision);
@@ -669,7 +670,7 @@ TEST(FSandboxGameplayMovementTests, AcceleratesJumpsLandsAndAppliesBoundedLook)
 	World->Tick({.DeltaSeconds = 1.0f / 60.0f, .GameInput = &Input});
 	EXPECT_GT(Pawn->GetActorTransform().Translation.x, 0.0);
 	EXPECT_GT(Pawn->GetActorTransform().Translation.z, 0.0);
-	EXPECT_GT(Pawn->GetGroundMovementComponent()->GetVelocity().z, 0.0);
+	EXPECT_GT(Pawn->GetCharacterMovement()->GetVelocity().z, 0.0);
 	EXPECT_DOUBLE_EQ(Pawn->GetYawDegrees(), Durin::Sandbox::GameplayTuning::LookDegreesPerIntent);
 	EXPECT_DOUBLE_EQ(Pawn->GetPitchDegrees(), Durin::Sandbox::GameplayTuning::LookDegreesPerIntent);
 	EXPECT_TRUE(Durin::Math::AreRotationsEquivalent(
@@ -686,13 +687,16 @@ TEST(FSandboxGameplayMovementTests, AcceleratesJumpsLandsAndAppliesBoundedLook)
 	for (int Frame = 0; Frame < 120; ++Frame)
 	{
 		World->Tick({.DeltaSeconds = 1.0f / 60.0f, .GameInput = &Input});
+		if (Frame == 22) EXPECT_NEAR(Pawn->GetActorTransform().Translation.z, 1.6, 1.e-5);
+		if (Frame == 45) EXPECT_FALSE(Pawn->GetCharacterMovement()->IsGrounded());
+		if (Frame == 46) EXPECT_TRUE(Pawn->GetCharacterMovement()->IsGrounded());
 		Durin::FGameInputStateTestAccess::FinishTick(Input);
 	}
 	EXPECT_NEAR(Pawn->GetActorTransform().Translation.z, 0.0, 0.01);
-	EXPECT_TRUE(Pawn->GetGroundMovementComponent()->IsGrounded());
+	EXPECT_TRUE(Pawn->GetCharacterMovement()->IsGrounded());
 	EXPECT_LE(Durin::Math::Length(Durin::FVector2(
-		Pawn->GetGroundMovementComponent()->GetVelocity().x,
-		Pawn->GetGroundMovementComponent()->GetVelocity().y)),
+		Pawn->GetCharacterMovement()->GetVelocity().x,
+		Pawn->GetCharacterMovement()->GetVelocity().y)),
 		Durin::Sandbox::GameplayTuning::MaximumHorizontalSpeed + 1.0e-9);
 	DestroyWorld(World);
 }
@@ -712,7 +716,7 @@ TEST(FSandboxGameplayMovementTests, FallingPawnCrossesThinTriggerInOneGameplayTi
 	Pawn->OnActorBeginOverlap.AddLambda([&](auto&, auto Peer) { EXPECT_EQ(Peer.ResolveObjectPtr(), Trigger->GetOwner()); Events += 'A'; });
 	Capsule->OnComponentEndOverlap.AddLambda([&](auto&, auto Peer) { EXPECT_EQ(Peer.ResolveObjectPtr(), Trigger); Events += '-'; });
 	Pawn->OnActorEndOverlap.AddLambda([&](auto&, auto Peer) { EXPECT_EQ(Peer.ResolveObjectPtr(), Trigger->GetOwner()); Events += 'a'; });
-	Pawn->GetGroundMovementComponent()->SetVelocity({0, 0, -64});
+	Pawn->GetCharacterMovement()->SetVelocity({0, 0, -64});
 	FGameInputState Input;
 	FGameInputStateTestAccess::EnableAndFocus(Input);
 	World->Tick({.DeltaSeconds = 0.05f, .GameInput = &Input});
@@ -803,8 +807,8 @@ TEST(FSandboxGameplayCollisionTests, FallsWithoutCollisionAndRejectsAirborneJump
 		Durin::FGameInputStateTestAccess::FinishTick(Input);
 	}
 	EXPECT_LT(Pawn->GetActorTransform().Translation.z, -1.0);
-	EXPECT_FALSE(Pawn->GetGroundMovementComponent()->IsGrounded());
-	EXPECT_LT(Pawn->GetGroundMovementComponent()->GetVelocity().z, 0.0);
+	EXPECT_FALSE(Pawn->GetCharacterMovement()->IsGrounded());
+	EXPECT_LT(Pawn->GetCharacterMovement()->GetVelocity().z, 0.0);
 	DestroyWorld(World);
 }
 
@@ -838,7 +842,7 @@ TEST(FSandboxGameplayCollisionTests, StopsAtWallsAndLandsOnRaisedPlatforms)
 		Durin::FGameInputStateTestAccess::FinishTick(EmptyInput);
 	}
 	EXPECT_NEAR(Pawn->GetActorTransform().Translation.z, 1.5, 0.02);
-	EXPECT_TRUE(Pawn->GetGroundMovementComponent()->IsGrounded());
+	EXPECT_TRUE(Pawn->GetCharacterMovement()->IsGrounded());
 	DestroyWorld(World);
 }
 
@@ -876,7 +880,7 @@ TEST(FSandboxGameplayCollisionTests, RejectsCeilingsAndStepsAcrossSupportedHeigh
 		HighestZ = std::max(HighestZ, Pawn->GetActorTransform().Translation.z);
 	}
 	EXPECT_LT(HighestZ, 0.51);
-	EXPECT_TRUE(Pawn->GetGroundMovementComponent()->IsGrounded());
+	EXPECT_TRUE(Pawn->GetCharacterMovement()->IsGrounded());
 	DestroyWorld(World);
 
 	World = CreateGameplayWorld();
@@ -894,5 +898,80 @@ TEST(FSandboxGameplayCollisionTests, RejectsCeilingsAndStepsAcrossSupportedHeigh
 	}
 	EXPECT_GT(HighestZ, 0.25);
 	EXPECT_GT(Pawn->GetActorTransform().Translation.x, 3.0);
+	DestroyWorld(World);
+}
+
+TEST(FSandboxGameplayMovementTests, RejectsInvalidDeltaAndLeavesFiniteFloor)
+{
+	using namespace Durin;
+	auto* World = CreateGameplayWorld(false);
+	AddCollisionBox(*World, "Shelf", {0, 0, -0.5}, {1, 2, 0.5});
+	auto* Pawn = BeginGameplay(*World);
+	auto* Movement = Pawn->GetCharacterMovement();
+	Movement->SetVelocity({1, 0, 0});
+	const auto Start = Pawn->GetActorTransform().Translation;
+	for (float Delta : {0.f, -1.f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()})
+	{
+		Pawn->Tick(Delta);
+		EXPECT_EQ(Pawn->GetActorTransform().Translation, Start);
+		EXPECT_EQ(Movement->GetVelocity(), FVector3(1, 0, 0));
+	}
+	FGameInputState Input;
+	FGameInputStateTestAccess::EnableAndFocus(Input);
+	FGameInputStateTestAccess::SetKey(Input, EKey::W, true);
+	for (int Frame = 0; Frame < 45; ++Frame)
+	{
+		World->Tick({.DeltaSeconds = 1.f / 60.f, .GameInput = &Input});
+		FGameInputStateTestAccess::FinishTick(Input);
+	}
+	EXPECT_GT(Pawn->GetActorTransform().Translation.x, 1.5);
+	EXPECT_LT(Pawn->GetActorTransform().Translation.z, 0.0);
+	EXPECT_LT(Movement->GetVelocity().z, 0.0);
+	DestroyWorld(World);
+}
+
+TEST(FSandboxGameplayCollisionTests, SteepTopCannotSustainGroundedMovement)
+{
+	using namespace Durin;
+	auto* World = CreateGameplayWorld();
+	AddCollisionBox(*World, "Steep", {2, 0, 0.35}, {1, 2, 0.1},
+		Math::MakeQuaternionFromAxisAngleDegrees(-60.0, FVectorConstants::Right));
+	auto* Pawn = BeginGameplay(*World);
+	FGameInputState Input;
+	FGameInputStateTestAccess::EnableAndFocus(Input);
+	FGameInputStateTestAccess::SetKey(Input, EKey::W, true);
+	for (int Frame = 0; Frame < 60; ++Frame)
+	{
+		World->Tick({.DeltaSeconds = 1.f / 60.f, .GameInput = &Input});
+		FGameInputStateTestAccess::FinishTick(Input);
+	}
+	EXPECT_LT(Pawn->GetActorTransform().Translation.x, 2.0);
+	DestroyWorld(World);
+}
+
+TEST(FSandboxGameplayMovementTests, TurntableRotatesCameraAndSubsequentYawRelativeInput)
+{
+	using namespace Durin;
+	auto* World = CreateGameplayWorld(false);
+	auto* Deck = AddCollisionBox(*World, "Turntable", {0, 0, -0.5}, {8, 8, 0.5});
+	auto* Pawn = BeginGameplay(*World);
+	FGameInputState Input;
+	FGameInputStateTestAccess::EnableAndFocus(Input);
+	FGameInputStateTestAccess::SetMousePosition(Input, {0, 0});
+	World->Tick({.DeltaSeconds = 1.f / 60.f, .GameInput = &Input});
+	FGameInputStateTestAccess::FinishTick(Input);
+	ASSERT_EQ(Pawn->GetMovementBase(), Deck);
+	Deck->SetWorldRotation(Math::MakeQuaternionFromAxisAngleDegrees(90, FVectorConstants::Up));
+	FGameInputStateTestAccess::SetKey(Input, EKey::W, true);
+	World->Tick({.DeltaSeconds = 1.f / 60.f, .GameInput = &Input});
+	FGameInputStateTestAccess::FinishTick(Input);
+	EXPECT_NEAR(Pawn->GetYawDegrees(), 90, 1.e-7);
+	EXPECT_NEAR(Pawn->GetActorTransform().Translation.x, 0, 1.e-7);
+	EXPECT_GT(Pawn->GetActorTransform().Translation.y, 0);
+	EXPECT_LT(Pawn->GetCameraComponent()->GetWorldLocation().y, -5);
+	FGameInputStateTestAccess::SetMousePosition(Input, {100, 0});
+	World->Tick({.DeltaSeconds = 1.f / 60.f, .GameInput = &Input});
+	EXPECT_NEAR(Pawn->GetYawDegrees(), 90 + Sandbox::GameplayTuning::LookDegreesPerIntent, 1.e-7);
+	EXPECT_EQ(Pawn->GetPitchDegrees(), 0);
 	DestroyWorld(World);
 }

@@ -236,6 +236,8 @@ namespace Durin
 		auto UnregisterTickFunction() -> void;
 
 	protected:
+		// Gather live dependencies without running gameplay callbacks. The registry owns execution.
+		virtual auto GatherTickPrerequisites(std::vector<FTickFunction*>& Out) const -> void {}
 		DPROPERTY()
 		std::string ActorLabel;
 
@@ -304,6 +306,7 @@ namespace Durin
 		std::unique_ptr<FScopedSuspendRerunConstructionScripts> EditConstructionSuspension;
 		std::string NativeConstructionError;
 
+		friend struct FActorTickFunction;
 		friend class DActorComponent;
 		friend class DWorld;
 		friend class DLevel;

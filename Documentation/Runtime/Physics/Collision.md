@@ -489,6 +489,12 @@ root can therefore carry colliding children through a wall. Calling
 `SetWorldLocation` directly on an attached primitive sweeps that primitive
 when requested and preserves its attachment.
 
+A swept `MoveComponent` can exclude one primitive for that operation.
+The exclusion uses a body handle from the same World, including its generation.
+[Platform transport](../Gameplay/CharacterMovement.md#moving-platforms-and-movement-bases)
+uses this to ride the deck while retaining collisions with sibling components.
+The next move uses normal collision filtering.
+
 The Sandbox player uses a capsule root with its shape centered above the
 Actor's foot position. Walk, slide, step up/forward/down, penetration
 recovery and floor snapping use component moves. Floor and ledge probes
@@ -658,7 +664,7 @@ The implementation is synchronous and query-only. Programmatic low-level
 compounds are qualified; reflected compound authoring is deferred. Writable
 collision editing, multiple hulls, convex decomposition, per-feature materials,
 public feature IDs, dynamic rigid bodies, forces, constraints, asynchronous
-stepping, moving platforms, and project-defined
+stepping and project-defined
 profiles remain future work.
 The cross-plan sequencing for scalable queries, geometry, cooked collision,
 and evidence-gated simulation or backend work is maintained in the

@@ -160,10 +160,15 @@ namespace Durin
 		PHYSICS_API auto AddBody(const FPhysicsBodyDesc& Desc) -> FPhysicsActorHandle;
 		PHYSICS_API auto RemoveBody(FPhysicsActorHandle Handle) -> bool;
 		PHYSICS_API auto UpdateBody(FPhysicsActorHandle Handle, const FPhysicsBodyDesc& Desc) -> bool;
+		// The same two-sided response used by body sweeps. Missing bodies resolve to Ignore.
+		PHYSICS_API auto GetBodyPairResponse(FPhysicsActorHandle First, FPhysicsActorHandle Second) const
+			-> EPhysicsQueryResponse;
 		// Ordered touches through the nearest accepted block for one component translation.
 		// A null touch list requests only blocking hits; StartOffset translates the query pose.
+		// IgnoredBody excludes only this generation, leaving sibling bodies eligible.
 		PHYSICS_API auto SweepBody(FPhysicsActorHandle Handle, const FVector3& Delta, uint64 IgnoredOwnerID,
-			std::vector<FPhysicsQueryHit>* Touches, FPhysicsQueryHit& Block, const FVector3& StartOffset = FVector3(0.0)) const -> bool;
+			std::vector<FPhysicsQueryHit>* Touches, FPhysicsQueryHit& Block, const FVector3& StartOffset = FVector3(0.0),
+			FPhysicsActorHandle IgnoredBody = {}) const -> bool;
 		// Returns component IDs in stable order for pairs with a two-sided Overlap response.
 		PHYSICS_API auto FindBodyOverlaps(FPhysicsActorHandle Handle) const -> std::vector<uint64>;
 		PHYSICS_API auto ContainsBody(FPhysicsActorHandle Handle) const -> bool;
