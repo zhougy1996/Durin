@@ -47,13 +47,12 @@ data, payload validation, resource publication, and compilation readiness querie
 - A Texture2D build request carries source identity in its retained source
   snapshot alongside settings. Workers return platform data and diagnostics, never source
   pixels for installation. Optional source replacements belong to the
-  GameThread result-application context. Rebuilds preserve the existing source;
-  initial imports and legacy image reimports commit validated source, settings
-  and metadata before starting independent DDC work through `PostEditChange`.
-  Both paths validate source, recipe and normalized provenance before admission.
-  For DDS replacement, Engine's `DTexture2D::ReplaceImportedSource` submits
-  the candidate through the texture compiler and waits for that request's
-  owner-thread completion. Only a successful build installs its
+  GameThread result-application context. Rebuilds preserve the existing source.
+  Initial standalone imports commit validated source, settings and metadata
+  before starting independent DDC work through `PostEditChange`.
+  For every reimport and factory overwrite, `DTexture2D::ReplaceImportedSource`
+  submits the candidate through the texture compiler and waits for that
+  request's owner-thread completion. Only a successful build installs its
   source, settings, provenance and platform data together. Saving remains a
   separate upper-layer operation.
 - The Texture2D builder analyzes alpha from the input image when selecting
@@ -601,11 +600,17 @@ checks the captured snapshot again before decoding. Explicit factories
 still enforce their own dimension and format policy.
 
 For Texture2D, first import, stored-hint reimport and selected-file reimport
-share `PrepareTexture2DImport`. It validates the extension and size budget, hashes
-and decodes one immutable snapshot, and records the source defaults and
-replacement policy. AssetForge resolves the hint and chooses settings before
-handing the candidate to Engine. Reimport retains authored settings. Explicit
-settings take precedence over automatic defaults. The 2D factory accepts one DDS image.
+share `PrepareTexture2DImport`. It checks the extension and size budget and
+captures one immutable snapshot. Standalone and scene imports pass captured
+bytes through `PrepareTexture2DSource` for decoding. The prepared value holds
+source and provenance only. TextureEditor calls `InferUsage` for new files,
+on the worker for batch imports. An unconfigured factory infers DDS usage
+and uses the default color usage for ordinary images. Scene imports use
+material roles directly. Explicit settings, reimports and overwrites that
+preserve settings skip filename classification and normal-map sampling.
+`ResolveSettings` applies source transfer hints to the selected settings.
+
+The 2D factory accepts one DDS image.
 Typed color follows an explicit transfer override,
 then DX10 transfer, then legacy sRGB. Data, normals and HDR are linear.
 RG8 defaults to data. Explicit normals interpret XY as unsigned normalized

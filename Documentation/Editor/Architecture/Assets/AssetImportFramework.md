@@ -224,19 +224,20 @@ migration; the text entry is an explicit transitional contract.
 Texture2D source translation and preparation return expected owned values with
 an owned diagnostic string on failure. They expose no partial output and do not
 log. Capture and decode failures are formatted at their boundary; factories retain
-that message directly without nested preparation/submission variants. Texture2D
-source-file reimport returns `FReimportResult` wrapping `EReimportResult`
-(`Succeeded`, `Failed`, `Canceled`) after a validated GameThread commit of Source,
-settings and import metadata. Unsupported types and missing/invalid source are
-failure causes, not additional terminal states. `DTexture2D::SetImportedSource`
-drains prior compilation before installing that candidate and marks the package
-Dirty. The adapter calls `PostEditChange`, which routes a full-object edit through
-`DTexture::PostEditChangeProperty` and starts independent DDC compilation; build failure or cancellation keeps
-the committed authored data. Imports have no compiler-result mailbox or deferred
-completion callback. Compiler completion still uses `FTextureOperationResult`.
-Factories do not save. `FReimportResult::Status`, `Message` and `FactoryCause`
-describe only source capture, validation and authored application. Its boolean
-conversion checks reimport success independently of persistence. `FReimportManager`
+that message directly without nested preparation/submission variants.
+On initial standalone import, `DTexture2D::SetImportedSource` installs the validated
+source, settings and metadata. The factory starts independent DDC compilation
+through `PostEditChange`. Scene imports reuse the same source preparation and
+metadata construction, including the captured hash and size of external images.
+They install the detached build on a private candidate before graph publication.
+
+Texture2D reimports and factory overwrites use `DTexture2D::ReplaceImportedSource`
+for all supported file formats. They wait for successful compilation before
+publishing the candidate. Failure or cancellation leaves the previous asset
+intact. Source-file reimport returns `FReimportResult` with status `Succeeded`,
+`Failed` or `Canceled`. Its message and factory cause can include build failures.
+Factories do not save. The result's boolean conversion checks reimport success
+independently of persistence. `FReimportManager`
 performs saving only after successful reimport when `FReimportOptions::bSave` is
 set. `SaveResult` is an optional owned `FSavePackageResult`: absent when saving was
 not attempted, and present for both successful and failed saves. Failed or canceled
@@ -266,14 +267,14 @@ AssetForgeBuiltins-owned error code and a copy of the rejected settings. Import 
 capacity and atlas/volume budgets are distinct cases. The VolumeTexture factory
 formats settings or rebuild failures into one owned `FVolumeTextureFactoryError`
 diagnostic that survives package cleanup, without a variant or nested causes.
-`TranslateVolumeTextureAtlasSource` returns expected owned
-`FVolumeTextureSourceData` with structured settings and Core image-decode causes,
-owned filename, and expected/actual atlas dimensions. Signature, decode,
-dimensions, bulk publication and normalized-layout failures are distinct.
-Failure has no source value. Volume rebuild and public reimport return
-`expected<void, string>`; capture, translation, build, metadata and save failures
-are formatted once at their boundary. Save result effects stay with the save
-operation rather than being nested in a texture rebuild error.
+`TranslateVolumeTextureAtlasSource` takes an encoded byte view, settings and
+an optional diagnostic filename. It returns an owned `FTextureSource` or an
+error with settings and Core image-decode causes, owned filename, and
+expected and actual dimensions. Signature, decode, dimensions, image layout
+and source publication failures remain distinct. The factory shares the
+[VolumeTexture](../../../Runtime/Assets/Families/VolumeTextures.md) build
+and publication sequence across atlas and DDS inputs. Reimport reports
+`FReimportResult` and the manager records any subsequent save separately.
 StaticMesh reimport returns `FReimportResult` with `EReimportResult` after the
 authored Source, material slots and owned import metadata commit. Factories never
 save or wait for render success. `PostEditChange` starts the independent derived
@@ -534,8 +535,8 @@ invocation and initial persistence independently from UI. One detached source
 is captured, decoded, and classified on a worker at a time. A prepared-source
 factory opt-in submits asynchronous texture compilation; the accepted object is
 pinned until completion, and saving waits for successful build and provenance
-publication. Ordinary factory calls remain synchronous, and reimport preserves
-its configured settings.
+publication. A first-import factory call can return while compilation is pending.
+Reimport preserves the configured settings and waits for the replacement build.
 
 Texture destination names use `IAssetTools::CreateUniqueAssetName` with the source
 filename stem and an empty suffix, following the shared

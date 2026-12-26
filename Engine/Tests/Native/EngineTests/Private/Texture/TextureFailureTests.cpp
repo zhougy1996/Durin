@@ -163,7 +163,7 @@ TEST(FTexture2DTests, MissingSourceAndCorruptDdcRebuildFromAuthoredPixels)
 }
 
 
-TEST(FTexture2DTests, ScheduledReimportPublishesOnce)
+TEST(FTexture2DTests, RasterReimportReturnsWithBuiltReplacement)
 {
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "TextureAsyncUnloadCache");
@@ -179,13 +179,26 @@ TEST(FTexture2DTests, ScheduledReimportPublishesOnce)
 	const auto LastGoodPlatformDataIdentity = Texture->GetPlatformDataShared();
 
 	WriteNpotTextureFixture(Source);
-	std::string Error;
+	const auto Identity = Texture->GetSource().GetIdentity();
+	const auto Metadata = Texture->GetAssetImportData()->GetState();
+	{
+		Durin::FScopedSlowTask Parent(1, "Reimport");
+		Parent.MakeDialog(true);
+		const auto Snapshot = Parent.GetSnapshot();
+		ASSERT_TRUE(Snapshot);
+		ASSERT_TRUE(Durin::FFeedbackContext::Get().RequestCancel(Snapshot->Id));
+		EXPECT_TRUE(Durin::AssetForge::Builtins::ReimportTexture2D(*Texture).Interrupted());
+	}
+	EXPECT_EQ(Texture->GetSource().GetIdentity(), Identity);
+	EXPECT_EQ(Texture->GetAssetImportData()->GetState(), Metadata);
+	EXPECT_EQ(Texture->GetPlatformDataShared(), LastGoodPlatformDataIdentity);
+	EXPECT_FALSE(Texture->GetPackage()->IsDirty());
 	Durin::FPackagePath AssetPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
 		"/TextureImportTests/AsyncUnload", AssetPath));
 	ASSERT_TRUE(Durin::AssetForge::Builtins::ReimportTexture2D(
 		*Texture));
-	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
+	ASSERT_TRUE(Texture->IsAsyncCacheComplete());
 	EXPECT_TRUE(Texture->HasPlatformData());
 	EXPECT_NE(Texture->GetPlatformDataShared(), LastGoodPlatformDataIdentity);
 	EXPECT_FALSE(std::ranges::equal(Texture->GetPlatformData()->Mips.front().Pixels, LastGood.Mips.front().Pixels));
@@ -332,7 +345,7 @@ TEST(FTexture2DTests, ImportedCommitRejectsInvalidMetadataAndRetiresPriorCompila
 	const Durin::FTexture2DBuildSettings Settings{.Usage = Durin::ETextureUsage::DataMask, .bSRGB = false};
 	ASSERT_TRUE(Texture->SetImportedSource(Prepared->Source, Settings, Metadata));
 	EXPECT_EQ(*Retired, 1u);
-	EXPECT_FALSE(!Texture->IsAsyncCacheComplete());
+	EXPECT_TRUE(Texture->IsAsyncCacheComplete());
 	EXPECT_EQ(Texture->GetSource().GetIdentity(), Prepared->Source.GetIdentity());
 	EXPECT_EQ(Texture->GetAssetImportData()->GetState(), Metadata);
 	EXPECT_EQ(Texture->GetUsage(), Settings.Usage);
@@ -402,22 +415,10 @@ TEST(FTexture2DTests, ReimportManagerSavesOnlyWhenRequested)
 	EXPECT_FALSE(Detail->Diagnostic.empty());
 	EXPECT_EQ(Texture->GetPlatformDataShared(), LastGoodPlatformDataIdentity);
 	ExpectPlatformDataEqual(*Texture->GetPlatformData(), LastGood);
-	std::optional<Durin::FReimportResult> Previous, Current;
 	Durin::FReimportManager::Reimport(*Texture, {.bSave = false},
-		[&](Durin::FReimportResult Result) { Previous = std::move(Result); });
-	Durin::FReimportManager::Reimport(*Texture, {.bSave = false},
-		[&](Durin::FReimportResult Result) { Current = std::move(Result); });
-	const auto CommittedIdentity = Texture->GetSource().GetIdentity();
-	const auto CommittedMetadata = Texture->GetAssetImportData()->GetState();
-	Durin::FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Texture);
-	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Previous);
-	ASSERT_TRUE(Current);
-	EXPECT_EQ(Previous->Status, Durin::EReimportResult::Succeeded);
-	EXPECT_EQ(Current->Status, Durin::EReimportResult::Succeeded);
-	EXPECT_EQ(Texture->GetSource().GetIdentity(), CommittedIdentity);
-	EXPECT_EQ(Texture->GetAssetImportData()->GetState(), CommittedMetadata);
-	EXPECT_FALSE(!Texture->IsAsyncCacheComplete());
+		[&](Durin::FReimportResult Result) { Reimported = std::move(Result); });
+	ASSERT_TRUE(Reimported) << Reimported.Message;
+	EXPECT_TRUE(Texture->IsAsyncCacheComplete());
 	EXPECT_TRUE(Texture->GetPackage()->IsDirty());
 	ASSERT_TRUE(Durin::SavePackage(Texture->GetPackage()));
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
@@ -604,8 +605,9 @@ TEST(FTexture2DTests, DDSReimportPublishesOnlyBuiltReplacements)
 	ASSERT_TRUE(Testing::WriteTextureDDS(File, 56, 2, 2, 2, std::as_bytes(std::span(Levels))));
 	auto Prepared = PrepareTexture2DImport(File.generic_string());
 	ASSERT_TRUE(Prepared) << Prepared.error();
-	EXPECT_EQ(Prepared->InferredSettings.Usage, ETextureUsage::DataMask);
-	const auto Imported = ImportTexture2DForTest(File.generic_string(), "/TextureImportTests/DDSChannels", Prepared->InferredSettings);
+	const auto Usage = Prepared->InferUsage();
+	EXPECT_EQ(Usage, ETextureUsage::DataMask);
+	const auto Imported = ImportTexture2DForTest(File.generic_string(), "/TextureImportTests/DDSChannels", {.Usage = Usage});
 	ASSERT_TRUE(Imported) << Imported.Message;
 	auto* Texture = Imported.Asset;
 	ASSERT_TRUE(Texture->HasPlatformData());
@@ -709,7 +711,7 @@ TEST(FTexture2DTests, DDSIncompatibleReplacementRetainsSourceProvenanceAndPlatfo
 	ASSERT_TRUE(Testing::WriteTextureDDS(File, 61, 2, 2, 1, std::as_bytes(std::span(Color))));
 	auto Candidate = PrepareTexture2DImport(File.generic_string());
 	ASSERT_TRUE(Candidate);
-	EXPECT_EQ(Candidate->InferredSettings.Usage, ETextureUsage::DataMask);
+	EXPECT_EQ(Candidate->InferUsage(), ETextureUsage::DataMask);
 	const auto Initial = Texture->SetImportedSource(Candidate->Source, Settings, Metadata);
 	ASSERT_FALSE(Initial);
 	const auto Reimported = ReimportTexture2D(*Texture);
@@ -814,6 +816,7 @@ TEST(FTextureDDSTests, HeaderSelectionPreservesEveryVolumeFormatAndRejectsDamage
 		EXPECT_TRUE(std::ranges::equal(Installed->Mips.back().Voxels.GetBytes(), std::span(Bytes).last(Entry.Size)));
 		const auto Id = Volume->GetSource().GetIdentity();
 		const auto Metadata = Volume->GetAssetImportData()->GetState();
+		Volume->GetPackage()->ClearDirty();
 		Bytes.pop_back();
 		ASSERT_TRUE(Testing::WriteTextureDDS(File, Entry.DXGI, 2, 2, 2, Bytes, 1, 3));
 		auto* Factory = NewObject<DVolumeTextureFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
@@ -824,6 +827,23 @@ TEST(FTextureDDSTests, HeaderSelectionPreservesEveryVolumeFormatAndRejectsDamage
 		EXPECT_EQ(Volume->GetSource().GetIdentity(), Id);
 		EXPECT_EQ(Volume->GetPlatformDataShared(), Installed);
 		EXPECT_EQ(Volume->GetAssetImportData()->GetState(), Metadata);
+		EXPECT_FALSE(Volume->GetPackage()->IsDirty());
+
+		Bytes.push_back(std::byte{0x35});
+		ASSERT_TRUE(Testing::WriteTextureDDS(File, Entry.DXGI, 2, 2, 2, Bytes, 1, 3));
+		const std::array Files{File.generic_string()};
+		int Notifications = 0;
+		const auto Handle = OnAssetPackagesChanged().AddLambda([&](const FPackagePath* Changed) {
+			if (!Changed || *Changed != Path) return;
+			++Notifications;
+			EXPECT_NE(Volume->GetSource().GetIdentity(), Id);
+			EXPECT_NE(Volume->GetAssetImportData()->GetState(), Metadata);
+			EXPECT_EQ(Volume->GetPlatformDataShared()->PixelFormat, Entry.Format);
+		});
+		Factory->ReimportFromFiles(*Volume, Files, [&](auto Completed) { Result = std::move(Completed); });
+		OnAssetPackagesChanged().Remove(Handle);
+		ASSERT_TRUE(Result) << Result.Message;
+		EXPECT_EQ(Notifications, 1);
 		EXPECT_TRUE(UnloadPackage(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
 	}
 }

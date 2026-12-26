@@ -39,17 +39,17 @@ namespace Durin::TextureEditor
 			-> DObject*;
 
 	private:
-		auto AdmitFile(std::string_view Filename, std::string_view Directory,
-			std::shared_ptr<const AssetForge::Builtins::FPreparedTexture2DImport> Prepared = {}, FFeedbackContext* Warn = nullptr) -> DObject*;
 		auto FinishBatch() -> void;
 		FImportDialogCallbacks Callbacks;
 		struct FPreparation
 		{
-			std::shared_ptr<AssetForge::Builtins::FPreparedTexture2DImport> Data;
+			std::shared_ptr<const AssetForge::Builtins::FPreparedTexture2DImport> Data;
+			ETextureUsage Usage = ETextureUsage::Color;
 			std::string Message;
 			double PreparationMilliseconds = 0;
 		};
-		static auto PrepareFile(const std::string& Filename) -> FPreparation;
+		auto AdmitFile(const FPreparation& Prepared, std::string_view Directory) -> TStrongObjectPtr<DTexture2D>;
+		static auto PrepareFile(std::string_view Filename) -> FPreparation;
 		std::future<FPreparation> Preparation;
 		TStrongObjectPtr<DTexture2D> Active;
 		Tasks::TTask<FSavePackageResult> DiskSave;

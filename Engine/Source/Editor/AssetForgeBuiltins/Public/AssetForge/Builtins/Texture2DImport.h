@@ -22,22 +22,12 @@ namespace Durin::AssetForge::Builtins
 		FTextureSource Source;
 		FXxHash128 ContentHash{};
 		uint64 ByteCount = 0;
-		FTexture2DImportSettings InferredSettings;
-		// DDS uses typed source defaults and builds replacements before commit.
-		bool bDDS = false;
 
-		ASSETFORGEBUILTINS_API auto ResolveSettings(const FTexture2DImportSettings& Settings,
-			std::optional<bool> AutoDetect) const -> FTexture2DBuildSettings;
+		ASSETFORGEBUILTINS_API auto InferUsage() const -> ETextureUsage;
+		ASSETFORGEBUILTINS_API auto ResolveSettings(FTexture2DImportSettings Selected) const -> FTexture2DBuildSettings;
 	};
 	[[nodiscard]] ASSETFORGEBUILTINS_API auto PrepareTexture2DImport(std::string_view Filename, bool PreserveBlocks = false)
 		-> std::expected<FPreparedTexture2DImport, std::string>;
-
-	// Conservative first-import defaults from the filename's final semantic token,
-	// then optional decoded-source normal detection. Flat colors stay ambiguous.
-	// Reimport uses the asset's settings instead of these defaults.
-	ASSETFORGEBUILTINS_API auto InferTexture2DImportSettings(
-		std::string_view Filename, const FTextureSource* Source = nullptr)
-		-> FTexture2DImportSettings;
 
 	ASSETFORGEBUILTINS_API auto IsTexture2DSourceExtension(
 		std::string_view Extension) -> bool;
@@ -48,8 +38,8 @@ namespace Durin::AssetForge::Builtins
 	[[nodiscard]] ASSETFORGEBUILTINS_API auto TranslateTexture2DSource(
 		FByteView EncodedBytes) -> FTexture2DTranslationResult;
 
-	// GameThread only. DDS replacements wait for successful compiler application.
-	// Legacy images start independent compilation after commit. Neither path saves.
+	// GameThread only. Replacements wait for successful compiler application.
+	// Saving remains a separate operation.
 	[[nodiscard]] ASSETFORGEBUILTINS_API auto ReimportTexture2D(
 		DTexture2D& Texture) -> FReimportResult;
 	// Same commit contract, using a newly selected source file.

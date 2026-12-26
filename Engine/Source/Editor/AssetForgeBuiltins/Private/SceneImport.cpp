@@ -14,6 +14,7 @@
 #include "Misc/StringHelper.h"
 #include "SceneImportInternal.h"
 #include "Texture2DPreparation.h"
+#include "EncodedSourceSnapshot.h"
 #include "StaticMeshImportAdapter.h"
 #include "StaticMesh/StaticMeshBuild.h"
 #include "Texture/Texture2D.h"
@@ -697,20 +698,19 @@ namespace Durin::AssetForge::Builtins
 
 	namespace
 	{
-		auto FindSnapshotImageBytes(const FSourceSnapshot& Snapshot,
-			const std::shared_ptr<const FImportedSceneData>& Scene, const FImportedImage& Image,
-			std::string& OutFilename) -> FSharedByteBuffer
+		auto FindSnapshotImage(const FSourceSnapshot& Snapshot,
+			const std::shared_ptr<const FImportedSceneData>& Scene, const FImportedImage& Image) -> FEncodedSourceSnapshot
 		{
 			if (!Image.EmbeddedEncodedBytes.empty())
-				return FSharedByteBuffer::Share(std::shared_ptr<const FByteBuffer>(Scene, &Image.EmbeddedEncodedBytes));
+				return {.Bytes = std::shared_ptr<const FByteBuffer>(Scene, &Image.EmbeddedEncodedBytes)};
 			if (!Image.ExternalDependencyIndex || *Image.ExternalDependencyIndex >= Scene->Dependencies.size())
 				return {};
 			const auto& Dependency = Scene->Dependencies[*Image.ExternalDependencyIndex].SourcePath;
 			const auto Sources = Snapshot.GetSources();
 			const auto Source = std::ranges::find(Sources, Dependency, &FSourceSnapshotEntry::Filename);
-			if (Source == Sources.end()) return {};
-			OutFilename = Source->Filename;
-			return FSharedByteBuffer::Share(Source->Bytes);
+			FEncodedSourceSnapshot Captured;
+			if (Source != Sources.end()) UseCapturedSource(*Source, Captured);
+			return Captured;
 		}
 
 		auto EmbeddedImageExtension(EImportedImageEncoding Encoding)
@@ -869,9 +869,8 @@ namespace Durin::AssetForge::Builtins
 		const FImportedImage& Image = Data.Scene->Images[Descriptor.SourceIndex];
 		if (!IsSceneSurfaceImageEncodingSupported(Image.Encoding))
 			return Failed("Unsupported scene image encoding.");
-		FSceneTextureBuildProduct Product;
-		auto Captured = FindSnapshotImageBytes(Snapshot, Data.Scene, Image, Product.SourceFilename);
-		if (Captured.IsEmpty()) return Failed("Scene image snapshot mapping is invalid.");
+		auto Captured = FindSnapshotImage(Snapshot, Data.Scene, Image);
+		if (Captured.GetBytes().empty()) return Failed("Scene image snapshot mapping is invalid.");
 		const bool Derived = Descriptor.TextureDerivation != ESceneTextureDerivation::None;
 		if (Derived)
 		{
@@ -880,37 +879,32 @@ namespace Durin::AssetForge::Builtins
 			if (!BuildDerivedTextureBytes(Captured.GetBytes(), Descriptor.TextureDerivation,
 				Descriptor.TextureDerivationScale, Descriptor.TextureDerivationColorScale,
 				Generated, Error)) return Failed(std::move(Error));
-			Captured = FSharedByteBuffer::Take(std::move(Generated));
+			Captured.Bytes = std::make_shared<const FByteBuffer>(std::move(Generated));
 		}
-		Product.SourceFileSize = Captured.GetSize();
-		Product.EncodedSourceHash = FXxHash128::HashBuffer(Captured.GetBytes());
 		if (Derived || !Image.EmbeddedEncodedBytes.empty())
 		{
+			Captured.FileSize = Captured.GetBytes().size();
+			Captured.ContentHash = FXxHash128::HashBuffer(Captured.GetBytes());
 			const auto* Root = Snapshot.FindSource("root");
 			if (!Root) return Failed("Scene root source is unavailable.");
 			const std::filesystem::path Path(Root->Filename);
 			const auto Directory = Path.stem().generic_string() + (Derived ? "_Derived" : "_Embedded");
 			const auto Name = std::format("{}_{}{}", StableSuffix(Descriptor.StableIdentity),
-				Product.EncodedSourceHash.ToString(), Derived ? ".tga" : EmbeddedImageExtension(Image.Encoding));
-			Product.SourceFilename = (Path.parent_path() / Directory / Name).generic_string();
+				Captured.ContentHash.ToString(), Derived ? ".tga" : EmbeddedImageExtension(Image.Encoding));
+			Captured.Filename = (Path.parent_path() / Directory / Name).generic_string();
 		}
 		if (IsCancellationRequested()) return Canceled();
-		const bool DDS = Image.Encoding == EImportedImageEncoding::DDS;
-		auto Translated = DDS ? FTextureSource::FromDDS2D(std::move(Captured), false)
-			: TranslateTexture2DSource(Captured.GetBytes());
+		auto Input = PrepareTexture2DSource(Captured, Image.Encoding == EImportedImageEncoding::DDS);
 		if (IsCancellationRequested()) return Canceled();
-		if (!Translated) return Failed(std::move(Translated.error()));
-		Product.Settings = DDS ? ResolveDDSSettings(*Translated, {.Usage = Descriptor.TextureUsage})
-			: FTexture2DBuildSettings{.Usage = Descriptor.TextureUsage, .bSRGB = GetDefaultTextureSRGB(Descriptor.TextureUsage)};
-		auto Request = MakeTexture2DBuildRequest(*Translated, Product.Settings);
+		if (!Input) return Failed(std::move(Input.error()));
+		const auto Settings = Input->ResolveSettings({.Usage = Descriptor.TextureUsage});
+		auto Request = MakeTexture2DBuildRequest(Input->Source, Settings);
 		if (!Request) return Failed(FormatTexture2DInputError(Request.error()));
 		auto BuildResult = BuildTexture2DDetached(*Request);
 		if (IsCancellationRequested()) return Canceled();
 		if (!BuildResult)
 			return Failed(FormatTextureBuildOperationError(BuildResult.error()));
-		Product.PlatformData = std::move(*BuildResult);
-		Product.SourceData = std::move(*Translated);
-		return Product;
+		return FSceneTextureBuildProduct{std::move(*Input), Settings, std::move(*BuildResult)};
 	}
 
 }

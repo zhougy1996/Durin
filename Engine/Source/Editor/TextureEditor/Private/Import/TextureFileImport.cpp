@@ -21,36 +21,45 @@ namespace Durin::TextureEditor
 	{
 		if (bRunning) { Callbacks.Report("A texture import is already running."); return nullptr; }
 		FFeedbackContext Feedback({}, [this](ELogLevel, std::string_view Message) { Callbacks.Report(std::string(Message)); });
-		return AdmitFile(Filename, TargetDirectory, {}, &Feedback);
+		FScopedFeedbackContext Scope(Feedback);
+		if (TargetDirectory.empty()) { Feedback.Error("Choose a destination folder in the Content Browser."); return nullptr; }
+		auto Imported = AdmitFile(PrepareFile(Filename), TargetDirectory);
+		if (!Imported) return nullptr;
+		FAssetCompilingManager::Get().FinishCompilationForObject(*Imported);
+		const auto Result = DEditorLoadingAndSavingUtils::SavePackage(Imported->GetPackage());
+		if (Result) Callbacks.NotifyAssetCreated(Imported->GetPackage()->GetPackagePath());
+		else Callbacks.Report(std::format("Imported {}. {}{}",
+			Imported->GetPackage()->GetPackagePath(), Result.State != EPackageWriteState::NotCommitted
+				? "" : "Package save failed. Use File > Save All Packages. ", Result.Error->ToString()));
+		return Imported.Get();
 	}
 
-	auto FTextureFileImport::AdmitFile(std::string_view Filename, std::string_view Directory,
-		std::shared_ptr<const AssetForge::Builtins::FPreparedTexture2DImport> Prepared, FFeedbackContext* Warn) -> DObject*
+	auto FTextureFileImport::AdmitFile(const FPreparation& Prepared, std::string_view Directory) -> TStrongObjectPtr<DTexture2D>
 	{
 		Callbacks.Clear();
-		const auto Reject = [Warn](std::string_view Message) -> DObject* {
-			(Warn ? *Warn : FFeedbackContext::Get()).Error(Message);
+		if (!Prepared.Data)
+		{
+			FFeedbackContext::Get().Error(Prepared.Message);
 			return nullptr;
-		};
-		if (Filename.empty() || !AssetForge::Builtins::IsTexture2DSourceExtension(
-			std::filesystem::path(Filename).extension().generic_string()))
-			return Reject("Choose a PNG, JPEG, BMP, or TGA texture file.");
-		if (Directory.empty()) return Reject("Choose a destination folder in the Content Browser.");
+		}
+		const auto& Filename = Prepared.Data->Filename;
 		std::string Prefix(Directory);
 		if (!Prefix.ends_with('/')) Prefix.push_back('/');
 		std::string Name = std::filesystem::path(Filename).stem().generic_string();
 		if (Name.empty()) Name = "Texture";
-		FScopedFeedbackContext Scope(Warn ? *Warn : FFeedbackContext::Get());
 		std::string PackageName, AssetName;
 		IAssetTools::Get().CreateUniqueAssetName(Prefix + Name, {}, PackageName, AssetName);
 		if (PackageName.empty() || AssetName.empty()) return nullptr;
 		FPackagePath Destination;
-		if (!FPackagePath::TryCreate(PackageName, Destination)) return Reject("The texture destination is invalid.");
+		if (!FPackagePath::TryCreate(PackageName, Destination))
+		{
+			FFeedbackContext::Get().Error("The texture destination is invalid.");
+			return nullptr;
+		}
 		auto* Factory = NewObject<AssetForge::Builtins::DTexture2DFactory>(
 			GetTransientPackage(), NAME_None, EObjectFlags::Transient);
-		Factory->SetAutoDetectSettings(true);
-		const bool bBatchImport = bool(Prepared);
-		Factory->SetPreparedImport(std::move(Prepared));
+		Factory->SetImportSettings({.Usage = Prepared.Usage});
+		Factory->SetPreparedImport(Prepared.Data);
 		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 		Task->Filename = Filename;
 		Task->DestinationPath = PackageName.substr(0, PackageName.find_last_of('/'));
@@ -59,16 +68,8 @@ namespace Durin::TextureEditor
 		Task->bAutomated = true;
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 		const auto& Objects = Task->GetObjects();
-		auto* Imported = Objects.empty() ? nullptr : Objects.front();
-		const TStrongObjectPtr<DObject> ImportedOwner(Imported);
+		TStrongObjectPtr<DTexture2D> Imported(Objects.empty() ? nullptr : Cast<DTexture2D>(Objects.front()));
 		MarkAsGarbage(Task.Get()); Task.Reset();
-		if (!Imported || bBatchImport) return Imported;
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Imported);
-		const auto Result = DEditorLoadingAndSavingUtils::SavePackage(Imported->GetPackage());
-		if (Result) Callbacks.NotifyAssetCreated(Destination.ToString());
-		else Callbacks.Report(std::format("Imported {}. {}{}",
-			Destination.ToString(), Result.State != EPackageWriteState::NotCommitted
-				? "" : "Package save failed. Use File > Save All Packages. ", Result.Error->ToString()));
 		return Imported;
 	}
 
@@ -163,20 +164,15 @@ namespace Durin::TextureEditor
 			auto Prepared = Preparation.get();
 			PreparationMilliseconds = Prepared.PreparationMilliseconds;
 			if (bCancelRequested) { FinishBatch(); return; }
-			if (!Prepared.Data)
-			{
-				Fail(std::move(Prepared.Message));
-				return;
-			}
 			CompilationStart = std::chrono::steady_clock::now();
 			std::string Error;
 			FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) {
 				if (Level >= ELogLevel::Error) Error += Message;
 				else FFeedbackContext::Get().Serialize(Level, Message);
 			});
-			auto* Result = AdmitFile(Files[Next], Directory, std::move(Prepared.Data), &Feedback);
-			if (!Result) { Fail(Error); return; }
-			Active.Reset(Cast<DTexture2D>(Result));
+			FScopedFeedbackContext Scope(Feedback);
+			Active = AdmitFile(Prepared, Directory);
+			if (!Active) Fail(Error);
 			return;
 		}
 		if (bCancelRequested || Next == Files.size()) { FinishBatch(); return; }
@@ -187,7 +183,7 @@ namespace Durin::TextureEditor
 		catch (const std::exception& Error) { Fail(Error.what()); }
 	}
 
-	auto FTextureFileImport::PrepareFile(const std::string& Filename) -> FPreparation
+	auto FTextureFileImport::PrepareFile(std::string_view Filename) -> FPreparation
 	{
 		FPreparation Result;
 		const auto Start = std::chrono::steady_clock::now();
@@ -197,7 +193,10 @@ namespace Durin::TextureEditor
 			if (!Prepared)
 				Result.Message = Prepared.error();
 			else
+			{
+				Result.Usage = Prepared->InferUsage();
 				Result.Data = std::make_shared<AssetForge::Builtins::FPreparedTexture2DImport>(std::move(*Prepared));
+			}
 		}
 		catch (const std::exception& Error) { Result.Data.reset(); Result.Message = Error.what(); }
 		Result.PreparationMilliseconds = std::chrono::duration<double, std::milli>(

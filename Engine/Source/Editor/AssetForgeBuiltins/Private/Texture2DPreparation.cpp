@@ -1,6 +1,7 @@
 #include "AssetForge/Builtins/Texture2DImport.h"
 
 #include "Texture2DPreparation.h"
+#include "TextureDDSImport.h"
 #include "EncodedSourceSnapshot.h"
 #include "Image/ImageDecoder.h"
 #include "Logging/LogMacros.h"
@@ -37,36 +38,37 @@ namespace Durin::AssetForge::Builtins
 		return std::unexpected(std::string("Decoded texture source data is invalid."));
 	}
 
-	auto InferTexture2DImportSettings(std::string_view Filename, const FTextureSource* Source)
-		-> FTexture2DImportSettings
+	auto FPreparedTexture2DImport::InferUsage() const -> ETextureUsage
 	{
-		std::string Stem = std::filesystem::path(Filename).stem().generic_string();
-		for (char& Character : Stem)
-			if (Character >= 'A' && Character <= 'Z') Character += 'a' - 'A';
+		const auto Format = Source.GetFormat();
+		if (Format != ETextureSourceFormat::RGBA8 && IsDDSFile(Filename))
+			return Format == ETextureSourceFormat::RGBA16_FLOAT && Source.GetSourceChannelCount() >= 3
+				? ETextureUsage::Color : ETextureUsage::DataMask;
+
+		const auto Stem = StringUtils::FoldAscii(std::filesystem::path(Filename).stem().generic_string());
 		const size_t Separator = Stem.find_last_of("_- .");
 		const std::string_view Token = std::string_view(Stem).substr(
 			Separator == std::string::npos ? 0 : Separator + 1);
-		FTexture2DImportSettings Settings;
 		if (Token == "normal" || Token == "normalgl" || Token == "normaldx" || Token == "n")
-			Settings.Usage = ETextureUsage::Normal;
-		else if (Token == "roughness" || Token == "metallic" || Token == "metalness"
+			return ETextureUsage::Normal;
+		if (Token == "roughness" || Token == "metallic" || Token == "metalness"
 			|| Token == "ao" || Token == "occlusion" || Token == "height"
 			|| Token == "displacement" || Token == "mask" || Token == "opacity"
 			|| Token == "orm" || Token == "rma" || Token == "mra")
-			Settings.Usage = ETextureUsage::DataMask;
-		else if (Token != "color" && Token != "albedo" && Token != "basecolor"
-			&& Token != "diffuse" && Token != "emissive" && Source
-			&& Source->GetSourceChannelCount() >= 3 && Source->GetFormat() == ETextureSourceFormat::RGBA8)
+			return ETextureUsage::DataMask;
+		if (Token != "color" && Token != "albedo" && Token != "basecolor"
+			&& Token != "diffuse" && Token != "emissive"
+			&& Source.GetSourceChannelCount() >= 3 && Format == ETextureSourceFormat::RGBA8)
 		{
 			// Inspect encoded RGB, without gamma conversion or another source read.
 			// Tangent-space normals should be varied, nearly unit length, centered
 			// in X/Y and predominantly face +Z. Flat colors remain ambiguous.
-			const auto Mips = Source->GetMipData();
+			const auto Mips = Source.GetMipData();
 			const auto Image = Mips.GetMipImage(0, 0, 0);
-			if (!Image.IsValid()) return Settings;
+			if (!Image.IsValid()) return ETextureUsage::Color;
 			const auto Pixels = Image.GetPixels();
 			const size_t Count = Pixels.size() / 4;
-			if (Count < 16) return Settings;
+			if (Count < 16) return ETextureUsage::Color;
 			const size_t Samples = std::min<size_t>(Count, 4096);
 			size_t NormalSamples = 0;
 			double SumX = 0, SumY = 0, SumZ = 0, SumXY2 = 0;
@@ -85,32 +87,43 @@ namespace Durin::AssetForge::Builtins
 			if (NormalSamples * 100 >= Samples * 95 && SumZ / Samples > 0.5
 				&& MeanX > -0.12 && MeanX < 0.12 && MeanY > -0.12 && MeanY < 0.12
 				&& Variance > 0.002)
-				Settings.Usage = ETextureUsage::Normal;
+				return ETextureUsage::Normal;
 		}
-		return Settings;
+		return ETextureUsage::Color;
 	}
 
-	static auto ResolveTransfer(const FTextureSource& Source, const FTexture2DBuildSettings& Settings) -> bool
+	auto FPreparedTexture2DImport::ResolveSettings(FTexture2DImportSettings Selected) const -> FTexture2DBuildSettings
 	{
-		return Settings.Usage == ETextureUsage::Color && Source.GetFormat() == ETextureSourceFormat::RGBA8
-			&& Settings.bSRGB.value_or(Source.GetGammaSpace() == ETextureSourceGammaSpace::SRGB);
-	}
-
-	auto ResolveDDSSettings(const FTextureSource& Source, FTexture2DBuildSettings Settings) -> FTexture2DBuildSettings
-	{
-		const bool FileSRGB = Source.GetGammaSpace() == ETextureSourceGammaSpace::SRGB;
-		const bool Effective = ResolveTransfer(Source, Settings);
-		if (Effective != FileSRGB || (Settings.bSRGB && *Settings.bSRGB != Effective))
+		if (Source.GetGammaSpace() == ETextureSourceGammaSpace::Unknown) return Selected;
+		const bool Effective = Selected.Usage == ETextureUsage::Color && Source.GetFormat() == ETextureSourceFormat::RGBA8
+			&& Selected.bSRGB.value_or(Source.GetGammaSpace() == ETextureSourceGammaSpace::SRGB);
+		if (Effective != (Source.GetGammaSpace() == ETextureSourceGammaSpace::SRGB)
+			|| (Selected.bSRGB && *Selected.bSRGB != Effective))
 			DURIN_WARN("Texture transfer hint overridden by Texture2D settings (sRGB = {}).", Effective);
-		Settings.bSRGB = Effective;
-		return Settings;
+		Selected.bSRGB = Effective;
+		return Selected;
 	}
 
-	auto FPreparedTexture2DImport::ResolveSettings(const FTexture2DImportSettings& Settings,
-		std::optional<bool> AutoDetect) const -> FTexture2DBuildSettings
+	auto PrepareTexture2DSource(const FEncodedSourceSnapshot& Snapshot, bool DDS,
+		bool PreserveBlocks) -> FTexture2DPreparationResult
 	{
-		const auto& Selected = AutoDetect.value_or(bDDS) ? InferredSettings : Settings;
-		return bDDS ? ResolveDDSSettings(Source, Selected) : Selected;
+		auto Source = DDS ? FTextureSource::FromDDS2D(FSharedByteBuffer::Share(Snapshot.Bytes), PreserveBlocks)
+			: TranslateTexture2DSource(Snapshot.GetBytes());
+		if (!Source) return std::unexpected(std::move(Source.error()));
+
+		return FPreparedTexture2DImport{.Filename = Snapshot.Filename, .Source = std::move(*Source),
+			.ContentHash = Snapshot.ContentHash, .ByteCount = Snapshot.FileSize};
+	}
+
+	auto MakeTexture2DImportState(const FPreparedTexture2DImport& Input, FSourceHint Hint) -> FAssetImportDataState
+	{
+		FAssetImportDataState State;
+		State.SourceData.Sources.push_back({
+			.Role = "source", .DisplayLabel = std::filesystem::path(Input.Filename).filename().generic_string(),
+			.Hint = std::move(Hint.Hint), .HintBase = Hint.Base,
+			.ContentHashLow = Input.ContentHash.HashLow, .ContentHashHigh = Input.ContentHash.HashHigh,
+			.ByteCount = Input.ByteCount});
+		return State;
 	}
 
 	auto PrepareTexture2DImport(std::string_view Filename, bool PreserveBlocks) -> FTexture2DPreparationResult
@@ -124,20 +137,6 @@ namespace Durin::AssetForge::Builtins
 		const auto Snapshot = CaptureEncodedSource(Input.generic_string(), Input,
 			DDS ? MaximumTextureSourceBytes : 64ull * 1'024ull * 1'024ull);
 		if (!Snapshot) return std::unexpected(FormatEncodedSourceError(Snapshot.error()));
-		auto Source = DDS ? FTextureSource::FromDDS2D(FSharedByteBuffer::Share(Snapshot->Bytes), PreserveBlocks)
-			: TranslateTexture2DSource(Snapshot->GetBytes());
-		if (!Source) return std::unexpected(std::move(Source.error()));
-
-		FPreparedTexture2DImport Prepared{.Filename = Snapshot->Filename, .Source = std::move(*Source),
-			.ContentHash = Snapshot->ContentHash, .ByteCount = Snapshot->FileSize, .bDDS = DDS};
-		auto& Defaults = Prepared.InferredSettings;
-		const auto Format = Prepared.Source.GetFormat();
-		if (DDS && Format != ETextureSourceFormat::RGBA8)
-			Defaults.Usage = Format == ETextureSourceFormat::RGBA16_FLOAT && Prepared.Source.GetSourceChannelCount() >= 3
-				? ETextureUsage::Color : ETextureUsage::DataMask;
-		else
-			Defaults = InferTexture2DImportSettings(Filename, &Prepared.Source);
-		if (DDS) Defaults.bSRGB = ResolveTransfer(Prepared.Source, Defaults);
-		return Prepared;
+		return PrepareTexture2DSource(*Snapshot, DDS, PreserveBlocks);
 	}
 }

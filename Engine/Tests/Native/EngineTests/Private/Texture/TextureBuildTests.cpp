@@ -3387,8 +3387,7 @@ TEST(FTexture2DBuildModuleTests, DDSInputsPreservePrecisionAndExplicitVectorInte
 		auto Input = PrepareTexture2DImport(File.generic_string());
 		ASSERT_TRUE(Input) << Input.error();
 		ASSERT_TRUE(std::filesystem::remove(File));
-		auto Request = MakeTexture2DBuildRequest(Input->Source,
-			{.Usage = Input->InferredSettings.Usage, .bSRGB = Input->InferredSettings.bSRGB});
+		auto Request = MakeTexture2DBuildRequest(Input->Source, Input->ResolveSettings({.Usage = Input->InferUsage()}));
 		ASSERT_TRUE(Request);
 		auto Product = BuildTexture2DPlatformData(*Request);
 		ASSERT_TRUE(Product) << FormatTexture2DBuildError(Product.error());

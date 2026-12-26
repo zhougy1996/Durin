@@ -471,11 +471,15 @@ TEST(FTexture2DTests, SourceFileCanBeReplacedAndRejectsTraversalMetadata)
 	EXPECT_EQ(ImportedSource->Hint, "Invalid/./Outside.png");
 
 	const std::filesystem::path Replacement =
-		Durin::Testing::GetTestWorkDirectory() / "TextureSourceRepairReplacement.tga";
+		Durin::Testing::GetTestWorkDirectory() / "TextureSourceRepair_normal.tga";
 	WriteNpotTextureFixture(Replacement);
+	const auto OriginalSettings = Result.Asset->GetBuildSettings();
+	ASSERT_EQ(OriginalSettings.Usage, Durin::ETextureUsage::Color);
 	ASSERT_TRUE(Durin::AssetForge::Builtins::ReimportTexture2DFromFile(
 		*Result.Asset, Replacement.generic_string()));
-	ASSERT_TRUE(Result.Asset->FinishCachePlatformData(10.0));
+	EXPECT_EQ(Result.Asset->GetBuildSettings(), OriginalSettings);
+	ASSERT_TRUE(Result.Asset->IsAsyncCacheComplete());
+	ASSERT_TRUE(Result.Asset->HasPlatformData());
 	const std::string ReplacementFilename = MakeExpectedSourceHint(
 		Replacement, "/TextureImportTests/Repair/Texture");
 	ASSERT_FALSE(ReplacementFilename.empty());

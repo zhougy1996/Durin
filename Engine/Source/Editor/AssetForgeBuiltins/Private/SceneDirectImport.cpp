@@ -1,5 +1,6 @@
 #include "Misc/FeedbackContext.h"
-#include "Misc/PackageFilePath.h"
+#include "Texture2DPreparation.h"
+#include "TextureSourceImport.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Asset/Load.h"
 #include "Physics/BodySetup.h"
@@ -31,7 +32,6 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialInstance.h"
-#include "Misc/MountPaths.h"
 #include "Misc/Paths.h"
 #include "SceneImportInternal.h"
 #include "Import/AssetDestinationValidation.h"
@@ -619,82 +619,33 @@ auto FSceneImportState::MaterializeOutput(FPreparedSceneOutput& Output) -> void
 	const FSceneOutputData &Descriptor = *Output.Descriptor;
 	if (Descriptor.Kind == ESceneOutputKind::Texture2D)
 	{
-		const FXxHash128 SourceHash = Output.Texture.EncodedSourceHash;
-		const std::string SourcePhysicalPath = Output.Texture.SourceFilename;
-		const auto PackageResolution = FMountPaths::ResolveAssetPath(
-		    Output.AssetPath.GetView(), EMountPathExistence::AllowMissing);
-		if (!PackageResolution)
-		{
+		auto Failed = [&](std::string Message) {
 			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-materialization",
-			    (PackageResolution ? std::string{} : ToString(PackageResolution.error())),
-			    Descriptor.StableIdentity);
-		}
-		std::filesystem::path PackagePath = PackageResolution->PhysicalPath;
-		PackagePath = PackageFiles::Destination(PackagePath);
-		std::string SourceHint;
-		ESourceHintBase HintBase;
-		if (auto Hint = MakeSourceHint(SourcePhysicalPath, PackagePath.generic_string()); !Hint)
-		{
-			return Fail(EImportDiagnosticCategory::CandidateFailure,
-			                   "scene-materialization", FormatSourceHintError(Hint.error()),
-			                   Descriptor.StableIdentity);
-		}
-		else
-		{
-			HintBase = Hint->Base;
-			SourceHint = std::move(Hint->Hint);
-		}
-		auto *Texture = Cast<DTexture2D>(Output.Candidate);
-		FTexturePlatformData &Product = Output.Texture.PlatformData;
-		const FTexture2DBuildSettings &Settings = Output.Texture.Settings;
-		auto PlatformData = std::make_unique<FTexturePlatformData>(std::move(Product));
-		if (!PlatformData->IsValid())
-		{
-			return Fail(EImportDiagnosticCategory::CandidateFailure,
-			                   "scene-materialization", "Texture platform data is invalid.",
-			                   Descriptor.StableIdentity);
-		}
-		if (const auto Validation = ValidateTexture2DBuildSettings(Settings); !Validation)
-		{
-			return Fail(EImportDiagnosticCategory::CandidateFailure,
-			                   "scene-materialization", FormatTexture2DInputError(Validation.error()),
-			                   Descriptor.StableIdentity);
-		}
+			            std::move(Message), Descriptor.StableIdentity);
+		};
+		auto& Input = Output.Texture.Input;
+		auto PackagePath = TexturePackageFilename(*Output.Package);
+		if (!PackagePath) return Failed(std::move(PackagePath.error()));
+		auto Hint = MakeSourceHint(Input.Filename, *PackagePath);
+		if (!Hint) return Failed(FormatSourceHintError(Hint.error()));
+		if (!Output.Texture.PlatformData.IsValid()) return Failed("Texture platform data is invalid.");
+
+		auto* Texture = Cast<DTexture2D>(Output.Candidate);
+		auto* ImportData = NewObject<DSceneAssetImportData>(Texture, "AssetImportData");
+		if (!ImportData) return Failed("Scene texture import data could not be published.");
+		ImportData->SourceIdentity = RootFilename;
+		ImportData->OutputIdentity = Descriptor.StableIdentity;
+		Texture->SetAssetImportData(*ImportData);
+		auto State = MakeTexture2DImportState(Input, std::move(*Hint));
+		if (auto Applied = Texture->SetImportedSource(std::move(Input.Source), Output.Texture.Settings, std::move(State)); !Applied)
+			return Failed(std::move(Applied.error()));
+
+		// The scene owns this private candidate and already built its platform data.
 		Texture->Filter = Descriptor.Filter;
 		Texture->AddressX = Descriptor.AddressX;
 		Texture->AddressY = Descriptor.AddressY;
-		Texture->SetSource(Output.Texture.SourceData);
-		Texture->SetBuildSettings(Settings.Usage, ResolveTexture2DSRGB(Settings),
-		                          Settings.MaxResolution, Settings.CompressionQuality,
-		                          Settings.AlphaMipMode, Settings.AlphaCoverageThreshold);
-		Texture->SetPlatformData(std::move(PlatformData));
+		Texture->SetPlatformData(std::make_unique<FTexturePlatformData>(std::move(Output.Texture.PlatformData)));
 		Texture->UpdateResource();
-		Texture->MarkPackageDirty();
-		FAssetImportDataState ImportState;
-		ImportState.SourceData.Sources.push_back(
-		    {.Role = "source",
-		     .DisplayLabel = std::filesystem::path(SourcePhysicalPath).filename().generic_string(),
-		     .Hint = SourceHint,
-		     .HintBase = HintBase,
-		     .ContentHashLow = SourceHash.HashLow,
-		     .ContentHashHigh = SourceHash.HashHigh,
-		     .ByteCount = Output.Texture.SourceFileSize});
-		auto *ImportData = NewObject<DSceneAssetImportData>(Output.Candidate, "AssetImportData");
-		ImportState.SourceData.Normalize();
-		const auto Validation = ImportState.Validate();
-		if (!ImportData || !Validation)
-		{
-			return Fail(EImportDiagnosticCategory::CandidateFailure,
-			                   "scene-materialization",
-			                   !ImportData ? "Scene texture import data could not be published."
-			                               : FormatAssetImportDataError(Validation.error()),
-			                   Descriptor.StableIdentity);
-		}
-		ImportData->SourceIdentity = RootFilename;
-		ImportData->OutputIdentity = Descriptor.StableIdentity;
-		ImportData->SetState(std::move(ImportState));
-		Texture->SetAssetImportData(*ImportData);
-		Output.Candidate->MarkPackageDirty();
 	}
 	else if (Descriptor.Kind == ESceneOutputKind::StaticMesh)
 	{

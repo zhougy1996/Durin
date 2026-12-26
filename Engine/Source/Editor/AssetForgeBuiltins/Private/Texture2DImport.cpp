@@ -1,7 +1,7 @@
 #include "AssetImportTask.h"
 #include "Texture2DPreparation.h"
 #include "TextureDDSImport.h"
-#include "Misc/PackageFilePath.h"
+#include "TextureSourceImport.h"
 #include "Texture/Texture2D.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
 #include "AssetForge/Builtins/SceneImportData.h"
@@ -12,8 +12,6 @@
 #include "Asset/Asset.h"
 #include "DObject/DObjectGlobals.h"
 #include "Misc/ScopedSlowTask.h"
-#include "Misc/Paths.h"
-#include "Misc/MountPaths.h"
 #include "Texture/Texture2DCompilation.h"
 
 namespace Durin::AssetForge::Builtins
@@ -21,14 +19,6 @@ namespace Durin::AssetForge::Builtins
 	using namespace Durin;
 	namespace
 	{
-		auto ResolvePackagePath(const DPackage& Package) -> std::expected<std::filesystem::path, std::string>
-		{
-			const auto Path = Package.GetPackagePath();
-			const auto Resolved = FMountPaths::ResolveAssetPath(Path, EMountPathExistence::AllowMissing);
-			if (!Resolved) return std::unexpected("Texture2D package path could not be resolved: " + std::string(Path));
-			return PackageFiles::Destination(Resolved->PhysicalPath);
-		}
-
 		auto ReimportFailure(std::string Diagnostic) -> FReimportResult
 		{
 			auto Cause = std::make_shared<FTexture2DFactoryError>(Diagnostic);
@@ -38,16 +28,9 @@ namespace Durin::AssetForge::Builtins
 		auto CommitTexture2DImport(DTexture2D& Texture, const FPreparedTexture2DImport& Input,
 			const FTexture2DBuildSettings& Settings, FSourceHint Hint, bool bReplacing) -> FTextureOperationResult
 		{
-			FAssetImportDataState State;
-			State.SourceData.Sources.push_back({
-				.Role = "source", .DisplayLabel = std::filesystem::path(Input.Filename).filename().generic_string(),
-				.Hint = std::move(Hint.Hint), .HintBase = Hint.Base,
-				.ContentHashLow = Input.ContentHash.HashLow, .ContentHashHigh = Input.ContentHash.HashHigh,
-				.ByteCount = Input.ByteCount});
-			if (bReplacing && Input.bDDS)
-				return Texture.ReplaceImportedSource(Input.Source, Settings, std::move(State));
+			auto State = MakeTexture2DImportState(Input, std::move(Hint));
+			if (bReplacing) return Texture.ReplaceImportedSource(Input.Source, Settings, std::move(State));
 
-			// New assets and raster reimports commit authored data independently of derived data.
 			if (auto Committed = Texture.SetImportedSource(Input.Source, Settings, std::move(State)); !Committed)
 				return {.Diagnostic = std::move(Committed.error())};
 			Texture.PostEditChange();
@@ -60,7 +43,7 @@ namespace Durin::AssetForge::Builtins
 			FScopedSlowTask Task(0, "Reimport Texture2D");
 			if (Task.ShouldCancel()) return {EReimportResult::Canceled};
 			if (!Texture.GetPackage()) return ReimportFailure("Texture2D source capture requires an owning package.");
-			const auto PackagePath = ResolvePackagePath(*Texture.GetPackage());
+			const auto PackagePath = TexturePackageFilename(*Texture.GetPackage());
 			if (!PackagePath) return ReimportFailure(PackagePath.error());
 
 			FSourceHint Hint;
@@ -73,7 +56,7 @@ namespace Durin::AssetForge::Builtins
 				const auto* Source = Data ? Data->GetSourceData().FindByRole("source") : nullptr;
 				if (!Source || Source->Hint.empty()) return ReimportFailure("Texture2D has no source hint to reimport.");
 				Hint = {Source->HintBase, Source->Hint};
-				auto Path = ResolveSourceHint(Hint.Base, Hint.Hint, PackagePath->generic_string());
+				auto Path = ResolveSourceHint(Hint.Base, Hint.Hint, *PackagePath);
 				if (!Path) return ReimportFailure(FormatSourceHintError(Path.error()));
 				Filename = Path->generic_string();
 			}
@@ -82,11 +65,11 @@ namespace Durin::AssetForge::Builtins
 			if (!Input) return ReimportFailure(std::move(Input.error()));
 			if (SelectedFile)
 			{
-				auto Updated = MakeSourceHint(Input->Filename, PackagePath->generic_string());
+				auto Updated = MakeSourceHint(Input->Filename, *PackagePath);
 				if (!Updated) return ReimportFailure(FormatSourceHintError(Updated.error()));
 				Hint = std::move(*Updated);
 			}
-			auto Result = CommitTexture2DImport(Texture, *Input, Input->ResolveSettings(Texture.GetBuildSettings(), false),
+			auto Result = CommitTexture2DImport(Texture, *Input, Input->ResolveSettings(Texture.GetBuildSettings()),
 				std::move(Hint), true);
 			if (Result.Status == ETextureCompilationStatus::Canceled) return {EReimportResult::Canceled};
 			if (!Result.Succeeded()) return ReimportFailure(std::move(Result.Diagnostic));
@@ -112,17 +95,18 @@ namespace Durin::AssetForge::Builtins
 		FFeedbackContext* Warn, std::function<void()>& Restore) -> bool
 	{
 		if (!Super::ConfigureImportTask(Task, nullptr, Warn, Restore)) return false;
-		if (Existing && !Task.bReplaceExistingSettings)
+		if (Existing)
 		{
-			Restore = [this, Previous = Settings, AutoDetect = bAutoDetectSettings, Preserve = bPreserveBlocks] {
+			Restore = [this, Previous = Settings, Preserve = bPreserveBlocks] {
+				bReplacing = false;
 				Settings = Previous;
-				bAutoDetectSettings = AutoDetect;
 				bPreserveBlocks = Preserve;
 			};
+			bReplacing = true;
+			if (Task.bReplaceExistingSettings) return true;
 			const auto* Texture = Cast<DTexture2D>(Existing);
 			Settings = Texture->GetBuildSettings();
 			bPreserveBlocks = Texture->GetSource().GetRetainedDDSSize() != 0;
-			bAutoDetectSettings = false;
 		}
 		return true;
 	}
@@ -175,9 +159,9 @@ namespace Durin::AssetForge::Builtins
 		const auto Input = std::filesystem::absolute(Filename, Error).lexically_normal();
 		if (Error || !InputData.Source.IsValid() || Input != std::filesystem::path(InputData.Filename))
 			return Reject(EFactoryError::PreparedSourceMismatch, InputData.Filename);
-		const auto PackagePath = ResolvePackagePath(*Package);
+		const auto PackagePath = TexturePackageFilename(*Package);
 		if (!PackagePath) return RejectImport(PackagePath.error());
-		auto Hint = MakeSourceHint(InputData.Filename, PackagePath->generic_string());
+		auto Hint = MakeSourceHint(InputData.Filename, *PackagePath);
 		if (!Hint)
 		{
 			Diagnostics.ReportFailure({
@@ -187,8 +171,10 @@ namespace Durin::AssetForge::Builtins
 		}
 		auto* Texture = NewObject<DTexture2D>(InClass, Package, InName, Flags);
 		if (!Texture) return Reject(EFactoryError::ObjectCreation);
-		auto Imported = CommitTexture2DImport(*Texture, InputData, InputData.ResolveSettings(Settings, bAutoDetectSettings),
-			std::move(*Hint), Texture->GetSource().IsValid());
+		auto Selected = Settings.value_or(FTexture2DImportSettings{});
+		if (!Settings && IsDDSFile(Filename)) Selected.Usage = InputData.InferUsage();
+		auto Imported = CommitTexture2DImport(*Texture, InputData, InputData.ResolveSettings(Selected),
+			std::move(*Hint), bReplacing);
 		if (Imported.Status == ETextureCompilationStatus::Canceled)
 		{
 			bOutOperationCanceled = true;

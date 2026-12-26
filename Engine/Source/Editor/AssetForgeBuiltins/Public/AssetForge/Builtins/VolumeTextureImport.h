@@ -5,16 +5,10 @@
 #include "AssetForgeBuiltinsAPI.h"
 #include "Image/ImageDecoder.h"
 #include "Texture/VolumeTexture.h"
+#include "Texture/TextureSource.h"
 
 namespace Durin::AssetForge::Builtins
 {
-	struct FVolumeTextureCapturedSource
-	{
-		std::string Filename;
-		FXxHash128 ContentHash{};
-		FByteView Bytes;
-	};
-
 	struct FVolumeTextureImportSettingsError;
 	using FVolumeTextureImportSettingsResult = std::expected<void, FVolumeTextureImportSettingsError>;
 
@@ -64,7 +58,7 @@ namespace Durin::AssetForge::Builtins
 		std::optional<FVolumeTextureImportSettingsError> SettingsCause;
 		std::optional<Image::FImageDecodeError> DecodeCause;
 	};
-	using FVolumeTextureTranslationResult = std::expected<FVolumeTextureSourceData, FVolumeTextureTranslationError>;
+	using FVolumeTextureTranslationResult = std::expected<FTextureSource, FVolumeTextureTranslationError>;
 	ASSETFORGEBUILTINS_API auto FormatVolumeTextureTranslationError(
 		const FVolumeTextureTranslationError& Error) -> std::string;
 
@@ -87,6 +81,5 @@ namespace Durin::AssetForge::Builtins
 		std::string_view FilePath)
 		-> std::expected<FVolumeTextureAtlasInspection, Image::FImageDecodeError>;
 	[[nodiscard]] ASSETFORGEBUILTINS_API auto TranslateVolumeTextureAtlasSource(
-		const FVolumeTextureCapturedSource& Source,
-		const FVolumeTextureImportSettings& Settings) -> FVolumeTextureTranslationResult;
+		FByteView Bytes, const FVolumeTextureImportSettings& Settings, const std::string& Filename = {}) -> FVolumeTextureTranslationResult;
 }

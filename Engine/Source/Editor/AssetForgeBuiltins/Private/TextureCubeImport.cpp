@@ -89,13 +89,13 @@ namespace Durin::AssetForge::Builtins
 				auto Input = TranslateTextureCubePanoramaSource(Encoded.front(),
 					Sources.front().PhysicalPath.extension().generic_string(), Panorama);
 				if (!Input) return std::unexpected(std::format("TextureCube panorama decode failed: {}", Input.error()));
-				return CommitCubeImport(Texture, {.Input = std::move(*Input)}, std::move(Import));
+				return CommitTextureImport(Texture, FTextureCubeBuildRequest{.Input = std::move(*Input)}, std::move(Import));
 			}
 
 			FTextureCubeFaceImages Images;
 			std::string Error;
 			if (!TranslateTextureCubeFaceSources(Encoded, Images, Error)) return std::unexpected(std::move(Error));
-			return CommitCubeImport(Texture, {.Input = FTextureCubeFacesBuildInput{std::cref(Images), Faces}}, std::move(Import));
+			return CommitTextureImport(Texture, FTextureCubeBuildRequest{.Input = FTextureCubeFacesBuildInput{std::cref(Images), Faces}}, std::move(Import));
 		}
 
 		auto ReimportCube(DObject& Object, std::optional<std::span<const std::string>> Files) -> FReimportResult

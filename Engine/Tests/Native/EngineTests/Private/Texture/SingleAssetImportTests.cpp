@@ -25,6 +25,8 @@
 #include "StaticMesh/StaticMesh.h"
 #include "Texture/Texture2D.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
+#include "AssetForge/Builtins/Texture2DFactory.h"
+#include "AssetTools/IAssetTools.h"
 #include "EncodedSourceSnapshot.h"
 #include "Texture/TextureCube.h"
 #include "TextureTestSupport.h"
@@ -306,6 +308,46 @@ TEST(FSingleAssetImportTests, TexturePreparationReturnsOwnedCaptureAndTranslatio
 	EXPECT_FALSE(Invalid.error().empty());
 	EXPECT_NE(Invalid.error(), Missing.error());
 	EXPECT_FALSE(Missing.error().empty());
+}
+
+TEST(FSingleAssetImportTests, TextureTasksBuildOnlyOverwritesBeforePublication)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Root = InitializeSingleAssetImportTests();
+	const auto File = Root / "Overwrite.png";
+	WriteTextureFixture(File);
+	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
+	Task->Factory = NewObject<DTexture2DFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+	Task->DestinationPath = "/SingleAssetStage2";
+	Task->DestinationName = "Overwrite";
+	Task->Filename = File.generic_string();
+	Task->bAutomated = true;
+	Task->bReplaceExisting = true;
+	auto Import = [&]() {
+		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
+		return Task->GetObjects().empty() ? nullptr : Cast<DTexture2D>(Task->GetObjects().front());
+	};
+	auto* First = Import();
+	ASSERT_TRUE(First);
+	EXPECT_FALSE(First->IsAsyncCacheComplete());
+	ASSERT_TRUE(First->FinishCachePlatformData(10.0));
+	for (bool ReplaceSettings : {false, true})
+	{
+		Task->bReplaceExistingSettings = ReplaceSettings;
+		if (ReplaceSettings) WriteTextureFixture(File);
+		else WriteNpotTextureFixture(File);
+		auto* Replacement = Import();
+		ASSERT_TRUE(Replacement);
+		ASSERT_TRUE(Replacement->IsAsyncCacheComplete());
+		ASSERT_TRUE(Replacement->HasPlatformData());
+		EXPECT_EQ(Replacement->GetSource().GetWidth(), ReplaceSettings ? 2u : 5u);
+	}
+	Task->DestinationName = "AfterOverwrite";
+	auto* Next = Import();
+	ASSERT_TRUE(Next);
+	EXPECT_FALSE(Next->IsAsyncCacheComplete());
+	ASSERT_TRUE(Next->FinishCachePlatformData(10.0));
 }
 
 TEST(FSingleAssetImportTests, TasksPreserveOrReplaceAuthoredSettingsWithoutMutatingConfiguredFactory)

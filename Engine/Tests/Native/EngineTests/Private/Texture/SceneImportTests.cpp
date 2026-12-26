@@ -1077,6 +1077,7 @@ TEST(FSceneImportTests, FbxSharedAndEmbeddedDDSUseCapturedMipChains)
 	ASSERT_TRUE(Result.SaveResult && *Result.SaveResult);
 	FCookContext Cook(GetHostCookPlatform(), ECookTargetProfile::Game);
 	uint32 Count = 0;
+	bool SawExternal = false;
 	for (const auto& Output : Result.Outputs)
 	{
 		if (!Output.Role.starts_with("Texture2D.")) continue;
@@ -1091,10 +1092,17 @@ TEST(FSceneImportTests, FbxSharedAndEmbeddedDDSUseCapturedMipChains)
 		EXPECT_TRUE(std::filesystem::path(Receipt->Hint).is_relative());
 		EXPECT_EQ(std::filesystem::path(Receipt->Hint).extension(), ".dds");
 		EXPECT_EQ(Texture->GetSource().GetIdentity(), Direct->Source.GetIdentity());
-		EXPECT_EQ(Texture->GetBuildSettings(), Direct->ResolveSettings({}, true));
+		EXPECT_EQ(Texture->GetBuildSettings(), Direct->ResolveSettings({.Usage = Direct->InferUsage()}));
+		if (Receipt->DisplayLabel == "shared.dds")
+		{
+			SawExternal = true;
+			EXPECT_EQ(Receipt->GetContentHash(), Direct->ContentHash);
+			EXPECT_EQ(Receipt->ByteCount, Direct->ByteCount);
+		}
 		ASSERT_TRUE(Cook.AddPackage(Texture->GetPackage()));
 	}
 	EXPECT_EQ(Count, 2u);
+	EXPECT_TRUE(SawExternal);
 	ASSERT_TRUE(Testing::PublishCookFixture(Cook, Testing::GetTestWorkDirectory() / "FbxDDSCook"));
 }
 
@@ -1113,7 +1121,7 @@ TEST(FSceneImportTests, SharedDDSColorAndMaskRolesKeepSeparateTransfersAndFetche
 	for (uint32 I : {0u, 2u, 3u})
 	{
 		const auto Usage = I == 0 ? ETextureUsage::Color : ETextureUsage::DataMask;
-		const auto Settings = Prepared->ResolveSettings({.Usage = Usage}, false);
+		const auto Settings = Prepared->ResolveSettings({.Usage = Usage});
 		EXPECT_EQ(Settings.bSRGB, I == 0);
 		Roles[I].Sample = FImportedSurfaceSample{.ResourceIdentity = "external:roles.dds",
 			.Usage = Settings.Usage, .OutputIndex = static_cast<uint8>(I == 0 ? 1 : I == 2 ? 4 : 3)};

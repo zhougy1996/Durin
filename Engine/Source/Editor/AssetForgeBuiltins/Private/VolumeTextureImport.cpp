@@ -1,6 +1,6 @@
 #include "AssetImportTask.h"
 #include "TextureDDSImport.h"
-#include "Misc/PackageFilePath.h"
+#include "TextureSourceImport.h"
 #include "AssetForge/Builtins/VolumeTextureImport.h"
 #include "AssetForge/Builtins/VolumeTextureImportData.h"
 #include "AssetForge/Builtins/VolumeTextureFactory.h"
@@ -11,9 +11,9 @@
 #include "DObject/DObjectGlobals.h"
 #include "EncodedSourceSnapshot.h"
 #include "Image/ImageDecoder.h"
-#include "Misc/Paths.h"
-#include "Misc/MountPaths.h"
+#include "Image/Image.h"
 #include "Misc/StringHelper.h"
+#include "Misc/ScopedSlowTask.h"
 #include "Texture/TextureDerivedData.h"
 #include "Texture/VolumeTextureBuild.h"
 
@@ -22,18 +22,6 @@ namespace Durin::AssetForge::Builtins
 	using namespace Durin;
 	namespace
 	{
-		using FVolumeTextureRebuildResult = std::expected<void, std::string>;
-
-		auto ResolveOwningPackagePhysicalPath(const DVolumeTexture& Texture,
-			std::filesystem::path& OutPath) -> FVolumeTextureRebuildResult
-		{
-			if (!Texture.GetPackage()) return std::unexpected(std::string("VolumeTexture source capture requires an owning package."));
-			const auto Resolved = FMountPaths::ResolveAssetPath(Texture.GetPackage()->GetPackagePath(), EMountPathExistence::AllowMissing);
-			if (!Resolved) return std::unexpected(std::string("VolumeTexture owning package path could not be resolved: ") + Texture.GetObjectPath());
-			OutPath = PackageFiles::Destination(Resolved->PhysicalPath);
-			return {};
-		}
-
 		auto AppendPixel(const Image::FDecodedImage& Image, size_t Pixel,
 			EVolumeTextureSourceChannels Channels, FByteBuffer& OutVoxels) -> void
 		{
@@ -135,20 +123,6 @@ namespace Durin::AssetForge::Builtins
 			for (const FCandidate& Candidate : Candidates | std::views::take(3))
 				Result.push_back(Candidate.Settings);
 			return Result;
-		}
-
-		auto CaptureVolumeSource(std::string Filename,
-			const std::filesystem::path& PhysicalPath,
-			FEncodedSourceSnapshot& OutSnapshot,
-			FVolumeTextureCapturedSource& Out) -> std::expected<void, FEncodedSourceError>
-		{
-			auto Captured = CaptureEncodedSource(Filename, PhysicalPath, MaximumTexturePayloadBytes);
-			if (!Captured) return std::unexpected(std::move(Captured.error()));
-			OutSnapshot = std::move(*Captured);
-			Out = {.Filename = std::move(Filename),
-				.ContentHash = OutSnapshot.ContentHash,
-				.Bytes = OutSnapshot.GetBytes()};
-			return {};
 		}
 
 		auto MakeImportSettings(const FVolumeTextureImportDataState& State)
@@ -276,32 +250,32 @@ namespace Durin::AssetForge::Builtins
 		return {};
 	}
 
-	auto TranslateVolumeTextureAtlasSource(const FVolumeTextureCapturedSource& Source,
-		const FVolumeTextureImportSettings& Settings) -> FVolumeTextureTranslationResult
+	auto TranslateVolumeTextureAtlasSource(FByteView Bytes,
+		const FVolumeTextureImportSettings& Settings, const std::string& Filename) -> FVolumeTextureTranslationResult
 	{
 		if (const auto Validation = Settings.Validate(); !Validation)
 			return std::unexpected(FVolumeTextureTranslationError{.Code = EVolumeTextureTranslationError::Settings,
-				.Filename = Source.Filename, .SettingsCause = Validation.error()});
+				.Filename = Filename, .SettingsCause = Validation.error()});
 		constexpr std::array<std::byte, 8> PngSignature = {
 			std::byte{137}, std::byte{80}, std::byte{78}, std::byte{71},
 			std::byte{13}, std::byte{10}, std::byte{26}, std::byte{10}};
-		if (Source.Bytes.size() < PngSignature.size()
-			|| !std::ranges::equal(PngSignature, Source.Bytes.first(PngSignature.size())))
+		if (Bytes.size() < PngSignature.size()
+			|| !std::ranges::equal(PngSignature, Bytes.first(PngSignature.size())))
 		{
-			return std::unexpected(FVolumeTextureTranslationError{.Code = EVolumeTextureTranslationError::Signature, .Filename = Source.Filename});
+			return std::unexpected(FVolumeTextureTranslationError{.Code = EVolumeTextureTranslationError::Signature, .Filename = Filename});
 		}
 		const uint64 ExpectedWidth = static_cast<uint64>(Settings.SliceWidth) * Settings.TilesX;
 		const uint64 ExpectedHeight = static_cast<uint64>(Settings.SliceHeight) * Settings.TilesY;
-		auto DecodeResult = Image::DecodeImageFromMemory(Source.Bytes, {.MaximumDecodedPixels = ExpectedWidth * ExpectedHeight});
+		auto DecodeResult = Image::DecodeImageFromMemory(Bytes, {.MaximumDecodedPixels = ExpectedWidth * ExpectedHeight});
 		if (!DecodeResult)
 		{
-			return std::unexpected(FVolumeTextureTranslationError{.Code = EVolumeTextureTranslationError::Decode, .Filename = Source.Filename,
+			return std::unexpected(FVolumeTextureTranslationError{.Code = EVolumeTextureTranslationError::Decode, .Filename = Filename,
 				.ExpectedWidth = ExpectedWidth, .ExpectedHeight = ExpectedHeight, .DecodeCause = DecodeResult.error()});
 		}
 		auto Image = std::move(*DecodeResult);
 		if (Image.Width != ExpectedWidth || Image.Height != ExpectedHeight)
 		{
-			return std::unexpected(FVolumeTextureTranslationError{.Code = EVolumeTextureTranslationError::Dimensions, .Filename = Source.Filename,
+			return std::unexpected(FVolumeTextureTranslationError{.Code = EVolumeTextureTranslationError::Dimensions, .Filename = Filename,
 				.ExpectedWidth = ExpectedWidth, .ExpectedHeight = ExpectedHeight,
 				.ActualWidth = Image.Width, .ActualHeight = Image.Height});
 		}
@@ -323,100 +297,73 @@ namespace Durin::AssetForge::Builtins
 					AppendPixel(Image, Pixel, Settings.Channels, Voxels);
 				}
 		}
-		FVolumeTextureSourceData Candidate{
-			.Width = Settings.SliceWidth, .Height = Settings.SliceHeight,
-			.Depth = Settings.Depth, .Format = Settings.GetOutputFormat()};
-		if (!Candidate.SetVoxelBytes(Voxels))
-		{
-			return std::unexpected(FVolumeTextureTranslationError{.Code = EVolumeTextureTranslationError::Publication, .Filename = Source.Filename});
-		}
-		if (!Candidate.IsValid())
-		{
-			return std::unexpected(FVolumeTextureTranslationError{.Code = EVolumeTextureTranslationError::Layout, .Filename = Source.Filename});
-		}
-		return Candidate;
+		Image = {};
+		auto Volume = Image::FImage::TryCreate({.Width = Settings.SliceWidth, .Height = Settings.SliceHeight,
+			.Depth = Settings.Depth, .Format = BytesPerVoxel == 4 ? Image::ERawImageFormat::RGBA8 : Image::ERawImageFormat::G8,
+			.GammaSpace = Image::EImageGammaSpace::Linear}, std::move(Voxels));
+		if (!Volume)
+			return std::unexpected(FVolumeTextureTranslationError{.Code = EVolumeTextureTranslationError::Layout, .Filename = Filename});
+		FTextureSource Source;
+		if (!Source.InitVolume(Volume->GetView()))
+			return std::unexpected(FVolumeTextureTranslationError{.Code = EVolumeTextureTranslationError::Publication, .Filename = Filename});
+		return Source;
 	}
 
 	namespace
 	{
-		auto PublishDirectVolumeImportData(DVolumeTexture& Texture,
-			std::string Filename, ESourceHintBase HintBase,
-			const std::filesystem::path& PhysicalPath,
-			const FEncodedSourceSnapshot& Snapshot,
-			const FVolumeTextureImportSettings& Settings) -> FVolumeTextureRebuildResult
+		auto PrepareAtlas(const DPackage& Package, std::optional<std::string_view> SelectedFile,
+			FVolumeTextureImportDataState& State) -> std::expected<FVolumeTextureBuildRequest, std::string>
 		{
-			FVolumeTextureImportDataState State;
-			State.SourceData.Sources.push_back({
-				.Role = "source",
-				.DisplayLabel = PhysicalPath.filename().generic_string(),
-				.Hint = std::move(Filename),
-				.HintBase = HintBase,
-				.ContentHashLow = Snapshot.ContentHash.HashLow,
-				.ContentHashHigh = Snapshot.ContentHash.HashHigh,
-				.ByteCount = Snapshot.FileSize});
-			State.Channels = Settings.Channels;
-			State.SliceWidth = Settings.SliceWidth;
-			State.SliceHeight = Settings.SliceHeight;
-			State.Depth = Settings.Depth;
-			State.TilesX = Settings.TilesX;
-			State.TilesY = Settings.TilesY;
-			auto* Data = dynamic_cast<DVolumeTextureImportData*>(
-				Texture.GetAssetImportData());
-			if (!Data) Data = NewObject<DVolumeTextureImportData>(
-				&Texture, "AssetImportData");
-			State.SourceData.Normalize();
-			if (const auto Validation = State.Validate(); !Validation)
-				return std::unexpected(FormatAssetImportDataError(Validation.error()));
-			if (!Data) return std::unexpected(std::string("Could not allocate asset import data."));
-			Data->SetState(std::move(State));
-			Texture.SetAssetImportData(*Data);
-			Texture.MarkPackageDirty();
-			return {};
-		}
-
-		auto RebuildVolumeFromFilename(DVolumeTexture& Texture,
-			std::string Filename, ESourceHintBase HintBase,
-			const FVolumeTextureImportSettings& Settings,
-			std::optional<std::filesystem::path> SelectedPhysicalPath = {}) -> FVolumeTextureRebuildResult
-		{
-			std::filesystem::path OwningPackagePath;
-			if (const auto Resolved = ResolveOwningPackagePhysicalPath(Texture, OwningPackagePath); !Resolved) return Resolved;
-			std::filesystem::path PhysicalPath;
-			if (SelectedPhysicalPath) PhysicalPath = std::move(*SelectedPhysicalPath);
+			const auto Base = TexturePackageFilename(Package);
+			if (!Base) return std::unexpected(Base.error());
+			std::string Filename;
+			std::optional<ESourceHintBase> HintBase;
+			if (SelectedFile) Filename = *SelectedFile;
 			else
 			{
-				std::string PhysicalPathText;
-				if (auto Resolved = ResolveSourceHint(HintBase, Filename, OwningPackagePath.generic_string()); !Resolved)
-					return std::unexpected(FormatSourceHintError(Resolved.error()));
-				else { PhysicalPathText = Resolved->generic_string(); }
-				PhysicalPath = PhysicalPathText;
+				const auto* Stored = State.SourceData.FindByRole("source");
+				if (!Stored || Stored->Hint.empty()) return std::unexpected("VolumeTexture has no source hint to reimport.");
+				auto Path = ResolveSourceHint(Stored->HintBase, Stored->Hint, *Base);
+				if (!Path) return std::unexpected(FormatSourceHintError(Path.error()));
+				Filename = Path->generic_string();
+				HintBase = Stored->HintBase;
 			}
-			if (!std::filesystem::is_regular_file(PhysicalPath)
-				|| StringUtils::FoldAscii(PhysicalPath.extension().generic_string()) != ".png")
-			{
-				return std::unexpected(std::string("VolumeTexture source must be an existing PNG file: ") + PhysicalPath.generic_string());
-			}
-			if (SelectedPhysicalPath)
-			{
-				if (auto Hint = MakeSourceHint(PhysicalPath.generic_string(), OwningPackagePath.generic_string()); !Hint)
-					return std::unexpected(FormatSourceHintError(Hint.error()));
-				else { HintBase = Hint->Base; Filename = std::move(Hint->Hint); }
-			}
-			FEncodedSourceSnapshot Snapshot;
-			FVolumeTextureCapturedSource Captured;
-			if (const auto Capture = CaptureVolumeSource(Filename, PhysicalPath, Snapshot, Captured); !Capture)
-				return std::unexpected(FormatEncodedSourceError(Capture.error()));
-			auto Translated = TranslateVolumeTextureAtlasSource(Captured, Settings);
-			if (!Translated)
-				return std::unexpected(FormatVolumeTextureTranslationError(Translated.error()));
-			auto Source = PrepareVolumeTextureSource(*Translated);
-			if (!Source) return std::unexpected(Source.error());
-			// Canonical storage now owns this generation; release translation pixels before cold resolution.
-			*Translated = {};
-			auto BuildResult = Texture.CachePlatformData({.Source = std::move(*Source), .Settings = {.OutputFormat = Settings.GetOutputFormat()}});
-			if (!BuildResult) return std::unexpected(FormatTextureBuildOperationError(BuildResult.error()));
-			return PublishDirectVolumeImportData(
-				Texture, std::move(Filename), HintBase, PhysicalPath, Snapshot, Settings);
+			if (StringUtils::FoldAscii(std::filesystem::path(Filename).extension().generic_string()) != ".png")
+				return std::unexpected("VolumeTexture source must be a PNG file.");
+			State.SourceData.Sources.clear();
+			auto Snapshot = CaptureTextureSource(*Base, Filename, "source", MaximumTexturePayloadBytes, State, HintBase);
+			if (!Snapshot) return std::unexpected(std::move(Snapshot.error()));
+			State.SourceData.Normalize();
+			if (auto Valid = State.Validate(); !Valid) return std::unexpected(FormatAssetImportDataError(Valid.error()));
+			const auto Settings = MakeImportSettings(State);
+			auto Source = TranslateVolumeTextureAtlasSource(Snapshot->GetBytes(), Settings, State.SourceData.Sources.front().Hint);
+			if (!Source) return std::unexpected(FormatVolumeTextureTranslationError(Source.error()));
+			return FVolumeTextureBuildRequest{.Source = std::move(*Source), .Settings = {.OutputFormat = Settings.GetOutputFormat()}};
+		}
+
+		auto ReimportVolume(DObject& Object, std::optional<std::span<const std::string>> Files) -> FReimportResult
+		{
+			auto* Texture = Cast<DVolumeTexture>(&Object);
+			if (!Texture || !Texture->GetPackage())
+				return {EReimportResult::Failed, "Only packaged VolumeTexture assets can be reimported."};
+			if (const auto* DDS = GetSlicedDDSSource(*Texture)) return ReimportSlicedDDS(*Texture, *DDS, Files);
+			const auto* Data = dynamic_cast<const DVolumeTextureImportData*>(Texture->GetAssetImportData());
+			if (!Data || (Files && (Files->size() != 1 || Files->front().empty())))
+				return {EReimportResult::Failed, "VolumeTexture reimport requires one source file and current import data."};
+			FScopedSlowTask Task(0, "Reimport volume atlas");
+			if (Task.ShouldCancel()) return {EReimportResult::Canceled};
+			auto State = Data->GetVolumeTextureState();
+			std::optional<std::string_view> SelectedFile;
+			if (Files) SelectedFile = Files->front();
+			auto Request = PrepareAtlas(*Texture->GetPackage(), SelectedFile, State);
+			if (Task.ShouldCancel()) return {EReimportResult::Canceled};
+			const auto Failed = [](const std::string& Error) {
+				return FReimportResult{EReimportResult::Failed, Error, std::make_shared<FVolumeTextureFactoryError>(Error)};
+			};
+			if (!Request) return Failed(Request.error());
+			if (auto Built = CommitTextureImport<DVolumeTextureImportData>(*Texture, *Request, std::move(State)); !Built)
+				return Failed(Built.error());
+			return {EReimportResult::Succeeded};
 		}
 	}
 
@@ -440,16 +387,17 @@ namespace Durin::AssetForge::Builtins
 		if (!Super::ConfigureImportTask(Task, nullptr, Warn, Restore)) return false;
 		if (Existing && !Task.bReplaceExistingSettings)
 		{
-			Restore = [this, Settings = Settings] { this->Settings = Settings; };
 			const auto* Texture = Cast<DVolumeTexture>(Existing);
-			if (IsDDSFile(Task.Filename) != (GetSlicedDDSSource(*Texture) != nullptr))
+			const bool DDS = IsDDSFile(Task.Filename);
+			if (!Texture || DDS != (GetSlicedDDSSource(*Texture) != nullptr))
 			{
 				(Warn ? *Warn : FFeedbackContext::Get()).Error("Retaining volume import settings requires the same source layout.");
 				return false;
 			}
-			if (GetSlicedDDSSource(*Texture)) return true;
+			if (DDS) return true;
 			const auto* Data = dynamic_cast<const DVolumeTextureImportData*>(Texture->GetAssetImportData());
 			if (!Data) { (Warn ? *Warn : FFeedbackContext::Get()).Error("The existing volume has no import settings to retain."); return false; }
+			Restore = [this, Settings = Settings] { this->Settings = Settings; };
 			Settings = MakeImportSettings(Data->GetVolumeTextureState());
 		}
 		return true;
@@ -462,17 +410,16 @@ namespace Durin::AssetForge::Builtins
 		EObjectFlags Flags,
 		std::string_view Filename,
 		std::string_view Parms,
-			FFeedbackContext* Warn, bool& bOutOperationCanceled) -> DObject*
+		FFeedbackContext* Warn, bool& bOutOperationCanceled) -> DObject*
 	{
-		FFactoryDiagnostics DiagnosticStorage(Warn);
-		auto* Diagnostics = &DiagnosticStorage;
+		FFactoryDiagnostics Diagnostics(Warn);
 		bOutOperationCanceled = false;
 		auto Failed = [&](std::string Diagnostic) -> DObject* {
-			if (Diagnostics) Diagnostics->ReportDomainFailure(std::make_shared<FVolumeTextureFactoryError>(std::move(Diagnostic)));
+			Diagnostics.ReportDomainFailure(std::make_shared<FVolumeTextureFactoryError>(std::move(Diagnostic)));
 			return nullptr;
 		};
 		auto Reject = [&](EFactoryError Code) -> DObject* {
-			if (Diagnostics) Diagnostics->ReportFailure({
+			Diagnostics.ReportFailure({
 				.Code = Code,
 				.ExpectedClass = DVolumeTexture::StaticClass()->GetName(),
 				.RequestedClass = InClass ? InClass->GetName() : std::string{},
@@ -498,13 +445,22 @@ namespace Durin::AssetForge::Builtins
 			return Reject(EFactoryError::SourceFormat);
 		if (const auto Validation = Settings.Validate(); !Validation)
 			return Failed(FormatVolumeTextureImportSettingsError(Validation.error()));
-		auto* Texture = NewObject<DVolumeTexture>(
-			InClass, Package, InName, Flags);
-		if (!Texture)
-			return Reject(EFactoryError::ObjectCreation);
-		if (const auto Rebuilt = RebuildVolumeFromFilename(
-			*Texture, Input.generic_string(), ESourceHintBase::AssetRelative,
-			Settings, Input); !Rebuilt) return Failed(Rebuilt.error());
+		FScopedSlowTask Task(0, "Import volume atlas", Warn ? *Warn : FFeedbackContext::Get());
+		if (Task.ShouldCancel()) { bOutOperationCanceled = true; return nullptr; }
+		FVolumeTextureImportDataState State;
+		State.Channels = Settings.Channels;
+		State.SliceWidth = Settings.SliceWidth;
+		State.SliceHeight = Settings.SliceHeight;
+		State.Depth = Settings.Depth;
+		State.TilesX = Settings.TilesX;
+		State.TilesY = Settings.TilesY;
+		auto Request = PrepareAtlas(*Package, Filename, State);
+		if (Task.ShouldCancel()) { bOutOperationCanceled = true; return nullptr; }
+		if (!Request) return Failed(std::move(Request.error()));
+		auto* Texture = NewObject<DVolumeTexture>(InClass, Package, InName, Flags);
+		if (!Texture) return Reject(EFactoryError::ObjectCreation);
+		if (auto Built = CommitTextureImport<DVolumeTextureImportData>(*Texture, *Request, std::move(State)); !Built)
+			return Failed(std::move(Built.error()));
 		return Texture;
 	}
 
@@ -527,77 +483,30 @@ namespace Durin::AssetForge::Builtins
 		const DObject& Object) const -> FReimportCapabilities
 	{
 		const auto* Texture = Cast<DVolumeTexture>(&Object);
-		if (Texture && Texture->GetPackage())
-			if (const auto* DDS = GetSlicedDDSSource(*Texture))
-				return {.bCanReimport = !DDS->Hint.empty(), .bCanReimportFromFile = true};
-		const auto* Data = Texture ? dynamic_cast<const DVolumeTextureImportData*>(
-			Texture->GetAssetImportData()) : nullptr;
-		if (!Texture || !Texture->GetPackage() || !Data)
-			return {.Diagnostic = "VolumeTexture has no current family import data."};
-		const FVolumeTextureImportDataState State = Data->GetVolumeTextureState();
-		const FSourceFile* Source = State.SourceData.FindByRole("source");
+		if (!Texture || !Texture->GetPackage())
+			return {.Diagnostic = "Only packaged VolumeTexture assets can be reimported."};
+		const auto* Source = GetSlicedDDSSource(*Texture);
+		if (!Source)
+		{
+			const auto* Data = dynamic_cast<const DVolumeTextureImportData*>(Texture->GetAssetImportData());
+			if (!Data) return {.Diagnostic = "VolumeTexture has no current family import data."};
+			Source = Data->GetSourceData().FindByRole("source");
+		}
 		const bool bHasSource = Source && !Source->Hint.empty();
 		return {.bCanReimport = bHasSource, .bCanReimportFromFile = true,
-			.Diagnostic = bHasSource ? std::string{}
-				: "VolumeTexture has no source hint to reimport."};
+			.Diagnostic = bHasSource ? std::string{} : "VolumeTexture has no source hint to reimport."};
 	}
 
-	auto DVolumeTextureFactory::Reimport(
-		DObject& Object, FReimportCompletion Completion) const -> void
+	auto DVolumeTextureFactory::Reimport(DObject& Object, FReimportCompletion Completion) const -> void
 	{
-		auto* Texture = Cast<DVolumeTexture>(&Object);
-		if (const auto* DDS = Texture ? GetSlicedDDSSource(*Texture) : nullptr)
-		{
-			auto Result = ReimportSlicedDDS(*Texture, *DDS);
-			if (Completion) Completion(std::move(Result));
-			return;
-		}
-		const auto* Data = Texture ? dynamic_cast<const DVolumeTextureImportData*>(
-			Texture->GetAssetImportData()) : nullptr;
-		const FVolumeTextureImportDataState State = Data
-			? Data->GetVolumeTextureState() : FVolumeTextureImportDataState{};
-		const FSourceFile* Source = Data ? State.SourceData.FindByRole("source") : nullptr;
-		if (!Texture || !Data || !Source || Source->Hint.empty())
-		{
-			if (Completion) Completion({EReimportResult::Failed,
-				"VolumeTexture has no source hint to reimport."});
-			return;
-		}
-		const auto Rebuilt = RebuildVolumeFromFilename(*Texture,
-			Source->Hint, Source->HintBase, MakeImportSettings(State));
-		if (Completion) Completion(Rebuilt
-			? FReimportResult{EReimportResult::Succeeded, {}}
-			: FReimportResult{EReimportResult::Failed, Rebuilt.error(),
-				std::make_shared<FVolumeTextureFactoryError>(Rebuilt.error())});
+		auto Result = ReimportVolume(Object, std::nullopt);
+		if (Completion) Completion(std::move(Result));
 	}
 
 	auto DVolumeTextureFactory::ReimportFromFiles(DObject& Object,
-		std::span<const std::string> Filenames, FReimportCompletion Completion) const
-		-> void
+		std::span<const std::string> Filenames, FReimportCompletion Completion) const -> void
 	{
-		auto* Texture = Cast<DVolumeTexture>(&Object);
-		if (const auto* DDS = Texture ? GetSlicedDDSSource(*Texture) : nullptr)
-		{
-			auto Result = ReimportSlicedDDS(*Texture, *DDS, Filenames);
-			if (Completion) Completion(std::move(Result));
-			return;
-		}
-		const auto* Data = Texture ? dynamic_cast<const DVolumeTextureImportData*>(
-			Texture->GetAssetImportData()) : nullptr;
-		if (!Texture || !Data || Filenames.size() != 1 || Filenames.front().empty())
-		{
-			if (Completion) Completion({EReimportResult::Failed,
-				"VolumeTexture reimport requires one source file and current import data."});
-			return;
-		}
-		const std::filesystem::path Requested =
-			std::filesystem::absolute(Filenames.front()).lexically_normal();
-		const auto Rebuilt = RebuildVolumeFromFilename(*Texture, {},
-			ESourceHintBase::AssetRelative,
-			MakeImportSettings(Data->GetVolumeTextureState()), Requested);
-		if (Completion) Completion(Rebuilt
-			? FReimportResult{EReimportResult::Succeeded, {}}
-			: FReimportResult{EReimportResult::Failed, Rebuilt.error(),
-				std::make_shared<FVolumeTextureFactoryError>(Rebuilt.error())});
+		auto Result = ReimportVolume(Object, Filenames);
+		if (Completion) Completion(std::move(Result));
 	}
 }

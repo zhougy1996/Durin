@@ -1,5 +1,6 @@
 #include "NativeCookFixture.h"
 #include "Asset/Cook.h"
+#include "DObject/Package.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "NativeAssetTestSupport.h"
@@ -20,6 +21,7 @@
 #include "Asset/PackageInventory.h"
 #include "Asset/PackageSerialization.h"
 #include "Misc/FileHelper.h"
+#include "Misc/ScopedSlowTask.h"
 
 using namespace Durin;
 using namespace Durin::AssetForge::Builtins;
@@ -276,38 +278,34 @@ TEST(FVolumeTextureSourceImportTests, UnpacksRowMajorAtlasAndChannels)
 {
 	const Durin::FByteView TransparentPngData =
 		std::as_bytes(std::span{TransparentPngBytes});
-	const FVolumeTextureCapturedSource Atlas{
-		.Filename = "/Test/Noise.png",
-		.ContentHash = FXxHash128::HashBuffer(TransparentPngData),
-		.Bytes = TransparentPngData};
 	FVolumeTextureImportSettings Settings{
 		.Channels = EVolumeTextureSourceChannels::Red,
 		.SliceWidth = 1, .SliceHeight = 1, .Depth = 2, .TilesX = 2, .TilesY = 1};
-	FVolumeTextureSourceData Source;
-	std::string Error;
-	{
-		auto SourceResult = TranslateVolumeTextureAtlasSource(Atlas, Settings);
-		ASSERT_TRUE(SourceResult);
-		Source = std::move(*SourceResult);
-	}
-	EXPECT_EQ(Source.Width, 1u);
-	EXPECT_EQ(Source.Height, 1u);
-	EXPECT_EQ(Source.Depth, 2u);
-	EXPECT_EQ(Source.Format, EVolumeTextureFormat::R8_UNORM);
-	ASSERT_EQ(Source.GetVoxelBytes().size(), 2u);
-	EXPECT_EQ(Source.GetVoxelBytes()[0], std::byte{255});
-	EXPECT_EQ(Source.GetVoxelBytes()[1], std::byte{0});
+	auto Scalar = TranslateVolumeTextureAtlasSource(TransparentPngData, Settings);
+	ASSERT_TRUE(Scalar);
+	EXPECT_EQ(Scalar->GetWidth(), 1u);
+	EXPECT_EQ(Scalar->GetHeight(), 1u);
+	EXPECT_EQ(Scalar->GetDepth(), 2u);
+	EXPECT_EQ(Scalar->GetFormat(), ETextureSourceFormat::R8_UNORM);
+	const auto Red = Scalar->GetMipData().GetData();
+	ASSERT_EQ(Red.size(), 2u);
+	EXPECT_EQ(Red[0], std::byte{255});
+	EXPECT_EQ(Red[1], std::byte{0});
+	FVolumeTextureSourceData Legacy{.Width = 1, .Height = 1, .Depth = 2, .Format = EVolumeTextureFormat::R8_UNORM};
+	ASSERT_TRUE(Legacy.SetVoxelBytes(Red.GetBytes()));
+	EXPECT_EQ(Scalar->GetIdentity(), Legacy.CanonicalSourceIdentity);
 
 	Settings.Channels = EVolumeTextureSourceChannels::RGBA;
-	{
-		auto SourceResult = TranslateVolumeTextureAtlasSource(Atlas, Settings);
-		ASSERT_TRUE(SourceResult);
-		Source = std::move(*SourceResult);
-	}
-	EXPECT_EQ(Source.Format, EVolumeTextureFormat::RGBA8_UNORM);
-	ASSERT_EQ(Source.GetVoxelBytes().size(), 8u);
-	EXPECT_EQ(Source.GetVoxelBytes()[0], std::byte{255});
-	EXPECT_EQ(Source.GetVoxelBytes()[3], std::byte{255});
+	auto Color = TranslateVolumeTextureAtlasSource(TransparentPngData, Settings);
+	ASSERT_TRUE(Color);
+	EXPECT_EQ(Color->GetFormat(), ETextureSourceFormat::RGBA8);
+	const auto RGBA = Color->GetMipData().GetData();
+	ASSERT_EQ(RGBA.size(), 8u);
+	EXPECT_EQ(RGBA[0], std::byte{255});
+	EXPECT_EQ(RGBA[3], std::byte{255});
+	Legacy.Format = EVolumeTextureFormat::RGBA8_UNORM;
+	ASSERT_TRUE(Legacy.SetVoxelBytes(RGBA.GetBytes()));
+	EXPECT_EQ(Color->GetIdentity(), Legacy.CanonicalSourceIdentity);
 }
 
 TEST(FVolumeTextureSourceImportTests, RejectsCorruptAndMismatchedAtlas)
@@ -315,10 +313,10 @@ TEST(FVolumeTextureSourceImportTests, RejectsCorruptAndMismatchedAtlas)
 	FVolumeTextureImportSettings Settings{
 		.SliceWidth = 1, .SliceHeight = 1, .Depth = 2, .TilesX = 1, .TilesY = 2};
 	const std::array<uint8, 4> Corrupt = {1, 2, 3, 4};
-	const auto Invalid = TranslateVolumeTextureAtlasSource({.Bytes = std::as_bytes(std::span{Corrupt})}, Settings);
+	const auto Invalid = TranslateVolumeTextureAtlasSource(std::as_bytes(std::span{Corrupt}), Settings);
 	ASSERT_FALSE(Invalid);
 	EXPECT_EQ(Invalid.error().Code, EVolumeTextureTranslationError::Signature);
-	const auto Mismatch = TranslateVolumeTextureAtlasSource({.Filename = "Atlas.png", .Bytes = std::as_bytes(std::span{TransparentPngBytes})}, Settings);
+	const auto Mismatch = TranslateVolumeTextureAtlasSource(std::as_bytes(std::span{TransparentPngBytes}), Settings, "Atlas.png");
 	ASSERT_FALSE(Mismatch);
 	EXPECT_EQ(Mismatch.error().Code, EVolumeTextureTranslationError::Dimensions);
 	EXPECT_EQ(Mismatch.error().ExpectedWidth, 1u);
@@ -326,7 +324,7 @@ TEST(FVolumeTextureSourceImportTests, RejectsCorruptAndMismatchedAtlas)
 	EXPECT_EQ(Mismatch.error().ActualWidth, 2u);
 	EXPECT_EQ(Mismatch.error().ActualHeight, 1u);
 	EXPECT_EQ(Mismatch.error().Filename, "Atlas.png");
-	const auto Truncated = TranslateVolumeTextureAtlasSource({.Bytes = std::as_bytes(std::span{TransparentPngBytes}).first(8)}, Settings);
+	const auto Truncated = TranslateVolumeTextureAtlasSource(std::as_bytes(std::span{TransparentPngBytes}).first(8), Settings);
 	ASSERT_FALSE(Truncated);
 	EXPECT_EQ(Truncated.error().Code, EVolumeTextureTranslationError::Decode);
 	ASSERT_TRUE(Truncated.error().DecodeCause);
@@ -378,6 +376,8 @@ TEST(FVolumeTextureSourceImportTests, ImportsReimportsRepairsAndDisplaysDirectSo
 
 	auto Executed = RunVolumeReimport(*Imported.Asset);
 	ASSERT_TRUE(Executed) << Executed.Message;
+	const auto Platform = Imported.Asset->GetPlatformDataShared();
+	ASSERT_FALSE(Imported.Asset->GetPackage()->IsDirty());
 	const Durin::FXxHash128 LastKnownGoodSourceId =
 		Imported.Asset->GetSource().GetBulkData().GetPayloadId();
 
@@ -395,6 +395,9 @@ TEST(FVolumeTextureSourceImportTests, ImportsReimportsRepairsAndDisplaysDirectSo
 	EXPECT_EQ(Imported.Asset->GetSource().GetBulkData().GetPayloadId(), LastKnownGoodSourceId);
 	EXPECT_TRUE(Imported.Asset->HasPlatformData());
 
+	EXPECT_EQ(Imported.Asset->GetPlatformDataShared(), Platform);
+	EXPECT_EQ(ImportData->GetVolumeTextureState(), ImportState);
+	EXPECT_FALSE(Imported.Asset->GetPackage()->IsDirty());
 	WriteTextureFixture(AtlasPath);
 	const std::filesystem::path MovedDirectory =
 		Testing::GetTestWorkDirectory() / "TextureImports/Content/MovedVolume";
@@ -404,8 +407,33 @@ TEST(FVolumeTextureSourceImportTests, ImportsReimportsRepairsAndDisplaysDirectSo
 		std::filesystem::copy_options::overwrite_existing);
 	const std::array ReplacementFiles{MovedAtlas.generic_string()};
 	FReimportResult Repair;
+	{
+		FScopedSlowTask Parent(1, "Replace atlas");
+		Parent.MakeDialog(true);
+		const auto Snapshot = Parent.GetSnapshot();
+		ASSERT_TRUE(Snapshot);
+		ASSERT_TRUE(FFeedbackContext::Get().RequestCancel(Snapshot->Id));
+		FReimportManager::ReimportFromFiles(*Imported.Asset, ReplacementFiles, {},
+			[&](FReimportResult Completed) { Repair = std::move(Completed); });
+		EXPECT_TRUE(Repair.Interrupted());
+		EXPECT_FALSE(Repair.SaveResult);
+		EXPECT_EQ(ImportData->GetVolumeTextureState(), ImportState);
+		EXPECT_EQ(Imported.Asset->GetPlatformDataShared(), Platform);
+		EXPECT_FALSE(Imported.Asset->GetPackage()->IsDirty());
+	}
+	int DirtyNotifications = 0;
+	const auto Handle = OnAssetPackagesChanged().AddLambda([&](const FPackagePath* Path) {
+		if (!Path || *Path != Imported.Asset->GetPackage()->GetPackagePathIdentity()
+			|| !Imported.Asset->GetPackage()->IsDirty()) return;
+		++DirtyNotifications;
+		const auto* Current = ImportData->GetSourceData().FindByRole("source");
+		ASSERT_NE(Current, nullptr);
+		EXPECT_TRUE(Current->Hint.ends_with("MovedVolume/Noise.png"));
+	});
 	FReimportManager::ReimportFromFiles(*Imported.Asset, ReplacementFiles, {},
 		[&](FReimportResult Completed) { Repair = std::move(Completed); });
+	OnAssetPackagesChanged().Remove(Handle);
+	EXPECT_EQ(DirtyNotifications, 1);
 	ASSERT_TRUE(Repair) << Repair.Message;
 	ASSERT_TRUE(Repair.SaveResult);
 	EXPECT_TRUE(*Repair.SaveResult);

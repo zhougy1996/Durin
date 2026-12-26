@@ -49,12 +49,12 @@ namespace
 
 TEST(FTextureFileImportTests, InfersSemanticFilenameTokensWithoutSubstringMatches)
 {
-	EXPECT_EQ(InferTexture2DImportSettings("/art/Brick_NORMAL.PNG").Usage, ETextureUsage::Normal);
-	EXPECT_EQ(InferTexture2DImportSettings("Brick_n.tga").Usage, ETextureUsage::Normal);
-	EXPECT_EQ(InferTexture2DImportSettings("Brick_ORM.png").Usage, ETextureUsage::DataMask);
-	EXPECT_EQ(InferTexture2DImportSettings("Brick_roughness.png").Usage, ETextureUsage::DataMask);
-	EXPECT_EQ(InferTexture2DImportSettings("/normal/abnormal.png").Usage, ETextureUsage::Color);
-	EXPECT_EQ(InferTexture2DImportSettings("Brick_basecolor.png").Usage, ETextureUsage::Color);
+	EXPECT_EQ(FPreparedTexture2DImport{.Filename = "/art/Brick_NORMAL.PNG"}.InferUsage(), ETextureUsage::Normal);
+	EXPECT_EQ(FPreparedTexture2DImport{.Filename = "Brick_n.tga"}.InferUsage(), ETextureUsage::Normal);
+	EXPECT_EQ(FPreparedTexture2DImport{.Filename = "Brick_ORM.png"}.InferUsage(), ETextureUsage::DataMask);
+	EXPECT_EQ(FPreparedTexture2DImport{.Filename = "Brick_roughness.png"}.InferUsage(), ETextureUsage::DataMask);
+	EXPECT_EQ(FPreparedTexture2DImport{.Filename = "/normal/abnormal.png"}.InferUsage(), ETextureUsage::Color);
+	EXPECT_EQ(FPreparedTexture2DImport{.Filename = "Brick_basecolor.png"}.InferUsage(), ETextureUsage::Color);
 }
 
 TEST(FTextureFileImportTests, RecognizesNormalVectorsButRespectsExplicitColorAndMaskNames)
@@ -64,18 +64,23 @@ TEST(FTextureFileImportTests, RecognizesNormalVectorsButRespectsExplicitColorAnd
 		.Format = Image::ERawImageFormat::RGBA8}, MakeNormalPixels(true));
 	ASSERT_TRUE(ImageResult1);
 	Image = std::move(*ImageResult1);
-	FTextureSource Source;
-	ASSERT_TRUE(Source.Init2D(Image.GetView(), 3));
-	EXPECT_EQ(InferTexture2DImportSettings("unnamed.png", &Source).Usage, ETextureUsage::Normal);
-	EXPECT_EQ(InferTexture2DImportSettings("wall_albedo.png", &Source).Usage, ETextureUsage::Color);
-	EXPECT_EQ(InferTexture2DImportSettings("wall_orm.png", &Source).Usage, ETextureUsage::DataMask);
+	FPreparedTexture2DImport Input;
+	ASSERT_TRUE(Input.Source.Init2D(Image.GetView(), 3));
+	Input.Filename = "unnamed.png";
+	EXPECT_EQ(Input.InferUsage(), ETextureUsage::Normal);
+	Input.Filename = "wall_albedo.png";
+	EXPECT_EQ(Input.InferUsage(), ETextureUsage::Color);
+	Input.Filename = "wall_orm.png";
+	EXPECT_EQ(Input.InferUsage(), ETextureUsage::DataMask);
 	auto ImageResult2 = Image::FImage::TryCreate({.Width = 4, .Height = 4,
 		.Format = Image::ERawImageFormat::RGBA8}, MakeNormalPixels(false));
 	ASSERT_TRUE(ImageResult2);
 	Image = std::move(*ImageResult2);
-	ASSERT_TRUE(Source.Init2D(Image.GetView(), 3));
-	EXPECT_EQ(InferTexture2DImportSettings("purple.png", &Source).Usage, ETextureUsage::Color);
-	EXPECT_EQ(InferTexture2DImportSettings("flat_normal.png", &Source).Usage, ETextureUsage::Normal);
+	ASSERT_TRUE(Input.Source.Init2D(Image.GetView(), 3));
+	Input.Filename = "purple.png";
+	EXPECT_EQ(Input.InferUsage(), ETextureUsage::Color);
+	Input.Filename = "flat_normal.png";
+	EXPECT_EQ(Input.InferUsage(), ETextureUsage::Normal);
 }
 
 TEST(FTextureFileImportTests, GrayscalePngAndJpegPreserveSourceSamplesAcrossSaveAndLoad)

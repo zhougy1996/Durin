@@ -44,10 +44,16 @@ namespace Durin::AssetForge::Builtins
 		return StringUtils::FoldAscii(std::filesystem::path(Filename).extension().generic_string()) == ".dds";
 	}
 
-	static auto DecodeSlicedDDS(const FEncodedSourceSnapshot& Snapshot, EDDSDimension Dimension)
+	static auto DecodeSlicedDDS(std::string_view Base, std::string_view Filename,
+		EDDSDimension Dimension, FAssetImportDataState& Import)
 		-> std::expected<Image::FDecodedDDS, std::string>
 	{
-		auto File = Image::FDDSFile::Open(FSharedByteBuffer::Share(Snapshot.Bytes));
+		if (!IsDDSFile(Filename)) return std::unexpected("Expected one DDS source file.");
+		auto Snapshot = CaptureTextureSource(Base, Filename, "dds", MaximumTextureSourceBytes, Import);
+		if (!Snapshot) return std::unexpected(std::move(Snapshot.error()));
+		Import.SourceData.Normalize();
+		if (auto Valid = Import.Validate(); !Valid) return std::unexpected(FormatAssetImportDataError(Valid.error()));
+		auto File = Image::FDDSFile::Open(FSharedByteBuffer::Share(Snapshot->Bytes));
 		if (!File) return std::unexpected(File.error().ToString());
 		const auto& Info = File->GetInfo();
 		if (Info.Dimension != Dimension || Info.ArrayCount != 1)
@@ -64,72 +70,64 @@ namespace Durin::AssetForge::Builtins
 		return std::move(*Decoded);
 	}
 
-	struct FPreparedSlicedDDS
+	static auto CubeFaces(const Image::FDecodedDDS& DDS) -> std::expected<FTextureCubeFaceImages, std::string>
+	{
+		FTextureCubeFaceImages Faces;
+		Faces.SourceChannelCount = DDS.Source.Format == Image::EDDSFormat::BGRX8 ? 3 : 4;
+		uint64 Offset = 0;
+		for (const auto& Level : DDS.Mips)
+		{
+			const auto Size = Level.GetPixels().size();
+			if (!Faces.AppendLevel(Level.GetInfo().Width, Level.GetBuffer().MakeView(Offset, Size)))
+				return std::unexpected("Invalid cube DDS face layout.");
+			Offset += Size;
+			if (!DDS.bHasTransparency) continue;
+			const auto& Images = Faces.LowerMips.empty() ? Faces.Faces : Faces.LowerMips.back();
+			for (uint32 Face = 0; Face < TextureCubeFaceCount; ++Face)
+			{
+				const auto Bytes = Images[Face].GetPixels();
+				for (size_t I = 3; I < Bytes.size(); I += 4)
+					if (Bytes[I] != std::byte{255}) { Faces.TransparencyMask |= uint8(1u << Face); break; }
+			}
+		}
+		if (!Faces.IsValid()) return std::unexpected("Invalid cube DDS mip chain.");
+		return Faces;
+	}
+
+	// Acquire the destination only after the complete typed input passes validation.
+	static auto ApplySlicedDDS(std::string_view Base, std::string_view Filename, EDDSDimension Dimension,
+		std::optional<bool> SRGBOverride, FScopedSlowTask& Task, auto Acquire) -> std::expected<DTexture*, std::string>
 	{
 		FAssetImportDataState Import;
-		std::variant<FTextureCubeFaceImages, FVolumeTextureBuildRequest> Pixels;
-		bool bSRGB = false;
-	};
-
-	static auto PrepareSlicedDDS(std::string_view Base, std::string_view Filename, EDDSDimension Dimension)
-		-> std::expected<FPreparedSlicedDDS, std::string>
-	{
-		if (!IsDDSFile(Filename)) return std::unexpected("Expected one DDS source file.");
-		FPreparedSlicedDDS Result;
-		auto Snapshot = CaptureTextureSource(Base, Filename, "dds", MaximumTextureSourceBytes, Result.Import);
-		if (!Snapshot) return std::unexpected(std::move(Snapshot.error()));
-		auto DDS = DecodeSlicedDDS(*Snapshot, Dimension);
+		auto DDS = DecodeSlicedDDS(Base, Filename, Dimension, Import);
+		if (Task.ShouldCancel()) return nullptr;
 		if (!DDS) return std::unexpected(std::move(DDS.error()));
-		Result.Import.SourceData.Normalize();
-		if (auto Valid = Result.Import.Validate(); !Valid) return std::unexpected(FormatAssetImportDataError(Valid.error()));
 
 		if (Dimension == EDDSDimension::Volume)
 		{
 			auto Source = PrepareVolumeSourceMipChain(DDS->Mips);
+			DDS->Mips.clear();
+			if (Task.ShouldCancel()) return nullptr;
 			if (!Source) return std::unexpected("Invalid volume DDS mip chain.");
-			Result.Pixels = FVolumeTextureBuildRequest{.Source = std::move(*Source),
-				.Settings = {.OutputFormat = *VolumeFormat(DDS->Source.DecodedFormat)}};
+			const auto Format = *VolumeFormat(DDS->Source.DecodedFormat);
+			auto* Texture = Cast<DVolumeTexture>(Acquire());
+			if (!Texture) return std::unexpected("Could not create volume texture.");
+			FVolumeTextureBuildRequest Request{.Source = std::move(*Source), .Settings = {.OutputFormat = Format}};
+			if (auto Built = CommitTextureImport(*Texture, Request, std::move(Import)); !Built)
+				return std::unexpected(std::move(Built.error()));
+			return Texture;
 		}
-		else
-		{
-			auto& Faces = std::get<FTextureCubeFaceImages>(Result.Pixels);
-			Faces.SourceChannelCount = DDS->Source.Format == Image::EDDSFormat::BGRX8 ? 3 : 4;
-			Result.bSRGB = DDS->Source.Gamma != Image::EImageGammaSpace::Linear;
-			uint64 Offset = 0;
-			for (const auto& Level : DDS->Mips)
-			{
-				const auto Size = Level.GetPixels().size();
-				if (!Faces.AppendLevel(Level.GetInfo().Width, Level.GetBuffer().MakeView(Offset, Size)))
-					return std::unexpected("Invalid cube DDS face layout.");
-				Offset += Size;
-				if (!DDS->bHasTransparency) continue;
-				const auto& Images = Faces.LowerMips.empty() ? Faces.Faces : Faces.LowerMips.back();
-				for (uint32 Face = 0; Face < TextureCubeFaceCount; ++Face)
-				{
-					const auto Bytes = Images[Face].GetPixels();
-					for (size_t I = 3; I < Bytes.size(); I += 4)
-						if (Bytes[I] != std::byte{255}) { Faces.TransparencyMask |= uint8(1u << Face); break; }
-				}
-			}
-			if (!Faces.IsValid()) return std::unexpected("Invalid cube DDS mip chain.");
-		}
-		return Result;
-	}
 
-	static auto CommitSlicedDDS(DTexture& Texture, FPreparedSlicedDDS Prepared) -> std::expected<void, std::string>
-	{
-		if (const auto* Faces = std::get_if<FTextureCubeFaceImages>(&Prepared.Pixels))
-			return CommitCubeImport(*Cast<DTextureCube>(&Texture),
-				{.Input = FTextureCubeFacesBuildInput{std::cref(*Faces), {Prepared.bSRGB}}}, std::move(Prepared.Import));
-
-		auto* Data = Texture.GetAssetImportData();
-		if (!Data) Data = NewObject<DAssetImportData>(&Texture, "AssetImportData");
-		if (!Data) return std::unexpected("Could not allocate DDS import metadata.");
-		auto Built = Cast<DVolumeTexture>(&Texture)->CachePlatformData(std::get<FVolumeTextureBuildRequest>(Prepared.Pixels));
-		if (!Built) return std::unexpected(FormatTextureBuildOperationError(Built.error()));
-		Data->SetState(std::move(Prepared.Import));
-		Texture.SetAssetImportData(*Data);
-		return {};
+		auto Faces = CubeFaces(*DDS);
+		if (Task.ShouldCancel()) return nullptr;
+		if (!Faces) return std::unexpected(std::move(Faces.error()));
+		const bool bSRGB = SRGBOverride.value_or(DDS->Source.Gamma != Image::EImageGammaSpace::Linear);
+		auto* Texture = Cast<DTextureCube>(Acquire());
+		if (!Texture) return std::unexpected("Could not create cube texture.");
+		FTextureCubeBuildRequest Request{.Input = FTextureCubeFacesBuildInput{std::cref(*Faces), {bSRGB}}};
+		if (auto Built = CommitTextureImport(*Texture, Request, std::move(Import)); !Built)
+			return std::unexpected(std::move(Built.error()));
+		return Texture;
 	}
 
 	auto ImportSlicedDDS(DClass* Class, DPackage& Package, FName Name, EObjectFlags Flags,
@@ -143,16 +141,10 @@ namespace Durin::AssetForge::Builtins
 		if (!Cube && Class != DVolumeTexture::StaticClass()) return std::unexpected("Invalid sliced texture class.");
 		auto Base = TexturePackageFilename(Package);
 		if (!Base) return std::unexpected(Base.error());
-		auto Prepared = PrepareSlicedDDS(*Base, Filename, Cube ? EDDSDimension::Cube : EDDSDimension::Volume);
-		Canceled = Task.ShouldCancel();
-		if (Canceled) return nullptr;
-		if (!Prepared) return std::unexpected(std::move(Prepared.error()));
-		if (SRGBOverride) Prepared->bSRGB = *SRGBOverride;
-		auto* Texture = Cast<DTexture>(NewObject(Class, &Package, Name, Flags));
-		if (!Texture) return std::unexpected("Could not create DDS texture.");
-		if (auto Applied = CommitSlicedDDS(*Texture, std::move(*Prepared)); !Applied)
-			return std::unexpected(std::move(Applied.error()));
-		return Texture;
+		auto Result = ApplySlicedDDS(*Base, Filename, Cube ? EDDSDimension::Cube : EDDSDimension::Volume,
+			SRGBOverride, Task, [&] { return NewObject(Class, &Package, Name, Flags); });
+		Canceled = Result && !*Result;
+		return Result;
 	}
 
 	auto GetSlicedDDSSource(const DTexture& Texture) -> const FSourceFile*
@@ -179,12 +171,9 @@ namespace Durin::AssetForge::Builtins
 			Filename = Path->generic_string();
 		}
 		auto* Cube = Cast<DTextureCube>(&Texture);
-		auto Prepared = PrepareSlicedDDS(*Base, Filename, Cube ? EDDSDimension::Cube : EDDSDimension::Volume);
-		if (Task.ShouldCancel()) return {EReimportResult::Canceled};
-		if (!Prepared) return {EReimportResult::Failed, std::move(Prepared.error())};
-		if (Cube) Prepared->bSRGB = Cube->IsSRGB();
-		if (auto Applied = CommitSlicedDDS(Texture, std::move(*Prepared)); !Applied)
-			return {EReimportResult::Failed, std::move(Applied.error())};
-		return {EReimportResult::Succeeded};
+		auto Applied = ApplySlicedDDS(*Base, Filename, Cube ? EDDSDimension::Cube : EDDSDimension::Volume,
+			Cube ? std::optional(Cube->IsSRGB()) : std::nullopt, Task, [&] { return &Texture; });
+		if (!Applied) return {EReimportResult::Failed, std::move(Applied.error())};
+		return {*Applied ? EReimportResult::Succeeded : EReimportResult::Canceled};
 	}
 }

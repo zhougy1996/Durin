@@ -5,7 +5,7 @@ and owned GPU-resource update contracts for package-backed volume textures.
 
 Modules: Engine, TextureCompressor, AssetForgeBuiltins, RHI, VulkanRHI
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-26
 
 ## Asset boundary
 
@@ -43,9 +43,10 @@ both stored-hint and selected-file reimport.
 Atlas inspection returns `expected<FVolumeTextureAtlasInspection,
 Image::FImageDecodeError>`. An inspection without a confident layout is successful
 and retains its dimensions and suggestions. Settings validation returns expected
-void; translation returns owned `FVolumeTextureSourceData` or a typed translation
-error retaining settings, dimensions and decode causes. Read error details only
-on the failure branch. The reimport handler reports rebuild diagnostics through
+void. Translation reads encoded bytes and returns a canonical linear
+`FTextureSource` or a typed error retaining settings, dimensions and decode
+causes. The import record owns file provenance. The translator only needs
+the optional filename for diagnostics. The reimport handler reports errors through
 `FReimportResult`. `FReimportManager` reports optional persistence separately in
 `SaveResult`.
 
@@ -74,9 +75,14 @@ not persisted replay selectors. Details may display the hint and
 interpretation as read-only properties, but never probes the physical file.
 
 Import and Reimport From File capture the selected PNG without copying or
-moving it. The shared `DurinImage` decoder translates that immutable capture
-into canonical voxels before live-state commit. Reimport resolves the retained
-hint only after explicit invocation. A missing or malformed PNG, extent
+moving it. The importer unpacks the decoded atlas directly into a single
+volume source. Reimport resolves the retained hint only after explicit
+invocation and preserves its path base.
+
+DDS and atlas imports prepare a typed VolumeTexture build request and
+validate provenance before creating a new asset. The factory defers the
+package dirty notification until the build succeeds and the matching
+import record is installed. A missing or malformed PNG, extent
 mismatch, build failure, or cancellation leaves the previous asset and render
 resource intact; a save failure preserves the prior disk bundle and leaves the
 complete new live state Dirty. Cook excludes normalized authoring data and

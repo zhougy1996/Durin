@@ -8,7 +8,7 @@
 #include "AssetForge/Builtins/ImportedSurfaceRecipe.h"
 #include "AssetForge/Builtins/ImportedScene.h"
 #include "ImportedSceneInternal.h"
-#include "Texture/Texture2D.h"
+#include "AssetForge/Builtins/Texture2DImport.h"
 #include "Texture/Texture2DBuild.h"
 
 namespace Durin::AssetForge::Builtins
@@ -64,12 +64,9 @@ namespace Durin::AssetForge::Builtins
 	};
 	struct FSceneTextureBuildProduct
 	{
-		FTextureSource SourceData;
+		FPreparedTexture2DImport Input;
 		FTexture2DBuildSettings Settings;
 		FTexturePlatformData PlatformData;
-		FXxHash128 EncodedSourceHash;
-		std::string SourceFilename;
-		uint64 SourceFileSize = 0;
 	};
 	inline auto RecordOutputConflict(FAssetImportReport& Report, FImportOutputSummary& Output,
 		EImportDiagnosticCategory Category, std::string Message, std::string SourceIdentity = {}) -> void
