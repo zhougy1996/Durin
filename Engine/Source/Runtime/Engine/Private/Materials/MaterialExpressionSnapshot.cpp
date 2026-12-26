@@ -59,7 +59,7 @@ namespace Durin
 		Result.IR.Domain = Domain;
 		const auto& Attributes = *Outputs.GetExpressionInputDescription(EMaterialProperty::MP_MaterialAttributes)->Connection;
 		const bool UseAttributes = Outputs.UsesMaterialAttributes();
-		if (bValidateAuthoring)
+		if (ValidationMode)
 		{
 			BuildAllExpressions();
 			// Retained wiring must stay structurally valid even when its mode is inactive.
@@ -172,6 +172,17 @@ namespace Durin
 		return ValidCast(*Index, T::Float3);
 	}
 
+	auto MIR::FGraphBuilderImpl::TakeFunctionOwners(const DMaterialFunction* Preview) -> std::vector<FMaterialFunctionOwnerStamp>
+	{
+		std::vector<FMaterialFunctionOwnerStamp> Owners;
+		Owners.reserve(Shared->Functions.size() + (Preview ? 1 : 0));
+		if (Preview) Owners.push_back({FObjectKey(Preview), std::move(FunctionPath), Preview->GetFunctionRevision()});
+		for (auto& [Function, Body] : Shared->Functions)
+			Owners.push_back({FObjectKey(Function), std::move(Body.AssetPath), Body.Revision});
+		std::ranges::sort(Owners, {}, &FMaterialFunctionOwnerStamp::AssetPath);
+		return Owners;
+	}
+
 	auto MIR::FGraphBuilderImpl::FinishFunctionPreview(const DMaterialFunction& Function,
 		const FMaterialFunctionPort& Output, const FMaterialGraphRoots* Demanded) -> FBuildResult
 	{
@@ -204,7 +215,7 @@ namespace Durin
 		const RootOwner& Outputs, FXxHash128* OutCodeFingerprint) -> FMaterialProgramValidationResult
 	{
 		MIR::FGraphBuilderImpl Context(Expressions);
-		Context.bValidateAuthoring = true;
+		Context.ValidationMode = EMaterialFunctionValidationMode::Editing;
 		auto Built = Context.FinishSurface(Outputs);
 		if (Built && OutCodeFingerprint)
 		{
@@ -212,7 +223,7 @@ namespace Durin
 			if (!MaterialBuildPrivate::AppendMaterialIRFingerprint(Hash, Built.IR))
 				return {.Diagnostics = {{.Message = "Material validation IR exceeds fingerprint bounds."}}};
 
-			// Switches forward a selected value and opaque calls can share an output by type.
+			// Local validation stops at function boundaries, so retain both ends of call links.
 			// Inactive roots and forwarded values lose their endpoints during lowering.
 			const auto SwitchKind = [](const DMaterialExpression* Node) -> std::optional<EAuthoring> {
 				if (Cast<DMaterialExpressionStaticSwitch>(Node)) return EAuthoring::StaticSwitch;
@@ -234,9 +245,10 @@ namespace Durin
 			{
 				auto* Node = Expressions[Index];
 				const auto Switch = SwitchKind(Node);
+				const auto* Call = Cast<DMaterialExpressionFunctionCall>(Node);
 				if (Switch) Hash.UpdateValue(*Switch);
 				Node->VisitStoredInputs([&](uint32 Slot, FMaterialExpressionInput& Input) {
-					Link(Input, Index, Slot, Switch.has_value());
+					Link(Input, Index, Slot, Switch || Call);
 					if (const auto Default = Node->GetNumericInputDefault(static_cast<int32>(Slot)))
 					{
 						Hash.UpdateValue(Default->UseConstant);
@@ -253,7 +265,7 @@ namespace Durin
 				if (const auto* Texture = Cast<DMaterialExpressionTextureParameter>(Node))
 					Hash.UpdateValue(Texture->TextureUsage);
 #if DURIN_WITH_EDITORONLY_DATA
-				if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Node))
+				if (Call)
 				{
 					Hash.UpdateValue(FObjectKey(Call->Function.Get()).GetHash());
 					Hash.UpdateValue(static_cast<uint32>(Call->FunctionInputs.size()));
@@ -261,7 +273,6 @@ namespace Durin
 					{
 						Hash.UpdateValue(Binding.InputId);
 						Hash.UpdateValue(Binding.ExpectedType);
-						Hash.UpdateValue(Binding.Input.IsConnected());
 						Hash.UpdateValue(static_cast<uint32>(Binding.InputDefault.size()));
 						for (float V : Binding.InputDefault) Hash.UpdateValue(V);
 					}
@@ -392,15 +403,7 @@ namespace Durin
 			Selection->SelectDependencies(Environment);
 		}
 		const auto* Demanded = ForCompilation ? &Selection->GraphRoots : nullptr;
-		std::vector<FMaterialFunctionOwnerStamp> Owners;
-		if (Function) Owners.push_back({FObjectKey(Function), Function->GetObjectPath(), Function->GetFunctionRevision()});
-		MIR::FGraphBuilderImpl Context(Expressions, {.FindFunction = [&](const DMaterialFunctionInterface& Function)
-			-> std::optional<MIR::FFunctionBody> {
-			const auto* Concrete = Cast<DMaterialFunction>(&Function);
-			if (!Concrete) return std::nullopt;
-			Owners.push_back({FObjectKey(const_cast<DMaterialFunction*>(Concrete)), Concrete->GetObjectPath(), Concrete->GetFunctionRevision()});
-			return Concrete->GetExpressionBody();
-		}, .Quality = Environment.Quality, .FeatureLevel = Environment.FeatureLevel,
+		MIR::FGraphBuilderImpl Context(Expressions, {.Quality = Environment.Quality, .FeatureLevel = Environment.FeatureLevel,
 			.StaticBools = Environment.StaticBools}, ForCompilation);
 		auto Built = Function ? Context.FinishFunctionPreview(*Function, *PreviewOutput, Demanded)
 			: Context.FinishSurface(*Owner, Domain, Demanded);
@@ -412,8 +415,7 @@ namespace Durin
 		MIR::FCompilerInput Snapshot{{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
 			.Collections = std::move(Built.Collections),
 			.StaticProperties = Properties, .Sources = std::move(Built.Sources)}, std::move(Environment)};
-		std::ranges::sort(Owners, {}, &FMaterialFunctionOwnerStamp::AssetPath);
-		Result.Snapshot.emplace(FMaterialCompilerSnapshot{std::move(Snapshot), std::move(Owners)});
+		Result.Snapshot.emplace(FMaterialCompilerSnapshot{std::move(Snapshot), Context.TakeFunctionOwners(Function)});
 		return Result;
 #endif
 	}

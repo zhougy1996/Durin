@@ -6,7 +6,6 @@
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
-#include "Materials/MaterialFunctionValidation.h"
 
 namespace Durin::MaterialEditor
 {
@@ -73,10 +72,6 @@ namespace Durin::MaterialEditor
 		using namespace GraphEditInternals;
 		auto* Working = Cast<DMaterialFunction>(&Function);
 		if (!Working) return RejectCommand("The preview function has no editable expression graph.");
-		std::vector<FMaterialFunctionOwnerStamp> Closure;
-		const std::array<DMaterialFunctionInterface*, 1> Roots{Working};
-		auto Validation = ValidateMaterialFunctionDependencies(Roots, Closure);
-		if (!Validation) return RejectCommand("The function cannot be previewed.", std::move(Validation.Diagnostics));
 		if (const auto Configured = Preview.SetFunctionPreview(*Working, OutputId); !Configured)
 			return RejectCommand(Configured.error());
 		return {};

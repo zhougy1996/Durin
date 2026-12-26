@@ -42,7 +42,7 @@ namespace Durin
 			auto GetStaticBool() const -> const FStaticBoolReference* { return std::get_if<FStaticBoolReference>(&Value); }
 		};
 
-		// Supplied by the owning function collection. The provider may not load assets.
+		// Captured once per referenced function during expansion.
 		struct FFunctionBody
 		{
 			FMaterialFunctionSignature Signature;
@@ -52,17 +52,10 @@ namespace Durin
 		};
 		struct FBuildEnvironment
 		{
-			std::function<std::optional<FFunctionBody>(const DMaterialFunctionInterface&)> FindFunction;
 			EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
 			ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
 			std::vector<FMaterialStaticBoolValue> StaticBools;
 		};
-		struct FFunctionDependency
-		{
-			std::string AssetPath;
-			uint64 Revision = 0;
-		};
-
 		// Detached result. No expression, texture, or callee object is retained.
 		struct FBuildResult
 		{
@@ -73,7 +66,6 @@ namespace Durin
 			std::vector<FMaterialCompilerParameterDeclaration> Parameters;
 			std::vector<FMaterialParameterCollectionLayout> Collections;
 			std::vector<FSource> Sources;
-			std::vector<FFunctionDependency> Dependencies;
 			std::vector<FMaterialProgramDiagnostic> Diagnostics;
 			explicit operator bool() const { return bSucceeded; }
 		};

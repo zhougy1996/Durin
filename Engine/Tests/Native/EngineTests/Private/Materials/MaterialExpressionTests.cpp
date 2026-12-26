@@ -36,15 +36,6 @@
 #include "Misc/MountPathTestSupport.h"
 #include "NativeAssetTestSupport.h"
 
-namespace
-{
-	auto ResolveFunctionBody(const Durin::DMaterialFunctionInterface& Owner) -> std::optional<Durin::MIR::FFunctionBody>
-	{
-		if (const auto* Function = Durin::Cast<Durin::DMaterialFunction>(&Owner)) return Function->GetExpressionBody();
-		return std::nullopt;
-	}
-}
-
 TEST(FMaterialAttributeAuthoringTests, InvalidBindingsAndConfigurationRollBackAtomically)
 {
 	using namespace Durin;
@@ -239,9 +230,8 @@ TEST(FMaterialExpressionSemanticTests, FunctionPortsAcceptNumericValuesAndRespec
 	ASSERT_TRUE(Call->GetInput(0));
 	*Call->GetInput(0) = {Generic.Get()};
 	const std::array<DMaterialExpression*, 2> Graph{Generic.Get(), Call.Get()};
-	MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
 	const auto Built = MIR::BuildGraph(Graph,
-		std::array{FMaterialExpressionInput{Call.Get(), 0, Output->Port.Id}}, Environment);
+		std::array{FMaterialExpressionInput{Call.Get(), 0, Output->Port.Id}});
 	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
 }
 
@@ -556,7 +546,7 @@ TEST(FMaterialExpressionTests, FunctionPersistsOnlyOwnedExpressionsAndAppliesInd
 	ASSERT_TRUE(Call->SetMaterialFunction(Function));
 	const std::array<DMaterialExpression*, 1> Calls{Call.Get()};
 	const std::array Roots{FMaterialExpressionInput{Call.Get(), 0, OutputPortId}};
-	const auto Built = MIR::BuildGraph(Calls, Roots, {.FindFunction = ResolveFunctionBody});
+	const auto Built = MIR::BuildGraph(Calls, Roots);
 	ASSERT_TRUE(Built);
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[0]].GetLiteral(), (FMaterialProgramLiteral{.2f, .4f}));
 	Call.Reset();
@@ -628,8 +618,7 @@ TEST(FMaterialExpressionTests, BuildFunctionInvocationsBindGuidPortsAndRetainInd
 	const std::array<DMaterialExpression*, 3> Graph{Constant.Get(), CallA.Get(), CallB.Get()};
 	const std::array Roots{FMaterialExpressionInput{CallA.Get(), 0, OutputA->Port.Id},
 		FMaterialExpressionInput{CallA.Get(), 0, OutputB->Port.Id}, FMaterialExpressionInput{CallB.Get(), 0, OutputA->Port.Id}};
-	MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
-	const auto Built = MIR::BuildGraph(Graph, Roots, Environment);
+	const auto Built = MIR::BuildGraph(Graph, Roots);
 	ASSERT_TRUE(Built);
 	ASSERT_EQ(Built.Roots.size(), 3u);
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[Built.Roots[0]].GetLiteral().X, .5f);
@@ -638,26 +627,42 @@ TEST(FMaterialExpressionTests, BuildFunctionInvocationsBindGuidPortsAndRetainInd
 	const auto CallAOutput = Built.Roots[1];
 	EXPECT_EQ(Built.IR.Nodes[CallAOutput].Inputs.front(), Built.Roots[0]);
 	const std::array RepeatedRoots{Roots[1], Roots[2], Roots[1], Roots[0]};
-	const auto Repeated = MIR::BuildGraph(Graph, RepeatedRoots, Environment);
+	const auto Repeated = MIR::BuildGraph(Graph, RepeatedRoots);
 	ASSERT_TRUE(Repeated);
 	EXPECT_EQ(Repeated.Roots[0], Repeated.Roots[2]);
-	ASSERT_EQ(Built.Dependencies.size(), 1u);
-	EXPECT_EQ(Built.Dependencies[0].Revision, Function->GetFunctionRevision());
 	EXPECT_TRUE(std::ranges::any_of(Built.Sources, [&](const auto& Source) {
 		return Source.FunctionAssetPath == Function->GetObjectPath() && Source.CallPath == std::vector<FGuid>{CallB->Id}; }));
 	*CallA->GetInput(0) = {};
-	const auto Disconnected = MIR::BuildGraph(Graph, Roots, Environment);
+	const auto Disconnected = MIR::BuildGraph(Graph, Roots);
 	ASSERT_TRUE(Disconnected);
 	EXPECT_FLOAT_EQ(Disconnected.IR.Nodes[Disconnected.Roots[0]].GetLiteral().X, .25f);
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[Built.Roots[0]].GetLiteral().X, .5f);
 	CallA->FunctionInputs[0].InputDefault = {1, 2};
-	const auto Invalid = MIR::BuildGraph(Graph, Roots, Environment);
-	EXPECT_FALSE(Invalid); EXPECT_TRUE(Invalid.IR.Nodes.empty()); EXPECT_TRUE(Invalid.Dependencies.empty());
+	const auto Invalid = MIR::BuildGraph(Graph, Roots);
+	EXPECT_FALSE(Invalid); EXPECT_TRUE(Invalid.IR.Nodes.empty());
 	CallA->FunctionInputs[0].InputDefault = {.25f};
 	Input->Port.bRequired = true;
 	Input->Port.Default = {};
 	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
-	EXPECT_FALSE(MIR::BuildGraph(Graph, Roots, Environment));
+	EXPECT_FALSE(MIR::BuildGraph(Graph, Roots));
+}
+
+TEST(FMaterialExpressionTests, ExpansionRejectsAnOversizedFunctionPath)
+{
+	using namespace Durin;
+	DObject* Outer = GetTransientPackage();
+	const FName Segment(std::string(1000, 'x'));
+	for (uint32 Index = 0; Index <= MaterialProgramMaxStringBytes / 1000; ++Index)
+		Outer = NewObject<DMaterialExpressionScalarConstant>(Outer, Segment);
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(Outer, "LongPath"));
+	ASSERT_GT(Function->GetObjectPath().size(), MaterialProgramMaxStringBytes);
+	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
+	Call->Id = FGuid::NewGuid();
+	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+	const auto Built = MIR::BuildGraph(std::array<DMaterialExpression*, 1>{Call}, std::array{FMaterialExpressionInput{Call}});
+	ASSERT_FALSE(Built);
+	ASSERT_FALSE(Built.Diagnostics.empty());
+	EXPECT_EQ(Built.Diagnostics.front().Message, "Function asset path exceeds the string bound.");
 }
 
 TEST(FMaterialExpressionTests, BuildNestedTextureDefaultsAreValuesAndRecursionIsRejected)
@@ -690,31 +695,29 @@ TEST(FMaterialExpressionTests, BuildNestedTextureDefaultsAreValuesAndRecursionIs
 	Sample->Id = {5, 0, 0, 2}; Sample->Texture = {Call.Get(), 0, OuterOutput->Port.Id};
 	const std::array<DMaterialExpression*, 2> Graph{Call.Get(), Sample.Get()};
 	const std::array Roots{FMaterialExpressionInput{Sample.Get()}};
-	MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
-	const auto Built = MIR::BuildGraph(Graph, Roots, Environment);
+	const auto Built = MIR::BuildGraph(Graph, Roots);
 	ASSERT_TRUE(Built);
-	EXPECT_EQ(Built.Dependencies.size(), 2u);
 	EXPECT_TRUE(Built.Parameters.empty());
 	EXPECT_EQ(std::ranges::count_if(Built.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D); }), 0);
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[0]].GetLiteral(), (FMaterialProgramLiteral{.5f, .5f, 1, 1}));
 	const std::array TextureRoots{Sample->Texture};
-	EXPECT_FALSE(MIR::BuildGraph(Graph, TextureRoots, Environment));
+	EXPECT_FALSE(MIR::BuildGraph(Graph, TextureRoots));
 	auto* Dead = NewObject<DMaterialExpressionScalarConstant>();
 	Dead->Id = {1, 0, 0, 3}; Dead->Value = std::numeric_limits<float>::quiet_NaN();
 	EXPECT_FALSE(Inner->SetFunctionExpressions(std::array<DMaterialExpression*, 3>{Input, Output, Dead}));
 	Sample->UV = {NewObject<DMaterialExpressionScalarConstant>()};
-	EXPECT_FALSE(MIR::BuildGraph(Graph, Roots, Environment));
+	EXPECT_FALSE(MIR::BuildGraph(Graph, Roots));
 	Sample->UV.Connection = {};
 	Sample->ReadMode = EMaterialTextureReadMode::Level;
 	Sample->MipValue.Constant = {1.f, 2.f};
-	EXPECT_FALSE(MIR::BuildGraph(Graph, Roots, Environment));
+	EXPECT_FALSE(MIR::BuildGraph(Graph, Roots));
 	Sample->MipValue.Constant = {1.f};
-	EXPECT_TRUE(MIR::BuildGraph(Graph, Roots, Environment));
+	EXPECT_TRUE(MIR::BuildGraph(Graph, Roots));
 	Sample->ReadMode = EMaterialTextureReadMode::Implicit;
 	ASSERT_TRUE(Nested->SetMaterialFunction(Outer.Get()));
 	OuterOutput->Source = {Nested, 0, OuterOutput->Port.Id};
 	ASSERT_TRUE(Outer->SetFunctionExpressions(OuterBody));
-	const auto Recursive = MIR::BuildGraph(Graph, Roots, Environment);
+	const auto Recursive = MIR::BuildGraph(Graph, Roots);
 	EXPECT_FALSE(Recursive); EXPECT_TRUE(Recursive.IR.Nodes.empty());
 	ASSERT_FALSE(Recursive.Diagnostics.empty());
 	EXPECT_EQ(Recursive.Diagnostics[0].CallPath, std::vector<FGuid>{Call->Id});
@@ -750,11 +753,10 @@ TEST(FMaterialExpressionTests, NormalRGBSamplingInFunctionsFollowsResourceUsageA
 	*Call->GetInput(0) = {Texture.Get()};
 	const std::array<DMaterialExpression*, 2> Graph{Texture.Get(), Call.Get()};
 	const std::array Roots{FMaterialExpressionInput{Call.Get(), 0, Output->Port.Id}};
-	MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
 	FXxHash128 ColorFingerprint, NormalFingerprint;
 	FMaterialRootInputs Surface; Surface.Get(EMaterialProperty::MP_Normal) = Roots[0];
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Graph, Surface, &ColorFingerprint));
-	const auto Color = MIR::BuildGraph(Graph, Roots, Environment);
+	const auto Color = MIR::BuildGraph(Graph, Roots);
 	EXPECT_TRUE(Color);
 	Texture->Metadata.Id = FGuid::NewGuid();
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Graph, Surface, &NormalFingerprint));
@@ -762,12 +764,12 @@ TEST(FMaterialExpressionTests, NormalRGBSamplingInFunctionsFollowsResourceUsageA
 	Texture->TextureUsage = ETextureUsage::Normal;
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Graph, Surface, &NormalFingerprint));
 	EXPECT_NE(ColorFingerprint, NormalFingerprint);
-	const auto Normal = MIR::BuildGraph(Graph, Roots, Environment);
+	const auto Normal = MIR::BuildGraph(Graph, Roots);
 	ASSERT_TRUE(Normal);
 	EXPECT_TRUE(MIR::Matches(Normal.IR.Nodes[Normal.Roots[0]].GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::DecodeNormalRG}}));
 	EXPECT_EQ(std::ranges::count_if(Normal.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D); }), 1);
 	*Call->GetInput(0) = {};
-	const auto Flat = MIR::BuildGraph(Graph, Roots, Environment);
+	const auto Flat = MIR::BuildGraph(Graph, Roots);
 	ASSERT_TRUE(Flat);
 	const auto& Decoded = Flat.IR.Nodes[Flat.Roots[0]];
 	ASSERT_TRUE(MIR::Matches(Decoded.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::DecodeNormalRG}}));
@@ -807,8 +809,7 @@ TEST(FMaterialExpressionTests, FunctionPortsUseValidCast)
 		const std::array<DMaterialExpression*, 2> Graph{Source, Call.Get()};
 		ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Graph, {}));
 		const std::array Roots{FMaterialExpressionInput{Call.Get(), 0, Output->Port.Id}};
-		MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
-		const auto Built = MIR::BuildGraph(Graph, Roots, Environment);
+		const auto Built = MIR::BuildGraph(Graph, Roots);
 		ASSERT_TRUE(Built);
 		const auto& Result = Built.IR.Nodes[Built.Roots[0]];
 		EXPECT_EQ(Result.ResultType, Width);
@@ -868,8 +869,7 @@ TEST(FMaterialExpressionTests, BuildFunctionDefaultsPreserveAliasUVAndSurfaceSem
 	const std::array<FMaterialExpressionInput, 3> Roots{{
 		{Call.Get(), 0, Alias}, {Call.Get(), 0, Coordinates}, {Call.Get(), 0, SurfaceId}}};
 	const std::array<DMaterialExpression*, 1> Graph{Call.Get()};
-	MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
-	const auto Built = MIR::BuildGraph(Graph, Roots, Environment);
+	const auto Built = MIR::BuildGraph(Graph, Roots);
 	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[Built.Roots[0]].GetLiteral().X, .625f);
 	const auto& UV = Built.IR.Nodes[Built.Roots[1]];
@@ -1633,6 +1633,28 @@ TEST(FMaterialExpressionTests, LocalCallsAdmitMaximumOutputCountAtTheAuthoredNod
 	ASSERT_TRUE(Validation) << (Validation.Diagnostics.empty() ? "" : Validation.Diagnostics.front().Message);
 }
 
+TEST(FMaterialExpressionTests, LocalValidationDoesNotAssumeEveryOutputDependsOnEveryInput)
+{
+	using namespace Durin;
+	std::vector<TStrongObjectPtr<DMaterialExpressionFunctionCall>> Calls;
+	std::vector<DMaterialExpression*> Nodes;
+	for (uint32 Index = 0; Index <= MaterialProgramMaxDepth; ++Index)
+	{
+		auto* Call = NewObject<DMaterialExpressionFunctionCall>();
+		Calls.emplace_back(Call);
+		Call->Id = FGuid::NewGuid();
+		Call->FunctionOutputs.push_back({.OutputId = FGuid::NewGuid()});
+		if (!Nodes.empty())
+			Call->FunctionInputs.push_back({.InputId = FGuid::NewGuid(), .Input = {Nodes.back()}});
+		Nodes.push_back(Call);
+	}
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness) = {Nodes.back()};
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Nodes, Outputs));
+	Calls.front()->FunctionInputs.push_back({.InputId = FGuid::NewGuid(), .Input = {Nodes[1]}});
+	EXPECT_FALSE(MIR::FGraphBuilder::ValidateSurface(Nodes, Outputs));
+}
+
 TEST(FMaterialExpressionTests, EditFingerprintTracksWideCallsAndOptionalInputSlots)
 {
 	using namespace Durin;
@@ -1653,7 +1675,7 @@ TEST(FMaterialExpressionTests, EditFingerprintTracksWideCallsAndOptionalInputSlo
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Nodes, Outputs, &After));
 	EXPECT_NE(Before, After);
 
-	// Both calls lower to the same operand list, but different ports use their defaults.
+	// Moving one connection changes which port uses its default.
 	Call->FunctionInputs[0].Input = {};
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Nodes, Outputs, &Before));
 	std::swap(Call->FunctionInputs[0].Input, Call->FunctionInputs[1].Input);
@@ -2450,8 +2472,7 @@ TEST(FMaterialExpressionTests, CubeFunctionPortsPreserveResourceDimensionAndVali
 	Resource->Id = FGuid::NewGuid(); Resource->Metadata = {.Id = FGuid::NewGuid(), .Name = "Cube"}; Resource->DefaultValue.Dimension = EMaterialTextureDimension::TextureCube;
 	const std::array<DMaterialExpression*,3> Expressions{Call.Get(), Sample.Get(), Resource.Get()};
 	const std::array Roots{FMaterialExpressionInput{Sample.Get()}};
-	MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
-	const auto Fallback = MIR::BuildGraph(Expressions,Roots,Environment);
+	const auto Fallback = MIR::BuildGraph(Expressions,Roots);
 	ASSERT_TRUE(Fallback) << FormatMaterialProgramDiagnostics(Fallback.Diagnostics);
 	EXPECT_EQ(Fallback.IR.Nodes[Fallback.Roots.front()].GetLiteral(), (FMaterialProgramLiteral{1,1,1,1}));
 	EXPECT_TRUE(Fallback.Parameters.empty());
@@ -2459,17 +2480,17 @@ TEST(FMaterialExpressionTests, CubeFunctionPortsPreserveResourceDimensionAndVali
 	EXPECT_FALSE(Function->SetFunctionExpressions(Body));
 	ASSERT_TRUE(Call->GetInput(0));
 	*Call->GetInput(0) = {Resource.Get()};
-	const auto Bound = MIR::BuildGraph(Expressions,Roots,Environment);
+	const auto Bound = MIR::BuildGraph(Expressions,Roots);
 	ASSERT_TRUE(Bound) << FormatMaterialProgramDiagnostics(Bound.Diagnostics);
 	ASSERT_EQ(Bound.Parameters.size(),1u);
 	EXPECT_EQ(Bound.Parameters.front().TextureDimension, EMaterialTextureDimension::TextureCube);
 	Resource->DefaultValue.Dimension = EMaterialTextureDimension::Texture2D;
-	EXPECT_FALSE(MIR::BuildGraph(Expressions,Roots,Environment));
+	EXPECT_FALSE(MIR::BuildGraph(Expressions,Roots));
 	Resource->DefaultValue.Dimension = EMaterialTextureDimension::TextureCube;
 	Sample->Direction.SetConstant({0,0,0});
-	EXPECT_FALSE(MIR::BuildGraph(Expressions,Roots,Environment));
+	EXPECT_FALSE(MIR::BuildGraph(Expressions,Roots));
 	Sample->Direction.SetConstant({1,0,0}); Sample->ReadMode = EMaterialTextureReadMode::Grad; Sample->DDX.SetConstant({1,0});
-	EXPECT_FALSE(MIR::BuildGraph(Expressions,Roots,Environment));
+	EXPECT_FALSE(MIR::BuildGraph(Expressions,Roots));
 }
 
 TEST(FMaterialExpressionTests, SceneReadsInFunctionsInheritTheExecutingDomain)
@@ -2486,8 +2507,7 @@ TEST(FMaterialExpressionTests, SceneReadsInFunctionsInheritTheExecutingDomain)
     TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
     Call->Id = FGuid::NewGuid();
     ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
-    MIR::FBuildEnvironment Environment{.FindFunction = ResolveFunctionBody};
-    const std::array<DMaterialExpression*,1> Nodes{Call.Get()}; MIR::FGraphBuilder Builder(Nodes,Environment);
+    const std::array<DMaterialExpression*,1> Nodes{Call.Get()}; MIR::FGraphBuilder Builder(Nodes);
     FMaterialRootInputs Roots; Roots.Get(EMaterialProperty::MP_EmissiveColor) = {Call.Get(),0,Output->Port.Id};
     auto Built = Builder.FinishSurface(Roots); ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
     MIR::FCompilerInput Input{{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters)}};

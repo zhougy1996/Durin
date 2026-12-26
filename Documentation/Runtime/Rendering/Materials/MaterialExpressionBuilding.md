@@ -352,16 +352,28 @@ Several authored nodes or function invocations may map to one normalized index.
 The translation keeps every reachable source ordinal and rebinds its node, pin
 and call path for each requesting graph, including cache hits.
 
-Local `ValidateSurface` and `ValidateFunction` use the same node emission contract
-with private opaque function values, allowing unavailable callee bodies during
-authoring. Those values cannot become compiler snapshots. Authoring fingerprints
-are transient edit checkpoints, not persisted shader identities.
+Local `ValidateSurface` and `ValidateFunction` share call binding checks with
+function expansion. Calls remain editable when the callee is missing.
+Compilation dependency checks match saved ports by ID and type and check
+required inputs during the same traversal that validates each function body.
+Expansion reads each referenced function directly and caches its body for the
+build. Dependency validation checks for references to the prospective owner
+during traversal and returns diagnostics without publishing an owner list.
+Full dependency validation records each completed subtree's height so a shared
+callee still counts against the depth limit on longer paths. Direct MIR builds
+guard their active calls independently because they can run without that pass.
+The per-field limits bound the function metadata estimate at compile time.
+The compiler still checks the actual size of diagnostic source records.
+
+Local validation models call outputs as typed inputs shared by value type and
+evaluation stage. Only expansion establishes which inputs feed each output.
+Edit fingerprints retain call bindings and connections because local values
+can alias. These values and fingerprints stay out of compiler snapshots.
 
 `Finish` and `FinishSurface` publish detached results and consume the build session.
 They set an explicit completed success flag, including for a valid empty build.
-On failure they clear IR, roots, parameters, source mappings, and dependencies,
-active collection layouts,
-while retaining typed diagnostics. Duplicate output registration, missing output
+On failure they clear IR, roots, parameters, source mappings and active
+collection layouts while retaining typed diagnostics. Duplicate output registration, missing output
 registration, invalid IR references, and invalid connection selectors are errors.
 Missing collection assets/declarations, incompatible types, malformed layouts, the
 128-declaration asset limit and the four-distinct-collections program limit produce
@@ -392,8 +404,10 @@ family still participates in capture and normalization when its color entry
 is excluded.
 PostProcess reads Emissive Color from the selected root mode. An open packed
 input supplies the default attribute set, whose Emissive Color is black.
-Only traversed function bodies contribute owner stamps. Each stamp records the
-object key, path and revision for freshness checks on the owning thread.
+After successful expansion, capture takes one owner stamp per cached function
+body and includes the preview root when present. A stamp records the object
+key, path and revision for freshness checks on the owning thread. A reloaded
+object can have the same path and revision as its predecessor.
 The owner retains a shared immutable `MIR::FGraphSnapshot` with the selected
 IR, declarations, collections and source ordinals. Reuse requires current
 function stamps, compatible collection data, roots and effective static state.

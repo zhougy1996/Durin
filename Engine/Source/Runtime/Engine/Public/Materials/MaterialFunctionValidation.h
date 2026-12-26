@@ -8,17 +8,12 @@
 namespace Durin
 {
 	class DMaterialFunctionInterface;
-	class DMaterialExpressionFunctionCall;
 
 	enum class EMaterialFunctionValidationMode : uint8 { Compilation, Editing };
 
 	// Editing permits unfinished wiring; both modes enforce dependency bounds and cycles.
-	// Publishes stamps only on success.
+	// Reject references to the prospective owner before committing graph edits.
 	ENGINE_API auto ValidateMaterialFunctionDependencies(std::span<DMaterialFunctionInterface* const> Roots,
-		std::vector<FMaterialFunctionOwnerStamp>& OutOwners,
-		EMaterialFunctionValidationMode Mode = EMaterialFunctionValidationMode::Compilation) -> FMaterialProgramValidationResult;
-	ENGINE_API auto ValidateMaterialFunctionCallSignature(const DMaterialExpressionFunctionCall& Call,
-		const FMaterialFunctionSignature& Signature,
-		EMaterialFunctionValidationMode Mode = EMaterialFunctionValidationMode::Compilation) -> FMaterialProgramValidationResult;
-
+		EMaterialFunctionValidationMode Mode = EMaterialFunctionValidationMode::Compilation,
+		std::string_view OwnerPath = {}) -> FMaterialProgramValidationResult;
 }

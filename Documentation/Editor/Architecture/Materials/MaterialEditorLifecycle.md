@@ -205,7 +205,9 @@ GUID remains in the draft signature, including after Undo/Redo. If that output
 is removed, it selects the first output by display order, with ties resolved
 in signature order. An empty output list clears the preview presentation and
 diagnostics. On the owning thread the compiler captures the selected output
-directly from the working function's expressions.
+directly from the working function's expressions. Preview configuration checks
+the selected port. Compilation reports missing calls reached from that output,
+so an unfinished call on a separate output can remain in the draft.
 The function owns its expressions throughout capture, and workers consume the
 detached compiler input. Semantic edits and output changes cancel obsolete
 preview requests. Closing the document retires the preview and cancels its work.

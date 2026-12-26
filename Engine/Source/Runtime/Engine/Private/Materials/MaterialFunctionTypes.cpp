@@ -5,6 +5,12 @@
 
 namespace Durin
 {
+	// The existing per-field limits already bound cached function metadata.
+	static_assert(MaterialFunctionMaxDependencies * (MaterialProgramMaxStringBytes
+		+ MaterialProgramMaxNodeCount * sizeof(DMaterialExpression*)
+		+ (MaterialFunctionMaxInputs + MaterialFunctionMaxOutputs) * (sizeof(FMaterialFunctionPort) + MaterialProgramMaxDisplayNameBytes))
+		<= MaterialFunctionMaxClosureBytes);
+
 	auto IsValidMaterialFunctionValueConstraint(EMaterialProgramValueType Type,
 		const FMaterialFunctionValueConstraint& Constraint) -> bool
 	{

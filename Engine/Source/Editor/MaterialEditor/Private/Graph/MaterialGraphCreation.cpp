@@ -360,12 +360,12 @@ namespace Durin::MaterialEditor
 		if (!CanApplyEditorEdit()) return nullptr;
 		if (!Owner.IsValid()) return nullptr;
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner.Get())};
-		std::vector<FMaterialFunctionOwnerStamp> Closure;
-		const std::array<DMaterialFunctionInterface*, 1> Roots{&Function};
-		auto Validation = ValidateMaterialFunctionDependencies(Roots, Closure, EMaterialFunctionValidationMode::Editing);
-		if (!Validation) return nullptr;
-		if (std::ranges::any_of(Closure, [&](const auto& Dependency) { return Dependency.AssetPath == Owner.Get()->GetObjectPath(); }))
-			return nullptr;
+		// Function graphs validate all proposed calls together at commit.
+		if (Cast<DMaterial>(Owner.Get()))
+		{
+			const std::array<DMaterialFunctionInterface*, 1> Roots{&Function};
+			if (!ValidateMaterialFunctionDependencies(Roots, EMaterialFunctionValidationMode::Editing)) return nullptr;
+		}
 		const FGuid Id = FGuid::NewGuid();
 		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewRegisteredMaterialExpression<DMaterialExpressionFunctionCall>());
 		if (!Call) return nullptr;
@@ -377,22 +377,18 @@ namespace Durin::MaterialEditor
 		{
 			auto* Source = FindMaterialExpression(FMaterialExpressionEditing::GetExpressions(*Owner.Get()), Input.Source.SourceNodeId);
 			if (Input.Source.SourceNodeId.IsValid() && !Source) return nullptr;
-			FMaterialExpressionFunctionInputBinding Binding{Input.InputId, Input.ExpectedType,
-				ResolveGraphOutput(Source, Input.Source.SourceOutputIndex, Input.Source.SourceOutputId, Outputs)};
+			const auto Slot = std::ranges::find(Call->FunctionInputs, Input.InputId, &FMaterialExpressionFunctionInputBinding::InputId);
+			if (Slot == Call->FunctionInputs.end() || Slot->ExpectedType != Input.ExpectedType || !BoundInputs.insert(Input.InputId).second)
+				return nullptr;
+			Slot->Input = ResolveGraphOutput(Source, Input.Source.SourceOutputIndex, Input.Source.SourceOutputId, Outputs);
 			if (Input.Default.Kind != EMaterialInputDefaultKind::None)
 			{
 				const auto Count = static_cast<size_t>(Input.Default.Type) + 1;
 				const std::array Values{Input.Default.Literal.X, Input.Default.Literal.Y, Input.Default.Literal.Z, Input.Default.Literal.W};
 				if (Count > Values.size()) return nullptr;
-				Binding.InputDefault.assign(Values.begin(), Values.begin() + Count);
+				Slot->InputDefault.assign(Values.begin(), Values.begin() + Count);
 			}
-			const auto Slot = std::ranges::find(Call->FunctionInputs, Input.InputId, &FMaterialExpressionFunctionInputBinding::InputId);
-			if (Slot == Call->FunctionInputs.end() || !BoundInputs.insert(Input.InputId).second)
-				return nullptr;
-			*Slot = std::move(Binding);
 		}
-		Validation = ValidateMaterialFunctionCallSignature(*Call.Get(), Function.GetFunctionSignature(), EMaterialFunctionValidationMode::Editing);
-		if (!Validation) return nullptr;
 		Candidate.Expressions.emplace_back(Call.Get());
 		SetNodeLayout(*Call, X, Y);
 		auto Result = CommitGraphEdit(*Owner.Get(), bShouldTransact, "Insert Function Call", Candidate, nullptr, {}, std::move(Outputs));

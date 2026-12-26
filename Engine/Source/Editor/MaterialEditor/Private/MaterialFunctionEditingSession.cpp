@@ -92,10 +92,7 @@ namespace Durin::MaterialEditor
 		{
 			std::vector<DMaterialFunctionInterface*> Roots;
 			for (const auto& Dependency : Working->GetFunctionDependencies()) Roots.push_back(Dependency.Get());
-			std::vector<FMaterialFunctionOwnerStamp> Closure;
-			const auto Dependencies = ValidateMaterialFunctionDependencies(Roots, Closure);
-			if (!Dependencies || std::ranges::contains(Roots, Original.Get())
-				|| std::ranges::any_of(Closure, [&](const auto& Entry) { return Entry.AssetPath == Original->GetObjectPath(); }))
+			if (!ValidateMaterialFunctionDependencies(Roots, EMaterialFunctionValidationMode::Compilation, Original->GetObjectPath()))
 			{ Error = "Apply requires valid, non-recursive function dependencies."; return false; }
 			std::vector<DMaterialExpression*> Expressions;
 			for (const auto& Expression : Working->GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());

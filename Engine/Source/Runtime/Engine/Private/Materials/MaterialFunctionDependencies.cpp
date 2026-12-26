@@ -1,4 +1,4 @@
-#include "Materials/MaterialExpressionBuild.h"
+#include "MaterialExpressionGraphBuilder.h"
 #include "Materials/MaterialFunctionValidation.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -149,12 +149,11 @@ namespace Durin
 
 	auto DMaterialExpressionFunctionCall::SetMaterialFunction(DMaterialFunctionInterface* NewFunction) -> bool
 	{
-		if (NewFunction && GetOuter())
+		if (NewFunction && (Cast<DMaterialFunction>(GetOuter()) || Cast<DMaterial>(GetOuter())))
 		{
-			std::vector<FMaterialFunctionOwnerStamp> Closure;
 			const std::array<DMaterialFunctionInterface*, 1> Roots{NewFunction};
-			if (!ValidateMaterialFunctionDependencies(Roots, Closure, EMaterialFunctionValidationMode::Editing)
-				|| std::ranges::any_of(Closure, [&](const auto& Entry) { return Entry.AssetPath == GetOuter()->GetObjectPath(); })) return false;
+			if (!ValidateMaterialFunctionDependencies(Roots, EMaterialFunctionValidationMode::Editing, GetOuter()->GetObjectPath()))
+				return false;
 		}
 		const auto* Previous = Function && NewFunction != Function.Get() ? &Function->GetFunctionSignature() : nullptr;
 		RefreshCall(*this, NewFunction, Previous, true);
@@ -162,128 +161,74 @@ namespace Durin
 	}
 #endif
 
-	auto ValidateMaterialFunctionCallSignature(const DMaterialExpressionFunctionCall& Call,
-		const FMaterialFunctionSignature& Signature, EMaterialFunctionValidationMode Mode) -> FMaterialProgramValidationResult
-	{
-		auto Result = ValidateMaterialFunctionSignature(Signature);
-		if (!Result) return Result;
-		const auto Fail = [&](FGuid Port, std::string Message) {
-			Result.Diagnostics.push_back({.NodeId = Call.Id, .Message = std::move(Message), .PortId = Port});
-		};
-		if (Call.FunctionInputs.size() > MaterialFunctionMaxInputs || Call.FunctionOutputs.size() > MaterialFunctionMaxOutputs)
-			Fail({}, "Function call exceeds port bounds.");
-		else
-		{
-			std::unordered_set<FGuid> Inputs, Outputs;
-			for (const auto& Binding : Call.FunctionInputs)
-			{
-				const auto Port = std::ranges::find(Signature.Inputs, Binding.InputId, &FMaterialFunctionPort::Id);
-				if (Port == Signature.Inputs.end() || Port->Type != Binding.ExpectedType || !Inputs.insert(Binding.InputId).second)
-					Fail(Binding.InputId, "Function input was removed, retyped or bound more than once.");
-			}
-			for (const auto& Binding : Call.FunctionOutputs)
-			{
-				const auto Port = std::ranges::find(Signature.Outputs, Binding.OutputId, &FMaterialFunctionPort::Id);
-				if (Port == Signature.Outputs.end() || Port->Type != Binding.ExpectedType || !Outputs.insert(Binding.OutputId).second)
-					Fail(Binding.OutputId, "Function output was removed, retyped or bound more than once.");
-			}
-			for (const auto& Port : Signature.Inputs)
-				if (Port.bRequired && Mode == EMaterialFunctionValidationMode::Compilation)
-				{
-					const auto Binding = std::ranges::find(Call.FunctionInputs, Port.Id, &FMaterialExpressionFunctionInputBinding::InputId);
-					if (Binding == Call.FunctionInputs.end() || (!Binding->Input.IsConnected() && Binding->InputDefault.empty()))
-						Fail(Port.Id, "Required function input is not connected or bound.");
-				}
-		}
-		Result.bSucceeded = Result.Diagnostics.empty();
-		return Result;
-	}
-
 	auto ValidateMaterialFunctionDependencies(std::span<DMaterialFunctionInterface* const> Roots,
-		std::vector<FMaterialFunctionOwnerStamp>& OutOwners, EMaterialFunctionValidationMode Mode) -> FMaterialProgramValidationResult
+		EMaterialFunctionValidationMode Mode, std::string_view OwnerPath) -> FMaterialProgramValidationResult
 	{
 #if !DURIN_WITH_EDITORONLY_DATA
-		OutOwners.clear();
-		FMaterialProgramValidationResult Unavailable;
-		Unavailable.Diagnostics.push_back({.Message = "Function has no typed expression body."});
-		return Unavailable;
+		return {.Diagnostics = {{.Message = "Function has no typed expression body."}}};
 #else
 		check(IsInGameThread());
 		FMaterialProgramValidationResult Result;
-		std::vector<FMaterialFunctionOwnerStamp> Owners;
 		std::unordered_map<DMaterialFunctionInterface*, uint32> Heights;
-		std::unordered_set<DMaterialFunctionInterface*> Active;
 		std::unordered_set<std::string> Paths;
 		std::vector<FGuid> CallPath;
-		uint64 ClosureBytes = 0;
-		const auto Fail = [&](std::string Message, std::string Path) {
+		const auto Fail = [&](std::string Message, std::string Path) -> uint32 {
 			Result.Diagnostics.push_back({.Message = std::move(Message),
 				.FunctionAssetPath = std::move(Path), .CallPath = CallPath});
-			return false;
+			return 0;
 		};
-		const auto Append = [&](FMaterialProgramValidationResult Validation, const std::string& Path) {
-			for (auto& Diagnostic : Validation.Diagnostics)
-			{
-				Diagnostic.FunctionAssetPath = Path; Diagnostic.CallPath = CallPath;
-				Result.Diagnostics.push_back(std::move(Diagnostic));
-			}
-		};
-		const auto Visit = [&](auto&& Self, DMaterialFunctionInterface* Function, uint32 Depth) -> bool {
+		const auto Visit = [&](auto&& Self, DMaterialFunctionInterface* Function) -> uint32 {
 			if (!IsValid(Function)) return Fail("Function dependency is missing.", {});
 			const auto Path = Function->GetObjectPath();
-			if (Depth > MaterialFunctionMaxCallDepth)
+			if (!OwnerPath.empty() && Path == OwnerPath) return Fail("Recursive function calls are not supported.", Path);
+			// Zero marks a function on this path. Completed heights include the function itself.
+			const auto [Entry, Inserted] = Heights.try_emplace(Function, 0);
+			auto& Height = Entry->second;
+			if (!Inserted && !Height) return Fail("Recursive function calls are not supported.", Path);
+			if (CallPath.size() + std::max(Height, 1u) > MaterialFunctionMaxCallDepth)
 				return Fail("Function call depth exceeds the closure bound.", Path);
-			if (Active.contains(Function)) return Fail("Recursive function calls are not supported.", Path);
-			if (const auto Found = Heights.find(Function); Found != Heights.end())
-				return Depth + Found->second - 1 <= MaterialFunctionMaxCallDepth
-					|| Fail("Shared function dependency exceeds the call depth bound.", Path);
+			if (!Inserted) return Height;
 			if (Paths.size() >= MaterialFunctionMaxDependencies || Path.size() > MaterialProgramMaxStringBytes)
 				return Fail("Function dependency count or path exceeds the closure bound.", Path);
 			if (!Paths.insert(Path).second) return Fail("Distinct function owners have the same asset path.", Path);
 			const auto* Concrete = Cast<DMaterialFunction>(Function);
 			if (!Concrete) return Fail("Function has no typed expression body.", Path);
-			const auto Body = Concrete->GetExpressionBody();
+			const auto Revision = Function->GetFunctionRevision();
+			const auto& Expressions = Concrete->GetExpressionCollection().Expressions;
 			auto Validation = Mode == EMaterialFunctionValidationMode::Editing
 				? FMaterialExpressionEditing::ValidateStorage(*Function)
-				: MIR::FGraphBuilder::ValidateFunction(Body.Expressions);
-			if (!Validation) { Append(std::move(Validation), Path); return false; }
-			uint64 Bytes = Path.size() + Body.Expressions.size() * sizeof(DMaterialExpression*);
-			for (const auto& Port : Body.Signature.Inputs) Bytes += sizeof(Port) + Port.Name.size();
-			for (const auto& Port : Body.Signature.Outputs) Bytes += sizeof(Port) + Port.Name.size();
-			if (Bytes > MaterialFunctionMaxClosureBytes || ClosureBytes > MaterialFunctionMaxClosureBytes - Bytes)
-				return Fail("Function metadata exceeds the closure byte bound.", Path);
-			ClosureBytes += Bytes;
-			Active.insert(Function);
-			uint32 Height = 1;
-			for (auto* Expression : Body.Expressions)
-				if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression))
+				: MIR::FGraphBuilderImpl::ValidateFunction(Concrete->GetExpressionBody().Expressions, Mode);
+			if (!Validation)
+			{
+				for (auto& Diagnostic : Validation.Diagnostics)
+				{
+					Diagnostic.FunctionAssetPath = Path;
+					Diagnostic.CallPath = CallPath;
+				}
+				Result = std::move(Validation);
+				return 0;
+			}
+			uint32 ChildHeight = 0;
+			for (const auto& Expression : Expressions)
+				if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get()))
 				{
 					auto* Dependency = Call->Function.Get();
 					if (!IsValid(Dependency)) return Fail("Function dependency is missing.", Path);
-					if (Mode == EMaterialFunctionValidationMode::Compilation)
-					{
-						Validation = ValidateMaterialFunctionCallSignature(*Call, Dependency->GetFunctionSignature());
-						if (!Validation) { Append(std::move(Validation), Path); return false; }
-					}
 					CallPath.push_back(Call->Id);
-					if (!Self(Self, Dependency, Depth + 1)) return false;
+					const auto Nested = Self(Self, Dependency);
+					if (!Nested) return 0;
 					CallPath.pop_back();
-					Height = std::max(Height, 1 + Heights.at(Dependency));
+					ChildHeight = std::max(ChildHeight, Nested);
 				}
-			if (Function->GetFunctionRevision() != Body.Revision || Function->GetObjectPath() != Body.AssetPath)
+			if (Function->GetFunctionRevision() != Revision || Function->GetObjectPath() != Path)
 				return Fail("Function changed while its dependencies were validated.", Path);
-			Active.erase(Function); Heights.emplace(Function, Height);
-			Owners.push_back({FObjectKey(Function), Path, Body.Revision});
-			return true;
+			Height = ChildHeight + 1;
+			return Height;
 		};
 		if (Roots.size() > MaterialProgramMaxNodeCount)
-		{
-			Fail("Function root count exceeds the authored node bound.", {});
-			return Result;
-		}
-		for (auto* Root : Roots) if (!Visit(Visit, Root, 1)) return Result;
-		std::ranges::sort(Owners, {}, &FMaterialFunctionOwnerStamp::AssetPath);
-		OutOwners = std::move(Owners); Result.bSucceeded = true;
+			return {.Diagnostics = {{.Message = "Function root count exceeds the authored node bound."}}};
+		for (auto* Root : Roots) if (!Visit(Visit, Root)) return Result;
+		Result.bSucceeded = true;
 		return Result;
 #endif
 	}

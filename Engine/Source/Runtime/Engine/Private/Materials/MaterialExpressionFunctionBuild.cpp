@@ -5,7 +5,7 @@
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionParameter.h"
-#include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunction.h"
 
 namespace Durin
 {
@@ -24,118 +24,37 @@ namespace Durin
 		Emitter.FunctionCall(*this);
 	}
 
-	auto MIR::FGraphBuilderImpl::OpaqueAuthoringValue(EAuthoring Operation,
-		EMaterialProgramValueType Type, std::vector<uint32> Inputs) -> uint32
+	// Local validation sees a function boundary as a typed input. No callee body is required.
+	auto MIR::FGraphBuilderImpl::ValidationInput(EMaterialProgramValueType Type, EMaterialEvaluationStage Stages) -> uint32
 	{
-		check(bValidateAuthoring);
-		if (!Result.Diagnostics.empty()) return MIR::InvalidIndex;
+		check(ValidationMode);
+		if (!Result.Diagnostics.empty()) return InvalidIndex;
+		auto [It, Inserted] = ValidationInputs.try_emplace(std::pair{Type, Stages}, InvalidIndex);
+		if (!Inserted) return It->second;
 		if (Type == EMaterialProgramValueType::MaterialAttributes)
 		{
-			// These are validation-only opaque values. Equal semantic shapes can
-			// share a placeholder without spending expanded graph nodes per field.
-			std::map<std::pair<EMaterialProgramValueType, EMaterialEvaluationStage>, uint32> Shapes;
-			return Aggregate(InvalidIndex, [&](EMaterialProperty Output) -> std::optional<uint32> {
-				const auto Semantics = GetMaterialSurfaceOutputSemantics(Output);
-				const auto Key = std::pair{Semantics.Type, Semantics.Stages};
-				auto [Shape, Inserted] = Shapes.try_emplace(Key, InvalidIndex);
-				if (Inserted) Shape->second = OpaqueAuthoringValue(Operation, Semantics.Type, Inputs);
-				const auto Value = Shape->second;
-				if (Value != InvalidIndex)
-				{
-					auto& Node = Result.IR.Nodes[Value];
-					Node.LegalStages = Semantics.Stages;
-				}
-				return Value;
+			It->second = Aggregate(InvalidIndex, [&](EMaterialProperty Output) -> std::optional<uint32> {
+				const auto Field = GetMaterialSurfaceOutputSemantics(Output);
+				return ValidationInput(Field.Type, Field.Stages);
 			});
+			return It->second;
 		}
-		if (Type > EMaterialProgramValueType::MaterialAttributes || Result.IR.Nodes.size() >= MaterialFunctionMaxExpandedNodes
-			|| LinkCount + Inputs.size() > MaterialFunctionMaxExpandedLinks)
-			return Fail("Function authoring value has an invalid type or exceeds graph bounds.");
-		uint32 Depth = 1;
-		for (const auto Input : Inputs)
-		{
-			if (Input >= Depths.size()) return Fail("Function authoring input is invalid.");
-			Depth = std::max(Depth, Depths[Input] + 1);
-		}
-		if (Depth > MaterialProgramMaxDepth) return Fail("Function authoring value exceeds expression depth.");
-		const auto Index = static_cast<uint32>(Result.IR.Nodes.size());
-		LinkCount += static_cast<uint32>(Inputs.size());
-		Result.IR.Nodes.push_back({.Instruction = Operation, .ResultType = Type, .Inputs = std::move(Inputs)});
-		Depths.push_back(Depth);
-		return Index;
+		if (Result.IR.Nodes.size() >= MaterialFunctionMaxExpandedNodes)
+			return Fail("Function input exceeds the expanded IR node bound.");
+		It->second = static_cast<uint32>(Result.IR.Nodes.size());
+		Result.IR.Nodes.push_back({.Instruction = EAuthoring::FunctionInput, .ResultType = Type, .LegalStages = Stages});
+		Depths.push_back(1);
+		return It->second;
 	}
 
-	auto MIR::FGraphBuilderImpl::ValidateAuthoringCall(const DMaterialExpressionFunctionCall& Call,
-		MIR::FEmitter& Emitter) -> void
-	{
-#if !DURIN_WITH_EDITORONLY_DATA
-		return Emitter.Fail("Function call has no available expression body.");
-#else
-		if (!Call.Function && Call.FunctionInputs.empty() && Call.FunctionOutputs.empty()) return;
-		if (Call.FunctionInputs.size() > MaterialFunctionMaxInputs || Call.FunctionOutputs.empty() || Call.FunctionOutputs.size() > MaterialFunctionMaxOutputs)
-			return Emitter.Fail("Function call port bindings exceed their bounds.");
-		std::set<FGuid> InputIds, OutputIds;
-		std::vector<uint32> Inputs;
-		for (const auto& Binding : Call.FunctionInputs)
-		{
-			if (!Binding.InputId.IsValid() || !InputIds.insert(Binding.InputId).second
-				|| Binding.ExpectedType > EMaterialProgramValueType::MaterialAttributes)
-				return Emitter.Fail("Function call input requires a unique valid typed port.", Binding.InputId);
-			const auto& Default = Binding.InputDefault;
-			if (!Default.empty() && (Default.size() > 4 || static_cast<EMaterialProgramValueType>(Default.size() - 1) != Binding.ExpectedType
-				|| !std::ranges::all_of(Default, [](float Value) { return std::isfinite(Value); })))
-				return Emitter.Fail("Retained function binding default has an invalid type or component.", Binding.InputId);
-			if (!Binding.Input.IsConnected() && Binding.Input.OutputIndex != 0)
-				return Emitter.Fail("Disconnected function binding has an output selector.", Binding.InputId);
-			if (Binding.Input.IsConnected())
-			{
-				PortStack.push_back(Binding.InputId);
-				const auto Value = TryValidCast(Resolve(Binding.Input), Binding.ExpectedType);
-				PortStack.pop_back();
-				if (!MatchesType(Value, Binding.ExpectedType)) return Emitter.Fail("Function binding value does not match its declared type.", Binding.InputId);
-				if (Value.GetIndex()) Inputs.push_back(*Value.GetIndex());
-			}
-		}
-		std::map<std::pair<EMaterialProgramValueType, EMaterialEvaluationStage>, uint32> TypeValues;
-		for (size_t Index = 0; Index < Call.FunctionOutputs.size(); ++Index)
-		{
-			const auto& Output = Call.FunctionOutputs[Index];
-			if (!Output.OutputId.IsValid() || InputIds.contains(Output.OutputId) || !OutputIds.insert(Output.OutputId).second
-				|| Output.ExpectedType > EMaterialProgramValueType::MaterialAttributes)
-				return Emitter.Fail("Function call output requires a unique valid typed port.", Output.OutputId);
-			FMaterialFunctionValueConstraint Constraint;
-			if (IsValid(Call.Function.Get()))
-			{
-				const auto& Signature = Call.Function->GetFunctionSignature();
-				const auto Port = std::ranges::find(
-					Signature.Outputs, Output.OutputId, &FMaterialFunctionPort::Id);
-				if (Port != Signature.Outputs.end()) Constraint = Port->Constraint;
-			}
-			const auto Key = std::pair{Output.ExpectedType, Constraint.Stages};
-			auto [Value, bInserted] = TypeValues.try_emplace(Key, InvalidIndex);
-			if (bInserted)
-			{
-				Value->second = OpaqueAuthoringValue(
-					EAuthoring::FunctionCall, Output.ExpectedType, Inputs);
-				if (Value->second != InvalidIndex && Output.ExpectedType <= EMaterialProgramValueType::Float4)
-				{
-					auto& Node = Result.IR.Nodes[Value->second];
-					Node.LegalStages = Constraint.Stages;
-				}
-			}
-			Emitter.Output(static_cast<int32>(Index), Value->second);
-		}
-		if (!Result.Diagnostics.empty()) return;
-#endif
-	}
-
-	auto MIR::FGraphBuilderImpl::ValidateFunction(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult
+	auto MIR::FGraphBuilderImpl::ValidateFunction(std::span<DMaterialExpression* const> Expressions,
+		EMaterialFunctionValidationMode Mode) -> FMaterialProgramValidationResult
 	{
 		const auto Signature = DeriveMaterialFunctionSignature(Expressions);
 		auto Validation = ValidateMaterialFunctionSignature(Signature);
 		if (!Validation) return Validation;
 		MIR::FGraphBuilderImpl Context(Expressions);
-		Context.bValidateAuthoring = true;
+		Context.ValidationMode = Mode;
 		Context.Signature = &Signature;
 		for (auto* Expression : Context.Expressions)
 			if (Cast<DMaterialExpressionParameter>(Expression))
@@ -150,18 +69,12 @@ namespace Durin
 		if (!Signature) return Fail("Function input terminal has no owning invocation.");
 		const auto Port = std::ranges::find(Signature->Inputs, PortId, &FMaterialFunctionPort::Id);
 		if (Port == Signature->Inputs.end()) return Fail("Function input terminal has no matching declaration.");
-		if (bValidateAuthoring)
+		if (ValidationMode)
 		{
 			if ((Port->Type == EMaterialProgramValueType::Texture2D || Port->Type == EMaterialProgramValueType::TextureCube)
 				&& Port->Default.Kind == EMaterialFunctionDefaultKind::Texture)
 				return MIR::FTextureDefault{Port->Default.TextureFallback, Port->Type == EMaterialProgramValueType::TextureCube ? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D};
-			const auto Value = OpaqueAuthoringValue(EAuthoring::FunctionInput, Port->Type);
-			if (Value != InvalidIndex && Port->Type <= EMaterialProgramValueType::Float4)
-			{
-				auto& Node = Result.IR.Nodes[Value];
-				Node.LegalStages = Port->Constraint.Stages;
-			}
-			return Value;
+			return ValidationInput(Port->Type, Port->Constraint.Stages);
 		}
 		if (const auto Bound = BoundInputs.find(PortId); Bound != BoundInputs.end())
 		{
@@ -241,15 +154,80 @@ namespace Durin
 		return Value;
 	}
 
+#if DURIN_WITH_EDITORONLY_DATA
+	auto MIR::FGraphBuilderImpl::BindFunctionCall(const DMaterialExpressionFunctionCall& Call,
+		FEmitter& Emitter, FGraphBuilderImpl* Child) -> void
+	{
+		if (Call.FunctionInputs.size() > MaterialFunctionMaxInputs || Call.FunctionOutputs.empty() || Call.FunctionOutputs.size() > MaterialFunctionMaxOutputs)
+			return Emitter.Fail("Function call port bindings exceed their bounds.");
+		using FPorts = std::span<const FMaterialFunctionPort>;
+		const bool RequireBindings = Child || ValidationMode == EMaterialFunctionValidationMode::Compilation;
+		const auto Inputs = Child ? FPorts(Child->Signature->Inputs) : RequireBindings ? Call.GetInputPorts() : FPorts{};
+		const auto Outputs = Child ? FPorts(Child->Signature->Outputs) : Call.GetOutputPorts();
+		std::set<FGuid> Ids;
+		for (const auto& Binding : Call.FunctionInputs)
+		{
+			const auto Type = Binding.ExpectedType;
+			if (!Binding.InputId.IsValid() || !Ids.insert(Binding.InputId).second || Type > EMaterialProgramValueType::MaterialAttributes)
+				return Emitter.Fail("Function call input requires a unique valid typed port.", Binding.InputId);
+			const auto& Default = Binding.InputDefault;
+			if (!Default.empty() && (Default.size() > 4 || static_cast<EMaterialProgramValueType>(Default.size() - 1) != Type
+				|| !std::ranges::all_of(Default, [](float Value) { return std::isfinite(Value); })))
+				return Emitter.Fail("Retained function binding default has an invalid type or component.", Binding.InputId);
+			if (!Binding.Input.IsConnected() && Binding.Input.OutputIndex != 0)
+				return Emitter.Fail("Disconnected function binding has an output selector.", Binding.InputId);
+			const auto Port = std::ranges::find(Inputs, Binding.InputId, &FMaterialFunctionPort::Id);
+			if (RequireBindings && (Port == Inputs.end() || Port->Type != Type))
+				return Emitter.Fail("Function call input binding does not match a typed port.", Binding.InputId);
+			if (!Binding.Input.IsConnected())
+			{
+				if (RequireBindings && Port->bRequired && Default.empty())
+					return Emitter.Fail("Required function input has no binding.", Binding.InputId);
+				if (!Child || Default.empty()) continue;
+			}
+			PortStack.push_back(Binding.InputId);
+			const auto Value = Binding.Input.IsConnected()
+				? TryValidCast(Resolve(Binding.Input), Type) : MIR::FValue(Literal(Default));
+			PortStack.pop_back();
+			if (!MatchesType(Value, Type)) return Emitter.Fail("Function binding value does not match its declared type.", Binding.InputId);
+			if (const auto Index = Value.GetIndex(); Child && Index
+				&& !MatchesMaterialFunctionValueConstraint(GetNode(*Index).GetSemantics(), Port->Constraint))
+				return Emitter.Fail("Function binding does not satisfy its evaluation stage constraint.", Binding.InputId);
+			if (Child) Child->BoundInputs.emplace(Binding.InputId, Value);
+		}
+		for (const auto& Input : Inputs)
+			if (Input.bRequired && !Ids.contains(Input.Id))
+				return Emitter.Fail("Required function input has no binding.", Input.Id);
+		for (size_t Index = 0; Index < Call.FunctionOutputs.size(); ++Index)
+		{
+			const auto& Output = Call.FunctionOutputs[Index];
+			if (!Output.OutputId.IsValid() || !Ids.insert(Output.OutputId).second || Output.ExpectedType > EMaterialProgramValueType::MaterialAttributes)
+				return Emitter.Fail("Function call output requires a unique valid typed port.", Output.OutputId);
+			const auto Port = std::ranges::find(Outputs, Output.OutputId, &FMaterialFunctionPort::Id);
+			if (RequireBindings && (Port == Outputs.end() || Port->Type != Output.ExpectedType))
+				return Emitter.Fail("Function call output binding does not match a typed port.", Output.OutputId);
+			if (!Child)
+				Emitter.Output(static_cast<int32>(Index), ValidationInput(Output.ExpectedType,
+					Port == Outputs.end() ? EMaterialEvaluationStage::Both : Port->Constraint.Stages));
+		}
+	}
+#endif
+
 	auto MIR::FGraphBuilderImpl::FunctionCall(const DMaterialExpressionFunctionCall& Call, MIR::FEmitter& Emitter) -> void
 	{
 #if !DURIN_WITH_EDITORONLY_DATA
 		return Emitter.Fail("Function call has no available expression body.");
 #else
 		if (!Result.Diagnostics.empty()) return;
-		if (bValidateAuthoring) return ValidateAuthoringCall(Call, Emitter);
-		const auto* Function = Call.Function.Get();
-		if (!IsValid(Function) || !Environment.FindFunction) return Emitter.Fail("Function call has no available expression body.");
+		if (ValidationMode)
+		{
+			if (ValidationMode == EMaterialFunctionValidationMode::Compilation && !IsValid(Call.Function.Get()))
+				return Emitter.Fail("Function dependency is missing.");
+			if (!Call.Function && Call.FunctionInputs.empty() && Call.FunctionOutputs.empty()) return;
+			return BindFunctionCall(Call, Emitter, nullptr);
+		}
+		const auto* Function = Cast<DMaterialFunction>(Call.Function.Get());
+		if (!IsValid(Function)) return Emitter.Fail("Function call has no available expression body.");
 		if (Shared->ActiveFunctions.size() >= MaterialFunctionMaxCallDepth
 			|| std::ranges::contains(Shared->ActiveFunctions, Function))
 			return Emitter.Fail("Function Build contains recursion or exceeds the call depth bound.");
@@ -257,69 +235,28 @@ namespace Durin
 		if (Found == Shared->Functions.end())
 		{
 			if (Shared->Functions.size() >= MaterialFunctionMaxDependencies) return Emitter.Fail("Function Build exceeds the dependency bound.");
-			auto Body = Environment.FindFunction(*Function);
-			if (!Body) return Emitter.Fail("Function expression body is unavailable.");
-			if (Body->Expressions.size() > MaterialProgramMaxNodeCount || Body->Signature.Inputs.size() > MaterialFunctionMaxInputs
-				|| Body->Signature.Outputs.empty() || Body->Signature.Outputs.size() > MaterialFunctionMaxOutputs)
-				return Emitter.Fail("Function expression body exceeds node or signature bounds.");
-			uint64 Bytes = Body->AssetPath.size() + Body->Expressions.size() * sizeof(DMaterialExpression*);
-			for (const auto& Port : Body->Signature.Inputs) Bytes += sizeof(Port) + Port.Name.size();
-			for (const auto& Port : Body->Signature.Outputs) Bytes += sizeof(Port) + Port.Name.size();
-			if (Bytes > MaterialFunctionMaxClosureBytes || Shared->ClosureBytes > MaterialFunctionMaxClosureBytes - Bytes)
-				return Emitter.Fail("Function expression body metadata exceeds the closure byte bound.");
-			auto Validation = ValidateMaterialFunctionSignature(Body->Signature);
+			auto Body = Function->GetExpressionBody();
+			if (Body.AssetPath.size() > MaterialProgramMaxStringBytes)
+				return Emitter.Fail("Function asset path exceeds the string bound.");
+			auto Validation = ValidateMaterialFunctionSignature(Body.Signature);
 			if (!Validation)
 			{
 				Result.Diagnostics = std::move(Validation.Diagnostics);
 				for (auto& Diagnostic : Result.Diagnostics)
 				{
-					Diagnostic.FunctionAssetPath = Body->AssetPath;
+					Diagnostic.FunctionAssetPath = Body.AssetPath;
 					Diagnostic.CallPath = CallPath;
 					Diagnostic.CallPath.push_back(Call.Id);
 				}
 				return;
 			}
-			Result.Dependencies.push_back({Body->AssetPath, Body->Revision});
-			Shared->ClosureBytes += Bytes;
-			Found = Shared->Functions.emplace(Function, std::move(*Body)).first;
+			Found = Shared->Functions.emplace(Function, std::move(Body)).first;
 		}
 		const auto& Body = Found->second;
-		if (Call.FunctionInputs.size() > MaterialFunctionMaxInputs || Call.FunctionOutputs.empty() || Call.FunctionOutputs.size() > MaterialFunctionMaxOutputs)
-			return Emitter.Fail("Function call port bindings exceed their bounds.");
-		std::set<FGuid> InputIds, OutputIds;
-		for (const auto& Output : Call.FunctionOutputs)
-		{
-			const auto Port = std::ranges::find(Body.Signature.Outputs, Output.OutputId, &FMaterialFunctionPort::Id);
-			if (Port == Body.Signature.Outputs.end() || Port->Type != Output.ExpectedType || !OutputIds.insert(Output.OutputId).second)
-				return Emitter.Fail("Function call output binding does not match a unique typed port.", Output.OutputId);
-		}
 		MIR::FGraphBuilderImpl Child(*this, Body, Call.Id);
 		if (!Result.Diagnostics.empty()) return;
-		for (const auto& Binding : Call.FunctionInputs)
-		{
-			const auto Port = std::ranges::find(Body.Signature.Inputs, Binding.InputId, &FMaterialFunctionPort::Id);
-			if (Port == Body.Signature.Inputs.end() || Port->Type != Binding.ExpectedType || !InputIds.insert(Binding.InputId).second)
-				return Emitter.Fail("Function call input binding does not match a unique typed port.", Binding.InputId);
-			const auto& Default = Binding.InputDefault;
-			if (!Default.empty() && (Default.size() > 4 || static_cast<EMaterialProgramValueType>(Default.size() - 1) != Port->Type
-				|| !std::ranges::all_of(Default, [](float Value) { return std::isfinite(Value); })))
-				return Emitter.Fail("Retained function binding default has an invalid type or component.", Binding.InputId);
-			if (!Binding.Input.IsConnected() && Binding.Input.OutputIndex != 0)
-				return Emitter.Fail("Disconnected function binding has an output selector.", Binding.InputId);
-			if (Binding.Input.IsConnected() || !Default.empty())
-			{
-				PortStack.push_back(Binding.InputId);
-				const auto Value = Binding.Input.IsConnected()
-					? TryValidCast(Resolve(Binding.Input), Port->Type) : MIR::FValue(Literal(Default));
-				PortStack.pop_back();
-				if (!MatchesType(Value, Port->Type)) return Emitter.Fail("Function binding value does not match its declared type.", Binding.InputId);
-				if (const auto Index = Value.GetIndex(); Index
-					&& !MatchesMaterialFunctionValueConstraint(
-						GetNode(*Index).GetSemantics(), Port->Constraint))
-					return Emitter.Fail("Function binding does not satisfy its evaluation stage constraint.", Binding.InputId);
-				Child.BoundInputs.emplace(Binding.InputId, Value);
-			}
-		}
+		BindFunctionCall(Call, Emitter, &Child);
+		if (!Result.Diagnostics.empty()) return;
 		std::set<FGuid> TerminalIds;
 		std::map<FGuid, DMaterialExpression*> OutputTerminals;
 		for (auto* Expression : Child.Expressions)
@@ -336,8 +273,6 @@ namespace Durin
 		for (const auto& Output : Body.Signature.Outputs)
 			if (!OutputTerminals.contains(Output.Id)) { Child.Fail("Function output has no terminal expression."); return; }
 		Shared->ActiveFunctions.push_back(Function);
-		for (const auto& Input : Body.Signature.Inputs)
-			if (Input.bRequired && !Child.BoundInputs.contains(Input.Id)) Child.Fail("Required function input has no binding.", Input.Id);
 		// Each invocation owns an independent node/output cache.
 		if (!bCompileReachableOnly) Child.BuildAllExpressions();
 		for (size_t Index = 0; Index < Call.FunctionOutputs.size(); ++Index)

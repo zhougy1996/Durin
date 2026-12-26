@@ -431,13 +431,7 @@ TEST_F(FMaterialParameterCollectionTests,
 	Call->Id = FGuid::NewGuid();
 	ASSERT_TRUE(Call->SetMaterialFunction(Function));
 	const std::array<DMaterialExpression*, 1> RootExpressions{Call};
-	MIR::FGraphBuilder Builder(RootExpressions,
-		{.FindFunction = [](const DMaterialFunctionInterface& Candidate)
-			-> std::optional<MIR::FFunctionBody> {
-				if (const auto* Concrete = Cast<DMaterialFunction>(&Candidate))
-					return Concrete->GetExpressionBody();
-				return std::nullopt;
-			}});
+	MIR::FGraphBuilder Builder(RootExpressions);
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_BaseColor).Connection = {Call, 0, Terminal->Port.Id};
 	const auto Built = Builder.FinishSurface(Outputs);

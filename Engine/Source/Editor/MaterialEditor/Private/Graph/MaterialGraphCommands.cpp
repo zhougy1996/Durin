@@ -121,13 +121,8 @@ namespace Durin::MaterialEditor::GraphEditInternals
 			std::vector<DMaterialFunctionInterface*> Roots;
 			for (const auto& Node : Collection.Expressions)
 				if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Node.Get())) Roots.push_back(Call->Function.Get());
-			if (std::ranges::any_of(Roots, [&](auto* Root) { return Root == &Owner; }))
-				return RejectCommand("This edit would introduce recursive function dependencies.");
-			std::vector<FMaterialFunctionOwnerStamp> Closure;
-			const auto Dependencies = ValidateMaterialFunctionDependencies(Roots, Closure, EMaterialFunctionValidationMode::Editing);
+			const auto Dependencies = ValidateMaterialFunctionDependencies(Roots, EMaterialFunctionValidationMode::Editing, Owner.GetObjectPath());
 			if (!Dependencies) return RejectCommand("The function dependencies are invalid.", Dependencies.Diagnostics);
-			if (std::ranges::any_of(Closure, [&](const auto& Entry) { return Entry.AssetPath == Owner.GetObjectPath(); }))
-				return RejectCommand("This edit would introduce recursive function dependencies.");
 		}
 		return {};
 	}

@@ -376,7 +376,7 @@ namespace Durin::MIR
 		}
 		const auto* Operator = std::get_if<FOperator>(&Node.Instruction);
 		if (Operator && Operator->Op >= EOperator::Dot && Operator->Op <= EOperator::Reflect
-			&& !bValidateAuthoring)
+			&& !ValidationMode)
 		{
 			std::array<FMaterialProgramLiteral, 3> Values{};
 			bool bAllConstant = true;
@@ -664,7 +664,7 @@ namespace Durin::MIR
 		if (const auto Found = std::ranges::find(Environment.StaticBools,
 			StaticBool->DeclarationId, &FMaterialStaticBoolValue::DeclarationId);
 			Found != Environment.StaticBools.end()) bSelected = Found->Value;
-		if (bValidateAuthoring)
+		if (ValidationMode)
 		{
 			const auto False = ResolveNumericInput(FalseValue);
 			const auto True = ResolveNumericInput(TrueValue);
@@ -676,7 +676,7 @@ namespace Durin::MIR
 	auto FGraphBuilderImpl::QualitySwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
 		const FMaterialExpressionInput& High) -> FValue
 	{
-		if (bValidateAuthoring)
+		if (ValidationMode)
 		{
 			(void)ResolveNumericInput(DefaultValue);
 			(void)ResolveOptionalChoice(Low, DefaultValue);
@@ -690,7 +690,7 @@ namespace Durin::MIR
 	auto FGraphBuilderImpl::FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
 		const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> FValue
 	{
-		if (bValidateAuthoring)
+		if (ValidationMode)
 		{
 			(void)ResolveNumericInput(DefaultValue);
 			(void)ResolveOptionalChoice(ES3_1, DefaultValue);
@@ -730,13 +730,11 @@ namespace Durin::MIR
 			Result.Parameters.clear();
 			Result.Collections.clear();
 			Result.Sources.clear();
-			Result.Dependencies.clear();
 		}
 		else
 		{
 			std::ranges::sort(Result.Parameters, {}, &FMaterialCompilerParameterDeclaration::Id);
 			std::ranges::sort(Result.Collections, {}, &FMaterialParameterCollectionLayout::CollectionId);
-			std::ranges::sort(Result.Dependencies, {}, &FFunctionDependency::AssetPath);
 			Result.bSucceeded = true;
 		}
 		return std::move(Result);

@@ -13,7 +13,7 @@ namespace Durin
 	class DMaterialFunctionInterface;
 	class DMaterialExpression;
 
-	// Owning-thread admission metadata. Never included in a compiler snapshot.
+	// Owning-thread freshness metadata. Kept outside the worker compiler input.
 	struct FMaterialFunctionOwnerStamp
 	{
 		FObjectKey Owner;

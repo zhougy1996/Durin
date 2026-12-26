@@ -18,6 +18,7 @@
 #include "AssetDeleteModel.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialFunctionValidation.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -523,34 +524,45 @@ TEST(FMaterialFunctionTests, GraphValidationRejectsCyclesParametersAndInvalidTer
 	EXPECT_EQ(Function->GetStateId(), Accepted);
 }
 
-TEST(FMaterialFunctionTests, CallBindingsUseGuidAndDiagnoseRemovedRetypedOrRequiredPorts)
+TEST(FMaterialFunctionTests, DependencyValidationDiagnosesStaleBindingsAtTheCall)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-	auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
-	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
-	auto Signature = Function->GetFunctionSignature();
-	const auto OutputId = Signature.Outputs.front().Id;
-	Signature.Inputs.push_back(FunctionPort(2, EMaterialProgramValueType::Texture2D, "Map"));
-	Signature.Inputs.back().Default.Kind = EMaterialFunctionDefaultKind::Texture;
-	Signature.Outputs.push_back(FunctionPort(4, EMaterialProgramValueType::Float, "Value"));
-	ASSERT_TRUE(ValidateMaterialFunctionCallSignature(*Call, Signature));
-	std::ranges::reverse(Signature.Inputs);
-	std::ranges::reverse(Signature.Outputs);
-	Signature.Inputs[1].Name = "RenamedSurface";
-	ASSERT_TRUE(ValidateMaterialFunctionCallSignature(*Call, Signature));
-	Signature.Outputs[1].Type = EMaterialProgramValueType::Float3;
-	const auto Retyped = ValidateMaterialFunctionCallSignature(*Call, Signature);
-	EXPECT_FALSE(Retyped);
-	ASSERT_FALSE(Retyped.Diagnostics.empty());
-	EXPECT_EQ(Retyped.Diagnostics[0].NodeId, Call->Id);
-	EXPECT_EQ(Retyped.Diagnostics[0].PortId, OutputId);
-	Signature.Outputs.pop_back();
-	EXPECT_FALSE(ValidateMaterialFunctionCallSignature(*Call, Signature));
-	Signature = Function->GetFunctionSignature();
-	Signature.Inputs.front().bRequired = true;
-	Signature.Inputs.front().Default = {};
-	EXPECT_FALSE(ValidateMaterialFunctionCallSignature(*Call, Signature));
+	TStrongObjectPtr<DMaterialFunction> Caller(NewObject<DMaterialFunction>());
+	const auto CallId = FGuid::NewGuid();
+	ASSERT_TRUE(Testing::SetSurfaceCall(*Caller, Function.Get(), CallId));
+	const std::array<DMaterialFunctionInterface*, 1> Roots{Caller.Get()};
+	ASSERT_TRUE(ValidateMaterialFunctionDependencies(Roots));
+	auto* Call = Cast<DMaterialExpressionFunctionCall>(FindMaterialExpression(Caller->GetExpressionCollection().Expressions, CallId));
+	ASSERT_TRUE(Call);
+	const auto Reject = [&](FGuid Port) {
+		const auto Result = ValidateMaterialFunctionDependencies(Roots);
+		ASSERT_FALSE(Result);
+		ASSERT_FALSE(Result.Diagnostics.empty());
+		EXPECT_EQ(Result.Diagnostics.front().NodeId, Call->Id);
+		EXPECT_EQ(Result.Diagnostics.front().FunctionAssetPath, Caller->GetObjectPath());
+		EXPECT_EQ(Result.Diagnostics.front().PortId, Port);
+	};
+	const auto Output = Call->FunctionOutputs.front();
+	Call->FunctionOutputs.front().ExpectedType = EMaterialProgramValueType::Float3;
+	Reject(Output.OutputId);
+	Call->FunctionOutputs.front() = {FGuid::NewGuid(), Output.ExpectedType};
+	Reject(Call->FunctionOutputs.front().OutputId);
+	Call->FunctionOutputs.front() = Output;
+	const auto Input = Call->FunctionInputs.front();
+	Call->FunctionInputs.front().ExpectedType = EMaterialProgramValueType::Float;
+	Reject(Input.InputId);
+	Call->FunctionInputs.front() = Input;
+	Call->FunctionInputs.push_back(Input);
+	Reject(Input.InputId);
+	Call->FunctionInputs.pop_back();
+	auto Required = Function->GetFunctionSignature().Inputs.front();
+	Required.bRequired = true;
+	Required.Default = {};
+	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Function, Required));
+	Reject(Required.Id);
+	Call->FunctionInputs.clear();
+	Reject(Required.Id);
 }
 
 TEST(FMaterialFunctionTests, CallRefreshRemapsOutputIndicesAndReplacementMatchesNames)
@@ -655,33 +667,22 @@ TEST(FMaterialFunctionTests, NestedCallerKeepsSelectedOutputAfterCalleeReorder)
 	ASSERT_NO_FATAL_FAILURE(Fixture.Unload());
 }
 
-TEST(FMaterialFunctionTests, DependencyStampsAreDetachedAndRejectRecursionAndMissingDependencies)
+TEST(FMaterialFunctionTests, DependenciesRejectProspectiveOwnersRecursionAndMissingFunctions)
 {
 	using namespace Durin;
 	auto* Caller = NewObject<DMaterialFunction>();
 	auto* Callee = NewObject<DMaterialFunction>();
 	ASSERT_TRUE(Testing::SetSurfaceCall(*Caller, Callee));
 	const std::array<DMaterialFunctionInterface*, 1> Roots{Caller};
-	std::vector<FMaterialFunctionOwnerStamp> Closure;
-	ASSERT_TRUE(ValidateMaterialFunctionDependencies(Roots, Closure));
-	ASSERT_EQ(Closure.size(), 2u);
-	const auto Original = Closure;
-	auto Port = Callee->GetFunctionSignature().Inputs.front();
-	Port.Default.Surface.Get(EMaterialProperty::MP_EmissiveColor).Literal.X = 2;
-	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Callee, Port));
-	std::vector<FMaterialFunctionOwnerStamp> Edited;
-	ASSERT_TRUE(ValidateMaterialFunctionDependencies(Roots, Edited));
-	EXPECT_NE(Original, Edited);
-	EXPECT_EQ(Original, Closure);
+	ASSERT_TRUE(ValidateMaterialFunctionDependencies(Roots));
+	EXPECT_FALSE(ValidateMaterialFunctionDependencies(Roots, EMaterialFunctionValidationMode::Editing, Callee->GetObjectPath()));
 	ASSERT_TRUE(Testing::SetSurfaceCall(*Callee, Caller));
-	const auto Recursive = ValidateMaterialFunctionDependencies(Roots, Closure);
+	const auto Recursive = ValidateMaterialFunctionDependencies(Roots);
 	EXPECT_FALSE(Recursive);
 	ASSERT_FALSE(Recursive.Diagnostics.empty());
 	EXPECT_EQ(Recursive.Diagnostics[0].CallPath.size(), 2u);
-	EXPECT_EQ(Closure, Original);
 	ASSERT_TRUE(Testing::SetSurfaceCall(*Caller, nullptr));
-	EXPECT_FALSE(ValidateMaterialFunctionDependencies(Roots, Closure));
-	EXPECT_EQ(Closure, Original);
+	EXPECT_FALSE(ValidateMaterialFunctionDependencies(Roots));
 	MarkAsGarbage(Caller);
 	MarkAsGarbage(Callee);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -697,17 +698,13 @@ TEST(FMaterialFunctionTests, ClosureBoundsIncludeRepeatedSharedSubtrees)
 		ASSERT_TRUE(Testing::SetSurfaceCall(*Chain[Index], Chain[Index - 1]));
 	// The valid subtree is visited first so memoization must retain its depth.
 	const std::array<DMaterialFunctionInterface*, 2> Roots{Chain[1], Chain.back()};
-	std::vector<FMaterialFunctionOwnerStamp> Closure;
-	const auto Result = ValidateMaterialFunctionDependencies(Roots, Closure);
+	const auto Result = ValidateMaterialFunctionDependencies(Roots);
 	EXPECT_FALSE(Result);
 	ASSERT_FALSE(Result.Diagnostics.empty());
-	EXPECT_TRUE(Closure.empty());
 	const std::array<DMaterialFunctionInterface*, 1> ValidRoots{Chain[MaterialFunctionMaxCallDepth - 1]};
-	ASSERT_TRUE(ValidateMaterialFunctionDependencies(ValidRoots, Closure));
-	EXPECT_EQ(Closure.size(), MaterialFunctionMaxCallDepth);
+	ASSERT_TRUE(ValidateMaterialFunctionDependencies(ValidRoots));
 	const std::vector<DMaterialFunctionInterface*> RepeatedRoots(MaterialFunctionMaxDependencies + 1, Chain[0]);
-	ASSERT_TRUE(ValidateMaterialFunctionDependencies(RepeatedRoots, Closure));
-	EXPECT_EQ(Closure.size(), 1u);
+	ASSERT_TRUE(ValidateMaterialFunctionDependencies(RepeatedRoots));
 	for (auto* Function : Chain) MarkAsGarbage(Function);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -759,6 +756,13 @@ TEST(FMaterialFunctionTests, ExpansionPreservesIndependentInputsMultipleOutputsA
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
+	const auto Capture = SnapshotMaterialCompilerInput(*Material, {});
+	ASSERT_TRUE(Capture);
+	const auto& Owners = Capture.Snapshot->FunctionOwners;
+	ASSERT_EQ(Owners.size(), 1u);
+	EXPECT_EQ(Owners.front().Owner, FObjectKey(Function));
+	EXPECT_EQ(Owners.front().Revision, Function->GetFunctionRevision());
+	EXPECT_TRUE(AreMaterialFunctionOwnersCurrent(Owners));
 	const auto Original = Material->GetGameThreadShaderMap()->MaterialIdentity;
 	for (const auto CallId : {FirstCall, SecondCall})
 	{
@@ -770,6 +774,7 @@ TEST(FMaterialFunctionTests, ExpansionPreservesIndependentInputsMultipleOutputsA
 	std::ranges::reverse(Body);
 	SumOutput->Port.Name = "RenamedSum";
 	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
+	EXPECT_FALSE(AreMaterialFunctionOwnersCurrent(Owners));
 	std::ranges::reverse(Expressions);
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Original);
@@ -839,6 +844,12 @@ TEST(FMaterialFunctionTests, NestedPureMathCompilesWithTheOriginalCallPath)
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
+	const auto Capture = SnapshotMaterialCompilerInput(*Material, {});
+	ASSERT_TRUE(Capture);
+	const auto& Owners = Capture.Snapshot->FunctionOwners;
+	ASSERT_EQ(Owners.size(), 2u);
+	EXPECT_TRUE(std::ranges::contains(Owners, FObjectKey(Wrapper.Get()), &FMaterialFunctionOwnerStamp::Owner));
+	EXPECT_TRUE(std::ranges::contains(Owners, FObjectKey(Leaf.Get()), &FMaterialFunctionOwnerStamp::Owner));
 	EXPECT_TRUE(std::ranges::any_of(Material->GetAcceptedExpressionSources(), [&](const auto& Source) {
 		return Source.NodeId == LengthId
 			&& Source.CallPath == std::vector<FGuid>{Call->Id, NestedCallId};

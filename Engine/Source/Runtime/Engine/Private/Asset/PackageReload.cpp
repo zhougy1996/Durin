@@ -207,8 +207,7 @@ namespace Durin
 					if (auto* Function = Cast<DMaterialFunctionInterface>(Object))
 					{
 						const std::array<DMaterialFunctionInterface*, 1> Roots{Function};
-						std::vector<FMaterialFunctionOwnerStamp> Closure;
-						const auto Validation = ValidateMaterialFunctionDependencies(Roots, Closure);
+						const auto Validation = ValidateMaterialFunctionDependencies(Roots);
 						if (!Validation)
 						{
 							OutResult = MakeResult(Status::Failed, Failure::ResourcePreparationFailed,

@@ -62,10 +62,7 @@ namespace Durin::MaterialBuildPrivate
 			{
 				Value(EncodeInstruction(Node.Instruction));
 				Value(Node.ResultType); Value(Node.LegalStages); Value(Node.ScalarBroadcastMask);
-				// Validation represents an unexpanded function by one node with the call's input list.
-				const auto Limit = MIR::Matches(Node.Instruction, MIR::EAuthoring::FunctionCall)
-					? MaterialFunctionMaxInputs : MaterialProgramMaxNodeInputCount;
-				Sequence(Node.Inputs, Limit, [&](auto V) { Value(V); });
+				Sequence(Node.Inputs, MaterialProgramMaxNodeInputCount, [&](auto V) { Value(V); });
 				const auto Data = EncodeMaterialInstructionPayload(Node.Instruction);
 				Value(static_cast<uint32>(Data.index()));
 				std::visit([&](const auto& Item) { Payload(Item); }, Data);

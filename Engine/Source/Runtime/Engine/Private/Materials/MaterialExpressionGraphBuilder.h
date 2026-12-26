@@ -7,6 +7,7 @@
 #include "Materials/MaterialExpressionIO.h"
 
 #include "Materials/MaterialExpressionBuild.h"
+#include "Materials/MaterialFunctionValidation.h"
 
 namespace Durin { class DMaterialFunction; struct FMaterialGraphRoots; }
 
@@ -21,11 +22,11 @@ namespace Durin::MIR
 		FGraphBuilderImpl(const FGraphBuilderImpl&) = delete;
 		auto operator=(const FGraphBuilderImpl&) -> FGraphBuilderImpl& = delete;
 		// Local authoring validation checks typed links without requiring available callee bodies.
-		// Its opaque function values stay private and can never become compiler snapshots.
 		template<typename RootOwner>
 		static auto ValidateSurface(std::span<DMaterialExpression* const> Expressions,
 			const RootOwner& Outputs, FXxHash128* OutCodeFingerprint = nullptr) -> FMaterialProgramValidationResult;
-		static auto ValidateFunction(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult;
+		static auto ValidateFunction(std::span<DMaterialExpression* const> Expressions,
+			EMaterialFunctionValidationMode Mode = EMaterialFunctionValidationMode::Editing) -> FMaterialProgramValidationResult;
 		auto Resolve(const FMaterialExpressionInput& Input) -> FValue;
 		auto ResolveIndex(const FMaterialExpressionInput& Input) -> uint32;
 		auto ValidCast(uint32 Code, EMaterialProgramValueType DestType) -> uint32;
@@ -55,6 +56,7 @@ namespace Durin::MIR
 		auto Fail(std::string Message, FGuid PortId = {}) -> uint32;
 		auto GetNode(uint32 Index) const -> const FNode& { return Result.IR.Nodes.at(Index); }
 		auto Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult;
+		auto TakeFunctionOwners(const DMaterialFunction* Preview) -> std::vector<FMaterialFunctionOwnerStamp>;
 		auto FinishFunctionPreview(const DMaterialFunction& Function, const FMaterialFunctionPort& Output,
 			const FMaterialGraphRoots* Demanded) -> FBuildResult;
 		template<typename RootOwner>
@@ -71,7 +73,6 @@ namespace Durin::MIR
 			FBuildResult Result;
 			std::vector<uint32> Depths;
 			uint32 LinkCount = 0;
-			uint64 ClosureBytes = 0;
 			std::vector<const DMaterialFunctionInterface*> ActiveFunctions;
 			std::map<const DMaterialFunctionInterface*, FFunctionBody> Functions;
 			std::unordered_map<FName, ETextureUsage> TextureUsages;
@@ -80,11 +81,13 @@ namespace Durin::MIR
 			const FFunctionBody& Body, FGuid CallId);
 		auto Admit(std::span<DMaterialExpression* const> InExpressions) -> void;
 		bool bCompileReachableOnly;
-		bool bValidateAuthoring = false;
+		std::optional<EMaterialFunctionValidationMode> ValidationMode;
 		bool bFunctionPreview = false;
-		auto OpaqueAuthoringValue(EAuthoring Operation, EMaterialProgramValueType Type,
-			std::vector<uint32> Inputs = {}) -> uint32;
-		auto ValidateAuthoringCall(const DMaterialExpressionFunctionCall& Call, FEmitter& Emitter) -> void;
+		std::map<std::pair<EMaterialProgramValueType, EMaterialEvaluationStage>, uint32> ValidationInputs;
+		auto ValidationInput(EMaterialProgramValueType Type, EMaterialEvaluationStage Stages) -> uint32;
+#if DURIN_WITH_EDITORONLY_DATA
+		auto BindFunctionCall(const DMaterialExpressionFunctionCall& Call, FEmitter& Emitter, FGraphBuilderImpl* Child) -> void;
+#endif
 		auto BuildAllExpressions() -> void;
 		uint64 AuthoredLinks = 0;
 		auto MatchesType(const FValue& Value, EMaterialProgramValueType Type) const -> bool;
