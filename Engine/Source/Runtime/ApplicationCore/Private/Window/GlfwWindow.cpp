@@ -328,14 +328,14 @@ namespace Durin
 			}
 		}
 
-		auto FromGlfw_MouseButton(int32 GlfwButton) -> EMouseButton
+		auto FromGlfw_MouseButton(int32 GlfwButton) -> std::optional<EMouseButton>
 		{
 			switch (GlfwButton)
 			{
 			case GLFW_MOUSE_BUTTON_LEFT: return EMouseButton::Left;
 			case GLFW_MOUSE_BUTTON_RIGHT: return EMouseButton::Right;
 			case GLFW_MOUSE_BUTTON_MIDDLE: return EMouseButton::Middle;
-			default: return EMouseButton::Left;
+			default: return {};
 			}
 		}
 
@@ -383,16 +383,17 @@ namespace Durin
 			{
 				auto* Handler = GApp->GetMessageHandler();
 				if (Handler == nullptr) return;
-				EMouseButton MouseButton = FromGlfw_MouseButton(Button);
+				const auto MouseButton = FromGlfw_MouseButton(Button);
+				if (!MouseButton) return;
 				FVector2d CursorPos;
 				glfwGetCursorPos(InGlfwWindow, &CursorPos.x, &CursorPos.y);
 				if (Action == GLFW_PRESS)
 				{
-					Handler->OnMouseDown(PlatformWindow, MouseButton, CursorPos, FromGlfw_KeyModFlags(Mods));
+					Handler->OnMouseDown(PlatformWindow, *MouseButton, CursorPos, FromGlfw_KeyModFlags(Mods));
 				}
 				else if (Action == GLFW_RELEASE)
 				{
-					Handler->OnMouseUp(PlatformWindow, MouseButton, CursorPos);
+					Handler->OnMouseUp(PlatformWindow, *MouseButton, CursorPos);
 				}
 			}
 		}
@@ -550,6 +551,24 @@ namespace Durin
 		const LRESULT Result = PreviousWindowProc != nullptr
 			? ::CallWindowProcW(PreviousWindowProc, WindowHandle, Message, WParam, LParam)
 			: ::DefWindowProcW(WindowHandle, Message, WParam, LParam);
+		if (Message == WM_GETMINMAXINFO && Window->Definition->MinimumClientSize != FVector2f{})
+		{
+			// Track limits are outer pixels. Recompute from logical client units on
+			// the current display instead of freezing the opening monitor's DPI.
+			const auto Minimum = Window->Definition->MinimumClientSize;
+			const auto Dpi = ::GetDpiForWindow(WindowHandle);
+			const float Scale = Window->Definition->bScaleToMonitor ? float(Dpi) / USER_DEFAULT_SCREEN_DPI : 1.f;
+			RECT Bounds{0, 0, LONG(std::ceil(Minimum.x * Scale)), LONG(std::ceil(Minimum.y * Scale))};
+			::AdjustWindowRectExForDpi(&Bounds, ::GetWindowLongW(WindowHandle, GWL_STYLE), FALSE,
+				::GetWindowLongW(WindowHandle, GWL_EXSTYLE), Dpi);
+			MONITORINFO Info{sizeof(MONITORINFO)};
+			if (::GetMonitorInfoW(::MonitorFromWindow(WindowHandle, MONITOR_DEFAULTTONEAREST), &Info))
+			{
+				auto& Min = reinterpret_cast<MINMAXINFO*>(LParam)->ptMinTrackSize;
+				Min.x = std::max(Min.x, std::min(Bounds.right - Bounds.left, Info.rcWork.right - Info.rcWork.left));
+				Min.y = std::max(Min.y, std::min(Bounds.bottom - Bounds.top, Info.rcWork.bottom - Info.rcWork.top));
+			}
+		}
 		if (Message == WM_MOVING
 			&& Window->GetEffectiveWindowDecorationMode() == EWindowDecorationMode::CustomTitleBar)
 		{
@@ -641,6 +660,18 @@ namespace Durin
 		}
 
 		return Monitors;
+	}
+
+	auto GetDoubleClickSettings() -> FDoubleClickSettings
+	{
+		FDoubleClickSettings Settings;
+#if defined(_WIN32)
+		Settings.Interval = ::GetDoubleClickTime() / 1000.0;
+		Settings.HalfExtent = {GetSystemMetrics(SM_CXDOUBLECLK) * .5f, GetSystemMetrics(SM_CYDOUBLECLK) * .5f};
+#elif defined(__APPLE__)
+		Settings.Interval = SendObjectiveCMessage<double>(objc_getClass("NSEvent"), "doubleClickInterval");
+#endif
+		return Settings;
 	}
 
 	FGlfwWindow::FGlfwWindow() = default;
@@ -800,7 +831,14 @@ namespace Durin
 		glfwSetScrollCallback(GlfwWindow, ScrollCallBack);
 		glfwSetWindowFocusCallback(GlfwWindow, WindowFocusCallBack);
 		glfwSetWindowCloseCallback(GlfwWindow, WindowCloseCallBack);
-
+#if !defined(_WIN32)
+		const auto Minimum = Definition->MinimumClientSize;
+		if (Minimum != FVector2f{})
+		{
+			auto Limit = [](float Value) { return Value > 0 ? FMath::TruncToInt32(Value) : GLFW_DONT_CARE; };
+			glfwSetWindowSizeLimits(GlfwWindow, Limit(Minimum.x), Limit(Minimum.y), GLFW_DONT_CARE, GLFW_DONT_CARE);
+		}
+#endif
 	}
 
 	auto FGlfwWindow::InstallModalLoopHook() -> void

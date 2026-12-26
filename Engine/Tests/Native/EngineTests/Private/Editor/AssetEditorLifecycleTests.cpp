@@ -34,6 +34,10 @@ namespace Durin
 	{
 	public:
 		auto GetToolkitId() const -> const FAssetEditorToolkitId& override { return Type; }
+		bool Native = false;
+		int ActiveTicks = 0;
+		auto UsesNativeWindow() const -> bool override { return Native; }
+		auto OnTickToolkit(bool Active) -> void override { if (Active) ++ActiveTicks; }
 		auto OnDrawToolkit(bool) -> bool override { return Drawing ? Drawing() : false; }
 		auto ResetLayout() -> void override {}
 		auto RequestDeactivate() -> bool override { return Deactivate ? Deactivate() : bCanDeactivate; }
@@ -1974,6 +1978,33 @@ namespace
 		EXPECT_TRUE(Host->IsShutdownRequested());
 		Host->PreExit();
 		if (auto* Remaining = AssetEditorSubsystemLifetime.Get()) EXPECT_TRUE(Remaining->IsReadyForFinishDestroy());
+	}
+
+	TEST_F(FAssetEditorLifecycleTests, NativeToolkitTicksAndResumesCloseWithoutImmediateDrawing)
+	{
+		auto Toolkit = std::make_shared<FLifecycleTestToolkit>();
+		Toolkit->Native = true;
+		Toolkit->Drawing = [] { ADD_FAILURE() << "Unexpected immediate draw"; return true; };
+		FLifecycleTestEditor::Factory = [Toolkit] { return Toolkit; };
+		auto* Editor = Open({Asset("Native")});
+		ASSERT_NE(nullptr, Editor);
+		TickHost();
+		EXPECT_EQ(1, Toolkit->ActiveTicks);
+		EXPECT_FALSE(Toolkit->DrawToolkit(true));
+		Toolkit->bDirty = true;
+		EXPECT_FALSE(Editor->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
+		ASSERT_TRUE(ResolveClose(EAssetEditorCloseResponse::Cancel));
+		TickHost();
+		EXPECT_EQ(2, Toolkit->ActiveTicks);
+		EXPECT_FALSE(Editor->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
+		Toolkit->bSaveSucceeds = false;
+		EXPECT_FALSE(ResolveClose(EAssetEditorCloseResponse::Save));
+		ASSERT_TRUE(ResolveClose(EAssetEditorCloseResponse::Discard));
+		TickHost();
+		EXPECT_EQ(1, Toolkit->Saves);
+		EXPECT_EQ(1, Toolkit->Closes);
+		EXPECT_EQ(2, Toolkit->ActiveTicks);
+		EXPECT_FALSE(AssetEditorSubsystem->GetNextCloseToolkit());
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, CloseConfirmationKeepsRequestOrderAcrossToolkits)

@@ -34,6 +34,7 @@ namespace Durin::StaticMeshEditor
 		{
 			std::shared_ptr<FStaticMeshPreview> Preview;
 			uint32 SelectedLOD = 0;
+			bool bShowStats = true;
 			uint64 PreviewId = 0;
 		};
 
@@ -41,8 +42,8 @@ namespace Durin::StaticMeshEditor
 		std::unordered_map<std::string, FMeshPreviewState> MeshPreviews;
 		std::weak_ptr<FStaticMeshPreview> VisiblePreview;
 		std::shared_ptr<MBorder> Canvas, LODPicker;
-		std::shared_ptr<MLabel> Message, Path;
-		std::shared_ptr<MCheckBox> Wireframe;
+		std::shared_ptr<MLabel> Message, Statistics;
+		std::shared_ptr<MCheckBox> Wireframe, ShowStats;
 		std::shared_ptr<MComboBox> LOD;
 		uint32 LODCount = 0;
 	};

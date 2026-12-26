@@ -44,13 +44,14 @@ namespace Durin
 		auto Refresh(bool Compact, bool AllowExecution = true) -> void
 		{
 			const auto State = Entry.Query();
-			Label->SetCollapsed(Compact);
+			const auto Next = State.bChecked ? CheckedIcon : Icon;
+			Label->SetCollapsed(Compact && Next != EEditorIcon::Count);
+			Image->SetCollapsed(Next == EEditorIcon::Count);
 			if (State.Label != Label->GetText())
 			{
 				SetName(FName(State.Label));
 				Label->SetText(State.Label);
 			}
-			const auto Next = State.bChecked ? CheckedIcon : Icon;
 			const bool Enabled = AllowExecution && State.bEnabled;
 			if (Artwork != Next || IsEnabled() != Enabled)
 			{

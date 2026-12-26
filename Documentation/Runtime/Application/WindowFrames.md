@@ -198,6 +198,12 @@ macOS uses AppKit logical points for title-bar composition and queries the nativ
 control frames every rendered title-bar frame, so resize, zoom, fullscreen, and
 display changes do not depend on fixed traffic-light offsets.
 
+A retained window can set `MinimumClientSize` before creation. Zero keeps
+platform defaults. Windows converts logical client units into outer tracking
+bounds at the current DPI, includes the native frame, and caps the requested
+minimum at the monitor work area. Other GLFW hosts use platform window units.
+The requested client size and desktop position remain independent.
+
 The Windows custom editor frame enforces a 640 by 480 base minimum track size.
 The platform applies window DPI, while the published layout can raise the minimum
 width for editor UI scale. MainFrame removes the project title before menus or

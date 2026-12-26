@@ -4,7 +4,7 @@ Summary: Define Details composition, layout cache invalidation, and property vie
 
 Modules: DurinEd, Mona, EditorStyle, MonaImGui, CoreDObject
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 ## View Ownership And Submission
 
@@ -21,7 +21,7 @@ The layout selects default fields. An explicit `AddProperty` placement can
 expose a field without the default `Edit` flag. Numeric bindings check type
 support and leave field visibility to the layout. Edit conditions and
 read-only checks still apply. Use `AddDetailTextRows` for a searchable group
-of read-only facts shared by both presentations.
+of read-only facts shared by both presentations. Give each field a unique stable label within the group. Mona uses the property columns and offers Copy for the original value. An individual match filters the fields, while a category match reveals the whole group. Pre-search expansion survives filtering. A collapsed group skips ordinary reads. Active searches track value changes even for groups without a current match. Supply `DetailTextChanges` with the metadata that controls expensive formatting. Keep bulk acquisition and rendering out of these readers.
 
 Default rows include transient properties and editor actions. Level Editor
 filters transient properties. The view observes the editor transactor when

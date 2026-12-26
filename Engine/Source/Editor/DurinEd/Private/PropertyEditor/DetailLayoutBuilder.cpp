@@ -163,6 +163,7 @@ namespace Durin
 	{
 		if (!Build || !Context.IsCurrent || !Context.IsCurrent()) return {};
 		auto Scoped = Context;
+		Scoped.ChildFilter = ChildFilter;
 		if (!Objects.empty())
 		{
 			if (std::ranges::any_of(Objects, [](const auto& Target) { return !Target.IsValid(); })) return {};
@@ -209,7 +210,9 @@ namespace Durin
 
 	auto FDetailLayoutBuilderImpl::RefreshSearchData() -> bool
 	{
-		if (SearchText.empty() || !SearchValidator || SearchValidator()) return false;
+		if (SearchText.empty()) return false;
+		if ((!SearchValidator || SearchValidator()) && std::ranges::all_of(SearchDependencies,
+			[](const auto* Row) { return Row->GetSearchValidator()(); })) return false;
 		InvalidateSearch();
 		return true;
 	}
@@ -591,11 +594,17 @@ namespace Durin
 		if (!bFilterDirty) return;
 		DURIN_PROFILE_CPU_ZONE_NAMED("Details.FilterAndSortRows");
 		FilteredRootTreeNodes.clear();
+		SearchDependencies.clear();
 		VisibleRowCount = 0;
 		for (const auto& Category : Categories) Category->FilteredChildren.clear();
 		for (const auto& Item : Rows)
 		{
-			if (!IsRowVisible(Item)) continue;
+			const bool Visible = IsRowVisible(Item);
+			// An unmatched value may start matching without a selection or query change.
+			if (!SearchText.empty() && !Item.GetChildFilter().empty())
+				if (const auto* Widget = Item.GetWidgetRow(); Widget && Widget->GetSearchValidator())
+					SearchDependencies.push_back(Widget);
+			if (!Visible) continue;
 			++VisibleRowCount;
 			auto* Children = &FilteredRootTreeNodes;
 			if (Item.Category)

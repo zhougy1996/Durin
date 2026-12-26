@@ -7,6 +7,7 @@
 namespace Durin
 {
 	class FAssetEditorToolkit;
+	struct FStatusBarState;
 
 	// Presentation attachment never becomes another persistent toolkit owner.
 	class IToolkitHost
@@ -21,6 +22,7 @@ namespace Durin
 		virtual auto FocusToolkit(FAssetEditorToolkit& Toolkit) -> void = 0;
 		virtual auto RequestClose() -> bool = 0;
 		virtual auto IsAvailable() const -> bool = 0;
+		virtual auto GetStatusBarState() const -> std::weak_ptr<const FStatusBarState> { return {}; }
 		virtual auto OnRootWindowShown(uint32) -> void {}
 	};
 

@@ -65,9 +65,28 @@ namespace Durin::MainFrame
 		Tools->ShowWindow();
 	}
 
+	auto FEditorHostWindows::SetToolsDrawCallback(std::function<void()> Draw) -> bool
+	{
+		DrawTools = std::move(Draw);
+		return Tools->SetImmediateDrawCallback(DrawTools);
+	}
+
+	auto FEditorHostWindows::HideTools() const -> void
+	{
+		if (Tools == Primary) return;
+		Tools->SetImmediateDrawCallback({});
+		Tools->HideWindow();
+	}
+
 	auto FEditorHostWindows::RevealTools() const -> void
 	{
-		if (Tools != Primary) Reveal(Tools);
+		if (Tools == Primary) return;
+		if (!Tools->GetNativeWindow()->IsVisible() && !Tools->SetImmediateDrawCallback(DrawTools))
+		{
+			DURIN_ERROR("Cannot restore Editor Tools presentation.");
+			return;
+		}
+		Reveal(Tools);
 	}
 
 	auto FEditorHostWindows::ResetHandlers() const -> void

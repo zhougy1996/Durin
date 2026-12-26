@@ -54,7 +54,7 @@ namespace Durin::ContentBrowser::Private
 		auto CreateRetainedBrowser() -> std::shared_ptr<IRetainedBrowser> override;
 		auto TickWhenHidden() -> void override;
 		auto DrawContents(bool bAllowAssetMutation) -> void override;
-		auto DrawHostPresenters(bool bAllowAssetMutation) -> void override;
+		auto DispatchHostPresenters(EHostPhase Phase, bool bAllowAssetMutation) -> void override;
 		auto GetSelectedAssets() const -> std::vector<FTopLevelAssetPath> override;
 		auto RevealAsset(std::string_view AssetPath) -> bool override;
 		auto RevealDirectory(std::string_view DirectoryPath) -> bool override;

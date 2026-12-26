@@ -1,4 +1,9 @@
 #include "Notifications/Notification.h"
+#include "Widgets/MWidgetDrawer.h"
+#include "Widgets/StatusBar.h"
+#include "Misc/SlowTask.h"
+#include "Widgets/MControls.h"
+#include "Widgets/MonaWidgetRoot.h"
 
 #include <gtest/gtest.h>
 
@@ -89,7 +94,7 @@ TEST(FNotificationManagerTests, DistinguishesCanceledProgressAndOmitsAggregateHi
 	Manager.CancelProgress(OperationId, "Texture import canceled");
 	Manager.Tick(0.0f);
 
-	ASSERT_TRUE(Manager.GetStatusNotification().has_value());
+	ASSERT_TRUE(Manager.GetStatusNotification());
 	EXPECT_EQ(Manager.GetStatusNotification()->Id, AggregateId);
 	ASSERT_EQ(Manager.GetHistory().size(), 1u);
 	EXPECT_EQ(Manager.GetHistory().front().Id, OperationId);
@@ -150,14 +155,14 @@ TEST(FNotificationManagerTests, RoutesStatusAndHistoryOnlyPresentationsWithoutCr
 	Manager.Tick(0.0f);
 
 	EXPECT_TRUE(Manager.GetNotifications().empty());
-	ASSERT_TRUE(Manager.GetStatusNotification().has_value());
+	ASSERT_TRUE(Manager.GetStatusNotification());
 	EXPECT_EQ(Manager.GetStatusNotification()->Id, StatusId);
 	EXPECT_EQ(Manager.GetStatusNotification()->Message, "Changed Intensity");
 	ASSERT_EQ(Manager.GetHistory().size(), 2);
 	EXPECT_EQ(Manager.GetHistory().back().Message, "Recorded only");
 
 	Manager.Tick(5.1f);
-	EXPECT_FALSE(Manager.GetStatusNotification().has_value());
+	EXPECT_FALSE(Manager.GetStatusNotification());
 	EXPECT_EQ(Manager.GetHistory().size(), 2);
 }
 
@@ -171,7 +176,7 @@ TEST(FNotificationManagerTests, ReplacesStatusFeedbackAndRetainsEachHistoryEntry
 	});
 	Manager.Tick(0.0f);
 
-	ASSERT_TRUE(Manager.GetStatusNotification().has_value());
+	ASSERT_TRUE(Manager.GetStatusNotification());
 	EXPECT_EQ(Manager.GetStatusNotification()->Id, LatestId);
 	EXPECT_EQ(Manager.GetStatusNotification()->Message, "Changed Rotation");
 	EXPECT_EQ(Manager.GetHistory().size(), 2);
@@ -195,7 +200,7 @@ TEST(FNotificationManagerTests, InvokesStatusActionAndDismissesStatusFeedback)
 	EXPECT_EQ(InvokeCount, 1);
 	Manager.Dismiss(Id);
 	Manager.Tick(0.0f);
-	EXPECT_FALSE(Manager.GetStatusNotification().has_value());
+	EXPECT_FALSE(Manager.GetStatusNotification());
 	ASSERT_EQ(Manager.GetHistory().size(), 1);
 	EXPECT_EQ(Manager.GetHistory().front().Id, Id);
 }
@@ -299,4 +304,193 @@ TEST(FNotificationManagerTests, NonFiniteProgressUsesTheUnknownRepresentation)
 		EXPECT_FALSE(FindNotification(Manager, Id)->Progress);
 		EXPECT_FALSE(Manager.GetHistory().front().Progress);
 	}
+}
+
+TEST(FNotificationManagerTests, StatusTasksSurviveFeedbackAndResumeByIdentityWithoutHistory)
+{
+	using namespace Durin;
+	FNotificationManager Manager;
+	int Cancels = 0;
+	const auto First = Manager.BeginProgress({.Message = "Import", .Cancel = [&] { ++Cancels; },
+		.Presentation = ENotificationPresentation::StatusBar, .bRecordInHistory = false});
+	const auto Second = Manager.BeginProgress({.Message = "Build",
+		.Presentation = ENotificationPresentation::StatusBar, .bRecordInHistory = false});
+	Manager.Post({.Message = "Changed selection", .Presentation = ENotificationPresentation::StatusBar});
+	Manager.UpdateProgress(First, 0.75f);
+	Manager.Tick(0);
+	ASSERT_TRUE(Manager.GetStatusNotification());
+	EXPECT_EQ(Manager.GetStatusNotification()->Id, Second);
+	Manager.CompleteProgress(Second);
+	Manager.Tick(0);
+	ASSERT_TRUE(Manager.GetStatusNotification());
+	EXPECT_EQ(Manager.GetStatusNotification()->Id, First);
+	EXPECT_EQ(Manager.GetStatusNotification()->Progress, 0.75f);
+	EXPECT_TRUE(Manager.RequestCancel(First));
+	EXPECT_FALSE(Manager.RequestCancel(First));
+	EXPECT_EQ(Cancels, 1);
+	Manager.CancelProgress(First);
+	Manager.Tick(0);
+	ASSERT_TRUE(Manager.GetStatusNotification());
+	EXPECT_EQ(Manager.GetStatusNotification()->Type, ENotificationType::Info);
+	EXPECT_TRUE(Manager.GetNotifications().empty());
+	EXPECT_EQ(Manager.GetHistory().size(), 1u);
+}
+
+TEST(FEditorStatusBarTests, RoutesCommandsOnlyWhileBoundAndKeepsTheBottomRowStable)
+{
+	using namespace Durin;
+	FMonaInputBindingManager Bindings;
+	Bindings.RegisterContext({"Host"});
+	auto State = std::make_shared<FStatusBarState>();
+	auto Commands = std::make_shared<FMonaUICommandList>();
+	int Opens = 0, Consoles = 0, History = 0;
+	auto Bind = [&](const char* Name, int& Count) {
+		auto Command = Bindings.RegisterCommand("Host", Name, {}, Name);
+		Commands->MapAction(Command, {[&Count] { ++Count; }});
+		return Command;
+	};
+	State->ContentDrawer = Bind("Content", Opens);
+	State->Console = Bind("Console", Consoles);
+	State->Activity = Bind("Activity", History);
+	FNotificationManager Notifications;
+	const auto Id = Notifications.BeginProgress({.Message = "Import", .Progress = 0.5f, .Cancel = [] {},
+		.Presentation = ENotificationPresentation::StatusBar});
+	Notifications.Tick(0);
+	FFeedbackContext Feedback;
+	State->Update(Notifications, Feedback, 3);
+	EXPECT_EQ(State->Unread, 3u);
+	EXPECT_EQ(State->Message, "50%   Import");
+	EXPECT_EQ(State->Action, "Cancel");
+	State->Invoke = [&](FStatusBarAction Target) {
+		EXPECT_EQ(Target.Id, Id);
+		EXPECT_TRUE(Target.Execute(Notifications, Feedback));
+	};
+	auto Bar = FStatusBar::Create(State, Commands);
+	auto Frame = std::make_shared<MVerticalBox>();
+	auto Body = std::make_shared<MSizeBox>();
+	Frame->AddChild(Body, FMonaBoxSize::Fill());
+	Frame->AddChild(Bar->AsWidget());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({800, 360}, 1));
+	ASSERT_TRUE(Root.SetContent(Frame));
+	Bar->Refresh(800);
+	auto Snapshot = Root.Update();
+	Bar->Refresh(800);
+	EXPECT_EQ(Snapshot, Root.Update());
+	const auto Bounds = Bar->AsWidget()->GetArrangedGeometry().Bounds;
+	EXPECT_EQ(Bounds.Max.y, 360);
+	EXPECT_EQ(Bounds.Min.y, Body->GetArrangedGeometry().Bounds.Max.y);
+	const auto Point = Bounds.Min + FVector2f(10, (Bounds.Max.y - Bounds.Min.y) / 2);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
+	EXPECT_TRUE(Bar->IsChoosingDrawer());
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Point}));
+	EXPECT_FALSE(Bar->IsChoosingDrawer());
+	EXPECT_EQ(Opens, 1);
+	auto Next = [&] {
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+		Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
+	};
+	Next();
+	EXPECT_EQ(Consoles, 1);
+	Next();
+	ASSERT_TRUE(Notifications.GetStatusNotification());
+	EXPECT_TRUE(Notifications.GetStatusNotification()->bCancelRequested);
+	Next();
+	EXPECT_EQ(History, 1);
+	State->Update(Notifications, Feedback, 0);
+	EXPECT_FALSE(State->bEnabled);
+	ASSERT_TRUE(Root.SetSurface({320, 240}, 1));
+	Bar->Refresh(320);
+	Root.Update();
+	EXPECT_EQ(Bar->AsWidget()->GetArrangedGeometry().Bounds.Max.y, 240);
+	const auto CompactBounds = Bar->AsWidget()->GetArrangedGeometry().Bounds;
+	const auto More = CompactBounds.Max - FVector2f(12, (CompactBounds.Max.y - CompactBounds.Min.y) / 2);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, More}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, More}));
+	EXPECT_TRUE(Bar->IsChoosingDrawer());
+	Root.Update();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	EXPECT_EQ(Consoles, 2);
+	EXPECT_FALSE(Bar->IsChoosingDrawer());
+	State.reset();
+	Bar->Refresh(320);
+	Root.Update();
+	EXPECT_EQ(Opens, 1);
+	EXPECT_EQ(History, 1);
+}
+
+TEST(FEditorStatusBarTests, VisibleSlowTaskTemporarilyOwnsCancellation)
+{
+	using namespace Durin;
+	FNotificationManager Notifications;
+	FFeedbackContext Feedback;
+	FStatusBarState State;
+	int Cancelled = 0;
+	Notifications.BeginProgress({.Message = "Import", .Cancel = [&] { ++Cancelled; },
+		.Presentation = ENotificationPresentation::StatusBar});
+	Notifications.Tick(0);
+	State.Update(Notifications, Feedback, 0);
+	const auto Original = State.Target;
+	{
+		FSlowTask Task(1, "Loading", Feedback);
+		Task.MakeDialog(true);
+		Task.SetProgress(0.25);
+		State.Update(Notifications, Feedback, 0);
+		EXPECT_TRUE(State.Message.starts_with("25%"));
+		EXPECT_FALSE(Original.Execute(Notifications, Feedback));
+		EXPECT_TRUE(State.Target.Execute(Notifications, Feedback));
+		EXPECT_EQ(Cancelled, 0);
+	}
+	EXPECT_FALSE(State.Target.Execute(Notifications, Feedback));
+	State.Update(Notifications, Feedback, 0);
+	EXPECT_EQ(State.Target, Original);
+	EXPECT_TRUE(State.Target.Execute(Notifications, Feedback));
+	EXPECT_EQ(Cancelled, 1);
+}
+
+TEST(FEditorStatusBarTests, DrawerLetsSearchAndPopupHandleEscapeBeforeRestoringLiveFocus)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Frame = std::make_shared<MVerticalBox>();
+	auto Host = std::make_shared<MSizeBox>();
+	auto Previous = MButton::Create("Viewport", [] {});
+	Host->SetContent(Previous);
+	Frame->AddChild(Host);
+	int Closes = 0;
+	auto Drawer = std::make_shared<MWidgetDrawer>([&] { ++Closes; return true; });
+	auto Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
+	Search->SetBubbleUnchangedEscape(true);
+	auto Popup = MMenuAnchor::CreateMenu("Options", 1, [](size_t) { return FMonaMenuEntry{"Option"}; }, [](size_t) {});
+	Drawer->AddChild(Search);
+	Drawer->AddChild(Popup);
+	Frame->AddChild(Drawer);
+	ASSERT_TRUE(Root.SetSurface({480, 240}, 1));
+	ASSERT_TRUE(Root.SetContent(Frame));
+	Root.Update();
+	ASSERT_TRUE(Root.SetFocus(Previous));
+	Drawer->RememberFocus(*Host);
+	ASSERT_TRUE(Root.SetFocus(Popup));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Root.Update();
+	ASSERT_TRUE(Popup->IsOpen());
+	auto Escape = [&] { return Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}); };
+	EXPECT_TRUE(Escape());
+	EXPECT_FALSE(Popup->IsOpen());
+	ASSERT_TRUE(Root.SetFocus(Search));
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'a'}));
+	ASSERT_EQ(Search->GetDraft(), "a");
+	EXPECT_TRUE(Escape());
+	EXPECT_EQ(Closes, 0);
+	EXPECT_TRUE(Escape());
+	EXPECT_EQ(Closes, 1);
+	EXPECT_TRUE(Drawer->RestoreFocus(*Host));
+	EXPECT_EQ(Root.GetFocus(), Previous);
+	Drawer->RememberFocus(*Host);
+	ASSERT_TRUE(Root.SetFocus(Search));
+	ASSERT_TRUE(Escape());
+	EXPECT_EQ(Closes, 2);
+	ASSERT_TRUE(Host->SetContent(nullptr));
+	EXPECT_FALSE(Drawer->RestoreFocus(*Host));
 }

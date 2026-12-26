@@ -392,6 +392,18 @@ namespace Durin::LevelEditor
 			});
 			Tree->SetSelectAllCommand(Commands.SelectAll);
 			Selection = FWorldOutlinerTreeSelection::Bind(*Tree, Owner.Context, Hierarchy, Owner.BeforeSelection);
+			Tree->SetOnMouseButtonDoubleClick([Weak, &Owner](FMonaListItemId Item) {
+				auto Self = Weak.lock();
+				if (!Self || !Self->Selection->Current(*Self->Tree, Owner.Context)) return;
+				if (Self->Hierarchy.ResolveFolder(Item.Value))
+				{
+					Self->Tree->ExpandFromInput(Item, !Self->Tree->IsItemExpanded(Item));
+					return;
+				}
+				auto* Actor = Self->Hierarchy.Resolve(Item.Value);
+				if (auto Set = Owner.Commands.lock(); Set && Actor && Actor == Owner.Context.GetPrimarySelectedActor())
+					Self->Root->TreeCommands->TryExecuteAction(Set->FocusSelection);
+			});
 			DragDrop = FWorldOutlinerTreeDragDrop::Bind(*Tree, Owner.Context, Hierarchy);
 			DragDrop->BeforeDrop = Commands.BeforeEdit;
 			Root->Tree = Tree;

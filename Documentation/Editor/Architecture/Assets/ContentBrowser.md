@@ -33,14 +33,12 @@ job state and errors remain owned by MainFrame/DurinPython rather than the brows
 
 Releasing a feature handle removes it from future snapshots. The host stops
 dispatch and releases captured descriptors before unloading feature code. An extension may also
-contribute one host presenter for its feature-owned modal state. MainFrame
-draws those presenters through the browser tool without depending on concrete
-asset-editor modules, and supplies the current asset-mutation policy to both
-command invocation and modal submission. Host presenters share an immutable
+contribute one presenter for its feature-owned dialog. MainFrame dispatches
+through the browser tool with the current asset-mutation policy. Host presenters share an immutable
 snapshot sorted by `(Order, Id)`, rebuilt only after a presenter is registered
 or unregistered. Captures remain owned during dispatch; retired registration
 serials cannot dispatch even if their old snapshot is still retained. Active
-presenters continue to run each frame, including when the browser is hidden.
+presenters are independent of browser body visibility.
 Commands explicitly declare `ReadOnly`
 or `MutatesContent`, independently of their menu category; registration rejects
 unspecified policies. Mutating commands are disabled while Play denies content
@@ -92,6 +90,12 @@ details, and unlocked Ctrl-wheel thumbnail resizing remain local browser control
 
 ## Panel and presenter lifetime
 
+`EHostPhase::Tick` runs native presenters from the editor tick, independently
+of Editor Tools. `EHostPhase::Draw` runs immediate presenters in the Tools
+window and requests that window on invocation. Both phases validate registration
+serial and host lifetime. Only the declared phase invokes a given presenter.
+The browser supplies a live permission query for work spanning a picker or build.
+
 MainFrame submits one visible body or one hidden tick per tool per frame.
 The [panel controller](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserPanel.h)
 owns the query, model, selection anchor, pending reveal, preferences and thumbnail
@@ -106,12 +110,19 @@ Windows project sessions in the two-window Mona workspace use the
 by default. Leave `DURIN_MONA_CONTENT_BROWSER` unset or set it to `1`. Set it to
 `0` before launch for the ImGui browser in Editor Tools while keeping Mona Level.
 Other explicit values also select ImGui. The immediate workspace always uses ImGui.
-Use Ctrl+Space or **Tools > Content Drawer**. **Dock in Layout** moves the same
+Use the bottom **Content Drawer** button, Ctrl+Space or **Tools > Content Drawer**. **Dock in Layout** moves the same
 body to a split below Level. **Window > Content Browser** toggles the split.
 Close the docked tab and reopen the drawer to return. The retained host stores the
 split in `MonaWorkspace/HostBrowser.dock`. The fallback `Host.dock` and Level
 layout are independent. Use **Grid / Details** to switch views and the size
 buttons or Ctrl+wheel to resize unlocked tiles.
+
+The drawer uses the same browser projection above the footer. An active drag,
+a pending command or a modal edit delays automatic focus-loss dismissal.
+Escape goes to the open popup or changed search draft first. Otherwise it
+closes the drawer and restores the previous live focus target, falling back
+to the preferred panel. Clicking outside or switching to another tool leaves
+focus with the new target. A docked browser does not consume drawer dismissal.
 
 Right-click a tree folder, item or background, or choose **Actions** for
 the current selection. **Info** shows browser and extension details.
@@ -138,6 +149,13 @@ Directory revisions invalidate the tree after asynchronous publication.
 The controller owns source-aware selection across list refreshes. Row IDs
 are local to one published order. A stale input cannot select a replacement
 item through an index from the previous order.
+
+Grid and list share the same double-click handler. Both presses must resolve
+to the same `FContentBrowserItemKey` in one publication. The item must be
+the sole selection before the second press and at release. Waiting for
+release lets a drag cancel activation. The handler invokes the existing
+`EBrowserCommand::Open` route once, so current provider permissions still
+apply. Enter keeps its selection-based behavior.
 
 Both views consume [controller actions](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserActions.cpp).
 Menu entries retain one published order and selection snapshot per menu.
@@ -386,7 +404,7 @@ verified publication.
 Double-click routes through the asset editor subsystem and its registered exact-class
 asset definitions. `MaterialEditor`, `TextureEditor`, and `StaticMeshEditor` register
 their asset routes. Each StaticMesh asset opens in the **StaticMesh Inspector**
-workspace, which also supports grouped inspection.
+workspace, which also supports grouped inspection. The static mesh importer runs on the browser host tick. Only a successful save triggers the browser reveal callback. A failed write leaves the [import form](AssetImportFramework.md) available for reading and copying the error.
 
 ## Thumbnail Requests And Refresh
 

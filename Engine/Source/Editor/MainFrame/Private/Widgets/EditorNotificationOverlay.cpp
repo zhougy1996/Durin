@@ -53,13 +53,6 @@ namespace Durin::MainFrame
 			}
 		}
 
-		auto ActionLabel(const FNotification& Notification) -> const char*
-		{
-			if (Notification.Type == ENotificationType::Progress && Notification.Cancel)
-				return Notification.bCancelRequested ? "Canceling..." : "Cancel";
-			return Notification.Action ? Notification.Action->Label.c_str() : nullptr;
-		}
-
 		auto DrawNotificationProgress(const FNotification& Notification, const ImVec4& Accent) -> void
 		{
 			if (Notification.Type != ENotificationType::Progress) return;
@@ -72,7 +65,7 @@ namespace Durin::MainFrame
 
 		auto DrawActionButton(FNotificationManager& Notifications, const FNotification& Notification, bool bRightAlign = false) -> void
 		{
-			const char* Label = ActionLabel(Notification);
+			const char* Label = Notification.ActionLabel();
 			if (!Label) return;
 			if (bRightAlign)
 				ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(Label).x - ImGui::GetStyle().FramePadding.x * 2.0f);
@@ -88,7 +81,7 @@ namespace Durin::MainFrame
 			ImGui::PushStyleColor(ImGuiCol_ButtonActive, Active);
 			ImGui::PushStyleColor(ImGuiCol_Text, Accent);
 
-			if (Notification.Type == ENotificationType::Progress && Notification.Cancel)
+			if (Notification.CanCancel())
 			{
 				ImGui::BeginDisabled(Notification.bCancelRequested);
 				if (ImGui::Button(Label)) Notifications.RequestCancel(Notification.Id);
@@ -187,8 +180,7 @@ namespace Durin::MainFrame
 				BarMin,
 				ImVec2(BarMin.x + ImGui::GetWindowWidth(), BarMin.y + SeparatorSize),
 				ImGui::GetColorU32(ImGuiCol_Separator));
-			const FNotification* Status = Notifications.GetStatusNotification()
-				? &*Notifications.GetStatusNotification() : nullptr;
+			const FNotification* Status = Notifications.GetStatusNotification();
 			const bool bCompact = ImGui::GetContentRegionAvail().x < MonaImGui::ScaleUI(760.0f);
 			const std::string ContentLabel = std::format("{}{}###EditorContentDrawer", Icons::FolderOpen,
 				bCompact ? "" : "  Content Browser");
@@ -210,7 +202,7 @@ namespace Durin::MainFrame
 						+ ImGui::CalcTextSize(Status->Message.c_str()).x,
 					ImGui::GetContentRegionAvail().x * 0.45f)
 				: ImGui::CalcTextSize("Ready").x;
-			const char* StatusAction = Status ? ActionLabel(*Status) : nullptr;
+			const char* StatusAction = Status ? Status->ActionLabel() : nullptr;
 			const float ActionWidth = StatusAction
 				? ImGui::CalcTextSize(StatusAction).x + ImGui::GetStyle().FramePadding.x * 2.0f : 0.0f;
 

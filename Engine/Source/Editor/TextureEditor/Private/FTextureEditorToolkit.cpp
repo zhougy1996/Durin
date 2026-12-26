@@ -211,23 +211,27 @@ namespace Durin::TextureEditor
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Texture);
 	}
 
+	auto FTextureEditorToolkit::ReimportCompletion(DTexture2D& Texture) -> std::function<void(FReimportResult)>
+	{
+		return [Weak = weak_from_this(), Target = TWeakObjectPtr<DTexture2D>(&Texture)](FReimportResult Result) {
+			const auto Toolkit = Weak.lock();
+			if (!Toolkit || !Toolkit->IsEditorOpen() || Result.Interrupted()) return;
+			auto* Self = static_cast<FTextureEditorToolkit*>(Toolkit.get());
+			if (Result) Self->SourceReferenceIndex.Invalidate();
+			if (!Target.Get() || !std::ranges::contains(Self->GetEditingObjects(), Target.Get())) return;
+			if (!Result)
+				Self->SetError(Result.Message.empty() ? "Texture2D reimport failed." : std::move(Result.Message));
+			else if (Result.SaveResult && !*Result.SaveResult)
+				Self->SetError("Reimport succeeded, save failed: " + (Result.SaveResult->Error ? Result.SaveResult->Error->ToString() : std::string{}));
+			else return;
+			Self->ErrorTarget = Target.Get();
+		};
+	}
+
 	auto FTextureEditorToolkit::ReimportSource(DTexture2D* Texture) -> void
 	{
 		if (!Texture || IsReadOnly()) return;
-		FReimportManager::Reimport(*Texture, {}, [Weak = weak_from_this()](FReimportResult Result) {
-			const auto Toolkit = Weak.lock();
-			if (!Toolkit || !Toolkit->IsEditorOpen()) return;
-			auto* Self = static_cast<FTextureEditorToolkit*>(Toolkit.get());
-			if (Result.Interrupted()) return;
-			if (!Result) Self->SetError(Result.Message.empty()
-				? "Texture2D reimport failed." : std::move(Result.Message));
-			else
-			{
-				Self->SourceReferenceIndex.Invalidate();
-				if (Result.SaveResult && !*Result.SaveResult)
-					Self->SetError("Reimport succeeded; save failed: " + (Result.SaveResult->Error ? Result.SaveResult->Error->ToString() : std::string{}));
-			}
-		});
+		FReimportManager::Reimport(*Texture, {}, ReimportCompletion(*Texture));
 	}
 
 	auto FTextureEditorToolkit::ReimportFromFile(DTexture2D* Texture) -> void
@@ -241,34 +245,20 @@ namespace Durin::TextureEditor
 			{"PNG", "*.png"}, {"JPEG", "*.jpg;*.jpeg"}, {"Bitmap", "*.bmp"},
 			{"Targa", "*.tga"}};
 		const FFileDialogResult Result = OpenFileDialog(Request);
-		if (Result.Status == EFileDialogStatus::Cancelled) return;
+		if (Result.Status == EFileDialogStatus::Cancelled || !IsEditorOpen() || GetActiveTexture() != Texture) return;
 		if (Result.Status == EFileDialogStatus::Error)
 		{
 			SetError(Result.ErrorMessage);
 			return;
 		}
-		if (!IsEditorOpen() || GetActiveTexture() != Texture || IsReadOnly()) return;
+		if (IsReadOnly() || !Texture->IsAsyncCacheComplete()) return;
 		const std::array Files{Result.FilePath};
-		FReimportManager::ReimportFromFiles(*Texture, Files, {},
-			[Weak = weak_from_this()](FReimportResult Reimported) {
-				const auto Toolkit = Weak.lock();
-				if (!Toolkit || !Toolkit->IsEditorOpen()) return;
-				auto* Self = static_cast<FTextureEditorToolkit*>(Toolkit.get());
-				if (Reimported.Interrupted()) return;
-				if (!Reimported) Self->SetError(Reimported.Message.empty()
-					? "Texture2D reimport from file failed."
-					: std::move(Reimported.Message));
-				else
-				{
-					Self->SourceReferenceIndex.Invalidate();
-					if (Reimported.SaveResult && !*Reimported.SaveResult)
-						Self->SetError("Reimport succeeded; save failed: " + (Reimported.SaveResult->Error ? Reimported.SaveResult->Error->ToString() : std::string{}));
-				}
-			});
+		FReimportManager::ReimportFromFiles(*Texture, Files, {}, ReimportCompletion(*Texture));
 	}
 
 	auto FTextureEditorToolkit::SetError(std::string Message) -> void
 	{
+		ErrorTarget = GetActiveTexture();
 		ErrorMessage = std::move(Message);
 		DURIN_ERROR("Texture editor: {}", ErrorMessage);
 	}

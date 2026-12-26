@@ -164,6 +164,27 @@ TEST_F(FMonaRetainedTests, RealizingRowsPreservesSiblingGeometryDuringTheSameLay
 	EXPECT_EQ(Right->GetArrangedGeometry().Bounds.Min, FVector2f(60, 0));
 }
 
+TEST_F(FMonaRetainedTests, DecorativeViewportTextPassesThroughBothHitPaths)
+{
+	struct MDecoration final : MBox
+	{
+		MDecoration() : MBox({100, 100}, 1) {}
+		auto IsSelfHitTestVisible() const -> bool override { return false; }
+	};
+	FMonaWidgetRoot Root;
+	auto Panel = std::make_shared<MOverlay>();
+	auto Viewport = std::make_shared<MBox>(FVector2f{100, 100}, 1);
+	ASSERT_TRUE(Panel->AddChild(Viewport));
+	ASSERT_TRUE(Root.SetSurface({100, 100}, 1));
+	ASSERT_TRUE(Root.SetContent(Panel));
+	for (int Count : {1, 40})
+	{
+		for (int I = 0; I < Count; ++I) ASSERT_TRUE(Panel->AddChild(std::make_shared<MDecoration>(), 1));
+		Root.Update();
+		EXPECT_EQ(Root.Pick({5, 5}), Viewport);
+	}
+}
+
 TEST_F(FMonaRetainedTests, HitGridPreservesClipStackingAndEligiblePathsAcrossRearrangement)
 {
 	struct FGrid final : MPanel
@@ -2615,4 +2636,69 @@ TEST_F(FMonaRetainedTests, BindingContextsRejectConflictsAndRetireOldHandles)
 	EXPECT_FALSE(List.TryExecuteAction(NewSearch));
 	EXPECT_FALSE(List.ProcessCommandBindings(NewSearch->ActiveChord, false));
 	EXPECT_EQ(Count, 3);
+}
+
+TEST_F(FMonaRetainedTests, DoubleClickIsOnePrimaryPairInDesktopUnitsAndDragCancelsRelease)
+{
+	using namespace Durin;
+	struct FReceiver final : MBox
+	{
+		FReceiver() : MBox({80, 40}, 1) {}
+		int Downs = 0, Ups = 0, Pairs = 0, Activations = 0;
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.Type == EMonaInput::Down)
+			{
+				++Downs;
+				if (Event.bDoubleClick) ++Pairs;
+				return {.bHandled = true, .bDetectDrag = true};
+			}
+			if (Event.Type == EMonaInput::Up)
+			{
+				++Ups;
+				if (Event.bDoubleClick) ++Activations;
+				return {.bHandled = true, .bRelease = true};
+			}
+			return {};
+		}
+	};
+	FMonaWidgetRoot Root;
+	Root.SetSurface({80, 40}, 2.f);
+	Root.SetDoubleClickSettings(.25, {2, 3});
+	auto Box = std::make_shared<FReceiver>();
+	ASSERT_TRUE(Root.SetContent(Box));
+	auto Click = [&](double Time, FVector2f Point = {20, 20}, EKeyModFlags Mods = EKeyModFlags::None) {
+		EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = Point, .Mods = Mods}, Time));
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::Up, Point}, Time));
+	};
+	Click(1);
+	Click(1.25, {22, 23});
+	Click(1.3);
+	EXPECT_EQ(Box->Downs, 3);
+	EXPECT_EQ(Box->Ups, 3);
+	EXPECT_EQ(Box->Pairs, 1);
+	EXPECT_EQ(Box->Activations, 1);
+	Click(2);
+	Click(2.1, {23, 20});
+	Click(2.2, {23, 20}, EKeyModFlags::Shift);
+	Click(2.3);
+	Root.Dispatch({EMonaInput::ContextMenu, {20, 20}});
+	Click(2.4);
+	Root.CancelInteraction();
+	Click(2.5);
+	EXPECT_EQ(Box->Pairs, 1);
+	Root.Dispatch({EMonaInput::Down, {20, 20}}, 2.6);
+	Root.Dispatch({EMonaInput::Move, {34, 20}});
+	Root.Dispatch({EMonaInput::Up, {20, 20}});
+	EXPECT_EQ(Box->Pairs, 2);
+	EXPECT_EQ(Box->Activations, 1);
+	Click(3);
+	Root.Dispatch({EMonaInput::Down, {20, 20}}, 3.1);
+	Root.LoseCapture();
+	Root.Dispatch({EMonaInput::Up, {20, 20}});
+	Click(3.2);
+	Root.SetContent(nullptr);
+	ASSERT_TRUE(Root.SetContent(Box));
+	Click(3.3);
+	EXPECT_EQ(Box->Activations, 1);
 }

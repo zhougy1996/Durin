@@ -105,7 +105,7 @@ namespace Durin
 			FocusEditorView();
 			if (Focused) Tabs.RequestFocus(*Focused);
 			LastActivationTime = FTime::Seconds();
-			if (const auto CurrentHost = Host.lock()) CurrentHost->FocusToolkit(*this);
+			if (const auto CurrentHost = Host.lock(); CurrentHost && !UsesNativeWindow()) CurrentHost->FocusToolkit(*this);
 			FAssetOpenTarget Target;
 			if (Focused && IsValid(Focused))
 			{
@@ -522,7 +522,7 @@ namespace Durin
 	auto FAssetEditorToolkit::DrawToolkit(bool bActive) -> bool
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (!IsEditorOpen()) return false;
+		if (!IsEditorOpen() || UsesNativeWindow()) return false;
 		const auto Lease = weak_from_this().lock();
 		if (!Lease || !GetAssetEditorSubsystem()) return false;
 		const auto KeepAlive = OwningAssetEditor;

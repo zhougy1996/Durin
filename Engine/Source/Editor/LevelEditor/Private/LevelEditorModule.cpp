@@ -234,7 +234,7 @@ namespace Durin
 				if (auto Toolkit = std::dynamic_pointer_cast<FLevelEditorToolkit>(Entry))
 					Toolkit->RequestSceneImport(Invocation.Context.VirtualDirectory);
 			},
-			.DrawHostPresentation = [](const ContentBrowser::FExtensionHost& Host, bool bAllowed) {
+			.PresentHost = [](const ContentBrowser::FExtensionHost& Host, bool bAllowed) {
 				auto* AssetEditorSubsystem = Host.AssetEditors.Get();
 				if (!AssetEditorSubsystem) return;
 				for (const auto& Entry : FToolkitManager::Get().GetToolkits(AssetEditorSubsystem))

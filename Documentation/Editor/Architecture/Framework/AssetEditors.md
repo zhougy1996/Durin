@@ -4,7 +4,7 @@ Summary: Define asset opening, toolkit ownership, host integration, and editor c
 
 Modules: DurinEd, LevelEditor, TextureEditor, StaticMeshEditor, MaterialEditor, MainFrame, ContentBrowser
 
-Last reviewed: 2026-11-18
+Last reviewed: 2026-12-27
 
 ## Definition Discovery And Dispatch
 
@@ -146,11 +146,11 @@ MainFrame supplies a shared world-centric host and independent standalone hosts.
 Headless fallback hosts are reclaimed at the end of an admitted editor Tick when
 no managed toolkit references them, after initialization and close callbacks settle.
 `EToolkitMode` selects that host relationship, independently of initial tab
-placement. `FAssetOpenArgs::OpenLocation` uses `EAssetEditorOpenLocation`:
+placement. For immediate toolkits, `FAssetOpenArgs::OpenLocation` uses `EAssetEditorOpenLocation`:
 `MainWindow` (the default) opens in the main dock space; `NewWindow` starts
 undocked in a separate window. Both allow subsequent user docking and undocking.
 Opening an existing editor focuses it without changing its placement or identity.
-Session restoration always opens assets in `MainWindow`, independently of their
+Session restoration requests `MainWindow` for immediate toolkits independently of their
 previous opening preference or manual moves. Internal panel layouts retain their
 editor-type templates; asset root-window geometry is not restored.
 The native-window close policy requests host closure and allows the native
@@ -164,12 +164,11 @@ available for presentation while it waits for confirmation and completes its
 close when the last toolkit detaches. Cancellation or rejection ends the host
 request and leaves the remaining toolkits and host available.
 
-Each Toolkit owns its pending close, draws the confirmation independently of the
-document view, and validates and executes the selected action. The asset editor
-subsystem orders waiting Toolkits by arrival and routes the next tick to any
-approved window close. MainFrame asks the first waiting Toolkit to draw its
-confirmation even when the document view is not being drawn. Toolkits share the
-default package prompt and can provide their own prompt and actions. A failed
+Each toolkit owns its pending close and validates the response against its request ID.
+The subsystem orders waiting toolkits by arrival. MainFrame presents the first
+request on the owning native window or delegates to the immediate toolkit's
+prompt. Only immediate requests can reveal Editor Tools. Closing an ordinary
+texture tab leaves dirty packages available for the separate exit decision. A failed
 Save, Apply, or Discard retains the same request. Cancellation withdraws the
 request and cancels an enclosing MainFrame
 exit or restart. A confirmed window close resumes through the Toolkit on the
@@ -185,7 +184,27 @@ closing. Thumbnail resource release preserves renderer registrations for later
 editor instances; final manager shutdown removes them. Cleanup must not depend
 on a later GC pass.
 
-`DrawToolkit` and command boundaries establish the requesting editor's transaction
+`DAssetEditorSubsystem::HandleTicker` resumes approved closes, then snapshots
+registered toolkits. `UsesNativeWindow` selects independent window ownership
+even before a native handle exists. `FMonaAssetEditorToolkit::OnTickToolkit`
+mounts and refreshes the workspace or suspends a minimized preview. Native focus
+targets that window directly. Immediate drawing skips these toolkits.
+
+[MDocumentTabWell](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/DocumentTabWell.cpp) projects the toolkit's editing objects in order. The visible range includes the active document and reserves an independent close target. The Documents menu resolves object paths on demand. Its command guard expires when the active host or document changes. Selection and close resolve an object key and pass through `ActivateAsset` and `RequestCloseAsset`. A tab rebuild restores focus only if focus was in the well. Package edits and private working copies retain their respective close policies.
+
+`MountEditorWindow` centers the initial client on the focused window's display or the first available display. It fits the desired size and logical minimum to the work area before showing the window. This applies to standalone toolkits and the static mesh importer. It does not rewrite the Level dock profile or floating placements.
+
+`FMonaAssetEditorToolkit::MakeViewportPanel` places preview controls above the canvas. The toolkit overlays a passive caption at the upper left. Asset editors supply the text and retain camera, data selection and resource ownership. The Documents menu exposes full paths on demand. Mesh statistics sample CPU data independently of rendering. Texture Save and the 2D Source menu act on the current document. A running build replaces Refresh or Retry Build with Cancel Build. View-only documents retain preview controls.
+
+A native toolkit may supply `FAssetEditorPanels::DocumentStatus` below the
+preview and Details splitter. Texture build state and mesh preview failures
+belong to their document. `IToolkitHost::GetStatusBarState` supplies a weak
+binding for global actions and unread counts. A non-window host can omit it
+and keep the document message. Each window uses its own guarded command list
+to reach the [shared tools](WorkspaceFramework.md#editor-host-presentation).
+Closing the window drops the presenter without closing the shared tools.
+
+Toolkit ticks, `DrawToolkit` and command boundaries establish the requesting editor's transaction
 context and retain active callback inputs. Nested contexts restore their caller
 without changing `GEditor`. Callbacks may close another editor or withdraw a
 subscription. They must not drive another frame, run PreExit or immediate GC,

@@ -34,7 +34,8 @@ namespace Durin::TextureEditor
 		std::shared_ptr<MBorder> Controls, Mip, Slice;
 		std::shared_ptr<MNumericDrag> MipValue, SliceValue;
 		std::shared_ptr<MTextureEditorViewport> Viewport;
-		std::shared_ptr<MButton> Save, Reload, Cancel, Reimport, ChooseFile;
+		std::shared_ptr<MMenuAnchor> SourceMenu;
+		std::shared_ptr<MButton> Save, Reload, Cancel;
 		std::shared_ptr<MLabel> Status, Error, Caption;
 		std::shared_ptr<MComboBox> Channel, Source, Interpretation, Axis;
 		std::shared_ptr<MCheckBox> Checker;

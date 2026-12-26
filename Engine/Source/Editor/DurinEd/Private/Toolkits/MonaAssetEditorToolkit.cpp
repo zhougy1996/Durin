@@ -3,6 +3,10 @@
 #include "Editor/EditorWindowPresentation.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditorSession.h"
+#include "Toolkits/ToolkitHost.h"
+#include "Widgets/StatusBar.h"
+#include "Widgets/DocumentTabWell.h"
+#include "EditorToolbar.h"
 #include "Widgets/MSplitter.h"
 #include "Widgets/MWindow.h"
 #include "Window/GenericWindow.h"
@@ -66,7 +70,6 @@ namespace Durin
 	{
 		auto Panel = std::make_shared<MWindow>();
 		Panel->SetTitle(GetEditorDisplayName());
-		Panel->ReshapeWindow({130, 100}, {1280, 820});
 		Panel->SetActivationHandler([Weak = weak_from_this()] {
 			auto Self = Weak.lock();
 			return Self && Self->IsEditorOpen() && Self->GetAssetEditorSubsystem()->ActivateAssetToolkit(*Self);
@@ -78,32 +81,31 @@ namespace Durin
 		Panel->SetCloseRequestHandler([Weak = weak_from_this()] {
 			if (auto Self = Weak.lock()) Self->RequestCloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
 		});
-		if (!MountEditorWindow(Panel, GetWorkspaceContent())) return false;
+		if (!MountEditorWindow(Panel, GetWorkspaceContent(), {1280, 820}, {720, 420})) return false;
 		Window = Panel;
 		Panel->ShowWindow();
 		return true;
 	}
 
-	auto FMonaAssetEditorToolkit::OnDrawToolkit(bool bActive) -> bool
+	auto FMonaAssetEditorToolkit::OnTickToolkit(bool bActive) -> void
 	{
 		if (!bActive) FinishActivePropertyEdit(false);
-		if (!Mona::FMonaApplication::IsInitialized() || bOpenFailed) return false;
+		if (!Mona::FMonaApplication::IsInitialized() || bOpenFailed) return;
 		if (!Window && !OpenWorkspace())
 		{
 			bOpenFailed = true;
 			SetError("Failed to open the asset editor window.");
-			return false;
+			return;
 		}
 		if (Window && !Window->IsMinimized()) RefreshWorkspace();
 		else SuspendPreview();
-		// Native windows route activation through their own handler.
-		return false;
 	}
 
 	auto FMonaAssetEditorToolkit::OnClose() -> void
 	{
 		if (DetailsView) DetailsView->Close();
 		CloseWindowSurface();
+		StatusBar.reset();
 		Root.reset();
 		Tabs.reset();
 		Splitter.reset();
@@ -143,16 +145,49 @@ namespace Durin
 		Splitter->SetShare(1, 0.32f);
 	}
 
+	auto FMonaAssetEditorToolkit::MakeViewportPanel(std::shared_ptr<MWidget> Controls, std::shared_ptr<MWidget> Viewport,
+		std::shared_ptr<MLabel>& OverlayText) -> std::shared_ptr<MWidget>
+	{
+		class MViewportText final : public MLabel
+		{
+		public:
+			MViewportText() : MLabel("", &FMonaStyles::OverlayText) {}
+			auto IsSelfHitTestVisible() const -> bool override { return false; }
+		};
+		auto Panel = std::make_shared<MVerticalBox>();
+		auto Toolbar = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+		Toolbar->AddChild(Controls, FMonaBoxSize::Fill());
+		Panel->AddChild(Toolbar);
+		auto Overlay = std::make_shared<MOverlay>();
+		Overlay->AddChild(Viewport);
+		OverlayText = std::make_shared<MViewportText>();
+		Overlay->AddChild(OverlayText, 1, {.Padding = {8, 6, 8, 6}, .Horizontal = EMonaAlign::Start, .Vertical = EMonaAlign::Start});
+		Panel->AddChild(Overlay, FMonaBoxSize::Fill());
+		return Panel;
+	}
+
 	auto FMonaAssetEditorToolkit::GetWorkspaceContent() -> std::shared_ptr<MWidget>
 	{
 		if (Root || !IsEditorOpen()) return Root;
 		auto Panels = CreatePanels();
 		Root = std::make_shared<MVerticalBox>();
-		Root->AddChild(Tabs = std::make_shared<MBorder>());
-		if (Panels.Toolbar) Root->AddChild(Panels.Toolbar);
+		Root->AddChild(Tabs = std::make_shared<MDocumentTabWell>());
+		if (Panels.Toolbar)
+		{
+			auto Toolbar = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+			Toolbar->AddChild(Panels.Toolbar, FMonaBoxSize::Fill());
+			Root->AddChild(Toolbar);
+		}
 		Splitter = MSplitter::Create(EMonaOrientation::Horizontal, {
 			{Panels.Preview, 0.68f, 360}, {DetailsView->AsWidget(), 0.32f, 300}});
 		Root->AddChild(Splitter, FMonaBoxSize::Fill());
+		if (Panels.DocumentStatus)
+		{
+			auto Host = GetToolkitHost();
+			StatusBar = FStatusBar::Create(Host ? Host->GetStatusBarState() : std::weak_ptr<const FStatusBarState>{},
+				GetHistoryCommands().Actions, std::move(Panels.DocumentStatus));
+			Root->AddChild(StatusBar->AsWidget());
+		}
 		return Root;
 	}
 
@@ -160,35 +195,11 @@ namespace Durin
 	{
 		auto* Asset = GetActiveAsset();
 		if (!Asset || !Root || !Root->IsMounted()) return SuspendPreview();
-		UpdateTabs(*Asset);
+		const auto Width = Window ? Window->GetWindowGeometryInScreen().GetLogicalSize().x
+			: Root->GetArrangedGeometry().GetLocalSize().x;
+		if (Tabs->Refresh(*this, *Asset, Width) && Window) Window->SetTitle(GetEditorDisplayName());
 		UpdatePanels(*Asset);
+		if (StatusBar) StatusBar->Refresh(Width);
 		DetailsView->Tick();
 	}
-
-	auto FMonaAssetEditorToolkit::UpdateTabs(DObject& Active) -> void
-	{
-		std::vector<std::pair<FObjectKey, std::string>> Next;
-		for (auto* Asset : GetEditingObjects())
-			Next.emplace_back(FObjectKey(Asset), Asset->GetName() + (IsAssetDirty(*Asset) ? " *" : ""));
-		if (Next == Documents && SelectedTab.ResolveObjectPtr() == &Active) return;
-		Documents = std::move(Next);
-		SelectedTab = FObjectKey(&Active);
-		if (Window) Window->SetTitle(GetEditorDisplayName());
-		auto Row = std::make_shared<MHorizontalBox>();
-		for (const auto& [Key, Name] : Documents)
-		{
-			auto Tab = MButton::Create(Name, [Weak = weak_from_this(), Key] {
-				if (auto Self = Weak.lock())
-					if (auto* Object = Key.ResolveObjectPtr()) Self->ActivateAsset(*Object);
-			});
-			if (Key == SelectedTab) Tab->SetText("• " + Name);
-			Row->AddChild(Tab, FMonaBoxSize::Fill());
-			Row->AddChild(MButton::Create("×", [Weak = weak_from_this(), Key] {
-				if (auto Self = Weak.lock())
-					if (auto* Object = Key.ResolveObjectPtr()) Self->RequestCloseAsset(*Object);
-			}));
-		}
-		Tabs->SetContent(Row);
-	}
-
 }

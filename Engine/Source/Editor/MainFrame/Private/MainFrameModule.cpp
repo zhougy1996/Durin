@@ -1,5 +1,6 @@
 #include "AssetTools/AssetImportAdapter.h"
 #include "MainFrameModule.h"
+#include "MainFrameExit.h"
 #include "EditorHostWindows.h"
 #include "AssetDefinition/AssetDefinition.h"
 #include "AssetDefinition/AssetDefinitionRegistry.h"
@@ -60,6 +61,7 @@
 #include "Settings/EditorSettings.h"
 #include "Panels/ConsolePanel.h"
 #include "Widgets/EditorNotificationOverlay.h"
+#include "Widgets/StatusBar.h"
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
 #include "AssetTools/IAssetTools.h"
@@ -79,6 +81,8 @@
 
 namespace Durin::MainFrame
 {
+
+	namespace { struct FMainFrameViewState; }
 
 	struct FMainFrameContext
 	{
@@ -132,6 +136,8 @@ namespace Durin::MainFrame
             ExportWindow.Stop();
 			Shell.reset();
 			Windows.ResetHandlers();
+			StatusBar.reset();
+			View.reset();
 			if (ContentBrowserTool)
 				ContentBrowserTool->StopRequestAdmission();
 			// Release every UI-held FAssetThumbnail reference before renderer
@@ -154,7 +160,7 @@ namespace Durin::MainFrame
 					if (!AssetEditorSubsystem->SaveEditorState()) DURIN_WARN("Could not save open asset editor state.");
 				EditorStateProject.clear();
 				AssetEditorSubsystem->SetToolkitHostFactory({});
-				AssetEditorSubsystem->CloseAssetEditorsForShutdown(bExitApproved);
+				AssetEditorSubsystem->CloseAssetEditorsForShutdown(Exit.IsApproved());
 			}
 
 		}
@@ -166,16 +172,17 @@ namespace Durin::MainFrame
 		bool bRestoreAssetEditorsRequested = false;
 		bool bProjectBrowserOpen = false;
 		bool bRevealContentBrowser = false;
-		bool bExitRequested = false;
+		FMainFrameExit Exit;
 		bool bHideToolsRequested = false;
-		bool bExitApproved = false;
-		bool bExitSaveFailed = false;
-        std::string PluginRestartProject;
+		bool bToolsModal = false;
+		bool bToolsDragging = false;
         FPluginManagementWindow PluginWindow;
         FExportWindow ExportWindow;
 		std::shared_ptr<FMainFrameSettings> MainFrameSettings;
 		std::unique_ptr<FGameMapsSettingsPage> GameMapsSettings;
 		FEditorHostWindows Windows;
+		std::shared_ptr<FMainFrameViewState> View;
+		std::shared_ptr<FStatusBarState> StatusBar = std::make_shared<FStatusBarState>();
 		FHostDockPolicy HostPolicy;
 		std::optional<FDockSettings> HostDock;
 		std::optional<FDockSettings> LevelDock;
@@ -219,8 +226,13 @@ namespace Durin::MainFrame
 			auto IsAvailable() const -> bool override
 			{
 				const auto Owner = Context.lock();
-				return Owner && Owner->Windows.Tools && !Owner->bExitRequested && FNonWindowToolkitHost::IsAvailable()
+				return Owner && Owner->Windows.Tools && !Owner->Exit.IsPending() && FNonWindowToolkitHost::IsAvailable()
 					&& (GetToolkitMode() != EToolkitMode::WorldCentric || Owner->LevelEditorModule);
+			}
+			auto GetStatusBarState() const -> std::weak_ptr<const FStatusBarState> override
+			{
+				if (auto Owner = Context.lock()) return Owner->StatusBar;
+				return {};
 			}
 			auto OnRootWindowShown(uint32 Id) -> void override
 			{
@@ -385,8 +397,12 @@ namespace Durin::MainFrame
 						return Owner && Owner->LevelDock && !Owner->Transition.IsPending() && GEditor && !GEditor->IsPlaying();
 					});
 				Add("ContentDrawer", "Content Drawer", [this] { RequestedDrawer = EMainFrameDrawerTool::ContentBrowser; },
-					{EKey::Space, EKeyModFlags::Control});
-				Add("ConsoleDrawer", "Console", [this] { RequestedDrawer = EMainFrameDrawerTool::Console; });
+					{EKey::Space, EKeyModFlags::Control}, {}, [this] {
+						return bRetainedBrowser ? bRetainedBrowserVisible && !bRetainedBrowserDocked :
+							Drawer.IsOpen() && DrawerTool == EMainFrameDrawerTool::ContentBrowser;
+					});
+				Add("ConsoleDrawer", "Console", [this] { RequestedDrawer = EMainFrameDrawerTool::Console; }, {}, {},
+					[this] { return Drawer.IsOpen() && DrawerTool == EMainFrameDrawerTool::Console; });
 				Add("Export", "Export Game...", [this] { bExportOpen = !bExportOpen; }, {}, {}, [this] { return bExportOpen; });
 				Add("SaveAll", "Save All Packages", [] { DEditorLoadingAndSavingUtils::SaveDirtyPackagesWithDialog(true, true); }, {},
 					[] { return GEditor && GEditor->GetCapabilities().bEditWorld && GEditor->CanTransact(); });
@@ -401,6 +417,16 @@ namespace Durin::MainFrame
 				Add("Console", "Console", [this] { bConsoleOpen = !bConsoleOpen; }, {}, {}, [this] { return bConsoleOpen; });
 				Add("Python", "Python Scripts", [this] { bPythonOpen = !bPythonOpen; }, {}, {}, [this] { return bPythonOpen; });
 				Add("Activity", "Activity History", [this] { bActivityHistoryRequested = true; });
+				auto& Status = *Context->StatusBar;
+				Status.ContentDrawer = Command("ContentDrawer");
+				Status.Console = Command("ConsoleDrawer");
+				Status.Activity = Command("Activity");
+				Status.Invoke = [Weak = Host](FStatusBarAction Action) {
+					auto Owner = Weak.lock();
+					auto* Editors = Owner ? Owner->AssetEditors.Get() : nullptr;
+					if (auto* Editor = Editors ? Editors->GetEditor() : nullptr)
+						Action.Execute(Editor->GetNotificationManager(), FFeedbackContext::Get());
+				};
 				Add("ResetHost", "Reset Editor Layout", [this] { bResetHostDock = bResetMainFrameLayoutRequested = true; });
 				Add("About", "About Durin...", [this] { bAboutDialogOpen = true; });
 			}
@@ -509,7 +535,8 @@ namespace Durin::MainFrame
 					Context.Windows.RevealTools();
 					DURIN_WARN("Level workspace mount failed. Using Editor Tools.");
 				}
-				else if (Editors->GetActiveAssetToolkit() == Owner && !Context.bProjectBrowserOpen)
+				else if (const auto Active = Editors->GetActiveAssetToolkit(); !Context.bProjectBrowserOpen
+					&& (Active == Owner || (Active && Active->UsesNativeWindow())))
 				{
 					// Yield the loading window to Level through the usual close vetoes.
 					Context.bHideToolsRequested = true;
@@ -518,11 +545,11 @@ namespace Durin::MainFrame
 
 			auto Safe = [&] {
 				auto& App = Mona::FMonaApplication::Get();
-				return !Context.bExitRequested && !Context.bProjectBrowserOpen && !Editors->GetNextCloseToolkit()
+				return !Context.Exit.IsPending() && !Context.bProjectBrowserOpen && !Editors->GetNextCloseToolkit()
 					&& (!Context.HostPolicy.UsesRetainedBrowser() ||
 						(Context.ContentBrowserTool && Context.ContentBrowserTool->CanChangePresenter()))
 					&& !GEditor->IsPlaying() && !App.IsDragDropping() && !App.GetPointerCaptureWindow()
-					&& !ImGui::GetDragDropPayload() && !ImGui::GetTopMostPopupModal() && Owner->IsEditorOpen();
+					&& !Context.bToolsDragging && !Context.bToolsModal && Owner->IsEditorOpen();
 			};
 			auto Idle = [&] { return Safe() && GEditor->CanTransact() && !GEditor->GetTransactor()->IsActive(); };
 			if (Switch.IsPending())
@@ -570,6 +597,83 @@ namespace Durin::MainFrame
 			}
 			if (Context.Shell && !Switch.IsPending()) Context.Shell->BeginFrame([&] { return DockEnvironment(*Context.Windows.Primary); });
 			return Session;
+		}
+
+		auto TickWorkspace(FMainFrameContext& Context, FMainFrameViewState& ViewState, DEditorEngine& Editor,
+			DAssetEditorSubsystem& Editors) -> void
+		{
+			Editor.SetSceneCompositionWindow({});
+			auto Workspace = BeginWorkspaceFrame(Context);
+			if (std::exchange(ViewState.bResetHostDock, false) && Context.HostDock)
+			{
+				if (Context.Shell && Context.Shell->HasBrowser()) Context.Shell->ResetHost();
+				else if (!Context.HostDock->Commit(DockEnvironment(*Context.Windows.Primary), {Dock::EAction::Reset}))
+					DURIN_WARN("Could not reset the host dock layout.");
+			}
+			if (const auto Scope = std::exchange(ViewState.ResetDockScope, std::string{});
+				Context.LevelDock && Scope == Context.LevelDock->GetScope())
+			{
+				if (Context.Shell) Context.Shell->Request({Dock::EAction::Reset});
+				else if (!Context.LevelDock->Commit(DockEnvironment(*Context.Windows.Primary), {Dock::EAction::Reset}))
+					DURIN_WARN("Could not reset the Level dock layout.");
+			}
+			// Native close can arrive during dispatch. Settle only at the UI boundary.
+			if (std::exchange(Context.bHideToolsRequested, false) && !Context.Exit.IsPending()
+				&& !Context.Transition.IsPending() && !Editor.IsPlaying() && !Editors.GetNextCloseToolkit() && !Context.bToolsModal && !Context.bToolsDragging)
+			{
+				auto Active = Editors.GetActiveAssetToolkit();
+				const bool NativeActive = Active && Active->UsesNativeWindow();
+				if (!Active || NativeActive || Active->RequestDeactivate())
+				{
+					Context.Windows.HideTools();
+					if (!NativeActive) Context.Windows.Primary->GetNativeWindow()->Focus();
+				}
+			}
+			// Service the shared controller even when Editor Tools will skip its ImGui frame.
+			const bool HadRetainedBrowser = ViewState.bRetainedBrowser;
+			ViewState.bRetainedBrowser = Context.Shell && Context.Shell->HasBrowser();
+			if (ViewState.bRetainedBrowser)
+			{
+				using ERequest = FWorkspaceShell::EBrowserRequest;
+				auto Request = ERequest::None;
+				if (ViewState.RequestedDrawer == EMainFrameDrawerTool::ContentBrowser)
+				{
+					ViewState.RequestedDrawer.reset();
+					Request = ERequest::ToggleDrawer;
+				}
+				else if (ViewState.RequestedDrawer || ViewState.bActivityHistoryRequested) Request = ERequest::SwitchTool;
+				if (std::exchange(ViewState.bToggleDock, false)) Request = ERequest::ToggleDock;
+				if (std::exchange(ViewState.bContentBrowserOpen, false) || (!HadRetainedBrowser &&
+					ViewState.Drawer.IsOpen() && ViewState.DrawerTool == EMainFrameDrawerTool::ContentBrowser))
+					Request = ERequest::Reveal;
+				if (std::exchange(Context.bRevealContentBrowser, false)) Request = ERequest::Reveal;
+				if ((Request != ERequest::None && Request != ERequest::SwitchTool) ||
+					(!HadRetainedBrowser && ViewState.DrawerTool == EMainFrameDrawerTool::ContentBrowser)) ViewState.Drawer.Reset();
+				Context.Shell->UpdateBrowser(Request, [&] { return DockEnvironment(*Context.Windows.Primary); });
+				ViewState.bRetainedBrowserVisible = Context.Shell->IsBrowsing();
+				ViewState.bRetainedBrowserDocked = Context.Shell->IsDocked();
+				if (!ViewState.bRetainedBrowserVisible) Context.ContentBrowserTool->TickWhenHidden();
+				GetDefaultThumbnailManager().GetSharedPool().Tick(Editor.GetCapabilities().bRunTools);
+			}
+			else if (HadRetainedBrowser)
+			{
+				if (ViewState.bRetainedBrowserVisible != std::exchange(ViewState.bToggleDock, false)) Context.bRevealContentBrowser = true;
+				ViewState.bRetainedBrowserVisible = ViewState.bRetainedBrowserDocked = false;
+			}
+			// Decide visibility before the immediate backend samples its windows.
+			const auto& Tools = Context.Windows.Tools;
+			const bool Hidden = !Tools->GetNativeWindow()->IsVisible() || Tools->IsMinimized();
+			const auto Closing = Editors.GetNextCloseToolkit();
+			if (ViewState.RequestedDrawer || Context.bRevealContentBrowser || ViewState.bActivityHistoryRequested
+				|| (Hidden && Closing && !Closing->UsesNativeWindow()))
+			{
+				if (Hidden && ViewState.RequestedDrawer) ViewState.Drawer.Reset();
+				Context.Windows.RevealTools();
+			}
+			if (!Tools->GetNativeWindow()->IsVisible() && !ViewState.bRetainedBrowser && Context.ContentBrowserTool)
+				Context.ContentBrowserTool->TickWhenHidden();
+			if (Context.Shell) Context.Shell->Refresh();
+			else if (auto Session = Workspace.lock()) Session->UpdatePanels();
 		}
 
 		auto InitializeEditorWorkspaces(
@@ -681,19 +785,38 @@ namespace Durin::MainFrame
 				Profiling::EStartupMilestone::DefaultWorkspaceReady);
 			return true;
 		}
+		auto TickNativeClose(FMainFrameContext& Context, DAssetEditorSubsystem& Editors) -> void
+		{
+			const auto Toolkit = Editors.GetNextCloseToolkit();
+			if (!Toolkit || !Toolkit->UsesNativeWindow()) return;
+			const auto Prompt = Toolkit->GetPendingClosePrompt();
+			if (!Prompt) return;
+			Toolkit->FocusWindow();
+			auto Message = "Save changes to " + Prompt->Label + " before closing?\nYes saves changes. No discards them.";
+			if (!Prompt->Error.empty()) Message += "\n" + Prompt->Error;
+			const auto Owner = Toolkit->GetNativeHandle();
+			const auto Result = ShowMessageDialog("Close Asset Editor", Message, true, Owner != nullptr, Owner);
+			using Response = EAssetEditorCloseResponse;
+			const auto Choice = Result == EMessageDialogResult::Yes ? Response::Save
+				: Result == EMessageDialogResult::No ? Response::Discard : Response::Cancel;
+			if (Toolkit->ResolvePendingClose(Prompt->RequestId, Choice) && Choice == Response::Cancel)
+			{
+				Context.Exit.Cancel();
+				Toolkit->FocusWindow();
+			}
+		}
+
 		auto DrawAssetEditorCloseConfirmation(FMainFrameContext& Context) -> void
 		{
 			auto* Editors = Context.AssetEditors.Get();
-			FAssetEditorToolkit::DrawCloseConfirmation(Editors ? Editors->GetNextCloseToolkit() : nullptr, [&Context] {
-				Context.bExitRequested = false;
-				Context.bExitSaveFailed = false;
-				Context.PluginRestartProject.clear();
-			});
+			auto Toolkit = Editors ? Editors->GetNextCloseToolkit() : nullptr;
+			if (Toolkit && Toolkit->UsesNativeWindow()) Toolkit.reset();
+			FAssetEditorToolkit::DrawCloseConfirmation(Toolkit, [&Context] { Context.Exit.Cancel(); });
 		}
 
-		auto DrawExitConfirmation(FMainFrameContext& Context) -> void
+		auto ProcessExit(FMainFrameContext& Context, bool Native) -> void
 		{
-			if (!Context.bExitRequested) return;
+			if (!Context.Exit.IsPending() || Native != (Context.Shell && !Context.Exit.IsRestart())) return;
 			auto* Editors = Context.AssetEditors.Get();
 			if (Editors && Editors->GetNextCloseToolkit()) return;
 			const auto Toolkits = Editors ? FToolkitManager::Get().GetToolkits(Editors) : std::vector<std::shared_ptr<FAssetEditorToolkit>>{};
@@ -702,22 +825,19 @@ namespace Durin::MainFrame
 				for (const auto& Toolkit : Toolkits) Ready = Toolkit->PrepareForExit() && Ready;
 				return Ready;
 			};
-            const auto CompleteExit = [&] {
-                if (!Context.PluginRestartProject.empty())
-                {
-                    std::string Error;
-                    if (!Context.PluginWindow.CheckRestartReady(Error))
-                    { Context.PluginWindow.Report(Error); Context.PluginRestartProject.clear(); Context.bExitRequested = false; return; }
-                    const auto Project = std::exchange(Context.PluginRestartProject, {});
-                    Context.bExitApproved = true;
-                    RelaunchEditorForProject(Project);
-                }
-                else
-                {
-                    Context.bExitApproved = true;
-                    Context.Windows.Primary->RequestDestroyWindow();
-                }
-            };
+			const auto CompleteExit = [&] {
+				if (Context.Exit.IsRestart())
+				{
+					std::string Error;
+					if (!Context.PluginWindow.CheckRestartReady(Error))
+					{
+						Context.PluginWindow.Report(Error);
+						Context.Exit.Cancel();
+						return;
+					}
+				}
+				Context.Exit.Approve();
+			};
 			const bool bPrepared = Prepare();
 			// Packages remain engine-owned even after their last editor view closes.
 			const auto DirtyPackages = FEditorFileUtils::GetDirtyPackages(true, true);
@@ -728,17 +848,13 @@ namespace Durin::MainFrame
 				UnsavedChanges.insert(UnsavedChanges.end(), std::make_move_iterator(Changes.begin()), std::make_move_iterator(Changes.end()));
 			}
 			const bool bDirty = !DirtyPackages.empty() || !UnsavedChanges.empty();
-			if (bPrepared && !bDirty && !Context.bExitSaveFailed)
+			if (bPrepared && !bDirty && !Context.Exit.bSaveFailed)
 			{
-				Context.bExitRequested = false;
-                CompleteExit();
+				CompleteExit();
 				return;
 			}
-			ImGui::OpenPopup("Exit Editor###Durin.Editor.ExitConfirmation");
-			if (!ImGui::BeginPopupModal("Exit Editor###Durin.Editor.ExitConfirmation", nullptr,
-				ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) return;
-			ImGui::TextUnformatted(Context.PluginRestartProject.empty() ? "Save all changes before exiting?" : "Save all changes before restarting?");
-			for (const auto& Change : UnsavedChanges) ImGui::BulletText("%s", Change.Label.c_str());
+			std::string Message = !Context.Exit.IsRestart() ? "Save all changes before exiting?" : "Save all changes before restarting?";
+			for (const auto& Change : UnsavedChanges) Message += "\n" + Change.Label;
 			for (auto* Package : DirtyPackages)
 			{
 				const bool bAlreadyListed = std::ranges::any_of(UnsavedChanges, [&](const auto& Change) {
@@ -746,32 +862,49 @@ namespace Durin::MainFrame
 					return FSoftObjectPath::TryCreate(Change.ResourcePath, AssetPath)
 						&& AssetPath.GetPackagePath().ToString() == Package->GetPackagePath();
 				});
-				if (!bAlreadyListed) ImGui::BulletText("%s", Package->GetPackagePath().c_str());
+				if (!bAlreadyListed) Message += "\n" + Package->GetPackagePath();
 			}
-			if (!bPrepared) ImGui::TextWrapped("Finish the pending editor operation before exiting.");
-			if (Context.bExitSaveFailed) ImGui::TextWrapped("Some changes could not be saved. Resolve the error and retry, or cancel exit.");
-			bool bExit = false;
-			ImGui::BeginDisabled(!bPrepared);
-			if (ImGui::Button(Context.PluginRestartProject.empty() ? "Save All and Exit" : "Save All and Restart"))
+			if (!bPrepared) Message += "\nFinish the pending editor operation before exiting.";
+			if (Context.Exit.bSaveFailed) Message += "\nSome changes could not be saved. Resolve the error and retry, or cancel exit.";
+			bool Save = false, Discard = false, Cancel = false;
+			if (Native)
+			{
+				auto* Owner = Context.Windows.Primary->GetNativeWindow()->GetOSNativeWindowHandle();
+				if (bPrepared) Message += "\nYes saves all changes. No exits without saving.";
+				const auto Result = ShowMessageDialog("Exit Editor", Message, bPrepared, Owner != nullptr, Owner);
+				Save = bPrepared && Result == EMessageDialogResult::Yes;
+				Discard = bPrepared && Result == EMessageDialogResult::No;
+				Cancel = !Save && !Discard;
+			}
+			else
+			{
+				constexpr auto Id = "Exit Editor###Durin.Editor.ExitConfirmation";
+				ImGui::OpenPopup(Id);
+				if (!ImGui::BeginPopupModal(Id, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) return;
+				ImGui::TextWrapped("%s", Message.c_str());
+				ImGui::BeginDisabled(!bPrepared);
+				Save = ImGui::Button(!Context.Exit.IsRestart() ? "Save All and Exit" : "Save All and Restart");
+				ImGui::SameLine();
+				Discard = ImGui::Button(!Context.Exit.IsRestart() ? "Exit Without Saving" : "Restart Without Saving");
+				ImGui::EndDisabled();
+				ImGui::SameLine();
+				Cancel = ImGui::Button("Cancel");
+			}
+			// Discard authorizes teardown only. Never roll back live documents before approval.
+			bool bExit = Discard && Prepare();
+			if (Save)
 			{
 				bExit = true;
 				for (const auto& Toolkit : Toolkits) bExit = Toolkit->SaveForExit() && bExit;
 				if (bExit) bExit = DEditorLoadingAndSavingUtils::SaveDirtyPackages(true, true);
-				Context.bExitSaveFailed = !bExit;
+				Context.Exit.bSaveFailed = !bExit;
 			}
-			ImGui::SameLine();
-			// Discard authorizes teardown only; it must not roll back live documents before approval.
-			if (ImGui::Button(Context.PluginRestartProject.empty() ? "Exit Without Saving" : "Restart Without Saving")) bExit = Prepare();
-			ImGui::EndDisabled();
-			ImGui::SameLine();
-			if (ImGui::Button("Cancel") || bExit)
+			if (Cancel) Context.Exit.Cancel();
+			if (!Native)
 			{
-				Context.bExitRequested = false;
-				Context.bExitSaveFailed = false;
-                if (!bExit) Context.PluginRestartProject.clear();
-				ImGui::CloseCurrentPopup();
+				if (Cancel || bExit) ImGui::CloseCurrentPopup();
+				ImGui::EndPopup();
 			}
-			ImGui::EndPopup();
 			if (bExit) CompleteExit();
 		}
 
@@ -1287,11 +1420,10 @@ namespace Durin::MainFrame
 			if (GEditor)
 			{
 				EEditorStatusBarAction Selected = EEditorStatusBarAction::None;
-				if (ViewState.bRetainedBrowserVisible && !ViewState.bRetainedBrowserDocked) Selected = EEditorStatusBarAction::ContentBrowser;
-				else if (ViewState.Drawer.IsOpen())
-					Selected = ViewState.DrawerTool == EMainFrameDrawerTool::Console
-						? EEditorStatusBarAction::Console
-						: EEditorStatusBarAction::ContentBrowser;
+				if (ViewState.Application->IsActionChecked(ViewState.Command("ContentDrawer")))
+					Selected = EEditorStatusBarAction::ContentBrowser;
+				else if (ViewState.Application->IsActionChecked(ViewState.Command("ConsoleDrawer")))
+					Selected = EEditorStatusBarAction::Console;
 				const EEditorStatusBarAction Action = Activity.DrawStatusBar(
 					GEditor->GetNotificationManager(), Selected,
 					Console.GetUnreadImportantRecordCount());
@@ -1328,7 +1460,7 @@ namespace Durin::MainFrame
 				case EEditorStatusBarAction::Console:
 					ViewState.Application->TryExecuteAction(ViewState.Command("ConsoleDrawer")); break;
 				case EEditorStatusBarAction::ActivityHistory:
-					Activity.OpenHistory(); break;
+					ViewState.Application->TryExecuteAction(ViewState.Command("Activity")); break;
 				case EEditorStatusBarAction::None: break;
 				}
 				// Reappearing toolkit windows take focus later in this frame. Let them
@@ -1401,7 +1533,7 @@ namespace Durin::MainFrame
 				}
 			}
 			if (!bBrowserSubmitted && !ViewState.bRetainedBrowser) ContentBrowserTool.TickWhenHidden();
-			ContentBrowserTool.DrawHostPresenters(bAllowAssetMutation);
+			ContentBrowserTool.DispatchHostPresenters(ContentBrowser::EHostPhase::Draw, bAllowAssetMutation);
 
 			for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(&AssetEditors))
 			{
@@ -1511,9 +1643,9 @@ namespace Durin
 		Context.Windows.Primary->SetCloseRequestHandler([WeakContext] {
 			if (const auto Context = WeakContext.lock())
 			{
-				Context->Windows.RevealTools();
+				if (!Context->Shell) Context->Windows.RevealTools();
 				const auto* Editors = Context->AssetEditors.Get();
-				if (!Editors || !Editors->GetNextCloseToolkit()) Context->bExitRequested = true;
+				if (!Editors || !Editors->GetNextCloseToolkit()) Context->Exit.Request();
 			}
 		});
 		if (Context.Windows.Tools != Context.Windows.Primary)
@@ -1562,101 +1694,21 @@ namespace Durin
 		if (Context.Windows.Primary != Context.Windows.Tools)
 			Context.Windows.Primary->SetCommandSource([WeakContext]() -> std::shared_ptr<const FMonaUICommandList> {
 				auto Owner = WeakContext.lock();
-				if (!Owner || Owner->bExitRequested || Owner->bProjectBrowserOpen || !Owner->LevelEditorModule
+				if (!Owner || Owner->Exit.IsPending() || Owner->bProjectBrowserOpen || !Owner->LevelEditorModule
 					|| !Owner->AssetEditors.IsValid() || !GEditor || !GEditor->GetCapabilities().bPresentWorkspace) return {};
 				auto* Editors = Owner->AssetEditors.Get();
 				auto Active = Editors->GetActiveAssetToolkit();
 				return Active ? Active->GetHistoryCommands().Actions : Editors->GetApplicationCommands();
 			});
-		auto DrawImmediate = [WeakContext,
-			View = std::make_shared<FMainFrameViewState>(MainFrameContext)]() {
-			auto& ViewState = *View;
+		Context.View = std::make_shared<FMainFrameViewState>(MainFrameContext);
+		auto DrawImmediate = [WeakContext]() {
 			auto* Editor = GEditor;
 			if (!Editor) return;
 			if (Editor->IsShutdownRequested()) return;
-			Editor->SetSceneCompositionWindow({});
 			const std::shared_ptr<FMainFrameContext> Context =
 				WeakContext.lock();
 			if (!Context) return;
-			auto* Editors = Context->AssetEditors.Get();
-			if (std::exchange(ViewState.bResetHostDock, false) && Context->HostDock)
-			{
-				if (Context->Shell && Context->Shell->HasBrowser()) Context->Shell->ResetHost();
-				else if (!Context->HostDock->Commit(DockEnvironment(*Context->Windows.Primary), {Dock::EAction::Reset}))
-					DURIN_WARN("Could not reset the host dock layout.");
-			}
-			if (const auto Scope = std::exchange(ViewState.ResetDockScope, std::string{});
-				Context->LevelDock && Scope == Context->LevelDock->GetScope())
-			{
-				if (Context->Shell) Context->Shell->Request({Dock::EAction::Reset});
-				else if (!Context->LevelDock->Commit(DockEnvironment(*Context->Windows.Primary), {Dock::EAction::Reset}))
-					DURIN_WARN("Could not reset the Level dock layout.");
-			}
-			// Native close can arrive during dispatch. Settle only at the UI boundary.
-			if (std::exchange(Context->bHideToolsRequested, false) && !Context->bExitRequested
-				&& !Context->Transition.IsPending() && !Editor->IsPlaying() && !Editors->GetNextCloseToolkit() && !ImGui::GetTopMostPopupModal())
-			{
-				auto Active = Editors->GetActiveAssetToolkit();
-				if (!Active || Active->RequestDeactivate())
-				{
-					Context->Windows.Tools->HideWindow();
-					Context->Windows.Primary->GetNativeWindow()->Focus();
-				}
-			}
-			// Service the shared controller even when Editor Tools will skip its ImGui frame.
-			const bool HadRetainedBrowser = ViewState.bRetainedBrowser;
-			ViewState.bRetainedBrowser = Context->Shell && Context->Shell->HasBrowser();
-			if (ViewState.bRetainedBrowser)
-			{
-				using ERequest = FWorkspaceShell::EBrowserRequest;
-				auto Request = ERequest::None;
-				if (ViewState.RequestedDrawer == EMainFrameDrawerTool::ContentBrowser)
-				{
-					ViewState.RequestedDrawer.reset();
-					Request = ERequest::ToggleDrawer;
-				}
-				else if (ViewState.RequestedDrawer) Request = ERequest::Dismiss;
-				if (std::exchange(ViewState.bToggleDock, false)) Request = ERequest::ToggleDock;
-				if (std::exchange(ViewState.bContentBrowserOpen, false) || (!HadRetainedBrowser &&
-					ViewState.Drawer.IsOpen() && ViewState.DrawerTool == EMainFrameDrawerTool::ContentBrowser))
-					Request = ERequest::Reveal;
-				if (std::exchange(Context->bRevealContentBrowser, false)) Request = ERequest::Reveal;
-				if ((Request != ERequest::None && Request != ERequest::Dismiss) ||
-					(!HadRetainedBrowser && ViewState.DrawerTool == EMainFrameDrawerTool::ContentBrowser)) ViewState.Drawer.Reset();
-				Context->Shell->UpdateBrowser(Request, [&] { return DockEnvironment(*Context->Windows.Primary); });
-				ViewState.bRetainedBrowserVisible = Context->Shell->IsBrowsing();
-				ViewState.bRetainedBrowserDocked = Context->Shell->IsDocked();
-				if (!ViewState.bRetainedBrowserVisible) Context->ContentBrowserTool->TickWhenHidden();
-				GetDefaultThumbnailManager().GetSharedPool().Tick(Editor->GetCapabilities().bRunTools);
-			}
-			else if (HadRetainedBrowser)
-			{
-				if (ViewState.bRetainedBrowserVisible != std::exchange(ViewState.bToggleDock, false)) Context->bRevealContentBrowser = true;
-				ViewState.bRetainedBrowserVisible = ViewState.bRetainedBrowserDocked = false;
-			}
-			const auto& Tools = Context->Windows.Tools;
-			const bool Hidden = !Tools->GetNativeWindow()->IsVisible() || Tools->IsMinimized();
-			auto TickHiddenBrowser = [&] {
-				if (!ViewState.bRetainedBrowser && Context->ContentBrowserTool) Context->ContentBrowserTool->TickWhenHidden();
-			};
-			if (ViewState.RequestedDrawer || Context->bRevealContentBrowser || ViewState.bActivityHistoryRequested
-				|| (Hidden && Editors->GetNextCloseToolkit()))
-			{
-				Context->Windows.RevealTools();
-				// The backend sampled visibility before this callback. Consume the request
-				// on the first visible frame, with valid dock geometry and keyboard focus.
-				if (Hidden && Tools != Context->Windows.Primary)
-				{
-					if (ViewState.RequestedDrawer) ViewState.Drawer.Reset();
-					TickHiddenBrowser();
-					return;
-				}
-			}
-			if (!Tools->GetNativeWindow()->IsVisible())
-			{
-				TickHiddenBrowser();
-				return;
-			}
+			auto& ViewState = *Context->View;
 			const bool bReadyWorkspace = Editor->GetCapabilities().bPresentWorkspace
 				&& Context->bHasProject && Context->LevelEditorModule
 				&& Context->ContentBrowserTool;
@@ -1686,12 +1738,11 @@ namespace Durin
 				if (!ViewState.bRetainedBrowser) GetDefaultThumbnailManager().GetSharedPool().Tick(Editor->GetCapabilities().bRunTools);
 				Context->SlowTaskDialogs.Draw(FFeedbackContext::Get());
                     Context->ExportWindow.Draw(ViewState.bExportOpen,Context->AssetEditors.Get());
-                    Context->PluginWindow.Draw(ViewState.bPluginsOpen, [&] {
-                        if (const auto* Project = GetCurrentProject())
-                        { Context->PluginRestartProject = Project->ProjectFile; Context->bExitRequested = true; }
-                    });
+				Context->PluginWindow.Draw(ViewState.bPluginsOpen, [&] {
+					if (const auto* Project = GetCurrentProject()) Context->Exit.Request(Project->ProjectFile);
+				});
 				DrawAssetEditorCloseConfirmation(*Context);
-				DrawExitConfirmation(*Context);
+				ProcessExit(*Context, false);
 				return;
 			}
 			if (Context->bProjectBrowserOpen || !Context->bHasProject
@@ -1701,22 +1752,21 @@ namespace Durin
 					BrandTexture, bReadyWorkspace && Context->bProjectBrowserOpen, Editor->GetStartupError());
 				Context->SlowTaskDialogs.Draw(FFeedbackContext::Get());
 				DrawAssetEditorCloseConfirmation(*Context);
-				DrawExitConfirmation(*Context);
+				ProcessExit(*Context, false);
 				return;
 			}
 			DrawLoadingState();
 			Context->SlowTaskDialogs.Draw(FFeedbackContext::Get());
 			DrawAssetEditorCloseConfirmation(*Context);
-			DrawExitConfirmation(*Context);
+			ProcessExit(*Context, false);
 		};
-		if (!Context.Windows.Tools->SetImmediateDrawCallback([WeakContext, Draw = std::move(DrawImmediate)] {
-			auto Host = WeakContext.lock();
-			if (!Host) return;
-			auto Workspace = BeginWorkspaceFrame(*Host);
+		if (!Context.Windows.SetToolsDrawCallback([WeakContext, Draw = std::move(DrawImmediate)] {
 			Draw();
-			if (!GEditor || GEditor->IsShutdownRequested()) return;
-			if (Host->Shell) Host->Shell->Refresh();
-			else if (auto Session = Workspace.lock()) Session->UpdatePanels();
+			if (const auto Host = WeakContext.lock())
+			{
+				Host->bToolsModal = ImGui::GetTopMostPopupModal() != nullptr;
+				Host->bToolsDragging = ImGui::GetDragDropPayload() != nullptr;
+			}
 		})) return false;
 
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::NativeViewportReady);
@@ -1765,6 +1815,16 @@ namespace Durin
 		}
 		ObserveMainWindowState(*Context->MainFrameSettings, *Context->Windows.Primary);
 		Context->AssetCompatibilityWindow->Tick(FPaths::ProjectFile(), Editor->GetCapabilities().bEditWorld && Editor->CanTransact());
+		if (auto* Editors = Context->AssetEditors.Get(); Editors && Context->View)
+		{
+			Context->StatusBar->Update(Editor->GetNotificationManager(), FFeedbackContext::Get(), Context->Console->GetUnreadImportantRecordCount());
+			TickWorkspace(*Context, *Context->View, *Editor, *Editors);
+			if (Context->ContentBrowserTool && !Editor->IsShutdownRequested())
+				Context->ContentBrowserTool->DispatchHostPresenters(ContentBrowser::EHostPhase::Tick, CanEditContent());
+			if (Editor->IsShutdownRequested()) return;
+			TickNativeClose(*Context, *Editors);
+			ProcessExit(*Context, true);
+		}
 		Context->PythonScripts->Tick();
 		Context->Console->Tick();
 		Context->Activity->Tick(Editor->GetNotificationManager(), *Editor->GetTransactor());

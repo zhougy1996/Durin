@@ -77,11 +77,14 @@ namespace Durin::ContentBrowser
 	};
 	CONTENTBROWSER_API auto CaptureAssetCategoryPaths() -> std::vector<std::vector<std::string>>;
 
+	enum class EHostPhase { Tick, Draw };
+
 	struct FExtensionHost
 	{
 		std::weak_ptr<void> Lifetime;
 		bool bHasLifetime = false;
 		TWeakObjectPtr<DAssetEditorSubsystem> AssetEditors;
+		std::function<bool()> CanMutateContent;
 		auto IsExpired() const -> bool { return bHasLifetime && Lifetime.expired(); }
 		auto Matches(const std::weak_ptr<void>& Other) const -> bool
 		{ return !bHasLifetime || (!Lifetime.owner_before(Other) && !Other.owner_before(Lifetime)); }
@@ -143,8 +146,9 @@ namespace Durin::ContentBrowser
 		std::function<void(const FExtensionInvocation&)> Invoke;
 		// Required instead of Invoke for Details contributions; details are always read-only.
 		FDetailsProvider Details;
-		// Draws feature-owned modal state without exposing its concrete module to the host.
-		std::function<void(const FExtensionHost&, bool)> DrawHostPresentation;
+		// Native work runs on the editor tick. Only immediate presenters require the Tools window.
+		EHostPhase HostPhase = EHostPhase::Draw;
+		std::function<void(const FExtensionHost&, bool)> PresentHost;
 		// Drains this request owner's dialogs/work before its browser and project retire.
 		std::function<void(const std::weak_ptr<void>&)> StopHostPresentation;
 		// Assigned by the registry; queued identities cannot bind to a replacement registration.
@@ -283,7 +287,7 @@ namespace Durin::ContentBrowser
 	CONTENTBROWSER_API auto InvokeExtension(
 		const FExtensionDescriptor& Descriptor,
 		const FExtensionInvocation& Invocation) -> bool;
-	CONTENTBROWSER_API auto DrawHostPresentation(
-		const FExtensionDescriptor& Descriptor,
+	CONTENTBROWSER_API auto DispatchHostPresentation(
+		const FExtensionDescriptor& Descriptor, EHostPhase Phase,
 		bool bAllowAssetMutation, const FExtensionHost& Host = {}) -> bool;
 } // namespace Durin::ContentBrowser

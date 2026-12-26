@@ -153,6 +153,11 @@ namespace Durin::Mona
 		auto Dispatch(FMonaInput Event) -> void
 		{
 			SyncGeometry();
+			if (Event.Type == EMonaInput::Down)
+			{
+				const auto Settings = GetDoubleClickSettings();
+				Root.SetDoubleClickSettings(Settings.Interval, Settings.HalfExtent);
+			}
 			Root.Dispatch(Event);
 		}
 	};
@@ -735,6 +740,7 @@ namespace Durin::Mona
 		const FVector2f DesiredSize = InMonaWindow->GetDesiredSize();
 		Definition->WidthDesiredOnScreen = DesiredSize.x;
 		Definition->HeightDesiredOnScreen = DesiredSize.y;
+		Definition->MinimumClientSize = InMonaWindow->GetMinimumClientSize();
 
 		NewWindow->Initialize(Definition);
 		if (!NewWindow->GetOSNativeWindowHandle()) return {};
@@ -1065,7 +1071,6 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnMouseCaptureLost(const std::shared_ptr<FGenericWindow>& Window) -> void
 	{
-		// GLFW releases Win32 capture after normal button up as well.
 		if (auto Surface = FindSurface(Window))
 		{
 			// A receiving surface may report a late loss from an earlier gesture.
@@ -1074,7 +1079,9 @@ namespace Durin::Mona
 				if (User.HasFocus(Window)) CancelDragDrop();
 				return;
 			}
-			Surface->Root.LoseCapture();
+			// GLFW also releases native capture after a normal button up. Only
+			// interrupt a live widget capture, preserving the completed click.
+			if (Surface->Root.GetCapture()) Surface->Root.LoseCapture();
 		}
 		else
 		{

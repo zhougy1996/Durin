@@ -56,6 +56,9 @@ namespace Durin
 		Styles.Heading = Label(Theme.Heading, Theme.Spacing, Theme.Foreground);
 		Styles.Caption = Label(Theme.Caption, Theme.Spacing, Theme.Muted);
 		Styles.Shortcut = Label(Theme.Shortcut, Theme.Spacing, Theme.Muted);
+		Styles.Status = Label(Theme.Caption, Theme.Spacing, Theme.Foreground);
+		Styles.Alert = Label(Theme.Body, Theme.Spacing, Theme.Warning);
+		Styles.OverlayText = Label(Theme.Body, Theme.Spacing, Theme.Foreground);
 		Styles.Border = Frame(Theme.Panel, Theme.CornerRadius);
 		Styles.Button = {Styles.Label, Frame(Theme.Raised, Theme.CornerRadius)};
 		Styles.Button.Label.Padding = (Theme.ControlHeight - Theme.Body.LineHeight) * 0.5f;

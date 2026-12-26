@@ -2,6 +2,7 @@
 #include "Misc/UnifiedError.h"
 #include "Diagnostics/StaticMeshPayloadInspection.h"
 #include "Materials/MaterialInterface.h"
+#include "DObject/Package.h"
 #include "Physics/BodySetup.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/DetailTextRows.h"
@@ -57,11 +58,13 @@ namespace Durin::StaticMeshEditor
 			Emit("Metadata only", "Payload readability is not verified.");
 			for (const auto& Field : Inspection.Fields)
 			{
-				Emit("Field", Field.Field);
-				Emit("State / placement", Field.State + " / " + Field.Placement);
-				Emit("Logical / stored bytes", std::format("{} / {}", Field.LogicalBytes, Field.StoredBytes));
-				Emit("Source identity", Field.Identity.IsZero() ? "Unavailable" : Field.Identity.ToString());
-				Emit("Workflow", Field.Diagnostic);
+				auto FieldValue = [&](const char* Label, std::string_view Value) {
+					Emit((Field.Field + " " + Label).c_str(), Value);
+				};
+				FieldValue("State / placement", Field.State + " / " + Field.Placement);
+				FieldValue("Logical / stored bytes", std::format("{} / {}", Field.LogicalBytes, Field.StoredBytes));
+				FieldValue("Source identity", Field.Identity.IsZero() ? "Unavailable" : Field.Identity.ToString());
+				FieldValue("Workflow", Field.Diagnostic);
 			}
 			Emit("Authored source", Inspection.bSourceResident ? "Decoded" : "Not resident");
 			Emit("Render CPU data", Inspection.bCpuResident ? "Resident" : "Absent");
@@ -96,8 +99,7 @@ namespace Durin::StaticMeshEditor
 			if (const auto Message = FormatStaticMeshCompilationDiagnostic(Operation); !Message.empty())
 				Emit("Diagnostic", Message);
 			Emit("History", "Does not verify settings or cache persistence.");
-			Emit("Failure", "Restore source or rebuild derived data.");
-			Emit("Cancelled or superseded", "No automatic retry.");
+			if (Operation.Status == EStaticMeshCompilationStatus::Cancelled) Emit("Cancelled or superseded", "No automatic retry.");
 		}
 	}
 
@@ -106,52 +108,94 @@ namespace Durin::StaticMeshEditor
 		auto* Object = Cast<DStaticMesh>(Builder.GetObject());
 		if (!Object) return;
 		Builder.ReplaceDefaultProperties();
-		auto Add = [&](const char* Category, int32 Order, const char* Keywords, auto Describe) {
+		const TWeakObjectPtr<DStaticMesh> WeakMesh(Object);
+		auto Add = [&](const char* Category, int32 Order, auto Describe, std::function<bool()> Changed = {}) {
 			auto& Section = Builder.EditCategory(Category);
 			Section.SetSortOrder(Order);
-			AddDetailTextRows(Section, Keywords, [Weak = TWeakObjectPtr<DStaticMesh>(Object), Describe](const FDetailTextSink& Emit) {
-				if (auto* Mesh = Weak.Get()) Describe(Mesh, Emit);
-			});
+			Section.SetInitiallyCollapsed(Order >= 3);
+			AddDetailTextRows(Section, {}, [WeakMesh, Describe](const FDetailTextSink& Emit) {
+				if (auto* Mesh = WeakMesh.Get()) Describe(Mesh, Emit);
+			}, std::move(Changed));
 		};
-		Add("Asset", 0, "Path LOD count material slots render resources revision bounds center extent", [](DStaticMesh* Mesh, const FDetailTextSink& Emit) {
+		Add("Mesh", 0, [](DStaticMesh* Mesh, const FDetailTextSink& Emit) {
 			const auto* RenderData = Mesh->GetRenderData();
-			const auto LODCount = RenderData ? RenderData->LODResources.size() : 0;
-			const auto Status = Mesh->GetRenderResourceStatus();
-			Emit("Path", Mesh->GetObjectPath());
-			Emit("LOD count", std::to_string(LODCount));
-			Emit("Material slots", std::to_string(Mesh->GetNumMaterialSlots()));
-			Emit("Render resources", ReadinessLabel(Status.Readiness));
-			Emit("Revision", std::to_string(Status.Revision));
+			Emit("LOD count", std::to_string(RenderData ? RenderData->LODResources.size() : 0));
 			if (const std::optional<FBox> Bounds = Mesh->GetLOD0LocalBounds())
 			{
 				Emit("Bounds center", FormatVector(Bounds->GetCenter()));
 				Emit("Bounds extent", FormatVector(Bounds->GetExtent()));
 			}
 			else Emit("Local bounds", "Unavailable");
-		});
-		Add("LOD Statistics", 1, "Vertices indices triangles sections", [Weak = weak_from_this()](DStaticMesh* Mesh, const FDetailTextSink& Emit) {
+			if (const auto& Error = Mesh->GetCollisionBuildError()) Emit("Collision error", *Error);
+			if (auto Load = FormatCookedMeshLoadError(Mesh->GetRenderDataLoadError()); !Load.empty())
+				Emit("Load error", Load + " Restore or recook the mesh.");
+			auto Operation = Mesh->GetCompilationDiagnostic();
+			if (Operation.Status == EStaticMeshCompilationStatus::Failed)
+				Emit("Last build failed", Operation.Error + " Restore source or rebuild derived data.");
+		}, DetailTextChanges([WeakMesh] {
+			auto* Mesh = WeakMesh.Get();
+			const auto Build = Mesh ? Mesh->GetCompilationDiagnostic() : FStaticMeshCompilationDiagnostic{};
+			const auto Load = Mesh ? Mesh->GetRenderDataLoadError() : FCookedMeshLoadError{};
+			return std::tuple{Mesh ? Mesh->GetRenderData() : nullptr, Mesh ? Mesh->GetRenderResourceStatus().Revision : 0,
+				Mesh ? Mesh->GetCollisionBuildError() : std::optional<std::string>{}, Load.Code, Load.Diagnostic,
+				Build.RequestId, Build.Status, Build.Error};
+		}));
+		Add("LOD Statistics", 3, [Weak = weak_from_this()](DStaticMesh* Mesh, const FDetailTextSink& Emit) {
 			auto Self = Weak.lock();
 			const auto* State = Self ? static_cast<FStaticMeshEditor&>(*Self).CurrentState() : nullptr;
 			const auto* Data = Mesh->GetRenderData();
 			if (!State || !Data || State->SelectedLOD >= Data->LODResources.size())
-				return Emit("Render LOD", "No validated data");
+				return Emit("Sample LOD", "No validated data");
 			const auto& LOD = Data->LODResources[State->SelectedLOD];
-			Emit("Selected LOD", std::to_string(State->SelectedLOD));
+			Emit("Sample LOD", std::to_string(State->SelectedLOD));
 			Emit("Vertices", std::to_string(LOD.GetNumVertices()));
 			Emit("Indices", std::to_string(LOD.GetNumIndices()));
 			Emit("Triangles", std::to_string(LOD.GetNumIndices() / 3));
 			Emit("Sections", std::to_string(LOD.Sections.size()));
 		});
-		Add("Material Slots", 2, "Slot default material", [](DStaticMesh* Mesh, const FDetailTextSink& Emit) {
+		Add("Material Slots", 1, [](DStaticMesh* Mesh, const FDetailTextSink& Emit) {
 			if (Mesh->GetMaterialSlots().empty()) Emit("Slots", "None");
 			for (const auto& Slot : Mesh->GetMaterialSlots())
 				Emit(Slot.Name.ToString().c_str(), Slot.DefaultMaterial ? Slot.DefaultMaterial->GetObjectPath() : "None");
+		}, [WeakMesh, Previous = std::vector<std::tuple<FName, FName, std::string>>{}]() mutable {
+			auto* Mesh = WeakMesh.Get();
+			if (!Mesh) return true;
+			const auto Slots = Mesh->GetMaterialSlots();
+			bool Changed = Previous.size() != Slots.size();
+			Previous.resize(Slots.size());
+			for (size_t Index = 0; Index < Slots.size(); ++Index)
+			{
+				const auto& Slot = Slots[Index];
+				const auto* Material = Slot.DefaultMaterial.Get();
+				auto& [Name, Target, Package] = Previous[Index];
+				const auto* Outer = Material ? Material->GetPackage() : nullptr;
+				const auto Current = Material ? Material->GetFName() : NAME_None;
+				const std::string_view Path = Outer ? std::string_view(Outer->GetPackagePath()) : std::string_view{};
+				// Only top-level assets have paths determined solely by package and short name.
+				if (Material && (!Outer || Material->GetOuter() != Outer || Path.empty())) Changed = true;
+				if (Name == Slot.Name && Target == Current && Package == Path) continue;
+				Name = Slot.Name;
+				Target = Current;
+				Package = Path;
+				Changed = true;
+			}
+			return Changed;
 		});
-		Add("Collision", 3, "Mode policy geometry source retained triangles BVH nodes bytes cooker schema revision bounds",
-			[](DStaticMesh* Mesh, const FDetailTextSink& Emit) {
+		auto CollisionChanges = [WeakMesh] {
+			auto* Mesh = WeakMesh.Get();
+			auto* Body = Mesh ? Mesh->GetBodySetup() : nullptr;
+			return std::tuple{Body, Body ? Body->GetRevision() : 0, Body ? Body->GetCollisionBuildRevision() : 0,
+				Mesh ? Mesh->GetCollisionSourceRevision() : 0, Mesh ? Mesh->GetRenderData() : nullptr};
+		};
+		Add("Collision", 2, [](DStaticMesh* Mesh, const FDetailTextSink& Emit) {
+			const auto* Body = Mesh->GetBodySetup();
+			const auto Mode = Body ? Body->GetCollisionSourceMode() : EBodySetupCollisionSourceMode::None;
+			Emit("Mode", CollisionModeLabel(Mode));
+			if (Mode != EBodySetupCollisionSourceMode::None) Emit("Policy", CollisionPolicyLabel(Body->GetCollisionQueryPolicy()));
+		}, DetailTextChanges(CollisionChanges));
+		Add("Collision Diagnostics", 4, [](DStaticMesh* Mesh, const FDetailTextSink& Emit) {
 			const auto Collision = InspectStaticMeshCollision(*Mesh);
-			Emit("Mode", CollisionModeLabel(Collision.Mode));
-			Emit("Policy", CollisionPolicyLabel(Collision.Policy));
+			if (Collision.Mode == EBodySetupCollisionSourceMode::None) return Emit("Geometry", "None");
 			Emit("Resident derived geometry", Collision.bHasGeometry ? "Ready" : "Unavailable");
 			Emit("Source triangles", std::to_string(Collision.SourceTriangles));
 			Emit("Retained triangles", std::to_string(Collision.RetainedTriangles));
@@ -167,9 +211,27 @@ namespace Durin::StaticMeshEditor
 				Emit("Bounds center", FormatVector(Collision.Bounds->GetCenter()));
 				Emit("Bounds extent", FormatVector(Collision.Bounds->GetExtent()));
 			}
-		});
-		Add("Payload Storage", 4, "Metadata field placement bytes source identity workflow CPU residency cooked loading DDC authored build operation history",
-			[](DStaticMesh* Mesh, const FDetailTextSink& Emit) { DescribePayloads(InspectStaticMeshPayloads(*Mesh), Emit); });
-		Builder.EditCategory("Payload Storage").SetInitiallyCollapsed(true);
+		}, DetailTextChanges(CollisionChanges));
+		Add("Payload Storage", 5, [](DStaticMesh* Mesh, const FDetailTextSink& Emit) {
+			const auto Status = Mesh->GetRenderResourceStatus();
+			Emit("Render resources", ReadinessLabel(Status.Readiness));
+			Emit("Revision", std::to_string(Status.Revision));
+			DescribePayloads(InspectStaticMeshPayloads(*Mesh), Emit);
+		}, DetailTextChanges([WeakMesh] {
+			auto* Mesh = WeakMesh.Get();
+			auto Capture = [](DStaticMesh& Asset) {
+				const auto& Source = Asset.GetSource();
+				const auto& Bulk = Source.GetGeometryBulk();
+				const auto GPU = Asset.GetRenderResourceStatus();
+				const auto Build = Asset.GetCompilationDiagnostic();
+				const auto& Error = Asset.GetRenderDataLoadError();
+				return std::tuple{Source.GetIdentity(), Source.IsGeometryResident(), Bulk.IsMemoryResident(), Bulk.GetPayloadSize(),
+					Asset.GetCookedRenderData().GetContentRevision(), Asset.GetCookedRenderData().GetState(),
+					Asset.GetCookedCollisionData().GetContentRevision(), Asset.GetCookedCollisionData().GetState(),
+					Asset.GetRenderData(), Asset.HasPendingRenderDataLoad(), Error.Code, Error.Diagnostic, GPU.Revision,
+					GPU.Readiness, Build.RequestId, Build.Phase, Build.Status, Build.Error};
+			};
+			return Mesh ? std::optional{Capture(*Mesh)} : std::nullopt;
+		}));
 	}
 }

@@ -129,7 +129,7 @@ namespace Durin::ContentBrowser
 				return !Context.VirtualDirectory.empty();
 			},
 			.Invoke = [Dialog](const auto& Invocation) { Dialog->Open(Invocation); },
-			.DrawHostPresentation = [Dialog](const FExtensionHost& Host, bool bAllowAssetMutation) {
+			.PresentHost = [Dialog](const FExtensionHost& Host, bool bAllowAssetMutation) {
 				if (Dialog->IsForHost(Host.Lifetime)) Dialog->Draw(bAllowAssetMutation);
 			},
 			.StopHostPresentation = [Dialog](const std::weak_ptr<void>& Lifetime) { Dialog->StopForHost(Lifetime); },

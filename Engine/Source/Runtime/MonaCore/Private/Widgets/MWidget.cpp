@@ -170,6 +170,10 @@ namespace Durin
 	}
 
 	auto MWidget::HasFocusWithin() const -> bool { return Root && Root->Focus.Contains(this); }
+	auto MWidget::GetFocusedDescendant() const -> std::shared_ptr<MWidget>
+	{
+		return HasFocusWithin() ? Root->GetFocus() : nullptr;
+	}
 	auto MWidget::HasCapture() const -> bool { return Root && Root->GetCapture().get() == this; }
 
 	auto MWidget::SetCollapsed(bool Value) -> bool

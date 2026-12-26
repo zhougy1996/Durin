@@ -19,6 +19,8 @@
 #include "Misc/StringHelper.h"
 #include "Editor/EditorWindowPresentation.h"
 #include "Widgets/MWindow.h"
+#include "Application/MonaApplication.h"
+#include "Misc/Clipboard.h"
 #include "Window/GenericWindow.h"
 #include "AssetForge/Builtins/StaticMeshImport.h"
 #include "AssetForge/Builtins/StaticMeshFactory.h"
@@ -28,6 +30,18 @@ namespace Durin::StaticMeshEditor
 {
 	namespace
 	{
+		class MImportForm final : public MVerticalBox
+		{
+		public:
+			std::function<void()> Cancel;
+			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			{
+				if (!Event.IsCancel()) return {};
+				Cancel();
+				return {true};
+			}
+		};
+
 		auto IsSupportedModelExtension(std::string_view Extension) -> bool
 		{
 			const std::string Folded = StringUtils::FoldAscii(Extension);
@@ -67,27 +81,33 @@ namespace Durin::StaticMeshEditor
 
 	auto FStaticMeshImportDialog::Open(std::string_view DestinationDirectory) -> void
 	{
+		Project = FPaths::ProjectFile();
 		Destination.Reset(DestinationDirectory);
 	}
 
 	auto FStaticMeshImportDialog::CreateContent() -> std::shared_ptr<MWidget>
 	{
 		const auto Weak = weak_from_this();
-		auto Root = std::make_shared<MVerticalBox>();
+		auto Root = std::make_shared<MImportForm>();
+		Root->Cancel = [Weak] {
+			if (auto Self = Weak.lock(); Self && !Self->Operation) Self->bCloseRequested = true;
+		};
+		Scroll = std::make_shared<MScrollBox>(6);
+		Root->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 12, 16, 6}});
 		auto Fields = std::make_shared<MVerticalBox>();
 		Form = Fields;
-		Root->AddChild(Fields, {}, {.Padding = {16, 12, 16, 6}});
-		Fields->AddChild(std::make_shared<MLabel>("Source model    /    Geometry only"));
+		Scroll->AddChild(Fields);
+		Fields->AddChild(std::make_shared<MLabel>("Source model    /    Geometry only", &FMonaStyles::Heading));
 		Fields->AddChild(std::make_shared<MLabel>("Use Scene Source to import a scene with materials and textures."));
 		auto SourceRow = std::make_shared<MHorizontalBox>();
 		SourceRow->AddChild(Source = std::make_shared<MEllipsisLabel>(""), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-		SourceRow->AddChild(MButton::Create("Browse...", [Weak] {
+		SourceRow->AddChild(BrowseButton = MButton::Create("Browse...", [Weak] {
 			if (auto Self = Weak.lock()) Self->Request = ERequest::BrowseSource;
 		}));
 		Fields->AddChild(SourceRow, {}, {.Padding = {0, 6, 0, 12}});
 
 		using Model = FMeshCoordinateImportModel;
-		Fields->AddChild(std::make_shared<MLabel>("Coordinate system"));
+		Fields->AddChild(std::make_shared<MLabel>("Coordinate system", &FMonaStyles::Heading));
 		Preset = MComboBox::Create("Preset", {std::begin(Model::PresetNames), std::end(Model::PresetNames)},
 			[Weak](size_t Index) {
 				if (auto Self = Weak.lock()) Self->Coordinates.SetPreset(static_cast<Model::EPreset>(Index));
@@ -118,48 +138,61 @@ namespace Durin::StaticMeshEditor
 			if (auto Self = Weak.lock()) Self->Request = ERequest::BrowseDestination;
 		}));
 		Fields->AddChild(DestinationRow);
-		Root->AddChild(Status = std::make_shared<MEllipsisLabel>(""), {}, {.Padding = {16, 6, 16, 12}});
+		Scroll->AddChild(Status = std::make_shared<MWrappedLabel>(""));
 		auto Actions = std::make_shared<MHorizontalBox>();
 		Actions->AddChild(Submit = MButton::Create("Import Static Mesh", [Weak] {
 			if (auto Self = Weak.lock()) Self->Request = ERequest::Import;
 		}));
-		Actions->AddChild(Cancel = MButton::Create("Cancel", [Weak] {
-			if (auto Self = Weak.lock()) Self->bCloseRequested = !Self->Operation;
+		Actions->AddChild(Cancel = MButton::Create("Cancel", Root->Cancel), {}, {.Padding = {8, 0, 0, 0}});
+		Actions->AddChild(MButton::Create("Copy message", [Text = Status] {
+			Clipboard::Copy(Text->GetText());
 		}), {}, {.Padding = {8, 0, 0, 0}});
 		Root->AddChild(Actions, {}, {.Padding = {16, 0, 16, 12}});
 		return Root;
 	}
 
-	auto FStaticMeshImportDialog::Tick(bool bAllowAssetMutation) -> bool
+	auto FStaticMeshImportDialog::Tick(bool bAllowAssetMutation, const std::function<bool()>& CanMutate) -> bool
 	{
-		if (bCloseRequested) return false;
+		if (bCloseRequested || Project != FPaths::ProjectFile()) return false;
 		if (!Window)
 		{
 			auto Panel = std::make_shared<MWindow>();
 			Panel->SetTitle("Import Static Mesh");
-			Panel->ReshapeWindow({180, 150}, {680, 390});
 			Panel->SetCloseRequestHandler([Weak = weak_from_this()] {
 				if (auto Self = Weak.lock()) Self->bCloseRequested = !Self->Operation;
 			});
-			if (!MountEditorWindow(Panel, CreateContent()))
+			if (!MountEditorWindow(Panel, CreateContent(), {680, 390}, {560, 340}))
 			{
 				SetError("Could not open the static mesh import window.");
 				return false;
 			}
+			auto& App = Mona::FMonaApplication::Get();
+			Panel->SetParentWindow(App.GetActiveTopLevelWindow());
+			App.SetSurfaceDefaultFocus(Panel, BrowseButton);
 			Window = Panel;
 			Panel->ShowWindow();
 		}
-		return RefreshForm(bAllowAssetMutation);
+		return RefreshForm(bAllowAssetMutation, CanMutate);
 	}
 
-	auto FStaticMeshImportDialog::RefreshForm(bool bAllowAssetMutation) -> bool
+	auto FStaticMeshImportDialog::RefreshForm(bool bAllowAssetMutation, const std::function<bool()>& CanMutate) -> bool
 	{
 		// Only the host tick may open a system picker or mutate assets.
 		const auto Action = std::exchange(Request, ERequest::None);
-		if (Action != ERequest::None) LastError.clear();
-		if (Operation && bAllowAssetMutation && FinishImport()) return false;
-		if (!Operation && Action == ERequest::BrowseSource) BrowseSource();
-		if (!Operation && Action == ERequest::BrowseDestination) BrowseDestination();
+		if (Action != ERequest::None && !Operation && !bImported) LastError.clear();
+		if (Operation && bAllowAssetMutation && FinishImport(CanMutate)) return false;
+		if (!Operation && !bImported && Action == ERequest::BrowseSource)
+		{
+			BrowseSource();
+			BrowseButton->RequestFocus();
+		}
+		if (!Operation && !bImported && Action == ERequest::BrowseDestination)
+		{
+			BrowseDestination();
+			Path->RequestFocus();
+		}
+		if (bCloseRequested || Project != FPaths::ProjectFile()) return false;
+		if (CanMutate) bAllowAssetMutation = bAllowAssetMutation && CanMutate();
 		Source->SetText(SourcePath.empty() ? "Choose a model file..." : SourcePath);
 		Preset->SetSelection(size_t(Coordinates.GetPreset()));
 		Axes->SetCollapsed(Coordinates.GetPreset() != FMeshCoordinateImportModel::EPreset::Custom);
@@ -185,14 +218,17 @@ namespace Durin::StaticMeshEditor
 			Warning = "The destination path is too long.";
 		else if (!Validation) Warning = FormatAssetDestinationValidation(Validation);
 
-		if (Action == ERequest::Import && Warning.empty()
+		if (!bImported && Action == ERequest::Import && Warning.empty()
 			&& (!Path->IsEditingText() || Path->GetDraft() == Destination.GetPath()))
 			Import(Validation.AssetPath);
 		if (Operation && bAllowAssetMutation) Warning = "Building mesh...";
-		Form->SetEnabled(!Operation);
-		Submit->SetEnabled(Warning.empty());
+		Form->SetEnabled(!Operation && !bImported);
+		Submit->SetEnabled(!bImported && Warning.empty());
+		Cancel->SetText(bImported ? "Close" : "Cancel");
 		Cancel->SetEnabled(!Operation);
-		if (!LastError.empty() && bAllowAssetMutation) Status->SetText(LastError);
+		const bool Failed = !LastError.empty() && (bAllowAssetMutation || bImported);
+		Status->SetStyleRole(Failed || !Warning.empty() ? &FMonaStyles::Alert : &FMonaStyles::Status);
+		if (Failed) Status->SetText("Error: " + LastError);
 		else Status->SetText(Warning.empty() ? "Asset: " + Validation.AssetPath.ToString() : Warning);
 		return true;
 	}
@@ -251,7 +287,7 @@ namespace Durin::StaticMeshEditor
 			: "StaticMesh.dasset";
 		Destination.Browse("Choose a Static Mesh Asset Path", DefaultFileName,
 			"The selected asset path is too long for the import form.",
-			"Static mesh assets must be saved inside a package-enabled mount.", Callbacks,
+			"Static mesh assets must be saved inside a package-enabled mount.", {.ReportError = [this](std::string Error) { SetError(std::move(Error)); }},
 			Window->GetNativeWindow()->GetOSNativeWindowHandle());
 	}
 
@@ -298,7 +334,7 @@ namespace Durin::StaticMeshEditor
 		Operation->Owner = FObjectKey(Result);
 	}
 
-	auto FStaticMeshImportDialog::FinishImport() -> bool
+	auto FStaticMeshImportDialog::FinishImport(const std::function<bool()>& CanMutate) -> bool
 	{
 		if (!Operation) return false;
 		auto* Mesh = Cast<DStaticMesh>(Operation->Owner.ResolveObjectPtr());
@@ -306,15 +342,18 @@ namespace Durin::StaticMeshEditor
 		if (Mesh->IsCompiling()) return false;
 		Mesh->FinishCompilation();
 		if (auto* Body = Mesh->GetBodySetup()) Body->FinishPhysicsMeshes(); // Saving waits for collision retirement.
+		if (Project != FPaths::ProjectFile()) return true;
+		if (CanMutate && !CanMutate()) return false;
 		const auto AssetPath = Operation->Package;
 		const auto Result = DEditorLoadingAndSavingUtils::SavePackage(Mesh->GetPackage());
 		Operation.reset();
 		if (!Result)
 		{
+			bImported = true;
 			SetError((Result.State != EPackageWriteState::NotCommitted
 				? "Mesh imported. "
 				: "Mesh imported, but saving failed. Use File > Save All Packages. ") + Result.Error->ToString());
-			return true;
+			return false;
 		}
 		Callbacks.NotifyAssetCreated(AssetPath.ToString());
 		DPackageTools::UnloadPackages(std::array{FindResidentPackage(AssetPath)});
@@ -323,6 +362,7 @@ namespace Durin::StaticMeshEditor
 
 	auto FStaticMeshImportDialog::SetError(std::string Message) -> void
 	{
+		if (Scroll) Scroll->RevealRow(1);
 		LastError = Message;
 		Callbacks.Report(std::move(Message));
 	}

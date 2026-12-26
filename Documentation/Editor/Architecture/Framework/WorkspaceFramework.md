@@ -82,7 +82,7 @@ The Level toolkit mounts [MLevelViewportPane](../../../../Engine/Source/Editor/L
 
 The Level toolkit implements [IRetainedWorkspace](../../../../Engine/Source/Editor/DurinEd/Public/Framework/RetainedWorkspace.h). Each panel creates its content once per session and reuses it across tab changes. With no shell, the same factories supply companion windows. In the shell, **Window** and the pilot menu entries request docked content. Focus goes to the Outliner tree or Details search when available. Hiding a panel detaches its body. Closing the session releases the history and property subscriptions.
 
-Before immediate drawing, MainFrame applies queued edits and reserves any new native surfaces hidden. It transfers panel bodies before showing new windows and retiring obsolete ones. After immediate input and before Mona surface preparation, it refreshes mounted panels and updates command availability. The host performs this step even when the immediate tools are hidden. A compact presentation temporarily combines stacks when the available Level area cannot fit the panel controls. Expanding restores the stored splits. Only explicit layout edits publish settings.
+On the editor tick, MainFrame applies queued edits and reserves any new native surfaces hidden. It transfers panel bodies before showing new windows and retiring obsolete ones. The same tick refreshes mounted panels, command availability and the retained browser before rendering. Immediate input following that tick can queue work for the next tick. A compact presentation temporarily combines stacks when the available Level area cannot fit the panel controls. Expanding restores the stored splits. Only explicit layout edits publish settings.
 
 ### Live Level workspace switch
 
@@ -99,7 +99,7 @@ which saves the rejected file as `HostBrowser.dock.rejected`. Set
 ImGui browser. MainFrame checks browser handoff readiness before switching
 workspaces and ticks the immediate controller when Tools is hidden.
 
-**Tools > Content Drawer** opens the [default browser](../Assets/ContentBrowser.md#panel-and-presenter-lifetime) on the primary surface. The ImGui browser opens in Editor Tools. If the required retained view cannot mount, startup falls back to Editor Tools and a live switch keeps the existing workspace. Console and Activity History stay in Editor Tools. MainFrame reveals Editor Tools for feature-owned browser dialogs and checks edit and transaction permissions while presenting them. The application owns drawer commands across both families. Reveal the host before consuming a pending request and allow reappearing tabs to acquire focus first. The drawer defers automatic focus-loss dismissal during its own drag. Explicit dismissal still detaches the source. A Content Browser drag carries asset identities across windows. The Level image validates the source and records the drop in image pixels. At refresh the panel checks the scene generation, editability and catalog entries before calling the same placement service used by ImGui. A pending placement is consumed once.
+**Tools > Content Drawer** opens the [default browser](../Assets/ContentBrowser.md#panel-and-presenter-lifetime) on the primary surface. The ImGui browser opens in Editor Tools. If the required retained view cannot mount, startup falls back to Editor Tools and a live switch keeps the existing workspace. Console and Activity History stay in Editor Tools. Only immediate browser dialogs require Editor Tools. Native dialogs follow the [browser host phases](../Assets/ContentBrowser.md#panel-and-presenter-lifetime). The application owns drawer commands across both families. Reveal the host before consuming a pending request and allow reappearing tabs to acquire focus first. The drawer defers automatic focus-loss dismissal during its own drag. Explicit dismissal still detaches the source. A Content Browser drag carries asset identities across windows. The Level image validates the source and records the drop in image pixels. At refresh the panel checks the scene generation, editability and catalog entries before calling the same placement service used by ImGui. A pending placement is consumed once.
 
 ## Settings Window
 
@@ -153,18 +153,22 @@ The standalone project browser and other platforms keep a single ImGui window.
 Both windows start with the configured dimensions and maximized state.
 The primary owns the persisted maximized state. It uses a system frame and
 presents the Level workspace. Editor Tools hosts the ImGui viewport, loading
-UI, legacy tools and close prompts. After a successful Level mount with
-Level active, MainFrame requests that the loading window hide through the
+UI, legacy tools and their close prompts. After a successful Level mount with
+Level or a native toolkit active, MainFrame requests that the loading window hide through the
 normal close checks. **Editor Tools** reveals it again. Mount failure keeps
 the immediate host available. A fresh installation needs no dock files.
 
-MainFrame installs one immediate draw callback on the tools window.
-`TickMainFrame` stays on the editor tick regardless of window count. A close
-request for a separate tools window is consumed at the next UI boundary.
-Running or paused PIE, an exit or pending toolkit close, an ImGui modal or a
-deactivation veto keeps it visible. Otherwise it hides without closing the
-toolkits. Closing the primary reveals the tools window for exit handling.
-Only approved application close retires the hierarchy through that path.
+`TickMainFrame` consumes queued workspace and visibility requests before
+rendering. A separate Tools window can hide unless PIE, exit, pending close,
+a modal, a drag or deactivation veto prevents it. The immediate presenter
+reports modal and drag state after drawing. Hiding detaches its draw callback.
+Explicit reveal and immediate destinations restore it before showing Tools.
+The native primary owns application exit confirmation while the retained shell
+is mounted. Legacy exit and plugin restart keep their immediate prompts.
+After approval, MainFrame requests engine exit even when independent asset
+windows remain open. Cancellation leaves the session intact. The engine loop
+lets the current callback return before PreExit closes toolkits and releases
+windows. Closing an individual asset window still uses its toolkit policy.
 The [presentation checks](../../../Runtime/Application/RuntimeLifecycle.md#startup-responsibilities)
 apply to automation and do not gate service initialization.
 
@@ -237,6 +241,10 @@ The Level Editor internal layout is viewport-first: Scene Viewport occupies the
 left side, while World Outliner and Details form the right column. It contains
 no Content Browser, Console, Activity History, status bar, or bottom drawer.
 Reset Active Editor Layout affects only that workspace's internal panels.
+
+The retained primary reserves the bottom row outside the host dock and its drawer overlay. [FStatusBar](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/StatusBar.cpp) uses the owning toolkit's command list and a weak reference to MainFrame's status state. Content Drawer stays visible. Below 500 logical units, More groups Console and Activity and the unread count remains on the strip. The Tools menu uses the same commands. Console and Activity still open in Editor Tools pending [M4 Stage 1](../../../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-move-console-and-activity-history).
+
+MainFrame samples the existing console count, visible slow task and notification manager once for the retained status model. A visible slow task takes priority, followed by the most recent active status task and then transient feedback. Parallel progress entries retain their identities even without history. Completion or dismissal exposes the remaining task. Action dispatch rechecks the source, operation and current ID, so changing tasks cannot retarget a cancel press. Status views do not tick producers or drain logs.
 
 MainFrame owns the singleton Content Browser and Console surfaces, Activity
 History, notification toasts, the global status bar, and the selected bottom

@@ -26,6 +26,9 @@
 #include "Workspace/TextureWorkspace.h"
 #include "Workspace/MTextureEditorViewport.h"
 #include "Widgets/MonaWidgetRoot.h"
+#include "PropertyEditor/DetailTextRows.h"
+#include "PropertyEditor/DetailCustomization.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Texture/VolumeTexture.h"
@@ -65,7 +68,29 @@ namespace Durin::TextureEditor
 			EXPECT_EQ(Workspace.Save->IsEnabled(), !Toolkit.IsReadOnly() && Cast<DTexture>(&Object)->IsAsyncCacheComplete());
 			EXPECT_EQ(bool(Workspace.Axis), bool(Cast<DVolumeTexture>(&Object)));
 			EXPECT_EQ(bool(Workspace.Source), bool(Cast<DTexture2D>(&Object)));
-			EXPECT_NE(Workspace.Status->GetText().find(Object.GetObjectPath()), std::string::npos);
+			EXPECT_TRUE(Workspace.Status->IsMounted());
+			EXPECT_GE(Workspace.Status->GetArrangedGeometry().Bounds.Min.y,
+				Toolkit.GetDetailsView()->AsWidget()->GetArrangedGeometry().Bounds.Max.y);
+			EXPECT_EQ(Workspace.Status->GetText().find(Object.GetObjectPath()), std::string::npos);
+			EXPECT_EQ(bool(Workspace.SourceMenu), bool(Cast<DTexture2D>(&Object)));
+			EXPECT_NE(Workspace.Cancel->IsCollapsed(), Workspace.Reload->IsCollapsed());
+			EXPECT_TRUE(Workspace.Caption->IsMounted());
+		}
+		static auto CancelSourceMenu(FAssetEditorToolkit& Base, FMonaWidgetRoot& Root) -> void
+		{
+			auto& Toolkit = static_cast<FTextureEditorToolkit&>(Base);
+			auto& Workspace = *Toolkit.WorkspaceView;
+			ASSERT_TRUE(Workspace.SourceMenu && Workspace.SourceMenu->IsEnabled());
+			ASSERT_TRUE(Root.SetFocus(Workspace.SourceMenu));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Down}));
+			Root.Update();
+			ASSERT_TRUE(Workspace.SourceMenu->IsOpen());
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+			Root.Update();
+			EXPECT_FALSE(Workspace.SourceMenu->IsOpen());
+			EXPECT_EQ(Root.GetFocus(), Workspace.SourceMenu);
+			EXPECT_FALSE(Root.GetCapture());
+			EXPECT_FALSE(Toolkit.IsAssetDirty(*Toolkit.GetActiveAsset()));
 		}
 		static auto ToggleSRGB(FAssetEditorToolkit& Base, FMonaWidgetRoot& Root) -> void
 		{
@@ -176,6 +201,50 @@ namespace
 		TStrongObjectPtr<DWorld> CollectionWorld;
 		std::unique_ptr<FWorldSubsystemRegistration> CollectionSubsystemRegistration;
 	};
+
+	TEST_F(FAssetEditorFamilyTests, DiagnosticSearchTracksChangesWithoutReadingCollapsedSections)
+	{
+		using namespace Durin;
+		struct FDiagnostics final : IDetailCustomization
+		{
+			int Reads = 0;
+			int Version = 0;
+			auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override
+			{
+				auto& Section = Builder.EditCategory("Storage");
+				Section.SetInitiallyCollapsed(true);
+				AddDetailTextRows(Section, {}, [this](const FDetailTextSink& Emit) {
+					++Reads;
+					Emit("State", Version ? "Ready" : "Pending");
+					Emit("Bytes", "123");
+				}, DetailTextChanges([this] { return Version; }));
+			}
+		} Diagnostics;
+		auto* Texture = Create<DTexture2D>("Diagnostic");
+		auto Layout = CreateDetailLayoutBuilder();
+		Layout->ApplyCustomization(Texture, Diagnostics);
+		const auto Rows = PropertyEditor::BuildVisibleDetailRows(*Layout);
+		ASSERT_EQ(Rows.size(), 1u);
+		auto Content = std::get<PropertyEditor::FRetainedCustomRow>(Rows.front()).Content.Create({.IsCurrent = [] { return true; }});
+		auto Body = std::make_shared<MVerticalBox>();
+		Body->SetCollapsed(true);
+		ASSERT_TRUE(Body->AddChild(Content.Widget));
+		ASSERT_TRUE(Content.Refresh());
+		EXPECT_EQ(Diagnostics.Reads, 0);
+		Body->SetCollapsed(false);
+		ASSERT_TRUE(Content.Refresh());
+		ASSERT_TRUE(Content.Refresh());
+		EXPECT_EQ(Diagnostics.Reads, 1);
+		Layout->SetSearchText("Pending");
+		EXPECT_EQ(Layout->GetVisibleRowCount(), 1u);
+		++Diagnostics.Version;
+		EXPECT_TRUE(Layout->RefreshSearchData());
+		EXPECT_EQ(Layout->GetVisibleRowCount(), 0u);
+		Layout->SetSearchText("Ready");
+		EXPECT_EQ(Layout->GetVisibleRowCount(), 1u);
+		EXPECT_FALSE(Layout->RefreshSearchData());
+		EXPECT_EQ(Diagnostics.Reads, 2);
+	}
 
 	TEST_F(FAssetEditorFamilyTests, ReflectedDefinitionsDiscoverAllFamiliesWithoutToolkitBatches)
 	{
@@ -473,13 +542,84 @@ namespace
 		ASSERT_TRUE(Toggle);
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
 		Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+		auto Stats = std::dynamic_pointer_cast<MCheckBox>(Root.GetFocus());
+		ASSERT_TRUE(Stats && Stats->GetName() == FName("MeshStats"));
+		EXPECT_TRUE(Stats->IsChecked());
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+		Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
 		Activate(Second);
+		EXPECT_TRUE(Stats->IsChecked());
 		EXPECT_FALSE(Toggle->IsChecked());
 		Activate(First);
+		EXPECT_FALSE(Stats->IsChecked());
 		EXPECT_TRUE(Toggle->IsChecked());
 		ASSERT_TRUE(Toolkit->RequestCloseAsset(*First));
 		Activate(Second);
 		EXPECT_FALSE(Toggle->IsChecked());
+	}
+
+	TEST_F(FAssetEditorFamilyTests, DocumentOverflowSelectsAndClosesByIdentityWithDuplicateNames)
+	{
+		std::vector<FAssetOpenTarget> Targets;
+		for (int I = 0; I < 8; ++I)
+		{
+			FPackagePath Package;
+			ASSERT_TRUE(FPackagePath::TryCreate(std::format("/EditorFamilies/Group{}/Same", I), Package));
+			auto* Texture = NewObject<DTexture2D>(CreatePackage(Package), "Same");
+			ASSERT_TRUE(Texture);
+			FSoftObjectPath Path;
+			ASSERT_TRUE(FSoftObjectPath::TryCreate(Texture->GetObjectPath(), Path));
+			Targets.push_back({Path, Texture->GetClass()->GetQualifiedName().ToString()});
+		}
+		ASSERT_TRUE(AssetEditorSubsystem->OpenAssets({.AssetEditors = AssetEditorSubsystem, .Assets = Targets,
+			.bCreateSingleEditor = true}));
+		auto Toolkit = std::dynamic_pointer_cast<FMonaAssetEditorToolkit>(AssetEditorSubsystem->GetActiveAssetToolkit());
+		ASSERT_TRUE(Toolkit);
+		const auto Objects = Toolkit->GetEditingObjects();
+		ASSERT_EQ(Objects.size(), Targets.size());
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({420, 420}, 1.5f));
+		ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
+		auto Refresh = [&] { Toolkit->RefreshWorkspace(); Root.Update(); };
+		Refresh();
+		Refresh();
+		auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+		for (int Step = 0; Step < 5; ++Step)
+		{
+			ASSERT_TRUE(Key(EKey::Tab));
+			if (Root.GetFocus()->GetName() == FName("Documents")) break;
+		}
+		ASSERT_EQ(Root.GetFocus()->GetName(), FName("Documents"));
+		ASSERT_TRUE(Key(EKey::Enter));
+		Root.Update();
+		for (size_t I = 1; I < Objects.size(); ++I) ASSERT_TRUE(Key(EKey::Down));
+		ASSERT_TRUE(Key(EKey::Enter));
+		Refresh();
+		ASSERT_EQ(Toolkit->GetActiveAsset(), Objects.back());
+		ASSERT_TRUE(Root.GetFocus());
+		ASSERT_EQ(Root.GetFocus()->GetName(), FName("ActiveDocument"));
+		Toolkit->GetDetailsView()->FocusSearch();
+		const auto Search = Root.GetFocus();
+		ASSERT_TRUE(Search && Toolkit->GetDetailsView()->AsWidget()->HasFocusWithin());
+		Root.SetSurface({1280, 820}, 1);
+		Root.Update();
+		Refresh();
+		EXPECT_EQ(Root.GetFocus(), Search);
+		Root.SetSurface({420, 420}, 1.5f);
+		Root.Update();
+		Refresh();
+		EXPECT_EQ(Root.GetFocus(), Search);
+		ASSERT_TRUE(Root.SetFocus(nullptr));
+		ASSERT_TRUE(Key(EKey::Tab));
+		ASSERT_TRUE(Root.GetFocus());
+		ASSERT_EQ(Root.GetFocus()->GetName(), FName("ActiveDocument"));
+		ASSERT_TRUE(Key(EKey::Tab));
+		ASSERT_EQ(Root.GetFocus()->GetName(), FName("CloseDocument"));
+		ASSERT_TRUE(Key(EKey::Enter));
+		Refresh();
+		EXPECT_FALSE(std::ranges::contains(Toolkit->GetEditingObjects(), Objects.back()));
+		EXPECT_EQ(Toolkit->GetEditingObjects().size(), Objects.size() - 1);
 	}
 
 	TEST_F(FAssetEditorFamilyTests, MonaTextureWorkspaceFollowsActiveAssetAndViewPolicy)
@@ -513,6 +653,7 @@ namespace
 			ASSERT_TRUE(Toolkit->ActivateAsset(*Asset));
 			Access::Check(*Toolkit, Root, *Asset);
 		}
+		Access::CancelSourceMenu(*Toolkit, Root);
 		const bool Original = Second->IsSRGB();
 		ASSERT_TRUE(Toolkit->ActivateAsset(*Second));
 		Access::Check(*Toolkit, Root, *Second);

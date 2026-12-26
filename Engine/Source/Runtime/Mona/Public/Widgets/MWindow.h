@@ -96,6 +96,8 @@ namespace Durin
 
 		MONA_API auto GetDesiredScreenPosition() const -> FVector2f;
 
+		auto SetMinimumClientSize(FVector2f Minimum) -> void { MinimumClientSize = Minimum; }
+		auto GetMinimumClientSize() const -> FVector2f { return MinimumClientSize; }
 		MONA_API auto GetDesiredSize() const -> FVector2f;
 
 		MONA_API auto MoveWindowTo(const FVector2f& NewScreenPosition) -> void;
@@ -153,6 +155,7 @@ namespace Durin
 		FVector2f InitialDesiredScreenPosition = {};
 
 		FVector2f InitialDesiredSize = {};
+		FVector2f MinimumClientSize{};
 
 		// Cached screen and viewport geometry is updated from platform callbacks.
 		FVector2f ScreenPosition = {};

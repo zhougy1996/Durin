@@ -127,7 +127,7 @@ namespace Durin
 							.Presentation = ENotificationPresentation::StatusBar, .bRecordInHistory = false});
 				}
 			},
-			.DrawHostPresentation = [this](const ContentBrowser::FExtensionHost& Host, bool bAllowMutation) {
+			.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool bAllowMutation) {
 				if (!Integration->Presentation.Matches(Host) && !Integration->Presentation.IsExpired()) return;
 				auto& Importer = *Integration->FileImport;
 				if (Integration->Presentation.IsExpired())

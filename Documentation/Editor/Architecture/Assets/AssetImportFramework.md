@@ -4,7 +4,7 @@ Summary: Define Factory-backed standalone import, immutable source capture, fami
 
 Modules: CoreDObject, AssetTools, AssetForgeBuiltins, DurinEd
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 Durin creates standalone authored assets through `IAssetTools` and reflected
 concrete `DFactory` classes. Texture2D, TextureCube, VolumeTexture, and StaticMesh
@@ -670,8 +670,13 @@ and reports counts and diagnostics through notifications. Teardown joins decodin
 cancels/drains active compilation, and discards the unfinished package before
 releasing feature code. Ordinary package lifetime rules apply after a failed save.
 
-Standalone StaticMesh dialogs are host presentations owned by their feature
-module. The Scene dialog
+StaticMeshEditor owns one non-modal native import window. The
+[browser tick phase](ContentBrowser.md#panel-and-presenter-lifetime) processes
+picker requests, cancellation and completion even with Editor Tools hidden.
+The scrollable form keeps the actions outside the scroll area. The window owns system pickers.
+Escape bubbles from nested controls to cancel an idle form. Closing a focused child returns focus through Mona's parent window policy. Compilation blocks dismissal and duplicate submissions. Copy message retains the full diagnostic. A failed save keeps the imported package, shows the error and allows Close. Recovery uses package saving to avoid importing again. Recheck the project and live mutation permission
+after picker return and before saving. Permission loss pauses publication while
+host retirement drains the operation without submitting a new save. The Scene dialog
 is owned by the Level Editor workspace and also draws through its registered host
 presenter, independently of the active workspace.
 Standalone dialogs

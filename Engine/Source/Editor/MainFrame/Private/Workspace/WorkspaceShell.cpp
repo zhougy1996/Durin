@@ -11,6 +11,9 @@
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MWindow.h"
+#include "Widgets/MWidgetDrawer.h"
+#include "Widgets/StatusBar.h"
+#include "Toolkits/ToolkitHost.h"
 
 namespace Durin::MainFrame
 {
@@ -69,13 +72,17 @@ namespace Durin::MainFrame
 		std::shared_ptr<MWidget> Root = HostSlot;
 		if (Browser)
 		{
-			auto Body = std::make_shared<MVerticalBox>();
+			BrowserBody = std::make_shared<MWidgetDrawer>([Weak] {
+				auto Self = Weak.lock();
+				if (!Self || !Self->DrawerView || Self->Browser->HasActiveDrag()) return false;
+				Self->PendingBrowser = EBrowserRequest::Dismiss;
+				return true;
+			});
 			DockButton = MButton::Create("Dock in Layout", [Weak] {
 				if (auto Self = Weak.lock()) Self->PendingBrowser = EBrowserRequest::ToggleDock;
 			});
-			Body->AddChild(DockButton);
-			if (!Body->AddChild(Browser->Content(), FMonaBoxSize::Fill())) return false;
-			BrowserBody = Body;
+			BrowserBody->AddChild(DockButton);
+			if (!BrowserBody->AddChild(Browser->Content(), FMonaBoxSize::Fill())) return false;
 			DrawerSlot = std::make_shared<MSizeBox>();
 			DrawerSlot->SetCollapsed(true);
 			auto Overlay = std::make_shared<MOverlay>();
@@ -91,7 +98,13 @@ namespace Durin::MainFrame
 		if (!HostView || !HostView->Mount(*HostSlot)) return false;
 		auto Primary = Windows.Primary;
 		auto Previous = Windows.StartupContent;
-		if (!Primary->SetContent(Root)) return false;
+		auto Frame = std::make_shared<MVerticalBox>();
+		Frame->AddChild(Root, FMonaBoxSize::Fill());
+		auto ToolkitHost = Owner->GetToolkitHost();
+		if (!ToolkitHost) return false;
+		StatusBar = FStatusBar::Create(ToolkitHost->GetStatusBarState(), Owner->GetHistoryCommands().Actions);
+		Frame->AddChild(StatusBar->AsWidget());
+		if (!Primary->SetContent(Frame)) return false;
 		PreviousContent = std::move(Previous);
 		Primary->SetActivationHandler([Weak] {
 			auto Self = Weak.lock();
@@ -145,6 +158,8 @@ namespace Durin::MainFrame
 			[&] { return HostSettings->Commit(Env, Edit); })) return false;
 		HostView = std::move(Next);
 		DrawerView.reset();
+		PreviousWindow.reset();
+		BrowserBody->ClearReturnFocus();
 		DrawerSlot->SetCollapsed(true);
 		DockButton->SetCollapsed(true);
 		return true;
@@ -158,6 +173,7 @@ namespace Durin::MainFrame
 		auto Edit = std::exchange(HostEdit, {});
 		const auto Native = Windows.Primary->GetNativeWindow();
 		bool FocusSearch = false;
+		if (!DrawerView && !IsDocked()) BrowserBody->RememberFocus(*HostSlot);
 		if (Request == ToggleDock)
 		{
 			if (IsDocked()) Edit = Dock::FEdit{Dock::EAction::Hide, BrowserKey};
@@ -174,21 +190,23 @@ namespace Durin::MainFrame
 			else if (!IsDocked()) Focus(Preferred);
 			else FocusSearch = Edit->Action != Dock::EAction::Resize;
 		}
-		else if (DrawerView && (Request == ToggleDrawer || Request == Dismiss ||
-			(Request == None && !Browser->HasActiveDrag() && (!Native->IsFocused() || !DrawerSlot->HasFocusWithin()))))
+		else if (DrawerView && (Request == ToggleDrawer || Request == Dismiss || Request == SwitchTool ||
+			(Request == None && Browser->CanYield() && (!Native->IsFocused() ||
+				(!DrawerSlot->HasFocusWithin() && !StatusBar->IsChoosingDrawer())))))
 		{
 			const FDockProjection::FTransfer Close{DrawerSlot.get(), DrawerView.get(), nullptr};
 			if (FDockProjection::Transfer({&Close, 1}, {}))
 			{
 				DrawerView.reset();
 				DrawerSlot->SetCollapsed(true);
-				if (Request != None)
+				if (Request == ToggleDrawer || Request == Dismiss)
 				{
 					auto Previous = PreviousWindow.lock();
 					if (Previous && Previous != Native && Previous->IsVisible()) Previous->Focus();
-					else Focus(Preferred);
+					else if (!BrowserBody->RestoreFocus(*HostSlot)) Focus(Preferred);
 				}
 				PreviousWindow.reset();
+				BrowserBody->ClearReturnFocus();
 			}
 		}
 		else if (Request == ToggleDrawer || Request == Reveal)
@@ -495,6 +513,7 @@ namespace Durin::MainFrame
 		if (!Session) return;
 		Session->UpdatePanels();
 		for (auto& Area : Areas) Area.RefreshBars();
+		StatusBar->Refresh(Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize().x);
 		if (std::exchange(bFocusAfterRefresh, false)) Focus(Preferred);
 	}
 }

@@ -11,6 +11,14 @@ namespace Durin
 {
 	class FGenericApplication;
 
+	// Distances are half of the platform double-click rectangle in desktop units.
+	struct FDoubleClickSettings
+	{
+		double Interval = 0.5;
+		FVector2f HalfExtent{2.f, 2.f};
+	};
+	APPLICATIONCORE_API auto GetDoubleClickSettings() -> FDoubleClickSettings;
+
 	// Identifies the native non-client role of a point in the custom title bar.
 	enum class EWindowTitleBarHitTest : uint8
 	{

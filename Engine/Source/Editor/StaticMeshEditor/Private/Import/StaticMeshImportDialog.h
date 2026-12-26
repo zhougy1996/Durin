@@ -22,7 +22,7 @@ namespace Durin::StaticMeshEditor
 		auto operator=(const FStaticMeshImportDialog&) -> FStaticMeshImportDialog& = delete;
 
 		auto Open(std::string_view DestinationDirectory = {}) -> void;
-		auto Tick(bool bAllowAssetMutation) -> bool;
+		auto Tick(bool bAllowAssetMutation, const std::function<bool()>& CanMutate) -> bool;
 
 	private:
 		friend struct FStaticMeshImportDialogTestAccess;
@@ -30,13 +30,14 @@ namespace Durin::StaticMeshEditor
 		auto SelectSource(std::string Filename) -> void;
 		auto BrowseDestination() -> void;
 		auto CreateContent() -> std::shared_ptr<MWidget>;
-		auto RefreshForm(bool bAllowAssetMutation) -> bool;
+		auto RefreshForm(bool bAllowAssetMutation, const std::function<bool()>& CanMutate = {}) -> bool;
 		auto Import(const FPackagePath& AssetPath) -> void;
 		auto SetError(std::string Message) -> void;
-		auto FinishImport() -> bool;
+		auto FinishImport(const std::function<bool()>& CanMutate) -> bool;
 		struct FOperationState;
 		std::shared_ptr<FOperationState> Operation;
 
+		std::string Project;
 		FImportDialogCallbacks Callbacks;
 		FImportDialogDestinationModel Destination;
 		std::shared_ptr<MWindow> Window;
@@ -45,13 +46,16 @@ namespace Durin::StaticMeshEditor
 		std::shared_ptr<MComboBox> Preset;
 		std::array<std::shared_ptr<MComboBox>, 3> AxisPickers;
 		std::shared_ptr<MEllipsisLabel> Source;
-		std::shared_ptr<MEllipsisLabel> Status;
+		std::shared_ptr<MLabel> Status;
+		std::shared_ptr<MButton> BrowseButton;
+		std::shared_ptr<MScrollBox> Scroll;
 		std::shared_ptr<MEditableText> Path;
 		std::shared_ptr<MButton> Submit;
 		std::shared_ptr<MButton> Cancel;
 		std::string SourcePath;
 		std::string LastError;
 		bool bCloseRequested = false;
+		bool bImported = false;
 		enum class ERequest { None, BrowseSource, BrowseDestination, Import };
 		ERequest Request = ERequest::None;
 		FMeshCoordinateImportModel Coordinates;

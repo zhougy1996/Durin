@@ -27,7 +27,7 @@ namespace Durin
 					ImportDialog = std::make_unique<FGltfAssetImportDialog>(ContentBrowser::MakeImportDialogCallbacks(Invocation, {}));
 					ImportDialog->Open(Invocation.Context.VirtualDirectory);
 				},
-				.DrawHostPresentation = [this](const ContentBrowser::FExtensionHost& Host, bool bAllowed) {
+				.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool bAllowed) {
 					Presentation.Draw(Host, [&] { if (ImportDialog) ImportDialog->Draw(bAllowed); },
 						[&] { ImportDialog.reset(); });
 				},

@@ -86,6 +86,8 @@ namespace Durin
 		virtual auto GetLastOperationError() const -> std::string { return {}; }
 		auto IsReadOnly() const -> bool { return OpenMethod == EAssetOpenMethod::View || !CanEditAssets(); }
 		DURINED_API auto IsEditorOpen() const -> bool;
+		virtual auto GetNativeHandle() const -> void* { return nullptr; }
+		virtual auto UsesNativeWindow() const -> bool { return false; }
 		DURINED_API auto DrawToolkit(bool bActive) -> bool;
 		virtual auto GetLayoutVersion() const -> uint32 { return 1; }
 		virtual auto GetLayoutName() const -> std::string_view { return GetToolkitId().GetValue(); }
@@ -109,6 +111,7 @@ namespace Durin
 		DURINED_API auto NotifyEditingObjectsChanged() -> void;
 		virtual auto FocusEditorView() -> void {}
 		virtual auto PostInitAssetEditor() -> void {}
+		virtual auto OnTickToolkit(bool) -> void {}
 		virtual auto OnDrawToolkit(bool) -> bool { return false; }
 		virtual auto OnOpenAsset(DObject&) -> bool { return true; }
 		virtual auto OnActivateAsset(DObject&) -> void {}

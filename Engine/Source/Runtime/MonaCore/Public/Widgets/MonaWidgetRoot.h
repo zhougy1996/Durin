@@ -63,7 +63,13 @@ namespace Durin
 		// Eligible leaf first. The returned snapshot is independent of pointer capture.
 		MONACORE_API auto GetBubblePath(FVector2f Pixels) -> std::vector<FMonaArrangedWidget>;
 		// Pointer positions enter in physical pixels and reach widgets in logical units.
-		MONACORE_API auto Dispatch(FMonaInput Event) -> bool;
+		// The host supplies desktop units. Direct dispatch uses pixels and a monotonic clock.
+		auto SetDoubleClickSettings(double Interval, FVector2f HalfExtent) -> void
+		{
+			DoubleClickInterval = Interval;
+			DoubleClickHalfExtent = HalfExtent;
+		}
+		MONACORE_API auto Dispatch(FMonaInput Event, std::optional<double> TimeSeconds = {}) -> bool;
 		MONACORE_API auto Navigate(EMonaNavigation Direction, EMonaInputSource Source = EMonaInputSource::Direct) -> bool;
 		MONACORE_API auto PointerLeave() -> void;
 		MONACORE_API auto LoseCapture() -> void;
@@ -146,6 +152,18 @@ namespace Durin
 		std::shared_ptr<MWidget> Popup;
 		std::weak_ptr<MWidget> Anchor;
 		MWidget::FPlacement PlacePopup = nullptr;
+		// One primary pointer per root. Never retain a row across recycling.
+		struct FClick
+		{
+			std::weak_ptr<MWidget> Target;
+			FVector2d Position{};
+			double Time = 0;
+			bool Released = false;
+			bool Double = false;
+		};
+		FClick Click;
+		double DoubleClickInterval = .5;
+		FVector2f DoubleClickHalfExtent{2.f, 2.f};
 		FWeakWidgetPath Hover;
 		std::optional<FVector2f> PointerPixels;
 		bool bRefreshHover = false;

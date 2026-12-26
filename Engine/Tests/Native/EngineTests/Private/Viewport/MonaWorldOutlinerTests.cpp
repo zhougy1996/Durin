@@ -338,6 +338,51 @@ namespace Durin::LevelEditor
 			testing::Values(std::pair{64, true}, std::pair{1000, false}, std::pair{1000, true},
 				std::pair{10000, false}, std::pair{10000, true}));
 
+		TEST_F(FMonaWorldOutlinerTests, DoubleClickFocusesTheCurrentActorOnce)
+		{
+			auto* Actor = Context.GetLevel()->SpawnActor<AActor>("Alpha");
+			ASSERT_TRUE(Actor && Panel->Attach(Window));
+			Tick();
+			const auto Point = FindLabel("Alpha");
+			ASSERT_TRUE(Point);
+			auto ClickAt = [&](double Time) {
+				ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, *Point}, Time));
+				Root.Dispatch({EMonaInput::Up, *Point}, Time);
+				Tick();
+			};
+			ClickAt(1);
+			EXPECT_EQ(Context.GetPrimarySelectedActor(), Actor);
+			EXPECT_FALSE(Focused);
+			ClickAt(1.1);
+			EXPECT_EQ(Focused, Actor);
+			Focused = nullptr;
+			ClickAt(1.2);
+			EXPECT_FALSE(Focused);
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, FolderDoubleClickTogglesExpansionWithoutFocusingAnActor)
+		{
+			auto* Level = Context.GetLevel();
+			auto* Actor = Level->SpawnActor<AActor>("Alpha");
+			ASSERT_TRUE(Actor);
+			auto* Actors = Context.GetActorEditor();
+			const auto Folder = Actors->CreateActorFolder(*Level, {}, {&Actor, 1}, {false});
+			ASSERT_TRUE(Actors->RenameActorFolder(*Level, Folder, "Props", {false}));
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			const bool Visible = FindLabel("Alpha").has_value();
+			auto Point = FindLabel("Props");
+			ASSERT_TRUE(Point);
+			for (double Time : {1., 1.1})
+			{
+				ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, *Point}, Time));
+				Root.Dispatch({EMonaInput::Up, *Point}, Time);
+				Tick();
+			}
+			EXPECT_NE(FindLabel("Alpha").has_value(), Visible);
+			EXPECT_FALSE(Focused);
+		}
+
 		TEST_F(FMonaWorldOutlinerTests, LiveBindingsDriveMountedTreeAndImmediateBackend)
 		{
 			auto* First = Context.GetLevel()->SpawnActor<AActor>("Alpha");

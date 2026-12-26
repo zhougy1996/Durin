@@ -198,7 +198,7 @@ TEST(FSceneImportTests, GltfImportExtensionDoesNotRequireLevelEditorWorkspace)
 		&Durin::ContentBrowser::FExtensionDescriptor::Id);
 	ASSERT_NE(Extension, Extensions.end());
 	EXPECT_TRUE(Extension->Invoke);
-	EXPECT_TRUE(Extension->DrawHostPresentation);
+	EXPECT_TRUE(Extension->PresentHost);
 	EXPECT_EQ(Extension->Mutation, Durin::ContentBrowser::EContentMutation::MutatesContent);
 }
 

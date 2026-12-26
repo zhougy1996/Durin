@@ -73,7 +73,7 @@ namespace Durin::TextureEditor
 			}
 		}
 		Viewport->Present(Preview, PreviewState.Zoom, PreviewState.bShowCheckerboard);
-		Caption->SetText(Preview.IsValid() ? std::format("{} × {}    Ctrl + wheel to zoom    Middle-drag to pan",
+		Caption->SetText(Preview.IsValid() ? std::format("{} × {}",
 			Preview.GetWidth(), Preview.GetHeight()) : "No preview data is available.");
 	}
 }

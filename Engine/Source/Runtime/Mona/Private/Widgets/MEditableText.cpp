@@ -280,6 +280,7 @@ namespace Durin
 	auto MEditableText::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
 		if (bReadOnly) return {};
+		if (bBubbleUnchangedEscape && Event.IsCancel() && !HasCapture() && GetDraft() == GetText()) return {};
 		if (Event.Type == EMonaInput::Down || Event.Type == EMonaInput::FocusReceived
 			|| Event.Type == EMonaInput::Character || (Event.Type == EMonaInput::KeyDown && !Event.IsCancel())
 			|| (Event.Type == EMonaInput::Action && Event.IsSubmit()))

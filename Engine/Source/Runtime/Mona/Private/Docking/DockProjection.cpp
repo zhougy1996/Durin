@@ -1,5 +1,6 @@
 #include "Docking/DockProjection.h"
 
+#include "Docking/MTabButton.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MSplitter.h"
 
@@ -25,36 +26,15 @@ namespace Durin
 			}
 		};
 
-		class MDockTab final : public MPressable
+		class MDockTab final : public MTabButton
 		{
 		public:
-			explicit MDockTab(bool Foreground) : bForeground(Foreground) { OnStyleChanged(); }
+			using MTabButton::MTabButton;
 			FKey Key;
-			std::weak_ptr<MWidget> Stack;
-			const bool bForeground;
-			FDockProjection::FRequest Request;
 			FDrop Drop;
 			std::function<bool()> Current;
 
 		private:
-			FMonaBrush Active;
-			auto OnStyleChanged() -> void override
-			{
-				const auto& Style = FMonaStyleSet::Resolve(GetStyleSet()).Dock;
-				ApplyFrame(bForeground ? Style.Foreground : Style.Tab);
-				if (Active != Style.Active)
-				{
-					Active = Style.Active;
-					Invalidate(EMonaDirty::Paint);
-				}
-			}
-			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
-			{
-				MPressable::OnPaint(Out, Bounds, Clip);
-				if (auto Owner = Stack.lock(); bForeground && Owner && Owner->HasFocusWithin())
-					Active.PaintBottom(Out, Bounds, Clip);
-			}
-			auto Activate(EMonaInputSource) -> void override { Request({EAction::Focus, Key}); }
 			auto OnInput(const FMonaInput& Event) -> FMonaReply override
 			{
 				if (Event.Type == EMonaInput::DragDetected && Drop && Current())
@@ -68,32 +48,6 @@ namespace Durin
 				auto Reply = MPressable::OnInput(Event);
 				Reply.bDetectDrag = Drop && Event.Type == EMonaInput::Down && Reply.bHandled;
 				return Reply;
-			}
-		};
-
-		class MDockClose final : public MPressable
-		{
-		public:
-			explicit MDockClose(std::function<void()> InClose) : Close(std::move(InClose)) { OnStyleChanged(); }
-		private:
-			FMonaBrush Icon;
-			std::function<void()> Close;
-			auto Activate(EMonaInputSource) -> void override { Close(); }
-			auto OnStyleChanged() -> void override
-			{
-				const auto& Style = FMonaStyleSet::Resolve(GetStyleSet());
-				ApplyFrame(Style.Tool.Frame);
-				if (Icon == Style.Dock.Close) return;
-				const bool Resize = Icon.Size != Style.Dock.Close.Size;
-				Icon = Style.Dock.Close;
-				Invalidate(Resize ? EMonaDirty::MeasureLeaf : EMonaDirty::Paint);
-			}
-			auto ComputeDesiredSize() const -> FVector2f override { return Icon.Size + FVector2f(6); }
-			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
-			{
-				MPressable::OnPaint(Out, Bounds, Clip);
-				const auto Min = (Bounds.Min + Bounds.Max - Icon.Size) * .5f;
-				Icon.Paint(Out, {Min, Min + Icon.Size}, Clip, GetSurfaceScale());
 			}
 		};
 
@@ -235,10 +189,9 @@ namespace Durin
 		{
 			auto Panel = std::ranges::find(Profile.Panels, Key.Panel, &FPanel::Id);
 			if (Panel == Profile.Panels.end() || Key.Scope != Profile.Scope || !Panel->Accepts(Key)) return {};
-			auto Tab = std::make_shared<MDockTab>(Key == Node.Selected);
+			auto Tab = std::make_shared<MDockTab>(Key == Node.Selected, [Send, Key] { Send({EAction::Focus, Key}); });
 			Tab->Key = Key;
 			Tab->Stack = Stack;
-			Tab->Request = Send;
 			Tab->Drop = RequestDrop;
 			Tab->Current = [Weak = weak_from_this()] { auto View = Weak.lock(); return View && View->bLive; };
 			Tab->SetContent(std::make_shared<MLabel>(Key.Panel),
@@ -248,7 +201,7 @@ namespace Durin
 			Tabs->AddChild(Tab, {}, {.Padding = {2, 0, 0, 0}});
 			if (!Panel->bRequired)
 			{
-				auto Close = std::make_shared<MDockClose>([Send, Key] { Send({EAction::Hide, Key}); });
+				auto Close = std::make_shared<MTabCloseButton>([Send, Key] { Send({EAction::Hide, Key}); });
 				Close->SetName(FName(std::format("Close {}", Key.Panel)));
 				Tabs->AddChild(Close, {}, {.Padding = {0, 0, 4, 0}, .Vertical = EMonaAlign::Center});
 			}

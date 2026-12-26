@@ -85,7 +85,7 @@ namespace Durin::ContentBrowser
 				return {};
 			}
 			Descriptor.RegistrationSerial = State->NextExtensionSerial++;
-			if (Descriptor.DrawHostPresentation || Descriptor.StopHostPresentation) State->HostPresenters.reset();
+			if (Descriptor.PresentHost || Descriptor.StopHostPresentation) State->HostPresenters.reset();
 			State->Entries.emplace(Descriptor.Id, std::move(Descriptor));
 		}
 		return FScopedExtensionRegistration([WeakState = std::weak_ptr(State), Id] {
@@ -95,7 +95,7 @@ namespace Durin::ContentBrowser
 				const auto It = Registry->Entries.find(Id);
 				if (It != Registry->Entries.end())
 				{
-					if (It->second.DrawHostPresentation || It->second.StopHostPresentation) Registry->HostPresenters.reset();
+					if (It->second.PresentHost || It->second.StopHostPresentation) Registry->HostPresenters.reset();
 					Registry->Entries.erase(It);
 				}
 			}
@@ -128,7 +128,7 @@ namespace Durin::ContentBrowser
 		if (State->HostPresenters) return State->HostPresenters;
 		auto Snapshot = std::make_shared<std::vector<FExtensionDescriptor>>();
 		for (const auto& [Id, Descriptor] : State->Entries)
-			if (Descriptor.DrawHostPresentation || Descriptor.StopHostPresentation)
+			if (Descriptor.PresentHost || Descriptor.StopHostPresentation)
 				Snapshot->push_back(Descriptor);
 		std::ranges::sort(*Snapshot, [](const FExtensionDescriptor& Left,
 			const FExtensionDescriptor& Right) {
@@ -262,11 +262,11 @@ namespace Durin::ContentBrowser
 		return Rows;
 	}
 
-	auto DrawHostPresentation(
-		const FExtensionDescriptor& Descriptor,
+	auto DispatchHostPresentation(
+		const FExtensionDescriptor& Descriptor, EHostPhase Phase,
 		bool bAllowAssetMutation, const FExtensionHost& Host) -> bool
 	{
-		if (!Descriptor.DrawHostPresentation) return false;
+		if (Phase != Descriptor.HostPhase || !Descriptor.PresentHost || Host.IsExpired()) return false;
 		const auto State = GetRegistryState();
 		{
 			std::scoped_lock Lock(State->Mutex);
@@ -274,6 +274,6 @@ namespace Durin::ContentBrowser
 			if (It == State->Entries.end() || It->second.RegistrationSerial != Descriptor.RegistrationSerial)
 				return false;
 		}
-		return DispatchHostCallback(Host.AssetEditors, [&] { Descriptor.DrawHostPresentation(Host, bAllowAssetMutation); });
+		return DispatchHostCallback(Host.AssetEditors, [&] { Descriptor.PresentHost(Host, bAllowAssetMutation); });
 	}
 } // namespace Durin::ContentBrowser

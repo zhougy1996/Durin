@@ -24,6 +24,7 @@ namespace Durin
 		// Passive refresh only. Actions must always call IsCurrent.
 		std::function<bool()> IsRowCurrent;
 		std::function<void()> RequestRefresh;
+		std::string ChildFilter;
 	};
 
 	struct FDetailWidgetContent
@@ -74,12 +75,16 @@ namespace Durin
 		}
 		auto GetMultiObjectId() const -> std::string_view { return MultiId; }
 		static auto Combine(std::span<const FDetailWidgetRow* const> Rows) -> FDetailWidgetRow;
+		auto SetChildFilter(std::string_view Filter) -> void { ChildFilter = Filter; }
+		auto SetSearchValidator(std::function<bool()> Validator) -> void { SearchValidator = std::move(Validator); }
+		auto GetSearchValidator() const -> const std::function<bool()>& { return SearchValidator; }
 		auto CanEdit() const -> bool { return !Enabled || Enabled(); }
 		auto HasContent() const -> bool { return bool(Build); }
 		DURINED_API auto Create(const FDetailWidgetContext& Context) const -> FDetailWidgetContent;
 
 	private:
-		std::string Label;
+		std::string Label, ChildFilter;
+		std::function<bool()> SearchValidator;
 		FFactory Build, MultiBuild;
 		std::string MultiId;
 		std::vector<TWeakObjectPtr<DObject>> Objects;

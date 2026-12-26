@@ -1,6 +1,11 @@
 #include <gtest/gtest.h>
 
 #include "Framework/TabLayout.h"
+#include "Application/MonaApplication.h"
+#include "ApplicationCoreGlobals.h"
+#include "CoreGlobals.h"
+#include "MainFrameExit.h"
+#include "Window/GenericWindow.h"
 #include "AssetCompatibilityWindow.h"
 #include "Widgets/EditorNotificationOverlay.h"
 #include "Notifications/Notification.h"
@@ -17,6 +22,47 @@
 
 namespace Durin::MainFrame
 {
+	TEST(FMainFrameExitTests, PrimaryCloseCanBeCancelledThenApprovedWithIndependentWindows)
+	{
+		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		struct FRestore
+		{
+			std::shared_ptr<FGenericApplication> Previous = GApp;
+			bool bExit = GIsRequestingExit;
+			~FRestore()
+			{
+				Mona::FMonaApplication::Shutdown();
+				GApp = std::move(Previous);
+				GIsRequestingExit = bExit;
+			}
+		} Restore;
+		GIsRequestingExit = false;
+		Mona::FMonaApplication::Create();
+		auto& App = Mona::FMonaApplication::Get();
+		FMainFrameExit Exit;
+		auto Primary = std::make_shared<MWindow>();
+		auto Asset = std::make_shared<MWindow>();
+		Primary->SetNativeWindow(std::make_shared<FGenericWindow>());
+		Asset->SetNativeWindow(std::make_shared<FGenericWindow>());
+		ASSERT_TRUE(App.AddWindow(Primary, false));
+		ASSERT_TRUE(App.AddWindow(Asset, false));
+		Primary->SetCloseRequestHandler([&] { Exit.Request(); });
+		App.OnWindowCloseRequested(Primary->GetNativeWindow());
+		ASSERT_TRUE(Exit.IsPending());
+		Exit.Cancel();
+		Exit.Approve();
+		EXPECT_FALSE(IsEngineExitRequested());
+		EXPECT_FALSE(Exit.IsApproved());
+
+		App.OnWindowCloseRequested(Primary->GetNativeWindow());
+		EXPECT_FALSE(IsEngineExitRequested());
+		Exit.Approve();
+		EXPECT_TRUE(Exit.IsApproved());
+		EXPECT_TRUE(IsEngineExitRequested());
+		App.FlushPendingWindowDestroys();
+		EXPECT_EQ(App.GetWindows().size(), 2u);
+	}
+
 	struct FEditorSettingsWindowTestAccess
 	{
 		static auto SearchFor(FEditorSettingsWindow& Window, const char* Text) -> void

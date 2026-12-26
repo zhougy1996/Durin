@@ -137,6 +137,14 @@ namespace Durin
 		if (!CanCall()) return;
 		DispatchEditorCallback([&] {
 			ResumeReadyCloseRequests();
+			// Snapshot before callbacks. A window may close itself or open another toolkit.
+			for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(this))
+			{
+				if (!CanCall()) return;
+				if (!Toolkit->IsEditorOpen() || !Toolkit->UsesNativeWindow()) continue;
+				const auto KeepAlive = Toolkit->OwningAssetEditor;
+				Toolkit->OnTickToolkit(Toolkit == GetActiveAssetToolkit());
+			}
 			if (CanCall())
 			{
 				// Initialization and close callbacks have settled before reclaiming hosts.

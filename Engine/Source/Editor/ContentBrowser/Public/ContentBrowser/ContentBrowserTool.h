@@ -40,6 +40,8 @@ namespace Durin::ContentBrowser
 		virtual ~IRetainedBrowser() = default;
 		virtual auto Content() const -> std::shared_ptr<MWidget> = 0;
 		virtual auto HasActiveDrag() const -> bool = 0;
+		// A pending command or modal edit also keeps the host from auto-dismissing the drawer.
+		virtual auto CanYield() const -> bool = 0;
 		virtual auto Update(bool FocusSearch) -> void = 0;
 	};
 
@@ -52,7 +54,7 @@ namespace Durin::ContentBrowser
 		virtual auto CreateRetainedBrowser() -> std::shared_ptr<IRetainedBrowser> = 0;
 		virtual auto TickWhenHidden() -> void = 0;
 		virtual auto DrawContents(bool bAllowAssetMutation) -> void = 0;
-		virtual auto DrawHostPresenters(bool bAllowAssetMutation) -> void = 0;
+		virtual auto DispatchHostPresenters(EHostPhase Phase, bool bAllowAssetMutation) -> void = 0;
 	};
 
 	CONTENTBROWSER_API auto CreateContentBrowserTool(

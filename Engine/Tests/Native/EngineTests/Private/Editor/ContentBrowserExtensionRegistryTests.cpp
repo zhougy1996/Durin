@@ -201,7 +201,7 @@ namespace Durin::ContentBrowser
 				.Mutation = EContentMutation::ReadOnly,
 				.IsApplicable = [](const auto&) { return true; },
 				.Invoke = [](const auto&) {},
-				.DrawHostPresentation = bPresenter
+				.PresentHost = bPresenter
 					? std::function<void(const FExtensionHost&, bool)>{[&](const FExtensionHost&, bool) { ++Presentations; }}
 					: std::function<void(const FExtensionHost&, bool)>{}}, Error);
 		};
@@ -216,8 +216,9 @@ namespace Durin::ContentBrowser
 		ASSERT_NE(First, Snapshot->end());
 		ASSERT_NE(Last, Snapshot->end());
 		EXPECT_LT(First, Last);
-		EXPECT_TRUE(DrawHostPresentation(*First, false));
-		EXPECT_TRUE(DrawHostPresentation(*First, true));
+		EXPECT_FALSE(DispatchHostPresentation(*First, EHostPhase::Tick, true));
+		EXPECT_TRUE(DispatchHostPresentation(*First, EHostPhase::Draw, false));
+		EXPECT_TRUE(DispatchHostPresentation(*First, EHostPhase::Draw, true));
 		EXPECT_EQ(Presentations, 2);
 
 		// Unrelated commands do not invalidate the host presentation list.
@@ -231,15 +232,15 @@ namespace Durin::ContentBrowser
 		const auto Removed = CaptureHostPresenters();
 		EXPECT_NE(Removed, Snapshot);
 		EXPECT_EQ(std::ranges::find(*Removed, "test.cached.earlier", &FExtensionDescriptor::Id), Removed->end());
-		EXPECT_FALSE(DrawHostPresentation(*First, true));
+		EXPECT_FALSE(DispatchHostPresentation(*First, EHostPhase::Draw, true));
 		auto Replacement = Register("test.cached.earlier", 10);
 		ASSERT_TRUE(Replacement.IsValid()) << Error;
 		const auto Replaced = CaptureHostPresenters();
 		EXPECT_NE(Replaced, Removed);
-		EXPECT_FALSE(DrawHostPresentation(*First, true));
+		EXPECT_FALSE(DispatchHostPresentation(*First, EHostPhase::Draw, true));
 		const auto Current = std::ranges::find(*Replaced, "test.cached.earlier", &FExtensionDescriptor::Id);
 		ASSERT_NE(Current, Replaced->end());
-		EXPECT_TRUE(DrawHostPresentation(*Current, true));
+		EXPECT_TRUE(DispatchHostPresentation(*Current, EHostPhase::Draw, true));
 		EXPECT_EQ(Presentations, 3);
 	}
 
@@ -254,7 +255,7 @@ namespace Durin::ContentBrowser
 		const auto Entries = CaptureExtensions(EExtensionCategory::Create);
 		const auto Entry = std::ranges::find(Entries, "test.registered-creation", &FExtensionDescriptor::Id);
 		ASSERT_NE(Entry, Entries.end());
-		ASSERT_TRUE(Entry->DrawHostPresentation);
+		ASSERT_TRUE(Entry->PresentHost);
 		EXPECT_FALSE(InvokeExtension(*Entry, {
 			.Context = {.VirtualDirectory = "/Project"}, .bAllowAssetMutation = false}));
 		EXPECT_TRUE(InvokeExtension(*Entry, {.Context = {.VirtualDirectory = "/Project"}}));
@@ -518,7 +519,7 @@ namespace Durin::ContentBrowser
 				.Mutation = ::Durin::ContentBrowser::EContentMutation::MutatesContent,
 				.IsApplicable = [](const auto&) { return true; },
 				.Invoke = [&Invocations](const auto&) { ++Invocations; },
-				.DrawHostPresentation = Category == EExtensionCategory::Import
+				.PresentHost = Category == EExtensionCategory::Import
 					? std::function<void(const FExtensionHost&, bool)>{[
 						&Presentations,
 						&bLastPresentationAllowedMutation](const FExtensionHost&, bool bAllowAssetMutation) {
@@ -543,7 +544,7 @@ namespace Durin::ContentBrowser
 		const auto Presenter = std::ranges::find(
 			*Presenters, "test.mutation-policy.import", &FExtensionDescriptor::Id);
 		ASSERT_NE(Presenter, Presenters->end());
-		EXPECT_TRUE(DrawHostPresentation(*Presenter, false));
+		EXPECT_TRUE(DispatchHostPresentation(*Presenter, EHostPhase::Draw, false));
 		EXPECT_EQ(Presentations, 1);
 		EXPECT_FALSE(bLastPresentationAllowedMutation);
 

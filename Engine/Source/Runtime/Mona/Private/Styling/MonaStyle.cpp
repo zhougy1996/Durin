@@ -130,6 +130,9 @@ namespace Durin
 		Validate(&FMonaStyles::Heading, "Heading");
 		Validate(&FMonaStyles::Caption, "Caption");
 		Validate(&FMonaStyles::Shortcut, "Shortcut");
+		Validate(&FMonaStyles::Status, "Status");
+		Validate(&FMonaStyles::Alert, "Alert");
+		Validate(&FMonaStyles::OverlayText, "OverlayText");
 		Validate(&FMonaStyles::Border, "Border");
 		Validate(&FMonaStyles::Button, "Button");
 		Validate(&FMonaStyles::Primary, "Primary");

@@ -437,8 +437,13 @@ namespace Durin
 		Root.Dispatch({EMonaInput::Down, {60, 30}});
 		EXPECT_FALSE(Image->Sample().bLeftMousePressed);
 		Root.Dispatch({EMonaInput::Up, {60, 30}});
-		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {60, 120}}));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {60, 120}}, 1.));
+		EXPECT_FALSE(Image->Sample().bLeftMouseDoubleClicked);
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {60, 120}}, 1.));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {60, 120}}, 1.1));
 		auto Press = Image->Sample();
+		EXPECT_TRUE(Press.bLeftMouseDoubleClicked);
+		EXPECT_FALSE(Image->Sample().bLeftMouseDoubleClicked);
 		EXPECT_TRUE(Press.bLeftMousePressed && Press.bFocused && Press.bHovered);
 		EXPECT_EQ(Press.MousePosition, FVector2f(45, 60));
 		EXPECT_EQ(Press.ViewportSize, FVector2f(930, 480));

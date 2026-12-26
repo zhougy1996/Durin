@@ -54,7 +54,7 @@ TEST(FAssetDetailCustomizationTests, PreservesTextureControlsAndCollectionDeclar
 	const auto Search = Durin::CreateDetailLayoutBuilder("Alpha Mip Mode");
 	Search->ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails());
 	EXPECT_EQ(Search->GetVisibleRowCount(), 1u);
-	Search->SetSearchText("Platform Bytes");
+	Search->SetSearchText("CPU Status");
 	const auto Rows = Durin::PropertyEditor::BuildVisibleDetailRows(*Search);
 	ASSERT_EQ(Rows.size(), 1u);
 	const auto& Status = std::get<Durin::PropertyEditor::FRetainedCustomRow>(Rows.front());

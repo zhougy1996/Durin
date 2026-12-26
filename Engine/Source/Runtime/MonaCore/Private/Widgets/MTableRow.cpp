@@ -156,6 +156,9 @@ namespace Durin
 				if (auto Intent = List->OnSelectionIntent) Intent(MListView::ESelectionIntent::Release, Item, Event.Mods);
 				else if (Selection.IsSelected(Item)) List->SelectOnClick(Item, EKeyModFlags::None);
 			}
+			// Owners can accept local rows (for example folders) outside the selectable range.
+			if (Event.bDoubleClick && GetOwnerList() == List && (List->OnSelectionIntent || IsItemSelectable()))
+				List->NotifyDoubleClick(Item);
 			return {.bHandled = true, .bRelease = true};
 		}
 		return {};

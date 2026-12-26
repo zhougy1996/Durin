@@ -85,19 +85,6 @@ namespace Durin::ContentBrowser::Private
 		SaveViewSettings();
 	}
 
-	auto FContentBrowserPanel::DrawHostPresenters(
-		bool bInAllowAssetMutation) -> void
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("ContentBrowser.HostPresenters");
-		if (AdmissionState != EAdmissionState::Accepting)
-			return;
-		bAllowAssetMutation = bInAllowAssetMutation;
-		const auto Presenters = CaptureHostPresenters();
-		for (const auto& Extension : *Presenters)
-			(void)DrawHostPresentation(
-				Extension, bInAllowAssetMutation, {.Lifetime = ExtensionLifetime, .bHasLifetime = true, .AssetEditors = HostContext.AssetEditors});
-	}
-
 	auto FContentBrowserPanel::ImmediateView() -> FContentBrowserImGuiView&
 	{
 		if (!Immediate) Immediate = std::make_unique<FContentBrowserImGuiView>(*this);

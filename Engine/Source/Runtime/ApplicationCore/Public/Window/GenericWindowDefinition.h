@@ -27,5 +27,6 @@ namespace Durin
 		EWindowDecorationMode DecorationMode = EWindowDecorationMode::System;
 
 		std::string Title;
+		FVector2f MinimumClientSize{}; // Logical units. Zero leaves the platform default.
 	};
 }

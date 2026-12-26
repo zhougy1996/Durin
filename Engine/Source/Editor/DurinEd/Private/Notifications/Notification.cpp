@@ -27,6 +27,7 @@ namespace Durin
 			Discarded.swap(PendingCommands);
 		}
 		Notifications.clear();
+		StatusTasks.clear();
 		StatusNotification.reset();
 		History.clear();
 	}
@@ -95,7 +96,7 @@ namespace Durin
 			if (Desc.bRecordInHistory) History.emplace_back(Notification);
 			switch (Desc.Presentation)
 			{
-			case ENotificationPresentation::StatusBar: StatusNotification = std::move(Notification); break;
+			case ENotificationPresentation::StatusBar: StatusTasks.push_back(std::move(Notification)); break;
 			case ENotificationPresentation::HistoryOnly: break;
 			case ENotificationPresentation::Toast:
 			default: Notifications.emplace_back(std::move(Notification)); break;
@@ -135,6 +136,12 @@ namespace Durin
 				Notification.Cancel = {};
 				if (!Message.empty() || Type == ENotificationType::Error) Notification.Message = Message;
 			});
+			const auto Task = std::ranges::find(StatusTasks, Id, &FNotification::Id);
+			if (Task != StatusTasks.end())
+			{
+				StatusNotification = std::move(*Task);
+				StatusTasks.erase(Task);
+			}
 		});
 	}
 
@@ -142,6 +149,7 @@ namespace Durin
 	{
 		Enqueue([this, Id] {
 			std::erase_if(Notifications, [Id](const FNotification& Notification) { return Notification.Id == Id; });
+			std::erase_if(StatusTasks, [Id](const FNotification& Item) { return Item.Id == Id; });
 			if (StatusNotification && StatusNotification->Id == Id) StatusNotification.reset();
 		});
 	}
@@ -233,7 +241,9 @@ namespace Durin
 
 	auto FNotificationManager::FindStatus(FNotificationId Id) -> FNotification*
 	{
-		return StatusNotification && StatusNotification->Id == Id ? &*StatusNotification : nullptr;
+		if (StatusNotification && StatusNotification->Id == Id) return &*StatusNotification;
+		const auto Task = std::ranges::find(StatusTasks, Id, &FNotification::Id);
+		return Task == StatusTasks.end() ? nullptr : &*Task;
 	}
 
 	auto FNotificationManager::FindHistory(FNotificationId Id) -> FNotification*

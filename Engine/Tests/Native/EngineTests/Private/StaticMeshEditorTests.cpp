@@ -160,7 +160,7 @@ namespace Durin::StaticMeshEditor
 				.AssetCreated = [&](std::string Path) { Created = std::move(Path); }});
 			Form->Open("/MonaMeshImport/Models");
 			FMonaWidgetRoot Surface;
-			ASSERT_TRUE(Surface.SetSurface({680, 390}, 1));
+			ASSERT_TRUE(Surface.SetSurface({560, 340}, 1));
 			ASSERT_TRUE(Surface.SetContent(Form->CreateContent()));
 			ASSERT_TRUE(Form->RefreshForm(true));
 			Surface.Update();
@@ -174,7 +174,14 @@ namespace Durin::StaticMeshEditor
 			auto& Settings = Form->Coordinates.GetSettings();
 			Settings.ForwardAxis = Settings.RightAxis;
 			ASSERT_TRUE(Form->RefreshForm(true));
+			Surface.Update();
 			EXPECT_FALSE(Form->Axes->IsCollapsed());
+			EXPECT_TRUE(Form->Cancel->GetArrangedGeometry().IsArranged());
+			ASSERT_TRUE(Surface.SetFocus(Form->Cancel));
+			ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+			ASSERT_TRUE(Form->bCloseRequested);
+			EXPECT_FALSE(Form->Tick(true, {}));
+			Form->bCloseRequested = false;
 			EXPECT_FALSE(Form->Submit->IsEnabled());
 			Form->Coordinates.Reset();
 			Form->Request = Dialog::ERequest::Import;
@@ -186,12 +193,54 @@ namespace Durin::StaticMeshEditor
 			ASSERT_TRUE(Form->RefreshForm(true));
 			ASSERT_TRUE(Form->Operation);
 			EXPECT_FALSE(Form->Cancel->IsEnabled());
+			const auto Active = Form->Operation;
+			Form->Request = Dialog::ERequest::Import;
+			EXPECT_TRUE(Form->RefreshForm(false));
+			EXPECT_EQ(Active, Form->Operation);
 			FAssetCompilingManager::Get().FinishAllCompilation();
 			EXPECT_TRUE(Form->RefreshForm(false));
+			EXPECT_TRUE(Form->RefreshForm(true, [] { return false; }));
 			EXPECT_TRUE(Created.empty());
 			EXPECT_FALSE(Form->RefreshForm(true));
 			EXPECT_EQ(Created, "/MonaMeshImport/Models/AsymmetricAxes");
 			EXPECT_TRUE(std::filesystem::exists(Root / "Content/Models/AsymmetricAxes.dasset"));
+
+			Created.clear();
+			std::string Error;
+			auto BeginImport = [&](const std::string& Name) {
+				auto Pending = std::make_shared<Dialog>(FImportDialogCallbacks{
+					.ReportError = [&](std::string Text) { Error = std::move(Text); },
+					.AssetCreated = [&](std::string Path) { Created = std::move(Path); }});
+				Pending->Open("/MonaMeshImport/Models");
+				Surface.SetContent(Pending->CreateContent());
+				Pending->SelectSource(Form->SourcePath);
+				EXPECT_TRUE(Pending->Destination.SetPath("/MonaMeshImport/Models/" + Name));
+				Pending->Request = Dialog::ERequest::Import;
+				EXPECT_TRUE(Pending->RefreshForm(true));
+				return Pending;
+			};
+			{
+				auto Pending = BeginImport("Retired");
+				ASSERT_TRUE(Pending->Operation) << Pending->Status->GetText();
+			}
+			EXPECT_FALSE(std::filesystem::exists(Root / "Content/Models/Retired.dasset"));
+			EXPECT_TRUE(Created.empty());
+			EXPECT_TRUE(Error.empty()) << Error;
+			auto Failed = BeginImport("Blocked");
+			ASSERT_TRUE(Failed->Operation) << Failed->Status->GetText();
+			// Occupy the file destination after admission to force a real write failure.
+			ASSERT_TRUE(std::filesystem::create_directory(Root / "Content/Models/Blocked.dasset"));
+			FAssetCompilingManager::Get().FinishAllCompilation();
+			ASSERT_TRUE(Failed->RefreshForm(true));
+			EXPECT_FALSE(Failed->Operation);
+			EXPECT_FALSE(Error.empty());
+			EXPECT_EQ(Failed->Status->GetText(), "Error: " + Error);
+			EXPECT_FALSE(Failed->Submit->IsEnabled());
+			EXPECT_TRUE(Failed->Cancel->IsEnabled());
+			Failed->Request = Dialog::ERequest::Import;
+			EXPECT_TRUE(Failed->RefreshForm(true));
+			EXPECT_FALSE(Failed->Operation);
+			EXPECT_TRUE(Created.empty());
 		}
 	};
 }

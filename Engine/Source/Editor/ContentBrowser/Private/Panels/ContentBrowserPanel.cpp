@@ -27,6 +27,20 @@ namespace Durin::ContentBrowser::Private
 		uint64 CopySerial = 0;
 	}
 
+	auto FContentBrowserPanel::DispatchHostPresenters(
+		EHostPhase Phase, bool bInAllowAssetMutation) -> void
+	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("ContentBrowser.HostPresenters");
+		if (AdmissionState != EAdmissionState::Accepting)
+			return;
+		bAllowAssetMutation = bInAllowAssetMutation;
+		const auto Presenters = CaptureHostPresenters();
+		for (const auto& Extension : *Presenters)
+			(void)DispatchHostPresentation(
+				Extension, Phase, bInAllowAssetMutation, {.Lifetime = ExtensionLifetime, .bHasLifetime = true,
+					.AssetEditors = HostContext.AssetEditors, .CanMutateContent = HostContext.CanMutateContent});
+	}
+
 	auto FContentBrowserPanel::MakeExtensionAction(const FExtensionDescriptor& Extension, FExtensionContext Context)
 		-> std::function<void()>
 	{
@@ -39,7 +53,7 @@ namespace Durin::ContentBrowser::Private
 			if (Entry == Entries.end() || Entry->RegistrationSerial != Serial) return;
 			const bool Destination = Category == EExtensionCategory::Create || Category == EExtensionCategory::Import;
 			if (Destination && !CanWriteDirectory(Context.PhysicalDirectory, Context.VirtualDirectory)) return;
-			const bool Dialog = bool(Entry->DrawHostPresentation);
+			const bool NeedsTools = Entry->HostPhase == EHostPhase::Draw && Entry->PresentHost;
 			const bool Invoked = InvokeExtension(*Entry, {
 				.Context = Context,
 				.bAllowAssetMutation = CanMutateContent(),
@@ -51,7 +65,7 @@ namespace Durin::ContentBrowser::Private
 				.ReportError = [this, Lifetime](std::string Message) { if (!Lifetime.expired()) SetError(std::move(Message)); },
 				.Host = {.Lifetime = Lifetime, .bHasLifetime = true, .AssetEditors = HostContext.AssetEditors},
 			});
-			if (Invoked && Dialog && !Lifetime.expired() && HostContext.RevealTools) HostContext.RevealTools();
+			if (Invoked && NeedsTools && !Lifetime.expired() && HostContext.RevealTools) HostContext.RevealTools();
 		};
 	}
 

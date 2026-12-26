@@ -188,6 +188,12 @@ namespace Durin
 		FMonaBrush DropAbove = FMonaBrush::Solid(0xffedc36a, {0, 2});
 		FMonaBrush DropOnto = FMonaBrush::Solid(0x55edc36a);
 		FMonaBrush DropBelow = FMonaBrush::Solid(0xffedc36a, {0, 2});
+		auto Background(bool Selected, bool Focused, bool IsHovered, bool IsOdd = false) const -> const FMonaBrush&
+		{
+			if (Selected) return Focused ? Active : Inactive;
+			if (IsHovered) return Hovered;
+			return IsOdd ? Odd : Even;
+		}
 		auto Brushes() const -> std::array<const FMonaBrush*, 9>
 		{
 			return {&Even, &Odd, &Hovered, &Active, &Inactive, &Selector, &DropAbove, &DropOnto, &DropBelow};
@@ -218,7 +224,7 @@ namespace Durin
 	{
 		std::optional<uint32> WindowBackground;
 		FMonaLabelStyle Label;
-		FMonaLabelStyle Heading, Caption, Shortcut;
+		FMonaLabelStyle Heading, Caption, Shortcut, Status, Alert, OverlayText;
 		FMonaFrameStyle Border;
 		FMonaButtonStyle Button;
 		FMonaButtonStyle Primary;

@@ -49,22 +49,34 @@ namespace Durin::StaticMeshEditor
 	{
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<FStaticMeshEditor>(shared_from_this()));
 		auto Tools = std::make_shared<MHorizontalBox>();
-		Tools->AddChild(MButton::Create("Frame Selection", [Weak] {
+		auto Frame = MButton::Create("Frame", [Weak] {
 			if (auto Self = Weak.lock())
 				if (auto* State = Self->CurrentState(); State && State->Preview) State->Preview->ResetView();
-		}));
+		});
+		Frame->SetStyleRole(&FMonaStyles::Tool);
+		Tools->AddChild(Frame, {}, {.Padding = {2, 3, 0, 3}});
+		Tools->AddChild(std::make_shared<MSeparator>(), {}, {.Vertical = EMonaAlign::Center});
 		Wireframe = MCheckBox::Create("Wireframe", false, [Weak](bool Value) {
 			if (auto Self = Weak.lock())
 				if (auto* State = Self->CurrentState(); State && State->Preview) State->Preview->SetWireframe(Value);
 		});
 		Wireframe->SetName("MeshWireframe");
 		Tools->AddChild(Wireframe, {}, {.Padding = {10, 0, 10, 0}, .Vertical = EMonaAlign::Center});
-		Tools->AddChild(LODPicker = std::make_shared<MBorder>());
-		Tools->AddChild(Path = std::make_shared<MEllipsisLabel>(""), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-		auto Preview = std::make_shared<MVerticalBox>();
-		Preview->AddChild(Canvas = std::make_shared<MBorder>(), FMonaBoxSize::Fill());
-		Preview->AddChild(Message = std::make_shared<MLabel>(""));
-		return {Tools, Preview};
+		ShowStats = MCheckBox::Create("Stats", true, [Weak](bool Value) {
+			if (auto Self = Weak.lock())
+				if (auto* State = Self->CurrentState()) State->bShowStats = Value;
+		});
+		ShowStats->SetName("MeshStats");
+		Tools->AddChild(ShowStats, {}, {.Vertical = EMonaAlign::Center});
+		Tools->AddChild(LODPicker = std::make_shared<MBorder>(), FMonaBoxSize::Fill());
+		auto Help = MMenuAnchor::CreateMenu("?", 3, [](size_t Index) {
+			constexpr const char* Tips[]{"Left-drag to orbit", "Middle-drag to pan", "Wheel to zoom"};
+			return FMonaMenuEntry{Tips[Index], {}, false};
+		}, [](size_t) {});
+		Tools->AddChild(Help);
+		Canvas = std::make_shared<MBorder>();
+		Message = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);
+		return {nullptr, MakeViewportPanel(Tools, Canvas, Statistics), Message};
 	}
 
 	auto FStaticMeshEditor::SuspendPreview() -> void
@@ -86,21 +98,29 @@ namespace Durin::StaticMeshEditor
 		}
 		const auto Status = State->Preview->Update(Mesh);
 		Canvas->SetCollapsed(!Status.empty());
-		Message->SetText(Status.empty() ? "Left-drag to orbit    Middle-drag to pan    Wheel to zoom" : Status);
+		Message->SetStyleRole(Status.empty() ? &FMonaStyles::Status : &FMonaStyles::Alert);
+		Message->SetText(Status);
 		Wireframe->SetChecked(State->Preview->IsWireframe());
-		Path->SetText("  " + Mesh.GetObjectPath());
+		ShowStats->SetChecked(State->bShowStats);
 
 		const auto* Data = Mesh.GetRenderData();
 		const auto Count = Data ? uint32(Data->LODResources.size()) : 0u;
 		State->SelectedLOD = Count ? std::min(State->SelectedLOD, Count - 1) : 0;
+		LODPicker->SetCollapsed(!Count || !State->bShowStats);
+		Statistics->SetCollapsed(!Count || !State->bShowStats || !Status.empty());
+		if (!Statistics->IsCollapsed())
+		{
+			const auto& Sample = Data->LODResources[State->SelectedLOD];
+			Statistics->SetText(std::format("LOD {} statistics only · Render LOD unchanged\n{} triangles    {} vertices",
+				State->SelectedLOD, Sample.GetNumIndices() / 3, Sample.GetNumVertices()));
+		}
 		if (LODCount != Count)
 		{
 			LODCount = Count;
-			LODPicker->SetCollapsed(!Count);
 			std::vector<std::string> Options;
 			for (uint32 Index = 0; Index < Count; ++Index) Options.push_back(std::format("LOD {}", Index));
 			if (!Count) { LODPicker->SetContent(nullptr); LOD.reset(); return; }
-			LOD = MComboBox::Create("Statistics", std::move(Options), [Weak = weak_from_this()](size_t Index) {
+			LOD = MComboBox::Create("Sample", std::move(Options), [Weak = weak_from_this()](size_t Index) {
 				if (auto Editor = Weak.lock())
 					if (auto* Current = static_cast<FStaticMeshEditor&>(*Editor).CurrentState()) Current->SelectedLOD = uint32(Index);
 			});
@@ -115,6 +135,7 @@ namespace Durin::StaticMeshEditor
 		for (auto& [ResourceId, State] : MeshPreviews)
 		{
 			State.SelectedLOD = 0;
+			State.bShowStats = true;
 			if (State.Preview) State.Preview->ResetView();
 		}
 	}

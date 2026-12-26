@@ -22,12 +22,12 @@ namespace Durin::ContentBrowser::Private
 		public:
 			size_t First = 0;
 			std::vector<std::shared_ptr<MBrowserCard>> Cards;
-			auto Build(size_t Count) -> void
+			auto Build(size_t Count, std::weak_ptr<MWidget> Grid) -> void
 			{
 				auto Line = std::make_shared<MHorizontalBox>();
 				for (size_t I = 0; I < Count; ++I)
 				{
-					auto Card = std::make_shared<MBrowserCard>();
+					auto Card = std::make_shared<MBrowserCard>(Grid);
 					Line->AddChild(Card, FMonaBoxSize::Fill(), {.Padding = {3, 3, 3, 3}});
 					Cards.push_back(std::move(Card));
 				}
@@ -74,9 +74,9 @@ namespace Durin::ContentBrowser::Private
 	auto MBrowserCard::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		if (!bBound) return;
-		const auto& Background = bSelected ? Style.Active : IsHovered() ? Style.Hovered : Style.Even;
-		Background.Paint(Out, Bounds, Clip);
-		if (bActive) Style.Selector.PaintLeft(Out, Bounds, Clip);
+		const auto Owner = bSelected || bActive ? Grid.lock() : nullptr;
+		Style.Background(bSelected, Owner && Owner->HasFocusWithin(), IsHovered() && IsEffectivelyEnabled()).Paint(Out, Bounds, Clip);
+		if (bActive && Owner && Owner->HasFocus()) Style.Selector.PaintLeft(Out, Bounds, Clip);
 		const auto Space = Bounds.Max - Bounds.Min;
 		const float Side = std::min(Space.x - 10, Space.y - 32);
 		if (Side <= 0) return;
@@ -133,7 +133,7 @@ namespace Durin::ContentBrowser::Private
 		if (!Line || Line->Cards.size() != Columns)
 		{
 			Line = std::make_shared<MCardRow>();
-			Line->Build(Columns);
+			Line->Build(Columns, weak_from_this());
 		}
 		Line->First = (Row.Value - 1) * Columns;
 		for (size_t I = 0; I < Columns; ++I)
@@ -214,9 +214,12 @@ namespace Durin::ContentBrowser::Private
 		}
 		if (Event.Type == EMonaInput::Up && HasCapture())
 		{
-			if (Deferred && Pressed.Value && Hit(Event.Position) == Pressed)
-				Select(ESelectionIntent::Release, Pressed, EKeyModFlags::None);
-			Pressed = {};
+			const auto Item = std::exchange(Pressed, {});
+			if (Item.Value && Hit(Event.Position) == Item)
+			{
+				if (Deferred) Select(ESelectionIntent::Release, Item, EKeyModFlags::None);
+				if (Event.bDoubleClick) NotifyDoubleClick(Item);
+			}
 			return {.bHandled = true, .bRelease = true};
 		}
 		if (!HasFocus() || Items.empty() || Event.Has(EKeyModFlags::Alt | EKeyModFlags::Super)) return MListView::OnInput(Event);

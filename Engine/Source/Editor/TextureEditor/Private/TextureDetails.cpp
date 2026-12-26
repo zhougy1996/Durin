@@ -1,7 +1,8 @@
 #include "FTextureEditorToolkit.h"
 #include "Asset/Asset.h"
+#include "RenderResource.h"
 #include "AssetForge/Builtins/VolumeTextureImportData.h"
-#include "DObject/Package.h"
+#include "PropertyEditor/DetailTextRows.h"
 #include "Diagnostics/TexturePayloadInspection.h"
 #include "Misc/StringHelper.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
@@ -68,135 +69,155 @@ namespace Durin::TextureEditor
 			return std::format("Unknown ({})", Value);
 		}
 
-		struct FTextureFacts
+		auto PayloadInformation(const FTexturePayloadInspection& Inspection, const FDetailTextSink& Emit) -> void
 		{
-			std::string Text;
-
-			auto Add(std::string_view Label, std::string_view Value) -> void
-			{
-				if (!Text.empty()) Text += '\n';
-				Text += std::format("{}  {}", Label, Value);
-			}
-		};
-
-		auto PayloadInformation(const FTexturePayloadInspection& Inspection) -> std::string
-		{
-			FTextureFacts Facts;
 			for (const auto& Entry : Inspection.Entries)
 			{
-				Facts.Add(PayloadStageName(Entry.Stage), std::format("{} | {} | {} | repair: {}",
+				Emit(PayloadStageName(Entry.Stage), std::format("{} | {} | {} | repair: {}",
 					PayloadStateName(Entry.State), Entry.Placement,
 					StringUtils::FormatByteSize(Entry.LogicalByteCount), PayloadRepairName(Entry.Repair)));
-				if (!Entry.Diagnostic.empty()) Facts.Add("Diagnostic", Entry.Diagnostic);
+				if (!Entry.Diagnostic.empty()) Emit(std::format("{} diagnostic", PayloadStageName(Entry.Stage)).c_str(), Entry.Diagnostic);
 			}
-			return Facts.Text;
 		}
 
-		auto VolumeInformation(DVolumeTexture* Texture) -> std::string
+		auto VolumeInformation(DVolumeTexture* Texture, const FDetailTextSink& Emit) -> void
 		{
-			FTextureFacts Facts;
 			const auto* Platform = Texture->GetPlatformData();
 			const FTextureSource& Source = Texture->GetSource();
-			Facts.Add("CPU status", Texture->HasPlatformData()
+			Emit("CPU status", Texture->HasPlatformData()
 				? "Platform data ready" : !Texture->IsAsyncCacheComplete()
 					? "Preparing platform data" : "Platform data unavailable");
 			if (Platform && Platform->IsValid())
 			{
 				const auto& Mip = Platform->Mips.front();
-				Facts.Add("Built dimensions", std::format("{} x {} x {}", Mip.Width, Mip.Height, Mip.Depth));
-				Facts.Add("Mip levels", std::to_string(Platform->Mips.size()));
+				Emit("Built dimensions", std::format("{} x {} x {}", Mip.Width, Mip.Height, Mip.Depth));
+				Emit("Mip levels", std::to_string(Platform->Mips.size()));
 				uint64 Bytes = 0;
 				for (const auto& Entry : Platform->Mips) Bytes += Entry.Voxels.size();
-				Facts.Add("Built voxels", StringUtils::FormatByteSize(Bytes));
+				Emit("Built voxels", StringUtils::FormatByteSize(Bytes));
 			}
 			if (Source.IsValid())
 			{
-				Facts.Add("Source dimensions", std::format("{} x {} x {}", Source.GetWidth(), Source.GetHeight(), Source.GetDepth()));
-				Facts.Add("Source voxels", StringUtils::FormatByteSize(Source.GetBulkData().GetPayloadSize()));
+				Emit("Source dimensions", std::format("{} x {} x {}", Source.GetWidth(), Source.GetHeight(), Source.GetDepth()));
+				Emit("Source voxels", StringUtils::FormatByteSize(Source.GetBulkData().GetPayloadSize()));
 			}
 			const auto* Import = dynamic_cast<const AssetForge::Builtins::DVolumeTextureImportData*>(
 				Texture->GetAssetImportData());
 			const FSourceFile* ImportedSource = Import
 				? Import->GetSourceData().FindByRole("source") : nullptr;
-			Facts.Add("Source file", ImportedSource
+			Emit("Source file", ImportedSource
 				? ImportedSource->Hint : "No source hint");
 			if (Import)
 			{
 				const AssetForge::Builtins::FVolumeTextureImportDataState State =
 					Import->GetVolumeTextureState();
-				Facts.Add("Atlas layout", std::format("{} x {} slices | {} x {} tiles | depth {}",
+				Emit("Atlas layout", std::format("{} x {} slices | {} x {} tiles | depth {}",
 					State.SliceWidth, State.SliceHeight, State.TilesX, State.TilesY, State.Depth));
 			}
-			Facts.Add("Source repair", "Use Content Browser asset actions to reimport.");
-			return Facts.Text;
+			Emit("Source repair", "Use Content Browser asset actions to reimport.");
 		}
-	}
 
-	auto FTextureEditorToolkit::SourceInformation(DTexture2D* Texture) -> std::string
-	{
-		FTextureFacts Facts;
-		SourceReferenceIndex.RequestRefresh();
-		const DAssetImportData* ImportData = Texture->GetAssetImportData();
-		const FSourceFile* ImportedSource = ImportData
-			? ImportData->GetSourceData().FindByRole("source") : nullptr;
-		const std::string_view SourceHint = ImportedSource
-			? std::string_view(ImportedSource->Hint) : std::string_view{};
-		Facts.Add("Asset Destination",
-			Texture->GetPackage() ? Texture->GetPackage()->GetPackagePath() : "");
-		Facts.Add("Reimport Hint", SourceHint.empty() ? "Not retained" : SourceHint);
-		if (!SourceHint.empty())
+		auto SourceDetails(const FTextureSource& Source)
 		{
-			if (SourceReferenceIndex.IsCurrent())
+			return std::tuple{Source.IsValid(), Source.GetWidth(), Source.GetHeight(), Source.GetDepth(),
+				Source.GetSourceChannelCount(), Source.HasTransparency(), Source.GetFormat(), Source.GetBulkData().GetPayloadSize()};
+		}
+
+		auto SourceHintFor(const DTexture& Texture) -> std::string_view
+		{
+			const auto* Import = Texture.GetAssetImportData();
+			const auto* File = Import ? Import->GetSourceData().FindByRole("source") : nullptr;
+			return File ? std::string_view(File->Hint) : std::string_view{};
+		}
+
+		auto SourceInformation(DTexture2D* Texture, FSourceReferenceIndex& SourceReferenceIndex, const FDetailTextSink& Emit) -> void
+		{
+			const auto SourceHint = SourceHintFor(*Texture);
+			Emit("Reimport Hint", SourceHint.empty() ? "Not retained" : SourceHint);
+			if (!SourceHint.empty())
 			{
-				const auto References = SourceReferenceIndex.FindReferences(SourceHint);
-				Facts.Add("Shared References", std::format("{} asset(s)", References.size()));
-				if (!SourceReferenceIndex.GetWarning().empty())
-					Facts.Add("Source Index", SourceReferenceIndex.GetWarning());
+				if (SourceReferenceIndex.IsCurrent())
+				{
+					const auto References = SourceReferenceIndex.FindReferences(SourceHint);
+					Emit("Shared References", std::format("{} asset(s)", References.size()));
+					if (!SourceReferenceIndex.GetWarning().empty())
+						Emit("Source Index", SourceReferenceIndex.GetWarning());
+				}
+				else
+				{
+					Emit("Shared References", "Building source reference index...");
+				}
+			}
+			const FTextureSource& Source = Texture->GetSource();
+			if (Source.IsValid())
+			{
+				Emit("Dimensions", FormatDimensions(Source.GetWidth(), Source.GetHeight()));
+				Emit("Source Channels", std::format("{}", Source.GetSourceChannelCount()));
+				Emit("Transparency", Source.HasTransparency() ? "Present" : "Opaque");
+				Emit("Decoded Format", GetEnumValueDisplayName("Durin::ETextureSourceFormat", static_cast<uint64>(Source.GetFormat())));
 			}
 			else
 			{
-				Facts.Add("Shared References", "Building source reference index...");
+				Emit("Status", "Source data unavailable");
 			}
 		}
-		const FTextureSource& Source = Texture->GetSource();
-		if (Source.IsValid())
+
+		template<typename T>
+		auto AddPayloadDetails(IDetailLayoutBuilder& Builder, TWeakObjectPtr<T> Weak) -> void
 		{
-			Facts.Add("Dimensions", FormatDimensions(Source.GetWidth(), Source.GetHeight()));
-			Facts.Add("Source Channels", std::format("{}", Source.GetSourceChannelCount()));
-			Facts.Add("Transparency", Source.HasTransparency() ? "Present" : "Opaque");
-			Facts.Add("Decoded Format", GetEnumValueDisplayName("Durin::ETextureSourceFormat", static_cast<uint64>(Source.GetFormat())));
+			auto& Section = Builder.EditCategory("Payload Lifecycle");
+			Section.SetInitiallyCollapsed(true);
+			AddDetailTextRows(Section, {}, [Weak](const FDetailTextSink& Emit) {
+				if (const auto* Texture = Weak.Get()) PayloadInformation(InspectTexturePayloads(*Texture), Emit);
+			}, DetailTextChanges([Weak] {
+				auto Capture = [](const T& Texture) {
+					const auto& Cooked = Texture.GetCookedPlatformData();
+					const auto* Resource = Texture.GetResource();
+					return std::tuple{SourceDetails(Texture.GetSource()), SourceHintFor(Texture).empty(), Texture.GetPlatformData(),
+						Texture.IsAsyncCacheComplete(), Cooked.GetContentRevision(), Cooked.GetState(),
+						Texture.HasPendingRenderResourceInitialization(), Resource && !Resource->IsProxy()};
+				};
+				const auto* Texture = Weak.Get();
+				return Texture ? std::optional{Capture(*Texture)} : std::nullopt;
+			}));
 		}
-		else
-		{
-			Facts.Add("Status", "Source data unavailable");
-		}
-		return Facts.Text;
 	}
 
 	auto FTextureEditorToolkit::CustomizeDetails(IDetailLayoutBuilder& Builder) -> void
 	{
-		auto Add = [&](const char* Category, const char* Keywords, auto Read) {
-			Builder.EditCategory(Category).AddCustomRow(Keywords).ObjectText(Category, *Builder.GetObject(), {}, Read);
-		};
-		if (Cast<DTexture2D>(Builder.GetObject()))
+		if (auto* Image = Cast<DTexture2D>(Builder.GetObject()))
 		{
-			Add("Source Information", "Destination Hint Shared References Dimensions Channels Transparency Format",
-				[Weak = weak_from_this()](DObject& Object) {
-					auto Owner = Weak.lock();
-					return Owner ? static_cast<FTextureEditorToolkit&>(*Owner).SourceInformation(Cast<DTexture2D>(&Object)) : std::string{};
-				});
+			const TWeakObjectPtr<DTexture2D> Weak(Image);
+			const auto Owner = std::weak_ptr(std::static_pointer_cast<FTextureEditorToolkit>(shared_from_this()));
+			AddDetailTextRows(Builder.EditCategory("Source Information"), {}, [Weak, Owner](const FDetailTextSink& Emit) {
+				if (auto Self = Owner.lock(); Self && Weak.Get()) SourceInformation(Weak.Get(), Self->SourceReferenceIndex, Emit);
+			}, DetailTextChanges([Weak, Owner] {
+				auto* Texture = Weak.Get();
+				const auto Self = Owner.lock();
+				const auto Hint = Texture ? SourceHintFor(*Texture) : std::string_view{};
+				auto* Index = Self && !Hint.empty() ? &Self->SourceReferenceIndex : nullptr;
+				if (Index && !Index->IsCurrent()) Index->RequestRefresh();
+				return std::tuple{Texture ? std::optional{SourceDetails(Texture->GetSource())} : std::nullopt,
+					std::string(Hint), Index && Index->IsCurrent(), Index ? Index->GetRegistryRevision() : 0};
+			}));
+			AddPayloadDetails(Builder, Weak);
 		}
-		else if (Cast<DVolumeTexture>(Builder.GetObject()))
+		else if (auto* Volume = Cast<DVolumeTexture>(Builder.GetObject()))
 		{
 			Builder.ReplaceDefaultProperties();
-			Add("Volume Details", "CPU Built Source dimensions voxels mip levels file atlas",
-				[](DObject& Object) { return VolumeInformation(Cast<DVolumeTexture>(&Object)); });
+			const TWeakObjectPtr<DVolumeTexture> Weak(Volume);
+			AddDetailTextRows(Builder.EditCategory("Volume Details"), {}, [Weak](const FDetailTextSink& Emit) {
+				if (auto* Texture = Weak.Get()) VolumeInformation(Texture, Emit);
+			}, DetailTextChanges([Weak] {
+				auto Capture = [](const DVolumeTexture& Texture) {
+					const auto* Import = dynamic_cast<const AssetForge::Builtins::DVolumeTextureImportData*>(Texture.GetAssetImportData());
+					return std::tuple{Texture.GetPlatformData(), Texture.IsAsyncCacheComplete(), Texture.HasPlatformData(),
+						SourceDetails(Texture.GetSource()), Import ? std::optional{Import->GetVolumeTextureState()} : std::nullopt};
+				};
+				const auto* Texture = Weak.Get();
+				return Texture ? std::optional{Capture(*Texture)} : std::nullopt;
+			}));
+			AddPayloadDetails(Builder, Weak);
 		}
-		else return;
-		Builder.EditCategory("Payload Lifecycle").SetInitiallyCollapsed(true);
-		Add("Payload Lifecycle", "Source Derived Cooked Decoded GPU repair Diagnostic", [](DObject& Object) {
-			if (auto* Texture = Cast<DTexture2D>(&Object)) return PayloadInformation(InspectTexturePayloads(*Texture));
-			return PayloadInformation(InspectTexturePayloads(*Cast<DVolumeTexture>(&Object)));
-		});
 	}
 }

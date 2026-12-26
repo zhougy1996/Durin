@@ -17,34 +17,58 @@ namespace Durin::TextureEditor
 	{
 		auto Root = std::make_shared<MVerticalBox>();
 		auto Tools = std::make_shared<MHorizontalBox>();
-		auto Action = [&](const char* Label, auto Execute) {
-			auto Button = MButton::Create(Label, [Weak = Owner, Execute] {
+		auto Command = [Weak = Owner](auto Execute) {
+			return [Weak, Execute] {
 				auto Self = Weak.lock();
 				if (!Self || !Self->IsEditorOpen() || Self->IsReadOnly() || !Self->FinishActivePropertyEdit(true)) return;
-				if (auto* Texture = Self->GetActiveTexture()) Execute(*Self, *Texture);
-			});
+				if (auto* Texture = Self->GetActiveTexture())
+				{
+					Self->ErrorMessage.clear();
+					Execute(*Self, *Texture);
+				}
+			};
+		};
+		auto Add = [&](const char* Label, auto Execute) {
+			auto Button = MButton::Create(Label, Command(Execute));
 			Button->SetName(Label);
-			Tools->AddChild(Button);
+			Button->SetStyleRole(&FMonaStyles::Tool);
+			Tools->AddChild(Button, {}, {.Padding = {2, 3, 2, 3}});
 			return Button;
 		};
-		Save = Action("Save", [](auto& Self, auto& Texture) { Self.SaveAsset(Texture); });
-		Reload = Action("Refresh", [](auto&, auto& Texture) { Texture.PostLoad(); });
-		Cancel = Action("Cancel Build", [](auto&, auto& Texture) {
-			FAssetCompilingManager::Get().MarkCompilationAsCanceled(Texture);
-		});
+		Save = Add("Save", [](auto& Self, auto& Texture) { Self.SaveAsset(Texture); });
 		if (Editor.Mode == ETextureEditorMode::Texture2D)
 		{
-			Reimport = Action("Reimport", [](auto& Self, auto& Texture) { Self.ReimportSource(Cast<DTexture2D>(&Texture)); });
-			ChooseFile = Action("Reimport From File...", [](auto& Self, auto& Texture) { Self.ReimportFromFile(Cast<DTexture2D>(&Texture)); });
+			SourceMenu = MMenuAnchor::CreateMenu("Source", 2, [Weak = Owner](size_t Index) {
+				auto Self = Weak.lock();
+				auto* Image = Self ? Cast<DTexture2D>(Self->GetActiveTexture()) : nullptr;
+				const auto* Import = Image ? Image->GetAssetImportData() : nullptr;
+				const auto* File = Import ? Import->GetSourceData().FindByRole("source") : nullptr;
+				return FMonaMenuEntry{Index ? "Reimport From File..." : "Reimport", {},
+					Image && !Self->IsReadOnly() && Image->IsAsyncCacheComplete() && (Index || (File && !File->Hint.empty()))};
+			}, [Command](size_t Index) {
+				Command([Index](auto& Self, auto& Texture) {
+					if (!Texture.IsAsyncCacheComplete()) return;
+					if (Index) Self.ReimportFromFile(Cast<DTexture2D>(&Texture));
+					else Self.ReimportSource(Cast<DTexture2D>(&Texture));
+				})();
+			}, [Weak = Owner] {
+				if (auto Self = Weak.lock()) return Self->CaptureCommandTarget();
+				return FMonaUICommandList::FGuard([] { return false; });
+			});
+			Tools->AddChild(SourceMenu, {}, {.Vertical = EMonaAlign::Center});
 		}
-		Tools->AddChild(Status = std::make_shared<MEllipsisLabel>(""), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+		Tools->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {6, 0, 6, 0}, .Vertical = EMonaAlign::Center});
+		Reload = Add("Refresh", [](auto&, auto& Texture) { Texture.PostLoad(); });
+		Cancel = Add("Cancel Build", [](auto&, auto& Texture) {
+			FAssetCompilingManager::Get().MarkCompilationAsCanceled(Texture);
+		});
+		Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);
 		Root->AddChild(Tools);
-		Root->AddChild(Error = std::make_shared<MLabel>(""));
-		auto Preview = std::make_shared<MVerticalBox>();
-		Preview->AddChild(Controls = std::make_shared<MBorder>());
-		Preview->AddChild(Viewport = std::make_shared<MTextureEditorViewport>(), FMonaBoxSize::Fill());
-		Preview->AddChild(Caption = std::make_shared<MLabel>(""));
-		return {Root, Preview};
+		Root->AddChild(Error = std::make_shared<MLabel>("", &FMonaStyles::Alert));
+		Controls = std::make_shared<MBorder>();
+		Viewport = std::make_shared<MTextureEditorViewport>();
+		auto Preview = Editor.MakeViewportPanel(Controls, Viewport, Caption);
+		return {Root, Preview, Status};
 	}
 
 	auto FTextureEditorWorkspace::Refresh(FTextureEditorToolkit& Editor, DTexture* Texture) -> void
@@ -53,22 +77,23 @@ namespace Durin::TextureEditor
 		const bool Pending = !Texture->IsAsyncCacheComplete();
 		const bool Editable = !Editor.IsReadOnly();
 		Save->SetEnabled(Editable && !Pending);
-		Reload->SetEnabled(Editable);
+		Reload->SetCollapsed(Pending);
+		Reload->SetEnabled(Editable && !Pending);
 		Cancel->SetCollapsed(!Pending);
 		Cancel->SetEnabled(Editable);
+		const bool Built = Texture->HasPlatformData();
+		Reload->SetText(!Pending && !Built && Texture->GetSource().IsValid() ? "Retry Build" : "Refresh");
 		if (auto* Image = Cast<DTexture2D>(Texture))
 		{
-			const auto* Import = Image->GetAssetImportData();
-			const auto* File = Import ? Import->GetSourceData().FindByRole("source") : nullptr;
-			Reimport->SetEnabled(Editable && File && !File->Hint.empty());
-			ChooseFile->SetEnabled(Editable);
-			Reload->SetText(!Pending && !Image->HasPlatformData() && Image->GetSource().IsValid() ? "Retry Build" : "Refresh");
+			SourceMenu->SetEnabled(Editable && !Pending);
+			SourceMenu->RefreshMenu();
 			UpdatePreview(Editor, Image);
 		}
 		else UpdatePreview(Editor, Cast<DVolumeTexture>(Texture));
-		Status->SetText(std::format("  {}   {}", Pending ? "Building" : Texture->HasPlatformData() ? "CPU Ready" : "Not Built",
-			Texture->GetObjectPath()));
-		Error->SetText(Editor.ErrorMessage);
-		Error->SetCollapsed(Editor.ErrorMessage.empty());
+		const char* State = Pending ? "Building..." : Built ? "Built" : "Not built";
+		Status->SetText(Editable ? State : std::format("Read only   {}", State));
+		const bool Failed = Editor.ErrorTarget.Get() == Texture && !Editor.ErrorMessage.empty();
+		Error->SetText(Failed ? "Error: " + Editor.ErrorMessage : "");
+		Error->SetCollapsed(!Failed);
 	}
 }

@@ -64,11 +64,20 @@ namespace Durin
 					ContentBrowser::MakeImportDialogCallbacks(Invocation, {}));
 				Integration->ImportDialog->Open(Invocation.Context.VirtualDirectory);
 			},
-			.DrawHostPresentation = [this](const ContentBrowser::FExtensionHost& Host, bool bAllowAssetMutation) {
+			.HostPhase = ContentBrowser::EHostPhase::Tick,
+			.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool bAllowAssetMutation) {
 				Integration->Presentation.Draw(Host, [&] {
 					auto Dialog = Integration->ImportDialog;
-					if (Dialog && !Dialog->Tick(bAllowAssetMutation) && Integration->ImportDialog == Dialog)
+					if (!Dialog) return;
+					const auto CanMutate = [&] {
+						return !Host.IsExpired() && Integration->ImportDialog == Dialog
+							&& Host.CanMutateContent && Host.CanMutateContent();
+					};
+					if (!Dialog->Tick(bAllowAssetMutation && CanMutate(), CanMutate) && Integration->ImportDialog == Dialog)
+					{
 						Integration->ImportDialog.reset();
+						Integration->Presentation.Reset();
+					}
 				},
 					[&] { Integration->ImportDialog.reset(); });
 			},
@@ -83,7 +92,6 @@ namespace Durin
 			return false;
 		}
 		Integration->ImportExtension = std::move(ImportExtension);
-		std::string PresentationError;
 
 		return true;
 	}

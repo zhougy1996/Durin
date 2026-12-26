@@ -6,6 +6,7 @@
 #include "EditorToolbar.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Widgets/MControls.h"
+#include "Widgets/MClippingHorizontalBox.h"
 #include "Widgets/MWindow.h"
 
 namespace Durin::MainFrame
@@ -15,6 +16,8 @@ namespace Durin::MainFrame
 		const auto Weak = weak_from_this();
 		auto Root = std::make_shared<MVerticalBox>();
 		auto Menus = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
+		auto Commands = std::make_shared<MClippingHorizontalBox>();
+		Menus->AddChild(Commands, FMonaBoxSize::Fill());
 		auto Toolbar = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
 		auto Actions = Toolkit.lock()->GetHistoryCommands().Actions;
 		auto Command = [&](const char* Context, const char* Id, bool Reveal = false) -> FEditorToolAction {
@@ -45,7 +48,7 @@ namespace Durin::MainFrame
 		auto Group = [&](std::string Title, std::vector<FEditorToolAction> Entries) {
 			All.append_range(Entries);
 			auto Anchor = Menu(std::move(Title), std::move(Entries));
-			Menus->AddChild(Anchor);
+			Commands->AddCommand(Anchor);
 			Groups.push_back(Anchor);
 		};
 		const auto Save = Command("EditorHistory", "SaveCurrent", true);
@@ -95,8 +98,7 @@ namespace Durin::MainFrame
 		if (!Floats.empty()) Group("Float", std::move(Floats));
 		Group("Help", {Command("MainFrame", "About", true)});
 		auto Overflow = Menu("Commands", std::move(All));
-		Menus->AddChild(Overflow);
-		Menus->AddChild(std::make_shared<MSizeBox>(), FMonaBoxSize::Fill());
+		Commands->SetOverflow(Overflow);
 		auto Legacy = MButton::Create("Editor Tools", Reveal);
 		Legacy->SetStyleRole(&FMonaStyles::Tool);
 		Menus->AddChild(Legacy);
@@ -119,28 +121,18 @@ namespace Durin::MainFrame
 		Tool(Play, EEditorIcon::Play, EEditorIcon::Stop);
 		Tool(Pause, EEditorIcon::Pause, EEditorIcon::Play);
 		Tool(Step, EEditorIcon::Step);
-		Divider();
-		auto Content = MButton::Create(Drawer.Query().Label, Drawer.Execute);
-		Content->SetStyleRole(&FMonaStyles::Tool);
-		Toolbar->AddChild(Content, {}, {.Vertical = EMonaAlign::Center});
 		Root->AddChild(Menus);
 		Root->AddChild(Toolbar);
 		Root->AddChild(Area.Slot, FMonaBoxSize::Fill());
 
-		Area.RefreshBars = [Window = std::weak_ptr(Area.Window), Groups, Overflow, Buttons, Toolbar, Content, Drawer] {
+		Area.RefreshBars = [Window = std::weak_ptr(Area.Window), Groups, Overflow, Buttons, Toolbar] {
 			auto Host = Window.lock();
 			if (!Host) return;
 			const auto Width = Host->GetWindowGeometryInScreen().GetLogicalSize().x;
-			for (auto& Anchor : Groups)
-			{
-				Anchor->SetCollapsed(Width < 480);
-				Anchor->RefreshMenu();
-			}
-			Overflow->SetCollapsed(Width >= 480);
+			for (auto& Anchor : Groups) Anchor->RefreshMenu();
 			Overflow->RefreshMenu();
 			Toolbar->SetCollapsed(Width < 330);
 			for (auto& Button : Buttons) Button->Refresh(Width < 620);
-			Content->SetEnabled(Drawer.Query().bEnabled);
 		};
 		Area.RefreshBars();
 		return Root;

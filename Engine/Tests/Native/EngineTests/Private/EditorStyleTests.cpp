@@ -2,6 +2,10 @@
 
 #include "EditorStyle.h"
 #include "EditorIcons.h"
+#include "EditorToolbar.h"
+#include "Editor/EditorWindowPresentation.h"
+#include "Widgets/MClippingHorizontalBox.h"
+#include "Docking/MTabButton.h"
 #include "Application/GenericApplication.h"
 #include "Application/MonaApplication.h"
 #include "ApplicationCoreGlobals.h"
@@ -12,6 +16,96 @@
 
 namespace Durin
 {
+	TEST(FEditorStyleTests, WindowPlacementUsesDesktopOriginAndLogicalWorkArea)
+	{
+		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
+		{
+			const FVector2f Origin{-1366, 32}, Work{1366, 720};
+			const auto Fit = FitEditorWindow(Origin, Work, Scale, {1280, 820}, {720, 420});
+			const auto Margin = Fit.Origin - Origin;
+			EXPECT_GE(Margin.x, 0);
+			EXPECT_GE(Margin.y, 0);
+			EXPECT_GE(Fit.Size.x, Fit.Minimum.x);
+			EXPECT_GE(Fit.Size.y, Fit.Minimum.y);
+			EXPECT_NEAR(2 * Margin.x + Fit.Size.x * Scale, Work.x, 0.1f);
+			EXPECT_NEAR(2 * Margin.y + Fit.Size.y * Scale, Work.y, 0.1f);
+		}
+	}
+
+	TEST(FEditorStyleTests, MeasuredOverflowKeepsWholeCommandsAndKeyboardAccessAcrossScales)
+	{
+		FEditorStyle Theme;
+		ASSERT_TRUE(Theme.Publish({}));
+		FMonaWidgetRoot Root;
+		Root.SetStyleSource(Theme.GetSource());
+		auto Bar = std::make_shared<MClippingHorizontalBox>();
+		auto First = MButton::Create("Save", [] {});
+		auto Last = MButton::Create("Reimport from a different source file...", [] {});
+		Bar->AddCommand(First);
+		Bar->AddCommand(Last);
+		int Uses = 0;
+		auto Menu = MMenuAnchor::CreateMenu("More", 1,
+			[](size_t) { return FMonaMenuEntry{"Reimport", "Ctrl+R"}; }, [&](size_t) { ++Uses; });
+		ASSERT_TRUE(Bar->SetOverflow(Menu));
+		ASSERT_TRUE(Root.SetContent(Bar));
+		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
+		{
+			ASSERT_TRUE(Root.SetSurface({156, 64}, Scale));
+			Root.Update();
+			EXPECT_TRUE(First->GetArrangedGeometry().IsArranged());
+			EXPECT_FALSE(Last->GetArrangedGeometry().IsArranged());
+			EXPECT_TRUE(Menu->GetArrangedGeometry().IsArranged());
+			EXPECT_LE(Menu->GetArrangedGeometry().Bounds.Max.x, 156.f);
+			ASSERT_TRUE(Root.SetFocus(First));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+			EXPECT_EQ(Root.GetFocus(), Menu);
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+			Root.Update();
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+			ASSERT_TRUE(Root.SetSurface({900, 64}, Scale));
+			Root.Update();
+			EXPECT_TRUE(Last->GetArrangedGeometry().IsArranged());
+			EXPECT_FALSE(Menu->GetArrangedGeometry().IsArranged());
+			EXPECT_EQ(Root.GetFocus(), Last);
+			EXPECT_FALSE(Root.SetFocus(Menu));
+		}
+		EXPECT_EQ(Uses, 4);
+	}
+
+	TEST(FEditorStyleTests, MissingArtworkKeepsCompactLabelAndCloseRemainsIndependent)
+	{
+		FEditorStyle Theme;
+		ASSERT_TRUE(Theme.Publish({}));
+		auto Bar = std::make_shared<MHorizontalBox>();
+		int Opens = 0, Closes = 0;
+		auto Tab = std::make_shared<MTabButton>(true, [&] { ++Opens; });
+		Tab->SetContent(std::make_shared<MEllipsisLabel>("Surface_材质_0123456789_LongDocument"));
+		Bar->AddChild(Tab, FMonaBoxSize::Fill());
+		auto Close = std::make_shared<MTabCloseButton>([&] { ++Closes; });
+		Bar->AddChild(Close, {}, {.Vertical = EMonaAlign::Center});
+		auto Tool = std::make_shared<MEditorTool>(FEditorToolAction{[] { return FMonaMenuEntry{"Save"}; }, [] {}},
+			EEditorIcon::Count, EEditorIcon::Count);
+		Tool->Initialize();
+		Tool->Refresh(true);
+		Bar->AddChild(Tool);
+		FMonaWidgetRoot Root;
+		Root.SetStyleSource(Theme.GetSource());
+		ASSERT_TRUE(Root.SetContent(Bar));
+		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
+		{
+			Root.SetSurface({200, 40}, Scale);
+			Root.Update();
+			EXPECT_GT(Tool->GetArrangedGeometry().GetLocalSize().x, 25.f);
+			const auto Rect = Close->GetArrangedGeometry().Clip;
+			EXPECT_GE(Rect.Max.x - Rect.Min.x, 22.f);
+			const auto Point = (Rect.Min + Rect.Max) * (.5f * Scale);
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Point}));
+		}
+		EXPECT_EQ(Closes, 4);
+		EXPECT_EQ(Opens, 0);
+	}
+
 	TEST(FEditorStyleTests, MenuKeepsFocusSkipsDisabledAndRefreshesAnOpenPopup)
 	{
 		FEditorStyle Publisher;

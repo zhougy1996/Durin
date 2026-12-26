@@ -27,8 +27,10 @@ Move the pointer over the preview before using these controls:
 | Left-drag | Orbit around the mesh |
 | Middle-drag | Pan the focal point |
 | Mouse wheel | Zoom in or out |
-| **Frame Selection** | Restore the bounds-framed three-quarter view |
+| **Frame** | Restore the bounds-framed three-quarter view |
 | **Wireframe** | Switch between solid and wireframe presentation |
+
+Use **Stats** to hide or show triangle and vertex counts. The LOD picker changes the statistics sample only. Rendering keeps its own LOD selection. Use **?** for navigation help.
 
 Each open document owns an independent preview. Navigating or changing the
 presentation in one document does not affect another document or the level
@@ -36,9 +38,7 @@ viewport.
 
 ## Read Mesh Information
 
-The details pane reports the asset path, render-resource state, LOD count,
-selected LOD, vertex, index, triangle, section and material-slot counts, plus
-local bounds.
+Open **Documents** for the full path. Details starts with bounds, LOD count, material slots and collision mode. Expand **LOD Statistics** for the sample's vertex, index, triangle and section counts. Search includes collapsed groups. Use **Copy** to get a complete value.
 
 The **Payload storage** section separates canonical authored geometry from cooked
 RenderData and CollisionData. Metadata presence, identity and byte counts do
@@ -46,7 +46,7 @@ not prove backing files are readable. Inspection does not acquire source,
 read companions, probe DDC or initialize resources. Decoded authored residency
 and render CPU residency are independent.
 
-**Authored build operation** shows the latest retained request, source-identity
+**Payload Storage** also shows the latest retained request, source-identity
 match, phase/outcome, optional render/collision DDC origins and keys, cache
 costs, and capture/worker/publication times. This is operation history, even
 when its source matches: it cannot prove current settings or collision
@@ -55,8 +55,7 @@ Persistence is known only from operation diagnostics, not inferred from a
 successful build. Pending, failed, cancelled and superseded work can coexist
 with previously installed CPU data.
 
-The **Collision** section reports installed derived geometry statistics, source
-mode and query policy, triangle counts, BVH nodes, local bounds, retained bytes,
+The **Collision** section shows the source mode and applicable query policy. Expand **Collision Diagnostics** for installed derived geometry statistics, triangle counts, BVH nodes, local bounds, retained bytes,
 builder/schema versions and BodySetup build revision. It never constructs
 primitive geometry just to display statistics. Revision coherence is unavailable:
 a nonzero revision does not establish correspondence with current source.

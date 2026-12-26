@@ -324,7 +324,7 @@ namespace Durin::PropertyEditor
 				if (const auto* Row = Node.GetRow())
 					Visit(*Owner, *Row, Path, Node.GetChildFilter());
 				else if (const auto* Widget = Node.GetWidgetRow(); Widget && Widget->HasContent())
-					VisitCustom(*Owner, *Widget, Path);
+					VisitCustom(*Owner, *Widget, Path, Node.GetChildFilter());
 			}
 			if (bGrouped) Path.pop_back();
 		});
@@ -354,7 +354,7 @@ namespace Durin::PropertyEditor
 			VisitDetailRows(Layout, [&](DObject& Owner, const IDetailPropertyRow& Row, std::span<const FDetailGroup> Groups, std::string_view) {
 				auto Handle = Row.GetPropertyHandle();
 				Record(Properties[Key(Layout, Owner, Groups, Handle->GetProperty(), Row.GetArrayIndex(), {})], Handle);
-			}, [&](DObject& Owner, const FDetailWidgetRow& Row, std::span<const FDetailGroup> Groups) {
+			}, [&](DObject& Owner, const FDetailWidgetRow& Row, std::span<const FDetailGroup> Groups, std::string_view) {
 				if (auto Id = Row.GetMultiObjectId(); !Id.empty())
 					Record(Drawers[Key(Layout, Owner, Groups, nullptr, 0, Id)], &Row);
 			});
@@ -379,7 +379,7 @@ namespace Durin::PropertyEditor
 				Handle = FPropertyHandleBase::Combine(Handles);
 			}
 			AppendPropertyRows(Pending, Owner, *Property, Handle, Row.GetOptions().Label, Groups, Filter, Row.GetArrayIndex());
-		}, [&](DObject& Owner, const FDetailWidgetRow& Row, std::span<const FDetailGroup> Groups) {
+		}, [&](DObject& Owner, const FDetailWidgetRow& Row, std::span<const FDetailGroup> Groups, std::string_view Filter) {
 			auto Content = Row;
 			if (Multiple)
 			{
@@ -390,6 +390,7 @@ namespace Durin::PropertyEditor
 				Content = FDetailWidgetRow::Combine(Matches);
 				if (!Content.HasContent()) return;
 			}
+			Content.SetChildFilter(Filter);
 			Flush();
 			Rows.emplace_back(FRetainedCustomRow{&Owner, {Groups.begin(), Groups.end()}, std::move(Content)});
 		});

@@ -48,6 +48,7 @@ namespace Durin::LevelEditor
 			Input.MouseDelta = {};
 			Input.MouseWheel = 0;
 			Input.bLeftMousePressed = Input.bMiddleMousePressed = Input.bRightMousePressed = false;
+			Input.bLeftMouseDoubleClicked = false;
 			Input.bCancel = false;
 			Input.PressedKeys.clear();
 			return Result;
@@ -120,7 +121,10 @@ namespace Durin::LevelEditor
 			}
 			switch (Event.Type)
 			{
-			case Down: Input.bLeftMousePressed = Input.bLeftMouseDown = true; break;
+			case Down:
+				Input.bLeftMousePressed = Input.bLeftMouseDown = true;
+				Input.bLeftMouseDoubleClicked |= Event.bDoubleClick;
+				break;
 			case ContextMenu: Input.bRightMousePressed = Input.bRightMouseDown = true; break;
 			case MiddleDown: Input.bMiddleMousePressed = Input.bMiddleMouseDown = true; break;
 			case Up: Input.bLeftMouseDown = false; return {.bHandled = true, .bRelease = true};

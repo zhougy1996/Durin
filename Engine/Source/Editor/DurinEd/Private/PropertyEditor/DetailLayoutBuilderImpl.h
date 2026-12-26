@@ -98,6 +98,7 @@ namespace Durin
 		std::deque<FDetailItemNode> Rows;
 		std::unordered_set<FPropertyRowKey, FPropertyRowKeyHash> SuppressedDefaultRows;
 		mutable std::vector<const IDetailTreeNode*> FilteredRootTreeNodes;
+		mutable std::vector<const FDetailWidgetRow*> SearchDependencies;
 		mutable uint32 VisibleRowCount = 0;
 		mutable bool bFilterDirty = true;
 		std::unordered_set<const FProperty*> HiddenProperties;

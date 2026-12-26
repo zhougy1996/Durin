@@ -85,7 +85,7 @@ namespace Durin::ContentBrowser::Private
 	{
 	public:
 		explicit FRetainedBrowser(FContentBrowserPanel& Owner) : Browser(Owner), Lifetime(Owner.ExtensionLifetime) {}
-		auto CanYield() const -> bool { return !HasActiveDrag() && !Pending && Modal->IsCollapsed(); }
+		auto CanYield() const -> bool override { return !HasActiveDrag() && !Pending && Modal->IsCollapsed(); }
 		auto HasActiveDrag() const -> bool override { return Drag && !Operation.expired(); }
 		auto Content() const -> std::shared_ptr<MWidget> override { return Surface; }
 
@@ -202,6 +202,10 @@ namespace Durin::ContentBrowser::Private
 				return V && V->Live() ? V->Select(Intent, Id, Mods) : FResult::Reject;
 			};
 			List->SetOnSelectionIntent(IntentHandler);
+			DoubleClickHandler = [Weak](FId Id) {
+				if (auto V = Weak.lock(); V && V->Live()) V->OnItemDoubleClicked(Id);
+			};
+			List->SetOnMouseButtonDoubleClick(DoubleClickHandler);
 			Details = std::make_shared<MVerticalBox>();
 			auto Header = std::make_shared<MHorizontalBox>();
 			auto Column = [&](const char* Title, EContentBrowserSortColumn Key, float Weight) {
@@ -273,6 +277,8 @@ namespace Durin::ContentBrowser::Private
 			const bool Changed = Items.begin() != Model.GetItems().begin();
 			if (Changed)
 			{
+				// A new publication may reuse every visible ID for a different item.
+				PressedKey.reset();
 				FContentBrowserItemKey Previous;
 				if (Cursor.Value && Cursor.Value <= Items.size()) Previous = Items[Cursor.Value - 1].GetItemKey();
 				Items = Model.GetItems();
@@ -590,6 +596,7 @@ namespace Durin::ContentBrowser::Private
 					Grid = std::make_shared<MBrowserGrid>(Size, IntentHandler, [Weak = weak_from_this()](float Delta) {
 						if (auto V = Weak.lock()) V->Zoom(Delta);
 					});
+					Grid->SetOnMouseButtonDoubleClick(DoubleClickHandler);
 					Grid->BeginDrag = StartDrag;
 					Grid->IsSelected = [Weak = weak_from_this()](const FContentBrowserItemKey& Key) {
 						auto V = Weak.lock();
@@ -632,15 +639,34 @@ namespace Durin::ContentBrowser::Private
 				if (auto V = Weak.lock(); V && V->Live()) V->Browser.SetSearch(Text);
 				return true;
 			});
+			Search->SetBubbleUnchangedEscape(true);
 			SearchSlot->SetContent(Search);
 		}
 
 		auto Live() const -> bool { return !Lifetime.expired() && Root->IsMounted(); }
+		auto OnItemDoubleClicked(FId Id) -> void
+		{
+			const auto* Item = Primary(Id);
+			if (!Item || Items.begin() != Browser.Model.GetItems().begin() || !RepeatedPress
+				|| PressedKey != Item->GetItemKey() || Browser.SelectionState.Selected.size() != 1
+				|| !Browser.SelectionState.Selected.contains(*PressedKey)) return;
+			PressedKey.reset();
+			Browser.Execute(EBrowserCommand::Open, Item);
+		}
+
 		auto Select(FIntent Intent, FId Id, EKeyModFlags Mods) -> FResult
 		{
 			if (Items.begin() != Browser.Model.GetItems().begin()) return FResult::Reject;
-			if (Intent == FIntent::Press && Mods == EKeyModFlags::None && Browser.SelectionState.Selected.size() > 1
-				&& Primary(Id) && Browser.SelectionState.Selected.contains(Primary(Id)->GetItemKey())) return FResult::Defer;
+			if (Intent == FIntent::Press)
+			{
+				const auto* Item = Primary(Id);
+				if (!Item) return FResult::Reject;
+				const auto Key = Item->GetItemKey();
+				const auto& Selected = Browser.SelectionState.Selected;
+				RepeatedPress = PressedKey == Key && Selected.size() == 1 && Selected.contains(Key);
+				PressedKey = Key;
+				if (Mods == EKeyModFlags::None && Selected.size() > 1 && Selected.contains(Key)) return FResult::Defer;
+			}
 			if (Intent == FIntent::Release) Mods = EKeyModFlags::None;
 			if (Intent == FIntent::Clear) Browser.ClearSelection();
 			else if (Intent == FIntent::SelectAll)
@@ -772,6 +798,9 @@ namespace Durin::ContentBrowser::Private
 		std::shared_ptr<MBrowserGrid> Grid;
 		bool Suspended = false;
 		MListView::FSelectionIntent IntentHandler;
+		MListView::FOnMouseButtonDoubleClick DoubleClickHandler;
+		std::optional<FContentBrowserItemKey> PressedKey;
+		bool RepeatedPress = false;
 		std::function<std::shared_ptr<FMonaDragDropOperation>(FId)> StartDrag;
 		FContentBrowserItemRange DragOrder;
 		std::shared_ptr<FDragSnapshot> Drag;

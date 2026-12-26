@@ -11,7 +11,7 @@
 #include "Preview/TexturePreview.h"
 #include "VolumeTexturePreview.h"
 
-namespace Durin { class DTexture2D; class DVolumeTexture; struct FTexturePlatformData; struct FVolumeTexturePlatformData; }
+namespace Durin { struct FReimportResult; class DTexture2D; class DVolumeTexture; struct FTexturePlatformData; struct FVolumeTexturePlatformData; }
 
 namespace Durin::TextureEditor
 {
@@ -52,9 +52,9 @@ namespace Durin::TextureEditor
 		auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override;
 		auto CreatePanels() -> FAssetEditorPanels override;
 		auto UpdatePanels(DObject& Asset) -> void override;
-		auto SourceInformation(DTexture2D* Texture) -> std::string;
 		auto GetActiveTexture() const -> DTexture*;
 		auto CancelUnobservedCompilation(DTexture* Texture) -> void;
+		auto ReimportCompletion(DTexture2D& Texture) -> std::function<void(FReimportResult)>;
 		auto ReimportSource(DTexture2D* Texture) -> void;
 		auto ReimportFromFile(DTexture2D* Texture) -> void;
 		auto SetError(std::string Message) -> void override;
@@ -75,6 +75,7 @@ namespace Durin::TextureEditor
 		std::unordered_map<std::string, FVolumePreviewState> VolumePreviewStates;
 
 		FAssetEditorSession Session;
+		TWeakObjectPtr<DTexture> ErrorTarget;
 		std::string ErrorMessage;
 		std::shared_ptr<FTextureEditorWorkspace> WorkspaceView;
 		FSourceReferenceIndex SourceReferenceIndex;

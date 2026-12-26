@@ -86,10 +86,9 @@ namespace Durin
 	{
 		auto List = GetOwnerList();
 		if (!List) return;
-		const auto* Background = *GetIndexInList() % 2 ? &Style.Odd : &Style.Even;
-		if (IsItemSelected()) Background = List->HasFocusWithin() ? &Style.Active : &Style.Inactive;
-		else if (IsHovered() && IsEffectivelyEnabled() && IsItemSelectable()) Background = &Style.Hovered;
-		Background->Paint(Out, Bounds, Clip);
+		const bool Selected = IsItemSelected();
+		Style.Background(Selected, Selected && List->HasFocusWithin(),
+			IsHovered() && IsEffectivelyEnabled() && IsItemSelectable(), *GetIndexInList() % 2 != 0).Paint(Out, Bounds, Clip);
 		if (HasSelectorFocus()) Style.Selector.PaintLeft(Out, Bounds, Clip);
 	}
 
@@ -156,9 +155,7 @@ namespace Durin
 
 	auto MButton::SetText(std::string Caption) -> void
 	{
-		if (GetChildren().empty()) return;
-		if (auto Label = std::dynamic_pointer_cast<MLabel>(GetChildren().front()))
-			Label->SetText(std::move(Caption));
+		if (auto Label = CaptionLabel.lock()) Label->SetText(std::move(Caption));
 	}
 
 	static auto HandlePress(const FMonaInput& Event, bool& bPressed, bool Inside, auto Activate) -> FMonaReply
@@ -326,12 +323,12 @@ namespace Durin
 		{
 			Owner = Anchor;
 			Index = InIndex;
-			Label = std::make_shared<MLabel>("", Anchor->Style.Option.Label);
+			Label = std::make_shared<MEllipsisLabel>("", Anchor->Style.Option.Label);
 			AddChild(Label, {.Rule = EMonaSizeRule::StretchContent});
 			if (Anchor->Query)
 			{
-				Hint = std::make_shared<MLabel>("", &FMonaStyles::Shortcut);
-				AddChild(Hint, {}, {.Padding = {.Left = 20, .Right = 6}, .Vertical = EMonaAlign::Center});
+				Hint = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Shortcut);
+				AddChild(Hint, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0}, {.Padding = {.Left = 20, .Right = 6}, .Vertical = EMonaAlign::Center});
 			}
 			Refresh(Anchor->Options[Index]);
 			OnStyleChanged();

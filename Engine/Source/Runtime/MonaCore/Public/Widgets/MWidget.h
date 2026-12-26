@@ -160,6 +160,8 @@ namespace Durin
 		EMonaAction Action = EMonaAction::None;
 		FMonaGeometry Geometry{}; // Snapshot of the current routing recipient.
 		std::optional<FVector2d> DesktopPosition; // Native pointer samples only, in platform screen units.
+		// Primary press and matching release only. Consumers may defer activation until release.
+		bool bDoubleClick = false;
 		bool bPointerOccluded = false; // Capture still receives coordinates, but this root cannot be hit.
 
 		auto GetLocalPosition() const -> std::optional<FVector2f>
@@ -277,6 +279,7 @@ namespace Durin
 		MONACORE_API auto RequestFocus() -> void;
 		MONACORE_API auto HasFocus() const -> bool;
 		MONACORE_API auto HasFocusWithin() const -> bool;
+		MONACORE_API auto GetFocusedDescendant() const -> std::shared_ptr<MWidget>;
 		MONACORE_API auto HasCapture() const -> bool;
 		MONACORE_API auto ContainsWidget(std::shared_ptr<MWidget> Target) const -> bool;
 		// Empty when detached or absent from the current arrangement.
@@ -302,6 +305,8 @@ namespace Durin
 		// Update presentation values only. Tree structure must remain stable.
 		virtual auto OnStyleChanged() -> void {}
 		MONACORE_API auto GetStyleSet() const -> const FMonaStyleSet*;
+		// Decorative overlays can paint above a sibling without taking its pointer input.
+		virtual auto IsSelfHitTestVisible() const -> bool { return true; }
 		virtual auto SupportsKeyboardFocus() const -> bool { return false; }
 		// Query only. Escape continues to the parent, Stop and Wrap bound the search.
 		virtual auto OnNavigation(EMonaNavigation, EMonaInputSource) const -> FMonaNavigationReply { return {}; }
@@ -622,6 +627,11 @@ namespace Durin
 		enum class EPressResult { Reject, Handle, Defer };
 		using FSelectionIntent = std::function<EPressResult(ESelectionIntent, FMonaListItemId, EKeyModFlags)>;
 		MONACORE_API auto SetOnSelectionIntent(FSelectionIntent Callback) -> void;
+		using FOnMouseButtonDoubleClick = std::function<void(FMonaListItemId)>;
+		auto SetOnMouseButtonDoubleClick(FOnMouseButtonDoubleClick Callback) -> void
+		{
+			if (CanChange()) OnMouseButtonDoubleClick = std::move(Callback);
+		}
 		// Hosts may reserve Ctrl+Space for an enclosing command scope.
 		auto SetControlSpaceSelectionEnabled(bool Enabled) -> void
 		{
@@ -655,6 +665,10 @@ namespace Durin
 		MONACORE_API auto GetItemId(const MWidget& Row) const -> std::optional<FMonaListItemId>;
 
 	protected:
+		auto NotifyDoubleClick(FMonaListItemId Item) -> void
+		{
+			if (auto Callback = OnMouseButtonDoubleClick) Callback(Item);
+		}
 		auto CancelRowPress() -> void { ++RowInteractionRevision; }
 		// Default table rows defer drag policy to the view. Custom row overrides take priority.
 		virtual auto BeginRowDrag(FMonaListItemId) -> std::shared_ptr<FMonaDragDropOperation> { return {}; }
@@ -672,6 +686,7 @@ namespace Durin
 		MONACORE_API auto ResolveOffset(bool Reset) -> float override;
 		MONACORE_API auto RegenerateItems(int32 Begin, int32 End, bool Reset) -> void override;
 		friend class MTableRowBase;
+		FOnMouseButtonDoubleClick OnMouseButtonDoubleClick;
 		uint64 RowInteractionRevision = 0;
 		auto UpdateRows(int32 Begin, int32 End, bool Reset) -> void;
 		auto SelectOnClick(FMonaListItemId Item, EKeyModFlags Mods) -> void;

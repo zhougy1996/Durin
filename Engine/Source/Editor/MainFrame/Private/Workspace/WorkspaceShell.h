@@ -9,6 +9,8 @@ namespace Durin
 {
 	namespace ContentBrowser { class IRetainedBrowser; }
 	class FGenericWindow;
+	class FStatusBar;
+	class MWidgetDrawer;
 	class FAssetEditorToolkit;
 	class FDockProjection;
 	class MButton;
@@ -27,7 +29,7 @@ namespace Durin::MainFrame
 		FWorkspaceShell(FEditorHostWindows& InWindows, FDockSettings& InLevel)
 			: Windows(InWindows), Level(InLevel) {}
 		~FWorkspaceShell();
-		enum class EBrowserRequest { None, ToggleDrawer, ToggleDock, Reveal, Dismiss };
+		enum class EBrowserRequest { None, ToggleDrawer, ToggleDock, Reveal, Dismiss, SwitchTool };
 		auto UpdateBrowser(EBrowserRequest Request, const std::function<Dock::FEnvironment()>& Environment) -> void;
 		auto ResetHost() -> void { HostEdit = Dock::FEdit{Dock::EAction::Reset}; }
 		auto HasBrowser() const -> bool { return Browser != nullptr; }
@@ -82,7 +84,9 @@ namespace Durin::MainFrame
 		FDockSettings* HostSettings = nullptr;
 		std::shared_ptr<ContentBrowser::IRetainedBrowser> Browser;
 		std::weak_ptr<FGenericWindow> PreviousWindow;
-		std::shared_ptr<MWidget> LevelBody, BrowserBody;
+		std::shared_ptr<FStatusBar> StatusBar;
+		std::shared_ptr<MWidget> LevelBody;
+		std::shared_ptr<MWidgetDrawer> BrowserBody;
 		std::shared_ptr<MButton> DockButton;
 		std::shared_ptr<MSizeBox> HostSlot, DrawerSlot;
 		std::shared_ptr<FDockProjection> HostView, DrawerView;

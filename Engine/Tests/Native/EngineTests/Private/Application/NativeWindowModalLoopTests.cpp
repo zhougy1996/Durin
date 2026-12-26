@@ -96,7 +96,7 @@ namespace
 	auto MakeHiddenWindow(
 		Durin::EWindowDecorationMode DecorationMode =
 			Durin::EWindowDecorationMode::System,
-		bool bScaleToMonitor = false)
+		bool bScaleToMonitor = false, Durin::FVector2f Minimum = {})
 		-> std::shared_ptr<Durin::FGenericWindow>
 	{
 		auto Window = Durin::MakePlatformWindow();
@@ -108,6 +108,7 @@ namespace
 		Definition->Title = "Native modal-loop test";
 		Definition->DecorationMode = DecorationMode;
 		Definition->bScaleToMonitor = bScaleToMonitor;
+		Definition->MinimumClientSize = Minimum;
 		Window->Initialize(Definition);
 		return Window;
 	}
@@ -140,6 +141,26 @@ namespace
 			Durin::SetModalLoopTickCallback(nullptr);
 		}
 	};
+}
+
+TEST_F(FNativeWindowModalLoopTests, LogicalMinimumTracksWorkAreaAndNativeFrame)
+{
+	using namespace Durin;
+	auto Window = MakeHiddenWindow(EWindowDecorationMode::System, true, {300, 180});
+	const HWND Handle = static_cast<HWND>(Window->GetOSNativeWindowHandle());
+	ASSERT_NE(Handle, nullptr);
+	for (const auto& Monitor : EnumerateMonitors())
+	{
+		Window->MoveWindowTo(Monitor.WorkPosition.x + 40, Monitor.WorkPosition.y + 60);
+		Window->PollEvents();
+		MINMAXINFO Limits{};
+		::SendMessageW(Handle, WM_GETMINMAXINFO, 0, reinterpret_cast<LPARAM>(&Limits));
+		RECT Frame{}, Client{};
+		ASSERT_TRUE(::GetWindowRect(Handle, &Frame));
+		ASSERT_TRUE(::GetClientRect(Handle, &Client));
+		EXPECT_NEAR(Limits.ptMinTrackSize.x, 300 * Monitor.DpiScale + Frame.right - Frame.left - Client.right, 1);
+		EXPECT_NEAR(Limits.ptMinTrackSize.y, 180 * Monitor.DpiScale + Frame.bottom - Frame.top - Client.bottom, 1);
+	}
 }
 
 TEST_F(FNativeWindowModalLoopTests, ScaledClientFollowsMonitorWithoutChangingOtherWindows)

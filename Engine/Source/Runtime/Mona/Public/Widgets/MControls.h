@@ -47,6 +47,21 @@ namespace Durin
 		auto ApplyStyle(const FMonaLabelStyle& Value) -> void override { ApplyLabel(Value); }
 	};
 
+	// Wrap long unbroken diagnostics at shaped cluster boundaries, retaining the original text for copy.
+	class MWrappedLabel final : public MLabel
+	{
+	public:
+		using MLabel::MLabel;
+
+	private:
+		auto HasDynamicChildren() const -> bool override { return true; }
+		MONA_API auto UpdateChildrenAfterLayout() -> void override;
+		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
+		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		mutable std::shared_ptr<const FMonaTextLayout> Wrapped;
+		float Width = 0;
+	};
+
 	// Single-line labels keep the full desired size and source text for search and rename.
 	class MEllipsisLabel final : public MLabel
 	{
@@ -170,6 +185,11 @@ namespace Durin
 		MONA_API static auto Create(std::string Caption, std::function<void()> OnClick, std::optional<FMonaButtonStyle> Style = {})
 			-> std::shared_ptr<MButton>;
 		MONA_API auto SetText(std::string Caption) -> void;
+		auto GetCaption() const -> std::string
+		{
+			if (auto Label = CaptionLabel.lock()) return Label->GetText();
+			return {};
+		}
 
 	private:
 		auto Activate(EMonaInputSource) -> void override { if (Click) Click(); }
@@ -305,6 +325,7 @@ namespace Durin
 		MONA_API MEditableText(std::string Initial, FCommit OnCommit, std::optional<FMonaEditableStyle> Style = {});
 		MONA_API auto SetText(std::string Value) -> void;
 		MONA_API auto SetReadOnly(bool ReadOnly) -> void;
+		auto SetBubbleUnchangedEscape(bool Value) -> void { bBubbleUnchangedEscape = Value; }
 
 	protected:
 		auto SupportsKeyboardFocus() const -> bool override { return !bReadOnly; }
@@ -314,6 +335,7 @@ namespace Durin
 
 	private:
 		FCommit Commit;
+		bool bBubbleUnchangedEscape = false;
 		bool bReadOnly = false;
 	};
 

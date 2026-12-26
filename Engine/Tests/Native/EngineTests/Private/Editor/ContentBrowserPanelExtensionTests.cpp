@@ -60,7 +60,8 @@ namespace Durin
 		int Saves = 0, Copies = 0, Moves = 0, Opens = 0, Renames = 0, Duplicates = 0, Deletes = 0;
 		ContentBrowser::EContentBrowserItemSaveFlags LastFlags = ContentBrowser::EContentBrowserItemSaveFlags::None;
 		std::function<void()> OnCanCopy;
-		std::string SaveFailurePath;
+		std::string SaveFailurePath, OpenedPath;
+		bool AllowOpen = true;
 		struct FPayload : ContentBrowser::IContentBrowserItemDataPayload
 		{
 			ContentBrowser::FContentBrowserOperationContext Host;
@@ -107,10 +108,11 @@ namespace Durin
 			LastFlags = Flags;
 			return std::ranges::any_of(Items, [&](const auto& Item) { return Item.GetVirtualPath() != SaveFailurePath; });
 		}
-		auto CanEditItem(const ContentBrowser::FContentBrowserItemData& Item, std::string*) const -> bool override { return Item.GetOwnerDataSource() == this; }
+		auto CanEditItem(const ContentBrowser::FContentBrowserItemData& Item, std::string*) const -> bool override { return AllowOpen && Item.GetOwnerDataSource() == this; }
 		auto EditItem(const ContentBrowser::FContentBrowserItemData& Item) -> bool override
 		{
 			if (Item.GetOwnerDataSource() != this) return false;
+			OpenedPath = Item.GetVirtualPath();
 			++Opens;
 			return true;
 		}
@@ -539,7 +541,7 @@ namespace Durin::ContentBrowser::Private
 			.Id = "test.hidden-host", .Label = "Feature dialog", .Mutation = EContentMutation::MutatesContent,
 			.IsApplicable = [](const auto&) { return true; },
 			.Invoke = [&](const auto& Invocation) { Owner = Invocation.Host; ++Invocations; },
-			.DrawHostPresentation = [&](const FExtensionHost& Host, bool Allowed) {
+			.PresentHost = [&](const FExtensionHost& Host, bool Allowed) {
 				EXPECT_TRUE(Host.Matches(Owner.Lifetime));
 				EXPECT_FALSE(Host.IsExpired());
 				EXPECT_FALSE(Allowed);
@@ -575,7 +577,7 @@ namespace Durin::ContentBrowser::Private
 			ASSERT_TRUE(Root.SetContent(nullptr));
 			View->Update(false);
 			Panel.TickWhenHidden();
-			Panel.DrawHostPresenters(false);
+			Panel.DispatchHostPresenters(ContentBrowser::EHostPhase::Draw, false);
 			EXPECT_EQ(Draws, 1);
 			ASSERT_TRUE(Root.SetContent(View->Content()));
 			View->Update(false);
@@ -584,7 +586,7 @@ namespace Durin::ContentBrowser::Private
 			EXPECT_EQ(Panel.GetAdmissionState(), EAdmissionState::Stopped);
 			EXPECT_FALSE(Panel.RequestFocus());
 			EXPECT_FALSE(Panel.CreateRetainedBrowser());
-			Panel.DrawHostPresenters(true);
+			Panel.DispatchHostPresenters(ContentBrowser::EHostPhase::Draw, true);
 			EXPECT_EQ(Stops, 1);
 		}
 		Dispatch();
@@ -777,7 +779,7 @@ namespace Durin::ContentBrowser::Private
 		auto Registration = RegisterExtension({
 			.Id = "test.dialog", .Label = "Test Import", .Category = EExtensionCategory::Import,
 			.Mutation = EContentMutation::MutatesContent, .IsApplicable = [](const auto&) { return true; },
-			.Invoke = [&](const auto&) { ++Calls; }, .DrawHostPresentation = [](const auto&, bool) {},
+			.Invoke = [&](const auto&) { ++Calls; }, .PresentHost = [](const auto&, bool) {},
 			.StopHostPresentation = [](const auto&) {}}, Error);
 		ASSERT_TRUE(Registration.IsValid()) << Error;
 		auto Entry = [&](const std::filesystem::path& Path, std::string_view Label) -> FBrowserAction {
@@ -799,6 +801,23 @@ namespace Durin::ContentBrowser::Private
 		Import.Run();
 		EXPECT_EQ(Reveals, 1);
 		EXPECT_EQ(Calls, 1);
+		int Ticks = 0, NativeOpens = 0;
+		auto Native = RegisterExtension({
+			.Id = "test.native", .Label = "Native Import", .Category = EExtensionCategory::Import,
+			.Mutation = EContentMutation::MutatesContent, .IsApplicable = [](const auto&) { return true; },
+			.Invoke = [&](const auto&) { ++NativeOpens; }, .HostPhase = EHostPhase::Tick,
+			.PresentHost = [&](const FExtensionHost& Owner, bool) { EXPECT_FALSE(Owner.IsExpired()); ++Ticks; }}, Error);
+		ASSERT_TRUE(Native.IsValid()) << Error;
+		Entry(Child, "Native Import").Run();
+		EXPECT_EQ(NativeOpens, 1);
+		Panel.DispatchHostPresenters(EHostPhase::Draw, true);
+		EXPECT_EQ(Ticks, 0);
+		EXPECT_EQ(Reveals, 1);
+		Panel.DispatchHostPresenters(EHostPhase::Tick, true);
+		EXPECT_EQ(Ticks, 1);
+		Native.Reset();
+		Panel.DispatchHostPresenters(EHostPhase::Tick, true);
+		EXPECT_EQ(Ticks, 1);
 		std::filesystem::rename(Child, Directory / "Moved");
 		Import.Run();
 		EXPECT_EQ(Calls, 1);
@@ -874,6 +893,27 @@ namespace Durin::ContentBrowser::Private
 		Panel.SelectItem(1, false, false);
 		Panel.SelectItem(2, true, false);
 		Pump();
+		FMonaStyles Styles;
+		constexpr uint32 Active = 0xff225577, Inactive = 0xff112233;
+		Styles.TableRow.Active = FMonaBrush::Solid(Active);
+		Styles.TableRow.Inactive = FMonaBrush::Solid(Inactive);
+		Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+		ASSERT_TRUE(Root.SetFocus(Grid));
+		Pump();
+		// The folder tree uses the same selection brushes outside the grid.
+		auto Cards = [&](uint32 Color) {
+			const auto Clip = Grid->GetArrangedGeometry().Clip;
+			return std::ranges::count_if(*Root.GetSnapshot(), [&](const FMonaDrawElement& Box) {
+				return Box.Color == Color && Clip.Contains((Box.Bounds.Min + Box.Bounds.Max) * .5f);
+			});
+		};
+		EXPECT_EQ(Cards(Active), 2);
+		EXPECT_EQ(Cards(Inactive), 0);
+		ASSERT_TRUE(Root.SetFocus(nullptr));
+		Pump();
+		EXPECT_EQ(Cards(Active), 0);
+		EXPECT_EQ(Cards(Inactive), 2);
+		EXPECT_EQ(Panel.GetSelection().Selected.size(), 2u);
 		const auto Min = Grid->GetArrangedGeometry().Clip.Min;
 		const auto Folder = Min + FVector2f(20, 20);
 		const auto File = Folder + FVector2f(Grid->IconSize + 16, 0);
@@ -1011,7 +1051,7 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		const auto Items = Panel.GetModel().GetItems();
 		ASSERT_EQ(Items.size(), 1u);
-		auto Card = std::make_shared<MBrowserCard>();
+		auto Card = std::make_shared<MBrowserCard>(std::weak_ptr<MWidget>{});
 		Card->Bind(&Items[0]);
 		FMonaWidgetRoot Root;
 		Root.SetSurface({160, 160}, 1.f);
@@ -1082,6 +1122,104 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_TRUE(Panel.GetSelection().Selected.empty());
 	}
 
+	TEST_F(FContentBrowserPanelExtensionTests, DoubleClickNavigatesFoldersWithoutAddingDuplicateHistory)
+	{
+		const auto Directory = Testing::CreateTestFixtureDirectory("BrowserFolderActivation");
+		std::filesystem::create_directory(Directory / "Child");
+		const std::array Mounts{FMountPoint{.VirtualRoot = "/FolderActivation/", .Owner = EMountOwner::Test,
+			.Root = Directory, .bAutoScan = true, .bContentWritable = true}};
+		Testing::FScopedMountRegistryFixture Registry(Mounts);
+		ASSERT_TRUE(Registry.IsValid());
+		for (uint8 Mode : {0, 1})
+		{
+			SCOPED_TRACE(Mode);
+			FContentBrowserPanel Panel({.ViewMode = Mode, .LastDirectory = Directory.generic_string()}, {}, {.DataSubsystem = BrowserData});
+			auto View = Panel.CreateRetainedBrowser();
+			FMonaWidgetRoot Root;
+			Root.SetSurface({800, 460}, 1.f);
+			ASSERT_TRUE(Root.SetContent(View->Content()));
+			View->Update(false);
+			FContentBrowserPanelTestAccess::FinishCapture(Panel);
+			View->Update(false);
+			Root.Update();
+			auto List = FindBrowserResults(Root);
+			ASSERT_TRUE(List && List->GetVisibleRow(0));
+			const auto Point = List->GetVisibleRow(0)->GetArrangedGeometry().Clip.Min + FVector2f(20, 12);
+			const auto Before = Panel.GetModel().GetHistoryIndex();
+			for (double Time : {1., 1.1})
+			{
+				ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}, Time));
+				ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Point}, Time));
+			}
+			EXPECT_EQ(Panel.GetModel().GetCurrentVirtualPath(), "/FolderActivation/Child/");
+			EXPECT_EQ(Panel.GetModel().GetHistoryIndex(), Before + 1);
+		}
+	}
+
+	TEST_F(FContentBrowserPanelExtensionTests, GridAndListDoubleClickOpenOnlyTheSamePublishedItem)
+	{
+		auto* Probe = AddProbe("/Activation/");
+		ASSERT_TRUE(Probe);
+		Probe->Paths = {"/Activation/A.note", "/Activation/B.note"};
+		for (uint8 Mode : {0, 1})
+		{
+			SCOPED_TRACE(Mode);
+			Probe->Opens = 0;
+			FContentBrowserPanel Panel({.ViewMode = Mode}, {}, {.DataSubsystem = BrowserData});
+			ASSERT_TRUE(Panel.NavigateToPhysical("/Activation/"));
+			auto View = Panel.CreateRetainedBrowser();
+			FMonaWidgetRoot Root;
+			Root.SetSurface({800, 460}, 1.f);
+			ASSERT_TRUE(Root.SetContent(View->Content()));
+			auto Update = [&] { View->Update(false); Root.Update(); };
+			Update();
+			FContentBrowserPanelTestAccess::FinishCapture(Panel);
+			Update();
+			Update();
+			ASSERT_EQ(Panel.GetModel().GetItems().size(), 2u);
+			auto List = FindBrowserResults(Root);
+			ASSERT_TRUE(List && List->GetVisibleRow(0));
+			const auto Point = List->GetVisibleRow(0)->GetArrangedGeometry().Clip.Min + FVector2f(20, 12);
+			auto Click = [&](double Time, EKeyModFlags Mods = EKeyModFlags::None) {
+				EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = Point, .Mods = Mods}, Time));
+				Update();
+				EXPECT_TRUE(Root.Dispatch({EMonaInput::Up, Point}, Time));
+				Update();
+			};
+			Click(1);
+			EXPECT_EQ(Probe->Opens, 0);
+			Click(1.1);
+			EXPECT_EQ(Probe->Opens, 1);
+			EXPECT_EQ(Probe->OpenedPath, Probe->Paths[0]);
+			Click(1.2);
+			Panel.SetSort(EContentBrowserSortColumn::Name, false);
+			Update();
+			ASSERT_EQ(Panel.GetModel().GetItems()[0].GetVirtualPath(), Probe->Paths[1]);
+			Click(1.3);
+			EXPECT_EQ(Probe->Opens, 1);
+			Click(2);
+			Click(2.1, EKeyModFlags::Control);
+			Click(3);
+			Probe->AllowOpen = false;
+			Click(3.1);
+			Probe->AllowOpen = true;
+			EXPECT_EQ(Probe->Opens, 1);
+			Click(4);
+			Root.Dispatch({EMonaInput::Down, Point}, 4.1);
+			Root.Dispatch({EMonaInput::Move, Point + FVector2f(14, 0)});
+			Root.Dispatch({EMonaInput::Up, Point});
+			EXPECT_EQ(Probe->Opens, 1);
+			Click(4.5);
+			Panel.ClearSelection();
+			Click(4.6);
+			EXPECT_EQ(Probe->Opens, 1);
+			Click(6);
+			Click(6.1);
+			EXPECT_EQ(Probe->Opens, 2);
+			EXPECT_EQ(Probe->OpenedPath, Probe->Paths[1]);
+		}
+	}
+
 	TEST_F(FContentBrowserPanelExtensionTests, RetainedSearchKeyboardOpenAndCompactRemount)
 	{
 		auto* Probe = AddProbe("/BrowserPilot/");
@@ -1099,6 +1237,8 @@ namespace Durin::ContentBrowser::Private
 		View->Update(false);
 		Root.Update();
 		ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
+		// An unchanged search yields Escape to the containing drawer.
+		EXPECT_FALSE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Escape}));
 		ASSERT_EQ(Panel.GetModel().GetItems().size(), 1u);
 		auto List = FindBrowserResults(Root);
 		ASSERT_TRUE(List);

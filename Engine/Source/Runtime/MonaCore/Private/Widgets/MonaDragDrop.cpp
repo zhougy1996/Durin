@@ -38,6 +38,7 @@ namespace Durin
 		const auto Delta = Event.Position - *DragOrigin;
 		constexpr float Threshold = 5.f;
 		if (Delta.x * Delta.x + Delta.y * Delta.y < Threshold * Threshold) return false;
+		Click = {};
 		DragOrigin.reset();
 		auto Source = GetCapture();
 		if (!Source) return false;

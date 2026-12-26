@@ -14,12 +14,14 @@ extern char** environ;
 namespace Durin
 {
 	auto ShowMessageDialog(std::string_view Title, std::string_view Message,
-		bool Decline, bool Interactive) -> EMessageDialogResult
+		bool Decline, bool Interactive, [[maybe_unused]] void* ParentWindowHandle) -> EMessageDialogResult
 	{
 		if (!Interactive) return EMessageDialogResult::Error;
 #if defined(_WIN32)
-		const int Result = ::MessageBoxW(::GetActiveWindow(), StringUtils::Utf8ToWide(Message).c_str(),
-			StringUtils::Utf8ToWide(Title).c_str(), (Decline ? MB_YESNOCANCEL : MB_OKCANCEL) | MB_ICONQUESTION | MB_DEFBUTTON2);
+		const auto Owner = ParentWindowHandle ? static_cast<HWND>(ParentWindowHandle) : ::GetActiveWindow();
+		const auto DefaultButton = ParentWindowHandle && Decline ? MB_DEFBUTTON3 : MB_DEFBUTTON2;
+		const int Result = ::MessageBoxW(Owner, StringUtils::Utf8ToWide(Message).c_str(),
+			StringUtils::Utf8ToWide(Title).c_str(), (Decline ? MB_YESNOCANCEL : MB_OKCANCEL) | MB_ICONQUESTION | DefaultButton);
 		if (Result == IDYES || Result == IDOK) return EMessageDialogResult::Yes;
 		if (Result == IDNO) return EMessageDialogResult::No;
 		return Result == IDCANCEL ? EMessageDialogResult::Cancel : EMessageDialogResult::Error;

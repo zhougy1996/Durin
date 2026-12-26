@@ -72,6 +72,13 @@ namespace Durin
 		std::function<void()> Cancel;
 		bool bCancelRequested = false;
 		bool bHovered = false;
+
+		auto CanCancel() const -> bool { return Type == ENotificationType::Progress && bool(Cancel); }
+		auto ActionLabel() const -> const char*
+		{
+			if (CanCancel()) return bCancelRequested ? "Canceling..." : "Cancel";
+			return Action ? Action->Label.c_str() : nullptr;
+		}
 	};
 
 	// Serializes notification producers and owns live and session-history entries.
@@ -98,7 +105,11 @@ namespace Durin
 		DURINED_API auto InvokeAction(FNotificationId Id) -> bool;
 		DURINED_API auto RequestCancel(FNotificationId Id) -> bool;
 		auto GetNotifications() const -> const std::vector<FNotification>& { return Notifications; }
-		auto GetStatusNotification() const -> const std::optional<FNotification>& { return StatusNotification; }
+		auto GetStatusNotification() const -> const FNotification*
+		{
+			if (!StatusTasks.empty()) return &StatusTasks.back();
+			return StatusNotification ? &*StatusNotification : nullptr;
+		}
 		auto GetHistory() const -> const std::vector<FNotification>& { return History; }
 		DURINED_API auto ClearHistory() -> void;
 
@@ -120,6 +131,8 @@ namespace Durin
 		std::vector<std::function<void()>> PendingCommands;
 		std::vector<FNotification> Notifications;
 		std::optional<FNotification> StatusNotification;
+		// Active tasks outlive replaceable feedback, even when excluded from history.
+		std::vector<FNotification> StatusTasks;
 		// History is session-only and intentionally independent from toast lifetime/dismissal.
 		std::vector<FNotification> History;
 	};

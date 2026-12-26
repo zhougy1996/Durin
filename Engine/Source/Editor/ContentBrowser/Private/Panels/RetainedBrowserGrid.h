@@ -13,7 +13,7 @@ namespace Durin::ContentBrowser::Private
 	class MBrowserCard final : public TMonaStyled<MCompoundWidget, &FMonaStyles::TableRow>
 	{
 	public:
-		MBrowserCard() { InitializeStyle({}); }
+		explicit MBrowserCard(std::weak_ptr<MWidget> InGrid) : Grid(std::move(InGrid)) { InitializeStyle({}); }
 		auto Bind(const FContentBrowserItem* Item) -> void;
 		auto ReleaseImage() -> void { Present({}, bSelected, bActive); }
 		auto Present(const FContentBrowserThumbnailView& View, bool Selected, bool Active) -> void;
@@ -24,6 +24,7 @@ namespace Durin::ContentBrowser::Private
 			Style = Value;
 			Invalidate(EMonaDirty::Paint);
 		}
+		std::weak_ptr<MWidget> Grid;
 		FMonaTableRowStyle Style;
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		auto OnHoverChanged(bool) -> void override { Invalidate(EMonaDirty::Paint); }

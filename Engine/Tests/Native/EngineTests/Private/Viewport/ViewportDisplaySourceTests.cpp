@@ -252,6 +252,25 @@ TEST(FMonaControls, ScrollingReleasesSupersededPagesAndPreservesInFlightGlyphs)
 	for (const auto& Page : Retired) EXPECT_TRUE(Page.expired());
 }
 
+TEST(FMonaControls, WrappedDiagnosticsKeepOriginalTextAndReflowAtClusterBoundaries)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	const std::string Full = "Import error\n目录目录目录目录目录目录目录目录目录目录.dasset";
+	auto Label = std::make_shared<MWrappedLabel>(Full);
+	ASSERT_TRUE(Root.SetSurface({480, 320}, 1));
+	ASSERT_TRUE(Root.SetContent(Label));
+	Root.Update();
+	const float Height = Label->GetCachedDesiredSize().y;
+	ASSERT_TRUE(Root.SetSurface({90, 320}, 1));
+	Root.Update();
+	EXPECT_GT(Label->GetCachedDesiredSize().y, Height);
+	EXPECT_EQ(Label->GetText(), Full);
+	ASSERT_TRUE(Root.SetSurface({480, 320}, 1));
+	Root.Update();
+	EXPECT_EQ(Label->GetCachedDesiredSize().y, Height);
+}
+
 TEST(FMonaControls, EllipsisReusesMeasuredClustersWhenWidthChanges)
 {
 	using namespace Durin;
@@ -4343,6 +4362,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto OnStyleChanged() -> void override { SetColor(FMonaStyleSet::Resolve(GetStyleSet()).Label.Text.Foreground); }
 		int Begins = 0, Ends = 0, Losses = 0, Escapes = 0;
+		int DoublePresses = 0, DoubleReleases = 0;
 		std::function<void()> OnLoss;
 		EKeyModFlags DownMods = EKeyModFlags::None;
 		std::vector<uint32> Characters;
@@ -4352,6 +4372,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 			if (Event.Type == EMonaInput::Down)
 			{
 				++Begins;
+				if (Event.bDoubleClick) ++DoublePresses;
 				DownMods = Event.Mods;
 				return {.bHandled = true, .bFocus = true, .bCapture = true};
 			}
@@ -4362,7 +4383,11 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 				++Escapes;
 				return {.bHandled = true, .bRelease = true};
 			}
-			if (Event.Type == EMonaInput::Up) ++Ends;
+			if (Event.Type == EMonaInput::Up)
+			{
+				++Ends;
+				if (Event.bDoubleClick) ++DoubleReleases;
+			}
 			if (Event.Type == EMonaInput::CaptureLost)
 			{
 				++Losses;
@@ -4533,6 +4558,16 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	EXPECT_FALSE(App.GetPointerCaptureWindow());
 	Handler->OnWindowResize(Native, 960, 720, false);
 	Handler->OnWindowFocus(Native, true);
+	// GLFW releases native capture after each completed click, including the first of a pair.
+	for (int Click = 0; Click < 3; ++Click)
+	{
+		Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10});
+		Handler->OnMouseUp(Native, EMouseButton::Left, {10, 10});
+		Handler->OnMouseCaptureLost(Native);
+		EXPECT_FALSE(App.GetPointerCaptureWindow());
+		EXPECT_EQ(Probe->DoublePresses, Click == 0 ? 0 : 1);
+		EXPECT_EQ(Probe->DoubleReleases, Probe->DoublePresses);
+	}
 	Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10});
 	App.PrepareSurfaces();
 	App.RequestDestroyWindow(Window);

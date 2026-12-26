@@ -68,8 +68,14 @@ namespace Durin::TextureEditor
 						? "Pending" : Resource ? "Complete" : "Not initialized");
 				};
 				AddDetailTextRows(Builder.EditCategory("ResourceStatus", "Resource Status"),
-					"CPU Status Pixel Format Mip Count Mip Range Platform Bytes Residency GPU Availability Resource Update",
-					VisitStatus);
+					"Resource Update", VisitStatus, DetailTextChanges([Weak = TWeakObjectPtr<DTexture2D>(Owner)] {
+						auto* Texture = Weak.Get();
+						auto* Resource = Texture ? Texture->GetResource() : nullptr;
+						return std::tuple{Texture ? Texture->GetPlatformData() : nullptr,
+							Texture && Texture->HasPlatformData(), Resource,
+							Texture && Texture->HasPendingRenderResourceInitialization(),
+							Resource && !Resource->IsProxy() && bool(Resource->GetTextureRHI_GameThread())};
+					}));
 			}
 		};
 	}

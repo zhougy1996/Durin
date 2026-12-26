@@ -1,5 +1,6 @@
 #include "Widgets/MonaWidgetRoot.h"
 #include "MonaEventRouter.h"
+#include "Misc/Time.h"
 #include "Application/MonaUICommandList.h"
 
 namespace Durin
@@ -79,6 +80,7 @@ namespace Durin
 			|| !std::isfinite(LogicalExtent.x) || !std::isfinite(LogicalExtent.y)) return false;
 		if (Surface.GetLocalSize() != LogicalExtent || Surface.PixelScale != PixelScale)
 		{
+			Click = {};
 			if (Surface.PixelScale != PixelScale) bMeasure = true;
 			const FMonaRect Bounds{{}, LogicalExtent};
 			Surface = {Bounds, Bounds, PixelScale};
@@ -454,12 +456,14 @@ namespace Durin
 		{
 			const auto& Bucket = HitGrid.Cells[HitGrid.Cell(Position)];
 			for (auto It = Bucket.rbegin(); It != Bucket.rend(); ++It)
-				if (Entries[*It].Geometry.Clip.Contains(Position)) return Entries[*It].Widget.lock();
+				if (Entries[*It].Geometry.Clip.Contains(Position))
+					if (auto Widget = Entries[*It].Widget.lock(); Widget && Widget->IsSelfHitTestVisible()) return Widget;
 		}
 		else
 		{
 			for (auto It = Entries.rbegin(); It != Entries.rend(); ++It)
-				if (It->Geometry.Clip.Contains(Position)) return It->Widget.lock();
+				if (It->Geometry.Clip.Contains(Position))
+					if (auto Widget = It->Widget.lock(); Widget && Widget->IsSelfHitTestVisible()) return Widget;
 		}
 		return {};
 	}
@@ -499,6 +503,7 @@ namespace Durin
 			return Target;
 		};
 		Take(Requester);
+		Take(Click.Target);
 		auto Captor = Capture.Take(Subtree);
 		auto Focused = Focus.Take(Subtree);
 		if (Popup && (!Subtree || (Focused && Focused == Anchor.lock()))) ClosePopup();
@@ -535,6 +540,7 @@ namespace Durin
 			return;
 		}
 		PointerPixels.reset();
+		Click = {};
 		bDispatch = true;
 		ChangeHover({});
 		if (IsDragDropping()) ChangeDragTarget({});
@@ -551,6 +557,7 @@ namespace Durin
 			Pending.emplace_back([this] { LoseCapture(); });
 			return;
 		}
+		Click = {};
 		if (IsDragDropping()) return CancelDragDrop();
 		DragOrigin.reset();
 		auto Captor = GetCapture();
@@ -608,6 +615,7 @@ namespace Durin
 		if (Next && NextPath.empty()) return false;
 		auto Previous = GetFocus();
 		if (Previous == Next) return true;
+		if (Click.Released || Click.Double) Click = {};
 		const auto Version = ++FocusVersion;
 		FocusCause = Cause;
 		Focus.Assign(NextPath);
@@ -632,7 +640,7 @@ namespace Durin
 		return true;
 	}
 
-	auto FMonaWidgetRoot::Dispatch(FMonaInput Event) -> bool
+	auto FMonaWidgetRoot::Dispatch(FMonaInput Event, std::optional<double> TimeSeconds) -> bool
 	{
 		if (bTraversing || bDispatch || Event.Type == EMonaInput::DragDetected || Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost
 			|| Event.Type == EMonaInput::FocusReceived || Event.Type == EMonaInput::PointerLeave)
@@ -649,6 +657,12 @@ namespace Durin
 			bRefreshHover = true;
 		}
 		const bool WasDragging = IsDragDropping();
+		const bool Down = Event.Type == EMonaInput::Down;
+		const bool Up = Event.Type == EMonaInput::Up;
+		const auto Position = Event.DesktopPosition.value_or(FVector2d(Event.Position));
+		Event.bDoubleClick = false;
+		if (WasDragging || Event.bPointerOccluded || Event.Mods != EKeyModFlags::None
+			|| (!Down && !Up && Event.Type != EMonaInput::Move)) Click = {};
 		Event.Position = Surface.PixelsToSurface(Event.Position);
 		Event.Geometry = Surface;
 		if (WasDragging && !bFocusRoute) Session.Event.Pointer = Event;
@@ -677,6 +691,7 @@ namespace Durin
 		if (auto Owner = Anchor.lock(); Owner && Event.Type == EMonaInput::Down && !std::ranges::contains(Path, Owner, &FMonaArrangedWidget::Widget)
 			&& !Popup->GetArrangedClip().Contains(Event.Position))
 		{
+			Click = {};
 			ClosePopup();
 			FlushEdits();
 			return true;
@@ -693,11 +708,35 @@ namespace Durin
 		const auto Current = Commands ? Commands->CaptureTarget() : FMonaUICommandList::FGuard{};
 		bDispatch = true;
 		FMonaReply Reply;
-		auto Target = FMonaEventRouter::Bubble(Path, Event, [&](MWidget& Node, const FMonaInput& Routed) {
+		// Qualify the second press, but only its original recipient may observe the pair.
+		// Capture still owns a normal release. A detected drag revokes the candidate.
+		const auto Previous = Down || Up ? Click.Target.lock() : nullptr;
+		const bool Eligible = !Event.bPointerOccluded && Event.Mods == EKeyModFlags::None;
+		if (Down)
+		{
+			const auto Now = TimeSeconds ? *TimeSeconds : FTime::Seconds();
+			const auto Delta = Position - Click.Position;
+			const bool Pair = Eligible && !OldCapture && Previous && Click.Released
+				&& Now >= Click.Time && Now - Click.Time <= DoubleClickInterval
+				&& std::abs(Delta.x) <= DoubleClickHalfExtent.x && std::abs(Delta.y) <= DoubleClickHalfExtent.y;
+			Click = {.Position = Position, .Time = Now, .Double = Pair};
+		}
+		auto Target = FMonaEventRouter::Bubble(Path, Event, [&](MWidget& Node, FMonaInput Routed) {
+			Routed.bDoubleClick = Click.Double && Previous.get() == &Node && Node.IsHovered();
 			Reply = Node.OnInput(Routed);
 			return Reply.bHandled;
 		});
 		Path.clear();
+		if (Down)
+		{
+			if (Eligible && !OldCapture) Click.Target = Target;
+			Click.Double = Click.Double && Target == Previous;
+		}
+		else if (Up)
+		{
+			if (!Click.Double && !Click.Released && Target && Target == Previous && Target->IsHovered()) Click.Released = true;
+			else Click = {};
+		}
 
 		const bool Detect = Reply.bHandled && Reply.bDetectDrag && Event.Type == EMonaInput::Down;
 		if (Detect) Reply.bCapture = true;
