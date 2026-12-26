@@ -70,7 +70,7 @@ namespace Durin
 		ENGINE_API virtual auto GetComponentInstanceData() const -> std::shared_ptr<FActorComponentInstanceData>;
 
 		auto IsRegistered() const -> bool { return bRegistered; }
-		auto SetCreationMethod(EComponentCreationMethod Method) -> void { CreationMethod = Method; }
+		ENGINE_API auto SetCreationMethod(EComponentCreationMethod Method) -> void;
 		auto GetCreationMethod() const -> EComponentCreationMethod { return CreationMethod; }
 		auto IsOwnedByActor() const -> bool { return bOwnedByActor; }
 		auto HasBegunPlay() const -> bool { return PlayState != EComponentPlayState::NotBegun; }

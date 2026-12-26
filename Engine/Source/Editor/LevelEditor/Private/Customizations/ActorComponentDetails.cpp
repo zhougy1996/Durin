@@ -105,10 +105,12 @@ namespace Durin::LevelEditor
 				});
 			Builder.SetCacheValidator([Actor = TWeakObjectPtr<AActor>(&Actor),
 				Root = TWeakObjectPtr<DSceneComponent>(Actor.GetRootComponent()),
-				Components = std::move(Components)] {
+				Components = std::move(Components), Revision = DetailsPanelTargeting::GetComponentRevision(Actor)]() mutable {
 				const auto* Current = Actor.Get();
 				if (!Current || Root.Get() != Current->GetRootComponent()
 					|| Root.GetKey() != FObjectKey(Current->GetRootComponent())) return false;
+				const auto CurrentRevision = DetailsPanelTargeting::GetComponentRevision(*Current);
+				if (Revision == CurrentRevision) return true;
 				size_t Index = 0;
 				for (const auto& Entry : Current->GetComponents())
 				{
@@ -116,7 +118,9 @@ namespace Durin::LevelEditor
 					if (Index == Components.size() || !Components[Index].Matches(Entry.Get())) return false;
 					++Index;
 				}
-				return Index == Components.size();
+				if (Index != Components.size()) return false;
+				Revision = CurrentRevision;
+				return true;
 			});
 		}
 

@@ -162,6 +162,7 @@ namespace Durin::PropertyEditor
 	private:
 		friend class FPropertyHandleBase;
 		friend class FPropertyEditSession;
+		friend class FRetainedPropertyRefresh;
 		friend class FFixedArrayHandle;
 		template<typename, typename> friend class FPropertyHandleContainer;
 		friend class ::Durin::FPropertyView;

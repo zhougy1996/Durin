@@ -46,6 +46,8 @@ namespace Durin
 		COREDOBJECT_API static auto IsExitPurge() -> bool;
 		auto GetNum() const -> uint64 { return static_cast<uint64>(Objects.size()); }
 		auto GetRevision() const -> uint64 { return Revision; }
+		// A rename within one Outer leaves membership and replacement validation unchanged.
+		auto GetNameRevision() const -> uint64 { return NameRevision; }
 		auto GetGarbageNum() const -> uint64 { return GarbageObjectCount; }
 		COREDOBJECT_API auto GetAll(EObjectQueryScope Scope) const -> std::vector<DObject*>;
 		// Unordered snapshot. Published queries omit pending destruction.
@@ -117,6 +119,7 @@ namespace Durin
 		std::unordered_map<const DClass*, std::vector<DObject*>> ClassToObjects;
 		uint64 GarbageObjectCount = 0;
 		uint64 Revision = 1;
+		uint64 NameRevision = 1;
 
 		// Equal identities can coexist during package publication and retirement.
 		struct FOuterName

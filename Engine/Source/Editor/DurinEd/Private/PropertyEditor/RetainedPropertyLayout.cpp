@@ -9,6 +9,8 @@
 #include "DObject/PropertyChange.h"
 #include "PropertyEditor/StructPropertyChildren.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
+#include "PropertyEditor/PropertyValueDraft.h"
+#include "DObject/PropertyKindTraits.h"
 
 namespace Durin::PropertyEditor
 {
@@ -387,6 +389,38 @@ namespace Durin::PropertyEditor
 		for (auto& Group : Groups)
 			for (auto& Row : Group.Rows) Custom.push_back(std::move(Row));
 		return Custom;
+	}
+
+	auto FRetainedPropertyRefresh::WatchValue(DObject& Owner, const IPropertyHandle* Handle, EPropertyEditState State)
+		-> std::function<bool()>
+	{
+		// Direct setters do not necessarily send notifications. Only inline storage is stable
+		// for the lifetime of one owner generation. Collections and mixed selections re-resolve.
+		if (!Handle || Handle->GetNumPerObjectValues() != 1 || State != EPropertyEditState::Editable) return {};
+		auto Target = Handle->ResolveTarget();
+		if (Target.Object != &Owner || Target.SnapshotContainer != &Owner || !Target.LeafProperty) return {};
+		if (!DurinCodeGen::IsFixedWidthScalarKind(Target.LeafProperty->GetKind())) return {};
+		for (const auto& Step : Target.Path)
+		{
+			if (Step.Selector != EPropertyPathSelector::None && Step.Selector != EPropertyPathSelector::StaticArrayIndex) return {};
+			if (!Step.Property || !Step.Property->GetMetaData("EditCondition").empty()
+				|| (Step.Property->HasValueAccessors() && !IsVectorAxis(*Step.Property))) return {};
+		}
+		FResolvedPropertyValue Value;
+		if (!ResolveReflectedPropertyValue(Target, Value)) return {};
+		const auto Size = Value.Property->GetValueSize();
+		if (!Size || Size > sizeof(uint64)) return {};
+		const auto* Data = Value.Property->GetValuePtr(Value.Container, Value.ArrayIndex);
+		return [Key = FObjectKey(&Owner), Member = Target.MemberProperty, Data, Size, Last = uint64{}, First = true]() mutable {
+			const auto* Object = Key.ResolveObjectPtr();
+			if (!Object || !Object->CanEditChange(Member)) return true;
+			uint64 Current = 0;
+			std::memcpy(&Current, Data, Size);
+			if (!First && Current == Last) return false;
+			First = false;
+			Last = Current;
+			return true;
+		};
 	}
 
 	auto FRetainedPropertyRefresh::Clear() -> void

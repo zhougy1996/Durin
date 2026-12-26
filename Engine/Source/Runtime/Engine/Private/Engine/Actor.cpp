@@ -183,6 +183,7 @@ namespace Durin
 	{
 		if (!Component || Component->GetOwner() != this || OwnsComponent(Component)) return;
 		OwnedComponents.emplace_back(Component);
+		++ComponentRevision;
 		Component->SetOwnedByActor(true);
 	}
 
@@ -195,7 +196,11 @@ namespace Durin
 				return Entry.Get() == Component;
 			}
 		);
-		if (It != OwnedComponents.end()) OwnedComponents.erase(It);
+		if (It != OwnedComponents.end())
+		{
+			OwnedComponents.erase(It);
+			++ComponentRevision;
+		}
 		RemoveInstanceComponent(Component);
 		auto GeneratedIt = std::find_if(GeneratedComponents.begin(), GeneratedComponents.end(),
 			[Component](const FGeneratedComponentRecord& Entry) { return Entry.Component.Get() == Component; });
@@ -800,6 +805,7 @@ namespace Durin
 				&& (Component->GetCreationMethod() != EComponentCreationMethod::Instance || IsInstanceComponent(Component));
 		};
 		const auto Previous = std::exchange(OwnedComponents, {});
+		++ComponentRevision;
 		for (const auto& Component : Previous)
 		{
 			if (Component) Component->SetOwnedByActor(false);

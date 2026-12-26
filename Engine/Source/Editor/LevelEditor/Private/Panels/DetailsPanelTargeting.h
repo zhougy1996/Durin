@@ -17,6 +17,16 @@ namespace Durin::LevelEditor
 
 	namespace DetailsPanelTargeting
 	{
+		// A changed stamp requires comparing the captured dependencies, not a forced rebuild.
+		struct FComponentRevision
+		{
+			uint64 Membership = 0;
+			uint64 Objects = 0;
+			uint64 Names = 0;
+			auto operator==(const FComponentRevision&) const -> bool = default;
+		};
+		auto GetComponentRevision(const AActor& Actor) -> FComponentRevision;
+
 		struct FVolumeSelection
 		{
 			bool Enabled;

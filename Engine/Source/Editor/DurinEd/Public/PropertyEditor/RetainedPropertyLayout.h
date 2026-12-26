@@ -181,8 +181,10 @@ namespace Durin::PropertyEditor
 		{
 			const auto& Handle = Binding->GetHandle();
 			const auto State = Handle ? Handle->GetEditState() : EPropertyEditState::ReadOnly;
-			auto Update = [Binding, Last = Initial, State, Publish = std::move(Publish)]
+			auto Update = [Binding, Last = Initial, State, Publish = std::move(Publish),
+				Changed = WatchValue(Owner, Handle.get(), State)]
 				(bool Force) mutable {
+				if (Changed && !Changed() && !Force) return true;
 				if (const auto& Handle = Binding->GetHandle(); Handle && Handle->GetEditState() != State) return false;
 				if (State == EPropertyEditState::Hidden) return true;
 				const auto Value = Binding->Read();
@@ -204,6 +206,8 @@ namespace Durin::PropertyEditor
 		DURINED_API auto Clear() -> void;
 
 	private:
+		static DURINED_API auto WatchValue(DObject& Owner, const IPropertyHandle* Handle, EPropertyEditState State)
+			-> std::function<bool()>;
 		struct FRow
 		{
 			const FProperty* Member;

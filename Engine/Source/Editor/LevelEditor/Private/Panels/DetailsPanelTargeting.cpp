@@ -2,6 +2,7 @@
 
 #include "Components/SceneComponent.h"
 #include "Engine/Actor.h"
+#include "DObject/DObjectArray.h"
 #include "LevelEditorSelectionSet.h"
 #include "Actors/PostProcessVolume.h"
 #include "PropertyEditor/PropertyHandle.h"
@@ -29,6 +30,11 @@ namespace Durin::LevelEditor::DetailsPanelTargeting
 		std::vector<DObject*> Objects;
 		for (const auto& Actor : Actors) Objects.push_back(Actor.Get());
 		if (const auto Handle = PropertyEditor::MakePropertyHandle(Objects, Name)) Handle->SetValue(Value);
+	}
+
+	auto GetComponentRevision(const AActor& Actor) -> FComponentRevision
+	{
+		return {Actor.GetComponentRevision(), GDObjectArray.GetRevision(), GDObjectArray.GetNameRevision()};
 	}
 
 	auto IsLiveComponent(const DActorComponent* Component) -> bool

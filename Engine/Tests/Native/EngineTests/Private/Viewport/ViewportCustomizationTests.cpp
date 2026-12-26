@@ -161,6 +161,37 @@ TEST(FActorComponentDetailsTests, StaticMeshActorUsesCuratedCategoriesAndKeepsCo
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
+TEST(FActorComponentDetailsTests, CachedActorLayoutRechecksOnlyItsOwnComponentDependencies)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	auto& Registry = FDetailCustomizationRegistry::Get();
+	FDetailCustomizationGuard Guard{Registry.RegisterDetailCustomization(AActor::StaticClass(), CreateActorDetailsCustomization())};
+	ASSERT_TRUE(Guard.Handle);
+	Tests::FActorEditorFixture Fixture;
+	auto* Actor = Fixture.GetWorld()->SpawnActor<AActor>("WatchedActor");
+	ASSERT_TRUE(Actor);
+	auto* Component = Actor->AddInstanceComponent(DCameraComponent::StaticClass(), "Camera");
+	ASSERT_TRUE(Component);
+	FLevelEditorContext Context;
+	Tests::FLevelEditorModeTestHost Editor(Context);
+	FLevelDetailLayoutBuilder Layout(Editor);
+	Layout.ApplyRegisteredCustomizations(Actor);
+	ASSERT_TRUE(Layout.IsCacheValid());
+	auto* Unrelated = Fixture.GetWorld()->SpawnActor<AActor>("OtherActor");
+	ASSERT_TRUE(Unrelated);
+	ASSERT_TRUE(Unrelated->Rename("OtherActorRenamed"));
+	EXPECT_TRUE(Layout.IsCacheValid());
+	auto* Other = Actor->AddInstanceComponent(DCameraComponent::StaticClass(), "Second");
+	ASSERT_TRUE(Other);
+	EXPECT_FALSE(Layout.IsCacheValid());
+	FLevelDetailLayoutBuilder Both(Editor);
+	Both.ApplyRegisteredCustomizations(Actor);
+	ASSERT_TRUE(Other->Rename("RenamedCamera"));
+	EXPECT_FALSE(Both.IsCacheValid());
+	EXPECT_FALSE(Both.IsCacheValid());
+}
+
 TEST(FActorComponentDetailsTests, RetainedActorUsesSharedGroupsSearchAndComponentHistory)
 {
 	using namespace Durin;

@@ -134,6 +134,8 @@ namespace Durin
 		auto SetActorTickEnabled(bool bEnabled) -> void { PrimaryActorTick.SetTickFunctionEnable(bEnabled); }
 		// Returns every currently live component. Mutation invalidates iterators and references.
 		auto GetComponents() const -> const std::vector<TObjectPtr<DActorComponent>>& { return OwnedComponents; }
+		// Invalidates cached membership, order and creation methods, including reconstruction.
+		auto GetComponentRevision() const -> uint64 { return ComponentRevision; }
 		// Returns an explicit frozen entry set for mutation-capable callback boundaries.
 		ENGINE_API auto GetComponentsSnapshot() const -> std::vector<TObjectPtr<DActorComponent>>;
 		// Returns persistent native and instance-authored components only.
@@ -213,6 +215,7 @@ namespace Durin
 	private:
 		// Unserialized hint only. The owning Level verifies the slot after edits or duplication.
 		size_t LevelActorIndex = 0;
+		uint64 ComponentRevision = 1;
 		TWeakObjectPtr<AActor> GameplayOwner;
 		struct FGeneratedComponentRecord
 		{
@@ -301,6 +304,7 @@ namespace Durin
 		std::unique_ptr<FScopedSuspendRerunConstructionScripts> EditConstructionSuspension;
 		std::string NativeConstructionError;
 
+		friend class DActorComponent;
 		friend class DWorld;
 		friend class DLevel;
 		friend class DEditorActorSubsystem;

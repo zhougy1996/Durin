@@ -284,6 +284,55 @@ TEST(FDetailsPanelTargetingTests, RetainedPickerRevalidatesOwnershipAndHandoffWi
 	EXPECT_EQ(History->GetQueueLength(), 0u);
 }
 
+TEST(FDetailsPanelTargetingTests, IdleScalarSkipsReadsUntilDirectChangeNotificationOrReplay)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	struct FObservedNumber final : FNumericPropertyEdit
+	{
+		explicit FObservedNumber(std::shared_ptr<IPropertyHandle> Axis)
+		{
+			Handle = std::move(Axis);
+			MemberProperty = Handle->GetMemberProperty();
+			Leaf = Handle->GetProperty();
+		}
+		mutable int Reads = 0;
+		auto Read() const -> std::optional<FNumericValue> override
+		{
+			++Reads;
+			return FNumericPropertyEdit::Read();
+		}
+	};
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	auto Axis = MakePropertyHandle(*Camera.Get(), "RelativeLocation")->GetChildHandle("x");
+	ASSERT_TRUE(Axis);
+	auto Binding = std::make_shared<FObservedNumber>(Axis);
+	FRetainedPropertyRefresh Rows;
+	double Display = 0;
+	int Published = 0;
+	Rows.Add(*Camera.Get(), Binding, Binding->Read(), [&](FNumericValue Value) {
+		Display = Value.AsDouble();
+		++Published;
+	});
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	const auto Warm = Binding->Reads;
+	for (int I = 0; I < 10; ++I) ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	EXPECT_EQ(Binding->Reads, Warm);
+	Camera->SetRelativeLocation({17, 0, 0});
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	EXPECT_EQ(Display, 17);
+	EXPECT_EQ(Published, 1);
+	const auto* Member = Axis->GetMemberProperty();
+	const FPropertyPathSegment Path[] = {{Member}};
+	Rows.Invalidate(*Camera.Get(), {Member, Member, Path});
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	EXPECT_EQ(Published, 2);
+	Rows.InvalidateAll();
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	EXPECT_EQ(Published, 3);
+	EXPECT_EQ(Binding->Reads, Warm + 3);
+}
+
 TEST(FDetailsPanelTargetingTests, RetainedRefreshScopesPendingChangesAndFallsBackForStructure)
 {
 	using namespace Durin;

@@ -245,12 +245,14 @@ namespace Durin::LevelEditor
 		return Target;
 	}
 
-	auto FMonaDetails::MatchesComponents() const -> bool
+	auto FMonaDetails::MatchesComponents() -> bool
 	{
 		auto* Actor = Selection.Actor.ResolveObjectPtr();
 		if (!Actor) return Selection.Actor.IsNull();
 		if (Selection.bMultiple) return true;
 		if (ActorLabel != Actor->GetActorLabel()) return false;
+		const auto CurrentRevision = DetailsPanelTargeting::GetComponentRevision(*Actor);
+		if (CurrentRevision == ComponentRevision) return true;
 		size_t Index = 0;
 		for (const auto& Entry : Actor->GetComponents())
 		{
@@ -260,7 +262,9 @@ namespace Durin::LevelEditor
 				|| Components[Index].Name != Component->GetFName()) return false;
 			++Index;
 		}
-		return Index == Components.size();
+		if (Index != Components.size()) return false;
+		ComponentRevision = CurrentRevision;
+		return true;
 	}
 
 	auto FMonaDetails::ChooseComponent(size_t Index) -> void
@@ -630,6 +634,7 @@ namespace Durin::LevelEditor
 			Unlock->SetName("UnlockDetails");
 			Form->AddChild(Unlock);
 		}
+		ComponentRevision = DetailsPanelTargeting::GetComponentRevision(*Actor);
 		std::vector<std::string> Labels{"Actor"};
 		size_t SelectedIndex = 0;
 		for (const auto& Entry : Actor->GetComponents())

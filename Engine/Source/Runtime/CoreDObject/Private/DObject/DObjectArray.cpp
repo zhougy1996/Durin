@@ -406,6 +406,7 @@ namespace Durin
 			AddToOuterIndex(Object, Slot);
 			++Revision;
 		}
+		if (Object->NamePrivate != NewName) ++NameRevision;
 		Object->NamePrivate = NewName;
 		Entry.key() = {NewOuter, NewName};
 		HashOuter.insert(std::move(Entry));

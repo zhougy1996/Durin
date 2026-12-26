@@ -46,7 +46,7 @@ namespace Durin::LevelEditor
 		auto MakeValueWidget(DObject& Owner, const PropertyEditor::FRetainedPropertyRow& Row,
 			std::shared_ptr<MButton>& OutReset) -> std::shared_ptr<MWidget>;
 		auto Selected() const -> DetailsPanelTargeting::FTarget;
-		auto MatchesComponents() const -> bool;
+		auto MatchesComponents() -> bool;
 		auto ChooseComponent(size_t Index) -> void;
 		auto IsCurrent() const -> bool;
 		class MDetailsForm;
@@ -74,6 +74,7 @@ namespace Durin::LevelEditor
 			FName Name;
 		};
 		std::vector<FComponentOption> Components;
+		DetailsPanelTargeting::FComponentRevision ComponentRevision;
 		std::string ActorLabel;
 		TWeakObjectPtr<DTransactor> Transactions;
 		FDelegateHandle PropertyChanged, Undo, Redo;

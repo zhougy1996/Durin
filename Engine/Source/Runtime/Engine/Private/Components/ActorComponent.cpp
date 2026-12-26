@@ -83,10 +83,18 @@ namespace Durin
 		ExecuteUnregisterEvents();
 	}
 
+	auto DActorComponent::SetCreationMethod(EComponentCreationMethod Method) -> void
+	{
+		if (std::exchange(CreationMethod, Method) != Method && bOwnedByActor)
+			++GetOwner()->ComponentRevision;
+	}
+
 	auto DActorComponent::DestroyComponent() -> void
 	{
 		if (DestructionState == EComponentDestructionState::Destroying) return;
 		PrimaryComponentTick.CancelPendingTick();
+		// Deferred destruction changes visibility before removal from the owned list.
+		if (bOwnedByActor) ++GetOwner()->ComponentRevision;
 		if (PlayState == EComponentPlayState::BeginningPlay
 			|| PlayState == EComponentPlayState::EndingPlay)
 		{
