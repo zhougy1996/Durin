@@ -1,8 +1,10 @@
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FDerivedDataCacheEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
 }

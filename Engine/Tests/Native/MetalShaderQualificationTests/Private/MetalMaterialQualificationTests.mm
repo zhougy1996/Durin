@@ -36,17 +36,19 @@ namespace
 			Node.GetInstruction(), Node.ResultType, Inputs);
 		if (!Result) return;
 		Node.LegalStages = Result->Stages;
-		Node.SpatialKind = Result->Kind;
-		Node.CoordinateSpace = Result->Space;
 	}
 
-	auto MakeMaterialInput(bool bTextured) -> Durin::MIR::FCompilerInput
+	auto CompileTestMaterial(bool bTextured, Durin::EMaterialShadingModel ShadingModel)
+		-> std::shared_ptr<const Durin::FMaterialShaderMap>
 	{
 		using namespace Durin;
 		MIR::FGraphBuilder Graph(std::span<DMaterialExpression* const>{});
 		MIR::FCompilerInput Input;
 		Input.IR = Graph.FinishSurface({}).IR;
-		if (!bTextured) Input.StaticProperties.ShadingModel = EMaterialShadingModel::Unlit;
+		Input.StaticProperties.ShadingModel = ShadingModel;
+		auto& Color = Input.IR.GetAttribute(ShadingModel == EMaterialShadingModel::Unlit
+			? EMaterialProperty::MP_EmissiveColor : EMaterialProperty::MP_BaseColor);
+		if (!bTextured) Color.Literal = {.5f, .5f, .5f};
 		else
 		{
 			Input.StaticProperties.BlendMode = EMaterialBlendMode::Masked;
@@ -73,17 +75,27 @@ namespace
 				.ResultType = EMaterialProgramValueType::Float4, .Inputs = {TintValue, Sample}});
 			const auto Color3 = Add({.Instruction = MIR::FSwizzle{3, {0, 1, 2}},
 				.ResultType = EMaterialProgramValueType::Float3, .Inputs = {Color4}});
-			Input.IR.SurfaceRoot.Inputs[0].bExpression = true;
-			Input.IR.SurfaceRoot.Inputs[0].ExpressionIndex = Color3;
-			Input.IR.SurfaceRoot.Inputs[7].bExpression = true;
-			Input.IR.SurfaceRoot.Inputs[7].ExpressionIndex = Add({
+			Color.bExpression = true;
+			Color.ExpressionIndex = Color3;
+			auto& Mask = Input.IR.GetAttribute(EMaterialProperty::MP_OpacityMask);
+			Mask.bExpression = true;
+			Mask.ExpressionIndex = Add({
 				.Instruction = MIR::FParameter{MIR::EParameter::Parameter, MaskId},
 				.ResultType = EMaterialProgramValueType::Float});
 		}
-		return Input;
+		// The fixture translates SPIR-V itself, independently of the active RHI.
+		const auto Environment = BuildDefaultMaterialCompilerEnvironment(Input.Environment, VulkanShaderTarget);
+		if (!Environment)
+		{
+			ADD_FAILURE() << Environment.error();
+			return {};
+		}
+		std::vector<FMaterialProgramDiagnostic> Diagnostics;
+		auto Compiled = Durin::Testing::CompileMaterial(Input, &Diagnostics);
+		if (!Compiled) ADD_FAILURE() << FormatMaterialProgramDiagnostics(Diagnostics);
+		return Compiled;
 	}
 
-	// This fixture translates SPIR-V itself; its input target must not follow the active RHI.
 	auto TranslateMaterialStage(const Durin::FShaderCode& Shader, std::string& Error)
 		-> std::string
 	{
@@ -243,18 +255,15 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialDirectMslCompiles)
 		ASSERT_NE(Device, nil);
 		for (const bool bTextured : {false, true})
 		{
-			auto Input = MakeMaterialInput(bTextured);
-			const auto Environment = Durin::BuildDefaultMaterialCompilerEnvironment(
-			Input.Environment, Durin::VulkanShaderTarget);
-			ASSERT_TRUE(Environment) << Environment.error();
-			const auto Compiled = Durin::Testing::CompileMaterial(Input);
+			const auto Compiled = CompileTestMaterial(bTextured, bTextured
+				? Durin::EMaterialShadingModel::DefaultLit : Durin::EMaterialShadingModel::Unlit);
 			ASSERT_TRUE(Compiled);
 			const auto Generated = Durin::GenerateMaterialProgramSlang(*Compiled);
 			ASSERT_TRUE(Generated) << Durin::FormatMaterialProgramDiagnostics(Generated.Diagnostics);
-			const auto Entries = Durin::GetMaterialCompiledEntryPoints();
-			for (size_t Index = 0; Index < Entries.size(); ++Index)
+			ASSERT_FALSE(Compiled->CompiledShaders.empty());
+			for (const auto& Shader : Compiled->CompiledShaders)
 			{
-				const auto Entry = Entries[Index];
+				const auto& Entry = Shader.SourceEntryPoint;
 				SCOPED_TRACE(std::string(bTextured ? "lit masked " : "unlit ") + std::string(Entry));
 				std::string Error;
 				const auto MSL = CompileMaterialDirectMSL(Generated.Source, Entry, Error);
@@ -270,7 +279,8 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialDirectMslCompiles)
 					newFunctionWithName:[NSString stringWithUTF8String:Entry.data()]];
 				ASSERT_NE(Function, nil);
 				EXPECT_EQ(Function.functionType,
-					Index < 4 ? MTLFunctionTypeFragment : MTLFunctionTypeVertex);
+					Shader.Frequency == Durin::EShaderFrequency::Vertex
+						? MTLFunctionTypeVertex : MTLFunctionTypeFragment);
 			}
 		}
 	}
@@ -285,11 +295,8 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialVariantsCompileAsMetalL
 		for (const bool bTextured : {false, true})
 		{
 			SCOPED_TRACE(bTextured ? "masked textured material" : "resource-free unlit material");
-			auto Input = MakeMaterialInput(bTextured);
-			const auto Environment = Durin::BuildDefaultMaterialCompilerEnvironment(
-			Input.Environment, Durin::VulkanShaderTarget);
-			ASSERT_TRUE(Environment) << Environment.error();
-			const auto Compiled = Durin::Testing::CompileMaterial(Input);
+			const auto Compiled = CompileTestMaterial(bTextured, bTextured
+				? Durin::EMaterialShadingModel::DefaultLit : Durin::EMaterialShadingModel::Unlit);
 			ASSERT_TRUE(Compiled);
 			ASSERT_EQ(Compiled->CompiledShaders.size(), Compiled->RequiredEntries.size());
 			EXPECT_EQ(Compiled->GetUniformExpressionSet().Layout.ResourceFieldCount, bTextured ? 1u : 0u);
@@ -326,20 +333,18 @@ TEST(FMetalMaterialQualificationTests, ProductionLitAndUnlitMaterialDrawProduceC
 		for (const bool bLit : {false, true})
 		{
 			SCOPED_TRACE(bLit ? "lit GBuffer" : "unlit color");
-			auto Input = MakeMaterialInput(false);
-			if (bLit) Input.StaticProperties.ShadingModel = Durin::EMaterialShadingModel::Lit;
-			const auto Environment = Durin::BuildDefaultMaterialCompilerEnvironment(
-			Input.Environment, Durin::VulkanShaderTarget);
-			ASSERT_TRUE(Environment) << Environment.error();
-			const auto Compiled = Durin::Testing::CompileMaterial(Input);
+			const auto Compiled = CompileTestMaterial(false, bLit
+				? Durin::EMaterialShadingModel::DefaultLit : Durin::EMaterialShadingModel::Unlit);
 			ASSERT_TRUE(Compiled);
 			id<MTLDevice> Device = MTLCreateSystemDefaultDevice();
 			ASSERT_NE(Device, nil);
 			id<MTLFunction> VertexFunction = nil;
 			id<MTLFunction> FragmentFunction = nil;
-			for (const int Index : {bLit ? 1 : 0, 4})
+			for (const auto* Entry : {bLit ? "GeometryFragmentMain" : "FragmentMain", "VertexMain"})
 			{
-				const auto& Shader = Compiled->CompiledShaders[Index];
+				const auto Stage = std::ranges::find(Compiled->CompiledShaders, Entry, &Durin::FShaderCode::SourceEntryPoint);
+				ASSERT_NE(Stage, Compiled->CompiledShaders.end()) << Entry;
+				const auto& Shader = *Stage;
 				std::string CrossError;
 				const std::string MetalCode = TranslateMaterialStage(Shader, CrossError);
 				ASSERT_FALSE(MetalCode.empty()) << CrossError;
@@ -350,7 +355,7 @@ TEST(FMetalMaterialQualificationTests, ProductionLitAndUnlitMaterialDrawProduceC
 				id<MTLLibrary> Library = [Device newLibraryWithSource:Source
 					options:nil error:&Error];
 				ASSERT_NE(Library, nil) << [[Error description] UTF8String];
-				if (Index == 4) VertexFunction = [Library newFunctionWithName:@"main0"];
+				if (Shader.Frequency == Durin::EShaderFrequency::Vertex) VertexFunction = [Library newFunctionWithName:@"main0"];
 				else FragmentFunction = [Library newFunctionWithName:@"main0"];
 			}
 			ASSERT_NE(VertexFunction, nil);
@@ -470,11 +475,11 @@ TEST(FMetalMaterialQualificationTests, ProductionLitAndUnlitMaterialDrawProduceC
 			EXPECT_NEAR(Pixel[0], 128, 1);
 			EXPECT_NEAR(Pixel[1], 128, 1);
 			EXPECT_NEAR(Pixel[2], 128, 1);
-			EXPECT_EQ(Pixel[3], bLit ? 0 : 255);
+			EXPECT_EQ(Pixel[3], 255);
 			if (bLit)
 			{
 				const std::array<std::array<int, 4>, 3> Expected{{
-					{{128, 128, 128, 128}}, {{128, 255, 255, 1}}, {{0, 0, 0, 0}}}};
+					{{128, 128, 128, 128}}, {{0, 128, 128, 1}}, {{0, 0, 0, 255}}}};
 				for (NSUInteger TargetIndex = 1; TargetIndex < 4; ++TargetIndex)
 				{
 					[Targets[TargetIndex] getBytes:Pixel bytesPerRow:sizeof(Pixel)
@@ -492,17 +497,13 @@ TEST(FMetalMaterialQualificationTests, MaskedMaterialSamplesTextureAndDiscardsBe
 {
 	@autoreleasepool
 	{
-		auto Input = MakeMaterialInput(true);
-		Input.StaticProperties.ShadingModel = Durin::EMaterialShadingModel::Unlit;
-		const auto Environment = Durin::BuildDefaultMaterialCompilerEnvironment(
-			Input.Environment, Durin::VulkanShaderTarget);
-		ASSERT_TRUE(Environment) << Environment.error();
-		const auto Compiled = Durin::Testing::CompileMaterial(Input);
+		const auto Compiled = CompileTestMaterial(true, Durin::EMaterialShadingModel::Unlit);
 		ASSERT_TRUE(Compiled);
 		ASSERT_EQ(Compiled->GetUniformExpressionSet().Layout.UniformPayloadSize, 64u);
 		ASSERT_EQ(Compiled->GetUniformExpressionSet().Layout.ResourceFieldCount, 1u);
-		const auto& Shader = Compiled->CompiledShaders[0];
-		ASSERT_EQ(Shader.SourceEntryPoint, "FragmentMain");
+		const auto Stage = std::ranges::find(Compiled->CompiledShaders, "FragmentMain", &Durin::FShaderCode::SourceEntryPoint);
+		ASSERT_NE(Stage, Compiled->CompiledShaders.end());
+		const auto& Shader = *Stage;
 		std::string CrossError;
 		const std::string MetalCode = TranslateMaterialStage(Shader, CrossError);
 		ASSERT_FALSE(MetalCode.empty()) << CrossError;

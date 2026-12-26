@@ -2,15 +2,54 @@
 
 Summary: Adopt the UE SRV and UAV resource hierarchy for buffers and textures and preserve binding intent from shader reflection through validation and native execution.
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-26
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-26
 
 ## Current Status
 
 Vulkan Stages 6 through 23 and renderer Stage 24 are complete.
-Metal device gates in Stages 2 and 5 remain open.
+Stages 2 and 5 passed on macOS on 2026-12-26. The typed SRV/UAV access
+contract is ready for [validation replay](RHIValidationArchitecture.md#stage-6-replay-cross-queue-dependencies).
+
+### Metal qualification for Stages 2 and 5
+
+Tested `a7299e722` plus Apple test changes on Apple M4, macOS 27.0.1,
+`MacOS-arm64-Debug-DurinEditor`, outside the sandbox. Separate processes
+used `DURIN_RHI_VALIDATION=on` and `off` with existing workspace caches.
+No cache purge or performance qualification was required.
+
+- Reused the Stage 8 build and passing targets in
+  `Build/ValidationMac8-{on,off}.xml` for MetalBindingPlanTests,
+  MetalSceneQualificationTests, MetalSkyLightingTests, RHIResourceViewValidationTests,
+  RHICommandListTests, RHIResourceTransitionValidationTests, RHITransferValidationTests,
+  RenderContractTests, RendererRDGAllocatorTests and RendererSceneContractTests.
+  Their runtime, fixtures and settings match this revision. Only Metal test
+  inputs changed. The unrelated ViewportTests failures remain recorded in
+  the validation plan. Scene tests compare attachments, culling counts and
+  fallback in inline and threaded Metal and Vulkan runs. Sky tests compare
+  captured and specified lighting. The Windows directional shadow baseline
+  below owns scene occlusion readback. CPU negatives cover view roles,
+  ranges, aspects and binding mismatches independently of native validation.
+- MetalShaderCookIntegrationTests and MetalShaderQualificationTests passed
+  in `Build/ViewsFinal-on.xml` and `Build/ViewsDevice-off.xml`. The former
+  report also contains a superseded headless failure from using a whole-resource
+  transition for one mip. Material tests now select the compiled surface
+  entries and check current GBuffer channels, unlit emission and mask discard.
+  The culling fixture stages both shader includes and checks visible IDs and
+  indirect counts. The cooked library loads without its producer.
+- MetalRHIHeadlessTests passed in `Build/ViewsDevice-{on,off}.xml` after the
+  range correction. A 16-byte buffer offset, storage write followed by sampling
+  on one texture, attachment clears and independent transfer readbacks passed.
+  The delayed native blit checks equivalent cache lookups, distinct mip widths,
+  replacement while blocked, exact bytes after cache release and eventual
+  release of the original view and parent.
+- The sole subsequent change added FMetalRHIViewTests.RejectsUnsupportedShaderViews.
+  It passed separately in `Build/ViewsNegative-{on,off}.xml`. Both formatted
+  buffer roles terminate at the Metal boundary. Sampled cube arrays, storage
+  volumes and multisampled textures fail capability checks. No unsupported
+  hardware path is counted as a successful draw.
 
 ### Renderer cache lifetime
 
@@ -794,12 +833,6 @@ Stage 9 adds the recording list to both role-specific factories.
   accepted tags keep their meaning. Pre-extension compilers rejected texel
   declarations. Metal still rejects them at compilation and creation.
 
-Metal device
-execution and MetalShaderCookIntegrationTests require macOS. Record Metal device
-results before closing the plan. Stage 2 native lifetime and Stage 5
-readback gates remain open for Metal. Until then, the validation handoff
-is limited to the Windows results above.
-
 ## Goal
 
 Match the public shader view model in UE 5.8.2 `RHIResources.h`
@@ -978,7 +1011,7 @@ qualification separately for each supported platform.
   and view ownership cycles and retain submitted native objects until safe.
 - [x] Separate attachment and transfer selection from shader view caches.
   Preserve acquired image selection, framebuffer keys and pooled texture reuse.
-- [ ] **Exit** Exercise both roles on one allocation, disjoint texture views,
+- [x] **Exit** Exercise both roles on one allocation, disjoint texture views,
   nonzero buffer offsets, cache hits, replacement and release during pending
   work. Verify attachment and transfer behavior independently of shader binds.
 
@@ -1022,9 +1055,9 @@ qualification separately for each supported platform.
   and ABI changes. Cover affected Engine and Sandbox tests from Stage 0.
   Exercise Vulkan on Windows with validation enabled and disabled.
   Compile with validation excluded to catch type dependencies.
-- [ ] Exercise Metal on macOS with validation enabled and disabled,
+- [x] Exercise Metal on macOS with validation enabled and disabled,
   including the five Apple-only targets listed in the matrix.
-- [ ] Compare deterministic readbacks for buffer and texture writes followed
+- [x] Compare deterministic readbacks for buffer and texture writes followed
   by reads, scene occlusion, instance culling and lighting. Include negative
   CPU cases without native validation. Record revision, presets, backend,
   cache state, results and unsupported hardware paths.
@@ -1032,7 +1065,7 @@ qualification separately for each supported platform.
   [graphics bindings](../Runtime/Rendering/RHI/GraphicsStateAndBindings.md),
   [shader parameters](../Runtime/Rendering/Shaders/ShaderParameters.md) and
   [RDG](../Runtime/Rendering/Pipeline/RenderGraph.md).
-- [ ] **Exit** Close the Stage 0 matrix with evidence for each supported path
+- [x] **Exit** Close the Stage 0 matrix with evidence for each supported path
   and explicit rejection tests for unsupported cases. Hand the typed access
   contract to RHI Validation Architecture Stage 6.
 
