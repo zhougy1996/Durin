@@ -107,8 +107,11 @@ TEST(FMaterialFunctionEditingTests, UnfinishedCallsRemainEditableAndCompileAfter
 	const auto Output = FunctionPort(402, EMaterialProgramValueType::Float, "Result");
 	const auto OutputNode = Testing::CreatedNodeId(AuthoringGraph->AddPort(true, Output, {}, 10, 20));
 	ASSERT_TRUE(OutputNode);
+	EXPECT_TRUE(Function->FindOutputTerminal(Output.Id));
 	ASSERT_TRUE(Transactions.Get()->Undo());
+	EXPECT_FALSE(Function->FindOutputTerminal(Output.Id));
 	ASSERT_TRUE(Transactions.Get()->Redo());
+	EXPECT_TRUE(Function->FindOutputTerminal(Output.Id));
 	const auto Call = Testing::CreatedNodeId(NestedAuthoringGraph->InsertFunctionCall(*Function, 30, 40, true));
 	ASSERT_TRUE(Call);
 	ASSERT_TRUE(Transactions.Get()->Undo());

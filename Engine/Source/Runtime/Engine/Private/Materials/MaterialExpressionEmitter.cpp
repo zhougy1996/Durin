@@ -172,14 +172,9 @@ namespace Durin::MIR
 			.Inputs = {CastNumericOperand(A, Width), CastNumericOperand(B, Width), CastNumericOperand(C, Width)}});
 	}
 
-	auto FEmitter::FunctionInput(FGuid PortId) -> FValue
+	auto FEmitter::FunctionInput(const FMaterialFunctionPort& Port) -> FValue
 	{
-		return Builder.FunctionInput(PortId);
-	}
-
-	auto FEmitter::FunctionOutput(FGuid PortId, const FMaterialExpressionInput& Source) -> FValue
-	{
-		return Builder.FunctionOutput(PortId, Source);
+		return Builder.FunctionInput(Port);
 	}
 
 	auto FEmitter::FunctionCall(const DMaterialExpressionFunctionCall& Call) -> void

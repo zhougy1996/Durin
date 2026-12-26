@@ -14,6 +14,7 @@ namespace Durin
 {
 	class DMaterialParameterCollection;
 	class DMaterialExpressionFunctionCall;
+	class DMaterialExpressionFunctionOutput;
 	struct FMaterialCustomOutputDefinition;
 	namespace MIR
 	{
@@ -42,14 +43,6 @@ namespace Durin
 			auto GetStaticBool() const -> const FStaticBoolReference* { return std::get_if<FStaticBoolReference>(&Value); }
 		};
 
-		// Captured once per referenced function during expansion.
-		struct FFunctionBody
-		{
-			FMaterialFunctionSignature Signature;
-			std::vector<DMaterialExpression*> Expressions;
-			std::string AssetPath;
-			uint64 Revision = 0;
-		};
 		struct FBuildEnvironment
 		{
 			EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
@@ -105,8 +98,8 @@ namespace Durin
 			ENGINE_API auto UnaryArithmetic(EOperator Operation, uint32 Input) -> uint32;
 			ENGINE_API auto BinaryArithmetic(EOperator Operation, uint32 Left, uint32 Right) -> uint32;
 			ENGINE_API auto TernaryArithmetic(EOperator Operation, uint32 A, uint32 B, uint32 C) -> uint32;
-			ENGINE_API auto FunctionInput(FGuid PortId) -> FValue;
-			ENGINE_API auto FunctionOutput(FGuid PortId, const FMaterialExpressionInput& Source) -> FValue;
+			ENGINE_API auto FunctionInput(const FMaterialFunctionPort& Port) -> FValue;
+			ENGINE_API auto FunctionOutput(const DMaterialExpressionFunctionOutput& Terminal) -> void;
 			ENGINE_API auto FunctionCall(const DMaterialExpressionFunctionCall& Call) -> void;
 			// Called in property order. An empty assignment inherits the prototype or definition default.
 			using FAttributeAssignment = std::function<std::optional<uint32>(EMaterialProperty)>;

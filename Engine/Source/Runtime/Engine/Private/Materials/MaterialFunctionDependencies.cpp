@@ -197,7 +197,7 @@ namespace Durin
 			const auto& Expressions = Concrete->GetExpressionCollection().Expressions;
 			auto Validation = Mode == EMaterialFunctionValidationMode::Editing
 				? FMaterialExpressionEditing::ValidateStorage(*Function)
-				: MIR::FGraphBuilderImpl::ValidateFunction(Concrete->GetExpressionBody().Expressions, Mode);
+				: MIR::FGraphBuilderImpl(Concrete->GetExpressionCollection()).ValidateFunction(Concrete->GetFunctionSignature(), Mode);
 			if (!Validation)
 			{
 				for (auto& Diagnostic : Validation.Diagnostics)

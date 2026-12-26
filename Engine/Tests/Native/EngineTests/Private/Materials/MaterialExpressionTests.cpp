@@ -30,6 +30,7 @@
 #include "MaterialTestSupport.h"
 #include "Materials/MaterialExpressionDescription.h"
 #include "Materials/MaterialExpressionBuild.h"
+#include "Materials/MaterialExpressionEditing.h"
 #include "Materials/MaterialFunction.h"
 #include "Asset/OfflinePreparation.h"
 #include "Asset/Load.h"
@@ -585,6 +586,17 @@ TEST(FMaterialExpressionTests, FunctionRejectsInvalidCandidatesAndUncollectedChi
 	ASSERT_TRUE(Function->ValidateLoadedObjectGraph({}));
 }
 
+TEST(FMaterialExpressionTests, PublicBuilderRetainsMembershipWhenTheCallerReusesItsArray)
+{
+	using namespace Durin;
+	auto* Source = NewObject<DMaterialExpressionScalarConstant>();
+	Source->Id = FGuid::NewGuid();
+	std::array<DMaterialExpression*, 1> Nodes{Source};
+	MIR::FGraphBuilder Builder(Nodes);
+	Nodes.front() = nullptr;
+	EXPECT_TRUE(Builder.Finish(std::array{FMaterialExpressionInput{Source}}));
+}
+
 TEST(FMaterialExpressionTests, BuildFunctionInvocationsBindGuidPortsAndRetainIndependentDefaults)
 {
 	using namespace Durin;
@@ -632,6 +644,25 @@ TEST(FMaterialExpressionTests, BuildFunctionInvocationsBindGuidPortsAndRetainInd
 	EXPECT_EQ(Repeated.Roots[0], Repeated.Roots[2]);
 	EXPECT_TRUE(std::ranges::any_of(Built.Sources, [&](const auto& Source) {
 		return Source.FunctionAssetPath == Function->GetObjectPath() && Source.CallPath == std::vector<FGuid>{CallB->Id}; }));
+	// Moving terminals does not change the public signature.
+	const auto Signature = Function->GetFunctionSignature();
+	ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 4>{OutputA, Input, OutputB, Add}));
+	EXPECT_EQ(Function->GetFunctionSignature(), Signature);
+	const auto Replaced = MIR::BuildGraph(Graph, Roots);
+	ASSERT_TRUE(Replaced);
+	EXPECT_FLOAT_EQ(Replaced.IR.Nodes[Replaced.Roots[0]].GetLiteral().X, .5f);
+	EXPECT_TRUE(MIR::Matches(Replaced.IR.Nodes[Replaced.Roots[1]].GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}));
+	*CallA->GetInput(0) = Roots[2];
+	const auto Chained = MIR::BuildGraph(Graph, Roots);
+	ASSERT_TRUE(Chained);
+	EXPECT_FLOAT_EQ(Chained.IR.Nodes[Chained.Roots[0]].GetLiteral().X, .75f);
+	CallA->FunctionOutputs[1].ExpectedType = EMaterialProgramValueType::Float3;
+	const auto Stale = MIR::BuildGraph(Graph, Roots);
+	ASSERT_FALSE(Stale);
+	ASSERT_FALSE(Stale.Diagnostics.empty());
+	EXPECT_EQ(Stale.Diagnostics.front().NodeId, CallA->Id);
+	EXPECT_EQ(Stale.Diagnostics.front().PortId, CallA->FunctionOutputs[1].OutputId);
+	CallA->FunctionOutputs[1].ExpectedType = EMaterialProgramValueType::Float;
 	*CallA->GetInput(0) = {};
 	const auto Disconnected = MIR::BuildGraph(Graph, Roots);
 	ASSERT_TRUE(Disconnected);
@@ -883,6 +914,79 @@ TEST(FMaterialExpressionTests, BuildFunctionDefaultsPreserveAliasUVAndSurfaceSem
 	EXPECT_FALSE(Cyclic);
 	ASSERT_FALSE(Cyclic.Diagnostics.empty());
 	EXPECT_TRUE(Cyclic.Diagnostics.front().PortId.IsValid());
+}
+
+TEST(FMaterialExpressionTests, InputDefaultsFollowCallerValuesAndCheckTheReceivingStage)
+{
+	using namespace Durin;
+	FScopedOfflinePreparation Offline;
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	std::vector<DMaterialExpression*> Body;
+	auto* Source = NewObject<DMaterialExpressionFunctionInput>();
+	Source->Id = FGuid::NewGuid();
+	Source->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float2, .Name = "Source",
+		.Default = {.Kind = EMaterialFunctionDefaultKind::UV0}};
+	Body.push_back(Source);
+	auto* Last = Source;
+	for (uint32 Index = 1; Index < MaterialFunctionMaxInputs; ++Index)
+	{
+		auto* Alias = NewObject<DMaterialExpressionFunctionInput>();
+		Alias->Id = FGuid::NewGuid();
+		Alias->Port = {.Id = FGuid::NewGuid(), .Type = Source->Port.Type, .Name = "Alias" + std::to_string(Index),
+			.Default = {.Kind = EMaterialFunctionDefaultKind::Input, .InputId = Last->Port.Id}};
+		Body.push_back(Alias);
+		Last = Alias;
+	}
+	Last->Port.Constraint.Stages = EMaterialEvaluationStage::Vertex;
+	auto* Output = NewObject<DMaterialExpressionFunctionOutput>();
+	Output->Id = FGuid::NewGuid();
+	Output->Port = {.Id = FGuid::NewGuid(), .Type = Source->Port.Type, .Name = "Result"};
+	Output->Source = {Last};
+	Body.push_back(Output);
+	// Force the entire default chain to resolve before any input has been cached.
+	std::ranges::reverse(Body);
+	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
+	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
+	Call->Id = FGuid::NewGuid();
+	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+	auto* Screen = NewObject<DMaterialExpressionScreenPosition>();
+	Screen->Id = FGuid::NewGuid();
+	const std::array<DMaterialExpression*, 2> Graph{Call, Screen};
+	const std::array Roots{FMaterialExpressionInput{Call, 0, Output->Port.Id}};
+	const auto Built = MIR::BuildGraph(Graph, Roots);
+	ASSERT_TRUE(Built);
+	EXPECT_TRUE(std::ranges::any_of(Built.Sources, [&](const auto& Location) {
+		return Location.ExpressionIndex == Built.Roots[0] && Location.PortId == Source->Port.Id;
+	}));
+	const auto Binding = Call->FindInputBindingIndex(Source->Port.Id);
+	ASSERT_GE(Binding, 0);
+	Call->FunctionInputs[Binding].Input = {Screen};
+	const auto Invalid = MIR::BuildGraph(Graph, Roots);
+	ASSERT_FALSE(Invalid);
+	ASSERT_FALSE(Invalid.Diagnostics.empty());
+	EXPECT_EQ(Invalid.Diagnostics.front().PortId, Last->Port.Id);
+
+	// An existing preview and a direct call must reject the same newly published cycle.
+	TStrongObjectPtr<DMaterial> Preview(NewObject<DMaterial>());
+	Preview->SetFlags(EObjectFlags::Transient);
+	ASSERT_TRUE(Preview->SetFunctionPreview(*Function, Output->Port.Id));
+	auto* Owned = Cast<DMaterialExpressionFunctionInput>(FindMaterialExpression(Function->GetExpressionCollection().Expressions, Source->Id));
+	ASSERT_TRUE(Owned);
+	Owned->Port.Default = {.Kind = EMaterialFunctionDefaultKind::Input, .InputId = Last->Port.Id};
+	FMaterialExpressionEditing::Publish(*Function);
+	const auto Capture = SnapshotMaterialCompilerInput(*Preview, {});
+	ASSERT_FALSE(Capture);
+	ASSERT_FALSE(Capture.Diagnostics.empty());
+	const auto& Cycle = Capture.Diagnostics.front();
+	EXPECT_EQ(Cycle.Message, "Function input defaults contain a cycle.");
+	EXPECT_TRUE(Cycle.PortId.IsValid());
+	EXPECT_EQ(Cycle.FunctionAssetPath, Function->GetObjectPath());
+	EXPECT_TRUE(Cycle.CallPath.empty());
+	const auto Direct = MIR::BuildGraph(Graph, Roots);
+	ASSERT_FALSE(Direct);
+	ASSERT_FALSE(Direct.Diagnostics.empty());
+	EXPECT_EQ(Direct.Diagnostics.front().PortId, Cycle.PortId);
+	EXPECT_EQ(Direct.Diagnostics.front().CallPath, std::vector<FGuid>{Call->Id});
 }
 
 TEST(FMaterialExpressionTests, AuthoringFingerprintIgnoresNodeIdsButTracksInactiveSwitchWiring)

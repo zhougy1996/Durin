@@ -1,16 +1,8 @@
 #include "Materials/MaterialFunctionTypes.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
-#include "Materials/MaterialExpression.h"
-#include "Materials/MaterialExpressionFunctionIO.h"
 
 namespace Durin
 {
-	// The existing per-field limits already bound cached function metadata.
-	static_assert(MaterialFunctionMaxDependencies * (MaterialProgramMaxStringBytes
-		+ MaterialProgramMaxNodeCount * sizeof(DMaterialExpression*)
-		+ (MaterialFunctionMaxInputs + MaterialFunctionMaxOutputs) * (sizeof(FMaterialFunctionPort) + MaterialProgramMaxDisplayNameBytes))
-		<= MaterialFunctionMaxClosureBytes);
-
 	auto IsValidMaterialFunctionValueConstraint(EMaterialProgramValueType Type,
 		const FMaterialFunctionValueConstraint& Constraint) -> bool
 	{
@@ -42,18 +34,6 @@ namespace Durin
 					: EMaterialProgramDiagnosticLocationKind::Program,
 				.NodeId = NodeId, .Message = std::move(Message), .PortId = PortId});
 		}
-	}
-
-	auto DeriveMaterialFunctionSignature(std::span<DMaterialExpression* const> Expressions)
-		-> FMaterialFunctionSignature
-	{
-		FMaterialFunctionSignature Result;
-		for (const auto* Expression : Expressions)
-		{
-			if (const auto* Input = Cast<DMaterialExpressionFunctionInput>(Expression)) Result.Inputs.push_back(Input->Port);
-			else if (const auto* Output = Cast<DMaterialExpressionFunctionOutput>(Expression)) Result.Outputs.push_back(Output->Port);
-		}
-		return Result;
 	}
 
 	auto ValidateMaterialFunctionSignature(const FMaterialFunctionSignature& Signature)

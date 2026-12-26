@@ -11,10 +11,8 @@
 
 namespace Durin
 {
-	namespace MIR
-	{
-		struct FFunctionBody;
-	}
+	class DMaterialExpressionFunctionOutput;
+
 	DCLASS()
 	class DMaterialFunctionEditorOnlyData : public DMaterialFunctionInterfaceEditorOnlyData
 	{
@@ -52,7 +50,8 @@ namespace Durin
 			const auto* Data = GetEditorOnlyData();
 			return Data ? Data->ExpressionCollection : Empty;
 		}
-		ENGINE_API auto GetExpressionBody() const -> MIR::FFunctionBody;
+		ENGINE_API auto FindInputPort(FGuid PortId) const -> const FMaterialFunctionPort*;
+		ENGINE_API auto FindOutputTerminal(FGuid PortId) const -> DMaterialExpressionFunctionOutput*;
 		[[nodiscard]] ENGINE_API auto SetFunctionExpressions(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult;
 		ENGINE_API auto GetFunctionPresentation() const -> FMaterialFunctionPresentation;
 		// Position-only edits never advance the semantic dependency revision.
@@ -70,7 +69,9 @@ namespace Durin
 	private:
 		friend struct FMaterialExpressionEditing;
 #if DURIN_WITH_EDITORONLY_DATA
+		auto FindTerminal(FGuid PortId) const -> DMaterialExpression*;
 		auto InvalidateSignature() -> bool;
+		mutable std::unordered_map<FGuid, size_t> CachedTerminalIndices;
 		FMaterialGraphChangeSource GraphChanges;
 		uint64 LastGraphReplayOperation = 0;
 #endif

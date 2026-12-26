@@ -29,7 +29,7 @@ namespace Durin
 	auto MIR::FGraphBuilderImpl::BuildCustomOutputs(const FMaterialGraphRoots* Demanded) -> void
 	{
 		std::set<std::string_view> Seen;
-		for (auto* Expression : Expressions)
+		for (DMaterialExpression* Expression : Expressions)
 		{
 			const auto* Output = Cast<DMaterialExpressionCustomOutput>(Expression);
 			if (!Output) continue;
@@ -177,29 +177,28 @@ namespace Durin
 		std::vector<FMaterialFunctionOwnerStamp> Owners;
 		Owners.reserve(Shared->Functions.size() + (Preview ? 1 : 0));
 		if (Preview) Owners.push_back({FObjectKey(Preview), std::move(FunctionPath), Preview->GetFunctionRevision()});
-		for (auto& [Function, Body] : Shared->Functions)
-			Owners.push_back({FObjectKey(Function), std::move(Body.AssetPath), Body.Revision});
+		for (auto& [Function, State] : Shared->Functions) Owners.push_back(std::move(State.Owner));
 		std::ranges::sort(Owners, {}, &FMaterialFunctionOwnerStamp::AssetPath);
 		return Owners;
 	}
 
 	auto MIR::FGraphBuilderImpl::FinishFunctionPreview(const DMaterialFunction& Function,
-		const FMaterialFunctionPort& Output, const FMaterialGraphRoots* Demanded) -> FBuildResult
+		FGuid OutputId, const FMaterialGraphRoots* Demanded) -> FBuildResult
 	{
-		Signature = &Function.GetFunctionSignature();
+		bFunction = true;
 		FunctionPath = Function.GetObjectPath();
 		bFunctionPreview = true;
-		const auto Terminal = std::ranges::find_if(Expressions, [&](auto* Entry) {
-			const auto* Expression = Cast<DMaterialExpressionFunctionOutput>(Entry);
-			return Expression && Expression->Port.Id == Output.Id;
-		});
-		if (Terminal == Expressions.end())
+		auto* Terminal = Function.FindOutputTerminal(OutputId);
+		if (!Terminal)
 		{
-			Fail("The preview output has no terminal expression.", Output.Id);
+			Fail("The preview output no longer exists.", OutputId);
 			return Finish({});
 		}
+		CheckFunctionSignature(Function);
+		if (!Result.Diagnostics.empty()) return Finish({});
+		const auto& Output = Terminal->Port;
 		Shared->ActiveFunctions.push_back(&Function);
-		const auto OutputValue = Resolve({*Terminal});
+		const auto OutputValue = Resolve({Terminal});
 		Shared->ActiveFunctions.pop_back();
 		FMaterialRootInputs Roots;
 		Roots.bUseMaterialAttributes = Output.Type == EMaterialProgramValueType::MaterialAttributes;
@@ -379,21 +378,7 @@ namespace Durin
 			}
 		}
 		const auto* Function = Owner->GetFunctionPreviewSource();
-		const FMaterialFunctionPort* PreviewOutput = nullptr;
-		if (Function)
-		{
-			const auto& Outputs = Function->GetFunctionSignature().Outputs;
-			const auto Output = std::ranges::find(Outputs, Owner->GetFunctionPreviewOutput(), &FMaterialFunctionPort::Id);
-			if (Output == Outputs.end())
-			{
-				Result.Diagnostics.push_back({.Message = "The preview output no longer exists."});
-				return Result;
-			}
-			PreviewOutput = &*Output;
-		}
-		std::vector<DMaterialExpression*> Expressions;
 		const auto& SourceExpressions = Function ? Function->GetExpressionCollection() : Owner->GetExpressionCollection();
-		for (const auto& Expression : SourceExpressions.Expressions) Expressions.push_back(Expression.Get());
 		const bool ForCompilation = Purpose == EMaterialCapturePurpose::Compilation;
 		const auto Properties = Selection ? Selection->ShaderProperties : Material.GetStaticProperties();
 		const auto Domain = Owner->GetDomain();
@@ -403,9 +388,9 @@ namespace Durin
 			Selection->SelectDependencies(Environment);
 		}
 		const auto* Demanded = ForCompilation ? &Selection->GraphRoots : nullptr;
-		MIR::FGraphBuilderImpl Context(Expressions, {.Quality = Environment.Quality, .FeatureLevel = Environment.FeatureLevel,
+		MIR::FGraphBuilderImpl Context(SourceExpressions, {.Quality = Environment.Quality, .FeatureLevel = Environment.FeatureLevel,
 			.StaticBools = Environment.StaticBools}, ForCompilation);
-		auto Built = Function ? Context.FinishFunctionPreview(*Function, *PreviewOutput, Demanded)
+		auto Built = Function ? Context.FinishFunctionPreview(*Function, Owner->GetFunctionPreviewOutput(), Demanded)
 			: Context.FinishSurface(*Owner, Domain, Demanded);
 		if (!Built)
 		{
@@ -573,13 +558,12 @@ namespace Durin
 		if (!HasAnyObjectFlags(EObjectFlags::Transient) || !GetExpressionCollection().Expressions.empty()
 			|| GetDomain() != EMaterialDomain::Surface)
 			return std::unexpected("A function preview requires an empty transient surface material.");
-		const auto& Outputs = Function.GetFunctionSignature().Outputs;
-		const auto Port = std::ranges::find(Outputs, Output, &FMaterialFunctionPort::Id);
-		if (Port == Outputs.end()) return std::unexpected("The preview output no longer exists.");
-		if (Port->Type > EMaterialProgramValueType::MaterialAttributes)
+		const auto* Terminal = Function.FindOutputTerminal(Output);
+		if (!Terminal) return std::unexpected("The preview output no longer exists.");
+		if (Terminal->Port.Type > EMaterialProgramValueType::MaterialAttributes)
 			return std::unexpected("The preview output type is unsupported.");
 		FMaterialStaticProperties Properties;
-		if (Port->Type != EMaterialProgramValueType::MaterialAttributes) Properties.ShadingModel = EMaterialShadingModel::Unlit;
+		if (Terminal->Port.Type != EMaterialProgramValueType::MaterialAttributes) Properties.ShadingModel = EMaterialShadingModel::Unlit;
 		SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		if (const auto Applied = SetStaticProperties(Properties); !Applied) return Applied;
 		FunctionPreviewSource = &Function;

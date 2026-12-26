@@ -46,10 +46,14 @@ diagnostic and no partial generated source. There is no separate fixed-eight
 aggregate evaluator in the source generator.
 
 `DMaterialExpression::Build(MIR::FEmitter&) const` builds a node and registers
-each output with `Output(int32, Value)`. Function calls look up each callee
-terminal by port GUID and register its value at the caller's binding index. The virtual interface
-has no default arguments or output-selection state. An emitter belongs to one
-Build invocation and must not escape it.
+each output with `Output(int32, Value)`. While deriving its signature, the
+function indexes input and output terminals by port GUID. Graph replacement refreshes
+this private index even when the signature stays the same. Calls and previews
+use it to resolve terminals. Expansion checks each saved output type against
+the resolved terminal's port and registers its value at the caller's binding
+index. The terminal uses its own port for casts and stage constraints.
+The virtual interface has no default arguments or output-selection
+state. An emitter belongs to one Build invocation and must not escape it.
 
 Native expressions can pass an immutable `MIR::FShaderFunctionCall` to
 `FEmitter::CallShaderFunction`. Define a pure Slang body in the owning module
@@ -87,8 +91,7 @@ decoding retains its existing Pixel/Tangent semantics; raw sampled channels may
 feed vertex displacement through Level. Editor mode changes use the shared
 ReplaceExpression transaction and preserve inactive defaults and wiring.
 
-Surface extraction registers every enabled attribute. Function calls register
-all declared GUID outputs after validating their bindings and building the body.
+Surface extraction registers every enabled attribute.
 Collection expressions resolve one numeric declaration from a referenced
 `DMaterialParameterCollection` and emit its typed collection-read node. Expansion
 through a function uses the same invocation boundary and contributes that
@@ -315,10 +318,22 @@ Active-expression tracking rejects cycles across different outputs of one node.
 Each recursive Build receives its own emitter, preserving the output owner while
 resolving upstream dependencies.
 
+Input terminals read their own port declarations. Caller values are checked for
+stage compatibility when bound. A default referencing another input resolves
+that port by GUID and reuses its value, including caller overrides. The receiving
+port checks its own stage constraint. Signature validation rejects default
+cycles before the first expansion of each function and before resolving a
+preview. Default chains use the function input limit independently of expression
+traversal depth. Nested builds restore the current diagnostic node and port on
+scope exit.
+
 Each function invocation has independent input bindings, expression/output caches,
-and diagnostic call paths. Invocations share detached IR storage, resource usage,
-function-body captures, and expanded graph budgets. Sharing a function body does
-not share values computed from different caller bindings.
+and diagnostic call paths. The builder indexes expression membership once per
+function per build. Invocations share the build environment, detached IR storage,
+resource usage and expanded graph budgets. On the owning thread each
+invocation reads the function's expression collection and cached signature
+directly. The public builder retains its own copy of the caller's pointer array
+because that array may be temporary.
 
 Every authored expression is checked for locally valid storage, including
 disconnected nodes and unused function calls. Compilation semantics and expanded
@@ -356,14 +371,14 @@ Local `ValidateSurface` and `ValidateFunction` share call binding checks with
 function expansion. Calls remain editable when the callee is missing.
 Compilation dependency checks match saved ports by ID and type and check
 required inputs during the same traversal that validates each function body.
-Expansion reads each referenced function directly and caches its body for the
-build. Dependency validation checks for references to the prospective owner
-during traversal and returns diagnostics without publishing an owner list.
+Expansion validates the signature once per referenced function. Uncommitted
+edits and load validation derive the signature from the expressions under test.
+Dependency validation checks for references to the prospective owner during
+traversal and returns diagnostics without publishing an owner list.
 Full dependency validation records each completed subtree's height so a shared
 callee still counts against the depth limit on longer paths. Direct MIR builds
 guard their active calls independently because they can run without that pass.
-The per-field limits bound the function metadata estimate at compile time.
-The compiler still checks the actual size of diagnostic source records.
+The compiler checks the actual size of diagnostic source records.
 
 Local validation models call outputs as typed inputs shared by value type and
 evaluation stage. Only expansion establishes which inputs feed each output.
@@ -404,8 +419,8 @@ family still participates in capture and normalization when its color entry
 is excluded.
 PostProcess reads Emissive Color from the selected root mode. An open packed
 input supplies the default attribute set, whose Emissive Color is black.
-After successful expansion, capture takes one owner stamp per cached function
-body and includes the preview root when present. A stamp records the object
+After successful expansion, capture takes one owner stamp per traversed
+function and includes the preview root when present. A stamp records the object
 key, path and revision for freshness checks on the owning thread. A reloaded
 object can have the same path and revision as its predecessor.
 The owner retains a shared immutable `MIR::FGraphSnapshot` with the selected

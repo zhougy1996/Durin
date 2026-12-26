@@ -9,6 +9,7 @@
 
 #include "DObject/Property.h"
 #include "Materials/MaterialExpressionBuild.h"
+#include "MaterialExpressionGraphBuilder.h"
 #include "DObject/Archive.h"
 #include "DObject/Package.h"
 #include "Threading/RunnableThread.h"
@@ -16,7 +17,54 @@
 namespace Durin
 {
 
+	static auto DeriveSignature(const auto& Expressions, std::unordered_map<FGuid, size_t>* TerminalIndices = nullptr)
+		-> FMaterialFunctionSignature
+	{
+		FMaterialFunctionSignature Result;
+		for (size_t Index = 0; Index < Expressions.size(); ++Index)
+		{
+			const DMaterialExpression* Expression = Expressions[Index];
+			if (const auto* Input = Cast<DMaterialExpressionFunctionInput>(Expression))
+			{
+				Result.Inputs.push_back(Input->Port);
+				if (TerminalIndices) TerminalIndices->emplace(Input->Port.Id, Index);
+			}
+			else if (const auto* Output = Cast<DMaterialExpressionFunctionOutput>(Expression))
+			{
+				Result.Outputs.push_back(Output->Port);
+				if (TerminalIndices) TerminalIndices->emplace(Output->Port.Id, Index);
+			}
+		}
+		return Result;
+	}
+
+	auto DeriveMaterialFunctionSignature(std::span<DMaterialExpression* const> Expressions) -> FMaterialFunctionSignature
+	{
+		return DeriveSignature(Expressions);
+	}
+
 #if DURIN_WITH_EDITORONLY_DATA
+	auto DMaterialFunction::FindTerminal(FGuid PortId) const -> DMaterialExpression*
+	{
+		GetFunctionSignature();
+		const auto Found = CachedTerminalIndices.find(PortId);
+		const auto& Expressions = GetExpressionCollection().Expressions;
+		if (Found == CachedTerminalIndices.end() || Found->second >= Expressions.size()) return nullptr;
+		return Expressions[Found->second].Get();
+	}
+
+	auto DMaterialFunction::FindInputPort(FGuid PortId) const -> const FMaterialFunctionPort*
+	{
+		const auto* Input = Cast<DMaterialExpressionFunctionInput>(FindTerminal(PortId));
+		return Input && Input->Port.Id == PortId ? &Input->Port : nullptr;
+	}
+
+	auto DMaterialFunction::FindOutputTerminal(FGuid PortId) const -> DMaterialExpressionFunctionOutput*
+	{
+		auto* Output = Cast<DMaterialExpressionFunctionOutput>(FindTerminal(PortId));
+		return Output && Output->Port.Id == PortId ? Output : nullptr;
+	}
+
 	auto DMaterialFunction::InvalidateSignature() -> bool
 	{
 		const auto Previous = std::move(CachedSignature);
@@ -30,9 +78,8 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		if (!bSignatureCached)
 		{
-			std::vector<DMaterialExpression*> Expressions;
-			for (const auto& Expression : GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
-			CachedSignature = DeriveMaterialFunctionSignature(Expressions);
+			CachedTerminalIndices.clear();
+			CachedSignature = DeriveSignature(GetExpressionCollection().Expressions, &CachedTerminalIndices);
 			bSignatureCached = true;
 		}
 #endif
@@ -51,15 +98,6 @@ namespace Durin
 #endif
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
-	auto DMaterialFunction::GetExpressionBody() const -> MIR::FFunctionBody
-	{
-		MIR::FFunctionBody Body{.Signature = GetFunctionSignature(), .AssetPath = GetObjectPath(), .Revision = Revision};
-		for (const auto& Expression : GetExpressionCollection().Expressions) Body.Expressions.push_back(Expression.Get());
-		return Body;
-	}
-#endif
-
 	auto DMaterialFunction::ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError>
 	{
 		if (Context.bCooked) return {};
@@ -68,9 +106,8 @@ namespace Durin
 			return RejectLoadedObjectGraph(GetObjectPath(), "Material function requires DMaterialFunctionInterface::EditorOnlyData to reference an editor-data object owned by the function.");
 		const auto OwnershipError = Private::ValidateExpressionOwnership(*this, GetExpressionCollection());
 		if (!OwnershipError) return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = OwnershipError.error()}});
-		std::vector<DMaterialExpression*> Expressions;
-		for (const auto& Expression : GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
-		auto Validation = MIR::FGraphBuilder::ValidateFunction(Expressions);
+		const auto& Collection = GetExpressionCollection();
+		auto Validation = MIR::FGraphBuilderImpl(Collection).ValidateFunction(DeriveSignature(Collection.Expressions));
 		if (!Validation)
 		{
 			return RejectMaterialObjectGraph(GetObjectPath(), std::move(Validation.Diagnostics));

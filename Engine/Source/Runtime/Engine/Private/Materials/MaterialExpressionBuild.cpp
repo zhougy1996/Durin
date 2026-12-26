@@ -12,8 +12,9 @@
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "MaterialExpressionGraphBuilder.h"
 
+#include "Templates/GuardValue.h"
 #include "Threading/RunnableThread.h"
-#include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunction.h"
 
 namespace Durin::MIR
 {
@@ -32,27 +33,40 @@ namespace Durin::MIR
 
 	auto FGraphBuilder::ValidateFunction(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult
 	{
-		return FGraphBuilderImpl::ValidateFunction(Expressions);
+		return FGraphBuilderImpl(Expressions).ValidateFunction(DeriveMaterialFunctionSignature(Expressions));
 	}
 
-	FGraphBuilderImpl::FGraphBuilderImpl(std::span<DMaterialExpression* const> InExpressions,
-		FBuildEnvironment InEnvironment, bool bInCompileReachableOnly)
-		: bCompileReachableOnly(bInCompileReachableOnly), Shared(std::make_shared<FSharedState>()), Result(Shared->Result), Depths(Shared->Depths),
-		  LinkCount(Shared->LinkCount), Environment(std::move(InEnvironment))
+	FGraphBuilderImpl::FGraphBuilderImpl(std::span<DMaterialExpression* const> InExpressions, FBuildEnvironment InEnvironment)
 	{
-		Admit(InExpressions);
+		// Public builders may outlive the caller's pointer array.
+		if (InExpressions.size() > MaterialProgramMaxNodeCount)
+		{
+			Fail("Expression collection exceeds the authored node bound.");
+			return;
+		}
+		Shared->Environment = std::move(InEnvironment);
+		Shared->RootExpressions.assign(InExpressions.begin(), InExpressions.end());
+		Admit(Shared->RootExpressions);
 	}
 
-	FGraphBuilderImpl::FGraphBuilderImpl(FGraphBuilderImpl& Parent,
-		const FFunctionBody& Body, FGuid CallId)
-		: bCompileReachableOnly(Parent.bCompileReachableOnly), Shared(Parent.Shared), Result(Shared->Result), Depths(Shared->Depths), LinkCount(Shared->LinkCount),
-		  Environment(Parent.Environment), Signature(&Body.Signature), FunctionPath(Body.AssetPath), CallPath(Parent.CallPath)
+	FGraphBuilderImpl::FGraphBuilderImpl(const FMaterialExpressionCollection& Collection, FBuildEnvironment InEnvironment,
+		bool bInCompileReachableOnly) : bCompileReachableOnly(bInCompileReachableOnly)
+	{
+		Shared->Environment = std::move(InEnvironment);
+		Admit(Collection.Expressions);
+	}
+
+#if DURIN_WITH_EDITORONLY_DATA
+	FGraphBuilderImpl::FGraphBuilderImpl(FGraphBuilderImpl& Parent, const DMaterialFunction& Function, FFunctionState& State, FGuid CallId)
+		: bCompileReachableOnly(Parent.bCompileReachableOnly), Shared(Parent.Shared), bFunction(true),
+		  FunctionPath(State.Owner.AssetPath), CallPath(Parent.CallPath), ExpressionIndices(State.ExpressionIndices)
 	{
 		CallPath.push_back(CallId);
-		Admit(Body.Expressions);
+		Admit(Function.GetExpressionCollection().Expressions);
 	}
+#endif
 
-	auto FGraphBuilderImpl::Admit(std::span<DMaterialExpression* const> InExpressions) -> void
+	auto FGraphBuilderImpl::Admit(std::span<const TObjectPtr<DMaterialExpression>> InExpressions) -> void
 	{
 		check(IsInGameThread());
 		if (InExpressions.size() > MaterialProgramMaxNodeCount)
@@ -60,21 +74,23 @@ namespace Durin::MIR
 			Fail("Expression collection exceeds the authored node bound.");
 			return;
 		}
-		Expressions.reserve(InExpressions.size());
+		Expressions = InExpressions;
+		// Repeated calls share membership, while values and bindings are invocation-local.
+		if (!ExpressionIndices.empty()) return;
+		uint64 AuthoredLinks = 0;
 		ExpressionIndices.reserve(InExpressions.size());
 		std::unordered_map<FGuid, FMaterialParameterDefinition> ParameterOwners;
 		std::unordered_set<FName> ParameterNames;
 		std::map<FGuid, std::pair<FName, bool>> StaticBoolDeclarations;
 		std::unordered_map<FName, FGuid> StaticBoolNames;
-		for (auto* Expression : InExpressions)
+		for (DMaterialExpression* Expression : Expressions)
 		{
 			if (!IsValid(Expression) || !Expression->Id.IsValid()
-				|| !ExpressionIndices.emplace(Expression->Id, static_cast<uint32>(Expressions.size())).second)
+				|| !ExpressionIndices.emplace(Expression->Id, static_cast<uint32>(ExpressionIndices.size())).second)
 			{
 				Fail("Expression collection contains a null owner, invalid GUID, or duplicate GUID.");
 				return;
 			}
-			Expressions.push_back(Expression);
 			if (bCompileReachableOnly) continue;
 			if (const auto* StaticBool = Cast<DMaterialExpressionStaticBool>(Expression))
 			{
@@ -104,7 +120,7 @@ namespace Durin::MIR
 			}
 			if (const auto* Parameter = Cast<DMaterialExpressionParameter>(Expression))
 			{
-				if (Signature || !Parameter->Metadata.Id.IsValid())
+				if (bFunction || !Parameter->Metadata.Id.IsValid())
 				{
 					Fail("Parameter expressions require valid parameter GUIDs and a material owner.");
 					return;
@@ -138,8 +154,8 @@ namespace Durin::MIR
 		if (Result.Diagnostics.empty())
 		{
 			Result.Diagnostics.push_back({.LocationKind = EMaterialProgramDiagnosticLocationKind::Node,
-				.NodeId = SourceStack.empty() ? FGuid{} : SourceStack.back(), .Message = std::move(Message),
-				.PortId = PortId.IsValid() ? PortId : PortStack.empty() ? FGuid{} : PortStack.back(), .FunctionAssetPath = FunctionPath, .CallPath = CallPath});
+				.NodeId = DiagnosticNode, .Message = std::move(Message),
+				.PortId = PortId.IsValid() ? PortId : DiagnosticPort, .FunctionAssetPath = FunctionPath, .CallPath = CallPath});
 		}
 		return InvalidIndex;
 	}
@@ -179,7 +195,7 @@ namespace Durin::MIR
 	auto FGraphBuilderImpl::BuildExpression(const DMaterialExpression& Expression) -> void
 	{
 		if (!Result.Diagnostics.empty() || Built.contains(Expression.Id)) return;
-		if (Signature && Cast<DMaterialExpressionCustomOutput>(&Expression))
+		if (bFunction && Cast<DMaterialExpressionCustomOutput>(&Expression))
 		{
 			Fail("Functions cannot declare a custom material output.");
 			return;
@@ -189,7 +205,7 @@ namespace Durin::MIR
 			Fail("Expression inputs contain a cycle or exceed the traversal depth bound.");
 			return;
 		}
-		SourceStack.push_back(Expression.Id);
+		const TGuardValue Source(DiagnosticNode, Expression.Id);
 		// Each recursive invocation has its own emitter; upstream builds cannot change its output owner.
 		FEmitter Emitter(*this, Expression.Id);
 		if (const auto* Parameter = Cast<DMaterialExpressionParameter>(&Expression))
@@ -199,7 +215,6 @@ namespace Durin::MIR
 				Shared->TextureUsages[Definition.Name] = Definition.TextureUsage;
 		}
 		Expression.Build(Emitter);
-		SourceStack.pop_back();
 		Active.erase(Expression.Id);
 		if (Result.Diagnostics.empty()) Built.insert(Expression.Id);
 	}
@@ -210,15 +225,14 @@ namespace Durin::MIR
 		if (!Result.Diagnostics.empty()) return InvalidIndex;
 		const FGuid SourceId = Input.GetExpressionId();
 		const auto Found = ExpressionIndices.find(SourceId);
-		if (Found == ExpressionIndices.end() || Expressions[Found->second] != Input.Expression.Get())
+		if (Found == ExpressionIndices.end() || Expressions[Found->second].Get() != Input.Expression.Get())
 			return Fail("Expression input is disconnected or refers to a missing expression.");
 		BuildExpression(*Input.Expression);
 		if (!Result.Diagnostics.empty()) return InvalidIndex;
 		const FOutputKey Key{SourceId, Input.OutputIndex};
 		if (const auto Value = Values.find(Key); Value != Values.end()) return Value->second;
-		SourceStack.push_back(SourceId);
+		const TGuardValue Source(DiagnosticNode, SourceId);
 		ReportMissingOutput(*Input.Expression, Input);
-		SourceStack.pop_back();
 		return InvalidIndex;
 	}
 
@@ -475,8 +489,8 @@ namespace Durin::MIR
 		LinkCount += static_cast<uint32>(Node.Inputs.size());
 		Result.IR.Nodes.push_back(std::move(Node));
 		Depths.push_back(Depth);
-		Result.Sources.push_back({.ExpressionIndex = Index, .NodeId = SourceStack.empty() ? FGuid{} : SourceStack.back(),
-			.PortId = PortStack.empty() ? FGuid{} : PortStack.back(), .FunctionAssetPath = FunctionPath, .CallPath = CallPath});
+		Result.Sources.push_back({.ExpressionIndex = Index, .NodeId = DiagnosticNode,
+			.PortId = DiagnosticPort, .FunctionAssetPath = FunctionPath, .CallPath = CallPath});
 		return Index;
 	}
 
@@ -661,9 +675,9 @@ namespace Durin::MIR
 		const auto* StaticBool = Selector.GetStaticBool();
 		if (!StaticBool) return Fail("Expression input has an incompatible type.");
 		bool bSelected = StaticBool->DefaultValue;
-		if (const auto Found = std::ranges::find(Environment.StaticBools,
+		if (const auto Found = std::ranges::find(Shared->Environment.StaticBools,
 			StaticBool->DeclarationId, &FMaterialStaticBoolValue::DeclarationId);
-			Found != Environment.StaticBools.end()) bSelected = Found->Value;
+			Found != Shared->Environment.StaticBools.end()) bSelected = Found->Value;
 		if (ValidationMode)
 		{
 			const auto False = ResolveNumericInput(FalseValue);
@@ -683,7 +697,7 @@ namespace Durin::MIR
 			(void)ResolveOptionalChoice(High, DefaultValue);
 			if (!Result.Diagnostics.empty()) return InvalidIndex;
 		}
-		return ResolveOptionalChoice(Environment.Quality == EMaterialQualityLevel::Low ? Low : High,
+		return ResolveOptionalChoice(Shared->Environment.Quality == EMaterialQualityLevel::Low ? Low : High,
 			DefaultValue);
 	}
 
@@ -698,8 +712,8 @@ namespace Durin::MIR
 			(void)ResolveOptionalChoice(SM6, DefaultValue);
 			if (!Result.Diagnostics.empty()) return InvalidIndex;
 		}
-		const auto& Selected = Environment.FeatureLevel == ERHIFeatureLevel::ES3_1 ? ES3_1
-			: Environment.FeatureLevel == ERHIFeatureLevel::SM5 ? SM5 : SM6;
+		const auto& Selected = Shared->Environment.FeatureLevel == ERHIFeatureLevel::ES3_1 ? ES3_1
+			: Shared->Environment.FeatureLevel == ERHIFeatureLevel::SM5 ? SM5 : SM6;
 		return ResolveOptionalChoice(Selected, DefaultValue);
 	}
 
@@ -712,7 +726,7 @@ namespace Durin::MIR
 
 	auto FGraphBuilderImpl::BuildAllExpressions() -> void
 	{
-		for (auto* Expression : Expressions)
+		for (DMaterialExpression* Expression : Expressions)
 		{
 			if (!Result.Diagnostics.empty()) return;
 			BuildExpression(*Expression);
