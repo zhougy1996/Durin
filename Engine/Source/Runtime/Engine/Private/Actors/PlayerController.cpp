@@ -100,7 +100,8 @@ namespace Durin
 	auto APlayerController::PreparePlayerInput(const FGameInputState& Input) -> void
 	{
 		InputActions.SetDeviceBlocked(Input.IsKeyboardBlocked(), Input.IsMouseBlocked());
-		SubmitControlIntent(BuildControlIntent(InputActions.Evaluate(Input)));
+		const auto& Sample = InputActions.Evaluate(Input);
+		if (SubmitControlIntent(BuildControlIntent(Sample))) OnControlIntentSubmitted(Sample);
 	}
 
 	auto APlayerController::CancelPlayerInput() -> void

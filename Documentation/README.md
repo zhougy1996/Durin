@@ -91,6 +91,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Level ownership, World play state, gameplay session, lifecycle mutation, or Actor iteration | [Level system](Runtime/World/LevelSystem.md) |
 | Character movement, moving platforms, movement bases, or locomotion callbacks | [Character movement](Runtime/Gameplay/CharacterMovement.md) |
 | Sandbox gameplay controls, tuning, camera, or ground-plane limits | [Sandbox gameplay](Runtime/Gameplay/SandboxGameplay.md) |
+| Interaction targeting, tagged damage, healing or death callbacks | [Gameplay actions](Runtime/Gameplay/GameplayActions.md) |
 | Native gameplay tag registration, hierarchical matching, queries or persistence | [Gameplay tags](Runtime/Gameplay/GameplayTags.md) |
 | Logical input actions, binding overrides, context priority, UI capture, or cancellation | [Input actions](Runtime/Gameplay/InputActions.md) |
 | Core math aliases, operation semantics, or the GLM boundary | [Core math](Runtime/Core/Math.md) |

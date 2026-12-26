@@ -51,6 +51,9 @@ namespace Durin
 			Input.SetMousePosition(Position);
 		}
 
+		static auto BlockKeyboard(FGameInputState& Input, bool Blocked) -> void { Input.bKeyboardBlocked = Blocked; }
+		static auto LoseFocus(FGameInputState& Input) -> void { Input.SetFocused(false); }
+
 		static auto FinishTick(FGameInputState& Input) -> void
 		{
 			Input.FinishGameTick();
@@ -991,4 +994,187 @@ TEST(FSandboxGameplayMovementTests, TurntableRotatesCameraAndSubsequentYawRelati
 	EXPECT_NEAR(Pawn->GetYawDegrees(), 90 + Sandbox::GameplayTuning::LookDegreesPerIntent, 1.e-7);
 	EXPECT_EQ(Pawn->GetPitchDegrees(), 0);
 	DestroyWorld(World);
+}
+
+namespace
+{
+	using namespace Durin;
+	using namespace Durin::Sandbox;
+
+	class FSandboxActionsTests : public testing::Test
+	{
+	protected:
+		DWorld* World = nullptr;
+		ADefaultGameMode* Mode = nullptr;
+		APlayerController* Controller = nullptr;
+		APlayerPawn* Pawn = nullptr;
+		FGameInputState Input;
+
+		auto SetUp() -> void override
+		{
+			World = CreateGameplayWorld();
+			Pawn = BeginGameplay(*World);
+			ASSERT_TRUE(Pawn);
+			Mode = Cast<ADefaultGameMode>(World->GetGameMode());
+			Controller = World->GetLocalPlayerController();
+			FGameInputStateTestAccess::EnableAndFocus(Input);
+		}
+
+		auto TearDown() -> void override
+		{
+			TWeakObjectPtr<DWorld> Weak = World;
+			DestroyWorld(World);
+			EXPECT_FALSE(Weak.IsValid());
+		}
+
+		auto Place(std::string_view Name, EInteractionKind Kind, double X = 2) -> DInteractionComponent*
+		{
+			auto* Box = AddCollisionBox(*World, Name, {X, 0, GameplayTuning::EyeHeight}, {.15,.15,.15});
+			auto* Target = Cast<DInteractionComponent>(
+				Box->GetOwner()->AddInstanceComponent(DInteractionComponent::StaticClass(), "Interaction"));
+			Mode->ConfigureInteraction(*Target, Kind);
+			return Target;
+		}
+
+		auto Frame() -> void
+		{
+			World->Tick({.DeltaSeconds = 1.f / 60.f, .GameInput = &Input});
+			FGameInputStateTestAccess::FinishTick(Input);
+		}
+
+		auto Tap(EKey Key = EKey::E) -> void
+		{
+			FGameInputStateTestAccess::SetKey(Input, Key, true);
+			FGameInputStateTestAccess::SetKey(Input, Key, false);
+			Frame();
+		}
+
+		auto Defeat() -> void
+		{
+			EXPECT_EQ(DHealthComponent::ApplyDamage(*Pawn, {100, Mode->GetTags().Find("Damage.Impact")}), 100);
+		}
+
+		auto Advance() -> void
+		{
+			for (int Index = 0; Index < 20; ++Index) World->Tick({.DeltaSeconds = 1.f / 60.f});
+		}
+	};
+
+	TEST_F(FSandboxActionsTests, KeySwitchHazardHealingAndRestart)
+	{
+		auto* State = Controller->GetPlayerState();
+		auto Id = State->GetPlayerId();
+		ASSERT_TRUE(State->SetScore(19));
+		auto* Switch = Place("Switch", EInteractionKind::Switch);
+		Tap();
+		EXPECT_FALSE(Switch->IsConsumed());
+		auto* Key = Place("Key", EInteractionKind::BrassKey, 1);
+		Tap();
+		ASSERT_TRUE(Key->IsConsumed());
+		ASSERT_TRUE(World->DestroyActor(Key->GetOwner()));
+		Tap();
+		EXPECT_TRUE(Switch->IsConsumed());
+		ASSERT_TRUE(World->DestroyActor(Switch->GetOwner()));
+		auto* Pickup = Place("Health", EInteractionKind::HealthPickup);
+		Tap();
+		EXPECT_FALSE(Pickup->IsConsumed());
+		auto* Hazard = Place("Hazard", EInteractionKind::Hazard, 1);
+		Tap();
+		EXPECT_EQ(Pawn->GetHealthComponent()->GetHealth(), 60);
+		ASSERT_TRUE(World->DestroyActor(Hazard->GetOwner()));
+		Tap();
+		EXPECT_TRUE(Pickup->IsConsumed());
+		EXPECT_EQ(Pawn->GetHealthComponent()->GetHealth(), 85);
+		ASSERT_TRUE(World->DestroyActor(Pickup->GetOwner()));
+		Place("Lava", EInteractionKind::Hazard);
+		Tap();
+		Tap();
+		FGameInputStateTestAccess::SetKey(Input, EKey::E, true);
+		Frame();
+		ASSERT_TRUE(Pawn->GetHealthComponent()->IsDead());
+		EXPECT_TRUE(Pawn->GetInteractionUser()->GetFacts().HasTag(Mode->GetTags().Find("State.Dead")));
+		EXPECT_EQ(Pawn->GetInteractionUser()->Interact(), EInteractionResult::Denied);
+		TWeakObjectPtr<APlayerPawn> Old = Pawn;
+		Advance();
+		auto* Replacement = Cast<APlayerPawn>(Controller->GetPawn());
+		ASSERT_TRUE(Replacement);
+		EXPECT_NE(Replacement, Pawn);
+		EXPECT_FALSE(Old.IsValid());
+		Frame();
+		EXPECT_EQ(Replacement->GetHealthComponent()->GetHealth(), 100);
+		EXPECT_TRUE(Replacement->GetInteractionUser()->GetFacts().GetExplicitTags().empty());
+		EXPECT_EQ(Controller->GetPlayerState(), State);
+		EXPECT_EQ(State->GetPlayerId(), Id);
+		EXPECT_EQ(State->GetScore(), 19);
+		ASSERT_EQ(World->GetGameState()->GetPlayerArray().size(), 1u);
+		EXPECT_EQ(World->GetGameState()->GetPlayerArray().front().Get(), State);
+	}
+
+	TEST_F(FSandboxActionsTests, OnlyFreshAdmittedStartsExecute)
+	{
+		auto* Hazard = Place("Hazard", EInteractionKind::Hazard);
+		int Count = 0;
+		Hazard->Effect = [&](auto&) { ++Count; return true; };
+		FGameInputStateTestAccess::SetKey(Input, EKey::E, true);
+		Frame();
+		World->Tick({.DeltaSeconds = 0.01f});
+		Frame();
+		EXPECT_EQ(Count, 1);
+		FGameInputStateTestAccess::SetKey(Input, EKey::E, false);
+		Frame();
+		ASSERT_TRUE(Controller->GetInputActions().Rebind("Sandbox.Gameplay", "Interact", FInputSource::Key(EKey::F)));
+		Tap();
+		EXPECT_EQ(Count, 1);
+		Tap(EKey::F);
+		EXPECT_EQ(Count, 2);
+		World->SetPaused(true);
+		Tap(EKey::F);
+		EXPECT_EQ(Count, 2);
+		World->RequestSingleStep();
+		Tap(EKey::F);
+		EXPECT_EQ(Count, 3);
+		World->SetPaused(false);
+		FGameInputStateTestAccess::BlockKeyboard(Input, true);
+		Tap(EKey::F);
+		FGameInputStateTestAccess::BlockKeyboard(Input, false);
+		FGameInputStateTestAccess::SetKey(Input, EKey::F, true);
+		FGameInputStateTestAccess::LoseFocus(Input);
+		Frame();
+		FGameInputStateTestAccess::EnableAndFocus(Input);
+		Frame();
+		EXPECT_EQ(Count, 3);
+		Tap(EKey::F);
+		EXPECT_EQ(Count, 4);
+	}
+
+	TEST_F(FSandboxActionsTests, MissingStartRequiresExplicitRetry)
+	{
+		ASSERT_TRUE(World->DestroyActor(Mode->ChoosePlayerStart(Controller)));
+		Defeat();
+		Advance();
+		EXPECT_FALSE(Controller->GetPawn());
+		ASSERT_TRUE(World->SpawnActor<APlayerStart>("Restored"));
+		Advance();
+		EXPECT_FALSE(Controller->GetPawn());
+		ASSERT_TRUE(Mode->RestartPlayer(Controller));
+		EXPECT_TRUE(Controller->GetPawn());
+	}
+
+	TEST_F(FSandboxActionsTests, TransferBeforeTimerPreservesNewPawn)
+	{
+		Defeat();
+		auto* Other = World->SpawnActor<APlayerPawn>("Other");
+		Controller->Possess(Other);
+		Advance();
+		EXPECT_EQ(Controller->GetPawn(), Other);
+		EXPECT_TRUE(World->ContainsActor(Pawn));
+	}
+
+	TEST_F(FSandboxActionsTests, EndPlayCancelsPendingRestart)
+	{
+		Defeat();
+		World->EndPlay();
+		EXPECT_FALSE(Pawn->HasBegunPlay());
+		EXPECT_FALSE(Pawn->GetController());
+	}
 }

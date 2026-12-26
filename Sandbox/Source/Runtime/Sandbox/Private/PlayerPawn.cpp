@@ -1,5 +1,11 @@
 #include "PlayerPawn.h"
 
+#include "DefaultGameMode.h"
+#include "Engine/Level.h"
+#include "Engine/World.h"
+#include "HealthComponent.h"
+#include "InteractionComponent.h"
+
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
 #include "Components/CameraComponent.h"
@@ -17,6 +23,8 @@ namespace Durin::Sandbox
 	APlayerPawn::APlayerPawn(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer, GameplayTuning::CapsuleRadius, GameplayTuning::CapsuleHalfHeight)
 	{
+		Health = CreateDefaultComponent<DHealthComponent>("Health");
+		InteractionUser = CreateDefaultComponent<DInteractionUserComponent>("InteractionUser");
 		GetCharacterMovement()->Settings = {
 			.MaxSpeed = GameplayTuning::MaximumHorizontalSpeed,
 			.Acceleration = GameplayTuning::HorizontalAcceleration,
@@ -41,6 +49,14 @@ namespace Durin::Sandbox
 
 	auto APlayerPawn::BeginPlay() -> void
 	{
+		if (auto* Mode = Cast<ADefaultGameMode>(GetLevel()->GetWorld()->GetGameMode()))
+		{
+			verify(Health->Initialize(GameplayTuning::MaxHealth, Mode->GetTags()));
+			verify(InteractionUser->Initialize(Mode->GetTags(), GameplayTuning::InteractionReach, GameplayTuning::EyeHeight));
+			Health->OnDeath = [WeakMode = TWeakObjectPtr<ADefaultGameMode>(Mode), this](const FHealthChange&) {
+				if (auto* Active = WeakMode.Get()) Active->ScheduleRespawn(*this);
+			};
+		}
         const auto& DefaultData = GetGameSettings().DefaultData;
         auto* Defaults = DefaultData.IsTopLevelAsset()
             ? LoadObject<DPlayerPawnDefaults>(DefaultData, EObjectLoadFlags::NoWarn) : nullptr;
@@ -59,6 +75,11 @@ namespace Durin::Sandbox
 		Super::BeginPlay();
 	}
 
+	auto APlayerPawn::GetPitchDegrees() const -> double
+	{
+		return InteractionUser->PitchDegrees;
+	}
+
 	auto APlayerPawn::GetYawDegrees() const -> double
 	{
 		return Math::QuaternionToEulerDegrees(GetActorTransform().Rotation).z;
@@ -68,6 +89,7 @@ namespace Durin::Sandbox
 	{
 		const auto& Look = Intent.Look;
 		const double YawDegrees = GetYawDegrees() + Look.x * GameplayTuning::LookDegreesPerIntent;
+		auto& PitchDegrees = InteractionUser->PitchDegrees;
 		const double PreviousPitchDegrees = PitchDegrees;
 		PitchDegrees = std::clamp(
 			PitchDegrees + Look.y * GameplayTuning::LookDegreesPerIntent,

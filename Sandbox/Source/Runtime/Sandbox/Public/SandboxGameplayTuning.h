@@ -6,6 +6,12 @@
 
 namespace Durin::Sandbox::GameplayTuning
 {
+	inline constexpr double MaxHealth = 100.0;
+	inline constexpr double InteractionReach = 3.0;
+	inline constexpr double EyeHeight = 1.6;
+	inline constexpr double HazardDamage = 40.0;
+	inline constexpr double PickupHealth = 25.0;
+	inline constexpr double RespawnDelay = 0.25;
 	inline constexpr double DigitalMoveScale = 1.0;
 	inline constexpr double LookDegreesPerIntent = 8.0;
 	inline constexpr double MouseDegreesPerPixel = 0.12;

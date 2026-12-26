@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 
 #include "Actors/Character.h"
+#include "HealthComponent.h"
+#include "InteractionComponent.h"
 #include "SandboxAPI.h"
 
 #include "PlayerPawn.gen.h"
@@ -24,10 +26,12 @@ namespace Durin::Sandbox
 		SANDBOX_API explicit APlayerPawn(const FObjectInitializer& ObjectInitializer);
 		SANDBOX_API auto BeginPlay() -> void override;
 
+		auto GetHealthComponent() const -> DHealthComponent* { return Health.Get(); }
+		auto GetInteractionUser() const -> DInteractionUserComponent* { return InteractionUser.Get(); }
 		auto GetVisualComponent() const -> DStaticMeshComponent* { return VisualComponent.Get(); }
 		auto GetCameraComponent() const -> DCameraComponent* { return CameraComponent.Get(); }
 		SANDBOX_API auto GetYawDegrees() const -> double;
-		auto GetPitchDegrees() const -> double { return PitchDegrees; }
+		SANDBOX_API auto GetPitchDegrees() const -> double;
 
 	private:
 		auto BuildMovementRequest(const FPawnControlIntent& Intent) -> FCharacterMovementRequest override;
@@ -38,6 +42,10 @@ namespace Durin::Sandbox
 		DPROPERTY()
 		TObjectPtr<DCameraComponent> CameraComponent;
 
-		double PitchDegrees = 0.0;
+		DPROPERTY()
+		TObjectPtr<DHealthComponent> Health;
+
+		DPROPERTY()
+		TObjectPtr<DInteractionUserComponent> InteractionUser;
 	};
 }

@@ -1,0 +1,11 @@
+{
+    "ModuleName": "GameplayActions",
+    "LinkType": "Shared",
+    "PCH": "SharedPCH_Engine",
+    "PublicDependencies": [
+        "Core",
+        "CoreDObject",
+        "Engine",
+        "GameplayTags"
+    ]
+}

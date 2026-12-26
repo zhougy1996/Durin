@@ -125,8 +125,10 @@ Sandbox loads `Saved/Configs/SandboxInput.bindings` beneath `FPaths::LaunchDir()
 at controller BeginPlay. Missing files use defaults; malformed files report a
 warning and preserve defaults. `RebindControl` and `ResetControlBindings` save a
 candidate first and publish it only on successful persistence. Escape is reserved
-by the Sandbox host capture policy. `Interact` is available as a button action;
-it does not implement target discovery or an interaction system.
+by the Sandbox host capture policy. After successful intent submission,
+`OnControlIntentSubmitted` receives the admitted sample. Sandbox consumes
+the Interact start edge there, including a completed tap. Cancellation wins.
+Ticks without game input do not dispatch the callback.
 
 ## Validation
 

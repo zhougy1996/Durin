@@ -2,9 +2,13 @@
     "ModuleName": "Sandbox",
     "LinkType": "Shared",
     "PCH": "SharedPCH_Engine",
-    "PrivateDependencies": [
+    "PublicDependencies": [
         "Core",
         "Engine",
+        "GameplayActions",
+        "GameplayTags"
+    ],
+    "PrivateDependencies": [
         "MonaCore",
         "Mona"
     ]

@@ -2,6 +2,11 @@ add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../NativeTestSupport"
 	"${CMAKE_CURRENT_BINARY_DIR}/NativeTestSupport")
 
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/CoreTests)
+if(TARGET GameplayActions)
+	add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/GameplayActionsTests)
+else()
+	durin_exclude_native_test_sources(GameplayActionsTests/Private/GameplayActionsTests.cpp)
+endif()
 if(TARGET GameplayTags)
 	add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/GameplayTagsTests)
 else()

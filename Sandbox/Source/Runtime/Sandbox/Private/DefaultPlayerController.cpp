@@ -1,6 +1,8 @@
 #include "DefaultPlayerController.h"
 
 #include "Input/InputCoreTypes.h"
+#include "PlayerPawn.h"
+#include "InteractionComponent.h"
 #include "Misc/Paths.h"
 #include "Logging/LogMacros.h"
 #include "SandboxGameplayTuning.h"
@@ -47,6 +49,13 @@ namespace Durin::Sandbox
 			{"Jump", "Jump", FInputSource::Key(EKey::Space)},
 			{"Interact", "Interact", FInputSource::Key(EKey::E)}};
 		require(Actions.AddContext(std::move(Gameplay)));
+	}
+
+	auto ADefaultPlayerController::OnControlIntentSubmitted(const FInputActionSnapshot& Input) -> void
+	{
+		const auto& Action = Input.Get("Interact");
+		if (!Action.bStarted || Action.bCancelled) return;
+		if (auto* Player = Cast<APlayerPawn>(GetPawn())) Player->GetInteractionUser()->Interact();
 	}
 
 	auto ADefaultPlayerController::GetControlBindingsPath() -> std::filesystem::path

@@ -24,6 +24,7 @@ namespace Durin::Sandbox
 		SANDBOX_API static auto GetControlBindingsPath() -> std::filesystem::path;
 
 	protected:
+		auto OnControlIntentSubmitted(const FInputActionSnapshot& Input) -> void override;
 		SANDBOX_API auto BeginPlay() -> void override;
 		SANDBOX_API auto CreateGameLayer() -> std::shared_ptr<IGameLayer> override;
 		SANDBOX_API auto BuildControlIntent(const FInputActionSnapshot& Input) const -> FPawnControlIntent override;

@@ -48,9 +48,9 @@ all three platforms so the player can walk back for another attempt.
 | Space | jump held, pressed, and released state |
 | Mouse X | pawn yaw |
 | Mouse Y | camera pitch, with upward motion looking up |
-| E | `Interact` button state, available to gameplay consumers |
+| E | Use the first visible interaction target in reach |
 
-`Interact` does not yet perform target selection or interaction. Binding slots
+Binding slots
 are `MoveForward`, `MoveBackward`, `MoveLeft`, `MoveRight`, `LookX`, `LookY`,
 `Jump`, and `Interact`. `RebindControl` and `ResetControlBindings` validate and
 atomically persist user overrides in `Saved/Configs/SandboxInput.bindings` below
@@ -73,6 +73,28 @@ one-sample control seam. Focus loss, pause, single-step, restart, and stop use
 the shared Engine action cancellation and one-use semantics. Interrupted held
 actions require release and a fresh press before resuming. Sandbox keeps no
 duplicate input cache.
+
+## Interaction and respawn
+
+The GameMode builds one vocabulary per session. Use `ConfigureInteraction`
+on a native interaction component attached to an Actor with blocking collision.
+The existing graybox map has no authored pickups. The native tests spawn
+targets at runtime and remove spent blockers as the scenario progresses.
+
+A fresh, uncancelled Interact press uses the Pawn pose before movement.
+The eye starts 1.6 units above the feet and reaches 3 units along gameplay
+aim. Camera offsets have no effect. A brass key grants `Item.Key.Brass`.
+A switch requires a live user with an `Item.Key` descendant and latches
+on first use. A reusable hazard inflicts 40 environmental damage per use.
+A health pickup restores up to 25 and remains available at full health.
+
+Health starts at 100. On death the GameMode waits 0.25 seconds of World
+game time and checks the original possession pair before retiring the Pawn.
+`RestartPlayer` preserves the controller, player identity, score and roster.
+The replacement starts with fresh health and facts. A missing start leaves
+the controller unpossessed and logs the failure. Retry explicitly after
+restoring a start. EndPlay cancels the pending timer.
+See [Gameplay actions](GameplayActions.md) for the component contract.
 
 ## Standalone Mona pilot
 
