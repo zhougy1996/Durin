@@ -124,8 +124,7 @@ namespace Durin
 	{
 		const auto Fail = [](FGuid Id, std::string Message) {
 			FMaterialProgramValidationResult Result;
-			Result.Diagnostics.push_back({.LocationKind = EMaterialProgramDiagnosticLocationKind::Node, .NodeId = Id,
-				.Message = std::move(Message)});
+			Result.Diagnostics.push_back({.NodeId = Id, .Message = std::move(Message)});
 			return Result;
 		};
 		if (Collection.Expressions.size() > MaterialProgramMaxNodeCount)

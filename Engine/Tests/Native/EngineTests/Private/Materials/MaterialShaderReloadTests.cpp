@@ -74,8 +74,6 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 	WaterPreview.SetViewSettings({.PostProcess = {.Materials = {FPostProcessMaterialNode(*Water)}}});
 	const auto SurfaceProgram = Surface->GetGameThreadShaderMap();
 	const auto WaterProgram = Water->GetGameThreadShaderMap();
-	const auto Sources = Water->GetAcceptedExpressionSources();
-	const std::vector<MIR::FSource> OriginalSources(Sources.begin(), Sources.end());
 	const auto& OriginalWaterMap = *WaterProgram;
 
 	const auto Lighting = Shaders / "Material/SingleLayerWaterLighting.slang";
@@ -100,25 +98,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 	EXPECT_EQ(NewWaterMap.MaterialIdentity, OriginalWaterMap.MaterialIdentity);
 	EXPECT_NE(NewWaterMap.ShaderMapId, OriginalWaterMap.ShaderMapId);
 	EXPECT_EQ(NewWaterMap.TranslationData, OriginalWaterMap.TranslationData);
-	EXPECT_EQ(NewWaterMap.SourceMap, OriginalWaterMap.SourceMap);
-	const auto ReloadedSources = Water->GetAcceptedExpressionSources();
 	ASSERT_TRUE(NewWaterMap.HasAuthoredTranslation());
-	const auto& SourceIndices = *NewWaterMap.SourceMap;
-	ASSERT_FALSE(SourceIndices.empty());
-	ASSERT_EQ(ReloadedSources.size(), OriginalSources.size());
-	ASSERT_EQ(ReloadedSources.size(), SourceIndices.size());
-	for (size_t Index = 0; Index < SourceIndices.size(); ++Index)
-	{
-		const auto& Location = SourceIndices[Index];
-		const auto& Original = OriginalSources[Index];
-		const auto& Reloaded = ReloadedSources[Index];
-		EXPECT_EQ(Reloaded.SourceOrdinal, Location.SourceOrdinal);
-		EXPECT_EQ(Reloaded.ExpressionIndex, Location.ExpressionIndex);
-		EXPECT_EQ(Reloaded.NodeId, Original.NodeId);
-		EXPECT_EQ(Reloaded.PortId, Original.PortId);
-		EXPECT_EQ(Reloaded.FunctionAssetPath, Original.FunctionAssetPath);
-		EXPECT_EQ(Reloaded.CallPath, Original.CallPath);
-	}
 	ASSERT_EQ(OriginalWaterMap.CompiledShaders.size(), NewWaterMap.CompiledShaders.size());
 	bool FoundColor = false, FoundDepth = false;
 	for (size_t Index = 0; Index < NewWaterMap.CompiledShaders.size(); ++Index)

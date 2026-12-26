@@ -52,7 +52,7 @@ Preview selection holds an `FMaterialResource` with an immutable backend,
 feature level and quality key. Switching selectors preserves the other resources
 and their proxies. `FinishCompilation` waits for the selected request, including
 installation. Canceling a preview detaches that subscriber. Another preview
-can still receive the same producer's result with its own diagnostic locations.
+can still receive the shared result and its program diagnostics.
 Thumbnail sessions and texture-node images follow the shared
 [texture preview contract](../Assets/AssetThumbnails.md#identity-and-output-size). Texture
 nodes sample published built allocations for every usage, including normals;

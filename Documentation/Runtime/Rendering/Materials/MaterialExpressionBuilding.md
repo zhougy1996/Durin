@@ -30,11 +30,10 @@ node. The first diagnostic records a build failure.
 `ResolveIndex` requires an emitted value and `ResolveAttributes`
 returns a borrowed, read-only collection for the current build. Both report a
 type mismatch at the consumer. Function ports apply the declared type and
-stage constraints while the port is in diagnostic scope. `FEmitter` and the graph builder
+stage constraints when receiving a value. `FEmitter` and the graph builder
 construct the module. `FCompilerInput` carries it to `MIR::Validate`,
 `MIR::Normalize`, and `MIR::EncodeCanonical`.
-`MIR::Normalize` returns the normalized value graph, roots and remapped source
-locations. `PrepareMaterialProgram` validates the compiler environment and
+`MIR::Normalize` returns the normalized value graph and its roots. `PrepareMaterialProgram` validates the compiler environment and
 bindings, builds the material layout, encodes the normalized graph and
 computes the configuration, material and ShaderMap identities.
 
@@ -341,11 +340,14 @@ Signature validation rejects cycles in default references. During evaluation
 these references count toward the ordinary expression traversal depth limit.
 
 One stack-local builder owns the emitter, IR, traversal state and subgraph
-contexts for the synchronous build. Each invocation borrows its parent context
-and records its own diagnostic path. The builder keys cached outputs by
-context, expression and output index. Switching to a caller or callee restores
-the previous context on return. Only detached results and function owner
-stamps leave the build.
+contexts for the synchronous build. Each invocation links to its parent and
+call expression. The builder keys cached outputs by context, expression and
+output index. Switching to a caller or callee restores the previous context
+on return.
+
+Function errors use the asset path in the owner stamp. Expression failures
+also identify the current node. Signature validation can fail before a node
+is requested, so its errors identify only the owning function.
 
 Asset storage checks graph ownership, identities and parameter declarations.
 The material cache collects static switch declarations. MIR follows connected
@@ -387,8 +389,9 @@ expressions using different reads or interpolation boundaries remain distinct.
 Input node, link and depth limits apply to the original detached graph.
 
 Several authored nodes or function invocations may map to one normalized index.
-The translation keeps every reachable source ordinal and rebinds its node, pin
-and call path for each requesting graph, including cache hits.
+Detached MIR carries no editor node IDs or call paths. Expression diagnostics
+capture their locations during graph construction. Later compiler failures
+are reported at program level.
 
 Function assets derive their signatures from the stored terminals. Graph edits
 can retain incomplete wiring and unresolved calls. Dependency checks follow
@@ -397,11 +400,11 @@ heights to enforce depth limits even when callees are shared.
 
 Preview and compilation expand real calls. Expansion checks each referenced
 signature once and matches requested ports by ID and type. Only a standalone
-function preview supplies preview values for required inputs. The compiler checks the actual size of diagnostic source records.
+function preview supplies preview values for required inputs.
 
 `Finish` and `FinishSurface` publish detached results and consume the build session.
 They set an explicit completed success flag, including for a valid empty build.
-On failure they clear IR, roots, parameters, source mappings and active
+On failure they clear IR, roots, parameters and active
 collection layouts while retaining typed diagnostics. Duplicate output registration, missing output
 registration, invalid IR references, and invalid connection selectors are errors.
 Missing collection assets/declarations, incompatible types, malformed layouts, the
@@ -438,12 +441,11 @@ function and includes the preview root when present. A stamp records the object
 key, path and revision for freshness checks on the owning thread. A reloaded
 object can have the same path and revision as its predecessor.
 The owner retains a shared immutable `MIR::FGraphSnapshot` with the selected
-IR, declarations, collections and source ordinals. Reuse requires current
+IR, declarations and collections. Reuse requires current
 function stamps, compatible collection data, roots and effective static state.
 Each request pairs the graph with its current environment and shader dependencies.
 Workers consume that detached data. Owner references stay on the owning thread.
-A resident shader map can be installed without capturing the graph. Diagnostic
-navigation recaptures source locations on demand.
+A resident shader map can be installed without capturing the graph.
 
 Authoring parameter reachability uses the owner's stored mode independently of
 shader entry selection and verifies function stamps before reusing its cache.

@@ -39,11 +39,6 @@ namespace Durin::MaterialBuildPrivate
 				Value(static_cast<uint32>(Items.size()));
 				for (const auto& Item : Items) Visit(Item);
 			}
-			template<class T> auto Optional(const T& Item) -> void
-			{
-				Value(Item.has_value());
-				if (Item) Value(*Item);
-			}
 			template<class T> auto Literal(T& Literal) -> void { Value(Literal.X); Value(Literal.Y); Value(Literal.Z); Value(Literal.W); }
 			template<class T> auto Payload(T& V) -> void
 			{
@@ -113,11 +108,6 @@ namespace Durin::MaterialBuildPrivate
 		Fingerprint.String(GetMaterialTargetLabel(Environment.Target), 128);
 		Fingerprint.Sequence(Environment.StaticBools, MaterialMaxStaticBoolDeclarations, [&](const auto& Item) {
 			Fingerprint.Value(Item.DeclarationId); Fingerprint.Value(Item.Value);
-		});
-		Fingerprint.Sequence(Captured.Sources, MaterialFunctionMaxExpandedNodes, [&](const auto& Source) {
-			Fingerprint.Value(Source.ExpressionIndex);
-			Fingerprint.Optional(Source.InputIndex);
-			Fingerprint.Optional(Source.UVFieldIndex);
 		});
 		Fingerprint.Sequence(Selected, MaterialProgramMaxShaderEntries, [&](const auto& Name) { Fingerprint.String(Name.ShaderType, 128); Fingerprint.Value(Name.PermutationId); Fingerprint.String(Name.VertexFactoryType, 128); });
 		return Fingerprint.Good ? Fingerprint.Hash.Finalize() : FXxHash128{};

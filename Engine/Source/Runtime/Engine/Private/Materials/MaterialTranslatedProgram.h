@@ -96,8 +96,6 @@ namespace Durin
 	};
 	auto FindMaterialUniformCollection(const DMaterialInterface& Material, FGuid Id, std::string_view AssetPath)
 		-> DMaterialParameterCollection*;
-	auto ResolveMaterialExpressionSources(const DMaterialInterface& Material, const FMaterialShaderMap& Map)
-		-> std::vector<MIR::FSource>;
 	auto FindCapturedMaterialInput(const DMaterialInterface& Material, FXxHash128 GraphKey) -> std::shared_ptr<const FMaterialGraphCapture>;
 
 	// Node indices refer to the normalized module used to link the plan.
@@ -151,7 +149,6 @@ namespace Durin
 		FXxHash128 MaterialIdentity{};
 		std::vector<FMaterialCompiledShader> CompiledShaders;
 		std::shared_ptr<const FMaterialProgramTranslationData> TranslationData;
-		std::shared_ptr<const FMaterialTranslationSourceMap> SourceMap;
 		float CompileTime = 0;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
 		FMaterialCompilerResourceLimits ResourceLimits;

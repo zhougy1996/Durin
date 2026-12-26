@@ -47,8 +47,7 @@ namespace
 		auto Recipe = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 		auto Built = Durin::MIR::BuildSurface(Recipe.Outputs);
 		check(Built);
-		Durin::MIR::FCompilerInput Input{{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
-			.Sources = std::move(Built.Sources)}};
+		Durin::MIR::FCompilerInput Input{{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters)}};
 		Input.Environment.CompilerIdentity = "slang-test-build;target=spirv;profile=spirv_1_5";
 		Input.Environment.Target = Durin::VulkanShaderTarget;
 		Input.Environment.Dependencies = {
@@ -85,7 +84,6 @@ namespace
 		Input.IR.Nodes = std::move(Nodes);
 		for (auto& Root : Input.IR.AttributeRoots)
 			if (Root.bExpression) Root.ExpressionIndex = Remapping[Root.ExpressionIndex];
-		for (auto& Source : Input.Sources) Source.ExpressionIndex = Remapping[Source.ExpressionIndex];
 	}
 
 	auto MakeExpandedMaterial(const char* Name) -> Durin::DMaterial*

@@ -29,7 +29,6 @@ namespace Durin
 	inline constexpr uint32 MaterialFunctionMaxDependencies = 64;
 	inline constexpr uint32 MaterialFunctionMaxExpandedNodes = 4096;
 	inline constexpr uint32 MaterialFunctionMaxExpandedLinks = 16384;
-	inline constexpr uint32 MaterialFunctionMaxClosureBytes = 8 * 1024 * 1024;
 
 	DENUM()
 	enum class EMaterialFunctionDefaultKind : uint8

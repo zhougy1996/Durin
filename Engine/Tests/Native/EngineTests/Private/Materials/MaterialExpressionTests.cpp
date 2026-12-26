@@ -704,8 +704,6 @@ TEST(FMaterialExpressionTests, BuildFunctionInvocationsBindGuidPortsAndRetainInd
 	const auto Repeated = MIR::BuildGraph(RepeatedRoots);
 	ASSERT_TRUE(Repeated);
 	EXPECT_EQ(Repeated.Roots[0], Repeated.Roots[2]);
-	EXPECT_TRUE(std::ranges::any_of(Built.Sources, [&](const auto& Source) {
-		return Source.FunctionAssetPath == Function->GetObjectPath() && Source.CallPath == std::vector<FGuid>{CallB->Id}; }));
 	// Moving terminals does not change the public signature.
 	const auto Signature = Function->GetFunctionSignature();
 	ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 4>{OutputA, Input, OutputB, Add}));
@@ -724,7 +722,6 @@ TEST(FMaterialExpressionTests, BuildFunctionInvocationsBindGuidPortsAndRetainInd
 	ASSERT_FALSE(Stale);
 	ASSERT_FALSE(Stale.Diagnostics.empty());
 	EXPECT_EQ(Stale.Diagnostics.front().NodeId, CallA->Id);
-	EXPECT_EQ(Stale.Diagnostics.front().PortId, CallA->FunctionOutputs[1].OutputId);
 	CallA->FunctionOutputs[1].ExpectedType = EMaterialProgramValueType::Float;
 	*CallA->GetInput(0) = {};
 	const auto Disconnected = MIR::BuildGraph(Roots);
@@ -835,7 +832,6 @@ TEST(FMaterialExpressionTests, BuildNestedTextureDefaultsAreValuesAndRecursionIs
 	const auto Recursive = MIR::BuildGraph(Roots);
 	EXPECT_FALSE(Recursive); EXPECT_TRUE(Recursive.IR.Nodes.empty());
 	ASSERT_FALSE(Recursive.Diagnostics.empty());
-	EXPECT_EQ(Recursive.Diagnostics[0].CallPath, std::vector<FGuid>{Call->Id});
 }
 
 TEST(FMaterialExpressionTests, NormalRGBSamplingInFunctionsFollowsResourceUsageAndFlatFallback)
@@ -989,7 +985,6 @@ TEST(FMaterialExpressionTests, BuildFunctionDefaultsPreserveAliasUVAndSurfaceSem
 	const auto Cyclic = Function->SetFunctionExpressions(Body);
 	EXPECT_FALSE(Cyclic);
 	ASSERT_FALSE(Cyclic.Diagnostics.empty());
-	EXPECT_TRUE(Cyclic.Diagnostics.front().PortId.IsValid());
 }
 
 TEST(FMaterialExpressionTests, InputDefaultsFollowCallerValuesAndCheckTheReceivingStage)
@@ -1025,9 +1020,6 @@ TEST(FMaterialExpressionTests, InputDefaultsFollowCallerValuesAndCheckTheReceivi
 	const auto Built = MIR::BuildGraph(Roots);
 	ASSERT_TRUE(Built);
 	EXPECT_EQ(Built.Roots[0], Built.Roots[1]);
-	EXPECT_TRUE(std::ranges::any_of(Built.Sources, [&](const auto& Location) {
-		return Location.ExpressionIndex == Built.Roots[0] && Location.NodeId == Source->Id && Location.PortId == Source->Port.Id;
-	}));
 	const auto Binding = Call->FindInputBindingIndex(Source->Port.Id);
 	ASSERT_GE(Binding, 0);
 	Call->FunctionInputs[Binding].Input = {Screen};
@@ -1035,7 +1027,6 @@ TEST(FMaterialExpressionTests, InputDefaultsFollowCallerValuesAndCheckTheReceivi
 	ASSERT_FALSE(Invalid);
 	ASSERT_FALSE(Invalid.Diagnostics.empty());
 	EXPECT_EQ(Invalid.Diagnostics.front().NodeId, Alias->Id);
-	EXPECT_EQ(Invalid.Diagnostics.front().PortId, Alias->Port.Id);
 
 	// An existing preview and a direct call must reject the same newly published cycle.
 	TStrongObjectPtr<DMaterial> Preview(NewObject<DMaterial>());
@@ -1050,14 +1041,11 @@ TEST(FMaterialExpressionTests, InputDefaultsFollowCallerValuesAndCheckTheReceivi
 	ASSERT_FALSE(Capture.Diagnostics.empty());
 	const auto& Cycle = Capture.Diagnostics.front();
 	EXPECT_EQ(Cycle.Message, "Function input defaults contain a cycle.");
-	EXPECT_TRUE(Cycle.PortId.IsValid());
 	EXPECT_EQ(Cycle.FunctionAssetPath, Function->GetObjectPath());
-	EXPECT_TRUE(Cycle.CallPath.empty());
 	const auto Direct = MIR::BuildGraph(Roots);
 	ASSERT_FALSE(Direct);
 	ASSERT_FALSE(Direct.Diagnostics.empty());
-	EXPECT_EQ(Direct.Diagnostics.front().PortId, Cycle.PortId);
-	EXPECT_EQ(Direct.Diagnostics.front().CallPath, std::vector<FGuid>{Call->Id});
+	EXPECT_EQ(Direct.Diagnostics.front().FunctionAssetPath, Function->GetObjectPath());
 }
 
 TEST(FMaterialExpressionTests, ConnectedAddIgnoresRetainedDefaults)
@@ -1150,7 +1138,6 @@ TEST(FMaterialExpressionTests, BuildEmitsDetachedNumericIRAndRejectsInvalidGraph
 	EXPECT_TRUE(MIR::Matches(Built.IR.Nodes.back().GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}));
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[0].GetLiteral().X, .25f);
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[1].GetLiteral().X, .5f);
-	EXPECT_EQ(Built.Sources.back().NodeId, Add->Id);
 	Constant->Value = .125f;
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[0].GetLiteral().X, .25f);
 	Add->A = {};
@@ -1163,7 +1150,6 @@ TEST(FMaterialExpressionTests, BuildEmitsDetachedNumericIRAndRejectsInvalidGraph
 		EXPECT_TRUE(Failed.IR.Nodes.empty());
 		EXPECT_TRUE(Failed.Roots.empty());
 		EXPECT_TRUE(Failed.Parameters.empty());
-		EXPECT_TRUE(Failed.Sources.empty());
 	};
 	Add->A = {Add.Get()}; Reject();
 	Add->A = {Constant.Get(), 1}; Reject();
@@ -1248,7 +1234,6 @@ TEST(FMaterialExpressionTests, MultiOutputEmissionSharesSampleAndResourceAcrossC
 	const auto& Normal = Built.IR.Nodes[Built.Roots[2]];
 	EXPECT_TRUE(MIR::Matches(Normal.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::DecodeNormalRG}}));
 	EXPECT_EQ(Built.IR.Nodes[Normal.Inputs.front()].Inputs.front(), SampleIndex);
-	EXPECT_TRUE(std::ranges::all_of(Built.Sources, [&](const auto& Source) { return Source.NodeId == Sample->Id; }));
 
 	// The sample registers outputs both before and after recursively building its UV input.
 	auto* UV = NewObject<DMaterialExpressionTextureCoordinates>();
@@ -1256,11 +1241,6 @@ TEST(FMaterialExpressionTests, MultiOutputEmissionSharesSampleAndResourceAcrossC
 	Sample->UV = {UV};
 	const auto Nested = MIR::BuildGraph(Roots);
 	ASSERT_TRUE(Nested);
-	EXPECT_TRUE(std::ranges::any_of(Nested.Sources, [&](const auto& Source) { return Source.NodeId == UV->Id; }));
-	for (const auto Root : Nested.Roots)
-		EXPECT_TRUE(std::ranges::any_of(Nested.Sources, [&](const auto& Source) {
-			return Source.ExpressionIndex == Root && Source.NodeId == Sample->Id;
-		}));
 
 	// A previously registered resource output must not hide a cycle through another output.
 	Sample->UV = {Sample.Get(), 1};
@@ -1272,7 +1252,6 @@ TEST(FMaterialExpressionTests, MultiOutputEmissionSharesSampleAndResourceAcrossC
 	EXPECT_TRUE(Cyclic.IR.Nodes.empty());
 	EXPECT_TRUE(Cyclic.Roots.empty());
 	EXPECT_TRUE(Cyclic.Parameters.empty());
-	EXPECT_TRUE(Cyclic.Sources.empty());
 }
 
 TEST(FMaterialExpressionTests, MultiOutputSampleRejectsNonTextureInput)
@@ -1318,7 +1297,7 @@ TEST(FMaterialExpressionTests, BuildSamplesAndSurfaceAttributesWithoutProgramNod
 	EXPECT_FALSE(std::ranges::contains(Built.IR.Nodes, EMaterialProgramValueType::MaterialAttributes, &MIR::FNode::ResultType));
 	ASSERT_EQ(Built.Parameters.size(), 1u);
 	EXPECT_EQ(Built.Parameters[0].Id, Sample->Metadata.Name.ToString());
-	MIR::FCompilerInput CompilerInput{{.IR = Built.IR, .Parameters = Built.Parameters, .Sources = Built.Sources}};
+	MIR::FCompilerInput CompilerInput{{.IR = Built.IR, .Parameters = Built.Parameters}};
 
 	const auto CompilerEnvironmentResult = BuildDefaultMaterialCompilerEnvironment(CompilerInput.Environment);
 	ASSERT_TRUE(CompilerEnvironmentResult) << CompilerEnvironmentResult.error();

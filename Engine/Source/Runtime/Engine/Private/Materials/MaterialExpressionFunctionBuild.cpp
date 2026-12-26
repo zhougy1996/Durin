@@ -42,7 +42,6 @@ namespace Durin
 	auto MIR::FEmitter::FunctionInput(const FMaterialFunctionPort& Port) -> MIR::FValue
 	{
 		if (!Builder.Context->Function) return Builder.Fail("Function input terminal has no owning invocation.");
-		const TGuardValue InputPort(Builder.Context->DiagnosticPort, Port.Id);
 #if DURIN_WITH_EDITORONLY_DATA
 		if (const auto* Call = Builder.Context->Call)
 		{
@@ -54,14 +53,14 @@ namespace Durin
 			{
 				const TGuardValue Caller(Builder.Context, Builder.Context->Parent);
 				if (Binding && Binding->ExpectedType != Port.Type)
-					return Builder.Fail("Function call input binding does not match a typed port.", Port.Id);
+					return Builder.Fail("Function call input binding does not match a typed port.");
 				if (Connected) Source = Resolve(Binding->Input);
 				else if (HasDefault)
 				{
 					if (Binding->InputDefault.size() != static_cast<size_t>(Port.Type) + 1)
-						return Builder.Fail("Function binding default has an invalid width.", Port.Id);
+						return Builder.Fail("Function binding default has an invalid width.");
 				}
-				else if (Port.bRequired) return Builder.Fail("Required function input has no binding.", Port.Id);
+				else if (Port.bRequired) return Builder.Fail("Required function input has no binding.");
 			}
 			if (Connected) return FunctionValue(Source, Port);
 			if (HasDefault) return FunctionValue(Literal(Binding->InputDefault), Port);
@@ -105,24 +104,24 @@ namespace Durin
 	auto MIR::FEmitter::FunctionOutput(const DMaterialExpressionFunctionOutput& Terminal) -> void
 	{
 		if (!Builder.Context->Function) return Fail("Function output terminal has no owning invocation.");
-		const auto& Port = Terminal.Port;
-		const auto Source = Resolve(Terminal.Source);
-		const TGuardValue OutputPort(Builder.Context->DiagnosticPort, Port.Id);
-		Output(0, FunctionValue(Source, Port));
+		Output(0, FunctionValue(Resolve(Terminal.Source), Terminal.Port));
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
-	auto MIR::FGraphBuilderImpl::CheckFunctionSignature(const FSubgraphContext& Scope) -> void
+	auto MIR::FGraphBuilderImpl::RegisterFunction(const DMaterialFunction* Function) -> void
 	{
-		if (!Result.Diagnostics.empty()) return;
-		auto Validation = ValidateMaterialFunctionSignature(Scope.Function->GetFunctionSignature());
+		const auto [Entry, Inserted] = Functions.try_emplace(Function);
+		if (!Inserted) return;
+		if (Functions.size() > MaterialFunctionMaxDependencies + (RootContext.Function ? 1u : 0u))
+			return Emitter.Fail("Function Build exceeds the dependency bound.");
+		auto& Owner = Entry->second;
+		Owner = {FObjectKey(Function), Function->GetObjectPath(), Function->GetFunctionRevision()};
+		if (Owner.AssetPath.size() > MaterialProgramMaxStringBytes)
+			return Emitter.Fail("Function asset path exceeds the string bound.");
+		auto Validation = ValidateMaterialFunctionSignature(Function->GetFunctionSignature());
 		if (Validation) return;
 		Result.Diagnostics = std::move(Validation.Diagnostics);
-		for (auto& Diagnostic : Result.Diagnostics)
-		{
-			Diagnostic.FunctionAssetPath = Scope.FunctionPath;
-			Diagnostic.CallPath = Scope.CallPath;
-		}
+		for (auto& Diagnostic : Result.Diagnostics) Diagnostic.FunctionAssetPath = Owner.AssetPath;
 	}
 
 	auto MIR::FGraphBuilderImpl::ResolveFunctionOutput(FSubgraphContext& Child, int32 Index) -> FValue
@@ -132,7 +131,7 @@ namespace Durin
 		const auto& Output = Child.Call->FunctionOutputs[Index];
 		auto* Terminal = Child.Function->FindOutputTerminal(Output.OutputId);
 		if (!Terminal || Terminal->Port.Type != Output.ExpectedType)
-			return Fail("Function call output binding does not match a typed port.", Output.OutputId);
+			return Fail("Function call output binding does not match a typed port.");
 		const TGuardValue Callee(Context, &Child);
 		return Resolve({Terminal});
 	}
@@ -150,24 +149,9 @@ namespace Durin
 			if (Scope->Function == Function || ++Depth >= MaterialFunctionMaxCallDepth)
 				return Fail("Function Build contains recursion or exceeds the call depth bound.");
 
-		auto& Functions = Builder.Functions;
-		const auto [Entry, Inserted] = Functions.try_emplace(Function);
-		auto& Owner = Entry->second;
-		if (Inserted)
-		{
-			if (Functions.size() > MaterialFunctionMaxDependencies) return Fail("Function Build exceeds the dependency bound.");
-			Owner = {FObjectKey(Function), Function->GetObjectPath(), Function->GetFunctionRevision()};
-			if (Owner.AssetPath.size() > MaterialProgramMaxStringBytes)
-				return Fail("Function asset path exceeds the string bound.");
-		}
 		auto& Child = Builder.Subgraphs[{Builder.Context, &Call}];
-		Child.Parent = Builder.Context;
-		Child.Call = &Call;
-		Child.Function = Function;
-		Child.FunctionPath = Owner.AssetPath;
-		Child.CallPath = Builder.Context->CallPath;
-		Child.CallPath.push_back(Call.Id);
-		if (Inserted) Builder.CheckFunctionSignature(Child);
+		Child = {.Parent = Builder.Context, .Call = &Call, .Function = Function};
+		Builder.RegisterFunction(Function);
 #endif
 	}
 }

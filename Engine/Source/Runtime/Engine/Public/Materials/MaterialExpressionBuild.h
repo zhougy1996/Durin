@@ -76,7 +76,6 @@ namespace Durin
 			std::vector<uint32> Roots;
 			std::vector<FMaterialCompilerParameterDeclaration> Parameters;
 			std::vector<FMaterialParameterCollectionLayout> Collections;
-			std::vector<FSource> Sources;
 			std::vector<FMaterialProgramDiagnostic> Diagnostics;
 			explicit operator bool() const { return bSucceeded; }
 		};
@@ -139,7 +138,7 @@ namespace Durin
 			ENGINE_API auto FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
 				const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> uint32;
 			ENGINE_API auto IsNormalTexture(uint32 Index) const -> bool;
-			ENGINE_API auto Fail(std::string Message, FGuid PortId = {}) -> void;
+			ENGINE_API auto Fail(std::string Message) -> void;
 			ENGINE_API auto GetNode(uint32 Index) const -> const FNode&;
 		private:
 			friend class FGraphBuilderImpl;

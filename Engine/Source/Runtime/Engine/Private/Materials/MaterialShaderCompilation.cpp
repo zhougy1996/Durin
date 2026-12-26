@@ -5,7 +5,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "MaterialTranslatedProgram.h"
-#include "MaterialDiagnosticSources.h"
+#include "MaterialCompileTypes.h"
 
 #if DURIN_WITH_EDITOR
 	#include "DerivedDataRequestOwner.h"
@@ -164,8 +164,7 @@ namespace Durin
 		return TranslationData->InputIdentity == Capture.InputIdentity
 			&& GetCompilationOutput().Quality == Environment.Quality
 			&& GetCompilationOutput().FeatureLevel == Environment.FeatureLevel
-			&& TranslationData->ConfigurationIdentity == BuildMaterialConfigurationIdentity(Environment, Uniforms.CollectionLayouts, Uniforms.Layout, Layout)
-			&& CanRebindMaterialSources(Capture.Graph.Sources, *SourceMap);
+			&& TranslationData->ConfigurationIdentity == BuildMaterialConfigurationIdentity(Environment, Uniforms.CollectionLayouts, Uniforms.Layout, Layout);
 	}
 
 	auto FMaterialShaderMap::Compile(const std::shared_ptr<FMaterialShaderMap>& Map, const FMaterialCompilerEnvironment& Environment,
@@ -249,7 +248,6 @@ namespace Durin
 		if (Translation.Selection) RequiredEntries = Translation.Selection->GetVariants();
 		MaterialIdentity = Translation.MaterialIdentity;
 		TranslationData = std::move(Translation.TranslationData);
-		SourceMap = std::move(Translation.SourceMap);
 		CompiledShaders = std::move(Stages);
 		CompileTime = Translation.CompileTime;
 		if (auto Result = FinalizeContent(Translation.Selection.get()); !Result)

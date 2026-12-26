@@ -1156,8 +1156,7 @@ TEST(FMaterialGraphOperationsTests, InvalidTypesRemainEditableAndUndoRestoresDia
 	const auto CheckBaseColorError = [&] {
 		EXPECT_FALSE(CompileGraphAndWait(*Material));
 		EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialCompileDiagnostics(), [](const auto& Error) {
-			return Error.LocationKind == EMaterialProgramDiagnosticLocationKind::SurfaceOutput
-				&& Error.LocationIndex == uint32(EMaterialProperty::MP_BaseColor);
+			return Error.AttributeID == FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_BaseColor);
 		}));
 	};
 	Durin::Tests::FTestEditorTransactorOwner Transactions;

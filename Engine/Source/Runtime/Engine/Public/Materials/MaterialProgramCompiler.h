@@ -60,7 +60,6 @@ namespace Durin
 			bool bSucceeded = false;
 			FModule IR;
 			std::vector<FMaterialProgramDiagnostic> Diagnostics;
-			std::vector<FSource> Sources;
 
 			explicit operator bool() const { return bSucceeded; }
 		};
@@ -72,7 +71,6 @@ namespace Durin
 			std::vector<FMaterialCompilerParameterDeclaration> Parameters;
 			std::vector<FMaterialParameterCollectionLayout> Collections;
 			FMaterialStaticProperties StaticProperties;
-			std::vector<FSource> Sources;
 		};
 
 		// Owning value for detached callers. Workers receive graph and configuration separately.
@@ -94,7 +92,6 @@ namespace Durin
 		FXxHash128 MaterialIdentity{};
 		FMaterialShaderMapId Identity;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-		std::vector<MIR::FSource> Sources;
 
 		explicit operator bool() const { return bSucceeded; }
 	};

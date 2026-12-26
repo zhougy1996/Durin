@@ -1,4 +1,3 @@
-#include "MaterialDiagnosticSources.h"
 #include "MaterialShaderReload.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Materials/MaterialCompileTypes.h"

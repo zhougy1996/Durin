@@ -21,13 +21,14 @@ namespace Durin::MIR
 		check(IsInGameThread());
 	}
 
-	auto FGraphBuilderImpl::Fail(std::string Message, FGuid PortId) -> uint32
+	auto FGraphBuilderImpl::Fail(std::string Message) -> uint32
 	{
 		if (Result.Diagnostics.empty())
 		{
-			Result.Diagnostics.push_back({.LocationKind = EMaterialProgramDiagnosticLocationKind::Node,
-				.NodeId = Context->CurrentExpression ? Context->CurrentExpression->Id : FGuid{}, .Message = std::move(Message),
-				.PortId = PortId.IsValid() ? PortId : Context->DiagnosticPort, .FunctionAssetPath = Context->FunctionPath, .CallPath = Context->CallPath});
+			auto& Diagnostic = Result.Diagnostics.emplace_back();
+			Diagnostic.Message = std::move(Message);
+			if (Context->CurrentExpression) Diagnostic.NodeId = Context->CurrentExpression->Id;
+			if (Context->Function) Diagnostic.FunctionAssetPath = Functions.at(Context->Function).AssetPath;
 		}
 		return InvalidIndex;
 	}
@@ -56,7 +57,7 @@ namespace Durin::MIR
 		}
 		// Keep existing selector diagnostics for known nodes. Registered outputs, including
 		// those of new expression classes, are accepted without a central node-type schema.
-		if (Result.Diagnostics.empty()) Fail("Expression Build did not register the requested output.", Input.GetOutputId());
+		if (Result.Diagnostics.empty()) Fail("Expression Build did not register the requested output.");
 	}
 
 	auto FGraphBuilderImpl::BuildExpression(const DMaterialExpression& Expression) -> void
@@ -115,7 +116,6 @@ namespace Durin::MIR
 			Result.Roots.clear();
 			Result.Parameters.clear();
 			Result.Collections.clear();
-			Result.Sources.clear();
 		}
 		else
 		{

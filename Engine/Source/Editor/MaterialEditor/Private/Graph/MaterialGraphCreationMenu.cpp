@@ -276,7 +276,6 @@ namespace Durin::MaterialEditor
 				static_cast<int32>(std::round(CreationMenu->GraphPosition.y)), Source);
 			if (Created)
 			{
-				SelectedSurfaceOutput.reset();
 				SelectionManager.SelectOnly(Created->GetView().Node.Id);
 				RememberCreation(Action);
 				ResetInteraction();

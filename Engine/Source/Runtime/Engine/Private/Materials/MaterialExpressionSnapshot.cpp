@@ -1,4 +1,3 @@
-#include "MaterialDiagnosticSources.h"
 #include "MaterialShaderReload.h"
 #include "Serialization/BinaryFormat.h"
 #include "MaterialExpressionGraphBuilder.h"
@@ -98,8 +97,7 @@ namespace Durin
 			const bool Compatible = Actual.Type == Definition.Semantics.Type && MaterialStagesContain(Actual.Stages, Definition.Semantics.Stages);
 			if (!Compatible)
 			{
-				Result.Diagnostics.push_back({.LocationKind = EMaterialProgramDiagnosticLocationKind::SurfaceOutput,
-					.LocationIndex = uint32(Definition.Property),
+				Result.Diagnostics.push_back({
 					.Message = Actual.Type != Root.Type
 						? std::format("Material output source has an incompatible type. [expected type {}] [actual type {}]", uint8(Root.Type), uint8(Actual.Type))
 						: "Material output source has an incompatible evaluation stage.",
@@ -165,10 +163,8 @@ namespace Durin
 
 	auto MIR::FGraphBuilderImpl::TakeFunctionOwners() -> std::vector<FMaterialFunctionOwnerStamp>
 	{
-		const auto* Preview = RootContext.Function;
 		std::vector<FMaterialFunctionOwnerStamp> Owners;
-		Owners.reserve(Functions.size() + (Preview ? 1 : 0));
-		if (Preview) Owners.push_back({FObjectKey(Preview), std::move(RootContext.FunctionPath), Preview->GetFunctionRevision()});
+		Owners.reserve(Functions.size());
 		for (auto& [Asset, Owner] : Functions) Owners.push_back(std::move(Owner));
 		std::ranges::sort(Owners, {}, &FMaterialFunctionOwnerStamp::AssetPath);
 		return Owners;
@@ -178,15 +174,14 @@ namespace Durin
 		FGuid OutputId, const FMaterialGraphRoots* Demanded) -> FBuildResult
 	{
 		RootContext.Function = &Preview;
-		RootContext.FunctionPath = Preview.GetObjectPath();
+		RegisterFunction(&Preview);
+		if (!Result.Diagnostics.empty()) return Finish({});
 		auto* Terminal = Preview.FindOutputTerminal(OutputId);
 		if (!Terminal)
 		{
-			Fail("The preview output no longer exists.", OutputId);
+			Fail("The preview output no longer exists.");
 			return Finish({});
 		}
-		CheckFunctionSignature(RootContext);
-		if (!Result.Diagnostics.empty()) return Finish({});
 		const auto& Output = Terminal->Port;
 		const auto OutputValue = Resolve({Terminal});
 		FMaterialRootInputs Roots;
@@ -261,7 +256,7 @@ namespace Durin
 		}
 		MIR::FCompilerInput Snapshot{{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
 			.Collections = std::move(Built.Collections),
-			.StaticProperties = Properties, .Sources = std::move(Built.Sources)}, std::move(Environment)};
+			.StaticProperties = Properties}, std::move(Environment)};
 		Result.Snapshot.emplace(FMaterialCompilerSnapshot{std::move(Snapshot), Context.TakeFunctionOwners()});
 		return Result;
 #endif
@@ -297,11 +292,8 @@ namespace Durin
 		std::string Error;
 		std::vector<FMaterialFunctionOwnerStamp> Functions;
 		std::vector<FCollection> Collections;
-		// Captures carry source ordinals for this exact graph generation. Resources own their lifetime.
+		// Resources own the captures for this graph generation.
 		mutable std::unordered_map<FXxHash128, std::weak_ptr<const FMaterialGraphCapture>> Captures;
-
-		// Source ordinals belong to this base graph generation and shader configuration.
-		mutable std::unordered_map<FMaterialShaderMapId, std::vector<MIR::FSource>> ExpressionSources;
 
 		auto IsCurrent() const -> bool
 		{
@@ -521,34 +513,6 @@ namespace Durin
 		return nullptr;
 	}
 
-	auto ResolveMaterialExpressionSources(const DMaterialInterface& Material, const FMaterialShaderMap& Map)
-		-> std::vector<MIR::FSource>
-	{
-#if DURIN_WITH_EDITORONLY_DATA
-		const auto* Base = FindExpressionOwner(Material);
-		if (!Base || !Map.SourceMap) return {};
-		const auto& SourceIndices = *Map.SourceMap;
-		const auto Summary = Base->GetCachedExpressionData();
-		auto& Cache = Summary->ExpressionSources;
-		auto It = Cache.find(Map.ShaderMapId);
-		if (It == Cache.end())
-		{
-			if (SourceIndices.empty()) return {};
-			FMaterialCompilerEnvironment Environment;
-			FMaterialShaderMapLayoutPtr Selection;
-			const auto Id = BuildMaterialShaderMapId(Environment, Material, {Map.GetCompilationOutput().FeatureLevel, Map.GetCompilationOutput().Quality}, Selection);
-			if (!Id || *Id != Map.ShaderMapId) return {};
-			auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment), Selection);
-			if (!Snapshot) return {};
-			It = Cache.emplace(Map.ShaderMapId, std::move(Snapshot.Snapshot->Input.Sources)).first;
-		}
-		if (SourceIndices.empty()) return It->second;
-		return MaterialBuildPrivate::RebindMaterialSources(It->second, SourceIndices);
-#else
-		return {};
-#endif
-	}
-
 	auto FindCapturedMaterialInput(const DMaterialInterface& Material, FXxHash128 GraphKey) -> std::shared_ptr<const FMaterialGraphCapture>
 	{
 #if DURIN_WITH_EDITORONLY_DATA
@@ -563,7 +527,7 @@ namespace Durin
 		return {};
 	}
 
-	auto FMaterialResource::CaptureGraph(const DMaterialInterface& Owner, FMaterialShaderMapId Id, FXxHash128 GraphKey,
+	auto FMaterialResource::CaptureGraph(const DMaterialInterface& Owner, FXxHash128 GraphKey,
 		FMaterialCompilerEnvironment& Environment, FMaterialShaderMapLayoutPtr& Selection,
 		std::vector<FMaterialProgramDiagnostic>& Diagnostics) const -> std::shared_ptr<const FMaterialGraphCapture>
 	{
@@ -579,7 +543,6 @@ namespace Durin
 		if (Cached->InputIdentity.IsZero()) { Diagnostics.push_back({.Message = "Material input exceeds the fingerprint bounds."}); return {}; }
 		std::erase_if(Summary->Captures, [](const auto& Pair) { return Pair.second.expired(); });
 		Summary->Captures.insert_or_assign(GraphKey, Cached);
-		Summary->ExpressionSources.insert_or_assign(Id, Cached->Graph.Sources);
 		return Cached;
 #else
 		Diagnostics.push_back({.Message = "Material has no typed expression owner."});

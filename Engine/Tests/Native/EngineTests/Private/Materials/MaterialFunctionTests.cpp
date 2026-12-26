@@ -477,7 +477,6 @@ TEST(FMaterialFunctionTests, DefaultsAreTypedAndInputReferencesRemainStable)
 	const auto Cycle = ValidateMaterialFunctionSignature(Signature);
 	EXPECT_FALSE(Cycle);
 	ASSERT_FALSE(Cycle.Diagnostics.empty());
-	EXPECT_TRUE(Cycle.Diagnostics[0].PortId.IsValid());
 	Signature.Inputs[1].Default.Kind = EMaterialFunctionDefaultKind::UV0;
 	Signature.Inputs.erase(Signature.Inputs.begin() + 1);
 	EXPECT_FALSE(ValidateMaterialFunctionSignature(Signature));
@@ -533,31 +532,30 @@ TEST(FMaterialFunctionTests, ExpansionDiagnosesStaleBindingsAtTheCall)
 	ASSERT_TRUE(MIR::BuildSurface(Outputs));
 	auto* Call = Cast<DMaterialExpressionFunctionCall>(FindMaterialExpression(Caller->GetExpressionCollection().Expressions, CallId));
 	ASSERT_TRUE(Call);
-	const auto Reject = [&](FGuid Port) {
+	const auto Reject = [&] {
 		const auto Result = MIR::BuildSurface(Outputs);
 		ASSERT_FALSE(Result);
 		ASSERT_FALSE(Result.Diagnostics.empty());
 		EXPECT_EQ(Result.Diagnostics.front().NodeId, Call->Id);
 		EXPECT_EQ(Result.Diagnostics.front().FunctionAssetPath, Caller->GetObjectPath());
-		EXPECT_EQ(Result.Diagnostics.front().PortId, Port);
 	};
 	const auto Output = Call->FunctionOutputs.front();
 	Call->FunctionOutputs.front().ExpectedType = EMaterialProgramValueType::Float3;
-	Reject(Output.OutputId);
+	Reject();
 	Call->FunctionOutputs.front() = {FGuid::NewGuid(), Output.ExpectedType};
-	Reject(Call->FunctionOutputs.front().OutputId);
+	Reject();
 	Call->FunctionOutputs.front() = Output;
 	const auto Input = Call->FunctionInputs.front();
 	Call->FunctionInputs.front().ExpectedType = EMaterialProgramValueType::Float;
-	Reject(Input.InputId);
+	Reject();
 	Call->FunctionInputs.front() = Input;
 	auto Required = Function->GetFunctionSignature().Inputs.front();
 	Required.bRequired = true;
 	Required.Default = {};
 	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Function, Required));
-	Reject(Required.Id);
+	Reject();
 	Call->FunctionInputs.clear();
-	Reject(Required.Id);
+	Reject();
 }
 
 TEST(FMaterialFunctionTests, CallRefreshRemapsOutputIndicesAndReplacementMatchesNames)
@@ -675,7 +673,6 @@ TEST(FMaterialFunctionTests, DependenciesRejectProspectiveOwnersRecursionAndMiss
 	const auto Recursive = ValidateMaterialFunctionDependencies(Roots);
 	EXPECT_FALSE(Recursive);
 	ASSERT_FALSE(Recursive.Diagnostics.empty());
-	EXPECT_EQ(Recursive.Diagnostics[0].CallPath.size(), 2u);
 	ASSERT_TRUE(Testing::SetSurfaceCall(*Caller, nullptr));
 	EXPECT_FALSE(ValidateMaterialFunctionDependencies(Roots));
 	MarkAsGarbage(Caller);
@@ -759,13 +756,6 @@ TEST(FMaterialFunctionTests, ExpansionPreservesIndependentInputsMultipleOutputsA
 	EXPECT_EQ(Owners.front().Revision, Function->GetFunctionRevision());
 	EXPECT_TRUE(AreMaterialFunctionOwnersCurrent(Owners));
 	const auto Original = Material->GetGameThreadShaderMap()->MaterialIdentity;
-	for (const auto CallId : {FirstCall, SecondCall})
-	{
-		EXPECT_TRUE(std::ranges::any_of(Material->GetAcceptedExpressionSources(), [&](const auto& Source) {
-			return Source.NodeId == SumId && Source.FunctionAssetPath == Function->GetObjectPath()
-				&& Source.CallPath == std::vector<FGuid>{CallId};
-		}));
-	}
 	std::ranges::reverse(Body);
 	SumOutput->Port.Name = "RenamedSum";
 	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
@@ -779,7 +769,7 @@ TEST(FMaterialFunctionTests, ExpansionPreservesIndependentInputsMultipleOutputsA
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialFunctionTests, NestedPureMathCompilesWithTheOriginalCallPath)
+TEST(FMaterialFunctionTests, NestedPureMathCompilesWithBothDependencies)
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
@@ -845,10 +835,6 @@ TEST(FMaterialFunctionTests, NestedPureMathCompilesWithTheOriginalCallPath)
 	ASSERT_EQ(Owners.size(), 2u);
 	EXPECT_TRUE(std::ranges::contains(Owners, FObjectKey(Wrapper.Get()), &FMaterialFunctionOwnerStamp::Owner));
 	EXPECT_TRUE(std::ranges::contains(Owners, FObjectKey(Leaf.Get()), &FMaterialFunctionOwnerStamp::Owner));
-	EXPECT_TRUE(std::ranges::any_of(Material->GetAcceptedExpressionSources(), [&](const auto& Source) {
-		return Source.NodeId == LengthId
-			&& Source.CallPath == std::vector<FGuid>{Call->Id, NestedCallId};
-	}));
 }
 
 TEST(FMaterialFunctionTests, VertexInterpolatorCompilesThroughAFunctionCall)
@@ -881,9 +867,6 @@ TEST(FMaterialFunctionTests, VertexInterpolatorCompilesThroughAFunctionCall)
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	EXPECT_TRUE(std::ranges::any_of(Material->GetAcceptedExpressionSources(), [&](const auto& Source) {
-		return Source.NodeId == Interpolator->Id && Source.CallPath == std::vector<FGuid>{Call->Id};
-	}));
 }
 
 TEST(FMaterialFunctionTests, NestedTextureDefaultsYieldToConnectedRootResource)
@@ -1009,9 +992,6 @@ TEST(FMaterialFunctionTests, RootCallsCommitAtomicallyAndInvalidateInstancesOnFa
 	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	EXPECT_EQ(Instance->GetGameThreadShaderMap(), Material->GetGameThreadShaderMap());
-	EXPECT_TRUE(std::ranges::any_of(Material->GetAcceptedExpressionSources(), [&](const auto& Source) {
-		return !Source.CallPath.empty() && Source.CallPath.front() == CallId;
-	}));
 	Call->Function = nullptr;
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	EXPECT_FALSE(Material->CompileEdits());
@@ -1258,7 +1238,7 @@ TEST(FMaterialFunctionTests, SurfaceOverridesSupportAllEightAttributesAndRejectI
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialFunctionTests, NestedDiagnosticsIdentifyOwningDocumentAndRootInvocation)
+TEST(FMaterialFunctionTests, NestedDiagnosticsIdentifyOwningFunctionAndNode)
 {
 	using namespace Durin;
 	auto* Leaf = NewObject<DMaterialFunction>();
@@ -1290,16 +1270,14 @@ TEST(FMaterialFunctionTests, NestedDiagnosticsIdentifyOwningDocumentAndRootInvoc
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	EXPECT_FALSE(Material->CompileEdits());
 	EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialCompileDiagnostics(), [&](const auto& Diagnostic) {
-		return Diagnostic.NodeId == Terminal->Id && Diagnostic.FunctionAssetPath == Leaf->GetObjectPath()
-			&& Diagnostic.CallPath == std::vector<FGuid>{Call->Id, Nested->Id};
+		return Diagnostic.NodeId == Terminal->Id && Diagnostic.FunctionAssetPath == Leaf->GetObjectPath();
 	}));
 	Terminal->Source = SavedSource;
 	Nested->FunctionOutputs[0].OutputId = {98, 98, 98, 98};
 	WrapperTerminal->Source.OutputIndex = 0;
 	EXPECT_FALSE(Material->CompileEdits());
 	EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialCompileDiagnostics(), [&](const auto& Diagnostic) {
-		return Diagnostic.NodeId == Nested->Id && Diagnostic.FunctionAssetPath == Wrapper->GetObjectPath()
-			&& Diagnostic.CallPath == std::vector<FGuid>{Call->Id};
+		return Diagnostic.NodeId == Nested->Id && Diagnostic.FunctionAssetPath == Wrapper->GetObjectPath();
 	}));
 	MarkAsGarbage(Call); MarkAsGarbage(Wrapper); MarkAsGarbage(Leaf); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -1347,7 +1325,7 @@ TEST(FMaterialFunctionTests, CachedExpressionDependenciesSpanQualityLevelsAndRef
 	}
 }
 
-TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSourceMaps)
+TEST(FMaterialFunctionTests, DependencyEditsInvalidatePrograms)
 {
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
@@ -1379,20 +1357,12 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Child);
 	ASSERT_TRUE(Dynamic);
 	EXPECT_TRUE(Dynamic->GetGameThreadShaderMap());
-	ASSERT_FALSE(First->GetAcceptedExpressionSources().empty());
-	ASSERT_FALSE(Second->GetAcceptedExpressionSources().empty());
-	EXPECT_EQ(First->GetAcceptedExpressionSources()[0].CallPath[0], FirstCall);
-	EXPECT_EQ(Second->GetAcceptedExpressionSources()[0].CallPath[0], SecondCall);
 	const auto ReplacementCall = FGuid::NewGuid();
 	ASSERT_TRUE(PublishRootFunction(*First, *Wrapper, ReplacementCall));
 	EXPECT_TRUE(First->GetMaterialCompileStatus().HasUnsubmittedEdits());
 	ASSERT_TRUE(First->CompileEdits());
 	ASSERT_TRUE(First->GetGameThreadShaderMap());
 	EXPECT_EQ(First->GetGameThreadShaderMap()->MaterialIdentity, Accepted->MaterialIdentity);
-	const auto Sources = First->GetAcceptedExpressionSources();
-	ASSERT_FALSE(Sources.empty());
-	ASSERT_FALSE(Sources[0].CallPath.empty());
-	EXPECT_EQ(Sources[0].CallPath[0], ReplacementCall);
 	const auto Before = First->GetMaterialContentRevision();
 	ASSERT_TRUE(Leaf->SetFunctionPresentation({.Nodes = {{Leaf->GetExpressionCollection().Expressions[0]->Id, 70, 80}}}));
 	EXPECT_EQ(First->GetMaterialContentRevision(), Before);
@@ -1418,7 +1388,6 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	EXPECT_FALSE(First->CompileEdits());
 	EXPECT_FALSE(First->GetGameThreadShaderMap());
 	EXPECT_FALSE(Child->GetGameThreadShaderMap());
-	EXPECT_TRUE(First->GetAcceptedExpressionSources().empty());
 	ASSERT_TRUE(Testing::SetSurfaceCall(*Wrapper, Leaf));
 	ASSERT_TRUE(First->CompileEdits());
 	EXPECT_TRUE(First->GetGameThreadShaderMap());
@@ -1481,7 +1450,6 @@ TEST(FMaterialFunctionTests, RenameRefreshesNestedCallersAndDeletionHonorsRefere
 	ASSERT_TRUE(Material->CompileEdits());
 	const auto Accepted = Material->GetGameThreadShaderMap();
 	const auto Revision = Material->GetMaterialContentRevision();
-	const auto OriginalLeafPath = Leaf->GetObjectPath();
 	ASSERT_TRUE(Testing::RenamePackageLeafAssetForTesting(LeafPath, MovedPath));
 	EXPECT_EQ(Wrapper->GetFunctionDependencies()[0].Get(), Leaf);
 	EXPECT_GT(Material->GetMaterialContentRevision(), Revision);
@@ -1489,12 +1457,6 @@ TEST(FMaterialFunctionTests, RenameRefreshesNestedCallersAndDeletionHonorsRefere
 	EXPECT_FALSE(Material->GetGameThreadShaderMap());
 	ASSERT_TRUE(Material->CompileEdits());
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Accepted->MaterialIdentity);
-	EXPECT_TRUE(std::ranges::any_of(Material->GetAcceptedExpressionSources(), [&](const auto& Source) {
-		return Source.FunctionAssetPath == Leaf->GetObjectPath();
-	}));
-	EXPECT_FALSE(std::ranges::any_of(Material->GetAcceptedExpressionSources(), [&](const auto& Source) {
-		return Source.FunctionAssetPath == OriginalLeafPath;
-	}));
 	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Wrapper, SurfaceInput));
 	ASSERT_TRUE(SavePackage(Wrapper->GetPackage()));
 	ASSERT_TRUE(Material->CompileEdits());

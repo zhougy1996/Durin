@@ -158,14 +158,11 @@ namespace Durin
 		FMaterialCompileCacheInfo CacheInfo;
 		uint64 RequestId = 0;
 #endif
-		// A resident map may defer resolving its expression locations until queried.
-		std::optional<std::vector<MIR::FSource>> AcceptedExpressionSources{std::in_place};
 		auto ClearAcceptedProgram() -> void
 		{
 			ShaderMap.reset();
 			CollectionBindings.reset();
 			if (!HasPendingPreparation()) GraphCapture.reset();
-			AcceptedExpressionSources.emplace();
 			EffectiveProperties = {};
 			ReleasePSOPrecacheData();
 		}
@@ -199,7 +196,7 @@ namespace Durin
 		auto SetGameThreadShaderMap(DMaterialInterface* Owner, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
 			const FShaderTargetIdentity& Target, const FMaterialShaderEntrySet& RequiredEntries, std::span<const FMaterialParameterCollectionLayout> Collections,
 			bool bFromMaterialGraph, FObjectCacheContext* Context) -> bool;
-		virtual auto CaptureGraph(const DMaterialInterface& Owner, FMaterialShaderMapId Id, FXxHash128 GraphKey,
+		virtual auto CaptureGraph(const DMaterialInterface& Owner, FXxHash128 GraphKey,
 			FMaterialCompilerEnvironment& Environment, std::shared_ptr<const FMaterialShaderMapLayout>& Selection,
 			std::vector<FMaterialProgramDiagnostic>& Errors) const -> std::shared_ptr<const FMaterialGraphCapture> = 0;
 	};
@@ -222,7 +219,7 @@ namespace Durin
 	private:
 		friend class DMaterialInterface;
 		FWeakObjectPtr Material;
-		auto CaptureGraph(const DMaterialInterface& Owner, FMaterialShaderMapId Id, FXxHash128 GraphKey,
+		auto CaptureGraph(const DMaterialInterface& Owner, FXxHash128 GraphKey,
 			FMaterialCompilerEnvironment& Environment, std::shared_ptr<const FMaterialShaderMapLayout>& Selection,
 			std::vector<FMaterialProgramDiagnostic>& Errors) const -> std::shared_ptr<const FMaterialGraphCapture> override;
 	};
@@ -314,7 +311,6 @@ namespace Durin
 		// Unsupported preview configurations return an empty handle.
 		ENGINE_API auto RequestPreviewProgramCompile(
 			EMaterialQualityLevel Quality, ERHIFeatureLevel FeatureLevel) -> std::shared_ptr<FMaterialResource>;
-		ENGINE_API auto GetAcceptedExpressionSources() const -> std::span<const MIR::FSource>;
 
 		auto GetMaterialCompileDiagnostics() const
 			-> std::span<const FMaterialProgramDiagnostic>

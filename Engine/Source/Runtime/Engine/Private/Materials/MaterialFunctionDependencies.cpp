@@ -170,13 +170,12 @@ namespace Durin
 		FMaterialProgramValidationResult Result;
 		std::unordered_map<DMaterialFunctionInterface*, uint32> Heights;
 		std::unordered_set<std::string> Paths;
-		std::vector<FGuid> CallPath;
 		const auto Fail = [&](std::string Message, std::string Path) -> uint32 {
 			Result.Diagnostics.push_back({.Message = std::move(Message),
-				.FunctionAssetPath = std::move(Path), .CallPath = CallPath});
+				.FunctionAssetPath = std::move(Path)});
 			return 0;
 		};
-		const auto Visit = [&](auto&& Self, DMaterialFunctionInterface* Function) -> uint32 {
+		const auto Visit = [&](auto&& Self, DMaterialFunctionInterface* Function, uint32 Depth) -> uint32 {
 			if (!IsValid(Function)) return Fail("Function dependency is missing.", {});
 			const auto Path = Function->GetObjectPath();
 			if (!OwnerPath.empty() && Path == OwnerPath) return Fail("Recursive function calls are not supported.", Path);
@@ -184,7 +183,7 @@ namespace Durin
 			const auto [Entry, Inserted] = Heights.try_emplace(Function, 0);
 			auto& Height = Entry->second;
 			if (!Inserted && !Height) return Fail("Recursive function calls are not supported.", Path);
-			if (CallPath.size() + std::max(Height, 1u) > MaterialFunctionMaxCallDepth)
+			if (Depth + std::max(Height, 1u) > MaterialFunctionMaxCallDepth)
 				return Fail("Function call depth exceeds the closure bound.", Path);
 			if (!Inserted) return Height;
 			if (Paths.size() >= MaterialFunctionMaxDependencies || Path.size() > MaterialProgramMaxStringBytes)
@@ -197,11 +196,7 @@ namespace Durin
 			auto Validation = FMaterialExpressionEditing::ValidateStorage(*Function);
 			if (!Validation)
 			{
-				for (auto& Diagnostic : Validation.Diagnostics)
-				{
-					Diagnostic.FunctionAssetPath = Path;
-					Diagnostic.CallPath = CallPath;
-				}
+				for (auto& Diagnostic : Validation.Diagnostics) Diagnostic.FunctionAssetPath = Path;
 				Result = std::move(Validation);
 				return 0;
 			}
@@ -211,10 +206,8 @@ namespace Durin
 				{
 					auto* Dependency = Call->Function.Get();
 					if (!IsValid(Dependency)) return Fail("Function dependency is missing.", Path);
-					CallPath.push_back(Call->Id);
-					const auto Nested = Self(Self, Dependency);
+					const auto Nested = Self(Self, Dependency, Depth + 1);
 					if (!Nested) return 0;
-					CallPath.pop_back();
 					ChildHeight = std::max(ChildHeight, Nested);
 				}
 			if (Function->GetFunctionRevision() != Revision || Function->GetObjectPath() != Path)
@@ -224,7 +217,7 @@ namespace Durin
 		};
 		if (Roots.size() > MaterialProgramMaxNodeCount)
 			return {.Diagnostics = {{.Message = "Function root count exceeds the authored node bound."}}};
-		for (auto* Root : Roots) if (!Visit(Visit, Root)) return Result;
+		for (auto* Root : Roots) if (!Visit(Visit, Root, 0)) return Result;
 		Result.bSucceeded = true;
 		return Result;
 #endif

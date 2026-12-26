@@ -223,15 +223,6 @@ namespace Durin
 			AppendLittleEndian(Bytes, Root.LegalStages);
 			AppendLiteral(Bytes, Root.Literal);
 		}
-
-		auto MakeNormalizationFailure(std::string Message)
-			-> FMaterialProgramDiagnostic
-		{
-			return {
-				.LocationKind =
-					EMaterialProgramDiagnosticLocationKind::Program,
-				.Message = std::move(Message)};
-		}
 	}
 
 	auto MakeMaterialShaderMacroOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions
@@ -409,15 +400,6 @@ namespace Durin
 		if (auto Error = ValidateMaterialCompilerEnvironment(Input, Environment); !Error.empty()) return Error;
 		if (Environment.BuilderVersion != GetMaterialBuildVersion() || Environment.AdapterVersion != GetMaterialCompileAdapterVersion())
 			return "Material compiler environment identity, target, pass contract, or dependency bounds are invalid.";
-		if (Input.Sources.size() > MaterialFunctionMaxExpandedNodes) return "IR source metadata count exceeds its bound.";
-		uint64 Bytes = 0;
-		for (const auto& Source : Input.Sources)
-		{
-			Bytes += sizeof(Source) + Source.FunctionAssetPath.capacity() + Source.CallPath.capacity() * sizeof(FGuid);
-			if (Source.ExpressionIndex >= Input.IR.Nodes.size() || Source.CallPath.size() > MaterialFunctionMaxCallDepth || Source.FunctionAssetPath.size() > MaterialProgramMaxStringBytes
-				|| Bytes > MaterialFunctionMaxClosureBytes || (Source.InputIndex && *Source.InputIndex >= MaterialProgramMaxNodeInputCount) || (Source.UVFieldIndex && *Source.UVFieldIndex >= 4))
-				return "IR source metadata is invalid or exceeds its bound.";
-		}
 		return {};
 	}
 
@@ -491,24 +473,6 @@ namespace Durin
 		FNormalizationResult Result;
 		auto Validation = MIR::Validate(Input.IR, Input.Parameters);
 		if (!Validation) { Result.Diagnostics = std::move(Validation.Diagnostics); return Result; }
-		if (Input.Sources.size() > MaterialFunctionMaxExpandedNodes)
-		{
-			Result.Diagnostics.push_back(MakeNormalizationFailure("IR source metadata count exceeds its bound."));
-			return Result;
-		}
-		uint64 SourceBytes = 0;
-		for (const auto& Source : Input.Sources)
-		{
-			SourceBytes += sizeof(Source) + Source.FunctionAssetPath.size() + Source.CallPath.size() * sizeof(FGuid);
-			if (Source.ExpressionIndex >= Input.IR.Nodes.size() || Source.CallPath.size() > MaterialFunctionMaxCallDepth
-				|| Source.FunctionAssetPath.size() > MaterialProgramMaxStringBytes || SourceBytes > MaterialFunctionMaxClosureBytes
-				|| (Source.InputIndex && *Source.InputIndex >= MaterialProgramMaxNodeInputCount)
-				|| (Source.UVFieldIndex && *Source.UVFieldIndex >= 4))
-			{
-				Result.Diagnostics.push_back(MakeNormalizationFailure("IR source metadata is invalid or exceeds its bound."));
-				return Result;
-			}
-		}
 		auto Nodes = Input.IR.Nodes;
 		// Immediates outside the selected width cannot affect code identity.
 		for (auto& Node : Nodes)
@@ -626,19 +590,9 @@ namespace Durin
 			}
 		}
 
-		for (uint32 Ordinal = 0; Ordinal < Input.Sources.size(); ++Ordinal)
-		{
-			const auto& Source = Input.Sources[Ordinal];
-			const auto Expression = Indices[Source.ExpressionIndex];
-			if (Expression == InvalidIndex) continue;
-			auto& Remapped = Result.Sources.emplace_back(Source);
-			Remapped.SourceOrdinal = Ordinal;
-			Remapped.ExpressionIndex = Expression;
-		}
-		std::ranges::stable_sort(Result.Sources, {}, &MIR::FSource::ExpressionIndex);
 		if (const auto Domain = ValidateMaterialEvaluationDomain(IR); !Domain)
 		{
-			Result.Diagnostics.push_back(MakeNormalizationFailure(Domain.error()));
+			Result.Diagnostics.push_back({.Message = Domain.error()});
 			return Result;
 		}
 		Result.IR = std::move(IR);
@@ -649,7 +603,7 @@ namespace Durin
 	auto MIR::Normalize(const FCompilerInput& Input) -> FNormalizationResult
 	{
 		if (const auto Valid = ValidateMaterialConfiguration(Input.IR.Domain, Input.StaticProperties); !Valid)
-			return {.Diagnostics = {MakeNormalizationFailure(Valid.error())}};
+			return {.Diagnostics = {{.Message = Valid.error()}}};
 		const auto Selection = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.Domain);
 		return NormalizeSelectedGraph(Input, Selection->GraphRoots);
 	}
@@ -657,7 +611,7 @@ namespace Durin
 	auto PrepareMaterialProgram(const MIR::FCompilerInput& Input) -> FMaterialProgramPreparationResult
 	{
 		if (auto Error = ValidateMaterialCompilerEnvironment(Input, Input.Environment); !Error.empty())
-			return {.Diagnostics = {MakeNormalizationFailure(std::move(Error))}};
+			return {.Diagnostics = {{.Message = std::move(Error)}}};
 		const auto Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.Domain);
 		auto Environment = Input.Environment;
 		Layout->SelectDependencies(Environment);
@@ -669,17 +623,15 @@ namespace Durin
 	{
 		FMaterialProgramPreparationResult Result;
 		if (const auto Valid = ValidateMaterialConfiguration(Input.IR.Domain, Input.StaticProperties); !Valid)
-			return {.Diagnostics = {MakeNormalizationFailure(Valid.error())}};
+			return {.Diagnostics = {{.Message = Valid.error()}}};
 		if (Input.Collections.size() > MaterialParameterCollectionMaxPerMaterial)
 		{
-			Result.Diagnostics.push_back(MakeNormalizationFailure(
-				"IR parameter declaration count exceeds its bound."));
+			Result.Diagnostics.push_back({.Message = "IR parameter declaration count exceeds its bound."});
 			return Result;
 		}
 		if (Input.Collections.size() + 5 > Environment.ResourceLimits.UniformBuffers)
 		{
-			Result.Diagnostics.push_back(MakeNormalizationFailure(
-				"IR parameter declaration count exceeds its bound."));
+			Result.Diagnostics.push_back({.Message = "IR parameter declaration count exceeds its bound."});
 			return Result;
 		}
 		std::unordered_set<FGuid> CollectionIds;
@@ -690,8 +642,7 @@ namespace Durin
 				|| !ValidateCompiledMaterialLayout(Collection.UniformLayout,
 					Environment.ResourceLimits))
 			{
-				Result.Diagnostics.push_back(MakeNormalizationFailure(
-					"IR parameter declaration is invalid or duplicated."));
+				Result.Diagnostics.push_back({.Message = "IR parameter declaration is invalid or duplicated."});
 				return Result;
 			}
 		auto Graph = MIR::NormalizeSelectedGraph(Input, Selection.GraphRoots);
@@ -713,8 +664,7 @@ namespace Durin
 				if (!Reference.CollectionId.IsValid() || !Reference.ParameterId.IsValid()
 					|| Collection == Input.Collections.end())
 				{
-					Result.Diagnostics.push_back(MakeNormalizationFailure(
-						"Material IR parameter is missing or has an incompatible binding type."));
+					Result.Diagnostics.push_back({.Message = "Material IR parameter is missing or has an incompatible binding type."});
 					return Result;
 				}
 				const auto Field = std::ranges::find(Collection->UniformLayout.Fields,
@@ -728,8 +678,7 @@ namespace Durin
 					|| Field == Collection->UniformLayout.Fields.end()
 					|| Field->Type != Expected)
 				{
-					Result.Diagnostics.push_back(MakeNormalizationFailure(
-						"Material IR parameter is missing or has an incompatible binding type."));
+					Result.Diagnostics.push_back({.Message = "Material IR parameter is missing or has an incompatible binding type."});
 					return Result;
 				}
 				if (!std::ranges::contains(Result.ActiveCollections,
@@ -741,13 +690,13 @@ namespace Durin
 		auto Layout = CompileMaterialLayout(Result.ActiveParameters, Environment.ResourceLimits);
 		if (!Layout)
 		{
-			Result.Diagnostics.push_back(MakeNormalizationFailure(std::format("{}{} [index {}]", GetMaterialLayoutErrorText(Layout.Validation.Error), Layout.Validation.ParameterId.IsValid() ? std::format(" [parameter {}]", Layout.Validation.ParameterId.ToString()) : "", Layout.Validation.FieldIndex)));
+			Result.Diagnostics.push_back({.Message = std::format("{}{} [index {}]", GetMaterialLayoutErrorText(Layout.Validation.Error), Layout.Validation.ParameterId.IsValid() ? std::format(" [parameter {}]", Layout.Validation.ParameterId.ToString()) : "", Layout.Validation.FieldIndex)});
 			return Result;
 		}
 		const auto Error = MIR::EncodeCanonical(IR, Result.CanonicalBytes);
 		if (!Error)
 		{
-			Result.Diagnostics.push_back(MakeNormalizationFailure(Error.error()));
+			Result.Diagnostics.push_back({.Message = Error.error()});
 			return Result;
 		}
 		Result.Layout = std::move(Layout.Layout);
@@ -755,7 +704,6 @@ namespace Durin
 			Result.ActiveCollections, Result.Layout, Selection);
 		Result.MaterialIdentity = HashMaterialIdentity(Result.CanonicalBytes, Result.ConfigurationIdentity);
 		Result.IR = std::move(IR);
-		Result.Sources = std::move(Graph.Sources);
 		Result.bSucceeded = true;
 		return Result;
 	}
@@ -1030,7 +978,7 @@ namespace Durin
 		}
 		Result.Identity = ResolveMaterialShaderMapIdentity(Environment, Result.MaterialIdentity, Selection, Stages, AdmittedId);
 		Result.bSucceeded = Result.Identity.IsValid();
-		if (!Result.bSucceeded) Result.Diagnostics.push_back(MakeNormalizationFailure("Material IR identity unexpectedly resolved to zero."));
+		if (!Result.bSucceeded) Result.Diagnostics.push_back({.Message = "Material IR identity unexpectedly resolved to zero."});
 		return Result;
 	}
 }

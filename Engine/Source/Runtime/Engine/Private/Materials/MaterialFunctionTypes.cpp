@@ -25,25 +25,20 @@ namespace Durin
 		auto IsDisconnected(const FMaterialProgramLink& Link) -> bool
 			{ return !Link.SourceNodeId.IsValid() && !Link.SourceOutputId.IsValid()
 				&& Link.SourceOutputIndex == 0; }
-		auto Error(FMaterialProgramValidationResult& Result, std::string Message,
-			FGuid NodeId = {}, FGuid PortId = {}) -> void
-		{
-			Result.bSucceeded = false;
-			if (Result.Diagnostics.size() == MaterialProgramMaxDiagnosticCount) return;
-			Result.Diagnostics.push_back({.LocationKind = NodeId.IsValid() ? EMaterialProgramDiagnosticLocationKind::Node
-					: EMaterialProgramDiagnosticLocationKind::Program,
-				.NodeId = NodeId, .Message = std::move(Message), .PortId = PortId});
-		}
 	}
 
 	auto ValidateMaterialFunctionSignature(const FMaterialFunctionSignature& Signature)
 		-> FMaterialProgramValidationResult
 	{
 		FMaterialProgramValidationResult Result;
+		const auto Error = [&](const char* Message) {
+			if (Result.Diagnostics.size() < MaterialProgramMaxDiagnosticCount)
+				Result.Diagnostics.push_back({.Message = Message});
+		};
 		if (Signature.Inputs.size() > MaterialFunctionMaxInputs || Signature.Outputs.empty()
 			|| Signature.Outputs.size() > MaterialFunctionMaxOutputs)
 		{
-			Error(Result, "Function signature exceeds input/output bounds.", {}, {});
+			Error("Function signature exceeds input/output bounds.");
 			return Result;
 		}
 		std::unordered_set<FGuid> Ids;
@@ -54,17 +49,17 @@ namespace Durin
 			for (const auto& Port : bInput ? Signature.Inputs : Signature.Outputs)
 			{
 				if (!Port.Id.IsValid() || !Ids.emplace(Port.Id).second)
-					Error(Result, "Function port GUID is missing or duplicated.", {}, Port.Id);
+					Error("Function port GUID is missing or duplicated.");
 				if (!IsType(Port.Type) || Port.Name.empty()
 					|| Port.Name.size() > MaterialProgramMaxDisplayNameBytes)
-					Error(Result, "Function port type or name is invalid.", {}, Port.Id);
+					Error("Function port type or name is invalid.");
 				if (!IsValidMaterialFunctionValueConstraint(Port.Type, Port.Constraint))
-					Error(Result, "Function port has an invalid evaluation stage.", {}, Port.Id);
+					Error("Function port has an invalid evaluation stage.");
 				const auto& Default = Port.Default;
 				if (!bInput || Port.bRequired)
 				{
 					if (Default.Kind != EMaterialFunctionDefaultKind::None || (!bInput && Port.bRequired))
-						Error(Result, "Outputs and required inputs cannot declare defaults.", {}, Port.Id);
+						Error("Outputs and required inputs cannot declare defaults.");
 					continue;
 				}
 				bool bValid = false;
@@ -99,7 +94,7 @@ namespace Durin
 					break;
 				default: break;
 				}
-				if (!bValid) Error(Result, "Optional function input has a missing or incompatible default.", {}, Port.Id);
+				if (!bValid) Error("Optional function input has a missing or incompatible default.");
 			}
 		std::vector<uint8> State(Signature.Inputs.size());
 		const auto Visit = [&](auto&& Self, size_t Index) -> void {
@@ -107,7 +102,7 @@ namespace Durin
 			if (State[Index] == 2) return;
 			if (State[Index] == 1)
 			{
-				Error(Result, "Function input defaults contain a cycle.", {}, Port.Id);
+				Error("Function input defaults contain a cycle.");
 				return;
 			}
 			State[Index] = 1;

@@ -221,8 +221,8 @@ finishes, or cancels compilation on that resource. Asset compile queries report
 local requests and authored edit state. Code that needs draw readiness queries
 the resource returned by the render lookup, including inherited resources.
 
-1. The game thread captures effective properties, typed expressions, dependency
-   fingerprints, and source locations. Worker input is detached from mutable
+1. The game thread captures effective properties, expression IR and dependency
+   fingerprints. Worker input is detached from mutable
    authoring objects.
 2. Material resources and Cook resolve the shader-map ID before translation.
    The ID accounts for base material state, effective static overrides,
@@ -286,9 +286,8 @@ map until delivery. Slang generation reads the collection schemas from the
 compilation output. Each consumer resolves collection defaults separately.
 Delivery budgets count individual materials.
 Finishing a selected resource removes only that resource from the task's
-dependency list. Each resource remaps diagnostics and binds its collections.
-Rendering resources rebind expression
-sources through the registered shader map's `SourceMap`. A resident hit
+dependency list. Each resource receives program diagnostics and binds its
+collections. A resident hit
 counts only after successful installation. Submission failure returns
 `false` and leaves diagnostics on the resource.
 Use `HasPendingPreparation` for readiness queries that include pending delivery.
@@ -349,8 +348,9 @@ Use `FMaterial::GetCompileDiagnostics` for the selected rendering resource,
 including a resource inherited from a parent. `GetMaterialCompileDiagnostics`
 on the asset reports only its local configuration. Both return read-only views
 on the game thread. Copy any diagnostics needed across edits or compilation
-updates. Diagnostics retain typed node, input, and function origins where available.
-Editor navigation uses the request generation to reject obsolete locations.
+updates. Expression errors carry a node ID when available. Function errors
+identify the owning function asset for editor navigation. Surface output errors
+identify the attribute by GUID. Program errors need only a message.
 See [expression validation and publication](MaterialExpressionBuilding.md#validation-and-publication)
 for location contracts. `GetMaterialCompileDebugInfo` exposes request state,
 and `GetMaterialProgramStatistics` and `GetLoadedMaterialFamilyStatistics`

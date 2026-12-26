@@ -1,4 +1,4 @@
-#include "MaterialDiagnosticSources.h"
+#include "MaterialCompileTypes.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "MaterialTranslatedProgram.h"
@@ -141,7 +141,6 @@ namespace Durin
 			+ CollectionBytes(CompilationOutput.UniformExpressionSet.CollectionLayouts)
 			+ CompilationOutput.UniformExpressionSet.ActiveParameters.capacity() * sizeof(FMaterialCompilerParameterDeclaration)
 			+ CompilationOutput.UniformExpressionSet.Layout.Fields.capacity() * sizeof(FMaterialRenderField) + CompiledShaders.capacity() * sizeof(FMaterialCompiledShader);
-		if (SourceMap) Size += sizeof(*SourceMap) + SourceMap->capacity() * sizeof(FMaterialTranslationSourceIndex);
 		Size += RequiredEntries.capacity() * sizeof(FMaterialShaderVariant) + CompilationOutput.Entries.capacity() * sizeof(FMaterialShaderEntryRequest);
 		for (const auto& Parameter : CompilationOutput.UniformExpressionSet.ActiveParameters)
 			if (const auto* Name = Parameter.Id.GetName()) Size += Name->capacity();
@@ -193,8 +192,7 @@ namespace Durin
 			// The same process can load stripped packages and author the same shader ID.
 			// Keep one resident entry and preserve the data required by its current consumer.
 			const auto& Resident = Found->second.Map;
-			if (!Replace && bool(ShaderMap->TranslationData) == bool(Resident->TranslationData)
-				&& bool(ShaderMap->SourceMap) == bool(Resident->SourceMap)) return Resident;
+			if (!Replace && ShaderMap->HasAuthoredTranslation() == Resident->HasAuthoredTranslation()) return Resident;
 			Bytes -= Found->second.MapBytes; Programs.erase(Found); std::erase(Order, ShaderMap->ShaderMapId);
 		}
 		while (!Order.empty() && (Programs.size() >= 128 || Bytes + Size > MaxCacheBytes)) {

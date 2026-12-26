@@ -315,8 +315,7 @@ Compile state is observational. Unsubmitted and pending states identify whether
 the preview shows last-known-good output; failed states show ErrorMaterial.
 Neither blocks canvas input or replaces the M6 publication policy. Display hints
 derive from the accepted program and request freshness, rather than stored status
-flags. Diagnostic activation uses the retained
-`Program`, `Node`, `Input`, or `SurfaceOutput` location. Live node/input targets
-select and frame their node; a surface target highlights its fixed output.
-Program-wide, invalid, or generation-stale locations remain visible as text and
-do not fabricate a target.
+flags. The Diagnostics panel frames a live expression by node ID and
+selects the material root for an output attribute error. Function errors
+open the owning function. Program errors and stale local node references
+remain visible as text.

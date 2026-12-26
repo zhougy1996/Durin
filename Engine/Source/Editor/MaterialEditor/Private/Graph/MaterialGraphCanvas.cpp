@@ -1,7 +1,6 @@
 #include "Graph/MaterialGraphNodeDisplay.h"
 #include "Graph/MaterialGraphInteraction.h"
 #include "Graph/MaterialGraphCatalog.h"
-#include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
@@ -280,16 +279,12 @@ namespace Durin::MaterialEditor
 		SelectionManager = PreviousCanvas.SelectionManager;
 		SelectionManager.RemoveIf([&](const auto& Address) { return !EditorGraph->ResolveNode(Address); });
 		PendingFrameTarget.reset();
-		SelectedDiagnostic.reset();
-		SelectedSurfaceOutput.reset();
 	}
 
 	auto FMaterialGraphCanvas::SelectAndFrame(const FGuid& NodeId) -> bool
 	{
 		if (!EditorGraph->FindNode(NodeId)) return false;
 		const auto Address = SelectionKey(NodeId);
-		SelectedDiagnostic.reset();
-		SelectedSurfaceOutput.reset();
 		SelectionManager.SelectOnly(Address);
 		PendingFrameTarget = Address;
 		return true;
@@ -298,31 +293,7 @@ namespace Durin::MaterialEditor
 	auto FMaterialGraphCanvas::SelectAndFrameDiagnostic(
 		const FMaterialProgramDiagnostic& Diagnostic) -> bool
 	{
-		FGuid TargetId = Diagnostic.NodeId;
-		std::optional<EMaterialProperty> SurfaceOutput;
-		switch (Diagnostic.LocationKind)
-		{
-		case EMaterialProgramDiagnosticLocationKind::Node:
-		case EMaterialProgramDiagnosticLocationKind::Input:
-			break;
-		case EMaterialProgramDiagnosticLocationKind::SurfaceOutput:
-		{
-			if (Diagnostic.LocationIndex >= FMaterialAttributeDefinitionMap::GetDefinitions().size()
-				|| !FMaterialAttributeDefinitionMap::Find(static_cast<EMaterialProperty>(Diagnostic.LocationIndex))) return false;
-			const auto* Root = EditorGraph->GetRootNode();
-			if (!Root) return false;
-			if (!TargetId.IsValid()) TargetId = Root->GetView().Node.Id;
-			SurfaceOutput = static_cast<EMaterialProperty>(Diagnostic.LocationIndex);
-			break;
-		}
-		case EMaterialProgramDiagnosticLocationKind::Program:
-		default:
-			return false;
-		}
-		if (!SelectAndFrame(TargetId)) return false;
-		SelectedDiagnostic = Diagnostic;
-		SelectedSurfaceOutput = SurfaceOutput;
-		return true;
+		return SelectAndFrame(Diagnostic.AttributeID.IsValid() ? OutputNodeId : Diagnostic.NodeId);
 	}
 
 	// Completing a pointer gesture must not cancel edits in the Details panel.
@@ -583,7 +554,6 @@ namespace Durin::MaterialEditor
 		if (Pasted.empty()) return;
 		LastPasteAnchor = GraphPosition;
 		RepeatedPasteCount = Offset;
-		SelectedSurfaceOutput.reset();
 		ReplaceNodeSelection(Pasted);
 	}
 
@@ -775,7 +745,6 @@ namespace Durin::MaterialEditor
 				static_cast<int32>(std::round(Position.x)), static_cast<int32>(std::round(Position.y)), {}, true, &AuxiliaryNodes);
 			if (Created)
 			{
-				SelectedSurfaceOutput.reset();
 				SelectionManager.SelectOnly(Created->GetView().Node.Id);
 				for (const auto* Node : AuxiliaryNodes) SelectionManager.Add(SelectionKey(Node->GetView().Node.Id));
 				RememberCreation(MakeCreationAction(*Entry));
@@ -883,7 +852,6 @@ namespace Durin::MaterialEditor
 						static_cast<int32>(std::round(Position.x)), static_cast<int32>(std::round(Position.y)));
 					if (Created)
 					{
-						SelectedSurfaceOutput.reset();
 						SelectionManager.SelectOnly(Created->GetView().Node.Id);
 						RememberCreation(MakeFunctionCreationAction(Path.ToString()));
 						ResetInteraction();
@@ -961,7 +929,6 @@ namespace Durin::MaterialEditor
 			{
 				const FGuid Id = HoveredNode->View->Node.Id;
 				const auto Address = SelectionKey(Id);
-				SelectedSurfaceOutput.reset();
 				bool bRemovedFromSelection = false;
 				if (ImGui::GetIO().KeyCtrl)
 					bRemovedFromSelection = !SelectionManager.Toggle(Address);
@@ -984,11 +951,7 @@ namespace Durin::MaterialEditor
 			}
 			else
 			{
-				if (!ImGui::GetIO().KeyShift)
-				{
-				SelectionManager.Clear();
-					SelectedSurfaceOutput.reset();
-				}
+				if (!ImGui::GetIO().KeyShift) SelectionManager.Clear();
 				Interaction = FMarqueeInteraction{Mouse};
 			}
 		}

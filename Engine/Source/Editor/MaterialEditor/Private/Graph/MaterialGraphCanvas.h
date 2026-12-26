@@ -74,11 +74,6 @@ namespace Durin::MaterialEditor
 		auto IsMaterialRootSelected() const -> bool { return SelectionManager.Contains(EMaterialGraphEndpoint::MaterialRoot); }
 		auto GetSingleSelectedNode() const -> const DMaterialGraphNode* { return ResolveSingleSelectedNode(); }
 		auto RestoreSelectionFrom(const FMaterialGraphCanvas& PreviousCanvas) -> void;
-		auto GetSelectedSurfaceOutput() const
-			-> std::optional<EMaterialProperty>
-		{
-			return SelectedSurfaceOutput;
-		}
 
 	private:
 		auto CommitParameterValue(const FMaterialParameterDefinition& Parameter, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
@@ -248,8 +243,6 @@ namespace Durin::MaterialEditor
 		EMaterialGraphDetailLevel DetailLevel = EMaterialGraphDetailLevel::Editing;
 		FGraphSelectionManager SelectionManager;
 		std::optional<FMaterialGraphNodeAddress> PendingFrameTarget;
-		std::optional<FMaterialProgramDiagnostic> SelectedDiagnostic;
-		std::optional<EMaterialProperty> SelectedSurfaceOutput;
 		std::vector<std::string> RecentCreationMenuEntries;
 		FDelegateHandle GraphSynchronizedHandle;
 		std::optional<ImVec2> LastPasteAnchor;

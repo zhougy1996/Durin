@@ -337,8 +337,6 @@ namespace Durin::MIR
 		Builder.LinkCount += static_cast<uint32>(Node.Inputs.size());
 		Result.IR.Nodes.push_back(std::move(Node));
 		Builder.Depths.push_back(Depth);
-		Result.Sources.push_back({.ExpressionIndex = Index, .NodeId = Builder.Context->CurrentExpression ? Builder.Context->CurrentExpression->Id : FGuid{},
-			.PortId = Builder.Context->DiagnosticPort, .FunctionAssetPath = Builder.Context->FunctionPath, .CallPath = Builder.Context->CallPath});
 		return Index;
 	}
 
@@ -479,9 +477,9 @@ namespace Durin::MIR
 		return Usage != Builder.TextureUsages.end() && Usage->second == ETextureUsage::Normal;
 	}
 
-	auto FEmitter::Fail(std::string Message, FGuid PortId) -> void
+	auto FEmitter::Fail(std::string Message) -> void
 	{
-		Builder.Fail(std::move(Message), PortId);
+		Builder.Fail(std::move(Message));
 	}
 
 	auto FEmitter::GetNode(uint32 Index) const -> const FNode&

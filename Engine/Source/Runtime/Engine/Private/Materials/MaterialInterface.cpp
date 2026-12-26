@@ -424,7 +424,7 @@ namespace Durin
 		}
 #endif
 		std::vector<FMaterialProgramDiagnostic> CaptureErrors;
-		if (!Snapshot) Snapshot = CaptureGraph(Owner, Id, GraphKey, Environment, Selection, CaptureErrors);
+		if (!Snapshot) Snapshot = CaptureGraph(Owner, GraphKey, Environment, Selection, CaptureErrors);
 		if (!Snapshot)
 		{
 			Diagnostics = std::move(CaptureErrors);
@@ -433,22 +433,6 @@ namespace Durin
 		}
 		return BeginCompileShaderMap(std::move(Snapshot),
 			std::move(Environment), Context, std::move(Selection), Id);
-	}
-
-	auto DMaterialInterface::GetAcceptedExpressionSources() const -> std::span<const MIR::FSource>
-	{
-		const auto Resource = GetDefaultCompilationResource();
-		if (!Resource) return {};
-		if (Resource->AcceptedExpressionSources) return *Resource->AcceptedExpressionSources;
-		CheckGameThread();
-		const auto Program = Resource->ShaderMap;
-		if (!Program) return {};
-		const auto Revision = CompilationState.AuthoredRevision;
-		auto Sources = ResolveMaterialExpressionSources(*this, *Program);
-		if (Resource != GetDefaultCompilationResource() || Program != Resource->ShaderMap
-			|| Revision != CompilationState.AuthoredRevision) return {};
-		Resource->AcceptedExpressionSources = std::move(Sources);
-		return *Resource->AcceptedExpressionSources;
 	}
 
 	auto DMaterialInterface::RequestPreviewProgramCompile(
@@ -911,9 +895,6 @@ namespace Durin
 	{
 		PublishParameterChanges(Context, [](DMaterialInterface& Owner) {
 			if (auto* Instance = Cast<DMaterialInstance>(&Owner)) Instance->RefreshParameterBindings();
-			// A graph replacement can reuse the shader map with different editor node IDs.
-			for (const auto& Resource : Owner.CompilationState.Resources)
-				Resource->AcceptedExpressionSources.reset();
 			Owner.RebindProxyParameters();
 		});
 	}

@@ -146,7 +146,7 @@ per-entry requirements or the pass adapter's own camera/lighting bindings.
 Stage generation reads values from the normalized module through the linked
 plan. Authored maps retain the normalized module, linked evaluation and
 translation identities together in immutable `TranslationData`. Compatible
-source-only reloads reuse the linked evaluation and the separate source map.
+source-only reloads reuse the linked evaluation.
 Fresh and reused analysis produce the same semantic output before finalization
 checks reflection and installs bindings. Job inspection and compilation use
 the same stage projection. Only explicit source inspection emits the whole

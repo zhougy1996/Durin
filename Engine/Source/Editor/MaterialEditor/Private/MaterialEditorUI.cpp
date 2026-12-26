@@ -5,6 +5,7 @@
 #include "DObject/Class.h"
 #include "FMaterialEditor.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpression.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -144,36 +145,20 @@ namespace Durin::MaterialEditor
 		for (const FMaterialProgramDiagnostic& Diagnostic : Diagnostics)
 		{
 			ImGui::PushID(static_cast<int>(DiagnosticIndex++));
-			bool bLocated = false;
-			switch (Diagnostic.LocationKind)
-			{
-			case EMaterialProgramDiagnosticLocationKind::Node:
-			case EMaterialProgramDiagnosticLocationKind::Input:
-				bLocated = Base && std::ranges::any_of(Base->GetExpressionCollection().Expressions,
-					[&](const auto& Expression) { return Expression->Id == Diagnostic.NodeId; });
-				break;
-			case EMaterialProgramDiagnosticLocationKind::SurfaceOutput:
-				bLocated = Diagnostic.LocationIndex < 8
-					|| Diagnostic.LocationIndex == static_cast<uint32>(EMaterialProperty::MP_WorldPositionOffset);
-				break;
-			case EMaterialProgramDiagnosticLocationKind::Program:
-				break;
-			}
+			const bool LocalNode = Diagnostic.FunctionAssetPath.empty() && Diagnostic.NodeId.IsValid();
+			const bool StaleNode = LocalNode && (!Base || !FindMaterialExpression(Base->GetExpressionCollection().Expressions, Diagnostic.NodeId));
 			if (!Diagnostic.FunctionAssetPath.empty())
 			{
 				if (ImGui::SmallButton("Open Function"))
 					NavigateFunction(Diagnostic);
 				ImGui::SameLine();
 			}
-			if (NavigateGraph && bLocated)
+			if (NavigateGraph && (Diagnostic.AttributeID.IsValid() || (LocalNode && !StaleNode)))
 			{
 				if (ImGui::SmallButton("Go")) NavigateGraph(Diagnostic);
 				ImGui::SameLine();
 			}
-			ImGui::TextWrapped("%s%s", Diagnostic.Message.c_str(),
-				(Diagnostic.LocationKind
-					!= EMaterialProgramDiagnosticLocationKind::Program && !bLocated)
-					? " (stale location)" : "");
+			ImGui::TextWrapped("%s%s", Diagnostic.Message.c_str(), StaleNode ? " (stale location)" : "");
 			ImGui::PopID();
 		}
 	}

@@ -1,4 +1,3 @@
-#include "MaterialDiagnosticSources.h"
 #include "MaterialShaderReload.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -89,8 +88,6 @@ namespace Durin
 		// Batched proxy publication may run after callers observe the new map.
 		RefreshEffectiveProperties(MapChanged);
 		MaterialReload::Track(shared_from_this());
-		// Bind diagnostics on demand against the current graph, even for an older in-flight capture.
-		AcceptedExpressionSources.reset();
 		Owner->UpdateMaterialStructure(Context);
 		return true;
 	}
@@ -285,7 +282,6 @@ namespace Durin
 		{
 			if (Diagnostics.size() >= MaterialProgramMaxDiagnosticCount) break;
 			auto& Local = Diagnostics.emplace_back(Diagnostic);
-			if (CompilingMap.CompileInput != Capture) MaterialBuildPrivate::RemapMaterialDiagnostic(Local, CompilingMap.CompileInput->Graph, Input);
 			if (Local.Message.size() > MaterialProgramMaxDiagnosticMessageBytes)
 				Local.Message.resize(MaterialProgramMaxDiagnosticMessageBytes);
 		}

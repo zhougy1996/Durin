@@ -5,6 +5,7 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionIO.h"
+#include "Materials/MaterialFunctionTypes.h"
 
 #include "Materials/MaterialExpressionBuild.h"
 
@@ -32,19 +33,16 @@ namespace Durin::MIR
 		auto BuildCustomOutputs(std::span<const TObjectPtr<DMaterialExpression>> Expressions, const FMaterialGraphRoots* Demanded) -> void;
 		friend class FEmitter;
 		auto Resolve(const FMaterialExpressionInput& Input) -> FValue;
-		auto Fail(std::string Message, FGuid PortId = {}) -> uint32;
+		auto Fail(std::string Message) -> uint32;
 		struct FSubgraphContext
 		{
 			FSubgraphContext* Parent = nullptr;
 			const DMaterialExpressionFunctionCall* Call = nullptr;
 			const DMaterialFunction* Function = nullptr;
-			std::string FunctionPath;
-			std::vector<FGuid> CallPath;
 			const DMaterialExpression* CurrentExpression = nullptr;
-			FGuid DiagnosticPort{};
 		};
 #if DURIN_WITH_EDITORONLY_DATA
-		auto CheckFunctionSignature(const FSubgraphContext& Scope) -> void;
+		auto RegisterFunction(const DMaterialFunction* Function) -> void;
 		auto ResolveFunctionOutput(FSubgraphContext& Child, int32 Index) -> FValue;
 #endif
 		FBuildEnvironment Environment;

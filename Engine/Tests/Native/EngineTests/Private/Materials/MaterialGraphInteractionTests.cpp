@@ -447,48 +447,21 @@ TEST(FMaterialGraphInteractionTests, DiagnosticNavigationIsLocatedAndDocumentLoc
 	ASSERT_TRUE(FirstNode && SecondNode && RemovedNode);
 	FMaterialGraphCanvas FirstCanvas{*FirstGraph};
 	FMaterialGraphCanvas SecondCanvas{*SecondGraph};
-	EXPECT_TRUE(FirstCanvas.SelectAndFrameDiagnostic({
-		.LocationKind = EMaterialProgramDiagnosticLocationKind::Input,
-		.NodeId = *FirstNode,
-		.LocationIndex = 1,
-	}));
+	EXPECT_TRUE(FirstCanvas.SelectAndFrameDiagnostic({.NodeId = *FirstNode}));
 	EXPECT_TRUE(FirstCanvas.IsNodeSelected(*FirstNode));
 	EXPECT_FALSE(SecondCanvas.HasSelection());
 	EXPECT_TRUE(SecondCanvas.SelectAndFrame(*SecondNode));
-	EXPECT_FALSE(SecondCanvas.SelectAndFrameDiagnostic({
-		.LocationKind = EMaterialProgramDiagnosticLocationKind::Node,
-		.NodeId = *FirstNode,
-	}));
+	EXPECT_FALSE(SecondCanvas.SelectAndFrameDiagnostic({.NodeId = *FirstNode}));
 	EXPECT_TRUE(SecondCanvas.IsNodeSelected(*SecondNode));
 	EXPECT_FALSE(FirstCanvas.SelectAndFrame(*SecondNode));
 	EXPECT_TRUE(FirstCanvas.IsNodeSelected(*FirstNode));
 
 	EXPECT_TRUE(FirstCanvas.SelectAndFrameDiagnostic({
-		.LocationKind = EMaterialProgramDiagnosticLocationKind::SurfaceOutput,
-		.LocationIndex = static_cast<uint32>(EMaterialProperty::MP_Roughness),
-	}));
+		.AttributeID = FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Roughness)}));
 	EXPECT_TRUE(FirstCanvas.IsMaterialRootSelected());
-	EXPECT_EQ(FirstCanvas.GetSelectedSurfaceOutput(), EMaterialProperty::MP_Roughness);
-	EXPECT_FALSE(FirstCanvas.SelectAndFrameDiagnostic({
-		.LocationKind = EMaterialProgramDiagnosticLocationKind::SurfaceOutput,
-		.NodeId = *SecondNode,
-		.LocationIndex = static_cast<uint32>(EMaterialProperty::MP_Metallic),
-	}));
-	EXPECT_FALSE(FirstCanvas.SelectAndFrameDiagnostic({
-		.LocationKind = EMaterialProgramDiagnosticLocationKind::Program,
-	}));
-	EXPECT_FALSE(FirstCanvas.SelectAndFrameDiagnostic({
-		.LocationKind = EMaterialProgramDiagnosticLocationKind::SurfaceOutput,
-		.LocationIndex = 255,
-	}));
-	EXPECT_FALSE(FirstCanvas.SelectAndFrameDiagnostic({
-		.LocationKind = EMaterialProgramDiagnosticLocationKind::SurfaceOutput,
-		.LocationIndex = 99,
-	}));
+	EXPECT_FALSE(FirstCanvas.SelectAndFrameDiagnostic({}));
 	EXPECT_TRUE(FirstCanvas.IsMaterialRootSelected());
-	EXPECT_EQ(FirstCanvas.GetSelectedSurfaceOutput(), EMaterialProperty::MP_Roughness);
 	EXPECT_TRUE(FirstCanvas.SelectAndFrame(*RemovedNode));
-	EXPECT_FALSE(FirstCanvas.GetSelectedSurfaceOutput().has_value());
 	ASSERT_TRUE(FirstGraph->RemoveNodes(std::array{*RemovedNode}, false));
 	EXPECT_FALSE(FirstCanvas.HasSelection());
 	EXPECT_FALSE(FirstCanvas.SelectAndFrame(*RemovedNode));

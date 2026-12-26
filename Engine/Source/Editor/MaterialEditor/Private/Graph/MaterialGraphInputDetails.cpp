@@ -562,14 +562,6 @@ namespace Durin::MaterialEditor
 		const auto& Selected = SelectedNode->GetView();
 		ImGui::PushID(Selected.Node.Id.ToString().c_str());
 		ImGui::TextWrapped("%s", Selected.PrimaryLabel.c_str());
-		if (SelectedDiagnostic && SelectedDiagnostic->NodeId == Selected.Node.Id)
-		{
-			constexpr std::array UVNames{"Channel", "Scale", "Offset", "Rotation"};
-			if (SelectedDiagnostic->UVFieldIndex && *SelectedDiagnostic->UVFieldIndex < UVNames.size())
-				ImGui::TextColored({1, .65f, .25f, 1}, "Diagnostic UV field: %s", UVNames[*SelectedDiagnostic->UVFieldIndex]);
-			else if (SelectedDiagnostic->InputIndex)
-				ImGui::TextColored({1, .65f, .25f, 1}, "Diagnostic input: %u", *SelectedDiagnostic->InputIndex);
-		}
 		if (const auto* Port = GetFunctionPort(Expression.Get()))
 		{
 			if (auto* Function = Cast<DMaterialFunction>(&Owner))

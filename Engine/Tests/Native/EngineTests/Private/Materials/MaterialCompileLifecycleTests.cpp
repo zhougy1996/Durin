@@ -570,7 +570,6 @@ TEST_F(FMaterialAsyncCompileTests, ResidentMapGainsAuthoredTranslationWithoutCha
 	ASSERT_TRUE(Authored->HasAuthoredTranslation());
 	auto Cooked = std::make_shared<FMaterialShaderMap>(*Authored);
 	Cooked->TranslationData.reset();
-	Cooked->SourceMap.reset();
 	ASSERT_EQ(FMaterialShaderMap::Register(Cooked), Cooked);
 	EXPECT_EQ(FMaterialShaderMap::FindId(Authored->ShaderMapId), Cooked);
 	EXPECT_EQ(FMaterialShaderMap::Register(std::make_shared<FMaterialShaderMap>(*Cooked)), Cooked);

@@ -18,7 +18,7 @@
 #include "Materials/MaterialExpressionScene.h"
 #include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
 #include "Shader/ShaderCompilingManager.h"
-#include "Materials/MaterialDiagnosticSources.h"
+#include "Materials/MaterialCompileTypes.h"
 #include "MetalShaderFormat.h"
 #include "Materials/MaterialShaderMap.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
@@ -903,36 +903,6 @@ TEST(FMaterialProgramOwnershipTests, ShaderMapCacheSharesManagerResultsWithoutOw
 	EXPECT_EQ(Warm->GetCompilationOutput().Quality, Input->Environment.Quality);
 }
 
-TEST(FMaterialProgramOwnershipTests, SharedFailureUsesEachRequestingGraphsDiagnosticOrigin)
-{
-	using namespace Durin;
-	MIR::FCompilerInput Producer;
-	Producer.Sources.push_back({.NodeId = FGuid::NewGuid()});
-	auto& Origin = Producer.Sources.emplace_back();
-	Origin.NodeId = FGuid::NewGuid();
-	Origin.PortId = FGuid::NewGuid();
-	Origin.FunctionAssetPath = "Producer";
-	Origin.CallPath = {FGuid::NewGuid()};
-	const FMaterialProgramDiagnostic Shared{.LocationKind = EMaterialProgramDiagnosticLocationKind::Input,
-		.NodeId = Origin.NodeId, .Message = "Shared failure", .PortId = Origin.PortId,
-		.FunctionAssetPath = Origin.FunctionAssetPath, .CallPath = Origin.CallPath, .InputIndex = 1};
-	auto Consumer = Producer;
-	auto& Local = Consumer.Sources.back();
-	Local.NodeId = FGuid::NewGuid();
-	Local.PortId = FGuid::NewGuid();
-	Local.FunctionAssetPath = "Subscriber";
-	Local.CallPath = {FGuid::NewGuid(), FGuid::NewGuid()};
-	for (const auto* Input : {&Consumer, &Producer})
-	{
-		auto Diagnostic = Shared;
-		MaterialBuildPrivate::RemapMaterialDiagnostic(Diagnostic, Producer, *Input);
-		EXPECT_TRUE(MaterialBuildPrivate::MatchesDiagnosticOrigin(Input->Sources.back(), Diagnostic));
-		EXPECT_EQ(Diagnostic.PortId, Input->Sources.back().PortId);
-		EXPECT_EQ(Diagnostic.InputIndex, 1u);
-		EXPECT_EQ(Diagnostic.Message, "Shared failure");
-	}
-}
-
 TEST(FMaterialProgramOwnershipTests, FailedShaderRequestsDrainWithoutPublicationPump)
 {
 	using namespace Durin;
@@ -1001,21 +971,6 @@ TEST(FMaterialTranslationTests, TranslationPreservesIdentityAndSelectedEntryHash
 	}
 }
 
-TEST(FMaterialTranslationTests, InvalidSourceCannotBypassValidationOnAuthoredCacheHit)
-{
-	using namespace Durin;
-	using namespace MaterialBuildPrivate;
-	auto Input = MakeSyntheticMaterialCompilerInput();
-	Input.Environment.BaseMaterialId = FGuid::NewGuid();
-	const auto First = Testing::CompileMaterial(Input);
-	ASSERT_TRUE(First);
-	ASSERT_EQ(Testing::CompileMaterial(Input), First);
-	Input.Sources.push_back({.ExpressionIndex = static_cast<uint32>(Input.IR.Nodes.size()), .NodeId = FGuid::NewGuid()});
-	std::vector<FMaterialProgramDiagnostic> Diagnostics;
-	EXPECT_FALSE(Testing::CompileMaterial(Input, &Diagnostics));
-	EXPECT_FALSE(Diagnostics.empty());
-}
-
 TEST(FMaterialTranslationTests, FailedNormalizationNeverConstructsShaderWork)
 {
 	using namespace Durin;
@@ -1050,15 +1005,9 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 		"DURIN_MATERIAL_OPACITY_MASK_THRESHOLD_BITS", &FShaderMacroDefinition::Name);
 	ASSERT_NE(Threshold, Request.ExpectedSourceTree->Macros.end());
 	EXPECT_EQ(Threshold->Value, "1056964608");
-	auto WithoutDiagnostics = Translation;
-	WithoutDiagnostics.SourceMap.reset();
-	const auto StageRequests = MakeMaterialShaderStageRequests(WithoutDiagnostics);
-	ASSERT_EQ(StageRequests.size(), Requests.size());
-	for (size_t Index = 0; Index < Requests.size(); ++Index)
-		EXPECT_EQ(StageRequests[Index].Source, Requests[Index].Source);
 	auto Jobs = PrepareMaterialShaderJobs(Translation, nullptr);
 	ASSERT_TRUE(Jobs);
-	ASSERT_EQ(Jobs->size(), StageRequests.size());
+	ASSERT_EQ(Jobs->size(), Requests.size());
 	for (auto& Job : *Jobs)
 	{
 		auto Stage = FShaderCompilingManager::Get().CompileGeneratedSync(Job.Request);
@@ -1344,13 +1293,6 @@ TEST(FMaterialCompilerTests, NormalizedGraphIsIndependentOfBindingLimitsAndIdent
 	const auto Graph = MIR::Normalize(Input);
 	ASSERT_TRUE(Graph) << FormatMaterialProgramDiagnostics(Graph.Diagnostics);
 	EXPECT_EQ(Graph.IR, Prepared.IR);
-	ASSERT_FALSE(Graph.Sources.empty());
-	ASSERT_EQ(Graph.Sources.size(), Prepared.Sources.size());
-	for (size_t Index = 0; Index < Graph.Sources.size(); ++Index)
-	{
-		EXPECT_EQ(Graph.Sources[Index].SourceOrdinal, Prepared.Sources[Index].SourceOrdinal);
-		EXPECT_EQ(Graph.Sources[Index].ExpressionIndex, Prepared.Sources[Index].ExpressionIndex);
-	}
 	FByteBuffer Encoded;
 	ASSERT_TRUE(MIR::EncodeCanonical(Graph.IR, Encoded));
 	EXPECT_EQ(Encoded, Prepared.CanonicalBytes);
@@ -1814,8 +1756,7 @@ TEST(FMaterialProgramSchemaTests,
 			"Material output source has an incompatible type. [expected type {}] [actual type {}]",
 			static_cast<uint8>(EMaterialProgramValueType::Float3), static_cast<uint8>(EMaterialProgramValueType::Float2)));
 		ASSERT_FALSE(Validation.Diagnostics.empty());
-		EXPECT_EQ(Validation.Diagnostics.front().LocationKind, EMaterialProgramDiagnosticLocationKind::SurfaceOutput);
-		EXPECT_EQ(Validation.Diagnostics.front().LocationIndex, static_cast<uint32>(EMaterialProperty::MP_BaseColor));
+		EXPECT_EQ(Validation.Diagnostics.front().AttributeID, FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_BaseColor));
 	}
 	{
 		FMaterialRootInputs Outputs;
@@ -1917,7 +1858,6 @@ TEST(FMaterialProgramNormalizationTests,
 	Durin::MIR::FCompilerInput Input = MakeSyntheticMaterialCompilerInput();
 	Input.IR = Durin::MIR::BuildSurface({}).IR;
 	Input.Parameters.clear();
-	Input.Sources.clear();
 	const Durin::FMaterialProgramPreparationResult Normalized =
 		Durin::PrepareMaterialProgram(Input);
 	ASSERT_TRUE(Normalized);
@@ -1999,13 +1939,7 @@ TEST(FMaterialProgramNormalizationTests,
 	ReorderIndependentMaterialIRNodes(Reordered);
 	ExpectEquivalent(std::move(Reordered));
 
-	Durin::MIR::FCompilerInput Reidentified = BaselineInput;
-	for (auto& Source : Reidentified.Sources) Source.NodeId = Durin::FGuid::NewGuid();
-	ExpectEquivalent(std::move(Reidentified));
-
 	Durin::MIR::FCompilerInput PresentationOnly = BaselineInput;
-	for (auto& Source : PresentationOnly.Sources)
-		Source.FunctionAssetPath = "ignored diagnostic source location";
 	std::get<MIR::FConstant>(PresentationOnly.IR.Nodes[Offset.ExpressionIndex].Instruction).Literal.W = 123.f;
 	ExpectEquivalent(std::move(PresentationOnly));
 
@@ -2034,7 +1968,7 @@ TEST(FMaterialProgramNormalizationTests,
 	ExpectEquivalent(std::move(WithDeadNode));
 }
 
-TEST(FMaterialProgramNormalizationTests, SharedAndDuplicatedProductsHaveOneIdentityAndKeepBothOrigins)
+TEST(FMaterialProgramNormalizationTests, SharedAndDuplicatedProductsHaveOneIdentity)
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
@@ -2061,10 +1995,6 @@ TEST(FMaterialProgramNormalizationTests, SharedAndDuplicatedProductsHaveOneIdent
 	Color.ExpressionIndex = Emissive.ExpressionIndex = Product(false);
 	const auto Shared = Input;
 	Emissive.ExpressionIndex = Product(true);
-	// The same function body and output pin occur at two distinct call sites.
-	for (const auto Index : {Color.ExpressionIndex, Emissive.ExpressionIndex})
-		Input.Sources.push_back({.ExpressionIndex = Index, .NodeId = {1, 2, 3, 4}, .PortId = {2, 3, 4, 5},
-			.FunctionAssetPath = "/Game/Tint", .CallPath = {FGuid(1, 0, 0, Index)}});
 	ReorderIndependentMaterialIRNodes(Input);
 
 	const auto A = PrepareMaterialProgram(Shared), B = PrepareMaterialProgram(Input);
@@ -2078,29 +2008,8 @@ TEST(FMaterialProgramNormalizationTests, SharedAndDuplicatedProductsHaveOneIdent
 	const auto Baseline = MaterialBuildPrivate::TranslateMaterialInput(Shared);
 	ASSERT_TRUE(Baseline);
 	const auto SharedJobs = MakeMaterialShaderStageRequests(Baseline);
-	const auto CheckOrigins = [&](const FMaterialTranslatedProgram& T) {
-		ASSERT_TRUE(T);
-		const auto Sources = MaterialBuildPrivate::RebindMaterialSources(Input.Sources, *T.SourceMap);
-		ASSERT_EQ(Sources.size(), 2u);
-		ASSERT_EQ(B.Sources.size(), Sources.size());
-		for (size_t Row = 0; Row < Sources.size(); ++Row)
-		{
-			const auto& Location = Sources[Row];
-			const auto Ordinal = B.Sources[Row].SourceOrdinal;
-			ASSERT_LT(Ordinal, Input.Sources.size());
-			EXPECT_EQ(Location.SourceOrdinal, Ordinal);
-			const auto& Source = Input.Sources[Ordinal];
-			EXPECT_EQ(Location.ExpressionIndex, Index);
-			EXPECT_EQ(Location.NodeId, Source.NodeId);
-			EXPECT_EQ(Location.PortId, Source.PortId);
-			EXPECT_EQ(Location.FunctionAssetPath, Source.FunctionAssetPath);
-			EXPECT_EQ(Location.CallPath, Source.CallPath);
-		}
-		EXPECT_NE(Sources.front().SourceOrdinal, Sources.back().SourceOrdinal);
-	};
 	const auto Cold = MaterialBuildPrivate::TranslateMaterialInput(Input);
 	ASSERT_TRUE(Cold);
-	CheckOrigins(Cold);
 	const auto Left = Testing::CompileMaterial(Shared), Right = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Left); ASSERT_TRUE(Right);
 	EXPECT_EQ(Left->MaterialIdentity, Right->MaterialIdentity);
@@ -2114,8 +2023,6 @@ TEST(FMaterialProgramNormalizationTests, SharedAndDuplicatedProductsHaveOneIdent
 		EXPECT_EQ(SharedJobs[I].Source, CopiedJobs[I].Source);
 		EXPECT_EQ(Left->CompiledShaders[I].InputHash, Right->CompiledShaders[I].InputHash);
 	}
-	for (auto& Origin : Input.Sources) { Origin.NodeId = FGuid::NewGuid(); Origin.CallPath.front() = FGuid::NewGuid(); }
-	CheckOrigins(MaterialBuildPrivate::TranslateMaterialInput(Input));
 }
 
 TEST(FMaterialProgramNormalizationTests, DistinctCalculationsAndIndependentReadsKeepTheirIdentity)
@@ -2165,7 +2072,7 @@ TEST(FMaterialProgramNormalizationTests, MaximumExpandedGraphPreservesCanonicalO
 	using namespace Durin;
 	auto Input = MakeSyntheticMaterialCompilerInput();
 	Input.IR = MakeDefaultMaterialCompilerIR();
-	Input.Parameters.clear(); Input.Sources.clear();
+	Input.Parameters.clear();
 	// A balanced tree reaches the expanded-node bound without exceeding depth.
 	for (uint32 Index = 0; Index < MaterialFunctionMaxExpandedNodes / 2; ++Index)
 		Input.IR.Nodes.push_back({.Instruction = MIR::FConstant{FMaterialProgramLiteral{static_cast<float>(Index % 17) / 17.f}}});
@@ -2198,7 +2105,7 @@ TEST(FMaterialProgramNormalizationTests, SharedDagKeysRemainBoundedAtMaximumDept
 	using namespace Durin;
 	auto Input = MakeSyntheticMaterialCompilerInput();
 	Input.IR = MIR::BuildSurface({}).IR;
-	Input.Parameters.clear(); Input.Sources.clear();
+	Input.Parameters.clear();
 	// Independent equal DAGs force structural comparisons at the depth boundary.
 	std::array<uint32, 2> Roots;
 	for (uint32 Branch = 0; Branch < 2; ++Branch)
@@ -2379,7 +2286,7 @@ TEST(FMaterialProgramCompilerTests,
 	EXPECT_FALSE(Diagnostics.empty());
 }
 
-TEST(FMaterialProgramCompilerTests, DirectIRNormalizationPrunesDeadCodeAndRemapsSourcesDeterministically)
+TEST(FMaterialProgramCompilerTests, DirectIRNormalizationPrunesDeadCodeDeterministically)
 {
 	using namespace Durin;
 	MIR::FCompilerInput Input;
@@ -2393,17 +2300,13 @@ TEST(FMaterialProgramCompilerTests, DirectIRNormalizationPrunesDeadCodeAndRemaps
 		{.Instruction = MIR::FConstant{FMaterialProgramLiteral{9.f}}, .ResultType = EMaterialProgramValueType::Float}};
 	Input.IR.GetAttribute(EMaterialProperty::MP_BaseColor).bExpression = true;
 	Input.IR.GetAttribute(EMaterialProperty::MP_BaseColor).ExpressionIndex = 3;
-	Input.Sources = {{.ExpressionIndex = 0, .NodeId = {1, 0, 0, 1}}, {.ExpressionIndex = 1, .NodeId = {1, 0, 0, 2}},
-		{.ExpressionIndex = 4, .NodeId = {1, 0, 0, 3}}};
 	for (uint32 Index = 0; Index < 40; ++Index) Input.Parameters.push_back({std::format("texture{}", Index), EMaterialParameterType::Texture});
 	const auto Baseline = PrepareMaterialProgram(Input);
 	ASSERT_TRUE(Baseline);
 	EXPECT_EQ(Baseline.IR.Nodes.size(), 4u);
-	EXPECT_EQ(Baseline.Sources.size(), 2u);
 	EXPECT_TRUE(Baseline.ActiveParameters.empty());
 	std::swap(Input.IR.Nodes[0], Input.IR.Nodes[1]);
 	Input.IR.Nodes[2].Inputs = {1, 0};
-	Input.Sources[0].ExpressionIndex = 1; Input.Sources[1].ExpressionIndex = 0;
 	Input.IR.GetAttribute(EMaterialProperty::MP_BaseColor).Literal = {42, 43, 44};
 	std::get<MIR::FConstant>(Input.IR.Nodes[0].Instruction).Literal.W = 88;
 	std::get<MIR::FConstant>(Input.IR.Nodes[4].Instruction).Literal.X = 99;
@@ -2412,11 +2315,6 @@ TEST(FMaterialProgramCompilerTests, DirectIRNormalizationPrunesDeadCodeAndRemaps
 	EXPECT_EQ(Reordered.Identity, Baseline.Identity);
 	EXPECT_EQ(Reordered.IR, Baseline.IR);
 	EXPECT_EQ(Reordered.CanonicalBytes, Baseline.CanonicalBytes);
-	for (const auto& Source : Baseline.Sources)
-	{
-		const auto Found = std::ranges::find(Reordered.Sources, Source.NodeId, &MIR::FSource::NodeId);
-		ASSERT_NE(Found, Reordered.Sources.end()); EXPECT_EQ(Found->ExpressionIndex, Source.ExpressionIndex);
-	}
 	Input.IR.Nodes[4].Instruction = MIR::FConstant{FMaterialProgramLiteral{std::numeric_limits<float>::quiet_NaN()}};
 	EXPECT_FALSE(PrepareMaterialProgram(Input));
 }

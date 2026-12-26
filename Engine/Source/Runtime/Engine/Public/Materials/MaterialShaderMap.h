@@ -154,9 +154,6 @@ namespace Durin
 		const FShaderTargetIdentity& Target, std::span<const FMaterialCompiledShader> Stages)
 		-> FMaterialLayoutValidationResult;
 
-	struct FMaterialTranslationSourceIndex { uint32 SourceOrdinal, ExpressionIndex; };
-	using FMaterialTranslationSourceMap = std::vector<FMaterialTranslationSourceIndex>;
-
 	// Only these fields cross the publication boundary.
 	struct FMaterialShaderMapContent
 	{
@@ -169,7 +166,6 @@ namespace Durin
 		uint32 PassContractVersion = MaterialProgramFormatVersion;
 		FMaterialShaderEntrySet RequiredEntries;
 		std::shared_ptr<const FMaterialProgramTranslationData> TranslationData;
-		std::shared_ptr<const FMaterialTranslationSourceMap> SourceMap;
 		FXxHash128 MaterialIdentity{};
 		// Elapsed seconds for this map's shader-job stage; retained hits reuse this value.
 		float CompileTime = 0;
@@ -188,7 +184,7 @@ namespace Durin
 		ENGINE_API FMaterialShaderMap(const FMaterialShaderMap& Other);
 		auto operator=(const FMaterialShaderMap&) -> FMaterialShaderMap& = delete;
 		auto GetCompilationOutput() const -> const FMaterialCompilationOutput& { return CompilationOutput; }
-		auto HasAuthoredTranslation() const -> bool { return TranslationData && SourceMap; }
+		auto HasAuthoredTranslation() const -> bool { return TranslationData != nullptr; }
 
 		// Pass processors supply their selected shader type. Shared vertex entries serve multiple passes.
 		auto FindCompiledShader(const FMaterialShaderVariant& Variant) const -> const FMaterialCompiledShader*

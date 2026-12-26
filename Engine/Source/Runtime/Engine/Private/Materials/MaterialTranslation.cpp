@@ -1,4 +1,4 @@
-#include "MaterialDiagnosticSources.h"
+#include "MaterialCompileTypes.h"
 #include "MaterialTranslation.h"
 #include "Materials/MaterialShaderMap.h"
 #if DURIN_WITH_EDITOR
@@ -26,22 +26,16 @@ namespace Durin::MaterialBuildPrivate
 		Product.Target = Environment.Target;
 		Product.PassContractVersion = Environment.PassContractVersion;
 		auto Prepared = PrepareMaterialProgram(Input, Environment, *Product.Selection, &Product.CompiledShaders, Reusable, AdmittedId);
-		auto NormalizedSources = std::move(Prepared.Sources);
 		if (Prepared)
 		{
 			Product.Identity = Prepared.Identity;
 			Product.MaterialIdentity = Prepared.MaterialIdentity;
-			if (Reusable)
-			{
-				Product.TranslationData = Reusable->TranslationData;
-				Product.SourceMap = Reusable->SourceMap;
-			}
+			if (Reusable) Product.TranslationData = Reusable->TranslationData;
 			else
 			{
 				auto Evaluation = LinkMaterialEvaluation(Prepared.IR, Prepared.Layout, Product.Selection.get());
 				Product.TranslationData = std::make_shared<const FMaterialProgramTranslationData>(
 					FMaterialProgramTranslationData{std::move(Prepared.IR), std::move(Evaluation), InputIdentity, Prepared.ConfigurationIdentity});
-				Product.SourceMap = std::make_shared<const FMaterialTranslationSourceMap>(IndexMaterialSources(NormalizedSources));
 			}
 			static_cast<FMaterialCompilationOutput&>(Product) = BuildMaterialCompilationOutput(Prepared.Layout,
 				Prepared.ActiveParameters, Prepared.ActiveCollections, Input.StaticProperties, Environment,
@@ -49,16 +43,6 @@ namespace Durin::MaterialBuildPrivate
 			Product.Status = EMaterialProgramStatus::Ok;
 		}
 		else Product.Diagnostics = std::move(Prepared.Diagnostics);
-		const auto& Sources = Product.TranslationData && !Product.TranslationData->IR.Nodes.empty()
-			? NormalizedSources : Input.Sources;
-		for (auto& Diagnostic : Product.Diagnostics)
-		{
-			if (Diagnostic.NodeId.IsValid() || (Diagnostic.LocationKind != EMaterialProgramDiagnosticLocationKind::Node
-				&& Diagnostic.LocationKind != EMaterialProgramDiagnosticLocationKind::Input)) continue;
-			const auto Source = std::ranges::find(Sources, Diagnostic.LocationIndex, &MIR::FSource::ExpressionIndex);
-			if (Source == Sources.end()) continue;
-			SetDiagnosticOrigin(Diagnostic, *Source);
-		}
 		return Product;
 	}
 }

@@ -367,43 +367,11 @@ namespace Durin
 	};
 	using FMaterialShaderEntrySet = std::vector<FMaterialShaderVariant>;
 
-	namespace MIR
-	{
-		// Per-input diagnostic metadata, excluded from shared artifact identity.
-		struct FSource
-		{
-			uint32 ExpressionIndex = 0;
-			FGuid NodeId;
-			FGuid PortId;
-			std::string FunctionAssetPath;
-			std::vector<FGuid> CallPath;
-			std::optional<uint32> InputIndex;
-			std::optional<uint32> UVFieldIndex;
-			// Position in the captured source list, assigned during normalization.
-			uint32 SourceOrdinal = 0;
-		};
-	}
-
-	enum class EMaterialProgramDiagnosticLocationKind : uint8
-	{
-		Program,
-		Node,
-		Input,
-		SurfaceOutput,
-	};
-
 	struct FMaterialProgramDiagnostic
 	{
-		EMaterialProgramDiagnosticLocationKind LocationKind =
-			EMaterialProgramDiagnosticLocationKind::Program;
 		FGuid NodeId;
-		uint32 LocationIndex = 0;
 		std::string Message;
-		FGuid PortId;
 		std::string FunctionAssetPath;
-		std::vector<FGuid> CallPath;
-		std::optional<uint32> InputIndex;
-		std::optional<uint32> UVFieldIndex;
 		FGuid AttributeID;
 
 		auto operator==(const FMaterialProgramDiagnostic&) const -> bool = default;

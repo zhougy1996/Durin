@@ -406,7 +406,7 @@ TEST_F(FMaterialParameterCollectionTests,
 }
 
 TEST_F(FMaterialParameterCollectionTests,
-	FunctionExpansionPreservesCollectionDependencyAndSourceLocation)
+	FunctionExpansionPreservesCollectionDependency)
 {
 	auto* Collection = Make<DMaterialParameterCollection>("FunctionCollection");
 	auto Value = MakeDeclaration("Color", EMaterialParameterType::Vector,
@@ -436,8 +436,6 @@ TEST_F(FMaterialParameterCollectionTests,
 	ASSERT_EQ(Built.Collections.size(), 1u);
 	EXPECT_EQ(Built.Collections.front().CollectionId,
 		Collection->GetCollectionId());
-	ASSERT_FALSE(Built.Sources.empty());
-	EXPECT_FALSE(Built.Sources.back().FunctionAssetPath.empty());
 }
 
 TEST(FMaterialParameterCollectionPersistenceTests,
