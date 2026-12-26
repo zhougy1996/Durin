@@ -2,6 +2,11 @@
 include("${CMAKE_CURRENT_LIST_DIR}/NativeTestRegistration.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NativeTestRegistry.cmake")
 
+# Let the declaration diagnose missing single-value arguments under -Werror.
+if(POLICY CMP0174)
+	cmake_policy(SET CMP0174 NEW)
+endif()
+
 function(durin_add_native_test target_name)
 	set(_options SERIAL EDITOR_ONLY)
 	set(_single KIND TIMEOUT PROCESSORS EXECUTION_HOST PRIVATE_SOURCE_OWNER)

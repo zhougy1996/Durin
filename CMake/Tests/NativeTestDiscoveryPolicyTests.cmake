@@ -14,10 +14,14 @@ function(configure_metadata_probe probe expect_success expected_text)
 	if(probe STREQUAL "application-host")
 		set(_durin_application_tests ON)
 	endif()
+	set(_author_errors -Werror=dev)
+	if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.4)
+		set(_author_errors -Werror=author)
+	endif()
 	execute_process(
 		COMMAND "${CMAKE_COMMAND}"
 			-G Ninja
-			-Werror=dev
+			${_author_errors}
 			"-DCMAKE_MAKE_PROGRAM=${DURIN_MAKE_PROGRAM}"
 			-S "${DURIN_WORKSPACE_DIR}/CMake/Tests/Fixtures/NativeTestMetadata"
 			-B "${_durin_probe_binary}"
