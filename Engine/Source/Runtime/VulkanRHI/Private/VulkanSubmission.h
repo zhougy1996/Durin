@@ -127,7 +127,8 @@ namespace Durin::VulkanRHI
 		void StartThread();
 		// The task runs in chain order even on failure. Only published markers authorize deletion.
 		VULKANRHI_API void EnqueueEndOfPipeTask(TMoveOnlyFunction<void(bool)> Task);
-		void WaitForEndOfPipe() const;
+		void PollInlineEndOfPipe();
+		void WaitForEndOfPipe();
 		void StopThread();
 		VULKANRHI_API void DrainSubmissions();
 		void WaitForSubmission(const FVulkanQueue& Queue, const FRHIGPUSyncPointRef& Target);
@@ -147,6 +148,12 @@ namespace Durin::VulkanRHI
 		class FSubmissionThread;
 		std::unique_ptr<FSubmissionThread> Thread;
 		Tasks::FTask EndOfPipeTask;
+		struct FInlineRetirement
+		{
+			std::vector<Tasks::FTask> Markers;
+			TMoveOnlyFunction<void()> Complete;
+		};
+		std::deque<FInlineRetirement> InlineRetirements;
 		auto Append(std::unique_ptr<FVulkanPayload> Payload) -> void;
 		auto CollectPending(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> std::unique_ptr<FVulkanPlatformCommandBatch>;
 		void Enqueue(FBatch&& Batch);

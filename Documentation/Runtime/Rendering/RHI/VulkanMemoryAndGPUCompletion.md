@@ -333,7 +333,7 @@ lease through collection. Manual opaque leases also remain supported.
 2. `RHIProcessDeleteQueue` detaches the incoming vector under the deletion
    mutex. It collects one end-of-pipe boundary for that entire batch
    outside the mutex. A concurrent enqueue belongs to the next batch.
-   The replay owner transfers the batch directly to the task chain.
+   The replay owner transfers the batch to the submission coordinator.
 3. `FVulkanSubmissionCoordinator::EnqueueEndOfPipeTask` creates one empty
    signal payload per physical queue, independent of recording count.
    It installs the continuation before dispatch so rejection closes the
@@ -341,11 +341,14 @@ lease through collection. Manual opaque leases also remain supported.
    through the same physical queue FIFOs in threaded and inline modes.
    Cancellation of any marker makes the task report failure.
 4. Each marker closes a task event after payload release and publication.
-   The deletion task depends on all events and the preceding task. A worker
-   destroys native handles in order outside the queue locks. Explicit
-   collection polls GPU progress and hands off new work without joining it.
+   With an RHI thread the deletion task depends on all events and the
+   preceding task. A worker destroys native handles outside the queue locks.
+   Inline replay can outlive the task scheduler. Its coordinator retains
+   callbacks in FIFO order and drains the ready prefix after queue polling
+   or device idle. An incomplete marker stops the poll without waiting.
+   Both paths preserve the completion order across physical queues.
 5. On queue failure, keep native handles for teardown. Stop consumers,
-   release quarantined payloads and join the task chain before clearing
+   release quarantined payloads and drain pending retirements before clearing
    remaining handles and destroying the allocator.
 
 UE 5.8 gathers normal wrapper deletions at submission and can drain

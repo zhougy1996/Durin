@@ -246,16 +246,35 @@ namespace Durin::VulkanRHI
 		}
 		// Install the continuation before dispatch. Rejected payloads also close
 		// their events, so the batch remains owned if submission throws.
-		EndOfPipeTask = Tasks::Launch("Vulkan.EndOfPipe",
-			[Signals = std::move(Signals), Task = std::move(Task)]() mutable {
-				Task(!Signals.empty() && std::ranges::all_of(Signals, &FRHIGPUSyncPointRef::IsComplete));
-			}, Prerequisites);
+		auto Complete = [Signals = std::move(Signals), Task = std::move(Task)]() mutable {
+			Task(!Signals.empty() && std::ranges::all_of(Signals, &FRHIGPUSyncPointRef::IsComplete));
+		};
+		// Inline replay can outlive task admission. A worker waiting on a
+		// marker that only the replay owner can poll would block shutdown.
+		if (IsInRHIThread())
+			EndOfPipeTask = Tasks::Launch("Vulkan.EndOfPipe", std::move(Complete), Prerequisites);
+		else
+			InlineRetirements.push_back({std::move(Prerequisites), std::move(Complete)});
 		if (!Markers.empty()) Enqueue(std::move(Markers));
 	}
 
-	void FVulkanSubmissionCoordinator::WaitForEndOfPipe() const
+	void FVulkanSubmissionCoordinator::PollInlineEndOfPipe()
+	{
+		while (!InlineRetirements.empty())
+		{
+			auto& Front = InlineRetirements.front();
+			if (!std::ranges::all_of(Front.Markers, [](const auto& Marker) { return Marker.IsCompleted(); })) break;
+			auto Complete = std::move(Front.Complete);
+			InlineRetirements.pop_front();
+			Complete();
+		}
+	}
+
+	void FVulkanSubmissionCoordinator::WaitForEndOfPipe()
 	{
 		if (EndOfPipeTask.IsValid()) require(EndOfPipeTask.Wait());
+		PollInlineEndOfPipe();
+		require(InlineRetirements.empty());
 	}
 
 	void FVulkanSubmissionCoordinator::StartThread()

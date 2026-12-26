@@ -643,6 +643,7 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		if (!InterruptThread)
 			for (auto* Queue : PhysicalQueues) Queue->ProcessInterruptQueue();
+		if (SubmissionCoordinator) SubmissionCoordinator->PollInlineEndOfPipe();
 	}
 
 	auto FVulkanDevice::WaitForUses(const FRHIRetirementPrerequisites& Uses) const -> void
