@@ -157,6 +157,7 @@ namespace Durin
 	private:
 		friend class FInstanceCullingContext;
 		friend struct FInstanceCullingSetup;
+		friend struct FInstanceCullingContextTestAccess;
 		struct FRegistration
 		{
 			RendererPrivate::FParallelMeshDrawCommandPass& Pass;
@@ -173,6 +174,7 @@ namespace Durin
 		FRDGBuilder& Graph;
 		std::array<FPhase, RendererPrivate::MeshPassSlotCount> Phases;
 		uint32 MaxStorageBytes = UINT32_MAX;
+		std::array<uint32, 3> DispatchLimits{UINT32_MAX, UINT32_MAX, UINT32_MAX};
 		uint32 MaxGroups = UINT32_MAX;
 		FInstanceCullingResources& Resources;
 		std::vector<const FInstanceCullingView*> Views;

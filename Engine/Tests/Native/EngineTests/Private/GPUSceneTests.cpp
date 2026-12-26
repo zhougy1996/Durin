@@ -1,4 +1,5 @@
 #include "CachedCommandTestAccess.h"
+#include "ComputeShaderUtils.h"
 #include "RenderingThreadTest.h"
 #if DURIN_WITH_EDITOR
 #include "../../MaterialTestCompilation.h"
@@ -235,10 +236,10 @@ namespace
 				Capabilities.bSupportsIndirectDispatch = true;
 				PublishCapabilities(Capabilities);
 			}
-            void SetCullingLimits(uint32 Groups, uint32 Bytes, bool bIndirectDraw = true)
+            void SetCullingLimits(uint32 Groups, uint32 Bytes, bool bIndirectDraw = true, uint32 Rows = 65535)
             {
                 auto Caps = *RHIGetCapabilities();
-                Caps.MaxComputeWorkGroupCount[0] = Groups;
+                Caps.MaxComputeWorkGroupCount = {Groups, Rows, 65535};
                 Caps.MaxStorageBufferRange = Bytes;
                 Caps.bSupportsIndirectDraw = bIndirectDraw;
                 ClearCapabilities();
@@ -656,6 +657,27 @@ namespace
 		FlushRenderingCommands();
 	}
 #endif
+
+	TEST(FInstanceCullingTests, WrappedDispatchHonorsAxisAndLinearIndexLimits)
+	{
+		using namespace FComputeShaderUtils;
+		constexpr FGroupCount Limits{65535, 65535, 65535};
+		EXPECT_FALSE(GetGroupCountWrapped(0, Limits));
+		EXPECT_EQ(GetGroupCountWrapped(65535, Limits), (FGroupCount{65535, 1, 1}));
+		EXPECT_EQ(GetGroupCountWrapped(65536, Limits), (FGroupCount{128, 512, 1}));
+		EXPECT_EQ(GetGroupCountWrapped(65537, Limits), (FGroupCount{128, 513, 1}));
+		EXPECT_EQ(GetGroupCountWrapped(128ull * 65535, Limits), (FGroupCount{128, 65535, 1}));
+		EXPECT_EQ(GetGroupCountWrapped(128ull * 65535 + 1, Limits), (FGroupCount{128, 128, 512}));
+		EXPECT_EQ(GetGroupCountWrapped(128ull * 65536 + 1, Limits), (FGroupCount{128, 128, 513}));
+		EXPECT_EQ(GetMaxGroupCountWrapped({128, 128, 2}), 32768u);
+		EXPECT_FALSE(GetGroupCountWrapped(32769, {128, 128, 2}));
+		EXPECT_EQ(GetMaxGroupCountWrapped({127, 65535, 65535}), 127u);
+		EXPECT_EQ(GetMaxGroupCountWrapped({1026, 8, 65535}), 1026u);
+		EXPECT_EQ(GetMaxGroupCountWrapped({128, 0, 1}), 0u);
+		constexpr FGroupCount Large{65535, 65535, UINT32_MAX};
+		EXPECT_EQ(GetGroupCountWrapped(UINT32_MAX, Large), (FGroupCount{128, 128, 262144}));
+		EXPECT_FALSE(GetGroupCountWrapped(UINT32_MAX + 1ull, Large));
+	}
 
 	TEST(FPrimitiveUniformParameterTests, PacksSemanticParametersWithSplitOriginAndTypedIds)
 	{
@@ -3339,11 +3361,14 @@ namespace
                 EXPECT_EQ(Counts->Culled, 64u);
             }
             // Two contexts exceed the 16-bit local candidate ceiling in aggregate.
-            // A third must split at either independently imposed hardware limit.
-            for (const bool LimitGroups : {true, false})
+            // A third crosses X. Only exhausted dispatch or storage capacity should split it.
+            enum class ELimit { XOnly, Dispatch, Storage };
+            for (const auto Limit : {ELimit::XOnly, ELimit::Dispatch, ELimit::Storage})
             {
                 constexpr uint32 Count = 32769;
-                RHI.SetCullingLimits(LimitGroups ? 1026 : 65535, LimitGroups ? 128u << 20 : 2 * Count * sizeof(uint32));
+                const bool Merged = Limit == ELimit::XOnly;
+                RHI.SetCullingLimits(1026, Limit == ELimit::Storage ? 2 * Count * sizeof(uint32) : 128u << 20,
+                    true, Limit == ELimit::Dispatch ? 8 : 65535);
                 FInstanceCullingTelemetry Stats;
                 FRDGBuilder Graph;
                 Graph.BeginCapture();
@@ -3364,13 +3389,13 @@ namespace
                 EXPECT_EQ(Stats.GPUCullingCandidates, 2 * Count + 1);
                 EXPECT_EQ(Stats.GPUCullingNoEligibleGroupViews, 1u);
                 EXPECT_EQ(A.DrawIndirectArgsBuffer.GetBuffer(), B.DrawIndirectArgsBuffer.GetBuffer());
-                EXPECT_NE(A.DrawIndirectArgsBuffer.GetBuffer(), C.DrawIndirectArgsBuffer.GetBuffer());
+                EXPECT_EQ(A.DrawIndirectArgsBuffer.GetBuffer() == C.DrawIndirectArgsBuffer.GetBuffer(), Merged);
                 EXPECT_EQ(B.DrawIndirectArgsBuffer.GetRange().Offset, 2 * sizeof(FRHIDrawIndexedIndirectArguments));
-                EXPECT_EQ(C.DrawIndirectArgsBuffer.GetRange().Offset, 0u);
+                EXPECT_EQ(C.DrawIndirectArgsBuffer.GetRange().Offset, Merged ? 4 * sizeof(FRHIDrawIndexedIndirectArguments) : 0u);
                 const auto* Ids = B.InstanceIds[B.Visible]->GPUSceneInstanceIds;
                 EXPECT_EQ(Ids->GetRange().Offset, Count * sizeof(uint32));
                 EXPECT_EQ(Ids->GetRange().Size, Count * sizeof(uint32));
-                EXPECT_EQ(Ids->GetBuffer()->GetDesc().Size, 2 * Count * sizeof(uint32));
+                EXPECT_EQ(Ids->GetBuffer()->GetDesc().Size, (2 * Count + Merged) * sizeof(uint32));
             }
             RHI.SetCullingLimits(65535, 128u << 20);
             // Mixing queue policies must split otherwise compatible work.

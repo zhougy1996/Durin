@@ -1,5 +1,7 @@
 module InstanceCulling;
 
+#include "ComputeShaderUtils.inl"
+
 #define INSTANCE_CULLING_CONSTANT(Name, Value) static const uint Name = Value;
 #include "InstanceCullingLoadBalancer.inl"
 #undef INSTANCE_CULLING_CONSTANT
@@ -111,14 +113,17 @@ uint2 LoadWorkItem(uint packedBatch, uint lane)
 [numthreads(ThreadGroupSize, 1, 1)]
 void CullMain(uint3 groupId : SV_GroupID, uint lane : SV_GroupIndex)
 {
-    const uint2 batch = BatchBuffer[groupId.x];
+    const uint batchIndex = GetUnWrappedDispatchGroupId(groupId);
+    if (batchIndex >= Dispatch.NumBatches)
+        return;
+    const uint2 batch = BatchBuffer[batchIndex];
     const uint2 item = LoadWorkItem(batch.x, lane);
     const uint local = lane - (item.y & PrefixMask);
     if (local >= (item.x & CountMask))
         return;
 
     const CullingUniform view = CullingViews[batch.y];
-    const uint candidate = (groupId.x - view.counts.x) * ThreadGroupSize + lane;
+    const uint candidate = (batchIndex - view.counts.x) * ThreadGroupSize + lane;
     const uint instanceId = (item.x >> CountBits) + local;
     if (candidate < uint(view.viewOriginLow.w))
         CullInstance(instanceId, item.y >> PrefixBits, view);

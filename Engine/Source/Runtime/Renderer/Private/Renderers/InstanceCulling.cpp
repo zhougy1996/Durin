@@ -2,6 +2,7 @@
 #include "Renderers/MeshRenderPreparationCommon.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/ComputePass.h"
+#include "ComputeShaderUtils.h"
 #include "Math/Operations.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "RHICommandList.h"
@@ -120,6 +121,22 @@ namespace Durin
 
 	namespace
 	{
+		struct alignas(16) FCullingDispatch
+		{
+			uint32 NumBatches;
+			uint32 Padding[3]{};
+
+			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+			{
+				using P = FCullingDispatch;
+				static const std::array Members{
+					WithRDGShaderBinding(MakeRDGOpaqueMemberMetadata<P, P>("Dispatch", 0),
+						ERHIBindingType::UniformBufferDynamic)};
+				static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FCullingDispatch", Members, true);
+				return &Metadata;
+			}
+		};
+
 		class FInstanceCullingComputeShader final : public FGlobalShader
 		{
 		public:
@@ -131,6 +148,7 @@ namespace Durin
 				RDG_SHADER_STORAGE_BUFFER(InstanceSceneData, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(CullingViews, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(BatchBuffer, ERDGUse::Read)
+				RDG_SHADER_UNIFORM_BUFFER_REF(FCullingDispatch, Dispatch)
 			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FInstanceCullingComputeShader, FGlobalShader, "/Engine/InstanceCulling",
 				EShaderFrequency::Compute, "CullMain");
@@ -143,6 +161,7 @@ namespace Durin
 				RDG_SHADER_STORAGE_BUFFER(ItemBuffer, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(VisibleInstances, ERDGUse::Write)
 				RDG_SHADER_STORAGE_BUFFER(BatchBuffer, ERDGUse::Read)
+				RDG_SHADER_UNIFORM_BUFFER_REF(FCullingDispatch, Dispatch)
 			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FUnCulledInstanceShader, FGlobalShader, "/Engine/InstanceCullingUnCulled",
 				EShaderFrequency::Compute, "UnCulledMain");
@@ -270,7 +289,8 @@ namespace Durin
 		if (const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr)
 		{
 			MaxStorageBytes = Caps->MaxStorageBufferRange;
-			MaxGroups = Caps->MaxComputeWorkGroupCount[0];
+			DispatchLimits = Caps->MaxComputeWorkGroupCount;
+			MaxGroups = FComputeShaderUtils::GetMaxGroupCountWrapped(DispatchLimits);
 		}
 	}
 
@@ -725,7 +745,8 @@ namespace Durin
 			return Graph.CreateSRV(Buffer);
 		};
 		const auto Visible = Graph.CreateBuffer({
-			.Buffer = FRHIBufferDesc(0, sizeof(uint32), EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess),
+			.Buffer = FRHIBufferDesc(0, sizeof(uint32), EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess
+				| (Merged.bObserveVisibility ? EBufferUsageFlags::SourceCopy : EBufferUsageFlags::None)),
 			.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GPUCullingVisible)},
 			"Scene.InstanceCulling.VisibleInstances", sizeof(uint32), [&Merged] { return Merged.Size.Instances; });
 		static constexpr std::array PassNames{"Forward", "SortedTranslucency", "ShadowDepth", "GBuffer", "HitProxy",
@@ -734,6 +755,9 @@ namespace Durin
 		const auto PassName = std::format("Scene.{}.GPUCulling", PassNames[static_cast<size_t>(Merged.Pass)]);
 		const auto AddBin = [&]<typename T>(FInstanceCullingMergedContext::FBin& Bin, FBinSize Size,
 			const FInstanceCullingResources::FState::TKernel<T>* Kernel, TRDGParametersRef<typename T::FParameters>& Parameters) {
+			const auto GroupCount = FComputeShaderUtils::GetGroupCountWrapped(Size.Groups, DispatchLimits);
+			require(GroupCount.has_value());
+			Parameters->Dispatch = Graph.CreateUniformBuffer(FCullingDispatch{static_cast<uint32>(Size.Groups)});
 			const bool Single = std::is_same_v<T, FUnCulledInstanceShader>;
 			Parameters->ItemBuffer = Upload(Bin.Items, sizeof(FBalancer::FPackedItem),
 				Single ? "Scene.InstanceCulling.UnCulled.Items" : "Scene.InstanceCulling.Items",
@@ -742,12 +766,12 @@ namespace Durin
 				Single ? "Scene.InstanceCulling.UnCulled.Batches" : "Scene.InstanceCulling.Batches");
 			Parameters->VisibleInstances = Graph.CreateUAV(Visible);
 			const auto Pass = Graph.AddPass(Single ? PassName + ".UnCulled" : PassName, ERDGPassType::Compute, Parameters,
-				[Kernel, &Merged, Size, Single](FRHICommandListImmediate& Commands, const typename T::FParameters& P) {
+				[Kernel, &Merged, Groups = *GroupCount, Single](FRHICommandListImmediate& Commands, const typename T::FParameters& P) {
 					if (Kernel)
 					{
 						TScopedRendererGPUTimingQuery Timing(Commands, RendererSamples::GPUCulling.Get());
 						RendererPrivate::DispatchComputeShader(Commands, Kernel->Pipeline, Kernel->Shader, P,
-							{static_cast<uint32>(Size.Groups), 1, 1}, Single ? "UnCulledInstancePipeline" : "InstanceCullingPipeline");
+							Groups, Single ? "UnCulledInstancePipeline" : "InstanceCullingPipeline");
 						Timing.Commit();
 					}
 					// Both bins write disjoint intervals of the same UAV. Count a

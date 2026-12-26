@@ -17,24 +17,17 @@
 
 namespace
 {
-	struct FCandidate
-	{
-		uint32_t InstanceId;
-		uint32_t ArgumentIndex;
-	};
-
 	struct alignas(16) FCullingUniform
 	{
 		float Planes[6][4];
 		float WorldOriginAndRelativeTolerance[4];
 		float ViewOriginLow[4];
-		uint32_t CandidateCount;
+		uint32_t FirstBatch;
 		uint32_t PlaneCount;
 		uint32_t Padding0;
 		uint32_t Padding;
 	};
 
-	static_assert(sizeof(FCandidate) == 8);
 	static_assert(sizeof(FCullingUniform) == 144);
 
 	auto CompileShaderCode(const char* FileName, const char* EntryName,
@@ -167,10 +160,10 @@ namespace
                     Binding.binding = spvc_compiler_get_decoration(Compiler, List[Index].id, SpvDecorationBinding);
                     Binding.count = 1;
                     if (bAuthoredCulling) {
-                        const char* Names[] = {"Candidates", "VisibleInstances", "IndirectArguments", "Params", "InstanceSceneData"};
+                        const char* Names[] = {"ItemBuffer", "VisibleInstances", "IndirectArguments", "CullingViews", "InstanceSceneData", "BatchBuffer", "Dispatch"};
                         const std::string Name = spvc_compiler_get_name(Compiler, List[Index].id);
                         bool Found = false;
-                        for (unsigned Slot = 0; Slot < 5; ++Slot) {
+                        for (unsigned Slot = 0; Slot < std::size(Names); ++Slot) {
                             if (Name == Names[Slot]) { Binding.msl_buffer = Slot; Found = true; break; }
                         }
                         if (!Found) { ADD_FAILURE() << "Unknown culling resource: " << Name; BindingResult = SPVC_ERROR_INVALID_ARGUMENT; break; }
@@ -891,7 +884,7 @@ namespace
 			const std::string Spirv = CompileShaderCode(
 				"InstanceCulling.slang", "CullMain", SLANG_SPIRV);
 			ASSERT_FALSE(Spirv.empty());
-			const std::string MetalCode = TranslateSpirvToMetal(Spirv, SpvExecutionModelGLCompute, false, 5, true);
+			const std::string MetalCode = TranslateSpirvToMetal(Spirv, SpvExecutionModelGLCompute, false, 7, true);
 			ASSERT_FALSE(MetalCode.empty());
 			NSString* MetalSource = [[NSString alloc] initWithBytes:MetalCode.data()
 				length:MetalCode.size() encoding:NSUTF8StringEncoding];
@@ -907,27 +900,32 @@ namespace
 			id<MTLComputePipelineState> Pipeline = [Device newComputePipelineStateWithFunction:Function error:&Error];
 			ASSERT_NE(Pipeline, nil) << [[Error description] UTF8String];
 
-			const FCandidate Candidates[2] = {{7, 0}, {9, 0}};
+			// Each batch reuses two one-instance items with lane prefixes 0 and 1.
+			const uint32_t Items[][2] = {{(7u << 7) | 1u, 0}, {(9u << 7) | 1u, 1}};
+			constexpr uint32_t NumBatches = 129;
+			const uint32_t Dispatch[4] = {NumBatches};
+			uint32_t Batches[NumBatches][2]{};
+			for (auto& Batch : Batches) Batch[0] = 2;
 			// Packed 18-float4 scene records, indexed by persistent Instance ID.
 			float InstanceData[10][18][4] = {};
 			const float Bounds[2][2][4] = {
 				{{-0.2f, -0.2f, 0.2f, 1.f}, {0.2f, 0.2f, 0.4f, 0.f}},
 				{{1.6f, -0.2f, 0.2f, 1.f}, {1.8f, 0.2f, 0.4f, 0.f}}};
 			for (size_t Index = 0; Index < 2; ++Index)
-				std::memcpy(&InstanceData[Candidates[Index].InstanceId][14], Bounds[Index], sizeof(Bounds[Index]));
+				std::memcpy(&InstanceData[Items[Index][0] >> 7][14], Bounds[Index], sizeof(Bounds[Index]));
 			const FCullingUniform Uniform{
 				.Planes = {{1, 0, 0, 2.5f}, {-1, 0, 0, 1.5f}, {0, 1, 0, 1},
 					{0, -1, 0, 1}, {0, 0, 1, 0}, {0, 0, -1, 1}},
-				.WorldOriginAndRelativeTolerance = {0, 0, 0, 1e-9f}, .CandidateCount = 2, .PlaneCount = 6};
-			uint32_t Visible[4] = {0, 0, 0, 0};
+				.WorldOriginAndRelativeTolerance = {0, 0, 0, 1e-9f}, .ViewOriginLow = {0, 0, 0, float(NumBatches * 64)}, .FirstBatch = 0, .PlaneCount = 6};
+			uint32_t Visible[NumBatches + 3]{};
 			uint32_t Indirect[5] = {3, 0, 0, 0, 2};
-			id<MTLBuffer> CandidateBuffer = [Device newBufferWithBytes:Candidates length:sizeof(Candidates) options:MTLResourceStorageModeShared];
+			id<MTLBuffer> ItemBuffer = [Device newBufferWithBytes:Items length:sizeof(Items) options:MTLResourceStorageModeShared];
 			id<MTLBuffer> VisibleBuffer = [Device newBufferWithBytes:Visible length:sizeof(Visible) options:MTLResourceStorageModeShared];
 			id<MTLBuffer> IndirectBuffer = [Device newBufferWithBytes:Indirect length:sizeof(Indirect) options:MTLResourceStorageModeShared];
 			id<MTLBuffer> UniformBuffer = [Device newBufferWithBytes:&Uniform length:sizeof(Uniform) options:MTLResourceStorageModeShared];
 			id<MTLBuffer> InstanceBuffer = [Device newBufferWithBytes:InstanceData length:sizeof(InstanceData) options:MTLResourceStorageModeShared];
 			ASSERT_NE(InstanceBuffer, nil);
-			ASSERT_NE(CandidateBuffer, nil);
+			ASSERT_NE(ItemBuffer, nil);
 			ASSERT_NE(VisibleBuffer, nil);
 			ASSERT_NE(IndirectBuffer, nil);
 			ASSERT_NE(UniformBuffer, nil);
@@ -939,21 +937,24 @@ namespace
 			id<MTLComputeCommandEncoder> Encoder = [Command computeCommandEncoder];
 			ASSERT_NE(Encoder, nil);
 			[Encoder setComputePipelineState:Pipeline];
-			[Encoder setBuffer:CandidateBuffer offset:0 atIndex:0];
+			[Encoder setBuffer:ItemBuffer offset:0 atIndex:0];
 			[Encoder setBuffer:VisibleBuffer offset:0 atIndex:1];
 			[Encoder setBuffer:IndirectBuffer offset:0 atIndex:2];
 			[Encoder setBuffer:UniformBuffer offset:0 atIndex:3];
 			[Encoder setBuffer:InstanceBuffer offset:0 atIndex:4];
-			[Encoder dispatchThreads:MTLSizeMake(2, 1, 1) threadsPerThreadgroup:MTLSizeMake(2, 1, 1)];
+			[Encoder setBytes:Batches length:sizeof(Batches) atIndex:5];
+			[Encoder setBytes:Dispatch length:sizeof(Dispatch) atIndex:6];
+			[Encoder dispatchThreadgroups:MTLSizeMake(128, 2, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
 			[Encoder endEncoding];
 			[Command commit];
 			[Command waitUntilCompleted];
 			ASSERT_EQ(Command.status, MTLCommandBufferStatusCompleted) << [[Command.error description] UTF8String];
 			const auto* ActualVisible = static_cast<const uint32_t*>(VisibleBuffer.contents);
 			const auto* ActualIndirect = static_cast<const uint32_t*>(IndirectBuffer.contents);
-			EXPECT_EQ(ActualIndirect[1], 1u);
-			EXPECT_EQ(ActualVisible[2], 7u);
-			EXPECT_EQ(ActualVisible[3], 0u);
+			EXPECT_EQ(ActualIndirect[1], NumBatches);
+			for (uint32_t Index = 0; Index < NumBatches; ++Index)
+				EXPECT_EQ(ActualVisible[Index + 2], 7u);
+			EXPECT_EQ(ActualVisible[NumBatches + 2], 0u);
 		}
 	}
 

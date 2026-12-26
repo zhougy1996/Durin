@@ -1,5 +1,7 @@
 module InstanceCullingUnCulled;
 
+#include "ComputeShaderUtils.inl"
+
 #define INSTANCE_CULLING_CONSTANT(Name, Value) static const uint Name = Value;
 #include "InstanceCullingLoadBalancer.inl"
 #undef INSTANCE_CULLING_CONSTANT
@@ -14,7 +16,10 @@ RWStructuredBuffer<uint> VisibleInstances;
 [numthreads(ThreadGroupSize, 1, 1)]
 void UnCulledMain(uint3 groupId : SV_GroupID, uint lane : SV_GroupIndex)
 {
-    const uint2 batch = BatchBuffer[groupId.x];
+    const uint batchIndex = GetUnWrappedDispatchGroupId(groupId);
+    if (batchIndex >= Dispatch.NumBatches)
+        return;
+    const uint2 batch = BatchBuffer[batchIndex];
     if (lane >= (batch.x & CountMask))
         return;
     const uint first = batch.x >> CountBits;
