@@ -1,7 +1,7 @@
 # Exporting A Game
 
-Summary: Export a Win64 Game through the engine tool, DevTool, or Editor and identify a completed delivery.
-Last reviewed: 2026-11-15
+Summary: Export a Win64 or macOS arm64 Game through the engine tool, DevTool, or Editor and identify a completed delivery.
+Last reviewed: 2026-12-26
 
 ## Prepare the project
 
@@ -37,6 +37,14 @@ checkout:
 .\DevTool.bat export --project Sandbox/Sandbox.dproject --output-dir Build/Exports/Sandbox/Run002 --configuration Release --verify --archive
 ```
 
+On Apple silicon, build the Editor export component and run the same workflow
+from the checkout. Choose a fresh output path on every run.
+
+```sh
+./DevTool build ExportComponent
+./DevTool export --project Sandbox/Sandbox.dproject --output-dir Build/Exports/Sandbox/Mac001 --verify --archive
+```
+
 Use `--preview` to check configuration/capabilities and show planned phases
 without executing the job. A successful preview does not establish product
 freshness or closure; those checks run during export. Preview creates no output
@@ -64,9 +72,13 @@ A completed export contains `Delivery/`, optional `Game.zip`, and
 requested archive. Treat an absent or mismatched marker as an incomplete job;
 choose a new output path to retry. Earlier exports remain untouched.
 
-Run Delivery/RunGame.bat or its Binaries/Win64 executable. Move the entire Delivery
-tree together; runtime admission independently checks its manifests and required
-files. User configuration, logs and caches go to per-user storage, outside the
+On macOS, run `./Delivery/Binaries/MacOS/Sandbox` for the Sandbox project.
+The filename matches the exported project. Preserve executable permissions
+when unpacking. This is a directory-based Game for local use, without an app
+bundle, Developer ID signature or notarization. On Windows, run
+`Delivery/RunGame.bat` or its Binaries/Win64 executable. Move the entire Delivery
+tree together and keep the layout intact. Runtime admission independently
+checks its manifests and required files. User configuration, logs and caches go to per-user storage, outside the
 installation. Low-level `stage` writes the same runtime tree and final marker
 directly in its requested fresh directory, without a Delivery wrapper.
 

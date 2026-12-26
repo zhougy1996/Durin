@@ -592,6 +592,7 @@ TEST(FMaterialGraphOperationsTests, MissingAllocationFaultIdentifiesTheDeletedEx
 	ASSERT_TRUE(History.EndOperation());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_EQ(GDObjectArray.Resolve(Key), nullptr);
+	GTEST_FLAG_SET(death_test_style, "threadsafe");
 	EXPECT_DEATH(History.Apply(), "Undo record 1: Transaction inverse capture target is unavailable");
 }
 

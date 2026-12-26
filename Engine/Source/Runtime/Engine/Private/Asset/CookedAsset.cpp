@@ -426,6 +426,7 @@ namespace Durin
 		switch (Result.Error)
 		{
 		case ECookManifestError::None: return {};
+		case ECookManifestError::Canceled: return "Cook was cancelled.";
 		case ECookManifestError::Target: return "Cook manifest target is invalid.";
 		case ECookManifestError::EntryCount: return "Cook manifest entry count exceeds its bound.";
 		case ECookManifestError::Entry: return "Cook manifest entry is invalid: " + Result.RelativePath;

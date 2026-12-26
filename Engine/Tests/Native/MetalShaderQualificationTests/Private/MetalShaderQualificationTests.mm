@@ -54,6 +54,9 @@ namespace
 		slang::SessionDesc SessionDesc = {};
 		SessionDesc.targets = &Target;
 		SessionDesc.targetCount = 1;
+		const char* SearchPath = DURIN_TEST_DATA_DIR;
+		SessionDesc.searchPaths = &SearchPath;
+		SessionDesc.searchPathCount = 1;
 		Slang::ComPtr<slang::ISession> Session;
 		if (SLANG_FAILED(Global->createSession(SessionDesc, Session.writeRef())))
 		{

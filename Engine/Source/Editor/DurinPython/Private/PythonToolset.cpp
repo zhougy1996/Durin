@@ -1,4 +1,5 @@
 #include "PythonToolset.h"
+#include "Misc/FilePath.h"
 #include "PythonRuntime.h"
 #include "Editor/EditorEngine.h"
 #include "Tools/EditorToolService.h"
@@ -71,7 +72,7 @@ namespace Durin
                     }
                     auto& Client = It->second;
                     std::erase_if(Client.Jobs, [&](const auto& Entry) { return !Runtime->GetJobResult(Entry.second); });
-                    auto Submitted = File ? Runtime->RunFile(Client.Session, std::filesystem::u8path(std::get<std::string>(Arguments.at("file").Data)))
+                    auto Submitted = File ? Runtime->RunFile(Client.Session, FilePathFromUtf8(std::get<std::string>(Arguments.at("file").Data)))
                         : Runtime->RunString(Client.Session, std::get<std::string>(Arguments.at("code").Data));
                     if (!Submitted) return Failure(File ? EToolError::InvalidArguments : EToolError::Busy, Submitted.error());
                     // Runtime bounds retained jobs globally; discard expired client handles on admission.

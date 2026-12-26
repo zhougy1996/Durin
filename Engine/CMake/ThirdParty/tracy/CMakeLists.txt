@@ -107,6 +107,11 @@ set_target_properties(TracyClient PROPERTIES
 		"${DURIN_WORKSPACE_DIR}/Engine/Binaries/${DURIN_TARGET_PLATFORM}/${DURIN_OUTPUT_CONFIG}/Runtime/${DURIN_RUNTIME_VARIANT}"
 )
 
+if(APPLE AND DURIN_RUNTIME_VARIANT STREQUAL "DurinGame")
+    get_target_property(_runtime TracyClient RUNTIME_OUTPUT_DIRECTORY)
+    set_target_properties(TracyClient PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${_runtime}")
+endif()
+
 # Runtime redistribution metadata is owned by the package integration.
 set_target_properties(TracyClient PROPERTIES
     DURIN_DEPLOY_LICENSE "BSD-3-Clause"

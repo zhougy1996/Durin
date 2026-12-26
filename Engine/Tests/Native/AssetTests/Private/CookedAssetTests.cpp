@@ -285,6 +285,12 @@ TEST(FCookedPathTests, RuntimeConfigurationUsesPublishedMacOSTarget)
 	EXPECT_EQ(Runtime.GetCookTargetPlatform(), ECookTargetPlatform::MacOS);
 }
 
+TEST(FCookedPathTests, ManifestCancellationIsDistinctFromSuccess)
+{
+	EXPECT_TRUE(FormatCookManifestError({}).empty());
+	EXPECT_EQ(FormatCookManifestError({.Error = ECookManifestError::Canceled}), "Cook was cancelled.");
+}
+
 TEST(FCookedPathTests, RejectsUnreadableAndMissingManifest)
 {
 	const auto Root = Testing::CreateTestFixtureDirectory("CookedManifestReadFailure");

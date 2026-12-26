@@ -97,7 +97,7 @@ TEST(FWorkspaceCommandTests, ImmediateShortcutAndButtonShareAvailabilityAndOneOw
 	ASSERT_TRUE(App->MapAction(Drawer, {[&] { ++Calls; }, [&] { return bEnabled; }}));
 	EXPECT_EQ(Workspace.FindCommand("MainFrame", "ContentDrawer"), Drawer);
 	auto Press = [&](bool bText, bool bModal) {
-		IO.AddKeyEvent(ImGuiMod_Ctrl, true);
+		IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, true);
 		IO.AddKeyEvent(ImGuiKey_Space, true);
 		ImGui::NewFrame();
 		IO.WantTextInput = bText;
@@ -106,7 +106,7 @@ TEST(FWorkspaceCommandTests, ImmediateShortcutAndButtonShareAvailabilityAndOneOw
 		EXPECT_NE(MonaImGui::RouteCommands(*App), Executed);
 		ImGui::EndFrame();
 		IO.AddKeyEvent(ImGuiKey_Space, false);
-		IO.AddKeyEvent(ImGuiMod_Ctrl, false);
+		IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, false);
 		ImGui::NewFrame();
 		ImGui::EndFrame();
 		return Result;

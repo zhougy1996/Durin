@@ -262,12 +262,13 @@ namespace Durin
 			std::vector<std::string> Observed;
 		};
 		std::vector<FException> Exceptions{
+			{"Engine/Shaders/Slang/Qualification/SlicedDDS.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0"}, "Direct RHI sliced DDS cube and volume sampling ABI"},
 			{"Engine/Shaders/Slang/Qualification/AsyncReaders.slang", "", {"v:0,0", "v:1,0"}, "Direct graphics and async compute shared-read bindings"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/SharedReadCompute.slang", "", {"v:0,0", "v:1,0"}, "Direct RHI shared texture read and storage output bindings"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/RecoverableResourceFactories.slang", "", {"v:5,2", "v:3,0", "v:7,2"}, "Sparse sets, dynamic offsets and compatible pipeline transitions"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/DualUseTexture.slang", "", {"v:0,0", "v:0,0", "v:0,0", "v:0,0", "v:1,0"}, "Entry-specific texture and buffer descriptors at binding zero"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/DeferredBufferVersions.slang", "", {"v:0,0", "v:1,0", "v:2,0"}, "Direct RHI versioned-resource replay ABI"},
-			{"Engine/Tests/Native/VulkanRHITests/Data/VulkanTextureSampling.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0", "v:4,0", "v:5,0", "v:6,0", "v:7,0"}, "Direct RHI texture/view/sampler ABI"},
+			{"Engine/Tests/Native/VulkanRHITests/Data/VulkanTextureSampling.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0", "v:4,0", "v:5,0", "v:6,0", "v:7,0", "v:8,0", "v:9,0", "v:10,0", "v:11,0", "v:12,0"}, "Direct RHI texture/view/sampler ABI"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/VolumeTextureCompute.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0"}, "Independent 3D sampling and storage oracle"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/VolumetricCloudFixture.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0", "v:4,0"}, "Independent low-level density sampling oracle"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/ComputeGraphicsInterop.slang", "", {"v:0,0"}, "Direct compute-to-graphics queue/barrier ABI"},
@@ -584,6 +585,31 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 	}
 
 #if defined(__APPLE__)
+	TEST_F(FShaderReflectionTests, MetalRejectsEachTexelBufferRoleBeforeTranslation)
+	{
+		constexpr auto Source = R"(
+			Buffer<float4> Colors;
+			RWBuffer<uint> Indices;
+			RWStructuredBuffer<uint> Result;
+			[shader("compute")] [numthreads(1,1,1)]
+			void readMain() { Result[0] = uint(Colors[0].x); }
+			[shader("compute")] [numthreads(1,1,1)]
+			void writeMain() { Indices[0] = 42; }
+		)";
+		FSlangShaderCompiler Compiler;
+		for (const auto& [Entry, Resource] : {std::pair{"readMain", "Colors"}, std::pair{"writeMain", "Indices"}})
+		{
+			SCOPED_TRACE(Entry);
+			FShaderCompileOptions Options(MetalShaderTarget);
+			Options.EntryPoints = {Entry};
+			Options.Frequencies = {EShaderFrequency::Compute};
+			const auto Output = Compiler.CompileSource("Texels", "/Unit/Texels.slang", Source, Options);
+			ASSERT_FALSE(Output);
+			const auto Errors = FormatShaderCompilerErrors(Output.Errors);
+			EXPECT_TRUE(Errors.contains(std::format("Metal does not support texel buffer '{}'", Resource))) << Errors;
+		}
+	}
+
 	TEST_F(FShaderReflectionTests, MetalTexturePreviewCarriesCheckedNativeBindings)
 	{
 		const auto ShaderPath = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)

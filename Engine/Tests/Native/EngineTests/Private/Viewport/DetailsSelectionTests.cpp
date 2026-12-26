@@ -3267,14 +3267,14 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 	IO.Fonts->Build();
 	auto Press = [&](ImGuiKey Key, bool bCtrl = false, bool bEditing = false)
 	{
-		IO.AddKeyEvent(ImGuiMod_Ctrl, bCtrl);
+		IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, bCtrl);
 		IO.AddKeyEvent(Key, true);
 		ImGui::NewFrame();
 		IO.WantTextInput = bEditing;
 		MonaImGui::RouteCommands(*Workspace);
 		ImGui::EndFrame();
 		IO.AddKeyEvent(Key, false);
-		IO.AddKeyEvent(ImGuiMod_Ctrl, false);
+		IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, false);
 		ImGui::NewFrame();
 		ImGui::EndFrame();
 	};

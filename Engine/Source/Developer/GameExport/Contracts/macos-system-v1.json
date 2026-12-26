@@ -1,0 +1,4 @@
+{
+  "SystemPolicy": "macos-system-v1",
+  "SystemLibraryRoots": ["/usr/lib/", "/System/Library/"]
+}

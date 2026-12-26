@@ -61,13 +61,17 @@ namespace Durin
 	}
 
 #if defined(_WIN32)
+    constexpr auto PipeEnd = "\r\n";
+#else
+    constexpr auto PipeEnd = "\n";
+#endif
     TEST_F(FPlatformProcessTests, ControlledExecutionStreamsInputAndOutput)
     {
         auto Launch=Options(); Launch.EnvironmentOverrides["DURIN_PROCESS_PROBE_PIPE"]="1";
         std::string Output; FProcessExecutionControl Control;
         Control.StandardInput="owned execution\n"; Control.OnOutput=[&](std::string_view S){Output+=S;};
         const auto Result=FPlatformProcess::ExecuteControlledProcess(Executable,Launch,Control);
-        ASSERT_TRUE(Result); EXPECT_EQ(*Result,0); EXPECT_EQ(Output,"owned execution\r\n");
+        ASSERT_TRUE(Result); EXPECT_EQ(*Result,0); EXPECT_EQ(Output,std::string("owned execution")+PipeEnd);
     }
     TEST_F(FPlatformProcessTests, ControlledPipesProgressTogetherBeyondKernelBufferSize)
     {
@@ -75,7 +79,7 @@ namespace Durin
         std::string Output; FProcessExecutionControl Control;
         Control.StandardInput=std::string(200000,'x')+"\n"; Control.OnOutput=[&](std::string_view S){Output+=S;};
         const auto Result=FPlatformProcess::ExecuteControlledProcess(Executable,Launch,Control);
-        ASSERT_TRUE(Result); EXPECT_EQ(*Result,0); EXPECT_EQ(Output,std::string(200000,'c')+std::string(200000,'x')+"\r\n");
+        ASSERT_TRUE(Result); EXPECT_EQ(*Result,0); EXPECT_EQ(Output,std::string(200000,'c')+std::string(200000,'x')+PipeEnd);
     }
     TEST_F(FPlatformProcessTests, ControlledCancellationRetiresDescendants)
     {
@@ -90,7 +94,6 @@ namespace Durin
         EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(ChildReport).concat(".finished")));
         EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(ReportPath).concat(".finished")));
     }
-#endif
 
 	TEST_F(FPlatformProcessTests, PreservesArgumentsWithoutShellParsing)
 	{

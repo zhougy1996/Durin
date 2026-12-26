@@ -101,6 +101,7 @@ namespace Durin
 
 	TEST(FRHIThreadDeathTest, SchedulerShutdownRejectsActiveRHIThread)
 	{
+		GTEST_FLAG_SET(death_test_style, "threadsafe");
 		EXPECT_DEATH(([] {
 			Testing::FScopedTaskEnvironment Scheduler;
 			FRHIThread Thread;

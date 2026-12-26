@@ -71,6 +71,11 @@ namespace Durin::TextureEditor
 namespace
 {
 	using namespace Durin;
+	auto ToolkitType(const FAssetEditorToolkit& Toolkit) -> const std::type_info&
+	{
+		return typeid(Toolkit);
+	}
+
 	class FAssetEditorFamilyTests : public testing::Test
 	{
 	protected:
@@ -365,7 +370,7 @@ namespace
 		ASSERT_TRUE(Open(*Function));
 		const auto FunctionToolkit = AssetEditorSubsystem->GetActiveAssetToolkit();
 		ASSERT_NE(MaterialToolkit, FunctionToolkit);
-		EXPECT_TRUE(typeid(*MaterialToolkit) == typeid(*FunctionToolkit));
+		EXPECT_TRUE(ToolkitType(*MaterialToolkit) == ToolkitType(*FunctionToolkit));
 		EXPECT_EQ("MaterialEditor", MaterialToolkit->GetToolkitId().GetValue());
 		EXPECT_EQ("MaterialFunctionEditor", FunctionToolkit->GetToolkitId().GetValue());
 		EXPECT_EQ(4u, MaterialToolkit->GetLayoutVersion());
@@ -389,7 +394,7 @@ namespace
 			auto* Restored = Testing::FindReflectedEditor(AssetEditorSubsystem, Asset, EAssetOpenMethod::Edit);
 			ASSERT_NE(nullptr, Restored);
 			EXPECT_EQ(Profile, Restored->GetToolkit()->GetLayoutProfileKey());
-			EXPECT_TRUE(typeid(*FunctionToolkit) == typeid(*Restored->GetToolkit()));
+			EXPECT_TRUE(ToolkitType(*FunctionToolkit) == ToolkitType(*Restored->GetToolkit()));
 		}
 	}
 
@@ -412,7 +417,7 @@ namespace
 		ASSERT_TRUE(Open(*Volume));
 		const auto VolumeToolkit = AssetEditorSubsystem->GetActiveAssetToolkit();
 		ASSERT_NE(TextureToolkit, VolumeToolkit);
-		EXPECT_TRUE(typeid(*TextureToolkit) == typeid(*VolumeToolkit));
+		EXPECT_TRUE(ToolkitType(*TextureToolkit) == ToolkitType(*VolumeToolkit));
 		EXPECT_EQ("TextureEditor", TextureToolkit->GetToolkitId().GetValue());
 		EXPECT_EQ("VolumeTextureEditor", VolumeToolkit->GetToolkitId().GetValue());
 		const auto TextureProfile = TextureToolkit->GetLayoutProfileKey();
@@ -441,7 +446,7 @@ namespace
 			auto* Restored = Testing::FindReflectedEditor(AssetEditorSubsystem, Asset, EAssetOpenMethod::Edit);
 			ASSERT_NE(nullptr, Restored);
 			EXPECT_EQ(Profile, Restored->GetToolkit()->GetLayoutProfileKey());
-			EXPECT_TRUE(typeid(*VolumeToolkit) == typeid(*Restored->GetToolkit()));
+			EXPECT_TRUE(ToolkitType(*VolumeToolkit) == ToolkitType(*Restored->GetToolkit()));
 		}
 	}
 

@@ -187,13 +187,18 @@ namespace Durin::Tests
 						[&](FRHICommandListImmediate&) { ++Callbacks; });
 				}
 				Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+				const auto Capture = Graph.Capture();
+				ASSERT_EQ(Capture.ExecutionPlan.AliasingHandoffs.size(), 2u);
+				ASSERT_EQ(Capture.Resources.size(), 3u);
+				if (!RHI.bSupportAliasing)
 				{
-					const auto Capture = Graph.Capture();
-					EXPECT_EQ(Capture.AllocationStatistics.ActiveBytes, 64u);
-					EXPECT_EQ(Capture.AllocationStatistics.RetainedResources, 1u);
-					EXPECT_EQ(Capture.Resources[0].PhysicalAllocationId, Capture.Resources[2].PhysicalAllocationId);
+					for (const auto& Resource : Capture.Resources)
+						EXPECT_EQ(Resource.AliasSourceId, UINT32_MAX);
+					return;
 				}
-
+				EXPECT_EQ(Capture.AllocationStatistics.ActiveBytes, 64u);
+				EXPECT_EQ(Capture.AllocationStatistics.RetainedResources, 1u);
+				EXPECT_EQ(Capture.Resources[0].PhysicalAllocationId, Capture.Resources[2].PhysicalAllocationId);
 			};
 			Execute();
 			Execute();
@@ -206,6 +211,12 @@ namespace Durin::Tests
 			EXPECT_EQ(RHI.Creates, 2u);
 			EXPECT_EQ(RHI.AliasCreates, 6u);
 			EXPECT_EQ(Callbacks, 9u);
+
+			Allocator.Release_RenderThread();
+			RHI.bSupportAliasing = false;
+			Execute();
+			EXPECT_EQ(RHI.AliasCreates, 6u);
+			EXPECT_EQ(Callbacks, 12u);
 		});
 		FlushRenderingCommands();
 	}

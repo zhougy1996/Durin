@@ -139,31 +139,6 @@ namespace Durin
 			Readback = Commands.EnqueueTextureReadback(Copy);
 		}
 
-		void EnqueueAttachmentReadback(FRHICommandListImmediate& Commands, FRHITexture* Source,
-			FRHITextureSubresourceRange Range, std::shared_ptr<FRHITextureReadback>& Readback)
-		{
-			auto Copy = GDynamicRHI->RHICreateTexture(Commands,
-				FRHITextureCreateDesc::Create2D("SceneAttachment", Source->GetSizeX(), Source->GetSizeY(), Source->GetFormat())
-				.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
-			ASSERT_NE(Copy, nullptr);
-			Commands.Transition({Copy, Range, ERHIAccess::Discard, ERHIAccess::TransferWrite});
-			Commands.CopyTexture(Source, Copy, std::array{FRHITextureCopyRegion{
-				.SourceAspect = Range.Aspects, .DestinationAspect = Range.Aspects,
-				.Extent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
-			Readback = Commands.EnqueueTextureReadback(Copy);
-		}
-
-		auto EnqueueSceneColor(FRDGBuilder& Graph, const FPreDisplayInputs& Inputs,
-			std::shared_ptr<FRHITextureReadback>& Readback) -> FRDGPassHandle
-		{
-			const std::array<TRDGTextureAccess<ERHIAccess::TransferRead>, 1> Sources{{
-				{Inputs.SceneColor, {ERHITextureAspect::Color, 0, 1, 0, 1}}}};
-			return AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Test.ReadPreDisplay"), Sources,
-				[&Readback](FRHICommandListImmediate& Commands, const auto& Resolved) {
-					EnqueueAttachmentReadback(Commands, Resolved[0].Texture, Resolved[0].Range, Readback);
-				});
-		}
-
 		auto AddCullingReadbackPasses(FRDGBuilder& Graph, const FGBufferGraphOutput& Output,
 			std::array<std::shared_ptr<FRHITextureReadback>, 5>& Readbacks) -> void
 		{
@@ -172,7 +147,7 @@ namespace Durin
 					for (size_t I = 0; I < Sources.size(); ++I)
 					{
 						const auto [Source, Range] = Sources[I];
-						EnqueueAttachmentReadback(Commands, Source, Range, Readbacks[I]);
+						Tests::EnqueueAttachmentReadback(Commands, Source, Range, Readbacks[I]);
 					}
 				});
 			auto Parameters = Graph.AllocParameters<FCullingDepthReadParameters>();
@@ -1049,7 +1024,7 @@ namespace Durin
 			SetReceiver(LitMaterial);
 			std::shared_ptr<FRHITextureReadback> HDR;
 			Reads.PreDisplay = [&](FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) {
-				return EnqueueSceneColor(Graph, Inputs, HDR);
+				return Tests::EnqueueSceneColor(Graph, Inputs, HDR);
 			};
 			const auto CaptureHDR = [&](bool Clustered) {
 				ExtraOptions.bEnableLocalLightVolumes = !Clustered;
@@ -1136,7 +1111,7 @@ namespace Durin
 					Tests::FPassCapture StereoReads;
 					StereoReads.PreDisplay = [&](auto& Graph, const FPreDisplayInputs& Inputs) {
 						const auto Eye = Inputs.View.UnconstrainedViewRect.X / 128;
-						return EnqueueSceneColor(Graph, Inputs, Readbacks.at(Eye));
+						return Tests::EnqueueSceneColor(Graph, Inputs, Readbacks.at(Eye));
 					};
 					FSceneViewFamily Family;
 					StereoReads.AttachTo(Family);

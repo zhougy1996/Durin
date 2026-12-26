@@ -1,4 +1,5 @@
 #include "GameExport.h"
+#include "Misc/FilePath.h"
 #include "Json/Json.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/RuntimePaths.h"
@@ -34,7 +35,7 @@ namespace
 int main(int ArgC,char** ArgV)
 {
     if (ArgC==2 && std::string_view(ArgV[1])=="--help")
-    { std::cout<<"DurinExportTool preview|stage|export --project PATH --platform Win64 --configuration Debug|Release --output PATH --engine-root PATH --backend-metadata PATH --cook-dir PATH\nDurinExportTool --protocol=1 (JSON-line request/cancel on stdin; events on stdout)\n"; return 0; }
+    { std::cout<<"DurinExportTool preview|stage|export --project PATH --platform Win64|MacOS --configuration Debug|Release --output PATH --engine-root PATH --backend-metadata PATH --cook-dir PATH\nDurinExportTool --protocol=1 (JSON-line request/cancel on stdin; events on stdout)\n"; return 0; }
     std::signal(SIGINT,Cancel); std::signal(SIGTERM,Cancel);
     bool Protocol=ArgC==2 && std::string_view(ArgV[1])=="--protocol=1";
     Durin::FJsonDocument Request;
@@ -58,15 +59,15 @@ int main(int ArgC,char** ArgV)
             R.SetChildValue(It->second,ArgV[++I]);
         }
         if(R.GetView("Operation").GetString()=="export") {
-            const auto Directory=std::filesystem::path(Durin::FPlatformProcess::ExecutablePath()).parent_path();
+            const auto Directory=Durin::FilePathFromUtf8(Durin::FPlatformProcess::ExecutablePath()).parent_path();
             Durin::FJsonDocument Component;
             if(!Component.LoadFromFile(Directory/"ExportComponent.json")) {std::cerr<<"Missing export component metadata beside worker\n"; return 3;}
             const auto C=Component.GetRootView();
             if(!ExplicitBackend) R.SetChildValue("Backend",C.GetView("DefaultBackend").GetString("source"));
-            if(!R.GetView("EngineRoot").IsString()) {auto P=std::filesystem::u8path(C.GetView("EngineRoot").GetString()); R.SetChildValue("EngineRoot",(P.is_absolute()?P:Directory/P).generic_string());}
+            if(!R.GetView("EngineRoot").IsString()) {auto P=Durin::FilePathFromUtf8(C.GetView("EngineRoot").GetString()); R.SetChildValue("EngineRoot",(P.is_absolute()?P:Directory/P).generic_string());}
             if(!R.GetView("BackendMetadata").IsString()) R.SetChildValue("BackendMetadata",(Directory/C.GetView("BackendMetadata").GetString()).generic_string());
             if(!R.GetView("Configuration").IsString()) R.SetChildValue("Configuration","Release");
-            if(!R.GetView("Platform").IsString()) R.SetChildValue("Platform","Win64");
+            if(!R.GetView("Platform").IsString()) R.SetChildValue("Platform",DURIN_BUILD_PLATFORM_STRING);
             if(!ExplicitBuild && R.GetView("Backend").GetString()=="source") R.SetChildValue("Build","auto");
             if(!ExplicitCook && !R.GetView("CookDirectory").IsString()) R.SetChildValue("Cook",R.GetView("Backend").GetString()=="source"?"auto":"reuse");
         }
@@ -78,7 +79,7 @@ int main(int ArgC,char** ArgV)
         const auto R=Parsed.GetRootView(); Id=R.GetView("RequestId").GetString();
         // Manifest package-path decoding initializes Core mounts. Bind the tool's
         // explicit engine root before that first consumer, including installed tools.
-        const auto Engine=std::filesystem::u8path(R.GetView("EngineRoot").GetString());
+        const auto Engine=Durin::FilePathFromUtf8(R.GetView("EngineRoot").GetString());
         if (Engine.is_absolute())
         {
             Durin::FRuntimePathContext Paths;

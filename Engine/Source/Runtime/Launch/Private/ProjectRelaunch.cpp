@@ -1,4 +1,5 @@
 #include "ProjectRelaunch.h"
+#include "Misc/FilePath.h"
 #include "Project/Project.h"
 #include "HAL/PlatformProcess.h"
 #include "Json/Json.h"
@@ -18,7 +19,7 @@ namespace Durin
 			for (const auto& Argument : *Arguments) Array.AppendValue(Argument);
 			const auto Json = Request.ToString();
 			const auto Saved = FFileHelper::SaveArrayToNewFile(
-				std::as_bytes(std::span(Json)), std::filesystem::u8path(*RequestFile));
+				std::as_bytes(std::span(Json)), FilePathFromUtf8(*RequestFile));
 			if (!Saved)
 				return std::unexpected(FProjectError{EProjectError::Relaunch, Saved.error().GetMessage()});
 			return {};

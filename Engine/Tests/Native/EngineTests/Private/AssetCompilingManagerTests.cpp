@@ -78,7 +78,7 @@ namespace
 			Record("cancel");
 			State->LastObjects.assign(Objects.begin(), Objects.end());
 			State->bCanceled = !Objects.empty();
-			if (auto Notify = std::move(State->OnCancel)) Notify();
+			if (auto Notify = std::exchange(State->OnCancel, {})) Notify();
 		}
 		auto FinishAllCompilation() -> void override
 		{
@@ -87,7 +87,7 @@ namespace
 			const uint32 Count = State->AvailableCompletions;
 			State->AvailableCompletions = 0;
 			State->Remaining = 0;
-			if (auto Notify = std::move(State->OnFinishAll)) Notify();
+			if (auto Notify = std::exchange(State->OnFinishAll, {})) Notify();
 			State->ConsumedCompletionCount += Count;
 		}
 		auto Shutdown() -> void override

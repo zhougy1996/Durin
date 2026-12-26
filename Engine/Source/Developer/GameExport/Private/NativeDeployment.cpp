@@ -1,4 +1,5 @@
 #include "NativeDeployment.h"
+#include "Misc/FilePath.h"
 #include "Misc/FileHelper.h"
 #include "Misc/RuntimePaths.h"
 #include "Misc/StringHelper.h"
@@ -35,7 +36,7 @@ namespace Durin
         auto SourcePath(FJsonNodeView Ref,const FNativeReceiptRoots& Roots,bool Input) -> std::filesystem::path
         {
             const auto Root=Str(Ref,"Root"),Path=Str(Ref,"Path");
-            if(Root=="Host") { Need(Input,"Host input cannot authorize a runtime product"); const auto File=std::filesystem::u8path(Path); Need(File.is_absolute(),"Host native input must be absolute"); return std::filesystem::canonical(File); }
+            if(Root=="Host") { Need(Input,"Host input cannot authorize a runtime product"); const auto File=FilePathFromUtf8(Path); Need(File.is_absolute(),"Host native input must be absolute"); return std::filesystem::canonical(File); }
             if(Root=="Workspace") { Need(Input,"Workspace input cannot authorize a runtime product"); return ResolveDeploymentPath(Roots.Engine.parent_path(),Path); }
             if(Root=="Engine") return ResolveDeploymentPath(Roots.Engine,Path);
             if(Root=="Project") return ResolveDeploymentPath(!Input && !Roots.ProjectProducts.empty()?Roots.ProjectProducts:Roots.Project.parent_path(),Path);
@@ -70,13 +71,21 @@ namespace Durin
         const auto R=Result.Document.GetRootView(),Identity=R.GetView("Identity");
         Need(R.GetView("SchemaVersion").GetInt()==1 && Str(R,"Status")=="succeeded","Unsupported/incomplete target receipt");
         for(const auto* Key:{"Platform","Configuration","ToolchainABI"}) Need(Str(Identity,Key)==Str(Snapshot,Key),"Wrong receipt target/ABI: "+std::string(Key));
-        Need(Str(Identity,"Platform")=="Win64" && Str(Identity,"Architecture")=="x64" && Str(Identity,"RuntimeVariant")=="DurinGame"
+        const bool Mac=Str(Identity,"Platform")=="MacOS";
+        Need((Mac || Str(Identity,"Platform")=="Win64") && Str(Identity,"Architecture")==(Mac?"arm64":"x64") && Str(Identity,"RuntimeVariant")=="DurinGame"
             && Str(Identity,"Target")=="DurinLauncher" && Str(Identity,"Project")==Str(Snapshot.GetView("Project"),"Name"),"Wrong receipt project/runtime identity");
         Result.EngineBuild=Str(Identity,"EngineBuild");
         Need(Result.EngineBuild==Str(Snapshot,"GameBuild") && Str(R,"CookCompatibility")==Str(Snapshot,"CookCompatibility"),"Cook Game identity/compatibility differs from receipt");
         const auto Prerequisites=R.GetView("Prerequisites");
-        Need(Str(Prerequisites,"SystemPolicy")=="win64-system-v1" && Str(Prerequisites,"CRT")== (Str(Identity,"Configuration")=="Debug"?"developer-debug-crt":"vcredist-x64"),"Wrong receipt prerequisite policy");
-        for(const auto* Key:{"MinimumVersion","Provenance","License"}) (void)Str(Prerequisites,Key);
+        if(Mac)
+        {
+            Need(Str(Prerequisites,"SystemPolicy")=="macos-system-v1" && Str(Prerequisites,"Provenance")==Str(Identity,"ToolchainABI"),"Wrong macOS prerequisite policy");
+        }
+        else
+        {
+            Need(Str(Prerequisites,"SystemPolicy")=="win64-system-v1" && Str(Prerequisites,"CRT")== (Str(Identity,"Configuration")=="Debug"?"developer-debug-crt":"vcredist-x64"),"Wrong receipt prerequisite policy");
+            for(const auto* Key:{"MinimumVersion","Provenance","License"}) (void)Str(Prerequisites,Key);
+        }
         const auto Inputs=R.GetView("Inputs");
         Need(Inputs.IsArray() && Inputs.Num()>0 && Inputs.Num()<=131072,"Missing/bounded receipt native inputs");
         std::string Fingerprint,Previous;
@@ -180,16 +189,18 @@ namespace Durin
     {
         std::set<std::string> LoaderNames; size_t Executables=0; std::string CoreHash;
         const auto Project=Str(Snapshot.GetView("Project"),"Name");
+        const bool Mac=Str(Snapshot,"Platform")=="MacOS";
+        const auto Directory="Binaries/"+Str(Snapshot,"Platform");
         for(const auto& Product:Deployment.Products)
         {
             Need(FileSha256(Product.Source)==Product.Sha256,"Stale/missing native artifact: "+Product.Source.generic_string()+"; rebuild receipt");
             if(Product.Kind=="NativeLibrary" || Product.Kind=="Executable")
             {
                 Need(LoaderNames.insert(StringUtils::FoldAscii(std::filesystem::path(Product.Destination).filename().generic_string())).second,"Colliding loader basename: "+Product.Destination);
-                Need(std::filesystem::path(Product.Destination).parent_path()=="Binaries/Win64","Native product outside binary directory");
+                Need(std::filesystem::path(Product.Destination).parent_path()==Directory,"Native product outside binary directory");
             }
-            if(Product.Kind=="Executable") { ++Executables; Need(Product.Module=="DurinLauncher" && Product.Destination=="Binaries/Win64/"+Project+".exe","Wrong receipt executable"); }
-            if(Product.Module=="Core" && Product.Destination=="Binaries/Win64/DurinGame-Core.dll") CoreHash=Product.Sha256;
+            if(Product.Kind=="Executable") { ++Executables; Need(Product.Module=="DurinLauncher" && Product.Destination==Directory+"/"+Project+(Mac?"":".exe"),"Wrong receipt executable"); }
+            if(Product.Module=="Core" && Product.Destination==Directory+(Mac?"/libDurinGame-Core.dylib":"/DurinGame-Core.dll")) CoreHash=Product.Sha256;
         }
         Need(Executables==1,"Missing required runtime executable");
         Need(!CoreHash.empty() && Deployment.EngineBuild==Str(Snapshot,"EngineVersion")+":"+CoreHash,"Receipt Engine build differs from Core product");

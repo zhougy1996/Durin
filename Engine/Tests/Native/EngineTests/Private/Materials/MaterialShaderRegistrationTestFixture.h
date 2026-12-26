@@ -43,7 +43,7 @@ namespace
 		using namespace Durin;
 		static const FVertexFactoryType Type("M15TestVertexFactory", EVertexFactoryFlags::None, nullptr,
 			FVertexFactoryShaderDescription{.ShaderModules = {"VertexFactory.LocalVertexFactory"}, .MaterialEntryInclude = "Tests/M15MaterialEntry.slang",
-			 .ShouldCompile = [](const FShaderPermutationParameters& P) { return P.Target == VulkanShaderTarget && (P.Frequency == EShaderFrequency::Fragment || P.PermutationId == 37 || P.PermutationId == 38); },
+			 .ShouldCompile = [](const FShaderPermutationParameters& P) { return (P.Target == VulkanShaderTarget || IsMetalShaderTarget(P.Target)) && (P.Frequency == EShaderFrequency::Fragment || P.PermutationId == 37 || P.PermutationId == 38); },
 			 .ModifyEnvironment = [](const FShaderPermutationParameters& P, FShaderCompileOptions& O) {
 				O.Macros.emplace_back("DURIN_M15_VF_PROOF", std::to_string(P.PermutationId));
 			 }}.RegisterParameters<FM15Binding, EShaderFrequency::Vertex>());

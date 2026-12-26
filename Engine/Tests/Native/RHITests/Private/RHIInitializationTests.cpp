@@ -277,7 +277,17 @@ namespace Durin
 		EXPECT_EQ(Previous, ExecutionOverride());
 	}
 
-	TEST(FRHILifecycleDeathTest, LifecycleRequiresRenderingThreadStopAndJoin)
+	class FRHILifecycleDeathTest : public testing::Test
+	{
+	protected:
+		void SetUp() override
+		{
+			// A fork-only child inherits the parent's registered game thread ID.
+			GTEST_FLAG_SET(death_test_style, "threadsafe");
+		}
+	};
+
+	TEST_F(FRHILifecycleDeathTest, LifecycleRequiresRenderingThreadStopAndJoin)
 	{
 		for (const bool bShutdown : {false, true})
 		{
@@ -303,7 +313,7 @@ namespace Durin
 		}
 	}
 
-	TEST(FRHILifecycleDeathTest, WorkerCannotEnterLifecycle)
+	TEST_F(FRHILifecycleDeathTest, WorkerCannotEnterLifecycle)
 	{
 		EXPECT_DEATH(([] {
 			std::thread Worker([] {

@@ -142,10 +142,11 @@ namespace Durin::ContentBrowser::Private
 	{
 		FSourceImageThumbnailCache Cache;
 		Cache.BeginFrame();
-		const FSourceImageThumbnailRequest Request{.Identity = "first", .PhysicalPath = "C:/Project/Images/a.png", .FileSize = 42};
+		const auto Source = (Testing::GetTestWorkDirectory() / "a.png").generic_string();
+		const FSourceImageThumbnailRequest Request{.Identity = "first", .PhysicalPath = Source, .FileSize = 42};
 		Cache.Request(Request);
 		Cache.Request({.Identity = "alias", .PhysicalPath = Request.PhysicalPath, .FileSize = 42});
-		Cache.Request({.Identity = "other", .PhysicalPath = "C:/Project/Images/b.png"});
+		Cache.Request({.Identity = "other", .PhysicalPath = (Testing::GetTestWorkDirectory() / "b.png").generic_string()});
 		Cache.ApplyContentChanges({.Changes = {{EContentChangeKind::Modified, {}, std::string(Request.PhysicalPath)}}});
 		EXPECT_EQ(Cache.Find("first").State, EAssetThumbnailState::None);
 		EXPECT_EQ(Cache.Find("alias").State, EAssetThumbnailState::None);

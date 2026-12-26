@@ -4680,6 +4680,28 @@ TEST(FMonaControls, EditBrushesPreserveCaretScrollSelectionAndLocalUndo)
 	EXPECT_EQ(Root.Update()->back().Bounds.Max.x, 5);
 }
 
+TEST(FMonaControls, StandaloneLabelRasterizesCoverageAtDeviceScale)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Label = std::make_shared<MLabel>("Mona 显示", FMonaLabelStyle{.Text = {.bUseGlyphAtlas = false}});
+	ASSERT_TRUE(Root.SetContent(Label));
+	FVector2f LogicalSize{};
+	for (float Scale : {1.f, 2.f})
+	{
+		ASSERT_TRUE(Root.SetSurface({640, 160}, Scale));
+		const auto Paint = Root.Update();
+		ASSERT_EQ(Paint->size(), 1u);
+		const auto& Run = Paint->front().Text;
+		ASSERT_TRUE(Run && Run->Mask);
+		if (Scale == 1) LogicalSize = Run->Size;
+		EXPECT_EQ(Run->Size, LogicalSize);
+		EXPECT_EQ(Run->Mask->Width, LogicalSize.x * Scale);
+		EXPECT_EQ(Run->Mask->Height, LogicalSize.y * Scale);
+		EXPECT_TRUE(std::ranges::any_of(Run->Mask->Pixels, [](uint8 Value) { return Value != 0; }));
+	}
+}
+
 TEST(FMonaControls, HostRolesCoalesceAndLocalOverridesSurviveReparenting)
 {
 	using namespace Durin;

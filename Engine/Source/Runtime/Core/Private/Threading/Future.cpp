@@ -16,9 +16,16 @@ namespace Durin
 			if (State != EFutureState::Pending) return true;
 			if (Timeout <= std::chrono::steady_clock::duration::zero()) return false;
 			LowLevelTasks::FOversubscriptionScope Blocking;
-			if (Timeout == std::chrono::steady_clock::duration::max())
-			{ Changed.wait(Lock, [&] { return State != EFutureState::Pending; }); return true; }
-			return Changed.wait_for(Lock, Timeout, [&] { return State != EFutureState::Pending; });
+			const auto Ready = [&] { return State != EFutureState::Pending; };
+			// A relative wait may add a later clock sample and overflow near time_point::max().
+			using Clock = std::chrono::steady_clock;
+			const auto Now = Clock::now();
+			if (Timeout == Clock::duration::max() || Now >= Clock::time_point::max() - Timeout)
+			{
+				Changed.wait(Lock, Ready);
+				return true;
+			}
+			return Changed.wait_until(Lock, Now + Timeout, Ready);
 		}
 		auto FState::GetFailure() const -> FFutureFailure
 		{

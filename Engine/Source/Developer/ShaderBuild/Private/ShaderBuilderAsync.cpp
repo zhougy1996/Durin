@@ -224,7 +224,7 @@ namespace Durin
 				// A request budget failure is terminal and handled by the consumer.
 				if (Source == EBuildOutputSource::Local || !Output.CheckLimits({.MaximumTotalBytes = Limit})) return {};
 				const auto* Value = Output.FindValue(FValueId::FromName("Library"));
-				return Value && ShaderFormat::ValidateMetalLibrary(Value->GetData().GetBytes()) ? "" : "Invalid Metal library.";
+				return Value && ShaderFormat::ValidateMetalLibrary(Value->GetData().GetBytes()) ? "" : "Invalid cached Metal library.";
 			};
 			Builder->BuildService->Submit(std::move(*Request), Subscriber->RequestOwner,
 				[Self = shared_from_this(), Subscriber](FBuildCompleteParams Completion) {

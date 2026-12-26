@@ -3,7 +3,7 @@
 Summary: Define ocean, lake, and river coverage, query the surface in world space, and render the bodies in a shared Water Zone.
 Modules: Water
 
-Last reviewed: 2026-12-11
+Last reviewed: 2026-12-26
 
 ## Authoring
 
@@ -55,6 +55,11 @@ different speeds. The function blends the near and far slopes by camera distance
 attenuates the far layer at grazing angles, and combines the detail with the
 wave normal using reoriented normal mapping. Detail fades with the ocean weight
 in a river mouth. It affects shading only. Water height and CPU queries are unchanged.
+
+For each repeat period, the material wraps the high part of the view origin,
+adds the low part and wraps again. The low part can span several tiles far
+from the world origin. Adding the view-relative pixel position after both
+reductions keeps the texture phase stable and the sampling gradients continuous.
 
 Edit the **Water Detail** group on a material instance. Repeat is the width of
 one texture tile in meters. Speed sets the base UV travel per axis in tiles per

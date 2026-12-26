@@ -40,7 +40,7 @@
       "$ref": "common-v1.schema.json#/$defs/text"
     },
     "Platform": {
-      "const": "Win64"
+      "enum": ["Win64", "MacOS"]
     },
     "Configuration": {
       "enum": [

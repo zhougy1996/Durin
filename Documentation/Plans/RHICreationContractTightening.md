@@ -4,8 +4,8 @@ Summary: Align RHI creation with UE: keep allocation/device failures terminal, a
 
 Last reviewed: 2026-12-26
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-26
 
 ## Current Status
 
@@ -26,8 +26,10 @@ On 2026-12-26, MacOS-arm64-Debug-DurinEditor on Apple M4 at `29b588c4b`
 with the headless fixture updates passed MetalRHIHeadlessTests (47/47 with
 validation on and off) and RHIPipelineCreationTests (20/20). Invalid Metal
 buffers, views, textures and shaders produced terminal diagnostics. The shared
-OOM subprocess exited with code 1. Stage 4 still lacks a Metal-specific native
-allocation failure probe. See `Build/MetalHeadless-{on,off}.xml` and
+OOM subprocess exited with code 1. On 2026-12-26 the owner waived the remaining
+Stage 4 Metal native allocation fault-injection requirement and closed the
+plan. Native allocation failure was not injected. The shared OOM result
+covers only the shared exit path. See `Build/MetalHeadless-{on,off}.xml` and
 `Build/MacCreation.xml`.
 Stage 5 is implemented and validated on Windows. Previous Stage 4 receipts apply
 only to their recorded earlier inputs; revised host evidence is recorded below.
@@ -259,7 +261,7 @@ Dependencies: Stages 1-3.
 - [x] Run a final `all` build on the supported Windows host configuration because shared
   RHI headers/contracts and removed state/error types affect cross-project consumers.
 - [x] Qualify Metal compilation, normal execution and terminal creation errors on macOS.
-- [ ] Verify the Metal native allocation failure path under deterministic fault injection.
+- **Waived by owner on 2026-12-26** — deterministic Metal native allocation fault injection.
 - [x] Smoke-test Windows editor startup, scene activation, normal rendering, thumbnails,
   shader/material editing and package reload; use the Stage 0 selected scenarios.
 - [x] Update authoritative RHI creation/execution, Renderer recovery/preparation,
@@ -273,7 +275,7 @@ implemented policy and the plan can be marked Completed.
 
 ### Stage 5: Align UE Creation Semantics
 
-Dependencies: implemented Stages 0-3; macOS acceptance remains open in Stage 4.
+Dependencies: implemented Stages 0-3 and the Stage 4 integration decision.
 
 - [x] Allow backend-recognized PSO compilation failure and publish accepted Failed
   results; retain deterministic failure suppression until content invalidation.
@@ -338,7 +340,7 @@ Windows evidence (2026-10-31, implementation based on `78d7751d7`):
   texture/mesh/material receipts remain applicable: their inputs, toolchain,
   packages and settings are unchanged; later production changes only remove
   swallowed preparation OOM and a native-target null branch, with renderer and
-  thumbnail regression rerun. macOS acceptance remains outstanding.
+  thumbnail regression rerun. macOS acceptance was outstanding at that revision.
 
 
 Stage 5 Windows evidence (2026-10-31, based on `8845f1739`):
@@ -373,6 +375,6 @@ Stage 5 Windows evidence (2026-10-31, based on `8845f1739`):
   covers changed runtime behavior and the all build covers shared consumers.
   Prior texture/mesh results remain applicable; this revision does not change
   their asset inputs, ordinary allocation or publication implementation.
-- Metal compilation/runtime remains unverified on this Windows host. Stage 4's
-  macOS gate stays open; public UE contract alignment does not claim identical
+- Metal compilation/runtime remains unverified on this Windows host. See Current Status for
+  the subsequent Stage 4 macOS results and waiver; public UE contract alignment does not claim identical
   failure handling across every UE version/RHI.

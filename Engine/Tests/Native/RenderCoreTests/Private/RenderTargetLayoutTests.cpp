@@ -72,6 +72,25 @@ namespace Durin
 		ExpectDifferent(Candidate);
 	}
 
+	TEST(FRenderTargetLayoutTests, PipelineTargetsIgnorePassActionsButKeepDepthAccessAndResolve)
+	{
+		auto Layout = MakeLayout();
+		const FGraphicsPipelineRenderTargets Targets(Layout);
+		Layout.DepthStencilAttachment.LoadAction = ERHIRenderTargetLoadAction::Load;
+		Layout.ColorAttachments[1].RenderTarget.StoreAction = ERHIRenderTargetStoreAction::DontCare;
+		ASSERT_TRUE(Layout.IsValid());
+		EXPECT_EQ(FGraphicsPipelineRenderTargets(Layout), Targets);
+
+		auto ReadOnly = Layout;
+		ReadOnly.DepthStencilAccess = ERHIAccess::DepthStencilRead;
+		ASSERT_TRUE(ReadOnly.IsValid());
+		EXPECT_NE(FGraphicsPipelineRenderTargets(ReadOnly), Targets);
+
+		Layout.ColorAttachments[0].bHasResolveTarget = false;
+		ASSERT_TRUE(Layout.IsValid());
+		EXPECT_NE(FGraphicsPipelineRenderTargets(Layout), Targets);
+	}
+
 	TEST(FRenderTargetLayoutTests, ValidatesMrtDepthAndResolveConstraints)
 	{
 		EXPECT_TRUE(MakeLayout().IsValid());

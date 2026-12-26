@@ -2,7 +2,7 @@
 
 Summary: Define engine-owned Game export orchestration, isolated completion, source/prebuilt components, and shared worker clients.
 Modules: GameExport, Projects, Core, MainFrame, DurinEd
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-26
 
 ## Invocation and completion
 
@@ -106,9 +106,9 @@ second export pipeline. Component lookup defaults beside the Editor executable;
 an explicit absolute DURIN_EXPORT_COMPONENT path can select an installed component.
 Editor shutdown cancels and joins it before session teardown.
 
-Core ExecuteControlledProcess reuses structured process launch options and owns a
-Win64 Job Object for every controlled child tree. The Editor client sends correlated
-cancel frames to its worker; export phases retire their children before cancellation
+Core ExecuteControlledProcess reuses structured process launch options and
+owns a Win64 Job Object or macOS process group for each controlled child.
+The Editor client sends correlated cancel frames to its worker; export phases retire their children before cancellation
 acknowledgement/result. EOF, disconnect and shutdown request the same cancellation.
 Partial export files need not be removed before acknowledgement. See
 [platform processes](../Core/PlatformProcesses.md) and the versioned

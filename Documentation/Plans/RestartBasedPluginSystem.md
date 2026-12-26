@@ -2,28 +2,50 @@
 
 Summary: Build all eligible source plugins independently of project enablement; select plugins at startup and deploy only the enabled closure.
 
-Last reviewed: 2026-11-13
+Last reviewed: 2026-12-26
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-26
 
 ## Current Status
 
-Stages 0, 1, 1.1, 2, 3, 3.1, 4, and 5 are complete for the selected Win64
-source-build milestone. Builds enumerate all eligible plugins independently of
-enablement; startup admits only the enabled subset from a version 2 inventory.
-Projects freezes descriptor-derived content/shader roots and ordered config
-inputs before consumption. Plugin assets use stable read-only virtual mounts;
-ShaderBuild consumes early roots and existing source/dependency fingerprints;
-project/application readers apply layered defaults without saving inherited data.
-Compatible override-only edits still require restart without a build. Stage 5
-implementation, automated qualification and user-reported manual acceptance
-pass. Stage 6 (cooked plugin deployment) is complete for Win64 Debug: the existing
-Cook transaction freezes Game selection/defaults, and Stage publishes one
-complete source-independent Game. Stage 7's Win64 integration, source toggle,
-final builds and documentation qualification pass. Native macOS build/staging/
-execution and privileged link/junction execution remain unqualified; Stage 7 and
-the overall plan remain open. Native staging currently rejects non-Win64 targets.
+All stages completed on 2026-12-26 for source plugins on Win64 and macOS
+and cooked deployment on Win64. The [Game Export Pipeline follow-up](GameExportPipeline.md#macos-export-follow-up)
+owns macOS packaging and relocated execution because the native export service
+currently accepts only Win64 x64 receipts. Those checks remain outstanding.
+Earlier platform gaps below describe the scope at each checkpoint.
+
+Stage 7 macOS Editor restart acceptance (2026-12-26):
+
+- On `9817593a3` (documentation only since `80ab00afc`), launched Sandbox
+  three times with `./DevTool run --project Sandbox/Sandbox.dproject -- --exit-after-ticks=30`
+  using `MacOS-arm64-Debug-DurinEditor` and Metal. All three processes reached
+  the project first frame, logged clean engine exit and returned zero.
+- Changed `Sandbox/Configs/Plugins.json` between processes. With Water enabled,
+  the host loaded Water then WaterEditor and mounted Water content and shaders.
+  With Water disabled, neither module nor mount appeared. Restoring the original
+  file byte for byte restored both modules and both mounts on the third launch.
+  No rebuild occurred. The Sandbox plugin inventory retained its modification
+  time and SHA-256. Local logs and the check script are under `Build/PluginRestart/`.
+
+Stage 7 macOS source qualification (2026-12-26):
+
+- Tested `80ab00afc` on macOS arm64 Debug with AppleClang 21.0.0. Windows
+  was skipped as requested. Earlier Win64 results retain their original scope.
+- All 21 `PluginResolutionTests` passed under `MacOS-arm64-Debug-DurinEditor`,
+  including startup edits, dependency selection, inventory drift, mounts and
+  layered defaults. Detached inventory tests use synthetic Win64 metadata.
+- Incremental `all` builds passed for `MacOS-arm64-Debug-DurinEditor` and
+  `MacOS-arm64-Debug-DurinGame`. For Engine and Sandbox, checked each version 2
+  inventory's platform, architecture, configuration, variant and library paths.
+  Both Editor inventories contained Water and WaterEditor despite only Sandbox
+  explicitly enabling Water. Both Game inventories contained only Water.
+  In a fresh Python process per inventory, `ctypes.CDLL` loaded every plugin
+  library and resolved `InitializeModule`. Module phases were not invoked.
+- Native export rejects non-Win64 requests in `ExportPipeline.cpp` and requires
+  Win64 x64 receipts in `NativeDeployment.cpp`. A macOS source Game build cannot
+  supply a relocated cooked Game receipt. Privileged Windows junction tests
+  remain outside this run.
 
 Stage 6 acceptance and Stage 7 Win64 qualification (2026-11-13):
 
@@ -548,8 +570,8 @@ plugin set. A cooked Game runs with only its declared plugin closure.
 
 - Support repository/source builds first, on the engine's supported platforms.
   First executable qualification is Win64; qualify platform-independent metadata
-  everywhere covered by existing CI. macOS native execution remains an explicit
-  outstanding gate until measured there.
+  everywhere covered by existing CI. macOS acceptance covers source builds, native
+  tests and Editor restart. GameExport owns macOS cooked delivery.
 - Discover `Engine/Plugins` and `<ActiveProject>/Plugins` recursively by
   `.dplugin`; stop descending at each plugin root. Reject case-insensitive
   plugin/module identity collisions; ignore descriptors beneath a plugin root. Do not provide
@@ -634,8 +656,8 @@ source-plugin milestone depend on completing that SDK plan.
 The [Game Export Pipeline plan](GameExportPipeline.md) owns the follow-up migration
 of Win64 startup roots, delivery layout, generic target receipts, project Cook
 policy and unified export entrypoint. It preserves this plan's immutable plugin
-selection/lifetime and historical deployment receipts. Native macOS staging and
-execution qualification remain open here; the new export plan does not close them.
+selection/lifetime and historical deployment receipts. That plan owns native macOS
+staging and relocated execution qualification.
 The implemented Win64 [Game deployment contract](../Runtime/Application/GameDeployment.md)
 and [export guide](../Editor/Guides/ExportingGames.md) supersede this plan's earlier
 delivery layout and replacement/rollback publication behavior; prior receipts remain
@@ -1159,7 +1181,7 @@ Acceptance gate:
 
 Dependencies: Stage 4; Stage 5 is not required for command-line cooking.
 
-Status: Completed on 2026-11-13 for Win64 Debug; native macOS remains a Stage 7 gate.
+Status: Completed on 2026-11-13 for Win64 Debug.
 
 Modules/tools: Engine cook/package services; DurinDevTool cook/staging;
 ShaderBuild, RenderCore cooked libraries; DHT/CMake output inventories; Projects.
@@ -1277,7 +1299,7 @@ Acceptance gate:
 
 Dependencies: Stages 1-6, including Stage 3.1 and the management UI.
 
-Status: In progress; Win64 qualification completed on 2026-11-13, native macOS pending.
+Status: Completed on 2026-12-26. See Current Status for platform coverage.
 
 Modules/tools: All owners above; all workspace consumers;
 documentation and applicable CI jobs.
@@ -1292,9 +1314,12 @@ Outcome: Restart-based plugins are a supported source-engine workflow.
   across every project in Durin.dworkspace, so bounded module builds alone
   cannot qualify this build-graph change. Reuse earlier passing results when
   relevant inputs/environment are unchanged; do not repeat per documentation edit.
-- [ ] Qualify Win64 native startup and relocated cooked Game execution. Run
-  available macOS build/native acceptance through its owner or CI; record any
-  unavailable platform gate explicitly rather than claiming full coverage.
+- [x] Qualify Win64 native startup and relocated cooked Game execution.
+- [x] Build both macOS variants, run native plugin resolution tests and verify
+  the Editor and Game plugin inventories and dynamic library loading.
+- [x] Verify macOS Editor startup and restart with Water enabled, disabled
+  and restored without rebuilding. Track relocated Game execution separately
+  in the [macOS export follow-up](GameExportPipeline.md#macos-export-follow-up).
 - [x] Add focused regression coverage to existing metadata, module/startup,
   package, shader, and cook suites; avoid redundant implementation-mirroring tests.
 - [x] Publish lasting descriptor/build contracts under Workspace/Development,
@@ -1317,19 +1342,7 @@ Acceptance gate:
 
 ## Execution Order And Handoff
 
-Implement 1 -> 1.1 -> 2 -> 3 -> 3.1 -> 4, then UI (5) and cook (6), then
-qualification (7). Stages 3.1 and 4 completed on 2026-11-12 with the acceptance
-above. Stage 5 completed on 2026-11-12 after user-reported manual acceptance;
-Stage 6 is complete for Win64 Debug; Stage 7's remaining gate is native macOS
-staging support and build/execution qualification through an available owner or CI lane.
-Preserve earlier receipts as
-historical evidence and apply the replacement rules recorded by Stage 3.1.
-Stage 1.1 completed on 2026-11-12 with the final acceptance above. Earlier
-checkpoint receipts remain historical; use final-input evidence for continuation.
-Stages 5 and 6 are logically independent after Stage 4; this is not authorization
-for concurrent writers in one checkout. Follow repository worktree ownership.
-
-For each implementation commit, update this plan's status and only the checks
-supported by evidence. Use exact Plan/Stage trailers from this file and its
-executed stage title. Do not mark a stage complete based on a merged API alone
-when its process, artifact, or negative-case acceptance remains unverified.
+Stage 7 closes the source plugin workflow. The [plugin contract](../Workspace/Plugins.md)
+owns current behavior. Earlier receipts retain their original fixture and platform
+scope. The [Game Export Pipeline](GameExportPipeline.md#macos-export-follow-up)
+owns the outstanding macOS delivery checks.

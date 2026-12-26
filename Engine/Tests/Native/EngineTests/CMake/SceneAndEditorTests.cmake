@@ -197,55 +197,81 @@ durin_add_native_test(MaterialSceneTexturesVulkanTests
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
-if(WIN32)
-	durin_add_native_test(WaterSurfaceRenderingVulkanTests
+if(APPLE)
+	set(_water_runner Mac)
+	set(_water_modules metal-rhi vulkan-rhi)
+	set(_water_backends metal vulkan)
+	set(_water_libraries MetalRHI VulkanRHI)
+	set(_water_game_backend metal)
+	set(_water_game_libraries MetalRHI)
+	set(_water_game_target CookedWaterBodiesDemoMetalTests)
+else()
+	set(_water_runner Vulkan)
+	set(_water_modules vulkan-rhi)
+	set(_water_backends vulkan)
+	set(_water_libraries VulkanRHI Vulkan::Vulkan)
+	set(_water_game_backend vulkan)
+	set(_water_game_libraries VulkanRHI Vulkan::Vulkan)
+	set(_water_game_target CookedWaterBodiesDemoVulkanTests)
+endif()
+
+if(WIN32 OR APPLE)
+	durin_add_native_test(WaterSurfaceRendering${_water_runner}Tests
+		${_durin_vulkan_test_options}
 		EDITOR_ONLY
 		DOMAINS water renderer
-		MODULES engine renderer vulkan-rhi
-		BACKENDS vulkan
+		MODULES engine renderer ${_water_modules}
+		BACKENDS ${_water_backends}
 		TIMEOUT 900
-		SOURCES Private/WaterSurfaceRenderingVulkanTests.cpp
-		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
+		SOURCES Private/WaterSurfaceRendering${_water_runner}Tests.cpp
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ${_water_libraries}
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	)
 	if(TARGET Water)
-		durin_add_native_test(WaterZoneVulkanTests
+		durin_add_native_test(WaterZone${_water_runner}Tests
+			${_durin_vulkan_test_options}
 			${_water_fixture}
 			DOMAINS water renderer
-			MODULES water engine renderer vulkan-rhi
-			BACKENDS vulkan
+			MODULES water engine renderer ${_water_modules}
+			BACKENDS ${_water_backends}
 			EDITOR_ONLY
 			TIMEOUT 900
-			SOURCES Private/WaterZoneVulkanTests.cpp
-			LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan Water
+			SOURCES Private/WaterZone${_water_runner}Tests.cpp
+			LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ${_water_libraries} Water
 			INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 			RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		)
 	else()
-		durin_exclude_native_test_sources(Private/WaterZoneVulkanTests.cpp)
+		durin_exclude_native_test_sources(Private/WaterZone${_water_runner}Tests.cpp)
 	endif()
 else()
 	durin_exclude_native_test_sources(
-		Private/WaterSurfaceRenderingVulkanTests.cpp
-		Private/WaterZoneVulkanTests.cpp
+		Private/WaterSurfaceRendering${_water_runner}Tests.cpp
+		Private/WaterZone${_water_runner}Tests.cpp
 	)
 endif()
 
-if(WIN32 AND NOT DURIN_WITH_EDITOR AND TARGET Water)
-	durin_add_native_test(CookedWaterBodiesDemoVulkanTests
+if((WIN32 OR APPLE) AND NOT DURIN_WITH_EDITOR AND TARGET Water)
+	durin_add_native_test(${_water_game_target}
 		${_water_fixture}
 		KIND qualification
 		DOMAINS water renderer material-cook
-		MODULES water engine renderer vulkan-rhi
-		BACKENDS vulkan
-		SOURCES Private/CookedWaterBodiesDemoVulkanTests.cpp
-		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan Water
+		MODULES water engine renderer ${_water_game_backend}-rhi
+		BACKENDS ${_water_game_backend}
+		SOURCES Private/CookedWaterBodiesDemo${_water_runner}Tests.cpp
+		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ${_water_game_libraries} Water
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	)
 else()
-	durin_exclude_native_test_sources(Private/CookedWaterBodiesDemoVulkanTests.cpp)
+	durin_exclude_native_test_sources(Private/CookedWaterBodiesDemo${_water_runner}Tests.cpp)
+endif()
+
+if(APPLE)
+	durin_exclude_native_test_sources(Private/WaterSurfaceRenderingVulkanTests.cpp Private/WaterZoneVulkanTests.cpp Private/CookedWaterBodiesDemoVulkanTests.cpp)
+else()
+	durin_exclude_native_test_sources(Private/WaterSurfaceRenderingMacTests.cpp Private/WaterZoneMacTests.cpp Private/CookedWaterBodiesDemoMacTests.cpp)
 endif()
 
 durin_add_native_test(ShadowGatherTests

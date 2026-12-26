@@ -2,7 +2,7 @@
 
 Summary: Selected wire and deployment formats for the GameExportPipeline migration.
 
-Last reviewed: 2026-11-15
+Last reviewed: 2026-12-26
 
 These are the selected pipeline contracts. Stages 1-4's implemented subset and
 temporary migration bindings are documented in
@@ -51,15 +51,14 @@ loader basename are an error, even if destinations differ.
 
 `Identity` extends existing plugin build identity with `Project` and `Target`.
 EngineBuild, platform, architecture, configuration, runtime variant and ABI remain
-exact compatibility fields; they are not inferred from filenames. Win64/x64
-Debug/Release are the initial capabilities. Mac/arm64 fields preserve generic
-format semantics but do not authorize macOS staging. Unknown versions fail with
+exact compatibility fields; they are not inferred from filenames. The source backend supports
+Win64/x64 and MacOS/arm64 for Debug and Release. Unknown versions fail with
 recook/restage guidance; no legacy-layout switch or source fallback is provided.
 
 Standalone Game defaults to staged mode. `--runtime-manifest=<absolute-file>`
 selects the envelope explicitly. Without it, the only location is
 `<executable-directory>/../../Runtime.json`, canonicalized once (the stable
-`Binaries/Win64` layout). Manifest `Executable`
+`Binaries/<Platform>` layout). Manifest `Executable`
 must identify the running executable. Do not search ancestors, project history,
 workspace descriptors or cwd. `--project` cannot select a staged project.
 
@@ -186,7 +185,12 @@ duplicate keys. Set-like arrays sort by declared identity/path, while ordered
 module/phase arrays preserve admitted order. A digest field is excluded when
 hashing its containing identity; no circular manifest/receipt hashes are allowed.
 
-## Writable identity and Win64 prerequisites
+## Writable identity and platform prerequisites
+
+MacOS/arm64 uses [macos-system-v1](macos-system-v1.json) and compiler ABI
+provenance. The launcher and dylibs share `Binaries/MacOS` and use relative
+loader search paths. `ApplicationSupport` selects the user's
+`Library/Application Support` directory as the storage base.
 
 `ApplicationId` comes from authored `Export.ApplicationId` in Configs/Project.yaml,
 defaulting to `org.durin.<ProjectName>`. Authors should persist an explicit value
@@ -196,7 +200,7 @@ Do not derive it from package location, engine build or Debug/Release. Win64
 `LocalAppData` resolves through the platform known-folder API, then
 `Durin/<ApplicationId>/Saved/{Configs,Logs}` and `Durin/<ApplicationId>/Cache`.
 Staged verification supplies `--user-data-root=<absolute-directory>` as an isolated
-LocalAppData base outside delivery. The runtime rejects the old ExecutableSaved
+user storage base outside delivery. The runtime rejects the old ExecutableSaved
 policy. Each writer creates its directories on demand and reports storage errors
 without an installation, working-directory or source fallback. Application
 configuration reads optional user overrides last. Launch never creates or

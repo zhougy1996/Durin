@@ -4,8 +4,7 @@
 #if defined(_WIN32)
 #include <Windows.h>
 #elif defined(__APPLE__)
-#include <CoreServices/CoreServices.h>
-#include <dispatch/dispatch.h>
+#include "Misc/FileHelper.h"
 #endif
 
 namespace Durin
@@ -118,67 +117,46 @@ namespace Durin
 			return Complete;
 		}
 #elif defined(__APPLE__)
-		FSEventStreamRef Stream = nullptr;
-		dispatch_queue_t Queue = dispatch_queue_create("Durin.ShaderSourceChanges", DISPATCH_QUEUE_SERIAL);
-		std::mutex Mutex;
-		std::set<std::string> Changed;
-		bool Complete = true;
-		bool ContentOnly = true;
-		static void Receive(ConstFSEventStreamRef, void* Context, size_t Count, void* Paths,
-			const FSEventStreamEventFlags Flags[], const FSEventStreamEventId[])
+		// FSEvents coalesces writes and renames, even across explicit reloads. Compare
+		// mounted sources at the reload boundary, without polling on normal frames.
+		using FSnapshot = std::map<std::filesystem::path, FXxHash128>;
+		std::optional<FSnapshot> Previous;
+
+		static auto Capture() -> std::optional<FSnapshot>
 		{
-			auto& Self = *static_cast<FImpl*>(Context);
-			std::lock_guard Lock(Self.Mutex);
-			for (size_t I = 0; I < Count; ++I)
-			{
-				if (Flags[I] & (kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged))
-					Self.Complete = false;
-				if ((Flags[I] & kFSEventStreamEventFlagItemIsDir)
-					&& !(Flags[I] & (kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemRemoved
-						| kFSEventStreamEventFlagItemCreated))) continue;
-				if (Self.Changed.size() >= 8192) Self.Complete = false;
-				if (Self.Complete)
-				{
-					constexpr auto Required = kFSEventStreamEventFlagItemIsFile | kFSEventStreamEventFlagItemModified;
-					constexpr auto Structural = kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemRemoved
-						| kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemIsSymlink;
-					Self.ContentOnly &= Record(Self.Changed, static_cast<char**>(Paths)[I])
-						&& (Flags[I] & Required) == Required && !(Flags[I] & Structural);
-				}
-			}
-		}
-		FImpl()
-		{
-			auto Roots = CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks);
+			FSnapshot Files;
 			for (const auto& Mount : FShaderPaths::GetRegisteredMountPoints())
 			{
-				auto Path = CFStringCreateWithCString(nullptr, Mount.SourceDir.c_str(), kCFStringEncodingUTF8);
-				if (Path) { CFArrayAppendValue(Roots, Path); CFRelease(Path); }
+				std::error_code Error;
+				std::filesystem::recursive_directory_iterator It(Mount.SourceDir, Error);
+				for (; !Error && It != std::filesystem::recursive_directory_iterator{}; It.increment(Error))
+				{
+					const auto Status = It->symlink_status(Error);
+					if (Error) return {};
+					if (std::filesystem::is_directory(Status)) continue;
+					if (!std::filesystem::is_regular_file(Status)) return {};
+					auto Hash = FFileHelper::HashFileXx128(It->path());
+					if (!Hash) return {};
+					Files.emplace(It->path(), *Hash);
+				}
+				if (Error) return {};
 			}
-			FSEventStreamContext Context{0, this, nullptr, nullptr, nullptr};
-			Stream = FSEventStreamCreate(nullptr, Receive, &Context, Roots, kFSEventStreamEventIdSinceNow,
-				0, kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagNoDefer);
-			CFRelease(Roots);
-			if (Stream)
+			return Files;
+		}
+
+		auto Drain(std::set<std::string>& Paths, bool& ContentOnly) -> bool
+		{
+			auto Before = std::exchange(Previous, Capture());
+			if (!Previous || !Before) return false;
+			// A new or removed file can change import resolution outside the old dependency set.
+			ContentOnly = Before->size() == Previous->size();
+			for (const auto& [File, Hash] : *Previous)
 			{
-				FSEventStreamSetDispatchQueue(Stream, Queue);
-				if (!FSEventStreamStart(Stream)) { FSEventStreamInvalidate(Stream); FSEventStreamRelease(Stream); Stream = nullptr; }
+				const auto Old = Before->find(File);
+				if (Old == Before->end()) ContentOnly = false;
+				else if (Old->second != Hash && !Record(Paths, File)) return false;
 			}
-		}
-		~FImpl()
-		{
-			if (Stream) { FSEventStreamStop(Stream); FSEventStreamInvalidate(Stream); FSEventStreamRelease(Stream); }
-			dispatch_sync_f(Queue, nullptr, [](void*) {});
-			dispatch_release(Queue);
-		}
-		auto Drain(std::set<std::string>& Paths, bool& InContentOnly) -> bool
-		{
-			if (!Stream) return false;
-			FSEventStreamFlushSync(Stream);
-			std::lock_guard Lock(Mutex);
-			Paths.swap(Changed);
-			InContentOnly = std::exchange(ContentOnly, true);
-			return std::exchange(Complete, true);
+			return true;
 		}
 #else
 		auto Drain(std::set<std::string>&, bool&) -> bool { return false; }

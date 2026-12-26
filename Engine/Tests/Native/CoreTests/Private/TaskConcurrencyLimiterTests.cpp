@@ -11,7 +11,7 @@ namespace Durin
 	TEST(FTaskConcurrencyLimiterTests, OnlyGraphTasksContributeToSchedulerCounts)
 	{
 		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		Tasks::FPipe Pipe;
 		Tasks::FTaskConcurrencyLimiter Limiter(1);
 		Tasks::FTaskEvent Nested("Hold pipe head"), Ready("Pipe tail prerequisite");
@@ -160,6 +160,7 @@ namespace Durin
 
 	TEST(FTaskConcurrencyLimiterTests, HelpedCallbackCannotAddNestedToWaitingTask)
 	{
+		GTEST_FLAG_SET(death_test_style, "threadsafe");
 		EXPECT_DEATH({
 			FTaskSchedulerTestScope Guard;
 			InitializeTaskScheduler(1);

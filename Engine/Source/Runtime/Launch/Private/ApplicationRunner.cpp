@@ -1,4 +1,5 @@
 #include "ApplicationProcess.h"
+#include "Misc/FilePath.h"
 
 #include "CoreGlobals.h"
 #include "Diagnostics/ProcessCrashContext.h"
@@ -151,8 +152,8 @@ namespace Durin
         {
             if (Request.Host.bSourceGame)
             {
-                const auto Engine=std::filesystem::u8path(*Request.Host.EngineRoot);
-                const auto Project=std::filesystem::u8path(*Request.Host.ProjectFile);
+                const auto Engine=FilePathFromUtf8(*Request.Host.EngineRoot);
+                const auto Project=FilePathFromUtf8(*Request.Host.ProjectFile);
                 if (!Engine.is_absolute() || !Project.is_absolute() || !std::filesystem::is_regular_file(Engine/"Engine.dproject")
                     || !std::filesystem::is_regular_file(Project))
                 { std::fprintf(stderr,"Durin: invalid explicit source Game roots.\n"); return 2; }
@@ -161,7 +162,7 @@ namespace Durin
                 Context.Bindings["Root"]=std::filesystem::canonical(Engine).parent_path().generic_string()+"/";
                 if (Request.Host.CookRoot)
                 {
-                    const auto Cook=std::filesystem::u8path(*Request.Host.CookRoot);
+                    const auto Cook=FilePathFromUtf8(*Request.Host.CookRoot);
                     if (!Cook.is_absolute() || !std::filesystem::is_regular_file(Cook/"CookManifest.bin"))
                     { std::fprintf(stderr,"Durin: --cook-root requires an absolute committed Cook directory.\n"); return 2; }
                     Context.Bindings["Cook"]=std::filesystem::canonical(Cook).generic_string()+"/";
@@ -172,11 +173,11 @@ namespace Durin
             {
                 if (Request.Host.ProjectFile || Request.Host.bOpenProjectBrowser)
                 { std::fprintf(stderr,"Durin: source Game requires --source-game --engine-root and --project.\n"); return 2; }
-                const auto Executable=std::filesystem::u8path(FPlatformProcess::ExecutablePath());
-                const auto Manifest=Request.Host.RuntimeManifest ? std::filesystem::u8path(*Request.Host.RuntimeManifest)
+                const auto Executable=FilePathFromUtf8(FPlatformProcess::ExecutablePath());
+                const auto Manifest=Request.Host.RuntimeManifest ? FilePathFromUtf8(*Request.Host.RuntimeManifest)
                     : Executable.parent_path()/"../../Runtime.json";
                 auto Context=ReadRuntimePathContext(Manifest,Executable,true,
-                    Request.Host.UserDataRoot ? std::filesystem::u8path(*Request.Host.UserDataRoot) : std::filesystem::path{});
+                    Request.Host.UserDataRoot ? FilePathFromUtf8(*Request.Host.UserDataRoot) : std::filesystem::path{});
                 if (!Context) { std::fprintf(stderr,"Durin: %s\n",Context.error().c_str()); return 2; }
                 if (!PublishRuntimePathContext(std::move(*Context))) return 2;
             }

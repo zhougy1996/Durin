@@ -481,6 +481,8 @@ TEST(FMetalRHIHeadlessTests, DeviceAndSingleQueueInitializeInBothExecutionModes)
 			EXPECT_EQ(Capabilities->MaxColorAttachments, Durin::MaxSimultaneousRenderTargets);
 			EXPECT_TRUE(Capabilities->bSupportsIndirectDraw);
 			EXPECT_TRUE(Capabilities->bSupportsIndirectDispatch);
+			EXPECT_FALSE(Capabilities->bSupportsSynchronization2);
+			EXPECT_FALSE(Durin::GDynamicRHI->RHISupportsTransientAliasing());
 			const auto& Queues = Durin::GDynamicRHI->RHIGetQueueCapabilities();
 			ASSERT_EQ(Queues.Queues.size(), 1u);
 			EXPECT_EQ(Queues.Graphics, Queues.Compute);

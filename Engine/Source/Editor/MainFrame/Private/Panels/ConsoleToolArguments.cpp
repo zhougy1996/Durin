@@ -152,7 +152,7 @@ namespace Durin::MainFrame
 		if (!Tokens.empty() && Tokens.front() == "--args-file")
 		{
 			if (Tokens.size() != 2) return std::unexpected("Usage: <toolset>/<tool> --args-file <path>; do not mix field options.");
-			auto Bytes = FFileHelper::LoadFileToArray(std::filesystem::u8path(Tokens[1]), {.MaximumBytes = MaxConsoleToolTextBytes});
+			auto Bytes = FFileHelper::LoadFileToArray(FilePathFromUtf8(Tokens[1]), {.MaximumBytes = MaxConsoleToolTextBytes});
 			if (!Bytes) return std::unexpected(Bytes.error().GetMessage());
 			std::string_view Text(reinterpret_cast<const char*>(Bytes->data()), Bytes->size());
 			if (Text.starts_with("\xef\xbb\xbf")) Text.remove_prefix(3);

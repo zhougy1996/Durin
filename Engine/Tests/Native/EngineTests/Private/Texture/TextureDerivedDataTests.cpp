@@ -81,7 +81,7 @@ TEST(FTexture2DCacheTests, ReadsSelectedMipsWithOriginalIndicesAndAvoidsUnselect
 	ASSERT_TRUE(Record);
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = *Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	const std::array<uint32, 2> Mips{8, 2};
-	auto Selected = ReadTexture2DCachedMips({FCacheKeyProxy(Key), Mips}); ASSERT_TRUE(Selected && *Selected);
+	auto Selected = ReadTexture2DCachedMips({FCacheKeyProxy(Key), Mips, ECookTargetPlatform::Win64}); ASSERT_TRUE(Selected && *Selected);
 	EXPECT_EQ((**Selected).OriginalMipCount, 10u); EXPECT_EQ((**Selected).PixelFormat, Product.PixelFormat);
 	ASSERT_EQ((**Selected).Mips.size(), 2u);
 	for (size_t I = 0; I < 2; ++I)
@@ -118,7 +118,7 @@ TEST(FTexture2DCacheTests, ReadsSelectedMipsWithOriginalIndicesAndAvoidsUnselect
 		std::filesystem::remove(Directory.Root / "values/v1/Content" / Hash.substr(0, 2) / (Hash + ".bin"));
 	}
 	const std::array<uint32, 1> OneMip{2};
-	Selected = ReadTexture2DCachedMips({FCacheKeyProxy(Key), OneMip}); ASSERT_TRUE(Selected && *Selected);
+	Selected = ReadTexture2DCachedMips({FCacheKeyProxy(Key), OneMip, ECookTargetPlatform::Win64}); ASSERT_TRUE(Selected && *Selected);
 	EXPECT_FALSE(GetCacheBackend().Get({Key}));
 }
 
@@ -128,7 +128,7 @@ TEST(FTexture2DCacheTests, RejectsIncompleteOrIncompatibleSelectionsAndHandlesMi
 	FScopedSelectedTextureCache Directory;
 	const auto Key = FCacheKey::FromHash(FCacheBucket::FromString("Texture2D"), {234, 567});
 	const std::array<uint32, 1> Selected{0};
-	FTexture2DCacheRequest Request{FCacheKeyProxy(Key), Selected};
+	FTexture2DCacheRequest Request{FCacheKeyProxy(Key), Selected, ECookTargetPlatform::Win64};
 	auto Miss = ReadTexture2DCachedMips(Request); ASSERT_TRUE(Miss); EXPECT_FALSE(*Miss);
 	FTexturePlatformData Product; Product.PixelFormat = EPixelFormat::BC3_UNORM_SRGB;
 	Product.Mips.push_back({.Pixels = FSharedByteBuffer::Take(FByteBuffer(16, std::byte{1})), .Width = 1, .Height = 1, .RowPitch = 16});

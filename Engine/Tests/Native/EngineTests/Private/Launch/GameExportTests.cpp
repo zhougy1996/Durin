@@ -9,6 +9,9 @@
 #include "Modules/ModuleManager.h"
 #include "NativeTestSupport.h"
 #include <gtest/gtest.h>
+#if defined(__APPLE__)
+#include <mach-o/loader.h>
+#endif
 
 namespace Durin
 {
@@ -113,7 +116,8 @@ namespace Durin
                 Write(Cook/"ExportEvidence.json",TargetEvidence.ToString());
                 std::string RuntimeJson,Reason; ASSERT_TRUE(MakeRuntimeCookSnapshot(TargetEvidence.ToString(),RuntimeJson,Reason))<<Reason;
                 Write(Cook/"RuntimeCook.json",RuntimeJson);
-                FCookManifest CM; CM.TargetPlatform=ECookTargetPlatform::Win64; CM.TargetProfile=ECookTargetProfile::Game;
+                FCookManifest CM; CM.TargetPlatform=TargetEvidence.GetRootView().GetView("Platform").GetString()=="MacOS"
+                    ? ECookTargetPlatform::MacOS : ECookTargetPlatform::Win64; CM.TargetProfile=ECookTargetProfile::Game;
                 for (const auto& [Path,Kind]:{std::pair{"ExportEvidence.json",ECookManifestEntryKind::PluginSnapshot},std::pair{"RuntimeCook.json",ECookManifestEntryKind::PluginSnapshot},std::pair{"Shaders/ShaderLibrary.dslb",ECookManifestEntryKind::ShaderLibrary}})
                 {
                     const auto Data=FFileHelper::LoadFileToArray(Cook/Path); ASSERT_TRUE(Data);
@@ -132,6 +136,63 @@ namespace Durin
             { Events.clear(); return ExecuteGameExportRequest(Request.ToString(),Cancel,[&](std::string_view E){Events.emplace_back(E); if (Observe) Observe(E);}); }
         };
     }
+#if defined(__APPLE__)
+    TEST_F(FGameExportTests, MacStageRequiresRelocatableDeclaredDylibs)
+    {
+        Request.GetMutableRoot().SetChildValue("Platform","MacOS");
+        Write(Engine/"Source/Developer/GameExport/Contracts/macos-system-v1.json",
+            R"({"SystemPolicy":"macos-system-v1","SystemLibraryRoots":["/usr/lib/","/System/Library/"]})");
+        FPluginResolveRequest Resolve;
+        Resolve.EngineRoot=Engine; Resolve.ProjectFile=Project; Resolve.Platform="MacOS";
+        Resolve.ProjectFiles={Engine/"Engine.dproject",Project}; Resolve.RuntimeVariant="DurinGame";
+        const auto Selection=ResolvePlugins(Resolve);
+        ASSERT_TRUE(Selection) << Selection.error();
+        FJsonDocument Snapshot;
+        ASSERT_TRUE(Snapshot.LoadFromFile(Cook/"ExportEvidence.json"));
+        auto S=Snapshot.GetMutableRoot();
+        S.SetChildValue("Platform","MacOS"); S.SetChildValue("Architecture","arm64");
+        S.SetChildValue("Selection",Selection->ManifestJson);
+        Write(Cook/"ExportEvidence.json",Snapshot.ToString());
+
+        auto R=Receipt.GetMutableRoot();
+        R.GetRef("Identity").SetChildValue("Platform","MacOS");
+        R.GetRef("Identity").SetChildValue("Architecture","arm64");
+        auto Policy=R.AddObject("Prerequisites");
+        Policy.SetChildValue("SystemPolicy","macos-system-v1");
+        Policy.SetChildValue("Provenance","fixture-abi");
+        const auto Bind=[&](size_t Index, const char* Module, const char* Destination) {
+            R.GetRef("Products").GetRef(Index).SetChildValue("Destination",Destination);
+            NativeModule(Module).GetRef("RuntimeFiles").GetRef(size_t{0}).SetValue(Destination);
+        };
+        Bind(0,"Core","Binaries/MacOS/libDurinGame-Core.dylib");
+        Bind(1,"DurinLauncher","Binaries/MacOS/Example");
+        const auto Image=[](uint32 Kind, std::string_view Name) {
+            mach_header_64 Header{};
+            Header.magic=MH_MAGIC_64; Header.cputype=CPU_TYPE_ARM64; Header.filetype=Kind;
+            Header.ncmds=1; Header.sizeofcmds=128;
+            dylib_command Load{};
+            Load.cmd=LC_LOAD_DYLIB; Load.cmdsize=Header.sizeofcmds; Load.dylib.name.offset=sizeof(Load);
+            std::string Bytes(sizeof(Header)+Header.sizeofcmds,'\0');
+            std::memcpy(Bytes.data(),&Header,sizeof(Header));
+            std::memcpy(Bytes.data()+sizeof(Header),&Load,sizeof(Load));
+            Bytes.replace(sizeof(Header)+sizeof(Load),Name.size(),Name);
+            return Bytes;
+        };
+        Write(Runtime/"DurinGame-Core.dll",Image(MH_DYLIB,"/usr/lib/libSystem.B.dylib"));
+        Write(Runtime/"DurinGame.exe",Image(MH_EXECUTE,"@rpath/libDurinGame-Core.dylib"));
+        CommitReceipt();
+        ASSERT_EQ(Execute(),0) << Events.back();
+        EXPECT_TRUE(std::filesystem::exists(Output/"Binaries/MacOS/Example"));
+        EXPECT_FALSE(std::filesystem::exists(Output/"RunGame.bat"));
+        for (const auto* Import : {"@rpath/missing.dylib", "/build/libDurinGame-Core.dylib"})
+        {
+            Write(Runtime/"DurinGame.exe",Image(MH_EXECUTE,Import));
+            CommitReceipt();
+            EXPECT_NE(ExecuteFresh(),0);
+            EXPECT_NE(Events.back().find(Import[0]=='@'?"Missing declared dylib":"Non-relocatable Mach-O"),std::string::npos) << Events.back();
+        }
+    }
+#endif
     TEST_F(FGameExportTests, GeneratedTargetSelectorDisambiguatesPlatformAndPresetForStage)
     {
         FJsonDocument B; ASSERT_TRUE(B.LoadFromFile(Root/"backend.json")); auto Games=B.GetMutableRoot().AddArray("Games");

@@ -10,7 +10,7 @@ component = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(component)
 
 
-def fixture(tmp_path):
+def fixture(tmp_path, platform="Win64"):
     workspace = tmp_path / "workspace"
     engine = workspace / "Engine"
     project = workspace / "Example/Example.dproject"
@@ -20,20 +20,32 @@ def fixture(tmp_path):
                        (engine / "Source/Runtime/Native/Native.dmodule", '{}'),
                        (engine / "Source/Runtime/Native/Secret.cpp", 'source unavailable after packaging'),
                        (engine / "Source/Developer/GameExport/Contracts/win64-system-v1.json", '{}'),
+                       (engine / "Source/Developer/GameExport/Contracts/macos-system-v1.json", '{"SystemPolicy":"macos-system-v1"}'),
                        (engine / "Source/Developer/GameExport/Contracts/example.schema.json", '{}')]:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(data)
     files = tmp_path / "inputs"
     files.mkdir()
-    for name in ["DurinExportTool.exe", "DurinAssetTool.exe", "cmake.exe", "Native.dll"]:
+    names = (["DurinExportTool", "DurinAssetTool", "libNative.dylib"] if platform == "MacOS"
+             else ["DurinExportTool.exe", "DurinAssetTool.exe", "cmake.exe", "Native.dll"])
+    for name in names:
         (files / name).write_text(name)
     recipe = tmp_path / "recipe"
     recipe.write_text("\n".join(str(p) for p in files.iterdir()))
     runtime = tmp_path / "runtime"
     backend = tmp_path / "backend.json"
     backend.write_text(json.dumps(dict(SchemaVersion=1, Kind="source-stage", Games=[dict(Project="Example", Configuration="Release", ArtifactsRoot=str(tmp_path / "artifacts"), DependenciesRoot=str(engine / "External"))])))
-    component.publish(recipe, runtime, engine, "a" * 64, "test", backend)
+    component.publish(recipe, runtime, engine, "a" * 64, "test", backend, platform)
     return engine, project, runtime, recipe
+
+
+def test_mac_component_publishes_native_tool_names_and_policy(tmp_path):
+    _, _, runtime, _ = fixture(tmp_path, "MacOS")
+    metadata = json.loads((runtime / "ExportComponent.json").read_text())
+    assert (metadata["Platform"], metadata["Architecture"]) == ("MacOS", "arm64")
+    assert metadata["Worker"] == "DurinExportTool"
+    assert metadata["AssetTool"] == "DurinAssetTool"
+    assert json.loads((runtime / "ExportPolicy.json").read_text())["SystemPolicy"] == "macos-system-v1"
 
 
 def test_component_inventory_binds_worker_tools_and_metadata(tmp_path):
@@ -75,7 +87,7 @@ def test_recipe_rejects_conflicting_loader_file_names(tmp_path):
     another.write_text("different")
     recipe.write_text(recipe.read_text() + "\n" + str(another))
     with pytest.raises(ValueError, match="Conflicting"):
-        component.publish(recipe, runtime, engine, "a" * 64, "test", tmp_path / "backend.json")
+        component.publish(recipe, runtime, engine, "a" * 64, "test", tmp_path / "backend.json", "Win64")
 
 
 def test_generated_products_follow_resolved_preset_paths_and_platforms(tmp_path):

@@ -1,4 +1,5 @@
 #include "GameExport.h"
+#include "Misc/FilePath.h"
 #include "ExportPipeline.h"
 #include "ExportComponent.h"
 #include "HAL/PlatformProcess.h"
@@ -15,10 +16,10 @@ namespace Durin
         void Need(bool OK, std::string Message) { if(!OK) throw std::runtime_error(std::move(Message)); }
         auto Text(FJsonNodeView N, std::string_view K) -> std::string { auto V=N.GetView(K); Need(V.IsString() && !V.GetString().empty(),"Missing field: "+std::string(K)); return V.GetString(); }
         auto Read(const Path& P) -> FJsonDocument { FJsonDocument D; Need(D.LoadFromFile(P).has_value(),"Missing/invalid metadata: "+P.generic_string()); return D; }
-        auto Absolute(std::string_view S) -> Path { auto P=std::filesystem::u8path(S); Need(P.is_absolute(),"Expected absolute path: "+std::string(S)); return std::filesystem::weakly_canonical(P); }
+        auto Absolute(std::string_view S) -> Path { auto P=FilePathFromUtf8(S); Need(P.is_absolute(),"Expected absolute path: "+std::string(S)); return std::filesystem::weakly_canonical(P); }
         void Save(const Path& P, std::string_view S) { auto B=std::as_bytes(std::span(S.data(),S.size())); const auto R=FFileHelper::SaveArrayToFileAtomically(B,P); Need(R.has_value(),"Cannot write: "+P.generic_string()); }
         auto Hash(std::string_view S) -> std::string { return BytesSha256(std::as_bytes(std::span(S.data(),S.size()))); }
-        auto Resolve(const Path& Metadata,std::string_view S) -> Path { const auto P=std::filesystem::u8path(S); return P.is_absolute()?Absolute(S):ResolveDeploymentPath(Metadata.parent_path(),S); }
+        auto Resolve(const Path& Metadata,std::string_view S) -> Path { const auto P=FilePathFromUtf8(S); return P.is_absolute()?Absolute(S):ResolveDeploymentPath(Metadata.parent_path(),S); }
     }
     auto RunGameExportWorker(const Path& Worker,std::string_view Request,const std::function<bool()>& Cancel,
         const std::function<void(std::string_view)>& OnEvent) -> int
@@ -86,7 +87,7 @@ namespace Durin
             const auto Preset = V.GetView("Preset").GetString();
             const bool InferConfiguration = !Export && !Preset.empty() && !V.GetView("Configuration").IsValid();
             auto Configuration = InferConfiguration ? std::string{} : Text(V,"Configuration");
-            Need(Text(V,"Platform")=="Win64" && (InferConfiguration || Configuration=="Debug" || Configuration=="Release"),"Unsupported export target");
+            Need((Text(V,"Platform")=="Win64" || Text(V,"Platform")==DURIN_BUILD_PLATFORM_STRING) && (InferConfiguration || Configuration=="Debug" || Configuration=="Release"),"Unsupported export target");
             std::vector<std::string> AllowedPresets;
             const auto Allowed = V.GetView("AllowedPresets");
             if (Allowed.IsValid())
@@ -126,7 +127,7 @@ namespace Durin
             Target.Receipt=Receipt; Target.Artifacts=Resolve(Metadata,Text(Game,"ArtifactsRoot")); Target.Dependencies=Resolve(Metadata,Text(Game,"DependenciesRoot"));
             Target.ProjectName=ProjectName; Target.Configuration=Configuration; Target.Platform=Text(V,"Platform");
             Target.BackendJson=Backend.ToString(); Target.ProjectDescriptorJson=Descriptor.ToString(EJsonFormat::Compact);
-            Target.Policy=B.GetView("PolicyFile").IsString()?Resolve(Metadata,Text(B,"PolicyFile")):Engine/"Source/Developer/GameExport/Contracts/win64-system-v1.json";
+            Target.Policy=B.GetView("PolicyFile").IsString()?Resolve(Metadata,Text(B,"PolicyFile")):Engine/"Source/Developer/GameExport/Contracts"/(Target.Platform=="MacOS"?"macos-system-v1.json":"win64-system-v1.json");
             if(B.GetView("ProjectProductsRoot").IsString()) Target.ProjectProducts=ResolveDeploymentPath(Metadata.parent_path(),Text(B,"ProjectProductsRoot"));
             Fingerprint=Hash(ProjectName+":"+Configuration+":"+Text(V,"Build")+":"+Text(V,"Cook")+":"+FileSha256(Metadata));
             Category="capability"; const auto BackendKind=Text(V,"Backend"); Need(BackendKind=="source" || BackendKind=="prebuilt","Unsupported backend");
@@ -167,7 +168,7 @@ namespace Durin
             }
             Category="identity"; Need(std::filesystem::is_regular_file(Receipt),"Missing completed Game receipt; build compatible products");
             if(Text(V,"Cook")=="auto") {
-                Run("cook",Resolve(Metadata,Text(B,"AssetTool")),{"cook","--project="+Project.generic_string(),"--output="+Cook.generic_string(),"--target=win64","--profile=game","--target-receipt="+Receipt.generic_string(),"--json"},Engine.parent_path());
+                Run("cook",Resolve(Metadata,Text(B,"AssetTool")),{"cook","--project="+Project.generic_string(),"--output="+Cook.generic_string(),Target.Platform=="MacOS"?"--target=macos":"--target=win64","--profile=game","--target-receipt="+Receipt.generic_string(),"--json"},Engine.parent_path());
             }
             Check(); Category="stage";
             StageGame(Target,Cancel,[&](std::string_view Phase,std::string_view Message,uint64 Completed,uint64 Total) {

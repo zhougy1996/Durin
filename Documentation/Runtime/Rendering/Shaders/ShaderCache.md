@@ -4,7 +4,7 @@ Summary: Define authored ShaderBuild caching and compiler-free cooked Shader del
 
 Modules: Engine, RenderCore, ShaderBuild, DerivedDataCache, RHI
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-26
 
 ShaderBuild owns Slang dependency resolution, compilation, request coalescing,
 dependency manifests, DDC orchestration, and cooked-library production.
@@ -366,6 +366,12 @@ opaque library per stage in the Shader DDC bucket; logical reflection, entry
 and compact binding metadata remain with the final Shader artifact. Force
 bypasses both source and library reuse. Strict binary requests never substitute
 source output when native production fails.
+
+The Metal translator preserves floating-point addition and subtraction order
+for split world coordinates and selects `metal::precise::fmod` for SPIR-V
+`OpFRem`. These rules apply to generated MSL in Editor and Game. Changes to
+them require a Metal translation revision bump and a fresh cook. Other fast
+math optimizations remain enabled.
 
 The native producer explicitly selects Xcode's `Metal` toolchain, bounds active
 processes and producers to two, captures at most 16 KiB of diagnostics, and

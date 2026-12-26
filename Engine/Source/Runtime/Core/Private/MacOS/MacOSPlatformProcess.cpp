@@ -4,6 +4,10 @@
 #include <climits>
 #include <mach-o/dyld.h>
 #include <spawn.h>
+#include <poll.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <signal.h>
 #include <sys/event.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -26,7 +30,13 @@ namespace Durin
 			~FSpawnFileActions() { if (bInitialized) posix_spawn_file_actions_destroy(&Value); }
 		};
 
-		auto Spawn(std::string_view Executable, const FProcessLaunchOptions& Options)
+		struct FProcessChannel
+		{
+			int Ends[2]{-1,-1};
+			~FProcessChannel() { for (int FD : Ends) if (FD >= 0) close(FD); }
+		};
+
+		auto Spawn(std::string_view Executable, const FProcessLaunchOptions& Options, int Channel = -1)
 			-> std::expected<pid_t, FPlatformProcessError>
 		{
 			if (const auto Valid = Detail::ValidateProcessLaunch(Executable, Options); !Valid)
@@ -68,11 +78,14 @@ namespace Durin
 			}
 
 			FSpawnFileActions Actions;
-			if (!Options.WorkingDirectory.empty())
+			if (Channel >= 0 || !Options.WorkingDirectory.empty())
 			{
 				const int Initialized = posix_spawn_file_actions_init(&Actions.Value);
 				if (Initialized != 0) return std::unexpected(Failure(Initialized));
 				Actions.bInitialized = true;
+			}
+			if (!Options.WorkingDirectory.empty())
+			{
 				// Child-only chdir; the parent directory never changes, even on failure.
 				int DirectoryResult;
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
@@ -89,9 +102,24 @@ namespace Durin
 				}
 				if (DirectoryResult != 0) return std::unexpected(Failure(DirectoryResult));
 			}
+			posix_spawnattr_t Attributes{};
+			if (Channel >= 0)
+			{
+				for (int FD : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO})
+					if (int Error = posix_spawn_file_actions_adddup2(&Actions.Value, Channel, FD))
+						return std::unexpected(Failure(Error));
+				if (int Error = posix_spawnattr_init(&Attributes)) return std::unexpected(Failure(Error));
+				// A zero pgroup starts a new group with the child as leader.
+				if (int Error = posix_spawnattr_setflags(&Attributes, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+				{
+					posix_spawnattr_destroy(&Attributes);
+					return std::unexpected(Failure(Error));
+				}
+			}
 			pid_t ChildProcess = 0;
 			const int SpawnResult = posix_spawn(&ChildProcess, ExecutableStorage.c_str(),
-				Actions.bInitialized ? &Actions.Value : nullptr, nullptr, ArgumentPointers.data(), Environment);
+				Actions.bInitialized ? &Actions.Value : nullptr, Channel >= 0 ? &Attributes : nullptr, ArgumentPointers.data(), Environment);
+			if (Channel >= 0) posix_spawnattr_destroy(&Attributes);
 			if (SpawnResult != 0) return std::unexpected(Failure(SpawnResult));
 			return ChildProcess;
 		}
@@ -230,11 +258,94 @@ namespace Durin
 		return std::unexpected(FPlatformProcessError{EPlatformProcessError::OpenPath, std::format(
 			"Could not open \"{}\": /usr/bin/open exited with code {}.", Path, ReturnCode), std::string(Path), std::nullopt, ReturnCode});
 	}
-    auto FMacOSPlatformProcess::ExecuteControlledProcess(std::string_view Executable,
-        const FProcessLaunchOptions&, const FProcessExecutionControl&) -> std::expected<int32, FPlatformProcessError>
-    {
-        return std::unexpected(FPlatformProcessError{EPlatformProcessError::Launch,
-            "Controlled export execution is currently available on Win64 only.", std::string(Executable)});
-    }
 
+	auto FMacOSPlatformProcess::ExecuteControlledProcess(std::string_view Executable,
+		const FProcessLaunchOptions& Options, const FProcessExecutionControl& Control)
+		-> std::expected<int32, FPlatformProcessError>
+	{
+		FProcessChannel Channel;
+		const int On = 1;
+		if (socketpair(AF_UNIX, SOCK_STREAM, 0, Channel.Ends) ||
+			fcntl(Channel.Ends[0], F_SETFL, O_NONBLOCK) < 0 ||
+			setsockopt(Channel.Ends[0], SOL_SOCKET, SO_NOSIGPIPE, &On, sizeof(On)))
+			return std::unexpected(FPlatformProcessError{EPlatformProcessError::Launch, FormatErrno(errno)});
+		const auto Spawned = Spawn(Executable, Options, Channel.Ends[1]);
+		if (!Spawned) return std::unexpected(Spawned.error());
+		close(std::exchange(Channel.Ends[1], -1));
+		const int FD = Channel.Ends[0];
+		const pid_t Child = *Spawned;
+		struct FOwnedGroup
+		{
+			pid_t Pid;
+			~FOwnedGroup()
+			{
+				if (Pid <= 0) return;
+				kill(-Pid, SIGKILL);
+				while (waitpid(Pid, nullptr, 0) < 0 && errno == EINTR) {}
+			}
+		} Group{Child};
+		using Clock = std::chrono::steady_clock;
+		auto Deadline = Clock::time_point::max();
+		std::string_view Pending = Control.StandardInput;
+		bool Cancelled = false, InputClosed = false, OutputClosed = false;
+		for (;;)
+		{
+			if (!Cancelled && Control.IsCancelled && Control.IsCancelled())
+			{
+				Cancelled = true;
+				if (Control.CancellationInput.empty() || InputClosed) return 130;
+				Deadline = Clock::now() + std::chrono::seconds(30);
+			}
+			if (Clock::now() >= Deadline) return 130;
+			if (Pending.empty() && !InputClosed)
+			{
+				if (Cancelled && !Control.CancellationInput.empty())
+				{
+					Pending = Control.CancellationInput;
+					InputClosed = true;
+				}
+				else if (Control.CancellationInput.empty()) { shutdown(FD, SHUT_WR); InputClosed = true; }
+			}
+			pollfd Poll{FD, static_cast<short>(POLLIN | (Pending.empty() ? 0 : POLLOUT)), 0};
+			if (poll(&Poll, 1, 20) < 0)
+			{
+				if (errno == EINTR) continue;
+				return std::unexpected(FPlatformProcessError{EPlatformProcessError::Wait, FormatErrno(errno)});
+			}
+			if (Poll.revents & POLLOUT)
+			{
+				const auto N = send(FD, Pending.data(), std::min<size_t>(Pending.size(), 4096), 0);
+				if (N > 0) Pending.remove_prefix(N);
+				else if (N < 0 && errno != EAGAIN && errno != EINTR) { Pending = {}; InputClosed = true; }
+			}
+			if (Poll.revents & (POLLIN | POLLHUP | POLLERR))
+			{
+				char Buffer[16384];
+				const auto N = recv(FD, Buffer, sizeof(Buffer), MSG_DONTWAIT);
+				if (N > 0)
+				{
+					if (Control.OnOutput) Control.OnOutput({Buffer, static_cast<size_t>(N)});
+				}
+				else if (N == 0 || (errno != EAGAIN && errno != EINTR)) OutputClosed = true;
+			}
+			int Status = 0;
+			const auto Result = waitpid(Child, &Status, WNOHANG);
+			if (Result < 0 && errno != EINTR)
+				return std::unexpected(FPlatformProcessError{EPlatformProcessError::Wait, FormatErrno(errno)});
+			if (Result == Child)
+			{
+				Group.Pid = -1;
+				kill(-Child, SIGKILL);
+				while (!OutputClosed)
+				{
+					char Buffer[16384];
+					const auto N = recv(FD, Buffer, sizeof(Buffer), MSG_DONTWAIT);
+					if (N <= 0) break;
+					if (Control.OnOutput) Control.OnOutput({Buffer, static_cast<size_t>(N)});
+				}
+				return Cancelled ? 130 : WIFEXITED(Status) ? WEXITSTATUS(Status) : 128 + WTERMSIG(Status);
+			}
+			if (OutputClosed) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+	}
 }

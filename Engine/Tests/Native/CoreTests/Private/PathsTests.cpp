@@ -1,4 +1,5 @@
 #include "CoreGlobals.h"
+#include "Misc/FilePath.h"
 #include "HAL/PlatformLTS.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
@@ -86,6 +87,13 @@ namespace
 
 		std::filesystem::path Root;
 	};
+}
+
+TEST(FPathsTests, Utf8PathPreservesNonAsciiAndViewBounds)
+{
+	constexpr std::string_view Text = "目录/模型 🚀.bin.extra";
+	EXPECT_EQ(Durin::FilePathFromUtf8(Text.substr(0, Text.size() - 6)).generic_u8string(), u8"目录/模型 🚀.bin");
+	EXPECT_TRUE(Durin::FilePathFromUtf8({}).empty());
 }
 
 TEST(FPathsTests, ResolvesDerivedDataProjectFallbackAndTestOverrideRoots)

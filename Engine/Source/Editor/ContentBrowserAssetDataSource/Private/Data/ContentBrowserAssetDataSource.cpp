@@ -606,6 +606,11 @@ namespace Durin
 			if (ContentBrowser::Transfer::Same(Target, Item.PhysicalPath)) return true;
 			if (!ContentBrowser::Transfer::SafePath(Target, true, Error)) return false;
 			std::error_code Ec;
+			// A case-only rename can resolve to the original file on a case-insensitive volume.
+			if (Item.Kind == EContentBrowserItemKind::Asset && StringUtils::FoldAscii(Item.Name) == StringUtils::FoldAscii(Name)
+				&& std::filesystem::equivalent(Target, Item.PhysicalPath, Ec)
+				&& std::filesystem::hard_link_count(Target, Ec) == 1) return true;
+			Ec.clear();
 			if ((std::filesystem::exists(Target, Ec) && !(MergeDirectory && Item.Kind == EContentBrowserItemKind::Folder && std::filesystem::is_directory(Target, Ec))) || Ec) { if (Error) *Error = "The rename destination is already occupied or unavailable."; return false; }
 			return true;
 		}

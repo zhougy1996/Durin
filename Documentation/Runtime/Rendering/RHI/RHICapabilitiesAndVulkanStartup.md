@@ -16,8 +16,8 @@ initialization. Successful initialization publishes one immutable
 Reads require no RHI-thread round trip. The active public fields are:
 
 - `FeatureLevel`, which is `ES3_1` for the current portable graphics baseline;
-- `SupportedTextureDimensions`, currently 2D, non-array 3D, and cube;
-- positive 2D/3D/cube dimension and array-layer limits;
+- backend-specific `SupportedTextureDimensions` and dimension and layer limits
+  for the published profile;
 - conservative color and depth sample-count masks; and
 - positive `MinStorageBufferOffsetAlignment` and `MaxStorageBufferRange`
   limits for exact dynamic storage-range admission; and
@@ -47,23 +47,32 @@ mutually exclusive usages, and checked subresource arithmetic.
 
 Structural validity is not device support. `RHIIsTextureSupported` requires a
 valid complete description and answers device support without allocation.
+Select optional paths before graph construction. A valid unsupported request
+returns false from the query. Ordinary `RHICreateTexture` requires success on
+both Vulkan and Metal. An unsupported creation request or failed native
+allocation is terminal. Invalid descriptions are programming errors. Optional
+[alias admission](RHIResourceViewsAndTransfers.md#experimental-transient-aliasing)
+has its own rejection rules.
+
+Metal publishes conservative 2D and cube limits. Its exact query also admits
+specific array and volume descriptions. Check the complete usage combination
+even for a published dimension. A sampled color target does not by itself
+establish linear filtering, blending or storage support.
+
 Vulkan maps the exact format, image type, optimal tiling, usage, flags, extent,
 mips, layers, and samples into `vkGetPhysicalDeviceImageFormatProperties`.
 Creation uses the same `vk::ImageCreateInfo`. The public support-query and
 creation boundaries each validate and normalize their input once, then share
-an internal support query over the normalized description. A valid unsupported description
-returns false and `RHICreateTexture` logs one owned diagnostic and returns null
-before image allocation. Invalid programmer descriptions assert at the public
-boundary.
+an internal support query over the normalized description.
 
-The current native mapping implements 2D as `e2D/e2D`, non-array 3D as
+Vulkan supports 2D arrays subject to the same exact query and rejects cube
+arrays. Its native mapping implements 2D as `e2D/e2D`, non-array 3D as
 `e3D/e3D`, and cube as an `e2D` cube-compatible image with an `eCube` default
 view. A 3D texture has one array layer and one sample; Z slices are texels within
 a mip rather than subresources. Sampled, storage, source-copy, and
 destination-copy usages are admitted through the exact support query. 3D
-render/depth attachments, resolves, multisampling, cube compatibility, and
-array semantics are rejected structurally. 2D arrays and cube arrays remain
-unsupported.
+render/depth attachments, resolves, CPU readback, multisampling, cube
+compatibility and array semantics are rejected structurally.
 
 ## Instance Negotiation
 
@@ -198,10 +207,10 @@ Shared Metal buffers support initial data, staged writes/uploads, and
 buffer-to-buffer copies on that queue; source and staging storage remain owned
 through GPU completion. Immutable Metal samplers can be created for normalized
 coordinates, with supported filtering, addressing, comparison, border,
-anisotropy, and LOD state. Unsupported sampler descriptors return null.
+anisotropy, and LOD state. Unsupported sampler creation is terminal.
 Validated uniform, structured, and byte-address buffer views retain their
 parent allocation; formatted buffer views are unsupported. Single-sample 2D
-textures in R8_UNORM, RG8_UNORM, R16_FLOAT, RGBA8_UNORM,
+textures in R8_UNORM, RG8_UNORM, R16_FLOAT, R32_FLOAT, RGBA8_UNORM,
 BGRA8_UNORM, SRGBA8_UNORM, SBGRA8_UNORM, R11G11B10_FLOAT, RGBA16_FLOAT,
 RGBA32_FLOAT, and RG32_UINT support transfer and CPU readback flags,
 recorded buffer/texture and texture/texture copies with padded row layouts,
@@ -312,9 +321,9 @@ cache or public owner publishes them.
 - Descriptor-set layouts use explicit insertion only after native creation.
   Complete earlier set layouts may remain reusable if a later set fails.
 - Pipeline descriptor-layout maps contain only owned non-null complete values.
-- Graphics and compute pipeline layout/pipeline handles publish together;
-  dependency or native failure returns null through the owning public PSO
-  factory.
+- Graphics and compute pipeline layout/pipeline handles publish together.
+  An ordinary compilation failure yields a failed result for accepted work.
+  Device loss and allocation failures remain terminal.
 
 Debug names annotate diagnostics and command regions. They are never structural
 cache identity. A failed candidate leaves cache lookup and size unchanged.

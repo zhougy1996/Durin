@@ -216,7 +216,7 @@ publishes its DLL and license this way. Native module products retain their
 existing owning project/plugin; imported/link-interface targets retain graph
 identity without inventing a DLL product.
 
-For Win64 MSVC Debug/Release Game builds, `<Project>GameReceipt` builds the
+For Win64 MSVC and macOS arm64 Debug/Release Game builds, `<Project>GameReceipt` builds the
 ordinary and available plugin closure, then publishes
 `Build/<preset>/TargetReceipts/<Project>/<Configuration>/TargetReceipt.json`.
 It participates in `all`; an individual library build does not publish a complete

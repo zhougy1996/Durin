@@ -1,4 +1,5 @@
 #include "Misc/RuntimePaths.h"
+#include "Misc/FilePath.h"
 #include "Misc/Paths.h"
 #include "Misc/Build.h"
 #include "Misc/FileHelper.h"
@@ -34,7 +35,7 @@ namespace Durin
             || Relative.find_first_of("\\:<>\"|?*")!=std::string_view::npos
             || std::ranges::any_of(Relative,[](unsigned char C){return C<32;}))
             throw std::runtime_error("Invalid deployment path: "+std::string(Relative));
-        const auto Path=std::filesystem::path(std::u8string(Relative.begin(), Relative.end()));
+        const auto Path=FilePathFromUtf8(Relative);
         if (Path.is_absolute() || Path.has_root_name() || Relative.find("//")!=std::string_view::npos)
             throw std::runtime_error("Invalid deployment path");
         for (const auto& Part:Path)
@@ -86,6 +87,10 @@ namespace Durin
             if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DONT_VERIFY,nullptr,&Folder)))
                 throw std::runtime_error("Cannot resolve LocalAppData; no writable fallback is permitted");
             Base=Folder; CoTaskMemFree(Folder);
+#elif defined(__APPLE__)
+            const auto* Home=std::getenv("HOME");
+            if (!Home || !*Home) throw std::runtime_error("Missing macOS home directory");
+            Base=std::filesystem::path(Home)/"Library/Application Support";
 #else
             throw std::runtime_error("LocalAppData deployment policy is available on Win64 only");
 #endif
@@ -123,17 +128,18 @@ namespace Durin
                 return V.GetString();
             };
             const auto Identity=Root.GetView("Identity");
-            if (Text(Identity,"RuntimeVariant")!="DurinGame" || Text(Identity,"Platform")!="Win64"
-                || Text(Identity,"Architecture")!="x64"
+            const bool Mac=Text(Identity,"Platform")=="MacOS";
+            if (Text(Identity,"RuntimeVariant")!="DurinGame" || (!Mac && Text(Identity,"Platform")!="Win64")
+                || Text(Identity,"Architecture")!=(Mac?"arm64":"x64")
                 || (Text(Identity,"Configuration")!="Debug" && Text(Identity,"Configuration")!="Release"))
                 throw std::runtime_error("Unsupported runtime target");
             if (bValidateHost && (Text(Identity,"RuntimeVariant")!="DurinGame" || Text(Identity,"Platform")!=DURIN_BUILD_PLATFORM_STRING
-                || Text(Identity,"Configuration")!=DURIN_BUILD_TYPE_STRING || Text(Identity,"Architecture")!="x64"))
+                || Text(Identity,"Configuration")!=DURIN_BUILD_TYPE_STRING))
                 throw std::runtime_error("Incompatible runtime target identity");
             const auto Base=std::filesystem::canonical(Manifest).parent_path();
             FRuntimePathContext Result; Result.bStaged=true; Result.Manifest=std::filesystem::canonical(Manifest);
             Result.ManifestJson=Document.ToString(); Result.Bindings["Root"]=Base.generic_string()+"/";
-            if (Text(Root.GetView("UserData"),"Policy")!="LocalAppData" || Text(Root.GetView("UserData"),"Namespace")!="Durin")
+            if (Text(Root.GetView("UserData"),"Policy")!=(Mac?"ApplicationSupport":"LocalAppData") || Text(Root.GetView("UserData"),"Namespace")!="Durin")
                 throw std::runtime_error("Unsupported writable-data policy; recook/restage with a compatible worker");
             const auto User=ResolveRuntimeUserDataRoot(Text(Root,"ApplicationId"),LocalAppDataOverride);
             const auto Relation=User.lexically_relative(Base);

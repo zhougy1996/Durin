@@ -1,5 +1,6 @@
 #include "Async/AsyncFileHandle.h"
 #include "Async/AsyncFileTestSupport.h"
+#include "Logging/Logger.h"
 #include "Threading/QueuedThreadPool.h"
 #include "Misc/AssertionMacros.h"
 
@@ -13,6 +14,13 @@ namespace Durin
 			FQueuedThreadPool Pool;
 			bool bStarted = false;
 			bool bStopped = false;
+
+			FFilePool()
+			{
+				// Workers log on exit. Construct the logger before registering the pool for static destruction.
+				FLogger::Get();
+			}
+
 			~FFilePool() { Pool.WaitForIdle(); Pool.Destroy(true); }
 		};
 

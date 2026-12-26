@@ -9,6 +9,7 @@
 #import <QuartzCore/CATransaction.h>
 
 #include "DynamicRHI.h"
+#include "RHICapabilities.h"
 #include "MacOS/MacOSPresentationTarget.h"
 #include "MetalBuffer.h"
 #include "MetalResourceState.h"
@@ -404,6 +405,55 @@ TEST(FMetalRHIBufferTests, BufferViewsValidateRangesAndRetainParent)
 			View = nullptr;
 		});
 	}
+}
+
+TEST(FMetalRHIViewTests, RejectsUnsupportedShaderViews)
+{
+	using namespace Durin;
+	GTEST_FLAG_SET(death_test_style, "threadsafe");
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		auto& Commands = FRHICommandListImmediate::Get();
+		auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create(
+			"Formatted", 64, 4, EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::UnorderedAccess));
+		const auto Read = FRHIViewDesc::CreateBufferSRV().SetType(FRHIViewDesc::EBufferType::Typed)
+			.SetFormat(EPixelFormat::R32_UINT);
+		const auto Write = FRHIViewDesc::CreateBufferUAV().SetType(FRHIViewDesc::EBufferType::Typed)
+			.SetFormat(EPixelFormat::R32_UINT);
+		ASSERT_TRUE(Read.GetViewInfo(Buffer.GetReference()));
+		ASSERT_TRUE(Write.GetViewInfo(Buffer.GetReference()));
+		EXPECT_DEATH((void)Commands.CreateShaderResourceView(Buffer.GetReference(), Read),
+			"Metal shader view: formatted buffers are unsupported");
+		EXPECT_DEATH((void)Commands.CreateUnorderedAccessView(Buffer.GetReference(), Write),
+			"Metal shader view: formatted buffers are unsupported");
+
+		const auto Unsupported = [](const FRHITextureCreateDesc& Desc) {
+			ASSERT_TRUE(ValidateTextureCreateDesc(Desc));
+			EXPECT_FALSE(GDynamicRHI->RHIIsTextureSupported(Desc));
+		};
+		Unsupported(FRHITextureCreateDesc::CreateCubeArray("Sampled cubes")
+			.SetExtent(8, 8).SetArraySize(12).SetFormat(EPixelFormat::RGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::ShaderResource));
+		Unsupported(FRHITextureCreateDesc::Create3D("Storage volume")
+			.SetExtent(8, 8).SetDepth(4).SetFormat(EPixelFormat::RGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::Storage));
+		Unsupported(FRHITextureCreateDesc::Create2DArray("Storage layers")
+			.SetExtent(8).SetArraySize(4).SetFormat(EPixelFormat::RGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::Storage));
+		for (const auto Format : {EPixelFormat::D24S8, EPixelFormat::D32S8})
+		{
+			SCOPED_TRACE(static_cast<uint32>(Format));
+			Unsupported(FRHITextureCreateDesc::Create2D("Stencil", 8, 8, Format)
+				.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
+		}
+		for (const auto Samples : {2u, 4u})
+		{
+			SCOPED_TRACE(Samples);
+			Unsupported(FRHITextureCreateDesc::Create2D("MSAA", 8, 8, EPixelFormat::RGBA8_UNORM)
+				.SetNumSamples(Samples).SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::RenderTargetable));
+		}
+	});
 }
 
 TEST(FMetalRHIComputeTests, RecordedDispatchWritesStructuredBufferInBothExecutionModes)
@@ -947,7 +997,14 @@ TEST(FMetalRHITextureTests, CppViewAndSourceSurvivePoolDrainWithDelayedNativeWor
 			Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				auto& Commands = Durin::FRHICommandListImmediate::Get();
-				Durin::FShaderResourceViewRHIRef View;
+				using FMetalSRV = Durin::TMetalShaderView<Durin::FRHIShaderResourceView>;
+				auto Desc = Durin::FRHITextureCreateDesc::Create2D(
+					"Metal retained source", 4, 4, Durin::EPixelFormat::RGBA8_UNORM);
+				Desc.SetNumMips(2).SetFlags(Durin::ETextureCreateFlags::ShaderResource
+					| Durin::ETextureCreateFlags::CPUReadback);
+				const auto FirstMip = Durin::FRHIViewDesc::CreateTextureSRV().SetMipLevel(0);
+				std::optional<Durin::FRHITextureViewCache> Cache(std::in_place);
+				Durin::TRefCountPtr<Durin::FRHIView> View;
 				NS::SharedPtr<MTL::CommandQueue> Queue;
 				NS::SharedPtr<MTL::CommandBuffer> Command;
 				NS::SharedPtr<MTL::SharedEvent> Event;
@@ -957,22 +1014,24 @@ TEST(FMetalRHITextureTests, CppViewAndSourceSurvivePoolDrainWithDelayedNativeWor
 					Pattern[Index] = static_cast<uint8_t>(Index * 7 + 3);
 				@autoreleasepool
 				{
-					auto Desc = Durin::FRHITextureCreateDesc::Create2D(
-						"Metal retained source", 4, 4, Durin::EPixelFormat::RGBA8_UNORM);
-					Desc.SetFlags(Durin::ETextureCreateFlags::ShaderResource
-						| Durin::ETextureCreateFlags::CPUReadback);
-					auto Result = Durin::GDynamicRHI->RHICreateTexture(Commands, Desc);
-					ASSERT_TRUE(Result);
-					auto Texture = std::move(Result);
-					View = Commands.CreateShaderResourceView(Texture.GetReference(), Durin::FRHIViewDesc::CreateTextureSRV());
+					auto Texture = Durin::GDynamicRHI->RHICreateTexture(Commands, Desc);
+					ASSERT_TRUE(Texture);
+					View = Cache->GetOrCreateShaderView(Commands, Texture.GetReference(), FirstMip);
 					ASSERT_TRUE(View);
+					EXPECT_EQ(View.GetReference(), Cache->GetOrCreateShaderView(Commands, Texture.GetReference(),
+						Durin::FRHIViewDesc::CreateTextureSRV().SetMipRange(0, 1)).GetReference());
+					auto Other = Cache->GetOrCreateShaderView(Commands, Texture.GetReference(),
+						Durin::FRHIViewDesc::CreateTextureSRV().SetMipLevel(1));
+					ASSERT_TRUE(Other);
+					EXPECT_EQ(static_cast<FMetalSRV*>(Other.GetReference())->GetHandle()->width(), 2u);
 					SourceNative = (__bridge id<MTLTexture>)static_cast<void*>(
 						static_cast<Durin::FMetalTexture*>(Texture.GetReference())->GetHandle());
-					auto* NativeView = static_cast<Durin::TMetalShaderView<Durin::FRHIShaderResourceView>*>(View.GetReference())->GetHandle();
+					auto* NativeView = static_cast<FMetalSRV*>(View.GetReference())->GetHandle();
+					EXPECT_EQ(NativeView->width(), 4u);
 					ViewNative = (__bridge id<MTLTexture>)static_cast<void*>(NativeView);
 					Commands.UpdateTexture2D(Texture.GetReference(),
 						0, 0, {0, 0, 0, 0, 4, 4}, 16, std::as_bytes(std::span{Pattern}));
-					Commands.Transition({Texture.GetReference(), {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
+					Commands.TransitionInternal({Texture.GetReference(), {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 						Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead});
 					// Finish the public upload before using a separate native qualification queue.
 					Commands.BlockUntilGPUIdle();
@@ -1005,6 +1064,13 @@ TEST(FMetalRHITextureTests, CppViewAndSourceSurvivePoolDrainWithDelayedNativeWor
 				Command->commit();
 				@autoreleasepool
 				{
+					auto Replacement = Durin::GDynamicRHI->RHICreateTexture(Commands, Desc);
+					auto Fresh = Cache->GetOrCreateShaderView(Commands, Replacement.GetReference(), FirstMip);
+					ASSERT_TRUE(Fresh);
+					EXPECT_EQ(Fresh->GetTexture(), Replacement.GetReference());
+					EXPECT_NE(static_cast<FMetalSRV*>(Fresh.GetReference())->GetHandle(),
+						static_cast<FMetalSRV*>(View.GetReference())->GetHandle());
+					Cache.reset();
 					View = nullptr;
 					Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
 						Durin::ERHISubmitFlags::DeleteResources);
@@ -2172,6 +2238,26 @@ TEST(FMetalRHITextureTests, BufferTextureCopiesRespectOffsetAndRowPitch)
 	}
 }
 
+TEST(FMetalRHITextureTests, ShadowAtlasSupportCoversPublishedResolution)
+{
+	using namespace Durin;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		const auto* Caps = GDynamicRHI->RHIGetCapabilities();
+		ASSERT_NE(Caps, nullptr);
+		auto Shadow = FRHITextureCreateDesc::Create2D("DirectionalShadowDepthAtlas",
+			Caps->MaxTextureDimension2D, Caps->MaxTextureDimension2D, EPixelFormat::D32)
+			.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource);
+		ASSERT_TRUE(ValidateTextureCreateDesc(Shadow));
+		EXPECT_TRUE(GDynamicRHI->RHIIsTextureSupported(Shadow));
+
+		Shadow.SetNumMips(2);
+		ASSERT_TRUE(ValidateTextureCreateDesc(Shadow));
+		EXPECT_FALSE(GDynamicRHI->RHIIsTextureSupported(Shadow));
+	});
+}
+
 TEST(FMetalRHITextureTests, R32FloatSupportsSampledColorTargets)
 {
 	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
@@ -2556,7 +2642,8 @@ TEST(FMetalRHITextureTests, VolumeMipCopiesPreserveDepthSlices)
 				"kernel void sampleVolume(texture3d<float, access::sample> volume [[texture(0)]], "
 				"device uint* result [[buffer(0)]]) { "
 				"constexpr sampler nearest(coord::normalized, filter::nearest); "
-				"result[0] = uint(volume.sample(nearest, float3(0.25)).r * 255.0f + 0.5f); }\n";
+				"result[0] = uint(volume.sample(nearest, float3(0.25)).r * 255.0f + 0.5f); "
+				"result[1] = uint(volume.sample(nearest, float3(0.25, 0.25, 0.75)).r * 255.0f + 0.5f); }\n";
 			Durin::FByteBuffer ShaderCode;
 			for (char Character : ShaderSource) ShaderCode.push_back(std::byte(Character));
 			auto ShaderDesc = Durin::FMetalShaderFixture::Create("MetalVolumeSample",
@@ -2586,7 +2673,7 @@ TEST(FMetalRHITextureTests, VolumeMipCopiesPreserveDepthSlices)
 				"MetalVolumeSample", PipelineDesc);
 			ASSERT_TRUE(Pipeline);
 			auto ResultDesc = Durin::FRHIBufferCreateDesc::Create("Volume sample result",
-				4, 4, Durin::EBufferUsageFlags::StructuredBuffer
+				8, 4, Durin::EBufferUsageFlags::StructuredBuffer
 					| Durin::EBufferUsageFlags::UnorderedAccess
 					| Durin::EBufferUsageFlags::KeepCPUAccessible);
 			auto ResultBuffer = Durin::GDynamicRHI->RHICreateBuffer(Commands, ResultDesc);
@@ -2640,7 +2727,8 @@ TEST(FMetalRHITextureTests, VolumeMipCopiesPreserveDepthSlices)
 				static_cast<Durin::FMetalBuffer*>(ResultBuffer.GetReference())
 					->GetHandle()->contents());
 			ASSERT_NE(SampledValue, nullptr);
-			EXPECT_EQ(*SampledValue, 4u);
+			EXPECT_EQ(SampledValue[0], Pattern[0]);
+			EXPECT_EQ(SampledValue[1], Pattern[ByteCount / 2]);
 			Destination = nullptr;
 		});
 	}

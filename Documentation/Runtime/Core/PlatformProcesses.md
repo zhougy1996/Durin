@@ -3,7 +3,7 @@
 Summary: Define child argument, working-directory and environment configuration for Windows and macOS process launch.
 Modules: Core
 
-Last reviewed: 2026-11-15
+Last reviewed: 2026-12-26
 
 ## Launch Options
 
@@ -89,8 +89,12 @@ and retired before return, including when the parent exits first or a callback
 throws. This is process ownership, not a file/output rollback mechanism. Export
 clients perform blocking execution off the UI thread. Native spawn/wait failures
 use the existing error type; callback exceptions propagate after retirement.
-macOS currently returns an explicit unsupported error for controlled execution;
-ordinary LaunchProcess/ExecuteProcess behavior is unchanged.
+On macOS the controlled child leads its own POSIX process group. A nonblocking
+parent socket sends input while draining merged output. The group receives
+SIGKILL on forced cancellation or callback failure and any remaining members
+are stopped when the leader exits. The parent reaps the leader. This covers
+descendants that stay in the group. Ordinary launch and wait calls inherit the
+existing process group.
 
 ## Consumers and Verification
 

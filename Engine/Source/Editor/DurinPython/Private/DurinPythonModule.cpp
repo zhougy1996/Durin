@@ -1,4 +1,5 @@
 #include "DurinPythonModule.h"
+#include "Misc/FilePath.h"
 #include "PythonToolset.h"
 #include "PythonEditorSubsystem.h"
 #include "Editor/EditorEngine.h"
@@ -70,7 +71,7 @@ namespace Durin
         if (const char* Value = std::getenv("DURIN_PYTHON_SCRIPT")) Script = Value;
 #endif
         if (Script.empty()) return;
-        StartupScript = std::filesystem::u8path(Script);
+        StartupScript = FilePathFromUtf8(Script);
         auto Submitted = RunFileForEditor(Editor, StartupScript);
         if (!Submitted) { StartupError = Submitted.error(); DURIN_WARN("Startup Python script unavailable: {}", StartupError); return; }
         StartupJob = *Submitted;

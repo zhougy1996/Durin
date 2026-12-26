@@ -1,6 +1,10 @@
 #include "ExportPipeline.h"
 #include "NativeDeployment.h"
 #include "Asset/Cook.h"
+#include "Misc/TargetIdentity.h"
+#if defined(__APPLE__)
+#include <mach-o/loader.h>
+#endif
 #include "Json/Json.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageFilePath.h"
@@ -40,8 +44,76 @@ namespace Durin
             std::ofstream Stream(File,std::ios::binary); Stream.write(Bytes.data(),static_cast<std::streamsize>(Bytes.size()));
             Require(Stream.good(),"Cannot write: "+File.generic_string());
         }
-        auto Imports(const Path& File) -> std::vector<std::string>
+#if defined(__APPLE__)
+        auto MachImports(const Path& File, FJsonNodeView Policy) -> std::vector<std::string>
         {
+            Require(Text(Policy,"SystemPolicy")=="macos-system-v1","Expected macOS prerequisite policy");
+            const auto Roots=Policy.GetView("SystemLibraryRoots");
+            const auto Bytes=FFileHelper::LoadFileToArray(File);
+            mach_header_64 Header{};
+            Require(Bytes && Bytes->size()>=sizeof(Header),"Missing Mach-O header");
+            std::memcpy(&Header,Bytes->data(),sizeof(Header));
+            Require(Header.magic==MH_MAGIC_64 && Header.cputype==CPU_TYPE_ARM64
+                && Header.sizeofcmds<=Bytes->size()-sizeof(Header),"Expected arm64 Mach-O: "+File.string());
+            auto Cursor=reinterpret_cast<const char*>(Bytes->data())+sizeof(Header);
+            const auto End=Cursor+Header.sizeofcmds;
+            std::vector<std::string> Result;
+            for(uint32 I=0;I<Header.ncmds;++I)
+            {
+                load_command Command{};
+                Require(End-Cursor>=sizeof(Command),"Truncated Mach-O load command");
+                std::memcpy(&Command,Cursor,sizeof(Command));
+                Require(Command.cmdsize>=sizeof(Command) && Command.cmdsize<=End-Cursor,"Invalid Mach-O command length");
+                const auto CommandString=[&](uint32 Offset, size_t Minimum) {
+                    Require(Offset>=Minimum && Offset<Command.cmdsize,"Invalid Mach-O string offset");
+                    const auto Name=Cursor+Offset;
+                    const auto Stop=static_cast<const char*>(std::memchr(Name,0,Command.cmdsize-Offset));
+                    Require(Stop && Stop!=Name,"Invalid Mach-O string");
+                    return std::string(Name,Stop);
+                };
+                if(Command.cmd==LC_RPATH)
+                {
+                    rpath_command RPath{};
+                    Require(Command.cmdsize>=sizeof(RPath),"Invalid rpath command");
+                    std::memcpy(&RPath,Cursor,sizeof(RPath));
+                    const auto PathName=CommandString(RPath.path.offset,sizeof(RPath));
+                    Require(PathName=="@loader_path" || PathName=="@executable_path",
+                        "Non-relocatable Mach-O search path: "+PathName);
+                }
+                if(Command.cmd==LC_LOAD_DYLIB || Command.cmd==LC_LOAD_WEAK_DYLIB ||
+                    Command.cmd==LC_REEXPORT_DYLIB || Command.cmd==LC_LOAD_UPWARD_DYLIB)
+                {
+                    dylib_command Library{};
+                    Require(Command.cmdsize>=sizeof(Library),"Invalid dylib command");
+                    std::memcpy(&Library,Cursor,sizeof(Library));
+                    const Path Import(CommandString(Library.dylib.name.offset,sizeof(Library)));
+                    bool System=false;
+                    for(size_t J=0;J<Roots.Num();++J)
+                    {
+                        const auto Root=Roots.GetView(J).GetString();
+                        Require(Root=="/usr/lib/" || Root=="/System/Library/","Unsupported macOS system root");
+                        if(Import.lexically_normal().string().starts_with(Root)) System=true;
+                    }
+                    if(!System)
+                    {
+                        Require(Import.parent_path()=="@rpath" || Import.parent_path()=="@loader_path",
+                            "Non-relocatable Mach-O import: "+Import.string());
+                        Result.push_back(Import.filename().string());
+                    }
+                }
+                Cursor+=Command.cmdsize;
+            }
+            Require(Cursor==End,"Invalid Mach-O command table");
+            return Result;
+        }
+#endif
+        auto Imports(const Path& File, FJsonNodeView Policy, bool Mac) -> std::vector<std::string>
+        {
+#if defined(__APPLE__)
+            if (Mac) return MachImports(File,Policy);
+#else
+            (void)Policy; (void)Mac;
+#endif
             const auto Bytes=FFileHelper::LoadFileToArray(File); Require(Bytes.has_value(),"Cannot inspect PE: "+File.generic_string());
             const auto& B=*Bytes;
             const auto U16=[&](size_t O) { Require(O<=B.size() && B.size()-O>=2,"Truncated PE"); uint16 V; std::memcpy(&V,B.data()+O,2); return V; };
@@ -126,7 +198,7 @@ namespace Durin
             FJsonDocument Projection; Require(Projection.Parse(Projected).has_value(),"Invalid runtime projection");
             Require(Projection.ToString(EJsonFormat::Compact)==P.RuntimeSnapshot.ToString(EJsonFormat::Compact),"Cook runtime/evidence drift; recook"); const auto S=P.Snapshot.GetRootView();
             Require(S.GetView("SchemaVersion").GetInt()==1,"Unsupported Cook snapshot; recook");
-            Require(Text(S,"Platform")=="Win64" && Target.Platform=="Win64" && CM.TargetPlatform==ECookTargetPlatform::Win64,"Unsupported/mismatched Cook platform");
+            Require(Text(S,"Platform")==Target.Platform && GetTargetPlatformName(CM.TargetPlatform)==Target.Platform,"Unsupported/mismatched Cook platform");
             Require(Text(S,"Configuration")==Target.Configuration,"Cook/Game configuration differs");
             Require(P.Selection.Parse(Text(S,"Selection")).has_value() && P.Descriptor.Parse(Text(S,"ProjectDescriptor")).has_value(),"Invalid frozen Cook selection");
             Require(Target.ProjectDescriptorJson==P.Descriptor.ToString(EJsonFormat::Compact),"Project changed since Cook; recook");
@@ -134,7 +206,7 @@ namespace Durin
             Require(Startup.has_value(),Startup?"":Startup.error());
             Require(Text(S,"PluginStartupConfig")== (Startup->empty()?std::string("{}"):*Startup),
                 "Plugin startup configuration differs from Cook; recook");
-            FPluginResolveRequest Resolve; Resolve.EngineRoot=Target.Engine; Resolve.ProjectFile=Target.Project; Resolve.Platform="Win64"; Resolve.RuntimeVariant="DurinGame";
+            FPluginResolveRequest Resolve; Resolve.EngineRoot=Target.Engine; Resolve.ProjectFile=Target.Project; Resolve.Platform=Target.Platform; Resolve.RuntimeVariant="DurinGame";
             const auto WorkspaceRoot=Target.Engine.parent_path();
             auto Workspace=Read(WorkspaceRoot/"Durin.dworkspace"); const auto Projects=Workspace.GetRootView().GetView("Projects");
             for (size_t I=0;I<Projects.Num();++I) {
@@ -166,8 +238,13 @@ namespace Durin
             { const auto Name=StringUtils::FoldAscii(Path(Relative).filename().generic_string()); Require(NativeNames.emplace(Name,Relative).second,"Duplicate native loader identity: "+Name); Queue.push_back(Relative); }
             for (size_t I=0;I<Queue.size();++I)
             {
-                Check(); for (const auto& Name:Imports(P.Files.at(Queue[I])))
+                Check(); for (const auto& Name:Imports(P.Files.at(Queue[I]),System.GetRootView(),Target.Platform=="MacOS"))
                 {
+                    if (Target.Platform=="MacOS")
+                    {
+                        Require(P.NativeLibraries.contains("Binaries/MacOS/"+Name),"Missing declared dylib: "+Name+" imported by "+Queue[I]);
+                        continue;
+                    }
                     if (NativeNames.contains(Name)) continue;
                     Require(SystemNames.contains(Name),"Missing declared native dependency: "+Name+" imported by "+Queue[I]);
                 }
@@ -226,16 +303,18 @@ namespace Durin
         FJsonDocument Manifest; auto M=Manifest.GetMutableRoot(); M.EnsureObject(); M.SetChildValue("SchemaVersion",2);
         auto Identity=M.AddObject("Identity"); Identity.SetChildValue("EngineBuild",Plan.Native.EngineBuild); Identity.SetChildValue("RuntimeVariant","DurinGame");
         for (const auto* Key:{"Platform","Configuration","ToolchainABI"}) Identity.SetChildValue(Key,Text(Snapshot,Key));
-        Identity.SetChildValue("Architecture","x64"); Identity.SetChildValue("Target","DurinLauncher"); Identity.SetChildValue("Project",Name);
+        const bool Mac=Target.Platform=="MacOS";
+        const auto BinariesDir="Binaries/"+Target.Platform;
+        Identity.SetChildValue("Architecture",Mac?"arm64":"x64"); Identity.SetChildValue("Target","DurinLauncher"); Identity.SetChildValue("Project",Name);
 
         M.SetChildValue("ApplicationId",Text(Plan.RuntimeSnapshot.GetRootView(),"ApplicationId")); M.SetChildValue("Executable",Plan.Executable);
         auto Paths=M.AddObject("Paths"); Paths.SetChildValue("Engine","."); Paths.SetChildValue("Project",".");
-        Paths.SetChildValue("EngineContent","Content/Engine"); Paths.SetChildValue("ProjectContent","Content/Game"); Paths.SetChildValue("Binaries","Binaries/Win64"); Paths.SetChildValue("ThirdParty","Binaries/Win64"); Paths.SetChildValue("Config","Config"); Paths.SetChildValue("Cook","Content");
+        Paths.SetChildValue("EngineContent","Content/Engine"); Paths.SetChildValue("ProjectContent","Content/Game"); Paths.SetChildValue("Binaries",BinariesDir); Paths.SetChildValue("ThirdParty",BinariesDir); Paths.SetChildValue("Config","Config"); Paths.SetChildValue("Cook","Content");
         auto Project=M.AddObject("Project"); Project.SetChildValue("Name",Name); auto Roots=Project.AddArray("BaseModules");
         const auto Base=Plan.Descriptor.GetRootView().GetView("BaseModules");
         if (Base.IsArray()) CopyJson(Roots,Base); else Plan.Descriptor.GetRootView().GetView("ModuleDirs").ForEachObjectMember([&](std::string_view K,FJsonNodeView){Roots.AppendValue(K);});
         auto Extra=Plan.Descriptor.GetRootView().GetView("ExtraModules").GetView("DurinGame"); if (Extra.IsObject()) Extra=Extra.GetView("Modules"); for (size_t I=0;I<Extra.Num();++I) Roots.AppendValue(Extra.GetView(I).GetString());
-        auto User=M.AddObject("UserData"); User.SetChildValue("Policy","LocalAppData"); User.SetChildValue("Namespace","Durin");
+        auto User=M.AddObject("UserData"); User.SetChildValue("Policy",Mac?"ApplicationSupport":"LocalAppData"); User.SetChildValue("Namespace","Durin");
         CopyJson(M.AddObject("Prerequisites"),Plan.Native.SelectedReceipt.GetRootView().GetView("Prerequisites"));
         const auto HashEntry=[&](FJsonNodeRef Item,const std::string& Relative) { Item.SetChildValue("Path",Relative); Item.SetChildValue("Sha256",FileSha256(Runtime/Relative)); };
         auto Cook=M.AddObject("Cook"); HashEntry(Cook.AddObject("Manifest"),"Content/CookManifest.bin"); HashEntry(Cook.AddObject("Snapshot"),"Content/RuntimeCook.json"); HashEntry(Cook.AddObject("ShaderLibrary"),"Content/Shaders/ShaderLibrary.dslb");
@@ -265,10 +344,10 @@ namespace Durin
         // CookManifest alone catalogs assets; runtime Files binds native/config/snapshot/Shader inputs.
         for (const auto& Relative:Plan.RequiredFiles) HashEntry(Files.AppendObject(),Relative);
         Save(Runtime/"Runtime.json",Manifest.ToString());
-        Save(Runtime/"RunGame.bat","@echo off\r\n\"%~dp0"+Plan.Executable+"\" --runtime-manifest=\"%~dp0Runtime.json\" %*\r\n");
+        if(!Mac) Save(Runtime/"RunGame.bat","@echo off\r\n\"%~dp0"+Plan.Executable+"\" --runtime-manifest=\"%~dp0Runtime.json\" %*\r\n");
         auto Valid=ReadRuntimePathContext(Runtime/"Runtime.json",Runtime/Plan.Executable,false); Require(Valid.has_value(),Valid?"":Valid.error());
         FPluginResolution AdmittedSelection; std::vector<FAdmittedPluginBinary> Admitted; FPluginResources Resources; std::string Reason;
-        const FPluginBuildIdentity TargetIdentity{Plan.Native.EngineBuild,"Win64","x64",Text(Snapshot,"Configuration"),"DurinGame",Text(Snapshot,"ToolchainABI")};
+        const FPluginBuildIdentity TargetIdentity{Plan.Native.EngineBuild,Target.Platform,Mac?"arm64":"x64",Text(Snapshot,"Configuration"),"DurinGame",Text(Snapshot,"ToolchainABI")};
         const auto AdmittedOk=ReadPluginRuntimeInventory(Runtime/"Runtime.json","",TargetIdentity,AdmittedSelection,Admitted,Resources,Reason);
         Require(AdmittedOk,"Delivery admission failed: "+Reason);
         Check();

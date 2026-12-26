@@ -12,6 +12,8 @@
 #include <dwrite.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#elif defined(__APPLE__)
+#include "Fonts/MacOSFontBackend.h"
 #endif
 
 namespace Durin::Mona
@@ -236,12 +238,16 @@ namespace Durin::Mona
 		-> std::shared_ptr<const FMonaTextLayout>
 	{
 		if (Stops) Stops->clear();
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
 		auto* Probe = Review::TextProbe;
 		const double Start = Probe ? FTime::Seconds() : 0;
 		// Standalone widget roots can measure before application creation.
+#if defined(__APPLE__)
+		auto Result = ShapeMacOSText(Text, Style, Scale, Stops);
+#else
 		auto Result = Backend ? Backend->Shape(Text, Style, Scale, Stops)
 			: FWindowsFontBackend{}.Shape(Text, Style, Scale, Stops);
+#endif
 		if (Probe)
 		{
 			++Probe->Shapes;

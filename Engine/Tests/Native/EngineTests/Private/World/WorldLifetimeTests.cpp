@@ -37,6 +37,9 @@
 #include "Engine/WorldSubsystem.h"
 #include "Engine/AssetManager.h"
 #include "AssetRegistry/Catalog.h"
+#include "AssetRegistry/RegistryResult.h"
+#include "AssetRegistry/Scan.h"
+#include "Engine/Level.h"
 #include "Asset/StreamableHandle.h"
 #include "Texture/Texture2D.h"
 #include "NativeDObjectTestSupport.h"
@@ -1076,6 +1079,43 @@ TEST(FWorldTests, MapChangeCompletionCanStartAnotherChangeWithoutOverwritingItsP
 }
 
 #if DURIN_WORLD_WATER_TESTS
+TEST(FWaterBodyWorldTests, WaterBodiesDemoRequiresWaterContentMount)
+{
+	using namespace Durin;
+	FPackagePath Material;
+	ASSERT_TRUE(FPackagePath::TryCreateSerializedReference("/Plugins/Water/Materials/WaterZoneSurface", Material));
+	for (const bool bMountWater : {true, false})
+	{
+		SCOPED_TRACE(bMountWater);
+		Testing::FScopedMountRegistryFixture Mounts;
+		Testing::RegisterMountPointForTests("/Game/", FPaths::RootDir() + "Sandbox/Content/", true, false);
+		Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir(), true, false);
+		if (bMountWater)
+			Testing::RegisterMountPointForTests("/Plugins/Water/", FPaths::EngineDir() + "Plugins/Water/Content/", true, false);
+		ASSERT_TRUE(RefreshAssetRegistry());
+		FSoftObjectPath Expected;
+		ASSERT_TRUE(FSoftObjectPath::TryCreate("/Game/Levels/WaterBodiesDemo.WaterBodiesDemo", Expected));
+		const auto& Package = Expected.GetPackagePath();
+		FSoftObjectPath Map;
+		ASSERT_TRUE(ResolveLevelPackage(Package, Map));
+		ASSERT_EQ(Map, Expected);
+		const auto Level = FindPackageExact(Package);
+		ASSERT_TRUE(Level);
+		EXPECT_TRUE(std::ranges::contains(Level->SoftDependencies, Material));
+		EXPECT_EQ(static_cast<bool>(FindPackageExact(Material)), bMountWater);
+		const auto Closure = CaptureAssetDependencyClosure(Package);
+		if (bMountWater)
+		{
+			ASSERT_TRUE(Closure) << Closure.Result.Context.Path;
+		}
+		else
+		{
+			EXPECT_EQ(Closure.Result.Error, EAssetRegistryError::MissingDependency);
+			EXPECT_TRUE(Closure.Result.Context.Path.starts_with("/Plugins/Water/")) << Closure.Result.Context.Path;
+		}
+	}
+}
+
 TEST(FWaterBodyWorldTests, QueriesOceanLakeAndRiverWithoutRendering)
 {
 	using namespace Durin;

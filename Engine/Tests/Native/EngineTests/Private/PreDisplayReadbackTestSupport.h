@@ -7,6 +7,7 @@
 #include "RDG/RDG.h"
 #include "RDG/RDGTextureTransfer.h"
 #include "TextureCopyReadbackTestSupport.h"
+#include "RHITextureReadback.h"
 
 namespace Durin::Tests
 {
@@ -39,6 +40,31 @@ namespace Durin::Tests
 			return PreDisplay ? PreDisplay(Graph, Inputs) : FRDGPassHandle{};
 		}
 	};
+
+	inline void EnqueueAttachmentReadback(FRHICommandListImmediate& Commands, FRHITexture* Source,
+		FRHITextureSubresourceRange Range, std::shared_ptr<FRHITextureReadback>& Readback)
+	{
+		auto Copy = GDynamicRHI->RHICreateTexture(Commands,
+			FRHITextureCreateDesc::Create2D("SceneAttachment", Source->GetSizeX(), Source->GetSizeY(), Source->GetFormat())
+			.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
+		ASSERT_NE(Copy, nullptr);
+		Commands.Transition({Copy, Range, ERHIAccess::Discard, ERHIAccess::TransferWrite});
+		Commands.CopyTexture(Source, Copy, std::array{FRHITextureCopyRegion{
+			.SourceAspect = Range.Aspects, .DestinationAspect = Range.Aspects,
+			.Extent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
+		Readback = Commands.EnqueueTextureReadback(Copy);
+	}
+
+	inline auto EnqueueSceneColor(FRDGBuilder& Graph, const FPreDisplayInputs& Inputs,
+		std::shared_ptr<FRHITextureReadback>& Readback) -> FRDGPassHandle
+	{
+		const std::array<TRDGTextureAccess<ERHIAccess::TransferRead>, 1> Sources{{
+			{Inputs.SceneColor, {ERHITextureAspect::Color, 0, 1, 0, 1}}}};
+		return AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Test.ReadPreDisplay"), Sources,
+			[&Readback](FRHICommandListImmediate& Commands, const auto& Resolved) {
+				EnqueueAttachmentReadback(Commands, Resolved[0].Texture, Resolved[0].Range, Readback);
+			});
+	}
 
 	inline auto AddPreDisplayReadbackPass(FRDGBuilder& Graph, const FPreDisplayInputs& Inputs,
 		FByteBuffer* SceneColor, FByteBuffer* DisplayInput = nullptr) -> FRDGPassHandle

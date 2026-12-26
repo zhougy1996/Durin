@@ -167,7 +167,7 @@ namespace Durin
             if (Runtime && Runtime->bStaged)
             {
                 FPluginBuildIdentity Host{std::string(GetEngineVersionString())+":"+HostCoreHash(),DURIN_BUILD_PLATFORM_STRING,
-                    "x64",DURIN_BUILD_TYPE_STRING,DURIN_RUNTIME_VARIANT,DURIN_PLUGIN_TOOLCHAIN};
+                    DURIN_PLUGIN_ARCHITECTURE,DURIN_BUILD_TYPE_STRING,DURIN_RUNTIME_VARIANT,DURIN_PLUGIN_TOOLCHAIN};
                 return ReadPluginRuntimeInventory(Runtime->Manifest,ProjectFile,Host,OutSelection,OutBinaries,OutResources,OutReason);
             }
 #endif
