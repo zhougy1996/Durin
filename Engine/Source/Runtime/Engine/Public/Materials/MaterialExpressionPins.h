@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 
-#include "EngineAPI.h"
 #include "Materials/MaterialProgramTypes.h"
 
 namespace Durin
@@ -36,9 +35,6 @@ namespace Durin
 		bool bParameter;
 		constexpr auto CoordinatesInput() const -> uint32 { return bParameter ? 0 : 1; }
 	};
-
-	ENGINE_API auto GetMaterialSampleOutputs(FMaterialExpressionTextureSample Sample)
-		-> std::span<const FMaterialSampleOutputDefinition>;
 
 	inline auto MaterialAttributeAllowsImplicitCast(EMaterialProperty Property) -> bool
 	{

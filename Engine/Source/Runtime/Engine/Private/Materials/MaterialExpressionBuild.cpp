@@ -1,13 +1,6 @@
 #include "DObject/Class.h"
-#include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
-#include "Materials/MaterialExpressionFunctionCall.h"
-#include "Materials/MaterialExpressionFunctionIO.h"
-#include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialExpressionParameter.h"
-#include "Materials/MaterialExpressionCustomOutput.h"
-#include "Materials/MaterialExpressionTextureSample.h"
 #include "MaterialExpressionGraphBuilder.h"
 
 #include "Templates/GuardValue.h"
@@ -27,63 +20,36 @@ namespace Durin::MIR
 		{
 			auto& Diagnostic = Result.Diagnostics.emplace_back();
 			Diagnostic.Message = std::move(Message);
-			if (Context->CurrentExpression) Diagnostic.NodeId = Context->CurrentExpression->Id;
+			if (Context->Current) Diagnostic.NodeId = Context->Current->first->Id;
 			if (Context->Function) Diagnostic.FunctionAssetPath = Functions.at(Context->Function).AssetPath;
 		}
 		return InvalidIndex;
 	}
 
-	auto FGraphBuilderImpl::ReportMissingOutput(const DMaterialExpression& Expression,
-		const FMaterialExpressionInput& Input) -> void
+	auto FGraphBuilderImpl::BuildExpression(const DMaterialExpression& Expression, std::optional<int32> OutputIndex) -> FValue
 	{
-		if (Cast<DMaterialExpressionTextureSample2D>(&Expression) || Cast<DMaterialExpressionTextureSampleParameter2D>(&Expression))
+		if (!Result.Diagnostics.empty()) return InvalidIndex;
+		const auto [Entry, Inserted] = Context->Expressions.try_emplace(&Expression);
+		// Entry pointers survive rehashing during recursive builds.
+		const TGuardValue Scope(Context->Current, &*Entry);
+		auto& State = Entry->second;
+		if (Inserted)
 		{
-			const auto Opcode = Cast<DMaterialExpressionTextureSampleParameter2D>(&Expression)
-				? MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D} : MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}};
-			if (!FindMaterialSampleOutput(Opcode, Input.OutputIndex)) Fail("Sample expression output selector is invalid.");
+			if (TraversalDepth >= MaterialProgramMaxDepth) return Fail("Expression traversal depth exceeds the bound.");
+			const TGuardValue Depth(TraversalDepth, TraversalDepth + 1);
+			Expression.Build(Emitter);
+			if (!Result.Diagnostics.empty()) return InvalidIndex;
+			State.bBuilt = true;
 		}
-		else if (const auto* Attributes = Cast<DMaterialExpressionGetMaterialAttributes>(&Expression))
-		{
-			const auto* Definition = std::in_range<uint8>(Input.OutputIndex)
-				? FMaterialAttributeDefinitionMap::Find(static_cast<EMaterialProperty>(Input.OutputIndex)) : nullptr;
-			if (!Definition || !Attributes->IsSelected(Definition->Property))
-				Fail("Surface attribute output is not selected.");
-		}
-		else if (Input.OutputIndex != 0)
-		{
-			if (Cast<DMaterialExpressionFunctionInput>(&Expression)) Fail("Function input terminal has only its primary output.");
-			else if (Cast<DMaterialExpressionFunctionOutput>(&Expression)) Fail("Function output terminal has only its primary output.");
-			else Fail("Expression has only its primary output.");
-		}
-		// Keep existing selector diagnostics for known nodes. Registered outputs, including
-		// those of new expression classes, are accepted without a central node-type schema.
-		if (Result.Diagnostics.empty()) Fail("Expression Build did not register the requested output.");
-	}
+		else if (!State.bBuilt)
+			return Fail("Expression inputs contain a cycle.");
 
-	auto FGraphBuilderImpl::BuildExpression(const DMaterialExpression& Expression) -> void
-	{
-		const FExpressionKey Key{Context, &Expression};
-		if (!Result.Diagnostics.empty() || Built.contains(Key)) return;
-		if (Context->Function && Cast<DMaterialExpressionCustomOutput>(&Expression))
-		{
-			Fail("Functions cannot declare a custom material output.");
-			return;
-		}
-		if (Active.size() >= MaterialProgramMaxDepth || !Active.insert(Key).second)
-		{
-			Fail("Expression inputs contain a cycle or exceed the traversal depth bound.");
-			return;
-		}
-		const TGuardValue Source(Context->CurrentExpression, &Expression);
-		if (const auto* Parameter = Cast<DMaterialExpressionParameter>(&Expression))
-		{
-			const auto Definition = Parameter->GetParameterDefinition();
-			if (Definition.Type == EMaterialParameterType::Texture)
-				TextureUsages[Definition.Name] = Definition.TextureUsage;
-		}
-		Expression.Build(Emitter);
-		Active.erase(Key);
-		if (Result.Diagnostics.empty()) Built.insert(Key);
+		if (!OutputIndex) return {};
+#if DURIN_WITH_EDITORONLY_DATA
+		if (State.Subgraph) return ResolveFunctionOutput(*State.Subgraph, *OutputIndex);
+#endif
+		if (const auto Value = State.Outputs.find(*OutputIndex); Value != State.Outputs.end()) return Value->second;
+		return Fail(std::format("Expression did not register output {}.", *OutputIndex));
 	}
 
 	auto FGraphBuilderImpl::Resolve(const FMaterialExpressionInput& Input) -> FValue
@@ -93,17 +59,7 @@ namespace Durin::MIR
 		const auto* Source = Input.Expression.Get();
 		if (!IsValid(Source))
 			return Fail("Expression input is disconnected or refers to a missing expression.");
-		BuildExpression(*Source);
-		if (!Result.Diagnostics.empty()) return InvalidIndex;
-		const FExpressionKey Key{Context, Source};
-		if (const auto Value = Values.find({Key, Input.OutputIndex}); Value != Values.end()) return Value->second;
-		const TGuardValue Scope(Context->CurrentExpression, Source);
-#if DURIN_WITH_EDITORONLY_DATA
-		if (const auto Child = Subgraphs.find(Key); Child != Subgraphs.end())
-			return ResolveFunctionOutput(Child->second, Input.OutputIndex);
-#endif
-		ReportMissingOutput(*Source, Input);
-		return InvalidIndex;
+		return BuildExpression(*Source, Input.OutputIndex);
 	}
 
 	auto FGraphBuilderImpl::Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult

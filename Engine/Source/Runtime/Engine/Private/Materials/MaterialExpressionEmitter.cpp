@@ -47,8 +47,7 @@ namespace Durin::MIR
 		if (Index < 0) return Fail("Expression Build registered a negative output index.");
 		if (!Value.IsValid(Builder.Result.IR.Nodes.size()))
 			return Fail("Expression Build registered an invalid IR index.");
-		if (!Builder.Values.try_emplace({{Builder.Context, Builder.Context->CurrentExpression}, Index}, std::move(Value)).second)
-			Fail("Expression Build registered an output more than once.");
+		Builder.Context->Current->second.Outputs.insert_or_assign(Index, std::move(Value));
 	}
 
 	auto FEmitter::Resolve(const FMaterialExpressionInput& Input) -> FValue
@@ -466,15 +465,6 @@ namespace Durin::MIR
 		const auto Level = Builder.Environment.FeatureLevel;
 		const auto& Selected = Level == ERHIFeatureLevel::ES3_1 ? ES3_1 : Level == ERHIFeatureLevel::SM5 ? SM5 : SM6;
 		return ResolveSwitchInput(DefaultValue, Selected);
-	}
-
-	auto FEmitter::IsNormalTexture(uint32 Index) const -> bool
-	{
-		if (Index >= Builder.Result.IR.Nodes.size()) return false;
-		const auto& Node = GetNode(Index);
-		if (!MIR::Matches(Node.GetInstruction(), MIR::EParameter::TextureParameter)) return false;
-		const auto Usage = Builder.TextureUsages.find(FName(std::get<FParameter>(Node.Instruction).Name));
-		return Usage != Builder.TextureUsages.end() && Usage->second == ETextureUsage::Normal;
 	}
 
 	auto FEmitter::Fail(std::string Message) -> void

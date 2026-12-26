@@ -267,27 +267,11 @@ namespace Durin
 		auto operator==(const FMaterialInputDefault&) const -> bool = default;
 	};
 
-	// A sample's local coordinates, replaced in full by its connected UV expression.
-
-
-
-
 	// Serialized output identities; retired index 6 must not be reused.
 	enum class EMaterialSampleOutput : uint8
 	{
 		RGBA = 0, RGB = 1, R = 2, G = 3, B = 4, A = 5, Texture = 7,
 	};
-
-	struct FMaterialSampleOutputDefinition
-	{
-		EMaterialSampleOutput Id;
-		const char* Name;
-		EMaterialProgramValueType Type;
-		uint8 FirstComponent = 0;
-	};
-
-	// Definitions are in display order, independent of serialized identities.
-
 
 	DSTRUCT()
 	struct FMaterialAttributeValue

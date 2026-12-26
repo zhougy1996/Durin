@@ -25,31 +25,6 @@
 
 namespace Durin
 {
-	auto MIR::FGraphBuilderImpl::BuildCustomOutputs(std::span<const TObjectPtr<DMaterialExpression>> Expressions,
-		const FMaterialGraphRoots* Demanded) -> void
-	{
-		std::set<std::string_view> Seen;
-		for (DMaterialExpression* Expression : Expressions)
-		{
-			const auto* Output = Cast<DMaterialExpressionCustomOutput>(Expression);
-			if (!Output) continue;
-			const auto Name = Output->GetFunctionName();
-			if (!Seen.insert(Name).second) { Fail(std::format("Duplicate custom material output {}.", Name)); return; }
-			const auto& Family = Output->GetOutputDefinition();
-			if (Demanded && !std::ranges::contains(Demanded->RequiredCustomOutputs, Name, &FMaterialCustomOutputDefinition::FunctionName))
-			{ Fail(std::format("{} is incompatible with the selected shading model.", Name)); return; }
-			BuildExpression(*Output);
-			if (!Result.Diagnostics.empty()) return;
-			for (const auto& Slot : Family.Outputs)
-				if (!std::ranges::contains(Result.IR.CustomOutputRoots, Slot.Id, &FModule::FAttributeRoot::AttributeID))
-				{ Fail(std::format("{} did not emit {}.", Name, Slot.Name)); return; }
-		}
-		if (Demanded)
-			for (const auto& Family : Demanded->RequiredCustomOutputs)
-				if (!Seen.contains(Family.FunctionName))
-					Fail(std::format("The selected shading model requires {}.", Family.FunctionName));
-	}
-
 	template<typename RootOwner>
 	auto MIR::FGraphBuilderImpl::FinishSurface(const RootOwner& Outputs,
 		EMaterialDomain Domain, const FMaterialGraphRoots* Demanded,
@@ -106,11 +81,6 @@ namespace Durin
 			}
 			Root.bExpression = true; Root.ExpressionIndex = Index;
 		}
-
-#if DURIN_WITH_EDITORONLY_DATA
-		if constexpr (std::same_as<RootOwner, DMaterial>)
-			if (Result.Diagnostics.empty()) BuildCustomOutputs(Outputs.GetExpressionCollection().Expressions, Demanded);
-#endif
 		return Finish({});
 	}
 
@@ -247,12 +217,32 @@ namespace Durin
 		const auto* Demanded = ForCompilation ? &Selection->GraphRoots : nullptr;
 		MIR::FGraphBuilderImpl Context({.Quality = Environment.Quality, .FeatureLevel = Environment.FeatureLevel,
 			.StaticBools = Environment.StaticBools});
+		if (!Function)
+		{
+			for (const auto& Expression : Owner->GetExpressionCollection().Expressions)
+			{
+				const auto* Output = Cast<DMaterialExpressionCustomOutput>(Expression.Get());
+				if (!Output) continue;
+				const auto Name = Output->GetFunctionName();
+				if (Demanded && !std::ranges::contains(Demanded->RequiredCustomOutputs, Name, &FMaterialCustomOutputDefinition::FunctionName))
+					return {.Diagnostics = {{.NodeId = Output->Id,
+						.Message = std::format("{} is incompatible with the selected shading model.", Name)}}};
+				Context.BuildExpression(*Output);
+			}
+		}
 		auto Built = Function ? Context.FinishFunctionPreview(*Function, Owner->GetFunctionPreviewOutput(), Demanded)
 			: Context.FinishSurface(*Owner, Domain, Demanded);
 		if (!Built)
 		{
 			Result.Diagnostics = std::move(Built.Diagnostics);
 			return Result;
+		}
+		if (!Function && Demanded)
+		{
+			for (const auto& Family : Demanded->RequiredCustomOutputs)
+				for (const auto& Slot : Family.Outputs)
+					if (!std::ranges::contains(Built.IR.CustomOutputRoots, Slot.Id, &MIR::FModule::FAttributeRoot::AttributeID))
+						return {.Diagnostics = {{.Message = std::format("The selected shading model requires {}.", Family.FunctionName)}}};
 		}
 		MIR::FCompilerInput Snapshot{{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
 			.Collections = std::move(Built.Collections),

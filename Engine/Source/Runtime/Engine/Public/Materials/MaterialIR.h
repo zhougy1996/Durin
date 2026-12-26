@@ -295,11 +295,4 @@ namespace Durin
 		EMaterialProgramValueType ResultType,
 		std::span<const FMaterialValueSemantics> Inputs)
 		-> std::optional<FMaterialValueSemantics>;
-
-	ENGINE_API auto IsMaterialSamplingNode(const MIR::FInstruction& Opcode) -> bool;
-	ENGINE_API auto GetMaterialSampleOutputs(const MIR::FInstruction& Opcode)
-		-> std::span<const FMaterialSampleOutputDefinition>;
-	ENGINE_API auto FindMaterialSampleOutput(const MIR::FInstruction& Opcode, int32 OutputIndex)
-		-> const FMaterialSampleOutputDefinition*;
-
 }

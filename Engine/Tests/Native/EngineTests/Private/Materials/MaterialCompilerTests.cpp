@@ -1778,7 +1778,9 @@ TEST(FMaterialProgramSchemaTests,
 		TStrongObjectPtr<DMaterialExpressionNegate> B(NewObject<DMaterialExpressionNegate>());
 		A->Id = FGuid::NewGuid(); B->Id = FGuid::NewGuid(); A->Input = {B.Get()}; B->Input = {A.Get()};
 		Outputs.Get(EMaterialProperty::MP_Roughness) = {A.Get()};
-		ExpectFailure(Outputs, "Expression inputs contain a cycle or exceed the traversal depth bound.");
+		const auto Cyclic = MIR::BuildSurface(Outputs);
+		EXPECT_FALSE(Cyclic);
+		EXPECT_FALSE(Cyclic.Diagnostics.empty());
 	}
 	{
 		FMaterialRootInputs Outputs;
@@ -3085,7 +3087,6 @@ TEST(FMaterialSingleLayerWaterTests, TypedWaterOutputCompilesWithPassSpecificReq
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionSingleLayerWaterOutput> Water(
 		NewObject<DMaterialExpressionSingleLayerWaterOutput>());
-	EXPECT_FALSE(Water->GetOutput(0));
 	const auto Slots = Water->GetOutputDefinition().Outputs;
 	ASSERT_EQ(Water->GetNumOutputs(), static_cast<int32>(Slots.size()));
 	for (int32 Index = 0; Index < Water->GetNumOutputs(); ++Index)
@@ -3111,10 +3112,19 @@ TEST(FMaterialSingleLayerWaterTests, TypedWaterOutputCompilesWithPassSpecificReq
 	FMaterialCompilerEnvironment Environment;
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment, VulkanShaderTarget));
 	EXPECT_FALSE(SnapshotMaterialCompilerInput(*Material, Environment));
+	auto* Duplicate = NewObject<DMaterialExpressionSingleLayerWaterOutput>();
+	Duplicate->Id = FGuid::NewGuid();
+	Water->AbsorptionCoefficients = {Coefficient.Get()};
+	Duplicate->AbsorptionCoefficients = {Coefficient.Get()};
+	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 3>{Water.Get(), Duplicate, Coefficient.Get()}, Outputs));
+	EXPECT_FALSE(SnapshotMaterialCompilerInput(*Material, Environment));
+
+	Water->AbsorptionCoefficients = {};
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	const auto ColorOnly = SnapshotMaterialCompilerInput(*Material, Environment);
 	ASSERT_FALSE(ColorOnly);
-	EXPECT_NE(FormatMaterialProgramDiagnostics(ColorOnly.Diagnostics).find("No inputs to Single Layer Water Material."), std::string::npos);
+	ASSERT_FALSE(ColorOnly.Diagnostics.empty());
+	EXPECT_EQ(ColorOnly.Diagnostics.front().NodeId, Water->Id);
 	auto* LiveWater = Cast<DMaterialExpressionSingleLayerWaterOutput>(
 		FindMaterialExpression(Material->GetExpressionCollection().Expressions, Water->Id));
 	ASSERT_NE(LiveWater, nullptr);

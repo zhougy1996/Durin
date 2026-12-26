@@ -52,8 +52,11 @@ selected property roots. Normalization and source generation consume the same
 root representation for both material output modes.
 
 `DMaterialExpression::Build(MIR::FEmitter&) const` builds a node and registers
-each output with `Output(int32, Value)`. While deriving its signature, the
-function indexes input and output terminals by port GUID. Graph replacement refreshes
+each output with `Output(Index, Value)`. Single-output nodes use `Output(0, Value)`.
+Writing the same index again replaces its value.
+
+A function indexes input and output terminals by port GUID while deriving
+its signature. Graph replacement refreshes
 this private index even when the signature stays the same. Calls and previews
 use it to resolve terminals. Expansion checks the requested output binding against
 the resolved terminal and reads its value in the child invocation. The terminal uses its own port for casts and stage constraints.
@@ -82,8 +85,11 @@ reachable identity. Each consuming stage evaluates its own call.
 
 Numeric nodes register output zero. Texture sampling nodes emit a single sample
 and register its RGBA, RGB, and scalar channels; sample parameters also register
-the texture resource at index seven. Retired index six remains invalid. Normal
-texture RGB outputs decode RG normal data; RGBA and scalar outputs remain raw.
+the texture resource at index seven. Retired index six remains invalid.
+A texture parameter records its normal decoding requirement on the resource
+value. Function ports forward that value unchanged. For 2D normal textures,
+only the RGB output emits DecodeNormalRG. RGBA and scalar outputs remain raw.
+The build discards the flag with the expression values.
 Texture2D sample expressions select `EMaterialTextureReadMode`: Implicit,
 Level, Bias or Grad. MIR records the selection in `FTextureRead`; resource and
 Float2 coordinates precede the selected scalar LOD/Bias or Float2 DDX/DDY
@@ -321,29 +327,35 @@ reads, switches, attributes and constant folding. It emits typed instructions
 into the build's shared IR. Expressions use `Resolve`, `FunctionCall` and `Fail`
 to request graph traversal, subgraph expansion and diagnostics from the builder.
 
-An ordinary expression registers its outputs once per invocation. A function
-call registers a child invocation instead. Each requested output maps through
+An ordinary expression registers its outputs once per invocation. If a
+requested index is missing, the builder reports that index on the producing
+node. Only the expression defines which outputs it publishes. Texture samples
+share their channel definitions between pin display and emission.
+
+A function call registers a child invocation. Each requested output maps through
 the call's saved binding to a terminal in that child. Requests for different
 outputs reuse the child's expression cache.
 
 An input terminal requests its connected value in the parent invocation.
-Only inputs reached by the selected output need bindings or defaults. The
-active traversal tracks expression and invocation together across parent and
-child requests. This bounds chained calls without treating sibling uses of
-one function as recursive calls. Function recursion follows the parent chain.
+Only inputs reached by the selected output need bindings or defaults.
+Each invocation tracks whether each visited expression has finished building.
+Re-entering an unfinished expression is a cycle, even if it has registered
+some outputs. Completed expressions can be reused without increasing the
+traversal depth shared by parent and child requests. Function recursion
+follows the parent chain.
 
 A default that references another input resolves its terminal by GUID.
 Direct reads and default references share the same cached expression output
-and honor caller overrides. Source records identify the producing terminal.
+and honor caller overrides.
 The receiving input checks its own type and stage constraints after resolution.
 Signature validation rejects cycles in default references. During evaluation
 these references count toward the ordinary expression traversal depth limit.
 
-One stack-local builder owns the emitter, IR, traversal state and subgraph
-contexts for the synchronous build. Each invocation links to its parent and
-call expression. The builder keys cached outputs by context, expression and
-output index. Switching to a caller or callee restores the previous context
-on return.
+The synchronous builder owns the emitter, IR and root context. Each invocation
+keeps one record per visited expression. The record tracks completion and
+holds the expression's indexed outputs or its child invocation. A child links
+back to its parent to resolve arguments there. Returning from a nested request
+restores the caller's current expression.
 
 Function errors use the asset path in the owner stamp. Expression failures
 also identify the current node. Signature validation can fail before a node
@@ -352,9 +364,12 @@ is requested, so its errors identify only the owning function.
 Asset storage checks graph ownership, identities and parameter declarations.
 The material cache collects static switch declarations. MIR follows connected
 objects directly and checks selected outputs, types, stages and traversal
-bounds. Material capture also scans the owner's expressions for custom outputs
-because those terminals are independent of named surface inputs. Builds run
-synchronously on the owning thread before graph edits or asynchronous dispatch.
+bounds. Material capture collects custom output terminals directly from the
+base material before resolving surface inputs. A terminal stored in a function
+is outside that set and provides no value pin. Function previews start from
+the selected function output. Emission rejects duplicate slots and capture
+checks the emitted roots against the shading model's required slots.
+Builds run synchronously on the owning thread before graph edits or asynchronous dispatch.
 
 ## Validation and publication
 

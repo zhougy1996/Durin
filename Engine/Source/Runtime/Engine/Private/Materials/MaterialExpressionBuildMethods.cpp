@@ -119,10 +119,16 @@ namespace Durin
 	}
 #endif
 
+	static auto EmitTextureParameter(MIR::FEmitter& Emitter, const DMaterialExpressionTextureParameter& Parameter) -> MIR::FValue
+	{
+		const auto Index = Emitter.Parameter(Parameter.Metadata.Name, EMaterialParameterType::Texture, Parameter.DefaultValue.Dimension);
+		return {Index, Parameter.TextureUsage == ETextureUsage::Normal};
+	}
+
 	auto DMaterialExpressionTextureParameter::Build(MIR::FEmitter& Emitter) const -> void
 	{
 		if (!DefaultValue.IsValid()) return Emitter.Fail("Texture parameter resource, dimension or sampling policy is invalid.");
-		return Emitter.Output(0, Emitter.Parameter(Metadata.Name, EMaterialParameterType::Texture, DefaultValue.Dimension));
+		return Emitter.Output(0, EmitTextureParameter(Emitter, *this));
 	}
 
 	auto DMaterialExpressionCollectionParameter::Build(MIR::FEmitter& Emitter) const -> void
@@ -705,12 +711,29 @@ namespace Durin
 			return Direction.Connection.IsConnected() ? Emitter.ResolveIndex(Direction.Connection)
 				: Emitter.Literal(Direction.UseConstant ? Direction.Constant : std::vector<float>{1,0,0});
 		}
-		// Node-specific lowering: publish all sampled channels from one sample instruction.
+
+		// Display order is independent of the serialized output selectors.
+		struct FSampleOutput
+		{
+			EMaterialSampleOutput Id;
+			const char* Name;
+			EMaterialProgramValueType Type;
+			uint8 FirstComponent = 0;
+		};
+		constexpr FSampleOutput SampleOutputs[]{
+			{EMaterialSampleOutput::RGB, "RGB", EMaterialProgramValueType::Float3},
+			{EMaterialSampleOutput::R, "R", EMaterialProgramValueType::Float, 0},
+			{EMaterialSampleOutput::G, "G", EMaterialProgramValueType::Float, 1},
+			{EMaterialSampleOutput::B, "B", EMaterialProgramValueType::Float, 2},
+			{EMaterialSampleOutput::A, "A", EMaterialProgramValueType::Float, 3},
+			{EMaterialSampleOutput::RGBA, "RGBA", EMaterialProgramValueType::Float4},
+		};
+
 		auto EmitSampleOutputs(MIR::FEmitter& Emitter, uint32 Sample, bool bDecodeNormal) -> void
 		{
 			if (Sample == MIR::InvalidIndex) return;
 			Emitter.Output(static_cast<uint8>(EMaterialSampleOutput::RGBA), Sample);
-			for (const auto& Output : GetMaterialSampleOutputs(FMaterialExpressionTextureSample{EMaterialTextureDimension::Texture2D, false}))
+			for (const auto& Output : SampleOutputs)
 			{
 				if (Output.Id == EMaterialSampleOutput::RGBA) continue;
 				const bool bDecode = bDecodeNormal && Output.Id == EMaterialSampleOutput::RGB;
@@ -770,7 +793,7 @@ namespace Durin
 				return EmitSampleOutputs(Emitter, Sample, Decode);
 			}
 			const auto Sample = Emitter.Emit(std::move(Node));
-			EmitSampleOutputs(Emitter, Sample, !bCube && Emitter.IsNormalTexture(Index));
+			EmitSampleOutputs(Emitter, Sample, !bCube && Resource.NeedsNormalDecode());
 		}
 
 	}
@@ -800,9 +823,14 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		auto DescribeTextureSampleOutput(FMaterialExpressionTextureSample Sample, int32 Index) -> std::optional<FMaterialExpressionOutput>
 		{
-			const auto Outputs = GetMaterialSampleOutputs(Sample);
-			if (Index < 0 || static_cast<size_t>(Index) >= Outputs.size()) return {};
-			const auto& Output = Outputs[Index];
+			if (Sample.bParameter && Index == std::ssize(SampleOutputs))
+			{
+				const auto Type = Sample.Dimension == EMaterialTextureDimension::TextureCube
+					? EMaterialProgramValueType::TextureCube : EMaterialProgramValueType::Texture2D;
+				return FMaterialExpressionOutput{"Texture", Type, static_cast<uint8>(EMaterialSampleOutput::Texture)};
+			}
+			if (Index < 0 || Index >= std::ssize(SampleOutputs)) return {};
+			const auto& Output = SampleOutputs[Index];
 			return FMaterialExpressionOutput{Output.Name, Output.Type, static_cast<uint8>(Output.Id)};
 		}
 #endif
@@ -860,7 +888,7 @@ namespace Durin
 	auto DMaterialExpressionTextureSampleParameter2D::Build(MIR::FEmitter& Emitter) const -> void
 	{
 		if (DefaultValue.Dimension != EMaterialTextureDimension::Texture2D || !DefaultValue.IsValid()) return Emitter.Fail("Texture sample parameter 2D requires a 2D declaration.");
-		const auto Resource = Emitter.Parameter(Metadata.Name, EMaterialParameterType::Texture);
+		const auto Resource = EmitTextureParameter(Emitter, *this);
 		Emitter.Output(static_cast<uint8>(EMaterialSampleOutput::Texture), Resource);
 		const auto Coordinates = ResolveUV(Emitter, UV);
 		EmitTextureRead(Emitter, *this, Resource, Coordinates);
@@ -876,7 +904,7 @@ namespace Durin
 	{
 		if (DefaultValue.Dimension != EMaterialTextureDimension::TextureCube || !DefaultValue.IsValid() || TextureUsage == ETextureUsage::Normal)
 			return Emitter.Fail("Cube sample parameter requires a Cube declaration and white/black fallback.");
-		const auto Resource = Emitter.Parameter(Metadata.Name, EMaterialParameterType::Texture, EMaterialTextureDimension::TextureCube);
+		const auto Resource = EmitTextureParameter(Emitter, *this);
 		Emitter.Output(static_cast<uint8>(EMaterialSampleOutput::Texture), Resource);
 		EmitTextureRead(Emitter, *this, Resource, ResolveCubeDirection(Emitter, Direction));
 	}

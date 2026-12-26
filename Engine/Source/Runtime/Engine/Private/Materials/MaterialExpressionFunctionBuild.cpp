@@ -32,7 +32,7 @@ namespace Durin
 			const auto Result = ValidCast(Index, Type);
 			if (Result != InvalidIndex && !MatchesMaterialFunctionValueConstraint(GetNode(Result).GetSemantics(), Port.Constraint))
 				return Builder.Fail("Function port value has an incompatible evaluation stage.");
-			return Result;
+			return Result == Index ? Value : FValue(Result);
 		}
 		if (const auto* Texture = Value.GetTextureDefault(); Texture && Texture->Type == Type) return Value;
 		if (Value.GetAttributes() && Type == EMaterialProgramValueType::MaterialAttributes) return Value;
@@ -149,8 +149,8 @@ namespace Durin
 			if (Scope->Function == Function || ++Depth >= MaterialFunctionMaxCallDepth)
 				return Fail("Function Build contains recursion or exceeds the call depth bound.");
 
-		auto& Child = Builder.Subgraphs[{Builder.Context, &Call}];
-		Child = {.Parent = Builder.Context, .Call = &Call, .Function = Function};
+		auto* Parent = Builder.Context;
+		Parent->Current->second.Subgraph = std::make_unique<FGraphBuilderImpl::FSubgraphContext>(Parent, &Call, Function);
 		Builder.RegisterFunction(Function);
 #endif
 	}

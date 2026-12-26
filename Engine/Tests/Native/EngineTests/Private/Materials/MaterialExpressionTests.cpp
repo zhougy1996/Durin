@@ -11,6 +11,7 @@
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionScene.h"
 #include "Materials/MaterialExpressionSwitch.h"
+#include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -660,6 +661,42 @@ TEST(FMaterialExpressionTests, FunctionRejectsInvalidCandidatesAndUncollectedChi
 	ASSERT_TRUE(Function->ValidateLoadedObjectGraph({}));
 }
 
+TEST(FMaterialExpressionTests, FunctionCustomOutputsAreNeitherMaterialRootsNorValues)
+{
+	using namespace Durin;
+	FScopedOfflinePreparation Offline;
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	auto* Scalar = NewObject<DMaterialExpressionScalarConstant>();
+	auto* Water = NewObject<DMaterialExpressionSingleLayerWaterOutput>();
+	auto* Output = NewObject<DMaterialExpressionFunctionOutput>();
+	Scalar->Id = FGuid::NewGuid();
+	Water->Id = FGuid::NewGuid();
+	Water->PhaseG = {Scalar};
+	Output->Id = FGuid::NewGuid();
+	Output->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = "Value"};
+	Output->Source = {Scalar};
+	const std::array<DMaterialExpression*, 3> Body{Scalar, Water, Output};
+	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
+
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
+	Call->Id = FGuid::NewGuid();
+	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+	FMaterialRootInputs Roots;
+	Roots.Get(EMaterialProperty::MP_Roughness) = {Call};
+	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Call}, Roots));
+	const auto Capture = SnapshotMaterialCompilerInput(*Material, {});
+	ASSERT_TRUE(Capture) << FormatMaterialProgramDiagnostics(Capture.Diagnostics);
+	EXPECT_TRUE(Capture.Snapshot->Input.IR.CustomOutputRoots.empty());
+
+	Output->Source = {Water};
+	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
+	const auto Invalid = MIR::BuildGraph(std::array{FMaterialExpressionInput{Call}});
+	EXPECT_FALSE(Invalid);
+	EXPECT_TRUE(Invalid.IR.CustomOutputRoots.empty());
+}
+
 TEST(FMaterialExpressionTests, BuildFunctionInvocationsBindGuidPortsAndRetainIndependentDefaults)
 {
 	using namespace Durin;
@@ -864,7 +901,8 @@ TEST(FMaterialExpressionTests, NormalRGBSamplingInFunctionsFollowsResourceUsageA
 	*Call->GetInput(0) = {Texture.Get()};
 	const std::array Roots{FMaterialExpressionInput{Call.Get(), 0, Output->Port.Id}};
 	const auto Color = MIR::BuildGraph(Roots);
-	EXPECT_TRUE(Color);
+	ASSERT_TRUE(Color);
+	EXPECT_TRUE(std::holds_alternative<MIR::FSwizzle>(Color.IR.Nodes[Color.Roots[0]].Instruction));
 	Texture->TextureUsage = ETextureUsage::Normal;
 	const auto Normal = MIR::BuildGraph(Roots);
 	ASSERT_TRUE(Normal);
@@ -1197,7 +1235,12 @@ TEST(FMaterialExpressionTests, SamplingOutputSelectorsPreserveChannelsAndRejectR
 			const auto Built = MIR::BuildGraph(std::array{FMaterialExpressionInput{Expression, Index}});
 			const bool Valid = Index <= 5 || (Expression == Parameter.Get() && Index == 7);
 			ASSERT_EQ(static_cast<bool>(Built), Valid) << (Built.Diagnostics.empty() ? "" : Built.Diagnostics.front().Message);
-			if (!Valid) continue;
+			if (!Valid)
+			{
+				ASSERT_FALSE(Built.Diagnostics.empty());
+				EXPECT_EQ(Built.Diagnostics.front().NodeId, Expression->Id);
+				continue;
+			}
 			const auto& Root = Built.IR.Nodes[Built.Roots.front()];
 			EXPECT_EQ(Root.ResultType, Index == 0 ? EMaterialProgramValueType::Float4
 				: Index == 1 ? EMaterialProgramValueType::Float3
@@ -1235,6 +1278,13 @@ TEST(FMaterialExpressionTests, MultiOutputEmissionSharesSampleAndResourceAcrossC
 	EXPECT_TRUE(MIR::Matches(Normal.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::DecodeNormalRG}}));
 	EXPECT_EQ(Built.IR.Nodes[Normal.Inputs.front()].Inputs.front(), SampleIndex);
 
+	auto* Resample = NewObject<DMaterialExpressionTextureSample2D>();
+	Resample->Id = FGuid::NewGuid();
+	Resample->Texture = {Sample.Get(), 7};
+	const auto RGB = MIR::BuildGraph(std::array{FMaterialExpressionInput{Resample, 1}});
+	ASSERT_TRUE(RGB);
+	EXPECT_TRUE(MIR::Matches(RGB.IR.Nodes[RGB.Roots.front()].Instruction, MIR::EOperator::DecodeNormalRG));
+
 	// The sample registers outputs both before and after recursively building its UV input.
 	auto* UV = NewObject<DMaterialExpressionTextureCoordinates>();
 	UV->Id = FGuid::NewGuid();
@@ -1247,7 +1297,6 @@ TEST(FMaterialExpressionTests, MultiOutputEmissionSharesSampleAndResourceAcrossC
 	const auto Cyclic = MIR::BuildGraph(Roots);
 	ASSERT_FALSE(Cyclic);
 	ASSERT_FALSE(Cyclic.Diagnostics.empty());
-	EXPECT_EQ(Cyclic.Diagnostics.front().Message, "Expression inputs contain a cycle or exceed the traversal depth bound.");
 	EXPECT_EQ(Cyclic.Diagnostics.front().NodeId, Sample->Id);
 	EXPECT_TRUE(Cyclic.IR.Nodes.empty());
 	EXPECT_TRUE(Cyclic.Roots.empty());

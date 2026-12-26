@@ -1,7 +1,6 @@
 #include "Materials/MaterialIR.h"
 #include "MaterialIRValidation.h"
 #include "Hash/CanonicalHash.h"
-#include "Materials/MaterialExpressionPins.h"
 
 namespace Durin
 {
@@ -26,52 +25,6 @@ namespace Durin
 		}
 		UpdateCanonicalHashString(Hash, Definition.Body);
 		Data = std::make_shared<const FData>(std::move(Definition), Hash.Finalize().ToString());
-	}
-
-	auto GetMaterialSampleOutputs(FMaterialExpressionTextureSample Sample) -> std::span<const FMaterialSampleOutputDefinition>
-	{
-		using Output = EMaterialSampleOutput;
-		using Type = EMaterialProgramValueType;
-		static constexpr std::array Definitions{
-			FMaterialSampleOutputDefinition{Output::RGB, "RGB", Type::Float3},
-			FMaterialSampleOutputDefinition{Output::R, "R", Type::Float, 0},
-			FMaterialSampleOutputDefinition{Output::G, "G", Type::Float, 1},
-			FMaterialSampleOutputDefinition{Output::B, "B", Type::Float, 2},
-			FMaterialSampleOutputDefinition{Output::A, "A", Type::Float, 3},
-			FMaterialSampleOutputDefinition{Output::RGBA, "RGBA", Type::Float4},
-			FMaterialSampleOutputDefinition{Output::Texture, "Texture", Type::Texture2D},
-		};
-		static const auto CubeDefinitions = [] {
-			auto Values = Definitions;
-			Values.back().Type = Type::TextureCube;
-			return Values;
-		}();
-		const auto& Outputs = Sample.Dimension == EMaterialTextureDimension::TextureCube ? CubeDefinitions : Definitions;
-		return std::span{Outputs}.first(Outputs.size() - (Sample.bParameter ? 0 : 1));
-	}
-
-	auto GetMaterialSampleOutputs(const MIR::FInstruction& Instruction) -> std::span<const FMaterialSampleOutputDefinition>
-	{
-		if (!IsMaterialSamplingNode(Instruction)) return {};
-		const bool bCube = MIR::MatchesAny(Instruction, MIR::ETexture::TextureSampleCube, MIR::EAuthoring::TextureSampleParameterCube);
-		return GetMaterialSampleOutputs(FMaterialExpressionTextureSample{
-			bCube ? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D,
-			std::holds_alternative<MIR::EAuthoring>(Instruction)});
-	}
-
-	auto FindMaterialSampleOutput(const MIR::FInstruction& Instruction, int32 OutputIndex) -> const FMaterialSampleOutputDefinition*
-	{
-		for (const auto& Output : GetMaterialSampleOutputs(Instruction))
-			if (static_cast<uint8>(Output.Id) == OutputIndex) return &Output;
-		return nullptr;
-	}
-
-	auto IsMaterialSamplingNode(const MIR::FInstruction& Instruction) -> bool
-	{
-		return MIR::Matches(Instruction, MIR::ETexture::TextureSampleCube)
-			|| MIR::Matches(Instruction, MIR::EAuthoring::TextureSampleParameterCube)
-			|| MIR::Matches(Instruction, MIR::ETexture::TextureSample2D)
-			|| MIR::Matches(Instruction, MIR::EAuthoring::TextureSampleParameter2D);
 	}
 
 	auto GetMaterialProgramNodeSignature(
@@ -357,7 +310,9 @@ namespace Durin
 		if (MIR::MatchesAny(Instruction, MIR::EExternal::CameraVector, MIR::EExternal::ScreenPosition,
 			MIR::ESceneTexture::SceneTexture, MIR::ESceneTexture::SceneDepth, MIR::EOperator::DecodeNormalRG,
 			MIR::EOperator::BlendNormalsRNM)
-			|| (IsMaterialSamplingNode(Instruction) && MIR::GetTextureReadMode(Instruction) != EMaterialTextureReadMode::Level))
+			|| (MIR::MatchesAny(Instruction, MIR::ETexture::TextureSampleCube, MIR::ETexture::TextureSample2D,
+				MIR::EAuthoring::TextureSampleParameterCube, MIR::EAuthoring::TextureSampleParameter2D)
+				&& MIR::GetTextureReadMode(Instruction) != EMaterialTextureReadMode::Level))
 			return WithStages(Result, Inputs, Stage::Pixel);
 		return WithStages(Result, Inputs);
 	}

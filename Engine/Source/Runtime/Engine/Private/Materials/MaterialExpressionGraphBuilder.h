@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Texture/TextureDefines.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -20,6 +19,7 @@ namespace Durin::MIR
 		explicit FGraphBuilderImpl(FBuildEnvironment Environment);
 		FGraphBuilderImpl(const FGraphBuilderImpl&) = delete;
 		auto operator=(const FGraphBuilderImpl&) -> FGraphBuilderImpl& = delete;
+		auto BuildExpression(const DMaterialExpression& Expression, std::optional<int32> OutputIndex = {}) -> FValue;
 		auto Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult;
 		auto TakeFunctionOwners() -> std::vector<FMaterialFunctionOwnerStamp>;
 		auto FinishFunctionPreview(const DMaterialFunction& Preview, FGuid OutputId,
@@ -30,16 +30,23 @@ namespace Durin::MIR
 	private:
 		auto FunctionPreviewInput(EMaterialProgramValueType Type) -> FValue;
 		auto FunctionPreviewColor(const FValue& Value, EMaterialProgramValueType Type) -> uint32;
-		auto BuildCustomOutputs(std::span<const TObjectPtr<DMaterialExpression>> Expressions, const FMaterialGraphRoots* Demanded) -> void;
 		friend class FEmitter;
 		auto Resolve(const FMaterialExpressionInput& Input) -> FValue;
 		auto Fail(std::string Message) -> uint32;
+		struct FSubgraphContext;
+		struct FExpressionState
+		{
+			bool bBuilt = false;
+			std::map<int32, FValue> Outputs;
+			std::unique_ptr<FSubgraphContext> Subgraph;
+		};
 		struct FSubgraphContext
 		{
 			FSubgraphContext* Parent = nullptr;
 			const DMaterialExpressionFunctionCall* Call = nullptr;
 			const DMaterialFunction* Function = nullptr;
-			const DMaterialExpression* CurrentExpression = nullptr;
+			std::unordered_map<const DMaterialExpression*, FExpressionState> Expressions;
+			decltype(Expressions)::value_type* Current = nullptr;
 		};
 #if DURIN_WITH_EDITORONLY_DATA
 		auto RegisterFunction(const DMaterialFunction* Function) -> void;
@@ -53,16 +60,9 @@ namespace Durin::MIR
 		std::vector<uint32> Depths;
 		uint32 LinkCount = 0;
 		std::map<const DMaterialFunction*, FMaterialFunctionOwnerStamp> Functions;
-		std::unordered_map<FName, ETextureUsage> TextureUsages;
 		FSubgraphContext RootContext;
 		FSubgraphContext* Context = &RootContext;
-		using FExpressionKey = std::pair<const FSubgraphContext*, const DMaterialExpression*>;
-		std::set<FExpressionKey> Active;
-		std::set<FExpressionKey> Built;
-		std::map<std::pair<FExpressionKey, int32>, FValue> Values;
-		std::map<FExpressionKey, FSubgraphContext> Subgraphs;
-		auto BuildExpression(const DMaterialExpression& Expression) -> void;
-		auto ReportMissingOutput(const DMaterialExpression& Expression, const FMaterialExpressionInput& Input) -> void;
+		uint32 TraversalDepth = 0;
 	};
 
 }

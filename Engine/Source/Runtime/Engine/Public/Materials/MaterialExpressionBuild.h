@@ -35,7 +35,7 @@ namespace Durin
 		struct FValue
 		{
 			FValue() = default;
-			FValue(uint32 Index) : Value(Index) {}
+			FValue(uint32 Index, bool bDecodeNormal = false) : Value(FNodeRef{Index, bDecodeNormal}) {}
 			FValue(FTextureDefault Texture) : Value(std::move(Texture)) {}
 			FValue(FStaticBoolReference StaticBool) : Value(std::move(StaticBool)) {}
 			auto GetAttributes() const -> const FAttributes*
@@ -45,8 +45,13 @@ namespace Durin
 			}
 			auto GetIndex() const -> uint32
 			{
-				const auto* Index = std::get_if<uint32>(&Value);
-				return Index ? *Index : InvalidIndex;
+				const auto* Node = std::get_if<FNodeRef>(&Value);
+				return Node ? Node->Index : InvalidIndex;
+			}
+			auto NeedsNormalDecode() const -> bool
+			{
+				const auto* Node = std::get_if<FNodeRef>(&Value);
+				return Node && Node->bDecodeNormal;
 			}
 			auto GetTextureDefault() const -> const FTextureDefault* { return std::get_if<FTextureDefault>(&Value); }
 			auto GetStaticBool() const -> const FStaticBoolReference* { return std::get_if<FStaticBoolReference>(&Value); }
@@ -55,10 +60,11 @@ namespace Durin
 			explicit FValue(const FAttributes& Attributes) : Value(&Attributes) {}
 			auto IsValid(size_t NodeCount) const -> bool
 			{
-				const auto* Index = std::get_if<uint32>(&Value);
-				return !Index || *Index < NodeCount;
+				const auto* Node = std::get_if<FNodeRef>(&Value);
+				return !Node || Node->Index < NodeCount;
 			}
-			std::variant<uint32, FTextureDefault, FStaticBoolReference, const FAttributes*> Value = InvalidIndex;
+			struct FNodeRef { uint32 Index; bool bDecodeNormal; };
+			std::variant<FNodeRef, FTextureDefault, FStaticBoolReference, const FAttributes*> Value = FNodeRef{InvalidIndex, false};
 		};
 
 		struct FBuildEnvironment
@@ -137,7 +143,6 @@ namespace Durin
 				const FMaterialExpressionInput& High) -> uint32;
 			ENGINE_API auto FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
 				const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> uint32;
-			ENGINE_API auto IsNormalTexture(uint32 Index) const -> bool;
 			ENGINE_API auto Fail(std::string Message) -> void;
 			ENGINE_API auto GetNode(uint32 Index) const -> const FNode&;
 		private:
