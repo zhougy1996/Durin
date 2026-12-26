@@ -31,7 +31,7 @@ namespace Durin
 		virtual auto GetCustomMovement(uint8 Id, double AvailableSeconds) -> FCustomMovementStep { return {}; }
 
 	private:
-		auto GatherTickPrerequisites(std::vector<FTickFunction*>& Out) const -> void override;
+		ENGINE_API auto GatherTickPrerequisites(std::vector<FTickFunction*>& Out) const -> void override;
 		auto ShouldMoveWithoutIntent() const -> bool final { return true; }
 
 		DPROPERTY()
