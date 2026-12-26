@@ -1638,7 +1638,7 @@ TEST(FVolumeTextureTests, DdcBuildIsStableAndKeySensitive)
 		.Depth = Source.Depth,
 		.Settings = {},
 		.BuilderVersion = Durin::ITextureCompressorModule::Get()->GetBuildVersion(Durin::ETextureBuildKind::VolumeTexture),
-		.TargetPlatform = Durin::ECookTargetPlatform::Win64,
+		.TargetPlatform = Durin::GetHostCookPlatform(),
 		.TargetProfile = Durin::ECookTargetProfile::Game};
 	std::string KeyError;
 	EXPECT_TRUE(Durin::Testing::BuildVolumeTextureDerivedDataKey(

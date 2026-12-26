@@ -197,8 +197,8 @@ TEST_F(FContentBrowserModelTests, IndexedProjectionRetainsSourceItemsAcrossReque
 		FProviderQueryFixture ModelSource;
 		const auto Directory = (Root / "Content").generic_string();
 		const auto Snapshot = ModelSource.MakeSnapshot(ItemDescriptions({
-			{.Name = "B", .PhysicalPath = Directory + "/B", .FileSize = 10},
-			{.Name = "A", .PhysicalPath = Directory + "/A", .FileSize = 20}}));
+			{.Name = "B", .VirtualPath = "/ContentBrowserTests/B", .PhysicalPath = Directory + "/B", .FileSize = 10},
+			{.Name = "A", .VirtualPath = "/ContentBrowserTests/A", .PhysicalPath = Directory + "/A", .FileSize = 20}}));
 		Original = ContentBrowserQuery::Project(Snapshot, Directory, {});
 		ASSERT_EQ(Original.size(), 2);
 		First = &Original.front();

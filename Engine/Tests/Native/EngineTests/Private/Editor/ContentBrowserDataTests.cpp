@@ -396,6 +396,8 @@ namespace
 		const auto SiblingPath = Sibling->GetObjectPath();
 		FContentBrowserItem Renamed, Lowercase;
 		ASSERT_TRUE(ItemAt(Asset->GetObjectPath()).Rename("Chosen", Renamed));
+		std::string Reason;
+		ASSERT_TRUE(Renamed.CanRename("chosen", &Reason)) << Reason;
 		ASSERT_TRUE(Renamed.Rename("chosen", Lowercase));
 		EXPECT_EQ(Lowercase.GetVirtualPath(), "/ProviderTests/chosen.chosen");
 		EXPECT_EQ(Asset->GetObjectPath(), Lowercase.GetVirtualPath());

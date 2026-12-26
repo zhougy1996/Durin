@@ -364,7 +364,7 @@ namespace Durin::LevelEditor
 			IO.DisplaySize = {640, 480};
 			IO.IniFilename = nullptr;
 			IO.Fonts->Build();
-			IO.AddKeyEvent(ImGuiMod_Ctrl, true);
+			IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, true);
 			IO.AddKeyEvent(ImGuiKey_G, true);
 			ImGui::NewFrame();
 			EXPECT_STREQ(MonaImGui::GetCommandShortcut(Commands->FocusSelection), "Ctrl+G");
@@ -1037,7 +1037,7 @@ namespace Durin::LevelEditor
 				ImGui::Render();
 			};
 			Frame();
-			IO.AddKeyEvent(ImGuiMod_Ctrl, true);
+			IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, true);
 			IO.AddKeyEvent(ImGuiKey_V, true);
 			Frame();
 			Tick();

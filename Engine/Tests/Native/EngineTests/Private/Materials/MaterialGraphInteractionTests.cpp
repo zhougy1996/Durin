@@ -28,6 +28,14 @@
 #include "Misc/Paths.h"
 #include "Asset/PackageSerialization.h"
 
+namespace
+{
+	auto CreateTestImGuiContext()
+	{
+		return std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)>(ImGui::CreateContext(), ImGui::DestroyContext);
+	}
+}
+
 TEST(FMaterialGraphInteractionTests, ParameterValueControlsCommitOnReleaseEscapeAndDisappearance)
 {
 	Testing::FScopedMountRegistryFixture MountRegistry;
@@ -52,7 +60,7 @@ TEST(FMaterialGraphInteractionTests, ParameterValueControlsCommitOnReleaseEscape
 		Durin::Tests::FTestEditorTransactorOwner Transactions;
 		int Errors = 0;
 		FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material), {.ReportError = [&](std::string Error) { ++Errors; ADD_FAILURE() << Error; }}};
-		auto* Context = ImGui::CreateContext();
+		const auto Context = CreateTestImGuiContext();
 		auto& IO = ImGui::GetIO();
 		IO.DisplaySize = {900, 500}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
 		IO.MouseDoubleClickTime = 0.f; // Each click or drag below is a separate gesture.
@@ -127,7 +135,6 @@ TEST(FMaterialGraphInteractionTests, ParameterValueControlsCommitOnReleaseEscape
 		EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 0u);
 		EXPECT_EQ(Errors, 0);
 		Canvas.CancelPendingEdits();
-		ImGui::DestroyContext(Context);
 		MarkObjectHierarchyAsGarbage(Package);
 	}
 }
@@ -150,7 +157,7 @@ TEST(FMaterialGraphInteractionTests, ColorPopupGroupsDragsAndRestoresOriginalOnC
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material),
 		{.ReportError = [](std::string Error) { ADD_FAILURE() << Error; }}};
-	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Context(ImGui::CreateContext(), ImGui::DestroyContext);
+	const auto Context = CreateTestImGuiContext();
 	auto& IO = ImGui::GetIO();
 	IO.ConfigInputTrickleEventQueue = false;
 	IO.DisplaySize = {900, 600}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
@@ -383,7 +390,7 @@ TEST(FMaterialGraphInteractionTests, FunctionDefaultControlsPreserveInheritedCom
 		Durin::Tests::FTestEditorTransactorOwner Transactions;
 		FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material), {.ReportError = [](std::string Error) { ADD_FAILURE() << Error; }}};
 		ASSERT_TRUE(Canvas.SelectAndFrame(CallId));
-		auto* Context = ImGui::CreateContext();
+		const auto Context = CreateTestImGuiContext();
 		auto& IO = ImGui::GetIO();
 		IO.DisplaySize = {800, 600}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
 		IO.Fonts->AddFontDefault(); IO.Fonts->Build();
@@ -410,8 +417,9 @@ TEST(FMaterialGraphInteractionTests, FunctionDefaultControlsPreserveInheritedCom
 		ASSERT_NE(Call, nullptr);
 		EXPECT_TRUE(Call->FindInputInfo(PortId).InlineDefault.empty());
 		Frame(true); Frame();
-		IO.AddKeyEvent(ImGuiMod_Ctrl, true); IO.AddKeyEvent(ImGuiKey_A, true); Frame();
-		IO.AddKeyEvent(ImGuiKey_A, false); IO.AddKeyEvent(ImGuiMod_Ctrl, false); Frame();
+		const auto Modifier = IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+		IO.AddKeyEvent(Modifier, true); IO.AddKeyEvent(ImGuiKey_A, true); Frame();
+		IO.AddKeyEvent(ImGuiKey_A, false); IO.AddKeyEvent(Modifier, false); Frame();
 		IO.AddInputCharactersUTF8("2"); Frame();
 		IO.AddKeyEvent(ImGuiKey_Enter, true); Frame();
 		IO.AddKeyEvent(ImGuiKey_Enter, false); Frame();
@@ -424,7 +432,6 @@ TEST(FMaterialGraphInteractionTests, FunctionDefaultControlsPreserveInheritedCom
 		Frame();
 		EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 0u);
 		Canvas.CancelPendingEdits();
-		ImGui::DestroyContext(Context);
 	}
 }
 
@@ -499,7 +506,7 @@ TEST(FMaterialGraphInteractionTests, FunctionCanvasConnectsAndMovesNodesWithUndo
 	ASSERT_TRUE(Other);
 	const auto Port = Testing::CreatedNodeId(AuthoringGraph->AddPort(true, {.Name = "Amount"}, {Constant.value()}, 350, 300, false));
 	ASSERT_TRUE(Port);
-	ImGuiContext* Context = ImGui::CreateContext();
+	const auto Context = CreateTestImGuiContext();
 	auto& IO = ImGui::GetIO();
 	IO.DisplaySize = {1200, 1000}; IO.DeltaTime = 1.0f / 60.0f; IO.IniFilename = nullptr;
 	IO.Fonts->AddFontDefault(); IO.Fonts->Build();
@@ -600,7 +607,6 @@ TEST(FMaterialGraphInteractionTests, FunctionCanvasConnectsAndMovesNodesWithUndo
 	EXPECT_NE(AuthoringGraph->FindNode(FirstId), nullptr);
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_NE(AuthoringGraph->FindNode(SecondId), nullptr);
-	ImGui::DestroyContext(Context);
 	Transactions->Reset(); MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -639,7 +645,7 @@ TEST(FMaterialGraphInteractionTests, CanvasConnectsASecondFunctionOutputAndRefre
 	auto Presentation = Material->GetMaterialGraphPresentation();
 	Material->SetRootPosition(700, 0);
 	ASSERT_TRUE(Material->SetMaterialGraphPresentation(Presentation) != Durin::EMaterialGraphPresentationResult::Rejected);
-	ImGuiContext* Context = ImGui::CreateContext();
+	const auto Context = CreateTestImGuiContext();
 	auto& IO = ImGui::GetIO();
 	IO.DisplaySize = {1200, 720}; IO.DeltaTime = 1.0f / 60.0f; IO.IniFilename = nullptr;
 	IO.Fonts->AddFontDefault(); IO.Fonts->Build();
@@ -702,7 +708,6 @@ TEST(FMaterialGraphInteractionTests, CanvasConnectsASecondFunctionOutputAndRefre
 	ASSERT_TRUE(FunctionAuthoringGraph->RemovePort(true, Output.Id, false));
 	AssertLinks({});
 	EXPECT_EQ(Graph->FindOutputPin(AmountSource), nullptr);
-	ImGui::DestroyContext(Context);
 	MarkAsGarbage(Material); MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -723,7 +728,7 @@ TEST(FMaterialGraphInteractionTests, ParameterCanvasDragMovesNodeWithoutEditingI
 		FResolvedMaterialParameter Initial;
 		ASSERT_TRUE(Material->ResolveParameterValueByInfo(Material->FindParameterDefinition(ParameterId)->GetParameterInfo(), Initial));
 		const auto Presentation = Material->GetMaterialGraphPresentation();
-		ImGuiContext* Context = ImGui::CreateContext();
+		const auto Context = CreateTestImGuiContext();
 		auto& IO = ImGui::GetIO();
 		IO.DisplaySize = {1200, 720}; IO.DeltaTime = 1.0f / 60.0f; IO.IniFilename = nullptr;
 		IO.Fonts->AddFontDefault(); IO.Fonts->Build();
@@ -770,7 +775,6 @@ TEST(FMaterialGraphInteractionTests, ParameterCanvasDragMovesNodeWithoutEditingI
 		EXPECT_TRUE(Transactions->Redo());
 		ASSERT_TRUE(Material->ResolveParameterValueByInfo(Material->FindParameterDefinition(ParameterId)->GetParameterInfo(), Restored));
 		EXPECT_EQ(Restored.Value, Final.Value);
-		ImGui::DestroyContext(Context);
 		MarkAsGarbage(Material); CollectGarbage(Durin::EObjectFlags::Standalone);
 	}
 }
@@ -790,7 +794,7 @@ TEST(FMaterialGraphInteractionTests, CanvasLinkReleaseEndsGestureAcrossFrames)
 	Presentation.Nodes = {{Source, 0, 0}, {Destination, 350, 0}, {PreviousSource, 0, 300}};
 	Material->SetRootPosition(700, 0);
 	ASSERT_TRUE(Material->SetMaterialGraphPresentation(Presentation) != Durin::EMaterialGraphPresentationResult::Rejected);
-	ImGuiContext* Context = ImGui::CreateContext();
+	const auto Context = CreateTestImGuiContext();
 	auto& IO = ImGui::GetIO();
 	IO.DisplaySize = {1200, 720};
 	IO.DeltaTime = 1.0f / 60.0f;
@@ -879,7 +883,6 @@ TEST(FMaterialGraphInteractionTests, CanvasLinkReleaseEndsGestureAcrossFrames)
 	EXPECT_EQ(Errors, 0);
 	Canvas.CancelPendingEdits();
 	Transactions->Reset();
-	ImGui::DestroyContext(Context);
 	MarkAsGarbage(Material);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -897,7 +900,7 @@ TEST(FMaterialGraphInteractionTests, ConstantInputCommitsWhenFocusLeavesOrEscape
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	FMaterialGraphCanvas Canvas{*Graph, {.ReportError = [](std::string Error) { ADD_FAILURE() << Error; }}};
 	ASSERT_TRUE(Canvas.SelectAndFrame(Id));
-	auto* Context = ImGui::CreateContext();
+	const auto Context = CreateTestImGuiContext();
 	auto& IO = ImGui::GetIO();
 	IO.DisplaySize = {800, 480}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
 	IO.MouseDoubleClickTime = 0.0f;
@@ -928,11 +931,13 @@ TEST(FMaterialGraphInteractionTests, ConstantInputCommitsWhenFocusLeavesOrEscape
 	Frame();
 	Frame();
 	const auto TypeValue = [&](const char* Text) {
-		IO.AddKeyEvent(ImGuiMod_Ctrl, true);
+		const auto Modifier = IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+		IO.AddKeyEvent(Modifier, true);
 		Frame(true, true, true);
 		Frame(false, true, true);
-		IO.AddKeyEvent(ImGuiMod_Ctrl, false);
-		EXPECT_TRUE(ImGui::TempInputIsActive(ImGui::GetActiveID()));
+		IO.AddKeyEvent(Modifier, false);
+		ASSERT_NE(ImGui::GetActiveID(), 0u);
+		ASSERT_TRUE(ImGui::TempInputIsActive(ImGui::GetActiveID()));
 		IO.AddInputCharactersUTF8(Text);
 		Frame(false, true, true);
 	};
@@ -964,7 +969,6 @@ TEST(FMaterialGraphInteractionTests, ConstantInputCommitsWhenFocusLeavesOrEscape
 	EXPECT_EQ(Transactions->GetQueueLength(), 3u);
 	EXPECT_TRUE(Transactions->Undo());
 	EXPECT_DOUBLE_EQ(GetValue().x, 9.0);
-	ImGui::DestroyContext(Context);
 }
 
 TEST(FMaterialGraphInteractionTests, ParameterTextCommitsOnFocusLossOrEnterAndCancelsOnEscape)
@@ -982,7 +986,7 @@ TEST(FMaterialGraphInteractionTests, ParameterTextCommitsOnFocusLossOrEnterAndCa
 	const auto NodeId = Created->Id;
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material), {.ReportError = [](std::string Error) { ADD_FAILURE() << Error; }}};
-	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Context(ImGui::CreateContext(), ImGui::DestroyContext);
+	const auto Context = CreateTestImGuiContext();
 	auto& IO = ImGui::GetIO();
 	IO.DisplaySize = {800, 480}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
 	IO.Fonts->AddFontDefault(); IO.Fonts->Build();
@@ -1041,7 +1045,7 @@ TEST(FMaterialGraphInteractionTests, ParameterTextCommitsOnFocusLossOrEnterAndCa
 TEST(FMaterialGraphInteractionTests, CanvasCreationShortcutsRespectGesturesAndUndo)
 {
 	auto* Material = NewObject<DMaterial>();
-	ImGuiContext* Context = ImGui::CreateContext();
+	const auto Context = CreateTestImGuiContext();
 	auto& IO = ImGui::GetIO();
 	IO.DisplaySize = {1200, 720};
 	IO.DeltaTime = 1.0f / 60.0f;
@@ -1113,7 +1117,6 @@ TEST(FMaterialGraphInteractionTests, CanvasCreationShortcutsRespectGesturesAndUn
 	EXPECT_EQ(Errors, 0);
 	Canvas.CancelPendingEdits();
 	Transactions->Reset();
-	ImGui::DestroyContext(Context);
 	MarkAsGarbage(Material); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -1162,7 +1165,7 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionAndClipboardEd
 	const auto CreatedConsumer = DocumentCommandGraph->CreateExpression(*Consumer.Get(), 350, 0, false);
 	ASSERT_TRUE(CreatedConsumer);
 	const auto ConsumerId = Testing::GraphNodeId(CreatedConsumer);
-	ImGuiContext* Context = ImGui::CreateContext();
+	const auto Context = CreateTestImGuiContext();
 	auto& IO = ImGui::GetIO();
 	IO.DisplaySize = {1200, 760}; IO.DeltaTime = 1.0f / 60.0f; IO.IniFilename = nullptr;
 	IO.Fonts->AddFontDefault(); IO.Fonts->Build();
@@ -1309,7 +1312,6 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionAndClipboardEd
 	EXPECT_EQ(Errors, 0);
 	Canvas.CancelPendingEdits();
 	Transactions->Reset();
-	ImGui::DestroyContext(Context);
 	MarkAsGarbage(Owner); MarkAsGarbage(Dependency); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -1364,7 +1366,7 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SurfaceDetailsCommitImmediatelyAndU
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Owner), {.ReportError = [](std::string Error) { ADD_FAILURE() << Error; }}};
 	ASSERT_TRUE(Canvas.SelectAndFrame(SurfaceId));
-	auto* Context = ImGui::CreateContext();
+	const auto Context = CreateTestImGuiContext();
 	auto& IO = ImGui::GetIO();
 	IO.DisplaySize = {800, 600}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
 	IO.Fonts->AddFontDefault(); IO.Fonts->Build();
@@ -1401,7 +1403,6 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SurfaceDetailsCommitImmediatelyAndU
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Edited->AttributeIDs, (std::vector<FGuid>{NormalID}));
 	CheckConnections(false);
-	ImGui::DestroyContext(Context);
 	Transactions->Reset();
 	MarkAsGarbage(Owner); CollectGarbage(Durin::EObjectFlags::Standalone);
 }

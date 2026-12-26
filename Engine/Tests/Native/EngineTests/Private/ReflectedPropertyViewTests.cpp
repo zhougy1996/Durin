@@ -386,7 +386,7 @@ namespace
 		static constexpr FPropertyMetadataParams Axis{.Units = EPropertyUnit::Meters, .Step = Number::FromFloat(.25f),
 			.Precision = 4, .ClampMin = Number::FromFloat(-2), .UIMax = Number::FromFloat(1)};
 		static const auto Direction = DurinCodeGen::WithTypedMetadata(DurinCodeGen::FStructPropertyParams{
-			"Direction", EPropertyFlags::Edit, 1, STRUCT_OFFSET(FNumericGroup, Direction), &Z_Construct_DStruct_FVector3f}, &Axis);
+			"Direction", EPropertyFlags::Edit, 1, offsetof(FNumericGroup, Direction), &Z_Construct_DStruct_FVector3f}, &Axis);
 		static const DurinCodeGen::FPropertyParamsBase* Fields[] = {&Direction};
 		static const DurinCodeGen::FStructParams Params{[] { return Type; }, "FNumericGroup", "FNumericGroup",
 			sizeof(FNumericGroup), alignof(FNumericGroup), Fields, std::size(Fields), &GetDStructOps<FNumericGroup>()};
@@ -1435,8 +1435,8 @@ TEST(FReflectedPropertyViewTests, MapKeyInteractionRetainsIdentityAndCommitsHidd
 			EXPECT_STREQ(GImGui->InputTextState.TextA.Data, "Alpha");
 		};
 		const auto TypeKey = [&](const char* Name, const std::function<void()>& BeforeSettlement = {}) {
-			IO.AddKeyEvent(ImGuiMod_Ctrl, true); IO.AddKeyEvent(ImGuiKey_A, true); Frame();
-			IO.AddKeyEvent(ImGuiKey_A, false); IO.AddKeyEvent(ImGuiMod_Ctrl, false);
+			IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, true); IO.AddKeyEvent(ImGuiKey_A, true); Frame();
+			IO.AddKeyEvent(ImGuiKey_A, false); IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, false);
 			IO.AddInputCharactersUTF8(Name);
 			Frame(true, BeforeSettlement);
 		};
@@ -1621,10 +1621,10 @@ TEST(FReflectedPropertyViewTests, NumberAndTextHandoffHasTheSameUndoBoundariesIn
 		};
 		Draw(); Draw();
 		IO.AddMousePosEvent(NumberPos.x, NumberPos.y);
-		IO.AddKeyEvent(ImGuiMod_Ctrl, true);
+		IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, true);
 		IO.AddMouseButtonEvent(ImGuiMouseButton_Left, true); Draw();
 		IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-		IO.AddKeyEvent(ImGuiMod_Ctrl, false); Draw();
+		IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, false); Draw();
 		IO.AddInputCharactersUTF8("7"); Draw();
 		ASSERT_EQ(Object->Value, 7);
 		IO.AddMousePosEvent(TextPos.x, TextPos.y);
@@ -1881,10 +1881,10 @@ TEST(FReflectedPropertyViewTests, MixedWidgetHandoffCommitsTwoEntriesInBothDrawO
 		};
 		Draw(); Draw();
 		IO.AddMousePosEvent(Position.x, Position.y);
-		IO.AddKeyEvent(ImGuiMod_Ctrl, true);
+		IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, true);
 		IO.AddMouseButtonEvent(ImGuiMouseButton_Left, true); Draw();
 		IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-		IO.AddKeyEvent(ImGuiMod_Ctrl, false); Draw();
+		IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, false); Draw();
 		if (bNumberOutgoing) IO.AddInputCharactersUTF8("1");
 		Draw(bNumberOutgoing ? nullptr : "a");
 		ASSERT_TRUE(View.IsEditing());
