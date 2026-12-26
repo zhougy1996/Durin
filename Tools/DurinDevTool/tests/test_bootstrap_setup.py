@@ -187,6 +187,17 @@ class TestVSCodeConfigLifecycle:
                 'console': 'integratedTerminal',
                 'MIMode': 'lldb',
             },
+            {
+                'name': 'MacOS-arm64-Release-DurinGame',
+                'type': 'cppdbg',
+                'request': 'launch',
+                'program': '${workspaceFolder}/Engine/Binaries/MacOS/Release/Runtime/DurinGame/DurinGame',
+                'args': ['--source-game', '--engine-root=${workspaceFolder}/Engine', '--project=${workspaceFolder}/Sandbox/Sandbox.dproject'],
+                'cwd': '${workspaceFolder}',
+                'stopAtEntry': False,
+                'console': 'integratedTerminal',
+                'MIMode': 'lldb',
+            },
         ]
 
 class TestBootstrapRegistry:

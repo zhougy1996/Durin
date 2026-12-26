@@ -69,3 +69,20 @@ def test_receipt_carries_plugin_compatibility_and_binary_binding(tmp_path):
     water=next(m for m in receipt['Modules'] if m['Name']=='Water')
     assert water['Binary']=='Binaries/Win64/Water.dll' and water['Phase']=='Providers'
     assert receipt['BuildInputs']==[dict(Path='Plugin/Water',Hash='descriptor-hash')]
+
+
+def test_macos_receipt_binds_arm64_and_system_policy(tmp_path):
+    args = fixture(tmp_path)
+    inputs = args["inputs"]
+    text = inputs.read_text().replace("Win64", "MacOS").replace("x64", "arm64")
+    inputs.write_text(text.replace("crt\t14.44.35207.0\n", ""))
+    receipt = PUBLISH(**args)
+    schema = validator("target-receipt-v1.schema.json")
+    schema.validate(receipt)
+    assert receipt["Prerequisites"] == {"SystemPolicy": "macos-system-v1", "Provenance": "fixture-abi"}
+    receipt["Identity"]["Platform"] = "Win64"
+    receipt["Identity"]["Architecture"] = "x64"
+    assert not schema.is_valid(receipt)
+    inputs.write_text(text.replace("arm64", "x64"))
+    with pytest.raises(ValueError, match="Unsupported receipt target"):
+        PUBLISH(**args)

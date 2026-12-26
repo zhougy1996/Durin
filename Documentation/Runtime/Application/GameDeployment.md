@@ -4,7 +4,7 @@ Summary: Explicit source Game and Runtime.json v2 startup paths and the native p
 
 Modules: Core, Launch, Projects, GameExport
 
-Last reviewed: 2026-11-15
+Last reviewed: 2026-12-26
 
 ## Startup modes
 
@@ -108,6 +108,13 @@ Content/Plugins/<Id>/...
 Content/Shaders/ShaderLibrary.dslb
 ```
 
+macOS arm64 uses the same manifest, Config and Content layout. The executable
+is `Binaries/MacOS/<ProjectName>` with its dylibs beside it. Launch it directly.
+There is no batch file. Stage checks arm64 Mach-O load commands and rejects
+absolute build or SDK search paths. Imports must resolve to declared colocated
+libraries or the system roots in the [macOS policy](../../../Engine/Source/Developer/GameExport/Contracts/macos-system-v1.json).
+The Metal runtime also ships the Vulkan loader linked by ApplicationCore.
+
 Content directories exist only when retained Cook outputs require them. Engine and
 project roots may both bind to `.`; consumers use explicit binary/config/content
 bindings. No discovery-only Engine directory or authored `.dproject` is deployed.
@@ -121,7 +128,9 @@ identity; absent a setting it defaults to `org.durin.<ProjectName>`. Set and ret
 an explicit identity when renaming the project. Sandbox authors `org.durin.Sandbox`.
 Neither output location nor Debug/Release changes this identity. IDs start with an
 ASCII letter and contain at most 128 letters, digits, dots, underscores or hyphens.
-The application owns these paths below LocalAppData:
+On macOS, `UserData.Policy=ApplicationSupport` selects
+`$HOME/Library/Application Support`. The per-application layout below is shared
+by both platforms. The application owns these paths under the selected base:
 
 ```text
 Durin/<ApplicationId>/Saved/Configs/DurinGame.yaml
@@ -134,7 +143,7 @@ configuration and optional user overrides in that order. Startup leaves an
 absent override file absent. Store only changed keys in the user file so other
 settings follow future releases. Existing overrides survive updates and relocation.
 
-`--user-data-root=<absolute-directory>` substitutes the LocalAppData base for
+`--user-data-root=<absolute-directory>` substitutes the platform storage base for
 isolated verification. It must resolve outside the installation. Launch checks
 path containment without creating the directories. Writers create their own
 directories and report failures without falling back to the installation or
@@ -227,7 +236,6 @@ Stage and orchestrated export share [fresh invocation directories and completion
 with no replacement or rollback. Editor/client and installed-style component behavior
 are described in that contract. Full SDK distribution, clean-machine qualification
 and remaining acceptance gates stay with the [active plan](../../Plans/GameExportPipeline.md).
-Debug tests do not redistribute
-Debug CRT or establish clean-machine prerequisites. The initial receipt backend
-supports Win64 MSVC Debug/Release. Stage 4 qualifies Debug-host Cook and local
-Debug/Release staging and startup; clean-machine redistribution remains open.
+Debug tests do not redistribute Debug CRT or establish clean-machine prerequisites.
+The source receipt backend supports Win64 x64 and macOS arm64 Debug/Release. Local export does not establish clean-machine redistribution,
+code signing or notarization.

@@ -2,7 +2,7 @@
 
 Summary: Define how build presets select independent runtime module closures and outputs.
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-26
 
 This document explains runtime variants, how presets select them, which compile
 definitions they expose, and what must be updated when adding one.
@@ -91,8 +91,9 @@ never mix generated reflection files, PCHs, or binaries across variants.
 Cooked runtime properties and payload readers remain available without source
 data. Authored publication/build paths reject use when source data is absent.
 
-The macOS profile includes `MacOS-arm64-Debug-DurinGame` for native Game layout
-and consumer validation, alongside its Editor presets.
+The macOS profile includes `MacOS-arm64-Debug-DurinGame` and
+`MacOS-arm64-Release-DurinGame` alongside its Editor presets. Both Game
+presets publish project receipts for [Game export](../../Editor/Guides/ExportingGames.md).
 
 ## Module Selection
 

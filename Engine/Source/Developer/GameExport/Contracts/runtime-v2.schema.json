@@ -105,7 +105,10 @@
       ],
       "properties": {
         "Policy": {
-          "const": "LocalAppData"
+          "enum": [
+            "LocalAppData",
+            "ApplicationSupport"
+          ]
         },
         "Namespace": {
           "const": "Durin"
@@ -250,6 +253,55 @@
             "properties": {
               "CRT": {
                 "const": "vcredist-x64"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "Identity": {
+            "properties": {
+              "Platform": {
+                "const": "MacOS"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "Prerequisites": {
+            "properties": {
+              "SystemPolicy": {
+                "const": "macos-system-v1"
+              }
+            }
+          },
+          "UserData": {
+            "properties": {
+              "Policy": {
+                "const": "ApplicationSupport"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "Prerequisites": {
+            "properties": {
+              "SystemPolicy": {
+                "const": "win64-system-v1"
+              }
+            }
+          },
+          "UserData": {
+            "properties": {
+              "Policy": {
+                "const": "LocalAppData"
               }
             }
           }

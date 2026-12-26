@@ -19,7 +19,8 @@ def publish(inputs, workspace, artifacts, project, catalog, output):
     output.unlink(missing_ok=True)
     lines = inputs.read_text(encoding='utf-8-sig').splitlines()
     engine, platform, arch, config, variant, abi, name = lines[:7]
-    if platform != 'Win64' or variant != 'DurinGame' or config not in ('Debug', 'Release'):
+    if (platform not in ('Win64', 'MacOS') or (platform == 'MacOS' and arch != 'arm64')
+            or variant != 'DurinGame' or config not in ('Debug', 'Release')):
         raise ValueError('Unsupported receipt target')
     roots = {'Engine': workspace / 'Engine', 'Project': project.parent, 'Artifacts': artifacts, 'Dependencies': (workspace/'Engine/External').resolve(), 'Workspace': workspace}
     def source(path, host_input=False):
@@ -90,7 +91,7 @@ def publish(inputs, workspace, artifacts, project, catalog, output):
     input_records = sorted(captured.values(), key=lambda x: (x['Root'], x['Path']))
     if not cook_compatibility:
         raise ValueError("Missing Cook schema/provider compatibility")
-    if not crt_minimum:
+    if platform == 'Win64' and not crt_minimum:
         raise ValueError('Missing actual CRT toolset requirement')
     core = next(p for p in products if p['Module'] == 'Core' and p['Kind'] == 'NativeLibrary')
     receipt = dict(SchemaVersion=1, Status='succeeded', Identity=dict(EngineBuild=engine+':'+core['Sha256'],
@@ -99,7 +100,8 @@ def publish(inputs, workspace, artifacts, project, catalog, output):
         CookCompatibility=cook_compatibility, Inputs=input_records, BuildInputs=catalog_data["Inputs"], InputFingerprint=sha(''.join(x['Root']+'/'+x['Path']+':'+x['Sha256']+'\n' for x in input_records).encode()),
         SelectionFingerprint=sha(canonical(selection).encode()),
         Products=sorted(products, key=lambda x:x['Destination']), Modules=[modules[n] for n in sorted(modules)],
-        Prerequisites=dict(SystemPolicy='win64-system-v1', CRT='developer-debug-crt' if config=='Debug' else 'vcredist-x64',
+        Prerequisites=dict(SystemPolicy='macos-system-v1', Provenance=abi) if platform == 'MacOS' else
+            dict(SystemPolicy='win64-system-v1', CRT='developer-debug-crt' if config=='Debug' else 'vcredist-x64',
             MinimumVersion=crt_minimum, Provenance=abi, License='Microsoft Visual Studio runtime terms'))
     output.parent.mkdir(parents=True, exist_ok=True)
     temp = output.with_suffix('.tmp'); temp.write_text(canonical(receipt), encoding='utf-8'); temp.replace(output)

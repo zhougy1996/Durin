@@ -51,7 +51,7 @@ def generate_backend(engine, runtime, cmake, output):
         output.write_text(content, encoding="utf-8")
 
 
-def publish(recipe, runtime, engine, compatibility, abi, backend_file):
+def publish(recipe, runtime, engine, compatibility, abi, backend_file, platform):
     runtime.mkdir(parents=True, exist_ok=True)
     files = {}
     for line in recipe.read_text(encoding="utf-8").splitlines():
@@ -67,9 +67,13 @@ def publish(recipe, runtime, engine, compatibility, abi, backend_file):
         files[dest.name] = digest
     backend = runtime / "ExportBackend.json"
     data = json.loads(backend_file.read_text(encoding="utf-8"))
-    data.update(Component="ExportComponent.json", AssetTool="DurinAssetTool.exe", PolicyFile="ExportPolicy.json")
+    if platform not in {"MacOS", "Win64"}:
+        raise ValueError("Unsupported export component platform")
+    mac = platform == "MacOS"
+    asset_tool = "DurinAssetTool" if mac else "DurinAssetTool.exe"
+    data.update(Component="ExportComponent.json", AssetTool=asset_tool, PolicyFile="ExportPolicy.json")
     write(backend, data)
-    shutil.copy2(engine / "Source/Developer/GameExport/Contracts/win64-system-v1.json", runtime / "ExportPolicy.json")
+    shutil.copy2(engine / "Source/Developer/GameExport/Contracts" / ("macos-system-v1.json" if mac else "win64-system-v1.json"), runtime / "ExportPolicy.json")
     for item in [backend, runtime / "ExportPolicy.json"]:
         files[item.name] = sha(item)
     for schema in (engine / "Source/Developer/GameExport/Contracts").glob("*.schema.json"):
@@ -78,8 +82,8 @@ def publish(recipe, runtime, engine, compatibility, abi, backend_file):
         shutil.copy2(schema, target)
         files[target.relative_to(runtime).as_posix()] = sha(target)
     component = dict(SchemaVersion=1, Name="DurinExportTool", ProtocolVersion=1,
-                     EngineBuild="source:" + compatibility, Platform="Win64", Architecture="x64", ToolchainABI=abi,
-                     DefaultBackend="source", EngineRoot=str(engine), Worker="DurinExportTool.exe", AssetTool="DurinAssetTool.exe",
+                     EngineBuild="source:" + compatibility, Platform=platform, Architecture="arm64" if mac else "x64", ToolchainABI=abi,
+                     DefaultBackend="source", EngineRoot=str(engine), Worker="DurinExportTool" if mac else "DurinExportTool.exe", AssetTool=asset_tool,
                      Capabilities=["preview", "stage-prebuilt", "export-prebuilt", "build-source", "cook", "verify", "archive"],
                      Files=[dict(Path=p, Sha256=h) for p, h in sorted(files.items())],
                      Schemas=sorted(p for p in files if p.startswith("Contracts/")), ProviderMetadata=[], BackendMetadata="ExportBackend.json")
@@ -135,7 +139,8 @@ def bundle(component_file, project, receipt_file, destination, cook=None):
     backend = dict(SchemaVersion=1, Kind="prebuilt-stage", Component="ExportComponent.json",
                    TargetReceipt="TargetReceipt.json", ArtifactsRoot="Products/Artifacts",
                    DependenciesRoot="Products/Dependencies", ProjectProductsRoot="Products/Project",
-                   PolicyFile="ExportPolicy.json", AssetTool="DurinAssetTool.exe", CMake="cmake.exe")
+                   PolicyFile="ExportPolicy.json", AssetTool=component["AssetTool"],
+                   CMake="cmake.exe" if component["Platform"] == "Win64" else backend_source["CMake"])
     write(destination / "ExportBackend.json", backend)
     if cook:
         shutil.copytree(cook, destination / "Cook", ignore=shutil.ignore_patterns("Logs", "DerivedDataCache"))
@@ -151,6 +156,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--generate-backend", action="store_true")
     p.add_argument("--cmake", type=Path)
+    p.add_argument("--platform", choices=("Win64", "MacOS"))
     p.add_argument("--recipe", type=Path)
     p.add_argument("--backend", type=Path)
     p.add_argument("--runtime", type=Path)
@@ -168,4 +174,4 @@ if __name__ == "__main__":
     elif a.bundle:
         bundle(a.bundle.resolve(), a.project.resolve(), a.receipt.resolve(), a.output.resolve(), a.cook.resolve() if a.cook else None)
     else:
-        publish(a.recipe, a.runtime, a.engine, a.compatibility, a.abi, a.backend)
+        publish(a.recipe, a.runtime, a.engine, a.compatibility, a.abi, a.backend, a.platform)

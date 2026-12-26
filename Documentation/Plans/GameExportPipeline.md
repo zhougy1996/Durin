@@ -9,9 +9,10 @@ Completed:
 
 ## Current Status
 
-The [macOS export follow-up](#macos-export-follow-up) now includes the packaging
-and relocated Game checks transferred from the plugin plan on 2026-12-26.
-This leaves the Win64 milestone unchanged.
+The [macOS export follow-up](#macos-export-follow-up) passed on 2026-12-26.
+Sandbox Debug and Release exports ran from extracted archives with the
+checkout and Vulkan SDK blocked. Windows was not rerun. The remaining manual
+Editor and clean-machine gates below stay open.
 
 Stages 0-4 are complete for the bounded Win64 source-backend gates described below. Exports
 use the stable Binaries/Config/Content tree, transactional reduced Cook snapshot,
@@ -690,7 +691,7 @@ internal target selection as a routine user responsibility.
 Win64 Debug and Release source-engine builds are the first acceptance scope.
 Source Editor, Browser, source Game and headless tools remain working. Generic
 metadata/path contracts must preserve supported platform semantics; native macOS
-Game staging remains an explicitly separate outstanding gate.
+Game staging is qualified separately in the [macOS follow-up](#macos-export-follow-up).
 
 Retain immutable plugin admission, logical asset identities, existing Cook/DDC
 and Shader products, including existing domain-local transactions. This plan does not introduce
@@ -1235,17 +1236,52 @@ explicitly outside this milestone; do not infer their support from Win64 success
 
 ## macOS Export Follow-up
 
-Open separately from the Win64 milestone. The [plugin plan](RestartBasedPluginSystem.md)
-verified source Editor restart on macOS. Native export still requires Win64 x64
-in `ExportPipeline.cpp` and `NativeDeployment.cpp`.
+Completed 2026-12-26 for macOS arm64 source builds. The
+[plugin plan](RestartBasedPluginSystem.md) covers Editor restart. This follow-up
+covers directory and ZIP delivery via the shared worker. Developer ID signing,
+notarization, app bundles and clean-machine distribution remain outside this
+qualification.
 
-- [ ] Support macOS Game target receipts and stage a self-contained cooked
+- [x] Support macOS Game target receipts and stage a self-contained cooked
   Game with the selected Runtime plugin libraries, dependencies and content.
   Exclude disabled plugins and Editor modules.
-- [ ] Relocate the staged output and launch it without the source workspace
+- [x] Relocate the staged output and launch it without the source workspace
   or build tree. Verify plugin startup order, asset and shader availability,
   frame progress and clean exit. Record the tested revision, platform,
   configuration and export and launch receipts.
+
+Acceptance evidence for `bc084ad3a` plus this change, AppleClang 21.0.0,
+Metal, Sandbox with Water enabled, Debug Editor host:
+
+- Incremental `all` passed for `MacOS-arm64-Debug-DurinEditor` and both
+  `MacOS-arm64-{Debug,Release}-DurinGame` presets. The new Release preset
+  also built from a fresh build directory.
+- Ran `./DevTool export --project Sandbox/Sandbox.dproject --output-dir Build/MacDeliveryReleaseFinal --verify --archive`
+  with the default Release configuration. Repeated with `--configuration Debug`
+  and `Build/MacDeliveryDebugFinal`. Both completed Build, Cook, Stage, 30 ticks
+  and archive publication. Both completion hashes and the schemas of the
+  component, target receipt, runtime manifest and runtime Cook snapshot passed.
+  ZIP SHA-256 values were
+  `90e4c76dee83458a338309ee1a24f62f9c235692fa2b5b407f3e56956233cff8` (Release)
+  and `007339b44e813bb712bcc6584f94cde9f2cc97eaf76a5dcc3ed442481c08a880` (Debug).
+- Extracted each ZIP to a fresh path containing spaces and Chinese characters
+  under `/private/tmp`. From an unrelated working directory, denied reads of
+  this checkout and Vulkan SDK with `sandbox-exec` and confirmed the denial
+  using a workspace read probe. With a fresh HOME and system-only PATH,
+  `Delivery/Binaries/MacOS/Sandbox --exit-after-ticks=120` loaded Water before
+  MetalRHI and Renderer, completed 120 ticks and exited zero. All 48 files
+  including 21 dylibs matched the staged bytes before and after execution.
+  The shader library removal probe failed admission with exit 2 in each copy.
+- Reused Release native products with Water disabled, a separate Cook root and
+  `--verify`. No plugin binaries, Water files or Editor products were deployed.
+  The Game exited after 30 ticks. Restored the original startup configuration.
+- 74 native cases passed across PlatformProcessContractTests,
+  DeploymentBootstrapTests, PluginResolutionTests and GameExportContractTests.
+  These include bidirectional I/O, descendant cancellation, platform/storage
+  mismatches and undeclared or absolute Mach-O imports. 166 Python cases passed
+  across GameExport/Tests and DevTool test_build_config, test_bootstrap_setup
+  and test_export. Local evidence is under `Build/MacDelivery{Release,Debug,NoWater}Final`,
+  `Build/mac-export-final.xml`, `Build/mac-python.log` and `Build/mac-relocate.py`.
 
 ## Execution And Handoff
 

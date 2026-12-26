@@ -39,6 +39,8 @@ namespace
 int wmain(int Count, wchar_t** Arguments)
 #else
 #include <unistd.h>
+#include <spawn.h>
+#include <crt_externs.h>
 
 namespace
 {
@@ -79,6 +81,15 @@ int main(int Count, char** Arguments)
         STARTUPINFOW Start{}; Start.cb=sizeof(Start); PROCESS_INFORMATION P{};
         if(!CreateProcessW(Self,Command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&Start,&P)) return 93;
         CloseHandle(P.hThread); CloseHandle(P.hProcess);
+    }
+#else
+    if (Environment("DURIN_PROCESS_PROBE_TREE") && Count == 2)
+    {
+        auto Path = ReportPath.string() + ".child";
+        char Descendant[] = "descendant";
+        char* Args[] = {Arguments[0], Path.data(), Descendant, nullptr};
+        pid_t Child;
+        if (posix_spawn(&Child, Arguments[0], nullptr, nullptr, Args, *_NSGetEnviron())) return 93;
     }
 #endif
 	if (const auto Release = Environment("DURIN_PROCESS_PROBE_RELEASE"))

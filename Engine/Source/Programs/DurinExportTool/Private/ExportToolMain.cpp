@@ -34,7 +34,7 @@ namespace
 int main(int ArgC,char** ArgV)
 {
     if (ArgC==2 && std::string_view(ArgV[1])=="--help")
-    { std::cout<<"DurinExportTool preview|stage|export --project PATH --platform Win64 --configuration Debug|Release --output PATH --engine-root PATH --backend-metadata PATH --cook-dir PATH\nDurinExportTool --protocol=1 (JSON-line request/cancel on stdin; events on stdout)\n"; return 0; }
+    { std::cout<<"DurinExportTool preview|stage|export --project PATH --platform Win64|MacOS --configuration Debug|Release --output PATH --engine-root PATH --backend-metadata PATH --cook-dir PATH\nDurinExportTool --protocol=1 (JSON-line request/cancel on stdin; events on stdout)\n"; return 0; }
     std::signal(SIGINT,Cancel); std::signal(SIGTERM,Cancel);
     bool Protocol=ArgC==2 && std::string_view(ArgV[1])=="--protocol=1";
     Durin::FJsonDocument Request;
@@ -66,7 +66,7 @@ int main(int ArgC,char** ArgV)
             if(!R.GetView("EngineRoot").IsString()) {auto P=std::filesystem::u8path(C.GetView("EngineRoot").GetString()); R.SetChildValue("EngineRoot",(P.is_absolute()?P:Directory/P).generic_string());}
             if(!R.GetView("BackendMetadata").IsString()) R.SetChildValue("BackendMetadata",(Directory/C.GetView("BackendMetadata").GetString()).generic_string());
             if(!R.GetView("Configuration").IsString()) R.SetChildValue("Configuration","Release");
-            if(!R.GetView("Platform").IsString()) R.SetChildValue("Platform","Win64");
+            if(!R.GetView("Platform").IsString()) R.SetChildValue("Platform",DURIN_BUILD_PLATFORM_STRING);
             if(!ExplicitBuild && R.GetView("Backend").GetString()=="source") R.SetChildValue("Build","auto");
             if(!ExplicitCook && !R.GetView("CookDirectory").IsString()) R.SetChildValue("Cook",R.GetView("Backend").GetString()=="source"?"auto":"reuse");
         }

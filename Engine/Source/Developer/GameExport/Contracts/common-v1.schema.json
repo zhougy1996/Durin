@@ -62,7 +62,7 @@
         "Platform": {
           "enum": [
             "Win64",
-            "Mac"
+            "MacOS"
           ]
         },
         "Architecture": {
@@ -106,6 +106,13 @@
                 "const": "x64"
               }
             }
+          },
+          "else": {
+            "properties": {
+              "Architecture": {
+                "const": "arm64"
+              }
+            }
           }
         }
       ]
@@ -127,41 +134,29 @@
       }
     },
     "prerequisites": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "SystemPolicy",
-        "CRT",
-        "MinimumVersion",
-        "Provenance",
-        "License"
-      ],
-      "properties": {
-        "SystemPolicy": {
-          "const": "win64-system-v1"
+      "oneOf": [
+        {
+          "$ref": "#/$defs/windowsPrerequisites"
         },
-        "CRT": {
-          "enum": [
-            "vcredist-x64",
-            "developer-debug-crt"
-          ]
-        },
-        "MinimumVersion": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096
-        },
-        "Provenance": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096
-        },
-        "License": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "SystemPolicy",
+            "Provenance"
+          ],
+          "properties": {
+            "SystemPolicy": {
+              "const": "macos-system-v1"
+            },
+            "Provenance": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          }
         }
-      }
+      ]
     },
     "mount": {
       "type": "object",
@@ -225,6 +220,43 @@
           "minItems": 0,
           "maxItems": 65536,
           "uniqueItems": true
+        }
+      }
+    },
+    "windowsPrerequisites": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "SystemPolicy",
+        "CRT",
+        "MinimumVersion",
+        "Provenance",
+        "License"
+      ],
+      "properties": {
+        "SystemPolicy": {
+          "const": "win64-system-v1"
+        },
+        "CRT": {
+          "enum": [
+            "vcredist-x64",
+            "developer-debug-crt"
+          ]
+        },
+        "MinimumVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "Provenance": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "License": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
         }
       }
     }

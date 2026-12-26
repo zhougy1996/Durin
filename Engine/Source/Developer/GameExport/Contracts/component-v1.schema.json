@@ -34,10 +34,16 @@
       "$ref": "common-v1.schema.json#/$defs/text"
     },
     "Platform": {
-      "const": "Win64"
+      "enum": [
+        "Win64",
+        "MacOS"
+      ]
     },
     "Architecture": {
-      "const": "x64"
+      "enum": [
+        "x64",
+        "arm64"
+      ]
     },
     "ToolchainABI": {
       "$ref": "common-v1.schema.json#/$defs/text"
@@ -104,5 +110,30 @@
     "AssetTool": {
       "$ref": "common-v1.schema.json#/$defs/relativePath"
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "Platform": {
+            "const": "Win64"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "Architecture": {
+            "const": "x64"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "Architecture": {
+            "const": "arm64"
+          }
+        }
+      }
+    }
+  ]
 }

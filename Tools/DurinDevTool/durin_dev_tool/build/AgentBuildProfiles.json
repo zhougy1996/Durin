@@ -26,7 +26,8 @@
       "presets": [
         "MacOS-arm64-Debug-DurinEditor",
         "MacOS-arm64-Release-DurinEditor",
-        "MacOS-arm64-Debug-DurinGame"
+        "MacOS-arm64-Debug-DurinGame",
+        "MacOS-arm64-Release-DurinGame"
       ],
       "platform": "MacOS",
       "environmentProvider": "inherit",

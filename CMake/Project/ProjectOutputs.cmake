@@ -5,7 +5,11 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/TargetDependencyClosure.cmake")
 
 function(durin_target_set_runtime_outputs target)
-	if(APPLE)
+	if(APPLE AND DURIN_RUNTIME_VARIANT STREQUAL "DurinGame")
+		# Source and staged Game images must not fall back to a checkout or SDK.
+		set_target_properties(${target} PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE
+			INSTALL_RPATH "@loader_path;@executable_path")
+	elseif(APPLE)
 		# Deployed modules must resolve the colocated dependency copies before
 		# CMake's build-tree rpaths, keeping linked and dlopen module state shared.
 		set_property(TARGET ${target} APPEND PROPERTY BUILD_RPATH "@loader_path")

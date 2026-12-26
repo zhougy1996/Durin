@@ -31,7 +31,7 @@ namespace Durin::MainFrame {
                 FJsonDocument Request; auto R=Request.GetMutableRoot(); R.EnsureObject();
                 R.SetChildValue("ProtocolVersion",1); R.SetChildValue("Kind","request"); R.SetChildValue("RequestId","Editor1"); R.SetChildValue("Operation","export");
                 R.SetChildValue("ProjectFile",Project); R.SetChildValue("EngineRoot",Path("EngineRoot").generic_string()); R.SetChildValue("BackendMetadata",Path("BackendMetadata").generic_string());
-                R.SetChildValue("Output",Directory); R.SetChildValue("Platform","Win64"); R.SetChildValue("Configuration",Config); R.SetChildValue("Backend",Backend);
+                R.SetChildValue("Output",Directory); R.SetChildValue("Platform",C.GetView("Platform").GetString()); R.SetChildValue("Configuration",Config); R.SetChildValue("Backend",Backend);
                 R.SetChildValue("Build",Backend=="source"?"auto":"reuse"); R.SetChildValue("Cook",Backend=="source"?"auto":"reuse"); R.SetChildValue("Verify",Check); R.SetChildValue("Archive",Zip); R.SetChildValue("Preview",Preview);
                 RunGameExportWorker(Path("Worker"),Request.ToString(EJsonFormat::Compact),[this]{return Cancel.load();},[this](std::string_view Line){
                     FJsonDocument Event; if(Event.Parse(Line)) {std::lock_guard Lock(Mutex); Message=Event.GetRootView().GetView("Message").GetString();}

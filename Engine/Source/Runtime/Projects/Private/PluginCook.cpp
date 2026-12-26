@@ -17,9 +17,14 @@ namespace Durin
     auto PluginFileSha256(const std::filesystem::path& File) -> std::string { return FileSha256(File); }
     namespace
     {
+        auto CookArchitecture(const std::string& Architecture) -> std::string
+        {
+            return Architecture=="AMD64" || Architecture=="x86_64" ? "x64" : Architecture;
+        }
+
         auto ValidateGameCookTarget(const FGameCookTarget& Target,std::string_view Platform,const FPluginManagementContext& Host) -> void
         {
-            auto Architecture=Host.Identity.Architecture; if(Architecture=="AMD64" || Architecture=="x86_64") Architecture="x64";
+            const auto Architecture=CookArchitecture(Host.Identity.Architecture);
             const auto* Project=GetCurrentProject();
             if(Target.Identity.Platform!=Platform || Target.Identity.Platform!=Host.Identity.Platform || Target.Identity.Architecture!=Architecture
                 || Target.Identity.RuntimeVariant!="DurinGame" || (Target.Identity.Configuration!="Debug" && Target.Identity.Configuration!="Release")
@@ -176,7 +181,7 @@ namespace Durin
             };
             const auto Identity=Root.GetView("Identity");
             for (const auto& [Key,Expected]:{std::pair{"EngineBuild",Host.EngineBuild},{"Platform",Host.Platform},
-                {"Architecture",Host.Architecture},{"Configuration",Host.Configuration},{"RuntimeVariant",Host.RuntimeVariant},{"ToolchainABI",Host.ToolchainABI}})
+                {"Architecture",CookArchitecture(Host.Architecture)},{"Configuration",Host.Configuration},{"RuntimeVariant",Host.RuntimeVariant},{"ToolchainABI",Host.ToolchainABI}})
                 if (Expected.empty() || Text(Identity,Key)!=Expected) Fail("Incompatible cooked plugin identity: "+std::string(Key));
             const auto Base=std::filesystem::canonical(File).parent_path();
             const auto Path=[&](const std::string& Relative) { return ResolveDeploymentPath(Base,Relative); };
@@ -218,11 +223,11 @@ namespace Durin
                 || Text(FrozenRoot,"RuntimeVariant")!="DurinGame" || Text(FrozenRoot,"Platform")!=Host.Platform
                 || !FrozenRoot.GetView("Plugins").IsArray() || !FrozenRoot.GetView("Modules").IsArray())
                 Fail("Invalid frozen Game plugin selection");
-            for (const auto& [Key,Expected]:{std::pair{"Platform",Host.Platform},{"Architecture",Host.Architecture},
+            for (const auto& [Key,Expected]:{std::pair{"Platform",Host.Platform},{"Architecture",CookArchitecture(Host.Architecture)},
                 {"Configuration",Host.Configuration},{"ToolchainABI",Host.ToolchainABI}})
             {
                 auto Actual=Text(Captured,Key);
-                if (std::string_view(Key)=="Architecture" && (Actual=="AMD64" || Actual=="x86_64")) Actual="x64";
+                if (std::string_view(Key)=="Architecture") Actual=CookArchitecture(Actual);
                 if (Actual!=Expected) Fail("Cook/runtime target identity differs: "+std::string(Key));
             }
             (void)Required(Text(Cook.GetView("ShaderLibrary"),"Path"));

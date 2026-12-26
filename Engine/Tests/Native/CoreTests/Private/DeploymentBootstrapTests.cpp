@@ -41,6 +41,21 @@ namespace Durin
         EXPECT_FALSE(std::filesystem::exists(Root/"Engine/Content"));
         EXPECT_EQ(GetRuntimePathContext(),nullptr);
     }
+    TEST_F(FDeploymentBootstrapTests, MacDeploymentRequiresArm64AndApplicationSupport)
+    {
+        auto RootNode=Manifest.GetMutableRoot();
+        auto Identity=RootNode.GetRef("Identity");
+        Identity.SetChildValue("Platform","MacOS");
+        EXPECT_FALSE(Read());
+        Identity.SetChildValue("Architecture","arm64");
+        EXPECT_FALSE(Read());
+        RootNode.GetRef("UserData").SetChildValue("Policy","ApplicationSupport");
+        const auto Context=Read();
+        ASSERT_TRUE(Context) << Context.error();
+        EXPECT_TRUE(Context->Bindings.at("Saved").starts_with((Root.parent_path()/"Users/Durin").string()));
+        Identity.SetChildValue("Architecture","x64");
+        EXPECT_FALSE(Read());
+    }
     TEST_F(FDeploymentBootstrapTests, MissingCorruptAndOldManifestsFailWithoutSourceFallback)
     {
         EXPECT_FALSE(ReadRuntimePathContext(Root/"missing.json",Root/"Binaries/Win64/Sandbox.exe",false));

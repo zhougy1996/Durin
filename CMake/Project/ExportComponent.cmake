@@ -16,7 +16,7 @@ function(durin_generate_export_component)
     if(NOT _result EQUAL 0)
         message(FATAL_ERROR "Cannot generate declared Game product sets")
     endif()
-    if(NOT WIN32)
+    if(NOT (WIN32 OR APPLE))
         return()
     endif()
     # Linked dependencies plus explicitly declared dynamic providers, never all DLL targets.
@@ -29,6 +29,7 @@ function(durin_generate_export_component)
             get_property(_roots GLOBAL PROPERTY "DURIN_GAME_ROOTS_${_project}")
             list(APPEND _queue ${_roots})
         endif()
+        list(APPEND _inventories "${_project}PluginBuild")
         get_property(_catalog GLOBAL PROPERTY "DURIN_PLUGIN_CATALOG_${_project}")
         if(_catalog)
             file(READ "${_catalog}" _json)
@@ -65,14 +66,18 @@ function(durin_generate_export_component)
             list(APPEND _targets "${_target}")
         endif()
     endwhile()
-    set(_recipe "${CMAKE_COMMAND}\n")
-    set(_binaries "${CMAKE_COMMAND}")
+    set(_recipe "")
+    set(_binaries)
+    if(WIN32)
+        set(_recipe "${CMAKE_COMMAND}\n")
+        list(APPEND _binaries "${CMAKE_COMMAND}")
+    endif()
     foreach(_target IN LISTS _targets)
         set(_binary "$<TARGET_FILE:${_target}>")
         string(APPEND _recipe "${_binary}\n")
         list(APPEND _binaries "${_binary}")
         get_target_property(_imported "${_target}" IMPORTED)
-        if(NOT _imported)
+        if(WIN32 AND NOT _imported)
             set(_runtime_dlls "$<TARGET_RUNTIME_DLLS:${_target}>")
             string(APPEND _recipe "$<JOIN:${_runtime_dlls},\n>\n")
             list(APPEND _binaries "${_runtime_dlls}")
@@ -91,12 +96,12 @@ function(durin_generate_export_component)
 
     add_custom_command(OUTPUT ${_products}
         COMMAND "${Python_EXECUTABLE}" "${_generator}"
-            --recipe "${_inputs}" --backend "${_backend}" --runtime "${_runtime}"
+            --platform "${DURIN_TARGET_PLATFORM}" --recipe "${_inputs}" --backend "${_backend}" --runtime "${_runtime}"
             --engine "${CMAKE_SOURCE_DIR}/Engine" --compatibility "${DURIN_COOK_COMPATIBILITY}"
             --abi "${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}-${CMAKE_SIZEOF_VOID_P}"
-        DEPENDS "${_generator}" "${_inputs}" "${_backend}" "${_contracts}/win64-system-v1.json"
+        DEPENDS "${_generator}" "${_inputs}" "${_backend}" "${_contracts}/win64-system-v1.json" "${_contracts}/macos-system-v1.json"
             ${_schemas} ${_visited} ${_binaries}
         COMMENT "Publishing ExportComponent"
         VERBATIM)
-    add_custom_target(ExportComponent ALL DEPENDS ${_products})
+    add_custom_target(ExportComponent ALL DEPENDS ${_products} ${_inventories})
 endfunction()

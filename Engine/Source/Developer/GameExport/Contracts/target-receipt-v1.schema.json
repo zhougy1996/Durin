@@ -306,6 +306,41 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "Identity": {
+            "properties": {
+              "Platform": {
+                "const": "MacOS"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "Prerequisites": {
+            "properties": {
+              "SystemPolicy": {
+                "const": "macos-system-v1"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "Prerequisites": {
+            "properties": {
+              "SystemPolicy": {
+                "const": "win64-system-v1"
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }

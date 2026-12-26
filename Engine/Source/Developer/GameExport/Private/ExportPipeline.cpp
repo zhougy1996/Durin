@@ -86,7 +86,7 @@ namespace Durin
             const auto Preset = V.GetView("Preset").GetString();
             const bool InferConfiguration = !Export && !Preset.empty() && !V.GetView("Configuration").IsValid();
             auto Configuration = InferConfiguration ? std::string{} : Text(V,"Configuration");
-            Need(Text(V,"Platform")=="Win64" && (InferConfiguration || Configuration=="Debug" || Configuration=="Release"),"Unsupported export target");
+            Need((Text(V,"Platform")=="Win64" || Text(V,"Platform")==DURIN_BUILD_PLATFORM_STRING) && (InferConfiguration || Configuration=="Debug" || Configuration=="Release"),"Unsupported export target");
             std::vector<std::string> AllowedPresets;
             const auto Allowed = V.GetView("AllowedPresets");
             if (Allowed.IsValid())
@@ -126,7 +126,7 @@ namespace Durin
             Target.Receipt=Receipt; Target.Artifacts=Resolve(Metadata,Text(Game,"ArtifactsRoot")); Target.Dependencies=Resolve(Metadata,Text(Game,"DependenciesRoot"));
             Target.ProjectName=ProjectName; Target.Configuration=Configuration; Target.Platform=Text(V,"Platform");
             Target.BackendJson=Backend.ToString(); Target.ProjectDescriptorJson=Descriptor.ToString(EJsonFormat::Compact);
-            Target.Policy=B.GetView("PolicyFile").IsString()?Resolve(Metadata,Text(B,"PolicyFile")):Engine/"Source/Developer/GameExport/Contracts/win64-system-v1.json";
+            Target.Policy=B.GetView("PolicyFile").IsString()?Resolve(Metadata,Text(B,"PolicyFile")):Engine/"Source/Developer/GameExport/Contracts"/(Target.Platform=="MacOS"?"macos-system-v1.json":"win64-system-v1.json");
             if(B.GetView("ProjectProductsRoot").IsString()) Target.ProjectProducts=ResolveDeploymentPath(Metadata.parent_path(),Text(B,"ProjectProductsRoot"));
             Fingerprint=Hash(ProjectName+":"+Configuration+":"+Text(V,"Build")+":"+Text(V,"Cook")+":"+FileSha256(Metadata));
             Category="capability"; const auto BackendKind=Text(V,"Backend"); Need(BackendKind=="source" || BackendKind=="prebuilt","Unsupported backend");
@@ -167,7 +167,7 @@ namespace Durin
             }
             Category="identity"; Need(std::filesystem::is_regular_file(Receipt),"Missing completed Game receipt; build compatible products");
             if(Text(V,"Cook")=="auto") {
-                Run("cook",Resolve(Metadata,Text(B,"AssetTool")),{"cook","--project="+Project.generic_string(),"--output="+Cook.generic_string(),"--target=win64","--profile=game","--target-receipt="+Receipt.generic_string(),"--json"},Engine.parent_path());
+                Run("cook",Resolve(Metadata,Text(B,"AssetTool")),{"cook","--project="+Project.generic_string(),"--output="+Cook.generic_string(),Target.Platform=="MacOS"?"--target=macos":"--target=win64","--profile=game","--target-receipt="+Receipt.generic_string(),"--json"},Engine.parent_path());
             }
             Check(); Category="stage";
             StageGame(Target,Cancel,[&](std::string_view Phase,std::string_view Message,uint64 Completed,uint64 Total) {
