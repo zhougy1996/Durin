@@ -241,6 +241,8 @@ runner checks presentation. For Editor it calls `DEditorEngine::QueryAutomationS
 It verifies that the actual editor World contains the configured Level. Load
 failure or replacing the initial map cannot be masked by a previously successful
 request receipt; closing a toolkit does not unload the World.
+Windows project startup defaults to the Mona Level primary. The standalone project browser, other platforms and `DURIN_FORCE_IMGUI=1` use the single ImGui host. Launch resolves the [window policy](../../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization) before applying decorations. MainFrame uses the same choice when binding the immediate viewport.
+
 Editor automation always checks that the primary shell has presented.
 With a World it also requires the current scene output on the window
 composing it. MainFrame clears the previous composition window before drawing.

@@ -4,7 +4,7 @@ Summary: Define Level Editor render controls, the viewport statistics summary, a
 
 Modules: LevelEditor, Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 
 ## Ownership
 
@@ -96,7 +96,9 @@ half/full-resolution quality choices.
 
 ## Statistics and Inspection
 
-The Level Editor FPS badge is the statistics entry point. Activating the badge
+The Mona Level viewport shows FPS at the right end of the toolbar during editing, play and pause. This readout is independent of the resolution or status label. Both workspaces count engine frames over the latest completed sampling interval of about half a second. Each update starts a new interval. Before the first full interval the readout uses the engine estimate, or a placeholder while unavailable. The rate measures editor frames across the host, independent of the number of windows or simulation ticks.
+
+The ImGui Level viewport FPS badge opens statistics. Activating the badge
 toggles a compact frame summary right-aligned directly below it. The summary is
 limited to frame interval, visibility, triangles, and draw calls; its `Details...`
 action opens the independently dockable Rendering Diagnostics panel. The full

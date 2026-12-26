@@ -86,7 +86,7 @@ Before immediate drawing, MainFrame applies queued edits and reserves any new na
 
 ### Live Level workspace switch
 
-In the Windows two-window host, choose **Window > Use ImGui Workspace** from Mona or Editor Tools. Choose **Window > Use Mona Workspace** in Editor Tools to return. The primary retains the **Editor Tools** entry and owns exit throughout. A live change lasts for the session. Set `DURIN_FORCE_IMGUI=1` before launch to override `DURIN_MONA_WORKSPACE=1` and start with the original single window without opening dock files.
+In the Windows two-window host, choose **Window > Use ImGui Workspace** from Mona or Editor Tools. Choose **Window > Use Mona Workspace** in Editor Tools to return. The primary retains the **Editor Tools** entry and owns exit throughout. A live change lasts for the session. Set `DURIN_FORCE_IMGUI=1` before launch for the original single window without reading Mona dock files. It overrides even an explicit `DURIN_MONA_WORKSPACE=1`.
 
 MainFrame queues the application command and checks the Level session at the next frame boundary. Play, capture, drag, modal prompts, unfinished transactions and rejected deactivation prevent transfer. [FWorkspaceTransition](../../../../Engine/Source/Editor/MainFrame/Public/Workspace/WorkspaceTransition.h) retains the committed choice while LevelEditor prepares the other presentation. The old retained tree survives an ImGui trial with its scene collapsed. Returning to Mona mounts a candidate shell and focuses its viewport. The editor keeps the same toolkits, selection, history, world and scene source.
 
@@ -137,15 +137,19 @@ resizing. These controls continue to share the same state as their settings page
 `IMainFrameModule::CreateDefaultMainFrame()`. Launch then calls
 `DEditorEngine::Start()` to initialize project services and workspaces synchronously.
 [MainFrame window ownership](../../../../Engine/Source/Editor/MainFrame/Private/EditorHostWindows.cpp)
-defaults to one window. Launch registers the hidden primary and MainFrame
-binds the ImGui main viewport to it. On Windows, setting
-`DURIN_MONA_WORKSPACE=1` before startup selects an experimental two-window
-host. The primary uses a system frame and a retained Mona surface. Its
-**Show Editor Tools** button reveals the same immediate window on each use.
-The tools window receives the persisted size and maximized state before
-display, the custom title bar, project browser, menus, legacy tools and
-close prompts. The retained host presents the Level workspace. Unset the variable to start with the original host. Neither
-path requires a retained dock profile.
+uses Mona by default for Windows projects. Launch and MainFrame share the
+[process startup decision](../../../../Engine/Source/Editor/DurinEd/Private/Editor/EditorWindowPresentation.cpp).
+An unset `DURIN_MONA_WORKSPACE` or the value `1` selects Mona. An explicit
+`0` or any other non-enabled value preserves the single-window path.
+The standalone project browser and other platforms keep a single ImGui window.
+
+Both windows start with the configured dimensions and maximized state.
+The primary owns the persisted maximized state. It uses a system frame and
+presents the Level workspace. Editor Tools hosts the ImGui viewport, loading
+UI, legacy tools and close prompts. After a successful Level mount with
+Level active, MainFrame requests that the loading window hide through the
+normal close checks. **Editor Tools** reveals it again. Mount failure keeps
+the immediate host available. A fresh installation needs no dock files.
 
 MainFrame installs one immediate draw callback on the tools window.
 `TickMainFrame` stays on the editor tick regardless of window count. A close

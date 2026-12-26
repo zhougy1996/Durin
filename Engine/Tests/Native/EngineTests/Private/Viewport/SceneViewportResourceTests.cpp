@@ -309,9 +309,15 @@ namespace Durin
 			ASSERT_TRUE(Root.SetContent(Host));
 			ASSERT_TRUE(Root.SetSurface({640, 360}, Scale));
 			ASSERT_TRUE(Host->SetContent(Pane, {.Padding = {Left, 22, 8, 8}}));
-			Pane->Refresh(true, "Ready");
+			Pane->Refresh(true, "Ready", 59.9f);
 			Pane->SetCamera("Camera", 16.f / 9);
 			Root.Update();
+			const auto SceneBounds = Scene->GetArrangedGeometry().Bounds;
+			auto Rate = std::dynamic_pointer_cast<MLabel>(Root.Pick(
+				FVector2f{SceneBounds.Max.x - 20, SceneBounds.Min.y - 14} * Scale));
+			ASSERT_TRUE(Rate);
+			EXPECT_EQ(Rate->GetText(), "60 FPS");
+			EXPECT_EQ(Rate->GetArrangedGeometry().Bounds, Rate->GetArrangedGeometry().Clip);
 			Tool("Rotate", Scale);
 			EXPECT_EQ(Client.GetTransformGizmo().GetMode(), ETransformGizmoMode::Rotate);
 			Tool("Scale", Scale);
@@ -349,8 +355,13 @@ namespace Durin
 			Pane->SetCamera({}, 0);
 			Root.Update();
 			EXPECT_EQ(Root.Pick(Center * Scale), Scene);
-			Pane->Refresh(false, "Playing");
+			Pane->Refresh(false, "Playing", 120);
 			Root.Update();
+			EXPECT_EQ(Rate->GetText(), "120 FPS");
+			EXPECT_EQ(Scene->GetArrangedGeometry().Bounds, SceneBounds);
+			Pane->Refresh(false, "Paused", 30);
+			Root.Update();
+			EXPECT_EQ(Rate->GetText(), "30 FPS");
 			const auto Mode = Client.GetTransformGizmo().GetMode();
 			Tool("Rotate", Scale);
 			EXPECT_EQ(Client.GetTransformGizmo().GetMode(), Mode);

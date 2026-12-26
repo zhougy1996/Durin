@@ -479,11 +479,19 @@ namespace Durin::MainFrame
 				DURIN_INFO("Mounted Mona Level workspace.");
 				return true;
 			};
-			if (!Context.Shell && Switch.IsRetained() && !Mount())
+			if (!Context.Shell && Switch.IsRetained())
 			{
-				Switch = FWorkspaceTransition(false);
-				Context.Windows.RevealTools();
-				DURIN_WARN("Level workspace mount failed. Using Editor Tools.");
+				if (!Mount())
+				{
+					Switch = FWorkspaceTransition(false);
+					Context.Windows.RevealTools();
+					DURIN_WARN("Level workspace mount failed. Using Editor Tools.");
+				}
+				else if (Editors->GetActiveAssetToolkit() == Owner && !Context.bProjectBrowserOpen)
+				{
+					// Yield the loading window to Level through the usual close vetoes.
+					Context.bHideToolsRequested = true;
+				}
 			}
 
 			auto Safe = [&] {
@@ -1679,7 +1687,7 @@ namespace Durin
 			if (!Context->AssetEditors.Get()->LoadEditorState()) Editor->GetNotificationManager().Post({
 				.Type = ENotificationType::Warning, .Message = "Some asset editors could not be restored."});
 		}
-		ObserveMainWindowState(*Context->MainFrameSettings, *Context->Windows.Tools);
+		ObserveMainWindowState(*Context->MainFrameSettings, *Context->Windows.Primary);
 		Context->AssetCompatibilityWindow->Tick(FPaths::ProjectFile(), Editor->GetCapabilities().bEditWorld && Editor->CanTransact());
 		Context->PythonScripts->Tick();
 		Context->Console->Tick();

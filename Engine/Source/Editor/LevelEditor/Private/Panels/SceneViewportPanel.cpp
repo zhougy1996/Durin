@@ -463,7 +463,8 @@ namespace Durin::LevelEditor
 			Editor->IsPlayingInNewWindow() ? "Playing in new window" : "Playing") :
 			ViewportClient->IsFlyNavigating() ? std::format("Fly speed  {:.2f} units/s", ViewportClient->GetMovementSpeed()) :
 			!ViewportClient->GetPartitionLabel().empty() ? ViewportClient->GetPartitionLabel() :
-			std::format("{} x {}", int(Input.ViewportSize.x), int(Input.ViewportSize.y)));
+			std::format("{} x {}", int(Input.ViewportSize.x), int(Input.ViewportSize.y)),
+			GetStableEditorFramesPerSecond());
 		if (Context.IsReadOnly())
 		{
 			if (!Editor->IsPlayingInNewWindow())

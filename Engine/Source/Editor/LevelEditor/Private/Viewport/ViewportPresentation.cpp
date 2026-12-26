@@ -9,6 +9,8 @@
 #include "Engine/Actor.h"
 #include "Engine/Engine.h"
 #include "Engine/EngineGlobals.h"
+#include "CoreGlobals.h"
+#include "Misc/Time.h"
 #include "Engine/World.h"
 #include "KeepSimulationChanges.h"
 #include "Math/Vector.h"
@@ -46,13 +48,10 @@ namespace Durin::LevelEditor
 
 		struct FStableEditorFrameTimingState final
 		{
-			ImGuiContext* Context = nullptr;
-			int32 LastFrame = -1;
-			float PresentationAccumulatorSeconds = 0.0f;
-			uint32 PresentationFrameCount = 0;
+			uint64 StartFrame = 0;
+			double StartSeconds = 0;
 			FEngineFrameTiming Presented;
 			float PresentedFramesPerSecond = 0.0f;
-			bool bInitialized = false;
 		};
 
 		FStableEditorFrameTimingState StableEditorFrameTiming;
@@ -911,43 +910,17 @@ namespace Durin::LevelEditor
 
 	auto GetStableEditorFrameTiming() -> const FEngineFrameTiming&
 	{
-		ImGuiContext* Context = ImGui::GetCurrentContext();
-		if (StableEditorFrameTiming.Context != Context)
-			StableEditorFrameTiming = {.Context = Context};
-		if (StableEditorFrameTiming.LastFrame != ImGui::GetFrameCount())
+		// Count engine frames once, independently of how many windows request the snapshot.
+		auto& State = StableEditorFrameTiming;
+		const double Now = FTime::Seconds();
+		const double Elapsed = Now - State.StartSeconds;
+		if (!State.StartFrame || GFrameCounter < State.StartFrame || Elapsed >= 0.5)
 		{
-			StableEditorFrameTiming.LastFrame = ImGui::GetFrameCount();
-			const float FrameDeltaSeconds = std::clamp(
-				ImGui::GetIO().DeltaTime, 0.0f, 0.25f);
-			StableEditorFrameTiming.PresentationAccumulatorSeconds +=
-				FrameDeltaSeconds;
-			++StableEditorFrameTiming.PresentationFrameCount;
-			constexpr float PresentationIntervalSeconds = 0.5f;
-			if (!StableEditorFrameTiming.bInitialized)
-			{
-				StableEditorFrameTiming.Presented = GetEngineFrameTiming();
-				const float FrameTimeMilliseconds =
-					StableEditorFrameTiming.Presented.FrameIntervalMilliseconds;
-				StableEditorFrameTiming.PresentedFramesPerSecond =
-					FrameTimeMilliseconds > 0.0f
-						? 1000.0f / FrameTimeMilliseconds : 0.0f;
-				StableEditorFrameTiming.PresentationAccumulatorSeconds = 0.0f;
-				StableEditorFrameTiming.PresentationFrameCount = 0;
-				StableEditorFrameTiming.bInitialized = true;
-			}
-			else if (StableEditorFrameTiming.PresentationAccumulatorSeconds
-				>= PresentationIntervalSeconds)
-			{
-				const float ElapsedSeconds =
-					StableEditorFrameTiming.PresentationAccumulatorSeconds;
-				const uint32 FrameCount =
-					StableEditorFrameTiming.PresentationFrameCount;
-				StableEditorFrameTiming.PresentedFramesPerSecond =
-					static_cast<float>(FrameCount) / ElapsedSeconds;
-				StableEditorFrameTiming.Presented = GetEngineFrameTiming();
-				StableEditorFrameTiming.PresentationAccumulatorSeconds = 0.0f;
-				StableEditorFrameTiming.PresentationFrameCount = 0;
-			}
+			State.Presented = GetEngineFrameTiming();
+			State.PresentedFramesPerSecond = State.StartFrame && GFrameCounter > State.StartFrame
+				? static_cast<float>((GFrameCounter - State.StartFrame) / Elapsed) : GAverageFPS;
+			State.StartFrame = GFrameCounter;
+			State.StartSeconds = Now;
 		}
 		return StableEditorFrameTiming.Presented;
 	}

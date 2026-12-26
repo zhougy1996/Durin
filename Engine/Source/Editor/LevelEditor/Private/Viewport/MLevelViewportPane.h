@@ -47,6 +47,8 @@ namespace Durin::LevelEditor
 			}
 			Bar->AddChild(Status, FMonaBoxSize::Fill(), {.Padding = {4, 0, 6, 0},
 				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
+			Bar->AddChild(FrameRate, {.Limits = {76, 76}}, {.Padding = {0, 0, 8, 0},
+				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
 			AddChild(Bar);
 
 			auto Stack = std::make_shared<MOverlay>();
@@ -66,10 +68,13 @@ namespace Durin::LevelEditor
 			Refresh(false, {});
 		}
 
-		auto Refresh(bool Editable, std::string Text) -> void
+		auto Refresh(bool Editable, std::string Text, float FramesPerSecond = 0) -> void
 		{
 			AllowExecution = Editable;
 			Status->SetText(std::move(Text));
+			const int Fps = static_cast<int>(std::round(FramesPerSecond));
+			if (std::exchange(DisplayedFps, Fps) != Fps)
+				FrameRate->SetText(Fps > 0 ? std::format("{} FPS", Fps) : "-- FPS");
 			for (auto& Tool : Tools) Tool->Refresh(Compact, AllowExecution);
 		}
 
@@ -106,6 +111,8 @@ namespace Durin::LevelEditor
 		float CameraAspect = 0;
 		bool Compact = false;
 		bool AllowExecution = false;
+		int DisplayedFps = 0;
+		std::shared_ptr<MLabel> FrameRate = std::make_shared<MLabel>("-- FPS", &FMonaStyles::Label);
 		std::shared_ptr<MLevelViewport> Scene;
 		std::shared_ptr<MViewport> Preview;
 		std::vector<std::shared_ptr<MEditorTool>> Tools;
