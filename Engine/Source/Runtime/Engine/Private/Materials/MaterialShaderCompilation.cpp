@@ -16,8 +16,8 @@
 
 namespace Durin
 {
-	using namespace MaterialBuildPrivate;
 #if DURIN_WITH_EDITOR
+	using namespace MaterialBuildPrivate;
 	auto FMaterialShaderMap::FindCompiling(FMaterialShaderMapId Id) -> std::shared_ptr<FMaterialShaderMap>
 	{
 		auto& Manager = FShaderCompilingManager::Get();
