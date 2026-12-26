@@ -1,5 +1,6 @@
 #include "../../TestShaderCode.h"
 #include "RHIBufferUploadData.h"
+#include "RHIGlobals.h"
 #include "../../StubDynamicRHI.h"
 #include "NativeTaskEnvironment.h"
 #include "RDGParameterTestSupport.h"
@@ -3202,6 +3203,15 @@ namespace Durin
 		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_EQ(Replay, (std::vector<size_t>{0, 1}));
 		ASSERT_EQ(Context.Uploads.size(), 1u);
+		EXPECT_EQ(Context.DiagnosticDepth, 0u);
+		if (IsRHICommandDiagnosticsEnabled())
+		{
+			ASSERT_EQ(Context.DiagnosticRegions.size(), 3u);
+			EXPECT_EQ(Context.DiagnosticRegions.front(), "Observer");
+			EXPECT_TRUE(Context.DiagnosticRegions[1].starts_with("BufferUpload_"));
+			EXPECT_EQ(Context.DiagnosticRegions.back(), "Observer");
+		}
+		else EXPECT_TRUE(Context.DiagnosticRegions.empty());
 	}
 
 	TEST_F(FRDGTests, DispatchHintClosesBatchWithoutRetainingDeadPasses)

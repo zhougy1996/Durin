@@ -105,10 +105,14 @@ namespace
 			{} // The inline executor flushes the default context at submission boundaries.
 			auto RHIEndFrame() -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIEndFrame"; }
-			auto RHIBeginDiagnosticRegion(std::string_view Name) -> void override
-			{ ADD_FAILURE() << "Unexpected backend operation: RHIBeginDiagnosticRegion"; }
+			uint32 DiagnosticDepth = 0;
+			~FGPUSceneRecordingContext() override { EXPECT_EQ(DiagnosticDepth, 0u); }
+			auto RHIBeginDiagnosticRegion(std::string_view) -> void override { ++DiagnosticDepth; }
 			auto RHIEndDiagnosticRegion() -> void override
-			{ ADD_FAILURE() << "Unexpected backend operation: RHIEndDiagnosticRegion"; }
+			{
+				ASSERT_GT(DiagnosticDepth, 0u);
+				--DiagnosticDepth;
+			}
 			auto RHIEndRenderPass() -> void override
 			{ RasterOperations.emplace_back("End"); }
 			auto RHIBeginDrawingViewport(FRHIViewport* InViewport, FRHITexture* InRenderTargetRHI) -> void override

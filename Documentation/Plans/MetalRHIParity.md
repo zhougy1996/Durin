@@ -15,7 +15,9 @@ fallback and transfer layouts. [Stage 2](#stage-2-evidence) passed on Mac
 Metal, including [cooked graphics and lifetime checks](#typed-graphics-and-lifetime).
 [Stage 3](#stage-3-evidence) covers direct and graph-owned attachments and
 graphics state on Mac Metal. [Stage 4](#stage-4-evidence) passed the Mac
-scene and presentation checks. Native Win64 Vulkan remains open. Remaining Stage 0
+scene and presentation checks. [Stage 5](#stage-5-evidence) adds Metal
+encoder labels, timing and submission observations and passed the Mac
+qualification matrix. Native Win64 Vulkan remains open. Remaining Stage 0
 measurements and platform checks stay open. The [first baseline](#stage-0-evidence) covers C1,
 the C2 shadow and Water descriptors, and C9 map dependencies and shared scene
 checks. The [C3–C8 audit](#c3c8-baseline) covers current view, binding,
@@ -1330,17 +1332,80 @@ and a Win64 Cook before accepting the two-host gate.
 Requires Stage 1 and the relevant transition and validation contracts. Land
 diagnostics early enough to measure Stages 6–7.
 
-- [ ] Carry RDG labels through command buffers and render, compute and blit
+- [x] Carry RDG labels through command buffers and render, compute and blit
   encoders. Reopen active regions after encoder changes. Track timing validity,
   resource bytes, PSO creation, cache reuse, queue waits and completion latency.
   Preserve low-overhead disabled behavior and unsupported timestamp reporting.
-- [ ] Exercise direct-queue FIFO, cross-list transitions, compute-to-graphics
+- [x] Exercise direct-queue FIFO, cross-list transitions, compute-to-graphics
   visibility, abandoned lists, delayed completion, repeated observation,
   device failure and shutdown. Keep CPU recording parallelism independent
   from GPU queue topology. No global idle wait in the normal render path.
-- [ ] Exit with balanced native capture labels, no leaked queries or payloads,
+- [x] Exit with balanced native capture labels, no leaked queries or payloads,
   ordered readbacks and unchanged output under inline and threaded replay.
   Compare diagnostics off/on and validation off/on independently.
+
+#### Stage 5 evidence
+
+2026-12-27, base `23ba507ca` plus these changes, Apple M4, macOS arm64
+Release Editor and Game. UE 5.8.4 `MetalCommandEncoder.cpp` retains logical
+groups across native encoders. `MetalSubmission.cpp` observes GPU times
+at completion. Durin records names on the RDG pass list, restores them
+per Metal encoder and shares one completion path across the direct queue,
+presentation and staged transfers. See the [diagnostic controls](../Runtime/Rendering/RHI/RHIDiagnosticsAndConformance.md#diagnostic-configuration-and-lifetime)
+and [snapshot units](../Runtime/Rendering/RHI/RHIDiagnosticsAndConformance.md#aggregate-snapshot-and-reset).
+There is no new queue, profiling fence or frame idle wait.
+
+**Regression cases.** The old timing pool admitted page two at allocation
+and rejected it at replay. Check device identity across all pages.
+`GPUTimingAcrossSubmissionsIsReusableAndDrainsAtShutdown` executes query
+257, checks two nested labels on both marker encoders, reads the result
+twice, resets counters with live queries, then checks zero live queries
+and outstanding payloads after release. It reuses a slot before shutdown.
+`NativeLabelsReopenAcrossEncoderChanges` reads native command buffer and
+encoder labels and checks balanced group calls. No Xcode capture is required
+to run this test. `NativeFailureReleasesOwnersAndClosesTimeline` injects a
+failed completion without forcing a device reset. The delayed completion
+case gates a real command buffer on a shared event, observes timeout and
+checks retained resources, ordered data and shutdown.
+
+`UploadThenCopyRetainsBuffersUntilGPUCompletion` abandons a recording,
+queues an upload list, transitions and copies on the following submission
+and checks both tokens and exact bytes. The RDG upload test checks
+observer/upload/observer replay. The scene suite checks compute culling
+through indirect graphics, fallback and attachment contents. The cooked
+preparation test checks graphics and compute cache creation and hits.
+
+**Reproduction.** Run `./DevTool build all` with
+`--preset MacOS-arm64-Release-DurinEditor` and then use the same preset
+for `./DevTool test MetalRHIHeadlessTests MetalSceneQualificationTests`.
+Set `DURIN_RHI_DIAGNOSTICS` and `DURIN_RHI_VALIDATION` independently
+to `on` or `off` in fresh processes. Receipts are under `Build/MetalS5/`,
+named `final-<diagnostics>-<validation>.xml` with matching detail logs.
+The scene target covers inline and threaded Metal and MoltenVK. The
+headless target checks transfer bytes, render masks, query state, latency
+and balanced labels. The diagnostics-off checks require no automatic
+regions or Metal diagnostic counters while explicit queries remain usable.
+
+Each of the four combinations passed all 61 headless and 16 scene cases.
+Expected transfer bytes, attachment masks, indirect results and readbacks
+matched in every configuration. Both switches on passed 823 cases across
+those targets and
+`RHICommandListTests`, `RHIInitializationTests`, `RenderContractTests`,
+`RendererSceneContractTests`, `RendererRDGAllocatorTests` and
+`MetalCookedScenePreparationTests`. The first run found a null state
+during context detachment and strict recording fixtures rejecting pass
+markers. Detachment now clears label ownership before dropping the device.
+The fixtures check balanced scopes without changing barrier expectations.
+
+Both Release `all` builds passed. The `MacOS-arm64-Release-DurinGame`
+headless target passed 55 cases with both switches on (`game.xml`).
+With `MTL_DEBUG_LAYER=1` and both switches on, Release Editor reported
+Metal API Validation enabled and passed six focused cases (`native.xml`) covering
+native label reopening, deferred uniform dispatches, cross-list upload,
+graph stencil resolve, multipage timing and delayed completion. These
+checks inspect native properties and group accounting without an Xcode
+capture. No timing budget was inferred. Native Win64 Vulkan remains
+unverified on this host.
 
 ### Stage 6: Qualify private heaps and transient aliasing
 

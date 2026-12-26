@@ -17,6 +17,19 @@ namespace Durin
 	static FRHIReleaseResourcesDelegate RHIReleaseResourcesDelegate;
 	static std::atomic<bool> GSampleGPUTiming{!DURIN_BUILD_SHIPPING};
 
+	auto IsRHICommandDiagnosticsEnabled() -> bool
+	{
+#if DURIN_BUILD_SHIPPING
+		return false;
+#else
+		static const bool bEnabled = [] {
+			const char* Value = std::getenv("DURIN_RHI_DIAGNOSTICS");
+			return Value && std::string_view(Value) == "on";
+		}();
+		return bEnabled;
+#endif
+	}
+
 	auto IsRHIGPUTimingSamplingEnabled() -> bool
 	{
 		return GSampleGPUTiming.load(std::memory_order_relaxed);

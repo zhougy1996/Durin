@@ -90,6 +90,65 @@ namespace
 	}
 }
 
+TEST(FMetalRHISubmissionTests, NativeLabelsReopenAcrossEncoderChanges)
+{
+	using namespace Durin;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		const FMetalAutoreleasePool Pool;
+		auto Command = NS::RetainPtr(GetMetalSubmissionQueue(*GDynamicRHI)->commandBuffer());
+		FMetalDiagnostics Stats;
+		FMetalEncoderLabels Labels;
+		Labels.Configure(Stats);
+		Labels.Push("Graph");
+		Labels.Push("VisibleInstances");
+		auto* Compute = Command->computeCommandEncoder();
+		Labels.Begin(*Command.get(), *Compute, "Compute");
+		if (Stats.bEnabled)
+		{
+			EXPECT_STREQ(Command->label()->utf8String(), "Compute: VisibleInstances");
+			EXPECT_STREQ(Compute->label()->utf8String(), "Compute: VisibleInstances");
+		}
+		Labels.End(*Compute);
+		Labels.Pop();
+		auto* Blit = Command->blitCommandEncoder();
+		Labels.Begin(*Command.get(), *Blit, "CopyBuffer");
+		if (Stats.bEnabled) EXPECT_STREQ(Blit->label()->utf8String(), "CopyBuffer: Graph");
+		Labels.Push("Readback");
+		Labels.Pop();
+		Labels.End(*Blit);
+		Labels.Pop();
+		EXPECT_EQ(Stats.Naming.LabelBegins, Stats.bEnabled ? 4u : 0u);
+		EXPECT_EQ(Stats.Naming.LabelEnds, Stats.Naming.LabelBegins);
+		EXPECT_EQ(Stats.Naming.ActiveRegionDepth, 0u);
+		Command->commit();
+		Command->waitUntilCompleted();
+		EXPECT_EQ(Command->status(), MTL::CommandBufferStatusCompleted);
+	});
+}
+
+TEST(FMetalRHISubmissionTests, NativeFailureReleasesOwnersAndClosesTimeline)
+{
+	using namespace Durin;
+	FMetalSubmissionState State;
+	State.Timeline = std::make_unique<FRHIGPUQueueTimeline>(FRHIQueueId{0});
+	auto Signal = State.Timeline->Reserve();
+	ASSERT_TRUE(State.Timeline->MarkSubmitted(Signal));
+	auto Later = State.Timeline->Reserve();
+	FMetalSubmissionOwners Owners;
+	Owners.StorageOwners.push_back(std::make_shared<int>(1));
+	std::weak_ptr<void> Payload = Owners.StorageOwners.front();
+	State.PendingCallbacks = 1;
+	CompleteMetalSubmission(State, Signal, Owners, MTL::CommandBufferStatusError);
+	EXPECT_TRUE(Payload.expired());
+	EXPECT_EQ(State.PendingCallbacks, 0u);
+	EXPECT_EQ(State.Diagnostics->Completion.FailedCommandBuffers, IsRHICommandDiagnosticsEnabled() ? 1u : 0u);
+	EXPECT_EQ(Signal.GetState(), ERHIGPUSubmissionState::Failed);
+	EXPECT_EQ(Later.GetState(), ERHIGPUSubmissionState::Failed);
+	EXPECT_FALSE(Signal.IsRetirementEligible());
+}
+
 TEST(FMetalRHITimingTests, ResolvedMarkersAndEnclosedBuffersUseHostNanoseconds)
 {
 	using namespace Durin;
@@ -155,6 +214,10 @@ TEST(FMetalRHITimingTests, ResolvedMarkersAndEnclosedBuffersUseHostNanoseconds)
 		EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Pending);
 		Failed.Complete(true, Later.get());
 		EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Invalid);
+		const auto Stats = GDynamicRHI->RHIGetDiagnosticSnapshot().Timing;
+		EXPECT_EQ(Stats.PendingIntervals, 0u);
+		EXPECT_EQ(Stats.ReadyIntervals, 0u);
+		EXPECT_EQ(Stats.InvalidResultCount, IsRHICommandDiagnosticsEnabled() ? 1u : 0u);
 	});
 }
 
@@ -226,9 +289,28 @@ TEST(FMetalRHIBufferTests, UploadThenCopyRetainsBuffersUntilGPUCompletion)
 				EXPECT_EQ(std::memcmp(InitialBytes, Initial, Size), 0);
 				const uint8_t Pattern[Size] = {1, 3, 5, 7, 9, 11, 13, 15,
 					2, 4, 6, 8, 10, 12, 14, 16};
-				const auto Signal = Commands.BeginGPUSubmission(
-					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-				Commands.WriteBuffer(Source.GetReference(), Pattern, Size, 0);
+				const auto Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics;
+				Durin::FRHIGPUSyncPointRef Canceled;
+				{
+					Durin::FRHICommandList Abandoned;
+					Abandoned.SwitchPipeline(Durin::ERHIPipeline::Graphics);
+					Canceled = Abandoned.BeginGPUSubmission({.Queue = Queue});
+					Abandoned.BeginDiagnosticRegion("Canceled");
+					Abandoned.WriteBuffer(Source.GetReference(), Initial, Size, 0);
+					Abandoned.EndDiagnosticRegion();
+					Abandoned.EndGPUSubmission();
+				}
+				EXPECT_EQ(Canceled.GetState(), Durin::ERHIGPUSubmissionState::Canceled);
+				Durin::FRHICommandList Upload;
+				Upload.SwitchPipeline(Durin::ERHIPipeline::Graphics);
+				const auto Uploaded = Upload.BeginGPUSubmission({.Queue = Queue});
+				Upload.BeginDiagnosticRegion("Upload");
+				Upload.WriteBuffer(Source.GetReference(), Pattern, Size, 0);
+				Upload.EndDiagnosticRegion();
+				Upload.EndGPUSubmission();
+				Upload.FinishRecording();
+				Commands.QueueCommandList(std::move(Upload));
+				const auto Signal = Commands.BeginGPUSubmission({.Queue = Queue});
 				Commands.Transition({Source.GetReference(),
 					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::TransferRead});
 				const Durin::FRHIBufferCopyRegion Copy{.SourceOffset = 0,
@@ -247,6 +329,12 @@ TEST(FMetalRHIBufferTests, UploadThenCopyRetainsBuffersUntilGPUCompletion)
 					static_cast<Durin::FMetalBuffer*>(Destination.GetReference())->GetHandle()->contents());
 				ASSERT_NE(Bytes, nullptr);
 				EXPECT_EQ(std::memcmp(Bytes, Pattern, Size), 0);
+				EXPECT_TRUE(Uploaded.IsComplete());
+				EXPECT_LT(Durin::FRHIGPUSyncPointBackend::GetPoint(Uploaded).Value,
+					Durin::FRHIGPUSyncPointBackend::GetPoint(Signal).Value);
+				const auto Stats = Durin::GDynamicRHI->RHIGetDiagnosticSnapshot();
+				EXPECT_EQ(Stats.Memory.UploadBytes, Durin::IsRHICommandDiagnosticsEnabled() ? Size : 0u);
+				EXPECT_EQ(Stats.Naming.LabelBegins, Stats.Naming.LabelEnds);
 				Destination = nullptr;
 			});
 		}
@@ -381,6 +469,7 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 					Durin::ERHIAccess::Discard, Durin::ERHIAccess::ComputeShaderReadWrite});
 				Commands.SetComputePipelineState(*Pipeline);
 				Commands.SetShaderParameters(Shader.GetReference(), Parameters);
+				Commands.BeginDiagnosticRegion("DispatchPair");
 				Commands.Dispatch(1, 1, 1);
 				Values[0] = 13;
 				Values[1] = 1;
@@ -390,6 +479,7 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 				Commands.TransitionInternal({Result.GetReference(),
 					Durin::ERHIAccess::ComputeShaderReadWrite, Durin::ERHIAccess::ComputeShaderReadWrite});
 				Commands.Dispatch(1, 1, 1);
+				Commands.EndDiagnosticRegion();
 				Commands.EndGPUSubmission();
 				Uniform = nullptr;
 				View = nullptr;
@@ -402,6 +492,9 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 				ASSERT_NE(Output, nullptr);
 				EXPECT_EQ(Output[0], 7u);
 				EXPECT_EQ(Output[1], 13u);
+				const auto Stats = Durin::GDynamicRHI->RHIGetDiagnosticSnapshot();
+				EXPECT_EQ(Stats.Naming.LabelBegins, Durin::IsRHICommandDiagnosticsEnabled() ? 2u : 0u);
+				EXPECT_EQ(Stats.Naming.LabelEnds, Stats.Naming.LabelBegins);
 			});
 		}
 	}
@@ -3128,6 +3221,9 @@ TEST(FMetalRHISubmissionTests, DelayedGPUCompletionRetainsPayloadAndShutdownDrai
 			EXPECT_EQ(Readback->GetState(), Durin::ERHITextureReadbackState::Pending);
 			EXPECT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000),
 				Durin::ERHIGPUWaitResult::Timeout);
+			const auto Stats = Durin::GDynamicRHI->RHIGetDiagnosticSnapshot();
+			EXPECT_EQ(Stats.Completion.PendingSubmissions > 0, Durin::IsRHICommandDiagnosticsEnabled());
+			EXPECT_EQ(Stats.Memory.GPUWaitNanoseconds > 0, Durin::IsRHICommandDiagnosticsEnabled());
 		});
 		if (bShutdownWhilePending)
 		{

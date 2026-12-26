@@ -36,10 +36,18 @@ namespace Durin
 		{ ADD_FAILURE() << "Unexpected backend operation: RHISubmitCommands"; }
 		auto RHIEndFrame() -> void override
 		{ ADD_FAILURE() << "Unexpected backend operation: RHIEndFrame"; }
+		std::vector<std::string> DiagnosticRegions;
+		uint32 DiagnosticDepth = 0;
 		auto RHIBeginDiagnosticRegion(std::string_view Name) -> void override
-		{ ADD_FAILURE() << "Unexpected backend operation: RHIBeginDiagnosticRegion"; }
+		{
+			DiagnosticRegions.emplace_back(Name);
+			++DiagnosticDepth;
+		}
 		auto RHIEndDiagnosticRegion() -> void override
-		{ ADD_FAILURE() << "Unexpected backend operation: RHIEndDiagnosticRegion"; }
+		{
+			ASSERT_GT(DiagnosticDepth, 0u);
+			--DiagnosticDepth;
+		}
 		auto RHIEndRenderPass() -> void override
 		{ ADD_FAILURE() << "Unexpected backend operation: RHIEndRenderPass"; }
 		auto RHIBeginDrawingViewport(FRHIViewport* InViewport, FRHITexture* InRenderTargetRHI) -> void override

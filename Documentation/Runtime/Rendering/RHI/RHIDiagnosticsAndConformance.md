@@ -1,6 +1,6 @@
 # RHI Diagnostics and Conformance
 
-Summary: Define optional Vulkan diagnostics, native naming and command regions,
+Summary: Define optional Metal and Vulkan diagnostics, native naming and command regions,
 backend-neutral GPU timing and aggregate statistics, public-RHI conformance,
 and diagnostic shutdown ownership.
 
@@ -30,6 +30,14 @@ Neither switch relaxes command admission, required creation, thread
 affinity, native safety or GPU retirement requirements.
 
 ## Diagnostic Configuration and Lifetime
+
+Set `DURIN_RHI_DIAGNOSTICS=on` before process startup to record automatic
+RDG pass regions and enable Metal command diagnostics in Debug and Release.
+RHI caches the exact value on first use. Other values and Shipping leave
+these diagnostics off. The switch is independent of portable validation,
+GPU timing sampling and Vulkan native facility negotiation. With diagnostics
+off, RDG records no automatic region commands. Metal skips native strings,
+group replay, diagnostic clock reads and diagnostic counter locks.
 
 For a source editor launch, set `VulkanRHI.Validation` in the project's
 `Configs/DurinEditor.yaml` or in `Saved/Configs/DurinEditor.yaml` beside the
@@ -98,8 +106,17 @@ same physical queue; names remain owned by the backend logical stack after repla
 
 Regions may cross render-pass boundaries. Vulkan emits render-pass names as point
 markers, independently of public region nesting. Internal transfer labels remain
-nested pairs. Metal currently provides no native region labels: region commands
-replay as no-ops without requiring optional diagnostic support.
+nested pairs. RDG records the retained pass name around immediate, owned
+and upload work. Pass markers follow pipeline selection and remain local
+to the recording list.
+
+Metal keeps logical names on the command context. The first encoder labels
+its command buffer. Each render, compute, transfer or timestamp encoder
+gets an operation label with the innermost region or render pass name when
+available. It pushes the full stack in order and pops it before ending.
+Region changes within an open render encoder update both stacks. A new
+encoder reopens the remaining logical names. Native begin/end counts and
+depth describe the encoder stack, including reopen operations.
 
 Vulkan closes native region labels before sealing a command buffer and reopens
 the owned logical names in nesting order when the next command buffer begins.
@@ -174,7 +191,10 @@ either extension, ordinary duration queries remain available. See the
 [Vulkan timestamp query rules](https://docs.vulkan.org/spec/latest/chapters/queries.html#queries-timestamps)
 and the [RDG measurement protocol](../../../Development/Build/RenderingPerformanceBaseline.md#rdg-async-compute).
 
-Metal grows shared buffers of 256 interval pairs. Queries retain their
+Metal grows shared buffers of 256 interval pairs. All pages belong to one
+device generation. Replay checks this identity even for slots beyond the
+first page. Diagnostics track live slots, replayed intervals, query polls,
+reused slots and invalid completions. Queries retain their
 slots through backend shutdown. Markers use the start of a nonempty blit
 encoder outside a render pass. On the admitted Apple GPU path, resolved
 counter timestamps are host nanoseconds. The published period is 1 ns.
@@ -205,10 +225,25 @@ thread. It composes each existing authority once and never waits for GPU work:
 | Executor | existing command executor counters, serials, backlog, and queue peaks |
 | Graphics cache | existing capacities, occupancy, hits/misses, native creation, eviction/failure, descriptor and persistence observations |
 | Memory | existing allocation classes, heap budgets, transfer/wait pressure, arena gauges, and native retirement |
-| Completion | submitted/completed tokens and pending submissions; retirement values are available only in Memory |
+| Completion | submitted/completed tokens, pending submissions, successful and failed native buffers, total and maximum completion latency |
 | Messages | saturating severity/type, truncation, and recursion-drop counters |
 | Naming/regions | naming/label attempts, failures/skips, invalid regions, active depth, and high-water |
 | Timing | fixed capacity, allocated pages, live/pending/ready intervals, high-water, failure/reuse/poll/result/overflow counters |
+
+On Metal, heap zero reports `currentAllocatedSize` and
+`recommendedMaxWorkingSetSize` in bytes. The latter is advisory. These
+values do not measure physical residency. Transfer counters cover staging
+uploads and CPU readbacks. GPU waits time explicit completion and readback
+waits, including timeouts. Pipeline creation and reuse come from the
+existing graphics and compute caches.
+
+Metal completion tokens refer to the direct queue timeline. Pending,
+completed and failed command buffer counts also include standalone uploads,
+readbacks and presentation. Latency measures host time from commit through
+completion handling and payload release, including queue delay. GPU duration
+comes from the independent timestamp query. The completion callback reports
+readbacks and timing before releasing dependencies and publishing retirement.
+No snapshot adds an idle wait.
 
 Counts are `uint64`, sizes are bytes, and durations are integer nanoseconds.
 `FormatRHIDiagnosticSnapshot` is deterministic text for explicit logs/captures;
@@ -272,6 +307,10 @@ same ordering.
 - `Engine/Source/Runtime/RHI/Public/RHIResources.h`
 - `Engine/Source/Runtime/RHI/Private/DynamicRHI.cpp`
 - `Engine/Source/Runtime/RHI/Private/RHICommandList.cpp`
+- `Engine/Source/Runtime/RenderCore/Private/RDG/RDGExecution.cpp`
+- `Engine/Source/Runtime/MetalRHI/Private/MacOS/MetalDiagnostics.cpp`
+- `Engine/Source/Runtime/MetalRHI/Private/MacOS/MetalGPUTiming.h`
+- `Engine/Source/Runtime/MetalRHI/Private/MacOS/MetalSubmission.cpp`
 - `Engine/Source/Runtime/VulkanRHI/Private/VulkanDiagnostics.h`
 - `Engine/Source/Runtime/VulkanRHI/Private/VulkanDiagnostics.cpp`
 - `Engine/Source/Runtime/VulkanRHI/Private/VulkanGPUTiming.h`

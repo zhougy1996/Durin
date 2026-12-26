@@ -143,7 +143,9 @@ namespace Durin
 				} while (State == ERenderViewResult::RendererResourcesPending && std::chrono::steady_clock::now() < Deadline);
 				ASSERT_EQ(State, ERenderViewResult::Success);
 				const auto Prepared = GetMetalShaderCreationStatistics();
-				const auto WarmCache = GDynamicRHI->RHIGetPipelineCacheStatistics();
+				const auto WarmCache = GDynamicRHI->RHIGetDiagnosticSnapshot().PipelineCache;
+				EXPECT_GT(WarmCache.GraphicsPipelines.NativeCreations, 0u);
+				EXPECT_GT(WarmCache.ComputePipelines.NativeCreations, 0u);
 				EXPECT_GT(WarmCache.GraphicsPipelines.Occupancy, 0u);
 				EXPECT_GT(WarmCache.ComputePipelines.Occupancy, 0u);
 				EXPECT_GT(Prepared.BinaryLoadAttempts, Initial.BinaryLoadAttempts);
@@ -187,7 +189,7 @@ namespace Durin
 				EXPECT_EQ(GetMetalShaderCreationStatistics().FunctionsCreated, Drawn.FunctionsCreated);
 				EXPECT_EQ(GetMetalShaderCreationStatistics().GraphicsPipelinesCreated, Drawn.GraphicsPipelinesCreated);
 				EXPECT_EQ(GetMetalShaderCreationStatistics().ComputePipelinesCreated, Drawn.ComputePipelinesCreated);
-				const auto Reused = GDynamicRHI->RHIGetPipelineCacheStatistics();
+				const auto Reused = GDynamicRHI->RHIGetDiagnosticSnapshot().PipelineCache;
 				EXPECT_GT(Reused.GraphicsPipelines.Hits, WarmCache.GraphicsPipelines.Hits);
 				EXPECT_GT(Reused.ComputePipelines.Hits, WarmCache.ComputePipelines.Hits);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);

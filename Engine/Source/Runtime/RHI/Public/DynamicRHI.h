@@ -159,6 +159,9 @@ namespace Durin
 		uint64 LastSubmittedToken = 0;
 		uint64 CompletedToken = 0;
 		uint64 PendingSubmissions = 0;
+		// Native command buffers, including untokened transfers and presentation.
+		uint64 CompletedCommandBuffers = 0, FailedCommandBuffers = 0;
+		uint64 CompletionLatencyNanoseconds = 0, MaxCompletionLatencyNanoseconds = 0;
 	};
 
 	struct FRHIGPUTimingStatistics
@@ -168,7 +171,7 @@ namespace Durin
 		uint64 ExhaustionCount = 0, AllocationFailureCount = 0;
 		uint64 ReuseCount = 0, InvalidRecordingCount = 0;
 		uint64 ResultPollCount = 0, ReadyResultCount = 0;
-		uint64 ConversionOverflowCount = 0;
+		uint64 ConversionOverflowCount = 0, InvalidResultCount = 0;
 	};
 
 	struct FRHIDiagnosticSnapshot

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "MetalAutoreleasePool.h"
 #include "MetalGPUTiming.h"
+#include "MetalDiagnostics.h"
 #include "Backend/RHICompletionBackend.h"
 #include "RHIResources.h"
 #include "RHIContext.h"
@@ -16,6 +17,7 @@ namespace Durin
 	struct FMetalSubmissionState final : IRHICommandSubmission
 	{
 		void Submit(FBatches Batches) override;
+		std::shared_ptr<FMetalDiagnostics> Diagnostics = std::make_shared<FMetalDiagnostics>();
 		NS::SharedPtr<MTL::CommandQueue> Queue;
 		~FMetalSubmissionState()
 		{
@@ -37,6 +39,7 @@ namespace Durin
 	// It deliberately contains no command buffer, avoiding a handler ownership cycle.
 	struct FMetalSubmissionOwners
 	{
+		FMetalDiagnostics::FClock::time_point CommitTime;
 		struct FTimingSample
 		{
 			std::shared_ptr<FMetalTimingInterval> Interval;
@@ -107,6 +110,10 @@ namespace Durin
 
 	// Borrow for backend qualification/diagnostics; valid only while RHI is initialized.
 	auto GetMetalSubmissionQueue(FDynamicRHI& RHI) -> MTL::CommandQueue*;
+	// Register ownership before commit while holding the submission mutex.
+	void TrackMetalSubmission(const std::shared_ptr<FMetalSubmissionState>& State,
+		MTL::CommandBuffer& Command, const FRHIGPUSyncPointRef& Producer,
+		const std::shared_ptr<FMetalSubmissionOwners>& Owners);
 	// Native completion status is an input so failure handling can be tested safely.
 	auto CompleteMetalSubmission(FMetalSubmissionState& State,
 		const FRHIGPUSyncPointRef& Producer, FMetalSubmissionOwners& Owners,

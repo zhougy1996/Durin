@@ -12,6 +12,7 @@ if(APPLE)
 	set(_metal_sources
 		Private/MetalCppDevice.cpp
 		Private/MacOS/MetalDeviceProfile.cpp
+		Private/MacOS/MetalDiagnostics.cpp
 		Private/MacOS/MetalGPUTiming.cpp
 		Private/MacOS/MetalResourceDescriptors.cpp
 		Private/MacOS/MetalResourceState.cpp

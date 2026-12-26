@@ -140,25 +140,33 @@ namespace Durin
 		return std::format(
 			"availability(requested={},debugUtils={},validation={},messenger={}) "
 			"executor(commands={},pendingBatches={},pendingBytes={}) "
-			"completion(submitted={},completed={},pending={},retirement={}/{}/{}/{}) "
+			"completion(submitted={},completed={},pending={},buffers={},failed={},latencyNs={},maxNs={},retirement={}/{}/{}/{}) "
+			"memory(heap0Bytes={},uploads={},readbacks={},waits={},waitNs={}) "
+			"pipelines(graphicsCreated={},graphicsHits={},computeCreated={},computeHits={}) "
 			"messages(total={},warning={},error={}) "
 			"naming(attempts={},failures={},labels={}/{},active={}) "
-			"timing(pages={},live={},pending={},ready={},exhaustion={},failures={})",
+			"timing(pages={},live={},pending={},ready={},invalid={},exhaustion={},failures={})",
 			S.Availability.bRequested, S.Availability.bDebugUtilsActive,
 			S.Availability.bValidationLayerActive, S.Availability.bMessengerActive,
 			S.Executor.RecordedCommandCount, S.Executor.PendingBatchCount,
 			S.Executor.PendingPayloadBytes, S.Completion.LastSubmittedToken,
 			S.Completion.CompletedToken, S.Completion.PendingSubmissions,
+			S.Completion.CompletedCommandBuffers, S.Completion.FailedCommandBuffers,
+			S.Completion.CompletionLatencyNanoseconds, S.Completion.MaxCompletionLatencyNanoseconds,
 			S.Memory.RetirementPendingCount,
 			S.Memory.RetirementHighWater,
 			S.Memory.RetirementReleasedCount,
 			S.Memory.RetirementMaxTokenLag,
+			S.Memory.Heaps[0].UsageBytes, S.Memory.UploadBytes, S.Memory.ReadbackBytes,
+			S.Memory.GPUWaitCount, S.Memory.GPUWaitNanoseconds,
+			S.PipelineCache.GraphicsPipelines.NativeCreations, S.PipelineCache.GraphicsPipelines.Hits,
+			S.PipelineCache.ComputePipelines.NativeCreations, S.PipelineCache.ComputePipelines.Hits,
 			S.Messages.Total, S.Messages.Warning, S.Messages.Error,
 			S.Naming.NamingAttempts, S.Naming.NamingFailures,
 			S.Naming.LabelBegins, S.Naming.LabelEnds,
 			S.Naming.ActiveRegionDepth, S.Timing.AllocatedPages,
 			S.Timing.LiveIntervals, S.Timing.PendingIntervals,
-			S.Timing.ReadyIntervals, S.Timing.ExhaustionCount,
+			S.Timing.ReadyIntervals, S.Timing.InvalidResultCount, S.Timing.ExhaustionCount,
 			S.Timing.AllocationFailureCount);
 	}
 

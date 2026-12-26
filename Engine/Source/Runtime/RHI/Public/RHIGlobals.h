@@ -10,6 +10,9 @@ namespace Durin
 	class FDynamicRHI;
 	DECLARE_MULTICAST_DELEGATE(FRHIReleaseResourcesDelegate)
 
+	// Process-wide opt-in for automatic pass markers and backend instrumentation.
+	RHI_API auto IsRHICommandDiagnosticsEnabled() -> bool;
+
 	// Diagnostic sampling defaults off in Shipping. Explicit RHI queries remain
 	// available independently for runtime algorithms and backend conformance.
 	RHI_API auto IsRHIGPUTimingSamplingEnabled() -> bool;

@@ -78,6 +78,23 @@ namespace Durin
 {
 	using namespace RDGPrivate;
 
+	namespace
+	{
+		struct FPassDiagnosticScope
+		{
+			FPassDiagnosticScope(FRHICommandListBase& List, std::string_view Name)
+				: Commands(IsRHICommandDiagnosticsEnabled() ? &List : nullptr)
+			{
+				if (Commands) Commands->BeginDiagnosticRegion(Name);
+			}
+			~FPassDiagnosticScope()
+			{
+				if (Commands) Commands->EndDiagnosticRegion();
+			}
+			FRHICommandListBase* Commands;
+		};
+	}
+
 	auto FGraphUniformBuffer::CreateRHI(FRHICommandListBase& Commands, const FRDGPassResources& Resources) -> void
 	{
 		FRHIUniformBufferLayout UniformLayout;
@@ -560,9 +577,10 @@ namespace Durin
 			if (Pass.Type == ERDGPassType::Compute)
 				PassCommands.SwitchPipeline(Storage->Compiled->Queues.Pipeline(*Storage->Compiled->ScheduledQueues[Pass.DeclarationIndex]));
 			else if (Pass.Type == ERDGPassType::Copy) PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
+			if (Pass.bRaster) PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
+			const FPassDiagnosticScope Diagnostics(PassCommands, Pass.Name);
 			if (Pass.bRaster)
 			{
-				PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
 				RecordBarriers(PassCommands, PassIndex);
 				Storage->BeginRasterPass(PassCommands, PassIndex);
 			}
@@ -726,6 +744,7 @@ namespace Durin
 					const FRDGPassResources Resources(*State, UploadIndex);
 					const FRDGRecordingScope Scope(Uploads, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
 					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::BeginPass(Graph, UploadIndex, Uploads, Pass.Name));
+					const FPassDiagnosticScope Diagnostics(Uploads, Pass.Name);
 					Body.Execute(Uploads);
 					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::EndPass(Graph, UploadIndex));
 				}
@@ -790,6 +809,7 @@ namespace Durin
 					FRDGPassRecording Recording;
 					Recording.DeclarationIndex = Pass.DeclarationIndex;
 					Scope.Recording = &Recording;
+					const FPassDiagnosticScope Diagnostics(CommandList, Pass.Name);
 					const bool Manual = Body.Raster && Body.Raster->bManualRenderPass;
 					require(Body.Mode == FRDGPass::EMode::Immediate);
 					if (Pass.bRasterBegin && !Manual)
