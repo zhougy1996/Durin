@@ -210,6 +210,8 @@ namespace Durin::Testing
 			<< WorkDirectory.string() << '\n';
 		std::cout.flush();
 
+		// Re-exec death tests so the child registers its own game thread and work directory.
+		GTEST_FLAG_SET(death_test_style, "threadsafe");
 		::testing::InitGoogleTest(&ArgumentCount, Arguments);
 		int Result = RUN_ALL_TESTS();
 		// Match CTest's --no-tests=error when a whole-target filter selects nothing.

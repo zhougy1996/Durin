@@ -250,7 +250,7 @@ namespace
 			const auto Result = std::format_to_n(Truncated, 3, "{}", Name);
 			EXPECT_EQ(Result.size, Text.size());
 			EXPECT_EQ(std::string_view(Truncated, 3), Text.substr(0, 3));
-			EXPECT_THROW(std::vformat("{:d}", std::make_format_args(Name)), std::format_error);
+			EXPECT_THROW((void)std::vformat("{:d}", std::make_format_args(Name)), std::format_error);
 		}
 	}
 

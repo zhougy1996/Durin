@@ -236,6 +236,17 @@ namespace Durin
 		EXPECT_THROW(Future.WaitUntil(std::chrono::steady_clock::now()), std::logic_error);
 	}
 
+	TEST(FFutureTests, NearMaximumRelativeTimeoutWaitsForPublication)
+	{
+		TPromise<int> Promise;
+		auto Future = Promise.GetFuture();
+		std::thread Publisher([&] { Promise.SetValue(42); });
+		using Duration = std::chrono::steady_clock::duration;
+		EXPECT_TRUE(Future.WaitFor(Duration::max() - std::chrono::seconds(1)));
+		Publisher.join();
+		EXPECT_EQ(Future.Get(), 42);
+	}
+
 	TEST(FFutureTests, MoveOnlyResultsSupportMutableAccessAndSharing)
 	{
 		TPromise<std::unique_ptr<int>> Promise;

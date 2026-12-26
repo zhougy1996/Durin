@@ -26,22 +26,25 @@ namespace Durin::LowLevelTasks
 			std::mutex Mutex;
 			std::vector<FHazardSlot*> Slots;
 		};
-		static auto Registry() -> FRegistry&
+		static auto Registry() -> const std::shared_ptr<FRegistry>&
 		{
-			static FRegistry Instance;
+			static const auto Instance = std::make_shared<FRegistry>();
 			return Instance;
 		}
 		struct FHazardSlot
 		{
+			// File workers can release their TLS slots after static destruction has begun.
+			const std::shared_ptr<FRegistry> Owner = Registry();
+
 			FHazardSlot()
 			{
-				auto& R = Registry();
+				auto& R = *Owner;
 				std::lock_guard Lock(R.Mutex);
 				R.Slots.push_back(this);
 			}
 			~FHazardSlot()
 			{
-				auto& R = Registry();
+				auto& R = *Owner;
 				std::lock_guard Lock(R.Mutex);
 				std::erase(R.Slots, this);
 			}
@@ -135,15 +138,14 @@ namespace Durin::LowLevelTasks
 				if (Head.compare_exchange_strong(Segment, Next))
 				{
 					Guard.Slot.Pointer.store(nullptr);
-					Retire(Segment);
+					Retire(Segment, *Guard.Slot.Owner);
 				}
 			}
 		}
 
 	private:
-		auto Retire(FSegment* Segment) -> void
+		auto Retire(FSegment* Segment, FRegistry& R) -> void
 		{
-			auto& R = Registry();
 			std::lock_guard Lock(R.Mutex);
 			Retired.push_back(Segment);
 			std::erase_if(Retired, [&](FSegment* Old) {

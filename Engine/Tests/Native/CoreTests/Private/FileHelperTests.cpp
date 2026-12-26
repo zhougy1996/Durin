@@ -604,6 +604,16 @@ TEST(FFileHelperTests, CancelledQueuedFileReadCallsBackOnceAndPreservesCallerBuf
 	EXPECT_EQ((*Bytes)[0], std::byte{7});
 }
 
+TEST(FFileHelperDeathTests, FileWorkersCanLogDuringProcessExit)
+{
+	GTEST_FLAG_SET(death_test_style, "threadsafe");
+	EXPECT_EXIT({
+		if (Durin::GetAsyncFileIOThreadPool().GetNumThreads() == 0) std::_Exit(1);
+		// Normal exit runs the pool and logger destructors without explicit shutdown.
+		std::exit(0);
+	}, testing::ExitedWithCode(0), "");
+}
+
 TEST(FFileHelperDeathTests, AsyncFileShutdownDrainsAndRejectsLateRequests)
 {
 	using namespace Durin;
