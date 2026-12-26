@@ -63,6 +63,66 @@ namespace Durin
 
 	namespace
 	{
+		// The RHI compile queue coalesces in-flight requests. Keep completed native
+		// pipelines available after the last command list releases its request.
+		template<class TKey, class THash, class TRef>
+		class TMetalPipelineCache
+		{
+			struct FEntry { TRef Pipeline; uint64 LastUse; };
+			std::unordered_map<TKey, FEntry, THash> Entries;
+			mutable std::mutex Mutex;
+			FRHICacheStatistics Stats;
+			uint64 Serial = 0;
+
+		public:
+			explicit TMetalPipelineCache(uint64 Capacity) { Stats.Capacity = Capacity; }
+
+			auto Find(const TKey& Key) -> TRef
+			{
+				std::lock_guard Lock(Mutex);
+				if (auto It = Entries.find(Key); It != Entries.end())
+				{
+					++Stats.Hits;
+					It->second.LastUse = ++Serial;
+					return It->second.Pipeline;
+				}
+				++Stats.Misses;
+				return {};
+			}
+
+			auto Publish(const TKey& Key, TRef Pipeline) -> TRef
+			{
+				std::lock_guard Lock(Mutex);
+				if (!Pipeline) { ++Stats.FailedCandidates; return {}; }
+				++Stats.NativeCreations;
+				Entries.insert_or_assign(Key, FEntry{Pipeline, ++Serial});
+				if (Entries.size() > Stats.Capacity)
+				{
+					Entries.erase(std::ranges::min_element(Entries, {}, [](const auto& Pair) { return Pair.second.LastUse; }));
+					++Stats.Evictions;
+				}
+				Stats.Occupancy = Entries.size();
+				return Pipeline;
+			}
+
+			auto GetStatistics() const -> FRHICacheStatistics
+			{
+				std::lock_guard Lock(Mutex);
+				return Stats;
+			}
+			void ResetStatistics()
+			{
+				std::lock_guard Lock(Mutex);
+				Stats = {.Capacity = Stats.Capacity, .Occupancy = Entries.size()};
+			}
+			void Clear()
+			{
+				std::lock_guard Lock(Mutex);
+				Entries.clear();
+				Stats.Occupancy = 0;
+			}
+		};
+
 		class FMetalDynamicRHI final : public FDynamicRHI
 		{
 		public:
@@ -196,20 +256,29 @@ namespace Durin
 			auto CreatePipelineCompileBackend() -> FRHIPipelineCompileBackend
 			{
 				FRHIPipelineCompileBackend Backend;
-				Backend.FindGraphics = [](const FGraphicsPipelineStateKey&) -> FGraphicsPipelineStateRHIRef { return nullptr; };
-				Backend.FindCompute = [](const FComputePipelineStateKey&) -> FComputePipelineStateRHIRef { return nullptr; };
+				Backend.FindGraphics = [this](const FGraphicsPipelineStateKey& Key) { return Graphics.Find(Key); };
+				Backend.FindCompute = [this](const FComputePipelineStateKey& Key) { return Compute.Find(Key); };
 				Backend.CreateGraphics = [this](const FRHIGraphicsPipelineCreationInputs& Inputs,
-					const FGraphicsPipelineStateKey&) -> FGraphicsPipelineStateRHIRef {
+					const FGraphicsPipelineStateKey& Key) -> FGraphicsPipelineStateRHIRef {
 					const FMetalAutoreleasePool Pool;
-					return RHICreateGraphicsPipelineState(FName(Inputs.DebugName), Inputs.Initializer);
+					return Graphics.Publish(Key, RHICreateGraphicsPipelineState(FName(Inputs.DebugName), Inputs.Initializer));
 				};
-				Backend.CreateCompute = [this](const FRHIComputePipelineCreationInputs& Inputs, const FComputePipelineStateKey&) -> FComputePipelineStateRHIRef {
+				Backend.CreateCompute = [this](const FRHIComputePipelineCreationInputs& Inputs, const FComputePipelineStateKey& Key) -> FComputePipelineStateRHIRef {
 					const FMetalAutoreleasePool Pool;
-					return RHICreateComputePipelineState(FName(Inputs.DebugName), Inputs.Initializer);
+					return Compute.Publish(Key, RHICreateComputePipelineState(FName(Inputs.DebugName), Inputs.Initializer));
 				};
 				return Backend;
 			}
 
+			auto RHIGetPipelineCacheStatistics() const -> FRHIPipelineCacheStatistics override
+			{
+				return {.GraphicsPipelines = Graphics.GetStatistics(), .ComputePipelines = Compute.GetStatistics()};
+			}
+			void RHIResetPipelineCacheStatistics() override
+			{
+				Graphics.ResetStatistics();
+				Compute.ResetStatistics();
+			}
 			auto Shutdown() -> void override
 			{
 				CheckRHIExecutionThread();
@@ -222,6 +291,8 @@ namespace Durin
 						[this] { return State->PendingCallbacks == 0; });
 					State->Timeline->Fail();
 				}
+				Graphics.Clear();
+				Compute.Clear();
 				// Callback/context releases may enqueue RHI deletes during backend shutdown.
 				RHIFlushDeferredResources();
 				ResetDeviceState();
@@ -486,6 +557,8 @@ namespace Durin
 			NS::SharedPtr<MTL::Device> Device;
 			NS::SharedPtr<MTL::CommandQueue> Queue;
 			std::shared_ptr<FMetalSubmissionState> State;
+			TMetalPipelineCache<FGraphicsPipelineStateKey, FGraphicsPipelineStateKeyHasher, FGraphicsPipelineStateRHIRef> Graphics{512};
+			TMetalPipelineCache<FComputePipelineStateKey, FComputePipelineStateKeyHasher, FComputePipelineStateRHIRef> Compute{128};
 			FRHIQueueCapabilities QueueCapabilities;
 			std::unique_ptr<FMetalCommandContext> CommandContext = CreateMetalCommandContext();
 		};

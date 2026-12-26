@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "MetalAutoreleasePool.h"
 #include "RHIResources.h"
+#include "Backend/RHIValidation.h"
 #include "MetalShaderFormat.h"
 #include "MetalBindingPlan.h"
 #include "PipelineStateCache.h"
@@ -38,13 +39,13 @@ namespace Durin
 	{
 	public:
 #if ENABLE_RHI_VALIDATION
-		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
-		bool MatchesValidationShader(const FRHIShader& InShader) const override { return Shader.GetReference() == &InShader; }
+		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Key.PipelineLayout; }
+		bool MatchesValidationShader(const FRHIShader& InShader) const override { return MatchesShader(InShader); }
 #endif
 		FMetalComputePipelineState(FRHIShader* InShader,
-			std::shared_ptr<const FPipelineLayoutDesc> InLayout, NS::SharedPtr<MTL::ComputePipelineState> InPipeline,
+			FComputePipelineStateKey InKey, NS::SharedPtr<MTL::ComputePipelineState> InPipeline,
 			std::shared_ptr<const FMetalBindingPlan> InBindings)
-			: Shader(InShader), Layout(std::move(InLayout)), Pipeline(std::move(InPipeline)), Bindings(std::move(InBindings)) {}
+			: Shader(InShader), Key(std::move(InKey)), Pipeline(std::move(InPipeline)), Bindings(std::move(InBindings)) {}
 
 		~FMetalComputePipelineState() override
 		{
@@ -53,13 +54,14 @@ namespace Durin
 		}
 
 		auto GetPipeline() const -> MTL::ComputePipelineState* { return Pipeline.get(); }
+		auto MatchesShader(const FRHIShader& InShader) const -> bool { return MatchesPipelineShaderIdentity(InShader, Key); }
 		auto GetBindingPlan() const -> const std::shared_ptr<const FMetalBindingPlan>& { return Bindings; }
-		auto GetLayout() const -> const FPipelineLayoutDesc& { return *Layout; }
+		auto GetLayout() const -> const FPipelineLayoutDesc& { return *Key.PipelineLayout; }
 		auto GetShader() const -> FMetalShader* { return static_cast<FMetalShader*>(Shader.GetReference()); }
 
 	private:
 		FShaderRHIRef Shader;
-		std::shared_ptr<const FPipelineLayoutDesc> Layout;
+		FComputePipelineStateKey Key;
 		NS::SharedPtr<MTL::ComputePipelineState> Pipeline;
 		std::shared_ptr<const FMetalBindingPlan> Bindings;
 	};
@@ -81,16 +83,11 @@ namespace Durin
 		FMetalGraphicsPipelineState(FRHIShader* InVertex,
 			FRHIShader* InFragment, FRHIVertexDeclaration* InDeclaration,
 			NS::SharedPtr<MTL::RenderPipelineState> InPipeline,
-			FGraphicsPipelineRenderTargets InRenderTargets, uint8 InRasterSamples,
-			FRasterizerStateInitializerRHI InRasterizer,
-			MTL::PrimitiveType InPrimitiveType,
-			std::shared_ptr<const FPipelineLayoutDesc> InLayout,
+			FGraphicsPipelineStateKey InKey, MTL::PrimitiveType InPrimitiveType,
 			NS::SharedPtr<MTL::DepthStencilState> InDepthStencil,
 			std::shared_ptr<const FMetalBindingPlan> InBindings)
-			: FRHIGraphicsPipelineState(InVertex, InFragment), Vertex(InVertex), Fragment(InFragment), Declaration(InDeclaration),
-				Pipeline(std::move(InPipeline)), RenderTargets(InRenderTargets), RasterSamples(InRasterSamples),
-				Rasterizer(InRasterizer), PrimitiveType(InPrimitiveType),
-				Layout(std::move(InLayout)),
+			: FRHIGraphicsPipelineState(InVertex, InFragment), Declaration(InDeclaration),
+				Pipeline(std::move(InPipeline)), Key(std::move(InKey)), PrimitiveType(InPrimitiveType),
 				DepthStencil(std::move(InDepthStencil)), Bindings(std::move(InBindings)) {}
 		~FMetalGraphicsPipelineState() override
 		{
@@ -101,9 +98,9 @@ namespace Durin
 
 		auto GetPipeline() const -> MTL::RenderPipelineState* { return Pipeline.get(); }
 #if ENABLE_RHI_VALIDATION
-		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Layout; }
+		auto GetValidationLayout() const -> std::shared_ptr<const FPipelineLayoutDesc> override { return Key.PipelineLayout; }
 		bool MatchesValidationShader(const FRHIShader& InShader) const override
-		{ return Vertex.GetReference() == &InShader || Fragment.GetReference() == &InShader; }
+		{ return MatchesShader(InShader); }
 		auto GetValidationVertexElements() const -> FVertexDeclarationElementList override { return GetVertexElements(); }
 		auto IsCompatibleWithPass(const FRHIRenderTargetLayout& Targets) const -> bool override
 		{
@@ -114,15 +111,14 @@ namespace Durin
 		{
 			const auto Samples = Targets.NumColorRenderTargets
 				? Targets.ColorAttachments[0].RenderTarget.NumSamples : Targets.DepthStencilAttachment.NumSamples;
-			return RasterSamples == Samples && RenderTargets == FGraphicsPipelineRenderTargets(Targets);
+			return Key.MultisampleState.RasterSamples == Samples && Key.RenderTargets == FGraphicsPipelineRenderTargets(Targets);
 		}
 		auto GetRasterizer() const -> const FRasterizerStateInitializerRHI&
-			{ return Rasterizer; }
+			{ return Key.RasterizerState; }
 		auto GetPrimitiveType() const -> MTL::PrimitiveType { return PrimitiveType; }
+		auto MatchesShader(const FRHIShader& InShader) const -> bool { return MatchesPipelineShaderIdentity(InShader, Key); }
 		auto GetBindingPlan() const -> const std::shared_ptr<const FMetalBindingPlan>& { return Bindings; }
-		auto GetLayout() const -> const FPipelineLayoutDesc& { return *Layout; }
-		auto GetVertexShader() const -> FMetalShader* { return static_cast<FMetalShader*>(Vertex.GetReference()); }
-		auto GetFragmentShader() const -> FMetalShader* { return static_cast<FMetalShader*>(Fragment.GetReference()); }
+		auto GetLayout() const -> const FPipelineLayoutDesc& { return *Key.PipelineLayout; }
 		auto GetDepthStencil() const -> MTL::DepthStencilState*
 			{ return DepthStencil.get(); }
 		auto GetVertexElements() const -> const FVertexDeclarationElementList& { return Declaration->GetElements(); }
@@ -137,15 +133,10 @@ namespace Durin
 			return Streams;
 		}
 	private:
-		FShaderRHIRef Vertex;
-		FShaderRHIRef Fragment;
 		FVertexDeclarationRHIRef Declaration;
 		NS::SharedPtr<MTL::RenderPipelineState> Pipeline;
-		FGraphicsPipelineRenderTargets RenderTargets;
-		uint8 RasterSamples;
-		FRasterizerStateInitializerRHI Rasterizer;
+		FGraphicsPipelineStateKey Key;
 		MTL::PrimitiveType PrimitiveType;
-		std::shared_ptr<const FPipelineLayoutDesc> Layout;
 		NS::SharedPtr<MTL::DepthStencilState> DepthStencil;
 		std::shared_ptr<const FMetalBindingPlan> Bindings;
 	};

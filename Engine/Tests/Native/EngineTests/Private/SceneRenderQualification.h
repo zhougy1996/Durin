@@ -353,6 +353,8 @@ namespace Durin
 			ERenderMode RenderMode = ERenderMode::Lit,
 			uint32 Width = 96, uint32 Height = 64, ERasterMode RasterMode = ERasterMode::Solid
 							   ) {
+			// Warm the temporal pipeline without advancing the measured view's history.
+			auto WarmupHistory = HistoryBorrow ? Renderer.AllocateViewState() : FSceneViewStateReference{};
 			const bool bDetailed = bObserveTelemetry && !OutStatistics;
 			const uint32 PublicationsBefore = GSceneCloudTelemetryPublications;
 			auto Pixels = std::make_shared<Durin::FByteBuffer>();
@@ -364,7 +366,8 @@ namespace Durin
 			{
 			EnqueueRenderCommand("SceneCloudRender",
 				[&GraphCaptures, bDetailed, OutStatistics, bCaptureGraph, OutCulling, &Renderer, Scene, Pixels, Result, bForceFragment, bAmbientOcclusion, AOQuality, RenderMode, RasterMode,
-					Width, Height, Options = ExtraOptions, SubmissionReads = Reads, bContactShadows, ContactRoute, bDisableFrustumCulling, WorldShift, HistoryBorrow, bEditorAssistance, bTimeLocalLights, ObservePreparedDraw](
+					Width, Height, Options = ExtraOptions, SubmissionReads = Reads, bContactShadows, ContactRoute, bDisableFrustumCulling, WorldShift, HistoryBorrow, bEditorAssistance, bTimeLocalLights, ObservePreparedDraw,
+					WarmupState = WarmupHistory.GetReference()](
 					FRHICommandListImmediate& CommandList
 				) mutable {
 					FTextureRHIRef Output = GDynamicRHI->RHICreateTexture(
@@ -378,7 +381,7 @@ namespace Durin
 					++GRenderFrameCounterRenderThread;
 					CommandList.GetExecutor().SubmitBeginFrame();
 					FSceneViewInitOptions View = MakeSceneCloudView(Width, Height);
-					View.State = HistoryBorrow;
+					View.State = WarmupState;
 					if (bEditorAssistance) View.OverlayPrimitives.push_back({EViewOverlayShape::Arrow});
 					View.ViewLocation += WorldShift;
 					View.ViewMatrix = BuildViewMatrix(View.ViewLocation, Math::Normalize(FVector3{1, 0, 0.1}));
@@ -395,7 +398,8 @@ namespace Durin
 						auto* StateBefore = FSceneInterfaceTestAccess::ResolveViewState_RenderThread(*Scene, HistoryBorrow);
 						EXPECT_EQ(StateBefore != nullptr, (HistoryBorrow != nullptr));
 						const auto SequenceBefore = StateBefore ? StateBefore->GetVolumetricCloudHistory().GetSuccessfulSequence() : 0;
-						const auto State = Durin::Tests::WarmupView(Renderer, CommandList, Durin::FSceneViewFamily(Scene, View, Options), Output);
+						const auto State = Renderer.RenderViewFamily_RenderThread(CommandList, FSceneViewFamily(Scene, View, Options), Output).Result;
+						View.State = HistoryBorrow;
 						if (StateBefore)
 						{
 							const auto& History = StateBefore->GetVolumetricCloudHistory();
@@ -409,7 +413,11 @@ namespace Durin
 							CommandList.GetExecutor().SubmitEndFrame();
 							return;
 						}
-						if (ObservePreparedDraw) ObservePreparedDraw(true);
+						if (ObservePreparedDraw)
+						{
+							CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+							ObservePreparedDraw(true);
+						}
 					}
 					std::chrono::steady_clock::time_point FrameStart;
 					if (bTimeLocalLights)
@@ -437,7 +445,11 @@ namespace Durin
 						ASSERT_TRUE(Outcome.GraphCapture);
 						GraphCaptures.push_back(*Outcome.GraphCapture);
 					}
-					if (ObservePreparedDraw) ObservePreparedDraw(false);
+					if (ObservePreparedDraw)
+					{
+						CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+						ObservePreparedDraw(false);
+					}
 					CommandList.GetExecutor().SubmitEndFrame();
 					if (bTimeLocalLights)
 					{
@@ -449,6 +461,7 @@ namespace Durin
 					{
 						GDynamicRHI->RHIReadTexture2D(CommandList, Output, 0, 0, *Pixels);
 						CommandList.PollTextureReadbacks();
+						CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					}
 				}
 			);
@@ -1153,6 +1166,7 @@ namespace Durin
 					EXPECT_EQ(Result.Result, ERenderViewResult::Success);
 					Commands.BlockUntilGPUIdle();
 					Commands.PollTextureReadbacks();
+					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					for (size_t Eye = 0; Eye < Readbacks.size(); ++Eye)
 						EXPECT_TRUE(Readbacks[Eye] && Readbacks[Eye]->TakePixels(Images[Eye]));
 				});

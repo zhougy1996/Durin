@@ -1,6 +1,6 @@
 # Graphics State and Bindings
 
-Summary: Define portable graphics-pipeline identity, draw submission, reflected bindings, and bounded Vulkan cache behavior.
+Summary: Define portable graphics-pipeline identity, draw submission, reflected bindings, and bounded Vulkan and Metal cache behavior.
 
 Modules: RHI, RenderCore, ShaderFormat, MetalRHI, VulkanRHI, Renderer
 
@@ -102,6 +102,14 @@ Arrays, stage visibility, uniform ranges and resource kinds remain validated
 regardless of the numbers selected by the compiler. Explicit low-level fixtures
 are bounded by the [fixed-layout contract](../Shaders/ShaderParameters.md#fixed-layout-boundaries).
 
+
+Metal retains completed pipelines by their full RHI keys for the device
+lifetime, with LRU eviction at 512 graphics and 128 compute entries. Eviction
+releases the cache reference. Recorded work keeps its own references.
+Shader parameter updates use the same stage and compiled shader identity
+checks as RHI validation, so a separately loaded copy of the same shader
+can bind a pipeline prepared earlier. Cache counters are available through
+`RHIGetPipelineCacheStatistics`.
 
 Metal pipelines prepare immutable binding operations from the merged logical
 layout and each admitted shader's compiler-agreed map before publication. The

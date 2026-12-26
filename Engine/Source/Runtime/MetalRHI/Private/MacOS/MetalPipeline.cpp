@@ -239,7 +239,8 @@ namespace Durin
 		if (!DepthStencil) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		GraphicsPipelinesCreated.fetch_add(1, std::memory_order_relaxed);
 		return new FMetalGraphicsPipelineState(Vertex, Fragment, Initializer.VertexDeclaration, std::move(Pipeline),
-			Key->RenderTargets, Key->MultisampleState.RasterSamples, Initializer.RasterizerState->GetInitializer(), bLineList ? MTL::PrimitiveTypeLine : MTL::PrimitiveTypeTriangle, std::move(Key->PipelineLayout), std::move(DepthStencil), std::move(Bindings));
+			std::move(*Key), bLineList ? MTL::PrimitiveTypeLine : MTL::PrimitiveTypeTriangle,
+			std::move(DepthStencil), std::move(Bindings));
 	}
 
 	auto CreateMetalComputePipeline(MTL::Device* Device, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState>
@@ -267,7 +268,7 @@ namespace Durin
 		if (uint64(Group[0]) * Group[1] * Group[2]
 			> Pipeline->maxTotalThreadsPerThreadgroup()) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		ComputePipelinesCreated.fetch_add(1, std::memory_order_relaxed);
-		return new FMetalComputePipelineState(Shader, std::move(Key->PipelineLayout), std::move(Pipeline), std::move(Bindings));
+		return new FMetalComputePipelineState(Shader, std::move(*Key), std::move(Pipeline), std::move(Bindings));
 	}
 
 	auto CreateMetalShader(MTL::Device* Device, const FRHIShaderCreateDesc& InDesc) noexcept -> TRefCountPtr<FRHIShader>

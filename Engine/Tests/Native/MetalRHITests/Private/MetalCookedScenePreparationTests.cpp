@@ -5,6 +5,7 @@
 #include "NativeTestEnvironmentVariable.h"
 #include "NativeRenderingEnvironment.h"
 #include "../../SceneViewWarmup.h"
+#include "../../MaterialTestCompilation.h"
 #include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "Tasks/TaskScheduler.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
@@ -33,10 +34,19 @@ namespace Durin
 		FModuleManager::Get().LoadModule("RenderCore");
 		auto* Source = NewObject<DMaterial>();
 		AddToRoot(Source);
-		auto CompileProgram = [](DMaterialInterface& Material, FMaterialStaticProperties& Properties) -> std::shared_ptr<const FMaterialShaderMap> {
-			Material.CacheResourceShadersForRendering(ERHIFeatureLevel::SM5, GetMaterialQualityLevel(), EMaterialShaderPrecompileMode::Synchronous);
-			Properties = Material.GetStaticProperties();
-			return Material.GetGameThreadShaderMap(ERHIFeatureLevel::SM5, GetMaterialQualityLevel());
+		constexpr auto Level = ERHIFeatureLevel::ES3_1;
+		FMaterialCompilerEnvironment Environment;
+		const auto BuiltEnvironment = BuildDefaultMaterialCompilerEnvironment(Environment, MetalLibraryShaderTarget);
+		ASSERT_TRUE(BuiltEnvironment) << BuiltEnvironment.error();
+		Environment.bIncludeEditorPasses = false;
+		Environment.FeatureLevel = Level;
+		Environment.Quality = GetMaterialQualityLevel();
+		auto CompileProgram = [&](DMaterialInterface& Material, FMaterialStaticProperties& Properties) -> std::shared_ptr<const FMaterialShaderMap> {
+			Environment.BaseMaterialId = Source->GetStateId();
+			auto Snapshot = SnapshotMaterialCompilerInput(Material, Environment);
+			if (!Snapshot) return {};
+			Properties = Snapshot.Snapshot->Input.StaticProperties;
+			return Testing::CompileMaterial(Snapshot.Snapshot->Input);
 		};
 		FMaterialStaticProperties Properties, MaskedProperties, InstanceProperties;
 		auto Program = CompileProgram(*Source, Properties);
@@ -67,6 +77,7 @@ namespace Durin
 			Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Metal);
 			auto& Renderer = Rendering.GetRenderer();
 			auto Scene = Renderer.CreateScene();
+			ASSERT_EQ(Scene->GetFeatureLevel(), Level);
 			auto Geometry = std::make_unique<FStaticMeshRenderData>();
 			Geometry->MaterialSlots = {{"Prepared", 0}};
 			auto& LOD = Geometry->LODResources.emplace_back();
@@ -125,12 +136,16 @@ namespace Durin
 				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 				do {
 					++GRenderFrameCounterRenderThread;
+					Renderer.BeginFrame_RenderThread(Commands);
 					State = Durin::Tests::WarmupView(Renderer, Commands, Durin::FSceneViewFamily(Scene.get(), View), Output);
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					std::this_thread::yield();
 				} while (State == ERenderViewResult::RendererResourcesPending && std::chrono::steady_clock::now() < Deadline);
 				ASSERT_EQ(State, ERenderViewResult::Success);
 				const auto Prepared = GetMetalShaderCreationStatistics();
+				const auto WarmCache = GDynamicRHI->RHIGetPipelineCacheStatistics();
+				EXPECT_GT(WarmCache.GraphicsPipelines.Occupancy, 0u);
+				EXPECT_GT(WarmCache.ComputePipelines.Occupancy, 0u);
 				EXPECT_GT(Prepared.BinaryLoadAttempts, Initial.BinaryLoadAttempts);
 				EXPECT_GT(Prepared.ComputePipelinesCreated, Initial.ComputePipelinesCreated);
 				EXPECT_EQ(Prepared.SourceCompileAttempts, Initial.SourceCompileAttempts);
@@ -143,6 +158,7 @@ namespace Durin
 				EXPECT_GT(Statistics.Summary.DrawCalls, 0u);
 				EXPECT_GT(Statistics.StaticMesh.DrawCalls, 0u);
 				EXPECT_GT(Statistics.SplineMesh.Primitives, 0u);
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				const auto Drawn = GetMetalShaderCreationStatistics();
 				EXPECT_EQ(Drawn.FunctionsCreated, Prepared.FunctionsCreated);
 				EXPECT_EQ(Drawn.GraphicsPipelinesCreated, Prepared.GraphicsPipelinesCreated);
@@ -154,6 +170,8 @@ namespace Durin
 				GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, PreparedPixels);
 				Commands.PollTextureReadbacks(); Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				Commands.GetExecutor().SubmitBeginFrame();
+				++GRenderFrameCounterRenderThread;
+				Renderer.BeginFrame_RenderThread(Commands);
 				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene.get(), View), Output).Result, ERenderViewResult::Success);
 				Commands.GetExecutor().SubmitEndFrame();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
@@ -162,11 +180,21 @@ namespace Durin
 				EXPECT_FALSE(PreparedPixels.empty()); EXPECT_EQ(PreparedPixels, DemandPixels);
 				EXPECT_EQ(GetMetalShaderCreationStatistics().FunctionsCreated, Drawn.FunctionsCreated);
 				EXPECT_EQ(GetMetalShaderCreationStatistics().GraphicsPipelinesCreated, Drawn.GraphicsPipelinesCreated);
+				EXPECT_EQ(GetMetalShaderCreationStatistics().ComputePipelinesCreated, Drawn.ComputePipelinesCreated);
+				const auto Reused = GDynamicRHI->RHIGetPipelineCacheStatistics();
+				EXPECT_GT(Reused.GraphicsPipelines.Hits, WarmCache.GraphicsPipelines.Hits);
+				EXPECT_GT(Reused.ComputePipelines.Hits, WarmCache.ComputePipelines.Hits);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			});
 			FlushRenderingCommands();
 			Scene->Release(); Scene.reset(); FlushRenderingCommands();
-			EnqueueRenderCommand("ReleaseCookedSceneResources", [&](FRHICommandListImmediate&) { Geometry->ReleaseResources(); Material = nullptr; MaskedMaterial = nullptr; InstanceMaterial = nullptr; });
+			EnqueueRenderCommand("ReleaseCookedSceneResources", [&](FRHICommandListImmediate&) {
+				Geometry->ReleaseResources();
+				Material = nullptr;
+				MaskedMaterial = nullptr;
+				InstanceMaterial = nullptr;
+			});
+			FlushRenderingCommands();
 
 		}
 		ShutdownShaderData();

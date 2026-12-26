@@ -1036,14 +1036,14 @@ namespace Durin
 				if (RenderEncoder)
 				{
 					auto* Pipeline = GraphicsPipeline.GetReference();
-					requiref(Pipeline && (Shader == Pipeline->GetVertexShader() || Shader == Pipeline->GetFragmentShader()), "Invalid Metal graphics parameter shader.");
-					Stage = Shader == Pipeline->GetVertexShader() ? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment;
+					requiref(Pipeline && Shader && Pipeline->MatchesShader(*Shader), "Invalid Metal graphics parameter shader.");
+					Stage = Shader->GetFrequency() == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment;
 					Values = &GraphicsParameters; Allocations = &GraphicsBufferAllocations;
 				}
 				else
 				{
 					auto* Pipeline = static_cast<FMetalComputePipelineState*>(ComputePipeline.GetReference());
-					requiref(Active && Pipeline && Shader == Pipeline->GetShader(), "Invalid Metal compute parameter shader.");
+					requiref(Active && Pipeline && Shader && Pipeline->MatchesShader(*Shader), "Invalid Metal compute parameter shader.");
 					Stage = EShaderStageFlags::Compute; Values = &ComputeParameters; Allocations = &ComputeBufferAllocations;
 				}
 				// Validate the entire batch before changing any retained state.

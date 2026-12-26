@@ -180,6 +180,11 @@ static auto QualifyImGuiShaderBuild(const Durin::FShaderTargetIdentity& MetalTar
 				auto Pipeline = Durin::GDynamicRHI->RHICreateGraphicsPipelineState(
 					"AuthoredImGui", Initializer);
 				ASSERT_TRUE(Pipeline);
+				// A cached PSO can retain a different shader object with the same compiled identity.
+				auto EquivalentVertex = Durin::GDynamicRHI->RHICreateShader(
+					Durin::MakeShaderCreateDesc(Compiled.CompiledShaders[0]));
+				ASSERT_TRUE(EquivalentVertex);
+				ASSERT_NE(EquivalentVertex.GetReference(), Vertex.GetReference());
                 const auto Bind = [&](size_t Stage, std::string_view Name, Durin::FRHIResource* Resource) {
                     const auto& Bindings = Compiled.CompiledShaders[Stage].Reflection.ResourceBindings;
                     const auto Found = std::ranges::find(Bindings, Name, &Durin::FShaderResourceBinding::Name);
@@ -199,7 +204,7 @@ static auto QualifyImGuiShaderBuild(const Durin::FShaderTargetIdentity& MetalTar
 				Commands.SetViewport(0, 0, 0, 4, 4, 1);
 				Commands.SetScissor(1, 0, 2, 3);
 				Commands.BindVertexBuffer(0, VertexBuffer.GetReference(), 0);
-				Commands.SetShaderParameters(Vertex.GetReference(), VertexParameters);
+				Commands.SetShaderParameters(EquivalentVertex.GetReference(), VertexParameters);
 				Commands.SetShaderParameters(Fragment.GetReference(), FragmentParameters);
 				Commands.Draw({.VertexCount = 6});
 				Commands.EndRenderPass();
@@ -280,6 +285,9 @@ TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
 			ASSERT_TRUE(BuildPipelineLayoutFromReflection(std::span(&Built.CompiledShaders[0].Reflection, 1), Initializer.PipelineLayout));
 			auto Pipeline = GDynamicRHI->RHICreateComputePipelineState("BinaryComputeQualification", Initializer);
 			ASSERT_TRUE(Pipeline);
+			auto EquivalentShader = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Built.CompiledShaders[0]));
+			ASSERT_TRUE(EquivalentShader);
+			ASSERT_NE(EquivalentShader.GetReference(), Shader.GetReference());
 			auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create("BinaryComputeResult", 4, 4,
 				EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::KeepCPUAccessible));
 			ASSERT_TRUE(Buffer);
@@ -293,7 +301,7 @@ TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
 			Commands.TransitionInternal({Buffer.GetReference(),
 				Durin::ERHIAccess::Discard, Durin::ERHIAccess::ComputeShaderReadWrite});
 			Commands.SetComputePipelineState(*Pipeline);
-			Commands.SetShaderParameters(Shader.GetReference(), std::span(&Parameter, 1));
+			Commands.SetShaderParameters(EquivalentShader.GetReference(), std::span(&Parameter, 1));
 			Commands.Dispatch(1, 1, 1);
 			Commands.EndGPUSubmission();
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
@@ -304,7 +312,7 @@ TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
 			EXPECT_EQ(Value, 0x12345678u);
 			const auto After = GetMetalShaderCreationStatistics();
 			EXPECT_EQ(After.SourceCompileAttempts, Before.SourceCompileAttempts);
-			EXPECT_EQ(After.BinaryLoadAttempts - Before.BinaryLoadAttempts, 1u);
+			EXPECT_EQ(After.BinaryLoadAttempts - Before.BinaryLoadAttempts, 2u);
 			EXPECT_EQ(After.ComputePipelinesCreated - Before.ComputePipelinesCreated, 1u);
 		});
 	}
