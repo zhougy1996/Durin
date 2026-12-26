@@ -3,7 +3,7 @@
 #include "RHIGlobals.h"
 #include "CoreMinimal.h"
 #include "RHITransition.h"
-#include "CoreGlobals.h"
+#include "SceneQualificationFrame.h"
 #include "Asset/AssetCompilingManager.h"
 #include "DynamicRHI.h"
 #include "Modules/ModuleTestSupport.h"
@@ -74,22 +74,6 @@ namespace Durin::Tests::Water
 		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Readback, 0, 0, Pixels));
 	}
 
-	class FGeometryQualificationFrame final
-	{
-	public:
-		explicit FGeometryQualificationFrame(Durin::FRHICommandListImmediate& InCommands) : Commands(InCommands)
-		{
-			++Durin::GRenderFrameCounterRenderThread;
-			Commands.GetExecutor().SubmitBeginFrame();
-		}
-		~FGeometryQualificationFrame()
-		{
-			Commands.GetExecutor().SubmitEndFrame();
-		}
-	private:
-		Durin::FRHICommandListImmediate& Commands;
-	};
-
 	inline auto RenderPreparedGeometryView(Durin::FRendererModule& Renderer, Durin::FSceneInterface& Scene,
 		const Durin::FSceneViewInitOptions& View, const Durin::FRHITextureCreateDesc& TargetDesc,
 		const std::function<void()>& BeforeDraw = {},
@@ -107,7 +91,7 @@ namespace Durin::Tests::Water
 			// tick; rendering alone cannot advance their async Cooked payloads.
 			FAssetCompilingManager::Get().ProcessAsyncTasks();
 			EnqueueRenderCommand("WaterCapture", [&](FRHICommandListImmediate& Commands) {
-				FGeometryQualificationFrame Frame(Commands);
+				FSceneQualificationFrame Frame(Commands);
 				if (!Target) Target = GDynamicRHI->RHICreateTexture(Commands, TargetDesc);
 				if (!Target) { Result = ERenderViewResult::RendererResourcesUnavailable; return; }
 				const auto State = Durin::Tests::WarmupView(Renderer, Commands, FSceneViewFamily(&Scene, View, Options), Target);

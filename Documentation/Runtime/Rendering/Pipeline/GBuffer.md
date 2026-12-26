@@ -4,7 +4,7 @@ Summary: Define the qualified opaque/masked geometry transport consumed by defer
 
 Modules: RenderCore, Renderer, RHI
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 ## Scope and Ownership
 
@@ -260,6 +260,15 @@ bits against direct rendering, including zero/partial/full visibility, two
 groups, boundary bounds, large origins, resize, pool reuse and failure recovery.
 Qualification reads depth through a compute-to-buffer byte copy because generic
 depth transfers remain outside the RHI contract.
+
+`GrayboxSceneQualificationTests` loads the Sandbox map and checks direct
+fallback and picking before adding a transient instanced component. The
+authored actors alone have no eligible instance range. The probe reuses the
+floor mesh and material. Its bounds cross the frustum, so the GPU must
+classify the 64 rows. Require one indirect submission and a Ready argument
+readback with 32 visible and 32 culled. Disabling visibility tests can still
+use indirect arguments. Disabling indirect draws must expand the range to
+direct submissions. Both controls must reproduce the instanced color image.
 
 `GBufferQualificationTests` requires correct images, memory usage, draw
 routes and valid GPU samples. It reports timing observations.

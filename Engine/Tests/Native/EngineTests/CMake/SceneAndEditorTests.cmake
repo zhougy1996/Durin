@@ -199,54 +199,81 @@ durin_add_native_test(MaterialSceneTexturesVulkanTests
 
 if(APPLE)
 	set(_water_runner Mac)
-	set(_water_modules metal-rhi vulkan-rhi)
-	set(_water_backends metal vulkan)
-	set(_water_libraries MetalRHI VulkanRHI)
+	set(_scene_modules metal-rhi vulkan-rhi)
+	set(_scene_backends metal vulkan)
+	set(_scene_libraries MetalRHI VulkanRHI)
 	set(_water_game_backend metal)
 	set(_water_game_libraries MetalRHI)
 	set(_water_game_target CookedWaterBodiesDemoMetalTests)
 else()
 	set(_water_runner Vulkan)
-	set(_water_modules vulkan-rhi)
-	set(_water_backends vulkan)
-	set(_water_libraries VulkanRHI Vulkan::Vulkan)
+	set(_scene_modules vulkan-rhi)
+	set(_scene_backends vulkan)
+	set(_scene_libraries VulkanRHI Vulkan::Vulkan)
 	set(_water_game_backend vulkan)
 	set(_water_game_libraries VulkanRHI Vulkan::Vulkan)
 	set(_water_game_target CookedWaterBodiesDemoVulkanTests)
 endif()
 
 if(WIN32 OR APPLE)
+	durin_add_native_test(GrayboxSceneQualificationTests
+		KIND qualification
+		EDITOR_ONLY
+		DOMAINS renderer
+		MODULES engine renderer static-mesh-build texture-compressor asset-forge-builtins ${_scene_modules}
+		BACKENDS ${_scene_backends}
+		TIMEOUT 300
+		SOURCES Private/GrayboxSceneQualificationTests.cpp
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MeshBuilder TextureCompressor AssetForgeBuiltins ${_scene_libraries}
+		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+	)
 	durin_add_native_test(WaterSurfaceRendering${_water_runner}Tests
 		${_durin_vulkan_test_options}
 		EDITOR_ONLY
 		DOMAINS water renderer
-		MODULES engine renderer ${_water_modules}
-		BACKENDS ${_water_backends}
+		MODULES engine renderer ${_scene_modules}
+		BACKENDS ${_scene_backends}
 		TIMEOUT 900
 		SOURCES Private/WaterSurfaceRendering${_water_runner}Tests.cpp
-		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ${_water_libraries}
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ${_scene_libraries}
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	)
 	if(TARGET Water)
+		durin_add_native_test(WaterBodiesDemoSceneTests
+			KIND qualification
+			EDITOR_ONLY
+			DOMAINS water renderer
+			${_water_fixture}
+			MODULES water engine renderer static-mesh-build texture-compressor asset-forge-builtins ${_scene_modules}
+			BACKENDS ${_scene_backends}
+			TIMEOUT 300
+			SOURCES Private/WaterBodiesDemoSceneTests.cpp
+			LIBRARIES Water NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MeshBuilder TextureCompressor AssetForgeBuiltins ${_scene_libraries}
+			INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+			RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+		)
 		durin_add_native_test(WaterZone${_water_runner}Tests
 			${_durin_vulkan_test_options}
 			${_water_fixture}
 			DOMAINS water renderer
-			MODULES water engine renderer ${_water_modules}
-			BACKENDS ${_water_backends}
+			MODULES water engine renderer ${_scene_modules}
+			BACKENDS ${_scene_backends}
 			EDITOR_ONLY
 			TIMEOUT 900
 			SOURCES Private/WaterZone${_water_runner}Tests.cpp
-			LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ${_water_libraries} Water
+			LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ${_scene_libraries} Water
 			INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 			RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		)
 	else()
-		durin_exclude_native_test_sources(Private/WaterZone${_water_runner}Tests.cpp)
+		durin_exclude_native_test_sources(Private/WaterBodiesDemoSceneTests.cpp Private/WaterZone${_water_runner}Tests.cpp)
 	endif()
 else()
 	durin_exclude_native_test_sources(
+		Private/WaterBodiesDemoSceneTests.cpp
+		Private/GrayboxSceneQualificationTests.cpp
 		Private/WaterSurfaceRendering${_water_runner}Tests.cpp
 		Private/WaterZone${_water_runner}Tests.cpp
 	)

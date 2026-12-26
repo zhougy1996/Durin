@@ -492,28 +492,44 @@ namespace Durin::VulkanRHI
 			FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value));
 		try
 		{
-			if (Device->UsesInterruptThread())
+			const bool bInterrupt = Device->UsesInterruptThread();
+			if (!bInterrupt) ProcessInterruptQueue();
+			auto State = SyncPoint.GetState();
+			const auto Token = FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value;
+			const auto Start = std::chrono::steady_clock::now();
+			while (State == ERHIGPUSubmissionState::Submitted)
 			{
-				const auto State = SyncPoint.GetState();
-				if (State == ERHIGPUSubmissionState::Submitted
-					&& !WaitForPublication(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value, TimeoutNanoseconds))
-					return ERHIGPUWaitResult::Timeout;
+				uint64 Remaining = TimeoutNanoseconds;
+				if (Remaining != UINT64_MAX)
+				{
+					const auto Elapsed = static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+						std::chrono::steady_clock::now() - Start).count());
+					if (Elapsed >= Remaining) return ERHIGPUWaitResult::Timeout;
+					Remaining -= Elapsed;
+				}
+				if (bInterrupt)
+				{
+					if (!WaitForPublication(Token, Remaining)) return ERHIGPUWaitResult::Timeout;
+				}
+				else
+				{
+					// A native wake can precede counter or timestamp availability.
+					// Inline execution owns retirement until the sync point is published.
+					if (!WaitNative(Token, Remaining)) return ERHIGPUWaitResult::Timeout;
+					ProcessInterruptQueue();
+				}
+				State = SyncPoint.GetState();
+				if (!bInterrupt && State == ERHIGPUSubmissionState::Submitted) std::this_thread::yield();
 			}
-			else ProcessInterruptQueue();
-			switch (SyncPoint.GetState())
+			switch (State)
 			{
 			case ERHIGPUSubmissionState::Complete: return ERHIGPUWaitResult::Complete;
 			case ERHIGPUSubmissionState::Pending: return ERHIGPUWaitResult::Pending;
 			case ERHIGPUSubmissionState::Canceled: return ERHIGPUWaitResult::Canceled;
 			case ERHIGPUSubmissionState::Failed: return ERHIGPUWaitResult::Failed;
 			case ERHIGPUSubmissionState::DeviceLost: return ERHIGPUWaitResult::DeviceLost;
-			case ERHIGPUSubmissionState::Invalid: return ERHIGPUWaitResult::Invalid;
-			case ERHIGPUSubmissionState::Submitted: break;
+			default: return ERHIGPUWaitResult::Invalid;
 			}
-			const auto Token = FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value;
-			if (!TimeoutNanoseconds || !WaitNative(Token, TimeoutNanoseconds)) return ERHIGPUWaitResult::Timeout;
-			ProcessInterruptQueue();
-			return SyncPoint.IsComplete() ? ERHIGPUWaitResult::Complete : ERHIGPUWaitResult::Timeout;
 		}
 		catch (const vk::SystemError& Error)
 		{

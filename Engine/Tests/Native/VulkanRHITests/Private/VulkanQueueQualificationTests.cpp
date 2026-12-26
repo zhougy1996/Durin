@@ -75,6 +75,28 @@ namespace Durin::VulkanRHI
 		EXPECT_FALSE(EvaluateVulkanPhysicalDeviceCandidate(Input).IsSuitable());
 	}
 
+	TEST_P(FVulkanQueueQualificationTests, SynchronousReadbackWaitsForPublishedCompletion)
+	{
+		Testing::RunOnRHIRenderingThreadForTests([&] {
+			auto& Commands = FRHICommandListImmediate::Get();
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			auto Texture = GDynamicRHI->RHICreateTexture(Commands,
+				FRHITextureCreateDesc::Create2D("ReadbackPublication", 64, 64, EPixelFormat::RGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+			ASSERT_TRUE(Texture);
+			FByteBuffer Expected(64 * 64 * 4);
+			for (uint32 Index = 0; Index < 64; ++Index)
+			{
+				SCOPED_TRACE(Index);
+				std::ranges::fill(Expected, std::byte(Index + 1));
+				Commands.UpdateTexture2D(Texture, 0, 0, {0, 0, 0, 0, 64, 64}, 256, Expected);
+				FByteBuffer Actual;
+				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Texture, 0, 0, Actual));
+				ASSERT_EQ(Actual, Expected);
+			}
+		});
+	}
+
 	TEST_P(FVulkanQueueQualificationTests, SplitAfterPartialPatchOnRenamedBuffer)
 	{
 		Testing::RunOnRHIRenderingThreadForTests([&] {

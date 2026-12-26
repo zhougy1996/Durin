@@ -236,7 +236,7 @@ static auto FiniteGerstnerGridMatchesCPUAndRemainsSelectable(Durin::FRendererMod
 			do
 			{
 				EnqueueRenderCommand("SelectWaterGrid", [&](FRHICommandListImmediate& Commands) {
-					FGeometryQualificationFrame Frame(Commands);
+					Durin::Tests::FSceneQualificationFrame Frame(Commands);
 					Map = Renderer.RenderHitProxies(Commands, Water.Get(), Selection);
 				});
 				FlushRenderingCommands();
@@ -413,7 +413,7 @@ static auto SingleLayerWaterSnapshotsAndKeepsNearestDepth(Durin::FRendererModule
 			ASSERT_TRUE(Split);
 			for (uint32 FrameIndex = 0; FrameIndex < 2; ++FrameIndex)
 			{
-				FGeometryQualificationFrame Frame(Commands);
+				Durin::Tests::FSceneQualificationFrame Frame(Commands);
 				FSceneViewFamily Family;
 				Family.Scene = Scene.Get();
 				Family.bCaptureGraph = true;

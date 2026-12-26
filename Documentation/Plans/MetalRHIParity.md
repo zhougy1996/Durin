@@ -14,7 +14,8 @@ Completed:
 fallback and transfer layouts. [Stage 2](#stage-2-evidence) passed on Mac
 Metal, including [cooked graphics and lifetime checks](#typed-graphics-and-lifetime).
 [Stage 3](#stage-3-evidence) covers direct and graph-owned attachments and
-graphics state on Mac Metal. Remaining Stage 0
+graphics state on Mac Metal. [Stage 4](#stage-4-evidence) passed the Mac
+scene and presentation checks. Native Win64 Vulkan remains open. Remaining Stage 0
 measurements and platform checks stay open. The [first baseline](#stage-0-evidence) covers C1,
 the C2 shadow and Water descriptors, and C9 map dependencies and shared scene
 checks. The [C3–C8 audit](#c3c8-baseline) covers current view, binding,
@@ -38,7 +39,7 @@ explain the reproduced swings. Keep 30 warm-up frames and leave the
 2560×1440 source Game presentation and GPU checks with cooked content.
 [Standalone Metal allocations](#standalone-water-memory) stayed within
 360 MiB including startup and 328 MiB during play. Exact physical GPU
-residency, native Win64 Vulkan, Editor presentation and staged Game
+residency, native Win64 Vulkan and staged Game
 delivery remain open. The [Mac feature checks](#mac-feature-checks-and-water-repeat)
 passed their semantic oracles. Desktop activity limits timing to diagnostics.
 The Water repeat still straddled the original 2 ms p95 limit.
@@ -206,8 +207,8 @@ reproducible failure inventory before changing shared behavior.
 #### Workload capability matrix
 
 This inventory classifies the six [reference workloads](#goal) on M4 Metal.
-Water Editor uses the shared surface and zone fixtures. Cooked Game uses the
-actual WaterBodiesDemo map. Picking covers the renderer hit map. The Editor
+Water Editor uses the shared surface and zone fixtures and the same
+WaterBodiesDemo map as Cooked Game. Picking covers the renderer hit map. The Editor
 selection service remains open. See the separate [source Game check](#standalone-water-presentation).
 
 - **R** requires the named path and its row's oracle. **F** allows a
@@ -230,7 +231,7 @@ selection service remains open. See the separate [source Game check](#standalone
 | [C6 PSO compatibility](#c3c8-baseline) · RHI | R cascade reuse | R snapshot outputs | R face rendering | R direct and indirect | R integer output | R cooked layouts |
 | [C7 queues](#c3c8-baseline) · RenderCore | F serial cloud work | F serial | F serial filtering | F serial visibility | R graphics and copy | F serial |
 | [C8 allocation](#c3c8-baseline) · Renderer and RHI | F independent | F independent | F independent | F independent | R separate targets | F independent |
-| [C9 observations](#graybox-rendering-baseline) · Renderer, World and Water | R pixels and fallback, U counts | R surface and zone | R energy and SH9 | R counts and bytes | R IDs, U Editor selection | R wet and far probes, U launch |
+| [C9 observations](#graybox-rendering-baseline) · Renderer, World and Water | R pixels, fallback and transient instance counts | R map, surface and zone | R energy and SH9 | R counts and bytes | R IDs, U Editor selection | R wet and far probes and source Game launch |
 
 **Resource and failure boundaries.** For C1–C3 the Renderer must reject
 unsupported optional descriptors before RDG allocation. Ordinary creation
@@ -302,8 +303,8 @@ For actual GPU work, `GPUCullingPreservesAttachmentsCountsAndFallback`
 passed all four Metal/MoltenVK and inline/threaded combinations with validation
 on and off (`Build/Graybox/counts{,-off}.xml`). Each 64-instance group
 retained exact visible and culled counts, including 0, 32 and 64 visible.
-Keep the Stage 4 map gate open until an eligible view demonstrates indirect
-work or the workload requirement is explicitly revised.
+The [Stage 4 instance probe](#stage-4-evidence) adds an eligible range to
+the loaded scene and keeps the authored control unchanged.
 
 #### Stage 0 evidence
 
@@ -1233,12 +1234,12 @@ Outcome is a common correctness suite with independent native runners.
   WaterSurfaceRenderingVulkanTests, WaterZoneVulkanTests and the cooked demo
   fixture. Keep Vulkan-specific assertions in their native targets. Add Metal
   runners with the same scene, capture points and failure checks.
-- [ ] Verify GrayboxStage15 shadows, picking, post processing, sky lighting,
+- [x] Verify GrayboxStage15 shadows, picking, post processing, sky lighting,
   culling counts and fallback. For WaterBodiesDemo assert both water passes,
   sampled background depth and water color contribution. Compare ocean, lake,
   upstream and river mouth at 0.75 s and 2.5 s. Preserve the existing 1 mm
   height bound and river priority. Test zone removal and missing dependencies.
-- [ ] Run MetalSkyLightingTests, MetalSceneQualificationTests,
+- [x] Run MetalSkyLightingTests, MetalSceneQualificationTests,
   MetalShaderCookIntegrationTests and MetalCookedScenePreparationTests where
   applicable. Open both Editor maps through real presentation. Cook and launch
   standalone Game from the selected output without authoring dependencies.
@@ -1246,6 +1247,83 @@ Outcome is a common correctness suite with independent native runners.
   native hosts. Retain reference, actual and difference images on failure.
   A fallback map, missing pass, skipped case or runtime shader rebuild when
   prepared resources are required fails the gate.
+
+#### Stage 4 evidence
+
+2026-12-27, base `03e69f1be` plus these changes, Apple M4, macOS arm64
+Release Editor and Game. The local UE 5.8.4
+`InstanceCulling/InstanceCullingContext.cpp` selects indirect work for
+scene ranges, multiple instances and forced culling. Durin keeps the five
+authored Graybox actors on their original route and adds an eligible range
+in memory for a second view. No map or production culling rule changed.
+
+**Editor.** Run `GrayboxSceneQualificationTests`, `WaterBodiesDemoSceneTests`,
+`WaterSurfaceRenderingMacTests` and `WaterZoneMacTests` with `./DevTool test`
+and the Release Editor preset. Set `DURIN_RHI_BACKEND` to metal or vulkan.
+Pair threaded execution with validation on and inline with validation off.
+Set `DURIN_TEST_KEEP_WORK=1`. Copy the first Metal threaded run's
+`Graybox` and `WaterDemoFrames` directories under one reference directory.
+Set `DURIN_SCENE_REFERENCE_DIR` to its absolute path for subsequent processes.
+Without that input only the local semantic checks and capture run. The
+comparison requires every reference file and preserves actual, reference
+and absolute difference images on mismatch.
+
+- All four combinations passed seven cases each, with 18 comparisons per
+  combination. The [Graybox camera](#graybox-rendering-baseline) produced
+  three shadow cascades and post processing. With any changed RGB code
+  counted, disabling shadows changed 16,707 floor pixels, disabling the sky
+  light changed 31,167 and disabling FXAA changed 5,928 pixels. EV +1
+  brightened the floor center. Picking IDs matched exactly. The maximum
+  per-channel difference was one code against a one-code limit. Metal
+  replay matched exactly.
+- The [GBuffer probe](../Runtime/Rendering/Pipeline/GBuffer.md) submitted one
+  indirect draw. Its GPU arguments reported 32 visible and 32 culled out
+  of 64. Both disabled-culling and expanded direct controls matched all
+  instanced bytes. The unchanged map had zero indirect draws.
+- The shared Water map checked snapshot, nearest depth, shading inputs,
+  wet and dry color, ocean, lake, upstream, river mouth and river priority
+  at 0.75 and 2.5 seconds. Zone removal removed the water passes.
+  `WorldTests` passed `WaterBodiesDemoRequiresWaterContentMount`. The separate
+  WaterZone height fixture measured 0.003 mm against 1 mm. The maximum
+  absolute RGBA16F channel difference was 0.00048828125 against 0.001.
+  Both wet images peaked at 0.000244141 after the sky readiness check.
+- MetalSkyLightingTests, MetalSceneQualificationTests,
+  MetalShaderCookIntegrationTests and MetalCookedScenePreparationTests
+  passed. The prepared draw checks retain the no-runtime-rebuild assertion.
+
+**Corrections.** MoltenVK 1.3.334 (driver 0x28a1) lost coverage at pixel
+128 after the first far shift. Both on-demand Fast Math and a local
+`precise` origin failed. [MoltenVK configuration](../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md#instance-negotiation)
+now selects Fast Math Never. Performance impact remains unmeasured.
+A synchronous inline readback also woke while token 66 was still Submitted.
+The [queue wait](../Runtime/Rendering/RHI/VulkanMemoryAndGPUCompletion.md#completion-domains)
+now drives retirement until publication or timeout, following UE's
+`VulkanSubmission.cpp` interrupt processing loop. The repeated readback
+test passed inline and threaded. The original WaterSurface failure passed
+on replay.
+
+**Game and presentation.** Cook both map roots together for macOS Release
+into `Build/MetalS4/Cook` with the Release Editor host. The cook published
+16 packages with no hits or omissions. Set `DURIN_WATER_DEMO_COOK_DIR`
+to that absolute output. `CookedWaterBodiesDemoMetalTests` originally
+captured a black dry background. Both hosts now initialize default materials
+and wait for the sky and the SeaBed and InlandBed proxies. All six images
+matched the Editor exactly in both replay modes.
+
+Run Sandbox through `./DevTool run` with the respective Release preset and
+`--exit-after-ticks=120`, adding the absolute `--cook-root` for source Game.
+Temporary probes verified successful map opening and positive drawable
+presentation times after opening. On threaded Metal with validation on,
+Editor presented 119 Graybox and 121 Water drawables. Game presented 119
+for each map. Project startup settings were restored and both hosts rebuilt
+without probes. Staged delivery remains separate.
+
+**Artifacts and outstanding gate.** Local `Build/MetalS4/` holds
+`Reference/`, `Actual/`, `BeforeBedFix/`, launch logs and the `metalT`,
+`metalI`, `vkFinalT`, `vkFinalI`, `gameT`, `gameI`, `queue`, `world` and `mt`
+receipts. No required case skipped. Native Win64 Vulkan is unavailable
+on this Mac. Repeat with the shared map targets, Windows Water runners
+and a Win64 Cook before accepting the two-host gate.
 
 ### Stage 5: Make encoding and submission observable
 

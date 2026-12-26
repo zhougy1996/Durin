@@ -489,14 +489,15 @@ namespace Durin::VulkanRHI
 		// discrete resource-index path at instance creation so every descriptor
 		// set follows the same qualified binding model.
 		const VkBool32 bUseMetalArgumentBuffers = VK_FALSE;
-		const vk::LayerSettingEXT MetalArgumentBufferSetting(
-			"MoltenVK",
-			"MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS",
-			vk::LayerSettingTypeEXT::eBool32,
-			1,
-			&bUseMetalArgumentBuffers);
-		const vk::LayerSettingsCreateInfoEXT MoltenVKLayerSettings(
-			1, &MetalArgumentBufferSetting);
+		// On-demand fast math still reassociates the high/low origin subtraction
+		// in translated vertex shaders, changing coverage at large coordinates.
+		const int32 FastMathNever = 0; // MVK_CONFIG_FAST_MATH_NEVER
+		const std::array Settings{
+			vk::LayerSettingEXT("MoltenVK", "MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS",
+				vk::LayerSettingTypeEXT::eBool32, 1, &bUseMetalArgumentBuffers),
+			vk::LayerSettingEXT("MoltenVK", "MVK_CONFIG_FAST_MATH_ENABLED",
+				vk::LayerSettingTypeEXT::eInt32, 1, &FastMathNever)};
+		const vk::LayerSettingsCreateInfoEXT MoltenVKLayerSettings(Settings);
 		if (std::ranges::contains(Negotiation.EnabledExtensions, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME))
 			InstanceInfo.setPNext(&MoltenVKLayerSettings);
 #endif

@@ -121,7 +121,12 @@ to request them before instance creation.
 
 On macOS, the MoltenVK layer-settings extension and its instance feature chain
 are attached only when advertised. A non-portability ICD can therefore run the
-headless path without MoltenVK-specific settings. Devices advertising
+headless path without MoltenVK-specific settings. Durin selects discrete
+resource bindings and disables Fast Math in the MoltenVK instance settings.
+The on-demand mode still changes the order of the high and low origin
+subtractions during translation, changing WaterBodiesDemo coverage at large
+coordinates. This policy applies to all shaders compiled by that instance.
+The native Metal compiler has its own reassociation policy. Devices advertising
 `VK_KHR_portability_subset` must enable it; native non-portability devices do not
 inherit that device requirement from the host operating system.
 

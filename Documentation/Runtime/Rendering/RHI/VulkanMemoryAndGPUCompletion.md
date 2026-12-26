@@ -263,6 +263,15 @@ producer queue. Binary WSI waits/signals remain distinct and use zero values in
 the mixed timeline submit descriptor. Native queue waits do not substitute for
 resource access/layout barriers or exclusive-family ownership transfers.
 
+A synchronous wait completes after queue publication. In inline mode the
+waiting thread drives retirement. If a native wait returns before the counter
+or query results become observable, the thread processes the queue again
+within the original timeout. A zero timeout polls once. An infinite wait
+does not report a timeout after the first wake. The
+`SynchronousReadbackWaitsForPublishedCompletion` case in
+`VulkanQueueQualificationTests` verifies 64 changing texture payloads per
+execution mode without an intervening device idle.
+
 In threaded timeline mode the device interrupt thread calls
 `FVulkanQueue::ProcessInterruptQueue` on each physical queue. That method
 retires the completed prefix and returns the next pending value or zero.
