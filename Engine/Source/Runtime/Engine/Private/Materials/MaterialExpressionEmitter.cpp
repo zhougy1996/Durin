@@ -43,11 +43,8 @@ namespace Durin::MIR
 
 	auto FEmitter::Output(int32 Index, FValue Value) -> void
 	{
-		if (!Builder.Result.Diagnostics.empty()) return;
-		if (Index < 0) return Fail("Expression Build registered a negative output index.");
-		if (!Value.IsValid(Builder.Result.IR.Nodes.size()))
-			return Fail("Expression Build registered an invalid IR index.");
-		Builder.Context->Current->second.Outputs.insert_or_assign(Index, std::move(Value));
+		if (Index >= 0 && Value.IsValid(Builder.Result.IR.Nodes.size()))
+			Builder.Context->Current->second.Outputs.insert_or_assign(Index, std::move(Value));
 	}
 
 	auto FEmitter::Resolve(const FMaterialExpressionInput& Input) -> FValue
@@ -176,11 +173,9 @@ namespace Durin::MIR
 
 	auto FEmitter::ResolveIndex(const FMaterialExpressionInput& Input) -> uint32
 	{
-		const auto Value = Resolve(Input);
-		if (Value.GetAttributes()) return Builder.Fail("Material attributes require a surface input or a property selection.");
-		if (Value.GetStaticBool()) return Builder.Fail("A static boolean requires a static switch condition.");
-		if (Value.GetTextureDefault()) return Builder.Fail("A texture default may only be consumed by sampling or a function texture port.");
-		return Value.GetIndex();
+		const auto Index = Resolve(Input).GetIndex();
+		if (Index == InvalidIndex) Fail("Expression input requires an emitted value.");
+		return Index;
 	}
 
 	auto FEmitter::ValidCast(uint32 Code, EMaterialProgramValueType DestType) -> uint32
@@ -435,7 +430,9 @@ namespace Durin::MIR
 	auto FEmitter::StaticBool(FGuid DeclarationId, bool DefaultValue) -> FValue
 	{
 		if (!DeclarationId.IsValid()) return Builder.Fail("Parameter expression requires a valid parameter GUID.");
-		return FStaticBoolReference{DeclarationId, DefaultValue};
+		const auto& Values = Builder.Environment.StaticBools;
+		const auto Found = std::ranges::find(Values, DeclarationId, &FMaterialStaticBoolValue::DeclarationId);
+		return Found == Values.end() ? DefaultValue : Found->Value;
 	}
 
 	auto FEmitter::StaticSwitch(const FMaterialExpressionInput& Condition,
@@ -445,11 +442,7 @@ namespace Durin::MIR
 		const auto Selector = Resolve(Condition);
 		const auto* StaticBool = Selector.GetStaticBool();
 		if (!StaticBool) return Builder.Fail("Expression input has an incompatible type.");
-		bool bSelected = StaticBool->DefaultValue;
-		if (const auto Found = std::ranges::find(Builder.Environment.StaticBools,
-			StaticBool->DeclarationId, &FMaterialStaticBoolValue::DeclarationId);
-			Found != Builder.Environment.StaticBools.end()) bSelected = Found->Value;
-		return ResolveSwitchInput(bSelected ? TrueValue : FalseValue);
+		return ResolveSwitchInput(*StaticBool ? TrueValue : FalseValue);
 	}
 
 	auto FEmitter::QualitySwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,

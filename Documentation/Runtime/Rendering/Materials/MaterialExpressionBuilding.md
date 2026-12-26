@@ -24,7 +24,7 @@ The material intermediate layer lives in `Durin::MIR`. Each `FNode` holds
 a typed `FInstruction` and its result and operand links. For example, an
 `FOperator` carries an `EOperator`, a `FTextureRead` carries its sampling
 mode, and an `FTransform` carries its coordinate spaces. `FValue` represents
-an emitted index, texture default, static boolean reference or collection of
+an emitted index, texture default, static boolean or collection of
 property indices. `GetIndex()` returns `InvalidIndex` for values without an IR
 node. The first diagnostic records a build failure.
 `ResolveIndex` requires an emitted value and `ResolveAttributes`
@@ -53,7 +53,8 @@ root representation for both material output modes.
 
 `DMaterialExpression::Build(MIR::FEmitter&) const` builds a node and registers
 each output with `Output(Index, Value)`. Single-output nodes use `Output(0, Value)`.
-Writing the same index again replaces its value.
+Only nonnegative slots and valid values are published. A later valid write
+replaces the previous value at that index.
 
 A function indexes input and output terminals by port GUID while deriving
 its signature. Graph replacement refreshes
@@ -152,9 +153,11 @@ Static selection is resolved by the graph builder before normalized IR and
 resource discovery. `DMaterialExpressionStaticBool` names one root declaration
 by stable GUID. Starting from the base defaults, compilation applies enabled
 instance overrides by parameter info in parent-to-child order, then sorts the
-effective values by declaration GUID. `StaticSwitch` requests only its selected
-branch; a disconnected False or True branch resolves through its retained
-numeric value. `QualitySwitch` selects Low or High and `FeatureLevelSwitch` selects
+effective values by declaration GUID. The static boolean node resolves its
+override once per invocation and publishes the resulting boolean. Each
+`StaticSwitch` requests only the branch selected by that value. A disconnected
+False or True branch resolves through its retained numeric value.
+`QualitySwitch` selects Low or High and `FeatureLevelSwitch` selects
 ES3_1, SM5, or SM6, with each node's Default input used when its exact input is
 absent. Each switch forwards the selected value with its original numeric width.
 The canvas shows the base declaration defaults at High quality and SM5. Other
@@ -420,8 +423,8 @@ function preview supplies preview values for required inputs.
 `Finish` and `FinishSurface` publish detached results and consume the build session.
 They set an explicit completed success flag, including for a valid empty build.
 On failure they clear IR, roots, parameters and active
-collection layouts while retaining typed diagnostics. Duplicate output registration, missing output
-registration, invalid IR references, and invalid connection selectors are errors.
+collection layouts while retaining typed diagnostics. A request for an unpublished
+output fails at the producing expression. Invalid connection selectors are errors.
 Missing collection assets/declarations, incompatible types, malformed layouts, the
 128-declaration asset limit and the four-distinct-collections program limit produce
 source-located diagnostics and publish no partial result.

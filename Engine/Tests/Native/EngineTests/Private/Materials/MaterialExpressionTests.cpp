@@ -1816,10 +1816,10 @@ TEST(FMaterialExpressionTests, GraphLoadValidationOwnsCompleteFunctionDiagnostic
 TEST(FMaterialExpressionTests, OnlyEmittedValuesProvideAnIndex)
 {
 	using namespace Durin::MIR;
-	EXPECT_EQ(FValue(0u).GetIndex(), 0u);
+	EXPECT_EQ(FValue(0).GetIndex(), 0u);
 	EXPECT_EQ(FValue().GetIndex(), InvalidIndex);
 	EXPECT_EQ(FValue(FTextureDefault{}).GetIndex(), InvalidIndex);
-	EXPECT_EQ(FValue(FStaticBoolReference{}).GetIndex(), InvalidIndex);
+	EXPECT_EQ(FValue(false).GetIndex(), InvalidIndex);
 }
 
 TEST(FMaterialExpressionTests, StaticBoolMisuseReportsTheNumericConsumer)
@@ -1835,7 +1835,6 @@ TEST(FMaterialExpressionTests, StaticBoolMisuseReportsTheNumericConsumer)
 	ASSERT_FALSE(Built);
 	ASSERT_EQ(Built.Diagnostics.size(), 1u);
 	EXPECT_EQ(Built.Diagnostics.front().NodeId, Add->Id);
-	EXPECT_NE(Built.Diagnostics.front().Message.find("static boolean"), std::string::npos);
 }
 
 TEST(FMaterialExpressionTests, NumericConsumersRejectTextureIndicesOnlyOnVisitedBranches)
