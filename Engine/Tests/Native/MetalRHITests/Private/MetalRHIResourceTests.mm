@@ -9,6 +9,7 @@
 #import <QuartzCore/CATransaction.h>
 
 #include "DynamicRHI.h"
+#include "RHICapabilities.h"
 #include "MacOS/MacOSPresentationTarget.h"
 #include "MetalBuffer.h"
 #include "MetalResourceState.h"
@@ -437,8 +438,21 @@ TEST(FMetalRHIViewTests, RejectsUnsupportedShaderViews)
 		Unsupported(FRHITextureCreateDesc::Create3D("Storage volume")
 			.SetExtent(8, 8).SetDepth(4).SetFormat(EPixelFormat::RGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::Storage));
-		Unsupported(FRHITextureCreateDesc::Create2D("MSAA", 8, 8, EPixelFormat::RGBA8_UNORM)
-			.SetNumSamples(4).SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::RenderTargetable));
+		Unsupported(FRHITextureCreateDesc::Create2DArray("Storage layers")
+			.SetExtent(8).SetArraySize(4).SetFormat(EPixelFormat::RGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::Storage));
+		for (const auto Format : {EPixelFormat::D24S8, EPixelFormat::D32S8})
+		{
+			SCOPED_TRACE(static_cast<uint32>(Format));
+			Unsupported(FRHITextureCreateDesc::Create2D("Stencil", 8, 8, Format)
+				.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
+		}
+		for (const auto Samples : {2u, 4u})
+		{
+			SCOPED_TRACE(Samples);
+			Unsupported(FRHITextureCreateDesc::Create2D("MSAA", 8, 8, EPixelFormat::RGBA8_UNORM)
+				.SetNumSamples(Samples).SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::RenderTargetable));
+		}
 	});
 }
 
@@ -2224,6 +2238,26 @@ TEST(FMetalRHITextureTests, BufferTextureCopiesRespectOffsetAndRowPitch)
 	}
 }
 
+TEST(FMetalRHITextureTests, ShadowAtlasSupportCoversPublishedResolution)
+{
+	using namespace Durin;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		const auto* Caps = GDynamicRHI->RHIGetCapabilities();
+		ASSERT_NE(Caps, nullptr);
+		auto Shadow = FRHITextureCreateDesc::Create2D("DirectionalShadowDepthAtlas",
+			Caps->MaxTextureDimension2D, Caps->MaxTextureDimension2D, EPixelFormat::D32)
+			.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource);
+		ASSERT_TRUE(ValidateTextureCreateDesc(Shadow));
+		EXPECT_TRUE(GDynamicRHI->RHIIsTextureSupported(Shadow));
+
+		Shadow.SetNumMips(2);
+		ASSERT_TRUE(ValidateTextureCreateDesc(Shadow));
+		EXPECT_FALSE(GDynamicRHI->RHIIsTextureSupported(Shadow));
+	});
+}
+
 TEST(FMetalRHITextureTests, R32FloatSupportsSampledColorTargets)
 {
 	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
@@ -2608,7 +2642,8 @@ TEST(FMetalRHITextureTests, VolumeMipCopiesPreserveDepthSlices)
 				"kernel void sampleVolume(texture3d<float, access::sample> volume [[texture(0)]], "
 				"device uint* result [[buffer(0)]]) { "
 				"constexpr sampler nearest(coord::normalized, filter::nearest); "
-				"result[0] = uint(volume.sample(nearest, float3(0.25)).r * 255.0f + 0.5f); }\n";
+				"result[0] = uint(volume.sample(nearest, float3(0.25)).r * 255.0f + 0.5f); "
+				"result[1] = uint(volume.sample(nearest, float3(0.25, 0.25, 0.75)).r * 255.0f + 0.5f); }\n";
 			Durin::FByteBuffer ShaderCode;
 			for (char Character : ShaderSource) ShaderCode.push_back(std::byte(Character));
 			auto ShaderDesc = Durin::FMetalShaderFixture::Create("MetalVolumeSample",
@@ -2638,7 +2673,7 @@ TEST(FMetalRHITextureTests, VolumeMipCopiesPreserveDepthSlices)
 				"MetalVolumeSample", PipelineDesc);
 			ASSERT_TRUE(Pipeline);
 			auto ResultDesc = Durin::FRHIBufferCreateDesc::Create("Volume sample result",
-				4, 4, Durin::EBufferUsageFlags::StructuredBuffer
+				8, 4, Durin::EBufferUsageFlags::StructuredBuffer
 					| Durin::EBufferUsageFlags::UnorderedAccess
 					| Durin::EBufferUsageFlags::KeepCPUAccessible);
 			auto ResultBuffer = Durin::GDynamicRHI->RHICreateBuffer(Commands, ResultDesc);
@@ -2692,7 +2727,8 @@ TEST(FMetalRHITextureTests, VolumeMipCopiesPreserveDepthSlices)
 				static_cast<Durin::FMetalBuffer*>(ResultBuffer.GetReference())
 					->GetHandle()->contents());
 			ASSERT_NE(SampledValue, nullptr);
-			EXPECT_EQ(*SampledValue, 4u);
+			EXPECT_EQ(SampledValue[0], Pattern[0]);
+			EXPECT_EQ(SampledValue[1], Pattern[ByteCount / 2]);
 			Destination = nullptr;
 		});
 	}

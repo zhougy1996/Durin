@@ -2,7 +2,7 @@
 
 Summary: Define the reproducible RHI, RDG, and Renderer performance qualification selection, measurement ownership, authority, and comparison rules.
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-26
 
 ## Selection
 
@@ -41,6 +41,7 @@ Run the following measurement targets separately from those checks.
 | `StaticMeshRenderPreparationQualificationTests` | Disjoint and mixed static and dynamic views | visible primitives, command hits, misses and dynamic builds. The retired geometry preparation container has no timing or capacity metric |
 | `MaterialCollectionRenderQualificationTests` | Stable parameter-collection world rendered at 192x108 | RenderView CPU samples and persistent command hits/misses |
 | `DirectionalShadowPerformanceVulkanTests` | Single and cascaded shadow preparation plus rendered output | logical/discovery/static preparation, GPU shadow time, output parity |
+| `MetalReassociationTests` | Native Metal paired shader comparison on macOS | GPU command-buffer median/p95, paired deltas, output differences and a split-origin visibility check |
 | `HDRDisplayMappingQualificationTests` | 1920x1080 copy and FXAA routes | GPU median/p95 and incremental FXAA cost |
 | `GBufferQualificationTests` | 1920x1080 production GBuffer/deferred/AO/shadow/contact/postprocess frame | per-pass and total GPU median/p95, retained and peak memory, output parity |
 | `VolumetricCloudQualificationTests` | Spatial compute/fragment routes and temporal quality tiers | GPU median/p95, samples, route counters, history and retained target bytes, output parity |
@@ -48,6 +49,40 @@ Run the following measurement targets separately from those checks.
 Do not add a target to this domain merely because it initializes Vulkan. It must
 own a stable performance, scale, or memory workload and publish reproducible
 observations. Correctness-only Vulkan integration remains outside this catalog.
+
+### Metal floating-point reassociation
+
+Run the Release Editor preset above with Tracy off. Run this command three
+times with separate report names, in a quiet GPU window.
+
+```bash
+DURIN_TEST_KEEP_WORK=1 DURIN_RHI_BACKEND=metal DURIN_RHI_VALIDATION=off ./DevTool test MetalReassociationTests --preset MacOS-arm64-Release-DurinEditor --test-jobs 1 --report Build/MetalOrder-1.xml
+```
+
+The target compiles mounted shaders through ShaderBuild. The ordered variant
+uses the emitted MSL. The default variant removes only the reassociation
+pragma. Both retain precise remainder, resource slots and MSL 2.0. The test
+submits native Metal commands directly, with one completed command buffer per
+sample. Run separately with `MTL_DEBUG_LAYER=1` to check the bindings.
+
+- PostProcess runs a fullscreen triangle at 1920×1080 with exposure 1, bloom
+  disabled, HDR ramps and a checker pattern. Compare copy and FXAA separately.
+- SkyLighting uses a mipmapped 128-square RGBA16F cube. Time the six faces
+  and eight specular mips in one encoder with 128 samples, then the 128-square
+  BRDF LUT with 1024 samples. The LUT is cached in the renderer.
+- An untimed InstanceCulling probe places two bounds 16 m apart at a shared
+  high origin of 1207959552 m. The ordered path must select only instance 0.
+  Record the default path independently.
+
+Each workload runs three rounds of 30 warm-up and 120 measured pairs. Alternate
+which variant runs first. `pairs.csv` in each fixture directory stores GPU
+end minus start in microseconds. Report nearest-rank median/p95 per variant
+and the median of 100 × (ordered / default − 1) across pairs. Inspect both
+order strata. `output.csv` compares all RGBA16F channels from the first warm-up
+pair. Changed channel counts and maximum absolute errors are diagnostics.
+Compilation, CPU encoding, readback and file writes are outside GPU timing.
+These isolated workloads establish neither complete frame cost nor cooked
+library performance.
 
 ### RDG async compute
 

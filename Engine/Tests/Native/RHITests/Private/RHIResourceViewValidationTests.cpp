@@ -37,6 +37,26 @@ namespace Durin
 		EXPECT_EQ(UAV->GetBuffer()->GetSize(), 64u);
 	}
 
+	TEST(FRHIResourceViewValidationTests, FormattedRangesUseTexelSizeForBothRoles)
+	{
+		FRHIBuffer Buffer(FRHIBufferCreateDesc::Create("Texels", 64, 0,
+			EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::UnorderedAccess));
+		for (auto View : {FRHIViewDesc::CreateBufferSRV(), FRHIViewDesc::CreateBufferUAV()})
+		{
+			SCOPED_TRACE(View.IsSRV());
+			View.SetType(FRHIViewDesc::EBufferType::Typed).SetFormat(EPixelFormat::RGBA16_FLOAT)
+				.SetOffsetInBytes(16).SetNumElements(6);
+			const auto Info = View.GetViewInfo(&Buffer);
+			ASSERT_TRUE(Info);
+			EXPECT_EQ(Info->Stride, 8u);
+			EXPECT_EQ(Info->Buffer.Offset, 16u);
+			EXPECT_EQ(Info->Buffer.Size, 48u);
+			EXPECT_FALSE(View.SetOffsetInBytes(12).GetViewInfo(&Buffer));
+			EXPECT_FALSE(View.SetOffsetInBytes(24).GetViewInfo(&Buffer));
+			EXPECT_FALSE(View.SetOffsetInBytes(16).SetStride(4).GetViewInfo(&Buffer));
+		}
+	}
+
 	TEST(FRHIResourceViewValidationTests, TypedViewOwnershipEndsOnDeferredDeletion)
 	{
 		auto Parent = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Raw", 32, 0,
@@ -106,6 +126,26 @@ namespace Durin
 		EXPECT_FALSE(Write.SetMipRange(0, 2).GetViewInfo(Texture.GetReference()));
 		EXPECT_FALSE(Write.SetMipLevel(4).GetViewInfo(Texture.GetReference()));
 		EXPECT_FALSE(Write.SetMipLevel(1).SetArrayRange(1, 2).GetViewInfo(Texture.GetReference()));
+	}
+
+	TEST(FRHIResourceViewValidationTests, StorageMipDistinguishesVolumeDepthFromArrayLayers)
+	{
+		constexpr auto Flags = ETextureCreateFlags::Storage | ETextureCreateFlags::ShaderResource;
+		FRHITexture Volume(FRHITextureCreateDesc::Create3D("Volume").SetExtent(8).SetDepth(4)
+			.SetNumMips(3).SetFormat(EPixelFormat::RGBA8_UNORM).SetFlags(Flags));
+		FRHITexture Array(FRHITextureCreateDesc::Create2DArray("Layers").SetExtent(8).SetArraySize(4)
+			.SetNumMips(3).SetFormat(EPixelFormat::RGBA8_UNORM).SetFlags(Flags));
+		auto Write = FRHIViewDesc::CreateTextureUAV().SetMipLevel(1);
+		const auto Mip = Write.GetViewInfo(&Volume);
+		ASSERT_TRUE(Mip);
+		EXPECT_EQ(Mip->Texture.Dimension, ERHITextureViewDimension::Texture3D);
+		EXPECT_EQ(Mip->Texture.Range, (FRHITextureSubresourceRange{ERHITextureAspect::Color, 1, 1, 0, 1}));
+		EXPECT_FALSE(Write.GetViewInfo(&Array));
+		Write.SetArrayRange(3, 1).SetDimension(ERHITextureViewDimension::Texture2D);
+		EXPECT_FALSE(Write.GetViewInfo(&Volume));
+		const auto Layer = Write.GetViewInfo(&Array);
+		ASSERT_TRUE(Layer);
+		EXPECT_EQ(Layer->Texture.Range, (FRHITextureSubresourceRange{ERHITextureAspect::Color, 1, 1, 3, 1}));
 	}
 
 	TEST(FRHIResourceViewValidationTests, ByteAddressBuffersUseNativeIdentityAndAlignedViews)

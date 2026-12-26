@@ -6,14 +6,14 @@
 
 namespace Durin::Tests::Water
 {
-	inline void CaptureWaterNormals(FPassCapture& Reads, FByteBuffer& Pixels)
+	inline void CaptureWaterNormals(FPassCapture& Reads, std::shared_ptr<FRHITextureReadback>& Readback)
 	{
 		Reads.TextureCaptures.push_back({"Water.NormalRoughness", {}, true,
-			[&Pixels](FRDGBuilder& Graph, const FRDGTextureParameter& Source, uint32) {
+			[&Readback](FRDGBuilder& Graph, const FRDGTextureParameter& Source, uint32) {
 				const TRDGTextureAccess<ERHIAccess::TransferRead> Read{Source.Texture, Source.Range};
 				AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Test.ReadWaterNormals"), std::array{Read},
-					[&Pixels](FRHICommandListImmediate& Commands, const auto& Sources) {
-						ReadCopySourcePixels(Commands, Sources[0].Texture, Pixels);
+					[&Readback](FRHICommandListImmediate& Commands, const auto& Sources) {
+						EnqueueAttachmentReadback(Commands, Sources[0].Texture, Sources[0].Range, Readback);
 					});
 			}});
 	}

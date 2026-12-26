@@ -53,45 +53,51 @@ float FragmentMain(float4 p : SV_Position) : SV_Target0 {
 			GeometryDepthCaptureOutput.CompiledShaders.push_back(Map.GetCode()->GetCompiledShader(Map.GetShader(Type)->GetResourceIndex()));
 		return {};
 	}
+	inline auto DrawGeometryDepth(FRHICommandListImmediate& CommandList, FRHITexture* Source) -> FTextureRHIRef
+	{
+		check(Source->GetDimension() == ETextureDimension::Texture2D);
+		FShaderMapBase Map;
+		const std::array<const FShaderType*, 2> Types{&FDepthCaptureVertexShader::StaticType(), &FDepthCaptureFragmentShader::StaticType()};
+		FShaderCompletion Error;
+		check((Error = Map.Initialize(Types, GeometryDepthCaptureOutput)));
+		const auto FloatTexture = GDynamicRHI->RHICreateTexture(CommandList,
+			FRHITextureCreateDesc::Create2D("GeometryDepthReadback", Source->GetSizeX(), Source->GetSizeY(), EPixelFormat::R32_FLOAT)
+				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback | ETextureCreateFlags::ShaderResource));
+		FGraphicsPipelineStateInitializer Initializer;
+		Initializer.RenderTargetLayout = RenderTargetLayouts::MakeScenePostProcessOutput(EPixelFormat::RGBA16_FLOAT);
+		Initializer.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = EPixelFormat::R32_FLOAT;
+		Initializer.BoundShaders.VertexShader = Map.GetShader(Types[0])->GetOrCreateRHIShader();
+		Initializer.BoundShaders.FragmentShader = Map.GetShader(Types[1])->GetOrCreateRHIShader();
+		const auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
+		Initializer.VertexDeclaration = Declaration;
+		Initializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = ERHICullMode::None});
+		Initializer.PipelineLayout = Map.GetMergedPipelineLayout();
+		const auto Pipeline = GDynamicRHI->RHICreateGraphicsPipelineState("GeometryDepthCapture", Initializer);
+		FRHIRenderPassInfo Pass;
+		Pass.RenderTargetLayout = Initializer.RenderTargetLayout;
+		Pass.ColorRenderTargets[0] = FloatTexture;
+		CommandList.Transition({Pass.ColorRenderTargets[0],
+			ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
+		CommandList.BeginRenderPass(Pass, "GeometryDepthCapture");
+		CommandList.SetGraphicsPipelineState(*Pipeline);
+		CommandList.SetViewport(0, 0, 0, Source->GetSizeX(), Source->GetSizeY(), 1);
+		CommandList.SetScissor(0, 0, Source->GetSizeX(), Source->GetSizeY());
+		{
+			TShaderRef<FDepthCaptureFragmentShader> Fragment(static_cast<FDepthCaptureFragmentShader*>(Map.GetShader(Types[1])), &Map);
+			FDepthCaptureFragmentShader::FParameters Parameters;
+			Parameters.SceneDepth = Source;
+			SetShaderParameters(CommandList, Fragment, Parameters);
+		}
+		CommandList.Draw(FRHIDrawArguments{.VertexCount = 3});
+		CommandList.EndRenderPass();
+		return FloatTexture;
+	}
+
 	inline auto ReadGeometryTexture(FRHICommandListImmediate& CommandList, FRHITexture* Source, FByteBuffer& Pixels, bool bDepth = false) -> void
 	{
 		if (bDepth)
 		{
-			check(Source->GetDimension() == ETextureDimension::Texture2D);
-			FShaderMapBase Map;
-			const std::array<const FShaderType*, 2> Types{&FDepthCaptureVertexShader::StaticType(), &FDepthCaptureFragmentShader::StaticType()};
-			FShaderCompletion Error;
-			check((Error = Map.Initialize(Types, GeometryDepthCaptureOutput)));
-			const auto FloatTexture = GDynamicRHI->RHICreateTexture(CommandList,
-				FRHITextureCreateDesc::Create2D("GeometryDepthReadback", Source->GetSizeX(), Source->GetSizeY(), EPixelFormat::R32_FLOAT)
-					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback | ETextureCreateFlags::ShaderResource));
-			FGraphicsPipelineStateInitializer Initializer;
-			Initializer.RenderTargetLayout = RenderTargetLayouts::MakeScenePostProcessOutput(EPixelFormat::RGBA16_FLOAT);
-			Initializer.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = EPixelFormat::R32_FLOAT;
-			Initializer.BoundShaders.VertexShader = Map.GetShader(Types[0])->GetOrCreateRHIShader();
-			Initializer.BoundShaders.FragmentShader = Map.GetShader(Types[1])->GetOrCreateRHIShader();
-			const auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
-			Initializer.VertexDeclaration = Declaration;
-			Initializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-			Initializer.PipelineLayout = Map.GetMergedPipelineLayout();
-			const auto Pipeline = GDynamicRHI->RHICreateGraphicsPipelineState("GeometryDepthCapture", Initializer);
-			FRHIRenderPassInfo Pass;
-			Pass.RenderTargetLayout = Initializer.RenderTargetLayout;
-			Pass.ColorRenderTargets[0] = FloatTexture;
-			CommandList.Transition({Pass.ColorRenderTargets[0],
-				ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
-			CommandList.BeginRenderPass(Pass, "GeometryDepthCapture");
-			CommandList.SetGraphicsPipelineState(*Pipeline);
-			CommandList.SetViewport(0, 0, 0, Source->GetSizeX(), Source->GetSizeY(), 1);
-			CommandList.SetScissor(0, 0, Source->GetSizeX(), Source->GetSizeY());
-			{
-				TShaderRef<FDepthCaptureFragmentShader> Fragment(static_cast<FDepthCaptureFragmentShader*>(Map.GetShader(Types[1])), &Map);
-				FDepthCaptureFragmentShader::FParameters Parameters;
-				Parameters.SceneDepth = Source;
-				SetShaderParameters(CommandList, Fragment, Parameters);
-			}
-			CommandList.Draw(FRHIDrawArguments{.VertexCount = 3});
-			CommandList.EndRenderPass();
+			const auto FloatTexture = DrawGeometryDepth(CommandList, Source);
 			check(GDynamicRHI->RHIReadTexture2D(CommandList, FloatTexture, 0, 0, Pixels));
 			return;
 		}
@@ -117,13 +123,17 @@ float FragmentMain(float4 p : SV_Position) : SV_Target0 {
 	END_RDG_PARAMETERS();
 	inline DEFINE_RDG_PARAMETERS(FDepthReadbackParameters)
 
-	inline auto AddDepthReadbackPass(FRDGBuilder& Graph, FRDGTextureRef Depth, FByteBuffer& Pixels) -> void
+	template<class TOutput>
+	inline auto AddDepthReadbackPass(FRDGBuilder& Graph, FRDGTextureRef Depth, TOutput& Pixels) -> void
 	{
 		auto Parameters = Graph.AllocParameters<FDepthReadbackParameters>();
 		Parameters->Depth = {Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
 		const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Test.ReadDepth"), ERDGPassType::Graphics, Parameters,
 			[&Pixels](FRHICommandListImmediate& Commands, const FDepthReadbackParameters& Reads) {
-				ReadGeometryTexture(Commands, Reads.Depth.Texture->GetRHI(), Pixels, true);
+				if constexpr (std::is_same_v<TOutput, FByteBuffer>)
+					ReadGeometryTexture(Commands, Reads.Depth.Texture->GetRHI(), Pixels, true);
+				else
+					Pixels = Commands.EnqueueTextureReadback(DrawGeometryDepth(Commands, Reads.Depth.Texture->GetRHI()));
 			});
 		Graph.MarkPassRoot(Pass, "Depth readback");
 	}

@@ -38,15 +38,22 @@ unordered access usage. For a Vulkan texel view, give the parent
 `FormattedBuffer` usage and set `FRHIViewDesc::EBufferType::Typed` and
 the pixel format on the SRV or UAV request. An element occupies one texel.
 The device checks the role-specific format feature, offset alignment and
-element limit. Metal rejects formatted views and shader declarations.
+element limit. Slang reflection distinguishes texel SRVs from UAVs and
+preserves their numeric class. Metal rejects these bindings before MSL
+translation and rejects formatted native shader views. A successful
+`FRHIViewDesc::GetViewInfo` checks the logical range only.
 Counters, append buffers, acceleration structures and bindless handles are
 unavailable.
 
 A sampled view selects one aspect and a valid mip range. Depth is the sampled
 default for depth/stencil. Cube array indices count cubes in the builder and
 physical faces in the resolved range. Use a 2D view for a single face. A
-storage view selects one color mip, default zero, and one layer. Vulkan also
-supports a 3D mip as a single volume. Multisampled textures are read-only
+storage view selects one color mip, default zero, and one logical layer.
+For an array slice or cube face, request a 2D view with one physical slice.
+Layered storage views are unsupported. A 3D mip covers all its depth slices.
+Vulkan admits supported 3D storage formats. Metal admits sampled volumes
+and limits storage views to 2D, including individual RGBA16_FLOAT cube faces.
+Multisampled textures are read-only
 through shader views. Resolve destinations have independent ranges.
 
 `FRHIUniformBufferView` retains a native uniform range. Attachments and
@@ -63,9 +70,12 @@ memory-handoff value. `FRHITextureCreateDesc::Aliasing` and
 support query and aliased factories, and command-list/context aliasing barriers,
 remain experimental while multi-queue qualification is open.
 
-A supported aliased factory creates a distinct compatible native image/buffer
-bound to its source's allocation and retains the backing owner. It returns null
-on creation failure. Vulkan uses alias-enabled VMA allocations, alias image flags
+The renderer allocator checks `RHISupportsTransientAliasing` before calling
+an aliased factory. A planned handoff can use independent allocations when
+the backend lacks support. Once selected, the factory requires a compatible
+aliasable source and successful creation. An invalid request or native failure
+is terminal. The distinct image or buffer retains the backing owner.
+Vulkan uses alias-enabled VMA allocations, alias image flags
 and separate native handles; each alias has its own resource-state tracker.
 Mapped/dynamic buffers are excluded. Metal and unimplemented backends report
 unsupported and retain independent allocations.

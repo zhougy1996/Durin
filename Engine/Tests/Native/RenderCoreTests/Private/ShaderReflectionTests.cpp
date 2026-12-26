@@ -585,6 +585,31 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 	}
 
 #if defined(__APPLE__)
+	TEST_F(FShaderReflectionTests, MetalRejectsEachTexelBufferRoleBeforeTranslation)
+	{
+		constexpr auto Source = R"(
+			Buffer<float4> Colors;
+			RWBuffer<uint> Indices;
+			RWStructuredBuffer<uint> Result;
+			[shader("compute")] [numthreads(1,1,1)]
+			void readMain() { Result[0] = uint(Colors[0].x); }
+			[shader("compute")] [numthreads(1,1,1)]
+			void writeMain() { Indices[0] = 42; }
+		)";
+		FSlangShaderCompiler Compiler;
+		for (const auto& [Entry, Resource] : {std::pair{"readMain", "Colors"}, std::pair{"writeMain", "Indices"}})
+		{
+			SCOPED_TRACE(Entry);
+			FShaderCompileOptions Options(MetalShaderTarget);
+			Options.EntryPoints = {Entry};
+			Options.Frequencies = {EShaderFrequency::Compute};
+			const auto Output = Compiler.CompileSource("Texels", "/Unit/Texels.slang", Source, Options);
+			ASSERT_FALSE(Output);
+			const auto Errors = FormatShaderCompilerErrors(Output.Errors);
+			EXPECT_TRUE(Errors.contains(std::format("Metal does not support texel buffer '{}'", Resource))) << Errors;
+		}
+	}
+
 	TEST_F(FShaderReflectionTests, MetalTexturePreviewCarriesCheckedNativeBindings)
 	{
 		const auto ShaderPath = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)

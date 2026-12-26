@@ -8,13 +8,53 @@
 #include "DynamicRHI.h"
 #include "Modules/ModuleTestSupport.h"
 #include "RendererModule.h"
+#include "RDG/RDGDiagnostics.h"
 #include "../../SceneViewWarmup.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
+#include "RHITextureReadback.h"
 #include <gtest/gtest.h>
 
 namespace Durin::Tests::Water
 {
+	inline void CheckWaterShadingInputs(const FRDGCapture& Graph)
+	{
+		const auto Shading = std::ranges::find(Graph.Passes, "Water.Shading", &FRDGPassCapture::Name);
+		ASSERT_NE(Shading, Graph.Passes.end());
+		const std::array ShadingInputs{
+			std::pair{"Water.BackgroundColor", "WaterBackgroundColor"},
+			std::pair{"Water.BackgroundDeviceZ", "WaterBackgroundDepth"},
+			std::pair{"Water.Coverage", "WaterCoverage"}};
+		for (const auto& [Name, Binding] : ShadingInputs)
+		{
+			const auto Texture = std::ranges::find(Graph.Resources, Name, &FRDGResourceCapture::Name);
+			ASSERT_NE(Texture, Graph.Resources.end());
+			auto Uses = Graph.Parameters | std::views::filter([&](const auto& Use) {
+				return Use.PassDeclarationIndex == Shading->DeclarationIndex && Use.ResourceId == Texture->ResourceId;
+			});
+			ASSERT_EQ(std::ranges::distance(Uses), 1) << Name;
+			const auto& Use = *Uses.begin();
+			EXPECT_EQ(Use.ShaderBindingName, Binding);
+			EXPECT_EQ(Use.ShaderBindingType, ERHIBindingType::Texture);
+			EXPECT_EQ(Use.Use, ERDGUse::Read);
+			EXPECT_EQ(Use.Access, ERHIAccess::GraphicsShaderRead);
+			EXPECT_EQ(Use.TextureRange, (FRHITextureSubresourceRange{ERHITextureAspect::Color, 0, 1, 0, 1}));
+		}
+	}
+
+	// RDG records the copy inside a submission. Consume it only after the frame ends.
+	inline void TakeWaterReadback(const std::shared_ptr<FRHITextureReadback>& Readback, FByteBuffer& Pixels)
+	{
+		ASSERT_TRUE(Readback);
+		EnqueueRenderCommand("FinishWaterReadback", [](FRHICommandListImmediate& Commands) {
+			Commands.BlockUntilGPUIdle();
+			Commands.PollTextureReadbacks();
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		});
+		FlushRenderingCommands();
+		ASSERT_TRUE(Readback->TakePixels(Pixels));
+	}
+
 	inline auto ReadWaterPixels(Durin::FRHICommandListImmediate& Commands, Durin::FRHITexture* Source, Durin::FByteBuffer& Pixels) -> void
 	{
 		using namespace Durin;

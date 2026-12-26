@@ -23,10 +23,11 @@ namespace Durin
 			const auto High = E.Emit({.Instruction = MIR::EExternal::ViewOriginHigh, .ResultType = Type::Float3});
 			const auto Low = E.Emit({.Instruction = MIR::EExternal::ViewOriginLow, .ResultType = Type::Float3});
 			const auto Axis = [&](uint8 I) {
-				// Wrap only the uniform origin. Continuous pixel coordinates preserve mip gradients.
-				const auto Origin = E.BinaryArithmetic(Op::Fmod, E.Channel(High, I), Period);
-				const auto Relative = E.Add(E.Channel(Low, I), E.Channel(Position, I));
-				return E.Divide(E.Add(Origin, Relative), Period);
+				// The low part can span multiple tiles at large origins. Reduce both
+				// parts before adding continuous pixel coordinates to preserve mip gradients.
+				const auto HighPhase = E.BinaryArithmetic(Op::Fmod, E.Channel(High, I), Period);
+				const auto Phase = E.BinaryArithmetic(Op::Fmod, E.Add(HighPhase, E.Channel(Low, I)), Period);
+				return E.Divide(E.Add(Phase, E.Channel(Position, I)), Period);
 			};
 			return {Axis(0), Axis(1)};
 		}

@@ -109,7 +109,13 @@ namespace Durin
 			// Metal maps clip Y=+1 to top, so adapt vertex output before rasterization.
 			|| spvc_compiler_options_set_bool(Options, SPVC_COMPILER_OPTION_FLIP_VERTEX_Y,
 				Shader.Frequency == EShaderFrequency::Vertex ? SPVC_TRUE : SPVC_FALSE) != SPVC_SUCCESS
-			|| spvc_compiler_install_compiler_options(Compiler, Options) != SPVC_SUCCESS)
+			|| spvc_compiler_install_compiler_options(Compiler, Options) != SPVC_SUCCESS
+			// Preserve (primitiveHigh - viewHigh) + (primitiveLow - viewLow).
+			// Reassociating the sums rounds away the low parts before subtraction.
+			|| spvc_compiler_add_header_line(Compiler, "#pragma clang fp reassociate(off)") != SPVC_SUCCESS
+			// SPIRV-Cross emits OpFRem as unqualified fmod. Metal's fast overload
+			// loses the phase of large world origins before the low part is added.
+			|| spvc_compiler_add_header_line(Compiler, "#define fmod metal::precise::fmod") != SPVC_SUCCESS)
 			return std::unexpected(std::string("Failed to translate SPIR-V to Metal shading language"));
 		if (Shader.Frequency == EShaderFrequency::Compute)
 		{
