@@ -4,7 +4,7 @@ Summary: Replace PSO precache polling and manual component notifications with sh
 
 Last reviewed: 2026-12-26
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-26
 
 ## Current Status
@@ -46,7 +46,7 @@ Engine, plugins and Sandbox have no remaining callers of the deleted APIs.
 
 RHI publishes native completion. Engine aggregates Required work per shared
 material request. One GameThread task resumes each delayed component set.
-Reuse [Core Tasks](../Runtime/Core/TaskSystem.md#dependencies-waiting-and-cpu-policy)
+Reuse [Core Tasks](../../../Runtime/Core/TaskSystem.md#dependencies-waiting-and-cpu-policy)
 without a GraphEvent wrapper, blocking worker or replacement notification queue.
 Keep shared compilation, priority boosts, material retention and draw fallback.
 
@@ -109,9 +109,9 @@ for weak GameThread delivery and job-set identity.
   duplicate IDs, shared peers, partial failure, reentrant collection, retirement,
   unregister, two worlds, preview hosts and shutdown with work in flight.
   Confirm unchanged scene membership on invalidation and actual drawing after
-  fallback. Update [load preparation](../Runtime/Rendering/Pipeline/LoadPreparation.md)
-  and [test guidance](../Development/Build/NativeTestAuthoring.md).
-- [x] Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+  fallback. Update [load preparation](../../../Runtime/Rendering/Pipeline/LoadPreparation.md)
+  and [test guidance](../../../Development/Build/NativeTestAuthoring.md).
+- [x] Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
   workflows. Cover RHIPipelineCreationTests, RHICommandListTests,
   RendererSceneContractTests, MeshPSOPrecacheVulkanTests, WorldTests,
   ThumbnailVulkanTests and affected consumers. Check Game host delivery

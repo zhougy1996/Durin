@@ -4,7 +4,7 @@ Summary: Unify cross-pipeline execution dependencies and resource handoffs in FR
 
 Last reviewed: 2026-12-26
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-26
 
 ## Current Status
@@ -23,9 +23,9 @@ Windows records below.
 
 Stage 0 completed by source and contract inspection at `a612d4bbf` on
 2026-12-23. Execute this plan after Stage 6 and before
-Stage 7 of [RHI Validation Architecture](RHIValidationArchitecture.md).
+Stage 7 of [RHI Validation Architecture](../../RHIValidationArchitecture.md).
 That plan retains resource reuse, transient lifetime and aliasing validation.
-Stage 1.1 (1A) completed on 2026-12-23. The [creation contract](../Runtime/Rendering/RHI/RHIResourceTransitions.md#split-transition-contract)
+Stage 1.1 (1A) completed on 2026-12-23. The [creation contract](../../../Runtime/Rendering/RHI/RHIResourceTransitions.md#split-transition-contract)
 now requires explicit effective pipelines and checks both participants even
 with validation off. A same-pipeline resource split works without events.
 That stage deferred empty descriptors to Stage 3 and cross-pipeline
@@ -50,7 +50,7 @@ Durin now consumes both sides at execution. Begin publishes its state after
 the backend call. End checks the executing owner before calling the backend.
 A scalar count on the serial executor detects missing End at frame end or
 teardown, independently of object retention. Dispatch has no pairing work.
-[Discard validation](../Runtime/Rendering/RHI/RHIResourceTransitions.md#split-transition-contract)
+[Discard validation](../../../Runtime/Rendering/RHI/RHIResourceTransitions.md#split-transition-contract)
 captures the outgoing backing before either write path changes it. Native
 split objects no longer retain mapped ranges. GPU use and queue ownership
 transfer lifetimes are unchanged.
@@ -65,7 +65,7 @@ startup crash did not recur. Metal still requires macOS.
 
 Stage 1.2.1 completed on 2026-12-23. UE 5.8 `RHICommandList.cpp:162,1535`
 checks for unsubmitted commands in checked builds and schedules translation
-after publication. Durin [requires submission](../Runtime/Rendering/RHI/RHICommandExecution.md#command-list-roles)
+after publication. Durin [requires submission](../../../Runtime/Rendering/RHI/RHICommandExecution.md#command-list-roles)
 of finished nonempty ordinary lists in all configurations. The rule applies
 to values and asynchronous owners. It preserves pre-publication abandonment,
 failed child groups and exception cleanup. RDG already queues finished roots.
@@ -91,7 +91,7 @@ resource handoffs and RDG respectively. Earlier evidence covers only the
 features enabled at the time.
 
 Stage 1.4 completed on 2026-12-23.
-[Pipeline participation](../Runtime/Rendering/RHI/RHIResourceTransitions.md#split-transition-contract)
+[Pipeline participation](../../../Runtime/Rendering/RHI/RHIResourceTransitions.md#split-transition-contract)
 remains serial. UE 5.8.2 `RHITransition.h:474,502,518` clears
 individual participant bits and cleans up after the final participant.
 Durin claims both pending masks atomically during a backend call so another
@@ -118,7 +118,7 @@ Qualification enabled native events. See `Build/Stage14all.log` and
 `Build/Stage14gpu{on,off}.log`. Metal fallback still requires macOS.
 
 Stage 2 completed on 2026-12-23.
-Stage 2 adds [transition-owned validation fences](../Runtime/Rendering/RHI/RHICommandExecution.md#queue-dependency-validation)
+Stage 2 adds [transition-owned validation fences](../../../Runtime/Rendering/RHI/RHICommandExecution.md#queue-dependency-validation)
 to the existing queue replay loop. UE 5.8.2 `RHIValidationCommon.h:564,913`
 and `RHIValidation.cpp:839,2964` keep fence identity separate from the
 queue sequence. Durin binds the effective physical endpoints at creation.
@@ -174,7 +174,7 @@ places layout changes on the single side of a fork or join and orders
 release before signal and wait before acquire. `RHIValidation.cpp:2408,2544`
 checks subresource state per executing pipeline. Durin retains exact
 exclusive buffer transfers across families, synchronization2 and legacy
-barriers. The [resource handoff contract](../Runtime/Rendering/RHI/RHIResourceTransitions.md#split-transition-contract)
+barriers. The [resource handoff contract](../../../Runtime/Rendering/RHI/RHIResourceTransitions.md#split-transition-contract)
 qualifies shared reads only within one family. Resolve a shared queue to
 graphics before creating a resource edge.
 
@@ -211,7 +211,7 @@ and joins at producer epilogues and consumer prologues, including a
 terminal join at the graph epilogue. `RenderGraphPass.cpp:267-369`
 creates transition batches and selects the earliest dependent end per
 pipeline. Durin keeps the compiler's first live consumer and latest
-producer selection. The [execution plan](../Runtime/Rendering/Pipeline/RenderGraphExecution.md#execution-plan-and-queue-policy)
+producer selection. The [execution plan](../../../Runtime/Rendering/Pipeline/RenderGraphExecution.md#execution-plan-and-queue-policy)
 groups causes and ranges only at identical submission boundaries.
 Stage 5 kept distinct edges explicit until Stage 7 established coverage
 for redundant execution-only dependencies.
@@ -246,7 +246,7 @@ the terminal join completed on both topologies.
 
 Stage 6 implementation and Windows gates passed against base `221479e8c`.
 Stage 6 moves the single-use object, descriptor
-and creation and recording operations to the [stable contract](../Runtime/Rendering/RHI/RHIPublicAPIStability.md#stable-synchronization-boundary).
+and creation and recording operations to the [stable contract](../../../Runtime/Rendering/RHI/RHIPublicAPIStability.md#stable-synchronization-boundary).
 UE 5.8.2 CL 56702186 exposes the description and factory in
 `RHI/Public/RHITransition.h:355,436`. Command execution consumes each
 pipeline after its backend call in `RHICommandListCommandExecutes.inl:382,394`.
@@ -290,9 +290,9 @@ maximum awaited signal. `RenderGraphPass.h:118-129,153` and
 `VulkanBarriers.cpp:656` forces fencing for queue family transfers.
 Stage 7 recorded the next required signal for every transition and actual
 access on the captured generation. Stage 9 replaces that approach with
-explicit resource participants and [transition history](../Runtime/Rendering/RHI/RHICommandExecution.md#queue-dependency-validation).
+explicit resource participants and [transition history](../../../Runtime/Rendering/RHI/RHICommandExecution.md#queue-dependency-validation).
 
-[Graph compilation](../Runtime/Rendering/Pipeline/RenderGraphExecution.md#transition-and-execution-contract)
+[Graph compilation](../../../Runtime/Rendering/Pipeline/RenderGraphExecution.md#transition-and-execution-contract)
 selects proof-based omission only for empty RDG edges on
 independent queues. A retained edge in the same direction must start at
 the same or a later source tail and end at the same or an earlier
@@ -320,7 +320,7 @@ cancellation and retirement after the terminal join.
 The remaining platform gate is the Stage 3 macOS run of MetalRHI and
 MetalRHIHeadlessTests, including queue-zero ordering and repeated signal
 observation in both execution modes. This Windows host cannot build Metal.
-Keep this plan active until that gate passes. The [validation plan](RHIValidationArchitecture.md#stage-7-close-resource-lifetime-and-aliasing-gaps)
+Keep this plan active until that gate passes. The [validation plan](../../RHIValidationArchitecture.md#stage-7-close-resource-lifetime-and-aliasing-gaps)
 owns subsequent lifetime and alias work. Reuse the captured generation and
 queue history for ordered uses. A covered fence proves neither alias
 ownership nor GPU retirement.
@@ -478,7 +478,7 @@ Verify the backend wait and its producer on independent queues. CPU call order a
   inspect logical signals. Metal `MetalRHIHeadlessTests.cpp` explicitly
   waits on the same queue. `MetalRHIResourceTests.mm` uses completion scopes.
 
-The existing baseline from the [validation Stage 6 follow-up](RHIValidationArchitecture.md#current-status)
+The existing baseline from the [validation Stage 6 follow-up](../../RHIValidationArchitecture.md#current-status)
 covers the source at `a612d4bbf`. Local `Build/Stage6Queueon.cases.log` and
 `Build/Stage6Queueoff.cases.log` each report 741 passes across 11 targets on
 Win64-Debug-DurinEditor with Vulkan. No new native runs in this audit.
@@ -752,7 +752,7 @@ the same producer boundary unless one wait provably covers the later uses.
 
 ## Acceptance and change control
 
-Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows. Start with RHICommandListTests, RHIResourceTransitionValidationTests,
 RHIThreadTests and RenderContractTests as applicable.
 For native synchronization changes include VulkanRHIIntegrationTests and
@@ -760,13 +760,13 @@ VulkanQueueQualificationTests on capable hardware. Run Metal fallback on
 macOS. Record revision, hardware, policy, validation mode, selection, result
 and missing evidence for each gate. Keep unavailable required gates open.
 
-The [public API rules](../Runtime/Rendering/RHI/RHIPublicAPIStability.md#change-and-promotion-rules)
+The [public API rules](../../../Runtime/Rendering/RHI/RHIPublicAPIStability.md#change-and-promotion-rules)
 require workspace-wide migration and an `all` build for shared Engine API
 changes. Stage 6 promotes the qualified replacement and retires the old
 stable operations together. Keep the experimental aliasing scope separate.
 
-Update [split transitions](../Runtime/Rendering/RHI/RHIResourceTransitions.md#split-transition-contract),
-[recorded submissions](../Runtime/Rendering/RHI/RHICommandExecution.md#recorded-gpu-submissions),
-[Vulkan completion](../Runtime/Rendering/RHI/VulkanMemoryAndGPUCompletion.md#completion-domains)
-and [graph execution](../Runtime/Rendering/Pipeline/RenderGraphExecution.md#transition-and-execution-contract)
+Update [split transitions](../../../Runtime/Rendering/RHI/RHIResourceTransitions.md#split-transition-contract),
+[recorded submissions](../../../Runtime/Rendering/RHI/RHICommandExecution.md#recorded-gpu-submissions),
+[Vulkan completion](../../../Runtime/Rendering/RHI/VulkanMemoryAndGPUCompletion.md#completion-domains)
+and [graph execution](../../../Runtime/Rendering/Pipeline/RenderGraphExecution.md#transition-and-execution-contract)
 as each implementation changes behavior.

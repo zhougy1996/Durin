@@ -4,7 +4,7 @@ Summary: Give each mesh pass one instance submission lifecycle while preserving 
 
 Last reviewed: 2026-12-26
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-26
 
 ## Current Status
@@ -23,7 +23,7 @@ refreshed baseline. The 17 Editor targets and cooked Sandbox replay
 passed. The final audit below records the coverage and reference version.
 No temporary probes or unresolved behavioral differences remain.
 
-This work starts from the [cached command migration](UE58CachedMeshDrawCommandCoverage.md#stage-7-architecture-audit).
+This work starts from the [cached command migration](../../UE58CachedMeshDrawCommandCoverage.md#stage-7-architecture-audit).
 That plan owns cache coverage and its open exclusive-GPU budget review.
 This plan owns instance preparation, graph parameter construction, submission
 and retirement. The structural comparison makes no performance claim from
@@ -41,8 +41,8 @@ Keep the pass set as storage for passes and shared inputs.
 Keep the public Engine rendering options, material and proxy contracts,
 pass ordering and shader ABI stable. New GPU visibility features, new
 picking identities, cache eligibility changes and whole-frame scheduling
-changes are outside scope. Follow [GPUScene](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts)
-and [frame preparation](../Runtime/Rendering/Pipeline/RendererFramePreparation.md#required-recording-and-invalidation-contracts).
+changes are outside scope. Follow [GPUScene](../../../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts)
+and [frame preparation](../../../Runtime/Rendering/Pipeline/RendererFramePreparation.md#required-recording-and-invalidation-contracts).
 Update those contracts when implementations land.
 
 ## Implementation Stages
@@ -180,7 +180,7 @@ Three constraints govern the order of work.
 
 Rechecked the ignored `Build/CachedCoverage7/` artifacts on 2026-12-26.
 They cover the exact runtime and test inputs committed in `01712776c`.
-This stage changes documentation only. Under the [test reuse policy](../Agents/Testing.md#choose-execution),
+This stage changes documentation only. Under the [test reuse policy](../../../Agents/Testing.md#choose-execution),
 `editorFinal.xml` covers 20 Win64 Release DurinEditor targets and `game.xml`
 covers `CookedWaterBodiesDemoVulkanTests` using the Stage 1 Sandbox cook.
 Both report zero failures, skips and disabled targets. No new build was needed.
@@ -188,7 +188,7 @@ Both report zero failures, skips and disabled targets. No new build was needed.
 For the counts run use `MaterialRenderingVulkanTests` case
 `FMaterialCustomDataVulkanTests.StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping`
 with `DURIN_MESH_WORK_COUNTS=1`, an absolute `DURIN_MESH_COVERAGE_FILE`,
-timing off and the [Stage 0B layer settings](UE58CachedMeshDrawCommandCoverage.md#0b-release-measurement-receipt).
+timing off and the [Stage 0B layer settings](../../UE58CachedMeshDrawCommandCoverage.md#0b-release-measurement-receipt).
 `counts.xml` passed and all 62 rows of `final.csv` match `pass.csv` byte for
 byte. The temporary selection trace was removed before the final run.
 These are per active pass. The Unlit control has no shadow submissions.
@@ -204,7 +204,7 @@ These are per active pass. The Unlit control has no shadow submissions.
 `scene3.csv` and `scene4.csv` each contain 2,160 samples. Both peak at
 1,108 reported transient culling bytes. Each `family3.csv` and `family4.csv`
 contains 120 two-eye samples with one source and one indirect draw per eye.
-See the [Stage 7 measurement receipt](UE58CachedMeshDrawCommandCoverage.md#stage-7-workload-results)
+See the [Stage 7 measurement receipt](../../UE58CachedMeshDrawCommandCoverage.md#stage-7-workload-results)
 for independent CPU, GPU and memory definitions. Shared-GPU times remain
 diagnostic. Compare equivalent workloads and controls before claiming speedups.
 
@@ -504,9 +504,9 @@ Depends on Stages 1–5.
 
 Exit after resolving every unexplained difference, removing temporary probes
 and recording final evidence and follow-up ownership in Current Status.
-Use the [build workflow](../Agents/BuildAndRun.md) and [test workflow](../Agents/Testing.md)
+Use the [build workflow](../../../Agents/BuildAndRun.md) and [test workflow](../../../Agents/Testing.md)
 for affected targets and presets. Reuse passing results for unchanged inputs.
-Keep raw reports under `Build/`. Follow the [plan lifecycle](AGENTS.md#status-maintenance).
+Keep raw reports under `Build/`. Follow the [plan lifecycle](../../AGENTS.md#status-maintenance).
 
 #### Final ownership and task audit
 
@@ -527,8 +527,8 @@ Durin keeps one registered view per receiver or cascade, direct CPU
 streams and phase-local size decisions. These support independent sibling
 recording, per-source picking and exact buffer limits. The manager has
 no stereo or hierarchical visibility inputs. Runtime ownership is recorded
-in [GPUScene](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts)
-and [frame preparation](../Runtime/Rendering/Pipeline/RendererFramePreparation.md#ownership-boundary).
+in [GPUScene](../../../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts)
+and [frame preparation](../../../Runtime/Rendering/Pipeline/RendererFramePreparation.md#ownership-boundary).
 
 #### Final verification
 

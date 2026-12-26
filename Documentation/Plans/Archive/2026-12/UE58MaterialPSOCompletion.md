@@ -4,7 +4,7 @@ Summary: Remove FMaterialPSOPrecacheWork and persistent observers while preservi
 
 Last reviewed: 2026-12-26
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-26
 
 ## Current Status
@@ -105,11 +105,11 @@ reset and shutdown. Never invoke user code with manager or RHI locks held.
 
 | Evidence and impact | Resolution and proof |
 | --- | --- |
-| [Rejected requests](../../Engine/Source/Runtime/Engine/Private/PSOPrecacheMaterial.cpp#L29) have no valid ID. [Primitive submission](../../Engine/Source/Runtime/Engine/Private/Components/PrimitiveComponentPSOPrecache.cpp#L93) treats every non-current handle as stale in both the callback and tick. Immediate subscription can schedule a terminal rejection again. | Reproduce first. Use explicit outcomes and count submissions across ticks. Verify retry resumes only on real edits or readiness changes. |
-| [MaterialUpdateContext](../../Engine/Source/Runtime/Engine/Private/Materials/MaterialUpdateContext.cpp#L53) currently dirties precached primitives on parent change. A completed subscriber today can remove a visible proxy synchronously on a GT edit. | Extend the [affected primitive query](../Runtime/Rendering/Materials/MaterialQueries.md#component-queries) to all relevant structural transitions as needed. Include withheld proxies, descendants and the former binding. Prove the next draw cannot use obsolete coverage. |
+| [Rejected requests](../../../../Engine/Source/Runtime/Engine/Private/PSOPrecacheMaterial.cpp#L29) have no valid ID. [Primitive submission](../../../../Engine/Source/Runtime/Engine/Private/Components/PrimitiveComponentPSOPrecache.cpp#L93) treats every non-current handle as stale in both the callback and tick. Immediate subscription can schedule a terminal rejection again. | Reproduce first. Use explicit outcomes and count submissions across ticks. Verify retry resumes only on real edits or readiness changes. |
+| [MaterialUpdateContext](../../../../Engine/Source/Runtime/Engine/Private/Materials/MaterialUpdateContext.cpp#L53) currently dirties precached primitives on parent change. A completed subscriber today can remove a visible proxy synchronously on a GT edit. | Extend the [affected primitive query](../../../Runtime/Rendering/Materials/MaterialQueries.md#component-queries) to all relevant structural transitions as needed. Include withheld proxies, descendants and the former binding. Prove the next draw cannot use obsolete coverage. |
 | GT settings change before RT retirement. Shader reload and full invalidation may originate on RT. PostLoad owners can lack a scene. | Trace each producer. Invalidate readiness immediately, marshal affected refreshes to GT and use existing weak automatic-owner tracking for global changes only. Preserve paused, preview and policy-disabled behavior without permanent per-request listeners. |
 | Durin has no demonstrated direct equivalent of UE's compile GraphEvent at this boundary. Component registration can race a pump or reenter collection. | Select the one-shot delivery route in Stage 0. Exercise completion before, during and after registration, duplicate signals, replacement and shutdown. Do not block GT, RT or compilation workers. |
-| Old tests expect failure after retirement, arbitrary reentrant callbacks and precise notification counts. [Thumbnail preview](../../Engine/Source/Editor/DurinEd/Private/Thumbnail/ThumbnailPreviewScene.cpp#L119) copies handles even though they no longer own pipelines. | Audit consumers across Engine and Sandbox. Replace assertions about internals with observable admission, diagnostics, readiness, reference counts and scene publication. Keep useful errors without keeping a retired entry alive. |
+| Old tests expect failure after retirement, arbitrary reentrant callbacks and precise notification counts. [Thumbnail preview](../../../../Engine/Source/Editor/DurinEd/Private/Thumbnail/ThumbnailPreviewScene.cpp#L119) copies handles even though they no longer own pipelines. | Audit consumers across Engine and Sandbox. Replace assertions about internals with observable admission, diagnostics, readiness, reference counts and scene publication. Keep useful errors without keeping a retired entry alive. |
 
 If a selected route cannot satisfy a gate, record the failing caller or thread
 sequence, impact and recommended resolution before proceeding. Retaining Work
@@ -214,7 +214,7 @@ Depends on D. Deletion is mandatory.
 - [x] Search all project roots for removed symbols and equivalent ownership
   or callback protocols under other names. Verify bounded live entries and
   pending waiters across churn, repeated invalidation and late teardown.
-- [x] Update [material and component contracts](../Runtime/Rendering/Pipeline/LoadPreparation.md#material-requests),
+- [x] Update [material and component contracts](../../../Runtime/Rendering/Pipeline/LoadPreparation.md#material-requests),
   material update guidance and affected test contracts. Review the diff
   and record final validation evidence and remaining gaps here.
 
@@ -224,7 +224,7 @@ shutdown drains retained references before RHI exit.
 
 ## Validation
 
-Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows. Start with `RendererSceneContractTests` for state, sharing and
 completion races. Use `MaterialRuntimeTests`, `WorldTests`,
 `MeshPSOPrecacheVulkanTests`, `StaticMeshRenderPreparationVulkanTests`,

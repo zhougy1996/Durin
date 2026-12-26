@@ -4,7 +4,7 @@ Summary: Give Engine one material PSO manager, release material registrations on
 
 Last reviewed: 2026-12-26
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-26
 
 ## Current Status
@@ -13,8 +13,8 @@ Completed against Durin `43ea5dc0d` plus the changes in this commit. The
 reference was local UE 5.8.2 CL 56702186. This supersedes the pending
 material lifetime and per-manager links in the
 [ownership migration](UE58MaterialPSOPrecacheOwnership.md). See the
-[material request contract](../Runtime/Rendering/Pipeline/LoadPreparation.md#material-requests)
-and [test fixture guidance](../Development/Build/NativeTestAuthoring.md).
+[material request contract](../../../Runtime/Rendering/Pipeline/LoadPreparation.md#material-requests)
+and [test fixture guidance](../../../Development/Build/NativeTestAuthoring.md).
 
 Engine and Sandbox searches found one production owner in Renderer. Engine
 now owns the service. Renderer opens it and closes it on RT before device
@@ -79,12 +79,12 @@ Paths in this table are relative to UE `Engine/Source/Runtime/Engine`.
 
 | Local UE 5.8.2 evidence | Decision |
 | --- | --- |
-| `Private/PSOPrecacheMaterial.cpp:290–321,943–958` drops the background task's material guard after submission, before native completion. | Keep the strong resource in the collecting call only. Durin's [RHI compilation jobs](../../Engine/Source/Runtime/RHI/Private/RHIPipelineCreation.cpp#L279) already own graphics and compute inputs. |
+| `Private/PSOPrecacheMaterial.cpp:290–321,943–958` drops the background task's material guard after submission, before native completion. | Keep the strong resource in the collecting call only. Durin's [RHI compilation jobs](../../../../Engine/Source/Runtime/RHI/Private/RHIPipelineCreation.cpp#L279) already own graphics and compute inputs. |
 | `Private/Materials/MaterialShared.cpp:2595–2606,2637–2656,3339–3346` drains IDs during GT preparation and permits RT deletion. | Use Durin's explicit GT resource detachment. The final shared pointer deleter can already be running on RT, too late to begin GT preparation. |
 | `Public/PSOPrecache.h:282–306` and `Private/PSOPrecacheMaterial.cpp:213–284,845–847,896` use a value key, ID lookup and one global manager. | One Engine owner and a real request ID. Avoid a separate numeric label for a shared object. Equivalent requests reuse coverage. |
 | `Private/PSOPrecacheMaterial.cpp:370–464,532–577,785–839` separates active results and cached IDs, clears registrations and guards late completion. | Keep unique required waits and one release per acquired reference, including repeated IDs. Use Durin's RT pump and component notification mechanism where UE uses graph events. |
 
-Keep [RHI retention](../Runtime/Rendering/Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding),
+Keep [RHI retention](../../../Runtime/Rendering/Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding),
 required-first admission, optional and standalone Uncached submission, shared
 compilation, boosts, failure diagnostics and proxy readiness. No device
 generation, runtime device recreation, per-component cancellation, new observer
@@ -94,11 +94,11 @@ service or public owning batch. Leave driver residency and default modes alone.
 
 | Evidence and impact | Resolution and stop condition |
 | --- | --- |
-| [Material destruction](../../Engine/Source/Runtime/Engine/Private/Materials/MaterialInterface.cpp#L686) queues proxy release. [DeferredDelete](../../Engine/Source/Runtime/Engine/Private/Materials/MaterialProgramPreparation.cpp#L346) can run on either thread. A GT-only destructor would conflict with surviving RT users. | Move PSO teardown to the owning GT transition. Trace every resource removal, including detached or test resources. If any admitted resource lacks a GT owner, fix its admission or add an explicit GT detach at that owner before removing the destructor fallback. Do not force a render flush or add a last-reference callback. |
-| [RendererModule](../../Engine/Source/Runtime/Renderer/Private/RendererModule.cpp#L62) publishes config on GT and retires old requests later on RT. RT cannot freely mutate a GT registration array. | Establish one synchronization rule for registration, selective removal and full clear. Prefer GT removal before RT cleanup with a non-owning registration index or synchronized ID lists if invalidation originates on RT. Prove material lifetime during any reverse access. Never dereference an unpinned key from RT. |
-| [Engine shutdown](../../Engine/Source/Runtime/Engine/Private/Engine/EngineModule.cpp#L35) and Renderer close run at different boundaries. Tests construct several managers. | Engine owns storage. Renderer explicitly stops admission and drains it before RHI teardown. Verify headless startup, fixture cleanup and late GT detach. Reject dependence on static destruction order or a manager per fixture in production. |
+| [Material destruction](../../../../Engine/Source/Runtime/Engine/Private/Materials/MaterialInterface.cpp#L686) queues proxy release. [DeferredDelete](../../../../Engine/Source/Runtime/Engine/Private/Materials/MaterialProgramPreparation.cpp#L346) can run on either thread. A GT-only destructor would conflict with surviving RT users. | Move PSO teardown to the owning GT transition. Trace every resource removal, including detached or test resources. If any admitted resource lacks a GT owner, fix its admission or add an explicit GT detach at that owner before removing the destructor fallback. Do not force a render flush or add a last-reference callback. |
+| [RendererModule](../../../../Engine/Source/Runtime/Renderer/Private/RendererModule.cpp#L62) publishes config on GT and retires old requests later on RT. RT cannot freely mutate a GT registration array. | Establish one synchronization rule for registration, selective removal and full clear. Prefer GT removal before RT cleanup with a non-owning registration index or synchronized ID lists if invalidation originates on RT. Prove material lifetime during any reverse access. Never dereference an unpinned key from RT. |
+| [Engine shutdown](../../../../Engine/Source/Runtime/Engine/Private/Engine/EngineModule.cpp#L35) and Renderer close run at different boundaries. Tests construct several managers. | Engine owns storage. Renderer explicitly stops admission and drains it before RHI teardown. Verify headless startup, fixture cleanup and late GT detach. Reject dependence on static destruction order or a manager per fixture in production. |
 | UE can clear its ID array and checks a lifecycle ID for async work. Durin allows collection reentry, selective clear and surviving component results. | Prefer manager-local non-reused numeric IDs with direct lookup and bounded live storage. Use a dense UE-style index only with proof that clear and reuse cannot alias outstanding registrations or callbacks. Check original entry identity after collecting. No global CAS allocator or device epoch. |
-| [RHI release](../../Engine/Source/Runtime/RHI/Private/PipelineStateCache.cpp#L300) takes the cache lock and queues cleanup. Components may synchronously reenter the manager. | Audit lock order through the global cache accessor, shutdown and cleanup. Release under the manager lock only if no inverse lock or callback exists. Otherwise move only owed IDs out and drain before notifying. Keep callbacks outside locks in either case. |
+| [RHI release](../../../../Engine/Source/Runtime/RHI/Private/PipelineStateCache.cpp#L300) takes the cache lock and queues cleanup. Components may synchronously reenter the manager. | Audit lock order through the global cache accessor, shutdown and cleanup. Release under the manager lock only if no inverse lock or callback exists. Otherwise move only owed IDs out and drain before notifying. Keep callbacks outside locks in either case. |
 
 If a gate fails, record the concrete caller or lock sequence, effect and
 recommended contract change before proceeding with dependent work.
@@ -126,7 +126,7 @@ reference has a release path before RHI exit.
 Depends on Stage 0.
 
 - [x] Split persistent lookup data from the collecting parameters in
-  [PSOPrecacheMaterial.cpp](../../Engine/Source/Runtime/Engine/Private/PSOPrecacheMaterial.cpp).
+  [PSOPrecacheMaterial.cpp](../../../../Engine/Source/Runtime/Engine/Private/PSOPrecacheMaterial.cpp).
   Keep the material alive locally through collection and submission. Store
   only non-owning material identity in the entry. Remove the material field
   and last-drop pass from `FMaterialPSOChange`. Preserve reentrant collection
@@ -194,7 +194,7 @@ Depends on B.
   notifications reentrant and outside locks. Retire all affected material
   entries before live edit callbacks. Verify reset leaves peers subscribed,
   completion fires once and stale callbacks cannot publish obsolete proxies.
-- [x] Adapt [PSO tests](../../Engine/Tests/Native/EngineTests/Private/PSOPrecacheTests.cpp)
+- [x] Adapt [PSO tests](../../../../Engine/Tests/Native/EngineTests/Private/PSOPrecacheTests.cpp)
   to assert sharing, recollection counts, independent retirement and diagnostic
   visibility instead of global ID order, sweep mechanics or Work lifetime.
   Retain duplicate Cached accounting, same-ID attempt upgrade, pending and
@@ -207,7 +207,7 @@ retired material state and every acquisition balances under all tested paths.
 
 ## Validation
 
-Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows. Start with `RendererSceneContractTests` for admission and lifetime.
 Add the owning material or GC suite identified in Stage 0 for real GT teardown.
 Exercise `MeshPSOPrecacheVulkanTests`, `StaticMeshRenderPreparationVulkanTests`,

@@ -100,8 +100,8 @@ and [transient ownership](../Runtime/Rendering/RHI/RHIResourceTransitions.md#tra
 
 Preserve native safety, thread affinity and [creation failure semantics](RHICreationContractTightening.md)
 in all modes. Explicit UAV overlap scopes have no Durin producer.
-[Native Test RHI Consolidation](NativeTestRHIConsolidation.md) and
-[RHI Transition Architecture](RHITransitionArchitecture.md) retain their
+[Native Test RHI Consolidation](Archive/2026-12/NativeTestRHIConsolidation.md) and
+[RHI Transition Architecture](Archive/2026-12/RHITransitionArchitecture.md) retain their
 own macOS gates.
 
 ## Execution and evidence
@@ -311,7 +311,7 @@ stream checks to the remaining range.
   Verify delayed replay across rename, cancelled uploads, viewport recreation
   and device restart. No stale state survives resource or device reuse.
 
-Use the [transition queue contracts](RHITransitionArchitecture.md#stage-9-align-queue-lifetime-and-transition-fence-validation).
+Use the [transition queue contracts](Archive/2026-12/RHITransitionArchitecture.md#stage-9-align-queue-lifetime-and-transition-fence-validation).
 Transition fences cannot certify retirement or alias reuse.
 
 ### Stage 8: Remove legacy paths and qualify the final architecture

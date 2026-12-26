@@ -3,7 +3,7 @@
 Summary: Move visible SkyBox and Procedural Sky to material-backed backgrounds while preserving scene-owned Sky Light capture and existing levels.
 
 Last reviewed: 2026-12-26
-Status: Completed
+Status: Archived
 Completed: 2026-12-26
 
 ## Current Status
@@ -21,7 +21,7 @@ authored Is Sky material on ordinary mesh sections. Captured Sky now renders
 those sections from the Sky Light location so material instance edits affect
 lighting and the visible background together. Per-view cube overrides retain
 the camera-centered indexed skydome. Both sky materials remain built-in Cook
-roots. The [sky lighting contract](../Runtime/Rendering/Features/SkyLighting.md)
+roots. The [sky lighting contract](../../../Runtime/Rendering/Features/SkyLighting.md)
 describes current authoring and capture behavior.
 
 Win64 Vulkan readback verified that an authored sky triangle covered only its
@@ -86,7 +86,7 @@ and 16 capture samples on the Stage 0 GPU. The default water material previously
 divided by a zero wavelength on ordinary preview spheres. Guarding that
 denominator restored visible sphere pixels over an opaque background. All 16
 Vulkan thumbnail tests passed. Default water backdrop policy is tracked in
-[Asset Thumbnails](../Editor/Architecture/Assets/AssetThumbnails.md).
+[Asset Thumbnails](../../../Editor/Architecture/Assets/AssetThumbnails.md).
 
 The Win64 Debug stage-3 working tree based on `fadb58341` passed all 296
 tests across SkyBox, SkyBox Vulkan, WaterSurfaceRendering Vulkan, volumetric
@@ -221,7 +221,7 @@ LUTs, aerial perspective and UE-style general scene capture are outside this pla
   Expose the shared `EvaluateProceduralSky` calculation through a sky-specific
   material expression or intrinsic with defined behavior when the provider is
   absent. Use the same analytic radiance evaluator
-  in the visible draw and the [Sky Light capture](../Runtime/Rendering/Features/SkyLighting.md).
+  in the visible draw and the [Sky Light capture](../../../Runtime/Rendering/Features/SkyLighting.md).
 - [x] Keep `Captured Sky` scoped to the analytic provider and `Specified Cube`
   scoped to its explicit asset. Preserve the existing capture scheduling and
   publication lifetimes. Define whether any authored visual customization also
@@ -253,8 +253,8 @@ LUTs, aerial perspective and UE-style general scene capture are outside this pla
   interfaces change. Use the SkyBox feature and Vulkan integration targets,
   affected material and shader tests, water rendering, thumbnail and cooked
   coverage. Verify the changed sky and capture paths on supported Vulkan and
-  Metal configurations. Follow the [build](../Agents/BuildAndRun.md) and
-  [test](../Agents/Testing.md) workflows. Record tested revisions, configurations,
+  Metal configurations. Follow the [build](../../../Agents/BuildAndRun.md) and
+  [test](../../../Agents/Testing.md) workflows. Record tested revisions, configurations,
   image comparisons, GPU cost and any outstanding coverage in Current Status.
 
 ### Stage 4: Unify visible skies on a skydome mesh

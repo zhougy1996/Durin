@@ -4,7 +4,7 @@ Summary: Make material preparation and drawing independent of PSO precaching. De
 
 Last reviewed: 2026-12-26
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-26
 
 ## Current Status
@@ -82,7 +82,7 @@ and `RHI/Private/PipelineStateCache.cpp:709` (draw failures).
 
 | Obstacle | Required resolution |
 | --- | --- |
-| [Proxy acquisition](../../Engine/Source/Runtime/Engine/Private/Materials/MaterialProgramPreparation.cpp#L293) can install a missing resource without starting compilation. | Establish material-owned demand for each feature level and quality before deleting component retries. Respect manual compilation and cooked data. |
+| [Proxy acquisition](../../../../Engine/Source/Runtime/Engine/Private/Materials/MaterialProgramPreparation.cpp#L293) can install a missing resource without starting compilation. | Establish material-owned demand for each feature level and quality before deleting component retries. Respect manual compilation and cooked data. |
 | A draw may join an in-flight precompile or need a fresh attempt after failure. | Test both paths. Preserve required draw failure handling and release every cached acquisition exactly once. |
 | A child can change drawing resources while its parent ID remains valid. | Propagate binding changes independently of ID retirement. Include withheld components and protect unaffected siblings. |
 
@@ -124,10 +124,10 @@ and `RHI/Private/PipelineStateCache.cpp:709` (draw failures).
   for synthetic rejection. Keep thumbnail content checks in thumbnail code.
   Verify replacement, unregister, late completion and Renderer shutdown.
   Avoid persistent observers, global per-frame scans and device generations.
-- [x] Update [load preparation](../Runtime/Rendering/Pipeline/LoadPreparation.md),
+- [x] Update [load preparation](../../../Runtime/Rendering/Pipeline/LoadPreparation.md),
   material and test contracts. Record tested revision, presets, results and
-  gaps under Current Status using the [build](../Agents/BuildAndRun.md) and
-  [test](../Agents/Testing.md) workflows.
+  gaps under Current Status using the [build](../../../Agents/BuildAndRun.md) and
+  [test](../../../Agents/Testing.md) workflows.
 
 Cover RHI and Engine with `RHIPipelineCreationTests`, `RendererSceneContractTests`,
 `MaterialRuntimeTests` and `WorldTests`. Verify actual rendering with

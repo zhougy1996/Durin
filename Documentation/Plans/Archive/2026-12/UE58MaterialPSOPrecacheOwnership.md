@@ -4,7 +4,7 @@ Summary: Move PSO ownership into the material request manager and remove the pub
 
 Last reviewed: 2026-12-26
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-26
 
 ## Current Status
@@ -168,8 +168,8 @@ Depends on Stage 1. Land storage, release paths and affected callers together.
 - [x] Remove `FPSOPrecacheBatch`, `RequestPrecachePSOs` as an owning API,
   `HasRetainedPSOs`, batch atomic publication, duplicate reference flags and
   immediate duplicate releases. Remove obsolete test fixtures and comments.
-- [x] Update [material requests](../Runtime/Rendering/Pipeline/LoadPreparation.md#material-requests)
-  and [RHI ownership](../Runtime/Rendering/Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding)
+- [x] Update [material requests](../../../Runtime/Rendering/Pipeline/LoadPreparation.md#material-requests)
+  and [RHI ownership](../../../Runtime/Rendering/Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding)
   with the implementation. Keep the direct RHI release contract intact.
 
 Exit when all owners release deterministically and retained IDs cannot
@@ -189,7 +189,7 @@ Depends on Stage 2. Add regression tests alongside the relevant changes.
 - [x] Verify component reset leaves peers subscribed, completion fires once,
   late callbacks cannot publish obsolete proxies and validation still
   distinguishes pending, failed and successful coverage.
-- [x] Follow [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+- [x] Follow [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
   guidance. Start with `RendererSceneContractTests`, `MeshPSOPrecacheVulkanTests`,
   `StaticMeshRenderPreparationVulkanTests`, `RendererResourceReloadVulkanTests`
   and `WorldTests`. Check the affected Water and thumbnail consumers and

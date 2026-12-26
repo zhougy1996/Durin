@@ -245,7 +245,7 @@ Native event support and performance remain backend choices.
 `RHICompletion.h` keeps physical queue selection, exact completion
 observation and retirement. A completion point cannot declare a new GPU
 dependency. Callers must declare each edge at its producer and consumer.
-The [migration record](../../../Plans/RHITransitionArchitecture.md#current-status)
+The [migration record](../../../Plans/Archive/2026-12/RHITransitionArchitecture.md#current-status)
 covers direct recording, RDG joins, lifetime, cancellation, failure,
 backend qualification and remaining platform gates.
 

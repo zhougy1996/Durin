@@ -4,7 +4,7 @@ Summary: Remove persistent component registration and global PSO wakeups while p
 
 Last reviewed: 2026-12-26
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-26
 
 ## Current Status
@@ -110,9 +110,9 @@ and `Private/PSOPrecache.cpp:18` (read-only component policy).
 
 - [x] Remove `GetPendingPSOPrecacheComponentCount` and dormant wake assertions.
   Check proxy publication, collection counts and actual drawing. Update
-  [load preparation](../Runtime/Rendering/Pipeline/LoadPreparation.md) and
-  [test guidance](../Development/Build/NativeTestAuthoring.md).
-- [x] Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+  [load preparation](../../../Runtime/Rendering/Pipeline/LoadPreparation.md) and
+  [test guidance](../../../Development/Build/NativeTestAuthoring.md).
+- [x] Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
   workflows. Cover RendererSceneContractTests, MeshPSOPrecacheVulkanTests,
   RendererResourceReloadVulkanTests, StaticMeshRenderPreparationVulkanTests,
   WorldTests and ThumbnailVulkanTests plus affected consumers. Record tested

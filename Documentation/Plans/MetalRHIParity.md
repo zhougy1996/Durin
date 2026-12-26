@@ -108,10 +108,10 @@ Do not close another plan from a subset of its tests.
 - [RHI Creation Contract Tightening](RHICreationContractTightening.md) owns
   failure classification and outstanding native failure evidence. Resolve C1
   there before changing production failure paths.
-- [Native Test RHI Consolidation](NativeTestRHIConsolidation.md) and
+- [Native Test RHI Consolidation](Archive/2026-12/NativeTestRHIConsolidation.md) and
   [RHI Validation Architecture](RHIValidationArchitecture.md) own decorator
   coverage and ordered replay. Check their outstanding Metal gates before
-  removing fixtures. [RHI Transition Architecture](RHITransitionArchitecture.md)
+  removing fixtures. [RHI Transition Architecture](Archive/2026-12/RHITransitionArchitecture.md)
   owns handoffs and cancellation. Respect its ordering with validation work.
 - [Metal Cooked Libraries and Load Preparation](MetalCookedLibrariesAndLoadPreparation.md)
   owns metallib production, retention and preparation. Extend its existing

@@ -62,7 +62,7 @@ Exit when each supported type opens from both browser routes, presents the corre
 ### Stage 4: Adopt Static Mesh Editor
 
 - [ ] After Texture Editor, apply the same host contract to [Static Mesh Editor](../../Engine/Source/Editor/StaticMeshEditor/Private/FStaticMeshEditor.cpp). Keep [preview](../../Engine/Source/Editor/StaticMeshEditor/Private/Widgets/StaticMeshPreview.cpp) state per resource. Preserve camera controls, framing, wireframe, readiness, bounds, LOD, slot and payload inspection.
-- [ ] Trace existing material assignment and reveal routes against the [M3 picker inventory](MonaContentBrowser.md#picker-callers-and-migration-boundaries). Preserve read-only boundaries. Verify missing resources, rebuild, reload, narrow layout, tab changes and teardown with pending work.
+- [ ] Trace existing material assignment and reveal routes against the [M3 picker inventory](Archive/2026-12/MonaContentBrowser.md#picker-callers-and-migration-boundaries). Preserve read-only boundaries. Verify missing resources, rebuild, reload, narrow layout, tab changes and teardown with pending work.
 
 Exit when the [inspector workflow](../Editor/Guides/StaticMeshInspector.md) survives close and reopen and preview ownership is bounded. Check StaticMeshMaterialTests, AssetEditorFamilyTests and targeted viewport coverage.
 

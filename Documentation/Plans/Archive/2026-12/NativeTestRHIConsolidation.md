@@ -4,7 +4,7 @@ Summary: Introduce an independent runtime FValidationContext and retire only tes
 
 Last reviewed: 2026-12-26
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-26
 
 ## Current Status
@@ -26,7 +26,7 @@ fault and the limits of this mitigation.
 This is the single plan for validation
 parity and test device decisions. It supersedes
 the FTestDynamicRHIBase proposal and revises the device-removal sequence.
-[Native Test Maintainability](NativeTestMaintainability.md) retains its
+[Native Test Maintainability](../../NativeTestMaintainability.md) retains its
 completed work and remaining rendering test organization. Coordinate shared
 fixtures there without repeating the device work.
 
@@ -98,8 +98,8 @@ Metal, without a runtime parity claim.
 
 Do not count UE features without a matching Durin command as missing tests.
 Keep platform debug layers separate from portable RHI validation. See
-[resource transitions](../Runtime/Rendering/RHI/RHIResourceTransitions.md)
-and [diagnostics](../Runtime/Rendering/RHI/RHIDiagnosticsAndConformance.md).
+[resource transitions](../../../Runtime/Rendering/RHI/RHIResourceTransitions.md)
+and [diagnostics](../../../Runtime/Rendering/RHI/RHIDiagnosticsAndConformance.md).
 
 ### Runtime validation architecture
 
@@ -129,10 +129,10 @@ with the following adaptations.
 
 | Boundary in Durin | Proposed ownership and behavior |
 | --- | --- |
-| [FDynamicRHI](../../Engine/Source/Runtime/RHI/Public/DynamicRHI.h#L267) | Keep GDynamicRHI concrete. Make RHIGetDefaultContext, RHIGetCommandContext, RHIGetParallelCommandContext and RHIFinalizeContexts nonvirtual public entry points calling protected backend implementations. Preserve return types, nulls and noexcept. This moves UE's factory responsibility to four existing boundaries. Rename overrides across all projects, including doubles. |
+| [FDynamicRHI](../../../../Engine/Source/Runtime/RHI/Public/DynamicRHI.h#L267) | Keep GDynamicRHI concrete. Make RHIGetDefaultContext, RHIGetCommandContext, RHIGetParallelCommandContext and RHIFinalizeContexts nonvirtual public entry points calling protected backend implementations. Preserve return types, nulls and noexcept. This moves UE's factory responsibility to four existing boundaries. Rename overrides across all projects, including doubles. |
 | Default and physical queues | Give each native serial context one stable borrowed wrapper owned by that context under the validation build guard. Link on the execution owner before publication. RHIGetQueueContext calls the inner selector once for its side effects, then returns the selected outer identity, including self. Never key by logical pipeline alone. Drain work and unlink before native teardown. |
-| [Resolution and overrides](../../Engine/Source/Runtime/RHI/Private/RHICommandList.cpp#L284) | Audit ResolveContext, SelectQueue, FEncoderState, frame fallback and explicit graphics overrides. Store only outer pointers in active, submission and translated slots. Normalize an explicit borrowed override exactly once and preserve its lifetime. Direct backend-internal operations need an explicit native boundary and risk review. |
-| [Pipeline binding](../../Engine/Source/Runtime/RHI/Private/RHICommandList.cpp#L252) | BindContext writes ExecutingPipeline directly and GetPipeline is nonvirtual. Centralize activation so outer and inner agree before every use, including async on a shared queue and restoration. Forward replay storage ownership. |
+| [Resolution and overrides](../../../../Engine/Source/Runtime/RHI/Private/RHICommandList.cpp#L284) | Audit ResolveContext, SelectQueue, FEncoderState, frame fallback and explicit graphics overrides. Store only outer pointers in active, submission and translated slots. Normalize an explicit borrowed override exactly once and preserve its lifetime. Direct backend-internal operations need an explicit native boundary and risk review. |
+| [Pipeline binding](../../../../Engine/Source/Runtime/RHI/Private/RHICommandList.cpp#L252) | BindContext writes ExecutingPipeline directly and GetPipeline is nonvirtual. Centralize activation so outer and inner agree before every use, including async on a shared queue and restoration. Forward replay storage ownership. |
 | Independent recording | One owned wrapper holds one unique inner context per acquired encoder. Graphics and async both return IRHICommandContext in Durin. Share one wrapper class and enforce pipeline restrictions. Never attach a borrowed wrapper to an owned encoder. |
 | Parallel pass | Capture immutable pass compatibility data at RHIBeginParallelRenderPass and propagate it to child acquisition without exposing a wrapped state to native casts. Start each child with fresh bindings. Keep the parent alive until join. Do not issue a second native begin or end. |
 | Finalize and cancel | At RHICommandList.cpp:1651–1661 detach each owned inner exactly once before backend finalization. Preserve empty slots and bRenderPassChild. Leave the tracker with the inner until the existing finalizer drains it. Destruction without finalization drops pending uses without publication. No wrapper reference may outlive its context. |
@@ -198,7 +198,7 @@ review scope, not the number of required overrides. Inherited defaults
 can bypass forwarding. The six UE RHI validation files span 7,476 lines
 in this installation, which is not an estimate of Durin implementation size.
 
-- [DynamicRHI.h](../../Engine/Source/Runtime/RHI/Public/DynamicRHI.h#L230)
+- [DynamicRHI.h](../../../../Engine/Source/Runtime/RHI/Public/DynamicRHI.h#L230)
   exposes nonvirtual device state and typed casts through GDynamicRHI.
   RHIGlobals.cpp:184 accesses the pipeline cache during teardown.
   FVulkanDynamicRHI::Get expects concrete identity. A wrapper must preserve
@@ -243,8 +243,8 @@ an injected FStubDynamicRHI a runtime NullRHI.
 
 Enabling validation alone does not establish redundancy. Runtime
 checks need negative tests for their own wiring. Stage 4 moved portable coverage from
-[VulkanRHIIntegrationTests](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanResourceTransitionTests.cpp#L320)
-to [RHIResourceTransitionValidationTests](../../Engine/Tests/Native/RHITests/Private/RHIResourceTransitionValidationTests.cpp).
+[VulkanRHIIntegrationTests](../../../../Engine/Tests/Native/VulkanRHITests/Private/VulkanResourceTransitionTests.cpp#L320)
+to [RHIResourceTransitionValidationTests](../../../../Engine/Tests/Native/RHITests/Private/RHIResourceTransitionValidationTests.cpp).
 Keep the first three case names under FRHIResourceTransitionValidationTests.
 
 | FVulkanResourceTransitionTests case | Remove from Vulkan after verification | Evidence to retain |
@@ -304,21 +304,21 @@ Keep a validated override case to prevent a production bypass.
 
 | ID | Direct device | Decision and surviving coverage |
 | --- | --- | --- |
-| 01 | [FStubDynamicRHI](../../Engine/Tests/Native/StubDynamicRHI.h) | Keep as the existing capability fixture. Share queue data only when needed. It publishes device limits on construction. Keep it out of tests that require absent capabilities. |
-| 02 | [FTestDynamicRHI](../../Engine/Tests/Native/RHITests/Private/RHIInitializationTests.cpp#L95) | Retain the lifecycle probe. Keep backend selection and execution-mode parsing device-free. RHIInitWithBackendForTests must own the backend, observe thread affinity, publish only in Init and clear on shutdown. A real device cannot expose the same internal callbacks. |
-| 03 | [FRDGAllocationTestRHI](../../Engine/Tests/Native/EngineTests/Private/RDGAllocationTestRHI.h) | Remove it from family-layout policy if possible. Keep accounting for the pool and zero-allocation checks. Do not replace its 640 MiB pressure workloads with physical allocations. |
-| 04 | [FGPUSceneTestRHI](../../Engine/Tests/Native/EngineTests/Private/GPUSceneTests.cpp#L183) | Split value and recording tests away. Retain delayed device shader creation, controlled pending readers, payload snapshots and independent queue observations. Reuse 01 for capability setup only after verifying limits and teardown order. |
-| 05 | [FMaterialPSOTestRHI](../../Engine/Tests/Native/EngineTests/Private/PSOPrecacheTests.cpp#L29) | Remove from data validation and direct cache tests. Retain a narrow cache owner for manager tests that resolve the global cache. Keep explicit failures on bypass of the injected compiler. Do not merge those failures with a successful fake PSO factory. |
-| 06 | [FViewportTestRHI](../../Engine/Tests/Native/EngineTests/Private/Viewport/SceneViewportResourceTests.cpp#L58) | Move receipt-only checks to CPU. Keep deterministic refusal, resize callbacks, presentation failure, render-thread creation and no-idle checks. Preserve startup and teardown fences. A window test still requires a desktop where declared. |
+| 01 | [FStubDynamicRHI](../../../../Engine/Tests/Native/StubDynamicRHI.h) | Keep as the existing capability fixture. Share queue data only when needed. It publishes device limits on construction. Keep it out of tests that require absent capabilities. |
+| 02 | [FTestDynamicRHI](../../../../Engine/Tests/Native/RHITests/Private/RHIInitializationTests.cpp#L95) | Retain the lifecycle probe. Keep backend selection and execution-mode parsing device-free. RHIInitWithBackendForTests must own the backend, observe thread affinity, publish only in Init and clear on shutdown. A real device cannot expose the same internal callbacks. |
+| 03 | [FRDGAllocationTestRHI](../../../../Engine/Tests/Native/EngineTests/Private/RDGAllocationTestRHI.h) | Remove it from family-layout policy if possible. Keep accounting for the pool and zero-allocation checks. Do not replace its 640 MiB pressure workloads with physical allocations. |
+| 04 | [FGPUSceneTestRHI](../../../../Engine/Tests/Native/EngineTests/Private/GPUSceneTests.cpp#L183) | Split value and recording tests away. Retain delayed device shader creation, controlled pending readers, payload snapshots and independent queue observations. Reuse 01 for capability setup only after verifying limits and teardown order. |
+| 05 | [FMaterialPSOTestRHI](../../../../Engine/Tests/Native/EngineTests/Private/PSOPrecacheTests.cpp#L29) | Remove from data validation and direct cache tests. Retain a narrow cache owner for manager tests that resolve the global cache. Keep explicit failures on bypass of the injected compiler. Do not merge those failures with a successful fake PSO factory. |
+| 06 | [FViewportTestRHI](../../../../Engine/Tests/Native/EngineTests/Private/Viewport/SceneViewportResourceTests.cpp#L58) | Move receipt-only checks to CPU. Keep deterministic refusal, resize callbacks, presentation failure, render-thread creation and no-idle checks. Preserve startup and teardown fences. A window test still requires a desktop where declared. |
 
 ### Command lists and queue topology
 
-Source locations below refer to [RHICommandListTests.cpp](../../Engine/Tests/Native/RHITests/Private/RHICommandListTests.cpp)
+Source locations below refer to [RHICommandListTests.cpp](../../../../Engine/Tests/Native/RHITests/Private/RHICommandListTests.cpp)
 unless linked separately.
 
 | ID | Device | Decision |
 | --- | --- | --- |
-| 07 | [FIndirectTestRHI](../../Engine/Tests/Native/RHITests/Private/RHICommandListTestSupport.h#L68) | Keep the eight-attachment profile. Stage 5 removed the unused support constructor option after checking inherited calls. Its Shutdown clears capabilities and its compute creation returns empty. The production default terminates, so substituting 01 blindly changes failures. |
+| 07 | [FIndirectTestRHI](../../../../Engine/Tests/Native/RHITests/Private/RHICommandListTestSupport.h#L68) | Keep the eight-attachment profile. Stage 5 removed the unused support constructor option after checking inherited calls. Its Shutdown clears capabilities and its compute creation returns empty. The production default terminates, so substituting 01 blindly changes failures. |
 | 08 | FParallelTestContext, 496 | Retain for parallel acquisition, child finalization, parent fallback and retained storage. Use the existing context-only path for unsupported replay. |
 | 09 | FContext, 617 | Keep the primary versus child translation matrix and ordered batch submission local. A single physical queue cannot force all combinations. |
 | 10 | FParentOnlyRHI, 937 | Removed in Stage 6. ID 09 already rejects the same binding and now verifies both ordinary fallback and independent-child rejection. |
@@ -332,17 +332,17 @@ unless linked separately.
 
 | ID | Device | Decision |
 | --- | --- | --- |
-| 16 | [FPipelineCacheTestRHI](../../Engine/Tests/Native/RHITests/Private/RHIPipelineCacheTests.cpp#L23) | Keep for global precache entry points, native creation counts and blocked compilation. Key equality and canonicalization already have device-free tests. Avoid adding device setup to them. |
+| 16 | [FPipelineCacheTestRHI](../../../../Engine/Tests/Native/RHITests/Private/RHIPipelineCacheTests.cpp#L23) | Keep for global precache entry points, native creation counts and blocked compilation. Key equality and canonicalization already have device-free tests. Avoid adding device setup to them. |
 | 17 | FScopedPipelineCacheRHI, 70 | Keep the small lexical guard for now. Moving the guard into 16 would also install devices owned by initialization tests. Delete only if no scoped callers remain. |
 | 18 | FOwner, 382 | Keep worker command context acquisition, pipeline dependencies and blocked finalization in the same submission. |
 | 19 | FExitTestRHI, 510 | Retain the shutdown observer under real lifecycle injection. It checks submitted draws complete before device shutdown. |
-| 20 | [FSplitBarrierTestRHI](../../Engine/Tests/Native/RenderCoreTests/Private/RDGTests.cpp#L417) | Removed in Stage 5. Four direct uses and two subclasses now pass explicit queue descriptions to 01. Keep the RDG-specific topology builder local. |
+| 20 | [FSplitBarrierTestRHI](../../../../Engine/Tests/Native/RenderCoreTests/Private/RDGTests.cpp#L417) | Removed in Stage 5. Four direct uses and two subclasses now pass explicit queue descriptions to 01. Keep the RDG-specific topology builder local. |
 | 21 | FRecordingOrderRHI, 3652 | Rebase on 01 with the split topology from 20. Retain the two-recorder rendezvous before transition creation. |
 | 22 | FTestRHI, 6132 | Rebase on 01 with explicit submission topology. Keep captured buffer ranges and release/acquire identity. Hardware readback alone cannot show exact transfer declarations. |
 
 Context-only objects such as FRecordingCommandContext, FBarrierRecordingContext,
 FGPUSceneRecordingContext, FInitializationCommandContext and
-[FVisibilityReadbackContext](../../Engine/Tests/Native/EngineTests/Private/MeshReadbackTestSupport.h)
+[FVisibilityReadbackContext](../../../../Engine/Tests/Native/EngineTests/Private/MeshReadbackTestSupport.h)
 do not count as additional devices. Keep their distinct observable behavior.
 FTestRDGAllocator in RDGTests.cpp implements the graph allocator interface,
 so it is outside the device deletion list.
@@ -361,7 +361,7 @@ so it is outside the device deletion list.
 
 Keep SceneRenderAuthorsIntoCallerGraphBeforeAllocation on 03. It explicitly
 checks zero creations, which dropping the probe would make unobservable.
-[RendererRDGAllocator.cpp](../../Engine/Source/Runtime/Renderer/Private/Renderers/RendererRDGAllocator.cpp)
+[RendererRDGAllocator.cpp](../../../../Engine/Source/Runtime/Renderer/Private/Renderers/RendererRDGAllocator.cpp)
 calls GDynamicRHI for allocation and aliasing. Keep all eight allocator cases
 until a smaller independent boundary actually exists. Pressure, quarantine,
 unpublished retirement, live bytes and alias lifetimes are distinct checks.
@@ -388,7 +388,7 @@ Do not add production API solely to reach a deletion target.
 
 ### Separate direct cache work from global routing
 
-[FRHIPipelineStateCache](../../Engine/Source/Runtime/RHI/Public/PipelineStateCache.h#L64)
+[FRHIPipelineStateCache](../../../../Engine/Source/Runtime/RHI/Public/PipelineStateCache.h#L64)
 accepts capabilities and an injected compiler directly. Pilot this for
 FullPSOValidationDistinguishesMissLateHitAndFailureWithProvenance and
 ValidationCompactsRepeatedSuccessfulCanceledAndConcurrentAttempts when
@@ -396,8 +396,8 @@ PSO_PRECACHING_VALIDATE is enabled. Keep the gate and real cache state
 transitions. Prove the tests run without changing GDynamicRHI. A disabled
 validation build does not verify them.
 
-[PSOPrecacheMaterial.cpp](../../Engine/Source/Runtime/Engine/Private/PSOPrecacheMaterial.cpp#L242)
-uses the global precache functions. [PipelineStateCache.cpp](../../Engine/Source/Runtime/RHI/Private/PipelineStateCache.cpp#L202)
+[PSOPrecacheMaterial.cpp](../../../../Engine/Source/Runtime/Engine/Private/PSOPrecacheMaterial.cpp#L242)
+uses the global precache functions. [PipelineStateCache.cpp](../../../../Engine/Source/Runtime/RHI/Private/PipelineStateCache.cpp#L202)
 looks up the device cache. Manager integration still needs 05. Keep nested
 device restoration, cancellation, priority and shared request outcomes.
 Do not redirect manager tests around these production entry points.
@@ -425,10 +425,10 @@ uses hardware. Never substitute NullRHI after a device failure.
 
 ## Implementation Stages
 
-Follow [test selection](../Agents/Testing.md) and [build guidance](../Agents/BuildAndRun.md).
-Use [quality rules](../Development/Standards/CodeQuality.md#test-observable-behavior)
+Follow [test selection](../../../Agents/Testing.md) and [build guidance](../../../Agents/BuildAndRun.md).
+Use [quality rules](../../../Development/Standards/CodeQuality.md#test-observable-behavior)
 to decide which layer owns a check. Coordinate overlapping fixture edits
-with [Native Test Maintainability](NativeTestMaintainability.md).
+with [Native Test Maintainability](../../NativeTestMaintainability.md).
 
 ### Stage 0: Establish runtime baselines and audit bypasses
 
@@ -482,7 +482,7 @@ mapped writes and test access require adaptation outside the four factories.
   disabled-path allocations or lost optional operations before moving rules.
 
 Win64-Debug-DurinEditor at `ae16746a2` plus this stage's code. The
-[context implementation](../../Engine/Source/Runtime/RHI/Private/RHIValidationContext.cpp)
+[context implementation](../../../../Engine/Source/Runtime/RHI/Private/RHIValidationContext.cpp)
 forwards all 58 methods. A declaration and call comparison checked every
 method name and argument order. SerialListsUseDeviceContextsAcrossPipelineChanges
 now verifies outer identity, stable queue selection and matching pipeline
@@ -522,7 +522,7 @@ and VulkanQueueQualificationTests compiled only. Metal requires macOS.
 Win64-Debug-DurinEditor at `371f2dc20` plus this stage's code. The four
 copy methods share the inner validation tracker. Five native Vulkan upload
 and readback sites now re-enter the wrapper. Queue claims remain in Vulkan.
-See the [copy contract](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md#portable-copy-contract).
+See the [copy contract](../../../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md#portable-copy-contract).
 
 The Stage 1 selection plus GPUSceneVulkanTests and MaterialSceneTexturesVulkanTests
 passed 1,067 cases across 15 targets in each mode with no reported skips.

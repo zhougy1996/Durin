@@ -99,7 +99,7 @@ asset readiness or view clients alongside the corresponding stage.
 
 [Metal load preparation](MetalCookedLibrariesAndLoadPreparation.md),
 [scene activation](RuntimeStartupAndSceneActivation.md),
-[sky rendering](UESkyRenderingAlignment.md) and
+[sky rendering](Archive/2026-12/UESkyRenderingAlignment.md) and
 [local lights](ViewLocalLightResources.md) remain consumer contracts. Preserve
 their readiness and rendering outcomes. They do not require a geometry replica.
 Do not mark unresolved work complete or archive it as passed. Record the

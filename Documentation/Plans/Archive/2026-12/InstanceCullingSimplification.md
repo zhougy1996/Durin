@@ -4,7 +4,7 @@ Summary: Align mesh pass ownership, submission data and deferred culling with UE
 
 Last reviewed: 2026-12-26
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-26
 
 ## Current Status
@@ -22,7 +22,7 @@ changes to this refactor.
 
 Use the installed UE 5.8.0 CL 53629095 as the source reference. Keep
 the [existing behavior](InstanceCullingArchitectureRefactor.md#final-verification)
-and [GPUScene contract](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts).
+and [GPUScene contract](../../../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts).
 Keep public Engine APIs, shader ABI, picking identities and GPUScene row
 ownership stable. Explain every material deviation in the stage that owns it.
 Do not add unused stereo, HZB, Nanite or mobile paths.
@@ -146,7 +146,7 @@ and CPU comments now agree on the visibility-tested count.
 - [x] Compare all 62 rows and inspect allocation changes and CPU/GPU samples.
   Exercise the previous 17 Editor targets, wrapped replay and cooked Sandbox
   Game path. Check document status and record any remaining limitations.
-  Use the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+  Use the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
   workflows. Retain raw evidence under `Build/`.
 
 Win64 Release results in `Build/InstanceCullingSimplification/` used
