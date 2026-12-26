@@ -2,12 +2,24 @@
 
 Summary: Unify cross-pipeline execution dependencies and resource handoffs in FRHITransition while preserving native GPU completion and retirement.
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-26
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-26
 
 ## Current Status
+
+The final Stage 3 platform gate passed on 2026-12-26 at `29b588c4b` with
+the accompanying test changes. MacOS-arm64-Debug-DurinEditor built MetalRHI
+as a dependency of MetalRHIHeadlessTests. All 47 cases passed outside the
+sandbox on Apple M4, macOS 27.0.1 with `DURIN_RHI_VALIDATION=on` and `off`
+(`Build/MetalHeadless-on.xml` and `Build/MetalHeadless-off.xml`).
+DeviceAndSingleQueueInitializeInBothExecutionModes verified queue-zero
+fallback across two submissions in inline and threaded mode. CPU-only replay
+left both signals pending. After GPU submission, waiting on the second
+completed the first and both remained complete on repeated zero-time waits.
+Both were eligible for retirement. This closes the Mac gaps in the earlier
+Windows records below.
 
 Stage 0 completed by source and contract inspection at `a612d4bbf` on
 2026-12-23. Execute this plan after Stage 6 and before
@@ -363,7 +375,7 @@ explicit handoffs, shared joins and compact texture state. The six RDG,
 edge omission, retained releases, disabled, auto, same-family and
 dedicated queues, inline and threaded replay, legacy and synchronization2
 readback and final retirement. The Metal fixture now uses its existing
-batch check. Compile and run it on macOS with the open Stage 3 gate.
+batch check. The macOS result is recorded above.
 
 Remaining constraints before expanding participation:
 
@@ -663,9 +675,8 @@ the same producer boundary unless one wait provably covers the later uses.
   Cover both directions, single-to-All and All-to-single, late End, two
   consumers, shared queue fallback, events off and native failure.
   Investigate the readback observation gate in the proof matrix.
-- [ ] **Platform gate** Build MetalRHI and run MetalRHIHeadlessTests on
+- [x] **Platform gate** Build MetalRHI and run MetalRHIHeadlessTests on
   macOS to verify the queue-zero fallback across submission scopes.
-  This host cannot compile or execute Metal.
 
 ### Stage 4: Unify native resource handoffs
 

@@ -206,11 +206,10 @@ static auto QualifyImGuiShaderBuild(const Durin::FShaderTargetIdentity& MetalTar
 				Commands.EndGPUSubmission();
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
 					Durin::ERHISubmitFlags::SubmitToGPU);
-				ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(
-					Signal, 1'000'000'000), Durin::ERHIGPUWaitResult::Complete);
 				Durin::FByteBuffer Pixels;
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
 					Commands, Color.GetReference(), 0, 0, Pixels));
+				EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Complete);
 				ASSERT_EQ(Pixels.size(), 4u * 4u * 4u);
 				for (size_t Y = 0; Y < 4; ++Y)
 				for (size_t X = 0; X < 4; ++X)
@@ -433,11 +432,10 @@ TEST(FMetalRHIHeadlessTests, AuthoredHitProxyIdsMatchVulkanThroughProductionRHI)
 				Commands.EndGPUSubmission();
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
 					Durin::ERHISubmitFlags::SubmitToGPU);
-				ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(
-					Signal, 1'000'000'000), Durin::ERHIGPUWaitResult::Complete);
 				Durin::FByteBuffer Pixels;
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
 					Commands, Color.GetReference(), 0, 0, Pixels));
+				EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Complete);
 				ASSERT_EQ(Pixels.size(), 4u * 4u * 2u * sizeof(uint32_t));
 				for (size_t Y = 0; Y < 4; ++Y)
 				for (size_t X = 0; X < 4; ++X)
@@ -496,7 +494,7 @@ TEST(FMetalRHIHeadlessTests, DeviceAndSingleQueueInitializeInBothExecutionModes)
 			Commands.EndTransition(Edge);
 			Commands.EndGPUSubmission();
 			EXPECT_EQ(First.GetState(), Durin::ERHIGPUSubmissionState::Pending);
-			Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread);
+			Commands.GetExecutor().Submit(Durin::ERHISubmitFlags::FlushRHIThread);
 			EXPECT_EQ(First.GetState(), Durin::ERHIGPUSubmissionState::Pending);
 			EXPECT_EQ(Second.GetState(), Durin::ERHIGPUSubmissionState::Pending);
 			EXPECT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Second, 0),
@@ -516,7 +514,7 @@ TEST(FMetalRHIHeadlessTests, DeviceAndSingleQueueInitializeInBothExecutionModes)
 	}
 }
 
-TEST(FMetalRHIHeadlessTests, ShutdownCancelsReplayedButUnsubmittedWork)
+TEST(FMetalRHIHeadlessTests, ShutdownDrainsReplayedWork)
 {
 	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "inline");
@@ -527,11 +525,11 @@ TEST(FMetalRHIHeadlessTests, ShutdownCancelsReplayedButUnsubmittedWork)
 		Signal = Commands.BeginGPUSubmission(
 			{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 		Commands.EndGPUSubmission();
-		Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread);
+		Commands.GetExecutor().Submit(Durin::ERHISubmitFlags::FlushRHIThread);
 		EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Pending);
 	});
 	DeviceScope.reset();
-	EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Canceled);
+	EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Complete);
 	EXPECT_TRUE(Signal.IsRetirementEligible());
 }
 
@@ -649,6 +647,7 @@ TEST(FMetalRHIHeadlessTests, ShaderCreationValidatesTargetEntryAndNativeBindingM
 		Invalid.SetEntryPoint("broken");
 		Invalid.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 			Invalid.Frequency, Invalid.Bindings, Invalid.PushSlot);
+		GTEST_FLAG_SET(death_test_style, "threadsafe");
 		EXPECT_DEATH((void)(Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Invalid))), "RHI terminal failure");
 		// Valid source formatting is decided by the MSL compiler, not a textual prefix.
 		for (const auto& Variant : {std::string("/*") + std::string(512, 'x') + "*/\n" + Source,
@@ -1573,7 +1572,7 @@ TEST(FMetalRHIHeadlessTests, D32DepthRejectsFarDraw)
 	});
 }
 
-TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndCancelsAtShutdown)
+TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndDrainsAtShutdown)
 {
 	using namespace Durin;
 	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
@@ -1601,7 +1600,7 @@ TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndCancelsAtShu
 				Commands.EndGPUTimingQuery(Query);
 				const auto Signal = Commands.BeginGPUSubmission({.Queue=Queue});
 				Commands.EndGPUSubmission();
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				Commands.GetExecutor().Submit(ERHISubmitFlags::FlushRHIThread);
 				EXPECT_EQ(GDynamicRHI->RHIGetGPUTimingResult(Query).State, ERHIGPUTimingResultState::Pending);
 				EXPECT_FALSE(Query->TryReserveRecording());
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
@@ -1623,10 +1622,10 @@ TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndCancelsAtShu
 			EXPECT_TRUE(GDynamicRHI->RHICreateGPUTimingQuery());
 			Commands.BeginGPUTimingQuery(Query);
 			Commands.EndGPUTimingQuery(Query);
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			Commands.GetExecutor().Submit(ERHISubmitFlags::FlushRHIThread);
 		});
 		DeviceScope.reset();
-		EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Invalid);
+		EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Ready);
 	}
 }
 

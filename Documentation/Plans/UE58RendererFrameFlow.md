@@ -62,7 +62,12 @@ intermediate merged CPU item arrays.
 large upload allocations in the warm replay.
 [RDG upload fill](#stage-7-rdg-upload-fill) generates UnCulled items
 from compact IDs directly in the backend mapping.
-Metal and exclusive-host performance acceptance remain open.
+On 2026-12-26 the five-target Metal draw passed in inline and threaded
+mode on Apple M4, MacOS-arm64-Debug-DurinEditor, at `29b588c4b` with the
+headless test updates. RecordedTriangleDrawFillsColorTargetInBothExecutionModes
+verified all 8 × 8 pixels of the fifth attachment and the other four outputs
+with validation on and off (`Build/MetalHeadless-{on,off}.xml`).
+Scene recording and exclusive-host performance acceptance remain open.
 
 ## Goal
 
@@ -645,8 +650,10 @@ After Stage 6, apply the [build](../Agents/BuildAndRun.md) and
   and ordinary native suite. Verify cooked Game water and activation
   separately, threaded and inline Vulkan output, translucent continuation,
   capture scopes, indirect fallback, queue pressure and frame-depth fences.
-- [ ] Verify Metal MRT creation, encoding, fifth-target readback in both
-  modes and affected native recording paths on macOS.
+- [x] Verify Metal MRT creation, encoding and fifth-target readback in both modes.
+- [ ] Verify affected native scene recording paths on macOS. MetalSceneQualificationTests
+  failed on the inline pre-display HDR readback (0 of 49,152 bytes at 96 × 64,
+  `Build/MetalSceneBinding.xml`).
 - [x] Record tested revisions, selections, evidence locations and gaps here.
   Update [static rendering](../Runtime/Rendering/Scene/StaticMeshRendering.md),
   [resource lifecycle](../Runtime/Rendering/Pipeline/RenderResourceLifecycle.md)
@@ -4158,8 +4165,7 @@ describes its recorded revision.
   `20261225-001547-843865-9540-DurinGame.log` and
   `20261225-001558-224002-54568-DurinGame.log`. These logs establish
   activation without a separate timestamp for first presentation.
-- **Open.** Windows cannot run native Metal MRT creation, encoding and
-  fifth-target readback in both modes. Repeat the [matched instance
+- **Open.** Repeat the [matched instance
   matrix](#stage-7-matched-instance-matrix) with separated depth layers
   for byte comparisons. Rerun representative workloads with scheduler tracing
   and application frame pacing on an exclusive host before performance

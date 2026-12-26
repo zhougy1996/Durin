@@ -2,17 +2,25 @@
 
 Summary: Introduce an independent runtime FValidationContext and retire only test coverage proven redundant.
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-26
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-26
 
 ## Current Status
 
 Runtime design at `d9ce99aab` following the audit at `9851c960e`.
-Stage 6 is complete on Win64-Debug-DurinEditor. The plan stays active
-for the Stage 2 Metal headless gate on macOS. No Metal coverage was
-retired. The Win64 Vulkan integration target now keeps the driver active
+Stage 6 passed on Win64-Debug-DurinEditor. The final Stage 2 gate passed
+on Apple M4, macOS 27.0.1, MacOS-arm64-Debug-DurinEditor at `29b588c4b`
+with the accompanying fixture changes. MetalRHIHeadlessTests passed 47/47
+with each of `DURIN_RHI_VALIDATION=on` and `off` outside the sandbox.
+CopyRejectsInvalidSourceAndDestination rejects out-of-bounds second regions
+on both sides in both modes. With validation on, ordered replay also rejected
+the wrong source and destination access independently. Valid buffer, texture,
+cube and volume copies retained their byte comparisons. Reports are
+`Build/MetalHeadless-on.xml` and `Build/MetalHeadless-off.xml`.
+
+No Metal coverage was retired. The Win64 Vulkan integration target now keeps the driver active
 across RHI restarts. See the Stage 5 follow-up for the reproduced driver
 fault and the limits of this mitigation.
 This is the single plan for validation
@@ -507,7 +515,7 @@ and VulkanQueueQualificationTests compiled only. Metal requires macOS.
   Run RHITransferValidationTests and affected real targets. Keep Metal
   pending until tested on macOS. Never count an unsupported path as passed.
 
-- [ ] On macOS, run MetalRHIHeadlessTests with validation enabled and
+- [x] On macOS, run MetalRHIHeadlessTests with validation enabled and
   disabled. Check source and destination faults as well as valid readbacks
   on Metal. Keep this gate open until both modes have hardware evidence.
 

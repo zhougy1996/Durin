@@ -78,6 +78,42 @@ namespace
 	}
 }
 
+TEST(FMetalRHIBufferTests, CopyRejectsInvalidSourceAndDestination)
+{
+	using namespace Durin;
+	GTEST_FLAG_SET(death_test_style, "threadsafe");
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "inline");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		auto& Commands = FRHICommandListImmediate::Get();
+		auto Source = GDynamicRHI->RHICreateBuffer(Commands,
+			FRHIBufferCreateDesc::Create("CopySource", 32, 4, EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy));
+		auto Destination = GDynamicRHI->RHICreateBuffer(Commands,
+			FRHIBufferCreateDesc::Create("CopyDestination", 32, 4, EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy));
+		const auto Copy = [&](uint32 SourceOffset, uint32 DestinationOffset) {
+			const std::array Regions{FRHIBufferCopyRegion{0, 0, 16}, FRHIBufferCopyRegion{SourceOffset, DestinationOffset, 16}};
+			Commands.CopyBuffer(Source, Destination, Regions);
+		};
+		EXPECT_DEATH(Copy(32, 16), "Invalid RHI buffer copy batch: .*index=1");
+		EXPECT_DEATH(Copy(16, 32), "Invalid RHI buffer copy batch: .*index=1");
+#if ENABLE_RHI_VALIDATION
+		if (!RHIValidation::IsEnabled()) return;
+		const auto Replay = [&](bool bWrongSource) {
+			Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+			const auto Access = bWrongSource ? ERHIAccess::TransferWrite : ERHIAccess::TransferRead;
+			Commands.Transition({Source, ERHIAccess::Discard, Access});
+			Commands.Transition({Destination, ERHIAccess::Discard, Access});
+			Copy(16, 16);
+			Commands.EndGPUSubmission();
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		};
+		EXPECT_DEATH(Replay(true), "Copy source region 0");
+		EXPECT_DEATH(Replay(false), "Copy destination region 0");
+#endif
+	});
+}
+
 TEST(FMetalRHIBufferTests, UploadThenCopyRetainsBuffersUntilGPUCompletion)
 {
 	@autoreleasepool
@@ -121,7 +157,7 @@ TEST(FMetalRHIBufferTests, UploadThenCopyRetainsBuffersUntilGPUCompletion)
 				Commands.CopyBuffer(Source.GetReference(), Destination.GetReference(), {&Copy, 1});
 				Commands.EndGPUSubmission();
 				Source = nullptr;
-				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread);
+				Commands.GetExecutor().Submit(Durin::ERHISubmitFlags::FlushRHIThread);
 				EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Pending);
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
 					Durin::ERHISubmitFlags::SubmitToGPU);
@@ -181,7 +217,7 @@ TEST(FMetalRHIBufferTests, CppOwnersSurvivePoolDrainAndReleaseAtShutdown)
 					Commands.CopyBuffer(Source.GetReference(), Destination.GetReference(), {&Copy, 1});
 					Commands.EndGPUSubmission();
 					Source = nullptr;
-					Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread);
+					Commands.GetExecutor().Submit(Durin::ERHISubmitFlags::FlushRHIThread);
 				}
 				// Pending replay has outlived its pool and caller's source reference.
 				EXPECT_NE(SourceNative, nil);
@@ -297,7 +333,7 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 	}
 }
 
-TEST(FMetalRHIBufferTests, InvalidDescriptorsReturnRecoverableErrors)
+TEST(FMetalRHIBufferTests, ZeroSizeBufferTerminatesCreation)
 {
 	@autoreleasepool
 	{
@@ -307,8 +343,7 @@ TEST(FMetalRHIBufferTests, InvalidDescriptorsReturnRecoverableErrors)
 			auto& Commands = Durin::FRHICommandListImmediate::Get();
 			const auto Empty = Durin::FRHIBufferCreateDesc::Create("Empty", 0, 1,
 				Durin::EBufferUsageFlags::SourceCopy);
-			const auto Result = Durin::GDynamicRHI->RHICreateBuffer(Commands, Empty);
-			ASSERT_FALSE(Result);
+			EXPECT_DEATH((void)Durin::GDynamicRHI->RHICreateBuffer(Commands, Empty), "RHI terminal failure");
 		});
 	}
 }
@@ -361,8 +396,8 @@ TEST(FMetalRHIBufferTests, BufferViewsValidateRangesAndRetainParent)
 			EXPECT_EQ(View->GetDesc(), ViewDesc);
 			const Durin::FRHIBufferViewDesc InvalidDesc{
 				.Offset = 60, .Size = 16, .Type = Durin::ERHIBufferViewType::Uniform};
-			EXPECT_EXIT((void)(Durin::GDynamicRHI->RHICreateUniformBufferView(Buffer.GetReference(), InvalidDesc)
-				.GetReference()), testing::ExitedWithCode(EXIT_FAILURE), "RHI terminal failure");
+			EXPECT_DEATH((void)(Durin::GDynamicRHI->RHICreateUniformBufferView(Buffer.GetReference(), InvalidDesc)
+				.GetReference()), "RHI terminal failure");
 			Buffer = nullptr;
 			ASSERT_NE(View->GetBuffer(), nullptr);
 			EXPECT_NE(static_cast<Durin::FMetalBuffer*>(View->GetBuffer())->GetHandle(), nullptr);
@@ -1019,8 +1054,7 @@ TEST(FMetalRHITextureTests, RecordedBufferTextureRoundTripCompletesOnGPU)
 				auto UnsupportedDesc = TextureDesc;
 				UnsupportedDesc.AddFlags(Durin::ETextureCreateFlags::ResolveTargetable);
 				EXPECT_FALSE(Durin::GDynamicRHI->RHIIsTextureSupported(UnsupportedDesc));
-				const auto Unsupported = Durin::GDynamicRHI->RHICreateTexture(Commands, UnsupportedDesc);
-				ASSERT_FALSE(Unsupported);
+				EXPECT_DEATH((void)Durin::GDynamicRHI->RHICreateTexture(Commands, UnsupportedDesc), "RHI terminal failure");
 				auto FirstTextureResult = Durin::GDynamicRHI->RHICreateTexture(Commands, TextureDesc);
 				auto SecondTextureResult = Durin::GDynamicRHI->RHICreateTexture(Commands, TextureDesc);
 				ASSERT_TRUE(FirstTextureResult);
@@ -1748,15 +1782,15 @@ TEST(FMetalRHITextureTests, BC5AndBC7UploadPitchedBlockRowsAndMipTails)
 						auto Unsupported = Desc;
 						Unsupported.SetFlags(Desc.Flags | Flag);
 						EXPECT_FALSE(Durin::GDynamicRHI->RHIIsTextureSupported(Unsupported));
-						EXPECT_EXIT((void)(Durin::GDynamicRHI->RHICreateTexture(Commands,
-							Unsupported)), testing::ExitedWithCode(EXIT_FAILURE), "RHI terminal failure");
+						EXPECT_DEATH((void)(Durin::GDynamicRHI->RHICreateTexture(Commands,
+							Unsupported)), "RHI terminal failure");
 					}
-					auto Created = Durin::GDynamicRHI->RHICreateTexture(Commands, Desc);
 					if (!bSupportsBC)
 					{
-						EXPECT_FALSE(Created);
+						EXPECT_DEATH((void)Durin::GDynamicRHI->RHICreateTexture(Commands, Desc), "RHI terminal failure");
 						continue;
 					}
+					auto Created = Durin::GDynamicRHI->RHICreateTexture(Commands, Desc);
 					ASSERT_TRUE(Created);
 					auto Texture = std::move(Created);
 					EXPECT_EQ(static_cast<Durin::FMetalTexture*>(Texture.GetReference())
@@ -1788,6 +1822,9 @@ TEST(FMetalRHITextureTests, BC5AndBC7UploadPitchedBlockRowsAndMipTails)
 								for (uint32_t Row = 0; Row < Layout.BlocksHigh; ++Row)
 									std::memcpy(Bytes.data() + Row * Layout.RowPitch,
 										Source.data() + (Row + 1) * SourcePitch + 16, Layout.RowPitch);
+								if (bExplicitSubmission)
+									Commands.TransitionInternal({Texture.GetReference(), {Durin::ERHITextureAspect::Color, Mip, 1, Layer, 1},
+										Durin::ERHIAccess::GraphicsShaderRead, Durin::ERHIAccess::TransferWrite});
 								Commands.UpdateTexture2D(Texture.GetReference(),
 									Mip, Layer, {0, 0, 4, 4, Extent, Extent}, SourcePitch, std::span(Source));
 								Commands.TransitionInternal({Texture.GetReference(), {Durin::ERHITextureAspect::Color, Mip, 1, Layer, 1},
@@ -1994,7 +2031,7 @@ TEST(FMetalRHITextureTests, PitchedUploadWorksInsideAndOutsideSubmission)
 	}
 }
 
-TEST(FMetalRHITextureTests, ShutdownCancelsUnsubmittedReadback)
+TEST(FMetalRHITextureTests, ShutdownDrainsReplayedReadback)
 {
 	@autoreleasepool
 	{
@@ -2005,7 +2042,7 @@ TEST(FMetalRHITextureTests, ShutdownCancelsUnsubmittedReadback)
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = Durin::FRHICommandListImmediate::Get();
 			auto Desc = Durin::FRHITextureCreateDesc::Create2D(
-				"Canceled readback", 4, 4, Durin::EPixelFormat::RGBA8_UNORM);
+				"Shutdown readback", 4, 4, Durin::EPixelFormat::RGBA8_UNORM);
 			Desc.SetFlags(Durin::ETextureCreateFlags::DestinationCopy
 				| Durin::ETextureCreateFlags::CPUReadback);
 			auto TextureResult = Durin::GDynamicRHI->RHICreateTexture(Commands, Desc);
@@ -2016,12 +2053,12 @@ TEST(FMetalRHITextureTests, ShutdownCancelsUnsubmittedReadback)
 			Request = Commands.EnqueueTextureReadback(Texture.GetReference());
 			Commands.EndGPUSubmission();
 			Texture = nullptr;
-			Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread);
+			Commands.GetExecutor().Submit(Durin::ERHISubmitFlags::FlushRHIThread);
 			EXPECT_EQ(Request->GetState(), Durin::ERHITextureReadbackState::Pending);
 		});
 		DeviceScope.reset();
-		EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Canceled);
-		EXPECT_EQ(Request->GetState(), Durin::ERHITextureReadbackState::Canceled);
+		EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Complete);
+		EXPECT_EQ(Request->GetState(), Durin::ERHITextureReadbackState::Ready);
 	}
 }
 

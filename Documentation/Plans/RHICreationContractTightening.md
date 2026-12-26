@@ -2,7 +2,7 @@
 
 Summary: Align RHI creation with UE: keep allocation/device failures terminal, allow pipeline compilation failure, and preserve asynchronous scheduling and asset errors.
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-26
 
 Status: Active
 Completed:
@@ -22,8 +22,13 @@ the previous implementation and are superseded by this revision where noted.
 
 Stages 0-3 are implemented. Windows RHI/backend creation, Renderer preparation,
 asset/editor consumers and integration scenarios have passing validation.
-Metal source is migrated; Stage 4 remains open for macOS compilation/runtime
-and terminal-failure evidence. This Windows host cannot close those gates.
+On 2026-12-26, MacOS-arm64-Debug-DurinEditor on Apple M4 at `29b588c4b`
+with the headless fixture updates passed MetalRHIHeadlessTests (47/47 with
+validation on and off) and RHIPipelineCreationTests (20/20). Invalid Metal
+buffers, views, textures and shaders produced terminal diagnostics. The shared
+OOM subprocess exited with code 1. Stage 4 still lacks a Metal-specific native
+allocation failure probe. See `Build/MetalHeadless-{on,off}.xml` and
+`Build/MacCreation.xml`.
 Stage 5 is implemented and validated on Windows. Previous Stage 4 receipts apply
 only to their recorded earlier inputs; revised host evidence is recorded below.
 Do not treat existing nullable factories or their tests as evidence that a
@@ -253,9 +258,8 @@ Dependencies: Stages 1-3.
   Record diagnostic, exit status and bounded completion evidence.
 - [x] Run a final `all` build on the supported Windows host configuration because shared
   RHI headers/contracts and removed state/error types affect cross-project consumers.
-- [ ] Qualify Metal compilation, normal execution and terminal native failure/OOM
-  on macOS. This host has no macOS toolchain or Metal device; source migration
-  and Windows builds do not substitute for that evidence.
+- [x] Qualify Metal compilation, normal execution and terminal creation errors on macOS.
+- [ ] Verify the Metal native allocation failure path under deterministic fault injection.
 - [x] Smoke-test Windows editor startup, scene activation, normal rendering, thumbnails,
   shader/material editing and package reload; use the Stage 0 selected scenarios.
 - [x] Update authoritative RHI creation/execution, Renderer recovery/preparation,
