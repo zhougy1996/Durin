@@ -4,7 +4,7 @@ Summary: Define reflected BulkData values, canonical DAST placement, package-res
 
 Modules: Engine, CoreDObject, AssetRegistry
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-27
 
 BulkData is a reflected field contract. The field owns bounded logical storage
 facts and optional memory; the package owns physical placement and integrity;
@@ -136,36 +136,29 @@ The error owns the rejected offset, size, flags, alignment, limit and extent;
 it does not retain the resource. The range owns no hash, GUID, DDC key, schema,
 target, asset path, or physical path.
 
-Only the loose backend stores the mounted `.dasset` path and derives the stable
-`.dbulk` sibling. At package admission it validates the complete external
-segment against the summary extent and XXH3-128 digest, every external
-field digest, and zero alignment padding in one sequential pass using 64 KiB
-scratch and the 1 GiB package limit. It then exposes immutable ranges from the
-validated value descriptors. Backup recovery uses a bounded-memory atomic
-file copy. Metadata-only Registry inspection reads no segment bytes and does
-not create a live resource.
+The loose backend derives the `.dbulk` sibling from the physical package path.
+Both first load and partial restoration validate the entire external segment
+with 64 KiB of scratch space. A single sequential pass checks its extent and
+XXH3-128 digest, each external field digest and zero alignment padding. The
+1 GiB package limit applies. Backup recovery uses a bounded-memory atomic
+file copy. Metadata-only Registry inspection reads no
+segment bytes and creates no live resource.
 
-`CreateOwnedPackageResource` copies a supplied segment and validates the private
-copy against the package summary, field digests, ranges, and padding before
-returning a handle. The caller must keep the supplied view stable during the
-call. Subsequent lazy reads share bounded views of that owned allocation and
-never open a file or consult the global resource manager. Creation failure
-returns an error with no handle. Metadata and segment validators return expected
-void; owned creation returns an expected `FPackageResourceHandle`, retaining typed
-reasons, owned summary/entry snapshots, bounds, padding offsets and actual
-digests. Pending preparation and registration results retain `BulkCause` and
-format explicitly with `FormatPackageBulkDataError`. The owner must retire the resource before task-service
-shutdown; completed buffers retain their bytes independently of retirement.
-This entry point supports detached input capture but is not yet wired into the
-Cook package loader, whose current loose resources still read live files.
+Registration revalidates disk content even when the manager already holds a
+resource for the logical package. A matching path, extent and digest let the
+loader reuse the active handle without interrupting surviving exports. Failed
+validation leaves the registration intact. Rollback retires only a resource
+created by the failed load. The live handle stores no copy of the segment.
+For the lifetime of surviving exports see
+[Asset Residency](../Assets/Packages/AssetResidency.md).
 
-The package read context now carries an explicit bulk resource through the
+The package read context carries an explicit bulk resource through the
 codec, linker, and authored load archive. External field decoding uses that
-retained handle, never a fresh global resource lookup. Ordinary loose loading
-passes the handle returned by registration; a caller loading captured metadata
-can instead pass an owned resource. Missing resources fail graph loading rather
-than fall back to current files or registrations. The caller must supply the
-resource validated for that metadata generation. Nested object resolution and
+retained handle. Ordinary loose loading passes the handle returned by
+registration. A caller loading captured metadata can pass the resource from
+`FPreparedPackageResource`. A missing handle fails graph loading. The caller
+must supply the resource validated for that metadata generation.
+Nested object resolution and
 rollback follow the optional dependency load policy described in
 [Asset Packages](../Assets/Packages/AssetPackages.md); ordinary loading uses the live loader.
 
@@ -196,8 +189,9 @@ resetting or destruction releases the lock.
 
 The backend reports InvalidRange, MissingSegment, TruncatedSegment,
 SegmentDigestMismatch, Cancelled, Retired, and IoError distinctly. A range read
-checks before/after physical size and rejects a changed segment rather than
-returning a mixed generation. Public read errors contain only a domain status and
+checks the file extent before and after I/O. `FEditorBulkData` also checks the
+returned field size and digest to detect same-length changes after admission.
+Public read errors contain only a domain status and
 owned diagnostic text. Range, size, digest, filesystem/stream and task/wait details
 are formatted at their originating boundary, without exposing backend enums or
 retaining task state. Rejected waits remain caller-local errors and preserve the
@@ -206,7 +200,7 @@ domain; mesh/source adapters retain only the failed read error, never its full r
 
 Loose-file range reads use the [Core asynchronous file interface](../Core/FileIO.md#async-file-reads).
 The read retains the package access lease through its final extent check. Synchronous reads run on the caller.
-Owned and prepared snapshot reads return immediate views of resident bytes.
+Prepared snapshot reads return immediate views of resident bytes.
 Copies of a request share its immutable result and cancellation state. Retirement cancels outstanding reads and waits for publication.
 
 `FPackageResourceRequest::Wait(0)` polls. A finite timeout leaves the result available for a later wait.
@@ -320,12 +314,11 @@ validation also verify payload integrity.
 
 ## Qualification Budget
 
-`FPackageAssetTests.FieldBulkClosurePreservesLazyReadsAndBoundedScratch`
-checks a 4 MiB uncompressed external field without wall-clock acceptance gates.
-Metadata load retains zero payload bytes and issues no range request; admission
-reads exactly one segment extent with at most 64 KiB validation scratch. First
-access returns one owned 4 MiB buffer through one exact request; ordinary save
-preserves a 4 MiB headerless segment; unload returns the resource count to zero.
+`FPackageAssetTests.FieldBulkClosurePreservesLazyPayloadAndRetiresResource`
+checks a 4 MiB external field. The field stays nonresident through metadata
+load and explicit access. The test compares the returned bytes with the source,
+checks the saved segment size and verifies that unloading removes the package's
+resource registration. Build tests count source reads in their fixture readers.
 
 `FPackageBulkQualificationTests.FieldBulkClosureMeetsBoundedLooseFixtureBudgets`
 retains the metadata-load, first-access, and save timing ceilings in the separate

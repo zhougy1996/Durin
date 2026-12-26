@@ -377,7 +377,7 @@ namespace Durin::Tests
 			{
 				std::optional<Durin::UnifiedError::FError> ResultError;
 				DObject* Loaded = nullptr;
-				const auto Result = LoadObject<DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(StaticMeshPath), nullptr, &ResultError);
+				const auto Result = LoadObject<DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(StaticMeshPath), &ResultError);
 				Loaded = Result;
 				It->second.StaticMesh = Result ? Cast<DStaticMesh>(Loaded) : nullptr;
 				if (It->second.StaticMesh) It->second.StaticMesh->SetFlags(EObjectFlags::Standalone);

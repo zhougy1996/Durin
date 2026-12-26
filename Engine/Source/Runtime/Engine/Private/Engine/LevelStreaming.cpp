@@ -331,7 +331,7 @@ namespace Durin
 		}
 		const bool bWasLoaded = IsLevelLoaded();
 		// The loader can publish the package before the next World tick creates its Level instance.
-		const bool bHadPackage = Residency && Residency->GetLoadedPackage();
+		const bool bHadPackage = Residency && Residency->GetLoadedAsset();
 		if (Host.GetWorldType() == EWorldType::Editor && bWasLoaded)
 		{
 			auto* Level = GetLoadedLevel();

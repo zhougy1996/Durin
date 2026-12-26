@@ -570,7 +570,7 @@ TEST(FMaterialGraphPersistenceTests, LargeParameterGraphSurvivesCompleteAndDelta
 		ASSERT_TRUE(SavePackage(Material->GetPackage(), {.Mode = Mode}));
 		ASSERT_TRUE(UnloadPackage(Path));
 		std::optional<Durin::UnifiedError::FError> Error;
-		Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &Error);
+		Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), &Error);
 		ASSERT_TRUE(Material) << (Error ? Error->ToString() : "");
 		CheckParameters(*Material);
 	}
@@ -598,7 +598,7 @@ TEST(FMaterialAssetCreationPersistenceTests, BuiltInMaterialsHaveCompletePersist
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate(PathString, Path));
 		DMaterial* Material = nullptr;
-		const auto Loaded = LoadObject<DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedError);
+		const auto Loaded = LoadObject<DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &LoadedError);
 		Material = Loaded;
 		ASSERT_TRUE(Loaded) << (LoadedError ? LoadedError->ToString() : "");
 		ASSERT_NE(Material, nullptr);
@@ -706,7 +706,7 @@ TEST(FMaterialGraphPersistenceTests, ShippedMaterialAndFunctionRetainAuthoredGra
 		ASSERT_TRUE(FPackagePath::TryCreate(Original, SourcePath));
 		ASSERT_TRUE(FPackagePath::TryCreate(std::string("/ShippedGraphs/") + Name, Path));
 		std::optional<Durin::UnifiedError::FError> Error;
-		auto* Source = LoadObject<T>(Testing::MakePackageLeafAssetObjectPathForTests(SourcePath), nullptr, &Error);
+		auto* Source = LoadObject<T>(Testing::MakePackageLeafAssetObjectPathForTests(SourcePath), &Error);
 		ASSERT_TRUE(Source) << (Error ? Error->ToString() : Original);
 		TStrongObjectPtr<T> KeepSource(Source);
 		const auto ReadLayout = [](const T& Asset) {

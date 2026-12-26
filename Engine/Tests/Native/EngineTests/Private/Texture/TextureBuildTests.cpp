@@ -584,12 +584,12 @@ TEST(FTexturePlatformDataTests, SynchronousCacheUsesCurrentSourceWithoutAnAsyncR
 		EXPECT_TRUE(Texture->IsAsyncCacheComplete());
 		// A warm synchronous cache must resolve descriptors before source bytes,
 		// retaining the authored storage instance and package state for every family.
-		const auto Reads = Probe->GetReadStats().RequestCount;
+		const auto Reads = Probe->ReadCount.load();
 		Texture->GetSource().ReleaseSourceMemory();
 		Texture->SetPlatformData(nullptr);
 		Texture->CachePlatformData(false);
 		ASSERT_TRUE(Texture->HasPlatformData());
-		EXPECT_EQ(Probe->GetReadStats().RequestCount, Reads);
+		EXPECT_EQ(Probe->ReadCount.load(), Reads);
 		EXPECT_EQ(Texture->GetSource().GetIdentity(), Identity);
 		EXPECT_EQ(Texture->GetSource().GetBulkData().GetInstanceId(), SourceInstance);
 		EXPECT_FALSE(Texture->GetPackage()->IsDirty());
@@ -723,7 +723,7 @@ namespace
 		};
 		Texture->BeginCachePlatformData();
 		ASSERT_TRUE(Entered.WaitFor(10));
-		EXPECT_EQ(Probe->GetReadStats().RequestCount, 0u);
+		EXPECT_EQ(Probe->ReadCount.load(), 0u);
 		EXPECT_FALSE(Texture->IsAsyncCacheComplete());
 		Texture->BeginCachePlatformData(); // Reuses the active request.
 		Texture->PostLoad(); // Repeated PostLoad also preserves the active request.
@@ -732,7 +732,7 @@ namespace
 		for (const auto& Entry : PendingInspection.Entries)
 			if (Entry.Stage == Durin::ETexturePayloadStage::DerivedData || Entry.Stage == Durin::ETexturePayloadStage::Decoded)
 				EXPECT_EQ(Entry.Repair, Durin::ETexturePayloadRepairAction::None);
-		EXPECT_EQ(Probe->GetReadStats().RequestCount, 0u);
+		EXPECT_EQ(Probe->ReadCount.load(), 0u);
 		EXPECT_FALSE(Texture->FinishCachePlatformData(1e-6));
 		EXPECT_FALSE(Texture->IsAsyncCacheComplete());
 		Release.Trigger();
@@ -753,13 +753,13 @@ namespace
 		EXPECT_EQ(Texture->GetSource().GetBulkData().GetInstanceId(), SourceInstance);
 		EXPECT_FALSE(Texture->GetPackage()->IsDirty());
 
-		const auto Reads = Probe->GetReadStats().RequestCount;
+		const auto Reads = Probe->ReadCount.load();
 		Texture->GetSource().ReleaseSourceMemory();
 		Texture->SetPlatformData(nullptr);
 		Computed.Reset();
 		Texture->BeginCachePlatformData();
 		ASSERT_TRUE(Computed.WaitFor(10));
-		EXPECT_EQ(Probe->GetReadStats().RequestCount, Reads); // Warm DDC reads no source bytes.
+		EXPECT_EQ(Probe->ReadCount.load(), Reads); // Warm DDC reads no source bytes.
 		Durin::FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Texture);
 		Texture->BlockOnAnyAsyncBuild();
 		EXPECT_FALSE(Texture->FinishCachePlatformData(10.0));
@@ -1656,7 +1656,7 @@ TEST(FVolumeTextureTests, DdcBuildIsStableAndKeySensitive)
 	Error = (BuildResult4 ? std::string{} : FormatTextureBuildOperationError(BuildResult4.error()));
 	First = BuildResult4 ? std::make_unique<Durin::FVolumeTexturePlatformData>(std::move(*BuildResult4)) : std::unique_ptr<Durin::FVolumeTexturePlatformData>{};
 	ASSERT_TRUE(BuildResult4) << (BuildResult4 ? std::string{} : FormatTextureBuildOperationError(BuildResult4.error()));
-	EXPECT_EQ(Probe->GetReadStats().RequestCount, 1u);
+	EXPECT_EQ(Probe->ReadCount.load(), 1u);
 	Request.Source.ReleaseSourceMemory();
 	auto BuildResult5 = Durin::BuildVolumeTextureDetached(Request);
 	Error = (BuildResult5 ? std::string{} : FormatTextureBuildOperationError(BuildResult5.error()));
@@ -1664,7 +1664,7 @@ TEST(FVolumeTextureTests, DdcBuildIsStableAndKeySensitive)
 	ASSERT_TRUE(BuildResult5) << (BuildResult5 ? std::string{} : FormatTextureBuildOperationError(BuildResult5.error()));
 	EXPECT_TRUE(std::ranges::equal(First->Mips.front().Voxels, Second->Mips.front().Voxels));
 	const auto Key = Durin::Testing::BuildVolumeTextureDerivedDataKey(KeyInput, KeyError);
-	EXPECT_EQ(Probe->GetReadStats().RequestCount, 1u);
+	EXPECT_EQ(Probe->ReadCount.load(), 1u);
 
 	const auto CachePath = std::filesystem::path(Durin::FPaths::DerivedDataCacheDir())
 						   / "records" / "v5" / "VolumeTexture" / Key.ToString().substr(0, 2)
@@ -1680,7 +1680,7 @@ TEST(FVolumeTextureTests, DdcBuildIsStableAndKeySensitive)
 	Error = (BuildResult6 ? std::string{} : FormatTextureBuildOperationError(BuildResult6.error()));
 	Recovered = BuildResult6 ? std::make_unique<Durin::FVolumeTexturePlatformData>(std::move(*BuildResult6)) : std::unique_ptr<Durin::FVolumeTexturePlatformData>{};
 	ASSERT_TRUE(BuildResult6) << (BuildResult6 ? std::string{} : FormatTextureBuildOperationError(BuildResult6.error()));
-	EXPECT_EQ(Probe->GetReadStats().RequestCount, 2u);
+	EXPECT_EQ(Probe->ReadCount.load(), 2u);
 	EXPECT_TRUE(std::ranges::equal(Recovered->Mips.front().Voxels, First->Mips.front().Voxels));
 
 	EXPECT_TRUE(Error.empty());
@@ -1689,7 +1689,7 @@ TEST(FVolumeTextureTests, DdcBuildIsStableAndKeySensitive)
 	Error = (BuildResult7 ? std::string{} : FormatTextureBuildOperationError(BuildResult7.error()));
 	Second = BuildResult7 ? std::make_unique<Durin::FVolumeTexturePlatformData>(std::move(*BuildResult7)) : std::unique_ptr<Durin::FVolumeTexturePlatformData>{};
 	ASSERT_TRUE(BuildResult7) << (BuildResult7 ? std::string{} : FormatTextureBuildOperationError(BuildResult7.error()));
-	EXPECT_EQ(Probe->GetReadStats().RequestCount, 2u);
+	EXPECT_EQ(Probe->ReadCount.load(), 2u);
 
 	const Durin::FVolumeTextureBuildRequest Captured = Request;
 	Voxels[0] = std::byte{9};
@@ -1702,7 +1702,7 @@ TEST(FVolumeTextureTests, DdcBuildIsStableAndKeySensitive)
 	EXPECT_NE(First->Mips.front().Voxels[0], Changed->Mips.front().Voxels[0]);
 	auto OldGeneration = Durin::BuildVolumeTextureDetached(Captured);
 	ASSERT_TRUE(OldGeneration);
-	EXPECT_EQ(Probe->GetReadStats().RequestCount, 2u);
+	EXPECT_EQ(Probe->ReadCount.load(), 2u);
 	EXPECT_EQ(OldGeneration->Mips.front().Voxels[0], std::byte{1});
 }
 
@@ -1753,7 +1753,7 @@ TEST(FVolumeTextureTests, PackageReloadCookAndFailedReplacementAreTransactional)
 	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	Texture = nullptr;
-	const auto Loaded = Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &LoadedError);
+	const auto Loaded = Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), &LoadedError);
 	Texture = Loaded;
 	ASSERT_TRUE(Loaded) << (LoadedError ? LoadedError->ToString() : "");
 	ASSERT_NE(Texture, nullptr);
@@ -1789,7 +1789,7 @@ TEST(FVolumeTextureTests, PackageReloadCookAndFailedReplacementAreTransactional)
 	Durin::DVolumeTexture* CookedTexture = nullptr;
 	const auto CookedLoad =
 		Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakeTopLevelAssetObjectPathForTests(
-			CookedPath, AssetPath.GetPackageName()), nullptr, &CookedLoadError);
+			CookedPath, AssetPath.GetPackageName()), &CookedLoadError);
 		CookedTexture = CookedLoad;
 	ASSERT_TRUE(CookedLoad) << (CookedLoadError ? CookedLoadError->ToString() : "");
 	ASSERT_NE(CookedTexture, nullptr);
@@ -1911,7 +1911,7 @@ TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkDat
 	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(
 		std::as_bytes(std::span(CompanionBytes)),
 		Companion.generic_string()));
-	const auto Loaded = Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &LoadedError);
+	const auto Loaded = Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), &LoadedError);
 	Texture = Loaded;
 	ASSERT_TRUE(Loaded) << (LoadedError ? LoadedError->ToString() : "");
 	ASSERT_NE(Texture, nullptr);
@@ -1920,7 +1920,7 @@ TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkDat
 		AssetPath, Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
 	Texture = nullptr;
 	const auto WarmLoaded =
-		Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &WarmLoadedError);
+		Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), &WarmLoadedError);
 		Texture = WarmLoaded;
 	ASSERT_TRUE(WarmLoaded) << (WarmLoadedError ? WarmLoadedError->ToString() : "");
 	ASSERT_NE(Texture, nullptr);
@@ -1928,11 +1928,10 @@ TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkDat
 	const Durin::FPackageResourceHandle WarmResource =
 		Durin::GetPackageResourceManager().FindPackage(AssetPath.ToString());
 	ASSERT_TRUE(WarmResource);
-	EXPECT_EQ(WarmResource->GetReadStats().RequestCount, 0u);
+	EXPECT_FALSE(Texture->GetSource().GetBulkData().IsMemoryResident());
 	EXPECT_TRUE(std::ranges::equal(
 		Texture->GetSource().GetMipData().GetData(), Source.GetVoxelBytes()));
 	EXPECT_EQ(Texture->GetSource().GetCompression(), Durin::ETextureSourceCompression::Raw);
-	EXPECT_EQ(WarmResource->GetReadStats().RequestCount, 1u);
 	Texture = nullptr;
 	Durin::ShutdownAssetRuntime();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -2104,7 +2103,7 @@ TEST(FTexture2DTests, CanonicalImportedPixelsRoundTripThroughExternalAuthoredBul
 	std::filesystem::remove(CachePath, IgnoredError);
 	Durin::DTexture2D* LoadedTexture = nullptr;
 	const auto Loaded =
-		Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &LoadedError);
+		Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), &LoadedError);
 		LoadedTexture = Loaded;
 	ASSERT_TRUE(Loaded) << (LoadedError ? LoadedError->ToString() : "");
 	ASSERT_NE(LoadedTexture, nullptr);
@@ -2117,7 +2116,7 @@ TEST(FTexture2DTests, CanonicalImportedPixelsRoundTripThroughExternalAuthoredBul
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	LoadedTexture = nullptr;
 	const auto WarmLoaded =
-		Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &WarmLoadedError);
+		Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), &WarmLoadedError);
 		LoadedTexture = WarmLoaded;
 	ASSERT_TRUE(WarmLoaded) << (WarmLoadedError ? WarmLoadedError->ToString() : "");
 	ASSERT_NE(LoadedTexture, nullptr);
@@ -2125,19 +2124,18 @@ TEST(FTexture2DTests, CanonicalImportedPixelsRoundTripThroughExternalAuthoredBul
 		Durin::GetPackageResourceManager().FindPackage(AssetPath.ToString());
 	ASSERT_TRUE(WarmResource);
 	ASSERT_TRUE(LoadedTexture->FinishCachePlatformData());
-	EXPECT_EQ(WarmResource->GetReadStats().RequestCount, 0u);
+	EXPECT_FALSE(LoadedTexture->GetSource().GetBulkData().IsMemoryResident());
 	const auto WarmInput = LoadedTexture->CreateBuildRequest({}).value();
 	EXPECT_EQ(WarmInput.Source.GetIdentity(), ImportedIdentity);
-	EXPECT_EQ(WarmResource->GetReadStats().RequestCount, 0u);
+	EXPECT_FALSE(WarmInput.Source.GetBulkData().IsMemoryResident());
 	const auto WarmMips = DecodeRequestMips(WarmInput);
 	const auto& WarmDecoded = WarmMips.front();
 	EXPECT_TRUE(WarmDecoded.IsValid());
-	EXPECT_EQ(WarmResource->GetReadStats().RequestCount, 1u);
 	// Installing detached source must not reload or decode its package-backed payload.
 	auto DetachedSource = LoadedTexture->GetSource();
 	DetachedSource.ReleaseSourceMemory();
 	LoadedTexture->SetSource(std::move(DetachedSource));
-	EXPECT_EQ(WarmResource->GetReadStats().RequestCount, 1u);
+	EXPECT_FALSE(LoadedTexture->GetSource().GetBulkData().IsMemoryResident());
 	EXPECT_EQ(LoadedTexture->GetSource().GetOwner(), LoadedTexture);
 	EXPECT_EQ(LoadedTexture->GetSource().GetIdentity(), ImportedIdentity);
 
@@ -2339,7 +2337,7 @@ TEST(FTexture2DTests, UsagePresetsChooseColorSpaceAndMipFilter)
 		ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 		Durin::DTexture2D* Loaded = nullptr;
 		const auto LoadResult =
-			Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &LoadResultError);
+			Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), &LoadResultError);
 			Loaded = LoadResult;
 		ASSERT_TRUE(LoadResult) << (LoadResultError ? LoadResultError->ToString() : "");
 		ASSERT_NE(Loaded, nullptr);
@@ -3254,7 +3252,7 @@ TEST(FTextureSourceTests, ShippedTextureAndMeshSourcesRoundTripThroughSavedPacka
 		ASSERT_TRUE(FPackagePath::TryCreate(std::string("/") + Name, Path));
 		ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 		std::optional<UnifiedError::FError> Error;
-		auto* Package = LoadPackage(Path, nullptr, &Error);
+		auto* Package = LoadPackage(Path, &Error);
 		ASSERT_TRUE(Package) << (Error ? Error->ToString() : Name);
 		ASSERT_EQ(Package->GetTopLevelAssets().size(), 1u);
 		auto* Asset = Package->GetTopLevelAssets().front();
@@ -3290,7 +3288,7 @@ TEST(FTextureSourceTests, ShippedTextureAndMeshSourcesRoundTripThroughSavedPacka
 		ASSERT_FALSE(Canonical.IsEmpty());
 		ASSERT_TRUE(SavePackage(Package));
 		ASSERT_TRUE(UnloadPackage(Path));
-		Package = LoadPackage(Path, nullptr, &Error);
+		Package = LoadPackage(Path, &Error);
 		ASSERT_TRUE(Package) << (Error ? Error->ToString() : Name);
 		Asset = Package->GetTopLevelAssets().front();
 		FSharedByteBuffer Reloaded;

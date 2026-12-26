@@ -311,7 +311,7 @@ namespace Durin::ContentBrowser
 				EXPECT_EQ(ClassName, DWorld::StaticClass()->GetQualifiedName().ToString());
 				FSoftObjectPath ObjectPath;
 				if (const auto PathValidation = FSoftObjectPath::TryCreateWithDiagnostic(Path, ObjectPath); !PathValidation) { OpenError = Durin::ToString(PathValidation.error()); return false; }
-				const auto Result = LoadObject<DWorld>(ObjectPath, nullptr, &ResultError);
+				const auto Result = LoadObject<DWorld>(ObjectPath, &ResultError);
 				OpenedLevel = Result;
 				OpenError = ResultError ? ResultError->ToString() : "";
 				return (Result != nullptr);

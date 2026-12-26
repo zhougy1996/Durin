@@ -127,7 +127,7 @@ TEST(FStaticMeshBuildQualificationTests, ColdAndWarmRenderAndCollision)
 		FPaths::SetDerivedDataCacheDir((Root / std::to_string(Round)).generic_string());
 		for (uint32 Warm = 0; Warm < 2; ++Warm)
 		{
-			const auto Before = Probe->GetReadStats();
+			const auto Before = Probe->ReadCount.load();
 			Testing::FQualificationAllocationSampler RenderAllocations;
 			const auto RenderStart = std::chrono::steady_clock::now();
 			auto Render = BuildRenderForTest({.Source = Source});
@@ -136,8 +136,8 @@ TEST(FStaticMeshBuildQualificationTests, ColdAndWarmRenderAndCollision)
 			ASSERT_TRUE(Render) << Render.error();
 			ASSERT_EQ((*Render)->LODResources.size(), 1u);
 			EXPECT_EQ((*Render)->LODResources[0].GetNumIndices(), TriangleCount * 3);
-			const auto After = Probe->GetReadStats();
-			EXPECT_EQ(After.RequestCount - Before.RequestCount, Warm ? 0u : 1u);
+			const auto After = Probe->ReadCount.load();
+			EXPECT_EQ(After - Before, Warm ? 0u : 1u);
 			Render->reset();
 			Testing::FQualificationAllocationSampler CollisionAllocations;
 			const auto CollisionStart = std::chrono::steady_clock::now();

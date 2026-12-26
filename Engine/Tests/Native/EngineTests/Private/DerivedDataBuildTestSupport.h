@@ -47,9 +47,14 @@ namespace Durin::Testing
 	public:
 		explicit FBuildSourceReadProbe(FSharedByteBuffer InBytes)
 			: FPackageResource(InBytes.GetSize()), Bytes(std::move(InBytes)) {}
+		std::atomic<uint64> ReadCount = 0;
 	private:
 		auto ReadRangeImpl(uint64 Offset, uint64 Size, const std::atomic_bool&)
-			-> FPackageResourceReadResult override { return Bytes.MakeView(Offset, Size); }
+			-> FPackageResourceReadResult override
+		{
+			++ReadCount;
+			return Bytes.MakeView(Offset, Size);
+		}
 		FSharedByteBuffer Bytes;
 	};
 

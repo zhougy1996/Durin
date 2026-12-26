@@ -51,7 +51,6 @@ namespace Durin
 		ENGINE_API auto CreateCombinedHandle(std::span<const std::shared_ptr<FStreamableHandle>> Children,
 			FStreamableDelegate OnComplete = {}, std::string DebugName = {},
 			bool bManageActiveHandle = false, FStreamableDelegate OnCancel = {}) -> std::shared_ptr<FStreamableHandle>;
-		ENGINE_API auto GetActiveHandles() const -> std::vector<std::shared_ptr<FStreamableHandle>>;
 	private:
 		ENGINE_API auto ClearRequests() -> void;
 		friend class DAssetManager;

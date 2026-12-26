@@ -1846,13 +1846,11 @@ TEST_F(FAsyncAssetLoadTests, LoadAuditScopesRestoreOuterCollectorAfterNestedScop
 		}
 		ReportAssetLoadMutation(&Object, "Outer.After", "After nested audit");
 	};
-	FAssetLoadReport Summary;
 	{
 		FScopedAssetLoadAudit Scope(Outer);
 		EXPECT_TRUE(Outer.Mutations.empty());
-		ASSERT_TRUE(LoadPackage(Path, &Summary));
+		ASSERT_TRUE(LoadPackage(Path));
 	}
-	EXPECT_EQ(Summary.NonUpgradeMutationCount, 3u);
 	ASSERT_EQ(Outer.Mutations.size(), 2u);
 	EXPECT_EQ(Outer.Mutations[0].HandlerId, "Outer.Before");
 	EXPECT_EQ(Outer.Mutations[1].HandlerId, "Outer.After");
@@ -1862,8 +1860,7 @@ TEST_F(FAsyncAssetLoadTests, LoadAuditScopesRestoreOuterCollectorAfterNestedScop
 	GAuthoredPostLoadProbe = [](DObject& Object) {
 		ReportAssetLoadMutation(&Object, "Unobserved", "No active audit");
 	};
-	ASSERT_TRUE(LoadPackage(Path, &Summary));
-	EXPECT_EQ(Summary.NonUpgradeMutationCount, 1u);
+	ASSERT_TRUE(LoadPackage(Path));
 	EXPECT_EQ(Outer.Mutations.size(), 2u);
 	EXPECT_EQ(Inner.Mutations.size(), 1u);
 }
@@ -1891,27 +1888,19 @@ TEST_F(FAsyncAssetLoadTests, QueuedLoadsDoNotRetainAnAuditCollector)
 	EXPECT_TRUE(Audit.Mutations.empty());
 }
 
-TEST_F(FAsyncAssetLoadTests, ReusedLoadSummariesResetOnResidentHitsAndFailures)
+TEST_F(FAsyncAssetLoadTests, PackageLoadClearsPreviousErrorOnResidentHit)
 {
 	std::optional<Durin::UnifiedError::FError> FailedError;
 	using namespace Durin;
-	const auto Path = SaveAsset("ReusedLoadSummary");
-	FAssetLoadReport Summary;
-	Summary.NonUpgradeMutationCount = 99;
-	Summary.CanonicalizedIdentityCount = 99;
-	ASSERT_TRUE(LoadPackage(Path, &Summary));
-	EXPECT_EQ(Summary.RequestedPath, Path);
-	EXPECT_EQ(Summary.NonUpgradeMutationCount, 0u);
-	EXPECT_EQ(Summary.CanonicalizedIdentityCount, 0u);
-	Summary.DeprecatedFieldRouteCount = 99;
+	const auto Path = SaveAsset("PackageErrorReset");
 	FPackagePath Missing;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/MissingLoadSummary", Missing));
-	const auto Failed = LoadPackage(Missing, &Summary, &FailedError);
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/MissingPackageErrorReset", Missing));
+	const auto Failed = LoadPackage(Missing, &FailedError);
 	ASSERT_FALSE(Failed);
 	ASSERT_TRUE(FailedError);
 	EXPECT_TRUE(FailedError->Is(AssetLoadErrors::NotFound));
-	EXPECT_EQ(Summary.RequestedPath, Missing);
-	EXPECT_EQ(Summary.DeprecatedFieldRouteCount, 0u);
+	ASSERT_TRUE(LoadPackage(Path, &FailedError));
+	EXPECT_FALSE(FailedError);
 }
 
 TEST_F(FAsyncAssetLoadTests, ColdObjectAndPackageRequestsSharePublicationAndRetainObjects)
@@ -1927,7 +1916,8 @@ TEST_F(FAsyncAssetLoadTests, ColdObjectAndPackageRequestsSharePublicationAndReta
 			EXPECT_EQ(std::this_thread::get_id(), OwnerThread);
 			EXPECT_FALSE(Handle.HasError());
 			// Completion delivery must not retain the worker's file read lease.
-			EXPECT_TRUE(SavePackage(Handle.GetLoadedPackage()));
+			ASSERT_NE(Handle.GetLoadedAsset(), nullptr);
+			EXPECT_TRUE(SavePackage(Handle.GetLoadedAsset()->GetPackage()));
 			++Callbacks;
 		}, DPackageAssetForTest::StaticClass());
 	auto Package = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Path), [&](const auto&) { ++Callbacks; });
@@ -1938,7 +1928,8 @@ TEST_F(FAsyncAssetLoadTests, ColdObjectAndPackageRequestsSharePublicationAndReta
 	ASSERT_TRUE(PumpUntil([&] { return Callbacks == 2; }));
 	ASSERT_FALSE(Object->HasError()) << (Object->GetError() ? Object->GetError()->ToString() : std::string{});
 	EXPECT_EQ(GPackageAssetPostLoadCount, Before + 1);
-	EXPECT_EQ(Object->GetLoadedPackage(), Package->GetLoadedPackage());
+	ASSERT_NE(Object->GetLoadedAsset(), nullptr);
+	EXPECT_EQ(Object->GetLoadedAsset()->GetPackage(), Package->GetLoadedAsset());
 	EXPECT_EQ(static_cast<DPackageAssetForTest*>(Object->GetLoadedAsset())->Value, 42);
 	EXPECT_FALSE(IsGarbageCollectionRequested());
 	EXPECT_FALSE(UnloadPackage(Path));
@@ -1999,7 +1990,7 @@ TEST_F(FAsyncAssetLoadTests, RestoresFlagsPerExportBeforeEditorCollection)
 	ASSERT_TRUE(UnloadPackage(Path));
 
 	auto Handle = GetStreamableManager().RequestSyncLoad(FSoftObjectPath(Path));
-	Package = Handle->GetLoadedPackage();
+	Package = Cast<DPackage>(Handle->GetLoadedAsset());
 	ASSERT_NE(Package, nullptr);
 	auto* LoadedRoot = Cast<DPackageAssetForTest>(Package->FindTopLevelAsset(FName("ExportFlags")));
 	ASSERT_NE(LoadedRoot, nullptr);
@@ -2069,11 +2060,11 @@ TEST_F(FAsyncAssetLoadTests, EditorUnloadOptionsAndCollectionIdentities)
 	EXPECT_FALSE(Old.IsValid());
 	// A retired weak identity must not unload a newly loaded instance at the path.
 	auto Handle = GetStreamableManager().RequestSyncLoad(FSoftObjectPath(Path));
-	ASSERT_NE(Handle->GetLoadedPackage(), nullptr);
+	ASSERT_NE(Handle->GetLoadedAsset(), nullptr);
 	const auto Stale = CollectPackageExports(std::array{Old});
 	EXPECT_TRUE(Stale.Admission);
 	EXPECT_EQ(Stale.CollectedCount, 0u);
-	EXPECT_EQ(FindResidentPackage(Path), Handle->GetLoadedPackage());
+	EXPECT_EQ(FindResidentPackage(Path), Handle->GetLoadedAsset());
 	Handle->ReleaseHandle();
 	const auto Current = TWeakObjectPtr<DPackage>(FindResidentPackage(Path));
 	const auto Result = CollectPackageExports(std::array{Current, Current});
@@ -2209,7 +2200,7 @@ TEST_F(FAsyncAssetLoadTests, PartialReloadRequiresOriginalMainAndBulkImages)
 
 	auto CheckRejected = [&] {
 		std::optional<Durin::UnifiedError::FError> ResultError;
-		const auto Result = LoadPackage(Path, nullptr, &ResultError);
+		const auto Result = LoadPackage(Path, &ResultError);
 		ASSERT_FALSE(Result);
 		ASSERT_TRUE(ResultError);
 		EXPECT_TRUE(ResultError->Is(AssetLoadErrors::StaleData));
@@ -2220,16 +2211,70 @@ TEST_F(FAsyncAssetLoadTests, PartialReloadRequiresOriginalMainAndBulkImages)
 		EXPECT_EQ(Kept->Value, 99);
 	};
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Earlier, File));
+	// Only the missing export needs the stale disk image. The edited object is already usable.
+	FSoftObjectPath KeptPath;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(Kept->GetObjectPath(), KeptPath));
+	TSoftObjectPtr<DPackageAssetForTest> Soft(KeptPath);
+	EXPECT_EQ(Soft.LoadSynchronous(), Kept);
+	EXPECT_EQ(LoadObject<DPackageAssetForTest>(KeptPath), Kept);
+	EXPECT_EQ(LoadObject<DPackageAssetForTest>(KeptPath.GetAssetPath()), Kept);
+	FStreamableManager Manager;
+	auto Sync = Manager.RequestSyncLoad(KeptPath, DPackageAssetForTest::StaticClass());
+	EXPECT_EQ(Sync->GetLoadedAsset(), Kept);
+	bool bDelivered = false;
+	auto Async = Manager.RequestAsyncLoad(KeptPath, [&](auto& Handle) {
+		EXPECT_EQ(Handle.GetLoadedAsset(), Kept);
+		bDelivered = true;
+	}, DPackageAssetForTest::StaticClass());
+	ASSERT_TRUE(PumpUntil([&] { return Async->IsComplete(); }));
+	EXPECT_FALSE(bDelivered);
+	EXPECT_EQ(Async->GetLoadedAsset(), Kept);
+	ASSERT_TRUE(PumpUntil([&] { return bDelivered; }));
+	EXPECT_FALSE(Package->IsFullyLoaded());
+	FSoftObjectPath BulkPath;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/TestAssets/PartialReloadImages.Bulk", BulkPath));
+	std::optional<UnifiedError::FError> Error;
+	EXPECT_EQ(LoadObject<DBulkPackageAssetForTest>(BulkPath, &Error), nullptr);
+	ASSERT_TRUE(Error);
+	EXPECT_TRUE(Error->Is(AssetLoadErrors::StaleData));
 	CheckRejected();
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Current, File));
+	ASSERT_TRUE(std::filesystem::remove(BulkFile));
+	CheckRejected();
 	auto ChangedBulk = *OriginalBulk;
 	ChangedBulk.back() ^= std::byte{1};
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(ChangedBulk, BulkFile));
 	CheckRejected();
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*OriginalBulk, BulkFile));
 	ASSERT_EQ(LoadPackage(Path), Package);
-	EXPECT_NE(Package->FindTopLevelAsset(FName("Bulk")), nullptr);
+	auto* Restored = Cast<DBulkPackageAssetForTest>(Package->FindTopLevelAsset(FName("Bulk")));
+	ASSERT_NE(Restored, nullptr);
 	EXPECT_EQ(Kept->Value, 99);
+	const auto Resource = GetPackageResourceManager().FindPackage(Path.ToString());
+	ASSERT_TRUE(Resource);
+	// A restored field reads the live range and verifies its identity even after admission.
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(ChangedBulk, BulkFile));
+	const auto Changed = Restored->Payload.GetPayload().GetResult();
+	ASSERT_FALSE(Changed);
+	EXPECT_EQ(Changed.error().Status, EPackageResourceReadStatus::SegmentDigestMismatch);
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*OriginalBulk, BulkFile));
+	const auto Bytes = Restored->Payload.GetPayload().GetResult();
+	ASSERT_TRUE(Bytes);
+	EXPECT_TRUE(std::ranges::equal(Bytes->GetBytes(), *OriginalBulk));
+
+	const auto PreviousPayload = Restored->Payload;
+	CollectGarbage(EObjectFlags::NoFlags);
+	ASSERT_FALSE(Package->IsFullyLoaded());
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(ChangedBulk, BulkFile));
+	CheckRejected();
+	EXPECT_FALSE(Resource->IsRetired());
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*OriginalBulk, BulkFile));
+	auto Restore = Manager.RequestAsyncLoad(BulkPath);
+	ASSERT_TRUE(PumpUntil([&] { return Restore->IsComplete(); }));
+	ASSERT_NE(Restore->GetLoadedAsset(), nullptr);
+	EXPECT_EQ(Restore->GetLoadedAsset()->GetPackage(), Package);
+	EXPECT_EQ(GetPackageResourceManager().FindPackage(Path.ToString()), Resource);
+	EXPECT_TRUE(PreviousPayload.GetPayload().GetResult());
 }
 
 TEST_F(FAsyncAssetLoadTests, NativeExportOwnersRetainOnlyTheirExportAndOuter)
@@ -2259,9 +2304,13 @@ TEST_F(FAsyncAssetLoadTests, NativeExportOwnersRetainOnlyTheirExportAndOuter)
 		EXPECT_FALSE(Report);
 		EXPECT_TRUE(Report.Error && Report.Error->Is(AssetLoadErrors::InUse));
 	}
+	FSoftObjectPath SecondPath;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(Second->GetObjectPath(), SecondPath));
+	EXPECT_EQ(LoadObject<DPackageAssetForTest>(SecondPath), Second);
+	EXPECT_FALSE(Package->IsFullyLoaded());
 	auto Reload = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Path));
 	ASSERT_TRUE(PumpUntil([&] { return Reload->IsComplete(); }));
-	ASSERT_EQ(Reload->GetLoadedPackage(), Package) << (Reload->GetError() ? Reload->GetError()->ToString() : std::string{});
+	ASSERT_EQ(Reload->GetLoadedAsset(), Package) << (Reload->GetError() ? Reload->GetError()->ToString() : std::string{});
 	EXPECT_TRUE(Package->IsDirty());
 	Reload->ReleaseHandle();
 	ASSERT_NE(Package->FindTopLevelAsset(FName("First")), nullptr);
@@ -2285,7 +2334,15 @@ TEST_F(FAsyncAssetLoadTests, ReconcileRemovesOnlyConfirmedMissingPackages)
 	ASSERT_TRUE(std::filesystem::remove(Root / "ReconcileMissing.dasset"));
 	ASSERT_TRUE(std::filesystem::remove(Occupied));
 	ASSERT_TRUE(std::filesystem::create_directory(Occupied));
+	const auto Target = Testing::MakePackageLeafAssetObjectPathForTests(Paths.front());
+	TSoftObjectPtr<DPackageAssetForTest> Soft(Target);
+	ASSERT_NE(Soft.Get(), nullptr);
 	FenceAssetRegistryProjection(Paths);
+	std::optional<UnifiedError::FError> Error;
+	EXPECT_EQ(LoadObject<DPackageAssetForTest>(Target, &Error), nullptr);
+	ASSERT_TRUE(Error);
+	EXPECT_TRUE(Error->Is(AssetLoadErrors::ProjectionPending));
+	EXPECT_EQ(Soft.LoadSynchronous(), nullptr);
 	const auto Before = CaptureAssetRegistryPublication();
 	EXPECT_FALSE(RefreshSavedPackages(Paths));
 	const auto After = CaptureAssetRegistryPublication();
@@ -2303,12 +2360,14 @@ TEST_F(FAsyncAssetLoadTests, ReconcileRemovesOnlyConfirmedMissingPackages)
 		EXPECT_FALSE(Removed.Assets.contains(Path));
 		EXPECT_FALSE(IsAssetRegistryProjectionFenced(Path));
 	}
+	ASSERT_NE(Soft.Get(), nullptr);
+	EXPECT_EQ(LoadObject<DPackageAssetForTest>(Target), Soft.Get());
 	FenceAssetRegistryProjection(Paths);
 	ASSERT_TRUE(RefreshSavedPackages(Paths));
 	for (const auto& Path : Paths) EXPECT_FALSE(IsAssetRegistryProjectionFenced(Path));
 }
 
-TEST_F(FAsyncAssetLoadTests, InvalidTopLevelObjectLoadsResetOutputsAndReportInvalidPath)
+TEST_F(FAsyncAssetLoadTests, InvalidTopLevelObjectLoadsReplacePreviousError)
 {
 	using namespace Durin;
 	const auto PackagePath = SaveAsset("InvalidTopLevelLoad");
@@ -2318,62 +2377,41 @@ TEST_F(FAsyncAssetLoadTests, InvalidTopLevelObjectLoadsResetOutputsAndReportInva
 	for (const auto& InvalidPath : std::array{FTopLevelAssetPath{}, PackageIdentity.GetAssetPath()})
 	{
 		SCOPED_TRACE(InvalidPath.GetPackagePath().ToString());
-		FAssetLoadReport Report{
-			.RequestedPath = PackagePath, .FinalPath = PackagePath, .PackagePath = PackagePath,
-			.CatalogRevision = 123, .RedirectChain = {PackagePath},
-			.RequestedObjectPath = ObjectPath, .ResolvedObjectPath = ObjectPath, .ObjectRedirectChain = {ObjectPath}};
 		std::optional<UnifiedError::FError> Error{std::in_place, AssetLoadErrors::NotFound, "Previous error"};
 		Error->PushContext("previous asset", ObjectPath.ToString());
 
-		EXPECT_EQ(LoadObject<DObject>(InvalidPath, &Report, &Error), nullptr);
+		EXPECT_EQ(LoadObject<DObject>(InvalidPath, &Error), nullptr);
 		ASSERT_TRUE(Error);
 		EXPECT_TRUE(Error->Is(AssetLoadErrors::InvalidPath));
 		EXPECT_EQ(Error->GetMessage(), "A top-level asset load requires a valid exact asset path.");
 		EXPECT_TRUE(Error->GetContexts().empty());
-		EXPECT_FALSE(Report.RequestedPath.IsValid());
-		EXPECT_FALSE(Report.FinalPath.IsValid());
-		EXPECT_FALSE(Report.PackagePath.IsValid());
-		EXPECT_EQ(Report.CatalogRevision, 0u);
-		EXPECT_TRUE(Report.RedirectChain.empty());
-		EXPECT_FALSE(Report.RequestedObjectPath.IsValid());
-		EXPECT_FALSE(Report.ResolvedObjectPath.IsValid());
-		EXPECT_TRUE(Report.ObjectRedirectChain.empty());
 		EXPECT_EQ(FindResidentPackage(PackagePath), nullptr);
 	}
 }
 
-TEST_F(FAsyncAssetLoadTests, PointerLoadsResetReportsAndExposeOptionalDiagnostics)
+TEST_F(FAsyncAssetLoadTests, PointerLoadsExposeOptionalDiagnostics)
 {
 	std::optional<Durin::UnifiedError::FError> WrongTypeError;
 	using namespace Durin;
 	const auto Path = SaveAsset("PointerLoadContract");
 	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
-	FAssetLoadReport Report;
-	auto* Object = LoadObject<DPackageAssetForTest>(ObjectPath, &Report);
+	auto* Object = LoadObject<DPackageAssetForTest>(ObjectPath);
 	ASSERT_NE(Object, nullptr);
 	EXPECT_EQ(Object->Value, 42);
-	EXPECT_EQ(Report.RequestedObjectPath, ObjectPath);
-	EXPECT_EQ(Report.ResolvedObjectPath, ObjectPath);
-	EXPECT_EQ(LoadPackage(Path, &Report), Object->GetPackage());
-	EXPECT_FALSE(Report.RequestedObjectPath.IsValid());
-	EXPECT_EQ(Report.RequestedPath, Path);
+	EXPECT_EQ(LoadPackage(Path), Object->GetPackage());
 
-	EXPECT_EQ(LoadObject<DPackage>(ObjectPath, &Report), nullptr);
-	const auto WrongType = LoadObject<DPackage>(ObjectPath, nullptr, &WrongTypeError);
+	const auto WrongType = LoadObject<DPackage>(ObjectPath, &WrongTypeError);
 	ASSERT_FALSE(WrongType);
 	ASSERT_TRUE(WrongTypeError);
 	EXPECT_TRUE(WrongTypeError->Is(AssetLoadErrors::TypeMismatch));
 	EXPECT_EQ(LoadObject<DPackageAssetForTest>(ObjectPath), Object);
-	EXPECT_EQ(LoadObject<DObject>(FSoftObjectPath{}, &Report), nullptr);
-	EXPECT_FALSE(Report.ResolvedObjectPath.IsValid());
-	EXPECT_EQ(LoadObject<DObject>(FTopLevelAssetPath{}, &Report), nullptr);
-	EXPECT_EQ(LoadPackage(FPackagePath{}, &Report), nullptr);
-	EXPECT_FALSE(Report.RequestedPath.IsValid());
+	EXPECT_EQ(LoadObject<DObject>(FSoftObjectPath{}, EObjectLoadFlags::NoWarn), nullptr);
+	EXPECT_EQ(LoadObject<DObject>(FTopLevelAssetPath{}, EObjectLoadFlags::NoWarn), nullptr);
+	EXPECT_EQ(LoadPackage(FPackagePath{}), nullptr);
 
 	FSoftObjectPath Missing;
 	ASSERT_TRUE(FSoftObjectPath::TryCreate("/TestAssets/PointerLoadMissing.Missing", Missing));
-	EXPECT_EQ(LoadObject<DObject>(Missing, &Report), nullptr);
-	EXPECT_EQ(Report.RequestedObjectPath, Missing);
+	EXPECT_EQ(LoadObject<DObject>(Missing, EObjectLoadFlags::NoWarn), nullptr);
 }
 
 TEST_F(FAsyncAssetLoadTests, ObjectLoadsWarnByDefaultAndHonorWarningFlags)
@@ -2397,7 +2435,7 @@ TEST_F(FAsyncAssetLoadTests, ObjectLoadsWarnByDefaultAndHonorWarningFlags)
 	EXPECT_EQ(LoadObject<DPackage>(ObjectPath.GetAssetPath(), EObjectLoadFlags::NoWarn), nullptr);
 	EXPECT_EQ(LoadObject<DPackage>(ObjectPath.GetAssetPath(), EObjectLoadFlags::Quiet), nullptr);
 	std::optional<UnifiedError::FError> Error;
-	EXPECT_EQ(LoadObject<DPackage>(ObjectPath, nullptr, &Error), nullptr);
+	EXPECT_EQ(LoadObject<DPackage>(ObjectPath, &Error), nullptr);
 	ASSERT_TRUE(Error);
 	EXPECT_TRUE(Error->Is(AssetLoadErrors::TypeMismatch));
 	EXPECT_NE(LoadObject<DPackageAssetForTest>(ObjectPath.GetAssetPath()), nullptr);
@@ -2418,7 +2456,7 @@ TEST_F(FAsyncAssetLoadTests, SyncAndAsyncObjectFailuresPreserveTheSameRequestCon
 	const auto Path = SaveAsset("SharedLoadDiagnostics");
 	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
 	std::optional<Durin::UnifiedError::FError> Error;
-	EXPECT_EQ(LoadObject<DPackage>(ObjectPath, nullptr, &Error), nullptr);
+	EXPECT_EQ(LoadObject<DPackage>(ObjectPath, &Error), nullptr);
 	ASSERT_TRUE(Error);
 	FStreamableManager Manager;
 	const auto Sync = Manager.RequestSyncLoad(ObjectPath, DPackage::StaticClass());
@@ -2437,7 +2475,7 @@ TEST_F(FAsyncAssetLoadTests, SyncAndAsyncObjectFailuresPreserveTheSameRequestCon
 		EXPECT_EQ(Contexts.back().Key, "requested object");
 		EXPECT_EQ(Contexts.back().Value, ObjectPath.ToString());
 	}
-	EXPECT_NE(LoadObject<DPackageAssetForTest>(ObjectPath, nullptr, &Error), nullptr);
+	EXPECT_NE(LoadObject<DPackageAssetForTest>(ObjectPath, &Error), nullptr);
 	EXPECT_FALSE(Error);
 }
 
@@ -2456,14 +2494,9 @@ TEST_F(FAsyncAssetLoadTests, DetailedFailureIdentifiesMissingDependencyWithoutPa
 	const auto Entry = FindPackageExact(DependencyPath);
 	ASSERT_TRUE(Entry);
 	ASSERT_TRUE(std::filesystem::remove(Entry->PhysicalPath));
-	FAssetLoadReport Report;
 	std::optional<UnifiedError::FError> Error;
 	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(RootPath);
-	EXPECT_EQ(LoadObject<DPackageAssetForTest>(ObjectPath, &Report, &Error), nullptr);
-	EXPECT_EQ(Report.RequestedObjectPath, ObjectPath);
-	EXPECT_EQ(Report.ResolvedObjectPath, ObjectPath);
-	EXPECT_EQ(Report.FinalPath, RootPath);
-	EXPECT_EQ(Report.CatalogRevision, GetAssetCatalogRevision());
+	EXPECT_EQ(LoadObject<DPackageAssetForTest>(ObjectPath, &Error), nullptr);
 	FStreamableManager Manager;
 	const auto Async = Manager.RequestAsyncLoad(ObjectPath);
 	ASSERT_TRUE(PumpUntil([&] { return Async->IsComplete(); }));
@@ -2513,10 +2546,10 @@ TEST_F(FAsyncAssetLoadTests, BatchPreservesSlotsDuplicatesAndPartialSuccess)
 	EXPECT_FLOAT_EQ(Handle->GetLoadProgress(), 0.0f);
 	ASSERT_TRUE(PumpUntil([&] { return Callbacks == 1; }));
 	EXPECT_EQ(Handle->GetDebugName(), "MixedBatch");
-	EXPECT_TRUE(Handle->IsManaged());
 	EXPECT_EQ(Handle->GetOwningManager(), &Manager);
 	EXPECT_EQ(Handle->GetRequestedAssets(), (std::vector<FSoftObjectPath>{Target, Missing, Target, {}}));
-	const auto Assets = Handle->GetLoadedAssets();
+	std::vector<DObject*> Assets;
+	Handle->GetLoadedAssets(Assets);
 	ASSERT_EQ(Assets.size(), 4u);
 	std::vector<DObject*> Appended{nullptr};
 	Handle->GetLoadedAssets(Appended);
@@ -2537,17 +2570,18 @@ TEST_F(FAsyncAssetLoadTests, BatchPreservesSlotsDuplicatesAndPartialSuccess)
 	EXPECT_FLOAT_EQ(Handle->GetProgress(), 1.0f);
 	const auto Failure = Handle->GetError();
 	Handle->ReleaseHandle();
-	EXPECT_TRUE(Manager.GetActiveHandles().empty());
-	EXPECT_FALSE(Handle->IsManaged());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
-	EXPECT_EQ(Handle->GetLoadedAssets(), (std::vector<DObject*>{nullptr, nullptr, nullptr, nullptr}));
+	std::vector<DObject*> Released;
+	Handle->GetLoadedAssets(Released);
+	EXPECT_EQ(Released, (std::vector<DObject*>{nullptr, nullptr, nullptr, nullptr}));
 	EXPECT_EQ(Handle->GetError(), Failure);
 
 	auto Sync = Manager.RequestSyncLoad(std::array{Target, Missing, Target});
 	ASSERT_TRUE(Sync->HasLoadCompleted());
 	ASSERT_TRUE(Sync->HasError());
-	const auto SyncAssets = Sync->GetLoadedAssets();
+	std::vector<DObject*> SyncAssets;
+	Sync->GetLoadedAssets(SyncAssets);
 	ASSERT_EQ(SyncAssets.size(), 3u);
 	ASSERT_NE(SyncAssets[0], nullptr);
 	EXPECT_EQ(SyncAssets[1], nullptr);
@@ -2562,7 +2596,7 @@ TEST_F(FAsyncAssetLoadTests, CombinedParentObservesBatchSlotsAsPackagesFinish)
 	const auto SecondPath = SaveAsset("BatchResidentSecond");
 	FStreamableManager Manager;
 	auto Resident = Manager.RequestSyncLoad(FSoftObjectPath(SecondPath));
-	ASSERT_NE(Resident->GetLoadedPackage(), nullptr);
+	ASSERT_NE(Resident->GetLoadedAsset(), nullptr);
 	auto Batch = Manager.RequestAsyncLoad({.TargetsToStream = {
 		Testing::MakePackageLeafAssetObjectPathForTests(FirstPath),
 		Testing::MakePackageLeafAssetObjectPathForTests(SecondPath)}});
@@ -2570,19 +2604,24 @@ TEST_F(FAsyncAssetLoadTests, CombinedParentObservesBatchSlotsAsPackagesFinish)
 	ProcessAsyncLoading(100.0, 1);
 	EXPECT_FALSE(Batch->IsComplete());
 	EXPECT_FLOAT_EQ(Parent->GetProgress(), 0.5f);
-	const auto Partial = Parent->GetLoadedAssets();
+	std::vector<DObject*> Partial;
+	Parent->GetLoadedAssets(Partial);
 	ASSERT_EQ(Partial.size(), 2u);
 	EXPECT_EQ(Partial[0], nullptr);
 	ASSERT_NE(Partial[1], nullptr);
-	EXPECT_EQ(Batch->GetLoadedPackage(), Resident->GetLoadedPackage());
+	EXPECT_EQ(Partial[1]->GetPackage(), Resident->GetLoadedAsset());
 	Resident->ReleaseHandle();
 	Batch->ReleaseHandle();
 	ASSERT_TRUE(PumpUntil([&] { return Parent->IsComplete(); }));
 	ASSERT_FALSE(Parent->HasError());
 	EXPECT_FALSE(Batch->IsActive());
 	CollectGarbage(EObjectFlags::Standalone);
-	EXPECT_EQ(Parent->GetLoadedPackage(), FindResidentPackage(FirstPath));
-	EXPECT_EQ(Parent->GetLoadedAssets()[1], Partial[1]);
+	ASSERT_NE(Parent->GetLoadedAsset(), nullptr);
+	EXPECT_EQ(Parent->GetLoadedAsset()->GetPackage(), FindResidentPackage(FirstPath));
+	std::vector<DObject*> Finished;
+	Parent->GetLoadedAssets(Finished);
+	ASSERT_EQ(Finished.size(), 2u);
+	EXPECT_EQ(Finished[1], Partial[1]);
 }
 
 TEST_F(FAsyncAssetLoadTests, CancelBatchLeavesOtherConsumerOnSharedRead)
@@ -2595,12 +2634,8 @@ TEST_F(FAsyncAssetLoadTests, CancelBatchLeavesOtherConsumerOnSharedRead)
 	auto Batch = Manager.RequestAsyncLoad({.TargetsToStream = {Target, Target},
 		.OnComplete = [](auto&) { ADD_FAILURE(); }});
 	auto Peer = Manager.RequestAsyncLoad(Target);
-	EXPECT_FALSE(Batch->HasLoadStarted());
-	EXPECT_FALSE(Peer->HasLoadStarted());
 	ProcessAsyncLoading(100.0, 100);
-	ASSERT_TRUE(Batch->HasLoadStarted());
 	ASSERT_FALSE(Batch->IsComplete());
-	ASSERT_TRUE(Peer->HasLoadStarted());
 	ASSERT_FALSE(Peer->IsComplete());
 	Batch->CancelHandle();
 	ASSERT_TRUE(PumpUntil([&] { return Peer->IsComplete(); }));
@@ -2625,7 +2660,6 @@ TEST_F(FAsyncAssetLoadTests, FirstErrorPreservesOriginThroughNestedAggregation)
 	const auto MissingTarget = MakeFormerMainObjectPath(MissingPath);
 	auto Good = Manager.RequestSyncLoad(GoodTarget);
 	ASSERT_TRUE(Good->HasLoadCompleted());
-	EXPECT_FALSE(Good->HasLoadStarted());
 	EXPECT_FALSE(Good->HasError());
 	EXPECT_FALSE(Good->WasCanceled());
 	ASSERT_EQ(Good->GetLoadedAsset(), Asset);
@@ -2651,7 +2685,9 @@ TEST_F(FAsyncAssetLoadTests, FirstErrorPreservesOriginThroughNestedAggregation)
 	ASSERT_TRUE(Parent->GetError());
 	EXPECT_TRUE(Parent->GetError()->Is(Injected));
 	EXPECT_TRUE(Parent->GetError()->GetMessage().empty());
-	EXPECT_EQ(Parent->GetLoadedAssets(), (std::vector<DObject*>{Asset, nullptr}));
+	std::vector<DObject*> Results;
+	Parent->GetLoadedAssets(Results);
+	EXPECT_EQ(Results, (std::vector<DObject*>{Asset, nullptr}));
 	auto IdentityFailure = Manager.RequestSyncLoad(FSoftObjectPath(MissingPath));
 	EXPECT_EQ(IdentityFailure->GetRequestedAssets(), (std::vector{FSoftObjectPath(MissingPath)}));
 	ASSERT_TRUE(IdentityFailure->HasError());
@@ -2674,7 +2710,9 @@ TEST_F(FAsyncAssetLoadTests, FirstErrorPreservesOriginThroughNestedAggregation)
 	EXPECT_FALSE(IdentityParent->WasCanceled());
 	ASSERT_TRUE(IdentityParent->GetError());
 	EXPECT_TRUE(IdentityParent->GetError()->Is(AssetLoadErrors::NotFound));
-	EXPECT_EQ(IdentityParent->GetLoadedAssets(), (std::vector<DObject*>{Asset, nullptr}));
+	std::vector<DObject*> IdentityResults;
+	IdentityParent->GetLoadedAssets(IdentityResults);
+	EXPECT_EQ(IdentityResults, (std::vector<DObject*>{Asset, nullptr}));
 	auto NestedIdentity = Manager.CreateCombinedHandle(std::array{IdentityParent});
 	IdentityParent.reset();
 	ASSERT_TRUE(PumpUntil([&] { return NestedIdentity->HasLoadCompleted(); }));
@@ -2735,14 +2773,14 @@ TEST_F(FPackageAssetTests, NullableLoadsResetDiagnosticsAndPreserveResidentObjec
 	const auto Target = MakeFormerMainObjectPath(Path);
 	std::optional<Durin::UnifiedError::FError> Error{std::in_place, AssetLoadErrors::NotFound};
 	static_assert(std::is_same_v<decltype(LoadObject<DPackageAssetForTest>(Target)), DPackageAssetForTest*>);
-	EXPECT_EQ(LoadObject<DPackageAssetForTest>(Target, nullptr, &Error), Asset);
+	EXPECT_EQ(LoadObject<DPackageAssetForTest>(Target, &Error), Asset);
 	EXPECT_FALSE(Error);
-	EXPECT_EQ(LoadObject<DBulkPackageAssetForTest>(Target, nullptr, &Error), nullptr);
+	EXPECT_EQ(LoadObject<DBulkPackageAssetForTest>(Target, &Error), nullptr);
 	ASSERT_TRUE(Error);
 	EXPECT_TRUE(Error->Is(AssetLoadErrors::TypeMismatch));
 	EXPECT_EQ(FindResidentPackage(Path), Package);
 	EXPECT_EQ(Asset->Value, 137);
-	EXPECT_EQ(LoadObject<DPackageAssetForTest>(Target, nullptr, &Error), Asset);
+	EXPECT_EQ(LoadObject<DPackageAssetForTest>(Target, &Error), Asset);
 	EXPECT_FALSE(Error);
 }
 
@@ -2787,7 +2825,9 @@ TEST_F(FAsyncAssetLoadTests, EmptyBatchesAreDeferredAndCancelDelegateRunsOnce)
 	ASSERT_TRUE(PumpUntil([&] { return Completions == 1; }));
 	EXPECT_TRUE(Empty->HasLoadCompleted());
 	EXPECT_FALSE(Empty->HasError());
-	EXPECT_TRUE(Empty->GetLoadedAssets().empty());
+	std::vector<DObject*> Results;
+	Empty->GetLoadedAssets(Results);
+	EXPECT_TRUE(Results.empty());
 	auto Sync = Manager.RequestSyncLoad(std::span<const FSoftObjectPath>{});
 	EXPECT_TRUE(Sync->HasLoadCompleted());
 	EXPECT_FALSE(Sync->HasError());
@@ -2807,9 +2847,9 @@ TEST_F(FAsyncAssetLoadTests, ManagedRequestsOutliveCallerUntilExplicitRelease)
 	std::weak_ptr<FStreamableHandle> Weak = Handle;
 	Handle.reset();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_FALSE(Weak.expired());
-	ASSERT_EQ(Manager.GetActiveHandles().size(), 1u);
-	Manager.GetActiveHandles().front()->ReleaseHandle();
+	ASSERT_NE(FindResidentPackage(Path), nullptr);
+	ASSERT_FALSE(Weak.expired());
+	Weak.lock()->ReleaseHandle();
 	EXPECT_TRUE(Weak.expired());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
@@ -2827,15 +2867,12 @@ TEST_F(FAsyncAssetLoadTests, FailedManagedRequestsRemainActiveUntilExplicitRelea
 	ASSERT_TRUE(PumpUntil([&] { return Handle->HasLoadCompleted(); }));
 	ASSERT_TRUE(Handle->HasError());
 	EXPECT_TRUE(Handle->IsActive());
-	EXPECT_TRUE(Handle->IsManaged());
 	EXPECT_EQ(Handle->GetOwningManager(), &Manager);
 	std::weak_ptr<FStreamableHandle> Weak = Handle;
 	Handle.reset();
-	ASSERT_EQ(Manager.GetActiveHandles().size(), 1u);
-	EXPECT_FALSE(Weak.expired());
-	Manager.GetActiveHandles().front()->ReleaseHandle();
+	ASSERT_FALSE(Weak.expired());
+	Weak.lock()->ReleaseHandle();
 	EXPECT_TRUE(Weak.expired());
-	EXPECT_TRUE(Manager.GetActiveHandles().empty());
 }
 
 TEST_F(FAsyncAssetLoadTests, CombinedLoadCompletionDoesNotWaitForChildPublicDelegates)
@@ -2903,7 +2940,7 @@ TEST_F(FAsyncAssetLoadTests, CombinedRequestRetainsCompletedChildBeforeFirstPump
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 }
 
-TEST_F(FAsyncAssetLoadTests, CombinedRequestObservesChildStartAndCancellationAfterLoad)
+TEST_F(FAsyncAssetLoadTests, CombinedRequestTracksPartialProgressAndCancellationAfterLoad)
 {
 	using namespace Durin;
 	FStreamableManager Manager;
@@ -2918,9 +2955,7 @@ TEST_F(FAsyncAssetLoadTests, CombinedRequestObservesChildStartAndCancellationAft
 	auto BudgetConsumer = Manager.RequestAsyncLoad(Resident, [&](auto&) { ++ResidentCallbacks; });
 	ProcessAsyncLoading(100.0, 100);
 	ASSERT_TRUE(BudgetConsumer->HasLoadCompleted());
-	ASSERT_TRUE(Loading->HasLoadStarted());
 	ASSERT_FALSE(Loading->IsComplete());
-	EXPECT_TRUE(Parent->HasLoadStarted());
 	EXPECT_FALSE(Parent->IsComplete());
 	int32 LoadedCount = 0, RequestedCount = 0;
 	Parent->GetLoadedCount(LoadedCount, RequestedCount);
@@ -2941,7 +2976,8 @@ TEST_F(FAsyncAssetLoadTests, CombinedRequestObservesChildStartAndCancellationAft
 	EXPECT_FALSE(Parent->HasError());
 	EXPECT_FALSE(Loading->IsActive());
 	CollectGarbage(EObjectFlags::Standalone);
-	const auto Results = Parent->GetLoadedAssets();
+	std::vector<DObject*> Results;
+	Parent->GetLoadedAssets(Results);
 	ASSERT_EQ(Results.size(), 2u);
 	EXPECT_EQ(Results[0], nullptr);
 	EXPECT_NE(Results[1], nullptr);
@@ -3041,13 +3077,12 @@ TEST_F(FAsyncAssetLoadTests, LoadedPackageUsesTheRedirectDestination)
 	auto* Package = FindResidentPackage(Destination);
 	ASSERT_NE(Package, nullptr);
 	EXPECT_EQ(Handle->GetLoadedAsset()->GetPackage(), Package);
-	EXPECT_EQ(Handle->GetLoadedPackage(), Package);
 
 	TStrongObjectPtr<DPackage> Owner(Package);
 	Handle->ReleaseHandle();
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_EQ(Handle->GetLoadedAsset(), nullptr);
-	EXPECT_EQ(Handle->GetLoadedPackage(), Package);
+	EXPECT_EQ(FindResidentPackage(Destination), Package);
 }
 
 TEST_F(FAsyncAssetLoadTests, LoadedPackageSurvivesCollectionOfTheRequestedObject)
@@ -3059,7 +3094,7 @@ TEST_F(FAsyncAssetLoadTests, LoadedPackageSurvivesCollectionOfTheRequestedObject
 	auto Handle = Manager.RequestSyncLoad(Testing::MakePackageLeafAssetObjectPathForTests(Path));
 	ASSERT_NE(Handle->GetLoadedAsset(), nullptr);
 	const FObjectKey Object(Handle->GetLoadedAsset());
-	auto* Package = Handle->GetLoadedPackage();
+	auto* Package = Handle->GetLoadedAsset()->GetPackage();
 	ASSERT_NE(Package, nullptr);
 	TStrongObjectPtr<DPackage> Owner(Package);
 
@@ -3067,18 +3102,17 @@ TEST_F(FAsyncAssetLoadTests, LoadedPackageSurvivesCollectionOfTheRequestedObject
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_EQ(Object.ResolveObjectPtr(), nullptr);
 	EXPECT_EQ(Handle->GetLoadedAsset(), nullptr);
-	EXPECT_EQ(Handle->GetLoadedPackage(), Package);
+	EXPECT_EQ(FindResidentPackage(Path), Package);
 
 	auto Combined = Manager.CreateCombinedHandle(std::array{Handle});
 	ASSERT_TRUE(PumpUntil([&] { return Combined->HasLoadCompleted(); }));
 	Owner.Reset();
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_EQ(Combined->GetLoadedAsset(), nullptr);
-	EXPECT_EQ(Combined->GetLoadedPackage(), Package);
+	EXPECT_EQ(FindResidentPackage(Path), Package);
 	Combined->ReleaseHandle();
 	CollectGarbage(EObjectFlags::Standalone);
-	EXPECT_EQ(Handle->GetLoadedPackage(), nullptr);
-	EXPECT_EQ(Combined->GetLoadedPackage(), nullptr);
+	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 }
 
 TEST_F(FAsyncAssetLoadTests, ReleasedHandlesResolveReloadedObjectsAndPackagesByPath)
@@ -3093,9 +3127,8 @@ TEST_F(FAsyncAssetLoadTests, ReleasedHandlesResolveReloadedObjectsAndPackagesByP
 	auto Combined = Manager.CreateCombinedHandle(std::array{Asset, Package});
 	ASSERT_TRUE(PumpUntil([&] { return Combined->HasLoadCompleted(); }));
 	ASSERT_NE(Asset->GetLoadedAsset(), nullptr);
-	ASSERT_NE(Package->GetLoadedPackage(), nullptr);
+	ASSERT_NE(Package->GetLoadedAsset(), nullptr);
 	EXPECT_EQ(Combined->GetLoadedAsset(), Asset->GetLoadedAsset());
-	EXPECT_EQ(Combined->GetLoadedPackage(), Package->GetLoadedPackage());
 	const FObjectKey Original(Asset->GetLoadedAsset());
 
 	Asset->ReleaseHandle();
@@ -3104,17 +3137,17 @@ TEST_F(FAsyncAssetLoadTests, ReleasedHandlesResolveReloadedObjectsAndPackagesByP
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_EQ(FindResidentPackage(PackagePath), nullptr);
 	EXPECT_EQ(Asset->GetLoadedAsset(), nullptr);
-	EXPECT_EQ(Package->GetLoadedPackage(), nullptr);
+	EXPECT_EQ(Package->GetLoadedAsset(), nullptr);
 	EXPECT_EQ(Combined->GetLoadedAsset(), nullptr);
-	EXPECT_EQ(Combined->GetLoadedPackage(), nullptr);
 
 	auto Reloaded = Manager.RequestSyncLoad(Path);
 	ASSERT_NE(Reloaded->GetLoadedAsset(), nullptr);
 	EXPECT_NE(FObjectKey(Reloaded->GetLoadedAsset()), Original);
 	EXPECT_EQ(Asset->GetLoadedAsset(), Reloaded->GetLoadedAsset());
-	EXPECT_EQ(Package->GetLoadedPackage(), Reloaded->GetLoadedPackage());
-	EXPECT_EQ(Combined->GetLoadedAsset(), Reloaded->GetLoadedAsset());
-	EXPECT_EQ(Combined->GetLoadedPackage(), Reloaded->GetLoadedPackage());
+	EXPECT_EQ(Package->GetLoadedAsset(), Reloaded->GetLoadedAsset()->GetPackage());
+	std::vector<DObject*> Results;
+	Combined->GetLoadedAssets(Results);
+	EXPECT_EQ(Results, (std::vector<DObject*>{Reloaded->GetLoadedAsset(), Package->GetLoadedAsset()}));
 }
 
 TEST_F(FAsyncAssetLoadTests, MixedSoftPathsRetainPackagesAndRequestedAssetsAcrossCollection)
@@ -3131,7 +3164,8 @@ TEST_F(FAsyncAssetLoadTests, MixedSoftPathsRetainPackagesAndRequestedAssetsAcros
 		FSoftObjectPath(FirstPath), AssetPath, FSoftObjectPath(SecondPath), FSoftObjectPath(FirstPath)}});
 	ASSERT_TRUE(PumpUntil([&] { return Handle->HasLoadCompleted(); }));
 	ASSERT_FALSE(Handle->HasError());
-	const auto Results = Handle->GetLoadedAssets();
+	std::vector<DObject*> Results;
+	Handle->GetLoadedAssets(Results);
 	ASSERT_EQ(Results.size(), 4u);
 	auto* First = Cast<DPackage>(Results[0]);
 	auto* Second = Cast<DPackage>(Results[2]);
@@ -3140,7 +3174,6 @@ TEST_F(FAsyncAssetLoadTests, MixedSoftPathsRetainPackagesAndRequestedAssetsAcros
 	ASSERT_NE(Results[1], nullptr);
 	EXPECT_EQ(Results[1]->GetPackage()->GetPackagePathIdentity(), AssetPath.GetPackagePath());
 	EXPECT_EQ(Results[3], First);
-	EXPECT_EQ(Handle->GetLoadedPackage(), First);
 	ASSERT_EQ(First->GetTopLevelAssets().size(), 1u);
 	ASSERT_EQ(Second->GetTopLevelAssets().size(), 1u);
 	const FObjectKey FirstExport(First->GetTopLevelAssets().front());
@@ -3151,14 +3184,17 @@ TEST_F(FAsyncAssetLoadTests, MixedSoftPathsRetainPackagesAndRequestedAssetsAcros
 	EXPECT_EQ(SecondExport.ResolveObjectPtr(), nullptr);
 	EXPECT_FALSE(Second->IsFullyLoaded());
 	EXPECT_TRUE(Handle->HasLoadCompleted());
-	EXPECT_EQ(Handle->GetLoadedAssets(), Results);
-	EXPECT_EQ(Handle->GetLoadedPackage(), First);
+	std::vector<DObject*> Retained;
+	Handle->GetLoadedAssets(Retained);
+	EXPECT_EQ(Retained, Results);
 	FirstExportOwner.Reset();
 	Handle->ReleaseHandle();
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_EQ(FirstExport.ResolveObjectPtr(), nullptr);
 	EXPECT_EQ(SecondExport.ResolveObjectPtr(), nullptr);
-	EXPECT_EQ(Handle->GetLoadedAssets(), (std::vector<DObject*>{nullptr, nullptr, nullptr, nullptr}));
+	std::vector<DObject*> Released;
+	Handle->GetLoadedAssets(Released);
+	EXPECT_EQ(Released, (std::vector<DObject*>{nullptr, nullptr, nullptr, nullptr}));
 }
 
 TEST_F(FAsyncAssetLoadTests, CrossManagerParentRetainsPackageAfterChildManagerDestruction)
@@ -3169,7 +3205,7 @@ TEST_F(FAsyncAssetLoadTests, CrossManagerParentRetainsPackageAfterChildManagerDe
 	auto ChildManager = std::make_unique<FStreamableManager>();
 	FStreamableManager ParentManager;
 	auto Child = ChildManager->RequestSyncLoad(FSoftObjectPath(Path));
-	auto* Package = Child->GetLoadedPackage();
+	auto* Package = Cast<DPackage>(Child->GetLoadedAsset());
 	ASSERT_NE(Package, nullptr);
 	const auto Exports = Package->GetTopLevelAssets();
 	ASSERT_EQ(Exports.size(), 1u);
@@ -3182,7 +3218,7 @@ TEST_F(FAsyncAssetLoadTests, CrossManagerParentRetainsPackageAfterChildManagerDe
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_EQ(ExportKey.ResolveObjectPtr(), nullptr);
 	EXPECT_EQ(FindResidentPackage(Path), Package);
-	EXPECT_EQ(Parent->GetLoadedPackage(), Package);
+	EXPECT_EQ(Parent->GetLoadedAsset(), Package);
 	Parent->ReleaseHandle();
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
@@ -3212,7 +3248,8 @@ TEST_F(FAsyncAssetLoadTests, CombinedChildCancellationPreservesSuccessfulPeersWi
 	EXPECT_EQ(LoadedCount, 1);
 	EXPECT_EQ(RequestedCount, 2);
 	EXPECT_FLOAT_EQ(Parent->GetLoadProgress(), 1.0f);
-	const auto Assets = Parent->GetLoadedAssets();
+	std::vector<DObject*> Assets;
+	Parent->GetLoadedAssets(Assets);
 	ASSERT_EQ(Assets.size(), 2u);
 	EXPECT_EQ(Assets[0], nullptr);
 	EXPECT_NE(Assets[1], nullptr);
@@ -3290,7 +3327,8 @@ TEST_F(FAsyncAssetLoadTests, BatchReleaseInsideCompletionDropsRetentionImmediate
 			Completed.ReleaseHandle();
 			EXPECT_FALSE(Completed.IsActive());
 			CollectGarbage(Durin::EObjectFlags::Standalone);
-			const auto Assets = Completed.GetLoadedAssets();
+			std::vector<DObject*> Assets;
+			Completed.GetLoadedAssets(Assets);
 			EXPECT_EQ(Assets, (std::vector<DObject*>{nullptr, nullptr}));
 			Nested = Manager.RequestAsyncLoad(FStreamableAsyncLoadParams{});
 			ProcessAsyncLoading();
@@ -3384,7 +3422,8 @@ TEST_F(FAsyncAssetLoadTests, LastHandleReleasesNewResidencyWithoutInvalidatingOt
 	ASSERT_TRUE(PumpUntil([&] { return First->IsComplete() && Second->IsComplete(); }));
 	ASSERT_FALSE(First->HasError());
 	ASSERT_FALSE(Second->HasError());
-	DPackage* Package = Second->GetLoadedPackage();
+	DPackage* Package = Cast<DPackage>(Second->GetLoadedAsset());
+	ASSERT_NE(Package, nullptr);
 	const auto Serial = GetLastGarbageCollectionStats().CollectionSerial;
 	ASSERT_FALSE(IsGarbageCollectionRequested());
 	First.reset();
@@ -3393,7 +3432,7 @@ TEST_F(FAsyncAssetLoadTests, LastHandleReleasesNewResidencyWithoutInvalidatingOt
 	EXPECT_EQ(GetLastGarbageCollectionStats().CollectionSerial, Serial);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(FindResidentPackage(Path), Package);
-	EXPECT_EQ(Second->GetLoadedPackage(), Package);
+	EXPECT_EQ(Second->GetLoadedAsset(), Package);
 	Second.reset();
 	EXPECT_EQ(FindResidentPackage(Path), Package);
 	EXPECT_FALSE(IsGarbageCollectionRequested());
@@ -3413,8 +3452,9 @@ TEST_F(FAsyncAssetLoadTests, SyncAndAsyncHandlesShareRetentionWithoutOwningEachO
 	ASSERT_TRUE(PumpUntil([&] { return Async->IsComplete(); }));
 	ASSERT_FALSE(Async->HasError());
 	EXPECT_FALSE(IsGarbageCollectionRequested());
-	DPackage* Package = Sync->GetLoadedPackage();
-	EXPECT_EQ(Async->GetLoadedPackage(), Package);
+	ASSERT_NE(Sync->GetLoadedAsset(), nullptr);
+	DPackage* Package = Sync->GetLoadedAsset()->GetPackage();
+	EXPECT_EQ(Async->GetLoadedAsset(), Package);
 	Sync->ReleaseHandle();
 	EXPECT_FALSE(IsGarbageCollectionRequested());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -3426,7 +3466,7 @@ TEST_F(FAsyncAssetLoadTests, SyncAndAsyncHandlesShareRetentionWithoutOwningEachO
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 	EXPECT_EQ(Sync->GetLoadedAsset(), nullptr);
-	EXPECT_EQ(Async->GetLoadedPackage(), nullptr);
+	EXPECT_EQ(Async->GetLoadedAsset(), nullptr);
 }
 
 TEST_F(FAsyncAssetLoadTests, ReleaseWhileLoadingDropsRetentionAtLoadCompletion)
@@ -3437,11 +3477,10 @@ TEST_F(FAsyncAssetLoadTests, ReleaseWhileLoadingDropsRetentionAtLoadCompletion)
 	uint32 Calls = 0;
 	auto Handle = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Path), [&](FStreamableHandle& Completed) {
 		EXPECT_FALSE(Completed.IsActive());
-		EXPECT_EQ(Completed.GetLoadedPackage(), nullptr);
+		EXPECT_EQ(Completed.GetLoadedAsset(), nullptr);
 		++Calls;
 	});
 	ProcessAsyncLoading();
-	ASSERT_TRUE(Handle->HasLoadStarted());
 	ASSERT_FALSE(Handle->IsComplete());
 	Handle->ReleaseHandle();
 	EXPECT_TRUE(Handle->IsActive());
@@ -3496,7 +3535,7 @@ TEST_F(FAsyncAssetLoadTests, CancelQueuedCompletionSuppressesCallbackAndReleases
 	EXPECT_EQ(Handle->GetOwningManager(), nullptr);
 	EXPECT_FALSE(IsGarbageCollectionRequested());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(Handle->GetLoadedPackage(), nullptr);
+	EXPECT_EQ(Handle->GetLoadedAsset(), nullptr);
 	ProcessAsyncLoading(100.0, 100);
 	EXPECT_EQ(Calls, 0u);
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
@@ -3580,39 +3619,24 @@ TEST_F(FAsyncAssetLoadTests, ResidentCallbacksAreDeferredAndCanEnqueueWithoutRee
 	EXPECT_FALSE(Nested->HasError());
 }
 
-TEST_F(FAsyncAssetLoadTests, CompletionDelegateDelaysCountHostFrames)
+TEST_F(FAsyncAssetLoadTests, CompletionDelegateWaitsForNextHostFrame)
 {
 	using namespace Durin;
-	struct FRestoreDelegateDelay
-	{
-		~FRestoreDelegateDelay() { SetStreamableDelegateDelayFrames(1); }
-	} RestoreDelay;
 	FStreamableManager Manager;
 	const auto Path = Testing::MakePackageLeafAssetObjectPathForTests(SaveAsset("DelegateDelayFrames"));
-	std::vector<int> Delivered;
-	constexpr uint64 FirstFrame = 100;
-	SetStreamableDelegateDelayFrames(3);
-	auto Long = Manager.RequestAsyncLoad(Path, [&](auto& Completed) {
+	uint32 Calls = 0;
+	auto Handle = Manager.RequestAsyncLoad(Path, [&](auto& Completed) {
 		EXPECT_FALSE(Completed.IsActive());
 		EXPECT_NE(Completed.GetLoadedAsset(), nullptr);
-		Delivered.push_back(3);
+		++Calls;
 	});
-	ProcessAsyncLoadingForFrame(FirstFrame, 100.0, 100);
-	ASSERT_TRUE(Long->HasLoadCompleted());
-	Long->ReleaseHandle();
-	EXPECT_FALSE(Long->IsActive());
-	SetStreamableDelegateDelayFrames(0);
-	auto Short = Manager.RequestAsyncLoad(Path, [&](auto&) { Delivered.push_back(1); });
-	ProcessAsyncLoadingForFrame(FirstFrame, 100.0, 100);
-	ASSERT_TRUE(Short->HasLoadCompleted());
-	EXPECT_TRUE(Delivered.empty());
-	ProcessAsyncLoadingForFrame(FirstFrame + 1, 100.0, 100);
-	EXPECT_EQ(Delivered, std::vector<int>{1});
-	ProcessAsyncLoadingForFrame(FirstFrame + 1, 100.0, 100);
-	EXPECT_EQ(Delivered, std::vector<int>{1});
-	ProcessAsyncLoadingForFrame(FirstFrame + 3, 100.0, 100);
-	EXPECT_EQ(Delivered, (std::vector<int>{1, 3}));
-	EXPECT_FALSE(Long->IsActive());
+	ProcessAsyncLoadingForFrame(100);
+	ASSERT_TRUE(Handle->HasLoadCompleted());
+	Handle->ReleaseHandle();
+	ProcessAsyncLoadingForFrame(100);
+	EXPECT_EQ(Calls, 0u);
+	ProcessAsyncLoadingForFrame(101);
+	EXPECT_EQ(Calls, 1u);
 }
 
 TEST_F(FAsyncAssetLoadTests, SingleObjectRequestCanCancelQueuedCompletionWithoutCancelingPeer)
@@ -3631,7 +3655,6 @@ TEST_F(FAsyncAssetLoadTests, SingleObjectRequestCanCancelQueuedCompletionWithout
 		.DebugName = "Single async object",
 		.ExpectedClass = DPackageAssetForTest::StaticClass()});
 	auto Peer = Manager.RequestAsyncLoad(Target, [&](auto&) { ++PeerCalls; });
-	EXPECT_TRUE(Request->IsManaged());
 	EXPECT_EQ(Request->GetDebugName(), "Single async object");
 	EXPECT_FALSE(Request->IsComplete());
 	ProcessAsyncLoading(100.0, 100);
@@ -3643,7 +3666,6 @@ TEST_F(FAsyncAssetLoadTests, SingleObjectRequestCanCancelQueuedCompletionWithout
 	Request->CancelHandle();
 	EXPECT_TRUE(Request->WasCanceled());
 	EXPECT_FALSE(Request->HasError());
-	EXPECT_FALSE(Request->IsManaged());
 	EXPECT_EQ(CancelCalls, 1u);
 	ASSERT_TRUE(PumpUntil([&] { return PeerCalls == 1; }));
 	EXPECT_FALSE(Peer->WasCanceled());
@@ -3800,7 +3822,6 @@ TEST_F(FAsyncAssetLoadTests, ColdReadRetainsResidentDependencyUntilApplication)
 
 	auto Load = Manager.RequestAsyncLoad(RootObjectPath);
 	ProcessAsyncLoading();
-	ASSERT_TRUE(Load->HasLoadStarted());
 	ASSERT_FALSE(Load->IsComplete());
 	DependencyHandle->ReleaseHandle();
 	CollectGarbage(EObjectFlags::Standalone);
@@ -3893,7 +3914,6 @@ TEST_F(FAsyncAssetLoadTests, SynchronousHandleCannotEscapeGuardedConstruction)
 	EXPECT_TRUE(Escaped->GetError().has_value());
 	EXPECT_TRUE(Escaped->IsActive());
 	EXPECT_TRUE(Escaped->HasLoadCompleted());
-	EXPECT_EQ(Escaped->GetLoadedPackage(), nullptr);
 	EXPECT_EQ(Escaped->GetLoadedAsset(), nullptr);
 	EXPECT_EQ(FindResidentPackage(Other), nullptr);
 }
@@ -3943,7 +3963,7 @@ TEST_F(FPackageAssetTests, ObjectPreloadOrdersOutersAndSkipsDuplicates)
 		GAuthoredPostLoadProbe = [&](DObject&) { ++Notifications; };
 		std::optional<UnifiedError::FError> Error;
 		DPackage* Package = nullptr;
-		EXPECT_NO_THROW(Package = LoadPackage(Path, nullptr, &Error));
+		EXPECT_NO_THROW(Package = LoadPackage(Path, &Error));
 		EXPECT_TRUE(bPreloadReturned);
 		EXPECT_EQ(Order, (std::vector<std::string>{"RootEnter", "Middle", "Leaf", "RootExit"}));
 		ASSERT_NE(Package, nullptr);
@@ -4308,8 +4328,7 @@ TEST_F(FPackageAssetTests, RemovedAuthoredFieldsDoNotLoadDependenciesOrRewriteSo
 	ASSERT_TRUE(std::filesystem::remove(TargetFile));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	DPackage* Loaded = nullptr;
-	FAssetLoadReport Report;
-	const auto Result = LoadPackage(Path, &Report, &ResultError);
+	const auto Result = LoadPackage(Path, &ResultError);
 	Loaded = Result;
 	ASSERT_TRUE(Result) << (*ResultError);
 	auto* Asset = Cast<DPackageAssetForTest>(Loaded->FindTopLevelAsset(FName(Path.GetPackageName())));
@@ -4317,7 +4336,6 @@ TEST_F(FPackageAssetTests, RemovedAuthoredFieldsDoNotLoadDependenciesOrRewriteSo
 	EXPECT_EQ(Asset->Value, 0);
 	EXPECT_EQ(Asset->Label, "preserved");
 	EXPECT_EQ(Asset->ExternalReference.Get(), nullptr);
-	EXPECT_EQ(Report.DiscardedFieldCount, 2u);
 	EXPECT_FALSE(Loaded->IsDirty());
 	EXPECT_TRUE(Loaded->IsCanonicalResaveRecommended());
 	EXPECT_EQ(FindPackage(TargetPath.GetView()), nullptr);
@@ -4338,14 +4356,12 @@ TEST_F(FPackageAssetTests, RemovedAuthoredFieldsDoNotLoadDependenciesOrRewriteSo
 	After = std::move(*AfterRead2);
 	EXPECT_NE(Before, After);
 	RestartAssetRuntimeForTests();
-	Report = {};
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadPackage(Path, &Report, &LoadedValueError);
+		auto LoadedValue = LoadPackage(Path, &LoadedValueError);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
-	EXPECT_EQ(Report.DiscardedFieldCount, 0u);
 	EXPECT_FALSE(Loaded->IsCanonicalResaveRecommended());
 }
 
@@ -4366,8 +4382,7 @@ TEST_F(FPackageAssetTests, RemovedNestedFieldsInStructArraysAreOmittedFromAuthor
 	}));
 	RestartAssetRuntimeForTests();
 	DPackage* Loaded = nullptr;
-	FAssetLoadReport Report;
-	const auto Result = LoadPackage(Path, &Report, &ResultError);
+	const auto Result = LoadPackage(Path, &ResultError);
 	Loaded = Result;
 	ASSERT_TRUE(Result) << (*ResultError);
 	auto* Asset = Cast<DContainerMigrationAssetForTest>(Loaded->FindTopLevelAsset(FName(Path.GetPackageName())));
@@ -4375,17 +4390,14 @@ TEST_F(FPackageAssetTests, RemovedNestedFieldsInStructArraysAreOmittedFromAuthor
 	ASSERT_EQ(Asset->Values.size(), 2u);
 	EXPECT_EQ(Asset->Values[0].Value, 0.0f);
 	EXPECT_EQ(Asset->Values[1].Value, 0.0f);
-	EXPECT_EQ(Report.DiscardedFieldCount, 2u);
 	ASSERT_TRUE(SavePackage(Loaded));
 	RestartAssetRuntimeForTests();
-	Report = {};
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadPackage(Path, &Report, &LoadedValueError);
+		auto LoadedValue = LoadPackage(Path, &LoadedValueError);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
-	EXPECT_EQ(Report.DiscardedFieldCount, 0u);
 }
 
 TEST_F(FPackageAssetTests, CurrentFieldTypeMismatchIsNotDiscarded)
@@ -4411,7 +4423,7 @@ TEST_F(FPackageAssetTests, CurrentFieldTypeMismatchIsNotDiscarded)
 	DPackage* Loaded = nullptr;
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadPackage(Path, nullptr, &LoadedValueError);
+		auto LoadedValue = LoadPackage(Path, &LoadedValueError);
 		Loaded = LoadedValue;
 		ASSERT_FALSE(LoadedValue);
 		ASSERT_TRUE(LoadedValueError);
@@ -4446,10 +4458,9 @@ TEST_F(FPackageAssetTests, HistoricalRoutesStillConvertAndRejectIncompatibleStor
 		}));
 		RestartAssetRuntimeForTests();
 		DPackage* Loaded = nullptr;
-		FAssetLoadReport Report;
 		FAssetLoadAudit Audit;
 		FScopedAssetLoadAudit AuditScope(Audit);
-		const auto Result = LoadPackage(Path, &Report, &ResultError);
+		const auto Result = LoadPackage(Path, &ResultError);
 		Loaded = Result;
 		if (bWrongType)
 		{
@@ -4462,7 +4473,6 @@ TEST_F(FPackageAssetTests, HistoricalRoutesStillConvertAndRejectIncompatibleStor
 		ASSERT_NE(Asset, nullptr);
 		EXPECT_EQ(Asset->Anchor, 19);
 		EXPECT_EQ(Asset->Merged, 7);
-		EXPECT_EQ(Report.DiscardedFieldCount, 0u);
 		ASSERT_EQ(Audit.DeprecatedRouteEvidence.size(), 1u);
 		EXPECT_EQ(Audit.DeprecatedRouteEvidence.front().DeprecatedPropertyName, "Left_DEPRECATED");
 	}
@@ -4494,16 +4504,13 @@ TEST_F(FPackageAssetTests, LegacyFieldNormalizationPreservesCallbackMutationsAnd
 	GAuthoredPostLoadProbe = [](DObject& Object) {
 		ReportAssetLoadMutation(&Object, "Tests.PostLoad", "PostLoad observation");
 	};
-	FAssetLoadReport Report;
-	const auto Ordinary = LoadPackage(Path, &Report, &OrdinaryError);
+	const auto Ordinary = LoadPackage(Path, &OrdinaryError);
 	ASSERT_TRUE(Ordinary);
-	EXPECT_EQ(Report.CanonicalizedIdentityCount, 1u);
-	EXPECT_EQ(Report.NonUpgradeMutationCount, 2u);
 	EXPECT_TRUE(Ordinary->IsCanonicalResaveRecommended());
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	FAssetLoadAudit Audit;
 	FScopedAssetLoadAudit AuditScope(Audit);
-	const auto Loaded = LoadPackage(Path, nullptr, &LoadedError);
+	const auto Loaded = LoadPackage(Path, &LoadedError);
 	ASSERT_TRUE(Loaded) << (*LoadedError);
 	auto* Asset = Cast<DPackageAssetForTest>(Loaded->FindTopLevelAsset(FName(Path.GetPackageName())));
 	ASSERT_NE(Asset, nullptr);
@@ -4543,17 +4550,15 @@ TEST_F(FPackageAssetTests, NestedLegacyFieldsNormalizeForDeltaAndCompleteValues)
 			FReflectionSchemaCatalog::Capture(), Inspection, nullptr, true, {}));
 		EXPECT_EQ(Inspection.CanonicalizationEvidence.size(), Source->Values.size());
 		RestartAssetRuntimeForTests();
-		FAssetLoadReport Report;
 		FAssetLoadAudit Audit;
 		FScopedAssetLoadAudit AuditScope(Audit);
-		const auto Loaded = LoadPackage(Path, &Report, &LoadedError);
+		const auto Loaded = LoadPackage(Path, &LoadedError);
 		ASSERT_TRUE(Loaded) << (*LoadedError);
 		auto* Asset = Cast<DContainerMigrationAssetForTest>(Loaded->FindTopLevelAsset(FName(Path.GetPackageName())));
 		ASSERT_NE(Asset, nullptr);
 		ASSERT_EQ(Asset->Values.size(), 2u);
 		EXPECT_FLOAT_EQ(Asset->Values[0].Value, 11.0f);
 		EXPECT_FLOAT_EQ(Asset->Values[1].Value, 22.0f);
-		EXPECT_EQ(Report.DiscardedFieldCount, 0u);
 		EXPECT_TRUE(Audit.DeprecatedRouteEvidence.empty());
 		ASSERT_EQ(Audit.CanonicalizationEvidence.size(), Asset->Values.size());
 		for (const auto& Entry : Audit.CanonicalizationEvidence)
@@ -4583,7 +4588,7 @@ TEST_F(FPackageAssetTests, CanonicalFieldIdentityCollisionsRejectBeforeSkeletonC
 	}));
 	RestartAssetRuntimeForTests();
 	const uint32 Before = GPackageAssetPostLoadCount;
-	const auto Loaded = LoadPackage(Path, nullptr, &LoadedError);
+	const auto Loaded = LoadPackage(Path, &LoadedError);
 	ASSERT_FALSE(Loaded);
 	ASSERT_TRUE(LoadedError);
 	EXPECT_TRUE(LoadedError->Is(PackageReadErrors::CorruptFile));
@@ -4664,7 +4669,7 @@ TEST_F(FPackageAssetTests, CurrentNestedFieldTypeMismatchIsNotDiscarded)
 	DPackage* Loaded = nullptr;
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadPackage(Path, nullptr, &LoadedValueError);
+		auto LoadedValue = LoadPackage(Path, &LoadedValueError);
 		Loaded = LoadedValue;
 		ASSERT_FALSE(LoadedValue);
 		ASSERT_TRUE(LoadedValueError);
@@ -4694,10 +4699,10 @@ TEST_F(FPackageAssetTests, RemovedFieldsDoNotRelaxWireOrCookedConsumptionValidat
 	DPackage* Loaded = nullptr;
 	const AssetPrivate::FAssetPackageReadContext Cooked{.PackageBytes = Bytes,
 		.PackagePath = Path, .bCooked = true};
-	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Cooked, Loaded, nullptr, {}, {}));
+	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Cooked, Loaded, {}, {}));
 	EXPECT_EQ(Loaded, nullptr);
 	Bytes.back() ^= std::byte{1};
-	const auto Result = Durin::AssetPrivate::TaggedPackage::Load({Bytes, {}, Path}, Loaded, nullptr, {}, {});
+	const auto Result = Durin::AssetPrivate::TaggedPackage::Load({Bytes, {}, Path}, Loaded, {}, {});
 	EXPECT_FALSE(Result);
 	EXPECT_EQ(Loaded, nullptr);
 }
@@ -4778,7 +4783,6 @@ TEST_F(FPackageAssetTests, PreparedGraphsLoadScopeRetainsOnlyAttemptDependencies
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Sources[Index].Storage.GetMainBytes(),
 			Testing::GetTestWorkDirectory() / "Assets" / std::format("PrepareOwnedRoot{}.dasset", Index)));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	const auto Resources = GetPackageResourceManager().GetRegisteredPackageCount();
 	FPackageGraphPrepareOptions Options;
 	Options.AdmittedClasses = {DPackageAssetForTest::StaticClass(), DObject::StaticClass()};
 	std::vector<FPreparedPackageGraph> Graphs;
@@ -4794,7 +4798,7 @@ TEST_F(FPackageAssetTests, PreparedGraphsLoadScopeRetainsOnlyAttemptDependencies
 		ASSERT_TRUE(Scope.Unload(Targets));
 		EXPECT_EQ(FindResidentPackage(DependencyPath), nullptr);
 		EXPECT_EQ(FindResidentPackage(BulkPath), nullptr);
-		EXPECT_EQ(GetPackageResourceManager().GetRegisteredPackageCount(), Resources);
+		EXPECT_FALSE(GetPackageResourceManager().FindPackage(BulkPath.ToString()));
 	}
 	FPackageLoadTransaction Scope;
 	Options.DependencyLoadScope = &Scope;
@@ -4817,7 +4821,7 @@ TEST_F(FPackageAssetTests, PreparedGraphsLoadScopeRetainsOnlyAttemptDependencies
 	ASSERT_TRUE(Scope.Unload(Targets));
 	EXPECT_EQ(FindResidentPackage(DependencyPath), nullptr);
 	EXPECT_EQ(FindResidentPackage(BulkPath), nullptr);
-	EXPECT_EQ(GetPackageResourceManager().GetRegisteredPackageCount(), Resources);
+	EXPECT_FALSE(GetPackageResourceManager().FindPackage(BulkPath.ToString()));
 	EXPECT_EQ(FindResidentPackage(OtherPath), Other->GetPackage());
 	EXPECT_EQ(Other->Value, 701);
 	EXPECT_TRUE(Other->GetPackage()->IsDirty());
@@ -4948,7 +4952,7 @@ TEST_F(FPackageAssetTests, ExplicitLoadScopeSavedDependencyExceptionDoesNotFollo
 	}
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadPackage(OwnerPath, nullptr, &LoadedValueError);
+		auto LoadedValue = LoadPackage(OwnerPath, &LoadedValueError);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -4958,7 +4962,7 @@ TEST_F(FPackageAssetTests, ExplicitLoadScopeSavedDependencyExceptionDoesNotFollo
 	ASSERT_FALSE(PreviousOwner.IsValid());
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadPackage(OwnerPath, nullptr, &LoadedValueError);
+		auto LoadedValue = LoadPackage(OwnerPath, &LoadedValueError);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -4998,11 +5002,12 @@ TEST_F(FPackageAssetTests, ScheduledResidencyReleasePreservesSharedDependencyUnt
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(FirstPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SecondPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(BulkPath));
-	const auto ResourceCount = GetPackageResourceManager().GetRegisteredPackageCount();
 	auto FirstHandle = GetStreamableManager().RequestSyncLoad(MakeFormerMainObjectPath(FirstPath));
 	auto SecondHandle = GetStreamableManager().RequestSyncLoad(MakeFormerMainObjectPath(SecondPath));
-	DPackage* LoadedFirst = FirstHandle->GetLoadedPackage();
-	DPackage* LoadedSecond = SecondHandle->GetLoadedPackage();
+	ASSERT_NE(FirstHandle->GetLoadedAsset(), nullptr);
+	DPackage* LoadedFirst = FirstHandle->GetLoadedAsset()->GetPackage();
+	ASSERT_NE(SecondHandle->GetLoadedAsset(), nullptr);
+	DPackage* LoadedSecond = SecondHandle->GetLoadedAsset()->GetPackage();
 	ASSERT_TRUE(LoadedFirst);
 	ASSERT_TRUE(LoadedSecond);
 	const auto Resource = GetPackageResourceManager().FindPackage(BulkPath.ToString());
@@ -5021,7 +5026,7 @@ TEST_F(FPackageAssetTests, ScheduledResidencyReleasePreservesSharedDependencyUnt
 	EXPECT_EQ(FindResidentPackage(SecondPath), nullptr);
 	EXPECT_EQ(FindResidentPackage(BulkPath), nullptr);
 	EXPECT_TRUE(Resource->IsRetired());
-	EXPECT_EQ(GetPackageResourceManager().GetRegisteredPackageCount(), ResourceCount);
+	EXPECT_FALSE(GetPackageResourceManager().FindPackage(BulkPath.ToString()));
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(FirstPath));
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(SecondPath));
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(BulkPath));
@@ -5052,10 +5057,10 @@ TEST_F(FPackageAssetTests, StreamableReleaseKeepsOnlyIndependentOwners)
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 	EXPECT_EQ(Handle->GetLoadedAsset(), nullptr);
-	EXPECT_EQ(Handle->GetLoadedPackage(), nullptr);
 	Handle = GetStreamableManager().RequestSyncLoad(FSoftObjectPath(Path));
 	ASSERT_FALSE(Handle->HasError());
-	Package = Handle->GetLoadedPackage();
+	Package = Cast<DPackage>(Handle->GetLoadedAsset());
+	ASSERT_NE(Package, nullptr);
 	Package->MarkDirty();
 	Handle->ReleaseHandle();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -5081,7 +5086,8 @@ TEST_F(FPackageAssetTests, RuntimeDirtyStateDoesNotRetainReleasedDependencies)
 	auto Handle = GetStreamableManager().RequestSyncLoad(FSoftObjectPath(RootPath));
 	ASSERT_FALSE(Handle->HasError());
 	FindResidentPackage(DependencyPath)->MarkDirty();
-	Handle->GetLoadedPackage()->MarkDirty();
+	ASSERT_NE(Handle->GetLoadedAsset(), nullptr);
+	Handle->GetLoadedAsset()->GetPackage()->MarkDirty();
 	Handle->ReleaseHandle();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(FindResidentPackage(RootPath), nullptr);
@@ -5107,7 +5113,6 @@ TEST_F(FPackageAssetTests, ExplicitLoadScopeRetainsIndependentDependenciesUntilR
 	ASSERT_TRUE(SavePackage(Root->GetPackage()));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(RootPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(BulkPath));
-	const auto Count = GetPackageResourceManager().GetRegisteredPackageCount();
 	FPackageLoadTransaction Scope;
 	DPackage* Loaded = nullptr;
 	const auto Result = Scope.LoadPackageDetailed(RootPath);
@@ -5116,7 +5121,6 @@ TEST_F(FPackageAssetTests, ExplicitLoadScopeRetainsIndependentDependenciesUntilR
 	ASSERT_NE(Loaded, nullptr);
 	EXPECT_EQ(FindResidentPackage(RootPath), Loaded);
 	ASSERT_NE(FindResidentPackage(BulkPath), nullptr);
-	EXPECT_GT(GetPackageResourceManager().GetRegisteredPackageCount(), Count);
 	ASSERT_NE(GetPackageResourceManager().FindPackage(BulkPath.ToString()), nullptr);
 	DBulkPackageAssetForTest* Retained = nullptr;
 	{
@@ -5127,7 +5131,7 @@ TEST_F(FPackageAssetTests, ExplicitLoadScopeRetainsIndependentDependenciesUntilR
 	ASSERT_NE(Retained, nullptr);
 	EXPECT_TRUE(Scope.Unload());
 	EXPECT_EQ(FindResidentPackage(BulkPath), nullptr);
-	EXPECT_EQ(GetPackageResourceManager().GetRegisteredPackageCount(), Count);
+	EXPECT_FALSE(GetPackageResourceManager().FindPackage(BulkPath.ToString()));
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(RootPath));
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(BulkPath));
 }
@@ -5278,7 +5282,7 @@ TEST_F(FPackageAssetTests, TypeDefaultContainersEvolveAndForcedSnapshotsRemainCo
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 		*TypeDefault = FVector3(6.0, 7.0, 9.0);
 		WriteTestBytes(File, Encoded->PackageBytes);
-		const auto Loaded = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedError);
+		const auto Loaded = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), &LoadedError);
 		Asset = Loaded;
 		ASSERT_TRUE(Loaded) << (*LoadedError);
 		const bool bPinned = Encoded != &Sparse;
@@ -6267,7 +6271,7 @@ TEST_F(FPackageAssetTests, FailedGenerationCanRetryBeforeHostCollection)
 			FailedKey = FObjectKey(Object.GetPackage());
 			Ar.Fail(EArchiveFailureCode::InvalidData, "Rejected deferred generation");
 		};
-		const auto Rejected = LoadPackage(Path, nullptr, &RejectedError);
+		const auto Rejected = LoadPackage(Path, &RejectedError);
 		ASSERT_FALSE(Rejected);
 		ASSERT_TRUE(RejectedError);
 		EXPECT_TRUE(RejectedError->Is(PackageReadErrors::CorruptFile));
@@ -6277,7 +6281,7 @@ TEST_F(FPackageAssetTests, FailedGenerationCanRetryBeforeHostCollection)
 		EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
 		EXPECT_EQ(FindResidentPackage(Path), nullptr);
 		GAuthoredLoadProbe = {};
-		const auto Retried = LoadPackage(Path, nullptr, &RetriedError);
+		const auto Retried = LoadPackage(Path, &RetriedError);
 		ASSERT_TRUE(Retried) << (*RetriedError);
 		Replacement = Retried;
 		ReplacementOwner.Reset(Replacement);
@@ -6345,7 +6349,7 @@ TEST_F(FPackageAssetTests, CyclicLoadsCompleteTogetherAndRejectPrematurePublicAc
 		DPackage* Premature = nullptr;
 		{
 			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = LoadPackage(APath, nullptr, &LoadedValueError);
+			auto LoadedValue = LoadPackage(APath, &LoadedValueError);
 			Premature = LoadedValue;
 			ASSERT_FALSE(LoadedValue);
 			ASSERT_TRUE(LoadedValueError);
@@ -6355,7 +6359,7 @@ TEST_F(FPackageAssetTests, CyclicLoadsCompleteTogetherAndRejectPrematurePublicAc
 		DPackage* Completed = nullptr;
 		{
 			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = LoadPackage(IndependentPath, nullptr, &LoadedValueError);
+			auto LoadedValue = LoadPackage(IndependentPath, &LoadedValueError);
 			Completed = LoadedValue;
 			ASSERT_TRUE(LoadedValue);
 		}
@@ -6364,7 +6368,7 @@ TEST_F(FPackageAssetTests, CyclicLoadsCompleteTogetherAndRejectPrematurePublicAc
 		DPackage* Recursive = nullptr;
 		{
 			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = LoadPackage(ReentrantPath, nullptr, &LoadedValueError);
+			auto LoadedValue = LoadPackage(ReentrantPath, &LoadedValueError);
 			Recursive = LoadedValue;
 			ASSERT_FALSE(LoadedValue);
 			ASSERT_TRUE(LoadedValueError);
@@ -6387,7 +6391,7 @@ TEST_F(FPackageAssetTests, CyclicLoadsCompleteTogetherAndRejectPrematurePublicAc
 	DPackage* Loaded = nullptr;
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadPackage(APath, nullptr, &LoadedValueError);
+		auto LoadedValue = LoadPackage(APath, &LoadedValueError);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -6407,7 +6411,7 @@ TEST_F(FPackageAssetTests, CyclicLoadsCompleteTogetherAndRejectPrematurePublicAc
 	};
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadPackage(APath, nullptr, &LoadedValueError);
+		auto LoadedValue = LoadPackage(APath, &LoadedValueError);
 		Loaded = LoadedValue;
 		ASSERT_FALSE(LoadedValue);
 		ASSERT_TRUE(LoadedValueError);
@@ -7017,7 +7021,7 @@ TEST_F(FPackageAssetTests, OrdinaryPublishesAndLoadsExternalClosure)
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	DBulkPackageAssetForTest* ReloadedBulk = nullptr;
 	const auto ReloadBulkResult =
-		Durin::LoadObject<DBulkPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &ReloadBulkResultError);
+		Durin::LoadObject<DBulkPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &ReloadBulkResultError);
 		ReloadedBulk = ReloadBulkResult;
 	ASSERT_TRUE(ReloadBulkResult) << (*ReloadBulkResultError);
 	ASSERT_NE(ReloadedBulk, nullptr);
@@ -7099,7 +7103,7 @@ TEST_F(FPackageAssetTests, InlineSaveRemovesObsoleteCompanion)
 	}
 }
 
-TEST_F(FPackageAssetTests, FieldBulkClosurePreservesLazyReadsAndBoundedScratch)
+TEST_F(FPackageAssetTests, FieldBulkClosurePreservesLazyPayloadAndRetiresResource)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -7123,7 +7127,7 @@ TEST_F(FPackageAssetTests, FieldBulkClosurePreservesLazyReadsAndBoundedScratch)
 	SegmentPath.replace_extension(".dbulk");
 	ASSERT_TRUE(std::filesystem::is_regular_file(SegmentPath));
 	EXPECT_EQ(std::filesystem::file_size(SegmentPath), PayloadBytes);
-	EXPECT_EQ(GetPackageResourceManager().GetRegisteredPackageCount(), 0u);
+	EXPECT_FALSE(GetPackageResourceManager().FindPackage(Path.ToString()));
 
 	DObject* LoadedObject = nullptr;
 	{
@@ -7134,32 +7138,22 @@ TEST_F(FPackageAssetTests, FieldBulkClosurePreservesLazyReadsAndBoundedScratch)
 	auto* Loaded = Cast<DBulkPackageAssetForTest>(LoadedObject);
 	ASSERT_NE(Loaded, nullptr);
 	EXPECT_FALSE(Loaded->Payload.IsMemoryResident());
-	EXPECT_EQ(GetPackageResourceManager().GetRegisteredPackageCount(), 1u);
 	const FPackageResourceHandle Resource =
 		GetPackageResourceManager().FindPackage(Path.ToString());
 	ASSERT_NE(Resource, nullptr);
-	const FPackageResourceReadStats MetadataReadStats = Resource->GetReadStats();
-	EXPECT_GT(MetadataReadStats.ValidationReadCount, 0u);
-	EXPECT_EQ(MetadataReadStats.ValidationBytesRead, PayloadBytes);
-	EXPECT_LE(MetadataReadStats.PeakValidationScratchBytes, 64u * 1024u);
-	EXPECT_EQ(MetadataReadStats.RequestCount, 0u);
-	EXPECT_EQ(MetadataReadStats.RequestedBytes, 0u);
+	EXPECT_EQ(Resource->GetSegmentExtent(), PayloadBytes);
 
 	const FPackageResourceReadResult LoadedPayload = Loaded->Payload.GetPayload().GetResult();
 	ASSERT_TRUE(LoadedPayload) << Durin::FormatPackageResourceReadError(LoadedPayload);
 	EXPECT_EQ(LoadedPayload->GetSize(), PayloadBytes);
 	EXPECT_TRUE(std::ranges::equal(LoadedPayload->GetBytes(), Payload));
 	EXPECT_FALSE(Loaded->Payload.IsMemoryResident());
-	const FPackageResourceReadStats AccessReadStats = Resource->GetReadStats();
-	EXPECT_EQ(AccessReadStats.ValidationBytesRead, PayloadBytes);
-	EXPECT_EQ(AccessReadStats.RequestCount, 1u);
-	EXPECT_EQ(AccessReadStats.RequestedBytes, PayloadBytes);
 
 	ASSERT_TRUE(SavePackage(Loaded->GetPackage()));
 	EXPECT_EQ(std::filesystem::file_size(SegmentPath), PayloadBytes);
 
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
-	EXPECT_EQ(GetPackageResourceManager().GetRegisteredPackageCount(), 0u);
+	EXPECT_FALSE(GetPackageResourceManager().FindPackage(Path.ToString()));
 }
 
 #if DURIN_WITH_EDITOR
@@ -7434,7 +7428,7 @@ TEST_F(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossCook
 	EXPECT_EQ(FFileHelper::LoadFileToArray(SourceData->PhysicalPath).value(), Main);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SourcePath));
 	DPackage* Loaded = nullptr;
-	ASSERT_TRUE(TaggedPackage::Load(Context, Loaded, nullptr, {}, {}));
+	ASSERT_TRUE(TaggedPackage::Load(Context, Loaded, {}, {}));
 	ASSERT_NE(Loaded, nullptr);
 	EXPECT_FALSE(Loaded->HasAnyObjectFlags(EObjectFlags::Standalone));
 	EXPECT_FALSE(Loaded->HasAnyInternalFlags(EObjectInternalFlags::RootSet));
@@ -7499,7 +7493,7 @@ TEST_F(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 				if (Operation == 0 || Operation == 4)
 				{
 					std::optional<UnifiedError::FError> Error;
-					auto Attempt = [&] { Package = LoadPackage(TargetPath, nullptr, &Error); };
+					auto Attempt = [&] { Package = LoadPackage(TargetPath, &Error); };
 					if (Operation == 0) Attempt();
 					else std::thread(Attempt).join();
 					ASSERT_TRUE(Error);
@@ -7508,7 +7502,7 @@ TEST_F(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 				else if (Operation == 1)
 					{
 						std::optional<Durin::UnifiedError::FError> LoadedValueError;
-						auto LoadedValue = LoadObject<DPackageAssetForTest>(TargetObjectPath, nullptr, &LoadedValueError);
+						auto LoadedValue = LoadObject<DPackageAssetForTest>(TargetObjectPath, &LoadedValueError);
 						Object = LoadedValue;
 						ASSERT_FALSE(LoadedValue);
 						ASSERT_TRUE(LoadedValueError);
@@ -7524,7 +7518,7 @@ TEST_F(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 			if (Phase == 0) GPackageConstructorLoadProbe = Probe;
 			else GPackagePostLoadProbe = Probe;
 			DPackage* Loaded = nullptr;
-			const auto Result = Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr, {}, {});
+			const auto Result = Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, {}, {});
 			GPackageConstructorLoadProbe = {};
 			GPackagePostLoadProbe = {};
 			EXPECT_FALSE(Result) << (Result ? std::string{} : Result.error().ToString());
@@ -7539,7 +7533,7 @@ TEST_F(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 		}
 	}
 	DPackage* Loaded = nullptr;
-	ASSERT_TRUE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr, {}, {}));
+	ASSERT_TRUE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, {}, {}));
 	ASSERT_NE(Loaded, nullptr);
 	MarkObjectHierarchyAsGarbage(Loaded);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -7592,16 +7586,16 @@ TEST_F(FPackageAssetTests, DependencyPolicyControlsBothResolversAndRollback)
 	DPackage* Loaded = nullptr;
 	const auto SavedRollback = Context.DependencyLoadPolicy->Rollback;
 	Context.DependencyLoadPolicy->Rollback = {};
-	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr,
+	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded,
 		[&](DPackage*) -> std::expected<void, Durin::UnifiedError::FError> { ++SkeletonCalls; return {}; }, {}));
 	EXPECT_EQ(SkeletonCalls, 0u);
 	EXPECT_EQ(PackageCalls, 0u);
 	Context.DependencyLoadPolicy->Rollback = SavedRollback;
 	DPackage* UnrelatedLoaded = nullptr;
-	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr,
+	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded,
 		[&](DPackage*) -> std::expected<void, Durin::UnifiedError::FError> {
 			std::optional<Durin::UnifiedError::FError> LoadedError;
-			auto Loaded = LoadPackage(UnrelatedPath, nullptr, &LoadedError);
+			auto Loaded = LoadPackage(UnrelatedPath, &LoadedError);
 			UnrelatedLoaded = Loaded;
 			return Loaded ? std::expected<void, Durin::UnifiedError::FError>{} : std::unexpected((*LoadedError));
 		}, {}));
@@ -7613,12 +7607,12 @@ TEST_F(FPackageAssetTests, DependencyPolicyControlsBothResolversAndRollback)
 	EXPECT_EQ(FindPackage(UnrelatedPath.GetView()), UnrelatedLoaded);
 	bRejectPackage = false;
 	bRejectObject = true;
-	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr, {}, {}));
+	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, {}, {}));
 	EXPECT_EQ(Loaded, nullptr);
 	EXPECT_EQ(ObjectCalls, 1u);
 	EXPECT_EQ(Rollbacks, 2u);
 	bRejectObject = false;
-	const auto Result = Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr,
+	const auto Result = Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded,
 		[&](DPackage*) -> std::expected<void, Durin::UnifiedError::FError> { Context.DependencyLoadPolicy.reset(); return {}; }, {});
 	ASSERT_TRUE(Result) << (Result ? std::string{} : Result.error().ToString());
 	ASSERT_NE(Loaded, nullptr);
@@ -7675,7 +7669,7 @@ TEST_F(FPackageAssetTests, PrivateDependencyCycleUsesOnlyCapturedSkeletons)
 		FAssetPackageReadContext Context{Bytes.PackageBytes, Bytes.BulkBytes, Path};
 		Context.DependencyLoadPolicy = Policy;
 		Context.bPrivateGraph = true;
-		return Durin::AssetPrivate::TaggedPackage::Load(Context, Out, nullptr, [&](DPackage* Skeleton) -> std::expected<void, Durin::UnifiedError::FError> {
+		return Durin::AssetPrivate::TaggedPackage::Load(Context, Out, [&](DPackage* Skeleton) -> std::expected<void, Durin::UnifiedError::FError> {
 			EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
 			Loaded.emplace(Path, Skeleton);
 			return {};
@@ -7708,31 +7702,20 @@ TEST_F(FPackageAssetTests, LoadsOwnedBulkWithoutGlobalRegistrationOrSourceFiles)
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
 	FByteBuffer Payload(static_cast<size_t>(EditorBulkDataExternalThreshold + 17), std::byte{0x6b});
 	ASSERT_TRUE(Asset->Payload.UpdatePayload(Payload));
-	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
-	FAssetPackageEncodedClosure Closure;
-	ASSERT_TRUE(EncodeTestPackage(Asset->GetPackage(), Closure, EPackageSaveMode::Complete));
-	FPackageBulkDataEntry Entry{
-		.FieldIndex = 1, .Placement = EPackageBulkDataPlacement::External,
-		.LogicalSize = Payload.size(), .StoredSize = Payload.size(),
-		.Alignment = EditorBulkDataExternalAlignment, .ContentId = FXxHash128::HashBuffer(Payload)};
-	FPackageResourceHandle Resource;
-	std::string Error;
-	{
-		auto ValueResult = CreateOwnedPackageResource({Closure.BulkBytes.size(), FXxHash128::HashBuffer(Closure.BulkBytes)}, std::span{&Entry, 1}, Closure.BulkBytes);
-		ASSERT_TRUE(ValueResult);
-		Resource = std::move(*ValueResult);
-	}
+	ASSERT_TRUE(SavePackage(Asset->GetPackage(), {.Mode = EPackageSaveMode::Complete}));
+	auto Prepared = FPreparedPackageResource::Read(Path, FindPackageExact(Path)->PhysicalPath, 1024 * 1024);
+	ASSERT_TRUE(Prepared);
+	const auto Main = Prepared->GetMainBytes();
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 	ASSERT_FALSE(GetPackageResourceManager().FindPackage(Path.ToString()));
 	FAssetPackageReadContext Context{
-		.PackageBytes = Closure.PackageBytes, .PackagePath = Path,
-		.PhysicalBulkBytes = Closure.BulkBytes.size(), .bResourceBackedBulk = true};
-	Closure.BulkBytes.clear();
-	Closure.BulkBytes.shrink_to_fit();
+		.PackageBytes = Main, .PackagePath = Path,
+		.PhysicalBulkBytes = Payload.size(), .bResourceBackedBulk = true};
 	DPackage* Loaded = nullptr;
-	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr, {}, {}));
+	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, {}, {}));
 	EXPECT_EQ(Loaded, nullptr);
-	Context.BulkResource = Resource;
+	Context.BulkResource = Prepared->GetBulkResource();
+	*Prepared = {};
 	Context.bPrivateGraph = true;
 	Context.DependencyLoadPolicy = FAssetPackageDependencyLoadPolicy{
 		.ResolvePackage = [](const FPackagePath&, DPackage*&) -> std::expected<void, Durin::UnifiedError::FError> {
@@ -7740,10 +7723,9 @@ TEST_F(FPackageAssetTests, LoadsOwnedBulkWithoutGlobalRegistrationOrSourceFiles)
 		.ResolveObject = [](const FSoftObjectPath&, DObject*&) -> std::expected<void, Durin::UnifiedError::FError> {
 			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::MissingDependency, "Unexpected private object."}); },
 		.Rollback = [] {}, .bRejectImplicitLiveLoads = true};
-	const auto Result = Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr,
+	const auto Result = Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded,
 		[&](DPackage*) -> std::expected<void, Durin::UnifiedError::FError> {
 			Context.BulkResource.reset();
-			Resource.reset();
 			return {};
 		}, {});
 	ASSERT_TRUE(Result) << (Result ? std::string{} : Result.error().ToString());
@@ -7754,7 +7736,7 @@ TEST_F(FPackageAssetTests, LoadsOwnedBulkWithoutGlobalRegistrationOrSourceFiles)
 	EXPECT_FALSE(SavePackage(Loaded));
 	FAssetPackageEncodedClosure Recaptured;
 	ASSERT_TRUE(EncodeTestPackage(Loaded, Recaptured, EPackageSaveMode::Complete));
-	EXPECT_EQ(Recaptured.PackageBytes, Closure.PackageBytes);
+	EXPECT_TRUE(std::ranges::equal(Recaptured.PackageBytes, Main));
 	auto* LoadedAsset = static_cast<DBulkPackageAssetForTest*>(Loaded->FindTopLevelAsset(Path.GetPackageName()));
 	ASSERT_NE(LoadedAsset, nullptr);
 	EXPECT_FALSE(GetPackageResourceManager().FindPackage(Path.ToString()));
@@ -7932,7 +7914,7 @@ TEST_F(FPackageAssetTests, LoadBindsValidatedBulkBeforeConstructingObjects)
 		uint32 Skeletons = 0;
 		auto OnSkeleton = [&](DPackage*) -> std::expected<void, Durin::UnifiedError::FError> { ++Skeletons; return {}; };
 		DPackage* Loaded = nullptr;
-		const auto Result = TaggedPackage::Load(Context, Loaded, nullptr, OnSkeleton, {});
+		const auto Result = TaggedPackage::Load(Context, Loaded, OnSkeleton, {});
 		ASSERT_FALSE(Result);
 		EXPECT_TRUE(Result.error().Is(AssetLoadErrors::StaleData));
 		EXPECT_EQ(Bindings, 1u);
@@ -7940,7 +7922,7 @@ TEST_F(FPackageAssetTests, LoadBindsValidatedBulkBeforeConstructingObjects)
 		EXPECT_EQ(Loaded, nullptr);
 		// Corrupt package bytes must fail before exposing any entries to the binder.
 		Encoded.PackageBytes.back() ^= std::byte{1};
-		EXPECT_FALSE(TaggedPackage::Load(Context, Loaded, nullptr, OnSkeleton, {}));
+		EXPECT_FALSE(TaggedPackage::Load(Context, Loaded, OnSkeleton, {}));
 		EXPECT_EQ(Bindings, 1u);
 		EXPECT_EQ(Skeletons, 0u);
 	}
@@ -8117,33 +8099,21 @@ TEST_F(FPackageAssetTests, RedirectorsRoundTripAndResolveWithoutLoading)
 	ASSERT_NE(Exact, nullptr);
 	EXPECT_EQ(Exact->TopLevelAssets.front().RedirectDestination.GetPackagePath(), TargetPath);
 	DPackageAssetForTest* RedirectedTarget = nullptr;
-	Durin::FAssetLoadReport RedirectedReport;
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(MakeFormerMainObjectPath(AliasPath), &RedirectedReport, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(MakeFormerMainObjectPath(AliasPath), &LoadedValueError);
 		RedirectedTarget = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
 	ASSERT_NE(RedirectedTarget, nullptr);
-	EXPECT_EQ(RedirectedReport.RequestedPath, AliasPath);
-	EXPECT_EQ(RedirectedReport.FinalPath, TargetPath);
-	EXPECT_EQ(RedirectedReport.PackagePath, TargetPath);
-	EXPECT_EQ(RedirectedReport.CatalogRevision, Durin::GetAssetCatalogRevision());
-	EXPECT_EQ(RedirectedReport.ObjectRedirectChain,
-		(std::vector<Durin::FSoftObjectPath>{MakeFormerMainObjectPath(AliasPath)}));
-	EXPECT_EQ(RedirectedReport.RedirectChain,
-		(std::vector<Durin::FPackagePath>{AliasPath}));
-	EXPECT_EQ(RedirectedReport.FinalAssetClassName,
-		DPackageAssetForTest::StaticClass()->GetQualifiedName().ToString());
 
 	EXPECT_EQ(RedirectedTarget->GetPackage()->GetPackagePath(), TargetPath.ToString());
 	EXPECT_EQ(Durin::FindResidentPackage(AliasPath), nullptr);
 	EXPECT_EQ(Durin::FindResidentPackage(TargetPath), RedirectedTarget->GetPackage());
 	Redirector = nullptr;
-	Durin::FAssetLoadReport WrongTypeReport;
 	{
 			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = Durin::LoadObject<Durin::DAssetRedirector>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AliasPath), &WrongTypeReport, &LoadedValueError);
+			auto LoadedValue = Durin::LoadObject<Durin::DAssetRedirector>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AliasPath), &LoadedValueError);
 			Redirector = LoadedValue;
 			ASSERT_FALSE(LoadedValue);
 			ASSERT_TRUE(LoadedValueError);
@@ -8156,9 +8126,6 @@ TEST_F(FPackageAssetTests, RedirectorsRoundTripAndResolveWithoutLoading)
 			EXPECT_EQ(Contexts[1].Value, MakeFormerMainObjectPath(AliasPath).ToString());
 		}
 	EXPECT_EQ(Redirector, nullptr);
-	EXPECT_EQ(WrongTypeReport.RequestedPath, AliasPath);
-	EXPECT_EQ(WrongTypeReport.FinalPath, TargetPath);
-	EXPECT_EQ(WrongTypeReport.ObjectRedirectChain, RedirectedReport.ObjectRedirectChain);
 
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(
 		std::array{NormalizedAliasPath, AliasPath, TargetPath}
@@ -8409,7 +8376,7 @@ TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 	const auto Admission = Durin::AdmitAssetPackageToCatalog(Path);
 	ASSERT_TRUE(Admission) << (Admission ? std::string{} : Admission.error().ToString());
 	DAuthoredArchiveAssetForTest* Loaded = nullptr;
-	const auto LoadResult = Durin::LoadObject<DAuthoredArchiveAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadResultError);
+	const auto LoadResult = Durin::LoadObject<DAuthoredArchiveAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &LoadResultError);
 	Loaded = LoadResult;
 	ASSERT_TRUE(LoadResult) << (*LoadResultError);
 	ASSERT_NE(Loaded, nullptr);
@@ -8444,7 +8411,7 @@ TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 	Loaded = nullptr;
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DAuthoredArchiveAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<DAuthoredArchiveAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &LoadedValueError);
 		Loaded = LoadedValue;
 		ASSERT_FALSE(LoadedValue);
 		ASSERT_TRUE(LoadedValueError);
@@ -8509,7 +8476,7 @@ TEST_F(FPackageAssetTests, CookedInlineOnlyProjectionLoadsWithoutBulkCompanion)
 	const auto Admission = Durin::AdmitAssetPackageToCatalog(Path);
 	ASSERT_TRUE(Admission) << (Admission ? std::string{} : Admission.error().ToString());
 	DAuthoredArchiveAssetForTest* Loaded = nullptr;
-	const auto LoadResult = Durin::LoadObject<DAuthoredArchiveAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadResultError);
+	const auto LoadResult = Durin::LoadObject<DAuthoredArchiveAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &LoadResultError);
 	Loaded = LoadResult;
 	ASSERT_TRUE(LoadResult) << (*LoadResultError);
 	ASSERT_NE(Loaded, nullptr);
@@ -8751,7 +8718,7 @@ TEST_F(FPackageAssetTests, PackageAndExactObjectLoadsSelectMultipleTopLevelAsset
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(PackagePath));
 	DPackageAssetForTest* LoadedOwner = nullptr;
 	const auto OwnerLoadResult =
-		Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath), nullptr, &OwnerLoadResultError);
+		Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath), &OwnerLoadResultError);
 		LoadedOwner = OwnerLoadResult;
 	ASSERT_TRUE(OwnerLoadResult) << (*OwnerLoadResultError);
 	ASSERT_NE(LoadedOwner->ExternalReference.Get(), nullptr);
@@ -8763,7 +8730,7 @@ TEST_F(FPackageAssetTests, PackageAndExactObjectLoadsSelectMultipleTopLevelAsset
 	Durin::DPackage* LoadedPackage = nullptr;
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadPackage(PackagePath, nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadPackage(PackagePath, &LoadedValueError);
 		LoadedPackage = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -9901,7 +9868,7 @@ TEST_F(FPackageAssetTests, MissingSoftFieldsProduceNoReferencesAndLoadWithDefaul
 	);
 	{
 			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OmittedPath), nullptr, &LoadedValueError);
+			auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OmittedPath), &LoadedValueError);
 			Omitted = LoadedValue;
 			ASSERT_FALSE(LoadedValue);
 			ASSERT_TRUE(LoadedValueError);
@@ -10439,9 +10406,7 @@ TEST_F(FPackageAssetTests, FixupResavesCustomReferencesAndExternalBulkTogether)
 	const auto After = FFileHelper::LoadFileToArray(Companion);
 	ASSERT_TRUE(After);
 	EXPECT_EQ(*After, *Before);
-	FAssetLoadReport Report;
-	auto* Reopened = LoadObject<DAuthoredArchiveAssetForTest>(MakeFormerMainObjectPath(Source), &Report);
-	EXPECT_EQ(Report.DiscardedFieldCount, 0u);
+	auto* Reopened = LoadObject<DAuthoredArchiveAssetForTest>(MakeFormerMainObjectPath(Source));
 	ASSERT_NE(Reopened, nullptr);
 	EXPECT_EQ(Reopened->NativeValue, 91);
 	EXPECT_EQ(Reopened->SoftReference, MakeFormerMainObjectPath(New));
@@ -10671,7 +10636,7 @@ TEST_F(FPackageAssetTests, PrecisionSpecificMathStructsRoundTripThroughPackageLi
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 
 	DMathStructAssetForTest* Loaded = nullptr;
-	const auto LoadResult = Durin::LoadObject<DMathStructAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadResultError);
+	const auto LoadResult = Durin::LoadObject<DMathStructAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &LoadResultError);
 	Loaded = LoadResult;
 	ASSERT_TRUE(LoadResult) << (*LoadResultError);
 	ASSERT_NE(Loaded, nullptr);
@@ -10848,7 +10813,7 @@ TEST_F(FPackageAssetTests, PackageSavesRejectReadOnlyContentMounts)
 		Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
-TEST_F(FPackageAssetTests, ExplicitObjectLoadScopePreservesExistingResidency)
+TEST_F(FPackageAssetTests, PackageTransactionDoesNotClaimExistingStandaloneExports)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath ExistingPath;
@@ -10858,6 +10823,8 @@ TEST_F(FPackageAssetTests, ExplicitObjectLoadScopePreservesExistingResidency)
 
 	DPackageAssetForTest* Existing = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(ExistingPath, Existing));
+	Existing->SetFlags(Durin::EObjectFlags::Standalone);
+	const auto* ExistingPackage = Existing->GetPackage();
 	ASSERT_TRUE(Durin::SavePackage(Existing->GetPackage()));
 	Durin::FPackageLoadTransaction Scope;
 
@@ -10865,19 +10832,10 @@ TEST_F(FPackageAssetTests, ExplicitObjectLoadScopePreservesExistingResidency)
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(IntroducedPath, Introduced));
 	ASSERT_TRUE(Durin::SavePackage(Introduced->GetPackage()));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(IntroducedPath));
-	{
-		auto LoadedValue = Scope.LoadObjectDetailed<DPackageAssetForTest>(MakeFormerMainObjectPath(IntroducedPath));
-		Introduced = LoadedValue.value_or(nullptr);
-		ASSERT_TRUE(LoadedValue);
-	}
-	{
-		auto LoadedValue = Scope.LoadObjectDetailed<DPackageAssetForTest>(MakeFormerMainObjectPath(ExistingPath));
-		Existing = LoadedValue.value_or(nullptr);
-		ASSERT_TRUE(LoadedValue);
-	}
+	ASSERT_TRUE(Scope.LoadPackageDetailed(IntroducedPath));
+	ASSERT_TRUE(Scope.LoadPackageDetailed(ExistingPath));
 	ASSERT_TRUE(Scope.Unload());
-
-	EXPECT_EQ(Durin::FindResidentPackage(ExistingPath), nullptr);
+	EXPECT_EQ(Durin::FindResidentPackage(ExistingPath), ExistingPackage);
 	EXPECT_EQ(Durin::FindResidentPackage(IntroducedPath), nullptr);
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(ExistingPath));
 }
@@ -10906,21 +10864,13 @@ TEST_F(FPackageAssetTests, ExplicitLoadScopePreservesTransientReferencesAndRetri
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(TargetPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(PeerPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(FreePath));
-	{
-		auto LoadedValue = Scope.LoadObjectDetailed<DPackageAssetForTest>(MakeFormerMainObjectPath(TargetPath));
-		Target = LoadedValue.value_or(nullptr);
-		ASSERT_TRUE(LoadedValue);
-	}
-	{
-		auto LoadedValue = Scope.LoadObjectDetailed<DPackageAssetForTest>(MakeFormerMainObjectPath(PeerPath));
-		Peer = LoadedValue.value_or(nullptr);
-		ASSERT_TRUE(LoadedValue);
-	}
-	{
-		auto LoadedValue = Scope.LoadObjectDetailed<DPackageAssetForTest>(MakeFormerMainObjectPath(FreePath));
-		Free = LoadedValue.value_or(nullptr);
-		ASSERT_TRUE(LoadedValue);
-	}
+	ASSERT_TRUE(Scope.LoadPackageDetailed(TargetPath));
+	ASSERT_TRUE(Scope.LoadPackageDetailed(PeerPath));
+	ASSERT_TRUE(Scope.LoadPackageDetailed(FreePath));
+	Target = Durin::LoadObject<DPackageAssetForTest>(MakeFormerMainObjectPath(TargetPath));
+	Peer = Durin::LoadObject<DPackageAssetForTest>(MakeFormerMainObjectPath(PeerPath));
+	ASSERT_NE(Target, nullptr);
+	ASSERT_NE(Peer, nullptr);
 	// These live edges are deliberately absent from the disk dependency metadata.
 	Owner->ExternalReference = Target;
 	Target->ExternalReference = Peer;
@@ -10954,23 +10904,18 @@ TEST_F(FPackageAssetTests, ExplicitSoftLoadScopeTransfersSuccessAndReleasesOnAbo
 	TSoftObjectPtr<DPackageAssetForTest> Soft(MakeFormerMainObjectPath(Path));
 	{
 		FPackageLoadTransaction Scope;
-		{
-			auto LoadedValue = Scope.LoadObjectDetailed<DPackageAssetForTest>(Soft.ToSoftObjectPath());
-			Asset = LoadedValue.value_or(nullptr);
-			ASSERT_TRUE(LoadedValue);
-		}
-		EXPECT_EQ(Soft.Get(), Asset);
+		ASSERT_TRUE(Scope.LoadPackageDetailed(Path));
+		Asset = Soft.Get();
+		ASSERT_NE(Asset, nullptr);
 		ASSERT_TRUE(Scope.Unload());
 		EXPECT_EQ(FindResidentPackage(Path), nullptr);
 		EXPECT_EQ(Soft.Get(), nullptr);
 	}
 	{
 		FPackageLoadTransaction Scope;
-		{
-			auto LoadedValue = Scope.LoadObjectDetailed<DPackageAssetForTest>(Soft.ToSoftObjectPath());
-			Asset = LoadedValue.value_or(nullptr);
-			ASSERT_TRUE(LoadedValue);
-		}
+		ASSERT_TRUE(Scope.LoadPackageDetailed(Path));
+		Asset = Soft.Get();
+		ASSERT_NE(Asset, nullptr);
 	}
 	EXPECT_NE(FindResidentPackage(Path), nullptr);
 	EXPECT_EQ(Soft.Get(), Asset);
@@ -11007,7 +10952,7 @@ TEST_F(FPackageAssetTests, ExplicitLoadScopeOwnsOnlyItsLoadClosureAndKeepsReplac
 	ASSERT_NE(Durin::FindResidentPackage(DependencyPath), nullptr);
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadPackage(OtherPath, nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadPackage(OtherPath, &LoadedValueError);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -11044,7 +10989,7 @@ TEST_F(FPackageAssetTests, ExplicitLoadScopeOwnsOnlyItsLoadClosureAndKeepsReplac
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(RootPath));
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadPackage(RootPath, nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadPackage(RootPath, &LoadedValueError);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -11535,7 +11480,7 @@ TEST_F(FPackageAssetTests, LegacyPackageIsExplicitlyUnsupportedWithoutCatalogMut
 	Durin::DObject* Loaded = nullptr;
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &LoadedValueError);
 		Loaded = LoadedValue;
 		ASSERT_FALSE(LoadedValue);
 		ASSERT_TRUE(LoadedValueError);
@@ -11598,31 +11543,24 @@ TEST_F(FPackageAssetTests, ManualScanMountsRequireExplicitAdmissionBeforeLoading
 		EXPECT_FALSE(Durin::FindPackageExact(Path));
 
 		Durin::DObject* Loaded = nullptr;
-		Durin::FAssetLoadReport MissingReport;
 		const auto Missing =
-			Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &MissingReport, &MissingError);
+			Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &MissingError);
 			Loaded = Missing;
 		EXPECT_FALSE(Missing);
 
-		EXPECT_EQ(MissingReport.RequestedPath, Path);
-		EXPECT_EQ(MissingReport.CatalogRevision,
-			Durin::GetAssetCatalogRevision());
+		ASSERT_TRUE(MissingError);
+		EXPECT_TRUE(MissingError->Is(Durin::AssetLoadErrors::NotFound));
 		EXPECT_EQ(Loaded, nullptr);
 
 		ASSERT_TRUE(Durin::AdmitAssetPackageToCatalog(Path));
 		ASSERT_TRUE(Durin::FindPackageExact(Path));
-		Durin::FAssetLoadReport LoadReport;
 		{
 			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &LoadReport, &LoadedValueError);
+			auto LoadedValue = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &LoadedValueError);
 			Loaded = LoadedValue;
 			ASSERT_TRUE(LoadedValue);
 		}
 		EXPECT_NE(Loaded, nullptr);
-		EXPECT_EQ(LoadReport.RequestedPath, Path);
-		EXPECT_EQ(LoadReport.FinalPath, Path);
-		EXPECT_EQ(LoadReport.CatalogRevision,
-			Durin::GetAssetCatalogRevision());
 
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	}
@@ -12123,7 +12061,7 @@ TEST_F(FPackageAssetTests, CookReusesDeclaredInputsAndLoadsOrdinaryPackages)
 		DPackage* LoadedOther = nullptr;
 		{
 			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = LoadPackage(IndependentPath, nullptr, &LoadedValueError);
+			auto LoadedValue = LoadPackage(IndependentPath, &LoadedValueError);
 			LoadedOther = LoadedValue;
 			IndependentOwner.Reset(LoadedOther);
 			EXPECT_TRUE(LoadedValue);
@@ -12571,14 +12509,14 @@ TEST_F(FPackageAssetTests, CustomVersionsPersistAndValidateBeforeConstruction)
 		ASSERT_TRUE(ObjectPackage::WritePackage(Linker, Main, Bulk));
 		const auto Before = GAuthoredConstructCount;
 		DPackage* Loaded = nullptr;
-		const auto Result = Durin::AssetPrivate::TaggedPackage::Load({Main, {}, Path}, Loaded, nullptr, {}, {});
+		const auto Result = Durin::AssetPrivate::TaggedPackage::Load({Main, {}, Path}, Loaded, {}, {});
 		EXPECT_FALSE(Result) << (Result ? std::string{} : Result.error().ToString());
 		EXPECT_EQ(Loaded, nullptr);
 		EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
 		if (Mode < 2) EXPECT_EQ(GAuthoredConstructCount, Before);
 	}
 	DPackage* Loaded = nullptr;
-	const auto Result = Durin::AssetPrivate::TaggedPackage::Load({Bytes, {}, Path}, Loaded, nullptr, {}, {});
+	const auto Result = Durin::AssetPrivate::TaggedPackage::Load({Bytes, {}, Path}, Loaded, {}, {});
 	ASSERT_TRUE(Result) << (Result ? std::string{} : Result.error().ToString());
 	ASSERT_NE(Loaded, nullptr);
 	EXPECT_EQ(GPostLoadCustomVersion, 3);

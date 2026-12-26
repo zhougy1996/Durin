@@ -194,14 +194,12 @@ namespace Durin
 		std::vector<std::shared_ptr<FStreamableItem>> Retained;
 		std::vector<std::shared_ptr<FStreamableItem>> Loaded;
 		if (bPublish) Loaded.reserve(Targets.size());
-		std::shared_ptr<FStreamableItem> FirstPackage;
 		std::unordered_map<DObject*, size_t> RetainedIndices;
 		auto RetainOnce = [&](DObject* Object) -> const std::shared_ptr<FStreamableItem>& {
 			const auto [It, bInserted] = RetainedIndices.try_emplace(Object, Retained.size());
 			if (bInserted)
 			{
 				Retained.push_back(Owner->FindOrCreateItem(Object));
-				if (!FirstPackage && Cast<DPackage>(Object)) FirstPackage = Retained.back();
 			}
 			return Retained[It->second];
 		};
@@ -210,7 +208,6 @@ namespace Durin
 			const auto& ChildState = *Child;
 			const bool bChildComplete = ChildState.bLoadCompleted || ChildState.bCanceled;
 			bComplete &= bChildComplete;
-			if (bPublish && ChildState.bLoadStarted && !bChildComplete) bLoadStarted = true;
 			CompletedCount += ChildState.LoadedCount;
 			if (!ChildState.bCanceled)
 				ChildState.ForEachRetainedObject([&](const auto& Item) {
@@ -230,11 +227,7 @@ namespace Durin
 		}
 		SetRetainedObjects(std::move(Retained));
 		LoadedCount = CompletedCount;
-		if (bPublish)
-		{
-			LoadedTargets = std::move(Loaded);
-			LoadedPackage = std::move(FirstPackage);
-		}
+		if (bPublish) LoadedTargets = std::move(Loaded);
 		return bPublish && bComplete;
 	}
 
@@ -264,7 +257,6 @@ namespace Durin
 		return !bReleased && !bCanceled;
 	}
 
-	auto FStreamableHandle::HasLoadStarted() const -> bool { CheckAsyncLoadThread(); return bLoadStarted; }
 	auto FStreamableHandle::HasLoadCompleted() const -> bool { CheckAsyncLoadThread(); return bLoadCompleted; }
 	auto FStreamableHandle::WasCanceled() const -> bool { CheckAsyncLoadThread(); return bCanceled; }
 	auto FStreamableHandle::HasError() const -> bool { CheckAsyncLoadThread(); return Failure.has_value(); }
@@ -292,12 +284,6 @@ namespace Durin
 		OutAssets.reserve(OutAssets.size() + Targets.size());
 		for (size_t Slot = 0; Slot < Targets.size(); ++Slot) OutAssets.push_back(GetLoadedTarget(Slot));
 	}
-	auto FStreamableHandle::GetLoadedAssets() const -> std::vector<DObject*>
-	{
-		std::vector<DObject*> Result;
-		GetLoadedAssets(Result);
-		return Result;
-	}
 	auto FStreamableHandle::GetLoadedAsset() const -> DObject*
 	{
 		CheckAsyncLoadThread();
@@ -310,20 +296,6 @@ namespace Durin
 		if (!IsActive()) return nullptr;
 		const auto Owner = Manager.lock();
 		return Owner ? Owner->Owner : nullptr;
-	}
-	auto FStreamableHandle::IsManaged() const -> bool
-	{
-		CheckAsyncLoadThread();
-		const auto Owner = Manager.lock();
-		return Owner && std::ranges::any_of(Owner->Managed, [this](const auto& Handle) { return Handle.get() == this; });
-	}
-	auto FStreamableHandle::GetLoadedPackage() const -> DPackage*
-	{
-		CheckAsyncLoadThread();
-		if (!bAggregate)
-			for (const auto& Item : LoadedTargets)
-				if (Item) return Cast<DPackage>(GetRetainedObject(Item->Package ? Item->Package : Item));
-		return Cast<DPackage>(GetRetainedObject(LoadedPackage));
 	}
 	auto FStreamableHandle::ReleaseRetention() -> void
 	{
@@ -381,38 +353,30 @@ namespace Durin
 		public:
 			auto AdvanceFrame(std::optional<uint64> HostFrame) -> void
 			{
-				if (HostFrame)
-				{
-					Frame += LastHostFrame && *HostFrame >= *LastHostFrame ? *HostFrame - *LastHostFrame : 1;
-					LastHostFrame = HostFrame;
-				}
-				else ++Frame;
+				if (!HostFrame || HostFrame != LastHostFrame) ++Frame;
+				if (HostFrame) LastHostFrame = HostFrame;
 				std::erase_if(Pending, [](const auto& Entry) { return Entry.second->WasCanceled(); });
 			}
 
-			auto SetDelayFrames(uint32 Frames) -> void { DelayFrames = std::max(1u, Frames); }
-
 			auto AddDelegate(const std::shared_ptr<FStreamableHandle>& Handle) -> void
 			{
-				Pending.emplace(Frame + DelayFrames, Handle);
+				Pending.emplace_back(Frame + 1, Handle);
 			}
 
 			auto TakeReadyHandle() -> std::shared_ptr<FStreamableHandle>
 			{
-				const auto Next = Pending.begin();
-				if (Next == Pending.end() || Next->first > Frame) return {};
-				auto Handle = std::move(Next->second);
-				Pending.erase(Next);
+				if (Pending.empty() || Pending.front().first > Frame) return {};
+				auto Handle = std::move(Pending.front().second);
+				Pending.pop_front();
 				return Handle;
 			}
 
 			auto TakePendingDelegates() { return std::exchange(Pending, {}); }
 
 		private:
-			std::multimap<uint64, std::shared_ptr<FStreamableHandle>> Pending;
+			std::deque<std::pair<uint64, std::shared_ptr<FStreamableHandle>>> Pending;
 			std::optional<uint64> LastHostFrame;
 			uint64 Frame = 0;
-			uint32 DelayFrames = 1;
 		};
 	}
 
@@ -459,13 +423,6 @@ namespace Durin
 				if (const auto Handle = WeakHandle.lock(); Handle && Refreshed.insert(Handle.get()).second)
 					RefreshAggregate(Handle);
 			}
-		}
-
-		auto StartLoading(const std::shared_ptr<FStreamableHandle>& Handle) -> void
-		{
-			if (Handle->bLoadStarted) return;
-			Handle->bLoadStarted = true;
-			RefreshParents(Handle->Parents);
 		}
 
 		auto Complete(const std::shared_ptr<FStreamableHandle>& Handle) -> void
@@ -626,12 +583,6 @@ namespace Durin
 			return Handle;
 		}
 
-		auto SetDelegateDelayFrames(uint32 DelayFrames) -> void
-		{
-			CheckAsyncLoadThread();
-			DelayedDelegates.SetDelayFrames(DelayFrames);
-		}
-
 		auto GetAggregateRefreshQueue() const -> std::weak_ptr<FStreamableAggregateRefreshQueue>
 		{
 			return AggregateRefreshes;
@@ -707,7 +658,15 @@ namespace Durin
 				{
 					const auto Resolution = ResolveAssetObjectPathForOperation(Path,
 						{.ExpectedClass = Request.ExpectedClass});
-					if (!Resolution) { Apply(Request, &EmptyInputs); ++Completed; continue; }
+					auto* Object = FAssetRuntimeState::Get().GetLoadService().FindResidentObject(Resolution);
+					if (Object && (!Request.ExpectedClass || Object->IsA(Request.ExpectedClass)))
+					{
+						CompleteRequest(Request, Object);
+						++Completed;
+						continue;
+					}
+					// Let the loader produce the same diagnostic as a synchronous request.
+					if (!Resolution || Object) { Apply(Request, &EmptyInputs); ++Completed; continue; }
 					Root = Resolution.FinalPath.GetPackagePath();
 				}
 				if (!Root.IsValid())
@@ -720,9 +679,7 @@ namespace Durin
 				const auto Existing = std::ranges::find_if(Jobs, [&](const auto& Job) { return Job->Path == Root; });
 				if (Existing != Jobs.end() && !(*Existing)->Read.IsCanceled())
 				{
-					auto& Consumers = (*Existing)->Requests;
-					Consumers.push_back(std::move(Request));
-					StartLoading(Consumers.back().Handle);
+					(*Existing)->Requests.push_back(std::move(Request));
 					continue;
 				}
 				if (Jobs.size() >= MaximumConcurrentReads) { Pending.push_back(std::move(Request)); continue; }
@@ -734,9 +691,7 @@ namespace Durin
 				}
 				auto Job = std::make_unique<FJob>(std::move(Root), std::move(*Read));
 				Job->Requests.push_back(std::move(Request));
-				auto Started = Job->Requests.front().Handle;
 				Jobs.push_back(std::move(Job));
-				StartLoading(Started);
 			}
 			RefreshQueuedAggregates();
 
@@ -857,13 +812,6 @@ namespace Durin
 		Handle->DebugName = std::move(DebugName);
 		return Track(std::move(Handle), bManaged);
 	}
-	auto FStreamableManager::GetActiveHandles() const -> std::vector<std::shared_ptr<FStreamableHandle>>
-	{
-		CheckAsyncLoadThread();
-		std::vector<std::shared_ptr<FStreamableHandle>> Result;
-		for (const auto& Weak : State->Requests) if (auto Handle = Weak.lock(); Handle && Handle->IsActive()) Result.push_back(std::move(Handle));
-		return Result;
-	}
 	auto GetStreamableManager() -> FStreamableManager& { static FStreamableManager Manager; return Manager; }
 
 	auto ProcessAsyncLoading(double Milliseconds, uint32 MaximumCompletions) -> void { AsyncLoader().Process(Milliseconds, MaximumCompletions); }
@@ -871,6 +819,5 @@ namespace Durin
 	{
 		AsyncLoader().Process(Milliseconds, MaximumCompletions, FrameNumber);
 	}
-	auto SetStreamableDelegateDelayFrames(uint32 DelayFrames) -> void { AsyncLoader().SetDelegateDelayFrames(DelayFrames); }
 	auto CancelAsyncLoading() -> void { AsyncLoader().Shutdown(); }
 }

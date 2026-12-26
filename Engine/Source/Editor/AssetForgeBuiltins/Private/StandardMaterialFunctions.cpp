@@ -182,7 +182,7 @@ namespace Durin::AssetForge::Builtins
 				std::optional<Durin::UnifiedError::FError> LoadedError;
 				FSoftObjectPath ObjectPath;
 				if (const auto PathValidation = FSoftObjectPath::TryCreateWithDiagnostic(std::format("{}.{}", Path.ToString(), Path.GetPackageName()), ObjectPath); !PathValidation) { OutError = ToString(PathValidation.error()); return false; }
-				const auto Loaded = LoadObject<DMaterialFunction>(ObjectPath, nullptr, &LoadedError);
+				const auto Loaded = LoadObject<DMaterialFunction>(ObjectPath, &LoadedError);
 				Function = Loaded;
 				if (!Loaded) { OutError = LoadedError->ToString(); return false; }
 				Package = Function->GetPackage();

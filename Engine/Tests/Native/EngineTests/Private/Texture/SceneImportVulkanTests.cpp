@@ -512,7 +512,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 
 	Durin::DStaticMesh* ReloadedMesh = nullptr;
 	const auto ReloadMeshResult =
-		Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MeshPath), nullptr, &ReloadMeshResultError);
+		Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MeshPath), &ReloadMeshResultError);
 		ReloadedMesh = ReloadMeshResult;
 	ASSERT_TRUE(ReloadMeshResult) << (ReloadMeshResultError ? ReloadMeshResultError->ToString() : "");
 	Durin::TStrongObjectPtr<Durin::DObject> MeshOwner(ReloadedMesh);

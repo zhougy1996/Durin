@@ -423,7 +423,7 @@ namespace Durin
 		auto Context = ContentStorage::MakeContentMutationFeedback(Policy);
 		FScopedFeedbackContext FeedbackScope(Context);
 		std::optional<UnifiedError::FError> LoadError;
-		auto* Source = LoadObject(*Path, nullptr, nullptr, &LoadError);
+		auto* Source = LoadObject(*Path, nullptr, &LoadError);
 		if (!Source) return ContentStorage::ReportContentMutationFailure(Policy, LoadError.value_or(
 			UnifiedError::FError{AssetWriteErrors::NotFound, "The duplicate source is unavailable."}));
 		const TStrongObjectPtr<DObject> SourceOwner(Source);

@@ -337,7 +337,7 @@ namespace Durin
 				std::optional<UnifiedError::FError> LoadError;
 				{
 					FScopedAssetLoadAudit Scope(Audit);
-					Package = LoadPackage(PackagePlan.PackagePath, nullptr, &LoadError);
+					Package = LoadPackage(PackagePlan.PackagePath, &LoadError);
 				}
 				const bool bHasNonUpgradeMutation = std::ranges::any_of(Audit.Mutations, [](const FAssetLoadMutation& Mutation)
 				{

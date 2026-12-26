@@ -123,7 +123,7 @@ TEST_F(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentit
 		"/Game/Texture2D", Texture2DPath));
 	ASSERT_TRUE(Durin::FindPackageExact(Texture2DPath));
 	Durin::DTexture2D* Texture2D = nullptr;
-	const auto Texture2DLoad = Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Texture2DPath), nullptr, &Texture2DLoadError);
+	const auto Texture2DLoad = Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Texture2DPath), &Texture2DLoadError);
 	Texture2D = Texture2DLoad;
 	ASSERT_TRUE(Texture2DLoad) << (Texture2DLoadError ? Texture2DLoadError->ToString() : "");
 	ASSERT_NE(Texture2D, nullptr);
@@ -136,7 +136,7 @@ TEST_F(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentit
 		"/Game/TextureCube", TextureCubePath));
 	ASSERT_TRUE(Durin::FindPackageExact(TextureCubePath));
 	Durin::DTextureCube* TextureCube = nullptr;
-	const auto TextureCubeLoad = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(TextureCubePath), nullptr, &TextureCubeLoadError);
+	const auto TextureCubeLoad = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(TextureCubePath), &TextureCubeLoadError);
 	TextureCube = TextureCubeLoad;
 	ASSERT_TRUE(TextureCubeLoad) << (TextureCubeLoadError ? TextureCubeLoadError->ToString() : "");
 	ASSERT_NE(TextureCube, nullptr);
@@ -149,7 +149,7 @@ TEST_F(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentit
 		"/Game/VolumeTexture", VolumePath));
 	ASSERT_TRUE(Durin::FindPackageExact(VolumePath));
 	Durin::DVolumeTexture* Volume = nullptr;
-	const auto VolumeLoad = Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(VolumePath), nullptr, &VolumeLoadError);
+	const auto VolumeLoad = Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(VolumePath), &VolumeLoadError);
 	Volume = VolumeLoad;
 	ASSERT_TRUE(VolumeLoad) << (VolumeLoadError ? VolumeLoadError->ToString() : "");
 	ASSERT_NE(Volume, nullptr);

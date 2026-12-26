@@ -459,7 +459,7 @@ namespace Durin
 				if (!Object)
 				{
 					std::optional<UnifiedError::FError> Error;
-					Object = LoadObject(Data.OldObjectPath, nullptr, nullptr, &Error);
+					Object = LoadObject(Data.OldObjectPath, nullptr, &Error);
 					if (!Object) return Reject(Error ? Error->ToString() : "The rename source is unavailable.");
 					Owners.emplace_back(Object);
 					Data.Asset = TWeakObjectPtr<DObject>(Object);

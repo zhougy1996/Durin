@@ -185,61 +185,7 @@ TEST_F(FPackageResourceTests, LoadsUnloadsAndRetiresAttachedBulkData)
 	EXPECT_EQ(Value.GetState(), EBulkDataState::Retired);
 }
 
-TEST_F(FPackageResourceTests, OwnedCaptureDetachesLazyReadsFromCallerStorage)
-{
-	const uint64 Size = EditorBulkDataExternalThreshold + 1;
-	FByteBuffer Segment(static_cast<size_t>(Size), std::byte{0x6a});
-	const FPackageBulkDataEntry Entry{
-		.FieldIndex = 1,
-		.Placement = EPackageBulkDataPlacement::External,
-		.LogicalSize = Size,
-		.StoredSize = Size,
-		.Alignment = EditorBulkDataExternalAlignment,
-		.ContentId = FXxHash128::HashBuffer(Segment)};
-	const FPackageBulkSegmentSummary Summary{.Extent = Size, .Digest = Entry.ContentId};
-	FPackageResourceHandle Handle;
-	std::string Error;
-	{
-		auto ValueResult = CreateOwnedPackageResource(Summary, std::span{&Entry, 1}, Segment);
-		ASSERT_TRUE(ValueResult);
-		Handle = std::move(*ValueResult);
-	}
-	FBulkData Value;
-	{
-		auto ValueResult = FBulkData::TryAttach({
-		.LogicalSize = Size,
-		.Range = {.Resource = Handle, .StoredSize = Size,
-			.Alignment = EditorBulkDataExternalAlignment}});
-		ASSERT_TRUE(ValueResult);
-		Value = std::move(*ValueResult);
-	}
-	std::ranges::fill(Segment, std::byte{0x17});
-	Segment.clear();
-	Segment.shrink_to_fit();
-	for (uint32 Index = 0; Index < 2; ++Index)
-	{
-		ASSERT_TRUE(Value.ReloadAsync().GetResult());
-		FByteView Read;
-
-		auto ReadLease = Value.AcquireRead();
-		ASSERT_TRUE(ReadLease) << ReadLease.error().Message;
-		Read = ReadLease->GetBytes();
-		EXPECT_EQ(FXxHash128::HashBuffer(Read), Entry.ContentId);
-		ReadLease->Reset();
-		ASSERT_EQ(Value.TryUnload(), EBulkUnloadResult::Unloaded);
-	}
-	const auto Slice = Handle->ReadRange(1, 7);
-	ASSERT_TRUE(Slice);
-	EXPECT_EQ(Slice->GetSize(), 7u);
-	EXPECT_EQ(Handle->ReadRange(Size, 1).error().Status, EPackageResourceReadStatus::InvalidRange);
-	Handle->Retire();
-	EXPECT_EQ(Handle->ReadRange(0, 1).error().Status, EPackageResourceReadStatus::Retired);
-	Handle.reset();
-	EXPECT_TRUE(std::ranges::all_of(Slice->GetBytes(),
-		[](std::byte Byte) { return Byte == std::byte{0x6a}; }));
-}
-
-TEST_F(FPackageResourceTests, OwnedCaptureRejectsMismatchedGenerationWithoutAValue)
+TEST_F(FPackageResourceTests, SegmentValidationReportsDigestAndExtentMismatches)
 {
 	const uint64 Size = EditorBulkDataExternalThreshold + 1;
 	FByteBuffer Segment(static_cast<size_t>(Size), std::byte{0x6a});
@@ -251,45 +197,30 @@ TEST_F(FPackageResourceTests, OwnedCaptureRejectsMismatchedGenerationWithoutAVal
 		.Alignment = EditorBulkDataExternalAlignment,
 		.ContentId = FXxHash128::HashBuffer(Segment)};
 	FPackageBulkSegmentSummary Summary{.Extent = Size, .Digest = Entry.ContentId};
-	FPackageResourceHandle Handle;
-	{
-		auto ValueResult = CreateOwnedPackageResource(Summary, std::span{&Entry, 1}, Segment);
-		ASSERT_TRUE(ValueResult);
-		Handle = std::move(*ValueResult);
-	}
+	ASSERT_TRUE(ValidatePackageBulkDataSegment(Summary, std::span{&Entry, 1}, Segment));
 	Segment[0] = std::byte{0x17};
-	auto SegmentFailure = CreateOwnedPackageResource(Summary, std::span{&Entry, 1}, Segment);
-	if (SegmentFailure) { Handle = std::move(*SegmentFailure); }
-	EXPECT_FALSE(SegmentFailure);
+	auto SegmentFailure = ValidatePackageBulkDataSegment(Summary, std::span{&Entry, 1}, Segment);
+	ASSERT_FALSE(SegmentFailure);
 	EXPECT_EQ(SegmentFailure.error().Code, EPackageBulkDataError::SegmentDigestMismatch);
 	EXPECT_EQ(SegmentFailure.error().Summary.Digest, Summary.Digest);
 	EXPECT_EQ(SegmentFailure.error().ActualDigest, FXxHash128::HashBuffer(Segment));
-	EXPECT_TRUE(Handle);
 	Summary.Digest = FXxHash128::HashBuffer(Segment);
-	auto FieldFailure = CreateOwnedPackageResource(Summary, std::span{&Entry, 1}, Segment);
-	if (FieldFailure) { Handle = std::move(*FieldFailure); }
-	EXPECT_FALSE(FieldFailure);
+	auto FieldFailure = ValidatePackageBulkDataSegment(Summary, std::span{&Entry, 1}, Segment);
+	ASSERT_FALSE(FieldFailure);
 	EXPECT_EQ(FieldFailure.error().Code, EPackageBulkDataError::FieldDigestMismatch);
 	ASSERT_TRUE(FieldFailure.error().Entry);
 	EXPECT_EQ(FieldFailure.error().Entry->ContentId, Entry.ContentId);
-	EXPECT_TRUE(Handle);
 	Entry.ContentId = Summary.Digest;
-	{
-		auto ValueResult = CreateOwnedPackageResource(Summary, std::span{&Entry, 1}, Segment);
-		ASSERT_TRUE(ValueResult);
-		Handle = std::move(*ValueResult);
-	}
+	ASSERT_TRUE(ValidatePackageBulkDataSegment(Summary, std::span{&Entry, 1}, Segment));
 	Segment.pop_back();
-	auto ExtentFailure = CreateOwnedPackageResource(Summary, std::span{&Entry, 1}, Segment);
-	if (ExtentFailure) { Handle = std::move(*ExtentFailure); }
-	EXPECT_FALSE(ExtentFailure);
+	auto ExtentFailure = ValidatePackageBulkDataSegment(Summary, std::span{&Entry, 1}, Segment);
+	ASSERT_FALSE(ExtentFailure);
 	EXPECT_EQ(ExtentFailure.error().Code, EPackageBulkDataError::ExtentMismatch);
 	EXPECT_EQ(ExtentFailure.error().Actual, Segment.size());
 	EXPECT_EQ(ExtentFailure.error().Expected, Size);
-	EXPECT_TRUE(Handle);
 }
 
-TEST_F(FPackageResourceTests, AdmissionValidatesEachRangeAndPaddingInOnePass)
+TEST_F(FPackageResourceTests, AdmissionValidatesEachRangeAndPadding)
 {
 	const uint64 FirstSize = EditorBulkDataExternalThreshold + 1;
 	const uint64 SecondOffset = (FirstSize + EditorBulkDataExternalAlignment - 1)
@@ -330,17 +261,10 @@ TEST_F(FPackageResourceTests, AdmissionValidatesEachRangeAndPaddingInOnePass)
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Segment, SegmentPath));
 
 	FPackageResourceManager Manager;
-	FPackageResourceHandle Handle;
-	std::string Error;
 	auto Registration2 = Manager.RegisterLoosePackage(
 		"/Tests/Ranges", PackagePath, Summary, Entries
 	);
 	ASSERT_TRUE(Registration2) << FormatPackageResourceRegistrationError(Registration2.error());
-	Handle = std::move((*Registration2));
-	const FPackageResourceReadStats Stats = Handle->GetReadStats();
-	EXPECT_EQ(Stats.ValidationBytesRead, Segment.size());
-	EXPECT_LE(Stats.PeakValidationScratchBytes, 64u * 1024u);
-	EXPECT_EQ(Stats.RequestCount, 0u);
 	Manager.RetirePackage("/Tests/Ranges");
 
 	Segment[7] ^= std::byte{0x01};
@@ -448,6 +372,7 @@ TEST_F(FPreparedPackageResourceTests, SnapshotSurvivesDiskReplacementAndOwnerRel
 	ASSERT_TRUE(ReadLease) << ReadLease.error().Message;
 	Read = ReadLease->GetBytes();
 	EXPECT_EQ(Read[0], std::byte{0x39});
+	EXPECT_EQ(FXxHash128::HashBuffer(Read), Summary.Digest);
 	ReadLease->Reset();
 }
 
@@ -591,8 +516,12 @@ TEST_F(FPackageResourceTests, AsyncCancellationAndRetirementConserveTerminalResu
 		EPackageResourceReadStatus::Retired);
 }
 
-TEST_F(FPackageResourceTests, BlockingReadsLeaveCpuAvailableAndTransformsShareTerminalOutcomes)
+TEST_F(FPreparedPackageResourceTests, BlockingReadsLeaveCpuAvailableAndTransformsShareTerminalOutcomes)
 {
+	auto Prepared = Prepare();
+	ASSERT_TRUE(Prepared);
+	const auto& Owned = Prepared->GetBulkResource();
+	ASSERT_TRUE(Owned);
 	auto FirstResource = std::make_shared<FBlockedPackageResource>();
 	auto SecondResource = std::make_shared<FBlockedPackageResource>();
 	auto First = FirstResource->ReadRangeAsync(0, 4);
@@ -600,22 +529,12 @@ TEST_F(FPackageResourceTests, BlockingReadsLeaveCpuAvailableAndTransformsShareTe
 	ASSERT_TRUE(FirstResource->Started.WaitFor(1.0));
 	ASSERT_TRUE(SecondResource->Started.WaitFor(1.0));
 	// Both I/O workers are occupied. An owned range must already be readable.
-	FByteBuffer Segment(EditorBulkDataExternalThreshold + 1, std::byte{0x42});
-	const FPackageBulkDataEntry Entry{
-		.FieldIndex = 1, .Placement = EPackageBulkDataPlacement::External,
-		.LogicalSize = Segment.size(), .StoredSize = Segment.size(),
-		.Alignment = EditorBulkDataExternalAlignment, .ContentId = FXxHash128::HashBuffer(Segment)};
-	auto Owned = CreateOwnedPackageResource({Segment.size(), Entry.ContentId}, std::span{&Entry, 1}, Segment);
-	EXPECT_TRUE(Owned);
-	if (Owned)
-	{
-		auto Range = (*Owned)->ReadRangeAsync(1, 4);
-		EXPECT_TRUE(Range.IsReady());
-		EXPECT_TRUE(Range.Wait(0.0));
-		const auto View = Range.GetResult();
-		EXPECT_TRUE(View);
-		if (View) EXPECT_EQ(View->GetSize(), 4u);
-	}
+	auto Range = Owned->ReadRangeAsync(1, 4);
+	EXPECT_TRUE(Range.IsReady());
+	EXPECT_TRUE(Range.Wait(0.0));
+	const auto View = Range.GetResult();
+	EXPECT_TRUE(View);
+	if (View) EXPECT_EQ(View->GetSize(), 4u);
 	EXPECT_FALSE(First.Wait(0.01));
 	EXPECT_FALSE(First.IsReady()); // Timeout is caller-local, not request failure/cancellation.
 	EXPECT_FALSE(First.Wait(0.0));
@@ -1170,7 +1089,7 @@ TEST_F(FPackageResourceTests, RejectedReadOwnsRequestedBoundsWithoutAdmittingIo)
 	EXPECT_TRUE(Read.error().Message.contains("Offset: 3"));
 	EXPECT_TRUE(Read.error().Message.contains("Size: 2"));
 	EXPECT_TRUE(Read.error().Message.contains("Extent: 4"));
-	EXPECT_EQ(Resource->GetReadStats().RequestCount, 0u);
+	EXPECT_FALSE(Resource->Started.IsTriggered());
 	Resource.reset();
 	EXPECT_TRUE(Read.error().Message.contains("Extent: 4"));
 	const auto Invalid = FPackageResourceRequest{}.GetResult();

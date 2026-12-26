@@ -85,7 +85,6 @@ namespace Durin::AssetPrivate
 			FPackageSchemaInspection& OutRecord, FPackageSchemaReadStats* OutStats,
 			bool bIncludeNestedMigrationEvidence, const FPackageReadCancellationCheck& IsCancelled) -> std::expected<void, Durin::UnifiedError::FError>;
 		ENGINE_API auto Load(const FAssetPackageReadContext& Context, DPackage*& OutPackage,
-			FAssetLoadReport* OutReport,
 			const std::function<std::expected<void, Durin::UnifiedError::FError>(DPackage*)>& OnSkeletonReady,
 			const std::function<void(DPackage*)>& OnSkeletonRollback) -> std::expected<void, Durin::UnifiedError::FError>;
 		auto EncodeLinker(const ObjectPackage::FLinkerTables& Linker,

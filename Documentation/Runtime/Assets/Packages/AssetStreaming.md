@@ -3,7 +3,7 @@
 Summary: GameThread request ownership, batch results and completion over the shared asset loader.
 Modules: Engine
 
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-27
 
 ## Managers and requests
 
@@ -43,8 +43,7 @@ live manager instance, following the role of UE's
 
 Managed handles are strongly owned by their manager until explicit release,
 cancellation or manager destruction, including completed failed requests. Other requests are
-tracked weakly. `GetActiveHandles`, `IsManaged`, `GetDebugName` and `GetOwningManager` expose
-the request owners without introducing another package table. `GetOwningManager`
+tracked weakly. `GetOwningManager`
 returns null for released or canceled handles, following UE 5.8.
 
 Choose the ownership required by the caller before selecting a load API:
@@ -64,8 +63,6 @@ actual native or reflected strong owner.
 
 ## Observation and retention
 
-`HasLoadStarted` reports whether the handle has observed an in-flight package
-read. A resident hit can finish without starting a read.
 `HasLoadCompleted` observes finished object loading, including partial failure.
 `WasCanceled` observes the cancellation state. A request canceled before loading
 finishes is terminal with `HasLoadCompleted` false. Cancellation after loading
@@ -79,10 +76,10 @@ about compilation or render-resource readiness.
 `GetRequestedAssets` and `GetLoadedAssets` preserve input ordering and duplicates.
 Every target has a slot, including a package target whose result is the loaded
 `DPackage`. Failed targets have null slots at completion.
-Successful duplicate paths observe
-the same object. `GetLoadedAsset` selects the first slot, which can be null;
-`GetLoadedPackage` observes the first retained package, including package-only
-requests and combinations of packages. Class validation,
+Successful duplicate paths observe the same object. `GetLoadedAssets` appends
+the slots to the caller's array. `GetLoadedAsset` selects the first slot, which
+can be null. Use `GetPackage()` on a loaded object to find its package or
+request the package path directly for independent package residency. Class validation,
 subobject selection and redirects use ordinary loading. Each handle keeps the
 first error it receives. A combination receives existing child errors in input
 order when created and later errors as children report them. `GetError` can expose
@@ -110,8 +107,8 @@ following UE 5.8. A queued completion still runs and sees any assets that remain
 resident. A callback that requires residency across GC must keep a strong owner
 until it is done using the assets. Destruction, release, cancellation and successful package-load
 publication likewise do not request collection merely because ownership changes.
-After release, a completed handle resolves requested object paths and recorded
-package paths against resident content. A result can become null after collection,
+After release, a completed handle resolves requested object and package
+paths against resident content. A result can become null after collection,
 or observe a newly loaded instance at the same path. Queries start no loads and
 preserve completion counts and errors.
 Editor Standalone flags retain individual objects independently of handles, as described in [Asset Residency](AssetResidency.md).
@@ -133,7 +130,7 @@ child public completion delegates may still be queued. Internal Engine policy
 publication precedes parent notification; public delegates keep their own deferred
 delivery.
 The optional cancel delegate does not implicitly cancel shared children.
-Child start and completion refresh their parents directly. Child cancellation
+Child results refresh their parents directly. Child cancellation
 queues affected parents for the pump so cancellation delegates run outside the
 child's cancellation stack.
 
@@ -166,10 +163,11 @@ never stops backend work still needed by unrelated consumers.
 EngineLoop passes the host frame to `ProcessAsyncLoadingForFrame`. Repeated
 pumps for the same frame share one delay tick. Standalone tools and tests can
 use `ProcessAsyncLoading`, which advances one delegate frame per pump.
-`SetStreamableDelegateDelayFrames` sets the delay for newly queued public
-completion delegates. The default and minimum are one frame, so the read leases
-from the completion pump can retire before delegate execution.
-Requests for the same root package share active reads across managers. Higher
+Public completion delegates become eligible on the next frame, after the
+completion pump releases its read leases. This follows the UE default.
+Object requests check [resident targets](AssetResidency.md#runtime-ownership)
+before scheduling package reads. An asynchronous hit still defers the public
+completion delegate. Requests for the same root package share active reads across managers. Higher
 priority pending requests start first. Requests with equal priority keep their
 queue order. The loading service keeps execution paths, expected class and priority
 with each pending or in-flight request. The backend limits detached reads to two
@@ -189,5 +187,5 @@ cancellation is the ordinary nonblocking feature operation. Reentrant async
 submission during a drain is rejected without callbacks, and nested drains are
 idempotent; admission resumes after a tools-only drain completes.
 
-Package residency, checked unloading and detailed synchronous reports remain
+Package residency, checked unloading and synchronous error handling remain
 defined by [Asset Packages](AssetPackages.md).

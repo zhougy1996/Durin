@@ -328,7 +328,7 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 	ASSERT_TRUE(Bulk.empty());
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(MalformedBytes, Root / "Base.dasset"));
 	Loaded = nullptr;
-	const auto Rejected = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &RejectedError);
+	const auto Rejected = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), &RejectedError);
 	Loaded = Rejected;
 	EXPECT_FALSE(Rejected);
 	ASSERT_TRUE(RejectedError);
@@ -392,7 +392,7 @@ TEST(FMaterialPackageTests, MissingInstanceCustomVersionRejectsInstanceWithoutCh
 	EXPECT_NE(Durin::FindResidentPackage(BasePath), nullptr);
 	EXPECT_EQ(Durin::FindResidentPackage(InstancePath), nullptr);
 	Durin::DMaterial* LoadedBase = nullptr;
-	const auto BaseLoad = Durin::LoadObject<Durin::DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(BasePath), nullptr, &BaseLoadError);
+	const auto BaseLoad = Durin::LoadObject<Durin::DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(BasePath), &BaseLoadError);
 	LoadedBase = BaseLoad;
 	EXPECT_TRUE(BaseLoad) << (BaseLoadError ? BaseLoadError->ToString() : "");
 	EXPECT_NE(LoadedBase, nullptr);
@@ -457,7 +457,7 @@ TEST(FMaterialPackageTests, MixedPackageRequiresAllVersionDomainsAndPreservesIns
 			FByteBuffer Bytes, Bulk;
 			ASSERT_TRUE(ObjectPackage::WritePackage(Candidate, Bytes, Bulk));
 			ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, Root / "Base.dasset"));
-			EXPECT_FALSE(LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &ResultError));
+			EXPECT_FALSE(LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), &ResultError));
 			ASSERT_TRUE(ResultError);
 			EXPECT_TRUE(ResultError->Is(PackageReadErrors::UnsupportedVersion)) << ResultError->ToString();
 			if (Version == Minimum - 1)
@@ -521,7 +521,7 @@ TEST(FMaterialPackageTests, StandaloneMakeRequiresOutputVersionBeforeBindingItsF
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, File));
 	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
 	std::optional<UnifiedError::FError> Error;
-	EXPECT_FALSE(LoadObject<DMaterialFunction>(ObjectPath, nullptr, &Error));
+	EXPECT_FALSE(LoadObject<DMaterialFunction>(ObjectPath, &Error));
 	ASSERT_TRUE(Error);
 	EXPECT_TRUE(Error->Is(PackageReadErrors::UnsupportedVersion)) << Error->ToString();
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
@@ -577,7 +577,7 @@ TEST(FMaterialPackageTests, StandaloneSetRequiresOutputVersion)
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, File));
 	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
 	std::optional<UnifiedError::FError> Error;
-	EXPECT_FALSE(LoadObject<DMaterialFunction>(ObjectPath, nullptr, &Error));
+	EXPECT_FALSE(LoadObject<DMaterialFunction>(ObjectPath, &Error));
 	ASSERT_TRUE(Error);
 	EXPECT_TRUE(Error->Is(PackageReadErrors::UnsupportedVersion)) << Error->ToString();
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
@@ -668,7 +668,7 @@ TEST(FMaterialPackageTests, AuthoredGraphVersionsLoadAfterRestartAndFunctionsDup
 		std::ranges::sort(ExpectedVersions, {}, &FCustomVersion::Guid);
 		ASSERT_EQ(Linker.Metadata.CustomVersions, ExpectedVersions);
 		DObject* Loaded = nullptr;
-		const auto Result = LoadObject<DObject>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &ResultError);
+		const auto Result = LoadObject<DObject>(Testing::MakePackageLeafAssetObjectPathForTests(Path), &ResultError);
 		Loaded = Result;
 		ASSERT_TRUE(Result) << (ResultError ? ResultError->ToString() : "");
 		if (auto* Function = Cast<DMaterialFunction>(Loaded))

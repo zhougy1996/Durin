@@ -231,7 +231,7 @@ TEST_F(FTextureCookTests, ColdCookRebuildsFromAuthoredPixelsWithoutSourceOrDdc)
 
 	Durin::DTexture2D* Loaded = nullptr;
 	const auto Load =
-		Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &LoadError);
+		Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), &LoadError);
 		Loaded = Load;
 	ASSERT_TRUE(Load) << (LoadError ? LoadError->ToString() : "");
 	ASSERT_NE(Loaded, nullptr);
@@ -498,7 +498,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_TRUE(std::filesystem::remove(Source));
 	Durin::Testing::RemoveTestWorkDirectory(CacheRoot / "records" / "v5" / "Texture2D");
 	Import.Asset = Durin::LoadObject<Durin::DTexture2D>(
-		Durin::Testing::MakePackageLeafAssetObjectPathForTests(AuthoredPath), nullptr, &LoadResultError);
+		Durin::Testing::MakePackageLeafAssetObjectPathForTests(AuthoredPath), &LoadResultError);
 	ASSERT_NE(Import.Asset, nullptr);
 	ASSERT_TRUE(Import.Asset->FinishCachePlatformData());
 	ExpectPlatformDataEqual(*Import.Asset->GetPlatformData(), Original);
@@ -638,7 +638,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 		});
 	Durin::DTexture2D* CookedTexture = nullptr;
 	const auto LoadResult =
-		Durin::LoadObject<Durin::DTexture2D>(CookedAssetPath, nullptr, &LoadResultError);
+		Durin::LoadObject<Durin::DTexture2D>(CookedAssetPath, &LoadResultError);
 		CookedTexture = LoadResult;
 	ASSERT_TRUE(LoadResult) << (LoadResultError ? LoadResultError->ToString() : "");
 	ASSERT_NE(CookedTexture, nullptr);
@@ -942,7 +942,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
 	const auto CorruptBulkLoad =
-		Durin::LoadObject<Durin::DTexture2D>(CookedAssetPath, nullptr, &CorruptBulkLoadError);
+		Durin::LoadObject<Durin::DTexture2D>(CookedAssetPath, &CorruptBulkLoadError);
 		CookedTexture = CorruptBulkLoad;
 	EXPECT_FALSE(CorruptBulkLoad);
 	EXPECT_EQ(CookedTexture, nullptr);

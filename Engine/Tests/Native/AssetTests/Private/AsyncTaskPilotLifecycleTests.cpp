@@ -218,11 +218,11 @@ namespace
 		EXPECT_EQ(nullptr, Meshes[0]->GetRenderData());
 		EXPECT_EQ(Meshes[0]->GetCompilationDiagnostic().Status, EStaticMeshCompilationStatus::Cancelled);
 		EXPECT_NE(nullptr, Meshes[2]->GetRenderData());
-		const auto SourceReads = Probe->GetReadStats().RequestCount;
+		const auto SourceReads = Probe->ReadCount.load();
 		const auto Writes = Cache->Writes.load();
 		ASSERT_TRUE(Meshes[1]->Build(EStaticMeshBuildMode::Asynchronous));
 		Meshes[1]->FinishCompilation();
-		EXPECT_EQ(SourceReads, Probe->GetReadStats().RequestCount);
+		EXPECT_EQ(SourceReads, Probe->ReadCount.load());
 		EXPECT_EQ(Writes, Cache->Writes.load());
 		Cache->Release.Reset();
 		const auto SupersedeReads = Cache->Reads.load();
@@ -333,7 +333,7 @@ namespace
 		EXPECT_EQ(3u, Cache->Writes.load());
 		EXPECT_EQ(0u, FAssetCompilingManager::Get().GetNumRemainingAssets());
 		ASSERT_TRUE(HDRProbe);
-		EXPECT_EQ(1u, HDRProbe->GetReadStats().RequestCount);
+		EXPECT_EQ(1u, HDRProbe->ReadCount.load());
 		auto WarmSource = Cubes[1]->GetSource().CopyTornOff();
 		WarmSource.ReleaseSourceMemory();
 		Cubes[1]->SetSource(std::move(WarmSource));
@@ -341,7 +341,7 @@ namespace
 		ASSERT_TRUE(Cubes[1]->FinishCachePlatformData());
 		EXPECT_EQ(4u, Cache->Reads.load());
 		EXPECT_EQ(3u, Cache->Writes.load());
-		EXPECT_EQ(1u, HDRProbe->GetReadStats().RequestCount);
+		EXPECT_EQ(1u, HDRProbe->ReadCount.load());
 		Cache->Release.Reset();
 		// Mutation completes the pending read before applying the new settings.
 		Cubes[1]->SetSource(Cubes[1]->GetSource().CopyTornOff());

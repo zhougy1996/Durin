@@ -285,7 +285,7 @@ TEST_F(FDerivedDataTextureQualificationTests, RetainedDDSSeparatesEquivalentStre
 			EXPECT_EQ(Built->Mips.front().Pixels[2], std::byte{Marker});
 			EXPECT_EQ(Provider->BuildCalls, 0u);
 			// Verify before lookup on every build. A miss consumes that same buffer.
-			EXPECT_EQ(Probe->GetReadStats().RequestCount, Pass + 1);
+			EXPECT_EQ(Probe->ReadCount.load(), Pass + 1);
 		}
 	}
 }
@@ -453,13 +453,13 @@ TEST_F(FDerivedDataTextureQualificationTests, Texture2DColdAndWarm)
 	Measure("2d-1024-rgba8-bc7", [&](bool bWrite) -> std::optional<FTextureBaselineValue> {
 		auto Effective = *Request;
 		Effective.bPersistDerivedData = bWrite;
-		const auto Before = Probe->GetReadStats().RequestCount;
+		const auto Before = Probe->ReadCount.load();
 		const auto Product = BuildTexture2DPlatformData(Effective);
 		if (!Product) return {};
 		FXxHash128Builder Hash;
 		const auto Bytes = HashMips(*Product, Hash);
 		const bool bHit = Provider->BuildCalls == 0;
-		const auto Requests = Probe->GetReadStats().RequestCount - Before;
+		const auto Requests = Probe->ReadCount.load() - Before;
 		EXPECT_EQ(Requests, bHit ? 0u : 1u);
 		std::vector<FByteView> Blocks;
 		for (const auto& Mip : Product->Mips) Blocks.emplace_back(Mip.Pixels);
@@ -511,7 +511,7 @@ TEST_F(FDerivedDataTextureQualificationTests, CubeCapturedSourceColdAndWarm)
 	const auto Probe = Testing::AttachBuildSourceReadProbe(Source, Source.GetBulkData(), "Payload");
 	ASSERT_TRUE(Probe);
 	Measure("cube-captured-6x256-rgba8", [&](bool bWrite) -> std::optional<FTextureBaselineValue> {
-		const auto Before = Probe->GetReadStats().RequestCount;
+		const auto Before = Probe->ReadCount.load();
 		auto Built = TexturePrivate::BuildTextureCubeSource({Source, false, 0, 0.0f, ETextureCubeOutput::LDR},
 			ECookTargetPlatform::Win64, ECookTargetProfile::Game, bWrite);
 		if (!Built) { ADD_FAILURE() << Built.error().Diagnostic; return {}; }
@@ -524,7 +524,7 @@ TEST_F(FDerivedDataTextureQualificationTests, CubeCapturedSourceColdAndWarm)
 			for (const auto& Mip : Face.Mips) Blocks.emplace_back(Mip.Pixels);
 		}
 		const bool bHit = Provider->BuildCalls == 0;
-		const auto Requests = Probe->GetReadStats().RequestCount - Before;
+		const auto Requests = Probe->ReadCount.load() - Before;
 		EXPECT_EQ(Requests, bHit ? 0u : 1u);
 		return FTextureBaselineValue{Hash.Finalize(), Bytes, bHit, Requests, true, Provider->CountTransferBytes(Blocks)};
 	}, [&] { Source.ReleaseSourceMemory(); });
@@ -550,7 +550,7 @@ TEST_F(FDerivedDataTextureQualificationTests, CubeCapturedPanoramaColdAndWarm)
 		const auto Probe = Testing::AttachBuildSourceReadProbe(Source, Source.GetBulkData(), "Payload");
 		ASSERT_TRUE(Probe);
 		Measure(Name, [&](bool bWrite) -> std::optional<FTextureBaselineValue> {
-			const auto Before = Probe->GetReadStats().RequestCount;
+			const auto Before = Probe->ReadCount.load();
 			auto Built = TexturePrivate::BuildTextureCubeSource({Source, Output == ETextureCubeOutput::LDR, 128, 0.0f, Output},
 				ECookTargetPlatform::Win64, ECookTargetProfile::Game, bWrite);
 			if (!Built) { ADD_FAILURE() << Built.error().Diagnostic; return {}; }
@@ -563,7 +563,7 @@ TEST_F(FDerivedDataTextureQualificationTests, CubeCapturedPanoramaColdAndWarm)
 				for (const auto& Mip : Face.Mips) Blocks.emplace_back(Mip.Pixels);
 			}
 			const bool bHit = Provider->BuildCalls == 0;
-			const auto Requests = Probe->GetReadStats().RequestCount - Before;
+			const auto Requests = Probe->ReadCount.load() - Before;
 			EXPECT_EQ(Requests, bHit ? 0u : 1u);
 			return FTextureBaselineValue{Hash.Finalize(), Bytes, bHit, Requests, true, Provider->CountTransferBytes(Blocks)};
 		}, [&] { Source.ReleaseSourceMemory(); });
@@ -590,14 +590,14 @@ TEST_F(FDerivedDataTextureQualificationTests, VolumeColdAndWarm)
 	Measure("volume-64x64x64-r8", [&](bool bWrite) -> std::optional<FTextureBaselineValue> {
 		auto Effective = Request;
 		Effective.bPersistDerivedData = bWrite;
-		const auto Before = Probe->GetReadStats().RequestCount;
+		const auto Before = Probe->ReadCount.load();
 		auto Built = BuildVolumeTextureDetached(Effective);
 		if (!Built) return {};
 		FXxHash128Builder Hash;
 		uint64 Bytes = 0;
 		for (const auto& Mip : Built->Mips) { Hash.Update(Mip.Voxels); Bytes += Mip.Voxels.size(); }
 		const bool bHit = Provider->BuildCalls == 0;
-		const auto Requests = Probe->GetReadStats().RequestCount - Before;
+		const auto Requests = Probe->ReadCount.load() - Before;
 		EXPECT_EQ(Requests, bHit ? 0u : 1u);
 		std::vector<FByteView> Blocks;
 		for (const auto& Mip : Built->Mips) Blocks.emplace_back(Mip.Voxels);

@@ -22,16 +22,15 @@ namespace Durin
 		}
 
 		auto LoadPackageDetailed(
-			const FPackagePath& Path,
-			FAssetLoadReport* OutReport = nullptr) -> std::expected<DPackage*, Durin::UnifiedError::FError>;
+			const FPackagePath& Path) -> std::expected<DPackage*, Durin::UnifiedError::FError>;
 		auto LoadObjectDetailed(
 			const FSoftObjectPath& Path,
-			const DClass* ExpectedClass,
-			FAssetLoadReport* OutReport = nullptr) -> std::expected<DObject*, Durin::UnifiedError::FError>;
+			const DClass* ExpectedClass) -> std::expected<DObject*, Durin::UnifiedError::FError>;
 		auto LoadWithInputs(const FSoftObjectPath& Path, const DClass* ExpectedClass,
 			const std::unordered_map<FPackagePath, FAsyncPackageInput>* Inputs) -> std::expected<DObject*, UnifiedError::FError>;
 		auto FindLoadedObject(const FSoftObjectPath& Path, const DClass* ExpectedClass,
 			DObject* Cached) -> DObject*;
+		auto FindResidentObject(const FObjectPathResolveResult& Resolution) const -> DObject*;
 		auto FindResidentPackage(const FPackagePath& Path) const -> DPackage*;
 		auto ReleasePackages(std::span<const TWeakObjectPtr<DPackage>> Packages,
 			std::span<const TWeakObjectPtr<DPackage>> IgnoreSavedDependencies = {}) -> std::expected<void, Durin::UnifiedError::FError>;
@@ -77,16 +76,10 @@ namespace Durin
 			DObject*& OutObject) -> std::expected<void, Durin::UnifiedError::FError>;
 		auto CompleteComponent(FPendingLoad& Root) -> std::expected<void, Durin::UnifiedError::FError>;
 		auto DiscardIncomplete(uint64 FirstIndex) noexcept -> void;
-		auto LoadPackageFromPhysicalPath(
-			const FPackagePath& Path,
-			std::string_view PhysicalPath,
-			DPackage*& OutPackage,
-			FAssetLoadReport* OutReport = nullptr) -> std::expected<void, Durin::UnifiedError::FError>;
-		auto LoadPackageInternal(
-			const FPackagePath& Path,
-			std::string_view PhysicalPath,
-			DPackage*& OutPackage,
-			FAssetLoadReport* OutReport = nullptr) -> std::expected<void, Durin::UnifiedError::FError>;
+		auto LoadPackageFromPhysicalPath(const FPackagePath& Path, std::string_view PhysicalPath)
+			-> std::expected<DPackage*, UnifiedError::FError>;
+		auto LoadPackageInternal(FPendingLoad& Record, std::string_view PhysicalPath)
+			-> std::expected<void, UnifiedError::FError>;
 
 		FAssetRuntimeConfiguration& RuntimeConfiguration;
 		std::unordered_map<FPackagePath, std::shared_ptr<FPendingLoad>> PendingLoads;

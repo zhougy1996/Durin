@@ -461,7 +461,7 @@ namespace Durin
 			if (!Error.empty()) return false;
 		}
 		std::optional<UnifiedError::FError> LoadError;
-		TStrongObjectPtr<DWorld> World(LoadObject<DWorld>(Resolved, nullptr, &LoadError));
+		TStrongObjectPtr<DWorld> World(LoadObject<DWorld>(Resolved, &LoadError));
 		if (!World || !World->GetPersistentLevel()) { Error = LoadError ? LoadError->ToString() : "Map package contains no level."; return false; }
 		FUnpublishedEditorWorld Unpublished{World.Get()};
 		if (!World->InitWorld({.Type = EWorldType::Editor, .Host = this, .Renderer = RendererModule}))

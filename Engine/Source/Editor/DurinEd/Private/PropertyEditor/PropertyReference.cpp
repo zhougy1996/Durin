@@ -171,7 +171,7 @@ namespace Durin
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedError;
 		FPropertySoftLoadResult Result{.Path = Path};
-		OutObject = LoadObject(Result.Path, ExpectedClass, nullptr, &LoadedError);
+		OutObject = LoadObject(Result.Path, ExpectedClass, &LoadedError);
 		if (!OutObject)
 		{
 			Result.Error = LoadedError ? EPropertySoftLoadError::Asset : EPropertySoftLoadError::MissingObject;

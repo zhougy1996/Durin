@@ -51,7 +51,7 @@ namespace
 			if (!IsClassDefaultObject()) return;
 			bSawCookedDomain = GetAssetRuntimeConfiguration().IsCooked();
 			bConstructedBeforeClassesReady = !IsDObjectInitialized();
-			const auto Result = LoadObject(DefaultAssetPath, DObject::StaticClass(), nullptr, &ResultError);
+			const auto Result = LoadObject(DefaultAssetPath, DObject::StaticClass(), &ResultError);
 			bLoadSucceeded = (Result != nullptr);
 			LoadMessage = ResultError ? ResultError->ToString() : "";
 			Asset = Result;
@@ -105,7 +105,7 @@ TEST(FAssetRuntimeLifecycleTests, ColdCookedBootAndReflectedDefaultsPreserveFina
 	const auto InitialObjectCount = GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates).size();
 	auto& Runtime = FAssetRuntimeState::Get();
 	EXPECT_FALSE(Runtime.IsAcceptingRequests());
-	const auto BeforeInit = LoadObject(DefaultAssetPath, nullptr, nullptr, &BeforeInitError);
+	const auto BeforeInit = LoadObject(DefaultAssetPath, nullptr, &BeforeInitError);
 	ASSERT_FALSE(BeforeInit);
 	ASSERT_TRUE(BeforeInitError);
 	EXPECT_TRUE(BeforeInitError->Is(AssetLoadErrors::NotInitialized));
@@ -180,7 +180,7 @@ TEST(FAssetRuntimeLifecycleTests, ColdCookedBootAndReflectedDefaultsPreserveFina
 	EXPECT_FALSE(InitializeAssetRuntime());
 	EXPECT_EQ(GetAssetRuntimeConfiguration(), Configuration);
 	EXPECT_EQ(Soft.Get(), nullptr); // Cached soft references cannot bypass closed admission.
-	const auto ClosedPackage = LoadPackage(DefaultAssetPath.GetPackagePath(), nullptr, &ClosedPackageError);
+	const auto ClosedPackage = LoadPackage(DefaultAssetPath.GetPackagePath(), &ClosedPackageError);
 	ASSERT_FALSE(ClosedPackage);
 	ASSERT_TRUE(ClosedPackageError);
 	EXPECT_TRUE(ClosedPackageError->Is(AssetLoadErrors::ShuttingDown));

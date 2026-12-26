@@ -47,16 +47,17 @@ namespace Durin
 				if (!FindFactory(Data, Access)) return {};
 			}
 
-			FAssetLoadReport Report;
 			std::optional<UnifiedError::FError> Error;
-			TStrongObjectPtr<DObject> Asset(LoadObject<DObject>(Data.AssetPath, &Report, OutError ? &Error : nullptr));
+			TStrongObjectPtr<DObject> Asset(LoadObject<DObject>(Data.AssetPath, OutError ? &Error : nullptr));
 			if (!Asset)
 			{
 				if (OutError && Error) *OutError = Error->ToString();
 				return {};
 			}
 			// A rename or reimport since the drag may have changed the path or class.
-			const auto& LoadedPath = Report.ResolvedObjectPath.GetAssetPath();
+			FTopLevelAssetPath LoadedPath;
+			if (!FTopLevelAssetPath::TryCreate(Asset->GetObjectPath(), LoadedPath))
+				return Reject("The loaded asset has no valid top-level path.");
 			const auto LoadedClass = Asset->GetClass()->GetQualifiedName().ToString();
 			if (Data.AssetPath != LoadedPath || Data.AssetClassName != LoadedClass)
 			{

@@ -12,15 +12,6 @@ namespace Durin
 	class FPackagePath;
 	class IAsyncReadRequest;
 
-	struct FPackageResourceReadStats
-	{
-		uint64 ValidationReadCount = 0;
-		uint64 ValidationBytesRead = 0;
-		uint64 PeakValidationScratchBytes = 0;
-		uint64 RequestCount = 0;
-		uint64 RequestedBytes = 0;
-	};
-
 	namespace AssetPrivate { struct FPackageResourceRequestState; }
 
 	// Owns one exactly-once package range result and an advisory cancellation request.
@@ -69,13 +60,10 @@ namespace Durin
 			-> FPackageResourceReadResult;
 		ENGINE_API auto Retire() -> void;
 		ENGINE_API auto IsRetired() const -> bool;
-		ENGINE_API auto GetReadStats() const -> FPackageResourceReadStats;
 		auto GetSegmentExtent() const -> uint64 { return SegmentExtent; }
 
 	protected:
-		explicit FPackageResource(uint64 InSegmentExtent,
-			FPackageResourceReadStats InReadStats = {})
-			: SegmentExtent(InSegmentExtent), ReadStats(InReadStats) {}
+		explicit FPackageResource(uint64 InSegmentExtent) : SegmentExtent(InSegmentExtent) {}
 
 		using FReadCompletion = std::function<void(FPackageResourceReadResult)>;
 		// Inline reads must only create a bounded view of immutable resident bytes.
@@ -93,7 +81,6 @@ namespace Durin
 		uint64 SegmentExtent = 0;
 		mutable std::mutex Mutex;
 		bool bRetired = false;
-		FPackageResourceReadStats ReadStats;
 		std::vector<std::weak_ptr<AssetPrivate::FPackageResourceRequestState>> Requests;
 	};
 
@@ -146,14 +133,6 @@ namespace Durin
 		uint64 BulkExtent = 0;
 	};
 
-	// Copies and validates one bulk generation before exposing it to lazy readers.
-	// The caller keeps Segment stable during this call; successful reads retain
-	// owned bytes without filesystem access or global resource registration.
-	[[nodiscard]] ENGINE_API auto CreateOwnedPackageResource(
-		const FPackageBulkSegmentSummary& Summary,
-		std::span<const FPackageBulkDataEntry> Entries,
-		FByteView Segment) -> std::expected<FPackageResourceHandle, FPackageBulkDataError>;
-
 	// Identifies one bounded stored range in a validated logical package segment.
 	struct FPackageResourceRange
 	{
@@ -195,6 +174,7 @@ namespace Durin
 	public:
 		ENGINE_API ~FPackageResourceManager();
 
+		// Revalidate on every admission. A matching live segment keeps its existing readers.
 		[[nodiscard]] ENGINE_API auto RegisterLoosePackage(
 			std::string LogicalPackageId,
 			const std::filesystem::path& PackagePath,
@@ -204,14 +184,14 @@ namespace Durin
 		ENGINE_API auto RetirePackage(std::string_view LogicalPackageId) -> void;
 		ENGINE_API auto FindPackage(std::string_view LogicalPackageId) const
 			-> FPackageResourceHandle;
-		ENGINE_API auto GetRegisteredPackageCount() const -> uint64;
 		ENGINE_API auto RetireAllPackages() -> void;
 		ENGINE_API auto Shutdown() -> void;
 
 	private:
 		mutable std::mutex Mutex;
 		bool bShutdown = false;
-		std::unordered_map<std::string, FPackageResourceHandle> Resources;
+		class FLoosePackageResource;
+		std::unordered_map<std::string, std::shared_ptr<FLoosePackageResource>> Resources;
 	};
 
 	ENGINE_API auto GetPackageResourceManager() -> FPackageResourceManager&;

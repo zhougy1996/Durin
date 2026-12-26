@@ -52,7 +52,7 @@ namespace Durin
 			return false;
 		}
 
-		const auto Load = LoadObject<DMaterial>(Path, nullptr, &LoadError);
+		const auto Load = LoadObject<DMaterial>(Path, &LoadError);
 		DMaterial* Material = Load;
 		if (Material == nullptr
 			|| Material->GetClass() != DMaterial::StaticClass())

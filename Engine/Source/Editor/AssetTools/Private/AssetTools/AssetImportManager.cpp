@@ -201,7 +201,7 @@ namespace Durin::AssetToolsPrivate
 		if (Overwrite && !Current && (Destination.AssetExists() || Exists))
 		{
 			std::optional<UnifiedError::FError> Cause;
-			Current = LoadPackage(PackagePath, nullptr, &Cause);
+			Current = LoadPackage(PackagePath, &Cause);
 			if (!Current) return Reject(Cause ? Cause->ToString() : "The existing package could not be loaded.");
 		}
 		const FName Name(Path.GetAssetName());

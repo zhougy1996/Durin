@@ -53,7 +53,7 @@ int main(int Argc, char** Argv)
         if (FMountPaths::FindMountForVirtualPath("/Plugins/PluginFixtureRuntime/Asset")) return Finish(11);
         const auto Before = FFileHelper::LoadFileToArray(std::filesystem::path(GetCurrentProject()->ContentDir) / "PluginTypedAsset.dasset");
         if (!RefreshAssetRegistry()) return Finish(29);
-        const auto Failed = LoadPackage(ProjectAsset, nullptr, &FailedError);
+        const auto Failed = LoadPackage(ProjectAsset, &FailedError);
         if (Failed) return Finish(12);
         if (!FailedError || (!FailedError->Is(AssetLoadErrors::UnknownClass)
             && !FailedError->Is(AssetLoadErrors::MissingDependency))) return Finish(13);
@@ -129,7 +129,7 @@ int main(int Argc, char** Argv)
         { if (!AdmitAssetPackageToCatalog(Asset)) return Finish(30); }
         else if (!RefreshAssetRegistry()) return Finish(24);
         if (!FindPackageExact(Asset)) return Finish(24);
-        const auto Loaded = LoadPackage(Asset, nullptr, &LoadedError);
+        const auto Loaded = LoadPackage(Asset, &LoadedError);
         if (!Loaded) { std::cerr << (*LoadedError); return Finish(25); }
         const auto SaveReport = SavePackageDetailed(Loaded);
         if (!SaveReport.Error || !SaveReport.Error->Is(AssetWriteErrors::ReadOnlyMode)) return Finish(26);

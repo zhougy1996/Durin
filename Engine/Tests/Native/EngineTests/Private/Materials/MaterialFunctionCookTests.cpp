@@ -408,7 +408,7 @@ TEST(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	};
 	ASSERT_NO_FATAL_FAILURE(CheckStoredCollection("Durin::DMaterialFunction"));
 	std::optional<UnifiedError::FError> Error;
-	EXPECT_EQ(LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(FunctionPath), nullptr, &Error), nullptr);
+	EXPECT_EQ(LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(FunctionPath), &Error), nullptr);
 	ASSERT_TRUE(Error);
 	EXPECT_TRUE(Error->ToString().contains("requires DMaterialFunctionInterface::EditorOnlyData")) << Error->ToString();
 	EXPECT_EQ(FindResidentPackage(FunctionPath), nullptr);

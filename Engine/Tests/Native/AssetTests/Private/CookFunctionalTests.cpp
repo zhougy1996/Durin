@@ -340,7 +340,7 @@ TEST_F(FCookFunctionalTests, PrimaryMapAndDataAssetCookDiscoverAndReleaseWithout
 	Corrupt.back() ^= std::byte{1};
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Corrupt, SecondaryFile));
 	std::optional<UnifiedError::FError> Failure;
-	EXPECT_EQ(LoadPackage(SecondaryPath, nullptr, &Failure), nullptr);
+	EXPECT_EQ(LoadPackage(SecondaryPath, &Failure), nullptr);
 	ASSERT_TRUE(Failure);
 	EXPECT_NE(Failure->ToString().find("differs from CookManifest"), std::string::npos);
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*SecondaryBytes, SecondaryFile));
@@ -1706,7 +1706,7 @@ TEST_F(FCookFunctionalTests, PreservesSourcesAndPriorOutputsOnFailure)
 	EXPECT_EQ(Inventory(Content), Before);
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadPackage(Path, nullptr, &LoadedValueError);
+		auto LoadedValue = LoadPackage(Path, &LoadedValueError);
 		Package = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -1930,7 +1930,7 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	{
 		std::optional<Durin::UnifiedError::FError> ResultError;
 		DPackage* Loaded = nullptr;
-		const auto Result = LoadPackage(Path, nullptr, &ResultError);
+		const auto Result = LoadPackage(Path, &ResultError);
 		Loaded = Result;
 		ASSERT_TRUE(Result) << Path.GetView() << ": " << (ResultError ? ResultError->ToString() : "");
 		EXPECT_NE(Loaded, nullptr);

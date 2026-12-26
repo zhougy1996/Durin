@@ -114,6 +114,5 @@ namespace Durin::AssetPrivate
 		ObjectPackage::FLinkerTables Linker,
 		const FPackagePath& PackagePath,
 		DPackage*& OutPackage,
-		FAssetLoadReport* OutReport,
 		const FLinkerLoadOptions& Options = {}) -> std::expected<void, Durin::UnifiedError::FError>;
 }

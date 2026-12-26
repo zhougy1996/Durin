@@ -105,7 +105,7 @@ namespace Durin::Testing
 			DestinationObjectPath))
 			return std::unexpected(Durin::UnifiedError::FError{AssetWriteErrors::InvalidPath, "The redirect destination object path is invalid."});
 		DObject* DestinationObject = nullptr;
-		auto Result = LoadObject(DestinationObjectPath, nullptr, nullptr, &ResultError);
+		auto Result = LoadObject(DestinationObjectPath, nullptr, &ResultError);
 		DestinationObject = Result;
 		if (!Result) return std::unexpected(*ResultError);
 

@@ -285,7 +285,7 @@ namespace Durin::MainFrame
 				OutError = "The selected asset path is invalid.";
 				return false;
 			}
-			const auto Loaded = LoadObject<DObject>(OutPath, nullptr, &LoadedError);
+			const auto Loaded = LoadObject<DObject>(OutPath, &LoadedError);
 			OutObject = Loaded;
 			if (!Loaded || !OutObject)
 			{

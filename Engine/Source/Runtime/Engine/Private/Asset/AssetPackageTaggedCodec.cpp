@@ -310,7 +310,6 @@ namespace Durin::AssetPrivate::TaggedPackage
 	}
 
 	auto Load(const FAssetPackageReadContext& Context, DPackage*& OutPackage,
-		FAssetLoadReport* OutReport,
 		const std::function<std::expected<void, Durin::UnifiedError::FError>(DPackage*)>& OnSkeletonReady,
 		const std::function<void(DPackage*)>& OnSkeletonRollback) -> std::expected<void, Durin::UnifiedError::FError>
 	{
@@ -336,7 +335,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.ApplyPackage");
 		FScopedObjectLoadPhase Phase(Context.PackagePath, EObjectLoadPhase::LinkerLoad);
 		return ApplyLivePackageLinker(std::move(Linker), Context.PackagePath, OutPackage,
-			OutReport, {.OnSkeletonReady = OnSkeletonReady,
+			{.OnSkeletonReady = OnSkeletonReady,
 				.OnSkeletonRollback = OnSkeletonRollback,
 				.MainDigest = Context.GetMainDigest(),
 				.SourceFormatVersion = ObjectPackage::DastFormatVersion,

@@ -3,7 +3,7 @@
 Summary: Runtime object ownership, editor Standalone flags and checked package unloading.
 Modules: CoreDObject, Engine, Launch, AssetTools, AssetForgeBuiltins
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-27
 
 ## Runtime ownership
 
@@ -17,9 +17,28 @@ Releasing the last owner allows a later collection.
 A reachable object keeps its Outer alive. A package indexes its direct exports
 for lookup and serialization. Unreferenced exports can be collected while the
 package remains resident. Collection removes dead exports
-from the index. Loading a partially collected package reconstructs missing
-exports, preserves existing object identities and leaves their edited values
-intact. Package capture requires a fully loaded package.
+from the index.
+
+Direct loads, soft references and streamable object requests can reuse a live
+target even when another export has been collected. A hit leaves the package
+partial and preserves edits without reading its disk image. Registry fences,
+broken redirects, class mismatches and unpublished load components still
+prevent access. An uncatalogued live object can satisfy its exact path.
+
+Explicit package loads and requests for missing catalogued exports restore
+the missing exports against the original disk image. They preserve surviving
+object identities and edited values. Package capture requires a fully loaded
+package.
+
+Restoration checks the main file digest recorded by the package. An async
+restore also checks the current file against the captured image. The main
+file identifies the external `.dbulk` segment, which undergoes the same
+bounded-memory validation as a first load. A missing or changed required
+segment fails restoration with `StaleData`. After the original files are
+restored the caller can retry. Restored fields read ranges on demand through
+the [loose package resource](../../ObjectSystem/BulkData.md#package-resource-ownership).
+Only operations that explicitly prepare an independent snapshot retain the
+entire segment for later reads.
 
 Dirty and NewlyCreated describe authoring state. Callers that need a runtime
 object across collection must own it, including while editing unsaved data.
@@ -73,10 +92,11 @@ object recovers its original Standalone flag.
 An externally owned export can survive even when its siblings are collected.
 The collection can also retire unrelated, unowned runtime assets.
 
-Private Cook and reload transactions track exact package generations with weak
-references and apply their saved-dependency checks to retryable rollback. Failed
-loading withdraws failed new registrations before collection so the path can be
-retried. A failed attempt to restore a partial package preserves its prior exports.
+Private Cook and reload transactions keep weak references to each newly loaded
+package generation, including dependencies. Rollback checks saved dependencies
+and can be retried. If loading fails, the loader removes new registrations before
+collection so the path can be retried. A failed attempt to restore a partial
+package preserves its prior exports.
 
 The object keep flags and editor batch interface follow the UE 5.8 contracts in
 `CoreUObject/Public/UObject/GarbageCollection.h` and

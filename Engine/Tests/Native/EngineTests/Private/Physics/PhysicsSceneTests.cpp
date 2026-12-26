@@ -2662,7 +2662,7 @@ TEST(FPhysicsBodySetupTests, PrimitiveAggregatePackagesAndDuplicatesPreserveGeom
 		}
 		EXPECT_FALSE(Body->GetPackage()->IsDirty());
 		ASSERT_TRUE(SavePackage(Body->GetPackage())); ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
-		const auto Loaded = LoadObject<DBodySetup>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedError);
+		const auto Loaded = LoadObject<DBodySetup>(Testing::MakePackageLeafAssetObjectPathForTests(Path), &LoadedError);
 		ASSERT_TRUE(Loaded) << (LoadedError ? LoadedError->ToString() : "");
 		const auto Copied = DuplicateObject(Loaded, Durin::GetTransientPackage(), "UnifiedSimpleDuplicate"); ASSERT_TRUE(Copied);
 		for (auto* Current : {Loaded, *Copied})

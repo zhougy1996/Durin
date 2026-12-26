@@ -138,7 +138,7 @@ TEST(FLevelAssetTests, ReconstructsIsolatedStaticMeshLevelAndDependencies)
 	Durin::FPackagePath MeshPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Engine/Models/Box", MeshPath));
 	Durin::DStaticMesh* Mesh = nullptr;
-	const auto MeshLoad = Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MeshPath), nullptr, &MeshLoadError);
+	const auto MeshLoad = Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MeshPath), &MeshLoadError);
 	Mesh = MeshLoad;
 	ASSERT_TRUE(MeshLoad) << (MeshLoadError ? MeshLoadError->ToString() : "");
 	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Mesh);
@@ -211,7 +211,7 @@ TEST(FLevelAssetTests, ReconstructsIsolatedStaticMeshLevelAndDependencies)
 	EXPECT_EQ(Durin::FindResidentPackage(MeshPath), nullptr);
 
 	Durin::DLevel* Loaded = nullptr;
-	const auto LevelLoad = Durin::LoadObject<Durin::DWorld>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(LevelPath), nullptr, &LevelLoadError);
+	const auto LevelLoad = Durin::LoadObject<Durin::DWorld>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(LevelPath), &LevelLoadError);
 	Loaded = LevelLoad ? LevelLoad->GetPersistentLevel() : nullptr;
 	ASSERT_TRUE(LevelLoad) << (LevelLoadError ? LevelLoadError->ToString() : "");
 	EXPECT_NE(Durin::FindResidentPackage(MeshPath), nullptr);

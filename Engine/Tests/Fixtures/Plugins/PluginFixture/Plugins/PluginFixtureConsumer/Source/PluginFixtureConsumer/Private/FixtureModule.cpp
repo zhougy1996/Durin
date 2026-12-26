@@ -45,7 +45,7 @@ namespace Durin
                     std::optional<Durin::UnifiedError::FError> LoadedError;
                     FPackagePath Path;
                     if (!FPackagePath::TryCreate(Name, Path)) throw std::runtime_error("Invalid fixture path");
-                    const auto Loaded = LoadPackage(Path, nullptr, &LoadedError);
+                    const auto Loaded = LoadPackage(Path, &LoadedError);
                     if (!Loaded) throw std::runtime_error(LoadedError->ToString());
                     auto* Asset=Cast<PluginFixture::DFixtureAsset>(Loaded->FindTopLevelAsset(FName(Path.GetPackageName())));
                     if (!Asset || Asset->Value!=42) throw std::runtime_error("Cooked plugin asset behavior differs");

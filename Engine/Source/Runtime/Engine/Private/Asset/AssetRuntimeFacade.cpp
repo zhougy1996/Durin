@@ -17,7 +17,7 @@ namespace Durin
 		{
 			const bool bWarn = !EnumHasAnyFlags(Flags, EObjectLoadFlags::NoWarn | EObjectLoadFlags::Quiet);
 			std::optional<UnifiedError::FError> Error;
-			DObject* Object = LoadObject(Path, ExpectedClass, nullptr, bWarn ? &Error : nullptr);
+			DObject* Object = LoadObject(Path, ExpectedClass, bWarn ? &Error : nullptr);
 			if (Error)
 				DURIN_WARN_CATEGORY("AssetSystem", "Object load failed: {}", Error->ToString());
 			return Object;
@@ -39,11 +39,11 @@ namespace Durin
 		} GSoftObjectPathRegistration;
 	}
 
-	auto LoadPackage(const FPackagePath& Path, FAssetLoadReport* OutReport,
+	auto LoadPackage(const FPackagePath& Path,
 		std::optional<UnifiedError::FError>* OutError) -> DPackage*
 	{
 		if (OutError) OutError->reset();
-		auto Result = FAssetRuntimeState::Get().GetLoadService().LoadPackageDetailed(Path, OutReport);
+		auto Result = FAssetRuntimeState::Get().GetLoadService().LoadPackageDetailed(Path);
 		if (!Result && OutError)
 			*OutError = std::move(Result.error());
 		return Result.value_or(nullptr);
@@ -60,26 +60,25 @@ namespace Durin
 	}
 
 	auto LoadObject(const FSoftObjectPath& Path, const DClass* ExpectedClass,
-		FAssetLoadReport* OutReport, std::optional<UnifiedError::FError>* OutError) -> DObject*
+		std::optional<UnifiedError::FError>* OutError) -> DObject*
 	{
 		if (OutError) OutError->reset();
-		auto Result = FAssetRuntimeState::Get().GetLoadService().LoadObjectDetailed(Path, ExpectedClass, OutReport);
+		auto Result = FAssetRuntimeState::Get().GetLoadService().LoadObjectDetailed(Path, ExpectedClass);
 		if (!Result && OutError)
 			*OutError = std::move(Result.error());
 		return Result.value_or(nullptr);
 	}
 
 	auto LoadObject(const FTopLevelAssetPath& Path, const DClass* ExpectedClass,
-		FAssetLoadReport* OutReport, std::optional<UnifiedError::FError>* OutError) -> DObject*
+		std::optional<UnifiedError::FError>* OutError) -> DObject*
 	{
 		if (!Path.IsValid())
 		{
-			if (OutReport) *OutReport = {};
 			if (OutError) OutError->emplace(AssetLoadErrors::InvalidPath,
 				"A top-level asset load requires a valid exact asset path.");
 			return nullptr;
 		}
-		return LoadObject(FSoftObjectPath(Path), ExpectedClass, OutReport, OutError);
+		return LoadObject(FSoftObjectPath(Path), ExpectedClass, OutError);
 	}
 
 	auto SavePackageDetailed(DPackage* Package, const FAssetPackageSaveArgs& Args) -> FSavePackageResult

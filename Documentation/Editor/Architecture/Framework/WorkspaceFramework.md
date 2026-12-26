@@ -380,11 +380,10 @@ previous document; an admitted load failure attempts a fresh untitled map, even
 if the previous World survived. See [runtime lifecycle](../../../Runtime/Application/RuntimeLifecycle.md)
 for the separate asynchronous runtime map-change contract.
 
-Level, Material, Texture, and StaticMesh workspaces apply the same compatibility
-policy after loading and before document activation. A load report containing any
-compatibility issue rejects the requested document and reports one error directing
-the user to Asset
-Compatibility Audit for full details. Each request captures package ownership
+Level, Material, Texture, and StaticMesh workspaces report loading failures
+through editor feedback. The [asset loader](../../../Runtime/Assets/Packages/AssetPackages.md)
+provides the failure cause. Detailed compatibility findings belong to Asset
+Compatibility Audit. Each request captures package ownership
 before loading so rejection or activation failure releases only packages
 introduced by that request; packages that were already loaded remain owned by
 their existing users.

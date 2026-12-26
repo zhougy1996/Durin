@@ -13,7 +13,6 @@ namespace Durin
 	struct FPackageSchemaReadStats;
 	struct FAssetPackageSaveArgs;
 	struct FAssetBatchSaveResult;
-	struct FAssetLoadReport;
 	struct FPackageSchemaInspection;
 	struct FAssetPackageHeader;
 	struct FAssetPackageSerializationOptions;

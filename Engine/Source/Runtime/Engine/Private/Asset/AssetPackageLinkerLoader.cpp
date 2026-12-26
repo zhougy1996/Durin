@@ -932,7 +932,7 @@ namespace Durin::AssetPrivate
 
 	auto ApplyLivePackageLinker(ObjectPackage::FLinkerTables Linker,
 		const FPackagePath& PackagePath, DPackage*& OutPackage,
-		FAssetLoadReport* OutReport, const FLinkerLoadOptions& Options) -> std::expected<void, Durin::UnifiedError::FError>
+		const FLinkerLoadOptions& Options) -> std::expected<void, Durin::UnifiedError::FError>
 	{
 		OutPackage = nullptr;
 		FAssetLiveLoadGuard LiveLoadGuard(Options.DependencyLoadPolicy
@@ -1134,13 +1134,6 @@ namespace Durin::AssetPrivate
 		Package->SetCanonicalResaveRecommended(Package->IsCanonicalResaveRecommended()
 			|| Report.CanonicalizedIdentityCount != 0
 			|| Report.DeprecatedFieldRouteCount != 0 || Report.DiscardedFieldCount != 0);
-		if (OutReport)
-		{
-			OutReport->PackagePath = PackagePath;
-			OutReport->CanonicalizedIdentityCount = Report.CanonicalizedIdentityCount;
-			OutReport->DeprecatedFieldRouteCount = Report.DeprecatedFieldRouteCount;
-			OutReport->DiscardedFieldCount = Report.DiscardedFieldCount;
-		}
 		Report.TransferAudit();
 		bFinalized = true;
 		return {};

@@ -142,7 +142,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 				});
 				FScopedFeedbackContext FeedbackScope(Feedback);
 				std::optional<UnifiedError::FError> LoadError;
-				auto* Source = LoadObject(Entry.SourceAsset, nullptr, nullptr, &LoadError);
+				auto* Source = LoadObject(Entry.SourceAsset, nullptr, &LoadError);
 				if (!Source) { Feedback.Error(LoadError ? LoadError->ToString() : "The copy source is unavailable."); continue; }
 				const TStrongObjectPtr<DObject> SourceOwner(Source);
 				if (!Admitted(Inputs, &Error)) { Feedback.Error(Error); Stopped = true; break; }

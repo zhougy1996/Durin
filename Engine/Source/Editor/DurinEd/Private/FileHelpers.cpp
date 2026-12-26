@@ -73,7 +73,7 @@ namespace Durin
 		{
 			const auto Path = Package->GetPackagePathIdentity();
 			std::optional<UnifiedError::FError> Error;
-			if (LoadPackage(Path, nullptr, &Error) != Package || !Package->IsFullyLoaded())
+			if (LoadPackage(Path, &Error) != Package || !Package->IsFullyLoaded())
 			{
 				if (!Error) Error.emplace(AssetLoadErrors::InUse, "Cannot complete the selected package before saving.");
 				return {.Error = std::move(Error)};

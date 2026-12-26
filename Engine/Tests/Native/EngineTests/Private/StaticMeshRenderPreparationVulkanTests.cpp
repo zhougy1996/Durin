@@ -430,7 +430,7 @@ TEST(FStaticMeshStartupVulkanTests,
 	Durin::DStaticMesh* CookedMesh = nullptr;
 	const auto Loaded =
 		Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakeTopLevelAssetObjectPathForTests(
-			CookedPath, AuthoredPath.GetPackageName()), nullptr, &LoadedError);
+			CookedPath, AuthoredPath.GetPackageName()), &LoadedError);
 		CookedMesh = Loaded;
 	ASSERT_TRUE(Loaded) << (LoadedError ? LoadedError->ToString() : "");
 	ASSERT_NE(CookedMesh, nullptr);
@@ -3266,7 +3266,7 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/Game/Levels/GPUInstanceCulling64", Path));
 	std::optional<UnifiedError::FError> Error;
-	auto* World = LoadObject<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &Error);
+	auto* World = LoadObject<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path), &Error);
 	ASSERT_TRUE(World) << (Error ? Error->ToString() : "");
 	auto* Level = World->GetPersistentLevel();
 	ASSERT_TRUE(Level);

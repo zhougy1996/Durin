@@ -322,7 +322,7 @@ TEST(FMaterialThumbnailRendererTests,
 	ASSERT_NE(MaterialData, nullptr);
 	Durin::DObject* LoadedObject = nullptr;
 	const auto LoadResult =
-		Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath), nullptr, &LoadResultError);
+		Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath), &LoadResultError);
 		LoadedObject = LoadResult;
 	ASSERT_TRUE(LoadResult) << (LoadResultError ? LoadResultError->ToString() : "");
 	auto* Material = Durin::Cast<Durin::DMaterial>(LoadedObject);

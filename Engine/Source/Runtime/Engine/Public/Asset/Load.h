@@ -16,26 +16,6 @@
 
 namespace Durin
 {
-	// Request summary only. Errors belong to the load result; detailed evidence to LoadAudit.h.
-	struct FAssetLoadReport
-	{
-		FPackagePath RequestedPath;
-		FPackagePath FinalPath;
-		FPackagePath PackagePath;
-		uint64 CatalogRevision = 0;
-		std::vector<FPackagePath> RedirectChain;
-		std::string FinalAssetClassName;
-		uint64 UpgradeMutationCount = 0;
-		uint64 NonUpgradeMutationCount = 0;
-		uint64 CanonicalizedIdentityCount = 0;
-		uint64 DeprecatedFieldRouteCount = 0;
-		// Removed authored fields skipped in memory; source bytes change only on save.
-		uint64 DiscardedFieldCount = 0;
-		FSoftObjectPath RequestedObjectPath;
-		FSoftObjectPath ResolvedObjectPath;
-		std::vector<FSoftObjectPath> ObjectRedirectChain;
-	};
-
 	enum class EObjectLoadFlags : uint8
 	{
 		None = 0,
@@ -45,9 +25,8 @@ namespace Durin
 	ENUM_CLASS_FLAGS(EObjectLoadFlags);
 
 	// Nullable observations. No new GC owner.
-	// Optional outputs are reset for every call, including success/resident paths.
+	// The optional error is reset for every call, including success/resident paths.
 	[[nodiscard]] ENGINE_API auto LoadPackage(const FPackagePath& Path,
-		FAssetLoadReport* OutReport = nullptr,
 		std::optional<UnifiedError::FError>* OutError = nullptr) -> DPackage*;
 
 	// Ordinary object loads warn on failure unless NoWarn or Quiet is set.
@@ -58,11 +37,9 @@ namespace Durin
 
 	// Diagnostic overloads leave presentation to the caller.
 	[[nodiscard]] ENGINE_API auto LoadObject(const FSoftObjectPath& Path,
-		const DClass* ExpectedClass, FAssetLoadReport* OutReport,
-		std::optional<UnifiedError::FError>* OutError = nullptr) -> DObject*;
+		const DClass* ExpectedClass, std::optional<UnifiedError::FError>* OutError) -> DObject*;
 	[[nodiscard]] ENGINE_API auto LoadObject(const FTopLevelAssetPath& Path,
-		const DClass* ExpectedClass, FAssetLoadReport* OutReport,
-		std::optional<UnifiedError::FError>* OutError = nullptr) -> DObject*;
+		const DClass* ExpectedClass, std::optional<UnifiedError::FError>* OutError) -> DObject*;
 
 	template<typename T>
 	[[nodiscard]] auto LoadObject(const FSoftObjectPath& Path,
@@ -82,20 +59,18 @@ namespace Durin
 
 	template<typename T>
 	[[nodiscard]] auto LoadObject(const FSoftObjectPath& Path,
-		FAssetLoadReport* OutReport,
-		std::optional<UnifiedError::FError>* OutError = nullptr) -> T*
+		std::optional<UnifiedError::FError>* OutError) -> T*
 	{
 		static_assert(std::is_base_of_v<DObject, T>);
-		return static_cast<T*>(LoadObject(Path, T::StaticClass(), OutReport, OutError));
+		return static_cast<T*>(LoadObject(Path, T::StaticClass(), OutError));
 	}
 
 	template<typename T>
 	[[nodiscard]] auto LoadObject(const FTopLevelAssetPath& Path,
-		FAssetLoadReport* OutReport,
-		std::optional<UnifiedError::FError>* OutError = nullptr) -> T*
+		std::optional<UnifiedError::FError>* OutError) -> T*
 	{
 		static_assert(std::is_base_of_v<DObject, T>);
-		return static_cast<T*>(LoadObject(Path, T::StaticClass(), OutReport, OutError));
+		return static_cast<T*>(LoadObject(Path, T::StaticClass(), OutError));
 	}
 
 	ENGINE_API auto IsPackageLoading(const FPackagePath& Path) -> bool;

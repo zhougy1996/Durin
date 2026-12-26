@@ -4,7 +4,7 @@ Summary: Define asset identity, canonical DAST packages, runtime residency, load
 
 Modules: Core, AssetRegistry, Engine, CoreDObject, AssetMaintenance, AssetTools
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-27
 
 Durin object assets are stored as versioned DAST packages. A package is a
 residency and persistence container with zero or more independently addressable
@@ -202,15 +202,15 @@ retain their actual operation/session owners.
 
 `LoadPackage(FPackagePath)` owns closure admission and residency.
 `LoadObject(FSoftObjectPath)` resolves an exact top-level asset or descendant,
-follows asset-level redirects, loads the owning package, and selects the exact
-object. No load API derives an asset name from a package leaf, and a catalog
+follows asset-level redirects and reuses the exact live object when available.
+Only a missing target needs the owning package to load or restore its exports.
+No load API derives an asset name from a package leaf, and a catalog
 miss never guesses a filename.
 
 Synchronous `LoadPackage` and `LoadObject<T>` return nullable pointers. The ordinary
 `LoadObject<T>(Path, Flags)` overload warns once on failure unless `NoWarn` or
 `Quiet` is set. The object diagnostic overload and `LoadPackage` leave presentation
-to the caller. An optional caller-owned `FAssetLoadReport` carries identity and
-work counters. A final optional
+to the caller. The optional
 `std::optional<UnifiedError::FError>* OutError` receives an owning cause on failure
 and is reset on success, including resident loads. Dependency failures retain
 their original error ID and carry the dependency path in the error context.
@@ -239,11 +239,9 @@ Editor code uses `DPackageTools::UnloadPackages` from
 The batch reports whether candidate packages actually left the resident set and supplies
 diagnostics for unsaved or referenced packages.
 
-The optional caller-owned `FAssetLoadReport*` is a request summary: paths,
-catalog revision, mutation counts and compatibility counts. Public
-load calls reset it for each request, including resident hits and early rejection.
-The load result carries the terminal error. Streamable handles expose an optional
-error along with their load progress and counts.
+Use the loaded object's path and class for its current identity. Registry
+resolution owns redirect history and catalog revision. Streamable handles expose
+the first error alongside progress and completion counts.
 
 Detailed mutation records, identity normalization and deprecated-field routes live
 in `Asset/LoadAudit.h`. Tools opt in with `FScopedAssetLoadAudit`, which resets a
@@ -751,7 +749,7 @@ completion stack supplies ordering, not a second residency map.
 
 Only internal dependency bindings can return skeletons. `FindResidentPackage`
 and ordinary residency enumeration exclude in-flight records; public package and
-object loads return `InUse` for incomplete packages. Raw Core object existence is
+object loads return `InUse` during package application. Raw Core object existence is
 not an asset readiness guarantee. In-flight records track construction, skeleton
 availability, value restoration, PostLoad and failure. Group validation finishes
 before PostLoad begins. Completion removes the pending records. Loading restores
@@ -979,9 +977,8 @@ and the load rules above. Wire validation checks the entire package before
 applying that policy; malformed bytes are not excused by an unknown field name.
 
 Discarded fields are omitted from live values and authored override ledgers.
-`FAssetLoadReport::DiscardedFieldCount` reports the number of skipped field
-occurrences, and the package recommends canonical resave without becoming
-Dirty. Loading does not rewrite source bytes; the next explicit save emits only
+The package recommends canonical resave without becoming Dirty.
+Loading does not rewrite source bytes. The next explicit save emits only
 the current schema. Construct-free inspection retains an informational
 `UnknownField` finding for removed authored fields without marking the package
 incompatible. It does not instantiate objects or discard bytes on disk.

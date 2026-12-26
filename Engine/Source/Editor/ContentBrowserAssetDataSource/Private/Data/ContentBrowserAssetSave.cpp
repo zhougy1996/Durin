@@ -82,7 +82,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 			FScopedFeedbackContext Scope(Feedback);
 			auto* Package = FindResidentPackage(Item.PackagePath);
 			std::optional<UnifiedError::FError> LoadError;
-			if (!Package && Flags == EContentBrowserItemSaveFlags::None) Package = LoadPackage(Item.PackagePath, nullptr, &LoadError);
+			if (!Package && Flags == EContentBrowserItemSaveFlags::None) Package = LoadPackage(Item.PackagePath, &LoadError);
 			if (!Package)
 			{
 				Feedback.Error(LoadError ? LoadError->ToString() : "Package unavailable: " + Item.PackagePath.ToString());

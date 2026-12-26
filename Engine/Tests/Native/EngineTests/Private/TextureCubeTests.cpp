@@ -913,7 +913,7 @@ TEST(FTextureCubeTests, CookIsDeterministicAndRuntimeLoadsWithoutSources)
 	Durin::FPackagePath CookedPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureCubeTests/CookedCube", CookedPath));
 	Durin::DTextureCube* Cooked = nullptr;
-	const auto Load = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(CookedPath), nullptr, &LoadError);
+	const auto Load = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(CookedPath), &LoadError);
 	Cooked = Load;
 	ASSERT_TRUE(Load) << (LoadError ? LoadError->ToString() : "");
 	ASSERT_NE(Cooked, nullptr);

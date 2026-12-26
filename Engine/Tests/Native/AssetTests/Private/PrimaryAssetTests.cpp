@@ -108,7 +108,7 @@ TEST_F(FPrimaryAssetTests, ErrorHandlesDoNotRegisterOrLoadAndPreserveTheirError)
 	auto Error = FStreamableManager::CreateErrorHandle(Durin::UnifiedError::FError{Durin::AssetLoadErrors::NotFound, "Missing primary"}, {.DebugName = "Primary lookup"});
 	EXPECT_TRUE(Error->IsComplete()); EXPECT_TRUE(Error->WasCanceled());
 	EXPECT_FALSE(Error->IsActive()); EXPECT_FALSE(Error->HasLoadCompleted());
-	EXPECT_FALSE(Error->IsManaged()); EXPECT_EQ(Error->GetOwningManager(), nullptr);
+	EXPECT_EQ(Error->GetOwningManager(), nullptr);
 	EXPECT_TRUE(Error->GetRequestedAssets().empty());
 	int32 LoadedCount = -1, RequestedCount = -1;
 	Error->GetLoadedCount(LoadedCount, RequestedCount);
@@ -145,10 +145,10 @@ TEST_F(FPrimaryAssetTests, InvalidAndMissingIdsDoNotCreateUnloadableEntries)
 	// they do not create primary-asset entries that UnloadPrimaryAsset can unload.
 	EXPECT_TRUE(Invalid->IsActive());
 	EXPECT_TRUE(Unknown->IsActive());
-	EXPECT_EQ(Manager->GetStreamableManager().GetActiveHandles().size(), 2u);
 	Invalid->ReleaseHandle();
 	Unknown->ReleaseHandle();
-	EXPECT_TRUE(Manager->GetStreamableManager().GetActiveHandles().empty());
+	EXPECT_FALSE(Invalid->IsActive());
+	EXPECT_FALSE(Unknown->IsActive());
 }
 
 TEST_F(FPrimaryAssetTests, MixedIdentityFailuresLeaveValidPrimaryLoadsIndependent)
@@ -194,13 +194,11 @@ TEST_F(FPrimaryAssetTests, ShutdownIsIdempotentAndRestartDetachesOldCallbacks)
 	Manager->Shutdown(); Manager->Shutdown();
 	EXPECT_EQ(&Manager->GetStreamableManager(), StreamableOwner);
 	EXPECT_TRUE(Raw->WasCanceled());
-	EXPECT_TRUE(StreamableOwner->GetActiveHandles().empty());
 	ASSERT_TRUE(Manager->StartInitialLoading());
 	bool bOldCallback = false;
 	auto Old = Manager->LoadPrimaryAsset(Primary, {}, {.OnComplete = [&](FStreamableHandle&) { bOldCallback = true; }});
 	Manager->Shutdown(); Manager->Shutdown();
 	EXPECT_EQ(&Manager->GetStreamableManager(), StreamableOwner);
-	EXPECT_TRUE(StreamableOwner->GetActiveHandles().empty());
 	EXPECT_TRUE(Old->WasCanceled());
 	auto Stopped = Manager->LoadPrimaryAsset(Primary);
 	EXPECT_TRUE(Stopped->WasCanceled()); EXPECT_TRUE(Stopped->GetError().has_value());
@@ -400,7 +398,6 @@ TEST_F(FPrimaryAssetTests, EquivalentPendingBundleRequestsShareTheLoad)
 	auto Original = Manager->LoadPrimaryAsset(Primary, Requested);
 	ASSERT_NE(Original, nullptr);
 	ASSERT_FALSE(Original->IsComplete());
-	const auto OriginalHandles = Manager->GetStreamableManager().GetActiveHandles();
 
 	int32 Completions = 0, Cancellations = 0;
 	auto Joined = Manager->LoadPrimaryAsset(Primary, Reordered,
@@ -410,14 +407,13 @@ TEST_F(FPrimaryAssetTests, EquivalentPendingBundleRequestsShareTheLoad)
 	ASSERT_NE(Joined, nullptr);
 	ASSERT_NE(Abandoned, nullptr);
 	EXPECT_FALSE(Joined->IsComplete());
-	const auto ActiveHandles = Manager->GetStreamableManager().GetActiveHandles();
-	EXPECT_EQ(ActiveHandles.size(), OriginalHandles.size() + 2);
-	for (const auto& Handle : OriginalHandles) EXPECT_TRUE(std::ranges::contains(ActiveHandles, Handle));
 	Abandoned->CancelHandle();
 	EXPECT_EQ(Cancellations, 1);
 
 	Pump(Original);
 	Pump(Joined);
+	ASSERT_NE(Original->GetLoadedAsset(), nullptr);
+	EXPECT_EQ(Joined->GetLoadedAsset(), Original->GetLoadedAsset());
 	EXPECT_FALSE(Original->HasError());
 	EXPECT_FALSE(Joined->HasError());
 	EXPECT_EQ(Completions, 0);

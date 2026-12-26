@@ -69,7 +69,7 @@ namespace Durin
 		}
 
 		DObject* Asset = nullptr;
-		const auto Result = LoadObject<DObject>(Path, nullptr, &ResultError);
+		const auto Result = LoadObject<DObject>(Path, &ResultError);
 		Asset = Result;
 		if (!Result || Asset == nullptr)
 		{

@@ -24,22 +24,8 @@ namespace Durin
 		auto operator=(FPackageLoadTransaction&&) -> FPackageLoadTransaction& = default;
 		FPackageLoadTransaction(const FPackageLoadTransaction&) = delete;
 		auto operator=(const FPackageLoadTransaction&) -> FPackageLoadTransaction& = delete;
-		[[nodiscard]] ENGINE_API auto LoadPackageDetailed(const FPackagePath& Path,
-			FAssetLoadReport* OutReport = nullptr) -> std::expected<DPackage*, Durin::UnifiedError::FError>;
-		[[nodiscard]] ENGINE_API auto LoadObjectDetailed(const FSoftObjectPath& Path, const DClass* ExpectedClass,
-			FAssetLoadReport* OutReport = nullptr) -> std::expected<DObject*, Durin::UnifiedError::FError>;
-
-
-		template<typename T>
-		[[nodiscard]] auto LoadObjectDetailed(const FSoftObjectPath& Path,
-			FAssetLoadReport* OutReport = nullptr) -> std::expected<T*, Durin::UnifiedError::FError>
-		{
-			static_assert(std::is_base_of_v<DObject, T>);
-			auto Result = LoadObjectDetailed(Path, T::StaticClass(), OutReport);
-			if (!Result) return std::unexpected(std::move(Result.error()));
-			return static_cast<T*>(*Result);
-		}
-
+		[[nodiscard]] ENGINE_API auto LoadPackageDetailed(const FPackagePath& Path)
+			-> std::expected<DPackage*, Durin::UnifiedError::FError>;
 
 		// Rejects unsaved state and restores residency for live references, returning InUse.
 		// Reload abort may ignore saved dependency edges of the specified exact live

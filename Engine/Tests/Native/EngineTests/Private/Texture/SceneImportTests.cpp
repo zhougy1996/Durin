@@ -1106,7 +1106,7 @@ TEST(FSceneImportTests, SavedGltfOutputsReloadWithoutSourcesAndRejectEveryReimpo
 	for (const auto& Output : Initial.Outputs)
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedError;
-		auto Loaded = LoadObject<DObject>(Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), nullptr, &LoadedError);
+		auto Loaded = LoadObject<DObject>(Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), &LoadedError);
 		ASSERT_TRUE(Loaded) << (*LoadedError);
 		auto* Object = Loaded;
 		EXPECT_TRUE(IsOneTimeModelImportedAsset(*Object));

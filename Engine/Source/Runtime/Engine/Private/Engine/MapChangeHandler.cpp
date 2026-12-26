@@ -100,7 +100,7 @@ namespace Durin
 		if (!Handle.HasLoadCompleted() || Handle.HasError()) return;
 		try
 		{
-			if (const auto* Package = Handle.GetLoadedPackage())
+			if (const auto* Package = Cast<DPackage>(Handle.GetLoadedAsset()))
 			{
 				const auto Found = FindPackagedWorld(*Package);
 				if (Found) PackagedWorld.Reset(*Found);

@@ -219,7 +219,7 @@ TEST_F(FCookedMeshLoadManagerTests, CancelsQueuedAndReadingUpdatesWithoutPublish
 	Second->CancelPendingRenderDataLoad();
 	EXPECT_TRUE(Queued->IsCompleted());
 	EXPECT_TRUE(Queued->IsCancelled());
-	EXPECT_EQ(PendingResource->GetReadStats().RequestCount, 0u);
+	EXPECT_FALSE(PendingResource->HasStarted());
 	EXPECT_EQ(Second->GetRenderDataLoadError().Code, ECookedMeshLoadError::Cancelled);
 	First->CancelPendingRenderDataLoad();
 	Gates.Release();
@@ -248,7 +248,7 @@ TEST_F(FCookedMeshLoadManagerTests, ShutdownDrainsActiveAndQueuedUpdates)
 	EXPECT_TRUE(Second->IsCompleted());
 	EXPECT_TRUE(First->IsCancelled());
 	EXPECT_TRUE(Second->IsCancelled());
-	EXPECT_EQ(PendingResource->GetReadStats().RequestCount, 0u);
+	EXPECT_FALSE(PendingResource->HasStarted());
 	EXPECT_EQ(Manager.GetDiagnostics().CancelledCount, 2u);
 	EXPECT_EQ(Manager.GetDiagnostics().InFlightCount, 0u);
 	EXPECT_EQ(Manager.GetDiagnostics().PendingRequestCount, 0u);

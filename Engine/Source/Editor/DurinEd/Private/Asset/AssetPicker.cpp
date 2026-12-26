@@ -315,7 +315,7 @@ namespace Durin::AssetPicker
 			if (Path)
 			{
 				std::optional<Durin::UnifiedError::FError> Failure;
-				Object = LoadObject<DObject>(*Path, nullptr, &Failure);
+				Object = LoadObject<DObject>(*Path, &Failure);
 				if (!Object) Error = Failure ? Failure->ToString() : "The selected asset could not be loaded.";
 				else if (!MatchesClass(Object->GetClass(), Config.RequiredClass, Config.ClassPolicy))
 					Error = "The loaded asset does not match the required class.";

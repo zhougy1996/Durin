@@ -64,8 +64,7 @@ namespace Durin
 		auto ValidateLoosePackageGeneration(
 			const std::filesystem::path& Path,
 			const FPackageBulkSegmentSummary& Summary,
-			std::span<const FPackageBulkDataEntry> Entries,
-			FPackageResourceReadStats& Stats) -> std::expected<void, std::string>
+			std::span<const FPackageBulkDataEntry> Entries) -> std::expected<void, std::string>
 		{
 			auto RejectBulk = [&](FPackageBulkDataError Error) {
 				Error.Summary = Summary;
@@ -83,8 +82,6 @@ namespace Durin
 			}
 
 			std::array<std::byte, PackageValidationScratchBytes> Scratch{};
-			Stats.PeakValidationScratchBytes = std::max<uint64>(
-				Stats.PeakValidationScratchBytes, Scratch.size());
 			FXxHash128Builder SegmentHash;
 			FXxHash128Builder FieldHash;
 			size_t EntryIndex = 0;
@@ -103,8 +100,6 @@ namespace Durin
 				{
 					return std::unexpected(std::format("Package file read failed at offset {}.", Offset));
 				}
-				++Stats.ValidationReadCount;
-				Stats.ValidationBytesRead += Count;
 				SegmentHash.Update(Bytes);
 
 				size_t LocalOffset = 0;
@@ -175,95 +170,6 @@ namespace Durin
 			}
 
 			FSharedByteBuffer Bytes;
-		};
-
-		class FLoosePackageResource final : public FPackageResource
-		{
-		public:
-			FLoosePackageResource(std::filesystem::path InSegmentPath, uint64 Extent,
-				FPackageResourceReadStats ValidationStats)
-				: FPackageResource(Extent, ValidationStats),
-				  SegmentPath(std::move(InSegmentPath)) {}
-
-		private:
-			auto ReadRangeImpl(uint64 Offset, uint64 Size, const std::atomic_bool& Cancelled) -> FPackageResourceReadResult override
-			{
-				FPackageResourceReadResult Value;
-				DispatchRange(Offset, Size, Cancelled, [&](FPackageResourceReadResult Read) { Value = std::move(Read); }, true);
-				return Value;
-			}
-
-			auto StartReadRange(uint64 Offset, uint64 Size, const std::atomic_bool& Cancelled, FReadCompletion Complete)
-				-> std::shared_ptr<IAsyncReadRequest> override
-			{
-				return DispatchRange(Offset, Size, Cancelled, std::move(Complete), false);
-			}
-
-			auto DispatchRange(uint64 Offset, uint64 Size, const std::atomic_bool& Cancelled, FReadCompletion Complete,
-				bool RunOnCaller) -> std::shared_ptr<IAsyncReadRequest>
-			{
-				const std::array Paths{SegmentPath};
-				auto Access = FPackageFileAccess::TryAcquire(Paths, false);
-				if (!Access || IsRetired())
-				{
-					Complete(Result(EPackageResourceReadStatus::Retired, {.Message = "Package output is being written."}));
-					return {};
-				}
-				const auto Extent = GetSegmentExtent();
-				auto CheckExtent = [this, Offset, Size, Extent](bool AfterRead) -> std::optional<FPackageResourceReadError> {
-					std::error_code Error;
-					const auto Actual = std::filesystem::file_size(SegmentPath, Error);
-					if (!Error && Actual == Extent) return {};
-					auto Status = EPackageResourceReadStatus::TruncatedSegment;
-					if (Error && !AfterRead)
-						Status = Error == std::errc::no_such_file_or_directory
-							? EPackageResourceReadStatus::MissingSegment : EPackageResourceReadStatus::IoError;
-					return FPackageResourceReadError{.Status = Status, .Message = std::format(
-						"Package segment extent check failed. Path: {}. Offset: {}. Size: {}. Actual: {}. Expected: {}. System error: {}.",
-						SegmentPath.generic_string(), Offset, Size, Error ? 0 : Actual, Extent, Error.message())};
-				};
-				if (auto Error = CheckExtent(false))
-				{
-					Access.reset();
-					Complete(std::unexpected(std::move(*Error)));
-					return {};
-				}
-				auto Finish = [Access = std::move(Access), CheckExtent, Complete = std::move(Complete), &Cancelled,
-					this, Offset, Size](FAsyncFileReadResult Bytes) mutable {
-					FPackageResourceReadResult Read;
-					if (Cancelled.load()) Read = Result(EPackageResourceReadStatus::Cancelled, {.Message = "Package range request was cancelled."});
-					else if (auto Error = CheckExtent(true)) Read = std::unexpected(std::move(*Error));
-					else if (!Bytes) Read = Result(EPackageResourceReadStatus::IoError, {.Message = std::format(
-						"Package range read failed. Path: {}. Offset: {}. Size: {}. {}", SegmentPath.generic_string(), Offset, Size, Bytes.error().GetMessage())});
-					else Read = std::move(*Bytes);
-					Access.reset();
-					Complete(std::move(Read));
-				};
-				auto& Platform = IPlatformFile::GetPlatformPhysical();
-				constexpr auto Flags = IPlatformFile::EOpenReadFlags::AllowWrite | IPlatformFile::EOpenReadFlags::AllowDelete;
-				if (RunOnCaller)
-				{
-					auto File = Platform.OpenRead(SegmentPath, Flags);
-					if (!File) Finish(std::unexpected(File.error()));
-					else
-					{
-						FByteBuffer Bytes(static_cast<size_t>(Size));
-						if ((*File)->ReadAt(reinterpret_cast<uint8*>(Bytes.data()), Size, Offset)) Finish(FSharedByteBuffer::Take(std::move(Bytes)));
-						else Finish(std::unexpected(FFileSystemError{"Physical read failed.", std::make_error_code(std::errc::io_error)}));
-					}
-					return {};
-				}
-				auto File = Platform.OpenAsyncRead(SegmentPath, Flags);
-				if (!File)
-				{
-					Finish(std::unexpected(File.error()));
-					return {};
-				}
-				return (*File)->ReadRequest(Offset, Size, EQueuedWorkPriority::Normal,
-					[Finish = std::move(Finish)](bool, IAsyncReadRequest* Request) mutable { Finish(Request->GetReadResults()); });
-			}
-
-			std::filesystem::path SegmentPath;
 		};
 
 		using EPreparedStatus = EPreparedPackageResourceError;
@@ -636,11 +542,6 @@ namespace Durin
 		{
 			std::lock_guard Lock(Mutex);
 			if (bRetired) return CompleteRetired();
-			++ReadStats.RequestCount;
-			ReadStats.RequestedBytes = Size
-				> std::numeric_limits<uint64>::max() - ReadStats.RequestedBytes
-				? std::numeric_limits<uint64>::max()
-				: ReadStats.RequestedBytes + Size;
 			if (IsMemoryResident())
 			{
 				const std::atomic_bool Cancelled{false};
@@ -717,29 +618,6 @@ namespace Durin
 		return bRetired;
 	}
 
-	auto FPackageResource::GetReadStats() const -> FPackageResourceReadStats
-	{
-		std::lock_guard Lock(Mutex);
-		return ReadStats;
-	}
-
-	auto CreateOwnedPackageResource(
-		const FPackageBulkSegmentSummary& Summary,
-		std::span<const FPackageBulkDataEntry> Entries,
-		FByteView Segment) -> std::expected<FPackageResourceHandle, FPackageBulkDataError>
-	{
-		if (auto Validation = ValidatePackageBulkDataMetadata(Summary, Entries); !Validation) return std::unexpected(std::move(Validation.error()));
-		if (Segment.size() != Summary.Extent)
-		{
-			return std::unexpected(FPackageBulkDataError{.Code = EPackageBulkDataError::ExtentMismatch, .Summary = Summary,
-				.Actual = Segment.size(), .Expected = Summary.Extent});
-		}
-		// Validate the private allocation that subsequent reads will actually use.
-		FSharedByteBuffer Bytes = FSharedByteBuffer::Copy(Segment);
-		if (auto Validation = ValidatePackageBulkDataSegment(Summary, Entries, Bytes.GetBytes()); !Validation) return std::unexpected(std::move(Validation.error()));
-		return std::make_shared<FOwnedPackageResource>(std::move(Bytes));
-	}
-
 	auto FormatPackageResourceRangeError(const FPackageResourceRangeError& Error) -> std::string
 	{
 		return Error.Code == EPackageResourceRangeError::None
@@ -766,6 +644,99 @@ namespace Durin
 			return Reject(EPackageResourceRangeError::OutsideSegment);
 		return {};
 	}
+
+	class FPackageResourceManager::FLoosePackageResource final : public FPackageResource
+	{
+	public:
+		FLoosePackageResource(std::filesystem::path InSegmentPath, const FPackageBulkSegmentSummary& Summary)
+			: FPackageResource(Summary.Extent), SegmentPath(std::move(InSegmentPath)), Digest(Summary.Digest) {}
+
+		auto Matches(const std::filesystem::path& Path, const FPackageBulkSegmentSummary& Summary) const -> bool
+		{
+			return SegmentPath == Path && GetSegmentExtent() == Summary.Extent && Digest == Summary.Digest && !IsRetired();
+		}
+
+	private:
+		auto ReadRangeImpl(uint64 Offset, uint64 Size, const std::atomic_bool& Cancelled) -> FPackageResourceReadResult override
+		{
+			FPackageResourceReadResult Value;
+			DispatchRange(Offset, Size, Cancelled, [&](FPackageResourceReadResult Read) { Value = std::move(Read); }, true);
+			return Value;
+		}
+
+		auto StartReadRange(uint64 Offset, uint64 Size, const std::atomic_bool& Cancelled, FReadCompletion Complete)
+			-> std::shared_ptr<IAsyncReadRequest> override
+		{
+			return DispatchRange(Offset, Size, Cancelled, std::move(Complete), false);
+		}
+
+		auto DispatchRange(uint64 Offset, uint64 Size, const std::atomic_bool& Cancelled, FReadCompletion Complete,
+			bool RunOnCaller) -> std::shared_ptr<IAsyncReadRequest>
+		{
+			const std::array Paths{SegmentPath};
+			auto Access = FPackageFileAccess::TryAcquire(Paths, false);
+			if (!Access || IsRetired())
+			{
+				Complete(Result(EPackageResourceReadStatus::Retired, {.Message = "Package output is being written."}));
+				return {};
+			}
+			const auto Extent = GetSegmentExtent();
+			auto CheckExtent = [this, Offset, Size, Extent](bool AfterRead) -> std::optional<FPackageResourceReadError> {
+				std::error_code Error;
+				const auto Actual = std::filesystem::file_size(SegmentPath, Error);
+				if (!Error && Actual == Extent) return {};
+				auto Status = EPackageResourceReadStatus::TruncatedSegment;
+				if (Error && !AfterRead)
+					Status = Error == std::errc::no_such_file_or_directory
+						? EPackageResourceReadStatus::MissingSegment : EPackageResourceReadStatus::IoError;
+				return FPackageResourceReadError{.Status = Status, .Message = std::format(
+					"Package segment extent check failed. Path: {}. Offset: {}. Size: {}. Actual: {}. Expected: {}. System error: {}.",
+					SegmentPath.generic_string(), Offset, Size, Error ? 0 : Actual, Extent, Error.message())};
+			};
+			if (auto Error = CheckExtent(false))
+			{
+				Access.reset();
+				Complete(std::unexpected(std::move(*Error)));
+				return {};
+			}
+			auto Finish = [Access = std::move(Access), CheckExtent, Complete = std::move(Complete), &Cancelled,
+				this, Offset, Size](FAsyncFileReadResult Bytes) mutable {
+				FPackageResourceReadResult Read;
+				if (Cancelled.load()) Read = Result(EPackageResourceReadStatus::Cancelled, {.Message = "Package range request was cancelled."});
+				else if (auto Error = CheckExtent(true)) Read = std::unexpected(std::move(*Error));
+				else if (!Bytes) Read = Result(EPackageResourceReadStatus::IoError, {.Message = std::format(
+					"Package range read failed. Path: {}. Offset: {}. Size: {}. {}", SegmentPath.generic_string(), Offset, Size, Bytes.error().GetMessage())});
+				else Read = std::move(*Bytes);
+				Access.reset();
+				Complete(std::move(Read));
+			};
+			auto& Platform = IPlatformFile::GetPlatformPhysical();
+			constexpr auto Flags = IPlatformFile::EOpenReadFlags::AllowWrite | IPlatformFile::EOpenReadFlags::AllowDelete;
+			if (RunOnCaller)
+			{
+				auto File = Platform.OpenRead(SegmentPath, Flags);
+				if (!File) Finish(std::unexpected(File.error()));
+				else
+				{
+					FByteBuffer Bytes(static_cast<size_t>(Size));
+					if ((*File)->ReadAt(reinterpret_cast<uint8*>(Bytes.data()), Size, Offset)) Finish(FSharedByteBuffer::Take(std::move(Bytes)));
+					else Finish(std::unexpected(FFileSystemError{"Physical read failed.", std::make_error_code(std::errc::io_error)}));
+				}
+				return {};
+			}
+			auto File = Platform.OpenAsyncRead(SegmentPath, Flags);
+			if (!File)
+			{
+				Finish(std::unexpected(File.error()));
+				return {};
+			}
+			return (*File)->ReadRequest(Offset, Size, EQueuedWorkPriority::Normal,
+				[Finish = std::move(Finish)](bool, IAsyncReadRequest* Request) mutable { Finish(Request->GetReadResults()); });
+		}
+
+		std::filesystem::path SegmentPath;
+		FXxHash128 Digest;
+	};
 
 	FPackageResourceManager::~FPackageResourceManager()
 	{
@@ -795,13 +766,11 @@ namespace Durin
 			if (bShutdown) return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::ShuttingDown, .Message = std::format("Package resource manager is shut down. Path: {}.", PackagePath.generic_string())});
 		}
 		auto SegmentPath = PackageFiles::Bulk(PackagePath);
-		FPackageResourceReadStats ValidationStats;
-		auto Primary = ValidateLoosePackageGeneration(SegmentPath, Summary, Entries, ValidationStats);
+		auto Primary = ValidateLoosePackageGeneration(SegmentPath, Summary, Entries);
 		if (!Primary)
 			return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::InvalidGeneration, .Message = std::format("{} Path: {}.", Primary.error(), PackagePath.generic_string())});
 
-		auto Resource = std::make_shared<FLoosePackageResource>(
-			SegmentPath, Summary.Extent, ValidationStats);
+		std::shared_ptr<FLoosePackageResource> Resource;
 		FPackageResourceHandle Previous;
 		{
 			std::lock_guard Lock(Mutex);
@@ -809,9 +778,10 @@ namespace Durin
 			{
 				return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::ShuttingDown, .Message = std::format("Package resource manager is shut down. Path: {}.", PackagePath.generic_string())});
 			}
-			auto& Slot = Resources[std::move(LogicalPackageId)];
-			Previous = std::move(Slot);
-			Slot = Resource;
+			const auto It = Resources.find(LogicalPackageId);
+			if (It != Resources.end() && It->second->Matches(SegmentPath, Summary)) return It->second;
+			Resource = std::make_shared<FLoosePackageResource>(std::move(SegmentPath), Summary);
+			Previous = std::exchange(Resources[std::move(LogicalPackageId)], Resource);
 		}
 		if (Previous) Previous->Retire();
 		return Resource;
@@ -838,15 +808,9 @@ namespace Durin
 		return It == Resources.end() ? FPackageResourceHandle{} : It->second;
 	}
 
-	auto FPackageResourceManager::GetRegisteredPackageCount() const -> uint64
-	{
-		std::lock_guard Lock(Mutex);
-		return static_cast<uint64>(Resources.size());
-	}
-
 	auto FPackageResourceManager::RetireAllPackages() -> void
 	{
-		std::unordered_map<std::string, FPackageResourceHandle> Retiring;
+		decltype(Resources) Retiring;
 		{
 			std::lock_guard Lock(Mutex);
 			Retiring = std::move(Resources);
@@ -856,7 +820,7 @@ namespace Durin
 
 	auto FPackageResourceManager::Shutdown() -> void
 	{
-		std::unordered_map<std::string, FPackageResourceHandle> Retiring;
+		decltype(Resources) Retiring;
 		{
 			std::lock_guard Lock(Mutex);
 			if (bShutdown) return;
