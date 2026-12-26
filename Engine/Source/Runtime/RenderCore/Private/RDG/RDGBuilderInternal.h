@@ -160,6 +160,7 @@ namespace Durin
 			uint32 ParallelPassSetEnd = 0;
 			// Keep native alias barriers outside independently recorded pass sets.
 			bool bBeginsAliasLifetime = false;
+			bool bBeginsOrderedReuse = false;
 		};
 
 		uint64 Owner = 0;
@@ -180,7 +181,8 @@ namespace Durin
 		auto PrepareBarriers(RDGPrivate::FGraphPassView Declarations,
 			std::span<const uint32> DeclarationToPass,
 			const FRDGBuilderOptions& Options) -> std::expected<std::vector<FRDGSubmissionId>, std::string>;
-		auto PrepareResourceSchedule(std::span<const FRDGSubmissionId> PassToSubmission, bool bEnableTransientAliasing) -> void;
+		auto PrepareResourceSchedule(std::span<const FRDGSubmissionId> PassToSubmission,
+			bool bEnableTransientAliasing, uint32 MinAliasBufferBytes, const FRDGResourceAllocator* Allocator) -> void;
 		auto PrepareRecording(std::span<const FRDGSubmissionId> PassToSubmission) -> void;
 	};
 

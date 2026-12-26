@@ -693,7 +693,9 @@ TEST(FMetalRHIHeadlessTests, DeviceAndSingleQueueInitializeInBothExecutionModes)
 			EXPECT_TRUE(Capabilities->bSupportsIndirectDraw);
 			EXPECT_TRUE(Capabilities->bSupportsIndirectDispatch);
 			EXPECT_FALSE(Capabilities->bSupportsSynchronization2);
-			EXPECT_FALSE(Durin::GDynamicRHI->RHISupportsTransientAliasing());
+			const auto* HeapMode = std::getenv("DURIN_METAL_HEAPS");
+			EXPECT_EQ(Durin::GDynamicRHI->RHISupportsTransientAliasing(),
+				!DURIN_BUILD_SHIPPING && HeapMode && std::string_view(HeapMode) == "placement");
 			const auto& Queues = Durin::GDynamicRHI->RHIGetQueueCapabilities();
 			ASSERT_EQ(Queues.Queues.size(), 1u);
 			EXPECT_EQ(Queues.Graphics, Queues.Compute);
@@ -2040,6 +2042,8 @@ TEST(FMetalRHIHeadlessTests, GraphResolvesStencilTestAfterIndependentDepthClear)
 		EXPECT_EQ(Snapshot.Naming.ActiveRegionDepth, 0u);
 		EXPECT_EQ(Snapshot.Memory.Heaps[0].UsageBytes > 0, IsRHICommandDiagnosticsEnabled());
 		EXPECT_EQ(Snapshot.Memory.ReadbackBytes >= Mask.size(), IsRHICommandDiagnosticsEnabled());
+		const auto& Reads = Snapshot.Memory.Classes[static_cast<uint32>(ERHIMemoryAllocationClass::TransferReadback)];
+		EXPECT_EQ(Reads.AllocationCount > 0, IsRHICommandDiagnosticsEnabled());
 	});
 }
 #endif

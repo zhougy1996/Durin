@@ -44,6 +44,7 @@ namespace Durin::VulkanRHI
 		bool bShaderDrawParameters = false;
 		bool bSynchronization2Feature = false;
 		bool bTimelineSemaphoreFeature = false;
+		vk::DriverId DriverId{};
 		EVulkanComputeQueuePolicy ComputeQueuePolicy = EVulkanComputeQueuePolicy::Disabled;
 		bool bSwapchainMaintenanceFeature = false;
 		bool bHasSwapchainMaintenanceInstanceDependencies = false;
@@ -65,6 +66,7 @@ namespace Durin::VulkanRHI
 		bool bEnableShaderDrawParameters = false;
 		bool bEnableCalibratedTimestamps = false;
 		bool bEnableTimelineSemaphores = false;
+		bool bFenceEndOfPipe = false;
 		bool bEnableSynchronization2 = false;
 		bool bEnableEvents = true;
 		bool bEnableSwapchainMaintenance1 = false;
@@ -231,6 +233,7 @@ namespace Durin::VulkanRHI
 		auto SupportsCalibratedTimestamps() const -> bool { return bSupportsCalibratedTimestamps; }
 		auto BatchTransitions() const -> bool { return bBatchTransitions; }
 		auto UseMinimalSubmits() const -> bool { return bMinimalSubmits; }
+		auto RequiresEndOfPipeFence() const -> bool { return bFenceEndOfPipe; }
 		auto SupportsTimelineSemaphores() const -> bool { return bSupportsTimelineSemaphores; }
 		auto GetComputeQueue() const -> FVulkanQueue* { return ComputeQueue; }
 
@@ -326,6 +329,7 @@ namespace Durin::VulkanRHI
 		bool bBatchTransitions = true;
 		bool bMinimalSubmits = true;
 		bool bSupportsTimelineSemaphores = false;
+		bool bFenceEndOfPipe = false;
 		uint32 ComputeQueueIndex = 0;
 		// Owns each physical queue once; role pointers may alias these entries.
 		std::vector<FVulkanQueue*> PhysicalQueues;

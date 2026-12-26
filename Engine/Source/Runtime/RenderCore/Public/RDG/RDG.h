@@ -299,7 +299,8 @@ namespace Durin
 		auto WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint WaitPoint) -> void;
 		// Test-only runtime evidence in logical batch order, never a graph-success proof.
 		RENDERCORE_API auto GetSubmissionSyncPoints() const -> std::span<const FRHIGPUSyncPointRef>;
-		auto Compile(const FRHIQueueCapabilities* Queues, const FRDGResourceAllocator* Allocator) -> std::expected<void, std::string>;
+		auto Compile(const FRHIQueueCapabilities* Queues, const FRDGResourceAllocator* Allocator,
+			uint32 MinAliasBufferBytes = 0) -> std::expected<void, std::string>;
 		void CollectDiagnostics();
 		RENDERCORE_API auto CompileForTesting(const FRHIQueueCapabilities* Queues,
 			const FRDGResourceAllocator* Allocator) -> std::expected<RDGPrivate::EQueueMode, std::string>;

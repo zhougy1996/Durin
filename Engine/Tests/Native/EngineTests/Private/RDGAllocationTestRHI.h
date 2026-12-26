@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DynamicRHI.h"
+#include "Backend/RHIValidation.h"
 #include "RHICommandList.h"
 #include "RHIResources.h"
 #include <gtest/gtest.h>
@@ -39,6 +40,30 @@ namespace Durin::Tests
 		uint64 LiveBytes = 0, PeakBytes = 0;
 		uint32 Creates = 0, Collections = 0;
 		bool bSupportAliasing = false;
+		bool bRejectRoot = false;
+		uint32 RootAttempts = 0;
+		auto RHITryCreateTransientTextureRoot(FRHICommandListBase& Commands,
+			const FRHITextureCreateDesc& Desc) noexcept -> FTextureRHIRef override
+		{
+			++RootAttempts;
+			if (bRejectRoot) return {};
+			auto Root = FDynamicRHI::RHITryCreateTransientTextureRoot(Commands, Desc);
+#if ENABLE_RHI_VALIDATION
+			if (Root) Root->GetValidationState().InitTransient();
+#endif
+			return Root;
+		}
+		auto RHITryCreateTransientBufferRoot(FRHICommandListImmediate& Commands,
+			const FRHIBufferCreateDesc& Desc) noexcept -> FBufferRHIRef override
+		{
+			++RootAttempts;
+			if (bRejectRoot) return {};
+			auto Root = FDynamicRHI::RHITryCreateTransientBufferRoot(Commands, Desc);
+#if ENABLE_RHI_VALIDATION
+			if (Root) Root->GetValidationState().InitTransient();
+#endif
+			return Root;
+		}
 		FRHIQueueCapabilities Queues;
 		auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities& override { return Queues; }
 		uint32 AliasCreates = 0;
@@ -53,12 +78,20 @@ namespace Durin::Tests
 		auto RHICreateAliasedTexture(const FRHITextureCreateDesc& Desc, FRHITexture* Source) noexcept -> FTextureRHIRef override
 		{
 			++AliasCreates;
-			return MakeRefCount<TAlias<FRHITexture>>(Desc, Source);
+			auto Alias = MakeRefCount<TAlias<FRHITexture>>(Desc, Source);
+#if ENABLE_RHI_VALIDATION
+			Alias->GetValidationState().InitTransient(&Source->GetValidationState());
+#endif
+			return Alias;
 		}
 		auto RHICreateAliasedBuffer(const FRHIBufferCreateDesc& Desc, FRHIBuffer* Source) noexcept -> FBufferRHIRef override
 		{
 			++AliasCreates;
-			return MakeRefCount<TAlias<FRHIBuffer>>(Desc, Source);
+			auto Alias = MakeRefCount<TAlias<FRHIBuffer>>(Desc, Source);
+#if ENABLE_RHI_VALIDATION
+			Alias->GetValidationState().InitTransient(&Source->GetValidationState());
+#endif
+			return Alias;
 		}
 		auto Init(ERHIInitializationMode) -> void override {}
 		auto Shutdown() -> void override {}

@@ -81,15 +81,53 @@ memory-handoff value. `FRHITextureCreateDesc::Aliasing` and
 support query and aliased factories, and command-list/context aliasing barriers,
 remain experimental while multi-queue qualification is open.
 
-The renderer allocator checks `RHISupportsTransientAliasing` before calling
-an aliased factory. A planned handoff can use independent allocations when
-the backend lacks support. Once selected, the factory requires a compatible
-aliasable source and successful creation. An invalid request or native failure
-is terminal. The distinct image or buffer retains the backing owner.
-Vulkan uses alias-enabled VMA allocations, alias image flags
-and separate native handles; each alias has its own resource-state tracker.
-Mapped/dynamic buffers are excluded. Metal and unimplemented backends report
-unsupported and retain independent allocations.
+The renderer allocator checks `RHISupportsTransientAliasing` before admitting
+a chain root. A pool miss calls `RHITryCreateTransientTextureRoot` or
+`RHITryCreateTransientBufferRoot` with aliasing enabled. A null result
+declines this placement before any alias factory call. Retry the ordinary
+descriptor pool and keep every successor independent. Determine a
+successor's path from its physical predecessor. The compiled handoff alone
+does not prove placement. Accepted roots and aliases have distinct native
+handles, a shared backing owner and independent resource-state trackers.
+An incompatible request or native failure in an accepted alias factory is
+terminal. Direct creation with aliasing explicitly enabled requires a
+placeable root. Use the optional root admission calls for pressure fallback.
+Vulkan uses alias-enabled VMA allocations and alias image flags.
+
+In non-Shipping builds, set `DURIN_METAL_HEAPS` before Metal initialization
+to qualify one of the following paths. Unset and unrecognized settings
+preserve independent allocation. Both experimental modes share a 32 MiB
+device budget across automatic and placement pages, including idle capacity.
+
+| Mode | Private allocation and admission |
+| --- | --- |
+| `pool` | Automatic pages for requests through 4 MiB. Metal chooses disjoint ranges. Query native size and alignment and check the largest aligned free block before trying an existing page. Oversized and refused requests use dedicated allocations. |
+| `placement` | Also permit RDG alias chains on the direct queue when the graph explicitly enables transient aliasing. Distinct handles in a chain occupy one aligned interval on a tracked heap. Reject multisample textures and CPU-visible buffers. Optional buffer roots below 16 KiB stay in the ordinary pool. Explicit required creation still honors placement. |
+
+Use a 64 KiB automatic page for small requests, 1 MiB for intermediate
+requests and the native size above 1 MiB. Placement pages start at
+256 KiB or the native size when larger. Each page keeps weak references
+to live ranges in offset order. First fit uses the native alignment and
+recovers adjacent holes and padding together. A copied block associated
+with each native resource retains the range until Metal releases the last
+handle, including handles retained independently of an RHI wrapper.
+Only the pool edits page lists. The final release needs no pool lock.
+
+Reclaim entirely empty pages of either type before refusing growth under
+budget pressure. Otherwise drop a page when two consecutive scans find
+it empty with no intervening allocation. Check placement range owners
+at the end of each frame. Query Metal for automatic page occupancy every
+30 frames. Never move a live interval or wait for the GPU to free space.
+
+Metal keeps uniform versions, push constants, upload staging and readbacks
+in shared buffers. Buffers with initial data, dynamic, mapped, shared and
+reserved requests stay outside private heaps. Existing live native handles
+protect automatic ranges. Metal retains placement owners through recorded
+handoffs and GPU completion. Hazard tracking is explicit on both heap and
+resources. Encoders close before handoff and the tracked heap orders
+accesses across occupants on the same direct queue. Never issue
+`makeAliasable` to recycle a live resource. See the
+[graph retirement rules](../Pipeline/RenderGraphExecution.md#transition-and-execution-contract).
 
 `AliasingBarrier` retains the before/after resources and records a memory barrier
 outside render passes. Null `Before` acquires previously ordered pooled backing;

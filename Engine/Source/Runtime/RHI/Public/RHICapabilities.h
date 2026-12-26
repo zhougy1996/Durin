@@ -39,6 +39,8 @@ namespace Durin
 		bool bSupportsWideLines = false;
 		bool bSupportsSynchronization2 = false;
 		bool bSupportsGPUTimestamps = false;
+		// Allocation policy for optional transient chains. Zero permits every size.
+		uint32 MinTransientBufferAliasingBytes = 0;
 		double GPUTimestampNanosecondsPerTick = 0.0;
 	};
 }

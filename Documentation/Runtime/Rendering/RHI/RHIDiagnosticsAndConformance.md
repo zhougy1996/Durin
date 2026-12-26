@@ -232,7 +232,13 @@ thread. It composes each existing authority once and never waits for GPU work:
 
 On Metal, heap zero reports `currentAllocatedSize` and
 `recommendedMaxWorkingSetSize` in bytes. The latter is advisory. These
-values do not measure physical residency. Transfer counters cover staging
+values do not measure physical residency. In [heap qualification modes](RHIResourceViewsAndTransfers.md#experimental-transient-aliasing)
+the device-local arena reports the current capacity of all retained
+automatic and placement pages. Live usage combines automatic heap used
+sizes and native placement interval sizes counted once per chain. Free
+gaps and unoccupied page tails contribute only to capacity. The high-water mark samples successful
+allocations. Allocation classes separately count shared dynamic versions,
+upload staging and newly allocated readback buffers. Transfer counters cover staging
 uploads and CPU readbacks. GPU waits time explicit completion and readback
 waits, including timeouts. Pipeline creation and reuse come from the
 existing graphics and compute caches.

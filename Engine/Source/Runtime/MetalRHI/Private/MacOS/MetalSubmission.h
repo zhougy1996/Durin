@@ -14,10 +14,12 @@
 namespace Durin
 {
 	class FDynamicRHI;
+	class FMetalSharedBuffers;
 	struct FMetalSubmissionState final : IRHICommandSubmission
 	{
 		void Submit(FBatches Batches) override;
 		std::shared_ptr<FMetalDiagnostics> Diagnostics = std::make_shared<FMetalDiagnostics>();
+		std::shared_ptr<FMetalSharedBuffers> SharedBuffers;
 		NS::SharedPtr<MTL::CommandQueue> Queue;
 		~FMetalSubmissionState()
 		{

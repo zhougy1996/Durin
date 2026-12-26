@@ -1202,7 +1202,8 @@ namespace Durin
 		auto PlanTransientAliasing(std::span<const FGraphResource> Resources,
 			std::span<const FRDGCompiledPass> ScheduledPasses, std::span<const FRDGSubmissionId> PassToSubmission,
 			const FRDGBarrierBatch& FinalBarriers, const FRDGExecutionPlan& Plan,
-			std::span<FRDGAllocationRequest> Requests, const auto& GetPassDeclaration) -> std::vector<FRDGAliasingHandoff>
+			std::span<FRDGAllocationRequest> Requests, uint32 MinAliasBufferBytes,
+			const FRDGResourceAllocator* OrderedPool, auto& RuntimePasses) -> std::vector<FRDGAliasingHandoff>
 		{
 			const auto Reachable = BuildSubmissionReachability(Plan);
 			// A graphics preamble release touches the allocation before any pass.
@@ -1216,7 +1217,7 @@ namespace Durin
 			{
 				const auto Submission = PassToSubmission[Index].Index;
 				const auto Queue = static_cast<size_t>(Plan.Batches[Submission].Queue);
-				GetPassDeclaration(Index).EnumerateResources([&](uint32 ResourceIndex, ERDGResourceKind, uint32) {
+				RuntimePasses[Index].Declaration.EnumerateResources([&](uint32 ResourceIndex, ERDGResourceKind, uint32) {
 					LastUsers[ResourceIndex][Queue] = Submission + 1;
 				});
 			}
@@ -1230,7 +1231,9 @@ namespace Durin
 					LastUsers[Transition.ResourceId][Graphics] = Epilogue;
 			}
 
-			std::vector<FRDGAliasingHandoff> Handoffs;
+			const auto NoLink = Requests.size();
+			std::vector<size_t> Next(Requests.size(), NoLink);
+			std::vector<bool> IsSuccessor(Requests.size());
 			std::map<std::array<uint64, 10>, std::vector<size_t>> BucketTails;
 			for (size_t Index = 0; Index < Requests.size(); ++Index)
 			{
@@ -1239,6 +1242,9 @@ namespace Durin
 				if (Request.bExtracted || Resource.DeclaredFinalAccess != ERHIAccess::None
 					|| (Resource.Kind == ERDGResourceKind::Buffer && EnumHasAnyFlags(Resource.GraphBuffer->GetDesc().Usage,
 						EBufferUsageFlags::Dynamic | EBufferUsageFlags::KeepCPUAccessible))) continue;
+				// Reject uneconomic chains before they extend release passes and
+				// split recording batches. Ordinary pooling keeps the exact last use.
+				if (Request.Kind == ERDGResourceKind::Buffer && Request.BufferDesc.Size < MinAliasBufferBytes) continue;
 				const auto& FirstPass = ScheduledPasses[Request.FirstPass];
 				if (FirstPass.bRaster && !FirstPass.bRasterBegin) continue;
 
@@ -1261,10 +1267,35 @@ namespace Durin
 					continue;
 				}
 
-				Requests[*Tail].bHasAliasSuccessor = true;
-				Request.AliasSourceId = Requests[*Tail].ResourceId;
-				Handoffs.push_back({Request.AliasSourceId, Request.ResourceId, Request.FirstPass});
+				Next[*Tail] = Index;
+				IsSuccessor[Index] = true;
 				*Tail = Index;
+			}
+
+			// Decide once per chain. Splitting an equal-key prefix off a mixed
+			// chain would require both an ordinary object and a placement root.
+			std::vector<const FRDGAllocationRequest*> Chain;
+			std::vector<FRDGAliasingHandoff> Handoffs;
+			for (size_t Index = 0; Index < Requests.size(); ++Index)
+			{
+				auto& Request = Requests[Index];
+				if (!IsSuccessor[Index] && Next[Index] != NoLink && OrderedPool)
+				{
+					Chain.clear();
+					for (auto I = Index; I != NoLink; I = Next[I]) Chain.push_back(&Requests[I]);
+					Request.bPooledChainRoot = OrderedPool->PrefersOrderedPoolReuse(Chain);
+					if (Request.bPooledChainRoot) continue;
+				}
+				if (IsSuccessor[Index] && Request.AliasSourceId == UINT32_MAX)
+				{
+					RuntimePasses[Request.FirstPass].bBeginsOrderedReuse = true;
+					continue;
+				}
+				if (Request.AliasSourceId != UINT32_MAX)
+					Handoffs.push_back({Request.AliasSourceId, Request.ResourceId, Request.FirstPass});
+				if (Next[Index] == NoLink) continue;
+				Request.bHasAliasSuccessor = true;
+				Requests[Next[Index]].AliasSourceId = Request.ResourceId;
 			}
 			return Handoffs;
 		}
@@ -1289,7 +1320,7 @@ namespace Durin
 			// Asynchronous callbacks have distinct observation and lifetime boundaries.
 			const uint32 Cost = Pass.Raster && !Pass.Raster->bAsyncRecording ? Pass.Raster->Workload : 0;
 			if (!Cost || !Workload || Workload + Cost > MaxWorkload || PassToSubmission[First] != PassToSubmission[Index]
-				|| Runtime.bBeginsAliasLifetime)
+				|| Runtime.bBeginsAliasLifetime || Runtime.bBeginsOrderedReuse)
 			{
 				First = Index;
 				Workload = 0;
@@ -1326,14 +1357,14 @@ namespace Durin
 	}
 
 	auto FRDGBuilder::FCompiledState::PrepareResourceSchedule(std::span<const FRDGSubmissionId> PassToSubmission,
-		bool bEnableTransientAliasing) -> void
+		bool bEnableTransientAliasing, uint32 MinAliasBufferBytes, const FRDGResourceAllocator* Allocator) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PrepareResourceSchedule");
 		auto& Plan = ExecutionPlan;
 		if (bEnableTransientAliasing)
 			Plan.AliasingHandoffs = PlanTransientAliasing(Resources, Passes,
-				PassToSubmission, FinalBarriers, Plan, AllocationRequests,
-				[&](uint32 Index) -> const FRDGPass& { return RuntimePasses[Index].Declaration; });
+				PassToSubmission, FinalBarriers, Plan, AllocationRequests, MinAliasBufferBytes,
+				Queues.Graphics && !Queues.IsAsync() ? Allocator : nullptr, RuntimePasses);
 
 		Plan.PassResourceEvents.resize(Passes.size());
 		AllocationRequestIndices.resize(Resources.size(), UINT32_MAX);
@@ -1397,7 +1428,8 @@ namespace Durin
 		return Policy;
 	}
 
-	auto FRDGBuilder::Compile(const FRHIQueueCapabilities* Queues, const FRDGResourceAllocator* Allocator) -> FRDGCompileResult
+	auto FRDGBuilder::Compile(const FRHIQueueCapabilities* Queues, const FRDGResourceAllocator* Allocator,
+		uint32 MinAliasBufferBytes) -> FRDGCompileResult
 	{
 		WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Compile);
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Compile");
@@ -1541,7 +1573,7 @@ namespace Durin
 			}
 			auto PassToSubmission = CompiledState->PrepareBarriers(Passes, DeclarationToPass, State->Options);
 			if (!PassToSubmission) return std::unexpected(PassToSubmission.error());
-			CompiledState->PrepareResourceSchedule(*PassToSubmission, State->Options.bEnableTransientAliasing);
+			CompiledState->PrepareResourceSchedule(*PassToSubmission, State->Options.bEnableTransientAliasing, MinAliasBufferBytes, Allocator);
 			CompiledState->PrepareRecording(*PassToSubmission);
 
 			State->Compiled = std::move(CompiledState);

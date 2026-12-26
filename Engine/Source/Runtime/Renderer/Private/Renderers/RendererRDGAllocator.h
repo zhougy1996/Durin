@@ -33,6 +33,7 @@ namespace Durin
 		~FRendererRDGAllocator();
 		auto SupportsAsyncCompute() const -> bool override { return true; }
 
+		auto PrefersOrderedPoolReuse(std::span<const FRDGAllocationRequest* const> Chain) const -> bool override;
 		auto GetObservedRetainedBytes_RenderThread(
 			ERDGAllocationObservation Observation) const -> uint64;
 		auto Release_RenderThread() -> void;

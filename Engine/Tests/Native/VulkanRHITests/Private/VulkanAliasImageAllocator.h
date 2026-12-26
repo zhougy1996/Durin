@@ -11,9 +11,10 @@ namespace Durin::VulkanRHI
 	class FVulkanAliasImageAllocator final : public FRDGResourceAllocator
 	{
 	public:
-		// Async graphs get fresh roots. Only the serial reuse fixture caches a root.
+		// A cached root can be borrowed again only after its graph retires.
 		bool SupportsAsyncCompute() const override { return true; }
 		FTextureRHIRef Root;
+		std::shared_ptr<const FRDGAllocationRetirement> Prior;
 		std::map<uint32, FTextureRHIRef> Textures;
 		auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* Source,
 			std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing, FRDGAllocationStatistics&) -> void override
@@ -23,11 +24,13 @@ namespace Durin::VulkanRHI
 			// Only alias chains receive graph acquire/discard commands.
 			if (Source || Request.bHasAliasSuccessor) Desc.Aliasing = ERHITransientAliasing::Enabled;
 			if (Source) Backing.Texture = GDynamicRHI->RHICreateAliasedTexture(Desc, Source->Texture);
-			else if (Retirement || !Request.bHasAliasSuccessor)
+			else if (!Request.bHasAliasSuccessor)
 				Backing.Texture = GDynamicRHI->RHICreateTexture(FRHICommandListImmediate::Get(), Desc);
 			else
 			{
-				if (!Root) Root = GDynamicRHI->RHICreateTexture(FRHICommandListImmediate::Get(), Desc);
+				if (!Root || (Prior && !Prior->IsReusable()))
+					Root = GDynamicRHI->RHITryCreateTransientTextureRoot(FRHICommandListImmediate::Get(), Desc);
+				Prior = std::move(Retirement);
 				Backing.Texture = Root;
 			}
 			Textures[Request.ResourceId] = Backing.Texture;

@@ -17,7 +17,12 @@ Metal, including [cooked graphics and lifetime checks](#typed-graphics-and-lifet
 graphics state on Mac Metal. [Stage 4](#stage-4-evidence) passed the Mac
 scene and presentation checks. [Stage 5](#stage-5-evidence) adds Metal
 encoder labels, timing and submission observations and passed the Mac
-qualification matrix. Native Win64 Vulkan remains open. Remaining Stage 0
+qualification matrix. [Stage 6](#stage-6-evidence) has opt-in private heaps
+and explicit placement on Mac Metal. [Shared ranges and earlier admission](#shared-heap-ranges-and-in-flight-retention)
+reduce the [original overhead](#standalone-map-memory-comparison).
+[Ordered pool reuse](#ordered-pool-reuse) removes the matched Water
+control's steady 4 MiB penalty. Startup still incurs a temporary allocation.
+Both modes remain disabled by default. Native Win64 Vulkan remains open. Remaining Stage 0
 measurements and platform checks stay open. The [first baseline](#stage-0-evidence) covers C1,
 the C2 shadow and Water descriptors, and C9 map dependencies and shared scene
 checks. The [C3–C8 audit](#c3c8-baseline) covers current view, binding,
@@ -1411,11 +1416,11 @@ unverified on this host.
 
 Requires Stages 2 and 5. Outcome is safe reuse with a measured memory benefit.
 
-- [ ] Separate upload, readback, dynamic and device-only allocation classes.
+- [x] Separate upload, readback, dynamic and device-only allocation classes.
   Implement private heap pooling using native size, alignment, storage and
   hazard requirements. Measure residency, fragmentation and peak live bytes
   against independent allocations before permitting overlapping placements.
-- [ ] Integrate RDG lifetime intervals through the experimental aliasing API.
+- [x] Integrate RDG lifetime intervals through the experimental aliasing API.
   Prove last use happens before acquisition across all queues. Retain backing
   owners through GPU completion. Test whether overlapping placement satisfies
   C8. If it cannot, keep independent resources and record the required shared
@@ -1425,6 +1430,339 @@ Requires Stages 2 and 5. Outcome is safe reuse with a measured memory benefit.
   before alias creation. Verify no alias factory call on unsupported placement.
   Enable the optimization only after the Stage 0 memory and timing budgets
   pass. Record an unsupported result separately from a qualified implementation.
+
+#### Stage 6 evidence
+
+2026-12-27, base `90f35dede` plus these changes, Apple M4, macOS arm64
+Release. UE 5.8.4 `MetalBuffer.cpp` uses device-gated heap pages, tracked
+hazards and native size/alignment. UE `MetalTexture.cpp` also exposes
+`MakeAliasable`. Durin retains both native objects for C8 and never
+relinquishes live storage early. The installed SDK's `MTLHeap.h` describes
+heap-wide tracking and implicit aliasing for overlapping placement ranges.
+See the [allocation contract](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md#experimental-transient-aliasing)
+and [retirement rules](../Runtime/Rendering/Pipeline/RenderGraphExecution.md#transition-and-execution-contract).
+
+**Controls and measurements.** Use `./DevTool test` with
+`--preset MacOS-arm64-Release-DurinEditor`, `DURIN_RHI_DIAGNOSTICS=on`,
+`DURIN_RHI_VALIDATION=on` and `MTL_DEBUG_LAYER=1` for the native Metal cases.
+The qualification settings use 4 MiB automatic pages and a 32 MiB combined
+cap per device. These are bounded experiment settings. They have not been
+tuned for production. Receipts and detail logs are under `Build/MetalS6/`.
+
+- Before overlapping placement, `AutomaticPagesRespectNativeLifetimeAndPressure`
+  filled four private 1 MiB buffers. Both independent and automatic paths
+  added 4,194,304 device bytes with 4,194,304 live bytes. Process RSS was
+  143,785,984 bytes for both in the first run (`pool-details.log`). RSS
+  includes other allocations and cannot establish physical GPU residency.
+  Holding a native reference prevented replacement on a full page. Releasing
+  alternating buffers left 2 MiB free with a 1 MiB largest aligned block.
+  Reuse succeeded and live bytes returned to zero. Automatic packing alone
+  demonstrated no byte saving.
+- `PlacementHandoffPreservesOutputAndRetiresAfterGPUCompletion` used distinct
+  32 MiB buffer handles over offset zero of one tracked placement heap.
+  Both inline and threaded runs measured 64 MiB logical, 32 MiB reserved
+  and a 32 MiB device increase (`handoff.xml`). A shared event delayed
+  completion. The full budget denied another root until completion and
+  deferred release. Ordered copies preserved 17 and 29. This measures a
+  single chain. See the [map comparison](#standalone-map-memory-comparison)
+  for whole-device allocation peaks.
+- `RendererRDGAllocatorTests` covers a refused root with no alias factory
+  calls, serial borrowing before and after terminal completion, failed and
+  unpublished work. `RenderContractTests` checks queue frontiers, excluded
+  exports and handoff order. `RHICommandListTests` covers cancellation.
+  The serial fix supplies a completion proof for alias roots even when
+  graphics and compute use the same physical queue.
+- Run `MetalSceneQualificationTests '*metal*'` with `DURIN_METAL_HEAPS=pool`
+  and `placement`. Both runs passed eight cases (`pool-scene.xml`,
+  `placed-scene.xml`). Inline and threaded output matched independent
+  pixels at widths 96 and 112. The automatic pool reported zero physical
+  aliases. Placement realized 7/7 and 2/2 planned handoffs respectively.
+  Peak active logical bytes remained 184,320 and 215,416 across modes.
+
+**Final verification.** Both arm64 Release presets built `all`. With
+`DURIN_METAL_HEAPS=placement` and Metal API Validation enabled,
+`MetalRHIHeadlessTests` passed 64 Editor cases with RHI validation on and
+58 Game cases with RHI validation off (`final-headless.xml`, `final-game.xml`).
+`AbandonedTextureChainReturnsPlacementWithoutSubmission` checks direct
+placement, rejected MSAA admission and cancellation without GPU submission.
+The eight Metal scene cases passed again with both layers on (`final-scene.xml`).
+
+**Cross-backend checks.** With `DURIN_METAL_HEAPS=placement`, portable
+validation and the Metal debug layer off, all 16 Metal and MoltenVK scene
+cases passed (`paired.xml`, `final-paired.xml`). This includes both replay modes and the physical
+handoff checks. With both validation layers on, the Editor allocator,
+command-list, render contract and cooked preparation suites passed 10, 258,
+303 and 1 cases respectively (`placed.xml`). That run also exposed a stale
+headless assertion that the Metal capability was always false. The test
+now distinguishes the three allocation modes.
+
+**Open gates.** Keep private heaps and scene alias planning off by default.
+Repeat Stage 0 budget qualification before enabling either. The M4 results
+do not establish native Win64 Vulkan behavior. `VulkanQueueQualificationTests`
+passed both `NativeAliasingPreservesBuffersAndImagesAcrossGraphs` modes
+(`vk-alias.xml`). Six unrelated split-event cases require `bSplitBarriers`,
+which MoltenVK does not advertise (`serial.xml`). The application-hosted
+Vulkan integration target is disabled in this preset.
+
+**MoltenVK retirement follow-up.** On 2026-12-27 at base `60479f50b`,
+`MTL_DEBUG_LAYER=1` reproduced destruction of a 1×1 RGBA8 cube view
+still used by `vkQueueSubmit` with private heaps off (`vk-repro.xml`).
+UE 5.8.4 `VulkanMemory.cpp` and `VulkanSubmission.cpp` join one
+end-of-pipe signal per queue before deletion. Durin already used that
+join. Temporary instrumentation observed a reached timeline value with
+the same marker's native fence still pending (`vk-gate-details.log`).
+The [completion contract](../Runtime/Rendering/RHI/VulkanMemoryAndGPUCompletion.md#payload-resource-ownership)
+now requires MoltenVK to complete both before releasing the batch.
+No per-frame idle wait or texture-specific retention was added.
+
+Final Editor Release checks with Metal API Validation and diagnostics on
+(`Build/MetalS6/`) passed without skips on the M4 single physical queue.
+
+- `MetalSceneQualificationTests '*vulkan*'` with RHI validation on and
+  heaps off passed 8/8 five times (`vk-control-final1.xml` through
+  `vk-control-final5.xml`). All 40 device traces kept timelines and
+  the end-of-pipe fence enabled.
+- `MetalSceneQualificationTests` with placement enabled passed 16/16
+  with RHI validation on and 16/16 with it off (`vk-paired-final-on.xml`
+  and `vk-paired-final-off.xml`).
+- `VulkanQueueQualificationTests` filtered to admission, fence-only
+  completion, synchronous readback and native aliasing passed 7/7
+  (`vk-queue-final.xml`). The fallback case confirmed timelines off.
+  Mixed physical queue waits still need a multi-queue host.
+
+#### Standalone map memory comparison
+
+2026-12-27, base `2c2e94097`, Apple M4, macOS arm64 Release. The
+two maps showed **higher** in-flight device allocations in both heap
+modes. Keep both options off by default. C8 placement works, but these
+workloads do not meet the Stage 6 memory-benefit objective.
+
+**Method.** UE 5.8.4 `FRHITransientAllocationStats` separates allocation
+ranges from heap capacity and committed bytes. `MetalLLM::LogAllocTexture`
+tracks native texture size. Durin measured the device total directly and
+kept heap and logical RDG observations separate. Summing resource sizes
+would count overlapping ranges repeatedly.
+
+- Use the Stage 4 double-map Cook, Sandbox player start and
+  `MacOS-arm64-Release-DurinGame`. Run `./DevTool run` with
+  `--project Sandbox/Sandbox.dproject`, `--cook-root` and
+  `--exit-after-ticks=630`. Verify the committed map, threaded Metal,
+  2560×1440 output, two drawables, frame pacing and Water shading draws.
+  Disable validation, Metal debug and RHI diagnostics for memory runs.
+- Rotate `DURIN_METAL_HEAPS=off`, `pool` and `placement` across three
+  rounds with a fresh process per map and mode. Only placement enables
+  `bEnableTransientAliasing` in the scene graph. Retain ordinary renderer
+  descriptor pooling in every mode. Do not drain the GPU between frames.
+- Reuse the [standalone sampler](#standalone-water-memory) with 1 ms
+  sleeps, present and completion reads. Include startup through present
+  630 for the total. For play, count reads wholly inside a GPU span
+  between presents 30 and 630. Sample arena capacity and high water
+  separately. These are allocated bytes on unified memory, not physical
+  residency. Short peaks can escape sampling. This comparison did not
+  require an idle desktop or requalify timing budgets.
+
+**Results in MiB.** Total, heap capacity and heap live high water are
+maxima across three launches. In-flight is the range of the three play
+peaks. Delta compares the largest play peak to the same map with heaps
+off. Heap live includes reserved placement ranges. Do not add heap
+figures to the device totals.
+
+| Sandbox map | Mode | Total | In-flight | Delta | Heap capacity | Heap live |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| GrayboxStage15 | off | 287.88 | 259.75 | 0 | — | — |
+| GrayboxStage15 | pool | 320.34 | 264.09 | +4.34 | 16.00 | 11.65 |
+| GrayboxStage15 | placement | 306.84 | 264.34–264.53 | +4.78 | 16.44 | 12.08 |
+| WaterBodiesDemo | off | 339.05 | 310.84 | 0 | — | — |
+| WaterBodiesDemo | pool | 340.72 | 312.52 | +1.67 | 16.00 | 14.35 |
+| WaterBodiesDemo | placement | 326.91 | 312.77 | +1.92 | 16.25 | 14.60 |
+
+Each process yielded 4,732–6,184 active GPU samples. Each play window
+covered 600 scene graphs and 600 present submissions. One Water pool
+run lacked the last display callback in that window. Water recorded
+eight shading draws per graph. Startup varied between launches.
+The lower Water placement total does not imply a play saving.
+Water stayed within the Stage 0 device limits of 360 and 328 MiB.
+The maximum graphics non-footprint charge for Water pool was 35.47 MiB,
+close to its 40 MiB limit. Graybox windowed results have a different
+scope from the 1920×1080 Release Editor baseline.
+
+**Why the heaps grew.** Four 4 MiB automatic pages left 4.35 MiB
+unused at peak live allocation in Graybox and 1.65 MiB in Water.
+The automatic allocator counted 12 and 11 oversized requests respectively.
+None of the 18 runs recorded a heap overflow or allocation failure.
+
+Both placement workloads realized five of five handoffs per play graph,
+18,000 in total. All were instance-culling buffers, sized 8, 20, 144,
+8 and 8 bytes. Four roots used 16 KiB each at native heap granularity.
+The 188 logical successor bytes are not savings. In separate 120-tick
+traces, the ordinary descriptor pool already gave the same physical ID
+to each predecessor and successor in graphs 31–120 on both maps.
+Placement still retains roots until GPU completion. Its capacity above
+the automatic pool ranged from 256 to 448 KiB across launches.
+
+The traced steady graph had 12 texture requests in Graybox and 15 in Water.
+Matching GBuffer and half-resolution AO targets had overlapping lifetimes.
+Water background color and the two shading outputs touched pass 34
+together. No identical texture descriptors had disjoint intervals.
+The full-resolution R8 pair `Scene.AmbientOcclusion.Resolved` (26–28)
+and `Water.Coverage` (33–34) differed only by `SourceCopy` in the
+alias key. The compiler placed them in separate buckets before Metal admission.
+
+**Isolated Water control.** In one extra launch per heap mode, temporarily
+add `SourceCopy` to coverage. Leave the compiler, heap cap and lifetime
+proof unchanged. Pool play peak stayed at 312.52 MiB. Placement shared
+the R8 backing in all 600 play graphs, but hit five heap overflows
+and two declined texture handoffs during startup. Heap capacity
+peaked at 28.38 MiB. Total and in-flight allocations rose to 379.16
+and 336.89 MiB, exceeding both Water device limits. Treat this as a
+diagnostic run. It does not isolate all device allocations by resource.
+Do not ship the flag change or relax descriptor compatibility.
+
+**Output and decision.** Run the Stage 4 Release Editor reference checks
+for `GrayboxSceneQualificationTests` and `WaterBodiesDemoSceneTests` with
+RHI and Metal API validation on and threaded replay. Each of the three
+original modes matched all 18 reference images exactly. These checks
+use the fixed test cameras, separate from the windowed memory runs.
+After removing the probes and control, Game rebuilt and the Editor
+matched all 18 images again with heaps off. Local logs, temporary patches
+and `metrics.csv` are under `Build/MetalS6/Maps/`.
+
+Before another default-on trial, measure unique backing bytes already
+reused by the ordinary pool, live placement roots per in-flight graph
+and retained fallback allocations. Prefer ordinary reuse for small chains
+with no incremental saving. Evaluate shared placement ranges and page
+reclamation against that baseline before increasing the heap cap.
+
+#### Shared heap ranges and in-flight retention
+
+2026-12-27, base `7ff59b410` plus this change. UE 5.8.4
+`MetalBuffer.cpp` suballocates aligned blocks, merges adjacent free
+intervals and compacts idle heaps. `MetalLLM.cpp` attaches lifetime
+handlers to native objects. Durin uses ordered weak range references
+and native handle leases. Removing expired intervals coalesces the
+gaps without a completion callback into a possibly destroyed pool.
+Both heap types use one per-device cap. Trim empty pages under pressure
+or after two idle scans. Preserve tracked hazards and exact descriptor
+compatibility. See [Metal heap policy](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md#experimental-transient-aliasing).
+
+A backend-only refusal still extended the five small culling lifetimes
+and added four ordinary buffer allocations in each map. The final policy
+publishes a 16 KiB optional minimum on Metal placement devices. RDG
+excludes smaller buffers before computing handoffs, release passes or
+recording boundaries. Explicit required placement remains available.
+If an earlier serial graph still owns a returned root and no compatible
+root is reusable, use ordinary storage for the new chain. Never replace
+the prior completion proof. Async fallback still requires a terminal join.
+
+**Checks.** With placement enabled, Release Editor passed 66 Metal
+headless, 10 Renderer allocator, 303 render contract, 258 RHI command
+list, 16 paired scene and one cooked scene preparation case with both
+validation layers on. The new tests fill a shared page, hold a native
+handle after releasing its wrapper, merge adjacent holes, switch heap
+types under pressure, trim idle pages and place two texture handles at
+the same nonzero aligned offset. A delayed serial graph forces fallback
+until completion. Unpublished and failed work stays protected.
+
+The scene test now warms pipelines without borrowing alias roots.
+Inline and threaded Metal produced zero planned and physical handoffs
+for the small buffers. Adding two disjoint 64 KiB upload targets produced
+one planned and one actual handoff per graph. Vulkan retained 7/7 and
+2/2 on the original graphs and 8/8 and 3/3 with the added targets.
+Release Game passed 60 headless cases with RHI validation off. Metal
+API Validation remained on. Both Release presets built `all`. Local
+receipts are under `Build/MetalS6/Shared/`.
+
+The three stock modes each matched all 18 Stage 4 image references
+exactly under both validation layers. After removing the probes and
+rebuilding, the default mode matched all 18 again.
+
+**Standalone recheck.** Repeat the [same sampling method](#standalone-map-memory-comparison)
+on M4 using the same Cook, player start and 2560×1440 window. The
+final series (`final.csv`) covers nine stock launches and two isolated
+Water controls. Each launch recorded 600 presented play frames. Run each
+stock placement twice, repeat Water off, and run the other modes once.
+Both placement readings agreed on each map. Values are device allocation
+peaks inside GPU spans in MiB. Heap capacity includes idle ranges.
+
+| Map | Independent | Pool | Placement | Prior placement max | New heap capacity | Live high water |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GrayboxStage15 | 259.75 | 260.30 | 260.30 | 264.53 | 12.20 | 11.65 |
+| WaterBodiesDemo | 310.84 | 311.69 | 311.69 | 312.77 | 15.17 | 14.35 |
+
+The stock graphs now have zero alias handoffs and the same allocation
+counts in pool and placement modes (33 Graybox, 37 Water). The preliminary
+backend-only filter recorded 37 and 41. Its Water off run also reached
+353.03 MiB with a 310.84 MiB median and 596 valid presentation timestamps
+(`metrics.csv`). Both final independent repeats peaked at 310.84 MiB.
+The transient spike remains unexplained. These runs did not requalify
+Stage 0 timing or establish physical residency.
+
+In the temporary `SourceCopy` Water control, 200/600 play graphs admitted
+the full-resolution R8 handoff. The others used ordinary storage while
+the previous root was pending. Capacity was 19.17 MiB with no overflow.
+The in-flight peak fell from 336.89 to 315.69 MiB and the total from
+379.16 to 329.83 MiB. This still cost 4 MiB over the matched pool control.
+The control flag and probes were removed. Keep heap modes opt-in.
+
+#### Ordered pool reuse
+
+2026-12-27, base `7ae8bf5d9` plus this change. UE 5.8.4
+`FRDGBuilder::IsTransient` selects a resource path before
+`CollectAllocateTexture` sends work to the transient or pooled lists.
+Durin decides for the entire proven chain before extending last uses.
+RenderCore owns queue ordering and Renderer owns the
+[ordinary pool decision](../Runtime/Rendering/Pipeline/RenderGraph.md#transient-backing-aliasing).
+Matching serial buffer and texture keys use one ordinary object. For
+different active clears, prefer ordinary objects once every key has an
+idle match. Recheck on acquire. Retire redundant serial roots only
+after successful GPU completion. Independent queues retain join proofs.
+
+The first scene run still borrowed two 64 KiB upload targets in one
+submission. Moving each return onto its upload list and stopping parallel
+lookahead at ordered successors gave both targets one physical ID in
+inline and threaded Metal. The 96-wide case fell from 303104 to 237568
+active bytes. A separate pair of textures with different clears exercised
+one native handoff. Stock scene probes recorded zero. The allocator test
+covers signed zero, a mixed three-member chain, delayed completion, busy
+fallback, stable ordinary IDs and one eviction after completion.
+
+**Standalone control.** Repeat the [map method](#standalone-map-memory-comparison)
+on the M4 at 2560×1440 using the same Cook. The temporary `SourceCopy`
+flag aligns R8 storage. Resolved AO clears to one and Water coverage
+clears to zero. The first graph shared one placement, the second fell
+back, then ordinary objects 20 and 21 served all 600 measured graphs.
+No handoff or additional placement was needed in that window.
+
+| Matched Water, MiB | Whole launch peak | In-flight play peak | Play median | Play heap capacity peak |
+| --- | ---: | ---: | ---: | ---: |
+| Prior placement | 329.83 | 315.69 | 315.69 | 19.17 |
+| Ordered reuse, original page scans | 343.89 | 315.69 | 311.69 | 19.17 |
+| Ordered reuse, per-frame placement scans | 343.89 | 311.69 | 311.69 | 15.17 |
+| Matched ordinary pool | 339.89 | 311.69 | 311.69 | 15.17 |
+
+The retired root left an empty page until approximately frame 57 under
+the old scan cadence. Checking CPU placement leases each end frame
+released it by presentation 9. Two empty scans are still required outside
+pressure. Automatic heaps retain the 30-frame query interval. Startup
+capacity still reached 19.17 MiB and device allocations peaked 4 MiB
+above the matched pool. Launch peaks vary across runs. These are device
+allocation observations. Residency and timing remain unqualified.
+
+Stock placement remained at 260.30 MiB for Graybox and 311.69 MiB for
+Water with no handoffs before the placement-only scan adjustment. Both
+maps had zero placement pages to trim. The control reached pool parity
+without a net memory saving. Keep both modes opt-in and Stage 6 open.
+All 18 Stage 4 references matched exactly for each of off, pool and
+placement. After removing the temporary flags and probes, the default
+build matched all 18 again. Release Editor and Game built `all`.
+Editor passed 654 cases across six targets with placement and both
+validation layers enabled, four paired fallback cases with Metal heaps
+off and seven focused MoltenVK queue and alias cases. Game passed
+60 Metal headless cases with API Validation on and RHI validation off.
+
+The next measurement should isolate startup overlap between the first
+placement and the ordinary fallback. Local receipts and probes are in
+`Build/MetalS6/Unified/`, including `Initial/` for the original cadence.
 
 ### Stage 7: Measure scheduling and close parity
 

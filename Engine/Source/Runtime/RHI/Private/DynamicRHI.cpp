@@ -80,6 +80,20 @@ namespace Durin
 		return Unsupported;
 	}
 
+	auto FDynamicRHI::RHITryCreateTransientTextureRoot(FRHICommandListBase& Commands,
+		const FRHITextureCreateDesc& Desc) noexcept -> FTextureRHIRef
+	{
+		if (!RHISupportsTransientAliasing() || Desc.Aliasing != ERHITransientAliasing::Enabled) return {};
+		return RHICreateTexture(Commands, Desc);
+	}
+
+	auto FDynamicRHI::RHITryCreateTransientBufferRoot(FRHICommandListImmediate& Commands,
+		const FRHIBufferCreateDesc& Desc) noexcept -> FBufferRHIRef
+	{
+		if (!RHISupportsTransientAliasing() || Desc.Aliasing != ERHITransientAliasing::Enabled) return {};
+		return RHICreateBuffer(Commands, Desc);
+	}
+
 	auto FDynamicRHI::RHICreateAliasedTexture(const FRHITextureCreateDesc&, FRHITexture*) noexcept -> FTextureRHIRef
 	{
 		RHITerminateOnFailure("aliased texture creation", "transient aliasing unsupported");

@@ -152,9 +152,15 @@ namespace Durin::VulkanRHI
 			Batch.push_back(std::move(Payload));
 			PendingSubmission.pop_front();
 			NextWait = 0;
-			// Fence fallback requires a separate native submit for each payload.
-			if (!TimelineSemaphore) break;
+			// A native fence covers the whole call. End a MoltenVK group at
+			// its marker so later work cannot delay this retirement boundary.
+			if (NeedsSubmitFence(*Batch.back())) break;
 		}
+	}
+
+	bool FVulkanQueue::NeedsSubmitFence(const FVulkanPayload& Payload) const
+	{
+		return !TimelineSemaphore || (Payload.CompletionEvent && Device->RequiresEndOfPipeFence());
 	}
 
 	auto FVulkanQueue::SubmitPayloads(std::span<std::unique_ptr<FVulkanPayload>> Payloads) -> bool
@@ -230,18 +236,19 @@ namespace Durin::VulkanRHI
 		for (auto& Storage : SubmitInfoStorages)
 			SubmitInfos.push_back(Storage.MakeInfo(TimelineSemaphore, Storage.Tail->TimelineSemaphoreValue));
 
-		FVulkanFence* Fence = TimelineSemaphore ? nullptr : [&] {
+		auto& TailPayload = *Payloads.back();
+		if (NeedsSubmitFence(TailPayload))
+		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.AllocateFence");
-			return Device->GetFenceManager().AllocateFence(false);
-		}();
-		Payloads.front()->Fence = Fence;
+			TailPayload.Fence = Device->GetFenceManager().AllocateFence(false);
+		}
 		try
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.QueueSubmit");
 			auto* Observer = Device->GetSubmissionObserver();
 			using FClock = IVulkanSubmissionObserver::FClock;
 			const auto Begin = Observer ? FClock::now() : FClock::time_point{};
-			Queue.submit(SubmitInfos, Fence ? Fence->GetHandle() : vk::Fence{});
+			Queue.submit(SubmitInfos, TailPayload.Fence ? TailPayload.Fence->GetHandle() : vk::Fence{});
 			if (Observer)
 				Observer->OnSubmit(Id, Payloads.front()->TimelineSemaphoreValue, SubmitInfos, Begin, FClock::now());
 			DURIN_RENDER_TRACE(RHISubmission, RenderTracing::NativeSubmit(static_cast<uint32>(Payloads.size())));
@@ -353,16 +360,6 @@ namespace Durin::VulkanRHI
 		return Payload;
 	}
 
-	FVulkanPayload* FVulkanQueue::FPayloadQueue::FindFencePayload(uint64 Token) const
-	{
-		// Fence fallback is serial and submits exactly one payload per node.
-		if (!Peek()) return nullptr;
-		if (Head->First->TimelineSemaphoreValue == Token) return Head->First;
-		for (auto* Node = Tail.load()->Next; Node; Node = Node->Next)
-			if (Node->First->TimelineSemaphoreValue == Token) return Node->First;
-		return nullptr;
-	}
-
 	auto FVulkanQueue::FailSubmission(bool bDeviceLost) -> void
 	{
 		std::scoped_lock Lock(SubmissionMutex, PublicationMutex);
@@ -390,11 +387,11 @@ namespace Durin::VulkanRHI
 			for (auto& Buffer : Pool->CmdBuffers) Buffer->ReleasePipelines();
 	}
 
-	uint64 FVulkanQueue::ProcessInterruptQueue()
+	auto FVulkanQueue::ProcessInterruptQueue() -> FPendingWait
 	{
-		if (bFailed) return 0;
+		if (bFailed) return {};
 		auto* Payload = PendingInterrupt.Peek();
-		if (!Payload) return 0;
+		if (!Payload) return {};
 		uint64 Completed = UINT64_MAX;
 		if (const auto Semaphore = TimelineSemaphore)
 			Completed = Device->GetGpuProperties().apiVersion >= VK_API_VERSION_1_2
@@ -403,13 +400,14 @@ namespace Durin::VulkanRHI
 		while (Payload)
 		{
 			const auto Token = Payload->TimelineSemaphoreValue;
-			if (Token > Completed) return Token;
-			if (Payload->Fence && !Device->GetFenceManager().IsFenceSignaled(Payload->Fence)) return Token;
+			if (Token > Completed) return {Token};
+			if (Payload->Fence && !Device->GetFenceManager().IsFenceSignaled(Payload->Fence))
+				return {Token, Payload->Fence};
 			if (!Payload->TimingQueries.empty()
-				&& !Device->GetGPUTimingManager().ResolveCompleted(Payload->TimingQueries)) return Token;
+				&& !Device->GetGPUTimingManager().ResolveCompleted(Payload->TimingQueries)) return {Token};
 
 			// Publish only after releasing every owner. No queue lock spans destructors.
-			if (bFailed) return 0;
+			if (bFailed) return {};
 			// Signal after publication and outside the queue lock, even on failure.
 			auto Completion = std::move(Payload->CompletionEvent);
 			const bool Publish = Payload->bEndsSubmit;
@@ -424,11 +422,11 @@ namespace Durin::VulkanRHI
 			if (!Publish) continue;
 
 			std::lock_guard Lock(PublicationMutex);
-			if (bFailed) return 0;
+			if (bFailed) return {};
 			require(Timeline.ObserveCompletedInOrder(Signal));
 			Published.notify_one();
 		}
-		return 0;
+		return {};
 	}
 
 	bool FVulkanQueue::WaitForPublication(uint64 Token, uint64 Timeout)
@@ -451,21 +449,16 @@ namespace Durin::VulkanRHI
 		return Ready;
 	}
 
-	auto FVulkanQueue::WaitNative(uint64 Token, uint64 Timeout) -> bool
+	auto FVulkanQueue::WaitNative(FPendingWait Next, uint64 Timeout) -> bool
 	{
 		const auto Start = std::chrono::steady_clock::now();
 		const bool Complete = [&] {
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Completion.WaitNative");
-			const auto Semaphore = TimelineSemaphore;
-			if (!Semaphore)
-			{
-				// Only the serial fence fallback needs to locate a native handle.
-				auto* Payload = PendingInterrupt.FindFencePayload(Token);
-				require(Payload && Payload->Fence);
-				return Device->GetFenceManager().WaitForFence(Payload->Fence, Timeout);
-			}
+			if (Next.Fence) return Device->GetFenceManager().WaitForFence(Next.Fence, Timeout);
+			// A fallback fence can be signaled while timestamps are still pending.
+			if (!TimelineSemaphore) return true;
 			vk::SemaphoreWaitInfo Info;
-			Info.setSemaphores(Semaphore).setValues(Token);
+			Info.setSemaphores(TimelineSemaphore).setValues(Next.Token);
 			const auto Result = Device->GetGpuProperties().apiVersion >= VK_API_VERSION_1_2
 				? Device->GetHandle().waitSemaphores(Info, Timeout)
 				: Device->GetHandle().waitSemaphoresKHR(Info, Timeout);
@@ -493,7 +486,7 @@ namespace Durin::VulkanRHI
 		try
 		{
 			const bool bInterrupt = Device->UsesInterruptThread();
-			if (!bInterrupt) ProcessInterruptQueue();
+			auto Next = bInterrupt ? FPendingWait{} : ProcessInterruptQueue();
 			auto State = SyncPoint.GetState();
 			const auto Token = FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value;
 			const auto Start = std::chrono::steady_clock::now();
@@ -515,8 +508,10 @@ namespace Durin::VulkanRHI
 				{
 					// A native wake can precede counter or timestamp availability.
 					// Inline execution owns retirement until the sync point is published.
-					if (!WaitNative(Token, Remaining)) return ERHIGPUWaitResult::Timeout;
-					ProcessInterruptQueue();
+					// Keep an exact timeline wait across a long prefix. A blocked
+					// head fence takes precedence even after the target signals.
+					if (!WaitNative({Token, Next.Fence}, Remaining)) return ERHIGPUWaitResult::Timeout;
+					Next = ProcessInterruptQueue();
 				}
 				State = SyncPoint.GetState();
 				if (!bInterrupt && State == ERHIGPUSubmissionState::Submitted) std::this_thread::yield();

@@ -11,17 +11,20 @@
 
 namespace Durin
 {
+	struct FMetalPlacement;
 	class FMetalTexture final : public FRHITexture
 	{
 	public:
-		FMetalTexture(const FRHITextureCreateDesc& Desc, NS::SharedPtr<MTL::Texture> InTexture)
-			: FRHITexture(Desc), Texture(std::move(InTexture)) {}
+		FMetalTexture(const FRHITextureCreateDesc& Desc, NS::SharedPtr<MTL::Texture> InTexture,
+			std::shared_ptr<FMetalPlacement> InPlacement = {})
+			: FRHITexture(Desc), Texture(std::move(InTexture)), Placement(std::move(InPlacement)) {}
 		~FMetalTexture() override
 		{
 			const FMetalAutoreleasePool Pool;
 			Texture.reset();
 		}
 
+		auto GetPlacement() const -> const std::shared_ptr<FMetalPlacement>& { return Placement; }
 		// Borrows the wrapper's native owner; submissions retain a separate owner.
 		auto GetHandle() const -> MTL::Texture* { return Texture.get(); }
 		auto GetBackendAllocationBytes() const -> uint64 override
@@ -29,6 +32,7 @@ namespace Durin
 
 	private:
 		NS::SharedPtr<MTL::Texture> Texture;
+		std::shared_ptr<FMetalPlacement> Placement;
 	};
 
 	template<class Role>

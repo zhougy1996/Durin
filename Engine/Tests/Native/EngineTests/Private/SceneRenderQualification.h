@@ -372,7 +372,11 @@ namespace Durin
 						auto* StateBefore = FSceneInterfaceTestAccess::ResolveViewState_RenderThread(*Scene, HistoryBorrow);
 						EXPECT_EQ(StateBefore != nullptr, (HistoryBorrow != nullptr));
 						const auto SequenceBefore = StateBefore ? StateBefore->GetVolumetricCloudHistory().GetSuccessfulSequence() : 0;
-						const auto State = Renderer.RenderViewFamily_RenderThread(CommandList, FSceneViewFamily(Scene, View, Options), Output).Result;
+						// Keep the warmup from borrowing the placement roots that the
+						// measured graph must exercise while both views are in flight.
+						auto WarmupOptions = Options;
+						WarmupOptions.bEnableTransientAliasing = false;
+						const auto State = Renderer.RenderViewFamily_RenderThread(CommandList, FSceneViewFamily(Scene, View, WarmupOptions), Output).Result;
 						View.State = HistoryBorrow;
 						if (StateBefore)
 						{
@@ -1703,10 +1707,30 @@ namespace Durin
 			bContactShadows = true;
 			for (uint32 Repeat = 0; Repeat < 4; ++Repeat)
 			{
+				Reads.PostRenderBasePass = {};
 				const uint32 Width = Repeat % 2 ? 112 : 96;
 				ExtraOptions = {};
 				const auto Direct = RenderOffscreen(false, true, EGroundTruthAmbientOcclusionQuality::HalfResolution,
 					ERenderMode::Lit, Width);
+				// Equal buffers can reuse one object. Different optimized clears
+				// require distinct texture objects even with identical storage.
+				if (Repeat >= 2)
+					Reads.PostRenderBasePass = [Width](FRDGBuilder& Graph, const FGBufferGraphOutput&) {
+						for (const char* Name : {"Test.OrderedA", "Test.OrderedB"})
+						{
+							constexpr uint32 Bytes = 64u << 10;
+							auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, 4, EBufferUsageFlags::DestinationCopy)}, Name);
+							Graph.MarkPassRoot(Graph.QueueBufferUploadOwned(Buffer, 0, FByteBuffer(Bytes)), "Exercise ordered reuse");
+						}
+						for (float Clear : {0.f, 1.f})
+						{
+							auto Texture = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("Placement", Width, 64,
+								EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::DestinationCopy)
+								.SetClearValue(FClearValueBinding(Clear, Clear, Clear, Clear))}, "Test.Placement");
+							Graph.MarkPassRoot(Graph.QueueTextureUpload(Texture, 0, 0, {0, 0, 0, 0, Width, 64},
+								Width * 4, FByteBuffer(Width * 64 * 4)), "Exercise placement");
+						}
+					};
 				ExtraOptions.bEnableTransientAliasing = true;
 				ExtraOptions.bEnableAsyncCompute = Repeat % 2 != 0;
 				const bool UnsupportedIndirect = !GDynamicRHI->RHIGetCapabilities()->bSupportsIndirectDraw;
@@ -1720,10 +1744,39 @@ namespace Durin
 					EXPECT_GT(GSceneCloudTelemetry.GBuffer.GPUCullingDirectDraws, 0u);
 				}
 				const auto& Capture = GraphCaptures.back();
+				const auto Physical = std::ranges::count_if(Capture.Resources,
+					[](const auto& Resource) { return Resource.AliasSourceId != UINT32_MAX; });
+				const bool bMetal = GetActiveRHIBackend() == ERHIBackend::Metal;
+				if (bMetal)
+				{
+					EXPECT_EQ(Capture.ExecutionPlan.AliasingHandoffs.size(), Repeat >= 2 ? 1u : 0u);
+					if (Repeat >= 2)
+					{
+						const auto A = std::ranges::find(Capture.Resources, "Test.OrderedA", &FRDGResourceCapture::Name);
+						const auto B = std::ranges::find(Capture.Resources, "Test.OrderedB", &FRDGResourceCapture::Name);
+						ASSERT_NE(A, Capture.Resources.end());
+						ASSERT_NE(B, Capture.Resources.end());
+						EXPECT_NE(A->PhysicalAllocationId, 0u);
+						EXPECT_EQ(A->PhysicalAllocationId, B->PhysicalAllocationId);
+						EXPECT_EQ(B->AliasSourceId, UINT32_MAX);
+					}
+				}
+				if (!GDynamicRHI->RHISupportsTransientAliasing()) EXPECT_EQ(Physical, 0);
+				else if (bMetal) EXPECT_EQ(Physical, Repeat >= 2 ? 1 : 0);
+				else if (Repeat >= 2) EXPECT_GT(Physical, 0);
+				for (const auto& Resource : Capture.Resources)
+				{
+					if (Resource.AliasSourceId == UINT32_MAX) continue;
+					ASSERT_LT(Resource.AliasSourceId, Capture.Resources.size());
+					if (bMetal) EXPECT_EQ(Resource.Name, "Test.Placement");
+					EXPECT_EQ(Resource.PhysicalAllocationId, Capture.Resources[Resource.AliasSourceId].PhysicalAllocationId);
+				}
 				std::cout << "SCENE_ALIASING mode=" << (std::getenv("DURIN_RHI_EXECUTION") ? std::getenv("DURIN_RHI_EXECUTION") : "default")
 					<< ",native_supported=" << GDynamicRHI->RHISupportsTransientAliasing()
+					<< ",physical=" << Physical << ",active=" << Capture.AllocationStatistics.ActiveBytes
 					<< ",handoffs=" << Capture.ExecutionPlan.AliasingHandoffs.size() << ",width=" << Width << '\n';
 			}
+			Reads.PostRenderBasePass = {};
 			ExtraOptions = {};
 			bContactShadows = false;
 		}

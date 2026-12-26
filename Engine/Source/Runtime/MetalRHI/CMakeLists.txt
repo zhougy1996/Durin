@@ -16,6 +16,7 @@ if(APPLE)
 		Private/MacOS/MetalGPUTiming.cpp
 		Private/MacOS/MetalResourceDescriptors.cpp
 		Private/MacOS/MetalResourceState.cpp
+		Private/MacOS/MetalPrivateHeap.cpp
 		Private/MacOS/MetalPipeline.cpp
 		Private/MacOS/MetalSubmission.cpp
 		Private/MacOS/MetalCommandContext.cpp

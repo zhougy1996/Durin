@@ -52,7 +52,11 @@ returns false from the query. Ordinary `RHICreateTexture` requires success on
 both Vulkan and Metal. An unsupported creation request or failed native
 allocation is terminal. Invalid descriptions are programming errors. Optional
 [alias admission](RHIResourceViewsAndTransfers.md#experimental-transient-aliasing)
-has its own rejection rules.
+has its own rejection rules. `MinTransientBufferAliasingBytes` is the
+device threshold for optional alias planning. Zero removes the size filter.
+Metal placement mode publishes 16 KiB, the minimum heap capacity observed
+on the qualification M4. This policy does not change buffer validity or
+the contract for mandatory placement.
 
 `ResolveTextureDimension` in `Backend/RHITextureLimits.h` applies the published
 shape, axis and physical layer limits for both backends. Metal publishes 2D,

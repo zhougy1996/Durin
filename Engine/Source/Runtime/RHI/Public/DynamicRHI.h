@@ -358,6 +358,10 @@ namespace Durin
 		// Required-success native creation. Check capability support before calling.
 		virtual auto RHICreateTexture(FRHICommandListBase& RHICmdList, const FRHITextureCreateDesc& CreateDesc) noexcept -> FTextureRHIRef = 0;
 		virtual auto RHISupportsTransientAliasing() const -> bool { return false; }
+		// Optional root admission precedes every handoff. Refusal leaves the entire
+		// identical-descriptor chain on ordinary storage. Accepted aliases cannot fail over.
+		RHI_API virtual auto RHITryCreateTransientTextureRoot(FRHICommandListBase&, const FRHITextureCreateDesc&) noexcept -> FTextureRHIRef;
+		RHI_API virtual auto RHITryCreateTransientBufferRoot(FRHICommandListImmediate&, const FRHIBufferCreateDesc&) noexcept -> FBufferRHIRef;
 		// Source must be aliasable and descriptor-compatible. Native failure is terminal.
 		// The returned resource owns the shared backing independently of graph lifetime.
 		RHI_API virtual auto RHICreateAliasedTexture(const FRHITextureCreateDesc& Desc, FRHITexture* Source) noexcept -> FTextureRHIRef;

@@ -1161,6 +1161,22 @@ namespace Durin
 			return Inner->RHISupportsTransientAliasing();
 		}
 
+		auto RHITryCreateTransientTextureRoot(FRHICommandListBase& Commands,
+			const FRHITextureCreateDesc& Desc) noexcept -> FTextureRHIRef override
+		{
+			auto Resource = Inner->RHITryCreateTransientTextureRoot(Commands, Desc);
+			if (Resource) Resource->GetValidationState().InitTransient();
+			return Resource;
+		}
+
+		auto RHITryCreateTransientBufferRoot(FRHICommandListImmediate& Commands,
+			const FRHIBufferCreateDesc& Desc) noexcept -> FBufferRHIRef override
+		{
+			auto Resource = Inner->RHITryCreateTransientBufferRoot(Commands, Desc);
+			if (Resource) Resource->GetValidationState().InitTransient();
+			return Resource;
+		}
+
 		auto RHICreateAliasedTexture(const FRHITextureCreateDesc& Desc, FRHITexture* Source) noexcept -> FTextureRHIRef override
 		{
 			auto Alias = Inner->RHICreateAliasedTexture(Desc, Source);

@@ -101,6 +101,9 @@ namespace Durin::VulkanRHI
 		Result.bEnableTimelineSemaphores = Input.bTimelineSemaphoreFeature
 			&& (Input.ApiVersion >= VK_API_VERSION_1_2
 				|| HasExtension(Input.AvailableExtensions, VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME));
+		// MoltenVK can signal a Metal event before its command-buffer completion
+		// handler runs. Native destruction needs the handler-backed fence too.
+		Result.bFenceEndOfPipe = Result.bEnableTimelineSemaphores && Input.DriverId == vk::DriverId::eMoltenvk;
 		if (Result.bEnableTimelineSemaphores && Input.ApiVersion < VK_API_VERSION_1_2)
 			Result.EnabledExtensions.emplace_back(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME);
 		if (Result.bEnableTimelineSemaphores && Input.ComputeQueuePolicy != EVulkanComputeQueuePolicy::Disabled)
@@ -325,6 +328,7 @@ namespace Durin::VulkanRHI
 		ComputeQueueIndex = InEvaluation.ComputeQueueIndex;
 		bSupportsCalibratedTimestamps = InEvaluation.bEnableCalibratedTimestamps;
 		bSupportsTimelineSemaphores = InEvaluation.bEnableTimelineSemaphores;
+		bFenceEndOfPipe = InEvaluation.bFenceEndOfPipe;
 		DeviceExtensions = std::move(InEvaluation.EnabledExtensions);
 		bSupportsSwapchainMaintenance1 = InEvaluation.bEnableSwapchainMaintenance1;
 		bSupportsShaderDrawParameters = InEvaluation.bEnableShaderDrawParameters;
@@ -522,8 +526,8 @@ namespace Durin::VulkanRHI
 			PhysicalQueues.push_back(ComputeQueue);
 			RHI->GetDebugUtils().NameObject(ComputeQueue->GetHandle(), "Durin.Queue.Compute");
 		}
-		DURIN_TRACE("Vulkan queue selection: graphics=({},0), compute=({},{}), timeline={}; transfer and presentation use graphics.",
-			GraphicsQueueFamilyIndex, ComputeQueueFamilyIndex, ComputeQueueIndex, bSupportsTimelineSemaphores);
+		DURIN_TRACE("Vulkan queue selection: graphics=({},0), compute=({},{}), timeline={}, endOfPipeFence={}; transfer and presentation use graphics.",
+			GraphicsQueueFamilyIndex, ComputeQueueFamilyIndex, ComputeQueueIndex, bSupportsTimelineSemaphores, bFenceEndOfPipe);
 	}
 
 	auto FVulkanDevice::ValidatePresentSupport(vk::SurfaceKHR InSurface) const -> bool

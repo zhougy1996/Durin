@@ -11,6 +11,7 @@
 #include "MetalCppDevice.h"
 #include "MetalDeviceProfile.h"
 #include "MetalPipeline.h"
+#include "MetalPrivateHeap.h"
 #include "MetalSubmission.h"
 #include "MetalSampler.h"
 #include "MetalTexture.h"
@@ -25,8 +26,9 @@
 namespace Durin
 {
 
-	FMetalBuffer::FMetalBuffer(const FRHIBufferCreateDesc& Desc, NS::SharedPtr<MTL::Buffer> InBuffer)
-		: FRHIBuffer(Desc), Buffer(std::move(InBuffer))
+	FMetalBuffer::FMetalBuffer(const FRHIBufferCreateDesc& Desc, NS::SharedPtr<MTL::Buffer> InBuffer,
+		std::shared_ptr<FMetalPlacement> InPlacement)
+		: FRHIBuffer(Desc), Buffer(std::move(InBuffer)), Placement(std::move(InPlacement))
 	{
 		if (Desc.InitialData.Data && Desc.InitialData.Size)
 		{
@@ -37,9 +39,31 @@ namespace Durin
 		}
 	}
 
-	FMetalUniformBuffer::FMetalUniformBuffer(MTL::Device* InDevice, const FRHIUniformBufferLayout& Layout,
+	auto FMetalSharedBuffers::Allocate(ERHIMemoryAllocationClass Intent, uint64 Bytes, const void* Data) const
+		-> NS::SharedPtr<MTL::Buffer>
+	{
+		require(Intent == ERHIMemoryAllocationClass::DynamicUpload || Intent == ERHIMemoryAllocationClass::TransferUpload
+			|| Intent == ERHIMemoryAllocationClass::TransferReadback);
+		auto Buffer = NS::TransferPtr(Data ? Device->newBuffer(Data, Bytes, MTL::ResourceStorageModeShared)
+			: Device->newBuffer(Bytes, MTL::ResourceStorageModeShared));
+		if (Diagnostics->bEnabled)
+		{
+			std::lock_guard Lock(Diagnostics->Mutex);
+			auto& Stats = Diagnostics->Memory.Classes[static_cast<uint32>(Intent)];
+			if (Buffer)
+			{
+				++Stats.AllocationCount;
+				Stats.AllocationBytes += Buffer->allocatedSize();
+				Stats.PeakAllocationBytes = std::max<uint64>(Stats.PeakAllocationBytes, Buffer->allocatedSize());
+			}
+			else ++Stats.AllocationFailureCount;
+		}
+		return Buffer;
+	}
+
+	FMetalUniformBuffer::FMetalUniformBuffer(std::shared_ptr<FMetalSharedBuffers> InBuffers, const FRHIUniformBufferLayout& Layout,
 		ERHIBufferLifetimeUsage Usage, FByteView Data, std::span<FRHIResource* const> References)
-		: FRHIUniformBuffer(Layout, Usage, References), Device(NS::RetainPtr(InDevice))
+		: FRHIUniformBuffer(Layout, Usage, References), Buffers(std::move(InBuffers))
 	{
 		Allocate(Data, References);
 	}
@@ -56,7 +80,7 @@ namespace Durin
 		require(Data.size() == GetSize());
 		const FMetalAutoreleasePool Pool;
 		auto Next = std::make_shared<FMetalUniformAllocation>();
-		Next->Handle = NS::TransferPtr(Device->newBuffer(Data.data(), Data.size(), MTL::ResourceStorageModeShared));
+		Next->Handle = Buffers->Allocate(ERHIMemoryAllocationClass::DynamicUpload, Data.size(), Data.data());
 		requiref(static_cast<bool>(Next->Handle), "Metal uniform allocation failed.");
 		for (auto* Reference : References) Next->References.emplace_back(Reference);
 		Allocation = std::move(Next);
@@ -130,7 +154,7 @@ namespace Durin
 			auto RHICreateUniformBuffer(const FRHIUniformBufferLayout& Layout, ERHIBufferLifetimeUsage Usage, FByteView Data, std::span<FRHIResource* const> References)
 				-> TRefCountPtr<FRHIUniformBuffer> override
 			{
-				return new FMetalUniformBuffer(Device.get(), Layout, Usage, Data, References);
+				return new FMetalUniformBuffer(State->SharedBuffers, Layout, Usage, Data, References);
 			}
 			~FMetalDynamicRHI() override
 			{
@@ -139,6 +163,7 @@ namespace Durin
 				CommandContext.reset();
 				State.reset();
 				Queue.reset();
+				PrivateHeaps.reset();
 				Device.reset();
 			}
 			auto GetSubmissionQueue() const -> MTL::CommandQueue* { return Queue.get(); }
@@ -151,6 +176,7 @@ namespace Durin
 				Queue = std::move(Native.Queue);
 				State = std::make_shared<FMetalSubmissionState>();
 				State->Queue = Queue;
+				State->SharedBuffers = std::make_shared<FMetalSharedBuffers>(Device.get(), State->Diagnostics);
 				State->Timeline = std::make_unique<FRHIGPUQueueTimeline>(FRHIQueueId{0});
 				QueueCapabilities.Queues = {{.Id = {0}, .OwnershipDomain = 0,
 					.bGraphics = true, .bCompute = true, .bCopy = true}};
@@ -160,7 +186,14 @@ namespace Durin
 				QueueCapabilities.bExecutionTransitions = true;
 				CommandContext->Configure(State);
 				Profile = FMetalDeviceProfile::Probe(*Device.get());
+#if !DURIN_BUILD_SHIPPING
+				const char* Mode = std::getenv("DURIN_METAL_HEAPS");
+				bPlacement = Mode && std::string_view(Mode) == "placement";
+				if (bPlacement || (Mode && std::string_view(Mode) == "pool"))
+					PrivateHeaps = std::make_unique<FMetalPrivateHeapPool>(*Device.get());
+#endif
 				auto Supported = Profile.Capabilities();
+				if (bPlacement) Supported.MinTransientBufferAliasingBytes = 16u << 10;
 				State->TimingPool = FMetalGPUTimingPool::Create(*Device.get(), State->Diagnostics);
 				if (State->TimingPool)
 				{
@@ -231,6 +264,8 @@ namespace Durin
 			{
 				auto Result = State->Diagnostics->Memory;
 				Result.RetirementPendingCount = State->PendingCallbacks;
+				if (PrivateHeaps)
+					Result.Classes[static_cast<uint32>(ERHIMemoryAllocationClass::DeviceLocal)] = PrivateHeaps->Snapshot();
 				Result.HeapCount = 1;
 				Result.Heaps[0] = {Device->currentAllocatedSize(), Device->recommendedMaxWorkingSetSize()};
 				return Result;
@@ -249,6 +284,7 @@ namespace Durin
 				if (!State) return;
 				std::lock_guard Lock(State->Mutex);
 				std::lock_guard StatsLock(State->Diagnostics->Mutex);
+				if (PrivateHeaps) PrivateHeaps->ResetStatistics();
 				State->Diagnostics->Memory = {};
 				State->Diagnostics->Memory.RetirementHighWater = State->PendingCallbacks;
 			}
@@ -365,7 +401,10 @@ namespace Durin
 			auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override
 			{ CommandContext->RHIBeginFrame(Args); }
 			auto RHIEndFrame() -> void override
-			{ CommandContext->RHIEndFrame(); }
+			{
+				CommandContext->RHIEndFrame();
+				if (PrivateHeaps) PrivateHeaps->EndFrame();
+			}
 			auto RHICreateViewport(const FRHIViewportCreateInfo& Info)
 				-> TRefCountPtr<FRHIViewport> override
 			{
@@ -442,8 +481,43 @@ namespace Durin
 			}
 			auto RHIIsTextureSupported(const FRHITextureCreateDesc& Desc) const -> bool override
 			{
-				return Device && Profile.ResolveTexture(Desc).has_value();
+				return Device && (Desc.Aliasing == ERHITransientAliasing::Disabled || CanPlaceTexture(Desc))
+					&& Profile.ResolveTexture(Desc).has_value();
 			}
+			auto RHISupportsTransientAliasing() const -> bool override
+			{
+				return bPlacement && PrivateHeaps;
+			}
+
+			auto RHITryCreateTransientTextureRoot(FRHICommandListBase&, const FRHITextureCreateDesc& Desc) noexcept -> FTextureRHIRef override
+			{
+				return CreatePlacedTexture(Desc, nullptr);
+			}
+
+			auto RHITryCreateTransientBufferRoot(FRHICommandListImmediate&, const FRHIBufferCreateDesc& Desc) noexcept -> FBufferRHIRef override
+			{
+				// The ordinary descriptor pool already reuses tiny culling buffers.
+				// Keep mandatory explicit placement independent of this admission policy.
+				if (!RHISupportsTransientAliasing() || Desc.Size < RHIGetCapabilities()->MinTransientBufferAliasingBytes) return {};
+				return CreatePlacedBuffer(Desc, nullptr);
+			}
+
+			auto RHICreateAliasedTexture(const FRHITextureCreateDesc& Desc, FRHITexture* Source) noexcept -> FTextureRHIRef override
+			{
+				auto* Texture = dynamic_cast<FMetalTexture*>(Source);
+				if (Texture)
+					if (auto Alias = CreatePlacedTexture(Desc, Texture)) return Alias;
+				RHITerminateOnFailure("Metal texture alias", "incompatible or unavailable placement");
+			}
+
+			auto RHICreateAliasedBuffer(const FRHIBufferCreateDesc& Desc, FRHIBuffer* Source) noexcept -> FBufferRHIRef override
+			{
+				auto* Buffer = dynamic_cast<FMetalBuffer*>(Source);
+				if (Buffer)
+					if (auto Alias = CreatePlacedBuffer(Desc, Buffer)) return Alias;
+				RHITerminateOnFailure("Metal buffer alias", "incompatible or unavailable placement");
+			}
+
 			auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc& Desc) noexcept -> FTextureRHIRef override
 			{
 				const FMetalAutoreleasePool Pool;
@@ -455,11 +529,18 @@ namespace Durin
 					RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 				};
 				if (!Device) Fail("device unavailable");
+				if (Desc.Aliasing == ERHITransientAliasing::Enabled)
+				{
+					if (auto Root = CreatePlacedTexture(Desc, nullptr)) return Root;
+					Fail("required alias placement unavailable");
+				}
 				const auto Plan = Profile.ResolveTexture(Desc);
 				if (!Plan) Fail(Plan.error());
 				auto Native = MakeMetalTextureDescriptor(*Plan);
 				if (!Native) Fail("native descriptor allocation failed");
-				auto Texture = NS::TransferPtr(Device->newTexture(Native.get()));
+				NS::SharedPtr<MTL::Texture> Texture;
+				if (PrivateHeaps) Texture = PrivateHeaps->TryTexture(*Native.get());
+				if (!Texture) Texture = NS::TransferPtr(Device->newTexture(Native.get()));
 				if (!Texture) Fail("native texture allocation failed");
 				return FTextureRHIRef(new FMetalTexture(Desc, std::move(Texture)));
 			}
@@ -493,9 +574,20 @@ namespace Durin
 					DURIN_ERROR("Failed to create Metal buffer '{}': size exceeds device limit", Desc.DebugName ? Desc.DebugName : "<unnamed>");
 					RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 				}
-				auto Buffer = NS::TransferPtr(Device->newBuffer(
-					Desc.Size, MTL::ResourceStorageModeShared
-				));
+				if (Desc.Aliasing == ERHITransientAliasing::Enabled)
+				{
+					if (auto Root = CreatePlacedBuffer(Desc, nullptr)) return Root;
+					RHITerminateOnFailure("Metal buffer", "required alias placement unavailable");
+				}
+				NS::SharedPtr<MTL::Buffer> Buffer;
+				if (!FMetalPrivateHeapPool::IsPrivateBuffer(Desc))
+					Buffer = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::DynamicUpload, Desc.Size);
+				else if (PrivateHeaps)
+				{
+					Buffer = PrivateHeaps->TryBuffer(Desc.Size);
+					if (!Buffer) Buffer = NS::TransferPtr(Device->newBuffer(Desc.Size, FMetalPrivateHeapPool::Options));
+				}
+				else Buffer = NS::TransferPtr(Device->newBuffer(Desc.Size, MTL::ResourceStorageModeShared));
 				if (!Buffer)
 				{
 					DURIN_ERROR("Failed to create Metal buffer '{}': native allocation failed", Desc.DebugName ? Desc.DebugName : "<unnamed>");
@@ -518,6 +610,50 @@ namespace Durin
 			}
 
 		private:
+			auto CanPlaceTexture(const FRHITextureCreateDesc& Desc) const -> bool
+			{
+				return RHISupportsTransientAliasing() && Desc.Aliasing == ERHITransientAliasing::Enabled && !Desc.IsMultisample();
+			}
+
+			auto CreatePlacedTexture(const FRHITextureCreateDesc& Desc, FMetalTexture* Source) -> FTextureRHIRef
+			{
+				const FMetalAutoreleasePool Pool;
+				if (!CanPlaceTexture(Desc)) return {};
+				const auto Plan = Profile.ResolveTexture(Desc);
+				if (!Plan) return {};
+				if (Source && (!PrivateHeaps->Owns(Source->GetPlacement())
+					|| Source->GetDimension() != Desc.Dimension || Source->GetFlags() != Desc.Flags
+					|| Source->GetFormat() != Desc.Format || Source->GetSizeX() != Plan->Width
+					|| Source->GetSizeY() != Plan->Height || Source->GetSizeZ() != Desc.Depth
+					|| Source->GetArraySize() != Desc.ArraySize || Source->GetNumMips() != Desc.NumMips
+					|| Source->GetNumSamples() != Desc.NumSamples)) return {};
+				auto Native = MakeMetalTextureDescriptor(*Plan);
+				if (!Native) return {};
+				Native->setHazardTrackingMode(MTL::HazardTrackingModeTracked);
+				const auto Layout = Device->heapTextureSizeAndAlign(Native.get());
+				auto Owner = Source ? Source->GetPlacement() : PrivateHeaps->TryPlacement(Layout);
+				if (!Owner || Layout.size > Owner->Size || !Layout.align || Owner->Offset % Layout.align) return {};
+				auto Handle = Owner->NewTexture(*Native.get());
+				if (!Handle) return {};
+				return new FMetalTexture(Desc, std::move(Handle), std::move(Owner));
+			}
+
+			auto CreatePlacedBuffer(const FRHIBufferCreateDesc& Desc, FMetalBuffer* Source) -> FBufferRHIRef
+			{
+				const FMetalAutoreleasePool Pool;
+				if (!RHISupportsTransientAliasing() || Desc.Aliasing != ERHITransientAliasing::Enabled
+					|| !FMetalPrivateHeapPool::IsPrivateBuffer(Desc) || !Desc.Size || Desc.Size > Device->maxBufferLength()
+					|| Desc.Usage == EBufferUsageFlags::None || EnumHasAnyFlags(Desc.Usage, EBufferUsageFlags::NullResource)) return {};
+				if (Source && (!PrivateHeaps->Owns(Source->GetPlacement()) || Source->GetSize() != Desc.Size
+					|| Source->GetStride() != Desc.Stride || Source->GetUsage() != Desc.Usage)) return {};
+				const auto Layout = Device->heapBufferSizeAndAlign(Desc.Size, FMetalPrivateHeapPool::Options);
+				auto Owner = Source ? Source->GetPlacement() : PrivateHeaps->TryPlacement(Layout);
+				if (!Owner || Layout.size > Owner->Size || !Layout.align || Owner->Offset % Layout.align) return {};
+				auto Handle = Owner->NewBuffer(Desc.Size);
+				if (!Handle) return {};
+				return new FMetalBuffer(Desc, std::move(Handle), std::move(Owner));
+			}
+
 			auto ResetDeviceState() -> void
 			{
 				CommandContext->Configure({});
@@ -525,9 +661,12 @@ namespace Durin
 				ClearCapabilities();
 				QueueCapabilities = {};
 				Queue.reset();
+				PrivateHeaps.reset();
 				Device.reset();
 			}
 
+			bool bPlacement = false;
+			std::unique_ptr<FMetalPrivateHeapPool> PrivateHeaps;
 			FMetalDeviceProfile Profile;
 			NS::SharedPtr<MTL::Device> Device;
 			NS::SharedPtr<MTL::CommandQueue> Queue;

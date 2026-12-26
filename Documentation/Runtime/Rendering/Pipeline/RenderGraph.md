@@ -270,13 +270,27 @@ the caller has already populated the pass parameters. Register or extract physic
 `FRDGBuilderOptions::bEnableTransientAliasing` opts a builder into alias planning and defaults to
 false. Renderer forwards `FSceneViewRenderOptions::bEnableTransientAliasing`, also
 false by default. Compatible texture or device-local buffer descriptions are
-bucketed deterministically. Each candidate must follow every prior user on both
+bucketed deterministically. Execution supplies the device's
+`MinTransientBufferAliasingBytes` to compilation. Smaller buffers never
+enter the candidate buckets. They keep their original release passes
+and recording boundaries, so the ordinary pool can reuse them at last use.
+Each candidate must follow every prior user on both
 logical queues, including epilogue transitions; first/last scalar positions are
 only an additional same-submission ordering check. A resource used by
 a graphics preamble transition may head an alias chain but cannot follow
 another occupant. Planning adds no waits to
 force reuse. External, extracted, explicitly finalized, CPU-accessible resources
 and acquisitions inside merged raster passes are excluded.
+
+Before extending any lifetime on a single native queue, RDG asks the allocator
+whether the full ordered chain should use ordinary pooling. Renderer prefers
+one matching object for identical buffer or texture keys. Different active
+texture clears require separate objects. If every such key already has an
+idle ordinary entry, reuse those entries. This cache snapshot reserves
+nothing. Acquisition checks availability again and may allocate on a miss.
+Ordered chains keep their original release events and publish no alias
+handoffs. Independent queues and allocators without this policy retain the
+explicit plan.
 
 `ExecutionPlan.AliasingHandoffs` and allocation requests preserve the logical
 proof. Capable allocators return distinct resource objects sharing one allocation

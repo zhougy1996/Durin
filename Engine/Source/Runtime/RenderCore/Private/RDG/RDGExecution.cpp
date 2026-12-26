@@ -10,6 +10,7 @@
 #include "Misc/Time.h"
 #include "Profiling/Profiling.h"
 #include "DynamicRHI.h"
+#include "RHICapabilities.h"
 #include "RHIGlobals.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
@@ -172,7 +173,9 @@ namespace Durin
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Execute");
 		RequireBuilding();
 		State->Lifecycle = ERDGBuilderState::Compiling;
-		const auto CompiledGraph = Compile(GDynamicRHI ? &GDynamicRHI->RHIGetQueueCapabilities() : nullptr, Allocator);
+		const auto* Caps = State->Options.bEnableTransientAliasing && GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
+		const auto CompiledGraph = Compile(GDynamicRHI ? &GDynamicRHI->RHIGetQueueCapabilities() : nullptr, Allocator,
+			Caps ? Caps->MinTransientBufferAliasingBytes : 0);
 		WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Execute);
 		requiref(CompiledGraph, "RDG compilation failed: {}", CompiledGraph.error());
 		State->Lifecycle = ERDGBuilderState::Preparing;
@@ -248,7 +251,15 @@ namespace Durin
 		const auto Id = Request.ResourceId;
 		auto& Resource = State->Execution.Backings[Id];
 		const auto* Source = Request.AliasSourceId == UINT32_MAX ? nullptr : &State->Execution.Backings[Request.AliasSourceId];
-		Context.Allocator->Acquire(Request, Source, Context.Retirement, Resource, State->Execution.AllocationStatistics);
+		const auto& Queues = State->Compiled->Queues;
+		const bool bNeedsRetirement = Queues.IsAsync() || (Queues.Graphics && !Source && Request.bHasAliasSuccessor);
+		if (bNeedsRetirement && !Context.Retirement)
+		{
+			Context.Retirement = std::make_shared<FRDGAllocationRetirement>();
+			Context.Retirement->bAliasOnly = !Queues.IsAsync();
+		}
+		Context.Allocator->Acquire(Request, Source, bNeedsRetirement ? Context.Retirement : nullptr,
+			Resource, State->Execution.AllocationStatistics);
 		if (Resource.AllocationDisposition.empty()) Resource.AllocationDisposition = "allocated";
 		const auto& Name = State->Compiled->Resources[Id].Name;
 		if (Resource.AliasSourceId != UINT32_MAX)
@@ -299,8 +310,6 @@ namespace Durin
 		Backings.resize(State->Compiled->Resources.size());
 		Context.Returned.resize(Backings.size());
 		const auto& Queues = State->Compiled->Queues;
-		if (Queues.IsAsync() && !State->Compiled->AllocationRequests.empty())
-			Context.Retirement = std::make_shared<FRDGAllocationRetirement>();
 		for (const auto& [Physical, Index] : State->ExternalResources)
 		{
 			if (auto& Texture = State->Resources[Index].GraphTexture) Texture->Native = State->Compiled->Resources[Index].Texture.GetReference();
@@ -510,18 +519,18 @@ namespace Durin
 			if (Resource.Texture) return Resource.Texture.GetReference();
 			return Resource.Buffer.GetReference();
 		};
-		auto Release = [&](uint32 Id) {
+		auto Release = [&](FRHIComputeCommandList& Commands, uint32 Id) {
 			const auto& Backing = State->Execution.Backings[Id];
 #if ENABLE_RHI_VALIDATION
-			if (Backing.bPooled) CommandList.ValidatePoolEvent(Physical(Backing), RHIValidation::EPoolEvent::Return);
+			if (Backing.bPooled) Commands.ValidatePoolEvent(Physical(Backing), RHIValidation::EPoolEvent::Return);
 #endif
 			if (Backing.AliasSourceId != UINT32_MAX
 				&& !State->Compiled->AllocationRequests[State->Compiled->AllocationRequestIndices[Id]].bHasAliasSuccessor)
-				CommandList.AliasingBarrier({Physical(Backing), nullptr});
+				Commands.AliasingBarrier({Physical(Backing), nullptr});
 			ReleaseResource(Context, Id);
 		};
-		auto ReleasePass = [&](uint32 Index) {
-			for (uint32 Id : State->Compiled->ExecutionPlan.PassResourceEvents[Index].Release) Release(Id);
+		auto ReleasePass = [&](FRHIComputeCommandList& Commands, uint32 Index) {
+			for (uint32 Id : State->Compiled->ExecutionPlan.PassResourceEvents[Index].Release) Release(Commands, Id);
 		};
 		auto RecordBarriers = [Storage = State.get()
 #if !DURIN_BUILD_SHIPPING
@@ -640,7 +649,10 @@ namespace Durin
 			while (ScheduledEnd < State->Compiled->RuntimePasses.size() && Owned.Readers.size() + AsyncWriters.size() < MaxWriters
 				&& Queued.size() < MaxWriters)
 			{
-				const auto End = State->Compiled->RuntimePasses[ScheduledEnd].ParallelPassSetEnd;
+				const auto& Runtime = State->Compiled->RuntimePasses[ScheduledEnd];
+				// Do not prefetch an ordered borrow ahead of its predecessor's return.
+				if (ScheduledEnd != Index && Runtime.bBeginsOrderedReuse) break;
+				const auto End = Runtime.ParallelPassSetEnd;
 				if (!End) break;
 				for (uint32 Next = ScheduledEnd; Next < End; ++Next) AcquirePass(Next);
 				DispatchOwned(ScheduledEnd, End);
@@ -747,6 +759,8 @@ namespace Durin
 					const FPassDiagnosticScope Diagnostics(Uploads, Pass.Name);
 					Body.Execute(Uploads);
 					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::EndPass(Graph, UploadIndex));
+					// Return on the same list before the next upload borrows the object.
+					ReleasePass(Uploads, UploadIndex);
 				}
 				if (OwnedUploads)
 				{
@@ -754,7 +768,6 @@ namespace Durin
 					CommandList.QueueCommandList(std::move(*OwnedUploads));
 					bQueuedLists = true;
 				}
-				for (uint32 UploadIndex = Batch.FirstPass; UploadIndex < End; ++UploadIndex) ReleasePass(UploadIndex);
 				break;
 			}
 			case ERDGSubmissionBatchType::Ordinary:
@@ -775,7 +788,7 @@ namespace Durin
 						for (uint32 Next = Index + 1; Next < Limit; ++Next) RecordAcquires(CommandList, Next);
 						CommandList.QueueCommandList(std::move(Queued.front()));
 						Queued.pop_front();
-						for (; Index < Limit; ++Index) ReleasePass(Index);
+						for (; Index < Limit; ++Index) ReleasePass(CommandList, Index);
 						--Index;
 						bQueuedLists = true;
 						continue;
@@ -785,7 +798,7 @@ namespace Durin
 						if (bRecordInline)
 						{
 							RecordOwnedPassCommands(Index, CommandList);
-							ReleasePass(Index);
+							ReleasePass(CommandList, Index);
 							continue;
 						}
 						FRHICommandList List;
@@ -793,13 +806,13 @@ namespace Durin
 						List.FinishRecording();
 						CommandList.QueueCommandList(std::move(List));
 						bQueuedLists = true;
-						ReleasePass(Index);
+						ReleasePass(CommandList, Index);
 						continue;
 					}
 					if (Declaration.IsSentinel())
 					{
 						// The export has no callback, but its barriers and releases are real.
-						ReleasePass(Index);
+						ReleasePass(CommandList, Index);
 						continue;
 					}
 					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::BeginPass(Graph, Index, CommandList, Pass.Name));
@@ -827,7 +840,7 @@ namespace Durin
 						CommandList.EndRenderPass();
 						Raster.bOpen = false;
 					}
-					ReleasePass(Index);
+					ReleasePass(CommandList, Index);
 				}
 				break;
 			}
@@ -852,7 +865,7 @@ namespace Durin
 			CommandList.SwitchPipeline(FGraphResource::EpiloguePipeline);
 			CommandList.SetTrackedAccess(FinalAccess);
 		}
-		for (uint32 Id : State->Compiled->ExecutionPlan.EpilogueReleases) Release(Id);
+		for (uint32 Id : State->Compiled->ExecutionPlan.EpilogueReleases) Release(CommandList, Id);
 	}
 
 	auto FRDGBuilder::PublishExtractions(FExecutionContext& Context) -> void

@@ -477,6 +477,26 @@ namespace Durin
 					static_cast<FMetalBuffer*>(Resource)->GetHandle()));
 				Active->ResourceOwners.emplace_back(Resource);
 			}
+			void RHIAliasingBarrier(const FRHITransientAliasingBarrier& Barrier) override
+			{
+				CheckRHIExecutionThread();
+				require(Active && !RenderEncoder && Barrier.Before != Barrier.After);
+				// Every encoder ends before handoff. The single direct queue tracks
+				// dependencies across all resources on this hazard-tracked heap.
+				const FMetalPlacement* Prior = nullptr;
+				for (auto* Resource : {Barrier.Before, Barrier.After})
+				{
+					if (!Resource) continue;
+					const FMetalPlacement* Owner = nullptr;
+					if (auto* Texture = dynamic_cast<FMetalTexture*>(Resource)) Owner = Texture->GetPlacement().get();
+					if (auto* Buffer = dynamic_cast<FMetalBuffer*>(Resource)) Owner = Buffer->GetPlacement().get();
+					requiref(Owner && (!Prior || Prior == Owner), "Metal handoff requires one shared placement.");
+					Prior = Owner;
+					Active->ResourceOwners.emplace_back(Resource);
+					PublishTrackedAccess({static_cast<FRHIViewableResource*>(Resource), ERHIAccess::None, ERHIPipeline::None});
+				}
+			}
+
 			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
 			{
 				CheckRHIExecutionThread();
@@ -607,8 +627,7 @@ namespace Durin
 					if (StorageOwner) Submission.StorageOwners.push_back(StorageOwner);
 					Active.emplace(std::move(Submission));
 				}
-				auto StagingOwner = NS::TransferPtr(State->Queue->device()->newBuffer(
-					Data.GetSize(), MTL::ResourceStorageModeShared));
+				auto StagingOwner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferUpload, Data.GetSize());
 				auto* Staging = StagingOwner.get();
 				if (!Staging) RHITerminateOnFailure("Metal native allocation", "Metal buffer upload staging allocation failed.");
 				Data.CopyTo(Staging->contents());
@@ -666,8 +685,7 @@ namespace Durin
 				requiref(Layout, "Invalid Metal upload source: {}", ToString(Layout.error()));
 				const NS::UInteger RowPitch = Layout->RowPitch;
 				const NS::UInteger ByteCount = Layout->Size;
-				auto StagingOwner = NS::TransferPtr(State->Queue->device()->newBuffer(
-					ByteCount, MTL::ResourceStorageModeShared));
+				auto StagingOwner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferUpload, ByteCount);
 				auto* Staging = StagingOwner.get();
 				if (!Staging) RHITerminateOnFailure("Metal native allocation", "Metal texture upload staging allocation failed.");
 				auto* TargetBytes = static_cast<std::byte*>(Staging->contents());
@@ -721,8 +739,7 @@ namespace Durin
 				const NS::UInteger RowPitch = Layout->RowPitch;
 				const NS::UInteger ImagePitch = Layout->DepthPitch;
 				const NS::UInteger ByteCount = Layout->Size;
-				auto StagingOwner = NS::TransferPtr(State->Queue->device()->newBuffer(
-					ByteCount, MTL::ResourceStorageModeShared));
+				auto StagingOwner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferUpload, ByteCount);
 				auto* Staging = StagingOwner.get();
 				if (!Staging) RHITerminateOnFailure("Metal native allocation", "Metal volume upload staging allocation failed.");
 				auto* TargetBytes = static_cast<std::byte*>(Staging->contents());
@@ -777,8 +794,7 @@ namespace Durin
 				const auto Layout = GetPixelFormatLayout(Texture->GetFormat(), Width, Height);
 				const NS::UInteger RowPitch = Layout.RowPitch;
 				const NS::UInteger ByteCount = Layout.DataSize;
-				auto ReadbackOwner = NS::TransferPtr(State->Queue->device()->newBuffer(
-					ByteCount, MTL::ResourceStorageModeShared));
+				auto ReadbackOwner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferReadback, ByteCount);
 				auto* Readback = ReadbackOwner.get();
 				auto Command = NS::RetainPtr(State->Queue->commandBuffer());
 				if (!Readback || !Command) RHITerminateOnFailure("Metal readback allocation", "native buffer/command allocation failed");
@@ -821,7 +837,7 @@ namespace Durin
 					if (State->PendingBufferReadbacks >= 8 || NumBytes > 64ull * 1024 * 1024 - State->PendingReadbackBytes) { Request->Fail(); return; }
 					const auto Reusable = std::ranges::find_if(State->FreeReadbackBuffers, [&](const auto& Buffer) { return Buffer->length() >= NumBytes && Buffer->length() <= 64ull * 1024 * 1024 - State->PendingReadbackBytes; });
 					if (Reusable != State->FreeReadbackBuffers.end()) { Owner = std::move(*Reusable); State->FreeReadbackBuffers.erase(Reusable); State->CachedReadbackBytes -= Owner->length(); }
-					else Owner = NS::TransferPtr(State->Queue->device()->newBuffer(NumBytes, MTL::ResourceStorageModeShared));
+					else Owner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferReadback, NumBytes);
 					if (!Owner) RHITerminateOnFailure("Metal buffer readback", "native allocation failed");
 					++State->PendingBufferReadbacks; State->PendingReadbackBytes += Owner->length();
 				}
@@ -871,8 +887,7 @@ namespace Durin
 				const auto Layout = GetPixelFormatLayout(Texture->GetFormat(), Width, Height);
 				const NS::UInteger RowPitch = Layout.RowPitch;
 				const NS::UInteger ByteCount = Layout.DataSize;
-				auto ReadbackOwner = NS::TransferPtr(State->Queue->device()->newBuffer(
-					ByteCount, MTL::ResourceStorageModeShared));
+				auto ReadbackOwner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferReadback, ByteCount);
 				auto* Readback = ReadbackOwner.get();
 				auto Command = Active ? Active->Command : NS::RetainPtr(State->Queue->commandBuffer());
 				auto Encoder = BeginBlit(Command, "ReadTexture");

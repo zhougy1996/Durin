@@ -18,6 +18,8 @@
 #include "MetalCppDevice.h"
 #include "MetalDeviceProfile.h"
 #include "MetalPipeline.h"
+#include "MetalPrivateHeap.h"
+#include <mach/mach.h>
 #include "MetalResourceDescriptors.h"
 #include "MetalAutoreleasePool.h"
 #include "MetalGPUTiming.h"
@@ -88,6 +90,284 @@ namespace
 			{Region.TextureAspect, Region.TextureMip, 1, Region.TextureFirstArrayLayer, Region.TextureNumArrayLayers},
 			Before, After});
 	}
+}
+
+TEST(FMetalPrivateHeapTests, PlacementHandoffPreservesOutputAndRetiresAfterGPUCompletion)
+{
+	using namespace Durin;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	FScopedEnvironmentVariable Heaps("DURIN_METAL_HEAPS", "placement");
+	for (const char* Mode : {"inline", "threaded"})
+	{
+		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
+		Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+		Testing::RunOnRHIRenderingThreadForTests([] {
+			const FMetalAutoreleasePool Pool;
+			auto& Commands = FRHICommandListImmediate::Get();
+			auto* Queue = GetMetalSubmissionQueue(*GDynamicRHI);
+			using E = EBufferUsageFlags;
+			auto Desc = FRHIBufferCreateDesc::Create("Placement", 32u << 20, 4, E::SourceCopy | E::DestinationCopy);
+			Desc.Aliasing = ERHITransientAliasing::Enabled;
+			auto Mapped = Desc;
+			Mapped.Usage |= E::KeepCPUAccessible;
+			EXPECT_FALSE(GDynamicRHI->RHITryCreateTransientBufferRoot(Commands, Mapped));
+			const auto Before = Queue->device()->currentAllocatedSize();
+			auto Root = GDynamicRHI->RHITryCreateTransientBufferRoot(Commands, Desc);
+			ASSERT_TRUE(Root);
+			auto Alias = GDynamicRHI->RHICreateAliasedBuffer(Desc, Root);
+			auto* First = static_cast<FMetalBuffer*>(Root.GetReference());
+			auto* Second = static_cast<FMetalBuffer*>(Alias.GetReference());
+			ASSERT_NE(First->GetHandle(), Second->GetHandle());
+			ASSERT_EQ(First->GetHandle()->heap(), Second->GetHandle()->heap());
+			EXPECT_EQ(First->GetHandle()->heapOffset(), Second->GetHandle()->heapOffset());
+			EXPECT_EQ(First->GetHandle()->heap()->type(), MTL::HeapTypePlacement);
+			EXPECT_EQ(First->GetHandle()->heap()->hazardTrackingMode(), MTL::HazardTrackingModeTracked);
+			std::weak_ptr<FMetalPlacement> Owner = First->GetPlacement();
+			std::cout << "METAL_PLACEMENT logical=" << uint64(Desc.Size) * 2
+				<< " reserved=" << First->GetHandle()->heap()->size()
+				<< " deviceDelta=" << int64(Queue->device()->currentAllocatedSize()) - int64(Before) << '\n';
+			auto Output = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create(
+				"Output", 8, 4, E::DestinationCopy | E::KeepCPUAccessible));
+			auto Gate = NS::TransferPtr(Queue->device()->newSharedEvent());
+			ASSERT_TRUE(Gate);
+			struct FSignalOnExit
+			{
+				MTL::SharedEvent* Event;
+				~FSignalOnExit() { Event->setSignaledValue(1); }
+			} SignalOnExit{Gate.get()};
+			auto* Block = Queue->commandBuffer();
+			Block->encodeWait(Gate.get(), 1);
+			Block->commit();
+			const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			PrepareCopyDestination(Commands, Output);
+			auto WriteAndCopy = [&](FRHIBuffer* Buffer, uint32 Value, uint32 Offset) {
+				Commands.WriteBuffer(Buffer, &Value, 4, 0);
+				Commands.Transition({Buffer, ERHIAccess::TransferWrite, ERHIAccess::TransferRead});
+				const FRHIBufferCopyRegion Copy{.DestinationOffset = Offset, .Size = 4};
+				Commands.CopyBuffer(Buffer, Output, {&Copy, 1});
+			};
+			Commands.AliasingBarrier({nullptr, First});
+			WriteAndCopy(First, 17, 0);
+			Commands.AliasingBarrier({First, Second});
+			WriteAndCopy(Second, 29, 4);
+			Commands.AliasingBarrier({Second, nullptr});
+			Commands.EndGPUSubmission();
+			Root = nullptr;
+			Alias = nullptr;
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU | ERHISubmitFlags::DeleteResources);
+			EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000), ERHIGPUWaitResult::Timeout);
+			EXPECT_FALSE(Owner.expired());
+			EXPECT_FALSE(GDynamicRHI->RHITryCreateTransientBufferRoot(Commands, Desc));
+			Gate->setSignaledValue(1);
+			ASSERT_EQ(GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000'000), ERHIGPUWaitResult::Complete);
+			const auto* Data = static_cast<const uint32*>(static_cast<FMetalBuffer*>(Output.GetReference())->GetHandle()->contents());
+			ASSERT_NE(Data, nullptr);
+			EXPECT_EQ(Data[0], 17u);
+			EXPECT_EQ(Data[1], 29u);
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
+			EXPECT_TRUE(Owner.expired());
+			EXPECT_TRUE(GDynamicRHI->RHITryCreateTransientBufferRoot(Commands, Desc));
+		});
+	}
+}
+
+TEST(FMetalPrivateHeapTests, AbandonedTextureChainReturnsPlacementWithoutSubmission)
+{
+	using namespace Durin;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	FScopedEnvironmentVariable Heaps("DURIN_METAL_HEAPS", "placement");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		auto& Commands = FRHICommandListImmediate::Get();
+		auto Desc = FRHITextureCreateDesc::Create2D("Transient", 128, 128, EPixelFormat::RGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
+		Desc.Aliasing = ERHITransientAliasing::Enabled;
+		auto Multi = Desc;
+		Multi.SetNumSamples(4);
+		EXPECT_TRUE(GDynamicRHI->RHIIsTextureSupported(Desc));
+		EXPECT_FALSE(GDynamicRHI->RHIIsTextureSupported(Multi));
+		EXPECT_FALSE(GDynamicRHI->RHITryCreateTransientTextureRoot(Commands, Multi));
+		std::weak_ptr<FMetalPlacement> Owner;
+		FRHIGPUSyncPointRef Signal;
+		{
+			auto Root = GDynamicRHI->RHICreateTexture(Commands, Desc);
+			auto Alias = GDynamicRHI->RHICreateAliasedTexture(Desc, Root);
+			auto* A = static_cast<FMetalTexture*>(Root.GetReference());
+			auto* B = static_cast<FMetalTexture*>(Alias.GetReference());
+			Owner = A->GetPlacement();
+			EXPECT_FALSE(Owner.expired());
+			EXPECT_NE(A->GetHandle(), B->GetHandle());
+			EXPECT_EQ(A->GetHandle()->heap(), B->GetHandle()->heap());
+			EXPECT_EQ(A->GetHandle()->heapOffset(), B->GetHandle()->heapOffset());
+			FRHICommandList Abandoned;
+			Abandoned.SwitchPipeline(ERHIPipeline::Graphics);
+			Signal = Abandoned.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+			Abandoned.AliasingBarrier({nullptr, A});
+			Abandoned.AliasingBarrier({A, B});
+			Abandoned.AliasingBarrier({B, nullptr});
+			Abandoned.EndGPUSubmission();
+		}
+		EXPECT_EQ(Signal.GetState(), ERHIGPUSubmissionState::Canceled);
+		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
+		EXPECT_TRUE(Owner.expired());
+	});
+}
+
+TEST(FMetalPrivateHeapTests, SharedRangesWaitForNativeHandlesAndCoalesceUnderPressure)
+{
+	using namespace Durin;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		const FMetalAutoreleasePool Pool;
+		auto& Device = *GetMetalSubmissionQueue(*GDynamicRHI)->device();
+		constexpr uint32 Bytes = 64u << 10;
+		FMetalPrivateHeapPool Heaps(Device, 4 * Bytes);
+		auto Reserve = [&](uint32 Size) {
+			return Heaps.TryPlacement(Device.heapBufferSizeAndAlign(Size, FMetalPrivateHeapPool::Options));
+		};
+		auto A = Reserve(Bytes);
+		auto B = Reserve(Bytes);
+		auto C = Reserve(Bytes);
+		auto D = Reserve(Bytes);
+		ASSERT_TRUE(A && B && C && D);
+		auto Handle = B->NewBuffer(Bytes);
+		ASSERT_TRUE(Handle);
+		EXPECT_EQ(Handle->heapOffset(), Bytes);
+		EXPECT_EQ(Handle->heap(), D->NewBuffer(Bytes)->heap());
+		EXPECT_EQ(Heaps.Snapshot().ArenaCapacityBytes, 4 * Bytes);
+		B.reset();
+		C.reset();
+		EXPECT_FALSE(Reserve(2 * Bytes));
+		EXPECT_EQ(Heaps.Snapshot().ArenaLiveBytes, 3 * Bytes);
+		Handle.reset();
+		auto Joined = Reserve(2 * Bytes);
+		ASSERT_TRUE(Joined);
+		EXPECT_EQ(Joined->Offset, Bytes);
+		EXPECT_EQ(Heaps.Snapshot().ArenaReuseCount, 4u);
+		Joined.reset();
+		A.reset();
+		D.reset();
+		EXPECT_EQ(Heaps.Snapshot().ArenaLiveBytes, 0u);
+		Heaps.EndFrame();
+		EXPECT_EQ(Heaps.Snapshot().ArenaCapacityBytes, 4 * Bytes);
+		auto Reused = Reserve(Bytes);
+		ASSERT_TRUE(Reused);
+		auto Pinned = Reused->NewBuffer(Bytes);
+		ASSERT_TRUE(Pinned);
+		Reused.reset();
+		Heaps.EndFrame();
+		Heaps.EndFrame();
+		EXPECT_EQ(Heaps.Snapshot().ArenaLiveBytes, Bytes);
+		Pinned.reset();
+		Heaps.EndFrame();
+		EXPECT_EQ(Heaps.Snapshot().ArenaCapacityBytes, 4 * Bytes);
+		Heaps.EndFrame();
+		EXPECT_EQ(Heaps.Snapshot().ArenaCapacityBytes, 0u);
+		ASSERT_TRUE(Reserve(4 * Bytes));
+		// A different heap type must be able to reclaim the idle capacity.
+		auto Ordinary = Heaps.TryBuffer(Bytes);
+		ASSERT_TRUE(Ordinary);
+		EXPECT_EQ(Ordinary->heap()->type(), MTL::HeapTypeAutomatic);
+		for (uint32 Frame = 0; Frame < 60; ++Frame) Heaps.EndFrame();
+		EXPECT_GT(Heaps.Snapshot().ArenaCapacityBytes, 0u);
+		Ordinary.reset();
+		for (uint32 Frame = 0; Frame < 60; ++Frame) Heaps.EndFrame();
+		EXPECT_EQ(Heaps.Snapshot().ArenaCapacityBytes, 0u);
+		EXPECT_EQ(Heaps.Snapshot().ArenaHighWaterBytes, 4 * Bytes);
+	});
+}
+
+TEST(FMetalPrivateHeapTests, OptionalSmallBuffersDeclineAndTextureAliasesUseNonzeroOffsets)
+{
+	using namespace Durin;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	FScopedEnvironmentVariable Heaps("DURIN_METAL_HEAPS", "placement");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		auto& Commands = FRHICommandListImmediate::Get();
+		auto Small = FRHIBufferCreateDesc::Create("Items", 144, 4, EBufferUsageFlags::SourceCopy);
+		Small.Aliasing = ERHITransientAliasing::Enabled;
+		EXPECT_FALSE(GDynamicRHI->RHITryCreateTransientBufferRoot(Commands, Small));
+		auto Prefix = GDynamicRHI->RHICreateBuffer(Commands, Small);
+		auto Desc = FRHITextureCreateDesc::Create2D("Placed", 128, 128, EPixelFormat::RGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
+		Desc.Aliasing = ERHITransientAliasing::Enabled;
+		auto Root = GDynamicRHI->RHITryCreateTransientTextureRoot(Commands, Desc);
+		ASSERT_TRUE(Root);
+		auto Alias = GDynamicRHI->RHICreateAliasedTexture(Desc, Root);
+		auto* A = static_cast<FMetalTexture*>(Root.GetReference())->GetHandle();
+		auto* B = static_cast<FMetalTexture*>(Alias.GetReference())->GetHandle();
+		EXPECT_EQ(A->heap(), static_cast<FMetalBuffer*>(Prefix.GetReference())->GetHandle()->heap());
+		EXPECT_NE(A, B);
+		EXPECT_GT(A->heapOffset(), 0u);
+		EXPECT_EQ(A->heapOffset(), B->heapOffset());
+		EXPECT_EQ(A->heap(), B->heap());
+	});
+}
+
+TEST(FMetalPrivateHeapTests, AutomaticPagesRespectNativeLifetimeAndPressure)
+{
+	using namespace Durin;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		const FMetalAutoreleasePool Pool;
+		auto* Queue = GetMetalSubmissionQueue(*GDynamicRHI);
+		auto& Device = *Queue->device();
+		constexpr uint32 Bytes = 256u << 10;
+		for (bool bHeap : {false, true})
+		{
+			FMetalPrivateHeapPool Heaps(Device, 4 * Bytes);
+			std::array<NS::SharedPtr<MTL::Buffer>, 4> Buffers;
+			const auto Before = Device.currentAllocatedSize();
+			uint64 Live = 0;
+			{
+				const FMetalAutoreleasePool Commands;
+				auto* Command = Queue->commandBuffer();
+				auto* Blit = Command->blitCommandEncoder();
+				for (auto& Buffer : Buffers)
+				{
+					Buffer = bHeap ? Heaps.TryBuffer(Bytes)
+						: NS::TransferPtr(Device.newBuffer(Bytes, FMetalPrivateHeapPool::Options));
+					ASSERT_TRUE(Buffer);
+					EXPECT_EQ(Buffer->storageMode(), MTL::StorageModePrivate);
+					EXPECT_EQ(Buffer->hazardTrackingMode(), MTL::HazardTrackingModeTracked);
+					Live += Buffer->allocatedSize();
+					Blit->fillBuffer(Buffer.get(), NS::Range::Make(0, Bytes), 7);
+				}
+				Blit->endEncoding();
+				Command->commit();
+				Command->waitUntilCompleted();
+				ASSERT_EQ(Command->status(), MTL::CommandBufferStatusCompleted);
+			}
+			mach_task_basic_info_data_t Info{};
+			mach_msg_type_number_t Count = MACH_TASK_BASIC_INFO_COUNT;
+			ASSERT_EQ(task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&Info), &Count), KERN_SUCCESS);
+			std::cout << "METAL_HEAP pool=" << bHeap << " live=" << Live
+				<< " deviceDelta=" << int64(Device.currentAllocatedSize()) - int64(Before)
+				<< " processRSS=" << Info.resident_size << " peak=" << Heaps.Snapshot().ArenaHighWaterBytes << '\n';
+			if (!bHeap) continue;
+			auto* Page = Buffers.front()->heap();
+			ASSERT_NE(Page, nullptr);
+			EXPECT_EQ(Heaps.Snapshot().ArenaHighWaterBytes, Live);
+			auto Owner = Buffers[0];
+			Buffers[0].reset();
+			EXPECT_FALSE(Heaps.TryBuffer(Bytes));
+			Owner.reset();
+			Buffers[2].reset();
+			const auto Alignment = Device.heapBufferSizeAndAlign(Bytes, FMetalPrivateHeapPool::Options).align;
+			std::cout << "METAL_HEAP free=" << Page->size() - Page->usedSize()
+				<< " largest=" << Page->maxAvailableSize(Alignment) << '\n';
+			EXPECT_TRUE(Heaps.TryBuffer(Bytes));
+			EXPECT_FALSE(Heaps.TryBuffer(FMetalPrivateHeapPool::PageBytes + 1));
+			Buffers = {};
+			EXPECT_EQ(Heaps.Snapshot().ArenaLiveBytes, 0u);
+			EXPECT_EQ(Heaps.Snapshot().ArenaOverflowCount, 1u);
+			EXPECT_EQ(Heaps.Snapshot().ArenaOversizeCount, 1u);
+		}
+	});
 }
 
 TEST(FMetalRHISubmissionTests, NativeLabelsReopenAcrossEncoderChanges)
@@ -334,6 +614,8 @@ TEST(FMetalRHIBufferTests, UploadThenCopyRetainsBuffersUntilGPUCompletion)
 					Durin::FRHIGPUSyncPointBackend::GetPoint(Signal).Value);
 				const auto Stats = Durin::GDynamicRHI->RHIGetDiagnosticSnapshot();
 				EXPECT_EQ(Stats.Memory.UploadBytes, Durin::IsRHICommandDiagnosticsEnabled() ? Size : 0u);
+				const auto& Uploads = Stats.Memory.Classes[static_cast<uint32>(Durin::ERHIMemoryAllocationClass::TransferUpload)];
+				EXPECT_EQ(Uploads.AllocationCount, Durin::IsRHICommandDiagnosticsEnabled() ? 1u : 0u);
 				EXPECT_EQ(Stats.Naming.LabelBegins, Stats.Naming.LabelEnds);
 				Destination = nullptr;
 			});
@@ -493,6 +775,8 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 				EXPECT_EQ(Output[0], 7u);
 				EXPECT_EQ(Output[1], 13u);
 				const auto Stats = Durin::GDynamicRHI->RHIGetDiagnosticSnapshot();
+				const auto& Versions = Stats.Memory.Classes[static_cast<uint32>(Durin::ERHIMemoryAllocationClass::DynamicUpload)];
+				EXPECT_EQ(Versions.AllocationCount >= 2, Durin::IsRHICommandDiagnosticsEnabled());
 				EXPECT_EQ(Stats.Naming.LabelBegins, Durin::IsRHICommandDiagnosticsEnabled() ? 2u : 0u);
 				EXPECT_EQ(Stats.Naming.LabelEnds, Stats.Naming.LabelBegins);
 			});

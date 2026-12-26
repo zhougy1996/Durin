@@ -55,7 +55,7 @@ namespace Durin::VulkanRHI
 		};
 	}
 
-	TEST(FVulkanQueueAdmissionTests, MissingDrawParametersKeepsDirectComputeButDisablesIndirectGraphics)
+	static auto MakeQueueCandidate() -> FVulkanPhysicalDeviceCandidateInput
 	{
 		FVulkanPhysicalDeviceCandidateInput Input;
 		Input.ApiVersion = VK_API_VERSION_1_3;
@@ -66,6 +66,26 @@ namespace Durin::VulkanRHI
 		Input.bRequirePresentation = false;
 		Input.AvailableExtensions = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 		Input.QueueFamilies = {{vk::QueueFlagBits::eGraphics | vk::QueueFlagBits::eCompute, 1, false}};
+		return Input;
+	}
+
+	TEST(FVulkanQueueAdmissionTests, MoltenVKRequiresNativeRetirementWithoutDisablingTimelines)
+	{
+		auto Input = MakeQueueCandidate();
+		Input.bTimelineSemaphoreFeature = true;
+		EXPECT_FALSE(EvaluateVulkanPhysicalDeviceCandidate(Input).bFenceEndOfPipe);
+		Input.DriverId = vk::DriverId::eMoltenvk;
+		const auto Result = EvaluateVulkanPhysicalDeviceCandidate(Input);
+		ASSERT_TRUE(Result.IsSuitable());
+		EXPECT_TRUE(Result.bEnableTimelineSemaphores);
+		EXPECT_TRUE(Result.bFenceEndOfPipe);
+		Input.bTimelineSemaphoreFeature = false;
+		EXPECT_FALSE(EvaluateVulkanPhysicalDeviceCandidate(Input).bFenceEndOfPipe);
+	}
+
+	TEST(FVulkanQueueAdmissionTests, MissingDrawParametersKeepsDirectComputeButDisablesIndirectGraphics)
+	{
+		auto Input = MakeQueueCandidate();
 		auto Result = EvaluateVulkanPhysicalDeviceCandidate(Input);
 		ASSERT_TRUE(Result.IsSuitable());
 		EXPECT_FALSE(Result.bEnableShaderDrawParameters);
@@ -75,7 +95,7 @@ namespace Durin::VulkanRHI
 		EXPECT_FALSE(EvaluateVulkanPhysicalDeviceCandidate(Input).IsSuitable());
 	}
 
-	TEST_P(FVulkanQueueQualificationTests, SynchronousReadbackWaitsForPublishedCompletion)
+	static void CheckReadbackPublication()
 	{
 		Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
@@ -95,6 +115,18 @@ namespace Durin::VulkanRHI
 				ASSERT_EQ(Actual, Expected);
 			}
 		});
+	}
+
+	TEST_P(FVulkanQueueQualificationTests, SynchronousReadbackWaitsForPublishedCompletion)
+	{
+		CheckReadbackPublication();
+	}
+
+	TEST(FVulkanQueueCompletionTests, FenceOnlyReadbackWaitsForPublishedCompletion)
+	{
+		Testing::FScopedEnvironmentVariable Timeline("DURIN_VULKAN_TIMELINE_SEMAPHORES", "off");
+		Testing::FScopedRHIEnvironment Device(ERHIBackend::Vulkan, ERHIExecutionMode::Inline);
+		CheckReadbackPublication();
 	}
 
 	TEST_P(FVulkanQueueQualificationTests, SplitAfterPartialPatchOnRenamedBuffer)

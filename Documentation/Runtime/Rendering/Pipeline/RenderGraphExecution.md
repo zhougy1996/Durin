@@ -4,7 +4,7 @@ Summary: Define how one declared render graph becomes an ordered, bounded submis
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 ## Compilation and Ordering
 
@@ -222,6 +222,9 @@ Batching stops at other callbacks, queue changes, either limit, a producer
 release or a new dependency on a later compute prefix. Consecutive uploads
 can share the dependency already required by the first upload. This reduces RHI
 command-list batches without merging destination ranges or GPU copy commands.
+Each upload records its compiled pool returns and alias discards on the
+upload list immediately after its copy. A later upload in the same batch
+can then borrow the returned object in command order.
 The graph and recorded RHI command share one immutable source allocation.
 Recording does not require another source copy.
 Graph destruction or cancellation releases its ownership; bytes remain charged
@@ -259,7 +262,9 @@ one each. Consecutive eligible raster passes may share a list up to a
 combined workload of four. A larger pass keeps its own list. Each pass
 still opens and closes its own native render pass and binds its own state.
 A submission boundary (including a dispatch hint) or the start of an
-alias lifetime cuts the set. Compute and copy callbacks keep separate lists.
+alias lifetime cuts the set. An ordered pool successor also starts a new
+set and stops lookahead until execution reaches its acquisition pass.
+Compute and copy callbacks keep separate lists.
 
 The execution thread prepares resources for adjacent owned lists before
 launching their writers. The scheduler worker count bounds lookahead.
@@ -319,7 +324,23 @@ records containing resource ID, kind, exact description, retained lifetime,
 observation tag, and explicit `bExtracted` ownership intent. For independent
 queue execution, each `Acquire` receives the same `FRDGAllocationRetirement`
 alongside its compiled request. A pool entry can be reused once the terminal
-queue join completes successfully. Single-queue execution passes an empty retirement pointer.
+queue join completes successfully. On a single native queue, an alias
+chain root receives the graph's final submission proof. The pool protects
+that entry from reborrowing and eviction until completion. If no reusable
+root exists and an earlier graph still owns a returned matching root,
+Renderer falls back to the ordinary descriptor pool for the chain. This
+bounds growth across frames without waiting. A serial proof marked
+`IsAliasOnly()` is discarded on fallback. Independent queues retain their
+join even when placement is refused. Admitted successors use the same
+entry and the compiled ordering proof within this graph. Other
+serial requests and fixtures without physical queues receive no proof.
+
+When ordinary reuse takes over a candidate texture chain, its first
+acquisition removes idle placement roots matching the first descriptor
+only if their serial retirement proof has completed successfully. Unpublished,
+failed, canceled, actively borrowed and independent-queue roots stay protected
+from this cleanup. The RHI still owns deferred native destruction.
+
 Allocators detach extracted allocations from reusable storage before returning; counted references then own the exported resource, with no implicit
 return to the pool when those references expire. Renderer may promote an
 existing compatible pool entry into an export.
@@ -344,7 +365,7 @@ is marked returned before calling the allocator, including when release throws.
 Ordinary allocations are borrowed across their recorded uses; preserving their
 contents across executions requires extraction, not merely a strong reference.
 
-Pool reuse on the immediate RHI timeline relies on ordered command recording
+Ordinary pool reuse on the immediate RHI timeline relies on ordered command recording
 and backend transitions. Across independent timelines, reuse requires explicit
 GPU completion or synchronization. Neither an `Execute` return nor extraction
 publication proves GPU completion; external consumers must order their GPU uses

@@ -190,7 +190,7 @@ namespace Durin::Tests
 				const auto Capture = Graph.Capture();
 				ASSERT_EQ(Capture.ExecutionPlan.AliasingHandoffs.size(), 2u);
 				ASSERT_EQ(Capture.Resources.size(), 3u);
-				if (!RHI.bSupportAliasing)
+				if (!RHI.bSupportAliasing || RHI.bRejectRoot)
 				{
 					for (const auto& Resource : Capture.Resources)
 						EXPECT_EQ(Resource.AliasSourceId, UINT32_MAX);
@@ -217,6 +217,100 @@ namespace Durin::Tests
 			Execute();
 			EXPECT_EQ(RHI.AliasCreates, 6u);
 			EXPECT_EQ(Callbacks, 12u);
+			EXPECT_EQ(RHI.RootAttempts, 2u);
+			Allocator.Release_RenderThread();
+			RHI.bSupportAliasing = true;
+			RHI.bRejectRoot = true;
+			Execute();
+			EXPECT_EQ(RHI.RootAttempts, 3u);
+			EXPECT_EQ(RHI.AliasCreates, 6u);
+			EXPECT_EQ(Callbacks, 15u);
+		});
+		FlushRenderingCommands();
+	}
+
+	TEST_F(FRendererRDGAllocatorTests, SerialAliasRootsWaitForPublishedGPUCompletion)
+	{
+		EnqueueRenderCommand("SerialAliasRetirement", [](FRHICommandListImmediate&) {
+			FRDGAllocationTestRHI RHI;
+			RHI.Queues = SubmissionQueues(false);
+			RHI.bSupportAliasing = true;
+			struct FDelayedQueue final : FBarrierRecordingContext
+			{
+				FRHIGPUQueueTimeline Timeline{FRHIQueueId{0}};
+				std::vector<FRHIGPUSyncPointRef> Submitted;
+				auto RHIGetQueueContext(FRHIQueueId) -> IRHICommandContext* override { return this; }
+				void RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc&) override {}
+				void RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) override {}
+				void RHIEndRenderPass() override {}
+				void RHIAliasingBarrier(const FRHITransientAliasingBarrier&) override {}
+				void RHIEndGPUSubmission(const FRHIGPUSyncPointRef& Signal) override
+				{
+					ASSERT_TRUE(Timeline.RegisterSyncPoint(Signal));
+					ASSERT_TRUE(Timeline.AssignTimelineValue(Signal));
+					ASSERT_TRUE(Timeline.MarkSubmitted(Signal));
+					Submitted.push_back(Signal);
+				}
+			} Backend;
+			FRHICommandListExecutor Executor(Backend);
+			FRendererRDGAllocator Allocator;
+			auto Execute = [&](std::initializer_list<float> Clears) {
+				FRDGBuilder Graph;
+				Graph.BeginCapture();
+				Graph.Configure({.bEnableTransientAliasing = true});
+				for (float Clear : Clears)
+				{
+					auto Texture = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("Scratch", 64, 64,
+						EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable)
+						.SetClearValue(FClearValueBinding(Clear, Clear, Clear, Clear))}, "Scratch");
+					RDGTest::AddPass(Graph, "Write", ERDGPassType::Graphics,
+						RDGTest::FClearColor{{Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}});
+				}
+				Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+				Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				return Graph.Capture();
+			};
+			const auto Same = Execute({0.f, -0.f});
+			EXPECT_TRUE(Same.ExecutionPlan.AliasingHandoffs.empty());
+			EXPECT_EQ(Same.Resources[0].PhysicalAllocationId, Same.Resources[1].PhysicalAllocationId);
+			EXPECT_EQ(Same.AllocationStatistics.RetainedResources, 1u);
+			EXPECT_EQ(RHI.RootAttempts, 0u);
+			Allocator.Release_RenderThread();
+
+			const auto First = Execute({1.f, 1.f, 0.f});
+			ASSERT_EQ(First.ExecutionPlan.AliasingHandoffs.size(), 2u);
+			EXPECT_EQ(First.Resources[2].AliasSourceId, 1u);
+			EXPECT_EQ(First.AllocationStatistics.RetainedResources, 1u);
+			const auto Completed = Backend.Submitted.size();
+			ASSERT_GT(Completed, 0u);
+			for (const auto& Signal : Backend.Submitted)
+				ASSERT_TRUE(Backend.Timeline.ObserveCompleted(Signal));
+			const auto Reused = Execute({1.f, 0.f});
+			EXPECT_EQ(Reused.Resources[0].PhysicalAllocationId, First.Resources[0].PhysicalAllocationId);
+			EXPECT_EQ(Reused.Resources[1].AliasSourceId, 0u);
+			const auto End = Backend.Submitted.size();
+			ASSERT_GT(End, Completed);
+			const auto Fallback = Execute({1.f, 0.f});
+			EXPECT_EQ(Fallback.Resources[1].AliasSourceId, UINT32_MAX);
+			EXPECT_NE(Fallback.Resources[0].PhysicalAllocationId, First.Resources[0].PhysicalAllocationId);
+			EXPECT_NE(Fallback.Resources[0].PhysicalAllocationId, Fallback.Resources[1].PhysicalAllocationId);
+			const auto Pending = Execute({1.f, 0.f});
+			EXPECT_TRUE(Pending.ExecutionPlan.AliasingHandoffs.empty());
+			EXPECT_EQ(Pending.AllocationStatistics.RetainedResources, 3u);
+			for (size_t Index = Completed; Index < End; ++Index)
+				ASSERT_TRUE(Backend.Timeline.ObserveCompleted(Backend.Submitted[Index]));
+			const auto Warm = Execute({1.f, 0.f});
+			EXPECT_TRUE(Warm.ExecutionPlan.AliasingHandoffs.empty());
+			EXPECT_EQ(Warm.AllocationStatistics.RetainedResources, 2u);
+			EXPECT_EQ(Warm.AllocationStatistics.RetainedBytes, 2u * 64 * 64 * 4);
+			EXPECT_EQ(Warm.AllocationStatistics.Evictions, 1u);
+			for (size_t Index = 0; Index < 2; ++Index)
+				EXPECT_EQ(Warm.Resources[Index].PhysicalAllocationId, Fallback.Resources[Index].PhysicalAllocationId);
+			EXPECT_EQ(RHI.RootAttempts, 1u);
+			EXPECT_EQ(RHI.AliasCreates, 3u);
+			for (size_t Index = End; Index < Backend.Submitted.size(); ++Index)
+				ASSERT_TRUE(Backend.Timeline.ObserveCompleted(Backend.Submitted[Index]));
+			Allocator.Release_RenderThread();
 		});
 		FlushRenderingCommands();
 	}
