@@ -30,6 +30,25 @@ namespace Durin::VulkanRHI
 		}
 	}
 
+	TEST(FVulkanSwapchainSelectionTests, RejectedPresentationCanStillOwnTheFence)
+	{
+		for (auto Result : {vk::Result::eSuccess, vk::Result::eSuboptimalKHR})
+		{
+			const auto Outcome = FVulkanPresentOutcome::FromResult(Result);
+			EXPECT_TRUE(Outcome.bPresented);
+			EXPECT_TRUE(Outcome.bQueueOperationsEnqueued);
+		}
+		for (auto Result : {vk::Result::eErrorOutOfDateKHR, vk::Result::eErrorSurfaceLostKHR})
+		{
+			const auto Outcome = FVulkanPresentOutcome::FromResult(Result);
+			EXPECT_FALSE(Outcome.bPresented);
+			EXPECT_TRUE(Outcome.bQueueOperationsEnqueued);
+		}
+		const auto Failure = FVulkanPresentOutcome::FromResult(vk::Result::eErrorOutOfHostMemory);
+		EXPECT_FALSE(Failure.bPresented);
+		EXPECT_FALSE(Failure.bQueueOperationsEnqueued);
+	}
+
 	TEST(FVulkanSwapchainSelectionTests, SelectsCompleteSupportedConfiguration)
 	{
 		auto Input = MakeInput();

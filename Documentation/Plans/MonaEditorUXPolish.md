@@ -11,6 +11,16 @@ Completed:
 
 Stage 0 closed at `9375dc91c` (editor code `17f6bffe4`). Stages 1–5 are implemented. I1 passed replay. Primary exit with independent asset windows passed automation and awaits desktop replay. Keep R1 independent and leave M4 adoption open.
 
+### Stage 4 renderer contract follow-up
+
+Based on `e8c827484`. Compared UE 5.8.2 `FSlateRenderer`, `FSlateNullRenderer`, `FSlateRHIRenderer` and `FSlateApplication::InitializeRenderer`. The [native surface contract](../Runtime/Application/MonaWidgets.md#native-surfaces) covers renderer selection and lifetime.
+
+- [x] Require a renderer for retained mounts. Remove per-window callback submission and the static RHI retirement entry point.
+- [x] Send retained host and popup packets through `DrawWindows`. Move shared resources and viewport buffers into the RHI renderer.
+- [x] Use a null renderer for layout and a test renderer for packet inspection. Exercise shutdown with queued work.
+
+Win64 Debug validation of the changes over `e8c827484` passed `build all` and all 12 ordinary targets selected in `Build/MonaEditorUXPolish/renderer-unified-final.log` with process-local MSVC `/bigobj`. The build receipt is `Build/MonaEditorUXPolish/renderer-unified-build.log`. Coverage includes missing renderer rejection, foreign handle rejection, ordered multi-window drawing, viewport rollback, queued shutdown, Sandbox and Vulkan integration. Desktop replay remains pending.
+
 ### Stage 4 viewport synchronization follow-up
 
 Based on `130c8e4f4`. Compared UE 5.8.2 `FSlateApplication::PrivateDestroyWindow`, `FSlateRHIRenderer::OnWindowDestroyed`, `FSlateViewportInfo::ReleaseRHI` and Vulkan viewport construction and teardown. Keep synchronous creation and the existing Vulkan presentation waits. The [popup lifecycle](../Runtime/Application/MonaWidgets.md#popup-windows) defines the batch boundary.
@@ -18,9 +28,17 @@ Based on `130c8e4f4`. Compared UE 5.8.2 `FSlateApplication::PrivateDestroyWindow
 - [x] Stage 0. Separate native setup, viewport dispatch, Vulkan initialization, idle waits and resource release in Trace.
 - [x] Stage 1. Let the renderer complete queued releases once per window batch. Keep logical removal nonblocking for outstanding scene receipts.
 - [x] Stage 2. Retire child branches before allocating replacement popups and finish remaining dismissals before scene submission.
+- [x] Stage 3. Register `FMonaViewportInfo` as a private `FRenderResource` and use ordered RenderCore release and cleanup for window closure and renderer destruction.
+- [x] Stage 4. Detach native presentation targets before handle reuse even if viewport and back buffer references survive the release batch.
 - [ ] Repeat the desktop menu, submenu and tooltip replay with the new timing fields. Check whether earlier retirement changes first submission latency.
 
-Win64 Debug validation on the changes over `130c8e4f4` passed `Launch` and `DurinEditor.exe` plus the ten menu targets and `VulkanRHIIntegrationTests` listed in `Build/MonaEditorUXPolish/viewport-sync-final.log`. The shutdown regression case also passed alone. External surface submissions drain even without a renderer instance. The nested window test checks child release before parent release. Vulkan integration emitted queue, surface, swapchain, idle and teardown timings. Desktop replay remains open.
+Win64 Debug validation on the changes over `130c8e4f4` passed `Launch` and `DurinEditor.exe` plus the ten menu targets and `VulkanRHIIntegrationTests` listed in `Build/MonaEditorUXPolish/viewport-sync-final.log`. The shutdown regression case also passed alone. That revision drained submissions from external callbacks. The renderer follow-up above supersedes that path. The nested window test checks child release before parent release. Vulkan integration emitted queue, surface, swapchain, idle and teardown timings. Desktop replay remains open.
+
+Stage 3 compared UE 5.8.2 `FSlateViewportInfo`, `FSlateRHIRenderer::OnWindowDestroyed` and RenderCore resource registration and release. The changes over `06759650f` passed Win64 Debug `build all` and all 13 ordinary targets selected in `Build/MonaEditorUXPolish/viewport-resource-final.log` with process-local MSVC `/bigobj`. The build receipt is `Build/MonaEditorUXPolish/viewport-resource-build.log`. Tests check failed creation, duplicate registration, retirement before queued initialization executes, window replacement and renderer teardown. The [renderer contract](../Runtime/Application/MonaWidgets.md#native-surfaces) keeps RenderCore private. No desktop timing was collected.
+
+Stage 4 compared UE 5.8.2 SlateRHIRenderer window destruction, D3D12 handle reuse and Vulkan back buffer detachment. Durin keeps one flush per native window batch and [retires presentation targets](../Runtime/Rendering/RHI/RHICommandExecution.md) independently of final reference deletion. Tests retain old references across reuse of the same native target, retire an unpresented acquisition and distinguish rejected presents from unqueued operations.
+
+Changes over `2e7e090e3` passed Win64 Debug `build all` and 16 ordinary targets with process-local MSVC `/bigobj`. See `Build/MonaEditorUXPolish/viewport-retire-final.log` and `Build/MonaEditorUXPolish/viewport-retire-tests.log`. All 179 Vulkan tests passed on a maintenance1 device. Nine unrelated cases skipped for symlink permissions or opt-in diagnostics. Metal and the queue-idle fallback received source review only. Desktop replay remains open.
 
 ### Stage 4 popup and swapchain lifecycle follow-up
 

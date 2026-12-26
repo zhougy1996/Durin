@@ -174,7 +174,43 @@ A published draw element can reference one viewport, text layout or static image
 
 ## Native surfaces
 
-[FMonaApplication](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) creates dedicated retained windows with `AddNativeWindow`. An external host can use `AddSurfaceWindow` with its own submission consumer. The application owns the surface and its root mounts the window. An existing immediate or direct scene target cannot be adopted. Registration precedes swapchain creation. Close cancels input and drops unsubmitted data before viewport retirement.
+[FMonaApplication](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp)
+can register a platform window before rendering starts. Install one
+[FMonaRenderer](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaRenderer.h)
+with `InitializeRenderer` before mounting retained content. The application owns
+the renderer through the final window retirement batch. `AddNativeWindow`
+registers a new window and mounts its root. Synthetic windows can supply
+geometry without an OS handle. Existing OS handles, registrations, retired
+windows, immediate callbacks and direct scene targets cannot be adopted.
+Registration precedes viewport creation. Close cancels input and drops
+unsubmitted data before viewport retirement.
+
+The application collects the host and visible popup packets in drawing order
+and passes one batch to `DrawWindows`. The RHI renderer submits each target
+separately to preserve its resize and presentation order. Only the application thread accesses
+the windows. The renderer consumes packets during this call and owns the
+completion of queued work in `FinishWindowDestruction`. The
+[RHI renderer](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaRHIRenderer.cpp)
+shares shader resources across surfaces and keeps buffers per viewport.
+Direct scene targets use `CreateViewport` without surface resources.
+
+A successful synchronous RHI creation publishes one private `FMonaViewportInfo`
+per window. The renderer queues `BeginInit_GameThread` and keeps resize requests
+on the application thread. Closing a window erases its lookup immediately.
+[RenderCore](../Rendering/Pipeline/RenderResourceLifecycle.md#source-owned-draw-resources)
+orders release after initialization and prior draws, including when a window
+closes before initialization executes. `ReleaseRHI` drops the surface buffers
+and transfers the viewport to the [RHI submission queue](../Rendering/RHI/RHICommandExecution.md).
+Deferred cleanup owns the record until destruction. The application keeps
+native handles alive through batch completion, even when a scene or immediate
+renderer retains a viewport reference. Failed surface setup completes the
+same release before the host can retry on that window.
+
+[FMonaNullRenderer](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaNullRenderer.h)
+supports layout, inline menus and paint without creating swapchains or
+reporting presentation. It declines direct scene viewports. Tests can
+specialize `DrawWindows` to inspect the same packets and must drain any
+commands they enqueue before native teardown.
 
 `AttachNativeSurface` mounts an already registered hidden top-level window before
 its first viewport. The application rejects a visible, retiring, foreign,

@@ -8,6 +8,7 @@
 #include "Docking/MTabButton.h"
 #include "Application/GenericApplication.h"
 #include "Application/MonaApplication.h"
+#include "MonaTestRenderer.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
 #include "Rendering/MonaSurfaceSubmission.h"
@@ -221,7 +222,8 @@ namespace Durin
 		Box->AddChild(Menu);
 		ASSERT_TRUE(Window->SetContent(Box));
 		Mona::FMonaSurfaceSubmission Last{};
-		ASSERT_TRUE(App.AddSurfaceWindow(Window, [&](Mona::FMonaSurfaceSubmission Packet) { Last = std::move(Packet); }));
+		App.InitializeRenderer(std::make_unique<Durin::Tests::FMonaTestRenderer>([&](Mona::FMonaSurfaceSubmission Packet) { Last = std::move(Packet); }));
+		ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
 		FEditorStyle Theme;
 		ASSERT_TRUE(Theme.Publish({}));
 		ASSERT_TRUE(App.SetSurfaceStyleSource(Window, Theme.GetSource()));
@@ -291,7 +293,8 @@ namespace Durin
 		Window->ReshapeWindow({100, 100}, {320, 160});
 		ASSERT_TRUE(Window->SetContent(Content));
 		Mona::FMonaSurfaceSubmission Last{};
-		ASSERT_TRUE(App.AddSurfaceWindow(Window, [&](Mona::FMonaSurfaceSubmission Packet) { Last = std::move(Packet); }));
+		App.InitializeRenderer(std::make_unique<Durin::Tests::FMonaTestRenderer>([&](Mona::FMonaSurfaceSubmission Packet) { Last = std::move(Packet); }));
+		ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
 		FEditorStyle Theme;
 		ASSERT_TRUE(Theme.Publish({}));
 		ASSERT_TRUE(App.SetSurfaceStyleSource(Window, Theme.GetSource()));

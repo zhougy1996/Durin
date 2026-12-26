@@ -6,15 +6,12 @@
 
 namespace Durin::Mona
 {
-	struct FSurfaceBuffers;
-
 	// A popup borrows the owner's layout and input root, but never its GPU buffers.
 	struct FPopupWindow
 	{
 		std::shared_ptr<MWindow> Window;
 		uint64 MenuId = 0;
 		FMonaElementBatcher Batcher;
-		std::shared_ptr<FSurfaceBuffers> Buffers;
 		std::optional<FMonaSurfaceSubmission> Submission;
 
 		auto Present(const FMonaPopupLayer& Layer, FVector2f Logical, FVector2f Position, FVector2f Pixels) -> void

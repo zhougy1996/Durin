@@ -1,4 +1,5 @@
 #include "RenderTracingPrivate.h"
+#include "CoreGlobals.h"
 #include "Backend/RHIShaderBufferBinding.h"
 #include "RHITransition.h"
 #include "RHITextureReference.h"
@@ -2275,6 +2276,9 @@ namespace Durin
 				Resources.reset();
 				if (EnumHasAnyFlags(Flags, ERHISubmitFlags::DeleteResources))
 				{
+					for (const auto& Viewport : ViewportsToRelease)
+						Viewport->ReleasePresentationTarget();
+					ViewportsToRelease.clear();
 					DURIN_PROFILE_CPU_ZONE_NAMED("RHI.DeleteDeferredResources");
 					DeleteDeferredResources();
 				}
@@ -2320,6 +2324,7 @@ namespace Durin
 			Tasks::FTaskEvent Completion{"RHI.SubmissionClosed"};
 			uint32 BatchCount = 0;
 			size_t PayloadBytes = 0;
+			std::vector<FViewportRHIRef> ViewportsToRelease;
 			ERHISubmitFlags Flags = ERHISubmitFlags::None;
 			std::shared_ptr<FRHIReplayResources> Resources = std::make_shared<FRHIReplayResources>();
 
@@ -2356,6 +2361,7 @@ namespace Durin
 		}
 
 		std::vector<FBatch> PendingBatches;
+		std::vector<FViewportRHIRef> PendingViewportReleases;
 		std::shared_ptr<FSubmitState> SubmitState;
 		Tasks::FTask LastCompletion;
 		std::vector<Tasks::FTask> Outstanding;
@@ -2370,6 +2376,10 @@ namespace Durin
 			if (!SubmitState) return;
 			auto Closing = std::move(SubmitState);
 			Closing->Flags = Flags;
+			// Bind releases to this exact prefix. An older in-flight delete pass
+			// must never consume a target whose final draw is still being recorded.
+			if (EnumHasAnyFlags(Flags, ERHISubmitFlags::DeleteResources))
+				Closing->ViewportsToRelease.swap(PendingViewportReleases);
 			SubmissionGroupCount.fetch_add(1, std::memory_order_relaxed);
 			auto Completion = Closing->Completion;
 			if (RHIThread)
@@ -3660,6 +3670,12 @@ namespace Durin
 		return !ActiveRenderPass
 			&& ActiveGPUTimingQueries.empty() && !HasOpenBufferLocks()
 			&& !ActiveGPUSubmissionLease;
+	}
+
+	auto FRHICommandListImmediate::QueueViewportRelease(FViewportRHIRef Viewport) -> void
+	{
+		check(IsInRenderingThread() && Viewport);
+		Executor->State->PendingViewportReleases.push_back(std::move(Viewport));
 	}
 
 	auto FRHICommandListImmediate::ImmediateFlush(

@@ -34,21 +34,6 @@ namespace Durin::VulkanRHI
 			return Result == vk::Result::eNotReady || Result == vk::Result::eTimeout;
 		}
 
-		auto ArePresentQueueOperationsEnqueued(const vk::Result Result) -> bool
-		{
-			// Presentation-engine rejection still leaves the queue operations enqueued.
-			const bool bCommonResult = Result == vk::Result::eSuccess
-				|| Result == vk::Result::eSuboptimalKHR
-				|| Result == vk::Result::eErrorOutOfDateKHR
-				|| Result == vk::Result::eErrorSurfaceLostKHR;
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-			return bCommonResult
-				|| Result == vk::Result::eErrorFullScreenExclusiveModeLostEXT;
-#else
-			return bCommonResult;
-#endif
-		}
-
 		auto GetSystemErrorResult(const vk::SystemError& Error) -> vk::Result
 		{
 			return static_cast<vk::Result>(Error.code().value());
@@ -392,42 +377,22 @@ namespace Durin::VulkanRHI
 					vk::to_string(ErrorResult), ImageIndex, Extent.width, Extent.height, Error.what());
 				throw;
 			}
-			return {
-				.bPresented = false,
-				.bQueueOperationsEnqueued = ArePresentQueueOperationsEnqueued(ErrorResult)
-			};
-		}
-
-		if (Result != vk::Result::eSuccess && Result != vk::Result::eSuboptimalKHR)
-		{
-			if (IsRecoverableSwapchainResult(Result))
-			{
-				MarkNeedsRecreate("present", Result);
-			}
-			else
-			{
-				DURIN_ERROR("Failed to present a Vulkan swapchain image: result={}, image={}, extent={}x{}.",
-					vk::to_string(Result), ImageIndex, Extent.width, Extent.height);
-				throw vk::SystemError(
-					vk::make_error_code(Result),
-					"Vulkan swapchain presentation failed");
-			}
-			Acquisition.CurrentImageIndex = -1;
-			return {
-				.bPresented = false,
-				.bQueueOperationsEnqueued = ArePresentQueueOperationsEnqueued(Result)
-			};
-		}
-		if (Result == vk::Result::eSuboptimalKHR)
-		{
-			MarkNeedsRecreate("present", Result);
+			return FVulkanPresentOutcome::FromResult(ErrorResult);
 		}
 
 		Acquisition.CurrentImageIndex = -1;
-		return {
-			.bPresented = true,
-			.bQueueOperationsEnqueued = true
-		};
+		const auto Outcome = FVulkanPresentOutcome::FromResult(Result);
+		if (IsRecoverableSwapchainResult(Result))
+		{
+			MarkNeedsRecreate("present", Result);
+		}
+		else if (!Outcome.bPresented)
+		{
+			DURIN_ERROR("Failed to present a Vulkan swapchain image: result={}, image={}, extent={}x{}.",
+				vk::to_string(Result), ImageIndex, Extent.width, Extent.height);
+			throw vk::SystemError(vk::make_error_code(Result), "Vulkan swapchain presentation failed");
+		}
+		return Outcome;
 	}
 
 	auto FVulkanSwapchain::MarkNeedsRecreate(const std::string_view Operation, const vk::Result Result) -> void

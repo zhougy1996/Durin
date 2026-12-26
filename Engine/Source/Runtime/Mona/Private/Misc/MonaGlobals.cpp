@@ -1,6 +1,7 @@
 #include "MonaGlobals.h"
 
 #include "Application/MonaApplication.h"
+#include "Rendering/MonaRHIRenderer.h"
 #include "MonaUIBackend.h"
 #include "MonaCoreGlobals.h"
 #include "RHI.h"
@@ -23,7 +24,7 @@ namespace Durin::Mona
 	auto InitializeRendering() -> void
 	{
 		requiref(FMonaApplication::IsInitialized() && GDynamicRHI, "Mona rendering requires the application and RHI.");
-		FMonaApplication::Get().InitializeRenderer();
+		FMonaApplication::Get().InitializeRenderer(std::make_unique<FMonaRHIRenderer>());
 		DURIN_DEBUG(STR("Rendering services initialized"));
 	}
 

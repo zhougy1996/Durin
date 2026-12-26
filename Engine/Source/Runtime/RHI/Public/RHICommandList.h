@@ -587,6 +587,9 @@ namespace Durin
 
 		RHI_API static auto Get() -> FRHICommandListImmediate&;
 		RHI_API ~FRHICommandListImmediate() override;
+		// Transfer ownership on the render thread. The next DeleteResources submission
+		// detaches native targets before draining deferred object deletion.
+		RHI_API auto QueueViewportRelease(TRefCountPtr<FRHIViewport> Viewport) -> void;
 		RHI_API auto EndDrawingViewport(FRHIViewport* Viewport, bool bPresent, bool bLockToVsync) -> void;
 		RHI_API auto QueueCommandList(FRHICommandList&& CommandList) -> void;
 		// Reserve the ordered position of a CreateRecording owner, even before finish.

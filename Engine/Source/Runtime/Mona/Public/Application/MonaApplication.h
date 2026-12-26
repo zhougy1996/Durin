@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "MonaAPI.h"
+#include "MonaFwd.h"
 #include "Application/GenericApplication.h"
 #include "Application/GenericApplicationMessageHandler.h"
 #include "Application/MonaEventHandler.h"
@@ -11,22 +12,15 @@
 
 namespace Durin
 {
-	class FShaderMapBase;
 	class FMonaStyleSet;
-	class FShaderType;
 	class FMonaUICommandList;
 	class MWidget;
-	class MWindow;
 }
 
 namespace Durin::Mona
 {
 	struct FNativeSurface;
 	struct FPopupWindow;
-	struct FMonaSurfaceSubmission;
-	class FSurfaceResources;
-	using FPrepareSurfaceShaders = bool (*)(FShaderMapBase&, std::span<const FShaderType* const>);
-	class FMonaRenderer;
 	class FMonaEventHandler;
 
 	// An immediate or game window can occlude a retained surface without providing a widget path.
@@ -66,9 +60,6 @@ namespace Durin::Mona
 		// Mount an already registered hidden window before it acquires a presentation target.
 		// The caller owns showing the window and retains its registration on failure.
 		MONA_API auto AttachNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool;
-		// A host can consume surface submissions directly without a Mona-managed swapchain.
-		MONA_API auto AddSurfaceWindow(const std::shared_ptr<MWindow>& Window,
-			std::function<void(FMonaSurfaceSubmission)> Submit) -> bool;
 		// Restore this widget on activation when no control owns keyboard focus.
 		MONA_API auto SetSurfaceDefaultFocus(const std::shared_ptr<MWindow>& Window, const std::shared_ptr<MWidget>& Target) -> bool;
 		// Isolate a native game viewport from the immediate UI. Only the supplied host actions precede gameplay.
@@ -83,8 +74,7 @@ namespace Durin::Mona
 		MONA_API auto SetSurfaceStyleSet(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSet> Style) -> bool;
 		MONA_API auto SetSurfaceStyleSource(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSource> Source) -> bool;
 		MONA_API auto SubmitSurfaces() -> void;
-		MONA_API auto InitializeRenderer() -> void;
-		MONA_API auto ShutdownRenderer() -> void;
+		MONA_API auto InitializeRenderer(std::unique_ptr<FMonaRenderer> InRenderer) -> void;
 
 		MONA_API auto RequestDestroyWindow(std::shared_ptr<MWindow> InWindow) -> void;
 
@@ -202,13 +192,12 @@ namespace Durin::Mona
 		// Destruction is deferred until event dispatch and drawing are complete.
 		std::vector<std::shared_ptr<MWindow>> WindowDestroyQueue;
 
-		std::shared_ptr<FMonaRenderer> Renderer{};
+		std::unique_ptr<FMonaRenderer> Renderer;
 		std::unordered_map<MWindow*, std::shared_ptr<FNativeSurface>> Surfaces;
-		std::shared_ptr<FSurfaceResources> SurfaceResources;
 		auto FindSurface(const std::shared_ptr<FGenericWindow>& Platform) const -> std::shared_ptr<FNativeSurface>;
 		auto PresentPopup(const std::shared_ptr<MWindow>& Owner, FNativeSurface& Surface,
 			const FMonaPopupLayer& Layer, size_t Depth = 0) -> bool;
-		auto MountNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool;
+		auto MountNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare, bool bRegister) -> bool;
 
 		struct FGameWindowInput
 		{

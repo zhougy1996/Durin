@@ -3,11 +3,11 @@
 #include "CoreMinimal.h"
 
 #include "MonaAPI.h"
+#include "MonaFwd.h"
 #include "RHIResources.h"
 
 namespace Durin
 {
-	class MWindow;
 	class FViewportOutputReceipt;
 }
 
@@ -19,6 +19,11 @@ namespace Durin::Mona
 	public:
 		virtual ~FMonaRenderer() = default;
 
+		// Retained windows consume batches. Direct scene targets only need a viewport.
+		virtual auto CreateSurfaceViewport(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool = 0;
+		virtual auto SupportsNativePopups() const -> bool = 0;
+		virtual auto DrawWindows(std::span<FMonaWindowDraw> Draws) -> void = 0;
+
 		MONA_API virtual auto CreateViewport(const std::shared_ptr<MWindow>& Window) -> bool = 0;
 		virtual auto HasViewport(const MWindow& Window) const -> bool = 0;
 
@@ -26,6 +31,9 @@ namespace Durin::Mona
 
 		// Revoke access immediately. Queued draws can still reference the retired viewport.
 		MONA_API virtual auto OnWindowDestroyed(const std::shared_ptr<MWindow>& Window) -> void = 0;
+
+		// Complete previously submitted work before the application releases native handles.
+		virtual auto FinishWindowDestruction(size_t WindowCount) -> void = 0;
 
 		// Read-only application-thread receipt check against the window's current viewport.
 		// Never creates, resizes or changes presentation policy.

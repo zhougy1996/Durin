@@ -1,6 +1,8 @@
 #include "gtest/gtest.h"
 
 #include "Application/MonaApplication.h"
+#include "Rendering/MonaNullRenderer.h"
+#include "MonaTestRenderer.h"
 #include "Application/MonaPopupWindows.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
@@ -12,6 +14,7 @@
 #include "MonaTestFixtures.h"
 #include "MonaSettings.h"
 #include "Rendering/MonaRHIRenderer.h"
+#include "MonaViewportTestAccess.h"
 #include "Rendering/MonaElementBatcher.h"
 #include "Rendering/MonaResourceBindings.h"
 #include "Rendering/MonaArtworkAtlas.h"
@@ -4118,6 +4121,61 @@ TEST(FMonaApplicationLifetimeTests, ClosesStartupWindowsWithoutRHIOrRenderAdmiss
 	Mona::FMonaApplication::Shutdown();
 }
 
+TEST(FMonaApplicationLifetimeTests, RendererReceivesOneOrderedBatchWithoutAdoptingForeignHandles)
+{
+	using namespace Durin;
+	if (!GIsGameThreadIdInitialized)
+	{
+		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+		GIsGameThreadIdInitialized = true;
+	}
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	struct FRestore
+	{
+		bool PreviousExit = GIsRequestingExit;
+		~FRestore() { Mona::FMonaApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
+	} Restore;
+	struct FRenderer final : Mona::FMonaNullRenderer
+	{
+		std::vector<MWindow*> Order;
+		int Batches = 0;
+		auto DrawWindows(std::span<Mona::FMonaWindowDraw> Draws) -> void override
+		{
+			++Batches;
+			for (const auto& Draw : Draws) Order.push_back(Draw.Window.get());
+		}
+	};
+	struct FForeignWindow final : FTestClientAreaWindow
+	{
+		FForeignWindow() { OSNativeWindowHandle = this; }
+	};
+	Mona::FMonaApplication::Create();
+	auto& App = Mona::FMonaApplication::Get();
+	auto Renderer = std::make_unique<FRenderer>();
+	auto& Capture = *Renderer;
+	App.InitializeRenderer(std::move(Renderer));
+	auto Foreign = std::make_shared<MWindow>();
+	Foreign->SetNativeWindow(std::make_shared<FForeignWindow>());
+	EXPECT_FALSE(App.AddNativeWindow(Foreign, nullptr, false));
+	EXPECT_TRUE(App.GetWindows().empty());
+	for (int Index = 0; Index < 2; ++Index)
+	{
+		auto Window = std::make_shared<MWindow>();
+		Window->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
+		ASSERT_TRUE(Window->SetContent(std::make_shared<MBox>(FVector2f{20, 20}, 1)));
+		ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
+		EXPECT_FALSE(Capture.HasViewport(*Window));
+		EXPECT_FALSE(Capture.IsWindowPresented(*Window));
+	}
+	App.PrepareSurfaces();
+	App.SubmitSurfaces();
+	App.SubmitSurfaces();
+	EXPECT_EQ(Capture.Batches, 1);
+	ASSERT_EQ(Capture.Order.size(), 2u);
+	EXPECT_EQ(Capture.Order[0], App.GetWindows()[0].get());
+	EXPECT_EQ(Capture.Order[1], App.GetWindows()[1].get());
+}
+
 TEST(FMonaApplicationLifetimeTests, OwnedSurfaceFollowsApprovedHostDestruction)
 {
 	using namespace Durin;
@@ -4135,6 +4193,7 @@ TEST(FMonaApplicationLifetimeTests, OwnedSurfaceFollowsApprovedHostDestruction)
 	GIsRequestingExit = false;
 	Mona::FMonaApplication::Create();
 	auto& App = Mona::FMonaApplication::Get();
+	App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 	struct FNativeWindow final : FTestClientAreaWindow
 	{
 		int FocusRequests = 0;
@@ -4149,7 +4208,7 @@ TEST(FMonaApplicationLifetimeTests, OwnedSurfaceFollowsApprovedHostDestruction)
 	auto OpenCompanion = [&] {
 		auto Window = std::make_shared<MWindow>();
 		Window->SetNativeWindow(std::make_shared<FNativeWindow>());
-		EXPECT_TRUE(App.AddSurfaceWindow(Window, [](Mona::FMonaSurfaceSubmission) {}));
+		EXPECT_TRUE(App.AddNativeWindow(Window, nullptr, false));
 		Host->AddChildWindow(Window);
 		return Window;
 	};
@@ -4260,40 +4319,37 @@ TEST(FViewportPresentationTests, MissingNativeTargetDoesNotRegisterAViewport)
 	EXPECT_FALSE(Renderer.CreateViewport(Window));
 	Window->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
 	EXPECT_FALSE(Renderer.CreateViewport(Window));
-	EXPECT_TRUE(Renderer.WindowToViewportInfoMap.empty());
+	EXPECT_FALSE(Renderer.HasViewport(*Window));
 }
 
 TEST(FViewportPresentationTests, WindowPresentationQueryUsesOnlyTheCurrentWindowViewport)
 {
 	using namespace Durin;
-	MWindow Window;
+	auto Window = std::make_shared<MWindow>();
 	MWindow OtherWindow;
 	Mona::FMonaRHIRenderer Renderer;
 	const Mona::FMonaRenderer& Query = Renderer;
-	EXPECT_FALSE(Query.IsWindowPresented(Window));
+	EXPECT_FALSE(Query.IsWindowPresented(*Window));
 	auto Primary = MakeRefCount<FTestPresentationViewport>();
 	auto Auxiliary = MakeRefCount<FTestPresentationViewport>();
 	auto Replacement = MakeRefCount<FTestPresentationViewport>();
-	auto* Info = new Mona::FMonaViewportInfo();
-	Info->ViewportRHI = Primary;
-	Info->SubmittedExtent = {640, 480};
-	Info->QueueResize({1280, 720});
-	Renderer.WindowToViewportInfoMap.emplace(&Window, Info);
+	auto& Resize = Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Primary);
+	Renderer.RequestResize(Window, 1280, 720);
 	Auxiliary->RecordSuccessfulPresentation();
-	EXPECT_FALSE(Query.IsWindowPresented(Window));
+	EXPECT_FALSE(Query.IsWindowPresented(*Window));
 	Primary->RecordSuccessfulPresentation();
-	EXPECT_TRUE(Query.IsWindowPresented(Window));
+	EXPECT_TRUE(Query.IsWindowPresented(*Window));
 	EXPECT_FALSE(Query.IsWindowPresented(OtherWindow));
 	EXPECT_EQ(Primary->RequestCount, 0u);
-	EXPECT_TRUE(Info->PendingExtent.has_value());
-	EXPECT_EQ(Info->SubmittedExtent, FIntPoint(640, 480));
-	Info->ViewportRHI = Replacement;
-	EXPECT_FALSE(Query.IsWindowPresented(Window));
+	EXPECT_TRUE(Resize.PendingExtent.has_value());
+	EXPECT_EQ(Resize.SubmittedExtent, FIntPoint(640, 480));
+	Renderer.OnWindowDestroyed(Window);
+	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Replacement);
+	EXPECT_FALSE(Query.IsWindowPresented(*Window));
 	Replacement->RecordSuccessfulPresentation();
-	EXPECT_TRUE(Query.IsWindowPresented(Window));
-	Renderer.WindowToViewportInfoMap.erase(&Window);
-	delete Info;
-	EXPECT_FALSE(Query.IsWindowPresented(Window));
+	EXPECT_TRUE(Query.IsWindowPresented(*Window));
+	Renderer.OnWindowDestroyed(Window);
+	EXPECT_FALSE(Query.IsWindowPresented(*Window));
 }
 
 TEST(FViewportPresentationTests, ReceiptsBelongToOneViewportGeneration)
@@ -4358,10 +4414,8 @@ TEST(FViewportDisplaySourceTests, AppliesGlobalPresentationOverrideWithoutReport
 	Window.SetViewportPresentationPolicy(Durin::EViewportPresentationPolicy::BestEffort);
 	Durin::Mona::FMonaRHIRenderer Renderer;
 	auto Viewport = Durin::MakeRefCount<FTestPresentationViewport>();
-	auto* Info = new Durin::Mona::FMonaViewportInfo();
-	Info->ViewportRHI = Viewport;
-	Info->PresentationPolicy = Durin::EViewportPresentationPolicy::BestEffort;
-	Renderer.WindowToViewportInfoMap.emplace(&Window, Info);
+	Durin::Mona::FMonaViewportTestAccess::Register(Renderer, Window, Viewport, {640, 480},
+		Durin::EViewportPresentationPolicy::BestEffort);
 	EXPECT_FALSE(Renderer.GetPresentationPolicyOverride());
 	Renderer.SetPresentationPolicyOverride(Durin::EViewportPresentationPolicy::Unsynchronized);
 	EXPECT_EQ(Renderer.PrepareViewportForDraw(Window).GetReference(), Viewport.GetReference());
@@ -4490,22 +4544,19 @@ TEST(FViewportDisplaySourceTests, RetainedDrawReconcilesCachedFramebufferBeforeR
 	ASSERT_TRUE(Root.SetContent(Window));
 	Mona::FMonaRHIRenderer Renderer;
 	auto Viewport = MakeRefCount<FTestPresentationViewport>();
-	auto* Info = new Mona::FMonaViewportInfo();
-	Info->ViewportRHI = Viewport;
-	Info->SubmittedExtent = {640, 480};
-	Renderer.WindowToViewportInfoMap.emplace(Window.get(), Info);
+	auto& Resize = Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Viewport);
 	Renderer.RequestResize(Window, 800, 600);
-	ASSERT_TRUE(Info->PendingExtent);
+	ASSERT_TRUE(Resize.PendingExtent);
 	Window->SetCachedViewportSize({0, 0});
 	EXPECT_FALSE(Renderer.PrepareViewportForDraw(*Window));
 	Window->SetCachedViewportSize({640, 480});
 	EXPECT_EQ(Renderer.PrepareViewportForDraw(*Window).GetReference(), Viewport.GetReference());
-	EXPECT_FALSE(Info->PendingExtent);
+	EXPECT_FALSE(Resize.PendingExtent);
 }
 
 TEST(FViewportDisplaySourceTests, CoalescesWindowResizeRequestsUntilPrepared)
 {
-	Durin::Mona::FMonaViewportInfo ViewportInfo;
+	Durin::Mona::FMonaViewportResizeState ViewportInfo;
 	ViewportInfo.SubmittedExtent = {640, 480};
 
 	ViewportInfo.QueueResize({640, 480});
@@ -4566,10 +4617,11 @@ TEST(FMonaSurfaceTests, NativeDpiUnifiesLayoutTextClippingAndInput)
 	Window->SetContent(Form);
 	Mona::FMonaSurfaceSubmission Last;
 	int Count = 0;
-	ASSERT_TRUE(App.AddSurfaceWindow(Window, [&](Mona::FMonaSurfaceSubmission Packet) {
+	App.InitializeRenderer(std::make_unique<Durin::Tests::FMonaTestRenderer>([&](Mona::FMonaSurfaceSubmission Packet) {
 		Last = std::move(Packet);
 		++Count;
 	}));
+	ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
 	auto Frame = [&] { App.PrepareSurfaces(); App.SubmitSurfaces(); };
 	Frame();
 	const auto Desired = Drag->GetCachedDesiredSize();
@@ -4651,6 +4703,7 @@ TEST(FMonaSurfaceTests, MenuEntryWithoutMotionAndArrowKeysUseTheFocusedOwner)
 	}
 	Mona::FMonaApplication::Create();
 	auto& App = Mona::FMonaApplication::Get();
+	App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 	auto* Input = App.GetMessageHandler();
 	auto Native = std::make_shared<FWindow>();
 	auto Window = std::make_shared<MWindow>();
@@ -4666,7 +4719,7 @@ TEST(FMonaSurfaceTests, MenuEntryWithoutMotionAndArrowKeysUseTheFocusedOwner)
 	ASSERT_TRUE(Bar->AddMenu(File) && Bar->AddMenu(More));
 	Stack->AddChild(Bar);
 	ASSERT_TRUE(Window->SetContent(Stack));
-	ASSERT_TRUE(App.AddSurfaceWindow(Window, [](Mona::FMonaSurfaceSubmission) {}));
+	ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
 	Input->OnWindowFocus(Native, true);
 	App.PrepareSurfaces();
 	auto Key = [&](EKey Code) {
@@ -4740,6 +4793,7 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 	}
 	Mona::FMonaApplication::Create();
 	auto& App = Mona::FMonaApplication::Get();
+	App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 	auto* Input = App.GetMessageHandler();
 	auto A = std::make_shared<FWindow>();
 	auto B = std::make_shared<FWindow>();
@@ -4753,8 +4807,8 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 	Child->SetNativeWindow(B);
 	ASSERT_TRUE(Parent->SetContent(Left));
 	ASSERT_TRUE(Child->SetContent(Right));
-	ASSERT_TRUE(App.AddSurfaceWindow(Parent, [](Mona::FMonaSurfaceSubmission) {}));
-	ASSERT_TRUE(App.AddSurfaceWindow(Child, [](Mona::FMonaSurfaceSubmission) {}));
+	ASSERT_TRUE(App.AddNativeWindow(Parent, nullptr, false));
+	ASSERT_TRUE(App.AddNativeWindow(Child, nullptr, false));
 	Parent->AddChildWindow(Child);
 	const FVector2d Overlap{-40, 60};
 	auto Hit = App.LocateWindowUnderMouse(Overlap);
@@ -4884,6 +4938,7 @@ TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)
 	}
 	Mona::FMonaApplication::Create();
 	auto& App = Mona::FMonaApplication::Get();
+	App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 	auto* Input = App.GetMessageHandler();
 	auto A = std::make_shared<FWindow>();
 	auto B = std::make_shared<FWindow>();
@@ -4896,8 +4951,8 @@ TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)
 	Destination->SetNativeWindow(B);
 	ASSERT_TRUE(Source->SetContent(Left));
 	ASSERT_TRUE(Destination->SetContent(Right));
-	ASSERT_TRUE(App.AddSurfaceWindow(Source, [](Mona::FMonaSurfaceSubmission) {}));
-	ASSERT_TRUE(App.AddSurfaceWindow(Destination, [](Mona::FMonaSurfaceSubmission) {}));
+	ASSERT_TRUE(App.AddNativeWindow(Source, nullptr, false));
+	ASSERT_TRUE(App.AddNativeWindow(Destination, nullptr, false));
 	Input->OnWindowFocus(A, true);
 	auto Begin = [&] {
 		Input->OnMouseDown(A, EMouseButton::Left, {10, 10});
@@ -5011,7 +5066,7 @@ TEST(FMonaSurfaceTests, HiddenStartupAttachmentRejectsOwnedTargetsAndRollsBackVi
 	} Restore;
 	Mona::FMonaApplication::Create();
 	auto& App = Mona::FMonaApplication::Get();
-	App.InitializeRenderer();
+	App.InitializeRenderer(std::make_unique<Mona::FMonaRHIRenderer>());
 	auto& Renderer = static_cast<Mona::FMonaRHIRenderer&>(*App.GetRenderer());
 	struct FStartupWindow final : FTestClientAreaWindow
 	{
@@ -5035,7 +5090,7 @@ TEST(FMonaSurfaceTests, HiddenStartupAttachmentRejectsOwnedTargetsAndRollsBackVi
 	ASSERT_TRUE(Window->SetImmediateDrawCallback([] {}));
 	EXPECT_FALSE(App.AttachNativeSurface(Window, nullptr));
 	ASSERT_TRUE(Window->SetImmediateDrawCallback({}));
-	Renderer.WindowToViewportInfoMap.emplace(Window.get(), new Mona::FMonaViewportInfo());
+	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, MakeRefCount<FTestPresentationViewport>());
 	EXPECT_FALSE(App.AttachNativeSurface(Window, nullptr));
 	Renderer.OnWindowDestroyed(Window);
 	EXPECT_EQ(Native->TargetRequests, 0);
@@ -5145,16 +5200,20 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	Window->SetNativeWindow(Native);
 	auto Probe = std::make_shared<FProbe>();
 	ASSERT_TRUE(Window->SetContent(Probe));
+	EXPECT_FALSE(App.AddNativeWindow(Window, nullptr, false));
+	EXPECT_TRUE(App.GetWindows().empty());
+	EXPECT_FALSE(Window->IsRetainedSurface());
 	int Submits = 0;
 	FVector2f LastExtent{};
-	ASSERT_TRUE(App.AddSurfaceWindow(Window, [&](Mona::FMonaSurfaceSubmission Packet) {
+	App.InitializeRenderer(std::make_unique<Durin::Tests::FMonaTestRenderer>([&](Mona::FMonaSurfaceSubmission Packet) {
 		ASSERT_EQ(Packet.BatchData.Batches.size(), 1u);
 		ASSERT_FALSE(Packet.BatchData.GetQuads().empty());
 		EXPECT_EQ(Packet.BatchData.GetQuads().front().Color, 0xff020304u);
 		LastExtent = Packet.Pixels;
 		++Submits;
 	}));
-	EXPECT_FALSE(App.AddSurfaceWindow(Window, [](Mona::FMonaSurfaceSubmission) {}));
+	ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
+	EXPECT_FALSE(App.AddNativeWindow(Window, nullptr, false));
 	FMonaStyles Palette;
 	Palette.Label.Text.Foreground = 0xff020304;
 	ASSERT_TRUE(App.SetSurfaceStyleSet(Window, FMonaStyleSet::Create(Palette)));
@@ -5168,7 +5227,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	auto Direct = std::make_shared<MWindow>();
 	Direct->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
 	App.AddWindow(Direct, false);
-	EXPECT_FALSE(App.AddSurfaceWindow(Direct, [](Mona::FMonaSurfaceSubmission) {}));
+	EXPECT_FALSE(App.AddNativeWindow(Direct, nullptr, false));
 	App.PrepareSurfaces();
 	App.DrawWindows();
 	EXPECT_EQ(Draws, 1);
@@ -6939,11 +6998,8 @@ TEST(FViewportDisplaySourceTests, WindowOutputQueryIsReadOnlyAndValidatesWindowG
 	auto Primary = MakeRefCount<FTestPresentationViewport>();
 	auto Auxiliary = MakeRefCount<FTestPresentationViewport>();
 	auto Replacement = MakeRefCount<FTestPresentationViewport>();
-	auto* Info = new Mona::FMonaViewportInfo();
-	Info->ViewportRHI = Primary;
-	Info->SubmittedExtent = {640, 480};
-	Info->QueueResize({1280, 720});
-	Renderer.WindowToViewportInfoMap.emplace(Window.get(), Info);
+	auto& Resize = Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Primary);
+	Renderer.RequestResize(Window, 1280, 720);
 	Renderer.SetPresentationPolicyOverride(EViewportPresentationPolicy::Unsynchronized);
 	EXPECT_FALSE(Query.IsOutputPresented(*Window, Receipt, 17));
 	Receipt.RecordPresented(17, Auxiliary);
@@ -6953,14 +7009,15 @@ TEST(FViewportDisplaySourceTests, WindowOutputQueryIsReadOnlyAndValidatesWindowG
 	Receipt.RecordPresented(17, Primary);
 	for (int Poll = 0; Poll < 3; ++Poll)
 		EXPECT_TRUE(Query.IsOutputPresented(*Window, Receipt, 17));
-	EXPECT_TRUE(Info->PendingExtent.has_value());
-	EXPECT_EQ(Info->SubmittedExtent, FIntPoint(640, 480));
+	EXPECT_TRUE(Resize.PendingExtent.has_value());
+	EXPECT_EQ(Resize.SubmittedExtent, FIntPoint(640, 480));
 	EXPECT_EQ(Primary->RequestCount, 0u);
 	EXPECT_EQ(Primary->GetPresentationSerial(), 0u);
 	EXPECT_FALSE(Query.IsOutputPresented(OtherWindow, Receipt, 17));
 	EXPECT_FALSE(Query.IsOutputPresented(*Window, Receipt, 0));
 	EXPECT_FALSE(Query.IsOutputPresented(*Window, Receipt, 18));
-	Info->ViewportRHI = Replacement;
+	Renderer.OnWindowDestroyed(Window);
+	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Replacement);
 	EXPECT_FALSE(Query.IsOutputPresented(*Window, Receipt, 17));
 	Receipt.RecordPresented(17, Replacement);
 	EXPECT_TRUE(Query.IsOutputPresented(*Window, Receipt, 17));

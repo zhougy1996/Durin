@@ -7,6 +7,7 @@
 #include "Workspace/LevelEditorCommands.h"
 
 #include "Application/MonaApplication.h"
+#include "Rendering/MonaNullRenderer.h"
 #include "MonaImGui.h"
 #include "MonaImGuiCommands.h"
 #include "ApplicationCoreGlobals.h"
@@ -1296,6 +1297,7 @@ namespace Durin::LevelEditor
 			ASSERT_TRUE(Actor);
 			Context.GetMutableSelectionSet().SelectActor(Actor);
 			auto& App = Mona::FMonaApplication::Get();
+			App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 			auto* Input = App.GetMessageHandler();
 			auto Native = std::make_shared<FPlatformWindow>();
 			auto Other = std::make_shared<FPlatformWindow>();
@@ -1303,11 +1305,11 @@ namespace Durin::LevelEditor
 			auto Field = std::make_shared<MEditableText>("", MEditableText::FCommit{});
 			Companion->SetNativeWindow(Other);
 			ASSERT_TRUE(Companion->SetContent(Field));
-			ASSERT_TRUE(App.AddSurfaceWindow(Companion, [](Mona::FMonaSurfaceSubmission) {}));
+			ASSERT_TRUE(App.AddNativeWindow(Companion, nullptr, false));
 			ASSERT_TRUE(App.SetSurfaceDefaultFocus(Companion, Field));
 			ASSERT_TRUE(Root.SetContent(nullptr));
 			Window->SetNativeWindow(Native);
-			ASSERT_TRUE(App.AddSurfaceWindow(Window, [](Mona::FMonaSurfaceSubmission) {}));
+			ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
 			Companion->AddChildWindow(Window);
 			int Activations = 0;
 			Window->SetActivationHandler([&] { return ++Activations != 2; });

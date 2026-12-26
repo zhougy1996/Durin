@@ -2,7 +2,8 @@
 
 #include "CoreMinimal.h"
 
-#include "Application/MonaApplication.h"
+#include "MonaAPI.h"
+#include "MonaFwd.h"
 #include "Rendering/MonaResourceBindings.h"
 #include "Rendering/MonaSurfaceSubmission.h"
 #include "Rendering/ViewportPresentation.h"

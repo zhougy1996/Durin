@@ -23,6 +23,8 @@
 #include "Rendering/MonaElementBatcher.h"
 #include "Viewport/LevelEditorViewportClient.h"
 #include "Application/MonaApplication.h"
+#include "Rendering/MonaNullRenderer.h"
+#include "MonaTestRenderer.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
@@ -30,11 +32,13 @@
 #include "RHI.h"
 #include "RHIContext.h"
 #include "RHICommandList.h"
+#include "RenderResource.h"
 #include "RenderingThread.h"
 #include "IRendererModule.h"
 #include "RendererModule.h"
 #include "Rendering/SceneInterface.h"
 #include "Rendering/MonaRHIRenderer.h"
+#include "MonaViewportTestAccess.h"
 #include "Rendering/MonaSurfaceSubmission.h"
 #include "Window/GenericWindow.h"
 #include "Rendering/ViewportPresentation.h"
@@ -532,6 +536,7 @@ namespace Durin
 		};
 		Mona::FMonaApplication::Create();
 		auto& App = Mona::FMonaApplication::Get();
+		App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 		Tests::FActorEditorFixture Fixture;
 		auto* Editor = Fixture.GetEditor();
 		auto Window = std::make_shared<MWindow>();
@@ -539,7 +544,7 @@ namespace Durin
 		Window->SetNativeWindow(Native);
 		auto View = std::make_shared<LevelEditor::MLevelViewport>();
 		ASSERT_TRUE(Window->SetContent(View));
-		ASSERT_TRUE(App.AddSurfaceWindow(Window, [](Mona::FMonaSurfaceSubmission) {}));
+		ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
 		auto* Input = App.GetMessageHandler();
 		Input->OnWindowFocus(Native, true);
 		ASSERT_TRUE(Editor->StartPlaySession({.SourceLevel = Fixture.GetWorld()->GetPersistentLevel(), .GameMode = nullptr}));
@@ -684,7 +689,7 @@ namespace Durin
 		} Restore;
 		Mona::FMonaApplication::Create();
 		auto& Application = Mona::FMonaApplication::Get();
-		Application.InitializeRenderer();
+		Application.InitializeRenderer(std::make_unique<Mona::FMonaRHIRenderer>());
 		Tests::FActorEditorFixture Fixture;
 		auto* Editor = Fixture.GetEditor();
 		auto* World = Fixture.GetWorld();
@@ -798,16 +803,13 @@ namespace Durin
 			~FRestoreApplication() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); }
 		} Restore{PreviousApplication};
 		EXPECT_EQ(Direct->QueryPresentation(17), EScenePresentationState::Pending);
-		Mona::FMonaApplication::Get().InitializeRenderer();
+		Mona::FMonaApplication::Get().InitializeRenderer(std::make_unique<Mona::FMonaRHIRenderer>());
 		auto& Renderer = static_cast<Mona::FMonaRHIRenderer&>(*Mona::FMonaApplication::Get().GetRenderer());
 		const auto Primary = MakeRefCount<FPresentationTestViewport>();
 		const auto Auxiliary = MakeRefCount<FPresentationTestViewport>();
 		const auto Replacement = MakeRefCount<FPresentationTestViewport>();
-		auto* Info = new Mona::FMonaViewportInfo();
-		Info->ViewportRHI = Primary;
-		Info->SubmittedExtent = {640, 480};
-		Info->QueueResize({1280, 720});
-		Renderer.WindowToViewportInfoMap.emplace(Window.get(), Info);
+		auto& Resize = Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Primary);
+		Renderer.RequestResize(Window, 1280, 720);
 		Renderer.SetPresentationPolicyOverride(EViewportPresentationPolicy::Unsynchronized);
 		const std::array Viewports{Direct, Offscreen};
 		for (const auto& Viewport : Viewports)
@@ -830,7 +832,10 @@ namespace Durin
 		EXPECT_EQ(Direct->QueryPresentation(17), EScenePresentationState::Presented);
 		EXPECT_EQ(Offscreen->QueryPresentation(17), EScenePresentationState::Pending);
 		EXPECT_EQ(Offscreen->QueryPresentation(17, &OtherWindow), EScenePresentationState::Pending);
-		Info->ViewportRHI = Replacement;
+		EXPECT_TRUE(Resize.PendingExtent.has_value());
+		EXPECT_EQ(Resize.SubmittedExtent, FIntPoint(640, 480));
+		Renderer.OnWindowDestroyed(Window);
+		Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Replacement);
 		for (const auto& Viewport : Viewports)
 		{
 			EXPECT_EQ(Viewport->QueryPresentation(17, Window.get()), EScenePresentationState::Pending);
@@ -843,8 +848,6 @@ namespace Durin
 		EXPECT_EQ(Offscreen->QueryPresentation(18, Window.get()), EScenePresentationState::Pending);
 		Offscreen->GetOutputReceipt()->RecordPresented(18, Replacement);
 		EXPECT_EQ(Offscreen->QueryPresentation(18, Window.get()), EScenePresentationState::Presented);
-		EXPECT_TRUE(Info->PendingExtent.has_value());
-		EXPECT_EQ(Info->SubmittedExtent, FIntPoint(640, 480));
 		EXPECT_EQ(Primary->PolicyRequests, 0u);
 		EXPECT_EQ(Replacement->PolicyRequests, 0u);
 		EXPECT_EQ(RHI.ResizeCount, 0u);
@@ -899,12 +902,18 @@ namespace Durin
 		std::promise<void> Release;
 		auto Ready = Release.get_future().share();
 		auto Draws = std::make_shared<std::atomic<int>>(0);
-		ASSERT_TRUE(App.AddSurfaceWindow(Window, [Ready, Draws](Mona::FMonaSurfaceSubmission Packet) {
+		struct FQueuedRenderer final : Durin::Tests::FMonaTestRenderer
+		{
+			using FMonaTestRenderer::FMonaTestRenderer;
+			auto FinishWindowDestruction(size_t) -> void override { FlushRenderingCommands(); }
+		};
+		App.InitializeRenderer(std::make_unique<FQueuedRenderer>([Ready, Draws](Mona::FMonaSurfaceSubmission Packet) {
 			ENQUEUE_RENDER_COMMAND(ConsumeClosingSurface)([Ready, Draws, Packet = std::move(Packet)](FRHICommandListImmediate&) {
 				Ready.wait();
 				*Draws += static_cast<int>(Packet.BatchData.Batches.size());
 			});
 		}));
+		ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
 		App.PrepareSurfaces();
 		App.SubmitSurfaces();
 		App.PrepareSurfaces();
@@ -922,10 +931,9 @@ namespace Durin
 		auto Window = std::make_shared<MWindow>();
 		Mona::FMonaRHIRenderer Renderer;
 		auto Register = [&] {
-			auto* Info = new Mona::FMonaViewportInfo();
-			Info->ViewportRHI = new FPresentationTestViewport();
-			Renderer.WindowToViewportInfoMap.emplace(Window.get(), Info);
-			return Info->ViewportRHI;
+			auto Target = MakeRefCount<FPresentationTestViewport>();
+			Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Target);
+			return Target;
 		};
 		const auto Original = Register();
 		auto View = FSceneViewport::CreateWindowBacked(nullptr, Window);
@@ -944,7 +952,7 @@ namespace Durin
 		Replacement->SetSceneGeneration(17);
 		const auto Current = Register();
 		Release.set_value();
-		Mona::FMonaRHIRenderer::FinishWindowDestruction(1);
+		Renderer.FinishWindowDestruction(1);
 		EXPECT_TRUE(Retired->HasFailed());
 		EXPECT_TRUE(Retired->IsPresented(17, Original.GetReference()));
 		EXPECT_FALSE(Renderer.IsOutputPresented(*Window, *Retired, 17));
@@ -955,6 +963,45 @@ namespace Durin
 		EXPECT_FALSE(Renderer.IsOutputPresented(*Window, *Replacement->GetOutputReceipt(), 17));
 	}
 
+	TEST_F(FSceneViewportResourceTests, MonaViewportRegistrationFollowsCreationRetirementAndRendererShutdown)
+	{
+		struct FWindow final : FGenericWindow
+		{
+			FWindow() { OSNativeWindowHandle = this; }
+			auto GetWindowSize() const -> FIntPoint override { return {640, 480}; }
+			auto GetViewportSize() const -> FIntPoint override { return GetWindowSize(); }
+		};
+		auto CountViewports = [] {
+			int Count = 0;
+			ENQUEUE_RENDER_COMMAND(CountMonaViewports)([&Count](FRHICommandListImmediate&) {
+				VisitInitializedRenderResources([&](FRenderResource& Resource) {
+					if (Resource.GetFriendlyName() == "FMonaViewportInfo") ++Count;
+				});
+			});
+			FlushRenderingCommands();
+			return Count;
+		};
+		auto Window = std::make_shared<MWindow>();
+		Window->SetNativeWindow(std::make_shared<FWindow>());
+		{
+			Mona::FMonaRHIRenderer Renderer;
+			EXPECT_FALSE(Renderer.CreateViewport(Window));
+			EXPECT_EQ(CountViewports(), 0);
+			RHI.bAllowWindow = true;
+			ASSERT_TRUE(Renderer.CreateViewport(Window));
+			EXPECT_TRUE(Renderer.CreateViewport(Window));
+			EXPECT_EQ(CountViewports(), 1);
+			Renderer.OnWindowDestroyed(Window);
+			Renderer.OnWindowDestroyed(Window);
+			EXPECT_FALSE(Renderer.HasViewport(*Window));
+			Renderer.FinishWindowDestruction(1);
+			EXPECT_EQ(CountViewports(), 0);
+			ASSERT_TRUE(Renderer.CreateViewport(Window));
+		}
+		EXPECT_EQ(CountViewports(), 0);
+		EXPECT_EQ(RHI.GPUIdleCount, 0u);
+	}
+
 	TEST_F(FSceneViewportResourceTests, WindowBatchReleasesQueuedViewportReferencesBeforeNativeTeardown)
 	{
 		Mona::FMonaRHIRenderer Renderer;
@@ -962,9 +1009,17 @@ namespace Durin
 		struct FTrackedViewport final : FRHIViewport
 		{
 			std::shared_ptr<int> Lifetime;
+			int ReleaseCount = 0;
+			auto ReleasePresentationTarget() -> void override { ++ReleaseCount; }
 			auto GetBackBuffer(FRHICommandListImmediate&) -> FTextureRHIRef override { return {}; }
 			auto GetFormat() const -> EPixelFormat override { return EPixelFormat::SRGBA8_UNORM; }
 		};
+		// Both initializations are still pending when their window keys disappear.
+		std::promise<void> Release;
+		ENQUEUE_RENDER_COMMAND(HoldViewportRegistration)([Ready = Release.get_future().share()](FRHICommandListImmediate&) {
+			Ready.wait();
+		});
+		TRefCountPtr<FTrackedViewport> ExternalOwner;
 		std::weak_ptr<int> Lifetime;
 		{
 			auto Token = std::make_shared<int>();
@@ -972,15 +1027,17 @@ namespace Durin
 			for (const auto& Window : Windows)
 			{
 				auto Target = MakeRefCount<FTrackedViewport>();
-				Target->Lifetime = Token;
-				auto* Info = new Mona::FMonaViewportInfo();
-				Info->ViewportRHI = Target;
-				Renderer.WindowToViewportInfoMap.emplace(Window.get(), Info);
+				if (!ExternalOwner) ExternalOwner = Target;
+				else Target->Lifetime = Token;
+				Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Target);
 				Renderer.OnWindowDestroyed(Window);
 				EXPECT_FALSE(Renderer.HasViewport(*Window));
 			}
 		}
-		Mona::FMonaRHIRenderer::FinishWindowDestruction(Windows.size());
+		EXPECT_FALSE(Lifetime.expired());
+		Release.set_value();
+		Renderer.FinishWindowDestruction(Windows.size());
+		EXPECT_EQ(ExternalOwner->ReleaseCount, 1);
 		EXPECT_TRUE(Lifetime.expired());
 		EXPECT_EQ(RHI.GPUIdleCount, 0u);
 	}
@@ -1164,11 +1221,8 @@ namespace Durin
 		};
 		MWindow Window;
 		Mona::FMonaRHIRenderer Renderer;
-		auto* Info = new Mona::FMonaViewportInfo();
-		Info->ViewportRHI = new FWindowViewport();
-		Info->SubmittedExtent = {1000, 680};
-		Info->QueueResize({900, 600});
-		Renderer.WindowToViewportInfoMap.emplace(&Window, Info);
+		auto& Resize = Mona::FMonaViewportTestAccess::Register(Renderer, Window, MakeRefCount<FWindowViewport>(), {1000, 680});
+		Resize.QueueResize({900, 600});
 		std::promise<void> Release;
 		auto Ready = Release.get_future().share();
 		std::atomic<bool> Consumed{false};
@@ -1190,7 +1244,7 @@ namespace Durin
 		EXPECT_TRUE(bResizeAfterPriorFrame);
 		EXPECT_TRUE(bResizeOnRenderingThread);
 		EXPECT_EQ(RHI.ResizeCount, 1u);
-		Info->QueueResize({900, 600});
+		Resize.QueueResize({900, 600});
 		Renderer.PrepareViewportForDraw(Window);
 		EXPECT_EQ(RHI.ResizeCount, 1u);
 		EXPECT_EQ(RHI.GPUIdleCount, 0u);

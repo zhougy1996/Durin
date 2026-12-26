@@ -650,6 +650,9 @@ namespace Durin
 		{
 		}
 		RHI_API virtual auto Tick(float DeltaTime) -> void {};
+		// RHI execution thread, after submission. Native backends must finish presentation
+		// and detach permanently, even if other owners still retain the viewport.
+		RHI_API virtual auto ReleasePresentationTarget() -> void {}
 		// Returns the logical target for recording. Native acquisition is ordered before its uses on replay.
 		RHI_API virtual auto GetBackBuffer(FRHICommandListImmediate& RHICmdList) -> TRefCountPtr<FRHITexture> = 0;
 		RHI_API virtual auto GetFormat() const -> EPixelFormat = 0;

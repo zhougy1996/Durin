@@ -136,6 +136,33 @@ namespace Durin::VulkanRHI
 		});
 	}
 
+	TEST_F(FVulkanInlineViewportTests, UnpresentedAcquireRetiresOnlyAtResourceDeletionBoundary)
+	{
+		const auto Window = FVulkanTestApplication::MakeTestWindow();
+		ASSERT_TRUE(Window);
+		Application->Register(Window);
+		const FRHIPresentationTarget Target{.PlatformTarget = Window->GetPresentationTarget()};
+		Testing::RunOnRHIRenderingThreadForTests([&] {
+			auto Viewport = GDynamicRHI->RHICreateViewport({.PresentationTarget = Target, .SizeX = 64, .SizeY = 64});
+			ASSERT_TRUE(Viewport);
+			auto& Commands = FRHICommandListImmediate::Get();
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			Commands.BeginDrawingViewport(Viewport, nullptr);
+			auto Buffer = Viewport->GetBackBuffer(Commands);
+			ASSERT_TRUE(Buffer);
+			Commands.Transition({Buffer.GetReference(), ERHIAccess::Discard, ERHIAccess::Present});
+			Commands.EndDrawingViewport(Viewport, false, false);
+			Commands.QueueViewportRelease(Viewport);
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			EXPECT_NE(Viewport->GetPresentMode(), EViewportPresentMode::Unavailable);
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
+			EXPECT_EQ(Viewport->GetPresentationSerial(), 0u);
+			EXPECT_EQ(Viewport->GetPresentMode(), EViewportPresentMode::Unavailable);
+			EXPECT_FALSE(Viewport->GetBackBuffer(Commands));
+			EXPECT_TRUE(FVulkanBackBuffer::GetBoundRenderingBackBuffer(*static_cast<FVulkanTexture*>(Buffer.GetReference())));
+		});
+	}
+
 	TEST_F(FVulkanInlineViewportTests, InlineViewportGameThreadEntryDispatchesNativeWorkToRenderingThread)
 	{
 		const auto Window = FVulkanTestApplication::MakeTestWindow();
@@ -268,6 +295,56 @@ namespace Durin::VulkanRHI
 		ASSERT_TRUE(Viewport);
 		EXPECT_NE(Viewport->GetPresentMode(), EViewportPresentMode::Unavailable);
 		EXPECT_EQ(Gate.Resumed, true);
+	}
+
+	TEST_F(FVulkanViewportSubmissionTests, RetainedViewportCannotPresentAfterNativeTargetReuse)
+	{
+		const auto Window = FVulkanTestApplication::MakeTestWindow();
+		ASSERT_TRUE(Window);
+		Application->Register(Window);
+		Testing::FScopedRenderingThread RenderingScope;
+		const FRHIViewportCreateInfo Info{
+			.PresentationTarget = {.PlatformTarget = Window->GetPresentationTarget()},
+			.SizeX = 64, .SizeY = 64};
+		auto Old = GDynamicRHI->RHICreateViewport(Info);
+		ASSERT_TRUE(Old);
+		FTextureRHIRef RetainedBuffer;
+		ENQUEUE_RENDER_COMMAND(PresentAndRetire)([Old, &RetainedBuffer](FRHICommandListImmediate& Commands) {
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			Commands.BeginDrawingViewport(Old, nullptr);
+			RetainedBuffer = Old->GetBackBuffer(Commands);
+			ASSERT_TRUE(RetainedBuffer);
+			Commands.Transition({RetainedBuffer.GetReference(), ERHIAccess::Discard, ERHIAccess::Present});
+			Commands.EndDrawingViewport(Old, true, false);
+			Commands.QueueViewportRelease(Old);
+		});
+		FlushRenderingCommands();
+		EXPECT_EQ(Old->GetPresentationSerial(), 1u);
+		EXPECT_EQ(Old->GetPresentMode(), EViewportPresentMode::Unavailable);
+		ASSERT_TRUE(RetainedBuffer);
+		EXPECT_TRUE(FVulkanBackBuffer::GetBoundRenderingBackBuffer(*static_cast<FVulkanTexture*>(RetainedBuffer.GetReference())));
+
+		// Reuse the exact native target without depending on OS handle recycling.
+		auto Replacement = GDynamicRHI->RHICreateViewport(Info);
+		ASSERT_TRUE(Replacement);
+		GDynamicRHI->RHIResizeViewport(Old, 32, 48, false);
+		ENQUEUE_RENDER_COMMAND(PresentAfterReuse)([Old, Replacement](FRHICommandListImmediate& Commands) {
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			EXPECT_FALSE(Old->GetBackBuffer(Commands));
+			Commands.BeginDrawingViewport(Replacement, nullptr);
+			auto Buffer = Replacement->GetBackBuffer(Commands);
+			ASSERT_TRUE(Buffer);
+			Commands.Transition({Buffer.GetReference(), ERHIAccess::Discard, ERHIAccess::Present});
+			Commands.EndDrawingViewport(Replacement, true, false);
+		});
+		FlushRenderingCommands();
+		EXPECT_EQ(Old->GetPresentMode(), EViewportPresentMode::Unavailable);
+		EXPECT_EQ(Replacement->GetPresentationSerial(), 1u);
+		Old = nullptr;
+		Replacement = nullptr;
+		FlushRenderingCommands();
+		RetainedBuffer = nullptr;
+		FlushRenderingCommands();
 	}
 
 	TEST_F(FVulkanThreadedViewportTests, ResizeCompletesEarlierPresentBeforeReturningToGameThread)

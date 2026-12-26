@@ -73,11 +73,29 @@ namespace Durin::VulkanRHI
 	VULKANRHI_API auto SelectVulkanSwapchainConfiguration(
 		const FVulkanSwapchainSelectionInput& Input) -> std::expected<FVulkanSwapchainConfiguration, std::string>;
 
-	// Reports whether presentation succeeded and whether the swapchain must be recreated.
+	// Presentation admission and queue ownership are independent on WSI rejection.
 	struct FVulkanPresentOutcome
 	{
 		bool bPresented = false;
 		bool bQueueOperationsEnqueued = false;
+
+		static constexpr auto FromResult(vk::Result Result) -> FVulkanPresentOutcome
+		{
+			switch (Result)
+			{
+			case vk::Result::eSuccess:
+			case vk::Result::eSuboptimalKHR:
+				return {.bPresented = true, .bQueueOperationsEnqueued = true};
+			case vk::Result::eErrorOutOfDateKHR:
+			case vk::Result::eErrorSurfaceLostKHR:
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+			case vk::Result::eErrorFullScreenExclusiveModeLostEXT:
+#endif
+				return {.bQueueOperationsEnqueued = true};
+			default:
+				return {};
+			}
+		}
 	};
 
 	// Owns the window swapchain, its images, and acquire/present synchronization.

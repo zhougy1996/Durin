@@ -249,6 +249,7 @@ namespace Durin
 					DURIN_PROFILE_CPU_ZONE_NAMED("Metal.Present.Commit");
 					CommitStandalone(Command, Owners);
 				}
+				MetalViewport->TrackPresent(Command);
 				MetalViewport->RecordSuccessfulPresentation();
 				if (Profiling::RecordEditorShellFirstPresent())
 					DURIN_PROFILE_STARTUP_FIRST_PRESENT();

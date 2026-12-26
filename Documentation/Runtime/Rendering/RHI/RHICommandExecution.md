@@ -814,6 +814,20 @@ presentation receipts observe the result in replay order. Closing a viewport
 without presenting skips this submission. Multiple windows can present within
 one frame.
 
+The render thread calls `QueueViewportRelease` after recording the last draw.
+The next `DeleteResources` submission takes those references when it closes.
+An older in-flight submission cannot take them. After GPU submission the
+execution thread calls `ReleasePresentationTarget`, drops the batch references
+and drains deferred deletion. The native host waits for that submission before
+destroying or reusing its handle. Other references can postpone object deletion
+without keeping a presentation target alive.
+
+[Vulkan](VulkanMemoryAndGPUCompletion.md#submission-thread) detaches retained
+back buffers to their generation's fallback texture before swapchain
+destruction. Metal waits for the last presentation
+command buffer on its serial queue before dropping the layer. Neither boundary
+measures display scanout.
+
 `SubmitBeginFrame` and `SubmitEndFrame` dispatch ordered CPU work. At frame end
 the executor submits the frame’s sealed native batch before invoking the backend
 end hook and draining deferred deletion. Vulkan captures the graphics completion

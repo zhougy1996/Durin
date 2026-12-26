@@ -70,6 +70,12 @@ namespace Durin::VulkanRHI
 		NumSamples = 1;
 	}
 
+	auto FVulkanBackBuffer::ReleaseViewport() -> void
+	{
+		InvalidateSwapchain();
+		Viewport = nullptr;
+	}
+
 	auto FVulkanBackBuffer::InvalidateSwapchain() -> void
 	{
 		CheckRHIExecutionThread();
@@ -86,6 +92,7 @@ namespace Durin::VulkanRHI
 		FVulkanCommandListContext& Context) -> bool
 	{
 		CheckRHIExecutionThread();
+		if (!Viewport) return false;
 		if (Viewport->AcquiredBackBufferIndex >= 0 && Viewport->RHIBackBuffer.GetReference() == this)
 			return true;
 		AcquiredView = Viewport->AcquireBackBufferImage(*this);
@@ -208,7 +215,13 @@ namespace Durin::VulkanRHI
 
 	FVulkanViewport::~FVulkanViewport()
 	{
+		ReleasePresentationTarget();
+	}
+
+	auto FVulkanViewport::ReleasePresentationTarget() -> void
+	{
 		CheckRHIExecutionThread();
+		if (!Surface) return;
 		DURIN_PROFILE_CPU_ZONE_NAMED("VulkanViewport.Destroy");
 		uint64 WaitUs = 0;
 		{
@@ -219,11 +232,13 @@ namespace Durin::VulkanRHI
 		{
 			FScopedMicrosecondTimer Timer(ReleaseUs);
 			DestroySwapchain();
-			if (Surface != VK_NULL_HANDLE)
 			{
-				FVulkanDynamicRHI::Get().RHIGetVkInstance().destroySurfaceKHR(Surface);
-				Surface = VK_NULL_HANDLE;
+				std::lock_guard Lock(BackBufferMutex);
+				RHIBackBuffer = nullptr;
 			}
+			RenderingBackBuffer = nullptr;
+			FVulkanDynamicRHI::Get().RHIGetVkInstance().destroySurfaceKHR(Surface);
+			Surface = VK_NULL_HANDLE;
 		}
 		DURIN_TRACE("Viewport destroyed viewport={} waitIdleUs={} releaseUs={} maintenance1={}",
 			static_cast<void*>(static_cast<FRHIViewport*>(this)), WaitUs, ReleaseUs, Device.SupportsSwapchainMaintenance1());
@@ -282,6 +297,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanViewport::PrepareSwapchain() -> void
 	{
 		CheckRHIExecutionThread();
+		if (!Surface) return;
 		if (Swapchain != nullptr && Swapchain->NeedsRecreate() && !bSwapchainNeedsRecreate)
 		{
 			bSwapchainNeedsRecreate = true;
@@ -580,7 +596,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanViewport::DestroySwapchain() -> void
 	{
-		if (RHIBackBuffer) RHIBackBuffer->InvalidateSwapchain();
+		if (RHIBackBuffer) RHIBackBuffer->ReleaseViewport();
 		PublishedPresentMode.store(EViewportPresentMode::Unavailable, std::memory_order_relaxed);
 		CheckRHIExecutionThread();
 		for (const FVulkanView& View : TextureViews)

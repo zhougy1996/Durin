@@ -5,6 +5,7 @@
 #include "Misc/FileHelper.h"
 #include "NativeTestSupport.h"
 #include "Application/MonaApplication.h"
+#include "Rendering/MonaNullRenderer.h"
 #include "Application/MonaInputBindingManager.h"
 #include "Application/MonaUICommandList.h"
 #include "Application/GenericApplication.h"
@@ -271,6 +272,7 @@ namespace Durin::MainFrame
 			} Restore;
 			Mona::FMonaApplication::Create();
 			auto& App = Mona::FMonaApplication::Get();
+			App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 			const auto Displays = EnumerateMonitors();
 			if (Displays.empty()) GTEST_SKIP() << "No display available";
 			auto Other = std::ranges::find_if(Displays, [&](const FMonitorInfo& Monitor) {
@@ -289,7 +291,7 @@ namespace Durin::MainFrame
 				Window->ReshapeWindow(Position, {280, 220});
 				Window->SetTitle("Durin docking test - " + Key.Panel);
 				if (!View || !View->Mount(*Slot) || !Window->SetContent(Slot)
-					|| !App.AddSurfaceWindow(Window, [](Mona::FMonaSurfaceSubmission) {})) return std::shared_ptr<FDockProjection>{};
+					|| !App.AddNativeWindow(Window, nullptr, false)) return std::shared_ptr<FDockProjection>{};
 				Window->ReshapeWindow(Position, {350, 260});
 				Window->ShowWindow();
 				return View;

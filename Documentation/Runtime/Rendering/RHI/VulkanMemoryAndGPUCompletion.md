@@ -158,8 +158,11 @@ another replay. Each payload retains its own
 
 Present waits for graphics queue acceptance before accessing the shared
 native queue. The presentation engine waits on the rendering-done
-semaphore. Resize waits for present fences and graphics completion, or
-uses native queue idle when present fences are unavailable. Finite exact
+semaphore. Resize and target release wait for maintenance1 present fences
+and graphics completion, or use native queue idle when fences are unavailable.
+`ErrorOutOfDateKHR` can leave queue operations pending even though the
+presentation serial did not advance. The graphics timeline covers unpresented
+acquisitions but cannot establish presentation completion by itself. Finite exact
 waits can report Pending before acceptance. A worker exception stops
 consumption and wakes the waiting owner. The next enqueue or wait
 that joins the worker reports the error and returns unaccepted work

@@ -29,9 +29,23 @@ namespace Durin
 		~FMetalViewport() override
 		{
 			const FMetalAutoreleasePool Pool;
+			ReleasePresentationTarget();
+			Device.reset();
+		}
+		auto ReleasePresentationTarget() -> void override
+		{
+			const FMetalAutoreleasePool Pool;
+			// All presentation blits use the same command queue. Wait outside the
+			// snapshot lock, while completion handlers still own their drawables.
+			if (LastPresent)
+			{
+				LastPresent->waitUntilCompleted();
+				LastPresent.reset();
+			}
+			std::lock_guard Lock(Mutex);
 			BackBuffer = nullptr;
 			Layer.reset();
-			Device.reset();
+			PublishedPresentMode.store(EViewportPresentMode::Unavailable, std::memory_order_relaxed);
 		}
 		auto Resize(uint32 Width, uint32 Height) -> bool
 		{
@@ -51,6 +65,7 @@ namespace Durin
 			if (!Texture) return false;
 			{
 				std::lock_guard Lock(Mutex);
+				if (!Layer) return false;
 				BackBuffer = new FMetalTexture(Desc, std::move(Texture));
 				Layer->setDrawableSize(CGSizeMake(Width, Height));
 			}
@@ -72,7 +87,7 @@ namespace Durin
 		{
 			const auto Policy = RequestedPresentationPolicy.load(std::memory_order_relaxed);
 			std::lock_guard Lock(Mutex);
-			if (AppliedPresentationPolicy == Policy) return;
+			if (!Layer || AppliedPresentationPolicy == Policy) return;
 			const FMetalAutoreleasePool Pool;
 			const bool bSync = Policy == EViewportPresentationPolicy::FramePaced;
 			Layer->setDisplaySyncEnabled(bSync);
@@ -86,12 +101,14 @@ namespace Durin
 					: Policy == EViewportPresentationPolicy::Unsynchronized ? "Unsynchronized" : "BestEffort",
 				bSync, bActualSync, Layer->maximumDrawableCount());
 		}
+		auto TrackPresent(const NS::SharedPtr<MTL::CommandBuffer>& Command) -> void { LastPresent = Command; }
 		auto GetLayer() const -> CA::MetalLayer* { return Layer.get(); }
 		auto GetFormat() const -> EPixelFormat override { return Format; }
 	private:
 		NS::SharedPtr<MTL::Device> Device;
 		const FMetalDeviceProfile Profile;
 		NS::SharedPtr<CA::MetalLayer> Layer;
+		NS::SharedPtr<MTL::CommandBuffer> LastPresent;
 		EPixelFormat Format;
 		mutable std::mutex Mutex;
 		FTextureRHIRef BackBuffer;

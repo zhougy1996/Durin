@@ -8,6 +8,7 @@
 #include "Engine/MapChange.h"
 #include "Client/SceneViewport.h"
 #include "Rendering/MonaRHIRenderer.h"
+#include "MonaViewportTestAccess.h"
 #include "Application/MonaApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
@@ -320,14 +321,12 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	} RestoreApplication;
 	Mona::FMonaApplication::Create();
 	// Renderer initialization alone creates no native windows or RHI viewports.
-	Mona::FMonaApplication::Get().InitializeRenderer();
+	Mona::FMonaApplication::Get().InitializeRenderer(std::make_unique<Mona::FMonaRHIRenderer>());
 	auto& Renderer = static_cast<Mona::FMonaRHIRenderer&>(*Mona::FMonaApplication::Get().GetRenderer());
 	const auto Primary = MakeRefCount<FStartupPresentationViewport>();
 	const auto Auxiliary = MakeRefCount<FStartupPresentationViewport>();
 	const auto Replacement = MakeRefCount<FStartupPresentationViewport>();
-	auto* Info = new Mona::FMonaViewportInfo();
-	Info->ViewportRHI = Primary;
-	Renderer.WindowToViewportInfoMap.emplace(Window.get(), Info);
+	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Primary);
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Auxiliary->RecordSuccessfulPresentation();
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
@@ -346,14 +345,13 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	Receipt->RecordPresented(16, Primary);
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Receipt->RecordPresented(17, Primary);
-	Info->ViewportRHI = Replacement;
+	Renderer.OnWindowDestroyed(Window);
+	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Replacement);
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Receipt->RecordPresented(17, Replacement);
 	Renderer.OnWindowDestroyed(Window);
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
-	Info = new Mona::FMonaViewportInfo();
-	Info->ViewportRHI = Replacement;
-	Renderer.WindowToViewportInfoMap.emplace(Window.get(), Info);
+	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, Replacement);
 	FMapChangeTestAccess::SetSceneGeneration(*Editor, 0);
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	FMapChangeTestAccess::SetSceneGeneration(*Editor, 17);
@@ -362,9 +360,7 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	EXPECT_EQ(EHostStartupState::Ready, Editor->QueryAutomationStartup(Error));
 	// The primary shell stays visible while the scene moves to another presenter.
 	auto Tools = std::make_shared<MWindow>();
-	auto* ToolsInfo = new Mona::FMonaViewportInfo();
-	ToolsInfo->ViewportRHI = Auxiliary;
-	Renderer.WindowToViewportInfoMap.emplace(Tools.get(), ToolsInfo);
+	Mona::FMonaViewportTestAccess::Register(Renderer, *Tools, Auxiliary);
 	Editor->SetSceneCompositionWindow(Tools);
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Receipt->RecordPresented(17, Auxiliary);

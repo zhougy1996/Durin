@@ -11,8 +11,8 @@
 #include "Application/MonaWindowHelper.h"
 #include "Fonts/MonaFontServices.h"
 #include "ApplicationCore.h"
-#include "Rendering/MonaRHIRenderer.h"
-#include "Rendering/MonaRHIRenderingPolicy.h"
+#include "Rendering/MonaRenderer.h"
+#include "Rendering/MonaSurfaceSubmission.h"
 #include "Rendering/MonaReview.h"
 #include "Styling/MonaStyle.h"
 #include "Widgets/MWindow.h"
@@ -69,6 +69,7 @@ namespace Durin::Mona
 	{
 		if (!CurrentApplication) return;
 		CurrentApplication->CloseAllWindowsImmediately();
+		CurrentApplication->Renderer.reset();
 		FMonaFontServices::Shutdown();
 		CurrentApplication.reset();
 		GApp.reset();
@@ -156,7 +157,6 @@ namespace Durin::Mona
 		float Scale = 1;
 		FMonaElementBatcher Batcher;
 		std::optional<FMonaSurfaceSubmission> Submission;
-		std::function<void(FMonaSurfaceSubmission)> Submit;
 
 		auto SyncGeometry() -> void
 		{
@@ -185,10 +185,16 @@ namespace Durin::Mona
 
 	auto FMonaApplication::AddNativeWindow(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare, bool bShow) -> bool
 	{
-		// Native targets are created here. Existing scene and platform windows cannot be adopted.
-		if (!Renderer || !Window || Window->GetNativeWindow() || Window->GetParentWindow()
-			|| std::ranges::contains(Windows, Window)) return false;
-		if (!MountNativeSurface(Window, Prepare)) return false;
+		if (!Renderer || !Window || Window->GetParentWindow() || std::ranges::contains(Windows, Window)
+			|| Renderer->HasViewport(*Window)) return false;
+		// A synthetic window may supply geometry without owning an OS handle.
+		// Real startup windows must pass the ownership checks in AttachNativeSurface.
+		if (const auto Native = Window->GetNativeWindow())
+		{
+			if (Native->GetOSNativeWindowHandle() || FindWindowByPlatformWindow(Native) || RetiredWindows.contains(Native))
+				return false;
+		}
+		if (!MountNativeSurface(Window, Prepare, true)) return false;
 		if (bShow) Window->ShowWindow();
 		return true;
 	}
@@ -199,45 +205,24 @@ namespace Durin::Mona
 			|| Renderer->HasViewport(*Window) || std::ranges::contains(WindowDestroyQueue, Window)) return false;
 		const auto Native = Window->GetNativeWindow();
 		if (!Native || Native->IsVisible() || FindWindowByPlatformWindow(Native) != Window || FindGameInput(Native)) return false;
-		return MountNativeSurface(Window, Prepare);
+		return MountNativeSurface(Window, Prepare, false);
 	}
 
-	auto FMonaApplication::MountNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool
+	auto FMonaApplication::MountNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare, bool bRegister) -> bool
 	{
 		// Mount locally so any failure unmounts the tree without retiring the platform window.
 		auto Surface = std::make_shared<FNativeSurface>(*Window, User.Drag);
 		if (!Surface->Root.SetContent(Window)) return false;
 		// Vulkan resolves its presentation target through the registered application window.
 		// Registration reads the mounted state to choose the native monitor scaling policy.
-		const bool bCreateWindow = !Window->GetNativeWindow();
-		if (bCreateWindow && !AddWindow(Window, false)) return false;
-		const bool bHasTarget = Renderer->CreateViewport(Window);
-		if (bHasTarget && !SurfaceResources) SurfaceResources = CreateSurfaceResources(Prepare);
-		if (!bHasTarget || !SurfaceResources)
+		if (bRegister && !AddWindow(Window, false)) return false;
+		if (!Renderer->CreateSurfaceViewport(Window, Prepare))
 		{
-			if (bCreateWindow) RequestDestroyWindow(Window);
-			else if (bHasTarget) Renderer->OnWindowDestroyed(Window);
+			if (bRegister) RequestDestroyWindow(Window);
 			return false;
 		}
-		Surface->bNativePopups = true;
-		Surface->Submit = [this, Window, Buffers = CreateSurfaceBuffers()](FMonaSurfaceSubmission Submission) {
-			if (auto Target = Renderer->PrepareViewportForDraw(*Window))
-				SubmitSurface(SurfaceResources, Buffers, Target, std::move(Submission));
-		};
+		Surface->bNativePopups = Renderer->SupportsNativePopups();
 		Surfaces.emplace(Window.get(), std::move(Surface));
-		return true;
-	}
-
-	auto FMonaApplication::AddSurfaceWindow(const std::shared_ptr<MWindow>& Window,
-		std::function<void(FMonaSurfaceSubmission)> Submit) -> bool
-	{
-		if (!Window || !Submit || Window->GetParentWindow() || std::ranges::contains(Windows, Window)) return false;
-		if (Window->GetNativeWindow() && FindWindowByPlatformWindow(Window->GetNativeWindow())) return false;
-		auto Surface = std::make_shared<FNativeSurface>(*Window, User.Drag);
-		if (!Surface->Root.SetContent(Window)) return false;
-		Surface->Submit = std::move(Submit);
-		if (!AddWindow(Window, false)) return false;
-		Surfaces.emplace(Window.get(), Surface);
 		return true;
 	}
 
@@ -308,7 +293,7 @@ namespace Durin::Mona
 				return {};
 			}
 			Timer.Stop();
-			if (!Renderer->CreateViewport(Child))
+			if (!Renderer->CreateSurfaceViewport(Child, nullptr))
 			{
 				RequestDestroyWindow(Child);
 				return {};
@@ -318,7 +303,6 @@ namespace Durin::Mona
 				NativeUs, static_cast<void*>(Child->GetNativeWindow().get()));
 			auto Entry = std::make_shared<FPopupWindow>();
 			Entry->Window = Child;
-			Entry->Buffers = CreateSurfaceBuffers();
 			return Entry;
 		});
 		if (!Popup) return false;
@@ -416,7 +400,8 @@ namespace Durin::Mona
 	auto FMonaApplication::SubmitSurfaces() -> void
 	{
 		if (Surfaces.empty()) return;
-		// A callback can close its own window or another surface during this pass.
+		std::vector<FMonaWindowDraw> Draws;
+		Draws.reserve(Windows.size());
 		for (auto Snapshot = Windows; const auto& Window : Snapshot)
 		{
 			auto It = Surfaces.find(Window.get());
@@ -425,17 +410,17 @@ namespace Durin::Mona
 			Surface->SyncGeometry();
 			auto Submission = std::exchange(Surface->Submission, std::nullopt);
 			if (!Submission || Window->IsMinimized() || Submission->Pixels != Window->GetViewportSize()) continue;
-			Surface->Submit(std::move(*Submission));
-			auto SubmitPopup = [&](const std::shared_ptr<FPopupWindow>& Popup) {
+			Draws.push_back({Window, std::move(*Submission)});
+			auto CollectPopup = [&](const std::shared_ptr<FPopupWindow>& Popup) {
 				if (!Popup || !Popup->Submission) return;
 				auto Frame = std::exchange(Popup->Submission, std::nullopt);
 				if (Frame->Pixels == Popup->Window->GetViewportSize() && Popup->Window->GetNativeWindow()->IsVisible())
-					if (auto Target = Renderer->PrepareViewportForDraw(*Popup->Window))
-						SubmitSurface(SurfaceResources, Popup->Buffers, Target, std::move(*Frame));
+					Draws.push_back({Popup->Window, std::move(*Frame)});
 			};
-			SubmitPopup(Surface->Popups.ToolTip);
-			for (auto& Menu : Surface->Popups.Menus) SubmitPopup(Menu);
+			CollectPopup(Surface->Popups.ToolTip);
+			for (const auto& Menu : Surface->Popups.Menus) CollectPopup(Menu);
 		}
+		if (!Draws.empty()) Renderer->DrawWindows(Draws);
 	}
 
 	auto FMonaApplication::AddWindow(std::shared_ptr<MWindow> InMonaWindow, const bool bShowImmediately) -> std::shared_ptr<MWindow>
@@ -518,16 +503,10 @@ namespace Durin::Mona
 		return GameWindows.try_emplace(Native, FGameWindowInput{Commands}).second;
 	}
 
-	auto FMonaApplication::InitializeRenderer() -> void
+	auto FMonaApplication::InitializeRenderer(std::unique_ptr<FMonaRenderer> InRenderer) -> void
 	{
-		requiref(!Renderer, "Mona renderer already initialized.");
-		Renderer = std::make_shared<FMonaRHIRenderer>();
-	}
-
-	auto FMonaApplication::ShutdownRenderer() -> void
-	{
-		SurfaceResources.reset();
-		Renderer.reset();
+		requiref(InRenderer && !Renderer, "Mona requires one renderer per application.");
+		Renderer = std::move(InRenderer);
 	}
 
 	auto FMonaApplication::RequestDestroyWindow(std::shared_ptr<MWindow> InWindow) -> void
@@ -608,7 +587,7 @@ namespace Durin::Mona
 		while (!WindowDestroyQueue.empty())
 		{
 			auto Batch = std::exchange(WindowDestroyQueue, {});
-			FMonaRHIRenderer::FinishWindowDestruction(Batch.size());
+			if (Renderer) Renderer->FinishWindowDestruction(Batch.size());
 			for (auto& Window : Batch)
 			{
 				Window->SetParentWindow(nullptr);

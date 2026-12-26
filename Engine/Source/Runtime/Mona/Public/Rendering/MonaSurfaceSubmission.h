@@ -5,6 +5,8 @@
 #include "Rendering/ViewportDisplaySource.h"
 #include "Rendering/MonaRenderBatch.h"
 
+namespace Durin { class MWindow; }
+
 namespace Durin::Mona
 {
 	// The submission owns each source once. Text and artwork gain an RHI binding
@@ -43,5 +45,12 @@ namespace Durin::Mona
 		FMonaPaintStats PaintStats;
 		uint64 ElementBytes = 0, CompiledInstances = 0, ReusedRanges = 0, CachedBytes = 0;
 		uint64 PaintItems = 0, ClipRuns = 0;
+	};
+
+	// The window is only used on the application thread. Render commands own the packet.
+	struct FMonaWindowDraw
+	{
+		std::shared_ptr<MWindow> Window;
+		FMonaSurfaceSubmission Submission;
 	};
 }

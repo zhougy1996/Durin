@@ -59,6 +59,7 @@ namespace Durin::VulkanRHI
 		auto GetCurrentAttachmentView() const -> vk::ImageView;
 		auto ResolveView(const FRHITextureViewDesc& Desc) -> FShaderResourceViewRHIRef;
 		auto OnGetBackBufferImage(FVulkanCommandListContext& Context) -> bool;
+		auto ReleaseViewport() -> void;
 		auto InvalidateSwapchain() -> void;
 		auto CommitPresentedImageState() -> void;
 
@@ -79,6 +80,7 @@ namespace Durin::VulkanRHI
 			EViewportPresentationPolicy InPresentationPolicy);
 
 		~FVulkanViewport() override;
+		auto ReleasePresentationTarget() -> void override;
 
 		auto Resize(
 			FRHICommandListImmediate& RHICmdList,
