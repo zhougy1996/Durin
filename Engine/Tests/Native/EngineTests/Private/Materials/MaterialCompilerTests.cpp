@@ -1372,7 +1372,7 @@ TEST(FMaterialDiagnosticTests, SynchronousResultsRequireExplicitCompletedSuccess
 	EXPECT_FALSE(FMaterialSourceGenerationResult{});
 
 	// An empty detached graph is valid, unlike a result with no completed stage.
-	const auto Built = MIR::BuildGraph({}, {});
+	const auto Built = MIR::BuildGraph({});
 	ASSERT_TRUE(Built);
 	EXPECT_TRUE(Built.IR.Nodes.empty());
 	EXPECT_TRUE(Built.Roots.empty());
@@ -1658,12 +1658,9 @@ TEST(FMaterialProgramSemanticTests, StaticSelectorsPruneBeforeNormalizationAndRe
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = Testing::MakeLink(SwitchNode);
 
 	auto NormalizeSelection = [&](bool bUseParameter) {
-		std::vector<DMaterialExpression*> Expressions;
-		for (const auto& Expression : Graph.Expressions) Expressions.push_back(Expression.Get());
 		MIR::FBuildEnvironment BuildEnvironment;
 		BuildEnvironment.StaticBools.push_back({Selector->DeclarationId, bUseParameter});
-		MIR::FGraphBuilder Builder(Expressions, BuildEnvironment);
-		auto Built = Builder.FinishSurface(Graph.Outputs);
+		auto Built = MIR::BuildSurface(Graph.Outputs, BuildEnvironment);
 		EXPECT_TRUE(Built) << (Built.Diagnostics.empty() ? "missing diagnostic"
 			: Built.Diagnostics.front().Message);
 		MIR::FCompilerInput Input{{.IR = std::move(Built.IR),
@@ -1714,12 +1711,8 @@ TEST(FMaterialProgramSemanticTests, QualityAndFeatureSelectorsUseExactBranchOrDe
 	Feature->SM5 = Testing::MakeLink(FeatureSM5);
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = Testing::MakeLink(QualityNode);
 	Graph.Outputs.Get(EMaterialProperty::MP_Metallic).Connection = Testing::MakeLink(FeatureNode);
-	std::vector<DMaterialExpression*> Expressions;
-	for (const auto& Expression : Graph.Expressions) Expressions.push_back(Expression.Get());
 	auto Build = [&](EMaterialQualityLevel InQuality, ERHIFeatureLevel InFeature) {
-		MIR::FGraphBuilder Builder(Expressions,
-			{.Quality = InQuality, .FeatureLevel = InFeature});
-		return Builder.FinishSurface(Graph.Outputs);
+		return MIR::BuildSurface(Graph.Outputs, {.Quality = InQuality, .FeatureLevel = InFeature});
 	};
 	const auto LowSM5 = Build(EMaterialQualityLevel::Low, ERHIFeatureLevel::SM5);
 	ASSERT_TRUE(LowSM5);
@@ -1756,14 +1749,10 @@ TEST(FMaterialProgramSemanticTests, StaticSelectorDisconnectedBranchesUseRetaine
 	Switch->FalseValue.SetConstant({.2f});
 	Switch->TrueValue.SetConstant({.8f});
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = Testing::MakeLink(SwitchNode);
-	std::vector<DMaterialExpression*> Expressions;
-	for (const auto& Expression : Graph.Expressions)
-		Expressions.push_back(Expression.Get());
 	auto Build = [&](bool bSelected) {
 		MIR::FBuildEnvironment Environment;
 		Environment.StaticBools.push_back({Selector->DeclarationId, bSelected});
-		MIR::FGraphBuilder Builder(Expressions, std::move(Environment));
-		return Builder.FinishSurface(Graph.Outputs);
+		return MIR::BuildSurface(Graph.Outputs, std::move(Environment));
 	};
 	const auto FalseBranch = Build(false);
 	ASSERT_TRUE(FalseBranch);
@@ -1804,13 +1793,11 @@ TEST(FMaterialDiagnosticTests, FailedCodecsDoNotPublishPartialProducts)
 }
 
 TEST(FMaterialProgramSchemaTests,
-	TypedValidatorRejectsMalformedOwnersLinksAndBoundsDeterministically)
+	SurfaceBuildDiagnosesInvalidValuesCyclesAndDepth)
 {
 	using namespace Durin;
-	const auto ExpectFailure = [&](const Testing::FTestMaterialExpressionGraph& Graph, std::string_view Message) {
-		std::vector<DMaterialExpression*> Expressions;
-		for (const auto& Expression : Graph.Expressions) Expressions.push_back(Expression.Get());
-		auto Validation = MIR::FGraphBuilder(Expressions).FinishSurface(Graph.Outputs);
+	const auto ExpectFailure = [&](const FMaterialRootInputs& Outputs, std::string_view Message) {
+		auto Validation = MIR::BuildSurface(Outputs);
 		EXPECT_FALSE(Validation);
 		EXPECT_FALSE(Validation.Diagnostics.empty());
 		if (!Validation.Diagnostics.empty()) EXPECT_EQ(Validation.Diagnostics.front().Message, Message)
@@ -1818,34 +1805,12 @@ TEST(FMaterialProgramSchemaTests,
 		return Validation;
 	};
 	{
-		Testing::FTestMaterialExpressionGraph Graph;
-		const auto Id = FGuid::NewGuid();
-		for (int Index = 0; Index < 2; ++Index)
-		{
-			auto* Constant = NewObject<DMaterialExpressionScalarConstant>();
-			Constant->Id = Id;
-			Graph.Expressions.emplace_back(Constant);
-		}
-		ExpectFailure(Graph, "Expression collection contains a null owner, invalid GUID, or duplicate GUID.");
-	}
-	{
-		Testing::FTestMaterialExpressionGraph Graph;
-		Graph.Expressions.emplace_back();
-		ExpectFailure(Graph, "Expression collection contains a null owner, invalid GUID, or duplicate GUID.");
-	}
-	{
-		Testing::FTestMaterialExpressionGraph Graph;
-		Graph.Outputs.Get(EMaterialProperty::MP_Metallic).Connection.Expression = NewObject<DMaterialExpressionScalarConstant>();
-		ExpectFailure(Graph, "Expression input is disconnected or refers to a missing expression.");
-	}
-	{
-		Testing::FTestMaterialExpressionGraph Graph;
+		FMaterialRootInputs Outputs;
 		auto* Vector = NewObject<DMaterialExpressionVector2Constant>();
 		Vector->Id = FGuid::NewGuid();
 		Vector->Value = {1, 2};
-		Graph.Expressions.emplace_back(Vector);
-		Graph.Outputs.Get(EMaterialProperty::MP_BaseColor).Connection = {Vector};
-		const auto Validation = ExpectFailure(Graph, std::format(
+		Outputs.Get(EMaterialProperty::MP_BaseColor).Connection = {Vector};
+		const auto Validation = ExpectFailure(Outputs, std::format(
 			"Material output source has an incompatible type. [expected type {}] [actual type {}]",
 			static_cast<uint8>(EMaterialProgramValueType::Float3), static_cast<uint8>(EMaterialProgramValueType::Float2)));
 		ASSERT_FALSE(Validation.Diagnostics.empty());
@@ -1853,62 +1818,39 @@ TEST(FMaterialProgramSchemaTests,
 		EXPECT_EQ(Validation.Diagnostics.front().LocationIndex, static_cast<uint32>(EMaterialProperty::MP_BaseColor));
 	}
 	{
-		Testing::FTestMaterialExpressionGraph Graph;
+		FMaterialRootInputs Outputs;
 		TStrongObjectPtr<DMaterialExpressionScalarConstant> Constant(NewObject<DMaterialExpressionScalarConstant>());
 		Constant->Id = FGuid::NewGuid(); Constant->Value = std::numeric_limits<float>::infinity();
-		Graph.Expressions.emplace_back(Constant.Get());
-		Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Constant.Get()};
-		ExpectFailure(Graph, "Expression constant must be finite.");
+		Outputs.Get(EMaterialProperty::MP_Roughness) = {Constant.Get()};
+		ExpectFailure(Outputs, "Expression constant must be finite.");
 	}
 	{
-		Testing::FTestMaterialExpressionGraph Graph;
+		FMaterialRootInputs Outputs;
 		TStrongObjectPtr<DMaterialExpressionNegate> Invalid(NewObject<DMaterialExpressionNegate>());
 		Invalid->Id = FGuid::NewGuid(); Invalid->Input.SetConstant({0, 1, 2, 3, 4});
-		Graph.Expressions.emplace_back(Invalid.Get());
-		Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Invalid.Get()};
-		ExpectFailure(Graph, "Retained numeric default has an invalid width or non-finite component.");
+		Outputs.Get(EMaterialProperty::MP_Roughness) = {Invalid.Get()};
+		ExpectFailure(Outputs, "Retained numeric default has an invalid width or non-finite component.");
 	}
 	{
-		Testing::FTestMaterialExpressionGraph Graph;
+		FMaterialRootInputs Outputs;
 		TStrongObjectPtr<DMaterialExpressionNegate> A(NewObject<DMaterialExpressionNegate>());
 		TStrongObjectPtr<DMaterialExpressionNegate> B(NewObject<DMaterialExpressionNegate>());
 		A->Id = FGuid::NewGuid(); B->Id = FGuid::NewGuid(); A->Input = {B.Get()}; B->Input = {A.Get()};
-		Graph.Expressions.emplace_back(A.Get()); Graph.Expressions.emplace_back(B.Get());
-		Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {A.Get()};
-		ExpectFailure(Graph, "Expression inputs contain a cycle or exceed the traversal depth bound.");
+		Outputs.Get(EMaterialProperty::MP_Roughness) = {A.Get()};
+		ExpectFailure(Outputs, "Expression inputs contain a cycle or exceed the traversal depth bound.");
 	}
 	{
-		Testing::FTestMaterialExpressionGraph Graph;
-		DMaterialExpression* Previous = nullptr;
+		FMaterialRootInputs Outputs;
+		std::vector<TStrongObjectPtr<DMaterialExpressionNegate>> Chain;
 		for (uint32 Index = 0; Index < MaterialProgramMaxDepth; ++Index)
 		{
 			TStrongObjectPtr<DMaterialExpressionNegate> Node(NewObject<DMaterialExpressionNegate>());
-			Node->Id = {0xde770001, 0, 0, Index + 1}; Node->Input = {Previous};
-			Node->Input.SetConstant({0}); Previous = Node.Get();
-			Graph.Expressions.emplace_back(Node.Get());
+			Node->Id = {0xde770001, 0, 0, Index + 1}; if (!Chain.empty()) Node->Input = {Chain.back().Get()};
+			Node->Input.SetConstant({0});
+			Chain.push_back(std::move(Node));
 		}
-		Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Previous};
-		ExpectFailure(Graph, "Expression Build exceeds the IR depth bound.");
-	}
-	{
-		Testing::FTestMaterialExpressionGraph Graph;
-		while (Graph.Expressions.size() <= MaterialProgramMaxNodeCount)
-		{
-			TStrongObjectPtr<DMaterialExpressionScalarConstant> Node(NewObject<DMaterialExpressionScalarConstant>());
-			Node->Id = FGuid::NewGuid(); Graph.Expressions.emplace_back(Node.Get());
-		}
-		ExpectFailure(Graph, "Expression collection exceeds the authored node bound.");
-	}
-	{
-		Testing::FTestMaterialExpressionGraph Graph;
-		auto* Parameter = NewObject<DMaterialExpressionScalarParameter>();
-		Parameter->Id = FGuid::NewGuid();
-		Parameter->Metadata.Name = "Amount";
-		Graph.Expressions.emplace_back(Parameter);
-		ExpectFailure(Graph, "Parameter expressions require valid parameter GUIDs and a material owner.");
-		Parameter->Metadata.Id = FGuid::NewGuid();
-		Parameter->Metadata.DisplayName.assign(MaterialProgramMaxDisplayNameBytes + 1, 'x');
-		ExpectFailure(Graph, "Parameter expression metadata or default is invalid.");
+		Outputs.Get(EMaterialProperty::MP_Roughness) = {Chain.back().Get()};
+		ExpectFailure(Outputs, "Expression Build exceeds the IR depth bound.");
 	}
 }
 
@@ -1973,8 +1915,7 @@ TEST(FMaterialProgramNormalizationTests,
 	DefaultProgramUsesLiteralSurfaceRootWithoutOrdinaryNodes)
 {
 	Durin::MIR::FCompilerInput Input = MakeSyntheticMaterialCompilerInput();
-	Durin::MIR::FGraphBuilder Empty(std::span<Durin::DMaterialExpression* const>{});
-	Input.IR = Empty.FinishSurface({}).IR;
+	Input.IR = Durin::MIR::BuildSurface({}).IR;
 	Input.Parameters.clear();
 	Input.Sources.clear();
 	const Durin::FMaterialProgramPreparationResult Normalized =
@@ -2018,7 +1959,7 @@ TEST(FMaterialProgramSchemaTests, AggregateInputRequiresMaterialAttributesType)
 	FMaterialRootInputs Outputs;
 	Outputs.Attributes = {Scalar};
 	Outputs.bUseMaterialAttributes = true;
-	const auto Validation = MIR::FGraphBuilder(std::array<DMaterialExpression*, 1>{Scalar}).FinishSurface(Outputs);
+	const auto Validation = MIR::BuildSurface(Outputs);
 	EXPECT_FALSE(Validation);
 	ASSERT_FALSE(Validation.Diagnostics.empty());
 	EXPECT_EQ(Validation.Diagnostics.front().Message, "Aggregate material output requires a Surface expression.");
@@ -2256,8 +2197,7 @@ TEST(FMaterialProgramNormalizationTests, SharedDagKeysRemainBoundedAtMaximumDept
 {
 	using namespace Durin;
 	auto Input = MakeSyntheticMaterialCompilerInput();
-	MIR::FGraphBuilder Empty(std::span<DMaterialExpression* const>{});
-	Input.IR = Empty.FinishSurface({}).IR;
+	Input.IR = MIR::BuildSurface({}).IR;
 	Input.Parameters.clear(); Input.Sources.clear();
 	// Independent equal DAGs force structural comparisons at the depth boundary.
 	std::array<uint32, 2> Roots;
@@ -2820,7 +2760,6 @@ TEST(FMaterialProgramNormalizationTests, PackedAndIndividualInputsSharePropertyA
 	using namespace Durin;
 	auto* Make = NewObject<DMaterialExpressionMakeMaterialAttributes>();
 	Make->Id = FGuid::NewGuid();
-	std::vector<DMaterialExpression*> Expressions{Make};
 	FMaterialRootInputs Roots;
 	for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 	{
@@ -2838,16 +2777,15 @@ TEST(FMaterialProgramNormalizationTests, PackedAndIndividualInputsSharePropertyA
 			Value = Scalar;
 		}
 		Value->Id = FGuid::NewGuid();
-		Expressions.push_back(Value);
 		*Make->GetExpressionInputForProperty(Field.Property) = {Value};
 		Roots.Get(Field.Property) = {Value};
 	}
-	auto Direct = MIR::FGraphBuilder(Expressions).FinishSurface(Roots);
+	auto Direct = MIR::BuildSurface(Roots);
 	ASSERT_TRUE(Direct);
 	Roots = {};
 	Roots.bUseMaterialAttributes = true;
 	Roots.Attributes = {Make};
-	auto Surface = MIR::FGraphBuilder(Expressions).FinishSurface(Roots);
+	auto Surface = MIR::BuildSurface(Roots);
 	ASSERT_TRUE(Surface);
 	EXPECT_EQ(Direct.IR, Surface.IR);
 	MIR::FCompilerInput Individual{{.IR = std::move(Direct.IR)}}, Packed{{.IR = std::move(Surface.IR)}};
@@ -3266,14 +3204,10 @@ TEST(FMaterialSingleLayerWaterTests, TypedWaterOutputCompilesWithPassSpecificReq
 	Water->ColorScaleBehindWater = {Coefficient.Get()};
 	const std::array<DMaterialExpression*, 2> Expressions{Water.Get(), Coefficient.Get()};
 	FMaterialRootInputs Outputs;
-	Water->PhaseG = {nullptr, 1};
-	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
-	Water->PhaseG = {};
 	Outputs.Get(P::MP_Opacity).SetConstant({.2f});
 	Outputs.Get(P::MP_OpacityMask).SetConstant({.7f});
 	Outputs.Get(P::MP_WorldPositionOffset).SetConstant({1, 2, 3});
 	Outputs.Get(P::MP_Refraction).SetConstant({1.25f});
-	ASSERT_TRUE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
 	FMaterialStaticProperties Properties{.ShadingModel = EMaterialShadingModel::SingleLayerWater};
 	ASSERT_TRUE(Material->SetStaticProperties(Properties));
 	FMaterialCompilerEnvironment Environment;

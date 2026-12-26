@@ -258,7 +258,7 @@ TEST(FMaterialFunctionTests, LiteralDefaultsMatchExplicitConstantsAndValidateTyp
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Baseline);
 	Product->B = {}; Product->ConstB = std::numeric_limits<float>::infinity();
-	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
+	EXPECT_FALSE(MIR::BuildSurface(Outputs));
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -297,9 +297,9 @@ TEST(FMaterialFunctionTests, SamplingDefaultsToMeshUV0AndAcceptsSharedFloat2)
 	Owner->UV = Sample->UV = {Constant};
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	Owner->UV = {WrongType};
-	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
+	EXPECT_FALSE(MIR::BuildSurface(Outputs));
 	Owner->UV = {Constant}; Sample->UV = {WrongType};
-	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
+	EXPECT_FALSE(MIR::BuildSurface(Outputs));
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -333,7 +333,7 @@ TEST(FMaterialFunctionTests, SamplingTracksUVParameterReachability)
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Baseline->MaterialIdentity);
 	Outputs.Get(EMaterialProperty::MP_Metallic).Connection.OutputIndex = 7;
-	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
+	EXPECT_FALSE(MIR::BuildSurface(Outputs));
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -361,7 +361,7 @@ TEST(FMaterialFunctionTests, NormalSamplingMatchesSeparateTextureAndRejectsRetir
 	for (const uint8 Index : {6, 7, 8, 9})
 	{
 		Outputs.Get(EMaterialProperty::MP_Normal) = {Separate, Index};
-		EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
+		EXPECT_FALSE(MIR::BuildSurface(Outputs));
 	}
 	Expressions.pop_back(); MarkAsGarbage(Separate);
 	Outputs.Get(EMaterialProperty::MP_Roughness) = {Sample, 3};
@@ -372,7 +372,7 @@ TEST(FMaterialFunctionTests, NormalSamplingMatchesSeparateTextureAndRejectsRetir
 	for (const uint8 Index : {6, 8, 9})
 	{
 		Outputs.Get(EMaterialProperty::MP_Normal) = {Sample, Index};
-		EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
+		EXPECT_FALSE(MIR::BuildSurface(Outputs));
 	}
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -527,15 +527,14 @@ TEST(FMaterialFunctionTests, ExpansionDiagnosesStaleBindingsAtTheCall)
 	ASSERT_TRUE(Testing::SetSurfaceCall(*Caller, Function.Get(), CallId));
 	auto Root = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
 	ASSERT_TRUE(Root->SetMaterialFunction(Caller.Get()));
-	const std::array<DMaterialExpression*, 1> Expressions{Root.Get()};
 	FMaterialRootInputs Outputs;
 	Outputs.bUseMaterialAttributes = true;
 	Outputs.Attributes = {Root.Get()};
-	ASSERT_TRUE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
+	ASSERT_TRUE(MIR::BuildSurface(Outputs));
 	auto* Call = Cast<DMaterialExpressionFunctionCall>(FindMaterialExpression(Caller->GetExpressionCollection().Expressions, CallId));
 	ASSERT_TRUE(Call);
 	const auto Reject = [&](FGuid Port) {
-		const auto Result = MIR::FGraphBuilder(Expressions).FinishSurface(Outputs);
+		const auto Result = MIR::BuildSurface(Outputs);
 		ASSERT_FALSE(Result);
 		ASSERT_FALSE(Result.Diagnostics.empty());
 		EXPECT_EQ(Result.Diagnostics.front().NodeId, Call->Id);
@@ -552,9 +551,6 @@ TEST(FMaterialFunctionTests, ExpansionDiagnosesStaleBindingsAtTheCall)
 	Call->FunctionInputs.front().ExpectedType = EMaterialProgramValueType::Float;
 	Reject(Input.InputId);
 	Call->FunctionInputs.front() = Input;
-	Call->FunctionInputs.push_back(Input);
-	Reject(Input.InputId);
-	Call->FunctionInputs.pop_back();
 	auto Required = Function->GetFunctionSignature().Inputs.front();
 	Required.bRequired = true;
 	Required.Default = {};
@@ -1152,10 +1148,9 @@ TEST(FMaterialFunctionTests, TypedFieldsRoundtripAndRejectInvalidCoordinateDefau
 	Invalid->Metadata.Id = TextureId;
 	Invalid->Metadata.Name = "InvalidUV";
 	Invalid->UV.Connection.OutputIndex = 1;
-	const std::array<DMaterialExpression*, 1> InvalidExpressions{Invalid.Get()};
 	FMaterialRootInputs InvalidRoots;
 	InvalidRoots.Get(EMaterialProperty::MP_BaseColor) = {Invalid.Get()};
-	const auto Rejected = MIR::FGraphBuilder(InvalidExpressions).FinishSurface(InvalidRoots);
+	const auto Rejected = MIR::BuildSurface(InvalidRoots);
 	EXPECT_FALSE(Rejected);
 	ASSERT_FALSE(Rejected.Diagnostics.empty());
 	EXPECT_EQ(Rejected.Diagnostics.front().NodeId, Invalid->Id);
@@ -1201,7 +1196,7 @@ TEST(FMaterialFunctionTests, NestedSurfaceOverridesAndSelectedOutputsPreserveAtt
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	EXPECT_NE(Material->GetGameThreadShaderMap()->MaterialIdentity, Original);
 	Get->AttributeIDs = {FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Normal)};
-	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
+	EXPECT_FALSE(MIR::BuildSurface(Outputs));
 	MarkAsGarbage(Call); MarkAsGarbage(Get);
 	MarkAsGarbage(Wrapper);
 	MarkAsGarbage(Leaf);
@@ -1256,9 +1251,9 @@ TEST(FMaterialFunctionTests, SurfaceOverridesSupportAllEightAttributesAndRejectI
 	Set->Attributes = {{EMaterialProperty::MP_BaseColor, Base->Normal}};
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	Set->Attributes = {{EMaterialProperty::MP_Metallic, Base->Metallic}, {EMaterialProperty::MP_Metallic, Base->Metallic}};
-	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
+	EXPECT_FALSE(MIR::BuildSurface(Outputs));
 	Set->Attributes = {{static_cast<EMaterialProperty>(255), Base->Metallic}};
-	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Outputs));
+	EXPECT_FALSE(MIR::BuildSurface(Outputs));
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }

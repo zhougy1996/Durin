@@ -39,17 +39,13 @@ namespace
 
 	auto MakeDefaultMaterialCompilerIR() -> Durin::MIR::FModule
 	{
-		Durin::MIR::FGraphBuilder Empty(std::span<Durin::DMaterialExpression* const>{});
-		return Empty.FinishSurface({}).IR;
+		return Durin::MIR::BuildSurface({}).IR;
 	}
 
 	auto MakeSyntheticMaterialCompilerInput() -> Durin::MIR::FCompilerInput
 	{
 		auto Recipe = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
-		std::vector<Durin::DMaterialExpression*> Expressions;
-		for (const auto& Expression : Recipe.Expressions) Expressions.push_back(Expression.Get());
-		Durin::MIR::FGraphBuilder Context(Expressions);
-		auto Built = Context.FinishSurface(Recipe.Outputs);
+		auto Built = Durin::MIR::BuildSurface(Recipe.Outputs);
 		check(Built);
 		Durin::MIR::FCompilerInput Input{{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
 			.Sources = std::move(Built.Sources)}};

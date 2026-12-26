@@ -11,6 +11,7 @@
 
 namespace Durin
 {
+	class DMaterialExpressionFunctionInput;
 	class DMaterialExpressionFunctionOutput;
 
 	DCLASS()
@@ -50,7 +51,7 @@ namespace Durin
 			const auto* Data = GetEditorOnlyData();
 			return Data ? Data->ExpressionCollection : Empty;
 		}
-		ENGINE_API auto FindInputPort(FGuid PortId) const -> const FMaterialFunctionPort*;
+		ENGINE_API auto FindInputTerminal(FGuid PortId) const -> DMaterialExpressionFunctionInput*;
 		ENGINE_API auto FindOutputTerminal(FGuid PortId) const -> DMaterialExpressionFunctionOutput*;
 		[[nodiscard]] ENGINE_API auto SetFunctionExpressions(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult;
 		ENGINE_API auto GetFunctionPresentation() const -> FMaterialFunctionPresentation;

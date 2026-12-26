@@ -30,7 +30,7 @@ node. The first diagnostic records a build failure.
 `ResolveIndex` requires an emitted value and `ResolveAttributes`
 returns a borrowed, read-only collection for the current build. Both report a
 type mismatch at the consumer. Function ports apply the declared type and
-stage constraints while the port is in diagnostic scope. `FEmitter` and `FGraphBuilder`
+stage constraints while the port is in diagnostic scope. `FEmitter` and the graph builder
 construct the module. `FCompilerInput` carries it to `MIR::Validate`,
 `MIR::Normalize`, and `MIR::EncodeCanonical`.
 `MIR::Normalize` returns the normalized value graph, roots and remapped source
@@ -56,9 +56,8 @@ root representation for both material output modes.
 each output with `Output(int32, Value)`. While deriving its signature, the
 function indexes input and output terminals by port GUID. Graph replacement refreshes
 this private index even when the signature stays the same. Calls and previews
-use it to resolve terminals. Expansion checks each saved output type against
-the resolved terminal's port and registers its value at the caller's binding
-index. The terminal uses its own port for casts and stage constraints.
+use it to resolve terminals. Expansion checks the requested output binding against
+the resolved terminal and reads its value in the child invocation. The terminal uses its own port for casts and stage constraints.
 The virtual interface has no default arguments or output-selection
 state. Expressions may use the emitter only during their Build call.
 
@@ -315,44 +314,45 @@ See [material package versions](../../ObjectSystem/Versioning.md#material-packag
 
 ## Traversal and invocation state
 
-`MIR::FGraphBuilder` manages a build session. Its private implementation owns
-graph admission, bounded depth-first
+`MIR::BuildGraph` follows explicit roots. `MIR::BuildSurface` follows the named inputs
+of a surface. Both use the same private builder for bounded depth-first
 traversal, function expansion, diagnostics and publication of detached results.
 `FEmitter` implements value operations, including input conversions, parameter
 reads, switches, attributes and constant folding. It emits typed instructions
 into the build's shared IR. Expressions use `Resolve`, `FunctionCall` and `Fail`
 to request graph traversal, subgraph expansion and diagnostics from the builder.
 
-An expression builds once per graph invocation. Output lookup happens after the
-node completes; partially registered outputs cannot satisfy a recursive request.
-Active-expression tracking rejects cycles across different outputs of one node.
-Each graph builder reuses one emitter. Output registration, diagnostics and IR
-source records read the builder's current expression ID. Recursive builds restore
-the caller's ID before it registers further outputs.
+An ordinary expression registers its outputs once per invocation. A function
+call registers a child invocation instead. Each requested output maps through
+the call's saved binding to a terminal in that child. Requests for different
+outputs reuse the child's expression cache.
 
-Input terminals read their own port declarations. Caller values are checked for
-stage compatibility when bound. A default referencing another input resolves
-that port by GUID and reuses its value, including caller overrides. The receiving
-port checks its own stage constraint. Signature validation rejects default
-cycles before the first expansion of each function and before resolving a
-preview. Default chains use the function input limit independently of expression
-traversal depth. Nested builds restore the current diagnostic node and port on
-scope exit.
+An input terminal requests its connected value in the parent invocation.
+Only inputs reached by the selected output need bindings or defaults. The
+active traversal tracks expression and invocation together across parent and
+child requests. This bounds chained calls without treating sibling uses of
+one function as recursive calls. Function recursion follows the parent chain.
 
-Each function invocation has independent input bindings, expression/output caches,
-and diagnostic call paths. The builder indexes expression membership once per
-function per build. Invocations share the build environment, detached IR storage,
-resource usage and expanded graph budgets. On the owning thread each
-invocation reads the function's expression collection and cached signature
-directly. The public builder retains its own copy of the caller's pointer array
-because that array may be temporary.
+A default that references another input resolves its terminal by GUID.
+Direct reads and default references share the same cached expression output
+and honor caller overrides. Source records identify the producing terminal.
+The receiving input checks its own type and stage constraints after resolution.
+Signature validation rejects cycles in default references. During evaluation
+these references count toward the ordinary expression traversal depth limit.
 
-Admission checks expression identities, declaration limits and parameter
-metadata across the collection. Ownership and signature checks are independent
-of MIR construction. Resolving an input checks its selected output, type and
-stage, and enforces traversal and expansion bounds.
-Surface finalization consumes the owning material閳ユ獨 named inputs and mode. Builds run on the owning thread and must finish
-before a graph edit or asynchronous dispatch.
+One stack-local builder owns the emitter, IR, traversal state and subgraph
+contexts for the synchronous build. Each invocation borrows its parent context
+and records its own diagnostic path. The builder keys cached outputs by
+context, expression and output index. Switching to a caller or callee restores
+the previous context on return. Only detached results and function owner
+stamps leave the build.
+
+Asset storage checks graph ownership, identities and parameter declarations.
+The material cache collects static switch declarations. MIR follows connected
+objects directly and checks selected outputs, types, stages and traversal
+bounds. Material capture also scans the owner's expressions for custom outputs
+because those terminals are independent of named surface inputs. Builds run
+synchronously on the owning thread before graph edits or asynchronous dispatch.
 
 ## Validation and publication
 
@@ -396,10 +396,8 @@ asset references, reject references to the prospective owner and record subtree
 heights to enforce depth limits even when callees are shared.
 
 Preview and compilation expand real calls. Expansion checks each referenced
-signature once, matches saved ports by ID and type, and checks required inputs.
-It guards active calls independently because builds can run without a dependency
-check. Only a standalone function preview supplies preview values for required
-inputs. The compiler checks the actual size of diagnostic source records.
+signature once and matches requested ports by ID and type. Only a standalone
+function preview supplies preview values for required inputs. The compiler checks the actual size of diagnostic source records.
 
 `Finish` and `FinishSurface` publish detached results and consume the build session.
 They set an explicit completed success flag, including for a valid empty build.

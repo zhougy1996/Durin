@@ -92,7 +92,6 @@ namespace Durin
 			auto operator=(const FEmitter&) -> FEmitter& = delete;
 			ENGINE_API auto SetCustomOutputs(const FMaterialCustomOutputDefinition& Definition,
 				std::span<const FMaterialExpressionInput> Inputs) -> void;
-			ENGINE_API auto IsCompilingMaterial() const -> bool;
 			ENGINE_API auto Output(int32 Index, FValue Value) -> void;
 			ENGINE_API auto Resolve(const FMaterialExpressionInput& Input) -> FValue;
 			ENGINE_API auto InputDefaultFloat(const FMaterialExpressionInput& Input, float Default) -> uint32;
@@ -152,24 +151,10 @@ namespace Durin
 			FGraphBuilderImpl& Builder;
 		};
 
-		// Owning-thread, single-use build session. Finish publishes detached results.
-		// Its lifetime must not cross a graph edit or an asynchronous dispatch.
-		class FGraphBuilder
-		{
-		public:
-			ENGINE_API explicit FGraphBuilder(std::span<DMaterialExpression* const> Expressions,
-				FBuildEnvironment Environment = {});
-			ENGINE_API ~FGraphBuilder();
-			FGraphBuilder(const FGraphBuilder&) = delete;
-			auto operator=(const FGraphBuilder&) -> FGraphBuilder& = delete;
-			ENGINE_API auto Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult;
-			ENGINE_API auto FinishSurface(const FMaterialRootInputs& Outputs) -> FBuildResult;
-		private:
-			std::unique_ptr<FGraphBuilderImpl> Impl;
-		};
-
+		// Follow connected inputs synchronously on the owning thread.
+		[[nodiscard]] ENGINE_API auto BuildSurface(const FMaterialRootInputs& Outputs,
+			FBuildEnvironment Environment = {}) -> FBuildResult;
 		[[nodiscard]] ENGINE_API auto BuildGraph(
-			std::span<DMaterialExpression* const> Expressions,
 			std::span<const FMaterialExpressionInput> Roots,
 			FBuildEnvironment Environment = {}) -> FBuildResult;
 	}

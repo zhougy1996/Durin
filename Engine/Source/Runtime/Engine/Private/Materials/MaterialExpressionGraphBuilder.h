@@ -12,18 +12,16 @@ namespace Durin { class DMaterialFunction; struct FMaterialGraphRoots; }
 
 namespace Durin::MIR
 {
-	// One graph invocation. Child invocations share IR storage, but own bindings and caches.
+	// One synchronous build owns the IR and every function invocation.
 	class FGraphBuilderImpl
 	{
 	public:
-		explicit FGraphBuilderImpl(std::span<DMaterialExpression* const> Expressions, FBuildEnvironment Environment = {});
-		explicit FGraphBuilderImpl(const FMaterialExpressionCollection& Collection,
-			FBuildEnvironment Environment = {}, bool bCompileReachableOnly = false);
+		explicit FGraphBuilderImpl(FBuildEnvironment Environment);
 		FGraphBuilderImpl(const FGraphBuilderImpl&) = delete;
 		auto operator=(const FGraphBuilderImpl&) -> FGraphBuilderImpl& = delete;
 		auto Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult;
-		auto TakeFunctionOwners(const DMaterialFunction* Preview) -> std::vector<FMaterialFunctionOwnerStamp>;
-		auto FinishFunctionPreview(const DMaterialFunction& Function, FGuid OutputId,
+		auto TakeFunctionOwners() -> std::vector<FMaterialFunctionOwnerStamp>;
+		auto FinishFunctionPreview(const DMaterialFunction& Preview, FGuid OutputId,
 			const FMaterialGraphRoots* Demanded) -> FBuildResult;
 		template<typename RootOwner>
 		auto FinishSurface(const RootOwner& Outputs, EMaterialDomain Domain = EMaterialDomain::Surface,
@@ -31,54 +29,40 @@ namespace Durin::MIR
 	private:
 		auto FunctionPreviewInput(EMaterialProgramValueType Type) -> FValue;
 		auto FunctionPreviewColor(const FValue& Value, EMaterialProgramValueType Type) -> uint32;
-		auto BuildCustomOutputs(const FMaterialGraphRoots* Demanded) -> void;
+		auto BuildCustomOutputs(std::span<const TObjectPtr<DMaterialExpression>> Expressions, const FMaterialGraphRoots* Demanded) -> void;
 		friend class FEmitter;
 		auto Resolve(const FMaterialExpressionInput& Input) -> FValue;
-		auto FunctionCall(const DMaterialExpressionFunctionCall& Call) -> void;
 		auto Fail(std::string Message, FGuid PortId = {}) -> uint32;
-		struct FFunctionState
+		struct FSubgraphContext
 		{
-			FMaterialFunctionOwnerStamp Owner;
-			std::unordered_map<FGuid, uint32> ExpressionIndices;
-		};
-		struct FSharedState
-		{
-			FBuildResult Result;
-			// Appending a surface must preserve earlier references, even after a child builder exits.
-			std::deque<FAttributes> Attributes;
-			std::vector<uint32> Depths;
-			uint32 LinkCount = 0;
-			std::vector<const DMaterialFunction*> ActiveFunctions;
-			std::map<const DMaterialFunction*, FFunctionState> Functions;
-			std::unordered_map<FGuid, uint32> RootExpressionIndices;
-			FBuildEnvironment Environment;
-			std::vector<TObjectPtr<DMaterialExpression>> RootExpressions;
-			std::unordered_map<FName, ETextureUsage> TextureUsages;
+			FSubgraphContext* Parent = nullptr;
+			const DMaterialExpressionFunctionCall* Call = nullptr;
+			const DMaterialFunction* Function = nullptr;
+			std::string FunctionPath;
+			std::vector<FGuid> CallPath;
+			const DMaterialExpression* CurrentExpression = nullptr;
+			FGuid DiagnosticPort{};
 		};
 #if DURIN_WITH_EDITORONLY_DATA
-		FGraphBuilderImpl(FGraphBuilderImpl& Parent, const DMaterialFunction& Function, FFunctionState& State, FGuid CallId);
+		auto CheckFunctionSignature(const FSubgraphContext& Scope) -> void;
+		auto ResolveFunctionOutput(FSubgraphContext& Child, int32 Index) -> FValue;
 #endif
-		auto Admit(std::span<const TObjectPtr<DMaterialExpression>> InExpressions) -> void;
-		bool bCompileReachableOnly = false;
-		bool bFunctionPreview = false;
-#if DURIN_WITH_EDITORONLY_DATA
-		auto CheckFunctionSignature(const DMaterialFunction& Function) -> void;
-#endif
-		std::shared_ptr<FSharedState> Shared = std::make_shared<FSharedState>();
-		FBuildResult& Result = Shared->Result;
-		bool bFunction = false;
-		std::string FunctionPath;
-		std::vector<FGuid> CallPath;
-		FGuid CurrentExpressionId{};
+		FBuildEnvironment Environment;
+		FBuildResult Result;
 		FEmitter Emitter{*this};
-		FGuid DiagnosticPort{};
-		std::map<FGuid, FValue> BoundInputs;
-		// GUIDs identify members. Output dependencies determine emission order.
-		std::span<const TObjectPtr<DMaterialExpression>> Expressions;
-		std::unordered_map<FGuid, uint32>& ExpressionIndices = Shared->RootExpressionIndices;
-		std::map<std::pair<FGuid, int32>, FValue> Values;
-		std::set<FGuid> Active;
-		std::set<FGuid> Built;
+		// Values borrow attributes across invocations. Appending must preserve their addresses.
+		std::deque<FAttributes> AttributeValues;
+		std::vector<uint32> Depths;
+		uint32 LinkCount = 0;
+		std::map<const DMaterialFunction*, FMaterialFunctionOwnerStamp> Functions;
+		std::unordered_map<FName, ETextureUsage> TextureUsages;
+		FSubgraphContext RootContext;
+		FSubgraphContext* Context = &RootContext;
+		using FExpressionKey = std::pair<const FSubgraphContext*, const DMaterialExpression*>;
+		std::set<FExpressionKey> Active;
+		std::set<FExpressionKey> Built;
+		std::map<std::pair<FExpressionKey, int32>, FValue> Values;
+		std::map<FExpressionKey, FSubgraphContext> Subgraphs;
 		auto BuildExpression(const DMaterialExpression& Expression) -> void;
 		auto ReportMissingOutput(const DMaterialExpression& Expression, const FMaterialExpressionInput& Input) -> void;
 	};

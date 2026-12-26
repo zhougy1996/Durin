@@ -26,7 +26,8 @@
 
 namespace Durin
 {
-	auto MIR::FGraphBuilderImpl::BuildCustomOutputs(const FMaterialGraphRoots* Demanded) -> void
+	auto MIR::FGraphBuilderImpl::BuildCustomOutputs(std::span<const TObjectPtr<DMaterialExpression>> Expressions,
+		const FMaterialGraphRoots* Demanded) -> void
 	{
 		std::set<std::string_view> Seen;
 		for (DMaterialExpression* Expression : Expressions)
@@ -108,7 +109,10 @@ namespace Durin
 			Root.bExpression = true; Root.ExpressionIndex = Index;
 		}
 
-		if (Result.Diagnostics.empty() && !PreviewOutput) BuildCustomOutputs(Demanded);
+#if DURIN_WITH_EDITORONLY_DATA
+		if constexpr (std::same_as<RootOwner, DMaterial>)
+			if (Result.Diagnostics.empty()) BuildCustomOutputs(Outputs.GetExpressionCollection().Expressions, Demanded);
+#endif
 		return Finish({});
 	}
 
@@ -159,34 +163,32 @@ namespace Durin
 		return Emitter.ValidCast(Index, T::Float3);
 	}
 
-	auto MIR::FGraphBuilderImpl::TakeFunctionOwners(const DMaterialFunction* Preview) -> std::vector<FMaterialFunctionOwnerStamp>
+	auto MIR::FGraphBuilderImpl::TakeFunctionOwners() -> std::vector<FMaterialFunctionOwnerStamp>
 	{
+		const auto* Preview = RootContext.Function;
 		std::vector<FMaterialFunctionOwnerStamp> Owners;
-		Owners.reserve(Shared->Functions.size() + (Preview ? 1 : 0));
-		if (Preview) Owners.push_back({FObjectKey(Preview), std::move(FunctionPath), Preview->GetFunctionRevision()});
-		for (auto& [Function, State] : Shared->Functions) Owners.push_back(std::move(State.Owner));
+		Owners.reserve(Functions.size() + (Preview ? 1 : 0));
+		if (Preview) Owners.push_back({FObjectKey(Preview), std::move(RootContext.FunctionPath), Preview->GetFunctionRevision()});
+		for (auto& [Asset, Owner] : Functions) Owners.push_back(std::move(Owner));
 		std::ranges::sort(Owners, {}, &FMaterialFunctionOwnerStamp::AssetPath);
 		return Owners;
 	}
 
-	auto MIR::FGraphBuilderImpl::FinishFunctionPreview(const DMaterialFunction& Function,
+	auto MIR::FGraphBuilderImpl::FinishFunctionPreview(const DMaterialFunction& Preview,
 		FGuid OutputId, const FMaterialGraphRoots* Demanded) -> FBuildResult
 	{
-		bFunction = true;
-		FunctionPath = Function.GetObjectPath();
-		bFunctionPreview = true;
-		auto* Terminal = Function.FindOutputTerminal(OutputId);
+		RootContext.Function = &Preview;
+		RootContext.FunctionPath = Preview.GetObjectPath();
+		auto* Terminal = Preview.FindOutputTerminal(OutputId);
 		if (!Terminal)
 		{
 			Fail("The preview output no longer exists.", OutputId);
 			return Finish({});
 		}
-		CheckFunctionSignature(Function);
+		CheckFunctionSignature(RootContext);
 		if (!Result.Diagnostics.empty()) return Finish({});
 		const auto& Output = Terminal->Port;
-		Shared->ActiveFunctions.push_back(&Function);
 		const auto OutputValue = Resolve({Terminal});
-		Shared->ActiveFunctions.pop_back();
 		FMaterialRootInputs Roots;
 		Roots.bUseMaterialAttributes = Output.Type == EMaterialProgramValueType::MaterialAttributes;
 		std::optional<uint32> PreviewValue;
@@ -197,9 +199,9 @@ namespace Durin
 	}
 #endif
 
-	auto MIR::FGraphBuilder::FinishSurface(const FMaterialRootInputs& Outputs) -> MIR::FBuildResult
+	auto MIR::BuildSurface(const FMaterialRootInputs& Outputs, FBuildEnvironment Environment) -> MIR::FBuildResult
 	{
-		return Impl->FinishSurface(Outputs);
+		return FGraphBuilderImpl(std::move(Environment)).FinishSurface(Outputs);
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
@@ -239,7 +241,6 @@ namespace Durin
 			}
 		}
 		const auto* Function = Owner->GetFunctionPreviewSource();
-		const auto& SourceExpressions = Function ? Function->GetExpressionCollection() : Owner->GetExpressionCollection();
 		const bool ForCompilation = Purpose == EMaterialCapturePurpose::Compilation;
 		const auto Properties = Selection ? Selection->ShaderProperties : Material.GetStaticProperties();
 		const auto Domain = Owner->GetDomain();
@@ -249,8 +250,8 @@ namespace Durin
 			Selection->SelectDependencies(Environment);
 		}
 		const auto* Demanded = ForCompilation ? &Selection->GraphRoots : nullptr;
-		MIR::FGraphBuilderImpl Context(SourceExpressions, {.Quality = Environment.Quality, .FeatureLevel = Environment.FeatureLevel,
-			.StaticBools = Environment.StaticBools}, ForCompilation);
+		MIR::FGraphBuilderImpl Context({.Quality = Environment.Quality, .FeatureLevel = Environment.FeatureLevel,
+			.StaticBools = Environment.StaticBools});
 		auto Built = Function ? Context.FinishFunctionPreview(*Function, Owner->GetFunctionPreviewOutput(), Demanded)
 			: Context.FinishSurface(*Owner, Domain, Demanded);
 		if (!Built)
@@ -261,7 +262,7 @@ namespace Durin
 		MIR::FCompilerInput Snapshot{{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
 			.Collections = std::move(Built.Collections),
 			.StaticProperties = Properties, .Sources = std::move(Built.Sources)}, std::move(Environment)};
-		Result.Snapshot.emplace(FMaterialCompilerSnapshot{std::move(Snapshot), Context.TakeFunctionOwners(Function)});
+		Result.Snapshot.emplace(FMaterialCompilerSnapshot{std::move(Snapshot), Context.TakeFunctionOwners()});
 		return Result;
 #endif
 	}

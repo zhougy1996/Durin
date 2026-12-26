@@ -385,7 +385,6 @@ TEST_F(FMaterialParameterCollectionTests,
 TEST_F(FMaterialParameterCollectionTests,
 	ExpandedClosureRejectsMoreThanFourCollections)
 {
-	std::vector<DMaterialExpression*> Expressions;
 	std::vector<FMaterialExpressionInput> Roots;
 	for (uint32 Index = 0; Index < 5; ++Index)
 	{
@@ -398,10 +397,9 @@ TEST_F(FMaterialParameterCollectionTests,
 		Expression->Id = FGuid::NewGuid();
 		Expression->Collection = Collection;
 		Expression->ParameterId = Value.Id;
-		Expressions.push_back(Expression);
 		Roots.push_back({Expression});
 	}
-	const auto Built = MIR::BuildGraph(Expressions, Roots);
+	const auto Built = MIR::BuildGraph(Roots);
 	ASSERT_FALSE(Built);
 	ASSERT_FALSE(Built.Diagnostics.empty());
 	EXPECT_EQ(Built.Diagnostics.front().Message, "A material closure may reference at most four parameter collections.");
@@ -430,11 +428,9 @@ TEST_F(FMaterialParameterCollectionTests,
 	auto* Call = Make<DMaterialExpressionFunctionCall>("CollectionFunctionCall");
 	Call->Id = FGuid::NewGuid();
 	ASSERT_TRUE(Call->SetMaterialFunction(Function));
-	const std::array<DMaterialExpression*, 1> RootExpressions{Call};
-	MIR::FGraphBuilder Builder(RootExpressions);
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_BaseColor).Connection = {Call, 0, Terminal->Port.Id};
-	const auto Built = Builder.FinishSurface(Outputs);
+	const auto Built = MIR::BuildSurface(Outputs);
 	ASSERT_TRUE(Built) << (Built.Diagnostics.empty() ? "no diagnostic"
 		: Built.Diagnostics.front().Message);
 	ASSERT_EQ(Built.Collections.size(), 1u);

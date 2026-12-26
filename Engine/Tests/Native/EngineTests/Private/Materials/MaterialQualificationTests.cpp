@@ -392,8 +392,6 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 		auto& Result = Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, Type::Float,
 			{Testing::MakeLink(*Chain), Testing::MakeLink(QualityFeature)}, {}, {});
 		Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = Testing::MakeLink(Result);
-		std::vector<DMaterialExpression*> Expressions;
-		for (const auto& Expression : Graph.Expressions) Expressions.push_back(Expression.Get());
 		FMaterialCompilerEnvironment BaseEnvironment;
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(BaseEnvironment));
 		std::vector<std::shared_ptr<const FMaterialShaderMap>> Programs;
@@ -403,9 +401,8 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 			for (const auto FeatureLevel : {ERHIFeatureLevel::ES3_1,
 				ERHIFeatureLevel::SM5, ERHIFeatureLevel::SM6})
 			{
-				MIR::FGraphBuilder Builder(Expressions, {.Quality = QualityLevel,
+				auto Built = MIR::BuildSurface(Graph.Outputs, {.Quality = QualityLevel,
 					.FeatureLevel = FeatureLevel, .StaticBools = StaticBools});
-				auto Built = Builder.FinishSurface(Graph.Outputs);
 				ASSERT_TRUE(Built);
 				MIR::FCompilerInput Input{{.IR = std::move(Built.IR)}};
 				Input.Environment = BaseEnvironment;

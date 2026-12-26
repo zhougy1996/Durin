@@ -42,9 +42,8 @@ namespace
 		-> std::shared_ptr<const Durin::FMaterialShaderMap>
 	{
 		using namespace Durin;
-		MIR::FGraphBuilder Graph(std::span<DMaterialExpression* const>{});
 		MIR::FCompilerInput Input;
-		Input.IR = Graph.FinishSurface({}).IR;
+		Input.IR = MIR::BuildSurface({}).IR;
 		Input.StaticProperties.ShadingModel = ShadingModel;
 		auto& Color = Input.IR.GetAttribute(ShadingModel == EMaterialShadingModel::Unlit
 			? EMaterialProperty::MP_EmissiveColor : EMaterialProperty::MP_BaseColor);

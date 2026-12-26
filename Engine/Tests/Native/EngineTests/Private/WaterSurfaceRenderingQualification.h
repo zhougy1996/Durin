@@ -60,8 +60,7 @@ namespace
 
 		using Type = EMaterialProgramValueType;
 		MIR::FCompilerInput Input;
-		MIR::FGraphBuilder Empty(std::span<DMaterialExpression* const>{});
-		Input.IR = Empty.FinishSurface({}).IR;
+		Input.IR = MIR::BuildSurface({}).IR;
 		Input.StaticProperties.bTwoSided = true;
 		auto Add = [&](MIR::FNode Node) {
 			std::vector<FMaterialValueSemantics> Arguments;

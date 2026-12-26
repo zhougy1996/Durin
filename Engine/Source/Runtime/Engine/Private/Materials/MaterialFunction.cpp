@@ -53,10 +53,10 @@ namespace Durin
 		return Expressions[Found->second].Get();
 	}
 
-	auto DMaterialFunction::FindInputPort(FGuid PortId) const -> const FMaterialFunctionPort*
+	auto DMaterialFunction::FindInputTerminal(FGuid PortId) const -> DMaterialExpressionFunctionInput*
 	{
-		const auto* Input = Cast<DMaterialExpressionFunctionInput>(FindTerminal(PortId));
-		return Input && Input->Port.Id == PortId ? &Input->Port : nullptr;
+		auto* Input = Cast<DMaterialExpressionFunctionInput>(FindTerminal(PortId));
+		return Input && Input->Port.Id == PortId ? Input : nullptr;
 	}
 
 	auto DMaterialFunction::FindOutputTerminal(FGuid PortId) const -> DMaterialExpressionFunctionOutput*

@@ -4,12 +4,10 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialCustomOutput.h"
 #include "MaterialShaderReload.h"
-#include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionIO.h"
 
 namespace Durin::MIR
 {
-	auto FEmitter::IsCompilingMaterial() const -> bool { return Builder.bCompileReachableOnly; }
 
 	auto FEmitter::SetCustomOutputs(const FMaterialCustomOutputDefinition& Definition,
 		std::span<const FMaterialExpressionInput> Inputs) -> void
@@ -49,7 +47,7 @@ namespace Durin::MIR
 		if (Index < 0) return Fail("Expression Build registered a negative output index.");
 		if (!Value.IsValid(Builder.Result.IR.Nodes.size()))
 			return Fail("Expression Build registered an invalid IR index.");
-		if (!Builder.Values.try_emplace({Builder.CurrentExpressionId, Index}, std::move(Value)).second)
+		if (!Builder.Values.try_emplace({{Builder.Context, Builder.Context->CurrentExpression}, Index}, std::move(Value)).second)
 			Fail("Expression Build registered an output more than once.");
 	}
 
@@ -161,11 +159,6 @@ namespace Durin::MIR
 			.Inputs = {CastNumericOperand(A, Width), CastNumericOperand(B, Width), CastNumericOperand(C, Width)}});
 	}
 
-	auto FEmitter::FunctionCall(const DMaterialExpressionFunctionCall& Call) -> void
-	{
-		Builder.FunctionCall(Call);
-	}
-
 	auto FEmitter::CallShaderFunctionFile(std::string_view Source, FShaderFunction Signature,
 		std::span<const uint32> Arguments) -> uint32
 	{
@@ -219,7 +212,7 @@ namespace Durin::MIR
 			if (!MaterialStagesContain(GetNode(Input).LegalStages, Field.Semantics.Stages))
 				return Builder.Fail("Material attribute has an incompatible evaluation stage.");
 		}
-		return FValue(Builder.Shared->Attributes.emplace_back(std::move(Values)));
+		return FValue(Builder.AttributeValues.emplace_back(std::move(Values)));
 	}
 
 	auto FEmitter::ResolveAttributes(const FMaterialExpressionInput& Input) -> const FAttributes*
@@ -325,10 +318,10 @@ namespace Durin::MIR
 			return Builder.Fail("Expression opcode, result width, or input count is invalid.");
 
 		if (Result.IR.Nodes.size() >= MaterialFunctionMaxExpandedNodes
-			|| Builder.Shared->LinkCount + Node.Inputs.size() > MaterialFunctionMaxExpandedLinks)
+			|| Builder.LinkCount + Node.Inputs.size() > MaterialFunctionMaxExpandedLinks)
 			return Builder.Fail("Expression Build exceeds the expanded IR node or link bound.");
 		uint32 Depth;
-		const auto Stages = MaterialBuildPrivate::ValidateInstruction(Node, *Signature, Result.IR.Nodes, Builder.Shared->Depths, Depth);
+		const auto Stages = MaterialBuildPrivate::ValidateInstruction(Node, *Signature, Result.IR.Nodes, Builder.Depths, Depth);
 		if (!Stages) return Builder.Fail(Stages.error());
 		Node.LegalStages = *Stages;
 		if (Matches(Node.Instruction, EOperator::Normalize) && Node.ResultType == EMaterialProgramValueType::Float)
@@ -341,11 +334,11 @@ namespace Durin::MIR
 			Depth = 1;
 		}
 		const auto Index = static_cast<uint32>(Result.IR.Nodes.size());
-		Builder.Shared->LinkCount += static_cast<uint32>(Node.Inputs.size());
+		Builder.LinkCount += static_cast<uint32>(Node.Inputs.size());
 		Result.IR.Nodes.push_back(std::move(Node));
-		Builder.Shared->Depths.push_back(Depth);
-		Result.Sources.push_back({.ExpressionIndex = Index, .NodeId = Builder.CurrentExpressionId,
-			.PortId = Builder.DiagnosticPort, .FunctionAssetPath = Builder.FunctionPath, .CallPath = Builder.CallPath});
+		Builder.Depths.push_back(Depth);
+		Result.Sources.push_back({.ExpressionIndex = Index, .NodeId = Builder.Context->CurrentExpression ? Builder.Context->CurrentExpression->Id : FGuid{},
+			.PortId = Builder.Context->DiagnosticPort, .FunctionAssetPath = Builder.Context->FunctionPath, .CallPath = Builder.Context->CallPath});
 		return Index;
 	}
 
@@ -456,23 +449,23 @@ namespace Durin::MIR
 		const auto* StaticBool = Selector.GetStaticBool();
 		if (!StaticBool) return Builder.Fail("Expression input has an incompatible type.");
 		bool bSelected = StaticBool->DefaultValue;
-		if (const auto Found = std::ranges::find(Builder.Shared->Environment.StaticBools,
+		if (const auto Found = std::ranges::find(Builder.Environment.StaticBools,
 			StaticBool->DeclarationId, &FMaterialStaticBoolValue::DeclarationId);
-			Found != Builder.Shared->Environment.StaticBools.end()) bSelected = Found->Value;
+			Found != Builder.Environment.StaticBools.end()) bSelected = Found->Value;
 		return ResolveSwitchInput(bSelected ? TrueValue : FalseValue);
 	}
 
 	auto FEmitter::QualitySwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
 		const FMaterialExpressionInput& High) -> uint32
 	{
-		const bool bLow = Builder.Shared->Environment.Quality == EMaterialQualityLevel::Low;
+		const bool bLow = Builder.Environment.Quality == EMaterialQualityLevel::Low;
 		return ResolveSwitchInput(DefaultValue, bLow ? Low : High);
 	}
 
 	auto FEmitter::FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
 		const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> uint32
 	{
-		const auto Level = Builder.Shared->Environment.FeatureLevel;
+		const auto Level = Builder.Environment.FeatureLevel;
 		const auto& Selected = Level == ERHIFeatureLevel::ES3_1 ? ES3_1 : Level == ERHIFeatureLevel::SM5 ? SM5 : SM6;
 		return ResolveSwitchInput(DefaultValue, Selected);
 	}
@@ -482,8 +475,8 @@ namespace Durin::MIR
 		if (Index >= Builder.Result.IR.Nodes.size()) return false;
 		const auto& Node = GetNode(Index);
 		if (!MIR::Matches(Node.GetInstruction(), MIR::EParameter::TextureParameter)) return false;
-		const auto Usage = Builder.Shared->TextureUsages.find(FName(std::get<FParameter>(Node.Instruction).Name));
-		return Usage != Builder.Shared->TextureUsages.end() && Usage->second == ETextureUsage::Normal;
+		const auto Usage = Builder.TextureUsages.find(FName(std::get<FParameter>(Node.Instruction).Name));
+		return Usage != Builder.TextureUsages.end() && Usage->second == ETextureUsage::Normal;
 	}
 
 	auto FEmitter::Fail(std::string Message, FGuid PortId) -> void

@@ -27,7 +27,7 @@ namespace Durin
 	}
 	auto DMaterialExpressionSingleLayerWaterOutput::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		if (Emitter.IsCompilingMaterial() && !ScatteringCoefficients.IsConnected() && !AbsorptionCoefficients.IsConnected() && !PhaseG.IsConnected())
+		if (!ScatteringCoefficients.IsConnected() && !AbsorptionCoefficients.IsConnected() && !PhaseG.IsConnected())
 			return Emitter.Fail("No inputs to Single Layer Water Material.");
 		Emitter.SetCustomOutputs(GetOutputDefinition(),
 			std::array{ScatteringCoefficients, AbsorptionCoefficients, PhaseG, ColorScaleBehindWater});
