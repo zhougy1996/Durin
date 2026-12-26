@@ -813,6 +813,20 @@ TEST(FCookObjectLifecycleTests, FamilyCookHelpersAreNotPublicApi)
 	EXPECT_FALSE(HasPublicAddToCook<DMaterial>);
 }
 
+TEST(FCookDependencyTests, RetainedByteLimitAccumulatesAndRejectsOverflow)
+{
+	constexpr uint64 Limit = 1024ull * 1024 * 1024;
+	uint64 Retained = 0;
+	EXPECT_TRUE(AssetPrivate::TryRetainCookBytes(Limit / 2, Retained, Limit));
+	EXPECT_TRUE(AssetPrivate::TryRetainCookBytes(Limit / 2 - 1, Retained, Limit));
+	EXPECT_FALSE(AssetPrivate::TryRetainCookBytes(2, Retained, Limit));
+	EXPECT_EQ(Retained, Limit - 1);
+	EXPECT_TRUE(AssetPrivate::TryRetainCookBytes(1, Retained, Limit));
+	EXPECT_FALSE(AssetPrivate::TryRetainCookBytes(std::numeric_limits<uint64>::max(), Retained, Limit));
+	EXPECT_EQ(Retained, Limit);
+}
+
+#if DURIN_WITH_EDITOR
 TEST(FCookSavePlanTests, CapturesWithoutAnOutputRootAndIsDeterministic)
 {
 	std::string Error;
@@ -834,19 +848,6 @@ TEST(FCookSavePlanTests, CapturesWithoutAnOutputRootAndIsDeterministic)
 	EXPECT_EQ(FirstPlans[0].GetPackagePath(), Path);
 	EXPECT_FALSE(FirstPlans[0].GetPackageDigest().IsZero());
 	EXPECT_FALSE(FirstPlans[0].GetSegmentDigest().IsZero());
-}
-
-TEST(FCookDependencyTests, RetainedByteLimitAccumulatesAndRejectsOverflow)
-{
-	constexpr uint64 Limit = 1024ull * 1024 * 1024;
-	uint64 Retained = 0;
-	EXPECT_TRUE(AssetPrivate::TryRetainCookBytes(Limit / 2, Retained, Limit));
-	EXPECT_TRUE(AssetPrivate::TryRetainCookBytes(Limit / 2 - 1, Retained, Limit));
-	EXPECT_FALSE(AssetPrivate::TryRetainCookBytes(2, Retained, Limit));
-	EXPECT_EQ(Retained, Limit - 1);
-	EXPECT_TRUE(AssetPrivate::TryRetainCookBytes(1, Retained, Limit));
-	EXPECT_FALSE(AssetPrivate::TryRetainCookBytes(std::numeric_limits<uint64>::max(), Retained, Limit));
-	EXPECT_EQ(Retained, Limit);
 }
 
 TEST(FCookSavePlanTests, RejectsInvalidAndDuplicatePackagesAndConsumesFailedBatch)
@@ -889,6 +890,21 @@ TEST(FCookSavePlanTests, RejectsInvalidAndDuplicatePackagesAndConsumesFailedBatc
 	ASSERT_TRUE(UnloadPackage(Alias, EAssetPackageUnloadPolicy::DiscardUnsaved));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 }
+#else
+TEST(FCookSavePlanTests, GameRejectsCookPreparationWithoutRetainingThePackage)
+{
+	(void)MakePackageBytes();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Game/Detached", Path));
+	auto* Package = CreatePackage(Path);
+	ASSERT_TRUE(NewObject<DObject>(Package, "Root"));
+	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	const auto Result = Context.AddPackage(Package);
+	EXPECT_EQ(Result.Error.Code, ECookPlanError::Projection);
+	EXPECT_EQ(Context.GetPendingPackageCount(), 0u);
+	EXPECT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
+}
+#endif
 
 namespace
 {
