@@ -10,7 +10,6 @@
 #include "RDG/RDG.h"
 #include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGParameterStruct.h"
-#include "Renderers/MeshVertexFactory.h"
 #include "Renderers/MeshPassTypes.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "HitProxy.h"
@@ -137,27 +136,6 @@ TEST_F(FRendererSceneContractTests, BufferVisualizationPreservesSelectionAndOver
 	EXPECT_EQ(Data.GetOverviewMaterials().size(), 16u);
 	Data.Shutdown();
 	EXPECT_TRUE(Data.GetOverviewMaterials().empty());
-}
-
-TEST_F(FRendererSceneContractTests, ForwardStateRespectsMaterialDepthAndBlendPolicy)
-{
-	using namespace Durin;
-	using namespace Durin::RendererPrivate;
-	const auto Forward = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
-	for (const auto Blend : {EMaterialBlendMode::Opaque, EMaterialBlendMode::Masked, EMaterialBlendMode::Translucent})
-		for (const auto Policy : {EMaterialDepthWritePolicy::Automatic, EMaterialDepthWritePolicy::Enabled, EMaterialDepthWritePolicy::Disabled})
-		{
-			FMaterialStaticProperties Material;
-			Material.BlendMode = Blend;
-			Material.DepthWritePolicy = Policy;
-			const auto State = Forward->GetRenderState(Material, {});
-			const auto& Depth = State.DepthStencilState->GetInitializer();
-			EXPECT_TRUE(Depth.bEnableTest);
-			EXPECT_EQ(Depth.CompareOp, ERHIDepthCompareOp::DepthNearOrEqual);
-			EXPECT_EQ(Depth.bEnableWrite, Policy == EMaterialDepthWritePolicy::Enabled
-				|| (Policy == EMaterialDepthWritePolicy::Automatic && Blend != EMaterialBlendMode::Translucent));
-			EXPECT_EQ(State.BlendState->GetInitializer()[0].bEnable, Blend == EMaterialBlendMode::Translucent);
-		}
 }
 
 // View-state ownership must remain unique while movable across viewport owners.
@@ -1750,13 +1728,12 @@ TEST_F(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHono
 TEST_F(FRendererSceneContractTests, CollectsIndependentGeometrySnapshotsTransactionally)
 {
 	using namespace Durin;
-	class alignas(64) FTestBinding final : public FVertexFactoryBinding
+	class alignas(64) FTestBinding final : public FVertexFactoryInputBinding
 	{
 	public:
 		explicit FTestBinding(int& InDestructions) : Destructions(InDestructions) {}
 		~FTestBinding() override { ++Destructions; }
-		auto GetFactoryKey() const -> FXxHash64 override { return {123}; }
-		auto GetLayoutKey() const -> FXxHash64 override { return {456}; }
+		auto GetType() const -> const FVertexFactoryType& override { return *FStaticMeshBatchBinding::StaticType(); }
 	private:
 		int& Destructions;
 	};
@@ -1767,8 +1744,6 @@ TEST_F(FRendererSceneContractTests, CollectsIndependentGeometrySnapshotsTransact
 			.PrimitiveId = FPrimitiveComponentId(77),
 			.BatchId = 5,
 			.WorldBounds = FBox({-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}),
-			.FactoryKey = Binding->GetFactoryKey(),
-			.LayoutKey = Binding->GetLayoutKey(),
 			.Binding = Binding}};
 		FMeshBatchCollector Collector(EMeshCollectionPurpose::Receiver);
 		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::Empty);
@@ -1809,9 +1784,6 @@ TEST_F(FRendererSceneContractTests, CollectsIndependentGeometrySnapshotsTransact
 			FRHIBufferCreateDesc::CreateIndex("WrongVertexUsage", 36, 4));
 		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
 		Batch.Elements.back().Vertices = Element.Vertices;
-		Batch.LayoutKey = {999};
-		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
-		Batch.LayoutKey = Binding->GetLayoutKey();
 		Batch.bUseForMaterial = false;
 		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::Excluded);
 		Batch.bUseForMaterial = true;
@@ -1919,11 +1891,11 @@ TEST_F(FRendererSceneContractTests, PublishedGeometryAdmissionRejectsMixedOrMism
 	Batch.WorldBounds = FBox(FVector3(-1.0), FVector3(1.0));
 	Batch.GeometryRecord = *Published;
 	Batch.Binding = (*Published)->GetBinding();
-	Batch.FactoryKey = Batch.Binding->GetFactoryKey();
-	Batch.LayoutKey = Batch.Binding->GetLayoutKey();
 	FMeshBatchCollector Collector(EMeshCollectionPurpose::Receiver);
-	EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
-	Batch.PublishedMaterials.resize(1);
+	Batch.SegmentIndex = 0;
+	Batch.SegmentCount = 2;
+	EXPECT_EQ(Collector.Validate(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
+	Batch.SegmentCount = 1;
 	Batch.Elements.emplace_back();
 	EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
 	Batch.Elements.clear();
@@ -2031,30 +2003,18 @@ TEST_F(FRendererSceneContractTests, CompiledSurfaceLayoutsRejectUnsupportedContr
 
 
 
-TEST_F(FRendererSceneContractTests, ResolvesRegisteredMeshFactoriesWithoutFamilyDispatch)
+TEST_F(FRendererSceneContractTests, UsesDistinctLocalAndSplineVertexShaders)
 {
 	using namespace Durin;
 	using namespace Durin::RendererPrivate;
-	const auto Local = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
-	const auto Spline = FindMeshVertexFactory(FSplineMeshBatchBinding{}.GetFactoryKey());
-	ASSERT_TRUE(Local);
-	ASSERT_TRUE(Spline);
-	EXPECT_NE(Local->GetType().GetStableKey(), Spline->GetType().GetStableKey());
-	EXPECT_NE(Local->GetLayoutKey(), Spline->GetLayoutKey());
-	for (uint32 Pass = 0; Pass < 3; ++Pass)
-	{
-		ASSERT_NE(Local->GetShaderType(Pass), nullptr);
-		ASSERT_NE(Spline->GetShaderType(Pass), nullptr);
-		EXPECT_NE(Local->GetShaderType(Pass), Spline->GetShaderType(Pass));
-	}
-	EXPECT_EQ(Local->GetShaderType(99), nullptr);
-	EXPECT_EQ(Spline->GetShaderType(99), nullptr);
-	EXPECT_FALSE(FindMeshVertexFactory({0}));
-	EXPECT_FALSE(RegisterMeshVertexFactory(nullptr));
-	EXPECT_FALSE(RegisterMeshVertexFactory(Local));
-	EXPECT_EQ(FindMeshVertexFactory(Local->GetType().GetStableKey()), Local);
+	const auto* Local = FStaticMeshBatchBinding::StaticType();
+	const auto* Spline = FSplineMeshBatchBinding::StaticType();
+	EXPECT_NE(Local, Spline);
+	const auto* LocalShader = Local->GetVertexShader();
+	const auto* SplineShader = Spline->GetVertexShader();
+	ASSERT_TRUE(LocalShader && SplineShader);
+	EXPECT_NE(LocalShader, SplineShader);
 	FShaderCompileOptions Options(VulkanShaderTarget);
-	const auto* SplineShader = Spline->GetShaderType(MaterialMeshPassForward);
 	SplineShader->ModifyCompilationEnvironment({SplineShader, SplineShader->GetVirtualShaderPath(), SplineShader->GetEntryPoint(), SplineShader->GetFrequency()}, Options);
 	EXPECT_TRUE(std::ranges::any_of(Options.Macros, [](const auto& Macro) {
 		return Macro.Name == "DURIN_SPLINE_MESH" && Macro.Value == "1";

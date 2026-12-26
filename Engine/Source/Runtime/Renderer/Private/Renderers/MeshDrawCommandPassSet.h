@@ -130,10 +130,9 @@ namespace Durin
 		FGPUSceneView GPUSceneView;
 		std::shared_ptr<const FSkyLightingGeneration> Environment;
 		std::vector<std::shared_ptr<const struct FDynamicMeshElements>> DynamicMeshes;
-		std::deque<FMeshMaterialUniforms> MaterialUniforms;
 		FStaticMeshRenderObservations Observations;
 		std::unique_ptr<RendererPrivate::FDynamicMeshCommandBuildContext, FMeshPassDeleter> DynamicCommands;
-		// Drain pass tasks before releasing their batch and uniform inputs on early exits.
+		// Drain pass tasks before releasing their batch inputs on early exits.
 		std::array<FMeshPassPtr, RendererPrivate::MeshPassSlotCount> Entries;
 	};
 

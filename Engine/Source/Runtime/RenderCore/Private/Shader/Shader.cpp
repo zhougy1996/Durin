@@ -1,4 +1,5 @@
 #include "Shader/Shader.h"
+#include "VertexFactory.h"
 #include "Shader/ShaderParameterSchema.h"
 #include "ShaderParameterSchemaInternal.h"
 
@@ -84,8 +85,17 @@ namespace Durin
 		return ParameterSchema ? ParameterSchema->Identity : FXxHash128{};
 	}
 
+	auto FShaderType::BindVertexFactory(const FVertexFactoryType& FactoryType) -> void
+	{
+		check(Category == EShaderTypeCategory::MeshMaterial && Frequency == EShaderFrequency::Vertex);
+		check(!BoundFactory && !FactoryType.VertexShader);
+		BoundFactory = &FactoryType;
+		FactoryType.VertexShader = this;
+	}
+
 	FShaderType::~FShaderType()
 	{
+		if (BoundFactory) BoundFactory->VertexShader = nullptr;
 		GetShaderTypeRegistry().Unregister(this);
 	}
 

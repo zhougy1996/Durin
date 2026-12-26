@@ -7,30 +7,15 @@
 
 namespace Durin
 {
-	namespace
-	{
-		auto GetVertexFactoryTypes()
-			-> std::vector<const FVertexFactoryType*>&
-		{
-			static std::vector<const FVertexFactoryType*> Types;
-			return Types;
-		}
-	}
-
 	FVertexFactoryType::FVertexFactoryType(std::string_view InName)
 		: FVertexFactoryType(InName, EVertexFactoryFlags::None) {}
 
 	FVertexFactoryType::FVertexFactoryType(std::string_view InName, EVertexFactoryFlags InFlags,
 		FGetPSOPrecacheVertexFetchElements InGetPSOPrecacheVertexFetchElements, FVertexFactoryShaderDescription InShaderDescription)
-		: ShaderDescription(InShaderDescription), Name(InName), StableKey(FXxHash64::HashBuffer(InName)), Flags(InFlags),
+		: ShaderDescription(std::move(InShaderDescription)), Name(InName), Flags(InFlags),
 		GetPSOPrecacheVertexFetchElementsFunction(InGetPSOPrecacheVertexFetchElements)
 	{
 		checkf(!Name.empty(), "Vertex Factory type name must not be empty");
-		auto& Types = GetVertexFactoryTypes();
-		checkf(std::ranges::none_of(Types, [this](const FVertexFactoryType* Type) {
-			return Type->GetName() == Name;
-		}), "Duplicate Vertex Factory type: {}", Name);
-		Types.push_back(this);
 	}
 
 	auto FVertexFactoryType::CreateShaderParameters(EShaderFrequency Frequency, const FShaderParameterMap& Map) const
@@ -55,12 +40,6 @@ namespace Durin
 		Elements = {};
 		if (SupportsPSOPrecaching() && StreamType < EVertexInputStreamType::Count && GetPSOPrecacheVertexFetchElementsFunction)
 			GetPSOPrecacheVertexFetchElementsFunction(StreamType, Elements);
-	}
-
-	auto FVertexFactoryType::GetTypeList()
-		-> const std::vector<const FVertexFactoryType*>&
-	{
-		return GetVertexFactoryTypes();
 	}
 
 	FVertexFactory::FVertexFactory() = default;

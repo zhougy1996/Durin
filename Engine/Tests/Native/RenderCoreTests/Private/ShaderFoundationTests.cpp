@@ -306,7 +306,7 @@ namespace Durin
 			{
 				return {.Entry = EMaterialShaderEntry::LocalVertex,
 					.GetRequiredProperties = [](const FMaterialStaticProperties&) { return std::vector<EMaterialProperty>{}; },
-					.GeometryUsage = 1, .PassUsage = 1, .PermutationId = 3, .VertexFactory = &GetFixtureFactory};
+					.GeometryUsage = 1, .PassUsage = 1, .PermutationId = 3, .VertexFactory = GetFixtureFactory()};
 			}
 			DURIN_DECLARE_MESH_MATERIAL_SHADER(
 				FMaterialFixtureVertexShader, nullptr,

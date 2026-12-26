@@ -7,7 +7,6 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialRenderTypes.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/MeshVertexFactory.h"
 #include "UniformBuffer.h"
 #include "Resources/RendererResources.h"
 #include "RendererModule.h"
@@ -232,6 +231,7 @@ namespace Durin
 		EnqueueRenderCommand("PublishMaterialParameterCollection",
 			[this, Snapshot = std::move(Snapshot)](FRHICommandListImmediate&) mutable {
 				CheckRenderingThread();
+				WaitForCacheMeshDrawCommandsTask();
 				const auto Id = Snapshot->Layout.CollectionId;
 				auto& Collection = MaterialParameterCollections[Id];
 				if (!Collection.Snapshot || !Collection.Snapshot->Layout.HasCompatibleSchema(Snapshot->Layout)
@@ -262,7 +262,7 @@ namespace Durin
 	auto FScene::GetParameterCollectionBuffer(const FMaterialParameterCollectionLayout& Required) const
 		-> std::optional<FRHIUniformBufferRange>
 	{
-		CheckRenderingThread();
+		check(IsInRenderingThread() || IsInWorkerThread());
 		const auto It = MaterialParameterCollections.find(Required.CollectionId);
 		if (It == MaterialParameterCollections.end()) return std::nullopt;
 		const auto& Collection = It->second;
@@ -280,6 +280,7 @@ namespace Durin
 
 	auto FScene::InvalidateCollectionBindings(FGuid CollectionId) -> void
 	{
+		WaitForCacheMeshDrawCommandsTask();
 		FRDGBuilder::WaitForAsyncExecuteTask();
 		const auto UsesCollection = [CollectionId](const FMaterial* Material) {
 			if (!Material) return false;
@@ -293,8 +294,8 @@ namespace Durin
 		for (auto* Primitive : Primitives)
 		{
 			if (!Primitive->GetScene() || !Primitive->GetStaticMeshes()) continue;
-			if (DefaultAffected || std::ranges::any_of(Primitive->StaticMeshRelevances, [&](const auto& Mesh) {
-				return UsesCollection(Mesh.Material.get());
+			if (DefaultAffected || std::ranges::any_of(Primitive->GetStaticMeshes()->Meshes, [&](const auto& Mesh) {
+				return Mesh.MaterialRenderProxy && UsesCollection(Mesh.MaterialRenderProxy->GetMaterialNoFallback(GetFeatureLevel()));
 			}))
 				Primitive->BeginDeferredUpdateStaticMeshes();
 		}
@@ -406,13 +407,17 @@ namespace Durin
 		return static_cast<const FSpotLightSceneProxy&>(*Proxy);
 	}
 
+	auto FPrimitiveSceneInfo::GetMeshDeformation(const FMeshBatch& Mesh) const -> FMeshDeformationRasterState
+	{
+		return Kind == EPrimitiveSceneProxyKind::SplineMesh ? GetSplineMeshProxy().GetDeformationRaster() : Mesh.DeformationRaster;
+	}
+
 	auto FStaticMeshBatch::CaptureMeshBatch(const FPrimitiveSceneInfo& SceneInfo) const -> FMeshBatch
 	{
 		FMeshBatch Batch = *this;
 		Batch.PrimitiveId = SceneInfo.GetId();
-		if (!Batch.bFetchInstanceCountFromScene) Batch.Winding = SceneInfo.GetProxy().GetWinding();
-		if (SceneInfo.GetKind() == EPrimitiveSceneProxyKind::SplineMesh)
-			Batch.DeformationRaster = SceneInfo.GetSplineMeshProxy().GetDeformationRaster();
+		Batch.Winding = SceneInfo.GetMeshWinding(*this);
+		Batch.DeformationRaster = SceneInfo.GetMeshDeformation(*this);
 		Batch.WorldBounds = SceneInfo.GetWorldBounds();
 		return Batch;
 	}
@@ -425,24 +430,14 @@ namespace Durin
 			.bCastShadow = Participation.bCastShadow};
 	}
 
-	FStaticMeshBatch::FStaticMeshBatch(const FMeshBatch& MeshBatch, const FMaterialRenderProxy* Material)
+	FStaticMeshBatch::FStaticMeshBatch(const FMeshBatch& MeshBatch)
 		: FMeshBatch(MeshBatch)
 	{
-		RequestedMaterial = Material;
-		// The registry owns implementations for the module lifetime.
-		VertexFactory = RendererPrivate::FindMeshVertexFactory(FactoryKey).get();
-		if (!VertexFactory || VertexFactory->GetLayoutKey() != LayoutKey)
-		{
-			VertexFactory = nullptr;
-			return;
-		}
 		const auto& Input = GeometryRecord->GetBinding();
 		const auto& Element = GeometryRecord->GetElements()[SegmentIndex];
 		if (bViewDependentArguments || bHasExternalBindings || InstanceSceneDataId.IsValid()
 			|| Binding != Input || !Input || !Input->Declaration || Input->Streams.empty()
-			|| Input->GetFactoryKey() != FactoryKey || Input->GetLayoutKey() != LayoutKey
-			|| !RendererPrivate::FMeshVertexFactoryImplementation::SupportsTopology(Element.Draw.Topology)
-			|| !VertexFactory->SupportsCachingMeshDrawCommands(*Input)) return;
+			|| !Input->SupportsCachingMeshDrawCommands()) return;
 		bCacheEligible = !bFetchInstanceCountFromScene || ((Winding == 1 || Winding == -1)
 			&& Element.SupportsSceneInstanceRange()
 			&& RendererPrivate::HasSingleInstanceGeometry(Element.Draw.InstanceCount, Input->DeclarationElements));
@@ -453,12 +448,12 @@ namespace Durin
 		struct FBatchingSPDI final : FStaticPrimitiveDrawInterface
 		{
 			FStaticMeshBatchList List;
-			auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize, const FMaterialRenderProxy* Material) -> void override
+			auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize) -> void override
 			{
 				// Explicit runs belong to a frame. A retained range selects from the live scene.
 				require(Mesh.PrimitiveIdMode == EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo && !Mesh.InstanceRuns);
-				require(Mesh.GeometryRecord && Mesh.SegmentIndex < Mesh.GeometryRecord->GetElements().size());
-				require(Mesh.Elements.empty() && Mesh.PublishedMaterials.empty());
+				require(Mesh.GeometryRecord && Mesh.SegmentCount == 1 && Mesh.SegmentIndex < Mesh.GeometryRecord->GetElements().size());
+				require(Mesh.Elements.empty());
 				require(Mesh.SelectedLOD < Mesh.LODCount && Mesh.RequestedLOD < Mesh.LODCount);
 				if (List.LODs.size() < Mesh.LODCount) List.LODs.resize(Mesh.LODCount);
 				List.LODs[Mesh.SelectedLOD].ScreenSize = ScreenSize;
@@ -467,7 +462,7 @@ namespace Durin
 				if (List.Sections.empty() || List.Sections.back().LOD != Mesh.SelectedLOD)
 					List.Sections.push_back({Mesh.SelectedLOD, static_cast<uint32>(List.Meshes.size()), 0});
 				++List.Sections.back().Count;
-				List.Meshes.emplace_back(Mesh, Material);
+				List.Meshes.emplace_back(Mesh);
 			}
 		} PDI;
 		Proxy->DrawStaticElements(&PDI);
@@ -672,6 +667,7 @@ namespace Durin
 	) -> bool
 	{
 		if (Kind != EPrimitiveSceneProxyKind::SplineMesh) return false;
+		if (Scene) Scene->WaitForCacheMeshDrawCommandsTask();
 		const auto Update = GetSplineMeshProxy().UpdateDynamicData_RenderThread(FRHICommandListImmediate::Get(), std::move(DynamicData));
 		if (Update == ESplineMeshUpdate::Rejected) return false;
 		if (Update == ESplineMeshUpdate::Binding) bNeedsStaticMeshResubmission = true;

@@ -34,7 +34,7 @@ namespace Durin
 		EMaterialDomain Domain = EMaterialDomain::Surface;
 		uint8 BlendModes = 7;
 		uint32 PermutationId = 0;
-		const FVertexFactoryType* (*VertexFactory)() = nullptr;
+		const FVertexFactoryType* VertexFactory = nullptr;
 		// Optional Slang entry implementation, relative to the Engine shader root (without extension).
 		std::string_view PassSource;
 		std::vector<uint32> AdditionalPermutationIds;
@@ -165,6 +165,17 @@ namespace Durin
 			std::optional<FMaterialShaderEntryDescriptor> InDescription = {},
 			bool (*InMaterialPolicy)(const FMaterialShaderPermutationParameters&) = nullptr,
 			void (*InMaterialEnvironment)(const FMaterialShaderPermutationParameters&, FShaderCompileOptions&) = nullptr);
+
+		auto GetMaterialEntryDescriptor() const -> const FMaterialShaderEntryDescriptor*
+		{ return Policy.GetMaterialEntryDescriptor(); }
+
+		auto SupportsVertexFactory(const FVertexFactoryType& Factory) const -> bool
+		{
+			// Only a mesh material vertex shader with a default permutation binds a factory.
+			const auto* Vertex = static_cast<const FMeshMaterialShaderType*>(Factory.GetVertexShader());
+			const auto* Fragment = GetMaterialEntryDescriptor();
+			return Vertex && Fragment && (Vertex->GetMaterialEntryDescriptor()->PassUsage & Fragment->PassUsage);
+		}
 
 	private:
 		FMaterialShaderPolicy Policy;

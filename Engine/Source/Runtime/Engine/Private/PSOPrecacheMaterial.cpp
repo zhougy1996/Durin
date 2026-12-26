@@ -38,7 +38,7 @@ namespace Durin
 			Combine(Key.PreparationConfig.Version);
 			const auto& Options = Key.Options;
 			Combine(static_cast<size_t>(Options.Topology));
-			Combine(size_t(Options.bWireframe) | Options.bOrientationChanging << 1
+			Combine(size_t(Options.bReverseCulling) | Options.bDisableBackFaceCulling << 1
 				| Options.Participation.bCastShadow << 2 | Options.Participation.bRenderInMainPass << 3);
 			return Hash;
 		}

@@ -5,7 +5,6 @@
 #include "MaterialResourceTestSupport.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Materials/MaterialRenderProxy.h"
-#include "Rendering/StaticMeshBatchPublication.h"
 #include "Materials/Material.h"
 #include "Texture/Texture2D.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -206,9 +205,7 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 			ASSERT_TRUE(Selected->EvaluateUniformExpressions_RenderThread());
 			EXPECT_EQ(Direct.GetShadingModel(), Durin::EMaterialShadingModel::DefaultLit);
 			EXPECT_FALSE(Direct.IsTwoSided());
-			Durin::FStaticMeshBatchCaptureContext Capture;
 			ASSERT_TRUE(Direct.GetRenderingThreadShaderMap());
-			EXPECT_EQ(Capture.ResolveMaterial(nullptr), First);
 			for (const auto Level : Durin::SupportedMaterialFeatureLevels)
 			{
 				if (Level > Durin::FSceneInterface::GetDefaultFeatureLevel()) continue;

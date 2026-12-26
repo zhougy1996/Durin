@@ -20,7 +20,6 @@ namespace Durin
 	namespace RendererPrivate
 	{
 		class FCachedPassMeshDrawListContextDeferred;
-		class FMeshVertexFactoryImplementation;
 	}
 	class FScene;
 	class FMaterial;
@@ -31,8 +30,7 @@ namespace Durin
 	class FPrimitiveSceneInfo;
 	struct FStaticMeshBatch : FMeshBatch
 	{
-		FStaticMeshBatch(const FMeshBatch& MeshBatch, const FMaterialRenderProxy* Material);
-		const RendererPrivate::FMeshVertexFactoryImplementation* VertexFactory = nullptr;
+		explicit FStaticMeshBatch(const FMeshBatch& MeshBatch);
 		bool bCacheEligible = false;
 		auto IsCacheEligible() const -> bool { return bCacheEligible; }
 		auto CaptureMeshBatch(const FPrimitiveSceneInfo& SceneInfo) const -> FMeshBatch;
@@ -40,8 +38,6 @@ namespace Durin
 
 	struct FStaticMeshBatchRelevance
 	{
-		std::shared_ptr<const FMaterial> Material;
-		const FMaterialRenderProxy* MaterialRenderProxy = nullptr;
 		uint64 CommandInfosMask = 0;
 		uint32 CommandInfosBase = 0;
 		RendererPrivate::FMeshDrawCommandMetadata Metadata;
@@ -109,6 +105,11 @@ namespace Durin
 		auto GetStaticMeshRelevance(uint32 Index) const -> const FStaticMeshBatchRelevance& { return StaticMeshRelevances.at(Index); }
 		auto GetStaticMeshCommandRevision() const -> uint64 { return StaticMeshCommandRevision; }
 		RENDERER_API auto GetSceneInfoRef() const -> FPrimitiveSceneInfoRef;
+		auto GetMeshWinding(const FMeshBatch& Mesh) const -> int8
+		{
+			return Mesh.bFetchInstanceCountFromScene ? Mesh.Winding : Proxy->GetWinding();
+		}
+		auto GetMeshDeformation(const FMeshBatch& Mesh) const -> FMeshDeformationRasterState;
 		auto GetStaticMeshes() const -> const std::shared_ptr<const FStaticMeshBatchList>& { return StaticMeshes; }
 		auto GetKind() const -> EPrimitiveSceneProxyKind { return Kind; }
 		auto GetLocalBounds() const -> const FBox& { return LocalBounds; }

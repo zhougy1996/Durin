@@ -33,8 +33,7 @@ namespace Durin
 	class FStaticMeshRenderer final
 	{
 	public:
-		explicit FStaticMeshRenderer(RendererPrivate::FSurfaceMaterialResources& InSurfaceMaterials)
-			: SurfaceMaterials(InSurfaceMaterials) {}
+		FStaticMeshRenderer() = default;
 		// Pure recording over prepared immutable resources; counters belong to the caller.
 		static auto RecordShadow(FRHICommandList& CommandList, FMeshDrawCommandPassSet& ResolvedView,
 			const FInstanceCullingDrawParams& PassParameters) -> void;
@@ -47,11 +46,8 @@ namespace Durin
 			RendererPrivate::EMeshPipelinePass Pass, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters = nullptr) -> void;
 		auto FinalizeExecution_RenderThread(FMeshDrawCommandPassSet& ResolvedView)
 			-> void;
-		auto BuildMeshPasses(FRHICommandListImmediate& Commands, FScene& Scene, const FSceneView& View,
+		auto BuildMeshPasses(FScene& Scene, const FSceneView& View,
 			FSceneVisibilityResult& Selection, FGPUSceneDynamicContext& Dynamic, FMeshDrawCommandPassSet& Output,
 			ERenderPreparationMode Mode, std::optional<std::array<float, 3>> Bias = {}) -> bool;
-
-	private:
-		RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials;
 	};
 } // namespace Durin

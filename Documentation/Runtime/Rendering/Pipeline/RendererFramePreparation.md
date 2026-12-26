@@ -362,10 +362,9 @@ thread. Telemetry requires no graph pass.
 The serial path records owned command lists inline.
 An active GPU timing query brackets all cascades on the immediate path.
 
-Factory/layout identity determines supported shaders and pipeline compatibility.
-Registration completes before shader inventory freeze. Every factory contributing to a material program
-registers its generated vertex stages before layout selection. PSO collection
-and draw preparation use the same factory, shader type and permutation. Material bindings and uniform ownership follow
+PSO collection and draw preparation share the vertex factory type and
+[material shader selection](../Materials/MaterialShaderStages.md). The binding
+supplies the declaration and draw resources. Material bindings and uniform ownership follow
 [Material System](../Materials/MaterialSystem.md) and
 [source-owned resources](RenderResourceLifecycle.md#source-owned-draw-resources).
 

@@ -251,11 +251,10 @@ change invalidates every dependent shader artifact.
 
 ### SplineMesh vertex deformation domain
 
-Mesh command identity includes factory type and binding-layout keys in
-shader-map, effective graphics-pipeline and draw-sort keys. Pipeline identity
-also includes vertex declaration and topology. Local/Spline labels remain in
-diagnostics and ordering; registered factory implementations select and bind
-the vertex programs. Material identity alone cannot alias those programs. `FSplineMeshSceneProxy` supplies the
+Local and Spline bindings select distinct vertex factory types and shader-map
+partitions. Pipeline identity includes the selected shaders, vertex declaration
+and topology. Local/Spline labels remain available for diagnostics and ordering.
+`FSplineMeshSceneProxy` supplies the
 same selected LOD buffers, indices, declaration, sections, material proxies,
 and world transform as StaticMesh plus one multi-frame deformation uniform.
 There is no per-component position, tangent, UV, color, or index-buffer copy.
@@ -322,12 +321,12 @@ forced-LOD-0 comparison path without process-global state.
 The view records requested and selected LOD in primitive relevance. A cached
 mesh contributes a command reference and an instance input to each eligible
 pass. Dynamic and uncached elements enter `FMeshPassProcessor::AddMeshBatch`
-with their original batch, first element and mask. The render thread resolves
-material proxies and retains uniform ranges. All views, including HitProxy
+with their original batch, first element and mask. Workers read the batch
+proxy after uniform publication. All views, including HitProxy
 and sky capture, dispatch the same pass setup for generation and ordering.
 Auxiliary views join dynamic work to check resource failures. Instance
 setup assigns ID offsets after ordering. Recording borrows the final draws.
-The pass set retains dynamic streams and material ranges through recording.
+The pass set retains dynamic streams. Proxies and scenes own uniform buffers through recording.
 Scene publication owns retained static streams.
 
 Recording width follows the visible command count once setup has published

@@ -444,7 +444,11 @@ or failure diagnostics. Missing configurations stay unallocated on lookup.
   an optional instance and captures the selected graph. Game-thread consumers
   query `GetBlendMode`, `GetShadingModel`, `IsTwoSided`, `GetDepthWritePolicy`
   and `IsSky` through `FMaterial`. `GetEffectiveProperties()` borrows the same
-  resource state until its next update. Queries never traverse the asset chain.
+  resource state until its next update. It uses the same thread selection as
+  `GetShaderMapToUse()` and `TryGetShaders()`. The game thread sees accepted
+  state. The render thread and mesh workers joined before the next render
+  publication see the render installation. Compiler tasks use captured inputs.
+  Queries never traverse the asset chain.
   The map supplies compiled properties. Installation and structural updates
   apply sky and depth policy only when the owner's shader inputs match that
   map, even when proxy publication waits for a batch. An instance
@@ -575,9 +579,12 @@ asset or map is unavailable. Shutdown releases the proxy and root.
 exists for that configuration. Callers must check completeness before drawing.
 `GetMaterialWithFallback(Level, OutProxy)` returns a complete `FMaterial` and
 sets OutProxy to the proxy providing its parameters. An instance can use its
-parent's resource while retaining its own proxy. Invalid bindings, incomplete
-maps and absent maps select the feature-level default through `GetFallback`.
-An accepted map remains drawable during recompilation. Mesh capture routes
+parent's resource while retaining its own proxy. Both queries are read-only
+on the render thread and its joined mesh workers. Missing or incomplete
+maps select the feature-level default through `GetFallback`. Uniform
+evaluation and publication stay on the render thread. Invalid uniform
+values prevent binding until corrected without selecting another material.
+An accepted map remains drawable during recompilation. Mesh drawing routes
 missing proxies to the same default. The default must be available when
 needed. Exhausting the chain is a contract violation. Shader publication
 invalidates affected static draw lists.

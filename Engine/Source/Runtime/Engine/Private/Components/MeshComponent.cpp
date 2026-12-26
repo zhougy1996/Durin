@@ -47,15 +47,11 @@ namespace Durin
 	DMeshComponent::DMeshComponent(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer) {}
 
 	auto DMeshComponent::CollectMeshPSOPrecacheData(const FPSOPrecacheParams& Params,
-		FComponentPSOPrecacheParamsList& OutParams, std::string_view FactoryName, bool bOrientationChanging) -> void
+		FComponentPSOPrecacheParamsList& OutParams, const FVertexFactoryType* Factory) -> void
 	{
 		if (!Params.Participation.bCastShadow && !Params.Participation.bRenderInMainPass) return;
-		const FVertexFactoryType* Factory = nullptr;
-		for (auto* Type : FVertexFactoryType::GetTypeList()) if (Type->GetName() == FactoryName) { Factory = Type; break; }
 		const FPSOPrecacheVertexFactoryData FactoryData(Factory);
 		if (!FactoryData.GetDefaultVertexElements()) return;
-		auto Options = Params;
-		Options.bOrientationChanging = bOrientationChanging;
 		for (uint32 Slot = 0; Slot < GetNumMaterials(); ++Slot)
 		{
 			auto* Material = GetMaterial(Slot);
@@ -63,9 +59,9 @@ namespace Durin
 			// An unavailable default uses the existing explicit ErrorMaterial path.
 			if (!Material) continue;
 			if (std::ranges::any_of(OutParams, [&](const auto& Existing) {
-				return Existing.MaterialInterface == Material && Existing.PSOPrecacheParams == Options;
+				return Existing.MaterialInterface == Material && Existing.PSOPrecacheParams == Params;
 			})) continue;
-			OutParams.push_back({Material, {FactoryData}, Options});
+			OutParams.push_back({Material, {FactoryData}, Params});
 		}
 	}
 	auto DMeshComponent::GetUsedMaterials(std::vector<DMaterialInterface*>& OutMaterials) const -> void

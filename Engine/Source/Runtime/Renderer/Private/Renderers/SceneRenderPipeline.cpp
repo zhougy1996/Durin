@@ -260,12 +260,11 @@ namespace Durin
 		for (auto& View : Views)
 		{
 			auto& Receiver = View.Resolved.Scene.Receiver;
-			if (!SharedResources.StaticMeshRenderer.BuildMeshPasses(Commands, *Scene, View, View.Logical.Visibility,
+			if (!SharedResources.StaticMeshRenderer.BuildMeshPasses(*Scene, View, View.Logical.Visibility,
 				GPUSceneDynamicContext, Receiver, ERenderPreparationMode::Full))
 				return ERenderViewResult::RendererResourcesUnavailable;
 		}
 		// All receivers have dispatched setup. Join only the view being consumed.
-		// BuildMeshPasses publishes late material requests before retaining uniforms.
 		for (auto& View : Views)
 		{
 			auto& Gather = View.Logical.ShadowGather;
@@ -290,7 +289,7 @@ namespace Durin
 						if (!Packet.AppendToSelection(Projection.CasterView, Selection))
 							return ERenderViewResult::RendererResourcesUnavailable;
 					const auto& Bias = Projection.Bias;
-					const bool Built = SharedResources.StaticMeshRenderer.BuildMeshPasses(Commands, *Scene, Projection.CasterView,
+					const bool Built = SharedResources.StaticMeshRenderer.BuildMeshPasses(*Scene, Projection.CasterView,
 						Selection, GPUSceneDynamicContext, Resolved.Passes, ERenderPreparationMode::ShadowDepth,
 						std::array{Bias.RasterConstant, Bias.RasterSlope, Bias.RasterClamp});
 					auto& Stats = View.Observation.Telemetry.View.DirectionalShadow;

@@ -24,6 +24,7 @@
 #include "Shader/ShaderCompilingManager.h"
 #include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Shader/MaterialShader.h"
 #include "RenderingThread.h"
 
 namespace Durin
@@ -339,9 +340,29 @@ namespace Durin
 		return bRenderingThreadShaderMapIsComplete;
 	}
 
+	static auto UsesGameThreadMaterialState() -> bool
+	{
+		if (IsInGameThread()) return true;
+		check(IsInRenderingThread() || IsInWorkerThread());
+		return false;
+	}
+
+	auto FMaterial::GetShaderMapToUse() const -> const FMaterialShaderMap*
+	{
+		return UsesGameThreadMaterialState() ? ShaderMap.get() : RenderingThreadShaderMap.get();
+	}
+
+	auto FMaterial::TryGetShaders(const FMaterialShaderTypes& Types, const FVertexFactoryType* Factory,
+		FMaterialShaders& Out) const -> bool
+	{
+		if (const auto* Map = GetShaderMapToUse()) return Map->TryGetShaders(Types, Factory, Out);
+		Out = {};
+		return false;
+	}
+
 	auto FMaterial::GetEffectiveProperties() const -> const FMaterialStaticProperties&
 	{
-		return IsInRenderingThread() ? RenderingThreadProperties : EffectiveProperties;
+		return UsesGameThreadMaterialState() ? EffectiveProperties : RenderingThreadProperties;
 	}
 
 	auto FMaterial::SetRenderingThreadShaderMap(std::shared_ptr<const FMaterialShaderMap> Map,

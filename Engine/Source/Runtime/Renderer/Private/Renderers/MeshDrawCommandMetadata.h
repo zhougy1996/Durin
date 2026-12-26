@@ -38,13 +38,12 @@ namespace Durin
 			uint32 InstanceCount = 1;
 			EMeshBasePass BasePass = EMeshBasePass::Opaque;
 			bool bSpline = false;
-			bool bSupportsGBuffer = false;
 			bool bSupportsDynamicInstancing = false;
 			EMeshInstanceCulling Culling = EMeshInstanceCulling::None;
 
 			auto SupportsInstanceCulling() const -> bool { return Culling != EMeshInstanceCulling::None; }
 			RENDERER_API static auto Build(const FGeometryDrawRange& Draw, const FVertexDeclarationElementList& Elements,
-				EMaterialBlendMode Blend, EMeshInstanceSource Source, bool bSpline, bool bSupportsGBuffer)
+				EMaterialBlendMode Blend, EMeshInstanceSource Source, bool bSpline)
 				-> FMeshDrawCommandMetadata;
 		};
 	}

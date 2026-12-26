@@ -7,6 +7,7 @@
 #include "Engine/World.h"
 #include "Physics/PhysicsObjectID.h"
 #include "Rendering/SceneInterface.h"
+#include "PrimitiveSceneShaderData.h"
 #include "Serialization/Archive.h"
 
 namespace Durin
@@ -472,6 +473,7 @@ namespace Durin
 	auto DPrimitiveComponent::SetupPrecachePSOParams(FPSOPrecacheParams& Params) const -> void
 	{
 		Params.Participation = GetRenderParticipation();
+		Params.bReverseCulling = GetMeshWinding(GetRenderMatrix()) < 0;
 	}
 
 	auto DPrimitiveComponent::PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError>

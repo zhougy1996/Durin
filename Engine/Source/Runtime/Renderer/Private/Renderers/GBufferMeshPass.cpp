@@ -5,7 +5,6 @@
 #include "Renderers/MeshPassTypes.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshRendererShared.h"
-#include "Renderers/MeshVertexFactory.h"
 
 #include "Resources/RenderTargetLayouts.h"
 #include "RHI.h"
@@ -52,31 +51,38 @@ namespace Durin::RendererPrivate
 			using FMeshPassProcessor::FMeshPassProcessor;
 			static constexpr EMeshPipelinePass PassType = EMeshPipelinePass::GBuffer;
 			auto GetPass() const -> EMeshPipelinePass override { return PassType; }
-			auto IsMaterialRelevant(const FMaterialStaticProperties& Material, bool bSupportsGBuffer) const -> bool override
+			static auto ShouldDraw(const FMaterialStaticProperties& Material) -> bool
 			{
-				return bSupportsGBuffer && Material.BlendMode != EMaterialBlendMode::Translucent
+				return !Material.bIsSky && Material.BlendMode != EMaterialBlendMode::Translucent
 					&& (Material.ShadingModel == EMaterialShadingModel::DefaultLit
 						|| Material.ShadingModel == EMaterialShadingModel::ClearCoat
 						|| Material.ShadingModel == EMaterialShadingModel::Unlit);
 			}
 			auto IsEnabled(const FSceneRenderPreparationConfig& Config) const -> bool override { return Config.Settings.bHybrid; }
-			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassGBuffer; }
-			auto GetFragmentShader(EMaterialBlendMode) const -> FMeshPassFragmentShader override {
-				return {&FGBufferFragmentShader::StaticType()};
-			}
-			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
+			auto TryAddMeshBatch(const FMeshBatch& Mesh, uint64 Mask, const FPrimitiveSceneInfo* StaticOwner,
+				const FMaterialRenderProxy& Proxy, const FMaterial& Material) const -> bool override
 			{
-				return RasterVariants(Config, Params, 4);
+				const auto& Properties = Material.GetEffectiveProperties();
+				if (!ShouldDraw(Properties)) return true;
+				const auto State = GetRenderState(Properties, ComputeMeshOverrideSettings(Mesh, StaticOwner));
+				return Process(Mesh, Mask, Proxy, Material, FGBufferFragmentShader::StaticType(), State);
 			}
-			auto GetRenderState(const FMaterialStaticProperties& Material,
-				const FMeshPipelineRasterOptions& Raster) const -> FMeshPassProcessorRenderState override
+			auto CollectPSOInitializers(const FMaterialPSOPrecacheParams& Input, FPSOPrecacheDataArray& Out) -> void override
+			{
+				if (!Input.Material || !Input.PrecachePSOParams.Participation.bRenderInMainPass) return;
+				const auto& Properties = Input.Material->GetEffectiveProperties();
+				if (!ShouldDraw(Properties)) return;
+				const auto State = GetRenderState(Properties, ComputeMeshOverrideSettings(Input.PrecachePSOParams));
+				FMaterialShaders Shaders;
+				if (!TryGetPrecacheShaders(Input, *Input.Material, FGBufferFragmentShader::StaticType(), Shaders)) return;
+				AddGraphicsPipelineStateInitializer(Input, Shaders, State, RenderTargetLayouts::MakeGBufferTargets(), Out);
+			}
+		private:
+			static auto GetRenderState(const FMaterialStaticProperties& Material,
+				const FMeshDrawingPolicyOverrideSettings& Raster) -> FMeshPassProcessorRenderState
 			{
 				return {GetMeshRasterizerState(Material, Raster),
 					GetStaticDepthStencilState<true, true, ERHIDepthCompareOp::DepthNearOrEqual>()};
-			}
-			auto GetPSOPrecacheRenderTargets() const -> FRHIRenderTargetLayout override
-			{
-				return RenderTargetLayouts::MakeGBufferTargets();
 			}
 		};
 		const TRegisterMeshPassProcessor<FGBufferPassMeshProcessor> RegisterGBuffer;

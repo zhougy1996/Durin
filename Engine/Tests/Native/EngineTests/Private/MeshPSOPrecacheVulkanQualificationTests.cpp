@@ -14,7 +14,6 @@
 #include "Tasks/Task.h"
 #include "RendererModule.h"
 #include "PSOPrecacheMaterial.h"
-#include "Renderers/MeshVertexFactory.h"
 #include "Rendering/SceneInterface.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 
@@ -92,7 +91,7 @@ namespace Durin::Testing
 			Elements[2].Stride = Elements[1].Stride;
 			auto& Input = Inputs[Index];
 			Input.VertexFactoryData = {Base.VertexFactoryData.GetVertexFactoryType(), Elements};
-			Input.PrecachePSOParams.bWireframe = (Index & 1) && Base.PreparationConfig.bSupportsWireframe;
+			Input.PrecachePSOParams.bReverseCulling = (Index & 1) != 0;
 			Input.PrecachePSOParams.Participation.bCastShadow = (Index & 2) != 0;
 		}
 
@@ -133,7 +132,7 @@ namespace Durin::Testing
 			After.Hits - Before.Hits, After.Misses - Before.Misses, After.NativeCreations - Before.NativeCreations,
 			After.Evictions - Before.Evictions, CPU);
 		std::fflush(stdout);
-		EXPECT_EQ(Unique.size(), Base.PreparationConfig.bSupportsWireframe ? Size : Size / 2);
+		EXPECT_EQ(Unique.size(), Size);
 		for (uint32 Index = 0; Index < Size; ++Index)
 		{
 			EXPECT_TRUE(Requests[Index] != 0);
@@ -145,7 +144,6 @@ namespace Durin::Testing
 
 	TEST_F(FMeshPSOPrecacheVulkanTests, ChainScale)
 	{
-		using namespace RendererPrivate;
 		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 		ASSERT_TRUE(RefreshAssetRegistry());
 		auto& Renderer = Rendering->GetRenderer();
@@ -155,9 +153,7 @@ namespace Durin::Testing
 		auto Base = FMaterialPSOPrecacheParams::FromMaterial(*DMaterial::GetDefaultMaterial(), Level);
 		ASSERT_TRUE(Base);
 		Base->PreparationConfig = Renderer.GetSceneRenderPreparationConfig(Level);
-		const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
-		ASSERT_TRUE(Factory);
-		Base->VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory->GetType());
+		Base->VertexFactoryData = FPSOPrecacheVertexFactoryData(FStaticMeshBatchBinding::StaticType());
 		const auto Layout = Base->VertexFactoryData.GetDefaultVertexElements();
 		ASSERT_TRUE(Layout && Layout->size() >= 3);
 		GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
@@ -166,9 +162,9 @@ namespace Durin::Testing
 				Diagnostics.bRequested, Diagnostics.bValidationLayerActive, DURIN_WITH_TRACY);
 		});
 		const auto Cache = GDynamicRHI->RHIGetPipelineCacheStatistics();
-		std::printf("[ChainConfig] capacity=%llu loads=%llu rejects=%llu bytes=%llu wireframe=%d\n",
+		std::printf("[ChainConfig] capacity=%llu loads=%llu rejects=%llu bytes=%llu\n",
 			Cache.GraphicsPipelines.Capacity, Cache.PersistentLoads, Cache.PersistentRejects,
-			Cache.PersistentBytes, Base->PreparationConfig.bSupportsWireframe);
+			Cache.PersistentBytes);
 		uint32 Counter = 1;
 		std::array Sizes{4096u, 1024u, 256u, 64u};
 		for (uint32 Round = 0; Round <= 5; ++Round)

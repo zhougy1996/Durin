@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Rendering/StaticMeshBatchBinding.h"
 #include "CoreMinimal.h"
 
 #include <gtest/gtest.h>
@@ -8,7 +9,6 @@
 #include "Shader/GlobalShader.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "Rendering/ParallelMeshBatchProvider.h"
-#include "Renderers/MeshVertexFactory.h"
 #include "Renderers/MeshRendererShared.h"
 
 namespace Durin::Tests
@@ -19,20 +19,7 @@ namespace Durin::Tests
 		std::shared_ptr<const FUniformBuffer> DeformationUniform;
 		bool bCustom = false;
 		bool bForwardOnly = false;
-		bool bGBufferOnly = false;
-		auto GetFactoryKey() const -> FXxHash64 override
-		{
-			if (bGBufferOnly) return FXxHash64::HashBuffer("GBufferOnlyQualification", sizeof("GBufferOnlyQualification") - 1);
-			if (bForwardOnly) return FXxHash64::HashBuffer("ForwardOnlyQualification", sizeof("ForwardOnlyQualification") - 1);
-			return FXxHash64::HashBuffer(bCustom ? "QualificationVertexFactory" : "LocalVertexFactory",
-				bCustom ? sizeof("QualificationVertexFactory") - 1 : sizeof("LocalVertexFactory") - 1);
-		}
-		auto GetLayoutKey() const -> FXxHash64 override
-		{
-			if (bForwardOnly) return FXxHash64::HashBuffer("ForwardOnlyBinding.v1", sizeof("ForwardOnlyBinding.v1") - 1);
-			return FXxHash64::HashBuffer(bCustom ? "QualificationBinding.v1" : "LocalMeshBinding.v1",
-				bCustom ? sizeof("QualificationBinding.v1") - 1 : sizeof("LocalMeshBinding.v1") - 1);
-		}
+		auto GetType() const -> const FVertexFactoryType& override;
 	};
 
 	enum class ETestTriangleLayout { SideBySide, ReversedWinding, DepthOverlap };
@@ -126,12 +113,14 @@ namespace Durin::Tests
 		std::array<FMaterialRenderProxy*, 2> Materials{};
 		auto GetUsedMaterials() const -> std::span<FMaterialRenderProxy* const> override { return Materials; }
 		bool bReverse = false;
+		uint32 ElementsPerBatch = 1;
 		std::optional<EMeshCollectionPurpose> FailedPurpose;
 		std::array<FMeshGeometryRecord::FRef, 2> Publications;
 		auto PublishGeometry() -> bool
 		{
 			FProceduralProxy Source;
 			Source.Geometry = Geometry;
+			Source.ElementsPerBatch = ElementsPerBatch;
 			FMeshCollectionContext Context;
 			Context.PrimitiveId = FPrimitiveComponentId(1);
 			Context.WorldBounds = GetLocalBounds();
@@ -141,16 +130,12 @@ namespace Durin::Tests
 			std::array<FMeshGeometryRecord::FRef, 2> Candidate;
 			for (size_t I = 0; I < Candidate.size(); ++I)
 			{
-				const auto& Element = Collector.GetBatches()[I].Elements[0];
-				FMeshGeometryElement GeometryElement;
-				GeometryElement.ElementId = Element.ElementId;
-				GeometryElement.Draw = Element.Draw;
-				GeometryElement.Vertices = Element.Vertices;
-				GeometryElement.Indices = Element.Indices;
-				GeometryElement.InstanceStreams = Element.InstanceStreams;
-				GeometryElement.LocalBounds = Element.LocalBounds;
+				std::vector<FMeshGeometryElement> Elements;
+				for (const auto& Element : Collector.GetBatches()[I].Elements)
+					Elements.push_back({Element.ElementId, Element.Draw, Element.Vertices, Element.Indices,
+						Element.InstanceStreams, Element.LocalBounds, Element.MaterialSlotIndex});
 				auto Record = FMeshGeometryRecord::Publish(std::make_unique<FProceduralBinding>(*Geometry.Binding),
-					{std::move(GeometryElement)});
+					std::move(Elements));
 				if (!Record) return false;
 				Candidate[I] = std::move(*Record);
 			}
@@ -174,16 +159,12 @@ namespace Durin::Tests
 				Batch.LocalToWorld = Context.LocalToWorld;
 				Batch.WorldBounds = Context.WorldBounds;
 				Batch.Binding = Geometry.Binding;
-				Batch.FactoryKey = Geometry.Binding->GetFactoryKey();
-				Batch.LayoutKey = Geometry.Binding->GetLayoutKey();
 				Batch.CastShadow = Index == 0;
+				Batch.MaterialRenderProxy = Materials[Index];
 				if (Publications[Index])
 				{
 					Batch.GeometryRecord = Publications[Index];
 					Batch.Binding = Batch.GeometryRecord->GetBinding();
-					Batch.FactoryKey = Batch.Binding->GetFactoryKey();
-					Batch.LayoutKey = Batch.Binding->GetLayoutKey();
-					Batch.PublishedMaterials = {Materials[Index]};
 					Collector.Add(std::move(Batch));
 					continue;
 				}
@@ -198,9 +179,9 @@ namespace Durin::Tests
 				Element.Vertices = Geometry.Vertices;
 				Element.Indices = Geometry.Indices;
 				if (Geometry.Instances.Buffer) Element.InstanceStreams.push_back(Geometry.Instances);
-				Element.MaterialRenderProxy = Materials[Index];
 				Element.LocalBounds = GetLocalBounds();
-				Batch.Elements.push_back(std::move(Element));
+				Batch.Elements.assign(ElementsPerBatch, Element);
+				for (uint32 J = 0; J < ElementsPerBatch; ++J) Batch.Elements[J].ElementId += 2ull * J;
 				Collector.Add(std::move(Batch));
 			}
 		}
@@ -255,7 +236,7 @@ namespace Durin::Tests
 		{
 			return {.Entry = EMaterialShaderEntry::LocalVertex,
 				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset,
-				.GeometryUsage = 1, .PassUsage = 15, .VertexFactory = GetQualificationType, .AdditionalPermutationIds = {1}};
+				.GeometryUsage = 1, .PassUsage = 15, .VertexFactory = GetQualificationType(), .AdditionalPermutationIds = {1}};
 		}
 		BEGIN_SHADER_PARAMETERS(FQualificationVertexShader)
 			MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
@@ -278,28 +259,16 @@ namespace Durin::Tests
 		{
 			auto D = FQualificationVertexShader::GetMaterialCompilationDescription();
 			D.PassUsage = 13;
-			D.VertexFactory = GetForwardQualificationType;
+			D.VertexFactory = GetForwardQualificationType();
 			D.AdditionalPermutationIds.clear();
 			return D;
 		}
 	};
-
-	class FQualificationFactory final : public RendererPrivate::FMeshVertexFactoryImplementation
+	inline auto FProceduralBinding::GetType() const -> const FVertexFactoryType&
 	{
-		bool bForwardOnly;
-	public:
-		explicit FQualificationFactory(bool InForwardOnly = false) : bForwardOnly(InForwardOnly) {}
-		auto GetType() const -> const FVertexFactoryType& override
-		{
-			return bForwardOnly ? *GetForwardQualificationType() : *GetQualificationType();
-		}
-		auto GetLayoutKey() const -> FXxHash64 override { FProceduralBinding Binding; Binding.bCustom = true; Binding.bForwardOnly = bForwardOnly; return Binding.GetLayoutKey(); }
-		auto GetShaderType(uint32 Pass) const -> FShaderType* override
-		{
-			if (Pass > RendererPrivate::MaterialMeshPassShadow || (bForwardOnly && Pass == RendererPrivate::MaterialMeshPassGBuffer)) return nullptr;
-			return bForwardOnly ? &FForwardQualificationVertexShader::StaticType() : &FQualificationVertexShader::StaticType();
-		}
-	};
+		if (bForwardOnly) return *GetForwardQualificationType();
+		return bCustom ? *GetQualificationType() : *FStaticMeshBatchBinding::StaticType();
+	}
 }
 
 #include "GeometryDepthCaptureTestSupport.h"

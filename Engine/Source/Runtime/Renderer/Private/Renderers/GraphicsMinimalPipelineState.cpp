@@ -1,30 +1,54 @@
 #include "Renderers/GraphicsMinimalPipelineState.h"
+#include "Shader/MaterialShader.h"
+#include "Shader/Shader.h"
 
 namespace Durin::RendererPrivate
 {
-	auto FGraphicsMinimalPipelineStateInitializer::AsGraphicsPipelineStateInitializer() const -> FGraphicsPipelineStateInitializer
+	auto FGraphicsMinimalPipelineStateInitializer::SetupBoundShaderState(FRHIVertexDeclaration* Declaration,
+		const FMeshMaterialShader* Vertex, const FMeshMaterialShader* Fragment) -> bool
 	{
-		check(PipelineLayout);
-		return {.BoundShaders = {VertexShader, FragmentShader}, .VertexDeclaration = VertexDeclaration,
+		if (!Declaration || !Vertex || !Fragment) return false;
+		check(Vertex->GetShaderMap() == Fragment->GetShaderMap());
+		auto Layout = Fragment->GetBindingLayout().GetGraphicsPipelineLayout(Vertex->GetBindingLayout());
+		if (!Layout)
+		{
+			DURIN_ERROR("Mesh pipeline layout merge failed: {}", Layout.error());
+			return false;
+		}
+		ShaderResource = Vertex->GetShaderMap()->GetResourceRef();
+		VertexIndex = Vertex->GetResourceIndex();
+		FragmentIndex = Fragment->GetResourceIndex();
+		VertexDeclaration = Declaration;
+		PipelineLayout = std::move(*Layout);
+		return true;
+	}
+
+	auto FGraphicsMinimalPipelineStateInitializer::AsGraphicsPipelineStateInitializer() const
+		-> std::optional<FGraphicsPipelineStateInitializer>
+	{
+		if (!ShaderResource || !PipelineLayout || !VertexDeclaration) return {};
+		auto* Vertex = ShaderResource->GetShader(VertexIndex, false);
+		auto* Fragment = ShaderResource->GetShader(FragmentIndex, false);
+		if (!Vertex || !Fragment) return {};
+		return FGraphicsPipelineStateInitializer{.BoundShaders = {Vertex, Fragment}, .VertexDeclaration = VertexDeclaration,
 			.PipelineLayout = *PipelineLayout, .RasterizerState = RenderState.RasterizerState,
-			.MultisampleState = {.bEnableAlphaToCoverage = bEnableAlphaToCoverage},
 			.DepthStencilState = RenderState.DepthStencilState, .BlendState = RenderState.BlendState, .PrimitiveTopology = PrimitiveTopology};
 	}
 
-	auto FMinimalPipelineResources::MatchesResources(const FMinimalPipelineResources& Other) const -> bool
+	auto FGraphicsMinimalPipelineStateInitializer::Matches(const FGraphicsMinimalPipelineStateInitializer& Other) const -> bool
 	{
-		return VertexShader == Other.VertexShader && FragmentShader == Other.FragmentShader
-			&& PrimitiveTopology == Other.PrimitiveTopology && bEnableAlphaToCoverage == Other.bEnableAlphaToCoverage
+		return ShaderResource == Other.ShaderResource && VertexIndex == Other.VertexIndex && FragmentIndex == Other.FragmentIndex
+			&& PrimitiveTopology == Other.PrimitiveTopology && RenderState == Other.RenderState
 			&& (PipelineLayout == Other.PipelineLayout
 				|| (PipelineLayout && Other.PipelineLayout && *PipelineLayout == *Other.PipelineLayout))
 			&& (VertexDeclaration == Other.VertexDeclaration || (VertexDeclaration && Other.VertexDeclaration
 				&& VertexDeclaration->GetElements() == Other.VertexDeclaration->GetElements()));
 	}
 
-	static auto GetMinimalPipelineStateHash(const FMinimalPipelineResources& State) -> size_t
+	static auto GetMinimalPipelineStateHash(const FGraphicsMinimalPipelineStateInitializer& State) -> size_t
 	{
-		return std::hash<FRHIShader*>{}(State.VertexShader)
-			^ (std::hash<FRHIShader*>{}(State.FragmentShader) << 1)
+		return std::hash<std::shared_ptr<const FShaderMapResource>>{}(State.ShaderResource)
+			^ (size_t(State.VertexIndex) << 1) ^ (size_t(State.FragmentIndex) << 9)
 			^ static_cast<size_t>(State.PrimitiveTopology);
 	}
 

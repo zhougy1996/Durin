@@ -388,14 +388,10 @@ namespace Durin
 			const bool bCull = RendererPrivate::NeedsIndirect(DrawSources.front(), bCullInstances);
 			if (!Command || (bCull && (!Command->IndexBuffer || !std::holds_alternative<FRHIDrawIndexedArguments>(Command->DrawParameters)))
 				|| std::ranges::any_of(DrawSources, [this, bCull](const auto& Source) {
-					return !(bCull ? RendererPrivate::NeedsIndirect(Source, bCullInstances) : Source.Metadata.bSupportsDynamicInstancing)
-						|| (Pass == RendererPrivate::EMeshPipelinePass::GBuffer && !Source.Metadata.bSupportsGBuffer);
+					return !(bCull ? RendererPrivate::NeedsIndirect(Source, bCullInstances) : Source.Metadata.bSupportsDynamicInstancing);
 				}))
 			{ Admission.IncompatibleCandidates += GetInstanceCount(DrawSources); continue; }
-			// A masked depth shader can read its mask entirely from scene data.
-			// Its compiled material layout may be empty just like opaque depth.
 			if (!Instances || !CullingView || !Command->CachedPipelineId
-				|| (Pass != RendererPrivate::EMeshPipelinePass::ShadowDepth && !Command->FragmentBindings)
 				|| std::ranges::any_of(DrawSources, [InstanceCount](const auto& Payload) {
 					return !Payload.SceneData.FitsInstanceCount(std::min(InstanceCount, FBalancer::OffsetLimit));
 				}))

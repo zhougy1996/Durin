@@ -1,3 +1,4 @@
+#include "Threading/RunnableThread.h"
 #include "Renderers/SurfaceMaterial.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Scene.h"
@@ -114,7 +115,7 @@ namespace Durin::RendererPrivate
         return true;
     }
 
-    auto PrepareCompiledSurfaceMaterial(FRHIShader* Shader, const FMaterialShaderBindingLayout& Layout,
+    auto PrepareCompiledSurfaceMaterial(const FMaterialShaderBindingLayout& Layout,
         const FRHIUniformBufferRange& MaterialBuffer,
         const FRHIUniformBufferRange& Lighting,
         const FRHIUniformBufferRange& View,
@@ -122,7 +123,7 @@ namespace Durin::RendererPrivate
         FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode) -> bool
     {
         OutBindings = {};
-        if (!Shader || !Layout.IsValid()) return false;
+        if (!Layout.IsValid()) return false;
         FSurfaceParameterProviders::FParameters Values;
         Values.Material = MaterialBuffer; Values.MaterialView = View;
         Values.Lighting = Lighting;
@@ -184,25 +185,14 @@ namespace Durin::RendererPrivate
                 Resources.push_back(R);
             }
         }
-        OutBindings.Shader = Shader; OutBindings.Parameters = std::move(Resources);
+        OutBindings.Parameters = std::move(Resources);
         return true;
     }
 
-	auto PrepareCompiledSurfaceMaterial(FRHIShader* Shader,
-		const FMaterialShaderBindingLayout& Layout,
-		const FRHIUniformBufferRange& MaterialBuffer,
-		const FRHIUniformBufferRange& Lighting,
-		const FRHIUniformBufferRange& View,
-		FMeshDrawShaderBindings& OutBindings) -> bool
-	{
-		return PrepareCompiledSurfaceMaterial(Shader, Layout,
-			MaterialBuffer, Lighting, View, {}, OutBindings);
-	}
-
-	auto FSurfaceMaterialResources::ResolveCollectionUniforms_RenderThread(const FScene* Scene,
+	auto FSurfaceMaterialResources::ResolveCollectionUniforms(const FScene* Scene,
 		const FMaterialShaderMap& Map, std::vector<FRHIUniformBufferRange>& Ranges) -> bool
 	{
-		CheckRenderingThread();
+		check(IsInRenderingThread() || IsInWorkerThread());
 		for (const auto& Required : Map.GetUniformExpressionSet().CollectionLayouts)
 		{
 			auto Override = Scene ? Scene->GetParameterCollectionBuffer(Required) : std::nullopt;

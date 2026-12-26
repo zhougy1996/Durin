@@ -110,8 +110,6 @@ namespace Durin
 		Out.GeometryRecord = ResolveGeometryRecord_RenderThread(LODIndex, *Out.GeometryRecord);
 		if (!Out.GeometryRecord) return false;
 		Out.Binding = Out.GeometryRecord->GetBinding();
-		Out.FactoryKey = Out.Binding->GetFactoryKey();
-		Out.LayoutKey = Out.Binding->GetLayoutKey();
 		Out.DeformationRaster = DeformationRaster;
 		return true;
 	}

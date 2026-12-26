@@ -337,7 +337,7 @@ TEST_F(FMaterialAsyncCompileTests, FunctionPreviewRejectsResultsFromAnOlderSnaps
 	EXPECT_TRUE(Preview->GetGameThreadShaderMap());
 }
 
-TEST_F(FMaterialAsyncCompileTests, RetainedRequestTracksShaderAndVertexFactoryRegistrations)
+TEST_F(FMaterialAsyncCompileTests, RetainedRequestTracksShaderMacrosAndRegistrations)
 {
 	using namespace Durin;
 	auto* Material = MakeObject<DMaterial>("RetainedRegistrationChanges");
@@ -349,7 +349,7 @@ TEST_F(FMaterialAsyncCompileTests, RetainedRequestTracksShaderAndVertexFactoryRe
 	Properties.PassUsage = 1;
 	ASSERT_TRUE(Material->SetStaticProperties(Properties));
 	struct FRestore {
-		~FRestore() { UseAlternateShaderMacro = false; UseAlternateFactory = false; UseAlternateShaderType = false; }
+		~FRestore() { UseAlternateShaderMacro = false; UseAlternateShaderType = false; }
 	} Restore;
 	auto Compile = [&]() {
 		Material->CacheResourceShadersForRendering(Level, Quality, EMaterialShaderPrecompileMode::Synchronous);
@@ -382,14 +382,6 @@ TEST_F(FMaterialAsyncCompileTests, RetainedRequestTracksShaderAndVertexFactoryRe
 	ASSERT_TRUE(RegistrationChange);
 	EXPECT_NE(RegistrationChange->ShaderMapId, ShaderChange->ShaderMapId);
 	EXPECT_TRUE(std::ranges::contains(RegistrationChange->RequiredEntries, Alternate.GetName(), &FMaterialShaderVariant::ShaderType));
-
-	UseAlternateFactory = true;
-	auto FactoryChange = Reload();
-	ASSERT_TRUE(FactoryChange);
-	EXPECT_NE(FactoryChange->ShaderMapId, RegistrationChange->ShaderMapId);
-	EXPECT_TRUE(std::ranges::any_of(FactoryChange->GetCompilationOutput().Entries, [](const auto& Entry) {
-		return Entry.Mesh && Entry.Mesh->VertexFactoryType == "M15AlternateVertexFactory";
-	}));
 }
 
 TEST_F(FMaterialAsyncCompileTests, ManualEditsAllocateFirstResourceOnExplicitCompile)

@@ -1,11 +1,53 @@
 #include "StaticMesh/LocalVertexFactory.h"
 
+#include "Rendering/StaticMeshBatchBinding.h"
+#include "Shader/ShaderCompilerCore.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "StaticMesh/StaticMeshResources.h"
 
 namespace Durin
 {
+	class FSplineMeshVertexFactoryShaderParameters
+	{
+	public:
+		BEGIN_SHADER_PARAMETERS(FSplineMeshVertexFactoryShaderParameters)
+#include "Material/SplineParameters.inl"
+		END_SHADER_PARAMETERS();
+		static auto GetParametersMetadata() -> const FShaderParametersMetadata*
+		{ return GetShaderParametersMetadataOrNull<FSplineMeshVertexFactoryShaderParameters>(); }
+		static auto GetElementShaderBindings(const FVertexFactoryBinding& Binding, FParameters& Out) -> bool
+		{
+			const auto* Spline = dynamic_cast<const FSplineMeshBatchBinding*>(&Binding);
+			if (!Spline || !Spline->UniformBuffer) return false;
+			Out.SplineMesh = {Spline->UniformBuffer.GetReference(), 0, Spline->UniformBuffer->GetSize(), {}};
+			return true;
+		}
+	};
+
+	DURIN_IMPLEMENT_VERTEX_FACTORY_PARAMETER_TYPE(FSplineMeshBatchBinding, EShaderFrequency::Vertex,
+		FSplineMeshVertexFactoryShaderParameters);
+	auto FStaticMeshBatchBinding::StaticType() -> const FVertexFactoryType*
+	{
+		static const FVertexFactoryType Type("LocalVertexFactory",
+			EVertexFactoryFlags::SupportsPSOPrecaching | EVertexFactoryFlags::SupportsPositionOnly,
+			&FLocalVertexFactory::GetPSOPrecacheVertexFetchElements,
+			{.ShaderModules = {"VertexFactory.LocalVertexFactory"}, .MaterialEntryInclude = "VertexFactory/LocalMaterialEntry.slang"});
+		return &Type;
+	}
+
+	auto FSplineMeshBatchBinding::StaticType() -> const FVertexFactoryType*
+	{
+		static const FVertexFactoryType Type("SplineVertexFactory",
+			EVertexFactoryFlags::SupportsPSOPrecaching | EVertexFactoryFlags::SupportsPositionOnly,
+			&FLocalVertexFactory::GetPSOPrecacheVertexFetchElements,
+			FVertexFactoryShaderDescription{.ShaderModules = {"VertexFactory.LocalVertexFactory", "VertexFactory.SplineMeshVertexFactory"}, .MaterialEntryInclude = "VertexFactory/SplineMaterialEntry.slang",
+			 .ModifyEnvironment = [](const FShaderPermutationParameters&, FShaderCompileOptions& O) {
+				if (!std::ranges::any_of(O.Macros, [](const auto& M) { return M.Name == "DURIN_SPLINE_MESH"; })) O.Macros.emplace_back("DURIN_SPLINE_MESH", "1");
+			 }}.RegisterParameters<FSplineMeshBatchBinding, EShaderFrequency::Vertex>());
+		return &Type;
+	}
+
 	auto FLocalVertexFactory::SetData(
 		const FStaticMeshVertexBuffers& VertexBuffers) -> bool
 	{

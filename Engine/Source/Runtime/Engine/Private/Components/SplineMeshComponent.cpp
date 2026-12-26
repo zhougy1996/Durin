@@ -1,3 +1,4 @@
+#include "Rendering/StaticMeshBatchBinding.h"
 #include "Components/PropertyEditValidation.h"
 #include "Components/SplineMeshComponent.h"
 #include "Logging/LogMacros.h"
@@ -195,9 +196,8 @@ namespace Durin
 		}
 		else if (bRebuildDeformation && Current->IsValid())
 		{
-			// RasterVariants already requests both front faces. Only the cull policy changes the PSO set.
-			if (FSplineMeshSceneProxy::ComputeDeformationRaster(Previous->Params).bOrientationChanging
-				!= FSplineMeshSceneProxy::ComputeDeformationRaster(Current->Params).bOrientationChanging)
+			if (FSplineMeshSceneProxy::ComputeDeformationRaster(Previous->Params)
+				!= FSplineMeshSceneProxy::ComputeDeformationRaster(Current->Params))
 				PrecachePSOs();
 			if (IsPSOPrecacheReadyForProxyCreation()) PushDynamicDataToScene();
 			else MarkRenderStateDirty();
@@ -389,8 +389,14 @@ namespace Durin
 	{
 		if (!GetStaticMesh()) return;
 		const auto State = GetDerivedState();
-		const bool ChangesOrientation = State && FSplineMeshSceneProxy::ComputeDeformationRaster(State->Params).bOrientationChanging;
-		CollectMeshPSOPrecacheData(Params, OutParams, "SplineVertexFactory", ChangesOrientation);
+		auto Options = Params;
+		if (State)
+		{
+			const auto Raster = FSplineMeshSceneProxy::ComputeDeformationRaster(State->Params);
+			Options.bReverseCulling = Raster.IsReverseCulling(Params.bReverseCulling);
+			Options.bDisableBackFaceCulling |= Raster.bOrientationChanging;
+		}
+		CollectMeshPSOPrecacheData(Options, OutParams, FSplineMeshBatchBinding::StaticType());
 	}
 
 	auto DSplineMeshComponent::OnRegister() -> void

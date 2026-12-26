@@ -134,7 +134,7 @@ namespace Durin
 			if (Descriptor.Domain != IR.Domain) continue;
 			if (!Descriptor.PassSource.empty()) PassSources.insert(Descriptor.PassSource);
 			if (!Descriptor.VertexFactory) continue;
-			const auto& Factory = (Resolved ? Resolved->Factory : Descriptor.VertexFactory())->GetShaderDescription();
+			const auto& Factory = Descriptor.VertexFactory->GetShaderDescription();
 			Modules.insert(Factory.ShaderModules.begin(), Factory.ShaderModules.end());
 			VertexIncludes.insert(Factory.MaterialEntryInclude);
 		}

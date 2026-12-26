@@ -7,6 +7,7 @@
 #include "Misc/MountPaths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "RenderingThread.h"
+#include "Tasks/Task.h"
 #include "Client/ViewportClient.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
@@ -301,14 +302,22 @@ TEST_F(FMaterialSceneVulkanTests, StructuralUpdatesRetireSharedSceneBindingsOnce
 	EnqueueRenderCommand("SwitchEquivalentMaterial", [A, Resource, Parameters](FRHICommandListImmediate&) {
 		const auto* Current = A->GetMaterialNoFallback(A->GetFeatureLevel());
 		ASSERT_TRUE(Current);
-		Resource->SetRenderingThreadShaderMap(Current->GetRenderingThreadShaderMap(), Current->GetRenderingThreadProperties(), false);
+		Resource->SetRenderingThreadShaderMap(Current->GetRenderingThreadShaderMap(), Current->GetEffectiveProperties(), false);
+		// The replacement has only a render installation. A joined task must see the same publication.
+		auto Read = Tasks::Launch("ReadPublishedMaterial", [Resource, Map = Current->GetShaderMapToUse(),
+			Properties = &Resource->GetEffectiveProperties()] {
+			EXPECT_EQ(Resource->GetShaderMapToUse(), Map);
+			EXPECT_EQ(&Resource->GetEffectiveProperties(), Properties);
+		});
+		EXPECT_TRUE(Read.Wait());
 		A->SetMaterial_RenderThread(Resource, Parameters);
 		EXPECT_EQ(A->GetMaterialNoFallback(A->GetFeatureLevel()), Resource.get());
 	});
 	EXPECT_EQ(ReadOcclusionRevision(), CompatibleRevision);
+	EXPECT_EQ(Resource->GetShaderMapToUse(), nullptr);
 	ASSERT_TRUE(CanRender(A));
 	EnqueueRenderCommand("ClearInstalledMapInPlace", [A, Resource, Parameters](FRHICommandListImmediate&) {
-		Resource->SetRenderingThreadShaderMap(nullptr, Resource->GetRenderingThreadProperties(), true);
+		Resource->SetRenderingThreadShaderMap(nullptr, Resource->GetEffectiveProperties(), true);
 		A->SetMaterial_RenderThread(Resource, Parameters);
 		EXPECT_FALSE(A->HasStableOpaqueDepth_RenderThread());
 	});
@@ -475,7 +484,7 @@ TEST_F(FMaterialSceneVulkanTests, TemplateIdentitiesDoNotOverrideEditedDeclarati
 	Durin::MarkAsGarbage(Base);
 }
 
-TEST_F(FMaterialSceneVulkanTests, NonFiniteUniformFallsBackUntilCorrected)
+TEST_F(FMaterialSceneVulkanTests, NonFiniteUniformFailsEvaluationUntilCorrected)
 {
 	using namespace Durin;
 	Testing::FScopedMountRegistryFixture DefaultMounts;
@@ -486,24 +495,12 @@ TEST_F(FMaterialSceneVulkanTests, NonFiniteUniformFallsBackUntilCorrected)
 	ASSERT_TRUE(Material);
 	const auto Field = Material->GetGameThreadShaderMap()->FindParameterField({.Name = "Roughness"});
 	ASSERT_TRUE(Field);
-	EnqueueRenderCommand("CheckInvalidUniformFallback", [Proxy = Material->GetRenderProxy(), Index = *Field](FRHICommandListImmediate&) {
-		const auto Level = Proxy->GetFeatureLevel();
-		const auto* Default = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level);
-		ASSERT_TRUE(Default);
-		const FMaterialRenderProxy* Selected = nullptr;
-		Proxy->GetMaterialWithFallback(Level, Selected);
-		ASSERT_EQ(Selected, Proxy);
-
+	EnqueueRenderCommand("CheckInvalidUniform", [Proxy = Material->GetRenderProxy(), Index = *Field](FRHICommandListImmediate&) {
 		// Exercise the render boundary directly. Authored setters reject NaN before publication.
 		Proxy->UpdateParameter_RenderThread(Index, std::numeric_limits<float>::quiet_NaN());
 		EXPECT_FALSE(Proxy->EvaluateUniformExpressions_RenderThread());
-		EXPECT_EQ(&Proxy->GetMaterialWithFallback(Level, Selected), Default->GetMaterialNoFallback(Level));
-		EXPECT_EQ(Selected, Default);
-
 		Proxy->UpdateParameter_RenderThread(Index, 0.375f);
-		Proxy->GetMaterialWithFallback(Level, Selected);
-		ASSERT_EQ(Selected, Proxy);
-		EXPECT_TRUE(Selected->EvaluateUniformExpressions_RenderThread());
+		EXPECT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
 	});
 	WaitForRenderingThread();
 	MarkAsGarbage(Material);

@@ -14,9 +14,9 @@ Local, ISM and Spline share the virtual `GetMeshElement` and
 `GetShadowMeshElement` builders. Publication submits each variant through
 `FStaticPrimitiveDrawInterface::DrawMesh`. The call borrows the requested
 proxy. The scene's `FStaticMeshBatch` retains that request alongside the
-geometry, section index and LOD selection. It borrows the factory implementation
-from the module registry and uses the geometry record's typed binding.
-A null request selects the default material during capture.
+geometry, section index and LOD selection. The geometry record's typed
+binding supplies the vertex factory type and keeps draw resources alive.
+A null proxy selects the default material for the scene feature level.
 
 Each worker range classifies its primitives directly in their existing
 relevance arrays. It collects indices of cacheable meshes and calls
@@ -59,17 +59,14 @@ draws. The combined batch reuses the LOD index buffer and the first compatible
 section's material proxy. It sets `bUseForMaterial` to false. The section batches
 then set `CastShadow` to false.
 
-The render thread resolves each requested proxy and records the selected
-material and borrowed proxy in the mesh relevance. This retains the material
-for shader selection and collection invalidation. The range shares retained
-uniforms by proxy. Changing a parameter value does not require a second
-copy of the material parameter representation in the batch.
+Each `FMeshBatch` borrows one `MaterialRenderProxy` and owns a typed vertex
+factory input binding. All elements selected by a mask share both. Providers
+split geometry at material boundaries and can reuse the same geometry record
+for multiple batches. Static, dynamic and inline geometry follow this rule.
 
-Dynamic providers supply a proxy per element in `PublishedMaterials` or
-the inline element. Uncached static sections resolve the original request
-while building the frame. A pass that substitutes shaders also selects the
-corresponding proxy. Shadow substitution preserves the requested material's
-raster state.
+Workers read the proxy and its published uniform cache directly. Passes
+query fallback proxies on demand and bind the selected proxy's parameters.
+Shadow substitution preserves the original material's raster state.
 
 The proxy owns persistent instance rows in `FInstanceSceneDataBuffers`.
 Geometry capability tables remain independent of those rows.
@@ -93,11 +90,10 @@ for the independent instance-data contract.
 
 ## Capture and update rules
 
-`FStaticMeshBatchCaptureContext` belongs to one scene publication or one
-collection of uncached requests. Its lookup table borrows keys and values
-from the source batches and default slots. The render thread resolves material
-proxies before worker dispatch. Cached view selection reads published facts
-and commands without capturing material inputs.
+The render thread publishes dirty uniform caches before dispatch. Workers
+classify batches from the installed material and populate mesh relevance.
+Collection invalidation checks the proxies on the published meshes and
+the scene default. Cached view selection reads published facts and commands.
 
 Author LOD layout, section geometry and screen sizes before resource publication.
 For live geometry replacement, retire the existing resources and publish through
@@ -117,7 +113,7 @@ bounds. Changes to those bounds follow the scene proxy publication path.
 | Transform, bounds or custom numeric data | Update GPUScene rows and retain stable inputs for unchanged winding |
 | ISM row edits, replacement, relocation or parent mirror | Refresh GPUScene and select the current nonempty signs from the retained pair |
 | Spline deformation with stable raster state | Update the existing multi-frame uniform, bounds and GPUScene without changing the mesh list or command revision |
-| Spline front face or orientation policy changes | Recapture raster state and rebuild the primitive's commands from the existing list |
+| Spline front face or orientation policy changes | Read the updated proxy state and rebuild the primitive's commands from the existing list |
 | Spline uniform identity changes | Republish the bindings and rebuild commands. Earlier captures retain their own RHI reference |
 | Resources released | Reset asset publication and release asset references through the existing retirement path |
 
@@ -154,15 +150,21 @@ the current primitive's submitted mesh and pass before requesting
 shaders or a pipeline layout. Eligible local StaticMesh draws use the exact
 published geometry record and binding. The static draw interface records
 cache eligibility once per mesh. It checks
-one element, immutable geometry and binding identity, matching factory
-and layout, factory opt-in and persistent addressing. Producers declare
+one element, immutable geometry and binding identity, binding opt-in
+and persistent addressing. Producers declare
 view-dependent arguments and external bindings outside scene invalidation
 on the batch. Either declaration excludes caching. Material readiness
 and pass availability remain separate from these structural checks.
+Frame preparation skips requested passes that do not apply to the material,
+participation flags or vertex factory before counting resource attempts.
+A source with applicable passes counts as rejected if none can prepare a
+draw. Water shading and depth share this source accounting.
 Local and ISM use the Local factory. The Spline factory opts in when the
-published binding retains its multi-frame deformation uniform. Each capture
-takes the current deformation raster state from the proxy. Both builders
-combine that state with world winding before pipeline selection. A view
+published binding retains its multi-frame deformation uniform. Cached workers
+and frame builds resolve current spline deformation and ordinary transform
+winding from the scene owner. Spline updates join any
+outstanding cache build before modifying the proxy. Each pass combines
+these inputs with its material and view policy before selecting shaders. A view
 override such as wireframe can still request a frame build.
 
 Primitive addressing and a signed scene range can be cached. An explicit
@@ -229,7 +231,7 @@ can move the instance array during collection. At pass capture,
 the current row together. Inactive instances are skipped individually.
 
 Purpose masks, publication/geometry/binding coherence, nonempty elements, IDs,
-LOD ranges, current factory/layout keys, duplicate batches and dynamic element
+LOD ranges, duplicate batches and dynamic element
 validation still run for each submission. LOD selection, readiness, visibility,
 material/resource resolution, sorting and shadow bias remain view/submission
 dependent.
@@ -245,19 +247,16 @@ replace their primitives before dropping a material owner. Retirement
 requires an empty scene reference map. A detached batch cannot be submitted
 again. Missing slots resolve during a fresh selection.
 
-Proxy pointers in collection, preparation and recording are borrows.
-A snapshot may outlive provider replacement within the submission. After
-retirement, only retained geometry, material resources and resolved RHI
-bindings remain usable. Never resolve Uniforms again from an old snapshot.
-Frame-local uniform groups use proxy identity so that instances sharing a
-resource keep their own bindings.
+Mesh batches borrow their proxy through mesh setup. A pass follows the
+proxy chain at the scene feature level. Instances sharing a shader map
+still read their own proxy's uniform cache. The scene and default collection
+resources supply collection buffers. Command generation reads these published
+bindings without evaluating uniforms. Recording uses the resolved RHI bindings.
 No asset or scene-proxy pointer is retained in a published batch. Persistent
 renderer tables also retain these owners until eviction or service reset. Each table cache trims unused entries above 512 while retaining the
 current submission working set. Owners retire after the last frame/cache
 reference releases them, using existing RHI lifetime rules; publication does not
-introduce a device wait. Capture contexts must be
-destroyed before render-thread/device teardown and must never be reused after
-scene updates or proxy removal.
+introduce a device wait. Join setup tasks before changing their source batches.
 
 ## Validation observation
 

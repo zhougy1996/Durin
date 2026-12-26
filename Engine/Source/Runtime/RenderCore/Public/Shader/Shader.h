@@ -98,7 +98,11 @@ namespace Durin
 
 		RENDERCORE_API static auto GetTypeList() -> const std::vector<const FShaderType*>&;
 
+	protected:
+		RENDERCORE_API auto BindVertexFactory(const FVertexFactoryType& FactoryType) -> void;
+
 	private:
+		const FVertexFactoryType* BoundFactory = nullptr;
 		std::unique_ptr<const FShaderParameterSchema> ParameterSchema;
 		std::string ParameterSchemaError;
 		std::vector<FShaderParameterBinding> ParameterHostBindings;
@@ -671,7 +675,7 @@ namespace Durin
 		RENDERCORE_API explicit FShaderMapResource(const FShaderCompilerOutput& Output);
 		RENDERCORE_API ~FShaderMapResource();
 
-		// The caller retains the map through use. Shutdown drains users before ReleaseRHI.
+		// The caller retains the resource through use. Shutdown drains users before ReleaseRHI.
 		auto GetShader(uint32 Index, bool bRequired = true) const -> FRHIShader*
 		{
 			check(Index < Code.GetNumShaders());
@@ -726,6 +730,7 @@ namespace Durin
 		virtual ~FShaderMapBase() = default;
 
 		auto GetResource() const -> FShaderMapResource* { return Resource.get(); }
+		auto GetResourceRef() const -> std::shared_ptr<const FShaderMapResource> { return Resource; }
 		auto GetCode() const -> const FShaderMapResourceCode* { return Resource ? &Resource->GetCode() : nullptr; }
 		auto GetMergedPipelineLayout() const -> const FPipelineLayoutDesc& { return MergedPipelineLayout; }
 		auto GetCacheKey() const -> FXxHash128 { return CacheKey; }

@@ -172,7 +172,6 @@ namespace Durin
 		FGeometryBufferView Vertices;
 		FGeometryBufferView Indices;
 		std::vector<FGeometryBufferView> InstanceStreams;
-		FMaterialRenderProxy* MaterialRenderProxy = nullptr;
 		FBox LocalBounds;
 		uint32 MaterialSlotIndex = 0;
 	};
@@ -184,7 +183,6 @@ namespace Durin
 		const FGeometryBufferView& Vertices;
 		const FGeometryBufferView& Indices;
 		std::span<const FGeometryBufferView> InstanceStreams;
-		const FMaterialRenderProxy* MaterialRenderProxy;
 		const FBox& LocalBounds;
 		uint32 MaterialSlotIndex;
 	};
@@ -197,14 +195,14 @@ namespace Durin
 		FPrimitiveCustomData CustomInstanceData;
 		FPrimitiveComponentId PrimitiveId = InvalidPrimitiveComponentId;
 		uint64 BatchId = 0;
+		// A record without a segment selection exposes all its elements.
 		uint32 SegmentIndex = INDEX_NONE_U32;
+		uint32 SegmentCount = 1;
 		EPrimitiveIdMode PrimitiveIdMode = EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData;
 		FPrimitiveInstanceId InstanceSceneDataId;
 		int8 Winding = 1;
 		FBox WorldBounds;
-		FXxHash64 FactoryKey;
-		FXxHash64 LayoutKey;
-		std::shared_ptr<const FVertexFactoryBinding> Binding;
+		std::shared_ptr<const FVertexFactoryInputBinding> Binding;
 		FMeshGeometryRecord::FRef GeometryRecord;
 		bool bUseForMaterial = true;
 		bool CastShadow = true;
@@ -213,34 +211,35 @@ namespace Durin
 		bool bHasExternalBindings = false;
 		bool bFetchInstanceCountFromScene = false;
 		std::vector<FMeshBatchElement> Elements;
-		// Proxy borrows expire after collection and recording. Replay retains resolved resources.
-		// Exactly one material per published element. Dynamic batches use Elements.
-		std::vector<FMaterialRenderProxy*> PublishedMaterials;
+		// All elements share one proxy. Providers split batches at material boundaries.
+		const FMaterialRenderProxy* MaterialRenderProxy = nullptr;
 		std::shared_ptr<const FMeshInstanceRuns> InstanceRuns;
-		// A static segment borrows its requested proxy. Dynamic geometry supplies one per element.
-		const FMaterialRenderProxy* RequestedMaterial = nullptr;
-		// Optional provider diagnostics; execution never dereferences an asset LOD.
 		uint32 RequestedLOD = 0;
 		uint32 SelectedLOD = 0;
 		uint32 LODCount = 1;
 		FMeshDeformationRasterState DeformationRaster;
 
+		auto GetMaterialRenderProxy(ERHIFeatureLevel Level) const -> const FMaterialRenderProxy*
+		{
+			return MaterialRenderProxy ? MaterialRenderProxy : FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level);
+		}
+
 		auto GetNumElements() const -> size_t
 		{
 			if (!GeometryRecord) return Elements.size();
-			return SegmentIndex == INDEX_NONE_U32 ? GeometryRecord->GetElements().size() : 1;
+			return SegmentIndex == INDEX_NONE_U32 ? GeometryRecord->GetElements().size() : SegmentCount;
 		}
 		auto GetElement(size_t Index) const -> FMeshBatchElementView
 		{
 			if (GeometryRecord)
 			{
-				const auto& Element = GeometryRecord->GetElements()[SegmentIndex == INDEX_NONE_U32 ? Index : SegmentIndex];
+				const auto& Element = GeometryRecord->GetElements()[SegmentIndex == INDEX_NONE_U32 ? Index : SegmentIndex + Index];
 				return {Element.ElementId, Element.Draw, Element.Vertices, Element.Indices,
-					Element.InstanceStreams, PublishedMaterials.empty() ? RequestedMaterial : PublishedMaterials[Index], Element.LocalBounds, Element.MaterialSlotIndex};
+					Element.InstanceStreams, Element.LocalBounds, Element.MaterialSlotIndex};
 			}
 			const auto& Element = Elements[Index];
 			return {Element.ElementId, Element.Draw, Element.Vertices, Element.Indices,
-				Element.InstanceStreams, Element.MaterialRenderProxy, Element.LocalBounds, Element.MaterialSlotIndex};
+				Element.InstanceStreams, Element.LocalBounds, Element.MaterialSlotIndex};
 		}
 	};
 
@@ -256,7 +255,7 @@ namespace Durin
 	{
 	public:
 		virtual ~FStaticPrimitiveDrawInterface() = default;
-		virtual auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize, const FMaterialRenderProxy* Material) -> void = 0;
+		virtual auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize) -> void = 0;
 	};
 
 	inline auto ValidateMeshBatchValues(const FBox& Bounds, const FPrimitiveCustomData& PrimitiveData,
@@ -306,12 +305,10 @@ namespace Durin
 			if ((Purpose == EMeshCollectionPurpose::Receiver && !Batch.bUseForMaterial)
 				|| (Purpose == EMeshCollectionPurpose::Shadow && !Batch.CastShadow))
 				return EGeometrySubmissionOutcome::Excluded;
-			if (Batch.SegmentIndex != INDEX_NONE_U32 && (!Batch.GeometryRecord || Batch.SegmentIndex >= Batch.GeometryRecord->GetElements().size()))
+			if (Batch.SegmentIndex != INDEX_NONE_U32 && (!Batch.GeometryRecord || !Batch.SegmentCount
+				|| uint64(Batch.SegmentIndex) + Batch.SegmentCount > Batch.GeometryRecord->GetElements().size()))
 				return EGeometrySubmissionOutcome::InvalidSubmission;
-			if ((Batch.GeometryRecord && (!Batch.Elements.empty()
-				|| Batch.PublishedMaterials.size() != Batch.GetNumElements()
-				|| Batch.Binding != Batch.GeometryRecord->GetBinding()))
-				|| (!Batch.GeometryRecord && !Batch.PublishedMaterials.empty()))
+			if (Batch.GeometryRecord && (!Batch.Elements.empty() || Batch.Binding != Batch.GeometryRecord->GetBinding()))
 				return EGeometrySubmissionOutcome::InvalidSubmission;
 			if (Batch.GetNumElements() == 0) return EGeometrySubmissionOutcome::Empty;
 			if (!ValidateMeshBatchValues(Batch.WorldBounds, Batch.CustomPrimitiveData, Batch.CustomInstanceData))
@@ -320,9 +317,7 @@ namespace Durin
 				|| !Batch.Winding
 				|| Batch.LODCount == 0 || Batch.RequestedLOD >= Batch.LODCount
 				|| Batch.SelectedLOD >= Batch.LODCount
-				|| !Batch.Binding || Batch.FactoryKey.IsZero() || Batch.LayoutKey.IsZero()
-				|| Batch.FactoryKey != Batch.Binding->GetFactoryKey()
-				|| Batch.LayoutKey != Batch.Binding->GetLayoutKey())
+				|| !Batch.Binding)
 				return EGeometrySubmissionOutcome::InvalidSubmission;
 			if (std::ranges::any_of(Batches, [&](const FMeshBatch& Existing) {
 				return Existing.PrimitiveId == Batch.PrimitiveId && Existing.BatchId == Batch.BatchId;

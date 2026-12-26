@@ -65,9 +65,22 @@ factory selection. Local and Spline use
 `FStaticMeshVertexShader` and `FSplineMeshVertexShader` across all passes; GBuffer
 has no duplicate vertex types. Opaque and masked shadow fragments use their
 respective registered types with the canonical `ShadowFragmentMain` entry.
-PostProcess uses the registered `FPostProcessMaterialShader`. Independent
-vertex implementations register their shader types before layout selection.
-The factory partition distinguishes types with matching source entry names. Opaque mask thresholds canonicalize before key comparison.
+PostProcess uses the registered `FPostProcessMaterialShader`.
+
+Engine owns the Local and Spline type objects behind
+`FStaticMeshBatchBinding::StaticType()` and `FSplineMeshBatchBinding::StaticType()`.
+Each geometry extension supplies a stable, uniquely named `FVertexFactoryType`.
+Its binding, component precache data and vertex shader descriptor all reference
+that same object. The type must outlive its shaders. During module initialization
+the mesh material vertex shader with base permutation zero links itself to
+the factory. Each mesh pass selects its fragment shader. Static commands,
+dynamic draws and PSO collection require overlapping vertex and fragment
+`PassUsage` masks from the registered descriptors. Material compilation
+also applies the authored usage mask when constructing shader-map partitions.
+Other permutations remain accessible through typed shader-map queries.
+The compiler and cooked variants use the factory name for persistent identity.
+
+Opaque mask thresholds canonicalize before key comparison.
 HitProxy detects live-time dependencies from the coverage and selected vertex
 entry contexts so the viewport can bypass reuse.
 Pixel products remain shared
@@ -286,14 +299,32 @@ Selection neither merges reflection nor creates device shaders. A successful
 query establishes stage availability. Cross-stage incompatibility can still
 reject pipeline preparation.
 
-For mesh draws and PSO collection, `FMeshPassProcessor` selects stages
-once per candidate during material admission. The shader map resolves shader
-types and permutations in the requested vertex factory partition. The resulting
-`FMaterialShaders` keeps the selected content alive. Draw generation uses
-those stages to resolve device shaders and the pipeline layout once per
-batch. Precache shares those resources across raster variants. A layout
-merge failure is diagnosed at resolution. Shadow fallback retains the
-requested material's raster settings.
+The render thread publishes dirty uniform caches before mesh workers run.
+Workers start at the batch's material proxy and call the concrete pass's
+`TryAddMeshBatch`. An irrelevant material, unsupported factory or deliberately
+omitted editor pass ends the attempt without producing a command. A missing
+permutation may retry the default material once. The selected material
+supplies both the shader map and the uniform ranges. A failure to bind a
+collection or build a command does not trigger another shader lookup.
+
+PSO collection shares the pass's eligibility and shader query rules.
+Ordinary collectors skip absent permutations. Shadow depth can substitute
+the default for opaque non-water casters without vertex displacement in
+both paths, retaining the requested material's raster settings.
+
+`FMaterial::TryGetShaders` queries the current installation. The shader map
+resolves types and permutations in the requested vertex factory partition.
+`FMaterialShaders` retains the selected content. `SetupBoundShaderState`
+merges the pipeline layout and stores the declaration, shader map resource
+and stage indices. A layout merge failure stops preparation.
+
+`BuildMeshDrawCommands` prepares parameters and reuses one minimal pipeline
+ID across the selected elements of a batch. Recording resolves device shaders
+from the resource when it needs a full graphics initializer. The command list
+provides the active targets. `AddGraphicsPipelineStateInitializer` resolves
+the same stages immediately for precaching and supplies the pass targets.
+If device shader creation fails, recording rejects the draw or collection
+skips the initializer. Neither path changes the material selection.
 
 Count logical instances across the root and all eligible factory partitions.
 Count compiled variants by resource slot and distinct binaries by code hash.

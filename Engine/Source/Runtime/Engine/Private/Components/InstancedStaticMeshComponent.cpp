@@ -138,6 +138,15 @@ namespace Durin
 		InstanceDataManager.ResetChanges();
 	}
 
+	auto DInstancedStaticMeshComponent::CollectPSOPrecacheData(const FPSOPrecacheParams& Params, FComponentPSOPrecacheParamsList& OutParams) -> void
+	{
+		// Signed instance ranges can change without a new material request.
+		Super::CollectPSOPrecacheData(Params, OutParams);
+		auto Opposite = Params;
+		Opposite.bReverseCulling = !Params.bReverseCulling;
+		Super::CollectPSOPrecacheData(Opposite, OutParams);
+	}
+
 	auto DInstancedStaticMeshComponent::OnUnregister() -> void
 	{
 		CancelInstanceUpdates();

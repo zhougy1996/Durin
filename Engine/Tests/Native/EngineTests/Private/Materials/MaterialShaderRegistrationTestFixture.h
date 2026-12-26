@@ -5,12 +5,11 @@
 namespace
 {
 	using namespace Durin;
+    auto GetM15TestFactory() -> const FVertexFactoryType*;
     struct FM15Binding : FVertexFactoryBinding
     {
-        FXxHash64 FactoryKey;
         FRHIUniformBufferRange Offset;
-        auto GetFactoryKey() const -> FXxHash64 override { return FactoryKey; }
-        auto GetLayoutKey() const -> FXxHash64 override { return FactoryKey; }
+        auto GetType() const -> const FVertexFactoryType& override { return *GetM15TestFactory(); }
     };
     class FM15VFParameterOwner {
     public:
@@ -34,7 +33,6 @@ namespace Durin
 }
 namespace
 {
-	std::atomic<bool> UseAlternateFactory = false;
 	std::atomic<bool> UseAlternateShaderMacro = false;
 	std::atomic<bool> UseAlternateShaderType = false;
 	// A registered extension reuses Local geometry code without changing compiler selection.
@@ -47,10 +45,6 @@ namespace
 			 .ModifyEnvironment = [](const FShaderPermutationParameters& P, FShaderCompileOptions& O) {
 				O.Macros.emplace_back("DURIN_M15_VF_PROOF", std::to_string(P.PermutationId));
 			 }}.RegisterParameters<FM15Binding, EShaderFrequency::Vertex>());
-		if (UseAlternateFactory.load()) {
-			static const FVertexFactoryType Alternate("M15AlternateVertexFactory", EVertexFactoryFlags::None, nullptr, Type.GetShaderDescription());
-			return &Alternate;
-		}
 		return &Type;
 	}
 	class FM15TestVertexShader final : public Durin::FMeshMaterialShader
@@ -61,7 +55,7 @@ namespace
 				return std::vector{EMaterialProperty::MP_WorldPositionOffset};
 			},
 			.GeometryUsage = 8, .PassUsage = 3,
-			.PermutationId = 37, .VertexFactory = &GetM15TestFactory, .AdditionalPermutationIds = {38}}; }
+			.PermutationId = 37, .VertexFactory = GetM15TestFactory(), .AdditionalPermutationIds = {38}}; }
 		static auto ShouldCompileMaterialPermutation(const Durin::FMaterialShaderPermutationParameters& P) -> bool
 		{
 			return P.Domain == Durin::EMaterialDomain::Surface && P.Quality == Durin::EMaterialQualityLevel::Low

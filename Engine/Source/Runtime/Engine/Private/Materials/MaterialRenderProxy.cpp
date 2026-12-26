@@ -134,7 +134,7 @@ namespace Durin
 		// direct caller may already have replaced the map on the same resource.
 		std::unordered_map<FSceneInterface*, std::vector<FMaterialRenderProxy*>> Scenes;
 		const auto Installed = [](const FMaterial& Material) {
-			return FPublication{Material.GetRenderingThreadShaderMap(), Material.GetRenderingThreadProperties(), Material.IsCompiling_RenderThread()};
+			return FPublication{Material.GetRenderingThreadShaderMap(), Material.GetEffectiveProperties(), Material.IsCompiling_RenderThread()};
 		};
 		const auto Incoming = [&](const std::shared_ptr<const FMaterial>& Material) {
 			const auto It = Updates.find(std::const_pointer_cast<FMaterial>(Material));
@@ -316,7 +316,7 @@ namespace Durin
 
 	auto FMaterialRenderProxy::GetMaterialNoFallback(ERHIFeatureLevel Level) const -> const FMaterial*
 	{
-		CheckRenderingThread();
+		check(IsInRenderingThread() || IsInWorkerThread());
 		if (FeatureLevel && *FeatureLevel != Level) return nullptr;
 		return GetShaderMap_RenderThread() ? MaterialResource.get() : nullptr;
 	}
@@ -334,8 +334,7 @@ namespace Durin
 		for (;;)
 		{
 			const auto* Material = OutProxy->GetMaterialNoFallback(Level);
-			if (Material && Material->IsRenderingThreadShaderMapComplete()
-				&& OutProxy->EvaluateUniformExpressions_RenderThread()) return *Material;
+			if (Material && Material->IsRenderingThreadShaderMapComplete()) return *Material;
 			OutProxy = OutProxy->GetFallback(Level);
 			requiref(OutProxy, "A complete default surface material is required for feature level {}.", static_cast<uint32>(Level));
 		}

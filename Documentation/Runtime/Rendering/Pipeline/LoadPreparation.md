@@ -149,7 +149,7 @@ using factories and their instances before module removal. Unregistration
 clears the slot without reusing its index or shrinking the enumeration range.
 Tests use the same static registration lifetime.
 
-Renderer uses one `TRegisterMeshPassProcessor` declaration per mesh pass.
+Renderer uses `TRegisterMeshPassProcessor` for passes that precache PSOs.
 It registers the Engine collector first, then stores the allocated index
 in the Renderer pass entry. Draw and precache requests create independent
 processors through that entry and share its index regardless of validation
@@ -164,9 +164,8 @@ request. Manual vertex fetch can use an explicit empty layout. Reduced
 streams come from the factory on demand, even with a custom default layout.
 Local/Spline fixed layouts share the drawing layout provider. Custom layouts
 must match the draw. Each graphics description retains its RHI shaders and
-vertex declaration through submission. A cooked
-map that excludes editor passes contributes no HitProxy descriptions even
-when picking is enabled in the renderer configuration.
+vertex declaration through submission. HitProxy registers only a draw
+processor. Picking creates its pipeline on demand.
 
 Collectors run outside the manager lock. Before submission the manager
 looks up the original request ID and checks shader generation and configuration
@@ -253,13 +252,20 @@ material requests and scene demand remain independent of this policy.
 selects the actual scene settings. Structural mesh, material or participation
 edits collect a fresh set.
 
-Components snapshot their Scene's FeatureLevel and material/Vertex Factory facts.
-Renderer owns Forward/Hybrid/shadow/GBuffer/translucency/HitProxy eligibility and
-raster variants. Main passes use fixed reversed-Z. The active raster variants and both
-shadow winding variants are required. Other warming variants and HitProxy are optional. Excluded
-components emit no requests. Ordinary transforms and instance numeric data do not
-recreate the PSO set. Shadow PSOs use the same material substitution as drawing. Global and
-GPU-culling PSOs remain outside component coverage.
+Components supply the scene feature level, material, vertex factory and
+current winding. ISM submits both signs because instance ranges can change
+without a new material request. Spline combines component winding with
+the deformation sign and disables back-face culling when orientation can
+change along the curve. Changes to either deformation property refresh
+coverage. Ordinary transforms and instance numeric updates do not request
+new PSOs. A subsequent draw can create a missing pipeline on demand.
+
+Each eligible mesh pass builds the required solid state for the requested
+winding using its draw rules. Main passes use reversed-Z. Shadow uses the
+requested raster policy even when substituting default shaders. Wireframe
+is a view setting and does not enter the material request key. Excluded
+components emit no requests. Global and GPU-culling PSOs remain outside
+component coverage.
 
 Default `DelayUntilPSOPrecached` delays creation only for outstanding
 required work. `AlwaysCreate` never waits. A skipped input, a failed attempt

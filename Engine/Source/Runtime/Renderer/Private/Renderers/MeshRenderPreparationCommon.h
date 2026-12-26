@@ -12,13 +12,6 @@
 
 namespace Durin
 {
-	// Retained during parallel build or frame recording. Persistent commands borrow the bindings.
-	struct FMeshMaterialUniforms
-	{
-		FRHIUniformBufferRange Uniform;
-		std::vector<FRHIUniformBufferRange> CollectionUniforms;
-	};
-
 	enum class ERenderPreparationMode : uint8
 	{
 		Full,

@@ -1,3 +1,4 @@
+#include "Shader/MaterialShader.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RHIStaticStates.h"
 #include "Renderers/ViewInfo.h"
@@ -214,8 +215,10 @@ namespace Durin::RendererPrivate
 			using FMeshPassProcessor::FMeshPassProcessor;
 			static constexpr EMeshPipelinePass PassType = Pass;
 			auto GetPass() const -> EMeshPipelinePass override { return PassType; }
-			auto IsMaterialRelevant(const FMaterialStaticProperties& Material, bool bSupportsGBuffer) const -> bool override
+			static auto ShouldDraw(const FMaterialStaticProperties& Material) -> bool
 			{
+				constexpr bool Sky = Pass == EMeshPipelinePass::Sky || Pass == EMeshPipelinePass::HybridSky;
+				if (Material.bIsSky != Sky) return false;
 				const bool bTranslucent = Material.BlendMode == EMaterialBlendMode::Translucent;
 				const bool bWater = Material.ShadingModel == EMaterialShadingModel::SingleLayerWater;
 				if constexpr (Pass == EMeshPipelinePass::SortedTranslucency) return bTranslucent;
@@ -225,17 +228,33 @@ namespace Durin::RendererPrivate
 			}
 			auto IsEnabled(const FSceneRenderPreparationConfig& Config) const -> bool override
 			{ return (Pass == EMeshPipelinePass::Forward || Pass == EMeshPipelinePass::Sky) ? Config.Settings.bForward : Config.Settings.bHybrid; }
-			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassForward; }
-			auto GetFragmentShader(EMaterialBlendMode) const -> FMeshPassFragmentShader override
+			static auto FragmentShader() -> const FMeshMaterialShaderType&
 			{
-				if constexpr (Pass == EMeshPipelinePass::SingleLayerWater) return {&FSingleLayerWaterFragmentShader::StaticType()};
-				else if constexpr (Pass == EMeshPipelinePass::SingleLayerWaterDepth) return {&FSingleLayerWaterDepthFragmentShader::StaticType()};
-				else return {&FSurfaceFragmentShader::StaticType()};
+				if constexpr (Pass == EMeshPipelinePass::SingleLayerWater) return FSingleLayerWaterFragmentShader::StaticType();
+				else if constexpr (Pass == EMeshPipelinePass::SingleLayerWaterDepth) return FSingleLayerWaterDepthFragmentShader::StaticType();
+				else return FSurfaceFragmentShader::StaticType();
 			}
-			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
-			{ return RasterVariants(Config, Params, 4); }
-			auto GetRenderState(const FMaterialStaticProperties& Material,
-				const FMeshPipelineRasterOptions& Raster) const -> FMeshPassProcessorRenderState override
+			auto TryAddMeshBatch(const FMeshBatch& Mesh, uint64 Mask, const FPrimitiveSceneInfo* StaticOwner,
+				const FMaterialRenderProxy& Proxy, const FMaterial& Material) const -> bool override
+			{
+				const auto& Properties = Material.GetEffectiveProperties();
+				if (!ShouldDraw(Properties)) return true;
+				const auto State = GetRenderState(Properties, ComputeMeshOverrideSettings(Mesh, StaticOwner));
+				return Process(Mesh, Mask, Proxy, Material, FragmentShader(), State);
+			}
+			auto CollectPSOInitializers(const FMaterialPSOPrecacheParams& Input, FPSOPrecacheDataArray& Out) -> void override
+			{
+				if (!Input.Material || !Input.PrecachePSOParams.Participation.bRenderInMainPass) return;
+				const auto& Properties = Input.Material->GetEffectiveProperties();
+				if (!ShouldDraw(Properties)) return;
+				const auto State = GetRenderState(Properties, ComputeMeshOverrideSettings(Input.PrecachePSOParams));
+				FMaterialShaders Shaders;
+				if (!TryGetPrecacheShaders(Input, *Input.Material, FragmentShader(), Shaders)) return;
+				AddGraphicsPipelineStateInitializer(Input, Shaders, State, GetPSOPrecacheRenderTargets(), Out);
+			}
+		private:
+			static auto GetRenderState(const FMaterialStaticProperties& Material,
+				const FMeshDrawingPolicyOverrideSettings& Raster) -> FMeshPassProcessorRenderState
 			{
 				const auto& Rasterizer = GetMeshRasterizerState(Material, Raster);
 				if constexpr (Pass == EMeshPipelinePass::Sky || Pass == EMeshPipelinePass::HybridSky)
@@ -255,7 +274,7 @@ namespace Durin::RendererPrivate
 					: GetStaticDepthStencilState<true, false, ERHIDepthCompareOp::DepthNearOrEqual>(),
 					Translucent ? GetStaticBlendState<ERHIColorWriteMask::All, true>() : GetStaticBlendState<>()};
 			}
-			auto GetPSOPrecacheRenderTargets() const -> FRHIRenderTargetLayout override
+			static auto GetPSOPrecacheRenderTargets() -> FRHIRenderTargetLayout
 			{
 				if constexpr (Pass == EMeshPipelinePass::Sky || Pass == EMeshPipelinePass::Forward)
 					return RenderTargetLayouts::MakeSceneTargets();

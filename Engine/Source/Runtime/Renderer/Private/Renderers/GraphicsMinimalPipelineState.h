@@ -7,21 +7,14 @@
 #include "RHIResources.h"
 #include "RHIStaticStates.h"
 
+namespace Durin
+{
+	class FShaderMapResource;
+	class FMeshMaterialShader;
+}
+
 namespace Durin::RendererPrivate
 {
-	// Shared draw inputs. Attachments and sample count come from the consuming pass.
-	struct FMinimalPipelineResources
-	{
-		FShaderRHIRef VertexShader, FragmentShader;
-		FVertexDeclarationRHIRef VertexDeclaration;
-		std::shared_ptr<const FPipelineLayoutDesc> PipelineLayout;
-		FGraphicsPipelineStateInitializer::EPrimitiveTopology PrimitiveTopology{};
-		bool bEnableAlphaToCoverage = false;
-
-		auto IsBound() const -> bool { return VertexShader && FragmentShader && VertexDeclaration && PipelineLayout; }
-		auto MatchesResources(const FMinimalPipelineResources& Other) const -> bool;
-	};
-
 	struct FMeshPassProcessorRenderState
 	{
 		FRasterizerStateRHIRef RasterizerState = GetStaticRasterizerState<>();
@@ -31,15 +24,20 @@ namespace Durin::RendererPrivate
 		auto operator==(const FMeshPassProcessorRenderState&) const -> bool = default;
 	};
 
-	struct FGraphicsMinimalPipelineStateInitializer : FMinimalPipelineResources
+	struct FGraphicsMinimalPipelineStateInitializer
 	{
+		std::shared_ptr<const FShaderMapResource> ShaderResource;
+		uint32 VertexIndex = INDEX_NONE_U32;
+		uint32 FragmentIndex = INDEX_NONE_U32;
+		FVertexDeclarationRHIRef VertexDeclaration;
+		std::shared_ptr<const FPipelineLayoutDesc> PipelineLayout;
+		FGraphicsPipelineStateInitializer::EPrimitiveTopology PrimitiveTopology{};
 		FMeshPassProcessorRenderState RenderState;
 
-		auto Matches(const FGraphicsMinimalPipelineStateInitializer& Other) const -> bool
-		{
-			return RenderState == Other.RenderState && MatchesResources(Other);
-		}
-		RENDERER_API auto AsGraphicsPipelineStateInitializer() const -> FGraphicsPipelineStateInitializer;
+		auto SetupBoundShaderState(FRHIVertexDeclaration* Declaration,
+			const FMeshMaterialShader* Vertex, const FMeshMaterialShader* Fragment) -> bool;
+		auto Matches(const FGraphicsMinimalPipelineStateInitializer& Other) const -> bool;
+		auto AsGraphicsPipelineStateInitializer() const -> std::optional<FGraphicsPipelineStateInitializer>;
 	};
 
 	class FGraphicsMinimalPipelineStateSet;

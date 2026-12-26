@@ -301,9 +301,9 @@ namespace Durin::PostProcess
 		if (!ViewBuffer.Buffer) return {};
 		MaterialDraw->Resources.emplace_back(ViewBuffer.Buffer);
 		std::vector<FRHIUniformBufferRange> Collections;
-		if (!FSurfaceMaterialResources::ResolveCollectionUniforms_RenderThread(Scene, *Program, Collections)) return {};
+		if (!FSurfaceMaterialResources::ResolveCollectionUniforms(Scene, *Program, Collections)) return {};
 		FMeshDrawShaderBindings Bindings;
-		if (!PrepareCompiledSurfaceMaterial(MaterialDraw->Fragment, Layout, Uniform, {}, ViewBuffer, Collections, Bindings)) return {};
+		if (!PrepareCompiledSurfaceMaterial(Layout, Uniform, {}, ViewBuffer, Collections, Bindings)) return {};
 		MaterialDraw->Bindings = std::move(Bindings.Parameters);
 		for (auto& Binding : MaterialDraw->Bindings)
 		{

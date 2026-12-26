@@ -73,8 +73,6 @@ namespace Durin
 		if (InElements.empty()) return std::unexpected(EGeometrySubmissionOutcome::Empty);
 		if (!InBinding || !InBinding->Declaration || InBinding->Streams.empty())
 			return std::unexpected(EGeometrySubmissionOutcome::ResourceFailure);
-		if (InBinding->GetFactoryKey().IsZero() || InBinding->GetLayoutKey().IsZero())
-			return std::unexpected(EGeometrySubmissionOutcome::InvalidSubmission);
 		std::unordered_set<uint64> Ids;
 		bool bHasDraws = false;
 		for (const auto& Element : InElements)
@@ -113,8 +111,6 @@ namespace Durin
 	{
 		if (!InBinding || !InBinding->Declaration || InBinding->Streams.empty())
 			return std::unexpected(EGeometrySubmissionOutcome::ResourceFailure);
-		if (InBinding->GetFactoryKey().IsZero() || InBinding->GetLayoutKey().IsZero())
-			return std::unexpected(EGeometrySubmissionOutcome::InvalidSubmission);
 		for (const auto& Element : *Elements)
 		{
 			const auto Outcome = ValidateMeshGeometryInputs(*InBinding, Element.Draw, Element.Vertices, Element.InstanceStreams);

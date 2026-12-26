@@ -10,6 +10,7 @@
 
 namespace Durin
 {
+	class FVertexFactoryType;
 	class DMaterialInterface;
 	class DMaterialInstanceDynamic;
 
@@ -52,7 +53,7 @@ namespace Durin
 	protected:
 		auto BuildMaterialRenderProxies(size_t SlotCount) const -> std::vector<FMaterialRenderProxy*>;
 		ENGINE_API auto CollectMeshPSOPrecacheData(const FPSOPrecacheParams& Params,
-			FComponentPSOPrecacheParamsList& OutParams, std::string_view FactoryName, bool bOrientationChanging = false) -> void;
+			FComponentPSOPrecacheParamsList& OutParams, const FVertexFactoryType* Factory) -> void;
 	private:
 		auto TrimMaterialOverrides() -> void;
 		auto ResolveMaterialRenderProxy(uint32 SlotIndex) const -> FMaterialRenderProxy*;

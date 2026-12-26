@@ -36,7 +36,6 @@ namespace Durin
 		{
 			// Shader types and their registered descriptors have process lifetime.
 			const FMaterialShaderEntryDescriptor* Descriptor = nullptr;
-			const FVertexFactoryType* Factory = nullptr;
 			FMaterialEntryRootSelection Roots;
 			std::vector<std::string> SourceRoots;
 			auto UsesSource(std::string_view Path) const -> bool

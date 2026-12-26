@@ -31,6 +31,9 @@ namespace Durin
 	class DMaterial;
 	class DMaterialParameterCollection;
 	class FMaterialShaderMap;
+	class FVertexFactoryType;
+	struct FMaterialShaderTypes;
+	struct FMaterialShaders;
 	namespace MIR { struct FCompilerInput; struct FGraphSnapshot; }
 	struct FMaterialCompilerEnvironment;
 	struct FShaderTargetIdentity;
@@ -124,9 +127,12 @@ namespace Durin
 		ENGINE_API auto SetRenderingThreadShaderMap(std::shared_ptr<const FMaterialShaderMap> Map,
 			const FMaterialStaticProperties& Properties, bool Compiling) -> void;
 		// Parallel draw tasks read the installed state until the render thread joins them.
-		auto GetRenderingThreadProperties() const -> const FMaterialStaticProperties& { return RenderingThreadProperties; }
 		auto IsCompiling_RenderThread() const -> bool { return bRenderingThreadCompiling; }
-		// Each thread observes properties from its own map installation.
+		// GT reads accepted state. RT and its joined mesh workers borrow the render installation.
+		// Compiler tasks consume captured inputs and must not query live materials.
+		ENGINE_API auto GetShaderMapToUse() const -> const FMaterialShaderMap*;
+		ENGINE_API auto TryGetShaders(const FMaterialShaderTypes& Types, const FVertexFactoryType* Factory,
+			FMaterialShaders& Out) const -> bool;
 		ENGINE_API auto GetEffectiveProperties() const -> const FMaterialStaticProperties&;
 		virtual auto GetBlendMode() const -> EMaterialBlendMode = 0;
 		virtual auto GetShadingModel() const -> EMaterialShadingModel = 0;

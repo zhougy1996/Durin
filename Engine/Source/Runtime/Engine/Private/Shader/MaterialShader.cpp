@@ -96,7 +96,7 @@ namespace Durin
 	auto FMeshMaterialShader::GetElementShaderBindings(
 		const FVertexFactoryBinding& Binding, std::vector<FRHIShaderParameterResource>& Out) const -> bool
 	{
-		if (Binding.GetFactoryKey() != Factory->GetStableKey()) return false;
+		if (&Binding.GetType() != Factory) return false;
 		const auto& Parameters = *FactoryParameters;
 		return Factory->GetShaderParameterElementShaderBindings(GetType()->GetFrequency(), Parameters, Binding, Out);
 	}
@@ -145,6 +145,9 @@ namespace Durin
 			InParametersMetadata, EShaderTypeCategory::MeshMaterial)
 		, Policy(*this, std::move(InDescription), InMaterialPolicy, InMaterialEnvironment)
 	{
+		const auto* Entry = Policy.GetMaterialEntryDescriptor();
+		if (InFrequency == EShaderFrequency::Vertex && Entry && Entry->VertexFactory && Entry->PermutationId == 0)
+			BindVertexFactory(*Entry->VertexFactory);
 	}
 
 	FMaterialShaderPolicy::FMaterialShaderPolicy(const FShaderType& InType,
@@ -207,7 +210,7 @@ namespace Durin
 			|| !(Description->BlendModes & (1u << uint8(P.Properties.BlendMode)))
 			|| (P.Domain == EMaterialDomain::Surface && (!(Description->GeometryUsage & P.Properties.GeometryUsage)
 				|| !(Description->PassUsage & P.Properties.PassUsage)))) return false;
-		if (Description->VertexFactory && Description->VertexFactory() != P.VertexFactoryType) return false;
+		if (Description->VertexFactory && Description->VertexFactory != P.VertexFactoryType) return false;
 		return Type.ShouldCompilePermutation(P) && (!MaterialPolicy || MaterialPolicy(P))
 			&& (!P.VertexFactoryType || P.VertexFactoryType->ShouldCompilePermutation(P));
 	}
@@ -252,7 +255,7 @@ namespace Durin
 			P.VirtualShaderPath = Type->Type.GetVirtualShaderPath();
 			P.EntryPoint = D.Name;
 			P.Frequency = D.Frequency;
-			P.VertexFactoryType = D.VertexFactory ? D.VertexFactory() : nullptr;
+			P.VertexFactoryType = D.VertexFactory;
 			const auto Select = [&](uint32 Id) {
 				P.PermutationId = Id;
 				if (Type->ShouldCompileMaterialPermutation(P))
@@ -312,7 +315,6 @@ namespace Durin
 				require(Added);
 				auto& Entry = It->second;
 				Entry.Descriptor = &D;
-				Entry.Factory = P.VertexFactoryType;
 				Entry.Macros = std::move(Options.Macros);
 				Entry.Roots = ResolveMaterialEntryRoots(D, Properties);
 				GraphRoots.Attributes.insert(Entry.Roots.Attributes.begin(), Entry.Roots.Attributes.end());
@@ -330,8 +332,8 @@ namespace Durin
 		{
 			const auto* D = FindMaterialShaderEntry(Variant.ShaderType);
 			if (!D || !D->VertexFactory) continue;
-			const auto* Factory = D->VertexFactory();
-			if (!Factory || Factory->GetName() != Variant.VertexFactoryType) continue;
+			const auto* Factory = D->VertexFactory;
+			if (Factory->GetName() != Variant.VertexFactoryType) continue;
 			Partitions[Variant].push_back(Factory);
 			if (D->Frequency == EShaderFrequency::Vertex)
 				Passes[Factory] |= D->PassUsage & Properties.PassUsage;

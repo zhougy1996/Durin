@@ -16,7 +16,6 @@ namespace Durin
 	FRendererResources::FRendererResources()
 		: EnvironmentLighting(Retirement)
 		, SurfaceMaterials(DefaultTextures)
-		, StaticMeshRenderer(SurfaceMaterials)
 		, VolumetricCloudRenderer(FullscreenGeometry)
 		, VolumetricCloudShadowRenderer(FullscreenGeometry)
 		, EditorAssistanceRenderer(FullscreenGeometry)

@@ -49,7 +49,6 @@
 #include "StaticMeshTestAccess.h"
 #include "PSOPrecache.h"
 #include "PSOPrecacheComponent.h"
-#include "Renderers/MeshVertexFactory.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
 #include "Renderers/InstanceCulling.h"
@@ -1995,20 +1994,6 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             bCaptureOutputs = true; bTimePasses = false; bInstanceRanges = true; ViewOrigin = FVector3(0.0); ShadowCascadeCount = 1u;
             Instanced->UpdatePrimitiveInstances(FPrimitiveComponentId(1000), FStaticMeshRenderInstances::TryCreate(Instances).value());
         }
-		auto ExpectMissingStage = [&](std::string_view FactoryName, RendererPrivate::EMeshPipelinePass Pass) {
-			using namespace RendererPrivate;
-			const auto Selected = Custom->GetGameThreadShaderMap();
-			ASSERT_TRUE(Selected);
-			const auto Factory = FindMeshVertexFactory(FXxHash64::HashBuffer(FactoryName.data(), FactoryName.size()));
-			ASSERT_TRUE(Factory);
-			const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass);
-			const auto Fragment = Processor->GetFragmentShader(Selected->GetCompilationOutput().StaticProperties.BlendMode);
-			FMaterialShaderTypes Query;
-			Query.AddShaderType(Factory->GetShaderType(Processor->GetVertexFactoryPass()));
-			Query.AddShaderType(Fragment.Type, Fragment.PermutationId);
-			FMaterialShaders Rejected;
-			EXPECT_FALSE(Selected->TryGetShaders(Query, &Factory->GetType(), Rejected));
-		};
 		// Local geometry uses the same entry for direct and GPU-selected instance IDs.
 		EXPECT_EQ(Custom->GetGameThreadShaderMap(), Program);
 		Properties.GeometryUsage = 1;
@@ -2021,14 +2006,14 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			const auto* Local = FindMaterialShaderEntry("FStaticMeshVertexShader");
 			ASSERT_TRUE(Local && Local->VertexFactory);
 			FMaterialShaderTypes Query;
-			const auto Factory = RendererPrivate::FindMeshVertexFactory(Local->VertexFactory()->GetStableKey());
+			const auto Factory = Local->VertexFactory;
 			ASSERT_TRUE(Factory);
-			Query.AddShaderType(Factory->GetShaderType(RendererPrivate::MaterialMeshPassForward));
+			Query.AddShaderType(Factory->GetVertexShader());
 			FMaterialShaders Stages;
-			ASSERT_TRUE(Selected->TryGetShaders(Query, Local->VertexFactory(), Stages));
+			ASSERT_TRUE(Selected->TryGetShaders(Query, Local->VertexFactory, Stages));
 			const auto* Owner = Stages.GetShader(EShaderFrequency::Vertex)->GetShaderMap();
-			ASSERT_NE(Owner->GetContent(Local->VertexFactory()), nullptr);
-			EXPECT_EQ(Owner->GetContent(Local->VertexFactory())->GetNumShaders(), Expected);
+			ASSERT_NE(Owner->GetContent(Local->VertexFactory), nullptr);
+			EXPECT_EQ(Owner->GetContent(Local->VertexFactory)->GetNumShaders(), Expected);
 		};
 		CheckLocalStages(4);
 		FObservation LocalOnly; Render(Instanced.Get(), true, ERenderMode::Lit, LocalOnly, EReadback::ColorOnly);
@@ -2036,12 +2021,14 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		EXPECT_EQ(LocalOnly.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
 		EXPECT_EQ(LocalOnly.Telemetry.GBuffer.GBufferSuccessfulDraws, 1u);
 		EXPECT_EQ(LocalOnly.Telemetry.GBuffer.GPUCullingCandidates, 64u);
-		ExpectMissingStage("SplineVertexFactory", RendererPrivate::EMeshPipelinePass::Forward);
+		EXPECT_FALSE(Custom->GetGameThreadShaderMap()->FindShaderIndex(*FSplineMeshBatchBinding::StaticType()->GetVertexShader(), FSplineMeshBatchBinding::StaticType(), 0));
 		Properties.PassUsage = 1;
 		ASSERT_TRUE(Custom->SetStaticProperties(Properties));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Custom);
 		CheckLocalStages(2);
-		ExpectMissingStage("LocalVertexFactory", RendererPrivate::EMeshPipelinePass::ShadowDepth);
+		EXPECT_FALSE(std::ranges::any_of(Custom->GetGameThreadShaderMap()->GetCompilationOutput().Entries, [](const auto& Entry) {
+			return Entry.Shader.ShaderType == "FSurfaceOpaqueShadowFragmentShader";
+		}));
 		Properties.GeometryUsage = 5; Properties.PassUsage = 7;
 		ASSERT_TRUE(Custom->SetStaticProperties(Properties));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Custom);
@@ -2153,7 +2140,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				EXPECT_FALSE(Pending->EvaluateUniformExpressions_RenderThread());
 				auto Deleted = FMaterialRenderProxy::Create();
 				auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
-				Resource->SetRenderingThreadShaderMap(Resolved->GetRenderingThreadShaderMap(), Resolved->GetRenderingThreadProperties(), false);
+				Resource->SetRenderingThreadShaderMap(Resolved->GetRenderingThreadShaderMap(), Resolved->GetEffectiveProperties(), false);
 				Deleted->SetMaterial_RenderThread(Resource, {});
 				ASSERT_TRUE(Deleted->EvaluateUniformExpressions_RenderThread());
 				const auto* DeletedCache = &Deleted->GetUniformExpressionCache();
@@ -2543,9 +2530,6 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 		MixedWorld->UpdateMaterialParameterCollection(Incompatible);
 		const auto Partial = RenderCollection(MixedWorld.Get(), Repeated);
 		EXPECT_EQ(Partial.StaticMeshSuccessfulDraws, 1u);
-		EXPECT_EQ(Partial.StaticMeshResourceAttemptedDraws, 2u);
-		EXPECT_EQ(Partial.StaticMeshResourceSuccessfulDraws, 1u);
-		EXPECT_EQ(Partial.StaticMeshResourceRejectedDraws, 1u);
 		EXPECT_EQ(CountDominant(Repeated, 0), 0u);
 		EXPECT_GT(CountDominant(Repeated, 2), 100u);
 		FSceneTestOwner PartialWorld;
@@ -2564,9 +2548,6 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 		PartialWorld->UpdateMaterialParameterCollection(Incompatible);
 		const auto OtherComponent = RenderCollection(PartialWorld.Get(), Repeated);
 		EXPECT_EQ(OtherComponent.StaticMeshSuccessfulDraws, 2u);
-		EXPECT_EQ(OtherComponent.StaticMeshResourceAttemptedDraws, 4u);
-		EXPECT_EQ(OtherComponent.StaticMeshResourceSuccessfulDraws, 2u);
-		EXPECT_EQ(OtherComponent.StaticMeshResourceRejectedDraws, 2u);
 		MixedWorld->RemoveMaterialParameterCollection(Inputs.Layout.CollectionId);
 		EXPECT_EQ(RenderCollection(MixedWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
 		EXPECT_EQ(Repeated, MixedPixels);

@@ -1,3 +1,4 @@
+#include "Rendering/StaticMeshBatchBinding.h"
 #include "Components/PropertyEditValidation.h"
 #include "Components/StaticMeshComponent.h"
 #include "Rendering/SceneInterface.h"
@@ -147,7 +148,7 @@ namespace Durin
 	}
 	auto DStaticMeshComponent::CollectPSOPrecacheData(const FPSOPrecacheParams& Params, FComponentPSOPrecacheParamsList& OutParams) -> void
 	{
-		if (StaticMesh) CollectMeshPSOPrecacheData(Params, OutParams, "LocalVertexFactory");
+		if (StaticMesh) CollectMeshPSOPrecacheData(Params, OutParams, FStaticMeshBatchBinding::StaticType());
 	}
 
 	auto DStaticMeshComponent::OnRegister() -> void

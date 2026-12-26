@@ -133,7 +133,6 @@ namespace Durin
 		// Non-owning shader bindings. Sources outlive recording; RHI commands copy their payload.
 		struct FMeshDrawShaderBindings
 		{
-			FRHIShader* Shader = nullptr;
 			std::vector<FRHIShaderParameterResource> Parameters;
 			struct FDrawUniform
 			{
@@ -149,29 +148,18 @@ namespace Durin
 				auto operator==(const FLateBinding&) const -> bool = default;
 			};
 			std::vector<FLateBinding> LateBindings;
-			FMeshDrawShaderBindings() = default;
-			auto GetShader() const -> FRHIShader* { return Shader; }
-			auto GetResources() const -> std::span<const FRHIShaderParameterResource> { return Parameters; }
 			RENDERER_API auto SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State,
 				const FRHIUniformBufferRange* DrawUniform = nullptr) const -> bool;
 			RENDERER_API auto operator==(const FMeshDrawShaderBindings& Other) const -> bool;
-			explicit operator bool() const { return Shader != nullptr; }
 		};
 
 		RENDERER_API auto PrepareCompiledSurfaceMaterial(
-			FRHIShader* Shader, const FMaterialShaderBindingLayout& Layout,
+			const FMaterialShaderBindingLayout& Layout,
 			const FRHIUniformBufferRange& MaterialBuffer,
 			const FRHIUniformBufferRange& Lighting,
 			const FRHIUniformBufferRange& View,
 			std::span<const FRHIUniformBufferRange> Collections,
 			FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode = ESurfaceBindingMode::Direct) -> bool;
-		RENDERER_API auto PrepareCompiledSurfaceMaterial(
-			FRHIShader* Shader, const FMaterialShaderBindingLayout& Layout,
-			const FRHIUniformBufferRange& MaterialBuffer,
-			const FRHIUniformBufferRange& Lighting,
-			const FRHIUniformBufferRange& View,
-			FMeshDrawShaderBindings& OutBindings) -> bool;
-
 		class FSurfaceMaterialResources final
 		{
 		public:
@@ -182,7 +170,7 @@ namespace Durin
 				-> FSurfaceMaterialResources& = delete;
 
 			void UpdateDeferredMaterials(FRHICommandListImmediate& Commands);
-			static auto ResolveCollectionUniforms_RenderThread(const FScene* Scene, const FMaterialShaderMap& Map,
+			static auto ResolveCollectionUniforms(const FScene* Scene, const FMaterialShaderMap& Map,
 				std::vector<FRHIUniformBufferRange>& Ranges) -> bool;
 			auto GetFallbackSampler_RenderThread() -> FRHISampler*;
 

@@ -13,9 +13,6 @@
 #include "PSOPrecacheComponent.h"
 #include "PSOPrecacheMaterial.h"
 #include "Tasks/Task.h"
-#include "Renderers/MeshVertexFactory.h"
-#include "Renderers/MeshPassProcessor.h"
-#include "Renderers/MeshRendererShared.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "DynamicRHI.h"
 #include "PipelineStateCache.h"
@@ -185,12 +182,6 @@ namespace
 	using FMaterialPSOTestPipelines = TTestPipelines<FMaterialPSOTestRHI>;
 	using FDirectPSOTestPipelines = TTestPipelines<FRHIPipelineStateCache>;
 
-	auto StaticMeshFactory() -> const FVertexFactoryType*
-	{
-		const auto Factory = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
-		require(Factory);
-		return &Factory->GetType();
-	}
 }
 
 TEST(FPSOPrecacheTests, MaterialRequestsRequireAnAcceptedProgram)
@@ -202,7 +193,7 @@ TEST(FPSOPrecacheTests, MaterialRequestsRequireAnAcceptedProgram)
 	FMaterialPSOPrecacheParams Params;
 	Params.PreparationConfig.Version = 1;
 	Params.PreparationConfig.FeatureLevel = Params.FeatureLevel;
-	Params.VertexFactoryData = FPSOPrecacheVertexFactoryData(StaticMeshFactory());
+	Params.VertexFactoryData = FPSOPrecacheVertexFactoryData(FStaticMeshBatchBinding::StaticType());
 	EXPECT_FALSE(Manager.PrecachePSOs(Params, CompileEvents));
 	Params.Material = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{Params.FeatureLevel});
 	EXPECT_FALSE(Manager.PrecachePSOs(Params, CompileEvents));
@@ -211,18 +202,15 @@ TEST(FPSOPrecacheTests, MaterialRequestsRequireAnAcceptedProgram)
 TEST(FPSOPrecacheTests, VertexFactoryPrecacheDescriptionsAreCpuOnlyAndOwnExplicitDefaultLayouts)
 {
 	using namespace Durin;
-	using namespace Durin::RendererPrivate;
-	const auto Local = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
-	const auto Spline = FindMeshVertexFactory(FSplineMeshBatchBinding{}.GetFactoryKey());
-	ASSERT_TRUE(Local);
-	ASSERT_TRUE(Spline);
-	EXPECT_TRUE(Local->GetType().SupportsPSOPrecaching());
-	EXPECT_TRUE(Spline->GetType().SupportsPSOPrecaching());
-	EXPECT_FALSE(EnumHasAnyFlags(Local->GetType().GetFlags(), EVertexFactoryFlags::SupportsManualVertexFetch));
+	const auto Local = FStaticMeshBatchBinding::StaticType();
+	const auto Spline = FSplineMeshBatchBinding::StaticType();
+	EXPECT_TRUE(Local->SupportsPSOPrecaching());
+	EXPECT_TRUE(Spline->SupportsPSOPrecaching());
+	EXPECT_FALSE(EnumHasAnyFlags(Local->GetFlags(), EVertexFactoryFlags::SupportsManualVertexFetch));
 	for (const auto Stream : {EVertexInputStreamType::Default, EVertexInputStreamType::PositionOnly, EVertexInputStreamType::PositionAndNormalOnly})
 	{
-		const auto Elements = FPSOPrecacheVertexFactoryData(&Local->GetType()).GetVertexElements(Stream);
-		const auto SplineElements = FPSOPrecacheVertexFactoryData(&Spline->GetType()).GetVertexElements(Stream);
+		const auto Elements = FPSOPrecacheVertexFactoryData(Local).GetVertexElements(Stream);
+		const auto SplineElements = FPSOPrecacheVertexFactoryData(Spline).GetVertexElements(Stream);
 		ASSERT_TRUE(Elements);
 		ASSERT_TRUE(SplineElements);
 		EXPECT_EQ(*Elements, *SplineElements);
@@ -230,11 +218,11 @@ TEST(FPSOPrecacheTests, VertexFactoryPrecacheDescriptionsAreCpuOnlyAndOwnExplici
 		EXPECT_EQ(std::ranges::count_if(*Elements, [](const auto& Element) { return Element.Type != EVertexElementType::None; }),
 			Stream == EVertexInputStreamType::Default ? 8 : Stream == EVertexInputStreamType::PositionOnly ? 1 : 2);
 	}
-	const auto Fixed = FPSOPrecacheVertexFactoryData(&Local->GetType()).GetDefaultVertexElements();
+	const auto Fixed = FPSOPrecacheVertexFactoryData(Local).GetDefaultVertexElements();
 	ASSERT_TRUE(Fixed);
 	auto Custom = *Fixed;
 	Custom[0].Stride += 4;
-	const FPSOPrecacheVertexFactoryData Snapshot(&Local->GetType(), Custom);
+	const FPSOPrecacheVertexFactoryData Snapshot(Local, Custom);
 	ASSERT_TRUE(Snapshot.GetDefaultVertexElements());
 	EXPECT_EQ(*Snapshot.GetDefaultVertexElements(), Custom);
 	EXPECT_NE(*Snapshot.GetDefaultVertexElements(), *Fixed);
@@ -245,7 +233,7 @@ TEST(FPSOPrecacheTests, VertexFactoryPrecacheDescriptionsAreCpuOnlyAndOwnExplici
 	EXPECT_EQ((*Position)[0], (*Fixed)[0]); // Default overrides do not change reduced streams.
 	EXPECT_FALSE(Snapshot.GetVertexElements(EVertexInputStreamType::Count));
 	FVertexDeclarationElementList Reused = *Fixed;
-	Local->GetType().GetPSOPrecacheVertexFetchElements(EVertexInputStreamType::Count, Reused);
+	Local->GetPSOPrecacheVertexFetchElements(EVertexInputStreamType::Count, Reused);
 	EXPECT_TRUE(std::ranges::all_of(Reused, [](const auto& Element) { return Element.Type == EVertexElementType::None; }));
 }
 
@@ -327,59 +315,6 @@ TEST(FPSOPrecacheTests, PSOPrecacheDataValidatesSelectedInitializerAndPriority)
 }
 
 
-TEST(FPSOPrecacheTests, ShadowVariantsRequireBothWindingOrdersWithoutWireframe)
-{
-    using namespace Durin;
-    using namespace Durin::RendererPrivate;
-    FPSOPrecacheParams Params;
-    Params.Participation = {true, false};
-    Params.bWireframe = true;
-    FSceneRenderPreparationConfig Config;
-    Config.bSupportsWireframe = false;
-    const auto Shadow = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::ShadowDepth);
-    const auto Plan = Shadow->GetPSOPrecacheVariants(Config, Params);
-    ASSERT_EQ(Plan.size(), 2u);
-    for (const auto& Entry : Plan) {
-        EXPECT_TRUE(Entry.bRequired);
-        EXPECT_FALSE(Entry.Raster.bWireframe);
-    }
-    EXPECT_NE(Plan[0].Raster.bReverseCulling, Plan[1].Raster.bReverseCulling);
-}
-
-TEST(FPSOPrecacheTests, VertexFactoryRouteEligibilityUsesTheSharedPassFilter)
-{
-    using namespace Durin;
-    using namespace Durin::RendererPrivate;
-    const auto Local = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
-    ASSERT_TRUE(Local);
-    class FLimitedFactory final : public FMeshVertexFactoryImplementation
-    {
-        const FMeshVertexFactoryImplementation& Base;
-        uint32 Unavailable;
-    public:
-        FLimitedFactory(const FMeshVertexFactoryImplementation& InBase, uint32 InUnavailable)
-            : Base(InBase), Unavailable(InUnavailable) {}
-        auto GetType() const -> const FVertexFactoryType& override { return Base.GetType(); }
-        auto GetLayoutKey() const -> FXxHash64 override { return Base.GetLayoutKey(); }
-        auto GetShaderType(uint32 Pass) const -> FShaderType* override
-        { return Pass == Unavailable ? nullptr : Base.GetShaderType(Pass); }
-    };
-    const FLimitedFactory NoShadow(*Local, MaterialMeshPassShadow);
-    const auto Shadow = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::ShadowDepth);
-    const auto Forward = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
-    const auto GBuffer = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
-    EXPECT_FALSE(Shadow->SupportsVertexFactory(NoShadow));
-    EXPECT_TRUE(Forward->SupportsVertexFactory(NoShadow));
-    const FLimitedFactory NoReceiver(*Local, MaterialMeshPassForward);
-    EXPECT_FALSE(Forward->SupportsVertexFactory(NoReceiver));
-    EXPECT_TRUE(GBuffer->SupportsVertexFactory(NoReceiver));
-    EXPECT_TRUE(Shadow->SupportsVertexFactory(NoReceiver));
-    const FLimitedFactory NoGBuffer(*Local, MaterialMeshPassGBuffer);
-    EXPECT_FALSE(GBuffer->SupportsVertexFactory(NoGBuffer));
-    EXPECT_TRUE(Forward->SupportsVertexFactory(NoGBuffer));
-    EXPECT_FALSE(GBuffer->IsMeshRelevant(FMaterialStaticProperties{}, FPrimitiveRenderParticipation{}, false));
-}
-
 #if PSO_PRECACHING_VALIDATE
 TEST(FPSOPrecacheTests, FullPSOValidationDistinguishesMissLateHitAndFailureWithProvenance)
 {
@@ -391,7 +326,7 @@ TEST(FPSOPrecacheTests, FullPSOValidationDistinguishesMissLateHitAndFailureWithP
     auto Ready = Pipelines.Request(false); ASSERT_EQ(Ready.Wait(), ERHIPipelineState::Ready);
     auto Data = Pipelines.Describe(Ready);
     Data.PSOCollectorIndex = 3;
-    Data.VertexFactoryType = StaticMeshFactory();
+    Data.VertexFactoryType = FStaticMeshBatchBinding::StaticType();
     EXPECT_EQ(Check(Data.GetComputeInitializer(), 3).Result, EResult::Untracked);
     SetEnabled(true);
     EXPECT_EQ(Check(Data.GetComputeInitializer(), -1).Result, EResult::Untracked);
@@ -541,7 +476,7 @@ namespace
 			auto Params = FMaterialPSOPrecacheParams::FromMaterial(*Material, BaseParams.FeatureLevel);
 			ASSERT_TRUE(Params);
 			BaseParams = std::move(*Params);
-			BaseParams.VertexFactoryData = FPSOPrecacheVertexFactoryData(StaticMeshFactory());
+			BaseParams.VertexFactoryData = FPSOPrecacheVertexFactoryData(FStaticMeshBatchBinding::StaticType());
 			// This fixture exercises compute retention without requesting mesh draws.
 			BaseParams.PrecachePSOParams.Participation = {false, false};
 			BaseParams.PreparationConfig.Version = 1;
@@ -564,7 +499,7 @@ TEST_F(FMaterialPSOPrecacheTests, SharedNativeCompilationRetainsEachMaterialRequ
 	EXPECT_EQ(CompileEvents.front().GetTaskId(), Native.AsyncCompileEvent.GetTaskId());
 	EXPECT_EQ(PeerEvents.front().GetTaskId(), Native.AsyncCompileEvent.GetTaskId());
 	auto Other = BaseParams;
-	Other.PrecachePSOParams.bWireframe = true;
+	Other.PrecachePSOParams.bReverseCulling = true;
 	EXPECT_NE(Manager.PrecachePSOs(Other, CompileEvents), First);
 	EXPECT_EQ(PipelineStateCache::GetPrecacheStatus(Native.RequestID)->RetainCount, 2u);
 	Manager.Close();
@@ -600,7 +535,7 @@ TEST_F(FMaterialPSOPrecacheTests, EquivalentRequestsReuseCoverageAcrossManyVerte
 		auto Other = BaseParams;
 		FVertexDeclarationElementList Layout{};
 		Layout[0] = FVertexElement(0, 0, EVertexElementType::Float3, 0, uint16(64 + Index));
-		Other.VertexFactoryData = {StaticMeshFactory(), Layout};
+		Other.VertexFactoryData = {FStaticMeshBatchBinding::StaticType(), Layout};
 		auto Request = Manager.PrecachePSOs(Other, CompileEvents);
 		EXPECT_TRUE(Request != 0);
 		EXPECT_NE(First, Request);
@@ -608,10 +543,10 @@ TEST_F(FMaterialPSOPrecacheTests, EquivalentRequestsReuseCoverageAcrossManyVerte
 		EXPECT_EQ(Peer, First);
 	}
 	auto Explicit = BaseParams;
-	Explicit.VertexFactoryData = {StaticMeshFactory(), *BaseParams.VertexFactoryData.GetDefaultVertexElements()};
+	Explicit.VertexFactoryData = {FStaticMeshBatchBinding::StaticType(), *BaseParams.VertexFactoryData.GetDefaultVertexElements()};
 	EXPECT_EQ(Manager.PrecachePSOs(Explicit, CompileEvents), First);
 	auto Changed = BaseParams;
-	Changed.PreparationConfig.Settings.bHitProxy = !Changed.PreparationConfig.Settings.bHitProxy;
+	Changed.PreparationConfig.Settings.bForward = !Changed.PreparationConfig.Settings.bForward;
 	EXPECT_NE(Manager.PrecachePSOs(Changed, CompileEvents), First);
 	EXPECT_TRUE(CompileEvents.empty());
 	Manager.Invalidate();
@@ -743,7 +678,7 @@ TEST_F(FMaterialPSOPrecacheTests, ComponentPriorityBoostReachesSharedMaterialCol
 	FScopedMaterialPSORequests Scope;
 	auto Native = Pipelines.Request(true);
 	const auto First = Manager.PrecachePSOs(BaseParams, CompileEvents);
-	auto Params = BaseParams; Params.PrecachePSOParams.bWireframe = true;
+	auto Params = BaseParams; Params.PrecachePSOParams.bReverseCulling = true;
 	const auto Urgent = Manager.PrecachePSOs(Params, CompileEvents);
 	std::vector<Tasks::FTask> Shared;
 	const auto Peer = Manager.PrecachePSOs(Params, Shared);

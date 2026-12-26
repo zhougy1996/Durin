@@ -248,13 +248,13 @@ namespace Durin
 		return Options;
 	}
 
-	static auto GetMaterialShaderSourceRoots(const FMaterialShaderEntryDescriptor* Entry = nullptr, const FVertexFactoryType* Factory = nullptr) -> std::vector<std::string>
+	static auto GetMaterialShaderSourceRoots(const FMaterialShaderEntryDescriptor* Entry = nullptr) -> std::vector<std::string>
 	{
 		std::set<std::string> ExtraRoots;
 		const auto AddEntry = [&](const FMaterialShaderEntryDescriptor& D) {
 			if (!D.PassSource.empty()) ExtraRoots.insert("/Engine/" + std::string(D.PassSource));
 			if (!D.VertexFactory) return;
-			const auto& VF = (Factory ? Factory : D.VertexFactory())->GetShaderDescription();
+			const auto& VF = D.VertexFactory->GetShaderDescription();
 			for (const auto ModuleName : VF.ShaderModules) {
 				std::string Module(ModuleName); std::ranges::replace(Module, '.', '/');
 				ExtraRoots.insert("/Engine/" + Module);
@@ -859,7 +859,7 @@ namespace Durin
 		{
 			auto& Entry = Entries.at(Variant);
 			const auto& D = *Entry.Descriptor;
-			Entry.SourceRoots = GetMaterialShaderSourceRoots(&D, Entry.Factory);
+			Entry.SourceRoots = GetMaterialShaderSourceRoots(&D);
 			SourceRoots.insert(Entry.SourceRoots.begin(), Entry.SourceRoots.end());
 			const auto Parameters = BuildMaterialParameterSchema(Variant.ShaderType, {}, {});
 			const auto Schema = Parameters ? Parameters->Identity : FXxHash128{};
@@ -880,7 +880,7 @@ namespace Durin
 				AppendLittleEndian(Contract, uint8(Macro.Value.has_value()));
 				if (Macro.Value) AppendString(Contract, *Macro.Value);
 			}
-			if (const auto* VF = Entry.Factory)
+			if (const auto* VF = D.VertexFactory)
 			{
 				AppendString(Contract, Variant.VertexFactoryType);
 				for (const auto Module : VF->GetShaderDescription().ShaderModules) AppendString(Contract, Module);

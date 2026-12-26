@@ -115,7 +115,7 @@ namespace Durin
 
 	auto FMaterialRenderProxy::GetDefaultMaterial_RenderThread(ERHIFeatureLevel Level) -> FMaterialRenderProxy*
 	{
-		CheckRenderingThread();
+		check(IsInRenderingThread() || IsInWorkerThread());
 		return IsSupportedMaterialFeatureLevel(Level) ? GDefaultMaterialProxies_RenderThread[size_t(Level)] : nullptr;
 	}
 }

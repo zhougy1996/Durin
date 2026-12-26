@@ -12,7 +12,7 @@ namespace Durin::RendererPrivate
 		{ Hash ^= std::hash<uint64>{}(Value) + 0x9e3779b97f4a7c15ull + (Hash << 6) + (Hash >> 2); }
 		auto BindingHash(const FMeshDrawShaderBindings& Bindings) -> size_t
 		{
-			size_t Hash = reinterpret_cast<uintptr_t>(Bindings.Shader);
+			size_t Hash = 0;
 			for (const auto& Binding : Bindings.Parameters)
 			{
 				Combine(Hash, reinterpret_cast<uintptr_t>(Binding.Resource));

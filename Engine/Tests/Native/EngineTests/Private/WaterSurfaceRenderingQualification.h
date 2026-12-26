@@ -480,26 +480,12 @@ static auto SingleLayerWaterSnapshotsAndKeepsNearestDepth(Durin::FRendererModule
 				return Parameter.PassDeclarationIndex == EmptyTranslucency->DeclarationIndex
 					&& Parameter.Access == Access && !Parameter.bDiscard && Parameter.bStore;
 			}));
-		// Withhold fragment variants independently to exercise rejection in the two dynamic processors.
-		for (const auto [Depth, Shading] : {std::pair{false, false}, {true, false}, {false, true}})
+		// Both water stages use the same usage bit. A shadow-only map omits both.
 		{
-			SCOPED_TRACE(std::format("depth={} shading={}", Depth, Shading));
-			auto Partial = std::make_shared<FMaterialShaderMap>(*AnimatedProgram);
-			auto& Entries = Partial->CompilationOutput.Entries;
-			for (size_t Index = Entries.size(); Index-- > 0;)
-			{
-				const auto& Name = Entries[Index].Shader.EntryPoint;
-				if ((!Depth && Name == "SingleLayerWaterDepthFragmentMain") || (!Shading && Name == "SingleLayerWaterFragmentMain"))
-				{
-					std::erase(Partial->RequiredEntries, Entries[Index].GetVariant());
-					Entries.erase(Entries.begin() + Index);
-					Partial->CompiledShaders.erase(Partial->CompiledShaders.begin() + Index);
-				}
-			}
-			ASSERT_TRUE(Partial->FinalizeContent());
-			ASSERT_TRUE(Partial->IsComplete(Partial->RequiredEntries));
-			auto Proxy = FMaterialRenderProxy::Create();
-			Testing::QueueTestShaderMap(*Proxy, Partial, AnimatedInput.StaticProperties);
+			auto Properties = AnimatedInput.StaticProperties;
+			Properties.PassUsage = 4;
+			const auto Proxy = Material(Properties, {});
+			ASSERT_FALSE(testing::Test::HasFailure());
 			FCapture Capture;
 			static FViewRenderTelemetry Observed;
 			Observed = {};
@@ -510,16 +496,9 @@ static auto SingleLayerWaterSnapshotsAndKeepsNearestDepth(Durin::FRendererModule
 			EnqueueRenderCommand("StopObservingWater", [](FRHICommandListImmediate&) { SetViewRenderTelemetrySink(nullptr); });
 			FlushRenderingCommands();
 			EXPECT_EQ(Observed.Deferred.HybridDeferredEnabledViews, 1u);
-			EXPECT_EQ(Observed.StaticMesh.ReceiverDynamicBuilds, Depth + Shading);
-			EXPECT_EQ(Observed.StaticMesh.StaticMeshResourceRejectedDraws, !Depth && !Shading ? 1u : 0u);
-			for (const auto* Name : {"Water.Snapshot", "Water.NearestDepth", "Water.Shading"})
-				EXPECT_EQ(std::ranges::find(Capture.Graph.Passes, Name, &FRDGPassCapture::Name) != Capture.Graph.Passes.end(),
-					Depth || Shading) << Name;
-			if (!Depth && !Shading)
-			{
-				EXPECT_EQ(Capture.Pixels, BedOnly.Pixels);
-				EXPECT_FALSE(std::ranges::any_of(Capture.Graph.Resources, [](const auto& R) { return R.Name.starts_with("Water."); }));
-			}
+			EXPECT_EQ(Observed.StaticMesh.ReceiverDynamicBuilds, 0u);
+			EXPECT_EQ(Capture.Pixels, BedOnly.Pixels);
+			EXPECT_FALSE(std::ranges::any_of(Capture.Graph.Resources, [](const auto& R) { return R.Name.starts_with("Water."); }));
 		}
 		Render({.bOverlay = true}, NoWater, true);
 		Render({.bOverlay = true, .bFront = true, .bBack = true}, Front, true);

@@ -86,6 +86,8 @@ namespace Durin
 		RENDERCORE_API FVertexFactoryType(std::string_view InName, EVertexFactoryFlags InFlags,
 			FGetPSOPrecacheVertexFetchElements InGetPSOPrecacheVertexFetchElements = nullptr,
 			FVertexFactoryShaderDescription InShaderDescription = {});
+		FVertexFactoryType(const FVertexFactoryType&) = delete;
+		auto operator=(const FVertexFactoryType&) -> FVertexFactoryType& = delete;
 		auto GetShaderParameterLayout(EShaderFrequency Frequency) const -> const FShaderParametersMetadata*
 		{ return ShaderDescription.ParameterLayouts[size_t(Frequency)]; }
 		auto GetShaderParameterElementShaderBindings(EShaderFrequency Frequency, const FVertexFactoryShaderParameters& Parameters,
@@ -102,19 +104,19 @@ namespace Durin
 		auto ModifyCompilationEnvironment(const FShaderPermutationParameters& P, FShaderCompileOptions& Options) const -> void
 		{ if (ShaderDescription.ModifyEnvironment) ShaderDescription.ModifyEnvironment(P, Options); }
 		auto GetName() const -> std::string_view { return Name; }
-		auto GetStableKey() const -> FXxHash64 { return StableKey; }
 		auto GetFlags() const -> EVertexFactoryFlags { return Flags; }
 		auto SupportsPSOPrecaching() const -> bool { return EnumHasAnyFlags(Flags, EVertexFactoryFlags::SupportsPSOPrecaching); }
 		auto HasPSOPrecacheVertexFetchElements() const -> bool { return GetPSOPrecacheVertexFetchElementsFunction != nullptr; }
 		RENDERCORE_API auto GetPSOPrecacheVertexFetchElements(EVertexInputStreamType StreamType,
 			FVertexDeclarationElementList& Elements) const -> void;
-		RENDERCORE_API static auto GetTypeList()
-			-> const std::vector<const FVertexFactoryType*>&;
+		auto GetVertexShader() const -> const FShaderType* { return VertexShader; }
 
 	private:
+		friend class FShaderType;
+		// Linked by the default vertex shader during static shader type initialization.
+		mutable const FShaderType* VertexShader = nullptr;
 		FVertexFactoryShaderDescription ShaderDescription;
 		std::string Name;
-		FXxHash64 StableKey;
 		EVertexFactoryFlags Flags = EVertexFactoryFlags::None;
 		FGetPSOPrecacheVertexFetchElements GetPSOPrecacheVertexFetchElementsFunction = nullptr;
 	};
@@ -157,8 +159,8 @@ namespace Durin
 	{
 	public:
 		virtual ~FVertexFactoryBinding() = default;
-		virtual auto GetFactoryKey() const -> FXxHash64 = 0;
-		virtual auto GetLayoutKey() const -> FXxHash64 = 0;
+		virtual auto GetType() const -> const FVertexFactoryType& = 0;
+		virtual auto SupportsCachingMeshDrawCommands() const -> bool { return false; }
 	};
 
 	// Immutable input snapshot shared by geometry providers and pass resolution.

@@ -163,7 +163,7 @@ namespace Durin
                 View = FSceneView(Options);
                 View.SetViewRectangle({0, 0, Size, Size});
                 auto Visible = GatherAuxiliaryView(Scene, View, ERenderPreparationMode::SkyCapture, Publication);
-                if (!Meshes.BuildMeshPasses(Commands, Scene, View, Visible, Dynamic, Resolved,
+                if (!Meshes.BuildMeshPasses(Scene, View, Visible, Dynamic, Resolved,
                     ERenderPreparationMode::SkyCapture)) return {};
             }
 

@@ -1,5 +1,9 @@
+#include "Shader/MaterialShader.h"
 #include "Renderers/DirectionalShadowRendering.h"
 #include "RHIStaticStates.h"
+#include "Materials/MaterialInterface.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "RDG/RDG.h"
@@ -107,28 +111,69 @@ namespace Durin::RendererPrivate
 			using FMeshPassProcessor::FMeshPassProcessor;
 			static constexpr EMeshPipelinePass PassType = EMeshPipelinePass::ShadowDepth;
 			auto GetPass() const -> EMeshPipelinePass override { return PassType; }
-			auto IsMaterialRelevant(const FMaterialStaticProperties& Material, bool bSupportsGBuffer) const -> bool override
-			{
-				return Material.BlendMode != EMaterialBlendMode::Translucent;
-			}
 			auto IsEnabled(const FSceneRenderPreparationConfig&) const -> bool override { return true; }
-			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassShadow; }
-			auto GetFragmentShader(EMaterialBlendMode Blend) const -> FMeshPassFragmentShader override
+			static auto ShouldDraw(const FMaterialStaticProperties& Properties) -> bool
 			{
-				if (Blend == EMaterialBlendMode::Masked) return {&FSurfaceMaskedShadowFragmentShader::StaticType()};
-				return {&FSurfaceOpaqueShadowFragmentShader::StaticType()};
+				return !Properties.bIsSky && Properties.BlendMode != EMaterialBlendMode::Translucent;
 			}
-			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
-			{ return RasterVariants(Config, Params, 2, true); }
-			auto GetRenderState(const FMaterialStaticProperties& Material,
-				const FMeshPipelineRasterOptions& Raster) const -> FMeshPassProcessorRenderState override
+			static auto UseDefaultMaterial(const FMaterial& Material) -> bool
+			{
+				const auto& Properties = Material.GetEffectiveProperties();
+				const auto* Map = Material.GetShaderMapToUse();
+				return Properties.BlendMode == EMaterialBlendMode::Opaque
+					&& Properties.ShadingModel != EMaterialShadingModel::SingleLayerWater
+					&& Map && !Map->MaterialModifiesMeshPosition();
+			}
+			static auto FragmentShader(EMaterialBlendMode Blend) -> const FMeshMaterialShaderType&
+			{
+				if (Blend == EMaterialBlendMode::Masked) return FSurfaceMaskedShadowFragmentShader::StaticType();
+				return FSurfaceOpaqueShadowFragmentShader::StaticType();
+			}
+			auto TryAddMeshBatch(const FMeshBatch& Mesh, uint64 Mask, const FPrimitiveSceneInfo* StaticOwner,
+				const FMaterialRenderProxy& Proxy, const FMaterial& Material) const -> bool override
+			{
+				const auto& Properties = Material.GetEffectiveProperties();
+				if (!ShouldDraw(Properties)) return true;
+				const auto& Fragment = FragmentShader(Properties.BlendMode);
+				const auto State = GetRenderState(Properties, ComputeMeshOverrideSettings(Mesh, StaticOwner));
+				if (UseDefaultMaterial(Material))
+				{
+					const auto Level = GetFeatureLevel();
+					const auto* Default = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level);
+					if (Default && Default != &Proxy)
+					{
+						const auto* Replacement = Default->GetMaterialNoFallback(Level);
+						if (Replacement && Replacement != &Material && Replacement->IsRenderingThreadShaderMapComplete()
+							&& Process(Mesh, Mask, *Default, *Replacement, Fragment, State)) return true;
+					}
+				}
+				// Never retry a masked or displaced caster as a solid silhouette.
+				Process(Mesh, Mask, Proxy, Material, Fragment, State);
+				return true;
+			}
+			auto CollectPSOInitializers(const FMaterialPSOPrecacheParams& Input, FPSOPrecacheDataArray& Out) -> void override
+			{
+				const auto* Material = Input.Material.get();
+				if (!Material || !Input.PrecachePSOParams.Participation.bCastShadow) return;
+				const auto& Properties = Material->GetEffectiveProperties();
+				if (!ShouldDraw(Properties)) return;
+				const auto State = GetRenderState(Properties, ComputeMeshOverrideSettings(Input.PrecachePSOParams));
+				if (UseDefaultMaterial(*Material))
+				{
+					const auto* Asset = DMaterial::GetDefaultMaterial();
+					const auto* Default = Asset ? Asset->GetMaterialResource(Input.FeatureLevel, Material->Configuration.Quality) : nullptr;
+					if (Default && Default->Configuration == Material->Configuration) Material = Default;
+				}
+				FMaterialShaders Shaders;
+				if (!TryGetPrecacheShaders(Input, *Material, FragmentShader(Properties.BlendMode), Shaders)) return;
+				AddGraphicsPipelineStateInitializer(Input, Shaders, State, RenderTargetLayouts::MakeDirectionalShadowDepth(), Out);
+			}
+		private:
+			static auto GetRenderState(const FMaterialStaticProperties& Material,
+				const FMeshDrawingPolicyOverrideSettings& Raster) -> FMeshPassProcessorRenderState
 			{
 				return {GetMeshRasterizerState(Material, Raster, true),
 					GetStaticDepthStencilState<true, true, ERHIDepthCompareOp::Less>()};
-			}
-			auto GetPSOPrecacheRenderTargets() const -> FRHIRenderTargetLayout override
-			{
-				return RenderTargetLayouts::MakeDirectionalShadowDepth();
 			}
 		};
 		const TRegisterMeshPassProcessor<FShadowDepthPassMeshProcessor> RegisterShadowDepth;

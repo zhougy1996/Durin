@@ -4,19 +4,6 @@
 
 namespace Durin::RendererPrivate
 {
-	struct FMeshPipelineRasterOptions
-	{
-		bool bWireframe = false;
-		bool bReverseCulling = false;
-		bool bOrientationChanging = false;
-	};
-
-	struct FMeshPSOPrecacheVariant
-	{
-		FMeshPipelineRasterOptions Raster;
-		bool bRequired = false;
-	};
-
 	enum class EMeshPipelinePass : uint8
 	{
 		Forward,

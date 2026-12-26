@@ -19,7 +19,8 @@ namespace Durin
 	{
 		FPrimitiveRenderParticipation Participation;
 		FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology = FGraphicsPipelineStateInitializer::EPrimitiveTopology::TriangleList;
-		bool bWireframe = false, bOrientationChanging = false;
+		bool bReverseCulling = false;
+		bool bDisableBackFaceCulling = false;
 		auto operator==(const FPSOPrecacheParams&) const -> bool = default;
 	};
 

@@ -13,7 +13,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialRenderProxy.h"
-#include "Rendering/StaticMeshBatchPublication.h"
+#include "Rendering/SceneInterface.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Misc/FileHelper.h"
@@ -23,14 +23,13 @@
 #include "NativeDObjectTestSupport.h"
 #include "Modules/ModuleTestSupport.h"
 #include "Shader/ShaderData.h"
+#include "Shader/MaterialShader.h"
 #include "CoreGlobals.h"
 #include "DynamicRHI.h"
 #include "RendererModule.h"
 #include "PSOPrecache.h"
 #include "PSOPrecacheMaterial.h"
 #include "Tasks/Task.h"
-#include "Renderers/MeshPassProcessor.h"
-#include "Renderers/MeshVertexFactory.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
@@ -166,8 +165,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		ASSERT_NO_FATAL_FAILURE(VerifyVolumeTrack(Renderer, Fixture, *Map, Settings));
 		EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
 		EnqueueRenderCommand("CheckCookedDefaultMaterial", [](FRHICommandListImmediate&) {
-			FStaticMeshBatchCaptureContext Capture;
-			const auto* Proxy = Capture.ResolveMaterial(nullptr);
+			const auto* Proxy = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(FSceneInterface::GetDefaultFeatureLevel());
 			ASSERT_TRUE(Proxy);
 			const auto& Default = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel())->GetRenderingThreadShaderMap();
 			ASSERT_TRUE(Default);
@@ -191,9 +189,9 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	Testing::FRenderTestEngine Host(Renderer, EWorldType::Game);
 	Testing::FEngineTestEnvironment HostScope(&Host);
 	constexpr auto Level = ERHIFeatureLevel::ES3_1;
-	const auto Local = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
+	const auto Local = FStaticMeshBatchBinding::StaticType();
 	ASSERT_TRUE(Local);
-	const std::array Factories{FPSOPrecacheVertexFactoryData(&Local->GetType(), FProceduralGeometry::GetVertexElements())};
+	const std::array Factories{FPSOPrecacheVertexFactoryData(Local, FProceduralGeometry::GetVertexElements())};
 	if (FaultLibrary)
 	{
 		Leaf->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
@@ -255,6 +253,9 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		ASSERT_EQ(Submitted.size(), 1u);
 		Requests.push_back(Submitted.front());
 	};
+	const auto& Types = FShaderType::GetTypeList();
+	const auto Shader = std::ranges::find_if(Types, [](auto* Type) { return Type->GetName() == "FSurfaceFragmentShader"; });
+	ASSERT_NE(Shader, Types.end());
 	size_t Index = 0;
 	for (auto* Material : std::array<DMaterialInterface*, 3>{Base, Static, Leaf})
 	{
@@ -265,12 +266,9 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		std::string Id, CodeHash;
 		ASSERT_TRUE(bool(ExpectedMaps >> Id >> CodeHash));
 		EXPECT_EQ(Map->ShaderMapId.ToString(), Id);
-		auto& Types = FShaderType::GetTypeList();
-		auto Shader = std::ranges::find_if(Types, [](auto* Type) { return Type->GetName() == "FSurfaceFragmentShader"; });
-		ASSERT_NE(Shader, Types.end());
 		ASSERT_NO_FATAL_FAILURE(Precache(*Material, EMaterialQualityLevel::High));
 		EXPECT_FALSE(Map->FindShaderIndex(**Shader, nullptr, 0));
-		auto Slot = Map->FindShaderIndex(**Shader, &Local->GetType(), 0);
+		auto Slot = Map->FindShaderIndex(**Shader, Local, 0);
 		ASSERT_TRUE(Slot);
 		EXPECT_EQ(Map->CompiledShaders[*Slot].CodeHash.ToString(), CodeHash);
 		if (Index != Parent)
@@ -328,14 +326,12 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	if (bStaticOverride)
 	{
 		EnqueueRenderCommand("CompareCookedMeshStages", [&](FRHICommandListImmediate&) {
-			using namespace RendererPrivate;
-			auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
-			FMaterialShaderTypes Types;
-			Types.AddShaderType(Local->GetShaderType(Processor->GetVertexFactoryPass()));
-			Types.AddShaderType(Processor->GetFragmentShader(EMaterialBlendMode::Opaque).Type);
+			FMaterialShaderTypes Query;
+			Query.AddShaderType(Local->GetVertexShader());
+			Query.AddShaderType(*Shader);
 			std::array<FMaterialShaders, 2> Shaders;
 			for (const size_t Slot : {Parent, Middle})
-				ASSERT_TRUE(Maps[Slot]->TryGetShaders(Types, &Local->GetType(), Shaders[Slot]));
+				ASSERT_TRUE(Maps[Slot]->TryGetShaders(Query, Local, Shaders[Slot]));
 			auto* ParentVS = Shaders[Parent].GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();
 			auto* MiddleVS = Shaders[Middle].GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();
 			auto* ParentPS = Shaders[Parent].GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader();

@@ -45,7 +45,6 @@
 #include "GBufferContract.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/MeshVertexFactory.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/GBufferRendering.h"
@@ -1377,10 +1376,9 @@ namespace Durin
 		Params->PreparationConfig = Rendering->GetRenderer().GetSceneRenderPreparationConfig(Level);
 		Params->PreparationConfig.Settings.bHybrid = true;
 		const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
-		auto CaptureNative = [&](FXxHash64 FactoryKey) {
+		auto CaptureNative = [&](const FVertexFactoryType* Factory) {
 			FGraphicsPipelineStateRHIRef Native;
-			const auto Factory = FindMeshVertexFactory(FactoryKey);
-			Params->VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory->GetType());
+			Params->VertexFactoryData = FPSOPrecacheVertexFactoryData(Factory);
 			FPSOPrecacheDataArray Variants;
 			Processor->CollectPSOInitializers(*Params, Variants);
 			EXPECT_FALSE(Variants.empty());
@@ -1408,14 +1406,14 @@ namespace Durin
 			});
 			FlushRenderingCommands();
 		};
-		const auto Static = FStaticMeshBatchBinding{}.GetFactoryKey();
+		const auto Static = FStaticMeshBatchBinding::StaticType();
 		const auto WarmPipeline = CaptureNative(Static);
 		ASSERT_TRUE(WarmPipeline);
 		const auto WarmCreations = GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations;
 		Invalidate(ERendererResourceInvalidationCause::ManualRetry);
 		EXPECT_EQ(CaptureNative(Static), WarmPipeline);
 		EXPECT_EQ(GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations, WarmCreations);
-		EXPECT_TRUE(CaptureNative(FSplineMeshBatchBinding{}.GetFactoryKey()));
+		EXPECT_TRUE(CaptureNative(FSplineMeshBatchBinding::StaticType()));
 		Invalidate(ERendererResourceInvalidationCause::ShaderChanged);
 		EXPECT_TRUE(CaptureNative(Static));
 	}

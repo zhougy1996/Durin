@@ -188,12 +188,12 @@ namespace Durin
 		if (InstanceSceneData.World.empty()) return;
 		const auto& Groups = Context.InstanceGroups;
 		const auto SupportsRanges = [&] {
-			const auto* Proxy = Batch.PublishedMaterials.front();
+			const auto* Proxy = Batch.MaterialRenderProxy;
 			if (!Proxy) return false;
 			const FMaterialRenderProxy* Selected = nullptr;
 			const auto& Material = Proxy->GetMaterialWithFallback(GetFeatureLevel(), Selected);
 			return Batch.GeometryRecord->GetElements()[Batch.SegmentIndex].SupportsSceneInstanceRangeFor(
-				Material.GetRenderingThreadProperties());
+				Material.GetEffectiveProperties());
 		};
 		const bool Range = Context.bAllowInstanceRanges && (Groups || Context.bFetchInstanceCountFromScene)
 			&& Context.WorldBounds.bIsValid && SupportsRanges();

@@ -64,7 +64,7 @@ namespace Durin
 
 	auto DMaterialParameterCollection::FindDefaultResource(const FMaterialParameterCollectionLayout& Layout) -> FRHIUniformBufferRange
 	{
-		CheckRenderingThread();
+		check(IsInRenderingThread() || IsInWorkerThread());
 		const auto It = CollectionDefaults.find(Layout.CollectionId);
 		if (It == CollectionDefaults.end() || !It->second.Layout.HasCompatibleSchema(Layout)) return {};
 		auto Range = It->second.Uniform->GetRange();

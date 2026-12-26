@@ -7,6 +7,7 @@
 #include "StaticMeshTestAccess.h"
 #include "StaticMesh/StaticMesh.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "PSOPrecacheComponent.h"
 #include "PSOPrecache.h"
@@ -17,7 +18,6 @@
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/MeshVertexFactory.h"
 #include "Modules/ModuleManager.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
@@ -43,7 +43,6 @@
 #include "Rendering/SplineMeshSceneProxy.h"
 #include "Components/SplineMeshComponent.h"
 #include "Renderers/SceneVisibility.h"
-#include "Rendering/StaticMeshBatchPublication.h"
 #include "Renderers/SceneViewPreparation.h"
 #include <gtest/gtest.h>
 
@@ -76,10 +75,10 @@ TEST_F(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndR
 		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
 		TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
 		ASSERT_NE(Instance.Get(), nullptr);
-		const auto Local = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
-		const auto Spline = RendererPrivate::FindMeshVertexFactory(FSplineMeshBatchBinding{}.GetFactoryKey());
+		const auto Local = FStaticMeshBatchBinding::StaticType();
+		const auto Spline = FSplineMeshBatchBinding::StaticType();
 		ASSERT_TRUE(Local && Spline);
-		const std::array Factories{FPSOPrecacheVertexFactoryData(&Local->GetType()), FPSOPrecacheVertexFactoryData(&Spline->GetType())};
+		const std::array Factories{FPSOPrecacheVertexFactoryData(Local), FPSOPrecacheVertexFactoryData(Spline)};
 		FPSOPrecacheParams Options;
 		std::vector<FMaterialPSOPrecacheRequestID> Root, Dynamic, Duplicate;
 		Testing::FRenderTestEngine Host(Renderer, EWorldType::Game);
@@ -120,7 +119,7 @@ TEST_F(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndR
 		auto Pending = FMaterialPSOPrecacheParams::FromMaterial(*Material, FSceneInterface::GetDefaultFeatureLevel());
 		ASSERT_TRUE(Pending);
 		Pending->VertexFactoryData = Factories.front();
-		Pending->PrecachePSOParams.bOrientationChanging = !Options.bOrientationChanging;
+		Pending->PrecachePSOParams.bDisableBackFaceCulling = !Options.bDisableBackFaceCulling;
 		Pending->PreparationConfig = Renderer.GetSceneRenderPreparationConfig(Pending->FeatureLevel);
 		const auto Old = FMaterialPSORequestManager::Get().PrecachePSOs(*Pending, Events);
 		ASSERT_NE(Old, 0u);
@@ -201,10 +200,21 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		ASSERT_TRUE(Component->IsRegistered());
 		ASSERT_EQ(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().size(), 1u);
 		FComponentPSOPrecacheParamsList Collected;
-		Component->CollectPSOPrecacheData({}, Collected);
+		FPSOPrecacheParams Base;
+		Component->SetupPrecachePSOParams(Base);
+		Component->CollectPSOPrecacheData(Base, Collected);
 		ASSERT_EQ(Collected.size(), 1u);
 		EXPECT_TRUE(Collected[0].PSOPrecacheParams.Participation.bCastShadow);
 		EXPECT_TRUE(Collected[0].PSOPrecacheParams.Participation.bRenderInMainPass);
+		EXPECT_FALSE(Collected[0].PSOPrecacheParams.bReverseCulling);
+		{
+			TStrongObjectPtr<DInstancedStaticMeshComponent> Instanced(NewObject<DInstancedStaticMeshComponent>());
+			Instanced->SetStaticMesh(Mesh);
+			FComponentPSOPrecacheParamsList Ranges;
+			Instanced->CollectPSOPrecacheData(Base, Ranges);
+			ASSERT_EQ(Ranges.size(), 2u);
+			EXPECT_NE(Ranges[0].PSOPrecacheParams.bReverseCulling, Ranges[1].PSOPrecacheParams.bReverseCulling);
+		}
 
 		auto OldRequests = std::vector<FMaterialPSOPrecacheRequestID>(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().begin(),
 			Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().end());
@@ -301,8 +311,9 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		const auto* ChildProxy = Child->GetRenderProxy(Scene.GetFeatureLevel(), Scene.GetMaterialQuality());
 		auto CheckChildBinding = [&](const FMaterialRenderProxy* Expected) {
 			EnqueueRenderCommand("CheckChildBinding", [ChildProxy, Expected](FRHICommandListImmediate&) {
-				FStaticMeshBatchCaptureContext Materials;
-				EXPECT_EQ(Materials.ResolveMaterial(ChildProxy), Expected);
+				const FMaterialRenderProxy* Selected = nullptr;
+				ChildProxy->GetMaterialWithFallback(ChildProxy->GetFeatureLevel(), Selected);
+				EXPECT_EQ(Selected, Expected);
 			});
 			FlushRenderingCommands();
 		};
@@ -338,8 +349,8 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 				ASSERT_FALSE(Scene.GetPrimitiveSceneInfos().empty());
 				const auto& Meshes = Scene.GetPrimitiveSceneInfos().front()->GetStaticMeshes();
 				ASSERT_TRUE(Meshes && !Meshes->Meshes.empty());
-				FStaticMeshBatchCaptureContext Materials;
-				const auto* Selected = Materials.ResolveMaterial(Meshes->Meshes.front().RequestedMaterial);
+				const FMaterialRenderProxy* Selected = nullptr;
+				Meshes->Meshes.front().MaterialRenderProxy->GetMaterialWithFallback(Scene.GetFeatureLevel(), Selected);
 				EXPECT_EQ(Selected, bUseDefault ? DefaultMaterialProxy : MaterialProxy);
 				ASSERT_TRUE(Selected && Selected->GetMaterialNoFallback(Scene.GetFeatureLevel()));
 			});
@@ -352,6 +363,8 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		CheckDraws(false, ERenderMode::Lit);
 		FlushRenderingCommands();
 		Component->SetRelativeScale3D(FVector3(-1, 1, 1));
+		Component->SetupPrecachePSOParams(Base);
+		EXPECT_TRUE(Base.bReverseCulling);
 		ExpectSceneSize(1);
 		const auto PublishedId = Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().front();
 		FPrimitiveSceneInfoRef Membership;
@@ -427,13 +440,24 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 		auto Shape = Spline->GetSplineMeshParams();
 		Shape.EndScale.x = 0.75;
 		Spline->SetSplineMeshParams(Shape);
+		EXPECT_EQ(Spline->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().front(), SplineID);
 		Shape.StartScale.x = Shape.EndScale.x = -1;
 		Spline->SetSplineMeshParams(Shape);
-		EXPECT_EQ(Spline->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().front(), SplineID);
+		const auto ReversedID = Spline->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().front();
+		EXPECT_NE(ReversedID, SplineID);
+		FComponentPSOPrecacheParamsList Mirrored;
+		Spline->CollectPSOPrecacheData(Base, Mirrored);
+		ASSERT_EQ(Mirrored.size(), 1u);
+		EXPECT_FALSE(Mirrored.front().PSOPrecacheParams.bReverseCulling);
+		EXPECT_FALSE(Mirrored.front().PSOPrecacheParams.bDisableBackFaceCulling);
 		Shape.EndScale.x = 1;
 		Spline->SetSplineMeshParams(Shape);
 		ExpectSceneSize(2);
-		EXPECT_NE(Spline->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().front(), SplineID);
+		EXPECT_NE(Spline->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().front(), ReversedID);
+		Mirrored.clear();
+		Spline->CollectPSOPrecacheData(Base, Mirrored);
+		ASSERT_EQ(Mirrored.size(), 1u);
+		EXPECT_TRUE(Mirrored.front().PSOPrecacheParams.bDisableBackFaceCulling);
 		auto CheckParticipation = [&](bool bMain, bool bShadow) {
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 				FSceneView View;

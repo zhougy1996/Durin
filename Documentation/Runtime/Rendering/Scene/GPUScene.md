@@ -315,7 +315,7 @@ command updates through culling and parallel recording.
 Each command carries a non-owning `CachedPipelineId` and stable shader bindings.
 The processor reads each selected element directly from `FMeshBatch` and
 applies its geometry, shadow bias and both shader stages' factory bindings.
-Each element can name a different material. A failed build never finalizes
+All elements share the batch material proxy. A failed build never finalizes
 a visible command. Compatible elements reuse retained uniform ranges. Each
 shader stage also stores the reflected locations of its pass parameters.
 The command contains no per-view resource values. Mesh passes declare the
@@ -421,10 +421,12 @@ Release and shutdown take exclusive access. Stable pages allow unrelated
 growth and retirement after resolution. Source or pass teardown must still
 join the final recording reader.
 
-Minimal equality covers native shader identity,
-vertex declaration elements, pipeline layout, canonical fixed-state references, topology
-and alpha-to-coverage. The consuming pass supplies attachments and sample
-count. Shadow bias enablement belongs to pipeline state and its magnitudes
+Minimal equality covers the shader map resource and both stage indices,
+vertex declaration elements, pipeline layout, canonical fixed-state references
+and topology. The minimal state retains the resource so a shader map replacement
+cannot invalidate a recorded selection. Shader bindings hold parameters only.
+A stage with no parameters still participates in the pipeline. The consuming
+pass supplies attachments and sample count. Shadow bias enablement belongs to pipeline state and its magnitudes
 to draw matching. Commands carry no material selection key.
 
 Serial submission and parallel pipeline requests use `ApplyCachedRenderTargets`
@@ -545,25 +547,33 @@ and keep it alive while building commands. Shader selection and PSO preparation
 can use a local processor without a draw-list context. The registry stores
 only factories, flags and collector indices.
 
-For cached draws the render thread resolves materials, retains uniform
-ranges and captures participation, winding and spline raster state.
+For cached draws the render thread partitions dirty primitives. Workers
+read participation and [current raster inputs](StaticMeshBatchPublication.md#static-command-relevance)
+from the owner. Each batch supplies its material proxy and binding.
 Each dirty range reads published geometry, writes its primitives' relevance
 records and builds private commands. After the parallel loop the same cache task publishes
 command slots and state buckets in capture order. Primitive removal, mesh
 replacement and scene teardown join the task before changing its sources.
 Visibility workers read published commands after the cache task completes.
 
-The render thread creates a processor on the first request for each pass.
-[Material admission](../Materials/MaterialShaderStages.md#atomic-admission)
-returns the selected stages with the material. The pass set retains uniform
-ranges and collection bindings once per selected proxy. The render thread captures
-the selected shaders and fixed pipeline state in each dynamic request.
-Shadow fallback uses the requested material's raster settings. The pass
-writer resolves device shaders from the captured selection and interns the
-minimal state. Recording applies the active render targets before binding
-the full pipeline.
+Each setup task creates a processor for its scene and pass. Cached workers
+supply the static owner to `AddMeshBatch` alongside the batch and element mask.
+Dynamic workers bind the instance to the draw-list context for one batch.
+Each pass [resolves the material](../Materials/MaterialShaderStages.md#atomic-admission)
+and determines its render state before `Process` selects shaders and reads
+the chosen proxy's uniform cache and the scene's collection buffers.
+The pass writer interns the minimal state. Recording applies the active render
+targets before binding the full pipeline.
 
-A mask selects original elements in a window of up to 64 entries. Compatible
+Lighting preparation uses visible material relevance before shader lookup.
+Each pass keeps the indices of sources that emitted commands. After setup,
+statistics count each logical section once across water depth and shading.
+A skipped pass does not imply a uniform or geometry preparation failure.
+
+Bit `i` selects element `i` of the draw batch. After resolving GPUScene data
+once per submission, the renderer divides larger submissions into batches
+of at most 64 elements. They share the original primitive identity and retain
+their geometry through recording. Compatible
 published elements can share a shader binding initializer. Picking uses one
 ID range per element. Translucent elements use individual sort centers.
 The processor validates all selected elements before publishing any of them.

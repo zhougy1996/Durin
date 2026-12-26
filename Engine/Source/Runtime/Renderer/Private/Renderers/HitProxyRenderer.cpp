@@ -169,7 +169,7 @@ namespace Durin
 		}
 		FGPUSceneDynamicContext DynamicContext(Scene ? Scene->GPUScene : nullptr);
 		FMeshDrawCommandPassSet SceneData;
-		if (Request.bSceneGeometry && !Resources.StaticMeshRenderer.BuildMeshPasses(Commands, *Scene, View,
+		if (Request.bSceneGeometry && !Resources.StaticMeshRenderer.BuildMeshPasses(*Scene, View,
 			Visibility, DynamicContext, SceneData, ERenderPreparationMode::HitProxy)) return {};
 		auto& CommandPass = SceneData.Get(EMeshPipelinePass::HitProxy);
 		bool bReady = true;
@@ -303,27 +303,25 @@ namespace Durin::RendererPrivate
 			static constexpr EMeshPipelinePass PassType = EMeshPipelinePass::HitProxy;
 			auto GetPass() const -> EMeshPipelinePass override { return PassType; }
 			auto IsEnabled(const FSceneRenderPreparationConfig& Config) const -> bool override { return Config.Settings.bHitProxy; }
-			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassForward; }
-			auto GetFragmentShader(EMaterialBlendMode) const -> FMeshPassFragmentShader override
+			static auto ShouldDraw(const FMaterial& Material) -> bool
 			{
-				return {&FHitProxyFragmentShader::StaticType()};
+				const auto* Map = Material.GetShaderMapToUse();
+				return Map && Map->GetCompilationOutput().bIncludeEditorPasses;
 			}
-			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
-			{ return RasterVariants(Config, Params, 2, false, true); }
-			auto GetRenderState(const FMaterialStaticProperties& Material,
-				const FMeshPipelineRasterOptions& Raster) const -> FMeshPassProcessorRenderState override
+			auto TryAddMeshBatch(const FMeshBatch& Mesh, uint64 Mask, const FPrimitiveSceneInfo* StaticOwner,
+				const FMaterialRenderProxy& Proxy, const FMaterial& Material) const -> bool override
 			{
-				auto Solid = Raster;
-				Solid.bWireframe = false;
-				return {GetMeshRasterizerState(Material, Solid),
+				if (!ShouldDraw(Material)) return true;
+				auto Overrides = ComputeMeshOverrideSettings(Mesh, StaticOwner);
+				Overrides.bWireframe = false;
+				const FMeshPassProcessorRenderState State{GetMeshRasterizerState(Material.GetEffectiveProperties(), Overrides),
 					GetStaticDepthStencilState<true, true, ERHIDepthCompareOp::DepthNearOrEqual>()};
-			}
-			auto GetPSOPrecacheRenderTargets() const -> FRHIRenderTargetLayout override
-			{
-				return MakeHitProxyLayout();
+				return Process(Mesh, Mask, Proxy, Material, FHitProxyFragmentShader::StaticType(), State);
 			}
 		};
-		const TRegisterMeshPassProcessor<FHitProxyPassMeshProcessor> RegisterHitProxy;
+		const FRegisterPassProcessorCreateFunction RegisterHitProxy(
+			[](int32 Index) -> std::unique_ptr<FMeshPassProcessor> { return std::make_unique<FHitProxyPassMeshProcessor>(Index); },
+			EShadingPath::Deferred, FHitProxyPassMeshProcessor::PassType, EMeshPassFlags::CachedMeshCommands);
 
 	}
 }

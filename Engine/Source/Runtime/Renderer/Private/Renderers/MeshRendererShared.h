@@ -4,7 +4,6 @@
 #include "Renderers/MaterialShaderInputs.h"
 #include "Renderers/RenderStageTimings.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Renderers/MeshVertexFactory.h"
 
 #include "Renderers/MeshRenderPreparationCommon.h"
 #include "Renderers/SurfaceMaterial.h"
@@ -32,80 +31,12 @@
 
 namespace Durin::RendererPrivate
 {
-	class FSplineMeshVertexFactoryShaderParameters
-	{
-	public:
-		BEGIN_SHADER_PARAMETERS(FSplineMeshVertexFactoryShaderParameters)
-#include "Material/SplineParameters.inl"
-		END_SHADER_PARAMETERS();
-		static auto GetParametersMetadata() -> const FShaderParametersMetadata*
-		{ return GetShaderParametersMetadataOrNull<FSplineMeshVertexFactoryShaderParameters>(); }
-		static auto GetElementShaderBindings(const FVertexFactoryBinding& Binding, FParameters& Out) -> bool
-		{
-			const auto* Spline = dynamic_cast<const FSplineMeshBatchBinding*>(&Binding);
-			if (!Spline || !Spline->UniformBuffer) return false;
-			Out.SplineMesh = {Spline->UniformBuffer.GetReference(), 0, Spline->UniformBuffer->GetSize(), {}};
-			return true;
-		}
-	};
-}
-
-namespace Durin
-{
-	DURIN_IMPLEMENT_VERTEX_FACTORY_PARAMETER_TYPE(FSplineMeshBatchBinding, EShaderFrequency::Vertex,
-		RendererPrivate::FSplineMeshVertexFactoryShaderParameters);
-}
-
-namespace Durin::RendererPrivate
-{
-	inline auto GetLocalVertexFactoryShaderType() -> const FVertexFactoryType&
-	{
-		static const FVertexFactoryType Type("LocalVertexFactory",
-			EVertexFactoryFlags::SupportsPSOPrecaching | EVertexFactoryFlags::SupportsPositionOnly,
-			&FLocalVertexFactory::GetPSOPrecacheVertexFetchElements,
-			{.ShaderModules = {"VertexFactory.LocalVertexFactory"}, .MaterialEntryInclude = "VertexFactory/LocalMaterialEntry.slang"});
-		return Type;
-	}
-
-	inline auto GetSplineVertexFactoryShaderType() -> const FVertexFactoryType&
-	{
-		static const FVertexFactoryType Type("SplineVertexFactory",
-			EVertexFactoryFlags::SupportsPSOPrecaching | EVertexFactoryFlags::SupportsPositionOnly,
-			&FLocalVertexFactory::GetPSOPrecacheVertexFetchElements,
-			FVertexFactoryShaderDescription{.ShaderModules = {"VertexFactory.LocalVertexFactory", "VertexFactory.SplineMeshVertexFactory"}, .MaterialEntryInclude = "VertexFactory/SplineMaterialEntry.slang",
-			 .ModifyEnvironment = [](const FShaderPermutationParameters&, FShaderCompileOptions& O) {
-				if (!std::ranges::any_of(O.Macros, [](const auto& M) { return M.Name == "DURIN_SPLINE_MESH"; })) O.Macros.emplace_back("DURIN_SPLINE_MESH", "1");
-			 }}.RegisterParameters<FSplineMeshBatchBinding, EShaderFrequency::Vertex>());
-		return Type;
-	}
-
-
-	inline constexpr uint32 MaterialMeshPassForward = 0;
-	inline constexpr uint32 MaterialMeshPassGBuffer = 1;
-	inline constexpr uint32 MaterialMeshPassShadow = 2;
-
-	inline auto PrepareMeshVertexMaterial(const FMaterialShaderBindingLayout& Layout,
-		FMeshDrawShaderBindings Bindings,
-		const FRHIUniformBufferRange& Uniform,
-		std::span<const FRHIUniformBufferRange> Collections)
-		-> FMeshDrawShaderBindings
-	{
-		if (!Bindings || !Layout.IsValid()) return {};
-		if (Layout.GetEntries().empty()) return Bindings;
-		FMeshDrawShaderBindings Additional;
-		if (!PrepareCompiledSurfaceMaterial(Bindings.Shader, Layout, Uniform,
-			{}, {}, Collections, Additional, ESurfaceBindingMode::MeshDrawCommand)) return {};
-		Bindings.Parameters.insert(Bindings.Parameters.end(), Additional.Parameters.begin(), Additional.Parameters.end());
-		Bindings.LateBindings = std::move(Additional.LateBindings);
-		return Bindings;
-	}
-
 	class FStaticMeshVertexShader : public FMeshMaterialShader
 	{
 	public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
 			{ return {.Entry = EMaterialShaderEntry::LocalVertex,
-				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset, .GeometryUsage = 1, .PassUsage = 31, .VertexFactory = []() -> const FVertexFactoryType* { return &GetLocalVertexFactoryShaderType(); }}; }
+				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset, .GeometryUsage = 1, .PassUsage = 31, .VertexFactory = FStaticMeshBatchBinding::StaticType()}; }
 
 		BEGIN_SHADER_PARAMETERS(FStaticMeshVertexShader)
 				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
@@ -127,11 +58,11 @@ namespace Durin::RendererPrivate
 	public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
 			{ return {.Entry = EMaterialShaderEntry::SplineVertex,
-				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset, .GeometryUsage = 2, .PassUsage = 31, .VertexFactory = []() -> const FVertexFactoryType* { return &GetSplineVertexFactoryShaderType(); }}; }
+				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset, .GeometryUsage = 2, .PassUsage = 31, .VertexFactory = FSplineMeshBatchBinding::StaticType()}; }
 
 		static auto ModifyCompilationEnvironment(const FShaderPermutationParameters& Parameters, FShaderCompileOptions& Options) -> void
 		{
-			GetSplineVertexFactoryShaderType().ModifyCompilationEnvironment(Parameters, Options);
+			FSplineMeshBatchBinding::StaticType()->ModifyCompilationEnvironment(Parameters, Options);
 		}
 		BEGIN_SHADER_PARAMETERS(FSplineMeshVertexShader)
 				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);

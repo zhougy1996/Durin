@@ -28,9 +28,9 @@ namespace Durin::RendererPrivate
     {
         Initializer.CachedPipelineId = {};
         Initializer.bCached = Initializer.bFinalized = false;
-        FDynamicPassMeshDrawListContext Context(Pass);
+        FDynamicPassMeshDrawListContext Context(Pass, Instance);
         auto& Command = Context.AddCommand(Initializer, State);
-        Context.FinalizeCommand(Command, &Instance, Instance.SectionId);
+        Context.FinalizeCommand(Command, Instance.SectionId);
     }
 }
 

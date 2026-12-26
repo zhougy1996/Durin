@@ -41,6 +41,7 @@ namespace Durin
 		// RenderThread only. Identifies a published opaque material with stable vertex positions. Never resolves a dirty material.
 		ENGINE_API auto HasStableOpaqueDepth_RenderThread() -> bool;
 
+		// Read-only during parallel mesh setup. The render thread publishes uniforms before dispatch.
 		ENGINE_API auto GetMaterialNoFallback(ERHIFeatureLevel Level) const -> const FMaterial*;
 		ENGINE_API auto GetFallback(ERHIFeatureLevel Level) const -> const FMaterialRenderProxy*;
 		// The output proxy owns the parameters and uniform cache of the selected material.

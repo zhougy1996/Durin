@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "EngineAPI.h"
 #include "VertexFactory.h"
 #include "RHIResources.h"
 
@@ -11,27 +12,19 @@ namespace Durin
 	class FStaticMeshBatchBinding : public FVertexFactoryInputBinding
 	{
 	public:
-		auto GetFactoryKey() const -> FXxHash64 override
-		{
-			return FXxHash64::HashBuffer("LocalVertexFactory");
-		}
-		auto GetLayoutKey() const -> FXxHash64 override
-		{
-			return FXxHash64::HashBuffer("LocalMeshBinding.v1");
-		}
-
+		ENGINE_API static auto StaticType() -> const FVertexFactoryType*;
+		auto GetType() const -> const FVertexFactoryType& override { return *StaticType(); }
+		auto SupportsCachingMeshDrawCommands() const -> bool override { return true; }
 	};
 
 	class FSplineMeshBatchBinding final : public FStaticMeshBatchBinding
 	{
 	public:
-		auto GetFactoryKey() const -> FXxHash64 override
+		ENGINE_API static auto StaticType() -> const FVertexFactoryType*;
+		auto GetType() const -> const FVertexFactoryType& override { return *StaticType(); }
+		auto SupportsCachingMeshDrawCommands() const -> bool override
 		{
-			return FXxHash64::HashBuffer("SplineVertexFactory");
-		}
-		auto GetLayoutKey() const -> FXxHash64 override
-		{
-			return FXxHash64::HashBuffer("SplineMeshBinding.v1");
+			return UniformBuffer && UniformBuffer->GetLifetimeUsage() == ERHIBufferLifetimeUsage::MultiFrame;
 		}
 		// Recording tasks retain the exact generation captured at publication.
 		TRefCountPtr<FRHIUniformBuffer> UniformBuffer;

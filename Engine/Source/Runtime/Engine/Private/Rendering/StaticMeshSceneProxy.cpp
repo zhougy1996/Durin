@@ -41,22 +41,6 @@ namespace Durin
 		return SlotIndex < Materials.size() ? Materials[SlotIndex] : nullptr;
 	}
 
-	auto FStaticMeshBatchCaptureContext::ResolveMaterial(const FMaterialRenderProxy* Key) -> const FMaterialRenderProxy*
-	{
-		CheckRenderingThread();
-		if (const auto Found = Materials.find(Key); Found != Materials.end()) return Found->second;
-		const auto* Requested = Key;
-		if (!Requested)
-		{
-			Requested = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(FSceneInterface::GetDefaultFeatureLevel());
-			require(Requested);
-		}
-		const FMaterialRenderProxy* Selected = nullptr;
-		Requested->GetMaterialWithFallback(Requested->GetFeatureLevel(), Selected);
-		Materials.emplace(Key, Selected);
-		return Selected;
-	}
-
 	auto FStaticMeshSceneProxy::CanBeOccluded() const -> bool
 	{
 		CheckRenderingThread();
@@ -93,8 +77,6 @@ namespace Durin
 		{
 			MeshBatch.GeometryRecord = Geometry;
 			MeshBatch.Binding = Geometry->GetBinding();
-			MeshBatch.FactoryKey = MeshBatch.Binding->GetFactoryKey();
-			MeshBatch.LayoutKey = MeshBatch.Binding->GetLayoutKey();
 			MeshBatch.SegmentIndex = SegmentIndex;
 			MeshBatch.RequestedLOD = MeshBatch.SelectedLOD = LODIndex;
 			MeshBatch.LODCount = LODCount;
@@ -133,7 +115,8 @@ namespace Durin
 		const auto& LOD = RenderData->LODResources[LODIndex];
 		const auto Emit = [&](FMeshBatch& Batch) {
 			const auto Slot = Batch.GeometryRecord->GetElements()[Batch.SegmentIndex].MaterialSlotIndex;
-			Submit(Batch, GetMaterialRenderProxy(Slot));
+			Batch.MaterialRenderProxy = GetMaterialRenderProxy(Slot);
+			Submit(Batch);
 		};
 		FMeshBatch Shadow;
 		const bool Unified = GetShadowMeshElement(LODIndex, Shadow);
@@ -155,13 +138,13 @@ namespace Durin
 		{
 			const auto& LOD = RenderData->LODResources[Index];
 			if (!LOD.IsReadyForRendering() || !LOD.GeometryRecord) continue;
-			EnumerateLOD(Index, [&](FMeshBatch& Batch, const FMaterialRenderProxy* Material) {
-				PDI->DrawMesh(Batch, LOD.ScreenSize, Material);
+			EnumerateLOD(Index, [&](FMeshBatch& Batch) {
+				PDI->DrawMesh(Batch, LOD.ScreenSize);
 				// Both raster variants exist before the first instance or view arrives.
 				if (Batch.bFetchInstanceCountFromScene)
 				{
 					Batch.Winding = -1;
-					PDI->DrawMesh(Batch, LOD.ScreenSize, Material);
+					PDI->DrawMesh(Batch, LOD.ScreenSize);
 				}
 			});
 		}
@@ -180,7 +163,7 @@ namespace Durin
 		if (Requested >= LODs.size() || Selected >= LODs.size() || !LODs[Selected].IsReadyForRendering()
 			|| !LODs[Selected].GeometryRecord)
 			return Collector.RecordOutcome(EGeometrySubmissionOutcome::ResourceFailure);
-		EnumerateLOD(Selected, [&](FMeshBatch& Element, FMaterialRenderProxy* Material) {
+		EnumerateLOD(Selected, [&](FMeshBatch& Element) {
 			if (Context.Purpose == EMeshCollectionPurpose::Shadow ? !Element.CastShadow : !Element.bUseForMaterial) return;
 			FDynamicMeshBatch Batch{std::move(Element)};
 			Batch.RequestedLOD = Requested;
@@ -192,7 +175,6 @@ namespace Durin
 			Batch.LocalToWorld = Context.LocalToWorld;
 			Batch.Winding = Context.Winding;
 			Batch.WorldBounds = Context.WorldBounds;
-			Batch.PublishedMaterials.push_back(Material);
 			SubmitDynamicMeshElement(Context, std::move(Batch), Collector);
 		});
 	}
