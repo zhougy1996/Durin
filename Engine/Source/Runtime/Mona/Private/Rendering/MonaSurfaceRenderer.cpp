@@ -198,6 +198,7 @@ namespace Durin::Mona
 		}
 		const auto CopyEnd = Review::Now();
 		Cmd.Transition({Back, Before, ERHIAccess::ColorAttachmentReadWrite});
+		auto Probe = Review::CapturePasses ? Review::BeginPass(Cmd) : nullptr;
 		Cmd.BeginRenderPass(Pass, "MonaSurface");
 		if (!Packet.Batches.empty())
 		{
@@ -213,20 +214,24 @@ namespace Durin::Mona
 				{
 					const auto Generation = Batch.Receipt->GetProduced();
 					if (Batch.Receipt->HasFailed() || !Generation) continue;
-					Outputs.emplace_back(Batch.Receipt, Generation);
+					Outputs.Receipts.emplace_back(Batch.Receipt, Generation);
 				}
 				const auto [X, Y, W, H] = Batch.Scissor;
 				Cmd.SetScissor(X, Y, W, H);
+				if (Probe) ++Probe->Scissors;
 				Params.Image = Batch.Texture ? Batch.Texture : R.White;
 				SetShaderParameters(Cmd, R.PS, Params);
+				if (Probe) ++Probe->Parameters;
 				Cmd.Draw({.VertexCount = 6, .InstanceCount = Batch.Count, .FirstInstance = Batch.First});
 				++Draws;
 			}
 			// The shared pipeline retains its last binding even after a window closes.
 			Params.Image = R.White;
 			SetShaderParameters(Cmd, R.PS, Params);
+			if (Probe) ++Probe->Parameters;
 		}
 		Cmd.EndRenderPass();
+		if (Probe) Review::EndPass(Cmd, Probe, Outputs);
 		if (Review::CaptureSurfaces)
 		{
 			Review::FSample S{GRenderFrameCounterRenderThread, bOverlay ? "overlay" : "native",
@@ -243,7 +248,13 @@ namespace Durin::Mona
 			for (const auto& Entry : Buffers.Textures) S.GlyphBytes += Entry.first->Pixels.size();
 			S.ArtworkBytes = Buffers.Images.GetPixelBytes();
 			S.Resident += (S.GlyphBytes + S.ArtworkBytes) * 2;
-			Review::Append(S);
+			if (Probe)
+			{
+				Probe->Batches = Review::MeasureBatches(Packet);
+				Probe->TextureUpload = TextureBytes;
+				S.Pass = std::move(Probe);
+			}
+			Review::Append(std::move(S));
 		}
 		return true;
 	}

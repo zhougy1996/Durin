@@ -1,4 +1,5 @@
 #include "Rendering/MonaSurface.h"
+#include "Rendering/MonaReview.h"
 
 namespace Durin::Mona
 {
@@ -30,6 +31,9 @@ namespace Durin::Mona
 	{
 		FSurfacePacket Packet{Pixels};
 		Packet.PaintItems = Paint.size();
+		if (Review::CapturePasses)
+			for (size_t I = 0; I < Paint.size(); ++I)
+				Packet.ClipRuns += I == 0 || Paint[I].Clip != Paint[I - 1].Clip;
 		if (Logical.x <= 0 || Logical.y <= 0 || Pixels.x <= 0 || Pixels.y <= 0) return Packet;
 		const FVector2f Scale = Pixels / Logical;
 		auto Edge = [](float Value, float Limit) {

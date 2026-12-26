@@ -1020,7 +1020,7 @@ namespace Durin
 		auto Present = [&](const std::shared_ptr<FViewportOutputReceipt>& SampledReceipt) {
 			ENQUEUE_RENDER_COMMAND(PresentComposedViewport)([Window, SampledReceipt](FRHICommandListImmediate& Commands) {
 				Commands.BeginDrawingViewport(Window, nullptr);
-				EndDrawingViewportWithReceipts(Commands, Window, true, {{SampledReceipt, SampledReceipt->GetProduced()}});
+				EndDrawingViewportWithReceipts(Commands, Window, true, {.Receipts = {{SampledReceipt, SampledReceipt->GetProduced()}}});
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			});
 			FlushRenderingCommands();

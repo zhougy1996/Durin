@@ -4,8 +4,40 @@
 #include "MonaAPI.h"
 #include "Misc/Time.h"
 
+namespace Durin
+{
+	class FRHICommandListImmediate;
+	struct FConsumedViewportOutputs;
+	namespace Mona { struct FSurfacePacket; }
+}
+
 namespace Durin::Mona::Review
 {
+	// Counts boundaries between logical batches after resource resolution.
+	// Receipt changes overlap either axis, including neither (receipt alone).
+	struct FBatchStats
+	{
+		uint64 ClipRuns = 0, ScissorRuns = 0;
+		uint64 ClipOnly = 0, TextureOnly = 0, Both = 0, Neither = 0;
+		uint64 ReceiptChanges = 0, ReceiptBatches = 0;
+		uint64 MaskPages = 0, ArtPages = 0;
+	};
+	MONA_API auto MeasureBatches(const FSurfacePacket& Packet) -> FBatchStats;
+
+	// Recorded on the render thread. Replay fills disjoint timing and presentation
+	// fields in command order. Save reads them only after both threads drain.
+	struct FPass
+	{
+		FBatchStats Batches;
+		uint64 Parameters = 0, Scissors = 0, TextureUpload = 0;
+		std::optional<uint64> RecordedDraws;
+		double ReplayStart = 0, ReplayMilliseconds = 0;
+		uint64 PresentationSerial = 0;
+	};
+	MONA_API auto BeginPass(FRHICommandListImmediate& Cmd) -> std::shared_ptr<FPass>;
+	MONA_API auto EndPass(FRHICommandListImmediate& Cmd, const std::shared_ptr<FPass>& Pass,
+		FConsumedViewportOutputs& Outputs) -> void;
+
 	// Frame and surface rows share the render frame number. Durations are milliseconds.
 	struct FSample
 	{
@@ -21,10 +53,12 @@ namespace Durin::Mona::Review
 		bool Reused = false;
 		double PanelMilliseconds = 0;
 		uint64 PaintItems = 0, Batches = 0, GlyphBytes = 0, ArtworkBytes = 0;
+		std::shared_ptr<FPass> Pass;
 	};
 
 	MONA_API extern const bool CaptureFrames;
 	MONA_API extern const bool CaptureSurfaces;
+	MONA_API extern const bool CapturePasses;
 	// Game thread only. Accumulate panel updates until the frame sample is submitted.
 	MONA_API auto AddPanelTime(double Milliseconds) -> void;
 	MONA_API auto Append(FSample Sample) -> void;

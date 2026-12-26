@@ -23,6 +23,7 @@ namespace Durin::MonaImGui
 	struct FImGuiRHIImpl_WindowRenderBuffers
 	{
 		std::array<FImGuiRHIImpl_FrameRenderBuffers, FrameInFlight> FrameRenderBuffers;
+		std::shared_ptr<uint64> PendingPresentationSerial;
 
 		auto Clear() -> void;
 	};
@@ -46,6 +47,6 @@ namespace Durin::MonaImGui
 
 	auto ImGuiRHIImpl_RenderDrawData(const FViewportRHIRef& InViewport, ImDrawData* DrawData, FImGuiRHIImpl_WindowRenderBuffers* WindowRenderBuffers = nullptr, bool bPresent = true) -> void;
 
-	auto ImGuiRHIImpl_PresentViewport(const FViewportRHIRef& InViewport) -> void;
+	auto ImGuiRHIImpl_PresentViewport(const FViewportRHIRef& InViewport, FImGuiRHIImpl_WindowRenderBuffers& Buffers) -> void;
 
 }

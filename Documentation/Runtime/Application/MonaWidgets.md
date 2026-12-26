@@ -216,6 +216,12 @@ Frame times use milliseconds. `panel` sums game-thread panel updates reported by
 
 For native and overlay surfaces, `uploaded` counts quad bytes, changed R8 mask rows and newly uploaded RGBA artwork. `glyph_bytes` and `artwork_bytes` count one copy of each resolved pixel payload per cache identity. `resident` estimates quad buffer capacity plus two copies of those payloads for CPU and GPU. Shared CPU images can appear on multiple surfaces. Driver overhead, the full style catalog and unrelated font caches are outside this estimate. The shutdown log counts surviving surface buffer owners through weak references. Check it alongside the time series for growth and eviction.
 
+Set `DURIN_MONA_REVIEW_PASSES=1` alongside surface capture for pass diagnostics. Leave it unset for ordinary timing. The extra CSV columns are blank on frame rows. Use `idle-mona` or `idle-imgui` in the review tool for one foreground surface. Check that the two frame groups have matching scene extents. Client extents can differ.
+
+- `clip_runs` counts consecutive logical clip runs in paint order. `scissor_runs` counts pixel scissor runs across resolved Mona batches. Each adjacent boundary contributes once to `clip_only`, `texture_only`, `both` or `neither`. Receipt changes are independent and can overlap these causes. `receipt_batches` includes skipped consumers. `mask_pages` and `art_pages` count distinct mask and artwork identities. `texture_upload` excludes quad data. These resource and boundary counters apply to Mona only.
+- `scissor_sets` and `parameter_sets` count renderer calls including resets. ImGui counts projection setup and fragment texture bindings. Its batches exclude callbacks and include clipped draw requests. `skipped` is logical batches minus submitted draws. Compare `recorded_draws` against draws using the independent command list delta. A blank delta means an unavailable count.
+- `rhi_ms` measures CPU elapsed between ordered command replay markers bracketing the UI render pass. It includes replay overhead and possible scheduling interruptions. It excludes viewport presentation and gives no GPU duration. `present_serial` is the viewport serial after successful presentation of this submission. Zero indicates no observed success. The tool rejects missing or discontinuous presents in measured idle frames.
+
 ## Game viewport overlay
 
 The [game layer host](../../../Engine/Source/Runtime/Engine/Private/Client/GameSurface.cpp)

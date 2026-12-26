@@ -40,7 +40,8 @@ namespace Durin
 				Commands.EndDrawingViewport(WindowTarget, true, false);
 				return;
 			}
-			FConsumedViewportOutputs Outputs{{Receipt, Generation}};
+			FConsumedViewportOutputs Outputs;
+			Outputs.Receipts.emplace_back(Receipt, Generation);
 			if (Outcome == ERenderViewResult::Success && Overlay) Overlay(Commands, Target, Outputs);
 			EndDrawingViewportWithReceipts(Commands, WindowTarget, Outcome == ERenderViewResult::Success, std::move(Outputs));
 		}

@@ -214,7 +214,7 @@ namespace Durin
 			FConsumedViewportOutputs& Outputs) {
 			if (!Draw(Cmd, Target, Outputs)) return false;
 			Receipt->RecordProduced(1);
-			Outputs.emplace_back(Receipt, 1);
+			Outputs.Receipts.emplace_back(Receipt, 1);
 			return true;
 		};
 	}

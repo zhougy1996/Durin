@@ -1,6 +1,7 @@
 #include "Rendering/MonaReview.h"
 #include "Rendering/MonaSurfaceRenderer.h"
 #include "Logging/LogMacros.h"
+#include "RHICommandList.h"
 
 namespace Durin::Mona::Review
 {
@@ -23,6 +24,57 @@ namespace Durin::Mona::Review
 
 	const bool CaptureFrames = !Path.empty();
 	const bool CaptureSurfaces = CaptureFrames && !std::getenv("DURIN_MONA_FRAMES_ONLY");
+
+	const bool CapturePasses = CaptureSurfaces && std::getenv("DURIN_MONA_REVIEW_PASSES");
+
+	auto MeasureBatches(const FSurfacePacket& Packet) -> FBatchStats
+	{
+		FBatchStats Stats;
+		Stats.ClipRuns = Packet.ClipRuns;
+		std::unordered_set<const FMonaTextMask*> Masks;
+		std::unordered_set<const FMonaImageData*> Artwork;
+		const FSurfaceBatch* Previous = nullptr;
+		for (const auto& Batch : Packet.Batches)
+		{
+			if (Batch.Text) Masks.insert(Batch.Text.get());
+			if (Batch.Artwork) Artwork.insert(Batch.Artwork.get());
+			if (Batch.Receipt) ++Stats.ReceiptBatches;
+			const bool Clip = !Previous || Batch.Scissor != Previous->Scissor;
+			if (Clip) ++Stats.ScissorRuns;
+			if (Previous)
+			{
+				const bool Texture = Batch.Texture != Previous->Texture;
+				if (Clip && Texture) ++Stats.Both;
+				else if (Clip) ++Stats.ClipOnly;
+				else if (Texture) ++Stats.TextureOnly;
+				else ++Stats.Neither;
+				if (Batch.Receipt != Previous->Receipt) ++Stats.ReceiptChanges;
+			}
+			Previous = &Batch;
+		}
+		Stats.MaskPages = Masks.size();
+		Stats.ArtPages = Artwork.size();
+		return Stats;
+	}
+
+	auto BeginPass(FRHICommandListImmediate& Cmd) -> std::shared_ptr<FPass>
+	{
+		auto Pass = std::make_shared<FPass>();
+		Pass->RecordedDraws = Cmd.TryGetNumRecordedDrawCommands();
+		Cmd.EnqueueLambda([Pass] { Pass->ReplayStart = Now(); }, sizeof(FPass));
+		return Pass;
+	}
+
+	auto EndPass(FRHICommandListImmediate& Cmd, const std::shared_ptr<FPass>& Pass,
+		FConsumedViewportOutputs& Outputs) -> void
+	{
+		Cmd.EnqueueLambda([Pass] { Pass->ReplayMilliseconds = Now() - Pass->ReplayStart; }, 0);
+		const auto After = Cmd.TryGetNumRecordedDrawCommands();
+		if (After && Pass->RecordedDraws && *After >= *Pass->RecordedDraws)
+			Pass->RecordedDraws = *After - *Pass->RecordedDraws;
+		else Pass->RecordedDraws.reset();
+		Outputs.PresentationSerial = std::shared_ptr<uint64>(Pass, &Pass->PresentationSerial);
+	}
 
 	auto AddPanelTime(double Milliseconds) -> void
 	{
@@ -50,14 +102,34 @@ namespace Durin::Mona::Review
 		if (Samples.size() == Limit) DURIN_WARN("Mona review reached its sample limit. Reject this run.");
 		std::ofstream Out(Path, std::ios::out | std::ios::noreplace);
 		Out << "frame,kind,surface,generation,width,height,raw_interval,build,scene,submit,sync,focused,prepare,copy,record,uploaded,resident,draws,reused,"
-			"panel,paint_items,batches,glyph_bytes,artwork_bytes\n";
+			"panel,paint_items,batches,glyph_bytes,artwork_bytes";
+		if (CapturePasses)
+			Out << ",clip_runs,scissor_runs,clip_only,texture_only,both,neither,receipt_changes,receipt_batches,"
+				"mask_pages,art_pages,texture_upload,scissor_sets,parameter_sets,skipped,recorded_draws,rhi_ms,present_serial";
+		Out << '\n';
 		for (const auto& S : Samples)
 		{
 			Out << S.Frame << ',' << S.Kind << ',' << S.Surface << ',' << S.Generation << ','
 				<< S.Width << ',' << S.Height << ',' << S.Interval << ',' << S.Build << ',' << S.Scene << ','
 				<< S.Submit << ',' << S.Sync << ',' << S.Focused << ',' << S.Prepare << ',' << S.Copy << ',' << S.Record << ','
 				<< S.Uploaded << ',' << S.Resident << ',' << S.Draws << ',' << S.Reused << ','
-				<< S.PanelMilliseconds << ',' << S.PaintItems << ',' << S.Batches << ',' << S.GlyphBytes << ',' << S.ArtworkBytes << '\n';
+				<< S.PanelMilliseconds << ',' << S.PaintItems << ',' << S.Batches << ',' << S.GlyphBytes << ',' << S.ArtworkBytes;
+			if (CapturePasses)
+			{
+				if (S.Pass)
+				{
+					const auto& P = *S.Pass;
+					const auto& B = P.Batches;
+					Out << ',' << B.ClipRuns << ',' << B.ScissorRuns << ',' << B.ClipOnly << ',' << B.TextureOnly
+						<< ',' << B.Both << ',' << B.Neither << ',' << B.ReceiptChanges << ',' << B.ReceiptBatches
+						<< ',' << B.MaskPages << ',' << B.ArtPages << ',' << P.TextureUpload << ',' << P.Scissors
+						<< ',' << P.Parameters << ',' << S.Batches - S.Draws << ',';
+					if (P.RecordedDraws) Out << *P.RecordedDraws;
+					Out << ',' << P.ReplayMilliseconds << ',' << P.PresentationSerial;
+				}
+				else Out << ",,,,,,,,,,,,,,,,,";
+			}
+			Out << '\n';
 		}
 		Out.close();
 		if (!Out) DURIN_ERROR("Failed to save Mona review to {}", Path);

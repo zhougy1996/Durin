@@ -225,7 +225,7 @@ namespace Durin::MonaImGui
 		check(ViewportData != nullptr);
 		if (ViewportData->ViewportRHI != nullptr)
 		{
-			ImGuiRHIImpl_PresentViewport(ViewportData->ViewportRHI);
+			ImGuiRHIImpl_PresentViewport(ViewportData->ViewportRHI, ViewportData->RenderBuffers);
 		}
 	}
 
@@ -646,7 +646,6 @@ namespace Durin::MonaImGui
 	}
 
 	using FOutputObservers = std::unordered_map<const FRHITexture*, std::shared_ptr<FViewportOutputReceipt>>;
-	using FConsumedOutputs = std::vector<std::pair<std::shared_ptr<FViewportOutputReceipt>, uint64>>;
 	static auto ImGuiRHIImplRT_RenderDrawData(
 		FRHICommandListImmediate& CommandList,
 		FRHITexture* InTargetFrameBuffer,
@@ -654,7 +653,7 @@ namespace Durin::MonaImGui
 		FImGuiRHIImpl_FrameRenderBuffers& RenderBuffers,
 		const FClearValueBinding& ClearValue,
 		const FGraphicsPipelineStateRHIRef& PipelineState,
-		const FOutputObservers& Observers, FConsumedOutputs& Consumed, Mona::Review::FSample* Sample
+		const FOutputObservers& Observers, FConsumedViewportOutputs& Consumed, Mona::Review::FSample* Sample
 	) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("MonaImGui.RHI.RenderDrawData");
@@ -680,6 +679,7 @@ namespace Durin::MonaImGui
 		PassInfo.ColorClearValues[0] = ClearValue;
 		const FRHIUniformBufferRange ProjectionUniform = ImGuiRHIImplRT_CreateProjectionUniform(CommandList, DrawData);
 
+		if (Sample && Mona::Review::CapturePasses) Sample->Pass = Mona::Review::BeginPass(CommandList);
 		CommandList.BeginRenderPass(PassInfo, "ImGuiRenderPass");
 		ImGuiRHIImplRT_SetupRenderState(
 			CommandList, DrawData, RenderBuffers, ProjectionUniform, PipelineState);
@@ -760,20 +760,30 @@ namespace Durin::MonaImGui
 						CommandList.DrawIndexed(Cmd->ElemCount, Cmd->IdxOffset + GlobalIndexOffset, Cmd->VtxOffset + GlobalVertexOffset);
 						if (Cmd->ElemCount != 0)
 							if (const auto It = Observers.find(Texture); It != Observers.end())
-								Consumed.emplace_back(It->second, It->second->GetProduced());
+								Consumed.Receipts.emplace_back(It->second, It->second->GetProduced());
 						++DrawCount;
 					}
 				}
 				GlobalIndexOffset += DrawList->IdxBuffer.Size;
 				GlobalVertexOffset += DrawList->VtxBuffer.Size;
 			}
-			if (Sample) Sample->Draws = DrawCount;
+			if (Sample)
+			{
+				Sample->Draws = DrawCount;
+				if (Sample->Pass)
+				{
+					Sample->Batches = DrawCount + ClippedCount;
+					Sample->Pass->Scissors = ScissorCount;
+					Sample->Pass->Parameters = SetupCount + TextureBindCount;
+				}
+			}
 			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("draws={} clipped={} callbacks={} setups={} scissors={} textureBinds={} vertices={} indices={}",
 				DrawCount, ClippedCount, CallbackCount, SetupCount, ScissorCount, TextureBindCount,
 				DrawData->TotalVtxCount, DrawData->TotalIdxCount));
 		}
 
 		CommandList.EndRenderPass();
+		if (Sample && Sample->Pass) Mona::Review::EndPass(CommandList, Sample->Pass, Consumed);
 	}
 
 	static auto ImGuiRHIImplRT_ClearViewport(
@@ -845,7 +855,7 @@ namespace Durin::MonaImGui
 
 			const FGraphicsPipelineStateRHIRef PipelineState =
 				ImGuiRHIImplRT_GetPipeline(BackBuffer->GetFormat());
-			FConsumedOutputs Consumed;
+			FConsumedViewportOutputs Consumed;
 			CommandList.Transition({BackBuffer.GetReference(),
 				ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 			if (DrawData != nullptr
@@ -906,15 +916,19 @@ namespace Durin::MonaImGui
 
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("MonaImGui.RHI.EndViewport");
+				if (!bPresent && Mona::Review::CapturePasses)
+					WindowRenderBuffers->PendingPresentationSerial = std::move(Consumed.PresentationSerial);
 				EndDrawingViewportWithReceipts(CommandList, ViewportRHI, bPresent, std::move(Consumed));
 			}
 		});
 	}
 
-	auto ImGuiRHIImpl_PresentViewport(const FViewportRHIRef& InViewport) -> void
+	auto ImGuiRHIImpl_PresentViewport(const FViewportRHIRef& InViewport, FImGuiRHIImpl_WindowRenderBuffers& Buffers) -> void
 	{
-		ENQUEUE_RENDER_COMMAND(PresentWindow)([ViewportRHI = InViewport](FRHICommandListImmediate& CommandList) {
-			CommandList.EndDrawingViewport(ViewportRHI, true, false);
+		ENQUEUE_RENDER_COMMAND(PresentWindow)([ViewportRHI = InViewport, &Buffers](FRHICommandListImmediate& CommandList) {
+			FConsumedViewportOutputs Outputs;
+			Outputs.PresentationSerial = std::move(Buffers.PendingPresentationSerial);
+			EndDrawingViewportWithReceipts(CommandList, ViewportRHI, true, std::move(Outputs));
 		});
 	}
 

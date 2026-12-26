@@ -3,6 +3,7 @@
 import argparse
 import csv
 import math
+from statistics import mean, median
 from collections import defaultdict
 from pathlib import Path
 
@@ -52,6 +53,33 @@ def summarize_camera_rows(rows):
     return result
 
 
+def pass_metrics(rows, native):
+    fields = ("scissor_sets", "parameter_sets", "skipped", "recorded_draws", "rhi_ms")
+    splits = ("clip_only", "texture_only", "both", "neither")
+    if native:
+        fields += splits + ("clip_runs", "scissor_runs", "receipt_changes", "receipt_batches",
+                            "mask_pages", "art_pages", "texture_upload")
+    metrics = {key: distribution(float(row[key]) for row in rows) for key in fields}
+    previous = 0
+    for row in sorted(rows, key=lambda r: int(r["frame"])):
+        serial = int(row["present_serial"])
+        if serial <= previous or (previous and serial != previous + 1):
+            raise ValueError("failed or discontinuous presentation")
+        previous = serial
+        if float(row["rhi_ms"]) <= 0 or int(row["draws"]) != int(row["recorded_draws"]):
+            raise ValueError("missing replay or draw count mismatch")
+        batches = int(row["batches"])
+        if batches != int(row["draws"]) + int(row["skipped"]):
+            raise ValueError("inconsistent skipped draw count")
+        if native:
+            if sum(int(row[k]) for k in splits) != max(0, batches - 1):
+                raise ValueError("inconsistent batch boundaries")
+            if int(row["scissor_runs"]) != int(batches > 0) + int(row["clip_only"]) + int(row["both"]):
+                raise ValueError("inconsistent effective scissors")
+    metrics["rhi_mean_ms"] = mean(float(row["rhi_ms"]) for row in rows)
+    return metrics
+
+
 def summarize(rows, mode, start=180):
     if mode == "rows":
         if start != 180:
@@ -81,11 +109,15 @@ def summarize(rows, mode, start=180):
         groups[(row["kind"], *key)].append(row)
     kinds = {key[0] for key in groups}
     expected = {"direct": {"frame"}, "hud": {"frame", "overlay"},
+                "idle-mona": {"frame", "native"}, "idle-imgui": {"frame", "immediate"},
                 "editor": {"frame", "immediate"}, "details": {"frame", "immediate", "native"}}
     if kinds != expected[mode]:
         raise ValueError(f"unexpected surface types {sorted(kinds)}")
     if mode == "hud" and len(groups) != 2:
         raise ValueError("expected one overlay")
+    idle = mode.startswith("idle-")
+    if idle and len(groups) != 2:
+        raise ValueError("idle comparison requires one stable scene and one surface")
     result = {}
     for key, group in groups.items():
         kind = key[0]
@@ -106,13 +138,24 @@ def summarize(rows, mode, start=180):
         if kind == "overlay":
             metrics["scene_excluding_prepare"] = distribution(
                 float(selected[r["frame"]]["scene"]) - float(r["prepare"]) for r in group)
+        if idle and kind == "frame":
+            intervals = [float(r["raw_interval"]) for r in group]
+            if min(intervals) <= 0:
+                raise ValueError("missing interval")
+            metrics["raw_interval"] = (median(intervals), *metrics["raw_interval"][1:])
+            metrics["fps"] = 1000 / mean(intervals)
+        elif idle:
+            if kind == "native" and len({r["paint_items"] for r in group}) != 1:
+                raise ValueError("paint item count changed during idle capture")
+            if "rhi_ms" in group[0]:
+                metrics.update(pass_metrics(group, kind == "native"))
         result[key] = metrics
     return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("direct", "hud", "editor", "details", "rows"))
+    parser.add_argument("mode", choices=("direct", "hud", "editor", "details", "rows", "idle-mona", "idle-imgui"))
     parser.add_argument("files", nargs="+", type=Path)
     parser.add_argument("--start", type=int, default=180, help="first measured ready frame index (zero-based)")
     args = parser.parse_args()

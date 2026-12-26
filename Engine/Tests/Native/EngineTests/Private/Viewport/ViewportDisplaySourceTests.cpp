@@ -12,6 +12,7 @@
 #include "MonaSettings.h"
 #include "Rendering/MonaRHIRenderer.h"
 #include "Rendering/MonaSurface.h"
+#include "Rendering/MonaReview.h"
 #include "DynamicRHI.h"
 #include "Rendering/ViewportDisplaySource.h"
 #include "Widgets/MControls.h"
@@ -5509,6 +5510,34 @@ TEST(FMonaSurfaceTests, RoundedShapesRemainIndependentOfClipResizeAndRetirement)
 	Held.reset();
 	ASSERT_EQ(InFlight.Quads.size(), 1u);
 	EXPECT_EQ(InFlight.Quads.front().Shape.Radius, 8);
+}
+
+TEST(FMonaSurfaceTests, ReviewSeparatesClipAndTextureSplitsFromOverlappingReceiptChanges)
+{
+	using namespace Durin;
+	auto Source = std::make_shared<FTestDisplaySource>();
+	Source->Texture = new FTestTexture();
+	const FMonaRect Bounds{{0, 0}, {40, 20}};
+	FMonaBox Plain{Bounds, Bounds, 0xffffffff};
+	auto Inset = Plain;
+	Inset.Clip.Min.x = 1;
+	auto Image = Inset;
+	Image.Image = Source;
+	auto Packet = Mona::PrepareSurfacePacket({Plain, Inset, Image, Plain}, {40, 20}, {40, 20});
+	ASSERT_EQ(Packet.Batches.size(), 4u);
+	auto Receipt = std::make_shared<FViewportOutputReceipt>();
+	Packet.Batches[2].Receipt = Receipt;
+	auto Barrier = Packet.Batches[2];
+	Barrier.Receipt = std::make_shared<FViewportOutputReceipt>();
+	Packet.Batches.insert(Packet.Batches.begin() + 3, Barrier);
+	const auto Stats = Mona::Review::MeasureBatches(Packet);
+	EXPECT_EQ(Stats.ScissorRuns, 3u);
+	EXPECT_EQ(Stats.ClipOnly, 1u);
+	EXPECT_EQ(Stats.TextureOnly, 1u);
+	EXPECT_EQ(Stats.Both, 1u);
+	EXPECT_EQ(Stats.Neither, 1u);
+	EXPECT_EQ(Stats.ReceiptChanges, 3u);
+	EXPECT_EQ(Stats.ReceiptBatches, 2u);
 }
 
 TEST(FMonaSurfaceTests, BatchesAdjacentQuadsWithoutLosingClipOrStacking)

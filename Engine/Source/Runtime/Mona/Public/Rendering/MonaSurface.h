@@ -41,7 +41,7 @@ namespace Durin::Mona
 		uint64 SurfaceId = 0, Generation = 0;
 		double PrepareMilliseconds = 0;
 		bool Reused = false;
-		uint64 PaintItems = 0;
+		uint64 PaintItems = 0, ClipRuns = 0;
 	};
 
 	// One cache per surface. An older packet can resolve again after eviction.
