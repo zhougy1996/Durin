@@ -866,7 +866,7 @@ namespace Durin
 		GetPackageResourceManager().RetireAllPackages();
 		std::vector<DPackage*> Packages = GetResidentAssetPackages();
 		Loader.Reset();
-		CookedPackageIndex.store(nullptr);
+		CookedPackageIndex.Store(nullptr);
 		for (DPackage* Package : Packages)
 		{
 			MarkObjectHierarchyAsGarbage(Package);
@@ -877,7 +877,7 @@ namespace Durin
 
 	auto FAssetRuntimeState::FindCookedPackage(const FPackagePath& Path) const -> std::optional<AssetPrivate::FCookedPackageIdentity>
 	{
-		const auto Index = CookedPackageIndex.load();
+		const auto Index = CookedPackageIndex.Load();
 		if (!Index) return {};
 		const auto Found = Index->find(Path);
 		if (Found == Index->end()) return {};
@@ -912,7 +912,7 @@ namespace Durin
 		std::shared_ptr<const AssetPrivate::FCookedPackageIndex> PackageIndex;
 		if (Configuration.IsCooked())
 			if (auto Result = AssetPrivate::InitializeCookedAssetRegistry(Configuration, PackageIndex); !Result) return Result;
-		CookedPackageIndex.store(std::move(PackageIndex));
+		CookedPackageIndex.Store(std::move(PackageIndex));
 		RuntimeConfiguration = std::move(Configuration);
 		PackageSavePrivate::SetAsyncSaveAdmission(true);
 		State = EState::Running;

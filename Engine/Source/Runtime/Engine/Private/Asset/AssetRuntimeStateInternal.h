@@ -9,6 +9,7 @@
 #include "CookedAssetRegistry.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Tasks/Task.h"
+#include "Templates/AtomicSharedPtr.h"
 
 namespace Durin
 {
@@ -54,7 +55,7 @@ namespace Durin
 		FAssetRuntimeConfiguration RuntimeConfiguration =
 			FAssetRuntimeConfiguration::Authored();
 		EState State = EState::Uninitialized;
-		std::atomic<std::shared_ptr<const AssetPrivate::FCookedPackageIndex>> CookedPackageIndex;
+		TAtomicSharedPtr<const AssetPrivate::FCookedPackageIndex> CookedPackageIndex;
 		FAssetLoadService Loader;
 		FAssetMutationCoordinator Mutations;
 		FObjectReferencePurgeRegistration PackageRetirement;

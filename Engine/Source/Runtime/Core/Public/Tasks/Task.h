@@ -147,7 +147,8 @@ namespace Durin::Tasks
 			}
 			auto GetResult() -> T& { return Result; }
 		protected:
-			using FTaskBase::FTaskBase;
+			TTaskWithResult(const char* Name, ETaskPriority Priority, EExtendedTaskPriority ExtendedPriority)
+				: FTaskBase(Name, Priority, ExtendedPriority) {}
 		private:
 			union { T Result; };
 			bool bConstructed = false;

@@ -558,17 +558,17 @@ namespace Durin
 		}; \
 	private: \
 		static constexpr int ShaderParameterCounterEnd = __COUNTER__; \
-		template<int... Indices> \
+		template<typename Parameters, int... Indices> \
 		static auto BuildShaderParameterMemberMetadata(std::integer_sequence<int, Indices...>) \
 			-> std::array<FShaderParameterMemberMetadata, sizeof...(Indices)> \
 		{ \
-			return {FParameters::GetShaderParameterMemberMetadata(TShaderParameterTag<ShaderParameterCounterBegin + 1 + Indices>{})...}; \
+			return {Parameters::GetShaderParameterMemberMetadata(TShaderParameterTag<ShaderParameterCounterBegin + 1 + Indices>{})...}; \
 		} \
 	public: \
 		static auto GetOwnParametersMetadata() -> const FShaderParametersMetadata* \
 		{ \
 			static_assert(std::is_standard_layout_v<FParameters>, "Shader parameter structs must use standard layout"); \
-			static const auto Members = BuildShaderParameterMemberMetadata(std::make_integer_sequence<int, ShaderParameterCounterEnd - ShaderParameterCounterBegin - 1>{}); \
+			static const auto Members = BuildShaderParameterMemberMetadata<FParameters>(std::make_integer_sequence<int, ShaderParameterCounterEnd - ShaderParameterCounterBegin - 1>{}); \
 			static const FShaderParametersMetadata ParametersMetadata = MakeInlineShaderParametersMetadata<FParameters>("FParameters", Members); \
 			return &ParametersMetadata; \
 		} \

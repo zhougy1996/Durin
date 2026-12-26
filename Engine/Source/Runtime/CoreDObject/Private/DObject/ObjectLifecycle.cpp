@@ -252,7 +252,7 @@ namespace Durin
 				if (Blocks.size() < NumBlocks) Blocks.resize(NumBlocks);
 
 				// Freeze the input until all tasks join. No worker-owned state survives a slice.
-				Tasks::ParallelFor("GC.Reachability", NumBlocks, [&](uint64 Index) {
+				Tasks::ParallelFor("GC.Reachability", NumBlocks, [&](size_t Index) {
 					auto& Block = Blocks[Index];
 					const size_t End = std::min(Count, (Index + 1) * BlockSize);
 					for (size_t I = Index * BlockSize; I < End; ++I)
