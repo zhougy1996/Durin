@@ -4,15 +4,50 @@ Summary: Add a native GameplayTags module with a validated tag dictionary, hiera
 
 Last reviewed: 2026-12-27
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-27
 
 ## Current Status
 
-Planning only. At `c799d192f` the Engine and Sandbox source and test trees
-have no GameplayTags module. `AActor::Tags` stores editable `FName` markers.
-Asset Registry tags carry catalog metadata. Both retain their existing types,
-meaning and serialized data. This plan adds an opt-in gameplay vocabulary.
+All five stages passed. The [native gameplay tags contract](../Runtime/Gameplay/GameplayTags.md)
+covers declaration, membership, query compilation and persistence.
+Actor markers, Asset Registry metadata and existing gameplay roles are unchanged.
+
+Verification uses macOS arm64, MacOS-arm64-Debug-DurinEditor and
+`./DevTool test GameplayTagsTests`. Reports are in `Build/Tags<N>.xml`.
+The Editor root enables the module for native development. Game projects
+select it through module dependencies. The standalone tests follow target
+availability. Name matching ignores ASCII case. Numeric suffixes follow
+FName identity, so Fire_0 and Fire_01 remain distinct. Unknown or invalid
+tags do not match even themselves. The tables below define the remaining
+oracles independently of the implementation.
+
+Stage 0 (5349cc8c9 plus this change): Both grammar tests passed. Names allow 255 bytes and 32 segments.
+Native batches and dictionaries allow 4096 distinct declarations. Queries
+allow 32 levels and 4096 total nodes plus operands. Collection limits are
+tested as each corresponding API becomes available.
+
+Stage 1 (5cea1df39 plus this change): All six cases passed, including 4096 declarations, rollback,
+owned source spelling, numeric suffix identity, concurrent readers and
+unknown-name pool stability. Immutable tags retain parent nodes directly.
+
+Stage 2 (27956b579 plus this change): Eight cases passed. All 64 explicit subsets of a six-name hierarchy
+were compared with a segment oracle before and after successive removals.
+Insertion order, copy, reset, exact match and leaf promotion passed.
+
+Stage 3 (0cb7716a7 plus this change): Twelve cases passed. A typed variant excludes mixed operands.
+The private instruction sequence matched a counting oracle across 144
+nested cases. Depth 32 and 4096 items passed, and one beyond each failed.
+Queries require the same finalized dictionary as the facts.
+
+Stage 4 (a8bebdcd7 plus this change): All 16 GameplayTagsTests cases passed, including
+archive rebinding, canonical bytes, truncation, invalid operators, depth,
+duplicates and failed-load preservation. This is the only direct consumer.
+Mach-O inspection showed only Core among Durin libraries linked by GameplayTags.
+The MacOS-arm64-Debug-DurinGame builds of DurinGame and SandboxGameReceipt
+passed with ./DevTool build --preset MacOS-arm64-Debug-DurinGame. The final
+receipt lists GameplayTags in build inputs only, absent from all 29 modules,
+24 products and two prerequisites. No package launch was required.
 
 ## Goal
 
@@ -76,16 +111,17 @@ Durin-specific choices for ownership, dependencies and storage.
 
 ### Stage 0: Freeze the vocabulary and module boundary
 
-- [ ] Recheck Engine and Sandbox in `Durin.dworkspace` for existing tag
+- [x] Recheck Engine and Sandbox in `Durin.dworkspace` for existing tag
   semantics and module consumers. Record exact module, native test registration
   and ownership changes. Add an ordinary `GameplayTagsTests` target with a
   minimal external consumer of the exported headers.
-- [ ] Specify the initial native grammar as nonempty dot-separated ASCII
+- [x] Specify the initial native grammar as nonempty dot-separated ASCII
   letters, digits or underscores. Reject empty segments, whitespace, embedded
   NUL, reserved `None` segments and over-limit names before interning. Pin
   practical limits for name bytes, depth, declarations and query size against
-  Core constraints. Test each boundary and one beyond it.
-- [ ] Record expected results for case variants, numeric suffixes, implicit
+  Core constraints. Test name limits here and collection/query limits with
+  their owning stages.
+- [x] Record expected results for case variants, numeric suffixes, implicit
   parents, invalid handles and empty rules. Keep this table independent of
   the production implementation.
 
@@ -96,15 +132,15 @@ and the accepted inputs and failure policy are executable tests.
 
 Depends on Stage 0.
 
-- [ ] Implement native batches with source names and actionable errors.
+- [x] Implement native batches with source names and actionable errors.
   Coalesce identical declarations. Reject conflicting case spellings of the
   same path or shared ancestor with both sources identified. A rejected batch
   must leave prior declarations unchanged.
-- [ ] Finalize the tree in deterministic lexical order. Resolve parents,
+- [x] Finalize the tree in deterministic lexical order. Resolve parents,
   optional lookup and required lookup with diagnostics. A default tag is
   invalid and never matches. Reject late mutation. Failed lookups cannot
   grow the dictionary or intern arbitrary input.
-- [ ] Test shuffled registration, common prefixes, multiple contributors,
+- [x] Test shuffled registration, common prefixes, multiple contributors,
   isolated dictionaries, caller storage release and concurrent read-only
   lookup. Verify exact equality and hashing agree across registration orders.
 
@@ -115,11 +151,11 @@ and independent dictionaries cannot accidentally alias by node number.
 
 Depends on Stage 1.
 
-- [ ] Implement `FGameplayTagContainer` with unique explicit entries.
+- [x] Implement `FGameplayTagContainer` with unique explicit entries.
   Provide ordinary and leaf add, remove, reset, enumeration, equality,
   HasTag/Any/All and exact variants. Keep derived parents out of explicit
   counts, equality, iteration and serialization.
-- [ ] Validate each mutation against a simple segment-based reference
+- [x] Validate each mutation against a simple segment-based reference
   matcher, including sibling removal, duplicate add, parent promotion,
   copying, invalid input and reset. Test order-independent equality and
   hashing. Start with straightforward parent rebuilding on mutation.
@@ -131,14 +167,14 @@ no name splitting or dictionary changes.
 
 Depends on Stage 2.
 
-- [ ] Build `FGameplayTagQuery` from typed tag leaves and expression groups.
+- [x] Build `FGameplayTagQuery` from typed tag leaves and expression groups.
   Reject mixed operands, unresolved tags, excessive depth and oversized
   expressions before publishing a query. Keep the compiled form private.
-- [ ] Evaluate without allocating per match or changing input. Compare
+- [x] Evaluate without allocating per match or changing input. Compare
   nested and short-circuited results with a small reference evaluator.
   Include exact versus hierarchical exclusions, empty roots and groups,
   repeated operands and invalid branches hidden behind a true alternative.
-- [ ] Run the key-and-disabled example against changing containers. Show
+- [x] Run the key-and-disabled example against changing containers. Show
   that a second consumer can reuse the same query with independent facts.
 
 Exit when all truth-table and nested-expression tests pass, including
@@ -148,19 +184,19 @@ equivalence between optimized and reference evaluation.
 
 Depends on Stage 3.
 
-- [ ] Follow [persistent value serialization](../Runtime/ObjectSystem/Serialization.md#persistent-value-serialization).
+- [x] Follow [persistent value serialization](../Runtime/ObjectSystem/Serialization.md#persistent-value-serialization).
   Use a bounded, versioned bidirectional `FArchive` contract with an explicit
   dictionary context. Store canonical tag names, sorted explicit container
   entries and logical query expressions in authored operand order. Omit
   cached parents, process IDs, hash values and compiled query instructions.
-- [ ] Resolve into temporary values and publish only on success. Test
+- [x] Resolve into temporary values and publish only on success. Test
   round trips across independent registration orders, identical bytes across
   insertion orders, truncation, duplicates, unknown tags, invalid operators,
   unsupported versions and excessive counts. Never weaken a rule by dropping
   an unknown tag. Distinguish an empty query from an empty expression.
-- [ ] Run the full standalone suite and affected consumer targets on the
+- [x] Run the full standalone suite and affected consumer targets on the
   final revision. Check the module graph and packaged runtime dependencies
   for unintended additions. Record revision, preset, commands and outcomes.
   Keep raw reports under ignored `Build/`.
-- [ ] Document the implemented contract in Runtime/Gameplay, validate the
+- [x] Document the implemented contract in Runtime/Gameplay, validate the
   plan and close it only after the standalone example and archive checks pass.
