@@ -47,11 +47,12 @@ namespace Durin
 		}
 		auto IsCanceled() const -> bool { return bCanceled.load(); }
 	protected:
-		friend class IAsyncAssetImportResult;
 		std::atomic<bool> bCanceled = false;
 		FAssetImportProgress Progress;
 		FAssetImportReport Result;
 	};
+
+	struct FAssetImportTaskAccess;
 
 	// One accepted adapter run. The report remains readable after the driver retires.
 	class FImportResult final : public FAssetImportStatus, public std::enable_shared_from_this<FImportResult>
@@ -65,7 +66,8 @@ namespace Durin
 	private:
 		friend struct FAssetImportTaskAccess;
 		auto Finish() -> void;
-		std::function<void(const FImportResult&)> WaitForCompletion;
+		FAssetImportTaskAccess* Driver = nullptr;
+		uint64 Submission = 0;
 		std::vector<TStrongObjectPtr<DObject>> ImportedObjects;
 		mutable std::vector<DObject*> ObjectView;
 		std::function<void(const FImportResult&)> DoneCallback;

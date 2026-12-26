@@ -180,7 +180,8 @@ require an explicit factory. Synchronous factory completion describes
 authored object publication. Initial DDC compilation may still be pending.
 Registered scene adapters may defer capture, build, publication and optional
 saving. `IsAsyncImportComplete` only reads completion; it neither waits
-nor advances work. Editor ticks advance accepted tasks. A pending `GetObjects` delegates to the import manager, which advances that submission alone on the owner thread until its outputs are ready.
+nor advances work. Editor ticks advance accepted tasks. A pending `GetObjects` calls
+`FImportResult::WaitUntilDone` to advance only that submission on the owner thread.
 Reading results from the same task's execution callback is a reentrant wait error.
 A completed task retains successful live objects and their exact object paths,
 including outputs surviving partial save failure. `bSave` selects ordinary saving
@@ -199,20 +200,30 @@ whenever an existing asset is present, including when settings are replaced.
 Occupied destinations
 require `bReplaceExisting`; headless execution never prompts. Package graph
 replacement preserves siblings and revalidates the destination after callbacks.
-AssetTools owns adapter registration, owner-thread ticks and active task retention.
-Each accepted adapter submission has its own entry. Completion removes that entry
-before notifying observers. A tick or cancellation pass visits only submissions
-still active from the start of the pass, even if callbacks reuse a task.
+AssetTools owns adapter registration and supplies editor ticks. Its private
+`FAssetImportTaskAccess` instance in DurinEd retains active tasks and drives
+both frame updates and blocking waits. A tick or cancellation pass visits only
+submissions still active from the start of the pass, even if callbacks reuse a task.
 Provider retirement stops admission and drains its tasks. Module shutdown waits
-for follow-up work accepted during cancellation. The execution bridge `FAssetImportTaskAccess` is private to
-DurinEd and AssetTools. DurinEd alone clears per-run results and publishes both
-synchronous factory outputs and deferred adapter outputs; AssetTools does not
-write task result or completion fields directly. An async provider returns an `IAsyncAssetImportResult`. The task driver calls `Advance()` on the game thread. On its final step the adapter calls the supplied completion callback once with the report and strong references to its published objects. DurinEd notifies observers after the adapter returns, when both values are available on the per-run handle. Scene callers use `GetImportResult()` for progress, cancellation, objects and the final report.
+for follow-up work accepted during cancellation.
+
+DurinEd publishes synchronous factory outputs and deferred adapter outputs.
+An adapter transfers an `IAssetImportOperation` to the driver. The driver creates
+a fresh `FImportResult` per accepted submission and owns the operation until
+completion. Each game-thread `Advance` receives writable progress, a read-only
+cancellation flag and the current wait mode. Workers can read the flag between
+steps and must finish before the operation ends.
+
+`Advance` returns `std::nullopt` while work remains. Success, failure and
+cancellation all return an `FCompletion` with the report and strong references
+to any published objects. DurinEd stores both on the run, releases the operation
+and detaches the driver before notifying observers. Scene callers use
+`GetImportResult()` for progress, cancellation, objects and the final report.
 
 Internal file-list and UI owners retire their completed temporary task objects
 through the ordinary object lifecycle after handing outputs to their next owner.
 Those tasks no longer act as live referencers while awaiting GC, so they do not
-block later unload or deletion. A user-held task retains its results until reuse or retirement. An external run handle independently retains its imported objects until released. A departing scene host releases its observation. AssetTools retains a running task through completion. There is no public
+block later unload or deletion. A user-held task retains its results until reuse or retirement. An external run handle independently retains its imported objects until released. A departing scene host releases its observation. There is no public
 result-release method or separate scoped task type.
 Task completion storage and managed references belong to
 DurinEd, which has no dependency on AssetTools or AssetForgeBuiltins.

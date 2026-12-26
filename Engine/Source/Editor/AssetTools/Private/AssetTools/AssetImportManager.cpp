@@ -11,7 +11,6 @@
 #include "Factories/Factory.h"
 #include "FileHelpers.h"
 #include "Import/AssetDestinationValidation.h"
-#include "Import/AssetImportTaskAccess.h"
 #include "Misc/FeedbackContext.h"
 #include "Misc/StringConvert.h"
 #include "Templates/GuardValue.h"
@@ -27,20 +26,6 @@ namespace Durin::AssetToolsPrivate
 		return Id;
 	}
 
-	auto FAssetImportManager::ForEachActiveImport(auto Visit) -> void
-	{
-		// Completion can erase this entry and peers, then resubmit the same tasks.
-		const auto Last = NextSubmission;
-		auto It = ActiveImports.begin();
-		while (It != ActiveImports.end() && It->first <= Last)
-		{
-			const auto Id = It->first;
-			const auto Active = It->second;
-			Visit(Active);
-			It = ActiveImports.upper_bound(Id);
-		}
-	}
-
 	auto FAssetImportManager::Unregister(uint64 Id) -> void
 	{
 		check(IsInGameThread());
@@ -48,9 +33,7 @@ namespace Durin::AssetToolsPrivate
 		if (Adapter == Adapters.end()) return;
 		requiref(!Adapter->second.bDispatching, "Cannot retire an import adapter from its dispatch callback.");
 		Adapters.erase(Adapter);
-		ForEachActiveImport([Id](const FActiveImport& Active) {
-			if (Active.Adapter == Id) FAssetImportTaskAccess::CancelAndDrain(*Active.Task);
-		});
+		TaskDriver.CancelAndDrain(Id);
 	}
 
 	auto FAssetImportManager::SetBrowserSync(std::function<void(std::span<DObject* const>)> Callback) -> void
@@ -61,27 +44,8 @@ namespace Durin::AssetToolsPrivate
 
 	auto FAssetImportManager::Shutdown() -> void
 	{
-		ForEachActiveImport([](const FActiveImport& Active) { FAssetImportTaskAccess::CancelAndDrain(*Active.Task); });
-
-		// Standalone module shutdown can still accept follow-up work from a completion callback.
-		while (!ActiveImports.empty()) ActiveImports.rbegin()->second.Task->GetImportResult()->WaitUntilDone();
+		TaskDriver.CancelAndDrain();
 		BrowserSync = {};
-	}
-
-	auto FAssetImportManager::WaitForCompletion(uint64 Submission, const FImportResult& Run) -> void
-	{
-		check(IsInGameThread());
-		const auto Task = ActiveImports.at(Submission).Task;
-		while (!Run.IsDone())
-		{
-			FAssetImportTaskAccess::Tick(*Task, true);
-			if (!Run.IsDone()) std::this_thread::yield();
-		}
-	}
-
-	auto FAssetImportManager::Tick() -> void
-	{
-		ForEachActiveImport([](const FActiveImport& Active) { FAssetImportTaskAccess::Tick(*Active.Task); });
 	}
 
 	auto FAssetImportManager::ImportAssets(std::span<const std::string> Files, std::string_view Destination, DFactory* Factory,
@@ -163,19 +127,10 @@ namespace Durin::AssetToolsPrivate
 		if (const auto Selected = Adapters.find(Match); Selected != Adapters.end())
 		{
 			const TGuardValue Guard(Selected->second.bDispatching, true);
-			auto AsyncResult = Selected->second.Create(*Inputs);
-			if (!AsyncResult) return std::unexpected(std::move(AsyncResult.error()));
-			if (!*AsyncResult) return std::unexpected("The import adapter returned no operation.");
-			const auto Submission = ++NextSubmission;
-			ActiveImports.emplace(Submission, FActiveImport{Match, Owner});
-			FAssetImportTaskAccess::Attach(*Task, std::move(*AsyncResult),
-				[this, Submission](const FImportResult& Run) { WaitForCompletion(Submission, Run); },
-				[this, Submission] { ActiveImports.erase(Submission); });
-			const auto Run = Task->GetImportResult();
-			const bool Wait = !Inputs->bAsync;
-			FAssetImportTaskAccess::Tick(*Task);
-			if (Wait) (void)Task->GetObjects();
-			return Run;
+			auto Operation = Selected->second.Create(*Inputs);
+			if (!Operation) return std::unexpected(std::move(Operation.error()));
+			if (!*Operation) return std::unexpected("The import adapter returned no operation.");
+			return TaskDriver.Attach(Owner, std::move(*Operation), Match);
 		}
 		if (RequireAsyncAdapter) return std::unexpected("No asynchronous import adapter supports this source and factory.");
 		const DFactory* Factory = Inputs->Factory.Get();

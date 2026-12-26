@@ -65,7 +65,7 @@ namespace Durin
 
 	FAssetImportAdapterRegistration::FAssetImportAdapterRegistration(
 		std::function<bool(const FAssetImportInputs&, bool)> Accepts,
-		std::function<std::expected<std::shared_ptr<IAsyncAssetImportResult>, std::string>(const FAssetImportInputs&)> Create)
+		std::function<std::expected<std::unique_ptr<IAssetImportOperation>, std::string>(const FAssetImportInputs&)> Create)
 	{
 		Id = FAssetTools::GetImportManager().Register(std::move(Accepts), std::move(Create));
 	}

@@ -9,7 +9,6 @@
 namespace Durin
 {
 	class DFactory;
-	class IAsyncAssetImportResult;
 	class FImportResult;
 	class FObjectReferencePurgeRegistration;
 	struct FAssetImportTaskAccess;
@@ -65,8 +64,6 @@ namespace Durin
 		FAssetImportInputs ActiveInputs;
 		bool bRunning = false;
 		bool bAdvancing = false;
-		std::function<void()> RetireSubmission;
-		std::shared_ptr<IAsyncAssetImportResult> AsyncResult;
 		std::shared_ptr<FImportResult> ImportResult;
 		std::shared_ptr<FObjectReferencePurgeRegistration> TaskRetirement;
 		DPROPERTY(Transient)

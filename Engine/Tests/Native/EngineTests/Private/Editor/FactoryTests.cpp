@@ -5,7 +5,7 @@
 #include "Misc/CoreDelegates.h"
 #include "FactoryImportTestSupport.h"
 #include "AssetImportTask.h"
-#include "Import/AsyncAssetImportResult.h"
+#include "Import/AssetImportOperation.h"
 #include "Editor/EditorEngine.h"
 #include "TickableEditorObject.h"
 #include "AssetRegistry/Catalog.h"
@@ -2412,17 +2412,19 @@ TEST(DAssetImportTaskTests, EditorTickSkipsAPeerTaskRetiredByAnImportCallback)
 {
 	using namespace Durin;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
-	class FOperation final : public IAsyncAssetImportResult
+	class FOperation final : public IAssetImportOperation
 	{
 	public:
-		int Ticks = 0;
+		explicit FOperation(int& Count) : Live(Count) { ++Live; }
+		~FOperation() override { --Live; }
+		int& Live;
 		std::function<void()> Callback;
-		auto Advance(const FOnComplete& OnComplete) -> void override
+		auto Advance(FAssetImportProgress& Progress, const std::atomic<bool>& bCanceled, bool) -> std::optional<FCompletion> override
 		{
-			++Ticks;
-			if (auto Call = std::exchange(Callback, {})) Call();
-			if (Status->IsCanceled() || Ticks >= 3)
-				OnComplete(FAssetImportReport{.bSucceeded = !Status->IsCanceled(), .Message = "Test adapter finished"}, {});
+			++Progress.Completed;
+			if (Progress.Completed == 2 && Callback) Callback();
+			if (!bCanceled && Progress.Completed < 3) return std::nullopt;
+			return FCompletion{{.bSucceeded = !bCanceled, .Message = "Test adapter finished"}, {}};
 		}
 	};
 	TStrongObjectPtr<DEditorEngine> Host;
@@ -2432,10 +2434,6 @@ TEST(DAssetImportTaskTests, EditorTickSkipsAPeerTaskRetiredByAnImportCallback)
 		ASSERT_TRUE(Host->ActivateEditor());
 	}
 	struct FRelease { TStrongObjectPtr<DEditorEngine>& Host; ~FRelease() { if (Host) Host->PreExit(); } } Release{Host};
-	std::vector<std::shared_ptr<FOperation>> Operations;
-	FAssetImportAdapterRegistration Adapter(
-		[](const FAssetImportInputs& Inputs, bool) { return Inputs.Filename.ends_with(".tasklanetest"); },
-		[&](const FAssetImportInputs&) { auto Operation = std::make_shared<FOperation>(); Operations.push_back(Operation); return Operation; });
 	TStrongObjectPtr<DAssetImportTask> First(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 	TStrongObjectPtr<DAssetImportTask> Peer(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 	ASSERT_NE(First.Get(), Peer.Get());
@@ -2444,50 +2442,63 @@ TEST(DAssetImportTaskTests, EditorTickSkipsAPeerTaskRetiredByAnImportCallback)
 	TStrongObjectPtr<DAssetImportTask> Unrelated(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 	Unrelated->Inputs.Filename = "unrelated.tasklanetest";
 	First->Inputs.bAsync = Peer->Inputs.bAsync = Unrelated->Inputs.bAsync = true;
-	IAssetTools::Get().ImportAssetTasks(std::array{First.Get(), Peer.Get(), Unrelated.Get()});
-	ASSERT_EQ(Operations.size(), 3u);
 	int UnrelatedNotifications = 0;
+	int LiveOperations = 0;
+	FAssetImportAdapterRegistration Adapter(
+		[](const FAssetImportInputs& Inputs, bool) { return Inputs.Filename.ends_with(".tasklanetest"); },
+		[&](const FAssetImportInputs& Inputs) {
+			auto Operation = std::make_unique<FOperation>(LiveOperations);
+			if (Inputs.Filename == First->Inputs.Filename)
+				Operation->Callback = [&] {
+					(void)Peer->GetObjects();
+					EXPECT_TRUE(Peer->IsAsyncImportComplete());
+					EXPECT_EQ(Unrelated->GetImportResult()->GetProgress().Completed, 1);
+					EXPECT_EQ(UnrelatedNotifications, 0);
+					MarkAsGarbage(Peer.Get()); Peer.Reset();
+				};
+			return Operation;
+		});
+	IAssetTools::Get().ImportAssetTasks(std::array{First.Get(), Peer.Get(), Unrelated.Get()});
+	ASSERT_EQ(LiveOperations, 3);
+	const auto PeerRun = Peer->GetImportResult();
+	ASSERT_TRUE(PeerRun);
 	const auto UnrelatedRun = Unrelated->GetImportResult();
 	ASSERT_TRUE(UnrelatedRun);
 	UnrelatedRun->OnDone([](const FImportResult&) { ADD_FAILURE() << "Replaced observer ran"; });
 	UnrelatedRun->OnDone([&](const FImportResult& Run) {
+		EXPECT_EQ(LiveOperations, 0);
 		EXPECT_TRUE(Run.IsDone());
 		EXPECT_TRUE(Run.GetReport());
 		EXPECT_EQ(Run.GetReport().Message, "Test adapter finished");
 		EXPECT_TRUE(Run.GetImportedObjects().empty());
 		++UnrelatedNotifications;
 	});
-	Operations.front()->Callback = [&] {
-		(void)Peer->GetObjects();
-		EXPECT_TRUE(Peer->IsAsyncImportComplete());
-		EXPECT_EQ(Operations[2]->Ticks, 1);
-		EXPECT_EQ(UnrelatedNotifications, 0);
-		MarkAsGarbage(Peer.Get()); Peer.Reset();
-	};
 	FTickableEditorObject::TickObjects(*GEditor, 0.f);
 	EXPECT_FALSE(Peer);
-	EXPECT_EQ(Operations.front()->Ticks, 2);
-	EXPECT_EQ(Operations[1]->Ticks, 3);
+	EXPECT_EQ(First->GetImportResult()->GetProgress().Completed, 2);
+	EXPECT_EQ(PeerRun->GetProgress().Completed, 3);
 	EXPECT_TRUE(First->GetObjects().empty());
 	EXPECT_TRUE(First->IsAsyncImportComplete());
-	EXPECT_EQ(Operations[2]->Ticks, 2);
+	EXPECT_EQ(UnrelatedRun->GetProgress().Completed, 2);
 	EXPECT_FALSE(Unrelated->IsAsyncImportComplete());
+	EXPECT_TRUE(UnrelatedRun->GetReport().Message.empty());
 	EXPECT_EQ(UnrelatedNotifications, 0);
 	(void)Unrelated->GetObjects();
+	UnrelatedRun->WaitUntilDone();
+	EXPECT_EQ(UnrelatedRun->GetProgress().Completed, 3);
 	EXPECT_EQ(UnrelatedNotifications, 1);
 }
 
 namespace
 {
 	using namespace Durin;
-	class FTwoTickImportOperation final : public IAsyncAssetImportResult
+	class FTwoTickImportOperation final : public IAssetImportOperation
 	{
 	public:
-		int Ticks = 0;
-		auto Advance(const FOnComplete& OnComplete) -> void override
+		auto Advance(FAssetImportProgress& Progress, const std::atomic<bool>& bCanceled, bool) -> std::optional<FCompletion> override
 		{
-			if (++Ticks == 2 || Status->IsCanceled())
-				OnComplete(FAssetImportReport{.bSucceeded = !Status->IsCanceled()}, {});
+			if (++Progress.Completed < 2 && !bCanceled) return std::nullopt;
+			return FCompletion{{.bSucceeded = !bCanceled}, {}};
 		}
 	};
 	TEST(DAssetImportTaskTests, AsyncSubmissionKeepsOnlyItsOwnInputsUntilCompletion)
@@ -2505,7 +2516,7 @@ namespace
 			[&](const FAssetImportInputs& Inputs) {
 				EXPECT_TRUE(Inputs.bAsync);
 				EXPECT_EQ(Inputs.Options.Get(), Options.ResolveObjectPtr());
-				return std::make_shared<FTwoTickImportOperation>();
+				return std::make_unique<FTwoTickImportOperation>();
 			});
 		const auto Run = IAssetTools::Get().ImportAssetAsync(*Task);
 		ASSERT_TRUE(Run);
@@ -2523,7 +2534,7 @@ namespace
 		InitializeFactoryTestGameThread();
 		FAssetImportAdapterRegistration Adapter(
 			[](const FAssetImportInputs& Inputs, bool) { return Inputs.Filename.ends_with(".retiredimport"); },
-			[](const FAssetImportInputs&) { return std::make_shared<FTwoTickImportOperation>(); });
+			[](const FAssetImportInputs&) { return std::make_unique<FTwoTickImportOperation>(); });
 		auto* Task = NewObject<DAssetImportTask>();
 		Task->Inputs.Filename = "task.retiredimport";
 		const FObjectKey Key(Task);
@@ -2546,7 +2557,7 @@ namespace
 		int Created = 0;
 		FAssetImportAdapterRegistration Adapter(
 			[](const FAssetImportInputs& Inputs, bool) { return Inputs.Filename.ends_with(".shutdownimport"); },
-			[&](const FAssetImportInputs&) { ++Created; return std::make_shared<FTwoTickImportOperation>(); });
+			[&](const FAssetImportInputs&) { ++Created; return std::make_unique<FTwoTickImportOperation>(); });
 		TStrongObjectPtr<DAssetImportTask> First(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 		TStrongObjectPtr<DAssetImportTask> Next(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 		First->Inputs.Filename = "first.shutdownimport";
@@ -2583,6 +2594,7 @@ namespace
 			ASSERT_TRUE(FModuleManager::Get().UnloadModule("AssetTools", true));
 		}
 		EXPECT_TRUE((*FirstRun)->IsDone());
+		(*FirstRun)->WaitUntilDone();
 		EXPECT_TRUE(bFollowUpAttempted);
 		if (bProcessExit)
 		{
@@ -2622,7 +2634,7 @@ TEST(DAssetImportTaskTests, AdapterSelectionRejectsAmbiguityAndSkipsRetiredMatch
 	const auto Accepts = [](const FAssetImportInputs& Inputs, bool) { return Inputs.Filename == "test.selection"; };
 	FAssetImportAdapterRegistration First(Accepts, [](const FAssetImportInputs&) {
 		ADD_FAILURE() << "Ambiguous or retired adapter was invoked";
-		return std::make_shared<FTwoTickImportOperation>();
+		return std::make_unique<FTwoTickImportOperation>();
 	});
 	std::optional<FAssetImportAdapterRegistration> Late;
 	bool bRetireFirst = false;
@@ -2631,10 +2643,10 @@ TEST(DAssetImportTaskTests, AdapterSelectionRejectsAmbiguityAndSkipsRetiredMatch
 		if (bRetireFirst && !Late)
 		{
 			First.Reset();
-			Late.emplace(Accepts, [](const FAssetImportInputs&) { return std::make_shared<FTwoTickImportOperation>(); });
+			Late.emplace(Accepts, [](const FAssetImportInputs&) { return std::make_unique<FTwoTickImportOperation>(); });
 		}
 		return Accepts(Inputs, Scene);
-	}, [&](const FAssetImportInputs&) { ++Created; return std::make_shared<FTwoTickImportOperation>(); });
+	}, [&](const FAssetImportInputs&) { ++Created; return std::make_unique<FTwoTickImportOperation>(); });
 
 	const auto Ambiguous = IAssetTools::Get().ImportAssetAsync(*Task);
 	ASSERT_FALSE(Ambiguous);
@@ -2664,11 +2676,10 @@ TEST(DAssetImportTaskTests, EditorTickSkipsPeerResubmittedToAnotherAdapter)
 	struct FRelease { TStrongObjectPtr<DEditorEngine>& Host; ~FRelease() { if (Host) Host->PreExit(); } } Release{Host};
 	FAssetImportAdapterRegistration AdapterA(
 		[](const FAssetImportInputs& Inputs, bool) { return Inputs.Filename.ends_with(".ticka"); },
-		[](const FAssetImportInputs&) { return std::make_shared<FTwoTickImportOperation>(); });
-	const auto OperationB = std::make_shared<FTwoTickImportOperation>();
+		[](const FAssetImportInputs&) { return std::make_unique<FTwoTickImportOperation>(); });
 	FAssetImportAdapterRegistration AdapterB(
 		[](const FAssetImportInputs& Inputs, bool) { return Inputs.Filename.ends_with(".tickb"); },
-		[&](const FAssetImportInputs&) { return OperationB; });
+		[](const FAssetImportInputs&) { return std::make_unique<FTwoTickImportOperation>(); });
 	TStrongObjectPtr<DAssetImportTask> First(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 	TStrongObjectPtr<DAssetImportTask> Peer(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 	First->Inputs.Filename = "first.ticka";
@@ -2686,15 +2697,16 @@ TEST(DAssetImportTaskTests, EditorTickSkipsPeerResubmittedToAnotherAdapter)
 		const auto Submitted = IAssetTools::Get().ImportAssetAsync(*Peer);
 		ASSERT_TRUE(Submitted);
 		PeerB = *Submitted;
-		EXPECT_EQ(OperationB->Ticks, 1);
+		EXPECT_EQ(PeerB->GetProgress().Completed, 1);
 	});
 
 	FTickableEditorObject::TickObjects(*GEditor, 0.f);
 	ASSERT_TRUE(PeerB);
-	EXPECT_EQ(OperationB->Ticks, 1);
+	(*PeerA)->WaitUntilDone();
+	EXPECT_EQ(PeerB->GetProgress().Completed, 1);
 	EXPECT_FALSE(PeerB->IsDone());
 	FTickableEditorObject::TickObjects(*GEditor, 0.f);
-	EXPECT_EQ(OperationB->Ticks, 2);
+	EXPECT_EQ(PeerB->GetProgress().Completed, 2);
 	EXPECT_TRUE(PeerB->IsDone());
 	EXPECT_TRUE(PeerB->GetReport());
 }
@@ -2703,7 +2715,7 @@ TEST(DAssetImportTaskTests, UnregisterSkipsPeerResubmittedToAnotherAdapter)
 {
 	using namespace Durin;
 	InitializeFactoryTestGameThread();
-	const auto Create = [](const FAssetImportInputs&) { return std::make_shared<FTwoTickImportOperation>(); };
+	const auto Create = [](const FAssetImportInputs&) { return std::make_unique<FTwoTickImportOperation>(); };
 	FAssetImportAdapterRegistration AdapterA(
 		[](const FAssetImportInputs& Inputs, bool) { return Inputs.Filename.ends_with(".unregistera"); }, Create);
 	FAssetImportAdapterRegistration AdapterB(

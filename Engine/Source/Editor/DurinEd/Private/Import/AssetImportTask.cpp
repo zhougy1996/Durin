@@ -8,22 +8,19 @@
 
 namespace Durin
 {
-	namespace
-	{
-		thread_local bool GBlockingImportWait = false;
-	}
-
-	IAsyncAssetImportResult::IAsyncAssetImportResult() : Status(std::make_shared<FImportResult>()) {}
-
 	auto FImportResult::WaitUntilDone() const -> void
 	{
 		check(IsInGameThread());
 		if (IsDone()) return;
-		check(WaitForCompletion);
-		// Completing the run releases the binding and may release the caller's handle.
-		const auto Owner = shared_from_this();
-		const auto Wait = WaitForCompletion;
-		Wait(*Owner);
+		check(Driver);
+		// Completion removes the active entry and observers can release the caller's handle.
+		const auto Run = shared_from_this();
+		const auto& Active = Driver->ActiveImports.at(Submission);
+		while (!Run->IsDone())
+		{
+			FAssetImportTaskAccess::Advance(Active, true);
+			if (!Run->IsDone()) std::this_thread::yield();
+		}
 	}
 
 	auto FImportResult::OnDone(std::function<void(const FImportResult&)> Callback) -> void
@@ -45,7 +42,8 @@ namespace Durin
 	auto FImportResult::Finish() -> void
 	{
 		check(!IsDone());
-		WaitForCompletion = {};
+		Driver->ActiveImports.erase(Submission);
+		Driver = nullptr;
 		Progress.Phase = EAssetImportPhase::Completed;
 		Progress.Activity = Result.Message.empty() ? "Import complete" : Result.Message;
 		OnDone(std::exchange(DoneCallback, {}));
@@ -60,8 +58,6 @@ namespace Durin
 			if (auto* Object = Owner.Get(); IsValid(Object)) ObjectView.push_back(Object);
 		return ObjectView;
 	}
-
-	auto IAsyncAssetImportResult::IsInBlockingWait() -> bool { return GBlockingImportWait; }
 
 	DAssetImportTask::DAssetImportTask(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
@@ -96,19 +92,25 @@ namespace Durin
 		Task.bRunning = true;
 		return &Task.ActiveInputs;
 	}
-	auto FAssetImportTaskAccess::Attach(DAssetImportTask& Task, std::shared_ptr<IAsyncAssetImportResult> AsyncResult,
-		std::function<void(const FImportResult&)> WaitForCompletion, std::function<void()> RetireSubmission) -> void
+	auto FAssetImportTaskAccess::Attach(const TStrongObjectPtr<DAssetImportTask>& Owner,
+		std::unique_ptr<IAssetImportOperation> Operation, uint64 Adapter) -> std::shared_ptr<FImportResult>
 	{
-		check(Task.bRunning && !Task.AsyncResult);
-		Task.ImportResult = AsyncResult->GetImportResult();
-		Task.AsyncResult = std::move(AsyncResult);
-		Task.ImportResult->WaitForCompletion = std::move(WaitForCompletion);
-		Task.RetireSubmission = std::move(RetireSubmission);
+		auto& Task = *Owner;
+		check(Task.bRunning && !Task.ImportResult);
+		const auto Run = std::make_shared<FImportResult>();
+		Task.ImportResult = Run;
+		Run->Driver = this;
+		Run->Submission = ++NextSubmission;
+		const auto Active = ActiveImports.emplace(Run->Submission, FActiveImport{Adapter, Owner, std::move(Operation)}).first;
+		const bool Wait = !Task.ActiveInputs.bAsync;
+		Advance(Active->second, false);
+		if (Wait) Run->WaitUntilDone();
+		return Run;
 	}
 	auto FAssetImportTaskAccess::CompleteSynchronous(DAssetImportTask& Task, const TStrongObjectPtr<DObject>& Object) -> void
 	{
 		check(IsInGameThread());
-		if (Task.bRunning && !Task.AsyncResult) Complete(Task, std::span{&Object, 1});
+		if (Task.bRunning && !Task.ImportResult) Complete(Task, std::span{&Object, 1});
 	}
 	auto FAssetImportTaskAccess::Complete(DAssetImportTask& Task, std::span<const TStrongObjectPtr<DObject>> Objects) -> void
 	{
@@ -119,10 +121,7 @@ namespace Durin
 			Task.ImportedObjectPaths.push_back(Object->GetObjectPath());
 		}
 		Task.bRunning = false;
-		Task.AsyncResult.reset();
 		Task.ActiveInputs = {};
-		const auto RetireSubmission = std::exchange(Task.RetireSubmission, {});
-		if (RetireSubmission) RetireSubmission();
 		TGuardValue Notifying(Task.bAdvancing, true);
 		if (const auto Results = Task.ImportResult)
 		{
@@ -131,33 +130,55 @@ namespace Durin
 			Results->Finish();
 		}
 	}
-	auto FAssetImportTaskAccess::Tick(DAssetImportTask& Task, bool bBlockingWait) -> void
+	auto FAssetImportTaskAccess::Advance(const FActiveImport& Active, bool bBlockingWait) -> void
 	{
 		check(IsInGameThread());
-		checkf(!bBlockingWait || !Task.bAdvancing, "Cannot wait for an import from its own execution callback.");
-		if (!Task.bRunning || !Task.AsyncResult || Task.bAdvancing) return;
-		TGuardValue Advancing(Task.bAdvancing, true);
-		TGuardValue BlockingWait(GBlockingImportWait, bBlockingWait);
-		const auto AsyncResult = Task.AsyncResult;
-		const auto Run = Task.ImportResult;
-		// The submission pins the task through completion, including cancellation after retirement.
-		if (!IsValid(&Task)) Run->Cancel();
-		bool bDelivered = false;
-		AsyncResult->Advance([&](FAssetImportReport Report, std::vector<TStrongObjectPtr<DObject>> Objects) {
-			checkf(!bDelivered, "An adapter can complete an import only once.");
-			Run->Result = std::move(Report);
-			Run->ImportedObjects = std::move(Objects);
-			bDelivered = true;
-		});
-		Run->Progress.bCancellationRequested = Run->IsCanceled();
-		if (bDelivered) Complete(Task, Run->ImportedObjects);
+		// Completion erases Active before notifying observers. Keep the task pinned through the guard.
+		const auto Task = Active.Task;
+		checkf(!bBlockingWait || !Task->bAdvancing, "Cannot wait for an import from its own execution callback.");
+		if (Task->bAdvancing) return;
+		TGuardValue Advancing(Task->bAdvancing, true);
+		auto& Run = *Task->ImportResult;
+		if (!IsValid(Task.Get())) Run.Cancel();
+		auto Completion = Active.Operation->Advance(Run.Progress, Run.bCanceled, bBlockingWait);
+		Run.Progress.bCancellationRequested = Run.IsCanceled();
+		if (!Completion) return;
+		Run.Result = std::move(Completion->Report);
+		Run.ImportedObjects = std::move(Completion->Objects);
+		Complete(*Task, Run.ImportedObjects);
 	}
-	auto FAssetImportTaskAccess::CancelAndDrain(DAssetImportTask& Task) -> void
+	auto FAssetImportTaskAccess::ForEachActiveImport(auto Visit) -> void
 	{
-		checkf(!Task.bAdvancing, "Cannot retire an import provider from its own execution callback.");
-		if (Task.AsyncResult) Task.AsyncResult->Cancel();
-		(void)Task.GetObjects();
+		// Completion can erase this entry and peers, then resubmit the same tasks.
+		const auto Last = NextSubmission;
+		auto It = ActiveImports.begin();
+		while (It != ActiveImports.end() && It->first <= Last)
+		{
+			const auto Id = It->first;
+			Visit(It->second);
+			It = ActiveImports.upper_bound(Id);
+		}
 	}
+
+	auto FAssetImportTaskAccess::Tick() -> void
+	{
+		ForEachActiveImport([](const FActiveImport& Active) { Advance(Active, false); });
+	}
+
+	auto FAssetImportTaskAccess::CancelAndDrain(uint64 Adapter) -> void
+	{
+		ForEachActiveImport([Adapter](const FActiveImport& Active) {
+			if (Adapter && Active.Adapter != Adapter) return;
+			checkf(!Active.Task->bAdvancing, "Cannot retire an import provider from its own execution callback.");
+			const auto Run = Active.Task->ImportResult;
+			Run->Cancel();
+			Run->WaitUntilDone();
+		});
+		// Module shutdown also waits for follow-up work accepted during cancellation.
+		if (!Adapter)
+			while (!ActiveImports.empty()) ActiveImports.rbegin()->second.Task->ImportResult->WaitUntilDone();
+	}
+
 	auto DAssetImportTask::GetObjects() const -> const std::vector<DObject*>&
 	{
 		check(IsInGameThread());
