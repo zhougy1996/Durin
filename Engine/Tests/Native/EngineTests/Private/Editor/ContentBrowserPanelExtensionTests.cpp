@@ -3,6 +3,7 @@
 #include "Widgets/MSplitter.h"
 #include "Editor/ContentBrowserQualification.h"
 #include "Panels/RetainedBrowserGrid.h"
+#include "EditorToolbar.h"
 #include "Assets/ContentBrowserThumbnailReferences.h"
 #include "Rendering/ViewportDisplaySource.h"
 #include "Widgets/MControls.h"
@@ -788,6 +789,9 @@ namespace Durin::ContentBrowser::Private
 			ADD_FAILURE() << Label;
 			return {};
 		};
+		const auto Imports = Panel.BuildMenu(nullptr, {}, EBrowserMenu::Import);
+		EXPECT_TRUE(std::ranges::any_of(Imports, [](const auto& Action) { return Action.Label == "Test Import" && Action.Enabled; }));
+		EXPECT_TRUE(std::ranges::none_of(Imports, [](const auto& Action) { return Action.Label == "New Folder"; }));
 		EXPECT_FALSE(Entry(Directory, "Delete").Enabled);
 		EXPECT_TRUE(Entry(Child, "Rename").Enabled);
 		EXPECT_FALSE(Entry(Locked, "New Folder").Enabled);
@@ -890,6 +894,22 @@ namespace Durin::ContentBrowser::Private
 		ASSERT_TRUE(Grid);
 		ASSERT_GE(Grid->GetColumns(), 3u);
 		ASSERT_TRUE(Panel.GetModel().GetItems()[0].IsFolder());
+		// The folder fills a tile at every zoom without magnifying toolbar artwork.
+		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
+		{
+			FMonaWidgetRoot Preview;
+			Preview.SetSurface({176, 198}, Scale);
+			auto Card = std::make_shared<MBrowserCard>(std::weak_ptr<MWidget>{}, FBrowserTileLayout::Fit(160, 198));
+			Card->Bind(&Panel.GetModel().GetItems()[0]);
+			ASSERT_TRUE(Preview.SetContent(Card));
+			auto Paint = Preview.Update();
+			ASSERT_TRUE(Paint);
+			EXPECT_TRUE(std::ranges::none_of(*Paint, [](const auto& Element) { return bool(Element.Artwork); }));
+			EXPECT_TRUE(std::ranges::any_of(*Paint, [](const auto& Element) {
+				return Element.Shape.Radius > 0 && Element.Bounds.Max.x - Element.Bounds.Min.x > 100
+					&& Element.Bounds.Max.y - Element.Bounds.Min.y < 100;
+			}));
+		}
 		Panel.SelectItem(1, false, false);
 		Panel.SelectItem(2, true, false);
 		Pump();
@@ -916,7 +936,7 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_EQ(Panel.GetSelection().Selected.size(), 2u);
 		const auto Min = Grid->GetArrangedGeometry().Clip.Min;
 		const auto Folder = Min + FVector2f(20, 20);
-		const auto File = Folder + FVector2f(Grid->IconSize + 16, 0);
+		const auto File = Folder + FVector2f(Grid->Tile.ColumnWidth(), 0);
 		ASSERT_EQ(Grid->Hit(File).Value, 2u);
 		auto Begin = [&] {
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, File}));
@@ -1051,7 +1071,7 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		const auto Items = Panel.GetModel().GetItems();
 		ASSERT_EQ(Items.size(), 1u);
-		auto Card = std::make_shared<MBrowserCard>(std::weak_ptr<MWidget>{});
+		auto Card = std::make_shared<MBrowserCard>(std::weak_ptr<MWidget>{}, FBrowserTileLayout::Fit(88, 160));
 		Card->Bind(&Items[0]);
 		FMonaWidgetRoot Root;
 		Root.SetSurface({160, 160}, 1.f);
@@ -1218,6 +1238,82 @@ namespace Durin::ContentBrowser::Private
 			EXPECT_EQ(Probe->Opens, 2);
 			EXPECT_EQ(Probe->OpenedPath, Probe->Paths[1]);
 		}
+	}
+
+	TEST_F(FContentBrowserPanelExtensionTests, ShallowGridKeepsNameVisibleAndRestoresPreferredZoom)
+	{
+		auto* Probe = AddProbe("/BrowserPilot/");
+		ASSERT_TRUE(Probe);
+		FContentBrowserPanel Panel({.IconSize = 120}, {}, {.DataSubsystem = BrowserData});
+		ASSERT_TRUE(Panel.NavigateToPhysical("/BrowserPilot/"));
+		auto View = Panel.CreateRetainedBrowser();
+		FMonaWidgetRoot Root;
+		Root.SetSurface({800, 160}, 1.f);
+		ASSERT_TRUE(Root.SetContent(View->Content()));
+		auto Frame = [&] { View->Update(false); Root.Update(); };
+		Frame();
+		FContentBrowserPanelTestAccess::FinishCapture(Panel);
+		Frame();
+		Frame();
+		auto Grid = std::dynamic_pointer_cast<MBrowserGrid>(FindBrowserResults(Root));
+		ASSERT_TRUE(Grid);
+		auto FindTool = [&](std::string_view Label) -> std::shared_ptr<MEditorTool> {
+			for (float X = 4; X < 800; X += 6)
+				for (auto Widget = Root.Pick({X, 10}); Widget; Widget = Widget->GetParent())
+					if (auto Button = std::dynamic_pointer_cast<MEditorTool>(Widget); Button && Button->GetName() == FName(Label))
+						return Button;
+			return {};
+		};
+		auto HasIcon = [&](EEditorIcon Id) {
+			auto Pixels = EditorIcon(Id).IconSource->Resolve(1);
+			return std::ranges::any_of(*Root.GetSnapshot(), [&](const auto& Element) { return Element.Artwork == Pixels; });
+		};
+		for (auto Id : {EEditorIcon::Back, EEditorIcon::Forward, EEditorIcon::Grid, EEditorIcon::List,
+			EEditorIcon::Import, EEditorIcon::Open, EEditorIcon::More, EEditorIcon::Info})
+			EXPECT_TRUE(HasIcon(Id)) << int(Id);
+		EXPECT_TRUE(FindTool("Import"));
+		EXPECT_TRUE(FindTool("Grid"));
+		EXPECT_TRUE(FindTool("List"));
+		EXPECT_FALSE(FindTool("Larger thumbnails"));
+		ASSERT_TRUE(Grid->Tile.Compact);
+		ASSERT_TRUE(Grid->GetVisibleRow(0));
+		EXPECT_LE(Grid->GetLineHeight(), Grid->GetArrangedGeometry().GetLocalSize().y);
+		const auto Point = Grid->GetVisibleRow(0)->GetArrangedGeometry().Clip.Min + FVector2f(72, 14);
+		auto Name = std::dynamic_pointer_cast<MEllipsisLabel>(Root.Pick(Point));
+		ASSERT_TRUE(Name);
+		EXPECT_EQ(Name->GetText(), Panel.GetModel().GetItems()[0].GetItemName());
+		ASSERT_TRUE(Root.SetFocus(Grid));
+		Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Down});
+		Root.SetSurface({800, 420}, 1.f);
+		Frame();
+		Frame();
+		Grid = std::dynamic_pointer_cast<MBrowserGrid>(FindBrowserResults(Root));
+		ASSERT_TRUE(Grid);
+		EXPECT_FALSE(Grid->Tile.Compact);
+		EXPECT_TRUE(FindTool("Larger thumbnails"));
+		EXPECT_TRUE(HasIcon(EEditorIcon::ZoomIn));
+		EXPECT_TRUE(HasIcon(EEditorIcon::ZoomOut));
+		EXPECT_EQ(Grid->Tile.IconSize, 120.f);
+		EXPECT_TRUE(Grid->HasFocus());
+		EXPECT_EQ(Panel.GetSelection().Selected.size(), 1u);
+
+		auto SwitchTo = [&](const char* Label) {
+			auto Tool = FindTool(Label);
+			ASSERT_TRUE(Tool);
+			const auto Bounds = Tool->GetArrangedGeometry().Clip;
+			const auto Center = (Bounds.Min + Bounds.Max) * .5f;
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Center}));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Center}));
+			Frame();
+			Frame();
+		};
+		SwitchTo("List");
+		EXPECT_FALSE(Grid->IsMounted());
+		EXPECT_TRUE(HasIcon(EEditorIcon::File));
+		EXPECT_TRUE(HasIcon(EEditorIcon::SortAscending));
+		SwitchTo("Grid");
+		EXPECT_TRUE(std::dynamic_pointer_cast<MBrowserGrid>(FindBrowserResults(Root)));
+		EXPECT_EQ(Panel.GetSelection().Selected.size(), 1u);
 	}
 
 	TEST_F(FContentBrowserPanelExtensionTests, RetainedSearchKeyboardOpenAndCompactRemount)

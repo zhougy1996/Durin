@@ -114,8 +114,12 @@ Use the bottom **Content Drawer** button, Ctrl+Space or **Tools > Content Drawer
 body to a split below Level. **Window > Content Browser** toggles the split.
 Close the docked tab and reopen the drawer to return. The retained host stores the
 split in `MonaWorkspace/HostBrowser.dock`. The fallback `Host.dock` and Level
-layout are independent. Use **Grid / Details** to switch views and the size
-buttons or Ctrl+wheel to resize unlocked tiles.
+layout are independent. Use the left and right arrows for history. Choose
+the grid or list icon beside **Import**. The list header marks
+the sort direction. Use Ctrl+wheel or the size buttons to resize unlocked
+tiles. When the result pane cannot fit a full tile row, it places names beside
+small previews and keeps the preferred size for taller panes. Size buttons
+appear in the regular grid when the browser is at least 480 logical units wide.
 
 The drawer uses the same browser projection above the footer. An active drag,
 a pending command or a modal edit delays automatic focus-loss dismissal.
@@ -124,13 +128,15 @@ closes the drawer and restores the previous live focus target, falling back
 to the preferred panel. Clicking outside or switching to another tool leaves
 focus with the new target. A docked browser does not consume drawer dismissal.
 
-Right-click a tree folder, item or background, or choose **Actions** for
-the current selection. **Info** shows browser and extension details.
+Choose **Import** on the navigation bar to see importers for the current
+directory regardless of the selected item. The menu displays its destination.
+Right-click a tree folder, item or background, or choose the three-dot
+**Actions** button for the current selection. The circled **Info** button
+shows browser and extension details.
 Ctrl+Shift+N starts a temporary folder. Use F2 to rename, Enter to confirm
 and Escape to cancel. **Move To...** uses a MainFrame folder picker and
 checks the destination and selected sources again after the picker returns.
-Feature-owned creation and import dialogs open in Editor Tools. Keep that
-window available even when browsing in the primary window. Drag from the
+Feature-owned dialogs may use Editor Tools or a standalone window. Drag from the
 grid or list to a folder, a retained reference field or the Level image.
 See [reference controls](../PropertyEditing/PropertyDetailsViews.md#reference-controls)
 for picker assignment and undo.

@@ -27,6 +27,8 @@ namespace Durin::ContentBrowser::Private
 		Open, Rename, Duplicate, Copy, Paste, Delete, NewFolder, Refresh
 	};
 
+	enum class EBrowserMenu { Context, Import };
+
 	struct FBrowserAction
 	{
 		std::string Group, Label, Shortcut;
@@ -69,7 +71,8 @@ namespace Durin::ContentBrowser::Private
 		auto Tick() -> void;
 		auto CanExecute(EBrowserCommand Command, const FContentBrowserItem* Target = nullptr) const -> bool;
 		auto Execute(EBrowserCommand Command, const FContentBrowserItem* Target = nullptr) -> void;
-		auto BuildMenu(const FContentBrowserItem* Primary = nullptr, std::string TreePath = {}) -> std::vector<FBrowserAction>;
+		auto BuildMenu(const FContentBrowserItem* Primary = nullptr, std::string TreePath = {},
+			EBrowserMenu Menu = EBrowserMenu::Context) -> std::vector<FBrowserAction>;
 		auto SelectionDetails() const -> std::vector<FDetailRow>;
 		auto MakeExtensionAction(const FExtensionDescriptor& Entry, FExtensionContext Context) -> std::function<void()>;
 		auto TakeRevealIndex() -> std::optional<int32>;

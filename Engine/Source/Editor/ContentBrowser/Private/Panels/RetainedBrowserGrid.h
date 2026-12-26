@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "Panels/ContentBrowserQuery.h"
 #include "Assets/ContentBrowserThumbnailView.h"
 #include "Widgets/MControls.h"
@@ -8,12 +9,32 @@ namespace Durin::ContentBrowser::Private
 {
 	class FContentBrowserThumbnailReferences;
 
+	struct FBrowserTileLayout
+	{
+		float IconSize;
+		bool Compact;
+
+		static auto Fit(float Preferred, float Height) -> FBrowserTileLayout
+		{
+			const FBrowserTileLayout Regular{Preferred, false};
+			if (Height <= 0 || Height >= Regular.RowHeight()) return Regular;
+			// Keep the filename beside the preview in shallow docks. Use stable
+			// sizes so splitter motion need not rebuild the list at every pixel.
+			const FBrowserTileLayout CompactWithType{40, true};
+			return Height >= CompactWithType.RowHeight() ? CompactWithType : FBrowserTileLayout{24, true};
+		}
+		auto RowHeight() const -> float { return IconSize + (Compact ? 16 : 38); }
+		auto ColumnWidth() const -> float { return IconSize + (Compact ? 132 : 16); }
+		auto operator==(const FBrowserTileLayout&) const -> bool = default;
+	};
+
 	// Each published paint list holds only weak image sources. Rebinding retires
 	// the previous source instead of changing the image seen by an old paint list.
 	class MBrowserCard final : public TMonaStyled<MCompoundWidget, &FMonaStyles::TableRow>
 	{
 	public:
-		explicit MBrowserCard(std::weak_ptr<MWidget> InGrid) : Grid(std::move(InGrid)) { InitializeStyle({}); }
+		MBrowserCard(std::weak_ptr<MWidget> InGrid, FBrowserTileLayout Layout)
+			: Grid(std::move(InGrid)), Tile(Layout) { InitializeStyle({}); }
 		auto Bind(const FContentBrowserItem* Item) -> void;
 		auto ReleaseImage() -> void { Present({}, bSelected, bActive); }
 		auto Present(const FContentBrowserThumbnailView& View, bool Selected, bool Active) -> void;
@@ -25,11 +46,12 @@ namespace Durin::ContentBrowser::Private
 			Invalidate(EMonaDirty::Paint);
 		}
 		std::weak_ptr<MWidget> Grid;
+		const FBrowserTileLayout Tile;
 		FMonaTableRowStyle Style;
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		auto OnHoverChanged(bool) -> void override { Invalidate(EMonaDirty::Paint); }
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
-		std::shared_ptr<MEllipsisLabel> Label;
+		std::shared_ptr<MEllipsisLabel> Label, Type;
 		std::shared_ptr<IViewportDisplaySource> Image;
 		FVector2f Dimensions{};
 		EAssetThumbnailState State = EAssetThumbnailState::None;
@@ -41,7 +63,7 @@ namespace Durin::ContentBrowser::Private
 	{
 	public:
 		using FId = FMonaListItemId;
-		MBrowserGrid(float Extent, FSelectionIntent Intent, std::function<void(float)> Zoom);
+		MBrowserGrid(FBrowserTileLayout Layout, FSelectionIntent Intent, std::function<void(float)> Zoom);
 		auto Reflow(const FContentBrowserItemRange& Range, float Width) -> bool;
 		auto ReleaseImages() -> void;
 		std::function<std::shared_ptr<FMonaDragDropOperation>(FId)> BeginDrag;
@@ -50,7 +72,7 @@ namespace Durin::ContentBrowser::Private
 		std::function<bool(const FContentBrowserItemKey&)> IsSelected;
 		auto Present(FContentBrowserThumbnailReferences& References, FId Cursor) -> void;
 		auto GetColumns() const -> size_t { return Columns; }
-		const float IconSize;
+		const FBrowserTileLayout Tile;
 
 	private:
 		auto GenerateCards(FId Row, std::shared_ptr<MWidget> Recycled) -> std::shared_ptr<MWidget>;

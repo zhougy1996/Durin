@@ -72,6 +72,8 @@ A three-unit insertion line identifies the target tab edge. A translucent area w
 
 ## Icon authoring
 
-[EditorIcon](../../../Engine/Source/Editor/EditorStyle/Public/EditorIcons.h) shares one immutable resource per catalog entry. The 29 original SVGs have a 16-unit extent. The editor embeds white RGBA variants at 16, 20, 24 and 32 pixels. Paint supplies tint. The first eight SHA-256 bytes of the versioned SVG source identify each revision in the generated index and payload.
+[EditorIcon](../../../Engine/Source/Editor/EditorStyle/Public/EditorIcons.h) shares one immutable resource per catalog entry. The SVGs have a 16-unit extent. The editor embeds white RGBA variants at 16, 20, 24 and 32 pixels. Paint supplies tint. The first eight SHA-256 bytes of the versioned SVG source identify each revision in the generated index and payload.
+
+Use these glyphs at their logical size. DPI selects the raster level independently of the destination rectangle. Larger illustrations such as the [Content Browser folder tile](../../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowserGrid.cpp) draw shapes directly at the target extent. Tree and list folders use the small catalog glyph.
 
 For artwork changes only, install resvg-py 0.6.0 (MIT, resvg 0.51.0) and Pillow 11.3.0 (MIT-CMU) in an isolated Python environment. Run `python Engine/Source/Editor/EditorStyle/Art/Generate.py` and commit the SVGs, `Public/EditorIcons.inl` and `Private/Icons.rgba` together. Repeat with `--check` to verify byte equality. Normal builds embed the checked-in bytes without Python. The game has no dependency on this catalog.

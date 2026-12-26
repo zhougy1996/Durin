@@ -163,7 +163,7 @@ namespace Durin::ContentBrowser::Private
 		if (!MoveItems(Items, Destination)) SetError("Move failed. Check the destination and provider diagnostics.");
 	}
 
-	auto FContentBrowserPanel::BuildMenu(const FContentBrowserItem* Primary, std::string TreePath)
+	auto FContentBrowserPanel::BuildMenu(const FContentBrowserItem* Primary, std::string TreePath, EBrowserMenu Menu)
 		-> std::vector<FBrowserAction>
 	{
 		std::vector<FBrowserAction> Actions;
@@ -194,6 +194,11 @@ namespace Durin::ContentBrowser::Private
 					return false;
 				}, {});
 		};
+		if (Menu == EBrowserMenu::Import)
+		{
+			Extensions(EExtensionCategory::Import, MakeExtensionContext(nullptr, Physical, Virtual), {});
+			return Actions;
+		}
 		Extensions(EExtensionCategory::ContextMenu, Tree ? MakeExtensionContext(nullptr, Physical, Virtual) : MakeExtensionContext(Primary), {});
 		if (!Primary || Folder)
 		{

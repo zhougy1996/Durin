@@ -225,6 +225,7 @@ durin_add_native_test(ContentBrowserWorkflowTests
 		MonaCore
 		Mona
 		MonaImGui
+		EditorStyle
 		DurinEd
 		ContentBrowser
 		ContentBrowserData
