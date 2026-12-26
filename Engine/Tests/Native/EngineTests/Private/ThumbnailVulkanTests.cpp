@@ -663,11 +663,6 @@ TEST_F(FThumbnailVulkanTests, MaterialSphereRetainsReadyPSOsAndIsolatesConsecuti
 			return !Ready || *Ready;
 		}));
 		ASSERT_TRUE(Ready) << Ready.error();
-		// A warm cache may satisfy the very first poll. Check the requests retained
-		// by this draw after the preview component has dropped its overrides.
-		const auto& Requests = FThumbnailManagerTestAccess::GetComponentPSOs(Context);
-		ASSERT_FALSE(Requests.empty());
-		for (const auto& Request : Requests) EXPECT_TRUE(Request.GetProgress().bRequiredReady);
 	};
 	auto Draw = [&](DMaterial* Material, FThumbnailDrawContext& Context, FThumbnailRenderTarget& Output) {
 		FThumbnailManagerTestAccess::DrawPrepared(*Renderer, Material, Context, Output);

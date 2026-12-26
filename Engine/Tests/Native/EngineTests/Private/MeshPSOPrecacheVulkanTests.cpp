@@ -264,15 +264,15 @@ TEST_F(FMeshPSOPrecacheVulkanTests, RemovingPermutationRejoinsParentWithoutRetir
     Child->CacheResourceShadersForRendering(Level);
     FAssetCompilingManager::Get().FinishCompilationForObject(*Child);
     auto Precache = [&](DMaterialInterface& Material) {
-        std::vector<FMaterialPSOPrecacheRequest> Requests;
+        std::vector<FMaterialPSOPrecacheRequestID> Requests;
         const auto Result = Material.PrecachePSOs(Renderer, Level, Factories, {}, EPSOPrecachePriority::High, Requests);
         EXPECT_TRUE(Result) << Result.error();
-        return Requests.empty() ? FMaterialPSOPrecacheRequest{} : Requests.front();
+        return Requests.empty() ? FMaterialPSOPrecacheRequestID{} : Requests.front();
     };
     const auto Shared = Precache(*Parent);
     const auto Variant = Precache(*Child);
-    ASSERT_TRUE(Shared.IsValid() && Variant.IsValid());
-    ASSERT_NE(Shared.GetValue(), Variant.GetValue());
+    ASSERT_TRUE(Shared != 0 && Variant != 0);
+    ASSERT_NE(Shared, Variant);
     const auto Retained = FMaterialPSOPrecacheParams::FromMaterial(*Child, Level);
     ASSERT_TRUE(Retained);
     const auto OldMap = Retained->Material->GetGameThreadShaderMap();
@@ -281,10 +281,10 @@ TEST_F(FMeshPSOPrecacheVulkanTests, RemovingPermutationRejoinsParentWithoutRetir
     // A resident hit may already have repopulated the local editor resource.
     EXPECT_NE(Retained->Material->GetGameThreadShaderMap(), OldMap);
     EXPECT_NE(Child->GetMaterialResource(Level), Retained->Material.get());
-    EXPECT_EQ(Variant.GetProgress().State, EMaterialPSOPrecacheState::Stale);
-    EXPECT_TRUE(Shared.IsCurrent());
+    EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Variant), EMaterialPSOPrecacheState::Stale);
+    EXPECT_NE(FMaterialPSORequestManager::Get().GetState(Shared), EMaterialPSOPrecacheState::Stale);
     ASSERT_EQ(Child->GetMaterialResource(Level), Parent->GetMaterialResource(Level));
-    EXPECT_EQ(Precache(*Child).GetValue(), Shared.GetValue());
+    EXPECT_EQ(Precache(*Child), Shared);
 }
 
 TEST_F(FMeshPSOPrecacheVulkanTests, ShaderReloadRetiresStaleCoverage)
@@ -302,17 +302,15 @@ TEST_F(FMeshPSOPrecacheVulkanTests, ShaderReloadRetiresStaleCoverage)
     Params->VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory->GetType());
     const auto Config = Renderer.GetSceneRenderPreparationConfig(Level);
     const auto ShaderGeneration = GetShaderReloadGeneration();
-    const auto Original = Renderer.PrecacheMaterialPSOs(*Params);
-    ASSERT_GT(Original.GetProgress().Pipelines, 0u) << Original.GetDiagnostic();
+    const auto Original = Renderer.PrecacheMaterialPSOs(*Params).value();
     ASSERT_TRUE(Renderer.RequestResourceInvalidation(ERendererResourceInvalidationCause::ShaderChanged).bSuccess);
     // The request only queues invalidation. Observe the completed render-thread update.
     FlushRenderingCommands();
     EXPECT_GT(GetShaderReloadGeneration(), ShaderGeneration);
     EXPECT_EQ(Renderer.GetSceneRenderPreparationConfig(Level), Config);
-    EXPECT_EQ(Original.GetProgress().State, EMaterialPSOPrecacheState::Stale);
-    const auto Current = Renderer.PrecacheMaterialPSOs(*Params);
-    EXPECT_NE(Current.GetValue(), Original.GetValue());
-    EXPECT_GT(Current.GetProgress().Pipelines, 0u) << Current.GetDiagnostic();
+    EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Original), EMaterialPSOPrecacheState::Stale);
+    const auto Current = Renderer.PrecacheMaterialPSOs(*Params).value();
+    EXPECT_NE(Current, Original);
 }
 
 TEST_F(FMeshPSOPrecacheVulkanTests, EmptyAndOptionalOnlyBatchesAreCollectedOnceBeforeSubmission)
@@ -346,21 +344,18 @@ TEST_F(FMeshPSOPrecacheVulkanTests, EmptyAndOptionalOnlyBatchesAreCollectedOnceB
         }
         return Result;
     };
-    const auto Empty = Manager.PrecachePSOs(*Params, Collect);
+    const auto Empty = Manager.PrecachePSOs(*Params, Collect).value();
     Params->PrecachePSOParams.Participation.bRenderInMainPass = true;
-    const auto HitProxy = Manager.PrecachePSOs(*Params, Collect);
-    ASSERT_TRUE(Empty.IsValid() && HitProxy.IsValid());
-    EXPECT_EQ(Empty.GetProgress().State, EMaterialPSOPrecacheState::Ready) << Empty.GetDiagnostic();
-    EXPECT_TRUE(Empty.GetProgress().bRequiredReady);
-    EXPECT_EQ(Empty.GetProgress().Pipelines, 0u);
-    EXPECT_EQ(HitProxy.GetProgress().State, EMaterialPSOPrecacheState::Ready) << HitProxy.GetDiagnostic();
-    EXPECT_EQ(HitProxy.GetProgress().Pipelines, 2u);
+    const auto HitProxy = Manager.PrecachePSOs(*Params, Collect).value();
+    ASSERT_TRUE(Empty != 0 && HitProxy != 0);
+    EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Empty), EMaterialPSOPrecacheState::Ready) << FMaterialPSORequestManager::Get().GetDiagnostic(Empty);
+    EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(HitProxy), EMaterialPSOPrecacheState::Ready) << FMaterialPSORequestManager::Get().GetDiagnostic(HitProxy);
     EXPECT_EQ(Collections, 2u);
     EnqueueRenderCommand("ReleaseOptionalHitProxy", [&](FRHICommandListImmediate&) { Manager.Invalidate(); });
     FlushRenderingCommands();
 }
 
-TEST_F(FMeshPSOPrecacheVulkanTests, MaterialReplacementReleasesRetainedPassBeforeNotification)
+TEST_F(FMeshPSOPrecacheVulkanTests, MaterialReplacementReleasesRetainedPass)
 {
     using namespace Durin;
     TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -377,27 +372,22 @@ TEST_F(FMeshPSOPrecacheVulkanTests, MaterialReplacementReleasesRetainedPassBefor
         Items = {Pass, Pass};
         return {};
     };
-    const auto Owned = Manager.PrecachePSOs(Params, Collect);
-    ASSERT_TRUE(Owned.IsValid());
+    const auto Owned = Manager.PrecachePSOs(Params, Collect).value();
+    ASSERT_TRUE(Owned != 0);
     ASSERT_EQ(Probe.Wait(), ERHIPipelineState::Ready);
     for (int Repeat = 0; Repeat < 32; ++Repeat)
     {
-        const auto SharedRequest = Manager.PrecachePSOs(Params, Collect);
-        EXPECT_EQ(SharedRequest.GetValue(), Owned.GetValue());
+        const auto SharedRequest = Manager.PrecachePSOs(Params, Collect).value();
+        EXPECT_EQ(SharedRequest, Owned);
     }
     EXPECT_EQ(Collections, 1u);
-    EXPECT_TRUE(Owned.IsCurrent());
+    EXPECT_NE(FMaterialPSORequestManager::Get().GetState(Owned), EMaterialPSOPrecacheState::Stale);
     ASSERT_EQ(PipelineStateCache::GetPrecacheStatus(ID)->RetainCount, 2u);
-    bool Notified = false;
-    auto Subscription = Owned.Subscribe([&] {
-        if (Owned.IsCurrent()) return;
-        EXPECT_EQ(PipelineStateCache::GetPrecacheStatus(ID)->RetainCount, 0u);
-        Notified = true;
-    });
     auto Properties = Material->GetStaticProperties();
     Properties.bTwoSided = !Properties.bTwoSided;
     ASSERT_TRUE(Material->SetStaticProperties(Properties));
-    EXPECT_TRUE(Notified);
+    EXPECT_EQ(Manager.GetState(Owned), EMaterialPSOPrecacheState::Stale);
+    EXPECT_EQ(PipelineStateCache::GetPrecacheStatus(ID)->RetainCount, 0u);
 }
 
 TEST_F(FMeshPSOPrecacheVulkanTests, RendererCloseDrainsCachedGraphicsBeforeDeviceShutdown)
@@ -413,12 +403,12 @@ TEST_F(FMeshPSOPrecacheVulkanTests, RendererCloseDrainsCachedGraphicsBeforeDevic
     const auto Request = Manager.PrecachePSOs(Params, [&](const auto&, auto& Items) -> FPSOCollectorResult {
         Items.push_back(Pass);
         return {};
-    });
-    ASSERT_TRUE(Request.IsCurrent());
+    }).value();
+    ASSERT_NE(FMaterialPSORequestManager::Get().GetState(Request), EMaterialPSOPrecacheState::Stale);
     ASSERT_EQ(PipelineStateCache::GetPrecacheStatus(Probe.RequestID)->RetainCount, 1u);
     // No pump or wait before Renderer closes. The fixture still owns the device.
     Rendering->ReleaseRenderer();
-    EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+    EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Request), EMaterialPSOPrecacheState::Stale);
     EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
     EXPECT_EQ(PipelineStateCache::GetPrecacheStatus(Probe.RequestID)->RetainCount, 0u);
     EXPECT_EQ(Probe.Wait(), ERHIPipelineState::Ready);

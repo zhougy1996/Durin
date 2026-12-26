@@ -86,6 +86,9 @@ namespace Durin
 	{
 		Super::OnRegister();
 		EnsurePrimitiveComponentId();
+		// PostLoad can submit before this component enters material binding queries.
+		if (PSOPrecacheComponentData.GetState() == EMaterialPSOPrecacheState::Stale)
+			PSOPrecacheComponentData.Reset();
 		CreateRenderState();
 		ApplyPhysicsStateCreationPolicy();
 	}

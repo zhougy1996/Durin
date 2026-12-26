@@ -94,24 +94,23 @@ and closes it before RHI shutdown. Admission is closed without Renderer.
 `DMaterialInterface::PrecachePSOs` keeps the accepted resource alive through
 collection and submission. Rejection preserves the caller's output array.
 Include `PSOPrecache.h` for initializer and parameter values and
-`PSOPrecacheMaterial.h` for request handles and collectors.
+`PSOPrecacheMaterial.h` for request admission and collectors.
 
 The game thread admits work through `FMaterialPSORequestManager` using the
 resolved material resource, feature level, Vertex Factory data, participation,
-shader generation and Renderer configuration. Equivalent requests return
-handles to the same manager entry and share priority, progress and
-diagnostics. Dropping all handles preserves pending compilation and completed
-coverage for later callers. Each material registers only numeric
-`FMaterialPSOPrecacheRequestID` values. The manager indexes live entries by
-key and ID. IDs increase across clears. A late collector must still find its
-original ID even if an identical key has already been admitted again.
-Component handles (`FMaterialPSOPrecacheRequest`) retain shared progress and
-diagnostics independently of the resource and cached pipelines. Native
+shader generation and Renderer configuration. An admission returns a numeric
+`FMaterialPSOPrecacheRequestID` or an explicit error. Equal keys share a
+manager entry, priority, status and diagnostics. Dropping component IDs
+preserves pending compilation and completed coverage. Each material registers
+only IDs. The manager indexes live entries by key and ID. IDs increase
+across clears. A reentrant collector must still find its original ID before
+publishing. A missing ID, changed shader generation or obsolete configuration
+reads as stale. Copy any needed diagnostic before retirement. Native
 compilation owns its RHI inputs and never pins the material.
 
 Clearing or replacing the accepted program, detaching its resource or changing
-effective depth or sky policy unlinks that resource's requests before notifying
-subscribers. Numeric edits and unchanged publication preserve the requests. Rebinding
+effective depth or sky policy unlinks that resource's requests before refreshing
+affected primitives. Numeric edits and unchanged publication preserve the requests. Rebinding
 an instance refreshes affected component bindings, including withheld proxies.
 The previous parent's requests remain available to other users.
 
@@ -145,10 +144,9 @@ Each required admission uses the higher of description and caller priority.
 Optional work always uses Low and contributes no wait. Admission reports
 required rejection even when other descriptions were admitted. Empty
 required coverage is immediately ready. The render-thread pump observes
-one completion per unique required request ID, forwards boosts
-and rechecks validity before publication. It never collects or retries.
-Progress counts submitted descriptions separately from unique pending and
-failed completions.
+one completion per unique required native attempt and never collects or
+retries. Only a priority increase promotes active waits. Promotion during
+collection sets the priority used for submission.
 
 Descriptions default to `Uncached`. Only required material descriptions
 honor `EPSOPrecacheInMemoryMode::Cached`. Optional work and
@@ -166,12 +164,11 @@ The manager lock serializes submission, polling, retirement and changes to
 the material's ID list. The game thread retires requests before giving up
 the asset's resource reference, so render-thread invalidation can remove
 registrations under that same lock. RHI release only updates counts and
-queues cleanup. Release all affected IDs before unlocking and notifying
-subscribers. Asset destruction silently drains its own registrations.
+queues cleanup. Release all affected IDs before unlocking. Asset destruction silently drains its own registrations.
 Proxies and queued updates can defer final resource deletion to the render
 thread. The destructor checks that the registration list is empty.
 
-Material request handles, subscriptions and pipeline cache identities have no
+Material request IDs and pipeline cache identities have no
 artificial admission quotas. The device queue retains ordinary backpressure
 and serialized native compilation. Terminal work drops its wait observations.
 A successful precache records preparation without guaranteeing permanent
@@ -224,16 +221,23 @@ failure remains diagnostic. `AlwaysCreate` allows drawing during preparation.
 Submission readiness is checked for the entire collection before any prefix can
 authorize a proxy; lower-level capacity pressure remains with its accepted owner.
 
-`FPSOPrecacheComponentData` owns request handles, subscriptions and a JobSet
-identity. Shared work tracks subscriptions weakly. Subscription immediately
-reports the current state and subsequent notifications run outside the work
-and manager locks. Reset, replacement, unregister and destruction detach the
-component without affecting shared compilation or other subscribers.
-Render-thread notifications enter a coalesced GameThread
-mailbox. Every callback rechecks the JobSet, so an old completion cannot publish a
-replacement proxy or retain a destroyed component. There is no per-frame scan of
-all registered components. Engine/world ticks pump unsubmitted work and owner
-notifications, including paused/editor worlds. Stale owners request current work.
+`FPSOPrecacheComponentData` stores IDs or a terminal admission error.
+Only unsubmitted demand for Renderer, RHI or unfinished programs retries
+on subsequent ticks. Rejection discards the entire component set, including
+any admitted prefix. A material edit can trigger another attempt.
+
+The manager registers a weak component key once per unique pending ID
+under the same lock that publishes terminal state. Empty and settled sets
+resolve inline. AlwaysCreate skips registration. The last dependency queues
+one key for game-thread processing. Reset removes pending and queued interest
+before replacement, unregister or destruction. The game thread resolves the
+key and checks the current set before creating a withheld proxy. Shared
+compilation continues for peers. No completed entry retains a listener.
+
+World and host ticks process completion and unsubmitted demand, including
+paused and preview worlds. Global Renderer invalidation and settings changes
+wake automatic owners once. Per-material changes use affected bindings.
+Manager shutdown discards completions before device release.
 
 `CheckPSOPrecachingAndBoostPriority` promotes shared work monotonically. Visible
 components use Highest, hidden components High; optional warming uses Low priority. The native queue selects the most urgent queued task with

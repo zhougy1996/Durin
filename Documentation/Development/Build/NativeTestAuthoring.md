@@ -428,6 +428,9 @@ a subsystem twice when its production module already owns the registration.
   Renderer open the Engine service explicitly and close it before their
   RHI double goes away. For lifecycle coverage, detach the asset while a
   resource reference survives and verify retirement before final deletion.
+  Assert admission errors separately from live request failures. Observe
+  completion through current proxy publication and native retention through
+  RHI counts. Retired IDs are stale and do not retain diagnostics.
 - Sequential RHI environments simulate separate application runs. Each
   fixture must release device resources and discard device-local IDs before
   teardown. Never pass a previous environment's IDs to a new one or require

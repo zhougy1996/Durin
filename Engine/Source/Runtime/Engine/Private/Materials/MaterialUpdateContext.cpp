@@ -50,11 +50,13 @@ namespace Durin
 		for (auto* Owner : Dependents) Publish(Publish, Owner);
 		Submit();
 		// A child may leave a shared parent resource whose requests remain valid.
-		if (ParentChanged && IsComponentPSOPrecachingEnabled())
+		if (IsComponentPSOPrecachingEnabled())
 			for (auto* Root : Roots)
 				for (auto* Primitive : Objects.GetPrimitivesAffectedByMaterial(Root))
-					if (Primitive->GetPSOPrecacheComponentData().IsPSOPrecacheCalled())
+					if (ParentChanged && Primitive->GetPSOPrecacheComponentData().IsPSOPrecacheCalled())
 						Primitive->MarkRenderStateDirty();
+					else if (Primitive->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().empty())
+						Primitive->RefreshStalePSOPrecache();
 		if (Notify)
 		{
 			Objects.EndDiscovery();

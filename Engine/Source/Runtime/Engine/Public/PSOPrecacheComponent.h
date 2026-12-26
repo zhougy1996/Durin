@@ -26,8 +26,7 @@ namespace Durin
 		EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium;
 	};
 	using FComponentPSOPrecacheParamsList = std::vector<FComponentPSOPrecacheParams>;
-	// The game-thread owner polls completion. Reset drops its subscriptions and
-	// request handles without affecting other components sharing the work.
+	// GT owns one set per component. Only delayed proxies need a wake-up.
 	class FPSOPrecacheComponentData
 	{
 	public:
@@ -35,26 +34,20 @@ namespace Durin
 		ENGINE_API ~FPSOPrecacheComponentData();
 		FPSOPrecacheComponentData(const FPSOPrecacheComponentData&) = delete;
 		auto operator=(const FPSOPrecacheComponentData&) -> FPSOPrecacheComponentData& = delete;
-		ENGINE_API auto SetMaterialPSOPrecacheData(std::vector<FMaterialPSOPrecacheRequest> Requests,
-			std::function<void()> Finished = {}, std::function<void()> Changed = {}) -> void;
-		ENGINE_API static auto DispatchOwnerNotifications() -> void;
-		ENGINE_API auto Poll() -> EMaterialPSOPrecacheState;
+		ENGINE_API auto SetRequests(std::vector<FMaterialPSOPrecacheRequestID> IDs, FObjectKey WaitingOwner = {}) -> void;
+		auto Reject(std::string Error) -> void { Reset(); Called = true; AdmissionError = std::move(Error); }
 		ENGINE_API auto Reset() -> void;
-		ENGINE_API auto IsPSOPrecaching() const -> bool;
+		ENGINE_API auto GetState() const -> EMaterialPSOPrecacheState;
+		ENGINE_API auto GetDiagnostic() const -> std::string;
 		ENGINE_API auto CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority Priority) -> bool;
-		ENGINE_API auto IsReadyForProxyCreation() const -> bool;
-		ENGINE_API auto SetLatestJobSetCompleted(uint64 JobSet) -> bool;
+		auto IsPSOPrecaching() const -> bool { return GetState() == EMaterialPSOPrecacheState::Pending; }
+		auto IsReadyForProxyCreation() const -> bool { return GetState() == EMaterialPSOPrecacheState::Ready; }
 		auto IsPSOPrecacheCalled() const -> bool { return Called; }
-		auto GetLatestJobSet() const -> uint64 { return LatestPSOPrecacheJobSet; }
-		auto GetLatestJobSetCompleted() const -> uint64 { return LatestPSOPrecacheJobSetCompleted; }
-		auto GetMaterialPSOPrecacheRequests() const -> std::span<const FMaterialPSOPrecacheRequest> { return MaterialPSOPrecacheRequests; }
+		auto GetMaterialPSOPrecacheRequests() const -> std::span<const FMaterialPSOPrecacheRequestID> { return Requests; }
 	private:
-		auto GetState() const -> EMaterialPSOPrecacheState;
-		std::vector<FMaterialPSOPrecacheRequest> MaterialPSOPrecacheRequests;
-		std::function<void()> Completion;
-		std::vector<FMaterialPSOPrecacheSubscription> Subscriptions;
-		std::shared_ptr<std::atomic<uint64>> CompletionEpoch;
-		uint64 LatestPSOPrecacheJobSet = 0, LatestPSOPrecacheJobSetCompleted = 0;
+		FObjectKey Owner;
+		std::vector<FMaterialPSOPrecacheRequestID> Requests;
+		std::string AdmissionError;
 		bool Called = false;
 	};
 }

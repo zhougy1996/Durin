@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "EngineAPI.h"
+#include "DObject/ObjectKey.h"
 #include "Materials/MaterialTypes.h"
 #include "PSOPrecache.h"
 #include "RHIFeatureLevel.h"
@@ -27,39 +28,7 @@ namespace Durin
 	};
 
 	enum class EMaterialPSOPrecacheState : uint8 { Pending, Ready, Failed, Canceled, Stale };
-	struct FMaterialPSOPrecacheProgress
-	{
-		EMaterialPSOPrecacheState State = EMaterialPSOPrecacheState::Failed;
-		uint32 Pipelines = 0;
-		uint32 Pending = 0; // Submitted Required PSOs still pending at the last pump.
-		uint32 Failed = 0;
-		bool bRequiredReady = false;
-		auto operator==(const FMaterialPSOPrecacheProgress&) const -> bool = default;
-	};
-	struct FMaterialPSOPrecacheWork;
-	class FMaterialPSORequestManager;
-	struct FMaterialPSOPrecacheNotification;
-	using FMaterialPSOPrecacheSubscription = std::shared_ptr<const FMaterialPSOPrecacheNotification>;
-
-	// Equivalent requests share work and progress. Each subscription has its own lifetime.
-	class FMaterialPSOPrecacheRequest
-	{
-	public:
-		ENGINE_API static auto Rejected(std::string Error) -> FMaterialPSOPrecacheRequest;
-		ENGINE_API auto GetValue() const -> FMaterialPSOPrecacheRequestID;
-		auto IsValid() const -> bool { return GetValue() != 0; }
-		// Outcome diagnostics survive invalidation; currentness controls reuse.
-		ENGINE_API auto IsCurrent() const -> bool;
-		ENGINE_API auto GetProgress() const -> FMaterialPSOPrecacheProgress;
-		ENGINE_API auto GetDiagnostic() const -> std::string;
-		ENGINE_API auto BoostPriority(EPSOPrecachePriority Priority) const -> void;
-		ENGINE_API auto GetPriority() const -> EPSOPrecachePriority;
-		// Callbacks may run on the resource thread; subscriptions never own a component.
-		ENGINE_API auto Subscribe(std::function<void()> Changed) const -> FMaterialPSOPrecacheSubscription;
-	private:
-		std::shared_ptr<FMaterialPSOPrecacheWork> Work;
-		friend class FMaterialPSORequestManager;
-	};
+	using FMaterialPSOAdmission = std::expected<FMaterialPSOPrecacheRequestID, std::string>;
 
 	using FPSOCollectorResult = std::expected<void, std::string>;
 	using FMaterialPSOCollector = std::function<FPSOCollectorResult(
@@ -74,7 +43,10 @@ namespace Durin
 		FMaterialPSORequestManager(const FMaterialPSORequestManager&) = delete;
 		auto operator=(const FMaterialPSORequestManager&) -> FMaterialPSORequestManager& = delete;
 		// Collect once on the game thread. Pump observes outstanding native work on the render thread.
-		ENGINE_API auto PrecachePSOs(FMaterialPSOPrecacheParams Params, const FMaterialPSOCollector& Collect) -> FMaterialPSOPrecacheRequest;
+		ENGINE_API auto PrecachePSOs(FMaterialPSOPrecacheParams Params, const FMaterialPSOCollector& Collect) -> FMaterialPSOAdmission;
+		ENGINE_API auto GetState(FMaterialPSOPrecacheRequestID Id) const -> EMaterialPSOPrecacheState;
+		ENGINE_API auto GetDiagnostic(FMaterialPSOPrecacheRequestID Id) const -> std::string;
+		ENGINE_API auto BoostPriority(FMaterialPSOPrecacheRequestID Id, EPSOPrecachePriority Priority) -> void;
 		ENGINE_API auto Pump() -> void;
 		ENGINE_API auto Invalidate() -> void;
 		// Publish currentness on the GameThread; retire resources later on the render thread.
@@ -84,10 +56,17 @@ namespace Durin
 		ENGINE_API auto Close() -> void;
 		ENGINE_API auto GetPendingRequestCount() const -> size_t;
 	private:
+		friend class FPSOPrecacheComponentData;
 		friend struct FMaterial;
+		friend class DPrimitiveComponent;
+		auto WaitForRequests(FObjectKey Owner, std::span<const FMaterialPSOPrecacheRequestID> IDs) -> void;
+		auto StopWaiting(FObjectKey Owner, std::span<const FMaterialPSOPrecacheRequestID> IDs) -> void;
+		auto TakeCompletions(std::unordered_set<FObjectKey>& Owners) -> bool;
 		FMaterialPSORequestManager();
 		~FMaterialPSORequestManager();
-		auto ReleaseMaterial(FMaterial& Material, bool bNotify) -> void;
+		auto ReleaseMaterial(FMaterial& Material) -> bool;
+		auto CheckRequests(std::span<const FMaterialPSOPrecacheRequestID> IDs,
+			EPSOPrecachePriority Priority = EPSOPrecachePriority::NotSet) -> EMaterialPSOPrecacheState;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

@@ -34,7 +34,6 @@ namespace Durin
 	struct FShaderTargetIdentity;
 	struct FMaterialCachedExpressionData;
 	struct FMaterialGraphCapture;
-	class FMaterialPSOPrecacheRequest;
 	struct FPSOPrecacheParams;
 	struct FPSOPrecacheVertexFactoryData;
 	enum class EPSOPrecachePriority : uint8;
@@ -332,7 +331,7 @@ namespace Durin
 		ENGINE_API auto IsDependent(const DMaterialInterface* TestDependency) const -> bool;
 		ENGINE_API auto PrecachePSOs(ERHIFeatureLevel FeatureLevel,
 			std::span<const FPSOPrecacheVertexFactoryData> VertexFactoryDataList, const FPSOPrecacheParams& PrecacheParams,
-			EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequest>& OutMaterialPSORequests) -> std::expected<void, std::string>;
+			EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequests) -> std::expected<void, std::string>;
 		// The static permutation owner can have scheduled edits before it has a resource.
 		// The optional drawing owner can differ when only pipeline state changes.
 		ENGINE_API auto ResolveShaderResourceOwner(const DMaterialInterface** DrawingOwner = nullptr) const -> const DMaterialInterface*;
@@ -359,7 +358,7 @@ namespace Durin
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> FMaterialRenderProxy*;
 		ENGINE_API auto PrecachePSOs(IRendererModule& Renderer, ERHIFeatureLevel FeatureLevel,
 			std::span<const FPSOPrecacheVertexFactoryData> VertexFactoryDataList, const FPSOPrecacheParams& PrecacheParams,
-			EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequest>& OutMaterialPSORequests,
+			EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequests,
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) -> std::expected<void, std::string>;
 		ENGINE_API auto GetRenderProxy() const
 			-> FMaterialRenderProxy*;

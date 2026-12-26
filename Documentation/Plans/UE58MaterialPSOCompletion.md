@@ -4,16 +4,55 @@ Summary: Remove FMaterialPSOPrecacheWork and persistent observers while preservi
 
 Last reviewed: 2026-12-26
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-26
 
 ## Current Status
 
-Planned against Durin `588cabe37` and local UE 5.8.2 CL 56702186. No
-implementation changes yet. This continues the completed
-[manager migration](UE58MaterialPSORequestManager.md). Stages A–E are required.
-Existing interfaces, runtime contracts and tests can change. Finish only when
-the shared Work object and the long-lived observer protocol are both gone.
+Completed against Durin `f0abd8e82` plus this commit and local UE 5.8.2 CL 56702186.
+Engine and Sandbox searches found direct Renderer and cooked requests,
+automatic primitives and preview copies. The old synchronous Changed callback
+interpreted a rejected zero ID as stale and requeued it on every tick.
+Shared peers already reused one admission. The ABI and callers migrate together.
+
+RHI observations have no GraphEvent prerequisite. Under one manager mutex,
+register only pending IDs and count unique dependencies per weak owner.
+The final transition queues the owner once. RT shutdown can clear the same
+table without touching objects. This replaces the proposed terminal ID queue
+and GT reverse index. One current set per component plus GT reset before
+replacement removes the need for a second job sequence. Delivery rechecks
+the current IDs and proxy on GT. Registration racing a terminal transition
+either joins the wait or sees the settled state inline. No partial wakeups.
+
+Live material release checks affected bindings after unlocking, before
+detaching the resource. Batch updates handle reparenting and rejected
+owners. Registration checks stale PostLoad coverage. Settings publication
+and full invalidation flag a single global GT refresh. Version-filtered RT
+cleanup cannot retire newer coverage. Diagnostics expire on retirement.
+Tests now observe admission errors, native references, readiness and scene
+publication instead of arbitrary callback reentry and cumulative progress.
+
+Validation on Win64-Debug-DurinEditor passed all 15 targets listed below.
+RendererSceneContractTests and MeshPSOPrecacheVulkanTests passed again after
+the final test edits. The regression uses a deliberately mismatched Renderer
+snapshot for eight ticks, then settings and material edits. Nested collection
+forces a duplicate ID and out-of-order completion with a peer replaced before
+dispatch. RHI tests in the scene suite cover boosts, duplicate cached releases
+and failure. Real Vulkan coverage includes shutdown and material withdrawal.
+
+- RendererSceneContractTests, MeshPSOPrecacheVulkanTests,
+  StaticMeshRenderPreparationVulkanTests, RendererResourceReloadVulkanTests,
+  WorldTests, WaterSurfaceRenderingVulkanTests, MaterialRuntimeTests,
+  StaticMeshTests and ThumbnailVulkanTests
+- ThumbnailTests, MaterialThumbnailTests, TextureThumbnailTests,
+  StaticMeshThumbnailTests, EditorShellTests and ContentBrowserWorkflowTests
+
+Win64-Debug-DurinGame passed MaterialGamePreparationTests. Build-only
+coverage includes MaterialCookGameDrawTests on Game and
+MeshPSOPrecacheVulkanQualificationTests and VolumetricCloudVulkanTests on
+Editor. GPU timing and cooked-corpus qualification were not run. No
+per-frame owner scan was added. Cost of affected-binding discovery during
+large material update batches was not benchmarked.
 
 ## Goal
 
@@ -80,11 +119,11 @@ or reintroducing continuous observation does not meet the goal.
 
 ### Stage 0: Trace consumers and choose the completion route
 
-- [ ] Search every project declared in `Durin.dworkspace` for Work, request
+- [x] Search every project declared in `Durin.dworkspace` for Work, request
   handles, progress fields, job-set APIs, boosts, notifications and test hooks.
   Trace GT submission, RT pumping, invalidation, component registration and
   renderer shutdown. Identify direct consumers without a component owner.
-- [ ] Record the one-shot scheduling primitive, synchronization boundary,
+- [x] Record the one-shot scheduling primitive, synchronization boundary,
   diagnostic lifetime, and invalidation producer for each supported change.
   Locate the earliest safe proxy withdrawal or recreation point. Capture a
   rejection retry regression and a shared component baseline.
@@ -96,14 +135,14 @@ reason for removal.
 
 Depends on Stage 0.
 
-- [ ] Separate rejection, terminal failure, stale coverage and unsubmitted
+- [x] Separate rejection, terminal failure, stale coverage and unsubmitted
   demand in both automatic submission and owner processing. Test repeated
   ticks, mixed accepted and rejected inputs, and recovery on a real edit.
-- [ ] Replace public progress counts and redundant readiness flags with
+- [x] Replace public progress counts and redundant readiness flags with
   state and diagnostic queries. Move necessary count assertions to collector
   or RHI evidence. Remove thumbnail request copies, their accessors and
   ownership assertions. Preserve thumbnail readiness and failure reporting.
-- [ ] Forward boosts only on an effective increase. Test reentrant boosts
+- [x] Forward boosts only on an effective increase. Test reentrant boosts
   during collection, repeated ticks, peer promotion and optional priority.
 
 Exit when a terminal rejection cannot loop, intermediate counts do not wake
@@ -113,11 +152,11 @@ components and unchanged priorities cause no RHI boost calls.
 
 Depends on A.
 
-- [ ] Move phase, priority, error and mutable counters into the authoritative
+- [x] Move phase, priority, error and mutable counters into the authoritative
   manager entry. Query by numeric ID under existing synchronization. Batch
   component queries when needed. Remove multi-atomic snapshot assembly,
   atomic shared diagnostics and CAS priority updates.
-- [ ] Define missing-ID and config/reload staleness at lookup. Preserve the
+- [x] Define missing-ID and config/reload staleness at lookup. Preserve the
   reentrant admission ID check, shared failures, cached release ordering and
   completed coverage. Keep any temporary Work usage limited to delivery
   during the migration. Do not create a parallel state cache.
@@ -129,15 +168,15 @@ the component can evaluate readiness using IDs without shared Work state.
 
 Depends on B.
 
-- [ ] Replace per-request immediate callbacks and partial progress events
+- [x] Replace per-request immediate callbacks and partial progress events
   with the selected aggregate completion route. Resolve empty sets inline.
   Keep failure and retirement from publishing success. Preserve GT-only
   owner resolution, stale job rejection and priority promotion.
-- [ ] Remove the generic Finished/Changed pair, callback-driven Poll and
+- [x] Remove the generic Finished/Changed pair, callback-driven Poll and
   unused public job-set setters or getters. Retain only the job identity and
   completion bookkeeping used by production. Isolate the old invalidation
   path until D covers its producers.
-- [ ] Test shared requests, duplicate IDs, out-of-order completion, reset of
+- [x] Test shared requests, duplicate IDs, out-of-order completion, reset of
   one peer, owner destruction, replacement before GT dispatch and no redundant
   proxy creation. Verify AlwaysCreate, delayed proxies and optional-only work.
 
@@ -148,15 +187,15 @@ and no component requires per-request progress callbacks.
 
 Depends on C. Replace each old invalidation producer and its consumer together.
 
-- [ ] Route accepted program changes, effective depth or sky policy changes,
+- [x] Route accepted program changes, effective depth or sky policy changes,
   reparenting, detach and recovery through targeted material updates. Check
   registered, withheld and unsubmitted owners. Preserve unaffected peers,
   numeric edits and unchanged publication without unnecessary recollection.
-- [ ] Route settings changes, shader reload, global clear and shutdown
+- [x] Route settings changes, shader reload, global clear and shutdown
   through Renderer and GT owner processing. Verify old and new settings can
   overlap safely, disabled policy does not withdraw a visible proxy, and
   closing the manager never schedules fresh work.
-- [ ] Delete persistent Subscribe, notification lists and mutexes,
+- [x] Delete persistent Subscribe, notification lists and mutexes,
   subscription tokens, CompletionEpoch and generic owner callback queues.
   Keep only transient completion delivery. Verify no retained listeners
   after readiness and no per-frame scan of all owners.
@@ -168,14 +207,14 @@ obsolete proxies from drawing, including preview and paused worlds.
 
 Depends on D. Deletion is mandatory.
 
-- [ ] Delete `FMaterialPSOPrecacheWork`, shared request wrappers, temporary
+- [x] Delete `FMaterialPSOPrecacheWork`, shared request wrappers, temporary
   bridges and obsolete tests. Migrate material, Renderer, component,
   thumbnail, Game and test APIs to numeric IDs, explicit admission errors
   and component completion. Remove stale comments and test-only accessors.
-- [ ] Search all project roots for removed symbols and equivalent ownership
+- [x] Search all project roots for removed symbols and equivalent ownership
   or callback protocols under other names. Verify bounded live entries and
   pending waiters across churn, repeated invalidation and late teardown.
-- [ ] Update [material and component contracts](../Runtime/Rendering/Pipeline/LoadPreparation.md#material-requests),
+- [x] Update [material and component contracts](../Runtime/Rendering/Pipeline/LoadPreparation.md#material-requests),
   material update guidance and affected test contracts. Review the diff
   and record final validation evidence and remaining gaps here.
 

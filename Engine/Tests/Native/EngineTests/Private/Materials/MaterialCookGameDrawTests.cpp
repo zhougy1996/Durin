@@ -195,7 +195,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	{
 		Leaf->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
 		EXPECT_FALSE(Leaf->GetGameThreadShaderMap(Level));
-		std::vector<FMaterialPSOPrecacheRequest> Rejected;
+		std::vector<FMaterialPSOPrecacheRequestID> Rejected;
 		EXPECT_FALSE(Leaf->PrecachePSOs(Renderer, Level, Factories, {}, EPSOPrecachePriority::High, Rejected));
 		EXPECT_TRUE(Rejected.empty());
 		EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
@@ -244,13 +244,12 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	PSOPrecacheValidation::SetEnabled(true);
 	struct FValidationScope { ~FValidationScope() { PSOPrecacheValidation::SetEnabled(false); } } ValidationScope;
 #endif
-	std::vector<FMaterialPSOPrecacheRequest> Requests;
+	std::vector<FMaterialPSOPrecacheRequestID> Requests;
 	const auto Precache = [&](DMaterialInterface& Material, EMaterialQualityLevel Quality) {
-		std::vector<FMaterialPSOPrecacheRequest> Submitted;
+		std::vector<FMaterialPSOPrecacheRequestID> Submitted;
 		const auto Admission = Material.PrecachePSOs(Renderer, Level, Factories, {}, EPSOPrecachePriority::High, Submitted, Quality);
 		ASSERT_TRUE(Admission) << Admission.error();
 		ASSERT_EQ(Submitted.size(), 1u);
-		ASSERT_GT(Submitted.front().GetProgress().Pipelines, 0u) << Submitted.front().GetDiagnostic();
 		Requests.push_back(Submitted.front());
 	};
 	size_t Index = 0;
@@ -317,11 +316,11 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		++Index;
 	}
 	if (Variant == ECookedInstanceVariant::Inherited) ASSERT_NO_FATAL_FAILURE(Precache(*Leaf, Low));
-	EXPECT_EQ(Requests[Parent].GetValue() != Requests[Middle].GetValue(), bMiddleOwnsResource);
-	EXPECT_EQ(Requests[Middle].GetValue() != Requests[TextureOverride].GetValue(), bLeafOwnsProgram);
+	EXPECT_EQ(Requests[Parent] != Requests[Middle], bMiddleOwnsResource);
+	EXPECT_EQ(Requests[Middle] != Requests[TextureOverride], bLeafOwnsProgram);
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 	while (std::ranges::any_of(Requests, [](const auto& Request) {
-		return Request.GetProgress().State == EMaterialPSOPrecacheState::Pending;
+		return FMaterialPSORequestManager::Get().GetState(Request) == EMaterialPSOPrecacheState::Pending;
 	}) && std::chrono::steady_clock::now() < Deadline)
 	{
 		EnqueueRenderCommand("PumpCookedMaterialPSOs", [&](FRHICommandListImmediate& Commands) {
@@ -331,7 +330,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		FlushRenderingCommands();
 		std::this_thread::yield();
 	}
-	for (const auto& Request : Requests) ASSERT_TRUE(Request.GetProgress().bRequiredReady) << Request.GetDiagnostic();
+	for (const auto& Request : Requests) ASSERT_EQ(FMaterialPSORequestManager::Get().GetState(Request), EMaterialPSOPrecacheState::Ready) << FMaterialPSORequestManager::Get().GetDiagnostic(Request);
 	ASSERT_EQ(Maps[Parent] != Maps[Middle], bMiddleOwnsProgram);
 	ASSERT_EQ(Maps[Parent]->ShaderMapId != Maps[Middle]->ShaderMapId, bMiddleOwnsProgram);
 	ASSERT_EQ(Maps[Middle] != Maps[TextureOverride], bLeafOwnsProgram);

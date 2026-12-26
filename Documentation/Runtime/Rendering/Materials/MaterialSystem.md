@@ -474,7 +474,10 @@ retain command order even inside a context.
 
 The context only batches publication. It keeps components registered and
 retires affected draw commands in render order without a global flush.
-A real parent change also refreshes component PSO requests for affected
+When a live resource retires PSO coverage, the game thread checks affected
+bindings, including withheld primitives and descendants. A delayed proxy
+with stale coverage leaves the scene before the next draw. Automatic
+precaching must be enabled for this withdrawal. A parent change refreshes component PSO requests for affected
 primitives that already requested precaching. Static switch and property
 edits schedule compilation through the material owner before publication.
 Compile completion and shader reload can submit the resulting state

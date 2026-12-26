@@ -420,9 +420,9 @@ namespace Durin
 		for (const auto& Resource : CompilationState.Resources)
 		{
 			MaterialReload::Forget(*Resource);
-			Resource->Material.Reset();
 			// A retained proxy still owns the render-thread installation after asset detachment.
 			Resource->ClearAcceptedProgram(bNotify);
+			Resource->Material.Reset();
 		}
 		CompilationState.Resources.clear();
 	}

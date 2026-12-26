@@ -1,109 +1,45 @@
 #include "PSOPrecacheComponent.h"
 
-#include "CoreGlobals.h"
-#include "RenderingThread.h"
-
 namespace Durin
 {
-	namespace
-	{
-		std::mutex GOwnerNotificationsMutex;
-		std::vector<std::function<void()>> GOwnerNotifications;
-	}
-	auto FPSOPrecacheComponentData::DispatchOwnerNotifications() -> void
-	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		std::vector<std::function<void()>> Pending;
-		{ std::lock_guard Lock(GOwnerNotificationsMutex); Pending.swap(GOwnerNotifications); }
-		for (auto& Notify : Pending) Notify();
-	}
-	static auto CheckPrecacheOwnerThread() -> void { if (GIsGameThreadIdInitialized) CheckGameThread(); }
-	FPSOPrecacheComponentData::~FPSOPrecacheComponentData() { if (CompletionEpoch) ++*CompletionEpoch; }
+	FPSOPrecacheComponentData::~FPSOPrecacheComponentData() { Reset(); }
+
 	auto FPSOPrecacheComponentData::Reset() -> void
 	{
-		CheckPrecacheOwnerThread();
-		require(LatestPSOPrecacheJobSet != std::numeric_limits<uint64>::max());
-		++LatestPSOPrecacheJobSet;
-		if (CompletionEpoch) *CompletionEpoch = LatestPSOPrecacheJobSet;
-		Called = false; Completion = {}; Subscriptions.clear(); MaterialPSOPrecacheRequests.clear();
+		if (!Owner.IsNull()) FMaterialPSORequestManager::Get().StopWaiting(Owner, Requests);
+		Owner = {};
+		Requests.clear();
+		AdmissionError.clear();
+		Called = false;
 	}
-	auto FPSOPrecacheComponentData::SetMaterialPSOPrecacheData(std::vector<FMaterialPSOPrecacheRequest> Requests,
-		std::function<void()> Finished, std::function<void()> Changed) -> void
+
+	auto FPSOPrecacheComponentData::SetRequests(std::vector<FMaterialPSOPrecacheRequestID> IDs, FObjectKey WaitingOwner) -> void
 	{
-		CheckPrecacheOwnerThread();
-		if (!CompletionEpoch) CompletionEpoch = std::make_shared<std::atomic<uint64>>(0);
-		Reset(); Called = true;
-		MaterialPSOPrecacheRequests = std::move(Requests); Completion = std::move(Finished);
-		if (Changed)
-		{
-			const std::weak_ptr<std::atomic<uint64>> Epoch = CompletionEpoch;
-			const auto JobSet = LatestPSOPrecacheJobSet;
-			auto Queued = std::make_shared<std::atomic_bool>(false);
-			for (const auto& Request : MaterialPSOPrecacheRequests)
-				Subscriptions.push_back(Request.Subscribe([Epoch, JobSet, Queued, Changed] {
-					if (GIsGameThreadIdInitialized && IsInGameThread())
-					{
-						if (const auto Current = Epoch.lock(); Current && Current->load() == JobSet) Changed();
-						return;
-					}
-					if (Queued->exchange(true)) return;
-					std::lock_guard Lock(GOwnerNotificationsMutex);
-					GOwnerNotifications.emplace_back([Epoch, JobSet, Queued, Changed] {
-						Queued->store(false);
-						if (const auto Current = Epoch.lock(); Current && Current->load() == JobSet) Changed();
-					});
-				}));
-		}
+		Reset();
+		Called = true;
+		Requests = std::move(IDs);
+		Owner = WaitingOwner;
+		if (!Owner.IsNull()) FMaterialPSORequestManager::Get().WaitForRequests(Owner, Requests);
 	}
+
 	auto FPSOPrecacheComponentData::GetState() const -> EMaterialPSOPrecacheState
 	{
 		if (!Called) return EMaterialPSOPrecacheState::Canceled;
-		bool Pending = false;
-		for (const auto& Request : MaterialPSOPrecacheRequests)
-		{
-			const auto State = Request.GetProgress().State;
-			if (State == EMaterialPSOPrecacheState::Pending) Pending = true;
-			else if (State != EMaterialPSOPrecacheState::Ready) return State;
-		}
-		return Pending ? EMaterialPSOPrecacheState::Pending : EMaterialPSOPrecacheState::Ready;
+		if (!AdmissionError.empty()) return EMaterialPSOPrecacheState::Failed;
+		return FMaterialPSORequestManager::Get().CheckRequests(Requests);
 	}
-	auto FPSOPrecacheComponentData::IsPSOPrecaching() const -> bool
+
+	auto FPSOPrecacheComponentData::GetDiagnostic() const -> std::string
 	{
-		CheckPrecacheOwnerThread();
-		return Called && std::ranges::any_of(MaterialPSOPrecacheRequests,
-			[](const auto& Request) { return Request.GetProgress().State == EMaterialPSOPrecacheState::Pending; });
+		if (!AdmissionError.empty()) return AdmissionError;
+		for (const auto Id : Requests)
+			if (auto Error = FMaterialPSORequestManager::Get().GetDiagnostic(Id); !Error.empty()) return Error;
+		return {};
 	}
-	auto FPSOPrecacheComponentData::IsReadyForProxyCreation() const -> bool
-	{
-		CheckPrecacheOwnerThread();
-		return Called && std::ranges::all_of(MaterialPSOPrecacheRequests,
-			[](const auto& Request) { return Request.GetProgress().bRequiredReady; });
-	}
+
 	auto FPSOPrecacheComponentData::CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority Priority) -> bool
 	{
-		CheckPrecacheOwnerThread();
-		for (const auto& Request : MaterialPSOPrecacheRequests) Request.BoostPriority(Priority);
-		return IsPSOPrecaching();
-	}
-	auto FPSOPrecacheComponentData::SetLatestJobSetCompleted(uint64 JobSet) -> bool
-	{
-		CheckPrecacheOwnerThread();
-		if (JobSet != LatestPSOPrecacheJobSet || GetState() != EMaterialPSOPrecacheState::Ready) return false;
-		return Poll() == EMaterialPSOPrecacheState::Ready;
-	}
-	auto FPSOPrecacheComponentData::Poll() -> EMaterialPSOPrecacheState
-	{
-		CheckPrecacheOwnerThread();
-		const auto State = GetState();
-		if (State == EMaterialPSOPrecacheState::Ready && LatestPSOPrecacheJobSetCompleted != LatestPSOPrecacheJobSet)
-		{
-			LatestPSOPrecacheJobSetCompleted = LatestPSOPrecacheJobSet;
-			const auto Epoch = CompletionEpoch;
-			const auto JobSet = LatestPSOPrecacheJobSet;
-			auto Finished = std::exchange(Completion, {});
-			if (Finished) Finished(); // Reentrant Reset/replacement cannot publish the old set afterward.
-			return Epoch->load() == JobSet ? State : EMaterialPSOPrecacheState::Canceled;
-		}
-		return State;
+		return !Requests.empty()
+			&& FMaterialPSORequestManager::Get().CheckRequests(Requests, Priority) == EMaterialPSOPrecacheState::Pending;
 	}
 }

@@ -20,7 +20,7 @@ namespace Durin
 		RENDERER_API auto StartupModule() -> void override;
 		RENDERER_API auto GetSceneRenderPreparationConfig(ERHIFeatureLevel FeatureLevel) const -> FSceneRenderPreparationConfig override;
 		RENDERER_API auto SetPreparationSettings(const FRendererPreparationSettings& Settings) -> bool override;
-		RENDERER_API auto PrecacheMaterialPSOs(FMaterialPSOPrecacheParams Params) -> FMaterialPSOPrecacheRequest override;
+		RENDERER_API auto PrecacheMaterialPSOs(FMaterialPSOPrecacheParams Params) -> FMaterialPSOAdmission override;
 		RENDERER_API auto ShutdownModule() -> void override;
 #if DURIN_WITH_EDITOR
 		RENDERER_API auto RenderHitProxies(FRHICommandListImmediate&, FSceneInterface*, const FHitProxyRenderRequest&) -> std::shared_ptr<const FHitProxyMap> override;

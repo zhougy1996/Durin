@@ -3042,34 +3042,34 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 		EXPECT_NE(HighProgram->ShaderMapId, LowProgram->ShaderMapId);
 	const auto Factory = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey()); ASSERT_TRUE(Factory);
 	const std::array Factories{FPSOPrecacheVertexFactoryData(&Factory->GetType())};
-	std::vector<FMaterialPSOPrecacheRequest> Repeated;
+	std::vector<FMaterialPSOPrecacheRequestID> Repeated;
 	ASSERT_TRUE(Material->PrecachePSOs(Renderer, ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, Repeated));
 	ASSERT_EQ(Repeated.size(), 1u);
 	ASSERT_EQ(LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests().size(), 1u);
-	EXPECT_EQ(Repeated[0].GetValue(), LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests()[0].GetValue());
+	EXPECT_EQ(Repeated[0], LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests()[0]);
 	{
 		Testing::FRenderTestEngine Host(Renderer, EWorldType::Game);
 		Testing::FEngineTestEnvironment EngineEnv(&Host);
-		std::vector<FMaterialPSOPrecacheRequest> ViaHost;
+		std::vector<FMaterialPSOPrecacheRequestID> ViaHost;
 		ASSERT_TRUE(Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, ViaHost));
 		ASSERT_EQ(ViaHost.size(), 1u);
-		EXPECT_EQ(ViaHost[0].GetValue(), Repeated[0].GetValue());
+		EXPECT_EQ(ViaHost[0], Repeated[0]);
 		if (HighScene->GetFeatureLevel() != ERHIFeatureLevel::ES3_1)
 		{
 			const auto HighRequests = HighComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequests();
 			ASSERT_EQ(HighRequests.size(), 1u);
-			EXPECT_NE(ViaHost[0].GetValue(), HighRequests[0].GetValue());
+			EXPECT_NE(ViaHost[0], HighRequests[0]);
 		}
 		// Rejection must preserve the caller's existing observations.
 		EngineEnv.SetEngine(nullptr);
 		EXPECT_FALSE(Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, ViaHost));
 		ASSERT_EQ(ViaHost.size(), 1u);
-		EXPECT_EQ(ViaHost[0].GetValue(), Repeated[0].GetValue());
-		EXPECT_TRUE(ViaHost[0].IsCurrent());
+		EXPECT_EQ(ViaHost[0], Repeated[0]);
+		EXPECT_NE(FMaterialPSORequestManager::Get().GetState(ViaHost[0]), EMaterialPSOPrecacheState::Stale);
 		EXPECT_FALSE(Material->PrecachePSOs(Renderer, static_cast<ERHIFeatureLevel>(255), Factories, {}, EPSOPrecachePriority::Medium, ViaHost));
 		ASSERT_EQ(ViaHost.size(), 1u);
-		EXPECT_EQ(ViaHost[0].GetValue(), Repeated[0].GetValue());
-		EXPECT_TRUE(ViaHost[0].IsCurrent());
+		EXPECT_EQ(ViaHost[0], Repeated[0]);
+		EXPECT_NE(FMaterialPSORequestManager::Get().GetState(ViaHost[0]), EMaterialPSOPrecacheState::Stale);
 	}
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 		for (auto* Scene : {HighScene, LowScene}) {
@@ -3526,7 +3526,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 		if (!SceneLessPicking) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	} while (!SceneLessPicking && std::chrono::steady_clock::now() < PickingDeadline);
 	ASSERT_TRUE(SceneLessPicking);
-	std::vector<FMaterialPSOPrecacheRequest> UpdatedRequests;
+	std::vector<FMaterialPSOPrecacheRequestID> UpdatedRequests;
 	FScopedRenderThreadBlocker ConfigUpdateBlocker;
 	struct FConfigUpdateDrain {
 		FScopedRenderThreadBlocker& Blocker;
@@ -3544,29 +3544,27 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 		FGeometryQualificationFrame Frame(Commands);
 		Renderer.BeginFrame_RenderThread(Commands);
 		ASSERT_EQ(UpdatedRequests.size(), 1u);
-		EXPECT_TRUE(UpdatedRequests[0].IsCurrent());
-		EXPECT_GT(UpdatedRequests[0].GetProgress().Pipelines, 0u);
+		EXPECT_NE(FMaterialPSORequestManager::Get().GetState(UpdatedRequests[0]), EMaterialPSOPrecacheState::Stale);
 	});
 	auto Settings = InitialConfig.Settings;
 	Settings.bHybrid = false;
 	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
 	Settings.bHitProxy = false;
 	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
-	EXPECT_FALSE(Repeated[0].IsCurrent());
-	EXPECT_FALSE(Repeated[0].GetProgress().bRequiredReady);
+	EXPECT_EQ(FMaterialPSORequestManager::Get().GetState(Repeated[0]), EMaterialPSOPrecacheState::Stale);
+	EXPECT_NE(FMaterialPSORequestManager::Get().GetState(Repeated[0]), EMaterialPSOPrecacheState::Ready);
 	const auto Updated = Renderer.GetSceneRenderPreparationConfig(LowScene->GetFeatureLevel());
 	EXPECT_GT(Updated.Version, InitialConfig.Version);
 	// Admit before the queued render-thread update: it must survive old-work retirement.
 	ASSERT_TRUE(Material->PrecachePSOs(Renderer, LowScene->GetFeatureLevel(), Factories, {}, EPSOPrecachePriority::Medium, UpdatedRequests));
 	ASSERT_EQ(UpdatedRequests.size(), 1u);
-	EXPECT_NE(UpdatedRequests[0].GetValue(), Repeated[0].GetValue());
+	EXPECT_NE(UpdatedRequests[0], Repeated[0]);
 	// Collection and cache submission finish even while the old RT config is installed.
-	EXPECT_EQ(UpdatedRequests[0].GetProgress().Pipelines, DirectEntries.size() + 2u);
 	ConfigUpdateBlocker.Release();
 	FlushRenderingCommands();
-	EXPECT_TRUE(UpdatedRequests[0].IsCurrent());
+	EXPECT_NE(FMaterialPSORequestManager::Get().GetState(UpdatedRequests[0]), EMaterialPSOPrecacheState::Stale);
 	const auto UpdatedDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-	while (!UpdatedRequests[0].GetProgress().bRequiredReady && std::chrono::steady_clock::now() < UpdatedDeadline) {
+	while (FMaterialPSORequestManager::Get().GetState(UpdatedRequests[0]) == EMaterialPSOPrecacheState::Pending && std::chrono::steady_clock::now() < UpdatedDeadline) {
 		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 			FGeometryQualificationFrame Frame(Commands);
 			Renderer.BeginFrame_RenderThread(Commands);
@@ -3576,7 +3574,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 		DPrimitiveComponent::ProcessPSOPrecacheRequests(HighWorld.Get());
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
-	ASSERT_TRUE(UpdatedRequests[0].GetProgress().bRequiredReady) << UpdatedRequests[0].GetDiagnostic();
+	ASSERT_EQ(FMaterialPSORequestManager::Get().GetState(UpdatedRequests[0]), EMaterialPSOPrecacheState::Ready) << FMaterialPSORequestManager::Get().GetDiagnostic(UpdatedRequests[0]);
 	Settings.bForward = false;
 	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {

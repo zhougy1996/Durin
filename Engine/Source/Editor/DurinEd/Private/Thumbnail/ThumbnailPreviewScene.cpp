@@ -113,13 +113,10 @@ namespace Durin
 	}
 	auto FThumbnailPreviewScene::PreparePrimitive(DPrimitiveComponent& Primitive, FThumbnailDrawContext& Context) -> std::expected<bool, std::string>
 	{
-		// Publish the bound material before retaining this job's PSO requests.
+		// Publish the bound material before checking component readiness.
 		if (auto* World = GetWorld()) World->SendAllEndOfFrameUpdates();
 		const bool Pending = Primitive.CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority::Highest);
 		const auto& Data = Primitive.GetPSOPrecacheComponentData();
-		const auto Requests = Data.GetMaterialPSOPrecacheRequests();
-		// Keep this job's PSOs alive when the shared preview component is unbound.
-		Context.ComponentPSOs.assign(Requests.begin(), Requests.end());
 		if (IsComponentPSOPrecachingEnabled() && !Data.IsReadyForProxyCreation())
 		{
 			if (Pending) return false;

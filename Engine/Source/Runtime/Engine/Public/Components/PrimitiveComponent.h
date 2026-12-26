@@ -59,7 +59,12 @@ namespace Durin
 		ENGINE_API auto IsPSOPrecacheReadyForProxyCreation() -> bool;
 		ENGINE_API auto SetPSOPrecacheProxyCreationStrategy(EPSOPrecacheProxyCreationStrategy Strategy) -> void;
 		auto GetPSOPrecacheProxyCreationStrategy() const -> EPSOPrecacheProxyCreationStrategy { return PSOPrecacheProxyCreationStrategy; }
-		auto GetPSOPrecacheDiagnostic() const -> const std::string& { return PSOPrecacheDiagnostic; }
+		auto GetPSOPrecacheDiagnostic() const -> std::string
+		{
+			return bPSOPrecacheSubmissionPending ? "Waiting for Renderer, RHI and accepted material programs."
+				: PSOPrecacheComponentData.GetDiagnostic();
+		}
+		auto RefreshStalePSOPrecache() -> void;
 		// Called by engine/world owner ticks, including editor and paused worlds.
 		ENGINE_API static auto ProcessPSOPrecacheRequests(DWorld* World = nullptr) -> void;
 		ENGINE_API static auto GetPendingPSOPrecacheComponentCount() -> size_t;
@@ -80,8 +85,6 @@ namespace Durin
 		ENGINE_API auto MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags DirtyFlags = EPrimitiveRenderStateDirtyFlags::Proxy) -> void;
 		auto GetPSOPrecacheComponentData() -> FPSOPrecacheComponentData& { return PSOPrecacheComponentData; }
 		auto GetPSOPrecacheComponentData() const -> const FPSOPrecacheComponentData& { return PSOPrecacheComponentData; }
-		auto SetMaterialPSOPrecacheData(std::vector<FMaterialPSOPrecacheRequest> Requests, std::function<void()> Finished = {}) -> void
-		{ PSOPrecacheComponentData.SetMaterialPSOPrecacheData(std::move(Requests), std::move(Finished)); }
 		auto IsPSOPrecaching() const -> bool { return bPSOPrecacheSubmissionPending || PSOPrecacheComponentData.IsPSOPrecaching(); }
 		ENGINE_API auto SetCastShadow(bool bValue) -> void;
 		ENGINE_API auto SetRenderInMainPass(bool bValue) -> void;
@@ -157,7 +160,6 @@ namespace Durin
 		bool bPSOPrecacheSubmissionPending = false;
 		bool bProcessingPSOPrecache = false;
 		EPSOPrecacheProxyCreationStrategy PSOPrecacheProxyCreationStrategy = EPSOPrecacheProxyCreationStrategy::DelayUntilPSOPrecached;
-		std::string PSOPrecacheDiagnostic;
 		// Non-owning publication token; the scene keeps the proxy alive until its removal command runs.
 		FPrimitiveSceneProxy* SceneProxy = nullptr;
 		mutable FCollisionGeometryRef CachedCollisionGeometry;

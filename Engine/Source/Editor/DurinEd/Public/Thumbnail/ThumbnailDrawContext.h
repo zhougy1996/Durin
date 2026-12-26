@@ -8,11 +8,10 @@ namespace Durin
 {
 	class DObject;
 	class FThumbnailPreviewScene;
-	class FMaterialPSOPrecacheRequest;
 	class FAssetThumbnailPool;
 	struct FThumbnailManagerTestAccess;
 
-	// One pool-owned draw attempt. Validation snapshots and PSO requests
+	// One pool-owned draw attempt. Validation snapshots
 	// live here until readback completes; renderers supply no session factory.
 	class FThumbnailDrawContext final
 	{
@@ -34,7 +33,6 @@ namespace Durin
 		friend class FThumbnailPreviewScene;
 		std::shared_ptr<const struct FSkyLightUpdateStatus> SkyStatus;
 		uint64 SkyPublication = 0;
-		std::vector<FMaterialPSOPrecacheRequest> ComponentPSOs;
 		friend struct FThumbnailManagerTestAccess;
 		DURINED_API auto DrawPrepared(class DThumbnailRenderer& Renderer, DObject* Object, FThumbnailRenderTarget& Output) -> void;
 		enum class EState : uint8 { Waiting, Drawing, Submitted, Failed };
