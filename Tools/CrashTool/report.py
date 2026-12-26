@@ -10,3 +10,4 @@ class CrashAnalysis:
     diagnostic: str
     command: tuple[str, ...] = ()
     exit_code: int = 1
+    faulting_thread: int | None = None

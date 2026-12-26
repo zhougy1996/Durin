@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from datetime import datetime
 import json
+import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 import time
 from uuid import UUID
 
@@ -18,8 +20,10 @@ def _validate_stack(report: dict) -> None:
     if not isinstance(images, list) or not images:
         raise ValueError("missing images")
     for image in images:
-        if not isinstance(image, dict) or type(image.get("base")) is not int or image["base"] < 0:
+        if not isinstance(image, dict) or type(image.get("base")) is not int or not 0 <= image["base"] < 2**64:
             raise ValueError("invalid image base")
+        if "size" in image and (type(image["size"]) is not int or image["size"] < 0):
+            raise ValueError("invalid image size")
     for thread in threads:
         if not isinstance(thread, dict) or not isinstance(thread.get("frames", []), list):
             raise ValueError("invalid thread")
@@ -27,6 +31,9 @@ def _validate_stack(report: dict) -> None:
             index, offset = frame["imageIndex"], frame["imageOffset"]
             if type(index) is not int or not 0 <= index < len(images) or type(offset) is not int or offset < 0:
                 raise ValueError("invalid frame reference")
+            image = images[index]
+            if image["base"] + offset >= 2**64 or (image.get("size") and offset >= image["size"]):
+                raise ValueError("frame outside image")
 
 
 def parse_incident(data: bytes, artifact: CrashArtifact) -> dict:
@@ -86,11 +93,17 @@ def find_incident(artifact: CrashArtifact, explicit: Path | None, wait: float,
             raise ValueError("ambiguous incident reports, select one with --report")
         if matches:
             data, report = matches.popitem()
+            # Publish only a complete copy, without overwriting a concurrent analysis.
             try:
-                with retained.open("xb") as output:
+                with NamedTemporaryFile(dir=artifact.directory) as output:
                     output.write(data)
+                    output.flush()
+                    os.link(output.name, retained)
             except FileExistsError:
                 return parse_incident(retained.read_bytes(), artifact)
+            except OSError:
+                # Read-only copied contexts can still be analyzed.
+                pass
             return report
         remaining = deadline - time.monotonic()
         if remaining <= 0:

@@ -33,7 +33,13 @@ Rebuilding the Game receipt after changing GameExport aligned Cook fingerprints.
 DebugDelivery under `Build/CrashProbe` contains 20 UUID/arm64-verified private
 bundles for 22 images. External Tracy and Vulkan were absent as expected.
 Neither the delivery nor its zip contains dSYMs. Optimized probe PIDs 72469
-and 72514 retained source lines. Next: Stage 4.
+and 72514 retained source lines.
+
+Stage 4 on `fb086ed87` with the analyzer passed replay of all four Stage 0
+reports against their original renamed dSYM. Both memory faults resolved
+to line 57. A deliberate Debug bundle mismatch on Release PID 72514
+returned status 1, zero source lines and preserved offsets. The matching
+archive returned six source frames. Next: Stage 5.
 
 ## Goal
 
@@ -80,10 +86,10 @@ under Build and record the revision, configuration and limitations here.
 
 ### Stage 4: Symbolicate and report threads
 
-- [ ] Group addresses by image, use matching DWARF and ASLR load bases with
+- [x] Group addresses by image, use matching DWARF and ASLR load bases with
   atos, emit text and JSON with thread, module, function and available lines.
   Keep raw offsets with diagnostics for missing tools or mismatched symbols.
-- [ ] Prove source recovery on the Stage 0 reports and reject incorrect dSYMs.
+- [x] Prove source recovery on the Stage 0 reports and reject incorrect dSYMs.
 
 ### Stage 5: Integrate developer workflows
 

@@ -62,3 +62,53 @@ def test_ambiguity_and_explicit_selection(context, tmp_path):
     one.write_bytes(sample(pid=55))
     with pytest.raises(ValueError, match="PID"):
         find_incident(context, one, 0)
+
+
+def test_atos_uses_image_slide_and_preserves_offset(context, tmp_path):
+    from CrashTool.analysis import analyze_crash
+
+    dwarf = tmp_path / IDENTITY / "Original.dSYM/Contents/Resources/DWARF/Original"
+    dwarf.parent.mkdir(parents=True)
+    dwarf.touch()
+    report = tmp_path / "input.ips"
+    report.write_bytes(sample())
+    with patch("CrashTool.macos.identities", return_value={(IDENTITY, "arm64")}), \
+            patch("CrashTool.macos.subprocess.run") as run:
+        run.return_value.stdout = "Fault() (in Original) (My File.cpp:47)\n"
+        result = analyze_crash(context, tmp_path, report=report, log_directory=tmp_path)
+    assert run.call_args.args[0][-3:] == ["-l", "0x1000", "0x1008"]
+    assert result.exit_code == 0 and result.faulting_thread == 17
+    data = json.loads(result.log_path.with_suffix(".json").read_text())
+    assert data["threads"][0]["frames"][0] == dict(function="Fault()", module=0, offset=8,
+                                                  file="My File.cpp", line=47)
+
+
+@pytest.mark.parametrize("identity", [("wrong", "arm64"), (IDENTITY, "x86_64")])
+def test_mismatched_dwarf_cannot_claim_source(context, tmp_path, identity):
+    from CrashTool.analysis import analyze_crash
+
+    dwarf = tmp_path / "Game.dSYM/Contents/Resources/DWARF/Game"
+    dwarf.parent.mkdir(parents=True)
+    dwarf.touch()
+    report = tmp_path / "input.ips"
+    report.write_bytes(sample())
+    with patch("CrashTool.macos.identities", return_value={identity}), \
+            patch("CrashTool.macos.subprocess.run", side_effect=AssertionError):
+        result = analyze_crash(context, tmp_path, report=report, log_directory=tmp_path)
+    assert result.exit_code != 0
+    text = result.log_path.read_text()
+    assert "mismatch" in text and "Game+0x8" in text
+
+
+def test_missing_tools_keep_thread_and_module(context, tmp_path):
+    from CrashTool.analysis import analyze_crash
+
+    dwarf = tmp_path / "Game.dSYM/Contents/Resources/DWARF/Game"
+    dwarf.parent.mkdir(parents=True)
+    dwarf.touch()
+    report = tmp_path / "input.ips"
+    report.write_bytes(sample())
+    with patch("CrashTool.macos.identities", side_effect=FileNotFoundError("xcrun")):
+        result = analyze_crash(context, tmp_path, report=report, log_directory=tmp_path)
+    assert result.exit_code != 0
+    assert "xcrun" in result.log_path.read_text() and result.faulting_thread == 17
