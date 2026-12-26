@@ -1272,7 +1272,10 @@ namespace Durin::ContentBrowser::Private
 			EEditorIcon::Import, EEditorIcon::Open, EEditorIcon::More, EEditorIcon::Info})
 			EXPECT_TRUE(HasIcon(Id)) << int(Id);
 		EXPECT_TRUE(FindTool("Import"));
-		EXPECT_TRUE(FindTool("Grid"));
+		auto GridButton = FindTool("Grid");
+		ASSERT_TRUE(GridButton);
+		ASSERT_TRUE(GridButton->GetToolTip());
+		EXPECT_EQ(GridButton->GetToolTip()->Text, "Grid");
 		EXPECT_TRUE(FindTool("List"));
 		EXPECT_FALSE(FindTool("Larger thumbnails"));
 		ASSERT_TRUE(Grid->Tile.Compact);

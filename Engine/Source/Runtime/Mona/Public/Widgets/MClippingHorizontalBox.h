@@ -6,7 +6,7 @@ namespace Durin
 {
 	// Auto-sized commands in priority order. The final menu provides an alternate
 	// route to commands that no longer fit. Each command keeps its own enablement.
-	class MClippingHorizontalBox final : public MHorizontalBox
+	class MClippingHorizontalBox : public MHorizontalBox
 	{
 	public:
 		auto AddCommand(const std::shared_ptr<MWidget>& Child, FMonaSlot Layout = {}) -> bool
@@ -22,6 +22,9 @@ namespace Durin
 			Overflow = Menu;
 			return true;
 		}
+
+	protected:
+		auto GetCommands() const -> const std::vector<std::shared_ptr<MWidget>>& { return Commands; }
 
 	private:
 		using MHorizontalBox::AddChild;

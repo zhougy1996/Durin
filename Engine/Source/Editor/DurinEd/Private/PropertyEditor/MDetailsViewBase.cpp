@@ -662,6 +662,7 @@ namespace Durin
 			{
 				auto Columns = Results->NewColumns();
 				Columns->Label = std::make_shared<MEllipsisLabel>(Property->Label);
+				if (!Property->ToolTip.empty()) Columns->Label->SetToolTipText(Property->Label + "\n" + Property->ToolTip);
 				Columns->Grid->AddChild(Columns->Label);
 				Columns->Add(Control);
 				Append(Columns->Grid);

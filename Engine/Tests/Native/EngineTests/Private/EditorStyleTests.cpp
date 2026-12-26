@@ -83,10 +83,16 @@ namespace Durin
 		Bar->AddChild(Tab, FMonaBoxSize::Fill());
 		auto Close = std::make_shared<MTabCloseButton>([&] { ++Closes; });
 		Bar->AddChild(Close, {}, {.Vertical = EMonaAlign::Center});
-		auto Tool = std::make_shared<MEditorTool>(FEditorToolAction{[] { return FMonaMenuEntry{"Save"}; }, [] {}},
+		auto Tool = std::make_shared<MEditorTool>(FEditorToolAction{[] { return FMonaMenuEntry{"Save", "Ctrl+S"}; }, [] {}},
 			EEditorIcon::Count, EEditorIcon::Count);
 		Tool->Initialize();
 		Tool->Refresh(true);
+		const auto Tip = Tool->GetToolTip();
+		ASSERT_TRUE(Tip);
+		EXPECT_EQ(Tip->Text, "Save");
+		EXPECT_EQ(Tip->Shortcut, "Ctrl+S");
+		Tool->Refresh(true);
+		EXPECT_EQ(Tool->GetToolTip(), Tip);
 		Bar->AddChild(Tool);
 		FMonaWidgetRoot Root;
 		Root.SetStyleSource(Theme.GetSource());

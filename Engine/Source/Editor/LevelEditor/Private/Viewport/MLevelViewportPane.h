@@ -25,7 +25,7 @@ namespace Durin::LevelEditor
 						[List, Command] {
 							auto Actions = List.lock();
 							const bool Checked = Actions && Actions->IsActionChecked(Command);
-							return FMonaMenuEntry{Command->GetLabel(Checked), {}, Actions && Actions->CanExecuteAction(Command), Checked};
+							return FMonaMenuEntry{Command->GetLabel(Checked), Command->ActiveChord.ToString(), Actions && Actions->CanExecuteAction(Command), Checked};
 						},
 						[List, Command, Weak] {
 							auto View = Weak.lock();

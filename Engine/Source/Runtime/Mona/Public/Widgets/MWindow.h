@@ -7,6 +7,8 @@
 #include "Window/GenericWindow.h"
 #include "Widgets/MWidget.h"
 
+namespace Durin::Mona { class FMonaApplication; }
+
 namespace Durin
 {
 	// GLFW client units are pixels on Windows and points on Cocoa. The framebuffer
@@ -33,7 +35,9 @@ namespace Durin
 	public:
 		MONA_API ~MWindow() override;
 
-		auto IsRetainedSurface() const -> bool { return IsMounted(); }
+		auto IsRetainedSurface() const -> bool { return IsMounted() || bPopupWindow; }
+		auto IsPopupWindow() const -> bool { return bPopupWindow; }
+		auto IsInputTransparent() const -> bool { return bInputTransparent; }
 		MONA_API auto DrawImmediate() -> void;
 
 		MONA_API auto SetImmediateDrawCallback(std::function<void()> Callback) -> bool;
@@ -138,6 +142,11 @@ namespace Durin
 		MONA_API auto RestoreWindow() -> void;
 
 		MONA_API auto MinimizeWindow() -> void;
+
+	private:
+		friend class Mona::FMonaApplication;
+		bool bPopupWindow = false;
+		bool bInputTransparent = false;
 
 	protected:
 		auto CanMount() const -> bool override { return !ImmediateDraw; }

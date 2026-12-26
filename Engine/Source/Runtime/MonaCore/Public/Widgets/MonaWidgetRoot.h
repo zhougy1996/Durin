@@ -33,6 +33,20 @@ namespace Durin
 		const FMonaWidgetRoot* Target = nullptr; // Identity only. Never dereferenced.
 	};
 
+	enum class EMonaPopupType { Menu, SubMenu, ToolTip };
+
+	// Bounds are owner-local. Draw elements are relative to the popup client origin.
+	struct FMonaPopupLayer
+	{
+		FMonaRect Bounds;
+		std::shared_ptr<const FMonaWindowElementList> Elements;
+		// Stable across paints, unique per menu push within a root. Zero for hints.
+		uint64 MenuId = 0;
+	};
+
+	MONACORE_API auto CalculatePopupWindowPosition(FMonaRect Anchor, FVector2f Desired,
+		FMonaRect WorkArea, EMonaPopupType Type) -> FMonaRect;
+
 	// One application-thread surface. Paint snapshots contain no widget references.
 	class FMonaWidgetRoot
 	{
@@ -43,6 +57,15 @@ namespace Durin
 		MONACORE_API ~FMonaWidgetRoot();
 		MONACORE_API auto SetContent(std::shared_ptr<MWidget> Widget) -> bool;
 		MONACORE_API auto SetSurface(FVector2f LogicalExtent, float PixelScale) -> bool;
+		// No external work area means the popup shares this surface.
+		MONACORE_API auto SetPopupWorkArea(std::optional<FMonaRect> Area) -> void;
+		auto GetPopupWorkArea() const -> std::optional<FMonaRect> { return PopupWorkArea; }
+		auto GetPopupAnchor() const -> std::shared_ptr<MWidget> { return Menus.Host(); }
+		auto GetMenuCount() const -> size_t { return Menus.Stack.size(); }
+		auto GetPopupLayer(size_t Depth = 0) const -> FMonaPopupLayer
+		{
+			return Depth < GetMenuCount() ? Menus.Stack[Depth].Layer : FMonaPopupLayer{};
+		}
 		// Coalesce requests until the next layout or publication boundary.
 		auto SetStyleSet(std::shared_ptr<const FMonaStyleSet> Value) -> void
 		{
@@ -50,13 +73,22 @@ namespace Durin
 		}
 		auto SetStyleSource(std::shared_ptr<const FMonaStyleSource> Source) -> void { StyleSource = std::move(Source); }
 		MONACORE_API auto Update() -> std::shared_ptr<const FMonaWindowElementList>;
-		// Hosts with a frame clock can supply elapsed seconds explicitly.
-		MONACORE_API auto Update(float DeltaSeconds) -> std::shared_ptr<const FMonaWindowElementList>;
+		// TimeSeconds shares the monotonic clock used by Dispatch. DeltaSeconds drives drag scrolling.
+		MONACORE_API auto Update(float DeltaSeconds, std::optional<double> TimeSeconds = {}) -> std::shared_ptr<const FMonaWindowElementList>;
 		// Differential reference. Request before Update, outside traversal or dispatch.
 		auto RequestFullRebuild() -> void { bMeasure = bLayout = bPaint = true; }
 		auto GetLastPaintStats() const -> FMonaPaintStats { return LastPaint; }
 		auto GetSnapshot() const -> std::shared_ptr<const FMonaWindowElementList> { return Snapshot; }
 		auto GetPublishedStyle() const -> const FMonaStyleSet* { return Style.get(); }
+		auto GetStyleSource() const -> const std::shared_ptr<const FMonaStyleSource>& { return StyleSource; }
+		struct FToolTipTarget
+		{
+			std::shared_ptr<MWidget> Widget;
+			uint64 Generation;
+			FVector2f Position;
+			FMonaGeometry Surface;
+		};
+		MONACORE_API auto GetToolTipTarget() const -> std::optional<FToolTipTarget>;
 		// Visible entries from the last arrangement, including the root and popup.
 		auto GetArrangedWidgetCount() const -> size_t { return Entries.size(); }
 		MONACORE_API auto Pick(FVector2f Pixels) -> std::shared_ptr<MWidget>;
@@ -114,7 +146,36 @@ namespace Durin
 		auto FindDirectional(MWidget& Source, MWidget& Scope, EMonaNavigation Direction, bool Wrap) const -> MWidget*;
 		auto ChangeFocus(const std::shared_ptr<MWidget>& Next, EMonaFocusCause Cause,
 			EMonaInputSource Source = EMonaInputSource::Direct) -> bool;
-		auto ClosePopup() -> void;
+		// One active ancestor chain per focus root, shared by both presentation methods.
+		struct FMonaMenuStack
+		{
+			struct FMenu
+			{
+				std::weak_ptr<MWidget> Anchor;
+				std::shared_ptr<MWidget> Content;
+				uint64 Id = 0;
+				size_t Start = 0;
+				FMonaPopupLayer Layer;
+				std::optional<double> HoverOpenedAt;
+			};
+			std::vector<FMenu> Stack;
+			uint64 LastMenuId = 0;
+			std::weak_ptr<MWidget> PendingRow;
+			double Deadline = 0;
+			std::optional<double> LastScreenX;
+			double DeltaX = 0;
+			double MoveTime = 0;
+			std::optional<double> HoverOpenTime;
+			auto RequestToggle(const std::shared_ptr<MWidget>& Row, float PointerX) -> void;
+			auto UpdatePending(FMonaWidgetRoot& Root, double Now) -> void;
+			auto Host() const -> std::shared_ptr<MWidget> { return Stack.empty() ? nullptr : Stack.front().Anchor.lock(); }
+			auto Find(const MWidget* Anchor) const -> size_t;
+			auto IsPeer(const std::shared_ptr<MWidget>& Candidate) const -> bool;
+			auto InsertionIndex(const std::shared_ptr<MWidget>& Anchor) const -> std::optional<size_t>;
+			auto Push(FMonaWidgetRoot& Root, const std::shared_ptr<MWidget>& Anchor, const std::shared_ptr<MWidget>& Content) -> void;
+			auto DismissFrom(FMonaWidgetRoot& Root, size_t Depth) -> void;
+			auto DismissAll(FMonaWidgetRoot& Root) -> void { DismissFrom(Root, 0); }
+		};
 		auto LoseOwnership(const MWidget* Subtree) -> void;
 		auto RefreshLayout() -> void;
 		auto ArrangeTree() -> void;
@@ -149,9 +210,9 @@ namespace Durin
 			static const std::shared_ptr<const FMonaStyleSet> Empty;
 			return StyleSource ? StyleSource->Current : Empty;
 		}
-		std::shared_ptr<MWidget> Popup;
-		std::weak_ptr<MWidget> Anchor;
-		MWidget::FPlacement PlacePopup = nullptr;
+		FMonaMenuStack Menus;
+		std::optional<FMonaRect> PopupWorkArea;
+		size_t PopupStart = 0;
 		// One primary pointer per root. Never retain a row across recycling.
 		struct FClick
 		{
@@ -165,6 +226,17 @@ namespace Durin
 		double DoubleClickInterval = .5;
 		FVector2f DoubleClickHalfExtent{2.f, 2.f};
 		FWeakWidgetPath Hover;
+		std::weak_ptr<MWidget> ToolTipTarget;
+		uint64 ToolTipGeneration = 0;
+		bool bQueryToolTip = false;
+		auto ClearToolTipTarget() -> void
+		{
+			ToolTipTarget.reset();
+			bQueryToolTip = false;
+			++ToolTipGeneration;
+		}
+		uint8 PressedButtons = 0;
+		auto ToolTipInput(const FMonaInput& Event) -> void;
 		std::optional<FVector2f> PointerPixels;
 		bool bRefreshHover = false;
 		uint64 FocusVersion = 0;

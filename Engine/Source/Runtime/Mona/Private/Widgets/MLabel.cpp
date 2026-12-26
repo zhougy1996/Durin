@@ -89,6 +89,16 @@ namespace Durin
 		PaintText(Out, Bounds, Clip, Wrapped);
 	}
 
+	auto MEllipsisLabel::GetToolTip() const -> std::shared_ptr<const FMonaToolTip>
+	{
+		if (auto Explicit = MWidget::GetToolTip()) return Explicit;
+		const auto Bounds = GetArrangedGeometry();
+		if (!Bounds.IsArranged() || GetText().empty() || GetCachedDesiredSize().x <= Bounds.GetLocalSize().x) return {};
+		if (!OverflowTip || OverflowTip->Text != GetText())
+			OverflowTip = std::make_shared<FMonaToolTip>(FMonaToolTip{GetText()});
+		return OverflowTip;
+	}
+
 	auto MEllipsisLabel::FitText(float Available) const -> void
 	{
 		const auto& Full = GetTextLayout();

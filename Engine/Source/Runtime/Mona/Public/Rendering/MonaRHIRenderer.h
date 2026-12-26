@@ -19,12 +19,8 @@ namespace Durin::Mona
 		// Keeps only the newest extent and ignores the size already submitted.
 		auto QueueResize(const FIntPoint& RequestedExtent) -> void
 		{
-			if ((PendingExtent && *PendingExtent == RequestedExtent)
-				|| (!PendingExtent && SubmittedExtent == RequestedExtent))
-			{
-				return;
-			}
-			PendingExtent = RequestedExtent;
+			if (RequestedExtent == SubmittedExtent) PendingExtent.reset();
+			else PendingExtent = RequestedExtent;
 		}
 
 		// Transfers the pending request to the draw preparation boundary.
@@ -51,6 +47,10 @@ namespace Durin::Mona
 		auto HasViewport(const MWindow& Window) const -> bool override { return WindowToViewportInfoMap.contains(&Window); }
 		MONA_API auto RequestResize(const std::shared_ptr<MWindow>& Window, uint32 Width, uint32 Height) -> void override;
 		MONA_API auto OnWindowDestroyed(const std::shared_ptr<MWindow>& Window) -> void override;
+
+		// External surfaces can submit render commands without installing a renderer.
+		// Complete the whole batch before releasing any of its native handles.
+		MONA_API static auto FinishWindowDestruction(size_t WindowCount) -> void;
 
 		MONA_API auto IsOutputPresented(const MWindow& Window, const FViewportOutputReceipt& Receipt, uint64 Generation) const -> bool override;
 		MONA_API auto IsWindowPresented(const MWindow& Window) const -> bool override;

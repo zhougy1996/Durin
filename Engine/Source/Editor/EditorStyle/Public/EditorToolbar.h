@@ -44,6 +44,7 @@ namespace Durin
 		auto Refresh(bool Compact, bool AllowExecution = true) -> void
 		{
 			const auto State = Entry.Query();
+			SetToolTipText(State.Label, State.Shortcut);
 			const auto Next = State.bChecked ? CheckedIcon : Icon;
 			Label->SetCollapsed(Compact && Next != EEditorIcon::Count);
 			Image->SetCollapsed(Next == EEditorIcon::Count);

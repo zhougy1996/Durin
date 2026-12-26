@@ -5,6 +5,7 @@
 #include "Application/GenericApplicationMessageHandler.h"
 #include "Application/ModalLoopTick.h"
 #include "ApplicationCore.h"
+#include "Misc/Time.h"
 
 #if defined(__APPLE__)
 #include "MacOS/MacOSCustomTitleBarBridge.h"
@@ -511,6 +512,7 @@ namespace Durin
 		}
 
 		auto PreviousWindowProc = reinterpret_cast<WNDPROC>(Window->PreviousWindowProcedure);
+		if (Message == WM_MOUSEACTIVATE && Window->Definition->PopupOwner) return MA_NOACTIVATE;
 		if (Message == WM_GETDPISCALEDSIZE && Window->Definition->bScaleToMonitor)
 		{
 			// Scale the client area, then add the target monitor's frame. Scaling the
@@ -607,6 +609,20 @@ namespace Durin
 		}
 	}
 
+	auto GetPopupWorkArea(FIntPoint Anchor, FIntPoint& Min, FIntPoint& Max) -> bool
+	{
+#if defined(_WIN32)
+		MONITORINFO Info{sizeof(MONITORINFO)};
+		if (::GetMonitorInfoW(::MonitorFromPoint({Anchor.x, Anchor.y}, MONITOR_DEFAULTTONEAREST), &Info))
+		{
+			Min = {Info.rcWork.left, Info.rcWork.top};
+			Max = {Info.rcWork.right, Info.rcWork.bottom};
+			return true;
+		}
+#endif
+		return false;
+	}
+
 	auto EnumerateMonitors() -> std::vector<FMonitorInfo>
 	{
 		std::vector<FMonitorInfo> Monitors;
@@ -679,6 +695,8 @@ namespace Durin
 	FGlfwWindow::~FGlfwWindow()
 	{
 		if (GlfwWindow == nullptr) return;
+		uint64 DestroyUs = 0;
+		FScopedMicrosecondTimer Timer(DestroyUs);
 		if (CursorMode == ECursorMode::Captured)
 		{
 			SetCursorMode(ECursorMode::Free);
@@ -702,6 +720,8 @@ namespace Durin
 		glfwSetWindowCloseCallback(GlfwWindow, nullptr);
 		glfwDestroyWindow(GlfwWindow);
 		GlfwWindow = nullptr;
+		Timer.Stop();
+		DURIN_TRACE("Native window destroyed platform={} destroyUs={}", static_cast<void*>(this), DestroyUs);
 	}
 
 	auto FGlfwWindow::Make() -> std::shared_ptr<FGlfwWindow>
@@ -731,7 +751,9 @@ namespace Durin
 		Definition = InDefinition;
 
 		glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-		glfwWindowHint(GLFW_RESIZABLE, WindowMode == EWindowMode::Windowed);
+		glfwWindowHint(GLFW_RESIZABLE, !Definition->PopupOwner && WindowMode == EWindowMode::Windowed);
+		glfwWindowHint(GLFW_FOCUS_ON_SHOW, !Definition->PopupOwner);
+		glfwWindowHint(GLFW_MOUSE_PASSTHROUGH, Definition->bMousePassthrough);
 		glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 #if defined(_WIN32)
 		glfwWindowHint(GLFW_SCALE_TO_MONITOR, Definition->bScaleToMonitor);
@@ -758,7 +780,24 @@ namespace Durin
 #if defined(_WIN32)
 		OSNativeWindowHandle = glfwGetWin32Window(GlfwWindow);
 		InstallModalLoopHook();
-		ApplyWindowsWindowIcon(OSNativeWindowHandle);
+		if (Definition->PopupOwner)
+		{
+			const auto Owner = Definition->PopupOwner->GetOSNativeWindowHandle();
+			const auto Handle = static_cast<HWND>(OSNativeWindowHandle);
+			const auto Style = ::GetWindowLongPtrW(Handle, GWL_EXSTYLE);
+			::SetWindowLongPtrW(Handle, GWL_EXSTYLE, (Style & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+			::SetWindowLongPtrW(Handle, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(Owner));
+			if (!Owner || !PreviousWindowProcedure || ::GetWindow(Handle, GW_OWNER) != Owner
+				|| !(::GetWindowLongPtrW(Handle, GWL_EXSTYLE) & WS_EX_NOACTIVATE))
+			{
+				RemoveModalLoopHook();
+				glfwDestroyWindow(GlfwWindow);
+				GlfwWindow = nullptr;
+				OSNativeWindowHandle = nullptr;
+				return;
+			}
+		}
+		else ApplyWindowsWindowIcon(OSNativeWindowHandle);
 		EffectiveDecorationMode = Definition->DecorationMode;
 		if (Definition->DecorationMode == EWindowDecorationMode::CustomTitleBar)
 		{

@@ -7,6 +7,7 @@
 #include "Application/GenericApplicationMessageHandler.h"
 #include "Application/MonaEventHandler.h"
 #include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MToolTip.h"
 
 namespace Durin
 {
@@ -21,6 +22,7 @@ namespace Durin
 namespace Durin::Mona
 {
 	struct FNativeSurface;
+	struct FPopupWindow;
 	struct FMonaSurfaceSubmission;
 	class FSurfaceResources;
 	using FPrepareSurfaceShaders = bool (*)(FShaderMapBase&, std::span<const FShaderType* const>);
@@ -176,6 +178,11 @@ namespace Durin::Mona
 			std::weak_ptr<FGenericWindow> Focus;
 			std::weak_ptr<FGenericWindow> LastFocus;
 			std::weak_ptr<FNativeSurface> PointerSurface;
+			// Several native popup windows can route to the same retained root.
+			std::weak_ptr<FGenericWindow> PointerWindow;
+			FMonaToolTipPresenter ToolTips;
+			std::weak_ptr<FPopupWindow> ActiveToolTipWindow;
+			auto CloseToolTip() -> void;
 			FMonaDragDropSession Drag;
 			std::shared_ptr<FMonaDragDropOperation> ExternalDrag;
 			uint64 FocusVersion = 0;
@@ -199,6 +206,8 @@ namespace Durin::Mona
 		std::unordered_map<MWindow*, std::shared_ptr<FNativeSurface>> Surfaces;
 		std::shared_ptr<FSurfaceResources> SurfaceResources;
 		auto FindSurface(const std::shared_ptr<FGenericWindow>& Platform) const -> std::shared_ptr<FNativeSurface>;
+		auto PresentPopup(const std::shared_ptr<MWindow>& Owner, FNativeSurface& Surface,
+			const FMonaPopupLayer& Layer, size_t Depth = 0) -> bool;
 		auto MountNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool;
 
 		struct FGameWindowInput

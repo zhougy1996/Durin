@@ -947,7 +947,7 @@ namespace Durin
 		Replacement->SetSceneGeneration(17);
 		const auto Current = Register();
 		Release.set_value();
-		FlushRenderingCommands();
+		Mona::FMonaRHIRenderer::FinishWindowDestruction(1);
 		EXPECT_TRUE(Retired->HasFailed());
 		EXPECT_TRUE(Retired->IsPresented(17, Original.GetReference()));
 		EXPECT_FALSE(Renderer.IsOutputPresented(*Window, *Retired, 17));
@@ -956,6 +956,36 @@ namespace Durin
 		EXPECT_TRUE(Renderer.IsOutputPresented(*Window, *Replacement->GetOutputReceipt(), 17));
 		Renderer.OnWindowDestroyed(Window);
 		EXPECT_FALSE(Renderer.IsOutputPresented(*Window, *Replacement->GetOutputReceipt(), 17));
+	}
+
+	TEST_F(FSceneViewportResourceTests, WindowBatchReleasesQueuedViewportReferencesBeforeNativeTeardown)
+	{
+		Mona::FMonaRHIRenderer Renderer;
+		const std::array Windows{std::make_shared<MWindow>(), std::make_shared<MWindow>()};
+		struct FTrackedViewport final : FRHIViewport
+		{
+			std::shared_ptr<int> Lifetime;
+			auto GetBackBuffer(FRHICommandListImmediate&) -> FTextureRHIRef override { return {}; }
+			auto GetFormat() const -> EPixelFormat override { return EPixelFormat::SRGBA8_UNORM; }
+		};
+		std::weak_ptr<int> Lifetime;
+		{
+			auto Token = std::make_shared<int>();
+			Lifetime = Token;
+			for (const auto& Window : Windows)
+			{
+				auto Target = MakeRefCount<FTrackedViewport>();
+				Target->Lifetime = Token;
+				auto* Info = new Mona::FMonaViewportInfo();
+				Info->ViewportRHI = Target;
+				Renderer.WindowToViewportInfoMap.emplace(Window.get(), Info);
+				Renderer.OnWindowDestroyed(Window);
+				EXPECT_FALSE(Renderer.HasViewport(*Window));
+			}
+		}
+		Mona::FMonaRHIRenderer::FinishWindowDestruction(Windows.size());
+		EXPECT_TRUE(Lifetime.expired());
+		EXPECT_EQ(RHI.GPUIdleCount, 0u);
 	}
 
 	TEST_F(FSceneViewportResourceTests, CreationAndResizeRunAfterEarlierRenderUploads)

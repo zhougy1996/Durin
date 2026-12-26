@@ -5,50 +5,227 @@
 
 namespace Durin
 {
+	auto MWidget::SetToolTipText(std::string_view Text, std::string_view Shortcut) -> void
+	{
+		if (ToolTip && !ToolTip->MakeContent && ToolTip->Text == Text && ToolTip->Shortcut == Shortcut) return;
+		if (Text.find_first_not_of(" \t\r\n") == std::string_view::npos) return SetToolTip({});
+		SetToolTip(std::make_shared<FMonaToolTip>(FMonaToolTip{std::string(Text), std::string(Shortcut)}));
+	}
+
+	auto MWidget::SetToolTip(std::shared_ptr<const FMonaToolTip> Value) -> void
+	{
+		if (Value && !Value->MakeContent && Value->Text.empty()) Value.reset();
+		if (!CanChange() || ToolTip == Value) return;
+		ToolTip = std::move(Value);
+		if (Root && Root->bQueryToolTip) Root->bRefreshHover = true;
+	}
+
+	auto FMonaWidgetRoot::ToolTipInput(const FMonaInput& Event) -> void
+	{
+		switch (Event.Type)
+		{
+		case EMonaInput::Down: PressedButtons |= 1; break;
+		case EMonaInput::Up: PressedButtons &= ~1; break;
+		case EMonaInput::ContextMenu: PressedButtons |= 2; break;
+		case EMonaInput::RightUp: PressedButtons &= ~2; break;
+		case EMonaInput::MiddleDown: PressedButtons |= 4; break;
+		case EMonaInput::MiddleUp: PressedButtons &= ~4; break;
+		case EMonaInput::Move:
+			if (!PressedButtons && !Session.IsActive() && !GetCapture() && !Event.bPointerOccluded)
+			{
+				if (!bQueryToolTip) bRefreshHover = true;
+				bQueryToolTip = true;
+				return;
+			}
+			break;
+		default: break;
+		}
+		ClearToolTipTarget();
+	}
+
+	auto FMonaWidgetRoot::GetToolTipTarget() const -> std::optional<FToolTipTarget>
+	{
+		if (GetMenuCount() || !PointerPixels || Session.IsActive() || GetCapture()) return {};
+		if (auto Owner = ToolTipTarget.lock(); Owner && Owner->GetToolTip())
+			return FToolTipTarget{Owner, ToolTipGeneration, Surface.PixelsToSurface(*PointerPixels), Surface};
+		return {};
+	}
+
 	FMonaWidgetRoot::~FMonaWidgetRoot()
 	{
 		LoseOwnership(nullptr);
 		if (Content) Content->SetRoot(nullptr);
 	}
 
-	auto MWidget::ShowPopup(std::shared_ptr<MWidget> Content, FPlacement Place) -> bool
+	auto CalculatePopupWindowPosition(FMonaRect Anchor, FVector2f Desired, FMonaRect Area, EMonaPopupType Type) -> FMonaRect
 	{
-		if (!Root || !CanChange() || !HasFocus() || !Content || !Place || Content->Root || Content->GetParent()
-			|| Content->IsWindow() || !Content->CanMount()) return false;
-		auto Attach = [Owner = Root, Self = shared_from_this(), Content, Place] {
-			if (Self->Root != Owner || !Self->HasFocus() || Content->Root || Content->GetParent()) return;
-			Owner->ClosePopup();
-			Owner->Popup = Content;
-			Owner->Anchor = Self;
-			Owner->PlacePopup = Place;
-			Content->SetRoot(Owner);
-			Content->Invalidate(EMonaDirty::Layout);
-		};
+		const auto Extent = Area.Max - Area.Min;
+		if (Extent.x <= 0 || Extent.y <= 0) return {};
+		if (Type == EMonaPopupType::SubMenu)
+		{
+			const float Width = std::clamp(Desired.x, 0.f, Extent.x);
+			const float Height = std::clamp(Desired.y, 0.f, Extent.y);
+			const float Right = Area.Max.x - Anchor.Max.x;
+			const float Left = Anchor.Min.x - Area.Min.x;
+			const float Start = Width > Right && Left > Right ? Anchor.Min.x - Width : Anchor.Max.x;
+			const float X = std::clamp(Start, Area.Min.x, std::max(Area.Min.x, Area.Max.x - Width));
+			const float Y = std::clamp(Anchor.Min.y, Area.Min.y, std::max(Area.Min.y, Area.Max.y - Height));
+			return {{X, Y}, {X + Width, Y + Height}};
+		}
+		const bool Menu = Type == EMonaPopupType::Menu;
+		const float Below = Area.Max.y - Anchor.Max.y;
+		const float Above = Anchor.Min.y - Area.Min.y;
+		const bool Flip = Desired.y > Below && Above > Below;
+		const float Width = std::clamp(std::max(Desired.x, Menu ? Anchor.Max.x - Anchor.Min.x : 0.f), 0.f, Extent.x);
+		const float Available = Menu ? std::clamp(std::max(Above, Below), 0.f, Extent.y) : Extent.y;
+		const float Height = std::clamp(Desired.y, 0.f, Available);
+		const float X = std::clamp(Anchor.Min.x, Area.Min.x, std::max(Area.Min.x, Area.Max.x - Width));
+		const float Y = std::clamp(Flip ? Anchor.Min.y - Height : Anchor.Max.y, Area.Min.y, std::max(Area.Min.y, Area.Max.y - Height));
+		return {{X, Y}, {X + Width, Y + Height}};
+	}
+
+	auto FMonaWidgetRoot::SetPopupWorkArea(std::optional<FMonaRect> Area) -> void
+	{
+		if (PopupWorkArea == Area) return;
+		PopupWorkArea = Area;
+		if (GetMenuCount()) bLayout = bPaint = true;
+	}
+
+	auto FMonaWidgetRoot::FMonaMenuStack::Find(const MWidget* Anchor) const -> size_t
+	{
+		for (size_t I = 0; I < Stack.size(); ++I)
+			if (Stack[I].Anchor.lock().get() == Anchor) return I;
+		return Stack.size();
+	}
+
+	auto FMonaWidgetRoot::FMonaMenuStack::IsPeer(const std::shared_ptr<MWidget>& Candidate) const -> bool
+	{
+		auto Active = Host();
+		if (!Active || Active == Candidate) return false;
+		auto Owner = Active->GetMenuOwner();
+		return Owner && Owner == Candidate->GetMenuOwner() && Candidate->IsEffectivelyEnabled()
+			&& Candidate->GetArrangedGeometry().IsArranged();
+	}
+
+	auto FMonaWidgetRoot::FMonaMenuStack::InsertionIndex(const std::shared_ptr<MWidget>& Anchor) const -> std::optional<size_t>
+	{
+		if (Anchor->HasFocus() || IsPeer(Anchor)) return 0;
+		for (size_t I = Stack.size(); I > 0; --I)
+			if (Stack[I - 1].Content->ContainsWidget(Anchor)) return I;
+		return {};
+	}
+
+	auto FMonaWidgetRoot::FMonaMenuStack::Push(FMonaWidgetRoot& Root, const std::shared_ptr<MWidget>& Anchor,
+		const std::shared_ptr<MWidget>& Content) -> void
+	{
+		const auto Index = InsertionIndex(Anchor);
+		if (!Index || Anchor->Root != &Root || Content->Root || Content->GetParent()) return;
+		// Hover and keyboard switches arrive during dispatch. Transfer focus only
+		// after the destination has built a valid menu and still belongs to this bar.
+		if (*Index == 0 && !Anchor->HasFocus() && !Root.SetFocus(Anchor)) return;
+		DismissFrom(Root, *Index);
+		if (Anchor->Root != &Root || InsertionIndex(Anchor) != Index || !Anchor->IsEffectivelyEnabled()) return;
+		Root.ClearToolTipTarget();
+		PendingRow.reset();
+		Stack.push_back({.Anchor = Anchor, .Content = Content, .Id = ++LastMenuId, .HoverOpenedAt = HoverOpenTime});
+		Content->SetRoot(&Root);
+		Content->Invalidate(EMonaDirty::Layout);
+	}
+
+	auto FMonaWidgetRoot::FMonaMenuStack::DismissFrom(FMonaWidgetRoot& Root, size_t Depth) -> void
+	{
+		if (Depth < Stack.size()) PendingRow.reset();
+		if (!Depth) LastScreenX.reset();
+		while (Stack.size() > Depth)
+		{
+			auto Old = std::move(Stack.back());
+			Stack.pop_back();
+			Root.ClearToolTipTarget();
+			Root.LoseOwnership(Old.Content.get());
+			Old.Content->Invalidate(EMonaDirty::Layout);
+			Old.Content->SetRoot(nullptr);
+			Root.bDispatch = true;
+			if (auto Owner = Old.Anchor.lock()) Owner->OnPopupDismissed();
+			Root.bDispatch = false;
+		}
+	}
+
+	auto FMonaWidgetRoot::FMonaMenuStack::RequestToggle(const std::shared_ptr<MWidget>& Row, float PointerX) -> void
+	{
+		// Decide once on entry. More motion inside the same row must not restart its timer.
+		if (PendingRow.lock() == Row) return;
+		const auto Index = InsertionIndex(Row);
+		if (!Index || !*Index) return;
+		constexpr double SubMenuClobberMinLifetime = .5;
+		constexpr double SubMenuClobberTime = .5;
+		Deadline = MoveTime;
+		if (*Index < Stack.size())
+		{
+			const auto& Open = Stack[*Index];
+			if (Open.Anchor.lock() == Row) return;
+			const auto Geometry = Open.Content->GetArrangedGeometry();
+			const bool Mature = !Open.HoverOpenedAt || MoveTime > *Open.HoverOpenedAt + SubMenuClobberMinLifetime;
+			// Slate counts zero horizontal motion as rightward, including after a left flip.
+			const bool Toward = (PointerX < Geometry.Bounds.Min.x) == (DeltaX >= 0);
+			if (Geometry.IsArranged() && Mature && Toward) Deadline += SubMenuClobberTime;
+		}
+		PendingRow = Row;
+	}
+
+	auto FMonaWidgetRoot::FMonaMenuStack::UpdatePending(FMonaWidgetRoot& Root, double Now) -> void
+	{
+		if (Now < Deadline) return;
+		// Reflow may have moved or recycled the candidate since the last pointer event.
+		Root.RefreshLayout();
+		auto Row = PendingRow.lock();
+		PendingRow.reset();
+		if (!Row || Row->Root != &Root || !Row->IsHovered() || !Row->IsEffectivelyEnabled()
+			|| Root.GetCapture() || Root.IsDragDropping()) return;
+		HoverOpenTime = Now;
+		Root.bDispatch = true;
+		Row->OnSubMenuToggle();
+		Root.bDispatch = false;
+		Root.FlushEdits();
+		HoverOpenTime.reset();
+	}
+
+	auto MWidget::RequestSubMenuToggle() -> void
+	{
+		if (Root && Root->PointerPixels && IsHovered() && !Root->GetCapture() && !Root->IsDragDropping())
+			Root->Menus.RequestToggle(shared_from_this(), Root->Surface.PixelsToSurface(*Root->PointerPixels).x);
+	}
+
+	auto MWidget::CancelPendingSubMenu() -> void
+	{
+		if (Root && Root->Menus.PendingRow.lock().get() == this) Root->Menus.PendingRow.reset();
+	}
+
+	auto MWidget::ShowPopup(std::shared_ptr<MWidget> Content) -> bool
+	{
+		if (!Root || !CanChange() || !Root->Menus.InsertionIndex(shared_from_this()) || !Content || Content->Root
+			|| Content->GetParent() || Content->IsWindow() || !Content->CanMount()) return false;
+		auto Attach = [Owner = Root, Self = shared_from_this(), Content] { Owner->Menus.Push(*Owner, Self, Content); };
 		if (Root->bDispatch) Root->Pending.emplace_back(std::move(Attach));
 		else Attach();
 		return true;
 	}
 
-	auto MWidget::DismissPopup() -> void
+	auto MWidget::GetOpenPopup() const -> std::shared_ptr<MWidget>
 	{
-		if (!Root || Root->Anchor.lock().get() != this || !CanChange()) return;
-		if (Root->bDispatch) Root->Pending.emplace_back([Self = shared_from_this()] { Self->DismissPopup(); });
-		else Root->ClosePopup();
+		if (!Root) return {};
+		const auto Depth = Root->Menus.Find(this);
+		return Depth < Root->GetMenuCount() ? Root->Menus.Stack[Depth].Content : nullptr;
 	}
 
-	auto FMonaWidgetRoot::ClosePopup() -> void
+	auto MWidget::DismissPopup() -> void
 	{
-		if (!Popup) return;
-		auto Old = std::move(Popup);
-		auto Owner = Anchor.lock();
-		Anchor.reset();
-		PlacePopup = nullptr;
-		LoseOwnership(Old.get());
-		Old->Invalidate(EMonaDirty::Layout);
-		Old->SetRoot(nullptr);
-		bDispatch = true;
-		if (Owner) Owner->OnPopupDismissed();
-		bDispatch = false;
+		auto Target = GetOpenPopup();
+		if (!Target || !CanChange()) return;
+		if (Root->bDispatch)
+			Root->Pending.emplace_back([Self = shared_from_this(), Target] {
+				if (Self->GetOpenPopup() == Target) Self->DismissPopup();
+			});
+		else Root->Menus.DismissFrom(*Root, Root->Menus.Find(this));
 	}
 
 	auto FMonaWidgetRoot::SetContent(std::shared_ptr<MWidget> Widget) -> bool
@@ -65,6 +242,7 @@ namespace Durin
 		if (Widget) Widget->SetRoot(this);
 		LoseOwnership(nullptr);
 		Entries.clear();
+		PopupStart = 0;
 		DirtyLeaves.clear();
 		if (Content) Content->SetRoot(nullptr);
 		Content = std::move(Widget);
@@ -81,6 +259,7 @@ namespace Durin
 		if (Surface.GetLocalSize() != LogicalExtent || Surface.PixelScale != PixelScale)
 		{
 			Click = {};
+			ClearToolTipTarget();
 			if (Surface.PixelScale != PixelScale) bMeasure = true;
 			const FMonaRect Bounds{{}, LogicalExtent};
 			Surface = {Bounds, Bounds, PixelScale};
@@ -96,7 +275,7 @@ namespace Durin
 		const auto Size = Geometry.GetLocalSize();
 		const bool Overflow = Policy == EMonaClipping::OnDemand
 			&& (Widget.Desired.x > Size.x || Widget.Desired.y > Size.y);
-		if (Policy == EMonaClipping::ClipToBounds || Overflow || Popup.get() == &Widget)
+		if (Policy == EMonaClipping::ClipToBounds || Overflow)
 			Geometry.PaintClip = Geometry.Clip;
 
 		// An inheriting container outside its own hit area can still arrange a
@@ -162,8 +341,11 @@ namespace Durin
 			else Path.push_back({Node, Node->GetArrangedGeometry()});
 		}
 		// Popups form a separate pointer tree. The keyboard stays on the anchor.
-		if (!Path.empty() && Path.back().Widget != Content && (Purpose == EPathPurpose::Focus || Path.back().Widget != Popup))
-			return {};
+		if (!Path.empty() && Path.back().Widget != Content)
+		{
+			if (Purpose == EPathPurpose::Focus ||
+				!std::ranges::contains(Menus.Stack, Path.back().Widget, &FMonaMenuStack::FMenu::Content)) return {};
+		}
 		return Path;
 	}
 
@@ -210,7 +392,7 @@ namespace Durin
 			{
 				Style = RequestedStyle();
 				if (Content) Content->RefreshStyle();
-				if (Popup) Popup->RefreshStyle();
+				for (auto& Menu : Menus.Stack) Menu.Content->RefreshStyle();
 			}
 			ArrangeTree();
 			if (!std::exchange(bRefreshHover, false)) return;
@@ -228,6 +410,13 @@ namespace Durin
 			}
 			// A stable hover path survives motion within the same leaf. Drag feedback
 			// still depends on the pointer's zone, even when the path is unchanged.
+			if (bQueryToolTip)
+			{
+				// Resolve before routing filters disabled children out of the bubble path.
+				auto Source = Leaf;
+				while (Source && !Source->GetToolTip()) Source = Source->GetParent();
+				ToolTipTarget = Source;
+			}
 			const auto Captor = GetCapture();
 			if (!IsDragDropping() && !Captor && Leaf == Hover.Leaf()) continue;
 			auto Target = BuildPath(Leaf, EPathPurpose::Hit);
@@ -321,13 +510,18 @@ namespace Durin
 
 			Entries.clear();
 			if (Content) Arrange(*Content, Surface);
-			if (auto Owner = Anchor.lock(); Owner && Popup)
+			PopupStart = Entries.size();
+			for (auto& Menu : Menus.Stack)
 			{
-				const auto AnchorGeometry = Owner->GetArrangedGeometry();
-				if (AnchorGeometry.IsArranged())
-					Arrange(*Popup, Surface.MakeChild(PlacePopup(AnchorGeometry.Clip, Popup->Desired, Surface.GetLocalSize())));
+				Menu.Start = Entries.size();
+				auto Owner = Menu.Anchor.lock();
+				if (!Owner || !Owner->GetArrangedGeometry().IsArranged()) continue;
+				const auto Type = &Menu == &Menus.Stack.front() ? EMonaPopupType::Menu : EMonaPopupType::SubMenu;
+				const auto Bounds = CalculatePopupWindowPosition(Owner->GetArrangedClip(), Menu.Content->Desired,
+					PopupWorkArea.value_or(Surface.Clip), Type);
+				Arrange(*Menu.Content, {Bounds, Bounds, Surface.PixelScale});
 			}
-			HitGrid.Rebuild(Surface.GetLocalSize(), Entries);
+			HitGrid.Rebuild(Surface.GetLocalSize(), std::span(Entries).first(PopupStart));
 			bRefreshHover = true;
 			bLayout = false;
 			bTraversing = false;
@@ -342,7 +536,13 @@ namespace Durin
 			FlushEdits();
 			if (RevealBudget) RevealFocus(FocusPath());
 			// A reflow can temporarily clip the anchor while its scroll owner catches up.
-			if (!bLayout && Popup && !Popup->GetArrangedGeometry().IsArranged()) ClosePopup();
+			if (!bLayout)
+				for (size_t I = 0; I < GetMenuCount(); ++I)
+					if (!Menus.Stack[I].Content->GetArrangedGeometry().IsArranged())
+					{
+						Menus.DismissFrom(*this, I);
+						break;
+					}
 		}
 	}
 
@@ -363,7 +563,7 @@ namespace Durin
 		}
 		DirtyLeaves.clear();
 		if (bMeasure && Content) Content->Measure();
-		if (bMeasure && Popup) Popup->Measure();
+		if (bMeasure) for (auto& Menu : Menus.Stack) Menu.Content->Measure();
 		bMeasure = false;
 	}
 
@@ -375,11 +575,12 @@ namespace Durin
 		return Update(DeltaSeconds);
 	}
 
-	auto FMonaWidgetRoot::Update(float DeltaSeconds) -> std::shared_ptr<const FMonaWindowElementList>
+	auto FMonaWidgetRoot::Update(float DeltaSeconds, std::optional<double> TimeSeconds) -> std::shared_ptr<const FMonaWindowElementList>
 	{
 		if (bTraversing || bDispatch) return Snapshot;
 		LastPaint = {};
-		if (!bPaint && Style == RequestedStyle() && !IsDragDropping()) return Snapshot;
+		if (!Menus.PendingRow.expired()) Menus.UpdatePending(*this, TimeSeconds ? *TimeSeconds : FTime::Seconds());
+		if (!bPaint && !bRefreshHover && Style == RequestedStyle() && !IsDragDropping()) return Snapshot;
 		RefreshLayout();
 		if (IsDragDropping()) UpdateDrag(DeltaSeconds);
 		if (!bPaint) return Snapshot;
@@ -387,12 +588,38 @@ namespace Durin
 		auto Output = std::make_shared<FMonaWindowElementList>();
 		if (Snapshot) Output->reserve(Snapshot->size());
 		LastPaint = {Entries.size(), 0, true};
-		for (const auto& Entry : Entries)
-			if (auto Widget = Entry.Widget.lock())
+		auto Paint = [&](std::span<const FEntry> Range, FMonaWindowElementList& Out) {
+			for (const auto& Entry : Range)
+				if (auto Widget = Entry.Widget.lock())
+				{
+					++LastPaint.Painted;
+					Widget->OnPaint(Out, Entry.Geometry.Bounds, Entry.Geometry.PaintClip);
+				}
+		};
+		Paint(std::span(Entries).first(PopupStart), *Output);
+		for (size_t I = 0; I < GetMenuCount(); ++I)
+		{
+			auto& Menu = Menus.Stack[I];
+			const auto End = I + 1 < GetMenuCount() ? Menus.Stack[I + 1].Start : Entries.size();
+			const auto Range = std::span(Entries).subspan(Menu.Start, End - Menu.Start);
+			Menu.Layer = {};
+			if (!PopupWorkArea)
 			{
-				++LastPaint.Painted;
-				Widget->OnPaint(*Output, Entry.Geometry.Bounds, Entry.Geometry.PaintClip);
+				Paint(Range, *Output);
+				continue;
 			}
+			auto Layer = std::make_shared<FMonaWindowElementList>();
+			Paint(Range, *Layer);
+			const auto Bounds = Menu.Content->GetArrangedClip();
+			for (auto& Element : *Layer)
+			{
+				Element.Bounds.Min -= Bounds.Min;
+				Element.Bounds.Max -= Bounds.Min;
+				Element.Clip.Min -= Bounds.Min;
+				Element.Clip.Max -= Bounds.Min;
+			}
+			Menu.Layer = {Bounds, std::move(Layer), Menu.Id};
+		}
 		if (auto Handler = DragHandler.lock())
 		{
 			const auto Geometry = Handler->GetArrangedGeometry();
@@ -451,6 +678,10 @@ namespace Durin
 
 	auto FMonaWidgetRoot::Hit(FVector2f Position) const -> std::shared_ptr<MWidget>
 	{
+		// Popup entries may have negative coordinates and never index the owner grid.
+		for (size_t I = Entries.size(); I > PopupStart; --I)
+			if (Entries[I - 1].Geometry.Clip.Contains(Position))
+				if (auto Widget = Entries[I - 1].Widget.lock(); Widget && Widget->IsSelfHitTestVisible()) return Widget;
 		if (!Surface.Clip.Contains(Position)) return {};
 		if (!HitGrid.Cells.empty())
 		{
@@ -461,7 +692,7 @@ namespace Durin
 		}
 		else
 		{
-			for (auto It = Entries.rbegin(); It != Entries.rend(); ++It)
+			for (auto It = std::make_reverse_iterator(Entries.begin() + PopupStart); It != Entries.rend(); ++It)
 				if (It->Geometry.Clip.Contains(Position))
 					if (auto Widget = It->Widget.lock(); Widget && Widget->IsSelfHitTestVisible()) return Widget;
 		}
@@ -503,10 +734,20 @@ namespace Durin
 			return Target;
 		};
 		Take(Requester);
+		if (!Subtree || Take(ToolTipTarget)) ClearToolTipTarget();
 		Take(Click.Target);
 		auto Captor = Capture.Take(Subtree);
 		auto Focused = Focus.Take(Subtree);
-		if (Popup && (!Subtree || (Focused && Focused == Anchor.lock()))) ClosePopup();
+		if (!Subtree) Menus.DismissAll(*this);
+		else
+		{
+			for (size_t I = 0; I < GetMenuCount(); ++I)
+				if (Subtree->ContainsWidget(Menus.Stack[I].Anchor.lock()))
+				{
+					Menus.DismissFrom(*this, I);
+					break;
+				}
+		}
 		if (Focused)
 		{
 			++FocusVersion;
@@ -540,6 +781,10 @@ namespace Durin
 			return;
 		}
 		PointerPixels.reset();
+		Menus.PendingRow.reset();
+		Menus.LastScreenX.reset();
+		ClearToolTipTarget();
+		PressedButtons = 0;
 		Click = {};
 		bDispatch = true;
 		ChangeHover({});
@@ -558,6 +803,8 @@ namespace Durin
 			return;
 		}
 		Click = {};
+		ClearToolTipTarget();
+		PressedButtons = 0;
 		if (IsDragDropping()) return CancelDragDrop();
 		DragOrigin.reset();
 		auto Captor = GetCapture();
@@ -579,6 +826,7 @@ namespace Durin
 			return;
 		}
 		PointerPixels.reset();
+		PressedButtons = 0;
 		LoseOwnership(nullptr);
 		FlushEdits();
 	}
@@ -620,7 +868,7 @@ namespace Durin
 		FocusCause = Cause;
 		Focus.Assign(NextPath);
 		bPaint = true;
-		if (Previous && Previous == Anchor.lock()) Previous->DismissPopup();
+		if (Previous && Previous == Menus.Host()) Previous->DismissPopup();
 		if (Previous) Previous->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = Cause, .Source = Source,
 			.Geometry = Previous->GetArrangedGeometry()});
 		if (!Next) return true;
@@ -648,6 +896,7 @@ namespace Durin
 		if (Event.Type == EMonaInput::Character && (Event.Codepoint > 0x10ffff
 			|| (Event.Codepoint >= 0xd800 && Event.Codepoint <= 0xdfff))) return false;
 		if (Event.Type == EMonaInput::Action && Event.Action == EMonaAction::None) return false;
+		ToolTipInput(Event);
 		const bool bFocusRoute = Event.Type == EMonaInput::KeyDown || Event.Type == EMonaInput::KeyUp
 			|| Event.Type == EMonaInput::Character || Event.Type == EMonaInput::Action;
 		if (!bFocusRoute && (Event.bPointerOccluded || PointerPixels != Event.Position))
@@ -660,6 +909,16 @@ namespace Durin
 		const bool Down = Event.Type == EMonaInput::Down;
 		const bool Up = Event.Type == EMonaInput::Up;
 		const auto Position = Event.DesktopPosition.value_or(FVector2d(Event.Position));
+		if (GetMenuCount())
+		{
+			if (Event.Type != EMonaInput::Move || Event.bPointerOccluded || WasDragging) Menus.PendingRow.reset();
+			else
+			{
+				Menus.DeltaX = Position.x - Menus.LastScreenX.value_or(Position.x);
+				Menus.LastScreenX = Position.x;
+				Menus.MoveTime = TimeSeconds ? *TimeSeconds : FTime::Seconds();
+			}
+		}
 		Event.bDoubleClick = false;
 		if (WasDragging || Event.bPointerOccluded || Event.Mods != EKeyModFlags::None
 			|| (!Down && !Up && Event.Type != EMonaInput::Move)) Click = {};
@@ -688,18 +947,19 @@ namespace Durin
 			FlushEdits();
 			return false;
 		}
-		if (auto Owner = Anchor.lock(); Owner && Event.Type == EMonaInput::Down && !std::ranges::contains(Path, Owner, &FMonaArrangedWidget::Widget)
-			&& !Popup->GetArrangedClip().Contains(Event.Position))
+		if (auto Owner = Menus.Host(); Owner && Event.Type == EMonaInput::Down && !std::ranges::contains(Path, Owner, &FMonaArrangedWidget::Widget)
+			&& std::ranges::none_of(Path, [&](const auto& Entry) { return Menus.IsPeer(Entry.Widget); })
+			&& std::ranges::none_of(Menus.Stack, [&](const auto& Menu) { return Menu.Content->GetArrangedClip().Contains(Event.Position); }))
 		{
 			Click = {};
-			ClosePopup();
+			Menus.DismissAll(*this);
 			FlushEdits();
 			return true;
 		}
 
 		// Snapshot the initiating scope before a focused control can redirect activation.
 		std::shared_ptr<const FMonaUICommandList> Commands;
-		if (Event.Type == EMonaInput::KeyDown && !OldCapture && !Popup)
+		if (Event.Type == EMonaInput::KeyDown && !OldCapture && !GetMenuCount())
 		{
 			for (const auto& Entry : Path)
 				if ((Commands = Entry.Widget->GetCommandList())) break;
@@ -781,9 +1041,9 @@ namespace Durin
 		{
 			const auto Direction = Reply.bHandled ? Reply.Navigation : Event.GetNavigation();
 			if (Direction != EMonaNavigation::None) return Navigate(Direction, Event.Source) || Reply.bHandled;
-			if (!Reply.bHandled && Commands && !GetCapture() && !Popup)
+			if (!Reply.bHandled && Commands && !GetCapture() && !GetMenuCount())
 				return Commands->DispatchChord({Event.Key, Event.Mods}, Event.bRepeat, [this, SourceVersion, &Current] {
-					return FocusVersion == SourceVersion && !GetCapture() && !Popup && !IsDragDropping()
+					return FocusVersion == SourceVersion && !GetCapture() && !GetMenuCount() && !IsDragDropping()
 						&& (!Current || Current());
 				}) != EMonaCommandResult::Absent;
 		}

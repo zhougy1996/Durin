@@ -868,6 +868,10 @@ commands pending. Inline operations finish on the caller without adding a queue
 entry or a CPU wait. Vulkan viewport creation on the game thread in inline mode
 waits for the rendering callback that creates the viewport. Creation leaves the
 immediate prefix pending, while resize dispatches it before swapchain mutation.
+For a Vulkan resize dispatched from the game thread, the caller waits for
+the render command to finish in both execution modes. This covers the RHI
+resize attempt and propagates exceptions. An unavailable surface may still
+require a later retry.
 
 `FRHIGPUBufferReadback::Wait` uses the executor that recorded the copy. Ready
 results return immediately. In threaded mode, publication of the copy result

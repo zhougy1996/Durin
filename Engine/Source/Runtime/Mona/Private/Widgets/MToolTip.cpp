@@ -1,0 +1,112 @@
+#include "Widgets/MToolTip.h"
+#include "Widgets/MControls.h"
+
+namespace Durin
+{
+	namespace
+	{
+		auto MakeToolTipContent(const FMonaToolTip& Tip) -> std::shared_ptr<MWidget>
+		{
+			if (Tip.MakeContent) return Tip.MakeContent();
+			if (Tip.Text.empty()) return {};
+			auto Text = std::make_shared<MVerticalBox>();
+			Text->AddChild(std::make_shared<MWrappedLabel>(Tip.Text));
+			if (!Tip.Shortcut.empty())
+				Text->AddChild(std::make_shared<MWrappedLabel>(Tip.Shortcut, &FMonaStyles::Shortcut));
+			return Text;
+		}
+	}
+
+	auto FMonaToolTipPresenter::Update(const FMonaWidgetRoot& Owner, double Now) -> FSnapshot
+	{
+		PopupLayer = {};
+		auto Base = Owner.GetSnapshot();
+		const auto Tip = Owner.GetToolTipTarget();
+		if (!Tip || !Base)
+		{
+			Close();
+			return Base;
+		}
+		if (Target.lock() != Tip->Widget || Generation != Tip->Generation)
+		{
+			Close();
+			Target = Tip->Widget;
+			Generation = Tip->Generation;
+			OpenAt = Now + .15;
+			Anchor = Tip->Position;
+		}
+		else if (Anchor != Tip->Position)
+		{
+			if (!Active) OpenAt = std::max(OpenAt, Now + .05);
+			Anchor = Tip->Position;
+		}
+		if (Now < OpenAt) return Base;
+		const auto Source = Tip->Widget->GetToolTip();
+		if (!Source) return Base;
+		const bool External = Owner.GetPopupWorkArea().has_value();
+		const auto Area = Owner.GetPopupWorkArea().value_or(Tip->Surface.Clip);
+		const auto Extent = Area.Max - Area.Min;
+		const FVector2f Padding{6, 4};
+		const auto Available = Extent - Padding * 2.f;
+		if (Available.x <= 0 || Available.y <= 0) return Base;
+		if (!Active || Active->Source.lock() != Source)
+		{
+			auto Content = MakeToolTipContent(*Source);
+			// A deferred builder may have closed its window or replaced the source.
+			const auto Current = Owner.GetToolTipTarget();
+			if (!Current || Current->Widget != Target.lock() || Current->Generation != Generation
+				|| Current->Widget->GetToolTip() != Source) return Base;
+			Active = std::make_unique<FPresentation>();
+			Active->Source = Source;
+			if (Content && !Content->IsWindow() && Active->Layer.SetContent(Content))
+				Active->Content = std::move(Content);
+		}
+		if (!Active->Content) return Base;
+		auto& View = *Active;
+		View.Layer.SetStyleSource(Owner.GetStyleSource());
+		const FVector2f Limit{std::min(Available.x, 360.f), Available.y};
+		View.Layer.SetSurface(Limit, Tip->Surface.PixelScale);
+		auto Foreground = View.Layer.Update();
+		const auto Desired = View.Content->GetCachedDesiredSize();
+		if (Desired.x <= 0 || Desired.y <= 0) return Base;
+		const FVector2f Size{std::min(Desired.x, Limit.x), std::min(Desired.y, Limit.y)};
+		const FVector2f Offset{12, 18};
+		const auto Placement = CalculatePopupWindowPosition({Anchor + FVector2f{Offset.x, -6}, Anchor + Offset},
+			Size + Padding * 2.f, Area, EMonaPopupType::ToolTip);
+		auto Publish = [&] {
+			if (!External) return View.Combined;
+			PopupLayer = {Placement, View.Combined};
+			return Base;
+		};
+		const FMonaRect Bounds = External ? FMonaRect{{}, Placement.Max - Placement.Min} : Placement;
+		if (View.Base == Base && View.Foreground == Foreground && View.Bounds == Bounds && View.bExternal == External)
+			return Publish();
+
+		auto Out = External ? std::make_shared<FMonaWindowElementList>() : std::make_shared<FMonaWindowElementList>(*Base);
+		const auto& Style = FMonaStyleSet::Resolve(Owner.GetPublishedStyle());
+		const auto Origin = Bounds.Min + Padding;
+		if (!External)
+		{
+			const auto& Shadow = Style.Menu.PopupShadow;
+			const auto& Margin = Shadow.Margin;
+			Shadow.Paint(*Out, {Bounds.Min - Shadow.Size * FVector2f{Margin.Left, Margin.Top},
+				Bounds.Max + Shadow.Size * FVector2f{Margin.Right, Margin.Bottom}}, Area);
+		}
+		Style.Menu.Option.Frame.Background.Paint(*Out, Bounds, Bounds);
+		for (auto Element : *Foreground)
+		{
+			Element.Bounds.Min += Origin;
+			Element.Bounds.Max += Origin;
+			Element.Clip.Min += Origin;
+			Element.Clip.Max = Origin + FVector2f{std::min(Element.Clip.Max.x, Size.x), std::min(Element.Clip.Max.y, Size.y)};
+			if (Element.Clip.Min.x < Element.Clip.Max.x && Element.Clip.Min.y < Element.Clip.Max.y)
+				Out->push_back(std::move(Element));
+		}
+		View.Base = Base;
+		View.Foreground = Foreground;
+		View.Bounds = Bounds;
+		View.bExternal = External;
+		View.Combined = std::move(Out);
+		return Publish();
+	}
+}

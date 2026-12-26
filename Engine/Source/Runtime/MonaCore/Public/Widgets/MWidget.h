@@ -16,6 +16,13 @@ namespace Durin
 	class MWidget;
 	class FMonaStyleSet;
 
+	// Immutable description. The presenting module builds content only after hover admission.
+	struct FMonaToolTip
+	{
+		std::string Text, Shortcut;
+		std::function<std::shared_ptr<MWidget>()> MakeContent;
+	};
+
 	// Clip is the visible part of Bounds for interaction and culling. PaintClip
 	// can span siblings. Both are logical, relative to the surface origin.
 	struct FMonaGeometry
@@ -270,6 +277,9 @@ namespace Durin
 		auto GetParent() const -> std::shared_ptr<MWidget> { return ParentWidget.lock(); }
 		auto SetName(FName InName) -> MWidget* { Name = InName; return this; }
 		auto GetName() const -> FName { return Name; }
+		MONACORE_API auto SetToolTipText(std::string_view Text, std::string_view Shortcut = {}) -> void;
+		MONACORE_API auto SetToolTip(std::shared_ptr<const FMonaToolTip> Value) -> void;
+		virtual auto GetToolTip() const -> std::shared_ptr<const FMonaToolTip> { return ToolTip; }
 		auto GetCachedDesiredSize() const -> FVector2f { return Desired; }
 		MONACORE_API auto SetEnabled(bool Value) -> bool;
 		auto IsEnabled() const -> bool { return bEnabled; }
@@ -323,10 +333,16 @@ namespace Durin
 			std::function<std::shared_ptr<MWidget>(bool LostSource)> Resolve;
 		};
 		virtual auto RequestAdjacentRow(const MWidget&, bool) const -> FRowRequest { return {}; }
+		// Only registered peers of the active menu can bypass outside-press dismissal.
+		virtual auto GetMenuOwner() const -> std::shared_ptr<MWidget> { return {}; }
 		// A popup is attached to the surface, outside the anchor's measured subtree.
-		using FPlacement = FMonaRect (*)(FMonaRect Anchor, FVector2f Desired, FVector2f Extent);
-		MONACORE_API auto ShowPopup(std::shared_ptr<MWidget> Content, FPlacement Place) -> bool;
+		MONACORE_API auto ShowPopup(std::shared_ptr<MWidget> Content) -> bool;
 		MONACORE_API auto DismissPopup() -> void;
+		MONACORE_API auto GetOpenPopup() const -> std::shared_ptr<MWidget>;
+		// Menu rows request a single hover transition. The stack owns its lifetime.
+		MONACORE_API auto RequestSubMenuToggle() -> void;
+		MONACORE_API auto CancelPendingSubMenu() -> void;
+		virtual auto OnSubMenuToggle() -> void {}
 		virtual auto OnPopupDismissed() -> void {}
 		MONACORE_API auto GetSurfaceScale() const -> float;
 		MONACORE_API auto ReleaseFocus() -> void;
@@ -373,6 +389,7 @@ namespace Durin
 		auto Measure() -> void;
 
 		FName Name;
+		std::shared_ptr<const FMonaToolTip> ToolTip;
 		std::weak_ptr<MWidget> ParentWidget;
 		// Each child has one incoming edge. Only its parent can configure this slot.
 		FMonaSlot ParentSlot;

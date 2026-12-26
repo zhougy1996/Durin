@@ -155,6 +155,7 @@ namespace Durin::VulkanRHI
 		ASSERT_TRUE(Viewport);
 		EXPECT_FALSE(PrefixReplayed.load());
 		GDynamicRHI->RHIResizeViewport(Viewport, 32, 48, false);
+		EXPECT_TRUE(PrefixReplayed.load());
 		FIntPoint Extent;
 		ENQUEUE_RENDER_COMMAND(ObserveInlineViewportResize)(
 			[&](FRHICommandListImmediate& Commands) {
@@ -267,6 +268,31 @@ namespace Durin::VulkanRHI
 		ASSERT_TRUE(Viewport);
 		EXPECT_NE(Viewport->GetPresentMode(), EViewportPresentMode::Unavailable);
 		EXPECT_EQ(Gate.Resumed, true);
+	}
+
+	TEST_F(FVulkanThreadedViewportTests, ResizeCompletesEarlierPresentBeforeReturningToGameThread)
+	{
+		const auto Window = FVulkanTestApplication::MakeTestWindow();
+		ASSERT_TRUE(Window);
+		Application->Register(Window);
+		Testing::FScopedRenderingThread RenderingScope;
+		auto Viewport = GDynamicRHI->RHICreateViewport({
+			.PresentationTarget = {.PlatformTarget = Window->GetPresentationTarget()},
+			.SizeX = 64, .SizeY = 64});
+		ASSERT_TRUE(Viewport);
+		ENQUEUE_RENDER_COMMAND(DrawBeforeSynchronousResize)([Viewport](FRHICommandListImmediate& Commands) {
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			Commands.BeginDrawingViewport(Viewport, nullptr);
+			auto Buffer = Viewport->GetBackBuffer(Commands);
+			ASSERT_TRUE(Buffer);
+			Commands.Transition({Buffer.GetReference(), ERHIAccess::Discard, ERHIAccess::Present});
+			Commands.EndDrawingViewport(Viewport, true, false);
+		});
+		GDynamicRHI->RHIResizeViewport(Viewport, 32, 48, false);
+		EXPECT_EQ(Viewport->GetPresentationSerial(), 1u);
+		EXPECT_NE(Viewport->GetPresentMode(), EViewportPresentMode::Unavailable);
+		Viewport = nullptr;
+		FlushRenderingCommands();
 	}
 
 	TEST_F(FVulkanThreadedViewportTests, DetachedWindowUsesTheExistingDeviceAndLeavesPrimaryUsable)

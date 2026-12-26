@@ -100,6 +100,7 @@ durin_add_native_test(MonaViewportTests
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Launch/Private
+		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Mona/Private
 	LIBRARIES Core RHI MonaCore Mona
 )
 

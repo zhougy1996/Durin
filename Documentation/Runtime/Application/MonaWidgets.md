@@ -377,11 +377,155 @@ Each root remembers the last physical pointer position and a weak hover path. Di
 
 Replies request focus, capture or release. A normal pointer up releases capture silently. Detachment, collapse, host cancellation and root teardown clear affected owners before notifying them. Call `CancelInteraction` on host focus loss. A widget owning both devices can receive both loss notifications and must terminate its gesture once. The control decides whether Escape cancels. Editor adapters own transaction history.
 
+### Popup windows
+
+Menus, combo lists and tooltips use [CalculatePopupWindowPosition](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaWidgetRoot.cpp).
+The anchor, desired size and available rectangle use owner-local logical units.
+The work area can have a negative origin. Menus match at least the anchor width
+when space permits, flip above the anchor and constrain long lists to the larger
+side. Hints reserve space around the pointer.
+
+[FMonaApplication](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp)
+selects the monitor at the anchor and converts its work area using the owner's
+scale. Each Win32 renderer-backed surface owns a [chain of menu windows](../../../Engine/Source/Runtime/Mona/Private/Application/MonaPopupWindows.h)
+and a reusable tooltip window. Each successful push receives a root-local
+`MenuId` that survives repaint. The host preserves the common prefix of
+matching IDs. Replacing a sibling or reopening the same anchor creates a
+fresh native window and viewport. Zero identifies a tooltip layer.
+Native ownership is fixed at creation. The desktop user controls
+the active tooltip across surfaces. Each popup has a separate viewport,
+batcher and GPU buffers. It never activates. Menu clicks use the native child as their source,
+then pass through desktop coordinates to the owner's root. Keyboard focus and
+capture stay with that root. The popup path precedes the client hit grid, even
+outside client bounds. A tooltip is transparent to both platform and Mona hits.
+
+Hiding a tooltip drops its queued frame and preserves its viewport.
+Dismissal detaches obsolete menus before requesting native destruction.
+Descendants hide and retire before their parents. Closing the host retires
+the whole chain. `OnWindowDestroyed` revokes viewport lookup and queues
+release without waiting. The application retains the native windows until
+the renderer completes `FinishWindowDestruction` with one render flush for
+the batch. Surface preparation drains pending batches before allocating a
+replacement popup and before returning to scene submission, including when
+the last surface closed. Only surface hosts participate in the preparation
+snapshot. Native creation failure keeps the logical branch available for
+inline painting.
+
+The [renderer](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaRHIRenderer.cpp)
+coalesces framebuffer resize notifications. Returning to the submitted extent
+cancels a pending resize. Before a retained draw, the window's cached framebuffer
+size takes precedence over an earlier event. Zero-sized and stale frames are
+skipped. A real change still drains outstanding draws before RHI resize.
+
+Enable `Trace` for Mona and VulkanRHI to follow normal popup and swapchain
+lifetimes. Correlate the popup creation record (`owner`, `window`,
+`type`, `depth`, `menu`) with the viewport creation record by `window`. Match
+`viewport` to Vulkan's `Swapchain ready` record and `swapchain` to an
+invalidation. Addresses can be reused after retirement. Read records in
+order and track each viewport's generation. Match `platform` to GLFW teardown.
+
+All `Us` fields measure elapsed CPU microseconds. `nativeUs` covers popup
+setup through native registration. `createUs` covers the synchronous viewport
+call, including dispatch. Within it, Vulkan reports `queueUs` from scheduling
+to execution, `surfaceUs` for surface creation and `swapchainUs` for initial
+swapchain preparation. Vulkan destruction separates `waitIdleUs` for
+presentation and graphics completion from `releaseUs` for swapchain and
+surface cleanup. These intervals can overlap the batch flush. `destroyUs`
+covers GLFW teardown when the last platform reference drops.
+
+`flushUs` measures the render
+command flush for a resize or retirement batch in microseconds. `resizeUs`
+covers the synchronous resize call in microseconds. `waitIdleMs` measures the swapchain idle
+wait in milliseconds. An out-of-date present can still occur when an old
+frame is in flight during a native resize.
+
+Direct roots, custom submission hosts, platforms without native support and
+owners for which native creation fails use the same placement rules inside
+the client. A host calling initial layout with an external work area must
+present the returned popup layer separately. Its bounds are owner-relative
+and its immutable elements use popup-local coordinates. Removing the work
+area restores inline painting. Use `GetMenuCount()` and `GetPopupLayer(Depth)`
+to present the active chain in parent-first order. Depth zero is the root menu.
+The entire chain shares the work area selected at the top-level anchor.
+
+### Menu stack
+
+The [widget root](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaWidgetRoot.cpp)
+owns one `FMonaMenuStack` per focus root. A focused anchor opens the first menu.
+A row inside a mounted menu can push a child without acquiring focus.
+Pushing a sibling replaces the old branch. Dismissal removes descendants
+before their parents. Deferred dismissals target the original popup instance.
+Submenus prefer the right edge of the row and flip left when space is limited.
+An outside press dismisses the chain and consumes the press.
+
+Set `FMonaMenuEntry::SubMenu` to a shared immutable `FMonaMenu` with a count,
+query and selection callback. Keep its identity stable across queries. Replacing
+the model or disabling a parent closes the affected branch on refresh. Hover,
+Right and Enter open a child. Left and Escape return one level. Leaf selection
+checks the captured command target and the current path before invoking the
+leaf callback and dismissing the chain. The main frame groups overflow commands
+with the same models as the visible menu bar.
+
+Register headings with [MMultiBoxWidget](../../../Engine/Source/Runtime/Mona/Public/Widgets/MMultiBoxWidget.h)
+using `AddMenu` and `SetOverflow`. The bar derives its open menu from focus and
+the mounted branch. A press on another enabled, arranged heading in the same
+bar reaches that heading directly. Hover switches immediately while a menu
+is open. The first click after a hover switch keeps the new menu open.
+Left at the top level and Right on a leaf cycle through available headings.
+Opening a child or returning to its parent takes precedence.
+
+During menu interaction, native pointer entry routes the current position
+even when no motion follows. The user tracks the native window under the
+pointer separately from the shared surface so a delayed leave from the owner
+cannot clear the new popup hover.
+
+Submenu hover changes run once on the next root update. A submenu opened by hover
+gets a 500 ms period during which a quick sweep can replace it freely.
+After that, moving toward the open submenu while entering a sibling row
+postpones replacement or closure for 500 ms. Click and keyboard opens skip
+the initial period. Direction uses the actual child position after placement
+and horizontal pointer motion at row entry. Zero horizontal motion counts
+as rightward, following Slate's menu entry behavior.
+
+The stack keeps one weak pending row per root. Movement within it preserves
+the original deadline. Leaving the row, changing its model or issuing an
+explicit command cancels the request. Expiry checks the current hit and
+command path before changing the branch. Direct hosts should keep calling
+`Update` while menus are open, including while the pointer is stationary.
+For deterministic replay pass the same monotonic time base to `Dispatch`
+and the second argument of `Update`.
+
+### Tooltips
+
+Use `Widget->SetToolTipText("Save", "Ctrl+S")` for a label with an optional
+shortcut. An empty label clears the explicit description. For custom content,
+pass a shared immutable `FMonaToolTip` to `SetToolTip`. Its `MakeContent`
+factory must return a fresh detached non-window widget. Capture model owners
+weakly, keep construction side-effect free and replace the description when
+its meaning changes. An ellipsized label supplies its full text when clipped
+unless the caller provided a description.
+
+[MonaCore](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaWidgetRoot.cpp)
+finds the nearest provider from the physical hit toward its ancestors. Disabled
+controls can explain an unavailable command without becoming input targets.
+Removal, popup changes, a new press, keyboard input, wheel input, capture loss
+or pointer departure revoke the candidate. Another move can start a new wait.
+
+The retained application owns one [presenter](../../../Engine/Source/Runtime/Mona/Private/Widgets/MToolTip.cpp)
+per user. A new source waits 150 ms and movement postpones opening until the
+pointer has rested for 50 ms. The visible hint follows the pointer. Capture,
+dragging, menus and hidden cursors suppress it. A separate visual tree inherits
+the surface theme and scale. The native path publishes a separate popup layer.
+Inline presentation appends the hint to the host snapshot and caches the result.
+Hosts driving a root directly can call `FMonaToolTipPresenter::Update` with
+monotonic seconds after the root update. Close the presenter on owner changes.
+The hint remains non-interactive in both modes.
+
 ### Command lists
 
 Command registrations supply optional normal and checked labels. `GetLabel` falls back to the registered name. Display `ActiveChord.ToString()` for a current keyboard hint. An unbound chord produces an empty hint. The receiving list resolves `IsActionChecked` separately from `CanExecuteAction`, so an unavailable toggle can still show its value. Both callbacks must be side-effect free.
 
-[MMenuAnchor](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) owns popup placement, scrolling, highlight and dismissal for both command menus and value combos. A command menu queries each entry on open. Call `RefreshMenu` at the UI boundary for live changes. The anchor retains keyboard focus, skips unavailable entries on Up and Down and rechecks availability on acceptance. Supply a capture callback for document-scoped menus. Changing targets invalidates the open menu even if the earlier document becomes active again. Combo selection remains owner-controlled.
+[MMenuAnchor](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) retains keyboard focus for command menus and value combos. Each level owns its scrolling and highlight. Up and Down skip unavailable entries in the deepest open menu. A command menu queries each entry on open. Call `RefreshMenu` at the UI boundary for live changes. Supply a capture callback for document-scoped menus. Changing targets invalidates the open menu even if the earlier document becomes active again. Combo selection remains owner-controlled.
 
 Register command definitions once per workspace with [FMonaInputBindingManager](../../../Engine/Source/Runtime/MonaCore/Public/Application/MonaInputBindingManager.h). Register parent contexts first. Names are unique within each context. A default chord cannot collide with defaults or active chords in the same context or its ancestors and descendants. Unrelated scopes can reuse chords. `FindCommand` searches one named context. `ResolveChord` starts with the active context and follows its parents without visiting siblings. A registration identifies a command. The receiving action list decides whether it can run. Set up separate command lists for those scopes.
 

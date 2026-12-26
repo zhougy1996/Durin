@@ -434,8 +434,8 @@ namespace Durin::VulkanRHI
 	{
 		if (!bNeedsRecreate)
 		{
-			DURIN_DEBUG("Vulkan swapchain requires recreation: operation={}, result={}, extent={}x{}.",
-				Operation, vk::to_string(Result), Extent.width, Extent.height);
+			DURIN_TRACE("Vulkan swapchain requires recreation: operation={}, result={}, extent={}x{}, swapchain={}.",
+				Operation, vk::to_string(Result), Extent.width, Extent.height, static_cast<void*>(this));
 		}
 		bNeedsRecreate = true;
 	}

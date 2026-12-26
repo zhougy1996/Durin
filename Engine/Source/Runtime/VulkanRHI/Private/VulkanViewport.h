@@ -166,6 +166,8 @@ namespace Durin::VulkanRHI
 
 		bool bHasPendingResize = false;
 
+		uint64 SwapchainGeneration = 0;
+
 		bool bSwapchainNeedsRecreate = false;
 
 		bool bSwapchainRetryEligible = false;

@@ -67,8 +67,10 @@ namespace Durin
 	{
 	public:
 		using MLabel::MLabel;
+		MONA_API auto GetToolTip() const -> std::shared_ptr<const FMonaToolTip> override;
 
 	private:
+		mutable std::shared_ptr<const FMonaToolTip> OverflowTip;
 		auto ClusterStops() const -> std::vector<Mona::FCaretStop>* override { return &Stops; }
 		auto FitText(float Available) const -> void;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
@@ -224,12 +226,23 @@ namespace Durin
 		std::optional<bool> Checked;
 	};
 
+	struct FMonaMenu;
+
 	struct FMonaMenuEntry
 	{
 		std::string Label, Shortcut;
 		bool bEnabled = true;
 		bool bChecked = false;
+		std::shared_ptr<const FMonaMenu> SubMenu;
 		auto operator==(const FMonaMenuEntry&) const -> bool = default;
+	};
+
+	// Stable identity lets a live query replace a branch without retaining widget trees.
+	struct FMonaMenu
+	{
+		size_t Count = 0;
+		std::function<FMonaMenuEntry(size_t)> Query;
+		std::function<void(size_t)> Select;
 	};
 
 	// Popup content belongs to the surface. The anchor retains keyboard focus.
@@ -243,7 +256,7 @@ namespace Durin
 		MONA_API static auto CreateMenu(std::string Caption, size_t Count, FQuery Query, FSelect Select, FCapture Capture = {})
 			-> std::shared_ptr<MMenuAnchor>;
 		MONA_API auto RefreshMenu() -> void;
-		auto IsOpen() const -> bool { return !Menu.expired(); }
+		auto IsOpen() const -> bool { return bool(GetOpenPopup()); }
 
 	protected:
 		MMenuAnchor() = default;
@@ -257,22 +270,23 @@ namespace Durin
 		std::shared_ptr<MStateImage> Arrow;
 
 	private:
+		friend class MMultiBoxWidget;
+		std::weak_ptr<class MMultiBoxWidget> MenuOwner;
+		bool bOpenedByHover = false;
+		MONA_API auto GetMenuOwner() const -> std::shared_ptr<MWidget> override;
 		auto SupportsKeyboardFocus() const -> bool override { return !Options.empty(); }
 		MONA_API auto Activate(EMonaInputSource Source) -> void override;
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 		class MOption;
 		class MMenu;
 		auto OpenMenu() -> void;
-		auto Choose(size_t Index) -> void;
-		auto Advance(int Direction) -> void;
+		auto GetMenu() const -> std::shared_ptr<MMenu>;
 		MONA_API auto OnPopupDismissed() -> void override;
 		MONA_API auto ApplyStyle(const FMonaComboStyle& Value) -> void override;
 		FMonaComboStyle Style;
 		FQuery Query;
 		FCapture Capture;
 		FGuard Current;
-		size_t Highlight = 0;
-		std::weak_ptr<MMenu> Menu;
 	};
 
 	class MComboBox final : public MMenuAnchor

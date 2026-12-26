@@ -26,6 +26,9 @@ namespace Durin
 
 	APPLICATIONCORE_API auto EnumerateMonitors() -> std::vector<FMonitorInfo>;
 
+	// Returns false on platforms without owned, non-activating popup support.
+	APPLICATIONCORE_API auto GetPopupWorkArea(FIntPoint Anchor, FIntPoint& Min, FIntPoint& Max) -> bool;
+
 	// Provides the platform-neutral application loop and window lookup boundary.
 	class FGenericApplication
 	{

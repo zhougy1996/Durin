@@ -1,5 +1,6 @@
 #include "Application/ModalLoopTick.h"
 #include "Application/GenericApplication.h"
+#include "Application/GenericApplicationMessageHandler.h"
 #include "ApplicationCoreGlobals.h"
 #include "Runtime/ApplicationCore/Private/Misc/GlfwVulkanInitialization.h"
 #include "Runtime/Launch/Private/EngineFramePhases.h"
@@ -141,6 +142,85 @@ namespace
 			Durin::SetModalLoopTickCallback(nullptr);
 		}
 	};
+}
+
+TEST_F(FNativeWindowModalLoopTests, ExtendedArrowMessagesReachTheApplicationAsNavigationKeys)
+{
+	using namespace Durin;
+	struct FProbe final : FGenericApplication, FGenericApplicationMessageHandler
+	{
+		std::shared_ptr<FGenericWindow> Native;
+		std::vector<EKey> Presses;
+		auto FindWindowByNativeWindowHandle(void* Handle) -> std::shared_ptr<FGenericWindow> override
+		{
+			return Native && Native->GetOSNativeWindowHandle() == Handle ? Native : nullptr;
+		}
+		auto OnKeyDown(const std::shared_ptr<FGenericWindow>&, EKey Key, EKeyModFlags, bool) -> bool override
+		{
+			Presses.push_back(Key);
+			return true;
+		}
+	};
+	auto Probe = std::make_shared<FProbe>();
+	Probe->Native = MakeHiddenWindow();
+	auto Handle = static_cast<HWND>(Probe->Native->GetOSNativeWindowHandle());
+	ASSERT_NE(Handle, nullptr);
+	Probe->SetMessageHandler(Probe.get());
+	auto Previous = std::exchange(GApp, Probe);
+	for (UINT Key : {VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN})
+	{
+		const LPARAM Scan = ::MapVirtualKeyW(Key, MAPVK_VK_TO_VSC);
+		const LPARAM Flags = 1 | (Scan << 16) | (1 << 24);
+		::SendMessageW(Handle, WM_KEYDOWN, Key, Flags);
+		::SendMessageW(Handle, WM_KEYUP, Key, Flags | 0xc0000000u);
+	}
+	GApp = std::move(Previous);
+	EXPECT_EQ(Probe->Presses, (std::vector<EKey>{EKey::Left, EKey::Up, EKey::Right, EKey::Down}));
+}
+
+TEST_F(FNativeWindowModalLoopTests, OwnedPopupDoesNotActivateOrLeakHintsToOtherWindows)
+{
+	using namespace Durin;
+	auto Owner = MakeHiddenWindow();
+	const auto Parent = static_cast<HWND>(Owner->GetOSNativeWindowHandle());
+	ASSERT_NE(Parent, nullptr);
+	auto Popup = MakePlatformWindow();
+	auto Definition = std::make_shared<FGenericWindowDefinition>();
+	Definition->WidthDesiredOnScreen = 160;
+	Definition->HeightDesiredOnScreen = 48;
+	Definition->DecorationMode = EWindowDecorationMode::None;
+	Definition->PopupOwner = Owner;
+	Definition->bMousePassthrough = true;
+	Popup->Initialize(Definition);
+	const auto Child = static_cast<HWND>(Popup->GetOSNativeWindowHandle());
+	ASSERT_NE(Child, nullptr);
+	std::weak_ptr<FGenericWindow> WeakOwner = Owner;
+	Definition.reset();
+	Owner.reset();
+	ASSERT_FALSE(WeakOwner.expired());
+	EXPECT_FALSE(Popup->IsVisible());
+	EXPECT_EQ(::GetWindow(Child, GW_OWNER), Parent);
+	EXPECT_EQ(::SendMessageW(Child, WM_MOUSEACTIVATE, reinterpret_cast<WPARAM>(Parent), 0), MA_NOACTIVATE);
+	auto Style = [&] { return ::GetWindowLongPtrW(Child, GWL_EXSTYLE); };
+	EXPECT_TRUE(Style() & WS_EX_TOOLWINDOW);
+	EXPECT_TRUE(Style() & WS_EX_NOACTIVATE);
+	EXPECT_TRUE(Style() & WS_EX_TRANSPARENT);
+	Popup->SetMousePassthrough(false);
+	EXPECT_FALSE(Style() & WS_EX_TRANSPARENT);
+	EXPECT_TRUE(Style() & WS_EX_NOACTIVATE);
+	Popup.reset();
+	EXPECT_TRUE(WeakOwner.expired());
+	auto Other = MakeHiddenWindow();
+	const auto OtherHandle = static_cast<HWND>(Other->GetOSNativeWindowHandle());
+	ASSERT_NE(OtherHandle, nullptr);
+	EXPECT_FALSE(::GetWindowLongPtrW(OtherHandle, GWL_EXSTYLE) & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE));
+	for (const auto& Monitor : EnumerateMonitors())
+	{
+		FIntPoint Min, Max;
+		ASSERT_TRUE(GetPopupWorkArea(Monitor.WorkPosition + Monitor.WorkSize / 2, Min, Max));
+		EXPECT_EQ(Min, Monitor.WorkPosition);
+		EXPECT_EQ(Max, Monitor.WorkPosition + Monitor.WorkSize);
+	}
 }
 
 TEST_F(FNativeWindowModalLoopTests, LogicalMinimumTracksWorkAreaAndNativeFrame)

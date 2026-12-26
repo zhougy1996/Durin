@@ -11,9 +11,68 @@ Completed:
 
 Stage 0 closed at `9375dc91c` (editor code `17f6bffe4`). Stages 1–5 are implemented. I1 passed replay. Primary exit with independent asset windows passed automation and awaits desktop replay. Keep R1 independent and leave M4 adoption open.
 
+### Stage 4 viewport synchronization follow-up
+
+Based on `130c8e4f4`. Compared UE 5.8.2 `FSlateApplication::PrivateDestroyWindow`, `FSlateRHIRenderer::OnWindowDestroyed`, `FSlateViewportInfo::ReleaseRHI` and Vulkan viewport construction and teardown. Keep synchronous creation and the existing Vulkan presentation waits. The [popup lifecycle](../Runtime/Application/MonaWidgets.md#popup-windows) defines the batch boundary.
+
+- [x] Stage 0. Separate native setup, viewport dispatch, Vulkan initialization, idle waits and resource release in Trace.
+- [x] Stage 1. Let the renderer complete queued releases once per window batch. Keep logical removal nonblocking for outstanding scene receipts.
+- [x] Stage 2. Retire child branches before allocating replacement popups and finish remaining dismissals before scene submission.
+- [ ] Repeat the desktop menu, submenu and tooltip replay with the new timing fields. Check whether earlier retirement changes first submission latency.
+
+Win64 Debug validation on the changes over `130c8e4f4` passed `Launch` and `DurinEditor.exe` plus the ten menu targets and `VulkanRHIIntegrationTests` listed in `Build/MonaEditorUXPolish/viewport-sync-final.log`. The shutdown regression case also passed alone. External surface submissions drain even without a renderer instance. The nested window test checks child release before parent release. Vulkan integration emitted queue, surface, swapchain, idle and teardown timings. Desktop replay remains open.
+
+### Stage 4 popup and swapchain lifecycle follow-up
+
+Based on `78cd5af34`. Compared UE 5.8 FMenuStack::PushNewWindow, FMenuInWindow::Dismiss, FSlateUser::GetOrCreateTooltipWindow, SWindow::ShowWindow, FSlateRHIRenderer and FVulkanViewport. The [popup lifecycle](../Runtime/Application/MonaWidgets.md#popup-windows) ties each native menu window to a single push. The Win32 native owner and Mona input route are fixed at creation, so tooltip windows are cached per host.
+
+- [x] Stage 0. Correlate native popup, viewport, swapchain generation, resize flush and idle wait at Trace level. Keep recovery after a reported failure at Debug.
+- [x] Stage 1. Separate the user's active hint from the menu chain and keep native input transparency fixed.
+- [x] Stage 2. Centralize cache acquisition, descendant hiding, queued frame cancellation and retirement on native fallback.
+- [x] Stage 3. Cancel intermediate resize requests when the latest size matches the submitted extent and reconcile retained framebuffers before drawing.
+- [x] Stage 4. Match UE native menu lifetimes and synchronous viewport resize. Retire dismissed branches together, preserve the active parent and keep tooltips reusable.
+
+Win64 Debug logs under `Build/MonaEditorUXPolish/`. The all build passed (`popup-life-build.log`). `popup-life-tests.log` passed the ten menu stack targets plus VulkanRHIIntegrationTests. Simulated windows cover ownership, reuse, failure, stale submission cancellation and resize reconciliation. Hidden Vulkan windows emitted generation, extent and idle wait diagnostics.
+
+Desktop replay at `20f49ea5b` recorded 11 popup replacements, all with a size change. Median game-thread flush was 41.450 ms and median swapchain idle wait was 0.023 ms (`Build/MonaEditorUXPolish/popup-joint-resizes.csv`). Automated arrow input remained inconclusive.
+
+Stage 4 compared UE 5.8 FMenuStack::QueryPopupMethod, PushNewWindow, FMenuInWindow::Dismiss, FSlateViewportInfo::ResizeViewport and FVulkanDynamicRHI::RHIResizeViewport. Native menu switches now create and retire viewports. True resizes still wait for earlier work. Repeat the desktop check measuring creation, retirement and resize costs together before drawing performance conclusions.
+
+Stage 4 Win64 Debug validation under `Build/MonaEditorUXPolish/` passed the all build (`popup-ue4-build.log`). The ordinary suite with process-local MSVC `/bigobj` passed 138 of 139 targets (`popup-ue4-all.log`), including menu lifetime, native windows and Vulkan resize in both execution modes. The unrelated DeploymentBootstrapTests macOS path prefix assertion also failed in isolation (`popup-ue4-deployment.log`). No desktop replay for this revision.
+
+### Stage 4 menu bar follow-up
+
+Based on `8eef8af28`. Compared UE 5.8 SMultiBoxWidget, SMenuOwner, SMenuEntryBlock and SMenuAnchor. The main frame and Commands overflow share one [menu bar](../Runtime/Application/MonaWidgets.md#menu-stack). Direct clicks, hover and horizontal navigation switch within that bar. Native entry supplies the first pointer position and a late owner leave preserves the popup hover.
+
+Win64 Debug logs under `Build/MonaEditorUXPolish/`. The all build passed (`menubar-build.log`). `menubar-tests.log` passed the same ten targets as the menu stack follow-up. MonaViewportTests passed again with independent selection assertions (`menubar-nav-tests.log`). Hidden HWND tests verify extended arrow messages through GLFW. Offscreen tests cover menu navigation, entry without motion, clipping and switching across three scales. Desktop verification of physical keys and native parent-to-popup event order remains open. The earlier desktop arrow failure has no confirmed cause.
+
+### Stage 4 submenu hover follow-up
+
+Based on `033269e91`. Compared UE 5.8 SMenuEntryBlock::OnMouseEnter, RequestSubMenuToggle, UpdateSubMenuState and MultiBoxConstants. The [menu stack](../Runtime/Application/MonaWidgets.md#menu-stack) now defers hover changes to the next update and protects an established child for 500 ms when crossing a sibling toward that child. Each focus root keeps one pending row. Click and keyboard activation bypass the delay.
+
+Win64 Debug logs under `Build/MonaEditorUXPolish/`. The all build passed (`menu-intent-build.log`). `menu-intent-tests.log` passed the same ten targets as the menu stack follow-up. Deterministic tests cover both opening directions, rapid sweeps, zero horizontal motion, stationary expiry and cancellation on child entry, leave, keyboard input, clicks or model replacement. Desktop replay remains open.
+
+### Stage 4 menu stack follow-up
+
+Based on `b6849292d`. Compared UE 5.8 FMenuStack::PostPush, DismissFrom, DismissInternal and SMenuAnchor. The [menu stack](../Runtime/Application/MonaWidgets.md#menu-stack) owns the active branch per focus root. Native and inline menus share ancestor resolution, sibling replacement, reverse dismissal and keyboard navigation. Main frame Commands overflow preserves the top-level groups. Desktop review of pointer transitions across native windows remains open.
+
+Win64 Debug logs under `Build/MonaEditorUXPolish/`. The all build passed (`menustack-final-build.log`). `menustack-final-tests.log` passed NativeWindowModalLoopTests, MonaCoreBoundaryTests, MonaViewportTests, EditorShellTests, ContentBrowserWorkflowTests, EditorPropertyTests, EditorHostToolTests, ViewportTests, InputActionTests and SandboxGameplayTests. Offscreen checks cover three levels, hover replacement, leftward placement, ancestor invalidation, focus, cancellation and leaf activation in the shared root.
+
+### Stage 4 native popup follow-up
+
+Based on `5276622d9`. Compared UE 5.8 FMenuStack, FSlateApplication::AddWindowAsNativeChild, CalculatePopupWindowPosition and LocateWindowUnderMouse. [Mona popup windows](../Runtime/Application/MonaWidgets.md#popup-windows) share placement and pointer routing for menus, combo lists and hints. Win32 native surfaces reuse a non-activating owned window per depth. Custom hosts and unsupported platforms keep the inline path. Interactive hints and a Cocoa native backend remain open.
+
+Win64 Debug logs under `Build/MonaEditorUXPolish/`. The all build passed (`popup-final-build.log`). `popup-final-tests.log` passed NativeWindowModalLoopTests, MonaCoreBoundaryTests, MonaViewportTests, EditorShellTests, ContentBrowserWorkflowTests, EditorPropertyTests, EditorHostToolTests, ViewportTests, InputActionTests and SandboxGameplayTests. Hidden HWND tests check owner lifetime, activation policy, passthrough and monitor work areas. Offscreen tests exercise placement, selection outside the owner at four scales and hint fallback. Visible presentation and mixed-DPI desktop replay remain open.
+
+### Stage 4 tooltip follow-up
+
+Based on `dcc6e3d6e`. Compared UE 5.8 SWidget, IToolTip, FSlateApplication, FSlateUser and SToolTip. [Mona tooltips](../Runtime/Application/MonaWidgets.md#tooltips) now separate widget metadata and physical hit resolution from per-user timing and presentation. Editor tools expose their label and active shortcut. Clipped labels disclose the full string, and Details labels include reflected help where available. The subsequent native popup follow-up extends Win32 hints beyond the owner client.
+
+Win64 Debug logs under `Build/MonaEditorUXPolish/`. The all build passed (`tooltip-recheck.log`). `tooltip-final.log` passed MonaCoreBoundaryTests, MonaViewportTests, EditorShellTests, ContentBrowserWorkflowTests, EditorPropertyTests, EditorHostToolTests, ViewportTests, InputActionTests and SandboxGameplayTests. Offscreen checks cover delay, motion, clipping, custom content, owner changes and input isolation. Desktop review and performance measurements remain open.
+
 ### Stage 4 Content Browser follow-up
 
-Icon follow-up based on `2b5ea5fc2`. The grid enlarged a 16-unit folder glyph to approximately 63 logical units at default zoom. Folder tiles now use size-relative shapes. Navigation, view, zoom and action controls use shared editor tools. List rows, breadcrumb separators and sort directions use catalog artwork. Import keeps its caption. The editor lacks general hover hints for icon-only tools.
+Icon follow-up based on `2b5ea5fc2`. The grid enlarged a 16-unit folder glyph to approximately 63 logical units at default zoom. Folder tiles now use size-relative shapes. Navigation, view, zoom and action controls use shared editor tools. List rows, breadcrumb separators and sort directions use catalog artwork. Import keeps its caption.
 
 Win64 Debug logs under `Build/MonaEditorUXPolish/`. `browserIcons.log` passed ContentBrowserWorkflowTests, EditorShellTests, ViewportTests and EditorPropertyTests. `browserIconsReplay.log` repeated ContentBrowserWorkflowTests with fixed logical tile extent at four scales and grid/list pointer activation. Offline catalog byte check passed. Native visual review remains open.
 

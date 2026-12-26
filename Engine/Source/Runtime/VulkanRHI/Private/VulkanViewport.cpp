@@ -17,11 +17,30 @@
 #include "Tasks/Task.h"
 #include "RenderingThread.h"
 #include "Profiling/Profiling.h"
+#include "Misc/Time.h"
 
 namespace Durin::VulkanRHI
 {
 	namespace
 	{
+		// Match the synchronous viewport boundary without draining unrelated work
+		// queued after this command. The operation owns any RHI prefix submission.
+		template<class FOperation>
+		auto RunViewportCommandAndWait(FOperation Operation) -> void
+		{
+			requiref(GRenderingThread, "Viewport operations require a running rendering thread.");
+			Tasks::FTaskEvent Completed("VulkanViewportCommand");
+			std::exception_ptr Failure;
+			ENQUEUE_RENDER_COMMAND(VulkanViewportCommand)(
+				[Operation = std::move(Operation), Completed, &Failure](FRHICommandListImmediate& Commands) mutable {
+					try { Operation(Commands); }
+					catch (...) { Failure = std::current_exception(); }
+					Completed.Trigger();
+				});
+			require(Completed.Wait());
+			if (Failure) std::rethrow_exception(Failure);
+		}
+
 		auto ToRHISwapchainPixelFormat(vk::Format Format) -> EPixelFormat
 		{
 			switch (Format)
@@ -152,8 +171,13 @@ namespace Durin::VulkanRHI
 		, RequestedPresentationPolicy(InPresentationPolicy)
 	{
 		CheckRHIExecutionThread();
-		Surface = FVulkanGenericPlatform::CreateSurface(
-			InWindowHandle, FVulkanDynamicRHI::Get().RHIGetVkInstance());
+		DURIN_PROFILE_CPU_ZONE_NAMED("VulkanViewport.Create");
+		uint64 SurfaceUs = 0;
+		{
+			FScopedMicrosecondTimer Timer(SurfaceUs);
+			Surface = FVulkanGenericPlatform::CreateSurface(
+				InWindowHandle, FVulkanDynamicRHI::Get().RHIGetVkInstance());
+		}
 		if (!Surface) throw std::runtime_error("Vulkan window surface creation failed.");
 		try
 		{
@@ -161,7 +185,13 @@ namespace Durin::VulkanRHI
 				[&] { return Device.GetRHI().GetDebugUtils().MakeInternalName("Surface"); });
 			bSwapchainNeedsRecreate = true;
 			bSwapchainRetryEligible = true;
-			PrepareSwapchain();
+			uint64 SwapchainUs = 0;
+			{
+				FScopedMicrosecondTimer Timer(SwapchainUs);
+				PrepareSwapchain();
+			}
+			DURIN_TRACE("Viewport initialized viewport={} surfaceUs={} swapchainUs={} ready={}",
+				static_cast<void*>(static_cast<FRHIViewport*>(this)), SurfaceUs, SwapchainUs, Swapchain != nullptr);
 			if (!Swapchain && !bSwapchainRetryEligible)
 				throw std::runtime_error("Vulkan could not allocate the initial swapchain.");
 		}
@@ -179,14 +209,24 @@ namespace Durin::VulkanRHI
 	FVulkanViewport::~FVulkanViewport()
 	{
 		CheckRHIExecutionThread();
-		WaitForSwapchainIdle();
-		DestroySwapchain();
-
-		if (Surface != VK_NULL_HANDLE)
+		DURIN_PROFILE_CPU_ZONE_NAMED("VulkanViewport.Destroy");
+		uint64 WaitUs = 0;
 		{
-			FVulkanDynamicRHI::Get().RHIGetVkInstance().destroySurfaceKHR(Surface);
-			Surface = VK_NULL_HANDLE;
+			FScopedMicrosecondTimer Timer(WaitUs);
+			WaitForSwapchainIdle();
 		}
+		uint64 ReleaseUs = 0;
+		{
+			FScopedMicrosecondTimer Timer(ReleaseUs);
+			DestroySwapchain();
+			if (Surface != VK_NULL_HANDLE)
+			{
+				FVulkanDynamicRHI::Get().RHIGetVkInstance().destroySurfaceKHR(Surface);
+				Surface = VK_NULL_HANDLE;
+			}
+		}
+		DURIN_TRACE("Viewport destroyed viewport={} waitIdleUs={} releaseUs={} maintenance1={}",
+			static_cast<void*>(static_cast<FRHIViewport*>(this)), WaitUs, ReleaseUs, Device.SupportsSwapchainMaintenance1());
 	}
 
 	auto FVulkanViewport::Resize(
@@ -398,7 +438,17 @@ namespace Durin::VulkanRHI
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("VulkanViewport.TryCreateSwapchain");
 		CheckRHIExecutionThread();
+#if !DURIN_BUILD_SHIPPING
+		const auto Started = FTime::Seconds();
+		const auto Reason = bHasPendingResize ? "resize" : Swapchain && Swapchain->NeedsRecreate()
+			? "invalidated" : SwapchainGeneration ? "explicit-or-policy" : "initial";
+		const auto PreviousSizeX = SizeX;
+		const auto PreviousSizeY = SizeY;
+#endif
 		WaitForSwapchainIdle();
+#if !DURIN_BUILD_SHIPPING
+		const auto WaitMs = (FTime::Seconds() - Started) * 1000;
+#endif
 		AcquiredBackBufferIndex = -1;
 		AcquiredSemaphore = nullptr;
 
@@ -505,6 +555,11 @@ namespace Durin::VulkanRHI
 		const vk::Extent2D SwapchainExtent = Swapchain->GetExtent();
 		SizeX = SwapchainExtent.width;
 		SizeY = SwapchainExtent.height;
+		++SwapchainGeneration;
+		DURIN_TRACE("Swapchain ready viewport={} swapchain={} generation={} reason={} old={}x{} request={}x{} extent={}x{} waitIdleMs={:.3f}",
+			static_cast<void*>(static_cast<FRHIViewport*>(this)), static_cast<void*>(Swapchain), SwapchainGeneration, Reason,
+			SwapchainGeneration == 1 ? 0u : PreviousSizeX, SwapchainGeneration == 1 ? 0u : PreviousSizeY,
+			TargetSizeX, TargetSizeY, SizeX, SizeY, WaitMs);
 		{
 			// Direct rendering needs only a drawable attachment while the surface is unavailable.
 			RenderingBackBuffer = MakeRefCount<FVulkanTexture>(Device, FRHITextureCreateDesc::Create2D(
@@ -590,6 +645,7 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		if (!Swapchain) return;
+		DURIN_PROFILE_CPU_ZONE_NAMED("VulkanViewport.WaitForSwapchainIdle");
 
 		// Presentation and graphics share the same physical queue.
 		auto* Graphics = Device.GetGraphicsQueue();
@@ -624,12 +680,15 @@ namespace Durin::VulkanRHI
 			return {};
 		}
 		TRefCountPtr<FRHIViewport> Result;
-		auto Create = [this, CreateInfo, &Result] {
+		const auto Queued = FTime::Nanoseconds();
+		auto Create = [this, CreateInfo, &Result, Queued] {
+			[[maybe_unused]] const auto QueueUs = (FTime::Nanoseconds() - Queued) / 1000;
 			try
 			{
 				Result = MakeRefCount<FVulkanViewport>(*Device, CreateInfo.PresentationTarget.GetNativeWindowHandle(),
 					CreateInfo.SizeX, CreateInfo.SizeY, CreateInfo.bIsFullscreen, CreateInfo.PreferredPixelFormat,
 					CreateInfo.PresentationPolicy);
+				DURIN_TRACE("Viewport creation viewport={} queueUs={}", static_cast<void*>(Result.GetReference()), QueueUs);
 			}
 			catch (const vk::SystemError& Error)
 			{
@@ -651,18 +710,9 @@ namespace Durin::VulkanRHI
 			GCommandListExecutor.ExecuteSynchronousOperation(false, std::move(Create));
 			return Result;
 		}
-		requiref(GRenderingThread,
-			"Inline Vulkan viewport creation requires a running rendering thread.");
-		Tasks::FTaskEvent Completed("CreateInlineVulkanViewport");
-		std::exception_ptr Failure;
-		ENQUEUE_RENDER_COMMAND(CreateInlineVulkanViewport)(
-			[Create = std::move(Create), Completed, &Failure](FRHICommandListImmediate& Commands) mutable {
-				try { Commands.GetExecutor().ExecuteSynchronousOperation(false, std::move(Create)); }
-				catch (...) { Failure = std::current_exception(); }
-				Completed.Trigger();
-			});
-		require(Completed.Wait());
-		if (Failure) std::rethrow_exception(Failure);
+		RunViewportCommandAndWait([Create = std::move(Create)](FRHICommandListImmediate& Commands) mutable {
+			Commands.GetExecutor().ExecuteSynchronousOperation(false, std::move(Create));
+		});
 		return Result;
 	}
 
@@ -681,7 +731,7 @@ namespace Durin::VulkanRHI
 				FRHICommandListImmediate::Get(), InSizeX, InSizeY, bInIsFullscreen);
 			return;
 		}
-		ENQUEUE_RENDER_COMMAND(ResizeViewport)(
+		RunViewportCommandAndWait(
 			[Viewport = std::move(Viewport), InSizeX, InSizeY,
 			 bInIsFullscreen](FRHICommandListImmediate& RHICmdList)
 			{

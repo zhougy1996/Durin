@@ -24,6 +24,54 @@ namespace
 	};
 }
 
+TEST_F(FMonaRetainedTests, ToolTipTargetsFollowPhysicalHitsWithoutEnablingDisabledInput)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	Root.SetSurface({200, 100}, 2);
+	auto Parent = std::make_shared<MSizeBox>();
+	auto Child = std::make_shared<MBox>(FVector2f{32, 20}, 1);
+	Parent->SetToolTipText("Parent");
+	Child->SetEnabled(false);
+	ASSERT_TRUE(Parent->SetContent(Child));
+	ASSERT_TRUE(Root.SetContent(Parent));
+	Root.Update();
+	const FMonaInput Move{EMonaInput::Move, {100, 80}};
+	Root.Dispatch(Move);
+	ASSERT_TRUE(Root.GetToolTipTarget());
+	EXPECT_EQ(Root.GetToolTipTarget()->Position, FVector2f(50, 40));
+	EXPECT_EQ(Root.GetToolTipTarget()->Widget, Parent);
+	const auto Paint = Root.Update();
+	Child->SetToolTipText("Unavailable", "Ctrl+S");
+	EXPECT_EQ(Root.Update(), Paint);
+	ASSERT_TRUE(Root.GetToolTipTarget());
+	EXPECT_EQ(Root.GetToolTipTarget()->Widget, Child);
+	EXPECT_FALSE(Child->IsHovered());
+	EXPECT_EQ(Child->GetToolTip()->Shortcut, "Ctrl+S");
+	Child->SetToolTipText("  ");
+	Root.Update();
+	ASSERT_TRUE(Root.GetToolTipTarget());
+	EXPECT_EQ(Root.GetToolTipTarget()->Widget, Parent);
+	Root.Dispatch({EMonaInput::Down, Move.Position});
+	Root.Dispatch(Move);
+	EXPECT_FALSE(Root.GetToolTipTarget());
+	Root.Dispatch({EMonaInput::Up, Move.Position});
+	Root.Dispatch(Move);
+	ASSERT_TRUE(Root.GetToolTipTarget());
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape});
+	EXPECT_FALSE(Root.GetToolTipTarget());
+	Root.Dispatch(Move);
+	ASSERT_TRUE(Root.GetToolTipTarget());
+	Root.PointerLeave();
+	EXPECT_FALSE(Root.GetToolTipTarget());
+	Root.Dispatch(Move);
+	Root.CancelInteraction();
+	EXPECT_FALSE(Root.GetToolTipTarget());
+	Root.Dispatch(Move);
+	ASSERT_TRUE(Root.SetContent(nullptr));
+	EXPECT_FALSE(Root.GetToolTipTarget());
+}
+
 TEST_F(FMonaRetainedTests, StaticPixelsAreValidatedAndOwnedWithoutRuntimeServices)
 {
 	using namespace Durin;

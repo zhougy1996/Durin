@@ -24,6 +24,7 @@ namespace Durin::Mona
 
 		MONA_API virtual auto RequestResize(const std::shared_ptr<MWindow>& Window, uint32 Width, uint32 Height) -> void = 0;
 
+		// Revoke access immediately. Queued draws can still reference the retired viewport.
 		MONA_API virtual auto OnWindowDestroyed(const std::shared_ptr<MWindow>& Window) -> void = 0;
 
 		// Read-only application-thread receipt check against the window's current viewport.
