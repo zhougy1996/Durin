@@ -339,7 +339,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 			Material.SetEditCompileMode(EMaterialEditCompileMode::Manual);
 			auto Roots = Material.CaptureRootInputs();
 			auto& Roughness = Roots.Get(EMaterialProperty::MP_Roughness);
-			Roughness = {};
+			Roughness = FMaterialNumericInput{};
 			Roughness.SetConstant({0.17321f});
 			std::vector<DMaterialExpression*> Expressions;
 			for (const auto& Expression : Material.GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());

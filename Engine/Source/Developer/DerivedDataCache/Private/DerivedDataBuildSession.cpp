@@ -178,9 +178,11 @@ namespace Durin::DerivedData
 						// Keep product parsing off the cache I/O worker. The same action and
 						// resolver remain available until the hit has been accepted.
 						return Schedule(&IBuildJobSchedule::ScheduleValidateCacheHit, [this, Candidate = std::move(*Output)]() mutable {
-							if (Session->ValidateOutput(*Action, Candidate, EBuildOutputSource::Cache).empty()) return AcceptHit(std::move(Candidate));
+							auto Error = Session->ValidateOutput(*Action, Candidate, EBuildOutputSource::Cache);
+							if (Error.empty()) return AcceptHit(std::move(Candidate));
 							Candidate = {};
 							ObserveCache(CacheKey, ECacheObservation::RecordRejected);
+							if (!Policy.Has(EBuildPolicy::BuildLocal) && !Group.IsCanceled()) return Fail(std::move(Error));
 							CacheMiss();
 						});
 					}

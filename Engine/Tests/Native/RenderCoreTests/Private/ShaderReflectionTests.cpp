@@ -262,12 +262,13 @@ namespace Durin
 			std::vector<std::string> Observed;
 		};
 		std::vector<FException> Exceptions{
+			{"Engine/Shaders/Slang/Qualification/SlicedDDS.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0"}, "Direct RHI sliced DDS cube and volume sampling ABI"},
 			{"Engine/Shaders/Slang/Qualification/AsyncReaders.slang", "", {"v:0,0", "v:1,0"}, "Direct graphics and async compute shared-read bindings"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/SharedReadCompute.slang", "", {"v:0,0", "v:1,0"}, "Direct RHI shared texture read and storage output bindings"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/RecoverableResourceFactories.slang", "", {"v:5,2", "v:3,0", "v:7,2"}, "Sparse sets, dynamic offsets and compatible pipeline transitions"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/DualUseTexture.slang", "", {"v:0,0", "v:0,0", "v:0,0", "v:0,0", "v:1,0"}, "Entry-specific texture and buffer descriptors at binding zero"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/DeferredBufferVersions.slang", "", {"v:0,0", "v:1,0", "v:2,0"}, "Direct RHI versioned-resource replay ABI"},
-			{"Engine/Tests/Native/VulkanRHITests/Data/VulkanTextureSampling.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0", "v:4,0", "v:5,0", "v:6,0", "v:7,0"}, "Direct RHI texture/view/sampler ABI"},
+			{"Engine/Tests/Native/VulkanRHITests/Data/VulkanTextureSampling.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0", "v:4,0", "v:5,0", "v:6,0", "v:7,0", "v:8,0", "v:9,0", "v:10,0", "v:11,0", "v:12,0"}, "Direct RHI texture/view/sampler ABI"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/VolumeTextureCompute.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0"}, "Independent 3D sampling and storage oracle"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/VolumetricCloudFixture.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0", "v:4,0"}, "Independent low-level density sampling oracle"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/ComputeGraphicsInterop.slang", "", {"v:0,0"}, "Direct compute-to-graphics queue/barrier ABI"},

@@ -356,6 +356,8 @@ TEST_F(FMaterialAsyncCompileTests, RetainedRequestTracksShaderAndVertexFactoryRe
 		return Material->GetGameThreadShaderMap(Level, Quality);
 	};
 	auto Initial = Compile();
+	if (!Initial)
+		for (const auto& Diagnostic : Material->GetMaterialCompileDiagnostics(Level, Quality)) ADD_FAILURE() << Diagnostic.Message;
 	ASSERT_TRUE(Initial);
 	auto Warm = Compile();
 	ASSERT_TRUE(Warm);
