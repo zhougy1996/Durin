@@ -610,6 +610,32 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		}
 	}
 
+	TEST_F(FShaderReflectionTests, MetalIsolatesNamesFromBuiltinsAndAddressSpaces)
+	{
+		constexpr auto Source = R"(
+[noinline]
+bool isfinite(float x) { return !isinf(x) && !isnan(x); }
+[shader("fragment")]
+float4 FragmentMain(float4 p : SV_Position) : SV_Target
+{
+    float3 device = p.xyz * p.w;
+    return float4(device.x, isfinite(device.y) ? device.y : 0.0, device.z, p.w);
+}
+)";
+		FShaderCompileOptions Options(MetalShaderTarget);
+		Options.VirtualShaderPath = "/Unit/MetalHelperNames";
+		Options.EntryPoints = {"FragmentMain"};
+		Options.Frequencies = {EShaderFrequency::Fragment};
+		const auto Output = FSlangShaderCompiler().CompileSource(
+			"MetalHelperNames", "/Unit/MetalHelperNames.slang", Source, Options);
+		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
+		ASSERT_EQ(Output.CompiledShaders.size(), 1u);
+		const auto& Shader = Output.CompiledShaders.front();
+		const std::string_view Msl(reinterpret_cast<const char*>(Shader.Code.data()), Shader.Code.size());
+		EXPECT_FALSE(Msl.contains("bool isfinite(")) << Msl;
+		EXPECT_FALSE(Msl.contains("float3 device ")) << Msl;
+	}
+
 	TEST_F(FShaderReflectionTests, MetalTexturePreviewCarriesCheckedNativeBindings)
 	{
 		const auto ShaderPath = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)

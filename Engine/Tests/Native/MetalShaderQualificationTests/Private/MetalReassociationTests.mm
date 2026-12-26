@@ -192,6 +192,22 @@ namespace
 		CompareOutput(Name, Path, Reference, Pixels);
 	}
 
+	TEST(FMetalShaderTranslationTests, PostProcessFiniteChecksCompileAlongsideMetalBuiltins)
+	{
+		@autoreleasepool
+		{
+			auto Device = MTLCreateSystemDefaultDevice();
+			ASSERT_NE(Device, nil);
+			// Display mapping and alpha use scalar isfinite, bloom uses float3.
+			for (const auto* Entry : {"FXAAFragmentMain", "CopyFragmentMain", "BloomFragmentMain"})
+			{
+				SCOPED_TRACE(Entry);
+				FStage Fragment;
+				Compile(Device, "/Engine/PostProcess", Entry, EShaderFrequency::Fragment, Fragment);
+			}
+		}
+	}
+
 	TEST(FMetalReassociationTests, PostProcess)
 	{
 		@autoreleasepool

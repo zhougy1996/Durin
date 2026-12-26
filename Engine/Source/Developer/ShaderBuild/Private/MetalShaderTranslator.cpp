@@ -28,6 +28,21 @@ namespace Durin
 			}
 		}
 
+		// Slang names can collide with Metal overloads (isfinite) and address
+		// spaces (device), including on SSA values that are not OpVariable.
+		// Scope debug names by ID. Entry points and binding slots are separate
+		// SPIR-V metadata and remain under SPIRV-Cross's control.
+		void ScopeMetalIdentifiers(spvc_compiler Compiler)
+		{
+			const auto Bound = spvc_compiler_get_current_id_bound(Compiler);
+			for (SpvId Id = 1; Id < Bound; ++Id)
+			{
+				const char* Name = spvc_compiler_get_name(Compiler, Id);
+				if (Name && *Name)
+					spvc_compiler_set_name(Compiler, Id, std::format("durin{}_{}", Id, Name).c_str());
+			}
+		}
+
 		auto RemapBindings(FShaderCode& Shader, spvc_compiler Compiler,
 			SpvExecutionModel Stage) -> FShaderOperationResult
 		{
@@ -128,6 +143,7 @@ namespace Durin
 					return std::unexpected(std::string("Failed to translate SPIR-V to Metal shading language"));
 		}
 		if (auto Result = RemapBindings(Shader, Compiler, *Stage); !Result) return Result;
+		ScopeMetalIdentifiers(Compiler);
 		const char* Source = nullptr;
 		if (spvc_compiler_compile(Compiler, &Source) != SPVC_SUCCESS || !Source || !*Source)
 			return std::unexpected(std::string("Failed to translate SPIR-V to Metal shading language"));
