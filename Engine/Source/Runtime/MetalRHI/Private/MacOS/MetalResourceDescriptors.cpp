@@ -190,9 +190,9 @@ namespace Durin
 		case ERHITextureViewDimension::Texture3D: Type = MTL::TextureType3D; break;
 		default: return {};
 		}
-		const auto Scale = Type == MTL::TextureTypeCube || Type == MTL::TextureTypeCubeArray ? TextureCubeFaceCount : 1u;
+		// Metal view slices and resolved RHI layers both count individual cube faces.
 		return NS::TransferPtr(Source->newTextureView(ToMetalPixelFormat(Desc.Format), Type,
 			NS::Range::Make(Desc.Range.FirstMip, Desc.Range.NumMips),
-			NS::Range::Make(Desc.Range.FirstArrayLayer / Scale, Desc.Range.NumArrayLayers / Scale)));
+			NS::Range::Make(Desc.Range.FirstArrayLayer, Desc.Range.NumArrayLayers)));
 	}
 }

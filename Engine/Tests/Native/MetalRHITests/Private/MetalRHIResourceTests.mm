@@ -1905,7 +1905,7 @@ TEST(FMetalRHITextureTests, DepthArrayLayersDrawIndependently)
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 				Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
-				Commands.TransitionInternal({Target.GetReference(), View->GetDesc().Range, Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite});
+				Commands.TransitionInternal({Target.GetReference(), ViewDesc.Range, Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite});
 				Commands.BeginRenderPass(Pass, "MetalLayeredDepthClear");
 				Commands.SetGraphicsPipelineState(*Pipeline);
 				Commands.SetDepthBias(0.0f, 0.0f, 0.0f);
