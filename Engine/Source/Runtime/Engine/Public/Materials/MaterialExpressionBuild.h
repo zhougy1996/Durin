@@ -22,7 +22,7 @@ namespace Durin
 		struct FTextureDefault
 		{
 			EMaterialTextureFallback Fallback = EMaterialTextureFallback::White;
-			EMaterialTextureDimension Dimension = EMaterialTextureDimension::Texture2D;
+			EMaterialProgramValueType Type = EMaterialProgramValueType::Texture2D;
 		};
 		struct FStaticBoolReference
 		{
@@ -43,12 +43,21 @@ namespace Durin
 				const auto* Fields = std::get_if<const FAttributes*>(&Value);
 				return Fields ? *Fields : nullptr;
 			}
-			auto GetIndex() const -> const uint32* { return std::get_if<uint32>(&Value); }
-			auto GetTexture() const -> const FTextureDefault* { return std::get_if<FTextureDefault>(&Value); }
+			auto GetIndex() const -> uint32
+			{
+				const auto* Index = std::get_if<uint32>(&Value);
+				return Index ? *Index : InvalidIndex;
+			}
+			auto GetTextureDefault() const -> const FTextureDefault* { return std::get_if<FTextureDefault>(&Value); }
 			auto GetStaticBool() const -> const FStaticBoolReference* { return std::get_if<FStaticBoolReference>(&Value); }
 		private:
 			friend class FEmitter;
 			explicit FValue(const FAttributes& Attributes) : Value(&Attributes) {}
+			auto IsValid(size_t NodeCount) const -> bool
+			{
+				const auto* Index = std::get_if<uint32>(&Value);
+				return !Index || *Index < NodeCount;
+			}
 			std::variant<uint32, FTextureDefault, FStaticBoolReference, const FAttributes*> Value = InvalidIndex;
 		};
 
@@ -82,12 +91,12 @@ namespace Durin
 			FEmitter(const FEmitter&) = delete;
 			auto operator=(const FEmitter&) -> FEmitter& = delete;
 			ENGINE_API auto SetCustomOutputs(const FMaterialCustomOutputDefinition& Definition,
-				std::span<const std::optional<FValue>> Args) -> void;
+				std::span<const FMaterialExpressionInput> Inputs) -> void;
 			ENGINE_API auto IsCompilingMaterial() const -> bool;
 			ENGINE_API auto Output(int32 Index, FValue Value) -> void;
 			ENGINE_API auto Resolve(const FMaterialExpressionInput& Input) -> FValue;
 			ENGINE_API auto InputDefaultFloat(const FMaterialExpressionInput& Input, float Default) -> uint32;
-			// DefaultWidth constrains retained constants only. Zero allows any numeric width and defaults to scalar zero.
+			// DefaultWidth constrains retained constants only. The consumer checks the connected value.
 			ENGINE_API auto ResolveNumericInput(const FMaterialNumericInput& Input, uint32 DefaultWidth = 0) -> uint32;
 			ENGINE_API auto ResolveIndex(const FMaterialExpressionInput& Input) -> uint32;
 			// Casts an emitted value or reports an error. Numeric casts can truncate
@@ -112,7 +121,7 @@ namespace Durin
 			ENGINE_API auto FunctionOutput(const DMaterialExpressionFunctionOutput& Terminal) -> void;
 			ENGINE_API auto FunctionCall(const DMaterialExpressionFunctionCall& Call) -> void;
 			ENGINE_API auto MakeAttributes(FAttributes Values) -> FValue;
-			ENGINE_API auto ResolveAttributes(const FMaterialExpressionInput& Input) -> FValue;
+			ENGINE_API auto ResolveAttributes(const FMaterialExpressionInput& Input) -> const FAttributes*;
 			// Operands must already match the instruction signature.
 			ENGINE_API auto Emit(FNode Node) -> uint32;
 			ENGINE_API auto CallShaderFunctionFile(std::string_view Source, FShaderFunction Signature,
@@ -125,23 +134,21 @@ namespace Durin
 			ENGINE_API auto StaticBool(FGuid DeclarationId, bool DefaultValue) -> FValue;
 			ENGINE_API auto StaticSwitch(const FMaterialExpressionInput& Condition,
 				const FMaterialNumericInput& FalseValue,
-				const FMaterialNumericInput& TrueValue) -> FValue;
+				const FMaterialNumericInput& TrueValue) -> uint32;
 			ENGINE_API auto QualitySwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
-				const FMaterialExpressionInput& High) -> FValue;
+				const FMaterialExpressionInput& High) -> uint32;
 			ENGINE_API auto FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
-				const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> FValue;
-			ENGINE_API auto IsNormalTexture(FValue Value) const -> bool;
+				const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> uint32;
+			ENGINE_API auto IsNormalTexture(uint32 Index) const -> bool;
 			ENGINE_API auto Fail(std::string Message, FGuid PortId = {}) -> void;
 			ENGINE_API auto GetNode(uint32 Index) const -> const FNode&;
 		private:
 			friend class FGraphBuilderImpl;
 			explicit FEmitter(FGraphBuilderImpl& InBuilder) : Builder(InBuilder) {}
 			auto AttributeDefaults(const FMaterialAttributeValues& Defaults) -> FValue;
-			auto MatchesType(const FValue& Value, EMaterialProgramValueType Type) const -> bool;
-			auto TryValidCast(FValue Value, EMaterialProgramValueType DestType) -> FValue;
-			auto ResolveNumericLink(const FMaterialExpressionInput& Input) -> uint32;
-			auto ResolveOptionalChoice(const FMaterialExpressionInput& Input,
-				const FMaterialNumericInput& DefaultValue) -> FValue;
+			auto FunctionValue(FValue Value, EMaterialProgramValueType Type, const FMaterialFunctionPort* Port) -> FValue;
+			auto ResolveSwitchInput(const FMaterialNumericInput& DefaultValue,
+				const FMaterialExpressionInput& Override = {}) -> uint32;
 			FGraphBuilderImpl& Builder;
 		};
 

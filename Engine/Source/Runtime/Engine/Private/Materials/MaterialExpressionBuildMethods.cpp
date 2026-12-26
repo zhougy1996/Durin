@@ -319,8 +319,6 @@ namespace Durin
 		if (Width > Type::Float4) return Emitter.Fail("Reflect requires two vectors of equal width.");
 		if (!Incident.Connection.IsConnected() && Emitter.GetNode(I).ResultType == Type::Float) I = Emitter.ValidCast(I, Width);
 		if (!Normal.Connection.IsConnected() && Emitter.GetNode(N).ResultType == Type::Float) N = Emitter.ValidCast(N, Width);
-		if (Emitter.GetNode(I).ResultType != Width || Emitter.GetNode(N).ResultType != Width)
-			return Emitter.Fail("Reflect requires two vectors of equal width.");
 		Emitter.Output(0, Emitter.Emit({.Instruction = MIR::FOperator{MIR::EOperator::Reflect}, .ResultType = Width, .Inputs = {I, N}}));
 	}
 
@@ -419,8 +417,8 @@ namespace Durin
 
 	auto DMaterialExpressionBlendMaterialAttributes::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		const auto* Left = Emitter.ResolveAttributes(A).GetAttributes();
-		const auto* Right = Emitter.ResolveAttributes(B).GetAttributes();
+		const auto* Left = Emitter.ResolveAttributes(A);
+		const auto* Right = Emitter.ResolveAttributes(B);
 		if (!Left || !Right) return;
 		const auto Weight = ResolveScalar(Emitter, Alpha);
 		if (Weight == MIR::InvalidIndex) return;
@@ -689,14 +687,8 @@ namespace Durin
 				Emitter.Fail("Retained numeric default has an invalid width or non-finite component.");
 				return MIR::InvalidIndex;
 			}
-			auto Index = Input.IsConnected() ? Emitter.ResolveIndex(Input)
+			return Input.IsConnected() ? Emitter.ResolveIndex(Input)
 				: UV.UseConstant ? Emitter.Literal(UV.Constant) : Emitter.UVChannel(0);
-			if (Index != MIR::InvalidIndex && Emitter.GetNode(Index).ResultType != EMaterialProgramValueType::Float2)
-			{
-				Emitter.Fail("Texture2D coordinates require Float2.");
-				return MIR::InvalidIndex;
-			}
-			return Index;
 		}
 		auto ResolveCubeDirection(MIR::FEmitter& Emitter, const FMaterialNumericInput& Direction) -> uint32
 		{
@@ -712,70 +704,6 @@ namespace Durin
 			}
 			return Direction.Connection.IsConnected() ? Emitter.ResolveIndex(Direction.Connection)
 				: Emitter.Literal(Direction.UseConstant ? Direction.Constant : std::vector<float>{1,0,0});
-		}
-		template<class SampleExpression>
-		auto EmitTextureRead(MIR::FEmitter& Emitter, const SampleExpression& Expression,
-			uint32 Resource, uint32 Coordinates, std::span<const float> Fallback = {}) -> uint32
-		{
-			const auto Mode = Expression.ReadMode;
-			if (Mode > EMaterialTextureReadMode::Grad)
-			{
-				Emitter.Fail("Texture read mode is unsupported.");
-				return MIR::InvalidIndex;
-			}
-			constexpr bool bCube = requires { Expression.Direction; };
-			MIR::FNode Node{.Instruction = MIR::FTextureRead{Mode, bCube ? MIR::ETexture::TextureSampleCube : MIR::ETexture::TextureSample2D},
-				.ResultType = EMaterialProgramValueType::Float4, .Inputs = {Resource, Coordinates}};
-			const auto ResolveOperand = [&](const FMaterialNumericInput& Operand, uint32 Width) {
-				if (!Operand.Connection.IsConnected()
-					&& Operand.Connection.OutputIndex != 0)
-				{
-					Emitter.Fail("Disconnected texture read operand has an output selector.");
-					return MIR::InvalidIndex;
-				}
-				if (Operand.Constant.size() != Width || !std::ranges::all_of(Operand.Constant, [](float V) { return std::isfinite(V); }))
-				{
-					Emitter.Fail("Texture read operand has an invalid width or non-finite default.");
-					return MIR::InvalidIndex;
-				}
-				return Operand.Connection.IsConnected() ? Emitter.ResolveIndex(Operand.Connection)
-					: Emitter.Literal(Operand.UseConstant ? Operand.Constant : std::vector<float>(Width, 0.f));
-			};
-			if (Mode == EMaterialTextureReadMode::Level || Mode == EMaterialTextureReadMode::Bias)
-				Node.Inputs.push_back(ResolveOperand(Expression.MipValue, 1));
-			else if (Mode == EMaterialTextureReadMode::Grad)
-			{
-				Node.Inputs.push_back(ResolveOperand(Expression.DDX, bCube ? 3 : 2));
-				Node.Inputs.push_back(ResolveOperand(Expression.DDY, bCube ? 3 : 2));
-			}
-			if (!Fallback.empty())
-			{
-				// A function's unbound texture folds to its constant fallback only after
-				// validating the same active operands as a real resource read.
-				std::vector<FMaterialValueSemantics> Semantics{{bCube ? EMaterialProgramValueType::TextureCube : EMaterialProgramValueType::Texture2D}};
-				for (size_t Slot = 1; Slot < Node.Inputs.size(); ++Slot)
-				{
-					if (Node.Inputs[Slot] == MIR::InvalidIndex) return MIR::InvalidIndex;
-					Semantics.push_back(Emitter.GetNode(Node.Inputs[Slot]).GetSemantics());
-				}
-				if (!ResolveMaterialProgramNodeSemantics(Node.GetInstruction(), Node.ResultType, Semantics))
-				{
-					Emitter.Fail("Texture read operands have incompatible types or evaluation stages.");
-					return MIR::InvalidIndex;
-				}
-				if constexpr (bCube)
-				{
-					const auto& Direction = Emitter.GetNode(Coordinates);
-					const auto V = Direction.GetLiteral();
-					if (MIR::Matches(Direction.GetInstruction(), MIR::FConstant{}) && V.X == 0 && V.Y == 0 && V.Z == 0)
-					{
-						Emitter.Fail("TextureCube direction must be nonzero.");
-						return MIR::InvalidIndex;
-					}
-				}
-				return Emitter.Literal(Fallback);
-			}
-			return Emitter.Emit(std::move(Node));
 		}
 		// Node-specific lowering: publish all sampled channels from one sample instruction.
 		auto EmitSampleOutputs(MIR::FEmitter& Emitter, uint32 Sample, bool bDecodeNormal) -> void
@@ -795,6 +723,56 @@ namespace Durin
 						.ResultType = EMaterialProgramValueType::Float3, .Inputs = {Selected}}) : Selected);
 			}
 		}
+
+		template<class SampleExpression>
+		auto EmitTextureRead(MIR::FEmitter& Emitter, const SampleExpression& Expression,
+			MIR::FValue Resource, uint32 Coordinates) -> void
+		{
+			const auto Mode = Expression.ReadMode;
+			if (Mode > EMaterialTextureReadMode::Grad) return Emitter.Fail("Texture read mode is unsupported.");
+			constexpr bool bCube = requires { Expression.Direction; };
+			constexpr auto Type = bCube ? EMaterialProgramValueType::TextureCube : EMaterialProgramValueType::Texture2D;
+			const auto* Default = Resource.GetTextureDefault();
+			const auto Index = Resource.GetIndex();
+			if (Index == MIR::InvalidIndex && (!Default || Default->Type != Type || (bCube && Default->Fallback == EMaterialTextureFallback::FlatRGNormal)))
+				return Emitter.Fail(bCube ? "Cube sample requires a Cube resource." : "Texture2D sample requires a 2D resource.");
+			MIR::FNode Node{.Instruction = MIR::FTextureRead{Mode, bCube ? MIR::ETexture::TextureSampleCube : MIR::ETexture::TextureSample2D},
+				.ResultType = EMaterialProgramValueType::Float4, .Inputs = {Index, Coordinates}};
+			if (Mode == EMaterialTextureReadMode::Level || Mode == EMaterialTextureReadMode::Bias)
+				Node.Inputs.push_back(Emitter.ResolveNumericInput(Expression.MipValue, 1));
+			else if (Mode == EMaterialTextureReadMode::Grad)
+			{
+				Node.Inputs.push_back(Emitter.ResolveNumericInput(Expression.DDX, bCube ? 3 : 2));
+				Node.Inputs.push_back(Emitter.ResolveNumericInput(Expression.DDY, bCube ? 3 : 2));
+			}
+			if (Default)
+			{
+				// A function's unbound texture folds to its constant fallback only after
+				// validating the same active operands as a real resource read.
+				std::vector<FMaterialValueSemantics> Semantics{{Type}};
+				for (size_t Slot = 1; Slot < Node.Inputs.size(); ++Slot)
+				{
+					if (Node.Inputs[Slot] == MIR::InvalidIndex) return;
+					Semantics.push_back(Emitter.GetNode(Node.Inputs[Slot]).GetSemantics());
+				}
+				if (!ResolveMaterialProgramNodeSemantics(Node.GetInstruction(), Node.ResultType, Semantics))
+					return Emitter.Fail("Texture read operands have incompatible types or evaluation stages.");
+				if constexpr (bCube)
+				{
+					const auto& Direction = Emitter.GetNode(Coordinates);
+					const auto V = Direction.GetLiteral();
+					if (MIR::Matches(Direction.GetInstruction(), MIR::FConstant{}) && V.X == 0 && V.Y == 0 && V.Z == 0)
+						return Emitter.Fail("TextureCube direction must be nonzero.");
+				}
+				constexpr std::array White{1.f, 1.f, 1.f, 1.f}, Black{0.f, 0.f, 0.f, 1.f}, Normal{.5f, .5f, 1.f, 1.f};
+				const bool Decode = Default->Fallback == EMaterialTextureFallback::FlatRGNormal;
+				const auto Sample = Emitter.Literal(Decode ? Normal : Default->Fallback == EMaterialTextureFallback::White ? White : Black);
+				return EmitSampleOutputs(Emitter, Sample, Decode);
+			}
+			const auto Sample = Emitter.Emit(std::move(Node));
+			EmitSampleOutputs(Emitter, Sample, !bCube && Emitter.IsNormalTexture(Index));
+		}
+
 	}
 
 	namespace
@@ -875,22 +853,8 @@ namespace Durin
 
 	auto DMaterialExpressionTextureSample2D::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		if (ReadMode > EMaterialTextureReadMode::Grad) return Emitter.Fail("Texture read mode is unsupported.");
 		const auto Coordinates = ResolveUV(Emitter, UV);
-		const auto ResourceValue = Emitter.Resolve(Texture);
-		uint32 Sample;
-		if (const auto* Default = ResourceValue.GetTexture())
-		{
-			if (Default->Dimension != EMaterialTextureDimension::Texture2D) return Emitter.Fail("Texture2D sample requires a 2D resource.");
-			const std::array White{1.f, 1.f, 1.f, 1.f};
-			const std::array Black{0.f, 0.f, 0.f, 1.f};
-			const std::array Normal{.5f, .5f, 1.f, 1.f};
-			Sample = EmitTextureRead(Emitter, *this, MIR::InvalidIndex, Coordinates, Default->Fallback == EMaterialTextureFallback::White ? White
-				: Default->Fallback == EMaterialTextureFallback::FlatRGNormal ? Normal : Black);
-		}
-		else if (const auto* Index = ResourceValue.GetIndex()) Sample = EmitTextureRead(Emitter, *this, *Index, Coordinates);
-		else return Emitter.Fail("Texture2D sample requires a 2D resource.");
-		EmitSampleOutputs(Emitter, Sample, Emitter.IsNormalTexture(ResourceValue));
+		EmitTextureRead(Emitter, *this, Emitter.Resolve(Texture), Coordinates);
 	}
 
 	auto DMaterialExpressionTextureSampleParameter2D::Build(MIR::FEmitter& Emitter) const -> void
@@ -898,27 +862,14 @@ namespace Durin
 		if (DefaultValue.Dimension != EMaterialTextureDimension::Texture2D || !DefaultValue.IsValid()) return Emitter.Fail("Texture sample parameter 2D requires a 2D declaration.");
 		const auto Resource = Emitter.Parameter(Metadata.Name, EMaterialParameterType::Texture);
 		Emitter.Output(static_cast<uint8>(EMaterialSampleOutput::Texture), Resource);
-		if (ReadMode > EMaterialTextureReadMode::Grad) return Emitter.Fail("Texture read mode is unsupported.");
 		const auto Coordinates = ResolveUV(Emitter, UV);
-		const auto Sample = EmitTextureRead(Emitter, *this, Resource, Coordinates);
-		EmitSampleOutputs(Emitter, Sample, TextureUsage == ETextureUsage::Normal);
+		EmitTextureRead(Emitter, *this, Resource, Coordinates);
 	}
 
 	auto DMaterialExpressionTextureSampleCube::Build(MIR::FEmitter& Emitter) const -> void
 	{
 		const auto Coordinates = ResolveCubeDirection(Emitter, Direction);
-		const auto Resource = Emitter.Resolve(Texture);
-		uint32 Sample;
-		if (const auto* Default = Resource.GetTexture())
-		{
-			if (Default->Dimension != EMaterialTextureDimension::TextureCube || Default->Fallback == EMaterialTextureFallback::FlatRGNormal)
-				return Emitter.Fail("Cube sample requires a Cube resource and white/black fallback.");
-			const std::array White{1.f,1.f,1.f,1.f}, Black{0.f,0.f,0.f,1.f};
-			Sample = EmitTextureRead(Emitter, *this, MIR::InvalidIndex, Coordinates, Default->Fallback == EMaterialTextureFallback::White ? White : Black);
-		}
-		else if (const auto* Index = Resource.GetIndex()) Sample = EmitTextureRead(Emitter, *this, *Index, Coordinates);
-		else return Emitter.Fail("Cube sample requires a Cube resource.");
-		EmitSampleOutputs(Emitter, Sample, false);
+		EmitTextureRead(Emitter, *this, Emitter.Resolve(Texture), Coordinates);
 	}
 
 	auto DMaterialExpressionTextureSampleParameterCube::Build(MIR::FEmitter& Emitter) const -> void
@@ -927,7 +878,7 @@ namespace Durin
 			return Emitter.Fail("Cube sample parameter requires a Cube declaration and white/black fallback.");
 		const auto Resource = Emitter.Parameter(Metadata.Name, EMaterialParameterType::Texture, EMaterialTextureDimension::TextureCube);
 		Emitter.Output(static_cast<uint8>(EMaterialSampleOutput::Texture), Resource);
-		EmitSampleOutputs(Emitter, EmitTextureRead(Emitter, *this, Resource, ResolveCubeDirection(Emitter, Direction)), false);
+		EmitTextureRead(Emitter, *this, Resource, ResolveCubeDirection(Emitter, Direction));
 	}
 
 	auto DMaterialExpressionGetMaterialAttributes::Build(MIR::FEmitter& Emitter) const -> void
@@ -937,7 +888,7 @@ namespace Durin
 		for (const auto ID : AttributeIDs)
 			if (!FMaterialAttributeDefinitionMap::Find(ID) || !Seen.insert(ID).second)
 				return Emitter.Fail("Surface attribute output identity is unknown or duplicated.");
-		const auto* Values = Emitter.ResolveAttributes(Surface).GetAttributes();
+		const auto* Values = Emitter.ResolveAttributes(Surface);
 		if (!Values) return;
 		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 			if (IsSelected(Field.Property))
@@ -960,9 +911,14 @@ namespace Durin
 		}
 		if (!Surface.IsConnected() && Surface.OutputIndex != 0)
 			return Emitter.Fail("Disconnected attribute input has an output selector.");
-		const auto Prototype = Surface.IsConnected() ? Emitter.ResolveAttributes(Surface) : MIR::FValue{};
-		const auto* Base = Prototype.GetAttributes();
-		if (Base && !HasOverrides) return Emitter.Output(0, Prototype);
+		const MIR::FAttributes* Base = nullptr;
+		if (Surface.IsConnected())
+		{
+			const auto Prototype = Emitter.Resolve(Surface);
+			Base = Prototype.GetAttributes();
+			if (!Base) return Emitter.Fail("Surface override requires a Surface expression.");
+			if (!HasOverrides) return Emitter.Output(0, Prototype);
+		}
 		MIR::FAttributes Values;
 		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 		{

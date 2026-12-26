@@ -3268,6 +3268,9 @@ TEST(FMaterialSingleLayerWaterTests, TypedWaterOutputCompilesWithPassSpecificReq
 	Water->ColorScaleBehindWater = {Coefficient.Get()};
 	const std::array<DMaterialExpression*, 2> Expressions{Water.Get(), Coefficient.Get()};
 	FMaterialRootInputs Outputs;
+	Water->PhaseG = {nullptr, 1};
+	EXPECT_FALSE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs));
+	Water->PhaseG = {};
 	Outputs.Get(P::MP_Opacity).SetConstant({.2f});
 	Outputs.Get(P::MP_OpacityMask).SetConstant({.7f});
 	Outputs.Get(P::MP_WorldPositionOffset).SetConstant({1, 2, 3});

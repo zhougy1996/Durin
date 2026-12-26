@@ -12,7 +12,7 @@ namespace Durin::MIR
 	auto FEmitter::IsCompilingMaterial() const -> bool { return Builder.bCompileReachableOnly; }
 
 	auto FEmitter::SetCustomOutputs(const FMaterialCustomOutputDefinition& Definition,
-		std::span<const std::optional<FValue>> Args) -> void
+		std::span<const FMaterialExpressionInput> Inputs) -> void
 	{
 		if (!Builder.Result.Diagnostics.empty()) return;
 		const auto Families = GetMaterialCustomOutputs();
@@ -20,24 +20,26 @@ namespace Durin::MIR
 		if (Family == Families.end() || Family->Outputs.data() != Definition.Outputs.data()
 			|| Family->Outputs.size() != Definition.Outputs.size())
 			return Fail(std::format("Unregistered custom output definition for {}.", Definition.FunctionName));
-		if (Definition.Outputs.size() != Args.size())
+		if (Definition.Outputs.size() != Inputs.size())
 			return Fail(std::format("Invalid custom output arity for {}.", Definition.FunctionName));
 		auto& IR = Builder.Result.IR;
-		for (size_t Index = 0; Index < Args.size(); ++Index)
+		for (size_t Index = 0; Index < Inputs.size(); ++Index)
 		{
 			const auto& Slot = Definition.Outputs[Index];
+			const auto& Input = Inputs[Index];
+			const auto Value = Input.IsConnected() ? ResolveIndex(Input) : InvalidIndex;
+			if (!Builder.Result.Diagnostics.empty()) return;
+			if (Value == InvalidIndex && Input.OutputIndex != 0) return Fail("Disconnected custom output has an output selector.");
 			if (std::ranges::contains(IR.CustomOutputRoots, Slot.Id, &FModule::FAttributeRoot::AttributeID))
 				return Fail(std::format("Duplicate custom output {}.", Definition.FunctionName));
 			auto& Root = IR.GetCustomOutput(Slot.Id);
-			if (!Args[Index]) continue;
-			const auto* Value = Args[Index]->GetIndex();
-			if (!Value || *Value >= IR.Nodes.size()) return Fail("Custom output requires an emitted numeric value.");
-			const auto Actual = GetNode(*Value).GetSemantics();
+			if (Value == InvalidIndex) continue;
+			const auto Actual = GetNode(Value).GetSemantics();
 			if (Actual.Type != Slot.Semantics.Type
 				|| !MaterialStagesContain(Actual.Stages, Slot.Semantics.Stages))
 				return Fail(std::format("{} requires {}.", Slot.Name, GetMaterialValueSemanticsName(Slot.Semantics)));
 			Root.bExpression = true;
-			Root.ExpressionIndex = *Value;
+			Root.ExpressionIndex = Value;
 		}
 	}
 
@@ -45,7 +47,7 @@ namespace Durin::MIR
 	{
 		if (!Builder.Result.Diagnostics.empty()) return;
 		if (Index < 0) return Fail("Expression Build registered a negative output index.");
-		if (const auto* Node = Value.GetIndex(); Node && *Node >= Builder.Result.IR.Nodes.size())
+		if (!Value.IsValid(Builder.Result.IR.Nodes.size()))
 			return Fail("Expression Build registered an invalid IR index.");
 		if (!Builder.Values.try_emplace({Builder.CurrentExpressionId, Index}, std::move(Value)).second)
 			Fail("Expression Build registered an output more than once.");
@@ -184,22 +186,14 @@ namespace Durin::MIR
 	{
 		const auto Value = Resolve(Input);
 		if (Value.GetAttributes()) return Builder.Fail("Material attributes require a surface input or a property selection.");
-		return Value.GetIndex() ? *Value.GetIndex() : Builder.Fail("A texture default may only be consumed by sampling or a function texture port.");
-	}
-
-	auto FEmitter::MatchesType(const FValue& Value, EMaterialProgramValueType Type) const -> bool
-	{
-		if (const auto* Texture = Value.GetTexture()) return Type == (Texture->Dimension == EMaterialTextureDimension::TextureCube
-			? EMaterialProgramValueType::TextureCube : EMaterialProgramValueType::Texture2D);
-		if (Value.GetAttributes()) return Type == EMaterialProgramValueType::MaterialAttributes;
-		if (Value.GetStaticBool()) return Type == EMaterialProgramValueType::StaticBool;
-		return Value.GetIndex() && *Value.GetIndex() < Builder.Result.IR.Nodes.size()
-			&& Builder.Result.IR.Nodes[*Value.GetIndex()].ResultType == Type;
+		if (Value.GetStaticBool()) return Builder.Fail("A static boolean requires a static switch condition.");
+		if (Value.GetTextureDefault()) return Builder.Fail("A texture default may only be consumed by sampling or a function texture port.");
+		return Value.GetIndex();
 	}
 
 	auto FEmitter::ValidCast(uint32 Code, EMaterialProgramValueType DestType) -> uint32
 	{
-		if (!Builder.Result.Diagnostics.empty()) return InvalidIndex;
+		if (Code == InvalidIndex) return InvalidIndex;
 		if (Code >= Builder.Result.IR.Nodes.size()) return Builder.Fail("ValidCast requires an emitted value.");
 		const auto SourceType = GetNode(Code).ResultType;
 		if (SourceType == DestType) return Code;
@@ -210,14 +204,6 @@ namespace Durin::MIR
 		for (uint8 Lane = 0; Lane < Mask.Length; ++Lane) Mask.Components[Lane] = Lane;
 		return Emit({.Instruction = Mask, .ResultType = DestType,
 			.Inputs = {Code}});
-	}
-
-	auto FEmitter::TryValidCast(FValue Value, EMaterialProgramValueType DestType) -> FValue
-	{
-		if (const auto* Code = Value.GetIndex(); Code && *Code < Builder.Result.IR.Nodes.size()
-			&& CanValidCast(GetNode(*Code).ResultType, DestType))
-			return ValidCast(*Code, DestType);
-		return Value;
 	}
 
 	auto FEmitter::MakeAttributes(FAttributes Values) -> FValue
@@ -236,11 +222,11 @@ namespace Durin::MIR
 		return FValue(Builder.Shared->Attributes.emplace_back(std::move(Values)));
 	}
 
-	auto FEmitter::ResolveAttributes(const FMaterialExpressionInput& Input) -> FValue
+	auto FEmitter::ResolveAttributes(const FMaterialExpressionInput& Input) -> const FAttributes*
 	{
-		const auto Value = Resolve(Input);
-		if (!Value.GetAttributes()) return Builder.Fail("Aggregate material output requires a Surface expression.");
-		return Value;
+		const auto* Fields = Resolve(Input).GetAttributes();
+		if (!Fields) Fail("Aggregate material output requires a Surface expression.");
+		return Fields;
 	}
 
 	auto FEmitter::AttributeDefaults(const FMaterialAttributeValues& Defaults) -> FValue
@@ -442,30 +428,20 @@ namespace Durin::MIR
 			|| !std::ranges::all_of(Stored.Constant,
 				[](float Value) { return std::isfinite(Value); }))
 			return Builder.Fail("Retained numeric default has an invalid width or non-finite component.");
-		if (!Stored.Connection.IsConnected()
-			&& Stored.Connection.OutputIndex != 0)
-			return Builder.Fail("Disconnected numeric input has an output selector.");
-		if (Stored.Connection.IsConnected()) return ResolveNumericLink(Stored.Connection);
+		if (Stored.Connection.IsConnected()) return ResolveIndex(Stored.Connection);
+		if (Stored.Connection.OutputIndex != 0) return Builder.Fail("Disconnected numeric input has an output selector.");
 		constexpr std::array<float, 4> Zero{};
 		return Literal(Stored.UseConstant ? std::span<const float>(Stored.Constant) : std::span(Zero).first(DefaultWidth ? DefaultWidth : 1));
 	}
 
-	auto FEmitter::ResolveOptionalChoice(const FMaterialExpressionInput& Input,
-		const FMaterialNumericInput& DefaultValue) -> FValue
+	// Switches forward a value without emitting an instruction that would check its type.
+	auto FEmitter::ResolveSwitchInput(const FMaterialNumericInput& DefaultValue,
+		const FMaterialExpressionInput& Override) -> uint32
 	{
-		if (!Input.IsConnected())
-		{
-			if (Input.OutputIndex != 0)
-				return Builder.Fail("Disconnected numeric input has an output selector.");
-			return ResolveNumericInput(DefaultValue);
-		}
-		return ResolveNumericLink(Input);
-	}
-
-	auto FEmitter::ResolveNumericLink(const FMaterialExpressionInput& Input) -> uint32
-	{
-		const auto Value = ResolveIndex(Input);
-		if (Value == InvalidIndex || GetNode(Value).ResultType > EMaterialProgramValueType::Float4) return Builder.Fail("Expression input has an incompatible type.");
+		const auto Value = Override.IsConnected() || Override.OutputIndex != 0
+			? ResolveIndex(Override) : ResolveNumericInput(DefaultValue);
+		if (Value != InvalidIndex && GetNode(Value).ResultType > EMaterialProgramValueType::Float4)
+			return Builder.Fail("Switch inputs must be numeric.");
 		return Value;
 	}
 
@@ -477,7 +453,7 @@ namespace Durin::MIR
 
 	auto FEmitter::StaticSwitch(const FMaterialExpressionInput& Condition,
 		const FMaterialNumericInput& FalseValue,
-		const FMaterialNumericInput& TrueValue) -> FValue
+		const FMaterialNumericInput& TrueValue) -> uint32
 	{
 		const auto Selector = Resolve(Condition);
 		const auto* StaticBool = Selector.GetStaticBool();
@@ -486,51 +462,40 @@ namespace Durin::MIR
 		if (const auto Found = std::ranges::find(Builder.Shared->Environment.StaticBools,
 			StaticBool->DeclarationId, &FMaterialStaticBoolValue::DeclarationId);
 			Found != Builder.Shared->Environment.StaticBools.end()) bSelected = Found->Value;
-		if (Builder.ValidationMode)
-		{
-			const auto False = ResolveNumericInput(FalseValue);
-			const auto True = ResolveNumericInput(TrueValue);
-			return bSelected ? True : False;
-		}
-		return ResolveNumericInput(bSelected ? TrueValue : FalseValue);
+		if (!Builder.ValidationMode) return ResolveSwitchInput(bSelected ? TrueValue : FalseValue);
+		const auto False = ResolveSwitchInput(FalseValue);
+		const auto True = ResolveSwitchInput(TrueValue);
+		return bSelected ? True : False;
 	}
 
 	auto FEmitter::QualitySwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
-		const FMaterialExpressionInput& High) -> FValue
+		const FMaterialExpressionInput& High) -> uint32
 	{
-		if (Builder.ValidationMode)
-		{
-			(void)ResolveNumericInput(DefaultValue);
-			(void)ResolveOptionalChoice(Low, DefaultValue);
-			(void)ResolveOptionalChoice(High, DefaultValue);
-			if (!Builder.Result.Diagnostics.empty()) return InvalidIndex;
-		}
-		return ResolveOptionalChoice(Builder.Shared->Environment.Quality == EMaterialQualityLevel::Low ? Low : High,
-			DefaultValue);
+		const bool bLow = Builder.Shared->Environment.Quality == EMaterialQualityLevel::Low;
+		if (!Builder.ValidationMode) return ResolveSwitchInput(DefaultValue, bLow ? Low : High);
+		ResolveSwitchInput(DefaultValue);
+		const auto LowValue = ResolveSwitchInput(DefaultValue, Low);
+		const auto HighValue = ResolveSwitchInput(DefaultValue, High);
+		return bLow ? LowValue : HighValue;
 	}
 
 	auto FEmitter::FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
-		const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> FValue
+		const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> uint32
 	{
-		if (Builder.ValidationMode)
-		{
-			(void)ResolveNumericInput(DefaultValue);
-			(void)ResolveOptionalChoice(ES3_1, DefaultValue);
-			(void)ResolveOptionalChoice(SM5, DefaultValue);
-			(void)ResolveOptionalChoice(SM6, DefaultValue);
-			if (!Builder.Result.Diagnostics.empty()) return InvalidIndex;
-		}
-		const auto& Selected = Builder.Shared->Environment.FeatureLevel == ERHIFeatureLevel::ES3_1 ? ES3_1
-			: Builder.Shared->Environment.FeatureLevel == ERHIFeatureLevel::SM5 ? SM5 : SM6;
-		return ResolveOptionalChoice(Selected, DefaultValue);
+		const auto Level = Builder.Shared->Environment.FeatureLevel;
+		if (!Builder.ValidationMode)
+			return ResolveSwitchInput(DefaultValue, Level == ERHIFeatureLevel::ES3_1 ? ES3_1 : Level == ERHIFeatureLevel::SM5 ? SM5 : SM6);
+		ResolveSwitchInput(DefaultValue);
+		const auto Mobile = ResolveSwitchInput(DefaultValue, ES3_1);
+		const auto Model5 = ResolveSwitchInput(DefaultValue, SM5);
+		const auto Model6 = ResolveSwitchInput(DefaultValue, SM6);
+		return Level == ERHIFeatureLevel::ES3_1 ? Mobile : Level == ERHIFeatureLevel::SM5 ? Model5 : Model6;
 	}
 
-	auto FEmitter::IsNormalTexture(FValue Value) const -> bool
+	auto FEmitter::IsNormalTexture(uint32 Index) const -> bool
 	{
-		if (const auto* Default = Value.GetTexture()) return Default->Fallback == EMaterialTextureFallback::FlatRGNormal;
-		const auto* Index = Value.GetIndex();
-		if (!Index || *Index >= Builder.Result.IR.Nodes.size()) return false;
-		const auto& Node = GetNode(*Index);
+		if (Index >= Builder.Result.IR.Nodes.size()) return false;
+		const auto& Node = GetNode(Index);
 		if (!MIR::Matches(Node.GetInstruction(), MIR::EParameter::TextureParameter)) return false;
 		const auto Usage = Builder.Shared->TextureUsages.find(FName(std::get<FParameter>(Node.Instruction).Name));
 		return Usage != Builder.Shared->TextureUsages.end() && Usage->second == ETextureUsage::Normal;

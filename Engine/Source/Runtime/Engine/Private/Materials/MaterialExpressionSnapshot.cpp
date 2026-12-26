@@ -73,7 +73,7 @@ namespace Durin
 		{ Fail("Disconnected material attributes input has an output selector."); return Finish({}); }
 		const FAttributes* Aggregate = nullptr;
 		if (UseAttributes && Attributes.IsConnected() && (!Demanded || !Demanded->Attributes.empty()))
-			Aggregate = Emitter.ResolveAttributes(Attributes).GetAttributes();
+			Aggregate = Emitter.ResolveAttributes(Attributes);
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions())
 		{
 			if (Demanded && !Demanded->Attributes.contains(Definition.AttributeID)) continue;
@@ -98,9 +98,11 @@ namespace Durin
 			if (Aggregate) Index = (*Aggregate)[uint32(Definition.Property)];
 			if (!UseAttributes && PreviewOutput && Definition.Property == EMaterialProperty::MP_EmissiveColor)
 				Index = *PreviewOutput;
-			if (!UseAttributes && Index != MIR::InvalidIndex && MaterialAttributeAllowsImplicitCast(Definition.Property))
-				Index = *Emitter.TryValidCast(Index, Root.Type).GetIndex();
 			if (Index == MIR::InvalidIndex || !Result.Diagnostics.empty()) continue;
+			if (!UseAttributes && MaterialAttributeAllowsImplicitCast(Definition.Property)
+				&& CanValidCast(Emitter.GetNode(Index).ResultType, Root.Type))
+				Index = Emitter.ValidCast(Index, Root.Type);
+			if (Index == MIR::InvalidIndex) break;
 			const auto Actual = Emitter.GetNode(Index).GetSemantics();
 			const bool Compatible = Actual.Type == Definition.Semantics.Type && MaterialStagesContain(Actual.Stages, Definition.Semantics.Stages);
 			if (!Compatible)
@@ -126,7 +128,7 @@ namespace Durin
 		constexpr std::array<float, 4> Zero{};
 		if (Type <= T::Float4) return Emitter.Literal(std::span(Zero).first(static_cast<size_t>(Type) + 1));
 		if (Type == T::Texture2D || Type == T::TextureCube)
-			return FTextureDefault{.Dimension = Type == T::TextureCube ? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D};
+			return FTextureDefault{.Type = Type};
 		if (Type == T::MaterialAttributes)
 			return Emitter.AttributeDefaults({});
 		return Fail("The preview input type is unsupported.");
@@ -137,7 +139,7 @@ namespace Durin
 	{
 		using T = EMaterialProgramValueType;
 		if (!Result.Diagnostics.empty()) return InvalidIndex;
-		if (const auto* Texture = Value.GetTexture())
+		if (const auto* Texture = Value.GetTextureDefault())
 		{
 			if (Texture->Fallback == EMaterialTextureFallback::FlatRGNormal)
 			{
@@ -147,12 +149,12 @@ namespace Durin
 			constexpr std::array White{1.f, 1.f, 1.f}, Black{0.f, 0.f, 0.f};
 			return Emitter.Literal(Texture->Fallback == EMaterialTextureFallback::White ? White : Black);
 		}
-		const auto* Index = Value.GetIndex();
-		if (!Index || *Index == InvalidIndex) return Fail("The preview output has no renderable value.");
+		const auto Index = Value.GetIndex();
+		if (Index == InvalidIndex) return Fail("The preview output has no renderable value.");
 		if (Type == T::Float2)
 		{
-			const auto X = Emitter.Channel(*Index, 0);
-			const auto Y = Emitter.Channel(*Index, 1);
+			const auto X = Emitter.Channel(Index, 0);
+			const auto Y = Emitter.Channel(Index, 1);
 			return Emitter.Vector3(X, Y, Emitter.Constant(0.f));
 		}
 		if (Type == T::Texture2D || Type == T::TextureCube)
@@ -161,10 +163,10 @@ namespace Durin
 			const auto Coordinate = bCube ? Emitter.Literal(std::array{1.f, 0.f, 0.f}) : Emitter.UVChannel(0);
 			const auto Sample = Emitter.Emit({.Instruction = FTextureRead{EMaterialTextureReadMode::Implicit,
 				bCube ? ETexture::TextureSampleCube : ETexture::TextureSample2D},
-				.ResultType = T::Float4, .Inputs = {*Index, Coordinate}});
+				.ResultType = T::Float4, .Inputs = {Index, Coordinate}});
 			return Emitter.ValidCast(Sample, T::Float3);
 		}
-		return Emitter.ValidCast(*Index, T::Float3);
+		return Emitter.ValidCast(Index, T::Float3);
 	}
 
 	auto MIR::FGraphBuilderImpl::TakeFunctionOwners(const DMaterialFunction* Preview) -> std::vector<FMaterialFunctionOwnerStamp>

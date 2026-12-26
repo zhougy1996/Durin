@@ -29,15 +29,8 @@ namespace Durin
 	{
 		if (Emitter.IsCompilingMaterial() && !ScatteringCoefficients.IsConnected() && !AbsorptionCoefficients.IsConnected() && !PhaseG.IsConnected())
 			return Emitter.Fail("No inputs to Single Layer Water Material.");
-		const std::array Pins{&ScatteringCoefficients, &AbsorptionCoefficients, &PhaseG, &ColorScaleBehindWater};
-		std::array<std::optional<MIR::FValue>, 4> Args;
-		for (size_t Index = 0; Index < Pins.size(); ++Index)
-		{
-			const auto& Pin = *Pins[Index];
-			if (Pin.IsConnected()) Args[Index] = Emitter.Resolve(Pin);
-			else if (Pin.OutputIndex != 0) return Emitter.Fail("Disconnected water input has an output selector.");
-		}
-		Emitter.SetCustomOutputs(GetOutputDefinition(), Args);
+		Emitter.SetCustomOutputs(GetOutputDefinition(),
+			std::array{ScatteringCoefficients, AbsorptionCoefficients, PhaseG, ColorScaleBehindWater});
 	}
 	namespace
 	{

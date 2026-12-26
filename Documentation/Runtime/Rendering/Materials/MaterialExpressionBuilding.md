@@ -25,7 +25,12 @@ a typed `FInstruction` and its result and operand links. For example, an
 `FOperator` carries an `EOperator`, a `FTextureRead` carries its sampling
 mode, and an `FTransform` carries its coordinate spaces. `FValue` represents
 an emitted index, texture default, static boolean reference or collection of
-property indices. `FEmitter` and `FGraphBuilder`
+property indices. `GetIndex()` returns `InvalidIndex` for values without an IR
+node. The first diagnostic records a build failure.
+`ResolveIndex` requires an emitted value and `ResolveAttributes`
+returns a borrowed, read-only collection for the current build. Both report a
+type mismatch at the consumer. Function ports apply the declared type and
+stage constraints while the port is in diagnostic scope. `FEmitter` and `FGraphBuilder`
 construct the module. `FCompilerInput` carries it to `MIR::Validate`,
 `MIR::Normalize`, and `MIR::EncodeCanonical`.
 `MIR::Normalize` returns the normalized value graph, roots and remapped source
@@ -235,7 +240,11 @@ float-array `Constant`. Most numeric expressions and sampling UVs use this stora
 aggregate Surface links remain identity-only; function port defaults and material
 parameter defaults retain their separate ownership.
 
-A connection takes precedence over either flag state. At fixed-width inputs
+A connection takes precedence over either flag state. `ResolveNumericInput`
+validates the retained default and returns the connected index unchanged.
+The consuming instruction or cast checks its type. Switches check numeric
+branches directly because they forward the selected index without emitting
+an instruction. At fixed-width inputs
 that admit implicit conversions, `CanValidCast` defines the accepted source
 types and `FEmitter::ValidCast(Code, DestType)` emits the conversion or reports
 a diagnostic. Following [UE ValidCast](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Engine/FMaterialCompiler/ValidCast),

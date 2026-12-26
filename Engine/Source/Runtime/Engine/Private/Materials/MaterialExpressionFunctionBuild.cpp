@@ -36,7 +36,7 @@ namespace Durin
 		{
 			FAttributes Attributes;
 			for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
-				Attributes.push_back(*ValidationInput(Field.Semantics.Type, Field.Semantics.Stages).GetIndex());
+				Attributes.push_back(ValidationInput(Field.Semantics.Type, Field.Semantics.Stages).GetIndex());
 			It->second = Emitter.MakeAttributes(std::move(Attributes));
 			return It->second;
 		}
@@ -63,6 +63,21 @@ namespace Durin
 		return {.bSucceeded = static_cast<bool>(Built), .Diagnostics = std::move(Built.Diagnostics)};
 	}
 
+	auto MIR::FEmitter::FunctionValue(FValue Value, EMaterialProgramValueType Type, const FMaterialFunctionPort* Port) -> FValue
+	{
+		if (!Builder.Result.Diagnostics.empty()) return InvalidIndex;
+		if (const auto Index = Value.GetIndex(); Index != InvalidIndex)
+		{
+			const auto Result = ValidCast(Index, Type);
+			if (Result != InvalidIndex && Port && !MatchesMaterialFunctionValueConstraint(GetNode(Result).GetSemantics(), Port->Constraint))
+				return Builder.Fail("Function port value has an incompatible evaluation stage.");
+			return Result;
+		}
+		if (const auto* Texture = Value.GetTextureDefault(); Texture && Texture->Type == Type) return Value;
+		if (Value.GetAttributes() && Type == EMaterialProgramValueType::MaterialAttributes) return Value;
+		return Builder.Fail("Function port value has an incompatible type.");
+	}
+
 	auto MIR::FEmitter::FunctionInput(const FMaterialFunctionPort& Port) -> MIR::FValue
 	{
 		if (!Builder.bFunction) return Builder.Fail("Function input terminal has no owning invocation.");
@@ -70,7 +85,7 @@ namespace Durin
 		{
 			if ((Port.Type == EMaterialProgramValueType::Texture2D || Port.Type == EMaterialProgramValueType::TextureCube)
 				&& Port.Default.Kind == EMaterialFunctionDefaultKind::Texture)
-				return MIR::FTextureDefault{Port.Default.TextureFallback, Port.Type == EMaterialProgramValueType::TextureCube ? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D};
+				return MIR::FTextureDefault{Port.Default.TextureFallback, Port.Type};
 			return Builder.ValidationInput(Port.Type, Port.Constraint.Stages);
 		}
 		const auto [Entry, Inserted] = Builder.BoundInputs.try_emplace(Port.Id);
@@ -94,7 +109,7 @@ namespace Durin
 			break;
 		}
 		case EMaterialFunctionDefaultKind::Texture:
-			Value = MIR::FTextureDefault{Default.TextureFallback, Port.Type == EMaterialProgramValueType::TextureCube ? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D};
+			Value = MIR::FTextureDefault{Default.TextureFallback, Port.Type};
 			break;
 #if DURIN_WITH_EDITORONLY_DATA
 		case EMaterialFunctionDefaultKind::Input:
@@ -113,23 +128,16 @@ namespace Durin
 			break;
 		default: return Builder.Fail("Function input has no usable binding or default.");
 		}
-		if (!MatchesType(Value, Port.Type)) return Builder.Fail("Function default type does not match its input declaration.");
-		if (const auto Index = Value.GetIndex(); Index
-			&& !MatchesMaterialFunctionValueConstraint(GetNode(*Index).GetSemantics(), Port.Constraint))
-			return Builder.Fail("Function default does not satisfy its evaluation stage constraint.");
-		return Value;
+		return FunctionValue(Value, Port.Type, &Port);
 	}
 
 	auto MIR::FEmitter::FunctionOutput(const DMaterialExpressionFunctionOutput& Terminal) -> void
 	{
 		if (!Builder.bFunction) return Fail("Function output terminal has no owning invocation.");
 		const auto& Port = Terminal.Port;
-		const auto Value = TryValidCast(Resolve(Terminal.Source), Port.Type);
-		if (!MatchesType(Value, Port.Type)) return Fail("Function output source does not match its declared type.", Port.Id);
-		if (const auto Index = Value.GetIndex(); Index
-			&& !MatchesMaterialFunctionValueConstraint(GetNode(*Index).GetSemantics(), Port.Constraint))
-			return Fail("Function output does not satisfy its evaluation stage constraint.", Port.Id);
-		Output(0, Value);
+		const auto Source = Resolve(Terminal.Source);
+		const TGuardValue OutputPort(Builder.DiagnosticPort, Port.Id);
+		Output(0, FunctionValue(Source, Port.Type, &Port));
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
@@ -175,12 +183,9 @@ namespace Durin
 					return Emitter.Fail("Required function input has no binding.");
 				if (!Child || Default.empty()) continue;
 			}
-			const auto Value = Binding.Input.IsConnected()
-				? Emitter.TryValidCast(Resolve(Binding.Input), Type) : MIR::FValue(Emitter.Literal(Default));
-			if (!Emitter.MatchesType(Value, Type)) return Emitter.Fail("Function binding value does not match its declared type.");
-			if (const auto Index = Value.GetIndex(); Child && Index
-				&& !MatchesMaterialFunctionValueConstraint(Emitter.GetNode(*Index).GetSemantics(), Port->Constraint))
-				return Emitter.Fail("Function binding does not satisfy its evaluation stage constraint.");
+			const auto Source = Binding.Input.IsConnected() ? Resolve(Binding.Input) : MIR::FValue(Emitter.Literal(Default));
+			const auto Value = Emitter.FunctionValue(Source, Type, Child ? Port : nullptr);
+			if (!Result.Diagnostics.empty()) return;
 			if (Child) Child->BoundInputs.emplace(Binding.InputId, Value);
 		}
 		for (const auto& Input : Inputs)

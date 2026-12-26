@@ -2059,6 +2059,57 @@ TEST(FMaterialExpressionTests, GraphLoadValidationOwnsCompleteFunctionDiagnostic
 	EXPECT_EQ(Cause->Diagnostics, Diagnostics);
 }
 
+TEST(FMaterialExpressionTests, OnlyEmittedValuesProvideAnIndex)
+{
+	using namespace Durin::MIR;
+	EXPECT_EQ(FValue(0u).GetIndex(), 0u);
+	EXPECT_EQ(FValue().GetIndex(), InvalidIndex);
+	EXPECT_EQ(FValue(FTextureDefault{}).GetIndex(), InvalidIndex);
+	EXPECT_EQ(FValue(FStaticBoolReference{}).GetIndex(), InvalidIndex);
+}
+
+TEST(FMaterialExpressionTests, StaticBoolMisuseReportsTheNumericConsumer)
+{
+	using namespace Durin;
+	auto* Selector = NewObject<DMaterialExpressionStaticBool>();
+	auto* Add = NewObject<DMaterialExpressionAdd>();
+	Selector->Id = FGuid::NewGuid();
+	Selector->DeclarationId = FGuid::NewGuid();
+	Add->Id = FGuid::NewGuid();
+	Add->A = {Selector};
+	const std::array<DMaterialExpression*, 2> Nodes{Selector, Add};
+	const auto Built = MIR::BuildGraph(Nodes, std::array{FMaterialExpressionInput{Add}});
+	ASSERT_FALSE(Built);
+	ASSERT_EQ(Built.Diagnostics.size(), 1u);
+	EXPECT_EQ(Built.Diagnostics.front().NodeId, Add->Id);
+	EXPECT_NE(Built.Diagnostics.front().Message.find("static boolean"), std::string::npos);
+}
+
+TEST(FMaterialExpressionTests, NumericConsumersRejectTextureIndicesOnlyOnVisitedBranches)
+{
+	using namespace Durin;
+	auto* Texture = NewObject<DMaterialExpressionTextureParameter>();
+	auto* Quality = NewObject<DMaterialExpressionQualitySwitch>();
+	auto* Vector = NewObject<DMaterialExpressionMakeVector2>();
+	const std::array<DMaterialExpression*, 3> Nodes{Texture, Quality, Vector};
+	for (auto* Node : Nodes) Node->Id = FGuid::NewGuid();
+	Texture->Metadata = {.Id = FGuid::NewGuid(), .Name = "Resource"};
+	Quality->Low = {Texture};
+	const std::array Roots{FMaterialExpressionInput{Quality}};
+	ASSERT_TRUE(MIR::BuildGraph(Nodes, Roots, {.Quality = EMaterialQualityLevel::High}));
+	const auto Low = MIR::BuildGraph(Nodes, Roots, {.Quality = EMaterialQualityLevel::Low});
+	ASSERT_FALSE(Low);
+	ASSERT_EQ(Low.Diagnostics.size(), 1u);
+	EXPECT_EQ(Low.Diagnostics.front().NodeId, Quality->Id);
+	EXPECT_FALSE(MIR::FGraphBuilder::ValidateSurface(Nodes, FMaterialRootInputs{}));
+
+	Vector->X = {Texture};
+	const auto Cast = MIR::BuildGraph(Nodes, std::array{FMaterialExpressionInput{Vector}});
+	ASSERT_FALSE(Cast);
+	ASSERT_EQ(Cast.Diagnostics.size(), 1u);
+	EXPECT_EQ(Cast.Diagnostics.front().NodeId, Vector->Id);
+}
+
 TEST(FMaterialExpressionTests, SwitchesForwardTheSelectedBranchTypeAndReflectRequiresMatchingVectors)
 {
 	using namespace Durin;
