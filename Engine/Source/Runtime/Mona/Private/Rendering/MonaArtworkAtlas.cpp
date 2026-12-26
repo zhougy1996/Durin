@@ -8,7 +8,7 @@ namespace Durin::Mona
 		constexpr uint32 Columns = FArtworkAtlas::Side / Cell;
 		constexpr uint32 Capacity = Columns * Columns;
 
-		auto Eligible(const FMonaBox& Box) -> bool
+		auto Eligible(const FMonaDrawElement& Box) -> bool
 		{
 			return Box.Artwork && !Box.Text && !Box.Image && Box.Shape.IsPlain()
 				&& Box.Artwork->Width <= FArtworkAtlas::MaxImageSide && Box.Artwork->Height <= FArtworkAtlas::MaxImageSide
@@ -39,11 +39,11 @@ namespace Durin::Mona
 		return It != Slots.end() && !It->second.Source.expired() ? &It->second : nullptr;
 	}
 
-	auto FArtworkAtlas::Update(const FMonaPaintList& Paint) -> void
+	auto FArtworkAtlas::Update(const FMonaWindowElementList& Paint) -> void
 	{
 		// Keep visible pages stable across paint order, hover and subset changes.
 		std::array<bool, MaxPages> Used{};
-		std::vector<const FMonaBox*> Missing;
+		std::vector<const FMonaDrawElement*> Missing;
 		for (const auto& Box : Paint)
 		{
 			if (!Eligible(Box)) continue;
@@ -51,7 +51,7 @@ namespace Durin::Mona
 			while (Index < Pages.size() && !Pages[Index].Find(Box.Artwork.get())) ++Index;
 			if (Index < Pages.size()) Used[Index] = true;
 			else if (Missing.size() < Capacity * MaxPages &&
-				!std::ranges::contains(Missing, Box.Artwork, &FMonaBox::Artwork))
+				!std::ranges::contains(Missing, Box.Artwork, &FMonaDrawElement::Artwork))
 				Missing.push_back(&Box);
 		}
 		for (size_t I = Pages.size(); I > 0; --I)
@@ -74,7 +74,7 @@ namespace Durin::Mona
 		}
 	}
 
-	auto FArtworkAtlas::Resolve(const FMonaBox& Box, FMonaRect& UV) const -> const std::shared_ptr<const FMonaImageData>&
+	auto FArtworkAtlas::Resolve(const FMonaDrawElement& Box, FMonaRect& UV) const -> const std::shared_ptr<const FMonaImageData>&
 	{
 		if (Eligible(Box))
 			for (const auto& Page : Pages)

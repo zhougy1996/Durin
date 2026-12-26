@@ -38,6 +38,8 @@ Exit when every known entry has an owner and disposition, the two end-to-end tra
 
 ### Stage 1: Move Console and Activity History
 
+Begin panel migration after the [Slate invalidation handoff](MonaSlateInvalidation.md#stage-6-verify-parity-and-release-the-m4-dependency). Stage 0 inventory and legacy baselines remain independent.
+
 - [ ] Start with [ConsolePanel](../../Engine/Source/Editor/MainFrame/Private/Panels/ConsolePanel.cpp). Share command history, filtering and visible record selection around [ConsoleRecordModel](../../Engine/Source/Editor/MainFrame/Private/Panels/ConsoleRecordModel.h) and the [tool adapter](../Editor/Architecture/Tools/ConsoleTools.md). Preserve eviction gaps, completion, help, ambiguity, structured arguments, receipt polling and PIE policy. Drain once even when hidden.
 - [ ] Route Console drawer and window through one session. Exercise switching to Content Drawer, keyboard capture, dismissal, follow versus manual scroll and reopening at the same record. Check bounded rows during a burst beyond the existing record limit.
 - [ ] Migrate [Activity History](../../Engine/Source/Editor/MainFrame/Private/Widgets/EditorNotificationOverlay.cpp) after Console. Preserve notification identity, status, toasts and available actions. Verify expiry, cancellation and callback withdrawal with both surfaces active.

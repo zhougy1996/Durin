@@ -20,10 +20,10 @@ namespace Durin
 
 	protected:
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
-		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		MONA_API auto ApplyLabel(const FMonaLabelStyle& Value) -> void;
 		auto GetStyle() const -> const FMonaLabelStyle& { return Style; }
-		MONA_API auto PaintText(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip,
+		MONA_API auto PaintText(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
 			const std::shared_ptr<const FMonaTextLayout>& Run) const -> void;
 		auto GetTextLayout() const -> const std::shared_ptr<const FMonaTextLayout>& { return Layout; }
 
@@ -56,7 +56,7 @@ namespace Durin
 	private:
 		auto ClusterStops() const -> std::vector<Mona::FCaretStop>* override { return &Stops; }
 		auto FitText(float Available) const -> void;
-		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		mutable std::vector<Mona::FCaretStop> Stops;
 		mutable std::weak_ptr<const FMonaTextLayout> Source;
 		mutable std::shared_ptr<const FMonaTextLayout> Display;
@@ -74,7 +74,7 @@ namespace Durin
 			Invalidate(Resize ? EMonaDirty::MeasureLeaf : EMonaDirty::Paint);
 		}
 		auto ComputeDesiredSize() const -> FVector2f override { return Brush.Size; }
-		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			Brush.Paint(Out, Bounds, Clip, GetSurfaceScale());
 		}
@@ -87,8 +87,8 @@ namespace Durin
 
 	protected:
 		MONA_API auto ApplyStyle(const FMonaTableRowStyle& Value) -> void override;
-		MONA_API auto OnPaintDragOver(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
-		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		MONA_API auto OnPaintDragOver(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 
 	private:
 		FMonaTableRowStyle Style;
@@ -117,7 +117,7 @@ namespace Durin
 		auto OnStyleChanged() -> void override { ApplyFrame(FMonaStyleSet::Resolve(GetStyleSet()).Border); }
 		MONA_API auto ApplyFrame(const FMonaFrameStyle& Style) -> void;
 		virtual auto IsPressed() const -> bool { return false; }
-		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 
 	private:
 		std::unique_ptr<FMonaFrameStyle> LocalFrame;
@@ -291,7 +291,7 @@ namespace Durin
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
-		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 
 	private:
 		struct FDraft;
@@ -309,7 +309,7 @@ namespace Durin
 	protected:
 		auto SupportsKeyboardFocus() const -> bool override { return !bReadOnly; }
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
-		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		MONA_API auto AcceptText(const std::string& Text, EMonaTextCommit Reason) -> bool override;
 
 	private:
@@ -358,7 +358,7 @@ namespace Durin
 	protected:
 		auto SupportsKeyboardFocus() const -> bool override { return !IsEditingText(); }
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
-		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 
 	private:
 		class MNumberEditor;

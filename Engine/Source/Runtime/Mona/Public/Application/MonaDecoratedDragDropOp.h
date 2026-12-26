@@ -15,7 +15,7 @@ namespace Durin
 		auto SetRejection(std::string Text) -> void { if (Rejection.empty()) Rejection = std::move(Text); }
 		auto GetToolTip() const -> const std::string& { return Feedback.empty() ? DefaultText : Feedback; }
 		MONA_API auto OnDragged(const FMonaInput& Pointer, bool Handled) -> void override;
-		MONA_API auto OnPaint(FMonaPaintList& Out, FVector2f Position, FMonaRect Clip) const -> void override;
+		MONA_API auto OnPaint(FMonaWindowElementList& Out, FVector2f Position, FMonaRect Clip) const -> void override;
 
 	private:
 		std::string DefaultText, PendingText, Rejection, Feedback;

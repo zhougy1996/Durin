@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "MonaAPI.h"
-#include "Widgets/MWidget.h"
+#include "Rendering/MonaDrawElements.h"
 
 namespace Durin::Mona
 {
@@ -15,8 +15,8 @@ namespace Durin::Mona
 		static constexpr uint32 MaxImageSide = 32;
 		static constexpr uint32 MaxPages = 2;
 
-		MONA_API auto Update(const FMonaPaintList& Paint) -> void;
-		MONA_API auto Resolve(const FMonaBox& Box, FMonaRect& UV) const -> const std::shared_ptr<const FMonaImageData>&;
+		MONA_API auto Update(const FMonaWindowElementList& Paint) -> void;
+		MONA_API auto Resolve(const FMonaDrawElement& Box, FMonaRect& UV) const -> const std::shared_ptr<const FMonaImageData>&;
 
 	private:
 		struct FSlot

@@ -126,10 +126,12 @@ def summarize(rows, mode, start=180):
         fields = ("raw_interval", "build", "scene", "submit", "sync") if kind == "frame" else (
             "copy", "record", "uploaded", "resident", "draws")
         # Older pilot captures predate panel timing and resource breakdowns.
-        if kind == "frame" and "panel" in group[0]:
-            fields += ("panel",)
+        if kind == "frame":
+            fields += tuple(k for k in ("panel", "details_ms") if k in group[0])
         if kind in ("native", "overlay") and "paint_items" in group[0]:
             fields += ("paint_items", "batches", "glyph_bytes", "artwork_bytes")
+            fields += tuple(k for k in ("batch_ms", "compiled_instances", "reused_ranges", "cached_bytes")
+                            if k in group[0] and group[0][k] != "")
         metrics = {k: distribution(float(r[k]) for r in group) for k in fields}
         if kind in ("native", "overlay"):
             metrics["prepare"] = distribution(float(r["prepare"]) for r in group)

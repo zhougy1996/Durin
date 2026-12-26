@@ -220,7 +220,7 @@ namespace Durin
 		return {.bHandled = true};
 	}
 
-	auto MTextEntry::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	auto MTextEntry::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		const auto& Style = GetStyle();
 		EditStyle.Frame.Resolve(*this).Paint(Out, Bounds, Clip);
@@ -294,7 +294,7 @@ namespace Durin
 		return true;
 	}
 
-	auto MEditableText::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	auto MEditableText::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		MTextEntry::OnPaint(Out, Bounds, Clip);
 		if (HasFocus() && !IsEditingText()) EditStyle.Frame.PaintFocus(Out, Bounds, Clip, true);

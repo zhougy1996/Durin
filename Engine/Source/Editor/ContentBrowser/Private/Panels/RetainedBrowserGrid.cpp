@@ -71,7 +71,7 @@ namespace Durin::ContentBrowser::Private
 		Invalidate(EMonaDirty::Paint);
 	}
 
-	auto MBrowserCard::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	auto MBrowserCard::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		if (!bBound) return;
 		const auto& Background = bSelected ? Style.Active : IsHovered() ? Style.Hovered : Style.Even;

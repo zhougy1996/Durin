@@ -771,8 +771,13 @@ namespace Durin::LevelEditor
 			SceneViewportPanel->UpdateRetained(*Context);
 		}
 		if (MonaOutliner) MonaOutliner->Refresh();
+		const double DetailsStart = Mona::Review::Now();
 		if (MonaDetails) MonaDetails->Refresh();
-		if (Mona::Review::CaptureSurfaces) Mona::Review::AddPanelTime(Mona::Review::Now() - Start);
+		if (Mona::Review::CaptureSurfaces)
+		{
+			const double End = Mona::Review::Now();
+			Mona::Review::AddPanelTime(End - Start, MonaDetails ? End - DetailsStart : 0.);
+		}
 	}
 
 	auto FLevelEditorToolkit::SetError(std::string Message) -> void

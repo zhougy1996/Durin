@@ -36,7 +36,7 @@ namespace Durin
 		FMonaBrush Pressed = FMonaBrush::Solid(0xff786138);
 		FMonaBrush Hovered = FMonaBrush::Solid(0xff544330);
 		FMonaBrush Disabled = FMonaBrush::Solid(0xff302b29);
-		auto PaintFocus(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip, bool Bottom = false) const -> void
+		auto PaintFocus(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip, bool Bottom = false) const -> void
 		{
 			if (Focus.Shape.OutlineWidth > 0) Focus.Paint(Out, Bounds, Clip);
 			else if (Bottom) Focus.PaintBottom(Out, Bounds, Clip);

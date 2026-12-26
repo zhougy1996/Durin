@@ -4,7 +4,7 @@ namespace Durin
 {
 	namespace
 	{
-		auto PaintControl(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip,
+		auto PaintControl(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
 			const FMonaFrameStyle& Style, const MWidget& Widget, bool PressedInside) -> void
 		{
 			Style.Resolve(Widget, PressedInside).Paint(Out, Bounds, Clip);
@@ -82,7 +82,7 @@ namespace Durin
 		Invalidate(EMonaDirty::Paint);
 	}
 
-	auto MTableRow::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	auto MTableRow::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		auto List = GetOwnerList();
 		if (!List) return;
@@ -93,7 +93,7 @@ namespace Durin
 		if (HasSelectorFocus()) Style.Selector.PaintLeft(Out, Bounds, Clip);
 	}
 
-	auto MTableRow::OnPaintDragOver(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	auto MTableRow::OnPaintDragOver(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		const auto Zone = GetItemDropZone();
 		if (!Zone) return;
@@ -127,7 +127,7 @@ namespace Durin
 		Invalidate(EMonaDirty::Paint);
 	}
 
-	auto MBorder::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	auto MBorder::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		PaintControl(Out, Bounds, Clip, Frame, *this, IsPressed() && IsHovered());
 	}
@@ -220,7 +220,7 @@ namespace Durin
 			const auto Size = Style.Extent();
 			return {std::max(Size.x, Undetermined.Size.x), std::max(Size.y, Undetermined.Size.y)};
 		}
-		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			auto Brush = !Alternate ? Undetermined : (*Alternate ? Style.Alternate : Style.Normal);
 			if (!IsEffectivelyEnabled()) Brush.Tint = Style.DisabledTint;
@@ -371,7 +371,7 @@ namespace Durin
 			}
 			return Size;
 		}
-		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			if (auto Combo = Owner.lock())
 			{
@@ -427,7 +427,7 @@ namespace Durin
 	private:
 		// The popup is a separate surface-level tree. Only its artwork extends
 		// outside the hit rectangle. Packet preparation clips to the surface.
-		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect) const -> void override
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect) const -> void override
 		{
 			if (Shadow.Draw == EMonaBrushDraw::None) return;
 			const auto& M = Shadow.Margin;
@@ -826,7 +826,7 @@ namespace Durin
 		return {};
 	}
 
-	auto MNumericDrag::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	auto MNumericDrag::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		PaintControl(Out, Bounds, Clip, Frame, *this, bEditing);
 		const auto& Min = Format.SliderMinimum ? Format.SliderMinimum : Format.Minimum;

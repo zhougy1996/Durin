@@ -30,12 +30,12 @@ namespace Durin
 		return Style.Insets() * 2.f + (Layout ? Layout->Size : FVector2f{});
 	}
 
-	auto MTextBlock::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	auto MTextBlock::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		PaintText(Out, Bounds, Clip, Layout);
 	}
 
-	auto MTextBlock::PaintText(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip,
+	auto MTextBlock::PaintText(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
 		const std::shared_ptr<const FMonaTextLayout>& Run) const -> void
 	{
 		if (!Run || !Run->Mask) return;
@@ -73,7 +73,7 @@ namespace Durin
 		}
 	}
 
-	auto MEllipsisLabel::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	auto MEllipsisLabel::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		FitText(std::floor(Bounds.Max.x - Bounds.Min.x - 2 * GetStyle().Insets().x));
 		PaintText(Out, Bounds, Clip, Display);

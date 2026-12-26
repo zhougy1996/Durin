@@ -84,7 +84,7 @@ namespace Durin::LevelEditor
 		}
 
 		auto OnStyleChanged() -> void override { Invalidate(EMonaDirty::Paint); }
-		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			MViewport::OnPaint(Out, Bounds, Clip);
 			if (PlayState == EPlayState::Editing) return;

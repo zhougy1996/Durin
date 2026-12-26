@@ -33,9 +33,16 @@ class ReviewTests(unittest.TestCase):
     def test_surface_costs_keep_frame_and_surface_counters_separate(self):
         rows = list(capture())
         for row in rows:
-            row.update(panel=0.25, paint_items=12, batches=8, glyph_bytes=512, artwork_bytes=64)
+            row.update(panel=0.25, details_ms=0.1, paint_items=12, batches=8, glyph_bytes=512,
+                       artwork_bytes=64, batch_ms=0.02, compiled_instances=0, reused_ranges=8, cached_bytes=640)
         report = {key[0]: value for key, value in summarize(rows, "hud").items()}
         self.assertEqual(report["frame"]["panel"], (0.25, 0.25, 0.25))
+        self.assertEqual(report["frame"]["details_ms"], (0.1, 0.1, 0.1))
+        self.assertNotIn("batch_ms", report["frame"])
+        self.assertNotIn("details_ms", report["overlay"])
+        self.assertEqual(report["overlay"]["batch_ms"], (0.02, 0.02, 0.02))
+        self.assertEqual(report["overlay"]["compiled_instances"], (0, 0, 0))
+        self.assertEqual(report["overlay"]["reused_ranges"], (8, 8, 8))
         self.assertNotIn("batches", report["frame"])
         self.assertNotIn("panel", report["overlay"])
         self.assertEqual(report["overlay"]["artwork_bytes"], (64, 64, 64))

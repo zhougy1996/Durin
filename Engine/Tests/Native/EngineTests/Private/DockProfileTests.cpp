@@ -12,7 +12,7 @@
 #include "CoreGlobals.h"
 #include "Docking/DockProjection.h"
 #include "EditorStyle.h"
-#include "Rendering/MonaSurface.h"
+#include "Rendering/MonaSurfaceSubmission.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MWidget.h"
@@ -289,7 +289,7 @@ namespace Durin::MainFrame
 				Window->ReshapeWindow(Position, {280, 220});
 				Window->SetTitle("Durin docking test - " + Key.Panel);
 				if (!View || !View->Mount(*Slot) || !Window->SetContent(Slot)
-					|| !App.AddSurfaceWindow(Window, [](Mona::FSurfacePacket) {})) return std::shared_ptr<FDockProjection>{};
+					|| !App.AddSurfaceWindow(Window, [](Mona::FMonaSurfaceSubmission) {})) return std::shared_ptr<FDockProjection>{};
 				Window->ReshapeWindow(Position, {350, 260});
 				Window->ShowWindow();
 				return View;

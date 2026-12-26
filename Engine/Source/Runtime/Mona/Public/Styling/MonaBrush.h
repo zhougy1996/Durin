@@ -55,19 +55,19 @@ namespace Durin
 		{
 			return {.Draw = EMonaBrushDraw::Solid, .Tint = Fill, .Shape = {Radius, OutlineWidth, OutlineColor}};
 		}
-		auto PaintLeft(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+		auto PaintLeft(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 		{
 			Bounds.Max.x = std::min(Bounds.Max.x, Bounds.Min.x + Size.x);
 			Paint(Out, Bounds, Clip);
 		}
-		auto PaintBottom(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+		auto PaintBottom(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 		{
 			Bounds.Min.y = std::max(Bounds.Min.y, Bounds.Max.y - Size.y);
 			Paint(Out, Bounds, Clip);
 		}
 		auto operator==(const FMonaBrush&) const -> bool = default;
 		MONA_API auto IsValid() const -> bool;
-		MONA_API auto Paint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip, float Scale = 1) const -> void;
+		MONA_API auto Paint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip, float Scale = 1) const -> void;
 	};
 
 	class MImage final : public MLeafWidget
@@ -82,7 +82,7 @@ namespace Durin
 
 	protected:
 		auto ComputeDesiredSize() const -> FVector2f override { return Brush.Size; }
-		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			Brush.Paint(Out, Bounds, Clip, GetSurfaceScale());
 		}

@@ -23,7 +23,7 @@ namespace Durin
 		DURIN_NONCOPYABLE(FGameLayerHost)
 		ENGINE_API auto Bind(const std::shared_ptr<FGenericWindow>& Native) -> void;
 		ENGINE_API auto Detach() -> void;
-		ENGINE_API auto Paint(FVector2f Logical) -> std::shared_ptr<const FMonaPaintList>;
+		ENGINE_API auto Paint(FVector2f Logical) -> std::shared_ptr<const FMonaWindowElementList>;
 		ENGINE_API auto Keyboard(FMonaInput Event) -> bool;
 		ENGINE_API auto Navigate(EMenuAction Action) -> void;
 		ENGINE_API auto Pointer(EMonaInput Type, FVector2d Position, float WheelDelta = 0, EKeyModFlags Mods = EKeyModFlags::None) -> void;
@@ -32,7 +32,7 @@ namespace Durin
 
 	protected:
 		auto IsCurrent() const -> bool;
-		auto Snapshot() const { return Root.GetSnapshot(); }
+		auto GetLastPaintStats() const { return Root.GetLastPaintStats(); }
 		DGameEngine& Engine;
 		TWeakObjectPtr<DWorld> World;
 		TWeakObjectPtr<APlayerController> Player;

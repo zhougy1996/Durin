@@ -25,7 +25,7 @@ namespace Durin::ContentBrowser::Private
 			Invalidate(EMonaDirty::Paint);
 		}
 		FMonaTableRowStyle Style;
-		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		auto OnHoverChanged(bool) -> void override { Invalidate(EMonaDirty::Paint); }
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
 		std::shared_ptr<MEllipsisLabel> Label;

@@ -1,4 +1,5 @@
 #include "Application/MonaApplication.h"
+#include "Rendering/MonaElementBatcher.h"
 #include "Application/MonaUICommandList.h"
 
 #include "Profiling/Profiling.h"
@@ -9,9 +10,8 @@
 #include "Fonts/MonaFontServices.h"
 #include "ApplicationCore.h"
 #include "Rendering/MonaRHIRenderer.h"
-#include "Rendering/MonaSurfaceRenderer.h"
+#include "Rendering/MonaRHIRenderingPolicy.h"
 #include "Rendering/MonaReview.h"
-#include "Rendering/MonaArtworkAtlas.h"
 #include "Styling/MonaStyle.h"
 #include "Widgets/MWindow.h"
 
@@ -133,9 +133,9 @@ namespace Durin::Mona
 
 		FVector2f Logical{};
 		float Scale = 1;
-		FArtworkAtlas Atlas;
-		std::optional<FSurfacePacket> Packet;
-		std::function<void(FSurfacePacket)> Submit;
+		FMonaElementBatcher Batcher;
+		std::optional<FMonaSurfaceSubmission> Submission;
+		std::function<void(FMonaSurfaceSubmission)> Submit;
 
 		auto SyncGeometry() -> void
 		{
@@ -143,7 +143,7 @@ namespace Durin::Mona
 			const float NewScale = Geometry.Scale;
 			const auto Size = Geometry.GetLogicalSize();
 			if (Scale == NewScale && Logical == Size) return;
-			Packet.reset();
+			Submission.reset();
 			if (Scale != NewScale && (Root.GetCapture() || Root.IsDragDropping())) Root.CancelInteraction();
 			Scale = NewScale;
 			Logical = Size;
@@ -193,16 +193,16 @@ namespace Durin::Mona
 			else if (bHasTarget) Renderer->OnWindowDestroyed(Window);
 			return false;
 		}
-		Surface->Submit = [this, Window, Buffers = CreateSurfaceBuffers()](FSurfacePacket Packet) {
+		Surface->Submit = [this, Window, Buffers = CreateSurfaceBuffers()](FMonaSurfaceSubmission Submission) {
 			if (auto Target = Renderer->PrepareViewportForDraw(*Window))
-				SubmitSurface(SurfaceResources, Buffers, Target, std::move(Packet));
+				SubmitSurface(SurfaceResources, Buffers, Target, std::move(Submission));
 		};
 		Surfaces.emplace(Window.get(), std::move(Surface));
 		return true;
 	}
 
 	auto FMonaApplication::AddSurfaceWindow(const std::shared_ptr<MWindow>& Window,
-		std::function<void(FSurfacePacket)> Submit) -> bool
+		std::function<void(FMonaSurfaceSubmission)> Submit) -> bool
 	{
 		if (!Window || !Submit || Window->GetParentWindow() || std::ranges::contains(Windows, Window)) return false;
 		if (Window->GetNativeWindow() && FindWindowByPlatformWindow(Window->GetNativeWindow())) return false;
@@ -259,7 +259,7 @@ namespace Durin::Mona
 			auto It = Surfaces.find(Window.get());
 			if (It == Surfaces.end()) continue;
 			auto Surface = It->second;
-			Surface->Packet.reset();
+			Surface->Submission.reset();
 			const auto Size = Window->GetWindowSize();
 			const auto Pixels = Window->GetViewportSize();
 			if (Window->IsMinimized() || Size.x <= 0 || Size.y <= 0 || Pixels.x <= 0 || Pixels.y <= 0)
@@ -270,16 +270,15 @@ namespace Durin::Mona
 			}
 			Surface->SyncGeometry();
 			const double Start = Review::Now();
-			const auto* Previous = Review::CaptureSurfaces ? Surface->Root.GetSnapshot().get() : nullptr;
 			auto Paint = Surface->Root.Update();
-			Surface->Packet = PrepareSurfacePacket(*Paint, Surface->Logical, Pixels, &Surface->Atlas);
+			Surface->Submission = Surface->Batcher.AddCachedElements(Paint, Surface->Logical, Pixels);
 			if (const auto* Style = Surface->Root.GetPublishedStyle())
-				Surface->Packet->WindowBackground = Style->Values.WindowBackground;
+				Surface->Submission->WindowBackground = Style->Values.WindowBackground;
 			if (Review::CaptureSurfaces)
 			{
-				Surface->Packet->PrepareMilliseconds = Review::Now() - Start;
-				Surface->Packet->SurfaceId = reinterpret_cast<uint64>(Surface.get());
-				Surface->Packet->Reused = Previous == Paint.get();
+				Surface->Submission->PrepareMilliseconds = Review::Now() - Start;
+				Surface->Submission->SurfaceId = reinterpret_cast<uint64>(Surface.get());
+				Surface->Submission->PaintStats = Surface->Root.GetLastPaintStats();
 			}
 		}
 	}
@@ -294,9 +293,9 @@ namespace Durin::Mona
 			if (It == Surfaces.end()) continue;
 			auto Surface = It->second;
 			Surface->SyncGeometry();
-			auto Packet = std::exchange(Surface->Packet, std::nullopt);
-			if (!Packet || Window->IsMinimized() || Packet->Pixels != Window->GetViewportSize()) continue;
-			Surface->Submit(std::move(*Packet));
+			auto Submission = std::exchange(Surface->Submission, std::nullopt);
+			if (!Submission || Window->IsMinimized() || Submission->Pixels != Window->GetViewportSize()) continue;
+			Surface->Submit(std::move(*Submission));
 		}
 	}
 

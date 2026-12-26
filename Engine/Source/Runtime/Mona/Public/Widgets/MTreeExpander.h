@@ -19,7 +19,7 @@ namespace Durin
 		MONA_API auto UpdateChildrenAfterLayout() -> void override;
 		MONA_API auto ApplyStyle(const FMonaIconStyle& Value) -> void override;
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
-		MONA_API auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 		auto ArrowBounds(FMonaRect Bounds) const -> FMonaRect;
 		FMonaIconStyle Style;

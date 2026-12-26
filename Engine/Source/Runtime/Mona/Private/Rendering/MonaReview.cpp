@@ -1,5 +1,5 @@
 #include "Rendering/MonaReview.h"
-#include "Rendering/MonaSurfaceRenderer.h"
+#include "Rendering/MonaRHIRenderingPolicy.h"
 #include "Logging/LogMacros.h"
 #include "RHICommandList.h"
 
@@ -18,7 +18,7 @@ namespace Durin::Mona::Review
 		std::mutex Lock;
 		std::vector<FSample> Samples;
 		std::vector<std::weak_ptr<FSurfaceBuffers>> Storage;
-		double PanelMilliseconds = 0;
+		double PanelMilliseconds = 0, DetailsMilliseconds = 0;
 		constexpr size_t Limit = 65536;
 	}
 
@@ -27,30 +27,30 @@ namespace Durin::Mona::Review
 
 	const bool CapturePasses = CaptureSurfaces && std::getenv("DURIN_MONA_REVIEW_PASSES");
 
-	auto MeasureBatches(const FSurfacePacket& Packet) -> FBatchStats
+	auto MeasureBatches(const FMonaSurfaceSubmission& Submission, const FMonaResourceBindings& Bindings) -> FBatchStats
 	{
 		FBatchStats Stats;
-		Stats.ClipRuns = Packet.ClipRuns;
-		for (const auto& Resource : Packet.Resources)
+		Stats.ClipRuns = Submission.ClipRuns;
+		for (const auto& Resource : Submission.Resources)
 		{
 			if (Resource.Text) ++Stats.MaskPages;
 			if (Resource.Artwork) ++Stats.ArtPages;
 		}
-		const FSurfaceBatch* Previous = nullptr;
-		for (const auto& Batch : Packet.Batches)
+		const FMonaRenderBatch* Previous = nullptr;
+		for (const auto& Batch : Submission.BatchData.Batches)
 		{
-			if (Batch.Receipt) ++Stats.ReceiptBatches;
+			if (Submission.ReceiptFor(Batch)) ++Stats.ReceiptBatches;
 			const bool Clip = !Previous || Batch.Scissor != Previous->Scissor;
 			if (Clip) ++Stats.ScissorRuns;
 			if (Previous)
 			{
-				const bool Texture = Packet.ResourceFor(Batch.Image).Texture != Packet.ResourceFor(Previous->Image).Texture
-					|| Packet.ResourceFor(Batch.Mask).Texture != Packet.ResourceFor(Previous->Mask).Texture;
+				const bool Texture = Bindings.TextureFor(Batch.Image) != Bindings.TextureFor(Previous->Image)
+					|| Bindings.TextureFor(Batch.Mask) != Bindings.TextureFor(Previous->Mask);
 				if (Clip && Texture) ++Stats.Both;
 				else if (Clip) ++Stats.ClipOnly;
 				else if (Texture) ++Stats.TextureOnly;
 				else ++Stats.Neither;
-				if (Batch.Receipt != Previous->Receipt) ++Stats.ReceiptChanges;
+				if (Batch.ReceiptIndex != Previous->ReceiptIndex) ++Stats.ReceiptChanges;
 			}
 			Previous = &Batch;
 		}
@@ -76,15 +76,19 @@ namespace Durin::Mona::Review
 		Outputs.PresentationSerial = std::shared_ptr<uint64>(Pass, &Pass->PresentationSerial);
 	}
 
-	auto AddPanelTime(double Milliseconds) -> void
+	auto AddPanelTime(double Milliseconds, double Details) -> void
 	{
 		PanelMilliseconds += Milliseconds;
+		DetailsMilliseconds += Details;
 	}
 
 	auto Append(FSample Sample) -> void
 	{
 		if (std::string_view(Sample.Kind) == "frame")
+		{
 			Sample.PanelMilliseconds = std::exchange(PanelMilliseconds, 0.);
+			Sample.DetailsMilliseconds = std::exchange(DetailsMilliseconds, 0.);
+		}
 		std::lock_guard Guard(Lock);
 		if (Samples.empty()) Samples.reserve(Limit);
 		if (Samples.size() < Limit) Samples.push_back(Sample);
@@ -105,7 +109,10 @@ namespace Durin::Mona::Review
 			"panel,paint_items,batches,glyph_bytes,artwork_bytes";
 		if (CapturePasses)
 			Out << ",clip_runs,scissor_runs,clip_only,texture_only,both,neither,receipt_changes,receipt_batches,"
-				"mask_pages,art_pages,texture_upload,scissor_sets,parameter_sets,skipped,recorded_draws,rhi_ms,present_serial";
+				"mask_pages,art_pages,texture_upload,scissor_sets,parameter_sets,skipped,recorded_draws,rhi_ms,present_serial,"
+				"batch_ms,full_updates,partial_updates,paint_visited,painted,compiled_instances,reused_ranges,element_bytes,batch_bytes,texture_bytes,cached_bytes";
+		else Out << ",batch_ms";
+		Out << ",details_ms";
 		Out << '\n';
 		for (const auto& S : Samples)
 		{
@@ -125,10 +132,15 @@ namespace Durin::Mona::Review
 						<< ',' << B.MaskPages << ',' << B.ArtPages << ',' << P.TextureUpload << ',' << P.Scissors
 						<< ',' << P.Parameters << ',' << S.Batches - S.Draws << ',';
 					if (P.RecordedDraws) Out << *P.RecordedDraws;
-					Out << ',' << P.ReplayMilliseconds << ',' << P.PresentationSerial;
+					Out << ',' << P.ReplayMilliseconds << ',' << P.PresentationSerial
+						<< ',' << S.BatchMilliseconds << ',' << P.FullUpdates << ',' << P.PartialUpdates << ',' << P.Visited
+						<< ',' << P.Painted << ',' << P.CompiledInstances << ',' << P.ReusedRanges << ',' << P.ElementBytes
+						<< ',' << P.BatchBytes << ',' << P.TextureBytes << ',' << P.CachedBytes;
 				}
-				else Out << ",,,,,,,,,,,,,,,,,";
+				else Out << ",,,,,,,,,,,,,,,,,,,,,,,,,,,,";
 			}
+			else Out << ',' << S.BatchMilliseconds;
+			Out << ',' << S.DetailsMilliseconds;
 			Out << '\n';
 		}
 		Out.close();

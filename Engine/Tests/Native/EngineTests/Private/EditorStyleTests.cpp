@@ -6,7 +6,7 @@
 #include "Application/MonaApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
-#include "Rendering/MonaSurface.h"
+#include "Rendering/MonaSurfaceSubmission.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MWindow.h"
 
@@ -120,8 +120,8 @@ namespace Durin
 		auto Box = std::make_shared<MVerticalBox>();
 		Box->AddChild(Menu);
 		ASSERT_TRUE(Window->SetContent(Box));
-		Mona::FSurfacePacket Last{};
-		ASSERT_TRUE(App.AddSurfaceWindow(Window, [&](Mona::FSurfacePacket Packet) { Last = std::move(Packet); }));
+		Mona::FMonaSurfaceSubmission Last{};
+		ASSERT_TRUE(App.AddSurfaceWindow(Window, [&](Mona::FMonaSurfaceSubmission Packet) { Last = std::move(Packet); }));
 		FEditorStyle Theme;
 		ASSERT_TRUE(Theme.Publish({}));
 		ASSERT_TRUE(App.SetSurfaceStyleSource(Window, Theme.GetSource()));
@@ -140,10 +140,10 @@ namespace Durin
 		};
 		Key(EKey::Enter);
 		ASSERT_TRUE(Menu->IsOpen());
-		ASSERT_FALSE(Last.Batches.empty());
+		ASSERT_FALSE(Last.BatchData.Batches.empty());
 		auto Highlight = [&]() -> std::optional<FMonaRect> {
-			auto Quad = std::ranges::find(Last.Quads, FEditorTheme{}.Selection, &Mona::FSurfaceQuad::Color);
-			if (Quad == Last.Quads.end()) return {};
+			auto Quad = std::ranges::find(Last.BatchData.GetQuads(), FEditorTheme{}.Selection, &Mona::FMonaQuadInstance::Color);
+			if (Quad == Last.BatchData.GetQuads().end()) return {};
 			return Quad->Position;
 		};
 		const auto First = Highlight();
@@ -190,8 +190,8 @@ namespace Durin
 		Window->SetTitle("Durin icon scale test");
 		Window->ReshapeWindow({100, 100}, {320, 160});
 		ASSERT_TRUE(Window->SetContent(Content));
-		Mona::FSurfacePacket Last{};
-		ASSERT_TRUE(App.AddSurfaceWindow(Window, [&](Mona::FSurfacePacket Packet) { Last = std::move(Packet); }));
+		Mona::FMonaSurfaceSubmission Last{};
+		ASSERT_TRUE(App.AddSurfaceWindow(Window, [&](Mona::FMonaSurfaceSubmission Packet) { Last = std::move(Packet); }));
 		FEditorStyle Theme;
 		ASSERT_TRUE(Theme.Publish({}));
 		ASSERT_TRUE(App.SetSurfaceStyleSource(Window, Theme.GetSource()));
@@ -208,15 +208,15 @@ namespace Durin
 			App.SubmitSurfaces();
 			EXPECT_FLOAT_EQ(Window->GetWindowGeometryInScreen().Scale, Scale);
 			EXPECT_EQ(Icon->GetCachedDesiredSize(), FVector2f(16.f));
-			ASSERT_EQ(Last.Batches.size(), 1u);
-			EXPECT_EQ(Last.ResourceFor(Last.Batches.front().Image).Artwork, Brush.IconSource->Resolve(Scale));
-			const auto Mask = Last.ResourceFor(Last.Batches.back().Mask).Text;
+			ASSERT_EQ(Last.BatchData.Batches.size(), 1u);
+			EXPECT_EQ(Last.ResourceFor(Last.BatchData.Batches.front().Image).Artwork, Brush.IconSource->Resolve(Scale));
+			const auto Mask = Last.ResourceFor(Last.BatchData.Batches.back().Mask).Text;
 			ASSERT_TRUE(Mask);
 			const auto Revision = Mask->Revision;
 			App.PrepareSurfaces();
 			App.SubmitSurfaces();
-			ASSERT_EQ(Last.Batches.size(), 1u);
-			EXPECT_EQ(Last.ResourceFor(Last.Batches.back().Mask).Text, Mask);
+			ASSERT_EQ(Last.BatchData.Batches.size(), 1u);
+			EXPECT_EQ(Last.ResourceFor(Last.BatchData.Batches.back().Mask).Text, Mask);
 			EXPECT_EQ(Mask->Revision, Revision);
 		}
 		App.RequestDestroyWindow(Window);
@@ -251,8 +251,8 @@ namespace Durin
 		ASSERT_FALSE(Before->empty());
 		const auto& Shadow = Publisher.GetSource()->Current->Values.Combo.PopupShadow;
 		ASSERT_TRUE(Shadow.Image);
-		EXPECT_EQ(std::ranges::count(*Before, Shadow.Image, &FMonaBox::Artwork), 9);
-		EXPECT_TRUE(std::ranges::any_of(*Before, [&](const FMonaBox& Box) {
+		EXPECT_EQ(std::ranges::count(*Before, Shadow.Image, &FMonaDrawElement::Artwork), 9);
+		EXPECT_TRUE(std::ranges::any_of(*Before, [&](const FMonaDrawElement& Box) {
 			return !Box.Color && Box.Shape.OutlineColor == Theme.Focus && Box.Shape.OutlineWidth == Theme.FocusWidth;
 		}));
 		ASSERT_TRUE(Publisher.Publish(Theme));

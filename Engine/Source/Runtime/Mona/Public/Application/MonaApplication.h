@@ -21,7 +21,7 @@ namespace Durin
 namespace Durin::Mona
 {
 	struct FNativeSurface;
-	struct FSurfacePacket;
+	struct FMonaSurfaceSubmission;
 	class FSurfaceResources;
 	using FPrepareSurfaceShaders = bool (*)(FShaderMapBase&, std::span<const FShaderType* const>);
 	class FMonaRenderer;
@@ -64,9 +64,9 @@ namespace Durin::Mona
 		// Mount an already registered hidden window before it acquires a presentation target.
 		// The caller owns showing the window and retains its registration on failure.
 		MONA_API auto AttachNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool;
-		// A host can consume surface packets directly without a Mona-managed swapchain.
+		// A host can consume surface submissions directly without a Mona-managed swapchain.
 		MONA_API auto AddSurfaceWindow(const std::shared_ptr<MWindow>& Window,
-			std::function<void(FSurfacePacket)> Submit) -> bool;
+			std::function<void(FMonaSurfaceSubmission)> Submit) -> bool;
 		// Restore this widget on activation when no control owns keyboard focus.
 		MONA_API auto SetSurfaceDefaultFocus(const std::shared_ptr<MWindow>& Window, const std::shared_ptr<MWidget>& Target) -> bool;
 		// Isolate a native game viewport from the immediate UI. Only the supplied host actions precede gameplay.

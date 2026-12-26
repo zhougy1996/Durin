@@ -1,0 +1,151 @@
+# Mona Slate Invalidation Plan
+
+Summary: Align Mona's invalidation, drawing and batching responsibilities and type names with UE Slate while preserving editor and game presentation.
+
+Last reviewed: 2026-12-26
+
+Status: Active
+Completed:
+
+## Current Status
+
+Stages 0 through 2 are complete. Stage 3 is next. Whole-list reuse is enabled. See [Stage 2 evidence](#stage-2-evidence) for the timing limits. The [submission contract](../Runtime/Application/MonaWidgets.md#native-surfaces) keeps frame resources outside compiled batches. This is the [shared rendering prerequisite](../Roadmaps/MonaRetainedEditorUI.md#milestones) for [M4 panel migration](MonaSharedToolsAndAssetEditors.md#stage-1-move-console-and-activity-history). M4 inventory and legacy captures can continue. Preserve the Windows default, ImGui rollback, feature freeze and existing M2 and M3 qualification decisions.
+
+## Goal
+
+A clean window reuses its draw elements and compiled geometry while a live viewport continues presenting. Changing one label repaints only the affected widgets and recompiles only the affected geometry. Layout, hit testing, clipping, draw order and resource consumption must agree with a full rebuild.
+
+[FMonaWidgetRoot::Update](../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaWidgetRoot.cpp) can return the same immutable paint list. [Native windows](../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) and the [game overlay](../../Engine/Source/Runtime/Engine/Private/Client/GameSurface.cpp) now share the compiled instances of a clean publication while rebinding live viewports. The [previous measurements](Archive/2026-12/MonaSurfaceRenderingPerformance.md#stage-5-evidence) predate the Details refresh changes. Measure the current revision before assigning savings to caching. Track panel work, CPU geometry compilation, submission and GPU work separately.
+
+## UE reference and ownership
+
+Use local UE 5.8.2 CL 56702186. Paths below start at `Engine/Source/Runtime/`. Compare both paths with invalidation enabled and disabled. Window-level participation depends on `SWindow::Advanced_IsInvalidationRoot` and `Slate.EnableGlobalInvalidation`.
+
+| UE source and behavior to trace | Durin owner and boundary |
+| --- | --- |
+| `SlateCore/Private/FastUpdate/SlateInvalidationRoot.cpp`, `SlateInvalidationWidgetList.h` and `Public/FastUpdate/WidgetProxy.h` govern dirty work, traversal order and layer repair. | MonaCore owns tree membership, layout, ordered invalidation, widget paint and hit testing. Keep input, capture, focus and queued edits on the existing root facade. |
+| `SlateCore/Public/Rendering/DrawElements.h` separates widget lists, cached rendering data and the window list. | MonaCore publishes immutable logical elements. Mona owns surface-specific instance geometry, pixel clips, atlas references and batch caches. A logical snapshot must remain usable without a window or GPU. |
+| `SlateCore/Private/Rendering/ElementBatcher.cpp` processes changed lists in `AddCachedElements` and merges compatible batches for the frame. | Mona compiles ordered instance ranges and resolves frame resources. Preserve [existing batching rules](../Runtime/Application/MonaWidgets.md#native-surfaces) and instanced quads. Never sort across intervening draws by texture. |
+| `SlateRHIRenderer/Private/SlateRHIRenderingPolicy.cpp` builds buffers and records draws. | Mona's rendering policy consumes immutable submissions. The host owns presentation. Keep GPU buffer persistence, render-to-texture caching, generic RHI changes and editor property polling outside this plan. |
+
+## Type migration
+
+Use `M` for Slate's `S` widgets and `FMona` for `FSlate` types. Keep already equivalent names. For Slate types without a Slate prefix use the existing Mona namespace or Mona qualifier to avoid collisions. Migrate each name with its responsibility, including declarations, filenames, tests, diagnostics and live documentation. Preserve serialized identifiers, shader layouts, review columns and public compatibility obligations. Do not leave two permanent names for one type.
+
+| Stage | Original Durin symbol or responsibility | Target Durin name | UE reference |
+| --- | --- | --- | --- |
+| 1 | `FMonaBox` carrying paint commands | `FMonaDrawElement` | `FSlateDrawElement` |
+| 1 | `FMonaPaintList` root publication and paint output | `FMonaWindowElementList` for ordered window output. Separate widget storage in Stage 4. | `FSlateWindowElementList` |
+| 1 | `PrepareSurfacePacket` migrated to [MonaElementBatcher.cpp](../../Engine/Source/Runtime/Mona/Private/Rendering/MonaElementBatcher.cpp) | `FMonaElementBatcher::AddElements` for compilation and ordered assembly | `FSlateElementBatcher::AddElements` |
+| 1 | `FSurfaceBatch` and the batch arrays in [FSurfacePacket](../../Engine/Source/Runtime/Mona/Public/Rendering/MonaSurfaceSubmission.h) | `FMonaRenderBatch` and `FMonaBatchData` | `FSlateRenderBatch` and `FSlateBatchData` |
+| 1 | Frame-owned part of `FSurfacePacket`, including receipts and diagnostics | `FMonaSurfaceSubmission` | Durin's single-surface handoff. Slate's `FSlateDrawBuffer` spans windows. |
+| 1 | `FSurfaceQuad`, `FSurfaceScissor`, `FSurfaceResource` | `FMonaQuadInstance`, `FMonaScissorRect`, `FMonaBatchResource` | Durin instance format, pixel scissor and binding slots. Keep their actual semantics. |
+| 1 | [DrawSurface](../../Engine/Source/Runtime/Mona/Private/Rendering/MonaRHIRenderingPolicy.cpp) and shared draw policy | `FMonaRHIRenderingPolicy` | `FSlateRHIRenderingPolicy` |
+| 2 | Reusable instance data and batch ranges | `FMonaCachedFastPathRenderingData` | `FSlateCachedFastPathRenderingData` |
+| 3 | Invalidation work inside [FMonaWidgetRoot](../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) | Extract `FMonaInvalidationRoot`, `FMonaInvalidationContext` and `FMonaInvalidationResult` | `FSlateInvalidationRoot`, `FSlateInvalidationContext`, `FSlateInvalidationResult` |
+| 3 | Traversal and update state beside `FEntry` | `FMonaInvalidationWidgetList`, `FMonaInvalidationWidgetIndex`, `FMonaWidgetProxy` | `FSlateInvalidationWidgetList`, `FSlateInvalidationWidgetIndex`, `FWidgetProxy` |
+| 3 | [EMonaDirty](../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidget.h) and scheduled work | `EMonaInvalidateWidgetReason` and `EMonaWidgetUpdateFlags` | `EInvalidateWidgetReason` and `EWidgetUpdateFlags` |
+| 4 | Per-widget logical elements, root cache and revocable lookup | `FMonaCachedElementList`, `FMonaCachedElementData`, `FMonaCachedElementsHandle` | `FSlateCachedElementList`, `FSlateCachedElementData`, `FSlateCachedElementsHandle` |
+| All | `MWidget`, `MWindow`, `FMonaApplication`, `FMonaRenderer`, `FMonaRHIRenderer` | Retain | `SWidget`, `SWindow`, `FSlateApplication`, `FSlateRenderer`, `FSlateRHIRenderer` |
+
+Keep `IViewportDisplaySource`, `FViewportOutputReceipt`, atlas ownership and native surface lifetimes explicit. An invalidation index is never a selection key, widget path or viewport generation. Avoid renaming unrelated controls and domain types.
+
+## Implementation Stages
+
+### Stage 0: Trace ownership and establish a baseline
+
+- [x] Trace one editor window and one game overlay from mutation to present. Record UE counterparts, owning modules and callers across Engine, Sandbox, plugins and tests. Confirm the migration table against the current tree and identify public compatibility requirements.
+- [x] Capture the workloads below. Count full and partial updates, widgets visited and painted, geometry compiled, reused ranges, batches, actual draws, uploaded bytes and retained CPU and GPU bytes. Separate initial selection, idle and interaction. Set timing and memory budgets from the data before enabling reuse.
+- [x] Establish a forced full rebuild for differential tests. Replay the same frozen inputs on both paths with independent mock producers so comparison cannot consume a live receipt twice. Exit with reproducible baselines and a passing reference fixture.
+
+### Stage 0 evidence
+
+Win64 Debug at 6dd007f88 plus the instrumentation in this stage. UE 5.8.2 SWindow.cpp:1116 and 2136 require both the window flag and global invalidation. SlateInvalidationRoot.cpp:391–425 clears fast data on the slow path and otherwise updates proxies. ElementBatcher.cpp:303–347 and 518–553 process new cached lists before merge. SlateRHIRenderingPolicy.cpp:586 builds the final buffers. A cached element list does not eliminate recording.
+
+- Native path from Details mutation through MonaCore invalidation, measure, arrange and ordered paint, FMonaApplication preparation, scene production, SubmitSurfaces and EndDrawingViewportWithReceipts. Resize, minimize and close can discard a prepared frame. FSceneViewport replaces its receipt on generation change. Read production after scene execution.
+- Game path from Sandbox layer changes through FGameLayerHost::Paint and FGameSurface::Prepare to FOverlayRenderer, scene Load and window presentation. Retire cancels queued overlays. Keep MonaCore independent of RHI recording. Mona owns compilation and the rendering policy. Hosts own presentation.
+- Workspace search found consumers in MonaCore, Mona, Engine, Launch, EditorStyle, LevelEditor, ContentBrowser, Sandbox and their native tests. No direct plugin users. Rebuild source consumers together. Preserve the shader layout, serialized settings, CSV columns and backend rollback. No legacy type aliases required.
+
+Raw data under `Build/MonaInvalidation/6dd007f88/<case>/review.csv`. Run Debug Sandbox through DevTool with DURIN_MONA_REVIEW and DURIN_MONA_REVIEW_PASSES=1, GrayboxStage15, uncapped, VSync off. Each case retains settings, docking and screenshots where applicable. Use the 600 surface rows ending ten rows before exit, after at least 180 warm-up frames. Instrumented diagnostics only. No exclusive timing lane or incremental path exists for paired qualification yet. Milliseconds below include atlas and producer binding in batch time. CPU columns are vector capacity bytes for the retained logical list and transient submission. GPU payload is resident minus texture_bytes, excluding drivers and scene resources. The CPU mask and artwork payload is texture_bytes. Shared pages may appear on multiple surfaces.
+
+| Case | Full paints / max painted | Instances / draws | Batch median / p95 ms | Element / batch bytes | Texture / GPU bytes | Upload bytes |
+| --- | --- | --- | --- | --- | --- | --- |
+| emptyPass | 7 / 181 | 522 / 11 | 0.177 / 0.233 | 14464 / 40528 | 409600 / 472240 | 31320 |
+| actorPass | 6 / 311 | 785 / 27 | 0.266 / 0.334 | 23680 / 66580 | 819200 / 914960 | 47100 |
+| componentPass | 6 / 316 | 829 / 26 | 0.277 / 0.369 | 23296 / 65692 | 827392 / 926872 | 49740 |
+| maxPass | 6 / 189 | 557 / 11 | 0.176 / 0.237 | 15104 / 42428 | 409600 / 476440 | 33420 |
+| compactPass | 5 / 93 | 186 / 5 | 0.094 / 0.137 | 7040 / 19760 | 409600 / 431920 | 11160 |
+| gameFresh | 0 / 0 | 50 / 1 | 0.122 / 0.171 | 768 / 4700 | 262144 / 270336 | 3000 |
+
+No partial paints or reused ranges. All six windows of samples were focused with nonzero presentation serials. Graybox_Floor selection at actorPass frame 343 took 46.325 ms in prepare including 0.274 in batching. Selecting StaticMeshComponent at componentPass frame 524 took 44.004 including 0.243. Keep first-use root work separate. floatPass exercised three surfaces at 200% and 150% (2, 6 and 3 draws). imgPass used the immediate route. gameFresh used DURIN_MONA_GAME=1, a fresh 11-package Debug Cook and 1280 × 720. Exclude gamePass with obsolete shaders and browserPass with no drawer. browserResizePass opened Game/Materials/Metal, resolved thumbnails and scrolled the 1254 × 929 drawer to the last row. Exclude its timings due to 92% CPU at launch. Camera preview is covered by ViewportTests rather than desktop timing.
+
+Initial Stage 2 budgets for these fixtures: zero compiled instances on warmed hits, under 0.15 ms median and 0.23 ms p95 for clean Details frame assembly, no additional draws or persistent GPU allocations. Allow one retained compiled generation per surface up to 96 KiB for the measured Details workload (about 1.5 times observed batch capacity), plus generations held by outstanding submissions. Require zero live buffers at shutdown. Recheck budgets with alternating runs before claiming savings.
+
+Debug editor all, SandboxGameReceipt and plugin builds passed. MonaCoreBoundaryTests and MonaViewportTests passed, including FrozenViewportMatchesIndependentFullRebuild with independent producers at 100%, 125%, 150% and 200%.
+
+### Stage 1: Separate draw elements, compiled batches and frame submission
+
+- [x] Apply the Stage 1 naming map and migrate both hosts together. Separate logical paint, geometry compilation, frame binding and RHI recording while retaining full rebuild behavior.
+- [x] Resolve live viewport textures, readiness, generation and receipt for every submission. Preserve the game overlay load operation and the native background. Queued render work owns every referenced generation and cannot call a widget.
+- [x] Exit with unchanged ordered elements, scissor bounds, resource slots, skip decisions and deterministic pixels. Test two generations sharing one texture, missing producers, close before submit and old submissions completing after replacement.
+
+### Stage 1 evidence
+
+- Migrated both hosts and all in-tree consumers. A workspace scan of Engine and Sandbox found no old Stage 1 type or function names. Like UE SlateRenderBatch.h, batches use value fields. A receipt index can vary independently of the texture slot. [Frame bindings](../../Engine/Source/Runtime/Mona/Private/Rendering/MonaElementBatcher.cpp) renew display demand. [RHI recording](../../Engine/Source/Runtime/Mona/Private/Rendering/MonaRHIRenderingPolicy.cpp) checks readiness and generation after scene work. Immutable submissions permit late completion without widget access.
+- Win64 Debug editor all, SandboxGameReceipt, SandboxPluginBuild and EnginePluginBuild passed. DevTool passed MonaCoreBoundaryTests, MonaViewportTests, EditorGridVulkanTests, ViewportTests, EditorShellTests, SandboxGameplayTests, ContentBrowserWorkflowTests, ContentBrowserDataTests and EngineViewportHeaderTests. ViewportTests passed again with the two-source camera pane at 150%. Replacing its preview generation kept the same logical list, scene receipt and preview texture. Hiding the preview removed its demand.
+- Tests cover independent forced rebuild, same texture with separate receipts, producer replacement and expiry, close between prepare and submit, queued work surviving shutdown, ordering, fractional scissors and resource identity. Vulkan readback covered mixed slots, failed and pending producers, native clear, overlay Load, rounded boxes, clipping and glyphs. Deterministic pixel acceptance uses these fixtures.
+- Under `Build/MonaInvalidation/0f56fcdb7/`, Debug with Stage 1 changes, actorPass, componentPass and gameFresh each had 600 contiguous focused frames, increasing presentation serials, zero skipped draws and zero live surface buffers at shutdown. Instance and upload medians matched Stage 0. Component stayed at 26 draws and the fresh Debug Cook HUD at one. Both Actor selections started at 186 elements and 24 draws. The Stage 0 Outliner scrolled after selection while Stage 1 stayed at the top. Exclude the Actor idle draw delta and live desktop pixels from parity or performance claims. Stage 2 should lock the Outliner offset as well as scene and selection.
+
+### Stage 2: Reuse compiled geometry on clean surfaces
+
+- [x] Cache immutable geometry and batch ranges per surface. Start with whole-list reuse and use the same compiler for widget lists in Stage 4. Include logical and pixel extents, scale, clip, style and relevant page identities or revisions in validity checks.
+- [x] Distinguish an atlas content upload from UV relocation. Refresh mask rows and live resource slots on cache hits. Re-evaluate compatibility when bindings change. Retire old generations only after the last submission releases them.
+- [x] Exit when a warmed static fixture compiles no new geometry, a live viewport advances every frame and resize, DPI changes, font replacement, eviction and reopen match forced rebuild. Report uploads and draws independently.
+
+### Stage 2 evidence
+
+UE 5.8.2 DrawElements.h:28 retains vertices, indices and cached clips per list. ElementBatcher.cpp:518 compiles changed lists before collecting batches. SlateRHIRenderingPolicy.cpp:586 still uploads frame data. Mona uses [one generation per surface](../Runtime/Application/MonaWidgets.md#native-surfaces) at this stage. The common compiler supports both uncached and retained lists. The compiled ranges contain no live texture or receipt. Recheck external compatibility and reassemble in order even when a producer disappears. UE SViewport.cpp:167 emits a viewport element or a black fallback for an unavailable offscreen resource. Durin preserves its existing skip decisions and needs positive presentation confirmation for [startup](../../Engine/Source/Editor/DurinEd/Private/Editor/EditorEngine.cpp) and [workspace switching](../../Engine/Source/Editor/MainFrame/Private/MainFrameModule.cpp).
+
+Win64 Debug at d8a085374 plus Stage 2. Editor all, SandboxGameReceipt, SandboxPluginBuild, EnginePluginBuild and the same nine native targets as Stage 1 passed. MonaViewportTests and SandboxGameplayTests passed again with additional font, independent producer and HUD cases. All 13 MonaReview tests passed. Vulkan readback compared warm, full and explicitly clipped controls at 100%, 125%, 150% and 200%. A delayed glyph surface refreshed mask rows on an instance hit. Tests cover live camera generation changes, shared textures, disappeared producers, resize, DPI, font changes, atlas eviction, outstanding submissions and reopen. Game checks used native fixtures and a host build.
+
+Diagnostics under `Build/MonaInvalidation/d8a085374/<case>/review.csv`. Same executable, `DURIN_MONA_FORCE_REBATCH=1` for full geometry compilation and unset for reuse. Both paths kept normal root invalidation. GrayboxStage15, client 3200 × 1900, scene 2425 × 1612, 200%, uncapped, VSync off, Outliner at top. Use MonaReview idle-mona starting at frame row count minus 610. Require 180 warm-up and 600 consecutive focused frames with constant selection and layout. Values below are medians of run medians / p95s in milliseconds. Details is only the refresh call inside panel. Assembly includes lookup, compilation on misses, binding and ordered merge across the window. It is part of prepare.
+
+| Case | Details | Panel | Assembly | Prepare | Record |
+| --- | --- | --- | --- | --- | --- |
+| Actor full | 0.291 / 0.583 | 0.588 / 1.029 | 0.317 / 0.405 | 0.323 / 0.434 | 0.176 / 0.247 |
+| Actor cached | 0.327 / 0.620 | 0.690 / 1.085 | 0.042 / 0.067 | 0.050 / 0.085 | 0.191 / 0.282 |
+| Component full | 0.207 / 0.448 | 0.474 / 0.758 | 0.301 / 0.406 | 0.306 / 0.419 | 0.182 / 0.262 |
+| Component cached | 0.222 / 0.437 | 0.504 / 0.796 | 0.036 / 0.056 | 0.043 / 0.072 | 0.191 / 0.290 |
+
+- Use actorfull1–3 and actorhit1–3, componentfull2–4 and componenthit1–3. Three adjacent Actor pairs and two adjacent Component pairs survived. Report Component groups independently. The only empty reference pair was emptyfull1 and emptyhit1 (cached Details 0.007 ms). Exclude actorPass, actorPass2, componentfull1, componenthit4 and emptyhit2 for lost focus, selection or layout changes. No run in emptyfull2. Concurrent CPU load and video playback make timings diagnostic. Preserve the three-pair qualification gate for Stage 6. No panel, GPU or FPS improvement claim.
+- Separate instrumented actorPass3 and componentPass showed 593 and 595 clean frames respectively, all with zero compiled instances. Each reused 142 and 140 ranges respectively. Compiled storage peaked at 65,120 and 61,180 bytes. Clean assembly median / p95 across timing runs was 0.042 / 0.063 and 0.036 / 0.054, within the initial budget. Median uploads remained 47,100 and 49,740 bytes, with 24 and 26 recorded draws. All serials advanced, no draws skipped and shutdown reported zero live surface buffers. The remaining refresh cost belongs to the editor. A changing FPS label still republishes the full window.
+
+### Stage 3: Introduce an ordered invalidation root
+
+- [ ] Separate invalidation reasons from work flags. Map Paint, Layout, Arrange and MeasureLeaf explicitly, preserving the existing leaf measurement optimization. Handle child order, visibility, clipping, style, scale and volatility. Coalesce repeated requests and defer mutations during traversal.
+- [ ] Maintain parent and subtree ranges in stable traversal order. Revoke stale handles on removal, recycling or reparenting. Compare incremental measurement, arrangement, focus paths and hit grids to full traversal before enabling partial paint.
+- [ ] Exit with insert, reorder, collapse, popup, dock transfer and virtualized row reuse tests. Any unsupported transition must take a counted full rebuild without losing queued updates.
+
+### Stage 4: Repaint and recompile affected widgets
+
+- [ ] Publish per-widget element lists and reuse clean lists in paint order. Preserve parent paint before and after descendants, overlays, drag feedback and popup order. Repair downstream layer ranges when a subtree changes its output length.
+- [ ] Recompile changed ranges and recheck batch boundaries across clean neighbors. Keep [interaction clips](../Runtime/Application/MonaWidgets.md#layout-and-publication) distinct from paint clips. Test fractional DPI, overlapping translucent siblings and paint overflow.
+- [ ] Exit when a paint-only leaf change leaves unrelated siblings unpainted and uncompiled. Expand a middle Details group and compare geometry, hit targets, pixels and batch order with the full path.
+
+### Stage 5: Isolate volatile work
+
+- [ ] Schedule volatile paint independently of layout. Exercise live FPS, caret blink, numeric drag, scrolling and drag decorators. Propagate layout only when desired size or arrangement changes. A changing scene texture alone must not repaint a static viewport frame.
+- [ ] Validate transitions into and out of volatility, hidden tabs, recycling, focus loss and capture cancellation. Exit when unrelated static branches remain cached and every scheduled visual change appears in the correct frame.
+
+### Stage 6: Verify parity and release the M4 dependency
+
+- [ ] Run the differential matrix and repeat qualified measurements. Record the tested revision, settings, raw paths, timing distributions, invalidation counts, retained bytes, fallback reasons and any unresolved costs. Compare both paths under warm, cold and repeated lifetime conditions.
+- [ ] Check all renamed symbols across the workspace. Update [Mona runtime contracts](../Runtime/Application/MonaWidgets.md), the roadmap and M4 handoff. Keep the full rebuild available for diagnosis and rollback. Exit after correctness, memory and agreed performance checks pass or the owner explicitly records a scoped deferral.
+
+## Validation and evidence
+
+Follow [build](../Agents/BuildAndRun.md) and [testing](../Agents/Testing.md) guidance. Use MonaCoreBoundaryTests and MonaViewportTests for ownership, layout and input, EditorGridVulkanTests for readback, ViewportTests and EditorShellTests for host interactions, and SandboxGameplayTests for game consumers. Discover additional browser and plugin targets from the registry. Build the affected editor and game hosts. Use full builds when a shared header or ABI change prevents bounded coverage.
+
+Compare an empty Level selection, Graybox_Floor Actor and StaticMeshComponent at 3200 × 1900, the maximized Level viewport, compact 640 × 360 logical layout, a floating window, Content Browser scroll and thumbnail updates, camera preview, ImGui rollback and the game HUD. Test 100%, fractional and 200% scale with fixtures and record available physical displays separately. Freeze scene and clock for pixel comparisons, then verify live FPS and present serials separately.
+
+Keep raw evidence under `Build/MonaInvalidation/<revision>/<case>/`. For timing use three alternating full and incremental pairs with 180 foreground warm-up and 600 contiguous measured frames per idle case. Compare medians of per-run medians and p95s. Keep instrumented runs separate. Reject focus, scene, geometry or workload changes. Label competing CPU or GPU work diagnostic. Report cache savings separately from panel updates and actual draw counts. Require bounded cache residency, no stale input targets or missing presents and no retained surface owners after shutdown.

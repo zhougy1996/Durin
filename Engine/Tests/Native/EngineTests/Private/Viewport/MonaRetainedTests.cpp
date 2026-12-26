@@ -64,7 +64,7 @@ namespace
 			return MBox::ComputeDesiredSize();
 		}
 		auto OnArrangeChildren(FMonaRect, const FArrangeChild&) const -> void override { ++Arrangements; }
-		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			++Paints;
 			MBox::OnPaint(Out, Bounds, Clip);
@@ -81,7 +81,7 @@ namespace
 		FMonaListItemId Item;
 		auto OnDragged(const FMonaInput&, bool Handled) -> void override { bHandled = Handled; }
 		auto OnDrop(EMonaDropResult Result, const FMonaInput&) -> void override { Results.push_back(Result); }
-		auto OnPaint(FMonaPaintList& Out, FVector2f Position, FMonaRect Clip) const -> void override
+		auto OnPaint(FMonaWindowElementList& Out, FVector2f Position, FMonaRect Clip) const -> void override
 		{
 			Out.push_back({{Position, Position + FVector2f{2, 2}}, Clip, 0xff123456});
 		}

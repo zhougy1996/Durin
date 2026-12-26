@@ -49,10 +49,13 @@ namespace Durin
 			SetStyleSource(Value ? std::make_shared<FMonaStyleSource>(std::move(Value)) : nullptr);
 		}
 		auto SetStyleSource(std::shared_ptr<const FMonaStyleSource> Source) -> void { StyleSource = std::move(Source); }
-		MONACORE_API auto Update() -> std::shared_ptr<const FMonaPaintList>;
+		MONACORE_API auto Update() -> std::shared_ptr<const FMonaWindowElementList>;
 		// Hosts with a frame clock can supply elapsed seconds explicitly.
-		MONACORE_API auto Update(float DeltaSeconds) -> std::shared_ptr<const FMonaPaintList>;
-		auto GetSnapshot() const -> std::shared_ptr<const FMonaPaintList> { return Snapshot; }
+		MONACORE_API auto Update(float DeltaSeconds) -> std::shared_ptr<const FMonaWindowElementList>;
+		// Differential reference. Request before Update, outside traversal or dispatch.
+		auto RequestFullRebuild() -> void { bMeasure = bLayout = bPaint = true; }
+		auto GetLastPaintStats() const -> FMonaPaintStats { return LastPaint; }
+		auto GetSnapshot() const -> std::shared_ptr<const FMonaWindowElementList> { return Snapshot; }
 		auto GetPublishedStyle() const -> const FMonaStyleSet* { return Style.get(); }
 		// Visible entries from the last arrangement, including the root and popup.
 		auto GetArrangedWidgetCount() const -> size_t { return Entries.size(); }
@@ -163,12 +166,13 @@ namespace Durin
 		} HitGrid;
 		std::vector<std::shared_ptr<MWidget>> DynamicParents;
 		std::vector<MWidget*> DirtyLeaves;
-		std::shared_ptr<const FMonaPaintList> Snapshot;
+		std::shared_ptr<const FMonaWindowElementList> Snapshot;
 		// Focus requests must be revocable even if the same row is immediately recycled.
 		std::deque<std::variant<std::function<void()>, std::weak_ptr<MWidget>>> Pending;
 		FMonaGeometry Surface;
 		bool bLayout = true;
 		bool bMeasure = true;
+		FMonaPaintStats LastPaint;
 		bool bPaint = true;
 		bool bTraversing = false;
 		bool bDispatch = false;

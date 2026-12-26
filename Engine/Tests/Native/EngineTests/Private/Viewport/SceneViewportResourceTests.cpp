@@ -20,7 +20,7 @@
 #include "EditorStyle.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
-#include "Rendering/MonaSurface.h"
+#include "Rendering/MonaElementBatcher.h"
 #include "Viewport/LevelEditorViewportClient.h"
 #include "Application/MonaApplication.h"
 #include "ApplicationCoreGlobals.h"
@@ -35,10 +35,9 @@
 #include "RendererModule.h"
 #include "Rendering/SceneInterface.h"
 #include "Rendering/MonaRHIRenderer.h"
-#include "Rendering/MonaSurface.h"
+#include "Rendering/MonaSurfaceSubmission.h"
 #include "Window/GenericWindow.h"
 #include "Rendering/ViewportPresentation.h"
-#include "Widgets/MWindow.h"
 #include "Runtime/MonaImGui/Private/Backend/ImGuiRHIViewportData.h"
 
 namespace Durin
@@ -265,6 +264,61 @@ namespace Durin
 		};
 	}
 
+	TEST_F(FSceneViewportResourceTests, CleanPaneRenewsCameraPreviewWithoutRebindingTheMainSceneGeneration)
+	{
+		using namespace LevelEditor;
+		FLevelEditorContext Context;
+		auto Commands = std::make_shared<FLevelEditorCommands>(Context, nullptr);
+		FLevelEditorViewportClient Client;
+		Client.BindCommands(Commands);
+		auto Main = FSceneViewport::CreateOffscreen(nullptr);
+		auto Camera = FSceneViewport::CreateOffscreen(nullptr);
+		Main->SetSceneGeneration(5);
+		Camera->SetSceneGeneration(7);
+		auto Scene = std::make_shared<MLevelViewport>();
+		auto Preview = std::make_shared<MViewport>();
+		Scene->SetDisplaySource(Main);
+		Preview->SetDisplaySource(Camera);
+		auto Pane = std::make_shared<MLevelViewportPane>();
+		Pane->Build(Scene, Preview, Commands, Client.GetGizmoActions());
+		Pane->Refresh(true, "Ready", 60);
+		Pane->SetCamera("Camera", 16.f / 9);
+		FMonaWidgetRoot Root;
+		const FVector2f Size{640, 360};
+		ASSERT_TRUE(Root.SetContent(Pane));
+		ASSERT_TRUE(Root.SetSurface(Size, 1.5f));
+		Mona::FMonaElementBatcher Batcher;
+		auto Submit = [&] {
+			return Batcher.AddCachedElements(Root.Update(0), Size, Size * 1.5f);
+		};
+		const auto First = Submit();
+		ASSERT_EQ(First.Receipts.size(), 2u);
+		EXPECT_TRUE(Main->ConsumeDisplayRequest());
+		EXPECT_TRUE(Camera->ConsumeDisplayRequest());
+		const auto Elements = Root.GetSnapshot();
+		const auto Texture = Camera->GetDisplayTexture();
+		Camera->SetSceneGeneration(8);
+		const auto Second = Submit();
+		EXPECT_EQ(Root.GetSnapshot(), Elements);
+		EXPECT_EQ(Camera->GetDisplayTexture(), Texture);
+		EXPECT_GT(First.CompiledInstances, 0u);
+		EXPECT_EQ(Second.CompiledInstances, 0u);
+		EXPECT_EQ(Second.BatchData.Instances, First.BatchData.Instances);
+		EXPECT_TRUE(Main->ConsumeDisplayRequest());
+		EXPECT_TRUE(Camera->ConsumeDisplayRequest());
+		ASSERT_EQ(Second.Receipts.size(), 2u);
+		EXPECT_EQ(First.Receipts[0], Main->GetOutputReceipt());
+		EXPECT_EQ(Second.Receipts[0], First.Receipts[0]);
+		EXPECT_NE(First.Receipts[1], Second.Receipts[1]);
+		EXPECT_EQ(Second.Receipts[1], Camera->GetOutputReceipt());
+		Pane->SetCamera({}, 0);
+		const auto Hidden = Submit();
+		EXPECT_TRUE(Main->ConsumeDisplayRequest());
+		EXPECT_FALSE(Camera->ConsumeDisplayRequest());
+		ASSERT_EQ(Hidden.Receipts.size(), 1u);
+		EXPECT_EQ(Hidden.Receipts.front(), Main->GetOutputReceipt());
+	}
+
 	TEST_F(FSceneViewportResourceTests, RetainedPaneRoutesCommandsAndPicksOnlyTheDockedImage)
 	{
 		using namespace LevelEditor;
@@ -346,7 +400,7 @@ namespace Durin
 				Scene->SetPlayState(State);
 				const auto Paint = Root.Update();
 				const auto Tint = State == MLevelViewport::EPlayState::Running ? Theme.Running : Theme.Warning;
-				EXPECT_EQ(std::ranges::count_if(*Paint, [&](const FMonaBox& Box) {
+				EXPECT_EQ(std::ranges::count_if(*Paint, [&](const FMonaDrawElement& Box) {
 					return Box.Bounds == Bounds && Box.Shape.OutlineColor == Tint && Box.Shape.OutlineWidth == 2;
 				}), 1);
 				EXPECT_EQ(Root.Pick(Point * Scale), Scene);
@@ -484,7 +538,7 @@ namespace Durin
 		Window->SetNativeWindow(Native);
 		auto View = std::make_shared<LevelEditor::MLevelViewport>();
 		ASSERT_TRUE(Window->SetContent(View));
-		ASSERT_TRUE(App.AddSurfaceWindow(Window, [](Mona::FSurfacePacket) {}));
+		ASSERT_TRUE(App.AddSurfaceWindow(Window, [](Mona::FMonaSurfaceSubmission) {}));
 		auto* Input = App.GetMessageHandler();
 		Input->OnWindowFocus(Native, true);
 		ASSERT_TRUE(Editor->StartPlaySession({.SourceLevel = Fixture.GetWorld()->GetPersistentLevel(), .GameMode = nullptr}));
@@ -844,10 +898,10 @@ namespace Durin
 		std::promise<void> Release;
 		auto Ready = Release.get_future().share();
 		auto Draws = std::make_shared<std::atomic<int>>(0);
-		ASSERT_TRUE(App.AddSurfaceWindow(Window, [Ready, Draws](Mona::FSurfacePacket Packet) {
+		ASSERT_TRUE(App.AddSurfaceWindow(Window, [Ready, Draws](Mona::FMonaSurfaceSubmission Packet) {
 			ENQUEUE_RENDER_COMMAND(ConsumeClosingSurface)([Ready, Draws, Packet = std::move(Packet)](FRHICommandListImmediate&) {
 				Ready.wait();
-				*Draws += static_cast<int>(Packet.Batches.size());
+				*Draws += static_cast<int>(Packet.BatchData.Batches.size());
 			});
 		}));
 		App.PrepareSurfaces();

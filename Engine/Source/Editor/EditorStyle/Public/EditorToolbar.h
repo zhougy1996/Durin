@@ -18,7 +18,7 @@ namespace Durin
 			Brush = Value;
 			Invalidate(EMonaDirty::Paint);
 		}
-		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			Brush.Paint(Out, Bounds, Clip);
 		}

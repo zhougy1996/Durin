@@ -25,7 +25,7 @@ namespace Durin
 
 		private:
 			auto ComputeDesiredSize() const -> FVector2f override { return {GripWidth, 0}; }
-			auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
 				const auto& Style = FMonaStyleSet::Resolve(GetStyleSet()).Splitter;
 				const auto& Brush = HasCapture() ? Style.Active : IsHovered() ? Style.Hovered : Style.Normal;

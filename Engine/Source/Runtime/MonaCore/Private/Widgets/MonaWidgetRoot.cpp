@@ -365,7 +365,7 @@ namespace Durin
 		bMeasure = false;
 	}
 
-	auto FMonaWidgetRoot::Update() -> std::shared_ptr<const FMonaPaintList>
+	auto FMonaWidgetRoot::Update() -> std::shared_ptr<const FMonaWindowElementList>
 	{
 		float DeltaSeconds = 0;
 		if (IsDragDropping())
@@ -373,17 +373,24 @@ namespace Durin
 		return Update(DeltaSeconds);
 	}
 
-	auto FMonaWidgetRoot::Update(float DeltaSeconds) -> std::shared_ptr<const FMonaPaintList>
+	auto FMonaWidgetRoot::Update(float DeltaSeconds) -> std::shared_ptr<const FMonaWindowElementList>
 	{
-		if (bTraversing || bDispatch || (!bPaint && Style == RequestedStyle() && !IsDragDropping())) return Snapshot;
+		if (bTraversing || bDispatch) return Snapshot;
+		LastPaint = {};
+		if (!bPaint && Style == RequestedStyle() && !IsDragDropping()) return Snapshot;
 		RefreshLayout();
 		if (IsDragDropping()) UpdateDrag(DeltaSeconds);
 		if (!bPaint) return Snapshot;
 		bTraversing = true;
-		auto Output = std::make_shared<FMonaPaintList>();
+		auto Output = std::make_shared<FMonaWindowElementList>();
 		if (Snapshot) Output->reserve(Snapshot->size());
+		LastPaint = {Entries.size(), 0, true};
 		for (const auto& Entry : Entries)
-			if (auto Widget = Entry.Widget.lock()) Widget->OnPaint(*Output, Entry.Geometry.Bounds, Entry.Geometry.PaintClip);
+			if (auto Widget = Entry.Widget.lock())
+			{
+				++LastPaint.Painted;
+				Widget->OnPaint(*Output, Entry.Geometry.Bounds, Entry.Geometry.PaintClip);
+			}
 		if (auto Handler = DragHandler.lock())
 		{
 			const auto Geometry = Handler->GetArrangedGeometry();

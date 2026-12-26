@@ -44,7 +44,7 @@ namespace Durin
 		return {Min, Min + Size};
 	}
 
-	auto MTreeExpander::OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	auto MTreeExpander::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		if (!bBranch) return;
 		auto Brush = bExpanded ? Style.Alternate : Style.Normal;

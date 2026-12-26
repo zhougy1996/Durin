@@ -65,7 +65,7 @@ namespace Durin
 			&& Margin.Left + Margin.Right <= 1 && Margin.Top + Margin.Bottom <= 1;
 	}
 
-	auto FMonaBrush::Paint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip, float Scale) const -> void
+	auto FMonaBrush::Paint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip, float Scale) const -> void
 	{
 		if (Draw == EMonaBrushDraw::None || !HasArea(Bounds) || !HasArea(Clip) || !IsValid()) return;
 		if (!(Tint >> 24) && !(Shape.OutlineWidth > 0 && (Shape.OutlineColor >> 24))) return;

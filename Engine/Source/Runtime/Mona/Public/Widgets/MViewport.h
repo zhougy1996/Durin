@@ -36,7 +36,7 @@ namespace Durin
 
 	protected:
 		auto ComputeDesiredSize() const -> FVector2f override { return DesiredSize; }
-		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			Out.push_back({Bounds, Clip, 0xffffffffu, DisplaySource});
 		}

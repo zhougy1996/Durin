@@ -4,6 +4,7 @@
 
 #include "Input/InputCoreTypes.h"
 #include "Math/Vector.h"
+#include "Rendering/MonaDrawElements.h"
 #include "MonaCoreAPI.h"
 #include "Widgets/MListSelection.h"
 
@@ -14,18 +15,6 @@ namespace Durin
 	class FMonaWidgetRoot;
 	class MWidget;
 	class FMonaStyleSet;
-
-	struct FMonaRect
-	{
-		FVector2f Min{};
-		FVector2f Max{};
-		auto operator==(const FMonaRect&) const -> bool = default;
-
-		auto Contains(FVector2f Point) const -> bool
-		{
-			return Point.x >= Min.x && Point.y >= Min.y && Point.x < Max.x && Point.y < Max.y;
-		}
-	};
 
 	// Clip is the visible part of Bounds for interaction and culling. PaintClip
 	// can span siblings. Both are logical, relative to the surface origin.
@@ -144,84 +133,6 @@ namespace Durin
 		auto operator==(const FMonaGridCell&) const -> bool = default;
 	};
 
-	class IViewportDisplaySource;
-
-	// Published glyph rectangles are immutable. The atlas appends into unused pixels.
-	// Whole-row uploads must exclude concurrent writes to those unused pixels.
-	struct FMonaTextMask
-	{
-		uint32 Width;
-		uint32 Height;
-		std::vector<uint8> Pixels; // R8 coverage, one byte per pixel.
-		mutable std::mutex UploadMutex;
-		uint32 Revision = 0;
-		uint32 RowStart = 0;
-		uint32 RowEnd = 0;
-	};
-
-	// The mask is either a complete line or the shared page for the glyph quads.
-	struct FMonaTextLayout
-	{
-		struct FGlyph
-		{
-			FMonaRect Bounds;
-			FMonaRect UV;
-		};
-		FVector2f Size{}; // Logical layout extent, independent of the target DPI.
-		float Scale = 1;
-		FVector2f PixelSize{}; // Raster extent and glyph bounds use physical pixels.
-		std::shared_ptr<const FMonaTextMask> Mask;
-		std::vector<FGlyph> Glyphs;
-	};
-
-	// Tightly packed, top-down RGBA8 UNORM with straight alpha. Copy on
-	// publication so callers cannot mutate pixels via a retained writable span.
-	class FMonaImageData final
-	{
-	public:
-		static auto Create(uint32 Width, uint32 Height, std::span<const uint8> Bytes)
-			-> std::shared_ptr<const FMonaImageData>
-		{
-			if (!Width || !Height || Width > UINT32_MAX / 4 || uint64(Width) * 4 * Height != Bytes.size()) return {};
-			return std::shared_ptr<const FMonaImageData>(new FMonaImageData(Width, Height, Bytes));
-		}
-
-		const uint32 Width, Height;
-		const std::vector<uint8> Pixels;
-
-	private:
-		FMonaImageData(uint32 W, uint32 H, std::span<const uint8> Bytes)
-			: Width(W), Height(H), Pixels(Bytes.begin(), Bytes.end()) {}
-	};
-
-	struct FMonaBoxShape
-	{
-		float Radius = 0;
-		float OutlineWidth = 0;
-		uint32 OutlineColor = 0;
-		auto IsValid() const -> bool
-		{
-			return std::isfinite(Radius) && Radius >= 0 && std::isfinite(OutlineWidth) && OutlineWidth >= 0;
-		}
-		auto IsPlain() const -> bool { return Radius == 0 && OutlineWidth == 0; }
-		auto operator==(const FMonaBoxShape&) const -> bool = default;
-	};
-
-	struct FMonaBox
-	{
-		FMonaRect Bounds;
-		FMonaRect Clip;
-		uint32 Color;
-		// At most one source. No source means solid. An expired viewport skips drawing.
-		std::optional<std::weak_ptr<IViewportDisplaySource>> Image{};
-		FMonaRect UV{{0, 0}, {1, 1}};
-		std::shared_ptr<const FMonaTextLayout> Text{};
-		std::shared_ptr<const FMonaImageData> Artwork{};
-		FMonaBoxShape Shape{};
-	};
-
-	using FMonaPaintList = std::vector<FMonaBox>;
-
 	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, PointerLeave, CaptureLost, FocusLost, FocusReceived, Action, DragDetected, ContextMenu, MiddleDown, MiddleUp, RightUp };
 	enum class EMonaInputSource { Direct, Keyboard, Pointer, Gamepad };
 	enum class EMonaFocusCause { Direct, Pointer, Navigation, Cancel };
@@ -309,7 +220,7 @@ namespace Durin
 		auto IsSourceCurrent() const -> bool { return !SourceGuard || SourceGuard(); }
 		virtual auto OnDragged(const FMonaInput& Pointer, bool Handled) -> void {}
 		virtual auto OnDrop(EMonaDropResult Result, const FMonaInput& Pointer) -> void {}
-		virtual auto OnPaint(FMonaPaintList& Out, FVector2f Position, FMonaRect Clip) const -> void {}
+		virtual auto OnPaint(FMonaWindowElementList& Out, FVector2f Position, FMonaRect Clip) const -> void {}
 
 	private:
 		friend class MTreeView;
@@ -428,7 +339,7 @@ namespace Durin
 		// Runs outside traversal with an empty clip for hidden widgets.
 		virtual auto UpdateChildrenAfterLayout() -> void {}
 		virtual auto GetClipping() const -> EMonaClipping { return EMonaClipping::Inherit; }
-		virtual auto OnPaint(FMonaPaintList&, FMonaRect, FMonaRect) const -> void {}
+		virtual auto OnPaint(FMonaWindowElementList&, FMonaRect, FMonaRect) const -> void {}
 		virtual auto OnInput(const FMonaInput&) -> FMonaReply { return {}; }
 		virtual auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> { return {}; }
 		virtual auto OnDragEnter(const FMonaDragDropEvent&) -> void {}
@@ -437,7 +348,7 @@ namespace Durin
 		virtual auto OnDrop(const FMonaDragDropEvent&) -> bool { return false; }
 		// Only the current drag-over handler receives frame updates and foreground paint.
 		virtual auto OnDragAutoScroll(const FMonaDragDropEvent&, float DeltaSeconds) -> void {}
-		virtual auto OnPaintDragOver(FMonaPaintList&, FMonaRect, FMonaRect) const -> void {}
+		virtual auto OnPaintDragOver(FMonaWindowElementList&, FMonaRect, FMonaRect) const -> void {}
 		MONACORE_API auto IsDragOverHandler() const -> bool;
 
 	private:
@@ -796,7 +707,7 @@ namespace Durin
 
 	protected:
 		auto ComputeDesiredSize() const -> FVector2f override { return Size; }
-		auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			Out.push_back({Bounds, Clip, Color});
 		}

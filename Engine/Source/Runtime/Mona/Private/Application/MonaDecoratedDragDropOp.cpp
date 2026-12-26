@@ -14,7 +14,7 @@ namespace Durin
 		Feedback = std::exchange(PendingText, {});
 	}
 
-	auto FMonaDecoratedDragDropOp::OnPaint(FMonaPaintList& Out, FVector2f Position, FMonaRect Clip) const -> void
+	auto FMonaDecoratedDragDropOp::OnPaint(FMonaWindowElementList& Out, FVector2f Position, FMonaRect Clip) const -> void
 	{
 		const auto& Style = FMonaStyleSet::Resolve(nullptr).Label.Text;
 		if (!Layout) Layout = Mona::FMonaFontServices::Shape(GetToolTip(), Style, Scale);

@@ -48,7 +48,7 @@ namespace Durin
 					Invalidate(EMonaDirty::Paint);
 				}
 			}
-			auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
 				MPressable::OnPaint(Out, Bounds, Clip);
 				if (auto Owner = Stack.lock(); bForeground && Owner && Owner->HasFocusWithin())
@@ -89,7 +89,7 @@ namespace Durin
 				Invalidate(Resize ? EMonaDirty::MeasureLeaf : EMonaDirty::Paint);
 			}
 			auto ComputeDesiredSize() const -> FVector2f override { return Icon.Size + FVector2f(6); }
-			auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
 				MPressable::OnPaint(Out, Bounds, Clip);
 				const auto Min = (Bounds.Min + Bounds.Max - Icon.Size) * .5f;
@@ -120,7 +120,7 @@ namespace Durin
 				Style = Next;
 				Invalidate(EMonaDirty::Paint);
 			}
-			auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
 				Style.Body.Paint(Out, Bounds, Clip);
 				Style.Well.Paint(Out, Well->GetArrangedGeometry().Bounds, Clip);
@@ -178,7 +178,7 @@ namespace Durin
 				Drop(*Edit, *Event.Pointer.DesktopPosition);
 				return true;
 			}
-			auto OnPaintDragOver(FMonaPaintList& Out, FMonaRect, FMonaRect Clip) const -> void override
+			auto OnPaintDragOver(FMonaWindowElementList& Out, FMonaRect, FMonaRect Clip) const -> void override
 			{
 				const auto& Brush = Feedback == EFeedback::Insert ? Style.Insertion
 					: Feedback == EFeedback::Area ? Style.Preview : Style.Invalid;

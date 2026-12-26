@@ -3,7 +3,7 @@
 #include "DObject/StrongObjectPtr.h"
 #include "Engine/GameEngine.h"
 #include "Input/MenuGamepad.h"
-#include "Rendering/MonaSurface.h"
+#include "Rendering/MonaElementBatcher.h"
 #include "Window/GenericWindow.h"
 #include "Widgets/MControls.h"
 #include "Actors/PlayerStart.h"
@@ -256,27 +256,32 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 		const float Gap = Extent == Size ? 24.f : 6.f;
 		EXPECT_EQ(Frame->front().Bounds.Min, FVector2f(Gap, Gap));
 		EXPECT_EQ(Frame->front().Bounds.Max.x, Extent == Size ? 374.f : 274.f);
-		const auto Shade = std::ranges::find(*Frame, 0x920e0905u, &FMonaBox::Color);
+		const auto Shade = std::ranges::find(*Frame, 0x920e0905u, &FMonaDrawElement::Color);
 		ASSERT_NE(Shade, Frame->end());
 		EXPECT_EQ(Shade->Bounds.Min, FVector2f(0, 0));
 		EXPECT_EQ(Shade->Bounds.Max, Extent);
-		const auto Button = std::ranges::find(*Frame, 0xff605320u, &FMonaBox::Color);
+		const auto Button = std::ranges::find(*Frame, 0xff605320u, &FMonaDrawElement::Color);
 		ASSERT_NE(Button, Frame->end());
 		EXPECT_EQ(Button->Bounds.Min.x, Extent == Size ? 460.f : Gap);
 		EXPECT_EQ(Button->Bounds.Max.x, Extent.x - Button->Bounds.Min.x);
 		EXPECT_LE(Button->Clip.Max.y, Extent.y - Gap);
 	}
 	Host.Paint(Size);
+	Mona::FMonaElementBatcher Batcher;
 	for (float Scale : {1.f, 1.25f, 1.5f})
 	{
-		auto Packet = Mona::PrepareSurfacePacket(*Menu, Size, Size * Scale);
-		ASSERT_FALSE(Packet.Quads.empty());
-		EXPECT_EQ(Packet.Quads.front().Position.Min, Hud->front().Bounds.Min / Size * 2.f - 1.f);
-		EXPECT_EQ(Packet.Batches.front().Scissor[0], std::round(Hud->front().Clip.Min.x * Scale));
+		const auto Cold = Batcher.AddCachedElements(Menu, Size, Size * Scale);
+		const auto Packet = Batcher.AddCachedElements(Menu, Size, Size * Scale);
+		EXPECT_GT(Cold.CompiledInstances, 0u);
+		EXPECT_EQ(Packet.CompiledInstances, 0u);
+		EXPECT_EQ(Packet.BatchData.Instances, Cold.BatchData.Instances);
+		ASSERT_FALSE(Packet.BatchData.GetQuads().empty());
+		EXPECT_EQ(Packet.BatchData.GetQuads().front().Position.Min, Hud->front().Bounds.Min / Size * 2.f - 1.f);
+		EXPECT_EQ(Packet.BatchData.Batches.front().Scissor[0], std::round(Hud->front().Clip.Min.x * Scale));
 	}
 	// Interrupt a press on Resume, then switch to keyboard without firing it.
 	// First full-width button after the modal shade and heading.
-	const auto Resume = std::ranges::find_if(*Menu, [&](const FMonaBox& Box) {
+	const auto Resume = std::ranges::find_if(*Menu, [&](const FMonaDrawElement& Box) {
 		return !Box.Text && Box.Bounds.Min.x > Size.x * 0.25f && Box.Bounds.Max.x > Size.x * 0.5f
 			&& Box.Bounds.Min.y < Size.y * 0.5f;
 	});
@@ -482,12 +487,15 @@ TEST(FSandboxGameLayerTests, RebindingReleasesOldHudAndRequiresFreshMovementAfte
 		EXPECT_GT(Pawn->GetActorTransform().Translation.x, Start);
 		auto Moving = Host.Paint(Size);
 		ASSERT_TRUE(Moving && Moving->size() == Hud->size());
-		std::weak_ptr<const FMonaPaintList> Retired = Moving;
+		std::weak_ptr<const FMonaWindowElementList> Retired = Moving;
+		Mona::FMonaElementBatcher Batcher;
+		const auto Pending = Batcher.AddCachedElements(Moving, Size, Size);
 		Host.Detach();
-		// An in-flight consumer can still read its own snapshot after detachment.
-		EXPECT_FALSE(Mona::PrepareSurfacePacket(*Moving, Size, Size).Quads.empty());
 		Moving.reset();
 		EXPECT_TRUE(Retired.expired());
+		// Submission owns geometry independently of both the logical list and the surface.
+		Batcher = {};
+		EXPECT_FALSE(Pending.BatchData.GetQuads().empty());
 		EXPECT_FALSE(Host.Paint(Size));
 		EXPECT_FALSE(Host.Keyboard({EMonaInput::KeyDown, {}, EKey::F10}));
 		const auto DirectStart = Pawn->GetActorTransform().Translation.x;

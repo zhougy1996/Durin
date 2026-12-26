@@ -18,7 +18,7 @@ namespace Durin
 				&& Owner->Drag && Owner->Drag->Initial.Matches(Owner->Layout);
 		}
 
-		auto OnPaint(FMonaPaintList& Out, FMonaRect, FMonaRect Clip) const -> void override
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect, FMonaRect Clip) const -> void override
 		{
 			const auto Owner = std::static_pointer_cast<MSplitter>(GetParent());
 			const auto& Style = Owner->Style;

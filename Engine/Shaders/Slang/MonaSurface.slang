@@ -71,7 +71,7 @@ float4 FragmentMain(Pixel input) : SV_Target
         float alpha = fill + stroke;
         return float4((input.color.rgb * fill + input.outline.rgb * stroke) / max(alpha, 1e-6), alpha);
     }
-    // FSurfaceQuad selects solid, coverage or color per instance.
+    // FMonaQuadInstance selects solid, coverage or color per instance.
     if (input.source < 0.5) return input.color;
     if (input.source < 1.5)
         return input.color * float4(1, 1, 1, Mask.SampleLevel(ImageSampler, input.uv, 0).r);

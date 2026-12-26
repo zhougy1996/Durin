@@ -36,7 +36,7 @@ namespace Durin
 
 			auto ComputeDesiredSize() const -> FVector2f override { return {Style.Thickness, 0}; }
 
-			auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
 				Style.Track.Paint(Out, Bounds, Clip);
 				auto View = Body.lock();

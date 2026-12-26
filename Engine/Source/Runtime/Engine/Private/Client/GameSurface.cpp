@@ -1,4 +1,5 @@
 #include "Client/GameSurface.h"
+#include "Rendering/MonaElementBatcher.h"
 #include "Rendering/MonaReview.h"
 
 #include "Actors/Pawn.h"
@@ -58,7 +59,7 @@ namespace Durin
 	auto FGameSurface::Retire() -> void
 	{
 		Renderer.Retire();
-		Atlas = {};
+		Batcher = {};
 		Detach();
 		Target.reset();
 		Presented.reset();
@@ -180,7 +181,7 @@ namespace Durin
 		if (bMenu && Native && Native->IsFocused() && IsCurrent()) Dispatch({Type, FVector2f(Position), EKey::None, WheelDelta, Mods});
 	}
 
-	auto FGameLayerHost::Paint(FVector2f Logical) -> std::shared_ptr<const FMonaPaintList>
+	auto FGameLayerHost::Paint(FVector2f Logical) -> std::shared_ptr<const FMonaWindowElementList>
 	{
 		auto Native = Window.lock();
 		if (!Native || !IsCurrent() || !Root.SetSurface(Logical, 1)) return {};
@@ -198,18 +199,17 @@ namespace Durin
 		const FVector2f Logical(Native->GetWindowSize());
 		if (Logical.x <= 0 || Logical.y <= 0) return {};
 		const double Start = Mona::Review::Now();
-		const auto* Previous = Mona::Review::CaptureSurfaces ? Snapshot().get() : nullptr;
 		auto List = Paint(Logical);
 		if (!List) return {};
-		auto Packet = Mona::PrepareSurfacePacket(*List, Logical, Viewport->GetDesiredSize(), &Atlas);
+		auto Submission = Batcher.AddCachedElements(List, Logical, Viewport->GetDesiredSize());
 		if (Mona::Review::CaptureSurfaces)
 		{
-			Packet.PrepareMilliseconds = Mona::Review::Now() - Start;
-			Packet.SurfaceId = reinterpret_cast<uint64>(Viewport.get());
-			Packet.Generation = Generation;
-			Packet.Reused = Previous == List.get();
+			Submission.PrepareMilliseconds = Mona::Review::Now() - Start;
+			Submission.SurfaceId = reinterpret_cast<uint64>(Viewport.get());
+			Submission.Generation = Generation;
+			Submission.PaintStats = GetLastPaintStats();
 		}
-		auto Draw = Renderer.Prepare(std::move(Packet));
+		auto Draw = Renderer.Prepare(std::move(Submission));
 		if (!Draw || !Presented) return Draw;
 		return [Draw = std::move(Draw), Receipt = Presented](FRHICommandListImmediate& Cmd, FRHITexture* Target,
 			FConsumedViewportOutputs& Outputs) {

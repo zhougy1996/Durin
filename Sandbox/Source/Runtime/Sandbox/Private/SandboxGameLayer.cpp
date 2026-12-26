@@ -20,7 +20,7 @@ namespace Durin::Sandbox
 			FMonaBrush Background = FMonaBrush::Solid(0xe2231a12);
 			FMonaBrush Accent = FMonaBrush::Solid(0xffcbd35e, {3, 0});
 		protected:
-			auto OnPaint(FMonaPaintList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
 				Background.Paint(Out, Bounds, Clip);
 				Accent.PaintLeft(Out, Bounds, Clip);

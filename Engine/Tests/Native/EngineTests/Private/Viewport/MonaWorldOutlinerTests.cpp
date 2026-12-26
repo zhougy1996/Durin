@@ -19,7 +19,7 @@
 #include "Actors/EditorActorSubsystem.h"
 #include "Editor/EditorEngine.h"
 #include "Editor/EditorHistoryCommands.h"
-#include "Rendering/MonaSurface.h"
+#include "Rendering/MonaSurfaceSubmission.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
@@ -1258,11 +1258,11 @@ namespace Durin::LevelEditor
 			auto Field = std::make_shared<MEditableText>("", MEditableText::FCommit{});
 			Companion->SetNativeWindow(Other);
 			ASSERT_TRUE(Companion->SetContent(Field));
-			ASSERT_TRUE(App.AddSurfaceWindow(Companion, [](Mona::FSurfacePacket) {}));
+			ASSERT_TRUE(App.AddSurfaceWindow(Companion, [](Mona::FMonaSurfaceSubmission) {}));
 			ASSERT_TRUE(App.SetSurfaceDefaultFocus(Companion, Field));
 			ASSERT_TRUE(Root.SetContent(nullptr));
 			Window->SetNativeWindow(Native);
-			ASSERT_TRUE(App.AddSurfaceWindow(Window, [](Mona::FSurfacePacket) {}));
+			ASSERT_TRUE(App.AddSurfaceWindow(Window, [](Mona::FMonaSurfaceSubmission) {}));
 			Companion->AddChildWindow(Window);
 			int Activations = 0;
 			Window->SetActivationHandler([&] { return ++Activations != 2; });
