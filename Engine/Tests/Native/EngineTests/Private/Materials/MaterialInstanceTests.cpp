@@ -791,7 +791,6 @@ TEST(FMaterialInstanceTests, ParameterInfoFindsOverridesAcrossIndependentParents
 TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationAndClearAsOrphans)
 {
 	using namespace Durin;
-	// Reapply the same nodes so only the parameter identity changes.
 	auto Graph = AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	auto* Parent = NewObject<DMaterial>();
 	ASSERT_TRUE(Graph.Apply(*Parent));
@@ -808,14 +807,21 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 	});
 
 	const auto BeforeMap = Parent->GetGameThreadShaderMap()->ShaderMapId;
+	const auto State = Parent->GetStateId();
+	auto Rebuilt = AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
+	ASSERT_NE(Graph.Expressions.front()->Id, Rebuilt.Expressions.front()->Id);
+	ASSERT_TRUE(Rebuilt.Apply(*Parent));
+	EXPECT_EQ(Parent->GetStateId(), State);
+	ASSERT_TRUE(Parent->GetGameThreadShaderMap());
+	EXPECT_EQ(Parent->GetGameThreadShaderMap()->ShaderMapId, BeforeMap);
 	const auto ReplacementId = FGuid::NewGuid();
 	DMaterialExpressionParameter* Metallic = nullptr;
-	for (const auto& Node : Graph.Expressions)
+	for (const auto& Node : Rebuilt.Expressions)
 		if (auto* Parameter = Cast<DMaterialExpressionParameter>(Node.Get()); Parameter && Parameter->Metadata.Name == Info.Name)
 			Metallic = Parameter;
 	ASSERT_TRUE(Metallic);
 	Metallic->Metadata.Id = ReplacementId;
-	ASSERT_TRUE(Graph.Apply(*Parent));
+	ASSERT_TRUE(Rebuilt.Apply(*Parent));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Parent));
 	EXPECT_EQ(Parent->GetGameThreadShaderMap()->ShaderMapId, BeforeMap);
 	FMaterialParameterValue Actual;
@@ -825,7 +831,7 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 
 	const FMaterialParameterInfo Renamed{.Name = "MetalAmount"};
 	Metallic->Metadata.Name = Renamed.Name;
-	ASSERT_TRUE(Graph.Apply(*Parent));
+	ASSERT_TRUE(Rebuilt.Apply(*Parent));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Parent));
 	EXPECT_FALSE(Dynamic->HasLocalParameterValueByInfo(Renamed));
 	EXPECT_TRUE(Dynamic->HasLocalParameterValueByInfo(Info));

@@ -6,6 +6,7 @@
 #include "MaterialShaderRegistrationTestFixture.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialExpressionBuild.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -3288,6 +3289,11 @@ TEST(FMaterialSingleLayerWaterTests, TypedWaterOutputCompilesWithPassSpecificReq
 	Outputs.Get(P::MP_OpacityMask).SetConstant({.7f});
 	Outputs.Get(P::MP_WorldPositionOffset).SetConstant({1, 2, 3});
 	Outputs.Get(P::MP_Refraction).SetConstant({1.25f});
+	FXxHash128 Before, After;
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs, &Before));
+	Water->Id = FGuid::NewGuid();
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs, &After));
+	EXPECT_EQ(Before, After);
 	FMaterialStaticProperties Properties{.ShadingModel = EMaterialShadingModel::SingleLayerWater};
 	ASSERT_TRUE(Material->SetStaticProperties(Properties));
 	FMaterialCompilerEnvironment Environment;

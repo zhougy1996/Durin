@@ -9,7 +9,7 @@ namespace Durin::MaterialBuildPrivate
 	{
 		struct FInputFingerprint
 		{
-			FXxHash128Builder Hash;
+			FXxHash128Builder& Hash;
 			bool Good = true;
 
 			template<class T> auto Value(const T& V) -> void
@@ -62,14 +62,17 @@ namespace Durin::MaterialBuildPrivate
 			{
 				Value(EncodeInstruction(Node.Instruction));
 				Value(Node.ResultType); Value(Node.LegalStages); Value(Node.ScalarBroadcastMask);
-				Sequence(Node.Inputs, MaterialProgramMaxNodeInputCount, [&](auto V) { Value(V); });
+				// Validation represents an unexpanded function by one node with the call's input list.
+				const auto Limit = MIR::Matches(Node.Instruction, MIR::EAuthoring::FunctionCall)
+					? MaterialFunctionMaxInputs : MaterialProgramMaxNodeInputCount;
+				Sequence(Node.Inputs, Limit, [&](auto V) { Value(V); });
 				const auto Data = EncodeMaterialInstructionPayload(Node.Instruction);
 				Value(static_cast<uint32>(Data.index()));
 				std::visit([&](const auto& Item) { Payload(Item); }, Data);
 			}
 			template<class T> auto Surface(T& Input) -> void
 			{ Value(Input.AttributeID); Value(Input.bExpression); Value(Input.ExpressionIndex); Value(Input.Type); Value(Input.LegalStages); Literal(Input.Literal); }
-			template<class T> auto IR(T& IR) -> void
+			auto IR(const MIR::FModule& IR) -> void
 			{
 				Value(IR.Version); Value(IR.Domain); Sequence(IR.Nodes, MaterialFunctionMaxExpandedNodes, [&](auto& V) { Node(V); });
 				Value(IR.bAggregateAttributes); Value(IR.AggregateAttributesIndex);
@@ -93,6 +96,13 @@ namespace Durin::MaterialBuildPrivate
 		};
 	}
 
+	auto AppendMaterialIRFingerprint(FXxHash128Builder& Hash, const MIR::FModule& IR) -> bool
+	{
+		FInputFingerprint Fingerprint{Hash};
+		Fingerprint.IR(IR);
+		return Fingerprint.Good;
+	}
+
 	auto HashMaterialInput(const MIR::FGraphSnapshot& Captured, const FMaterialCompilerEnvironment& Environment, const FMaterialShaderEntrySet& Selected) -> FXxHash128
 	{
 		auto Parameters = Captured.Parameters;
@@ -101,7 +111,8 @@ namespace Durin::MaterialBuildPrivate
 		for (const auto& Item : Captured.Collections) Collections.push_back({.CollectionId = Item.CollectionId, .UniformLayout = Item.UniformLayout, .SchemaVersion = Item.SchemaVersion});
 		std::ranges::sort(Collections, {}, &FMaterialParameterCollectionLayout::CollectionId);
 		const auto Properties = CanonicalizeMaterialShaderProperties(Captured.StaticProperties);
-		FInputFingerprint Fingerprint;
+		FXxHash128Builder Hash;
+		FInputFingerprint Fingerprint{Hash};
 		Fingerprint.IR(Captured.IR);
 		Fingerprint.Parameters(Parameters);
 		Fingerprint.Collections(Collections);

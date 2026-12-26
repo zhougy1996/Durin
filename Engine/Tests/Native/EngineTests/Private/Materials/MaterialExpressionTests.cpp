@@ -160,6 +160,11 @@ TEST(FMaterialAttributeAuthoringTests, SetWithoutPrototypeUsesTheSameDefaultsAnd
 	const auto Overridden = MIR::FGraphBuilder(Expressions).FinishSurface(Root);
 	ASSERT_TRUE(Overridden) << FormatMaterialProgramDiagnostics(Overridden.Diagnostics);
 	EXPECT_EQ(Made.IR, Overridden.IR);
+	FXxHash128 Before, After;
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Root, &Before));
+	Root.Get(EMaterialProperty::MP_Roughness) = {Scalar.Get()};
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Root, &After));
+	EXPECT_NE(Before, After);
 	Set->Surface.OutputIndex = 1;
 	EXPECT_FALSE(MIR::FGraphBuilder(Expressions).FinishSurface(Root));
 }
@@ -751,6 +756,9 @@ TEST(FMaterialExpressionTests, NormalRGBSamplingInFunctionsFollowsResourceUsageA
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Graph, Surface, &ColorFingerprint));
 	const auto Color = MIR::BuildGraph(Graph, Roots, Environment);
 	EXPECT_TRUE(Color);
+	Texture->Metadata.Id = FGuid::NewGuid();
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Graph, Surface, &NormalFingerprint));
+	EXPECT_EQ(ColorFingerprint, NormalFingerprint);
 	Texture->TextureUsage = ETextureUsage::Normal;
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Graph, Surface, &NormalFingerprint));
 	EXPECT_NE(ColorFingerprint, NormalFingerprint);
@@ -875,6 +883,42 @@ TEST(FMaterialExpressionTests, BuildFunctionDefaultsPreserveAliasUVAndSurfaceSem
 	EXPECT_FALSE(Cyclic);
 	ASSERT_FALSE(Cyclic.Diagnostics.empty());
 	EXPECT_TRUE(Cyclic.Diagnostics.front().PortId.IsValid());
+}
+
+TEST(FMaterialExpressionTests, AuthoringFingerprintIgnoresNodeIdsButTracksInactiveSwitchWiring)
+{
+	using namespace Durin;
+	auto* First = NewObject<DMaterialExpressionScalarConstant>();
+	auto* Second = NewObject<DMaterialExpressionScalarConstant>();
+	auto* Switch = NewObject<DMaterialExpressionQualitySwitch>();
+	std::array<DMaterialExpression*, 3> Expressions{First, Second, Switch};
+	First->Id = {1, 0, 0, 1}; Second->Id = {2, 0, 0, 1}; Switch->Id = {3, 0, 0, 1};
+	First->Value = .25f;
+	Second->Value = .75f;
+	Switch->Low = {First};
+	Switch->High = {Second};
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness) = {Switch};
+	FXxHash128 Before, After;
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs, &Before));
+	std::swap(First->Id, Second->Id);
+	Switch->Id = FGuid::NewGuid();
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs, &After));
+	EXPECT_EQ(After, Before);
+	Switch->Low = {Second};
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs, &After));
+	EXPECT_NE(After, Before);
+
+	// Same selected value and slot numbers, different branch selection on other platforms.
+	auto* Feature = NewObject<DMaterialExpressionFeatureLevelSwitch>();
+	Feature->Id = FGuid::NewGuid();
+	Feature->ES3_1 = Switch->Low;
+	Feature->SM5 = Switch->High;
+	Feature->SM6 = {First};
+	Expressions.back() = Feature;
+	Outputs.Get(EMaterialProperty::MP_Roughness) = {Feature};
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Outputs, &Before));
+	EXPECT_NE(After, Before);
 }
 
 TEST(FMaterialExpressionTests, ConnectedAddDefaultsAffectEditFingerprintAndPreserveEmittedIR)
@@ -1587,6 +1631,34 @@ TEST(FMaterialExpressionTests, LocalCallsAdmitMaximumOutputCountAtTheAuthoredNod
 	}
 	const auto Validation = MIR::FGraphBuilder::ValidateSurface(Expressions, {});
 	ASSERT_TRUE(Validation) << (Validation.Diagnostics.empty() ? "" : Validation.Diagnostics.front().Message);
+}
+
+TEST(FMaterialExpressionTests, EditFingerprintTracksWideCallsAndOptionalInputSlots)
+{
+	using namespace Durin;
+	auto* A = NewObject<DMaterialExpressionScalarConstant>();
+	auto* B = NewObject<DMaterialExpressionScalarConstant>();
+	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
+	const std::array<DMaterialExpression*, 3> Nodes{A, B, Call};
+	for (auto* Node : Nodes) Node->Id = FGuid::NewGuid();
+	B->Value = 1.f;
+	Call->FunctionOutputs.push_back({.OutputId = FGuid::NewGuid()});
+	for (uint32 I = 0; I < MaterialFunctionMaxInputs; ++I)
+		Call->FunctionInputs.push_back({.InputId = FGuid::NewGuid(), .Input = {A}});
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness) = {Call};
+	FXxHash128 Before, After;
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Nodes, Outputs, &Before));
+	Call->FunctionInputs.back().Input = {B};
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Nodes, Outputs, &After));
+	EXPECT_NE(Before, After);
+
+	// Both calls lower to the same operand list, but different ports use their defaults.
+	Call->FunctionInputs[0].Input = {};
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Nodes, Outputs, &Before));
+	std::swap(Call->FunctionInputs[0].Input, Call->FunctionInputs[1].Input);
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Nodes, Outputs, &After));
+	EXPECT_NE(Before, After);
 }
 
 TEST(FMaterialExpressionTests, AuthoringFingerprintTracksCallPortsAndExcludesParameterDefaults)

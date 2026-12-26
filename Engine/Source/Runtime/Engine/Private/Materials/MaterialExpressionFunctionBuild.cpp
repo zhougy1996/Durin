@@ -74,11 +74,6 @@ namespace Durin
 		if (!Call.Function && Call.FunctionInputs.empty() && Call.FunctionOutputs.empty()) return;
 		if (Call.FunctionInputs.size() > MaterialFunctionMaxInputs || Call.FunctionOutputs.empty() || Call.FunctionOutputs.size() > MaterialFunctionMaxOutputs)
 			return Emitter.Fail("Function call port bindings exceed their bounds.");
-		const auto Callee = FObjectKey(Call.Function.Get());
-		AuthoringCodeHash.UpdateValue(Call.Id);
-		AuthoringCodeHash.UpdateValue(Callee.GetHash());
-		AuthoringCodeHash.UpdateValue(static_cast<uint32>(Call.FunctionInputs.size()));
-		AuthoringCodeHash.UpdateValue(static_cast<uint32>(Call.FunctionOutputs.size()));
 		std::set<FGuid> InputIds, OutputIds;
 		std::vector<uint32> Inputs;
 		for (const auto& Binding : Call.FunctionInputs)
@@ -86,14 +81,10 @@ namespace Durin
 			if (!Binding.InputId.IsValid() || !InputIds.insert(Binding.InputId).second
 				|| Binding.ExpectedType > EMaterialProgramValueType::MaterialAttributes)
 				return Emitter.Fail("Function call input requires a unique valid typed port.", Binding.InputId);
-			AuthoringCodeHash.UpdateValue(Binding.InputId);
-			AuthoringCodeHash.UpdateValue(Binding.ExpectedType);
 			const auto& Default = Binding.InputDefault;
 			if (!Default.empty() && (Default.size() > 4 || static_cast<EMaterialProgramValueType>(Default.size() - 1) != Binding.ExpectedType
 				|| !std::ranges::all_of(Default, [](float Value) { return std::isfinite(Value); })))
 				return Emitter.Fail("Retained function binding default has an invalid type or component.", Binding.InputId);
-			AuthoringCodeHash.UpdateValue(static_cast<uint32>(Default.size()));
-			for (const auto Value : Default) AuthoringCodeHash.UpdateValue(Value);
 			if (!Binding.Input.IsConnected() && Binding.Input.OutputIndex != 0)
 				return Emitter.Fail("Disconnected function binding has an output selector.", Binding.InputId);
 			if (Binding.Input.IsConnected())
@@ -112,8 +103,6 @@ namespace Durin
 			if (!Output.OutputId.IsValid() || InputIds.contains(Output.OutputId) || !OutputIds.insert(Output.OutputId).second
 				|| Output.ExpectedType > EMaterialProgramValueType::MaterialAttributes)
 				return Emitter.Fail("Function call output requires a unique valid typed port.", Output.OutputId);
-			AuthoringCodeHash.UpdateValue(Output.OutputId);
-			AuthoringCodeHash.UpdateValue(Output.ExpectedType);
 			FMaterialFunctionValueConstraint Constraint;
 			if (IsValid(Call.Function.Get()))
 			{
@@ -148,9 +137,10 @@ namespace Durin
 		MIR::FGraphBuilderImpl Context(Expressions);
 		Context.bValidateAuthoring = true;
 		Context.Signature = &Signature;
-		for (const auto& [Id, Expression] : Context.Expressions)
+		for (auto* Expression : Context.Expressions)
 			if (Cast<DMaterialExpressionParameter>(Expression))
 				Context.Fail("Functions cannot declare material parameters.");
+		Context.BuildAllExpressions();
 		auto Built = Context.Finish({});
 		return {.bSucceeded = static_cast<bool>(Built), .Diagnostics = std::move(Built.Diagnostics)};
 	}
@@ -332,7 +322,7 @@ namespace Durin
 		}
 		std::set<FGuid> TerminalIds;
 		std::map<FGuid, DMaterialExpression*> OutputTerminals;
-		for (const auto& [Id, Expression] : Child.Expressions)
+		for (auto* Expression : Child.Expressions)
 		{
 			const auto* Input = Cast<DMaterialExpressionFunctionInput>(Expression);
 			const auto* Output = Cast<DMaterialExpressionFunctionOutput>(Expression);

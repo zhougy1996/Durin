@@ -4,7 +4,7 @@ Summary: Define the ownership, compilation, publication, and rendering contracts
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 Engine owns authored material assets, resolves instances and prepares render
 resources. RenderCore defines shader and binding contracts. Renderer consumes
@@ -170,6 +170,17 @@ and invalidate dependent resources. Root values and parameter identities
 survive changes in activation. Static, quality, and feature-level switches
 select branches before normalization, so only selected reachable expressions
 contribute requirements.
+
+Rebuilding a material with fresh expression GUIDs can reuse its shader map.
+Edit validation and compiler input capture share the MIR encoding for
+instructions, operands and output roots. Validation also records retained
+defaults, texture usage, static declarations and function bindings. It keeps
+local endpoints for switch branches, forwarded outputs and inactive roots
+whose connections can disappear during lowering.
+Reordering the expression collection can still change the fingerprint.
+Node GUIDs locate editor diagnostics. Replacing the graph refreshes those
+locations even when the shader map stays current. Function ports, static
+declarations and collection parameters retain their binding identities.
 
 Engine follows canonical parent and function dependencies for invalidation.
 Loaded dependent discovery and notification reentrancy follow the

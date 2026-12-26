@@ -60,31 +60,24 @@ namespace Durin::MIR
 			Fail("Expression collection exceeds the authored node bound.");
 			return;
 		}
-		std::map<FGuid, FMaterialParameterDefinition> ParameterOwners;
+		Expressions.reserve(InExpressions.size());
+		ExpressionIndices.reserve(InExpressions.size());
+		std::unordered_map<FGuid, FMaterialParameterDefinition> ParameterOwners;
 		std::unordered_set<FName> ParameterNames;
 		std::map<FGuid, std::pair<FName, bool>> StaticBoolDeclarations;
 		std::unordered_map<FName, FGuid> StaticBoolNames;
 		for (auto* Expression : InExpressions)
 		{
 			if (!IsValid(Expression) || !Expression->Id.IsValid()
-				|| !Expressions.emplace(Expression->Id, Expression).second)
+				|| !ExpressionIndices.emplace(Expression->Id, static_cast<uint32>(Expressions.size())).second)
 			{
 				Fail("Expression collection contains a null owner, invalid GUID, or duplicate GUID.");
 				return;
 			}
+			Expressions.push_back(Expression);
 			if (bCompileReachableOnly) continue;
-			Expression->VisitStoredInputs([&](uint32 Index, FMaterialExpressionInput&) {
-				const auto Input = Expression->GetNumericInputDefault(static_cast<int32>(Index));
-				if (!Input) return;
-				AuthoringCodeHash.UpdateValue(Input->UseConstant);
-				AuthoringCodeHash.UpdateValue(static_cast<uint32>(Input->Constant.size()));
-				for (float Value : Input->Constant) AuthoringCodeHash.UpdateValue(Value);
-			});
 			if (const auto* StaticBool = Cast<DMaterialExpressionStaticBool>(Expression))
 			{
-				AuthoringCodeHash.UpdateValue(StaticBool->DeclarationId);
-				AuthoringCodeHash.Update(StaticBool->Name.ToString());
-				AuthoringCodeHash.UpdateValue(StaticBool->DefaultValue);
 				const auto Existing = StaticBoolDeclarations.find(StaticBool->DeclarationId);
 				const auto ExistingName = StaticBoolNames.find(StaticBool->Name);
 				if (!StaticBool->DeclarationId.IsValid() || StaticBool->Name.IsNone()
@@ -103,12 +96,6 @@ namespace Durin::MIR
 				StaticBoolNames.emplace(StaticBool->Name, StaticBool->DeclarationId);
 			}
 
-			if (const auto* Parameter = Cast<DMaterialExpressionParameter>(Expression);
-				Parameter && (Signature || !Parameter->Metadata.Id.IsValid()))
-			{
-				Fail("Parameter expressions require valid parameter GUIDs and a material owner.");
-				return;
-			}
 			AuthoredLinks += Expression->GetAuthoredInputCount();
 			if (AuthoredLinks > MaterialProgramMaxLinkCount)
 			{
@@ -117,6 +104,11 @@ namespace Durin::MIR
 			}
 			if (const auto* Parameter = Cast<DMaterialExpressionParameter>(Expression))
 			{
+				if (Signature || !Parameter->Metadata.Id.IsValid())
+				{
+					Fail("Parameter expressions require valid parameter GUIDs and a material owner.");
+					return;
+				}
 				const auto Definition = Parameter->GetParameterDefinition();
 				const auto [Owner, bInserted] = ParameterOwners.emplace(Definition.Id, Definition);
 				if ((!bInserted && Owner->second != Definition)
@@ -134,19 +126,11 @@ namespace Durin::MIR
 			return;
 		}
 		for (const auto& [Id, Definition] : ParameterOwners)
-		{
-			if (Definition.Type == EMaterialParameterType::Texture)
-			{
-				// Usage affects RGB sampling even through opaque authoring function calls.
-				AuthoringCodeHash.UpdateValue(Id);
-				AuthoringCodeHash.UpdateValue(Definition.TextureUsage);
-			}
-			if (Expressions.contains(Id))
+			if (ExpressionIndices.contains(Id))
 			{
 				Fail("Parameter identity must be distinct from expression identity.");
 				return;
 			}
-		}
 	}
 
 	auto FGraphBuilderImpl::Fail(std::string Message, FGuid PortId) -> uint32
@@ -225,20 +209,15 @@ namespace Durin::MIR
 		check(IsInGameThread());
 		if (!Result.Diagnostics.empty()) return InvalidIndex;
 		const FGuid SourceId = Input.GetExpressionId();
-		if (bValidateAuthoring)
-		{
-			AuthoringCodeHash.UpdateValue(SourceId);
-			AuthoringCodeHash.UpdateValue(Input.OutputIndex);
-		}
-		const auto Found = Expressions.find(SourceId);
-		if (Found == Expressions.end() || Found->second != Input.Expression.Get()) return Fail("Expression input is disconnected or refers to a missing expression.");
-		// Do not expose a partially registered output while its expression is still building.
-		BuildExpression(*Found->second);
+		const auto Found = ExpressionIndices.find(SourceId);
+		if (Found == ExpressionIndices.end() || Expressions[Found->second] != Input.Expression.Get())
+			return Fail("Expression input is disconnected or refers to a missing expression.");
+		BuildExpression(*Input.Expression);
 		if (!Result.Diagnostics.empty()) return InvalidIndex;
 		const FOutputKey Key{SourceId, Input.OutputIndex};
 		if (const auto Value = Values.find(Key); Value != Values.end()) return Value->second;
 		SourceStack.push_back(SourceId);
-		ReportMissingOutput(*Found->second, Input);
+		ReportMissingOutput(*Input.Expression, Input);
 		SourceStack.pop_back();
 		return InvalidIndex;
 	}
@@ -733,7 +712,7 @@ namespace Durin::MIR
 
 	auto FGraphBuilderImpl::BuildAllExpressions() -> void
 	{
-		for (const auto& [Id, Expression] : Expressions)
+		for (auto* Expression : Expressions)
 		{
 			if (!Result.Diagnostics.empty()) return;
 			BuildExpression(*Expression);
@@ -743,7 +722,6 @@ namespace Durin::MIR
 	auto FGraphBuilderImpl::Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult
 	{
 		if (Roots.size() > MaterialFunctionMaxOutputs) Fail("Expression root count exceeds the bound.");
-		if (bValidateAuthoring) BuildAllExpressions();
 		if (Result.Diagnostics.empty()) for (const auto& Root : Roots) Result.Roots.push_back(ResolveIndex(Root));
 		if (!Result.Diagnostics.empty())
 		{

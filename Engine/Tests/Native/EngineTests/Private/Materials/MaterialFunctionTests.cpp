@@ -1376,6 +1376,13 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	ASSERT_FALSE(Second->GetAcceptedExpressionSources().empty());
 	EXPECT_EQ(First->GetAcceptedExpressionSources()[0].CallPath[0], FirstCall);
 	EXPECT_EQ(Second->GetAcceptedExpressionSources()[0].CallPath[0], SecondCall);
+	const auto ReplacementCall = FGuid::NewGuid();
+	ASSERT_TRUE(PublishRootFunction(*First, *Wrapper, ReplacementCall));
+	EXPECT_EQ(First->GetGameThreadShaderMap(), Accepted);
+	const auto Sources = First->GetAcceptedExpressionSources();
+	ASSERT_FALSE(Sources.empty());
+	ASSERT_FALSE(Sources[0].CallPath.empty());
+	EXPECT_EQ(Sources[0].CallPath[0], ReplacementCall);
 	const auto Before = First->GetMaterialContentRevision();
 	ASSERT_TRUE(Leaf->SetFunctionPresentation({.Nodes = {{Leaf->GetExpressionCollection().Expressions[0]->Id, 70, 80}}}));
 	EXPECT_EQ(First->GetMaterialContentRevision(), Before);

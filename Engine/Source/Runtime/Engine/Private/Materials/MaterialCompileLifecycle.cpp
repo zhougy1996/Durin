@@ -89,16 +89,8 @@ namespace Durin
 		// Batched proxy publication may run after callers observe the new map.
 		RefreshEffectiveProperties(MapChanged);
 		MaterialReload::Track(shared_from_this());
+		// Bind diagnostics on demand against the current graph, even for an older in-flight capture.
 		AcceptedExpressionSources.reset();
-#if DURIN_WITH_EDITORONLY_DATA
-		if (bFromMaterialGraph && GraphCapture)
-		{
-			const auto& Sources = GraphCapture->Graph.Sources;
-			if (const auto& Indices = this->ShaderMap->SourceMap)
-				AcceptedExpressionSources = MaterialBuildPrivate::RebindMaterialSources(Sources, *Indices);
-			if (!AcceptedExpressionSources || AcceptedExpressionSources->empty()) AcceptedExpressionSources = Sources;
-		}
-#endif
 		Owner->UpdateMaterialStructure(Context);
 		return true;
 	}

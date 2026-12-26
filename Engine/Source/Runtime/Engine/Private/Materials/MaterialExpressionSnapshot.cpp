@@ -1,7 +1,6 @@
 #include "MaterialDiagnosticSources.h"
 #include "MaterialShaderReload.h"
 #include "Serialization/BinaryFormat.h"
-#include "MaterialInstructionEncoding.h"
 #include "MaterialExpressionGraphBuilder.h"
 #include "MaterialCompileTypes.h"
 #include "MaterialTranslatedProgram.h"
@@ -14,6 +13,7 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionSwitch.h"
+#include "Materials/MaterialExpressionTextureParameter.h"
 #include "Materials/MaterialExpressionCustomOutput.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Asset/Asset.h"
@@ -29,13 +29,12 @@ namespace Durin
 	auto MIR::FGraphBuilderImpl::BuildCustomOutputs(const FMaterialGraphRoots* Demanded) -> void
 	{
 		std::set<std::string_view> Seen;
-		for (const auto& [Id, Expression] : Expressions)
+		for (auto* Expression : Expressions)
 		{
 			const auto* Output = Cast<DMaterialExpressionCustomOutput>(Expression);
 			if (!Output) continue;
 			const auto Name = Output->GetFunctionName();
 			if (!Seen.insert(Name).second) { Fail(std::format("Duplicate custom material output {}.", Name)); return; }
-			if (bValidateAuthoring) AuthoringCodeHash.UpdateValue(Id);
 			const auto& Family = Output->GetOutputDefinition();
 			if (Demanded && !std::ranges::contains(Demanded->RequiredCustomOutputs, Name, &FMaterialCustomOutputDefinition::FunctionName))
 			{ Fail(std::format("{} is incompatible with the selected shading model.", Name)); return; }
@@ -60,9 +59,9 @@ namespace Durin
 		Result.IR.Domain = Domain;
 		const auto& Attributes = *Outputs.GetExpressionInputDescription(EMaterialProperty::MP_MaterialAttributes)->Connection;
 		const bool UseAttributes = Outputs.UsesMaterialAttributes();
-		if (bValidateAuthoring) BuildAllExpressions();
 		if (bValidateAuthoring)
 		{
+			BuildAllExpressions();
 			// Retained wiring must stay structurally valid even when its mode is inactive.
 			if (!UseAttributes && Attributes.IsConnected()) ResolveIndex(Attributes);
 			if (UseAttributes)
@@ -71,7 +70,6 @@ namespace Durin
 		}
 		if ((!Demanded || UseAttributes) && !Attributes.IsConnected() && Attributes.OutputIndex != 0)
 		{ Fail("Disconnected material attributes input has an output selector."); return Finish({}); }
-		AuthoringCodeHash.UpdateValue(UseAttributes);
 		uint32 Aggregate = UseAttributes ? PreviewOutput.value_or(MIR::InvalidIndex) : MIR::InvalidIndex;
 		if (UseAttributes && Attributes.IsConnected() && (!Demanded || !Demanded->Attributes.empty()))
 		{
@@ -93,12 +91,6 @@ namespace Durin
 				if (Stored.Constant.size() != Width || !std::ranges::all_of(Stored.Constant, [](float V) { return std::isfinite(V); })
 					|| (!Link.IsConnected() && Link.OutputIndex != 0))
 				{ Fail("Material attribute has an invalid selector or retained default."); break; }
-				if (bValidateAuthoring)
-				{
-					AuthoringCodeHash.UpdateValue(Definition.AttributeID);
-					AuthoringCodeHash.UpdateValue(Stored.UseConstant);
-					for (float V : Stored.Constant) AuthoringCodeHash.UpdateValue(V);
-				}
 				if (!UseAttributes)
 				{
 					if (SupportsMaterialRootConstant(Definition.Property) && Stored.UseConstant) Root.Literal = {Stored.Constant[0], Width > 1 ? Stored.Constant[1] : 0.f,
@@ -186,8 +178,8 @@ namespace Durin
 		Signature = &Function.GetFunctionSignature();
 		FunctionPath = Function.GetObjectPath();
 		bFunctionPreview = true;
-		const auto Terminal = std::ranges::find_if(Expressions, [&](const auto& Entry) {
-			const auto* Expression = Cast<DMaterialExpressionFunctionOutput>(Entry.second);
+		const auto Terminal = std::ranges::find_if(Expressions, [&](auto* Entry) {
+			const auto* Expression = Cast<DMaterialExpressionFunctionOutput>(Entry);
 			return Expression && Expression->Port.Id == Output.Id;
 		});
 		if (Terminal == Expressions.end())
@@ -196,7 +188,7 @@ namespace Durin
 			return Finish({});
 		}
 		Shared->ActiveFunctions.push_back(&Function);
-		const auto OutputValue = Resolve({Terminal->second});
+		const auto OutputValue = Resolve({*Terminal});
 		Shared->ActiveFunctions.pop_back();
 		FMaterialRootInputs Roots;
 		Roots.bUseMaterialAttributes = Output.Type == EMaterialProgramValueType::MaterialAttributes;
@@ -216,52 +208,82 @@ namespace Durin
 		auto Built = Context.FinishSurface(Outputs);
 		if (Built && OutCodeFingerprint)
 		{
-			// A transient edit checkpoint, not shader identity or a persisted encoding.
-			// Hash fields individually: no object pointers, aggregate padding, parameter defaults or presentation.
-			auto& Hash = Context.AuthoringCodeHash;
-			const auto Literal = [&](const FMaterialProgramLiteral& Value) {
-				Hash.UpdateValue(Value.X); Hash.UpdateValue(Value.Y);
-				Hash.UpdateValue(Value.Z); Hash.UpdateValue(Value.W);
+			FXxHash128Builder Hash;
+			if (!MaterialBuildPrivate::AppendMaterialIRFingerprint(Hash, Built.IR))
+				return {.Diagnostics = {{.Message = "Material validation IR exceeds fingerprint bounds."}}};
+
+			// Switches forward a selected value and opaque calls can share an output by type.
+			// Inactive roots and forwarded values lose their endpoints during lowering.
+			const auto SwitchKind = [](const DMaterialExpression* Node) -> std::optional<EAuthoring> {
+				if (Cast<DMaterialExpressionStaticSwitch>(Node)) return EAuthoring::StaticSwitch;
+				if (Cast<DMaterialExpressionQualitySwitch>(Node)) return EAuthoring::QualitySwitch;
+				if (Cast<DMaterialExpressionFeatureLevelSwitch>(Node)) return EAuthoring::FeatureLevelSwitch;
+				return {};
 			};
-			Hash.UpdateValue(static_cast<uint32>(Built.IR.Nodes.size()));
-			for (const auto& Node : Built.IR.Nodes)
+			const auto Link = [&](const FMaterialExpressionInput& Input, uint32 Owner, uint32 Slot, bool RetainEndpoint) {
+				const auto* Source = Input.Expression.Get();
+				if (!Input.IsConnected() || (!RetainEndpoint && !SwitchKind(Source) && !Input.GetOutputId().IsValid())) return;
+				const auto Found = Context.ExpressionIndices.find(Source->Id);
+				if (Found == Context.ExpressionIndices.end()) return;
+				Hash.UpdateValue(Owner);
+				Hash.UpdateValue(Slot);
+				Hash.UpdateValue(Found->second);
+				Hash.UpdateValue(Input.OutputIndex);
+			};
+			for (uint32 Index = 0; Index < Expressions.size(); ++Index)
 			{
-				Hash.UpdateValue(MaterialBuildPrivate::EncodeInstruction(Node.Instruction)); Hash.UpdateValue(Node.ResultType);
-				Hash.UpdateValue(Node.LegalStages);
-				Hash.UpdateValue(Node.ScalarBroadcastMask);
-				Hash.UpdateValue(static_cast<uint32>(Node.Inputs.size()));
-				for (const auto Input : Node.Inputs) Hash.UpdateValue(Input);
-				const auto Payload = MaterialBuildPrivate::EncodeMaterialInstructionPayload(Node.Instruction);
-				Hash.UpdateValue(static_cast<uint32>(Payload.index()));
-				if (const auto* Value = std::get_if<FMaterialProgramLiteral>(&Payload)) Literal(*Value);
-				else if (const auto* Name = std::get_if<std::string>(&Payload)) Hash.Update(*Name);
-				else if (const auto* Read = std::get_if<MIR::FTextureRead>(&Payload)) Hash.UpdateValue(Read->Mode);
-				else if (const auto* Read = std::get_if<MIR::FCustomDataRead>(&Payload)) Hash.UpdateValue(Read->Index);
-				else if (const auto* Read = std::get_if<MIR::FSceneTextureRead>(&Payload)) { Hash.UpdateValue(Read->SceneTextureId); Hash.UpdateValue(Read->Filter); }
-				else if (const auto* Collection = std::get_if<MIR::FCollectionParameter>(&Payload))
+				auto* Node = Expressions[Index];
+				const auto Switch = SwitchKind(Node);
+				if (Switch) Hash.UpdateValue(*Switch);
+				Node->VisitStoredInputs([&](uint32 Slot, FMaterialExpressionInput& Input) {
+					Link(Input, Index, Slot, Switch.has_value());
+					if (const auto Default = Node->GetNumericInputDefault(static_cast<int32>(Slot)))
+					{
+						Hash.UpdateValue(Default->UseConstant);
+						Hash.UpdateValue(static_cast<uint32>(Default->Constant.size()));
+						for (float V : Default->Constant) Hash.UpdateValue(V);
+					}
+				});
+				if (const auto* Bool = Cast<DMaterialExpressionStaticBool>(Node))
 				{
-					Hash.UpdateValue(Collection->CollectionId);
-					Hash.UpdateValue(Collection->ParameterId);
+					Hash.UpdateValue(Bool->DeclarationId);
+					Hash.Update(Bool->Name.ToString());
+					Hash.UpdateValue(Bool->DefaultValue);
 				}
-				else if (const auto* Swizzle = std::get_if<MIR::FSwizzle>(&Payload))
+				if (const auto* Texture = Cast<DMaterialExpressionTextureParameter>(Node))
+					Hash.UpdateValue(Texture->TextureUsage);
+#if DURIN_WITH_EDITORONLY_DATA
+				if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Node))
 				{
-					Hash.UpdateValue(Swizzle->Length);
-					for (const auto Component : Swizzle->Components) Hash.UpdateValue(Component);
+					Hash.UpdateValue(FObjectKey(Call->Function.Get()).GetHash());
+					Hash.UpdateValue(static_cast<uint32>(Call->FunctionInputs.size()));
+					for (const auto& Binding : Call->FunctionInputs)
+					{
+						Hash.UpdateValue(Binding.InputId);
+						Hash.UpdateValue(Binding.ExpectedType);
+						Hash.UpdateValue(Binding.Input.IsConnected());
+						Hash.UpdateValue(static_cast<uint32>(Binding.InputDefault.size()));
+						for (float V : Binding.InputDefault) Hash.UpdateValue(V);
+					}
+					Hash.UpdateValue(static_cast<uint32>(Call->FunctionOutputs.size()));
+					for (const auto& Output : Call->FunctionOutputs)
+					{
+						Hash.UpdateValue(Output.OutputId);
+						Hash.UpdateValue(Output.ExpectedType);
+					}
 				}
-				else if (const auto* Transform = std::get_if<FMaterialTransformPayload>(&Payload))
-				{
-					Hash.UpdateValue(Transform->Source);
-					Hash.UpdateValue(Transform->Destination);
-				}
+#endif
 			}
-			Hash.UpdateValue(Built.IR.bAggregateAttributes);
-			Hash.UpdateValue(Built.IR.AggregateAttributesIndex);
-			for (const auto& Input : Built.IR.GetRoots())
+			const bool UseAttributes = Outputs.UsesMaterialAttributes();
+			Hash.UpdateValue(UseAttributes);
+			Link(*Outputs.GetExpressionInputDescription(EMaterialProperty::MP_MaterialAttributes)->Connection,
+				InvalidIndex, uint32(EMaterialProperty::MP_MaterialAttributes), true);
+			for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 			{
-				Hash.UpdateValue(Input.AttributeID);
-				Hash.UpdateValue(Input.bExpression); Hash.UpdateValue(Input.ExpressionIndex);
-				Hash.UpdateValue(Input.Type); Hash.UpdateValue(Input.LegalStages);
-				Literal(Input.Literal);
+				const auto Stored = *Outputs.GetExpressionInputDescription(Field.Property)->Numeric;
+				Link(Stored.Connection, InvalidIndex, uint32(Field.Property), UseAttributes);
+				Hash.UpdateValue(Stored.UseConstant);
+				for (float V : Stored.Constant) Hash.UpdateValue(V);
 			}
 			*OutCodeFingerprint = Hash.Finalize();
 		}

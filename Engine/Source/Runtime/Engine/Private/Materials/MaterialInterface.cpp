@@ -911,6 +911,9 @@ namespace Durin
 	{
 		PublishParameterChanges(Context, [](DMaterialInterface& Owner) {
 			if (auto* Instance = Cast<DMaterialInstance>(&Owner)) Instance->RefreshParameterBindings();
+			// A graph replacement can reuse the shader map with different editor node IDs.
+			for (const auto& Resource : Owner.CompilationState.Resources)
+				Resource->AcceptedExpressionSources.reset();
 			Owner.RebindProxyParameters();
 		});
 	}

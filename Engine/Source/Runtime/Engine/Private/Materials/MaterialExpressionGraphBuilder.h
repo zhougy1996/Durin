@@ -82,7 +82,6 @@ namespace Durin::MIR
 		bool bCompileReachableOnly;
 		bool bValidateAuthoring = false;
 		bool bFunctionPreview = false;
-		FXxHash128Builder AuthoringCodeHash;
 		auto OpaqueAuthoringValue(EAuthoring Operation, EMaterialProgramValueType Type,
 			std::vector<uint32> Inputs = {}) -> uint32;
 		auto ValidateAuthoringCall(const DMaterialExpressionFunctionCall& Call, FEmitter& Emitter) -> void;
@@ -105,7 +104,9 @@ namespace Durin::MIR
 		std::vector<FGuid> PortStack;
 		std::map<FGuid, FValue> BoundInputs;
 		using FOutputKey = std::pair<FGuid, int32>;
-		std::map<FGuid, DMaterialExpression*> Expressions;
+		// Traverse in authored order. GUIDs identify members, not the order of emitted instructions.
+		std::vector<DMaterialExpression*> Expressions;
+		std::unordered_map<FGuid, uint32> ExpressionIndices;
 		std::map<FOutputKey, FValue> Values;
 		std::set<FGuid> Active;
 		std::set<FGuid> Built;
