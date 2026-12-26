@@ -298,34 +298,6 @@ namespace Durin
 			return Result;
 		}
 
-		auto MakeGBufferVertexDeclaration(
-			FXxHash64 FactoryKey
-		) -> FVertexDeclarationRHIRef
-		{
-			FVertexDeclarationElementList Elements{};
-			Elements[0] = FVertexElement(
-				0, 0, EVertexElementType::Float3, 0, 12
-			);
-			Elements[1] = FVertexElement(
-				1, 0, EVertexElementType::Short4N, 1, 16
-			);
-			Elements[2] = FVertexElement(
-				1, 8, EVertexElementType::Short4N, 2, 16
-			);
-			for (uint8 Channel = 0; Channel < 4; ++Channel)
-			{
-				Elements[3 + Channel] = FVertexElement(
-					2, static_cast<uint16>(Channel * 8),
-					EVertexElementType::Float2,
-					static_cast<uint8>(3 + Channel), 32
-				);
-			}
-			Elements[7] = FVertexElement(
-				3, 0, EVertexElementType::UByte4N, 7, 4
-			);
-			return GDynamicRHI->RHICreateVertexDeclaration(Elements);
-		}
-
 		auto RenderOverlayCapture(
 			FRendererModule& Renderer,
 			FSceneInterface* Scene,
@@ -1398,101 +1370,54 @@ namespace Durin
 		auto* MaterialObject = NewObject<DMaterial>();
 		ASSERT_TRUE(RequestMaterialRecompile(*MaterialObject));
 		FAssetCompilingManager::Get().FinishCompilationForObject(*MaterialObject);
-		const auto Proxy = MaterialObject->GetRenderProxy();
-		ASSERT_TRUE(Proxy);
-		struct FVariant
-		{
-			std::shared_ptr<const FMaterial> Material;
-			FXxHash64 FactoryKey;
-			FVertexDeclarationRHIRef VertexDeclaration;
-		};
-		std::array<FVariant, 2> Draws;
-		EnqueueRenderCommand("PrepareGBufferDraws", [&Draws, Proxy](FRHICommandListImmediate&) {
-			const std::array Domains{FStaticMeshBatchBinding{}.GetFactoryKey(), FSplineMeshBatchBinding{}.GetFactoryKey()};
-			for (size_t Index = 0; Index < Draws.size(); ++Index)
-			{
-				auto& Draw = Draws[Index];
-				const auto* Material = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel());
-				ASSERT_TRUE(Material);
-				Draw.Material = Material->shared_from_this();
-				Draw.FactoryKey = Domains[Index];
-				Draw.VertexDeclaration = MakeGBufferVertexDeclaration(Draw.FactoryKey);
-				ASSERT_NE(Draw.VertexDeclaration, nullptr);
-			}
-		});
-		FlushRenderingCommands();
-		auto Resolve = [&](const FVariant& Draw) -> std::optional<FGraphicsPipelineStateInitializer> {
-			using namespace RendererPrivate;
-			const auto Factory = FindMeshVertexFactory(Draw.FactoryKey);
-			const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
-			FMeshPipelineState State;
-			State.Depth.bEnableTest = State.Depth.bEnableWrite = true;
-			State.Depth.CompareOp = ERHIDepthCompareOp::Greater;
-			const FMeshPassProcessorBatch Batch{Draw.Material->GetRenderingThreadProperties(), *Factory,
-				State, EGeometryTopology::TriangleList};
-			FMeshPassShaders Shaders;
-			FGraphicsPipelineStateInitializer Pipeline;
-			if (!Processor->PrepareShaders(Batch.Material, Batch.Factory, Draw.Material->GetRenderingThreadShaderMap(), Shaders)
-				|| !Processor->BuildPSOInitializer(Batch, Shaders, Draw.VertexDeclaration, Pipeline)) return {};
-			return Pipeline;
-		};
-		auto WaitForVariant = [&](size_t Index, std::optional<ERendererResourceInvalidationCause> Cause = {}) {
-			EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
-				if (Cause)
-				{
-					Coordinator.Apply_RenderThread(*Cause);
-					Cause.reset();
-				}
-				return bool(Resolve(Draws[Index]));
-			}));
-		};
-		auto CaptureNative = [&] {
+		using namespace RendererPrivate;
+		const auto Level = GDynamicRHI->RHIGetCapabilities()->FeatureLevel;
+		auto Params = FMaterialPSOPrecacheParams::FromMaterial(*MaterialObject, Level);
+		ASSERT_TRUE(Params);
+		Params->PreparationConfig = Rendering->GetRenderer().GetSceneRenderPreparationConfig(Level);
+		Params->PreparationConfig.Settings.bHybrid = true;
+		const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
+		auto CaptureNative = [&](FXxHash64 FactoryKey) {
 			FGraphicsPipelineStateRHIRef Native;
+			const auto Factory = FindMeshVertexFactory(FactoryKey);
+			Params->VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory->GetType());
+			FPSOPrecacheDataArray Variants;
+			Processor->CollectPSOInitializers(*Params, Variants);
+			EXPECT_FALSE(Variants.empty());
+			if (Variants.empty()) return Native;
 			EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-				const auto Prepared = Resolve(Draws[0]);
-				if (!Prepared) return false;
-				auto PSO = PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, *Prepared);
+				const auto& Original = Variants.front().GetGraphicsInitializer();
+				EXPECT_EQ(Original.RenderTargetLayout.NumColorRenderTargets, 5u);
+				const auto Declaration = GDynamicRHI->RHICreateVertexDeclaration(Original.VertexDeclaration->GetElements());
+				auto Equivalent = Original;
+				Equivalent.VertexDeclaration = Declaration;
+				const auto& Caps = GDynamicRHI->RHIGetCapabilities();
+				const auto Key = BuildGraphicsPipelineStateKey(Original, Caps);
+				EXPECT_TRUE(Key);
+				EXPECT_EQ(BuildGraphicsPipelineStateKey(Equivalent, Caps), Key);
+				auto PSO = PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, Original);
 				if (!PSO || PSO->Wait() != ERHIPipelineState::Ready) return false;
 				Native = PSO->GetRHIPipeline();
 				return true;
 			}));
 			return Native;
 		};
-		WaitForVariant(0);
-		EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
-			const auto Original = Resolve(Draws[0]);
-			auto Equivalent = Draws[0];
-			Equivalent.VertexDeclaration = MakeGBufferVertexDeclaration(Equivalent.FactoryKey);
-			const auto SameLayout = Resolve(Equivalent);
-			if (!Original || !SameLayout) return false;
-			const auto& Caps = GDynamicRHI->RHIGetCapabilities();
-			const auto Key = BuildGraphicsPipelineStateKey(*Original, Caps);
-			EXPECT_TRUE(Key);
-			EXPECT_EQ(BuildGraphicsPipelineStateKey(*SameLayout, Caps), Key);
-			auto ClearCoat = Equivalent;
-			auto Properties = Equivalent.Material->GetRenderingThreadProperties();
-			Properties.ShadingModel = EMaterialShadingModel::ClearCoat;
-			auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
-			Resource->SetRenderingThreadShaderMap(Equivalent.Material->GetRenderingThreadShaderMap(), Properties, false);
-			ClearCoat.Material = Resource;
-			// A DefaultLit shader map cannot serve a ClearCoat material even with the same MRT layout.
-			EXPECT_FALSE(Resolve(ClearCoat));
-			EXPECT_EQ(RenderTargetLayouts::MakeGBufferTargets().NumColorRenderTargets, 5u);
-			return true;
-		}));
-		auto WarmPipeline = CaptureNative();
-		EXPECT_TRUE(WarmPipeline);
+		const auto Invalidate = [&](ERendererResourceInvalidationCause Cause) {
+			EnqueueRenderCommand("InvalidateGBufferResources", [&](FRHICommandListImmediate&) {
+				Coordinator.Apply_RenderThread(Cause);
+			});
+			FlushRenderingCommands();
+		};
+		const auto Static = FStaticMeshBatchBinding{}.GetFactoryKey();
+		const auto WarmPipeline = CaptureNative(Static);
+		ASSERT_TRUE(WarmPipeline);
 		const auto WarmCreations = GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations;
-		WaitForVariant(0, ERendererResourceInvalidationCause::ManualRetry);
-		EXPECT_EQ(CaptureNative(), WarmPipeline);
+		Invalidate(ERendererResourceInvalidationCause::ManualRetry);
+		EXPECT_EQ(CaptureNative(Static), WarmPipeline);
 		EXPECT_EQ(GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations, WarmCreations);
-		WarmPipeline = nullptr;
-		WaitForVariant(1);
-		WaitForVariant(0, ERendererResourceInvalidationCause::ShaderChanged);
-		EnqueueRenderCommand("ReleaseGBufferDraws", [&Draws](FRHICommandListImmediate&) {
-			Draws = {};
-		});
-		FlushRenderingCommands();
+		EXPECT_TRUE(CaptureNative(FSplineMeshBatchBinding{}.GetFactoryKey()));
+		Invalidate(ERendererResourceInvalidationCause::ShaderChanged);
+		EXPECT_TRUE(CaptureNative(Static));
 	}
 
 	TEST_F(FEditorGridVulkanTests, GroundTruthAmbientOcclusionBuildsFullAndHalfResolutionPasses)

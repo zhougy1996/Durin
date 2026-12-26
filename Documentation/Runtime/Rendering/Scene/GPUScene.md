@@ -299,8 +299,8 @@ flat slot varyings. The picking request owns its per-component uniforms.
 
 During static publication, `GetDynamicInstancingHash` narrows bucket
 candidates. `FMeshDrawCommand::MatchesForDynamicInstancing` checks the
-pipeline ID, full draw arguments, streams, bindings and bias. The bucket
-map also checks factory and layout. Visibility copies the selected
+pipeline ID, full draw arguments, streams, bindings and bias. Visibility
+copies the selected
 `StateBucketId` to `FVisibleMeshDrawCommand`. The ID belongs to one scene
 and mesh pass. No command hashing or full comparison occurs during grouping.
 
@@ -366,11 +366,11 @@ its primitive and mesh slot. Dynamic commands share one local pipeline ID
 per batch and remain valid through recording in their destination pass.
 
 Each direct entry or shared state bucket stores an `FMeshDrawCommand`.
-Direct entries retain no selection. A bucket stores only the factory and
-layout keys because the destination determines the mesh pass and its vertex
-factory pass. Sharing requires matching keys, original `FirstInstance` and
-full command compatibility. The bucket count determines when the command
-is erased. Each published source separately retains its persistent ID.
+Commands in the same scene and pass can share a bucket when their draw
+state matches, including the original `FirstInstance`. Editor builds also
+match material view usage for hit proxy invalidation. Validation builds
+preserve the distinction between tracked and unsupported factories.
+The bucket count determines when the command is erased. Each published source separately retains its persistent ID.
 A visibility packet borrows the canonical command. The receiver verifies
 GPUScene identity, persistent revision and the scene's command removal serial.
 Slot indices can be reused.
@@ -400,14 +400,13 @@ initializer. Reset the cache before releasing any contributing owner.
 Resolved states are borrowed only while a source, explicit reference or
 pass remains live. Recorded RHI payloads retain resources independently.
 
-`FGraphicsMinimalPipelineStateInitializer` retains shader, declaration
-and layout resources with fixed state descriptions by value. Both tables
-compare those values against stored states before acquiring RHI references.
-Only insertion constructs an immutable `FGraphicsMinimalPipelineState`
-and obtains canonical rasterizer, depth and blend references. The RHI
-graphics PSO cache and attachment selection remain independent.
+Draw generation and PSO collection combine shader, declaration and layout
+resources with the pass's rasterizer, depth and blend references in one
+`FGraphicsMinimalPipelineStateInitializer`. Both pipeline tables store that
+same type. Collection applies the pass target layout to the full initializer
+once per variant. Draw recording takes attachments from the active render pass.
 
-Static workers seal private commands with the initializer and no pipeline
+Static workers seal private commands with the minimal initializer and no pipeline
 ID. Ordered publication validates the source and binding before reusing a
 neighboring state or querying the persistent table. The merge retains the
 last state per pass across ranges that may replace earlier sources.
@@ -428,7 +427,7 @@ allow unrelated growth and retirement after resolution. Source or pass
 teardown must still join the final recording reader.
 
 Minimal equality covers native shader identity,
-vertex declaration elements, pipeline layout, fixed state values, topology
+vertex declaration elements, pipeline layout, canonical fixed-state references, topology
 and alpha-to-coverage. The consuming pass supplies attachments and sample
 count. Shadow bias enablement belongs to pipeline state and its magnitudes
 to draw matching. Commands carry no material selection key.
@@ -459,8 +458,8 @@ Sparse pages are allocated on demand. A live
 `FCachedMeshDrawCommandInfo` contains exactly one nonnegative index.
 Multi-instance draws and instance-rate streams use `CommandIndex` in
 the direct list. Other draws use `StateBucketId` in the bucket list.
-Hash lookup narrows the candidates. Sharing requires matching selection
-and full draw state, including `FirstInstance`. Each bucket counts its
+Hash lookup narrows the candidates. Sharing requires full draw state
+compatibility, including `FirstInstance`. Each bucket counts its
 sources. Removing the last source erases the hash entry and destroys the
 bucket. Both lists reuse holes without moving other draws.
 
@@ -566,11 +565,12 @@ cache task completes. Scene updates join the task before mutating the slot table
 The render thread creates a processor on the first request for each pass.
 [Material admission](../Materials/MaterialShaderStages.md#atomic-admission)
 returns the selected stages with the material. The pass set retains uniform
-ranges and collection bindings once per selected proxy. Each dynamic request
-owns its selection until generation finishes. The pass writer verifies the
-installed map still owns the stages before resolving device shaders and
-interning minimal state. Recording applies the active render targets before
-binding the full pipeline.
+ranges and collection bindings once per selected proxy. The render thread captures
+the selected shaders and fixed pipeline state in each dynamic request.
+Shadow fallback uses the requested material's raster settings. The pass
+writer resolves device shaders from the captured selection and interns the
+minimal state. Recording applies the active render targets before binding
+the full pipeline.
 
 A mask selects original elements in a window of up to 64 entries. Compatible
 published elements can share a shader binding initializer. Picking uses one

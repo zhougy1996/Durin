@@ -17,6 +17,11 @@ compilation key. Drawing and precaching share the cached compilation state.
 See [pipeline cache and binding](../Pipeline/RendererResourceRecovery.md#pipeline-cache-and-binding)
 for ownership and retirement.
 
+The static state helpers in `RHIStaticStates.h` acquire the same immutable
+CPU descriptions as the RHI creation functions. Each specialization retains
+its reference, so repeated mesh draws avoid registry locks. Custom states
+continue to use the creation functions directly.
+
 Rasterizer state includes polygon mode, front/back/none culling, winding,
 depth clamp, depth-bias enablement, and line width. Depth-bias constant, clamp,
 and slope values are dynamic draw state: they do not participate in PSO

@@ -6,8 +6,6 @@
 #include "Renderers/BasePassRendering.h"
 #include "Renderers/ScreenPassTexture.h"
 #include "Renderers/InstanceCullingDrawParams.h"
-#include "Renderers/MeshPipelineDescription.h"
-
 
 #include "IRendererModule.h"
 

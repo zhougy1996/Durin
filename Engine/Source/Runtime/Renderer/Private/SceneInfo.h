@@ -5,7 +5,7 @@
 #include "RendererAPI.h"
 #include "Renderers/CachedMeshDrawCommandInfo.h"
 #include "Renderers/MeshDrawCommandMetadata.h"
-#include "Renderers/MeshPipelineDescription.h"
+#include "Renderers/MeshPassTypes.h"
 #include "GPUScene.h"
 
 #include "Rendering/PrimitiveComponentId.h"

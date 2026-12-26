@@ -15,7 +15,7 @@ namespace Durin::RendererPrivate
 	class FStateBucketMap
 	{
 	public:
-		auto Acquire(FMeshDrawCommand&& Draw, FXxHash64 FactoryKey, FXxHash64 LayoutKey) -> int32;
+		auto Acquire(FMeshDrawCommand&& Draw) -> int32;
 		auto Release(int32 Id) -> FGraphicsMinimalPipelineStateId;
 		auto Find(int32 Id) const -> const FMeshDrawCommand*;
 		auto Reset() -> void;
@@ -24,7 +24,6 @@ namespace Durin::RendererPrivate
 		struct FStateBucket
 		{
 			FMeshDrawCommand Draw;
-			FXxHash64 FactoryKey, LayoutKey;
 			uint32 Hash;
 			uint32 Num;
 		};

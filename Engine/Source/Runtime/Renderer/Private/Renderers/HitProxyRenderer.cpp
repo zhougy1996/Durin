@@ -1,4 +1,5 @@
 #include "RendererModule.h"
+#include "RHIStaticStates.h"
 #if DURIN_WITH_EDITOR
 #include "RHITextureReference.h"
 #include "Shader/MaterialShader.h"
@@ -11,7 +12,7 @@
 #include "Renderers/MeshRendererShared.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCompiledLayout.h"
-#include "Renderers/MeshPipelineDescription.h"
+#include "Renderers/MeshPassTypes.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/SceneViewPreparation.h"
@@ -309,14 +310,17 @@ namespace Durin::RendererPrivate
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{ return RasterVariants(Config, Params, 2, false, true); }
-			auto DescribeMeshDraw(const FMeshPipelineState& State, FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-				EMaterialBlendMode) const -> FMeshPipelineDescription override
+			auto GetRenderState(const FMaterialStaticProperties& Material,
+				const FMeshPipelineRasterOptions& Raster) const -> FMeshPassProcessorRenderState override
 			{
-				FMeshPipelineDescription Result{.RenderTargets = MakeHitProxyLayout(), .Topology = Topology, .Rasterizer = State.Rasterizer};
-				Result.Rasterizer.PolygonMode = ERHIPolygonMode::Fill;
-				Result.Depth.bEnableTest = Result.Depth.bEnableWrite = true;
-				Result.Depth.CompareOp = ERHIDepthCompareOp::DepthNearOrEqual;
-				return Result;
+				auto Solid = Raster;
+				Solid.bWireframe = false;
+				return {GetMeshRasterizerState(Material, Solid),
+					GetStaticDepthStencilState<true, true, ERHIDepthCompareOp::DepthNearOrEqual>()};
+			}
+			auto GetPSOPrecacheRenderTargets() const -> FRHIRenderTargetLayout override
+			{
+				return MakeHitProxyLayout();
 			}
 		};
 		const TRegisterMeshPassProcessor<FHitProxyPassMeshProcessor> RegisterHitProxy;

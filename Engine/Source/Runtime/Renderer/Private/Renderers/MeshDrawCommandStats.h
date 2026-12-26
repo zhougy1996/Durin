@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Renderers/MeshPipelineDescription.h"
+#include "Renderers/MeshPassTypes.h"
 #include "RendererAPI.h"
 #include "InstanceCullingCapture.h"
 #include "RHICommandList.h"

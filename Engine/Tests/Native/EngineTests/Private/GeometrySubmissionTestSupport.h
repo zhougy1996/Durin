@@ -287,11 +287,8 @@ namespace Durin::Tests
 	class FQualificationFactory final : public RendererPrivate::FMeshVertexFactoryImplementation
 	{
 		bool bForwardOnly;
-		uint32 Permutation;
 	public:
-		explicit FQualificationFactory(bool InForwardOnly = false, uint32 InPermutation = 0)
-			: bForwardOnly(InForwardOnly), Permutation(InPermutation) {}
-		auto GetShaderPermutationId(uint32 Pass) const -> uint32 override { return Permutation; }
+		explicit FQualificationFactory(bool InForwardOnly = false) : bForwardOnly(InForwardOnly) {}
 		inline static std::atomic<uint64> SupportQueries = 0;
 		inline static std::atomic<uint64> GBufferQueries = 0;
 		auto Supports(uint32 Pass, const FGeometryDrawRange& Draw) const -> bool override

@@ -452,58 +452,39 @@ namespace Durin
 	}
 
 	auto FMaterialShaderMap::TryGetShaders(const FMaterialShaderTypes& Types, const FVertexFactoryType* Factory,
-		FMaterialShaders& Out) const -> FShaderOperationResult
+		FMaterialShaders& Out) const -> bool
 	{
 		Out = {};
 		const auto* Domain = ShaderContent ? ShaderContent->GetContent(Factory) : nullptr;
-		if (!Domain) return std::unexpected("Material shader map has no content for the requested vertex factory.");
+		if (!Domain) return false;
 		FMaterialShaders Selection;
 		bool Selected = false;
 		for (const auto* Type : Types.ShaderType)
 		{
 			if (!Type) continue;
 			if (Type->GetCategory() != (Factory ? EShaderTypeCategory::MeshMaterial : EShaderTypeCategory::Material))
-				return std::unexpected("Invalid material stage or missing vertex factory.");
+				return false;
 			const auto Frequency = Type->GetFrequency();
 			const auto Permutation = Types.GetPermutationId(Frequency);
 			const auto Index = static_cast<size_t>(Frequency);
 			auto* Shader = Domain->GetShader(Type, Permutation);
 			const auto Slot = ValidatedShaderIndex(*this, *Type, Shader);
-			if (!Slot) return std::unexpected(std::format("Accepted material program has no compatible stage for type '{}' permutation {}.",
-				Type->GetName(), Permutation));
+			if (!Slot) return false;
 			const auto& Entry = CompilationOutput.Entries[*Slot];
 			Selection.bUsesMaterialView |= Entry.Requirements.Context.bMaterialView;
 			Selection.Shaders[Index] = static_cast<FMaterialShader*>(Shader);
 			Selected = true;
 		}
-		if (!Selected) return std::unexpected("Material shader map requires at least one shader type.");
+		if (!Selected) return false;
 		Selection.Owner = ShaderContent;
 		Out = std::move(Selection);
-		return {};
-	}
-
-	auto FMaterialShaderMap::OwnsShaders(const FMaterialShaders& Shaders) const -> bool
-	{
-		return ShaderContent && ShaderContent == Shaders.Owner;
+		return true;
 	}
 
 	auto FMaterialShaders::GetShader(EShaderFrequency Frequency) const -> FMaterialShader*
 	{
 		const auto Index = static_cast<size_t>(Frequency);
 		return Owner && Index < Shaders.size() ? Shaders[Index] : nullptr;
-	}
-
-	auto FMaterialShaders::MatchesShaderTypes(const FMaterialShaderTypes& Types) const -> bool
-	{
-		if (!Owner) return false;
-		for (size_t Index = 0; Index < Shaders.size(); ++Index)
-		{
-			const auto Frequency = static_cast<EShaderFrequency>(Index);
-			const auto* Shader = Shaders[Index];
-			if ((Shader ? Shader->GetType() : nullptr) != Types.GetShaderType(Frequency)
-				|| (Shader && Shader->GetPermutationId() != Types.GetPermutationId(Frequency))) return false;
-		}
-		return true;
 	}
 
 	auto FMaterialShaders::UsesMaterialView() const -> bool

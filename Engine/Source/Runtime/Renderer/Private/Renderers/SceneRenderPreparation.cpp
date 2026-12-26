@@ -13,7 +13,7 @@
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/ForwardLighting.h"
-#include "Renderers/MeshPipelineDescription.h"
+#include "Renderers/MeshPassTypes.h"
 #include "Renderers/VolumetricCloudScenePreparation.h"
 #include "Asset/Asset.h"
 #include "RHICommandList.h"

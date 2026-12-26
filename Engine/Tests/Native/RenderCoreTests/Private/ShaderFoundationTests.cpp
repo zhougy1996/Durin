@@ -661,8 +661,7 @@ namespace Durin
 		Input.AddShaderType<FMaterialFixtureVertexShader>(3);
 		Input.AddShaderType<FMeshFixtureFragmentShader>(7);
 		FMaterialShaders MapA, MapB;
-		FShaderOperationResult Error;
-		ASSERT_TRUE((Error = Accepted->TryGetShaders(Input, &VertexFactoryType, MapA))) << Error.error();
+		ASSERT_TRUE(Accepted->TryGetShaders(Input, &VertexFactoryType, MapA));
 		const auto Missing = FMaterialShaderMap{}.TryGetShaders(Input, &VertexFactoryType, MapA);
 		EXPECT_FALSE(Missing);
 		EXPECT_FALSE(MapA);
@@ -683,8 +682,7 @@ namespace Durin
 		Reversed.AddShaderType(&VertexType, 3);
 		EXPECT_EQ(Input, Reversed);
 		Input = Reversed;
-		ASSERT_TRUE((Error = Accepted->TryGetShaders(Input, &VertexFactoryType, MapB))) << Error.error();
-		EXPECT_TRUE(MapA.MatchesShaderTypes(Reversed));
+		ASSERT_TRUE(Accepted->TryGetShaders(Input, &VertexFactoryType, MapB));
 		const TMaterialShaderRef<FMaterialFixtureVertexShader> Vertex(MapA);
 		ASSERT_TRUE(Vertex);
 		EXPECT_EQ(Vertex.GetShader(), TMaterialShaderRef<FMaterialFixtureVertexShader>(MapB).GetShader());
@@ -697,8 +695,7 @@ namespace Durin
 		Input = {};
 		Input.AddShaderType(&VertexType, 3);
 		Input.AddShaderType(&FragmentType, 8);
-		ASSERT_TRUE((Error = Accepted->TryGetShaders(Input, &VertexFactoryType, MapB))) << Error.error();
-		EXPECT_FALSE(MapB.MatchesShaderTypes(Reversed));
+		ASSERT_TRUE(Accepted->TryGetShaders(Input, &VertexFactoryType, MapB));
 		TMaterialShaderRef<FMeshFixtureFragmentShader> Fragment(MapA);
 		TMaterialShaderRef<FMeshFixtureFragmentShader> Other(MapB);
 		EXPECT_EQ(Vertex.GetShader(), TMaterialShaderRef<FMaterialFixtureVertexShader>(MapB).GetShader());
@@ -721,7 +718,7 @@ namespace Durin
 		EXPECT_EQ(Fragment.GetShader()->GetType(), &FragmentType);
 	}
 
-	TEST_F(FShaderFoundationTests, MaterialShaderMapRejectsWrongProgramAndEntryPoint)
+	TEST_F(FShaderFoundationTests, MaterialShaderMapRejectsWrongFactoryAndEntryPoint)
 	{
 		FShaderType& FragmentType = FMaterialFixtureFragmentShader::StaticType();
 		FMaterialShaderTypes Types;
@@ -737,10 +734,6 @@ namespace Durin
 		ASSERT_TRUE(Accepted->FinalizeContent());
 		ASSERT_EQ(FMaterialShaderMap::Register(Accepted, true), Accepted);
 		ASSERT_TRUE(Accepted->TryGetShaders(Types, nullptr, Map));
-		EXPECT_TRUE(Accepted->OwnsShaders(Map));
-		FMaterialShaderMap Replacement(*Accepted);
-		ASSERT_TRUE(Replacement.FinalizeContent());
-		EXPECT_FALSE(Replacement.OwnsShaders(Map));
 		EXPECT_FALSE(Accepted->TryGetShaders(Types, GetFixtureFactory(), Map));
 		EXPECT_FALSE(Map);
 		auto Broken = std::make_shared<FMaterialShaderMap>(*Accepted);

@@ -8,7 +8,7 @@
 #include "CoreGlobals.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/GraphicsMinimalPipelineState.h"
-#include "Renderers/MeshPipelineDescription.h"
+#include "Renderers/MeshPassTypes.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RHICapabilities.h"
 #include "GBufferContract.h"

@@ -2,22 +2,13 @@
 
 namespace Durin::RendererPrivate
 {
-	FGraphicsMinimalPipelineState::FGraphicsMinimalPipelineState(const FGraphicsMinimalPipelineStateInitializer& Value)
-		: FMinimalPipelineResources(Value)
-		, RasterizerState(RHICreateRasterizerState(Value.Rasterizer))
-		, DepthStencilState(RHICreateDepthStencilState(Value.Depth))
-		, BlendState(RHICreateBlendState(Value.ColorBlends))
-	{
-		require(RasterizerState && DepthStencilState && BlendState);
-	}
-
-	auto FGraphicsMinimalPipelineState::AsGraphicsPipelineStateInitializer() const -> FGraphicsPipelineStateInitializer
+	auto FGraphicsMinimalPipelineStateInitializer::AsGraphicsPipelineStateInitializer() const -> FGraphicsPipelineStateInitializer
 	{
 		check(PipelineLayout);
 		return {.BoundShaders = {VertexShader, FragmentShader}, .VertexDeclaration = VertexDeclaration,
-			.PipelineLayout = *PipelineLayout, .RasterizerState = RasterizerState,
+			.PipelineLayout = *PipelineLayout, .RasterizerState = RenderState.RasterizerState,
 			.MultisampleState = {.bEnableAlphaToCoverage = bEnableAlphaToCoverage},
-			.DepthStencilState = DepthStencilState, .BlendState = BlendState, .PrimitiveTopology = PrimitiveTopology};
+			.DepthStencilState = RenderState.DepthStencilState, .BlendState = RenderState.BlendState, .PrimitiveTopology = PrimitiveTopology};
 	}
 
 	auto FMinimalPipelineResources::MatchesResources(const FMinimalPipelineResources& Other) const -> bool
@@ -86,7 +77,7 @@ namespace Durin::RendererPrivate
 		struct FEntry
 		{
 			explicit FEntry(const FGraphicsMinimalPipelineStateInitializer& Value) : State(Value) {}
-			FGraphicsMinimalPipelineState State;
+			FGraphicsMinimalPipelineStateInitializer State;
 			FGraphicsMinimalPipelineStateId Id;
 			uint32 References = 1;
 		};
@@ -145,7 +136,7 @@ namespace Durin::RendererPrivate
 			return FGraphicsMinimalPipelineStateRef(Entry.Id);
 		}
 
-		auto Resolve(FGraphicsMinimalPipelineStateId Id) -> const FGraphicsMinimalPipelineState*
+		auto Resolve(FGraphicsMinimalPipelineStateId Id) -> const FGraphicsMinimalPipelineStateInitializer*
 		{
 			// Protect the page directory during lookup. The live source pins the slot afterwards.
 			std::shared_lock Lock(Mutex);
@@ -177,7 +168,7 @@ namespace Durin::RendererPrivate
 	};
 
 	auto FGraphicsMinimalPipelineStateId::Resolve(const FGraphicsMinimalPipelineStateSet* Local) const
-		-> const FGraphicsMinimalPipelineState*
+		-> const FGraphicsMinimalPipelineStateInitializer*
 	{
 		if (!*this) return nullptr;
 		if (!IsLocal()) return FPersistentPipelineTable::Get().Resolve(*this);

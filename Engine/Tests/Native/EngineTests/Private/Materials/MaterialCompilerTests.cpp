@@ -194,8 +194,7 @@ TEST(FMaterialShaderStageTests, SameTypePermutationsCompileReuseAndResolveIndepe
 		Request.AddShaderType(ShaderType, Contract.Shader.PermutationId);
 
 		FMaterialShaders Runtime;
-		const auto Admitted = Compiled->TryGetShaders(Request, Factory, Runtime);
-		ASSERT_TRUE(Admitted) << Admitted.error();
+		ASSERT_TRUE(Compiled->TryGetShaders(Request, Factory, Runtime));
 	}
 
 	FMaterialShaderMap Prior(Map);
@@ -257,8 +256,7 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
 	Admission.AddShaderType(Type, 37);
 
 	FMaterialShaders Accepted;
-	const auto Admitted = Compiled->TryGetShaders(Admission, GetM15TestFactory(), Accepted);
-	ASSERT_TRUE(Admitted) << Admitted.error();
+	ASSERT_TRUE(Compiled->TryGetShaders(Admission, GetM15TestFactory(), Accepted));
     ASSERT_TRUE(Accepted);
     const auto* Runtime = TMaterialShaderRef<FM15TestVertexShader>(Accepted).GetShader();
     ASSERT_NE(Runtime, nullptr);
@@ -3460,8 +3458,7 @@ TEST(FMaterialBindingContractTests, AdmissionRejectsInvalidReflectionAndBindingM
 
     FMaterialShaders RuntimeMap;
     EXPECT_FALSE(Compiled->TryGetShaders(Admission, nullptr, RuntimeMap));
-    const auto Admitted = Compiled->TryGetShaders(Admission, Descriptor->VertexFactory(), RuntimeMap);
-    ASSERT_TRUE(Admitted) << Admitted.error();
+    ASSERT_TRUE(Compiled->TryGetShaders(Admission, Descriptor->VertexFactory(), RuntimeMap));
     auto BadLayout = std::make_shared<FMaterialShaderMap>(Map);
     BadLayout->CompilationOutput.UniformExpressionSet.Layout.Identity.Id = FGuid{};
     EXPECT_FALSE(ValidateMaterialShaderMap(*BadLayout));

@@ -1,7 +1,8 @@
 #include "Renderers/MaterialShaderInputs.h"
+#include "RHIStaticStates.h"
 #include "Renderers/SurfaceMaterial.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
-#include "Renderers/MeshPipelineDescription.h"
+#include "Renderers/MeshPassTypes.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Renderers/MeshVertexFactory.h"
@@ -67,12 +68,15 @@ namespace Durin::RendererPrivate
 			{
 				return RasterVariants(Config, Params, 4);
 			}
-			auto DescribeMeshDraw(const FMeshPipelineState& State, FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-				EMaterialBlendMode) const -> FMeshPipelineDescription override
+			auto GetRenderState(const FMaterialStaticProperties& Material,
+				const FMeshPipelineRasterOptions& Raster) const -> FMeshPassProcessorRenderState override
 			{
-				auto Depth = State.Depth;
-				Depth.bEnableWrite = true;
-				return {.RenderTargets = RenderTargetLayouts::MakeGBufferTargets(), .Topology = Topology, .Rasterizer = State.Rasterizer, .Depth = Depth};
+				return {GetMeshRasterizerState(Material, Raster),
+					GetStaticDepthStencilState<true, true, ERHIDepthCompareOp::DepthNearOrEqual>()};
+			}
+			auto GetPSOPrecacheRenderTargets() const -> FRHIRenderTargetLayout override
+			{
+				return RenderTargetLayouts::MakeGBufferTargets();
 			}
 		};
 		const TRegisterMeshPassProcessor<FGBufferPassMeshProcessor> RegisterGBuffer;

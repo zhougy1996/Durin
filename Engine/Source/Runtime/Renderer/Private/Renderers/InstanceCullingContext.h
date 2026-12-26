@@ -7,12 +7,13 @@
 #include "Tasks/Task.h"
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/GPUSceneRendering.h"
-#include "Renderers/MeshPipelineDescription.h"
+#include "Renderers/MeshPassTypes.h"
 
 namespace Durin
 {
 	namespace RendererPrivate
 	{
+		class FGraphicsMinimalPipelineStateSet;
 		struct FMeshDrawInstance;
 		struct FVisibleMeshDrawCommand;
 		struct FMeshDrawCommandOverrideArgs;

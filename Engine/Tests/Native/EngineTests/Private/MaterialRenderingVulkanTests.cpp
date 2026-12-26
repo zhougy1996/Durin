@@ -76,7 +76,7 @@
 #include <glm/gtc/packing.hpp>
 #include "Asset/AssetCompilingManager.h"
 #include "LightSceneTestSupport.h"
-#include "Renderers/MeshPipelineDescription.h"
+#include "Renderers/MeshPassTypes.h"
 #include "Renderers/RendererProfilingSamples.h"
 #include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
@@ -2001,15 +2001,13 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			ASSERT_TRUE(Selected);
 			const auto Factory = FindMeshVertexFactory(FXxHash64::HashBuffer(FactoryName.data(), FactoryName.size()));
 			ASSERT_TRUE(Factory);
-			const auto& Properties = Selected->GetCompilationOutput().StaticProperties;
-			EnqueueRenderCommand("CheckMissingMaterialStage", [&](FRHICommandListImmediate&) {
-				const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass);
-				FMeshPassShaders Rejected;
-				const auto Result = Processor->PrepareShaders(Properties, *Factory, Selected, Rejected);
-				EXPECT_FALSE(Result);
-				EXPECT_FALSE(Rejected.GetMaterialShaders());
-			});
-			FlushRenderingCommands();
+			const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass);
+			const auto Fragment = Processor->GetFragmentShader(Selected->GetCompilationOutput().StaticProperties.BlendMode);
+			FMaterialShaderTypes Query;
+			Query.AddShaderType(Factory->GetShaderType(Processor->GetVertexFactoryPass()));
+			Query.AddShaderType(Fragment.Type, Fragment.PermutationId);
+			FMaterialShaders Rejected;
+			EXPECT_FALSE(Selected->TryGetShaders(Query, &Factory->GetType(), Rejected));
 		};
 		// Local geometry uses the same entry for direct and GPU-selected instance IDs.
 		EXPECT_EQ(Custom->GetGameThreadShaderMap(), Program);

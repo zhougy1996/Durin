@@ -330,20 +330,16 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		EnqueueRenderCommand("CompareCookedMeshStages", [&](FRHICommandListImmediate&) {
 			using namespace RendererPrivate;
 			auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
-			const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
-			ASSERT_TRUE(Processor && Factory);
-			std::array<FMeshPassShaders, 2> Shaders;
+			FMaterialShaderTypes Types;
+			Types.AddShaderType(Local->GetShaderType(Processor->GetVertexFactoryPass()));
+			Types.AddShaderType(Processor->GetFragmentShader(EMaterialBlendMode::Opaque).Type);
+			std::array<FMaterialShaders, 2> Shaders;
 			for (const size_t Slot : {Parent, Middle})
-			{
-				const auto* Material = Proxies[Slot]->GetMaterialNoFallback(Level);
-				const auto& Identity = Material->GetRenderingThreadProperties();
-				const auto Prepared = Processor->PrepareShaders(Identity, *Factory, Maps[Slot], Shaders[Slot]);
-				ASSERT_TRUE(Prepared) << Prepared.error();
-			}
-			auto* ParentVS = Shaders[Parent].GetMaterialShaders().GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();
-			auto* MiddleVS = Shaders[Middle].GetMaterialShaders().GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();
-			auto* ParentPS = Shaders[Parent].GetMaterialShaders().GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader();
-			auto* MiddlePS = Shaders[Middle].GetMaterialShaders().GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader();
+				ASSERT_TRUE(Maps[Slot]->TryGetShaders(Types, &Local->GetType(), Shaders[Slot]));
+			auto* ParentVS = Shaders[Parent].GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();
+			auto* MiddleVS = Shaders[Middle].GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();
+			auto* ParentPS = Shaders[Parent].GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader();
+			auto* MiddlePS = Shaders[Middle].GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader();
 			ASSERT_TRUE(ParentVS && MiddleVS && ParentPS && MiddlePS);
 			EXPECT_EQ(ParentVS->GetHash(), MiddleVS->GetHash());
 			EXPECT_EQ(ParentVS, MiddleVS);

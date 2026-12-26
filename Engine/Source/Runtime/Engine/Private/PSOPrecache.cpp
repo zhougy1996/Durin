@@ -222,7 +222,7 @@ namespace Durin::PSOPrecacheValidation
                     : !Entry->Queued.empty() || !Entry->Admitted.empty() ? EResult::TooLate : EResult::Failed;
                 Result.PSOCollectorIndex = Entry->CollectorIndex;
                 Result.VertexFactoryType = Entry->VertexFactoryType;
-            } else if (CollectorIndex >= 0 && (!Factory || Factory->SupportsPSOPrecaching())) Result.Result = EResult::Missed;
+            } else if (CanReportMiss(CollectorIndex, Factory)) Result.Result = EResult::Missed;
             if (!bRecordUse || Entry->Used) return Result;
             Entry->Used = true;
             switch (Result.Result) {

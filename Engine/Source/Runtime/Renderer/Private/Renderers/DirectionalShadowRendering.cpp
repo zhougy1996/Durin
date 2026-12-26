@@ -1,4 +1,5 @@
 #include "Renderers/DirectionalShadowRendering.h"
+#include "RHIStaticStates.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "RDG/RDG.h"
@@ -124,12 +125,15 @@ namespace Durin::RendererPrivate
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{ return RasterVariants(Config, Params, 2, true); }
-			auto DescribeMeshDraw(const FMeshPipelineState& State, FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-				EMaterialBlendMode) const -> FMeshPipelineDescription override
+			auto GetRenderState(const FMaterialStaticProperties& Material,
+				const FMeshPipelineRasterOptions& Raster) const -> FMeshPassProcessorRenderState override
 			{
-				const auto Shadow = MakeShadowMeshPipelineState(State);
-				return {.RenderTargets = RenderTargetLayouts::MakeDirectionalShadowDepth(), .Topology = Topology,
-					.Rasterizer = Shadow.Rasterizer, .Depth = Shadow.Depth};
+				return {GetMeshRasterizerState(Material, Raster, true),
+					GetStaticDepthStencilState<true, true, ERHIDepthCompareOp::Less>()};
+			}
+			auto GetPSOPrecacheRenderTargets() const -> FRHIRenderTargetLayout override
+			{
+				return RenderTargetLayouts::MakeDirectionalShadowDepth();
 			}
 		};
 		const TRegisterMeshPassProcessor<FShadowDepthPassMeshProcessor> RegisterShadowDepth;

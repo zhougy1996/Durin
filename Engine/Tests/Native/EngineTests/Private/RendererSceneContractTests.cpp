@@ -11,7 +11,7 @@
 #include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGParameterStruct.h"
 #include "Renderers/MeshVertexFactory.h"
-#include "Renderers/MeshPipelineDescription.h"
+#include "Renderers/MeshPassTypes.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "HitProxy.h"
 #include "Materials/MaterialCompiledLayout.h"
@@ -139,102 +139,26 @@ TEST_F(FRendererSceneContractTests, BufferVisualizationPreservesSelectionAndOver
 	EXPECT_TRUE(Data.GetOverviewMaterials().empty());
 }
 
-TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsCollectAllMaterialPassStatesWithoutNativeResources)
+TEST_F(FRendererSceneContractTests, ForwardStateRespectsMaterialDepthAndBlendPolicy)
 {
 	using namespace Durin;
 	using namespace Durin::RendererPrivate;
-	constexpr auto Topology = FGraphicsPipelineStateInitializer::EPrimitiveTopology::LineList;
+	const auto Forward = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
 	for (const auto Blend : {EMaterialBlendMode::Opaque, EMaterialBlendMode::Masked, EMaterialBlendMode::Translucent})
 		for (const auto Policy : {EMaterialDepthWritePolicy::Automatic, EMaterialDepthWritePolicy::Enabled, EMaterialDepthWritePolicy::Disabled})
 		{
 			FMaterialStaticProperties Material;
 			Material.BlendMode = Blend;
 			Material.DepthWritePolicy = Policy;
-			const auto State = MakeMeshPipelineState(Material, {.bWireframe = true, .bReverseCulling = true});
-			EXPECT_EQ(State.Rasterizer.PolygonMode, ERHIPolygonMode::Line);
-			EXPECT_EQ(State.Rasterizer.CullMode, ERHICullMode::Back);
-			EXPECT_EQ(State.Rasterizer.FrontFace, ERHIFrontFace::CounterClockwise);
-			EXPECT_EQ(State.Depth.CompareOp, ERHIDepthCompareOp::GreaterOrEqual);
-			EXPECT_EQ(State.Depth.bEnableWrite, Policy == EMaterialDepthWritePolicy::Enabled
+			const auto State = Forward->GetRenderState(Material, {});
+			const auto& Depth = State.DepthStencilState->GetInitializer();
+			EXPECT_TRUE(Depth.bEnableTest);
+			EXPECT_EQ(Depth.CompareOp, ERHIDepthCompareOp::DepthNearOrEqual);
+			EXPECT_EQ(Depth.bEnableWrite, Policy == EMaterialDepthWritePolicy::Enabled
 				|| (Policy == EMaterialDepthWritePolicy::Automatic && Blend != EMaterialBlendMode::Translucent));
-			for (const auto Pass : {EMeshPipelinePass::Forward,
-				EMeshPipelinePass::SortedTranslucency, EMeshPipelinePass::ShadowDepth, EMeshPipelinePass::GBuffer,
-#if DURIN_WITH_EDITOR
-				EMeshPipelinePass::HitProxy,
-#endif
-			})
-			{
-				SCOPED_TRACE(std::format("blend={},policy={},pass={}", uint8(Blend), uint8(Policy), uint8(Pass)));
-				const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass);
-				const auto Description = Processor->DescribeMeshDraw(State, Topology, Blend);
-				const auto Initializer = Description.MakeInitializer(nullptr, nullptr, nullptr, {});
-				EXPECT_EQ(Initializer.BoundShaders.VertexShader, nullptr);
-				EXPECT_EQ(Initializer.VertexDeclaration, nullptr);
-				EXPECT_EQ(Initializer.PrimitiveTopology, Topology);
-				EXPECT_TRUE(Initializer.RenderTargetLayout.bHasDepthStencil);
-				if (Pass == EMeshPipelinePass::ShadowDepth)
-				{
-					EXPECT_EQ(Initializer.RenderTargetLayout.NumColorRenderTargets, 0u);
-					EXPECT_EQ(Initializer.RenderTargetLayout.DepthStencilAttachment.Format, EPixelFormat::D32);
-					EXPECT_EQ(Initializer.RasterizerState->GetInitializer().PolygonMode, ERHIPolygonMode::Fill);
-					EXPECT_TRUE(Initializer.RasterizerState->GetInitializer().bEnableDepthBias);
-					EXPECT_TRUE(Initializer.DepthStencilState->GetInitializer().bEnableWrite);
-					EXPECT_EQ(Initializer.DepthStencilState->GetInitializer().CompareOp, ERHIDepthCompareOp::Less);
-				}
-				else if (Pass == EMeshPipelinePass::HitProxy)
-				{
-					EXPECT_EQ(Initializer.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format, FHitProxyPixel::Format);
-					EXPECT_EQ(Initializer.RasterizerState->GetInitializer().PolygonMode, ERHIPolygonMode::Fill);
-					EXPECT_TRUE(Initializer.DepthStencilState->GetInitializer().bEnableWrite);
-					EXPECT_FALSE(Initializer.BlendState->GetInitializer()[0].bEnable);
-				}
-				else
-				{
-					auto ExpectedDepth = State.Depth;
-					if (Pass == EMeshPipelinePass::GBuffer) ExpectedDepth.bEnableWrite = true;
-					EXPECT_EQ(Initializer.DepthStencilState->GetInitializer(), ExpectedDepth);
-					EXPECT_EQ(Initializer.RasterizerState->GetInitializer(), State.Rasterizer);
-					EXPECT_EQ(Initializer.RenderTargetLayout.NumColorRenderTargets, Pass == EMeshPipelinePass::GBuffer ? 5u : 1u);
-					EXPECT_EQ(Initializer.BlendState->GetInitializer()[0].bEnable, Pass != EMeshPipelinePass::GBuffer && Blend == EMaterialBlendMode::Translucent);
-					if (Pass == EMeshPipelinePass::SortedTranslucency)
-						EXPECT_EQ(Initializer.RenderTargetLayout.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Load);
-				}
-			}
+			EXPECT_EQ(State.BlendState->GetInitializer()[0].bEnable, Blend == EMaterialBlendMode::Translucent);
 		}
 }
-
-TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsNormalizeShadowIdentityAndPreserveMirroredCulling)
-{
-	using namespace Durin;
-	using namespace Durin::RendererPrivate;
-	FMaterialStaticProperties Material;
-	Material.bTwoSided = true;
-	EXPECT_EQ(MakeMeshPipelineState(Material, {}).Rasterizer.CullMode, ERHICullMode::None);
-	Material.bTwoSided = false;
-	EXPECT_EQ(MakeMeshPipelineState(Material, {.bOrientationChanging = true}).Rasterizer.CullMode, ERHICullMode::None);
-	FMeshPipelineState Source;
-	Source.Rasterizer = MakeMeshPipelineState(Material, {.bReverseCulling = true}).Rasterizer;
-	Source.Rasterizer.bEnableDepthBias = true;
-	Source.Rasterizer.DepthBiasConstantFactor = 7.f;
-	Source.Rasterizer.DepthBiasSlopeFactor = 3.f;
-	Source.Rasterizer.DepthBiasClamp = 2.f;
-	const auto Key = MakeShadowMeshPipelineState({Source.Rasterizer, Source.Depth, Source.ColorBlend});
-	const auto Shadow = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::ShadowDepth);
-	const auto Description = Shadow->DescribeMeshDraw(
-		{Source.Rasterizer, Source.Depth, Source.ColorBlend}, EGeometryTopology::TriangleList);
-	EXPECT_EQ(Description.Rasterizer, Key.Rasterizer);
-	EXPECT_EQ(Description.Depth, Key.Depth);
-	EXPECT_EQ(Description.Rasterizer.FrontFace, ERHIFrontFace::CounterClockwise);
-	EXPECT_EQ(Description.Rasterizer.DepthBiasConstantFactor, 0.f);
-	EXPECT_EQ(Description.Rasterizer.DepthBiasSlopeFactor, 0.f);
-	EXPECT_EQ(Description.Rasterizer.DepthBiasClamp, 0.f);
-#if DURIN_WITH_EDITOR
-	const auto Picking = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::HitProxy);
-	const auto HitProxy = Picking->DescribeMeshDraw({}, EGeometryTopology::TriangleList);
-	EXPECT_EQ(HitProxy.Depth.CompareOp, ERHIDepthCompareOp::GreaterOrEqual);
-#endif
-}
-
 
 // View-state ownership must remain unique while movable across viewport owners.
 static_assert(!std::is_copy_constructible_v<Durin::FSceneViewStateReference>);

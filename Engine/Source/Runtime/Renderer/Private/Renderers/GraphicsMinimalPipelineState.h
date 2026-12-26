@@ -5,6 +5,7 @@
 #include "Misc/Build.h"
 #include "RendererAPI.h"
 #include "RHIResources.h"
+#include "RHIStaticStates.h"
 
 namespace Durin::RendererPrivate
 {
@@ -21,29 +22,22 @@ namespace Durin::RendererPrivate
 		auto MatchesResources(const FMinimalPipelineResources& Other) const -> bool;
 	};
 
-	// A lookup or deferred publication owns its inputs without acquiring RHI fixed states.
-	struct FGraphicsMinimalPipelineStateInitializer : FMinimalPipelineResources
+	struct FMeshPassProcessorRenderState
 	{
-		FRasterizerStateInitializerRHI Rasterizer;
-		FDepthStencilStateInitializerRHI Depth;
-		FBlendStateInitializerRHI ColorBlends{};
-		auto FixedState() const { return std::tie(Rasterizer, Depth, ColorBlends); }
+		FRasterizerStateRHIRef RasterizerState = GetStaticRasterizerState<>();
+		FDepthStencilStateRHIRef DepthStencilState = GetStaticDepthStencilState<>();
+		FBlendStateRHIRef BlendState = GetStaticBlendState<>();
+
+		auto operator==(const FMeshPassProcessorRenderState&) const -> bool = default;
 	};
 
-	struct FGraphicsMinimalPipelineState : FMinimalPipelineResources
+	struct FGraphicsMinimalPipelineStateInitializer : FMinimalPipelineResources
 	{
-		FRasterizerStateRHIRef RasterizerState;
-		FDepthStencilStateRHIRef DepthStencilState;
-		FBlendStateRHIRef BlendState;
+		FMeshPassProcessorRenderState RenderState;
 
-		explicit FGraphicsMinimalPipelineState(const FGraphicsMinimalPipelineStateInitializer& Value);
-		auto FixedState() const
+		auto Matches(const FGraphicsMinimalPipelineStateInitializer& Other) const -> bool
 		{
-			return std::tie(RasterizerState->GetInitializer(), DepthStencilState->GetInitializer(), BlendState->GetInitializer());
-		}
-		auto Matches(const auto& Other) const -> bool
-		{
-			return MatchesResources(Other) && FixedState() == Other.FixedState();
+			return RenderState == Other.RenderState && MatchesResources(Other);
 		}
 		RENDERER_API auto AsGraphicsPipelineStateInitializer() const -> FGraphicsPipelineStateInitializer;
 	};
@@ -64,7 +58,7 @@ namespace Durin::RendererPrivate
 
 		// The caller keeps the source, explicit reference or pass alive through use.
 		[[nodiscard]] RENDERER_API auto Resolve(const FGraphicsMinimalPipelineStateSet* Local = nullptr) const
-			-> const FGraphicsMinimalPipelineState*;
+			-> const FGraphicsMinimalPipelineStateInitializer*;
 
 	private:
 		friend class FGraphicsMinimalPipelineStateSet;
@@ -91,7 +85,7 @@ namespace Durin::RendererPrivate
 #if DURIN_BUILD_DEBUG
 		uint32 DebugSalt = 0;
 #endif
-		TPagedSparseArray<FGraphicsMinimalPipelineState> States;
+		TPagedSparseArray<FGraphicsMinimalPipelineStateInitializer> States;
 		std::unordered_multimap<size_t, int32> Lookup;
 	};
 
@@ -111,7 +105,7 @@ namespace Durin::RendererPrivate
 		RENDERER_API ~FGraphicsMinimalPipelineStateRef();
 		explicit operator bool() const { return bool(Id); }
 		auto operator==(const FGraphicsMinimalPipelineStateRef&) const -> bool = default;
-		auto operator->() const -> const FGraphicsMinimalPipelineState* { return Id.Resolve(); }
+		auto operator->() const -> const FGraphicsMinimalPipelineStateInitializer* { return Id.Resolve(); }
 		auto GetId() const -> FGraphicsMinimalPipelineStateId { return Id; }
 		[[nodiscard]] auto Detach() -> FGraphicsMinimalPipelineStateId { return std::exchange(Id, {}); }
 

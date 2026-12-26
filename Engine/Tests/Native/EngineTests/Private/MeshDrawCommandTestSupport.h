@@ -71,7 +71,7 @@ namespace Durin::RendererPrivate
         Initializer.CachedPipelineId = {};
         Initializer.bCached = Initializer.bFinalized = false;
         FDynamicPassMeshDrawListContext Context(Pass);
-        auto& Command = Context.AddCommand(Initializer, State, {.Pass = Pass.GetPass()});
+        auto& Command = Context.AddCommand(Initializer, State);
         Context.FinalizeCommand(Command, &Instance, Instance.SectionId);
     }
 }

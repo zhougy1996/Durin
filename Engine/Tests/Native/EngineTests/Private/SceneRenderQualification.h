@@ -53,7 +53,6 @@
 #include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "Renderers/SceneRenderPlan.h"
-#include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Templates/GuardValue.h"
 #include "Renderers/ViewRenderTelemetry.h"

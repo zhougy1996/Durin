@@ -89,42 +89,10 @@ TEST_F(FRendererSceneContractTests, MeshPassProcessorsSelectPassShaders)
 	FMaterialStaticProperties WaterMaterial;
 	WaterMaterial.ShadingModel = EMaterialShadingModel::SingleLayerWater;
 	EXPECT_TRUE(Water->IsMeshRelevant(WaterMaterial));
-	const auto Pipeline = Water->DescribeMeshDraw(MakeMeshPipelineState(WaterMaterial, {}),
-		FGraphicsPipelineStateInitializer::EPrimitiveTopology::TriangleList, EMaterialBlendMode::Opaque);
-	EXPECT_EQ(Pipeline.RenderTargets.NumColorRenderTargets, 3u);
-	EXPECT_EQ(Pipeline.Depth.CompareOp, ERHIDepthCompareOp::Equal);
-	EXPECT_FALSE(Pipeline.Depth.bEnableWrite);
-	EXPECT_FALSE(EnumHasAnyFlags(Pipeline.ColorBlends[0].ColorWriteMask, ERHIColorWriteMask::Alpha));
-}
-
-TEST_F(FRendererSceneContractTests, MeshPassCollectorsCoverEffectiveDrawRasterStates)
-{
-	using namespace Durin; using namespace RendererPrivate;
-	FSceneRenderPreparationConfig Config;
-	for (size_t Index = 0; Index < MeshPassSlotCount; ++Index)
-	{
-		const auto Pass = static_cast<EMeshPipelinePass>(Index);
-		if (FPassProcessorManager::GetPassFlags(EShadingPath::Deferred, Pass) == EMeshPassFlags::None) continue;
-		const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass);
-		for (const auto Blend : {EMaterialBlendMode::Opaque, EMaterialBlendMode::Masked, EMaterialBlendMode::Translucent})
-			for (uint8 Bits = 0; Bits < 8; ++Bits)
-			{
-				FMaterialStaticProperties Material;
-				Material.BlendMode = Blend;
-				FPSOPrecacheParams Params;
-				Params.bWireframe = (Bits & 2) != 0;
-				Params.bOrientationChanging = (Bits & 4) != 0;
-				const auto Draw = Processor->DescribeMeshDraw(MakeMeshPipelineState(Material,
-					{Params.bWireframe, (Bits & 1) != 0, Params.bOrientationChanging}), Params.Topology, Blend);
-				const auto Variants = Processor->GetPSOPrecacheVariants(Config, Params);
-				EXPECT_TRUE(std::ranges::any_of(Variants, [&](const auto& Variant) {
-					const auto Collected = Processor->DescribeMeshDraw(MakeMeshPipelineState(Material, Variant.Raster),
-						Params.Topology, Blend);
-					return Draw.RenderTargets == Collected.RenderTargets && Draw.Rasterizer == Collected.Rasterizer
-						&& Draw.Depth == Collected.Depth && Draw.ColorBlends == Collected.ColorBlends;
-				}));
-			}
-	}
+	const auto State = Water->GetRenderState(WaterMaterial, {});
+	EXPECT_EQ(State.DepthStencilState->GetInitializer().CompareOp, ERHIDepthCompareOp::Equal);
+	EXPECT_FALSE(State.DepthStencilState->GetInitializer().bEnableWrite);
+	EXPECT_FALSE(EnumHasAnyFlags(State.BlendState->GetInitializer()[0].ColorWriteMask, ERHIColorWriteMask::Alpha));
 }
 
 TEST_F(FRendererSceneContractTests, MeshPassEligibilityMatchesMaterialAndParticipation)

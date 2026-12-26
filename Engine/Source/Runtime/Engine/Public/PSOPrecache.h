@@ -75,6 +75,10 @@ namespace Durin
 	namespace PSOPrecacheValidation
 	{
 		enum class EResult : uint8 { Untracked, Missed, TooLate, Hit, Failed };
+		inline auto CanReportMiss(int32 CollectorIndex, const FVertexFactoryType* Factory) -> bool
+		{
+			return CollectorIndex >= 0 && (!Factory || Factory->SupportsPSOPrecaching());
+		}
 		struct FStatistics
 		{
 			uint64 Untracked = 0, Missed = 0, TooLate = 0, Hit = 0, Failed = 0;

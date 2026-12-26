@@ -139,6 +139,7 @@ namespace Durin
 	public:
 		ENGINE_API FMeshMaterialShader(CompiledShaderInitializerType&& Initializer, FMaterialShaderBindingLayout::FResolve Resolve);
 		auto HasCompleteBindings() const -> bool { return FMaterialShader::HasCompleteBindings() && FactoryParameters.has_value(); }
+		auto GetVertexFactoryType() const -> const FVertexFactoryType* { return Factory; }
 		auto GetVertexFactoryParameters() const -> std::span<const FShaderParameterBinding> { return FactoryParameters->Fields; }
 		ENGINE_API auto GetElementShaderBindings(const FVertexFactoryBinding& Binding,
 			std::vector<FRHIShaderParameterResource>& Out) const -> bool;
@@ -350,7 +351,6 @@ namespace Durin
 			return Shader && Shader->GetType()->GetCategory() == EShaderTypeCategory::MeshMaterial
 				? static_cast<FMeshMaterialShader*>(Shader) : nullptr;
 		}
-		ENGINE_API auto MatchesShaderTypes(const FMaterialShaderTypes& Types) const -> bool;
 		ENGINE_API auto UsesMaterialView() const -> bool;
 
 		template<typename ShaderType>

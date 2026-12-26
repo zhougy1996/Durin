@@ -419,9 +419,6 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
             SCOPED_TRACE(std::format("pass={} topology={} main={} shadow={}", uint8(Case.Pass), uint8(Case.Params.Topology),
                 Case.Params.Participation.bRenderInMainPass, Case.Params.Participation.bCastShadow));
             SCOPED_TRACE(Case.Factory->GetType().GetName());
-            FMaterialStaticProperties Identity; Identity.BlendMode = Blend; Identity.ShadingModel = Shading;
-            Identity.bTwoSided = Case.Scenario < 8 && (Case.Scenario & 1);
-            if (Case.Scenario == 19) Identity.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
             const bool Main = Case.Params.Participation.bRenderInMainPass && Case.Factory->GetShaderType(MaterialMeshPassForward);
             const bool HasGBuffer = Case.Factory->GetShaderType(MaterialMeshPassGBuffer) != nullptr;
             bool Applicable = false;
@@ -439,34 +436,40 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
                 && Case.Pass != EMeshPipelinePass::HitProxy;
             const size_t ExpectedInitializers = SupportsWireframe ? 4u : 2u;
             EXPECT_EQ(Case.Initializers.size() - 1, ExpectedInitializers);
-            EXPECT_EQ(std::ranges::count_if(Case.Initializers, [](const auto& Data) { return Data.IsValid() && Data.bRequired; }),
-                Case.Pass == EMeshPipelinePass::HitProxy ? 0 : 2);
+            const bool Shadow = Case.Pass == EMeshPipelinePass::ShadowDepth;
+            const bool Picking = Case.Pass == EMeshPipelinePass::HitProxy;
+            const bool TwoSidedDraw = Case.Params.bOrientationChanging || (Case.Scenario < 8 && (Case.Scenario & 1));
+            uint8 Seen = 0;
             for (size_t Index = 1; Index < Case.Initializers.size(); ++Index) {
-                EXPECT_TRUE(Case.Initializers[Index].IsValid());
+                const auto& Data = Case.Initializers[Index];
+                ASSERT_TRUE(Data.IsValid());
 #if PSO_PRECACHING_VALIDATE
-                EXPECT_EQ(Case.Initializers[Index].PSOCollectorIndex, Case.Processor->PSOCollectorIndex);
-                EXPECT_EQ(Case.Initializers[Index].VertexFactoryType, &Case.Factory->GetType());
+                EXPECT_EQ(Data.PSOCollectorIndex, Case.Processor->PSOCollectorIndex);
+                EXPECT_EQ(Data.VertexFactoryType, &Case.Factory->GetType());
 #endif
-                EXPECT_EQ(Case.Initializers[Index].Priority, EPSOPrecachePriority::Medium);
-                if (Case.Pass == EMeshPipelinePass::ShadowDepth) EXPECT_TRUE(Case.Initializers[Index].bRequired);
-                if (Case.Pass == EMeshPipelinePass::HitProxy) EXPECT_FALSE(Case.Initializers[Index].bRequired);
+                EXPECT_EQ(Data.Priority, EPSOPrecachePriority::Medium);
+                const auto& PSO = Data.GetGraphicsInitializer();
+                const auto& Raster = PSO.RasterizerState->GetInitializer();
+                const auto& Depth = PSO.DepthStencilState->GetInitializer();
+                const bool Wire = Raster.PolygonMode == ERHIPolygonMode::Line;
+                const bool Reversed = Raster.FrontFace == ERHIFrontFace::CounterClockwise;
+                Seen |= uint8(1u << (2 * Wire + Reversed));
+                EXPECT_EQ(PSO.PrimitiveTopology, Case.Params.Topology);
+                EXPECT_EQ(Raster.CullMode, TwoSidedDraw ? ERHICullMode::None : ERHICullMode::Back);
+                EXPECT_EQ(Raster.bEnableDepthBias, Shadow);
+                EXPECT_EQ(Raster.DepthBiasConstantFactor, 0.f);
+                EXPECT_EQ(Raster.DepthBiasSlopeFactor, 0.f);
+                EXPECT_EQ(Raster.DepthBiasClamp, 0.f);
+                EXPECT_EQ(Data.bRequired, Shadow || (!Picking && Wire == Case.Params.bWireframe));
+                EXPECT_EQ(Depth.CompareOp, Shadow ? ERHIDepthCompareOp::Less : ERHIDepthCompareOp::DepthNearOrEqual);
+                EXPECT_EQ(Depth.bEnableWrite, Shadow || Picking || Case.Pass == EMeshPipelinePass::GBuffer
+                    || (Blend != EMaterialBlendMode::Translucent && Case.Scenario != 19));
+                EXPECT_EQ(PSO.RenderTargetLayout.NumColorRenderTargets,
+                    Shadow ? 0u : Case.Pass == EMeshPipelinePass::GBuffer ? 5u : 1u);
+                EXPECT_EQ(PSO.BlendState->GetInitializer()[0].bEnable,
+                    !Picking && Blend == EMaterialBlendMode::Translucent);
             }
-            for (uint8 Bits = 0; Bits < 4; ++Bits) {
-                const FMeshPipelineRasterOptions Raster{(Bits & 2) != 0, (Bits & 1) != 0,
-                    Case.Params.bOrientationChanging};
-                if (Raster.bWireframe && !Case.Config.bSupportsWireframe) continue;
-                auto State = MakeMeshPipelineState(Identity, Raster);
-                const auto Draw = Case.Processor->DescribeMeshDraw(State, Case.Params.Topology, Blend);
-                auto Matches = [&](const FPSOPrecacheData& Data) {
-                    const auto& PSO = Data.GetGraphicsInitializer();
-                    return Data.IsValid() && PSO.PrimitiveTopology == Draw.Topology && PSO.RenderTargetLayout == Draw.RenderTargets
-                        && PSO.RasterizerState->GetInitializer() == Draw.Rasterizer && PSO.DepthStencilState->GetInitializer() == Draw.Depth && PSO.BlendState->GetInitializer() == Draw.ColorBlends;
-                };
-                EXPECT_TRUE(std::ranges::any_of(Case.Initializers, Matches));
-                const bool Required = Case.Pass == EMeshPipelinePass::ShadowDepth || (Case.Pass != EMeshPipelinePass::HitProxy
-                    && Raster.bWireframe == Case.Params.bWireframe);
-                if (Required) EXPECT_TRUE(std::ranges::any_of(Case.Initializers, [&](const auto& Data) { return Data.bRequired && Matches(Data); }));
-            }
+            EXPECT_EQ(Seen, SupportsWireframe ? 0xf : 0x3);
         }
         for (auto& Case : Cases) if (Case.Scenario == 18) ReusableCollector = std::move(Case.Processor);
         std::vector<std::pair<FGraphicsPipelineStateKey, bool>> Expected;

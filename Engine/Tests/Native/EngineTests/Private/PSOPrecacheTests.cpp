@@ -327,12 +327,11 @@ TEST(FPSOPrecacheTests, PSOPrecacheDataValidatesSelectedInitializerAndPriority)
 }
 
 
-TEST(FPSOPrecacheTests, ShadowPSORequirementsUseTheNormalizedDrawingState)
+TEST(FPSOPrecacheTests, ShadowVariantsRequireBothWindingOrdersWithoutWireframe)
 {
     using namespace Durin;
     using namespace Durin::RendererPrivate;
     FPSOPrecacheParams Params;
-    const FMaterialStaticProperties Properties;
     Params.Participation = {true, false};
     Params.bWireframe = true;
     FSceneRenderPreparationConfig Config;
@@ -343,15 +342,8 @@ TEST(FPSOPrecacheTests, ShadowPSORequirementsUseTheNormalizedDrawingState)
     for (const auto& Entry : Plan) {
         EXPECT_TRUE(Entry.bRequired);
         EXPECT_FALSE(Entry.Raster.bWireframe);
-        const auto State = MakeMeshPipelineState(Properties, Entry.Raster);
-        const auto Draw = Shadow->DescribeMeshDraw(
-            MakeMeshPipelineState(Properties, {true, Entry.Raster.bReverseCulling, false}),
-            Params.Topology);
-        const auto Precache = Shadow->DescribeMeshDraw(State, Params.Topology);
-        EXPECT_EQ(Draw.Rasterizer, Precache.Rasterizer);
-        EXPECT_EQ(Draw.Depth, Precache.Depth);
-        EXPECT_EQ(Draw.RenderTargets, Precache.RenderTargets);
     }
+    EXPECT_NE(Plan[0].Raster.bReverseCulling, Plan[1].Raster.bReverseCulling);
 }
 
 TEST(FPSOPrecacheTests, VertexFactoryRouteEligibilityUsesTheSharedPassFilter)

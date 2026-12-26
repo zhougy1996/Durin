@@ -197,8 +197,7 @@ namespace Durin
 			return It == CompiledShaders.end() ? nullptr : &*It;
 		}
 		ENGINE_API auto TryGetShaders(const FMaterialShaderTypes& Types, const FVertexFactoryType* Factory,
-			FMaterialShaders& Out) const -> FShaderOperationResult;
-		ENGINE_API auto OwnsShaders(const FMaterialShaders& Shaders) const -> bool;
+			FMaterialShaders& Out) const -> bool;
 		ENGINE_API auto FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
 			uint32 PermutationId) const -> std::optional<size_t>;
 		auto GetUniformExpressionSet() const -> const FUniformExpressionSet& { return CompilationOutput.UniformExpressionSet; }

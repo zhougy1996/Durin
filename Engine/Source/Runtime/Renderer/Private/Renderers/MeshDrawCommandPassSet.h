@@ -6,7 +6,7 @@
 #include "RendererAPI.h"
 
 #include "Renderers/MeshRenderPreparationCommon.h"
-#include "Renderers/MeshPipelineDescription.h"
+#include "Renderers/MeshPassTypes.h"
 #include "RHIResources.h"
 #include "SceneView.h"
 #include "Renderers/GPUSceneRendering.h"

@@ -257,22 +257,6 @@ namespace
 			auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc&) noexcept -> FTextureRHIRef override
 			{ return {}; }
 			auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> TRefCountPtr<FRHISampler> override { return {}; }
-			std::atomic<uint32> FixedStateRequests{};
-			auto RHICreateRasterizerState(const FRasterizerStateInitializerRHI& Value) -> FRasterizerStateRHIRef override
-			{
-				++FixedStateRequests;
-				return FDynamicRHI::RHICreateRasterizerState(Value);
-			}
-			auto RHICreateDepthStencilState(const FDepthStencilStateInitializerRHI& Value) -> FDepthStencilStateRHIRef override
-			{
-				++FixedStateRequests;
-				return FDynamicRHI::RHICreateDepthStencilState(Value);
-			}
-			auto RHICreateBlendState(const FBlendStateInitializerRHI& Value) -> FBlendStateRHIRef override
-			{
-				++FixedStateRequests;
-				return FDynamicRHI::RHICreateBlendState(Value);
-			}
 			uint32 ShaderCreationCount = 0;
 			auto RHICreateShader(const FRHIShaderCreateDesc& Desc) noexcept -> FShaderRHIRef override
 			{
@@ -432,7 +416,7 @@ namespace
 			FGraphicsMinimalPipelineStateInitializer Value{{.VertexDeclaration = new FTestMeshDeclaration}};
 			const auto Publish = [&](FPrimitiveSceneInfo& Owner, float Width) {
 				FCachedCommandTestAccess::Prepare(Owner, MeshPassMask(EMeshPipelinePass::Forward));
-				Value.Rasterizer.LineWidth = Width;
+				Value.RenderState.RasterizerState = RHICreateRasterizerState({.LineWidth = Width});
 				auto Pipeline = AcquirePersistentPipelineState(Value);
 				const auto Id = Pipeline.GetId();
 				FMeshDrawCommand Draw;
@@ -450,7 +434,7 @@ namespace
 				do
 				{
 					const auto* State = Live.Resolve();
-					if (State != Original || State->RasterizerState->GetInitializer().LineWidth != 1.f)
+					if (State != Original || State->RenderState.RasterizerState->GetInitializer().LineWidth != 1.f)
 					{
 						ADD_FAILURE() << "Live pipeline changed during table growth";
 						return;
@@ -469,7 +453,7 @@ namespace
 			EXPECT_FALSE(Stale.Resolve());
 #endif
 			ASSERT_TRUE(Replacement.Resolve());
-			EXPECT_EQ(Replacement.Resolve()->RasterizerState->GetInitializer().LineWidth, 259.f);
+			EXPECT_EQ(Replacement.Resolve()->RenderState.RasterizerState->GetInitializer().LineWidth, 259.f);
 			OtherWorld->ResetCachedMeshDrawCommands();
 			Reader.request_stop();
 			Reader.join();
@@ -481,18 +465,17 @@ namespace
 		FlushRenderingCommands();
 	}
 
-	TEST_F(FGPUSceneTests, ConcurrentPersistentMissesAcquireOneFixedStateSetPerValue)
+	TEST_F(FGPUSceneTests, ConcurrentPersistentRequestsShareEquivalentPipelineIds)
 	{
 		using namespace RendererPrivate;
 		std::array<FGraphicsMinimalPipelineStateRef, 16> Results;
 		std::array<Tasks::FTask, 16> Requests;
 		Tasks::FTaskEvent Gate("MeshPipeline.Start");
-		const auto Before = RHI.FixedStateRequests.load();
 		for (size_t Index = 0; Index < Results.size(); ++Index)
 		{
 			Requests[Index] = Tasks::Launch("MeshPipeline.Intern", [&, Index] {
 				FGraphicsMinimalPipelineStateInitializer Value;
-				Value.Rasterizer.LineWidth = Index % 2 ? 3.f : 4.f;
+				Value.RenderState.RasterizerState = RHICreateRasterizerState({.LineWidth = Index % 2 ? 3.f : 4.f});
 				Results[Index] = AcquirePersistentPipelineState(Value);
 			}, Tasks::Prerequisites(Gate));
 		}
@@ -502,11 +485,10 @@ namespace
 		EXPECT_NE(Results[0], Results[1]);
 		for (size_t Index = 2; Index < Results.size(); ++Index)
 			EXPECT_EQ(Results[Index], Results[Index % 2]);
-		EXPECT_EQ(RHI.FixedStateRequests.load(), Before + 6);
 	}
 
 #if DURIN_WITH_EDITOR
-	TEST_F(FGPUSceneTests, MeshPassDefersDeviceShadersUntilPipelineConstruction)
+	TEST_F(FGPUSceneTests, MeshPassSelectionDefersDeviceShaders)
 	{
 		using namespace RendererPrivate;
 		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
@@ -521,16 +503,19 @@ namespace
 			const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
 			ASSERT_TRUE(Factory);
 			const auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
-			const auto& Material = Compiled->GetCompilationOutput().StaticProperties;
-			const FMeshPassProcessorBatch Batch{Material, *Factory, {}, EGeometryTopology::TriangleList};
-			FMeshPassShaders Shaders;
-			ASSERT_TRUE(Processor->PrepareShaders(Batch.Material, Batch.Factory, Compiled, Shaders));
+			FMaterialShaderTypes Types;
+			Types.AddShaderType(Factory->GetShaderType(Processor->GetVertexFactoryPass()));
+			Types.AddShaderType(Processor->GetFragmentShader(EMaterialBlendMode::Opaque).Type);
+			FMaterialShaders Shaders;
+			ASSERT_TRUE(Compiled->TryGetShaders(Types, &Factory->GetType(), Shaders));
 			EXPECT_EQ(RHI.ShaderCreationCount, 0u);
-			const auto Declaration = MakeRefCount<FTestMeshDeclaration>();
-			FGraphicsPipelineStateInitializer Initializer;
-			ASSERT_TRUE(Processor->BuildPSOInitializer(Batch, Shaders, Declaration, Initializer));
+			for (auto Stage : {EShaderFrequency::Vertex, EShaderFrequency::Fragment})
+			{
+				auto* Shader = Shaders.GetMeshShader(Stage);
+				ASSERT_TRUE(Shader);
+				ASSERT_TRUE(Shader->GetOrCreateRHIShader());
+			}
 			EXPECT_EQ(RHI.ShaderCreationCount, 2u);
-			EXPECT_TRUE(Initializer.BoundShaders.VertexShader && Initializer.BoundShaders.FragmentShader);
 		});
 		FlushRenderingCommands();
 	}
@@ -556,7 +541,7 @@ namespace
 				auto Growth = Equivalent;
 				for (uint32 Width = 2; Width <= 256; ++Width)
 				{
-					Growth.Rasterizer.LineWidth = static_cast<float>(Width);
+					Growth.RenderState.RasterizerState = RHICreateRasterizerState({.LineWidth = static_cast<float>(Width)});
 					EXPECT_NE(Pass.GetPipelineStateId(Growth), Local);
 				}
 				EXPECT_EQ(Pass.GetPipelineStateId(Equivalent), Local);
@@ -1602,16 +1587,14 @@ namespace
         EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
             constexpr uint32 Count = 513;
             const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
-            FMeshPipelineDescription MeshDesc;
-            MeshDesc.RenderTargets = Description.RenderTargetLayout;
             FGraphicsMinimalPipelineStateRef Pipeline;
             {
                 const auto FirstDeclaration = MakeRefCount<FDeclaration>();
                 const auto First = AcquirePersistentPipelineState(
-                    MeshDesc.MakeMinimalInitializer(VertexShader, FragmentShader, FirstDeclaration, std::make_shared<const FPipelineLayoutDesc>()));
-                MeshDesc.RenderTargets.ColorAttachments[0].RenderTarget.Format = EPixelFormat::BGRA8_UNORM;
-                MeshDesc.RenderTargets.ColorAttachments[0].RenderTarget.NumSamples = 4;
-                auto Initializer = MeshDesc.MakeMinimalInitializer(VertexShader, FragmentShader, Declaration, std::make_shared<const FPipelineLayoutDesc>());
+                    FGraphicsMinimalPipelineStateInitializer{{.VertexShader = VertexShader, .FragmentShader = FragmentShader,
+                    .VertexDeclaration = FirstDeclaration, .PipelineLayout = std::make_shared<const FPipelineLayoutDesc>()}});
+                auto Initializer = FGraphicsMinimalPipelineStateInitializer{{.VertexShader = VertexShader, .FragmentShader = FragmentShader,
+                    .VertexDeclaration = Declaration, .PipelineLayout = std::make_shared<const FPipelineLayoutDesc>()}};
                 Pipeline = AcquirePersistentPipelineState(Initializer);
                 EXPECT_EQ(Pipeline, First);
                 EXPECT_EQ(Pipeline->AsGraphicsPipelineStateInitializer().VertexDeclaration, FirstDeclaration.GetReference());
@@ -1685,11 +1668,11 @@ namespace
             // Independent passes all use slot zero. Rebind across sets, even for equal values.
             {
                 FParallelMeshDrawCommandPass A, B, C;
-                auto State = MeshDesc.MakeMinimalInitializer(VertexShader, FragmentShader, Declaration, std::make_shared<const FPipelineLayoutDesc>());
+                auto State = FGraphicsMinimalPipelineStateInitializer{{.VertexShader = VertexShader, .FragmentShader = FragmentShader,
+                    .VertexDeclaration = Declaration, .PipelineLayout = std::make_shared<const FPipelineLayoutDesc>()}};
                 const auto LocalA = A.GetPipelineStateId(State);
                 const auto LocalB = B.GetPipelineStateId(State);
-                State.Rasterizer.FrontFace = State.Rasterizer.FrontFace == ERHIFrontFace::Clockwise
-                    ? ERHIFrontFace::CounterClockwise : ERHIFrontFace::Clockwise;
+                State.RenderState.RasterizerState = RHICreateRasterizerState({.FrontFace = ERHIFrontFace::CounterClockwise});
                 const auto LocalC = C.GetPipelineStateId(State);
                 ASSERT_EQ(LocalA, LocalB);
                 ASSERT_EQ(LocalA, LocalC);
@@ -1740,8 +1723,8 @@ namespace
             ASSERT_GE(Workers, 2u);
             const auto VS = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
             const auto PS = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
-            const auto Pipeline = AcquirePersistentPipelineState(FMeshPipelineDescription{}.MakeMinimalInitializer(
-                VS, PS, MakeRefCount<FTestMeshDeclaration>(), std::make_shared<const FPipelineLayoutDesc>()));
+            const auto Pipeline = AcquirePersistentPipelineState(FGraphicsMinimalPipelineStateInitializer{{.VertexShader = VS, .FragmentShader = PS,
+                    .VertexDeclaration = MakeRefCount<FTestMeshDeclaration>(), .PipelineLayout = std::make_shared<const FPipelineLayoutDesc>()}});
             FDrawOrderContext Replay;
             FRHICommandListExecutor DrawExecutor(Replay);
             FSceneView View;
@@ -1837,8 +1820,8 @@ namespace
                 auto& Source = *World.GetPrimitiveSceneInfos().front();
                 const auto VS = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
                 const auto PS = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
-                const auto State = FMeshPipelineDescription{}.MakeMinimalInitializer(VS, PS, MakeRefCount<FTestMeshDeclaration>(),
-                    std::make_shared<const FPipelineLayoutDesc>());
+                const auto State = FGraphicsMinimalPipelineStateInitializer{{.VertexShader = VS, .FragmentShader = PS,
+                    .VertexDeclaration = MakeRefCount<FTestMeshDeclaration>(), .PipelineLayout = std::make_shared<const FPipelineLayoutDesc>()}};
                 FMeshDrawCommand Draw;
                 Draw.bFinalized = Draw.bCached = true;
                 Draw.VertexBindings.Shader = VS;
@@ -2603,6 +2586,18 @@ namespace
 			auto Second = First; Second.CachedPipelineId = B.GetId();
 			EXPECT_TRUE(First.MatchesForDynamicInstancing(Second));
 			EXPECT_EQ(First.GetDynamicInstancingHash(), Second.GetDynamicInstancingHash());
+#if PSO_PRECACHING_VALIDATE && MESH_DRAW_COMMAND_DEBUG_DATA
+			const auto Local = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
+			const auto Spline = FindMeshVertexFactory(FSplineMeshBatchBinding{}.GetFactoryKey());
+			ASSERT_TRUE(Local && Spline);
+			First.DebugData = {.VertexFactoryType = &Local->GetType(), .PSOCollectorIndex = 0};
+			Second.DebugData = {.VertexFactoryType = &Spline->GetType(), .PSOCollectorIndex = 0};
+			EXPECT_TRUE(First.MatchesForDynamicInstancing(Second));
+			static const FVertexFactoryType Unsupported("BucketWithoutPrecache");
+			Second.DebugData.VertexFactoryType = &Unsupported;
+			EXPECT_FALSE(First.MatchesForDynamicInstancing(Second));
+			First.DebugData = Second.DebugData = {};
+#endif
 			const auto ExpectDistinct = [&](FGraphicsMinimalPipelineStateInitializer State) {
 				const auto Owner = AcquirePersistentPipelineState(State);
 				auto Other = First;
@@ -2614,10 +2609,10 @@ namespace
 			Variant.PrimitiveTopology = EGeometryTopology::LineList;
 			ExpectDistinct(Variant);
 			Variant = AInitializer;
-			Variant.Depth.bEnableWrite = !Variant.Depth.bEnableWrite;
+			Variant.RenderState.DepthStencilState = RHICreateDepthStencilState({.bEnableWrite = true});
 			ExpectDistinct(Variant);
 			Variant = AInitializer;
-			Variant.ColorBlends[0] = FRHIColorBlendState::StraightAlpha();
+			Variant.RenderState.BlendState = RHICreateBlendState({FRHIColorBlendState::StraightAlpha()});
 			const auto Retired = AcquirePersistentPipelineState(Variant).GetId();
 			EXPECT_FALSE(Retired.Resolve());
 			ExpectDistinct(Variant);
@@ -2631,8 +2626,7 @@ namespace
 			Different = Second; Different.FragmentBindings.Parameters.push_back({.BindingIndex = 2, .Offset = 16});
 			EXPECT_FALSE(First.MatchesForDynamicInstancing(Different));
 			BInitializer = AInitializer;
-			auto& Raster = BInitializer.Rasterizer;
-			Raster.FrontFace = Raster.FrontFace == ERHIFrontFace::Clockwise ? ERHIFrontFace::CounterClockwise : ERHIFrontFace::Clockwise;
+			BInitializer.RenderState.RasterizerState = RHICreateRasterizerState({.FrontFace = ERHIFrontFace::CounterClockwise});
 			B = AcquirePersistentPipelineState(BInitializer); Second.CachedPipelineId = B.GetId();
 			EXPECT_FALSE(First.MatchesForDynamicInstancing(Second));
 			First.bCached = true;
@@ -2754,7 +2748,7 @@ namespace
 				FMeshDrawCommand Draw;
 				Draw.bCached = Draw.bFinalized = true;
 				Draw.DrawParameters = FRHIDrawIndexedArguments{3, 1, 0, 0, FirstInstance};
-				return FCachedCommandTestAccess::Store(Owner, Id, std::move(Draw), {.Pass = Pass});
+				return FCachedCommandTestAccess::Store(Owner, Id, std::move(Draw), Pass);
 			};
 			const auto Select = [&](P Pass) { return World.SelectStaticCommand(Owner, *List, 0, Pass); };
 			const auto Mask = MeshPassMask(P::Forward) | MeshPassMask(P::ShadowDepth);
@@ -2803,7 +2797,7 @@ namespace
 				FMeshDrawCommand Draw;
 				Draw.bCached = Draw.bFinalized = true;
 				Draw.DrawParameters = FRHIDrawIndexedArguments{3, Count, 0, 0, First};
-				return FCachedCommandTestAccess::Store(Owner, Id, std::move(Draw), {.Pass = Pass});
+				return FCachedCommandTestAccess::Store(Owner, Id, std::move(Draw), Pass);
 			};
 			const auto Select = [&](FPrimitiveSceneInfo& Owner, P Pass) {
 				return World.SelectStaticCommand(Owner, *Owner.GetStaticMeshes(), 0, Pass).Command;
@@ -2977,7 +2971,7 @@ namespace
 			auto& B = *World.GetPrimitiveSceneInfos()[1];
 			auto Publish = [&](FPrimitiveSceneInfo& Owner, float Width, uint32 Instances, FGraphicsMinimalPipelineStateId& State) {
 				FGraphicsMinimalPipelineStateInitializer Value{{.VertexDeclaration = new FTestMeshDeclaration}};
-				Value.Rasterizer.LineWidth = Width;
+				Value.RenderState.RasterizerState = RHICreateRasterizerState({.LineWidth = Width});
 				auto Pipeline = AcquirePersistentPipelineState(Value);
 				State = Pipeline.GetId();
 				FCachedCommandTestAccess::Prepare(Owner, MeshPassMask(EMeshPipelinePass::Forward));
@@ -3026,7 +3020,7 @@ namespace
 		EXPECT_FALSE(Direct.Resolve());
 	}
 
-	TEST_F(FGPUSceneTests, StaticBucketsRespectPipelineSelectionAndSceneIdentity)
+	TEST_F(FGPUSceneTests, StaticBucketsShareCompatibleCommandsWithinOneScene)
 	{
 		using namespace RendererPrivate;
 		constexpr auto Pass = EMeshPipelinePass::Forward;
@@ -3036,28 +3030,31 @@ namespace
 		AddStaticCommandTestPrimitives(*OtherWorld, 1);
 		EnqueueRenderCommand("StaticBucketSelection", [&](FRHICommandListImmediate&) {
 			const auto Pipeline = AcquirePersistentPipelineState({{.VertexDeclaration = new FTestMeshDeclaration}});
-			const auto Publish = [&](FPrimitiveSceneInfo& Owner, FXxHash64 Factory, FXxHash64 Layout) {
+			const auto Publish = [&](FPrimitiveSceneInfo& Owner, bool UsesView = false) {
 				FMeshDrawCommand Draw;
 				Draw.bFinalized = Draw.bCached = true;
+#if DURIN_WITH_EDITOR
+				Draw.bUsesMaterialView = UsesView;
+#endif
 				Draw.DrawParameters = FRHIDrawIndexedArguments{3, 1, 0, 0, 0};
 				FCachedCommandTestAccess::Prepare(Owner, MeshPassMask(Pass));
-				FCachedCommandTestAccess::Store(Owner, Pipeline, std::move(Draw), {.FactoryKey = Factory, .LayoutKey = Layout});
+				FCachedCommandTestAccess::Store(Owner, Pipeline, std::move(Draw), Pass);
 				return Owner.GetScene()->SelectStaticCommand(Owner, *Owner.GetStaticMeshes(), 0, Pass);
 			};
 			const auto& Owners = World.GetPrimitiveSceneInfos();
-			const auto A = Publish(*Owners[0], FXxHash64{1}, FXxHash64{1});
-			const auto OtherLayout = Publish(*Owners[1], FXxHash64{1}, FXxHash64{2});
-			const auto OtherFactory = Publish(*Owners[2], FXxHash64{2}, FXxHash64{1});
-			ASSERT_TRUE(A.Command && OtherLayout.Command && OtherFactory.Command);
-			for (const auto& Different : {OtherLayout, OtherFactory})
-			{
-				EXPECT_NE(A.Source.StateBucketId, Different.Source.StateBucketId);
-				EXPECT_EQ(A.Command->GetDynamicInstancingHash(), Different.Command->GetDynamicInstancingHash());
-				EXPECT_TRUE(A.Command->MatchesForDynamicInstancing(*Different.Command));
-			}
-
+			const auto A = Publish(*Owners[0]);
+			const auto Same = Publish(*Owners[1]);
+			ASSERT_TRUE(A.Command && Same.Command);
+			EXPECT_EQ(A.Command, Same.Command);
+			EXPECT_EQ(A.Source.StateBucketId, Same.Source.StateBucketId);
+#if DURIN_WITH_EDITOR
+			const auto Animated = Publish(*Owners[2], true);
+			ASSERT_TRUE(Animated.Command);
+			EXPECT_NE(A.Command, Animated.Command);
+			EXPECT_TRUE(Animated.Command->bUsesMaterialView);
+#endif
 			auto& Foreign = *OtherWorld->GetPrimitiveSceneInfos().front();
-			const auto Other = Publish(Foreign, FXxHash64{1}, FXxHash64{1});
+			const auto Other = Publish(Foreign);
 			ASSERT_TRUE(Other.Command);
 			ASSERT_EQ(A.Source, Other.Source);
 			EXPECT_NE(A.Command, Other.Command);

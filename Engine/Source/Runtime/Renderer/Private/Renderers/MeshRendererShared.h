@@ -6,7 +6,7 @@
 #include "Materials/MaterialShaderMap.h"
 #include "Renderers/MeshVertexFactory.h"
 
-#include "Renderers/MeshRenderingCommon.h"
+#include "Renderers/MeshRenderPreparationCommon.h"
 #include "Renderers/SurfaceMaterial.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/ViewPreparationMath.h"

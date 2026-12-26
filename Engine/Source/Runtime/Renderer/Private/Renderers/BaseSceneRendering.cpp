@@ -1,4 +1,5 @@
 #include "Renderers/SceneViewPreparation.h"
+#include "RHIStaticStates.h"
 #include "Renderers/ViewInfo.h"
 #include "Renderers/ScreenPass.h"
 #include "Renderers/BaseSceneRendering.h"
@@ -233,39 +234,35 @@ namespace Durin::RendererPrivate
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{ return RasterVariants(Config, Params, 4); }
-			auto DescribeMeshDraw(const FMeshPipelineState& State, FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-				EMaterialBlendMode Blend) const -> FMeshPipelineDescription override
+			auto GetRenderState(const FMaterialStaticProperties& Material,
+				const FMeshPipelineRasterOptions& Raster) const -> FMeshPassProcessorRenderState override
 			{
-				FMeshPipelineDescription Result{.Topology = Topology, .Rasterizer = State.Rasterizer, .Depth = State.Depth};
+				const auto& Rasterizer = GetMeshRasterizerState(Material, Raster);
 				if constexpr (Pass == EMeshPipelinePass::Sky || Pass == EMeshPipelinePass::HybridSky)
+					return {Rasterizer, GetStaticDepthStencilState<Pass == EMeshPipelinePass::HybridSky, false, ERHIDepthCompareOp::Equal>()};
+				if constexpr (Pass == EMeshPipelinePass::SingleLayerWater)
 				{
-					Result.RenderTargets = Pass == EMeshPipelinePass::Sky ? RenderTargetLayouts::MakeSceneTargets() : RenderTargetLayouts::MakeGraphHybridSceneBootstrap();
-					Result.Depth.bEnableWrite = false;
-					Result.Depth.bEnableTest = Pass == EMeshPipelinePass::HybridSky;
-					Result.Depth.CompareOp = ERHIDepthCompareOp::Equal;
-					return Result;
+					constexpr auto RGB = ERHIColorWriteMask::Red | ERHIColorWriteMask::Green | ERHIColorWriteMask::Blue;
+					return {Rasterizer, GetStaticDepthStencilState<true, false, ERHIDepthCompareOp::Equal>(), GetStaticBlendState<RGB>()};
 				}
-				if constexpr (Pass == EMeshPipelinePass::Forward) Result.RenderTargets = RenderTargetLayouts::MakeSceneTargets();
-				else if constexpr (Pass == EMeshPipelinePass::SingleLayerWater)
-				{
-					Result.RenderTargets = RenderTargetLayouts::MakeGraphSingleLayerWater();
-					Result.Depth.bEnableWrite = false;
-					Result.Depth.CompareOp = ERHIDepthCompareOp::Equal;
-					Result.ColorBlends[0].ColorWriteMask =
-						ERHIColorWriteMask::Red | ERHIColorWriteMask::Green | ERHIColorWriteMask::Blue;
-					return Result;
-				}
-				else if constexpr (Pass == EMeshPipelinePass::SingleLayerWaterDepth)
-				{
-					Result.RenderTargets = RenderTargetLayouts::MakeGraphSingleLayerWaterDepth();
-					Result.Depth.bEnableWrite = true;
-					Result.Depth.CompareOp = ERHIDepthCompareOp::DepthNear;
-					return Result;
-				}
-				else Result.RenderTargets = RenderTargetLayouts::MakeGraphSceneColorDepthLoad();
-				Result.ColorBlends[0] = State.ColorBlend;
-				if (Blend == EMaterialBlendMode::Translucent) Result.ColorBlends[1].ColorWriteMask = ERHIColorWriteMask::None;
-				return Result;
+				if constexpr (Pass == EMeshPipelinePass::SingleLayerWaterDepth)
+					return {Rasterizer, GetStaticDepthStencilState<true, true, ERHIDepthCompareOp::DepthNear>()};
+
+				const bool Translucent = Material.BlendMode == EMaterialBlendMode::Translucent;
+				const bool Write = Material.DepthWritePolicy == EMaterialDepthWritePolicy::Enabled
+					|| (Material.DepthWritePolicy == EMaterialDepthWritePolicy::Automatic && !Translucent);
+				return {Rasterizer, Write ? GetStaticDepthStencilState<true, true, ERHIDepthCompareOp::DepthNearOrEqual>()
+					: GetStaticDepthStencilState<true, false, ERHIDepthCompareOp::DepthNearOrEqual>(),
+					Translucent ? GetStaticBlendState<ERHIColorWriteMask::All, true>() : GetStaticBlendState<>()};
+			}
+			auto GetPSOPrecacheRenderTargets() const -> FRHIRenderTargetLayout override
+			{
+				if constexpr (Pass == EMeshPipelinePass::Sky || Pass == EMeshPipelinePass::Forward)
+					return RenderTargetLayouts::MakeSceneTargets();
+				if constexpr (Pass == EMeshPipelinePass::HybridSky) return RenderTargetLayouts::MakeGraphHybridSceneBootstrap();
+				if constexpr (Pass == EMeshPipelinePass::SingleLayerWater) return RenderTargetLayouts::MakeGraphSingleLayerWater();
+				if constexpr (Pass == EMeshPipelinePass::SingleLayerWaterDepth) return RenderTargetLayouts::MakeGraphSingleLayerWaterDepth();
+				return RenderTargetLayouts::MakeGraphSceneColorDepthLoad();
 			}
 		};
 		template<EMeshPipelinePass Pass>

@@ -8,7 +8,6 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "RHIResources.h"
 #include "RHIShaderParameters.h"
-#include "Renderers/MeshPipelineDescription.h"
 #include "RendererAPI.h"
 
 namespace Durin

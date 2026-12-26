@@ -14,10 +14,10 @@ namespace Durin::RendererPrivate
 		}
 
 		static auto Store(FPrimitiveSceneInfo& Owner, FGraphicsMinimalPipelineStateRef Pipeline,
-			FMeshDrawCommand Command, const FMeshDrawSelection& Selection = {})
+			FMeshDrawCommand Command, EMeshPipelinePass Pass = EMeshPipelinePass::Forward)
 		{
 			return FCachedPassMeshDrawListContextDeferred::StoreCommand(Owner, 0,
-				std::move(Pipeline), Selection, std::move(Command));
+				std::move(Pipeline), Pass, std::move(Command));
 		}
 	};
 }

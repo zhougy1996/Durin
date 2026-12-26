@@ -38,6 +38,16 @@ namespace Durin::RendererPrivate
 	{
 		if (!CanMatch(*this) || !CanMatch(Other) || CachedPipelineId != Other.CachedPipelineId)
 			return false;
+#if DURIN_WITH_EDITOR
+		if (bUsesMaterialView != Other.bUsesMaterialView) return false;
+#endif
+#if PSO_PRECACHING_VALIDATE && MESH_DRAW_COMMAND_DEBUG_DATA
+		// Only uncovered PSOs use the submitting factory to classify a miss.
+		const auto CanTrack = [](const FMeshDrawCommandDebugData& Data) {
+			return PSOPrecacheValidation::CanReportMiss(Data.PSOCollectorIndex, Data.VertexFactoryType);
+		};
+		if (CanTrack(DebugData) != CanTrack(Other.DebugData)) return false;
+#endif
 		return DrawParameters == Other.DrawParameters && MatchesStreamsAndBindings(*this, Other);
 	}
 
@@ -62,7 +72,7 @@ namespace Durin::RendererPrivate
 		return uint32(Hash) ^ uint32(Hash >> 32);
 	}
 
-	auto FStateBucketMap::Acquire(FMeshDrawCommand&& Draw, FXxHash64 FactoryKey, FXxHash64 LayoutKey) -> int32
+	auto FStateBucketMap::Acquire(FMeshDrawCommand&& Draw) -> int32
 	{
 		const auto Hash = Draw.GetDynamicInstancingHash();
 		const auto [First, Last] = Lookup.equal_range(Hash);
@@ -70,15 +80,14 @@ namespace Durin::RendererPrivate
 		{
 			auto& Bucket = *Buckets.Find(It->second);
 			const auto& Stored = Bucket.Draw;
-			if (Bucket.FactoryKey == FactoryKey && Bucket.LayoutKey == LayoutKey
-				&& Stored.MatchesForDynamicInstancing(Draw))
+			if (Stored.MatchesForDynamicInstancing(Draw))
 			{
 				++Bucket.Num;
 				return It->second;
 			}
 		}
 
-		const int32 Id = Buckets.Emplace(std::move(Draw), FactoryKey, LayoutKey, Hash, 1u);
+		const int32 Id = Buckets.Emplace(std::move(Draw), Hash, 1u);
 		try
 		{
 			Lookup.emplace(Hash, Id);
@@ -208,11 +217,10 @@ namespace Durin
 	}
 
 	auto FCachedPassMeshDrawListContextDeferred::StoreCommand(FPrimitiveSceneInfo& Owner, uint32 MeshIndex,
-		FGraphicsMinimalPipelineStateRef Pipeline, const FMeshDrawSelection& Selection,
+		FGraphicsMinimalPipelineStateRef Pipeline, EMeshPipelinePass Pass,
 		FMeshDrawCommand Command) -> FCachedMeshDrawCommandInfo
 	{
 		require(Command.bFinalized && Command.bCached && !Command.CachedPipelineId && Pipeline);
-		const auto Pass = Selection.Pass;
 		auto& Scene = *Owner.GetScene();
 		const auto Index = Owner.GetStaticMeshRelevance(MeshIndex).GetStaticMeshCommandInfoIndex(Pass);
 		require(Index != INDEX_NONE);
@@ -226,8 +234,7 @@ namespace Durin
 
 		FCachedMeshDrawCommandInfo Info{.MeshPass = Pass};
 		if (bShare)
-			Info.StateBucketId = Scene.CachedMeshDrawCommandStateBuckets[Slot].Acquire(
-				std::move(Command), Selection.FactoryKey, Selection.LayoutKey);
+			Info.StateBucketId = Scene.CachedMeshDrawCommandStateBuckets[Slot].Acquire(std::move(Command));
 		else
 			Info.CommandIndex = Scene.CachedDrawLists[Slot].Commands.Emplace(std::move(Command));
 

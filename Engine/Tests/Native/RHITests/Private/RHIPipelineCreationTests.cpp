@@ -10,6 +10,7 @@
 #include "Backend/RHIPipelineStateCacheBackend.h"
 #include "RHICapabilities.h"
 #include "RHICommandList.h"
+#include "RHIStaticStates.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
 #include "Tasks/Task.h"
@@ -40,6 +41,17 @@ namespace Durin
 			};
 		}
 	};
+
+	TEST_F(FRHIPipelineCreationTests, StaticAndDynamicFixedStatesSharePipelineIdentity)
+	{
+		const auto& Raster = GetStaticRasterizerState<ERHIPolygonMode::Fill, ERHICullMode::Back, ERHIFrontFace::CounterClockwise, true>();
+		EXPECT_EQ(Raster, RHICreateRasterizerState({.FrontFace = ERHIFrontFace::CounterClockwise, .bEnableDepthBias = true}));
+		EXPECT_NE(Raster, GetStaticRasterizerState<>());
+		const auto& Depth = GetStaticDepthStencilState<true, true, ERHIDepthCompareOp::DepthNearOrEqual>();
+		EXPECT_EQ(Depth, RHICreateDepthStencilState({.bEnableTest = true, .bEnableWrite = true, .CompareOp = ERHIDepthCompareOp::DepthNearOrEqual}));
+		const auto& Blend = GetStaticBlendState<ERHIColorWriteMask::All, true>();
+		EXPECT_EQ(Blend, RHICreateBlendState({FRHIColorBlendState::StraightAlpha()}));
+	}
 
 	TEST_F(FRHIPipelineCreationTests, CompilationWaitSharesReadyResult)
 	{

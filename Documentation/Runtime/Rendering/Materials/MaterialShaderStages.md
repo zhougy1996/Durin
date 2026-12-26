@@ -277,7 +277,7 @@ query selects one factory partition before looking up any stage.
 Every lookup in that partition uses the registered type and permutation.
 Both index lookup and stage selection check the resident shader's resource
 slot against the entry and compiled code, including bounds, variant, frequency
-and entry point. Any mismatch fails the whole selection and clears its output.
+and entry point. A mismatch returns false and clears the entire selection.
 A shared fragment has a separate instance in each eligible partition.
 These instances use the same resource
 index for their bytecode and lazy RHI shader. Cook and compilation operate on
@@ -287,15 +287,13 @@ query establishes stage availability. Cross-stage incompatibility can still
 reject pipeline preparation.
 
 For mesh draws and PSO collection, `FMeshPassProcessor` selects stages
-once per candidate during material admission. The selected `FMeshPassShaders`
-retains the map content and associates its stages with the pass, factory,
-layout, blend mode and shading model. Only the processor can set this
-association. Independent factories with equal stable keys can request
-different vertex types or permutations. Pipeline preparation and command
-emission verify those inputs. The command also requires the selected map
-owner and matching final draw state. Precache can reuse the same selection
-for multiple raster variants. Shadow fallback retains the requested
-material's raster settings.
+once per candidate during material admission. The shader map resolves shader
+types and permutations in the requested vertex factory partition. The resulting
+`FMaterialShaders` keeps the selected content alive. Draw generation uses
+those stages to resolve device shaders and the pipeline layout once per
+batch. Precache shares those resources across raster variants. A layout
+merge failure is diagnosed at resolution. Shadow fallback retains the
+requested material's raster settings.
 
 Count logical instances across the root and all eligible factory partitions.
 Count compiled variants by resource slot and distinct binaries by code hash.

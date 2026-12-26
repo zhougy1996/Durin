@@ -11,7 +11,7 @@
 #include "Renderers/ViewUniformBuffer.h"
 #include "Profiling/Profiling.h"
 
-#include "Renderers/MeshRenderingCommon.h"
+#include "Renderers/MeshRenderPreparationCommon.h"
 #include "RenderingThread.h"
 #include "RenderResource.h"
 #include "Resources/DefaultTextureResources.h"
