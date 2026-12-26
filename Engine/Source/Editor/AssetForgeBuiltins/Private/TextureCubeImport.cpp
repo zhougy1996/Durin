@@ -1,4 +1,6 @@
 #include "AssetImportTask.h"
+#include "TextureDDSImport.h"
+#include "Misc/StringHelper.h"
 #include "Misc/PackageFilePath.h"
 #include "Texture/TextureCube.h"
 #include "AssetForge/Builtins/TextureCubeImport.h"
@@ -185,7 +187,13 @@ namespace Durin::AssetForge::Builtins
 		: Super(ObjectInitializer)
 	{
 		SupportedClass = DTextureCube::StaticClass();
-		Formats = {"png", "jpg", "jpeg", "bmp", "tga", "hdr"};
+		Formats = {"png", "jpg", "jpeg", "bmp", "tga", "hdr", "dds"};
+	}
+
+	auto DTextureCubeFactory::MatchesSourceHeader(std::string_view Extension, FByteView Header) const -> std::expected<bool, std::string>
+	{
+		if (Extension != "dds") return true;
+		return MatchesDDSHeader(Header, Image::EDDSDimension::Cube);
 	}
 
 	auto DTextureCubeFactory::ConfigureImportTask(const DAssetImportTask& Task, const DObject* Existing,
@@ -194,10 +202,19 @@ namespace Durin::AssetForge::Builtins
 		if (!Super::ConfigureImportTask(Task, nullptr, Warn, Restore)) return false;
 		if (Existing && !Task.bReplaceExistingSettings)
 		{
-			Restore = [this, Faces = FaceSettings, Panorama = PanoramaSettings] { FaceSettings = Faces; PanoramaSettings = Panorama; };
 			const auto* Texture = Cast<DTextureCube>(Existing);
-			if (SourceLayout != Texture->GetSourceLayout())
-			{ (Warn ? *Warn : FFeedbackContext::Get()).Error("Retaining cube import settings requires the same source layout."); return false; }
+			const bool DDS = IsDDSFile(Task.Filename);
+			if (DDS != (GetSlicedDDSSource(*Texture) != nullptr) || (!DDS && SourceLayout != Texture->GetSourceLayout()))
+			{
+				(Warn ? *Warn : FFeedbackContext::Get()).Error("Retaining cube import settings requires the same source layout.");
+				return false;
+			}
+			Restore = [this, Faces = FaceSettings, Panorama = PanoramaSettings, Override = DDSOverride] {
+				FaceSettings = Faces;
+				PanoramaSettings = Panorama;
+				DDSOverride = Override;
+			};
+			if (DDS) DDSOverride = Texture->IsSRGB();
 			FaceSettings.bSRGB = Texture->IsSRGB();
 			PanoramaSettings = {Texture->GetPanoramaFaceDimension(), Texture->GetPanoramaExposureEV(), Texture->GetOutput()};
 		}
@@ -234,6 +251,12 @@ namespace Durin::AssetForge::Builtins
 		auto* Package = Cast<DPackage>(InParent);
 		if (!Package || !Package->IsAssetPackage())
 			return Reject(EFactoryError::AssetPackageParent);
+		if (IsDDSFile(Filename))
+		{
+			auto Imported = ImportSlicedDDS(InClass, *Package, InName, Flags, Filename,
+				Warn ? *Warn : FFeedbackContext::Get(), bOutOperationCanceled, DDSOverride);
+			return Imported ? *Imported : Failed(std::move(Imported.error()));
+		}
 		auto* Texture = NewObject<DTextureCube>(InClass, Package, InName, Flags);
 		if (!Texture) return Reject(EFactoryError::ObjectCreation);
 
@@ -289,6 +312,9 @@ namespace Durin::AssetForge::Builtins
 		const DObject& Object) const -> FReimportCapabilities
 	{
 		const auto* Texture = Cast<DTextureCube>(&Object);
+		if (Texture && Texture->GetPackage())
+			if (const auto* DDS = GetSlicedDDSSource(*Texture))
+				return {.bCanReimport = !DDS->Hint.empty(), .bCanReimportFromFile = true};
 		if (!Texture || !Texture->GetPackage())
 			return {.Diagnostic = "Only packaged TextureCube assets can be reimported."};
 		const DAssetImportData* Data = Texture->GetAssetImportData();
@@ -315,6 +341,12 @@ namespace Durin::AssetForge::Builtins
 		DObject& Object, FReimportCompletion Completion) const -> void
 	{
 		auto* Texture = Cast<DTextureCube>(&Object);
+		if (Texture && GetSlicedDDSSource(*Texture))
+		{
+			auto Result = ReimportSlicedDDS(*Texture);
+			if (Completion) Completion(std::move(Result));
+			return;
+		}
 		std::string Error;
 		bool bSucceeded = false;
 		if (Texture && Texture->GetSourceLayout()
@@ -368,6 +400,12 @@ namespace Durin::AssetForge::Builtins
 		-> void
 	{
 		auto* Texture = Cast<DTextureCube>(&Object);
+		if (Texture && GetSlicedDDSSource(*Texture))
+		{
+			auto Result = ReimportSlicedDDS(*Texture, Filenames);
+			if (Completion) Completion(std::move(Result));
+			return;
+		}
 		std::string Error;
 		bool bSucceeded = false;
 		if (Texture && Texture->GetSourceLayout()
@@ -398,7 +436,7 @@ namespace Durin::AssetForge::Builtins
 
 	auto IsTextureCubeFaceSourceExtension(std::string_view Extension) -> bool
 	{
-		return IsTexture2DSourceExtension(Extension);
+		return IsTexture2DSourceExtension(Extension) && StringUtils::FoldAscii(Extension) != ".dds";
 	}
 
 	auto IsTextureCubePanoramaSourceExtension(std::string_view Extension) -> bool

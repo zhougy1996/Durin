@@ -82,18 +82,11 @@ namespace Durin
 		if (!Source.IsValid() || Source.GetKind() != ETextureSourceKind::TextureCube)
 			return Result;
 		const FTextureSource::FMipData Mips = Source.GetMipData();
-		const Image::FImageView View = Mips.GetMipImage(0, 0, 0);
-		if (!View.IsValid() || View.GetInfo().Format != Image::ERawImageFormat::RGBA8
-			|| View.GetInfo().SliceCount != TextureCubeFaceCount) return {};
-		const uint64 FaceBytes = static_cast<uint64>(Source.GetWidth()) * Source.GetHeight() * 4;
-		if (Mips.GetData().GetSize() != FaceBytes * TextureCubeFaceCount) return {};
-		for (size_t Index = 0; Index < TextureCubeFaceCount; ++Index)
-		{
-			auto FaceImage = Image::FImage::TryCreate({.Width = Source.GetWidth(), .Height = Source.GetHeight(),
-				.Format = Image::ERawImageFormat::RGBA8}, View.GetBuffer().MakeView(Index * FaceBytes, FaceBytes));
-			if (!FaceImage) return {};
-			Result.Faces[Index] = std::move(*FaceImage);
-		}
+		if (Source.GetFormat() != ETextureSourceFormat::RGBA8 || Source.GetWidth() != Source.GetHeight()
+			|| Source.GetBlocks().size() != 1 || Source.GetLayers().size() != 1
+			|| Source.GetBlocks().front().NumSlices != TextureCubeFaceCount || Source.GetDepth() != 1) return {};
+		for (uint32 Level = 0; Level < Source.GetLayers().front().NumMips; ++Level)
+			if (!Result.AppendLevel(std::max(1u, Source.GetWidth() >> std::min(Level, 31u)), Mips.GetMipData(0, 0, Level))) return {};
 		Result.SourceChannelCount = Source.GetSourceChannelCount();
 		Result.TransparencyMask = Source.GetTransparencyMask();
 		return Result.IsValid() ? std::move(Result) : FTextureCubeFaceImages{};

@@ -4,6 +4,54 @@ Summary: Defines the asset-independent encoded-image codec boundary owned by Cor
 
 Modules: Core
 
+`Image/ImageLayout.h` computes the tight byte range of one mip from square
+block geometry, extent and starting offset. Raw texels use a block size of
+one. Positive dimensions round up to whole blocks. Slice pitch spans one
+XY plane, total bytes cover depth and all slices, and the exclusive end
+offset starts the next tightly packed range. Zero geometry or overflow
+returns an empty layout. Check `TotalBytes` before using any field.
+`FImageExtent::NextMip` halves spatial dimensions down to one and keeps
+the slice count fixed. Only volume depth belongs in the shrinking axis.
+Callers own byte budgets, source row padding and GPU copy alignment.
+
+`Image/DDSFile.h` owns DDS container inspection. `FDDSFile::Inspect` needs
+128 header bytes for legacy files or 148 for DX10. It returns metadata and
+the expected file size without proving payload availability. `Open` accepts
+only an exact-length immutable snapshot and retains it. Both reject invalid
+geometry, unsupported encodings, partial mip chains and more than 65,536
+layer/face/mip combinations. The index stores one chain of at most 32 mips.
+Depth planes belong to a volume mip. Array elements and cube faces repeat
+the chain in layer, face, mip order.
+
+`GetMip` reports absolute file offsets and separate tight and file pitches.
+Only explicit legacy DWORD padding distinguishable at the top level applies
+to all rows. Otherwise lower mips stay tight. `GetRow` returns a retained
+view of one unpadded texel or block row, or an empty buffer for invalid
+coordinates. Neither API decodes pixels, verifies alpha against texels or
+admits an asset. Header errors carry an owned diagnostic and distinguish
+invalid data, unsupported formats and resource limits.
+
+`FDDSFile::Decode` preflights every mip, layer, face and depth plane against
+the caller's aggregate byte limit and the 512 MiB raw-image ceiling. Each
+successful mip is an immutable view into one shared allocation. Slices run
+in array element then cube face order, with depth stored inside each slice.
+Source gamma and alpha hints survive decoding. Usage, gamma conversion,
+normal reconstruction and mip generation stay with asset and build policy.
+
+| DDS storage | Raw image result |
+| --- | --- |
+| R8, R16, RG8 | G8, G16, RG8 respectively |
+| RGBA8, BGRA8, BGRX8, BC1/2/3/7 | RGBA8 with X forced opaque |
+| BC4/5 UNORM | G8 or RG8 |
+| BC4/5 SNORM | R16F or RGBA16F with signed XY, zero Z and unit alpha |
+| BC6H unsigned or signed, RGBA16F | RGBA16F with unit alpha for BC6H |
+
+Only visible pixels contribute to transparency, across every supplied mip.
+Reserved BC modes, non-finite half values and opaque declarations contradicted
+by pixels fail the entire decode. Errors never expose partially filled
+views. Decode is synchronous. A cancelable caller checks its task before
+starting and before consuming the returned views.
+
 `Image/Image.h` owns the shared raw-image vocabulary: checked image descriptions,
 format and gamma metadata, owning images, immutable lifetime-safe views,
 conversion, and channel analysis. `Image/ImageDecoder.h` is the public

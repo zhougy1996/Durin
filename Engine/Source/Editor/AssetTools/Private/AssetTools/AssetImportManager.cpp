@@ -190,9 +190,9 @@ namespace Durin::AssetToolsPrivate
 		if (Scene && !Factory) return std::unexpected("No scene import adapter supports this source and factory.");
 		if (!Factory)
 		{
-			const auto Candidates = DFactory::FindFactoriesByExtension(std::filesystem::path(Filename).extension().generic_string());
-			if (Candidates.size() != 1) return std::unexpected("Import requires one unambiguous factory for this source extension.");
-			Factory.Reset(Cast<DFactory>(NewObject(Candidates.front()->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient)));
+			auto Candidate = DFactory::FindFactoryForFile(Filename);
+			if (!Candidate) return std::unexpected(std::move(Candidate.error()));
+			Factory.Reset(Cast<DFactory>(NewObject((*Candidate)->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient)));
 		}
 		if (Factory && Factory->IsClassDefaultObject())
 			Factory.Reset(Cast<DFactory>(NewObject(Factory->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient)));

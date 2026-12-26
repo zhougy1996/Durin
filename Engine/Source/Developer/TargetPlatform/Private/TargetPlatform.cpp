@@ -14,8 +14,26 @@ namespace Durin
 			{ return Platform == ECookTargetPlatform::MacOS ? MetalShaderTarget : VulkanShaderTarget; }
 			auto GetCookedShaderTarget() const -> FShaderTargetIdentity override
 			{ return Platform == ECookTargetPlatform::MacOS ? MetalLibraryShaderTarget : VulkanShaderTarget; }
-			auto GetTextureFormat(ETargetTextureUsage Usage, bool bSRGB, bool bHasTransparency) const -> EPixelFormat override
+			auto GetTextureFormat(const FTargetTextureFormatRequest& Request) const -> EPixelFormat override
 			{
+				const auto [Usage, Format, bSRGB, bHasTransparency] = Request;
+				using enum Image::ERawImageFormat;
+				if (Format != RGBA8)
+				{
+					if (bSRGB) return EPixelFormat::Unknown;
+					if (Format == RG8 && Usage == ETargetTextureUsage::Normal) return EPixelFormat::BC5_UNORM;
+					if (Format == RGBA16F && Usage == ETargetTextureUsage::Color) return EPixelFormat::RGBA16_FLOAT;
+					if (Usage != ETargetTextureUsage::DataMask) return EPixelFormat::Unknown;
+					switch (Format)
+					{
+					case G8: return EPixelFormat::R8_UNORM;
+					case G16: return EPixelFormat::R16_UNORM;
+					case RG8: return EPixelFormat::RG8_UNORM;
+					case R16F: return EPixelFormat::R16_FLOAT;
+					case RGBA16F: return EPixelFormat::RGBA16_FLOAT;
+					default: return EPixelFormat::Unknown;
+					}
+				}
 				switch (Usage)
 				{
 				case ETargetTextureUsage::Color:

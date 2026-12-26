@@ -20,7 +20,17 @@ namespace Durin::DerivedData { class FRequestOwner; }
 
 namespace Durin::TexturePrivate
 {
+	auto ValidateTexture2DRecipe(const FTextureSource& Source, const FTexture2DBuildSettings& Settings)
+		-> std::expected<void, FTexture2DInputError>;
+
 	auto GetTexture2DBuildInputSize(const FTextureSource& Source) -> uint64;
+
+	inline auto HasCanonicalLevels(const FTextureSource& Source) -> bool
+	{
+		if (Source.GetBlocks().size() != 1 || Source.GetLayers().size() != 1) return false;
+		const auto Levels = Source.GetLayers().front().NumMips;
+		return Levels == 1 || Levels == std::bit_width(std::max({Source.GetWidth(), Source.GetHeight(), Source.GetDepth()}));
+	}
 
 	auto ToTextureSourceFormat(EVolumeTextureFormat Format) -> ETextureSourceFormat;
 
@@ -45,7 +55,7 @@ namespace Durin::TexturePrivate
 			static_cast<int>(Error.Stage), static_cast<int>(Error.Code), Error.Diagnostic);
 		if (Error.Code == ETextureBuildFailure::InvalidInput)
 			return {ETextureBuildOperationFailure::InvalidInput, Error.Diagnostic};
-		return {};
+		return {ETextureBuildOperationFailure::Failed, Error.Diagnostic};
 	}
 
 #if DURIN_WITH_EDITOR

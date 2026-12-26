@@ -38,6 +38,11 @@ namespace Durin::TexturePrivate
 	ENGINE_API auto PrepareTexture2DDefinition(const FTexture2DBuildRequest& Request)
 		-> std::expected<DerivedData::FBuildDefinition, FTexture2DBuildError>;
 
+	// Cube and volume recipes share one packed value per mip, in numeric order.
+	auto MakeSlicedTextureResolver(const FTextureSource& Source) -> std::shared_ptr<const DerivedData::IBuildInputResolver>;
+	auto ReadSlicedTextureMips(const DerivedData::FBuildInput& Input, uint32 MaxAxis)
+		-> std::vector<FSharedByteBuffer>;
+
 	ENGINE_API auto MakeTextureCubeBuildFunction() -> std::shared_ptr<const DerivedData::IBuildFunction>;
 	ENGINE_API auto MakeTextureCubeInputResolver(const FTextureSource& Source)
 		-> std::shared_ptr<const DerivedData::IBuildInputResolver>;

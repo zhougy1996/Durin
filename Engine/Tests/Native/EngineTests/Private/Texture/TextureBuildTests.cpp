@@ -13,12 +13,14 @@
 #include "DObject/PropertyChange.h"
 #include "Asset/AssetCompilingManager.h"
 #include "../DerivedDataBuildTestSupport.h"
+#include "DerivedDataRequestOwner.h"
 #include "../RejectedBuildCacheTestSupport.h"
 #include "Texture/TextureDerivedDataBuild.h"
 #include "NativeAssetTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "TextureTestSupport.h"
+#include "TextureDDSFixtures.h"
 #include "Asset/OfflinePreparation.h"
 #include "StaticMesh/StaticMesh.h"
 #include "NativeAssetRuntimeTestSupport.h"
@@ -490,7 +492,7 @@ TEST(FTexture2DTests, CompilationAdmissionRetainsInputCauseWithoutPublishing)
 		[&](Durin::FTextureOperationResult) { ++Completions; });
 	EXPECT_FALSE(Empty);
 	EXPECT_EQ(Empty.error().Code, Durin::ETextureBuildOperationFailure::InvalidInput);
-	EXPECT_FALSE(Empty.error().InputReason.empty());
+	EXPECT_FALSE(Empty.error().Diagnostic.empty());
 	EXPECT_FALSE(!Texture->IsAsyncCacheComplete());
 	EXPECT_EQ(Completions, 0u);
 	EXPECT_FALSE(Texture->HasPlatformData());
@@ -513,7 +515,7 @@ TEST(FTexture2DTests, CompilationAdmissionRetainsInputCauseWithoutPublishing)
 	const auto Invalid = Texture->CachePlatformData(Durin::MakeTexture2DBuildRequest(Source, {.Usage = static_cast<Durin::ETextureUsage>(255)}).value());
 	EXPECT_FALSE(Invalid);
 	EXPECT_EQ(Invalid.error().Code, Durin::ETextureBuildOperationFailure::InvalidInput);
-	EXPECT_EQ(Invalid.error().InputReason, "Texture2D build settings are invalid.");
+	EXPECT_EQ(Invalid.error().Diagnostic, "Texture2D build settings are invalid.");
 	EXPECT_FALSE(Texture->HasPlatformData());
 }
 
@@ -1026,22 +1028,34 @@ TEST(FTexture2DBuildModuleTests, RepairsInvalidCachedMipsWithoutChangingTheSourc
 	EXPECT_EQ(Request.Source.GetIdentity(), Identity);
 }
 
-TEST(FTexture2DBuildModuleTests, ReturnsDiagnosticsAndCancelsInsideMipGeneration)
+TEST(FTexture2DBuildModuleTests, CanceledOwnerSkipsRecipeAndCacheAccess)
+{
+	using namespace Durin;
+	auto Pixels = Image::FImage::TryCreate({.Width = 8, .Height = 8,
+		.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(8 * 8 * 4));
+	ASSERT_TRUE(Pixels);
+	FTextureSource Source;
+	ASSERT_TRUE(Source.Init2D(Pixels->GetView(), 4));
+	auto Request = MakeTexture2DBuildRequest(Source);
+	ASSERT_TRUE(Request);
+	auto Cache = std::make_shared<Testing::FRejectedBuildCache>(GetTextureBuildDescriptor(ETextureBuildKind::Texture2D));
+	struct FRestore { ~FRestore() { AssetPrivate::SetTextureAsyncCacheForTests({}); } } Restore;
+	AssetPrivate::SetTextureAsyncCacheForTests(DerivedData::Private::CreateCacheForBackend(Cache, TexturePrivate::TextureCacheDispatchLimits));
+	DerivedData::FRequestOwner Owner;
+	Owner.Cancel();
+	auto Product = BuildTexture2DPlatformData(*Request, &Owner);
+	ASSERT_FALSE(Product);
+	EXPECT_EQ(Product.error().Code, ETexture2DBuildError::Cancelled);
+	EXPECT_EQ(Cache->Reads, 0u);
+	EXPECT_EQ(Cache->Writes, 0u);
+}
+
+TEST(FTexture2DBuildModuleTests, ReturnsDiagnosticsForInvalidInput)
 {
 	using namespace Durin;
 	const auto Invalid = BuildTexture2D({});
 	ASSERT_FALSE(Invalid);
 	EXPECT_FALSE(Invalid.error().empty());
-	auto Source = Image::FImage::TryCreate({.Width = 8, .Height = 8,
-		.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(8 * 8 * 4));
-	ASSERT_TRUE(Source);
-	std::vector<Image::FImage> Mips{std::move(*Source)};
-	uint32 Checks = 0;
-	const auto Canceled = BuildTexture2D({.SourceMips = Mips,
-		.ShouldCancel = [&] { return ++Checks >= 3; }});
-	ASSERT_FALSE(Canceled);
-	EXPECT_GE(Checks, 3u);
-	EXPECT_NE(Canceled.error().find("cancel"), std::string::npos);
 }
 
 TEST(FTexture2DTests, TerminalRequestsRetireObjectRecordsAndBoundDiagnostics)
@@ -1103,7 +1117,7 @@ TEST(FTexture2DTests, BuildStatusReportsApplicationFailureAndClearsOnRetry)
 	const auto Failed = Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture);
 	EXPECT_TRUE(Texture->IsAsyncCacheComplete());
 	EXPECT_EQ(Failed.Phase, Durin::ETexture2DCompilationPhase::Failed);
-	EXPECT_EQ(Failed.Diagnostic, "Texture build failed.");
+	EXPECT_NE(Failed.Diagnostic.find("source mismatch"), std::string::npos);
 
 	Texture->SetSource(Source.CopyTornOff());
 	ASSERT_TRUE(Submit());
@@ -1431,6 +1445,8 @@ TEST(FTexture2DTests, SamePathReplacementCannotReceiveDestroyedOwnerCompletion)
 	EXPECT_EQ(ReplacementResult->Status, Durin::ETextureCompilationStatus::Failed);
 	const auto Diagnostic = Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Replacement);
 	EXPECT_EQ(Diagnostic.Diagnostic, "Texture2D build settings are invalid.");
+	EXPECT_EQ(ReplacementResult->Diagnostic, Diagnostic.Diagnostic);
+	EXPECT_TRUE(FirstResult->Diagnostic.empty());
 	EXPECT_EQ(Diagnostic.AssetIdentity, Replacement->GetObjectPath());
 	EXPECT_EQ(Durin::FAssetCompilingManager::Get().GetNumRemainingAssets(), 0u);
 }
@@ -2243,7 +2259,7 @@ TEST(FTexture2DTests, AsyncCompilationRetiresPreviousRequestBeforeReplacement)
 	EXPECT_TRUE(Imported.Asset->FinishCachePlatformData(10.0)); // The failed request retains the prior usable product.
 	ASSERT_TRUE(FailedResult.has_value());
 	EXPECT_EQ(FailedResult->Status, Durin::ETextureCompilationStatus::Failed);
-	EXPECT_EQ(FailedResult->Diagnostic, "Texture build failed.");
+	EXPECT_EQ(FailedResult->Diagnostic, "Texture2D build settings are invalid.");
 
 	Durin::FTextureSource FirstSource;
 	Durin::FTextureSource SecondSource;
@@ -2280,7 +2296,7 @@ TEST(FTexture2DTests, AsyncCompilationRetiresPreviousRequestBeforeReplacement)
 		Durin::ETextureCompilationStatus::Succeeded);
 	EXPECT_EQ(FirstCompletionCount, 1);
 	EXPECT_TRUE(SecondResult->Diagnostic.empty());
-	EXPECT_EQ(FailedResult->Diagnostic, "Texture build failed.");
+	EXPECT_EQ(FailedResult->Diagnostic, "Texture2D build settings are invalid.");
 }
 
 TEST(FTexture2DTests, UsagePresetsChooseColorSpaceAndMipFilter)
@@ -2573,24 +2589,6 @@ TEST(FTexture2DTests, SharedSourceSlicesStayImmutableDuringWorkerBuild)
 	EXPECT_EQ(Supplied.Mips.size(), 2u);
 	EXPECT_TRUE(std::ranges::equal(Storage.GetBytes(), Expected));
 	EXPECT_TRUE(std::ranges::equal(Generated.Mips.front().Pixels, Supplied.Mips.front().Pixels));
-}
-
-TEST(FTexture2DTests, CancellationObservedInsideCompressionDiscardsTheMip)
-{
-	using namespace Durin;
-	constexpr uint32 Size = 32;
-	FByteBuffer Pixels(Size * Size * 4);
-	auto Source = Image::FImage::TryCreate({.Width = Size, .Height = Size,
-		.Format = Image::ERawImageFormat::RGBA8}, Pixels);
-	ASSERT_TRUE(Source);
-	const TextureMipBuilder::FBuildTextureMipsRequest Request{
-		.SourceMips = std::span(&*Source, 1), .Settings = {.bSRGB = false}, .PixelFormat = EPixelFormat::BC1_UNORM};
-	std::atomic<int> Checks = 0;
-	// A single positive poll during the first mip must discard every partially encoded row.
-	const TextureMipBuilder::FBuildExecutionOptions Options{.ShouldCancel = [&] { return ++Checks == 8; }};
-	auto Result = TextureMipBuilder::BuildTextureMips(Request, &Options);
-	ASSERT_FALSE(Result);
-	EXPECT_EQ("Mip 0 compression failed: Texture build cancelled.", Result.error());
 }
 
 TEST(FTexture2DTests, ParallelCompressionMatchesSerialBytes)
@@ -3210,7 +3208,7 @@ TEST(FTexture2DTests, PropertySettersRetainInvalidSettingsAndCompilationCauses)
 	{
 		EXPECT_FALSE(*Result);
 		EXPECT_EQ(Result->error().Code, ETextureBuildOperationFailure::InvalidInput);
-		EXPECT_FALSE(Result->error().InputReason.empty());
+		EXPECT_FALSE(Result->error().Diagnostic.empty());
 	}
 	EXPECT_EQ(Texture->GetUsage(), OriginalUsage);
 	EXPECT_EQ(Texture->GetCompressionQuality(), OriginalQuality);
@@ -3318,4 +3316,105 @@ TEST(FTextureSourceTests, ShippedTextureAndMeshSourcesRoundTripThroughSavedPacka
 			<< " before=" << Before << " after=" << After << std::endl;
 		ASSERT_TRUE(UnloadPackage(Path));
 	}
+}
+
+TEST(FTexture2DBuildModuleTests, DDSInputsPreservePrecisionAndExplicitVectorIntent)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	InitializeTextureImportMount();
+	FScopedDerivedDataCacheRoot CacheRoot(Testing::GetTestWorkDirectory() / "DDSMatrixCache");
+	const auto File = Testing::GetTestWorkDirectory() / "Matrix.dds";
+	struct FCase { uint32 DXGI; uint32 Bytes; EPixelFormat Format; };
+	const FCase Cases[] = {
+		{61, 4, EPixelFormat::R8_UNORM}, {56, 8, EPixelFormat::R16_UNORM}, {49, 8, EPixelFormat::RG8_UNORM},
+		{80, 8, EPixelFormat::R8_UNORM}, {81, 8, EPixelFormat::R16_FLOAT},
+		{83, 16, EPixelFormat::RG8_UNORM}, {84, 16, EPixelFormat::RGBA16_FLOAT},
+		{95, 16, EPixelFormat::RGBA16_FLOAT}, {96, 16, EPixelFormat::RGBA16_FLOAT},
+		{10, 32, EPixelFormat::RGBA16_FLOAT}, {28, 16, EPixelFormat::BC3_UNORM},
+		{29, 16, EPixelFormat::BC3_UNORM_SRGB}, {71, 8, EPixelFormat::BC1_UNORM},
+		{74, 16, EPixelFormat::BC3_UNORM}, {77, 16, EPixelFormat::BC3_UNORM},
+		{98, 16, EPixelFormat::BC3_UNORM}
+	};
+	for (const auto& Entry : Cases)
+	{
+		SCOPED_TRACE(Entry.DXGI);
+		FByteBuffer Bytes(Entry.Bytes);
+		if (Entry.DXGI == 98) Bytes[0] = std::byte{0x40}; // BC7 mode 6.
+		if (Entry.DXGI == 81 || Entry.DXGI == 84) Bytes[0] = std::byte{0x81}; // Signed -1.
+		if (Entry.DXGI == 10)
+		{
+			const std::array<uint16, 16> Half{0xc000, 0x4400, 0x0001, 0x3c00, 0xc000, 0x4400, 1, 0x3c00,
+				0xc000, 0x4400, 1, 0x3c00, 0xc000, 0x4400, 1, 0x3c00};
+			std::memcpy(Bytes.data(), Half.data(), Bytes.size());
+		}
+		ASSERT_TRUE(Testing::WriteTextureDDS(File, Entry.DXGI, 2, 2, 1, Bytes));
+		auto Input = PrepareTexture2DImport(File.generic_string());
+		ASSERT_TRUE(Input) << Input.error();
+		ASSERT_TRUE(std::filesystem::remove(File));
+		auto Request = MakeTexture2DBuildRequest(Input->Source,
+			{.Usage = Input->InferredSettings.Usage, .bSRGB = Input->InferredSettings.bSRGB});
+		ASSERT_TRUE(Request);
+		auto Product = BuildTexture2DPlatformData(*Request);
+		ASSERT_TRUE(Product) << FormatTexture2DBuildError(Product.error());
+		EXPECT_EQ(Product->PixelFormat, Entry.Format);
+		ASSERT_EQ(Product->Mips.size(), 2u);
+		FByteBuffer Payload;
+		FCanonicalMemoryWriter Writer(Payload, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
+		Product->Serialize(Writer);
+		ASSERT_FALSE(Writer.IsError()) << Writer.GetError();
+		FTexturePlatformData Loaded;
+		FCanonicalMemoryReader Reader(Payload, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
+		Loaded.Serialize(Reader);
+		ASSERT_FALSE(Reader.IsError()) << Reader.GetError();
+		ASSERT_EQ(Loaded.PixelFormat, Entry.Format);
+		ASSERT_EQ(Loaded.Mips.size(), Product->Mips.size());
+		for (size_t I = 0; I < Loaded.Mips.size(); ++I)
+		{
+			EXPECT_EQ(Loaded.Mips[I].RowPitch, Product->Mips[I].RowPitch);
+			EXPECT_TRUE(std::ranges::equal(Loaded.Mips[I].Pixels.GetBytes(), Product->Mips[I].Pixels.GetBytes()));
+		}
+		if (Entry.DXGI == 10)
+			EXPECT_TRUE(std::ranges::equal(Product->Mips.back().Pixels.GetBytes(), FByteView(Bytes).first(8)));
+		if (Entry.DXGI == 81 || Entry.DXGI == 84)
+		{
+			EXPECT_EQ(Product->Mips.back().Pixels[0], std::byte{0});
+			EXPECT_EQ(Product->Mips.back().Pixels[1], std::byte{0xbc});
+		}
+		if (Entry.DXGI == 83)
+		{
+			Request->Settings.Usage = ETextureUsage::Normal;
+			Request->Settings.MaxResolution = 1;
+			auto Normal = BuildTexture2DPlatformData(*Request);
+			ASSERT_TRUE(Normal);
+			EXPECT_EQ(Normal->PixelFormat, EPixelFormat::BC5_UNORM);
+			EXPECT_EQ(Normal->Mips.size(), 1u);
+		}
+	}
+}
+
+TEST(FTexture2DBuildModuleTests, DDSSuppliedMipsSurviveColdBuildAndCacheRepair)
+{
+	using namespace Durin;
+	InitializeTextureImportMount();
+	const auto File = Testing::GetTestWorkDirectory() / "DDSCache.dds";
+	const std::array<uint8, 5> Levels{1, 3, 5, 7, 233};
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 61, 2, 2, 2, std::as_bytes(std::span(Levels))));
+	auto Input = AssetForge::Builtins::PrepareTexture2DImport(File.generic_string());
+	ASSERT_TRUE(Input);
+	ASSERT_TRUE(std::filesystem::remove(File));
+	auto Request = MakeTexture2DBuildRequest(Input->Source, {.Usage = ETextureUsage::DataMask});
+	ASSERT_TRUE(Request);
+	auto Cache = std::make_shared<Testing::FRejectedBuildCache>(GetTextureBuildDescriptor(ETextureBuildKind::Texture2D));
+	struct FRestore { ~FRestore() { AssetPrivate::SetTextureAsyncCacheForTests({}); } } Restore;
+	AssetPrivate::SetTextureAsyncCacheForTests(DerivedData::Private::CreateCacheForBackend(Cache, TexturePrivate::TextureCacheDispatchLimits));
+	for (int Pass = 0; Pass < 2; ++Pass)
+	{
+		auto Product = BuildTexture2DPlatformData(*Request);
+		ASSERT_TRUE(Product) << FormatTexture2DBuildError(Product.error());
+		ASSERT_EQ(Product->Mips.size(), 2u);
+		EXPECT_EQ(Product->Mips.back().Pixels[0], std::byte{233});
+	}
+	EXPECT_EQ(Cache->Reads, 2u);
+	EXPECT_EQ(Cache->Writes, 1u);
 }

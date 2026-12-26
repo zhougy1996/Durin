@@ -1,10 +1,53 @@
 #include "RHIResources.h"
+#include "Image/ImageLayout.h"
+#include "PixelFormat.h"
+#include "Backend/RHITextureUpload.h"
 #include "Backend/RHIValidation.h"
 
 #include <gtest/gtest.h>
 
 namespace Durin
 {
+	TEST(FRHITransferValidationTests, EveryFormatUsesTightCoreGeometry)
+	{
+		for (uint32 Index = 1; Index < static_cast<uint32>(EPixelFormat::Count); ++Index)
+		{
+			const auto Format = static_cast<EPixelFormat>(Index);
+			const auto& Info = GetPixelFormatInfo(Format);
+			SCOPED_TRACE(Info.Name);
+			ASSERT_GT(Info.BlockSize, 0u);
+			for (auto Extent : {Image::FImageExtent{1, 1}, Image::FImageExtent{3, 5},
+				Image::FImageExtent{7, 9}, Image::FImageExtent{1, 16384}, Image::FImageExtent{0, 1},
+				Image::FImageExtent{UINT32_MAX, UINT32_MAX}})
+			{
+				const auto Expected = Image::GetTightImageLayout({Info.BlockSize, Info.BytesPerBlock}, Extent);
+				const auto Actual = GetPixelFormatLayout(Format, Extent.Width, Extent.Height);
+				EXPECT_EQ(Actual.BlocksWide, Expected.BlocksWide);
+				EXPECT_EQ(Actual.BlocksHigh, Expected.BlocksHigh);
+				EXPECT_EQ(Actual.RowPitch, Expected.RowPitch);
+				EXPECT_EQ(Actual.DataSize, Expected.TotalBytes);
+			}
+		}
+		EXPECT_EQ(GetPixelFormatLayout(EPixelFormat::BC1_UNORM, 7, 5).DataSize, 32u);
+		EXPECT_EQ(GetPixelFormatLayout(EPixelFormat::BC7_UNORM, 7, 5).DataSize, 64u);
+		EXPECT_EQ(GetPixelFormatLayout(EPixelFormat::Unknown, 1, 1).DataSize, 0u);
+	}
+
+	TEST(FRHITransferValidationTests, UploadSeparatesSourcePaddingFromPackedVolume)
+	{
+		const auto Packed = ComputeTextureUploadLayout(EPixelFormat::BC1_UNORM,
+			{0, 0, 0, 0, 0, 0, 7, 5, 3}, 24, 64, 168);
+		ASSERT_TRUE(Packed);
+		EXPECT_EQ(Packed->RequiredSourceBytes, 168u);
+		EXPECT_EQ(Packed->RowPitch, 16u);
+		EXPECT_EQ(Packed->DepthPitch, 32u);
+		EXPECT_EQ(Packed->Size, 96u);
+		const auto Overflow = ComputeTextureUploadLayout(EPixelFormat::R8_UNORM,
+			{0, 0, 0, 0, 0, 0, 65536, 32768, 2}, 65536, 1u << 31, SIZE_MAX);
+		ASSERT_FALSE(Overflow);
+		EXPECT_EQ(Overflow.error(), ERHITextureUploadDataError::FootprintOverflow);
+	}
+
 	TEST(FRHITransferValidationTests, FootprintResultDoesNotRetainPreviousFailure)
 	{
 		FRHITexture Texture(FRHITextureCreateDesc::Create2D("Footprint", 8, 8, EPixelFormat::RGBA8_UNORM));

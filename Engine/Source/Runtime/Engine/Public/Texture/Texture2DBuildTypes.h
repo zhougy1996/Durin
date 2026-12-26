@@ -28,7 +28,7 @@ namespace Durin
 	enum class ETexture2DInputError : uint8
 	{
 		EmptyMips, InvalidImage, UnsupportedFormat, UnsupportedShape, ExcessiveResolution,
-		InvalidMipDimensions, GammaMismatch, SourceBudgetExceeded, MipAfterTerminal,
+		InvalidMipDimensions, GammaMismatch, SourceBudgetExceeded, MipAfterTerminal, IncompatibleUsage,
 		InvalidUsage, InvalidCompressionQuality, InvalidAlphaMipMode, InvalidAlphaCoverageThreshold,
 	};
 	struct FTexture2DInputError
@@ -48,7 +48,6 @@ namespace Durin
 		FTexture2DBuildSettings Settings;
 		ECookTargetPlatform TargetPlatform = GetHostCookPlatform();
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Game;
-		std::function<bool()> ShouldCancel;
 	};
 
 	ENGINE_API auto ValidateTexture2DSourceMips(

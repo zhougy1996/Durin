@@ -1,4 +1,5 @@
 #include "Texture/TextureDerivedData.h"
+#include "PixelFormat.h"
 
 #include "Serialization/Archive.h"
 #include "Texture/TexturePayloadContainer.h"
@@ -69,12 +70,10 @@ namespace Durin
 					return Reject(EArchiveFailureCode::InvalidData,
 						"Volume texture mip progression is invalid.");
 			}
-			const FPixelFormatLayout Slice = GetPixelFormatLayout(
-				PixelFormat, Record.Width, Record.Height);
-			if (Record.LayerPitch == 0 || Slice.RowPitch != Record.RowPitch
-				|| Slice.DataSize != Record.LayerPitch
-				|| Record.Coordinate > std::numeric_limits<uint64>::max() / Record.LayerPitch
-				|| Record.ByteCount != static_cast<uint64>(Record.LayerPitch) * Record.Coordinate)
+			const auto Layout = GetPixelFormatMipLayout(PixelFormat,
+				{Record.Width, Record.Height, Record.Coordinate});
+			if (!Layout.TotalBytes || Layout.RowPitch != Record.RowPitch
+				|| Layout.SlicePitch != Record.LayerPitch || Record.ByteCount != Layout.TotalBytes)
 				return Reject(EArchiveFailureCode::InvalidData,
 					"Volume texture mip pitches do not match its format.");
 			FVolumeTextureMipData& Mip = Mips.emplace_back();

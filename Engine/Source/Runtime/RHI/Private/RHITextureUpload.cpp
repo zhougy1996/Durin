@@ -38,9 +38,8 @@ namespace Durin
 		if (!Info.BlockSize || !Info.BytesPerBlock || !Region.Width || !Region.Height || !Region.Depth
 			|| Region.SrcX < 0 || Region.SrcY < 0 || Region.SrcZ < 0)
 			return std::unexpected(ERHITextureUploadDataError::InvalidRegion);
-		const auto Slice = GetPixelFormatLayout(Format, Region.Width, Region.Height);
-		if (!Slice.BlocksHigh || !Slice.DataSize || Slice.RowPitch > UINT32_MAX / Slice.BlocksHigh
-			|| Slice.DataSize > UINT32_MAX / Region.Depth)
+		const auto Slice = GetPixelFormatMipLayout(Format, {Region.Width, Region.Height, Region.Depth});
+		if (!Slice.TotalBytes || Slice.TotalBytes > UINT32_MAX)
 			return std::unexpected(ERHITextureUploadDataError::FootprintOverflow);
 		if (uint32(Region.SrcX) % Info.BlockSize || uint32(Region.SrcY) % Info.BlockSize
 			|| SourceRowPitch < uint64(Region.SrcX / Info.BlockSize) * Info.BytesPerBlock + Slice.RowPitch
@@ -62,8 +61,8 @@ namespace Durin
 			|| !Consume((Slice.BlocksHigh - 1) * SourceRowPitch) || !Consume(Slice.RowPitch))
 			return std::unexpected(ERHITextureUploadDataError::SourceTooSmall);
 		return FRHITextureUploadLayout{Offset, Required, SourceRowPitch, SourceDepthPitch,
-			uint32(Slice.RowPitch), uint32(Slice.DataSize), uint32(Slice.BlocksHigh), Region.Depth,
-			uint32(Slice.DataSize * Region.Depth)};
+			uint32(Slice.RowPitch), uint32(Slice.SlicePitch), uint32(Slice.BlocksHigh), Region.Depth,
+			uint32(Slice.TotalBytes)};
 	}
 
 	auto CopyTextureUploadData(const FRHITextureUploadLayout& Layout,

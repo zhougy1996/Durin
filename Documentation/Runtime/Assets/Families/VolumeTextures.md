@@ -29,6 +29,15 @@ historical `Array<UInt8>` and byte-Blob voxel fields are no longer registered or
 loaded. Assets from those retired schemas must be upgraded by a compatible
 older build before entering the current repository baseline.
 
+## Single-file DDS import
+
+One 3D DDS may decode to any of the five portable formats above.
+Explicit sRGB and non-finite floating values are rejected. Each authored
+level packs contiguous Z slices. Width, height and depth each shift
+right with a minimum of one, including odd depths such as 5, 2, 1.
+A supplied chain must reach 1x1x1. The single `dds` import record supports
+both stored-hint and selected-file reimport.
+
 ## PNG atlas source import
 
 Atlas inspection returns `expected<FVolumeTextureAtlasInspection,
@@ -95,9 +104,9 @@ TextureCompressor owns the volume build operation through `ITextureCompressorMod
 `BuildVolumeTexture` returns `std::optional<FVolumeTexturePlatformData>` by value,
 logs failures inside the module, and accepts no cancellation control. The external
 build system owns cancellation and discards completed results for canceled requests.
-It consumes normalized voxels, uses a three-axis box filter in linear numeric
-space, and deterministically
-builds the complete chain for all five formats. Odd extents include each valid
+It preserves complete authored chains. For base-only input it uses a
+three-axis box filter in linear numeric space to build the complete chain
+for all five formats. Odd extents include each valid
 source voxel exactly once in the corresponding clamped two-texel footprint;
 floating inputs must be finite. Numeric filtering explicitly converts at the
 `std::byte` boundary; cached, cooked, mip, and RHI upload bytes retain their

@@ -18,7 +18,7 @@ namespace Durin
 		FVolumeTextureBuildSettings Settings;
 		ECookTargetPlatform TargetPlatform = GetHostCookPlatform();
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Game;
-		std::function<bool()> ShouldCancel;
+		std::span<const FSharedByteBuffer> LowerMips;
 	};
 
 }

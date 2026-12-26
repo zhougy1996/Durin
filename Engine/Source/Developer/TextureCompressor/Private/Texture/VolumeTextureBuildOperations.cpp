@@ -8,7 +8,6 @@ namespace Durin
 {
 	auto BuildVolumeTexture(const FVolumeTextureBuildInput& Request) -> std::expected<FVolumeTexturePlatformData, std::string>
 	{
-		if (Request.ShouldCancel && Request.ShouldCancel()) return std::unexpected("Texture build cancelled.");
 		auto Fail = [](std::string_view Reason) -> std::expected<FVolumeTexturePlatformData, std::string>
 		{
 			return std::unexpected(std::string(Reason));
@@ -18,7 +17,7 @@ namespace Durin
 			|| !SourceData.IsValid()
 			|| SourceData.Format != Request.Settings.OutputFormat)
 			return Fail("Volume texture build source, settings, or target is incompatible.");
-		auto Result = VolumeTextureMipGenerator::GenerateMipChain(SourceData, Request.Settings, Request.ShouldCancel);
+		auto Result = VolumeTextureMipGenerator::GenerateMipChain(SourceData, Request.Settings, Request.LowerMips);
 		if (!Result) return Fail(Result.error());
 		return std::move(*Result);
 	}

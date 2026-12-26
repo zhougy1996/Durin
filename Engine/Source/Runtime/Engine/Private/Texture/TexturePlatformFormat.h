@@ -38,31 +38,49 @@ namespace Durin::TexturePrivate
 		}
 	}
 
-	inline auto ToVolumeStableFormat(EPixelFormat Format,
-		ETextureStablePixelFormat& OutFormat) -> bool
+	// The linear formats overlap, but the two families have distinct allowlists.
+	struct FLinearPlatformFormat
 	{
-		switch (Format)
-		{
-		case EPixelFormat::R8_UNORM: OutFormat = ETextureStablePixelFormat::R8_UNORM; return true;
-		case EPixelFormat::RG8_UNORM: OutFormat = ETextureStablePixelFormat::RG8_UNORM; return true;
-		case EPixelFormat::RGBA8_UNORM: OutFormat = ETextureStablePixelFormat::RGBA8_UNORM; return true;
-		case EPixelFormat::R16_FLOAT: OutFormat = ETextureStablePixelFormat::R16_FLOAT; return true;
-		case EPixelFormat::RGBA16_FLOAT: OutFormat = ETextureStablePixelFormat::RGBA16_FLOAT; return true;
-		default: return false;
-		}
+		EPixelFormat Pixel;
+		ETextureStablePixelFormat Stable;
+		bool Texture2D;
+		bool Volume;
+	};
+
+	inline constexpr FLinearPlatformFormat LinearFormats[] = {
+		{EPixelFormat::R8_UNORM, ETextureStablePixelFormat::R8_UNORM, true, true},
+		{EPixelFormat::R16_UNORM, ETextureStablePixelFormat::R16_UNORM, true, false},
+		{EPixelFormat::RG8_UNORM, ETextureStablePixelFormat::RG8_UNORM, true, true},
+		{EPixelFormat::RGBA8_UNORM, ETextureStablePixelFormat::RGBA8_UNORM, false, true},
+		{EPixelFormat::R16_FLOAT, ETextureStablePixelFormat::R16_FLOAT, true, true},
+		{EPixelFormat::RGBA16_FLOAT, ETextureStablePixelFormat::RGBA16_FLOAT, true, true}
+	};
+
+	inline auto ToTexture2DStableFormat(EPixelFormat Format, ETextureStablePixelFormat& OutFormat) -> bool
+	{
+		for (const auto& Entry : LinearFormats)
+			if (Entry.Texture2D && Entry.Pixel == Format) { OutFormat = Entry.Stable; return true; }
+		return ToStablePixelFormat(Format, OutFormat);
+	}
+
+	inline auto FromTexture2DStableFormat(uint32 StableFormat, EPixelFormat& OutFormat) -> bool
+	{
+		for (const auto& Entry : LinearFormats)
+			if (Entry.Texture2D && uint32(Entry.Stable) == StableFormat) { OutFormat = Entry.Pixel; return true; }
+		return FromStablePixelFormat(StableFormat, OutFormat);
+	}
+
+	inline auto ToVolumeStableFormat(EPixelFormat Format, ETextureStablePixelFormat& OutFormat) -> bool
+	{
+		for (const auto& Entry : LinearFormats)
+			if (Entry.Volume && Entry.Pixel == Format) { OutFormat = Entry.Stable; return true; }
+		return false;
 	}
 
 	inline auto FromVolumeStableFormat(uint32 StableFormat, EPixelFormat& OutFormat) -> bool
 	{
-		switch (static_cast<ETextureStablePixelFormat>(StableFormat))
-		{
-		case ETextureStablePixelFormat::R8_UNORM: OutFormat = EPixelFormat::R8_UNORM; return true;
-		case ETextureStablePixelFormat::RG8_UNORM: OutFormat = EPixelFormat::RG8_UNORM; return true;
-		case ETextureStablePixelFormat::RGBA8_UNORM: OutFormat = EPixelFormat::RGBA8_UNORM; return true;
-		case ETextureStablePixelFormat::R16_FLOAT: OutFormat = EPixelFormat::R16_FLOAT; return true;
-		case ETextureStablePixelFormat::RGBA16_FLOAT: OutFormat = EPixelFormat::RGBA16_FLOAT; return true;
-		default: return false;
-		}
+		for (const auto& Entry : LinearFormats)
+			if (Entry.Volume && uint32(Entry.Stable) == StableFormat) { OutFormat = Entry.Pixel; return true; }
+		return false;
 	}
-
 }

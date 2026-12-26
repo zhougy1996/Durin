@@ -51,7 +51,6 @@ namespace Durin
 		FTextureCubePixels Pixels;
 		ECookTargetPlatform TargetPlatform = GetHostCookPlatform();
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Game;
-		std::function<bool()> ShouldCancel;
 	};
 
 }

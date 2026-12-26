@@ -32,6 +32,12 @@ namespace Durin::AssetForge::Builtins
 			FaceSettings = InSettings;
 		}
 
+		auto ConfigureDDS(std::optional<bool> SRGB = {}) -> void
+		{
+			SourceLayout = ETextureCubeSourceLayout::SixFaces;
+			DDSOverride = SRGB;
+		}
+
 		auto GetSourceLayout() const -> ETextureCubeSourceLayout
 		{
 			return SourceLayout;
@@ -61,12 +67,14 @@ namespace Durin::AssetForge::Builtins
 			FReimportCompletion Completion) const -> void override;
 
 	private:
+		auto MatchesSourceHeader(std::string_view Extension, FByteView Header) const -> std::expected<bool, std::string> override;
 		ASSETFORGEBUILTINS_API explicit DTextureCubeFactory(
 			const FObjectInitializer& ObjectInitializer);
 
 		ETextureCubeSourceLayout SourceLayout =
 			ETextureCubeSourceLayout::EquirectangularPanorama;
 		std::array<std::string, TextureCubeFaceCount> FaceFiles;
+		std::optional<bool> DDSOverride;
 		FTextureCubeImportSettings FaceSettings;
 		FTextureCubePanoramaImportSettings PanoramaSettings;
 	};

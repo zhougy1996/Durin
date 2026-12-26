@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Image/ImageLayout.h"
 
 #include "RHIAPI.h"
 #include "HAL/GenericPlatform.h"
@@ -125,6 +126,7 @@ namespace Durin
 	};
 
 	RHI_API auto GetPixelFormatInfo(EPixelFormat Format) -> const FPixelFormatInfo&;
+	RHI_API auto GetPixelFormatMipLayout(EPixelFormat Format, Image::FImageExtent Extent) -> Image::FTightImageLayout;
 	RHI_API auto GetPixelFormatLayout(EPixelFormat Format, uint32 Width, uint32 Height) -> FPixelFormatLayout;
 
 } // namespace Durin

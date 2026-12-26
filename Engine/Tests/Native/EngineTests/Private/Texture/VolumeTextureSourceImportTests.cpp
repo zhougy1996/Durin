@@ -14,6 +14,7 @@
 #include "Components/VolumetricCloudComponent.h"
 #include "Modules/ModuleManager.h"
 #include "Texture/TextureDerivedData.h"
+#include "Texture/VolumeTextureData.h"
 #include "Asset/AssetCook.h"
 #include "Asset/Load.h"
 #include "Asset/PackageInventory.h"
@@ -187,6 +188,14 @@ namespace
 		AppendPngChunk(Png, "IEND", {});
 		return Png;
 	}
+}
+
+TEST(FVolumeTextureSourceImportTests, InvalidFormatCannotValidateAnEmptyVolumeMip)
+{
+	FVolumeTextureMipData Mip;
+	Mip.Width = Mip.Height = Mip.Depth = 1;
+	EXPECT_FALSE(Mip.IsValid(EPixelFormat::Unknown));
+	EXPECT_FALSE(Mip.IsValid(EPixelFormat::R8_UNORM));
 }
 
 TEST(FVolumeTextureSourceImportTests, InfersCubicLayoutAndScalarChannelFromPngContent)

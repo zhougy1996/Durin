@@ -1,5 +1,6 @@
 #include "Factories/Factory.h"
 #include "AssetImportTask.h"
+#include "HAL/PlatformFile.h"
 
 #include "DObject/Class.h"
 #include "Asset/SourceHint.h"
@@ -206,6 +207,33 @@ namespace Durin
 		const auto& ByExtension = GetFactoryCache(GetFactoryCacheState()).ByExtension;
 		const auto It = ByExtension.find(Normalized);
 		return It == ByExtension.end() ? std::vector<const DFactory*>{} : It->second;
+	}
+
+	auto DFactory::FindFactoryForFile(std::string_view Filename) -> std::expected<const DFactory*, std::string>
+	{
+		const FFilePath Path(Filename);
+		const auto Extension = NormalizeFactoryExtension(Path.extension().generic_string());
+		auto Candidates = FindFactoriesByExtension(Extension);
+		if (Candidates.size() > 1)
+		{
+			auto File = IPlatformFile::GetPlatformPhysical().OpenRead(Path, IPlatformFile::EOpenReadFlags::None);
+			if (!File) return std::unexpected(File.error().GetMessage());
+			std::array<uint8, 256> Prefix;
+			const int64 Size = std::min<int64>((*File)->Size(), Prefix.size());
+			if (Size < 0 || (Size && !(*File)->Read(Prefix.data(), Size)))
+				return std::unexpected("Unable to read the import source header.");
+			const auto Header = std::as_bytes(std::span(Prefix).first(static_cast<size_t>(Size)));
+			std::string Diagnostic;
+			std::erase_if(Candidates, [&](const DFactory* Candidate) {
+				auto Match = Candidate->MatchesSourceHeader(Extension, Header);
+				if (!Match && Diagnostic.empty()) Diagnostic = std::move(Match.error());
+				return !Match.value_or(false);
+			});
+			if (Candidates.empty() && !Diagnostic.empty()) return std::unexpected(std::move(Diagnostic));
+		}
+		if (const auto* Unique = FindUnique(Candidates)) return Unique;
+		if (Candidates.empty()) return std::unexpected("No factory supports this source extension and header.");
+		return std::unexpected("Import requires one unambiguous factory for this source extension.");
 	}
 
 	auto DFactory::FindFactoryByExtension(std::string_view Extension)

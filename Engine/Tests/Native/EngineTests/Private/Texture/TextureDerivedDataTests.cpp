@@ -433,7 +433,7 @@ TEST(FTextureDerivedDataTests, CubeKeysCoverCanonicalSourceLayoutAndBuilderIdent
 	std::string Error;
 	Baseline = Durin::Testing::BuildTextureCubeDerivedDataKey(Input, Error);
 	ASSERT_TRUE(Baseline.IsValid()) << Error;
-	EXPECT_EQ(Baseline.ToString(), "cf41fdc27411f660b99a66541a5e726d");
+	EXPECT_EQ(Baseline.ToString(), "7849396d5fb992fceaa6695e81c88365");
 	EXPECT_EQ(Baseline.ToString().size(), 32u);
 
 	auto Changed = Input;
@@ -464,7 +464,7 @@ TEST(FTextureDerivedDataTests, CubeKeysCoverCanonicalSourceLayoutAndBuilderIdent
 	Changed.TargetProfile = Durin::ECookTargetProfile::Game;
 	Baseline = Durin::Testing::BuildTextureCubeDerivedDataKey(Changed, Error);
 	ASSERT_TRUE(Baseline.IsValid()) << Error;
-	EXPECT_EQ(Baseline.ToString(), "cfe3b931bd860cfea49d014d10900086");
+	EXPECT_EQ(Baseline.ToString(), "e5ea9a798db205917872cdbb51f80f3f");
 	auto ChangedPanorama = Changed;
 	ChangedPanorama.FaceDimension = 256;
 	Key = Durin::Testing::BuildTextureCubeDerivedDataKey(ChangedPanorama, Error);
@@ -1002,7 +1002,7 @@ TEST(FTexturePlatformSessionTests, CancellationPreservesOperationStatus)
 	using namespace Durin;
 	const auto Error = TexturePrivate::ReportBuildFailure({ETextureBuildFailure::Canceled, ETextureBuildStage::Build, "cancelled"});
 	EXPECT_EQ(Error.Code, ETextureBuildOperationFailure::Canceled);
-	EXPECT_TRUE(Error.InputReason.empty());
+	EXPECT_TRUE(Error.Diagnostic.empty());
 }
 
 
@@ -1136,7 +1136,8 @@ TEST(FTextureDerivedDataTests, ProducersRejectWrongSourceVersionsBeforeReadingRe
 		auto Service = CreateBuild();
 		ASSERT_TRUE(Service->Register(std::move(Function)));
 		auto Session = Service->CreateSession("Texture input versions", {}, CreateInlineBuildScheduler());
-		FBuildInput Input{.Identity = MakeTextureSourceInputReference({1, 2}, Kind, ETextureSourceFormat::RGBA32_FLOAT)};
+		FBuildInput Input{.Identity = MakeTextureSourceInputReference({1, 2}, Kind,
+			Kind == ETextureSourceKind::LongLatCube ? ETextureSourceFormat::RGBA32_FLOAT : ETextureSourceFormat::RGBA8)};
 		const auto Bytes = FSharedByteBuffer::Take(FByteBuffer{std::byte{1}});
 		for (auto& Name : ValueNames) Input.Values.push_back({std::move(Name), Bytes});
 		auto ExpectError = [&](std::string_view Expected) {
@@ -1168,7 +1169,7 @@ TEST(FTextureDerivedDataTests, ProducersRejectWrongSourceVersionsBeforeReadingRe
 	FTextureCubeBuildKeyInput Cube{.BuilderVersion = Module->GetBuildVersion(ETextureBuildKind::TextureCube),
 		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game};
 	Check(MakeTextureCubeSessionDefinition(Cube), MakeTextureCubeBuildFunction(), ETextureSourceKind::TextureCube,
-		{"Face/0", "Face/1", "Face/2", "Face/3", "Face/4", "Face/5"},
+		{"Mip/00"},
 		"Cube input representation is invalid.", "Cube input metadata is invalid.");
 	Cube.SourceLayout = ETextureCubeBuildSourceLayout::EquirectangularPanorama;
 	Cube.FaceDimension = 1;
@@ -1176,10 +1177,10 @@ TEST(FTextureDerivedDataTests, ProducersRejectWrongSourceVersionsBeforeReadingRe
 	Cube.SourceFormat = ETextureSourceFormat::RGBA32_FLOAT;
 	Cube.Output = ETextureCubeOutput::HDR;
 	Check(MakeTextureCubeSessionDefinition(Cube), MakeTextureCubeBuildFunction(), ETextureSourceKind::LongLatCube,
-		{"Panorama"}, "Cube input representation is invalid.", "Cube input metadata is invalid.");
+		{"Mip/00"}, "Cube input representation is invalid.", "Cube input metadata is invalid.");
 	Check(MakeVolumeTextureSessionDefinition(FVolumeTextureBuildKeyInput{.Width = 1, .Height = 1, .Depth = 1,
 		.BuilderVersion = Module->GetBuildVersion(ETextureBuildKind::VolumeTexture),
 		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}),
-		MakeVolumeTextureBuildFunction(), ETextureSourceKind::Volume, {"Voxels"},
+		MakeVolumeTextureBuildFunction(), ETextureSourceKind::Volume, {"Mip/00"},
 		"Volume input representation is invalid.", "Volume input metadata disagrees with its constants.");
 }

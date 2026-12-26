@@ -14,7 +14,6 @@ namespace Durin
 
 	auto BuildTextureCube(const FTextureCubeBuildInput& Request) -> std::expected<FTextureCubePlatformData, std::string>
 	{
-		if (Request.ShouldCancel && Request.ShouldCancel()) return std::unexpected("Texture build cancelled.");
 		if (!TextureCompressorPrivate::IsSupportedBuildTarget(Request.TargetPlatform, Request.TargetProfile))
 			return std::unexpected("Cube build target is invalid.");
 		FTextureCubeFaceImages Projected;
@@ -23,10 +22,10 @@ namespace Durin
 		if (const auto* Input = std::get_if<FTextureCubePanoramaBuildInput>(&Request.Pixels))
 		{
 			if (Input->Settings.Output == ETextureCubeOutput::HDR)
-				return TextureCubeBuilder::BuildHDRTextureCube(Input->Image, Input->Settings, Request.ShouldCancel);
+				return TextureCubeBuilder::BuildHDRTextureCube(Input->Image, Input->Settings);
 			if (Input->Settings.Output != ETextureCubeOutput::LDR)
 				return std::unexpected("Invalid cube output.");
-			auto Result = TextureCubeBuilder::ProjectPanoramaToLDR(Input->Image, Input->Settings, Request.ShouldCancel);
+			auto Result = TextureCubeBuilder::ProjectPanoramaToLDR(Input->Image, Input->Settings);
 			if (!Result) return std::unexpected(std::move(Result.error().Diagnostic));
 			Projected = std::move(*Result);
 			Faces = &Projected;
@@ -40,14 +39,17 @@ namespace Durin
 		const auto& SourceData = *Faces;
 		if (!SourceData.IsValid()) return std::unexpected("TextureCube canonical build request is invalid.");
 		const auto PixelFormat = TextureMipBuilder::SelectPixelFormat(Request.TargetPlatform, ETextureUsage::Color, bSRGB, SourceData.TransparencyMask != 0);
-		const TextureMipBuilder::FBuildExecutionOptions Execution{.ShouldCancel = Request.ShouldCancel};
 		FTextureCubePlatformData PlatformData;
 		for (size_t Index = 0; Index < TextureCubeFaceCount; ++Index)
 		{
+			std::vector<Image::FImage> Chain;
+			Chain.reserve(1 + SourceData.LowerMips.size());
+			Chain.push_back(SourceData.Faces[Index]);
+			for (const auto& Level : SourceData.LowerMips) Chain.push_back(Level[Index]);
 			auto BuildResult = TextureMipBuilder::BuildTextureMips({
-				.SourceMips = std::span(&SourceData.Faces[Index], 1),
+				.SourceMips = Chain,
 				.Settings = {.bSRGB = bSRGB},
-				.PixelFormat = PixelFormat}, &Execution);
+				.PixelFormat = PixelFormat});
 			if (!BuildResult)
 				return std::unexpected(std::format("{} face platform build failed: {}", FaceNames[Index], BuildResult.error()));
 			PlatformData.Faces[Index] = std::move(BuildResult->PlatformData);

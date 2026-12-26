@@ -47,7 +47,8 @@ namespace Durin
 		RGBA8_UNORM = 10,
 		R16_FLOAT = 11,
 		RGBA16_FLOAT = 12,
-		RGBA32_FLOAT = 13
+		RGBA32_FLOAT = 13,
+		R16_UNORM = 14
 	};
 
 }

@@ -102,7 +102,7 @@ set_source_files_properties(Private/DisabledProfilingTests.cpp PROPERTIES
 durin_add_native_test(ImageCodecTests
 	DOMAINS image-codec
 	MODULES core
-	SOURCES Private/ImageDecoderTests.cpp
+	SOURCES Private/ImageDecoderTests.cpp Private/DDSFileTests.cpp
 	LIBRARIES Core
 )
 

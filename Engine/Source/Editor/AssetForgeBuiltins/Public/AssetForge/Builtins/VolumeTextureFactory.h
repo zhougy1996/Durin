@@ -58,6 +58,7 @@ namespace Durin::AssetForge::Builtins
 			FReimportCompletion Completion) const -> void override;
 
 	private:
+		auto MatchesSourceHeader(std::string_view Extension, FByteView Header) const -> std::expected<bool, std::string> override;
 		ASSETFORGEBUILTINS_API explicit DVolumeTextureFactory(
 			const FObjectInitializer& ObjectInitializer);
 

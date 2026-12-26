@@ -110,7 +110,6 @@ namespace Durin::AssetForge::Builtins
 		const FSourceSnapshot& Snapshot,
 		const FAssetImportPlan& Data,
 		const FSceneOutputData& Descriptor,
-		const std::function<bool()>& IsCancellationRequested,
-		FSceneTextureBuildProduct& OutProduct,
-		std::string& OutError) -> bool;
+		const std::function<bool()>& IsCancellationRequested)
+		-> std::expected<FSceneTextureBuildProduct, FImportDiagnostic>;
 }

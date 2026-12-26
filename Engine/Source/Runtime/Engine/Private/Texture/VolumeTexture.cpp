@@ -1,4 +1,5 @@
 #include "Texture/VolumeTexture.h"
+#include "PixelFormat.h"
 #include "Logging/LogMacros.h"
 #include "Texture/TextureCookedData.h"
 #include "TextureBuildInternal.h"
@@ -55,11 +56,9 @@ namespace Durin
 			|| Depth > MaximumVolumeTextureDimension)
 			return false;
 		const EPixelFormat PixelFormat = ToPixelFormat(Format);
-		const FPixelFormatInfo& Info = GetPixelFormatInfo(PixelFormat);
-		if (Info.BlockSize != 1 || Info.BytesPerBlock == 0) return false;
-		const uint64 Texels = static_cast<uint64>(Width) * Height * Depth;
-		return Texels <= MaximumTexturePayloadBytes / Info.BytesPerBlock
-			&& Voxels.GetPayloadSize() == Texels * Info.BytesPerBlock;
+		const auto Layout = GetPixelFormatMipLayout(PixelFormat, {Width, Height, Depth});
+		return Layout.TotalBytes && Layout.TotalBytes <= MaximumTexturePayloadBytes
+			&& Voxels.GetPayloadSize() == Layout.TotalBytes;
 	}
 
 	auto FVolumeTextureSourceData::SetVoxelBytes(FByteView Bytes) -> bool
@@ -94,12 +93,9 @@ namespace Durin
 
 	auto FVolumeTextureMipData::IsValid(EPixelFormat PixelFormat) const -> bool
 	{
-		if (Width == 0 || Height == 0 || Depth == 0) return false;
-		const FPixelFormatLayout Slice = GetPixelFormatLayout(PixelFormat, Width, Height);
-		if (Slice.RowPitch != RowPitch || Slice.DataSize != DepthPitch
-			|| Depth > std::numeric_limits<uint64>::max() / DepthPitch)
-			return false;
-		return Voxels.size() == static_cast<uint64>(DepthPitch) * Depth;
+		const auto Layout = GetPixelFormatMipLayout(PixelFormat, {Width, Height, Depth});
+		return Layout.TotalBytes && Layout.RowPitch == RowPitch && Layout.SlicePitch == DepthPitch
+			&& Voxels.size() == Layout.TotalBytes;
 	}
 
 	auto FVolumeTexturePlatformData::IsValid() const -> bool

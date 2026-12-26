@@ -15,6 +15,8 @@
 namespace Durin::AssetForge::Builtins
 {
 
+	enum class ETexture2DReplacementPolicy : uint8 { CommitSource, BuildBeforeCommit };
+
 	// Detached source capture. Safe to prepare on a worker; no object or mount access.
 	struct FPreparedTexture2DImport
 	{
@@ -23,13 +25,19 @@ namespace Durin::AssetForge::Builtins
 		FXxHash128 ContentHash{};
 		uint64 ByteCount = 0;
 		FTexture2DImportSettings InferredSettings;
+		// Typed inputs default to inferred usage and derive transfer from source metadata.
+		bool bUseSourceDefaults = false;
+		ETexture2DReplacementPolicy Replacement = ETexture2DReplacementPolicy::CommitSource;
+
+		ASSETFORGEBUILTINS_API auto ResolveSettings(const FTexture2DImportSettings& Settings,
+			std::optional<bool> AutoDetect) const -> FTexture2DBuildSettings;
 	};
 	[[nodiscard]] ASSETFORGEBUILTINS_API auto PrepareTexture2DImport(std::string_view Filename)
 		-> std::expected<FPreparedTexture2DImport, std::string>;
 
 	// Conservative first-import defaults from the filename's final semantic token,
 	// then optional decoded-source normal detection. Flat colors stay ambiguous.
-	// Reimport preserves the asset's settings instead of inferring them again.
+	// Reimport uses the asset's settings instead of these defaults.
 	ASSETFORGEBUILTINS_API auto InferTexture2DImportSettings(
 		std::string_view Filename, const FTextureSource* Source = nullptr)
 		-> FTexture2DImportSettings;
@@ -39,12 +47,12 @@ namespace Durin::AssetForge::Builtins
 	using FTexture2DTranslationResult = std::expected<FTextureSource, std::string>;
 	using FTexture2DPreparationResult = std::expected<FPreparedTexture2DImport, std::string>;
 
-	// Decodes one image into detached authored source, retaining original channel metadata.
+	// Decodes one ordinary raster image into detached authored source, retaining original channel metadata.
 	[[nodiscard]] ASSETFORGEBUILTINS_API auto TranslateTexture2DSource(
 		FByteView EncodedBytes) -> FTexture2DTranslationResult;
 
-	// GameThread only. Commits authored source/settings/import metadata, then starts
-	// independent DDC compilation. Success does not imply compilation or persistence.
+	// GameThread only. DDS replacements wait for successful compiler application.
+	// Legacy images start independent compilation after commit. Neither path saves.
 	[[nodiscard]] ASSETFORGEBUILTINS_API auto ReimportTexture2D(
 		DTexture2D& Texture) -> FReimportResult;
 	// Same commit contract, using a newly selected source file.

@@ -28,6 +28,7 @@ namespace Durin
 		if (!BuilderVersion) return std::unexpected(TexturePrivate::BuilderError(Module, Kind));
 		const auto& Source = Request.Source;
 		if (!Source.IsValid() || Source.GetOwner() || Source.GetKind() != ETextureSourceKind::Volume
+			|| !HasCanonicalLevels(Source) || Source.GetNumSlices() != 1 || Source.GetGammaSpace() == ETextureSourceGammaSpace::SRGB
 			|| Source.GetFormat() != ToTextureSourceFormat(Request.Settings.OutputFormat) || Request.Settings.MipFilter != EVolumeTextureMipFilter::Box)
 			return std::unexpected(FTextureBuildError{ETextureBuildFailure::InvalidInput,
 				ETextureBuildStage::Normalize, "VolumeTexture source or settings are invalid."});

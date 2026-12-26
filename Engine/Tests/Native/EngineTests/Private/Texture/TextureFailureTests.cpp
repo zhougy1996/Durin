@@ -6,6 +6,11 @@
 #include "NativeAssetTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
 #include "TextureTestSupport.h"
+#include "TextureDDSFixtures.h"
+#include "AssetForge/Builtins/TextureCubeFactory.h"
+#include "AssetForge/Builtins/VolumeTextureFactory.h"
+#include "DObject/DObjectArray.h"
+#include "Misc/ScopedSlowTask.h"
 #include "Import/EditorReimportHandler.h"
 #include "Misc/FileHelper.h"
 #include "DObject/DObjectGlobals.h"
@@ -583,4 +588,274 @@ TEST(FTextureResourceAdmissionTests, MissingRHIRejectsSynchronouslyWithoutTaskEx
 		EXPECT_FALSE(Texture->HasPendingRenderResourceInitialization());
 		EXPECT_EQ(Texture->GetResource(), nullptr);
 	}
+}
+
+TEST(FTexture2DTests, DDSReimportPublishesOnlyBuiltReplacements)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	InitializeTextureImportMount();
+	FScopedDerivedDataCacheRoot CacheRoot(Testing::GetTestWorkDirectory() / "DDSReplacementCache");
+	const auto File = Testing::GetTestWorkDirectory() / "Channels.DDS";
+	const std::array<uint16, 5> Levels{0, 1, 65535, 32768, 43210};
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 56, 2, 2, 2, std::as_bytes(std::span(Levels))));
+	auto Prepared = PrepareTexture2DImport(File.generic_string());
+	ASSERT_TRUE(Prepared) << Prepared.error();
+	EXPECT_EQ(Prepared->InferredSettings.Usage, ETextureUsage::DataMask);
+	const auto Imported = ImportTexture2DForTest(File.generic_string(), "/TextureImportTests/DDSChannels", Prepared->InferredSettings);
+	ASSERT_TRUE(Imported) << Imported.Message;
+	auto* Texture = Imported.Asset;
+	ASSERT_TRUE(Texture->HasPlatformData());
+	const auto& Product = *Texture->GetPlatformData();
+	ASSERT_EQ(Product.PixelFormat, EPixelFormat::R16_UNORM);
+	ASSERT_EQ(Product.Mips.size(), 2u);
+	EXPECT_TRUE(std::ranges::equal(Product.Mips.front().Pixels.GetBytes(), std::as_bytes(std::span(Levels).first(4))));
+	EXPECT_TRUE(std::ranges::equal(Product.Mips.back().Pixels.GetBytes(), std::as_bytes(std::span(Levels).last(1))));
+	const auto Previous = Texture->GetAssetImportData()->GetState();
+	const auto Identity = Texture->GetSource().GetIdentity();
+	EXPECT_EQ(Identity, Prepared->Source.GetIdentity());
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 56, 2, 2, 2, {}, 2));
+	EXPECT_FALSE(ReimportTexture2D(*Texture));
+	EXPECT_EQ(Texture->GetSource().GetIdentity(), Identity);
+	EXPECT_EQ(Texture->GetAssetImportData()->GetState(), Previous);
+	EXPECT_EQ(Texture->GetPlatformData(), &Product);
+	const std::array<uint16, 4> Replacement{0, 0, 65535, 65535};
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 56, 2, 2, 1, std::as_bytes(std::span(Replacement))));
+	{
+		FScopedSlowTask Parent(1, "Reimport");
+		Parent.MakeDialog(true);
+		const auto Snapshot = Parent.GetSnapshot();
+		ASSERT_TRUE(Snapshot);
+		ASSERT_TRUE(FFeedbackContext::Get().RequestCancel(Snapshot->Id));
+		EXPECT_TRUE(ReimportTexture2D(*Texture).Interrupted());
+	}
+	EXPECT_EQ(Texture->GetSource().GetIdentity(), Identity);
+	EXPECT_EQ(Texture->GetAssetImportData()->GetState(), Previous);
+	EXPECT_EQ(Texture->GetPlatformData(), &Product);
+	ASSERT_TRUE(ReimportTexture2D(*Texture));
+	EXPECT_NE(Texture->GetSource().GetIdentity(), Identity);
+	EXPECT_NE(Texture->GetAssetImportData()->GetState(), Previous);
+	ASSERT_TRUE(Texture->HasPlatformData());
+	const auto& Last = Texture->GetPlatformData()->Mips.back();
+	const std::array<uint16, 1> Mean{32768};
+	EXPECT_TRUE(std::ranges::equal(Last.Pixels.GetBytes(), std::as_bytes(std::span(Mean))));
+	ASSERT_TRUE(std::filesystem::remove(File));
+	const auto NewIdentity = Texture->GetSource().GetIdentity();
+	Texture->PostEditChange();
+	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Texture);
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Texture);
+	EXPECT_EQ(AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).Phase, ETexture2DCompilationPhase::Canceled);
+	EXPECT_EQ(Texture->GetSource().GetIdentity(), NewIdentity);
+	EXPECT_TRUE(UnloadPackage(Texture->GetPackage(), EAssetPackageUnloadPolicy::DiscardUnsaved));
+}
+
+TEST(FTexture2DTests, CanceledDDSTaskDiscardsPreparedSnapshotBeforePublication)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	InitializeTextureImportMount();
+	const auto File = Testing::GetTestWorkDirectory() / "Canceled.dds";
+	const std::array<uint8, 2> Channels{64, 192};
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 49, 1, 1, 1, std::as_bytes(std::span(Channels))));
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TextureImportTests/CanceledDDS", Path));
+	DTexture2D* Existing = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Existing));
+	auto* Factory = NewObject<DTexture2DFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+	FFeedbackContext Feedback;
+	FScopedSlowTask Scope(1, "Import", Feedback);
+	Scope.MakeDialog(true);
+	const auto Snapshot = Scope.GetSnapshot();
+	ASSERT_TRUE(Snapshot);
+	ASSERT_TRUE(Feedback.RequestCancel(Snapshot->Id));
+	auto CheckCanceled = [&] {
+		bool Canceled = false;
+		EXPECT_EQ(Factory->FactoryCreateFile(DTexture2D::StaticClass(), Existing->GetPackage(), FName("Candidate"),
+			EObjectFlags::NoFlags, File.generic_string(), {}, &Feedback, Canceled), nullptr);
+		EXPECT_TRUE(Canceled);
+	};
+	CheckCanceled();
+	auto Input = PrepareTexture2DImport(File.generic_string());
+	ASSERT_TRUE(Input);
+	Factory->SetPreparedImport(std::make_shared<FPreparedTexture2DImport>(std::move(*Input)));
+	ASSERT_TRUE(std::filesystem::remove(File));
+	CheckCanceled();
+	EXPECT_TRUE(UnloadPackage(Existing->GetPackage(), EAssetPackageUnloadPolicy::DiscardUnsaved));
+}
+
+TEST(FTexture2DTests, DDSIncompatibleReplacementRetainsSourceProvenanceAndPlatformData)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	InitializeTextureImportMount();
+	const auto File = Testing::GetTestWorkDirectory() / "DDSColor.dds";
+	const std::array<uint8, 4> Color{12, 34, 56, 255};
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 28, 1, 1, 1, std::as_bytes(std::span(Color))));
+	auto Imported = ImportTexture2DForTest(File.generic_string(), "/TextureImportTests/DDSColor");
+	ASSERT_TRUE(Imported) << Imported.Message;
+	auto* Texture = Imported.Asset;
+	ASSERT_EQ(Texture->GetUsage(), ETextureUsage::Color);
+	EXPECT_FALSE(Texture->IsSRGB());
+	const auto Source = Texture->GetSource().GetIdentity();
+	const auto Metadata = Texture->GetAssetImportData()->GetState();
+	const auto Installed = Texture->GetPlatformDataShared();
+	ASSERT_TRUE(Installed);
+	const auto Before = AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture);
+	const auto Settings = Texture->GetBuildSettings();
+	// File selection and stored hints must reject the same incompatible recipe before submission.
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 61, 2, 2, 1, std::as_bytes(std::span(Color))));
+	auto Candidate = PrepareTexture2DImport(File.generic_string());
+	ASSERT_TRUE(Candidate);
+	EXPECT_EQ(Candidate->InferredSettings.Usage, ETextureUsage::DataMask);
+	const auto Initial = Texture->SetImportedSource(Candidate->Source, Settings, Metadata);
+	ASSERT_FALSE(Initial);
+	const auto Reimported = ReimportTexture2D(*Texture);
+	ASSERT_EQ(Reimported.Status, EReimportResult::Failed);
+	EXPECT_EQ(Reimported.Message, Initial.error());
+	EXPECT_NE(Reimported.Message.find("Color"), std::string::npos);
+	const auto Selected = ReimportTexture2DFromFile(*Texture, File.generic_string());
+	ASSERT_EQ(Selected.Status, EReimportResult::Failed);
+	EXPECT_EQ(Selected.Message, Initial.error());
+	ASSERT_TRUE(Selected.FactoryCause);
+	EXPECT_EQ(Selected.FactoryCause->Format(), Selected.Message);
+
+	const auto Unsupported = File.parent_path() / "Disguised.texture";
+	ASSERT_TRUE(std::filesystem::copy_file(File, Unsupported, std::filesystem::copy_options::overwrite_existing));
+	const auto Preparation = PrepareTexture2DImport(Unsupported.generic_string());
+	ASSERT_FALSE(Preparation);
+	const auto Rejected = ReimportTexture2DFromFile(*Texture, Unsupported.generic_string());
+	EXPECT_EQ(Rejected.Status, EReimportResult::Failed);
+	EXPECT_EQ(Rejected.Message, Preparation.error());
+	EXPECT_EQ(AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).RequestId, Before.RequestId);
+	EXPECT_EQ(Texture->GetBuildSettings(), Settings);
+	EXPECT_EQ(Texture->GetSource().GetIdentity(), Source);
+	EXPECT_EQ(Texture->GetAssetImportData()->GetState(), Metadata);
+	EXPECT_EQ(Texture->GetPlatformDataShared(), Installed);
+	EXPECT_TRUE(Texture->HasPlatformData());
+	EXPECT_FALSE(Texture->GetPackage()->IsDirty());
+	EXPECT_TRUE(UnloadPackage(Texture->GetPackage()));
+}
+
+TEST(FTextureDDSTests, RejectsInvalidSlicedInputsBeforeObjectCreation)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	InitializeTextureImportMount();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TextureImportTests/DDSInvalid", Path));
+	auto* Package = CreatePackage(Path);
+	ASSERT_TRUE(Package);
+	const auto File = Testing::GetTestWorkDirectory() / "InvalidSliced.dds";
+	auto* Cube = NewObject<DTextureCubeFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+	auto* Volume = NewObject<DVolumeTextureFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+	auto Reject = [&](DFactory* Factory) {
+		const auto Before = GDObjectArray.GetObjectsWithOuter(Package, EObjectQueryScope::LiveOnly);
+		bool Canceled = false;
+		EXPECT_EQ(Factory->FactoryCreateFile(Factory->GetSupportedClass(), Package, FName("Candidate"),
+			EObjectFlags::NoFlags, File.generic_string(), {}, nullptr, Canceled), nullptr);
+		EXPECT_FALSE(Canceled);
+		EXPECT_EQ(GDObjectArray.GetObjectsWithOuter(Package, EObjectQueryScope::LiveOnly), Before);
+	};
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 28, 2, 1, 1, FByteBuffer(48), 1, 0, true));
+	Reject(Cube);
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 28, 1, 1, 1, FByteBuffer(48), 2, 0, true));
+	Reject(Cube);
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 61, 1, 1, 1, FByteBuffer(6), 1, 0, true));
+	Reject(Cube);
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 28, 1, 1, 1, FByteBuffer(24), 1, 0, true));
+	Reject(Volume);
+	auto Bytes = FFileHelper::LoadFileToArray(File);
+	ASSERT_TRUE(Bytes);
+	(*Bytes)[113] = std::byte{0x06}; // Cube flag with only +X.
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Bytes, File));
+	Reject(Cube);
+	const auto Selection = DFactory::FindFactoryForFile(File.generic_string());
+	ASSERT_FALSE(Selection);
+	EXPECT_NE(Selection.error().find("face flags"), std::string::npos) << Selection.error();
+	(*Bytes)[113] = std::byte{0xfe};
+	(*Bytes)[136] = std::byte{0}; // DX10 and legacy flags disagree.
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Bytes, File));
+	Reject(Cube);
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 56, 1, 1, 1, FByteBuffer(4), 1, 2));
+	Reject(Volume);
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 29, 1, 1, 1, FByteBuffer(8), 1, 2));
+	Reject(Volume);
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 61, 2, 2, 2, FByteBuffer(12), 1, 3));
+	Reject(Volume); // Missing terminal 1x1x1.
+	EXPECT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
+}
+
+TEST(FTextureDDSTests, HeaderSelectionPreservesEveryVolumeFormatAndRejectsDamagedReplacement)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	InitializeTextureImportMount();
+	const auto File = Testing::GetTestWorkDirectory() / "VolumeFormats.DDS";
+	struct FCase { uint32 DXGI, Size; EPixelFormat Format; };
+	const FCase Cases[] = {{61, 1, EPixelFormat::R8_UNORM}, {49, 2, EPixelFormat::RG8_UNORM},
+		{28, 4, EPixelFormat::RGBA8_UNORM}, {54, 2, EPixelFormat::R16_FLOAT}, {10, 8, EPixelFormat::RGBA16_FLOAT}};
+	for (const auto& Entry : Cases)
+	{
+		SCOPED_TRACE(Entry.DXGI);
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate(std::format("/TextureImportTests/DDSVolume{}", Entry.DXGI), Path));
+		FByteBuffer Bytes(Entry.Size * 13);
+		std::ranges::fill(std::span(Bytes).last(Entry.Size), std::byte{0x34});
+		ASSERT_TRUE(Testing::WriteTextureDDS(File, Entry.DXGI, 2, 2, 2, Bytes, 1, 3));
+		auto* Volume = Cast<DVolumeTexture>(Testing::ImportFactoryAssetForTest(Path, nullptr, File.generic_string()));
+		ASSERT_TRUE(Volume);
+		const auto Installed = Volume->GetPlatformDataShared();
+		ASSERT_TRUE(Installed);
+		EXPECT_EQ(Installed->PixelFormat, Entry.Format);
+		ASSERT_EQ(Installed->Mips.size(), 2u);
+		EXPECT_TRUE(std::ranges::equal(Installed->Mips.back().Voxels.GetBytes(), std::span(Bytes).last(Entry.Size)));
+		const auto Id = Volume->GetSource().GetIdentity();
+		const auto Metadata = Volume->GetAssetImportData()->GetState();
+		Bytes.pop_back();
+		ASSERT_TRUE(Testing::WriteTextureDDS(File, Entry.DXGI, 2, 2, 2, Bytes, 1, 3));
+		auto* Factory = NewObject<DVolumeTextureFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+		FReimportResult Result;
+		Factory->Reimport(*Volume, [&](auto Completed) { Result = std::move(Completed); });
+		EXPECT_EQ(Result.Status, EReimportResult::Failed);
+		EXPECT_FALSE(Result.Message.empty());
+		EXPECT_EQ(Volume->GetSource().GetIdentity(), Id);
+		EXPECT_EQ(Volume->GetPlatformDataShared(), Installed);
+		EXPECT_EQ(Volume->GetAssetImportData()->GetState(), Metadata);
+		EXPECT_TRUE(UnloadPackage(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
+	}
+}
+
+TEST(FTextureDDSTests, HeaderSelectionKeeps2DAndDistinguishesCubeTailAlpha)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	InitializeTextureImportMount();
+	const auto File = Testing::GetTestWorkDirectory() / "Faces.dds";
+	FPackagePath Flat, CubePath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TextureImportTests/DDSFlat", Flat));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TextureImportTests/DDSFaces", CubePath));
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 28, 1, 1, 1, FByteBuffer(4, std::byte{255})));
+	auto* Image = Cast<DTexture2D>(Testing::ImportFactoryAssetForTest(Flat, nullptr, File.generic_string()));
+	ASSERT_TRUE(Image && Image->FinishCachePlatformData());
+	ASSERT_TRUE(UnloadPackage(Flat, EAssetPackageUnloadPolicy::DiscardUnsaved));
+	FByteBuffer Bytes(6 * 5 * 4, std::byte{255});
+	Bytes.back() = std::byte{0};
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 29, 2, 2, 2, Bytes, 1, 0, true));
+	auto* Cube = Cast<DTextureCube>(Testing::ImportFactoryAssetForTest(CubePath, nullptr, File.generic_string()));
+	ASSERT_TRUE(Cube && Cube->HasPlatformData());
+	ASSERT_TRUE(Cube->IsSRGB());
+	EXPECT_EQ(Cube->GetSource().GetTransparencyMask(), 32u);
+	EXPECT_EQ(Cube->GetPixelFormat(), EPixelFormat::BC3_UNORM_SRGB);
+	ASSERT_TRUE(ReadTextureCubeFaces(Cube->GetSource()).IsValid());
+	auto* Factory = NewObject<DTextureCubeFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+	FReimportResult Result;
+	const std::array Files{File.generic_string()};
+	ASSERT_TRUE(Testing::WriteTextureDDS(File, 28, 2, 2, 1, FByteBuffer(96, std::byte{255}), 1, 0, true));
+	Factory->ReimportFromFiles(*Cube, Files, [&](auto Completed) { Result = std::move(Completed); });
+	ASSERT_TRUE(Result) << Result.Message;
+	EXPECT_TRUE(Cube->IsSRGB());
+	EXPECT_EQ(Cube->GetSource().GetLayers().front().NumMips, 1u);
+	EXPECT_EQ(Cube->GetNumMips(), 2u);
+	EXPECT_EQ(Cube->GetPixelFormat(), EPixelFormat::BC1_UNORM_SRGB);
+	EXPECT_TRUE(UnloadPackage(CubePath, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }

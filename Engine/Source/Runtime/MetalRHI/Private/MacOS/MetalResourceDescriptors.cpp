@@ -64,6 +64,9 @@ namespace Durin
 		case EPixelFormat::RGBA32_FLOAT: return MTL::PixelFormatRGBA32Float;
 		case EPixelFormat::RG32_UINT: return MTL::PixelFormatRG32Uint;
 		case EPixelFormat::D32: return MTL::PixelFormatDepth32Float;
+		case EPixelFormat::R16_UNORM: return MTL::PixelFormatR16Unorm;
+		case EPixelFormat::BC3_UNORM: return MTL::PixelFormatBC3_RGBA;
+		case EPixelFormat::BC3_UNORM_SRGB: return MTL::PixelFormatBC3_RGBA_sRGB;
 		case EPixelFormat::BC1_UNORM: return MTL::PixelFormatBC1_RGBA;
 		case EPixelFormat::BC1_UNORM_SRGB: return MTL::PixelFormatBC1_RGBA_sRGB;
 		case EPixelFormat::BC5_UNORM: return MTL::PixelFormatBC5_RGUnorm;

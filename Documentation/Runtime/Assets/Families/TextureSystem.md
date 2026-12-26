@@ -4,7 +4,7 @@ Summary: Define texture assets, derived platform data, cooking, GPU upload, mate
 
 Modules: Engine, TextureEditor, RenderCore, RHI
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-26
 
 Durin's Texture2D pipeline has explicit authored-source, derived platform,
 cooked-runtime, render-resource, editor, and material boundaries.
@@ -38,7 +38,7 @@ data, payload validation, resource publication, and compilation readiness querie
   `FTexture2DBuildSettings` without reading source bytes. Cache-miss execution
   acquires `FTextureSource::FMipData` and supplies shared `Image::FImage` values
   to the recipe. Grayscale sources retain their native samples in the package.
-  The build adapter expands them to RGBA8 at the recipe boundary, preserving
+  The build adapter expands untagged grayscale images to RGBA8, preserving
   gamma and replicating gray into RGB with opaque alpha. These images retain immutable allocations without
   retaining a texture or package-read handle. Cube recipes likewise consume
   shared decoded images through `FTextureCubeFaceImages`; their storage and
@@ -48,22 +48,26 @@ data, payload validation, resource publication, and compilation readiness querie
   snapshot alongside settings. Workers return platform data and diagnostics, never source
   pixels for installation. Optional source replacements belong to the
   GameThread result-application context. Rebuilds preserve the existing source;
-  Texture2D import/reimport commits validated Source, settings and metadata before
-  starting independent DDC work. Build failure or cancellation retains the new
-  authored data; `PostEditChange` triggers independent compilation and saving
-  remains a separate upper-layer operation.
+  initial imports and legacy image reimports commit validated source, settings
+  and metadata before starting independent DDC work through `PostEditChange`.
+  Both paths validate source, recipe and normalized provenance before admission.
+  For DDS replacement, Engine's `DTexture2D::ReplaceImportedSource` submits
+  the candidate through the texture compiler and waits for that request's
+  owner-thread completion. Only a successful build installs its
+  source, settings, provenance and platform data together. Saving remains a
+  separate upper-layer operation.
 - The Texture2D builder analyzes alpha from the input image when selecting
   its platform format. Cube builds retain their whole-cube transparency override
   so all six faces use one format.
 - `FTexturePlatformData` is rebuilt from source data. It contains a complete,
-  tightly packed desktop BC mip chain selected from usage, transparency, and
-  color space.
+  tightly packed desktop mip chain. TargetPlatform selects the format using
+  the resolved source format, semantic usage, transfer and transparency.
 - Source and platform data are intentionally separate. Platform cache hits and
   rebuilds install a complete platform-data value without mutating source.
 - Normal usage generates linear-space mips by averaging and renormalizing the
   encoded normal vector. Color usage filters RGB in linear space when sRGB is
   enabled. Data/Mask usage averages channels independently.
-- Opaque Color uses BC1, transparent Color uses BC3, Normal uses BC5, and
+- For RGBA8, opaque Color uses BC1, transparent Color uses BC3, Normal uses BC5, and
   Data/Mask uses BC7. Color and Data/Mask select the matching sRGB variant when
   the explicit color-space setting is enabled.
 - NPOT edges are extended by clamping to the last source texel before each 4x4
@@ -209,9 +213,13 @@ rejected settings, mip index, image descriptors and accumulated bytes with disti
 failure reasons.
 `ITextureCompressorModule::BuildTexture2D` returns
 `std::expected<FTexturePlatformData, std::string>` by value. It returns an owned
-failure diagnostic and no partial product. The synchronous recipe observes its
-optional `ShouldCancel` callback during mip generation and compression;
-Engine adapters connect it to DDC request cancellation.
+failure diagnostic and no partial product. Engine build adapters check the
+request context immediately before calling a synchronous recipe and again
+before accepting its output. Started recipes run to completion, including
+parallel compression work. Cancellation can therefore wait for the current
+recipe. A canceled build context discards its result without submitting
+output. The compiling manager separately checks request cancellation before
+applying a completed product to the asset.
 `BuildTextureCube` and `BuildVolumeTexture` follow the same contract, returning
 `std::expected<FTextureCubePlatformData, std::string>` and
 `std::expected<FVolumeTexturePlatformData, std::string>` without pointer wrappers.
@@ -230,9 +238,9 @@ The base texture's no-argument `BeginCachePlatformData` and `FinishCachePlatform
 remain the ordinary metadata-driven lifecycle operations.
 Admission, synchronous application and editor rebuild helpers return
 `std::expected<void, FTextureBuildOperationError>`. The public error contains only
-Failed, InvalidInput, Unavailable, Busy or Canceled disposition and actionable input
-text. It has no success state, provider stage, nested compilation/input cause,
-object identity or expected/actual build hashes. Callers format it through
+Failed, InvalidInput, Unavailable, Busy or Canceled disposition and diagnostic
+text. Texture2D preserves input, build and application failure text. Provider
+types and nested causes stay inside Engine. Callers format the result through
 `FormatTextureBuildOperationError`. Rejected asynchronous admission has no callback;
 accepted work completes exactly once on GameThread. Application validates candidates
 before publication. Invalid settings, source changes and failed builds preserve
@@ -274,10 +282,11 @@ lookup use source metadata and content identity only. Explicit edit requests can
 carry decoded images; authored PostLoad defers payload recovery until a worker
 cache miss. Workers consume those images to generate mips, compress,
 validate, and request best-effort DDC persistence before placing a move-only result
-in the manager mailbox. Worker status and detailed diagnostics remain private.
+in the manager mailbox. Worker status and provider-specific types remain private.
 Public `FTextureOperationResult` uses `ETextureCompilationStatus` (Succeeded, Failed,
-Canceled); it carries a generic failure message or no message on success/cancellation.
-Private bounded snapshots and module logs retain detailed diagnostics. Asset
+Canceled). The callback receives the terminal build or application diagnostic
+recorded in the manager snapshot. The manager supplies a generic failure only
+when the worker returned no reason. Success and cancellation carry no message. Asset
 callers query `IsAsyncCacheComplete()` and installed platform data; compiler phases
 remain private rather than forming a second Texture2D-only lifecycle interface.
 The request and texture share one progress snapshot. Retired work records are
@@ -548,7 +557,7 @@ the mip edge, so NPOT base levels and sub-4x4 tail mips remain valid.
 starts the runtime Vulkan module without creating a window, uploads three
 distinct mip levels, samples each with explicit LOD in a compute shader, and
 reads results from host-visible memory. The same dispatch covers linear and sRGB
-RGBA8 plus builder-produced BC1, BC3, BC5, and BC7 textures, so format upload,
+RGBA8 plus builder-produced BC1, BC3, BC5, BC7, R8, R16, RG8, R16F and RGBA16F textures, so format upload,
 mip addressing, hardware color-space conversion, and compressed sampling are
 checked against known values rather than inferred from editor startup.
 
@@ -577,11 +586,36 @@ save workflows; the summary itself performs no mutation or source probing.
 | Family/source | Accepted source formats | Mip policy | Recipe result |
 | --- | --- | --- | --- |
 | Texture2D | RGBA8, R8 (grayscale PNG or JPEG), G16 (16-bit grayscale PNG) | One mip generates; a supplied chain is preserved | BC1/BC3/BC5/BC7 according to settings |
+| Texture2D DDS color | RGBA8, BGRA8, BGRX8, BC1/2/3/7 decoded to RGBA8 | Base only or complete chain | Desktop BC according to usage and decoded alpha across all mips |
+| Texture2D DDS data | R8, R16, RG8, BC4/5 UNORM | Base only or complete chain | Linear R8, R16 or RG8. Explicit RG8 normals use BC5 |
+| Texture2D DDS floating point | BC4/5 SNORM, BC6H, R16F, RGBA16F | Base only or complete chain | Linear R16F or RGBA16F with finite signed and HDR channels |
+| TextureCube DDS | One square cube decoded to RGBA8 | Base only or complete chain | One BC1 or BC3 format across all faces and mips |
+| VolumeTexture DDS | One linear volume decoded to R8, RG8, RGBA8, R16F or RGBA16F | Base only or complete chain with shrinking depth | Matching uncompressed portable format |
 | TextureCube six-face | RGBA8, six equal square slices | Generates from faces | Six matching BC face chains |
 | TextureCube long/lat | RGBA8 sRGB or finite RGBA32F linear | Source panorama is retained; projection regenerates faces | Six matching BC face chains |
 | VolumeTexture | R8, RG8, RGBA8, R16F, RGBA16F | Generates a full 3D box-filtered chain | Matching uncompressed portable format |
 
-Generic Source can represent additional blocks, layers, arrays, G16, RGBA16,
+When several factories accept the extension, automatic file import uses a
+bounded header probe to select a unique candidate. The selected factory
+checks the captured snapshot again before decoding. Explicit factories
+still enforce their own dimension and format policy.
+
+For Texture2D, first import, stored-hint reimport and selected-file reimport
+share `PrepareTexture2DImport`. It validates the extension and size budget, hashes
+and decodes one immutable snapshot, and records the source defaults and
+replacement policy. AssetForge resolves the hint and chooses settings before
+handing the candidate to Engine. Reimport retains authored settings. Explicit
+settings take precedence over automatic defaults. The 2D factory accepts one DDS image.
+Typed color follows an explicit transfer override,
+then DX10 transfer, then legacy sRGB. Data, normals and HDR are linear.
+RG8 defaults to data. Explicit normals interpret XY as unsigned normalized
+components remapped to [-1, 1], preserve Y and reconstruct positive Z before
+normal filtering. A source containing lower levels must reach 1x1.
+Raw output uses independent channel box filtering, including odd edges.
+The DDC input representation names the resolved format. R16 UNORM uses
+stable TXPL format ID 14. Source schema 3 and payload schema 3 are unchanged.
+
+Generic Source can represent additional blocks, layers, arrays, RGBA16,
 and R32F. Current family validators reject combinations absent from this table
 with a family-specific import/build diagnostic; representation support does not
 imply a provider exists.

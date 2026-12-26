@@ -205,62 +205,44 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
-	auto PrepareTexture2DSourceMipChain(std::span<const Image::FImageView> Mips,
-		uint8 SourceChannelCount, uint8 TransparencyMask) -> std::optional<FTextureSource>
+	static auto ValidateImportCandidate(const FTextureSource& Value, const FTexture2DBuildSettings& Settings,
+		FAssetImportDataState& ImportState) -> std::expected<void, std::string>
 	{
-		if (Mips.empty())
-		{
-			DURIN_WARN("Texture2D source mip chain is empty.");
-			return std::nullopt;
-		}
-		const Image::FImageInfo Base = Mips[0].GetInfo();
-		FByteBuffer Bytes;
-		for (size_t Index = 0; Index < Mips.size(); ++Index)
-		{
-			const auto& Info = Mips[Index].GetInfo();
-			if (!Mips[Index].IsValid() || Info.Format != Base.Format
-				|| Info.GammaSpace != Base.GammaSpace || Info.Depth != 1
-				|| Info.SliceCount != 1
-				|| Info.Width != std::max(1u, Base.Width >> std::min<size_t>(Index, 31))
-				|| Info.Height != std::max(1u, Base.Height >> std::min<size_t>(Index, 31)))
-			{
-				DURIN_WARN("Texture2D source mip {} is non-canonical ({}x{}, depth {}, slices {}).",
-					Index, Info.Width, Info.Height, Info.Depth, Info.SliceCount);
-				return std::nullopt;
-			}
-			Bytes.insert(Bytes.end(), Mips[Index].GetPixels().begin(),
-				Mips[Index].GetPixels().end());
-		}
-		FTextureSource NewSource;
-		const FTextureSourceBlock Block{.Width = Base.Width, .Height = Base.Height};
-		const FTextureSourceLayer Layer{.Format = ETextureSourceFormat::RGBA8,
-			.NumMips = static_cast<uint32>(Mips.size())};
-		if (Base.Format != Image::ERawImageFormat::RGBA8
-			|| !NewSource.InitLayered(ETextureSourceKind::Texture2D,
-				std::span(&Block, 1), std::span(&Layer, 1),
-				Base.GammaSpace == Image::EImageGammaSpace::SRGB
-					? ETextureSourceGammaSpace::SRGB : ETextureSourceGammaSpace::Linear,
-				Bytes, SourceChannelCount, TransparencyMask,
-				ETextureSourceCompression::Zstd))
-		{
-			DURIN_WARN("Texture2D supplied mip chain could not be initialized.");
-			return std::nullopt;
-		}
-		return NewSource;
+		if (const auto Input = ValidateTexture2DBuildSource(Value); !Input)
+			return std::unexpected(FormatTexture2DInputError(Input.error()));
+		if (const auto Input = TexturePrivate::ValidateTexture2DRecipe(Value, Settings); !Input)
+			return std::unexpected(FormatTexture2DInputError(Input.error()));
+		ImportState.SourceData.Normalize();
+		if (const auto Validation = ImportState.Validate(); !Validation)
+			return std::unexpected(FormatAssetImportDataError(Validation.error()));
+		return {};
 	}
-#endif
 
-#if DURIN_WITH_EDITORONLY_DATA
+	auto DTexture2D::ReplaceImportedSource(FTextureSource Value, const FTexture2DBuildSettings& Settings,
+		FAssetImportDataState ImportState) -> FTextureOperationResult
+	{
+		CheckGameThread();
+		if (auto Valid = ValidateImportCandidate(Value, Settings, ImportState); !Valid)
+			return {.Diagnostic = std::move(Valid.error())};
+
+		// A previous product can remain usable on failure. Wait for this request's own result.
+		FTextureOperationResult Result;
+		auto Submitted = BeginCachePlatformData({
+			.Build = {.Source = Value.CopyTornOff(), .Settings = Settings},
+			.ResultApplication = {.SourceReplacement = std::move(Value),
+				.ImportReplacement = std::make_shared<FAssetImportDataState>(std::move(ImportState))},
+			.Priority = ETexture2DCompilationPriority::Interactive},
+			[&Result](FTextureOperationResult Completed) { Result = std::move(Completed); });
+		if (!Submitted) return {.Diagnostic = FormatTextureBuildOperationError(Submitted.error())};
+		BlockOnAnyAsyncBuild();
+		return Result;
+	}
 
 	auto DTexture2D::SetImportedSource(FTextureSource Value, const FTexture2DBuildSettings& Settings,
 		FAssetImportDataState ImportState) -> std::expected<void, std::string>
 	{
 		CheckGameThread();
-		if (const auto Input = MakeTexture2DBuildRequest(Value, Settings); !Input)
-			return std::unexpected(FormatTexture2DInputError(Input.error()));
-		ImportState.SourceData.Normalize();
-		if (const auto Validation = ImportState.Validate(); !Validation)
-			return std::unexpected(FormatAssetImportDataError(Validation.error()));
+		if (auto Valid = ValidateImportCandidate(Value, Settings, ImportState); !Valid) return Valid;
 		BlockOnAnyAsyncBuild();
 		if (IsPendingKill()) return std::unexpected(std::string("Texture import owner is being destroyed."));
 		auto* ImportData = GetAssetImportData();

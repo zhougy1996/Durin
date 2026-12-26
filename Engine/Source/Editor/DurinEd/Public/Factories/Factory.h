@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "DurinEdAPI.h"
+#include "Containers/ContainersFwd.h"
 #include "DObject/Object.h"
 #include "Misc/FeedbackContext.h"
 
@@ -94,6 +95,9 @@ namespace Durin
 			-> const DFactory*;
 		DURINED_API static auto FindFactories(const DClass* SupportedClass)
 			-> std::vector<const DFactory*>;
+		// File-based discovery may disambiguate candidates using a bounded prefix.
+		// The selected factory must still validate its own immutable capture.
+		DURINED_API static auto FindFactoryForFile(std::string_view Filename) -> std::expected<const DFactory*, std::string>;
 		DURINED_API static auto FindFactoryByExtension(
 			std::string_view Extension) -> const DFactory*;
 		// Returns every extension candidate so ambiguity can be presented rather
@@ -124,6 +128,7 @@ namespace Durin
 			FFeedbackContext* Warn, bool& bOutOperationCanceled) -> DObject*;
 
 	protected:
+		virtual auto MatchesSourceHeader(std::string_view Extension, FByteView Header) const -> std::expected<bool, std::string> { return true; }
 		DURINED_API explicit DFactory(const FObjectInitializer& ObjectInitializer);
 
 		DClass* SupportedClass = nullptr;

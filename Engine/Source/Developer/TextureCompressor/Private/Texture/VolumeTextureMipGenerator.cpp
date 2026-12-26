@@ -1,4 +1,7 @@
 #include "Texture/VolumeTextureMipGenerator.h"
+#include "Image/ImageLayout.h"
+#include "PixelFormat.h"
+#include "Texture/TextureHalf.h"
 
 namespace Durin::VolumeTextureMipGenerator
 {
@@ -25,56 +28,6 @@ namespace Durin::VolumeTextureMipGenerator
 			}
 		}
 
-		auto HalfToFloat(uint16 Half) -> float
-		{
-			const uint32 Sign = static_cast<uint32>(Half & 0x8000u) << 16;
-			uint32 Exponent = (Half >> 10) & 0x1fu;
-			uint32 Mantissa = Half & 0x3ffu;
-			uint32 Bits = 0;
-			if (Exponent == 0)
-			{
-				if (Mantissa == 0) Bits = Sign;
-				else
-				{
-					int32 Shift = 0;
-					while ((Mantissa & 0x400u) == 0) { Mantissa <<= 1; ++Shift; }
-					Mantissa &= 0x3ffu;
-					Bits = Sign | static_cast<uint32>(127 - 15 - Shift) << 23
-						| Mantissa << 13;
-				}
-			}
-			else if (Exponent == 31) Bits = Sign | 0x7f800000u | Mantissa << 13;
-			else Bits = Sign | (Exponent + 112u) << 23 | Mantissa << 13;
-			return std::bit_cast<float>(Bits);
-		}
-
-		auto FloatToHalf(float Value) -> uint16
-		{
-			const uint32 Bits = std::bit_cast<uint32>(Value);
-			const uint32 Sign = (Bits >> 16) & 0x8000u;
-			const uint32 Mantissa = Bits & 0x7fffffu;
-			const int32 Exponent = static_cast<int32>((Bits >> 23) & 0xffu) - 127 + 15;
-			if (Exponent <= 0)
-			{
-				if (Exponent < -10) return static_cast<uint16>(Sign);
-				const uint32 Normalized = Mantissa | 0x800000u;
-				const uint32 Shift = static_cast<uint32>(14 - Exponent);
-				const uint32 Rounded = (Normalized + ((1u << (Shift - 1)) - 1u)
-					+ ((Normalized >> Shift) & 1u)) >> Shift;
-				return static_cast<uint16>(Sign | Rounded);
-			}
-			if (Exponent >= 31) return static_cast<uint16>(Sign | 0x7c00u);
-			uint32 RoundedMantissa = Mantissa + 0xfffu + ((Mantissa >> 13) & 1u);
-			uint32 EncodedExponent = static_cast<uint32>(Exponent);
-			if (RoundedMantissa & 0x800000u)
-			{
-				RoundedMantissa = 0;
-				if (++EncodedExponent >= 31) return static_cast<uint16>(Sign | 0x7c00u);
-			}
-			return static_cast<uint16>(Sign | EncodedExponent << 10
-				| (RoundedMantissa >> 13));
-		}
-
 		auto ReadChannel(const std::byte* Voxel, uint32 Channel,
 			const FFormatLayout& Layout, float& OutValue) -> bool
 		{
@@ -85,7 +38,7 @@ namespace Durin::VolumeTextureMipGenerator
 			}
 			uint16 Half = 0;
 			std::memcpy(&Half, Voxel + Channel * 2, sizeof(Half));
-			OutValue = HalfToFloat(Half);
+			OutValue = TextureCompressorPrivate::HalfToFloat(Half);
 			return std::isfinite(OutValue);
 		}
 
@@ -98,15 +51,14 @@ namespace Durin::VolumeTextureMipGenerator
 					std::clamp(Value, 0.0f, 1.0f) * 255.0f + 0.5f));
 				return;
 			}
-			const uint16 Half = FloatToHalf(Value);
+			const uint16 Half = TextureCompressorPrivate::FloatToHalf(Value);
 			std::memcpy(Voxel + Channel * 2, &Half, sizeof(Half));
 		}
 	}
 
 	auto GenerateMipChain(const FVolumeTextureSourceData& SourceData,
-		const FVolumeTextureBuildSettings& Settings, std::function<bool()> ShouldCancel) -> std::expected<FVolumeTexturePlatformData, std::string>
+		const FVolumeTextureBuildSettings& Settings, std::span<const FSharedByteBuffer> LowerMips) -> std::expected<FVolumeTexturePlatformData, std::string>
 	{
-		if (ShouldCancel && ShouldCancel()) return std::unexpected("Texture build cancelled.");
 		if (!SourceData.IsValid() || SourceData.Format != Settings.OutputFormat
 			|| Settings.MipFilter != EVolumeTextureMipFilter::Box)
 		{
@@ -116,30 +68,39 @@ namespace Durin::VolumeTextureMipGenerator
 		const uint32 BytesPerVoxel = Layout.Channels * Layout.BytesPerChannel;
 		FVolumeTexturePlatformData Candidate;
 		Candidate.PixelFormat = Layout.PixelFormat;
-		FVolumeTextureMipData& Base = Candidate.Mips.emplace_back();
-		Base.Width = SourceData.Width;
-		Base.Height = SourceData.Height;
-		Base.Depth = SourceData.Depth;
-		Base.RowPitch = Base.Width * BytesPerVoxel;
-		Base.DepthPitch = Base.RowPitch * Base.Height;
-		const FSharedByteBuffer SourceVoxels = SourceData.GetVoxelBytes();
-		if (SourceVoxels.GetSize()
-			!= static_cast<uint64>(Base.DepthPitch) * Base.Depth)
+		auto SetLayout = [&](FVolumeTextureMipData& Mip, Image::FImageExtent Extent) -> uint64
 		{
-			return std::unexpected(std::string("Volume texture authored voxel payload could not be read."));
-		}
-		Base.Voxels = SourceVoxels;
-		// Resolve the retained view once; inner voxel loops do not rebuild subspans.
-		const auto BaseBytes = Base.Voxels.GetBytes();
-		for (size_t Offset = 0; Offset < BaseBytes.size(); Offset += BytesPerVoxel)
-			for (uint32 Channel = 0; Channel < Layout.Channels; ++Channel)
-			{
-				float Value = 0.0f;
-				if (!ReadChannel(BaseBytes.data() + Offset, Channel, Layout, Value))
+			const auto Storage = GetPixelFormatMipLayout(Layout.PixelFormat, Extent);
+			if (!Storage.TotalBytes || Storage.SlicePitch > UINT32_MAX || Storage.TotalBytes > SIZE_MAX)
+				return 0;
+			Mip.Width = Extent.Width;
+			Mip.Height = Extent.Height;
+			Mip.Depth = Extent.Depth;
+			Mip.RowPitch = static_cast<uint32>(Storage.RowPitch);
+			Mip.DepthPitch = static_cast<uint32>(Storage.SlicePitch);
+			return Storage.TotalBytes;
+		};
+		Image::FImageExtent Extent{SourceData.Width, SourceData.Height, SourceData.Depth};
+		if (!LowerMips.empty() && LowerMips.size() + 1 != std::bit_width(std::max({Extent.Width, Extent.Height, Extent.Depth})))
+			return std::unexpected("Volume texture requires one level or a complete supplied chain.");
+		for (size_t Level = 0; Level <= LowerMips.size(); ++Level)
+		{
+			if (Level) Extent = Extent.NextMip();
+			auto& Mip = Candidate.Mips.emplace_back();
+			const uint64 Size = SetLayout(Mip, Extent);
+			Mip.Voxels = Level ? LowerMips[Level - 1] : SourceData.GetVoxelBytes();
+			if (!Size || Mip.Voxels.GetSize() != Size)
+				return std::unexpected(std::format("Volume texture mip {} has an invalid voxel payload.", Level));
+			if (Layout.BytesPerChannel == 1) continue;
+			const auto Bytes = Mip.Voxels.GetBytes();
+			for (size_t Offset = 0; Offset < Bytes.size(); Offset += BytesPerVoxel)
+				for (uint32 Channel = 0; Channel < Layout.Channels; ++Channel)
 				{
-					return std::unexpected(std::string("Volume texture float source contains a nonfinite channel."));
+					float Value = 0.0f;
+					if (!ReadChannel(Bytes.data() + Offset, Channel, Layout, Value))
+						return std::unexpected("Volume texture float source contains a nonfinite channel.");
 				}
-			}
+		}
 
 		while (Candidate.Mips.back().Width != 1
 			|| Candidate.Mips.back().Height != 1
@@ -148,18 +109,14 @@ namespace Durin::VolumeTextureMipGenerator
 			const FVolumeTextureMipData& Previous = Candidate.Mips.back();
 			const auto PreviousBytes = Previous.Voxels.GetBytes();
 			FVolumeTextureMipData Next;
-			if (ShouldCancel && ShouldCancel()) return std::unexpected("Texture build cancelled.");
-			Next.Width = std::max(1u, Previous.Width / 2);
-			Next.Height = std::max(1u, Previous.Height / 2);
-			Next.Depth = std::max(1u, Previous.Depth / 2);
-			Next.RowPitch = Next.Width * BytesPerVoxel;
-			Next.DepthPitch = Next.RowPitch * Next.Height;
-			FByteBuffer NextBytes(static_cast<size_t>(Next.DepthPitch) * Next.Depth);
+			Extent = Extent.NextMip();
+			const uint64 NextSize = SetLayout(Next, Extent);
+			if (!NextSize) return std::unexpected("Invalid volume texture mip layout.");
+			FByteBuffer NextBytes(static_cast<size_t>(NextSize));
 			for (uint32 Z = 0; Z < Next.Depth; ++Z)
 				for (uint32 Y = 0; Y < Next.Height; ++Y)
 					for (uint32 X = 0; X < Next.Width; ++X)
 					{
-						if (X == 0 && ShouldCancel && ShouldCancel()) return std::unexpected("Texture build cancelled.");
 						const uint32 X0 = X * 2, Y0 = Y * 2, Z0 = Z * 2;
 						const uint32 X1 = std::min(X0 + 2, Previous.Width);
 						const uint32 Y1 = std::min(Y0 + 2, Previous.Height);

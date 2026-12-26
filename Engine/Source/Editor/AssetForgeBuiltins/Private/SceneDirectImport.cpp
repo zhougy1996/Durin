@@ -523,13 +523,14 @@ auto FSceneImportState::BuildProducts(FAssetImportReport &Result) -> bool
 		std::string Error;
 		if (Descriptor.Kind == ESceneOutputKind::Texture2D)
 		{
-			if (!BuildSceneImportTextureProduct(*Snapshot, Data, Descriptor, IsCancellationRequested,
-			                                    Output.Texture, Error))
+			auto Product = BuildSceneImportTextureProduct(*Snapshot, Data, Descriptor, IsCancellationRequested);
+			if (!Product)
 			{
-				AddError(Result, EImportDiagnosticCategory::CandidateFailure, "scene-build",
-				         std::move(Error), Descriptor.StableIdentity);
+				AddError(Result, Product.error().Category, "scene-build",
+				         std::move(Product.error().Message), Descriptor.StableIdentity);
 				return false;
 			}
+			Output.Texture = std::move(*Product);
 		}
 		else if (Descriptor.Kind == ESceneOutputKind::StaticMesh)
 		{

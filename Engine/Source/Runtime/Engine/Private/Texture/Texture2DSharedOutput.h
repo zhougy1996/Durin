@@ -27,7 +27,7 @@ namespace Durin::TexturePrivate
 		if (!Metadata.IsValid() || Metadata.Num() != 4 || !Format || *Format > UINT32_MAX
 			|| Metadata.Find("Platform").AsUInt64() != static_cast<uint32>(Platform)
 			|| Metadata.Find("Profile").AsUInt64() != static_cast<uint32>(Profile)
-			|| !FromStablePixelFormat(uint32(*Format), Layout.Format) || !Mips.IsValid() || Mips.Num() == 0
+			|| !FromTexture2DStableFormat(uint32(*Format), Layout.Format) || !Mips.IsValid() || Mips.Num() == 0
 			|| Mips.Num() > FTextureLayout::MaxMips || Output.GetValues().size() != Mips.Num())
 			return "Texture output header is invalid.";
 		Layout.MipCount = Mips.Num();
@@ -58,7 +58,7 @@ namespace Durin::TexturePrivate
 	{
 		ETextureStablePixelFormat Format;
 		if (!Product.IsValid() || Product.Mips.size() > MaximumTextureMipCount
-			|| !ToStablePixelFormat(Product.PixelFormat, Format))
+			|| !ToTexture2DStableFormat(Product.PixelFormat, Format))
 			return "Texture product cannot form a complete output.";
 		FCbWriter Metadata, Mips;
 		Metadata.AddUInt64(static_cast<uint32>(Platform), "Platform"); Metadata.AddUInt64(static_cast<uint32>(Profile), "Profile");

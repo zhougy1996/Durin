@@ -94,11 +94,16 @@ not part of Durin's dependency contract.
 
 ### Direct Source
 
-Current examples: `glm`, `bc7enc_rdo`, `googletest`, `tracy`
+Current examples: `glm`, `bc7enc_rdo`, `bcdec`, `googletest`, `tracy`
 
 - Source location: `Engine/External/Source/<Library>`
-- Build or install behavior: bootstrap clones source and the main project consumes it with `add_subdirectory(...)`
+- Build or install behavior: bootstrap clones source for the main project to consume directly
 - Runtime implications: no shared install tree is produced
+
+`bcdec` is a private Core dependency. Existing checkouts can prepare it with
+`DevTool dependency prepare bcdec`. Only the DDS decoder includes its header.
+When updating the manifest pin, qualify the decoder, refresh the SHA-256
+check in Core CMake and verify the MIT notice embedded in the binary.
 
 `bc7enc_rdo` has no release tags, so its manifest pins an exact upstream commit.
 Git sources may define exactly one `tag` or `commit`; commit-pinned sources are

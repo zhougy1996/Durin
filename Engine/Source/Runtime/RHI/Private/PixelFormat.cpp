@@ -89,18 +89,15 @@ namespace Durin
 		return Info;
 	}
 
-	auto GetPixelFormatLayout(EPixelFormat Format, uint32 Width, uint32 Height) -> FPixelFormatLayout
+	auto GetPixelFormatMipLayout(EPixelFormat Format, Image::FImageExtent Extent) -> Image::FTightImageLayout
 	{
 		const FPixelFormatInfo& Info = GetPixelFormatInfo(Format);
-		if (Width == 0 || Height == 0 || Info.BlockSize == 0 || Info.BytesPerBlock == 0) return {};
+		return Image::GetTightImageLayout({Info.BlockSize, Info.BytesPerBlock}, Extent);
+	}
 
-		FPixelFormatLayout Layout;
-		Layout.BlocksWide = (static_cast<uint64>(Width) + Info.BlockSize - 1) / Info.BlockSize;
-		Layout.BlocksHigh = (static_cast<uint64>(Height) + Info.BlockSize - 1) / Info.BlockSize;
-		if (Layout.BlocksWide > std::numeric_limits<uint64>::max() / Info.BytesPerBlock) return {};
-		Layout.RowPitch = Layout.BlocksWide * Info.BytesPerBlock;
-		if (Layout.BlocksHigh > std::numeric_limits<uint64>::max() / Layout.RowPitch) return {};
-		Layout.DataSize = Layout.BlocksHigh * Layout.RowPitch;
-		return Layout;
+	auto GetPixelFormatLayout(EPixelFormat Format, uint32 Width, uint32 Height) -> FPixelFormatLayout
+	{
+		const auto Layout = GetPixelFormatMipLayout(Format, {Width, Height});
+		return {Layout.BlocksWide, Layout.BlocksHigh, Layout.RowPitch, Layout.TotalBytes};
 	}
 } // namespace Durin

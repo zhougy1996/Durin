@@ -1,4 +1,5 @@
 #include "AssetImportTask.h"
+#include "TextureDDSImport.h"
 #include "Misc/PackageFilePath.h"
 #include "AssetForge/Builtins/VolumeTextureImport.h"
 #include "AssetForge/Builtins/VolumeTextureImportData.h"
@@ -424,7 +425,13 @@ namespace Durin::AssetForge::Builtins
 		: Super(ObjectInitializer)
 	{
 		SupportedClass = DVolumeTexture::StaticClass();
-		Formats = {"png"};
+		Formats = {"png", "dds"};
+	}
+
+	auto DVolumeTextureFactory::MatchesSourceHeader(std::string_view Extension, FByteView Header) const -> std::expected<bool, std::string>
+	{
+		if (Extension != "dds") return true;
+		return MatchesDDSHeader(Header, Image::EDDSDimension::Volume);
 	}
 
 	auto DVolumeTextureFactory::ConfigureImportTask(const DAssetImportTask& Task, const DObject* Existing,
@@ -435,6 +442,12 @@ namespace Durin::AssetForge::Builtins
 		{
 			Restore = [this, Settings = Settings] { this->Settings = Settings; };
 			const auto* Texture = Cast<DVolumeTexture>(Existing);
+			if (IsDDSFile(Task.Filename) != (GetSlicedDDSSource(*Texture) != nullptr))
+			{
+				(Warn ? *Warn : FFeedbackContext::Get()).Error("Retaining volume import settings requires the same source layout.");
+				return false;
+			}
+			if (GetSlicedDDSSource(*Texture)) return true;
 			const auto* Data = dynamic_cast<const DVolumeTextureImportData*>(Texture->GetAssetImportData());
 			if (!Data) { (Warn ? *Warn : FFeedbackContext::Get()).Error("The existing volume has no import settings to retain."); return false; }
 			Settings = MakeImportSettings(Data->GetVolumeTextureState());
@@ -471,6 +484,12 @@ namespace Durin::AssetForge::Builtins
 		auto* Package = Cast<DPackage>(InParent);
 		if (!Package || !Package->IsAssetPackage())
 			return Reject(EFactoryError::AssetPackageParent);
+		if (IsDDSFile(Filename))
+		{
+			auto Imported = ImportSlicedDDS(InClass, *Package, InName, Flags, Filename,
+				Warn ? *Warn : FFeedbackContext::Get(), bOutOperationCanceled);
+			return Imported ? *Imported : Failed(std::move(Imported.error()));
+		}
 		const std::filesystem::path Input =
 			std::filesystem::absolute(Filename).lexically_normal();
 		if (!std::filesystem::is_regular_file(Input))
@@ -508,6 +527,9 @@ namespace Durin::AssetForge::Builtins
 		const DObject& Object) const -> FReimportCapabilities
 	{
 		const auto* Texture = Cast<DVolumeTexture>(&Object);
+		if (Texture && Texture->GetPackage())
+			if (const auto* DDS = GetSlicedDDSSource(*Texture))
+				return {.bCanReimport = !DDS->Hint.empty(), .bCanReimportFromFile = true};
 		const auto* Data = Texture ? dynamic_cast<const DVolumeTextureImportData*>(
 			Texture->GetAssetImportData()) : nullptr;
 		if (!Texture || !Texture->GetPackage() || !Data)
@@ -524,6 +546,12 @@ namespace Durin::AssetForge::Builtins
 		DObject& Object, FReimportCompletion Completion) const -> void
 	{
 		auto* Texture = Cast<DVolumeTexture>(&Object);
+		if (Texture && GetSlicedDDSSource(*Texture))
+		{
+			auto Result = ReimportSlicedDDS(*Texture);
+			if (Completion) Completion(std::move(Result));
+			return;
+		}
 		const auto* Data = Texture ? dynamic_cast<const DVolumeTextureImportData*>(
 			Texture->GetAssetImportData()) : nullptr;
 		const FVolumeTextureImportDataState State = Data
@@ -548,6 +576,12 @@ namespace Durin::AssetForge::Builtins
 		-> void
 	{
 		auto* Texture = Cast<DVolumeTexture>(&Object);
+		if (Texture && GetSlicedDDSSource(*Texture))
+		{
+			auto Result = ReimportSlicedDDS(*Texture, Filenames);
+			if (Completion) Completion(std::move(Result));
+			return;
+		}
 		const auto* Data = Texture ? dynamic_cast<const DVolumeTextureImportData*>(
 			Texture->GetAssetImportData()) : nullptr;
 		if (!Texture || !Data || Filenames.size() != 1 || Filenames.front().empty())

@@ -1,4 +1,5 @@
 #include "RHIResources.h"
+#include "PixelFormat.h"
 #include "RHITransition.h"
 #include "RHITextureReference.h"
 #include "ShaderCore.h"
@@ -1642,17 +1643,14 @@ namespace Durin
 				return std::unexpected(ERHICopyFootprintError::BlockAlignment);
 			if ((Region.BufferOffset % Format.BytesPerBlock) != 0)
 				return std::unexpected(ERHICopyFootprintError::OffsetAlignment);
-			const uint64 BlocksPerRow = (static_cast<uint64>(RowLength) + Format.BlockSize - 1) / Format.BlockSize;
-			const uint64 BlockRows = (static_cast<uint64>(ImageHeight) + Format.BlockSize - 1) / Format.BlockSize;
-			const uint64 RowPitch = BlocksPerRow * Format.BytesPerBlock;
-			if (BlockRows > std::numeric_limits<uint64>::max() / RowPitch)
+			const auto Slice = GetPixelFormatLayout(Texture.GetFormat(), RowLength, ImageHeight);
+			if (!Slice.DataSize)
 				return std::unexpected(ERHICopyFootprintError::ImagePitchOverflow);
-			const uint64 ImagePitch = BlockRows * RowPitch;
 			const uint64 ImageCount = Texture.GetDimension() == ETextureDimension::Texture3D
 				? Region.TextureExtent.Depth : Region.TextureNumArrayLayers;
-			if (ImageCount > std::numeric_limits<uint64>::max() / ImagePitch)
+			if (ImageCount > std::numeric_limits<uint64>::max() / Slice.DataSize)
 				return std::unexpected(ERHICopyFootprintError::FootprintOverflow);
-			return ImageCount * ImagePitch;
+			return ImageCount * Slice.DataSize;
 		}
 
 		auto TextureBoxesOverlap(
@@ -1952,9 +1950,9 @@ namespace Durin
 		}
 
 		const uint64 SourceBlockX = static_cast<uint32>(UpdateRegion.SrcX) / BlockSize;
-		const uint64 RegionBlocksWide = (static_cast<uint64>(UpdateRegion.Width) + BlockSize - 1) / BlockSize;
-		const uint64 RequiredPitch = (SourceBlockX + RegionBlocksWide) * FormatInfo.BytesPerBlock;
-		if (RequiredPitch > SourcePitch) return std::unexpected(ERHITextureUploadError::InsufficientPitch);
+		const auto Slice = GetPixelFormatLayout(TextureDesc.Format, UpdateRegion.Width, UpdateRegion.Height);
+		if (!Slice.DataSize || SourceBlockX * FormatInfo.BytesPerBlock + Slice.RowPitch > SourcePitch)
+			return std::unexpected(ERHITextureUploadError::InsufficientPitch);
 		return {};
 	}
 
@@ -1994,15 +1992,13 @@ namespace Durin
 			return std::unexpected(ERHIVolumeUploadError::ExtentAlignment);
 		const uint64 SourceBlockX = static_cast<uint32>(UpdateRegion.SrcX) / BlockSize;
 		const uint64 SourceBlockY = static_cast<uint32>(UpdateRegion.SrcY) / BlockSize;
-		const uint64 RegionBlocksWide = (static_cast<uint64>(UpdateRegion.Width) + BlockSize - 1) / BlockSize;
-		const uint64 RegionBlockRows = (static_cast<uint64>(UpdateRegion.Height) + BlockSize - 1) / BlockSize;
-		const uint64 RequiredRowPitch = (SourceBlockX + RegionBlocksWide) * FormatInfo.BytesPerBlock;
-		if (RequiredRowPitch > SourceRowPitch)
+		const auto Slice = GetPixelFormatLayout(TextureDesc.Format, UpdateRegion.Width, UpdateRegion.Height);
+		if (!Slice.DataSize || SourceBlockX * FormatInfo.BytesPerBlock + Slice.RowPitch > SourceRowPitch)
 			return std::unexpected(ERHIVolumeUploadError::InsufficientRowPitch);
-		if (SourceBlockY > std::numeric_limits<uint64>::max() / SourceRowPitch)
+		const uint64 Rows = SourceBlockY + Slice.BlocksHigh;
+		if (Rows > std::numeric_limits<uint64>::max() / SourceRowPitch)
 			return std::unexpected(ERHIVolumeUploadError::RowOffsetOverflow);
-		const uint64 RequiredDepthPitch = (SourceBlockY + RegionBlockRows) * SourceRowPitch;
-		if (RequiredDepthPitch > SourceDepthPitch)
+		if (Rows > SourceDepthPitch / SourceRowPitch)
 			return std::unexpected(ERHIVolumeUploadError::InsufficientDepthPitch);
 		const uint64 SourceZ = static_cast<uint32>(UpdateRegion.SrcZ);
 		if (SourceZ > std::numeric_limits<uint64>::max() / SourceDepthPitch

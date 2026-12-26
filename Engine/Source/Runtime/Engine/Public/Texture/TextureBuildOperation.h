@@ -32,20 +32,19 @@ namespace Durin
 		Canceled
 	};
 
-	// Engine has recorded internal failures. Only actionable input text crosses
-	// the operation boundary; provider details belong to Engine diagnostics.
+	// Preserve the diagnostic text without exposing provider-specific error types.
 	struct FTextureBuildOperationError
 	{
 		ETextureBuildOperationFailure Code = ETextureBuildOperationFailure::Failed;
-		std::string InputReason;
+		std::string Diagnostic;
 	};
 
 	inline auto FormatTextureBuildOperationError(const FTextureBuildOperationError& Error) -> std::string
 	{
+		if (!Error.Diagnostic.empty()) return Error.Diagnostic;
 		if (Error.Code == ETextureBuildOperationFailure::Unavailable) return "Texture build services are unavailable.";
 		if (Error.Code == ETextureBuildOperationFailure::Busy) return "Texture build services are busy; retry later.";
 		if (Error.Code == ETextureBuildOperationFailure::Canceled) return "Texture build was cancelled.";
-		return Error.Code == ETextureBuildOperationFailure::InvalidInput && !Error.InputReason.empty()
-			? Error.InputReason : "Texture build failed.";
+		return "Texture build failed.";
 	}
 }

@@ -36,6 +36,7 @@ namespace Durin::AssetForge::Builtins
 		auto SetImportSettings(const FTexture2DImportSettings& InSettings) -> void
 		{
 			Settings = InSettings;
+			bAutoDetectSettings = false;
 		}
 		auto GetImportSettings() const -> const FTexture2DImportSettings&
 		{
@@ -68,11 +69,13 @@ namespace Durin::AssetForge::Builtins
 			FReimportCompletion Completion) const -> void override;
 
 	private:
+		auto MatchesSourceHeader(std::string_view Extension, FByteView Header) const -> std::expected<bool, std::string> override;
 		ASSETFORGEBUILTINS_API explicit DTexture2DFactory(
 			const FObjectInitializer& ObjectInitializer);
 
 		FTexture2DImportSettings Settings;
-		bool bAutoDetectSettings = false;
+		// Without an explicit policy, use DDS semantics and keep legacy image defaults.
+		std::optional<bool> bAutoDetectSettings;
 		std::shared_ptr<const FPreparedTexture2DImport> Prepared;
 	};
 }

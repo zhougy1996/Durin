@@ -353,6 +353,8 @@ namespace Durin
 				const bool b3D = Desc.Dimension == ETextureDimension::Texture3D;
 				const bool bBC = Desc.Format == EPixelFormat::BC1_UNORM
 					|| Desc.Format == EPixelFormat::BC1_UNORM_SRGB
+					|| Desc.Format == EPixelFormat::BC3_UNORM
+					|| Desc.Format == EPixelFormat::BC3_UNORM_SRGB
 					|| Desc.Format == EPixelFormat::BC5_UNORM
 					|| Desc.Format == EPixelFormat::BC5_SNORM
 					|| Desc.Format == EPixelFormat::BC7_UNORM

@@ -33,36 +33,6 @@ namespace Durin::TexturePrivate
 			if (!Result.IsValid()) return std::unexpected("Volume build dimensions exceed their bound.");
 			return Result;
 		}
-		class FVolumeResolver final : public IBuildInputResolver
-		{
-		public:
-			explicit FVolumeResolver(const FTextureSource& Source) : Source(Source.CopyTornOff()) {}
-			auto ResolveInputMeta(const FBuildDefinition& Definition, IRequestOwner& Owner, FOnBuildInputMetaResolved&& OnResolved) const -> void override
-			{
-				const auto Sources = Definition.GetSources();
-				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
-				if (Sources.size() != 1 || Sources[0].Name != "Source" || Sources[0].Source != "CapturedSource"
-					|| !Source.IsValid() || Source.GetKind() != ETextureSourceKind::Volume)
-					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				return OnResolved({std::vector{MakeTextureSourceInputReference(Source.GetIdentity(), ETextureSourceKind::Volume)},
-					Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
-			}
-			auto ResolveInputData(const FBuildAction& Action, IRequestOwner& Owner, FOnBuildInputDataResolved&& OnResolved) const -> void override
-			{
-				const auto Inputs = Action.GetInputs();
-				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
-				if (Inputs.size() != 1 || Inputs[0] != MakeTextureSourceInputReference(Source.GetIdentity(), ETextureSourceKind::Volume))
-					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				const auto Mips = Source.GetMipData(); // Verifies the captured decoded payload hash.
-				if (!Mips.IsValid()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				FBinaryWriter Metadata({.MaximumTotalBytes = 16});
-				Metadata.WriteU32(Source.GetWidth()); Metadata.WriteU32(Source.GetHeight()); Metadata.WriteU32(Source.GetDepth());
-				Metadata.WriteU32(static_cast<uint32>(Source.GetFormat()));
-				return OnResolved({std::vector<FBuildInput>{{.Identity = Inputs[0], .Metadata = FSharedByteBuffer::Take(Metadata.TakeBytes()), .Values = {{"Voxels", Mips.GetData()}}}}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
-			}
-		private:
-			FTextureSource Source;
-		};
 		class FVolumeFunction final : public IBuildFunction
 		{
 		public:
@@ -81,7 +51,7 @@ namespace Durin::TexturePrivate
 				auto Constants = ReadConstants(Context); if (!Constants) return Fail(std::move(Constants.error()));
 				const auto* SourceInput = Context.FindInput("Source");
 				if (!SourceInput || !MatchesTextureSourceInputFormat(SourceInput->Identity, ETextureSourceKind::Volume)
-					|| SourceInput->Values.size() != 1 || SourceInput->Values[0].Name != "Voxels") return Fail("Volume input representation is invalid.");
+					|| SourceInput->Values.empty()) return Fail("Volume input representation is invalid.");
 				FBinaryReader Metadata(SourceInput->Metadata.GetBytes(), {.MaximumTotalBytes = 16});
 				uint32 Width = 0, Height = 0, Depth = 0, Format = 0;
 				constexpr ETextureSourceFormat Formats[] = {ETextureSourceFormat::R8_UNORM, ETextureSourceFormat::RG8_UNORM,
@@ -92,10 +62,13 @@ namespace Durin::TexturePrivate
 					return Fail("Volume input metadata disagrees with its constants.");
 				FVolumeTextureSourceData Source{.Width = Width, .Height = Height, .Depth = Depth, .Format = Constants->Settings.OutputFormat};
 				Source.CanonicalSourceIdentity = SourceInput->Identity.Identity;
-				if (!Source.Voxels.UpdatePayload(SourceInput->Values[0].Data) || !Source.IsValid()) return Fail("Volume voxel byte count is invalid.");
+				const auto Levels = ReadSlicedTextureMips(*SourceInput, std::max({Width, Height, Depth}));
+				if (Levels.empty()) return Fail("Volume input mip chain is invalid.");
+				if (!Source.Voxels.UpdatePayload(Levels.front()) || !Source.IsValid()) return Fail("Volume voxel byte count is invalid.");
+				if (Context.IsCanceled()) return;
 				auto Built = Module->BuildVolumeTexture({.SourceData = std::cref(Source), .Settings = Constants->Settings,
 					.TargetPlatform = Constants->TargetPlatform, .TargetProfile = Constants->TargetProfile,
-					.ShouldCancel = [&Context] { return Context.IsCanceled(); }});
+					.LowerMips = std::span(Levels).subspan(1)});
 				if (Context.IsCanceled()) return;
 				if (!Built) return Context.FailExecution(std::move(Built.error()));
 				if (auto Error = WriteVolumeTextureSharedOutput(Context, *Built, Constants->TargetPlatform, Constants->TargetProfile); !Error.empty())
@@ -106,7 +79,7 @@ namespace Durin::TexturePrivate
 	auto MakeVolumeTextureBuildFunction() -> std::shared_ptr<const IBuildFunction>
 	{ return std::make_shared<FVolumeFunction>(); }
 	auto MakeVolumeTextureInputResolver(const FTextureSource& Source) -> std::shared_ptr<const IBuildInputResolver>
-	{ return std::make_shared<FVolumeResolver>(Source); }
+	{ return MakeSlicedTextureResolver(Source); }
 	auto MakeVolumeTextureSessionDefinition(const FVolumeTextureBuildKeyInput& Input)
 		-> std::expected<FBuildDefinition, FBuildDefinitionError>
 	{

@@ -60,6 +60,13 @@
 #include "StaticMeshTestAccess.h"
 #include "Texture/TextureDerivedData.h"
 #include "Texture/Texture2D.h"
+#include "TextureDDSFixtures.h"
+#include "AssetForge/Builtins/TextureCubeFactory.h"
+#include "AssetForge/Builtins/VolumeTextureFactory.h"
+#include "RHITransition.h"
+#include "Shader/ShaderCompilingManager.h"
+#include "Shader/IShaderBuildModule.h"
+#include "Shader/Shader.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
 #include "Texture/Texture2DRenderResource.h"
 #include "TexturePlatformDataTestFixtures.h"
@@ -101,6 +108,17 @@ namespace
 		// cooked loading can validate missing and corrupt sidecars as well as NPOT edges.
 		constexpr uint16 Width = 1025;
 		constexpr uint16 Height = 513;
+		if (Path.extension() == ".dds")
+		{
+			Durin::FByteBuffer Pixels(Width * Height * 4);
+			for (uint32 Index = 0; Index < Width * Height; ++Index)
+			{
+				if (Index % Width == Width - 1) std::fill_n(Pixels.begin() + Index * 4, 3, std::byte{255});
+				Pixels[Index * 4 + 3] = std::byte{255};
+			}
+			ASSERT_TRUE(Durin::Testing::WriteTextureDDS(Path, 29, Width, Height, 1, Pixels));
+			return;
+		}
 		std::array<uint8, 18> Header{};
 		Header[2] = 2;
 		Header[12] = static_cast<uint8>(Width);
@@ -233,6 +251,182 @@ TEST_F(FTextureCookTests, ColdCookRebuildsFromAuthoredPixelsWithoutSourceOrDdc)
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(AssetPath));
 }
 
+
+namespace
+{
+	using namespace Durin;
+
+	// Each base quadrant is one BC block, so a row/column flip changes the slot independently of compression.
+	auto CubeMarker(uint32 Face, uint32 Level, uint32 X, uint32 Y) -> std::array<uint8, 4>
+	{
+		return {uint8(24 + Face * 40), uint8(Level ? 40 + Level * 50 : 30 + Y * 190),
+			uint8(Level ? 210 - Level * 55 : 20 + X * 210), 255};
+	}
+
+	auto CheckSlicedSamples(FRHICommandListImmediate& Commands, FTextureRHIRef Cube, FTextureRHIRef Volume,
+		const FShaderCode& Code) -> void
+	{
+		FPipelineLayoutDesc Layout;
+		ASSERT_TRUE(BuildPipelineLayoutFromShaders(std::span(&Code, 1), Layout));
+		auto Shader = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Code));
+		ASSERT_TRUE(Shader);
+		FComputePipelineStateInitializer Initializer;
+		Initializer.ComputeShader = Shader;
+		Initializer.PipelineLayout = Layout;
+		auto Pipeline = GDynamicRHI->RHICreateComputePipelineState("SampleCookedDDS", Initializer);
+		ASSERT_TRUE(Pipeline);
+		auto Output = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
+			"SlicedDDSReadback", 50, 1, EPixelFormat::RGBA8_UNORM).SetFlags(
+				ETextureCreateFlags::Storage | ETextureCreateFlags::CPUReadback | ETextureCreateFlags::ShaderResource));
+		ASSERT_TRUE(Output);
+		auto CubeView = Commands.CreateShaderResourceView(Cube, FRHIViewDesc::CreateTextureSRV());
+		auto VolumeView = Commands.CreateShaderResourceView(Volume, FRHIViewDesc::CreateTextureSRV());
+		auto Sampler = GDynamicRHI->RHICreateSampler(FRHISamplerDesc::PointRepeat());
+		auto Target = Commands.CreateUnorderedAccessView(Output, FRHIViewDesc::CreateTextureUAV());
+		ASSERT_TRUE(CubeView && VolumeView && Sampler && Target);
+		Commands.Transition({Cube, ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead});
+		Commands.Transition({Volume, ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead});
+		Commands.Transition({Output, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite});
+		Commands.SetComputePipelineState(*Pipeline);
+		const std::array Parameters{
+			FRHIShaderParameterResource{.Resource = CubeView.GetReference(), .SetIndex = 0, .BindingIndex = 0, .Type = ERHIBindingType::Texture},
+			FRHIShaderParameterResource{.Resource = VolumeView.GetReference(), .SetIndex = 0, .BindingIndex = 1, .Type = ERHIBindingType::Texture},
+			FRHIShaderParameterResource{.Resource = Sampler.GetReference(), .SetIndex = 0, .BindingIndex = 2, .Type = ERHIBindingType::Sampler},
+			FRHIShaderParameterResource{.Resource = Target.GetReference(), .SetIndex = 0, .BindingIndex = 3, .Type = ERHIBindingType::StorageImage}};
+		Commands.SetShaderParameters(Shader, Parameters);
+		Commands.Dispatch(50, 1, 1);
+		Commands.Transition({Output, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::GraphicsShaderRead});
+		Commands.Transition({Cube, ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead});
+		Commands.Transition({Volume, ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead});
+		FByteBuffer Bytes;
+		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Bytes));
+		ASSERT_EQ(Bytes.size(), 200u);
+		for (uint32 Index = 0; Index < 42; ++Index)
+		{
+			SCOPED_TRACE(Index);
+			auto Expected = CubeMarker(Index / 7, Index % 7 < 4 ? 0 : Index % 7 - 3, Index % 7 % 2, Index % 7 / 2);
+			for (uint32 Channel = 0; Channel < 4; ++Channel)
+				EXPECT_NEAR(std::to_integer<int>(Bytes[Index * 4 + Channel]), Expected[Channel], 6);
+		}
+		for (uint32 Index = 0; Index < 8; ++Index)
+			EXPECT_EQ(std::to_integer<int>(Bytes[(42 + Index) * 4]), 19 + 30 * Index);
+	}
+}
+
+TEST_F(FTextureCookTests, DDSFacesAndDepthSurviveReimportColdReloadCookAndSampling)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Root = Testing::GetTestWorkDirectory() / "SlicedDDS";
+	Testing::RemoveTestWorkDirectory(Root);
+	std::filesystem::create_directories(Root / "Content");
+	Testing::RegisterMountPointForTests("/DDSCook/", (Root / "Content").generic_string() + "/");
+	const auto CookRoot = std::filesystem::absolute(Root / "Cook");
+	const auto Cache = Root / "Cache";
+	FScopedDerivedDataCacheRoot ScopedCache(Cache);
+	FPackagePath CubePath, VolumePath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/DDSCook/Cube", CubePath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/DDSCook/Volume", VolumePath));
+	const auto CubeFile = Root / "Cube.DDS", VolumeFile = Root / "Volume.dds";
+	std::vector<std::array<uint8, 4>> Pixels;
+	for (uint32 Face = 0; Face < 6; ++Face)
+		for (uint32 Level = 0; Level < 4; ++Level)
+			for (uint32 Y = 0; Y < (8u >> Level); ++Y)
+				for (uint32 X = 0; X < (8u >> Level); ++X)
+					Pixels.push_back(CubeMarker(Face, Level, X / 4, Y / 4));
+	std::vector<uint8> Voxels;
+	for (uint32 Index = 0; Index < 8; ++Index)
+		Voxels.insert(Voxels.end(), Index < 5 ? 16 : Index < 7 ? 4 : 1, uint8(19 + Index * 30));
+	auto Write = [&] {
+		ASSERT_TRUE(Testing::WriteTextureDDS(CubeFile, 28, 8, 8, 4, std::as_bytes(std::span(Pixels)), 1, 0, true));
+		ASSERT_TRUE(Testing::WriteTextureDDS(VolumeFile, 61, 4, 4, 3, std::as_bytes(std::span(Voxels)), 1, 5));
+	};
+	Pixels.back()[0] = 0;
+	Voxels.back() = 0;
+	ASSERT_NO_FATAL_FAILURE(Write());
+	TStrongObjectPtr<DTextureCubeFactory> CubeFactory(NewObject<DTextureCubeFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
+	TStrongObjectPtr<DVolumeTextureFactory> VolumeFactory(NewObject<DVolumeTextureFactory>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
+	auto* Cube = Cast<DTextureCube>(Testing::ImportFactoryAssetForTest(CubePath, DTextureCube::StaticClass(),
+		CubeFile.generic_string(), CubeFactory.Get()));
+	auto* Volume = Cast<DVolumeTexture>(Testing::ImportFactoryAssetForTest(VolumePath, DVolumeTexture::StaticClass(),
+		VolumeFile.generic_string(), VolumeFactory.Get()));
+	ASSERT_TRUE(Cube && Volume);
+	EXPECT_EQ(DFactory::FindFactoryForFile(CubeFile.generic_string()).value()->GetSupportedClass(), DTextureCube::StaticClass());
+	EXPECT_EQ(DFactory::FindFactoryForFile(VolumeFile.generic_string()).value()->GetSupportedClass(), DVolumeTexture::StaticClass());
+	const auto FirstCube = Cube->GetSource().GetIdentity(), FirstVolume = Volume->GetSource().GetIdentity();
+	Pixels.back() = CubeMarker(5, 3, 0, 0);
+	Voxels.back() = 229;
+	ASSERT_NO_FATAL_FAILURE(Write());
+	FReimportResult Rebuilt;
+	CubeFactory->Reimport(*Cube, [&](FReimportResult Result) { Rebuilt = std::move(Result); });
+	ASSERT_TRUE(Rebuilt) << Rebuilt.Message;
+	Rebuilt = {};
+	const std::array Files{VolumeFile.generic_string()};
+	VolumeFactory->ReimportFromFiles(*Volume, Files, [&](FReimportResult Result) { Rebuilt = std::move(Result); });
+	ASSERT_TRUE(Rebuilt) << Rebuilt.Message;
+	const auto CubeId = Cube->GetSource().GetIdentity(), VolumeId = Volume->GetSource().GetIdentity();
+	EXPECT_NE(CubeId, FirstCube);
+	EXPECT_NE(VolumeId, FirstVolume);
+	ASSERT_TRUE(SavePackageDetailed(Cube->GetPackage()));
+	ASSERT_TRUE(SavePackageDetailed(Volume->GetPackage()));
+	ASSERT_TRUE(UnloadPackage(CubePath));
+	ASSERT_TRUE(UnloadPackage(VolumePath));
+	ASSERT_TRUE(std::filesystem::remove(CubeFile));
+	ASSERT_TRUE(std::filesystem::remove(VolumeFile));
+	Testing::RemoveTestWorkDirectory(Cache / "records");
+	Cube = LoadObject<DTextureCube>(Testing::MakePackageLeafAssetObjectPathForTests(CubePath));
+	Volume = LoadObject<DVolumeTexture>(Testing::MakePackageLeafAssetObjectPathForTests(VolumePath));
+	ASSERT_TRUE(Cube && Volume);
+	ASSERT_TRUE(Cube->FinishCachePlatformData() && Volume->FinishCachePlatformData());
+	EXPECT_EQ(CubeId, Cube->GetSource().GetIdentity());
+	EXPECT_EQ(VolumeId, Volume->GetSource().GetIdentity());
+	ASSERT_EQ(Cube->GetSource().GetLayers().front().NumMips, 4u);
+	ASSERT_EQ(Volume->GetSource().GetLayers().front().NumMips, 3u);
+	EXPECT_TRUE(CubeFactory->GetReimportCapabilities(*Cube).bCanReimport);
+	EXPECT_TRUE(VolumeFactory->GetReimportCapabilities(*Volume).bCanReimport);
+	{
+		FCookContext Cook(GetHostCookPlatform(), ECookTargetProfile::Game);
+		ASSERT_TRUE(Cook.AddPackage(Cube->GetPackage()));
+		ASSERT_TRUE(Cook.AddPackage(Volume->GetPackage()));
+		ASSERT_TRUE(Testing::PublishCookFixture(Cook, CookRoot));
+	}
+	ASSERT_TRUE(UnloadPackage(CubePath));
+	ASSERT_TRUE(UnloadPackage(VolumePath));
+	Testing::RemoveTestWorkDirectory(Cache);
+	FModuleManager::Get().LoadModule("RenderCore");
+	std::optional<Testing::FScopedRenderingEnvironment> Rendering(std::in_place);
+	FShaderCompileOptions Options(VulkanShaderTarget);
+	Options.EntryPoints = {"ComputeMain"};
+	Options.Frequencies = {EShaderFrequency::Compute};
+	const auto Compiled = FShaderCompilingManager::Get().CompileMountedSync("/Engine/Qualification/SlicedDDS", Options);
+	ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
+	Testing::FScopedAssetRuntimeForTests Runtime;
+	ASSERT_TRUE(Runtime.RestartCooked(CookRoot, "DDSCook"));
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	EnqueueRenderCommand("BeginDDSUpload", [](FRHICommandListImmediate& Commands) {
+		Commands.SwitchPipeline(ERHIPipeline::Graphics);
+		Commands.GetExecutor().SubmitBeginFrame();
+	});
+	Cube = LoadObject<DTextureCube>(Testing::MakePackageLeafAssetObjectPathForTests(CubePath));
+	Volume = LoadObject<DVolumeTexture>(Testing::MakePackageLeafAssetObjectPathForTests(VolumePath));
+	ASSERT_TRUE(Cube && Volume);
+	ASSERT_TRUE(Cube->FinishCachePlatformData() && Volume->FinishCachePlatformData());
+	FlushRenderingCommands();
+	ASSERT_TRUE(Cube->GetResource() && Volume->GetResource());
+	EXPECT_FALSE(Cube->GetSource().IsValid() || Volume->GetSource().IsValid());
+	EnqueueRenderCommand("SampleDDS", [C = Cube->GetResource()->GetTextureRHI_GameThread(),
+		V = Volume->GetResource()->GetTextureRHI_GameThread(), &Compiled](FRHICommandListImmediate& Commands) {
+		CheckSlicedSamples(Commands, C, V, Compiled.CompiledShaders.front());
+		Commands.GetExecutor().SubmitEndFrame();
+	});
+	FlushRenderingCommands();
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(CubePath));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(VolumePath));
+	FlushRenderingCommands();
+	Rendering.reset();
+	ASSERT_TRUE(Runtime.Restore());
+}
+
 TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc)
 {
 	std::optional<Durin::UnifiedError::FError> CorruptBulkLoadError;
@@ -252,13 +446,30 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 		"/TextureCookTests/", ContentRoot.generic_string() + "/");
 	FScopedDerivedDataCacheRoot ScopedCache(CacheRoot);
 
-	const std::filesystem::path Source = Root / "NpotTexture.tga";
+	const std::filesystem::path Source = Root / "NpotTexture.dds";
 	WriteNpotTextureFixture(Source);
-	const Durin::Testing::TFactoryImportResult<Durin::DTexture2D> Import = Durin::AssetForge::Builtins::ImportTexture2DForTest(
+	auto Import = Durin::AssetForge::Builtins::ImportTexture2DForTest(
 		Source.generic_string(), "/TextureCookTests/Texture");
 	ASSERT_TRUE(Import) << Import.Message;
 	ASSERT_NE(Import.Asset, nullptr);
 	ASSERT_NE(Import.Asset->GetPlatformData(), nullptr);
+	const auto Original = *Import.Asset->GetPlatformData();
+	ASSERT_EQ(Original.PixelFormat, Durin::EPixelFormat::BC1_UNORM_SRGB);
+	Durin::FPackagePath AuthoredPath;
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureCookTests/Texture", AuthoredPath));
+	ASSERT_TRUE(Durin::UnloadPackage(AuthoredPath));
+	ASSERT_TRUE(std::filesystem::remove(Source));
+	Durin::Testing::RemoveTestWorkDirectory(CacheRoot / "records" / "v5" / "Texture2D");
+	Import.Asset = Durin::LoadObject<Durin::DTexture2D>(
+		Durin::Testing::MakePackageLeafAssetObjectPathForTests(AuthoredPath), nullptr, &LoadResultError);
+	ASSERT_NE(Import.Asset, nullptr);
+	ASSERT_TRUE(Import.Asset->FinishCachePlatformData());
+	ExpectPlatformDataEqual(*Import.Asset->GetPlatformData(), Original);
+	Import.Asset->GetSource().ReleaseSourceMemory();
+	Import.Asset->SetPlatformData(nullptr);
+	Import.Asset->BeginCachePlatformData();
+	ASSERT_TRUE(Import.Asset->FinishCachePlatformData());
+	ExpectPlatformDataEqual(*Import.Asset->GetPlatformData(), Original);
 	Import.Asset->Filter = Durin::ETextureFilter::Nearest;
 	Import.Asset->AddressX = Durin::ETextureAddress::Mirror;
 	Import.Asset->AddressY = Durin::ETextureAddress::Clamp;
@@ -394,6 +605,8 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 		CookedTexture = LoadResult;
 	ASSERT_TRUE(LoadResult) << (LoadResultError ? LoadResultError->ToString() : "");
 	ASSERT_NE(CookedTexture, nullptr);
+	EXPECT_FALSE(CookedTexture->GetSource().IsValid());
+	EXPECT_EQ(CookedTexture->GetAssetImportData(), nullptr);
 	ASSERT_TRUE(CookedTexture->GetResource());
 	EXPECT_EQ(CookedTexture->Filter, Durin::ETextureFilter::Nearest);
 	EXPECT_EQ(CookedTexture->AddressX, Durin::ETextureAddress::Mirror);

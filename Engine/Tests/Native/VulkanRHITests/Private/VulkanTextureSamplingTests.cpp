@@ -24,6 +24,7 @@
 #include "Shader/Shader.h"
 #if DURIN_WITH_EDITOR
 #include "Texture/TextureMipBuilder.h"
+#include "Texture/Texture2DBuildOperations.h"
 #endif
 #include "VulkanDynamicRHI.h"
 #include "VulkanDiagnostics.h"
@@ -68,7 +69,7 @@ namespace Durin
 
 
 		constexpr uint32 TestMipCount = 3;
-		constexpr uint32 TestTextureCount = 6;
+		constexpr uint32 TestTextureCount = 11;
 		constexpr uint32 ResultCount = TestMipCount * TestTextureCount;
 
 		struct FFloat4
@@ -333,6 +334,47 @@ namespace Durin
 				RHICmdList, BuildSolidCompressedMipChain(ETextureUsage::Normal, false, false, Colors));
 			FTextureRHIRef Bc7Texture = CreateAndUploadPlatformTexture(
 				RHICmdList, BuildSolidCompressedMipChain(ETextureUsage::DataMask, false, false, Colors));
+			constexpr std::array<uint16, 3> HalfValues{0xbc00, 0x3800, 0x4400};
+			constexpr std::array<float, 3> ExpectedHalf{-1.0f, 0.5f, 4.0f};
+			std::array<FTextureRHIRef, 5> Typed;
+			uint32 Slot = 0;
+			for (auto Format : {Image::ERawImageFormat::G8, Image::ERawImageFormat::G16, Image::ERawImageFormat::RG8,
+				Image::ERawImageFormat::R16F, Image::ERawImageFormat::RGBA16F})
+			{
+				std::vector<Image::FImage> Chain;
+				for (uint32 Index = 0; Index < TestMipCount; ++Index)
+				{
+					const uint32 Size = 4u >> Index;
+					const uint16 Scalar = uint16(1001 + 8000 * Index);
+					FByteBuffer Bytes;
+					for (uint32 Pixel = 0; Pixel < Size * Size; ++Pixel)
+					{
+						if (Slot == 0 || Slot == 2)
+						{
+							Bytes.push_back(std::byte{Colors[Index][0]});
+							if (Slot == 2) Bytes.push_back(std::byte{Colors[Index][1]});
+						}
+						else
+						{
+							for (uint32 Channel = 0; Channel < (Slot == 4 ? 4u : 1u); ++Channel)
+							{
+								const auto Value = Slot == 1 ? Scalar : HalfValues[Index];
+								Bytes.push_back(static_cast<std::byte>(Value & 255));
+								Bytes.push_back(static_cast<std::byte>(Value >> 8));
+							}
+						}
+					}
+					auto Level = Image::FImage::TryCreate({.Width = Size, .Height = Size, .Format = Format,
+						.GammaSpace = Image::EImageGammaSpace::Linear}, std::move(Bytes));
+					ASSERT_TRUE(Level);
+					Chain.push_back(std::move(*Level));
+				}
+				auto Product = BuildTexture2D({.SourceMips = Chain, .Settings = {.Usage = ETextureUsage::DataMask}});
+				ASSERT_TRUE(Product) << Product.error();
+				Typed[Slot] = CreateAndUploadPlatformTexture(RHICmdList, *Product);
+				ASSERT_TRUE(Typed[Slot]);
+				++Slot;
+			}
 			ASSERT_TRUE(LinearTexture);
 			ASSERT_TRUE(SrgbTexture);
 			ASSERT_TRUE(Bc1Texture);
@@ -356,16 +398,11 @@ namespace Durin
 			ASSERT_NE(Readback.Buffer, VK_NULL_HANDLE);
 			ASSERT_NE(Readback.MappedData, nullptr);
 
-			const std::array<VkDescriptorSetLayoutBinding, 8> LayoutBindings{{
-				{0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-				{1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-				{2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-				{3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-				{4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-				{5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-				{6, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-				{7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}
-			}};
+			std::array<VkDescriptorSetLayoutBinding, TestTextureCount + 2> LayoutBindings{};
+			for (uint32 I = 0; I < TestTextureCount; ++I)
+				LayoutBindings[I] = {I, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+			LayoutBindings[TestTextureCount] = {TestTextureCount, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+			LayoutBindings[TestTextureCount + 1] = {TestTextureCount + 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
 			const VkDescriptorSetLayoutCreateInfo LayoutInfo{
 				.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
 				.bindingCount = static_cast<uint32>(LayoutBindings.size()),
@@ -440,7 +477,9 @@ namespace Durin
 
 			const std::array<FRHITexture*, TestTextureCount> Textures{
 				LinearTexture.GetReference(), SrgbTexture.GetReference(), Bc1Texture.GetReference(),
-				Bc3Texture.GetReference(), Bc5Texture.GetReference(), Bc7Texture.GetReference()};
+				Bc3Texture.GetReference(), Bc5Texture.GetReference(), Bc7Texture.GetReference(),
+				Typed[0].GetReference(), Typed[1].GetReference(), Typed[2].GetReference(),
+				Typed[3].GetReference(), Typed[4].GetReference()};
 			std::array<FShaderResourceViewRHIRef, TestTextureCount> TextureViews;
 			std::array<VkDescriptorImageInfo, TestTextureCount> ImageInfos{};
 			for (uint32 TextureIndex = 0; TextureIndex < TestTextureCount; ++TextureIndex)
@@ -453,7 +492,7 @@ namespace Durin
 			}
 			const VkDescriptorImageInfo SamplerDescriptorInfo{.sampler = Sampler};
 			const VkDescriptorBufferInfo BufferInfo{Readback.Buffer, 0, ResultBytes};
-			std::array<VkWriteDescriptorSet, 8> Writes{};
+			std::array<VkWriteDescriptorSet, TestTextureCount + 2> Writes{};
 			for (uint32 TextureIndex = 0; TextureIndex < TestTextureCount; ++TextureIndex)
 			{
 				Writes[TextureIndex] = {
@@ -461,9 +500,9 @@ namespace Durin
 					VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &ImageInfos[TextureIndex]
 				};
 			}
-			Writes[6] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, DescriptorSet, 6, 0, 1,
+			Writes[TestTextureCount] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, DescriptorSet, TestTextureCount, 0, 1,
 				VK_DESCRIPTOR_TYPE_SAMPLER, &SamplerDescriptorInfo};
-			Writes[7] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, DescriptorSet, 7, 0, 1,
+			Writes[TestTextureCount + 1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, DescriptorSet, TestTextureCount + 1, 0, 1,
 				VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &BufferInfo};
 			vkUpdateDescriptorSets(Device, static_cast<uint32>(Writes.size()), Writes.data(), 0, nullptr);
 
@@ -507,6 +546,14 @@ namespace Durin
 				EXPECT_NEAR(Results[TestMipCount * 4 + MipIndex].X, static_cast<float>(Colors[MipIndex][0]) / 255.0f, 0.03f);
 				EXPECT_NEAR(Results[TestMipCount * 4 + MipIndex].Y, static_cast<float>(Colors[MipIndex][1]) / 255.0f, 0.03f);
 				ExpectColorNear(Results[TestMipCount * 5 + MipIndex], Colors[MipIndex], false, 0.01f);
+				const auto Sample = [&](uint32 I) { return Results[TestMipCount * I + MipIndex]; };
+				EXPECT_NEAR(Sample(6).X, Colors[MipIndex][0] / 255.0f, 0.00001f);
+				EXPECT_NEAR(Sample(7).X, (1001 + 8000 * MipIndex) / 65535.0f, 0.00001f);
+				EXPECT_NEAR(Sample(8).X, Colors[MipIndex][0] / 255.0f, 0.00001f);
+				EXPECT_NEAR(Sample(8).Y, Colors[MipIndex][1] / 255.0f, 0.00001f);
+				EXPECT_FLOAT_EQ(Sample(9).X, ExpectedHalf[MipIndex]);
+				EXPECT_FLOAT_EQ(Sample(10).X, ExpectedHalf[MipIndex]);
+				EXPECT_FLOAT_EQ(Sample(10).W, ExpectedHalf[MipIndex]);
 			}
 
 			vkDestroySampler(Device, Sampler, nullptr);
@@ -525,6 +572,7 @@ namespace Durin
 			Bc3Texture = nullptr;
 			Bc5Texture = nullptr;
 			Bc7Texture = nullptr;
+			Typed = {};
 			RHICmdList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			RHICmdList.SwitchPipeline(ERHIPipeline::None);
 		});

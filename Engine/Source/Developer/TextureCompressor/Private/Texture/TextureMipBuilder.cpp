@@ -159,24 +159,23 @@ namespace Durin::TextureMipBuilder
 		}
 
 		auto GenerateMipChain(const FBuildTextureMipsRequest& Request,
-			FBuildTimings& Metrics, const FBuildExecutionOptions* ExecutionOptions)
+			FBuildTimings& Metrics)
 			-> std::expected<std::vector<Image::FImage>, std::string>
 		{
 			using FClock = std::chrono::steady_clock;
-			if (ExecutionOptions && ExecutionOptions->ShouldCancel && ExecutionOptions->ShouldCancel()) return std::unexpected("Texture build cancelled.");
 			const auto SourceMips = Request.SourceMips;
 			const auto& Settings = Request.Settings;
 			const auto Usage = Settings.Usage;
 			const bool bSRGB = *Settings.bSRGB;
 			const auto AlphaMipMode = Settings.AlphaMipMode;
 			const auto AlphaCoverageThreshold = Settings.AlphaCoverageThreshold;
-			const bool bHasTransparency = Request.PixelFormat == EPixelFormat::BC3_UNORM
-				|| Request.PixelFormat == EPixelFormat::BC3_UNORM_SRGB;
+
 			// FImage copies share the source allocation; no writable source copy is needed.
 			std::vector<Image::FImage> UncompressedMips(SourceMips.begin(), SourceMips.end());
 			const Image::FImage& BaseMip = UncompressedMips.front();
 			const bool bPreserveAlphaCoverage = Usage == ETextureUsage::Color
-				&& bHasTransparency && AlphaMipMode == ETextureAlphaMipMode::PreserveCoverage;
+				&& AlphaMipMode == ETextureAlphaMipMode::PreserveCoverage
+				&& AnalyzeTransparency(SourceMips);
 			double SourceAlphaCoverage = 0.0;
 			if (bPreserveAlphaCoverage)
 				CalculateAlphaCoverage(BaseMip, AlphaCoverageThreshold, 1.0, SourceAlphaCoverage);
@@ -208,15 +207,16 @@ namespace Durin::TextureMipBuilder
 		}
 	}
 
-	auto SelectPixelFormat(ECookTargetPlatform Platform, ETextureUsage Usage, bool bSRGB, bool bHasTransparency) -> EPixelFormat
+	auto SelectPixelFormat(ECookTargetPlatform Platform, ETextureUsage Usage, bool bSRGB, bool bHasTransparency,
+		Image::ERawImageFormat SourceFormat) -> EPixelFormat
 	{
 		const auto* Target = ResolveTargetPlatform(Platform);
 		if (!Target) return EPixelFormat::Unknown;
 		switch (Usage)
 		{
-		case ETextureUsage::Color: return Target->GetTextureFormat(ETargetTextureUsage::Color, bSRGB, bHasTransparency);
-		case ETextureUsage::Normal: return Target->GetTextureFormat(ETargetTextureUsage::Normal, bSRGB, bHasTransparency);
-		case ETextureUsage::DataMask: return Target->GetTextureFormat(ETargetTextureUsage::DataMask, bSRGB, bHasTransparency);
+		case ETextureUsage::Color: return Target->GetTextureFormat({ETargetTextureUsage::Color, SourceFormat, bSRGB, bHasTransparency});
+		case ETextureUsage::Normal: return Target->GetTextureFormat({ETargetTextureUsage::Normal, SourceFormat, bSRGB, bHasTransparency});
+		case ETextureUsage::DataMask: return Target->GetTextureFormat({ETargetTextureUsage::DataMask, SourceFormat, bSRGB, bHasTransparency});
 		default: return EPixelFormat::Unknown;
 		}
 	}
@@ -248,7 +248,6 @@ namespace Durin::TextureMipBuilder
 		const FBuildExecutionOptions* ExecutionOptions) -> std::expected<FBuildOutput, std::string>
 	{
 		using FClock = std::chrono::steady_clock;
-		if (ExecutionOptions && ExecutionOptions->ShouldCancel && ExecutionOptions->ShouldCancel()) return std::unexpected("Texture build cancelled.");
 		const auto SourceMips = Request.SourceMips;
 		const auto& Settings = Request.Settings;
 		const auto MaxResolution = Settings.MaxResolution;
@@ -257,6 +256,8 @@ namespace Durin::TextureMipBuilder
 		auto& OutPlatformData = Product.PlatformData;
 		// Metrics belong to the completed product.
 		auto& Metrics = Product.Metrics;
+		if (SourceMips.empty() || SourceMips.front().GetInfo().Format != Image::ERawImageFormat::RGBA8)
+			return std::unexpected("Block compression requires RGBA8 input.");
 		check(ValidateTexture2DSourceMips(SourceMips).has_value());
 		check(ValidateTexture2DBuildSettings(Settings).has_value());
 		check(Settings.bSRGB.has_value());
@@ -265,7 +266,7 @@ namespace Durin::TextureMipBuilder
 		{
 			return std::unexpected(std::string("Selected pixel format is unsupported by the texture encoder."));
 		}
-		auto Generated = GenerateMipChain(Request, Metrics, ExecutionOptions);
+		auto Generated = GenerateMipChain(Request, Metrics);
 		if (!Generated) return std::unexpected(Generated.error());
 		auto UncompressedMips = std::move(*Generated);
 		size_t FirstMipIndex = 0;
@@ -282,7 +283,6 @@ namespace Durin::TextureMipBuilder
 		const FClock::time_point CompressionStart = FClock::now();
 		for (size_t MipIndex = FirstMipIndex; MipIndex < UncompressedMips.size(); ++MipIndex)
 		{
-			if (ExecutionOptions && ExecutionOptions->ShouldCancel && ExecutionOptions->ShouldCancel()) return std::unexpected("Texture build cancelled.");
 			FTexture2DMipData& CompressedMip = OutPlatformData.Mips.emplace_back();
 			const std::expected<void, std::string> CompressionResult = CompressTextureMip(
 				UncompressedMips[MipIndex], OutPlatformData.PixelFormat,

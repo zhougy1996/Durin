@@ -98,21 +98,12 @@ namespace Durin::TextureMipBuilder
 			(4096ull + Layout.BlocksWide - 1) / Layout.BlocksWide,
 			(Layout.BlocksHigh + 7ull) / 8);
 		const auto Flags = bParallel ? Tasks::EParallelForFlags::None : Tasks::EParallelForFlags::ForceSingleThread;
-		std::atomic<bool> Canceled = false;
-		auto ShouldCancel = [&] {
-			if (Canceled.load(std::memory_order_relaxed)) return true;
-			if (!ExecutionOptions || !ExecutionOptions->ShouldCancel || !ExecutionOptions->ShouldCancel()) return false;
-			Canceled.store(true, std::memory_order_relaxed);
-			return true;
-		};
 		Tasks::ParallelFor("Texture.CompressRows", Layout.BlocksHigh, RowsPerChunk,
 			[&](uint64 Row) {
-			if (ShouldCancel()) return;
 			const uint32 BlockY = static_cast<uint32>(Row);
 			std::array<uint8, BlockWidth * BlockWidth * ChannelCount> BlockPixels{};
 			for (uint32 BlockX = 0; BlockX < Layout.BlocksWide; ++BlockX)
 			{
-				if (ShouldCancel()) return;
 				GatherTextureBlock(Source, BlockX, BlockY, BlockPixels);
 				uint8* DestBlock = reinterpret_cast<uint8*>(Pixels.data())
 					+ static_cast<size_t>(BlockY) * OutMip.RowPitch
@@ -140,7 +131,6 @@ namespace Durin::TextureMipBuilder
 				}
 			}
 		}, Flags);
-		if (ShouldCancel()) return std::unexpected("Texture build cancelled.");
 		OutMip.Pixels = FSharedByteBuffer::Take(std::move(Pixels));
 		return {};
 	}

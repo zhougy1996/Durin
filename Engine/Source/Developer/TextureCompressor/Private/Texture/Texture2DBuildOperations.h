@@ -8,7 +8,7 @@
 
 namespace Durin
 {
-	// Returns no partial product on failure or cancellation.
+	// Returns no partial product on failure.
 	TEXTURECOMPRESSOR_API auto BuildTexture2D(
 		const FTexture2DBuildInput& Request) -> std::expected<FTexturePlatformData, std::string>;
 }

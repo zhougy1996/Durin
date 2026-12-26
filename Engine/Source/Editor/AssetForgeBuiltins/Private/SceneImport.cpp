@@ -881,69 +881,67 @@ namespace Durin::AssetForge::Builtins
 		const FSourceSnapshot& Snapshot,
 		const FAssetImportPlan& Data,
 		const FSceneOutputData& Descriptor,
-		const std::function<bool()>& IsCancellationRequested,
-		FSceneTextureBuildProduct& OutProduct,
-		std::string& OutError) -> bool
+		const std::function<bool()>& IsCancellationRequested)
+		-> std::expected<FSceneTextureBuildProduct, FImportDiagnostic>
 	{
+		auto Failed = [](std::string Message) {
+			return std::unexpected(FImportDiagnostic{.Category = EImportDiagnosticCategory::CandidateFailure,
+				.Message = std::move(Message)});
+		};
+		auto Canceled = [] {
+			return std::unexpected(FImportDiagnostic{.Category = EImportDiagnosticCategory::Canceled,
+				.Message = "Scene import was canceled during texture construction."});
+		};
 		if (Descriptor.Kind != ESceneOutputKind::Texture2D
 			|| Descriptor.SourceIndex >= Data.Scene->Images.size())
-		{
-			OutError = "Scene texture product mapping is invalid.";
-			return false;
-		}
+			return Failed("Scene texture product mapping is invalid.");
 		const FImportedImage& Image = Data.Scene->Images[Descriptor.SourceIndex];
 		FByteView Bytes;
 		std::string SourceFilename;
 		if (!IsSceneSurfaceImageEncodingSupported(Image.Encoding)
 			|| !FindSnapshotImageBytes(Snapshot, *Data.Scene, Image, Bytes, SourceFilename))
-		{
-			OutError = "Scene image snapshot mapping is invalid.";
-			return false;
-		}
-		OutProduct = {};
+			return Failed("Scene image snapshot mapping is invalid.");
+		FSceneTextureBuildProduct Product;
 		if (Descriptor.TextureDerivation != ESceneTextureDerivation::None)
 		{
+			std::string Error;
 			if (!BuildDerivedTextureBytes(Bytes, Descriptor.TextureDerivation,
 				Descriptor.TextureDerivationScale, Descriptor.TextureDerivationColorScale,
-				OutProduct.GeneratedSourceBytes, OutError)) return false;
-			Bytes = OutProduct.GeneratedSourceBytes;
+				Product.GeneratedSourceBytes, Error)) return Failed(std::move(Error));
+			Bytes = Product.GeneratedSourceBytes;
 			const FSourceSnapshotEntry* Root = Snapshot.FindSource("root");
-			if (!Root) { OutError = "Scene root source is unavailable."; return false; }
-			OutProduct.SourceFilename = MakeDerivedImageSourcePath(
+			if (!Root) return Failed("Scene root source is unavailable.");
+			Product.SourceFilename = MakeDerivedImageSourcePath(
 				Root->Filename, Descriptor.StableIdentity, Bytes);
 		}
 		else if (!Image.EmbeddedEncodedBytes.empty())
 		{
-			OutProduct.GeneratedSourceBytes.assign(Bytes.begin(), Bytes.end());
+			Product.GeneratedSourceBytes.assign(Bytes.begin(), Bytes.end());
 			const FSourceSnapshotEntry* Root = Snapshot.FindSource("root");
-			if (!Root) { OutError = "Scene root source is unavailable."; return false; }
-			OutProduct.SourceFilename = MakeEmbeddedImageSourcePath(
+			if (!Root) return Failed("Scene root source is unavailable.");
+			Product.SourceFilename = MakeEmbeddedImageSourcePath(
 				Root->Filename, Image, Descriptor.StableIdentity, Bytes);
 		}
-		else OutProduct.SourceFilename = std::move(SourceFilename);
-		OutProduct.SourceFileSize = Bytes.size();
-		OutProduct.EncodedSourceHash = FXxHash128::HashBuffer(Bytes);
-		OutProduct.Settings = {
+		else Product.SourceFilename = std::move(SourceFilename);
+		Product.SourceFileSize = Bytes.size();
+		Product.EncodedSourceHash = FXxHash128::HashBuffer(Bytes);
+		Product.Settings = {
 			.Usage = Descriptor.TextureUsage,
 			.bSRGB = Descriptor.TextureUsage == ETextureUsage::Color};
-		if (IsCancellationRequested()) { OutError = "Texture build was canceled."; return false; }
+		if (IsCancellationRequested()) return Canceled();
 		auto Translated = TranslateTexture2DSource(Bytes);
-		if (!Translated)
-		{ OutError = Translated.error(); return false; }
+		if (IsCancellationRequested()) return Canceled();
+		if (!Translated) return Failed(std::move(Translated.error()));
 		auto Request = MakeTexture2DBuildRequest(
-			*Translated, OutProduct.Settings);
-		if (!Request) { OutError = FormatTexture2DInputError(Request.error()); return false; }
+			*Translated, Product.Settings);
+		if (!Request) return Failed(FormatTexture2DInputError(Request.error()));
 		auto BuildResult = BuildTexture2DDetached(*Request);
+		if (IsCancellationRequested()) return Canceled();
 		if (!BuildResult)
-		{
-			OutError = FormatTextureBuildOperationError(BuildResult.error());
-			return false;
-		}
-		if (IsCancellationRequested()) { OutError = "Texture build was canceled."; return false; }
-		OutProduct.PlatformData = std::move(*BuildResult);
-		OutProduct.SourceData = std::move(*Translated);
-		OutError.clear();
-		return true;
+			return Failed(FormatTextureBuildOperationError(BuildResult.error()));
+		Product.PlatformData = std::move(*BuildResult);
+		Product.SourceData = std::move(*Translated);
+		return Product;
 	}
 
 }

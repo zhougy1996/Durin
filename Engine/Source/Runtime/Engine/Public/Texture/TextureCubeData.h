@@ -35,10 +35,14 @@ namespace Durin
 	// Faces use Unknown gamma; the cube build settings supply color interpretation.
 	struct FTextureCubeFaceImages
 	{
-		std::array<Image::FImage, TextureCubeFaceCount> Faces;
+		using FLevel = std::array<Image::FImage, TextureCubeFaceCount>;
+		FLevel Faces;
 		uint8 SourceChannelCount = 0;
 		uint8 TransparencyMask = 0;
+		std::vector<FLevel> LowerMips;
 
+		// Split one mip-major RGBA8 level into six shared face views.
+		ENGINE_API auto AppendLevel(uint32 Dimension, const FSharedByteBuffer& Pixels) -> bool;
 		ENGINE_API auto IsValid() const -> bool;
 	};
 #endif

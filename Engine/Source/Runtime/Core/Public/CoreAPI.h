@@ -1,6 +1,6 @@
 #pragma once
 
-#include "HAL/Platform.h"
+#include "HAL/PlatformBase.h"
 
 #if defined(CORE_EXPORTS)
     #define CORE_API DLLEXPORT

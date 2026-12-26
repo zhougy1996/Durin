@@ -9,6 +9,7 @@
 
 #if DURIN_WITH_EDITOR
 #include "TextureDerivedDataBuild.h"
+#include "Texture2DSourceFormats.h"
 #include "TargetPlatform.h"
 #endif
 
@@ -140,13 +141,20 @@ namespace Durin
 		namespace
 		{
 			constexpr char TextureSourceIdentityScheme[] = "TextureSource";
-			constexpr uint32 TextureSourceRepresentationVersion = 1;
+			constexpr auto TextureSourceRepresentationVersion(ETextureSourceKind Kind) -> uint32
+			{
+				return Kind == ETextureSourceKind::Texture2D ? 1u : 2u;
+			}
 
 			auto GetTextureSourceRepresentation(ETextureSourceKind Kind, ETextureSourceFormat Format) -> std::string_view
 			{
 				switch (Kind)
 				{
-				case ETextureSourceKind::Texture2D: return "Texture2D.RGBA8";
+				case ETextureSourceKind::Texture2D:
+					if (Format == ETextureSourceFormat::Invalid) Format = ETextureSourceFormat::RGBA8;
+					for (const auto& Entry : Texture2DSourceFormats)
+						if (Entry.Source == Format) return Entry.Representation;
+					return {};
 				case ETextureSourceKind::TextureCube: return "Cube.RGBA8";
 				case ETextureSourceKind::LongLatCube:
 					if (Format == ETextureSourceFormat::RGBA8) return "Panorama.RGBA8";
@@ -164,7 +172,7 @@ namespace Durin
 			const auto Representation = GetTextureSourceRepresentation(Kind, Format);
 			if (Representation.empty()) return {};
 			return {"Source", SourceIdentity, TextureSourceIdentityScheme, TextureSourceSchemaVersion,
-				std::string(Representation), TextureSourceRepresentationVersion};
+				std::string(Representation), TextureSourceRepresentationVersion(Kind)};
 		}
 
 		auto MatchesTextureSourceInputFormat(const DerivedData::FBuildInputReference& Input, ETextureSourceKind Kind, ETextureSourceFormat Format) -> bool
@@ -172,7 +180,7 @@ namespace Durin
 			const auto Representation = GetTextureSourceRepresentation(Kind, Format);
 			return !Representation.empty() && Input.IdentityScheme == TextureSourceIdentityScheme
 				&& Input.IdentityVersion == TextureSourceSchemaVersion && Input.Representation == Representation
-				&& Input.RepresentationVersion == TextureSourceRepresentationVersion;
+				&& Input.RepresentationVersion == TextureSourceRepresentationVersion(Kind);
 		}
 	}
 
@@ -212,7 +220,7 @@ namespace Durin
 		{
 			if (!IsCompleteMipChain(*this))
 				return Reject(EArchiveFailureCode::InvalidData, "Texture2D payload requires complete bounded mip chains.");
-			if (!TexturePrivate::ToStablePixelFormat(PixelFormat, Descriptor.StableFormat))
+			if (!TexturePrivate::ToTexture2DStableFormat(PixelFormat, Descriptor.StableFormat))
 				return Reject(EArchiveFailureCode::UnsupportedType, "Texture pixel format has no stable identifier.");
 			Descriptor.MipCount = static_cast<uint32>(Mips.size());
 			Records.reserve(Mips.size());
@@ -234,7 +242,7 @@ namespace Durin
 		if (Descriptor.Dimension != ETexturePayloadDimension::Texture2D)
 			return Reject(EArchiveFailureCode::InvalidData, "Texture2D payload dimension is invalid.");
 		EPixelFormat PixelFormat = EPixelFormat::Unknown;
-		if (!TexturePrivate::FromStablePixelFormat(static_cast<uint32>(Descriptor.StableFormat), PixelFormat))
+		if (!TexturePrivate::FromTexture2DStableFormat(static_cast<uint32>(Descriptor.StableFormat), PixelFormat))
 			return Reject(EArchiveFailureCode::UnsupportedType,
 				"Texture payload pixel format identifier is unsupported.");
 

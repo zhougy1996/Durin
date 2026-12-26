@@ -6,6 +6,7 @@
 #include "Image/Image.h"
 #include "Texture/TextureDefines.h"
 #include "Texture/Texture2DData.h"
+#include "Texture/Texture2DBuildTypes.h"
 #include "Texture/TextureBuildOperation.h"
 #include "Texture/Texture.h"
 
@@ -15,8 +16,6 @@ namespace Durin
 {
 	class FArchive;
 	struct FTexture2DBuildRequest;
-	struct FTexture2DBuildSettings;
-	struct FTexture2DInputError;
 	struct FTexture2DCompilationRequest;
 	struct FAssetImportDataState;
 
@@ -31,21 +30,12 @@ namespace Durin
 		bool bMarkPackageDirty = true;
 		// Derived-only work can publish only for the committed inputs it captured.
 		std::optional<uint64> AuthoredBuildRevision;
+		// Commit provenance together with a successfully built replacement.
+		std::shared_ptr<const FAssetImportDataState> ImportReplacement;
 	};
 
-	// Overrides usage-derived texture import defaults.
-	struct FTexture2DImportSettings
-	{
-		ETextureUsage Usage = ETextureUsage::Color;
-		ETextureCompressionQuality CompressionQuality = ETextureCompressionQuality::Normal;
-		ETextureAlphaMipMode AlphaMipMode = ETextureAlphaMipMode::Average;
-		float AlphaCoverageThreshold = 0.5f;
-		uint32 MaxResolution = 0;
-
-		// Empty selects the preset default. Keeping this override explicit prevents a
-		// usage change from silently preserving an incompatible color space.
-		std::optional<bool> bSRGB;
-	};
+	// Import defaults and explicit overrides use the same recipe as the build.
+	using FTexture2DImportSettings = FTexture2DBuildSettings;
 
 	// Prepares detached source on the caller thread; logs failures and returns nullopt.
 	ENGINE_API auto PrepareTexture2DSourceMipChain(std::span<const Image::FImageView> Mips,
@@ -89,6 +79,11 @@ namespace Durin
 		// source/settings/import metadata and marks dirty. Does not build or save.
 		ENGINE_API auto SetImportedSource(FTextureSource Value, const FTexture2DBuildSettings& Settings,
 			FAssetImportDataState ImportState) -> std::expected<void, std::string>;
+
+		// GameThread only. Publish the entire candidate only after compilation succeeds.
+		ENGINE_API auto ReplaceImportedSource(FTextureSource Value, const FTexture2DBuildSettings& Settings,
+			FAssetImportDataState ImportState) -> FTextureOperationResult;
+		ENGINE_API auto GetBuildSettings() const -> FTexture2DBuildSettings;
 
 		using DTexture::BeginCachePlatformData;
 		using DTexture::CachePlatformData;
@@ -139,7 +134,6 @@ namespace Durin
 		auto ResetPlatformData() -> void override { PlatformData.reset(); }
 #if DURIN_WITH_EDITORONLY_DATA
 		auto PrepareCookedPlatformData(FCookedPlatformData& Preparation) const -> void override;
-		auto GetBuildSettings() const -> FTexture2DBuildSettings;
 		uint64 PlatformDataRevision = 0;
 #endif
 		auto BuildPlatformDataForLoad(bool bAsyncCache) -> void override;

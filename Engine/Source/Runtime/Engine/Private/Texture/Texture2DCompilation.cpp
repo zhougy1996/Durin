@@ -46,8 +46,7 @@ namespace Durin
 		if (Error.Code == ETexture2DCompilationError::ManagerUnavailable || Error.Code == ETexture2DCompilationError::ManagerNotStarted)
 			return {ETextureBuildOperationFailure::Unavailable};
 		if (Error.Code == ETexture2DCompilationError::AdmissionRejected) return {ETextureBuildOperationFailure::Busy};
-		DURIN_ERROR_CATEGORY("Texture", "Texture operation failed for {} (code {}): {}", Error.ObjectPath, int(Error.Code), Message);
-		return {};
+		return {ETextureBuildOperationFailure::Failed, Message};
 	}
 
 	struct FTextureCompilingManager::FCompilationState
@@ -193,10 +192,7 @@ namespace Durin
 			CompilationState->SuccessfullyAppliedTextures.emplace_back(Texture);
 		}
 		// Publish terminal state before user code can submit another request or shut down.
-		if (Completion) {
-			Terminal.Diagnostic = Terminal.Status == ETextureCompilationStatus::Failed ? "Texture build failed." : "";
-			Completion(std::move(Terminal));
-		}
+		if (Completion) Completion(std::move(Terminal));
 	}
 
 	// Drain before notification so reentrant work belongs to the next batch.
@@ -474,12 +470,13 @@ namespace Durin
 		auto ReportTexture2DBuildFailure(const FTexture2DBuildError& Error) -> FTextureBuildOperationError
 		{
 			if (Error.Code == ETexture2DBuildError::Cancelled) return {ETextureBuildOperationFailure::Canceled};
-			DURIN_ERROR_CATEGORY("Texture", "Texture2D build failed: {}", FormatTexture2DBuildError(Error));
+			const auto Message = FormatTexture2DBuildError(Error);
+			DURIN_ERROR_CATEGORY("Texture", "Texture2D build failed: {}", Message);
 			if (Error.InputCause || Error.Code == ETexture2DBuildError::InvalidInput)
-				return {ETextureBuildOperationFailure::InvalidInput, FormatTexture2DBuildError(Error)};
+				return {ETextureBuildOperationFailure::InvalidInput, Message};
 			if (Error.Code == ETexture2DBuildError::ModuleUnavailable || Error.Code == ETexture2DBuildError::AuthoredBuildUnavailable)
-				return {ETextureBuildOperationFailure::Unavailable};
-			return {};
+				return {ETextureBuildOperationFailure::Unavailable, Message};
+			return {ETextureBuildOperationFailure::Failed, Message};
 		}
 	}
 	auto BuildTexture2DDetached(const FTexture2DBuildRequest& Request)
@@ -541,11 +538,26 @@ namespace Durin
 		if (const auto Validation = ValidateTexture2DBuildSettings(Settings); !Validation)
 			return std::unexpected(ReportTextureCompilationFailure(FTexture2DCompilationError{.Code = ETexture2DCompilationError::InvalidSettings,
 				.InputCause = Validation.error(), .ObjectPath = GetObjectPath()}));
+		DAssetImportData* ImportData = nullptr;
+		if (Context.ImportReplacement)
+		{
+			if (!Context.SourceReplacement || !Context.ImportReplacement->Validate())
+				return std::unexpected(FTextureBuildOperationError{ETextureBuildOperationFailure::InvalidInput,
+					"Invalid Texture2D import replacement."});
+			ImportData = GetAssetImportData();
+			if (!ImportData) ImportData = NewObject<DAssetImportData>(this, "AssetImportData");
+			if (!ImportData) return std::unexpected(FTextureBuildOperationError{ETextureBuildOperationFailure::Unavailable});
+		}
 		// Allocate the shared reader lifetime before changing any installed state.
 		std::shared_ptr<FTexturePlatformData> Installed(std::move(Product));
 		if (!Context.AuthoredBuildRevision)
 		{
 			if (Context.SourceReplacement) AdoptBuildSource(*Context.SourceReplacement);
+			if (ImportData)
+			{
+				ImportData->SetState(*Context.ImportReplacement);
+				SetAssetImportData(*ImportData);
+			}
 			Usage = Settings.Usage;
 			bSRGB = ResolveTexture2DSRGB(Settings);
 			MaxResolution = Settings.MaxResolution;

@@ -5,6 +5,7 @@
 #include "Texture/TextureDerivedData.h"
 #include "TextureDerivedDataKey.h"
 #include "Texture2DSharedOutput.h"
+#include "Texture2DSourceFormats.h"
 
 namespace Durin::TexturePrivate
 {
@@ -39,10 +40,20 @@ namespace Durin::TexturePrivate
 			return Input;
 		}
 
+		auto ReadInputFormat(const FBuildInputReference& Identity) -> Image::ERawImageFormat
+		{
+			for (const auto& Entry : Texture2DSourceFormats)
+				if (MatchesTextureSourceInputFormat(Identity, ETextureSourceKind::Texture2D, Entry.Source))
+					return Entry.Raw;
+			return Image::ERawImageFormat::Invalid;
+		}
+
 		class FTexture2DResolver final : public IBuildInputResolver
 		{
 		public:
-			explicit FTexture2DResolver(const FTextureSource& Source) : Source(Source.CopyTornOff()) {}
+			explicit FTexture2DResolver(const FTextureSource& Source)
+				: Source(Source.CopyTornOff()), Reference(MakeTextureSourceInputReference(
+					Source.GetIdentity(), ETextureSourceKind::Texture2D, GetInputFormat(Source))) {}
 			auto ResolveInputMeta(const FBuildDefinition& Definition, IRequestOwner& Owner, FOnBuildInputMetaResolved&& OnResolved) const -> void override
 			{
 				const auto Sources = Definition.GetSources();
@@ -50,19 +61,20 @@ namespace Durin::TexturePrivate
 				if (Sources.size() != 1 || Sources[0].Name != "Source" || Sources[0].Source != "CapturedSource"
 					|| !ValidateTexture2DBuildSource(Source) || Source.GetIdentity().IsZero())
 					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				return OnResolved({std::vector{MakeTextureSourceInputReference(Source.GetIdentity(), ETextureSourceKind::Texture2D)},
+				return OnResolved({std::vector{Reference},
 					Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
 			}
 			auto ResolveInputData(const FBuildAction& Action, IRequestOwner& Owner, FOnBuildInputDataResolved&& OnResolved) const -> void override
 			{
 				const auto Inputs = Action.GetInputs();
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
-				if (Inputs.size() != 1 || Inputs[0] != MakeTextureSourceInputReference(Source.GetIdentity(), ETextureSourceKind::Texture2D))
+				if (Inputs.size() != 1 || Inputs[0] != Reference)
 					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				// GetMipData verifies the decoded payload hash against captured semantic metadata.
 				const auto Mips = Source.GetMipData();
 				if (!Mips.IsValid()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				const auto Count = Source.GetLayers()[0].NumMips;
+				const bool ExpandGray = GetInputFormat(Source) != Source.GetFormat();
 				FBinaryWriter Metadata({.MaximumTotalBytes = 4 + MaximumTextureMipCount * 12});
 				Metadata.WriteU32(Count);
 				FBuildInput Result{.Identity = Inputs[0]};
@@ -73,7 +85,7 @@ namespace Durin::TexturePrivate
 					Metadata.WriteU32(Info.Width); Metadata.WriteU32(Info.Height);
 					Metadata.WriteU32(Info.GammaSpace == Image::EImageGammaSpace::SRGB ? 2 : Info.GammaSpace == Image::EImageGammaSpace::Linear ? 1 : 0);
 					auto Pixels = Mips.GetMipData(0, 0, Index);
-					if (Info.Format != Image::ERawImageFormat::RGBA8)
+					if (ExpandGray)
 					{
 						auto Expanded = Image::ConvertImage(Mips.GetMipImage(0, 0, Index), Image::ERawImageFormat::RGBA8, Info.GammaSpace);
 						if (!Expanded) return OnResolved({{}, EStatus::Error});
@@ -87,6 +99,7 @@ namespace Durin::TexturePrivate
 			}
 		private:
 			FTextureSource Source;
+			FBuildInputReference Reference;
 		};
 
 		class FTexture2DFunction final : public IBuildFunction
@@ -106,7 +119,8 @@ namespace Durin::TexturePrivate
 					return Context.FailExecution("Texture2D builder identity does not match the action.");
 				auto Input = ReadSettings(Context); if (!Input) return Fail(std::move(Input.error()));
 				const auto* Source = Context.FindInput("Source");
-				if (!Source || !MatchesTextureSourceInputFormat(Source->Identity, ETextureSourceKind::Texture2D))
+				const auto Format = Source ? ReadInputFormat(Source->Identity) : Image::ERawImageFormat::Invalid;
+				if (Format == Image::ERawImageFormat::Invalid)
 					return Fail("Texture2D input representation is invalid.");
 				FBinaryReader Reader(Source->Metadata.GetBytes(), {.MaximumTotalBytes = 4 + MaximumTextureMipCount * 12});
 				uint32 Count = 0;
@@ -114,7 +128,7 @@ namespace Durin::TexturePrivate
 				std::vector<Image::FImage> Mips;
 				for (uint32 Index = 0; Index < Count; ++Index)
 				{
-					Image::FImageInfo Info{.Format = Image::ERawImageFormat::RGBA8};
+					Image::FImageInfo Info{.Format = Format};
 					uint32 Gamma = 0;
 					if (!Reader.ReadU32(Info.Width) || !Reader.ReadU32(Info.Height) || !Reader.ReadU32(Gamma) || Gamma > 2)
 						return Fail("Texture2D input mip descriptor is invalid.");
@@ -130,7 +144,7 @@ namespace Durin::TexturePrivate
 				if (auto Valid = ValidateTexture2DSourceMips(Mips); !Valid)
 					return Fail(FormatTexture2DInputError(Valid.error()));
 				Input->SourceMips = Mips;
-				Input->ShouldCancel = [&Context] { return Context.IsCanceled(); };
+				if (Context.IsCanceled()) return;
 				auto Built = Module->BuildTexture2D(*Input);
 				if (Context.IsCanceled()) return;
 				if (!Built) return Context.FailExecution(std::move(Built.error()));

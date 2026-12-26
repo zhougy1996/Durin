@@ -7,8 +7,8 @@
 
 namespace Durin::VolumeTextureMipGenerator
 {
-	// Deterministically builds a complete three-axis box-filtered mip chain.
+	// Preserve a complete supplied chain or filter a base volume along all three axes.
 	TEXTURECOMPRESSOR_API auto GenerateMipChain(
 		const FVolumeTextureSourceData& SourceData,
-		const FVolumeTextureBuildSettings& Settings, std::function<bool()> ShouldCancel = {}) -> std::expected<FVolumeTexturePlatformData, std::string>;
+		const FVolumeTextureBuildSettings& Settings, std::span<const FSharedByteBuffer> LowerMips = {}) -> std::expected<FVolumeTexturePlatformData, std::string>;
 }

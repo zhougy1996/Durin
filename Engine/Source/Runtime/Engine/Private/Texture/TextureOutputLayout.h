@@ -61,9 +61,9 @@ namespace Durin::TexturePrivate
 					|| Mip.Depth != std::max(1u, Previous.Depth / 2))
 					return "Texture output mip progression is invalid.";
 			}
-			const auto Slice = GetPixelFormatLayout(Format, Mip.Width, Mip.Height);
-			if (!Slice.DataSize || Slice.RowPitch != Mip.RowPitch || (Mip.DepthPitch && Slice.DataSize != Mip.DepthPitch)
-				|| Slice.DataSize > MaximumTexturePayloadBytes / Mip.Depth || Size != Slice.DataSize * Mip.Depth)
+			const auto Layout = GetPixelFormatMipLayout(Format, {Mip.Width, Mip.Height, Mip.Depth});
+			if (!Layout.TotalBytes || Layout.RowPitch != Mip.RowPitch || (Mip.DepthPitch && Layout.SlicePitch != Mip.DepthPitch)
+				|| Size > MaximumTexturePayloadBytes || Size != Layout.TotalBytes)
 				return "Texture output block does not match its format and pitches.";
 			Mips[Index] = Mip;
 			return {};

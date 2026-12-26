@@ -26,7 +26,11 @@ namespace Durin
 		const bool Panorama = Source.GetKind() == ETextureSourceKind::LongLatCube;
 		const bool Float = Source.GetFormat() == ETextureSourceFormat::RGBA32_FLOAT;
 		if (!Source.IsValid() || Source.GetOwner() || !Source.GetSourceChannelCount()
-			|| (!Panorama && Source.GetKind() != ETextureSourceKind::TextureCube)
+			|| !TexturePrivate::HasCanonicalLevels(Source) || Source.GetDepth() != 1
+			|| (Panorama && (Source.GetNumSlices() != 1 || Source.GetLayers().front().NumMips != 1))
+			|| (!Panorama && (Source.GetKind() != ETextureSourceKind::TextureCube || Source.GetNumSlices() != TextureCubeFaceCount
+				|| Source.GetWidth() != Source.GetHeight() || Source.GetWidth() > MaximumTextureCubeDimension
+				|| Source.GetFormat() != ETextureSourceFormat::RGBA8 || Source.GetTransparencyMask() > 63))
 			// Older sources may omit gamma. The panorama encoding is fixed by the pixel format.
 			|| (Panorama && Source.GetGammaSpace() != ETextureSourceGammaSpace::Unknown
 				&& Source.GetGammaSpace() != (Float ? ETextureSourceGammaSpace::Linear : ETextureSourceGammaSpace::SRGB))

@@ -32,11 +32,27 @@ TEST(FTargetPlatformTests, ResolutionExposesPlatformCapabilities)
 	EXPECT_EQ(Mac->GetShaderTarget(), MetalShaderTarget);
 	EXPECT_FALSE(Mac->SupportsCollisionPayload());
 	EXPECT_EQ(Mac->GetPlatform(), ECookTargetPlatform::MacOS);
-	EXPECT_EQ(Mac->GetTextureFormat(ETargetTextureUsage::Color, true, true), EPixelFormat::BC3_UNORM_SRGB);
+	EXPECT_EQ(Mac->GetTextureFormat({.Usage = ETargetTextureUsage::Color, .bSRGB = true, .bHasTransparency = true}), EPixelFormat::BC3_UNORM_SRGB);
 	const auto Windows = ResolveTargetPlatform(ECookTargetPlatform::Win64);
 	ASSERT_TRUE(Windows);
 	EXPECT_EQ(Windows->GetShaderTarget(), VulkanShaderTarget);
 	EXPECT_TRUE(Windows->SupportsCollisionPayload());
-	EXPECT_EQ(Windows->GetTextureFormat(ETargetTextureUsage::Normal, false, false), EPixelFormat::BC5_UNORM);
+	EXPECT_EQ(Windows->GetTextureFormat({.Usage = ETargetTextureUsage::Normal}), EPixelFormat::BC5_UNORM);
 	EXPECT_FALSE(ResolveTargetPlatform(ECookTargetPlatform::Invalid));
+}
+
+TEST(FTargetPlatformTests, TypedChannelsRequireCompatibleUsageAndLinearTransfer)
+{
+	for (auto Platform : {ECookTargetPlatform::Win64, ECookTargetPlatform::MacOS})
+	{
+		const auto* Target = ResolveTargetPlatform(Platform);
+		ASSERT_TRUE(Target);
+		using enum Image::ERawImageFormat;
+		EXPECT_EQ(Target->GetTextureFormat({ETargetTextureUsage::DataMask, G16}), EPixelFormat::R16_UNORM);
+		EXPECT_EQ(Target->GetTextureFormat({ETargetTextureUsage::DataMask, RG8}), EPixelFormat::RG8_UNORM);
+		EXPECT_EQ(Target->GetTextureFormat({ETargetTextureUsage::Normal, RG8}), EPixelFormat::BC5_UNORM);
+		EXPECT_EQ(Target->GetTextureFormat({ETargetTextureUsage::Normal, R16F}), EPixelFormat::Unknown);
+		EXPECT_EQ(Target->GetTextureFormat({ETargetTextureUsage::Color, RGBA16F}), EPixelFormat::RGBA16_FLOAT);
+		EXPECT_EQ(Target->GetTextureFormat({ETargetTextureUsage::Color, RGBA16F, true}), EPixelFormat::Unknown);
+	}
 }

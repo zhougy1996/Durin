@@ -1,10 +1,15 @@
 #include "Misc/Build.h"
 #if DURIN_WITH_EDITORONLY_DATA
 #include "Texture/TextureSource.h"
+#include "Texture/Texture2D.h"
+#include "Logging/LogMacros.h"
 
 #include "Hash/XxHash.h"
+#include "Image/ImageLayout.h"
 #include "RHIDefinitions.h"
 #include "Texture/TextureCubeData.h"
+#include "Texture/TextureDerivedData.h"
+#include "Texture/VolumeTextureBuild.h"
 
 #include "SourceBulkCompression.h"
 
@@ -153,25 +158,21 @@ namespace Durin
 					const auto Format = ToImageFormat(Layer.Format);
 					if (Format == Image::ERawImageFormat::Invalid || Layer.NumMips == 0)
 						return false;
+					const Image::FImageBlock Storage{1, Image::GetRawImageFormatInfo(Format).BytesPerPixel};
+					Image::FImageExtent Extent{Block.Width, Block.Height, Block.Depth, Block.NumSlices};
 					for (uint32 MipIndex = 0; MipIndex < Layer.NumMips; ++MipIndex)
 					{
-						const uint32 Width = std::max(1u, Block.Width >> std::min(MipIndex, 31u));
-						const uint32 Height = std::max(1u, Block.Height >> std::min(MipIndex, 31u));
-						const uint32 Depth = Kind == ETextureSourceKind::Volume
-							? std::max(1u, Block.Depth >> std::min(MipIndex, 31u)) : Block.Depth;
-						Image::FImageInfo ImageInfo{.Width = Width, .Height = Height,
-							.Depth = Depth, .SliceCount = Block.NumSlices,
-							.Format = Format,
-							.GammaSpace = ToImageGamma(GammaSpace)};
-						uint64 Size = 0;
-						if (!ImageInfo.GetByteSize(Size) || Offset > MaximumTextureSourceBytes
-							|| Size > MaximumTextureSourceBytes - Offset)
+						const auto Layout = Image::GetTightImageLayout(Storage, Extent, Offset);
+						if (!Layout.TotalBytes || Layout.TotalBytes > Image::MaximumRawImageBytes
+							|| Layout.EndOffset > MaximumTextureSourceBytes)
 							return false;
 						if (BlockIndex == WantedBlock && LayerIndex == WantedLayer
 							&& MipIndex == WantedMip)
-							OutInfo = {.ImageInfo = ImageInfo, .PayloadOffset = Offset,
-								.PayloadSize = Size};
-						Offset += Size;
+							OutInfo = {.ImageInfo = {Extent.Width, Extent.Height, Extent.Depth, Extent.SliceCount,
+								Format, ToImageGamma(GammaSpace)}, .PayloadOffset = Offset, .PayloadSize = Layout.TotalBytes};
+						Offset = Layout.EndOffset;
+						Extent = Extent.NextMip();
+						if (Kind != ETextureSourceKind::Volume) Extent.Depth = Block.Depth;
 					}
 				}
 			}
@@ -290,23 +291,105 @@ namespace Durin
 		}
 
 		auto InitCubeFromValidatedFaces(FTextureSource& Source, const auto& Faces,
-			uint8 SourceChannelCount, uint8 TransparencyMask, ETextureSourceCompression Compression) -> bool
+			uint8 SourceChannelCount, uint8 TransparencyMask, ETextureSourceCompression Compression,
+			std::span<const FTextureCubeFaceImages::FLevel> Lower = {}) -> bool
 		{
 			FByteBuffer Bytes;
-			Bytes.reserve(Faces.front().GetPixels().size() * TextureCubeFaceCount);
-			for (const auto& Face : Faces)
-			{
-				const auto Pixels = Face.GetPixels();
-				Bytes.insert(Bytes.end(), Pixels.begin(), Pixels.end());
-			}
+			uint64 Size = Faces.front().GetPixels().size() * TextureCubeFaceCount;
+			for (const auto& Level : Lower) Size += Level.front().GetPixels().size() * TextureCubeFaceCount;
+			if (Size > MaximumTextureSourceBytes) return false;
+			Bytes.reserve(static_cast<size_t>(Size));
+			auto Append = [&](const auto& Level) {
+				for (const auto& Face : Level)
+				{
+					const auto Pixels = Face.GetPixels();
+					Bytes.insert(Bytes.end(), Pixels.begin(), Pixels.end());
+				}
+			};
+			Append(Faces);
+			for (const auto& Level : Lower) Append(Level);
 			const auto& Info = Faces.front().GetInfo();
 			const FTextureSourceBlock Block{.Width = Info.Width, .Height = Info.Height,
 				.NumSlices = TextureCubeFaceCount};
-			const FTextureSourceLayer Layer{.Format = ToTextureFormat(Info.Format)};
+			const FTextureSourceLayer Layer{.Format = ToTextureFormat(Info.Format), .NumMips = uint32(1 + Lower.size())};
 			return Source.InitLayered(ETextureSourceKind::TextureCube,
 				std::span(&Block, 1), std::span(&Layer, 1), ToTextureGamma(Info.GammaSpace),
 				Bytes, SourceChannelCount, TransparencyMask, Compression);
 		}
+	}
+
+	static auto PrepareMipChain(ETextureSourceKind Kind, std::span<const Image::FImageView> Mips,
+		uint8 SourceChannelCount, uint8 TransparencyMask) -> std::optional<FTextureSource>
+	{
+		if (Mips.empty())
+		{
+			DURIN_WARN("Texture source mip chain is empty.");
+			return std::nullopt;
+		}
+		const Image::FImageInfo Base = Mips[0].GetInfo();
+		if (Kind == ETextureSourceKind::Texture2D && Base.Depth != 1) return std::nullopt;
+		if (Mips.size() != 1 && Mips.size() != std::bit_width(std::max({Base.Width, Base.Height, Base.Depth}))) return std::nullopt;
+		const auto& Buffer = Mips.front().GetBuffer();
+		bool bPacked = true;
+		uint64 Total = 0;
+		for (size_t Index = 0; Index < Mips.size(); ++Index)
+		{
+			const auto& Info = Mips[Index].GetInfo();
+			if (!Mips[Index].IsValid() || Info.Format != Base.Format
+				|| Mips[Index].GetPixels().size() > MaximumTextureSourceBytes - Total
+				|| Info.GammaSpace != Base.GammaSpace || Info.Depth != std::max(1u, Base.Depth >> Index)
+				|| Info.SliceCount != 1
+				|| Info.Width != std::max(1u, Base.Width >> std::min<size_t>(Index, 31))
+				|| Info.Height != std::max(1u, Base.Height >> std::min<size_t>(Index, 31)))
+			{
+				DURIN_WARN("Texture source mip {} is non-canonical ({}x{}, depth {}, slices {}).",
+					Index, Info.Width, Info.Height, Info.Depth, Info.SliceCount);
+				return std::nullopt;
+			}
+			bPacked = bPacked && Total <= Buffer.GetSize() && Mips[Index].GetBuffer().SharesStorageWith(Buffer)
+				&& Mips[Index].GetPixels().data() == Buffer.data() + Total;
+			Total += Mips[Index].GetPixels().size();
+		}
+		// DDS views already cover one contiguous allocation. Other callers can supply separate images.
+		FByteView Bytes = Buffer.GetBytes();
+		FByteBuffer Packed;
+		if (!bPacked || Total != Buffer.GetSize())
+		{
+			Packed.reserve(static_cast<size_t>(Total));
+			for (const auto& Mip : Mips)
+			{
+				const auto Pixels = Mip.GetPixels();
+				Packed.insert(Packed.end(), Pixels.begin(), Pixels.end());
+			}
+			Bytes = Packed;
+		}
+		FTextureSource NewSource;
+		const FTextureSourceBlock Block{.Width = Base.Width, .Height = Base.Height, .Depth = Base.Depth};
+		const FTextureSourceLayer Layer{.Format = ToTextureFormat(Base.Format),
+			.NumMips = static_cast<uint32>(Mips.size())};
+		if (Layer.Format == ETextureSourceFormat::Invalid
+			|| !NewSource.InitLayered(Kind,
+				std::span(&Block, 1), std::span(&Layer, 1),
+				Base.GammaSpace == Image::EImageGammaSpace::SRGB
+					? ETextureSourceGammaSpace::SRGB : ETextureSourceGammaSpace::Linear,
+				Bytes, SourceChannelCount, TransparencyMask,
+				ETextureSourceCompression::Zstd))
+		{
+			DURIN_WARN("Texture supplied mip chain could not be initialized.");
+			return std::nullopt;
+		}
+		return NewSource;
+	}
+
+	auto PrepareTexture2DSourceMipChain(std::span<const Image::FImageView> Mips,
+		uint8 SourceChannelCount, uint8 TransparencyMask) -> std::optional<FTextureSource>
+	{
+		return PrepareMipChain(ETextureSourceKind::Texture2D, Mips, SourceChannelCount, TransparencyMask);
+	}
+
+	auto PrepareVolumeSourceMipChain(std::span<const Image::FImageView> Mips) -> std::optional<FTextureSource>
+	{
+		return PrepareMipChain(ETextureSourceKind::Volume, Mips, 0, 0);
 	}
 
 	auto FTextureSource::Init2D(Image::FImageView Image, uint8 InSourceChannelCount,
@@ -330,18 +413,44 @@ namespace Durin
 		return InitSingleImage(*this, ETextureSourceKind::Volume, Image, 0, 0, PreferredCompression);
 	}
 
+	auto FTextureCubeFaceImages::AppendLevel(uint32 Dimension, const FSharedByteBuffer& Pixels) -> bool
+	{
+		if (!Dimension || Dimension > MaximumTextureCubeDimension) return false;
+		const uint64 FaceBytes = uint64(Dimension) * Dimension * 4;
+		if (Pixels.GetSize() != FaceBytes * TextureCubeFaceCount) return false;
+		FLevel Level;
+		for (uint32 Face = 0; Face < TextureCubeFaceCount; ++Face)
+		{
+			auto Image = Image::FImage::TryCreate({.Width = Dimension, .Height = Dimension,
+				.Format = Image::ERawImageFormat::RGBA8}, Pixels.MakeView(Face * FaceBytes, FaceBytes));
+			if (!Image) return false;
+			Level[Face] = std::move(*Image);
+		}
+		if (Faces.front().IsValid()) LowerMips.push_back(std::move(Level));
+		else Faces = std::move(Level);
+		return true;
+	}
+
 	auto FTextureCubeFaceImages::IsValid() const -> bool
 	{
-		const auto& Info = Faces.front().GetInfo();
-		return SourceChannelCount >= 1 && SourceChannelCount <= 4 && (TransparencyMask >> TextureCubeFaceCount) == 0
-			&& Info.Format == Image::ERawImageFormat::RGBA8 && Info.GammaSpace == Image::EImageGammaSpace::Unknown
-			&& AreValidCubeFaces(Faces);
+		auto Info = Faces.front().GetInfo();
+		if (!SourceChannelCount || SourceChannelCount > 4 || (TransparencyMask >> TextureCubeFaceCount)
+			|| Info.Format != Image::ERawImageFormat::RGBA8 || Info.GammaSpace != Image::EImageGammaSpace::Unknown
+			|| !AreValidCubeFaces(Faces) || Info.Width > MaximumTextureCubeDimension
+			|| (!LowerMips.empty() && LowerMips.size() + 1 != std::bit_width(Info.Width))) return false;
+		for (const auto& Level : LowerMips)
+		{
+			Info.Width /= 2;
+			Info.Height = Info.Width;
+			if (Level.front().GetInfo() != Info || !AreValidCubeFaces(Level)) return false;
+		}
+		return true;
 	}
 
 	auto FTextureSource::InitCube(const FTextureCubeFaceImages& Images) -> bool
 	{
 		return Images.IsValid() && InitCubeFromValidatedFaces(*this, Images.Faces,
-			Images.SourceChannelCount, Images.TransparencyMask, ETextureSourceCompression::Zstd);
+			Images.SourceChannelCount, Images.TransparencyMask, ETextureSourceCompression::Zstd, Images.LowerMips);
 	}
 
 	auto FTextureSource::InitCube(std::span<const Image::FImageView> Faces,

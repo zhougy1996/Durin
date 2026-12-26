@@ -10,6 +10,7 @@
 #include "TextureDerivedDataBuild.h"
 #include "TextureDerivedDataKey.h"
 #include "TextureBuildInternal.h"
+#include "Texture2DSourceFormats.h"
 
 namespace Durin
 {
@@ -32,6 +33,14 @@ namespace Durin
 
 	auto FormatTexture2DInputError(const FTexture2DInputError& Error) -> std::string
 	{
+		if (Error.Code == ETexture2DInputError::UnsupportedFormat) return "Unsupported Texture2D source format.";
+		if (Error.Code == ETexture2DInputError::IncompatibleUsage)
+		{
+			if (Error.Settings.Usage == ETextureUsage::Color)
+				return "Texture2D Color requires RGBA8 or linear RGBA16_FLOAT.";
+			return "Texture2D Normal requires RGBA8 or linear RG8_UNORM.";
+		}
+		if (Error.Code == ETexture2DInputError::GammaMismatch) return "Texture2D source and build transfer settings are incompatible.";
 		if (Error.Code == ETexture2DInputError::EmptyMips) return "Texture2D source mip chain is empty.";
 		if (Error.Code >= ETexture2DInputError::InvalidUsage) return "Texture2D build settings are invalid.";
 		return "Texture2D source mip chain is invalid.";
@@ -48,9 +57,10 @@ namespace Durin
 			Bytes += Mips[Index].GetPixels().size();
 			std::optional<ETexture2DInputError> Code;
 			if (!Mips[Index].IsValid()) Code = ETexture2DInputError::InvalidImage;
-			else if (Info.Format != Image::ERawImageFormat::RGBA8) Code = ETexture2DInputError::UnsupportedFormat;
+			else if (Info.Format != Base.Format || !std::ranges::contains(TexturePrivate::Texture2DSourceFormats,
+				Info.Format, &TexturePrivate::FTexture2DSourceFormat::Raw)) Code = ETexture2DInputError::UnsupportedFormat;
 			else if (Info.Depth != 1 || Info.SliceCount != 1) Code = ETexture2DInputError::UnsupportedShape;
-			else if (Base.Width > 16384 || Base.Height > 16384) Code = ETexture2DInputError::ExcessiveResolution;
+			else if (Base.Width > MaximumTexture2DDimension || Base.Height > MaximumTexture2DDimension) Code = ETexture2DInputError::ExcessiveResolution;
 			else if (Info.Width != std::max(1u, Base.Width >> std::min<size_t>(Index, 31))
 				|| Info.Height != std::max(1u, Base.Height >> std::min<size_t>(Index, 31))) Code = ETexture2DInputError::InvalidMipDimensions;
 			else if (Info.GammaSpace != Base.GammaSpace) Code = ETexture2DInputError::GammaMismatch;
@@ -66,6 +76,7 @@ namespace Durin
 	auto TexturePrivate::GetTexture2DBuildInputSize(const FTextureSource& Source) -> uint64
 	{
 		const uint64 Size = Source.GetDecodedPayloadSize();
+		if (GetInputFormat(Source) == Source.GetFormat()) return Size;
 		switch (Source.GetFormat())
 		{
 		case ETextureSourceFormat::R8_UNORM: return Size * 4;
@@ -82,10 +93,13 @@ namespace Durin
 		if (Source.GetKind() != ETextureSourceKind::Texture2D
 			|| Source.GetBlocks().size() != 1 || Source.GetLayers().size() != 1)
 			return std::unexpected(FTexture2DInputError{.Code = ETexture2DInputError::UnsupportedShape});
-		if (Source.GetFormat() != ETextureSourceFormat::RGBA8 && Source.GetFormat() != ETextureSourceFormat::R8_UNORM
-			&& Source.GetFormat() != ETextureSourceFormat::G16_UNORM)
+		if (!std::ranges::contains(TexturePrivate::Texture2DSourceFormats,
+			Source.GetFormat(), &TexturePrivate::FTexture2DSourceFormat::Source))
 			return std::unexpected(FTexture2DInputError{.Code = ETexture2DInputError::UnsupportedFormat});
-		if (Source.GetWidth() > 16384 || Source.GetHeight() > 16384)
+		const auto Count = Source.GetLayers().front().NumMips;
+		if (Count != 1 && Count != std::bit_width(std::max(Source.GetWidth(), Source.GetHeight())))
+			return std::unexpected(FTexture2DInputError{.Code = ETexture2DInputError::InvalidMipDimensions});
+		if (Source.GetWidth() > MaximumTexture2DDimension || Source.GetHeight() > MaximumTexture2DDimension)
 			return std::unexpected(FTexture2DInputError{.Code = ETexture2DInputError::ExcessiveResolution});
 		if (TexturePrivate::GetTexture2DBuildInputSize(Source) > MaximumTextureSourceBytes)
 			return std::unexpected(FTexture2DInputError{.Code = ETexture2DInputError::SourceBudgetExceeded});
@@ -119,11 +133,27 @@ namespace Durin
 	}
 
 
+	auto TexturePrivate::ValidateTexture2DRecipe(const FTextureSource& Source, const FTexture2DBuildSettings& Settings)
+		-> std::expected<void, FTexture2DInputError>
+	{
+		if (const auto Valid = ValidateTexture2DBuildSettings(Settings); !Valid)
+			return std::unexpected(Valid.error());
+		const auto Format = TexturePrivate::GetInputFormat(Source);
+		if (Format == ETextureSourceFormat::RGBA8) return {};
+		if (Source.GetGammaSpace() != ETextureSourceGammaSpace::Linear || ResolveTexture2DSRGB(Settings))
+			return std::unexpected(FTexture2DInputError{.Code = ETexture2DInputError::GammaMismatch});
+		if (Settings.Usage == ETextureUsage::DataMask
+			|| (Format == ETextureSourceFormat::RG8_UNORM && Settings.Usage == ETextureUsage::Normal)
+			|| (Format == ETextureSourceFormat::RGBA16_FLOAT && Settings.Usage == ETextureUsage::Color))
+			return {};
+		return std::unexpected(FTexture2DInputError{.Code = ETexture2DInputError::IncompatibleUsage, .Settings = Settings});
+	}
+
 	static auto ValidateTexture2DBuildRequest(const FTexture2DBuildRequest& Request) -> std::optional<FTexture2DBuildError>
 	{
 		if (const auto Validation = ValidateTexture2DBuildSource(Request.Source); !Validation)
 			return FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidInput, .InputCause = Validation.error()};
-		if (const auto Validation = ValidateTexture2DBuildSettings(Request.Settings); !Validation)
+		if (const auto Validation = TexturePrivate::ValidateTexture2DRecipe(Request.Source, Request.Settings); !Validation)
 			return FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidInput, .InputCause = Validation.error()};
 		if (Request.Source.GetOwner() || Request.Source.GetIdentity().IsZero())
 			return FTexture2DBuildError{.Code = ETexture2DBuildError::MissingSourceIdentity};

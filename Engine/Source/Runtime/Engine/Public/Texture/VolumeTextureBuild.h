@@ -15,6 +15,8 @@ namespace Durin::DerivedData { class FRequestOwner; }
 
 namespace Durin
 {
+	ENGINE_API auto PrepareVolumeSourceMipChain(std::span<const Image::FImageView> Mips) -> std::optional<FTextureSource>;
+
 	// Captured source and cache policy; payload resolution is deferred until a miss.
 	struct FVolumeTextureBuildRequest
 	{

@@ -335,6 +335,20 @@ mixtures. `AnalyticalHDR.hdr` uses the same layout with exactly representable
 RGBE values below and above display range. Its accompanying README lists every
 source pixel.
 
+## Single-file DDS import
+
+A complete square DDS cube uses the six-face source layout and one
+`dds` import record. Decode transposes face-major chains to mip-major
+RGBA8 with the face order above. Each level keeps the original row
+orientation. A base-only source generates lower mips. A supplied chain
+must reach 1x1 on every face and drives compression level by level.
+Alpha on any face at any level selects BC3 for the whole cube.
+
+An explicit transfer override takes precedence over DX10 metadata.
+Legacy color defaults to sRGB. Reimport from the stored hint or a
+replacement DDS preserves the authored transfer setting. The source
+identity covers all levels, independent of the physical filename.
+
 ## Validation Rules
 
 - Width and height must be equal and nonzero.
@@ -343,7 +357,7 @@ source pixel.
   convention.
 - Decoded faces remain RGBA8 source data. Desktop platform data uses one BC
   format for the complete cube: opaque color uses BC1 and any transparency in
-  any face promotes all six faces to BC3.
+  any face at any level promotes all six faces to BC3.
 - Texture2D uploads use array slice 0. Cube uploads name their face explicitly
   and translate it to the corresponding array slice.
 - Vulkan cube images use the cube-compatible image flag and one cube image view

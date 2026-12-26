@@ -2,10 +2,59 @@
 
 #include "Image/ImageDecoder.h"
 #include "Image/ImageEncoder.h"
+#include "Image/ImageLayout.h"
 #include "NativeTestSupport.h"
 
 namespace Durin::Image
 {
+	TEST(ImageLayoutTests, TightBlocksRoundUpAndKeepMipOffsets)
+	{
+		EXPECT_EQ(GetTightImageLayout({4, 8}, {7, 5}).TotalBytes, 32u);
+		EXPECT_EQ(GetTightImageLayout({4, 16}, {7, 5}).TotalBytes, 64u);
+		FImageExtent Extent{7, 9, 5, 6};
+		uint64 Offset = 0;
+		for (uint64 ExpectedEnd : {1440u, 1536u, 1584u, 1632u})
+		{
+			const auto Layout = GetTightImageLayout({4, 8}, Extent, Offset);
+			EXPECT_EQ(Layout.EndOffset, ExpectedEnd);
+			EXPECT_EQ(Layout.TotalBytes, ExpectedEnd - Offset);
+			EXPECT_EQ(Extent.SliceCount, 6u);
+			Offset = Layout.EndOffset;
+			Extent = Extent.NextMip();
+		}
+	}
+
+	TEST(ImageLayoutTests, LongThinChainRetainsOneBlockAtTheTail)
+	{
+		FImageExtent Extent{1, 16384};
+		uint64 Offset = 0;
+		for (uint32 Mip = 0; Mip < 15; ++Mip)
+		{
+			const auto Layout = GetTightImageLayout({4, 16}, Extent, Offset);
+			EXPECT_EQ(Layout.RowPitch, 16u);
+			EXPECT_EQ(Layout.BlocksHigh, std::max(1u, 4096u >> Mip));
+			Offset = Layout.EndOffset;
+			Extent = Extent.NextMip();
+		}
+		EXPECT_EQ(Offset, 8193u * 16);
+	}
+
+	TEST(ImageLayoutTests, RejectsInvalidGeometryAndOverflowBeforePublishingOffsets)
+	{
+		for (auto Extent : {FImageExtent{0, 1}, FImageExtent{1, 0}, FImageExtent{1, 1, 0},
+			FImageExtent{1, 1, 1, 0}, FImageExtent{UINT32_MAX, UINT32_MAX},
+			FImageExtent{1, 1, UINT32_MAX, UINT32_MAX}})
+		{
+			const auto Layout = GetTightImageLayout({1, 4}, Extent, 1);
+			EXPECT_EQ(Layout.TotalBytes, 0u);
+			EXPECT_EQ(Layout.EndOffset, 0u);
+		}
+		EXPECT_EQ(GetTightImageLayout({0, 1}, {1, 1}).TotalBytes, 0u);
+		EXPECT_EQ(GetTightImageLayout({1, 0}, {1, 1}).TotalBytes, 0u);
+		EXPECT_EQ(GetTightImageLayout({4, 8}, {1, 1}, UINT64_MAX - 8).EndOffset, UINT64_MAX);
+		EXPECT_EQ(GetTightImageLayout({4, 8}, {1, 1}, UINT64_MAX - 7).TotalBytes, 0u);
+	}
+
 	namespace
 	{
 		constexpr uint8 TransparentPngBytes[] = {
@@ -155,6 +204,30 @@ namespace Durin::Image
 		const auto Analysis = AnalyzeImageChannels(Transparent->GetView());
 		ASSERT_TRUE(Analysis);
 		EXPECT_TRUE(Analysis->bHasTransparency);
+	}
+
+	TEST(FImageDecoderTests, PreservesGrayscaleJPEGAndTrueColorTGA)
+	{
+		// One baseline JPEG block with zero DC and EOB. The level shift gives 128.
+		std::vector<uint8> Jpeg{0xff, 0xd8, 0xff, 0xdb, 0, 67, 0};
+		Jpeg.insert(Jpeg.end(), 64, 1);
+		Jpeg.insert(Jpeg.end(), {0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0});
+		for (uint8 Table : {uint8(0), uint8(0x10)})
+		{
+			Jpeg.insert(Jpeg.end(), {0xff, 0xc4, 0, 20, Table, 1});
+			Jpeg.insert(Jpeg.end(), 16, 0);
+		}
+		Jpeg.insert(Jpeg.end(), {0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 0x3f, 0xff, 0xd9});
+		const auto Gray = DecodeTextureSourceFromMemory(std::as_bytes(std::span(Jpeg)));
+		ASSERT_TRUE(Gray);
+		EXPECT_EQ(Gray->Format, ERawImageFormat::G8);
+		EXPECT_EQ(Gray->Pixels, FByteBuffer{std::byte{128}});
+
+		constexpr uint8 Tga[] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24, 32, 3, 2, 1};
+		const auto Color = DecodeImageFromMemory(std::as_bytes(std::span(Tga)));
+		ASSERT_TRUE(Color);
+		const FByteBuffer Expected{std::byte{1}, std::byte{2}, std::byte{3}, std::byte{255}};
+		EXPECT_EQ(Color->Pixels, Expected);
 	}
 
 	TEST(FImageDecoderTests, DecodesMemoryToUnscaledRgba8)

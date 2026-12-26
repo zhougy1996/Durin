@@ -1,0 +1,14 @@
+{
+  "name": "bcdec",
+  "order": 26,
+  "kind": "direct_source",
+  "source_dir": "Engine/External/Source/bcdec",
+  "source": {
+    "type": "git",
+    "url": "https://github.com/iOrange/bcdec.git",
+    "commit": "80859ed3b7afb1c527a2a99d70c61457bea72d0c",
+    "marker": "bcdec.h",
+    "required_files": ["bcdec.h", "LICENSE"]
+  },
+  "required_files": ["bcdec.h", "LICENSE"]
+}

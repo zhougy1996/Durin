@@ -646,7 +646,7 @@ TEST(FTextureCubeTests, RejectsInvalidFacesBeforeSourceReplacement)
 	auto Result = Texture->CachePlatformData({.Input = Durin::FTextureCubeFacesBuildInput{.FaceImages = std::cref(Faces)}});
 	ASSERT_FALSE(Result);
 	EXPECT_EQ(Result.error().Code, Durin::ETextureBuildOperationFailure::InvalidInput);
-	EXPECT_FALSE(Result.error().InputReason.empty());
+	EXPECT_FALSE(Result.error().Diagnostic.empty());
 	EXPECT_EQ(Texture->GetSource().GetIdentity(), Identity);
 	EXPECT_EQ(Texture->GetSourceLayout(), Durin::ETextureCubeSourceLayout::SixFaces);
 	EXPECT_EQ(Texture->GetPlatformData(), nullptr);

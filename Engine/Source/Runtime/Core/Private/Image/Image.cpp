@@ -1,4 +1,6 @@
 #include "Image/Image.h"
+#include "Image/ImageLayout.h"
+#include "ImageHalf.h"
 
 #include "Math/Color.h"
 
@@ -27,24 +29,6 @@ namespace Durin::Image
 				Bits = Sign | 0x7f800000u | (Mantissa << 13);
 			else Bits = Sign | (static_cast<uint32>(Exponent + 112) << 23) | (Mantissa << 13);
 			return std::bit_cast<float>(Bits);
-		}
-
-		auto FloatToHalf(float Value) -> uint16
-		{
-			const uint32 Bits = std::bit_cast<uint32>(Value);
-			const uint16 Sign = static_cast<uint16>((Bits >> 16) & 0x8000u);
-			const uint32 Mantissa = Bits & 0x7fffffu;
-			const int32 Exponent = static_cast<int32>((Bits >> 23) & 0xffu) - 127 + 15;
-			if (Exponent <= 0)
-			{
-				if (Exponent < -10) return Sign;
-				const uint32 Shifted = (Mantissa | 0x800000u) >> (1 - Exponent);
-				return static_cast<uint16>(Sign | ((Shifted + 0x1000u) >> 13));
-			}
-			if (Exponent >= 31)
-				return static_cast<uint16>(Sign | (Mantissa == 0 ? 0x7c00u : 0x7e00u));
-			return static_cast<uint16>(Sign | (static_cast<uint32>(Exponent) << 10)
-				| ((Mantissa + 0x1000u) >> 13));
 		}
 
 		template<typename T>
@@ -134,24 +118,18 @@ namespace Durin::Image
 	auto FImageInfo::GetByteSize(uint64& OutByteSize) const -> bool
 	{
 		OutByteSize = 0;
-		const uint64 BytesPerPixel = GetRawImageFormatInfo(Format).BytesPerPixel;
-		if (Width == 0 || Height == 0 || Depth == 0 || SliceCount == 0
-			|| BytesPerPixel == 0 || GammaSpace > EImageGammaSpace::SRGB) return false;
-		uint64 Size = Width;
-		for (uint64 Factor : {static_cast<uint64>(Height), static_cast<uint64>(Depth),
-			static_cast<uint64>(SliceCount), BytesPerPixel})
-		{
-			if (Size > MaximumRawImageBytes / Factor) return false;
-			Size *= Factor;
-		}
-		OutByteSize = Size;
+		if (GammaSpace > EImageGammaSpace::SRGB) return false;
+		const auto Layout = GetTightImageLayout({1, GetRawImageFormatInfo(Format).BytesPerPixel},
+			{Width, Height, Depth, SliceCount});
+		if (!Layout.TotalBytes || Layout.TotalBytes > MaximumRawImageBytes) return false;
+		OutByteSize = Layout.TotalBytes;
 		return true;
 	}
 
 	auto FImageInfo::IsValid() const -> bool
 	{
 		uint64 Size = 0;
-		return GetByteSize(Size) && Size > 0 && Size <= MaximumRawImageBytes;
+		return GetByteSize(Size);
 	}
 
 	FImageView::FImageView(FImageInfo InInfo, FSharedByteBuffer InPixels,

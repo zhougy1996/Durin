@@ -19,8 +19,8 @@ namespace Durin
 	struct FArchiveFailure;
 
 	inline constexpr uint32 Texture2DBuildFunctionVersion = 3;
-	inline constexpr uint32 TextureCubeBuildFunctionVersion = 3;
-	inline constexpr uint32 VolumeTextureBuildFunctionVersion = 2;
+	inline constexpr uint32 TextureCubeBuildFunctionVersion = 4;
+	inline constexpr uint32 VolumeTextureBuildFunctionVersion = 3;
 	inline constexpr uint32 TextureBuildOutputSchemaVersion = 2;
 	inline constexpr uint32 Texture2DOutputSchemaVersion = 3;
 
