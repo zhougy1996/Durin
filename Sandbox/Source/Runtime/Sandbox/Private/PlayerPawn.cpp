@@ -55,13 +55,22 @@ namespace Durin::Sandbox
 			verify(Health->Initialize(GameplayTuning::MaxHealth, Mode->GetTags()));
 			verify(InteractionUser->Initialize(Mode->GetTags(), GameplayTuning::InteractionReach, GameplayTuning::EyeHeight));
 			const auto& Tags = Mode->GetTags();
-			verify(Abilities->Initialize(Tags, 100, InteractionUser.Get()));
+			const auto Energy = Tags.Find("Attribute.Energy");
+			const auto Power = Tags.Find("Attribute.MendPower");
+			const FAttributeSpec Schema[]{
+				{Energy, EAttributeKind::Resource, 100, 0, 100},
+				{Power, EAttributeKind::Parameter, 25, 0, 100}};
+			verify(Abilities->Initialize(Tags, Schema, InteractionUser.Get()));
+			verify(Abilities->RegisterEffect({.Identity = Tags.Find("Effect.MendBonus"), .Duration = 2,
+				.StackLimit = 2, .Modifiers = {{Power, EAttributeOp::Add, 5}}}));
+			verify(Abilities->RegisterEffect({.Identity = Tags.Find("Effect.EnergyRecovery"), .Duration = 3.5,
+				.Pulse = FPeriodicResource{Energy, 10, 1}}));
 			Focus = Abilities->Grant({Tags.Find("Ability.Focus"), 20, {Tags.Find("Cooldown.Focus"), 5},
 				FTimedAbilityTag{Tags.Find("State.Focused"), 3}}).value();
 			auto Requirement = FGameplayTagQuery::Build(Tags,
 				{.Operands = FGameplayTagQueryExpression::FTags{Tags.Find("State.Focused")}}).value();
 			Mend = Abilities->Grant({Tags.Find("Ability.Mend"), 30, {Tags.Find("Cooldown.Mend"), 1},
-				25., Requirement}).value();
+				Power, Requirement}).value();
 			Health->OnDeath = [WeakMode = TWeakObjectPtr<ADefaultGameMode>(Mode), this](const FHealthChange&) {
 				Abilities->Shutdown();
 				if (auto* Active = WeakMode.Get()) Active->ScheduleRespawn(*this);

@@ -17,20 +17,26 @@ namespace Durin
 		SetComponentTickEnabled(false);
 	}
 
-	auto DAbilitySystemComponent::Initialize(const FGameplayTagDictionary& Dictionary, double Maximum,
+	auto DAbilitySystemComponent::Initialize(const FGameplayTagDictionary& Dictionary, std::span<const FAttributeSpec> Schema,
 		DInteractionUserComponent* BaseFacts) -> bool
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		auto* Pawn = Cast<APawn>(GetOwner());
-		if (Tags || !Pawn || !Pawn->GetLevel() || !std::isfinite(Maximum) || Maximum <= 0
+		if (Tags || !Pawn || !Pawn->GetLevel()
 			|| !Dictionary.Find("Ability").IsValid() || !Dictionary.Find("Cooldown").IsValid()) return false;
 		if (BaseFacts && (!IsValid(BaseFacts) || BaseFacts->GetOwner() != Pawn || !BaseFacts->IsInitialized()
 			|| !Dictionary.SharesVocabulary(BaseFacts->GetFacts().GetDictionary()))) return false;
+		FGameplayAttributes Initial;
+		if (!Initial.Initialize(Dictionary, Schema)) return false;
+		auto Energy = Initial.Find(Dictionary.Find("Attribute.Energy"));
+		if (!Energy || Energy->Kind != EAttributeKind::Resource || Energy->Min != 0 || Energy->Max <= 0) return false;
+		EnergyTag = Energy->Attribute;
 		Session = Pawn->GetLevel()->GetWorld();
 		if (!Session.IsValid() || Session.Get()->IsShutdownRequested()) return false;
 		Tags = Dictionary;
 		Facts = BaseFacts;
-		Energy = Maximum;
+		Attributes = std::move(Initial);
+		for (const auto& Spec : Attributes.Entries()) Published.push_back({Spec.Base, Spec.Base});
 		return true;
 	}
 
@@ -56,7 +62,15 @@ namespace Durin
 		{
 			if (!ValidTag(*Tag)) return {};
 		}
-		else if (double Heal = std::get<double>(Definition.Effect); !std::isfinite(Heal) || Heal <= 0) return {};
+		else if (auto* Value = std::get_if<double>(&Definition.Effect))
+		{
+			if (!std::isfinite(*Value) || *Value <= 0) return {};
+		}
+		else
+		{
+			auto* Parameter = Attributes.Find(std::get<FGameplayTag>(Definition.Effect));
+			if (!Parameter || Parameter->Kind != EAttributeKind::Parameter) return {};
+		}
 		for (const auto& [Id, Existing] : Grants)
 			if (Existing.Ability == Definition.Ability) return {};
 		const auto Id = NextId++;
@@ -87,10 +101,10 @@ namespace Durin
 		if (Receiver && Receiver->IsDead()) return Dead;
 		const auto Snapshot = GetFacts();
 		if (Snapshot.HasTag(Definition.Cooldown.Tag)) return Cooldown;
-		if (Energy < Definition.Cost) return InsufficientEnergy;
+		if (!Attributes.CanSpend(EnergyTag, Definition.Cost)) return InsufficientEnergy;
 		if (Definition.Requirement && !Definition.Requirement->Matches(Snapshot)) return Blocked;
-		if (std::holds_alternative<double>(Definition.Effect)
-			&& (!Receiver || Receiver->GetHealth() >= Receiver->GetMaxHealth())) return Ineffective;
+		if (!std::holds_alternative<FTimedAbilityTag>(Definition.Effect)
+			&& (!Receiver || Receiver->GetHealth() >= Receiver->GetMaxHealth() || HealAmount(Definition) <= 0)) return Ineffective;
 		return Ready;
 	}
 

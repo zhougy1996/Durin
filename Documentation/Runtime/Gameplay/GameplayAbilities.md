@@ -11,7 +11,7 @@ Last reviewed: 2026-12-27
 Add `GameplayAbilities` to the consuming module's dependencies. Attach a
 non-ticking `DAbilitySystemComponent` to an APawn. The Pawn owns both grants
 and execution. Initialize once with a finalized [tag dictionary](GameplayTags.md),
-a finite positive energy maximum and optionally the same Pawn's initialized
+a validated attribute schema and optionally the same Pawn's initialized
 interaction user. Use one dictionary for all queries and base facts. Without
 a user, the base snapshot is empty. Only use GetFacts after initialization.
 
@@ -25,7 +25,7 @@ Pawn starts a separate session. Handles cannot cross components or Worlds.
 
 Grant copies a native definition with a unique descendant of `Ability`,
 finite nonnegative energy cost, a timed `Cooldown` descendant, and either
-a positive instant heal or one timed tag. Omit the requirement for unrestricted
+a positive fixed heal, a healing parameter or one timed tag. Omit the requirement for unrestricted
 use. Empty or foreign compiled queries fail at grant. Registered tag values
 use [canonical identity](GameplayTags.md#identity-and-membership).
 
@@ -43,8 +43,63 @@ All required timers must register before spending. Healing uses
 sees the reserved cost and cooldown and cannot recursively activate another
 ability during delivery. A zero result releases both reservations. A positive
 heal remains committed even if its callback destroys the receiver. Successful
-synchronous delivery orders health change, OnCommitted, then OnEnded while
+synchronous delivery orders health change, attribute changes, OnCommitted,
+then OnEnded while
 the participants remain live. Shutdown clears work without replaying events.
+
+## Attributes and modifiers
+
+Initialize with a nonempty sequence of `FAttributeSpec` values. Identities
+are unique registered descendants of `Attribute`. Bounds, their span and
+initial bases must be finite and bases must lie in range. Include the
+`Attribute.Energy` resource with zero minimum and positive maximum.
+GetEnergy reads this balance. Health remains in GameplayActions.
+
+A resource's current value equals its base. AdjustBase returns requested
+and actual bounded deltas, including zero at a limit. A rejected operation
+returns an empty optional. An ability cost must be affordable in full and
+a positive cost must reduce the balance. A failed heal restores the exact
+balance from before reservation.
+
+A parameter's current value combines the base with all live modifiers in
+application order, then declaration order. Evaluate nonnegative additions
+before multipliers of at least one. Each stack contributes the multiplier's
+deviation from one. Clamp once after evaluation. Reject nonfinite intermediate
+results. A base of 25, two additions of 5 and a factor of 1.2 yield 42.
+Two factors of 1.2 combine to 1.4. Removing modifiers reevaluates the
+remaining contributions from base, including after saturation.
+
+ReadAttribute returns base and current, or no value for a missing attribute
+or inactive component. Availability and commit separately sample healing
+power. Zero or negative power blocks healing. OnAttributeChanged receives
+old and new values, the reason and an optional effect handle. Delta reports
+the change in current value. Simultaneous expirations are evaluated together.
+Unchanged values and refunded reservations produce no value event.
+Recursive numeric changes during notification are refused.
+
+## Effect definitions and stacks
+
+RegisterEffect copies a native definition under a unique `Effect.*` identity.
+ApplyEffect uses that identity. A duration effect grants tags, parameter
+modifiers or both. A periodic effect applies a signed resource delta and
+can grant tags. It cannot also supply standing modifiers. A base adjustment
+is instant and consumes no active slot.
+
+A zero stack limit creates independent handles. A positive limit groups
+applications of one definition per target. An accepted refresh retains the
+handle, increments count and renews the deadline while preserving pulse
+cadence. Rejection at the cap preserves the deadline. RemoveStack leaves
+the schedule intact until the last stack. RemoveEffect and expiry end the
+whole group. OnStackChanged reports named effect count changes independently
+of numeric changes. Shared tags survive while any contributor remains.
+
+Periodic effects require a finite positive period shorter than duration.
+The first pulse occurs after one period. Each due dispatch applies the
+current count once. Missed periods coalesce on the original cadence.
+A pulse due at or beyond expiry is skipped. Completed resource changes
+survive removal. At input admission, expired parameter modifiers are already
+absent. A due pulse becomes visible only after World timer dispatch.
+See [World scheduling](../World/WorldTimers.md#api-and-scheduling).
 
 ## Timed facts
 

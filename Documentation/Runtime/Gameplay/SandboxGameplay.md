@@ -101,9 +101,19 @@ See [Gameplay actions](GameplayActions.md) for the component contract.
 
 Each new Pawn starts with 100 energy. Focus costs 20, grants
 `State.Focused` for 3 seconds and has a 5-second cooldown. Mend costs 30
-and restores up to 25 health with a 1-second cooldown. Full health or missing
+and samples `Attribute.MendPower` at commit, with a 1-second cooldown.
+Its base is 25 and both power and energy have bounds of 0 to 100. Full health or missing
 Focus prevents spending. Energy resets on respawn. There is no passive refill
 or HUD indicator.
+
+The Pawn registers two optional [effects](GameplayAbilities.md#effect-definitions-and-stacks).
+Native scenarios apply them explicitly through ApplyEffect. The default map
+does not start either effect.
+
+| Effect | Behavior |
+| --- | --- |
+| `Effect.MendBonus` | Add 5 healing power per stack for 2 seconds, up to two stacks. Removing a stack leaves previously restored health intact. |
+| `Effect.EnergyRecovery` | Restore up to 10 energy every second for 3.5 seconds. With timely dispatch the three pulses restore up to 30 total. |
 
 A fresh admitted sample processes Interact, Focus and Mend in that order.
 Possession change or lethal damage stops later actions. Holding a button

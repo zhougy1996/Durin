@@ -1049,11 +1049,12 @@ namespace
 			FGameInputStateTestAccess::FinishTick(Input);
 		}
 
-		auto Tap(EKey Key = EKey::E) -> void
+		auto Tap(EKey Key = EKey::E, float Delta = 1.f / 60.f) -> void
 		{
 			FGameInputStateTestAccess::SetKey(Input, Key, true);
 			FGameInputStateTestAccess::SetKey(Input, Key, false);
-			Frame();
+			World->Tick({.DeltaSeconds = Delta, .GameInput = &Input});
+			FGameInputStateTestAccess::FinishTick(Input);
 		}
 
 		auto Defeat() -> void
@@ -1336,20 +1337,95 @@ namespace
 	TEST_F(FSandboxActionsTests, StartsAtExactDeadlinesUseCurrentGameTimeBeforeTimerDispatch)
 	{
 		auto* System = Pawn->GetAbilities();
-		auto At = [&](EKey Key, float Delta) {
-			FGameInputStateTestAccess::SetKey(Input, Key, true);
-			FGameInputStateTestAccess::SetKey(Input, Key, false);
-			World->Tick({.DeltaSeconds = Delta, .GameInput = &Input});
-			FGameInputStateTestAccess::FinishTick(Input);
-		};
+
 		EXPECT_EQ(DHealthComponent::ApplyDamage(*Pawn, {80, Mode->GetTags().Find("Damage.Impact")}), 80);
-		At(EKey::Q, 0);
-		At(EKey::R, 0);
-		At(EKey::R, 1);
+		Tap(EKey::Q, 0);
+		Tap(EKey::R, 0);
+		Tap(EKey::R, 1);
 		EXPECT_EQ(Pawn->GetHealthComponent()->GetHealth(), 70);
 		EXPECT_EQ(System->GetEnergy(), 20);
-		At(EKey::Q, 4);
+		Tap(EKey::Q, 4);
 		EXPECT_EQ(System->GetEnergy(), 0);
 		EXPECT_TRUE(System->GetFacts().HasTag(Mode->GetTags().Find("State.Focused")));
+	}
+
+	TEST_F(FSandboxActionsTests, StackedMendAndPeriodicRecovery)
+	{
+		auto* System = Pawn->GetAbilities();
+		const auto& Tags = Mode->GetTags();
+		const auto Power = Tags.Find("Attribute.MendPower");
+		const auto Bonus = Tags.Find("Effect.MendBonus");
+		auto* Hazard = Place("Hazard", EInteractionKind::Hazard);
+		Tap(EKey::E, 0);
+		ASSERT_EQ(Pawn->GetHealthComponent()->GetHealth(), 60);
+		auto Group = System->ApplyEffect(Bonus).value();
+		EXPECT_EQ(System->ApplyEffect(Bonus), Group);
+		ASSERT_TRUE(System->ApplyEffect(Tags.Find("Effect.EnergyRecovery")));
+		EXPECT_EQ(System->ReadAttribute(Power)->Current, 35);
+		EXPECT_EQ(System->GetEnergy(), 100);
+		Tap(EKey::Q, 0);
+		Tap(EKey::R, 0);
+		Tap(EKey::R, 0);
+		EXPECT_EQ(Pawn->GetHealthComponent()->GetHealth(), 95);
+		EXPECT_EQ(System->GetEnergy(), 50);
+		World->Tick({.DeltaSeconds = .5f});
+		EXPECT_FALSE(System->ApplyEffect(Bonus));
+		EXPECT_EQ(System->Remaining(Group), 1.5);
+		ASSERT_TRUE(System->RemoveStack(Group));
+		EXPECT_EQ(System->ReadAttribute(Power)->Current, 30);
+		EXPECT_EQ(Pawn->GetHealthComponent()->GetHealth(), 95);
+		World->Tick({.DeltaSeconds = .5f});
+		EXPECT_EQ(System->GetEnergy(), 60);
+		EXPECT_EQ(System->Check(Pawn->GetMendGrant()), EAbilityResult::Ready);
+		bool Observed = false;
+		Hazard->Effect = [&](auto&) {
+			Observed = true;
+			EXPECT_EQ(System->ReadAttribute(Power)->Current, 25);
+			EXPECT_EQ(System->GetEnergy(), 60);
+			return true;
+		};
+		Tap(EKey::E, 1);
+		EXPECT_TRUE(Observed);
+		EXPECT_EQ(System->GetEnergy(), 70);
+		World->Tick({.DeltaSeconds = 1});
+		World->Tick({.DeltaSeconds = .5f});
+		EXPECT_FALSE(System->GetFacts().HasTag(Tags.Find("State.Focused")));
+		EXPECT_EQ(System->GetEnergy(), 80);
+		World->Tick({.DeltaSeconds = 2});
+		EXPECT_EQ(System->GetEnergy(), 80);
+	}
+
+	TEST_F(FSandboxActionsTests, ReplacementRejectsRetiredModifiersAndPulses)
+	{
+		auto* State = Controller->GetPlayerState();
+		const auto Id = State->GetPlayerId();
+		ASSERT_TRUE(State->SetScore(9));
+		auto* System = Pawn->GetAbilities();
+		const auto& Tags = Mode->GetTags();
+		const auto Power = Tags.Find("Attribute.MendPower");
+		auto OldBonus = System->ApplyEffect(Tags.Find("Effect.MendBonus")).value();
+		auto OldPulse = System->ApplyEffect(Tags.Find("Effect.EnergyRecovery")).value();
+		TWeakObjectPtr<DAbilitySystemComponent> Old = System;
+		Defeat();
+		Advance();
+		auto* Replacement = Cast<APlayerPawn>(Controller->GetPawn());
+		ASSERT_TRUE(Replacement);
+		ASSERT_NE(Replacement, Pawn);
+		EXPECT_FALSE(Old.IsValid());
+		System = Replacement->GetAbilities();
+		EXPECT_FALSE(System->RemoveEffect(OldBonus));
+		EXPECT_FALSE(System->RemoveEffect(OldPulse));
+		EXPECT_EQ(Replacement->GetHealthComponent()->GetHealth(), 100);
+		EXPECT_EQ(System->GetEnergy(), 100);
+		EXPECT_EQ(System->ReadAttribute(Power)->Current, 25);
+		Tap(EKey::Q, 0);
+		for (int I = 0; I < 8; ++I) World->Tick({.DeltaSeconds = .5f});
+		EXPECT_EQ(System->GetEnergy(), 80);
+		EXPECT_EQ(System->ReadAttribute(Power)->Current, 25);
+		EXPECT_EQ(Controller->GetPlayerState(), State);
+		EXPECT_EQ(State->GetPlayerId(), Id);
+		EXPECT_EQ(State->GetScore(), 9);
+		ASSERT_EQ(World->GetGameState()->GetPlayerArray().size(), 1u);
+		EXPECT_EQ(World->GetGameState()->GetPlayerArray().front().Get(), State);
 	}
 }

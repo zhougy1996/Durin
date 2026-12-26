@@ -6,6 +6,12 @@
 
 namespace Durin
 {
+	auto DAbilitySystemComponent::HealAmount(const FAbilityDefinition& Definition) const -> double
+	{
+		if (auto* Fixed = std::get_if<double>(&Definition.Effect)) return *Fixed;
+		return ReadAttribute(std::get<FGameplayTag>(Definition.Effect)).value().Current;
+	}
+
 	auto DAbilitySystemComponent::Commit(FAbilityExecutionHandle Handle) -> EAbilityResult
 	{
 		using enum EAbilityResult;
@@ -30,8 +36,8 @@ namespace Durin
 			return Interrupted;
 		}
 
-		const double Before = Energy;
-		Energy -= Definition.Cost;
+		const double Before = GetEnergy();
+		verify(Attributes.Adjust(EnergyTag, -Definition.Cost).has_value());
 		Executions.at(Handle.Id).Committed = true;
 		TWeakObjectPtr<DAbilitySystemComponent> Weak = this;
 		if (!Tag)
@@ -40,7 +46,7 @@ namespace Durin
 			double Restored;
 			try
 			{
-				Restored = DHealthComponent::Heal(*GetOwner(), std::get<double>(Definition.Effect));
+				Restored = DHealthComponent::Heal(*GetOwner(), HealAmount(Definition));
 			}
 			catch (...)
 			{
@@ -49,6 +55,9 @@ namespace Durin
 				{
 					bCommitting = false;
 					Executions.erase(Handle.Id);
+					// Health was already published. Keep the comparison snapshot in sync.
+					for (size_t I = 0; I < Published.size(); ++I)
+						if (Attributes.Entries()[I].Attribute == EnergyTag) Published[I] = {GetEnergy(), GetEnergy()};
 				}
 				throw;
 			}
@@ -56,13 +65,20 @@ namespace Durin
 			bCommitting = false;
 			if (Restored == 0)
 			{
-				Energy = Before;
+				Attributes.RestoreResource(EnergyTag, Before);
 				EraseEffect(CooldownEffect->Id);
 				Finish(Handle.Id, true);
 				return Ineffective;
 			}
 		}
-		if (!PlayingWorld() || !Executions.contains(Handle.Id)) return Committed;
+		if (!PlayingWorld()) return Committed;
+		try { Publish(EAttributeReason::Cost); }
+		catch (...)
+		{
+			if (Weak.IsValid()) Executions.erase(Handle.Id);
+			throw;
+		}
+		if (!Weak.IsValid() || !PlayingWorld() || !Executions.contains(Handle.Id)) return Committed;
 		auto* Controller = Execution.Controller.Get();
 		if (!Controller || Controller->IsBeingDestroyed() || Controller->GetPawn() != GetOwner())
 			Finish(Handle.Id, true);
