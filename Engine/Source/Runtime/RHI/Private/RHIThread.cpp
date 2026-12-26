@@ -237,7 +237,8 @@ namespace Durin
 		std::lock_guard Lock(State->Mutex);
 		const auto Serial = State->AdmitLocked(Work);
 		State->LastClose = Closed;
-		auto Command = [Owner = State.get(), Serial, Closed = std::move(Closed), Entry = std::move(Work)]() mutable {
+		// Moving std::function can leave a copy of a small callable in the producer.
+		auto Command = [Owner = State.get(), Serial, Closed = std::move(Closed), Entry = std::exchange(Work, {})]() mutable {
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.Execute");
 				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={} batches={} payloadBytes={}", Serial, Entry.BatchCount, Entry.PayloadBytes));

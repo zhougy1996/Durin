@@ -2,7 +2,7 @@
 
 Summary: Move RHI validation into a UE-style device and context decorator with ordered resource operations, submission replay and queue synchronization across Vulkan and Metal.
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-26
 
 Status: Active
 Completed:
@@ -10,8 +10,36 @@ Completed:
 ## Current Status
 
 [Stage 8F](#stage-8f-use-whole-buffer-barriers) passed on Windows on 2026-12-24.
-Metal changes have source review only. macOS consumer builds and Metal
-integration remain required for Stage 8 exit.
+On 2026-12-26 the macOS RHI matrix passed at `52346a61e` plus the queue
+and lifecycle test changes below. Stage 8 remains open for a focused Win64
+rerun because the earlier receipts predate the shared queue change.
+
+- On Apple M4, macOS 27.0.1, `MacOS-arm64-Debug-DurinEditor`, the `all`
+  build passed. GPU tests ran outside the sandbox. Reports and logs use
+  `Build/ValidationMac8-{all,on,off,isolated-on,isolated-off}.*`.
+- Separate `DURIN_RHI_VALIDATION=on` and `off` runs passed the same 16
+  complete targets (names omit Tests): RHICommandList, RHIInitialization,
+  RHIResourceTransitionValidation, RHITransferValidation, RHIResourceViewValidation,
+  RHIThread, RHIPipelineCreation, RenderContract, RendererRDGAllocator,
+  RendererSceneContract, SandboxGameplay, MetalRHIHeadless, MetalBindingPlan,
+  MetalSceneQualification, MetalSkyLighting and MetalCookedScenePreparation.
+- Metal exercised inline and threaded execution, transfer and transition
+  checks, draw and compute readbacks, delayed release, shutdown and restart,
+  CAMetalLayer presentation and resize. The single queue maps async compute
+  to graphics. Metal advertises neither independent compute nor parallel
+  translation or parallel render passes. Vulkan comparison cases do not
+  qualify those paths on Metal.
+- The additional full ViewportTests target failed in both runs (252 passed,
+  15 failed, five opt-in skips each). The same failures involved the FPS
+  label hit test, Play World command routing and 13 outliner cases. Track
+  these separately from RHI acceptance. The ten viewport fence, presentation,
+  resize, redraw and teardown cases passed in isolation in each mode.
+  The isolated XML reports list the exact selections.
+- A moved-from libc++ callable retained the producer's capture past synchronous
+  completion. EnqueueAfter now explicitly empties the producer work item.
+  Lifecycle death tests re-execute the test process so thread registration
+  and active render workers exist in the child. The original diagnostics
+  and capture destruction assertions passed without relaxing their checks.
 
 Tested [UAV write decay](../Runtime/Rendering/RHI/RHIResourceTransitions.md#uav-write-decay)
 on `bca0f8459` plus the UAV changes on GTX 1060 6GB, Vulkan 1.4.312.
@@ -329,7 +357,11 @@ Transition fences cannot certify retirement or alias reuse.
   Include headless copy, transition, draw, compute and lifetime coverage plus
   viewport presentation and restart where supported. Exercise parallel and
   queue paths on supporting devices and record capability-based exclusions.
-- [ ] Validate macOS consumers and repeat the same integration matrix on Metal.
+- [x] Validate macOS consumers and repeat the same integration matrix on Metal.
+- [ ] Recheck RHIThreadTests, RHIInitializationTests, RenderContractTests and
+  RHICommandListTests on Win64 Debug with validation on and off after the
+  producer capture fix. Include VulkanRHIIntegrationTests for native submission
+  and retirement. The change does not alter public headers or the device ABI.
 - [x] Follow UE `FSubresourceState::Assert` and `DecayResourceAccess` for
   UAV writes without overlap scopes. Check all bindings of one draw or
   dispatch before consuming write permission. Preserve barrier sources,

@@ -84,6 +84,8 @@ namespace Durin
 		protected:
 			void SetUp() override
 			{
+				// Recreate the game and rendering threads in death-test children.
+				GTEST_FLAG_SET(death_test_style, "threadsafe");
 				if (!IsFNameInitialized()) FNameInit();
 				InitRenderingThread();
 			}
