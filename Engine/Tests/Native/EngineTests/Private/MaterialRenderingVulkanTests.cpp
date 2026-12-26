@@ -3577,11 +3577,10 @@ TEST_F(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDi
                 } while(!Ready && std::chrono::steady_clock::now()<Deadline);
                 ASSERT_TRUE(Ready);
             }
-            FByteBuffer Lut,Irradiance,Prefiltered; uint32 LutWidth=0,LutHeight=0;
+            FByteBuffer Lut,Prefiltered; uint32 LutWidth=0,LutHeight=0;
             if(Environment) { EnqueueRenderCommand("SpecularEnvironmentReference",[&](FRHICommandListImmediate& C) {
                 const auto& G=*Scene->SkyLighting->Published; LutWidth=G.BrdfLut->GetSizeX(); LutHeight=G.BrdfLut->GetSizeY();
                 ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(C,G.BrdfLut,0,0,Lut));
-                ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(C,G.Irradiance,0,4,Irradiance));
                 ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(C,G.Prefiltered,0,4,Prefiltered));
             }); FlushRenderingCommands(); }
             for(const float Metal:{0.f,1.f}) for(const float Spec:{-1.f,0.f,.25f,.5f,1.f,2.f})
@@ -3609,7 +3608,8 @@ TEST_F(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDi
                         Expected=EvaluatePBRDirectLighting(Input);
                     } else {
                         FPBREnvironmentLightingInput Input; Input.BaseColor={.2f,.4f,.6f}; Input.Metallic=Metal; Input.Specular=Spec; Input.Roughness=.6f; Input.NoV=ToView.z;
-                        for(uint32 C=0;C<3;++C) { Input.Irradiance[C]=Half(Irradiance,C); Input.PrefilteredRadiance[C]=Half(Prefiltered,C); }
+                        Input.Irradiance = FVector3f(0.25f * glm::pi<float>());
+                        for(uint32 C=0;C<3;++C) Input.PrefilteredRadiance[C]=Half(Prefiltered,C);
                         const float X=std::clamp(Input.NoV*LutWidth-.5f,0.f,float(LutWidth-1)); const float Y=std::clamp(.6f*LutHeight-.5f,0.f,float(LutHeight-1));
                         const uint32 X0=uint32(X),Y0=uint32(Y),X1=std::min(X0+1,LutWidth-1),Y1=std::min(Y0+1,LutHeight-1);
                         for(uint32 C=0;C<2;++C) { const auto Texel=[&](uint32 A,uint32 B) { return Half(Lut,(B*LutWidth+A)*4+C); };
@@ -4199,7 +4199,7 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 				} while (!Ready && std::chrono::steady_clock::now() < Deadline);
 				ASSERT_TRUE(Ready);
 			}
-			FByteBuffer Lut, Irradiance, Prefiltered;
+			FByteBuffer Lut, Prefiltered;
 			uint32 LutWidth = 0, LutHeight = 0;
 			if (Environment)
 			{
@@ -4208,7 +4208,6 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 					LutWidth = G.BrdfLut->GetSizeX();
 					LutHeight = G.BrdfLut->GetSizeY();
 					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(C, G.BrdfLut, 0, 0, Lut));
-					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(C, G.Irradiance, 0, 4, Irradiance));
 					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(C, G.Prefiltered, 0, 4, Prefiltered));
 				});
 				FlushRenderingCommands();
@@ -4293,11 +4292,9 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 								Input.ClearCoat = ResolvedWeight;
 								Input.Roughness = .6f;
 								Input.NoV = std::clamp(Math::Dot(ResolvedNormal, ToView), 0.f, 1.f);
+								Input.Irradiance = FVector3f(0.25f * glm::pi<float>());
 								for (uint32 C = 0; C < 3; ++C)
-								{
-									Input.Irradiance[C] = Half(Irradiance, C);
 									Input.PrefilteredRadiance[C] = Half(Prefiltered, C);
-								}
 								const float X = std::clamp(Input.NoV * LutWidth - .5f, 0.f, float(LutWidth - 1));
 								const float Y = std::clamp(.6f * LutHeight - .5f, 0.f, float(LutHeight - 1));
 								const uint32 X0 = uint32(X), Y0 = uint32(Y), X1 = std::min(X0 + 1, LutWidth - 1), Y1 = std::min(Y0 + 1, LutHeight - 1);

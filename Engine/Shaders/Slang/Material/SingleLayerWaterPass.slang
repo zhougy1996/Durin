@@ -94,7 +94,7 @@ SingleLayerWaterMaterialOutput SingleLayerWaterFragmentMain(VSOutput input, bool
 
     float3 rotatedNormal = normal + 2.0 * cross(Lighting.EnvironmentRotation.xyz,
         cross(Lighting.EnvironmentRotation.xyz, normal) + Lighting.EnvironmentRotation.w * normal);
-    float3 ambient = EnvironmentIrradiance.SampleLevel(EnvironmentSampler, rotatedNormal, 0).rgb
+    float3 ambient = EvaluateSkyIrradianceSH(SkyIrradianceSH, rotatedNormal)
         * Lighting.EnvironmentControl.x * surface.ambientOcclusion;
     float3 incoming = ambient * 0.079577471546;
     float3 direct = 0.0;

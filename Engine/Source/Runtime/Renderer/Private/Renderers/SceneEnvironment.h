@@ -5,18 +5,18 @@
 
 namespace Durin
 {
-	class FDefaultTextureResources;
+	struct FRendererResources;
 	class FRDGBuilder;
 	struct FSkyLightingGeneration;
 
 	struct FSceneEnvironmentInputs final
 	{
-		FRDGTextureParameter Irradiance;
+		FRDGBufferSRVRef IrradianceSH = nullptr;
 		FRDGTextureParameter Prefiltered;
 		FRDGTextureParameter BrdfLut;
 		FRHISampler* Sampler = nullptr;
 	};
 
 	auto ImportSceneEnvironment(FRDGBuilder& Graph, const FSkyLightingGeneration* Environment,
-		const FDefaultTextureResources& Defaults) -> FSceneEnvironmentInputs;
+		const FRendererResources& Resources) -> FSceneEnvironmentInputs;
 }

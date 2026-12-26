@@ -1048,9 +1048,10 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ASSERT_EQ(Output.CompiledShaders.size(), 1u);
 		const auto& Fragment = Output.CompiledShaders[0];
 		for (const auto* Name : {"GBufferMaterial", "GBufferNormals", "GBufferSurface", "GBufferModelData",
-			"SceneDepth", "EnvironmentIrradiance", "EnvironmentPrefiltered", "EnvironmentBrdfLut", "GroundTruthAmbientOcclusionResolved"})
+			"SceneDepth", "EnvironmentPrefiltered", "EnvironmentBrdfLut", "GroundTruthAmbientOcclusionResolved"})
 			ExpectResource(Fragment, Name, ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "LocalLights", ERHIBindingType::BufferSRV, EShaderStageFlags::Fragment);
+		ExpectResource(Fragment, "SkyIrradianceSH", ERHIBindingType::BufferSRV, EShaderStageFlags::Fragment);
 		EXPECT_EQ(FindBinding(Fragment, "GroundTruthAmbientOcclusionRaw"), nullptr);
 		EXPECT_EQ(FindBinding(Output.CompiledShaders[0], "BasePassColor"), nullptr);
 	}

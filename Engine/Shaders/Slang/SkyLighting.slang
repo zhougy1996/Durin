@@ -1,20 +1,7 @@
-float3 SkyCubeDirection(uint face, float2 uv)
-{
-    float2 p = uv * 2.0 - 1.0;
-    switch (face)
-    {
-    case 0: return normalize(float3( 1.0, -p.y, -p.x));
-    case 1: return normalize(float3(-1.0, -p.y,  p.x));
-    case 2: return normalize(float3( p.x,  1.0,  p.y));
-    case 3: return normalize(float3( p.x, -1.0, -p.y));
-    case 4: return normalize(float3( p.x, -p.y,  1.0));
-    default:return normalize(float3(-p.x, -p.y, -1.0));
-    }
-}
+#include "Lighting/SkyCubeDirection.inl"
 
 // Dispatch.x values supplied by EnvironmentLightingResources.cpp.
 static const uint SkyOperationRadiance = 0u;
-static const uint SkyOperationDiffuseIrradiance = 1u;
 static const uint SkyOperationSpecularPrefilter = 2u;
 static const uint SkyOperationBrdfIntegration = 3u;
 
@@ -81,19 +68,6 @@ void ComputeMain(uint3 tid : SV_DispatchThreadID)
             weight += solidAngle;
         }
         result = center + result / weight;
-    }
-    else if (operation == SkyOperationDiffuseIrradiance)
-    {
-        // Cosine-weighted hemisphere sampling estimates diffuse irradiance.
-        for (uint i = 0; i < samples; ++i)
-        {
-            float2 xi = Hammersley(i, samples);
-            float r = sqrt(xi.y);
-            float phi = 2.0 * Pi * xi.x;
-            float3 l = Orient(float3(r * cos(phi), r * sin(phi), sqrt(1.0 - xi.y)), n);
-            result += Source.SampleLevel(SourceSampler, l, 0).rgb;
-        }
-        result *= Pi / float(samples);
     }
     else if (operation == SkyOperationSpecularPrefilter)
     {

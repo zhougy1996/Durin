@@ -113,6 +113,19 @@ public float3 AccumulateViewLocalLights(float3 result, float3 baseColor, float m
     return result;
 }
 
+// The cosine kernel is folded into the seven rows during sky projection.
+public float3 EvaluateSkyIrradianceSH(ByteAddressBuffer sh, float3 n)
+{
+    float4 linear = float4(n, 1.0);
+    float4 quadratic = n.xyzz * n.yzzx;
+    float3 result = float3(dot(asfloat(sh.Load4(0)), linear),
+        dot(asfloat(sh.Load4(16)), linear), dot(asfloat(sh.Load4(32)), linear));
+    result += float3(dot(asfloat(sh.Load4(48)), quadratic),
+        dot(asfloat(sh.Load4(64)), quadratic), dot(asfloat(sh.Load4(80)), quadratic));
+    result += asfloat(sh.Load4(96)).xyz * (n.x * n.x - n.y * n.y);
+    return max(result, 0.0);
+}
+
 public float3 EvaluateSurfaceEnvironmentLighting(
     float3 baseColor,
     float metallic,
@@ -120,7 +133,7 @@ public float3 EvaluateSurfaceEnvironmentLighting(
     float roughness,
     float ambientOcclusion,
     FSurfaceLightingFrame frame,
-    TextureCube<float4> irradianceTexture,
+    ByteAddressBuffer irradianceSH,
     TextureCube<float4> prefilteredTexture,
     Texture2D<float4> brdfLutTexture,
     SamplerState environmentSampler,
@@ -130,8 +143,7 @@ public float3 EvaluateSurfaceEnvironmentLighting(
         cross(environmentRotation.xyz, frame.normal) + environmentRotation.w * frame.normal);
     float3 reflection = frame.reflectionDirection + 2.0 * cross(environmentRotation.xyz,
         cross(environmentRotation.xyz, frame.reflectionDirection) + environmentRotation.w * frame.reflectionDirection);
-    float3 irradiance = irradianceTexture.Sample(
-        environmentSampler, normal).rgb * environmentControl.x;
+    float3 irradiance = EvaluateSkyIrradianceSH(irradianceSH, normal) * environmentControl.x;
     float3 prefiltered = prefilteredTexture.SampleLevel(
         environmentSampler, reflection,
         roughness * environmentControl.y).rgb * environmentControl.x;

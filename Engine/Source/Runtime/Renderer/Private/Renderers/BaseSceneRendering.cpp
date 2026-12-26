@@ -45,7 +45,7 @@ namespace Durin
 			WithRDGShaderBinding(MakeRDGOpaqueMemberMetadata<P, FViewLightingUniform>("Lighting", offsetof(P, Lighting)),
 				ERHIBindingType::UniformBufferDynamic),
 			MakeMeshShaderBufferReadMetadata<P, FRDGBufferSRVRef>("LocalLights", offsetof(P, LocalLights)),
-			Texture("EnvironmentIrradiance", offsetof(P, EnvironmentIrradiance)),
+			MakeMeshShaderBufferReadMetadata<P, FRDGBufferSRVRef>("SkyIrradianceSH", offsetof(P, SkyIrradianceSH)),
 			Texture("EnvironmentPrefiltered", offsetof(P, EnvironmentPrefiltered)),
 			Texture("EnvironmentBrdfLut", offsetof(P, EnvironmentBrdfLut)),
 			Sampler("EnvironmentSampler", offsetof(P, EnvironmentSampler)),
@@ -66,7 +66,7 @@ namespace Durin
 		return Graph.CreateUniformBuffer(FBasePassUniformParameters{
 			.Lighting = View.Resolved.Scene.Lighting,
 			.LocalLights = Resources.LocalLights,
-			.EnvironmentIrradiance = Sky.EnvironmentIrradiance,
+			.SkyIrradianceSH = Sky.SkyIrradianceSH,
 			.EnvironmentPrefiltered = Sky.EnvironmentPrefiltered,
 			.EnvironmentBrdfLut = Sky.EnvironmentBrdfLut,
 			.EnvironmentSampler = Sky.EnvironmentSampler ? Sky.EnvironmentSampler : FallbackSampler,
@@ -90,7 +90,7 @@ namespace Durin
 
 		auto& Shared = View.GraphResources;
 		Shared.Environment = CreateDeferredEnvironmentParameters(Graph,
-			ImportSceneEnvironment(Graph, Meshes.Environment.get(), Resources.DefaultTextures));
+			ImportSceneEnvironment(Graph, Meshes.Environment.get(), Resources));
 		// Mesh and fullscreen shaders use different fallback samplers for the same shadow SRV.
 		Shared.FallbackShadow = CreateDeferredShadowParameters(Graph, Shared.DefaultShadowDepth, nullptr);
 		if (bMeshLighting)

@@ -1041,20 +1041,22 @@ TEST_F(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNeares
 			&& Use.FieldPath.ends_with(".RenderTargets.Output[0]") && Use.Access == ERHIAccess::ColorAttachmentReadWrite
 			&& Use.Use == ERDGUse::ReadWrite && !Use.bDiscard && Use.bStore;
 	}), 1);
-	const auto ExpectEnvironmentRead = [&](std::string_view PassName, std::string_view TextureName) {
+	const auto ExpectEnvironmentRead = [&](std::string_view PassName, std::string_view ResourceName) {
 		const auto& Graph = Normal.Graph;
 		const auto Pass = std::ranges::find(Graph.Passes, PassName, &FRDGPassCapture::Name);
-		const auto Texture = std::ranges::find(Graph.Resources, TextureName, &FRDGResourceCapture::Name);
+		const auto Resource = std::ranges::find(Graph.Resources, ResourceName, &FRDGResourceCapture::Name);
 		ASSERT_NE(Pass, Graph.Passes.end()) << PassName;
-		ASSERT_NE(Texture, Graph.Resources.end()) << TextureName;
-		const FRHITextureSubresourceRange FullRange{ERHITextureAspect::Color, 0, Texture->TextureMips, 0, Texture->TextureArraySize};
+		ASSERT_NE(Resource, Graph.Resources.end()) << ResourceName;
+		const FRHITextureSubresourceRange FullRange{ERHITextureAspect::Color, 0, Resource->TextureMips, 0, Resource->TextureArraySize};
 		EXPECT_EQ(std::ranges::count_if(Graph.Parameters, [&](const FRDGParameterCapture& Parameter) {
 			return Parameter.bPresent && Parameter.PassDeclarationIndex == Pass->DeclarationIndex
-				&& Parameter.ResourceId == Texture->ResourceId && Parameter.Access == ERHIAccess::GraphicsShaderRead
-				&& Parameter.TextureRange == FullRange;
-		}), 1) << PassName << " / " << TextureName;
+				&& Parameter.ResourceId == Resource->ResourceId && Parameter.Access == ERHIAccess::GraphicsShaderRead
+				&& (Resource->Kind == ERDGResourceKind::Buffer
+					? Parameter.Kind == ERDGParameterMemberKind::BufferSRV && Parameter.BufferSize == Resource->BufferSize
+					: Parameter.TextureRange == FullRange);
+		}), 1) << PassName << " / " << ResourceName;
 	};
-	ExpectEnvironmentRead("Water.Shading", "Scene.Environment.Irradiance");
+	ExpectEnvironmentRead("Water.Shading", "Scene.Environment.SkyIrradianceSH");
 	ExpectEnvironmentRead("Water.Shading", "Scene.Environment.BrdfLut");
 	ExpectEnvironmentRead("Water.SkyReflection", "Scene.Environment.Prefiltered");
 	ExpectEnvironmentRead("Water.SkyReflection", "Scene.Environment.BrdfLut");

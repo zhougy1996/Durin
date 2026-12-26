@@ -139,6 +139,31 @@ namespace Durin
 			Readback = Commands.EnqueueTextureReadback(Copy);
 		}
 
+		void EnqueueAttachmentReadback(FRHICommandListImmediate& Commands, FRHITexture* Source,
+			FRHITextureSubresourceRange Range, std::shared_ptr<FRHITextureReadback>& Readback)
+		{
+			auto Copy = GDynamicRHI->RHICreateTexture(Commands,
+				FRHITextureCreateDesc::Create2D("SceneAttachment", Source->GetSizeX(), Source->GetSizeY(), Source->GetFormat())
+				.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
+			ASSERT_NE(Copy, nullptr);
+			Commands.Transition({Copy, Range, ERHIAccess::Discard, ERHIAccess::TransferWrite});
+			Commands.CopyTexture(Source, Copy, std::array{FRHITextureCopyRegion{
+				.SourceAspect = Range.Aspects, .DestinationAspect = Range.Aspects,
+				.Extent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
+			Readback = Commands.EnqueueTextureReadback(Copy);
+		}
+
+		auto EnqueueSceneColor(FRDGBuilder& Graph, const FPreDisplayInputs& Inputs,
+			std::shared_ptr<FRHITextureReadback>& Readback) -> FRDGPassHandle
+		{
+			const std::array<TRDGTextureAccess<ERHIAccess::TransferRead>, 1> Sources{{
+				{Inputs.SceneColor, {ERHITextureAspect::Color, 0, 1, 0, 1}}}};
+			return AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Test.ReadPreDisplay"), Sources,
+				[&Readback](FRHICommandListImmediate& Commands, const auto& Resolved) {
+					EnqueueAttachmentReadback(Commands, Resolved[0].Texture, Resolved[0].Range, Readback);
+				});
+		}
+
 		auto AddCullingReadbackPasses(FRDGBuilder& Graph, const FGBufferGraphOutput& Output,
 			std::array<std::shared_ptr<FRHITextureReadback>, 5>& Readbacks) -> void
 		{
@@ -147,15 +172,7 @@ namespace Durin
 					for (size_t I = 0; I < Sources.size(); ++I)
 					{
 						const auto [Source, Range] = Sources[I];
-						auto Copy = GDynamicRHI->RHICreateTexture(Commands,
-							FRHITextureCreateDesc::Create2D("CullingAttachment", Source->GetSizeX(), Source->GetSizeY(), Source->GetFormat())
-							.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
-						ASSERT_NE(Copy, nullptr);
-						Commands.Transition({Copy, Range, ERHIAccess::Discard, ERHIAccess::TransferWrite});
-						Commands.CopyTexture(Source, Copy, std::array{FRHITextureCopyRegion{
-							.SourceAspect = Range.Aspects, .DestinationAspect = Range.Aspects,
-							.Extent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
-						Readbacks[I] = Commands.EnqueueTextureReadback(Copy);
+						EnqueueAttachmentReadback(Commands, Source, Range, Readbacks[I]);
 					}
 				});
 			auto Parameters = Graph.AllocParameters<FCullingDepthReadParameters>();
@@ -715,12 +732,21 @@ namespace Durin
 				return Resource.Name.starts_with("Scene.VolumetricCloudShadow.");
 			};
 			EXPECT_EQ(std::ranges::count_if(Capture.Resources, IsShadowVisibility), Index >= 2 ? 1 : 0);
-			const auto Cube = std::ranges::find(Capture.Resources, "Scene.Environment.Irradiance", &FRDGResourceCapture::Name);
+			const auto SH = std::ranges::find(Capture.Resources, "Scene.Environment.SkyIrradianceSH", &FRDGResourceCapture::Name);
+			const auto Cube = std::ranges::find(Capture.Resources, "Scene.Environment.Prefiltered", &FRDGResourceCapture::Name);
 			const auto Lut = std::ranges::find(Capture.Resources, "Scene.Environment.BrdfLut", &FRDGResourceCapture::Name);
 			ASSERT_NE(Cube, Capture.Resources.end());
 			ASSERT_NE(Lut, Capture.Resources.end());
-			for (const auto Binding : {"EnvironmentIrradiance", "EnvironmentPrefiltered"})
-				CheckDeferredTextureSlot(Capture, Binding, Cube->ResourceId, {ERHITextureAspect::Color, 0, 1, 0, 6});
+			ASSERT_NE(SH, Capture.Resources.end());
+			const auto Deferred = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &FRDGPassCapture::Name);
+			ASSERT_NE(Deferred, Capture.Passes.end());
+			EXPECT_EQ(std::ranges::count_if(Capture.Parameters, [&](const auto& Parameter) {
+				return Parameter.PassDeclarationIndex == Deferred->DeclarationIndex && Parameter.ShaderBindingName == "SkyIrradianceSH"
+					&& Parameter.Kind == ERDGParameterMemberKind::BufferSRV && Parameter.bPresent
+					&& Parameter.ResourceId == SH->ResourceId && Parameter.BufferSize == SH->BufferSize
+					&& Parameter.Use == ERDGUse::Read && Parameter.Access == ERHIAccess::GraphicsShaderRead;
+			}), 1);
+			CheckDeferredTextureSlot(Capture, "EnvironmentPrefiltered", Cube->ResourceId, {ERHITextureAspect::Color, 0, 1, 0, 6});
 			CheckDeferredTextureSlot(Capture, "EnvironmentBrdfLut", Lut->ResourceId);
 			// The default white can already be imported as the optional cloud weather texture.
 			const auto White = std::ranges::find_if(Capture.Resources, [](const auto& Resource) {
@@ -983,8 +1009,9 @@ namespace Durin
 					ASSERT_TRUE(File.good());
 				};
 				Save("final", RenderStatistics(false, false));
-				Save("forward", RenderStatistics(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-					ERenderMode::Lit, 96, 64, ERasterMode::Wireframe));
+				if (GDynamicRHI->RHIGetCapabilities()->bSupportsNonSolidFill)
+					Save("forward", RenderStatistics(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
+						ERenderMode::Lit, 96, 64, ERasterMode::Wireframe));
 			}
 			for (auto* Light : Lights) FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
 		}
@@ -1007,15 +1034,17 @@ namespace Durin
 		if (!bPresentation)
 		{
 			SetReceiver(LitMaterial);
-			FByteBuffer HDR;
+			std::shared_ptr<FRHITextureReadback> HDR;
 			Reads.PreDisplay = [&](FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) {
-				return Tests::AddPreDisplayReadbackPass(Graph, Inputs, &HDR);
+				return EnqueueSceneColor(Graph, Inputs, HDR);
 			};
 			const auto CaptureHDR = [&](bool Clustered) {
 				ExtraOptions.bEnableLocalLightVolumes = !Clustered;
-				HDR.clear();
+				HDR.reset();
 				CaptureOffscreen(false, false);
-				return HDR;
+				FByteBuffer Pixels;
+				EXPECT_TRUE(HDR && HDR->TakePixels(Pixels));
+				return Pixels;
 			};
 			const auto Dark = CaptureHDR(false);
 			EXPECT_FALSE(HasPass("Scene.DeferredLightVolumes"));
@@ -1090,10 +1119,11 @@ namespace Durin
 			using FEyeImages = std::array<FByteBuffer, 2>;
 			const auto CaptureStereo = [&](bool Clustered, FEyeImages& Images) {
 				EnqueueRenderCommand("StereoSpotEdge", [&](FRHICommandListImmediate& Commands) {
+					std::array<std::shared_ptr<FRHITextureReadback>, 2> Readbacks;
 					Tests::FPassCapture StereoReads;
 					StereoReads.PreDisplay = [&](auto& Graph, const FPreDisplayInputs& Inputs) {
 						const auto Eye = Inputs.View.UnconstrainedViewRect.X / 128;
-						return Tests::AddPreDisplayReadbackPass(Graph, Inputs, &Images.at(Eye));
+						return EnqueueSceneColor(Graph, Inputs, Readbacks.at(Eye));
 					};
 					FSceneViewFamily Family;
 					StereoReads.AttachTo(Family);
@@ -1121,6 +1151,10 @@ namespace Durin
 					const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
 					Commands.GetExecutor().SubmitEndFrame();
 					EXPECT_EQ(Result.Result, ERenderViewResult::Success);
+					Commands.BlockUntilGPUIdle();
+					Commands.PollTextureReadbacks();
+					for (size_t Eye = 0; Eye < Readbacks.size(); ++Eye)
+						EXPECT_TRUE(Readbacks[Eye] && Readbacks[Eye]->TakePixels(Images[Eye]));
 				});
 				FlushRenderingCommands();
 			};
@@ -1182,6 +1216,8 @@ namespace Durin
 		}
 		for (auto Route : {ELightReceiver::DeferredOpaque, ELightReceiver::ForwardWireframe, ELightReceiver::LitTranslucent})
 		{
+			if (Route == ELightReceiver::ForwardWireframe && !GDynamicRHI->RHIGetCapabilities()->bSupportsNonSolidFill)
+				continue;
 			SCOPED_TRACE(static_cast<int>(Route));
 			SetReceiver(Route == ELightReceiver::LitTranslucent ? TranslucentMaterial : LitMaterial);
 			auto Publish = [&](uint32 Index, bool Hits, float OuterCone = 40.f, double DirectionX = -1.0) -> FLightSceneProxy* {

@@ -171,7 +171,7 @@ namespace Durin::DeferredLighting
 	{
 		const auto& Composition = Parameters.Composition;
 		return Composition.GBuffer.IsComplete()
-			&& Composition.Environment.EnvironmentIrradiance
+			&& Composition.Environment.SkyIrradianceSH
 			&& Composition.Environment.EnvironmentPrefiltered
 			&& Composition.Environment.EnvironmentBrdfLut
 			&& Parameters.FallbackShadow.DirectionalShadowTexture && Parameters.FallbackShadow.DirectionalShadowSampler

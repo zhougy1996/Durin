@@ -39,9 +39,19 @@ HaloExponent and ExposureEV. The same mesh and material generate the visible
 background and captured environment. For a textured sky use DefaultCubeSky.
 
 Capture uses a 128-face RGBA16F cube with eight ordinary mips. Each lower mip integrates
-four solid-angle-weighted texels from the preceding level. Diffuse is a 16-face RGBA16F cube
-with 256 cosine-distributed samples: stored irradiance E equals pi*C for
-constant input C; consumers divide by pi. Specular is a 128-face RGBA16F cube
+four solid-angle-weighted texels from the preceding level.
+
+A single 8x8 compute group projects 32x32 solid-angle-weighted samples per
+face into three spherical harmonic bands (SH9). The projection folds in the
+cosine kernel. The resulting 112-byte GPU buffer contains seven float4 rows.
+Three RGB channel rows multiply (x, y, z, 1), three multiply (xy, yz, z², zx),
+and the last RGB vector multiplies x²-y² for a unit normal (x, y, z).
+Consumers clamp negative ringing to zero and divide irradiance by pi.
+Constant radiance C yields pi*C before that division. Sharp features lose
+detail in diffuse lighting. The visible sky and specular reflections retain
+their cube data.
+
+Specular is a 128-face RGBA16F cube
 with eight mips and 128 GGX samples, alpha=roughness squared, source LOD from
 sample solid angle, roughness=mip/7; mip zero copies radiance. These are
 lighting mips, distinct from ordinary TextureCube mips.
@@ -49,7 +59,7 @@ lighting mips, distinct from ordinary TextureCube mips.
 Each cube filter dispatch declares one sampled RDG cube SRV and one writable
 2D UAV selecting a single face and mip. Captured radiance mip zero reads the
 capture cube. Each lower radiance mip reads all six faces of the preceding
-level. Irradiance and specular filtering sample the full radiance mip chain
+level. SH projection and specular filtering use the radiance mip chain
 for a capture or the authored mip chain for a specified cube.
 
 The shared 128-square RGBA16F split-sum BRDF LUT uses 1024 samples and is
@@ -80,7 +90,7 @@ capture generations. An admitted job is allowed to complete while animation
 coalesces into the latest pending state; animation cannot starve publication.
 
 Each Scene admits at most one GPU job. The job owns its input, candidate
-irradiance/prefilter/radiance textures, BRDF LUT and completion point. `Published`
+SH buffer, prefiltered and radiance textures, BRDF LUT and completion point. `Published`
 is an immutable, successfully completed result; submitting a candidate never
 replaces it. The render thread polls completion without waiting. Success publishes
 the complete output set and updates diagnostics; failure or cancellation leaves
@@ -104,8 +114,9 @@ completion point. At runtime the collection releases each lease when its GPU com
 becomes eligible for retirement. Renderer shutdown drains the active GPU before
 releasing remaining leases, including failed submissions. The host completes
 Renderer shutdown before RHI exit destroys the device.
-An empty collection does not require a GPU wait. The published compute shader section鈥檚 content key identifies the filtering code
-and layout used by each job, scene result, and shared LUT. Logical invalidation
+An empty collection does not require a GPU wait. Each job and published result tracks
+the content keys of both filtering and SH projection. The shared LUT depends
+only on the filtering key. Logical invalidation
 moves old jobs and results into the same retirement queue and keeps their weak
 image inventory, so resources still count against admission while retained.
 `BeginFrame_RenderThread` collects that renderer-owned queue independently of
@@ -165,7 +176,9 @@ completed. No legacy environment asset loader or bake program remains.
 `DevTool test MetalSkyLightingTests --report` validates
 scene-owned captured and specified HDR sources on Metal and Vulkan in inline
 and threaded execution, including all six faces and eight filtering mips,
-nonuniform cube orientation, manual refresh, and retirement. It also compares
+nonuniform cube orientation, manual refresh, and retirement. It checks SH9
+against constant radiance and an analytic oblique halo across eleven normals.
+It also compares
 the displayed center pixel of the procedural and cubemap sky materials
 against their expected display-mapped radiance. Both backends
 report GPU timing diagnostics when timestamp sampling is available.

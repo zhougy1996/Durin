@@ -32,9 +32,10 @@
 namespace Durin
 {
 	auto ImportSceneEnvironment(FRDGBuilder& Graph, const FSkyLightingGeneration* Environment,
-		const FDefaultTextureResources& Defaults) -> FSceneEnvironmentInputs
+		const FRendererResources& Resources) -> FSceneEnvironmentInputs
 	{
-		const bool bUseSky = Environment && Environment->Irradiance && Environment->Prefiltered
+		const auto& Defaults = Resources.DefaultTextures;
+		const bool bUseSky = Environment && Environment->IrradianceSH && Environment->Prefiltered
 			&& Environment->BrdfLut && Environment->Sampler;
 		const auto Import = [&](std::string_view Name, FRHITexture* Texture) -> FRDGTextureParameter {
 			const auto Handle = Graph.RegisterExternalTexture(FTextureRHIRef(Texture), Name,
@@ -42,8 +43,10 @@ namespace Durin
 			if (!Texture) return {};
 			return FRDGTextureParameter{Handle, GetFullTextureSubresourceRange(*Texture)};
 		};
+		const auto& SH = bUseSky ? Environment->IrradianceSH : Resources.BlackSkyIrradianceSH;
 		return {
-			.Irradiance = Import("Scene.Environment.Irradiance", bUseSky ? Environment->Irradiance.GetReference() : Defaults.GetCube_RenderThread()),
+			.IrradianceSH = Graph.CreateSRV(Graph.RegisterExternalBuffer(SH, "Scene.Environment.SkyIrradianceSH",
+				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead)),
 			.Prefiltered = Import("Scene.Environment.Prefiltered", bUseSky ? Environment->Prefiltered.GetReference() : Defaults.GetCube_RenderThread()),
 			.BrdfLut = Import("Scene.Environment.BrdfLut", bUseSky ? Environment->BrdfLut.GetReference() : Defaults.Get_RenderThread(EDefaultTexture::Black)),
 			.Sampler = bUseSky ? Environment->Sampler.GetReference() : nullptr
@@ -64,13 +67,34 @@ namespace Durin
             DURIN_DECLARE_GLOBAL_SHADER(FSkyLightingShader, FGlobalShader, "/Engine/SkyLighting", EShaderFrequency::Compute, "ComputeMain");
         };
         DURIN_IMPLEMENT_GLOBAL_SHADER(FSkyLightingShader);
-        auto GetSkyLightingShaderKey(const TShaderMapRef<FSkyLightingShader>& Shader) -> FXxHash128
+        class FProjectSkySH final : public FGlobalShader
+        {
+        public:
+            BEGIN_RDG_SHADER_PARAMETER_STRUCT(FProjectSkySH, "Sky.ProjectSH", ERDGPassType::Compute)
+                RDG_SHADER_TEXTURE_SRV(Source, "TextureCube")
+                RDG_SHADER_SAMPLER(SourceSampler)
+                RDG_SHADER_STORAGE_BUFFER(OutSkySH, ERDGUse::Write)
+            END_RDG_SHADER_PARAMETER_STRUCT()
+            DURIN_DECLARE_GLOBAL_SHADER(FProjectSkySH, FGlobalShader, "/Engine/SkyIrradianceSH", EShaderFrequency::Compute, "ProjectSkySH");
+        };
+        DURIN_IMPLEMENT_GLOBAL_SHADER(FProjectSkySH);
+
+        auto GetSkyLightingShaderKey(const auto& Shader) -> FXxHash128
         {
             return Shader ? Shader.GetShaderMap()->GetCacheKey() : FXxHash128{};
         }
 
+        auto GetSkyLightingShaderKeys()
+        {
+            const auto& Map = GetGlobalShaderMap();
+            return std::array{GetSkyLightingShaderKey(Map.GetShader<FSkyLightingShader>()),
+                GetSkyLightingShaderKey(Map.GetShader<FProjectSkySH>())};
+        }
+
         const FGlobalShaderSetRegistration GSkyLightingShaderSet("Renderer", "SkyLighting.Compute",
             EShaderRequestEligibility::GameAndEditor, {&FSkyLightingShader::StaticType()});
+        const FGlobalShaderSetRegistration GSkySHShaderSet("Renderer", "SkyLighting.ProjectSH",
+            EShaderRequestEligibility::GameAndEditor, {&FProjectSkySH::StaticType()});
 
         struct FSkyLightingUniform
         {
@@ -267,7 +291,7 @@ namespace Durin
         CheckRenderingThread();
         const auto Shader = GetGlobalShaderMap().GetShader<FSkyLightingShader>();
         auto* ComputeShader = Shader.GetRHIShader(false);
-        if (!ComputeShader) return false;
+        if (!ComputeShader || !GetGlobalShaderMap().GetShader<FProjectSkySH>().GetRHIShader(false)) return false;
         if (GetSkyLightingShaderKey(State->Shader) != GetSkyLightingShaderKey(Shader))
             State->Lut = nullptr;
         State->Shader = Shader;
@@ -304,10 +328,10 @@ namespace Durin
 
         const bool Captured=Light && Light->SourceMode==ESkyLightSourceMode::CapturedSky;
         FRHITexture* Source=Light && Light->Texture ? Light->Texture->GetReferencedTexture_RenderThread() : nullptr;
-        const auto ShaderMapKey = GetSkyLightingShaderKey(GetGlobalShaderMap().GetShader<FSkyLightingShader>());
+        const auto ShaderMapKeys = GetSkyLightingShaderKeys();
         const auto HasAuthority=[&](const FSkyLightingGeneration& G) {
             return Light && G.Owner==Light->InstanceId && G.SourceEpoch==Light->SourceEpoch
-                && (Captured || G.Source.GetReference()==Source) && G.ShaderMapKey==ShaderMapKey;
+                && (Captured || G.Source.GetReference()==Source) && G.ShaderMapKeys==ShaderMapKeys;
         };
         if (S.Published && !HasAuthority(*S.Published))
         {
@@ -328,7 +352,7 @@ namespace Durin
                         Finished->Output->Request},
                         Now(), Light->RefreshInterval);
                 if (S.Published != Previous) RetirePublished_RenderThread(Commands, std::move(Previous));
-                if (Finished->Completion.IsComplete() && Finished->Output->ShaderMapKey == ShaderMapKey)
+                if (Finished->Completion.IsComplete() && Finished->Output->ShaderMapKeys == ShaderMapKeys)
                     State->Lut = Finished->Output->BrdfLut;
                 Retirement.Retire(Finished->Output, Finished->Completion);
             }
@@ -344,7 +368,7 @@ namespace Durin
             Add(State->Lut,LightingBytes);
             for (const auto& Entry:S.Generations) if (const auto G=Entry.lock())
             {
-                Add(G->Radiance,LightingBytes); Add(G->Irradiance,LightingBytes); Add(G->Prefiltered,LightingBytes); Add(G->BrdfLut,LightingBytes);
+                Add(G->Radiance,LightingBytes); Add(G->Prefiltered,LightingBytes); Add(G->BrdfLut,LightingBytes);
                 Add(G->Source,SourceBytes);
             }
             if (Light) Light->UpdateStatus->RetainedImageBytes.store(LightingBytes);
@@ -402,7 +426,7 @@ namespace Durin
         }
         Light->UpdateStatus->State.store(ESkyLightUpdateState::Pending);
         auto Candidate=std::make_shared<FSkyLightingGeneration>();
-        Candidate->ShaderMapKey=ShaderMapKey; Candidate->Owner=Light->InstanceId;
+        Candidate->ShaderMapKeys=ShaderMapKeys; Candidate->Owner=Light->InstanceId;
         Candidate->Sampler=State->Sampler;
         Candidate->SourceEpoch=Light->SourceEpoch;
         Candidate->Revision = Captured ? Light->UpdateStatus->CompletedUpdates.load() + 1 : 0;
@@ -469,12 +493,20 @@ namespace Durin
             Graph.QueueTextureExtraction(Radiance,&Candidate->Radiance,ERHIAccess::GraphicsShaderRead);
             LightingSource = Graph.CreateSRV(Radiance, {ERHITextureAspect::Color, 0, 8, 0, 6});
         }
-        const auto Irradiance=CreateCube("Sky.Irradiance",16,1);
+        const auto IrradianceSH = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(sizeof(FSkyIrradianceSH), sizeof(FVector4f),
+            EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy)},
+            "Sky.IrradianceSH");
+        auto Projection = Graph.AllocParameters<FProjectSkySH::FParameters>();
+        Projection->Source = LightingSource;
+        Projection->SourceSampler = State->Sampler.GetReference();
+        Projection->OutSkySH = Graph.CreateUAV(IrradianceSH);
+        RendererPrivate::AddComputePass(Graph, "Sky.ProjectSH", Projection,
+            GetGlobalShaderMap().GetShader<FProjectSkySH>(), {1, 1, 1});
+        Graph.QueueBufferExtraction(IrradianceSH, &Candidate->IrradianceSH, ERHIAccess::GraphicsShaderRead);
+
         const auto Prefiltered=CreateCube("Sky.Prefiltered",128,8);
-        AddFilterMip(LightingSource,Irradiance,1,0,16,256,0,6);
         for(uint32 Mip=0;Mip<8;++Mip)
             AddFilterMip(LightingSource,Prefiltered,2,Mip,std::max(128u>>Mip,1u),128,float(Mip)/7,6);
-        Graph.QueueTextureExtraction(Irradiance,&Candidate->Irradiance,ERHIAccess::GraphicsShaderRead);
         Graph.QueueTextureExtraction(Prefiltered,&Candidate->Prefiltered,ERHIAccess::GraphicsShaderRead);
 
         Graph.Execute(Commands, &Resources.RDGAllocator);
@@ -494,7 +526,7 @@ namespace Durin
     {
         CheckRenderingThread();
         const auto Result = Scene ? Scene->SkyLighting->Published : nullptr;
-        return Result && Result->ShaderMapKey == GetSkyLightingShaderKey(GetGlobalShaderMap().GetShader<FSkyLightingShader>()) ? Result : nullptr;
+        return Result && Result->ShaderMapKeys == GetSkyLightingShaderKeys() ? Result : nullptr;
     }
     auto FEnvironmentLightingResources::ReleaseScene_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void
     {

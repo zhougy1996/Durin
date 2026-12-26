@@ -47,6 +47,7 @@ namespace Durin
 		FRendererRDGAllocator RDGAllocator;
 		FDefaultTextureResources DefaultTextures;
 		FBufferRHIRef EmptyLocalLights;
+		FBufferRHIRef BlackSkyIrradianceSH;
 		FBufferRHIRef EmptyWaterData;
 		FRendererResourceRetirementQueue Retirement;
 		FEnvironmentLightingResources EnvironmentLighting;

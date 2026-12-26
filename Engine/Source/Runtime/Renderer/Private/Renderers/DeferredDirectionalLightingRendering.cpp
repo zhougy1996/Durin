@@ -11,7 +11,7 @@ namespace Durin
 		const auto View = [&](const FRDGTextureParameter& Read) {
 			return Read.Texture ? Graph.CreateSRV(Read.Texture, Read.Range) : nullptr;
 		};
-		return {View(Inputs.Irradiance), View(Inputs.Prefiltered), View(Inputs.BrdfLut), Inputs.Sampler};
+		return {Inputs.IrradianceSH, View(Inputs.Prefiltered), View(Inputs.BrdfLut), Inputs.Sampler};
 	}
 
 	auto CreateDeferredShadowParameters(FRDGBuilder& Graph, FRDGTextureRef Texture, FRHISampler* Sampler) -> FDeferredShadowParameters

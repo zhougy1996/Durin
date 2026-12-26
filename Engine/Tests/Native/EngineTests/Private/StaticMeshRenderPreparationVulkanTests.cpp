@@ -1483,7 +1483,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLigh
 				EXPECT_FALSE(HasBinding("DirectionalLights")) << Pass.Name;
 				for (const auto Name : {"DirectionalShadowTexture", "ContactVisibility", "VolumetricCloudVisibility"})
 					EXPECT_EQ(HasBinding(Name), bLight) << Pass.Name << " " << Name;
-				for (const auto Name : {"LocalLights", "EnvironmentIrradiance", "EnvironmentPrefiltered", "EnvironmentBrdfLut",
+				for (const auto Name : {"LocalLights", "SkyIrradianceSH", "EnvironmentPrefiltered", "EnvironmentBrdfLut",
 					"GroundTruthAmbientOcclusionResolved"})
 					EXPECT_EQ(HasBinding(Name), !bLight) << Pass.Name << " " << Name;
 				EXPECT_FALSE(HasBinding("BasePassColor"));

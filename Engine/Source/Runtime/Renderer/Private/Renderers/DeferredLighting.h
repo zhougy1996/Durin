@@ -43,7 +43,7 @@ namespace Durin
 	struct FDeferredEnvironmentShaderParameters
 	{
 		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredEnvironmentShaderParameters, "FDeferredEnvironmentParameters", ERDGPassType::Graphics)
-			RDG_SHADER_TEXTURE_SRV(EnvironmentIrradiance, "TextureCube<float4>")
+			RDG_SHADER_STORAGE_BUFFER(SkyIrradianceSH, ERDGUse::Read)
 			RDG_SHADER_TEXTURE_SRV(EnvironmentPrefiltered, "TextureCube<float4>")
 			RDG_SHADER_TEXTURE_SRV(EnvironmentBrdfLut, "Texture2D<float4>")
 			RDG_SHADER_SAMPLER(EnvironmentSampler)

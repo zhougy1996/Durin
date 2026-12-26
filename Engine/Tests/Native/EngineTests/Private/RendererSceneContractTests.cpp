@@ -265,14 +265,16 @@ TEST_F(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptiona
 			Textures.push_back(Cube);
 			return Graph.RegisterExternalTexture(Cube, Name, ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 		};
-		const auto Cube = ImportCube("Irradiance");
+		const auto SH = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("SkySH", sizeof(FSkyIrradianceSH),
+			sizeof(FVector4f), EBufferUsageFlags::StructuredBuffer));
+		const auto ImportedSH = Graph.RegisterExternalBuffer(SH, "SkySH", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+		const auto Prefiltered = ImportCube("Prefiltered");
 		const auto Black = Import("Black");
 		const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
-		const auto Prefiltered = bOptionalProducers ? ImportCube("Prefiltered") : Cube;
 		const FRHITextureSubresourceRange CubeRange{ERHITextureAspect::Color, 0, 3, 0, 6};
 		const auto PrefilteredRange = bPartialCube ? FRHITextureSubresourceRange{ERHITextureAspect::Color, 1, 2, 0, 6} : CubeRange;
 		Parameters->Environment = CreateDeferredEnvironmentParameters(Graph, {
-			.Irradiance = {Cube, CubeRange}, .Prefiltered = {Prefiltered, PrefilteredRange}, .BrdfLut = {Black, ColorRange}});
+			.IrradianceSH = Graph.CreateSRV(ImportedSH), .Prefiltered = {Prefiltered, PrefilteredRange}, .BrdfLut = {Black, ColorRange}});
 		Attachments.ModelData = Import("ModelData");
 		Parameters->GBuffer = CreateDeferredGBufferSRVs(Graph, Attachments, Depth);
 		Parameters->GroundTruthAmbientOcclusionResolved = Graph.CreateSRV(bOptionalProducers ? Import("ResolvedAO") : White, ColorRange);
@@ -297,17 +299,15 @@ TEST_F(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptiona
 				EXPECT_EQ(Views.SceneDepth->GetRHI()->GetTexture(), Textures[3].GetReference());
 				EXPECT_EQ(Views.SceneDepth->GetRHI()->GetDesc().Texture.Range, (FRHITextureSubresourceRange{ERHITextureAspect::Depth, 0, 1, 0, 1}));
 				const auto& Environment = Pass.Environment;
-				const auto* IrradianceView = Environment.EnvironmentIrradiance->GetRHI();
+				const auto* IrradianceView = Environment.SkyIrradianceSH->GetRHI();
 				const auto* PrefilteredView = Environment.EnvironmentPrefiltered->GetRHI();
 				const auto* BrdfView = Environment.EnvironmentBrdfLut->GetRHI();
 				ASSERT_TRUE(IrradianceView);
 				ASSERT_TRUE(PrefilteredView);
 				ASSERT_TRUE(BrdfView);
-				EXPECT_EQ(IrradianceView->GetTexture(), Textures[5].GetReference());
-				EXPECT_EQ(Environment.EnvironmentPrefiltered->Texture, Prefiltered);
-				EXPECT_EQ(PrefilteredView->GetTexture() == IrradianceView->GetTexture(), !bOptionalProducers);
-				EXPECT_EQ(IrradianceView->GetDesc().Texture.Dimension, ERHITextureViewDimension::TextureCube);
-				EXPECT_EQ(IrradianceView->GetDesc().Texture.Range, CubeRange);
+				EXPECT_EQ(IrradianceView->GetBuffer(), SH.GetReference());
+				EXPECT_EQ(IrradianceView->GetDesc().Buffer.Size, sizeof(FSkyIrradianceSH));
+				EXPECT_EQ(PrefilteredView->GetTexture(), Textures[5].GetReference());
 				EXPECT_EQ(PrefilteredView->GetDesc().Texture.Dimension, ERHITextureViewDimension::TextureCube);
 				EXPECT_EQ(PrefilteredView->GetDesc().Texture.Range, PrefilteredRange);
 				EXPECT_EQ(BrdfView->GetTexture(), Textures[6].GetReference());

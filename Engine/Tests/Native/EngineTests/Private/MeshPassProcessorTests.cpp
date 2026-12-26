@@ -971,9 +971,9 @@ TEST_F(FRendererSceneContractTests, BasePassPermutationsShareResourceIndicesAcro
     const std::array Forward{
         Member("DirectionalShadowSampler", 7, ERHIBindingType::Sampler),
         Member("LocalLights", 3, ERHIBindingType::BufferSRV),
-        Member("EnvironmentIrradiance", 5, ERHIBindingType::Texture)};
+        Member("SkyIrradianceSH", 5, ERHIBindingType::BufferSRV)};
     const std::array Water{
-        Member("EnvironmentIrradiance", 2, ERHIBindingType::Texture),
+        Member("SkyIrradianceSH", 2, ERHIBindingType::BufferSRV),
         Member("DirectionalShadowSampler", 4, ERHIBindingType::Sampler)};
     const FMaterialShaderBindingLayout A(Forward, ResolveSurfaceBinding), B(Water, ResolveSurfaceBinding);
     ASSERT_TRUE(A.IsValid() && B.IsValid());

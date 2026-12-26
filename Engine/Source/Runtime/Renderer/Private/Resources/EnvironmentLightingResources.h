@@ -15,10 +15,14 @@ namespace Durin
     class FScene;
     class FRendererResourceRetirementQueue;
 
+    // RGB linear and quadratic rows, then the RGB coefficient of x² - y².
+    using FSkyIrradianceSH = std::array<FVector4f, 7>;
+
     struct FSkyLightingGeneration
     {
-        FTextureRHIRef Radiance, Irradiance, Prefiltered, BrdfLut;
-        FXxHash128 ShaderMapKey{};
+        FTextureRHIRef Radiance, Prefiltered, BrdfLut;
+        FBufferRHIRef IrradianceSH;
+        std::array<FXxHash128, 2> ShaderMapKeys{};
         FSamplerRHIRef Sampler;
         uint64 Owner = 0, SourceEpoch = 0, Revision = 0, Request = 0;
         FTextureRHIRef Source;

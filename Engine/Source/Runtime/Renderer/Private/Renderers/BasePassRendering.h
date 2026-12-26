@@ -17,7 +17,7 @@ namespace Durin
 	{
 		FViewLightingUniform Lighting{};
 		FRDGBufferSRVRef LocalLights = nullptr;
-		FRDGTextureSRVRef EnvironmentIrradiance = nullptr;
+		FRDGBufferSRVRef SkyIrradianceSH = nullptr;
 		FRDGTextureSRVRef EnvironmentPrefiltered = nullptr;
 		FRDGTextureSRVRef EnvironmentBrdfLut = nullptr;
 		FRHISampler* EnvironmentSampler = nullptr;

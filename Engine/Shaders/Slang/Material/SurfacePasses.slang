@@ -105,7 +105,7 @@ float4 FragmentMain(
         input.worldPosition, lightingFrame, LocalLights, Lighting.NumGridLights, uint2(input.pos.xy), s.clearCoat, s.clearCoatRoughness);
     float3 environment = EvaluateSurfaceEnvironmentLighting(s.baseColor,
         s.metallic, s.specular, shading.effectiveRoughness, s.ambientOcclusion,
-        lightingFrame, EnvironmentIrradiance, EnvironmentPrefiltered,
+        lightingFrame, SkyIrradianceSH, EnvironmentPrefiltered,
         EnvironmentBrdfLut, EnvironmentSampler, Lighting.EnvironmentRotation, Lighting.EnvironmentControl, s.clearCoat, s.clearCoatRoughness);
     return ComposeSurfaceLighting(direct, environment, s.emissive, s.opacity);
 #endif

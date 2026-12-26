@@ -2,7 +2,7 @@ module DeferredProductionLighting;
 
 #include "DeferredSurface.inl"
 
-TextureCube<float4> EnvironmentIrradiance;
+ByteAddressBuffer SkyIrradianceSH;
 TextureCube<float4> EnvironmentPrefiltered;
 Texture2D<float4> EnvironmentBrdfLut;
 SamplerState EnvironmentSampler;
@@ -35,7 +35,7 @@ FDeferredLightingOutput ProductionFragmentMain(VSOutput input)
 		record.ambientOcclusion * (Deferred.AmbientOcclusionEnabled != 0
 			? GroundTruthAmbientOcclusionResolved.Load(int3(pixel, 0)) : 1.0),
         frame,
-        EnvironmentIrradiance,
+        SkyIrradianceSH,
         EnvironmentPrefiltered,
         EnvironmentBrdfLut,
         EnvironmentSampler, Lighting.EnvironmentRotation, Lighting.EnvironmentControl, record.clearCoat, record.clearCoatRoughness);

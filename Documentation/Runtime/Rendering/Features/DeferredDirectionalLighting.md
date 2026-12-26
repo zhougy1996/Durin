@@ -4,7 +4,7 @@ Summary: Defines deferred lighting ownership, composition, shader inputs, lifecy
 
 Modules: Renderer, RenderCore
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-26
 
 The deferred lighting path evaluates opaque and masked DefaultLit/ClearCoat material records
 over the [minimal GBuffer](../Pipeline/GBuffer.md). Every solid Lit
@@ -60,7 +60,10 @@ the graph dependency and the descriptor byte offset and size. A zero grid count 
 empty buffer with no upload. Lit forward draws use the same SRV when their
 descriptor covers the same bytes. Both routes use the common directional and cascade constants.
 
-Composition declares independent SRVs for irradiance, prefiltered environment and the BRDF LUT. Each cubemap view preserves the imported face and mip range. With no complete sky generation, both cube slots sample the shared default cube and the LUT samples the default black 2D texture.
+Composition binds a diffuse SH9 buffer, a prefiltered environment cube and a
+BRDF LUT as independent SRVs. The cube view preserves the imported face and
+mip range. With no complete sky generation, composition uses a zeroed SH9
+buffer, the shared default cube and the default black 2D texture.
 
 Each directional draw binds its [D32 shadow atlas](DirectionalShadows.md) as a
 2D depth SRV with a comparison sampler. When the atlas is unavailable, the

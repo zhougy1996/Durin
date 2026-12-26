@@ -1,3 +1,4 @@
+#include "SkyIrradianceTestSupport.h"
 #include "AssetForgeBuiltinsEnvironment.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
@@ -121,9 +122,14 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
                                 Radiance[Channel] * Scale, 0.03f);
                         }
                 };
+                FSkyIrradianceSH Rows{};
+                Testing::ReadSkySH(Cmd, G, Rows);
                 for (uint32 Face = 0; Face < 6; ++Face)
                 {
-                    Check(G.Irradiance, 0, Face, 3.14159265f);
+                    FVector3f Normal(0.f);
+                    Normal[Face / 2] = Face % 2 ? -1.f : 1.f;
+                    const auto E = Testing::EvaluateSkySH(Rows, Normal);
+                    for (uint32 C = 0; C < 3; ++C) EXPECT_NEAR(E[C], Radiance[C] * 3.14159265f, 0.01f);
                     for (uint32 Mip = 0; Mip < 8; ++Mip)
                     {
                         Check(G.Prefiltered, Mip, Face, 1);
@@ -138,15 +144,18 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         // Timing is an explicit diagnostic request, independent of publication.
         EXPECT_LT(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
         Light->SetGPUTimeMeasurementEnabled(true);
-        const auto FirstRequest = Request;
+        const auto RecaptureAndWait = [&] {
+            const auto Previous = Request;
+            Light->Recapture();
+            for (int Poll = 0; Poll < 200 && Request == Previous; ++Poll)
+            {
+                Pump();
+                if (Request == Previous) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            EXPECT_NE(Request, Previous);
+        };
         Sky.SetRadianceColors({1,3,5}, {1,3,5}, {1,3,5}, {0,0,0});
-        Light->Recapture();
-        for (int Poll = 0; Poll < 200 && Request == FirstRequest; ++Poll)
-        {
-            Pump();
-            if (Request == FirstRequest) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        EXPECT_NE(Request, FirstRequest);
+        RecaptureAndWait();
         EXPECT_GT(Light->GetUpdateStatus()->CompletedUpdates.load(), 0u);
         EXPECT_GT(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
         std::printf("Sky capture %s %s GPU %.3f ms\n", BackendName, Mode,
@@ -164,17 +173,16 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         EXPECT_LT(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
 
         // A nonuniform sky catches wrong face indices or cube orientation.
-        const auto ConstantRequest=Request;
         Sky.SetRadianceColors({4,2,1},{1,1,1},{0.125f,0.25f,0.5f},{0,0,0});
-        Light->Recapture();
-        for(int Poll=0;Poll<200 && Request==ConstantRequest;++Poll)
-        {
-            Pump();
-            if(Request==ConstantRequest) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        EXPECT_NE(Request,ConstantRequest);
+        RecaptureAndWait();
         EnqueueRenderCommand("CheckMetalSkyOrientation",[&](FRHICommandListImmediate& Cmd) {
             ASSERT_TRUE(Scene.SkyLighting->Published);
+            FSkyIrradianceSH Rows{};
+            Testing::ReadSkySH(Cmd, *Scene.SkyLighting->Published, Rows);
+            const auto Up = Testing::EvaluateSkySH(Rows, {0, 0, 1});
+            const auto Down = Testing::EvaluateSkySH(Rows, {0, 0, -1});
+            EXPECT_GT(Up.x, Down.x);
+            std::printf("SH9 %s %s zenith %.4f nadir %.4f\n", BackendName, Mode, double(Up.x), double(Down.x));
             const std::array<FVector3f,2> Expected{FVector3f{4,2,1},FVector3f{0.125f,0.25f,0.5f}};
             for(uint32 Index=0;Index<2;++Index)
             {
@@ -227,6 +235,34 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
                 EXPECT_NEAR(int(Pixels[Center + Channel]), ColorConvert::LinearToSRGB8(Mapped[Channel]), 4);
         };
         CheckVisibleSky({4, 2, 1});
+
+        // An oblique halo exercises all five quadratic terms, including the cross terms.
+        const auto Sun = glm::normalize(FVector3f(1, 2, 3));
+        Sky.SetColor("ToSun", Sun);
+        Sky.SetRadianceColors({0,0,0},{0,0,0},{0,0,0},{16,8,4});
+        RecaptureAndWait();
+        EnqueueRenderCommand("CheckObliqueSkySH", [&](FRHICommandListImmediate& Cmd) {
+            ASSERT_TRUE(Scene.SkyLighting->Published);
+            FSkyIrradianceSH Rows{};
+            Testing::ReadSkySH(Cmd, *Scene.SkyLighting->Published, Rows);
+            const FVector3f X(1,0,0), Y(0,1,0), Z(0,0,1);
+            float MaxError = 0;
+            for (const auto N : {Sun, -Sun, X, -X, Y, -Y, Z, -Z,
+                glm::normalize(X+Y), glm::normalize(Y+Z), glm::normalize(Z+X)})
+            {
+                // Integrate max(dot(d, Sun), 0)^16 against the first three Legendre bands.
+                const float A = glm::dot(N, Sun);
+                const float E = 0.5f * glm::pi<float>() * (1.f/17 + 2*A/18
+                    + (5.f/16) * (3.f/19 - 1.f/17) * (3*A*A - 1));
+                const auto Expected = FVector3f(16,8,4) * std::max(0.f, E);
+                const auto Actual = Testing::EvaluateSkySH(Rows, N);
+                for (uint32 C = 0; C < 3; ++C)
+                    MaxError = std::max(MaxError, std::abs(Actual[C] - Expected[C]));
+            }
+            std::printf("SH9 %s %s oblique halo max error %.5f\n", BackendName, Mode, double(MaxError));
+            EXPECT_LT(MaxError, 0.05f);
+        });
+        FlushRenderingCommands();
 
         // An ordinary HDR asset uses RGBA32F source sampling through the same path.
         const std::array<float,4> Pixel{0.25f,0.5f,1.0f,1.0f};

@@ -46,6 +46,7 @@ namespace Durin
 			require(Buffer);
 			return Buffer;
 		};
+		BlackSkyIrradianceSH = CreateDefaultBuffer("Scene.BlackSkyIrradianceSH", FSkyIrradianceSH{});
 		EmptyLocalLights = CreateDefaultBuffer("Scene.EmptyLocalLights", FForwardLocalLightUniform{});
 		// The first float4 holds the water body count.
 		EmptyWaterData = CreateDefaultBuffer("Scene.EmptyWaterData", FVector4f(0.f));
@@ -75,6 +76,7 @@ namespace Durin
 		FRDGBuilder::WaitForAsyncExecuteTask();
 		FRDGBuilder::WaitForAsyncDeleteTask();
 		EmptyLocalLights = nullptr;
+		BlackSkyIrradianceSH = nullptr;
 		EmptyWaterData = nullptr;
 		DefaultTextures.ReleaseResources_RenderThread();
 		EnvironmentLighting.ReleaseResources_RenderThread(FRHICommandListImmediate::Get());

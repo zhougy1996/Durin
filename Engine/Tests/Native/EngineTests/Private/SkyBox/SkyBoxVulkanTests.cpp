@@ -1,3 +1,4 @@
+#include "SkyIrradianceTestSupport.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "AssetForgeBuiltinsEnvironment.h"
 #include "EngineTestEnvironment.h"
@@ -1511,7 +1512,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
                 PublishedRequest=G.Request;
                 if (G.Radiance) EXPECT_EQ(G.Radiance->GetNumMips(),8u);
                 EXPECT_EQ(G.Prefiltered->GetNumMips(),8u);
-                EXPECT_EQ(G.Irradiance->GetSizeX(),16u);
+                EXPECT_EQ(G.IrradianceSH->GetSize(), sizeof(FSkyIrradianceSH));
                 if (Read && G.Radiance) EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd,G.Radiance,0,4,After));
             }
             Cmd.GetExecutor().SubmitEndFrame();
@@ -1568,7 +1569,10 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
                 ASSERT_TRUE(Generation.Source);
                 EXPECT_GT(Generation.Source->GetNumMips(), 1u);
             }
-            Read(Generation.Irradiance, "irradiance", 16, 1, 6);
+            FSkyIrradianceSH Rows{};
+            Testing::ReadSkySH(Cmd, Generation, Rows);
+            EXPECT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Rows)),
+                CaptureDirectory / (bCaptured ? "captured-sh9.f32" : "specified-sh9.f32")));
             Read(Generation.Prefiltered, "prefiltered", 128, 8, 6);
             Read(Generation.BrdfLut, "brdf", 128, 1, 1);
         });
@@ -1610,9 +1614,11 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
             Cmd.GetExecutor().SubmitBeginFrame();
             const auto& G=*Scene.SkyLighting->Published;
             FByteBuffer Pixels;
-            EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd,G.Irradiance,0,4,Pixels));
-            // Analytic hemisphere integral of 16*cos(theta)^16*cos(theta).
-            EXPECT_NEAR(Half(Pixels,(8*16+8)*4),16.f*2.f*3.14159265f/18.f,0.20f);
+            FSkyIrradianceSH Rows{};
+            Testing::ReadSkySH(Cmd, G, Rows);
+            // Integrate the truncated cosine kernel against 16 * max(z, 0)^16.
+            const float Expected = 8.f * glm::pi<float>() * (0.375f/17.f + 2.f/18.f + 1.875f/19.f);
+            EXPECT_NEAR(Testing::EvaluateSkySH(Rows, {0, 0, 1}).x, Expected, 0.20f);
             std::array<float,8> Peaks{};
             for(uint32 Mip=0;Mip<8;++Mip)
             {
@@ -1681,18 +1687,22 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
             EXPECT_TRUE(OtherScene.SkyLighting->Published);
             if (OtherScene.SkyLighting->Published)
             {
-                FByteBuffer OtherPixels;
-                EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd,OtherScene.SkyLighting->Published->Irradiance,0,4,OtherPixels));
-                EXPECT_NEAR(Half(OtherPixels,(8*16+8)*4),3.14159265f,0.01f);
+                FSkyIrradianceSH OtherRows{};
+                Testing::ReadSkySH(Cmd, *OtherScene.SkyLighting->Published, OtherRows);
+                EXPECT_NEAR(Testing::EvaluateSkySH(OtherRows, {0, 0, 1}).x, 3.14159265f, 0.01f);
                 EXPECT_NE(OtherScene.SkyLighting->Published->Owner,Scene.SkyLighting->Published->Owner);
             }
             const auto& G=*Scene.SkyLighting->Published;
+            FSkyIrradianceSH Rows{};
+            Testing::ReadSkySH(Cmd, G, Rows);
             for(uint32 Face=0;Face<6;++Face)
             {
                 FByteBuffer Pixels;
-                EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd,G.Irradiance,0,Face,Pixels));
+                FVector3f Normal(0.f);
+                Normal[Face / 2] = Face % 2 ? -1.f : 1.f;
+                const auto E = Testing::EvaluateSkySH(Rows, Normal);
                 for(uint32 Channel=0;Channel<3;++Channel)
-                    EXPECT_NEAR(Half(Pixels,(8*16+8)*4+Channel),3.14159265f*float(2u<<Channel),0.025f);
+                    EXPECT_NEAR(E[Channel],3.14159265f*float(2u<<Channel),0.025f);
                 for(uint32 Mip=0;Mip<8;++Mip)
                 {
                     EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd,G.Prefiltered,Mip,Face,Pixels));
