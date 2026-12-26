@@ -5,6 +5,7 @@
     "PublicDependencies": [
         "Core",
         "Engine",
+        "GameplayAbilities",
         "GameplayActions",
         "GameplayTags"
     ],

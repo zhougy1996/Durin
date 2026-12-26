@@ -308,7 +308,8 @@ namespace Durin
 		return {};
 	}
 
-	auto FInputActionEvaluator::LoadOverrides(const std::filesystem::path& Path) -> FInputBindingResult
+	auto FInputActionEvaluator::LoadOverrides(const std::filesystem::path& Path,
+		std::span<const FInputBindingFallback> Fallbacks) -> FInputBindingResult
 	{
 		std::error_code FileError;
 		const auto Size = std::filesystem::file_size(Path, FileError);
@@ -333,6 +334,29 @@ namespace Durin
 				return {EInputBindingError::InvalidSource, "Invalid input source code.", Context, Slot};
 			if (!Candidate.emplace(FOverrideKey{Context, Slot}, FInputSource{static_cast<EInputSourceKind>(Kind), static_cast<uint16>(Code)}).second)
 				return {EInputBindingError::InvalidFile, "Duplicate input override.", Context, Slot};
+		}
+		for (const auto& Fallback : Fallbacks)
+		{
+			const FOverrideKey Key{std::string(Fallback.Context), std::string(Fallback.Slot)};
+			if (Candidate.contains(Key)) continue;
+			for (const auto& Context : Contexts)
+			{
+				if (Context.Definition.Name != Fallback.Context) continue;
+				std::optional<FInputSource> Default;
+				std::set<size_t> Used;
+				for (const auto& Binding : Context.Definition.Bindings)
+				{
+					if (Binding.Slot == Fallback.Slot) Default = Binding.Source;
+					else Used.insert(ResolveSource(Context.Definition, Binding, Candidate).GetIndex());
+				}
+				if (!Default || !Used.contains(Default->GetIndex())) continue;
+				for (auto Source : Fallback.Sources)
+				{
+					if (!Source.IsValid() || Used.contains(Source.GetIndex())) continue;
+					Candidate.emplace(Key, Source);
+					break;
+				}
+			}
 		}
 		if (const auto Result = ValidateOverrides(Candidate); !Result) return Result;
 		Cancel();

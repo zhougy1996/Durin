@@ -143,8 +143,13 @@ namespace Durin
 		}
 	}
 
+	auto FGameplayTagQuery::UsesDictionary(const FGameplayTagDictionary& Dictionary) const -> bool
+	{
+		return Program && Program->Dictionary.SharesVocabulary(Dictionary);
+	}
+
 	auto FGameplayTagQuery::Matches(const FGameplayTagContainer& Facts) const -> bool
 	{
-		return Program && Program->Dictionary.SharesVocabulary(Facts.GetDictionary()) && Program->Evaluate(0, Facts);
+		return UsesDictionary(Facts.GetDictionary()) && Program->Evaluate(0, Facts);
 	}
 }

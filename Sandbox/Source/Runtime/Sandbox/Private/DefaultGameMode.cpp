@@ -14,7 +14,8 @@ namespace Durin::Sandbox
 	static auto BuildTags() -> FGameplayTagDictionary
 	{
 		FGameplayTagsManager Manager;
-		constexpr std::string_view Names[]{"Item.Key.Brass", "State.Dead", "Damage.Environment", "Damage.Impact"};
+		constexpr std::string_view Names[]{"Item.Key.Brass", "State.Dead", "Damage.Environment", "Damage.Impact",
+			"Ability.Focus", "Ability.Mend", "State.Focused", "Cooldown.Focus", "Cooldown.Mend"};
 		require(Manager.RegisterNativeTags("Sandbox", Names));
 		return Manager.Finalize();
 	}

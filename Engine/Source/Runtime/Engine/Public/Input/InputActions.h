@@ -55,6 +55,14 @@ namespace Durin
 		auto GetIndex() const -> size_t { return Kind == EInputSourceKind::Key ? Code : Kind == EInputSourceKind::MouseButton ? 256 + Code : 259 + static_cast<size_t>(Kind) - 2; }
 	};
 
+	// Only defaults absent from a saved profile may move to a free fallback.
+	struct FInputBindingFallback
+	{
+		std::string_view Context;
+		std::string_view Slot;
+		std::span<const FInputSource> Sources;
+	};
+
 	// Stable slot identities let user overrides survive changes to default keys.
 	struct FInputBinding
 	{
@@ -115,7 +123,8 @@ namespace Durin
 		ENGINE_API auto GetBindingSource(std::string_view Context, std::string_view Slot) const -> std::optional<FInputSource>;
 		ENGINE_API auto SaveOverrides(const std::filesystem::path& Path) const -> FInputBindingResult;
 		// Parses and validates detached overrides before changing any live state.
-		ENGINE_API auto LoadOverrides(const std::filesystem::path& Path) -> FInputBindingResult;
+		ENGINE_API auto LoadOverrides(const std::filesystem::path& Path,
+			std::span<const FInputBindingFallback> Fallbacks = {}) -> FInputBindingResult;
 	private:
 		struct FContext { FInputMappingContext Definition; bool bActive = true; };
 		using FOverrideKey = std::pair<std::string, std::string>;

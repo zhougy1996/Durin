@@ -1,0 +1,9 @@
+durin_add_native_test(GameplayAbilitiesTests
+	DOMAINS gameplay
+	MODULES gameplay-abilities
+	SOURCES Private/GameplayAbilitiesTests.cpp
+	LIBRARIES Core CoreDObject Engine GameplayAbilities GameplayActions GameplayTags
+)
+
+durin_assert_target_dependency_closure(GameplayActions EXCLUDES GameplayAbilities)
+durin_assert_target_dependency_closure(GameplayAbilities INCLUDES Engine GameplayActions GameplayTags)

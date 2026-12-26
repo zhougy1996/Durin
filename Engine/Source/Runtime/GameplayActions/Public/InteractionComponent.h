@@ -35,6 +35,7 @@ namespace Durin
 		GAMEPLAYACTIONS_API auto Commit(const FInteractionCandidate& Candidate) -> EInteractionResult;
 		GAMEPLAYACTIONS_API auto Interact() -> EInteractionResult;
 		GAMEPLAYACTIONS_API auto GetFacts() const -> FGameplayTagContainer;
+		auto IsInitialized() const -> bool { return Facts.has_value(); }
 		auto Grant(const FGameplayTag& Tag) -> bool
 		{
 			return Facts && !Tag.MatchesTag(Facts->GetDictionary().Find("State.Dead")) && Facts->AddTag(Tag);

@@ -1,3 +1,5 @@
+#include "NativeTestSupport.h"
+#include "Misc/FileHelper.h"
 #include "Actors/GameState.h"
 #include "Actors/PlayerState.h"
 #include "NativeAssetEnvironment.h"
@@ -65,6 +67,11 @@ namespace Durin::Sandbox
 {
 	struct FDefaultPlayerControllerTestAccess
 	{
+		static auto Load(ADefaultPlayerController& Controller, const std::filesystem::path& Path) -> FInputBindingResult
+		{
+			return Controller.LoadControlBindings(Path);
+		}
+
 		static auto Build(ADefaultPlayerController& Controller, const FGameInputState& Input) -> FPawnControlIntent
 		{
 			return Controller.BuildControlIntent(Controller.GetInputActions().Evaluate(Input));
@@ -1176,5 +1183,173 @@ namespace
 		World->EndPlay();
 		EXPECT_FALSE(Pawn->HasBegunPlay());
 		EXPECT_FALSE(Pawn->GetController());
+	}
+
+	TEST_F(FSandboxActionsTests, FocusMendAndFreshGrantsAfterRespawn)
+	{
+		auto* System = Pawn->GetAbilities();
+		const auto OldFocus = Pawn->GetFocusGrant();
+		const auto OldMend = Pawn->GetMendGrant();
+		auto* State = Controller->GetPlayerState();
+		ASSERT_TRUE(State->SetScore(17));
+		const auto Id = State->GetPlayerId();
+		auto* Key = Place("Key", EInteractionKind::BrassKey);
+		Tap();
+		ASSERT_TRUE(World->DestroyActor(Key->GetOwner()));
+		auto* Hazard = Place("Hazard", EInteractionKind::Hazard);
+		Tap();
+		EXPECT_EQ(Pawn->GetHealthComponent()->GetHealth(), 60);
+		Tap(EKey::R);
+		EXPECT_EQ(System->GetEnergy(), 100);
+		Tap(EKey::Q);
+		EXPECT_EQ(System->GetEnergy(), 80);
+		EXPECT_TRUE(System->GetFacts().HasTag(Mode->GetTags().Find("Item.Key")));
+		Tap(EKey::R);
+		EXPECT_EQ(System->GetEnergy(), 50);
+		EXPECT_EQ(Pawn->GetHealthComponent()->GetHealth(), 85);
+		Tap(EKey::R);
+		EXPECT_EQ(System->GetEnergy(), 50);
+		ASSERT_TRUE(World->DestroyActor(Hazard->GetOwner()));
+		auto* Switch = Place("Switch", EInteractionKind::Switch);
+		Tap();
+		EXPECT_TRUE(Switch->IsConsumed());
+		auto OldEffect = System->ApplyTimedTag({Mode->GetTags().Find("State.Focused"), 10}).value();
+		TWeakObjectPtr<DAbilitySystemComponent> Old = System;
+		EXPECT_EQ(DHealthComponent::ApplyDamage(*Pawn, {100, Mode->GetTags().Find("Damage.Impact")}), 85);
+		EXPECT_EQ(System->Remaining(OldEffect), 0);
+		Advance();
+		auto* NewPawn = Cast<APlayerPawn>(Controller->GetPawn());
+		ASSERT_TRUE(NewPawn);
+		EXPECT_FALSE(Old.IsValid());
+		System = NewPawn->GetAbilities();
+		EXPECT_EQ(System->Check(OldFocus), EAbilityResult::InvalidGrant);
+		EXPECT_EQ(System->Check(OldMend), EAbilityResult::InvalidGrant);
+		EXPECT_FALSE(System->RemoveEffect(OldEffect));
+		EXPECT_EQ(System->Check(NewPawn->GetFocusGrant()), EAbilityResult::Ready);
+		EXPECT_EQ(System->GetEnergy(), 100);
+		EXPECT_EQ(NewPawn->GetHealthComponent()->GetHealth(), 100);
+		EXPECT_TRUE(System->GetFacts().GetExplicitTags().empty());
+		EXPECT_EQ(Controller->GetPlayerState(), State);
+		EXPECT_EQ(State->GetPlayerId(), Id);
+		EXPECT_EQ(State->GetScore(), 17);
+		ASSERT_EQ(World->GetGameState()->GetPlayerArray().size(), 1u);
+		EXPECT_EQ(World->GetGameState()->GetPlayerArray().front().Get(), State);
+	}
+
+	TEST_F(FSandboxActionsTests, SameSampleOrderingAndDeathSuppressLaterStarts)
+	{
+		Place("Hazard", EInteractionKind::Hazard);
+		auto Together = [&] {
+			for (auto Key : {EKey::E, EKey::Q, EKey::R})
+			{
+				FGameInputStateTestAccess::SetKey(Input, Key, true);
+				FGameInputStateTestAccess::SetKey(Input, Key, false);
+			}
+			Frame();
+		};
+		Together();
+		EXPECT_EQ(Pawn->GetHealthComponent()->GetHealth(), 85);
+		EXPECT_EQ(Pawn->GetAbilities()->GetEnergy(), 50);
+		World->Tick({.DeltaSeconds = 5});
+		EXPECT_EQ(DHealthComponent::ApplyDamage(*Pawn, {50, Mode->GetTags().Find("Damage.Impact")}), 50);
+		Together();
+		EXPECT_TRUE(Pawn->GetHealthComponent()->IsDead());
+		EXPECT_EQ(Pawn->GetAbilities()->GetEnergy(), 50);
+	}
+
+	TEST_F(FSandboxActionsTests, AbilityInputRespectsBlockingAndHeldSources)
+	{
+		auto* System = Pawn->GetAbilities();
+		ASSERT_TRUE(Controller->GetInputActions().Rebind("Sandbox.Gameplay", "Focus", FInputSource::Key(EKey::J)));
+		Tap(EKey::Q);
+		FGameInputStateTestAccess::BlockKeyboard(Input, true);
+		Tap(EKey::J);
+		FGameInputStateTestAccess::BlockKeyboard(Input, false);
+		FGameInputStateTestAccess::SetKey(Input, EKey::J, true);
+		FGameInputStateTestAccess::LoseFocus(Input);
+		Frame();
+		FGameInputStateTestAccess::EnableAndFocus(Input);
+		Frame();
+		World->SetPaused(true);
+		Tap(EKey::J);
+		EXPECT_EQ(System->GetEnergy(), 100);
+		World->RequestSingleStep();
+		FGameInputStateTestAccess::SetKey(Input, EKey::J, true);
+		Frame();
+		EXPECT_EQ(System->GetEnergy(), 80);
+		World->SetPaused(false);
+		World->Tick({.DeltaSeconds = 5});
+		Frame();
+		EXPECT_EQ(System->GetEnergy(), 80);
+		FGameInputStateTestAccess::SetKey(Input, EKey::J, false);
+		Frame();
+		Tap(EKey::J);
+		EXPECT_EQ(System->GetEnergy(), 60);
+	}
+
+	TEST_F(FSandboxActionsTests, TransferCancelsCastButKeepsLivingPawnEffects)
+	{
+		auto* System = Pawn->GetAbilities();
+		auto Pending = System->Begin(Pawn->GetFocusGrant()).value();
+		auto Effect = System->ApplyTimedTag({Mode->GetTags().Find("State.Focused"), 2}).value();
+		int Ends = 0;
+		System->OnEnded = [&](auto, bool Cancelled) { EXPECT_TRUE(Cancelled); ++Ends; };
+		Controller->Possess(World->SpawnActor<APlayerPawn>("Other"));
+		Controller->Possess(Pawn);
+		EXPECT_EQ(Ends, 1);
+		EXPECT_EQ(System->Commit(Pending), EAbilityResult::Interrupted);
+		EXPECT_EQ(System->GetEnergy(), 100);
+		EXPECT_EQ(System->Remaining(Effect), 2);
+	}
+
+	TEST_F(FSandboxActionsTests, LegacyProfileKeepsExplicitKeysAndPersistsFallbacks)
+	{
+		auto* Player = Cast<ADefaultPlayerController>(Controller);
+		auto& Actions = Player->GetInputActions();
+		const auto Path = Testing::CreateTestFixtureDirectory("AbilityBindings") / "Player.bindings";
+		const std::string Legacy = "DurinInputBindings 1\n\"Sandbox.Gameplay\" \"Interact\" 0 "
+			+ std::to_string(static_cast<unsigned>(EKey::Q)) + "\n\"Sandbox.Gameplay\" \"Jump\" 0 "
+			+ std::to_string(static_cast<unsigned>(EKey::R)) + "\n";
+		auto Save = [&](const std::string& Text) {
+			return FFileHelper::SaveArrayToFileAtomically(std::as_bytes(std::span(Text.data(), Text.size())), Path);
+		};
+		ASSERT_TRUE(Save(Legacy));
+		EXPECT_FALSE(Actions.LoadOverrides(Path));
+		ASSERT_TRUE(FDefaultPlayerControllerTestAccess::Load(*Player, Path));
+		auto Key = [&](std::string_view Slot) { return Actions.GetBindingSource("Sandbox.Gameplay", Slot); };
+		EXPECT_EQ(Key("Interact"), FInputSource::Key(EKey::Q));
+		EXPECT_EQ(Key("Jump"), FInputSource::Key(EKey::R));
+		EXPECT_EQ(Key("Focus"), FInputSource::Key(EKey::F));
+		EXPECT_EQ(Key("Mend"), FInputSource::Key(EKey::G));
+		EXPECT_EQ(FFileHelper::LoadFileToString(Path).value(), Legacy);
+		ASSERT_TRUE(Actions.SaveOverrides(Path));
+		Actions.ResetBindings();
+		EXPECT_EQ(Key("Focus"), FInputSource::Key(EKey::Q));
+		EXPECT_EQ(Key("Mend"), FInputSource::Key(EKey::R));
+		ASSERT_TRUE(Actions.LoadOverrides(Path));
+		EXPECT_EQ(Key("Focus"), FInputSource::Key(EKey::F));
+		ASSERT_TRUE(Save(Legacy + "\"Sandbox.Gameplay\" \"Focus\" 0 " + std::to_string(static_cast<unsigned>(EKey::Q)) + "\n"));
+		EXPECT_FALSE(FDefaultPlayerControllerTestAccess::Load(*Player, Path));
+		EXPECT_EQ(Key("Focus"), FInputSource::Key(EKey::F));
+	}
+
+	TEST_F(FSandboxActionsTests, StartsAtExactDeadlinesUseCurrentGameTimeBeforeTimerDispatch)
+	{
+		auto* System = Pawn->GetAbilities();
+		auto At = [&](EKey Key, float Delta) {
+			FGameInputStateTestAccess::SetKey(Input, Key, true);
+			FGameInputStateTestAccess::SetKey(Input, Key, false);
+			World->Tick({.DeltaSeconds = Delta, .GameInput = &Input});
+			FGameInputStateTestAccess::FinishTick(Input);
+		};
+		EXPECT_EQ(DHealthComponent::ApplyDamage(*Pawn, {80, Mode->GetTags().Find("Damage.Impact")}), 80);
+		At(EKey::Q, 0);
+		At(EKey::R, 0);
+		At(EKey::R, 1);
+		EXPECT_EQ(Pawn->GetHealthComponent()->GetHealth(), 70);
+		EXPECT_EQ(System->GetEnergy(), 20);
+		At(EKey::Q, 4);
+		EXPECT_EQ(System->GetEnergy(), 0);
+		EXPECT_TRUE(System->GetFacts().HasTag(Mode->GetTags().Find("State.Focused")));
 	}
 }

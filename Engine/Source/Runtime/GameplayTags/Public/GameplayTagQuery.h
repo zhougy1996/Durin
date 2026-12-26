@@ -24,6 +24,7 @@ namespace Durin
 	public:
 		GAMEPLAYTAGS_API static auto Build(const FGameplayTagDictionary& Dictionary, const FGameplayTagQueryExpression& Root)
 			-> std::expected<FGameplayTagQuery, std::string>;
+		GAMEPLAYTAGS_API auto UsesDictionary(const FGameplayTagDictionary& Dictionary) const -> bool;
 		GAMEPLAYTAGS_API auto Matches(const FGameplayTagContainer& Facts) const -> bool;
 		GAMEPLAYTAGS_API auto Serialize(FArchive& Ar, const FGameplayTagDictionary& Context) -> void;
 		auto IsEmpty() const -> bool { return !Program; }

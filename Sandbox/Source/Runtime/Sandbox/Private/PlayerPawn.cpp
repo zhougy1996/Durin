@@ -23,6 +23,7 @@ namespace Durin::Sandbox
 	APlayerPawn::APlayerPawn(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer, GameplayTuning::CapsuleRadius, GameplayTuning::CapsuleHalfHeight)
 	{
+		Abilities = CreateDefaultComponent<DAbilitySystemComponent>("Abilities");
 		Health = CreateDefaultComponent<DHealthComponent>("Health");
 		InteractionUser = CreateDefaultComponent<DInteractionUserComponent>("InteractionUser");
 		GetCharacterMovement()->Settings = {
@@ -53,7 +54,16 @@ namespace Durin::Sandbox
 		{
 			verify(Health->Initialize(GameplayTuning::MaxHealth, Mode->GetTags()));
 			verify(InteractionUser->Initialize(Mode->GetTags(), GameplayTuning::InteractionReach, GameplayTuning::EyeHeight));
+			const auto& Tags = Mode->GetTags();
+			verify(Abilities->Initialize(Tags, 100, InteractionUser.Get()));
+			Focus = Abilities->Grant({Tags.Find("Ability.Focus"), 20, {Tags.Find("Cooldown.Focus"), 5},
+				FTimedAbilityTag{Tags.Find("State.Focused"), 3}}).value();
+			auto Requirement = FGameplayTagQuery::Build(Tags,
+				{.Operands = FGameplayTagQueryExpression::FTags{Tags.Find("State.Focused")}}).value();
+			Mend = Abilities->Grant({Tags.Find("Ability.Mend"), 30, {Tags.Find("Cooldown.Mend"), 1},
+				25., Requirement}).value();
 			Health->OnDeath = [WeakMode = TWeakObjectPtr<ADefaultGameMode>(Mode), this](const FHealthChange&) {
+				Abilities->Shutdown();
 				if (auto* Active = WeakMode.Get()) Active->ScheduleRespawn(*this);
 			};
 		}

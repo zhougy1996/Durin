@@ -49,10 +49,11 @@ all three platforms so the player can walk back for another attempt.
 | Mouse X | pawn yaw |
 | Mouse Y | camera pitch, with upward motion looking up |
 | E | Use the first visible interaction target in reach |
+| Q | Focus for 3 seconds |
+| R | Mend while focused |
 
-Binding slots
-are `MoveForward`, `MoveBackward`, `MoveLeft`, `MoveRight`, `LookX`, `LookY`,
-`Jump`, and `Interact`. `RebindControl` and `ResetControlBindings` validate and
+Binding slots are `MoveForward`, `MoveBackward`, `MoveLeft`, `MoveRight`, `LookX`, `LookY`,
+`Jump`, `Interact`, `Focus` and `Mend`. `RebindControl` and `ResetControlBindings` validate and
 atomically persist user overrides in `Saved/Configs/SandboxInput.bindings` below
 the runtime launch directory; the next controller loads them at BeginPlay.
 Escape remains reserved for the host capture policy. There is no controls editor
@@ -95,6 +96,26 @@ The replacement starts with fresh health and facts. A missing start leaves
 the controller unpossessed and logs the failure. Retry explicitly after
 restoring a start. EndPlay cancels the pending timer.
 See [Gameplay actions](GameplayActions.md) for the component contract.
+
+## Abilities
+
+Each new Pawn starts with 100 energy. Focus costs 20, grants
+`State.Focused` for 3 seconds and has a 5-second cooldown. Mend costs 30
+and restores up to 25 health with a 1-second cooldown. Full health or missing
+Focus prevents spending. Energy resets on respawn. There is no passive refill
+or HUD indicator.
+
+A fresh admitted sample processes Interact, Focus and Mend in that order.
+Possession change or lethal damage stops later actions. Holding a button
+cannot repeat a cast. A living Pawn keeps effects across possession changes.
+Death clears its [ability session](GameplayAbilities.md) before the existing
+GameMode schedules restart.
+
+An older profile can already bind Q or R to another action. Explicit saved
+mappings win. For a conflicting new default the controller selects the first
+available key from F, G, H, J, K, L, Z, X, C and V in that order. Startup
+leaves the file alone. Saving persists the selected alternatives and reset
+restores all defaults.
 
 ## Standalone Mona pilot
 

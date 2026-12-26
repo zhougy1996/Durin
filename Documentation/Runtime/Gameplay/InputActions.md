@@ -121,13 +121,19 @@ duplicate and unknown slots, before replacing live state. Failure preserves the
 previous mappings; a successful load cancels old actions. Files from incompatible
 binding schemas are rejected rather than partly applied.
 
+Callers may pass ordered `FInputBindingFallback` entries to LoadOverrides
+when introducing new slots. If an unsaved default conflicts, the evaluator
+tries an unused source from its fallback list on the detached candidate.
+Explicit records never move. The same validation applies before publication.
+With no fallbacks the original strict conflict behavior applies.
+
 Sandbox loads `Saved/Configs/SandboxInput.bindings` beneath `FPaths::LaunchDir()`
 at controller BeginPlay. Missing files use defaults; malformed files report a
 warning and preserve defaults. `RebindControl` and `ResetControlBindings` save a
 candidate first and publish it only on successful persistence. Escape is reserved
 by the Sandbox host capture policy. After successful intent submission,
 `OnControlIntentSubmitted` receives the admitted sample. Sandbox consumes
-the Interact start edge there, including a completed tap. Cancellation wins.
+Interact, Focus and Mend starts there, including completed taps. Cancellation wins.
 Ticks without game input do not dispatch the callback.
 
 ## Validation
