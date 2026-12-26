@@ -1,4 +1,5 @@
 #include "PropertyEditor/PropertyHandleImpl.h"
+#include "PropertyEditor/ObjectPropertyNode.h"
 #include "PropertyEditor/StructPropertyChildren.h"
 
 #include "CoreGlobals.h"
@@ -192,6 +193,8 @@ namespace Durin::PropertyEditor
 	{
 		FRotationSample Committed;
 		std::optional<FRotationSample> Preview;
+		uint64 SamplePass = 0;
+		std::optional<FPropertyRotation> Sample;
 
 		auto Resolve(const FQuat& Unit) -> const FPropertyRotation&
 		{
@@ -203,11 +206,29 @@ namespace Durin::PropertyEditor
 		}
 	};
 
+	auto FPropertyValueImpl::ReadRotation(const FItemPropertyNode& Node) const -> std::optional<double>
+	{
+		auto Parent = std::static_pointer_cast<FItemPropertyNode>(Node.GetParentNodeSharedPtr());
+		if (!Parent || !Parent->RotationCache) return {};
+		auto& Cache = *Parent->RotationCache;
+		const auto Pass = FPropertyReadScope::Pass;
+		if (Cache.SamplePass != Pass)
+		{
+			FQuat Live, Unit;
+			Cache.Sample.reset();
+			if (GetValueData(Live) == FPropertyAccess::Success && Math::TryNormalize(Live, Unit))
+				Cache.Sample = Cache.Resolve(Unit);
+			Cache.SamplePass = Pass;
+		}
+		if (!Cache.Sample) return {};
+		return *Node.GetProjection()->ContainerPtrToValuePtr<double>(&*Cache.Sample);
+	}
+
 	class FRotationChannelHandle final : public FPropertyHandleBase
 	{
 	public:
-		FRotationChannelHandle(FPropertyEditTarget Target, const FProperty* InChannel, std::shared_ptr<FRotationCache> InCache)
-			: FPropertyHandleBase(std::move(Target)), Channel(InChannel), Cache(std::move(InCache)) {}
+		FRotationChannelHandle(FPropertyNodeBinding InBinding, const FProperty* InChannel, std::shared_ptr<FRotationCache> InCache)
+			: FPropertyHandleBase(std::move(InBinding)), Channel(InChannel), Cache(std::move(InCache)) {}
 
 		auto GetProperty() const -> const FProperty* override { return Channel; }
 		auto GetChildHandle(FName) const -> std::shared_ptr<IPropertyHandle> override { return {}; }
@@ -310,20 +331,40 @@ namespace Durin::PropertyEditor
 			for (const auto& Handle : PerObject) Children.push_back(Handle->GetChildHandle(Name));
 			return Combine(std::move(Children));
 		}
-		const auto Parent = ResolveTarget();
-		FResolvedPropertyValue Value;
-		if (IsMapKeyTarget(Parent) || !ResolveBoundPath(Parent.Object, Parent, Value)) return {};
-		const auto* Type = GetChildStruct(*Value.Property);
-		const auto* Field = Type ? Type->FindPropertyByName(Name) : nullptr;
-		if (!Field) return {};
-		if (MatchesValueType<FQuat>(Value.Property))
+		auto Parent = GetPropertyNode();
+		auto Child = Parent ? Parent->FindChildPropertyNode(Name) : nullptr;
+		if (!Child) return {};
+		FPropertyNodeBinding ChildBinding{Child, PropertyValue.Binding.StandaloneRoot, PropertyValue.Binding.View};
+		if (auto* Field = Child->GetProjection())
 		{
-			if (!RotationCache) RotationCache = std::make_shared<FRotationCache>();
-			return std::make_shared<FRotationChannelHandle>(Parent, Field, RotationCache);
+			if (!Parent->RotationCache) Parent->RotationCache = std::make_shared<FRotationCache>();
+			return std::make_shared<FRotationChannelHandle>(std::move(ChildBinding), Field, Parent->RotationCache);
 		}
-		auto Child = Parent.ForStructMember(Field);
-		if (Field->GetArrayDim() > 1) Child.Path.back().Selector = EPropertyPathSelector::None;
-		return MakePropertyHandle(std::move(Child));
+		return std::make_shared<FPropertyHandleBase>(std::move(ChildBinding));
+	}
+
+	auto FPropertyHandleBase::MakeStandalone() const -> std::shared_ptr<IPropertyHandle>
+	{
+		auto Node = GetPropertyNode();
+		if (!Node) return {};
+		return std::make_shared<FPropertyHandleBase>(FPropertyNodeBinding{Node, Node->GetObjectRoot()});
+	}
+
+	auto FPropertyHandleBase::GetNodeBindings() const -> std::vector<FPropertyNodeBinding>
+	{
+		if (PerObject.empty()) return {PropertyValue.Binding};
+		std::vector<FPropertyNodeBinding> Nodes;
+		for (const auto& Handle : PerObject)
+			Nodes.push_back(static_cast<const FPropertyHandleBase&>(*Handle).PropertyValue.Binding);
+		return Nodes;
+	}
+
+	auto FPropertyHandleBase::BindChild(FPropertyEditTarget Target) const -> std::shared_ptr<IPropertyHandle>
+	{
+		auto Parent = GetPropertyNode();
+		if (!Parent || !Parent->GetObject()) return {};
+		auto Child = Parent->GetChildNode({std::move(Target)});
+		return std::make_shared<FPropertyHandleBase>(FPropertyNodeBinding{Child, PropertyValue.Binding.StandaloneRoot, PropertyValue.Binding.View});
 	}
 
 	auto IPropertyHandle::CanResetToDefault() const -> bool
@@ -439,9 +480,15 @@ namespace Durin::PropertyEditor
 		return true;
 	}
 
-	auto IPropertyHandle::GetEditState() const -> EPropertyEditState
+	auto FPropertyValueImpl::GetEditState() const -> EPropertyEditState
 	{
-		if (PerObject.empty()) return ResolveTarget().GetEditState();
+		const auto Node = Binding.Pin();
+		return Node ? Node->GetEditState() : EPropertyEditState::ReadOnly;
+	}
+
+	auto FPropertyHandleBase::GetEditState() const -> EPropertyEditState
+	{
+		if (PerObject.empty()) return PropertyValue.GetEditState();
 		auto State = EPropertyEditState::Editable;
 		for (const auto& Handle : PerObject) State = std::max(State, Handle->GetEditState());
 		return State;
@@ -449,11 +496,13 @@ namespace Durin::PropertyEditor
 
 	auto FPropertyHandleBase::Combine(std::vector<std::shared_ptr<IPropertyHandle>> Handles) -> std::shared_ptr<IPropertyHandle>
 	{
-		if (Handles.empty() || !Handles.front() || !Handles.front()->GetProperty()) return {};
+		if (Handles.empty() || !Handles.front()) return {};
+		const auto* Property = Handles.front()->GetProperty();
+		if (!Property) return {};
 		if (Handles.size() == 1) return Handles.front();
 		for (const auto& H : Handles)
-			if (!H || H->GetProperty() != Handles.front()->GetProperty()) return {};
-		auto Result = std::make_shared<FPropertyHandleBase>(Handles.front()->ResolveTarget());
+			if (!H || H->GetProperty() != Property) return {};
+		auto Result = std::make_shared<FPropertyHandleBase>(FPropertyNodeBinding{});
 		Result->PerObject = std::move(Handles);
 		return Result;
 	}
@@ -473,28 +522,14 @@ namespace Durin::PropertyEditor
 
 	auto MakePropertyHandle(FPropertyEditTarget Target) -> std::shared_ptr<IPropertyHandle>
 	{
-		return std::make_shared<FPropertyHandleBase>(std::move(Target));
+		auto Root = std::make_shared<FObjectPropertyNode>(Target.Object);
+		return std::make_shared<FPropertyHandleBase>(FPropertyNodeBinding{Root->GetChildNode({std::move(Target)}), Root});
 	}
 
 	auto MakePropertyHandle(DObject& Object, FName Member, std::optional<uint32> ArrayIndex) -> std::shared_ptr<IPropertyHandle>
 	{
-		return std::make_shared<FPropertyHandleBase>(Object, Member, ArrayIndex);
-	}
-
-	FPropertyHandleBase::FPropertyHandleBase(DObject& InObject, FName InMember, std::optional<uint32> InArrayIndex)
-		: Object(&InObject), Member(InMember), ArrayIndex(InArrayIndex)
-	{}
-
-	FPropertyHandleBase::FPropertyHandleBase(FPropertyEditTarget Target)
-		: Object(Target.Object), PathTarget(std::move(Target))
-	{}
-
-	auto FPropertyHandleBase::ResolveMember(DObject*& OutOwner) const -> const FProperty*
-	{
-		const auto Target = GetLayoutProperty();
-		OutOwner = Target.Object;
-		if (!Target.Property || (!ArrayIndex && Target.Property->GetArrayDim() > 1)) return nullptr;
-		return Target.Property;
+		auto Root = std::make_shared<FObjectPropertyNode>(&Object);
+		return std::make_shared<FPropertyHandleBase>(FPropertyNodeBinding{Root->FindPropertyNode(Member, ArrayIndex), Root});
 	}
 
 	auto FPropertyHandleBase::GetValue(int8& OutValue) const -> FPropertyAccess::Result
@@ -626,18 +661,17 @@ namespace Durin::PropertyEditor
 			OutValue = First;
 			return FPropertyAccess::Success;
 		}
-		FResolvedPropertyValue Resolved;
-		if (PathTarget)
-		{
-			if (!ResolveBoundPath(Object.Get(), ResolveTarget(), Resolved)) return FPropertyAccess::Fail;
-		}
-		else
-		{
-			DObject* Owner = nullptr;
-			const auto* Property = ResolveMember(Owner);
-			Resolved = {Property, Owner, ArrayIndex.value_or(0)};
-		}
-		if (!MatchesValueType<TValue>(Resolved.Property)) return FPropertyAccess::Fail;
+		return PropertyValue.GetValueData(OutValue);
+	}
+
+	template<typename TValue>
+	auto FPropertyValueImpl::GetValueData(TValue& OutValue) const -> FPropertyAccess::Result
+	{
+		auto Node = Binding.Pin();
+		if (!Node) return FPropertyAccess::Fail;
+		const auto Address = Node->GetReadAddress();
+		if (!Address || !MatchesValueType<TValue>(Address->Property)) return FPropertyAccess::Fail;
+		const auto& Resolved = *Address;
 		if constexpr (std::is_same_v<TValue, FPropertyEnumValue>)
 		{
 			const auto* Field = static_cast<const FEnumProperty*>(Resolved.Property);
@@ -667,48 +701,28 @@ namespace Durin::PropertyEditor
 	auto FPropertyHandleBase::IsEditable() const -> bool
 	{
 		if (!PerObject.empty()) return std::ranges::all_of(PerObject, [](const auto& H) { return H->IsEditable(); });
-		if (PathTarget)
-		{
-			const auto Target = ResolveTarget();
-			FResolvedPropertyValue Leaf;
-			return ResolveBoundPath(Object.Get(), Target, Leaf) && IsEditablePath(Target) && IsSupportedMember(Target.LeafProperty);
-		}
-		DObject* Owner = nullptr;
-		const auto* Property = ResolveMember(Owner);
-		return Owner && IsSupportedMember(Property) && IsEditablePath(FPropertyEditTarget::ForMember(Owner, Property, ArrayIndex.value_or(0)));
+		const auto Target = ResolveTarget();
+		FResolvedPropertyValue Leaf;
+		return ResolveBoundPath(Target.Object, Target, Leaf) && IsEditablePath(Target) && IsSupportedMember(Target.LeafProperty);
 	}
 
 	auto FPropertyHandleBase::ResolveTarget() const -> FPropertyEditTarget
 	{
 		if (!PerObject.empty()) return PerObject.front()->ResolveTarget();
-		if (PathTarget)
-		{
-			auto Target = *PathTarget;
-			Target.Object = Object.Get();
-			if (!Target.ResolveContainerRow()) Target.Object = nullptr;
-			return Target;
-		}
-		const auto [Owner, Property, Index] = GetLayoutProperty();
-		auto Target = FPropertyEditTarget::ForMember(Owner, IsSupportedMember(Property) ? Property : nullptr, Index.value_or(0));
-		if (!Index && Property && Property->GetArrayDim() > 1) Target.Path.back().Selector = EPropertyPathSelector::None;
-		return Target;
+		auto Node = GetPropertyNode();
+		return Node ? Node->ResolveTarget() : FPropertyEditTarget{};
 	}
 
 	auto FPropertyHandleBase::GetLayoutProperty() const -> FLayoutProperty
 	{
-		if (PathTarget)
-		{
-			const auto Target = ResolveTarget();
-			if (Target.Path.size() != 1 || !Target.Validate() || Target.SnapshotContainer != Target.Object
-				|| Target.SnapshotProperty != Target.MemberProperty) return {};
-			auto* Property = Target.Object->GetClass()->FindPropertyByName(Target.MemberProperty->NamePrivate);
-			if (Property != Target.MemberProperty) return {};
-			return {Target.Object, Property, Target.SnapshotArrayIndex};
-		}
-		auto* Owner = Object.Get();
-		auto* Property = Owner ? Owner->GetClass()->FindPropertyByName(Member) : nullptr;
-		if (Property && ArrayIndex.value_or(0) >= Property->GetArrayDim()) Property = nullptr;
-		return {Owner, Property, ArrayIndex};
+		const auto Target = ResolveTarget();
+		if (!Target.Object || Target.Path.size() != 1 || Target.SnapshotContainer != Target.Object
+			|| Target.SnapshotProperty != Target.MemberProperty || !Target.MemberProperty) return {};
+		auto* Property = Target.Object->GetClass()->FindPropertyByName(Target.MemberProperty->NamePrivate);
+		if (Property != Target.MemberProperty || Target.SnapshotArrayIndex >= Property->GetArrayDim()) return {};
+		const bool Whole = Target.Path.front().Selector == EPropertyPathSelector::None;
+		if ((!Whole || Property->GetArrayDim() == 1) && !Target.Validate()) return {};
+		return {Target.Object, Property, Whole ? std::nullopt : std::optional(Target.SnapshotArrayIndex)};
 	}
 
 	auto FPropertyHandleBase::SetValue(const int8& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result
@@ -879,9 +893,9 @@ namespace Durin::PropertyEditor
 			return std::unexpected(Kind);
 		};
 		if (!PerObject.empty()) return Fail(EPropertyWriteFailure::Access, "A shared draft cannot represent multiple property roots.");
-		const TStrongObjectPtr<DObject> Owner(Object.Get());
-		if (!Owner) return Fail(EPropertyWriteFailure::Access, "The reflected-property edit target is no longer live.");
 		const auto Target = ResolveTarget();
+		const TStrongObjectPtr<DObject> Owner(Target.Object);
+		if (!Owner) return Fail(EPropertyWriteFailure::Access, "The reflected-property edit target is no longer live.");
 		if (auto Valid = Target.Validate(); !Valid)
 			return Fail(EPropertyWriteFailure::Access, FormatPropertyEditPathError(Valid.error()));
 		if (GEditor && GEditor->IsShutdownRequested())
@@ -926,8 +940,9 @@ namespace Durin::PropertyEditor
 			});
 			return Result ? FPropertyAccess::Success : FPropertyAccess::Fail;
 		}
-		const bool Coordinates = !Pending && std::is_same_v<TValue, double> && PathTarget
-			&& FPropertyValueDraft::SupportsCoordinateDraft(*PathTarget);
+		const auto Node = GetPropertyNode();
+		const bool Coordinates = !Pending && std::is_same_v<TValue, double> && Node && Node->GetObject()
+			&& FPropertyValueDraft::SupportsCoordinateDraft(Node->GetPath());
 		auto Result = PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshotPayload& Before)
 			-> std::expected<bool, std::string> {
 			// Copy the live root on every preview to preserve edits to sibling fields.

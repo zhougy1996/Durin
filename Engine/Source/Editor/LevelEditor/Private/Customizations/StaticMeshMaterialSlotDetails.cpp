@@ -147,9 +147,7 @@ namespace Durin::LevelEditor
 				// Slot indices alone are unsafe across a mesh swap, reimport or history replay.
 				struct FSlot { FName Name; FObjectKey Material; EStaticMeshMaterialSource Source; };
 				auto Slots = std::make_shared<std::vector<FSlot>>();
-				auto Current = [Weak, Slots, Mesh = FObjectKey(Component->GetStaticMesh()), Stored = Model.HasStoredOverrides(),
-					Valid = Context.IsCurrent] {
-					if (!Valid()) return false;
+				auto MatchesSlots = [Weak, Slots, Mesh = FObjectKey(Component->GetStaticMesh()), Stored = Model.HasStoredOverrides()] {
 					auto* Target = Weak.Get();
 					if (!Target || Mesh != FObjectKey(Target->GetStaticMesh())
 						|| Stored != !Target->GetOverrideMaterials().empty()) return false;
@@ -165,6 +163,7 @@ namespace Durin::LevelEditor
 					}
 					return true;
 				};
+				auto Current = [Valid = Context.IsCurrent, MatchesSlots] { return Valid() && MatchesSlots(); };
 				auto Submit = [Weak, Current, Prepare = Context.PrepareWrite, Error = Context.ReportError](auto Edit) {
 					if (!Current() || !Prepare() || !Current()) return false;
 					FPropertyView View;
@@ -206,8 +205,8 @@ namespace Durin::LevelEditor
 					Clear->SetName("ClearMaterialOverrides");
 					Box->AddChild(Clear);
 				}
-				return {Box, [Current, Pickers = std::move(Pickers)] {
-					if (!Current()) return false;
+				return {Box, [MatchesSlots, Pickers = std::move(Pickers)] {
+					if (!MatchesSlots()) return false;
 					for (const auto& Picker : Pickers) Picker->Refresh();
 					return true;
 				}};

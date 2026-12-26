@@ -1,4 +1,6 @@
 #include "PropertyEditor/DetailPanel.h"
+#include "PropertyEditor/DetailLayoutBuilderImpl.h"
+#include "PropertyEditor/PropertyEditing.h"
 #include "DObject/Object.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Profiling/Profiling.h"
@@ -43,7 +45,7 @@ namespace Durin
 		private:
 			TWeakObjectPtr<DObject> SelectedObject;
 			FPropertyView PropertyView;
-			std::optional<FDetailLayoutBuilder> CachedLayout;
+			std::optional<FDetailLayoutBuilderImpl> CachedLayout;
 			const DClass* CachedClass = nullptr;
 			bool bLayoutCacheInvalidated = false;
 		};
@@ -67,21 +69,23 @@ namespace Durin
 		else
 		{
 			const DClass* Class = Object->GetClass();
-			if (CachedClass != Class || (CachedLayout && !CachedLayout->IsCacheValid()))
+			if (CachedClass != Class || (CachedLayout && (!CachedLayout->IsCacheValid()
+				|| CachedLayout->EnsureDataIsValid() != PropertyEditor::EPropertyDataValidationResult::DataValid)))
 				CachedLayout.reset();
 			CachedClass = Class;
 		}
 
-		std::optional<FDetailLayoutBuilder> FrameLayout;
+		std::optional<FDetailLayoutBuilderImpl> FrameLayout;
 		auto& Layout = bCacheLayout ? CachedLayout : FrameLayout;
 		if (!Layout)
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Details.BuildLayout");
-			Layout.emplace(std::string_view{}, Options.HostContext);
+			Layout.emplace();
+			Layout->SetHostContext(Options.HostContext);
 			Layout->ApplyRegisteredCustomizations(Object);
 			Layout->AddDefaultProperties(Object);
 			Layout->AddDefaultFunctions();
-			if (bCacheLayout) Layout->ClearHostContext();
+			if (bCacheLayout) Layout->SetHostContext(nullptr);
 		}
 		FDetailLayoutBuilderResult Declared;
 		Result.bTableDrawn = MonaImGui::PropertyEdit::BeginTable(Options.PropertyTableId);

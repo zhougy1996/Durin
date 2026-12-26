@@ -2,13 +2,40 @@
 
 Summary: Define Details composition, layout cache invalidation, and property view ownership.
 
-Modules: DurinEd, MonaImGui, CoreDObject
+Modules: DurinEd, Mona, EditorStyle, MonaImGui, CoreDObject
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 
 ## View Ownership And Submission
 
-A host creates `IDetailsView`, binds an object with `SetObject()`, and draws it
+### Mona view
+
+Use the `CreateDetailView` overload taking a weak `IMonaDetailsHost`, transaction
+history, workspace commands and an optional row projection. Mount `AsWidget()`
+and drive `Tick()` while the panel is open. The host supplies the object list,
+header, reference actions, write handoff and a context for each layout.
+Keep workspace commands alive until the view closes. `MDetailsView` builds the
+property maps. `MDetailsViewBase` owns the widget tree, search, expansion,
+subscriptions, row bindings and active numeric gesture. DurinEd uses EditorStyle
+privately for group arrows and reset icons.
+
+The view drains deferred actions in order before checking live targets. Nested
+ticks cannot traverse a partially updated form. Layout invalidation requests
+one rebuild. A tick checks the host, registration and layout dependencies, then
+validates each root list including embedded owners. Structural changes rebuild
+the affected presentation after traversal. During a captured map-key edit,
+defer validation of the retired element until release.
+
+Passive custom refresh checks the row generation, owners, edit condition
+and row-specific dependencies. `IsRowCurrent` is valid only within that pass.
+Commands and pickers use `IsCurrent` to check the selection and layout again.
+`PrepareWrite` rechecks after settling an active edit and after host handoff.
+`Close` cancels any remaining preview, drops deferred actions, removes listeners
+and retires the row generation. Repeated close calls are safe.
+
+### Immediate view
+
+An ImGui host creates `IDetailsView`, binds an object with `SetObject()`, and draws it
 each frame. `IDetailsView` owns the weak selection, layout, and property
 interaction state. Hosts embedding individual controls may own an `FPropertyView`
 and call `EditProperty()` directly.
@@ -128,11 +155,21 @@ tooltip, and supplied keywords. Category matches include descendants.
 Search temporarily opens matching branches and restores normal collapse
 state when cleared.
 
-`FDetailLayoutBuilder::VisitVisibleRows` traverses the same filtered,
-sorted rows as `DrawRows`. Each segment of the group path carries an identifier,
-caption and initial collapse state. Consume owner, property, array index, options and path during
-the visit. The optional custom visitor receives the inspected owner of the current
-child layout, the widget declaration and its group path. Immediate-only
+Use `CreateDetailLayoutBuilder` for a root and `IDetailLayoutBuilder::CreateChildLayout`
+for an embedded object. Each layout owns its host services and shares the parent’s
+property roots. The immediate panel borrows host services only during construction.
+Both `CustomizeDetails` and `FinalizeDetails` receive `IDetailLayoutBuilder&`.
+
+`FDetailLayoutBuilderImpl` owns stable `FDetailCategoryImpl` and `FDetailItemNode`
+instances. A property item stores its `FDetailPropertyRow` with a view-bound
+member handle and a separate fixed slot index. Search updates filtered child
+lists. Reacquire the spans from `GetRootTreeNodes` and `GetChildren` after a
+filter change. Expansion belongs to the host and leaves property nodes intact.
+
+`WalkDetailTree` supplies the same order and child traversal to `DrawRows` and
+the retained projection. ImGui can skip a collapsed subtree. Mona collects
+group identifiers, captions and initial collapse state along the path, and
+uses `IDetailTreeNode::GetRow` or `GetWidgetRow` for each placement. Immediate-only
 callbacks and function buttons stay outside the retained projection.
 
 ## Typed Metadata Presentation
@@ -214,6 +251,9 @@ The storage and retention rules live in
 
 ## Related Code
 
+- `Engine/Source/Editor/DurinEd/Public/PropertyEditor/MonaDetailsView.h`
+- `Engine/Source/Editor/DurinEd/Private/PropertyEditor/MDetailsViewBase.cpp`
+- `Engine/Source/Editor/DurinEd/Private/PropertyEditor/MDetailsView.cpp`
 - `Engine/Source/Editor/DurinEd/Private/PropertyEditor/DetailPanel.cpp`
 - `Engine/Source/Editor/DurinEd/Private/PropertyEditor/DetailLayoutBuilder.cpp`
 - `Engine/Source/Editor/DurinEd/Public/PropertyEditor/DetailCustomization.h`

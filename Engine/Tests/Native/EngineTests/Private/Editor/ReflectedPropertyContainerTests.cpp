@@ -697,12 +697,13 @@ TEST(FReflectedPropertyEditSessionTests, CommonMapKeysKeepOwnerValuesAndRejectPa
 	ASSERT_TRUE(History->Redo());
 	EXPECT_EQ(Key->GetValue(Name), FPropertyAccess::Fail);
 
-	FDetailLayoutBuilder First, Second;
-	First.ApplyRegisteredCustomizations(A.Get());
-	Second.ApplyRegisteredCustomizations(B.Get());
-	First.AddDefaultProperties(A.Get(), false);
-	Second.AddDefaultProperties(B.Get(), false);
-	const FDetailLayoutBuilder* Layouts[]{&First, &Second};
+	const auto First = CreateDetailLayoutBuilder();
+	const auto Second = CreateDetailLayoutBuilder();
+	First->ApplyRegisteredCustomizations(A.Get());
+	Second->ApplyRegisteredCustomizations(B.Get());
+	First->AddDefaultProperties(A.Get(), false);
+	Second->AddDefaultProperties(B.Get(), false);
+	const IDetailLayoutBuilder* Layouts[]{First.get(), Second.get()};
 	std::shared_ptr<FCollectionPropertyEdit> Entry;
 	std::shared_ptr<FNumericPropertyEdit> NumberEdit;
 	for (const auto& Field : BuildCommonDetailRows(Layouts))
@@ -872,6 +873,9 @@ TEST(FReflectedPropertyEditSessionTests, MapKeyHandleFollowsOnlyItsOwnGestureThr
 	ASSERT_TRUE(Value);
 	auto Key = Value->GetKeyHandle();
 	auto Other = Value->GetKeyHandle();
+	std::weak_ptr<IPropertyHandleMap> Adapter = Map;
+	Map.reset();
+	EXPECT_TRUE(Adapter.expired());
 	FPropertyEditSession Session;
 	ASSERT_TRUE(Session.Begin(Key, true, true));
 	ASSERT_TRUE(Session.Update(std::string("Preview")));

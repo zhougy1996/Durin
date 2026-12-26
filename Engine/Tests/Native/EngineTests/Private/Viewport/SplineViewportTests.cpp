@@ -109,11 +109,11 @@ TEST(FSplineDetailsCustomizationTests, PreservesComponentPropertiesAndHidesRawCu
 	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.GetMutableSelectionSet().SelectComponent(Spline);
-	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor);
-	Builder.ApplyCustomization(Spline, *Durin::LevelEditor::CreateSplineDetailsCustomization());
+	const auto Builder = Durin::LevelEditor::CreateLevelDetailLayout(Editor);
+	Builder->ApplyCustomization(Spline, *Durin::LevelEditor::CreateSplineDetailsCustomization());
 
-	EXPECT_TRUE(Builder.IsDefaultPropertySuppressed(Spline, *SplineCurve, 0));
-	EXPECT_EQ(Builder.GetVisibleRowCount(), 1u);
+	EXPECT_TRUE(Builder->IsDefaultPropertySuppressed(Spline, *SplineCurve, 0));
+	EXPECT_EQ(Builder->GetVisibleRowCount(), 1u);
 
 	Durin::MarkObjectHierarchyAsGarbage(Actor);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -136,8 +136,8 @@ TEST(FSplineDetailsCustomizationTests, EmitsVisiblePropertyTableRows)
 	ASSERT_TRUE(Spline->SetClosedLoopAtPosition(3.0));
 	Context.ElementSelection.Select(Spline, {Durin::LevelEditor::EEditorSubElementKind::Point, 0});
 	ASSERT_EQ(Context.ElementSelection.GetElements().size(), 1u);
-	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor);
-	Builder.ApplyCustomization(Spline, *Durin::LevelEditor::CreateSplineDetailsCustomization());
+	const auto Builder = Durin::LevelEditor::CreateLevelDetailLayout(Editor);
+	Builder->ApplyCustomization(Spline, *Durin::LevelEditor::CreateSplineDetailsCustomization());
 
 	ImGuiContext* ImContext = ImGui::CreateContext();
 	ASSERT_NE(ImContext, nullptr);
@@ -154,7 +154,7 @@ TEST(FSplineDetailsCustomizationTests, EmitsVisiblePropertyTableRows)
 	if (bTableOpen)
 	{
 		Durin::FPropertyView PropertyView;
-		const Durin::FDetailLayoutBuilderResult Result = Builder.DrawRows(PropertyView, {});
+		const Durin::FDetailLayoutBuilderResult Result = Builder->DrawRows(PropertyView, {});
 		EXPECT_EQ(Result.VisibleRowCount, 1u);
 		EXPECT_GE(ImGui::TableGetRowIndex(), 11);
 		Durin::MonaImGui::PropertyEdit::EndTable();

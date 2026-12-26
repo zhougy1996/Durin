@@ -99,6 +99,13 @@ namespace Durin::PropertyEditor
 		return bLive;
 	}
 
+	auto FPropertyEditSession::CanEditNow(const IPropertyHandle& Handle) -> bool
+	{
+		// Sessions can edit snapshots for which there is no typed control.
+		if (Handle.PerObject.empty()) return Handle.ResolveTarget().GetEditState() == EPropertyEditState::Editable;
+		return std::ranges::all_of(Handle.PerObject, [](const auto& Item) { return CanEditNow(*Item); });
+	}
+
 	auto FPropertyEditSession::Begin(std::shared_ptr<IPropertyHandle> Handle, bool bShouldTransact,
 		bool bPreview, std::string* OutError) -> bool
 	{
@@ -106,7 +113,7 @@ namespace Durin::PropertyEditor
 		const auto Target = Handle->ResolveTarget();
 		if (!Target.Object && Target.MemberProperty) return Report(OutError, "The reflected-property edit target is no longer live.");
 		if (const auto Valid = Target.Validate(); !Valid) return Report(OutError, FormatPropertyEditPathError(Valid.error()));
-		if (Handle->GetEditState() != EPropertyEditState::Editable) return Report(OutError, "The property is not editable.");
+		if (!CanEditNow(*Handle)) return Report(OutError, "The property is not editable.");
 		std::vector<TStrongObjectPtr<DObject>> Targets;
 		if (Handle->PerObject.empty()) Targets.emplace_back(Target.Object);
 		else for (const auto& H : Handle->PerObject) Targets.emplace_back(H->ResolveTarget().Object);
@@ -240,7 +247,7 @@ namespace Durin::PropertyEditor
 			Report(OutError, "The property edit target is unavailable.");
 			Status = EFinishResult::Failed;
 		}
-		else if (Handle->GetEditState() != EPropertyEditState::Editable)
+		else if (!CanEditNow(*Handle))
 		{
 			Report(OutError, "The property is no longer editable.");
 			Status = EFinishResult::NoLongerEditable;

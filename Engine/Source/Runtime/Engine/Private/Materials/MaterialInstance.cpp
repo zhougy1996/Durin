@@ -582,7 +582,7 @@ namespace Durin
 		if (!IsDynamicInstance()) MarkPackageDirty();
 		UpdateMaterialParameters(std::span(&Info, 1));
 #if DURIN_WITH_EDITORONLY_DATA
-		if (!IsDynamicInstance()) OnObjectPropertyChanged().Broadcast(*this, {});
+		if (!IsDynamicInstance()) NotifyObjectPropertyChanged(*this, {});
 #endif
 		return {};
 	}

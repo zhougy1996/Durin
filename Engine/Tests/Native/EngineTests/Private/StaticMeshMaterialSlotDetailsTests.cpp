@@ -198,12 +198,12 @@ TEST(FStaticMeshMaterialSlotDetailsTests, CustomizationHidesCollectionsAndTransa
 	Component->SetStaticMesh(Mesh);
 	Component->GetPackage()->ClearDirty();
 
-	Durin::FDetailLayoutBuilder Builder("material");
-	Builder.ApplyCustomization(Component, *Durin::LevelEditor::CreateStaticMeshComponentDetailsCustomization());
-	EXPECT_EQ(Builder.GetVisibleRowCount(), 1u);
+	const auto Builder = Durin::CreateDetailLayoutBuilder("material");
+	Builder->ApplyCustomization(Component, *Durin::LevelEditor::CreateStaticMeshComponentDetailsCustomization());
+	EXPECT_EQ(Builder->GetVisibleRowCount(), 1u);
 	Durin::FProperty* OverridesProperty = Component->GetClass()->FindPropertyByName("OverrideMaterials");
 	ASSERT_NE(OverridesProperty, nullptr);
-	EXPECT_TRUE(Builder.IsDefaultPropertySuppressed(Component, *OverridesProperty, 0));
+	EXPECT_TRUE(Builder->IsDefaultPropertySuppressed(Component, *OverridesProperty, 0));
 	EXPECT_EQ(Component->GetClass()->FindPropertyByName("Material"), nullptr);
 	EXPECT_EQ(Component->GetClass()->FindPropertyByName("Materials"), nullptr);
 	EXPECT_EQ(Component->GetClass()->FindPropertyByName("MaterialOverrides"), nullptr);

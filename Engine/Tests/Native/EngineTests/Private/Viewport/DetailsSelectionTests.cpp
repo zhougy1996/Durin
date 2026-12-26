@@ -1,4 +1,5 @@
 #include "Panels/DetailsPanelTargeting.h"
+#include "Math/Operations.h"
 #include "Application/MonaApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "Panels/MonaDetails.h"
@@ -6,6 +7,7 @@
 #include "Viewport/TransformGizmoStateTarget.h"
 #include "Viewport/TransformProxy.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
+#include "PropertyEditor/MonaDetailsView.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "PropertyEditor/NumericPropertyEdit.h"
 #include "PropertyEditor/PropertyHandle.h"
@@ -62,10 +64,10 @@ namespace
 
 	auto BuildComponentPropertyRows(DSceneComponent& Component) -> std::vector<PropertyEditor::FRetainedPropertyRow>
 	{
-		FDetailLayoutBuilder Layout;
-		Layout.ApplyRegisteredCustomizations(&Component);
-		Layout.AddDefaultProperties(&Component, false);
-		return PropertyEditor::BuildVisiblePropertyRows(Layout);
+		const auto Layout = CreateDetailLayoutBuilder();
+		Layout->ApplyRegisteredCustomizations(&Component);
+		Layout->AddDefaultProperties(&Component, false);
+		return PropertyEditor::BuildVisiblePropertyRows(*Layout);
 	}
 
 	auto TabToField(FMonaWidgetRoot& Root) -> bool
@@ -518,6 +520,89 @@ TEST(FDetailsPanelTargetingTests, ReflectedLayoutRefreshIsPassiveAndRecoversUnav
 	EXPECT_TRUE(Rows.Refresh(Camera.Get()));
 	Camera->PostProcessBlendWeight = 1;
 	EXPECT_FALSE(Rows.Refresh(Camera.Get()));
+}
+
+TEST(FDetailsPanelTargetingTests, PassiveRotationTracksSilentSetterAcrossAllChannels)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
+	const auto Rotation = MakePropertyHandle(*Camera.Get(), "RelativeRotation");
+	FRetainedPropertyRefresh Rows;
+	std::array<double, 3> Angles{};
+	int Published = 0;
+	const std::array Channels{"Roll", "Pitch", "Yaw"};
+	for (size_t I = 0; I < Channels.size(); ++I)
+	{
+		const auto Binding = FNumericPropertyEdit::BindScalar(Rotation->GetChildHandle(Channels[I]));
+		ASSERT_TRUE(Binding);
+		Rows.Add(*Camera.Get(), Binding, Binding->Read(), [&, I](FNumericValue Value) {
+			Angles[I] = Value.AsDouble();
+			++Published;
+		});
+	}
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	EXPECT_EQ(Published, 0);
+	const auto Unit = Math::MakeQuaternionFromEulerDegrees({13., 17., -32.});
+	Camera->SetRelativeRotation(Unit);
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	EXPECT_EQ(Published, 3);
+	EXPECT_NEAR(Angles[0], 13., 1.e-8);
+	EXPECT_NEAR(Angles[1], 17., 1.e-8);
+	EXPECT_NEAR(Angles[2], -32., 1.e-8);
+	Camera->SetRelativeRotation(-Unit);
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	EXPECT_EQ(Published, 3);
+}
+
+TEST(FDetailsPanelTargetingTests, ReferenceDisplaysShortNameAndCopiesCurrentPathAfterOuterChanges)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	TStrongObjectPtr<DSkyLightComponent> Sky(NewObject<DSkyLightComponent>());
+	TStrongObjectPtr<DTextureCube> Outer(NewObject<DTextureCube>(GetTransientPackage(), "BeforeOuter"));
+	TStrongObjectPtr<DTextureCube> Texture(NewObject<DTextureCube>(Outer.Get(), "BeforeTexture"));
+	Tests::FTestEditorTransactorOwner History;
+	const auto Handle = MakePropertyHandle(*Sky.Get(), "TextureCube");
+	ASSERT_EQ(Handle->SetValue(FObjectKey(Texture.Get())), FPropertyAccess::Success);
+	auto Binding = std::make_shared<FObjectPropertyEdit>(Handle, *Handle->GetProperty());
+	FRetainedPropertyRefresh Rows;
+	int Published = 0;
+	auto Initial = Binding->Read();
+	ASSERT_TRUE(Initial);
+	EXPECT_EQ(Initial->Label, "BeforeTexture");
+	std::string Copied;
+	auto Control = MObjectReference::Create("Texture", DTextureCube::StaticClass(), *Initial,
+		[](FReferenceValue) { return false; }, {}, [](std::string Message) { ADD_FAILURE() << Message; }, {}, {},
+		{.Copy = [&](const std::string& Text) { Copied = Text; return true; }});
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
+	ASSERT_TRUE(Root.SetContent(Control));
+	Root.Update();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	Rows.Add(*Sky.Get(), Binding, Initial, [&](const FReferenceDisplay& Value) {
+		Control->Display(Value);
+		EXPECT_EQ(Value.Label, Texture->GetName());
+		++Published;
+	});
+	auto CheckCopy = [&] {
+		ASSERT_TRUE(Rows.RefreshVisibleOwners());
+		Copied.clear();
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::C, 0, EKeyModFlags::Control}));
+		EXPECT_EQ(Copied, Texture->GetObjectPath());
+	};
+	CheckCopy();
+	EXPECT_EQ(Published, 0);
+	ASSERT_TRUE(Texture->Rename("AfterTexture"));
+	CheckCopy();
+	ASSERT_TRUE(Texture->Rename("aftertexture"));
+	CheckCopy();
+	EXPECT_EQ(Published, 2);
+	ASSERT_TRUE(Outer->Rename("AfterOuter"));
+	CheckCopy();
+	ASSERT_TRUE(Texture->Rename(Texture->GetFName(), GetTransientPackage()));
+	CheckCopy();
+	EXPECT_EQ(Published, 2);
 }
 
 TEST(FDetailsPanelTargetingTests, ObjectReferenceUsesTypedHandleAndClearRespectsHistory)
@@ -1187,7 +1272,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	{
 		auto Read() const -> std::optional<FNumericValue> override { return 42.; }
 	};
-	auto LockedLayout = [](const FDetailLayoutBuilder& Layout) {
+	auto LockedLayout = [](const IDetailLayoutBuilder& Layout) {
 		FRetainedPropertyRow Row("Group", "Locked", std::make_shared<FLockedNumber>());
 		Row.Owner = Layout.GetObject();
 		return std::vector<FRetainedDetailRow>{std::move(Row)};
@@ -1410,6 +1495,81 @@ TEST(FDetailsPanelTargetingTests, SearchTemporarilyExpandsNestedGroups)
 	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Tab));
 	EXPECT_TRUE(std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus()));
 	EXPECT_FALSE(History->CanUndo());
+}
+
+TEST(FDetailsPanelTargetingTests, DeferredActionsPrecedeViewValidationAndStopAtClose)
+{
+	using namespace Durin;
+	struct FHost final : IMonaDetailsHost
+	{
+		int Builds = 0;
+		bool ReadOnly = false;
+		TStrongObjectPtr<DSceneComponent> Component{NewObject<DSceneComponent>()};
+		auto IsSelectionCurrent() const -> bool override { return true; }
+		auto IsHeaderCurrent() -> bool override { return true; }
+		auto BuildHeader(const std::shared_ptr<MVerticalBox>&) -> FDetailsViewObjects override
+		{
+			++Builds;
+			return {{Component.Get()}, ReadOnly};
+		}
+		auto CreateHostContext() -> std::shared_ptr<IDetailHostContext> override { return {}; }
+		auto PrepareWrite() -> bool override { return true; }
+		auto ReportError(std::string Error) -> void override { ADD_FAILURE() << Error; }
+	};
+	Tests::FTestEditorTransactorOwner History;
+	auto Commands = MakeDetailsHistoryCommands(*History.Get());
+	const auto Host = std::make_shared<FHost>();
+	const auto View = CreateDetailView(Host, *History.Get(), Commands);
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	FEditorStyle Theme;
+	ASSERT_TRUE(Theme.Publish({}));
+	Root.SetStyleSource(Theme.GetSource());
+	View->Tick();
+	ASSERT_EQ(Host->Builds, 1);
+	Root.Update();
+	std::shared_ptr<MNumericDrag> Number;
+	for (int Index = 0; Index < 12 && !Number; ++Index)
+	{
+		ASSERT_TRUE(TabToField(Root));
+		Number = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+	}
+	ASSERT_TRUE(Number);
+	Root.Update();
+	const auto Bounds = Number->GetArrangedGeometry().Clip;
+	auto Point = (Bounds.Min + Bounds.Max) * 0.5f;
+	ASSERT_EQ(PickNumber(Root, Point), Number);
+	Root.Dispatch({EMonaInput::Down, Point});
+	Point.x += 40;
+	Root.Dispatch({EMonaInput::Move, Point});
+	ASSERT_EQ(Root.GetCapture(), Number);
+	ASSERT_NE(Host->Component->GetRelativeLocation(), FVector3(0));
+	int Actions = 0;
+	View->EnqueueDeferredAction([&] {
+		++Actions;
+		View->InvalidateLayoutCache();
+		View->Tick();
+		View->EnqueueDeferredAction([&] {
+			EXPECT_EQ(Host->Builds, 1);
+			++Actions;
+			Host->ReadOnly = true;
+		});
+	});
+	View->Tick();
+	EXPECT_EQ(Actions, 2);
+	EXPECT_EQ(Host->Builds, 2);
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_EQ(Host->Component->GetRelativeLocation(), FVector3(0));
+	Root.Dispatch({EMonaInput::Up, Point});
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	View->Tick();
+	EXPECT_EQ(Host->Builds, 2);
+	View->EnqueueDeferredAction([&] { View->Close(); });
+	View->EnqueueDeferredAction([&] { ++Actions; });
+	View->Tick();
+	View->Close();
+	EXPECT_EQ(Actions, 2);
 }
 
 TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLifetime)
@@ -1695,7 +1855,7 @@ TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
 	auto Stack = std::make_shared<MVerticalBox>();
 	for (size_t I = 0; I < Fields.size(); ++I)
 	{
-		auto Number = LevelEditor::MakeMonaNumber(Fields[I].Label, *Numbers[I]);
+		auto Number = Durin::MakeMonaNumber(Fields[I].Label, *Numbers[I]);
 		Formats[I] = std::format("{}     %.{}f{}{}", Number.Caption, Number.Precision,
 			Number.Units.empty() ? "" : " ", Number.Units);
 		Controls[I] = MNumericDrag::Create(Numbers[I]->Read().value(), Number, Edit);

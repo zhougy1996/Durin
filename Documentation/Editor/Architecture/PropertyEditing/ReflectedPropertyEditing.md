@@ -4,7 +4,7 @@ Summary: Define detached property validation, stable edit targets, notifications
 
 Modules: DurinEd, CoreDObject
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 
 ## Scope And Ownership
 
@@ -40,7 +40,10 @@ Map removal and key rename may have no leaf in the candidate; in that case the
 leaf container is null and the full draft root remains available.
 
 `DObject::PostEditChangeProperty(const FPropertyChangedEvent&)` is the common
-notification hook. Its default implementation is a no-op.
+notification hook. Its default implementation calls `NotifyObjectPropertyChanged`,
+which invalidates edit permissions before broadcasting `OnObjectPropertyChanged`.
+Call the base implementation from overrides. Producers outside this hook use
+`NotifyObjectPropertyChanged` to preserve ordering.
 
 Undo/Redo calls `PreEditUndo()` once per distinct resolved participant before
 loading records. Once all records have been applied, components receive completion
@@ -96,6 +99,68 @@ handles, soft/weak semantics, and collector retention follow
 [Transaction records](../Transactions/TransactionRecords.md#retention-neutral-property-payload).
 The detached `FPropertyValueSnapshot` adapter is available outside history;
 committed property records use collector enumeration rather than manual roots.
+
+## Property Node Lifetime
+
+[Property nodes](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/PropertyNode.cpp)
+belong to DurinEd. A Details layout owns a list of object roots. Pass the
+parent layout to a child builder before applying its customizations and
+calling `AddChildLayout()`. Embedded and external rows for the same live owner
+then share one root. Independent layouts have separate root lists. Multi-object
+handles compose per-owner bindings in selection order.
+
+Each object root references its object weakly and owns its item nodes.
+Parents own their lazily created children. Parent links and view handle
+bindings are weak. Identity includes the reflected path, selectors, storage
+leaf and any projected channel. Roll, Pitch and Yaw have separate nodes even
+though they write the same quaternion. Each property node keeps its path for fresh resolution against the current owner.
+
+`MakePropertyHandle()` creates a standalone tree. Its descendant handles can
+outlive the original handle. `BuildVisiblePropertyRows()` also returns
+independent bindings that survive a temporary layout. Layout lookups and
+`BuildVisibleDetailRows()` or `BuildCommonDetailRows()` bindings expire with
+their view even if independent rows retain the same root. Finish active edits
+before releasing a view or its roots.
+
+Array and map adapters borrow node bindings. The container node tracks
+structural notifications, replay and observed count changes. It owns the
+current elements and drops them on invalidation. A bound target checks its
+weak container node and revision before resolving an element. Dropping an
+adapter does not retire an element. A successful map rename gives the writer
+a private path so peer handles cannot follow its gesture.
+
+## Read Addresses And Validation
+
+`FItemPropertyNode::GetReadAddress()` can reuse the resolved property,
+containing storage and physical index for an inline field on a live object.
+Each root supplies one address. `FObjectPropertyNode::GetReadAddressUncached()`
+resolves a miss. A hit still checks the root, class and object generation
+before reading the current value. Multi-object handles compare live values
+across roots. Stable addresses carry no equality or write-permission guarantee.
+
+`EPropertyNodeFlags::RequiresValidation` propagates through dynamic ancestors.
+Array and map paths, logical rows, unverified external storage and arbitrary
+accessors stay on live resolution. Intrinsic vector axes use stable inline
+storage. The presentation model keeps comparison samples and obtains storage from
+the node. Reinstancing retires the old root. Undo and redo clear cached
+addresses recursively. Writes and transaction drafts resolve live targets
+independently of the passive read cache.
+
+Call `IDetailLayoutBuilder::EnsureDataIsValid()` before passive refresh.
+The root polls tracked containers and defers size-driven branch rebuilds
+until traversal finishes. `ChildrenRebuilt` and `ArraySizeChanged` refresh
+Mona rows. `PropertiesChanged` and `ObjectInvalid` require a new layout.
+Mona defers row replacement during a captured map-key edit. The immediate
+Details view discards an invalid cached layout. Continue to notify structural
+changes even when the element count stays the same.
+
+`FPropertyReadScope` spans root validation and passive display reads. A single-owner
+array row can skip its second size read when the node verified the count in this
+pass and the binding revision still matches. Nested traversal, publication, edits
+and notifications retire the sample. The next tick always polls the live count.
+Map intersections, mixed owners, selectors and write targets keep their live checks.
+A direct collection member uses the owner's edit-state epoch for permission only.
+Element addresses and permissions through dynamic selectors stay uncached.
 
 ## Edit Targets
 
@@ -271,7 +336,9 @@ Each [retained row](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEdit
 
 Boolean activation, enum selection and reference assignment each use one typed handle write. Hard references use `FObjectKey`, soft references use the authored `FSoftObjectPath` and weak references use `FWeakObjectPtr`. Clear submits the empty value of the same type. Direct weak snapshots compare the stored keys so clearing an expired reference is observable. Ordinary object comparison still treats two unresolved weak values as equal. Undo can restore a weak target only while it remains available. Preserve owner validation and any enclosing transaction. Selection highlights and dismissed choices do not publish. Register each binding under its owner in `FRetainedPropertyRefresh`. Notifications identify pending rows and history replay requests a full read. For silent writes, sample the specified live owner in a single-object form or call `RefreshVisibleOwners` on a validated aggregate layout. An expired owner requires rebuilding the results.
 
-For editable, single-owner numbers, booleans and enums in stable inline storage, the refresh registry checks the owner generation, edit permission and stored bits before rereading the binding. A changed value, a pending notification or history replay triggers the typed read. This keeps direct setters and Gizmo movement visible on the next refresh. Conditional fields, projected rotations, dynamic containers, mixed selections and references keep their live checks. A storage comparison never authorizes a write.
+Each retained binding has a [presentation model](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/Presentation/PropertyEditor/PropertyEditor.cpp). For a single stable field it compares scalar bits, case-sensitive names or reference identity and availability before reading the display value. A fixed array summary has no element address. It reads the collection size. Direct setters and Gizmo movement remain visible on the next refresh. Dynamic rows and mixed selections keep live reads.
+
+Loaded references show the object's short name or the Actor's editor label. Moving a target to a different Outer does not change this label. Copy and Browse resolve the object key when invoked. Soft references preserve the exact authored path for actions and inspect availability without loading. Unloaded references show the last segment and state. Actor labels can change independently of the object name. These rows require no global name or path revision.
 
 Display callbacks must stay passive. Clear the registry before discarding the form. No immediate property view participates in this lifecycle.
 
@@ -283,9 +350,11 @@ Use `GetValue(FQuat&)` and `SetValue(const FQuat&)` on a quaternion handle. Requ
 
 `GetProperty()` describes the displayed field. Use `GetStorageProperty()` to match change notifications. Each angle writes the normalized quaternion through its [property handle](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/PropertyHandle.cpp). Validation, access checks and transaction snapshots use the real owner path. Reset changes only the chosen angle. Cancellation restores the quaternion captured at the start of the gesture.
 
-Sibling handles share the last accepted angles and a separate preview. An external orientation change or a new form can display a different equivalent representation. At pitch ±90° the [math conversion](../../../../Engine/Source/Runtime/Core/Public/Math/Operations.h) chooses zero yaw when deriving angles from storage. Assets store only the quaternion.
+Sibling handles share the last accepted angles and a separate preview. A passive traversal samples a stable quaternion once for its three channels. Nested refresh, notification, publication and traversal exit retire that sample. Action-time reads remain live. An external orientation change or a new form can display a different equivalent representation. At pitch ±90° the [math conversion](../../../../Engine/Source/Runtime/Core/Public/Math/Operations.h) chooses zero yaw when deriving angles from storage. Assets store only the quaternion.
 
 ## Edit conditions and defaults
+
+Stable item nodes cache the full display state, including hidden and disabled conditions, against `GetPropertyEditStateEpoch()`. This game-thread epoch covers cross-object dependencies such as a volume and its box. A reflected notification, undo/redo or object graph replacement invalidates permissions. A silent setter that changes an input to `CanEditChange` or an edit condition must call `InvalidatePropertyEditState()` before observers run. Ordinary value changes that cannot affect permissions need no such call. Owner lifetime and dynamic paths are checked independently.
 
 `FPropertyEditTarget::GetEditState` checks the reflected path, read-only flags and the owner's `CanEditChange`. The two property views, handle writes and session completion share this policy. Publication rechecks access after proposal callbacks. The [expression evaluator](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/EditCondition.cpp) caches parsed syntax by expression text and reads sibling fields from the current object or enclosing struct on every evaluation.
 

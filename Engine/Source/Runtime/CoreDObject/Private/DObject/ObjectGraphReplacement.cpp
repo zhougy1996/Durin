@@ -1,4 +1,5 @@
 #include "DObject/ObjectGraphReplacement.h"
+#include "DObject/ObjectDelegates.h"
 #include "DObject/SoftObjectPathServices.h"
 
 #include "DObject/Class.h"
@@ -840,6 +841,7 @@ namespace Durin
 		for (const auto& Pair : Impl->Packages)
 			Pair.Prepared->CommitPreparedPackageRegistration(Pair.Current);
 		Impl->References.Impl->Commit();
+		InvalidatePropertyEditState();
 		for (const auto& P : Impl->Participants) P->Commit();
 		Durin::Private::InvalidateSoftObjectCaches();
 		Impl->State = FImpl::EState::Committed;

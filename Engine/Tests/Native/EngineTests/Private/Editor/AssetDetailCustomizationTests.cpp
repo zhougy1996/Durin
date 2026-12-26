@@ -2,7 +2,7 @@
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
-#include "PropertyEditor/DetailLayoutBuilder.h"
+#include "PropertyEditor/DetailCustomization.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "PropertyEditor/DetailPanel.h"
 #include "TextureBuildSettingsDetails.h"
@@ -37,20 +37,20 @@ TEST(FAssetDetailCustomizationTests, PreservesTextureControlsAndCollectionDeclar
 {
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	auto* Collection = Durin::NewObject<Durin::DMaterialParameterCollection>();
-	Durin::FDetailLayoutBuilder TextureLayout;
-	TextureLayout.ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails());
-	EXPECT_EQ(TextureLayout.GetVisibleRowCount(), TextureRowCount);
+	const auto TextureLayout = Durin::CreateDetailLayoutBuilder();
+	TextureLayout->ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails());
+	EXPECT_EQ(TextureLayout->GetVisibleRowCount(), TextureRowCount);
 	for (const char* Name : TextureControls)
 	{
 		auto* Property = Texture->GetClass()->FindPropertyByName(Name);
 		ASSERT_NE(Property, nullptr);
-		EXPECT_TRUE(TextureLayout.IsDefaultPropertySuppressed(Texture, *Property, 0));
+		EXPECT_TRUE(TextureLayout->IsDefaultPropertySuppressed(Texture, *Property, 0));
 	}
-	Durin::FDetailLayoutBuilder Search("Alpha Mip Mode");
-	Search.ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails());
-	EXPECT_EQ(Search.GetVisibleRowCount(), 1u);
-	Search.SetSearchText("Platform Bytes");
-	const auto Rows = Durin::PropertyEditor::BuildVisibleDetailRows(Search);
+	const auto Search = Durin::CreateDetailLayoutBuilder("Alpha Mip Mode");
+	Search->ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails());
+	EXPECT_EQ(Search->GetVisibleRowCount(), 1u);
+	Search->SetSearchText("Platform Bytes");
+	const auto Rows = Durin::PropertyEditor::BuildVisibleDetailRows(*Search);
 	ASSERT_EQ(Rows.size(), 1u);
 	const auto& Status = std::get<Durin::PropertyEditor::FRetainedCustomRow>(Rows.front());
 	EXPECT_EQ(Status.Owner.Get(), Texture);
@@ -60,10 +60,10 @@ TEST(FAssetDetailCustomizationTests, PreservesTextureControlsAndCollectionDeclar
 	EXPECT_TRUE(Content.Refresh());
 	Current = false;
 	EXPECT_FALSE(Content.Refresh());
-	Durin::FDetailLayoutBuilder CollectionLayout;
-	CollectionLayout.ApplyCustomization(Collection, *Durin::MaterialEditor::CreateMaterialParameterCollectionDetails());
-	EXPECT_EQ(CollectionLayout.GetVisibleRowCount(), 1u);
-	EXPECT_TRUE(CollectionLayout.IsDefaultPropertySuppressed(Collection, *Collection->GetClass()->FindPropertyByName("Declarations"), 0));
+	const auto CollectionLayout = Durin::CreateDetailLayoutBuilder();
+	CollectionLayout->ApplyCustomization(Collection, *Durin::MaterialEditor::CreateMaterialParameterCollectionDetails());
+	EXPECT_EQ(CollectionLayout->GetVisibleRowCount(), 1u);
+	EXPECT_TRUE(CollectionLayout->IsDefaultPropertySuppressed(Collection, *Collection->GetClass()->FindPropertyByName("Declarations"), 0));
 	Durin::MarkObjectHierarchyAsGarbage(Texture);
 	Durin::MarkObjectHierarchyAsGarbage(Collection);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -85,8 +85,8 @@ TEST(FAssetDetailCustomizationTests, PreservesPreviewCancellationAndAssetUndoRed
 	Durin::FPropertyViewContext Context{.ReportPropertyError = [&](std::string Message) { Error = Message; }};
 	Durin::FPropertyView View;
 	ASSERT_TRUE(View.HandleOwnerContext(Context, Texture));
-	Durin::FDetailLayoutBuilder TextureLayout;
-	TextureLayout.ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails());
+	const auto TextureLayout = Durin::CreateDetailLayoutBuilder();
+	TextureLayout->ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails());
 	auto* Resolution = Texture->GetClass()->FindPropertyByName("MaxResolution");
 	ASSERT_NE(Resolution, nullptr);
 	const auto Target = Durin::FPropertyEditTarget::ForMember(Texture, Resolution);
@@ -106,8 +106,8 @@ TEST(FAssetDetailCustomizationTests, PreservesPreviewCancellationAndAssetUndoRed
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Texture->GetMaxResolution(), 512u);
 	ASSERT_TRUE(View.HandleOwnerContext(Context, Collection));
-	Durin::FDetailLayoutBuilder CollectionLayout;
-	CollectionLayout.ApplyCustomization(Collection, *Durin::MaterialEditor::CreateMaterialParameterCollectionDetails());
+	const auto CollectionLayout = Durin::CreateDetailLayoutBuilder();
+	CollectionLayout->ApplyCustomization(Collection, *Durin::MaterialEditor::CreateMaterialParameterCollectionDetails());
 	auto* Declarations = Collection->GetClass()->FindPropertyByName("Declarations");
 	ASSERT_NE(Declarations, nullptr);
 	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, Durin::FPropertyEditTarget::ForMember(Collection, Declarations),

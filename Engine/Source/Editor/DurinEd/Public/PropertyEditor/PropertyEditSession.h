@@ -52,6 +52,7 @@ namespace Durin::PropertyEditor
 		static auto Accepted(EFinishResult Result) -> bool
 		{ return Result == EFinishResult::Closed || Result == EFinishResult::Deferred; }
 		static auto CanBegin() -> bool;
+		static auto CanEditNow(const IPropertyHandle& Handle) -> bool;
 		DURINED_API static auto CurrentWriter() -> FPropertyEditSession*&;
 		auto IsCurrent() const -> bool;
 		auto CloseRecording(bool bDiscard) -> bool;

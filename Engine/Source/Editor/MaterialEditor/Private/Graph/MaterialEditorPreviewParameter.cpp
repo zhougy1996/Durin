@@ -1,4 +1,5 @@
 #include "MaterialEditorPreviewParameter.h"
+#include "DObject/ObjectDelegates.h"
 #include "DObject/Package.h"
 
 #include "DObject/Class.h"
@@ -102,6 +103,7 @@ namespace Durin::MaterialEditor
 	{
 		for (const auto& [Id, Parameter] : Parameters)
 			if (Parameter) Parameter->Collection = nullptr;
+		if (!Parameters.empty()) InvalidatePropertyEditState();
 		Parameters.clear();
 	}
 

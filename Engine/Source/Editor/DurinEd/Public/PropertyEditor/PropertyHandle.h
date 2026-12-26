@@ -97,7 +97,7 @@ namespace Durin::PropertyEditor
 		auto GetStorageProperty() const -> const FProperty* { return ResolveTarget().LeafProperty; }
 		auto GetMemberProperty() const -> const FProperty* { return ResolveTarget().MemberProperty; }
 		virtual auto IsEditable() const -> bool = 0;
-		DURINED_API auto GetEditState() const -> EPropertyEditState;
+		virtual auto GetEditState() const -> EPropertyEditState = 0;
 		auto GetNumPerObjectValues() const -> size_t { return PerObject.empty() ? 1 : PerObject.size(); }
 		// A sample supplies the type for an indeterminate widget, never the displayed value.
 		auto GetFirstHandle() const -> const IPropertyHandle& { return PerObject.empty() ? *this : *PerObject.front(); }

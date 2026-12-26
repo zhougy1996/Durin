@@ -204,9 +204,9 @@ TEST(FReflectedPropertyViewTests, ArrayIndexEnumFiltersGenericArraysAndFallsBack
 	TestClass.SetChildProperties(&Property);
 	DObject Object(FObjectInitializer{.Class = &TestClass, .Name = "Object"});
 	const auto CountRows = [&](std::string_view Search = {}) {
-		FDetailLayoutBuilder Layout(Search);
-		Layout.AddDefaultProperties(&Object);
-		return Layout.GetVisibleRowCount();
+		const auto Layout = CreateDetailLayoutBuilder(Search);
+		Layout->AddDefaultProperties(&Object);
+		return Layout->GetVisibleRowCount();
 	};
 	Property.SetMetaData(FName("ArrayIndexEnum"), "Durin::ECollisionResponse");
 	EXPECT_EQ(CountRows(), 3u);
@@ -327,9 +327,9 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 	CheckCameraOverlap(false);
 
 	using namespace PropertyEditor;
-	FDetailLayoutBuilder Layout("Camera");
-	Layout.AddDefaultProperties(Component);
-	const auto Rows = BuildVisiblePropertyRows(Layout);
+	const auto Layout = CreateDetailLayoutBuilder("Camera");
+	Layout->AddDefaultProperties(Component);
+	const auto Rows = BuildVisiblePropertyRows(*Layout);
 	std::shared_ptr<FCollectionPropertyEdit> Count;
 	std::shared_ptr<FEnumPropertyEdit> Slot;
 	for (const auto& Row : Rows)
@@ -677,13 +677,14 @@ TEST(FReflectedPropertyViewTests, CommonLayoutsRespectSuppressedSlotsAndKeepFixe
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(A->Values[6], 7);
 	EXPECT_EQ(B->Values[6], 7);
-	FDetailLayoutBuilder First, Second;
-	First.ApplyRegisteredCustomizations(A.Get());
-	Second.ApplyRegisteredCustomizations(B.Get());
-	Second.HideProperty(MakePropertyHandle(*B.Get(), "Array", 0));
-	First.AddDefaultProperties(A.Get(), false);
-	Second.AddDefaultProperties(B.Get(), false);
-	const FDetailLayoutBuilder* Layouts[]{&First, &Second};
+	const auto First = CreateDetailLayoutBuilder();
+	const auto Second = CreateDetailLayoutBuilder();
+	First->ApplyRegisteredCustomizations(A.Get());
+	Second->ApplyRegisteredCustomizations(B.Get());
+	Second->HideProperty(MakePropertyHandle(*B.Get(), "Array", 0));
+	First->AddDefaultProperties(A.Get(), false);
+	Second->AddDefaultProperties(B.Get(), false);
+	const IDetailLayoutBuilder* Layouts[]{First.get(), Second.get()};
 	size_t Found = 0;
 	for (const auto& Entry : BuildCommonDetailRows(Layouts))
 	{
@@ -738,10 +739,38 @@ TEST(FReflectedPropertyViewTests, FixedSlotsShareScalarGesturesResetAndIndexedHi
 	EXPECT_EQ(Edit->Read(), 19.);
 	ASSERT_TRUE(History->Redo());
 	EXPECT_EQ(Edit->Read(), 7.);
-	Object->bEditable = false;
+	Object->SetEditable(false);
 	EXPECT_FALSE(Edit->IsEditable());
 	EXPECT_EQ(Second->SetValue(42), FPropertyAccess::Fail);
 	EXPECT_EQ(Edit->Read(), 7.);
+}
+
+TEST(FReflectedPropertyViewTests, NodeCachesPermissionUntilInvalidationButWritesValidateLive)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	GetPropertyViewHostTestReflection();
+	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
+	auto Handle = MakePropertyHandle(*Object.Get(), "Value");
+	const auto Before = Object->EditChecks;
+	for (int I = 0; I < 5; ++I) EXPECT_EQ(Handle->GetEditState(), EPropertyEditState::Editable);
+	EXPECT_EQ(Object->EditChecks, Before + 1);
+	Object->SetEditable(false);
+	EXPECT_EQ(Handle->GetEditState(), EPropertyEditState::ReadOnly);
+	EXPECT_EQ(Handle->GetEditState(), EPropertyEditState::ReadOnly);
+	EXPECT_EQ(Object->EditChecks, Before + 2);
+
+	// Simulate a reflected change and an independent policy change during submission.
+	Object->bEditable = true;
+	NotifyObjectPropertyChanged(*Object.Get(), {});
+	EXPECT_EQ(Handle->GetEditState(), EPropertyEditState::Editable);
+	EXPECT_EQ(Object->EditChecks, Before + 3);
+	Object->bEditable = false;
+	EXPECT_FALSE(Handle->IsEditable());
+	EXPECT_EQ(Handle->SetValue(7), FPropertyAccess::Fail);
+	EXPECT_EQ(Object->Value, 5);
+	InvalidatePropertyEditState();
+	EXPECT_EQ(Handle->GetEditState(), EPropertyEditState::ReadOnly);
 }
 
 TEST(FReflectedPropertyViewTests, RetainedReferencesPreserveAuthoredPathsAndWeakLifetime)
@@ -760,9 +789,9 @@ TEST(FReflectedPropertyViewTests, RetainedReferencesPreserveAuthoredPathsAndWeak
 	const auto Soft = Find("Soft");
 	const auto Weak = Find("Weak");
 	ASSERT_TRUE(Soft && Weak);
-	FDetailLayoutBuilder Layout("Weak");
-	Layout.AddDefaultProperties(Object.Get(), false);
-	const auto Filtered = BuildVisiblePropertyRows(Layout);
+	const auto Layout = CreateDetailLayoutBuilder("Weak");
+	Layout->AddDefaultProperties(Object.Get(), false);
+	const auto Filtered = BuildVisiblePropertyRows(*Layout);
 	ASSERT_EQ(Filtered.size(), 4u);
 	EXPECT_EQ(std::ranges::count(Filtered, Weak->GetMemberProperty(), &FRetainedPropertyRow::GetMemberProperty), 1);
 	EXPECT_EQ(std::ranges::count(Filtered, GetPropertyViewHostTestReflection().WeakProperty,
@@ -907,7 +936,7 @@ TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidat
 	EXPECT_EQ(Rows[0].ToolTip, "A value with property-edit bounds.");
 	ASSERT_TRUE(Binding->Begin(Error));
 	ASSERT_TRUE(Binding->Preview(6, Error));
-	Object->bEditable = false;
+	Object->SetEditable(false);
 	EXPECT_FALSE(Binding->Preview(7, Error));
 	Error.clear();
 	EXPECT_FALSE(Binding->Finish(true, Error));
@@ -929,7 +958,7 @@ TEST(FReflectedPropertyViewTests, RetainedScalarSeparatesSliderLimitsFromValidat
 	Object->Value = 7;
 	EXPECT_TRUE(Refresh.Refresh(Object.Get()));
 	EXPECT_EQ(Published, 1);
-	Object->bEditable = true;
+	Object->SetEditable(true);
 	EXPECT_FALSE(Refresh.Refresh(Object.Get()));
 	EXPECT_TRUE(Binding->IsEditable());
 	EXPECT_EQ(Binding->Read(), 7);
@@ -1083,7 +1112,7 @@ TEST(FReflectedPropertyViewTests, ReadOnlyCommitEndsRecordingAndAllowsImmediateH
 	std::vector<std::string> Reports;
 	const FPropertyViewContext Context{.ReportPropertyError = [&](std::string Message) { Reports.push_back(std::move(Message)); }};
 	ASSERT_TRUE(BeginPropertyViewHostPreview(View, Context, *First));
-	First->bEditable = false;
+	First->SetEditable(false);
 	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, FPropertyEditTarget::ForMember(Next.Get(), Reflection.Property),
 		[](FProperty* Field, void* Data, uint32 Index) { *Field->ContainerPtrToValuePtr<int32>(Data, Index) = 9; }, false));
 	EXPECT_EQ(Reports, (std::vector<std::string>{"The property is no longer editable."}));
@@ -1993,10 +2022,10 @@ TEST(FReflectedPropertyViewTests, ReflectedIntegerHandleReadsAndWritesInOneTrans
 	using namespace Durin::PropertyEditor;
 	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 	FPropertyViewTestTransactorOwner Transactions;
-	FDetailLayoutBuilder Layout;
-	Layout.ApplyRegisteredCustomizations(Object.Get());
-	EXPECT_FALSE(Layout.GetProperty("UnknownMember")->IsEditable());
-	const auto Reflected = Layout.GetProperty(GetPropertyViewHostTestReflection().Property->NamePrivate);
+	const auto Layout = CreateDetailLayoutBuilder();
+	Layout->ApplyRegisteredCustomizations(Object.Get());
+	EXPECT_FALSE(Layout->GetProperty("UnknownMember")->IsEditable());
+	const auto Reflected = Layout->GetProperty(GetPropertyViewHostTestReflection().Property->NamePrivate);
 	IPropertyHandle& Handle = *Reflected;
 	int32 Value = 0;
 	ASSERT_EQ(Handle.GetValue(Value), Durin::PropertyEditor::FPropertyAccess::Success);

@@ -1,14 +1,29 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "PropertyEditor/PropertyHandle.h"
-#include "DObject/WeakObjectPtr.h"
+#include "PropertyEditor/ItemPropertyNode.h"
 
 namespace Durin { class FPropertyValueDraft; class FMapProperty; }
 
 namespace Durin::PropertyEditor
 {
-	struct FRotationCache;
 	auto SupportsMap(const FMapProperty& Map) -> bool;
+
+	// The node owns the address. Only standalone bindings retain their root.
+	class FPropertyValueImpl
+	{
+	public:
+		explicit FPropertyValueImpl(FPropertyNodeBinding InBinding) : Binding(std::move(InBinding)) {}
+		auto GetEditState() const -> EPropertyEditState;
+		template<typename T>
+		auto GetValueData(T& OutValue) const -> FPropertyAccess::Result;
+		auto ReadRotation(const FItemPropertyNode& Node) const -> std::optional<double>;
+
+	private:
+		friend class FPropertyHandleBase;
+		FPropertyNodeBinding Binding;
+	};
 
 	// Resolves a reflected member or nested path on the bound object generation.
 	class FPropertyHandleBase : public IPropertyHandle
@@ -24,8 +39,14 @@ namespace Durin::PropertyEditor
 		static auto Combine(std::vector<std::shared_ptr<IPropertyHandle>> Handles) -> std::shared_ptr<IPropertyHandle>;
 		auto GetProperty() const -> const FProperty* override
 		{ return PerObject.empty() ? GetStorageProperty() : PerObject.front()->GetProperty(); }
-		FPropertyHandleBase(DObject& Object, FName Member, std::optional<uint32> ArrayIndex);
-		explicit FPropertyHandleBase(FPropertyEditTarget Target);
+		explicit FPropertyHandleBase(FPropertyNodeBinding InBinding) : PropertyValue(std::move(InBinding)) {}
+		auto GetPropertyValue() const -> const FPropertyValueImpl& { return PropertyValue; }
+		auto GetEditState() const -> EPropertyEditState override;
+		auto GetPropertyNode() const -> std::shared_ptr<FItemPropertyNode> { return PropertyValue.Binding.Pin(); }
+		auto MakeStandalone() const -> std::shared_ptr<IPropertyHandle>;
+		auto BindChild(FPropertyEditTarget Target) const -> std::shared_ptr<IPropertyHandle>;
+		auto GetStaticArrayElement(uint32 Index) const -> std::shared_ptr<IPropertyHandle>;
+		auto GetNodeBindings() const -> std::vector<FPropertyNodeBinding>;
 		auto GetChildHandle(FName Name) const -> std::shared_ptr<IPropertyHandle> override;
 		auto GetLayoutProperty() const -> FLayoutProperty;
 		auto SetValueFromSnapshot(const FPropertyValueSnapshot& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags)
@@ -108,18 +129,14 @@ namespace Durin::PropertyEditor
 		std::string LastError;
 
 	private:
-		auto ResolveMember(DObject*& OutOwner) const -> const FProperty*;
 		template<typename TValue>
 		auto ReadValue(TValue& OutValue) const -> FPropertyAccess::Result;
 		template<typename TValue>
 		auto SetValueWithFlags(const TValue& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result;
 		auto SetStructValue(const DStruct* Type, const void* Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result override;
 		bool bInteractiveChangeInProgress = false;
-		mutable std::shared_ptr<FRotationCache> RotationCache;
-
-		TWeakObjectPtr<DObject> Object;
-		FName Member;
-		std::optional<uint32> ArrayIndex;
-		std::optional<FPropertyEditTarget> PathTarget;
+		FPropertyValueImpl PropertyValue;
+		// A rename follows the writer only. Peers retain the original revision and key.
+		std::shared_ptr<FItemPropertyNode> EditedKey;
 	};
 }

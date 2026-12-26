@@ -1,4 +1,5 @@
 #include "Components/DirectionalLightComponent.h"
+#include "DObject/ObjectDelegates.h"
 
 #include "Rendering/LightSceneProxy.h"
 #include "Math/Operations.h"
@@ -63,14 +64,14 @@ namespace Durin
 
 	auto DDirectionalLightComponent::SetAtmosphereSunLight(bool bEnabled, int32 Index) -> void
 	{
-		bAtmosphereSunLight = bEnabled;
+		if (std::exchange(bAtmosphereSunLight, bEnabled) != bEnabled) InvalidatePropertyEditState();
 		AtmosphereSunLightIndex = std::clamp(Index, 0, 1);
 		MarkRenderStateDirty();
 	}
 
 	auto DDirectionalLightComponent::SetCastCloudShadows(bool bEnabled) -> void
 	{
-		bCastCloudShadows = bEnabled;
+		if (std::exchange(bCastCloudShadows, bEnabled) != bEnabled) InvalidatePropertyEditState();
 		MarkRenderStateDirty();
 	}
 

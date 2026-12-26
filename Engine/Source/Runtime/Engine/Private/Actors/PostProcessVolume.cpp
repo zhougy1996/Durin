@@ -1,4 +1,5 @@
 #include "Actors/PostProcessVolume.h"
+#include "DObject/ObjectDelegates.h"
 #include "DObject/Property.h"
 #include "Engine/World.h"
 #include "Math/DurinMath.h"
@@ -102,6 +103,7 @@ namespace Durin
 	{
 		if (bUnbound == Value) return;
 		bUnbound = Value;
+		InvalidatePropertyEditState();
 		RefreshRegistration();
 	}
 

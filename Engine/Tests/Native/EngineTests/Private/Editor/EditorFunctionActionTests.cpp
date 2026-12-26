@@ -1,5 +1,5 @@
 #include "PropertyEditor/EditorFunctionAction.h"
-#include "PropertyEditor/DetailLayoutBuilder.h"
+#include "PropertyEditor/DetailCustomization.h"
 #include "PropertyEditor/DetailPanel.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "MonaImGui.h"
@@ -260,38 +260,38 @@ TEST(FEditorFunctionTests, LayoutDeduplicatesInheritedActionsAndHonorsHiddenCate
 {
 	TStrongObjectPtr<DDerivedFunctionTarget> Target(NewObject<DDerivedFunctionTarget>());
 	const auto* Function = Target->GetClass()->FindFunctionByName("Run");
-	FDetailLayoutBuilder Layout("Test action");
-	Layout.ApplyRegisteredCustomizations(Target.Get());
-	Layout.ReplaceDefaultProperties();
-	Layout.EditCategory("Tools").AddFunction(*Function);
-	Layout.AddDefaultFunctions();
-	EXPECT_EQ(Layout.GetVisibleRowCount(), 1u);
-	FDetailLayoutBuilder Category;
-	Category.ApplyRegisteredCustomizations(Target.Get());
-	Category.AddDefaultFunctions();
-	Category.HideCategory("Actions");
-	EXPECT_EQ(Category.GetVisibleRowCount(), 0u);
+	const auto Layout = CreateDetailLayoutBuilder("Test action");
+	Layout->ApplyRegisteredCustomizations(Target.Get());
+	Layout->ReplaceDefaultProperties();
+	Layout->EditCategory("Tools").AddFunction(*Function);
+	Layout->AddDefaultFunctions();
+	EXPECT_EQ(Layout->GetVisibleRowCount(), 1u);
+	const auto Category = CreateDetailLayoutBuilder();
+	Category->ApplyRegisteredCustomizations(Target.Get());
+	Category->AddDefaultFunctions();
+	Category->HideCategory("Actions");
+	EXPECT_EQ(Category->GetVisibleRowCount(), 0u);
 }
 
 TEST(FEditorFunctionTests, SearchesGroupedActions)
 {
 	TStrongObjectPtr<DGroupedFunctionTarget> Target(NewObject<DGroupedFunctionTarget>());
-	FDetailLayoutBuilder Layout;
-	Layout.ApplyRegisteredCustomizations(Target.Get());
-	Layout.AddDefaultFunctions();
-	EXPECT_EQ(Layout.GetVisibleRowCount(), 2u);
-	Layout.SetSearchText("Restore defaults");
-	EXPECT_EQ(Layout.GetVisibleRowCount(), 1u);
-	Layout.SetSearchText("No matching action");
-	EXPECT_EQ(Layout.GetVisibleRowCount(), 0u);
-	Layout.SetSearchText("Run Action");
-	EXPECT_EQ(Layout.GetVisibleRowCount(), 1u);
-	Layout.SetSearchText("Actions");
-	EXPECT_EQ(Layout.GetVisibleRowCount(), 1u);
-	Layout.HideCategory("Actions");
-	EXPECT_EQ(Layout.GetVisibleRowCount(), 0u);
-	Layout.SetSearchText("");
-	EXPECT_EQ(Layout.GetVisibleRowCount(), 1u);
+	const auto Layout = CreateDetailLayoutBuilder();
+	Layout->ApplyRegisteredCustomizations(Target.Get());
+	Layout->AddDefaultFunctions();
+	EXPECT_EQ(Layout->GetVisibleRowCount(), 2u);
+	Layout->SetSearchText("Restore defaults");
+	EXPECT_EQ(Layout->GetVisibleRowCount(), 1u);
+	Layout->SetSearchText("No matching action");
+	EXPECT_EQ(Layout->GetVisibleRowCount(), 0u);
+	Layout->SetSearchText("Run Action");
+	EXPECT_EQ(Layout->GetVisibleRowCount(), 1u);
+	Layout->SetSearchText("Actions");
+	EXPECT_EQ(Layout->GetVisibleRowCount(), 1u);
+	Layout->HideCategory("Actions");
+	EXPECT_EQ(Layout->GetVisibleRowCount(), 0u);
+	Layout->SetSearchText("");
+	EXPECT_EQ(Layout->GetVisibleRowCount(), 1u);
 }
 
 TEST(FEditorFunctionTests, GeneratedPrivatePointLightActionSupportsUndoAndNoOp)
@@ -440,12 +440,12 @@ TEST(FEditorFunctionTests, ParameterizedFunctionsAreReflectedButExcludedFromEdit
 	const auto* Function = Target->GetClass()->FindFunctionByName("WithArgs");
 	ASSERT_NE(Function, nullptr);
 	EXPECT_EQ(CanExecuteEditorFunction(Context, Request(Target.Get(), "WithArgs")), EEditorFunctionError::FunctionUnavailable);
-	FDetailLayoutBuilder Layout;
-	Layout.ApplyRegisteredCustomizations(Target.Get());
-	Layout.AddDefaultFunctions();
-	EXPECT_EQ(Layout.GetVisibleRowCount(), 1u); // Only the inherited void Run() action.
-	Layout.AddFunction(*Function);
-	EXPECT_EQ(Layout.GetVisibleRowCount(), 1u);
+	const auto Layout = CreateDetailLayoutBuilder();
+	Layout->ApplyRegisteredCustomizations(Target.Get());
+	Layout->AddDefaultFunctions();
+	EXPECT_EQ(Layout->GetVisibleRowCount(), 1u); // Only the inherited void Run() action.
+	Layout->AddFunction(*Function);
+	EXPECT_EQ(Layout->GetVisibleRowCount(), 1u);
 	FPropertyView View;
 	EXPECT_FALSE(ExecuteEditorFunction(View, Context, Request(Target.Get(), "WithArgs")).bInvoked);
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);

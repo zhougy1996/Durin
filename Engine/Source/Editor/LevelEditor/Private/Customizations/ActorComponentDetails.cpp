@@ -86,7 +86,7 @@ namespace Durin::LevelEditor
 			return DetailsPanelTargeting::IsLiveComponent(Component) && Component->GetCreationMethod() != EComponentCreationMethod::Generated;
 		}
 
-		auto TrackActorLayout(FDetailLayoutBuilder& Builder, AActor& Actor) -> void
+		auto TrackActorLayout(IDetailLayoutBuilder& Builder, AActor& Actor) -> void
 		{
 			std::vector<FComponentLayoutDependency> Components;
 			Components.reserve(Actor.GetComponents().size());
@@ -129,7 +129,7 @@ namespace Durin::LevelEditor
 		public:
 			auto CustomizeDetails(IDetailLayoutBuilder&) -> void override {}
 
-			auto FinalizeDetails(FDetailLayoutBuilder& Builder) -> void override
+			auto FinalizeDetails(IDetailLayoutBuilder& Builder) -> void override
 			{
 				auto* Host = dynamic_cast<FLevelDetailHostContext*>(Builder.GetHostContext());
 				if (!Host) return;
@@ -149,7 +149,7 @@ namespace Durin::LevelEditor
 					Builder.EditCategory("Projection").AddProperty(Builder.GetProperty("ProjectionSettings"));
 			}
 
-			auto FinalizeDetails(FDetailLayoutBuilder& Builder) -> void override
+			auto FinalizeDetails(IDetailLayoutBuilder& Builder) -> void override
 			{
 				if (!dynamic_cast<FLevelDetailHostContext*>(Builder.GetHostContext())) return;
 				if (auto* Component = Cast<DActorComponent>(Builder.GetObject()))
@@ -267,7 +267,7 @@ namespace Durin::LevelEditor
 	}
 
 	auto BuildActorComponentDetails(ILevelEditor& Editor, AActor* Actor,
-		FDetailLayoutBuilder& Builder) -> void
+		IDetailLayoutBuilder& Builder) -> void
 	{
 		if (!Actor) return;
 		DSceneComponent* Root = Actor->GetRootComponent();
@@ -303,7 +303,7 @@ namespace Durin::LevelEditor
 		{
 			const std::string Label = Component->GetName();
 			const std::string TypeName = Component->GetClass()->GetQualifiedName().ToString();
-			auto ComponentBuilder = std::make_shared<FLevelDetailLayoutBuilder>(Editor);
+			auto ComponentBuilder = Builder.CreateChildLayout(std::make_shared<FLevelDetailHostContext>(Editor));
 			ComponentBuilder->ApplyRegisteredCustomizations(Component);
 			if (Component == Root)
 				for (const char* Name : {"RelativeLocation", "RelativeRotation", "RelativeScale3D"})

@@ -128,11 +128,14 @@ namespace Durin
 		const bool bInteractive = (Flags & EPropertyValueSetFlags::InteractiveChange) != 0;
 		if (!bChanged && (bInteractive || !bInteractiveChangeInProgress)) return;
 		bInteractiveChangeInProgress = bInteractive;
+		FPropertyReadScope::Invalidate();
 		NotifyMutation(Target, Flags);
 		// Follow this handle's rename and final gesture notification, never a second structural edit.
-		if (PathTarget && Target.CurrentRevision && IsMapKeyTarget(Target))
+		if (EditedKey && Target.BoundRevision && IsMapKeyTarget(Target))
 		{
-			if (Target.CurrentRevision() == Target.BoundRevision + 1) ++PathTarget->BoundRevision;
+			auto Container = Target.ContainerNode.lock();
+			if (Container && Container->GetRevision() == *Target.BoundRevision + 1)
+				EditedKey->Target.BoundRevision = Container->GetRevision();
 		}
 	}
 
@@ -350,7 +353,11 @@ namespace Durin
 
 	auto FPropertyEditTarget::ResolveContainerRow() -> bool
 	{
-		if (CurrentRevision && CurrentRevision() != BoundRevision) return false;
+		if (BoundRevision)
+		{
+			auto Parent = ContainerNode.lock();
+			if (!Parent || !Parent->GetNumElements() || Parent->GetRevision() != *BoundRevision) return false;
+		}
 		if (!MatchesRow) return true;
 		if (!Object || !MemberProperty || Path.size() < 2 || Path.front().Selector != EPropertyPathSelector::ArrayIndex
 			|| MemberProperty->GetKind() != DurinCodeGen::EPropertyGenFlags::Array) return false;
@@ -655,8 +662,15 @@ namespace Durin
 
 	auto PropertyEditor::FPropertyHandleBase::FollowRename(const FPropertyValueSnapshot& Key) -> void
 	{
-		if (!PathTarget || !IsMapKeyTarget(*PathTarget)) return;
-		auto& Segment = PathTarget->Path[PathTarget->Path.size() - 2];
+		auto Node = GetPropertyNode();
+		if (!Node || !IsMapKeyTarget(Node->Target)) return;
+		if (!EditedKey)
+		{
+			EditedKey = std::make_shared<FItemPropertyNode>(Node->GetParentNodeSharedPtr(), Node->GetObjectRoot(),
+				FPropertyNodeInitParams{Node->Target});
+			PropertyValue.Binding.Node = EditedKey;
+		}
+		auto& Segment = EditedKey->Target.Path[EditedKey->Target.Path.size() - 2];
 		Segment.MapKey = Key.GetPayload();
 		Segment.MapKeyData = SerializeMapPathKey(Key);
 	}
@@ -667,7 +681,7 @@ namespace Durin
 	{
 		// A hook may have changed a keyed container after the draft was resolved.
 		// Publishing that draft would overwrite the new rows or resurrect a removed one.
-		if (WriteTarget.MatchesRow || WriteTarget.CurrentRevision
+		if (WriteTarget.MatchesRow || WriteTarget.BoundRevision
 			|| std::ranges::any_of(WriteTarget.Path, [](const auto& Step) { return Step.Selector == EPropertyPathSelector::MapKey; })
 			|| WriteTarget.LeafProperty->GetKind() == DurinCodeGen::EPropertyGenFlags::Array)
 		{
@@ -714,7 +728,7 @@ namespace Durin
 		for (size_t I = 0; I < PerObject.size(); ++I)
 		{
 			auto& H = static_cast<FPropertyHandleBase&>(*PerObject[I]);
-			Owners.emplace_back(H.Object.Get());
+			Owners.emplace_back(H.ResolveTarget().Object);
 			if (!Owners.back() || H.Pending) return Fail("The selected property is unavailable.");
 			const TGuardValue Guard(H.Pending, &Writes[I]);
 			if (auto Result = Prepare(H); !Result) return Fail(Result.error());

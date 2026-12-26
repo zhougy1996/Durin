@@ -1,18 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "DObject/WeakObjectPtr.h"
-#include "Delegates/Delegate.h"
+#include "PropertyEditor/MonaDetailsView.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "LevelDetailCustomization.h"
-#include "PropertyEditor/RetainedPropertyLayout.h"
-#include "PropertyEditor/ReferenceActions.h"
-#include "Widgets/MControls.h"
 
 namespace Durin
 {
 	struct FEditorHistoryCommands;
-	class DSceneComponent;
 	class DTransactor;
 	class MWindow;
 }
@@ -20,18 +15,16 @@ namespace Durin
 namespace Durin::LevelEditor
 {
 	class ILevelEditor;
-	auto MakeMonaNumber(std::string_view Label, const PropertyEditor::FNumericPropertyEdit& Binding) -> FMonaNumber;
 
 	// Lives with the level toolkit. Widget callbacks only borrow the current binding.
-	class FMonaDetails : public std::enable_shared_from_this<FMonaDetails>
+	class FMonaDetails final : public IMonaDetailsHost, public std::enable_shared_from_this<FMonaDetails>
 	{
 	public:
-		using FLayout = std::vector<PropertyEditor::FRetainedDetailRow> (*)(const FDetailLayoutBuilder&);
-		FMonaDetails(ILevelEditor& InEditor, FLayout InLayout, std::function<bool()> InPrepare, const FEditorHistoryCommands& InCommands,
+		FMonaDetails(ILevelEditor& InEditor, FDetailsProjection InLayout, std::function<bool()> InPrepare, const FEditorHistoryCommands& InCommands,
 			PropertyEditor::FReferenceActions InActions = {})
 			: Editor(InEditor), Layout(InLayout), Prepare(std::move(InPrepare)), Commands(InCommands), Actions(std::move(InActions)) {}
-		~FMonaDetails();
-		auto IsOpen() const -> bool { return Body != nullptr; }
+		~FMonaDetails() override;
+		auto IsOpen() const -> bool { return View != nullptr; }
 		auto Content(DTransactor& History) -> std::shared_ptr<MWidget>;
 		auto Focus() -> void;
 		auto Open(DTransactor& History, std::function<bool()> Activate) -> void;
@@ -41,27 +34,19 @@ namespace Durin::LevelEditor
 		auto Close() -> void;
 
 	private:
-		using FBinding = PropertyEditor::FNumericPropertyEdit;
-		auto WidgetContext(DObject& Owner) -> FDetailWidgetContext;
-		auto MakeValueWidget(DObject& Owner, const PropertyEditor::FRetainedPropertyRow& Row,
-			std::shared_ptr<MButton>& OutReset) -> std::shared_ptr<MWidget>;
 		auto Selected() const -> DetailsPanelTargeting::FTarget;
-		auto MatchesComponents() -> bool;
 		auto ChooseComponent(size_t Index) -> void;
-		auto IsCurrent() const -> bool;
-		class MDetailsForm;
-		auto Build() -> void;
-		auto ShowRows() -> void;
-		auto Edit(const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, FNumericValue Value) -> std::optional<FNumericValue>;
+		auto IsSelectionCurrent() const -> bool override { return Selection == Selected(); }
+		auto IsHeaderCurrent() -> bool override;
+		auto BuildHeader(const std::shared_ptr<MVerticalBox>& Header) -> FDetailsViewObjects override;
+		auto CreateHostContext() -> std::shared_ptr<IDetailHostContext> override;
+		auto PrepareWrite() -> bool override { return Prepare(); }
+		auto ReportError(std::string Error) -> void override;
 
 		ILevelEditor& Editor;
-		FLayout Layout;
-		std::optional<FLevelDetailLayoutBuilder> DetailsLayout;
-		std::vector<std::unique_ptr<FLevelDetailLayoutBuilder>> OtherLayouts;
-		std::shared_ptr<MDetailsForm> Form;
-		std::shared_ptr<MSizeBox> Body;
-		std::string Filter;
-		std::map<std::vector<std::string>, bool> Expansion;
+		FDetailsProjection Layout;
+		std::shared_ptr<IMonaDetailsView> View;
+		std::weak_ptr<MVerticalBox> CurrentHeader;
 		std::function<bool()> Prepare;
 		const FEditorHistoryCommands& Commands;
 		PropertyEditor::FReferenceActions Actions;
@@ -76,11 +61,5 @@ namespace Durin::LevelEditor
 		std::vector<FComponentOption> Components;
 		DetailsPanelTargeting::FComponentRevision ComponentRevision;
 		std::string ActorLabel;
-		TWeakObjectPtr<DTransactor> Transactions;
-		FDelegateHandle PropertyChanged, Undo, Redo;
-		PropertyEditor::FRetainedPropertyRefresh Rows;
-		std::shared_ptr<FBinding> Active;
-		uint64 Generation = 0;
-		bool bRebuild = true;
 	};
 }

@@ -3,9 +3,6 @@
 
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
-#include "DObject/ObjectDelegates.h"
-#include "DObject/TransactionObjectEvent.h"
-#include "DObject/WeakObjectPtr.h"
 #include "PropertyEditor/PropertyValueDraft.h"
 
 namespace Durin::PropertyEditor
@@ -14,8 +11,8 @@ namespace Durin::PropertyEditor
 	class FFixedArrayHandle final : public IPropertyHandleCollection
 	{
 	public:
-		FFixedArrayHandle(const FPropertyEditTarget& Target, std::vector<std::shared_ptr<IPropertyHandle>> InParents)
-			: Parent(MakePropertyHandle(Target)), Parents(std::move(InParents))
+		FFixedArrayHandle(const FPropertyEditTarget& Target, std::vector<FPropertyNodeBinding> InParents)
+			: Parents(std::move(InParents))
 		{
 			ForEachLayoutIndex(*Target.LeafProperty, {}, [&](uint32 Index) { Slots.push_back(Index); });
 		}
@@ -23,46 +20,55 @@ namespace Durin::PropertyEditor
 		auto GetRevision() const -> uint64 override { return 0; }
 		auto GetSize() const -> std::optional<FCollectionSize> override
 		{
-			if (!Parent->ResolveTarget().Object) return {};
-			for (const auto& H : Parents) if (!H->ResolveTarget().Object) return {};
+			for (const auto& Parent : Parents)
+			{
+				const auto Node = Parent.Pin();
+				if (!Node || !Node->GetObject()) return {};
+				if (Node->IsContainerRow() && !Node->ResolveTarget().Object) return {};
+			}
 			return FCollectionSize{Slots.size(), Slots.size()};
 		}
 
 		auto GetElement(uint64 Index) -> std::shared_ptr<IPropertyHandle> override
 		{
 			if (Index >= Slots.size()) return {};
-			if (!Parents.empty())
+			std::vector<std::shared_ptr<IPropertyHandle>> Elements;
+			for (const auto& Parent : Parents)
 			{
-				std::vector<std::shared_ptr<IPropertyHandle>> Elements;
-				for (const auto& H : Parents)
-				{
-					auto Array = H->AsFixedArray();
-					if (!Array) return {};
-					Elements.push_back(Array->GetElement(Index));
-				}
-				return FPropertyHandleBase::Combine(std::move(Elements));
+				Elements.push_back(FPropertyHandleBase(Parent).GetStaticArrayElement(Slots[Index]));
 			}
-			auto Target = Parent->ResolveTarget();
-			if (!Target.Object) return {};
-			auto& Slot = Target.Path.back();
-			Slot.Selector = EPropertyPathSelector::StaticArrayIndex;
-			Slot.Index = Slots[Index];
-			if (Target.Path.size() == 1) Target.SnapshotArrayIndex = Slots[Index];
-			return MakePropertyHandle(std::move(Target));
+			return FPropertyHandleBase::Combine(std::move(Elements));
 		}
 
 	private:
-		std::shared_ptr<IPropertyHandle> Parent;
-		std::vector<std::shared_ptr<IPropertyHandle>> Parents;
+		std::vector<FPropertyNodeBinding> Parents;
 		std::vector<uint32> Slots;
 	};
+
+	auto FPropertyHandleBase::GetStaticArrayElement(uint32 Index) const -> std::shared_ptr<IPropertyHandle>
+	{
+		if (!PerObject.empty())
+		{
+			std::vector<std::shared_ptr<IPropertyHandle>> Elements;
+			for (const auto& Parent : PerObject)
+				Elements.push_back(static_cast<FPropertyHandleBase&>(*Parent).GetStaticArrayElement(Index));
+			return Combine(std::move(Elements));
+		}
+		auto Target = ResolveTarget();
+		if (!Target.Object || !Target.LeafProperty || Index >= Target.LeafProperty->GetArrayDim()) return {};
+		auto& Slot = Target.Path.back();
+		Slot.Selector = EPropertyPathSelector::StaticArrayIndex;
+		Slot.Index = Index;
+		if (Target.Path.size() == 1) Target.SnapshotArrayIndex = Index;
+		return BindChild(std::move(Target));
+	}
 
 	auto IPropertyHandle::AsFixedArray() const -> std::shared_ptr<IPropertyHandleCollection>
 	{
 		const auto Target = ResolveTarget();
 		if (!Target.Object || !Target.LeafProperty || Target.LeafProperty->GetArrayDim() <= 1
 			|| Target.Path.empty() || Target.Path.back().Selector != EPropertyPathSelector::None) return {};
-		return std::make_shared<FFixedArrayHandle>(Target, PerObject);
+		return std::make_shared<FFixedArrayHandle>(Target, static_cast<const FPropertyHandleBase&>(*this).GetNodeBindings());
 	}
 
 	auto IPropertyHandle::GetIndexInArray() const -> std::optional<uint64>
@@ -76,39 +82,27 @@ namespace Durin::PropertyEditor
 	}
 
 	template<typename Interface, typename TField>
-	class FPropertyHandleContainer : public Interface, public std::enable_shared_from_this<FPropertyHandleContainer<Interface, TField>>
+	class FPropertyHandleContainer : public Interface
 	{
 	public:
-		explicit FPropertyHandleContainer(const FPropertyEditTarget& Target, std::vector<std::shared_ptr<IPropertyHandle>> InParents = {})
+		explicit FPropertyHandleContainer(const FPropertyEditTarget& Target, std::vector<FPropertyNodeBinding> InParents)
 			: Parents(std::move(InParents)), Field(static_cast<const TField*>(Target.LeafProperty))
 		{
-			// A move changes identity even if the count and the storage address stay the same.
-			if (Parents.empty()) Parents.push_back(MakePropertyHandle(Target));
-			for (const auto& H : Parents) Owners.try_emplace(FObjectKey(H->ResolveTarget().Object), 0);
-			Changed = OnObjectPropertyChanged().AddLambda([this, Member = Target.MemberProperty](DObject& Object, const FPropertyChangedEvent& Event) {
-				if (Event.MemberProperty != Member) return;
-				bool KeyChanged = false;
-				if constexpr (std::is_same_v<TField, FMapProperty>) KeyChanged = Event.LeafProperty == Field->GetKeyProp();
-				if (KeyChanged || Event.LeafProperty == Field || Event.LeafProperty == Member
-					|| (Event.ChangeType & (EPropertyChangeType::ArrayAdd | EPropertyChangeType::ArrayRemove
-						| EPropertyChangeType::ArrayMove | EPropertyChangeType::ArrayClear)))
-					Invalidate(Object);
-			});
-			Replayed = OnObjectTransacted().AddLambda([this, Name = Target.MemberProperty->NamePrivate](
-				DObject& Object, const FTransactionObjectEvent& Event) {
-				if (Event.Type != ETransactionObjectEventType::UndoRedo) return;
-				const auto& Fields = Event.Change.ChangedProperties;
-				if (Fields.empty() || std::ranges::find(Fields, Name) != Fields.end()) Invalidate(Object);
-			});
+			for (const auto& Parent : Parents)
+				if (auto Node = Parent.Pin()) Node->TrackContainer();
 		}
 
-		~FPropertyHandleContainer() override
+		auto GetRevision() const -> uint64 override
 		{
-			OnObjectPropertyChanged().Remove(Changed);
-			OnObjectTransacted().Remove(Replayed);
+			uint64 Revision = 0;
+			for (const auto& Parent : Parents)
+			{
+				auto Node = Parent.Pin();
+				if (!Node) return std::numeric_limits<uint64>::max();
+				Revision += Node->GetRevision();
+			}
+			return Revision;
 		}
-
-		auto GetRevision() const -> uint64 override { return Revision; }
 
 		auto GetSize() const -> std::optional<FCollectionSize> override
 		{
@@ -124,33 +118,30 @@ namespace Durin::PropertyEditor
 		}
 
 	protected:
-		auto Resolve(size_t I = 0) const -> FPropertyEditTarget { return Parents[I]->ResolveTarget(); }
+		auto Resolve(size_t I = 0) const -> FPropertyEditTarget
+		{
+			auto Node = Parents[I].Pin();
+			return Node ? Node->ResolveTarget() : FPropertyEditTarget{};
+		}
 
 		auto CountAt(size_t I) const -> std::optional<uint64>
 		{
-			const auto Target = Resolve(I);
-			FResolvedPropertyValue Leaf;
-			if (!Target.Object || !ResolveReflectedPropertyValue(Target, Leaf) || Leaf.Property != Field) return {};
-			uint64 Count;
-			if (Field->GetNum(Leaf.Container, Count, Leaf.ArrayIndex) != EContainerOpResult::Success) return {};
-			return Count;
+			auto Node = Parents[I].Pin();
+			return Node ? Node->GetNumElements() : std::nullopt;
 		}
 
-		auto Bind(FPropertyEditTarget Target, uint64 Count, size_t OwnerIndex = 0) -> std::shared_ptr<IPropertyHandle>
+		auto Bind(FPropertyEditTarget Target, size_t OwnerIndex) -> std::shared_ptr<IPropertyHandle>
 		{
-			// A rename follows its own owner's notification even when peers notify in the same batch.
-			const FObjectKey Owner(Target.Object);
-			Target.BoundRevision = Owners.at(Owner);
-			Target.CurrentRevision = [Self = this->shared_from_this(), Count, OwnerIndex, Owner]() -> std::optional<uint64> {
-				if (Self->CountAt(OwnerIndex) != Count) return {};
-				return Self->Owners.at(Owner);
-			};
-			return MakePropertyHandle(std::move(Target));
+			auto Child = Parents[OwnerIndex];
+			auto Parent = Child.Pin();
+			if (!Parent || !Target.Object) return {};
+			Child.Node = Parent->GetElementNode(std::move(Target));
+			return std::make_shared<FPropertyHandleBase>(std::move(Child));
 		}
 
 		auto IsEditable() const -> bool
 		{
-			return std::ranges::all_of(Parents, [](const auto& H) { return H->IsEditable(); });
+			return std::ranges::all_of(Parents, [](const auto& Parent) { return FPropertyHandleBase(Parent).IsEditable(); });
 		}
 
 		auto Publish(EPropertyChangeType::Type Change, typename Interface::FFlags Flags, auto&& Mutate,
@@ -160,7 +151,10 @@ namespace Durin::PropertyEditor
 			Targets.reserve(Parents.size());
 			for (const auto& Parent : Parents)
 			{
-				auto Target = Parent->ResolveTarget();
+				auto Node = Parent.Pin();
+				if (!Node) return std::unexpected("The collection selection is unavailable.");
+				auto Target = Node->ResolveTarget();
+				if (!Target.Object) return std::unexpected("The collection selection is unavailable.");
 				Target.ChangeType = Change;
 				if (Key)
 				{
@@ -186,22 +180,8 @@ namespace Durin::PropertyEditor
 			return static_cast<FPropertyHandleBase&>(*Handle).WriteSelection(Flags, Prepare);
 		}
 
-		std::vector<std::shared_ptr<IPropertyHandle>> Parents;
+		std::vector<FPropertyNodeBinding> Parents;
 		const TField* Field;
-
-		auto Invalidate(DObject& Object) const -> void
-		{
-			if (auto It = Owners.find(FObjectKey(&Object)); It != Owners.end())
-			{
-				++It->second;
-				++Revision;
-			}
-		}
-
-	private:
-		mutable std::unordered_map<FObjectKey, uint64, FObjectKeyHash> Owners;
-		mutable uint64 Revision = 0;
-		FDelegateHandle Changed, Replayed;
 	};
 
 	class FPropertyHandleArray final : public FPropertyHandleContainer<IPropertyHandleArray, FArrayProperty>
@@ -215,7 +195,7 @@ namespace Durin::PropertyEditor
 			std::vector<std::shared_ptr<IPropertyHandle>> Elements;
 			Elements.reserve(Parents.size());
 			for (size_t I = 0; I < Parents.size(); ++I)
-				Elements.push_back(Bind(Resolve(I).ForArrayElement(Field->GetInner(), Index), *Count, I));
+				Elements.push_back(Bind(Resolve(I).ForArrayElement(Field->GetInner(), Index), I));
 			return FPropertyHandleBase::Combine(std::move(Elements));
 		}
 
@@ -290,7 +270,7 @@ namespace Durin::PropertyEditor
 			std::vector<std::shared_ptr<IPropertyHandle>> Values;
 			const auto Data = SerializeMapPathKey(*Key);
 			for (size_t I = 0; I < Parents.size(); ++I)
-				Values.push_back(Bind(Resolve(I).ForMapEntry(Field->GetValueProp(), *Key, Data), Counts[I], I));
+				Values.push_back(Bind(Resolve(I).ForMapEntry(Field->GetValueProp(), *Key, Data), I));
 			return FPropertyHandleBase::Combine(std::move(Values));
 		}
 
@@ -363,10 +343,7 @@ namespace Durin::PropertyEditor
 		{
 			for (size_t I = 0; I < Counts.size(); ++I)
 			{
-				if (CountAt(I) == Counts[I]) continue;
-				// Direct changes can replace a common key without changing the intersection size.
-				if (auto* Object = Resolve(I).Object) Invalidate(*Object);
-				return false;
+				if (CountAt(I) != Counts[I]) return false;
 			}
 			return true;
 		}
@@ -378,7 +355,11 @@ namespace Durin::PropertyEditor
 			if (Maps.empty()) return false;
 			std::vector<uint64> Sizes(Maps.size());
 			for (size_t I = 0; I < Maps.size(); ++I)
-				if (Field->GetNum(Maps[I].Container, Sizes[I], Maps[I].ArrayIndex) != EContainerOpResult::Success) return false;
+			{
+				const auto Count = CountAt(I);
+				if (!Count) return false;
+				Sizes[I] = *Count;
+			}
 			std::vector<FPropertyValueSnapshot> Common;
 			auto Collect = [&](const void* Key) {
 				for (size_t I = 1; I < Maps.size(); ++I)
@@ -454,7 +435,7 @@ namespace Durin::PropertyEditor
 			return {};
 		const auto* Field = static_cast<const FMapProperty*>(Target.LeafProperty);
 		if (!SupportsMap(*Field) || (!PerObject.empty() && !Field->HasCapability(EMapOpsFlags::Lookup))) return {};
-		return std::make_shared<FPropertyHandleMap>(Target, PerObject);
+		return std::make_shared<FPropertyHandleMap>(Target, static_cast<const FPropertyHandleBase&>(*this).GetNodeBindings());
 	}
 
 	auto IPropertyHandle::IsMapKey() const -> bool { return IsMapKeyTarget(ResolveTarget()); }
@@ -475,7 +456,7 @@ namespace Durin::PropertyEditor
 		const auto* Map = static_cast<const FMapProperty*>(Parent.Property);
 		if (Target.LeafProperty != Map->GetValueProp()) return {};
 		Target.Path.back().Property = Target.LeafProperty = Map->GetKeyProp();
-		return MakePropertyHandle(std::move(Target));
+		return static_cast<const FPropertyHandleBase&>(*this).BindChild(std::move(Target));
 	}
 
 	auto IPropertyHandle::AsArray() const -> std::shared_ptr<IPropertyHandleArray>
@@ -486,6 +467,6 @@ namespace Durin::PropertyEditor
 		const auto* Field = static_cast<const FArrayProperty*>(Target.LeafProperty);
 		if (!Field->GetInner() || !Field->HasArrayOps()
 			|| !Field->HasCapability(EArrayOpsFlags::Count | EArrayOpsFlags::RandomAccess)) return {};
-		return std::make_shared<FPropertyHandleArray>(Target, PerObject);
+		return std::make_shared<FPropertyHandleArray>(Target, static_cast<const FPropertyHandleBase&>(*this).GetNodeBindings());
 	}
 }

@@ -5,6 +5,7 @@
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "PropertyEditor/MObjectReference.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MControls.h"
 #include "PropertyEditor/PropertyView.h"
@@ -199,6 +200,7 @@ TEST(FSoftObjectPropertyViewTests, RetainedPickerCommitsPathBeforeExplicitLoad)
 	EXPECT_TRUE(Owner->SoftValues[0].IsValid());
 	EXPECT_EQ(Root.GetFocus(), ValueButton);
 	EXPECT_FALSE(Binding.Read()->bCanLoad);
+	EXPECT_EQ(Binding.Read()->Label, Path.GetAssetPath().GetAssetName());
 	EXPECT_EQ(History->GetQueueLength(), 1u);
 	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
 	Refresh();
@@ -206,7 +208,18 @@ TEST(FSoftObjectPropertyViewTests, RetainedPickerCommitsPathBeforeExplicitLoad)
 	EXPECT_EQ(Root.GetFocus(), ValueButton);
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(Owner->SoftValues[0].ToSoftObjectPath(), Path);
+	FRetainedPropertyRefresh Rows;
+	int Published = 0;
+	Rows.Add(*Owner.Get(), std::make_shared<FObjectPropertyEdit>(Binding), Binding.Read(), [&](const FReferenceDisplay& Value) {
+		EXPECT_TRUE(Value.bCanLoad);
+		EXPECT_EQ(Value.Label, Binding.Read()->Label);
+		++Published;
+	});
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
 	ASSERT_TRUE(UnloadPackage(Package));
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	EXPECT_EQ(Published, 1);
 	ASSERT_TRUE(Testing::RemoveAssetPackagesForTests(std::array{Package}));
 }
 
@@ -270,9 +283,19 @@ TEST(FSoftObjectPropertyViewTests, WeakPickerChecksCurrentRowBeforeLoadingAndCom
 	// Transaction records retain replay targets independently of the weak field.
 	History->Reset();
 	ASSERT_TRUE(Owner->WeakValues[1].Get());
+	FRetainedPropertyRefresh Rows;
+	int Published = 0;
+	Rows.Add(*Owner.Get(), std::make_shared<FObjectPropertyEdit>(Binding), Binding.Read(), [&](const FReferenceDisplay& Value) {
+		EXPECT_EQ(Value.Label, "Expired");
+		++Published;
+	});
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
 	const auto Unloaded = UnloadPackage(Package);
 	ASSERT_TRUE(Unloaded) << Unloaded.error().ToString();
 	Refresh();
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	EXPECT_EQ(Published, 1);
 	EXPECT_EQ(Binding.Read()->Label, "Expired");
 	EXPECT_TRUE(Binding.Read()->bCanClear);
 	ASSERT_TRUE(Testing::RemoveAssetPackagesForTests(std::array{Package}));
@@ -328,6 +351,25 @@ TEST(FSoftObjectPropertyViewTests, ActorChoicesPreserveHardIdentityAndSoftSubobj
 	ASSERT_NO_FATAL_FAILURE(Pick(Soft));
 	EXPECT_EQ(std::get<FObjectKey>(Hard).ResolveObjectPtr(), Target);
 	EXPECT_EQ(std::get<FSoftObjectPath>(Soft).ToString(), Target->GetObjectPath());
+
+	auto& Reflection = GetPropertyViewHostTestReflection();
+	TStrongObjectPtr<DPropertyViewHostTestObject> Host(NewObject<DPropertyViewHostTestObject>());
+	Host->WeakValues[0] = Target;
+	auto Binding = std::make_shared<FObjectPropertyEdit>(MakePropertyHandle(*Host.Get(), "WeakValues", 0), *Reflection.WeakProperty);
+	auto Initial = Binding->Read();
+	ASSERT_TRUE(Initial);
+	EXPECT_EQ(Initial->Label, Target->GetActorLabel());
+	FRetainedPropertyRefresh Rows;
+	int Published = 0;
+	Rows.Add(*Host.Get(), Binding, Initial, [&](const FReferenceDisplay& Value) {
+		EXPECT_EQ(Value.Label, "Camera View");
+		++Published;
+	});
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	ASSERT_TRUE(Target->SetActorLabel("Camera View"));
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	ASSERT_TRUE(Rows.RefreshVisibleOwners());
+	EXPECT_EQ(Published, 1);
 	World->CleanupWorld();
 	ASSERT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }

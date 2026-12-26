@@ -333,7 +333,7 @@ namespace Durin
 		UpdateMaterialParameters(std::span(&Info, 1));
 #if DURIN_WITH_EDITORONLY_DATA
 		GraphChanges.Publish(*this);
-		OnObjectPropertyChanged().Broadcast(*this, {});
+		NotifyObjectPropertyChanged(*this, {});
 #endif
 		return {};
 	}

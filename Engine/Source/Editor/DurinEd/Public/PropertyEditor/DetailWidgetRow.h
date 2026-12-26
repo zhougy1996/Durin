@@ -20,6 +20,8 @@ namespace Durin
 		PropertyEditor::FReferenceActions ReferenceActions;
 		// Actual customization targets, which can be external components of selected Actors.
 		std::vector<TWeakObjectPtr<DObject>> Objects;
+		// Passive refresh only. Actions must always call IsCurrent.
+		std::function<bool()> IsRowCurrent;
 	};
 
 	struct FDetailWidgetContent

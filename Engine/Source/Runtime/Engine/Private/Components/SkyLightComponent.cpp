@@ -1,4 +1,5 @@
 #include "Components/SkyLightComponent.h"
+#include "DObject/ObjectDelegates.h"
 #include "RHITextureReference.h"
 
 #include "Asset/Load.h"
@@ -126,7 +127,7 @@ namespace Durin
 	{
 		if (Mode != ESkyLightSourceMode::SpecifiedCube && Mode != ESkyLightSourceMode::CapturedSky) return;
 		if (SourceMode == Mode && TextureCube.Get() == Cube) return;
-		SourceMode = Mode;
+		if (std::exchange(SourceMode, Mode) != Mode) InvalidatePropertyEditState();
 		TextureCube = Cube;
 		++SourceEpoch;
 		UpdateStatus->State.store(ESkyLightUpdateState::Pending, std::memory_order_release);
@@ -159,7 +160,7 @@ namespace Durin
 	auto DSkyLightComponent::SetRefreshPolicy(bool bAutomatic, float Interval) -> void
 	{
 		if (!std::isfinite(Interval)) return;
-		bAutomaticRefresh = bAutomatic;
+		if (std::exchange(bAutomaticRefresh, bAutomatic) != bAutomatic) InvalidatePropertyEditState();
 		RefreshInterval = std::clamp(Interval, 0.25f, 60.0f);
 		MarkPackageDirty();
 		Publish();

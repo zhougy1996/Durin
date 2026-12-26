@@ -502,8 +502,17 @@ namespace Durin
 		return Event;
 	}
 
+	namespace
+	{
+		uint64 PropertyEditStateEpoch = 1;
+	}
+
+	auto GetPropertyEditStateEpoch() -> uint64 { return PropertyEditStateEpoch; }
+	auto InvalidatePropertyEditState() -> void { ++PropertyEditStateEpoch; }
+
 	auto DObject::PostTransacted(const FTransactionObjectEvent& Event) -> void
 	{
+		if (Event.Type == ETransactionObjectEventType::UndoRedo) InvalidatePropertyEditState();
 		OnObjectTransacted().Broadcast(*this, Event);
 	}
 
@@ -520,7 +529,14 @@ namespace Durin
 
 	auto DObject::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
-		OnObjectPropertyChanged().Broadcast(*this, Event);
+		NotifyObjectPropertyChanged(*this, Event);
+	}
+
+	auto NotifyObjectPropertyChanged(DObject& Object, const FPropertyChangedEvent& Event) -> void
+	{
+		// Editability may depend on a different owner, for example a volume's box.
+		InvalidatePropertyEditState();
+		OnObjectPropertyChanged().Broadcast(Object, Event);
 	}
 
 	auto DObject::Modify(bool bAlwaysMarkDirty) -> bool

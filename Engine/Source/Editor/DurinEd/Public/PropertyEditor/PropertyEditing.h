@@ -13,7 +13,17 @@ namespace Durin
 {
 	class DObject;
 	class DStruct;
-	namespace PropertyEditor { class FPropertyHandleBase; template<typename, typename> class FPropertyHandleContainer; }
+	namespace PropertyEditor
+	{
+		class FItemPropertyNode;
+		class FPropertyHandleBase;
+
+		// In increasing order of the refresh required by a view with multiple roots.
+		enum class EPropertyDataValidationResult : uint8
+		{
+			DataValid, ChildrenRebuilt, ArraySizeChanged, PropertiesChanged, ObjectInvalid
+		};
+	}
 	class FProperty;
 }
 
@@ -136,10 +146,10 @@ namespace Durin
 		DURINED_API auto MatchesContinuousEdit(const FPropertyEditTarget& Other) const -> bool;
 	private:
 		friend class PropertyEditor::FPropertyHandleBase;
-		template<typename, typename> friend class PropertyEditor::FPropertyHandleContainer;
+		friend class PropertyEditor::FItemPropertyNode;
 		// A structural edit or history replay retires descendants of the old layout.
-		std::function<std::optional<uint64>()> CurrentRevision;
-		uint64 BoundRevision = 0;
+		std::weak_ptr<PropertyEditor::FItemPropertyNode> ContainerNode;
+		std::optional<uint64> BoundRevision;
 		auto ResolveContainerRow() -> bool;
 		std::function<bool(const DStruct*, const void*)> MatchesRow;
 	};

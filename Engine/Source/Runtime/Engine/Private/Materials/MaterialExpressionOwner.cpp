@@ -257,7 +257,7 @@ namespace Durin
 		if (bShaderChanged || bConfigurationChanged) Updates.CommitEdit(Context, *this, true);
 		else RebindMaterialParameters(Context);
 		GraphChanges.Publish(*this);
-		OnObjectPropertyChanged().Broadcast(*this, {});
+		NotifyObjectPropertyChanged(*this, {});
 		return Result;
 	}
 #endif

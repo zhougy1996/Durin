@@ -18,5 +18,5 @@ namespace Durin::LevelEditor
 		std::function<DActorComponent*(AActor*)> ResolveComponent) -> std::shared_ptr<IDetailCustomization>;
 
 	auto BuildActorComponentDetails(ILevelEditor& Editor, AActor* Actor,
-		FDetailLayoutBuilder& Builder) -> void;
+		IDetailLayoutBuilder& Builder) -> void;
 }

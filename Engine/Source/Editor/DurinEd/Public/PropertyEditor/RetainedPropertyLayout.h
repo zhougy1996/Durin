@@ -7,10 +7,12 @@
 #include "PropertyEditor/DetailGroup.h"
 #include "PropertyEditor/DetailWidgetRow.h"
 
-namespace Durin { class FDetailLayoutBuilder; }
+namespace Durin { class IDetailLayoutBuilder; class MDetailsViewBase; }
 
 namespace Durin::PropertyEditor
 {
+	class FPropertyEditor;
+
 	template<typename T>
 	class TDiscretePropertyEdit
 	{
@@ -57,7 +59,7 @@ namespace Durin::PropertyEditor
 		std::string Label;
 		bool bCanLoad = false;
 		bool bCanClear = false;
-		auto operator==(const FReferenceDisplay&) const -> bool = default;
+		DURINED_API auto operator==(const FReferenceDisplay& Other) const -> bool;
 	};
 
 	class FObjectPropertyEdit
@@ -111,6 +113,7 @@ namespace Durin::PropertyEditor
 			if (Collection->GetSize() != Size || Revision != Collection->GetRevision()) return {};
 			return Size;
 		}
+		auto GetRevision() const -> uint64 { return Revision; }
 		auto IsMap() const -> bool { return dynamic_cast<IPropertyHandleMap*>(Collection.get()) != nullptr; }
 		auto GetIndex() const -> std::optional<uint64> { return Index; }
 		enum class EAction { Add, Clear, Insert, Remove, Up, Down };
@@ -158,12 +161,12 @@ namespace Durin::PropertyEditor
 		FDetailWidgetRow Content;
 	};
 	using FRetainedDetailRow = std::variant<FRetainedPropertyRow, FRetainedCustomRow>;
-	DURINED_API auto BuildVisibleDetailRows(const FDetailLayoutBuilder& Layout) -> std::vector<FRetainedDetailRow>;
+	DURINED_API auto BuildVisibleDetailRows(const IDetailLayoutBuilder& Layout) -> std::vector<FRetainedDetailRow>;
 
 	// Intersect customized layouts by reflected identity and placement, never by caption.
-	DURINED_API auto BuildCommonDetailRows(std::span<const FDetailLayoutBuilder* const> Layouts) -> std::vector<FRetainedDetailRow>;
+	DURINED_API auto BuildCommonDetailRows(std::span<const IDetailLayoutBuilder* const> Layouts) -> std::vector<FRetainedDetailRow>;
 
-	DURINED_API auto BuildVisiblePropertyRows(const FDetailLayoutBuilder& Layout) -> std::vector<FRetainedPropertyRow>;
+	DURINED_API auto BuildVisiblePropertyRows(const IDetailLayoutBuilder& Layout) -> std::vector<FRetainedPropertyRow>;
 
 	// Custom rows stay first and claim their members before default grouping.
 	DURINED_API auto BuildRetainedPropertyRows(DObject& Owner, std::vector<FRetainedPropertyRow> Custom = {})
@@ -181,24 +184,36 @@ namespace Durin::PropertyEditor
 		{
 			const auto& Handle = Binding->GetHandle();
 			const auto State = Handle ? Handle->GetEditState() : EPropertyEditState::ReadOnly;
-			auto Update = [Binding, Last = Initial, State, Publish = std::move(Publish),
-				Changed = WatchValue(Owner, Handle.get(), State)]
-				(bool Force) mutable {
-				if (Changed && !Changed() && !Force) return true;
-				if (const auto& Handle = Binding->GetHandle(); Handle && Handle->GetEditState() != State) return false;
-				if (State == EPropertyEditState::Hidden) return true;
-				const auto Value = Binding->Read();
+			auto Update = [Binding, Last = Initial, Publish = std::move(Publish)]
+				(bool Force, std::optional<double> Angle) mutable {
+				const auto Value = [&] {
+					if constexpr (std::is_same_v<decltype(Binding->Read()), std::optional<FNumericValue>>)
+						if (Angle) return std::optional<FNumericValue>(*Angle);
+					return Binding->Read();
+				}();
 				if (Value.has_value() != Last.has_value()) return false;
 				if (!Value) return true;
-				if (!Force && Value == Last) return true;
+				if (!Force)
+				{
+					if constexpr (std::is_same_v<decltype(Last), std::optional<FName>>)
+					{
+						if (Value->Equals(*Last, ENameCase::CaseSensitive)) return true;
+					}
+					else if (Value == Last) return true;
+				}
 				Last = Value;
+				InvalidateSamples();
 				Publish(*Value);
 				return true;
 			};
-			ByOwner.emplace(FObjectKey(&Owner), FRow{Binding->GetMemberProperty(), Handle ? Handle->GetStorageProperty() : Binding->GetLeaf(), std::move(Update)});
+			std::optional<uint64> Revision;
+			if constexpr (std::is_same_v<TBinding, FCollectionPropertyEdit>)
+				if (Initial && !Binding->IsMap()) Revision = Binding->GetRevision();
+			AddRow(Owner, Handle, Binding->GetMemberProperty(), Handle ? Handle->GetStorageProperty() : Binding->GetLeaf(),
+				State, Revision, std::move(Update));
 		}
 		DURINED_API auto Invalidate(DObject& Owner, const FPropertyChangedEvent& Event) -> void;
-		auto InvalidateAll() -> void { bAll = true; }
+		auto InvalidateAll() -> void { InvalidateSamples(); bAll = true; }
 		// False requests a form rebuild after a change in availability or edit permission.
 		DURINED_API auto Refresh(const DObject* LiveOwner = nullptr) -> bool;
 		// The host validates layout dependencies before sampling every displayed owner.
@@ -206,13 +221,19 @@ namespace Durin::PropertyEditor
 		DURINED_API auto Clear() -> void;
 
 	private:
-		static DURINED_API auto WatchValue(DObject& Owner, const IPropertyHandle* Handle, EPropertyEditState State)
-			-> std::function<bool()>;
+		friend class Durin::MDetailsViewBase;
+		auto RefreshValidatedOwners() -> bool;
+		static DURINED_API auto InvalidateSamples() -> void;
+		DURINED_API auto AddRow(DObject& Owner, const std::shared_ptr<IPropertyHandle>& Handle,
+			const FProperty* Member, const FProperty* Leaf, EPropertyEditState State, std::optional<uint64> Revision,
+			std::function<bool(bool, std::optional<double>)> Update) -> void;
 		struct FRow
 		{
 			const FProperty* Member;
 			const FProperty* Leaf;
-			std::function<bool(bool)> Update;
+			std::shared_ptr<FPropertyEditor> Editor;
+			std::function<bool(bool, std::optional<double>)> ReadAndPublish;
+			auto Update(bool Force) -> bool;
 			bool bDirty = false;
 		};
 		std::unordered_multimap<FObjectKey, FRow, FObjectKeyHash> ByOwner;

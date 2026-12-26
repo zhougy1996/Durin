@@ -5,6 +5,7 @@
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/MathStructs.h"
 #include "DObject/Object.h"
+#include "DObject/ObjectDelegates.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "DObject/SoftObjectPtr.h"
@@ -96,15 +97,23 @@ namespace
 		static auto StaticClass() -> Durin::DClass*;
 
 		bool bEditable = true;
+		mutable int EditChecks = 0;
+		auto SetEditable(bool Value) -> void
+		{
+			if (std::exchange(bEditable, Value) != Value) Durin::InvalidatePropertyEditState();
+		}
 		auto CanEditChange(const Durin::FProperty* Property) const -> bool override
-		{ return bEditable && DObject::CanEditChange(Property); }
+		{
+			++EditChecks;
+			return bEditable && DObject::CanEditChange(Property);
+		}
 
 		bool bLockOnProposal = false;
 		bool bEraseKeyOnProposal = false;
 		auto PreEditChangeProperty(Durin::FPropertyEditProposal& Proposal)
 			-> std::expected<void, Durin::FObjectValidationError> override
 		{
-			if (bLockOnProposal) bEditable = false;
+			if (bLockOnProposal) SetEditable(false);
 			if (bEraseKeyOnProposal) SoftMap.erase("Alpha");
 			return DObject::PreEditChangeProperty(Proposal);
 		}
